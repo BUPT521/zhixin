@@ -363,8 +363,9 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
             child: widget.child,
           );
         }
-        // 启动时还没有页面可以摆骨架：停在与原生启动图同一幅画面上（同一块
-        // 底色加同一株幼苗），不转圈，也不在启动图与首页之间多出第三种画面。
+        // 首屏数据还没到位、页面上没有版面可以摆骨架：停在与原生启动图同一幅
+        // 画面上（同一块底色加同一株幼苗），不转圈。启动、登录之后换到账号空间、
+        // 退出登录与删号之后换回本机空间都经过这里，看到的是同一页。
         // 内边距要关掉，否则这层底色会被页面留白缩进一圈。
         return const forui.FScaffold(childPad: false, child: StartupSplash());
       },
