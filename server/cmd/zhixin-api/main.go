@@ -87,11 +87,16 @@ func run(log *slog.Logger, args []string) error {
 				return err
 			}
 		}
-		// 额度结算要有在途预留与嵌入计费两列，还要有结算失败的补偿表；缺任何一项
-		// 都直接拒绝启动，让自动部署回滚到上一份文件（ADR-0071、ADR-0086）。
+		// 表结构与 schema.sql 对不上时拒绝启动：开发阶段不写迁移，漏掉的列或旧列
+		// 会在运行时让个别接口返回 500，而自动部署只会替换可执行文件（ADR-0096）。
+		// 额度结算还要有在途预留与嵌入计费两列，以及结算失败的补偿表；缺任何一项
+		// 同样拒绝启动（ADR-0071、ADR-0086）。
 		if !setup {
 			checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
-			err = pgStore.CheckQuotaSchema(checkCtx)
+			err = pgStore.CheckSchema(checkCtx)
+			if err == nil {
+				err = pgStore.CheckQuotaSchema(checkCtx)
+			}
 			checkCancel()
 			if err != nil {
 				return err
