@@ -283,9 +283,11 @@ void main() {
     );
     expect(onlyCurrent.materialHits, isEmpty);
 
+    // 问题本身不命中带入的来源，这两条仍要进入上下文：用户点“加入本次回答”
+    // 之后，来源不靠关键词命中才出现（Issue #22）。
     final brought = await service.load(
       ContextRequest(
-        query: '条件概率',
+        query: '矩阵的秩怎么求',
         conversationId: current,
         broughtIdentities: {
           'message:$otherMessage',

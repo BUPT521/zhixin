@@ -69,6 +69,10 @@ class EvidenceService {
   }
 
   /// 回答前检索：候选限制在本次范围里，并排除当前材料页。
+  ///
+  /// 用户从查找结果“加入本次回答”的来源按标识直接读取，不要求命中本次查询，
+  /// 并且排在检索结果之前：这些来源是用户明确指定的，条数很少，不能让关键词
+  /// 排序把它们挤掉（Issue #22）。同一来源同时被检索命中时只保留一份。
   Future<EvidenceBundle> forAnswer({
     required String query,
     required EvidenceScope scope,
@@ -78,8 +82,8 @@ class EvidenceService {
     required DateTime now,
     String? stem,
     String? excludeAttemptId,
-  }) {
-    return _lookup(
+  }) async {
+    final bundle = await _lookup(
       query,
       scope: scope,
       perKindLimit: perKindLimit,
@@ -90,6 +94,38 @@ class EvidenceService {
       stem: stem,
       excludeAttemptId: excludeAttemptId,
     );
+    final brought = await _broughtHits(scope);
+    if (brought.isEmpty) return bundle;
+    final hits = <EvidenceHit>[...brought];
+    final seen = {for (final hit in brought) hit.identity};
+    for (final hit in bundle.hits) {
+      if (seen.add(hit.identity)) hits.add(hit);
+    }
+    final kept = limit == null || hits.length <= limit
+        ? hits
+        : hits.sublist(0, limit);
+    return EvidenceBundle(
+      query: bundle.query,
+      scope: bundle.scope,
+      hits: kept,
+      dropped: bundle.dropped + (hits.length - kept.length),
+      indexFailed: bundle.indexFailed,
+      timings: bundle.timings,
+      crossSessionNotes: bundle.crossSessionNotes,
+    );
+  }
+
+  /// 本轮带入的来源按标识逐条读取当前记录；已删除或页码不存在的跳过。
+  Future<List<EvidenceHit>> _broughtHits(EvidenceScope scope) async {
+    if (!scope.isAnswerContext || scope.broughtIdentities.isEmpty) {
+      return const [];
+    }
+    final hits = <EvidenceHit>[];
+    for (final identity in scope.broughtIdentities) {
+      final hit = await repository.currentByIdentity(identity);
+      if (hit != null) hits.add(hit);
+    }
+    return hits;
   }
 
   Future<EvidenceBundle> _lookup(

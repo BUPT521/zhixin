@@ -9,6 +9,7 @@ import '../../domain/models/evidence.dart';
 import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/question.dart';
+import '../../domain/models/score.dart';
 import '../../domain/rules/embedding.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
@@ -396,6 +397,51 @@ class EvidenceRepository {
       case EvidenceKind.unknown:
         return null;
     }
+  }
+
+  /// 按来源标识读取当前记录，供用户从查找结果“加入本次回答”的来源使用。
+  ///
+  /// 这类来源由用户明确指定，读取不依赖关键词或语义命中：记录已删除、页码
+  /// 不在时返回空，读到的正文与版本始终是库里当前那份。摘要按原文开头填，
+  /// 提示词与界面因此有可显示的摘录。
+  Future<EvidenceHit?> currentByIdentity(String identity) async {
+    final parsed = EvidenceId.tryParse(identity);
+    final primary = parsed?.primaryId;
+    if (parsed == null || primary == null) return null;
+    final kind = switch (parsed.kind) {
+      'material_page' => EvidenceKind.materialPage,
+      'message' => EvidenceKind.message,
+      'question' => EvidenceKind.question,
+      'attempt' => EvidenceKind.answer,
+      _ => null,
+    };
+    final location = switch (kind) {
+      EvidenceKind.materialPage => EvidenceLocation(
+        materialId: primary,
+        pageNo: parsed.pageNo,
+      ),
+      EvidenceKind.message => EvidenceLocation(messageId: primary),
+      EvidenceKind.question => EvidenceLocation(conversationId: primary),
+      EvidenceKind.answer => EvidenceLocation(attemptId: primary),
+      _ => null,
+    };
+    if (kind == null || location == null) return null;
+    final stub = EvidenceHit(
+      kind: kind,
+      identity: identity,
+      title: '',
+      snippet: '',
+      matchedText: '',
+      literal: false,
+      score: Score.one,
+      location: location,
+    );
+    final current = await this.current(stub);
+    if (current == null) return null;
+    if (current.snippet.isNotEmpty) return current;
+    return current.copyWith(
+      snippet: searchSnippet(current.text, const <String>[], limit: 80),
+    );
   }
 
   /// 沿同一道题、同一份材料页或用户选定的目标找齐作答。
