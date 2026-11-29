@@ -1,10 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/plan_service.dart';
+import 'package:zhixin/application/user_failure.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/study_plan_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/domain/models/study_plan.dart';
 
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
@@ -77,5 +80,174 @@ void main() {
     final doneRetry = await service.setStatus(item, PlanItemStatus.done);
     expect(doneRetry.changed, isFalse);
     expect(await rig.engine.headId(rig.raw), doneHead);
+  });
+
+  test('事项可以改标题、归属、说明、截止与预计用时，撤销后整份回到原样', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final policy = TimePolicy(clock: () => DateTime(2026, 11, 10, 10));
+    final service = _service(rig, policy: policy);
+
+    await service.addGoal(title: '线性代数期末');
+    final goalId = (await tasks.goals()).single.id;
+    final item = await tasks.createItem(
+      title: '旧标题',
+      note: '旧说明',
+      dueAt: DateTime(2026, 11, 12),
+      estMinutes: 30,
+    );
+
+    final edited = await service.updateItem(
+      id: item,
+      title: '新标题',
+      goalId: goalId,
+      note: '合上笔记重做第 8 题',
+      dueAt: DateTime(2026, 11, 20),
+      estMinutes: 45,
+    );
+    expect(edited.changed, isTrue);
+    final saved = (await tasks.byId(item))!;
+    expect(saved.title, '新标题');
+    expect(saved.goalId, goalId);
+    expect(saved.note, '合上笔记重做第 8 题');
+    expect(saved.dueAt, DateTime(2026, 11, 20));
+    expect(saved.estMinutes, 45);
+
+    final undone = await rig.revisions.undoCommit(edited.commitId!);
+    expect(undone.applied, isTrue);
+    final restored = (await tasks.byId(item))!;
+    expect(restored.title, '旧标题');
+    expect(restored.goalId, isNull);
+    expect(restored.note, '旧说明');
+    expect(restored.dueAt, DateTime(2026, 11, 12));
+    expect(restored.estMinutes, 30);
+  });
+
+  test('预计用时超出 5–240 分钟时写入前就给出说明', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+    final item = await tasks.createItem(title: '估时超范围');
+    final head = await rig.engine.headId(rig.raw);
+
+    await expectLater(
+      service.updateItem(id: item, title: '估时超范围', estMinutes: 3),
+      throwsA(
+        isA<UserFailure>().having(
+          (error) => error.message,
+          'message',
+          contains('5 到 240'),
+        ),
+      ),
+    );
+    expect(await rig.engine.headId(rig.raw), head, reason: '没有形成提交');
+    expect((await tasks.byId(item))!.estMinutes, isNull);
+  });
+
+  test('删除事项后从安排里消失，撤销删除把它放回来', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+    final item = await tasks.createItem(title: '写错的名称');
+
+    final deleted = await service.deleteItem(item);
+    expect(deleted.changed, isTrue);
+    expect(await tasks.byId(item), isNull);
+    expect((await service.loadOverview()).items, isEmpty);
+
+    final undone = await rig.revisions.undoCommit(deleted.commitId!);
+    expect(undone.applied, isTrue);
+    expect((await tasks.byId(item))?.title, '写错的名称');
+  });
+
+  test('删除事项时已开始的学习场次保留，场次里的事项归属置空', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+    final item = await tasks.createItem(title: '已经开始的一项');
+    await insertRow(rig.raw, 'study_session', {
+      'id': 'session-1',
+      'plan_item_id': item,
+      'started_at': '2026-11-10T09:00:00',
+      'created_at': '2026-11-10T09:00:00',
+      'updated_at': '2026-11-10T09:00:00',
+    });
+
+    await service.deleteItem(item);
+
+    final sessions = await selectRows(rig.raw, 'study_session');
+    expect(sessions, hasLength(1));
+    expect(sessions.single['plan_item_id'], isNull);
+  });
+
+  test('系统学习步骤不能在安排页改或删，并说明原因', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+    final planId = await StudyPlanRepository(rig.db).createWithDrafts(
+      title: '按页学习',
+      drafts: const [
+        StudyStepDraft(title: '第一步', pageFrom: 1, pageTo: 1),
+        StudyStepDraft(title: '第二步', pageFrom: 2, pageTo: 2),
+      ],
+    );
+    final step = (await StudyPlanRepository(rig.db).steps(planId)).first;
+
+    await expectLater(
+      service.updateItem(id: step.id, title: '改名'),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(service.deleteItem(step.id), throwsA(isA<UserFailure>()));
+    expect((await tasks.byId(step.id))?.title, '第一步');
+  });
+
+  test('目标可以改名、改范围与截止，删除后事项保留并变为无归属，撤销后归属恢复', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final policy = TimePolicy(clock: () => DateTime(2026, 11, 10, 10));
+    final service = _service(rig, policy: policy);
+    await service.addGoal(title: '旧目标', scopeText: '旧范围');
+    final goalId = (await tasks.goals()).single.id;
+    final item = await tasks.createItem(title: '目标下的事项', goalId: goalId);
+
+    final edited = await service.updateGoal(
+      id: goalId,
+      title: '新目标',
+      scopeText: '教材第 8 章',
+      dueDate: DateTime(2026, 12, 1),
+    );
+    expect(edited.changed, isTrue);
+    final goal = (await tasks.goals()).single;
+    expect(goal.title, '新目标');
+    expect(goal.scopeText, '教材第 8 章');
+    expect(goal.dueDate, '2026-12-01');
+
+    final deleted = await service.deleteGoal(goalId);
+    expect(deleted.changed, isTrue);
+    expect(await tasks.goals(), isEmpty);
+    expect((await tasks.byId(item))?.goalId, isNull, reason: '事项保留并变为无归属');
+
+    final undone = await rig.revisions.undoCommit(deleted.commitId!);
+    expect(undone.applied, isTrue);
+    expect((await tasks.goals()).single.id, goalId);
+    expect((await tasks.byId(item))?.goalId, goalId, reason: '撤销删除恢复归属');
   });
 }

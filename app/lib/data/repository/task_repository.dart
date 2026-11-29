@@ -351,6 +351,34 @@ class TaskRepository {
     ).writeGenerated((db) => db.setLearningGoalStatus(status.value, stamp, id));
   }
 
+  /// 修改目标的名称、范围与截止日期；状态改动走暂停、恢复与结束。
+  Future<void> updateGoal(
+    String id, {
+    required String title,
+    String? scopeText,
+    DateTime? dueDate,
+    WriteTransaction? transaction,
+  }) async {
+    final stamp = formatDateTime(_clock());
+    await writeExecutor(transaction, _db).writeGenerated(
+      (db) => db.updateLearningGoal(
+        title.trim(),
+        nullableText(scopeText),
+        dueDate == null ? null : formatDate(dueDate),
+        stamp,
+        id,
+      ),
+    );
+  }
+
+  /// 删除一个目标；关联的讨论、事项、材料与系统学习计划保留，归属由外键置空。
+  Future<void> deleteGoal(String id, {WriteTransaction? transaction}) async {
+    await writeExecutor(
+      transaction,
+      _db,
+    ).writeGenerated((db) => db.deleteLearningGoal(id));
+  }
+
   /// 学习事项。`onlyActiveGoals` 只保留无归属或所属目标仍在进行的事项，
   /// 用于“现在”页的推荐；计划页要看到全部，因此默认关闭。
   Future<List<PlanItem>> items({
@@ -520,6 +548,41 @@ class TaskRepository {
       ),
     );
     return id;
+  }
+
+  /// 修改一项事项：名称、说明、归属、截止日期与预计用时整份写入。
+  ///
+  /// 归属传空表示不归属任何目标；说明、截止与预计用时传空表示清除。优先级与
+  /// 状态各有入口，不走这里。
+  Future<void> updateItem(
+    String id, {
+    required String title,
+    String? goalId,
+    String? note,
+    DateTime? dueAt,
+    int? estMinutes,
+    WriteTransaction? transaction,
+  }) async {
+    final stamp = formatDateTime(_clock());
+    await writeExecutor(transaction, _db).writeGenerated(
+      (db) => db.updatePlanItem(
+        title.trim(),
+        nullableText(note),
+        goalId,
+        dueAt == null ? null : formatDateTime(dueAt),
+        estMinutes,
+        stamp,
+        id,
+      ),
+    );
+  }
+
+  /// 删除一项事项；已经开始的场次保留，场次里的事项归属由外键置空。
+  Future<void> deleteItem(String id, {WriteTransaction? transaction}) async {
+    await writeExecutor(
+      transaction,
+      _db,
+    ).writeGenerated((db) => db.deletePlanItem(id));
   }
 
   /// 0 普通、1 优先、2 最高；首页推荐时按它排序。

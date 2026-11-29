@@ -39,7 +39,7 @@ typedef PlanOpenStudyPlan = Future<void> Function(
 ///
 /// 面板把命令交回页面，由 [PlanActions.openItem] 分派；写成枚举之后，增删一条
 /// 命令时编译器会检查分派是否补齐，字符串拼错不会静默变成“什么都不做”。
-enum _ItemCommand { study, source, plan, start, complete }
+enum _ItemCommand { study, source, plan, start, complete, edit, delete }
 
 /// 安排页的写入动作：页签只负责排列界面，对话框、服务调用与回执都走这里。
 ///
@@ -129,6 +129,148 @@ class PlanActions {
         action: '保存目标',
         kind: 'plan_goal_save',
         kept: '目标没有创建',
+      );
+    }
+  }
+
+  /// 修改一项事项的标题、说明、归属、截止日期与预计用时。
+  ///
+  /// 已经建立的系统学习步骤不在这里改：顺序与页码由学习计划决定，入口给一句
+  /// 说明，不再弹一个保存不了的对话框。
+  Future<void> editItem(PlanItem item) async {
+    final data = week;
+    final goals = data == null
+        ? const <LearningGoal>[]
+        : data.goals.where((goal) => goal.active).toList(growable: false);
+    final draft = await showZhixinDialog<ItemDraft>(
+      context: context,
+      builder: (_) => ItemDialog(goals: goals, initial: item),
+    );
+    if (draft == null || !context.mounted) return;
+    try {
+      final result = await AppScope.of(context).study.plan.updateItem(
+        id: item.id,
+        title: draft.title,
+        goalId: draft.goalId,
+        note: draft.note,
+        dueAt: draft.dueAt,
+        estMinutes: draft.minutes,
+      );
+      if (!context.mounted) return;
+      final commitId = result.commitId;
+      if (commitId == null) return;
+      showActionToast(
+        context,
+        '已修改事项',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, commitId),
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      _report(
+        error,
+        stack,
+        action: '修改学习事项',
+        kind: 'plan_item_update',
+        kept: '事项保持原来的内容',
+      );
+    }
+  }
+
+  /// 删除一项事项；由它开始的学习记录保留，提示条提供撤销。
+  Future<void> deleteItem(PlanItem item) async {
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除「${item.title}」',
+      content: const Text('删除后这项事项从安排里消失，由它开始的学习记录与作答保留。可以在提示条里撤销。'),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !context.mounted) return;
+    try {
+      final result = await AppScope.of(context).study.plan.deleteItem(item.id);
+      if (!context.mounted) return;
+      final commitId = result.commitId;
+      if (commitId == null) return;
+      showActionToast(
+        context,
+        '已删除事项',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, commitId),
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      _report(
+        error,
+        stack,
+        action: '删除学习事项',
+        kind: 'plan_item_delete',
+        kept: '事项还在安排里',
+      );
+    }
+  }
+
+  /// 修改目标；暂停、恢复与结束仍走各自的菜单项。
+  Future<void> editGoal(LearningGoal goal) async {
+    final draft = await showGoalDialog(context, initial: goal);
+    if (draft == null || !context.mounted) return;
+    try {
+      final result = await AppScope.of(context).study.plan.updateGoal(
+        id: goal.id,
+        title: draft.title,
+        scopeText: draft.scope,
+        dueDate: draft.dueDate,
+      );
+      if (!context.mounted) return;
+      final commitId = result.commitId;
+      if (commitId == null) return;
+      showActionToast(
+        context,
+        '已修改目标',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, commitId),
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      _report(
+        error,
+        stack,
+        action: '修改目标',
+        kind: 'plan_goal_update',
+        kept: '目标的名称、范围与截止日期保持原样',
+      );
+    }
+  }
+
+  /// 删除目标；已有讨论、事项与材料保留并变为无归属。
+  Future<void> deleteGoal(LearningGoal goal) async {
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除目标「${goal.title}」',
+      content: const Text('这个目标下的讨论、事项与材料会保留，归属变为无归属；系统学习计划也保留。可以在提示条里撤销。'),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !context.mounted) return;
+    try {
+      final result = await AppScope.of(context).study.plan.deleteGoal(goal.id);
+      if (!context.mounted) return;
+      final commitId = result.commitId;
+      if (commitId == null) return;
+      showActionToast(
+        context,
+        '已删除目标',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, commitId),
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      _report(
+        error,
+        stack,
+        action: '删除目标',
+        kind: 'plan_goal_delete',
+        kept: '目标、讨论与事项都还在',
       );
     }
   }
@@ -278,6 +420,23 @@ class PlanActions {
               child: Text(item.isStudyStep ? '完成这一步' : '完成事项'),
             ),
         ];
+        // 独立事项可以改内容或删掉；系统学习步骤由计划决定顺序与页码，不给这两项。
+        final maintenance = <Widget>[
+          if (!item.isStudyStep)
+            forui.FButton(
+              variant: forui.FButtonVariant.outline,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => Navigator.pop(sheetContext, _ItemCommand.edit),
+              child: const Text('编辑事项'),
+            ),
+          if (!item.isStudyStep)
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => Navigator.pop(sheetContext, _ItemCommand.delete),
+              child: const Text('删除事项'),
+            ),
+        ];
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             theme.space.xl,
@@ -347,6 +506,10 @@ class PlanActions {
                 SizedBox(height: context.zhixin.space.gap),
                 Wrap(spacing: 4, runSpacing: 4, children: status),
               ],
+              if (maintenance.isNotEmpty) ...[
+                SizedBox(height: context.zhixin.space.gap),
+                Wrap(spacing: 4, runSpacing: 4, children: maintenance),
+              ],
             ],
           ),
         );
@@ -365,6 +528,10 @@ class PlanActions {
         await setStatus(item, PlanItemStatus.doing);
       case _ItemCommand.complete:
         await setStatus(item, PlanItemStatus.done);
+      case _ItemCommand.edit:
+        await editItem(item);
+      case _ItemCommand.delete:
+        await deleteItem(item);
     }
   }
 

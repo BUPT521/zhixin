@@ -21,6 +21,18 @@ UPDATE learning_goal SET status = :status,
   updated_at = :stamp
 WHERE id = :goalId;
 
+-- 修改目标的名称、范围与截止日期；状态走 setLearningGoalStatus。
+updateLearningGoal:
+UPDATE learning_goal SET title = :title,
+  scope_text = :scopeText,
+  due_date = :dueDate,
+  updated_at = :stamp
+WHERE id = :goalId;
+
+-- 删除一个目标；关联的讨论、事项、材料与系统学习计划保留，归属由外键置空。
+deleteLearningGoal:
+DELETE FROM learning_goal WHERE id = :goalId;
+
 -- 全部目标，当前有效的排在最前，其余按新建时间倒序。
 goals:
 SELECT * FROM learning_goal

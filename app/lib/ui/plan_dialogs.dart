@@ -11,6 +11,13 @@ import 'theme.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_select.dart';
 
+/// 预计用时的下限与上限（分钟），与 `plan_item.est_minutes` 的 CHECK 一致。
+///
+/// 界面上限校验与库里的约束写同一个数：输入超范围时在对话框里说明，不让它落到
+/// 数据库才报一句“事项没有创建”。
+const int planItemMinutesMin = 5;
+const int planItemMinutesMax = 240;
+
 class ItemDraft {
   const ItemDraft({
     required this.title,
@@ -29,10 +36,14 @@ class ItemDraft {
   final int? minutes;
 }
 
+/// 新建或修改一项学习事项；[initial] 非空时按它预填，保存后由调用方整份写入。
 class ItemDialog extends StatefulWidget {
-  const ItemDialog({super.key, required this.goals});
+  const ItemDialog({super.key, required this.goals, this.initial});
 
   final List<LearningGoal> goals;
+
+  /// 要修改的事项；为空表示新建。
+  final PlanItem? initial;
 
   @override
   State<ItemDialog> createState() => _ItemDialogState();
@@ -45,6 +56,20 @@ class _ItemDialogState extends State<ItemDialog> {
   GoalChoice _goal = GoalChoice.unassigned;
   DateTime? _due;
 
+  bool get _editing => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    if (initial == null) return;
+    _title.text = initial.title;
+    _note.text = initial.note ?? '';
+    _minutes.text = initial.estMinutes?.toString() ?? '';
+    _goal = GoalChoice(initial.goalId);
+    _due = initial.dueAt;
+  }
+
   @override
   void dispose() {
     _title.dispose();
@@ -53,11 +78,25 @@ class _ItemDialogState extends State<ItemDialog> {
     super.dispose();
   }
 
+  /// 预计时长的输入问题；没有填写时为空。
+  String? get _minutesError {
+    final text = _minutes.text.trim();
+    if (text.isEmpty) return null;
+    final minutes = int.tryParse(text);
+    if (minutes == null) return '预计时长要填整数分钟';
+    if (minutes < planItemMinutesMin || minutes > planItemMinutesMax) {
+      return '预计时长在 $planItemMinutesMin 到 $planItemMinutesMax 分钟之间';
+    }
+    return null;
+  }
+
+  bool get _canSave => _title.text.trim().isNotEmpty && _minutesError == null;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return ZhixinDialogLayout(
-      title: const Text('新建学习事项'),
+      title: Text(_editing ? '修改学习事项' : '新建学习事项'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -86,9 +125,18 @@ class _ItemDialogState extends State<ItemDialog> {
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
-            control: .managed(controller: _minutes),
+            control: .managed(
+              controller: _minutes,
+              onChange: (_) => setState(() {}),
+            ),
             keyboardType: TextInputType.number,
-            label: const Text('预计时长（分钟，可选）'),
+            label: const Text(
+              '预计时长（分钟，可选，$planItemMinutesMin–$planItemMinutesMax）',
+            ),
+            error: switch (_minutesError) {
+              final message? => Text(message),
+              null => null,
+            },
           ),
           SizedBox(height: theme.space.gap),
           // 截止日期与新建目标用同一套写法：选中之后回显日期，旁边可以清除。
@@ -99,10 +147,14 @@ class _ItemDialogState extends State<ItemDialog> {
                 mainAxisSize: MainAxisSize.min,
                 onPress: () async {
                   final now = AppScope.of(context).timePolicy.now;
+                  final today = DateTime(now.year, now.month, now.day);
+                  // 修改已经过期的截止日期时，先停在原来的日期上，不能选到过去。
                   final picked = await showZhixinDatePicker(
                     context: context,
                     initialDate: _due ?? now,
-                    firstDate: now,
+                    firstDate: _due != null && _due!.isBefore(today)
+                        ? _due!
+                        : today,
                     lastDate: DateTime(now.year + 10, now.month, now.day),
                   );
                   if (context.mounted && picked != null) {
@@ -126,9 +178,8 @@ class _ItemDialogState extends State<ItemDialog> {
         cancelZhixinButton(context),
         forui.FButton(
           mainAxisSize: MainAxisSize.min,
-          onPress: _title.text.trim().isEmpty
-              ? null
-              : () {
+          onPress: _canSave
+              ? () {
                   Navigator.of(context).pop(
                     ItemDraft(
                       title: _title.text.trim(),
@@ -138,7 +189,8 @@ class _ItemDialogState extends State<ItemDialog> {
                       minutes: int.tryParse(_minutes.text.trim()),
                     ),
                   );
-                },
+                }
+              : null,
           child: const Text('保存'),
         ),
       ],

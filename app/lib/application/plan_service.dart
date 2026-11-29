@@ -8,6 +8,7 @@ import 'paged_result.dart';
 import 'plan_search.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'user_failure.dart';
 
 /// 安排页的事项与目标。
 class PlanOverview {
@@ -211,4 +212,105 @@ class PlanService {
     uid: newUuidV7(),
     onDuplicate: (commit) => WriteResult.committed(commit.id),
   );
+
+  /// 修改一项事项的标题、说明、归属、截止日期与预计用时。
+  ///
+  /// 系统学习步骤由学习计划生成，顺序与页码属于计划本身，不在安排页修改；
+  /// 预计用时在写入之前按 5–240 分钟核对，避免落到库里才被 CHECK 拒绝。
+  Future<WriteResult> updateItem({
+    required String id,
+    required String title,
+    String? goalId,
+    String? note,
+    DateTime? dueAt,
+    int? estMinutes,
+  }) {
+    return transactions.run(
+      (txn) async {
+        final current = await tasks.byId(id, transaction: txn);
+        if (current == null) return const WriteResult.skipped('这项事项已不存在');
+        if (current.isStudyStep) {
+          throw UserFailure('系统学习步骤由学习计划生成，不能在安排页修改');
+        }
+        _checkMinutes(estMinutes);
+        await tasks.updateItem(
+          id,
+          title: title,
+          goalId: goalId,
+          note: note,
+          dueAt: dueAt,
+          estMinutes: estMinutes,
+          transaction: txn,
+        );
+        return txn.result();
+      },
+      label: '修改学习事项',
+      uid: newUuidV7(),
+      onDuplicate: (commit) => WriteResult.committed(commit.id),
+    );
+  }
+
+  /// 删除一项事项；由它开始的学习记录保留，撤销这次删除会把事项放回来。
+  Future<WriteResult> deleteItem(String id) => transactions.run(
+    (txn) async {
+      final current = await tasks.byId(id, transaction: txn);
+      if (current == null) return const WriteResult.skipped('这项事项已不存在');
+      if (current.isStudyStep) {
+        throw UserFailure('系统学习步骤不能删除；完成这一步会推进计划进度');
+      }
+      await tasks.deleteItem(id, transaction: txn);
+      return txn.result();
+    },
+    label: '删除学习事项',
+    uid: newUuidV7(),
+    onDuplicate: (commit) => WriteResult.committed(commit.id),
+  );
+
+  /// 修改目标的名称、范围与截止日期；暂停、恢复与结束仍走各自的入口。
+  Future<WriteResult> updateGoal({
+    required String id,
+    required String title,
+    String? scopeText,
+    DateTime? dueDate,
+  }) {
+    return transactions.run(
+      (txn) async {
+        final goal = await tasks.goalById(id, transaction: txn);
+        if (goal == null) throw UserFailure('未找到这个目标');
+        await tasks.updateGoal(
+          id,
+          title: title,
+          scopeText: scopeText,
+          dueDate: dueDate,
+          transaction: txn,
+        );
+        return txn.result();
+      },
+      label: '修改目标',
+      uid: newUuidV7(),
+      onDuplicate: (commit) => WriteResult.committed(commit.id),
+    );
+  }
+
+  /// 删除一个目标；关联的讨论、事项、材料与系统学习计划保留并变为无归属，
+  /// 撤销这次删除会把目标放回来，已保留的内容重新归属。
+  Future<WriteResult> deleteGoal(String id) => transactions.run(
+    (txn) async {
+      final goal = await tasks.goalById(id, transaction: txn);
+      if (goal == null) return const WriteResult.skipped('这个目标已不存在');
+      await tasks.deleteGoal(id, transaction: txn);
+      return txn.result();
+    },
+    label: '删除目标',
+    uid: newUuidV7(),
+    onDuplicate: (commit) => WriteResult.committed(commit.id),
+  );
+
+  /// 预计用时只接受 5–240 分钟；没有填写时为空。
+  static void _checkMinutes(int? minutes) {
+    if (minutes == null) return;
+    if (minutes < 5 || minutes > 240) {
+      throw const UserFailure('预计时长在 5 到 240 分钟之间');
+    }
+  }
 }

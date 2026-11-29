@@ -14114,6 +14114,40 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Future<int> updatePlanItem(
+    String title,
+    String? note,
+    String? goalId,
+    String? dueAt,
+    int? estMinutes,
+    String stamp,
+    String itemId,
+  ) {
+    return customUpdate(
+      'UPDATE plan_item SET title = ?1, note = ?2, goal_id = ?3, due_at = ?4, est_minutes = ?5, updated_at = ?6 WHERE id = ?7',
+      variables: [
+        Variable<String>(title),
+        Variable<String>(note),
+        Variable<String>(goalId),
+        Variable<String>(dueAt),
+        Variable<int>(estMinutes),
+        Variable<String>(stamp),
+        Variable<String>(itemId),
+      ],
+      updates: {this.planItems},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> deletePlanItem(String itemId) {
+    return customUpdate(
+      'DELETE FROM plan_item WHERE id = ?1',
+      variables: [Variable<String>(itemId)],
+      updates: {this.planItems},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
   Future<int> setPlanItemPriority(int priority, String stamp, String itemId) {
     return customUpdate(
       'UPDATE plan_item SET priority = ?1, updated_at = ?2 WHERE id = ?3',
@@ -14878,6 +14912,36 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       ],
       updates: {this.learningGoals},
       updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> updateLearningGoal(
+    String title,
+    String? scopeText,
+    String? dueDate,
+    String stamp,
+    String goalId,
+  ) {
+    return customUpdate(
+      'UPDATE learning_goal SET title = ?1, scope_text = ?2, due_date = ?3, updated_at = ?4 WHERE id = ?5',
+      variables: [
+        Variable<String>(title),
+        Variable<String>(scopeText),
+        Variable<String>(dueDate),
+        Variable<String>(stamp),
+        Variable<String>(goalId),
+      ],
+      updates: {this.learningGoals},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> deleteLearningGoal(String goalId) {
+    return customUpdate(
+      'DELETE FROM learning_goal WHERE id = ?1',
+      variables: [Variable<String>(goalId)],
+      updates: {this.learningGoals},
+      updateKind: UpdateKind.delete,
     );
   }
 

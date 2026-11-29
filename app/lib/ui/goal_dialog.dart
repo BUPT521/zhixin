@@ -2,13 +2,14 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
 import 'date_time_dialogs.dart';
 import 'format.dart';
 import 'theme.dart';
 import 'zhixin_dialog.dart';
 
-/// 新建目标的一次输入。
+/// 新建或修改目标的一次输入。
 class GoalDraft {
   const GoalDraft({required this.title, this.scope, this.dueDate});
 
@@ -17,16 +18,21 @@ class GoalDraft {
   final DateTime? dueDate;
 }
 
-/// 创建目标时不改变其他目标的状态。
-Future<GoalDraft?> showGoalDialog(BuildContext context) {
+/// 创建目标时不改变其他目标的状态；[initial] 非空时按它预填，保存后整份写入。
+Future<GoalDraft?> showGoalDialog(
+  BuildContext context, {
+  LearningGoal? initial,
+}) {
   return showZhixinDialog<GoalDraft>(
     context: context,
-    builder: (_) => const _GoalDialog(),
+    builder: (_) => _GoalDialog(initial: initial),
   );
 }
 
 class _GoalDialog extends StatefulWidget {
-  const _GoalDialog();
+  const _GoalDialog({this.initial});
+
+  final LearningGoal? initial;
 
   @override
   State<_GoalDialog> createState() => _GoalDialogState();
@@ -36,6 +42,18 @@ class _GoalDialogState extends State<_GoalDialog> {
   final _title = TextEditingController();
   final _scope = TextEditingController();
   DateTime? _due;
+
+  bool get _editing => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    if (initial == null) return;
+    _title.text = initial.title;
+    _scope.text = initial.scopeText ?? '';
+    _due = initial.dueDate == null ? null : DateTime.tryParse(initial.dueDate!);
+  }
 
   @override
   void dispose() {
@@ -47,7 +65,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   @override
   Widget build(BuildContext context) {
     return ZhixinDialogLayout(
-      title: const Text('新建学习目标'),
+      title: Text(_editing ? '修改学习目标' : '新建学习目标'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -73,10 +91,14 @@ class _GoalDialogState extends State<_GoalDialog> {
                 mainAxisSize: MainAxisSize.min,
                 onPress: () async {
                   final now = AppScope.of(context).timePolicy.now;
+                  final today = DateTime(now.year, now.month, now.day);
+                  // 修改已经过期的截止日期时，先停在原来的日期上，不能选到过去。
                   final picked = await showZhixinDatePicker(
                     context: context,
                     initialDate: _due ?? now,
-                    firstDate: now,
+                    firstDate: _due != null && _due!.isBefore(today)
+                        ? _due!
+                        : today,
                     lastDate: DateTime(now.year + 10, now.month, now.day),
                   );
                   if (context.mounted && picked != null) {

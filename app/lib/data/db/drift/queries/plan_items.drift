@@ -185,6 +185,23 @@ insertPlanItem:
 INSERT INTO plan_item (id, goal_id, conversation_id, title, note, due_at, est_minutes, status, source, origin_json, created_at, updated_at)
 VALUES (:id, :goalId, :conversationId, :title, :note, :dueAt, :estMinutes, :status, :source, :origin, :stamp, :stamp);
 
+-- 修改事项的标题、说明、归属、截止日期与预计用时。
+--
+-- 优先级走 setPlanItemPriority，状态走各状态入口，避免一次改动形成两条提交。
+-- 归属传空表示不归属任何目标；说明、截止与预计用时传空表示清除。
+updatePlanItem:
+UPDATE plan_item SET title = :title,
+  note = :note,
+  goal_id = :goalId,
+  due_at = :dueAt,
+  est_minutes = :estMinutes,
+  updated_at = :stamp
+WHERE id = :itemId;
+
+-- 删除一项事项；已开始的学习场次保留，场次里的事项归属由外键置空。
+deletePlanItem:
+DELETE FROM plan_item WHERE id = :itemId;
+
 setPlanItemPriority:
 UPDATE plan_item SET priority = :priority,
   updated_at = :stamp

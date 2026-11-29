@@ -447,6 +447,16 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                 label: '取消优先',
                 onSelected: () => widget.actions.setPriority(item, 0),
               ),
+            if (!item.isStudyStep)
+              ZhixinMenuItem(
+                label: '编辑事项',
+                onSelected: () => widget.actions.editItem(item),
+              ),
+            if (!item.isStudyStep)
+              ZhixinMenuItem(
+                label: '删除事项',
+                onSelected: () => widget.actions.deleteItem(item),
+              ),
           ],
         ),
       ),
