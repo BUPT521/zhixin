@@ -28,6 +28,37 @@ void main() {
     expect(iconTheme.data.color, zhixinForuiTheme.colors.primary);
   });
 
+  testWidgets('启动等待页停在启动图的底色与幼苗上，不再转圈', (tester) async {
+    await tester.pumpWidget(
+      forui.FTheme(
+        data: zhixinForuiTheme,
+        child: const MaterialApp(home: Scaffold(body: StartupSplash())),
+      ),
+    );
+
+    // 位置与尺寸都按原生启动图算：同一株幼苗画在页面底色正中。
+    expect(
+      tester.widget<ZhixinMark>(find.byType(ZhixinMark)).size,
+      StartupSplash.markHeight,
+    );
+    expect(
+      tester
+          .widget<ColoredBox>(
+            find
+                .descendant(
+                  of: find.byType(StartupSplash),
+                  matching: find.byType(ColoredBox),
+                )
+                .first,
+          )
+          .color,
+      zhixinForuiTheme.extension<ZhixinTheme>().colors.surface,
+    );
+    // 启动不再露出转圈：原先这一处用 PageLoading。
+    expect(find.byType(forui.FCircularProgress), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('骨架卡片里按高度摆出标题、正文与标签的灰条', (tester) async {
     Future<int> barsIn(double rowHeight) async {
       await tester.pumpWidget(

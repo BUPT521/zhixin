@@ -697,10 +697,10 @@ class LoadMoreFooter extends StatelessWidget {
   );
 }
 
-/// 没有版面可以占位的等待所用的圈：应用启动、相机预览与照片解码。
+/// 没有版面可以占位的等待所用的圈：相机预览与照片解码。
 ///
-/// 页面首读一律用 [ListSkeleton]，读完原位换成内容；只有上面这三处等待的
-/// 内容还没有形状，才居中转圈。
+/// 页面首读一律用 [ListSkeleton]，读完原位换成内容；应用启动用 [StartupSplash]，
+/// 只有上面这两处等待的内容还没有形状，才居中转圈。
 ///
 /// 圈定在 [diameter]：Forui 的 `FCircularProgress` 默认取正文字号，手机上只有
 /// 18，看上去只是一个图标，读不出“正在读取”。按钮、列表行与照片上的指示仍用
@@ -718,6 +718,28 @@ class PageLoading extends StatelessWidget {
       style: .delta(
         iconStyle: .delta(size: diameter, color: context.zhixin.colors.primary),
       ),
+    ),
+  );
+}
+
+/// 应用启动时的等待页：底色与那株幼苗都按原生启动图画，看上去只是启动图多停了一会儿。
+///
+/// 第一帧最多压一秒半（`firstFrameLimit`），开库比这更慢时才露出这一页，所以它
+/// 要紧接在启动图后面，不能先转一圈再进首页。底色取页面底色，原生启动图也是
+/// 纯白与纯黑；幼苗的高度按 Android 12 及以上的启动图算，那一版把 108 见方的
+/// 矢量画到 288 见方，幼苗在其中占 56，画出来就是 [markHeight]，位置取屏幕正中。
+/// 首页出现时底色不变，只有内容从中间排开。
+class StartupSplash extends StatelessWidget {
+  const StartupSplash({super.key});
+
+  /// 幼苗的高度，与原生启动图里的大小相同：288 见方的启动图乘上幼苗占的 56/108。
+  static const double markHeight = 288 * 56 / 108;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.expand(
+    child: ColoredBox(
+      color: context.zhixin.colors.surface,
+      child: const Center(child: ZhixinMark(size: markHeight)),
     ),
   );
 }
