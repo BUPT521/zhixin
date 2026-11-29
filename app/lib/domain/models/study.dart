@@ -133,7 +133,7 @@ class PlanItem {
   final DateTime? dueAt;
   final int? estMinutes;
 
-  /// 0 普通、1 优先、2 最高；容量不足时按它排序。
+  /// 0 普通、1 优先、2 最高；安排列表与“接下来”按它排序。
   final int priority;
 
   final PlanItemStatus status;

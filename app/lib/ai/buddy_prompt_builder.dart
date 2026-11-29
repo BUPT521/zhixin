@@ -324,6 +324,22 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
                 : text.format('system.plan_due', {
                     'date': formatDateTime(item.dueAt!),
                   }),
+            // 优先顺序与预计用时是排先后要用的依据（00 第 4 章 R3），
+            // 没有填写的项留空，不写成 0 分钟或普通优先来占位。
+            'priority': switch (item.priority) {
+              2 => text.format('system.plan_priority', {
+                'label': text['system.plan_priority_high'],
+              }),
+              1 => text.format('system.plan_priority', {
+                'label': text['system.plan_priority_normal'],
+              }),
+              _ => '',
+            },
+            'minutes': item.estMinutes == null
+                ? ''
+                : text.format('system.plan_minutes', {
+                    'minutes': '${item.estMinutes}',
+                  }),
           }),
         );
       }

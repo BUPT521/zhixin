@@ -78,6 +78,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('设为优先之后排在前面，“接下来”也换成这一项', (tester) async {
+    await openApp(tester, clock: () => DateTime(2026, 11, 10, 10));
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(
+        title: '截止最近的普通项',
+        dueAt: DateTime(2026, 11, 11, 9),
+      );
+      final top = await scope!.testing.tasks.createItem(
+        title: '最高优先的一项',
+        dueAt: DateTime(2026, 11, 25, 9),
+      );
+      await scope!.study.plan.setPriority(top, 2);
+    });
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await tester.tap(find.text('事项'));
+    await settle(tester);
+
+    // 同一状态内先按优先顺序：最高优先排在截止更早的普通项前面。
+    expect(
+      tester.getTopLeft(find.text('最高优先的一项')).dy,
+      lessThan(tester.getTopLeft(find.text('截止最近的普通项')).dy),
+    );
+
+    await tester.tap(find.text('现在').last);
+    await settle(tester);
+    expect(find.text('接下来'), findsOneWidget);
+    // “接下来”只放一条：优先顺序最高的这一项，另一条不占这张卡。
+    expect(find.text('最高优先的一项'), findsOneWidget);
+    expect(find.text('截止最近的普通项'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('删除事项前先确认，删除之后可以在提示条里撤销', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {

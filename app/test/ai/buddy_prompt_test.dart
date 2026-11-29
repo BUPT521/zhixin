@@ -287,6 +287,34 @@ void main() {
     expect(prompt, contains('放缩方向还不确定'));
   });
 
+  test('安排上下文带上优先顺序与预计用时', () async {
+    final prompt = buildBuddySystemPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 7, 20),
+        mode: BuddyMode.plan,
+        openItems: [
+          PlanItem(
+            id: 'item-1',
+            title: '重做第 8 题',
+            dueAt: DateTime(2026, 11, 8, 9),
+            estMinutes: 45,
+            priority: 2,
+          ),
+          PlanItem(id: 'item-2', title: '整理笔记', priority: 1),
+          PlanItem(id: 'item-3', title: '随便看看'),
+        ],
+      ),
+    );
+    // 排先后要用的两项依据都进提示词；没有填写的不写成 0 分钟或普通优先。
+    expect(prompt, contains('；优先：最高优先'));
+    expect(prompt, contains('；优先：优先'));
+    expect(prompt, contains('；预计用时：45 分钟'));
+    expect(prompt, contains('重做第 8 题'));
+    expect(prompt, contains('随便看看'));
+    expect(prompt, isNot(contains('预计用时：0 分钟')));
+    expect(prompt, isNot(contains('；优先：普通')));
+  });
+
   test('提示词按请求类型说明工具用途，不再写数据块', () async {
     final chat = buildBuddySystemPrompt(
       BuddyContext(now: DateTime(2026, 11, 7, 20), mode: BuddyMode.chat),

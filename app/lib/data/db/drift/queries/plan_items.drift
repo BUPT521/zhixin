@@ -63,7 +63,7 @@ FROM plan_item p
 WHERE p.study_plan_id IN (SELECT value FROM json_each(:planIds))
 ORDER BY p.study_plan_id, p.seq, p.id;
 
--- 事项列表：进行中的排在前面，再按截止时间排。
+-- 事项列表：进行中的排在前面，同一状态内先按优先顺序，再按截止时间排。
 --
 -- 不带材料来源文件名，是因为事项列表页不显示它；需要的地方用下面的
 -- 单条查询与批量查询。
@@ -83,6 +83,7 @@ ORDER BY
     WHEN p.status = :deferredStatus THEN 2
     WHEN p.status = :doneStatus THEN 3
     ELSE 4 END,
+  p.priority DESC,
   p.due_at IS NULL, p.due_at, p.id DESC;
 
 -- 单条事项，带材料来源文件名。
@@ -163,7 +164,8 @@ WHERE (:goalId = '' OR p.goal_id = :goalId)
     (p.due_at IS NOT NULL AND p.due_at >= :dayStart AND p.due_at < :dayEnd))
 ORDER BY p.due_at IS NULL, p.due_at DESC, p.id DESC;
 
--- 待办里截止最近的一条；所属目标已暂停的事项不参与推荐。
+-- 待办里接下来该做的一条：先看优先顺序，同一优先顺序再看截止最近；
+-- 所属目标已暂停的事项不参与推荐。
 nextDueItem:
 SELECT p.*,
   (SELECT m.source_file_name FROM study_plan sp
@@ -173,7 +175,7 @@ FROM plan_item p
 LEFT JOIN learning_goal g ON g.id = p.goal_id
 WHERE p.status IN (:todoStatus, :doingStatus)
   AND (p.goal_id IS NULL OR g.status = :activeStatus)
-ORDER BY p.due_at IS NULL, p.due_at, p.id
+ORDER BY p.priority DESC, p.due_at IS NULL, p.due_at, p.id
 LIMIT 1;
 
 bindTaskConversation:

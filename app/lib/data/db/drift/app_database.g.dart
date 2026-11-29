@@ -13769,7 +13769,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String doneStatus,
   ) {
     return customSelect(
-      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p LEFT JOIN learning_goal AS g ON g.id = p.goal_id WHERE(?1 = 0 OR p.status IN (?2, ?3))AND(?4 = 0 OR p.goal_id IS NULL OR g.status = ?5)ORDER BY CASE WHEN ?6 = 0 THEN 0 WHEN p.status = ?3 THEN 0 WHEN p.status = ?2 THEN 1 WHEN p.status = ?7 THEN 2 WHEN p.status = ?8 THEN 3 ELSE 4 END, p.due_at IS NULL, p.due_at, p.id DESC',
+      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p LEFT JOIN learning_goal AS g ON g.id = p.goal_id WHERE(?1 = 0 OR p.status IN (?2, ?3))AND(?4 = 0 OR p.goal_id IS NULL OR g.status = ?5)ORDER BY CASE WHEN ?6 = 0 THEN 0 WHEN p.status = ?3 THEN 0 WHEN p.status = ?2 THEN 1 WHEN p.status = ?7 THEN 2 WHEN p.status = ?8 THEN 3 ELSE 4 END, p.priority DESC, p.due_at IS NULL, p.due_at, p.id DESC',
       variables: [
         Variable<int>(openOnly),
         Variable<String>(todoStatus),
@@ -14028,7 +14028,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String? activeStatus,
   ) {
     return customSelect(
-      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p LEFT JOIN learning_goal AS g ON g.id = p.goal_id WHERE p.status IN (?1, ?2) AND(p.goal_id IS NULL OR g.status = ?3)ORDER BY p.due_at IS NULL, p.due_at, p.id LIMIT 1',
+      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p LEFT JOIN learning_goal AS g ON g.id = p.goal_id WHERE p.status IN (?1, ?2) AND(p.goal_id IS NULL OR g.status = ?3)ORDER BY p.priority DESC, p.due_at IS NULL, p.due_at, p.id LIMIT 1',
       variables: [
         Variable<String>(todoStatus),
         Variable<String>(doingStatus),

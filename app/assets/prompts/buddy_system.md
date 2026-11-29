@@ -300,7 +300,7 @@ citations 只在依据了下面材料原文时提交，quote 必须逐字摘录�
 
 ## system.plan_line
 
-- id={{id}} {{title}}{{note}}{{due}}
+- id={{id}} {{title}}{{note}}{{due}}{{priority}}{{minutes}}
 
 ## system.plan_note
 
@@ -309,6 +309,22 @@ citations 只在依据了下面材料原文时提交，quote 必须逐字摘录�
 ## system.plan_due
 
 ；截止：{{date}}
+
+## system.plan_priority
+
+；优先：{{label}}
+
+## system.plan_priority_high
+
+最高优先
+
+## system.plan_priority_normal
+
+优先
+
+## system.plan_minutes
+
+；预计用时：{{minutes}} 分钟
 
 ## system.recent_attempts
 

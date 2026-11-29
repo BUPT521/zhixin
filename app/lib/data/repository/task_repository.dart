@@ -585,7 +585,7 @@ class TaskRepository {
     ).writeGenerated((db) => db.deletePlanItem(id));
   }
 
-  /// 0 普通、1 优先、2 最高；首页推荐时按它排序。
+  /// 0 普通、1 优先、2 最高；安排列表与首页推荐按它排序。
   Future<void> setPriority(
     String id,
     int priority, {

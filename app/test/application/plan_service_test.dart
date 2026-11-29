@@ -193,6 +193,40 @@ void main() {
     expect(sessions.single['plan_item_id'], isNull);
   });
 
+  test('安排列表与“接下来”先按优先顺序、再按截止日期排', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+    final near = await tasks.createItem(
+      title: '截止最近的普通项',
+      dueAt: DateTime(2026, 11, 11, 9),
+    );
+    final far = await tasks.createItem(
+      title: '截止较晚的普通项',
+      dueAt: DateTime(2026, 11, 20, 9),
+    );
+    final top = await tasks.createItem(
+      title: '最高优先但截止较晚',
+      dueAt: DateTime(2026, 11, 25, 9),
+    );
+    await service.setPriority(top, 2);
+    await service.setPriority(near, 1);
+
+    final overview = await service.loadOverview();
+    expect(overview.items.map((item) => item.title).toList(), [
+      '最高优先但截止较晚',
+      '截止最近的普通项',
+      '截止较晚的普通项',
+    ]);
+    // “接下来”先挑优先顺序最高的，再看截止最近的。
+    expect((await tasks.nextDue())!.title, '最高优先但截止较晚');
+    expect({for (final item in overview.items) item.id}, {top, near, far});
+  });
+
   test('系统学习步骤不能在安排页改或删，并说明原因', () async {
     final rig = await openTestRigWithUndoRules();
     addTearDown(rig.close);
