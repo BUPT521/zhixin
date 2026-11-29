@@ -8,12 +8,17 @@ import 'theme.dart';
 /// 原来的页面直接 showDialog + AlertDialog，标题、正文与操作按钮由 Material
 /// 排；改成 showFDialog + [ZhixinDialogLayout] 之后，遮罩、进出动画、圆角与
 /// 按钮都跟页面共用 Forui 主题。返回值与 Navigator.pop 传的值一致。
+///
+/// [barrierDismissible] 为假时点遮罩不关闭对话框，只留按钮这一个出口；同意
+/// 对话框用它，避免没读完就关掉。
 Future<T?> showZhixinDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  bool barrierDismissible = true,
 }) {
   return forui.showFDialog<T>(
     context: context,
+    barrierDismissible: barrierDismissible,
     builder: (context, style, animation) => forui.FDialog(
       animation: animation,
       builder: (context, style) => builder(context),

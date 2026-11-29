@@ -18,10 +18,11 @@ import 'zhixin_segmented.dart';
 
 /// 首次启动引导：登录或注册、选择外观两步。
 ///
-/// 用户须知与隐私政策不占一步：进入应用直接看到登录页，点登录、注册或找回密码
-/// 时用 [showOnboardingConsent] 询问，同意之前不发出任何网络请求，匿名上报与
-/// 更新检查等引导完成、同意之后才执行。不同意时进入纯本机模式，直接跳到外观
-/// 这一步。当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
+/// 用户须知与隐私政策不占一步：进入应用先在登录页上弹同意对话框，同意之前不
+/// 发出任何网络请求，匿名上报与更新检查等引导完成、同意之后才执行；同意之后
+/// 可以登录，也可以点“先在本机用”不登录进入外观这一步。
+///
+/// 当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
 /// 文件；第一次登录换本机空间、整棵界面重建之后，新的页面按登录态把登录这一步
 /// 补成已完成，不会退回去重新登录。
 ///
@@ -53,7 +54,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   void initState() {
     super.initState();
     // 进入应用先问一次须知：登录、注册与找回密码都要在同意之后才能发出请求。
-    // 关掉对话框不算同意，仍可点“先在本机用”，之后再点登录会重新问一次。
+    // 对话框不能点外面或按返回键关掉，选“暂时退出”结束应用。
     WidgetsBinding.instance.addPostFrameCallback((_) => _askConsentOnEntry());
   }
 
@@ -145,20 +146,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   /// 登录、注册与找回密码之前的同意；同意过当前版本就直接放行。
   ///
-  /// 进入应用时先调用一次；对话框里选“仅在本机使用”时与“先在本机用”同样处理：
-  /// 记下只在本机使用，直接到外观这一步。
+  /// 进入应用时已经弹过一次，正常走到这里都已经同意；选“暂时退出”会结束
+  /// 应用，拿到的假值只是让这次动作停下。
   Future<bool> _ensureConsent() async {
     if (_controller.record.consentCurrent) return true;
     try {
-      final agreed = await ensureOnboardingConsent(
-        context,
-        controller: _controller,
-      );
-      if (!agreed && _controller.declined && mounted) {
-        await _completeTelemetry(AppScope.of(context), enabled: false);
-        await _controller.useLocally();
-      }
-      return agreed;
+      return await ensureOnboardingConsent(context, controller: _controller);
     } catch (error, stack) {
       if (!mounted) return false;
       setState(() {

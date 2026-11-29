@@ -26,7 +26,7 @@ import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
 import '../support/telemetry.dart';
 
-/// 首次启动引导的两步流程：登录页作首屏、进入时的同意对话框、本机模式、
+/// 首次启动引导的两步流程：登录页作首屏、进入时的同意对话框、退出应用、
 /// 外观、老用户与版本升级。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -223,12 +223,26 @@ void main() {
     await settle(tester);
   }
 
-  /// 关掉进入应用时弹出的同意对话框：不写状态，回到登录页。
-  Future<void> dismissConsent(WidgetTester tester) async {
+  /// 点“暂时退出”：这次不写状态，只向平台要一次结束应用。
+  Future<void> exitInConsent(WidgetTester tester) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        calls.add(call.method);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
     await pumpUntil(tester, find.text('用户须知与隐私政策'));
-    await tester.binding.handlePopRoute();
+    await tester.tap(find.widgetWithText(forui.FButton, '暂时退出'));
     await settle(tester);
-    expect(find.text('用户须知与隐私政策'), findsNothing, reason: '对话框已经关掉');
+    expect(calls, contains('SystemNavigator.pop'), reason: '暂时退出结束应用');
   }
 
   /// 等匿名统计的首次说明状态写完；同意之后它跟文件写入一起完成。
@@ -295,27 +309,59 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('关掉对话框之后点登录会再问一次', (tester) async {
+  testWidgets('点外面与返回键都关不掉同意对话框', (tester) async {
     await openApp(tester);
-    await dismissConsent(tester);
-
-    await enterCredentials(tester, email: 'first@example.com');
-    await tester.tap(find.widgetWithText(forui.FButton, '登录'));
     await pumpUntil(tester, find.text('用户须知与隐私政策'));
-    expect(server.loginRequests, 0, reason: '同意之前不发登录请求');
-    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+    expect(find.text('用户须知与隐私政策'), findsOneWidget, reason: '点外面不关');
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('用户须知与隐私政策'), findsOneWidget, reason: '返回键也不关');
+    expect(
+      find.widgetWithText(forui.FButton, '暂时退出'),
+      findsOneWidget,
+      reason: '另一个出口是暂时退出',
+    );
+
+    await tester.runAsync(() async {
+      final record = await OnboardingStore(directory.path).read();
+      expect(record.termsVersion, 0, reason: '没有回答就不写状态');
+      expect(record.completed, isFalse);
+    });
+  });
+
+  testWidgets('暂时退出结束应用，这次不写同意也不写拒绝', (tester) async {
+    await openApp(tester);
+    await exitInConsent(tester);
+
+    expect(server.actives, isEmpty, reason: '退出之前不上报匿名活跃');
+    expect(updateChecks, 0, reason: '退出之前不检查更新');
+    await tester.runAsync(() async {
+      final record = await OnboardingStore(directory.path).read();
+      expect(record.completed, isFalse);
+      expect(record.agreed, isFalse);
+      expect(record.termsVersion, 0, reason: '下次启动重新询问');
+      expect(
+        await TelemetryStore(filesDir: directory.path).noticeSeen(),
+        isFalse,
+        reason: '退出之前不写匿名统计的首次说明状态',
+      );
+    });
   });
 
   testWidgets('先在本机用直接到外观，返回回到登录页', (tester) async {
     await openApp(tester);
-    await dismissConsent(tester);
+    await agreeInConsent(tester);
 
     await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
     await pumpUntil(tester, find.text('选择外观'));
     await tester.runAsync(() async {
       final record = await OnboardingStore(directory.path).read();
       expect(record.stage, OnboardingStage.appearance);
-      expect(record.agreed, isFalse, reason: '先在本机用记的是回答过，不是同意');
+      expect(record.agreed, isTrue, reason: '先在本机用只是这次不登录，同意状态不动');
       expect(record.termsVersion, kTermsVersion);
     });
 
@@ -326,7 +372,7 @@ void main() {
 
   testWidgets('底部上一步回到登录页，主操作仍然一步一页', (tester) async {
     await openApp(tester);
-    await dismissConsent(tester);
+    await agreeInConsent(tester);
     expect(find.text('登录或注册'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
@@ -344,7 +390,7 @@ void main() {
 
   testWidgets('左右划动与底栏同一套整页滑动', (tester) async {
     await openApp(tester);
-    await dismissConsent(tester);
+    await agreeInConsent(tester);
 
     /// 在步骤内容的上缘开始一次横拖：那里只有标题或标记，不和表单抢手势。
     Future<TestGesture> startSwipe({double x = 60}) async {
@@ -389,7 +435,7 @@ void main() {
 
   testWidgets('点步骤点可以直接到外观，也可以点回来', (tester) async {
     await openApp(tester);
-    await dismissConsent(tester);
+    await agreeInConsent(tester);
 
     await tester.tap(find.byKey(const ValueKey('onboarding-step-1')));
     await pumpUntil(tester, find.text('选择外观'));
@@ -404,29 +450,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('onboarding-step-0')));
     await settle(tester);
     expect(find.text('登录或注册'), findsOneWidget, reason: '点回来');
-  });
-
-  testWidgets('选仅在本机使用进入本机模式，不调用上报与更新检查', (tester) async {
-    await openApp(tester);
-    await pumpUntil(tester, find.text('用户须知与隐私政策'));
-
-    await tester.tap(find.widgetWithText(forui.FButton, '仅在本机使用'));
-    await pumpUntil(tester, find.text('选择外观'));
-
-    await tester.tap(find.widgetWithText(forui.FButton, '完成'));
-    await pumpUntil(tester, find.byType(HomeShell));
-    await settle(tester);
-
-    expect(server.actives, isEmpty, reason: '不同意时不上报匿名活跃');
-    expect(updateChecks, 0, reason: '不同意时不检查更新');
-    await tester.runAsync(() async {
-      final record = await OnboardingStore(directory.path).read();
-      expect(record.completed, isTrue);
-      expect(record.agreed, isFalse);
-      final telemetry = TelemetryStore(filesDir: directory.path);
-      expect(await telemetry.noticeSeen(), isTrue);
-      expect(await telemetry.enabled(), isFalse);
-    });
   });
 
   testWidgets('同意对话框里关掉匿名统计，同意的值写进首次说明状态', (tester) async {

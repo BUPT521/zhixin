@@ -611,7 +611,7 @@ class _AccountPageState extends State<AccountPage> {
 
   List<Widget> _loggedOut(BuildContext context) {
     final theme = context.zhixin;
-    // 本机模式（首次启动时选了“不同意”）下不提供登录入口：登录会把内容发到
+    // 同意状态没有写进设备文件时（本机模式）不提供登录入口：登录会把内容发到
     // 服务端，先要把用户须知与隐私政策同意回来。
     if (!AppScope.of(context).networkAllowed) return _localModeOnly(context);
     return [
@@ -726,7 +726,7 @@ class _AccountPageState extends State<AccountPage> {
       SectionHeading(
         title: '登录或注册',
         first: !_spacesAbove && _notice == null,
-        subtitle: '首次启动时选择了仅在本机使用；同意用户须知与隐私政策之后才能登录。',
+        subtitle: '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
       ),
       forui.FCard(
         child: Padding(

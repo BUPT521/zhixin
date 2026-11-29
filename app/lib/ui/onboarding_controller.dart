@@ -95,9 +95,6 @@ class OnboardingController extends ChangeNotifier {
   /// 当前是否同意用户须知与隐私政策。
   bool get agreed => _record.agreed;
 
-  /// 已经回答过当前版本、选了只在本机使用。
-  bool get declined => _record.termsVersion >= kTermsVersion && !_record.agreed;
-
   /// 联网功能是否可用：同意过当前版本之后才会启动匿名上报与更新检查。
   bool get networkAllowed => _record.consentCurrent;
 
@@ -120,7 +117,10 @@ class OnboardingController extends ChangeNotifier {
   Future<void> acceptTerms() =>
       _write(_record.copyWith(termsVersion: kTermsVersion, agreed: true));
 
-  /// 不同意：记下已经回答过当前版本，联网功能保持关闭。
+  /// 记下“回答过当前版本、没有同意”，联网功能保持关闭。
+  ///
+  /// 同意对话框里只有同意与结束应用两条路，这个方法用在同意状态写不进去、
+  /// 用户直接点“先在本机用”的异常路径上。
   Future<void> declineTerms() =>
       _write(_record.copyWith(termsVersion: kTermsVersion, agreed: false));
 
