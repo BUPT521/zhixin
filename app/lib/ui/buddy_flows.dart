@@ -22,6 +22,7 @@ class ModelRecoveryButtons extends StatelessWidget {
     required this.primaryLabel,
     required this.onPrimary,
     required this.onSignIn,
+    this.loginRequired = false,
     this.onOpenSettings,
     this.onPurchasePoints,
     this.enabled = true,
@@ -29,6 +30,11 @@ class ModelRecoveryButtons extends StatelessWidget {
 
   /// 是否已经登录；未登录时主按钮换成“登录后使用模型”。
   final bool signedIn;
+
+  /// 这次失败是因为还没有登录知新服务：主按钮换成“登录后使用模型”，
+  /// 也不再给模型设置入口。模型只有知新服务一种来源（ADR-0050），
+  /// 没登录时改设置页里的模型名或上限解决不了问题。
+  final bool loginRequired;
 
   /// 已登录时主按钮的文字，例如“重试这次回答”。
   final String primaryLabel;
@@ -47,28 +53,29 @@ class ModelRecoveryButtons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final showSignIn = !signedIn || loginRequired;
     return Wrap(
       spacing: 8,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (signedIn)
-          forui.FButton(
-            variant: forui.FButtonVariant.secondary,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onPrimary : null,
-            prefix: const Icon(FLucideIcons.refreshCw),
-            child: Text(primaryLabel),
-          )
-        else
+        if (showSignIn)
           forui.FButton(
             variant: forui.FButtonVariant.outline,
             mainAxisSize: MainAxisSize.min,
             onPress: enabled ? onSignIn : null,
             prefix: const Icon(FLucideIcons.logIn),
             child: const Text('登录后使用模型'),
+          )
+        else
+          forui.FButton(
+            variant: forui.FButtonVariant.secondary,
+            mainAxisSize: MainAxisSize.min,
+            onPress: enabled ? onPrimary : null,
+            prefix: const Icon(FLucideIcons.refreshCw),
+            child: Text(primaryLabel),
           ),
-        if (signedIn && onPurchasePoints != null)
+        if (!showSignIn && onPurchasePoints != null)
           forui.FButton(
             variant: forui.FButtonVariant.ghost,
             mainAxisSize: MainAxisSize.min,
@@ -76,7 +83,7 @@ class ModelRecoveryButtons extends StatelessWidget {
             prefix: const Icon(FLucideIcons.coins),
             child: const Text('购买积分'),
           ),
-        if (signedIn && onOpenSettings != null)
+        if (!showSignIn && onOpenSettings != null)
           forui.FButton(
             variant: forui.FButtonVariant.ghost,
             mainAxisSize: MainAxisSize.min,

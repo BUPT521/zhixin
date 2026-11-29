@@ -960,6 +960,11 @@ class DiscussionChatState extends State<DiscussionChat> {
           LlmFailure.unknown => true,
           _ => false,
         };
+    // 模型只有知新服务一种来源（ADR-0050）：没登录时改设置页里的模型名或上限
+    // 解决不了问题，恢复入口直接跳登录，不再给模型设置。
+    final loginRequired =
+        saved.failure == LlmFailure.notConfigured ||
+        saved.notices.contains(Notice.modelNotConfigured);
     // 额度用完时给购买入口：只有免费额度与积分不足两种情况买积分有用；实例预算
     // 用完与余额副本同步中只让稍后再试，旧版服务端没有原因时同样不给入口。
     final purchasePoints =
@@ -982,6 +987,7 @@ class DiscussionChatState extends State<DiscussionChat> {
             ),
           ModelRecoveryButtons(
             signedIn: _configured,
+            loginRequired: loginRequired,
             primaryLabel: label,
             onPrimary: _retry,
             onSignIn: _openModelAccount,

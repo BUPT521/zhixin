@@ -1270,6 +1270,10 @@ class _LearningTimeline extends BuddyTimelineAdapter {
             if (mode != null && (retry || help?.fromModel == false))
               ModelRecoveryButtons(
                 signedIn: state._configured,
+                // 没登录时改设置页里的模型名或上限解决不了问题，直接给登录入口。
+                loginRequired:
+                    saved.failure == LlmFailure.notConfigured ||
+                    saved.notices.contains(Notice.modelNotConfigured),
                 primaryLabel: retry ? '重试这次回答' : '用模型重新获取',
                 onPrimary: () => state._ask(mode),
                 onSignIn: state._openModelAccount,
