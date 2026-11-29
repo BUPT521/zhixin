@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
+import 'dsml_tool_calls.dart';
 import 'llm_config.dart';
 import 'llm_failure.dart';
 
@@ -489,9 +490,12 @@ LlmReply decodeResponse(String body) {
         '模型没有完成回答：${incomplete is String ? incomplete : status}',
       );
     }
+    // 上游把工具调用写成 DSML 标记时，这里把它读回结构化调用并从正文删掉，
+    // 界面不会显示原始标记（Issue #21）。
+    final parsed = readDsmlToolCalls(buffer.toString().trim());
     return _replyFromParts(
-      text: buffer.toString().trim(),
-      toolCalls: calls,
+      text: parsed.text,
+      toolCalls: [...calls, ...parsed.calls],
       truncated: truncated,
       emptyDetail: 'output 里没有正文与工具调用',
       usage: _object(decoded['usage']),

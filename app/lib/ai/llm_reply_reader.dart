@@ -1,3 +1,4 @@
+import 'dsml_tool_calls.dart';
 import 'llm_client.dart';
 
 /// 将一次完整的模型响应交给循环，正文增量可以提前用于展示。
@@ -73,12 +74,16 @@ class _ReplyDraft {
 
   LlmReply finish() {
     final indexes = _calls.keys.toList()..sort();
+    // 上游偶尔把工具调用写成 DSML 标记放在正文里：读出调用并从正文删掉标记，
+    // 界面因此不会把原始标记当成回答显示（Issue #21，02 第 8 章 V1、V6）。
+    final parsed = readDsmlToolCalls(_text.toString().trim());
     return LlmReply(
-      text: _text.toString().trim(),
+      text: parsed.text,
       toolCalls: [
         if (!_truncated)
           for (final index in indexes)
             if (_calls[index]!.name.isNotEmpty) _calls[index]!.finish(),
+        if (!_truncated) ...parsed.calls,
       ],
       truncated: _truncated,
     );
