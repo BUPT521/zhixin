@@ -1429,6 +1429,11 @@ void main() {
     final doneId = await h.tasks.createItem(title: '第二节作业', goalId: second);
     await StudyPlanRepository(h.db).setItemStatus(doneId, PlanItemStatus.done);
 
+    // 暂停之前先把一条讨论归到这个目标下，暂停之后记录的归属不变。
+    final conversations = ConversationRepository(h.db);
+    final parked = await conversations.create(title: '第一节的讨论');
+    await conversations.setGoal(parked, first);
+
     await h.tasks.pauseGoal(first);
     expect((await h.tasks.goalById(first))!.status, LearningGoalStatus.paused);
     expect((await h.tasks.goalById(second))!.status, LearningGoalStatus.active);
@@ -1440,6 +1445,13 @@ void main() {
       PlanItemStatus.done,
     );
     expect(items.any((item) => item.id == itemId), isTrue);
+
+    // 记录的归属也不随暂停改变，按目标查记录仍能找到它。
+    expect((await conversations.byId(parked))!.goalId, first);
+    expect(
+      (await conversations.list(goalId: first)).map((row) => row.id),
+      contains(parked),
+    );
 
     // 暂停的目标不参与“现在”的推荐。
     expect(await h.tasks.items(openOnly: true, onlyActiveGoals: true), isEmpty);
