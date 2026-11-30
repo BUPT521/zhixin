@@ -446,4 +446,68 @@ void main() {
       reason: '预览与实际恢复的结果一致',
     );
   });
+
+  test('两页的页码互换之后恢复回原版本，结果与目标投影一致（V9）', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+
+    // 一页材料的两页，页码 1 与 2；用一页的临时页码把两页互换。
+    await rig.db.command((txn) async {
+      await insertRow(txn, 'material', {
+        'id': 'mat-1',
+        'title': '复习讲义',
+        'kind': 'text',
+        'goal_id': null,
+        'created_at': '2026-11-10T09:00:00',
+        'updated_at': '2026-11-10T09:00:00',
+      });
+      await insertRow(txn, 'material_page', {
+        'id': 'page-1',
+        'material_id': 'mat-1',
+        'page_no': 1,
+        'content': '例 3-2：矩阵的主对角线',
+        'created_at': '2026-11-10T09:00:00',
+        'updated_at': '2026-11-10T09:00:00',
+      });
+      await insertRow(txn, 'material_page', {
+        'id': 'page-2',
+        'material_id': 'mat-1',
+        'page_no': 2,
+        'content': '例 3-20：求矩阵的迹',
+        'created_at': '2026-11-10T09:00:00',
+        'updated_at': '2026-11-10T09:00:00',
+      });
+    }, label: '导入材料');
+    final target = await rig.engine.headId(rig.raw);
+    final targetProjection = await rig.engine.readProjection(rig.raw);
+
+    Future<void> move(String id, int pageNo) => rig.db.command(
+      (txn) => updateRow(
+        txn,
+        'material_page',
+        {'page_no': pageNo},
+        where: 'id = ?',
+        whereArgs: [id],
+      ),
+      label: '调整页码',
+    );
+    await move('page-1', 9);
+    await move('page-2', 1);
+    await move('page-1', 2);
+    final head = await rig.engine.headId(rig.raw);
+
+    // 恢复的净变化是把两页的页码换回去：反向写入不管先写哪一页，都会经过
+    // 一个两页同号的中间状态，唯一键要么挡住之后退回整库替换，要么按安全
+    // 顺序写完；两种路径的结果都必须等于目标版本。
+    final preview = await rig.engine.previewRestore(rig.raw, target);
+    expect(preview.diff.updateCount, 2);
+    final restored = await rig.engine.restore(
+      rig.raw,
+      target,
+      expectedHead: head,
+    );
+    expect(restored.kind, RevisionKind.restore);
+    expect(await rig.engine.readProjection(rig.raw), targetProjection);
+    expect((await rig.revisions.verifyIntegrity()).isClean, isTrue);
+  });
 }
