@@ -660,6 +660,28 @@ void _runZvecOnlyTests(String? skip) {
       });
     }, skip: skip);
 
+    test('来源键超过两万个时清理条件分块，不触发引擎的列表上限', () {
+      // 换机重建与历史裁剪后的全量扫描会把当时所有来源键放进清理条件，
+      // 二十万片段约六七万个来源；zvec 0.8.0 的单条 not in 列表最多两万个键。
+      final index = openZvec();
+      addTearDown(index.close);
+      _replace(
+        index,
+        _pageA,
+        version: 'v1',
+        chunks: const ['甲-0'],
+        vectors: const [
+          [1, 0, 0, 0],
+        ],
+      );
+      final keep = <String>{_pageA.sourceKey};
+      for (var i = 0; i < 20001; i++) {
+        keep.add('page:$i');
+      }
+      expect(index.pruneSources(keep), 0);
+      expect(index.entryCount, 1);
+    }, skip: skip);
+
     test('旧状态文件里的已处理提交编号仍能读，重写时不再带它', () {
       // 迁移之前的状态文件里有 `commit_id`：同一版本内产生的旧文件要能继续读，
       // 多出来的键被忽略；已处理到的提交编号改记在 `revision_cursor` 的非阻塞

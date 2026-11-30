@@ -145,6 +145,7 @@ extension _SearchIndexRefresh on SearchIndexService {
       var cached = 0;
       var embedMs = 0;
       var writeMs = 0;
+      var cleanupMs = 0;
       EmbeddingSourceUnavailable? sourceDown;
 
       // 增量刷新不能调用 pruneSources：没有变化的来源不在本次窗口里，按窗口里
@@ -242,6 +243,7 @@ extension _SearchIndexRefresh on SearchIndexService {
       final textSourceCountForFinish = incremental
           ? math.max(0, textSourceCount)
           : textCommitted!.length;
+      final textCleanupStarted = DateTime.now();
       await _useCurrentStore(generation, () async {
         if (!incremental) await textStore.pruneSources(textKeep);
         await textStore.finishRefresh(
@@ -250,6 +252,7 @@ extension _SearchIndexRefresh on SearchIndexService {
           writtenEntries: textEntries,
         );
       });
+      cleanupMs += DateTime.now().difference(textCleanupStarted).inMilliseconds;
       _requireCurrent(generation);
 
       // 没有配置嵌入来源时，写入正文的来源数就是这一次处理的来源数。
@@ -559,6 +562,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         final vectorSourceCountForFinish = incremental
             ? math.max(0, vectorSourceCount)
             : vectorCommitted!.length;
+        final vectorCleanupStarted = DateTime.now();
         final pruned = await _useCurrentStore(generation, () async {
           if (incremental) return 0;
           return store.pruneSources(vectorKeep);
@@ -571,6 +575,9 @@ extension _SearchIndexRefresh on SearchIndexService {
             writtenEntries: vectorEntries,
           ),
         );
+        cleanupMs += DateTime.now()
+            .difference(vectorCleanupStarted)
+            .inMilliseconds;
         _requireCurrent(generation);
         removed += pruned;
         vectorAdvance = vectorAdvanceNow;
@@ -626,6 +633,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         failure: failed == 0 ? IndexFailure.none : IndexFailure.error,
         embedMs: embedMs,
         writeMs: writeMs,
+        cleanupMs: cleanupMs,
         sourceProblem: sourceDown?.message,
       );
       _lastRefresh = result;

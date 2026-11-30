@@ -73,6 +73,7 @@ class IndexRefreshResult {
     this.failure = IndexFailure.none,
     this.embedMs = 0,
     this.writeMs = 0,
+    this.cleanupMs = 0,
     this.sourceProblem,
   });
 
@@ -98,6 +99,11 @@ class IndexRefreshResult {
   final IndexFailure failure;
   final int embedMs;
   final int writeMs;
+
+  /// 清理与收尾耗时：全量重建时删除不再属于来源的旧条目、写入刷新统计并让引擎
+  /// 合并段。换机重建与历史裁剪后的全量扫描都要走这一段，与逐条写入分开记录，
+  /// 便于判断时间是花在跨线程写入还是收尾上。
+  final int cleanupMs;
 
   /// 嵌入来源整个用不了时的说明（没有登录、凭据被拒、额度用完）；这时本次
   /// 剩余的来源不再请求，全部记为失败，下一次更新再补。

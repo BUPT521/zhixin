@@ -49,6 +49,15 @@ class ZvecVectorIndex implements VectorIndex {
   /// 一次写入的向量条数超过这个值时，刷新结束执行一次 `optimize` 合并段。
   static const int _optimizeThreshold = 200;
 
+  /// `pruneSources` 一条过滤表达式里最多放多少个来源键。
+  ///
+  /// zvec 0.8.0 的单条关系表达式只接受不超过两万个列表元素，超过时直接报
+  /// `Analyze SQL info failed`；换机重建与历史裁剪后的全量扫描都会把当时所有
+  /// 来源键放进清理条件，二十万片段按每个来源三段就是六七万个键，一条表达式
+  /// 必然超限。这里按一万分块，块之间用 AND 连接，逻辑上等于一次
+  /// `not in (全部键)`，单块又留在引擎的上限以内。
+  static const int _pruneChunkSize = 10000;
+
   /// 来源键允许的字符；来源键会直接拼进过滤表达式。
   static final RegExp _safeKey = RegExp(r'^[A-Za-z0-9:_-]+$');
 
@@ -582,19 +591,24 @@ class ZvecVectorIndex implements VectorIndex {
     _ensureOpen();
     if (keep.isEmpty) return _clear();
     final before = entryCount;
-    final expression = StringBuffer("source_key not in (");
-    var first = true;
-    for (final key in keep) {
-      _validateKey(key);
-      if (!first) expression.write(', ');
-      expression
-        ..write("'")
-        ..write(key)
-        ..write("'");
-      first = false;
+    final keys = keep.toList(growable: false);
+    final clauses = <String>[];
+    for (var start = 0; start < keys.length; start += _pruneChunkSize) {
+      final end = math.min(start + _pruneChunkSize, keys.length);
+      final clause = StringBuffer('source_key not in (');
+      for (var index = start; index < end; index++) {
+        final key = keys[index];
+        _validateKey(key);
+        if (index > start) clause.write(', ');
+        clause
+          ..write("'")
+          ..write(key)
+          ..write("'");
+      }
+      clause.write(')');
+      clauses.add(clause.toString());
     }
-    expression.write(')');
-    _collection.deleteByFilter(expression.toString());
+    _collection.deleteByFilter(clauses.join(' and '));
     return before - entryCount;
   }
 
