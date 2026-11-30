@@ -386,7 +386,16 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       setState(() {
         _busy = false;
         _notice = null;
-        if (result.failure == IndexFailure.none) {
+        if (result.failure != IndexFailure.none) {
+          _status = '测试查询没有完成：${_failureLabel(result.failure)}。';
+          _statusDetail = null;
+        } else if (result.keywordOnly) {
+          _status =
+              '测试查询只取了关键词一路：查询向量没有取到'
+              '（${_failureLabel(result.embedFailure)}），'
+              '索引里现在有 ${result.entries} 条片段。';
+          _statusDetail = null;
+        } else {
           _status =
               '测试查询成功，找到 ${result.hits.length} 条相关记录；'
               '索引里现在有 ${result.entries} 条片段。';
@@ -394,9 +403,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
               '嵌入耗时 ${result.timings.embedMs} 毫秒，'
               '查索引 ${result.timings.indexMs} 毫秒，'
               '完整检索 ${result.timings.totalMs} 毫秒。';
-        } else {
-          _status = '测试查询没有完成：${_failureLabel(result.failure)}。';
-          _statusDetail = null;
         }
       });
     } catch (error, stack) {

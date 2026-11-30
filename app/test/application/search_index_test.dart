@@ -230,9 +230,24 @@ class _SlowClient extends EmbeddingClient {
   void dispose() {}
 }
 
+/// 查询与写入的嵌入都报错，用来确认搜索只用文本集合仍然可用。
+class _QueryDownClient extends EmbeddingClient {
+  _QueryDownClient(this.spec);
+
+  @override
+  final EmbeddingModelSpec spec;
+
+  @override
+  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+    throw const EmbeddingUnavailable('测试里取不到查询向量');
+  }
+
+  @override
+  void dispose() {}
+}
+
 class _MutatingClient extends EmbeddingClient {
   _MutatingClient({required this.inner, required this.onEmbed});
-
   final EmbeddingClient inner;
   final Future<void> Function(String text) onEmbed;
 
@@ -692,7 +707,7 @@ void main() {
     expect(result.timings.verifiedOut, greaterThanOrEqualTo(1));
   });
 
-  test('查询超时与取消不阻断原文检索', () async {
+  test('查询向量超时或报错时只按关键词返回，取消仍中止', () async {
     final rig = await _rig(
       clientFor: (spec) =>
           _SlowClient(FixedEmbeddingClient(spec: spec, vectors: _vectors())),
@@ -706,10 +721,15 @@ void main() {
       scope: EvidenceScope.answer(goalId: rig.corpus.goalProbability),
       timeout: const Duration(milliseconds: 30),
     );
-    expect(timedOut.usable, isFalse);
-    expect(timedOut.failure, IndexFailure.timeout);
-    expect(timedOut.hits, isEmpty);
-    expect(timedOut.entries, 0);
+    // 查询向量没有取到，文本集合不联网：关键词候选照常返回，并标出本次只按
+    // 关键词，整次检索不再判为失败。
+    expect(timedOut.usable, isTrue);
+    expect(timedOut.failure, IndexFailure.none);
+    expect(timedOut.embedFailure, IndexFailure.timeout);
+    expect(timedOut.keywordOnly, isTrue);
+    expect(timedOut.hits, isNotEmpty);
+    expect(timedOut.hits.every((hit) => !hit.semantic), isTrue);
+    expect(timedOut.entries, 7);
 
     final token = IndexCancelToken()..cancel();
     final cancelled = await rig.service.search(
@@ -725,6 +745,26 @@ void main() {
       scope: const EvidenceScope.userAll(),
     );
     expect(evidence, isNotEmpty);
+  });
+
+  test('嵌入来源报错时搜索仍返回关键词候选，不判为失败', () async {
+    final rig = await _rig(clientFor: (spec) => _QueryDownClient(spec));
+    addTearDown(rig.db.close);
+    addTearDown(rig.index.close);
+    // 嵌入用不了，文本集合照常写入；刷新会带着失败返回，不影响这次查找。
+    await rig.service.refresh();
+
+    final result = await rig.service.search(
+      '系统混乱程度怎么衡量',
+      scope: EvidenceScope.answer(goalId: rig.corpus.goalProbability),
+    );
+    expect(result.usable, isTrue);
+    expect(result.failure, IndexFailure.none);
+    expect(result.embedFailure, IndexFailure.error);
+    expect(result.keywordOnly, isTrue);
+    expect(result.hits, isNotEmpty);
+    expect(result.hits.every((hit) => !hit.semantic), isTrue);
+    expect(result.entries, 7);
   });
 
   test('没有配置嵌入来源时文本集合照常写入与检索，不标按意思', () async {

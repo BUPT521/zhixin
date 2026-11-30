@@ -34,19 +34,29 @@ class IndexResult {
   const IndexResult({
     this.hits = const [],
     this.failure = IndexFailure.none,
+    this.embedFailure = IndexFailure.none,
     this.timings = const EvidenceTimings(),
     this.entries = 0,
   });
 
   final List<EvidenceHit> hits;
   final IndexFailure failure;
+
+  /// 查询向量没有取到时的原因；这时 [hits] 只来自文本集合的关键词一路，
+  /// 整次检索仍然可用（[failure] 保持 [IndexFailure.none]），调用方据此在
+  /// 界面上说明本次只按关键词。
+  final IndexFailure embedFailure;
+
   final EvidenceTimings timings;
 
   /// 索引里现有的片段条数（取文本集合）；界面据此区分“没有找到”和“索引还
-  /// 没有内容”。没有配置、超时或取消时不知道索引规模，保持为零。
+  /// 没有内容”。文本集合打不开、取消或整个检索失败时不知道索引规模，保持为零。
   final int entries;
 
   bool get usable => failure == IndexFailure.none;
+
+  /// 本次只按关键词：查询向量没有取到，语义一路没有参与融合。
+  bool get keywordOnly => embedFailure != IndexFailure.none;
 }
 
 /// 索引更新一次的结果，后台更新与界面提示共用。
@@ -114,7 +124,8 @@ class IndexCancelToken {
 ///
 /// 数据代次变化（恢复、导入、清空）时两份集合都按当前数据重建。写入前重新
 /// 读取来源版本，等待嵌入期间被更正或删除的内容不会进入索引。查询有独立的
-/// 超时与取消，文本集合失败时返回空结果，调用方继续使用字面命中。
+/// 超时与取消；查询向量取不到时只用文本集合并标成只按关键词，文本集合失败时
+/// 返回空结果，调用方继续使用字面命中。
 ///
 /// “已处理到的提交编号”记在库里的 `revision_cursor` 非阻塞位置（[IndexCursorNames]），
 /// 两份状态文件只留模型键、维度、数据代次与可发送范围签名；位置落后只会退回
@@ -442,9 +453,10 @@ class SearchIndexService implements MemoryRelevanceRanker {
 
   /// 分别取关键词与向量两路候选，按名次融合后逐条读取当前记录核对范围与版本。
   ///
-  /// 查询向量只在配置了嵌入来源时计算；向量集合不可用时只用文本一路，检索
-  /// 仍然可用。文本摘要按核对之后的当前记录重新计算，因此向量集合不存正文也
-  /// 能显示命中片段。
+  /// 查询向量只在配置了嵌入来源时计算；查询向量取不到时不作废整次查找，文本
+  /// 集合不依赖网络，照常按关键词取候选，结果由 [IndexResult.keywordOnly] 标出
+  /// 本次只按关键词。文本集合不可用时只用字面命中，检索仍然可用。文本摘要按
+  /// 核对之后的当前记录重新计算，因此向量集合不存正文也能显示命中片段。
   Future<IndexResult> search(
     String query, {
     required EvidenceScope scope,
@@ -469,23 +481,25 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
     final embedStarted = Stopwatch()..start();
     List<double>? vector;
+    var embedFailure = IndexFailure.none;
     if (embedding != null) {
       try {
         vector = await embedding.embed(query).timeout(effectiveTimeout);
       } catch (error) {
-        final failure = switch (error) {
-          _ when generation != _generation || cancelToken?.cancelled == true =>
-            IndexFailure.cancelled,
-          TimeoutException() => IndexFailure.timeout,
-          _ => IndexFailure.error,
-        };
-        return IndexResult(
-          failure: failure,
-          timings: EvidenceTimings(
-            embedMs: embedStarted.elapsedMilliseconds,
-            totalMs: total.elapsedMilliseconds,
-          ),
-        );
+        // 取消与数据代次变化让整次查找作废；只是取不到查询向量时继续走文本
+        // 这一路：它不联网，本来就能给出关键词候选，不该跟着一起失败。
+        if (generation != _generation || cancelToken?.cancelled == true) {
+          return IndexResult(
+            failure: IndexFailure.cancelled,
+            timings: EvidenceTimings(
+              embedMs: embedStarted.elapsedMilliseconds,
+              totalMs: total.elapsedMilliseconds,
+            ),
+          );
+        }
+        embedFailure = error is TimeoutException
+            ? IndexFailure.timeout
+            : IndexFailure.error;
       }
       if (cancelToken?.cancelled == true || generation != _generation) {
         return IndexResult(
@@ -578,6 +592,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
       return IndexResult(
         hits: hits,
         entries: entries,
+        embedFailure: embedFailure,
         timings: EvidenceTimings(
           embedMs: embedMs,
           indexMs: indexMs,

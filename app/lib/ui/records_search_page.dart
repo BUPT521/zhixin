@@ -76,6 +76,9 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   IndexCancelToken? _semanticToken;
   bool _semanticLoading = false;
   bool _semanticFailed = false;
+
+  /// 这一次只按关键词找到了结果：查询向量没有取到，界面据此说明原因。
+  bool _semanticKeywordOnly = false;
   bool _semanticEmptyIndex = false;
   bool _semanticAttempted = false;
 
@@ -154,6 +157,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     _semanticHits = const [];
     _semanticLoading = false;
     _semanticFailed = false;
+    _semanticKeywordOnly = false;
     _semanticEmptyIndex = false;
     _semanticAttempted = false;
   }
@@ -225,6 +229,8 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   }
 
   /// 先取语义命中，再以同一份命中重查第一页；本地结果在等待期间保持不动。
+  ///
+  /// 查询向量取不到时索引照常给出关键词候选，状态行说明这次只按关键词。
   Future<void> _searchByMeaning() async {
     final query = _query.text.trim();
     if (query.isEmpty || _semanticLoading) return;
@@ -236,6 +242,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     setState(() {
       _semanticLoading = true;
       _semanticFailed = false;
+      _semanticKeywordOnly = false;
       _semanticEmptyIndex = false;
       _semanticAttempted = false;
       _notice = null;
@@ -270,6 +277,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       _semanticLoading = false;
       _semanticHits = result.hits;
       _semanticEmptyIndex = result.entries == 0;
+      _semanticKeywordOnly = result.keywordOnly;
       _semanticAttempted = true;
     });
     if (result.hits.isNotEmpty) await _reloadFused(query);
@@ -285,7 +293,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     );
     if (!mounted) return;
     _reportFailure(
-      '合并按意思找到的结果',
+      _semanticKeywordOnly ? '合并关键词找到的结果' : '合并按意思找到的结果',
       kind: 'search_fusion',
       kept: '已经显示的记录没有改动',
       next: '可以再按一次“按意思找”',
@@ -337,6 +345,9 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     if (_semanticLoading) return '正在检索…';
     if (_semanticFailed) return '检索索引没有完成，下面是原文与关键词结果';
     if (_semanticEmptyIndex) return '检索索引还没有内容，可以在设置里更新';
+    if (_semanticKeywordOnly) {
+      return '只按关键词查找：这次没有取到查询向量，可以再按一次“按意思找”';
+    }
     if (_semanticAttempted && _semanticHits.isEmpty) return '索引里没有其他相关的记录';
     return null;
   }

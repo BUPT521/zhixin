@@ -183,7 +183,7 @@ void main() {
     await drain(tester);
   }, skip: _skipWithoutZvec != null);
 
-  testWidgets('语义失败只在列表上方加一行提示', (tester) async {
+  testWidgets('查询向量取不到时只按关键词，状态行说明原因', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
       final local = await scope!.testing.conversations.create(title: '矩阵讨论');
@@ -210,7 +210,9 @@ void main() {
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
 
     await tester.tap(find.text('按意思找'));
-    await pumpUntil(tester, find.text('检索索引没有完成，下面是原文与关键词结果'));
+    // 查询向量没有取到，文本集合照常按关键词给出候选：状态行说明本次只按
+    // 关键词，记录仍然显示，界面不把这次查找判为失败。
+    await pumpUntil(tester, find.textContaining('只按关键词查找'));
     expect(find.text('按意思'), findsNothing);
     expect(find.textContaining('矩阵的秩怎么求'), findsWidgets);
     expect(tester.takeException(), isNull);
