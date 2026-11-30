@@ -122,8 +122,8 @@ class _MemoryDialogState extends State<MemoryDialog> {
       setState(() => _contentError = '先写一句要记住的内容再保存。');
       return;
     }
-    // 写入上限在步骤 5 之前保持 200 字，与工具写入和提示词的单条截断同一个
-    // 常量；表的 CHECK 放到 2000 字是为步骤 5 的总预算预留（ADR-0051）。
+    // 写入上限与工具写入、表的 CHECK 使用同一个常量；超过时不截半句，直接
+    // 拒绝并说明怎么办（ADR-0051 决定第 6 条）。
     if (content.runes.length > memoryContentLimit) {
       setState(() => _contentError = '一条记忆最多 $memoryContentLimit 字，长内容请拆成几条。');
       return;

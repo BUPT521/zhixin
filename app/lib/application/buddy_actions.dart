@@ -45,7 +45,7 @@ class MemorySkip {
   final MemorySkipReason reason;
   final MemoryDraft draft;
 
-  /// 给人看的一句说明，例如“记忆内容超过 200 字，未保存。”。
+  /// 给人看的一句说明，例如“记忆内容超过 2000 字，未保存。”。
   final String message;
 
   /// 超长时卡片保留，用户可以删减后再点“记下”；其余情况没有可重试的内容。
