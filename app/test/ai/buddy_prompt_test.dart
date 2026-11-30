@@ -590,11 +590,13 @@ void main() {
           content: '长' * 1500,
         ),
     ];
+    final read = <String>[];
     final tools = BuddyTurnTools(
       BuddyContext(
         now: DateTime(2026, 11, 6),
         memorySearch: (query, limit) async =>
             memories.take(limit).toList(growable: false),
+        onMemoryRead: (memory) => read.add(memory.id),
       ),
     );
     final searched = await _exec(tools, call(searchMemoryTool, {'query': '长'}));
@@ -603,6 +605,7 @@ void main() {
     final results = body['results'] as List;
     expect(results, hasLength(2), reason: '4000 字预算放不下三条 1500 字的记忆');
     expect(body['note'], isNotNull);
+    expect(read, ['memory-0', 'memory-1'], reason: '只有真正读出的条目才记使用');
 
     // 搜索结果进入本轮已看过的集合，返回的编号可以直接拿去修改。
     final code = (results.first as Map)['id'] as String;

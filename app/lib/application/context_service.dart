@@ -317,22 +317,21 @@ class ContextService {
               );
               return bundle.hits;
             },
-      memorySearch: (query, limit) async {
-        final results = await recallService.search(
-          now: now,
-          scope: scope,
-          query: query,
-          limit: limit,
-        );
-        usage?.noteSearched(results, at: now);
-        return results;
-      },
+      memorySearch: (query, limit) => recallService.search(
+        now: now,
+        scope: scope,
+        query: query,
+        limit: limit,
+      ),
       memoryLookup: (id) async {
         final memory = await memories.byId(id);
         if (memory == null || !memory.isValidAt(now)) return null;
         if (memory.scope != null && memory.scope != scope) return null;
         return memory;
       },
+      onMemoryRead: usage == null
+          ? null
+          : (memory) => usageService!.noteSearch(memory.id, at: now),
     );
   }
 

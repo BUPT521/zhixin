@@ -290,6 +290,7 @@ class BuddyTurnTools {
           return _readLimit;
         }
         _remember(memory);
+        _context.onMemoryRead?.call(memory);
         return AgentToolResult({
           'results': [_memoryResult(memory)],
           'budget_left': _memoryReadBudget.remaining,
@@ -324,6 +325,8 @@ class BuddyTurnTools {
           break;
         }
         _remember(memory);
+        // 只有真正交给模型的条目才记一次“被读到”；候选查询不算。
+        _context.onMemoryRead?.call(memory);
         results.add(_memoryResult(memory));
       }
       if (results.isEmpty) return _readLimit;

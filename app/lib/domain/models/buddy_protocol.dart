@@ -35,6 +35,9 @@ typedef MemorySearch = Future<List<Memory>> Function(String query, int limit);
 /// 按编号读一条记忆；已删除或范围不符时返回空。
 typedef MemoryLookup = Future<Memory?> Function(String id);
 
+/// 模型真正读到一条记忆时通知调用方记账；新增前的候选查询不走这里。
+typedef MemoryRead = void Function(Memory memory);
+
 /// 当前启用的人格在提示词里的最小表示：显示名称与设定文本。
 ///
 /// 人格只影响语气、称呼、讲解风格与篇幅倾向；顺序与边界写在提示词构建处，
@@ -72,6 +75,7 @@ class BuddyContext {
     this.sourceSearch,
     this.memorySearch,
     this.memoryLookup,
+    this.onMemoryRead,
     this.sessionId,
   });
 
@@ -118,6 +122,10 @@ class BuddyContext {
 
   /// 按编号读一条记忆；为空时只能读提示词里带编号的条目。
   final MemoryLookup? memoryLookup;
+
+  /// 模型通过 `search_memory` 真正读到一条记忆时记一次使用；新增前的候选查询
+  /// 不算读到，不走这里。
+  final MemoryRead? onMemoryRead;
 
   /// 本次范围里的字面命中（题号、公式、原句），每条都带来源标识与位置。
   final List<EvidenceHit> evidence;

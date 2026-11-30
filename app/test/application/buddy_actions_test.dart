@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/application/buddy_actions.dart';
+import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
@@ -345,6 +346,66 @@ void main() {
     );
     expect(deleteUndone.applied, isTrue, reason: deleteUndone.message);
     expect((await memories.byId(id))!.status, MemoryStatus.active);
+  });
+
+  test('确认修改与删除卡片：按动作写入并记录卡片状态', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final transactions = WriteTransactions(rig.db, revisions: rig.engine);
+    final id = await _seedMemory(
+      rig,
+      id: 'memory-1',
+      kind: 'semantic',
+      content: '原来的一条',
+    );
+    final statuses = <(MemoryCardStatus, int?)>[];
+
+    Future<AcceptedMemory> confirm(MemoryDraft draft) => transactions.run(
+      (txn) => confirmMemoryDraft(
+        transaction: txn,
+        transactions: transactions,
+        memories: memories,
+        draft: draft,
+        sourceKind: MemorySourceKind.message,
+        sourceId: 'msg-1',
+        scope: null,
+        clock: () => DateTime(2026, 11, 30),
+        recordStatus: (status, commitId) async {
+          statuses.add((status, commitId));
+        },
+      ),
+      label: '确认记忆',
+    );
+
+    final edited = await confirm(
+      MemoryDraft(
+        id: 'm1',
+        action: MemoryCardAction.update,
+        targetId: id,
+        previousContent: '原来的一条',
+        kind: MemoryKind.semantic,
+        content: '改后的一条',
+      ),
+    );
+    expect(edited.applied, isTrue);
+    expect((await memories.byId(id))!.content, '改后的一条');
+    expect(statuses.last.$1, MemoryCardStatus.accepted);
+    expect(statuses.last.$2, isNotNull);
+
+    final removed = await confirm(
+      MemoryDraft(
+        id: 'm2',
+        action: MemoryCardAction.delete,
+        targetId: id,
+        previousContent: '改后的一条',
+        kind: MemoryKind.semantic,
+        content: '改后的一条',
+      ),
+    );
+    expect(removed.applied, isTrue);
+    expect((await memories.byId(id))!.status, MemoryStatus.deleted);
+    expect(statuses.last.$1, MemoryCardStatus.accepted);
   });
 
   test('修改目标不存在或没有变化时不写库', () async {
