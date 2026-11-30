@@ -8,11 +8,15 @@ import 'theme.dart';
 
 import '../app_scope.dart';
 import '../application/memory_proposal_service.dart';
+import '../application/memory_tidy_service.dart';
 import '../domain/models/question.dart';
+import '../domain/models/write_result.dart';
+import 'date_time_dialogs.dart';
 import 'failure_feedback.dart';
 import 'live_view.dart';
 import 'memory_actions.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
 import 'zhixin_toast.dart';
 
@@ -43,6 +47,11 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
   QuestionRow? _current;
   bool _busy = false;
 
+  /// 下半块“整理建议”：很久没有进入回答的条目，打开页面时现算。
+  List<MemoryTidySuggestion> _tidy = const [];
+  bool _tidyLoading = true;
+  bool _tidyBusy = false;
+
   /// 处理提案失败时就地说明；读取记录的失败单独一条，显示在列表上方。
   String? _actionNotice;
   String? _readNotice;
@@ -53,6 +62,97 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
     // 页面要读应用根上的仓库，等依赖就绪之后再订阅。
     _stream ??= AppScope.of(context).memory.proposals.watchQuestions();
     if (_scopeLabels == null) unawaited(_loadScopeLabels());
+    if (_tidyLoading && _tidy.isEmpty) unawaited(_loadTidy());
+  }
+
+  /// 读出“很久没用到”的整理建议；没有统计起点时服务返回空列表。
+  Future<void> _loadTidy() async {
+    try {
+      final found = await AppScope.of(context).memory.tidy.suggestions();
+      if (!mounted) return;
+      setState(() {
+        _tidy = found;
+        _tidyLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _tidyLoading = false);
+    }
+  }
+
+  Future<void> _keepTidy(MemoryTidySuggestion suggestion) async {
+    await _runTidy(
+      () => AppScope.of(context).memory.tidy.keep(suggestion),
+      '已保留这条记忆',
+    );
+  }
+
+  Future<void> _expireTidy(MemoryTidySuggestion suggestion) async {
+    final now = AppScope.of(context).timePolicy.now;
+    final picked = await showZhixinDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now,
+      lastDate: DateTime(now.year + 10, now.month, now.day),
+    );
+    if (picked == null || !mounted) return;
+    await _runTidy(
+      () => AppScope.of(context).memory.tidy.expire(suggestion, picked),
+      '已给这条记忆设置有效期',
+    );
+  }
+
+  Future<void> _deleteTidy(MemoryTidySuggestion suggestion) async {
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除这条记忆',
+      content: Text(
+        '${memoryDeleteImpact(suggestion.memory, _scopeLabels ?? const {})}'
+        '“${suggestion.memory.content}”',
+      ),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    await _runTidy(
+      () => AppScope.of(context).memory.tidy.delete(suggestion),
+      '已删除这条记忆',
+    );
+  }
+
+  /// 接受一次整理动作：写入后带走撤销提示，再重算下半块。
+  Future<void> _runTidy(
+    Future<WriteResult> Function() action,
+    String receipt,
+  ) async {
+    setState(() => _tidyBusy = true);
+    try {
+      final result = await action();
+      if (!mounted) return;
+      setState(() => _tidyBusy = false);
+      if (!result.changed) {
+        showToast(context, result.skippedReason ?? '这条记忆没有变化。');
+        await _loadTidy();
+        return;
+      }
+      showMemoryReceipt(context, receipt, result.commitId!, reload: _loadTidy);
+      await _loadTidy();
+    } catch (error, stack) {
+      if (!mounted) return;
+      setState(() => _tidyBusy = false);
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '整理这条记忆',
+          kind: 'memory_tidy',
+          kept: '这条记忆没有改动',
+          next: '可以稍后再试',
+        ),
+      );
+    }
   }
 
   /// 读回目标与材料的标题：提案里的范围只存标识，显示时换成用户认得的名字。
@@ -185,7 +285,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return DetailScaffold(
-      header: const ZhixinHeader(title: Text('从作答整理记忆'), showBack: true),
+      header: const ZhixinHeader(title: Text('记忆建议'), showBack: true),
       child: LiveView<List<QuestionRow>>(
         stream: _stream,
         onError: _onReadError,
@@ -219,6 +319,8 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
                   title: '还没有可以整理的作答',
                   description: '提交一次作答之后，这里会列出可以从这次作答里记下什么的记录。',
                 ),
+                const SizedBox(height: 16),
+                ..._tidySection(theme),
               ],
             );
           }
@@ -241,9 +343,90 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
                   child: _proposalBlock(theme),
                 ),
               ],
+              ..._tidySection(theme),
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// 下半块“整理建议”：很久没有进入回答的条目，由用户决定保留、设期限或删除。
+  List<Widget> _tidySection(ZhixinTheme theme) {
+    return [
+      SectionHeading(
+        title: '整理建议',
+        subtitle: '这些记忆很久没有进入回答，常驻的与刚写入的不在此列；可以保留、设置有效期或删除。',
+        first: _tidy.isEmpty && _tidyLoading,
+      ),
+      if (_tidyLoading)
+        const ListSkeleton(rows: 2, rowHeight: 72)
+      else if (_tidy.isEmpty)
+        Text(
+          '没有很久没用到的记忆。',
+          style: theme.text.bodySmall.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
+        )
+      else
+        for (final suggestion in _tidy) _tidyCard(theme, suggestion),
+    ];
+  }
+
+  Widget _tidyCard(ZhixinTheme theme, MemoryTidySuggestion suggestion) {
+    final memory = suggestion.memory;
+    return Padding(
+      padding: EdgeInsets.only(top: theme.space.sm),
+      child: forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TagRow(
+                children: [
+                  StatusTag(memory.kind.label, tone: TagTone.accent),
+                  StatusTag(suggestion.basis),
+                  if (memory.scope != null)
+                    StatusTag(
+                      memoryScopeLabel(_scopeLabels, memory.scope!),
+                      tone: TagTone.neutral,
+                    ),
+                ],
+              ),
+              SizedBox(height: theme.space.xs),
+              Text(memory.content, style: theme.text.bodyMedium),
+              SizedBox(height: theme.space.sm),
+              Wrap(
+                spacing: theme.space.sm,
+                runSpacing: theme.space.xs,
+                children: [
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _tidyBusy ? null : () => _keepTidy(suggestion),
+                    child: const Text('保留'),
+                  ),
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _tidyBusy ? null : () => _expireTidy(suggestion),
+                    child: const Text('设置有效期'),
+                  ),
+                  forui.FButton(
+                    variant: forui.FButtonVariant.destructive,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _tidyBusy ? null : () => _deleteTidy(suggestion),
+                    child: const Text('删除'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

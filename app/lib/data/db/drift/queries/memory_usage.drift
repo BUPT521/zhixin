@@ -40,6 +40,18 @@ LIMIT 1;
 usageForDevice(REQUIRED :deviceId AS TEXT):
 SELECT * FROM memory_usage WHERE device_id = :deviceId;
 
+-- 全部设备的合计：一台设备上的整理建议也要算上其他设备用过的次数，
+-- 所以按记忆合并计数、取最近时刻。
+usageTotals:
+SELECT memory_id AS memory_id,
+  SUM(recall_count) AS recall_count,
+  SUM(search_count) AS search_count,
+  MAX(last_recalled_at) AS last_recalled_at,
+  MAX(last_searched_at) AS last_searched_at,
+  MAX(updated_at) AS updated_at
+FROM memory_usage
+GROUP BY memory_id;
+
 insertMemoryUsage:
 INSERT INTO memory_usage (id, memory_id, device_id, recall_count, search_count, last_recalled_at, last_searched_at, updated_at)
 VALUES (:id, :memoryId, :deviceId, :recallCount, :searchCount, :lastRecalledAt, :lastSearchedAt, :updatedAt);

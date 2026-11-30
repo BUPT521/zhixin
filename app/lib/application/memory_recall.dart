@@ -3,6 +3,7 @@ import '../domain/models/memory.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/embedding.dart';
 import '../domain/rules/search_terms.dart';
+import 'memory_usage_service.dart';
 
 /// 按三层取本次回答要带的记忆（ADR-0051 决定第 5、6 条）。
 ///
@@ -32,13 +33,22 @@ class MemoryRecallService {
     String? scope,
     String query = '',
     int limit = defaultLimit,
+    Map<String, MemoryUsage> usage = const {},
+    DateTime? usageStartedAt,
   }) async {
     final candidates = await repository.activeForContext(
       now: now,
       scope: scope,
       limit: null,
     );
-    return rank(candidates: candidates, now: now, query: query, limit: limit);
+    return rank(
+      candidates: candidates,
+      now: now,
+      query: query,
+      limit: limit,
+      usage: usage,
+      usageStartedAt: usageStartedAt,
+    );
   }
 
   /// 主动读记忆：在当前有效、范围允许的条目里按查询排序，只取命中的前几条。
@@ -131,6 +141,8 @@ class MemoryRecallService {
     required DateTime now,
     String query = '',
     int limit = defaultLimit,
+    Map<String, MemoryUsage> usage = const {},
+    DateTime? usageStartedAt,
   }) async {
     if (candidates.isEmpty) {
       return const MemoryRecallResult(resident: [], related: []);
@@ -158,12 +170,22 @@ class MemoryRecallService {
       for (var index = 0; index < relatedCandidates.length; index++)
         relatedCandidates[index].id: index,
     };
+    // 很久没被用到、又没有写有效期的旧条目排在新鲜条目之后：降权只改顺序与
+    // 整理提示，不自动删除（ADR-0051 决定第 8 条）。
+    final stale = {
+      for (final memory in relatedCandidates)
+        memory.id: _isStale(memory, usage, usageStartedAt, now),
+    };
     final related = [...relatedCandidates]
       ..sort((left, right) {
         final byRelevance =
             (ranks[positions[left.id] ?? 0] ?? relatedCandidates.length) -
             (ranks[positions[right.id] ?? 0] ?? relatedCandidates.length);
         if (byRelevance != 0) return byRelevance;
+        final byStale =
+            (stale[left.id] == true ? 1 : 0) -
+            (stale[right.id] == true ? 1 : 0);
+        if (byStale != 0) return byStale;
         final byTime = _byUpdatedDesc(left, right);
         if (byTime != 0) return byTime;
         return right.id.compareTo(left.id);
@@ -269,6 +291,38 @@ class MemoryRecallService {
     final leftTime = left.updatedAt?.millisecondsSinceEpoch ?? 0;
     final rightTime = right.updatedAt?.millisecondsSinceEpoch ?? 0;
     return rightTime.compareTo(leftTime);
+  }
+
+  /// 是否“很久没用到”：常驻、保护期内、没有统计起点时都不算。
+  static bool _isStale(
+    Memory memory,
+    Map<String, MemoryUsage> usage,
+    DateTime? startedAt,
+    DateTime now,
+  ) {
+    if (memory.resident || startedAt == null) return false;
+    final created = memory.createdAt;
+    if (created != null &&
+        now.difference(created).inDays < memoryProtectionDays) {
+      return false;
+    }
+    final last = _latest([
+      usage[memory.id]?.lastUsedAt,
+      memory.reviewedAt,
+      created,
+      startedAt,
+    ]);
+    if (last == null) return false;
+    return now.difference(last).inDays >= memoryIdleDays;
+  }
+
+  static DateTime? _latest(List<DateTime?> times) {
+    DateTime? latest;
+    for (final time in times) {
+      if (time == null) continue;
+      if (latest == null || time.isAfter(latest)) latest = time;
+    }
+    return latest;
   }
 }
 

@@ -14400,6 +14400,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.memoryUsages.mapFromRow);
   }
 
+  Selectable<UsageTotalsResult> usageTotals() {
+    return customSelect(
+      'SELECT memory_id AS memory_id, SUM(recall_count) AS recall_count, SUM(search_count) AS search_count, MAX(last_recalled_at) AS last_recalled_at, MAX(last_searched_at) AS last_searched_at, MAX(updated_at) AS updated_at FROM memory_usage GROUP BY memory_id',
+      variables: [],
+      readsFrom: {this.memoryUsages},
+    ).map(
+      (QueryRow row) => UsageTotalsResult(
+        memoryId: row.read<String>('memory_id'),
+        recallCount: row.readNullable<int>('recall_count'),
+        searchCount: row.readNullable<int>('search_count'),
+        lastRecalledAt: row.readNullable<String>('last_recalled_at'),
+        lastSearchedAt: row.readNullable<String>('last_searched_at'),
+        updatedAt: row.readNullable<String>('updated_at'),
+      ),
+    );
+  }
+
   Future<int> insertMemoryUsage(
     String id,
     String memoryId,
@@ -16596,6 +16613,23 @@ class LocalUseCountsResult {
     required this.kind,
     required this.useCount,
     this.lastUsedAt,
+  });
+}
+
+class UsageTotalsResult {
+  final String memoryId;
+  final int? recallCount;
+  final int? searchCount;
+  final String? lastRecalledAt;
+  final String? lastSearchedAt;
+  final String? updatedAt;
+  UsageTotalsResult({
+    required this.memoryId,
+    this.recallCount,
+    this.searchCount,
+    this.lastRecalledAt,
+    this.lastSearchedAt,
+    this.updatedAt,
   });
 }
 

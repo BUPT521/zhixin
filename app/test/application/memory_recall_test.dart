@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/application/memory_recall.dart';
+import 'package:zhixin/application/memory_usage_service.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
@@ -517,6 +519,72 @@ void main() {
       ),
       lessThanOrEqualTo(memoryPromptBudgetChars),
     );
+  });
+
+  test('很久没用到的条目排在新鲜条目之后，保护期内不降权', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final repo = MemoryRepository(rig.db);
+    await _create(
+      repo,
+      id: 'stale',
+      kind: MemoryKind.episodic,
+      content: '很久以前的情景',
+      scope: memoryGoalScope('g'),
+    );
+    await _create(
+      repo,
+      id: 'fresh',
+      kind: MemoryKind.episodic,
+      content: '最近用过的情景',
+      scope: memoryGoalScope('g'),
+    );
+    // 直接改时间列：旧条目的更新时间更新，但很久没有被用到。
+    await updateRow(
+      rig.db,
+      'memory',
+      {
+        'created_at': '2026-01-01T09:00:00',
+        'updated_at': '2026-11-29T09:00:00',
+      },
+      where: 'id = ?',
+      whereArgs: ['stale'],
+    );
+    await updateRow(
+      rig.db,
+      'memory',
+      {
+        'created_at': '2026-01-01T09:00:00',
+        'updated_at': '2026-11-20T09:00:00',
+      },
+      where: 'id = ?',
+      whereArgs: ['fresh'],
+    );
+
+    final result = await MemoryRecallService(repo).recall(
+      now: DateTime(2026, 12, 1, 10),
+      purpose: MemoryRecallPurpose.chat,
+      scope: memoryGoalScope('g'),
+      usage: {
+        'stale': MemoryUsage(
+          memoryId: 'stale',
+          deviceId: 'device-1',
+          recallCount: 0,
+          searchCount: 0,
+          updatedAt: DateTime(2026, 12, 1),
+        ),
+        'fresh': MemoryUsage(
+          memoryId: 'fresh',
+          deviceId: 'device-1',
+          recallCount: 2,
+          searchCount: 0,
+          updatedAt: DateTime(2026, 12, 1),
+          lastRecalledAt: DateTime(2026, 11, 28),
+        ),
+      },
+      usageStartedAt: DateTime(2026, 1, 1),
+    );
+    expect(result.related.map((memory) => memory.id), ['fresh', 'stale']);
   });
 
   test('提示词按三类分组，说明每种记忆的用法', () async {

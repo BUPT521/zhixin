@@ -26,6 +26,7 @@ import 'application/memory_proposal_service.dart';
 import 'application/memory_scope_service.dart';
 import 'application/memory_service.dart';
 import 'application/memory_usage_service.dart';
+import 'application/memory_tidy_service.dart';
 import 'application/plan_service.dart';
 import 'application/prefetch_service.dart';
 import 'application/search_index_service.dart';
@@ -391,7 +392,11 @@ class AppComposition {
       search: _search,
       searchIndexFactory: () => _searchIndex,
     ),
-    memory: MemoryServices(edit: _memoryEdit, proposals: _proposals),
+    memory: MemoryServices(
+      edit: _memoryEdit,
+      proposals: _proposals,
+      tidy: _memoryTidy,
+    ),
     settings: SettingsServices(
       edit: _settingsEdit,
       embedding: _embeddingSettings,
@@ -549,6 +554,15 @@ class AppComposition {
 
   /// 记忆使用统计；进入后台时由维护调度冲刷。
   MemoryUsageService get memoryUsage => _memoryUsage;
+
+  /// 很久没用到的整理建议：读使用统计与记忆表，接受时核对版本。
+  late final MemoryTidyService _memoryTidy = MemoryTidyService(
+    memories: _memories,
+    transactions: _transactions,
+    runtime: _runtime,
+    statsStartedAtSource: _memoryUsage.statsStartedAt,
+    usageTotalsSource: _memoryUsage.readUsageTotals,
+  );
 
   late final SettingsService _settingsEdit = SettingsService(
     settings: _settings,

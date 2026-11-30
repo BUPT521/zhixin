@@ -8,6 +8,10 @@ import '../rules/time_format.dart';
 const int memoryPromptBudgetChars = 4000;
 const int memoryResidentBudgetChars = 2000;
 
+/// “很久没用到”的天数与新写入记忆的保护期；降权与整理建议共用这两个初值。
+const int memoryIdleDays = 60;
+const int memoryProtectionDays = 7;
+
 /// 记忆类型（01 `memory.kind`）：情景、语义、程序三类（ADR-0051 决定第 1 条）。
 ///
 /// 情景是发生过的一件事，带时间与对象；语义是关于用户的稳定事实与限制；

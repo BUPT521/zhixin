@@ -155,7 +155,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   variant: forui.FButtonVariant.ghost,
                   mainAxisSize: MainAxisSize.min,
                   onPress: () => openMemoryProposal(context),
-                  child: const Text('从作答整理'),
+                  child: const Text('整理记忆'),
                 ),
               ],
             ),
@@ -180,7 +180,7 @@ class _MemoryPageState extends State<MemoryPage> {
           first: first,
           action: first
               ? ZhixinHeaderButton(
-                  label: '从作答整理',
+                  label: '整理记忆',
                   onPressed: () => openMemoryProposal(context),
                 )
               : null,

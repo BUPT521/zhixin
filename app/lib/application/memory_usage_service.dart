@@ -30,6 +30,9 @@ enum MemoryUseKind {
 /// 账号服务（例如登录凭据不可用）时才用这个标识，读统计时仍能定位到本机行。
 const String localMemoryUsageDeviceId = 'local';
 
+/// 本机开始记录记忆使用统计的时刻，写在 `app_meta` 里；不参与版本采集。
+const String statsStartedAtKey = 'memory_usage_started_at';
+
 /// 记忆使用统计（ADR-0051 决定第 8 条，审查 S16）。
 ///
 /// 召回进入相关层与被 `search_memory` 读到的次数先记在本机缓冲表
@@ -88,6 +91,10 @@ class MemoryUsageService {
   DateTime? _lastFlushAt;
   bool _flushing = false;
 
+  /// 本机统计起点；只读一次，写不进去时下次再试。
+  DateTime? _statsStartedAt;
+  bool _statsStartedAtChecked = false;
+
   /// 本次运行里相关层用到过几次，全部记忆合计。
   int get pendingRecallCount =>
       _pendingRecalls.values.fold(0, (sum, count) => sum + count);
@@ -126,6 +133,7 @@ class MemoryUsageService {
     counts.update(memoryId, (value) => value + 1, ifAbsent: () => 1);
     // 缓冲行按行号区分，时刻不必错开；同一秒里连着记几次就是几行。
     final usedAt = formatDateTime(at ?? clock());
+    unawaited(_ensureStatsStartedAt());
     _writes = _writes.then((_) => _writeUse(kind, memoryId, usedAt));
   }
 
@@ -370,6 +378,62 @@ class MemoryUsageService {
           updatedAt: requiredDateTime(row.updatedAt),
         ),
     };
+  }
+
+  /// 读全部设备的合计：整理建议按它判断“很久没用到”，不只算本机。
+  Future<Map<String, MemoryUsage>> readUsageTotals() async {
+    final connection = db.driftConnection;
+    if (connection is! AppDatabase) return const {};
+    final rows = await connection.usageTotals().get();
+    return {
+      for (final row in rows)
+        row.memoryId: MemoryUsage(
+          memoryId: row.memoryId,
+          deviceId: localMemoryUsageDeviceId,
+          recallCount: row.recallCount ?? 0,
+          searchCount: row.searchCount ?? 0,
+          lastRecalledAt: optionalDateTime(row.lastRecalledAt ?? ''),
+          lastSearchedAt: optionalDateTime(row.lastSearchedAt ?? ''),
+          updatedAt:
+              optionalDateTime(row.updatedAt ?? '') ??
+              DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+    };
+  }
+
+  /// 本机开始记录使用统计的时刻：`app_meta` 里的一个时间，不参与版本采集。
+  ///
+  /// 没有这一项时整理建议不提出“很久没用到”，因为无法区分“真的没用过”与
+  /// “这台设备刚开始记录”。
+  Future<DateTime?> statsStartedAt() async {
+    if (_statsStartedAtChecked) return _statsStartedAt;
+    _statsStartedAtChecked = true;
+    try {
+      final value = await db.selectGenerated(
+        (db) => db.appMetaValue(statsStartedAtKey).getSingleOrNull(),
+      );
+      _statsStartedAt = optionalDateTime(value ?? '');
+    } catch (_) {
+      _statsStartedAt = null;
+    }
+    return _statsStartedAt;
+  }
+
+  /// 第一次记下使用时写下统计起点；写不进去时只影响整理建议，不影响统计。
+  Future<void> _ensureStatsStartedAt() async {
+    if (await statsStartedAt() != null) return;
+    final stamp = formatDateTime(clock());
+    _statsStartedAt = DateTime.tryParse(stamp);
+    try {
+      await db.transaction(
+        (txn) => txn.writeGenerated(
+          (db) => db.saveAppMetadata(statsStartedAtKey, stamp, stamp),
+        ),
+      );
+    } catch (_) {
+      _statsStartedAt = null;
+      _statsStartedAtChecked = false;
+    }
   }
 }
 

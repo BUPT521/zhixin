@@ -12,6 +12,7 @@ import 'application/material_search.dart';
 import 'application/material_service.dart';
 import 'application/memory_proposal_service.dart';
 import 'application/memory_service.dart';
+import 'application/memory_tidy_service.dart';
 import 'application/plan_service.dart';
 import 'application/search_service.dart';
 import 'application/search_index_service.dart';
@@ -101,10 +102,15 @@ class LibraryServices {
 
 /// 记忆页与记忆建议。
 class MemoryServices {
-  const MemoryServices({required this.edit, required this.proposals});
+  const MemoryServices({
+    required this.edit,
+    required this.proposals,
+    required this.tidy,
+  });
 
   final MemoryService edit;
   final MemoryProposalService proposals;
+  final MemoryTidyService tidy;
 }
 
 /// 设置：配置保存、模型凭据、嵌入来源与回答来源。

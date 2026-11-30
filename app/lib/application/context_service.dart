@@ -108,11 +108,18 @@ class ContextService {
       BuddyMode.explain || BuddyMode.hint => MemoryRecallPurpose.explain,
       BuddyMode.chat => MemoryRecallPurpose.chat,
     };
+    final usageService = usage;
     final recalled = await recallService.recall(
       now: now,
       scope: scope,
       purpose: purpose,
       query: query,
+      usage: usageService == null
+          ? const <String, MemoryUsage>{}
+          : await usageService.readUsageTotals(),
+      usageStartedAt: usageService == null
+          ? null
+          : await usageService.statsStartedAt(),
     );
     // 进入提示词的记忆同时记一次使用：只记在本机，不形成提交；常驻的不降权，
     // 所以只记相关层（ADR-0051 决定第 8 条）。
