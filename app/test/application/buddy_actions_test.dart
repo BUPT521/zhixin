@@ -102,7 +102,7 @@ void main() {
     expect(await memories.list(), hasLength(1));
 
     final tooLong = await apply([
-      MemoryDraft(kind: MemoryKind.semantic, content: '长' * 201),
+      MemoryDraft(kind: MemoryKind.semantic, content: '长' * 2001),
     ]);
     expect(tooLong.changes, isEmpty);
     expect(tooLong.skipped, isNotEmpty);
@@ -274,12 +274,12 @@ void main() {
     final applied = await applyMemoryDrafts(
       transactions: WriteTransactions(rig.db, revisions: rig.engine),
       memories: memories,
-      drafts: [MemoryDraft(kind: MemoryKind.episodic, content: '长' * 201)],
+      drafts: [MemoryDraft(kind: MemoryKind.episodic, content: '长' * 2001)],
       sourceKind: MemorySourceKind.message,
       sourceId: 'msg-1',
     );
-    expect(applied.changes, isEmpty, reason: '写入上限还是 200 字');
-    expect(applied.skipped.single.message, contains('200'));
+    expect(applied.changes, isEmpty, reason: '写入上限是 2000 字');
+    expect(applied.skipped.single.message, contains('2000'));
     expect(await selectRows(rig.db, 'memory'), isEmpty);
   });
 

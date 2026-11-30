@@ -122,8 +122,10 @@ class MemoryRecallService {
 
   /// 把候选分成常驻与相关两层并排出先后；调用方已经按有效性、范围筛过。
   ///
-  /// 常驻按更新时间倒序，相关层按检索相关性、再按更新时间倒序。两层合起来
-  /// 超过 [limit] 时先截相关层，常驻全带。
+  /// 常驻按更新时间倒序，累计到 [memoryResidentBudgetChars] 为止，没放下的退回
+  /// 相关层；相关层按检索相关性、再按更新时间倒序，与常驻一起不超过
+  /// [memoryPromptBudgetChars]。超出预算的条目留在本机，由模型用 `search_memory`
+  /// 按需读取。
   Future<MemoryRecallResult> rank({
     required List<Memory> candidates,
     required DateTime now,
@@ -133,13 +135,23 @@ class MemoryRecallService {
     if (candidates.isEmpty) {
       return const MemoryRecallResult(resident: [], related: []);
     }
-    final resident = [
+    final residentCandidates = [
       for (final memory in candidates)
         if (memory.resident) memory,
     ]..sort(_byUpdatedDesc);
+    final resident = <Memory>[];
+    var residentChars = 0;
+    for (final memory in residentCandidates) {
+      if (resident.length >= limit) break;
+      final length = memory.content.runes.length;
+      if (residentChars + length > memoryResidentBudgetChars) break;
+      resident.add(memory);
+      residentChars += length;
+    }
+    final residentIds = {for (final memory in resident) memory.id};
     final relatedCandidates = [
       for (final memory in candidates)
-        if (!memory.resident) memory,
+        if (!residentIds.contains(memory.id)) memory,
     ];
     final ranks = await _relevanceRanks(relatedCandidates, query, now);
     final positions = {
@@ -157,11 +169,19 @@ class MemoryRecallService {
         return right.id.compareTo(left.id);
       });
     final room = limit - resident.length;
+    final relatedBudget = memoryPromptBudgetChars - residentChars;
+    final chosen = <Memory>[];
+    var relatedChars = 0;
+    for (final memory in related) {
+      if (chosen.length >= room) break;
+      final length = memory.content.runes.length;
+      if (relatedChars + length > relatedBudget) break;
+      chosen.add(memory);
+      relatedChars += length;
+    }
     return MemoryRecallResult(
       resident: List.unmodifiable(resident),
-      related: List.unmodifiable(
-        room <= 0 ? const <Memory>[] : related.take(room),
-      ),
+      related: List.unmodifiable(chosen),
     );
   }
 

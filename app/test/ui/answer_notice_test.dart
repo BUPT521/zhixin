@@ -207,12 +207,12 @@ void main() {
     const skip = MemorySkip(
       reason: MemorySkipReason.tooLong,
       draft: draft,
-      message: '记忆内容超过 200 字，未保存。',
+      message: '记忆内容超过 2000 字，未保存。',
     );
-    expect(mergeAnswerNotice(null, const [skip]), '记忆内容超过 200 字，未保存。');
+    expect(mergeAnswerNotice(null, const [skip]), '记忆内容超过 2000 字，未保存。');
     expect(
       mergeAnswerNotice('回答被截断，已保留已经生成的部分。', const [skip]),
-      '回答被截断，已保留已经生成的部分。 记忆内容超过 200 字，未保存。',
+      '回答被截断，已保留已经生成的部分。 记忆内容超过 2000 字，未保存。',
     );
     expect(mergeAnswerNotice(null, const []), isNull);
   });

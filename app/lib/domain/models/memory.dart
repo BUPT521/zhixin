@@ -1,6 +1,13 @@
 import '../rules/coded_enum.dart';
 import '../rules/time_format.dart';
 
+/// 一轮提示词里记忆的总字数预算与常驻层字数预算（ADR-0051 决定第 6 条）。
+///
+/// 两个都是初值，按内测数据调整；常驻超出自己的预算时退回相关层，相关层再按
+/// 总预算挑选，所以一轮提示词里的记忆不会超过总预算。
+const int memoryPromptBudgetChars = 4000;
+const int memoryResidentBudgetChars = 2000;
+
 /// 记忆类型（01 `memory.kind`）：情景、语义、程序三类（ADR-0051 决定第 1 条）。
 ///
 /// 情景是发生过的一件事，带时间与对象；语义是关于用户的稳定事实与限制；

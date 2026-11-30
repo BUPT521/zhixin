@@ -210,7 +210,7 @@ void main() {
     await tester.pumpWidget(
       wrap(
         MemoryCard(
-          item: memory(content: '记' * 201),
+          item: memory(content: '记' * 2001),
           onAccept: () {},
           onDismiss: () {},
           onUndo: () {},
@@ -218,7 +218,7 @@ void main() {
       ),
     );
 
-    expect(find.text('记忆内容超过 200 字，未保存。'), findsOneWidget);
+    expect(find.text('记忆内容超过 2000 字，未保存。'), findsOneWidget);
     expect(find.text('记忆建议'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('记下'), findsOneWidget);

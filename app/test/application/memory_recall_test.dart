@@ -228,8 +228,8 @@ void main() {
     final prompt = buildBuddySystemPrompt(
       BuddyContext(now: now, memories: [memory!]),
     );
-    expect(prompt, contains('讲' * 200));
-    expect(prompt, isNot(contains('讲' * 201)));
+    expect(prompt, contains('讲' * 300));
+    expect(prompt, isNot(contains('讲' * 301)));
     expect(prompt, contains('用户本轮说明优先于下面记住的旧偏好'));
   });
 
@@ -443,6 +443,80 @@ void main() {
     );
     // 索引对两条都没命中时名次相同，回落按更新时间倒序。
     expect(result.related.map((memory) => memory.id), ['m-second', 'm-first']);
+  });
+
+  test('检索线索补上正文用词不重合的缺口', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = MemoryRepository(db);
+    await repo.create(
+      id: 'm-terms',
+      kind: MemoryKind.procedural,
+      content: '把根代回原方程验算',
+      searchTerms: '解完方程还要做什么\n检查答案',
+    );
+    await repo.create(
+      id: 'm-plain',
+      kind: MemoryKind.procedural,
+      content: '先给结论再推导',
+    );
+    final service = MemoryRecallService(repo);
+    final hits = await service.search(
+      now: DateTime(2026, 11, 12, 10),
+      query: '解完方程还要做什么',
+      limit: 5,
+    );
+    expect(hits.map((memory) => memory.id), ['m-terms']);
+
+    final unrelated = await service.search(
+      now: DateTime(2026, 11, 12, 10),
+      query: '怎么安排本周时间',
+      limit: 5,
+    );
+    expect(unrelated, isEmpty, reason: '只有零星字重合的条目不返回');
+  });
+
+  test('常驻超出自己的预算退回相关层，两层合计不超过总预算', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final first = DateTime(2026, 11, 12, 9);
+    final second = DateTime(2026, 11, 12, 9, 10);
+    // 两条常驻各 1500 字：常驻预算 2000 只放得下一条，另一条退回相关层。
+    await _create(
+      MemoryRepository(db, clock: _clockAt(first)),
+      id: 'resident-old',
+      kind: MemoryKind.semantic,
+      content: '甲' * 1500,
+    );
+    await _create(
+      MemoryRepository(db, clock: _clockAt(second)),
+      id: 'resident-new',
+      kind: MemoryKind.semantic,
+      content: '乙' * 1500,
+    );
+    // 情景条目也按正文长度占相关层的预算。
+    await _create(
+      MemoryRepository(db, clock: _clockAt(DateTime(2026, 11, 12, 8))),
+      id: 'episode',
+      kind: MemoryKind.episodic,
+      content: '丙' * 1500,
+      scope: memoryGoalScope('g'),
+    );
+
+    final result = await MemoryRecallService(MemoryRepository(db)).recall(
+      now: DateTime(2026, 11, 12, 10),
+      purpose: MemoryRecallPurpose.chat,
+      scope: memoryGoalScope('g'),
+    );
+    expect(result.resident.map((memory) => memory.id), ['resident-new']);
+    expect(result.related.map((memory) => memory.id), ['resident-old']);
+    expect(
+      result.all.fold<int>(
+        0,
+        (sum, memory) => sum + memory.content.runes.length,
+      ),
+      lessThanOrEqualTo(memoryPromptBudgetChars),
+    );
   });
 
   test('提示词按三类分组，说明每种记忆的用法', () async {

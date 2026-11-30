@@ -196,6 +196,6 @@ enum MemoryCardStatus implements CodedEnum {
 
 /// 单条记忆允许写入的长度；讨论、作答与模型工具描述共用这一个上限。
 ///
-/// 表的 `CHECK` 上限见 `tables.dart`。这里先按 200 字写入，等召回的总字数预算
-/// 落地之后再放到 2000 字（ADR-0051 决定第 6 条）。
-const int memoryContentLimit = 200;
+/// 表的 `CHECK` 同样是 2000 字。召回按总字数预算挑选条目，不再对单条截断，
+/// 所以这里与表的上限一致（ADR-0051 决定第 6 条）。
+const int memoryContentLimit = 2000;

@@ -550,8 +550,8 @@ class Memories extends Table {
   /// 情景、语义、程序三类（ADR-0051）；旧的四类标签由回复注入口径取代。
   TextColumn get kind => text().check(kind.isIn(memoryKinds))();
 
-  /// 正文允许 Markdown 与多句条件，表的长度上限 2000 字；写入上限在召回预算
-  /// 做出来之前仍是 200 字，见 `memoryContentLimit`（ADR-0051 决定第 6 条）。
+  /// 正文允许 Markdown 与多句条件，表的长度上限 2000 字；写入上限与之一致，
+  /// 见 `memoryContentLimit`（ADR-0051 决定第 6 条）。
   TextColumn get content =>
       text().check(CustomExpression<bool>('length(content) <= 2000'))();
   TextColumn get scope => text().nullable()();

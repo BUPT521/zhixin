@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/agent_tools.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/domain/models/material.dart';
@@ -63,6 +64,18 @@ Future<BuddyReply> _runOn(
   final prepared = tools.registry.prepare(calls, budget);
   await tools.registry.execute(prepared, budget, extraResultTokens: 0);
   return tools.finish(text);
+}
+
+/// 执行一次工具调用并读回工具结果本身，用于检查预算与候选内容。
+Future<AgentToolResult> _exec(BuddyTurnTools tools, LlmToolCall call) async {
+  final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+  final prepared = tools.registry.prepare([call], budget);
+  final batch = await tools.registry.execute(
+    prepared,
+    budget,
+    extraResultTokens: 0,
+  );
+  return batch.outcomes.single.result;
 }
 
 void main() {
@@ -447,6 +460,19 @@ void main() {
     expect(prompt, isNot(contains('重复的检索摘录')));
   });
 
+  test('长记忆按总字数预算进入提示词，不再单条截到 200 字', () {
+    final long = '细' * 1000;
+    final prompt = buildBuddySystemPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 7),
+        memories: [
+          Memory(id: 'memory-1', kind: MemoryKind.semantic, content: long),
+        ],
+      ),
+    );
+    expect(prompt, contains(long), reason: '1000 字的记忆在总预算内完整进入');
+  });
+
   test('修改与删除只接受本轮看过的记忆编号', () async {
     const memories = [
       Memory(id: 'memory-1', kind: MemoryKind.semantic, content: '原来的一条'),
@@ -553,5 +579,45 @@ void main() {
       ],
     );
     expect(second.memories.single.content, '喜欢先看例子');
+  });
+
+  test('主动搜索按字数预算截断，读到的编号可以接着改', () async {
+    final memories = [
+      for (var index = 0; index < 5; index++)
+        Memory(
+          id: 'memory-$index',
+          kind: MemoryKind.procedural,
+          content: '长' * 1500,
+        ),
+    ];
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        memorySearch: (query, limit) async =>
+            memories.take(limit).toList(growable: false),
+      ),
+    );
+    final searched = await _exec(tools, call(searchMemoryTool, {'query': '长'}));
+    expect(searched.errorCode, isNull);
+    final body = searched.content as Map;
+    final results = body['results'] as List;
+    expect(results, hasLength(2), reason: '4000 字预算放不下三条 1500 字的记忆');
+    expect(body['note'], isNotNull);
+
+    // 搜索结果进入本轮已看过的集合，返回的编号可以直接拿去修改。
+    final code = (results.first as Map)['id'] as String;
+    final updated = await _runOn(
+      tools,
+      text: '好。',
+      calls: [
+        call(updateMemoryTool, {
+          'memory_id': code,
+          'content': '改后的做法',
+          'source': 'inferred',
+        }),
+      ],
+    );
+    expect(updated.memories.single.action, MemoryCardAction.update);
+    expect(updated.memories.single.targetId, 'memory-0');
   });
 }

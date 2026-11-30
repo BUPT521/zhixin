@@ -1,4 +1,5 @@
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/memory.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/time_format.dart';
 import 'buddy_capabilities.dart';
@@ -378,15 +379,23 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
     lines.add(text['system.memory_none']);
   } else {
     // 提示词里的记忆带本轮短编号，模型据此指名要改或删的条目；短编号与工具
-    // 参数共用同一份顺序（ADR-0051 决定第 3 条）。
+    // 参数共用同一份顺序（ADR-0051 决定第 3 条）。整段记忆共用总字数预算，
+    // 单条不再截到 200 字，超出预算的条目留给 `search_memory` 按需读取。
     var code = 0;
+    var remaining = memoryPromptBudgetChars;
     for (final memory in uniqueById(context.memories, (memory) => memory.id)) {
+      final body = memory.content.trim();
+      if (body.isEmpty || remaining <= 0) break;
+      final content = body.runes.length <= remaining
+          ? body
+          : truncateCodePoints(body, remaining);
+      remaining -= content.runes.length;
       code += 1;
       lines.add(
         text.format('system.memory_line', {
           'code': 'm$code',
           'kind': memory.kind.label,
-          'content': _memoryText(memory.content),
+          'content': content,
           'valid': memory.validUntil == null
               ? ''
               : text.format('system.memory_valid', {
@@ -418,8 +427,4 @@ class BuddyPrompt {
   String get text => turn.isEmpty ? instructions : '$instructions\n\n$turn';
 }
 
-/// 单条记忆进入提示词时最多 [memoryContentLimit] 字；超出部分截断，避免一条
-/// 长记忆挤占上下文。
-String _memoryText(String content) {
-  return truncateCodePoints(content, memoryContentLimit);
-}
+/// 本轮记忆的总字数预算；与召回服务共用同一个常量，提示词这里只做兜底。

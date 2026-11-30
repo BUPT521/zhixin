@@ -5,8 +5,7 @@ import 'package:zhixin/ui/memory_dialog.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
-/// 记忆编辑框的写入上限：表的 CHECK 放到 2000 字是给步骤 5 的总预算预留，
-/// 步骤 5 之前手动写入与工具写入一样限 200 字（ADR-0051）。
+/// 记忆编辑框的写入上限与表一致，都是 2000 字（ADR-0051）。
 void main() {
   MemoryDialogResult? result;
 
@@ -46,19 +45,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('超过 200 字时不保存，留在弹窗里提示并说明怎么办', (tester) async {
+  testWidgets('超过 2000 字时不保存，留在弹窗里提示并说明怎么办', (tester) async {
     await openDialog(tester);
-    await enterContent(tester, '长' * 201);
+    await enterContent(tester, '长' * 2001);
     await tapSave(tester);
 
-    expect(find.textContaining('一条记忆最多 200 字'), findsOneWidget);
+    expect(find.textContaining('一条记忆最多 2000 字'), findsOneWidget);
     expect(find.byType(ZhixinDialogLayout), findsOneWidget, reason: '弹窗不关闭');
     expect(result, isNull);
   });
 
-  testWidgets('正好 200 字可以保存', (tester) async {
+  testWidgets('正好 2000 字可以保存', (tester) async {
     await openDialog(tester);
-    final content = '长' * 200;
+    final content = '长' * 2000;
     await enterContent(tester, content);
     await tapSave(tester);
 

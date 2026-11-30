@@ -335,7 +335,7 @@ void main() {
     final h = _Harness(
       reply: BuddyReply(
         text: '先看定义',
-        memories: [MemoryDraft(kind: MemoryKind.semantic, content: '长' * 201)],
+        memories: [MemoryDraft(kind: MemoryKind.semantic, content: '长' * 2001)],
       ),
     );
     await h.open();

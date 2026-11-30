@@ -1132,7 +1132,7 @@ void main() {
         memories: [
           MemoryDraft(
             kind: MemoryKind.semantic,
-            content: '长' * 201,
+            content: '长' * 2001,
             source: MemorySource.user,
           ),
         ],
@@ -1143,10 +1143,10 @@ void main() {
 
     final result = await h.service.reply(text: '记一下');
     final conversationId = result.userMessage.conversationId;
-    // 超过 200 字：没有写入，结果里带上跳过原因，不再只说“已经存在”。
+    // 超过 2000 字：没有写入，结果里带上跳过原因，不再只说“已经存在”。
     expect(result.skipped, hasLength(1));
     expect(result.skipped.single.reason, MemorySkipReason.tooLong);
-    expect(result.skipped.single.message, contains('200'));
+    expect(result.skipped.single.message, contains('2000'));
     expect(await h.memories.list(), isEmpty);
     final items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
