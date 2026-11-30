@@ -172,14 +172,17 @@ WHERE a.submitted_at IS NOT NULL
 ORDER BY a.submitted_at DESC, a.id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
--- 检索核对：一次已提交作答命中的当前内容与所属讨论。
-evidenceAnswerCurrent:
+-- 检索核对：一批已提交作答命中的当前内容与所属讨论。
+--
+-- 逐条读回会让查询次数随候选条数增长，这里按作答编号一次读回一批；参数是
+-- JSON 数组文本。未提交的草稿不算来源，仍按 `submitted_at` 排除。
+evidenceAnswersCurrent:
 SELECT a.id, a.conversation_id, a.user_answer, a.solution, a.feedback,
-  a.submitted_at, c.title, c.source_ref
+  a.submitted_at, c.source_ref
 FROM attempt a
 JOIN conversation c ON c.id = a.conversation_id
-WHERE a.id = :attemptId AND a.submitted_at IS NOT NULL
-LIMIT 1;
+WHERE a.id IN (SELECT value FROM json_each(:attemptIds))
+  AND a.submitted_at IS NOT NULL;
 
 -- 语义索引可用的全部已提交作答：按提交时间倒序，后台分批重建索引。
 evidenceAnswerSources:

@@ -21,10 +21,10 @@
 | [vector_index.dart](../app/lib/data/vector/vector_index.dart) | `VectorIndex` 同步接口，以及 `StoredVector`、`IndexedSource` 与 `VectorPrefilter` 值类型 |
 | [zvec_vector_index.dart](../app/lib/data/vector/zvec_vector_index.dart) | `ZvecVectorIndex`：一个模型键一个 collection 目录，状态写在同名的 JSON 文件里 |
 | [memory_recall.dart](../app/lib/application/memory_recall.dart) | 记忆召回按常驻、相关层与主动搜索排序；原 `MemoryVectorIndex` 的余弦距离实现已随 [ADR-0026](adr/0026-记忆召回改用zvec全文索引.md) 删除 |
-| [search_index_service.dart](../app/lib/application/search_index_service.dart) | 刷新（比对来源版本、嵌入、写入、清理）与检索（取候选、逐条核对业务记录与范围） |
+| [search_index_service.dart](../app/lib/application/search_index_service.dart) | 刷新（比对来源版本、嵌入、写入、清理）与检索（取候选、成批核对业务记录与范围） |
 | [app_paths.dart](../app/lib/platform/app_paths.dart) | `vectorIndexPath` 指向 `filesDir/vector_index/`，`vectorLogPath` 指向缓存目录下的 `zvec_logs/` |
 
-检索由一次 `query` 带回 `source_key`、`chunk`、`content`、`source_version` 与 `locator_json`，不再逐条回表；服务层随后对每个候选调用 `repository.current` 与 `repository.inScope` 核对。替换前的 `vec0` 表只建了向量列，检索时不知道范围，限定到某个目标或材料时范围外的向量会挤占候选，服务层把候选数放大到 `limit × 20` 并封顶 400，范围很窄时仍可能漏召回；现在材料范围与回答前无目标范围可以下推，候选回到 `limit × 4`，目标范围仍按 20 倍处理。
+检索由一次 `query` 带回 `source_key`、`chunk`、`content`、`source_version` 与 `locator_json`，不再逐条回表；服务层随后成批核对，按来源种类各用一条 `IN` 查询读回当前行，再按候选顺序比较来源版本与检索范围，查询次数只随来源种类增长，不随候选条数增长。替换前的 `vec0` 表只建了向量列，检索时不知道范围，限定到某个目标或材料时范围外的向量会挤占候选，服务层把候选数放大到 `limit × 20` 并封顶 400，范围很窄时仍可能漏召回；现在材料范围与回答前无目标范围可以下推，候选回到 `limit × 4`，目标范围仍按 20 倍处理。
 
 ## 3. 测得的数据
 
@@ -140,11 +140,11 @@ zvec 的一次 `upsert` 只保证这一批文档本身，删除和写入之间�
 
 ### 4.6 范围预过滤
 
-`search` 增加一个可选的预过滤参数，由服务层根据 `EvidenceScope` 生成。参数是一个值类型而不是表达式字符串，由各个索引实现自己解释，zvec 实现负责渲染成过滤表达式。过滤只使用写入后不会改变的属性：来源种类、材料页所属的 `material_id`、消息与作答所属的 `conversation_id`，以及来源键本身。讨论归属的目标可以在之后调整，写进索引会过期，所以目标范围不下推，仍由 `repository.inScope` 判断。
+`search` 增加一个可选的预过滤参数，由服务层根据 `EvidenceScope` 生成。参数是一个值类型而不是表达式字符串，由各个索引实现自己解释，zvec 实现负责渲染成过滤表达式。过滤只使用写入后不会改变的属性：来源种类、材料页所属的 `material_id`、消息与作答所属的 `conversation_id`，以及来源键本身。讨论归属的目标可以在之后调整，写进索引会过期，所以目标范围不下推，仍由业务库核对（`hitsInScope`）判断。
 
 预过滤生成的是一个可能偏大的候选集，业务库核对仍然是最终判断。以材料范围为例，下推条件写成 `(kind = 'material_page' and material_id = 'X') or kind != 'material_page'`：其他材料的页面在索引内部就被排除，消息与作答仍按讨论归属交给业务库判断。材料页通常占索引的大头，排除之后 `limit × 20` 的放大可以降回 `limit × 4`，400 的上限也不再决定召回。回答前检索在没有目标归属时只看当前讨论与本轮带入的来源，可以写成 `conversation_id = 'C' or source_key in (…)`，与业务规则几乎重合。限定到目标时没有可下推的条件，保留现在的放大倍数。五种范围的完整对应与“预过滤只放宽”的性质测试见 [ADR-0022 实施方案第 5 节](adr/0022-语义索引改用zvec.md#5-范围预过滤)。
 
-`StoredVector` 由一次 `query` 直接带回，不再逐条回表。服务层对每个候选调用 `repository.current` 的逐条核对仍然保留，这一步读的是业务库，不在本次替换的范围里。
+`StoredVector` 由一次 `query` 直接带回，不再逐条回表。服务层的业务库核对仍然保留：候选按来源种类各用一条 `IN` 查询读回当前行，再按候选顺序逐条比较来源版本与检索范围，凑够 `limit` 条之后不再核对后面的候选（`EvidenceRepository.verify`）；查询次数只随来源种类增长，不随候选条数增长。这一步读的是业务库，不在本次替换的范围里。
 
 ### 4.7 后台线程与引擎参数
 

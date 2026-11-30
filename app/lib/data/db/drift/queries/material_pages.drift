@@ -50,13 +50,19 @@ SELECT * FROM material_page
 WHERE material_id = :materialId AND page_no = :pageNo
 LIMIT 1;
 
--- 检索核对：一条材料页命中的当前内容与材料标题，用来判断内容是否换过版本。
-evidenceMaterialPageCurrent:
-SELECT mp.content, mp.label, mp.updated_at, m.title, m.source_file_name
+-- 检索核对：一批材料页命中的当前内容与材料标题。
+--
+-- 逐条读回会让查询次数随候选条数增长，这里一次读回一批。页标识是
+-- `material_page:<材料编号>:<页码>`，与命中标识逐字相同；先按材料编号取这几份
+-- 材料的页（材料编号与页码上有唯一索引），再按页标识筛出候选里的页。
+evidenceMaterialPagesCurrent:
+SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at,
+  m.title, m.source_file_name
 FROM material_page mp
 JOIN material m ON m.id = mp.material_id
-WHERE mp.material_id = :materialId AND mp.page_no = :pageNo
-LIMIT 1;
+WHERE mp.material_id IN (SELECT value FROM json_each(:materialIds))
+  AND ('material_page:' || mp.material_id || ':' || mp.page_no)
+    IN (SELECT value FROM json_each(:pageKeys));
 
 -- 语义索引可用的全部材料页：按最近更新倒序，后台分批重建索引。
 evidenceMaterialPageSources:

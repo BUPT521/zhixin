@@ -157,6 +157,129 @@ VectorPrefilter? vectorPrefilterFor(EvidenceScope scope) {
   );
 }
 
+/// 一批命中里仍在给定范围内的标识，四类来源各一条查询。
+///
+/// 与 [hitInScope] 用同一份 [EvidenceScopeRule]：逐条判断时每条命中一次查询，
+/// 这里把这一批的编号放进 `IN` 条件，查询次数只随出现的来源种类增长，不随命中
+/// 条数增长。记录已经不存在或者不在范围内，都不进入结果，因此调用方可以只按
+/// 标识筛候选，不必再单独确认记录是否还在。
+Future<Set<String>> hitsInScope(
+  AppDatabase db,
+  List<EvidenceHit> hits,
+  EvidenceScope scope,
+) async {
+  final materialIds = <String>{};
+  final pageNos = <int>{};
+  final pageKeys = <String>{};
+  final messageIds = <String>{};
+  final conversationIds = <String>{};
+  final attemptIds = <String>{};
+  for (final hit in hits) {
+    final parsed = EvidenceId.tryParse(hit.identity);
+    final primary = parsed?.primaryId;
+    if (parsed == null || primary == null) continue;
+    switch (parsed.kind) {
+      case 'material_page':
+        final pageNo = parsed.pageNo;
+        if (pageNo == null) continue;
+        materialIds.add(primary);
+        pageNos.add(pageNo);
+        pageKeys.add(hit.identity);
+      case 'message':
+        messageIds.add(primary);
+      case 'question':
+        conversationIds.add(primary);
+      case 'attempt':
+        attemptIds.add(primary);
+    }
+  }
+  final allowed = <String>{};
+  final rule = EvidenceScopeRule(scope);
+  if (pageKeys.isNotEmpty) {
+    final material = db.materials;
+    final page = db.materialPages;
+    final query = db.selectOnly(page)
+      ..join([innerJoin(material, material.id.equalsExp(page.materialId))])
+      ..addColumns([page.materialId, page.pageNo])
+      ..where(
+        page.materialId.isIn(materialIds) &
+            page.pageNo.isIn(pageNos) &
+            (rule.material(material, page) ?? const Constant(true)),
+      );
+    for (final row in await query.get()) {
+      final key = EvidenceId.materialPage(
+        row.read(page.materialId)!,
+        row.read(page.pageNo)!,
+      ).value;
+      // 材料编号与页码是两组 `IN` 条件，会读到候选之外的同页；只按候选里的
+      // 标识收结果，范围判断因此不会放宽到别的页。
+      if (pageKeys.contains(key)) allowed.add(key);
+    }
+  }
+  if (messageIds.isNotEmpty) {
+    final conversation = db.conversations;
+    final message = db.messages;
+    final query = db.selectOnly(message)
+      ..join([
+        innerJoin(
+          conversation,
+          conversation.id.equalsExp(message.conversationId),
+        ),
+      ])
+      ..addColumns([message.id])
+      ..where(
+        message.id.isIn(messageIds) &
+            (rule.conversation(
+                  conversation,
+                  kind: 'message',
+                  messages: message,
+                ) ??
+                const Constant(true)),
+      );
+    for (final row in await query.get()) {
+      allowed.add(EvidenceId.message(row.read(message.id)!).value);
+    }
+  }
+  if (conversationIds.isNotEmpty) {
+    final conversation = db.conversations;
+    final query = db.selectOnly(conversation)
+      ..addColumns([conversation.id])
+      ..where(
+        conversation.id.isIn(conversationIds) &
+            (rule.conversation(conversation, kind: 'question') ??
+                const Constant(true)),
+      );
+    for (final row in await query.get()) {
+      allowed.add(EvidenceId.question(row.read(conversation.id)!).value);
+    }
+  }
+  if (attemptIds.isNotEmpty) {
+    final conversation = db.conversations;
+    final attempt = db.attempts;
+    final query = db.selectOnly(attempt)
+      ..join([
+        innerJoin(
+          conversation,
+          conversation.id.equalsExp(attempt.conversationId),
+        ),
+      ])
+      ..addColumns([attempt.id])
+      ..where(
+        attempt.id.isIn(attemptIds) &
+            (rule.conversation(
+                  conversation,
+                  kind: 'answer',
+                  attempts: attempt,
+                ) ??
+                const Constant(true)),
+      );
+    for (final row in await query.get()) {
+      allowed.add(EvidenceId.attempt(row.read(attempt.id)!).value);
+    }
+  }
+  return allowed;
+}
+
 /// 这条命中是否仍在给定范围内：用 [EvidenceScopeRule] 与记录本身的编号核对。
 ///
 /// 语义索引会落后于业务库，调用方在使用索引结果之前必须过这一关。这里把规则

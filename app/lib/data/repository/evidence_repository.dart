@@ -1,6 +1,9 @@
+import 'dart:convert' show jsonEncode;
+
 import 'package:drift/drift.dart' show Variable;
 
 import '../db/raw_executor.dart';
+import '../db/drift/app_database.dart';
 import '../db/drift/queries/evidence_scope.dart';
 import 'answer_text.dart';
 import 'literal_match.dart';
@@ -273,130 +276,265 @@ class EvidenceRepository {
     return hits;
   }
 
-  /// 重新读取这条命中对应的当前记录；记录已删除或换了版本时返回空。
+  /// 按来源标识读取一条记录的当前版本；记录已删除时返回空。
   ///
-  /// 语义索引会落后于业务库，因此使用索引结果之前必须先过这一关：内容或
-  /// 更新时间与命中时的版本不一致、记录已被删除、归属已超出本次范围，都
-  /// 不再使用。
+  /// 语义索引会落后于业务库，使用索引结果之前必须先过这一关。批量核对见
+  /// [verify]，这条单条读取只给“按标识加入本次回答”这类一次一条的调用使用。
   Future<EvidenceHit?> current(EvidenceHit hit) async {
-    final scope = hit.location;
-    switch (hit.kind) {
-      case EvidenceKind.materialPage:
-        final materialId = scope.materialId;
-        final pageNo = scope.pageNo;
-        if (materialId == null || pageNo == null) return null;
-        final row = await _db.selectGenerated(
-          (db) => db
-              .evidenceMaterialPageCurrent(materialId, pageNo)
-              .getSingleOrNull(),
-        );
-        if (row == null) return null;
-        final content = row.content;
-        return EvidenceHit(
-          kind: EvidenceKind.materialPage,
-          identity: hit.identity,
-          title:
-              '《${row.title}》${materialPosition(pageNo, isDocx: isDocxFile(row.sourceFileName))}',
-          snippet: hit.snippet,
-          matchedText: hit.matchedText,
-          literal: hit.literal,
-          semantic: hit.semantic,
-          score: hit.score,
-          location: EvidenceLocation(
-            materialId: materialId,
-            pageNo: pageNo,
-            offset: hit.location.offset,
-          ),
-          sourceVersion: evidenceSourceVersion(content, row.updatedAt),
-          createdAt: hit.createdAt,
-          text: content,
-        );
-      case EvidenceKind.message:
-        final messageId = scope.messageId;
-        if (messageId == null) return null;
-        final row = await _db.selectGenerated(
-          (db) => db.evidenceMessageCurrent(messageId).getSingleOrNull(),
-        );
-        if (row == null) return null;
-        final content = row.content;
-        return EvidenceHit(
-          kind: EvidenceKind.message,
-          identity: hit.identity,
-          title: row.title ?? '一次讨论',
-          snippet: hit.snippet,
-          matchedText: hit.matchedText,
-          literal: hit.literal,
-          semantic: hit.semantic,
-          score: hit.score,
-          location: EvidenceLocation(
-            conversationId: row.conversationId,
-            messageId: messageId,
-            offset: hit.location.offset,
-          ),
-          sourceVersion: evidenceSourceVersion(content, row.createdAt),
-          createdAt: requiredDateTime(row.createdAt),
-          text: content,
-        );
-      case EvidenceKind.question:
-        final conversationId = scope.conversationId;
-        if (conversationId == null) return null;
-        final row = await _db.selectGenerated(
-          (db) => db.evidenceQuestionCurrent(conversationId).getSingleOrNull(),
-        );
-        if (row == null) return null;
-        final content = row.stem ?? '';
-        return EvidenceHit(
-          kind: EvidenceKind.question,
-          identity: hit.identity,
-          title: _conversationTitle(row.sourceRef, row.title),
-          snippet: hit.snippet,
-          matchedText: hit.matchedText,
-          literal: hit.literal,
-          semantic: hit.semantic,
-          score: hit.score,
-          location: EvidenceLocation(
-            conversationId: conversationId,
-            messageId: row.questionMessageId,
-            offset: hit.location.offset,
-          ),
-          sourceVersion: evidenceSourceVersion(
-            '$content\n${row.sourceRef ?? ''}\n${row.contextText ?? ''}',
-            row.updatedAt,
-          ),
-          createdAt: optionalDateTime(row.createdAt),
-          sourceRef: row.sourceRef,
-          text: content,
-        );
-      case EvidenceKind.answer:
-        final attemptId = scope.attemptId;
-        if (attemptId == null) return null;
-        final row = await _db.selectGenerated(
-          (db) => db.evidenceAnswerCurrent(attemptId).getSingleOrNull(),
-        );
-        if (row == null) return null;
-        final text = answerText(row.userAnswer, row.solution, row.feedback);
-        return EvidenceHit(
-          kind: EvidenceKind.answer,
-          identity: hit.identity,
-          title: _answerTitle(attemptId),
-          snippet: hit.snippet,
-          text: text,
-          matchedText: hit.matchedText,
-          literal: hit.literal,
-          semantic: hit.semantic,
-          score: hit.score,
-          location: EvidenceLocation(
-            conversationId: row.conversationId,
-            attemptId: attemptId,
-            offset: hit.location.offset,
-          ),
-          sourceVersion: evidenceSourceVersion(text, row.submittedAt),
-          createdAt: optionalDateTime(row.submittedAt),
-          sourceRef: row.sourceRef,
-        );
-      case EvidenceKind.unknown:
+    final rows = await _currentRows([hit]);
+    return _currentHit(hit, rows);
+  }
+
+  /// 成批核对检索候选：按来源种类一次读回当前行，再逐条比版本与范围。
+  ///
+  /// 语义索引会落后于业务库，候选在使用之前必须核对：记录已删除、内容或更新
+  /// 时间与命中时的版本不一致、归属已经超出本次范围，都不再使用。逐条核对时
+  /// 每条候选要两次单行查询，一次读当前行、一次判范围，融合后的候选最多四百条
+  /// 就是接近八百次查询；这里按来源种类把候选标识放进一条 `IN` 查询，查询次数
+  /// 只随出现的来源种类增长，不随候选条数增长。
+  ///
+  /// 版本仍按 [evidenceSourceVersion] 逐条比较，摘要只在走进那一条候选时才算，
+  /// 凑够 [limit] 条之后不再为后面的候选计算。返回的 [hits] 按候选顺序排列，
+  /// [rejected] 是凑够 [limit] 条之前被排除的候选数。
+  Future<({List<EvidenceHit> hits, int rejected})> verify(
+    List<EvidenceHit> candidates, {
+    required EvidenceScope scope,
+    required int limit,
+  }) async {
+    if (candidates.isEmpty) return (hits: const <EvidenceHit>[], rejected: 0);
+    final rows = await _currentRows(candidates);
+    final inScope = await _db.selectGenerated(
+      (db) => hitsInScope(db, candidates, scope),
+    );
+    final hits = <EvidenceHit>[];
+    var rejected = 0;
+    for (final candidate in candidates) {
+      final fresh = inScope.contains(candidate.identity)
+          ? _currentHit(candidate, rows)
+          : null;
+      if (fresh == null || fresh.sourceVersion != candidate.sourceVersion) {
+        rejected++;
+        continue;
+      }
+      hits.add(fresh);
+      if (hits.length >= limit) break;
+    }
+    return (hits: hits, rejected: rejected);
+  }
+
+  /// 按来源种类一次读回一批候选的当前行。
+  ///
+  /// 行在这里只按命中标识存放，变成 [EvidenceHit] 并计算版本摘要发生在取用的
+  /// 时候，因此没有核对到的候选不用算摘要。记录已删除时读不回来，取用时得到空。
+  Future<_CurrentRows> _currentRows(List<EvidenceHit> candidates) async {
+    final pageKeys = <String>[];
+    final materialIds = <String>{};
+    final messageIds = <String>{};
+    final conversationIds = <String>{};
+    final attemptIds = <String>{};
+    for (final candidate in candidates) {
+      final parsed = EvidenceId.tryParse(candidate.identity);
+      final primary = parsed?.primaryId;
+      if (parsed == null || primary == null) continue;
+      switch (parsed.kind) {
+        case 'material_page':
+          if (parsed.pageNo == null) continue;
+          pageKeys.add(candidate.identity);
+          materialIds.add(primary);
+        case 'message':
+          messageIds.add(primary);
+        case 'question':
+          conversationIds.add(primary);
+        case 'attempt':
+          attemptIds.add(primary);
+      }
+    }
+    final pages = <String, EvidenceMaterialPagesCurrentResult>{};
+    if (pageKeys.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) => db
+            .evidenceMaterialPagesCurrent(
+              jsonEncode(materialIds.toList()),
+              jsonEncode(pageKeys),
+            )
+            .get(),
+      );
+      for (final row in rows) {
+        pages[EvidenceId.materialPage(row.materialId, row.pageNo).value] = row;
+      }
+    }
+    final messages = <String, EvidenceMessagesCurrentResult>{};
+    if (messageIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceMessagesCurrent(jsonEncode(messageIds.toList())).get(),
+      );
+      for (final row in rows) {
+        messages[EvidenceId.message(row.id).value] = row;
+      }
+    }
+    final questions = <String, EvidenceQuestionsCurrentResult>{};
+    if (conversationIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) => db
+            .evidenceQuestionsCurrent(jsonEncode(conversationIds.toList()))
+            .get(),
+      );
+      for (final row in rows) {
+        questions[EvidenceId.question(row.id).value] = row;
+      }
+    }
+    final answers = <String, EvidenceAnswersCurrentResult>{};
+    if (attemptIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceAnswersCurrent(jsonEncode(attemptIds.toList())).get(),
+      );
+      for (final row in rows) {
+        answers[EvidenceId.attempt(row.id).value] = row;
+      }
+    }
+    return _CurrentRows(
+      pages: pages,
+      messages: messages,
+      questions: questions,
+      answers: answers,
+    );
+  }
+
+  /// 把一条候选换成核对后的命中；这一行已经不在了就返回空。
+  ///
+  /// 版本摘要在这里才算，成批核对没有走到的候选因此不用摘要。记录已删除时
+  /// 批量读取读不回来，这里得到空，调用方按删除处理。
+  EvidenceHit? _currentHit(EvidenceHit candidate, _CurrentRows rows) {
+    final parsed = EvidenceId.tryParse(candidate.identity);
+    if (parsed == null) return null;
+    switch (parsed.kind) {
+      case 'material_page':
+        final row = rows.pages[candidate.identity];
+        return row == null ? null : _materialPageHit(candidate, row);
+      case 'message':
+        final row = rows.messages[candidate.identity];
+        return row == null ? null : _messageHit(candidate, row);
+      case 'question':
+        final row = rows.questions[candidate.identity];
+        return row == null ? null : _questionHit(candidate, row);
+      case 'attempt':
+        final row = rows.answers[candidate.identity];
+        return row == null ? null : _answerHit(candidate, row);
+      default:
         return null;
     }
+  }
+
+  /// 一条材料页的当前内容与材料标题。
+  static EvidenceHit _materialPageHit(
+    EvidenceHit hit,
+    EvidenceMaterialPagesCurrentResult row,
+  ) {
+    final content = row.content;
+    return EvidenceHit(
+      kind: EvidenceKind.materialPage,
+      identity: hit.identity,
+      title:
+          '《${row.title}》${materialPosition(row.pageNo, isDocx: isDocxFile(row.sourceFileName))}',
+      snippet: hit.snippet,
+      matchedText: hit.matchedText,
+      literal: hit.literal,
+      semantic: hit.semantic,
+      score: hit.score,
+      location: EvidenceLocation(
+        materialId: row.materialId,
+        pageNo: row.pageNo,
+        offset: hit.location.offset,
+      ),
+      sourceVersion: evidenceSourceVersion(content, row.updatedAt),
+      createdAt: hit.createdAt,
+      text: content,
+    );
+  }
+
+  /// 一条消息的当前内容与所属讨论。
+  static EvidenceHit _messageHit(
+    EvidenceHit hit,
+    EvidenceMessagesCurrentResult row,
+  ) {
+    final content = row.content;
+    return EvidenceHit(
+      kind: EvidenceKind.message,
+      identity: hit.identity,
+      title: row.title ?? '一次讨论',
+      snippet: hit.snippet,
+      matchedText: hit.matchedText,
+      literal: hit.literal,
+      semantic: hit.semantic,
+      score: hit.score,
+      location: EvidenceLocation(
+        conversationId: row.conversationId,
+        messageId: row.id,
+        offset: hit.location.offset,
+      ),
+      sourceVersion: evidenceSourceVersion(content, row.createdAt),
+      createdAt: requiredDateTime(row.createdAt),
+      text: content,
+    );
+  }
+
+  /// 一道题目的当前题干与出处。
+  static EvidenceHit _questionHit(
+    EvidenceHit hit,
+    EvidenceQuestionsCurrentResult row,
+  ) {
+    final content = row.stem ?? '';
+    return EvidenceHit(
+      kind: EvidenceKind.question,
+      identity: hit.identity,
+      title: _conversationTitle(row.sourceRef, row.title),
+      snippet: hit.snippet,
+      matchedText: hit.matchedText,
+      literal: hit.literal,
+      semantic: hit.semantic,
+      score: hit.score,
+      location: EvidenceLocation(
+        conversationId: row.id,
+        messageId: row.questionMessageId,
+        offset: hit.location.offset,
+      ),
+      sourceVersion: evidenceSourceVersion(
+        '$content\n${row.sourceRef ?? ''}\n${row.contextText ?? ''}',
+        row.updatedAt,
+      ),
+      createdAt: optionalDateTime(row.createdAt),
+      sourceRef: row.sourceRef,
+      text: content,
+    );
+  }
+
+  /// 一次已提交作答的当前正文与所属讨论。
+  static EvidenceHit _answerHit(
+    EvidenceHit hit,
+    EvidenceAnswersCurrentResult row,
+  ) {
+    final text = answerText(row.userAnswer, row.solution, row.feedback);
+    return EvidenceHit(
+      kind: EvidenceKind.answer,
+      identity: hit.identity,
+      title: _answerTitle(row.id),
+      snippet: hit.snippet,
+      text: text,
+      matchedText: hit.matchedText,
+      literal: hit.literal,
+      semantic: hit.semantic,
+      score: hit.score,
+      location: EvidenceLocation(
+        conversationId: row.conversationId,
+        attemptId: row.id,
+        offset: hit.location.offset,
+      ),
+      sourceVersion: evidenceSourceVersion(text, row.submittedAt),
+      createdAt: optionalDateTime(row.submittedAt),
+      sourceRef: row.sourceRef,
+    );
   }
 
   /// 按来源标识读取当前记录，供用户从查找结果“加入本次回答”的来源使用。
@@ -1220,4 +1358,22 @@ const String _answerOrder = 'a.submitted_at DESC, a.id DESC';
     sql: '(a.submitted_at < ? OR (a.submitted_at = ? AND a.id < ?))',
     values: <Object>[submittedAt, submittedAt, after.attemptId],
   );
+}
+
+/// 一批候选的当前行，按命中标识存放。
+///
+/// 四类来源各一条批量查询，行在这里只放不改；变成 [EvidenceHit] 与计算版本摘要
+/// 发生在取用的时候，核对没有走到的候选因此不花摘要的时间。
+class _CurrentRows {
+  const _CurrentRows({
+    this.pages = const {},
+    this.messages = const {},
+    this.questions = const {},
+    this.answers = const {},
+  });
+
+  final Map<String, EvidenceMaterialPagesCurrentResult> pages;
+  final Map<String, EvidenceMessagesCurrentResult> messages;
+  final Map<String, EvidenceQuestionsCurrentResult> questions;
+  final Map<String, EvidenceAnswersCurrentResult> answers;
 }

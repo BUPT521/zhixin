@@ -230,18 +230,17 @@ UPDATE conversation SET
   updated_at = :stamp
 WHERE id = :conversationId;
 
--- 检索核对：一条题目命中的题干与出处。
+-- 检索核对：一批题目命中的题干与出处。
 --
 -- 题干取开始作答时确定的用户消息；出处缺省时按材料标题与页码补一条，与题目的
 -- 展示口径一致。这里保留原查询的 SQL 兜底，不换成 `materialPosition`，docx 材料
 -- 的旧命中仍按“第 N 页”核对。
 --
--- 出处可能为空：会话没有材料、也没有页码时，写法上 `CASE` 省略 `ELSE` 与写
--- `ELSE NULL` 等价。这里写全，是因为 drift 对省略 `ELSE` 的 `CASE` 推断类型时
--- 有两条路径，生成结果的空类型可能随解析时机变，生成文件随后也一起变；写上
--- `ELSE NULL` 之后空类型固定为可空，客户端按可空读取，生成结果不再漂移。
-evidenceQuestionCurrent:
-SELECT
+-- 逐条读回会让查询次数随候选条数增长，这里按讨论编号一次读回一批；参数是
+-- JSON 数组文本。出处可能为空：会话没有材料、也没有页码时，写法上 `CASE` 省略
+-- `ELSE` 与写 `ELSE NULL` 等价。
+evidenceQuestionsCurrent:
+SELECT c.id,
   COALESCE(c.question_message_id, (
     SELECT m.id FROM message m
     WHERE m.conversation_id = c.id AND m.role = 'user'
@@ -263,5 +262,4 @@ SELECT
         ORDER BY m2.id LIMIT 1
       )) LIMIT 1) AS stem
 FROM conversation c
-WHERE c.id = :conversationId
-LIMIT 1;
+WHERE c.id IN (SELECT value FROM json_each(:conversationIds));

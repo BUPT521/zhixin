@@ -551,14 +551,16 @@ class SearchIndexService implements MemoryRelevanceRanker {
       // 应用层按名次倒数相加融合两路候选（ADR-0030 决定第 4 条）；同一片段
       // 在两路都出现时分数据说它更相关，只在一路出现时保留那一路的名次。
       final candidates = fuseCandidates([textCandidates, vectorCandidates]);
-      // 只由向量一路命中的来源才标“按意思”；两路都命中的按下关键词处理。
       final textKeys = {for (final match in textCandidates) match.sourceKey};
       final vectorKeys = {
         for (final match in vectorCandidates) match.sourceKey,
       };
       final indexMs = indexStarted.elapsedMilliseconds;
       final terms = searchTerms(query);
-      final hits = <EvidenceHit>[];
+      // 候选先换成这一轮的结果条目，再交给仓库成批核对：按来源种类一次读回
+      // 当前行，返回按候选顺序核对通过的命中。核对条数由 limit 截住，凑够
+      // 之后不再为后面的候选计算版本摘要。
+      final stubs = <EvidenceHit>[];
       var verifiedOut = 0;
       for (final candidate in candidates) {
         final locator = SemanticLocator.fromJson(candidate.locatorJson);
@@ -566,28 +568,26 @@ class SearchIndexService implements MemoryRelevanceRanker {
           verifiedOut++;
           continue;
         }
+        // 只由向量一路命中的来源才标“按意思”；两路都命中的按下关键词处理。
         final semanticOnly =
             vectorKeys.contains(candidate.sourceKey) &&
             !textKeys.contains(candidate.sourceKey);
-        final hit = hitForCandidate(locator, candidate, semantic: semanticOnly);
-        final fresh = await repository.current(hit);
-        if (fresh == null ||
-            fresh.sourceVersion != candidate.sourceVersion ||
-            !await repository.inScope(fresh, scope)) {
-          verifiedOut++;
-          continue;
-        }
-        // 摘要按当前记录重新计算：向量集合不存正文，候选里也可能只有片段。
-        hits.add(
+        stubs.add(hitForCandidate(locator, candidate, semantic: semanticOnly));
+      }
+      final verified = await repository.verify(
+        stubs,
+        scope: scope,
+        limit: limit,
+      );
+      verifiedOut += verified.rejected;
+      final hits = <EvidenceHit>[
+        for (final fresh in verified.hits)
+          // 摘要按当前记录重新计算：向量集合不存正文，候选里也可能只有片段。
           fresh.copyWith(
             literal: false,
-            semantic: semanticOnly,
-            score: hit.score,
             snippet: searchSnippet(fresh.text, terms, limit: 100),
           ),
-        );
-        if (hits.length >= limit) break;
-      }
+      ];
       _requireCurrent(generation);
       return IndexResult(
         hits: hits,

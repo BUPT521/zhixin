@@ -14268,15 +14268,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<EvidenceMessageCurrentResult> evidenceMessageCurrent(
-    String messageId,
+  Selectable<EvidenceMessagesCurrentResult> evidenceMessagesCurrent(
+    String messageIds,
   ) {
     return customSelect(
-      'SELECT m.content, m.created_at, c.id AS conversation_id, c.title, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 LIMIT 1',
-      variables: [Variable<String>(messageId)],
+      'SELECT m.id, m.content, m.created_at, c.id AS conversation_id, c.title, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(messageIds)],
       readsFrom: {this.messages, this.conversations},
     ).map(
-      (QueryRow row) => EvidenceMessageCurrentResult(
+      (QueryRow row) => EvidenceMessagesCurrentResult(
+        id: row.read<String>('id'),
         content: row.read<String>('content'),
         createdAt: row.read<String>('created_at'),
         conversationId: row.read<String>('conversation_id'),
@@ -14794,16 +14795,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.materialPages.mapFromRow);
   }
 
-  Selectable<EvidenceMaterialPageCurrentResult> evidenceMaterialPageCurrent(
-    String materialId,
-    int pageNo,
+  Selectable<EvidenceMaterialPagesCurrentResult> evidenceMaterialPagesCurrent(
+    String materialIds,
+    String pageKeys,
   ) {
     return customSelect(
-      'SELECT mp.content, mp.label, mp.updated_at, m.title, m.source_file_name FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.material_id = ?1 AND mp.page_no = ?2 LIMIT 1',
-      variables: [Variable<String>(materialId), Variable<int>(pageNo)],
+      'SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at, m.title, m.source_file_name FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.material_id IN (SELECT value FROM json_each(?1)) AND(\'material_page:\' || mp.material_id || \':\' || mp.page_no)IN (SELECT value FROM json_each(?2))',
+      variables: [Variable<String>(materialIds), Variable<String>(pageKeys)],
       readsFrom: {this.materialPages, this.materials},
     ).map(
-      (QueryRow row) => EvidenceMaterialPageCurrentResult(
+      (QueryRow row) => EvidenceMaterialPagesCurrentResult(
+        materialId: row.read<String>('material_id'),
+        pageNo: row.read<int>('page_no'),
         content: row.read<String>('content'),
         label: row.readNullable<String>('label'),
         updatedAt: row.read<String>('updated_at'),
@@ -15260,15 +15263,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<EvidenceQuestionCurrentResult> evidenceQuestionCurrent(
-    String conversationId,
+  Selectable<EvidenceQuestionsCurrentResult> evidenceQuestionsCurrent(
+    String conversationIds,
   ) {
     return customSelect(
-      'SELECT COALESCE(c.question_message_id, (SELECT m.id FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1)) AS question_message_id, COALESCE(c.source_ref,(CASE WHEN (SELECT title FROM material WHERE id = c.material_id) IS NOT NULL AND c.page_no IS NOT NULL THEN \'《\' || (SELECT title FROM material WHERE id = c.material_id) || \'》第 \' || c.page_no || \' 页\' ELSE NULL END)) AS source_ref, c.title, c.context_text, c.page_no, c.created_at, c.updated_at, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' AND m.id = COALESCE(c.question_message_id, (SELECT m2.id FROM message AS m2 WHERE m2.conversation_id = c.id AND m2.role = \'user\' ORDER BY m2.id LIMIT 1)) LIMIT 1) AS stem FROM conversation AS c WHERE c.id = ?1 LIMIT 1',
-      variables: [Variable<String>(conversationId)],
+      'SELECT c.id, COALESCE(c.question_message_id, (SELECT m.id FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1)) AS question_message_id, COALESCE(c.source_ref,(CASE WHEN (SELECT title FROM material WHERE id = c.material_id) IS NOT NULL AND c.page_no IS NOT NULL THEN \'《\' || (SELECT title FROM material WHERE id = c.material_id) || \'》第 \' || c.page_no || \' 页\' ELSE NULL END)) AS source_ref, c.title, c.context_text, c.page_no, c.created_at, c.updated_at, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' AND m.id = COALESCE(c.question_message_id, (SELECT m2.id FROM message AS m2 WHERE m2.conversation_id = c.id AND m2.role = \'user\' ORDER BY m2.id LIMIT 1)) LIMIT 1) AS stem FROM conversation AS c WHERE c.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(conversationIds)],
       readsFrom: {this.conversations, this.messages, this.materials},
     ).map(
-      (QueryRow row) => EvidenceQuestionCurrentResult(
+      (QueryRow row) => EvidenceQuestionsCurrentResult(
+        id: row.read<String>('id'),
         questionMessageId: row.readNullable<String>('question_message_id'),
         sourceRef: row.readNullable<String>('source_ref'),
         title: row.readNullable<String>('title'),
@@ -15524,22 +15528,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<EvidenceAnswerCurrentResult> evidenceAnswerCurrent(
-    String attemptId,
+  Selectable<EvidenceAnswersCurrentResult> evidenceAnswersCurrent(
+    String attemptIds,
   ) {
     return customSelect(
-      'SELECT a.id, a.conversation_id, a.user_answer, a.solution, a.feedback, a.submitted_at, c.title, c.source_ref FROM attempt AS a JOIN conversation AS c ON c.id = a.conversation_id WHERE a.id = ?1 AND a.submitted_at IS NOT NULL LIMIT 1',
-      variables: [Variable<String>(attemptId)],
+      'SELECT a.id, a.conversation_id, a.user_answer, a.solution, a.feedback, a.submitted_at, c.source_ref FROM attempt AS a JOIN conversation AS c ON c.id = a.conversation_id WHERE a.id IN (SELECT value FROM json_each(?1)) AND a.submitted_at IS NOT NULL',
+      variables: [Variable<String>(attemptIds)],
       readsFrom: {this.attempts, this.conversations},
     ).map(
-      (QueryRow row) => EvidenceAnswerCurrentResult(
+      (QueryRow row) => EvidenceAnswersCurrentResult(
         id: row.read<String>('id'),
         conversationId: row.read<String>('conversation_id'),
         userAnswer: row.readNullable<String>('user_answer'),
         solution: row.readNullable<String>('solution'),
         feedback: row.readNullable<String>('feedback'),
         submittedAt: row.readNullable<String>('submitted_at'),
-        title: row.readNullable<String>('title'),
         sourceRef: row.readNullable<String>('source_ref'),
       ),
     );
@@ -16530,14 +16533,16 @@ class NextDueItemResult {
   });
 }
 
-class EvidenceMessageCurrentResult {
+class EvidenceMessagesCurrentResult {
+  final String id;
   final String content;
   final String createdAt;
   final String conversationId;
   final String? title;
   final String? goalId;
   final String? materialId;
-  EvidenceMessageCurrentResult({
+  EvidenceMessagesCurrentResult({
+    required this.id,
     required this.content,
     required this.createdAt,
     required this.conversationId,
@@ -16668,13 +16673,17 @@ class MaterialPageBoundsResult {
   MaterialPageBoundsResult({this.firstPage, this.lastPage});
 }
 
-class EvidenceMaterialPageCurrentResult {
+class EvidenceMaterialPagesCurrentResult {
+  final String materialId;
+  final int pageNo;
   final String content;
   final String? label;
   final String updatedAt;
   final String title;
   final String? sourceFileName;
-  EvidenceMaterialPageCurrentResult({
+  EvidenceMaterialPagesCurrentResult({
+    required this.materialId,
+    required this.pageNo,
     required this.content,
     this.label,
     required this.updatedAt,
@@ -16923,7 +16932,8 @@ class RecentlyActiveRecordsResult {
   });
 }
 
-class EvidenceQuestionCurrentResult {
+class EvidenceQuestionsCurrentResult {
+  final String id;
   final String? questionMessageId;
   final String? sourceRef;
   final String? title;
@@ -16932,7 +16942,8 @@ class EvidenceQuestionCurrentResult {
   final String createdAt;
   final String updatedAt;
   final String? stem;
-  EvidenceQuestionCurrentResult({
+  EvidenceQuestionsCurrentResult({
+    required this.id,
     this.questionMessageId,
     this.sourceRef,
     this.title,
@@ -16999,23 +17010,21 @@ class RecentSubmittedResult {
   });
 }
 
-class EvidenceAnswerCurrentResult {
+class EvidenceAnswersCurrentResult {
   final String id;
   final String conversationId;
   final String? userAnswer;
   final String? solution;
   final String? feedback;
   final String? submittedAt;
-  final String? title;
   final String? sourceRef;
-  EvidenceAnswerCurrentResult({
+  EvidenceAnswersCurrentResult({
     required this.id,
     required this.conversationId,
     this.userAnswer,
     this.solution,
     this.feedback,
     this.submittedAt,
-    this.title,
     this.sourceRef,
   });
 }

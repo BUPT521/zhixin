@@ -63,14 +63,16 @@ setMessageStructuredState:
 UPDATE message SET structured_json = :structuredJson
 WHERE id = :messageId;
 
--- 检索核对：一条消息命中的当前内容与所属讨论。
-evidenceMessageCurrent:
-SELECT m.content, m.created_at, c.id AS conversation_id, c.title,
+-- 检索核对：一批消息命中的当前内容与所属讨论。
+--
+-- 逐条读回会让查询次数随候选条数增长，这里按消息编号一次读回一批；参数是
+-- JSON 数组文本，与「另一条查询按同一批编号读取」的写法一致。
+evidenceMessagesCurrent:
+SELECT m.id, m.content, m.created_at, c.id AS conversation_id, c.title,
   c.goal_id, c.material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
-WHERE m.id = :messageId
-LIMIT 1;
+WHERE m.id IN (SELECT value FROM json_each(:messageIds));
 
 -- 语义索引可用的全部讨论消息：按编号倒序，后台分批重建索引。
 evidenceMessageSources:
