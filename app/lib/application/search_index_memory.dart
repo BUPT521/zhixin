@@ -63,6 +63,30 @@ extension _SearchIndexMemory on SearchIndexService {
     required String query,
     required List<Memory> memories,
     required List<String> candidateIds,
+  }) => _memorySearchIds(
+    query: query,
+    memories: memories,
+    candidateIds: candidateIds,
+    limit: candidateIds.length,
+  );
+
+  /// 主动读记忆的命中：在全部有效记忆里取最相关的前 [limit] 条。
+  Future<List<String>?> memorySearchOrder({
+    required String query,
+    required List<Memory> memories,
+    required int limit,
+  }) => _memorySearchIds(
+    query: query,
+    memories: memories,
+    candidateIds: [for (final memory in memories) memory.id],
+    limit: limit,
+  );
+
+  Future<List<String>?> _memorySearchIds({
+    required String query,
+    required List<Memory> memories,
+    required List<String> candidateIds,
+    required int limit,
   }) async {
     final text = query.trim();
     if (_closed || text.isEmpty || candidateIds.isEmpty) return null;
@@ -139,7 +163,7 @@ extension _SearchIndexMemory on SearchIndexService {
         generation,
         () => store.searchText(
           text,
-          k: candidateIds.length,
+          k: limit,
           prefilter: SourceKeysVectorPrefilter(candidates),
         ),
       );

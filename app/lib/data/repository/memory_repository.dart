@@ -57,10 +57,11 @@ class MemoryRepository {
     ];
   }
 
-  Future<Memory?> byId(String id) async {
-    final row = await _db.selectGenerated(
-      (db) => db.memoryById(id).getSingleOrNull(),
-    );
+  Future<Memory?> byId(String id, {WriteTransaction? transaction}) async {
+    final row = await writeExecutor(
+      transaction,
+      _db,
+    ).selectGenerated((db) => db.memoryById(id).getSingleOrNull());
     return row == null ? null : _memoryOf(row);
   }
 

@@ -43,6 +43,7 @@ class MemoryCard extends StatelessWidget {
     final theme = context.zhixin;
     final draft = item.draft;
     final pending = item.pending;
+    final action = draft.action;
     // 来源用领域标签：卡片与记忆页对同一条记忆说同一个词。
     final source =
         (draft.source == MemorySource.user
@@ -52,15 +53,46 @@ class MemoryCard extends StatelessWidget {
     final valid = draft.validUntil == null
         ? '长期有效'
         : '有效至 ${formatDate(draft.validUntil!)}';
+    final title = pending
+        ? switch (action) {
+            MemoryCardAction.add => '记忆建议',
+            MemoryCardAction.update => '修改记忆',
+            MemoryCardAction.delete => '删除记忆',
+          }
+        : switch (action) {
+            MemoryCardAction.add => '已记下',
+            MemoryCardAction.update => '已修改',
+            MemoryCardAction.delete => '已删除',
+          };
     return DiscussionCard(
       margin: discussionCardMargin(theme),
       icon: pending ? FLucideIcons.bookmarkPlus : FLucideIcons.bookmark,
-      title: pending ? '记忆建议' : '已记下',
+      title: title,
       status: pending ? '待确认' : null,
       iconTone: pending ? TagTone.attention : TagTone.accent,
       statusTone: pending ? TagTone.attention : TagTone.neutral,
       children: [
-        Text(draft.content, style: theme.text.bodyMedium),
+        // 修改与删除都带上原文：用户要在卡片上看出改的是哪一条、删的是什么。
+        if (action == MemoryCardAction.delete)
+          Text(
+            '将删除：${draft.content}',
+            key: const ValueKey('memory-card-target'),
+            style: theme.text.bodyMedium,
+          )
+        else ...[
+          if (action == MemoryCardAction.update &&
+              (draft.previousContent ?? '').isNotEmpty) ...[
+            Text(
+              '原文：${draft.previousContent}',
+              key: const ValueKey('memory-card-previous'),
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+            SizedBox(height: theme.space.xs),
+          ],
+          Text(draft.content, style: theme.text.bodyMedium),
+        ],
         if (pending && draft.tooLong) ...[
           SizedBox(height: theme.space.xs),
           // 超长不截半句，也不悄悄丢卡片：写明没有保存，用户可以删减后再点“记下”。
@@ -81,16 +113,26 @@ class MemoryCard extends StatelessWidget {
           children: [
             if (pending) ...[
               forui.FButton(
-                variant: forui.FButtonVariant.secondary,
+                variant: action == MemoryCardAction.delete
+                    ? forui.FButtonVariant.destructive
+                    : forui.FButtonVariant.secondary,
                 mainAxisSize: MainAxisSize.min,
                 onPress: onAccept,
-                child: const Text('记下'),
+                child: Text(switch (action) {
+                  MemoryCardAction.add => '记下',
+                  MemoryCardAction.update => '保存修改',
+                  MemoryCardAction.delete => '删除',
+                }),
               ),
               forui.FButton(
                 variant: forui.FButtonVariant.ghost,
                 mainAxisSize: MainAxisSize.min,
                 onPress: onDismiss,
-                child: const Text('不记'),
+                child: Text(switch (action) {
+                  MemoryCardAction.add => '不记',
+                  MemoryCardAction.update => '不改',
+                  MemoryCardAction.delete => '保留',
+                }),
               ),
             ] else
               forui.FButton(

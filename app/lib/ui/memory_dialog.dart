@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -25,11 +27,24 @@ class MemoryDraft {
   final DateTime? validUntil;
 }
 
+/// 记忆弹窗的结果：保存这一条，或改为编辑一条已有的相似记忆。
+class MemoryDialogResult {
+  const MemoryDialogResult.confirm(this.draft) : edit = null;
+
+  const MemoryDialogResult.edit(this.edit) : draft = null;
+
+  final MemoryDraft? draft;
+
+  /// 用户点了“改这条”：关掉弹窗之后转到那条记忆的编辑框。
+  final Memory? edit;
+}
+
 /// 记一条或修改一条记忆的弹窗；记忆页与记忆查找页共用这一份。
 ///
 /// 类别只有情景、语义、程序三项（ADR-0051 决定第 1 条）：情景是发生过的一件事，
 /// 语义是稳定的事实与限制，程序是该怎么做的做法。用户手写不从内容推断程序类，
-/// 新建时默认语义。
+/// 新建时默认语义。新建时边写边查相似的已有条目，用户可以转去改那一条，保存
+/// 本身不被拦截（长期记忆整理方案第 3 节）。
 class MemoryDialog extends StatefulWidget {
   const MemoryDialog({super.key, this.memory});
 
@@ -49,6 +64,11 @@ class _MemoryDialogState extends State<MemoryDialog> {
   DateTime? _until;
   String? _contentError;
 
+  /// 新建时查到的相似条目；修改时不再提示，避免与正在改的这一条重复。
+  List<Memory> _similar = const [];
+  Timer? _similarTimer;
+  var _similarRequest = 0;
+
   @override
   void initState() {
     super.initState();
@@ -57,8 +77,30 @@ class _MemoryDialogState extends State<MemoryDialog> {
 
   @override
   void dispose() {
+    _similarTimer?.cancel();
     _content.dispose();
     super.dispose();
+  }
+
+  /// 输入停下之后再查相似条目，避免每敲一个字都读一次记忆表。
+  void _scheduleSimilar() {
+    _similarTimer?.cancel();
+    if (widget.memory != null) return;
+    final content = _content.text.trim();
+    if (content.runes.length < 2) {
+      if (_similar.isNotEmpty) setState(() => _similar = const []);
+      return;
+    }
+    _similarTimer = Timer(const Duration(milliseconds: 300), () async {
+      final request = ++_similarRequest;
+      try {
+        final found = await AppScope.of(context).memory.edit.similar(content);
+        if (!mounted || request != _similarRequest) return;
+        setState(() => _similar = found);
+      } catch (_) {
+        // 相似条目只是提示，读不到时照常保存。
+      }
+    });
   }
 
   Future<void> _pickUntil() async {
@@ -86,8 +128,11 @@ class _MemoryDialogState extends State<MemoryDialog> {
       setState(() => _contentError = '一条记忆最多 $memoryContentLimit 字，长内容请拆成几条。');
       return;
     }
-    Navigator.of(context)
-        .pop(MemoryDraft(kind: _kind, content: content, validUntil: _until));
+    Navigator.of(context).pop(
+      MemoryDialogResult.confirm(
+        MemoryDraft(kind: _kind, content: content, validUntil: _until),
+      ),
+    );
   }
 
   @override
@@ -118,12 +163,48 @@ class _MemoryDialogState extends State<MemoryDialog> {
                 if (_contentError != null) {
                   setState(() => _contentError = null);
                 }
+                _scheduleSimilar();
               },
             ),
             minLines: 2,
             maxLines: 4,
             label: const Text('内容'),
           ),
+          if (_similar.isNotEmpty) ...[
+            SizedBox(height: theme.space.sm),
+            Text(
+              '已有相似的记忆，可以改这一条：',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+            for (final memory in _similar)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.xs),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        memory.content,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.text.bodySmall,
+                      ),
+                    ),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.ghost,
+                      size: forui.FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () =>
+                          Navigator.of(context)
+                              .pop(MemoryDialogResult.edit(memory)),
+                      child: const Text('改这条'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
           if (_contentError != null)
             Padding(
               padding: EdgeInsets.only(top: theme.space.xs),

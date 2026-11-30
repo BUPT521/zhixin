@@ -188,10 +188,12 @@ void main() {
       kind: MemoryKind.semantic,
       content: '本周晚上只有半小时。',
       source: MemorySource.inferred,
+      searchTerms: '晚上 时间',
     );
     final restored = MemoryDraft.fromJson(draft.toJson())!;
     expect(restored.id, 'm3');
     expect(restored.content, '本周晚上只有半小时。');
+    expect(restored.searchTerms, '晚上 时间');
     expect(restored.toJson(), draft.toJson());
     expect(draft.tooLong, isFalse);
     expect(
@@ -201,5 +203,28 @@ void main() {
       ).tooLong,
       isTrue,
     );
+
+    // 修改与删除要能随消息存回：动作、目标编号与原文都进序列化。
+    const edited = MemoryDraft(
+      action: MemoryCardAction.update,
+      targetId: 'memory-1',
+      previousContent: '原来的一条',
+      kind: MemoryKind.semantic,
+      content: '改后的一条',
+    );
+    final reread = MemoryDraft.fromJson(edited.toJson())!;
+    expect(reread.action, MemoryCardAction.update);
+    expect(reread.targetId, 'memory-1');
+    expect(reread.previousContent, '原来的一条');
+
+    const removed = MemoryDraft(
+      action: MemoryCardAction.delete,
+      targetId: 'memory-1',
+      kind: MemoryKind.semantic,
+      content: '原来的一条',
+    );
+    final removedAgain = MemoryDraft.fromJson(removed.toJson())!;
+    expect(removedAgain.action, MemoryCardAction.delete);
+    expect(removedAgain.tooLong, isFalse, reason: '删除不按正文长度拦截');
   });
 }

@@ -36,6 +36,22 @@ class _FakeRanker implements MemoryRelevanceRanker {
         if (candidateIds.contains(id)) id,
     ];
   }
+
+  @override
+  Future<List<String>?> searchMemories({
+    required String query,
+    required List<Memory> memories,
+    required int limit,
+  }) async {
+    this.query = query;
+    this.memories = memories;
+    if (!available) return null;
+    final ids = {for (final memory in memories) memory.id};
+    return [
+      for (final id in order)
+        if (ids.contains(id)) id,
+    ].take(limit).toList(growable: false);
+  }
 }
 
 /// 用仓库写一条记忆：类型、正文、范围与有效期都走生产写入路径。
@@ -441,9 +457,9 @@ void main() {
     expect(prompt, contains('[情景] 是发生过的一件事'));
     expect(prompt, contains('[语义] 是稳定的事实与限制'));
     expect(prompt, contains('[程序] 是该怎么做的做法'));
-    expect(prompt, contains('- 情景：第 8 题在放缩这一步卡住'));
-    expect(prompt, contains('- 语义：每周只有两晚能学习'));
-    expect(prompt, contains('- 程序：讲到矩阵时先给 2 阶例子'));
+    expect(prompt, contains('- [m1] 情景：第 8 题在放缩这一步卡住'));
+    expect(prompt, contains('- [m2] 语义：每周只有两晚能学习'));
+    expect(prompt, contains('- [m3] 程序：讲到矩阵时先给 2 阶例子'));
   });
 }
 

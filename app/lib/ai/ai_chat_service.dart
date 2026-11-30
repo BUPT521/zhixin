@@ -153,7 +153,7 @@ class AiChatService implements BuddyAi {
       throw const LlmException(LlmFailure.notConfigured, '还没有登录知新服务');
     }
     final client = _client(current);
-    final tools = BuddyTurnTools(context);
+    final tools = BuddyTurnTools(context, userMessage: text);
     // 稳定前缀进 instructions，本轮的时间、检索、记忆与题目随最后一条用户消息
     // 一起发：同一讨论的 history 与 instructions 因此能和上一轮逐字相同，上游
     // 按前缀复用时只需要重新处理这一轮新增的内容（ADR-0061）。

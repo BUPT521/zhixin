@@ -282,4 +282,114 @@ void main() {
     expect(applied.skipped.single.message, contains('200'));
     expect(await selectRows(rig.db, 'memory'), isEmpty);
   });
+
+  test('修改是原地改写并可撤销，删除只改状态、撤销后恢复', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final transactions = WriteTransactions(rig.db, revisions: rig.engine);
+    final id = await _seedMemory(
+      rig,
+      id: 'memory-1',
+      kind: 'semantic',
+      content: '原来的一条',
+    );
+
+    final edited = await applyMemoryDrafts(
+      transactions: transactions,
+      memories: memories,
+      drafts: [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: id,
+          kind: MemoryKind.semantic,
+          content: '改后的一条',
+        ),
+      ],
+      sourceKind: MemorySourceKind.message,
+      sourceId: 'msg-2',
+    );
+    expect(edited.changes.single.text, contains('已修改记忆'));
+    expect((await memories.byId(id))!.content, '改后的一条');
+    expect(
+      await selectRows(rig.db, 'memory'),
+      hasLength(1),
+      reason: '原地改写，不新增一行',
+    );
+
+    final editUndone = await rig.revisions.undoCommit(
+      edited.changes.single.commitId,
+    );
+    expect(editUndone.applied, isTrue, reason: editUndone.message);
+    expect((await memories.byId(id))!.content, '原来的一条');
+
+    final deleted = await applyMemoryDrafts(
+      transactions: transactions,
+      memories: memories,
+      drafts: [
+        MemoryDraft(
+          action: MemoryCardAction.delete,
+          targetId: id,
+          kind: MemoryKind.semantic,
+          content: '原来的一条',
+        ),
+      ],
+      sourceKind: MemorySourceKind.message,
+      sourceId: 'msg-3',
+    );
+    expect(deleted.changes.single.text, contains('已删除记忆'));
+    expect((await memories.byId(id))!.status, MemoryStatus.deleted);
+
+    final deleteUndone = await rig.revisions.undoCommit(
+      deleted.changes.single.commitId,
+    );
+    expect(deleteUndone.applied, isTrue, reason: deleteUndone.message);
+    expect((await memories.byId(id))!.status, MemoryStatus.active);
+  });
+
+  test('修改目标不存在或没有变化时不写库', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final transactions = WriteTransactions(rig.db, revisions: rig.engine);
+    final id = await _seedMemory(
+      rig,
+      id: 'memory-1',
+      kind: 'semantic',
+      content: '原来的一条',
+    );
+
+    final missing = await applyMemoryDrafts(
+      transactions: transactions,
+      memories: memories,
+      drafts: const [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: 'missing',
+          kind: MemoryKind.semantic,
+          content: '改后的一条',
+        ),
+      ],
+      sourceKind: MemorySourceKind.message,
+    );
+    expect(missing.changes, isEmpty);
+    expect(missing.skipped.single.reason, MemorySkipReason.missingTarget);
+    expect(missing.skipped.single.keepsCard, isFalse);
+
+    final unchanged = await applyMemoryDrafts(
+      transactions: transactions,
+      memories: memories,
+      drafts: [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: id,
+          kind: MemoryKind.semantic,
+          content: '原来的一条',
+        ),
+      ],
+      sourceKind: MemorySourceKind.message,
+    );
+    expect(unchanged.changes, isEmpty);
+    expect(unchanged.skipped.single.reason, MemorySkipReason.noChange);
+  });
 }

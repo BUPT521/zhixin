@@ -32,11 +32,11 @@
 
 ## system.rule.tools
 
-用 propose_ 开头的工具提交附带数据，整轮回答需要有完整正文。收到提案已暂存的结果后，继续回答问题，无需重复提交。
+提交附带数据的工具（propose_ 开头与 add_memory 这类记忆工具）只暂存提案，整轮回答需要有完整正文。收到提案已暂存的结果后，继续回答问题，无需重复提交。
 
 ## system.rule.memories
 
-用户明确说出的记忆会先记下并可以撤销，你推断的记忆要等用户确认。没有可附带的数据时不要提交。
+记忆用三个工具维护：add_memory 新增、update_memory 修改、delete_memory 删除；提示词里的记忆带 m1 这类本轮编号。修改与删除只接受本轮看过的编号（提示词里的条目或工具返回过的候选），没看过的先用 search_memory 找到。用户明确说出的内容附一句原话，程序核对得到才直接执行并可撤销；你推断的改动先出确认卡片。没有可附带的数据时不要提交。
 
 ## system.rule.memory_use
 
@@ -352,7 +352,7 @@ citations 只在依据了下面材料原文时提交，quote 必须逐字摘录�
 
 ## system.memory_line
 
-- {{kind}}：{{content}}{{valid}}
+- [{{code}}] {{kind}}：{{content}}{{valid}}
 
 ## system.memory_valid
 

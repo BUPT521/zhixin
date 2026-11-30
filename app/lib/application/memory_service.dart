@@ -5,6 +5,7 @@ import '../data/repository/memory_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/search_terms.dart';
 import '../domain/rules/time_format.dart';
 import 'paged_result.dart';
 import 'screen_tables.dart';
@@ -173,6 +174,30 @@ class MemoryService {
     final text = query.text.trim().toLowerCase();
     if (text.isEmpty) return true;
     return memory.content.toLowerCase().contains(text);
+  }
+
+  /// 用户手写一条记忆时，列出可能说的是同一件事的已有条目。
+  ///
+  /// 只在本机按二元组重合判断，不调用模型；结果给弹窗提示“可以改这一条”，
+  /// 不拦截保存（长期记忆整理方案第 3 节）。
+  Future<List<Memory>> similar(String content, {int limit = 3}) async {
+    final text = content.trim();
+    if (text.runes.length < 2 || limit <= 0) return const [];
+    final wanted = bigrams(text).toSet();
+    if (wanted.isEmpty) return const [];
+    final now = runtime.policy.now;
+    final memories = await repository.list();
+    final scored = <(int, Memory)>[];
+    for (final memory in memories) {
+      if (!memory.isValidAt(now)) continue;
+      final score = bigrams('${memory.content}\n${memory.searchTerms}')
+          .toSet()
+          .intersection(wanted)
+          .length;
+      if (score >= 2) scored.add((score, memory));
+    }
+    scored.sort((left, right) => right.$1.compareTo(left.$1));
+    return [for (final entry in scored.take(limit)) entry.$2];
   }
 
   /// 用户改记忆时直接更新类型、内容、线索、范围与有效期；回答读的是改后的内容。

@@ -22,15 +22,43 @@ LlmToolCall call(String name, Object? arguments) => LlmToolCall(
   }),
 );
 
-BuddyTurnTools _tools(BuddyMode mode) =>
-    BuddyTurnTools(BuddyContext(now: DateTime(2026, 11, 6), mode: mode));
+BuddyTurnTools _tools(BuddyMode mode) => BuddyTurnTools(
+  BuddyContext(
+    now: DateTime(2026, 11, 6),
+    mode: mode,
+    memories: const [
+      Memory(id: 'memory-1', kind: MemoryKind.semantic, content: '先看例子'),
+    ],
+    memorySearch: (query, limit) async => const [],
+  ),
+);
 
 Future<BuddyReply> _runTools({
   required String text,
   required BuddyMode mode,
   required List<LlmToolCall> calls,
+  String userMessage = '',
+  List<Memory> memories = const [],
+  MemorySearch? memorySearch,
+}) => _runOn(
+  BuddyTurnTools(
+    BuddyContext(
+      now: DateTime(2026, 11, 6),
+      mode: mode,
+      memories: memories,
+      memorySearch: memorySearch,
+    ),
+    userMessage: userMessage,
+  ),
+  text: text,
+  calls: calls,
+);
+
+Future<BuddyReply> _runOn(
+  BuddyTurnTools tools, {
+  required String text,
+  required List<LlmToolCall> calls,
 }) async {
-  final tools = _tools(mode);
   final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
   final prepared = tools.registry.prepare(calls, budget);
   await tools.registry.execute(prepared, budget, extraResultTokens: 0);
@@ -42,17 +70,14 @@ void main() {
     final reply = await _runTools(
       text: '先检查这一步。',
       mode: BuddyMode.chat,
+      userMessage: '记住：本周晚上只有半小时',
       calls: [
-        call(proposeMemoriesTool, {
-          'memories': [
-            {
-              // 工具参数里的类别就是库里的三分类（ADR-0051）。
-              'kind': 'semantic',
-              'content': '本周晚上只有半小时',
-              'valid_until': null,
-              'source': 'user',
-            },
-          ],
+        call(addMemoryTool, {
+          'kind': 'semantic',
+          'content': '本周晚上只有半小时',
+          'valid_until': null,
+          'source': 'user',
+          'quote': '本周晚上只有半小时',
         }),
         call(proposeNextStepsTool, {
           'steps': [
@@ -137,21 +162,20 @@ void main() {
       text: '好。',
       mode: BuddyMode.check,
       calls: [
-        call(proposeMemoriesTool, {
-          'memories': [
-            {'kind': 'preference', 'content': '旧四类标签不再接受', 'source': 'user'},
-            {
-              'kind': 'procedural',
-              'content': '讲到矩阵时先给 2 阶例子',
-              'source': 'user',
-            },
-          ],
+        call(addMemoryTool, {
+          'kind': 'preference',
+          'content': '旧四类标签不再接受',
+          'source': 'inferred',
+        }),
+        call(addMemoryTool, {
+          'kind': 'procedural',
+          'content': '讲到矩阵时先给 2 阶例子',
+          'source': 'inferred',
         }),
         call(proposeAssessmentTool, {'result': '掌握'}),
       ],
     );
-    // 旧四类取值不在工具声明的枚举里，整条参数不合法，这一批一条也不写；
-    // 三条合法类别都能原样解析。
+    // 旧四类取值不在工具声明的枚举里，那一次调用不合法；合法类别原样解析。
     expect(reply.memories.map((draft) => draft.content), ['讲到矩阵时先给 2 阶例子']);
     expect(reply.memories.single.kind, MemoryKind.procedural);
     expect(reply.assessment, isNull);
@@ -214,24 +238,27 @@ void main() {
   });
 
   test('按请求类型裁剪工具：普通问答带建议，检查只有判断，学习只有步骤', () async {
+    const memoryTools = [
+      addMemoryTool,
+      updateMemoryTool,
+      deleteMemoryTool,
+      searchMemoryTool,
+    ];
     expect(
       _tools(BuddyMode.chat).registry.schemas.map((tool) => tool.name),
-      containsAll([
-        proposeMemoriesTool,
-        proposeNextStepsTool,
-        proposeCitationsTool,
-      ]),
+      containsAll([...memoryTools, proposeNextStepsTool, proposeCitationsTool]),
     );
     expect(
       _tools(BuddyMode.chat).registry.schemas.map((tool) => tool.name),
       isNot(contains(proposeStudyStepsTool)),
     );
-    expect(_tools(BuddyMode.hint).registry.schemas.map((tool) => tool.name), [
-      proposeMemoriesTool,
-    ]);
+    expect(
+      _tools(BuddyMode.hint).registry.schemas.map((tool) => tool.name),
+      memoryTools,
+    );
     expect(
       _tools(BuddyMode.check).registry.schemas.map((tool) => tool.name),
-      containsAll([proposeMemoriesTool, proposeAssessmentTool]),
+      containsAll([...memoryTools, proposeAssessmentTool]),
     );
     expect(_tools(BuddyMode.plan).registry.schemas.map((tool) => tool.name), [
       proposeStudyStepsTool,
@@ -418,5 +445,113 @@ void main() {
     expect(prompt, contains('原文见本次材料'));
     expect(prompt, contains('另一份材料的同页码'));
     expect(prompt, isNot(contains('重复的检索摘录')));
+  });
+
+  test('修改与删除只接受本轮看过的记忆编号', () async {
+    const memories = [
+      Memory(id: 'memory-1', kind: MemoryKind.semantic, content: '原来的一条'),
+    ];
+    final edited = await _runTools(
+      text: '好。',
+      mode: BuddyMode.chat,
+      memories: memories,
+      calls: [
+        call(updateMemoryTool, {
+          'memory_id': 'm1',
+          'content': '改后的一条',
+          'source': 'inferred',
+        }),
+      ],
+    );
+    expect(edited.memories.single.action, MemoryCardAction.update);
+    expect(edited.memories.single.targetId, 'memory-1');
+    expect(edited.memories.single.previousContent, '原来的一条');
+
+    final unseen = await _runTools(
+      text: '好。',
+      mode: BuddyMode.chat,
+      memories: memories,
+      calls: [
+        call(updateMemoryTool, {
+          'memory_id': 'm2',
+          'content': '看不到的条目',
+          'source': 'inferred',
+        }),
+        call(deleteMemoryTool, {'memory_id': 'm3', 'source': 'inferred'}),
+      ],
+    );
+    expect(unseen.memories, isEmpty, reason: '没有看过的编号不能改也不能删');
+  });
+
+  test('声称用户明说时必须核对到原话，核对不到按推断处理', () async {
+    final missed = await _runTools(
+      text: '好。',
+      mode: BuddyMode.chat,
+      userMessage: '今天有点累',
+      calls: [
+        call(addMemoryTool, {
+          'kind': 'semantic',
+          'content': '晚上只能学半小时',
+          'source': 'user',
+          'quote': '晚上只能学半小时',
+        }),
+      ],
+    );
+    expect(missed.memories.single.source, MemorySource.inferred);
+
+    final matched = await _runTools(
+      text: '好。',
+      mode: BuddyMode.chat,
+      userMessage: '记住：晚上只能学半小时',
+      calls: [
+        call(addMemoryTool, {
+          'kind': 'semantic',
+          'content': '晚上只能学半小时',
+          'source': 'user',
+          'quote': '晚上只能学半小时',
+        }),
+      ],
+    );
+    expect(matched.memories.single.source, MemorySource.user);
+  });
+
+  test('写入前先返回没看过的相似候选，第二次新增才暂存', () async {
+    const existing = Memory(
+      id: 'memory-1',
+      kind: MemoryKind.semantic,
+      content: '喜欢先看例子，再看定义',
+    );
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        memories: const [],
+        memorySearch: (query, limit) async => const [existing],
+      ),
+    );
+    final first = await _runOn(
+      tools,
+      text: '好。',
+      calls: [
+        call(addMemoryTool, {
+          'kind': 'semantic',
+          'content': '喜欢先看例子',
+          'source': 'inferred',
+        }),
+      ],
+    );
+    expect(first.memories, isEmpty, reason: '有没看过的相似条目时先不写入');
+
+    final second = await _runOn(
+      tools,
+      text: '好。',
+      calls: [
+        call(addMemoryTool, {
+          'kind': 'semantic',
+          'content': '喜欢先看例子',
+          'source': 'inferred',
+        }),
+      ],
+    );
+    expect(second.memories.single.content, '喜欢先看例子');
   });
 }

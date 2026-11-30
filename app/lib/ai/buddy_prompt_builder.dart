@@ -377,9 +377,14 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
   if (context.memories.isEmpty) {
     lines.add(text['system.memory_none']);
   } else {
+    // 提示词里的记忆带本轮短编号，模型据此指名要改或删的条目；短编号与工具
+    // 参数共用同一份顺序（ADR-0051 决定第 3 条）。
+    var code = 0;
     for (final memory in uniqueById(context.memories, (memory) => memory.id)) {
+      code += 1;
       lines.add(
         text.format('system.memory_line', {
+          'code': 'm$code',
           'kind': memory.kind.label,
           'content': _memoryText(memory.content),
           'valid': memory.validUntil == null

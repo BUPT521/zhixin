@@ -30,9 +30,9 @@ class AppliedChange {
 
 /// 一条记忆没有写入的原因。
 ///
-/// 现在只有“超过写入长度”一种；确认入口按它区分“已经存在”与“太长没有保存”，
-/// 不再把两者说成同一句话。
-enum MemorySkipReason { tooLong }
+/// 超过写入长度、目标已经不存在或已经改过、内容没有变化都归在这里；确认入口
+/// 按原因区分“留在卡片上再改”与“收起卡片”。
+enum MemorySkipReason { tooLong, missingTarget, noChange }
 
 /// 一条被跳过的记忆：哪条草案、为什么没有写入。
 class MemorySkip {
@@ -47,6 +47,9 @@ class MemorySkip {
 
   /// 给人看的一句说明，例如“记忆内容超过 200 字，未保存。”。
   final String message;
+
+  /// 超长时卡片保留，用户可以删减后再点“记下”；其余情况没有可重试的内容。
+  bool get keepsCard => reason == MemorySkipReason.tooLong;
 }
 
 class ApplyResult {
@@ -60,8 +63,8 @@ class ApplyResult {
   bool get isEmpty => changes.isEmpty;
 }
 
-/// 把本轮模型给出的记忆草案整理成卡片：内容为空的不出现，超长的照常保留
-/// 卡片并记下跳过原因。
+/// 把本轮模型给出的记忆改动整理成卡片：内容为空的不出现，超长的照常保留
+/// 卡片并记下跳过原因；修改与删除带上原文，卡片上能看出改了什么。
 ///
 /// 讨论与作答原先各写一份：讨论只给用户明说的超长草案记跳过，作答完全不看
 /// 长度，用户点“记下”时才发现写不进去，还被说成“已经存在”。超长不截半句，
@@ -81,6 +84,10 @@ class ApplyResult {
       content: content,
       validUntil: draft.validUntil,
       source: draft.source,
+      action: draft.action,
+      targetId: draft.targetId,
+      previousContent: draft.previousContent?.trim(),
+      searchTerms: draft.searchTerms.trim(),
     );
     if (card.tooLong) {
       skipped.add(
@@ -96,15 +103,16 @@ class ApplyResult {
   return (cards: cards, skipped: skipped);
 }
 
-/// 把模型给的记忆写进库：内容相同的有效记忆不重复写。
+/// 把模型给的记忆改动写进库：新增按内容去重，修改与删除按目标编号执行。
 ///
 /// 讨论里只应用记忆这一类写入；下一步建议留在消息里，等用户接受后才创建事项，
 /// 范围由草案的类别决定：情景是
 /// 发生过的一件事，写入本次讨论的目标或材料；语义与程序是对全部学习成立的
 /// 事实与做法，保持全局（ADR-0051 决定第 1 条）。
 ///
-/// 同一次调用里的记忆在同一条提交中写入，回执指向那一次提交；撤销其中一条
-/// 会按提交整组撤销。
+/// 同一次调用里的改动在同一条提交中写入，回执指向那一次提交；撤销其中一条
+/// 会按提交整组撤销。修改是原地改写，删除只改状态，两者都沿用记忆页的提交与
+/// 撤销规则。
 Future<ApplyResult> applyMemoryDrafts({
   required WriteTransactions transactions,
   required MemoryRepository memories,
@@ -129,6 +137,7 @@ Future<ApplyResult> applyMemoryDrafts({
           content: memory.content,
         ),
     };
+    final touched = <String>{};
 
     for (final draft in drafts) {
       final content = draft.content.trim();
@@ -143,38 +152,119 @@ Future<ApplyResult> applyMemoryDrafts({
         );
         continue;
       }
-      final draftScope = draft.kind.followsContext ? scope?.trim() : null;
-      final key = _memoryKey(
-        kind: draft.kind.value,
-        scope: draftScope,
-        content: content,
-      );
-      if (!keys.add(key)) continue;
+      switch (draft.action) {
+        case MemoryCardAction.add:
+          final draftScope = draft.kind.followsContext ? scope?.trim() : null;
+          final key = _memoryKey(
+            kind: draft.kind.value,
+            scope: draftScope,
+            content: content,
+          );
+          if (!keys.add(key)) continue;
 
-      final memoryId = newUuidV7();
-      await memories.create(
-        id: memoryId,
-        kind: draft.kind,
-        content: content,
-        scope: draftScope,
-        sourceKind: sourceKind,
-        sourceId: sourceId,
-        validUntil: draft.validUntil,
-        transaction: txn,
-      );
-      changes.add(
-        AppliedChange(
-          commitId: await txn.requireCommitId(),
-          text: '已添加记忆：${draft.kind.label} · $content',
-          draft: draft,
-          memoryId: memoryId,
-        ),
-      );
+          final memoryId = newUuidV7();
+          await memories.create(
+            id: memoryId,
+            kind: draft.kind,
+            content: content,
+            scope: draftScope,
+            searchTerms: draft.searchTerms,
+            sourceKind: sourceKind,
+            sourceId: sourceId,
+            validUntil: draft.validUntil,
+            transaction: txn,
+          );
+          changes.add(
+            AppliedChange(
+              commitId: await txn.requireCommitId(),
+              text: '已添加记忆：${draft.kind.label} · $content',
+              draft: draft,
+              memoryId: memoryId,
+            ),
+          );
+
+        case MemoryCardAction.update:
+          final targetId = draft.targetId;
+          final target = targetId == null
+              ? null
+              : await memories.byId(targetId, transaction: txn);
+          if (target == null || !target.active || !touched.add(target.id)) {
+            skipped.add(
+              MemorySkip(
+                reason: MemorySkipReason.missingTarget,
+                draft: draft,
+                message: '要修改的这条记忆已经不存在或已经改过，没有保存。',
+              ),
+            );
+            continue;
+          }
+          if (target.content == content &&
+              target.kind == draft.kind &&
+              target.searchTerms == draft.searchTerms.trim() &&
+              _sameValidUntil(target.validUntil, draft.validUntil)) {
+            skipped.add(
+              MemorySkip(
+                reason: MemorySkipReason.noChange,
+                draft: draft,
+                message: '这条记忆没有变化，没有形成提交。',
+              ),
+            );
+            continue;
+          }
+          final savedKind = draft.kind;
+          await memories.updateContent(
+            target.id,
+            content: content,
+            kind: savedKind,
+            scope: savedKind.followsContext ? (target.scope ?? scope) : null,
+            searchTerms: draft.searchTerms,
+            validUntil: draft.validUntil,
+            transaction: txn,
+          );
+          changes.add(
+            AppliedChange(
+              commitId: await txn.requireCommitId(),
+              text: '已修改记忆：${savedKind.label} · $content',
+              draft: draft,
+              memoryId: target.id,
+            ),
+          );
+
+        case MemoryCardAction.delete:
+          final targetId = draft.targetId;
+          final target = targetId == null
+              ? null
+              : await memories.byId(targetId, transaction: txn);
+          if (target == null || !target.active || !touched.add(target.id)) {
+            skipped.add(
+              MemorySkip(
+                reason: MemorySkipReason.missingTarget,
+                draft: draft,
+                message: '要删除的这条记忆已经不存在，没有改动。',
+              ),
+            );
+            continue;
+          }
+          await memories.delete(target.id, transaction: txn);
+          changes.add(
+            AppliedChange(
+              commitId: await txn.requireCommitId(),
+              text: '已删除记忆：${target.kind.label} · ${target.content}',
+              draft: draft,
+              memoryId: target.id,
+            ),
+          );
+      }
     }
     return ApplyResult(changes: changes, skipped: skipped);
   }
 
   return transaction == null ? transactions.run(apply) : apply(transaction);
+}
+
+bool _sameValidUntil(DateTime? left, DateTime? right) {
+  if (left == null || right == null) return left == right;
+  return left.toUtc() == right.toUtc();
 }
 
 String _memoryKey({
@@ -215,7 +305,11 @@ Future<AcceptedMemory> confirmMemoryDraft({
   if (applied.isEmpty) {
     final skip = applied.skipped.firstOrNull;
     if (skip != null) {
-      // 卡片保留：用户看得到这一条，也看得到为什么没有保存。
+      if (skip.keepsCard) {
+        // 卡片保留：用户看得到这一条，也看得到为什么没有保存。
+        return AcceptedMemory(applied: false, notice: skip.message, skip: skip);
+      }
+      await recordStatus(MemoryCardStatus.dismissed, null);
       return AcceptedMemory(applied: false, notice: skip.message, skip: skip);
     }
     await recordStatus(MemoryCardStatus.dismissed, null);

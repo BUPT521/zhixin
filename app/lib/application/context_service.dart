@@ -95,6 +95,10 @@ class ContextService {
           )
         : const <AttemptWithQuestion>[];
     final scope = memoryScopeFor(goalId: goalId, materialId: materialId);
+    final recallService = MemoryRecallService(
+      memories,
+      ranker: evidence?.index,
+    );
     // 记忆先按有效性与范围筛选，再分成常驻与相关两层：常驻（语义或程序、
     // 全局、长期有效）排在前面，其余按检索相关性。相关性由检索索引给出，
     // 索引不可用时按本机的二元组切分（ADR-0051 决定第 5 条）。
@@ -104,10 +108,12 @@ class ContextService {
       BuddyMode.explain || BuddyMode.hint => MemoryRecallPurpose.explain,
       BuddyMode.chat => MemoryRecallPurpose.chat,
     };
-    final recalled = await MemoryRecallService(
-      memories,
-      ranker: evidence?.index,
-    ).recall(now: now, scope: scope, purpose: purpose, query: query);
+    final recalled = await recallService.recall(
+      now: now,
+      scope: scope,
+      purpose: purpose,
+      query: query,
+    );
     // 进入提示词的记忆同时记一次使用：只记在本机，不形成提交；常驻的不降权，
     // 所以只记相关层（ADR-0051 决定第 8 条）。
     usage?.noteRecalled(recalled.related, at: now);
@@ -304,6 +310,22 @@ class ContextService {
               );
               return bundle.hits;
             },
+      memorySearch: (query, limit) async {
+        final results = await recallService.search(
+          now: now,
+          scope: scope,
+          query: query,
+          limit: limit,
+        );
+        usage?.noteSearched(results, at: now);
+        return results;
+      },
+      memoryLookup: (id) async {
+        final memory = await memories.byId(id);
+        if (memory == null || !memory.isValidAt(now)) return null;
+        if (memory.scope != null && memory.scope != scope) return null;
+        return memory;
+      },
     );
   }
 

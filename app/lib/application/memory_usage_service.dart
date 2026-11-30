@@ -114,6 +114,13 @@ class MemoryUsageService {
     }
   }
 
+  /// 由 `search_memory` 读到的记忆逐条记一次。
+  void noteSearched(Iterable<Memory> memories, {DateTime? at}) {
+    for (final memory in memories) {
+      noteSearch(memory.id, at: at);
+    }
+  }
+
   void _note(MemoryUseKind kind, String memoryId, DateTime? at) {
     final counts = kind.isRecall ? _pendingRecalls : _pendingSearches;
     counts.update(memoryId, (value) => value + 1, ifAbsent: () => 1);

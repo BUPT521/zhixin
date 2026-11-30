@@ -444,6 +444,14 @@ class SearchIndexService implements MemoryRelevanceRanker {
     candidateIds: candidateIds,
   );
 
+  /// 按查询读记忆：返回索引命中的最相关条目，供 `search_memory` 使用。
+  @override
+  Future<List<String>?> searchMemories({
+    required String query,
+    required List<Memory> memories,
+    required int limit,
+  }) => memorySearchOrder(query: query, memories: memories, limit: limit);
+
   /// 按当前数据补建索引；可以重复执行，已经是最新版本的来源会跳过。
   ///
   /// 刷新单飞：界面触发与数据代次变化撞在一起时共用同一个进行中的 Future，

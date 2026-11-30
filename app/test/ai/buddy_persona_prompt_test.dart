@@ -33,7 +33,7 @@ void main() {
     expect(timeAt, greaterThan(personaAt), reason: '人格段落排在当前时间之前');
     expect(memoryAt, greaterThan(timeAt), reason: '人格段落排在记忆之前');
     expect(prompt, contains('语气平和，称呼用户为“你”，先接住卡住的地方。'));
-    expect(prompt, contains('- 语义：讲解时先给一个例子'));
+    expect(prompt, contains('- [m1] 语义：讲解时先给一个例子'));
   });
 
   test('启用人格时补一条规则说明顺序与边界', () {

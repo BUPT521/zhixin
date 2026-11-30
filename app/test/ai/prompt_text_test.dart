@@ -14,7 +14,10 @@ void main() {
       'request.hint',
       'request.study_steps',
       'request.previous_line',
-      'tool.propose_memories',
+      'tool.add_memory',
+      'tool.update_memory',
+      'tool.delete_memory',
+      'tool.search_memory',
       'tool.read_material_page',
       'tool.submit_probe',
     ]) {

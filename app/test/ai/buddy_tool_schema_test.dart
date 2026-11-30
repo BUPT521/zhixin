@@ -8,6 +8,7 @@ import 'package:zhixin/ai/material_page_tool.dart';
 import 'package:zhixin/ai/prompt_text.dart';
 import 'package:zhixin/ai/search_sources_tool.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/memory.dart';
 
 /// 把一份参数包成接口里看到的形状：只有一段 `input_text`，参数的 JSON 文本
 /// 在 `text` 里。
@@ -33,6 +34,8 @@ class _Contract {
     required this.toolName,
     required this.arguments,
     required this.signature,
+    this.memories = const [],
+    this.userMessage = '',
   });
 
   final BuddyMode mode;
@@ -41,6 +44,12 @@ class _Contract {
   /// 解析器读到的参数；发请求时由 [_wire] 包成接口里的形状。
   final Map<String, Object?> arguments;
   final String Function(BuddyReply reply) signature;
+
+  /// 上下文里已有的记忆：修改与删除只接受本轮看过的编号。
+  final List<Memory> memories;
+
+  /// 本轮用户原话：声称“用户明说”时用它核对。
+  final String userMessage;
 }
 
 /// 解析一次工具调用；系统学习缺步骤时按格式错误处理，签名留空。
@@ -48,7 +57,11 @@ Future<String> _signature(
   _Contract contract,
   Map<String, Object?> arguments,
 ) async {
-  final tools = _tools(contract.mode);
+  final tools = _tools(
+    contract.mode,
+    memories: contract.memories,
+    userMessage: contract.userMessage,
+  );
   final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
   final calls = tools.registry.prepare([
     LlmToolCall(
@@ -71,20 +84,29 @@ Future<String> _signature(
   }
 }
 
-BuddyTurnTools _tools(BuddyMode mode) =>
-    BuddyTurnTools(BuddyContext(now: DateTime(2026, 11, 6), mode: mode));
+BuddyTurnTools _tools(
+  BuddyMode mode, {
+  List<Memory> memories = const [
+    Memory(id: 'memory-1', kind: MemoryKind.semantic, content: '喜欢先看例子'),
+  ],
+  String userMessage = '',
+  MemorySearch? memorySearch,
+}) => BuddyTurnTools(
+  BuddyContext(
+    now: DateTime(2026, 11, 6),
+    mode: mode,
+    memories: memories,
+    memorySearch: memorySearch ?? (query, limit) async => const [],
+  ),
+  userMessage: userMessage,
+);
 
-/// 工具声明里某个列表参数每一项的形状；工具没有这个参数时返回空。
-Map<String, Object?>? _declaredProperties(LlmTool tool, String listField) {
+/// 工具声明的参数形状（zod.properties.properties）。
+Map<String, Object?> _declaredObjectProperties(LlmTool tool) {
   final input = (tool.parameters['properties']! as Map)['input'] as Map;
   final item = ((input['items'] as Map)['properties']! as Map)['zod'] as Map;
   final declared = (item['properties']! as Map)['properties'] as Map;
-  final properties = declared['properties'] as Map?;
-  final field = properties?[listField];
-  if (field is! Map) return null;
-  final items = field['items'];
-  if (items is! Map) return null;
-  return ((items['properties'] as Map?)?.cast<String, Object?>());
+  return (declared['properties'] as Map? ?? const {}).cast<String, Object?>();
 }
 
 /// 去掉数组里每一条的某个字段，其余参数保持不变。
@@ -106,19 +128,54 @@ Map<String, Object?> _withoutItemField(
 }
 
 void main() {
+  const memory = Memory(
+    id: 'memory-1',
+    kind: MemoryKind.semantic,
+    content: '喜欢先看例子',
+  );
   final contracts = <_Contract>[
     _Contract(
       mode: BuddyMode.chat,
-      toolName: proposeMemoriesTool,
+      toolName: addMemoryTool,
       arguments: {
-        'memories': [
-          {'kind': 'semantic', 'content': '喜欢先看例子', 'source': 'user'},
-        ],
+        'kind': 'semantic',
+        'content': '喜欢先看例子',
+        'source': 'user',
+        'quote': '喜欢先看例子',
       },
+      userMessage: '记住：喜欢先看例子',
       signature: (reply) => [
         for (final draft in reply.memories)
-          '${draft.kind.value}|${draft.content}|${draft.source.value}',
+          '${draft.action.value}|${draft.kind.value}|${draft.content}|'
+              '${draft.source.value}',
       ].join(';'),
+    ),
+    _Contract(
+      mode: BuddyMode.chat,
+      toolName: updateMemoryTool,
+      memories: const [memory],
+      arguments: {'memory_id': 'm1', 'content': '喜欢先看例题', 'source': 'inferred'},
+      signature: (reply) => [
+        for (final draft in reply.memories)
+          '${draft.action.value}|${draft.targetId}|${draft.content}',
+      ].join(';'),
+    ),
+    _Contract(
+      mode: BuddyMode.chat,
+      toolName: deleteMemoryTool,
+      memories: const [memory],
+      arguments: {'memory_id': 'm1', 'source': 'inferred'},
+      signature: (reply) => [
+        for (final draft in reply.memories)
+          '${draft.action.value}|${draft.targetId}|${draft.content}',
+      ].join(';'),
+    ),
+    _Contract(
+      mode: BuddyMode.chat,
+      toolName: searchMemoryTool,
+      memories: const [memory],
+      arguments: {'memory_id': 'm1'},
+      signature: (_) => '已读',
     ),
     _Contract(
       mode: BuddyMode.chat,
@@ -194,8 +251,7 @@ void main() {
   test('每一项类别枚举都是三类标签', () {
     for (final mode in BuddyMode.values) {
       for (final tool in _tools(mode).registry.schemas) {
-        final declared = _declaredProperties(tool, 'memories');
-        final kind = declared?['kind'];
+        final kind = _declaredObjectProperties(tool)['kind'];
         if (kind is! Map) continue;
         expect(kind['enum'], [
           'episodic',
@@ -208,7 +264,10 @@ void main() {
 
   test('工具说明来自提示词资源', () {
     const promptKeys = {
-      proposeMemoriesTool: 'tool.propose_memories',
+      addMemoryTool: 'tool.add_memory',
+      updateMemoryTool: 'tool.update_memory',
+      deleteMemoryTool: 'tool.delete_memory',
+      searchMemoryTool: 'tool.search_memory',
       proposeNextStepsTool: 'tool.propose_next_steps',
       proposeCitationsTool: 'tool.propose_citations',
       proposeAssessmentTool: 'tool.propose_assessment',
@@ -292,15 +351,15 @@ void main() {
     for (final mode in BuddyMode.values) {
       final capabilities = BuddyCapabilities.of(mode);
       final declared = {
-        for (final tool in BuddyTurnTools(
-          BuddyContext(now: DateTime(2026, 11, 6), mode: mode),
-        ).registry.schemas)
-          tool.name,
+        for (final tool in _tools(mode).registry.schemas) tool.name,
       };
       expect(
-        declared.contains(proposeMemoriesTool),
+        declared.contains(addMemoryTool) &&
+            declared.contains(updateMemoryTool) &&
+            declared.contains(deleteMemoryTool) &&
+            declared.contains(searchMemoryTool),
         capabilities.memories,
-        reason: '${mode.value} 的记忆提案与能力矩阵不一致',
+        reason: '${mode.value} 的记忆工具与能力矩阵不一致',
       );
       expect(
         declared.contains(proposeNextStepsTool),

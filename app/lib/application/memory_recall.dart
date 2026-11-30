@@ -41,6 +41,85 @@ class MemoryRecallService {
     return rank(candidates: candidates, now: now, query: query, limit: limit);
   }
 
+  /// 主动读记忆：在当前有效、范围允许的条目里按查询排序，只取命中的前几条。
+  ///
+  /// 与召回走同一份检索：先进索引，索引不可用时按二元组切分；只有零星字重合
+  /// 的条目不返回，避免把“相似”说得比实际更宽。
+  Future<List<Memory>> search({
+    required DateTime now,
+    String? scope,
+    required String query,
+    int limit = 5,
+  }) async {
+    final text = query.trim();
+    if (text.isEmpty || limit <= 0) return const [];
+    final candidates = await repository.activeForContext(
+      now: now,
+      scope: scope,
+      limit: null,
+    );
+    if (candidates.isEmpty) return const [];
+    final indexed = await _indexedSearch(candidates, text, limit, now);
+    if (indexed != null) return indexed;
+    return _bigramHits(candidates, text, limit);
+  }
+
+  Future<List<Memory>?> _indexedSearch(
+    List<Memory> candidates,
+    String query,
+    int limit,
+    DateTime now,
+  ) async {
+    final sorter = ranker;
+    if (sorter == null) return null;
+    try {
+      final active = await repository.list();
+      final valid = [
+        for (final memory in active)
+          if (memory.isValidAt(now)) memory,
+      ];
+      final order = await sorter.searchMemories(
+        query: query,
+        memories: valid,
+        limit: limit,
+      );
+      if (order == null) return null;
+      final byId = {for (final memory in candidates) memory.id: memory};
+      return [for (final id in order) ?byId[id]]
+          .take(limit)
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 索引不可用时的本机命中：按二元组重合数排序，短查询至少命中一个。
+  static List<Memory> _bigramHits(
+    List<Memory> memories,
+    String query,
+    int limit,
+  ) {
+    final wanted = bigrams(query).toSet();
+    if (wanted.isEmpty) return const [];
+    final floor = wanted.length <= 2 ? 1 : 2;
+    final scored = <(int, Memory)>[];
+    for (final memory in memories) {
+      final score = bigrams('${memory.content}\n${memory.searchTerms}')
+          .toSet()
+          .intersection(wanted)
+          .length;
+      if (score >= floor) scored.add((score, memory));
+    }
+    scored.sort((left, right) {
+      final byScore = right.$1.compareTo(left.$1);
+      if (byScore != 0) return byScore;
+      final byTime = _byUpdatedDesc(left.$2, right.$2);
+      if (byTime != 0) return byTime;
+      return right.$2.id.compareTo(left.$2.id);
+    });
+    return [for (final entry in scored.take(limit)) entry.$2];
+  }
+
   /// 把候选分成常驻与相关两层并排出先后；调用方已经按有效性、范围筛过。
   ///
   /// 常驻按更新时间倒序，相关层按检索相关性、再按更新时间倒序。两层合起来
@@ -199,6 +278,14 @@ abstract interface class MemoryRelevanceRanker {
     required String query,
     required List<Memory> memories,
     required List<String> candidateIds,
+  });
+
+  /// 在 [memories] 里按 [query] 取最相关的前 [limit] 条，只返回命中的编号；
+  /// 索引不可用时返回空值，调用方退回本机的二元组排序。
+  Future<List<String>?> searchMemories({
+    required String query,
+    required List<Memory> memories,
+    required int limit,
   });
 }
 

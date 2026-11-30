@@ -8,7 +8,7 @@ import 'package:zhixin/ui/zhixin_dialog.dart';
 /// 记忆编辑框的写入上限：表的 CHECK 放到 2000 字是给步骤 5 的总预算预留，
 /// 步骤 5 之前手动写入与工具写入一样限 200 字（ADR-0051）。
 void main() {
-  MemoryDraft? result;
+  MemoryDialogResult? result;
 
   setUp(() => result = null);
 
@@ -19,7 +19,7 @@ void main() {
       home: Builder(
         builder: (context) => TextButton(
           onPressed: () async {
-            result = await showZhixinDialog<MemoryDraft>(
+            result = await showZhixinDialog<MemoryDialogResult>(
               context: context,
               builder: (_) => const MemoryDialog(),
             );
@@ -62,7 +62,7 @@ void main() {
     await enterContent(tester, content);
     await tapSave(tester);
 
-    expect(result?.content, content);
+    expect(result?.draft?.content, content);
     expect(find.byType(ZhixinDialogLayout), findsNothing);
   });
 }

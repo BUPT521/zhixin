@@ -20,11 +20,16 @@ Future<bool> addMemory(
   BuildContext context, {
   Future<void> Function()? reload,
 }) async {
-  final draft = await showZhixinDialog<MemoryDraft>(
+  final result = await showZhixinDialog<MemoryDialogResult>(
     context: context,
     builder: (_) => const MemoryDialog(),
   );
-  if (draft == null || !context.mounted) return false;
+  if (result == null || !context.mounted) return false;
+  // 用户在弹窗里选了“改这条”：转到那条记忆的编辑框，不再新增。
+  final edit = result.edit;
+  if (edit != null) return editMemory(context, edit, reload: reload);
+  final draft = result.draft;
+  if (draft == null) return false;
   try {
     final result = await AppScope.of(context).memory.edit.add(
       kind: draft.kind,
@@ -58,10 +63,11 @@ Future<bool> editMemory(
   Memory memory, {
   Future<void> Function()? reload,
 }) async {
-  final draft = await showZhixinDialog<MemoryDraft>(
+  final result = await showZhixinDialog<MemoryDialogResult>(
     context: context,
     builder: (_) => MemoryDialog(memory: memory),
   );
+  final draft = result?.draft;
   if (draft == null || !context.mounted) return false;
   try {
     final result = await AppScope.of(context).memory.edit.save(
