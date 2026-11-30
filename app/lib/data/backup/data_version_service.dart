@@ -123,12 +123,25 @@ class DataVersionService {
         throw const BackupException('恢复前保存当前状态失败，本次恢复没有执行；当前数据没有改动。');
       }
       // 恢复前的投影就是恢复点里的数据；换库之后再也读不到，先留一份，恢复
-      // 之后用它和恢复后的投影比出这次“回到旧状态”的净变化（同步方案 3.4）。
+      // 之后用它算出这次“回到旧状态”的净变化（同步方案 3.4）。
       Projection? before;
       try {
         before = await engine.readProjection(connection());
       } catch (error, stack) {
         recordFailure(error, stack, kind: 'restore_before_projection');
+      }
+      // 补记的恢复提交以服务端已经确认的投影为基准：推送位置上的状态才是服务端
+      // 序列表达过的内容，恢复前本机还没推送的行按它算会写成 update，其他设备
+      // 从空库回放时父行不存在（Issue #24）。读不出来时退回恢复前的投影。
+      Projection? synced;
+      try {
+        final pushed = await RevisionCursors(connection())
+            .read(RevisionCursor.syncPushed);
+        if (pushed != null) {
+          synced = await engine.projectionAt(connection(), pushed.position);
+        }
+      } catch (error, stack) {
+        recordFailure(error, stack, kind: 'restore_base_projection');
       }
       // 恢复过程中失败时保留刚写好的恢复点：它要么与回滚后的数据一致，
       // 要么就是回滚没有完成时唯一可用的旧状态，交给用户确认后再删除。
@@ -145,7 +158,7 @@ class DataVersionService {
         await RevisionCursors(txn)
             .set(RevisionCursor.syncRefMerge, 0, blocking: false);
       });
-      await _alignSyncAfterRestore(before);
+      await _alignSyncAfterRestore(synced ?? before);
       cacheWarning = await _rebuildPackageAttachments('数据已恢复');
     });
     notifyDataChanged();
@@ -156,14 +169,15 @@ class DataVersionService {
   ///
   /// 换库恢复连同步位置一起带回备份那一刻；如果下次同步还从旧位置拉取，备份
   /// 之后推送的改动会被重新拉回来，恢复就白做了（G5）。这里在恢复后的库里追加
-  /// 一条 `restore` 提交，净变化是“恢复点投影 → 恢复后投影”的差异，推送位置
-  /// 写成它的父提交，另记 [RevisionCursor.syncRestoreAlign]；下一轮手动同步据此
-  /// 跳过拉取，确认之后把这条差异推上去，删除、新增与修改都会到达其他设备。
+  /// 一条 `restore` 提交，净变化是“服务端已知状态 → 恢复后状态”的差异，推送
+  /// 位置写成它的父提交，另记 [RevisionCursor.syncRestoreAlign]；下一轮手动同步
+  /// 据此跳过拉取，确认之后把这条差异推上去，删除、新增与修改都会到达其他设备。
   ///
-  /// [before] 读不出来或者补记失败时只留标记（位置为 -1），下一轮同步按首次
-  /// 基线重新对齐；恢复前后没有差异时标记位置为 0，同步只把两个位置挪到当前
-  /// 服务端位置与本机 `HEAD`。两种退路都不会再从旧位置拉回恢复前的改动。
-  Future<void> _alignSyncAfterRestore(Projection? before) async {
+  /// [base] 是换库之前读到的服务端已知投影（取不到时是恢复前的投影）；它读不
+  /// 出来或者补记失败时只留标记（位置为 -1），下一轮同步按首次基线重新对齐；
+  /// 恢复前后没有差异时标记位置为 0，同步只把两个位置挪到当前服务端位置与本机
+  /// `HEAD`。两种退路都不会再从旧位置拉回恢复前的改动。
+  Future<void> _alignSyncAfterRestore(Projection? base) async {
     final RawDatabase db = connection();
     final cursors = RevisionCursors(db);
     final pushed = await cursors.read(RevisionCursor.syncPushed);
@@ -172,11 +186,11 @@ class DataVersionService {
     try {
       final head = await engine.headId(db);
       RevisionCommit? commit;
-      if (before != null) {
+      if (base != null) {
         final after = await engine.readProjection(db);
         commit = await engine.recordRestoreDiff(
           db,
-          before: before,
+          base: base,
           after: after,
           expectedHead: head,
         );
@@ -188,7 +202,7 @@ class DataVersionService {
       );
       await cursors.set(
         RevisionCursor.syncRestoreAlign,
-        commit?.id ?? (before == null ? -1 : 0),
+        commit?.id ?? (base == null ? -1 : 0),
         blocking: false,
       );
     } catch (error, stack) {

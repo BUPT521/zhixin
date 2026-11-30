@@ -323,7 +323,7 @@ void main() {
       // 补记提交的明细是给同步用的整库差异，本机数据在换库时已经就位。
       final align = await rig.engine.recordRestoreDiff(
         rig.raw,
-        before: const {},
+        base: const {},
         after: after,
         expectedHead: head,
       );

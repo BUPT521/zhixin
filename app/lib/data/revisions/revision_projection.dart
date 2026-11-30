@@ -1072,11 +1072,17 @@ mixin RevisionProjectionMixin {
   /// 整库恢复之后补记一条“回到旧状态”的恢复提交。
   ///
   /// 换库恢复把数据换成备份那一刻的内容，备份之后本机做过的改动不再在库里，
-  /// 但它们仍然在服务端的提交序列上；恢复之前保存的恢复点（调用方在换库之前
-  /// 读到的 [before] 投影）与恢复后的 [after] 投影之间的差异就是这次恢复的
-  /// 净变化。这里不重写业务行，只把这份差异写成一条 `restore` 提交，让下一轮
-  /// 同步可以按普通推送把它发上去，删除、新增与修改都会到达其他设备（同步
-  /// 方案 3.4 的短期修复）。
+  /// 但它们仍然在服务端的提交序列上。[base] 是服务端已经确认过的投影，即本机
+  /// 推送位置上的状态；[after] 是恢复后的投影。两者的差异就是这次恢复要告诉
+  /// 服务端的净变化，这里不重写业务行，只把它写成一条 `restore` 提交，让下一轮
+  /// 同步按普通推送发上去，删除、新增与修改都会到达其他设备（同步方案 3.4 的
+  /// 短期修复）。
+  ///
+  /// 基准取服务端已知的状态，而不是恢复之前本机看到的投影：本机有还没推送的
+  /// 提交时，恢复前的投影里有服务端序列中不存在的行，按它算差异会把这些行写成
+  /// `update`；其他设备从空库回放整条序列时父行不存在，外键约束会让这条提交
+  /// 回放失败，首次同步因此永远卡住（Issue #24）。按服务端已知状态算，服务端
+  /// 没有的行一律写成 `insert`，这条提交因此在整条序列里自包含。
   ///
   /// 这条提交的父提交是恢复之后的 `HEAD`，所以本机历史连续；提交身份与普通
   /// 提交一样由引擎生成。它的明细是两份日志之间的差异，不是父提交到本机状态的
@@ -1085,7 +1091,7 @@ mixin RevisionProjectionMixin {
   /// （ADR-0097）。没有差异时不形成提交，返回空。
   Future<RevisionCommit?> recordRestoreDiff(
     RawDatabase db, {
-    required Projection before,
+    required Projection base,
     required Projection after,
     required int expectedHead,
     String action = restoreRealignAction,
@@ -1096,10 +1102,10 @@ mixin RevisionProjectionMixin {
       if (head != expectedHead) {
         throw RevisionStaleHead(expected: expectedHead, actual: head);
       }
-      if (projectionsEqual(before, after)) return null;
+      if (projectionsEqual(base, after)) return null;
       await self.beginCommand(txn);
       final commitId = await self.reserveCommitId(txn);
-      final changes = self._changesFromDiff(before, after, commitId);
+      final changes = self._changesFromDiff(base, after, commitId);
       final parent = await self.commitById(txn, head);
       // 整份数据被换掉：恢复前记下的遮蔽行已经不对应任何本机提交，不清掉会
       // 让下一轮推送按旧格子去掉本机改动（ADR-0040）。
