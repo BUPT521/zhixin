@@ -21,6 +21,16 @@ import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 
+/// 记录查找的读法：页面默认走应用根里的检索服务，测试可以换一份来控制完成
+/// 顺序；与安排查找的入口保持同一种注入方式。
+typedef RecordsSearchRunner = Future<PagedResult<SearchEntry>> Function(
+  String query, {
+  required EvidenceScope scope,
+  required int offset,
+  required int pageSize,
+  required List<EvidenceHit> semanticHits,
+});
+
 /// 记录页的本地查找：讨论消息、题目、已提交作答与材料页一起找，点开回到
 /// 原记录。
 ///
@@ -36,10 +46,14 @@ class RecordsSearchPage extends StatefulWidget {
     super.key,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
+    this.search,
   });
 
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String conversationId) onOpenDiscussion;
+
+  /// 查找读法；为空时走应用根里的检索服务，测试可以换一份。
+  final RecordsSearchRunner? search;
 
   @override
   State<RecordsSearchPage> createState() => _RecordsSearchPageState();
@@ -190,6 +204,16 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   /// 失败时记下调用栈再抛出，页面上的说明由 [describeFailure] 生成。
   Future<PagedResult<SearchEntry>> _fetchPage(String query, int offset) async {
     try {
+      final injected = widget.search;
+      if (injected != null) {
+        return await injected(
+          query,
+          scope: _scope,
+          offset: offset,
+          pageSize: _searchState.pageSize,
+          semanticHits: _semanticHits,
+        );
+      }
       return await AppScope.of(context).library.search.searchPage(
         query,
         scope: _scope,
