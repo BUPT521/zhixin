@@ -53,5 +53,8 @@ String? _knownMessage(Object error) => switch (error) {
   BaselineConfirmationRequired(:final message) => message,
   SyncHistoryCompacted(:final userMessage) => userMessage,
   SyncSnapshotProblem(:final message) => message,
+  // 回放预检发现云端序列里有一条提交本机落不下去：这不是网络问题，重试也
+  // 不会通过，必须按它自己的说明显示（Issue #24）。
+  SyncReplayProblem(:final message) => message,
   _ => null,
 };

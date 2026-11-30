@@ -14,12 +14,14 @@ void main() {
   bool? autoSyncResult;
   bool? restoreResult;
   bool? snapshotRebuildResult;
+  bool? replayRebuildResult;
 
   setUp(() {
     baselineResult = null;
     autoSyncResult = null;
     restoreResult = null;
     snapshotRebuildResult = null;
+    replayRebuildResult = null;
   });
 
   Widget app() => forui.FTheme(
@@ -61,6 +63,16 @@ void main() {
                 );
               },
               child: const Text('按快照重建'),
+            ),
+            TextButton(
+              onPressed: () async {
+                replayRebuildResult = await confirmSnapshotRebuild(
+                  context,
+                  localCommits: 2,
+                  replayFailed: true,
+                );
+              },
+              child: const Text('坏提交重建'),
             ),
           ],
         ),
@@ -143,6 +155,18 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '按快照重建'));
     await tester.pumpAndSettle();
     expect(snapshotRebuildResult, isTrue);
+  });
+
+  testWidgets('序列里有提交回放失败时，确认框说明原因并给出重建的后果（Issue #24）', (tester) async {
+    await open(tester, '坏提交重建');
+    expect(find.text('云端有一条提交不能让这台设备回放'), findsOneWidget);
+    expect(find.textContaining('它引用的行不在序列里'), findsOneWidget);
+    expect(find.textContaining('本机还没有推送的 2 条改动会作为新提交重放'), findsOneWidget);
+    expect(find.textContaining('取消则不同步，本机数据保持不变'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(replayRebuildResult, isFalse);
   });
 
   // 一轮同步结束之后的说明只有一处（审查条目 A22）：账号页与“我的”页都取这一句，

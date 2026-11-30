@@ -18,10 +18,12 @@ Future<bool> confirmSyncStep(
     context,
     localCommits: localCommits,
   ),
-  SyncSnapshotRebuild(:final localCommits) => confirmSnapshotRebuild(
-    context,
-    localCommits: localCommits,
-  ),
+  SyncSnapshotRebuild(:final localCommits, :final replayFailed) =>
+    confirmSnapshotRebuild(
+      context,
+      localCommits: localCommits,
+      replayFailed: replayFailed,
+    ),
 };
 
 /// 一轮同步结束之后的说明：完成写提交与附件数量，取消写下一步。
@@ -50,22 +52,31 @@ String _completedNotice(SyncFlowResult flow) {
       '推送 ${result.pushedCommits} 条提交$assets';
 }
 
-/// 云端历史已经压缩、本机要用快照重建之前的确认（改进方案 3.7）。
+/// 云端历史已经压缩、或者序列里有一条提交回放失败时，用快照重建本机之前的确认
+/// （改进方案 3.7、Issue #24）。
 ///
 /// 返回 true 表示用户同意用云端快照替换本机的数据版本历史；取消或关闭都返回
-/// false，调用方据此不同步，本机数据保持不变（重建不会静默执行）。
+/// false，调用方据此不同步，本机数据保持不变（重建不会静默执行）。两种原因的
+/// 标题与第一句不同：历史压缩是服务端的正常维护，回放失败是序列里有一条坏提交。
 Future<bool> confirmSnapshotRebuild(
   BuildContext context, {
   required int localCommits,
+  bool replayFailed = false,
 }) {
   return confirmZhixin(
     context: context,
-    title: '云端历史已经压缩，这台设备要从云端快照重建',
+    title: replayFailed ? '云端有一条提交不能让这台设备回放' : '云端历史已经压缩，这台设备要从云端快照重建',
     content: Text(
-      '继续之后会用云端快照替换本机的数据版本历史：撤销窗口、命名版本与更早的'
-      '提交按快照重建，本机还没有推送的 $localCommits 条改动会作为新提交重放到'
-      '快照之上，其他登录这个账号的设备看到的内容不变。取消则不同步，本机数据'
-      '保持不变。',
+      replayFailed
+          ? '云端提交序列里有一条提交在这台设备上回放失败：它引用的行不在序列里，'
+                '首次同步不能按整条序列回放。继续之后会用云端快照替换本机的数据版本'
+                '历史：撤销窗口、命名版本与更早的提交按快照重建，本机还没有推送的 '
+                '$localCommits 条改动会作为新提交重放到快照之上，其他登录这个账号的'
+                '设备看到的内容不变。取消则不同步，本机数据保持不变。'
+          : '继续之后会用云端快照替换本机的数据版本历史：撤销窗口、命名版本与更早的'
+                '提交按快照重建，本机还没有推送的 $localCommits 条改动会作为新提交重放到'
+                '快照之上，其他登录这个账号的设备看到的内容不变。取消则不同步，本机数据'
+                '保持不变。',
     ),
     confirmLabel: '按快照重建',
   );

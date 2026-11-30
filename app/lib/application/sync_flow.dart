@@ -19,12 +19,15 @@ final class SyncBaselineUpload extends SyncConfirmation {
   final int localCommits;
 }
 
-/// 云端历史已经压缩：用云端快照重建本机历史。
+/// 云端要用快照重建本机：历史已经压缩，或者序列里有一条本机回放不了的提交。
 final class SyncSnapshotRebuild extends SyncConfirmation {
-  const SyncSnapshotRebuild(this.localCommits);
+  const SyncSnapshotRebuild(this.localCommits, {this.replayFailed = false});
 
   /// 本机还没有推送、会重放到快照之上的提交条数。
   final int localCommits;
+
+  /// 为真表示重建的原因是序列里有一条提交回放失败，不是云端历史被压缩。
+  final bool replayFailed;
 }
 
 /// 一轮同步的结论；取消时写清在哪一步取消，页面据此给下一步说明。
@@ -102,8 +105,16 @@ class SyncFlow {
           digestMismatch: await sync.digestMismatch(),
         );
       } on SyncSnapshotProblem catch (problem) {
-        if (problem.code != SyncSnapshotCode.confirmationRequired) rethrow;
-        if (!await confirm(SyncSnapshotRebuild(problem.localCommits))) {
+        if (problem.code != SyncSnapshotCode.confirmationRequired &&
+            problem.code != SyncSnapshotCode.replayFailed) {
+          rethrow;
+        }
+        if (!await confirm(
+          SyncSnapshotRebuild(
+            problem.localCommits,
+            replayFailed: problem.code == SyncSnapshotCode.replayFailed,
+          ),
+        )) {
           return const SyncFlowResult(SyncOutcome.cancelledSnapshotRebuild);
         }
         confirmReclone = true;

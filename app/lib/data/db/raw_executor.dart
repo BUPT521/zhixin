@@ -23,6 +23,14 @@ enum SqlStatementKind {
   other,
 }
 
+/// 原生 SQLite 报出的约束错误：外键、唯一键、非空与 CHECK 都属于这一类。
+///
+/// 应用层据此区分“这条数据落不下去”与“数据库本身出错”：前者可以换一条路径
+/// 处理，后者要按同步失败报给用户（Issue #24 的回放预检）。
+bool isSqliteConstraintError(Object error) =>
+    error is sqlite.SqliteException &&
+    error.resultCode == sqlite.SqlError.SQLITE_CONSTRAINT;
+
 /// 按语句开头的关键字给原生语句分类；前导空白不影响判断。
 ///
 /// 两条实现（drift 连接与只读副本用的 `sqlite3`）都按这一个分类分派，

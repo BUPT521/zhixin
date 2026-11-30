@@ -32,7 +32,90 @@ extension SyncSnapshotFlow on SyncService {
         confirmReclone: confirmReclone,
       );
     }
+    final broken = await _firstUnreplayable(deviceId);
+    if (broken != null) {
+      // 序列里有一条本机落不下去的提交：整条回放作废，改用快照重建。预检在写库
+      // 之前发现它，所以这里抛确认之前本机一行都没有改；本机没有待推送的提交时
+      // 不必再问一次（Issue #24）。
+      final snapshot = remoteHead.snapshot;
+      if (snapshot == null) throw SyncReplayProblem(broken);
+      final localCommits = await revisions.commitsAfter(0);
+      if (localCommits.isNotEmpty && !confirmReclone) {
+        throw SyncSnapshotProblem.replayFailed(
+          localCommits: localCommits.length,
+          snapshotSeq: snapshot.seq,
+        );
+      }
+      return _recloneFromSnapshot(
+        snapshot,
+        deviceId: deviceId,
+        pushedThrough: 0,
+        confirmReclone: confirmReclone,
+      );
+    }
     return _bootstrapByReplay(deviceId);
+  }
+
+  /// 首次同步回放之前的预检：整条服务端序列能不能在本机落库。
+  ///
+  /// 在事务里按顺序把每条提交的明细应用一遍，遇到约束失败就整笔回滚，返回第一
+  /// 条落不下去的提交；整条都能应用时返回空。事务最后总是回滚，预检本身不写
+  /// 任何东西，用户取消快照重建时本机数据确实没有改动。
+  ///
+  /// 外键检查延迟到事务提交，逐条应用时显式跑一次 `PRAGMA foreign_key_check`。
+  /// 附件行的外键不参与判断：真实应用之前会先下载附件，预检里还没有这些行，
+  /// 它们由下载步骤保证。
+  Future<ServerCommit?> _firstUnreplayable(String deviceId) async {
+    final commits = await _fetchReplayCommits(deviceId);
+    if (commits.isEmpty) return null;
+    ServerCommit? broken;
+    ServerCommit? active;
+    await database.gate.exclusive(() async {
+      final raw = database.resolve();
+      try {
+        await raw.transaction((txn) async {
+          for (final commit in commits) {
+            active = commit;
+            await engine.applyChanges(txn, _remoteChanges(commit));
+            final violations = await txn.rawQuery('PRAGMA foreign_key_check');
+            if (violations.any((row) => row['parent'] != 'asset_object')) {
+              broken = commit;
+              throw const _ReplayRollback();
+            }
+          }
+          throw const _ReplayRollback();
+        });
+      } on _ReplayRollback {
+        // 预期回滚：预检不留下任何写入。
+      } on FormatException {
+        // 远端提交里有本机不认识的表：这条提交也落不下去。
+        broken ??= active;
+      } on Object catch (error) {
+        // 语句本身被约束挡住（非延迟检查的约束、唯一键）才算不能回放；数据库
+        // 本身出错要照常报出去，不能当成坏提交去替换本机数据。
+        if (!isSqliteConstraintError(error)) rethrow;
+        broken ??= active;
+      }
+    });
+    return broken;
+  }
+
+  /// 拉取服务端现有的全部提交，只用于回放预检，不写同步位置。
+  Future<List<ServerCommit>> _fetchReplayCommits(String deviceId) async {
+    final commits = <ServerCommit>[];
+    var current = 0;
+    while (true) {
+      _ensureIdentity();
+      final page = await account.call(
+        (client, token) =>
+            client.pull(token, after: current, deviceId: deviceId),
+      );
+      if (page.commits.isEmpty) break;
+      commits.addAll(page.commits);
+      current = page.commits.last.seq ?? page.head;
+      if (!page.hasMore) break;
+    }
+    return commits;
   }
 
   /// 首次同步的全量回放：把服务端已有的提交全部拉下来，再把本机独有、云端还
@@ -369,4 +452,9 @@ extension SyncSnapshotFlow on SyncService {
       recordFailure(error, stack, kind: 'cloud_sync_snapshot');
     }
   }
+}
+
+/// 回放预检的事务哨兵：抛出它让整笔预检回滚，不写任何东西。
+class _ReplayRollback implements Exception {
+  const _ReplayRollback();
 }

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import '../domain/models/server_models.dart';
 import '../data/db/guarded_database.dart';
+import '../data/db/raw_executor.dart';
 import '../data/db/sql.dart';
 import '../data/db/write_transactions.dart';
 import '../data/cloud/sync_preferences_store.dart';
@@ -79,6 +80,10 @@ enum SyncSnapshotCode {
   /// 要用快照重建本机：调用方先向用户确认，确认之后带 `confirmReclone` 再调一次。
   confirmationRequired,
 
+  /// 服务端的提交序列里有一条提交在本机回放会违反约束：首次同步不能全量回放，
+  /// 要用快照重建本机；有本机改动时同样先向用户确认。
+  replayFailed,
+
   /// 云端历史已经压缩，但服务端没有登记可用的快照。
   unavailable,
 
@@ -99,6 +104,14 @@ class SyncSnapshotProblem implements Exception {
     required this.localCommits,
     this.snapshotSeq,
   }) : code = SyncSnapshotCode.confirmationRequired,
+       reason = '';
+
+  /// 首次同步全量回放之前发现一条提交在本机违反约束：这次不写任何东西，改用
+  /// 快照重建；本机有改动时先确认（Issue #24）。
+  const SyncSnapshotProblem.replayFailed({
+    required this.localCommits,
+    this.snapshotSeq,
+  }) : code = SyncSnapshotCode.replayFailed,
        reason = '';
 
   const SyncSnapshotProblem.unavailable()
@@ -129,11 +142,41 @@ class SyncSnapshotProblem implements Exception {
           '本机的数据版本历史：撤销窗口、命名版本与更早的提交按快照重建，本机还没有'
           '推送的 $localCommits 条改动会作为新提交重放到快照之上，其他登录这个账号的'
           '设备看到的内容不变。取消则不同步，本机数据保持不变。',
+    SyncSnapshotCode.replayFailed =>
+      '云端提交序列里有一条提交在这台设备上回放失败：它引用的行不在序列里，'
+          '首次同步不能按整条序列回放。继续之后会用云端快照重新克隆本机：撤销窗口、'
+          '命名版本与更早的提交按快照重建，本机还没有推送的 $localCommits 条改动会作为'
+          '新提交重放到快照之上，其他登录这个账号的设备看到的内容不变。'
+          '取消则不同步，本机数据保持不变。',
     SyncSnapshotCode.unavailable =>
       '云端历史已经压缩，缺少可用快照，暂时不能自动重建这台设备。'
           '可以先在一台还保留完整历史的设备上同步一次（它会登记快照），或者清除全部数据后重新开始。',
     SyncSnapshotCode.invalid => '云端快照校验失败，这次没有重建本机数据：$reason',
   };
+
+  @override
+  String toString() => message;
+}
+
+/// 服务端的提交序列里有一条提交在本机回放会违反约束，而服务端没有登记可用的
+/// 快照：首次同步无法继续，重试也不会通过。
+///
+/// 这类失败不是网络问题，界面要按这个说法显示，不再落到“检查网络后重试”的
+/// 通用兜底（Issue #24）。预检在写库之前发现它，所以本机数据没有改动。
+class SyncReplayProblem implements Exception {
+  const SyncReplayProblem(this.commit);
+
+  /// 回放会失败的那条提交；服务端位置与动作用来写清楚是哪一条。
+  final ServerCommit commit;
+
+  String get message {
+    final seq = commit.seq;
+    final where = seq == null ? '云端提交序列' : '云端提交序列的第 $seq 条提交';
+    final action = commit.action.isEmpty ? '' : '（${commit.action}）';
+    return '$where$action在这台设备上回放失败：它引用的行不在序列里。'
+        '这不是网络问题，重试也不会通过；需要服务端修复这条提交或者登记一份'
+        '新快照之后才能同步。本机数据没有改动。';
+  }
 
   @override
   String toString() => message;
@@ -1421,27 +1464,7 @@ class SyncService {
     })
   >
   _applyRemote(ServerCommit commit) async {
-    final changes = <RevisionChange>[];
-    var seq = 1;
-    for (final change in commit.changes) {
-      final before = change.before == null
-          ? null
-          : decodeTypedRow(jsonEncode(change.before));
-      final after = change.after == null
-          ? null
-          : decodeTypedRow(jsonEncode(change.after));
-      changes.add(
-        RevisionChange(
-          commitId: 0,
-          seq: seq++,
-          table: change.table,
-          rowKey: change.rowKey,
-          op: ChangeOp.fromValue(change.op),
-          before: before,
-          after: after,
-        ),
-      );
-    }
+    final changes = _remoteChanges(commit);
     final actor = const {'user', 'ai', 'system'}.contains(commit.actor)
         ? commit.actor
         : 'user';
@@ -1477,6 +1500,32 @@ class SyncService {
       adjusted: result.adjusted,
       downloaded: fetched,
     );
+  }
+
+  /// 把一条远端提交的变化明细解成本机的变更对象；回放预检与真正应用共用。
+  List<RevisionChange> _remoteChanges(ServerCommit commit) {
+    final changes = <RevisionChange>[];
+    var seq = 1;
+    for (final change in commit.changes) {
+      final before = change.before == null
+          ? null
+          : decodeTypedRow(jsonEncode(change.before));
+      final after = change.after == null
+          ? null
+          : decodeTypedRow(jsonEncode(change.after));
+      changes.add(
+        RevisionChange(
+          commitId: 0,
+          seq: seq++,
+          table: change.table,
+          rowKey: change.rowKey,
+          op: ChangeOp.fromValue(change.op),
+          before: before,
+          after: after,
+        ),
+      );
+    }
+    return changes;
   }
 
   /// 一条待推送提交去掉被遮蔽的格子之后的剩余部分。

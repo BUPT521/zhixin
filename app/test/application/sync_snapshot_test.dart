@@ -15,6 +15,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/sync_service.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/revisions/revision_engine.dart';
 
 import '../support/fake_server.dart';
@@ -433,5 +434,159 @@ void main() {
       reason: '没有重建就没有拉到快照之后的内容',
     );
     expect((await b.sync.status()).lastError, contains('缺少可用快照'));
+  });
+
+  // Issue #24 的形状：服务端序列里有一条提交引用了一行，而那一行的 insert 不在
+  // 序列里（整库恢复补记提交按恢复前的本机投影算差异，本机还没推送的行被写成了
+  // update）。从空库全量回放时外键约束失败，首次同步因此永远完成不了。
+  Future<void> breakWithMissingParent(SyncDevice device, String userId) async {
+    await device.rig.db.command((txn) async {
+      await insertRow(txn, 'conversation', {
+        'id': 'c1',
+        'title': '没有推上去的讨论',
+        'entry_kind': 'text',
+        'created_at': '2026-11-30 10:00:00',
+        'updated_at': '2026-11-30 10:00:00',
+      });
+    }, label: '新建讨论');
+    await device.rig.db.command((txn) async {
+      await insertRow(txn, 'message', {
+        'id': 'msg1',
+        'conversation_id': 'c1',
+        'role': 'user',
+        'content': '这一行引用的讨论不在序列里',
+        'created_at': '2026-11-30 10:01:00',
+      });
+    }, label: '新增消息');
+    await device.sync.syncNow();
+    // 删掉讨论那条提交，只留快照与 message 的 insert：快照停在删除之后的 head。
+    final log = server.commits[userId]!;
+    log.removeWhere((commit) => commit['action'] == '新建讨论');
+    for (var index = 0; index < log.length; index++) {
+      log[index]['seq'] = index + 1;
+    }
+    final snapshot = server.snapshotOf(userId)!;
+    server.snapshots[userId] = FakeSnapshot(
+      seq: log.length,
+      sha256: snapshot.sha256,
+      digest: snapshot.digest,
+      createdAt: snapshot.createdAt,
+    );
+  }
+
+  Future<bool> rowExists(TestRig rig, String table, String id) async {
+    final rows = await rig.raw.rawQuery(
+      'SELECT 1 FROM $table WHERE id = ? LIMIT 1',
+      [id],
+    );
+    return rows.isNotEmpty;
+  }
+
+  test('首次同步回放遇到外键约束时按快照重建，不再卡住（Issue #24）', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await insertTestMemory(a.rig, 'm1', content: '喜欢先看例子');
+    await a.sync.syncNow(confirmBaseline: true);
+    final userId = await userIdOf(a);
+    await breakWithMissingParent(a, userId);
+
+    // 全新设备：本机没有待推送的提交，不必再确认一次，直接按快照克隆。
+    final c = await device('a@example.com', deviceId: 'device-c');
+    final result = await c.sync.syncNow();
+
+    expect(result.pulledCommits, 0, reason: '快照已经覆盖到 head，不再逐条回放');
+    expect(await testMemoryContent(c.rig, 'm1'), '喜欢先看例子');
+    expect(
+      await rowExists(c.rig, 'message', 'msg1'),
+      isTrue,
+      reason: '快照里有这条消息，按快照重建之后本机也要有',
+    );
+    expect(await rowExists(c.rig, 'conversation', 'c1'), isTrue);
+    final history = await c.rig.revisions.history();
+    expect(
+      history.commits.where((commit) => commit.action == '从云端快照重建'),
+      isNotEmpty,
+      reason: '重建写成一条本机提交',
+    );
+  });
+
+  test('首次同步遇到坏提交时先确认再按快照重建，本机记录在重建之后仍在'
+      '（Issue #24）', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await insertTestMemory(a.rig, 'm1', content: '喜欢先看例子');
+    await a.sync.syncNow(confirmBaseline: true);
+    final userId = await userIdOf(a);
+    await breakWithMissingParent(a, userId);
+
+    final c = await device('a@example.com', deviceId: 'device-c2');
+    await insertTestMemory(c.rig, 'c2', content: '本机先有的记录');
+    await expectLater(
+      c.sync.syncNow(),
+      throwsA(isA<BaselineConfirmationRequired>()),
+    );
+    await expectLater(
+      c.sync.syncNow(confirmBaseline: true),
+      throwsA(
+        isA<SyncSnapshotProblem>().having(
+          (problem) => problem.code,
+          'code',
+          SyncSnapshotCode.replayFailed,
+        ),
+      ),
+      reason: '回放预检在写库之前发现坏提交，先确认再按快照重建',
+    );
+    expect(await testMemoryContent(c.rig, 'c2'), '本机先有的记录');
+    expect(
+      await rowExists(c.rig, 'message', 'msg1'),
+      isFalse,
+      reason: '确认之前一行都不写',
+    );
+
+    final result = await c.sync.syncNow(
+      confirmBaseline: true,
+      confirmReclone: true,
+    );
+    expect(result.pushedCommits, 1, reason: '本机记录重放之后按普通提交推上去');
+    expect(await testMemoryContent(c.rig, 'm1'), '喜欢先看例子');
+    expect(await testMemoryContent(c.rig, 'c2'), '本机先有的记录');
+    expect(await rowExists(c.rig, 'message', 'msg1'), isTrue);
+    expect((await c.sync.status()).digestMismatch, isFalse);
+  });
+
+  test('坏提交且没有登记快照时给单独的说明，不再显示成网络问题（Issue #24）', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await insertTestMemory(a.rig, 'm1', content: '喜欢先看例子');
+    await a.sync.syncNow(confirmBaseline: true);
+    final userId = await userIdOf(a);
+    await breakWithMissingParent(a, userId);
+    server.snapshots.remove(userId);
+
+    final c = await device('a@example.com', deviceId: 'device-c3');
+    await expectLater(
+      c.sync.syncNow(),
+      throwsA(
+        isA<SyncReplayProblem>().having(
+          (problem) => problem.message,
+          'message',
+          allOf(contains('不是网络问题'), contains('本机数据没有改动')),
+        ),
+      ),
+    );
+    expect(
+      await rowExists(c.rig, 'message', 'msg1'),
+      isFalse,
+      reason: '预检没有写库，失败之后本机还是空的',
+    );
   });
 }
