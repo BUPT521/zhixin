@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -26,6 +27,11 @@ type S3Config struct {
 	SecretKey string
 	Region    string
 	UseSSL    bool
+	// Referer 是发往对象存储的每个请求都带上的 Referer 头，为空时不带。
+	// bucket 的防盗链白名单只放站点域名时填它：SDK 调用带 Authorization 本来
+	// 不受 Referer 校验，统一带上之后，换成预签名、STS 这类不带 Authorization
+	// 的路径时与现在的行为一致（运维手册 §4.15）。
+	Referer string
 }
 
 // Configured reports whether object storage is configured at all.
@@ -36,15 +42,39 @@ func NewS3(opts S3Config) (*S3, error) {
 	if opts.Endpoint == "" || opts.Bucket == "" || opts.AccessKey == "" || opts.SecretKey == "" {
 		return nil, errors.New("objectstore: S3 需要 endpoint、bucket、access key 与 secret key")
 	}
-	client, err := minio.New(opts.Endpoint, &minio.Options{
+	options := &minio.Options{
 		Creds:  credentials.NewStaticV4(opts.AccessKey, opts.SecretKey, ""),
 		Secure: opts.UseSSL,
 		Region: opts.Region,
-	})
+	}
+	if opts.Referer != "" {
+		base, err := minio.DefaultTransport(opts.UseSSL)
+		if err != nil {
+			return nil, fmt.Errorf("objectstore: 建对象存储的 HTTP 客户端失败: %w", err)
+		}
+		options.Transport = refererTransport{base: base, referer: opts.Referer}
+	}
+	client, err := minio.New(opts.Endpoint, options)
 	if err != nil {
 		return nil, fmt.Errorf("objectstore: 建 S3 客户端失败: %w", err)
 	}
 	return &S3{client: client, bucket: opts.Bucket}, nil
+}
+
+// refererTransport 给每个发往对象存储的请求补上 Referer。已有 Referer 的请求
+// 不覆盖，请求本体不原地修改，因为 RoundTripper 的约定是不改传进来的请求。
+type refererTransport struct {
+	base    http.RoundTripper
+	referer string
+}
+
+func (t refererTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.referer == "" || req.Header.Get("Referer") != "" {
+		return t.base.RoundTrip(req)
+	}
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Referer", t.referer)
+	return t.base.RoundTrip(clone)
 }
 
 func (s *S3) Put(ctx context.Context, key string, data io.Reader, info Info) error {

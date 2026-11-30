@@ -411,6 +411,7 @@ func Load(getenv func(string) string) (Config, error) {
 			SecretKey: get("ZHIXIN_S3_SECRET_KEY", ""),
 			Region:    get("ZHIXIN_S3_REGION", ""),
 			UseSSL:    boolean("ZHIXIN_S3_USE_SSL", "0"),
+			Referer:   get("ZHIXIN_S3_REFERER", ""),
 		},
 
 		AuthRatePerSecond:           fnum("ZHIXIN_AUTH_RATE", "0.2"),
@@ -534,6 +535,13 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		if strings.Contains(cfg.S3.Endpoint, "://") {
 			errs = append(errs, errors.New("ZHIXIN_S3_ENDPOINT: give host and port only; use ZHIXIN_S3_USE_SSL to pick https"))
+		}
+		if r := cfg.S3.Referer; r != "" {
+			if !strings.HasPrefix(r, "https://") && !strings.HasPrefix(r, "http://") {
+				errs = append(errs, errors.New("ZHIXIN_S3_REFERER: give an absolute http or https URL"))
+			} else if strings.ContainsAny(r, " \t\r\n") {
+				errs = append(errs, errors.New("ZHIXIN_S3_REFERER: a Referer cannot contain whitespace"))
+			}
 		}
 	}
 	if cfg.SMTPAddr != "" {

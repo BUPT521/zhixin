@@ -143,6 +143,7 @@ func TestLoadS3(t *testing.T) {
 		"ZHIXIN_S3_ACCESS_KEY": "ak",
 		"ZHIXIN_S3_SECRET_KEY": "sk",
 		"ZHIXIN_S3_USE_SSL":    "1",
+		"ZHIXIN_S3_REFERER":    "https://zhixin.chensiyuan.work",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -150,8 +151,30 @@ func TestLoadS3(t *testing.T) {
 	if !cfg.S3.Configured() || cfg.S3.Bucket != "zhixin" || !cfg.S3.UseSSL {
 		t.Fatalf("s3 = %+v", cfg.S3)
 	}
+	if cfg.S3.Referer != "https://zhixin.chensiyuan.work" {
+		t.Fatalf("referer = %q", cfg.S3.Referer)
+	}
 	if cfg.MaxAttachmentBytes != 33554432 {
 		t.Fatalf("attachment limit = %d", cfg.MaxAttachmentBytes)
+	}
+}
+
+// TestLoadRejectsBadS3Referer 守住 Referer 只能是绝对地址且不含空白：写成域名
+// 或带空格时启动报错，而不是发出一个对象存储会拒绝的请求头。
+func TestLoadRejectsBadS3Referer(t *testing.T) {
+	for _, value := range []string{
+		"zhixin.chensiyuan.work",
+		"https://zhixin.chensiyuan.work/ with space",
+	} {
+		_, err := Load(env(map[string]string{
+			"ZHIXIN_S3_ENDPOINT":   "minio:9000",
+			"ZHIXIN_S3_ACCESS_KEY": "ak",
+			"ZHIXIN_S3_SECRET_KEY": "sk",
+			"ZHIXIN_S3_REFERER":    value,
+		}))
+		if err == nil || !strings.Contains(err.Error(), "ZHIXIN_S3_REFERER") {
+			t.Errorf("ZHIXIN_S3_REFERER=%q 应当报错，得到 %v", value, err)
+		}
 	}
 }
 

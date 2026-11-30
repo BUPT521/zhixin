@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -216,5 +217,58 @@ func TestS3ListFillsModTime(t *testing.T) {
 func TestS3RejectsIncompleteOptions(t *testing.T) {
 	if _, err := NewS3(S3Config{Endpoint: "minio:9000", Bucket: "zhixin"}); err == nil {
 		t.Fatal("missing credentials must be rejected")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// TestRefererTransportAddsHeader 守住“发往对象存储的请求统一带 Referer”：
+// 配置之后每个请求都补上，已有 Referer 不覆盖，传进来的请求本体不改。
+func TestRefererTransportAddsHeader(t *testing.T) {
+	var seen []string
+	base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		seen = append(seen, req.Header.Get("Referer"))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+
+	send := func(tr refererTransport, referer string) *http.Request {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "https://zhixin.oss-cn-beijing.aliyuncs.com/backups/u1/b1.zip", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if referer != "" {
+			req.Header.Set("Referer", referer)
+		}
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return req
+	}
+
+	const site = "https://zhixin.chensiyuan.work"
+	tr := refererTransport{base: base, referer: site}
+
+	if req := send(tr, ""); req.Header.Get("Referer") != "" {
+		t.Fatalf("原请求被改动: %q", req.Header.Get("Referer"))
+	}
+	if len(seen) != 1 || seen[0] != site {
+		t.Fatalf("Referer = %q，期望 %q", seen, site)
+	}
+
+	seen = nil
+	send(tr, "https://other.example/page")
+	if len(seen) != 1 || seen[0] != "https://other.example/page" {
+		t.Fatalf("已有 Referer 不应被覆盖: %q", seen)
+	}
+
+	seen = nil
+	send(refererTransport{base: base}, "")
+	if len(seen) != 1 || seen[0] != "" {
+		t.Fatalf("没有配置时不应添加 Referer: %q", seen)
 	}
 }
