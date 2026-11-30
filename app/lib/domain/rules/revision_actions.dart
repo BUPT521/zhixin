@@ -35,6 +35,11 @@ const String changeRetentionDaysAction = '修改历史保留天数';
 /// 它改的是派生数据，不能反过来撤销，否则会把失效编号装回消息。
 const String clearDeadReceiptsAction = '清理失效回执';
 
+/// 整库恢复之后补记的重新对齐提交。它的变化明细是“恢复前 → 恢复后”的差异，
+/// 供同步把这次恢复推到服务端；本机数据在换库时已经变成恢复后的样子，重放时
+/// 要跳过这条提交的明细（ADR-0097）。
+const String restoreRealignAction = '恢复旧备份';
+
 /// 记忆使用统计的冲刷：应用进入后台且距上次冲刷不少于一天时，把本设备的使用
 /// 记录现算进 `memory_usage`。提交类型是 `maintenance`、行为者是 `system`，
 /// 不带回执、不可撤销，也不进“AI 的改动”（ADR-0051 决定第 8 条）。

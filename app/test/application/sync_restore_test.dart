@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/application/repository_integrity.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/backup/data_version_service.dart';
@@ -173,6 +174,15 @@ void main() {
     );
     expect(await memoryIds(), ['m1'], reason: '准备阶段：恢复之后本机只有备份里的 m1');
 
+    // 恢复补记的是一条“恢复前 → 恢复后”的差异，供同步使用；本机数据在换库
+    // 时已经就位，重放不能把它当成一次真实变化（Issue #23）。
+    final afterRestore = await checkRepositoryIntegrity(revisions);
+    expect(
+      afterRestore.problems,
+      isEmpty,
+      reason: '恢复之后完整性检查应当通过：${afterRestore.problems.join("；")}',
+    );
+
     // 开着同步再同步一次：不能从旧位置把恢复之前的 m2 拉回来。
     await syncAfterRestore(device.sync);
     final afterSync = await memoryIds();
@@ -204,6 +214,20 @@ void main() {
       reason:
           '另一台设备同步之后应当只有恢复后的 m1：实际 $onB（本机 ${await memoryIds()}，'
           '服务端序列 ${server.headOf(userId)} 条）',
+    );
+    final onBIntegrity = await checkRepositoryIntegrity(b.rig.revisions);
+    expect(
+      onBIntegrity.problems,
+      isEmpty,
+      reason:
+          '另一台设备应用恢复提交之后完整性检查应当通过：'
+          '${onBIntegrity.problems.join("；")}',
+    );
+    final localIntegrity = await checkRepositoryIntegrity(revisions);
+    expect(
+      localIntegrity.problems,
+      isEmpty,
+      reason: '同步之后的完整性检查应当通过：${localIntegrity.problems.join("；")}',
     );
   });
 }

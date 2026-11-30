@@ -211,10 +211,41 @@ mixin RevisionProjectionMixin {
       whereArgs: [checkpoint.commitId, target],
       orderBy: 'commit_id, seq',
     );
+    final alignCommits = await self._restoreAlignCommitIds(
+      executor,
+      from: checkpoint.commitId,
+      to: target,
+    );
     for (final row in rows) {
-      self._applyChange(projection, RevisionChange.fromRow(row));
+      final change = RevisionChange.fromRow(row);
+      // 整库恢复之后补记的重新对齐提交，明细是“恢复前 → 恢复后”的整库差异，
+      // 服务于同步；本机数据在换库时已经落成恢复后的样子，重放时跳过（ADR-0097）。
+      if (alignCommits.contains(change.commitId)) continue;
+      self._applyChange(projection, change);
     }
     return projection;
+  }
+
+  /// 一段提交里由整库恢复补记的重新对齐提交。
+  ///
+  /// 这类提交的明细只在原来的同步方向上成立，本机重放要跳过；远端设备应用同一
+  /// 条提交时会在本机重新采集出真实的变化，带 `origin_device`，因此不在此列。
+  Future<Set<int>> _restoreAlignCommitIds(
+    RawExecutor executor, {
+    required int from,
+    required int to,
+  }) async {
+    if (to <= from) return const {};
+    final rows = await executor.rawQuery(
+      'SELECT id FROM revision_commit '
+      'WHERE id > ? AND id <= ? AND action = ? '
+      'AND origin_device IS NULL AND restored_commit_id IS NULL',
+      [from, to, restoreRealignAction],
+    );
+    return {
+      for (final row in rows)
+        if (row['id'] case final int id) id,
+    };
   }
 
   Future<RevisionCheckpoint> _latestCheckpoint(
@@ -364,7 +395,15 @@ mixin RevisionProjectionMixin {
     final commits = await selectRows(
       executor,
       'revision_commit',
-      columns: ['id', 'parent_id', 'kind', 'byte_length'],
+      columns: [
+        'id',
+        'parent_id',
+        'kind',
+        'action',
+        'origin_device',
+        'restored_commit_id',
+        'byte_length',
+      ],
       where: 'id > ? AND id <= ?',
       whereArgs: [from, to],
       orderBy: 'id',
@@ -387,6 +426,13 @@ mixin RevisionProjectionMixin {
       if (RevisionKind.fromValue(row['kind']! as String) ==
           RevisionKind.baseline) {
         throw _FoldUnavailable('提交 $id 是一次历史清理留下的基线');
+      }
+      // 重新对齐提交的明细只在“恢复前 → 恢复后”的方向上成立，不能与相邻提交的
+      // 明细合并；范围包含它时退回两次重建，按检查点各自得到真实状态（ADR-0097）。
+      if (row['action'] == restoreRealignAction &&
+          row['origin_device'] == null &&
+          row['restored_commit_id'] == null) {
+        throw _FoldUnavailable('提交 $id 是整库恢复之后的重新对齐提交');
       }
       // 提交行记下了这条提交变更明细的字节数：没有明细时它是 0，正常提交的每条
       // 变更至少写入主键，因此非 0 而没有明细说明历史不完整。零明细的提交是
@@ -1033,13 +1079,16 @@ mixin RevisionProjectionMixin {
   /// 方案 3.4 的短期修复）。
   ///
   /// 这条提交的父提交是恢复之后的 `HEAD`，所以本机历史连续；提交身份与普通
-  /// 提交一样由引擎生成。没有差异时不形成提交，返回空。
+  /// 提交一样由引擎生成。它的明细是两份日志之间的差异，不是父提交到本机状态的
+  /// 一次变化：重放时跳过这条提交（[RevisionProjectionMixin._restoreAlignCommitIds]），
+  /// 并在提交编号上写一份 `initial` 检查点，让这份差异留下的位置本身可重建
+  /// （ADR-0097）。没有差异时不形成提交，返回空。
   Future<RevisionCommit?> recordRestoreDiff(
     RawDatabase db, {
     required Projection before,
     required Projection after,
     required int expectedHead,
-    String action = '恢复旧备份',
+    String action = restoreRealignAction,
     String actor = 'user',
   }) {
     return db.transaction((txn) async {
@@ -1069,6 +1118,14 @@ mixin RevisionProjectionMixin {
           stateDigest: revisionStateDigest(after),
           tableDigests: revisionTableDigests(after),
         ),
+      );
+      // 目标状态当场可用，写出检查点之后，这条提交之后的重建从它起步，不会再
+      // 把这份同步用的差异当成一次本机变化（ADR-0097）。
+      await self._writeCheckpoint(
+        txn,
+        commitId: commitId,
+        kind: 'initial',
+        projection: after,
       );
       await self._clearContext(txn);
       return commit;

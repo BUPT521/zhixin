@@ -5,6 +5,7 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/revisions/revision_digest.dart';
 import 'package:zhixin/data/revisions/revision_engine.dart';
 import 'package:zhixin/domain/models/revision_models.dart';
+import 'package:zhixin/domain/rules/revision_actions.dart';
 
 import '../support/test_db.dart';
 
@@ -308,6 +309,54 @@ void main() {
       final report = await rig.revisions.verifyIntegrity();
       expect(report.problems, isEmpty, reason: report.summary);
       await _expectDigestMatchesHead(rig, reason: '裁剪之后');
+    });
+
+    test('整库恢复补记的重新对齐提交在重放时跳过，完整性检查与比较都按恢复后的状态'
+        '（Issue #23）', () async {
+      final rig = await openTestRig();
+      addTearDown(rig.close);
+      await _insertMemory(rig, 'm1', '一');
+      final head = await rig.engine.headId(rig.raw);
+      final after = await rig.engine.readProjection(rig.raw);
+
+      // 清空全部之后恢复旧备份：恢复前是空库，恢复后的日志里已经有 m1。这条
+      // 补记提交的明细是给同步用的整库差异，本机数据在换库时已经就位。
+      final align = await rig.engine.recordRestoreDiff(
+        rig.raw,
+        before: const {},
+        after: after,
+        expectedHead: head,
+      );
+      expect(align, isNotNull, reason: '恢复前后有差异时形成一条补记提交');
+      expect(align!.action, restoreRealignAction);
+      expect(align.changeCount, 1, reason: '明细是恢复前到恢复后的整库差异');
+
+      final report = await rig.revisions.verifyIntegrity();
+      expect(report.problems, isEmpty, reason: report.summary);
+      expect(await rig.engine.projectionAt(rig.raw, align.id), after);
+
+      // 换到恢复后的状态再与当前版本比较：跨过补记提交时退回两次重建，结果是
+      // 一次真实的新增，而不是把恢复前后的两份日志相加。
+      final across = await rig.revisions.compare(
+        0,
+        await rig.engine.headId(rig.raw),
+      );
+      expect(
+        [for (final entry in across.entries) '${entry.table}/${entry.rowKey}'],
+        ['memory/m1'],
+      );
+
+      // 备份里可能没有这条补记提交的检查点，重放仍要跳过它的明细。
+      await rig.raw.execute(
+        'DELETE FROM revision_checkpoint WHERE commit_id = ?',
+        [align.id],
+      );
+      final withoutCheckpoint = await rig.revisions.verifyIntegrity();
+      expect(
+        withoutCheckpoint.problems,
+        isEmpty,
+        reason: withoutCheckpoint.summary,
+      );
     });
 
     test('清理本机历史之后只剩一条基线，重放与摘要一致', () async {
