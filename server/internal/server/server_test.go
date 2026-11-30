@@ -669,6 +669,48 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	}
 }
 
+// TestAccessLogOmitsQueryHeadersAndBody 核对访问日志不记录查询串、请求头与请求体。
+// 日志里出现查询串等于记下了搜索词与游标，出现 Authorization 等于记下了令牌，
+// 出现正文等于把学习内容写进了系统日志（ADR-0008 决定第 6 条）。访问日志只保留
+// 注册模式、状态码、字节数与耗时，这条用例让以后新增字段时的泄漏直接失败。
+func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
+	const marker = "logmarker7c31f0"
+	cfg, err := config.Load(func(key string) string {
+		return map[string]string{"ZHIXIN_AUTH_RATE": "0", "ZHIXIN_REFRESH_RATE": "0"}[key]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	handler := mustBuild(t, cfg, MemoryStores(cfg, log), log)
+
+	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
+	req := httptest.NewRequest(http.MethodGet, "/v1/sync/commits?since="+marker+"&limit=7", nil)
+	req.Header.Set("Authorization", "Bearer "+marker)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("commits without token: %d", rec.Code)
+	}
+
+	// 带正文的公开写入请求：正文里放同一个标记。
+	body := `{"kind":"bug","message":"` + marker + `","contact":"` + marker + `@example.com"}`
+	req = httptest.NewRequest(http.MethodPost, "/v1/feedback", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	line := logs.String()
+	if strings.Contains(line, marker) {
+		t.Fatalf("访问日志记录了查询串、请求头或请求体：%s", line)
+	}
+	for _, want := range []string{`route="GET /v1/sync/commits"`, `route="POST /v1/feedback"`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("访问日志缺少 %s：%s", want, line)
+		}
+	}
+}
+
 func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	cfg, err := config.Load(func(key string) string {
 		return map[string]string{"ZHIXIN_AUTH_RATE": "0", "ZHIXIN_REFRESH_RATE": "0"}[key]
