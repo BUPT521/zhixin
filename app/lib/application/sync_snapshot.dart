@@ -418,12 +418,15 @@ extension SyncSnapshotFlow on SyncService {
       }
       final head = await engine.headId(database.raw);
       final headCommit = await engine.commitById(database.raw, head);
-      final projection = await engine.readProjection(database.raw);
-      final digest = revisionStateDigest(projection);
+      final built = await engine.buildSnapshot(
+        database.raw,
+        headCommitDigest: headCommit?.stateDigest,
+      );
       // 本机表与 HEAD 记录的摘要对不上说明有绕过提交的写入，这份状态不作为快照。
-      if (headCommit?.stateDigest != digest) return;
-      final bytes = encodeSnapshotBytes(projection);
-      final hash = AssetStore.hashBytes(bytes);
+      if (built == null) return;
+      final bytes = built.bytes;
+      final hash = built.hash;
+      final digest = built.digest;
       if (hash == _lastSnapshotHash) return;
       _ensureIdentity();
       final exists = await account.call(

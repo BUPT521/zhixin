@@ -52,6 +52,7 @@ import 'data/db/database_gate.dart';
 import 'data/db/guarded_database.dart';
 import 'data/db/local_data_reset.dart';
 import 'data/db/raw_executor.dart';
+import 'data/db/root_zone.dart';
 import 'data/db/write_transactions.dart';
 import 'data/diagnostics/crash_log.dart';
 import 'data/repository/assessment_repository.dart';
@@ -880,7 +881,7 @@ class AppComposition {
   /// 是否正在关闭；关闭期间后台维护不再开始新的步骤。
   bool get closing => _closing != null;
 
-  Future<void> close() => _closing ??= _closeNow();
+  Future<void> close() => _closing ??= runWithRealAsync(_closeNow);
 
   Future<void> _closeNow() async {
     _operationEpoch++;

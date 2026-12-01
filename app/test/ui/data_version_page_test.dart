@@ -348,12 +348,14 @@ void main() {
     await tester.tap(find.text('备份版本库'));
     await settle(tester);
     await tester.tap(find.text('仍然备份版本库'));
-    await settle(tester, rounds: 40);
-    expect(saves, hasLength(1));
-    expect(
-      find.textContaining('已备份版本库：content://test/repository.zip'),
-      findsOneWidget,
+    final backedUp = find.textContaining(
+      '已备份版本库：content://test/repository.zip',
     );
+    for (var round = 0; round < 120 && backedUp.evaluate().isEmpty; round++) {
+      await settle(tester, rounds: 2);
+    }
+    expect(saves, hasLength(1));
+    expect(backedUp, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

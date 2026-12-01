@@ -127,27 +127,28 @@ class RevisionService {
     'revision_checkpoint',
   };
 
-  Future<RevisionHistory> history({int limit = 200}) async {
-    final head = await engine.headId(db.raw);
-    final commits = await engine.commits(db.raw, limit: limit);
-    final refs = await engine.refs(db.raw);
-    final refCommitIds = await engine.refCommitIds(db.raw);
-    return RevisionHistory(
-      head: head,
-      commits: commits,
-      refs: refs,
-      refCommitIds: refCommitIds,
-    );
-  }
+  Future<RevisionHistory> history({int limit = 200}) =>
+      db.gate.shared(() async {
+        final head = await engine.headId(db.raw);
+        final commits = await engine.commits(db.raw, limit: limit);
+        final refs = await engine.refs(db.raw);
+        final refCommitIds = await engine.refCommitIds(db.raw);
+        return RevisionHistory(
+          head: head,
+          commits: commits,
+          refs: refs,
+          refCommitIds: refCommitIds,
+        );
+      });
 
-  Future<RevisionDetails?> details(int commitId) async {
+  Future<RevisionDetails?> details(int commitId) => db.gate.shared(() async {
     final commit = await engine.commitById(db.raw, commitId);
     if (commit == null) return null;
     return RevisionDetails(
       commit: commit,
       changes: await engine.changesFor(db.raw, commitId),
     );
-  }
+  });
 
   /// 某一行在提交历史里的修改，按提交编号倒序；只取当前代次。
   ///
@@ -164,7 +165,7 @@ class RevisionService {
   /// 起点在保留历史之外或中间有基线跳变时退回两次重建，见
   /// [RevisionEngine.foldChanges] 与 [RevisionEngine.compare]。
   Future<RevisionDiff> compare(int from, int to) =>
-      engine.compare(db.raw, from, to);
+      db.gate.shared(() => engine.compare(db.raw, from, to));
 
   /// 界面的回执是否仍然可以撤销；整版恢复之后的旧提交不在结果里。
   ///
@@ -176,7 +177,7 @@ class RevisionService {
   /// 提交列表用的撤销判断：同一套白名单与代次规则，值为不能撤销的原因。
   Future<Map<int, String?>> undoBlockReasons(
     Iterable<RevisionCommit> commits,
-  ) => undo.undoBlockReasons(db.raw, commits);
+  ) => db.gate.shared(() => undo.undoBlockReasons(db.raw, commits));
 
   /// 读取当前代次尚未撤销的提交。
   ///
@@ -200,7 +201,7 @@ class RevisionService {
   /// 中间有基线跳变或明细不完整时退回整库替换，预览也跟着比较两份投影
   /// （方案 3.9）。
   Future<RevisionRestorePreview> previewRestore(int target) =>
-      engine.previewRestore(db.raw, target);
+      db.gate.shared(() => engine.previewRestore(db.raw, target));
 
   /// 恢复到本机版本：先按净变化反向写入有差异的行，不可用时整库替换。
   ///
@@ -520,7 +521,7 @@ class RevisionService {
   /// 调用方不需要自己解压。
   Future<List<RevisionCheckpoint>> checkpoints() => engine.checkpoints(db.raw);
 
-  Future<RevisionStorageUsage> storageUsage() async {
+  Future<RevisionStorageUsage> storageUsage() => db.gate.shared(() async {
     final databaseBytes = await engine.databaseBytes(db.raw);
     final assetRows = await db.rawQuery(
       'SELECT COUNT(*) AS count, COALESCE(SUM(byte_length), 0) AS bytes '
@@ -545,7 +546,7 @@ class RevisionService {
       commitCount: value(commits, 'count'),
       namedCount: value(names, 'count'),
     );
-  }
+  });
 
   Future<List<String>> verifyAssets() => engine.verifyAssets(db.raw);
 

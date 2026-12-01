@@ -186,7 +186,7 @@ class StagedRestoreValidator {
 
   Future<RawDatabase> _open(String path) async {
     try {
-      return await openZhixinDatabase(path: path);
+      return await openZhixinDatabaseInCurrentIsolate(path: path);
     } catch (error) {
       throw BackupException('恢复校验未通过（打开）：打开数据包中的数据库时失败。', detail: '$error');
     }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show DatabaseConnectionUser;
 
@@ -8,6 +9,7 @@ import 'database_gate.dart';
 import 'drift/app_database.dart';
 import 'live_queries.dart';
 import 'raw_executor.dart';
+import 'root_zone.dart';
 
 /// 把整库访问收进 [DatabaseGate]：读共享，写、事务与关闭独占（01 第 7 章）。
 ///
@@ -17,7 +19,7 @@ import 'raw_executor.dart';
 /// 每次独立写入或命令事务由 [RevisionEngine] 建立提交上下文，业务行与版本
 /// 明细一起提交；事务回调里再次写入直接使用本次事务，不再排队，也不会另开
 /// 一个提交。
-class GuardedDatabase implements RawDatabase {
+class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
   GuardedDatabase({
     required this.gate,
     required this.resolve,
@@ -79,6 +81,14 @@ class GuardedDatabase implements RawDatabase {
     return connection;
   }
 
+  @override
+  DatabaseIsolateWorker? get isolateWorker {
+    final active = _currentTxn;
+    if (active != null) return isolateWorkerOf(active);
+    if (isolateWorkerOf(_db) == null) return null;
+    return _GuardedIsolateWorker(this);
+  }
+
   /// 等共享访问获准后再取连接，恢复期间排队的读取会访问新库。
   @override
   Future<T> selectGenerated<T>(Future<T> Function(AppDatabase db) query) =>
@@ -118,26 +128,28 @@ class GuardedDatabase implements RawDatabase {
   /// 恢复流程会先关掉当前连接再打开新库，[close] 的“已关闭”标记随之复位，
   /// 通知流本身不随连接替换关闭，订阅中的页面继续收到重读。
   void connectionReplaced() {
-    _closed = false;
+    _closing = null;
     _live.muted = false;
     _changes.connectionReplaced();
   }
 
   /// 关闭连接：等正在进行的读写结束；恢复流程里已经在独占区，直接执行。
   ///
-  /// 页面退出与测试清理都会各关一次，第二次直接返回，不再重关连接；恢复与
+  /// 页面退出与测试清理都会各关一次，重复调用等待同一个关闭过程；恢复与
   /// 清空换库之后由 [connectionReplaced] 复位，新连接照常可以关。关之前先
   /// 停掉订阅的重读：库关掉之后再有读取进来，drift 会把连接重新打开，
   /// 测试收尾删临时目录时表现为文件被占用。
   @override
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
+  Future<void> close() => _closing ??= gate.holdsExclusive
+      ? _closeNow()
+      : runWithRealAsync(_closeNow);
+
+  Future<void> _closeNow() async {
     _live.muted = true;
     await gate.closeExclusive(() => _db.close());
   }
 
-  bool _closed = false;
+  Future<void>? _closing;
 
   /// 事务一律按独占执行：事务里通常要写，读到的也必须是同一时刻的状态。
   ///
@@ -301,4 +313,65 @@ class GuardedDatabase implements RawDatabase {
     if (active != null) return active.rawQuery(sql, arguments);
     return gate.shared(() => _db.rawQuery(sql, arguments));
   }
+}
+
+class _GuardedIsolateWorker implements DatabaseIsolateWorker {
+  const _GuardedIsolateWorker(this._guard);
+
+  final GuardedDatabase _guard;
+
+  Future<T> _run<T>(Future<T> Function(DatabaseIsolateWorker worker) action) =>
+      _guard.gate.shared(() {
+        final worker = isolateWorkerOf(_guard._db);
+        if (worker == null) {
+          throw StateError('当前数据库连接不支持后台隔离区计算');
+        }
+        return action(worker);
+      });
+
+  @override
+  Future<({String stateDigest, Map<String, String> tableDigests})>
+  currentDigests() => _run((worker) => worker.currentDigests());
+
+  @override
+  Future<
+    ({
+      Uint8List payload,
+      int rawBytes,
+      String stateDigest,
+      Map<String, String> tableDigests,
+      List<String> assetHashes,
+    })
+  >
+  buildCheckpoint() => _run((worker) => worker.buildCheckpoint());
+
+  @override
+  Future<Set<String>> currentAssetHashes() =>
+      _run((worker) => worker.currentAssetHashes());
+
+  @override
+  Future<({Uint8List bytes, String hash, String digest})?> buildSnapshot({
+    required String? headCommitDigest,
+  }) => _run(
+    (worker) => worker.buildSnapshot(headCommitDigest: headCommitDigest),
+  );
+
+  @override
+  Future<({int commitId, int checkedCommits, List<String> problems})>
+  verifyIntegrity() => _run((worker) => worker.verifyIntegrity());
+
+  @override
+  Future<void> exportCurrent({
+    required String outputPath,
+    required int schemaVersion,
+    required String appVersion,
+    required String exportedAtIso,
+  }) => _run(
+    (worker) => worker.exportCurrent(
+      outputPath: outputPath,
+      schemaVersion: schemaVersion,
+      appVersion: appVersion,
+      exportedAtIso: exportedAtIso,
+    ),
+  );
 }

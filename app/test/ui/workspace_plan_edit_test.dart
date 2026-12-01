@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 安排页的维护动作：改事项、删事项与目标的改名、删除。
@@ -128,9 +129,8 @@ void main() {
     expect(find.text('删除「待删事项」'), findsOneWidget);
     expect(find.textContaining('学习记录与作答保留'), findsOneWidget);
     await tester.tap(dialogButton('删除'));
-    // 确认框收起、写入与提示先后到达；先让这几帧走完再读提示条。
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    // 确认框收起、写入与提示先后到达；先等后台库删除走完再读提示条。
+    await settleFrames(tester, scope, rounds: 4);
 
     expect(find.text('待删事项'), findsNothing);
     expect(find.text('已删除事项'), findsOneWidget);

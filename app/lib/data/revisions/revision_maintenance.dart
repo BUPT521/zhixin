@@ -297,7 +297,7 @@ mixin RevisionMaintenanceMixin {
     if (blockers.isNotEmpty) throw RevisionBlocked(blockers);
     await db.transaction((txn) async {
       final head = await self.headId(txn);
-      final projection = await self.readProjection(txn);
+      final checkpoint = await self._buildCheckpointData(txn);
       final commit = await self.commitById(txn, head);
       if (commit == null) throw RevisionCorruption('HEAD $head 不存在');
       await deleteRows(txn, 'revision_change');
@@ -316,7 +316,6 @@ mixin RevisionMaintenanceMixin {
       // 只剩标签，不在这里留下“要传播的删除”。
       await deleteRows(txn, 'revision_ref');
       await deleteRows(txn, 'revision_ref_tombstone');
-      final digests = revisionTableDigests(projection);
       await updateRow(
         txn,
         'revision_commit',
@@ -324,7 +323,7 @@ mixin RevisionMaintenanceMixin {
           'parent_id': null,
           // 清理之后这条提交是本机的唯一基线：摘要按当前投影整库重算，来源
           // 设备与作者时间清空（方案 3.5、3.12）。
-          'state_digest': revisionStateDigest(projection),
+          'state_digest': checkpoint.stateDigest,
           'generation': commit.generation + 1,
           'kind': RevisionKind.baseline.value,
           'action': '清理后保留',
@@ -340,16 +339,19 @@ mixin RevisionMaintenanceMixin {
       );
       await updateRow(txn, 'revision_state', {
         'head_commit_id': head,
-        'table_digests_json': jsonEncode(digests),
+        'table_digests_json': jsonEncode(checkpoint.tableDigests),
       }, where: 'id = 1');
       // 检查点写入时登记它引用的附件哈希，接着按当前数据回收附件。
-      await self._writeCheckpoint(
+      await self._writeCheckpointPayload(
         txn,
         commitId: head,
         kind: 'initial',
-        projection: projection,
+        payload: checkpoint.payload,
+        rawBytes: checkpoint.rawBytes,
+        stateDigest: checkpoint.stateDigest,
+        assetHashes: checkpoint.assetHashes,
       );
-      await _collectGarbage(txn, projection);
+      await _collectGarbage(txn, checkpoint.assetHashes.toSet());
     });
   }
 
@@ -524,11 +526,11 @@ mixin RevisionMaintenanceMixin {
         orElse: () => ids.last,
       );
       if (boundary <= ids.first) {
-        final projection = await self.readProjection(txn);
+        final currentHashes = await self._currentAssetHashes(txn);
         return RevisionRetentionResult(
           removedCommits: 0,
           removedCheckpoints: 0,
-          removedAssets: await _collectGarbage(txn, projection),
+          removedAssets: await _collectGarbage(txn, currentHashes),
           keptFrom: ids.first,
           databaseBytes: await self.databaseBytes(txn),
         );
@@ -629,11 +631,11 @@ mixin RevisionMaintenanceMixin {
       );
       await _purgeOrphanAssetRefs(txn);
 
-      final keptProjection = await self.readProjection(txn);
+      final currentHashes = await self._currentAssetHashes(txn);
       return RevisionRetentionResult(
         removedCommits: removedCommits.length,
         removedCheckpoints: removedCheckpoints,
-        removedAssets: await _collectGarbage(txn, keptProjection),
+        removedAssets: await _collectGarbage(txn, currentHashes),
         keptFrom: oldest,
         databaseBytes: await self.databaseBytes(txn),
       );
@@ -712,7 +714,10 @@ mixin RevisionMaintenanceMixin {
   /// 引用表为空而检查点表非空时不做回收：检查点与提交都把附件清单写在引用表
   /// 里，两者都不为空却没有引用行只能说明历史不完整，这时回收会删掉仍被引用
   /// 的附件，宁可留下也不误删（审查 S2 核对时保留的判断）。
-  Future<int> _collectGarbage(RawExecutor executor, Projection current) async {
+  Future<int> _collectGarbage(
+    RawExecutor executor,
+    Set<String> currentHashes,
+  ) async {
     final objects = await self.assets.objectHashes(executor);
     if (objects.isEmpty) return 0;
     final referenced = await _referencedAssetHashes(executor);
@@ -722,10 +727,7 @@ mixin RevisionMaintenanceMixin {
       );
       if (incomplete.isNotEmpty) return 0;
     }
-    final keep = <String>{
-      ...AssetStore.hashesInProjection(current),
-      ...referenced,
-    };
+    final keep = <String>{...currentHashes, ...referenced};
     return self.assets.collectGarbage(executor, keep: keep);
   }
 
@@ -744,9 +746,7 @@ mixin RevisionMaintenanceMixin {
   /// 算备份不完整。
   Future<List<String>> verifyAssets(RawExecutor executor) async {
     final all = <String>{...await _referencedAssetHashes(executor)};
-    all.addAll(
-      AssetStore.hashesInProjection(await self.readProjection(executor)),
-    );
+    all.addAll(await self._currentAssetHashes(executor));
     final missing = <String>[];
     for (final hash in all) {
       if (!await self.assets.verify(executor, hash)) missing.add(hash);

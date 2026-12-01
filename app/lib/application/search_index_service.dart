@@ -276,7 +276,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
   /// 一份 collection 的句柄与正在进行的打开；文本与向量各一份。
   final _StoreHandle _textHandle = _StoreHandle();
   final _StoreHandle _vectorHandle = _StoreHandle();
-  Future<void> _storeOperations = Future<void>.value();
+  Future<void> _storeOperations = Zone.root.run(Future<void>.value);
   Future<void>? _closing;
   int _generation = 0;
   bool _closed = false;

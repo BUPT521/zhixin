@@ -16,8 +16,10 @@ Future<void> advanceAsync(
 ) async {
   await tester.runAsync(() async {
     if (gate != null && !gate.idle) {
+      const minBusyWait = Duration(milliseconds: 250);
+      final wait = slice > minBusyWait ? slice : minBusyWait;
       try {
-        await gate.whenIdle().timeout(slice);
+        await gate.whenIdle().timeout(wait);
         return;
       } on TimeoutException {
         // 这一轮没有放完，下面照常让出一小段时间，下一轮画完帧再等。

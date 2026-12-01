@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
@@ -59,9 +60,26 @@ class DataPackageService {
   ///
   /// 恢复入口先调用它，确认包能恢复再让用户确认覆盖；校验失败时不碰当前库。
   /// 结果与版本库备份共用 [RestoreInspection]，`schemaVersion` 取 manifest 里
-  /// 已经核对过的值，不用当前常量顶替。
-  Future<RestoreInspection> inspectPackage(Uint8List bytes) async {
-    final archive = _decodeArchive(bytes);
+  /// 已经核对过的值，不用当前常量顶替。解压、校验与只读统计在短任务 isolate
+  /// 内执行，不占界面线程。
+  Future<RestoreInspection> inspectPackage(Uint8List bytes) {
+    final currentSchema = schemaVersion;
+    final currentBudget = budget;
+    return Isolate.run(
+      () => _inspectPackageInIsolate(
+        bytes: bytes,
+        schemaVersion: currentSchema,
+        budget: currentBudget,
+      ),
+    );
+  }
+
+  static Future<RestoreInspection> _inspectPackageInIsolate({
+    required Uint8List bytes,
+    required int schemaVersion,
+    required PackageBudget budget,
+  }) async {
+    final archive = _decodeArchiveWith(bytes, budget);
     final manifest = _readManifest(archive);
     if (manifest.schemaVersion != schemaVersion) {
       final hint = manifest.schemaVersion > schemaVersion
@@ -137,7 +155,11 @@ class DataPackageService {
         inspection.schemaVersion,
       );
       await currentDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-      await _snapshotCurrent(rollbackDir);
+      final currentDbPath = dbPath;
+      final currentFilesDir = filesDir;
+      await Isolate.run(
+        () => _snapshotCurrentAt(currentDbPath, currentFilesDir, rollbackDir),
+      );
 
       await _writeJournal(
         journal,
@@ -148,11 +170,16 @@ class DataPackageService {
       await currentDb.close();
       phase = _RestorePhase.replacing;
 
-      await _installDatabase(
-        (incoming) =>
-            incoming.writeAsBytes(inspection.databaseBytes, flush: true),
+      final nextDatabaseBytes = inspection.databaseBytes;
+      final nextImages = inspection.images;
+      await Isolate.run(
+        () => _replaceDatabaseAndImages(
+          dbPath: currentDbPath,
+          filesDir: currentFilesDir,
+          databaseBytes: nextDatabaseBytes,
+          images: nextImages,
+        ),
       );
-      await _replaceImages(inspection.images);
 
       await _writeJournal(
         journal,
@@ -332,7 +359,7 @@ class DataPackageService {
     return true;
   }
 
-  Archive _decodeArchive(Uint8List bytes) {
+  static Archive _decodeArchiveWith(Uint8List bytes, PackageBudget budget) {
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes);
@@ -353,7 +380,7 @@ class DataPackageService {
     return archive;
   }
 
-  BackupManifest _readManifest(Archive archive) {
+  static BackupManifest _readManifest(Archive archive) {
     final file = archive.findFile(manifestEntryName);
     final bytes = file?.readBytes();
     if (bytes == null) {
@@ -366,7 +393,7 @@ class DataPackageService {
     }
   }
 
-  Map<String, Uint8List> _readArchiveImages(Archive archive) {
+  static Map<String, Uint8List> _readArchiveImages(Archive archive) {
     final images = <String, Uint8List>{};
     for (final file in archive.files) {
       if (file.isDirectory) continue;
@@ -384,7 +411,10 @@ class DataPackageService {
     return images;
   }
 
-  void _verifyImages(BackupManifest manifest, Map<String, Uint8List> images) {
+  static void _verifyImages(
+    BackupManifest manifest,
+    Map<String, Uint8List> images,
+  ) {
     if (manifest.imageCount != images.length) {
       throw BackupException(
         '图片数量不一致：manifest 记录 ${manifest.imageCount} 张，数据包内 ${images.length} 张',
@@ -405,10 +435,10 @@ class DataPackageService {
   /// 恢复时要核对的核心表；只比行数，不比内容。
   ///
   /// 取版本化业务表清单，与数据版本采集和撤销使用同一份表名，不再另抄一张。
-  Future<Map<String, int>> _countRows(String path) async {
+  static Future<Map<String, int>> _countRows(String path) async {
     final db = openReadOnlyDatabase(path);
     try {
-      return await _countRowsOf(db);
+      return await versionedRowCounts(db);
     } finally {
       await db.close();
     }
@@ -417,7 +447,11 @@ class DataPackageService {
   Future<Map<String, int>> _countRowsOf(RawExecutor db) =>
       versionedRowCounts(db);
 
-  Future<void> _snapshotCurrent(String rollbackDir) async {
+  static Future<void> _snapshotCurrentAt(
+    String dbPath,
+    String filesDir,
+    String rollbackDir,
+  ) async {
     await Directory(rollbackDir).create(recursive: true);
     if (await File(dbPath).exists()) {
       await File(dbPath).copy(p.join(rollbackDir, dbEntryName));
@@ -430,13 +464,33 @@ class DataPackageService {
     }
   }
 
+  static Future<void> _replaceDatabaseAndImages({
+    required String dbPath,
+    required String filesDir,
+    required Uint8List databaseBytes,
+    required Map<String, Uint8List> images,
+  }) async {
+    await _installDatabaseAt(
+      dbPath,
+      (incoming) => incoming.writeAsBytes(databaseBytes, flush: true),
+    );
+    final imagesDir = Directory(p.join(filesDir, imagesEntryDir));
+    if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
+    for (final entry in images.entries) {
+      final file = File(p.join(filesDir, entry.key));
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(entry.value, flush: true);
+    }
+  }
+
   /// 原子替换正式库：先把新库写进同目录的 `.incoming`，删掉旧的 side 文件，
   /// 再重命名发布；任何时刻正式库要么是旧的完整文件，要么是新的完整文件，不会
   /// 出现“删掉了还没拷完”的空窗。
   ///
   /// 恢复与回滚共用这一处，写入方式由 [write] 决定：恢复写预检产物里的字节，
   /// 回滚复制快照里的库。`.incoming` 与正式库在同一个目录，重命名因此是原子的。
-  Future<void> _installDatabase(
+  static Future<void> _installDatabaseAt(
+    String dbPath,
     Future<void> Function(File incoming) write,
   ) async {
     final incoming = File('$dbPath.incoming');
@@ -449,16 +503,6 @@ class DataPackageService {
     await incoming.rename(dbPath);
   }
 
-  Future<void> _replaceImages(Map<String, Uint8List> images) async {
-    final imagesDir = Directory(p.join(filesDir, imagesEntryDir));
-    if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
-    for (final entry in images.entries) {
-      final file = File(p.join(filesDir, entry.key));
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(entry.value, flush: true);
-    }
-  }
-
   /// 把回滚目录里的库与图片放回去并重新打开；返回没有完成的原因，空表示成功。
   ///
   /// 原因交给调用方写进 [BackupException]，不再吞掉：回滚失败与替换失败同样
@@ -469,7 +513,15 @@ class DataPackageService {
   ) async {
     final bool restored;
     try {
-      restored = await _restoreSnapshot(rollbackDir);
+      final currentDbPath = dbPath;
+      final currentFilesDir = filesDir;
+      restored = await Isolate.run(
+        () => _restoreSnapshotAt(
+          dbPath: currentDbPath,
+          filesDir: currentFilesDir,
+          rollbackDir: rollbackDir,
+        ),
+      );
     } catch (error) {
       return '回滚快照没有放回去：$error';
     }
@@ -484,14 +536,27 @@ class DataPackageService {
   }
 
   /// 把完整回滚目录里的库与图片放回去；不完整时保留当前文件与快照。
-  Future<bool> _restoreSnapshot(String rollbackDir) async {
+  Future<bool> _restoreSnapshot(String rollbackDir) => _restoreSnapshotAt(
+    dbPath: dbPath,
+    filesDir: filesDir,
+    rollbackDir: rollbackDir,
+  );
+
+  static Future<bool> _restoreSnapshotAt({
+    required String dbPath,
+    required String filesDir,
+    required String rollbackDir,
+  }) async {
     final rollbackDb = File(p.join(rollbackDir, dbEntryName));
     final imagesBackup = Directory(p.join(rollbackDir, imagesEntryDir));
     if (!await rollbackDb.exists() || !await imagesBackup.exists()) {
       return false;
     }
 
-    await _installDatabase((incoming) => rollbackDb.copy(incoming.path));
+    await _installDatabaseAt(
+      dbPath,
+      (incoming) => rollbackDb.copy(incoming.path),
+    );
 
     final imagesDir = Directory(p.join(filesDir, imagesEntryDir));
     if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
@@ -499,7 +564,7 @@ class DataPackageService {
     return true;
   }
 
-  Future<void> _copyDirectory(String from, String to) async {
+  static Future<void> _copyDirectory(String from, String to) async {
     final source = Directory(from);
     final target = Directory(to);
     await target.create(recursive: true);
@@ -518,7 +583,7 @@ class DataPackageService {
     }
   }
 
-  Future<void> _deleteQuietly(Directory dir) async {
+  static Future<void> _deleteQuietly(Directory dir) async {
     try {
       if (await dir.exists()) await dir.delete(recursive: true);
     } catch (_) {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
@@ -53,6 +54,38 @@ class RevisionPackageService {
   /// 包内清单按数据库引用生成；有附件读不出或哈希不符时中止导出并列出缺项，
   /// 不生成一个看起来完整的包。否则用户要等到换机恢复时才会发现图片缺失。
   Future<void> exportCurrent(RawDatabase db, String outputPath) async {
+    final exportedAtIso = clock().toUtc().toIso8601String();
+    final worker = isolateWorkerOf(db);
+    if (worker != null) {
+      return worker.exportCurrent(
+        outputPath: outputPath,
+        schemaVersion: schemaVersion,
+        appVersion: appVersion,
+        exportedAtIso: exportedAtIso,
+      );
+    }
+    return exportCurrentInProcess(
+      db,
+      engine: engine,
+      assets: assets,
+      outputPath: outputPath,
+      schemaVersion: schemaVersion,
+      appVersion: appVersion,
+      exportedAtIso: exportedAtIso,
+    );
+  }
+
+  /// 在当前 isolate 内读取投影、核对附件并写出当前数据包；供内存库测试与后台
+  /// 数据库 isolate 的导出入口共用。
+  static Future<void> exportCurrentInProcess(
+    RawDatabase db, {
+    required RevisionEngine engine,
+    required AssetStore assets,
+    required String outputPath,
+    required int schemaVersion,
+    required String appVersion,
+    required String exportedAtIso,
+  }) async {
     final projection = await engine.readProjection(db);
     final projectionJson = encodeProjection(projection);
     final hashes = AssetStore.hashesInProjection(projection).toList()..sort();
@@ -75,7 +108,7 @@ class RevisionPackageService {
         'kind': 'current_data',
         'schema_version': schemaVersion,
         'app_version': appVersion,
-        'exported_at': clock().toUtc().toIso8601String(),
+        'exported_at': exportedAtIso,
         'projection_sha256': sha256
             .convert(utf8.encode(projectionJson))
             .toString(),
@@ -112,13 +145,38 @@ class RevisionPackageService {
   }
 
   /// 导入当前数据包；目标库必须仍是预览时的 `HEAD`。
+  ///
+  /// 解包、校验、JSON 解码与附件哈希核对在短任务 isolate 内执行，不占界面线程。
   Future<RevisionCommit> importCurrent(
     RawDatabase db,
     Uint8List bytes, {
     required int expectedHead,
   }) async {
+    final currentSchema = schemaVersion;
+    final currentBudget = budget;
+    final decoded = await Isolate.run(
+      () => _decodeCurrentPackageInIsolate(
+        bytes: bytes,
+        schemaVersion: currentSchema,
+        budget: currentBudget,
+      ),
+    );
+    return engine.importProjection(
+      db,
+      decoded.projection,
+      expectedHead: expectedHead,
+      attachments: decoded.attachments,
+    );
+  }
+
+  static ({Projection projection, Map<String, Uint8List> attachments})
+  _decodeCurrentPackageInIsolate({
+    required Uint8List bytes,
+    required int schemaVersion,
+    required PackageBudget budget,
+  }) {
     final archive = ZipDecoder().decodeBytes(bytes);
-    _checkBudget(archive, bytes.length);
+    _checkBudgetFor(archive, bytes.length, budget);
     final manifestFile = archive.findFile(_manifestEntry);
     final dataFile = archive.findFile(_dataEntry);
     if (manifestFile == null || dataFile == null) {
@@ -157,25 +215,70 @@ class RevisionPackageService {
       }
       attachmentBytes[hash] = data;
     }
-    return engine.importProjection(
-      db,
-      projection,
-      expectedHead: expectedHead,
-      attachments: attachmentBytes,
-    );
+    return (projection: projection, attachments: attachmentBytes);
   }
 
-  /// 版本库备份：`VACUUM INTO` 生成一致的暂存库，校验后与 manifest 一起发布。
+  /// 版本库备份：`VACUUM INTO` 生成一致的暂存库，后续只读校验、附件核对与
+  /// 打包在短任务 isolate 内完成，不占界面线程。
   Future<void> backupRepository(RawDatabase db, String outputPath) async {
     final output = File(outputPath);
     await output.parent.create(recursive: true);
     final temporaryDb = File('${output.path}${AtomicFile.temporarySuffix}.db');
     if (await temporaryDb.exists()) await temporaryDb.delete();
-    RawDatabase? copy;
+    final exportedAtIso = clock().toUtc().toIso8601String();
+    final currentSchema = schemaVersion;
+    final currentAppVersion = appVersion;
     try {
       await db.execute('VACUUM INTO ?', [temporaryDb.path]);
-      copy = openReadOnlyDatabase(temporaryDb.path);
-      final stagedProblem = await _stagedProblem(temporaryDb.path);
+      await Isolate.run(
+        () => _finalizeRepositoryBackup(
+          temporaryDbPath: temporaryDb.path,
+          outputPath: output.path,
+          schemaVersion: currentSchema,
+          appVersion: currentAppVersion,
+          exportedAtIso: exportedAtIso,
+        ),
+      );
+    } finally {
+      if (await temporaryDb.exists()) await temporaryDb.delete();
+    }
+  }
+
+  /// 预检版本库备份：校验通过后返回包内规模、导出信息与可以恢复的字节。
+  ///
+  /// 不是版本库备份时返回 null；声明为版本库但校验失败时抛出 [FormatException]。
+  /// 恢复入口先调用它，向用户说明包内规模，再决定是否覆盖当前库。结果与当前
+  /// 数据包共用 [RestoreInspection]，`schemaVersion` 取 manifest 里已经核对过的值。
+  /// 解压、只读校验与历史重放全部在短任务 isolate 内执行。
+  Future<RestoreInspection?> inspectRepository(Uint8List bytes) {
+    final currentSchema = schemaVersion;
+    final currentBudget = budget;
+    return Isolate.run(
+      () => _inspectRepositoryInIsolate(
+        bytes: bytes,
+        schemaVersion: currentSchema,
+        budget: currentBudget,
+      ),
+    );
+  }
+
+  static Future<void> _finalizeRepositoryBackup({
+    required String temporaryDbPath,
+    required String outputPath,
+    required int schemaVersion,
+    required String appVersion,
+    required String exportedAtIso,
+  }) async {
+    final temporaryDb = File(temporaryDbPath);
+    final output = File(outputPath);
+    final engine = RevisionEngine();
+    RawDatabase? copy;
+    try {
+      copy = openReadOnlyDatabase(temporaryDbPath);
+      final stagedProblem = await _stagedProblemFor(
+        temporaryDbPath,
+        schemaVersion,
+      );
       if (stagedProblem != null) throw StateError('备份中止：$stagedProblem');
       final head = await engine.headId(copy);
       final assetsProblem = assetProblem(await engine.verifyAssets(copy));
@@ -186,7 +289,7 @@ class RevisionPackageService {
       final manifest = BackupManifest(
         schemaVersion: schemaVersion,
         appVersion: appVersion,
-        exportedAt: clock().toUtc().toIso8601String(),
+        exportedAt: exportedAtIso,
         imageCount: 0,
         images: const {},
       );
@@ -225,16 +328,14 @@ class RevisionPackageService {
       }
     } finally {
       await copy?.close();
-      if (await temporaryDb.exists()) await temporaryDb.delete();
     }
   }
 
-  /// 预检版本库备份：校验通过后返回包内规模、导出信息与可以恢复的字节。
-  ///
-  /// 不是版本库备份时返回 null；声明为版本库但校验失败时抛出 [FormatException]。
-  /// 恢复入口先调用它，向用户说明包内规模，再决定是否覆盖当前库。结果与当前
-  /// 数据包共用 [RestoreInspection]，`schemaVersion` 取 manifest 里已经核对过的值。
-  Future<RestoreInspection?> inspectRepository(Uint8List bytes) async {
+  static Future<RestoreInspection?> _inspectRepositoryInIsolate({
+    required Uint8List bytes,
+    required int schemaVersion,
+    required PackageBudget budget,
+  }) async {
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes);
@@ -249,7 +350,7 @@ class RevisionPackageService {
     if (version is! int || version != schemaVersion) {
       throw FormatException('版本库备份是 schema v$version，当前只接受 v$schemaVersion');
     }
-    _checkBudget(archive, bytes.length);
+    _checkBudgetFor(archive, bytes.length, budget);
     final dbFile = archive.findFile(_databaseEntry);
     if (dbFile == null) throw const FormatException('版本库备份缺少 zhixin.db');
     final data = Uint8List.fromList(dbFile.content as List<int>);
@@ -261,6 +362,7 @@ class RevisionPackageService {
       'zhixin_repository_check_',
     );
     final path = p.join(dir.path, 'backup.db');
+    final engine = RevisionEngine();
     RawDatabase? copy;
     try {
       await File(path).writeAsBytes(data, flush: true);
@@ -312,8 +414,11 @@ class RevisionPackageService {
     }
   }
 
-  /// 在读取任何条目内容之前按 zip 头执行解压预算，超限时以 [FormatException] 报告。
-  void _checkBudget(Archive archive, int packageBytes) {
+  static void _checkBudgetFor(
+    Archive archive,
+    int packageBytes,
+    PackageBudget budget,
+  ) {
     final problem = budget.problem(
       packageBytes: packageBytes,
       entries: archive.files.map(
@@ -327,11 +432,10 @@ class RevisionPackageService {
     if (problem != null) throw FormatException(problem);
   }
 
-  /// 暂存库的只读校验：版本、对象白名单、物理完整性与外键。
-  ///
-  /// 与数据包恢复预检共用 [StagedDatabaseValidator]；返回问题说明，由调用方按
-  /// 自己的异常类型报告。
-  Future<String?> _stagedProblem(String path) async {
+  static Future<String?> _stagedProblemFor(
+    String path,
+    int schemaVersion,
+  ) async {
     final problem = await StagedDatabaseValidator(schemaVersion: schemaVersion)
         .readOnlyProblem(path, manifestSchemaVersion: schemaVersion);
     if (problem == null) return null;

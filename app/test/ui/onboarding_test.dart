@@ -254,6 +254,7 @@ void main() {
     for (var round = 0; round < 200 && !seen; round++) {
       await tester.runAsync(() async {
         seen = await TelemetryStore(filesDir: directory.path).noticeSeen();
+        if (!seen) await Future<void>.delayed(const Duration(milliseconds: 10));
       });
       await tester.pump(const Duration(milliseconds: 20));
     }

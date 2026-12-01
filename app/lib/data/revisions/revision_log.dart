@@ -625,20 +625,49 @@ mixin RevisionLogMixin {
   }
 
   /// 当前数据的总摘要与分表摘要，只读一次当前业务表并同时算出两个值。
+  ///
+  /// 后台数据库 isolate 可用时直接在隔离区内读表并求和，不把整份投影传回主
+  /// isolate。
   Future<({String stateDigest, Map<String, String> tableDigests})>
-  currentDigests(RawExecutor executor) async =>
-      revisionDigests(await self.readProjection(executor));
+  currentDigests(RawExecutor executor) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) return worker.currentDigests();
+    return revisionDigests(await self.readProjection(executor));
+  }
 
   /// 当前数据的摘要，按当前业务表整库重算（方案 3.5）。
   ///
   /// 同步摘要交换与完整性检查都用它；与 `HEAD` 记录的 `state_digest` 比对，
   /// 能发现绕过命令事务的写入。
-  Future<String> currentStateDigest(RawExecutor executor) async =>
-      revisionStateDigest(await self.readProjection(executor));
+  Future<String> currentStateDigest(RawExecutor executor) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) return (await worker.currentDigests()).stateDigest;
+    return revisionStateDigest(await self.readProjection(executor));
+  }
 
   /// 当前数据的分表摘要，按当前业务表整库重算。
-  Future<Map<String, String>> currentTableDigests(RawExecutor executor) async =>
-      revisionTableDigests(await self.readProjection(executor));
+  Future<Map<String, String>> currentTableDigests(RawExecutor executor) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) return (await worker.currentDigests()).tableDigests;
+    return revisionTableDigests(await self.readProjection(executor));
+  }
+
+  /// 构造用于云端快照登记的压缩投影与摘要；当前数据与 [headCommitDigest]
+  /// 不一致时返回空。
+  Future<({Uint8List bytes, String hash, String digest})?> buildSnapshot(
+    RawExecutor executor, {
+    required String? headCommitDigest,
+  }) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) {
+      return worker.buildSnapshot(headCommitDigest: headCommitDigest);
+    }
+    final projection = await self.readProjection(executor);
+    final digest = revisionStateDigest(projection);
+    if (headCommitDigest != digest) return null;
+    final bytes = encodeSnapshotBytes(projection);
+    return (bytes: bytes, hash: AssetStore.hashBytes(bytes), digest: digest);
+  }
 
   /// 数据完整性检查：从最近的检查点把变更明细重放到 `HEAD`，核对两次摘要。
   ///
@@ -646,6 +675,15 @@ mixin RevisionLogMixin {
   /// 重算的摘要；改动业务行、改动变更明细或改动提交身份都会让某个摘要对不上
   /// （ADR-0054 与审查 S1）。这个方法只读不写，诊断入口与导出前检查接在这里。
   Future<RevisionIntegrityReport> verifyIntegrity(RawExecutor executor) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) {
+      final result = await worker.verifyIntegrity();
+      return RevisionIntegrityReport(
+        commitId: result.commitId,
+        checkedCommits: result.checkedCommits,
+        problems: result.problems,
+      );
+    }
     final headId = await self.headId(executor);
     final head = await self.commitById(executor, headId);
     if (head == null) {

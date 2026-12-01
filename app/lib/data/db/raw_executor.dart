@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:drift/drift.dart' show DatabaseConnectionUser;
+import 'package:drift/isolate.dart' show DriftRemoteException;
 
 import 'drift/app_database.dart';
 
@@ -23,13 +26,25 @@ enum SqlStatementKind {
   other,
 }
 
+/// 展开跨 isolate 执行器包起来的底层异常，让约束判断与错误码读取在主
+/// isolate 与后台 isolate 上表现一致。
+Object unwrapDatabaseError(Object error) {
+  var current = error;
+  while (current is DriftRemoteException) {
+    current = current.remoteCause;
+  }
+  return current;
+}
+
 /// 原生 SQLite 报出的约束错误：外键、唯一键、非空与 CHECK 都属于这一类。
 ///
 /// 应用层据此区分“这条数据落不下去”与“数据库本身出错”：前者可以换一条路径
 /// 处理，后者要按同步失败报给用户（Issue #24 的回放预检）。
-bool isSqliteConstraintError(Object error) =>
-    error is sqlite.SqliteException &&
-    error.resultCode == sqlite.SqlError.SQLITE_CONSTRAINT;
+bool isSqliteConstraintError(Object error) {
+  final cause = unwrapDatabaseError(error);
+  return cause is sqlite.SqliteException &&
+      cause.resultCode == sqlite.SqlError.SQLITE_CONSTRAINT;
+}
 
 /// 按语句开头的关键字给原生语句分类；前导空白不影响判断。
 ///
@@ -44,6 +59,51 @@ SqlStatementKind sqlStatementKind(String sql) {
   if (head.startsWith('DELETE')) return SqlStatementKind.delete;
   return SqlStatementKind.other;
 }
+
+/// 后台数据库 isolate 提供的整库只读与打包能力：投影读取、JSON/gzip 编码、
+/// 逐行摘要与完整性重放都在数据库 isolate 内完成，主 isolate 只收最终结果，
+/// 不把整份投影跨 isolate 复制。内存库与测试替身没有这项能力时返回空。
+abstract interface class DatabaseIsolateWorker {
+  Future<({String stateDigest, Map<String, String> tableDigests})>
+  currentDigests();
+
+  Future<
+    ({
+      Uint8List payload,
+      int rawBytes,
+      String stateDigest,
+      Map<String, String> tableDigests,
+      List<String> assetHashes,
+    })
+  >
+  buildCheckpoint();
+
+  Future<Set<String>> currentAssetHashes();
+
+  Future<({Uint8List bytes, String hash, String digest})?> buildSnapshot({
+    required String? headCommitDigest,
+  });
+
+  Future<({int commitId, int checkedCommits, List<String> problems})>
+  verifyIntegrity();
+
+  Future<void> exportCurrent({
+    required String outputPath,
+    required int schemaVersion,
+    required String appVersion,
+    required String exportedAtIso,
+  });
+}
+
+abstract interface class IsolateWorkerProvider {
+  DatabaseIsolateWorker? get isolateWorker;
+}
+
+DatabaseIsolateWorker? isolateWorkerOf(RawExecutor executor) =>
+    switch (executor) {
+      IsolateWorkerProvider(:final isolateWorker) => isolateWorker,
+      _ => null,
+    };
 
 abstract class RawExecutor {
   /// 生成代码使用的 drift 连接；事务内是本次事务的连接，只读副本等实现返回空。

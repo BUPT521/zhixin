@@ -11,6 +11,7 @@ import '../../domain/models/diagnostics.dart';
 import '../../domain/rules/text.dart';
 import '../../domain/rules/time_format.dart';
 import '../atomic_file.dart';
+import '../db/raw_executor.dart';
 
 /// 本机崩溃记录：一个 JSON 文件，记启动次数与最近几次未捕获错误；配置了 DSN 时
 /// 同一份脱敏后的说明与调用栈也上报自建 Sentry。
@@ -86,7 +87,7 @@ class CrashLog {
   }
 
   /// 错误说明只取程序定义的类别和 SQLite 数字错误码。
-  static String describe(Object error) => switch (error) {
+  static String describe(Object error) => switch (unwrapDatabaseError(error)) {
     SqliteException(:final extendedResultCode) =>
       'SqliteException($extendedResultCode)',
     _ => _sanitize(error.toString()),
@@ -209,8 +210,11 @@ class CrashLog {
   }
 }
 
-int? _errorCode(Object? error) =>
-    error is SqliteException ? error.extendedResultCode : null;
+int? _errorCode(Object? error) {
+  if (error == null) return null;
+  final unwrapped = unwrapDatabaseError(error);
+  return unwrapped is SqliteException ? unwrapped.extendedResultCode : null;
+}
 
 class _DiagnosticError implements Exception {
   const _DiagnosticError(this.kind, this.type, this.code);

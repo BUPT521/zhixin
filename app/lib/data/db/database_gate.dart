@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'root_zone.dart';
+
 /// 数据库访问协调：读共享、写独占，恢复与导出也独占（01 第 7 章）。
 ///
 /// 独占请求一旦排队，新的共享请求就等待，避免恢复期间还有页面在读旧库。
@@ -63,35 +65,38 @@ class DatabaseGate {
   /// [newReader] 为真时即使已经处在独占区里也登记一个读者：提交收尾发出的
   /// 重读就是这种情况，它要在独占区结束前就排上，让后面的写入等它读完，
   /// 读到的也一定是这次提交之后的数据。
-  Future<T> shared<T>(
-    Future<T> Function() action, {
-    bool newReader = false,
-  }) async {
+  Future<T> shared<T>(Future<T> Function() action, {bool newReader = false}) {
     if (!newReader && (holdsExclusive || Zone.current[_sharedScope] == true)) {
       return action();
     }
-    await _acquireRead();
-    try {
-      return await runZoned(action, zoneValues: {_sharedScope: true});
-    } finally {
-      _releaseRead();
-    }
+    // 后台数据库隔离区经跨 isolate 端口异步回传结果；通过真实调度执行区跑完
+    // 读写，既避免测试 FakeAsync 与 tester.runAsync 互等，也保持调用方的错误区。
+    return runWithRealAsync(() async {
+      await _acquireRead();
+      try {
+        return await runZoned(action, zoneValues: {_sharedScope: true});
+      } finally {
+        _releaseRead();
+      }
+    });
   }
 
-  Future<T> exclusive<T>(Future<T> Function() action) async {
+  Future<T> exclusive<T>(Future<T> Function() action) {
     if (holdsExclusive) {
       return action();
     }
     if (Zone.current[_sharedScope] == true) {
       // 共享区内再要独占会互相等待，这里直接报错，避免界面无响应。
-      throw StateError('共享访问还没结束，不能发起独占访问');
+      return Future<T>.error(StateError('共享访问还没结束，不能发起独占访问'));
     }
-    await _acquireWrite();
-    try {
-      return await runZoned(action, zoneValues: {_exclusiveScope: true});
-    } finally {
-      _releaseWrite();
-    }
+    return runWithRealAsync(() async {
+      await _acquireWrite();
+      try {
+        return await runZoned(action, zoneValues: {_exclusiveScope: true});
+      } finally {
+        _releaseWrite();
+      }
+    });
   }
 
   Future<void> _acquireRead() {
@@ -130,19 +135,25 @@ class DatabaseGate {
   ///
   /// 关库发生在页面退出与测试清理时，读者可能停在一个再也不会推进的执行区里，
   /// 等下去就是永久等待；库关掉之后这些读取会拿到错误，而它们的结果已经没人
-  /// 接收。读者计数在这里清零，之后迟到的释放不会再把它减成负数。
-  Future<T> closeExclusive<T>(Future<T> Function() action) async {
-    _accessCount++;
-    _writerActive = true;
-    try {
-      return await action();
-    } finally {
-      _writerActive = false;
-      _writerWaiting = false;
-      _readers = 0;
-      _drainWaiters();
-      _completeIdleIfNeeded();
+  /// 接收。读者计数在这里清零，之后迟到的释放不会再把它减成负数。已经处在
+  /// 外层独占区（例如整库恢复）里时直接执行，不能提前把写锁标记放掉。
+  Future<T> closeExclusive<T>(Future<T> Function() action) {
+    if (holdsExclusive) {
+      return action();
     }
+    return runWithRealAsync(() async {
+      _accessCount++;
+      _writerActive = true;
+      try {
+        return await runZoned(action, zoneValues: {_exclusiveScope: true});
+      } finally {
+        _writerActive = false;
+        _writerWaiting = false;
+        _readers = 0;
+        _drainWaiters();
+        _completeIdleIfNeeded();
+      }
+    });
   }
 
   void _releaseWrite() {

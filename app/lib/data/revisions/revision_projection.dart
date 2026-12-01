@@ -1188,6 +1188,38 @@ mixin RevisionProjectionMixin {
     ];
   }
 
+  Future<
+    ({
+      Uint8List payload,
+      int rawBytes,
+      String stateDigest,
+      Map<String, String> tableDigests,
+      List<String> assetHashes,
+    })
+  >
+  _buildCheckpointData(RawExecutor executor) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) return worker.buildCheckpoint();
+    final projection = await self.readProjection(executor);
+    final raw = utf8.encode(encodeProjection(projection));
+    final compressed = Uint8List.fromList(gzip.encode(raw));
+    final digests = revisionDigests(projection);
+    final hashes = AssetStore.hashesInProjection(projection).toList()..sort();
+    return (
+      payload: compressed,
+      rawBytes: raw.length,
+      stateDigest: digests.stateDigest,
+      tableDigests: digests.tableDigests,
+      assetHashes: hashes,
+    );
+  }
+
+  Future<Set<String>> _currentAssetHashes(RawExecutor executor) async {
+    final worker = isolateWorkerOf(executor);
+    if (worker != null) return worker.currentAssetHashes();
+    return AssetStore.hashesInProjection(await self.readProjection(executor));
+  }
+
   Future<int> _writeCheckpoint(
     RawExecutor txn, {
     required int commitId,
@@ -1198,13 +1230,34 @@ mixin RevisionProjectionMixin {
     final raw = utf8.encode(projectionJson);
     final compressed = Uint8List.fromList(gzip.encode(raw));
     final hashes = AssetStore.hashesInProjection(projection).toList()..sort();
+    return _writeCheckpointPayload(
+      txn,
+      commitId: commitId,
+      kind: kind,
+      payload: compressed,
+      rawBytes: raw.length,
+      stateDigest: revisionStateDigest(projection),
+      assetHashes: hashes,
+    );
+  }
+
+  Future<int> _writeCheckpointPayload(
+    RawExecutor txn, {
+    required int commitId,
+    required String kind,
+    required Uint8List payload,
+    required int rawBytes,
+    required String stateDigest,
+    required List<String> assetHashes,
+  }) async {
+    final sorted = [...assetHashes]..sort();
     final id = await insertRow(txn, 'revision_checkpoint', {
       'kind': kind,
       'commit_id': commitId,
-      'payload': compressed,
-      'raw_bytes': raw.length,
+      'payload': payload,
+      'raw_bytes': rawBytes,
       // 检查点也存一份投影摘要：重建之后不必从当前表重新取数就能比对。
-      'state_digest': revisionStateDigest(projection),
+      'state_digest': stateDigest,
       'created_at': formatDateTime(self.clock()),
     });
     // 附件清单只存引用表，回收与核对都从那里取（ADR-0054 与审查 S2）。
@@ -1212,7 +1265,7 @@ mixin RevisionProjectionMixin {
       txn,
       ownerKind: 'checkpoint',
       ownerId: id,
-      hashes: hashes,
+      hashes: sorted,
     );
     return id;
   }
@@ -1295,12 +1348,15 @@ mixin RevisionProjectionMixin {
       final head = await self.headId(txn);
       final base = await _latestCheckpointCommit(txn);
       if (head <= base) return;
-      final projection = await self.readProjection(txn);
-      await self._writeCheckpoint(
+      final checkpoint = await self._buildCheckpointData(txn);
+      await self._writeCheckpointPayload(
         txn,
         commitId: head,
         kind: 'periodic',
-        projection: projection,
+        payload: checkpoint.payload,
+        rawBytes: checkpoint.rawBytes,
+        stateDigest: checkpoint.stateDigest,
+        assetHashes: checkpoint.assetHashes,
       );
     });
   }
