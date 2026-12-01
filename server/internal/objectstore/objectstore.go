@@ -1,9 +1,10 @@
-// Package objectstore 保存字节对象：整库备份与附件。
+// Package objectstore 保存字节对象：整库备份、附件与嵌入池的原文与向量。
 //
 // 键是 bucket 内的相对路径，整库备份是 backups/<账号>/<id>.zip，附件是
-// attachments/<账号>/<sha256>；S3 兼容存储、本地目录与内存三种实现共用这套键
-// （ADR-0016）。三种实现都在核对大小之后才把对象放到最终位置，读取方不会看到
-// 写了一半的备份或附件。
+// attachments/<账号>/<sha256>，嵌入池的原文是 chunks/<文本哈希>、向量是
+// embeddings/<对外模型>/<哈希前两位>/<文本哈希>；S3 兼容存储、本地目录与内存
+// 三种实现共用这套键（ADR-0016、ADR-0030）。三种实现都在核对大小之后才把对象
+// 放到最终位置，读取方不会看到写了一半的备份、附件或向量。
 package objectstore
 
 import (
@@ -30,13 +31,18 @@ type Object struct {
 // ErrNotFound 表示键下没有对象。
 var ErrNotFound = errors.New("objectstore: 对象不存在")
 
-// 对象键的公共前缀只在这里定义：备份与附件的键、删除账号时的账号前缀，以及
-// 后台对账扫描的前缀都从这两个常量拼出来，键规则因此只有一处（ADR-0037）。
+// 对象键的公共前缀只在这里定义：备份、附件、嵌入池原文与向量的键、删除账号
+// 时的账号前缀，以及后台对账扫描的前缀都从这几个常量拼出来，键规则因此只有
+// 一处（ADR-0037）。
 const (
 	// BackupObjectPrefix 是全部整库备份对象共用的键前缀。
 	BackupObjectPrefix = "backups/"
 	// AttachmentObjectPrefix 是全部附件对象共用的键前缀。
 	AttachmentObjectPrefix = "attachments/"
+	// ChunkObjectPrefix 是嵌入池里片段原文对象共用的键前缀（ADR-0030）。
+	ChunkObjectPrefix = "chunks/"
+	// EmbeddingObjectPrefix 是嵌入池里向量对象共用的键前缀（ADR-0030）。
+	EmbeddingObjectPrefix = "embeddings/"
 )
 
 // BackupKey 是整库备份在对象存储里的键：backups/<账号>/<id>.zip。
@@ -55,6 +61,21 @@ func AttachmentKey(userID, sha string) string {
 // AttachmentPrefix 是一个账号全部附件的前缀。
 func AttachmentPrefix(userID string) string {
 	return AttachmentObjectPrefix + userID + "/"
+}
+
+// ChunkKey 是嵌入池里一段原文的键：chunks/<文本哈希>。原文按内容寻址，不按账号
+// 与模型分开，同一段文本因此只有一份（ADR-0030 决定第 3 条）。
+func ChunkKey(sha string) string { return ChunkObjectPrefix + sha }
+
+// EmbeddingKey 是嵌入池里一条向量的键：embeddings/<对外模型>/<哈希前两位>/<文本
+// 哈希>。前缀按哈希前两位分一层，列举与清理可以按前缀并行。
+func EmbeddingKey(model, sha string) string {
+	return EmbeddingObjectPrefix + model + "/" + sha[:2] + "/" + sha
+}
+
+// EmbeddingPrefix 是一个对外模型全部向量对象的前缀。
+func EmbeddingPrefix(model string) string {
+	return EmbeddingObjectPrefix + model + "/"
 }
 
 // Store 是三种实现共用的接口。

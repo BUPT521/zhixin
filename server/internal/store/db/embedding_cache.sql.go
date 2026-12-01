@@ -7,7 +7,40 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const allEmbeddingVectors = `-- name: AllEmbeddingVectors :many
+SELECT model, text_hash
+FROM embedding_vector
+`
+
+type AllEmbeddingVectorsRow struct {
+	Model    string
+	TextHash string
+}
+
+// 对账的每周范围：全部条目，用来核对对象是否齐全、列出孤儿对象。
+func (q *Queries) AllEmbeddingVectors(ctx context.Context) ([]AllEmbeddingVectorsRow, error) {
+	rows, err := q.db.Query(ctx, allEmbeddingVectors)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AllEmbeddingVectorsRow{}
+	for rows.Next() {
+		var i AllEmbeddingVectorsRow
+		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const bumpEmbeddingCacheGeneration = `-- name: BumpEmbeddingCacheGeneration :exec
 INSERT INTO embedding_cache_generation (user_id, generation)
@@ -16,69 +49,252 @@ ON CONFLICT (user_id)
 DO UPDATE SET generation = embedding_cache_generation.generation + 1
 `
 
-// 清除云端数据时把代次加一，之后旧请求写缓存会被写入方的事务拒掉。
+// 清除云端数据时把代次加一，之后旧请求写链接会被写入方的事务拒掉。
 func (q *Queries) BumpEmbeddingCacheGeneration(ctx context.Context, userID string) error {
 	_, err := q.db.Exec(ctx, bumpEmbeddingCacheGeneration, userID)
 	return err
 }
 
-const deleteEmbeddingCacheForModel = `-- name: DeleteEmbeddingCacheForModel :exec
-DELETE FROM embedding_cache WHERE model = $1
+const deleteEmbeddingCacheLinksByKeys = `-- name: DeleteEmbeddingCacheLinksByKeys :many
+DELETE FROM embedding_cache_link AS l
+USING (
+  SELECT m.model, h.text_hash
+  FROM unnest($1::text[]) WITH ORDINALITY AS m(model, position)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS h(text_hash, position) ON h.position = m.position
+) AS t
+WHERE l.model = t.model AND l.text_hash = t.text_hash
+RETURNING l.model, l.text_hash, l.user_id
 `
 
-// 管理后台删除模型或改变维度时按模型清缓存：表在万行级别，全表扫描即可，不再为
-// model 单建索引（审查 V5）。
-func (q *Queries) DeleteEmbeddingCacheForModel(ctx context.Context, model string) error {
-	_, err := q.db.Exec(ctx, deleteEmbeddingCacheForModel, model)
-	return err
+type DeleteEmbeddingCacheLinksByKeysParams struct {
+	Models []string
+	Hashes []string
 }
 
-const deleteEmbeddingCacheForUser = `-- name: DeleteEmbeddingCacheForUser :exec
-DELETE FROM embedding_cache WHERE user_id = $1
-`
-
-func (q *Queries) DeleteEmbeddingCacheForUser(ctx context.Context, userID string) error {
-	_, err := q.db.Exec(ctx, deleteEmbeddingCacheForUser, userID)
-	return err
-}
-
-const deleteOldestEmbeddingCache = `-- name: DeleteOldestEmbeddingCache :execrows
-DELETE FROM embedding_cache AS c
-WHERE (c.user_id, c.model, c.text_hash) IN (
-  SELECT e.user_id, e.model, e.text_hash
-  FROM embedding_cache AS e
-  WHERE e.user_id = $1
-  ORDER BY e.last_used_at ASC
-  LIMIT $2
-)
-`
-
-type DeleteOldestEmbeddingCacheParams struct {
+type DeleteEmbeddingCacheLinksByKeysRow struct {
+	Model    string
+	TextHash string
 	UserID   string
-	RowLimit int32
 }
 
-// 删除这个账号最久未用的若干行。行数由上限清理按字节算好，删完重新求和。
-func (q *Queries) DeleteOldestEmbeddingCache(ctx context.Context, arg DeleteOldestEmbeddingCacheParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOldestEmbeddingCache, arg.UserID, arg.RowLimit)
+// 按（模型，哈希）成对删除链接，与元数据的删除配套：先删链接，再删没有链接的
+// 元数据行。
+func (q *Queries) DeleteEmbeddingCacheLinksByKeys(ctx context.Context, arg DeleteEmbeddingCacheLinksByKeysParams) ([]DeleteEmbeddingCacheLinksByKeysRow, error) {
+	rows, err := q.db.Query(ctx, deleteEmbeddingCacheLinksByKeys, arg.Models, arg.Hashes)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []DeleteEmbeddingCacheLinksByKeysRow{}
+	for rows.Next() {
+		var i DeleteEmbeddingCacheLinksByKeysRow
+		if err := rows.Scan(&i.Model, &i.TextHash, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const embeddingCacheBytes = `-- name: EmbeddingCacheBytes :one
-SELECT COALESCE(sum(octet_length(vector)), 0)::bigint AS bytes
-FROM embedding_cache
-WHERE user_id = $1
+const deleteEmbeddingCacheLinksForModel = `-- name: DeleteEmbeddingCacheLinksForModel :exec
+DELETE FROM embedding_cache_link WHERE model = $1
 `
 
-// 一个账号当前保存的向量字节合计，与上限比较；没有行时是 0。
-func (q *Queries) EmbeddingCacheBytes(ctx context.Context, userID string) (int64, error) {
-	row := q.db.QueryRow(ctx, embeddingCacheBytes, userID)
-	var bytes int64
-	err := row.Scan(&bytes)
-	return bytes, err
+// 管理后台删除模型或改变维度时按模型清链接；元数据在同一事务里随后删除。
+func (q *Queries) DeleteEmbeddingCacheLinksForModel(ctx context.Context, model string) error {
+	_, err := q.db.Exec(ctx, deleteEmbeddingCacheLinksForModel, model)
+	return err
+}
+
+const deleteEmbeddingCacheLinksForUser = `-- name: DeleteEmbeddingCacheLinksForUser :many
+DELETE FROM embedding_cache_link
+WHERE user_id = $1
+RETURNING model, text_hash
+`
+
+type DeleteEmbeddingCacheLinksForUserRow struct {
+	Model    string
+	TextHash string
+}
+
+// 清除一个账号的数据时先删它的链接，返回这些链接指向的条目，供随后判断哪些
+// 元数据已经没有任何链接。
+func (q *Queries) DeleteEmbeddingCacheLinksForUser(ctx context.Context, userID string) ([]DeleteEmbeddingCacheLinksForUserRow, error) {
+	rows, err := q.db.Query(ctx, deleteEmbeddingCacheLinksForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteEmbeddingCacheLinksForUserRow{}
+	for rows.Next() {
+		var i DeleteEmbeddingCacheLinksForUserRow
+		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteEmbeddingCacheLinksForVector = `-- name: DeleteEmbeddingCacheLinksForVector :exec
+DELETE FROM embedding_cache_link
+WHERE model = $1 AND text_hash = $2
+`
+
+type DeleteEmbeddingCacheLinksForVectorParams struct {
+	Model    string
+	TextHash string
+}
+
+// 与上一条配套：元数据被删掉之后，指向它的链接没有意义。
+func (q *Queries) DeleteEmbeddingCacheLinksForVector(ctx context.Context, arg DeleteEmbeddingCacheLinksForVectorParams) error {
+	_, err := q.db.Exec(ctx, deleteEmbeddingCacheLinksForVector, arg.Model, arg.TextHash)
+	return err
+}
+
+const deleteEmbeddingVector = `-- name: DeleteEmbeddingVector :exec
+DELETE FROM embedding_vector
+WHERE model = $1 AND text_hash = $2
+`
+
+type DeleteEmbeddingVectorParams struct {
+	Model    string
+	TextHash string
+}
+
+// 对象缺失时按未命中处理：删掉这一行元数据，联同它的链接，下一次嵌入重新建立。
+func (q *Queries) DeleteEmbeddingVector(ctx context.Context, arg DeleteEmbeddingVectorParams) error {
+	_, err := q.db.Exec(ctx, deleteEmbeddingVector, arg.Model, arg.TextHash)
+	return err
+}
+
+const deleteEmbeddingVectorsByKeys = `-- name: DeleteEmbeddingVectorsByKeys :many
+DELETE FROM embedding_vector AS v
+USING (
+  SELECT m.model, h.text_hash
+  FROM unnest($1::text[]) WITH ORDINALITY AS m(model, position)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS h(text_hash, position) ON h.position = m.position
+) AS t
+WHERE v.model = t.model AND v.text_hash = t.text_hash
+RETURNING v.model, v.text_hash
+`
+
+type DeleteEmbeddingVectorsByKeysParams struct {
+	Models []string
+	Hashes []string
+}
+
+type DeleteEmbeddingVectorsByKeysRow struct {
+	Model    string
+	TextHash string
+}
+
+// 按（模型，哈希）成对删除元数据，删掉的条目由调用方回收对象。上限清理与模型
+// 变更共用这一句。
+func (q *Queries) DeleteEmbeddingVectorsByKeys(ctx context.Context, arg DeleteEmbeddingVectorsByKeysParams) ([]DeleteEmbeddingVectorsByKeysRow, error) {
+	rows, err := q.db.Query(ctx, deleteEmbeddingVectorsByKeys, arg.Models, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteEmbeddingVectorsByKeysRow{}
+	for rows.Next() {
+		var i DeleteEmbeddingVectorsByKeysRow
+		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteEmbeddingVectorsForModel = `-- name: DeleteEmbeddingVectorsForModel :many
+DELETE FROM embedding_vector
+WHERE model = $1
+RETURNING text_hash, bytes
+`
+
+type DeleteEmbeddingVectorsForModelRow struct {
+	TextHash string
+	Bytes    int64
+}
+
+// 按模型删元数据并返回删掉的条目，供随后删除对象。
+func (q *Queries) DeleteEmbeddingVectorsForModel(ctx context.Context, model string) ([]DeleteEmbeddingVectorsForModelRow, error) {
+	rows, err := q.db.Query(ctx, deleteEmbeddingVectorsForModel, model)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteEmbeddingVectorsForModelRow{}
+	for rows.Next() {
+		var i DeleteEmbeddingVectorsForModelRow
+		if err := rows.Scan(&i.TextHash, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteOrphanEmbeddingVectors = `-- name: DeleteOrphanEmbeddingVectors :many
+DELETE FROM embedding_vector AS v
+USING (
+  SELECT m.model, h.text_hash
+  FROM unnest($1::text[]) WITH ORDINALITY AS m(model, position)
+  JOIN unnest($2::text[]) WITH ORDINALITY AS h(text_hash, position) ON h.position = m.position
+) AS t
+WHERE v.model = t.model AND v.text_hash = t.text_hash
+  AND NOT EXISTS (
+    SELECT 1 FROM embedding_cache_link AS l
+    WHERE l.model = v.model AND l.text_hash = v.text_hash
+  )
+RETURNING v.model, v.text_hash, v.bytes
+`
+
+type DeleteOrphanEmbeddingVectorsParams struct {
+	Models []string
+	Hashes []string
+}
+
+type DeleteOrphanEmbeddingVectorsRow struct {
+	Model    string
+	TextHash string
+	Bytes    int64
+}
+
+// 删掉这批条目里已经没有链接的元数据行。只被这次清除涉及的条目会被删，别的账号
+// 仍然链接着的行保留。
+func (q *Queries) DeleteOrphanEmbeddingVectors(ctx context.Context, arg DeleteOrphanEmbeddingVectorsParams) ([]DeleteOrphanEmbeddingVectorsRow, error) {
+	rows, err := q.db.Query(ctx, deleteOrphanEmbeddingVectors, arg.Models, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteOrphanEmbeddingVectorsRow{}
+	for rows.Next() {
+		var i DeleteOrphanEmbeddingVectorsRow
+		if err := rows.Scan(&i.Model, &i.TextHash, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const embeddingCacheGeneration = `-- name: EmbeddingCacheGeneration :one
@@ -97,74 +313,41 @@ func (q *Queries) EmbeddingCacheGeneration(ctx context.Context, userID string) (
 	return column_1, err
 }
 
-const insertEmbeddingCaches = `-- name: InsertEmbeddingCaches :exec
-INSERT INTO embedding_cache (user_id, model, text_hash, dim, vector)
-SELECT $1, $2, t.hash, d.dim, v.vector
-FROM unnest($3::text[]) WITH ORDINALITY AS t(hash, position)
-JOIN unnest($4::integer[]) WITH ORDINALITY AS d(dim, position) ON d.position = t.position
-JOIN unnest($5::bytea[]) WITH ORDINALITY AS v(vector, position) ON v.position = t.position
-ON CONFLICT (user_id, model, text_hash) DO NOTHING
+const embeddingPoolBytes = `-- name: EmbeddingPoolBytes :one
+SELECT COALESCE(sum(bytes), 0)::bigint AS bytes FROM embedding_vector
 `
 
-type InsertEmbeddingCachesParams struct {
-	UserID  string
-	Model   string
-	Hashes  []string
-	Dims    []int32
-	Vectors [][]byte
+// 池里全部条目的字节合计，与实例级上限比较；空池时是 0。
+func (q *Queries) EmbeddingPoolBytes(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, embeddingPoolBytes)
+	var bytes int64
+	err := row.Scan(&bytes)
+	return bytes, err
 }
 
-// 重复写入不覆盖已有的行：同一段文本已经算过的向量保持原值，缓存里不会出现
-// 同一哈希对应两个不同向量空间的行。
-func (q *Queries) InsertEmbeddingCaches(ctx context.Context, arg InsertEmbeddingCachesParams) error {
-	_, err := q.db.Exec(ctx, insertEmbeddingCaches,
-		arg.UserID,
-		arg.Model,
-		arg.Hashes,
-		arg.Dims,
-		arg.Vectors,
-	)
-	return err
-}
-
-const lookupEmbeddingCache = `-- name: LookupEmbeddingCache :many
-
-UPDATE embedding_cache
-SET last_used_at = now()
-WHERE user_id = $1
-  AND model = $2
-  AND text_hash = ANY($3::text[])
-RETURNING text_hash, dim, vector
+const embeddingVectorsCreatedSince = `-- name: EmbeddingVectorsCreatedSince :many
+SELECT model, text_hash
+FROM embedding_vector
+WHERE created_at >= $1
 `
 
-type LookupEmbeddingCacheParams struct {
-	UserID string
-	Model  string
-	Hashes []string
-}
-
-type LookupEmbeddingCacheRow struct {
+type EmbeddingVectorsCreatedSinceRow struct {
+	Model    string
 	TextHash string
-	Dim      int32
-	Vector   []byte
 }
 
-// 嵌入向量缓存（internal/store/schema.sql 的 embedding_cache，ADR-0030）。
-//
-// 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次。哈希、维度
-// 与向量按数组批量传入：一次索引刷新的嵌入可能有 256 条，逐条写库太慢。
-// 命中时同一条语句更新 last_used_at：查找与“最近使用”只花一次往返，上限清理
-// 按 last_used_at 淘汰时，刚命中的行排在后面。只返回本账号的行。
-func (q *Queries) LookupEmbeddingCache(ctx context.Context, arg LookupEmbeddingCacheParams) ([]LookupEmbeddingCacheRow, error) {
-	rows, err := q.db.Query(ctx, lookupEmbeddingCache, arg.UserID, arg.Model, arg.Hashes)
+// 对账的每小时范围：只看这一天写入的条目，比对元数据与对象。全量列举放在每周，
+// 白天不做全量列目录。
+func (q *Queries) EmbeddingVectorsCreatedSince(ctx context.Context, since pgtype.Timestamptz) ([]EmbeddingVectorsCreatedSinceRow, error) {
+	rows, err := q.db.Query(ctx, embeddingVectorsCreatedSince, since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []LookupEmbeddingCacheRow{}
+	items := []EmbeddingVectorsCreatedSinceRow{}
 	for rows.Next() {
-		var i LookupEmbeddingCacheRow
-		if err := rows.Scan(&i.TextHash, &i.Dim, &i.Vector); err != nil {
+		var i EmbeddingVectorsCreatedSinceRow
+		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -175,34 +358,192 @@ func (q *Queries) LookupEmbeddingCache(ctx context.Context, arg LookupEmbeddingC
 	return items, nil
 }
 
-const oldestEmbeddingCacheSizes = `-- name: OldestEmbeddingCacheSizes :many
-SELECT octet_length(vector)::bigint AS bytes
-FROM embedding_cache
-WHERE user_id = $1
-ORDER BY last_used_at ASC
-LIMIT $2
+const embeddingVectorsPresent = `-- name: EmbeddingVectorsPresent :many
+SELECT text_hash
+FROM embedding_vector
+WHERE model = $1 AND text_hash = ANY($2::text[])
 `
 
-type OldestEmbeddingCacheSizesParams struct {
-	UserID   string
-	RowLimit int32
+type EmbeddingVectorsPresentParams struct {
+	Model  string
+	Hashes []string
 }
 
-// 这个账号最久未用的若干行的字节数。上限清理按这些数算出要删几行，避免一批删
-// 掉远超所需的缓存。
-func (q *Queries) OldestEmbeddingCacheSizes(ctx context.Context, arg OldestEmbeddingCacheSizesParams) ([]int64, error) {
-	rows, err := q.db.Query(ctx, oldestEmbeddingCacheSizes, arg.UserID, arg.RowLimit)
+// 这批哈希里池里已经有元数据的那些。写入之前先查一次：已有的条目不再写对象，
+// 避免重复上传覆盖同一个键（同一模型与同一文本的字节相同，但并发写入与坏数据
+// 不该改写已有的向量）。
+func (q *Queries) EmbeddingVectorsPresent(ctx context.Context, arg EmbeddingVectorsPresentParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, embeddingVectorsPresent, arg.Model, arg.Hashes)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	items := []string{}
 	for rows.Next() {
-		var bytes int64
-		if err := rows.Scan(&bytes); err != nil {
+		var text_hash string
+		if err := rows.Scan(&text_hash); err != nil {
 			return nil, err
 		}
-		items = append(items, bytes)
+		items = append(items, text_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertEmbeddingCacheLinks = `-- name: InsertEmbeddingCacheLinks :exec
+INSERT INTO embedding_cache_link (user_id, model, text_hash)
+SELECT $1, $2, t.hash
+FROM unnest($3::text[]) AS t(hash)
+ON CONFLICT (user_id, model, text_hash) DO NOTHING
+`
+
+type InsertEmbeddingCacheLinksParams struct {
+	UserID string
+	Model  string
+	Hashes []string
+}
+
+// 链接按账号、模型与文本哈希写，重复写入同样不报错。元数据与链接在同一个事务里
+// 写，查找读不到只有半边的条目。
+func (q *Queries) InsertEmbeddingCacheLinks(ctx context.Context, arg InsertEmbeddingCacheLinksParams) error {
+	_, err := q.db.Exec(ctx, insertEmbeddingCacheLinks, arg.UserID, arg.Model, arg.Hashes)
+	return err
+}
+
+const insertEmbeddingVectors = `-- name: InsertEmbeddingVectors :exec
+INSERT INTO embedding_vector (model, text_hash, dim, bytes)
+SELECT $1, t.hash, d.dim, b.bytes
+FROM unnest($2::text[]) WITH ORDINALITY AS t(hash, position)
+JOIN unnest($3::integer[]) WITH ORDINALITY AS d(dim, position) ON d.position = t.position
+JOIN unnest($4::bigint[]) WITH ORDINALITY AS b(bytes, position) ON b.position = t.position
+ON CONFLICT (model, text_hash) DO NOTHING
+`
+
+type InsertEmbeddingVectorsParams struct {
+	Model  string
+	Hashes []string
+	Dims   []int32
+	Bytes  []int64
+}
+
+// 重复写入不覆盖已有的条目：同一段文本已经算过的向量保持原值，池里不会出现同一
+// 哈希对应两个不同向量空间的元数据。
+func (q *Queries) InsertEmbeddingVectors(ctx context.Context, arg InsertEmbeddingVectorsParams) error {
+	_, err := q.db.Exec(ctx, insertEmbeddingVectors,
+		arg.Model,
+		arg.Hashes,
+		arg.Dims,
+		arg.Bytes,
+	)
+	return err
+}
+
+const lookupEmbeddingVectors = `-- name: LookupEmbeddingVectors :many
+
+UPDATE embedding_vector
+SET last_used_at = now()
+WHERE model = $1
+  AND text_hash = ANY($2::text[])
+RETURNING text_hash, dim, bytes
+`
+
+type LookupEmbeddingVectorsParams struct {
+	Model  string
+	Hashes []string
+}
+
+type LookupEmbeddingVectorsRow struct {
+	TextHash string
+	Dim      int32
+	Bytes    int64
+}
+
+// 共享嵌入池（internal/store/schema.sql 的 embedding_vector 与
+// embedding_cache_link，ADR-0030 决定第 3 条）。
+//
+// 池按模型与文本哈希建键，不含账号：查找按池返回，链接表只服务于删除与回收。
+// 向量本体与原文在对象存储里，这里只存元数据与字节数；参数一律用 sqlc.arg(名字)，
+// 同一个名字在一句里出现多次也只绑一次，哈希按数组批量传入。
+// 命中时同一条语句更新 last_used_at：查找与“最近使用”只花一次往返，实例级上限
+// 淘汰时刚命中的条目排在后面。不按账号过滤，别的账号存过的同一段文本也命中。
+func (q *Queries) LookupEmbeddingVectors(ctx context.Context, arg LookupEmbeddingVectorsParams) ([]LookupEmbeddingVectorsRow, error) {
+	rows, err := q.db.Query(ctx, lookupEmbeddingVectors, arg.Model, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LookupEmbeddingVectorsRow{}
+	for rows.Next() {
+		var i LookupEmbeddingVectorsRow
+		if err := rows.Scan(&i.TextHash, &i.Dim, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const oldestEmbeddingVectors = `-- name: OldestEmbeddingVectors :many
+SELECT model, text_hash, bytes
+FROM embedding_vector
+ORDER BY last_used_at ASC
+LIMIT $1
+`
+
+type OldestEmbeddingVectorsRow struct {
+	Model    string
+	TextHash string
+	Bytes    int64
+}
+
+// 最久未用的若干条元数据。上限清理按这些数算出要删几条，避免一次删掉远超所需的
+// 条目。
+func (q *Queries) OldestEmbeddingVectors(ctx context.Context, rowLimit int32) ([]OldestEmbeddingVectorsRow, error) {
+	rows, err := q.db.Query(ctx, oldestEmbeddingVectors, rowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OldestEmbeddingVectorsRow{}
+	for rows.Next() {
+		var i OldestEmbeddingVectorsRow
+		if err := rows.Scan(&i.Model, &i.TextHash, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const remainingEmbeddingTexts = `-- name: RemainingEmbeddingTexts :many
+SELECT DISTINCT text_hash
+FROM embedding_vector
+WHERE text_hash = ANY($1::text[])
+`
+
+// 这些文本哈希还有没有别的模型在用。按模型删条目之后，原文对象只在没有别的模型
+// 引用它时才删掉。
+func (q *Queries) RemainingEmbeddingTexts(ctx context.Context, hashes []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, remainingEmbeddingTexts, hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var text_hash string
+		if err := rows.Scan(&text_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, text_hash)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

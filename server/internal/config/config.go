@@ -278,8 +278,9 @@ type LLMConfig struct {
 	EmbeddingBillingPermille int64
 	// EmbeddingMaxInputs caps the number of inputs in one embeddings request.
 	EmbeddingMaxInputs int
-	// EmbeddingCacheBytes 是每个账号的嵌入向量缓存上限（ADR-0030）：写入之后按
-	// last_used_at 删除最久未用的行，超出的向量下一次刷新重新嵌入。
+	// EmbeddingCacheBytes 是整个实例的嵌入池上限（ADR-0030 决定第 3 条）：池里的
+	// 元数据按 bytes 求和，写入之后按 last_used_at 删除最久未用的条目，超出的
+	// 片段下一次刷新重新嵌入。默认 8 GiB，约三百万片段。
 	EmbeddingCacheBytes int64
 	// MaxAttempts caps how many sources one request may try.
 	MaxAttempts int
@@ -480,7 +481,7 @@ func Load(getenv func(string) string) (Config, error) {
 			StreamTotalTimeout:        dur("ZHIXIN_LLM_STREAM_TOTAL_TIMEOUT", "30m"),
 			EmbeddingBillingPermille:  num("ZHIXIN_LLM_EMBEDDING_BILLING_PERMILLE", "2500"),
 			EmbeddingMaxInputs:        int(num("ZHIXIN_LLM_EMBEDDING_MAX_INPUTS", "256")),
-			EmbeddingCacheBytes:       num("ZHIXIN_LLM_EMBEDDING_CACHE_BYTES", "1073741824"),
+			EmbeddingCacheBytes:       num("ZHIXIN_LLM_EMBEDDING_CACHE_BYTES", "8589934592"),
 			MaxAttempts:               int(num("ZHIXIN_LLM_MAX_ATTEMPTS", "3")),
 			HeaderTimeout:             dur("ZHIXIN_LLM_HEADER_TIMEOUT", "60s"),
 			FirstOutputTimeout:        dur("ZHIXIN_LLM_FIRST_OUTPUT_TIMEOUT", "20s"),
