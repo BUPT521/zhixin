@@ -1,0 +1,147 @@
+package objectstore
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+)
+
+const (
+	// ReconcileMaxObjects 是单次对账允许移入隔离区的最大对象数（Z10）。
+	ReconcileMaxObjects = 100
+	// ReconcileMaxPercent 是单次对账允许移入隔离区的最大比例（占当前列出对象数的百分比）。
+	ReconcileMaxPercent = 5
+	// ReconcileQuarantineKeep 是隔离区对象等待人工核对的保留时间（7 天）。
+	ReconcileQuarantineKeep = 7 * 24 * time.Hour
+	reconcileSampleLimit    = 5
+)
+
+// QuarantineOrphans 把 prefix 下不在 live 里且写入时间早于 cutoff 的对象移入隔离前缀
+// quarantine/<YYYY-MM-DD>/<原键>，写入时间缺失时不动。超过单次数量或比例上限时只
+// 写日志等待人工确认，不移动任何对象。
+func QuarantineOrphans(
+	ctx context.Context,
+	store Store,
+	prefix string,
+	live map[string]bool,
+	cutoff, now time.Time,
+	log *slog.Logger,
+) (int, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	objects, err := store.List(ctx, prefix)
+	if err != nil {
+		return 0, err
+	}
+	candidates := make([]string, 0)
+	for _, obj := range objects {
+		if live[obj.Key] {
+			continue
+		}
+		if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) {
+			continue
+		}
+		candidates = append(candidates, obj.Key)
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	if len(candidates) > ReconcileMaxObjects || len(candidates)*100 > len(objects)*ReconcileMaxPercent {
+		log.Warn("object reconcile exceeded cap; waiting for manual confirmation",
+			slog.String("prefix", prefix),
+			slog.Int("listed", len(objects)),
+			slog.Int("orphans", len(candidates)),
+			slog.Int("max_count", ReconcileMaxObjects),
+			slog.Int("max_percent", ReconcileMaxPercent),
+			slog.Any("sample_keys", sampleKeys(candidates, reconcileSampleLimit)),
+		)
+		return 0, nil
+	}
+	date := now.UTC().Format("2006-01-02")
+	moved := 0
+	movedKeys := make([]string, 0, len(candidates))
+	for _, key := range candidates {
+		dst := QuarantineKey(date, key)
+		if err := store.Copy(ctx, key, dst); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return moved, err
+		}
+		if err := store.Remove(ctx, key); err != nil {
+			return moved, err
+		}
+		moved++
+		movedKeys = append(movedKeys, key)
+	}
+	if moved > 0 {
+		log.Info("quarantined orphan objects",
+			slog.String("prefix", prefix),
+			slog.Int("count", moved),
+			slog.Any("sample_keys", sampleKeys(movedKeys, reconcileSampleLimit)),
+		)
+	}
+	return moved, nil
+}
+
+// PurgeQuarantine 删除隔离区里原始键落在 prefixes 中且已满 7 天的对象，并写结构化日志。
+func PurgeQuarantine(
+	ctx context.Context,
+	store Store,
+	prefixes []string,
+	now time.Time,
+	log *slog.Logger,
+) (int, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	objects, err := store.List(ctx, QuarantinePrefix)
+	if err != nil {
+		return 0, err
+	}
+	nowUTC := now.UTC()
+	purged := 0
+	purgedKeys := make([]string, 0)
+	for _, obj := range objects {
+		qDate, original, ok := ParseQuarantineKey(obj.Key)
+		if !ok || !hasAnyPrefix(original, prefixes) {
+			continue
+		}
+		// 按隔离日期当天结束再加 7 天判断是否满 7 天，真实时钟与测试时钟都一致。
+		if nowUTC.Before(qDate.Add(24*time.Hour + ReconcileQuarantineKeep)) {
+			continue
+		}
+		if err := store.Remove(ctx, obj.Key); err != nil {
+			return purged, err
+		}
+		purged++
+		purgedKeys = append(purgedKeys, obj.Key)
+	}
+	if purged > 0 {
+		log.Info("purged expired quarantined objects",
+			slog.String("prefix", strings.Join(prefixes, ",")),
+			slog.Int("count", purged),
+			slog.Any("sample_keys", sampleKeys(purgedKeys, reconcileSampleLimit)),
+		)
+	}
+	return purged, nil
+}
+
+func hasAnyPrefix(key string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func sampleKeys(keys []string, limit int) []string {
+	if len(keys) <= limit {
+		return append([]string(nil), keys...)
+	}
+	return append([]string(nil), keys[:limit]...)
+}

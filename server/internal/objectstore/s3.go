@@ -90,6 +90,17 @@ func (s *S3) Put(ctx context.Context, key string, data io.Reader, info Info) err
 	return nil
 }
 
+func (s *S3) Copy(ctx context.Context, src, dst string) error {
+	_, err := s.client.CopyObject(ctx,
+		minio.CopyDestOptions{Bucket: s.bucket, Object: dst},
+		minio.CopySrcOptions{Bucket: s.bucket, Object: src},
+	)
+	if err != nil {
+		return mapNotFound(err)
+	}
+	return nil
+}
+
 func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, Info, error) {
 	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
 	if err != nil {

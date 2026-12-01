@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/devicename"
@@ -30,6 +31,11 @@ type Service struct {
 	// reconcileInterval 是后台对账的周期，由配置项
 	// ZHIXIN_BACKUP_RECONCILE_INTERVAL 设置；0 表示只在启动时跑一次。
 	reconcileInterval time.Duration
+	// reconcileEnabled 控制对账是否启用（含启动时那一次）；关闭时不扫描不移动。
+	reconcileEnabled bool
+	// hasAccounts 判断库里是否至少存在一个账号，用于防止空库误删对象存储（Z10）。
+	hasAccounts func(context.Context) (bool, error)
+	log         *slog.Logger
 }
 
 // NewService 组装备份服务。objects 与 attachmentKeys 是后台对账的两份来源，
@@ -37,13 +43,15 @@ type Service struct {
 // 对账因此没有“没有注入”的降级路径（ADR-0037）。
 func NewService(store Store, objects objectstore.Store, attachmentKeys AttachmentKeys, maxBytes int64, keep, schemaVersion int) *Service {
 	return &Service{
-		store:          store,
-		objects:        objects,
-		attachmentKeys: attachmentKeys,
-		maxBytes:       maxBytes,
-		keep:           keep,
-		schemaVersion:  schemaVersion,
-		now:            time.Now,
+		store:            store,
+		objects:          objects,
+		attachmentKeys:   attachmentKeys,
+		maxBytes:         maxBytes,
+		keep:             keep,
+		schemaVersion:    schemaVersion,
+		now:              time.Now,
+		reconcileEnabled: true,
+		log:              slog.Default(),
 	}
 }
 

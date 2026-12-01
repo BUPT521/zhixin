@@ -1069,6 +1069,33 @@ func TestQuotaOverrideIsPerAccount(t *testing.T) {
 	}
 }
 
+// TestBuildRespectsReconcileDisabled 守住 Z10 第四项：ZHIXIN_RECONCILE_ENABLED=0 时，
+// 即使对象存储里有超过宽限期的孤儿对象且库非空，服务启动时的对账也不会执行。
+func TestBuildRespectsReconcileDisabled(t *testing.T) {
+	cfg, err := config.Load(func(key string) string {
+		return map[string]string{
+			"ZHIXIN_RECONCILE_ENABLED":      "0",
+			"ZHIXIN_REGISTER_EMAIL_DOMAINS": "*",
+		}[key]
+	})
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	stores := MemoryStores(cfg, log)
+	mem := stores.Objects.(*objectstore.Memory)
+	staleKey := objectstore.BackupKey("u1", strings.Repeat("a", 32))
+	if err := mem.PutAt(context.Background(), staleKey, strings.NewReader("old"),
+		objectstore.Info{Size: 3}, time.Now().Add(-48*time.Hour)); err != nil {
+		t.Fatalf("seed stale: %v", err)
+	}
+	_ = mustBuild(t, cfg, stores, log)
+	time.Sleep(30 * time.Millisecond)
+	if _, err := mem.Stat(context.Background(), staleKey); err != nil {
+		t.Fatalf("对账开关关闭时启动不应移动或删除既有对象: %v", err)
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)

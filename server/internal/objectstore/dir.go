@@ -69,6 +69,15 @@ func (d *Dir) Put(_ context.Context, key string, data io.Reader, info Info) erro
 	return os.Rename(tmp.Name(), path)
 }
 
+func (d *Dir) Copy(ctx context.Context, src, dst string) error {
+	rc, info, err := d.Open(ctx, src)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	return d.Put(ctx, dst, rc, info)
+}
+
 func (d *Dir) Open(_ context.Context, key string) (io.ReadCloser, Info, error) {
 	path, err := d.path(key)
 	if err != nil {

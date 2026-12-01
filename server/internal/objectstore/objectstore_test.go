@@ -83,6 +83,17 @@ func testStore(t *testing.T, newStore func(t *testing.T) Store) {
 		t.Fatalf("u2 attachment should stay: %v", err)
 	}
 
+	if err := s.Copy(ctx, "attachments/u2/bb", QuarantineKey("2026-12-01", "attachments/u2/bb")); err != nil {
+		t.Fatalf("Copy: %v", err)
+	}
+	qInfo, err := s.Stat(ctx, QuarantineKey("2026-12-01", "attachments/u2/bb"))
+	if err != nil || qInfo.Size != int64(len(body)) {
+		t.Fatalf("copied quarantine object: %+v %v", qInfo, err)
+	}
+	if !errors.Is(s.Copy(ctx, "attachments/u2/missing", QuarantineKey("2026-12-01", "x")), ErrNotFound) {
+		t.Fatal("Copy of a missing source must return ErrNotFound")
+	}
+
 	if err := s.Remove(ctx, "attachments/u2/bb"); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 // 逐个核对原文与向量对象，缺一个就把那一行元数据与链接删掉。它不列目录，白天不做
 // 全量列举。
 func (c *EmbeddingCache) Reconcile(ctx context.Context, since time.Time) (int, error) {
+	if !c.reconcileEnabled {
+		return 0, nil
+	}
 	rows, err := c.store.q.EmbeddingVectorsCreatedSince(ctx, pgtype.Timestamptz{Time: since, Valid: true})
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取当天写入的嵌入条目失败: %w", err)
@@ -29,12 +33,26 @@ func (c *EmbeddingCache) Reconcile(ctx context.Context, since time.Time) (int, e
 }
 
 // ReconcileFull 是每周一次的核对：全部条目逐个核对对象，再列出 chunks/ 与
-// embeddings/ 两个前缀，删掉没有元数据的孤儿对象（要求早于宽限期，避免删掉一次
-// 还没写完的写入）。
+// embeddings/ 两个前缀，把超过宽限期且没有元数据的孤儿对象移入隔离前缀，并在满 7 天
+// 后清理（Z10）。库为空时跳过。
 func (c *EmbeddingCache) ReconcileFull(ctx context.Context) (int, error) {
+	if !c.reconcileEnabled {
+		return 0, nil
+	}
+	log := c.logger()
 	rows, err := c.store.q.AllEmbeddingVectors(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取全部嵌入条目失败: %w", err)
+	}
+	if len(rows) == 0 {
+		hasUsers, err := c.store.HasAnyUser(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("pg: 核对账号表是否为空失败: %w", err)
+		}
+		if !hasUsers {
+			log.Warn("skipping object reconcile: database is empty", slog.String("scope", "embedding_pool"))
+			return 0, nil
+		}
 	}
 	keys := make([]vectorKey, 0, len(rows))
 	known := make(map[string]bool, 2*len(rows))
@@ -51,16 +69,19 @@ func (c *EmbeddingCache) ReconcileFull(ctx context.Context) (int, error) {
 	if err != nil {
 		return removed, err
 	}
-	cutoff := time.Now().UTC().Add(-cacheReconcileGrace)
+	now := c.now().UTC()
+	cutoff := now.Add(-cacheReconcileGrace)
 	orphans := 0
 	for _, prefix := range []string{objectstore.ChunkObjectPrefix, objectstore.EmbeddingObjectPrefix} {
-		count, err := c.removeOrphanObjects(ctx, prefix, known, cutoff)
+		count, err := objectstore.QuarantineOrphans(ctx, c.store.objects, prefix, known, cutoff, now, log)
 		orphans += count
 		if err != nil {
 			return removed + orphans, err
 		}
 	}
-	return removed + orphans, nil
+	purged, err := objectstore.PurgeQuarantine(ctx, c.store.objects,
+		[]string{objectstore.ChunkObjectPrefix, objectstore.EmbeddingObjectPrefix}, now, log)
+	return removed + orphans + purged, err
 }
 
 // cacheReconcileGrace 是遗留对象要超过多久才会被对账删除。写入先写对象、后写
@@ -128,27 +149,4 @@ func (c *EmbeddingCache) objectsPresent(ctx context.Context, key vectorKey) (boo
 		}
 	}
 	return true, nil
-}
-
-// removeOrphanObjects 删掉 prefix 下不在 known 里、且写入时间早于 cutoff 的对象。
-// 写入时间缺失时不动：没有时间就证明不了它超过宽限期，宁可留着。
-func (c *EmbeddingCache) removeOrphanObjects(ctx context.Context, prefix string, known map[string]bool, cutoff time.Time) (int, error) {
-	objects, err := c.store.objects.List(ctx, prefix)
-	if err != nil {
-		return 0, fmt.Errorf("pg: 列出嵌入对象失败: %w", err)
-	}
-	removed := 0
-	for _, obj := range objects {
-		if known[obj.Key] {
-			continue
-		}
-		if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) {
-			continue
-		}
-		if err := c.store.objects.Remove(ctx, obj.Key); err != nil {
-			return removed, fmt.Errorf("pg: 删除孤儿嵌入对象失败: %w", err)
-		}
-		removed++
-	}
-	return removed, nil
 }

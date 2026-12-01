@@ -169,6 +169,11 @@ func (s *Store) UserByID(ctx context.Context, id string) (auth.User, error) {
 	}, nil
 }
 
+// HasAnyUser 报告库里是否至少有一个账号，供对象对账空库保护使用。
+func (s *Store) HasAnyUser(ctx context.Context) (bool, error) {
+	return s.q.HasAnyUser(ctx)
+}
+
 func (s *Store) UserByIdentifier(ctx context.Context, kind, identifier string) (auth.User, error) {
 	row, err := s.q.UserByIdentifier(ctx, db.UserByIdentifierParams{Kind: kind, Identifier: identifier})
 	if errors.Is(err, pgx.ErrNoRows) {

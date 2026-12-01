@@ -326,3 +326,7 @@ WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 -- name: PruneRevokedApiKeys :execrows
 DELETE FROM api_key
 WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(revoked_before);
+
+-- 对账空库保护：只判断库里是否至少存在一个账号，避免空库或连错库时误移对象存储。
+-- name: HasAnyUser :one
+SELECT EXISTS (SELECT 1 FROM app_user)::boolean;

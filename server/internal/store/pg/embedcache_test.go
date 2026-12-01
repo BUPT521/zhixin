@@ -286,10 +286,11 @@ func TestPostgresEmbeddingPoolReconcile(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	h1, h2 := cacheHash(1), cacheHash(2)
-	if err := cache.Put(ctx, "u1", "m", []llmproxy.CachedVector{
-		cacheItem(h1, "one", 2, 1),
-		cacheItem(h2, "two", 2, 2),
-	}, 0); err != nil {
+	items := []llmproxy.CachedVector{cacheItem(h1, "one", 2, 1), cacheItem(h2, "two", 2, 2)}
+	for i := 3; i <= 21; i++ {
+		items = append(items, cacheItem(cacheHash(i), fmt.Sprintf("item-%d", i), 2, byte(i)))
+	}
+	if err := cache.Put(ctx, "u1", "m", items, 0); err != nil {
 		t.Fatalf("put: %v", err)
 	}
 	// 删掉一条的原文对象：对账按“对象不齐”删掉这一行。
@@ -300,10 +301,10 @@ func TestPostgresEmbeddingPoolReconcile(t *testing.T) {
 	if err != nil || removed != 1 {
 		t.Fatalf("当天对账应删一条：%d %v", removed, err)
 	}
-	if n := vectorRows(t, st); n != 1 {
-		t.Fatalf("对账之后应剩一条：%d", n)
+	if n := vectorRows(t, st); n != 20 {
+		t.Fatalf("对账之后应剩 20 条：%d", n)
 	}
-	// 早于宽限期、没有元数据的孤儿对象在每周的全量对账里删掉。
+	// 早于宽限期、没有元数据的孤儿对象在每周的全量对账里移入隔离区（1 / 21 <= 5%）。
 	mem, ok := st.objects.(*objectstore.Memory)
 	if !ok {
 		t.Fatalf("测试库应使用内存对象存储")
@@ -316,10 +317,59 @@ func TestPostgresEmbeddingPoolReconcile(t *testing.T) {
 		t.Fatalf("全量对账：%v", err)
 	}
 	if statObject(t, st, orphan) {
-		t.Fatal("超过宽限期的孤儿对象应删掉")
+		t.Fatal("超过宽限期的孤儿对象应从原前缀移走")
+	}
+	qKey := objectstore.QuarantineKey(time.Now().UTC().Format("2006-01-02"), orphan)
+	if !statObject(t, st, qKey) {
+		t.Fatalf("孤儿对象应移入隔离区 %s", qKey)
 	}
 	if rows, err := cache.Lookup(ctx, "m", []string{h2}); err != nil || len(rows) != 1 {
 		t.Fatalf("全量对账不应误删正常的条目：%d %v", len(rows), err)
+	}
+}
+
+// TestPostgresEmbeddingPoolReconcileProtections 守住 Z10 在嵌入池对账上的保护：
+// 空库不删、超 5% 上限不移动、隔离区满 7 天后清理、开关关闭时不运行。
+func TestPostgresEmbeddingPoolReconcileProtections(t *testing.T) {
+	st := newTestStore(t)
+	cache := NewEmbeddingCache(st)
+	ctx := context.Background()
+	mem := st.objects.(*objectstore.Memory)
+	day0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return day0 }
+
+	orphan := objectstore.EmbeddingKey("m", cacheHash(77))
+	if err := mem.PutAt(ctx, orphan, bytes.NewReader([]byte{1, 2}), objectstore.Info{Size: 2}, day0.Add(-2*time.Hour)); err != nil {
+		t.Fatalf("put orphan: %v", err)
+	}
+	// 空库跳过。
+	if n, err := cache.ReconcileFull(ctx); err != nil || n != 0 || !statObject(t, st, orphan) {
+		t.Fatalf("空库应跳过嵌入池对账: n=%d err=%v exists=%v", n, err, statObject(t, st, orphan))
+	}
+
+	// 有账号但 1 个孤儿占 100% > 5%，应拦截不移动。
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "embcap@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	if n, err := cache.ReconcileFull(ctx); err != nil || n != 0 || !statObject(t, st, orphan) {
+		t.Fatalf("超过 5%% 应拦截: n=%d err=%v exists=%v", n, err, statObject(t, st, orphan))
+	}
+
+	// 开关关闭时跳过。
+	cache.SetReconcileEnabled(false)
+	qKey := objectstore.QuarantineKey("2026-12-01", orphan)
+	if err := mem.PutAt(ctx, qKey, bytes.NewReader([]byte{1, 2}), objectstore.Info{Size: 2}, day0); err != nil {
+		t.Fatalf("put quarantine: %v", err)
+	}
+	cache.now = func() time.Time { return day0.Add(8 * 24 * time.Hour) }
+	if n, err := cache.ReconcileFull(ctx); err != nil || n != 0 || !statObject(t, st, qKey) {
+		t.Fatalf("开关关闭不应清理隔离区: n=%d err=%v", n, err)
+	}
+
+	// 开关开启且满 7 天时清理隔离区。
+	cache.SetReconcileEnabled(true)
+	if n, err := cache.ReconcileFull(ctx); err != nil || n != 1 || statObject(t, st, qKey) {
+		t.Fatalf("满 7 天应清理隔离区对象: n=%d err=%v", n, err)
 	}
 }
 

@@ -36,6 +36,9 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.RegisterEmailDomains) != 1 || cfg.RegisterEmailDomains[0] != "bupt.cn" {
 		t.Fatalf("内测期间注册默认只允许 bupt.cn，得到 %v", cfg.RegisterEmailDomains)
 	}
+	if !cfg.ReconcileEnabled {
+		t.Fatal("ZHIXIN_RECONCILE_ENABLED 默认应开启")
+	}
 }
 
 func TestLoadRegisterEmailDomains(t *testing.T) {
@@ -110,6 +113,7 @@ func TestLoadRequiresAccessShorterThanRefresh(t *testing.T) {
 func TestLoadRejectsNonBooleanSwitch(t *testing.T) {
 	for _, key := range []string{
 		"ZHIXIN_SYNC_COMPACT",
+		"ZHIXIN_RECONCILE_ENABLED",
 		"ZHIXIN_APPLY_SCHEMA",
 		"ZHIXIN_S3_USE_SSL",
 		"ZHIXIN_MAIL_LOG",

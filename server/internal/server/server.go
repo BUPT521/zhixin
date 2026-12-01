@@ -293,10 +293,16 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 	syncHandler := syncsvc.NewHandler(syncSvc, log, syncsvc.MaxRequestBytes)
 
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
-	// 删掉库里查不到、且写于一小时之前的遗留字节（ADR-0037）。attachments/ 与
-	// backups/ 共用这份对象存储，附件侧同样按 attachment 表对账。
+	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
 	backupSvc := backup.NewService(st.Backups, st.Objects, st.Blobs, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
 	backupSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
+	backupSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
+	backupSvc.SetLogger(log)
+	if checker, ok := st.Auth.(interface {
+		HasAnyUser(context.Context) (bool, error)
+	}); ok {
+		backupSvc.SetAccountChecker(checker.HasAnyUser)
+	}
 	backupHandler := backup.NewHandler(backupSvc, log)
 
 	// 账号附件总量上限必须显式设置，否则只受单附件上限约束。
@@ -402,11 +408,14 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
 		// 嵌入池的对账：每小时只比当天写入的范围，全量列举放在每周（ADR-0030
-		// 实施方案第 5 节第 7 条）。进程内的内存实现没有对象存储，因此只在实现
-		// 提供这两个方法时启动。
-		if cache, ok := st.Cache.(embeddingCacheReconciler); ok {
-			go reconcileEmbeddingCacheHourly(ctx, cache, cfg.Location, log)
-			go reconcileEmbeddingCacheWeekly(ctx, cache, log)
+		// 实施方案第 5 节第 7 条）；受 ZHIXIN_RECONCILE_ENABLED 总开关控制（Z10）。
+		if cfg.ReconcileEnabled {
+			if cache, ok := st.Cache.(embeddingCacheReconciler); ok {
+				go reconcileEmbeddingCacheHourly(ctx, cache, cfg.Location, log)
+				go reconcileEmbeddingCacheWeekly(ctx, cache, log)
+			}
+		} else {
+			log.Info("embedding pool reconcile disabled")
 		}
 	}
 

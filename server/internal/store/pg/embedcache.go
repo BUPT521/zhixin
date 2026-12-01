@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -24,12 +25,30 @@ type EmbeddingCache struct {
 	store *Store
 	// limit 是实例级的池字节上限，由 llmproxy 装配时经 SetEmbeddingCacheLimit
 	// 注入一次，运行期间不再修改，因此不加锁。
-	limit int64
+	limit            int64
+	reconcileEnabled bool
+	now              func() time.Time
 }
 
 // NewEmbeddingCache 建立共享嵌入池；对象存储与 Store 用的是同一份，装配处保证
 // 两者都指向同一个 bucket。它不访问网络，连通性由 Store 的 Ping 负责。
-func NewEmbeddingCache(store *Store) *EmbeddingCache { return &EmbeddingCache{store: store} }
+func NewEmbeddingCache(store *Store) *EmbeddingCache {
+	return &EmbeddingCache{
+		store:            store,
+		reconcileEnabled: true,
+		now:              time.Now,
+	}
+}
+
+// SetReconcileEnabled 控制嵌入池对账开关（Z10），默认开启。
+func (c *EmbeddingCache) SetReconcileEnabled(on bool) { c.reconcileEnabled = on }
+
+func (c *EmbeddingCache) logger() *slog.Logger {
+	if c.store != nil && c.store.log != nil {
+		return c.store.log
+	}
+	return slog.Default()
+}
 
 var (
 	_ llmproxy.EmbeddingCache = (*EmbeddingCache)(nil)

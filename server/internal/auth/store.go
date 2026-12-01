@@ -286,6 +286,13 @@ func (m *MemoryStore) UserByID(_ context.Context, id string) (User, error) {
 	return u, nil
 }
 
+// HasAnyUser 报告内存存储里是否至少有一个账号，供对象对账空库保护使用。
+func (m *MemoryStore) HasAnyUser(_ context.Context) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.users) > 0, nil
+}
+
 func (m *MemoryStore) UserByIdentifier(_ context.Context, kind, identifier string) (User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

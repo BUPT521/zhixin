@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,8 @@ const (
 	ChunkObjectPrefix = "chunks/"
 	// EmbeddingObjectPrefix 是嵌入池里向量对象共用的键前缀（ADR-0030）。
 	EmbeddingObjectPrefix = "embeddings/"
+	// QuarantinePrefix 是对象对账把待删遗留对象移入隔离区时使用的键前缀（Z10）。
+	QuarantinePrefix = "quarantine/"
 )
 
 // BackupKey 是整库备份在对象存储里的键：backups/<账号>/<id>.zip。
@@ -78,10 +81,34 @@ func EmbeddingPrefix(model string) string {
 	return EmbeddingObjectPrefix + model + "/"
 }
 
+// QuarantineKey 返回遗留对象移入隔离区之后的对象键：quarantine/<日期>/<原键>。
+func QuarantineKey(date, key string) string {
+	return QuarantinePrefix + date + "/" + strings.TrimPrefix(key, "/")
+}
+
+// ParseQuarantineKey 解析隔离区对象键，返回隔离日期与原始对象键。
+func ParseQuarantineKey(key string) (time.Time, string, bool) {
+	rest, ok := strings.CutPrefix(key, QuarantinePrefix)
+	if !ok {
+		return time.Time{}, "", false
+	}
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 || slash+1 >= len(rest) {
+		return time.Time{}, "", false
+	}
+	day, err := time.Parse("2006-01-02", rest[:slash])
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	return day.UTC(), rest[slash+1:], true
+}
+
 // Store 是三种实现共用的接口。
 type Store interface {
 	// Put 写入一个对象，Info.Size 必须等于 data 的字节数。
 	Put(ctx context.Context, key string, data io.Reader, info Info) error
+	// Copy 把 src 指向的对象复制到 dst；src 不存在时返回 ErrNotFound。
+	Copy(ctx context.Context, src, dst string) error
 	// Open 返回对象内容与元数据；不存在时返回 ErrNotFound。
 	Open(ctx context.Context, key string) (io.ReadCloser, Info, error)
 	// Stat 只取元数据；不存在时返回 ErrNotFound。

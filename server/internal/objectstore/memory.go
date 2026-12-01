@@ -31,6 +31,22 @@ func (m *Memory) Put(ctx context.Context, key string, data io.Reader, info Info)
 	return m.PutAt(ctx, key, data, info, time.Now())
 }
 
+func (m *Memory) Copy(_ context.Context, src, dst string) error {
+	if dst == "" {
+		return errors.New("objectstore: 键为空")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	it, ok := m.items[src]
+	if !ok {
+		return ErrNotFound
+	}
+	copied := make([]byte, len(it.data))
+	copy(copied, it.data)
+	m.items[dst] = memObject{data: copied, modTime: time.Now()}
+	return nil
+}
+
 // PutAt 写入对象并把修改时间设成 at，供测试构造“早先写入”的遗留对象。正常
 // 写入用 Put，修改时间是写入的那一刻；对账按这个时间判断宽限期。
 func (m *Memory) PutAt(_ context.Context, key string, data io.Reader, info Info, at time.Time) error {

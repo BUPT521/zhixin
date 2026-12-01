@@ -415,6 +415,18 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID string) error {
 	return err
 }
 
+const hasAnyUser = `-- name: HasAnyUser :one
+SELECT EXISTS (SELECT 1 FROM app_user)::boolean
+`
+
+// 对账空库保护：只判断库里是否至少存在一个账号，避免空库或连错库时误移对象存储。
+func (q *Queries) HasAnyUser(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAnyUser)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const identitiesByUser = `-- name: IdentitiesByUser :many
 SELECT id, user_id, kind, identifier, verified_at, created_at
 FROM user_identity

@@ -79,9 +79,12 @@ type Config struct {
 	// BackupsKept is how many snapshots are retained per account.
 	BackupsKept int
 	// BackupReconcileInterval 是对象存储对账的周期：列出 backups/ 下的对象，
-	// 库里找不到对应元数据的遗留字节删掉（ADR-0037）。设 0 表示只在启动时对账
-	// 一次，之后不再重跑。
+	// 库里找不到对应元数据的遗留字节移入隔离区（ADR-0037、Z10）。设 0 表示只在启动
+	// 时对账一次，之后不再重跑；彻底关闭（含启动那一次）使用 ReconcileEnabled。
 	BackupReconcileInterval time.Duration
+	// ReconcileEnabled 控制后台对象存储对账是否启用（含启动时那一次与周期任务，
+	// 涵盖备份/附件与嵌入池），默认开启（Z10）。
+	ReconcileEnabled bool
 	// BlobDir is the local directory for backup and attachment bytes. Used
 	// when S3 is not configured.
 	BlobDir string
@@ -403,6 +406,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SyncDeviceActive:          dur("ZHIXIN_SYNC_DEVICE_ACTIVE", "720h"),
 		BackupsKept:               int(num("ZHIXIN_BACKUPS_KEPT", "5")),
 		BackupReconcileInterval:   nonnegDur("ZHIXIN_BACKUP_RECONCILE_INTERVAL", "24h"),
+		ReconcileEnabled:          boolean("ZHIXIN_RECONCILE_ENABLED", "1"),
 		BlobDir:                   get("ZHIXIN_BLOB_DIR", "data/blobs"),
 		ApplySchema:               boolean("ZHIXIN_APPLY_SCHEMA", "0"),
 		S3: objectstore.S3Config{
