@@ -10,11 +10,11 @@
 
 2026-11-20 的加固轮次补上了四处写路径的窗口：嵌入缓存按账号记代次，清除云端数据之后，清除之前发出的嵌入请求写不回旧向量；刷新令牌的轮换与重放记录在同一个事务或同一把锁里完成；备份与附件对象每小时窗口之外由后台对账清理没有元数据的遗留字节；注册增加实例级上限，超过保留期仍没有任何已验证登录方式的账号由每日清理删除。取舍与代价见 [ADR-0037](../docs/adr/0037-遗留写路径与公开入口的加固.md)。
 
-`schema.sql` 在 2026-11-17 增加了 `auth_code` 表与 `app_user.email_verified_at`，在 2026-11-18 增加了 `feedback`、`user_active`、`install_active` 与 `llm_quota` 四张表，同日的加固轮次又增加了 `attachment`、`user_purge` 与 `session_refresh_used` 三张表与相应索引（`user_purge` 已在 schema 32 删除，见下文）。模型路由增加了 `llm_provider`、`llm_model` 与 `llm_route`，并按用途记录 `llm_usage` 与额度覆盖值，用途见[表结构](#表结构)。开发阶段不写迁移（[ADR-0001](../docs/adr/0001-开发阶段不向下兼容.md)），已有实例按当前 `schema.sql` 重建库；当时实例里只有联调数据。2026-11-19 又增加了 `embedding_cache` 表，保存按账号隔离的嵌入向量缓存（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 第一步）。2026-11-20 增加 `llm_instance_usage`，把实例当天的模型用量从账号用量里分出来，删号不再减少实例预算（[ADR-0036](../docs/adr/0036-实例模型预算与账号用量分开.md)）。同日还增加 `embedding_cache_generation`，记录每个账号的缓存代次，清空云端数据时加一，清除之前发出的嵌入请求因此写不回旧向量（[ADR-0037](../docs/adr/0037-遗留写路径与公开入口的加固.md)）。2026-11-20 又把账号与登录方式拆开：`app_user` 只保留 `id`、`password_hash` 与 `created_at`，邮箱移进新表 `user_identity`，`auth_code` 的主键换成（用途，kind，identifier）且 `user_id` 允许为空（[ADR-0038](../docs/adr/0038-账号与登录方式分开.md)）。2026-11-27 增加 `llm_settlement_failure`，保存结算失败、等待退回预留的记录，它只在失败之后短暂存在（[ADR-0086](../docs/adr/0086-结算失败的预留退回.md)）。同一天的服务端审查删除三列只写不读的字段：`session_refresh_used.replaced_access_hash`、`install_active.app_version` 与 `install_active.platform`，按 [ADR-0057](../docs/adr/0057-服务端改表清空重建.md) 重建库，内测账号需要重新注册。
+`schema.sql` 在 2026-11-17 增加了 `auth_code` 表与 `app_user.email_verified_at`，在 2026-11-18 增加了 `feedback`、`user_active`、`install_active` 与 `llm_quota` 四张表，同日的加固轮次又增加了 `attachment`、`user_purge` 与 `session_refresh_used` 三张表与相应索引（`user_purge` 已在 schema 32 删除，见下文）。模型路由增加了 `llm_provider`、`llm_model` 与 `llm_route`，并按用途记录 `llm_usage` 与额度覆盖值，用途见[表结构](#表结构)。开发阶段不写迁移（[ADR-0001](../docs/adr/0001-开发阶段不向下兼容.md)），已有实例按当前 `schema.sql` 重建库；当时实例里只有联调数据。2026-11-19 又增加了 `embedding_cache` 表，保存按账号隔离的嵌入向量缓存（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 第一步）。2026-11-20 增加 `llm_instance_usage`，把实例当天的模型用量从账号用量里分出来，删号不再减少实例预算（[ADR-0036](../docs/adr/0036-实例模型预算与账号用量分开.md)）。同日还增加 `embedding_cache_generation`，记录每个账号的缓存代次，清空云端数据时加一，清除之前发出的嵌入请求因此写不回旧向量（[ADR-0037](../docs/adr/0037-遗留写路径与公开入口的加固.md)）。2026-11-20 又把账号与登录方式拆开：`app_user` 只保留 `id`、`password_hash` 与 `created_at`，邮箱移进新表 `user_identity`，`auth_code` 的主键换成（用途，kind，identifier）且 `user_id` 允许为空（[ADR-0038](../docs/adr/0038-账号与登录方式分开.md)）。2026-11-27 增加 `llm_settlement_failure`，保存结算失败、等待退回预留的记录，它只在失败之后短暂存在（[ADR-0086](../docs/adr/0086-结算失败的预留退回.md)）。同一天的服务端审查删除三列只写不读的字段：`session_refresh_used.replaced_access_hash`、`install_active.app_version` 与 `install_active.platform`，按 [ADR-0057](../docs/adr/0057-服务端改表清空重建.md) 重建库，内测账号需要重新注册。2026-12-01 的 schema 34 把嵌入缓存从按账号隔离的一行向量换成共享池：删除 `embedding_cache`，新增 `embedding_vector`、`embedding_cache_link` 与 `embedding_cache_usage`，原文与向量改存对象存储，查找按池返回、上限改为实例级（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 决定第 3 条与实施方案第 5 节）。这次同样按 ADR-0057 停服重建库、不写迁移，全部内测账号需要重新注册，客户端随契约版本 34 一起升级。
 
 模型代理按优先级与权重从多个来源选择路由，嵌入接口按路由配置拆批，聊天与嵌入分别记用量，共用账号额度。模型来源与路由可在[管理后台](#管理后台)配置，取舍见 [ADR-0029](../docs/adr/0029-模型来源路由与嵌入代理.md)。
 
-服务端按 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 的第一步实现了嵌入向量缓存与查找接口：检索索引仍由客户端维护，服务端只承担“模型与文本到向量”这一层，换机、索引重建与切换模型时先查缓存、只补算未命中的片段。`POST /v1/llm/embeddings/lookup` 按账号与对外模型返回已经算过的向量，`POST /v1/llm/embeddings` 带 `X-Zhixin-Embedding-Cache: 1` 时写入缓存；缓存按账号隔离、有字节上限，随清除云端数据与删除账号一起删除。2026-12-01 决定把缓存改成共享池加账号链接，表结构与代码尚未改动，口径见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 决定第 3 条。客户端已于同日接入：索引刷新先按 SHA-256 归并相同片段，再调查找接口取回命中的向量，只嵌入未命中的部分；写缓存标记只在登录且自动同步开启时带上。旧版客户端不调用查找接口，行为不变。
+服务端按 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实现了嵌入向量缓存与查找接口：检索索引仍由客户端维护，服务端只承担“模型与文本到向量”这一层，换机、索引重建与切换模型时先查池、只补算未命中的片段。`POST /v1/llm/embeddings/lookup` 按对外模型返回池里已有的向量，`POST /v1/llm/embeddings` 带 `X-Zhixin-Embedding-Cache: 1` 时写入池；池按文本哈希共享，账号维度只留链接，同一段文本只存一份原文与一份向量，查找不按账号过滤，上限是整个实例的字节数，清除云端数据与删除账号时先删链接、再回收只被它用过的条目。客户端已于同日接入：索引刷新先按 SHA-256 归并相同片段，再调查找接口取回命中的向量，只嵌入未命中的部分；写缓存标记只在登录且自动同步开启时带上。旧版客户端不调用查找接口，行为不变。
 
 CI 使用临时 PostgreSQL 实例执行服务端存储测试；在开发机上可以设置 `ZHIXIN_TEST_DATABASE_URL` 执行同一组用例，连接串须指向允许重建表的专用测试库。
 
@@ -50,17 +50,17 @@ go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
 | `user_identity` | 账号的登录方式：邮箱现在唯一在用的种类，手机号与微信的位置已经留好 | `user_id` 外键级联删除，`kind` 的 check 约束为 `email`、`phone`、`wechat`，`identifier` 是规范化之后的值，`verified_at` 为空表示还没有确认；`(kind, identifier)` 唯一，一条联系方式只能属于一个账号；`(user_id, created_at)` 支撑账号页按顺序列出 |
 | `auth_code` | 按登录方式保存的验证码，确认登录方式与找回密码共用 | 主键（用途，kind，identifier），`user_id` 外键可空且删号时级联删除，只存 HMAC-SHA256；用途的 check 约束为 `verify_contact` 与 `reset_password` |
 
-2026-11-20 的加固轮次增加 `embedding_cache_generation`：每个账号一行缓存代次，清空云端数据时加一，嵌入请求在写入事务里比较代次，清除之前发出的请求因此写不回旧向量（[ADR-0037](../docs/adr/0037-遗留写路径与公开入口的加固.md)）。
+2026-11-20 的加固轮次增加 `embedding_cache_generation`：每个账号一行缓存代次，清空云端数据时加一，嵌入请求在写入事务里比较代次，清除之前发出的请求因此写不回链接（[ADR-0037](../docs/adr/0037-遗留写路径与公开入口的加固.md)）。
 
-2026-11-19 增加了 `embedding_cache` 表，保存按账号隔离的嵌入向量缓存（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md)）：
+2026-11-19 增加了 `embedding_cache` 表，保存按账号隔离的嵌入向量缓存；2026-12-01 的 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 决定第 3 条把缓存改成共享池，schema 34 起是三张表，向量本体与原文在对象存储里：
 
 | 表 | 用途 | 关键列与约束 |
 |---|---|---|
-| `embedding_cache` | 嵌入向量缓存，消除换机、索引重建与切换模型时的重复嵌入；属于派生数据，可以从业务库与嵌入服务重建，不进入数据包与整库备份 | `user_id` 外键级联删除，`model` 是对外模型名，`text_hash` 是片段文本的 SHA-256 小写十六进制，`dim` 与 `vector`（FP16 小端序）按长度 CHECK 绑定，主键 `(user_id, model, text_hash)`；`(user_id, last_used_at)` 支撑每账号的字节上限淘汰，`model` 上的索引支撑删模型时清理 |
+| `embedding_vector` | 共享嵌入池的元数据：一段文本在同一个对外模型下只有一行，查找按池返回、不按账号过滤；属于派生数据，可以从业务库与嵌入服务重建，不进入数据包与整库备份 | 主键 `(model, text_hash)`，`model` 是对外模型名，`text_hash` 是片段文本的 SHA-256 小写十六进制，`dim` 是向量分量数，`bytes` 是原文对象与向量对象的字节合计，`created_at` 与 `last_used_at`；`(last_used_at)` 支撑实例级上限淘汰 |
+| `embedding_cache_link` | 账号与池里条目的链接：哪个账号存过哪一段文本；查找不读它，它只服务于删除与回收 | `user_id` 外键级联删除，主键 `(user_id, model, text_hash)`，`created_at`；`(model, text_hash)` 支撑清除账号之后回收没有链接的条目 |
+| `embedding_cache_usage` | 按自然日与对外模型汇总的查找命中与写入计数，和路由用量同一个出口；不含账号、文本与哈希 | 主键 `(day, model)`，`hits` 与 `writes` 累加，删号与清空云端数据都不减少它 |
 
-`embedding_cache` 的表与索引同样以 `schema.sql` 为准；它不属于业务数据，重建库之后客户端重新查缓存、补算未命中的片段即可。
-
-2026-12-01 决定把这张表拆成 `embedding_vector`（只存模型、哈希、维度、字节数与 `last_used_at`）与账号链接表 `embedding_cache_link`：原文写对象存储的 `chunks/<文本哈希>`，向量写 `embeddings/<对外模型>/<哈希前两位>/<文本哈希>`，同一段文本只有一份原文与一份向量，链接表只记哪个账号存过，查找按池返回、上限改为实例级，删除账号时先删链接、再回收没有别的链接的对象。表结构随下一次 schema 变化实施（现在是 schema 33），清单见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实施方案第 5 节。
+这三张表的索引同样以 `schema.sql` 为准；池不属于业务数据，重建库之后客户端重新查池、补算未命中的片段即可。原文写对象存储的 `chunks/<文本哈希>`，向量写 `embeddings/<对外模型>/<哈希前两位>/<文本哈希>`，与备份、附件同一个 bucket，对象私有，服务端读写走内网端点；附件仍按账号存放，不复制进池。写入只在带 `X-Zhixin-Embedding-Cache: 1` 时发生：嵌入成功之后先写原文（已存在则跳过）与向量对象，再在同一个事务里写元数据与链接，重复写入不覆盖已有的向量。上限按元数据里的 `bytes` 求和，由实例级的 `ZHIXIN_LLM_EMBEDDING_CACHE_BYTES` 控制，默认 8 GiB，超出时按 `last_used_at` 删除最久未用的条目与对象。对账每小时只比当天写入的范围，每周做一次全量列举，沿用备份对账的宽限期与写法。查找先一条 SQL 取出命中的元数据与字节数，再按哈希 32 并发打开对象；对象缺失按未命中处理，并删掉那一行元数据与链接。
 
 `llm_route_usage` 按自然日、用途、对外模型、来源编号和来源侧模型名保存统计计数，其中估算 Token 记的是没有来源用量、按输入与已转出输出估算的部分，只用于统计，不参与扣减，字段中没有账号标识或请求内容。2026-11-24 为缓存命中统计增加两列：`input_tokens` 是来源报告的输入量之和，`cached_tokens` 是其中命中上游上下文缓存的部分，来自 Responses 的 `usage.input_tokens_details.cached_tokens`；没有报告输入量的请求这两列为 0，计算命中占比时按有数据的请求单独汇总（方案第 7 节）。2026-11-26 再加八列，同一组数字按这次请求实际执行的第一条路由与前面尝试失败后接手的路由分成两栏：`first_input_tokens`、`first_cached_tokens`、`failover_input_tokens`、`failover_cached_tokens` 是两栏的输入量与命中量，`first_input_reports`、`first_cached_reports`、`failover_input_reports`、`failover_cached_reports` 是两栏的上报条数。上报条数用来分开“来源报了 0”与“来源没有给这个字段”，前者是这次确实没有命中，后者只是这次拿不到命中数据，两者的差额在后台显示为缺报，命中率与上报覆盖率因此各算一套，不会把缺报读成零命中。`input_tokens` 与 `cached_tokens` 仍是两栏之和。已有实例需要按当前 `schema.sql` 重建库，步骤见[运维手册](运维手册.md#49-自动部署与回滚) 与 [ADR-0057](../docs/adr/0057-服务端改表清空重建.md)。
 
@@ -105,6 +105,8 @@ go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
 | 表 | 用途 | 关键列与约束 |
 |---|---|---|
 | `llm_charge_pending` | 结算之后还没有申请核销的用量：每十分钟一次的补查按它重新申请，当天已申请的积分追平之后删除这一行 | 主键 `(user_id, day)`，同一个账号同一天只有一行；`user_id` 外键级联删除，`chargeable_tokens` 是当天累计超出免费额度的计费 token，只增不减；`created_at` 支撑补查按时间取一批，超过七天还没有收齐的行删掉并记一条日志 |
+
+2026-12-01 的 schema 34 把嵌入缓存换成共享池的三张表（`embedding_vector`、`embedding_cache_link` 与 `embedding_cache_usage`，见上文），服务端共 32 张表、19 个索引；按 [ADR-0057](../docs/adr/0057-服务端改表清空重建.md) 停服重建库、不写迁移，步骤见[运维手册](运维手册.md#49-自动部署与回滚)。
 
 ## 目录
 
@@ -233,9 +235,9 @@ server/
 
 嵌入走 `POST /v1/llm/embeddings`，请求与响应是 OpenAI 的格式，`input` 只接受字符串或字符串数组，单次最多 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条，客户端在语义索引页选“知新服务”时，`RemoteEmbeddingClient` 每次请求前取 `<服务地址>/v1/llm` 与当前访问令牌，模型从列表里 `kind` 为 `embedding` 的项中选。路由的 `max_batch` 大于 0 时，服务端按条数拆批，普通请求同时最多发出四批，试探时逐批发出，最后按原顺序合并并从 0 连续编号。一批出现可重试故障时，下一条路由重新执行整次请求，因此每次请求的向量都来自同一条路由。配置了维度时逐条核对向量长度，返回维度不符按路由故障处理，客户端请求的 `dimensions` 与配置不一致时返回 400。`GET /v1/llm/models` 的每一项带 `kind`（`chat` 或 `embedding`），嵌入模型配置了维度时带 `dimensions`。
 
-嵌入只有一个来源，文档向量与查询向量都从这里计算，客户端不在本地计算任何向量（[ADR-0049](../docs/adr/0049-嵌入统一走百炼与查询向量也走云端.md)）。第一套实例的来源是阿里云百炼的 `BAAI/bge-m3`，在管理后台按下面的口径建一次即可：来源基础地址填百炼的 OpenAI 兼容端点，对外模型名写 `zhixin-embedding`（客户端默认取这个名字，与聊天模型 `zhixin-chat` 同一套命名），`kind` 选 `embedding`，`dimensions` 填 1024，路由的上游模型名与每批条数按来源侧的模型名与限额填写。对外模型名在所有客户端上统一，客户端的索引键与 `embedding_cache` 都以它为准，改名等于换一个向量空间，索引与缓存都不会命中。同一个对外模型下如果再加备用路由，也只能指向 bge-m3 的同一权重部署，服务端只核对维度、核对不了向量空间；混入别的模型或精调版本会让同一个索引里出现两套空间的向量，排序会错但不报错。具体步骤写在[运维手册](运维手册.md#5-常用操作)。
+嵌入只有一个来源，文档向量与查询向量都从这里计算，客户端不在本地计算任何向量（[ADR-0049](../docs/adr/0049-嵌入统一走百炼与查询向量也走云端.md)）。第一套实例的来源是阿里云百炼的 `BAAI/bge-m3`，在管理后台按下面的口径建一次即可：来源基础地址填百炼的 OpenAI 兼容端点，对外模型名写 `zhixin-embedding`（客户端默认取这个名字，与聊天模型 `zhixin-chat` 同一套命名），`kind` 选 `embedding`，`dimensions` 填 1024，路由的上游模型名与每批条数按来源侧的模型名与限额填写。对外模型名在所有客户端上统一，客户端的索引键与嵌入池里的对象键都以它为准，改名等于换一个向量空间，索引与池都不会命中。同一个对外模型下如果再加备用路由，也只能指向 bge-m3 的同一权重部署，服务端只核对维度、核对不了向量空间；混入别的模型或精调版本会让同一个索引里出现两套空间的向量，排序会错但不报错。具体步骤写在[运维手册](运维手册.md#5-常用操作)。
 
-嵌入向量另有按账号隔离的缓存，目的是消除换机、索引重建与模型在 A、B 之间切换时的重复嵌入与费用（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 决定第 2、3 条）。客户端在自动同步开启、且这次是索引刷新时，给 `POST /v1/llm/embeddings` 带 `X-Zhixin-Embedding-Cache: 1`，服务端在嵌入成功之后按每条输入的 SHA-256 写进 `embedding_cache`，重复写入不覆盖已有的行；检索查询的嵌入不带这个头，未登录与同步关闭的用户因此不会留下派生数据；客户端没有其他嵌入来源，本机哈希不联网也不经过服务端。索引刷新先调 `POST /v1/llm/embeddings/lookup`，请求体是 `model` 与 `hashes`（UTF-8 字节的 SHA-256 小写十六进制，单次最多 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条）；命中返回小端序 FP16 的 base64 向量与 `dimensions`，全部未命中时 `vectors` 为空数组、不是错误，查找不消耗额度、不写 `llm_usage`。缓存随 `DELETE /v1/cloud` 与删除账号一起删除，清除期间带缓存头的嵌入照常返回但不写缓存；清除时缓存代次加一，清除之前发出、清除之后才落库的嵌入请求会因为代次对不上而放弃写入，清除成功的承诺不会因为在途请求而失效。每账号上限由 `ZHIXIN_LLM_EMBEDDING_CACHE_BYTES` 控制，写入之后按 `last_used_at` 删除最久未用的行。同名模型必须保持同一个向量空间：更换部署要换对外模型名，管理后台删除模型或改变维度时会先删掉这个模型的缓存行，再保存或删除，旧名字再次出现时不会命中上一个向量空间的向量。2026-12-01 决定把这段缓存改成共享池加账号链接，原文与向量各存一份对象、数据库只留元数据，查找按池返回、不按账号过滤，上限改为实例级；代码与表结构尚未改动，实施清单见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实施方案第 5 节。
+嵌入向量另有一个共享池，目的是消除换机、索引重建与模型在 A、B 之间切换时的重复嵌入与费用（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 决定第 2、3 条）。池按对外模型与文本哈希建键，不含账号：同一段文本只有一份原文（`chunks/<文本哈希>`）与一份向量（`embeddings/<对外模型>/<哈希前两位>/<文本哈希>`），公共教材因此只付一次嵌入费用；账号维度只留链接，用来在清除云端数据与删号时回收只被这个账号用过的条目。客户端在自动同步开启、且这次是索引刷新时，给 `POST /v1/llm/embeddings` 带 `X-Zhixin-Embedding-Cache: 1`，服务端在嵌入成功之后先写原文与向量对象，再在同一个事务里写元数据与链接，重复写入不覆盖已有的向量；检索查询的嵌入不带这个头，未登录与同步关闭的用户因此不会留下派生数据；客户端没有其他嵌入来源，本机哈希不联网也不经过服务端。索引刷新先调 `POST /v1/llm/embeddings/lookup`，请求体是 `model` 与 `hashes`（UTF-8 字节的 SHA-256 小写十六进制，单次最多 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条）；查找按池返回、不按账号过滤，命中返回小端序 FP16 的 base64 向量与 `dimensions`，全部未命中时 `vectors` 为空数组、不是错误，查找不消耗额度、不写 `llm_usage`。服务端的一条 SQL 先取出命中的元数据与字节数，再按哈希 32 并发打开对象；对象缺失按未命中处理，并删掉那一行元数据与链接，下一次嵌入重新建立。池随 `DELETE /v1/cloud` 与删除账号一起回收：先删这个账号的链接，再删没有任何链接的元数据行与两类对象，删除与代次在同一个事务里完成，清除之前发出、清除之后才落库的嵌入请求会因为代次对不上而放弃写入，清除成功的承诺不会因为在途请求而失效。上限是整个实例的字节数，由 `ZHIXIN_LLM_EMBEDDING_CACHE_BYTES` 控制、默认 8 GiB，写入之后按 `last_used_at` 删除最久未用的条目，对象按批删除。同名模型必须保持同一个向量空间：更换部署要换对外模型名，管理后台删除模型或改变维度时会先删掉这个模型的元数据、链接与对象，再保存或删除，旧名字再次出现时不会命中上一个向量空间的向量。查找命中与写入各记一个计数，按模型汇总进后台的路由统计，不记录文本与哈希。
 
 账号没有任何一种已验证登录方式时，聊天与嵌入请求均返回 403 `contact_unverified`，这个检查默认启用，开发联调时可通过 `ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT=0` 关闭。每个账号同时最多 `ZHIXIN_LLM_CONCURRENT_PER_USER` 个托管请求，超出的请求在读取请求体之前返回 429。整个实例同时在途的请求还共用一份 `ZHIXIN_LLM_MAX_INSTANCE_BYTES` 的字节预算：请求体按声明长度的两倍（长度未知时按请求体上限）、非流式响应与嵌入请求按各自的上限在读进内存之前预留，占不到时同样回 429，实例内存因此不随账号数量上涨。聊天与检索查询按前台请求处理，材料导入、索引重建与补算按后台批次处理：客户端在嵌入请求上用 `X-Zhixin-Workload: batch` 标明后台批次，缺省与 `query` 都按前台处理。每个账号的后台请求最多占用并发上限减去 `ZHIXIN_LLM_FOREGROUND_RESERVED` 的名额、且至少保留一个，实例字节预算里后台批次最多占 `ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT`，其余留给前台；占不到容量时后台批次同样回 429，由客户端保留已完成的批次并稍后重试，前台请求因此不会被导入挤掉。非流式响应超过 `ZHIXIN_LLM_MAX_RESPONSE_BYTES` 时按无效响应处理；流式响应超过同一上限时由代理结束转发，已经转出的内容照常交给客户端，客户端没有收到结束事件，按截断保留已收到的正文，这次结束不记来源或路由故障。流式响应的空闲时限与总时限分别由 `ZHIXIN_LLM_STREAM_IDLE_TIMEOUT` 与 `ZHIXIN_LLM_STREAM_TOTAL_TIMEOUT` 决定，两者都不超过本轮剩余预算，响应开始转发后，超时会中断当前来源并结束响应。账号的共享额度与实例当日总预算 `ZHIXIN_LLM_INSTANCE_DAILY_TOKENS` 任一用完都返回 429 `quota_exceeded`，响应里的 `extra.reason` 说明是账号免费额度与积分都用完（`account`）、积分不够这一次（`points`）、实例预算用完（`instance`），还是余额副本缺失或过期、服务端刚排了一次查询（`syncing`），客户端据此给购买入口或只说稍后重试（[ADR-0071](../docs/adr/0071-核销只读已结算用量与额度用完的原因.md)、[ADR-0073](../docs/adr/0073-余额副本的快照、刷新与放行原因.md)）。实例预算读的是 `llm_instance_usage` 里按自然日记的账本，只累计免费额度内的用量，超出免费额度、由积分承担的部分不计入，付费用量因此不会占掉给免费额度兜底的预算（[ADR-0070](../docs/adr/0070-额度预留与失败结算口径.md)）。删号与清空云端数据都不减少这本账，提供方已经计费的部分因此不会重新变成可用额度。最后一次上游尝试返回 429 时，代理按 429 `rate_limited` 返回并原样转出上游的 `Retry-After`，客户端据此提示稍后重试；其余上游拒绝仍按 `upstream_failed` 处理，两者都不带上游响应正文。
 
@@ -300,7 +302,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 | `PUT /admin/v1/models/{name}` | 修改已有模型，路由整体替换；名称不存在时返回 404 |
 | `DELETE /admin/v1/models/{name}` | 删除模型，路由随之删除 |
 | `POST /admin/v1/models/{name}/test` | 发出最小请求并报告实际尝试顺序、失败原因、耗时与嵌入维度，同时传入 `provider_id` 与 `upstream_model` 时只探测指定路由 |
-| `GET /admin/v1/usage?days=7` | 返回按日分用途的用量、各路由区间总量与有记录日期的用量，`days` 允许 1 至 30，默认 7 |
+| `GET /admin/v1/usage?days=7` | 返回按日分用途的用量、各路由区间总量与有记录日期的用量，另按模型返回嵌入池的查找命中与写入条数（`cache`，不含账号、文本与哈希）；`days` 允许 1 至 30，默认 7 |
 | `GET /admin/v1/key-usage?days=7` | 只读对账：返回区间内每把接入密钥的已结算与在途用量、缓存命中、尝试与失败次数、最近使用与撤销状态，对话与嵌入分开，访问令牌的调用记在 `key_id` 为空的一行 |
 | `GET /admin/v1/retention?days=30` | 只读：返回区间内每天的匿名安装数与登录账号数，以及按首次出现日分组的 7 日与 28 日留存；`days` 允许 1 至 180，默认 30 |
 | `GET /admin/v1/accounts?query=&limit=&offset=` | 按注册时间倒序分页列出账号，返回登录方式、额度覆盖值、生效额度与实例默认额度；`query` 匹配账号编号或邮箱片段 |
@@ -495,7 +497,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_LLM_MAX_REQUEST_BYTES` | `8388608` | 代理请求体上限，图片以 base64 内联 |
 | `ZHIXIN_LLM_MAX_INSTANCE_BYTES` | `536870912` | 整个实例同时在途的托管请求可占用的内存，按字节计；输出上限放大到 32768 token 之后从 256 MiB 提到 512 MiB（[ADR-0055](../docs/adr/0055-模型调用协议与上限统一.md)） |
 | `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` | `256` | 一次嵌入请求最多的输入条数，查找接口的 `hashes` 上限相同 |
-| `ZHIXIN_LLM_EMBEDDING_CACHE_BYTES` | `1073741824` | 每个账号的嵌入向量缓存上限（字节，默认 1 GiB）；写入之后按 `last_used_at` 删除最久未用的行，磁盘与出口流量要按实际用量监控。共享池实施之后这一项改为全实例上限、默认 8 GiB，见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实施方案第 5 节 |
+| `ZHIXIN_LLM_EMBEDDING_CACHE_BYTES` | `8589934592` | 整个实例的嵌入池上限（字节，默认 8 GiB）：按元数据里的 `bytes` 求和，写入之后按 `last_used_at` 删除最久未用的条目与对象，磁盘与出口流量按实际用量监控，见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实施方案第 5 节 |
 | `ZHIXIN_LLM_MAX_ATTEMPTS` | `3` | 一次请求实际执行的路由尝试上限 |
 | `ZHIXIN_LLM_HEADER_TIMEOUT` | `60s` | 嵌入等待来源响应头的时间，超时换下一个来源；流式聊天改看 `ZHIXIN_LLM_FIRST_OUTPUT_TIMEOUT`，后者为空时退回这个值 |
 | `ZHIXIN_LLM_FIRST_OUTPUT_TIMEOUT` | `20s` | 一次流式聊天尝试等待首个有效输出的上限；候选有多条时再按本轮剩余预算平分，超时换下一条候选 |
