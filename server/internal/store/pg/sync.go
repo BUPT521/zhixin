@@ -20,8 +20,12 @@ import (
 // 没有同步状态行的账号按空日志处理：head 为 0，保留下界为 1（没有删除过提交），
 // 快照为空；快照缺失不算错误，读取时按没有登记处理（ADR-0043）。
 func (s *Store) State(ctx context.Context, userID string) (syncsvc.State, error) {
+	return stateFromQuery(ctx, s.q, userID)
+}
+
+func stateFromQuery(ctx context.Context, q *db.Queries, userID string) (syncsvc.State, error) {
 	state := syncsvc.State{EarliestSeq: 1}
-	row, err := s.q.SyncState(ctx, userID)
+	row, err := q.SyncState(ctx, userID)
 	switch {
 	case err == nil:
 		state.Head = row.Head
@@ -670,8 +674,7 @@ func refFromRow(name, commitUID, note string, updatedAt time.Time, deletedAt pgt
 	return ref
 }
 
-// After 返回 seq 大于 after 的提交，按顺序最多 limit 条。页预算只由服务层按
-// 序列化之后的大小裁剪，存储这一层只按条数取行。
+// After 返回 seq 大于 after 的提交，按顺序最多 limit 条。
 func (s *Store) After(ctx context.Context, userID string, after int64, limit int) ([]syncsvc.Commit, error) {
 	rows, err := s.q.CommitsAfter(ctx, db.CommitsAfterParams{
 		UserID:    userID,
@@ -683,42 +686,124 @@ func (s *Store) After(ctx context.Context, userID string, after int64, limit int
 	}
 	out := make([]syncsvc.Commit, 0, len(rows))
 	for _, row := range rows {
-		var changes []syncsvc.Change
-		if len(row.Changes) > 0 {
-			if err := json.Unmarshal(row.Changes, &changes); err != nil {
-				return nil, err
-			}
+		commit, err := decodeCommitRow(db.CommitsAfterBoundedRow(row), json.Unmarshal)
+		if err != nil {
+			return nil, err
 		}
-		seq := row.Seq
-		received := row.ReceivedAt.Time
-		// 可选摘要原样带回；没有的提交保持为空，客户端据此跳过比较。
-		var digest *string
-		if row.StateDigest.Valid {
-			value := row.StateDigest.String
-			digest = &value
-		}
-		var tableDigests *map[string]string
-		if len(row.TableDigests) > 0 {
-			var value map[string]string
-			if err := json.Unmarshal(row.TableDigests, &value); err != nil {
-				return nil, err
-			}
-			tableDigests = &value
-		}
-		out = append(out, syncsvc.Commit{
-			Seq:           &seq,
-			Uid:           row.Uid,
-			Kind:          api.CommitKind(row.Kind),
-			DeviceId:      row.DeviceID,
-			SchemaVersion: int(row.SchemaVersion),
-			Actor:         api.CommitActor(row.Actor),
-			Action:        row.Action,
-			CreatedAt:     row.CreatedAt,
-			ReceivedAt:    &received,
-			Changes:       changes,
-			StateDigest:   digest,
-			TableDigests:  tableDigests,
-		})
+		out = append(out, commit)
 	}
 	return out, nil
+}
+
+// pullDecodeMargin 给未压缩 JSONB 文本长度留出余量，避免 PostgreSQL 的键间空格
+// 让恰好等于 maxBytes 的尾行在解码前被提前截断；最终精确大小由 trimPullBytes 守住。
+const pullDecodeMargin = 4096
+
+// PullPage 在同一个 REPEATABLE READ 只读事务里读出同步状态与字节预算内的提交页（Z5、Z9）：
+// 状态与提交看同一个快照，并发压缩或清空不会夹在两次读取之间；超出页预算的行不进
+// json.Unmarshal，节省内存与解码耗时。
+func (s *Store) PullPage(ctx context.Context, userID string, after int64, limit int, maxBytes int64) (syncsvc.State, []syncsvc.Commit, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return syncsvc.State{}, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+
+	state, err := stateFromQuery(ctx, q, userID)
+	if err != nil {
+		return syncsvc.State{}, nil, err
+	}
+	if after+1 < state.EarliestSeq {
+		if err := tx.Commit(ctx); err != nil {
+			return syncsvc.State{}, nil, err
+		}
+		return state, nil, nil
+	}
+	rows, err := q.CommitsAfterBounded(ctx, db.CommitsAfterBoundedParams{
+		UserID:    userID,
+		AfterSeq:  after,
+		PageLimit: int32(limit),
+		MaxBytes:  maxBytes,
+	})
+	if err != nil {
+		return syncsvc.State{}, nil, err
+	}
+	commits, err := decodeBoundedCommits(rows, maxBytes, json.Unmarshal)
+	if err != nil {
+		return syncsvc.State{}, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return syncsvc.State{}, nil, err
+	}
+	return state, commits, nil
+}
+
+func decodeBoundedCommits(rows []db.CommitsAfterBoundedRow, maxBytes int64, unmarshal func([]byte, any) error) ([]syncsvc.Commit, error) {
+	out := make([]syncsvc.Commit, 0, len(rows))
+	var cum int64
+	for i, row := range rows {
+		est := estimatedCommitBytes(row)
+		if maxBytes > 0 && i > 0 && cum+est > maxBytes+pullDecodeMargin {
+			break
+		}
+		commit, err := decodeCommitRow(row, unmarshal)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, commit)
+		cum += est
+	}
+	return out, nil
+}
+
+func estimatedCommitBytes(row db.CommitsAfterBoundedRow) int64 {
+	est := int64(len(row.Changes) + len(row.Action) + len(row.Uid) + len(row.DeviceID) +
+		len(row.Kind) + len(row.CreatedAt) + len(row.TableDigests) + 128)
+	if row.StateDigest.Valid {
+		est += int64(len(row.StateDigest.String))
+	}
+	return est
+}
+
+func decodeCommitRow(row db.CommitsAfterBoundedRow, unmarshal func([]byte, any) error) (syncsvc.Commit, error) {
+	var changes []syncsvc.Change
+	if len(row.Changes) > 0 {
+		if err := unmarshal(row.Changes, &changes); err != nil {
+			return syncsvc.Commit{}, err
+		}
+	}
+	seq := row.Seq
+	received := row.ReceivedAt.Time
+	// 可选摘要原样带回；没有的提交保持为空，客户端据此跳过比较。
+	var digest *string
+	if row.StateDigest.Valid {
+		value := row.StateDigest.String
+		digest = &value
+	}
+	var tableDigests *map[string]string
+	if len(row.TableDigests) > 0 {
+		var value map[string]string
+		if err := unmarshal(row.TableDigests, &value); err != nil {
+			return syncsvc.Commit{}, err
+		}
+		tableDigests = &value
+	}
+	return syncsvc.Commit{
+		Seq:           &seq,
+		Uid:           row.Uid,
+		Kind:          api.CommitKind(row.Kind),
+		DeviceId:      row.DeviceID,
+		SchemaVersion: int(row.SchemaVersion),
+		Actor:         api.CommitActor(row.Actor),
+		Action:        row.Action,
+		CreatedAt:     row.CreatedAt,
+		ReceivedAt:    &received,
+		Changes:       changes,
+		StateDigest:   digest,
+		TableDigests:  tableDigests,
+	}, nil
 }

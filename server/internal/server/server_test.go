@@ -759,6 +759,10 @@ func (failingSyncStore) After(context.Context, string, int64, int) ([]syncsvc.Co
 	return nil, errors.New("database is down")
 }
 
+func (failingSyncStore) PullPage(context.Context, string, int64, int, int64) (syncsvc.State, []syncsvc.Commit, error) {
+	return syncsvc.State{}, nil, errors.New("database is down")
+}
+
 func (failingSyncStore) RegisterSnapshot(context.Context, string, syncsvc.Snapshot, syncsvc.CompactPolicy) (syncsvc.State, error) {
 	return syncsvc.State{}, errors.New("database is down")
 }

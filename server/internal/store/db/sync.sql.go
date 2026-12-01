@@ -111,8 +111,7 @@ type CommitsAfterRow struct {
 	TableDigests  []byte
 }
 
-// 一页只按条数取：页预算由服务层按序列化之后的大小裁剪，SQL 不再用
-// octet_length 估算一遍，同一条提交不会在一页里被序列化两次（S25）。
+// 一页只按条数取，供仍调用 After 的测试与直接调用方使用。
 func (q *Queries) CommitsAfter(ctx context.Context, arg CommitsAfterParams) ([]CommitsAfterRow, error) {
 	rows, err := q.db.Query(ctx, commitsAfter, arg.UserID, arg.AfterSeq, arg.PageLimit)
 	if err != nil {
@@ -122,6 +121,94 @@ func (q *Queries) CommitsAfter(ctx context.Context, arg CommitsAfterParams) ([]C
 	items := []CommitsAfterRow{}
 	for rows.Next() {
 		var i CommitsAfterRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Uid,
+			&i.Kind,
+			&i.DeviceID,
+			&i.SchemaVersion,
+			&i.Actor,
+			&i.Action,
+			&i.CreatedAt,
+			&i.ReceivedAt,
+			&i.Changes,
+			&i.StateDigest,
+			&i.TableDigests,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const commitsAfterBounded = `-- name: CommitsAfterBounded :many
+WITH numbered AS (
+  SELECT seq, uid, kind, device_id, schema_version, actor, action,
+    created_at, received_at, changes, state_digest, table_digests,
+    row_number() OVER (ORDER BY seq) AS rn,
+    sum(
+      pg_column_size(changes)::bigint
+      + octet_length(action) + octet_length(uid) + octet_length(device_id)
+      + octet_length(kind) + octet_length(created_at)
+      + coalesce(octet_length(state_digest), 0)
+      + coalesce(pg_column_size(table_digests)::bigint, 0)
+      + 256
+    ) OVER (ORDER BY seq)::bigint AS cum_bytes
+  FROM sync_commit
+  WHERE user_id = $2 AND seq > $3
+  ORDER BY seq
+  LIMIT $4
+)
+SELECT seq, uid, kind, device_id, schema_version, actor, action,
+  created_at, received_at, changes, state_digest, table_digests
+FROM numbered
+WHERE rn = 1 OR cum_bytes <= $1::bigint + 4096
+ORDER BY seq
+`
+
+type CommitsAfterBoundedParams struct {
+	MaxBytes  int64
+	UserID    string
+	AfterSeq  int64
+	PageLimit int32
+}
+
+type CommitsAfterBoundedRow struct {
+	Seq           int64
+	Uid           string
+	Kind          string
+	DeviceID      string
+	SchemaVersion int32
+	Actor         string
+	Action        string
+	CreatedAt     string
+	ReceivedAt    pgtype.Timestamptz
+	Changes       []byte
+	StateDigest   pgtype.Text
+	TableDigests  []byte
+}
+
+// 拉取分页在 SQL 层同时按条数与字节预算截取连续前缀（Z9）：用 pg_column_size
+// 加元数据长度累计求和，第一条（rn = 1）先保留给上层按最终 JSON 精确核对，
+// 其余行在累计超过预算（预留 4 KiB 余量避免把恰好等于预算的尾行误裁）时停止返回。
+func (q *Queries) CommitsAfterBounded(ctx context.Context, arg CommitsAfterBoundedParams) ([]CommitsAfterBoundedRow, error) {
+	rows, err := q.db.Query(ctx, commitsAfterBounded,
+		arg.MaxBytes,
+		arg.UserID,
+		arg.AfterSeq,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CommitsAfterBoundedRow{}
+	for rows.Next() {
+		var i CommitsAfterBoundedRow
 		if err := rows.Scan(
 			&i.Seq,
 			&i.Uid,

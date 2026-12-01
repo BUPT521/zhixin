@@ -101,8 +101,7 @@ SET snapshot_seq = EXCLUDED.snapshot_seq,
     snapshot_digest = EXCLUDED.snapshot_digest,
     snapshot_created_at = EXCLUDED.snapshot_created_at;
 
--- 一页只按条数取：页预算由服务层按序列化之后的大小裁剪，SQL 不再用
--- octet_length 估算一遍，同一条提交不会在一页里被序列化两次（S25）。
+-- 一页只按条数取，供仍调用 After 的测试与直接调用方使用。
 -- name: CommitsAfter :many
 SELECT seq, uid, kind, device_id, schema_version, actor, action,
   created_at, received_at, changes, state_digest, table_digests
@@ -110,6 +109,33 @@ FROM sync_commit
 WHERE user_id = sqlc.arg(user_id) AND seq > sqlc.arg(after_seq)
 ORDER BY seq
 LIMIT sqlc.arg(page_limit);
+
+-- 拉取分页在 SQL 层同时按条数与字节预算截取连续前缀（Z9）：用 pg_column_size
+-- 加元数据长度累计求和，第一条（rn = 1）先保留给上层按最终 JSON 精确核对，
+-- 其余行在累计超过预算（预留 4 KiB 余量避免把恰好等于预算的尾行误裁）时停止返回。
+-- name: CommitsAfterBounded :many
+WITH numbered AS (
+  SELECT seq, uid, kind, device_id, schema_version, actor, action,
+    created_at, received_at, changes, state_digest, table_digests,
+    row_number() OVER (ORDER BY seq) AS rn,
+    sum(
+      pg_column_size(changes)::bigint
+      + octet_length(action) + octet_length(uid) + octet_length(device_id)
+      + octet_length(kind) + octet_length(created_at)
+      + coalesce(octet_length(state_digest), 0)
+      + coalesce(pg_column_size(table_digests)::bigint, 0)
+      + 256
+    ) OVER (ORDER BY seq)::bigint AS cum_bytes
+  FROM sync_commit
+  WHERE user_id = sqlc.arg(user_id) AND seq > sqlc.arg(after_seq)
+  ORDER BY seq
+  LIMIT sqlc.arg(page_limit)
+)
+SELECT seq, uid, kind, device_id, schema_version, actor, action,
+  created_at, received_at, changes, state_digest, table_digests
+FROM numbered
+WHERE rn = 1 OR cum_bytes <= sqlc.arg(max_bytes)::bigint + 4096
+ORDER BY seq;
 
 -- name: SyncStorageBytes :one
 SELECT coalesce(sum(pg_column_size(changes)::bigint + octet_length(action)

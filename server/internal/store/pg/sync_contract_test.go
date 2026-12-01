@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/store/db"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
@@ -339,5 +342,118 @@ func TestPostgresPruneTombstonesBefore(t *testing.T) {
 	refs, err := st.Refs(ctx, "u1")
 	if err != nil || len(refs) != 2 {
 		t.Fatalf("应保留未删除项与窗口内墓碑: %+v %v", refs, err)
+	}
+}
+
+// TestDecodeBoundedCommitsSkipsOutOfBudgetRows 守住 Z9：当页预算只够前两条大提交时，
+// 超出预算的后续行不会进入 json.Unmarshal（用计数包装 json.Unmarshal 验证）。
+func TestDecodeBoundedCommitsSkipsOutOfBudgetRows(t *testing.T) {
+	payload := []byte(fmt.Sprintf(`[{"table":"memory","row_key":"1","op":"insert","after":{"content":%q}}]`, strings.Repeat("x", 1200*1024)))
+	mkRow := func(seq int64) db.CommitsAfterBoundedRow {
+		return db.CommitsAfterBoundedRow{
+			Seq:           seq,
+			Uid:           fmt.Sprintf("uid-%d", seq),
+			Kind:          "write",
+			DeviceID:      "d1",
+			SchemaVersion: 34,
+			Actor:         "user",
+			Action:        "write",
+			CreatedAt:     "2026-12-01 12:00:00",
+			Changes:       payload,
+		}
+	}
+	rows := []db.CommitsAfterBoundedRow{mkRow(1), mkRow(2), mkRow(3), mkRow(4)}
+
+	calls := 0
+	countingUnmarshal := func(data []byte, v any) error {
+		calls++
+		return json.Unmarshal(data, v)
+	}
+	// 预算设为 3 MiB：每条 1.2 MiB，前 2 条合计约 2.4 MiB <= 3 MiB，第 3 条起超预算不解码。
+	commits, err := decodeBoundedCommits(rows, 3<<20, countingUnmarshal)
+	if err != nil {
+		t.Fatalf("decodeBoundedCommits: %v", err)
+	}
+	if len(commits) != 2 {
+		t.Fatalf("应只返回预算内的 2 条，得到 %d", len(commits))
+	}
+	if calls != 2 {
+		t.Fatalf("json.Unmarshal 只应调用 2 次（不解码超预算行），实际调用 %d 次", calls)
+	}
+}
+
+// TestPostgresPullPageSnapshotIsolation 守住 Z5 服务端：PullPage 在 REPEATABLE READ
+// 事务内同时读取状态与提交，与并发压缩（把保留下界推到 51）或 Reset 交叉执行时，
+// 绝不会返回“旧的 earliest_seq=1 搭配 seq=51 提交”的跳号结果。
+func TestPostgresPullPageSnapshotIsolation(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "pulliso@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	after := json.RawMessage(`{}`)
+	commits := make([]syncsvc.Commit, 0, 60)
+	for i := 1; i <= 60; i++ {
+		commits = append(commits, syncsvc.Commit{
+			Uid: fmt.Sprintf("u-%d", i), Kind: "write", DeviceId: "d1", SchemaVersion: 34,
+			Actor: "user", Action: "写入", CreatedAt: "2026-12-01 10:00:00",
+			Changes: []syncsvc.Change{{Table: "memory", RowKey: fmt.Sprintf("%d", i), Op: "insert", After: &after}},
+		})
+	}
+	if _, err := st.Append(ctx, "u1", 0, commits, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	errCh := make(chan error, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			state, got, err := st.PullPage(ctx, "u1", 0, 200, syncsvc.DefaultPullBytes)
+			if err != nil {
+				select {
+				case errCh <- err:
+				default:
+				}
+				return
+			}
+			if state.EarliestSeq == 1 && len(got) > 0 && *got[0].Seq != 1 {
+				select {
+				case errCh <- fmt.Errorf("出现跨快照跳号：earliest_seq=%d 但第一条 seq=%d", state.EarliestSeq, *got[0].Seq):
+				default:
+				}
+				return
+			}
+		}
+	}()
+
+	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
+		Seq: 50, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+		close(stop)
+		wg.Wait()
+		t.Fatalf("compact: %v", err)
+	}
+	close(stop)
+	wg.Wait()
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	default:
+	}
+
+	state, got, err := st.PullPage(ctx, "u1", 0, 200, syncsvc.DefaultPullBytes)
+	if err != nil {
+		t.Fatalf("pull after compact: %v", err)
+	}
+	if state.EarliestSeq != 51 || len(got) != 0 {
+		t.Fatalf("压缩后 after=0 应只回 earliest_seq=51 且不返回提交，得到 state=%+v len=%d", state, len(got))
 	}
 }

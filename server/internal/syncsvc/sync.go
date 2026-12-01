@@ -186,9 +186,13 @@ type Store interface {
 	// ensured. A rejected push leaves the roster untouched.
 	Append(ctx context.Context, userID string, base int64, commits []Commit, policy CompactPolicy, roster DeviceRoster) (AppendResult, error)
 	// After returns commits with seq greater than after, at most limit of them,
-	// in sequence order. Bounding the page by bytes is the service's job: it
-	// serializes a page once and trims it there, so the store returns rows only.
+	// in sequence order.
 	After(ctx context.Context, userID string, after int64, limit int) ([]Commit, error)
+	// PullPage atomically reads the account sync state and the bounded page of
+	// commits with seq > after under the same snapshot (REPEATABLE READ in
+	// PostgreSQL), so concurrent compaction or reset cannot split the state
+	// read from the commit read.
+	PullPage(ctx context.Context, userID string, after int64, limit int, maxBytes int64) (State, []Commit, error)
 	// RegisterSnapshot stores the newest snapshot pointer, marks the old
 	// attachment as orphaned when the pointer moves to another hash, and, when
 	// policy allows it, compacts commits the snapshot makes unnecessary without
@@ -465,19 +469,38 @@ func (m *MemoryStore) Append(_ context.Context, userID string, base int64, commi
 func (m *MemoryStore) After(_ context.Context, userID string, after int64, limit int) ([]Commit, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.commitsAfterLocked(userID, after, limit), nil
+}
+
+// PullPage 在同一把互斥锁下读取账号状态与分页提交，保证压缩或清空不会夹在两次读取之间。
+func (m *MemoryStore) PullPage(_ context.Context, userID string, after int64, limit int, _ int64) (State, []Commit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	l := m.logs[userID]
 	if l == nil {
-		return nil, nil
+		return State{EarliestSeq: 1}, nil, nil
+	}
+	state := stateOf(l)
+	if after+1 < state.EarliestSeq {
+		return state, nil, nil
+	}
+	return state, m.commitsAfterLocked(userID, after, limit), nil
+}
+
+func (m *MemoryStore) commitsAfterLocked(userID string, after int64, limit int) []Commit {
+	l := m.logs[userID]
+	if l == nil {
+		return nil
 	}
 	if after < l.trimmedThrough {
 		after = l.trimmedThrough
 	}
 	start := after - l.trimmedThrough
 	if start >= int64(len(l.commits)) {
-		return nil, nil
+		return nil
 	}
 	end := min(start+int64(limit), int64(len(l.commits)))
-	return append([]Commit(nil), l.commits[start:end]...), nil
+	return append([]Commit(nil), l.commits[start:end]...)
 }
 
 func (m *MemoryStore) RegisterSnapshot(_ context.Context, userID string, snap Snapshot, policy CompactPolicy) (State, error) {

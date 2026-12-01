@@ -202,7 +202,7 @@ func (s *Service) Pull(
 	if pageSize < 1 || pageSize > maxPull {
 		return PullResult{}, ErrInvalid
 	}
-	state, err := s.store.State(ctx, userID)
+	state, commits, err := s.store.PullPage(ctx, userID, position, pageSize, s.maxPullBytes)
 	if err != nil {
 		return PullResult{}, err
 	}
@@ -211,9 +211,16 @@ func (s *Service) Pull(
 	if position+1 < state.EarliestSeq {
 		return PullResult{}, &CompactedError{State: state}
 	}
-	commits, err := s.store.After(ctx, userID, position, pageSize)
-	if err != nil {
-		return PullResult{}, err
+	// 第二道保险：如果返回的第一条序号不是 position+1（例如跨快照或异常数据跳过），
+	// 按已压缩处理并刷新一次状态以带上最新的保留下界。
+	if len(commits) > 0 {
+		first := commits[0].Seq
+		if first == nil || *first != position+1 {
+			if latest, stateErr := s.store.State(ctx, userID); stateErr == nil && latest.EarliestSeq > state.EarliestSeq {
+				state = latest
+			}
+			return PullResult{}, &CompactedError{State: state}
+		}
 	}
 	if commits == nil {
 		commits = []Commit{}
@@ -237,8 +244,12 @@ func (s *Service) Pull(
 	}, nil
 }
 
-// trimPullBytes 按实际序列化后的累计字节数截断本页，是拉取页预算唯一的一道裁剪：
-// 存储只按条数取行，序列化与截断都在这里完成。
+// pullEnvelopeSlack 是服务端给单条提交补充 seq 与 received_at 字段的 JSON 长度余量：
+// 客户端推送时按 <= MaxCommitBytes 放行，拉取时加上这两个字段可能略大于 2 MiB，
+// 若页预算恰好被下限钳到 MaxCommitBytes，首条在余量之内仍应正常返回。
+const pullEnvelopeSlack = 256
+
+// trimPullBytes 按实际序列化后的累计字节数截断本页，作为 SQL 预算筛选之后的最后一道保险。
 func trimPullBytes(commits []Commit, maxBytes int64) []Commit {
 	var total int64
 	for i := range commits {
@@ -248,7 +259,11 @@ func trimPullBytes(commits []Commit, maxBytes int64) []Commit {
 		if err == nil {
 			total += int64(len(b))
 		}
-		if total > maxBytes {
+		limit := maxBytes
+		if i == 0 {
+			limit += pullEnvelopeSlack
+		}
+		if total > limit {
 			return commits[:i]
 		}
 	}

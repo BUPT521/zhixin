@@ -214,3 +214,131 @@ func TestServiceKeepsOptionalStateDigest(t *testing.T) {
 		t.Fatalf("seq 由服务端分配: %v", page.Commits[1].Seq)
 	}
 }
+
+type gapPullStore struct {
+	Store
+	staleState  State
+	latestState State
+	commits     []Commit
+}
+
+func (g *gapPullStore) State(context.Context, string) (State, error) {
+	return g.latestState, nil
+}
+
+func (g *gapPullStore) PullPage(context.Context, string, int64, int, int64) (State, []Commit, error) {
+	return g.staleState, g.commits, nil
+}
+
+// TestServicePullRejectsSequenceGap 守住 Z5 第二道保险：返回的第一条提交序号不是
+// position+1 时，即使存储层还带着旧的 earliest_seq，服务层也必须按已压缩拒绝并
+// 带上最新的保留下界，不能把跳号后的提交直接返回给客户端。
+func TestServicePullRejectsSequenceGap(t *testing.T) {
+	ctx := t.Context()
+	seq51 := int64(51)
+	c51 := testCommit("c51", 34)
+	c51.Seq = &seq51
+	store := &gapPullStore{
+		Store:       NewMemoryStore(),
+		staleState:  State{Head: 60, EarliestSeq: 1},
+		latestState: State{Head: 60, EarliestSeq: 51},
+		commits:     []Commit{c51},
+	}
+	svc := NewService(store, 34, nil)
+
+	_, err := svc.Pull(ctx, "u1", nil, nil)
+	var compacted *CompactedError
+	if !errors.As(err, &compacted) {
+		t.Fatalf("第一条序号跳过时应返回 CompactedError，得到 %v", err)
+	}
+	if compacted.State.EarliestSeq != 51 {
+		t.Fatalf("应刷新并返回最新的 earliest_seq=51，得到 %d", compacted.State.EarliestSeq)
+	}
+}
+
+// TestServicePullPageExactBudgetBoundary 守住 Z9 边界：页尾累计字节恰好等于页预算时
+// 这一条提交应保留在本页里，不会因为多算 1 字节被推到下一页。
+func TestServicePullPageExactBudgetBoundary(t *testing.T) {
+	ctx := t.Context()
+	svc := NewService(NewMemoryStore(), 34, nil)
+	big := func(id string) Commit {
+		c := testCommit(id, 34)
+		after := json.RawMessage(fmt.Sprintf(`{"content":%q}`, strings.Repeat("a", 1200*1024)))
+		c.Changes[0].After = &after
+		return c
+	}
+	if _, err := svc.Push(ctx, "u1", 0, []Commit{big("r1"), big("r2"), big("r3")}, DeviceRoster{}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	// 先全量拉出前两条，算出它们在 Pull 序列化后的精确字节和，作为页预算。
+	full, err := svc.Pull(ctx, "u1", nil, nil)
+	if err != nil || len(full.Commits) != 3 {
+		t.Fatalf("full pull: %+v %v", full, err)
+	}
+	b0, _ := json.Marshal(full.Commits[0])
+	b1, _ := json.Marshal(full.Commits[1])
+	exactTwo := int64(len(b0) + len(b1))
+	if exactTwo < MaxCommitBytes {
+		t.Fatalf("两条大提交合计 %d 应大于下限 %d", exactTwo, MaxCommitBytes)
+	}
+	svc.SetMaxPullBytes(exactTwo)
+
+	page, err := svc.Pull(ctx, "u1", nil, nil)
+	if err != nil || len(page.Commits) != 2 || !page.HasMore {
+		t.Fatalf("页尾恰好等于预算时应包含前两条且 has_more=true，得到 len=%d hasMore=%v err=%v", len(page.Commits), page.HasMore, err)
+	}
+	after := *page.Commits[1].Seq
+	last, err := svc.Pull(ctx, "u1", &after, nil)
+	if err != nil || len(last.Commits) != 1 || last.HasMore {
+		t.Fatalf("下一页应返回第 3 条且 has_more=false，得到 %+v %v", last, err)
+	}
+}
+
+// TestServicePullSingleCommitExceedsTwoMiBEnvelope 守住 Z9 边界：单条提交在推送时
+// 接近 MaxCommitBytes（2 MiB），拉取时服务端补上 seq 与 received_at 后略大于 2 MiB，
+// 即使页预算被下限钳在 MaxCommitBytes 也能正常拉出；真正远超单条上限的提交仍回 ErrPullTooLarge。
+func TestServicePullSingleCommitExceedsTwoMiBEnvelope(t *testing.T) {
+	ctx := t.Context()
+	store := NewMemoryStore()
+	svc := NewService(store, 34, nil)
+	svc.SetMaxPullBytes(1) // 钳到 MaxCommitBytes
+
+	c := testCommit("near-2mib", 34)
+	c.Seq = nil
+	c.ReceivedAt = nil
+	baseRaw, _ := json.Marshal(c)
+	// 留 10 字节以内余量，使 Push <= MaxCommitBytes，但加上 seq 与 received_at 后 > MaxCommitBytes。
+	pad := MaxCommitBytes - len(baseRaw) - 2
+	after := json.RawMessage(fmt.Sprintf(`{"content":%q}`, strings.Repeat("a", len(`{"content":"x"}`)-len(`{"content":""}`)+pad)))
+	c.Changes[0].After = &after
+	pushRaw, _ := json.Marshal(c)
+	if len(pushRaw) > MaxCommitBytes {
+		t.Fatalf("构造的推送大小 %d 不应超过 MaxCommitBytes (%d)", len(pushRaw), MaxCommitBytes)
+	}
+
+	if _, err := svc.Push(ctx, "u1", 0, []Commit{c}, DeviceRoster{}); err != nil {
+		t.Fatalf("合法的接近 2 MiB 提交应能推送: %v", err)
+	}
+	page, err := svc.Pull(ctx, "u1", nil, nil)
+	if err != nil || len(page.Commits) != 1 {
+		t.Fatalf("拉取序列化略超 2 MiB 的单条合法提交不应被误拒: %+v %v", page, err)
+	}
+	pullRaw, _ := json.Marshal(page.Commits[0])
+	if len(pullRaw) <= MaxCommitBytes {
+		t.Fatalf("拉取序列化应略大于 MaxCommitBytes (%d)，实际 %d", MaxCommitBytes, len(pullRaw))
+	}
+
+	// 真正远超上限的异常行仍然返回 ErrPullTooLarge。
+	oversized := testCommit("too-big", 34)
+	huge := json.RawMessage(fmt.Sprintf(`{"content":%q}`, strings.Repeat("b", MaxCommitBytes+4096)))
+	oversized.Changes[0].After = &huge
+	seq2 := int64(2)
+	oversized.Seq = &seq2
+	l := store.ensure("u1")
+	l.commits = append(l.commits, oversized)
+	l.sizes = append(l.sizes, int64(len(huge)))
+	after1 := int64(1)
+	if _, err := svc.Pull(ctx, "u1", &after1, nil); !errors.Is(err, ErrPullTooLarge) {
+		t.Fatalf("远超上限的单条提交应返回 ErrPullTooLarge，得到 %v", err)
+	}
+}
