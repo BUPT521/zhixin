@@ -556,6 +556,9 @@ class ServerClient {
   Future<void> backupDelete(String accessToken, String id) =>
       _send('DELETE', '/v1/backups/$id', accessToken: accessToken);
 
+  /// 批量查询附件存在性的单批上限，与契约 `/v1/blobs/exists` 的 `maxItems` 一致。
+  static const int blobExistsBatchLimit = 1000;
+
   /// 附件是否已经上传；已存在时返回字节数。
   Future<int?> blobExists(String accessToken, String sha256) async {
     final response = await _raw(
@@ -566,6 +569,33 @@ class ServerClient {
     if (response.statusCode == 404) return null;
     if (response.statusCode != 200) throw _problem(response);
     return int.tryParse(response.headers['content-length'] ?? '');
+  }
+
+  /// 批量查询一组附件哈希是否已经存在于当前账号下，按 [blobExistsBatchLimit]
+  /// 分批请求 `POST /v1/blobs/exists`，返回服务端确认已存在的哈希集合。
+  Future<Set<String>> blobsExist(
+    String accessToken,
+    Iterable<String> hashes,
+  ) async {
+    final unique = {
+      for (final hash in hashes)
+        if (hash.trim().isNotEmpty) hash.trim(),
+    }.toList(growable: false);
+    if (unique.isEmpty) return const {};
+    final existing = <String>{};
+    for (var start = 0; start < unique.length; start += blobExistsBatchLimit) {
+      final end = (start + blobExistsBatchLimit).clamp(0, unique.length);
+      final json = await _json(
+        'POST',
+        '/v1/blobs/exists',
+        accessToken: accessToken,
+        body: {'hashes': unique.sublist(start, end)},
+      );
+      for (final item in (json['existing'] as List? ?? const [])) {
+        if (item is String) existing.add(item);
+      }
+    }
+    return existing;
   }
 
   Future<Uint8List> blobDownload(String accessToken, String sha256) async {

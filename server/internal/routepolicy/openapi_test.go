@@ -75,7 +75,8 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 	for pattern := range all {
 		method, path, _ := strings.Cut(pattern, " ")
 		cloud := path == "/v1/backups" || strings.HasPrefix(path, "/v1/backups/") ||
-			strings.HasPrefix(path, "/v1/blobs/") || strings.HasPrefix(path, "/v1/sync/") ||
+			(strings.HasPrefix(path, "/v1/blobs/") && pattern != "POST /v1/blobs/exists") ||
+			strings.HasPrefix(path, "/v1/sync/") ||
 			path == "/v1/cloud" || pattern == "DELETE /v1/me"
 		mutates := method == http.MethodPost || method == http.MethodPut ||
 			method == http.MethodPatch || method == http.MethodDelete

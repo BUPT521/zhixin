@@ -2,13 +2,20 @@ package blobs
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+)
+
+const (
+	existsMaxHashes    = 1000
+	existsMaxBodyBytes = 128 << 10
 )
 
 // Handler 提供 /v1/blobs/{sha256} 的上传、下载与存在检查。附件按内容寻址，
@@ -23,6 +30,51 @@ type Handler struct {
 // NewHandler 组装附件接口。Stat 与 Open 只是取字节与大小，不经过 Service。
 func NewHandler(store Store, svc *Service, log *slog.Logger) *Handler {
 	return &Handler{store: store, svc: svc, log: log}
+}
+
+// Exists 批量查询一组附件哈希是否已经存在于当前账号下，供客户端在上传前
+// 一次查清缺失的附件（Z8）。单次最多 1000 个哈希、请求体最多 128 KiB。
+func (h *Handler) Exists(w http.ResponseWriter, r *http.Request) {
+	p := auth.MustPrincipal(r.Context())
+	var req api.BlobExistsRequest
+	if !httpx.DecodeJSON(w, r, existsMaxBodyBytes, &req) {
+		return
+	}
+	unique, err := validateExistsHashes(req.Hashes)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+		return
+	}
+	existing, err := h.store.ExistsBatch(r.Context(), p.UserID, unique)
+	if err != nil {
+		httpx.WriteInternal(w, r, h.log, err)
+		return
+	}
+	if existing == nil {
+		existing = []string{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, api.BlobExistsResult{Existing: existing})
+}
+
+func validateExistsHashes(hashes []string) ([]string, error) {
+	if len(hashes) == 0 {
+		return nil, errors.New("hashes must not be empty")
+	}
+	if len(hashes) > existsMaxHashes {
+		return nil, fmt.Errorf("at most %d hashes per request", existsMaxHashes)
+	}
+	unique := make([]string, 0, len(hashes))
+	seen := make(map[string]bool, len(hashes))
+	for _, sha := range hashes {
+		if !httpx.ValidSHA256(sha) {
+			return nil, errors.New("hashes must be 64 lowercase hex characters")
+		}
+		if !seen[sha] {
+			seen[sha] = true
+			unique = append(unique, sha)
+		}
+	}
+	return unique, nil
 }
 
 // Head 只回答存在与否。HEAD 不返回响应体，所以错误也只给状态码，客户端按

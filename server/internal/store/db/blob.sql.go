@@ -55,6 +55,40 @@ func (q *Queries) DeleteAttachments(ctx context.Context, userID string) error {
 	return err
 }
 
+const existingAttachments = `-- name: ExistingAttachments :many
+SELECT sha256
+FROM attachment
+WHERE user_id = $1
+  AND sha256 = ANY($2::text[])
+`
+
+type ExistingAttachmentsParams struct {
+	UserID string
+	Shas   []string
+}
+
+// 批量核对这个账号已经有哪些附件索引行，供客户端在同步上传前一次查清缺失的
+// 哈希，避免逐个发 HEAD 请求（Z8）。
+func (q *Queries) ExistingAttachments(ctx context.Context, arg ExistingAttachmentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, existingAttachments, arg.UserID, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var sha256 string
+		if err := rows.Scan(&sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, sha256)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertAttachment = `-- name: InsertAttachment :execrows
 
 INSERT INTO attachment (user_id, sha256, size)

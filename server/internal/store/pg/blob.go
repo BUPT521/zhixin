@@ -37,6 +37,18 @@ func (b *BlobStore) Stat(ctx context.Context, userID, sha string) (int64, error)
 	return info.Size, nil
 }
 
+// ExistsBatch 一次查询 attachment 索引行，返回给定哈希中这个账号已经存在的集合。
+// 依赖 Z14 第一项对 Release 上下文的修复，确保索引行在时对象字节也已就位。
+func (b *BlobStore) ExistsBatch(ctx context.Context, userID string, shas []string) ([]string, error) {
+	if len(shas) == 0 {
+		return []string{}, nil
+	}
+	return b.store.q.ExistingAttachments(ctx, db.ExistingAttachmentsParams{
+		UserID: userID,
+		Shas:   shas,
+	})
+}
+
 func (b *BlobStore) Open(ctx context.Context, userID, sha string) (io.ReadCloser, int64, error) {
 	rc, info, err := b.store.objects.Open(ctx, objectstore.AttachmentKey(userID, sha))
 	if err != nil {

@@ -1024,6 +1024,18 @@ type BackupList struct {
 	Backups []Backup `json:"backups"`
 }
 
+// BlobExistsRequest defines model for BlobExistsRequest.
+type BlobExistsRequest struct {
+	// Hashes 附件内容的 SHA-256 列表，64 位小写十六进制，单次 1 到 1000 个
+	Hashes []string `json:"hashes"`
+}
+
+// BlobExistsResult defines model for BlobExistsResult.
+type BlobExistsResult struct {
+	// Existing 请求中当前账号已经存在的哈希子集（去重）
+	Existing []string `json:"existing"`
+}
+
 // Change 对应客户端 revision_change 的一行（docs/01 第 7 章）
 type Change struct {
 	// After insert 与 update 必填
@@ -1822,6 +1834,9 @@ type PostV1AuthRegisterJSONRequestBody = Credentials
 // DeleteV1BackupsJSONRequestBody defines body for DeleteV1Backups for application/json ContentType.
 type DeleteV1BackupsJSONRequestBody DeleteV1BackupsJSONBody
 
+// PostV1BlobsExistsJSONRequestBody defines body for PostV1BlobsExists for application/json ContentType.
+type PostV1BlobsExistsJSONRequestBody = BlobExistsRequest
+
 // DeleteV1CloudJSONRequestBody defines body for DeleteV1Cloud for application/json ContentType.
 type DeleteV1CloudJSONRequestBody DeleteV1CloudJSONBody
 
@@ -2180,6 +2195,9 @@ type ServerInterface interface {
 	// GetV1BackupsId 下载备份；客户端按现有的版本库恢复流程预检
 	// (GET /v1/backups/{id})
 	GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string)
+	// PostV1BlobsExists 批量查询附件是否已上传
+	// (POST /v1/blobs/exists)
+	PostV1BlobsExists(w http.ResponseWriter, r *http.Request)
 	// GetV1BlobsSha256 下载附件
 	// (GET /v1/blobs/{sha256})
 	GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string)
@@ -3233,6 +3251,20 @@ func (siw *ServerInterfaceWrapper) GetV1BackupsId(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// PostV1BlobsExists operation middleware
+func (siw *ServerInterfaceWrapper) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1BlobsExists(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetV1BlobsSha256 operation middleware
 func (siw *ServerInterfaceWrapper) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request) {
 
@@ -4275,6 +4307,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sync/commits", wrapper.DeleteV1SyncCommits)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/commits", wrapper.GetV1SyncCommits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sync/commits", wrapper.PostV1SyncCommits)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/exists", wrapper.PostV1BlobsExists)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.GetV1BlobsSha256)
 	m.HandleFunc(http.MethodHead+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.HeadV1BlobsSha256)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.PutV1BlobsSha256)

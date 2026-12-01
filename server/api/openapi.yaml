@@ -688,6 +688,32 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/blobs/exists:
+    post:
+      tags: [sync]
+      summary: 批量查询附件是否已上传
+      description: |
+        按账号批量检查一组附件哈希是否已经存在，减少同步上传前逐个发 `HEAD` 的往返。
+        请求体为 JSON 对象（最多 128 KiB），`hashes` 需给出 1 到 1000 个 64 位小写
+        十六进制 SHA-256，未知字段、格式不对、空数组或超过条数上限返回 400
+        `invalid_request`，请求体超过 128 KiB 返回 413 `payload_too_large`。服务端只读
+        `attachment` 索引行并按当前账号返回已存在的哈希集合（去重后的子集），不计入
+        上传限流，也不泄露其他账号的数据。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlobExistsRequest" }
+      responses:
+        "200":
+          description: 当前账号已经存在的附件哈希集合
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BlobExistsResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+
   /v1/blobs/{sha256}:
     parameters:
       - { name: sha256, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
@@ -1694,6 +1720,25 @@ components:
         remaining: { type: integer, format: int64, description: 剩余积分，已排除预占 }
         total: { type: integer, format: int64 }
         used: { type: integer, format: int64 }
+    BlobExistsRequest:
+      type: object
+      required: [hashes]
+      additionalProperties: false
+      properties:
+        hashes:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          description: 附件内容的 SHA-256 列表，64 位小写十六进制，单次 1 到 1000 个
+          items: { type: string, pattern: "^[0-9a-f]{64}$" }
+    BlobExistsResult:
+      type: object
+      required: [existing]
+      properties:
+        existing:
+          type: array
+          description: 请求中当前账号已经存在的哈希子集（去重）
+          items: { type: string, pattern: "^[0-9a-f]{64}$" }
     EmbeddingRequest:
       type: object
       required: [model, input]

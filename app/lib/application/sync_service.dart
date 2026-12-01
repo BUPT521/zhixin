@@ -373,6 +373,11 @@ class SyncService {
   static const int _pushBytes = (16 << 20) - 1024;
   static const int _commitBytes = (2 << 20) - 512;
 
+  /// 下载附件的分批阈值：每批最多 8 个或 4 MiB，先落库并写入缓存再继续，控制峰值
+  /// 内存并在中途失败时保留已落库的批次（Z8）。
+  static const int _downloadBatchBytes = 4 << 20;
+  static const int _downloadBatchCount = 8;
+
   Future<SyncResult>? _running;
   Timer? _timer;
   String? _lastError;
@@ -382,6 +387,10 @@ class SyncService {
 
   /// 这次同步开始时的身份代次；切换账号或实例之后进行中的同步据此丢弃结果。
   int? _runEpoch;
+
+  /// 本轮同步缓存的本机已有附件哈希；首轮读取一次并在下载落库后原地补充，
+  /// 避免在多页拉取、基线与推送之间重复扫表（Z8）。
+  Set<String>? _runLocalAssets;
 
   /// 这次同步里应用远端提交时被跳过的变化条数。
   ///
@@ -650,6 +659,7 @@ class SyncService {
       rethrow;
     } finally {
       _runEpoch = null;
+      _runLocalAssets = null;
     }
   }
 
@@ -703,6 +713,7 @@ class SyncService {
     final origin = await account.serverOrigin();
     _runEpoch = epoch;
     _pulledSkipped = 0;
+    _runLocalAssets = null;
     try {
       final snapshot = await account.snapshot();
       if (!snapshot.signedIn) throw const AccountSignedOut();
@@ -887,6 +898,7 @@ class SyncService {
       rethrow;
     } finally {
       _runEpoch = null;
+      _runLocalAssets = null;
     }
   }
 
@@ -1672,17 +1684,28 @@ class SyncService {
     return remaining;
   }
 
+  Future<Set<String>> _localAssetHashes() async =>
+      _runLocalAssets ??= await assets.objectHashes(database.raw);
+
   Future<int> _uploadAssets(Set<String> hashes) async {
     if (hashes.isEmpty) return 0;
-    final local = await assets.objectHashes(database.raw);
+    var local = await _localAssetHashes();
+    if (!local.containsAll(hashes)) {
+      local = _runLocalAssets = await assets.objectHashes(database.raw);
+    }
+    final candidates = [
+      for (final hash in hashes)
+        if (local.contains(hash)) hash,
+    ];
+    if (candidates.isEmpty) return 0;
+    _ensureIdentity();
+    final existing = await account.call(
+      (client, token) => client.blobsExist(token, candidates),
+    );
     var uploaded = 0;
-    for (final hash in hashes) {
+    for (final hash in candidates) {
+      if (existing.contains(hash)) continue;
       _ensureIdentity();
-      if (!local.contains(hash)) continue;
-      final exists = await account.call(
-        (client, token) => client.blobExists(token, hash),
-      );
-      if (exists != null) continue;
       final bytes = await assets.readBytes(database.raw, hash);
       if (bytes == null) continue;
       // 账号附件总量已满时服务端返回 storage_full；异常向上抛出，这一轮上传
@@ -1697,8 +1720,33 @@ class SyncService {
 
   Future<int> _downloadAssets(Set<String> hashes) async {
     if (hashes.isEmpty) return 0;
-    final local = await assets.objectHashes(database.raw);
-    final fetched = <String, List<int>>{};
+    final local = await _localAssetHashes();
+    final batch = <String, Uint8List>{};
+    var batchBytes = 0;
+    var downloaded = 0;
+
+    Future<void> flushBatch() async {
+      if (batch.isEmpty) return;
+      _ensureIdentity();
+      final entries = batch.entries.toList(growable: false);
+      await transactions.run((txn) async {
+        for (final entry in entries) {
+          await assets.putBytes(txn.executor, entry.key, entry.value);
+        }
+      }, label: '同步附件');
+      for (final entry in entries) {
+        local.add(entry.key);
+        try {
+          await cache.write(entry.key, entry.value);
+        } catch (error, stack) {
+          recordFailure(error, stack, kind: 'cloud_sync_assetcache');
+        }
+      }
+      downloaded += entries.length;
+      batch.clear();
+      batchBytes = 0;
+    }
+
     for (final hash in hashes) {
       _ensureIdentity();
       if (local.contains(hash)) continue;
@@ -1713,26 +1761,20 @@ class SyncService {
         );
         continue;
       }
-      fetched[hash] = bytes;
-    }
-    if (fetched.isEmpty) return 0;
-    await transactions.run((txn) async {
-      for (final entry in fetched.entries) {
-        await assets.putBytes(
-          txn.executor,
-          entry.key,
-          Uint8List.fromList(entry.value),
-        );
+      if (batch.isNotEmpty &&
+          (batch.length >= _downloadBatchCount ||
+              batchBytes + bytes.length > _downloadBatchBytes)) {
+        await flushBatch();
       }
-    }, label: '同步附件');
-    for (final entry in fetched.entries) {
-      try {
-        await cache.write(entry.key, Uint8List.fromList(entry.value));
-      } catch (error, stack) {
-        recordFailure(error, stack, kind: 'cloud_sync_assetcache');
+      batch[hash] = bytes;
+      batchBytes += bytes.length;
+      if (batch.length >= _downloadBatchCount ||
+          batchBytes >= _downloadBatchBytes) {
+        await flushBatch();
       }
     }
-    return fetched.length;
+    await flushBatch();
+    return downloaded;
   }
 
   ServerChange _toServerChange(RevisionChange change) => ServerChange(

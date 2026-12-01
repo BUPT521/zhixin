@@ -195,15 +195,25 @@ func TestTwoDeviceSyncWalkthrough(t *testing.T) {
 	}
 	t.Logf("步骤 7：设备 B 用同一个 request_id 重推，head 仍为 5，历史仍为 5 条")
 
-	// ---- 7. 附件按内容寻址：设备 A 上传之后设备 B 能按哈希补齐 ----
+	// ---- 7. 附件按内容寻址：设备 A 上传之后设备 B 能按哈希检查并取回 ----
 	data := []byte("walkthrough-attachment")
 	sha := blobSHA(data)
+	missingSHA := blobSHA([]byte("missing-attachment"))
 	if code := h.json("HEAD", "/v1/blobs/"+sha, deviceB, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("设备 B 上传前不应看到附件：%d", code)
+	}
+	var existsOut struct {
+		Existing []string `json:"existing"`
+	}
+	if code := h.json("POST", "/v1/blobs/exists", deviceB, map[string]any{"hashes": []string{sha, missingSHA}}, &existsOut); code != http.StatusOK || len(existsOut.Existing) != 0 {
+		t.Fatalf("设备 B 上传前批量查询应为空：code=%d existing=%v", code, existsOut.Existing)
 	}
 	resp := h.do("PUT", "/v1/blobs/"+sha, deviceA, bytes.NewReader(data), nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("设备 A 上传附件：%d", resp.StatusCode)
+	}
+	if code := h.json("POST", "/v1/blobs/exists", deviceB, map[string]any{"hashes": []string{sha, missingSHA}}, &existsOut); code != http.StatusOK || len(existsOut.Existing) != 1 || existsOut.Existing[0] != sha {
+		t.Fatalf("设备 B 上传后批量查询应命中 sha：code=%d existing=%v", code, existsOut.Existing)
 	}
 	resp = h.do("HEAD", "/v1/blobs/"+sha, deviceB, nil, nil)
 	if resp.StatusCode != http.StatusOK {

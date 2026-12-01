@@ -42,6 +42,8 @@ func (e *StorageFullError) Is(target error) bool { return target == ErrStorageFu
 type Store interface {
 	// Stat 返回字节数；不存在时返回 ErrNotFound。
 	Stat(ctx context.Context, userID, sha string) (int64, error)
+	// ExistsBatch 返回请求里当前账号已存在的哈希子集，顺序不限。
+	ExistsBatch(ctx context.Context, userID string, shas []string) ([]string, error)
 	// Open 返回内容与字节数；不存在时返回 ErrNotFound。
 	Open(ctx context.Context, userID, sha string) (io.ReadCloser, int64, error)
 	// Save 写入 size 字节；调用方已经核对过内容与 sha 一致，并已用 Reserve
@@ -87,6 +89,18 @@ func (o *ObjectStore) Stat(ctx context.Context, userID, sha string) (int64, erro
 		return 0, mapErr(err)
 	}
 	return info.Size, nil
+}
+
+func (o *ObjectStore) ExistsBatch(ctx context.Context, userID string, shas []string) ([]string, error) {
+	existing := make([]string, 0, len(shas))
+	for _, sha := range shas {
+		if _, err := o.objects.Stat(ctx, objectstore.AttachmentKey(userID, sha)); err == nil {
+			existing = append(existing, sha)
+		} else if !errors.Is(err, objectstore.ErrNotFound) {
+			return nil, err
+		}
+	}
+	return existing, nil
 }
 
 func (o *ObjectStore) Open(ctx context.Context, userID, sha string) (io.ReadCloser, int64, error) {

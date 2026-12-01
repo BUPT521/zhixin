@@ -732,6 +732,15 @@ func TestPostgresBlobQuota(t *testing.T) {
 		t.Fatalf("release removed the index while bytes exist: used %d, %v", used, err)
 	}
 
+	// 批量存在查询：返回当前账号的既有子集，不返回缺失项与其他账号的项。
+	found, err := bs.ExistsBatch(ctx, "u1", []string{shaA, shaB})
+	if err != nil || len(found) != 1 || found[0] != shaA {
+		t.Fatalf("exists batch u1 = %v, %v", found, err)
+	}
+	if empty, err := bs.ExistsBatch(ctx, "u1", nil); err != nil || len(empty) != 0 {
+		t.Fatalf("exists batch empty = %v, %v", empty, err)
+	}
+
 	// 另一个账号的总量单独计算。
 	if used, err := bs.Reserve(ctx, "u2", shaA, 4, 10); err != nil || used != 4 {
 		t.Fatalf("other account reserve: used %d, err %v", used, err)

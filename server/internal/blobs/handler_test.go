@@ -9,6 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,10 @@ import (
 type testAPI struct {
 	testutil.Base
 	h *Handler
+}
+
+func (a testAPI) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
+	a.h.Exists(w, r)
 }
 
 func (a testAPI) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha string) {
@@ -170,5 +176,95 @@ func TestHandlerBlobRejectsOversize(t *testing.T) {
 	p := testutil.ReadProblem(t, c.Do(http.MethodPut, "/v1/blobs/"+blobSHA(data), token, bytes.NewReader(data), nil))
 	if p.Status != http.StatusRequestEntityTooLarge || p.Code != string(httpx.CodePayloadTooLarge) {
 		t.Fatalf("oversize: %+v", p)
+	}
+}
+
+func TestHandlerBlobExistsBatch(t *testing.T) {
+	c, authSvc := newTestServer(t, 1<<20, 1<<30)
+	token := signIn(t, authSvc, "a@b.cn")
+	other := signIn(t, authSvc, "c@d.cn")
+
+	dataA := []byte("blob-a")
+	dataB := []byte("blob-b")
+	dataOther := []byte("blob-other")
+	shaA := blobSHA(dataA)
+	shaB := blobSHA(dataB)
+	shaOther := blobSHA(dataOther)
+	missing := blobSHA([]byte("blob-missing"))
+
+	for _, item := range []struct {
+		token string
+		sha   string
+		data  []byte
+	}{
+		{token, shaA, dataA},
+		{token, shaB, dataB},
+		{other, shaOther, dataOther},
+	} {
+		if resp := c.Do(http.MethodPut, "/v1/blobs/"+item.sha, item.token, bytes.NewReader(item.data), nil); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("put %s: %d", item.sha, resp.StatusCode)
+		}
+	}
+
+	// 未携带令牌时拒绝。
+	var p testutil.Problem
+	if code := c.JSON(http.MethodPost, "/v1/blobs/exists", "", map[string]any{"hashes": []string{shaA}}, &p); code != http.StatusUnauthorized {
+		t.Fatalf("anonymous exists: %d", code)
+	}
+
+	// 正常请求去重、只返回当前账号已存在的子集、不泄露其他账号。
+	var out struct {
+		Existing []string `json:"existing"`
+	}
+	if code := c.JSON(http.MethodPost, "/v1/blobs/exists", token, map[string]any{
+		"hashes": []string{shaA, missing, shaA, shaOther, shaB},
+	}, &out); code != http.StatusOK {
+		t.Fatalf("exists batch: %d", code)
+	}
+	slices.Sort(out.Existing)
+	want := []string{shaA, shaB}
+	slices.Sort(want)
+	if !slices.Equal(out.Existing, want) {
+		t.Fatalf("existing = %v, want %v", out.Existing, want)
+	}
+
+	// 全部未命中时返回空数组而不是 null。
+	resp := c.Do(http.MethodPost, "/v1/blobs/exists", token, strings.NewReader(`{"hashes":["`+missing+`"]}`), map[string]string{"Content-Type": "application/json"})
+	rawBody := string(testutil.ReadBody(t, resp))
+	if resp.StatusCode != http.StatusOK || !strings.Contains(rawBody, `"existing":[]`) {
+		t.Fatalf("all missing response = %d %s", resp.StatusCode, rawBody)
+	}
+
+	// 恰好 1000 个哈希可以通过 128 KiB 请求体限制。
+	thousand := make([]string, existsMaxHashes)
+	for i := range thousand {
+		thousand[i] = blobSHA([]byte(fmt.Sprintf("item-%d", i)))
+	}
+	thousand[0] = shaA
+	out.Existing = nil
+	if code := c.JSON(http.MethodPost, "/v1/blobs/exists", token, map[string]any{"hashes": thousand}, &out); code != http.StatusOK {
+		t.Fatalf("1000 hashes status = %d", code)
+	}
+	if !slices.Equal(out.Existing, []string{shaA}) {
+		t.Fatalf("1000 hashes existing = %v", out.Existing)
+	}
+
+	// 校验空数组、超上限、非法哈希、未知字段与超大请求体。
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"empty", `{"hashes":[]}`, http.StatusBadRequest},
+		{"bad_hash", `{"hashes":["not-a-sha"]}`, http.StatusBadRequest},
+		{"unknown_field", `{"hashes":["` + shaA + `"],"extra":1}`, http.StatusBadRequest},
+		{"too_many", `{"hashes":["` + strings.Join(append(thousand, missing), `","`) + `"]}`, http.StatusBadRequest},
+		{"too_large", `{"hashes":["` + shaA + `"],"pad":"` + strings.Repeat("a", existsMaxBodyBytes) + `"}`, http.StatusRequestEntityTooLarge},
+	} {
+		resp := c.Do(http.MethodPost, "/v1/blobs/exists", token, strings.NewReader(tc.body), map[string]string{"Content-Type": "application/json"})
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s: status = %d, want %d", tc.name, resp.StatusCode, tc.want)
+		}
+		_ = resp.Body.Close()
 	}
 }

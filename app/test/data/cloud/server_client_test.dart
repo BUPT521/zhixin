@@ -539,6 +539,47 @@ void main() {
     expect(await client.blobDownload(tokens.accessToken, sha), bytes);
   });
 
+  test('批量存在查询去重、按账号隔离并在超过 1000 条时分批请求', () async {
+    final server = FakeServer();
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: server.client,
+    );
+    final tokens = await client.register(
+      identifier: 'batch-exists@example.com',
+      password: 'password123',
+    );
+    final otherTokens = await client.register(
+      identifier: 'batch-other@example.com',
+      password: 'password123',
+    );
+
+    expect(await client.blobsExist(tokens.accessToken, const []), isEmpty);
+    expect(server.blobExistsRequests, 0);
+
+    final bytesA = Uint8List.fromList([1, 2, 3]);
+    final bytesB = Uint8List.fromList([4, 5, 6]);
+    final bytesOther = Uint8List.fromList([7, 8, 9]);
+    final shaA = _sha256Of(bytesA);
+    final shaB = _sha256Of(bytesB);
+    final shaOther = _sha256Of(bytesOther);
+    await client.blobUpload(tokens.accessToken, shaA, bytesA);
+    await client.blobUpload(tokens.accessToken, shaB, bytesB);
+    await client.blobUpload(otherTokens.accessToken, shaOther, bytesOther);
+
+    final hashes = <String>[
+      shaA,
+      shaOther,
+      shaA,
+      for (var i = 0; i < 1003; i++)
+        _sha256Of(Uint8List.fromList(utf8.encode('missing-$i'))),
+      shaB,
+    ];
+    final found = await client.blobsExist(tokens.accessToken, hashes);
+    expect(found, {shaA, shaB});
+    expect(server.blobExistsRequests, 2);
+  });
+
   test('单个附件超限与账号总量超限分别给出说明', () async {
     final server = FakeServer()
       ..maxAttachmentBytes = 3

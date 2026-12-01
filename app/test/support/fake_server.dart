@@ -184,6 +184,15 @@ class FakeServer {
   /// 收到的附件 PUT 次数，用例据此确认超限之后没有再上传后面的附件。
   int blobUploadAttempts = 0;
 
+  /// 收到的附件 HEAD、批量存在查询与 GET 次数，用来核对批量查询替代逐个 HEAD
+  /// 与断点重下不重复取已落库的批次（Z8）。
+  int blobHeadAttempts = 0;
+  int blobExistsRequests = 0;
+  int blobDownloadAttempts = 0;
+
+  /// 非空时在第 N 次（从 1 起算）GET `/v1/blobs/{sha256}` 返回 503 `unavailable` 并清空自己。
+  int? failBlobDownloadOnAttempt;
+
   /// `DELETE /v1/cloud` 的请求次数；[cloudClearConflicts] 控制接下来几次返回
   /// 409，模拟上一次清除还没结束。
   int cloudClearRequests = 0;
@@ -547,6 +556,35 @@ class FakeServer {
       }
       return _json(200, {'head': log.length, 'seqs': seqs});
     }
+    if (path == '/v1/blobs/exists' && method == 'POST') {
+      blobExistsRequests++;
+      if (request.bodyBytes.length > (128 << 10)) {
+        return _problem(413, 'payload_too_large');
+      }
+      final body = jsonDecode(request.body);
+      if (body is! Map<String, Object?> ||
+          body.keys.any((key) => key != 'hashes') ||
+          body['hashes'] is! List) {
+        return _problem(400, 'invalid_request');
+      }
+      final raw = body['hashes']! as List;
+      if (raw.isEmpty || raw.length > 1000) {
+        return _problem(400, 'invalid_request');
+      }
+      final userBlobs = blobs[userId] ?? const <String, Uint8List>{};
+      final existing = <String>[];
+      final seen = <String>{};
+      final hex64 = RegExp(r'^[0-9a-f]{64}$');
+      for (final item in raw) {
+        if (item is! String || !hex64.hasMatch(item)) {
+          return _problem(400, 'invalid_request');
+        }
+        if (seen.add(item) && userBlobs.containsKey(item)) {
+          existing.add(item);
+        }
+      }
+      return _json(200, {'existing': existing});
+    }
     if (path.startsWith('/v1/blobs/')) {
       final hash = path.substring('/v1/blobs/'.length);
       final userBlobs = blobs.putIfAbsent(userId, () => {});
@@ -578,6 +616,7 @@ class FakeServer {
         return http.Response('', 201);
       }
       if (method == 'HEAD') {
+        blobHeadAttempts++;
         final bytes = userBlobs[hash];
         return bytes == null
             ? http.Response('', 404)
@@ -588,6 +627,11 @@ class FakeServer {
               );
       }
       if (method == 'GET') {
+        blobDownloadAttempts++;
+        if (failBlobDownloadOnAttempt == blobDownloadAttempts) {
+          failBlobDownloadOnAttempt = null;
+          return _problem(503, 'unavailable');
+        }
         final bytes = userBlobs[hash];
         return bytes == null
             ? _problem(404, 'not_found')

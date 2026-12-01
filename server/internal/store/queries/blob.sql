@@ -14,6 +14,14 @@ SELECT size
 FROM attachment
 WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256);
 
+-- 批量核对这个账号已经有哪些附件索引行，供客户端在同步上传前一次查清缺失的
+-- 哈希，避免逐个发 HEAD 请求（Z8）。
+-- name: ExistingAttachments :many
+SELECT sha256
+FROM attachment
+WHERE user_id = sqlc.arg(user_id)
+  AND sha256 = ANY(sqlc.arg(shas)::text[]);
+
 -- 账号已用总量：没有行时返回 0，调用方不必区分“空账号”与“没有行”。
 -- name: SumAttachmentBytes :one
 SELECT COALESCE(SUM(size), 0)::bigint AS used

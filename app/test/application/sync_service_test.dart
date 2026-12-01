@@ -11,6 +11,7 @@ import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/revisions/asset_store.dart';
@@ -21,6 +22,16 @@ import '../support/fake_server.dart';
 import '../support/test_db.dart';
 
 DateTime _fixedClock() => DateTime(2026, 11, 17, 10);
+
+class _CountingAssetStore extends AssetStore {
+  int objectHashesCalls = 0;
+
+  @override
+  Future<Set<String>> objectHashes(RawExecutor executor) {
+    objectHashesCalls++;
+    return super.objectHashes(executor);
+  }
+}
 
 /// 一台设备：本机库、账号服务与同步服务。
 class _Device {
@@ -50,6 +61,7 @@ Future<_Device> _openDevice(
   required String password,
   required bool register,
   String? deviceId,
+  AssetStore? assets,
 }) async {
   final rig = await openTestRig(clock: _fixedClock);
   final dir = await Directory.systemTemp.createTemp('zhixin_sync_test');
@@ -79,7 +91,7 @@ Future<_Device> _openDevice(
     engine: rig.engine,
     database: rig.db,
     transactions: WriteTransactions(rig.db, revisions: rig.engine),
-    assets: rig.engine.assets,
+    assets: assets ?? rig.engine.assets,
     cache: AttachmentCache(filesDir: () => dir.path),
     clock: _fixedClock,
     recordFailure: (error, stack, {required kind}) {},
@@ -176,6 +188,7 @@ void main() {
     String email, {
     bool register = false,
     String? deviceId,
+    AssetStore? assets,
   }) async {
     final opened = await _openDevice(
       server,
@@ -183,6 +196,7 @@ void main() {
       password: 'password123',
       register: register,
       deviceId: deviceId,
+      assets: assets,
     );
     devices.add(opened);
     return opened;
@@ -841,5 +855,177 @@ void main() {
     expect(await _memoryContent(b.rig, 'm2'), 'A 改的 m2');
     expect(await _memoryContent(b.rig, 'm1'), 'B 的新内容');
     expect(await _memoryContent(a.rig, 'm1'), 'B 的新内容');
+  });
+
+  test('上传前批量查存在且整轮只读一次本机附件哈希，不逐个发 HEAD', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    final countingAssets = _CountingAssetStore();
+    final b = await device(
+      'a@example.com',
+      deviceId: 'device-b',
+      assets: countingAssets,
+    );
+    await b.sync.syncNow();
+    expect(countingAssets.objectHashesCalls, 0);
+
+    // A 上传两份远端附件并同步，B 先拉一次建立同步位置。
+    final remoteA = Uint8List.fromList([1, 1, 1]);
+    final remoteB = Uint8List.fromList([2, 2, 2]);
+    final hashRemoteA = AssetStore.hashBytes(remoteA);
+    final hashRemoteB = AssetStore.hashBytes(remoteB);
+    await a.rig.db.command((txn) async {
+      await a.rig.engine.assets.putBytes(txn, hashRemoteA, remoteA);
+      await a.rig.engine.assets.putBytes(txn, hashRemoteB, remoteB);
+      await insertRow(txn, 'material', {
+        'id': 'mat-ra',
+        'title': '远端甲',
+        'kind': 'text',
+        'source_file_name': 'ra.png',
+        'source_file_hash': hashRemoteA,
+        'created_at': '2026-11-17 10:00:00',
+        'updated_at': '2026-11-17 10:00:00',
+      });
+      await insertRow(txn, 'material', {
+        'id': 'mat-rb',
+        'title': '远端乙',
+        'kind': 'text',
+        'source_file_name': 'rb.png',
+        'source_file_hash': hashRemoteB,
+        'created_at': '2026-11-17 10:00:00',
+        'updated_at': '2026-11-17 10:00:00',
+      });
+    }, label: 'A 新增两份附件');
+    await a.sync.syncNow(confirmBaseline: true);
+
+    // 关闭快照登记以只测量附件上传路径；批量存在查询只在上传前发一次，没有逐个 HEAD。
+    server.compact = false;
+    server.blobHeadAttempts = 0;
+    server.blobExistsRequests = 0;
+    server.blobUploadAttempts = 0;
+    final userId = (await a.account.snapshot()).session!.userId;
+    final b1 = Uint8List.fromList([10, 1]);
+    final b2 = Uint8List.fromList([10, 2]);
+    final b3 = Uint8List.fromList([10, 3]);
+    final h1 = AssetStore.hashBytes(b1);
+    final h2 = AssetStore.hashBytes(b2);
+    final h3 = AssetStore.hashBytes(b3);
+    // 先把 h1 放到服务端已有集合里，验证批量存在查询只上传缺失的 h2 与 h3。
+    server.blobs[userId]![h1] = b1;
+
+    await b.rig.db.command((txn) async {
+      await b.rig.engine.assets.putBytes(txn, h1, b1);
+      await b.rig.engine.assets.putBytes(txn, h2, b2);
+      await b.rig.engine.assets.putBytes(txn, h3, b3);
+      for (final item in [('m1', h1), ('m2', h2), ('m3', h3)]) {
+        await insertRow(txn, 'material', {
+          'id': item.$1,
+          'title': item.$1,
+          'kind': 'text',
+          'source_file_name': '${item.$1}.png',
+          'source_file_hash': item.$2,
+          'created_at': '2026-11-17 10:01:00',
+          'updated_at': '2026-11-17 10:01:00',
+        });
+      }
+    }, label: 'B 新增三份附件');
+
+    final result = await b.sync.syncNow();
+    expect(result.downloadedAssets, 2);
+    expect(result.uploadedAssets, 2);
+    expect(server.blobHeadAttempts, 0);
+    expect(server.blobExistsRequests, 1);
+    expect(server.blobUploadAttempts, 2);
+    // 同一轮同步先后经过拉取下载与推送上传，objectHashes 只读了一次。
+    expect(countingAssets.objectHashesCalls, 1);
+  });
+
+  test('下载附件按 8 张分批落库，第 9 张失败时前 8 张保留且重同步不重下', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await a.rig.db.command((txn) async {
+      for (var i = 0; i < 10; i++) {
+        final bytes = Uint8List.fromList([42, i]);
+        final hash = AssetStore.hashBytes(bytes);
+        await a.rig.engine.assets.putBytes(txn, hash, bytes);
+        await insertRow(txn, 'material', {
+          'id': 'mat-${i.toString().padLeft(2, '0')}',
+          'title': '材料 $i',
+          'kind': 'text',
+          'source_file_name': 'p$i.png',
+          'source_file_hash': hash,
+          'created_at': '2026-11-17 10:00:00',
+          'updated_at': '2026-11-17 10:00:00',
+        });
+      }
+    }, label: '保存十份附件');
+    await a.sync.syncNow(confirmBaseline: true);
+
+    final b = await device('a@example.com', deviceId: 'device-b');
+    server.blobDownloadAttempts = 0;
+    server.failBlobDownloadOnAttempt = 9;
+    await expectLater(
+      b.sync.syncNow(),
+      throwsA(
+        isA<ServerProblem>().having((e) => e.code, 'code', 'unavailable'),
+      ),
+    );
+    // 前 8 张已成批落库，第 9 张失败后重同步只拉剩下的 2 张。
+    expect(await b.rig.engine.assets.objectHashes(b.rig.raw), hasLength(8));
+
+    final retry = await b.sync.syncNow();
+    expect(retry.downloadedAssets, 2);
+    expect(await b.rig.engine.assets.objectHashes(b.rig.raw), hasLength(10));
+    expect(server.blobDownloadAttempts, 11);
+  });
+
+  test('下载附件超过 4 MiB 时提前成批落库，中途失败保留已写批次', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await a.rig.db.command((txn) async {
+      for (var i = 0; i < 3; i++) {
+        final bytes = Uint8List(3 << 20);
+        bytes[0] = i + 1;
+        final hash = AssetStore.hashBytes(bytes);
+        await a.rig.engine.assets.putBytes(txn, hash, bytes);
+        await insertRow(txn, 'material', {
+          'id': 'big-$i',
+          'title': '大图 $i',
+          'kind': 'text',
+          'source_file_name': 'big$i.png',
+          'source_file_hash': hash,
+          'created_at': '2026-11-17 10:00:00',
+          'updated_at': '2026-11-17 10:00:00',
+        });
+      }
+    }, label: '保存三份大图');
+    await a.sync.syncNow(confirmBaseline: true);
+
+    final b = await device('a@example.com', deviceId: 'device-b');
+    server.blobDownloadAttempts = 0;
+    server.failBlobDownloadOnAttempt = 3;
+    await expectLater(
+      b.sync.syncNow(),
+      throwsA(
+        isA<ServerProblem>().having((e) => e.code, 'code', 'unavailable'),
+      ),
+    );
+    // 第 1 份 3 MiB、第 2 份 3 MiB 合计超过 4 MiB，第 2 份到来时第 1 份先落库；
+    // 第 3 份失败后本机已保留第 1 份，重同步只拉剩下的 2 份。
+    expect(await b.rig.engine.assets.objectHashes(b.rig.raw), hasLength(1));
+
+    final retry = await b.sync.syncNow();
+    expect(retry.downloadedAssets, 2);
+    expect(await b.rig.engine.assets.objectHashes(b.rig.raw), hasLength(3));
+    expect(server.blobDownloadAttempts, 5);
   });
 }
