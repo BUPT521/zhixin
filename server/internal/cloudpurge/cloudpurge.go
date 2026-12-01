@@ -29,10 +29,11 @@ type Attachments interface {
 	DeleteUser(ctx context.Context, userID string) error
 }
 
-// Embeddings 是清空嵌入向量缓存需要的能力，由 llmproxy.EmbeddingCache 满足。
-// 缓存是派生数据，清除云端数据时一并删除；PurgeUser 在同一把账号锁里把代次加一
-// 并删行，清除之前发出的嵌入请求因此写不回旧向量（ADR-0037）。删号时这些行随
-// 外键级联，所以删号清理仍然用缓存实现的 DeleteUser，不经过这里。
+// Embeddings 是回收嵌入池里这个账号的条目需要的能力，由 llmproxy.EmbeddingCache
+// 满足。池是派生数据，清除云端数据时先删这个账号的链接，再回收只被它用过的
+// 元数据与两类对象；PurgeUser 在同一把账号锁里把代次加一并删链接，清除之前发出
+// 的嵌入请求因此写不回旧链接（ADR-0037）。删号时链接随外键级联，被它独占的条目
+// 仍然要按这条路径回收，所以删号清理也用这里的 DeleteUser。
 type Embeddings interface {
 	PurgeUser(ctx context.Context, userID string) error
 }
@@ -74,9 +75,10 @@ func (s *Service) Purge(ctx context.Context, userID string) error {
 	if err := s.blobs.DeleteUser(ctx, userID); err != nil {
 		return err
 	}
-	// 向量缓存是派生数据，清除之后客户端下次索引刷新重新查缓存、补算未命中的
-	// 片段。已经发出、正在嵌入的请求由代次拦在写入事务里，清除之后不会再冒出
-	// 新行（ADR-0037）。装配没有缓存实现时跳过：没有缓存就没有可清的内容。
+	// 嵌入池是派生数据，清除之后客户端下次索引刷新重新查池、补算未命中的片段。
+	// 这里先删这个账号的链接，再回收只被它用过的元数据与对象；已经发出、正在
+	// 嵌入的请求由代次拦在写入事务里，清除之后不会再冒出旧链接（ADR-0037）。
+	// 装配没有缓存实现时跳过：没有池就没有可清的内容。
 	if s.embeddings != nil {
 		if err := s.embeddings.PurgeUser(ctx, userID); err != nil {
 			return err
