@@ -60,7 +60,7 @@ go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
 
 `embedding_cache` 的表与索引同样以 `schema.sql` 为准；它不属于业务数据，重建库之后客户端重新查缓存、补算未命中的片段即可。
 
-2026-12-01 决定把这张表拆成 `embedding_vector`（只存模型、哈希、维度、字节数与 `last_used_at`）与账号链接表 `embedding_cache_link`：原文写对象存储的 `chunks/<文本哈希>`，向量写 `embeddings/<对外模型>/<文本哈希>`，同一段文本只有一份原文与一份向量，链接表只记哪个账号存过，查找按池返回、上限改为实例级，删除账号时先删链接、再回收没有别的链接的对象。表结构随下一次 schema 变化实施（现在是 schema 33），清单见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实施方案第 5 节。
+2026-12-01 决定把这张表拆成 `embedding_vector`（只存模型、哈希、维度、字节数与 `last_used_at`）与账号链接表 `embedding_cache_link`：原文写对象存储的 `chunks/<文本哈希>`，向量写 `embeddings/<对外模型>/<哈希前两位>/<文本哈希>`，同一段文本只有一份原文与一份向量，链接表只记哪个账号存过，查找按池返回、上限改为实例级，删除账号时先删链接、再回收没有别的链接的对象。表结构随下一次 schema 变化实施（现在是 schema 33），清单见 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实施方案第 5 节。
 
 `llm_route_usage` 按自然日、用途、对外模型、来源编号和来源侧模型名保存统计计数，其中估算 Token 记的是没有来源用量、按输入与已转出输出估算的部分，只用于统计，不参与扣减，字段中没有账号标识或请求内容。2026-11-24 为缓存命中统计增加两列：`input_tokens` 是来源报告的输入量之和，`cached_tokens` 是其中命中上游上下文缓存的部分，来自 Responses 的 `usage.input_tokens_details.cached_tokens`；没有报告输入量的请求这两列为 0，计算命中占比时按有数据的请求单独汇总（方案第 7 节）。2026-11-26 再加八列，同一组数字按这次请求实际执行的第一条路由与前面尝试失败后接手的路由分成两栏：`first_input_tokens`、`first_cached_tokens`、`failover_input_tokens`、`failover_cached_tokens` 是两栏的输入量与命中量，`first_input_reports`、`first_cached_reports`、`failover_input_reports`、`failover_cached_reports` 是两栏的上报条数。上报条数用来分开“来源报了 0”与“来源没有给这个字段”，前者是这次确实没有命中，后者只是这次拿不到命中数据，两者的差额在后台显示为缺报，命中率与上报覆盖率因此各算一套，不会把缺报读成零命中。`input_tokens` 与 `cached_tokens` 仍是两栏之和。已有实例需要按当前 `schema.sql` 重建库，步骤见[运维手册](运维手册.md#49-自动部署与回滚) 与 [ADR-0057](../docs/adr/0057-服务端改表清空重建.md)。
 
