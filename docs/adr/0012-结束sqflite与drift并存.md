@@ -28,7 +28,7 @@
 - 40 个测试文件要改导入与建库方式，其中一部分测试原来直接用 `databaseFactoryFfi.openDatabase` 检查库文件，这类地方改成 `sqlite3.open`。改动面集中在测试的建库准备上，断言与用例本身不动。
 - `package:sqlite3` 在测试里走的是系统库，在 Android 上走随包库，两个环境对事务模式的支持相同，但 `VACUUM INTO` 与部分 `PRAGMA` 的行为要在模拟器上补一遍，与 ADR-0004 的验收范围一致。
 - 随包库的路径由现有的构建钩子决定，删除 sqflite 不改变它；CI 的下载策略也不受影响。
-- `sqflite` 删除之后，如果以后有插件间接依赖它，需要重新引入，届时要重新评估并存问题。
+- `sqflite` 删除之后不再引入：插件运行时随应用编译、不加载第三方代码，插件因此不会带来这项依赖；真要重新引入时，并存问题按 [ADR-0011](0011-仓库查询改用drift生成代码.md) 重新裁定。
 - `RawExecutor` 仍保留方法名沿用的 `query(table, where: ...)` 形态。这次不改造形状，因为 `schedule_conflicts.dart`、`settings_repository.dart`、`assessment_repository.dart` 与 `memory_repository.dart` 都按这个形状调用，混在一起改会让恢复路径的回归难以定位。
 
 ## 替代方案
