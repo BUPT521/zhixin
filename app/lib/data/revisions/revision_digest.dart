@@ -49,21 +49,35 @@ String revisionRowHash(String table, String rowKey, TypedRow row) => sha256
 BigInt revisionRowHashValue(String table, String rowKey, TypedRow row) =>
     BigInt.parse(revisionRowHash(table, rowKey, row), radix: 16);
 
+/// 一次遍历投影同时算出总摘要与分表摘要；总摘要恒等于各表值之和
+/// （ADR-0054 决定第 1 条）。
+({String stateDigest, Map<String, String> tableDigests}) revisionDigests(
+  Projection projection,
+) {
+  final tableDigests = <String, String>{};
+  var total = BigInt.zero;
+  for (final table in versionedTableNames) {
+    final rows = projection[table] ?? const <String, TypedRow>{};
+    final tableSum = revisionDigestSum([
+      for (final row in rows.entries)
+        revisionRowHashValue(table, row.key, row.value),
+    ]);
+    tableDigests[table] = revisionStateDigestHex(tableSum);
+    total = (total + tableSum) % revisionDigestModulus;
+  }
+  return (
+    stateDigest: revisionStateDigestHex(total),
+    tableDigests: tableDigests,
+  );
+}
+
 /// 每张表一个值的摘要映射，键是全部参与采集的表名。
 ///
 /// 没有行的表写 64 个 `0`，两端按同一组键比较；各表值之和等于总摘要
 /// （ADR-0054 决定第 1 条）。表顺序按外键依赖排列，写入 JSON 之后两端逐字节
 /// 一致。
-Map<String, String> revisionTableDigests(Projection projection) => {
-  for (final table in versionedTableNames)
-    table: revisionStateDigestHex(
-      revisionDigestSum([
-        for (final row
-            in (projection[table] ?? const <String, TypedRow>{}).entries)
-          revisionRowHashValue(table, row.key, row.value),
-      ]),
-    ),
-};
+Map<String, String> revisionTableDigests(Projection projection) =>
+    revisionDigests(projection).tableDigests;
 
 /// 空投影的分表摘要：全部表写零。
 Map<String, String> revisionEmptyTableDigests() => {

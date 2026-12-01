@@ -624,6 +624,11 @@ mixin RevisionLogMixin {
     return total;
   }
 
+  /// 当前数据的总摘要与分表摘要，只读一次当前业务表并同时算出两个值。
+  Future<({String stateDigest, Map<String, String> tableDigests})>
+  currentDigests(RawExecutor executor) async =>
+      revisionDigests(await self.readProjection(executor));
+
   /// 当前数据的摘要，按当前业务表整库重算（方案 3.5）。
   ///
   /// 同步摘要交换与完整性检查都用它；与 `HEAD` 记录的 `state_digest` 比对，

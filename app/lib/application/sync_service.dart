@@ -959,17 +959,21 @@ class SyncService {
 
   /// 读一次本机 `HEAD` 对应的整库摘要与分表摘要。
   ///
-  /// 读 `HEAD` 与整库重算之间又有本机写入时返回空：这时不能声明一个不成立的云端
-  /// 状态（同步方案 3.5）。分表之和不等于总摘要时只带总摘要（ADR-0054）。
-  Future<({String digest, Map<String, String>? tables})?>
-  _baselineSummary() async {
-    final headBefore = await engine.headId(database.raw);
-    final digest = await revisions.currentStateDigest();
-    final digests = await revisions.currentTableDigests();
+  /// 复用调用方已经读出的当前投影，在读取 `HEAD` 与整库投影之间又有本机
+  /// 写入时返回空：这时不能声明一个不成立的云端状态（同步方案 3.5）。分表
+  /// 之和不等于总摘要时只带总摘要（ADR-0054）。
+  Future<({String digest, Map<String, String>? tables})?> _baselineSummary({
+    required int headBefore,
+    required Projection projection,
+  }) async {
     if (await engine.headId(database.raw) != headBefore) return null;
+    final current = revisionDigests(projection);
     return (
-      digest: digest,
-      tables: revisionTableDigestsMatch(digests, digest) ? digests : null,
+      digest: current.stateDigest,
+      tables:
+          revisionTableDigestsMatch(current.tableDigests, current.stateDigest)
+          ? current.tableDigests
+          : null,
     );
   }
 
@@ -1180,6 +1184,7 @@ class SyncService {
         (client, token) =>
             client.pull(token, after: current, deviceId: deviceId),
       );
+      await _validatePullPage(page, current: current, deviceId: deviceId);
       if (page.commits.isEmpty) {
         current = page.head;
         if (persist) await _saveServerHead(current);
@@ -1207,7 +1212,7 @@ class SyncService {
       }
       latestDigest = page.commits.last.stateDigest;
       latestTableDigests = page.commits.last.tableDigests;
-      current = page.commits.last.seq ?? page.head;
+      current = page.commits.last.seq!;
       _ensureIdentity();
       if (persist) await _saveServerHead(current);
       if (!page.hasMore) break;
@@ -1220,6 +1225,86 @@ class SyncService {
       );
     }
     return (serverHead: current, pulled: pulled, downloaded: downloadCount);
+  }
+
+  /// 应用一页拉取提交之前先核对序号连续性：第一条必须是 [current]+1，之后逐条
+  /// 加一，不接受缺少 `seq` 的提交（不退回 `page.head`）。出现跳号、缺号或空页
+  /// 异常时拒绝应用这一页，记一条诊断并重读服务端 `head`：若保留下界已经越过
+  /// `[current]+1`，改走快照重新克隆确认；服务端序列在拉取途中被清空时返回 409，
+  /// 留待下一轮同步按重新基线对齐（不与 410 快照重建合并）。
+  Future<void> _validatePullPage(
+    ServerCommitPage page, {
+    required int current,
+    required String deviceId,
+  }) async {
+    if (page.commits.isEmpty) {
+      if (page.head < current) {
+        recordFailure(
+          StateError('拉取提交途中服务端位置回退：本地位置 $current，服务端头 ${page.head}'),
+          StackTrace.current,
+          kind: 'cloud_sync_seq_gap',
+        );
+        throw const ServerProblem(
+          code: 'conflict',
+          status: 409,
+          detail: '服务端提交序列已重置，请重新同步',
+        );
+      }
+      if (page.head == current &&
+          !page.hasMore &&
+          current + 1 >= page.earliestSeq) {
+        return;
+      }
+      await _rejectPullPage(
+        current: current,
+        deviceId: deviceId,
+        diagnostic:
+            '拉取提交分页为空但位置异常：位置 $current，头 ${page.head}，'
+            '下界 ${page.earliestSeq}，hasMore=${page.hasMore}',
+        detail: '服务端返回的提交分页缺少数据',
+      );
+    }
+
+    var expected = current + 1;
+    for (final commit in page.commits) {
+      if (commit.seq != expected) {
+        await _rejectPullPage(
+          current: current,
+          deviceId: deviceId,
+          diagnostic:
+              '拉取提交序号不连续：期望 $expected，实际 ${commit.seq}，'
+              '位置 $current，下界 ${page.earliestSeq}，头 ${page.head}',
+          detail: '服务端返回的提交序号不连续（期望 $expected，实际 ${commit.seq}）',
+        );
+      }
+      expected++;
+    }
+  }
+
+  Future<Never> _rejectPullPage({
+    required int current,
+    required String deviceId,
+    required String diagnostic,
+    required String detail,
+  }) async {
+    recordFailure(
+      StateError(diagnostic),
+      StackTrace.current,
+      kind: 'cloud_sync_seq_gap',
+    );
+    _ensureIdentity();
+    final remoteHead = await account.call(
+      (client, token) => client.head(token, deviceId: deviceId),
+    );
+    if (current + 1 < remoteHead.earliestSeq) {
+      throw SyncHistoryCompacted(
+        earliestSeq: remoteHead.earliestSeq,
+        head: remoteHead.head,
+        after: current,
+        snapshot: remoteHead.snapshot,
+      );
+    }
+    throw ServerProblem(code: 'invalid_response', status: 502, detail: detail);
   }
 
   /// 拉取到带摘要的最新一条提交之后比较摘要（同步方案 3.5）。
@@ -1235,10 +1320,9 @@ class SyncService {
   }) async {
     final pushed = await _pushedPosition();
     if ((await revisions.commitsAfter(pushed)).isNotEmpty) return;
-    final localTables = await revisions.currentTableDigests();
-    final localDigest = revisionStateDigestHex(
-      revisionTableDigestsSum(localTables),
-    );
+    final current = await revisions.currentDigests();
+    final localTables = current.tableDigests;
+    final localDigest = current.stateDigest;
     if ((await revisions.commitsAfter(pushed)).isNotEmpty) return;
     _ensureIdentity();
     final matched = localDigest == cloudDigest;
@@ -1381,14 +1465,16 @@ class SyncService {
       if (!_knownDigestMismatch &&
           _pulledSkipped == 0 &&
           (await revisions.commitsAfter(pending.last.id)).isEmpty) {
-        final digest = await revisions.currentStateDigest();
-        final digests = await revisions.currentTableDigests();
+        final current = await revisions.currentDigests();
         if ((await revisions.commitsAfter(pending.last.id)).isEmpty) {
-          tailDigest = digest;
+          tailDigest = current.stateDigest;
           // 推送期间又落了本机提交时各表之和与总摘要对不上，这时只带总摘要
           // （ADR-0054 决定第 1 条）。
-          if (revisionTableDigestsMatch(digests, digest)) {
-            tailTableDigests = digests;
+          if (revisionTableDigestsMatch(
+            current.tableDigests,
+            current.stateDigest,
+          )) {
+            tailTableDigests = current.tableDigests;
           }
         }
       }
@@ -1410,10 +1496,7 @@ class SyncService {
               createdAt: formatDateTime(commit.createdAt ?? clock()),
               changes: [for (final change in changes) _toServerChange(change)],
               stateDigest: index == toPush.length - 1 ? tailDigest : null,
-              tableDigests:
-                  index == toPush.length - 1 &&
-                      tailDigest != null &&
-                      revisionTableDigestsMatch(tailTableDigests!, tailDigest)
+              tableDigests: index == toPush.length - 1
                   ? tailTableDigests
                   : null,
             );

@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/revisions/revision_engine.dart';
+import 'package:zhixin/domain/models/server_models.dart';
 
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
@@ -587,6 +588,158 @@ void main() {
       await rowExists(c.rig, 'message', 'msg1'),
       isFalse,
       reason: '预检没有写库，失败之后本机还是空的',
+    );
+  });
+
+  test('两页之间保留下界从 1 推到 51 且返回跳号提交时，拒绝应用并进入重新克隆确认', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await insertTestMemory(a.rig, 'm0', content: '基线');
+    await a.sync.syncNow(confirmBaseline: true);
+    final userId = await userIdOf(a);
+
+    final b = await device('a@example.com', deviceId: 'device-b');
+    await b.sync.syncNow();
+    expect((await b.sync.status()).serverHead, 1);
+
+    // A 再写 49 条（seq 2..50）并登记第 50 位的快照，再写 5 条（seq 51..55）。
+    for (var i = 1; i <= 49; i++) {
+      await insertTestMemory(a.rig, 'm$i', content: '记忆 $i');
+    }
+    await a.sync.syncNow();
+    expect(server.headOf(userId), 50);
+    expect(server.snapshotOf(userId)!.seq, 50);
+
+    server.snapshotAlwaysConflicts = true;
+    for (var i = 50; i <= 54; i++) {
+      await insertTestMemory(a.rig, 'm$i', content: '记忆 $i');
+    }
+    await a.sync.syncNow();
+    expect(server.headOf(userId), 55);
+
+    // B 本机也写一条待推送提交，同时开启分两页拉取。
+    await insertTestMemory(b.rig, 'b1', content: 'B 本机待重放');
+    server.pullPageSize = 2;
+    var triggeredSkew = false;
+    server.adjustPullBody = (uid, after, body) {
+      if (after <= 1) return body;
+      triggeredSkew = true;
+      // 模拟两页之间服务端把保留下界推到 51，但该页快照仍带旧的 earliest_seq=1
+      // 且从 51 开始返回提交。
+      server.compactThrough(uid, 50);
+      final log = server.commits[uid]!;
+      return {
+        'head': log.length,
+        'earliest_seq': 1,
+        'snapshot': body['snapshot'],
+        'commits': log.sublist(50, 52),
+        'has_more': true,
+      };
+    };
+
+    await expectLater(
+      b.sync.syncNow(),
+      throwsA(
+        isA<SyncSnapshotProblem>().having(
+          (problem) => problem.code,
+          'code',
+          SyncSnapshotCode.confirmationRequired,
+        ),
+      ),
+      reason: '检测到跳号且保留下界越过 next 时，必须进入重新克隆确认而不是跳过缺口',
+    );
+    expect(triggeredSkew, isTrue);
+    expect(
+      failures.where((failure) => failure.kind == 'cloud_sync_seq_gap'),
+      isNotEmpty,
+      reason: '跳号应当记入诊断',
+    );
+    expect(
+      (await b.sync.status()).serverHead,
+      3,
+      reason: '第 1 页（2、3）已推进到 3，第 2 页跳号被拒绝后不能越过缺口',
+    );
+    expect(
+      await testMemoryContent(b.rig, 'm50'),
+      isNull,
+      reason: '跳号页（51、52）绝不能写进本机',
+    );
+    expect(await testMemoryContent(b.rig, 'm51'), isNull);
+
+    server.adjustPullBody = null;
+    server.pullPageSize = null;
+    final result = await b.sync.syncNow(confirmReclone: true);
+    expect(result.pushedCommits, 1);
+    expect(await testMemoryContent(b.rig, 'm50'), '记忆 50');
+    expect(await testMemoryContent(b.rig, 'm54'), '记忆 54');
+    expect(await testMemoryContent(b.rig, 'b1'), 'B 本机待重放');
+    expect((await b.sync.status()).digestMismatch, isFalse);
+  });
+
+  test('拉取返回缺号或空序号提交且未压缩时，拒绝应用并保留原位置', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await insertTestMemory(a.rig, 'm1', content: '第一');
+    await a.sync.syncNow(confirmBaseline: true);
+    final b = await device('a@example.com', deviceId: 'device-b');
+    await b.sync.syncNow();
+    final userId = await userIdOf(a);
+
+    await insertTestMemory(a.rig, 'm2', content: '第二');
+    await insertTestMemory(a.rig, 'm3', content: '第三');
+    await a.sync.syncNow();
+    expect(server.headOf(userId), 3);
+
+    // 1. 跳号（期望 2，返回 3）且 earliest_seq 仍为 1：拒绝应用并报错。
+    server.adjustPullBody = (uid, after, body) => {
+      ...body,
+      'commits': [server.commits[uid]![2]],
+      'has_more': false,
+    };
+    await expectLater(
+      b.sync.syncNow(),
+      throwsA(
+        isA<ServerProblem>().having(
+          (problem) => problem.code,
+          'code',
+          'invalid_response',
+        ),
+      ),
+    );
+    expect((await b.sync.status()).serverHead, 1);
+    expect(await testMemoryContent(b.rig, 'm3'), isNull);
+
+    // 2. 缺少 seq 字段（不再退回 page.head）：同样拒绝应用。
+    server.adjustPullBody = (uid, after, body) {
+      final broken = Map<String, Object?>.of(server.commits[uid]![1]);
+      broken.remove('seq');
+      return {
+        ...body,
+        'commits': [broken],
+        'has_more': false,
+      };
+    };
+    await expectLater(
+      b.sync.syncNow(),
+      throwsA(
+        isA<ServerProblem>().having(
+          (problem) => problem.code,
+          'code',
+          'invalid_response',
+        ),
+      ),
+    );
+    expect((await b.sync.status()).serverHead, 1);
+    expect(await testMemoryContent(b.rig, 'm2'), isNull);
+    expect(
+      failures.where((failure) => failure.kind == 'cloud_sync_seq_gap'),
+      hasLength(2),
     );
   });
 }

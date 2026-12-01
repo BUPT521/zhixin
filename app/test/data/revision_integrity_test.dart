@@ -114,6 +114,34 @@ void main() {
       );
     });
 
+    test('一次遍历同时算出的总摘要与分表摘要之和一致', () async {
+      final rig = await openTestRig();
+      addTearDown(rig.close);
+
+      final empty = await rig.revisions.currentDigests();
+      expect(empty.stateDigest, revisionEmptyStateDigest);
+      expect(empty.tableDigests, revisionEmptyTableDigests());
+      expect(
+        revisionTableDigestsMatch(empty.tableDigests, empty.stateDigest),
+        isTrue,
+      );
+
+      await _insertMemory(rig, 'm1', '一');
+      await _insertMemory(rig, 'm2', '二');
+      final projection = await rig.engine.readProjection(rig.raw);
+      final combined = revisionDigests(projection);
+      expect(combined.stateDigest, revisionStateDigest(projection));
+      expect(combined.tableDigests, revisionTableDigests(projection));
+      expect(
+        revisionTableDigestsMatch(combined.tableDigests, combined.stateDigest),
+        isTrue,
+        reason: '一次遍历算出的总摘要必须恒等于分表摘要之和',
+      );
+      final current = await rig.revisions.currentDigests();
+      expect(current.stateDigest, await rig.revisions.currentStateDigest());
+      expect(current.tableDigests, await rig.revisions.currentTableDigests());
+    });
+
     test('采集增量按表累加，与整库重算逐表一致', () async {
       final rig = await openTestRig();
       addTearDown(rig.close);

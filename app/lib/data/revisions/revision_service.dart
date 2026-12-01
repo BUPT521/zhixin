@@ -301,7 +301,7 @@ class RevisionService {
     }
     final commit = await engine.commitByUid(db.raw, uid);
     // 独占区已经释放；空闲检查点与索引补建在这里做（ADR-0039 第 2 条）。
-    await engine.afterCommitIdle(db);
+    if (commit != null) await engine.afterCommitIdle(db, head: commit.id);
     return RemoteApplyResult(
       commit: commit,
       skipped: skipped,
@@ -374,8 +374,9 @@ class RevisionService {
         db.onCommitted?.call(changed);
       }
     });
-    if (commit != null) await engine.afterCommitIdle(db);
-    return commit;
+    final resolved = commit;
+    if (resolved != null) await engine.afterCommitIdle(db, head: resolved.id);
+    return resolved;
   }
 
   /// 消解一条没有可写回本机值的冲突记录（本机已经删掉那一行，或者远端这一行
@@ -547,6 +548,10 @@ class RevisionService {
   }
 
   Future<List<String>> verifyAssets() => engine.verifyAssets(db.raw);
+
+  /// 当前数据的总摘要与分表摘要，只读一次当前业务表并同时算出两个值。
+  Future<({String stateDigest, Map<String, String> tableDigests})>
+  currentDigests() => engine.currentDigests(db.raw);
 
   /// 当前数据的摘要，按当前业务表整库重算（方案 3.5）。
   ///

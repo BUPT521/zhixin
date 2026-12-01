@@ -84,6 +84,18 @@ class FakeServer {
   /// 收到 `GET /v1/sync/commits`（拉取）之前调用的回调。
   Future<void> Function()? onPull;
 
+  /// 拉取单页最多返回多少条提交；为空时按请求 `limit` 返回。
+  int? pullPageSize;
+
+  /// 调整 `GET /v1/sync/commits` 返回的 JSON 正文；用例用它模拟两页之间发生
+  /// 压缩后的跳号或空序号响应。
+  Map<String, Object?> Function(
+    String userId,
+    int after,
+    Map<String, Object?> body,
+  )?
+  adjustPullBody;
+
   /// 登录请求先等这个信号再处理，用来模拟登录途中切换实例。
   Future<void>? delayLogin;
 
@@ -458,19 +470,23 @@ class FakeServer {
         );
       }
       _advanceDeviceByPull(userId, request);
+      final effectiveLimit = pullPageSize != null && pullPageSize! < limit
+          ? pullPageSize!
+          : limit;
       final slice = [
         for (final commit in log)
           if ((commit['seq']! as int) > after &&
               (commit['seq']! as int) >= earliest)
             commit,
-      ].take(limit).toList();
-      return _json(200, {
+      ].take(effectiveLimit).toList();
+      final body = <String, Object?>{
         ..._syncHeadBody(userId),
         'commits': slice,
         'has_more':
             slice.isNotEmpty &&
             (slice.last['seq']! as int) < (log.last['seq']! as int? ?? 0),
-      });
+      };
+      return _json(200, adjustPullBody?.call(userId, after, body) ?? body);
     }
     if (method == 'POST' && path == '/v1/sync/commits') {
       _touchDevice(userId, request);

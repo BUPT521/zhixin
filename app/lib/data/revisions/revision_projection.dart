@@ -148,6 +148,9 @@ mixin RevisionProjectionMixin {
   /// 空闲检查点是否正在进行；同一时刻只开一个维护事务，避免重复生成。
   bool _idleCheckpointRunning = false;
 
+  /// 上一次跑过维护统计的时刻；配合每 32 条提交门控，避免每次写入都全表扫描。
+  DateTime? _lastMaintenanceStatsAt;
+
   Future<List<RevisionCheckpoint>> checkpoints(
     RawExecutor executor, {
     int? limit,
@@ -1234,14 +1237,20 @@ mixin RevisionProjectionMixin {
   ///
   /// 两者共用同一次只读查询：先按距最近检查点累计的变更明细字节数判断要不要
   /// 生成检查点，再用同一份统计判断提交条数与历史字节是否越过自动裁剪的阈值。
-  /// 没有越过阈值时不读业务表；越过之后各自单独开维护事务，检查点用
-  /// [readProjection] 读当前表，自动裁剪走 [RevisionMaintenanceMixin.autoRetention]。
-  /// 两件事互不影响，失败只丢掉这一次机会，下一次写入会重新判断；同一时刻只
-  /// 允许一个空闲维护，避免重复生成或重复裁剪。
-  Future<void> afterCommitIdle(RawDatabase db) async {
+  /// 为避免每次小写入都扫一遍提交表，只在 `head % 32 == 0` 或距上次统计满
+  /// 一分钟（含首次）时跑统计；没有越过阈值时不读业务表，越过之后各自单独开
+  /// 维护事务，检查点用 [readProjection] 读当前表，自动裁剪走
+  /// [RevisionMaintenanceMixin.autoRetention]。两件事互不影响，失败只丢掉这
+  /// 一次机会，下一次写入会重新判断；同一时刻只允许一个空闲维护，避免重复
+  /// 生成或重复裁剪。
+  Future<void> afterCommitIdle(RawDatabase db, {int? head}) async {
     if (_idleCheckpointRunning) return;
     _idleCheckpointRunning = true;
     try {
+      final commitId = head ?? await self.headId(db);
+      final now = self.clock();
+      if (!_shouldRunMaintenanceStats(commitId, now)) return;
+      _lastMaintenanceStatsAt = now;
       final stats = await _maintenanceStats(db);
       try {
         await _idleCheckpoint(db, stats.pendingBytes);
@@ -1262,6 +1271,14 @@ mixin RevisionProjectionMixin {
     } finally {
       _idleCheckpointRunning = false;
     }
+  }
+
+  bool _shouldRunMaintenanceStats(int head, DateTime now) {
+    if (head % 32 == 0) return true;
+    final last = _lastMaintenanceStatsAt;
+    if (last == null) return true;
+    return now.isBefore(last) ||
+        now.difference(last) >= const Duration(minutes: 1);
   }
 
   /// 空闲检查点：累计字节数达到 [RevisionEngine.idleCheckpointBytes] 时生成

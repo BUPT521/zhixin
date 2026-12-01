@@ -9,10 +9,25 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/sync_service.dart';
+import 'package:zhixin/data/db/raw_executor.dart';
+import 'package:zhixin/data/revisions/revision_engine.dart';
+import 'package:zhixin/domain/models/revision_models.dart';
 
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
 import '../support/test_db.dart';
+
+class _CountingRevisionEngine extends RevisionEngine {
+  _CountingRevisionEngine({super.clock});
+
+  int readProjectionCalls = 0;
+
+  @override
+  Future<Projection> readProjection(RawExecutor executor) {
+    readProjectionCalls++;
+    return super.readProjection(executor);
+  }
+}
 
 void main() {
   late FakeServer server;
@@ -290,5 +305,50 @@ void main() {
       reason: '两边回放同一条序列之后摘要相等',
     );
     expect((await a.sync.status()).digestMismatch, isFalse);
+  });
+
+  test('基线上传与增量推送各自只读一次整库投影', () async {
+    server.compact = false;
+    final aEngine = _CountingRevisionEngine(clock: clock.call);
+    final aRig = await openTestRig(clock: clock.call, engine: aEngine);
+    final a = await openSyncDevice(
+      server,
+      rig: aRig,
+      email: 'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+      clock: clock,
+    );
+    devices.add(a);
+
+    await insertTestMemory(a.rig, 'm1', content: '基线一条');
+    aEngine.readProjectionCalls = 0;
+    await a.sync.syncNow(confirmBaseline: true);
+    expect(aEngine.readProjectionCalls, 1, reason: '首次同步基线读一次投影后同时算出总摘要与分表摘要');
+
+    final userId = await userIdOf(a);
+    final expectedAfterBaseline = await a.rig.revisions.currentDigests();
+    expect(
+      server.commits[userId]!.last['state_digest'],
+      expectedAfterBaseline.stateDigest,
+    );
+    expect(
+      server.commits[userId]!.last['table_digests'],
+      expectedAfterBaseline.tableDigests,
+    );
+
+    await insertTestMemory(a.rig, 'm2', content: '增量一条');
+    aEngine.readProjectionCalls = 0;
+    await a.sync.syncNow();
+    expect(aEngine.readProjectionCalls, 1, reason: '推送尾部一次读取同时算出总摘要与分表摘要');
+    final expectedAfterPush = await a.rig.revisions.currentDigests();
+    expect(
+      server.commits[userId]!.last['state_digest'],
+      expectedAfterPush.stateDigest,
+    );
+    expect(
+      server.commits[userId]!.last['table_digests'],
+      expectedAfterPush.tableDigests,
+    );
   });
 }

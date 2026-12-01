@@ -110,9 +110,10 @@ extension SyncSnapshotFlow on SyncService {
         (client, token) =>
             client.pull(token, after: current, deviceId: deviceId),
       );
+      await _validatePullPage(page, current: current, deviceId: deviceId);
       if (page.commits.isEmpty) break;
       commits.addAll(page.commits);
-      current = page.commits.last.seq ?? page.head;
+      current = page.commits.last.seq!;
       if (!page.hasMore) break;
     }
     return commits;
@@ -165,7 +166,10 @@ extension SyncSnapshotFlow on SyncService {
     final summary =
         changes.isEmpty || _pulledSkipped > 0 || _knownDigestMismatch
         ? null
-        : await _baselineSummary();
+        : await _baselineSummary(
+            headBefore: headAfterPull,
+            projection: projection,
+          );
     // 附件只跟着基线里的行走：被跳过行的哈希按“服务端已有”处理，本机保留行
     // 也引用到同一个哈希时仍然上传，集合去重。
     final upload = await _uploadBaseline(

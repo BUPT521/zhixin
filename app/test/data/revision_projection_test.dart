@@ -133,6 +133,51 @@ void main() {
     expect(rebuilt['memory'], hasLength(triggeredAt + 1));
   });
 
+  test('维护统计按每 32 条提交或满一分钟门控，不每次写入都扫描', () async {
+    final clock = MutableTestClock(DateTime(2026, 1, 1, 9));
+    final rig = await openTestRig(
+      engine: RevisionEngine(clock: clock.call, idleCheckpointBytes: 1),
+    );
+    addTearDown(rig.close);
+    final writes = WriteTransactions(rig.db, revisions: rig.engine);
+
+    Future<void> writeStep(int index) async {
+      await writes.run(
+        (txn) => _insertMemory(txn, 'gate-$index', '内容 $index'),
+        label: '写入 $index',
+      );
+    }
+
+    // 第 1 条提交：首次运行维护统计并生成周期检查点（与 initial 共 2 份）。
+    await writeStep(1);
+    expect(await rig.engine.headId(rig.raw), 1);
+    expect(await rig.engine.checkpoints(rig.raw), hasLength(2));
+
+    // 同一分钟内继续写到第 31 条提交：统计被门控跳过，不新增周期检查点。
+    for (var step = 2; step <= 31; step++) {
+      clock.advance(const Duration(seconds: 1));
+      await writeStep(step);
+    }
+    expect(await rig.engine.headId(rig.raw), 31);
+    expect(await rig.engine.checkpoints(rig.raw), hasLength(2));
+
+    // 第 32 条提交命中 `head % 32 == 0`：放行统计并生成周期检查点。
+    clock.advance(const Duration(seconds: 1));
+    await writeStep(32);
+    expect(await rig.engine.headId(rig.raw), 32);
+    expect(await rig.engine.checkpoints(rig.raw), hasLength(3));
+
+    // 第 33 条在同一分钟内再次跳过；推进满 1 分钟后的第 34 条重新放行。
+    clock.advance(const Duration(seconds: 1));
+    await writeStep(33);
+    expect(await rig.engine.checkpoints(rig.raw), hasLength(3));
+
+    clock.advance(const Duration(minutes: 1));
+    await writeStep(34);
+    expect(await rig.engine.headId(rig.raw), 34);
+    expect(await rig.engine.checkpoints(rig.raw), hasLength(4));
+  });
+
   test('检查点篡改 payload 报损坏，换回正确内容可以重建', () async {
     final rig = await openTestRig(engine: _engine());
     addTearDown(rig.close);
