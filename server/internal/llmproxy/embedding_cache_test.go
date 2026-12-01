@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/secretbox"
@@ -116,7 +117,7 @@ func TestEmbeddingCacheWriteRequiresHeaderAndLookupReturnsVectors(t *testing.T) 
 	if code := postEmbeddings(t, env, tokens.AccessToken, texts, false); code != http.StatusOK {
 		t.Fatalf("embeddings without the cache header: %d", code)
 	}
-	if rows, err := cache.Lookup(context.Background(), tokens.UserID, "zhixin-embed", hashes); err != nil || len(rows) != 0 {
+	if rows, err := cache.Lookup(context.Background(), "zhixin-embed", hashes); err != nil || len(rows) != 0 {
 		t.Fatalf("不带请求头不应写缓存：rows=%d err=%v", len(rows), err)
 	}
 
@@ -159,7 +160,7 @@ func TestEmbeddingCacheDuplicateWriteKeepsFirstVector(t *testing.T) {
 		t.Fatalf("embeddings: %d", code)
 	}
 	h := textHash(texts[0])
-	first, err := cache.Lookup(context.Background(), tokens.UserID, "zhixin-embed", []string{h})
+	first, err := cache.Lookup(context.Background(), "zhixin-embed", []string{h})
 	if err != nil || len(first) != 1 {
 		t.Fatalf("首次写入后应命中：%d %v", len(first), err)
 	}
@@ -167,7 +168,7 @@ func TestEmbeddingCacheDuplicateWriteKeepsFirstVector(t *testing.T) {
 	putCache(t, cache, tokens.UserID, "zhixin-embed", []CachedVector{
 		{Hash: h, Dim: 2, Vector: []byte{1, 2, 3, 4}},
 	})
-	again, err := cache.Lookup(context.Background(), tokens.UserID, "zhixin-embed", []string{h})
+	again, err := cache.Lookup(context.Background(), "zhixin-embed", []string{h})
 	if err != nil || len(again) != 1 {
 		t.Fatalf("重复写入后仍应命中：%d %v", len(again), err)
 	}
@@ -176,28 +177,76 @@ func TestEmbeddingCacheDuplicateWriteKeepsFirstVector(t *testing.T) {
 	}
 }
 
-// TestEmbeddingCacheIsolatedByAccount 守住按账号隔离：一个账号算过的文本，另一个
-// 账号查不到。
-func TestEmbeddingCacheIsolatedByAccount(t *testing.T) {
-	env, _, tokens := newCacheTestServer(t)
+// TestEmbeddingCacheSharedAcrossAccounts 守住共享池：一个账号算过的文本，另一个
+// 账号查找也能命中；同一段文本只留一条条目，原文与向量一起进池。命中与写入按
+// 模型记进后台的路由统计，不含文本与哈希。
+func TestEmbeddingCacheSharedAcrossAccounts(t *testing.T) {
+	env, cache, tokens := newCacheTestServer(t)
+	usage := NewMemoryUsage()
+	env.proxy.SetUsageStore(usage)
 	other, err := env.authSvc.Register(context.Background(), "other@b.cn", "password1", "")
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	texts := inputs(1)
+	h := textHash(texts[0])
 	if code := postEmbeddings(t, env, tokens.AccessToken, texts, true); code != http.StatusOK {
 		t.Fatalf("embeddings: %d", code)
 	}
 	var out lookupPayload
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings/lookup", other.AccessToken,
-		map[string]any{"model": "zhixin-embed", "hashes": []string{textHash(texts[0])}}, &out); code != http.StatusOK {
+		map[string]any{"model": "zhixin-embed", "hashes": []string{h}}, &out); code != http.StatusOK {
 		t.Fatalf("lookup: %d", code)
 	}
-	if len(out.Vectors) != 0 {
-		t.Fatalf("别的账号不应命中：%+v", out.Vectors)
+	if len(out.Vectors) != 1 {
+		t.Fatalf("共享池应当命中别的账号存过的文本：%+v", out.Vectors)
 	}
-	if out.Dimensions != nil {
-		t.Fatalf("全部未命中时不应带维度：%+v", out.Dimensions)
+	if text, ok := cache.Texts("zhixin-embed", h); !ok || text != texts[0] {
+		t.Fatalf("原文应与向量一起进池：%q %v", text, ok)
+	}
+	// 写入 1 条、查找命中 1 条，按模型记进用量存储。
+	rows, err := usage.EmbeddingCacheUsage(context.Background(), env.proxy.day(), env.proxy.day())
+	if err != nil || len(rows) != 1 || rows[0].Model != "zhixin-embed" || rows[0].Hits != 1 || rows[0].Writes != 1 {
+		t.Fatalf("嵌入池计数：%+v %v", rows, err)
+	}
+}
+
+// TestAdminUsageReportIncludesEmbeddingCache 守住 ADR-0030 实施方案第 5 节第 8
+// 条：查找命中与写入按模型汇总进后台的路由统计，不含文本与哈希。
+func TestAdminUsageReportIncludesEmbeddingCache(t *testing.T) {
+	env, _, tokens := newCacheTestServer(t)
+	usage := NewMemoryUsage()
+	env.proxy.SetUsageStore(usage)
+	texts := inputs(2)
+	if code := postEmbeddings(t, env, tokens.AccessToken, texts, true); code != http.StatusOK {
+		t.Fatalf("embeddings: %d", code)
+	}
+	hashes := []string{textHash(texts[0]), textHash(texts[1])}
+	var out lookupPayload
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings/lookup", tokens.AccessToken,
+		map[string]any{"model": "zhixin-embed", "hashes": hashes}, &out); code != http.StatusOK {
+		t.Fatalf("lookup: %d", code)
+	}
+
+	admin := NewAdmin(env.proxy, env.catalog, env.box, 1<<20)
+	rec := httptest.NewRecorder()
+	admin.Usage(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/usage?days=1", nil), api.GetAdminV1UsageParams{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin usage: %d %s", rec.Code, rec.Body.String())
+	}
+	var report api.AdminUsageReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+	if len(report.Cache) != 1 {
+		t.Fatalf("按模型应有一条缓存计数：%+v", report.Cache)
+	}
+	row := report.Cache[0]
+	if row.Model != "zhixin-embed" || row.Hits != 2 || row.Writes != 2 {
+		t.Fatalf("缓存计数不对：%+v", row)
+	}
+	if len(row.Daily) != 1 {
+		t.Fatalf("应按日给出一条：%+v", row.Daily)
 	}
 }
 
@@ -240,7 +289,7 @@ func TestEmbeddingLookupDoesNotSpendQuota(t *testing.T) {
 	env, cache, tokens := newCacheTestServer(t)
 	h := textHash("text-0")
 	putCache(t, cache, tokens.UserID, "zhixin-embed", []CachedVector{
-		{Hash: h, Dim: 4, Vector: encodeVector([]float32{1, 0, 0, 0})},
+		{Hash: h, Text: "text-0", Dim: 4, Vector: encodeVector([]float32{1, 0, 0, 0})},
 	})
 	// 把嵌入额度调到 0：额度用完是 429，但查找不走额度。
 	env.quota.SetDailyLimit(tokens.UserID, 1)
@@ -277,7 +326,7 @@ func TestEmbeddingLookupUsesRowDimensionsWhenModelHasNone(t *testing.T) {
 	}
 	h := textHash("text-0")
 	putCache(t, cache, tokens.UserID, "no-dim", []CachedVector{
-		{Hash: h, Dim: 3, Vector: encodeVector([]float32{0, 1, 2})},
+		{Hash: h, Text: "text-0", Dim: 3, Vector: encodeVector([]float32{0, 1, 2})},
 	})
 	var out lookupPayload
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings/lookup", tokens.AccessToken,
@@ -302,7 +351,7 @@ func TestMemoryEmbeddingCacheEvictsLeastRecentlyUsed(t *testing.T) {
 		t.Fatalf("bytes = %d, want 12", got)
 	}
 	h1 := textHash("1")
-	if rows, _ := cache.Lookup(ctx, "u1", "m", []string{h1}); len(rows) != 1 {
+	if rows, _ := cache.Lookup(ctx, "m", []string{h1}); len(rows) != 1 {
 		t.Fatal("第一行应在缓存里")
 	}
 	putCache(t, cache, "u1", "m", []CachedVector{row('4')})
@@ -311,11 +360,11 @@ func TestMemoryEmbeddingCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	}
 	// 第二行最久没用（第一行刚查过），应被删掉；其余三行还在。
 	for _, tag := range []string{"1", "3", "4"} {
-		if rows, _ := cache.Lookup(ctx, "u1", "m", []string{textHash(tag)}); len(rows) != 1 {
+		if rows, _ := cache.Lookup(ctx, "m", []string{textHash(tag)}); len(rows) != 1 {
 			t.Fatalf("第 %s 行不应被删", tag)
 		}
 	}
-	if rows, _ := cache.Lookup(ctx, "u1", "m", []string{textHash("2")}); len(rows) != 0 {
+	if rows, _ := cache.Lookup(ctx, "m", []string{textHash("2")}); len(rows) != 0 {
 		t.Fatal("最久未用的第二行应被淘汰")
 	}
 	// 删号与删模型都要清干净。
@@ -339,7 +388,7 @@ func TestMemoryEmbeddingCachePurgeDropsStaleWrite(t *testing.T) {
 	if err := cache.Put(ctx, "u1", "m", []CachedVector{row}, generation); err != nil {
 		t.Fatalf("首次写入：%v", err)
 	}
-	if rows, _ := cache.Lookup(ctx, "u1", "m", []string{h}); len(rows) != 1 {
+	if rows, _ := cache.Lookup(ctx, "m", []string{h}); len(rows) != 1 {
 		t.Fatal("首次写入后应命中")
 	}
 
@@ -349,21 +398,21 @@ func TestMemoryEmbeddingCachePurgeDropsStaleWrite(t *testing.T) {
 	if after, err := cache.Generation(ctx, "u1"); err != nil || after != generation+1 {
 		t.Fatalf("清除之后代次应加一：%d %v", after, err)
 	}
-	if rows, _ := cache.Lookup(ctx, "u1", "m", []string{h}); len(rows) != 0 {
+	if rows, _ := cache.Lookup(ctx, "m", []string{h}); len(rows) != 0 {
 		t.Fatalf("清除之后不应命中：%+v", rows)
 	}
 	// 用清除之前读到的代次写入：不报错，但也不写。
 	if err := cache.Put(ctx, "u1", "m", []CachedVector{row}, generation); err != nil {
 		t.Fatalf("过期代次的写入不应报错：%v", err)
 	}
-	if rows, _ := cache.Lookup(ctx, "u1", "m", []string{h}); len(rows) != 0 {
+	if rows, _ := cache.Lookup(ctx, "m", []string{h}); len(rows) != 0 {
 		t.Fatalf("过期代次的写入不应落库：%+v", rows)
 	}
 	// 按新代次写入正常。
 	if err := cache.Put(ctx, "u1", "m", []CachedVector{row}, generation+1); err != nil {
 		t.Fatalf("新代次写入：%v", err)
 	}
-	if rows, _ := cache.Lookup(ctx, "u1", "m", []string{h}); len(rows) != 1 {
+	if rows, _ := cache.Lookup(ctx, "m", []string{h}); len(rows) != 1 {
 		t.Fatalf("新代次写入后应命中：%d", len(rows))
 	}
 }
@@ -421,14 +470,14 @@ func TestEmbeddingCachePurgeDuringEmbeddingDropsWrite(t *testing.T) {
 	}
 
 	hashes := []string{textHash(texts[0]), textHash(texts[1])}
-	if rows, err := cache.Lookup(context.Background(), tokens.UserID, "zhixin-embed", hashes); err != nil || len(rows) != 0 {
+	if rows, err := cache.Lookup(context.Background(), "zhixin-embed", hashes); err != nil || len(rows) != 0 {
 		t.Fatalf("清除之前发出的请求不应写回缓存：rows=%d err=%v", len(rows), err)
 	}
 	// 清除之后的请求按新的代次写入，正常命中。
 	if code := postEmbeddings(t, env, tokens.AccessToken, texts, true); code != http.StatusOK {
 		t.Fatalf("embeddings after purge: %d", code)
 	}
-	if rows, err := cache.Lookup(context.Background(), tokens.UserID, "zhixin-embed", hashes); err != nil || len(rows) != 2 {
+	if rows, err := cache.Lookup(context.Background(), "zhixin-embed", hashes); err != nil || len(rows) != 2 {
 		t.Fatalf("清除之后的请求应写入缓存：rows=%d err=%v", len(rows), err)
 	}
 }
@@ -450,7 +499,7 @@ func TestEmbeddingCacheSkipsWriteWhenGenerationUnreadable(t *testing.T) {
 		t.Fatalf("代次读不到时嵌入仍应可用：%d", code)
 	}
 	hashes := []string{textHash(texts[0]), textHash(texts[1])}
-	if rows, err := cache.Lookup(context.Background(), tokens.UserID, "zhixin-embed", hashes); err != nil || len(rows) != 0 {
+	if rows, err := cache.Lookup(context.Background(), "zhixin-embed", hashes); err != nil || len(rows) != 0 {
 		t.Fatalf("读不到代次时不应写缓存：rows=%d err=%v", len(rows), err)
 	}
 }

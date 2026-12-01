@@ -36,6 +36,10 @@ const embeddingCacheTimeout = 15 * time.Second
 // EmbeddingLookup 回答客户端对一批文本哈希的向量查找。鉴权、未验证邮箱与并发
 // 上限与嵌入接口相同；查找不消耗额度，也不写 llm_usage。响应只含命中的条目，
 // 全部未命中不是错误，客户端据此只嵌入剩下的文本。
+//
+// 查找按共享池返回，不按账号过滤：同一个模型与同一段文本算出的向量与谁先算
+// 无关，公共教材因此只付一次嵌入费用（ADR-0030 决定第 3 条）。命中数按模型记进
+// 后台的路由统计，不记录文本与哈希。
 func (p *Proxy) EmbeddingLookup(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsLookupParams) {
 	userID := auth.MustPrincipal(r.Context()).UserID
 	done, ok := p.beginRequest(w, r, userID, backgroundWorkload(params.XZhixinWorkload))
@@ -61,11 +65,12 @@ func (p *Proxy) EmbeddingLookup(w http.ResponseWriter, r *http.Request, params a
 	defer cancel()
 	var cached []CachedVector
 	if p.cache != nil {
-		cached, err = p.cache.Lookup(ctx, userID, m.Name, hashes)
+		cached, err = p.cache.Lookup(ctx, m.Name, hashes)
 		if err != nil {
 			httpx.WriteInternal(w, r, p.log, err)
 			return
 		}
+		p.recordEmbeddingCache(r.Context(), m.Name, int64(len(cached)), 0)
 	}
 	out := api.EmbeddingLookupResult{Model: m.Name, Vectors: make([]api.EmbeddingLookupVector, 0, len(cached))}
 	// 维度以模型配置为准；模型没有配置维度时取第一条命中行，客户端据此核对
@@ -174,7 +179,7 @@ func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, inputs []
 			skipped++
 			continue
 		}
-		items = append(items, CachedVector{Hash: textHash(text), Dim: len(vec), Vector: encodeVector(vec)})
+		items = append(items, CachedVector{Hash: textHash(text), Text: text, Dim: len(vec), Vector: encodeVector(vec)})
 	}
 	if skipped > 0 {
 		p.log.Warn("skip embedding cache write for some vectors that could not be decoded",
@@ -184,14 +189,16 @@ func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, inputs []
 		return
 	}
 	// 写入只按代次判断清除有没有在读取与写入之间发生过：代次对不上时丢弃这次
-	// 写入，清除之后不会又冒出旧向量（ADR-0037）。清除进行期间新发起的嵌入请求
+	// 写入，清除之后不会又冒出旧链接（ADR-0037）。清除进行期间新发起的嵌入请求
 	// 由进程内的 cloudOperations 挡在处理器之前，走不到这里。
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), embeddingCacheTimeout)
 	defer cancel()
 	if err := p.cache.Put(ctx, userID, model, items, generation); err != nil {
 		p.log.Error("write embedding cache",
 			slog.String("request_id", httpx.RequestIDFrom(r.Context())), slog.String("error", err.Error()))
+		return
 	}
+	p.recordEmbeddingCache(ctx, model, 0, int64(len(items)))
 }
 
 // SetEmbeddingCache 注入向量缓存实现，由 server 装配时调用。没有注入时查找返回
@@ -200,6 +207,25 @@ func (p *Proxy) SetEmbeddingCache(cache EmbeddingCache) {
 	p.cache = cache
 	if setter, ok := cache.(cacheLimits); ok {
 		setter.SetEmbeddingCacheLimit(p.cfg.EmbeddingCacheBytes)
+	}
+}
+
+// recordEmbeddingCache 把一次查找命中或一次写入按模型记进后台的路由统计，不记录
+// 文本与哈希（ADR-0030 实施方案第 5 节第 8 条）。统计写失败只记日志：嵌入结果
+// 已经在返回，统计不该把它拖住。
+func (p *Proxy) recordEmbeddingCache(ctx context.Context, model string, hits, writes int64) {
+	if p.usage == nil || (hits == 0 && writes == 0) {
+		return
+	}
+	store, ok := p.usage.(CacheUsageStore)
+	if !ok {
+		return
+	}
+	err := store.AddEmbeddingCacheUsage(context.WithoutCancel(ctx), CacheUsage{
+		Day: p.day(), Model: model, Hits: hits, Writes: writes,
+	})
+	if err != nil {
+		p.log.Warn("record embedding cache usage", slog.String("error", err.Error()))
 	}
 }
 

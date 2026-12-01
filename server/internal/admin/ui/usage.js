@@ -37,8 +37,7 @@ function cacheHitRate(u) {
     u.first_input_reports + u.failover_input_reports, u.first_cached_reports + u.failover_cached_reports);
 }
 
-function cacheNotes(u) {
-  const reports = u.first_input_reports + u.failover_input_reports;
+function cacheNotes(u) {  const reports = u.first_input_reports + u.failover_input_reports;
   const reported = u.first_cached_reports + u.failover_cached_reports;
   const parts = [];
   const hit = cacheHitRate(u);
@@ -51,6 +50,33 @@ function cacheNotes(u) {
   if (reports > reported) parts.push(`缓存字段缺报 ${number.format(reports - reported)}/${number.format(reports)} 条`);
   if (u.input_tokens !== u.first_input_tokens + u.failover_input_tokens) parts.push('部分输入缺少缓存字段覆盖记录');
   return parts.join(' · ');
+}
+
+// 嵌入池的命中与写入按模型汇总，与上面的输入缓存不是一回事：它衡量共享池省掉了
+// 多少嵌入，不含文本与哈希。命中率按“命中 /（命中 + 写入）”估算，写入大致等于
+// 没命中而补算的条数。
+function renderEmbeddingCache(cache, kinds, model, date) {
+  const value = $('#usage-embedding-cache');
+  const detail = $('#usage-embedding-cache-detail');
+  const rows = (cache || []).filter((row) => kinds.includes('embedding') && (!model || row.model === model));
+  let hits = 0;
+  let writes = 0;
+  const parts = [];
+  for (const row of rows) {
+    const counts = date ? row.daily[date] : { hits: row.hits, writes: row.writes };
+    if (!counts || (!counts.hits && !counts.writes)) continue;
+    hits += counts.hits;
+    writes += counts.writes;
+    parts.push(`${row.model} ${number.format(counts.hits)}/${number.format(counts.writes)}`);
+  }
+  if (!parts.length) {
+    value.textContent = '—';
+    detail.textContent = '';
+    return;
+  }
+  const ratio = hits + writes ? percent.format(hits / (hits + writes)) : '—';
+  value.textContent = `命中 ${number.format(hits)} · 写入 ${number.format(writes)}`;
+  detail.textContent = `${date ? date + ' · ' : ''}命中率 ${ratio} · 命中/写入 ${parts.join('，')}`;
 }
 
 $('#usage-days').addEventListener('change', loadUsage);
@@ -170,6 +196,7 @@ function renderUsage() {
   $('#usage-tokens').textContent = number.format(totals.tokens);
   $('#usage-estimate').textContent = estimateNote(totals.tokens, totals.estimated_tokens);
   $('#usage-cache').textContent = cacheNotes(chatTotals);
+  renderEmbeddingCache(report.cache, kinds, model, usageDay);
   $('#usage-attempts').textContent = number.format(totals.attempts);
   $('#usage-attempt-detail').textContent = `${number.format(totals.first_attempts)} 次首次 · ${number.format(totals.failover_attempts)} 次故障切换`;
   $('#usage-unsuccessful').textContent = `${number.format(totals.attempts - totals.successes)} 次未成功`;

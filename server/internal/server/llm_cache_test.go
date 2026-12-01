@@ -48,8 +48,8 @@ func lookupVectors(t *testing.T, h *harness, token, model string, hashes []strin
 	return out
 }
 
-// TestEmbeddingCacheEndToEnd 从契约路由走到缓存：带头写入，查找命中，按账号
-// 隔离，清除云端数据之后缓存为空。
+// TestEmbeddingCacheEndToEnd 从契约路由走到共享池：带头写入，查找命中，别的账号
+// 也能命中同一段文本，清除云端数据之后这一账号独占的条目一起回收。
 func TestEmbeddingCacheEndToEnd(t *testing.T) {
 	provider, _ := fakeProvider(t)
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
@@ -98,19 +98,20 @@ func TestEmbeddingCacheEndToEnd(t *testing.T) {
 			t.Fatalf("%s: FP16 base64 应为 6 字节：%v %v", v.Hash, len(raw), err)
 		}
 	}
-	// 按账号隔离：另一个已验证的账号查不到。
-	if otherGot := lookupVectors(t, h, other, "text-embedding-v4", hashes); len(otherGot.Vectors) != 0 {
-		t.Fatalf("别的账号不应命中：%+v", otherGot.Vectors)
+	// 共享池：另一个已验证的账号也查得到同一段文本，公共教材因此只付一次嵌入
+	// 费用（ADR-0030 决定第 3 条）。
+	if otherGot := lookupVectors(t, h, other, "text-embedding-v4", hashes); len(otherGot.Vectors) != 2 {
+		t.Fatalf("别的账号也应命中：%+v", otherGot.Vectors)
 	}
 
-	// 清除云端数据之后缓存一起清除，查找不再命中。
+	// 清除云端数据之后这一账号的链接删掉；这些条目只被它用过，因此一起回收。
 	resp := h.do("DELETE", "/v1/cloud", user, bytes.NewReader([]byte(`{"password":"password1"}`)),
 		map[string]string{"Content-Type": "application/json"})
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("clear cloud data: %d", resp.StatusCode)
 	}
 	if got := lookupVectors(t, h, user, "text-embedding-v4", hashes); len(got.Vectors) != 0 {
-		t.Fatalf("清除云端数据之后缓存应为空：%+v", got.Vectors)
+		t.Fatalf("清除云端数据之后独占的条目应一起回收：%+v", got.Vectors)
 	}
 }
 

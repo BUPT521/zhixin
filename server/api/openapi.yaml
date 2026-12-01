@@ -1264,6 +1264,7 @@ paths:
       tags: [admin]
       security: [{ admin: [] }]
       summary: 托管模型的每日用量与路由汇总
+      description: 只读视图。按日给出对话与嵌入的用量，按路由给出区间总量与逐日用量；另按模型给出嵌入池的查找命中与写入条数，不含账号、文本与哈希。
       parameters:
         - name: days
           in: query
@@ -1865,9 +1866,26 @@ components:
           type: object
           description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
           additionalProperties: { $ref: "#/components/schemas/AdminUsageCounts" }
+    AdminUsageCacheCounts:
+      type: object
+      required: [hits, writes]
+      properties:
+        hits: { type: integer, format: int64, description: 查找命中的条数 }
+        writes: { type: integer, format: int64, description: 写入池的条数 }
+    AdminUsageCache:
+      type: object
+      required: [model, hits, writes, daily]
+      properties:
+        model: { type: string, description: 对外模型名 }
+        hits: { type: integer, format: int64, description: 查找命中的条数合计 }
+        writes: { type: integer, format: int64, description: 写入池的条数合计 }
+        daily:
+          type: object
+          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
+          additionalProperties: { $ref: "#/components/schemas/AdminUsageCacheCounts" }
     AdminUsageReport:
       type: object
-      required: [timezone, daily, routes]
+      required: [timezone, daily, routes, cache]
       properties:
         timezone: { type: string }
         daily:
@@ -1876,6 +1894,10 @@ components:
         routes:
           type: array
           items: { $ref: "#/components/schemas/AdminUsageRoute" }
+        cache:
+          type: array
+          description: 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
+          items: { $ref: "#/components/schemas/AdminUsageCache" }
     AdminKeyUsageCounts:
       type: object
       required: [tokens, reserved_tokens, input_tokens, cached_tokens, attempts, failures]

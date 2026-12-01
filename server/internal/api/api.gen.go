@@ -867,6 +867,30 @@ type AdminRouteInput struct {
 	Weight        *int   `json:"weight,omitempty"`
 }
 
+// AdminUsageCache defines model for AdminUsageCache.
+type AdminUsageCache struct {
+	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
+	Daily map[string]AdminUsageCacheCounts `json:"daily"`
+
+	// Hits 查找命中的条数合计
+	Hits int64 `json:"hits"`
+
+	// Model 对外模型名
+	Model string `json:"model"`
+
+	// Writes 写入池的条数合计
+	Writes int64 `json:"writes"`
+}
+
+// AdminUsageCacheCounts defines model for AdminUsageCacheCounts.
+type AdminUsageCacheCounts struct {
+	// Hits 查找命中的条数
+	Hits int64 `json:"hits"`
+
+	// Writes 写入池的条数
+	Writes int64 `json:"writes"`
+}
+
 // AdminUsageCounts defines model for AdminUsageCounts.
 type AdminUsageCounts struct {
 	// Attempts 尝试路由的次数，嵌入拆批仍计一次
@@ -931,6 +955,8 @@ type AdminUsageDay struct {
 
 // AdminUsageReport defines model for AdminUsageReport.
 type AdminUsageReport struct {
+	// Cache 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
+	Cache    []AdminUsageCache `json:"cache"`
 	Daily    []AdminUsageDay   `json:"daily"`
 	Routes   []AdminUsageRoute `json:"routes"`
 	Timezone string            `json:"timezone"`

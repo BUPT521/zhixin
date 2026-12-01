@@ -110,13 +110,34 @@ type UsageStore interface {
 	RouteUsage(ctx context.Context, from, to string) ([]RouteUsage, error)
 }
 
+// CacheUsage 是嵌入池按自然日与对外模型汇总的计数：查找命中的条数与写入的条数
+// （ADR-0030 实施方案第 5 节第 8 条）。它不含账号、文本与哈希，只让后台看出
+// 命中比例，重建慢时能分辨是没命中还是对象存储慢。
+type CacheUsage struct {
+	Day    string
+	Model  string
+	Hits   int64
+	Writes int64
+}
+
+// CacheUsageStore 是记录嵌入池计数的出口，和路由用量同一个存储实现。装配处注入
+// 的用量存储不一定提供这两个方法，处理器按可选能力使用。
+type CacheUsageStore interface {
+	AddEmbeddingCacheUsage(context.Context, CacheUsage) error
+	EmbeddingCacheUsage(ctx context.Context, from, to string) ([]CacheUsage, error)
+}
+
 type MemoryUsage struct {
-	mu   sync.Mutex
-	days map[string]map[RouteUsageKey]UsageCounts
+	mu    sync.Mutex
+	days  map[string]map[RouteUsageKey]UsageCounts
+	cache map[string]map[string]CacheUsage
 }
 
 func NewMemoryUsage() *MemoryUsage {
-	return &MemoryUsage{days: make(map[string]map[RouteUsageKey]UsageCounts)}
+	return &MemoryUsage{
+		days:  make(map[string]map[RouteUsageKey]UsageCounts),
+		cache: make(map[string]map[string]CacheUsage),
+	}
 }
 
 func (s *MemoryUsage) AddRouteUsage(_ context.Context, row RouteUsage) error {
@@ -150,6 +171,40 @@ func (s *MemoryUsage) RouteUsage(_ context.Context, from, to string) ([]RouteUsa
 
 // SetUsageStore is called during server assembly, before serving requests.
 func (p *Proxy) SetUsageStore(store UsageStore) { p.usage = store }
+
+// AddEmbeddingCacheUsage 把一次查找命中或写入累加进当天这个模型的计数。
+func (s *MemoryUsage) AddEmbeddingCacheUsage(_ context.Context, usage CacheUsage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	models := s.cache[usage.Day]
+	if models == nil {
+		models = make(map[string]CacheUsage)
+		s.cache[usage.Day] = models
+	}
+	row := models[usage.Model]
+	row.Day, row.Model = usage.Day, usage.Model
+	row.Hits += usage.Hits
+	row.Writes += usage.Writes
+	models[usage.Model] = row
+	return nil
+}
+
+// EmbeddingCacheUsage 返回区间内按模型汇总的嵌入池计数。
+func (s *MemoryUsage) EmbeddingCacheUsage(_ context.Context, from, to string) ([]CacheUsage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []CacheUsage
+	for day, models := range s.cache {
+		if day < from || day > to {
+			continue
+		}
+		for _, row := range models {
+			out = append(out, row)
+		}
+	}
+	slices.SortFunc(out, func(a, b CacheUsage) int { return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.Model, b.Model)) })
+	return out, nil
+}
 
 func (a *Admin) Usage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1UsageParams) {
 	days := sharedderef.Value(params.Days, 7)
@@ -192,10 +247,39 @@ func (a *Admin) Usage(w http.ResponseWriter, r *http.Request, params api.GetAdmi
 		route.daily[row.Day] = row.UsageCounts.view()
 		byRoute[row.RouteUsageKey] = route
 	}
+	// 嵌入池的计数与路由用量同一个出口，按模型汇总进同一个报表。存储没有提供这
+	// 两个方法时返回空数组，旧装配方式照常可用。
+	cacheRows := make([]api.AdminUsageCache, 0)
+	if store, ok := a.proxy.usage.(CacheUsageStore); ok {
+		usageRows, err := store.EmbeddingCacheUsage(r.Context(), first.Format(dateFormat), today.Format(dateFormat))
+		if err != nil {
+			httpx.WriteInternal(w, r, a.proxy.log, fmt.Errorf("read embedding cache usage: %w", err))
+			return
+		}
+		byModel := make(map[string]*api.AdminUsageCache, len(usageRows))
+		for _, row := range usageRows {
+			entry := byModel[row.Model]
+			if entry == nil {
+				entry = &api.AdminUsageCache{Model: row.Model, Daily: map[string]api.AdminUsageCacheCounts{}}
+				byModel[row.Model] = entry
+			}
+			entry.Hits += row.Hits
+			entry.Writes += row.Writes
+			day := entry.Daily[row.Day]
+			day.Hits += row.Hits
+			day.Writes += row.Writes
+			entry.Daily[row.Day] = day
+		}
+		for _, entry := range byModel {
+			cacheRows = append(cacheRows, *entry)
+		}
+		slices.SortFunc(cacheRows, func(a, b api.AdminUsageCache) int { return cmp.Compare(a.Model, b.Model) })
+	}
 	out := api.AdminUsageReport{
 		Timezone: today.Location().String(),
 		Daily:    make([]api.AdminUsageDay, 0, days),
 		Routes:   make([]api.AdminUsageRoute, 0, len(byRoute)),
+		Cache:    cacheRows,
 	}
 	for i := range days {
 		date := first.AddDate(0, 0, i)
