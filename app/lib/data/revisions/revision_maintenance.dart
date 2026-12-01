@@ -10,6 +10,9 @@ const int revisionAutoRetentionCommits = 500;
 /// 键名（ADR-0001）。
 const String revisionRetentionDaysKey = 'revision_retention_days';
 
+/// 上一次自动裁剪保留到的下界编号，持久化在 `app_meta` 里避免重启后重复扫描。
+const String revisionAutoRetentionFromKey = 'revision_auto_retention_from';
+
 /// 历史下游读者还没读完，清理历史被拒绝。
 ///
 /// [reasons] 是给人看的原因，界面直接显示；清理历史会删掉全部提交，落后于
@@ -308,6 +311,13 @@ mixin RevisionMaintenanceMixin {
       await RevisionShadows(txn).clear();
       await deleteRows(
         txn,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: [revisionAutoRetentionFromKey],
+      );
+      _autoRetentionFrom = null;
+      await deleteRows(
+        txn,
         'revision_commit',
         where: 'id != ?',
         whereArgs: [head],
@@ -361,7 +371,8 @@ mixin RevisionMaintenanceMixin {
   /// [retentionDays] 天以内创建的提交全部保留，覆盖撤销与回执的使用窗口；
   /// 更早的提交在 [maxBytes] 预算之内继续保留，放不下时从最早的开始删。下界
   /// 与 [retentionBoundary] 是同一套计算，手动裁剪与自动裁剪都从这里走。预算
-  /// 与下界都只算一次，裁剪一次完成，最多执行一次 `VACUUM`。
+  /// 与下界都只算一次，裁剪一次完成，最多执行一次页空间回收（开启增量回收
+  /// 时走 `PRAGMA incremental_vacuum`，否则回退 `VACUUM`）。
   Future<RevisionRetentionResult> prune(
     RawDatabase db, {
     int retentionDays = revisionDefaultRetentionDays,
@@ -375,21 +386,25 @@ mixin RevisionMaintenanceMixin {
     );
     final result = await _pruneOnce(db, boundary);
     if (maxBytes == null) return result;
-    var bytes = await self.databaseBytes(db);
-    if (bytes <= maxBytes) return _withDatabaseBytes(result, bytes);
-    // 删除后的页空间不会自动归还；整库只压缩这一次，不再逐次减半循环。
-    await db.execute('VACUUM');
-    bytes = await self.databaseBytes(db);
-    return _withDatabaseBytes(result, bytes);
+    final historyBytes = await _historyBytes(db);
+    if (result.removedCommits == 0 &&
+        result.removedCheckpoints == 0 &&
+        historyBytes <= maxBytes) {
+      return result;
+    }
+    // 删除后的页空间优先通过增量回收归还，只按历史自身体积决定是否回收。
+    await _reclaimFreePages(db);
+    return _withDatabaseBytes(result, await self.databaseBytes(db));
   }
 
   /// 自动留存：与 `git gc --auto` 相同，在空闲检查点之后判断一次是否越过阈值。
   ///
   /// [commitCount] 与 [historyBytes] 由空闲检查点那一次只读查询一并给出，没有
   /// 越过阈值时不做任何写操作；越过之后按 [retentionBoundary] 留下的下界裁剪
-  /// 一次，并在数据库仍超出预算时压缩。自动裁剪不清失效回执：回执清理要作为
-  /// 一条普通提交写入，放进维护事务会让检查点与重建结果对不上；界面按提交
-  /// 是否还在判断撤销入口，失效编号留在消息里，下一次手动裁剪时一并清掉。
+  /// 一次，并在有历史被删或历史本身仍超出预算时回收空闲页。自动裁剪不清失效
+  /// 回执：回执清理要作为一条普通提交写入，放进维护事务会让检查点与重建结果对
+  /// 不上；界面按提交是否还在判断撤销入口，失效编号留在消息里，下一次手动裁剪时
+  /// 一并清掉。
   Future<RevisionRetentionResult?> autoRetention(
     RawDatabase db, {
     required int commitCount,
@@ -406,16 +421,68 @@ mixin RevisionMaintenanceMixin {
       maxBytes: self.autoRetentionBytes,
     );
     final oldest = await _oldestCommitId(db);
-    if (boundary <= oldest || boundary <= (_autoRetentionFrom ?? -1)) {
-      if (boundary > (_autoRetentionFrom ?? -1)) _autoRetentionFrom = boundary;
+    final recordedFrom = await _readAutoRetentionFrom(db);
+    if (boundary <= oldest || boundary <= (recordedFrom ?? -1)) {
+      if (boundary > (recordedFrom ?? -1)) {
+        await _saveAutoRetentionFrom(db, boundary);
+      }
       return null;
     }
     final result = await _pruneOnce(db, boundary);
-    // 记下这次实际保留的边界：下一次写入先比一次边界，没有前进就不再裁剪。
-    _autoRetentionFrom = result.keptFrom;
-    if (result.databaseBytes <= self.autoRetentionBytes) return result;
-    await db.execute('VACUUM');
+    // 持久化这次实际保留的边界：进程重启后也先比边界，没有前进就不再重复扫描。
+    await _saveAutoRetentionFrom(db, result.keptFrom);
+    final historyAfter = await _historyBytes(db);
+    if (result.removedCommits == 0 &&
+        result.removedCheckpoints == 0 &&
+        historyAfter <= self.autoRetentionBytes) {
+      return result;
+    }
+    await _reclaimFreePages(db);
     return _withDatabaseBytes(result, await self.databaseBytes(db));
+  }
+
+  Future<int> _historyBytes(RawExecutor executor) async {
+    final rows = await executor.rawQuery(
+      'SELECT '
+      '(SELECT COALESCE(SUM(byte_length), 0) FROM revision_commit) + '
+      '(SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM revision_checkpoint) '
+      'AS bytes',
+    );
+    return rows.isEmpty ? 0 : (rows.first['bytes'] as int? ?? 0);
+  }
+
+  Future<int?> _readAutoRetentionFrom(RawExecutor executor) async {
+    if (_autoRetentionFrom != null) return _autoRetentionFrom;
+    final rows = await executor.rawQuery(
+      'SELECT value FROM app_meta WHERE key = ? LIMIT 1',
+      [revisionAutoRetentionFromKey],
+    );
+    if (rows.isEmpty) return null;
+    final parsed = int.tryParse('${rows.first['value']}');
+    _autoRetentionFrom = parsed;
+    return parsed;
+  }
+
+  Future<void> _saveAutoRetentionFrom(
+    RawExecutor executor,
+    int boundary,
+  ) async {
+    _autoRetentionFrom = boundary;
+    await insertRow(executor, 'app_meta', {
+      'key': revisionAutoRetentionFromKey,
+      'value': '$boundary',
+      'updated_at': formatDateTime(self.clock()),
+    }, replace: true);
+  }
+
+  Future<void> _reclaimFreePages(RawDatabase db) async {
+    final rows = await db.rawQuery('PRAGMA auto_vacuum');
+    final mode = rows.isEmpty ? 0 : (rows.first.values.first as int? ?? 0);
+    if (mode == 2) {
+      await db.execute('PRAGMA incremental_vacuum');
+    } else {
+      await db.execute('VACUUM');
+    }
   }
 
   /// 裁剪下界：小于它的提交（`HEAD` 与命名版本指向的除外）会被删除。
@@ -719,7 +786,6 @@ mixin RevisionMaintenanceMixin {
     Set<String> currentHashes,
   ) async {
     final objects = await self.assets.objectHashes(executor);
-    if (objects.isEmpty) return 0;
     final referenced = await _referencedAssetHashes(executor);
     if (referenced.isEmpty) {
       final incomplete = await executor.rawQuery(
@@ -728,7 +794,18 @@ mixin RevisionMaintenanceMixin {
       if (incomplete.isNotEmpty) return 0;
     }
     final keep = <String>{...currentHashes, ...referenced};
+    if (objects.isEmpty) {
+      await self.assets.collectOrphanFiles(executor, keep: keep);
+      return 0;
+    }
     return self.assets.collectGarbage(executor, keep: keep);
+  }
+
+  /// 数据库里仍在使用的全部附件哈希（当前投影 ∪ 提交与检查点引用表）。
+  Future<Set<String>> allReferencedAssetHashes(RawExecutor executor) async {
+    final all = <String>{...await _referencedAssetHashes(executor)};
+    all.addAll(await self._currentAssetHashes(executor));
+    return all;
   }
 
   Future<int> databaseBytes(RawExecutor executor) async {
@@ -745,8 +822,7 @@ mixin RevisionMaintenanceMixin {
   /// 明细与检查点清单。备份时把整库带走，所以三类引用都要核对，缺任何一张都
   /// 算备份不完整。
   Future<List<String>> verifyAssets(RawExecutor executor) async {
-    final all = <String>{...await _referencedAssetHashes(executor)};
-    all.addAll(await self._currentAssetHashes(executor));
+    final all = await allReferencedAssetHashes(executor);
     final missing = <String>[];
     for (final hash in all) {
       if (!await self.assets.verify(executor, hash)) missing.add(hash);

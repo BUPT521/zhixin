@@ -710,6 +710,11 @@ class AppComposition {
       schemaVersion: zhixinSchemaVersion,
       clock: clock,
     );
+    _engine = RevisionEngine(
+      clock: clock,
+      assets: AssetStore(filesDir: paths.filesDir, clock: clock),
+    );
+    _db.revisions = _engine;
     await _dataPackages.recoverInterruptedRestore();
     await _open();
     // 插件运行时只读 app_meta：启停状态与人格配置随整库备份恢复，不形成提交。
@@ -721,8 +726,6 @@ class AppComposition {
       plugins: [PersonaPlugin(personaCatalog)],
     );
     await _pluginRuntime!.load();
-    _engine = RevisionEngine(clock: clock);
-    _db.revisions = _engine;
     _attachmentCache = AttachmentCache(filesDir: () => paths.filesDir);
     _revisions = RevisionService(
       engine: _engine,
@@ -730,6 +733,7 @@ class AppComposition {
       raw: () => _connection!,
       clock: clock,
       cache: _attachmentCache,
+      assets: _engine.assets,
       // 撤销的业务约束与可撤销表名单由应用层注册，数据层只做通用核对。
       undoGuards: defaultUndoGuards,
       onDataChanged: _invalidatePendingWork,
@@ -817,7 +821,11 @@ class AppComposition {
     _memories = MemoryRepository(connection, clock: clock);
     _studyRecords = StudyRepository(connection, clock: clock);
     _assessments = AssessmentRepository(connection, clock: clock);
-    _materials = MaterialRepository(connection, clock: clock);
+    _materials = MaterialRepository(
+      connection,
+      clock: clock,
+      assets: _engine.assets,
+    );
     _studyPlans = StudyPlanRepository(connection, clock: clock);
   }
 
@@ -870,8 +878,12 @@ class AppComposition {
   Future<bool> modelReady() async => (await account.snapshot()).signedIn;
 
   /// 保存服务地址；地址变了之后账号与同步都按新实例重新读。
-  Future<void> configureServerBaseUrl(String address) => account
-      .configureServerBaseUrl(address, schemaVersion: zhixinSchemaVersion);
+  Future<void> configureServerBaseUrl(String address) =>
+      account.configureServerBaseUrl(
+        address,
+        schemaVersion: zhixinSyncProtocolVersion,
+        backupSchemaVersion: zhixinSchemaVersion,
+      );
 
   /// 换空间与退出时关掉这一份装配：同步、索引、账号与库连接一起收。
   ///

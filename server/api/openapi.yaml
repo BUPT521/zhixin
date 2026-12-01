@@ -488,6 +488,40 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "501": { $ref: "#/components/responses/Problem" }
+  /v1/sync/assets:
+    put:
+      tags: [sync]
+      summary: 更新账号当前仍在引用的附件哈希集合
+      description: |
+        完全同步且没有待推送提交的设备上报当前投影与保留提交历史引用到的全部附件哈希；
+        服务端整组替换 `sync_asset_ref`，为仍在集合中的附件清除回收标记，为不再被集合
+        与快照指针引用的附件写入 `orphaned_at`，并在超过宽限期之后回收字节与索引行（Z11）。
+      parameters:
+        - name: X-Device-Id
+          in: header
+          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+          schema: { type: string, maxLength: 64 }
+        - name: X-Sync-Capabilities
+          in: header
+          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncAssetsManifest" }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncHead" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/sync/devices:
     get:
       tags: [sync]
@@ -2515,7 +2549,8 @@ components:
       required: [status, schema_version]
       properties:
         status: { type: string, const: ready }
-        schema_version: { type: integer, examples: [32] }
+        schema_version: { type: integer, examples: [35], description: 服务端当前接受的同步协议版本（ADR-0102） }
+        backup_schema_version: { type: integer, examples: [35], description: 服务端当前接受的整库备份客户端库版本（ADR-0102） }
     Release:
       type: object
       required: [platform, version, build, url, sha256, signature]
@@ -2547,6 +2582,13 @@ components:
       properties:
         head: { type: integer, format: int64 }
         schema_version: { type: integer }
+        log_schema_version:
+          type: integer
+          description: 云端当前提交序列使用的同步协议版本；序列为空时为 0（ADR-0102）
+        generation:
+          type: integer
+          format: int64
+          description: 云端提交序列的重置代次；每次清空重建加一（ADR-0102）
         earliest_seq:
           type: integer
           format: int64
@@ -2641,6 +2683,23 @@ components:
           type: string
           maxLength: 64
           description: 去掉首尾空白之后 0–64 个字符，空串表示清除
+    SyncAssetsManifest:
+      type: object
+      description: 客户端上报的当前仍被引用的附件哈希清单（Z11）
+      required: [seq, hashes]
+      additionalProperties: false
+      properties:
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 上报时客户端已同步到的服务端序列位置；须等于当前 head
+        hashes:
+          type: array
+          maxItems: 50000
+          items:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
     SnapshotRegistration:
       type: object
       description: 登记一份快照（ADR-0043）
@@ -2660,6 +2719,13 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: 客户端按改进方案 3.5 算出的整库摘要
+        asset_hashes:
+          type: array
+          maxItems: 50000
+          description: 可选；随快照一并上报的当前仍在引用的附件哈希并集（Z11）
+          items:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
     TelemetryPing:
       type: object
       required: [install_id]

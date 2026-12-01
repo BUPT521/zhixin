@@ -35,10 +35,13 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
-// ClientSchemaVersion is the client data schema this server accepts for
-// sync commits and backups. It must equal the schema number at the top of
-// docs/01; both sides move together and old versions are rejected (ADR-0002).
-const ClientSchemaVersion = 34
+// SyncProtocolVersion 是同步提交与拉取接口接受的同步协议版本（ADR-0102）。
+// 只在同步业务表字段或同步载荷格式变化时递增，客户端本地建库/索引改动与服务端内部
+// 迁移都不再联动改它。
+const SyncProtocolVersion = 35
+
+// ClientSchemaVersion 是客户端本地 SQLite 库结构及整库备份接受的版本（ADR-0102）。
+const ClientSchemaVersion = 35
 
 // RetentionStore 既写入活跃数据（公开上报与鉴权中间件），也读取管理后台的
 // 留存视图。PostgreSQL 与内存两种实现都满足，装配处因此不用做类型断言。
@@ -83,6 +86,7 @@ func MemoryStores(cfg config.Config, log *slog.Logger) Stores {
 	// NewMemory 会让清除看不到附件对象。
 	objects := objectstore.NewMemory()
 	blobStore := blobs.NewStore(objects)
+	syncStore.SetBlobTracker(blobStore)
 	quotaStore := llmproxy.NewMemoryQuota()
 	quotaStore.SetKeyLookup(authStore.KeysByUser)
 	cacheStore := llmproxy.NewMemoryEmbeddingCache()
@@ -278,8 +282,8 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 	authHandler.SetRegisterGlobalLimiter(registerGlobal)
 
 	// 快照登记要核对“这个哈希是这个账号的附件”，查询由附件存储提供：构造时
-	// 必填，不静默接受一个查不到归属的哈希（ADR-0043）。
-	syncSvc := syncsvc.NewService(st.Sync, ClientSchemaVersion, syncAttachments{store: st.Blobs}).
+	// 必填，不静默接受一个查不到归属的哈希（ADR-0043）。同步只认 SyncProtocolVersion。
+	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, syncAttachments{store: st.Blobs}).
 		SetMaxPullBytes(cfg.SyncPullMaxBytes).
 		SetCompactKeep(cfg.SyncCompactKeep).
 		SetCompact(cfg.SyncCompact).
@@ -302,6 +306,11 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 		HasAnyUser(context.Context) (bool, error)
 	}); ok {
 		backupSvc.SetAccountChecker(checker.HasAnyUser)
+	}
+	if marker, ok := st.Auth.(interface {
+		HasInstallMarker(context.Context) (bool, error)
+	}); ok {
+		backupSvc.SetInstallMarkerChecker(marker.HasInstallMarker)
 	}
 	backupHandler := backup.NewHandler(backupSvc, log)
 
@@ -345,14 +354,15 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 		llmAdmin: llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
 		accounts: accountadmin.New(st.Auth, st.Quota, st.Quota, st.Quota, authSvc.DeleteAccountByID,
 			cfg.LLM.DailyTokens, cfg.Location, log, cfg.MaxJSONBytes),
-		feedback:       feedbackHandler,
-		feedbackAdmin:  feedbackadmin.New(st.Feedback, log),
-		release:        release.NewHandler(cfg.Releases),
-		retention:      retentionHandler,
-		retentionAdmin: retentionadmin.New(retentionReporter, log),
-		cloud:          cloudpurge.NewHandler(purgeSvc, log).Purge,
-		schemaVersion:  ClientSchemaVersion,
-		ready:          st.Ready,
+		feedback:            feedbackHandler,
+		feedbackAdmin:       feedbackadmin.New(st.Feedback, log),
+		release:             release.NewHandler(cfg.Releases),
+		retention:           retentionHandler,
+		retentionAdmin:      retentionadmin.New(retentionReporter, log),
+		cloud:               cloudpurge.NewHandler(purgeSvc, log).Purge,
+		schemaVersion:       SyncProtocolVersion,
+		backupSchemaVersion: ClientSchemaVersion,
+		ready:               st.Ready,
 	}
 
 	// 契约之外的路径给 problem 体，而不是默认的文本 404。

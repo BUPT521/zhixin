@@ -226,19 +226,6 @@ class AssetObjects extends Table {
   Set<Column> get primaryKey => {hash};
 }
 
-@DataClassName('AssetChunkRow')
-class AssetChunks extends Table {
-  @override
-  String get tableName => 'asset_chunk';
-  TextColumn get hash =>
-      text().references(AssetObjects, #hash, onDelete: KeyAction.cascade)();
-  IntColumn get seq => integer().check(seq.isBiggerOrEqualValue(0))();
-  BlobColumn get data => blob()();
-
-  @override
-  Set<Column> get primaryKey => {hash, seq};
-}
-
 @TableIndex(name: 'idx_material_goal', columns: {#goalId})
 @TableIndex(name: 'idx_material_source_file_hash', columns: {#sourceFileHash})
 @DataClassName('MaterialRow')

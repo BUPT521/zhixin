@@ -205,12 +205,13 @@ class AccountService {
   Future<void> setDeveloperMode(bool enabled) =>
       devicePreferences.setDeveloperMode(enabled);
 
-  /// 先用无凭据请求确认目标实例就绪且支持当前 schema，再切换服务实例。
+  /// 先用无凭据请求确认目标实例就绪且支持当前协议与备份结构，再切换服务实例。
   ///
   /// 只有设置页的开发者模式可以切换实例，未打开开发者模式时直接拒绝。
   Future<void> configureServerBaseUrl(
     String value, {
     required int schemaVersion,
+    int? backupSchemaVersion,
   }) async {
     if (!await developerMode()) {
       throw const AccountConfigException('请先开启开发者模式');
@@ -230,7 +231,15 @@ class AccountService {
       }
       if (ready.schemaVersion != schemaVersion) {
         throw AccountConfigException(
-          '该服务支持 schema ${ready.schemaVersion}，当前客户端使用 $schemaVersion',
+          '该服务支持同步协议 ${ready.schemaVersion}，当前客户端使用 $schemaVersion',
+        );
+      }
+      final serverBackupSchema = ready.backupSchemaVersion;
+      if (backupSchemaVersion != null &&
+          serverBackupSchema != null &&
+          serverBackupSchema != backupSchemaVersion) {
+        throw AccountConfigException(
+          '该服务接受备份结构 $serverBackupSchema，当前客户端使用 $backupSchemaVersion',
         );
       }
     } on FormatException {

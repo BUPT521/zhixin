@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,7 +16,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
-// State 返回最后一个已分配的序号、保留下界与当前快照指针。
+// State 返回最后一个已分配的序号、保留下界、协议版本、重置代次与当前快照指针。
 //
 // 没有同步状态行的账号按空日志处理：head 为 0，保留下界为 1（没有删除过提交），
 // 快照为空；快照缺失不算错误，读取时按没有登记处理（ADR-0043）。
@@ -30,6 +31,8 @@ func stateFromQuery(ctx context.Context, q *db.Queries, userID string) (syncsvc.
 	case err == nil:
 		state.Head = row.Head
 		state.EarliestSeq = row.TrimmedThrough + 1
+		state.ProtocolVersion = int(row.ProtocolVersion)
+		state.Generation = row.Generation
 		if snap, ok := snapshotFromRow(row.SnapshotSeq, row.SnapshotSha256, row.SnapshotDigest, row.SnapshotCreatedAt); ok {
 			state.Snapshot = &snap
 		}
@@ -107,6 +110,9 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 		return replayed, nil
 	}
 	fresh := plan.Fresh
+	if head > 0 && locked.ProtocolVersion > 0 && len(fresh) > 0 && int(locked.ProtocolVersion) != fresh[0].SchemaVersion {
+		return replayed, syncsvc.ErrSchemaRebaselineRequired
+	}
 
 	incoming := make([][]byte, len(fresh))
 	var metadataBytes int64
@@ -118,10 +124,7 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 		incoming[i] = changes
 		metadataBytes += int64(len(c.Action) + len(c.Uid) + len(c.DeviceId) + len(c.Kind) + 256)
 	}
-	used, err := q.SyncStorageBytes(ctx, userID)
-	if err != nil {
-		return replayed, err
-	}
+	used := locked.BytesUsed
 	added, err := q.SyncIncomingBytes(ctx, incoming)
 	if err != nil {
 		return replayed, err
@@ -130,23 +133,22 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 		if !policy.AllowDelete {
 			return replayed, syncsvc.ErrStorageFull
 		}
-		through, err := compactThroughSnapshot(ctx, q, userID, trimmed)
+		through, freed, err := compactThroughSnapshot(ctx, q, userID, trimmed)
 		if err != nil {
 			return replayed, err
 		}
 		if through > trimmed {
 			trimmed = through
-			if used, err = q.SyncStorageBytes(ctx, userID); err != nil {
-				return replayed, err
-			}
+			used = max(used-freed, 0)
 		}
 		if used+added+metadataBytes > syncsvc.MaxAccountBytes {
 			return replayed, syncsvc.ErrStorageFull
 		}
 	}
+	var deltaBytes int64
 	for i, c := range fresh {
 		seq := plan.FreshSeqs[i]
-		if err := q.InsertSyncCommit(ctx, db.InsertSyncCommitParams{
+		rowBytes, err := q.InsertSyncCommit(ctx, db.InsertSyncCommitParams{
 			UserID:        userID,
 			Seq:           seq,
 			Uid:           c.Uid,
@@ -159,9 +161,11 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 			Changes:       incoming[i],
 			StateDigest:   optionalText(c.StateDigest),
 			TableDigests:  tableDigestsJSON(c.TableDigests),
-		}); err != nil {
+		})
+		if err != nil {
 			return replayed, err
 		}
+		deltaBytes += rowBytes
 		// 提交身份与这次分配的序号单独记一份：压缩删掉旧提交之后仍然按它去重，
 		// 整批重放也能回出原序号（ADR-0043、ADR-0054）。
 		if err := q.InsertSyncCommitSeen(ctx, db.InsertSyncCommitSeenParams{
@@ -172,7 +176,13 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 			return replayed, err
 		}
 	}
-	if err := q.SetSyncHead(ctx, db.SetSyncHeadParams{UserID: userID, Head: plan.NewHead}); err != nil {
+	protocolVersion := int32(fresh[0].SchemaVersion)
+	if err := q.SetSyncHeadAndBytes(ctx, db.SetSyncHeadAndBytesParams{
+		UserID:          userID,
+		Head:            plan.NewHead,
+		Delta:           deltaBytes,
+		ProtocolVersion: protocolVersion,
+	}); err != nil {
 		return replayed, err
 	}
 	if err := applyDeviceRoster(ctx, q, userID, roster, base, plan.NewHead, true); err != nil {
@@ -232,42 +242,44 @@ func tableDigestsJSON(value *map[string]string) []byte {
 }
 
 // compactThroughSnapshot 是预算压力下的压缩：有快照就删掉快照位置及之前的全部
-// 提交，不按保留期与设备位置过滤，返回删除到的序号；没有快照或没有可删的提交时
-// 返回当前保留下界。调用方已经锁住 sync_state（ADR-0043、ADR-0054）。
-func compactThroughSnapshot(ctx context.Context, q *db.Queries, userID string, trimmed int64) (int64, error) {
+// 提交，不按保留期与设备位置过滤，返回删除到的序号与释放的估算字节；没有快照或
+// 没有可删的提交时返回当前保留下界与 0。调用方已经锁住 sync_state（ADR-0043、Z13）。
+func compactThroughSnapshot(ctx context.Context, q *db.Queries, userID string, trimmed int64) (int64, int64, error) {
 	state, err := q.SyncState(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return trimmed, nil
+		return trimmed, 0, nil
 	}
 	if err != nil {
-		return trimmed, err
+		return trimmed, 0, err
 	}
 	if _, ok := snapshotFromRow(state.SnapshotSeq, state.SnapshotSha256, state.SnapshotDigest, state.SnapshotCreatedAt); !ok {
-		return trimmed, nil
+		return trimmed, 0, nil
 	}
 	through, err := q.SyncCompactionLimit(ctx, db.SyncCompactionLimitParams{
 		UserID:     userID,
 		ThroughSeq: state.SnapshotSeq.Int64,
 	})
 	if err != nil {
-		return trimmed, err
+		return trimmed, 0, err
 	}
 	if through <= trimmed {
-		return trimmed, nil
+		return trimmed, 0, nil
 	}
-	if err := q.DeleteSyncCommitsThrough(ctx, db.DeleteSyncCommitsThroughParams{
+	freed, err := q.DeleteSyncCommitsThrough(ctx, db.DeleteSyncCommitsThroughParams{
 		UserID:     userID,
 		ThroughSeq: through,
-	}); err != nil {
-		return trimmed, err
+	})
+	if err != nil {
+		return trimmed, 0, err
 	}
-	if err := q.SetSyncTrimmedThrough(ctx, db.SetSyncTrimmedThroughParams{
+	if err := q.CompactSyncState(ctx, db.CompactSyncStateParams{
 		UserID:         userID,
 		TrimmedThrough: through,
+		Freed:          freed,
 	}); err != nil {
-		return trimmed, err
+		return trimmed, 0, err
 	}
-	return through, nil
+	return through, freed, nil
 }
 
 // RegisterSnapshot 在一个事务里锁住 sync_state，核对位置之后保存快照指针，把让位
@@ -289,7 +301,12 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 	if err != nil {
 		return syncsvc.State{}, err
 	}
-	out := syncsvc.State{Head: locked.Head, EarliestSeq: locked.TrimmedThrough + 1}
+	out := syncsvc.State{
+		Head:            locked.Head,
+		EarliestSeq:     locked.TrimmedThrough + 1,
+		ProtocolVersion: int(locked.ProtocolVersion),
+		Generation:      locked.Generation,
+	}
 	current, hasSnapshot := snapshotFromRow(locked.SnapshotSeq, locked.SnapshotSha256, locked.SnapshotDigest, locked.SnapshotCreatedAt)
 	if hasSnapshot {
 		cur := current
@@ -337,6 +354,11 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 	}); err != nil {
 		return syncsvc.State{}, err
 	}
+	if snap.AssetHashes != nil {
+		if err := replaceSyncAssetRefs(ctx, q, userID, snap.AssetHashes, pgtype.Text{String: snap.SHA256, Valid: true}); err != nil {
+			return syncsvc.State{}, err
+		}
+	}
 	// 常规压缩按保留期与设备位置：快照位置及之前、早于保留窗口、且不越过
 	// policy.DeviceFloor 的提交删除，让落后不多的设备继续增量拉取。策略不允许删除
 	// 时只写指针（ADR-0047 第 3 条、ADR-0054 第 3 条）。
@@ -353,15 +375,17 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 			return syncsvc.State{}, err
 		}
 		if through > trimmed {
-			if err := q.DeleteSyncCommitsThrough(ctx, db.DeleteSyncCommitsThroughParams{
+			freed, err := q.DeleteSyncCommitsThrough(ctx, db.DeleteSyncCommitsThroughParams{
 				UserID:     userID,
 				ThroughSeq: through,
-			}); err != nil {
+			})
+			if err != nil {
 				return syncsvc.State{}, err
 			}
-			if err := q.SetSyncTrimmedThrough(ctx, db.SetSyncTrimmedThroughParams{
+			if err := q.CompactSyncState(ctx, db.CompactSyncStateParams{
 				UserID:         userID,
 				TrimmedThrough: through,
+				Freed:          freed,
 			}); err != nil {
 				return syncsvc.State{}, err
 			}
@@ -372,7 +396,81 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 		return syncsvc.State{}, err
 	}
 	stored := snap
-	return syncsvc.State{Head: out.Head, EarliestSeq: trimmed + 1, Snapshot: &stored}, nil
+	stored.AssetHashes = nil
+	return syncsvc.State{
+		Head:            out.Head,
+		EarliestSeq:     trimmed + 1,
+		ProtocolVersion: out.ProtocolVersion,
+		Generation:      out.Generation,
+		Snapshot:        &stored,
+	}, nil
+}
+
+func replaceSyncAssetRefs(ctx context.Context, q *db.Queries, userID string, hashes []string, snapSHA pgtype.Text) error {
+	if err := q.DeleteSyncAssetRefs(ctx, userID); err != nil {
+		return err
+	}
+	if len(hashes) > 0 {
+		if err := q.InsertSyncAssetRefs(ctx, db.InsertSyncAssetRefsParams{
+			UserID: userID,
+			Hashes: hashes,
+		}); err != nil {
+			return err
+		}
+	}
+	if err := q.ClearReferencedAttachmentsOrphaned(ctx, db.ClearReferencedAttachmentsOrphanedParams{
+		UserID:         userID,
+		SnapshotSha256: snapSHA,
+	}); err != nil {
+		return err
+	}
+	return q.MarkUnreferencedAttachmentsOrphaned(ctx, db.MarkUnreferencedAttachmentsOrphanedParams{
+		UserID:         userID,
+		SnapshotSha256: snapSHA,
+	})
+}
+
+// SyncAssets 在 seq 等于当前 head 时整组替换账号的附件引用集合并维护 attachment.orphaned_at（Z11）。
+func (s *Store) SyncAssets(ctx context.Context, userID string, seq int64, hashes []string) (syncsvc.State, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return syncsvc.State{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+
+	if err := q.EnsureSyncState(ctx, userID); err != nil {
+		return syncsvc.State{}, err
+	}
+	locked, err := q.LockSyncState(ctx, userID)
+	if err != nil {
+		return syncsvc.State{}, err
+	}
+	out := syncsvc.State{
+		Head:            locked.Head,
+		EarliestSeq:     locked.TrimmedThrough + 1,
+		ProtocolVersion: int(locked.ProtocolVersion),
+		Generation:      locked.Generation,
+	}
+	var snapSHA pgtype.Text
+	if snap, ok := snapshotFromRow(locked.SnapshotSeq, locked.SnapshotSha256, locked.SnapshotDigest, locked.SnapshotCreatedAt); ok {
+		cur := snap
+		out.Snapshot = &cur
+		snapSHA = pgtype.Text{String: snap.SHA256, Valid: true}
+	}
+	if seq < 0 || seq > out.Head {
+		return out, syncsvc.ErrInvalid
+	}
+	if seq != out.Head {
+		return out, syncsvc.ErrHeadMoved
+	}
+	if err := replaceSyncAssetRefs(ctx, q, userID, hashes, snapSHA); err != nil {
+		return syncsvc.State{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return syncsvc.State{}, err
+	}
+	return out, nil
 }
 
 // Reset 在一个事务里清空账号的提交序列、去重记录、快照指针、保留下界、设备名册与
@@ -407,6 +505,9 @@ func (s *Store) Reset(ctx context.Context, userID string) error {
 	if err := q.DeleteSyncRefs(ctx, userID); err != nil {
 		return err
 	}
+	if err := q.DeleteSyncAssetRefs(ctx, userID); err != nil {
+		return err
+	}
 	// 附件与附件索引由附件存储另行清；这里只清掉待回收标记。
 	if err := q.ClearAttachmentsOrphaned(ctx, userID); err != nil {
 		return err
@@ -415,6 +516,86 @@ func (s *Store) Reset(ctx context.Context, userID string) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// OrphanedAttachmentsAllBefore 跨账号列出过宽限期的待回收附件，排除当前快照指针与
+// 仍在 sync_asset_ref 里的哈希（Z11）。
+func (s *Store) OrphanedAttachmentsAllBefore(ctx context.Context, before time.Time, limit int) ([]syncsvc.OrphanedAttachment, error) {
+	at, err := pgTime(before)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.AllAttachmentsOrphanedBefore(ctx, db.AllAttachmentsOrphanedBeforeParams{
+		Before:   at,
+		RowLimit: int32(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]syncsvc.OrphanedAttachment, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, syncsvc.OrphanedAttachment{UserID: row.UserID, SHA256: row.Sha256})
+	}
+	return out, nil
+}
+
+// PruneSeenCommitsBefore 删除已经超过保留下界（seq <= trimmed_through）且接收时间
+// 早于 before 的去重记录（Z14）。
+func (s *Store) PruneSeenCommitsBefore(ctx context.Context, before time.Time) (int64, error) {
+	cutoff, err := pgTime(before)
+	if err != nil {
+		return 0, err
+	}
+	return s.q.PruneSyncCommitSeenBefore(ctx, cutoff)
+}
+
+// ReconcileSyncBytes 核对 sync_state.bytes_used 与实际 sync_commit 行汇总是否一致，
+// 对有偏差的账号加锁重算并记录告警（Z13）。
+func (s *Store) ReconcileSyncBytes(ctx context.Context) (int, error) {
+	mismatches, err := s.q.SyncBytesMismatches(ctx)
+	if err != nil {
+		return 0, err
+	}
+	fixed := 0
+	for _, userID := range mismatches {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return fixed, err
+		}
+		q := s.q.WithTx(tx)
+		locked, err := q.LockSyncState(ctx, userID)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			return fixed, err
+		}
+		actual, err := q.SyncStorageBytes(ctx, userID)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return fixed, err
+		}
+		if actual != locked.BytesUsed {
+			if err := q.SetSyncBytesUsed(ctx, db.SetSyncBytesUsedParams{
+				UserID:    userID,
+				BytesUsed: actual,
+			}); err != nil {
+				_ = tx.Rollback(ctx)
+				return fixed, err
+			}
+			s.logger().Warn("reconciled sync_state bytes_used mismatch",
+				slog.String("user_id", userID),
+				slog.Int64("recorded", locked.BytesUsed),
+				slog.Int64("actual", actual),
+			)
+			fixed++
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fixed, err
+		}
+	}
+	return fixed, nil
 }
 
 // ---- 旧快照附件回收与设备名册（ADR-0047、ADR-0048、ADR-0054） ----

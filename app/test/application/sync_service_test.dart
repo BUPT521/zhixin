@@ -16,6 +16,7 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/revisions/asset_store.dart';
 import 'package:zhixin/domain/models/revision_models.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/uuid_v7.dart';
 
 import '../support/fake_server.dart';
@@ -1027,5 +1028,128 @@ void main() {
     expect(retry.downloadedAssets, 2);
     expect(await b.rig.engine.assets.objectHashes(b.rig.raw), hasLength(3));
     expect(server.blobDownloadAttempts, 5);
+  });
+
+  test('云端序列属于旧同步协议版本时阻断并提示重基线，重建后代次推进并恢复同步', () async {
+    final a = await device(
+      'rebaseline@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await a.rig.db.command((txn) async {
+      await insertRow(txn, 'learning_goal', {
+        'id': 'goal-old-proto',
+        'title': '保留本地学习目标',
+        'status': 'active',
+        'created_at': '2026-11-17 10:00:00',
+        'updated_at': '2026-11-17 10:00:00',
+      });
+    }, label: '写入目标');
+    final userId = server.userIdOf('rebaseline@example.com');
+    server.logProtocolVersions[userId] = 34;
+
+    await expectLater(
+      a.sync.syncNow(confirmBaseline: true),
+      throwsA(
+        isA<SyncLogRebaselineRequired>()
+            .having((e) => e.cloudVersion, 'cloudVersion', 34)
+            .having(
+              (e) => e.clientVersion,
+              'clientVersion',
+              zhixinSyncProtocolVersion,
+            ),
+      ),
+    );
+
+    final rebuilt = await a.sync.rebuildCloudFromLocal(password: 'password123');
+    expect(rebuilt.pushedCommits, greaterThan(0));
+    expect(server.logProtocolVersions[userId], zhixinSyncProtocolVersion);
+    expect(server.logGenerations[userId], 1);
+  });
+
+  test('其他设备重置云端导致 generation 前进时即使 head 未变小也遗忘旧游标重新对齐', () async {
+    final a = await device(
+      'gen@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await a.rig.db.command((txn) async {
+      await insertRow(txn, 'learning_goal', {
+        'id': 'goal-a',
+        'title': '设备A目标',
+        'status': 'active',
+        'created_at': '2026-11-17 10:00:00',
+        'updated_at': '2026-11-17 10:00:00',
+      });
+    }, label: '设备A写入');
+    await a.sync.syncNow(confirmBaseline: true);
+
+    final b = await device('gen@example.com', deviceId: 'device-b');
+    await b.sync.syncNow();
+    await b.rig.db.command((txn) async {
+      await insertRow(txn, 'learning_goal', {
+        'id': 'goal-b',
+        'title': '设备B重置后新目标',
+        'status': 'active',
+        'created_at': '2026-11-17 10:05:00',
+        'updated_at': '2026-11-17 10:05:00',
+      });
+    }, label: '设备B新写');
+    await b.sync.rebuildCloudFromLocal(password: 'password123');
+
+    final userId = server.userIdOf('gen@example.com');
+    expect(server.logGenerations[userId], 1);
+    expect(server.headOf(userId), greaterThanOrEqualTo(1));
+
+    await a.sync.syncNow();
+    final goalsOnA = await selectRows(a.rig.raw, 'learning_goal');
+    expect(
+      goalsOnA.map((row) => row['id']),
+      unorderedEquals(['goal-a', 'goal-b']),
+    );
+    expect((await a.sync.syncPreferences.syncState())?.logGeneration, 1);
+  });
+
+  test('同步追平后通过快照或 /v1/sync/assets 上报本机当前引用的附件哈希清单', () async {
+    server.compact = false;
+    final a = await device(
+      'assets@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    final bytes = Uint8List.fromList([11, 22, 33, 44]);
+    final hash = AssetStore.hashBytes(bytes);
+    await a.rig.db.command((txn) async {
+      await a.rig.engine.assets.putBytes(txn, hash, bytes);
+      await insertRow(txn, 'material', {
+        'id': 'mat-asset-1',
+        'title': '带原文件材料',
+        'kind': 'text',
+        'source_file_name': 'doc.bin',
+        'source_file_hash': hash,
+        'created_at': '2026-11-17 10:00:00',
+        'updated_at': '2026-11-17 10:00:00',
+      });
+    }, label: '保存附件材料');
+
+    await a.sync.syncNow(confirmBaseline: true);
+    final userId = server.userIdOf('assets@example.com');
+    expect(server.assetManifestSyncs, 1);
+    expect(server.assetManifests[userId], {hash});
+
+    // 删除材料并清理历史后同步，新的清单不再包含已失活的附件哈希。
+    await a.rig.db.command((txn) async {
+      await deleteRows(
+        txn,
+        'material',
+        where: 'id = ?',
+        whereArgs: ['mat-asset-1'],
+      );
+    }, label: '删除材料');
+    await a.sync.syncNow();
+    await a.rig.revisions.clearHistory();
+    await a.sync.syncNow();
+    expect(server.assetManifestSyncs, greaterThanOrEqualTo(2));
+    expect(server.assetManifests[userId], isEmpty);
   });
 }

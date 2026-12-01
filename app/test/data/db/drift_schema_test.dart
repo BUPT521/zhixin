@@ -60,14 +60,17 @@ void main() {
         .toList();
     expect(primary, ['commit_id', 'seq']);
 
-    final chunkPk = await db
-        .customSelect('PRAGMA table_info("asset_chunk")')
+    final assetObjectPk = await db
+        .customSelect('PRAGMA table_info("asset_object")')
         .get();
-    final chunkPrimary = chunkPk
+    final assetPrimary = assetObjectPk
         .where((row) => row.read<int>('pk') > 0)
         .map((row) => row.read<String>('name'))
         .toList();
-    expect(chunkPrimary, ['hash', 'seq']);
+    expect(assetPrimary, ['hash']);
+
+    final autoVacuum = await db.customSelect('PRAGMA auto_vacuum').getSingle();
+    expect(autoVacuum.read<int>('auto_vacuum'), 2);
   });
 
   test('打开后版本与外键开关就位', () async {

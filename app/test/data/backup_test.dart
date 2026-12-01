@@ -13,6 +13,9 @@ import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/domain/models/restore_inspection.dart';
 import 'package:zhixin/data/backup/restore_journal.dart';
 import 'package:zhixin/data/db/app_database.dart';
+import 'package:zhixin/data/revisions/asset_store.dart';
+import 'package:zhixin/data/revisions/revision_engine.dart';
+import 'package:zhixin/data/revisions/revision_package.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
@@ -686,5 +689,88 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('版本库备份打包 assets 目录下的附件，整库恢复后库与磁盘文件一起还原', () async {
+    final sourceDir = await Directory.systemTemp.createTemp(
+      'zhixin_repobak_src_',
+    );
+    final targetDir = await Directory.systemTemp.createTemp(
+      'zhixin_repobak_dst_',
+    );
+    addTearDown(() async {
+      if (await sourceDir.exists()) await sourceDir.delete(recursive: true);
+      if (await targetDir.exists()) await targetDir.delete(recursive: true);
+    });
+
+    final sourceDbPath = p.join(sourceDir.path, 'zhixin.db');
+    final sourceRaw = await openZhixinDatabase(path: sourceDbPath);
+    addTearDown(sourceRaw.close);
+    final sourceAssets = AssetStore(filesDir: sourceDir.path);
+    final sourceEngine = RevisionEngine(assets: sourceAssets);
+    final imageBytes = Uint8List.fromList(
+      List<int>.generate(4096, (i) => (i * 13 + 7) % 256),
+    );
+    final imageHash = AssetStore.hashBytes(imageBytes);
+
+    await sourceRaw.transaction((txn) async {
+      await sourceEngine.beginCommand(txn);
+      await insertRow(txn, 'conversation', {
+        'id': 'conv-asset',
+        'title': '含附件备份',
+        'entry_kind': 'photo',
+        'created_at': '2026-11-10 09:00:00',
+        'updated_at': '2026-11-10 09:00:00',
+      });
+      await sourceAssets.putBytes(txn, imageHash, imageBytes);
+      await insertRow(txn, 'message', {
+        'id': 'msg-asset',
+        'conversation_id': 'conv-asset',
+        'role': 'user',
+        'content': '',
+        'image_hashes_json': '["$imageHash"]',
+        'created_at': '2026-11-10 09:00:00',
+      });
+      await sourceEngine.finishCommand(txn, action: '写入带图讨论');
+    });
+
+    final packages = RevisionPackageService(
+      engine: sourceEngine,
+      assets: sourceAssets,
+      schemaVersion: zhixinSchemaVersion,
+      appVersion: 'test',
+    );
+    final backupPath = p.join(sourceDir.path, 'repo.zip');
+    await packages.backupRepository(sourceRaw, backupPath);
+
+    final inspection = await packages.inspectRepository(
+      await File(backupPath).readAsBytes(),
+    );
+    expect(inspection, isNotNull);
+    expect(
+      inspection!.assets.keys,
+      contains(assetZipPath(imageHash, sharded: true)),
+    );
+
+    final targetDbPath = p.join(targetDir.path, 'zhixin.db');
+    final currentDb = await openZhixinDatabase(path: targetDbPath);
+    final dataPackages = DataPackageService(
+      filesDir: targetDir.path,
+      dbPath: targetDbPath,
+      appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
+    );
+    final restoredDb = await dataPackages.restorePackage(
+      inspection,
+      currentDb: currentDb,
+      openDb: () => openZhixinDatabase(path: targetDbPath),
+    );
+    addTearDown(restoredDb.close);
+
+    final targetAssets = AssetStore(filesDir: targetDir.path);
+    expect(await targetAssets.verify(restoredDb, imageHash), isTrue);
+    expect(await targetAssets.readBytes(restoredDb, imageHash), imageBytes);
+    final restoredFile = await targetAssets.fileFor(restoredDb, imageHash);
+    expect(restoredFile.existsSync(), isTrue);
   });
 }

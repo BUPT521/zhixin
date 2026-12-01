@@ -1,11 +1,16 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:zhixin/data/db/app_database.dart';
+import 'package:zhixin/data/db/schema_upgrade.dart';
+import 'package:zhixin/domain/rules/attachments.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/schema.dart';
+import 'package:zhixin/data/revisions/asset_store.dart';
 import 'package:zhixin/data/revisions/revision_engine.dart';
 
 import '../support/test_db.dart';
@@ -38,7 +43,11 @@ void main() {
       hasLength(12),
       reason: '采集表 12 张：记忆使用统计 memory_usage 参与采集，local_memory_use 是本机缓冲',
     );
-    expect(schemaTableNames(), hasLength(26), reason: 'schema 34 共 26 张表');
+    expect(
+      schemaTableNames(),
+      hasLength(25),
+      reason: 'schema 35 删除 asset_chunk，共 25 张表',
+    );
     final classified = {
       ...versionedTableNames,
       ...revisionMetadataTables,
@@ -627,6 +636,259 @@ void main() {
           );
         }
       }
+    }
+  });
+
+  test('v34 本地库升级到当前版本：无损迁出业务表、设置与 asset_chunk 附件并开启增量回收', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v34_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final imageBytes = Uint8List.fromList(
+      List<int>.generate(150 * 1024, (i) => (i * 17) % 251),
+    );
+    final imageHash = AssetStore.hashBytes(imageBytes);
+
+    final v34Raw = await openZhixinDatabase(path: dbPath);
+    var closedV34 = false;
+    addTearDown(() async {
+      if (!closedV34) await v34Raw.close();
+    });
+    await insertRow(v34Raw, 'learning_goal', {
+      'id': 'goal-1',
+      'title': '保留目标',
+      'status': 'active',
+      'created_at': '2026-11-10 09:00:00',
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await insertRow(v34Raw, 'memory', {
+      'id': 'mem-buf',
+      'kind': 'semantic',
+      'content': '关联记忆',
+      'source_kind': 'user',
+      'status': 'active',
+      'created_at': '2026-11-10 09:00:00',
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await insertRow(v34Raw, 'conversation', {
+      'id': 'conv-1',
+      'title': '带图讨论',
+      'entry_kind': 'photo',
+      'created_at': '2026-11-10 09:00:00',
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await AssetStore(assetsDir: p.join(dir.path, assetsDirName))
+        .putBytes(v34Raw, imageHash, imageBytes);
+    await insertRow(v34Raw, 'message', {
+      'id': 'msg-1',
+      'conversation_id': 'conv-1',
+      'role': 'user',
+      'content': '原题图片',
+      'image_hashes_json': '["$imageHash"]',
+      'created_at': '2026-11-10 09:00:00',
+    });
+    await insertRow(v34Raw, 'app_meta', {
+      'key': 'day_cutoff_hour',
+      'value': '4',
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await insertRow(v34Raw, 'local_memory_use', {
+      'memory_id': 'mem-buf',
+      'kind': 'recall',
+      'used_at': '2026-11-10 09:00:00',
+    });
+    await insertRow(v34Raw, 'revision_cursor', {
+      'name': 'sync.server_head',
+      'position': 12,
+      'blocking': 0,
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await insertRow(v34Raw, 'revision_cursor', {
+      'name': 'sync.pushed',
+      'position': await RevisionEngine().headId(v34Raw),
+      'blocking': 1,
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await v34Raw.close();
+    closedV34 = true;
+
+    // 删除新架构下的盘上附件文件，模拟旧版 v34 只在 asset_chunk 里存正文且尚未开启增量回收。
+    final assetsDir = Directory(p.join(dir.path, assetsDirName));
+    if (await assetsDir.exists()) await assetsDir.delete(recursive: true);
+
+    final rawSqlite = sqlite3.sqlite3.open(dbPath);
+    try {
+      rawSqlite.execute('PRAGMA auto_vacuum = NONE');
+      rawSqlite.execute('VACUUM');
+      rawSqlite.execute(
+        'CREATE TABLE asset_chunk ('
+        'hash TEXT NOT NULL REFERENCES asset_object(hash) ON DELETE CASCADE, '
+        'seq INTEGER NOT NULL CHECK (seq >= 0), '
+        'data BLOB NOT NULL, '
+        'PRIMARY KEY (hash, seq))',
+      );
+      const chunkSize = 64 * 1024;
+      for (var off = 0, seq = 0; off < imageBytes.length; seq++) {
+        final end = (off + chunkSize).clamp(0, imageBytes.length);
+        rawSqlite.execute(
+          'INSERT INTO asset_chunk (hash, seq, data) VALUES (?, ?, ?)',
+          [imageHash, seq, imageBytes.sublist(off, end)],
+        );
+        off = end;
+      }
+      rawSqlite.execute(
+        "UPDATE app_meta SET value = '34' WHERE key = 'schema_version'",
+      );
+      rawSqlite.execute('PRAGMA user_version = 34');
+    } finally {
+      rawSqlite.close();
+    }
+
+    final upgraded = await openZhixinDatabase(path: dbPath);
+    addTearDown(upgraded.close);
+
+    expect(
+      (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
+      zhixinSchemaVersion,
+    );
+    expect(
+      (await upgraded.rawQuery('PRAGMA auto_vacuum')).first.values.first,
+      2,
+    );
+    expect(
+      await upgraded.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'asset_chunk'",
+      ),
+      isEmpty,
+    );
+    expect(
+      (await selectRows(upgraded, 'learning_goal')).single['title'],
+      '保留目标',
+    );
+    expect(
+      (await selectRows(
+        upgraded,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['day_cutoff_hour'],
+      )).single['value'],
+      '4',
+    );
+    expect(await selectRows(upgraded, 'local_memory_use'), hasLength(1));
+
+    final engine = RevisionEngine(assets: AssetStore(filesDir: dir.path));
+    expect(await engine.assets.verify(upgraded, imageHash), isTrue);
+    expect(await engine.assets.readBytes(upgraded, imageHash), imageBytes);
+    final file = await engine.assets.fileFor(upgraded, imageHash);
+    expect(file.existsSync(), isTrue);
+
+    final commits = await selectRows(upgraded, 'revision_commit');
+    expect(commits, hasLength(1));
+    expect(commits.single['kind'], 'import');
+    expect(commits.single['generation'], 1);
+    expect(await selectRows(upgraded, 'revision_change'), isEmpty);
+    final checkpoints = await selectRows(upgraded, 'revision_checkpoint');
+    expect(checkpoints, hasLength(1));
+    expect(checkpoints.single['kind'], 'initial');
+    expect((await engine.verifyIntegrity(upgraded)).isClean, isTrue);
+    expect(
+      (await selectRows(
+        upgraded,
+        'revision_cursor',
+        where: 'name = ?',
+        whereArgs: ['sync.server_head'],
+      )).single['position'],
+      12,
+    );
+  });
+
+  test('升级途中缺少被引用的附件时显式失败并完整保留原库', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_fail_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final bytes = Uint8List.fromList([1, 2, 3, 4]);
+    final hash = AssetStore.hashBytes(bytes);
+
+    final db = await openZhixinDatabase(path: dbPath);
+    await insertRow(db, 'conversation', {
+      'id': 'conv-keep',
+      'title': '不能丢',
+      'entry_kind': 'photo',
+      'created_at': '2026-11-10 09:00:00',
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    await AssetStore(filesDir: dir.path).putBytes(db, hash, bytes);
+    await insertRow(db, 'message', {
+      'id': 'msg-1',
+      'conversation_id': 'conv-keep',
+      'role': 'user',
+      'content': '',
+      'image_hashes_json': '["$hash"]',
+      'created_at': '2026-11-10 09:00:00',
+    });
+    await db.close();
+
+    // 删掉磁盘附件并改回 v34（但不写 asset_chunk），升级校验必须发现缺图并保住原库。
+    await Directory(p.join(dir.path, assetsDirName)).delete(recursive: true);
+    final rawSqlite = sqlite3.sqlite3.open(dbPath);
+    try {
+      rawSqlite.execute('PRAGMA user_version = 34');
+    } finally {
+      rawSqlite.close();
+    }
+
+    await expectLater(
+      openZhixinDatabase(path: dbPath),
+      throwsA(isA<ClientSchemaUpgradeFailed>()),
+    );
+
+    final checkOld = sqlite3.sqlite3.open(
+      dbPath,
+      mode: sqlite3.OpenMode.readOnly,
+    );
+    try {
+      expect(checkOld.select('PRAGMA user_version').first.values.first, 34);
+      expect(
+        checkOld
+            .select("SELECT title FROM conversation WHERE id = 'conv-keep'")
+            .single['title'],
+        '不能丢',
+      );
+    } finally {
+      checkOld.close();
+    }
+  });
+
+  test('高于当前版本的本地库拒绝降级打开并保留原文件', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_downgrade_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'future.db');
+    final db = sqlite3.sqlite3.open(dbPath);
+    try {
+      db.execute('CREATE TABLE future_tbl (id TEXT PRIMARY KEY)');
+      db.execute('PRAGMA user_version = ${zhixinSchemaVersion + 1}');
+    } finally {
+      db.close();
+    }
+
+    await expectLater(
+      openZhixinDatabase(path: dbPath),
+      throwsA(isA<ClientSchemaDowngradeUnsupported>()),
+    );
+
+    final after = sqlite3.sqlite3.open(dbPath, mode: sqlite3.OpenMode.readOnly);
+    try {
+      expect(
+        after.select('PRAGMA user_version').first.values.first,
+        zhixinSchemaVersion + 1,
+      );
+      expect(
+        after.select(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'future_tbl'",
+        ),
+        hasLength(1),
+      );
+    } finally {
+      after.close();
     }
   });
 }

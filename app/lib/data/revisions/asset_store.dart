@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../atomic_file.dart';
+import '../db/drift/app_database.dart' show registerDatabaseCloseHook;
 import '../db/drift/tables.dart'
     show AttachmentReferenceKind, attachmentReferenceColumns;
 import '../db/raw_executor.dart';
@@ -13,29 +14,145 @@ import '../db/sql.dart';
 import '../../domain/rules/attachments.dart';
 import '../../domain/rules/content_identity.dart';
 import '../../domain/rules/time_format.dart';
+import '../../domain/rules/time_policy.dart';
 import '../../domain/models/revision_models.dart';
 
-/// 附件对象：字节按内容哈希去重，分块保存在同一个 SQLite 文件里。
+/// 附件对象：SQLite 的 `asset_object` 只保留元数据与长度，字节内容按内容哈希
+/// 存入 `<filesDir>/assets/<前两位哈希>/<完整哈希>`（ADR-0103）。
 ///
-/// 业务表与版本明细只保存 64 位十六进制哈希；图片在事务外读入内存、计算哈希，
-/// 提交时与业务行、版本明细一起写入。进程中断时由 SQLite 事务整体回滚，不需要
-/// 判断数据库提交前后哪些图片文件应当保留。
+/// 写入顺序为“先写临时文件 flush + 原子改名 -> 再写数据库 `asset_object`”。
+/// 事务回滚时不会留下已提交的 `asset_object` 行；盘上没有引用的孤立文件超过
+/// 宽限期后由垃圾回收清理，避免并发写入或恢复窗口内误删。
 class AssetStore {
-  AssetStore({this.chunkSize = 64 * 1024});
+  AssetStore({
+    this.filesDir,
+    String? assetsDir,
+    this.gracePeriod = defaultOrphanGracePeriod,
+    Clock? clock,
+  }) : _explicitAssetsDir = assetsDir,
+       clock = clock ?? systemClock;
 
-  final int chunkSize;
+  /// 未被引用的孤立附件文件在盘上的默认保留宽限期（ADR-0103）。
+  static const Duration defaultOrphanGracePeriod = Duration(hours: 24);
+
+  final String? filesDir;
+  final String? _explicitAssetsDir;
+  final Duration gracePeriod;
+  final Clock clock;
+
+  static int _tempCounter = 0;
+  static final Expando<String> _connectionAssetsDirs = Expando<String>();
 
   static bool isHash(String value) =>
       RegExp(r'^[0-9a-f]{64}$').hasMatch(value.trim());
 
   static String hashBytes(List<int> bytes) => contentHash(bytes);
 
-  /// 写入一份附件；已经存在时直接复用，不重复写块。
+  /// 给定根目录时某哈希对应的文件路径。
+  static File fileInRoot(String assetsRoot, String hash) =>
+      File(p.join(assetsRoot, assetRelativePath(hash)));
+
+  /// 原子写入一份内容寻址文件：临时文件 flush 后 rename 到 `<2位>/<hash>`。
+  static Future<void> writeFileAtomic(
+    String assetsRoot,
+    String hash,
+    Uint8List bytes,
+  ) async {
+    final target = fileInRoot(assetsRoot, hash);
+    if (await target.exists() && await target.length() == bytes.length) {
+      try {
+        if (hashBytes(await target.readAsBytes()) == hash) return;
+      } on FileSystemException {
+        // 读不到时重新落盘覆盖。
+      }
+    }
+    await target.parent.create(recursive: true);
+    final tmp = File('${target.path}.tmp.$pid.${_tempCounter++}');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {
+        // 清理临时文件失败不影响向上报告原始错误。
+      }
+      if (await target.exists() && await target.length() == bytes.length) {
+        try {
+          if (hashBytes(await target.readAsBytes()) == hash) return;
+        } on FileSystemException {
+          // 继续抛出原始错误。
+        }
+      }
+      rethrow;
+    }
+  }
+
+  /// 解析当前执行器对应的 `assets/` 根目录。
+  ///
+  /// 显式传入 `assetsDir` 或 `filesDir` 时直接使用；否则从 SQLite 连接的
+  /// `PRAGMA database_list` 取主库同级 `assets/`，内存库为每个连接分配独立
+  /// 临时目录并在关库时清理。
+  Future<Directory> directoryFor(RawExecutor executor) async {
+    if (_explicitAssetsDir != null) return Directory(_explicitAssetsDir);
+    if (filesDir != null) return Directory(p.join(filesDir!, assetsDirName));
+
+    final key = executor.driftConnection ?? executor;
+    final cached = _connectionAssetsDirs[key];
+    if (cached != null) return Directory(cached);
+
+    String? dbFilePath;
+    try {
+      final rows = await executor.rawQuery('PRAGMA database_list');
+      for (final row in rows) {
+        if (row['name'] == 'main') {
+          final file = row['file'] as String?;
+          if (file != null && file.isNotEmpty && file != ':memory:') {
+            dbFilePath = file;
+          }
+          break;
+        }
+      }
+    } catch (_) {
+      // 非完整 SQLite 连接（例如精简测试替身）退回到按实例隔离的临时目录。
+    }
+
+    final existing = _connectionAssetsDirs[key];
+    if (existing != null) return Directory(existing);
+
+    if (dbFilePath != null) {
+      final resolved = p.join(p.dirname(dbFilePath), assetsDirName);
+      _connectionAssetsDirs[key] = resolved;
+      return Directory(resolved);
+    }
+
+    final memoryDir = Directory.systemTemp.createTempSync('zhixin_mem_assets_');
+    _connectionAssetsDirs[key] = memoryDir.path;
+    registerDatabaseCloseHook(key, () {
+      try {
+        if (memoryDir.existsSync()) memoryDir.deleteSync(recursive: true);
+      } catch (_) {
+        // 关闭后的临时目录清理失败不影响进程。
+      }
+    });
+    return memoryDir;
+  }
+
+  Future<File> fileFor(RawExecutor executor, String hash) async {
+    final root = await directoryFor(executor);
+    return fileInRoot(root.path, hash);
+  }
+
+  /// 写入一份附件：先落盘，再在数据库里登记 `asset_object`。
+  ///
+  /// 库里已有记录时返回 false，但仍确保盘上文件存在且完整。
   Future<bool> putBytes(
     RawExecutor executor,
     String hash,
     Uint8List bytes,
   ) async {
+    final root = await directoryFor(executor);
+    await writeFileAtomic(root.path, hash, bytes);
     final existing = await executor.rawQuery(
       'SELECT hash FROM asset_object WHERE hash = ? LIMIT 1',
       [hash],
@@ -44,16 +161,8 @@ class AssetStore {
     await executor.execute(
       'INSERT INTO asset_object (hash, byte_length, created_at) '
       'VALUES (?, ?, ?)',
-      [hash, bytes.length, formatDateTime(DateTime.now())],
+      [hash, bytes.length, formatDateTime(clock())],
     );
-    for (var offset = 0, seq = 0; offset < bytes.length; seq++) {
-      final end = (offset + chunkSize).clamp(0, bytes.length);
-      await executor.execute(
-        'INSERT INTO asset_chunk (hash, seq, data) VALUES (?, ?, ?)',
-        [hash, seq, bytes.sublist(offset, end)],
-      );
-      offset = end;
-    }
     return true;
   }
 
@@ -64,22 +173,11 @@ class AssetStore {
     );
     if (object.isEmpty) return null;
     final length = object.first['byte_length']! as int;
-    final chunks = await executor.rawQuery(
-      'SELECT data FROM asset_chunk WHERE hash = ? ORDER BY seq',
-      [hash],
-    );
-    final builder = BytesBuilder(copy: false);
-    for (final row in chunks) {
-      final data = row['data'];
-      if (data is Uint8List) {
-        builder.add(data);
-      } else if (data is List<int>) {
-        builder.add(data);
-      }
-    }
-    final bytes = builder.takeBytes();
+    final file = await fileFor(executor, hash);
+    if (!await file.exists()) return null;
+    final bytes = await file.readAsBytes();
     if (bytes.length != length) {
-      throw StateError('附件 $hash 的块长度与记录不一致');
+      throw StateError('附件 $hash 的文件长度与记录不一致');
     }
     return bytes;
   }
@@ -99,40 +197,76 @@ class AssetStore {
     return {for (final row in rows) row['hash']! as String};
   }
 
-  /// 只保留 [keep] 里的附件对象，其余删除并返回删掉的个数。
-  ///
-  /// 调用方给出的 [keep] 是当前投影的附件哈希加上 `revision_asset_ref` 里仍
-  /// 有主人的哈希，不再解码全部变更明细与检查点清单（ADR-0039 第 4 节泳道 B）。
-  ///
-  /// 删除用一条 `DELETE ... WHERE hash NOT IN (...)` 完成，附件多时不必逐条
-  /// 执行语句；[keep] 超过 [_keepParameterLimit] 时退回逐条删除，不同平台的
-  /// SQLite 变量上限不一样，结果相同，只是慢一些。
+  /// 只保留 [keep] 里的附件对象，删除多余的 `asset_object` 行并清理盘上超过
+  /// 宽限期的孤立附件文件；返回从 `asset_object` 删除的记录数。
   Future<int> collectGarbage(
     RawExecutor executor, {
     required Set<String> keep,
   }) async {
     final hashes = await objectHashes(executor);
     final removed = hashes.difference(keep).length;
-    if (removed == 0) return 0;
-    if (keep.isEmpty) {
-      await executor.execute('DELETE FROM asset_object');
-      return removed;
-    }
-    if (keep.length > _keepParameterLimit) {
-      for (final hash in hashes) {
-        if (keep.contains(hash)) continue;
-        await executor.execute('DELETE FROM asset_object WHERE hash = ?', [
-          hash,
-        ]);
+    if (removed > 0) {
+      if (keep.isEmpty) {
+        await executor.execute('DELETE FROM asset_object');
+      } else if (keep.length > _keepParameterLimit) {
+        for (final hash in hashes) {
+          if (keep.contains(hash)) continue;
+          await executor.execute('DELETE FROM asset_object WHERE hash = ?', [
+            hash,
+          ]);
+        }
+      } else {
+        final placeholders = List.filled(keep.length, '?').join(', ');
+        await executor.execute(
+          'DELETE FROM asset_object WHERE hash NOT IN ($placeholders)',
+          keep.toList(growable: false),
+        );
       }
-      return removed;
     }
-    final placeholders = List.filled(keep.length, '?').join(', ');
-    await executor.execute(
-      'DELETE FROM asset_object WHERE hash NOT IN ($placeholders)',
-      keep.toList(growable: false),
-    );
+    await collectOrphanFiles(executor, keep: keep);
     return removed;
+  }
+
+  /// 清理盘上不被 [keep]（及当前 `asset_object`）引用、且修改时间早于宽限期的文件。
+  Future<int> collectOrphanFiles(
+    RawExecutor executor, {
+    Set<String>? keep,
+  }) async {
+    final root = await directoryFor(executor);
+    if (!await root.exists()) return 0;
+    final retained = keep ?? await objectHashes(executor);
+    final cutoff = clock().subtract(gracePeriod);
+    var deleted = 0;
+
+    Future<void> sweepDir(Directory dir) async {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is Directory) {
+          await sweepDir(entity);
+          try {
+            if (await entity.list(followLinks: false).isEmpty) {
+              await entity.delete();
+            }
+          } on FileSystemException {
+            // 并发写入或系统占用时保留目录，下轮清理再试。
+          }
+          continue;
+        }
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (retained.contains(name)) continue;
+        try {
+          final modified = (await entity.stat()).modified;
+          if (modified.isAfter(cutoff)) continue;
+          await entity.delete();
+          deleted++;
+        } on FileSystemException {
+          // 个别文件暂时无法删除时留到下次清理。
+        }
+      }
+    }
+
+    await sweepDir(root);
+    return deleted;
   }
 
   /// 一条 DELETE 最多带多少个哈希；留出余量，不同平台的 SQLite 变量上限不同。
@@ -184,6 +318,25 @@ class AssetStore {
     );
   }
 
+  /// 当前业务表仍被引用的附件哈希（只读取 [attachmentReferenceColumns] 声明的非空列，避免读取整库投影）。
+  static Future<Set<String>> currentHashes(RawExecutor executor) async {
+    final result = <String>{};
+    for (final declared in attachmentReferenceColumns.entries) {
+      final (table, column) = _splitColumn(declared.key);
+      final rows = await selectRows(
+        executor,
+        table,
+        columns: [column],
+        where: "$column IS NOT NULL AND $column != ''",
+      );
+      for (final row in rows) {
+        final raw = row[column];
+        if (raw is String) _collectHashFromText(result, raw, declared.value);
+      }
+    }
+    return result;
+  }
+
   /// 按列的种类收一个值里的附件哈希；不是文本或形状不对时跳过。
   static void _collectHash(
     Set<String> result,
@@ -191,7 +344,14 @@ class AssetStore {
     AttachmentReferenceKind kind,
   ) {
     if (value == null || value.type != RevisionValueType.text) return;
-    final text = value.value as String;
+    _collectHashFromText(result, value.value as String, kind);
+  }
+
+  static void _collectHashFromText(
+    Set<String> result,
+    String text,
+    AttachmentReferenceKind kind,
+  ) {
     switch (kind) {
       case AttachmentReferenceKind.hash:
         final trimmed = text.trim();
@@ -212,7 +372,7 @@ class AssetStore {
   }
 }
 
-/// 界面读取图片用的临时文件缓存；内容始终可以从数据库重建。
+/// 界面读取图片用的临时文件缓存；内容始终可以从数据库与 `assets/` 重建。
 class AttachmentCache {
   AttachmentCache({required this.filesDir});
 

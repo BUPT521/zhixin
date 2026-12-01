@@ -326,20 +326,44 @@ class ServerClient {
   }
 
   /// 登记当前序列位置上的快照：`seq` 是覆盖到的位置，`sha256` 是已经上传的
-  /// 快照附件，`digest` 是整库摘要。位置比已经登记的快照小时服务端返回 409
-  /// `conflict`（`extra.snapshot_seq` 给出当前位置），相同位置按幂等重试接受。
+  /// 快照附件，`digest` 是整库摘要；[assetHashes] 可选地同时上报本机当前仍然
+  /// 引用的业务附件哈希清单，供服务端更新引用集合（Z11）。
   Future<ServerHead> registerSnapshot(
     String accessToken, {
     required int seq,
     required String sha256,
     required String digest,
+    List<String>? assetHashes,
     String deviceId = '',
   }) async {
     final json = await _json(
       'PUT',
       '/v1/sync/snapshot',
       accessToken: accessToken,
-      body: {'seq': seq, 'sha256': sha256, 'digest': digest},
+      body: {
+        'seq': seq,
+        'sha256': sha256,
+        'digest': digest,
+        'asset_hashes': ?assetHashes,
+      },
+      headers: _syncHeaders(deviceId),
+    );
+    return ServerHead.fromJson(json);
+  }
+
+  /// 上报本机在序列位置 [seq] 时仍被引用的全部业务附件哈希清单，供服务端整组
+  /// 替换引用集合并回收不再被引用的附件（Z11）。
+  Future<ServerHead> syncAssets(
+    String accessToken, {
+    required int seq,
+    required List<String> hashes,
+    String deviceId = '',
+  }) async {
+    final json = await _json(
+      'PUT',
+      '/v1/sync/assets',
+      accessToken: accessToken,
+      body: {'seq': seq, 'hashes': hashes},
       headers: _syncHeaders(deviceId),
     );
     return ServerHead.fromJson(json);

@@ -63,6 +63,9 @@ var (
 	// ErrRefLimit 表示写入之后未删除的名字会超过每账号上限（ADR-0054）。处理器按
 	// 400 invalid_request 返回。
 	ErrRefLimit = errors.New("sync: too many named refs")
+	// ErrSchemaRebaselineRequired 表示云端当前提交序列属于更旧的同步协议版本，
+	// 须先按新版本重置或重建云端基线之后再继续推送（ADR-0102、Z1）。
+	ErrSchemaRebaselineRequired = errors.New("sync: cloud log schema version differs; rebaseline required")
 )
 
 const (
@@ -96,22 +99,33 @@ const (
 
 // Snapshot 是账号当前快照的指针：快照覆盖到的序列位置、附件哈希、客户端算出的
 // 整库摘要与登记时间。服务端只保存与转发，不解析附件内容，也不校验摘要。
+// AssetHashes 非空（含空切片）时随同登记整组替换当前账号的业务与历史附件引用集合。
 type Snapshot struct {
-	Seq       int64
-	SHA256    string
-	Digest    string
-	CreatedAt time.Time
+	Seq         int64
+	SHA256      string
+	Digest      string
+	CreatedAt   time.Time
+	AssetHashes []string
+}
+
+// OrphanedAttachment 表示跨账号扫描时发现的一条已过宽限期的待回收附件。
+type OrphanedAttachment struct {
+	UserID string
+	SHA256 string
 }
 
 // State 是一个账号的序列状态。
 //
 // EarliestSeq 是保留下界，即第一条仍然可以拉取的序号；没有删除过提交时为 1，
 // 压缩之后等于已经删除到的位置加一。Head 是最后分配的序号，两者之差就是仍然
-// 保留的提交条数。
+// 保留的提交条数；ProtocolVersion 是云端现有提交序列的同步协议版本，Generation
+// 在每次重置或清空重建时加一。
 type State struct {
-	Head        int64
-	EarliestSeq int64
-	Snapshot    *Snapshot
+	Head            int64
+	EarliestSeq     int64
+	ProtocolVersion int
+	Generation      int64
+	Snapshot        *Snapshot
 }
 
 // CompactPolicy 是压缩的保留口径（ADR-0043）、是否允许删除的开关与设备位置门槛
@@ -241,6 +255,32 @@ type Store interface {
 	// PruneTombstonesBefore deletes named-ref tombstones whose deleted_at is
 	// older than before, returning the number of removed rows.
 	PruneTombstonesBefore(ctx context.Context, before time.Time) (int64, error)
+	// SyncAssets replaces the account's referenced attachment set at seq,
+	// clears orphan marks for hashes still in the set (or the active snapshot),
+	// and marks unreferenced attachments as orphaned (Z11).
+	SyncAssets(ctx context.Context, userID string, seq int64, hashes []string) (State, error)
+	// OrphanedAttachmentsAllBefore returns orphaned attachments older than
+	// before across all accounts for scheduled reclamation (Z11).
+	OrphanedAttachmentsAllBefore(ctx context.Context, before time.Time, limit int) ([]OrphanedAttachment, error)
+	// PruneSeenCommitsBefore deletes deduplication rows that have been
+	// compacted away (seq <= trimmed_through) and were seen before cutoff (Z14).
+	PruneSeenCommitsBefore(ctx context.Context, before time.Time) (int64, error)
+}
+
+// BytesReconciler 是可选的对账能力：定期核对 sync_state.bytes_used 与
+// sync_commit 实际汇总字节是否一致并在有偏差时修正与记录告警（Z13）。
+type BytesReconciler interface {
+	ReconcileSyncBytes(ctx context.Context) (int, error)
+}
+
+// MemoryBlobTracker 让内存实现的 syncsvc 能同步维护 blobs.ObjectStore 里的
+// 附件回收标记并在到期后真正删除对象与索引行、释放配额（Z11）。
+type MemoryBlobTracker interface {
+	ClearOrphaned(userID string, hashes []string)
+	ReconcileRefs(userID string, live map[string]bool, now time.Time)
+	OrphanedBefore(userID string, before time.Time, exclude map[string]bool) []string
+	AllOrphanedBefore(before time.Time, excludeByUser map[string]map[string]bool, limit int) []struct{ UserID, SHA256 string }
+	ReclaimObject(ctx context.Context, userID, sha string) error
 }
 
 // AppendResult 是一次推送的结果：调用之后的 head，以及与请求逐条对应的序号。
@@ -272,12 +312,17 @@ type DeviceRoster struct {
 // 压缩删掉旧提交之后，已经接收过的提交身份仍然按它去重（ADR-0043），并记着它们
 // 原来的序号（ADR-0054）。
 type memoryLog struct {
-	commits        []Commit
-	sizes          []int64
-	bytes          int64
-	trimmedThrough int64
-	seen           map[string]int64
-	snapshot       *Snapshot
+	commits         []Commit
+	sizes           []int64
+	bytes           int64
+	trimmedThrough  int64
+	protocolVersion int
+	generation      int64
+	seen            map[string]int64
+	seenAt          map[string]time.Time
+	snapshot        *Snapshot
+	hasAssetRefs    bool
+	assetRefs       map[string]bool
 	// orphans 是让位的旧快照附件哈希与让位时间，devices 是设备名册，refs 是命名
 	// 版本（ADR-0047、ADR-0048、ADR-0054）。三者随 Reset 一起清掉。
 	orphans map[string]time.Time
@@ -306,10 +351,17 @@ type MemoryStore struct {
 	// orphanReclaimer 模拟对象字节与附件索引的删除，只给测试用：它返回错误时
 	// 索引行保留，与 PostgreSQL 实现的失败语义一致。
 	orphanReclaimer func(userID, sha string) error
+	blobTracker     MemoryBlobTracker
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{logs: map[string]*memoryLog{}, maxBytes: MaxAccountBytes, now: time.Now}
+}
+
+// SetBlobTracker 接入内存附件存储的待回收跟踪器，供端到端 HTTP 测试验证 Z11。
+func (m *MemoryStore) SetBlobTracker(t MemoryBlobTracker) *MemoryStore {
+	m.blobTracker = t
+	return m
 }
 
 // SetOrphanReclaimer 给内存实现换一个回收动作，测试用它记录被回收的哈希并模拟
@@ -332,10 +384,12 @@ func (m *MemoryStore) ensure(userID string) *memoryLog {
 	l := m.logs[userID]
 	if l == nil {
 		l = &memoryLog{
-			seen:    map[string]int64{},
-			orphans: map[string]time.Time{},
-			devices: map[string]*memoryDevice{},
-			refs:    map[string]Ref{},
+			seen:      map[string]int64{},
+			seenAt:    map[string]time.Time{},
+			assetRefs: map[string]bool{},
+			orphans:   map[string]time.Time{},
+			devices:   map[string]*memoryDevice{},
+			refs:      map[string]Ref{},
 		}
 		m.logs[userID] = l
 	}
@@ -352,9 +406,15 @@ func (m *MemoryStore) State(_ context.Context, userID string) (State, error) {
 }
 
 func stateOf(l *memoryLog) State {
-	state := State{Head: l.head(), EarliestSeq: l.trimmedThrough + 1}
+	state := State{
+		Head:            l.head(),
+		EarliestSeq:     l.trimmedThrough + 1,
+		ProtocolVersion: l.protocolVersion,
+		Generation:      l.generation,
+	}
 	if l.snapshot != nil {
 		snap := *l.snapshot
+		snap.AssetHashes = nil
 		state.Snapshot = &snap
 	}
 	return state
@@ -427,6 +487,9 @@ func (m *MemoryStore) Append(_ context.Context, userID string, base int64, commi
 		return AppendResult{Head: head, Seqs: plan.Seqs}, nil
 	}
 	fresh := plan.Fresh
+	if head > 0 && l.protocolVersion > 0 && len(fresh) > 0 && l.protocolVersion != fresh[0].SchemaVersion {
+		return AppendResult{Head: head}, ErrSchemaRebaselineRequired
+	}
 	sizes := make([]int64, len(fresh))
 	var added int64
 	for i, c := range fresh {
@@ -451,6 +514,7 @@ func (m *MemoryStore) Append(_ context.Context, userID string, base int64, commi
 		l.compactThrough(l.snapshot.Seq)
 	}
 	received := m.now()
+	receivedUTC := received.UTC()
 	for i, c := range fresh {
 		seq := plan.FreshSeqs[i]
 		c.Seq = &seq
@@ -459,6 +523,10 @@ func (m *MemoryStore) Append(_ context.Context, userID string, base int64, commi
 		l.sizes = append(l.sizes, sizes[i])
 		l.bytes += sizes[i]
 		l.seen[c.Uid] = seq
+		l.seenAt[c.Uid] = receivedUTC
+	}
+	if len(fresh) > 0 {
+		l.protocolVersion = fresh[0].SchemaVersion
 	}
 	// 名册与提交序列在同一次写入里更新：推送成功之后不再单独补写设备行，
 	// 也不再用序号比较猜测有没有新提交（ADR-0048、ADR-0054）。
@@ -529,7 +597,20 @@ func (m *MemoryStore) RegisterSnapshot(_ context.Context, userID string, snap Sn
 	}
 	delete(l.orphans, snap.SHA256)
 	stored := snap
+	stored.AssetHashes = nil
 	l.snapshot = &stored
+	if snap.AssetHashes != nil {
+		l.setAssetRefsLocked(snap.AssetHashes)
+		if m.blobTracker != nil {
+			m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now.UTC())
+		}
+	} else if m.blobTracker != nil {
+		clear := []string{snap.SHA256}
+		if old != nil && old.SHA256 != "" {
+			clear = append(clear, old.SHA256)
+		}
+		m.blobTracker.ClearOrphaned(userID, clear)
+	}
 	// 常规压缩按保留期与设备位置：快照位置及之前、早于保留窗口、且不越过
 	// DeviceFloor 的提交删除（ADR-0043、ADR-0054）。压缩开关关闭或有活跃设备没有
 	// 声明能力时只写指针，不删提交（ADR-0047）。
@@ -539,7 +620,52 @@ func (m *MemoryStore) RegisterSnapshot(_ context.Context, userID string, snap Sn
 	return stateOf(l), nil
 }
 
-// OrphanedAttachmentsBefore 列出早于 before 让位的哈希，排除当前快照指针。
+func (l *memoryLog) setAssetRefsLocked(hashes []string) {
+	l.hasAssetRefs = true
+	l.assetRefs = make(map[string]bool, len(hashes))
+	for _, h := range hashes {
+		l.assetRefs[h] = true
+	}
+}
+
+func (l *memoryLog) liveHashesLocked() map[string]bool {
+	live := make(map[string]bool, len(l.assetRefs)+1)
+	for h := range l.assetRefs {
+		live[h] = true
+	}
+	if l.snapshot != nil && l.snapshot.SHA256 != "" {
+		live[l.snapshot.SHA256] = true
+	}
+	return live
+}
+
+// SyncAssets 在 seq == head 时替换本账号仍被引用的业务与历史附件集合，并为不再处于
+// 集合且不是当前快照指针的附件标记待回收时间（Z11）。
+func (m *MemoryStore) SyncAssets(_ context.Context, userID string, seq int64, hashes []string) (State, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.ensure(userID)
+	head := l.head()
+	if seq < 0 || seq > head {
+		return stateOf(l), ErrInvalid
+	}
+	if seq != head {
+		return stateOf(l), ErrHeadMoved
+	}
+	l.setAssetRefsLocked(hashes)
+	now := m.now().UTC()
+	for sha := range l.orphans {
+		if l.assetRefs[sha] || (l.snapshot != nil && l.snapshot.SHA256 == sha) {
+			delete(l.orphans, sha)
+		}
+	}
+	if m.blobTracker != nil {
+		m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now)
+	}
+	return stateOf(l), nil
+}
+
+// OrphanedAttachmentsBefore 列出早于 before 让位的哈希，排除当前快照指针与仍在引用的附件。
 func (m *MemoryStore) OrphanedAttachmentsBefore(_ context.Context, userID string, before time.Time) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -547,24 +673,74 @@ func (m *MemoryStore) OrphanedAttachmentsBefore(_ context.Context, userID string
 	if l == nil {
 		return nil, nil
 	}
+	seen := make(map[string]bool, len(l.orphans))
 	out := make([]string, 0, len(l.orphans))
+	live := l.liveHashesLocked()
 	for sha, at := range l.orphans {
-		// 宽限期从第一次让位算起，同一哈希重新使用时标记已经清掉；当前指针的哈希
-		// 不回收。
-		if !at.Before(before) || (l.snapshot != nil && l.snapshot.SHA256 == sha) {
+		// 宽限期从第一次让位算起，同一哈希重新使用时标记已经清掉；当前指针与仍在引用的哈希不回收。
+		if !at.Before(before) || (l.snapshot != nil && l.snapshot.SHA256 == sha) || (l.hasAssetRefs && l.assetRefs[sha]) {
 			continue
 		}
+		seen[sha] = true
 		out = append(out, sha)
+	}
+	if m.blobTracker != nil {
+		for _, sha := range m.blobTracker.OrphanedBefore(userID, before, live) {
+			if !seen[sha] {
+				out = append(out, sha)
+			}
+		}
 	}
 	sort.Strings(out)
 	return out, nil
 }
 
-// ReclaimOrphan 先做模拟的字节与索引删除，成功之后才清掉待回收标记；任何一步
-// 失败都保留标记，与 PostgreSQL 实现一致。
-func (m *MemoryStore) ReclaimOrphan(_ context.Context, userID, sha string) error {
+// OrphanedAttachmentsAllBefore 跨账号列出过宽限期的待回收附件（Z11）。
+func (m *MemoryStore) OrphanedAttachmentsAllBefore(_ context.Context, before time.Time, limit int) ([]OrphanedAttachment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []OrphanedAttachment
+	added := map[string]bool{}
+	excludeByUser := make(map[string]map[string]bool, len(m.logs))
+	for userID, l := range m.logs {
+		live := l.liveHashesLocked()
+		excludeByUser[userID] = live
+		for sha, at := range l.orphans {
+			if !at.Before(before) || live[sha] {
+				continue
+			}
+			key := userID + "/" + sha
+			added[key] = true
+			out = append(out, OrphanedAttachment{UserID: userID, SHA256: sha})
+			if limit > 0 && len(out) >= limit {
+				return out, nil
+			}
+		}
+	}
+	if m.blobTracker != nil {
+		for _, item := range m.blobTracker.AllOrphanedBefore(before, excludeByUser, limit) {
+			key := item.UserID + "/" + item.SHA256
+			if added[key] {
+				continue
+			}
+			out = append(out, OrphanedAttachment{UserID: item.UserID, SHA256: item.SHA256})
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// ReclaimOrphan 先做字节与索引删除，成功之后才清掉待回收标记；任何一步失败都保留标记。
+func (m *MemoryStore) ReclaimOrphan(ctx context.Context, userID, sha string) error {
 	if m.orphanReclaimer != nil {
 		if err := m.orphanReclaimer(userID, sha); err != nil {
+			return err
+		}
+	}
+	if m.blobTracker != nil {
+		if err := m.blobTracker.ReclaimObject(ctx, userID, sha); err != nil {
 			return err
 		}
 	}
@@ -850,14 +1026,51 @@ func (m *MemoryStore) DeleteUser(_ context.Context, userID string) error {
 	return nil
 }
 
-// Reset 清空一个账号的提交序列、去重记录、快照指针、待回收标记、设备名册与命名
-// 版本。内存实现里 head 由保留下界与提交条数算出，删掉日志即回到 0，空账号不算
-// 错误。
+// Reset 清空一个账号的提交序列、去重记录、快照指针、待回收标记、引用表、设备名册与命名
+// 版本，并把重置代次加一；空账号也分配新的重置代次。
 func (m *MemoryStore) Reset(_ context.Context, userID string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.logs, userID)
+	var nextGen int64 = 1
+	if old := m.logs[userID]; old != nil {
+		nextGen = old.generation + 1
+	}
+	m.logs[userID] = &memoryLog{
+		generation: nextGen,
+		seen:       map[string]int64{},
+		seenAt:     map[string]time.Time{},
+		assetRefs:  map[string]bool{},
+		orphans:    map[string]time.Time{},
+		devices:    map[string]*memoryDevice{},
+		refs:       map[string]Ref{},
+	}
+	tracker := m.blobTracker
+	m.mu.Unlock()
+	if tracker != nil {
+		tracker.ClearOrphaned(userID, nil)
+	}
 	return nil
+}
+
+// PruneSeenCommitsBefore 删除已经超过保留下界（seq <= trimmedThrough）且接收时间
+// 早于 before 的去重记录（Z14）。
+func (m *MemoryStore) PruneSeenCommitsBefore(_ context.Context, before time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var removed int64
+	for _, l := range m.logs {
+		for uid, seq := range l.seen {
+			if seq > l.trimmedThrough {
+				continue
+			}
+			at := l.seenAt[uid]
+			if !at.IsZero() && at.Before(before) {
+				delete(l.seen, uid)
+				delete(l.seenAt, uid)
+				removed++
+			}
+		}
+	}
+	return removed, nil
 }
 
 // PruneTombstonesBefore 删除 deleted_at 早于 before 的命名版本墓碑。

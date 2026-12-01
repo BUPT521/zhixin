@@ -32,10 +32,14 @@ func NewHandler(svc *Service, log *slog.Logger, maxBytes int64) *Handler {
 // syncHead 把服务端状态写成契约的 SyncHead。GET /v1/sync/head、
 // GET /v1/sync/snapshot 与 PUT /v1/sync/snapshot 共用这一个形状（ADR-0043）。
 func (h *Handler) syncHead(state State) api.SyncHead {
+	logVer := state.ProtocolVersion
+	gen := state.Generation
 	out := api.SyncHead{
-		Head:          state.Head,
-		SchemaVersion: h.svc.SchemaVersion(),
-		EarliestSeq:   state.EarliestSeq,
+		Head:             state.Head,
+		SchemaVersion:    h.svc.SchemaVersion(),
+		LogSchemaVersion: &logVer,
+		Generation:       &gen,
+		EarliestSeq:      state.EarliestSeq,
 		// 压缩开关由服务端告诉客户端：关闭时客户端不上传整库快照，登记也不会
 		// 删提交，快照上传只是白占附件配额（ADR-0047）。
 		Compact: h.svc.Compact(),
@@ -159,6 +163,13 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV1
 		if errors.Is(err, ErrInvalid) {
 			extra["schema_version"] = h.svc.SchemaVersion()
 		}
+		if errors.Is(err, ErrSchemaRebaselineRequired) {
+			extra["reason"] = "schema_rebaseline"
+			extra["schema_version"] = h.svc.SchemaVersion()
+			if state, stateErr := h.svc.State(r.Context(), p.UserID); stateErr == nil && state.ProtocolVersion > 0 {
+				extra["log_schema_version"] = state.ProtocolVersion
+			}
+		}
 		if h.writeSyncProblem(w, r, err, "commit failed validation", extra) {
 			return
 		}
@@ -199,6 +210,33 @@ func (h *Handler) RegisterSnapshot(w http.ResponseWriter, r *http.Request, param
 		}
 		detail := "snapshot failed validation: seq must be within the current head, hashes must be 64 lowercase hex characters, and the attachment must be within the size limit"
 		if h.writeSyncProblem(w, r, err, detail, extra) {
+			return
+		}
+		httpx.WriteInternal(w, r, h.log, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, h.syncHead(state))
+}
+
+// SyncAssets 接收客户端当前仍被引用的全部附件哈希清单，整组替换引用集合并
+// 标记未引用附件为待回收（Z11）。
+func (h *Handler) SyncAssets(w http.ResponseWriter, r *http.Request, params api.PutV1SyncAssetsParams) {
+	p := auth.MustPrincipal(r.Context())
+	if id, capable, ok := deviceFromRequest(params.XDeviceId, params.XSyncCapabilities); ok {
+		h.recordDeviceAt(r.Context(), p.UserID, id, capable)
+	}
+	var in api.SyncAssetsManifest
+	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
+		return
+	}
+	state, err := h.svc.SyncAssets(r.Context(), p.UserID, in.Seq, in.Hashes)
+	if err != nil {
+		extra := map[string]any{}
+		if errors.Is(err, ErrHeadMoved) {
+			extra["head"] = state.Head
+		}
+		if h.writeSyncProblem(w, r, err,
+			fmt.Sprintf("asset manifest requires seq matching head and at most %d valid 64-hex sha256 entries", MaxAssetManifestHashes), extra) {
 			return
 		}
 		httpx.WriteInternal(w, r, h.log, err)
@@ -396,6 +434,9 @@ func (h *Handler) writeSyncProblem(w http.ResponseWriter, r *http.Request, err e
 	case errors.Is(err, ErrSnapshotStale):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict,
 			"a snapshot of a newer position is already registered"
+	case errors.Is(err, ErrSchemaRebaselineRequired):
+		status, code, detail = http.StatusConflict, httpx.CodeConflict,
+			"cloud commits belong to an older sync protocol version; reset and rebaseline sync log first"
 	case errors.Is(err, ErrHeadMoved):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict,
 			"pull and apply remote commits first"

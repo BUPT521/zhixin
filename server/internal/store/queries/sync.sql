@@ -15,13 +15,15 @@ VALUES (sqlc.arg(user_id), 0)
 ON CONFLICT (user_id) DO NOTHING;
 
 -- name: LockSyncState :one
-SELECT head, trimmed_through, snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
+SELECT head, trimmed_through, bytes_used, protocol_version, generation,
+  snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
 FROM sync_state
 WHERE user_id = sqlc.arg(user_id)
 FOR UPDATE;
 
 -- name: SyncState :one
-SELECT head, trimmed_through, snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
+SELECT head, trimmed_through, bytes_used, protocol_version, generation,
+  snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
 FROM sync_state
 WHERE user_id = sqlc.arg(user_id);
 
@@ -53,10 +55,15 @@ WHERE user_id = sqlc.arg(user_id);
 DELETE FROM sync_commit_seen
 WHERE user_id = sqlc.arg(user_id);
 
+-- name: DeleteSyncAssetRefs :exec
+DELETE FROM sync_asset_ref
+WHERE user_id = sqlc.arg(user_id);
+
 -- state_digest 与 table_digests 都是可选摘要：客户端只在推送完成且本机没有待推送
 -- 提交时带上，服务端原样保存、不解析，拉取时原样带回（改进方案 3.5、ADR-0054）。
 -- kind 只表示提交做了什么，取值由契约的 CommitKind 约束（审查 S23、V18）。
--- name: InsertSyncCommit :exec
+-- 返回这一行占用的估算字节，供调用方在同一事务里增量累加 sync_state.bytes_used（Z13）。
+-- name: InsertSyncCommit :one
 INSERT INTO sync_commit (
   user_id, seq, uid, kind, device_id, schema_version,
   actor, action, created_at, changes, state_digest, table_digests
@@ -66,22 +73,31 @@ VALUES (
   sqlc.arg(device_id), sqlc.arg(schema_version), sqlc.arg(actor),
   sqlc.arg(action), sqlc.arg(created_at), sqlc.arg(changes),
   sqlc.narg(state_digest), sqlc.narg(table_digests)
-);
+)
+RETURNING (
+  pg_column_size(changes)::bigint + octet_length(action)
+  + octet_length(uid) + octet_length(device_id) + octet_length(kind) + 256
+)::bigint;
 
--- name: SetSyncHead :exec
+-- name: SetSyncHeadAndBytes :exec
 UPDATE sync_state
-SET head = sqlc.arg(head)
+SET head = sqlc.arg(head),
+    bytes_used = bytes_used + sqlc.arg(delta),
+    protocol_version = sqlc.arg(protocol_version)
 WHERE user_id = sqlc.arg(user_id);
 
--- name: SetSyncTrimmedThrough :exec
+-- name: CompactSyncState :exec
 UPDATE sync_state
-SET trimmed_through = sqlc.arg(trimmed_through)
+SET trimmed_through = sqlc.arg(trimmed_through),
+    bytes_used = GREATEST(bytes_used - sqlc.arg(freed)::bigint, 0)
 WHERE user_id = sqlc.arg(user_id);
 
--- 清空云端数据与删号：head、保留下界与快照指针一起回到初始状态。
+-- 清空云端数据与删号：head、保留下界、字节计数、协议版本与快照指针一起回到初始状态，
+-- 并把重置代次加一，让其余设备据此识别云端曾被重建。
 -- name: ResetSyncState :exec
 UPDATE sync_state
-SET head = 0, trimmed_through = 0,
+SET head = 0, trimmed_through = 0, bytes_used = 0, protocol_version = 0,
+    generation = generation + 1,
     snapshot_seq = NULL, snapshot_sha256 = NULL, snapshot_digest = NULL,
     snapshot_created_at = NULL
 WHERE user_id = sqlc.arg(user_id);
@@ -162,12 +178,78 @@ FROM sync_commit
 WHERE user_id = sqlc.arg(user_id)
   AND seq <= sqlc.arg(through_seq);
 
--- name: DeleteSyncCommitsThrough :exec
-DELETE FROM sync_commit
-WHERE user_id = sqlc.arg(user_id)
-  AND seq <= sqlc.arg(through_seq);
+-- name: DeleteSyncCommitsThrough :one
+WITH deleted AS (
+  DELETE FROM sync_commit
+  WHERE user_id = sqlc.arg(user_id)
+    AND seq <= sqlc.arg(through_seq)
+  RETURNING (
+    pg_column_size(changes)::bigint + octet_length(action)
+    + octet_length(uid) + octet_length(device_id) + octet_length(kind) + 256
+  )::bigint AS row_bytes
+)
+SELECT COALESCE(SUM(row_bytes), 0)::bigint FROM deleted;
 
--- ---- 旧快照附件（ADR-0047、审查 V2） ----
+-- name: SyncBytesMismatches :many
+SELECT st.user_id
+FROM sync_state st
+WHERE st.bytes_used <> COALESCE((
+  SELECT sum(
+    pg_column_size(c.changes)::bigint + octet_length(c.action)
+    + octet_length(c.uid) + octet_length(c.device_id) + octet_length(c.kind) + 256
+  )::bigint
+  FROM sync_commit c
+  WHERE c.user_id = st.user_id
+), 0);
+
+-- name: SetSyncBytesUsed :exec
+UPDATE sync_state
+SET bytes_used = sqlc.arg(bytes_used)
+WHERE user_id = sqlc.arg(user_id);
+
+-- Z14：清理已经超过保留下界（seq <= trimmed_through，即 seq < earliest_seq）且
+-- 接收时间早于截止时刻的去重记录；未压缩提交的去重行始终保留。
+-- name: PruneSyncCommitSeenBefore :execrows
+DELETE FROM sync_commit_seen AS s
+USING sync_state AS st
+WHERE s.user_id = st.user_id
+  AND s.seq <= st.trimmed_through
+  AND s.seen_at < sqlc.arg(before);
+
+-- ---- 旧快照与业务附件引用回收（ADR-0047、Z11） ----
+
+-- 插入账号当前仍被引用的附件哈希（先删旧再按 unnest 批量写入）。
+-- name: InsertSyncAssetRefs :exec
+INSERT INTO sync_asset_ref (user_id, sha256)
+SELECT sqlc.arg(user_id), h
+FROM unnest(sqlc.arg(hashes)::text[]) AS h
+ON CONFLICT (user_id, sha256) DO NOTHING;
+
+-- 把不在引用集合且不是当前快照指针的已存附件标记 orphaned_at；已经标记过的保留最早时间。
+-- name: MarkUnreferencedAttachmentsOrphaned :exec
+UPDATE attachment a
+SET orphaned_at = now()
+WHERE a.user_id = sqlc.arg(user_id)
+  AND a.orphaned_at IS NULL
+  AND (sqlc.narg(snapshot_sha256)::text IS NULL OR a.sha256 <> sqlc.narg(snapshot_sha256)::text)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  );
+
+-- 清除仍在引用集合或当前快照指针上的 orphaned_at。
+-- name: ClearReferencedAttachmentsOrphaned :exec
+UPDATE attachment a
+SET orphaned_at = NULL
+WHERE a.user_id = sqlc.arg(user_id)
+  AND a.orphaned_at IS NOT NULL
+  AND (
+    (sqlc.narg(snapshot_sha256)::text IS NOT NULL AND a.sha256 = sqlc.narg(snapshot_sha256)::text)
+    OR EXISTS (
+      SELECT 1 FROM sync_asset_ref r
+      WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+    )
+  );
 
 -- 旧指针让位时标记旧哈希那一行；这一行已经标记过时保留最早的 orphaned_at，宽限期
 -- 因此从第一次让位算起。这一行不存在（字节或索引早就不在）时什么也不做。
@@ -184,8 +266,7 @@ SET orphaned_at = NULL
 WHERE user_id = sqlc.arg(user_id)
   AND (sha256 = ANY (sqlc.arg(current_sha256s)::text[]) OR sha256 = sqlc.arg(sha256));
 
--- 可回收的哈希：让位时间早于宽限期，且不是当前快照指针；SQL 这一层与代码都排除
--- 当前指针，两道都保证当前指针的字节不会被删。
+-- 可回收的哈希：让位时间早于宽限期、不是当前快照指针且不在当前引用表；SQL 与代码双保险。
 -- name: AttachmentsOrphanedBefore :many
 SELECT a.sha256
 FROM attachment a
@@ -193,7 +274,26 @@ WHERE a.user_id = sqlc.arg(user_id)
   AND a.orphaned_at IS NOT NULL
   AND a.orphaned_at < sqlc.arg(before)
   AND (sqlc.narg(current_sha256)::text IS NULL OR a.sha256 <> sqlc.narg(current_sha256)::text)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
 ORDER BY a.orphaned_at, a.sha256;
+
+-- 定期任务按全局扫描到期未回收的附件，避免单设备不再登记快照时永不回收。
+-- name: AllAttachmentsOrphanedBefore :many
+SELECT a.user_id, a.sha256
+FROM attachment a
+LEFT JOIN sync_state st ON st.user_id = a.user_id
+WHERE a.orphaned_at IS NOT NULL
+  AND a.orphaned_at < sqlc.arg(before)
+  AND (st.snapshot_sha256 IS NULL OR a.sha256 <> st.snapshot_sha256)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
+ORDER BY a.orphaned_at, a.user_id, a.sha256
+LIMIT sqlc.arg(row_limit);
 
 -- 清空云端数据时清掉本账号全部附件的回收标记；附件索引与字节由附件存储另行清。
 -- name: ClearAttachmentsOrphaned :exec

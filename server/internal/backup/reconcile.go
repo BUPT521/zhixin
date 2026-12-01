@@ -33,6 +33,11 @@ func (s *Service) SetReconcileEnabled(on bool) { s.reconcileEnabled = on }
 // SetAccountChecker 注入账号非空检查，避免空库或连错库时误移对象存储（Z10）。
 func (s *Service) SetAccountChecker(fn func(context.Context) (bool, error)) { s.hasAccounts = fn }
 
+// SetInstallMarkerChecker 注入建库标记检查，避免对账在未写入标记的空库或错库上删除对象（Z10）。
+func (s *Service) SetInstallMarkerChecker(fn func(context.Context) (bool, error)) {
+	s.hasInstallMarker = fn
+}
+
 // SetLogger 注入结构化日志出口，对账跳过、超限或隔离移动都会写日志。
 func (s *Service) SetLogger(log *slog.Logger) {
 	if log != nil {
@@ -61,6 +66,16 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	log := s.logger()
+	if s.hasInstallMarker != nil {
+		ok, err := s.hasInstallMarker(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			log.Warn("skipping object reconcile: install marker missing", slog.String("scope", "backup"))
+			return 0, nil
+		}
+	}
 	backupKeys, err := s.store.ListAllKeys(ctx)
 	if err != nil {
 		return 0, err

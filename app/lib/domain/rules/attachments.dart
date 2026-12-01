@@ -5,6 +5,25 @@ import 'package:path/path.dart' as p;
 /// 题目与讨论图片的目录名；导出包与数据库路径都以它为准。
 const String questionImagesDirName = 'question_images';
 
+/// 按内容哈希分目录保存的附件对象目录名；与业务库放在同一个数据目录下。
+const String assetsDirName = 'assets';
+
+/// 附件在 `assets/` 目录下的两级相对路径：前两位十六进制哈希作分桶目录，
+/// 避免单目录文件过多时检索退化（ADR-0103）。
+String assetRelativePath(String hash) {
+  final cleaned = hash.trim();
+  final prefix = cleaned.length >= 2 ? cleaned.substring(0, 2) : '__';
+  return p.join(prefix, cleaned);
+}
+
+/// 归档包内附件条目的统一正斜杠路径（跨平台兼容 Windows 与 Unix）。
+String assetZipPath(String hash, {bool sharded = false}) {
+  final cleaned = hash.trim();
+  if (!sharded) return '$assetsDirName/$cleaned';
+  final prefix = cleaned.length >= 2 ? cleaned.substring(0, 2) : '__';
+  return '$assetsDirName/$prefix/$cleaned';
+}
+
 /// 解析数据库里的图片字段：值是文件名的 JSON 数组，空值与坏值都按没有图片处理。
 List<String> decodeStoredAttachmentPaths(String? raw) {
   if (raw == null || raw.trim().isEmpty) return const [];

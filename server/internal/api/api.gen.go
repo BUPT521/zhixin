@@ -1382,7 +1382,14 @@ type QuotaPurchaseProductQuotaUnit string
 
 // Ready defines model for Ready.
 type Ready struct {
-	// SchemaVersion Examples: 32
+	// BackupSchemaVersion 服务端当前接受的整库备份客户端库版本（ADR-0102）
+	//
+	// Examples: 35
+	BackupSchemaVersion *int `json:"backup_schema_version,omitempty"`
+
+	// SchemaVersion 服务端当前接受的同步协议版本（ADR-0102）
+	//
+	// Examples: 35
 	SchemaVersion int         `json:"schema_version"`
 	Status        ReadyStatus `json:"status"`
 }
@@ -1429,6 +1436,9 @@ type ReleaseList struct {
 
 // SnapshotRegistration 登记一份快照（ADR-0043）
 type SnapshotRegistration struct {
+	// AssetHashes 可选；随快照一并上报的当前仍在引用的附件哈希并集（Z11）
+	AssetHashes *[]string `json:"asset_hashes,omitempty"`
+
 	// Digest 客户端按改进方案 3.5 算出的整库摘要
 	Digest string `json:"digest"`
 
@@ -1437,6 +1447,14 @@ type SnapshotRegistration struct {
 
 	// Sha256 已经上传到这个账号的快照附件哈希
 	Sha256 string `json:"sha256"`
+}
+
+// SyncAssetsManifest 客户端上报的当前仍被引用的附件哈希清单（Z11）
+type SyncAssetsManifest struct {
+	Hashes []string `json:"hashes"`
+
+	// Seq 上报时客户端已同步到的服务端序列位置；须等于当前 head
+	Seq int64 `json:"seq"`
 }
 
 // SyncDevice 账号设备名册里的一台设备（ADR-0048、ADR-0054）
@@ -1473,9 +1491,15 @@ type SyncHead struct {
 	Compact bool `json:"compact"`
 
 	// EarliestSeq 保留下界，第一条仍然可以拉取的序号；没有删除过提交时为 1
-	EarliestSeq   int64 `json:"earliest_seq"`
-	Head          int64 `json:"head"`
-	SchemaVersion int   `json:"schema_version"`
+	EarliestSeq int64 `json:"earliest_seq"`
+
+	// Generation 云端提交序列的重置代次；每次清空重建加一（ADR-0102）
+	Generation *int64 `json:"generation,omitempty"`
+	Head       int64  `json:"head"`
+
+	// LogSchemaVersion 云端当前提交序列使用的同步协议版本；序列为空时为 0（ADR-0102）
+	LogSchemaVersion *int `json:"log_schema_version,omitempty"`
+	SchemaVersion    int  `json:"schema_version"`
 
 	// Snapshot 当前快照指针，没有登记时省略
 	Snapshot *SyncSnapshot `json:"snapshot,omitempty"`
@@ -1739,6 +1763,15 @@ type PostV1MeModelQuotaPurchasesJSONBody struct {
 	SkuId *string `json:"sku_id,omitempty"`
 }
 
+// PutV1SyncAssetsParams defines parameters for PutV1SyncAssets.
+type PutV1SyncAssetsParams struct {
+	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
+	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
+}
+
 // DeleteV1SyncCommitsJSONBody defines parameters for DeleteV1SyncCommits.
 type DeleteV1SyncCommitsJSONBody struct {
 	Password string `json:"password"`
@@ -1863,6 +1896,9 @@ type PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody PostV1MeIdentitiesId
 
 // PostV1MeModelQuotaPurchasesJSONRequestBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONRequestBody PostV1MeModelQuotaPurchasesJSONBody
+
+// PutV1SyncAssetsJSONRequestBody defines body for PutV1SyncAssets for application/json ContentType.
+type PutV1SyncAssetsJSONRequestBody = SyncAssetsManifest
 
 // DeleteV1SyncCommitsJSONRequestBody defines body for DeleteV1SyncCommits for application/json ContentType.
 type DeleteV1SyncCommitsJSONRequestBody DeleteV1SyncCommitsJSONBody
@@ -2261,6 +2297,9 @@ type ServerInterface interface {
 	// GetV1MeModelQuotaPurchasesQuota 查询本账号在即刻收一侧的积分余额
 	// (GET /v1/me/model-quota-purchases/quota)
 	GetV1MeModelQuotaPurchasesQuota(w http.ResponseWriter, r *http.Request)
+	// PutV1SyncAssets 更新账号当前仍在引用的附件哈希集合
+	// (PUT /v1/sync/assets)
+	PutV1SyncAssets(w http.ResponseWriter, r *http.Request, params PutV1SyncAssetsParams)
 	// DeleteV1SyncCommits 清空该账号的提交序列，服务端 head 重置为 0
 	// (DELETE /v1/sync/commits)
 	DeleteV1SyncCommits(w http.ResponseWriter, r *http.Request)
@@ -3750,6 +3789,66 @@ func (siw *ServerInterfaceWrapper) GetV1MeModelQuotaPurchasesQuota(w http.Respon
 	handler.ServeHTTP(w, r)
 }
 
+// PutV1SyncAssets operation middleware
+func (siw *ServerInterfaceWrapper) PutV1SyncAssets(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutV1SyncAssetsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Device-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Device-Id")]; found {
+		var XDeviceId string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Device-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Device-Id", valueList[0], &XDeviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Device-Id", Err: err})
+			return
+		}
+
+		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
+		var XSyncCapabilities string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
+			return
+		}
+
+		params.XSyncCapabilities = &XSyncCapabilities
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutV1SyncAssets(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteV1SyncCommits operation middleware
 func (siw *ServerInterfaceWrapper) DeleteV1SyncCommits(w http.ResponseWriter, r *http.Request) {
 
@@ -4300,6 +4399,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/head", wrapper.GetV1SyncHead)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/snapshot", wrapper.GetV1SyncSnapshot)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/snapshot", wrapper.PutV1SyncSnapshot)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/assets", wrapper.PutV1SyncAssets)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/devices", wrapper.GetV1SyncDevices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/devices", wrapper.PutV1SyncDevices)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/refs", wrapper.GetV1SyncRefs)

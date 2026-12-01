@@ -19,6 +19,7 @@ class RestoreInspection {
     required this.databaseBytes,
     required this.expectedRows,
     this.images = const {},
+    this.assets = const {},
     this.head,
     this.commitCount = 0,
     this.namedCount = 0,
@@ -32,9 +33,11 @@ class RestoreInspection {
   /// 包内 `zhixin.db` 的字节；恢复时直接写入，不再回读数据包。
   final Uint8List databaseBytes;
 
-  /// 包内的附件文件；版本库备份把附件存在库里，这里是空表，恢复时清掉旧的
-  /// 图片目录之后由图片缓存从库里重建。
+  /// 旧格式当前数据包内的图片文件（相对 `filesDir` 的路径 -> 字节）。
   final Map<String, Uint8List> images;
+
+  /// 版本库备份携带的按内容哈希存放的附件文件（相对 `filesDir` 的路径 -> 字节）。
+  final Map<String, Uint8List> assets;
 
   /// 包内各业务表的行数；替换之后核对新库没有少记录。
   final Map<String, int> expectedRows;

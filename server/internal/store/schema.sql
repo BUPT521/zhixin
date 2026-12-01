@@ -1,11 +1,26 @@
 -- 知新 API 后端 · PostgreSQL 表结构（ADR-0009）
 --
--- 开发阶段不写迁移（ADR-0001）：结构变化时直接按本文件整份重建库，重建会清空
--- 包括 app_user 在内的全部表（ADR-0057）。
+-- 新库直接按本文件建表并写入 schema_migrations 与 server_install 标记；已有库通过
+-- internal/store/migrations/ 下的编号迁移脚本升级（ADR-0102、Z12）。
 -- 服务端不解析学习内容：同步变更、摘要、分表摘要与命名版本按客户端提交原样保存。
--- 同步一侧的表是 sync_state（每账号一行：head、保留下界与快照指针）、
--- sync_commit、sync_commit_seen、sync_device 与 sync_ref；旧快照的回收标记在
--- attachment.orphaned_at 上，不单独建表。
+-- 同步一侧的表是 sync_state（每账号一行：head、保留下界、字节计数、协议版本、重置代次与快照指针）、
+-- sync_commit、sync_commit_seen、sync_device、sync_ref 与 sync_asset_ref；待回收的
+-- 附件标记记在 attachment.orphaned_at 上，不单独建表。
+
+-- 服务端迁移记录（Z12、ADR-0102）：按编号记录已经执行过的 SQL 迁移文件。
+CREATE TABLE schema_migrations (
+  version     INTEGER PRIMARY KEY CHECK (version > 0),
+  name        TEXT NOT NULL,
+  applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 实例建库标记（Z10）：随建库或首次迁移写入一行；对象存储对账开始前核对这一行，
+-- 避免刚建好的空库或错连的空库在有少量数据时误删共享存储桶里的对象。
+CREATE TABLE server_install (
+  id              INTEGER PRIMARY KEY CHECK (id = 1),
+  install_id      TEXT NOT NULL,
+  initialized_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- 一个账号对应一个人的学习数据，登录凭据与联系方式分开放：密码留在这里，
 -- 登录方式（现在是邮箱）各在 user_identity 占一行（ADR-0038）。
@@ -104,12 +119,17 @@ CREATE INDEX api_key_by_user ON api_key(user_id, created_at DESC);
 -- 同一次事务里推进保留下界（ADR-0057 之前是单独的 sync_head，已并入本表）。
 --
 -- head 是最后分配的序号；trimmed_through 是已经删除到哪个序号，保留下界
--- （第一条仍可拉取的序号）等于它加一。快照指针的四个列同时可空：都为空表示还
--- 没有登记过快照；登记更新的位置时整行覆盖，字节是 attachments/<账号>/<sha256>。
+-- （第一条仍可拉取的序号）等于它加一；bytes_used 按插入与删除增量维护当前保留提交
+-- 的估算字节，免去每次推送在行锁里全表求和（Z13）；protocol_version 记录当前序列
+-- 使用的同步协议版本，generation 在每次清空重建时加一；快照指针的四个列同时可空：
+-- 都为空表示还没有登记过快照；登记更新的位置时整行覆盖，字节是 attachments/<账号>/<sha256>。
 CREATE TABLE sync_state (
   user_id              TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
   head                 BIGINT NOT NULL DEFAULT 0,
   trimmed_through      BIGINT NOT NULL DEFAULT 0,
+  bytes_used           BIGINT NOT NULL DEFAULT 0 CHECK (bytes_used >= 0),
+  protocol_version     INTEGER NOT NULL DEFAULT 0,
+  generation           BIGINT NOT NULL DEFAULT 0,
   snapshot_seq         BIGINT,
   snapshot_sha256      TEXT,
   snapshot_digest      TEXT,
@@ -143,12 +163,25 @@ CREATE TABLE sync_commit (
 
 -- 已经接收过的提交身份与它当时的序号。与 sync_commit 分开保存，压缩删掉旧提交
 -- 之后仍然按它去重，整批重放时把重复提交原来的序号回给客户端（ADR-0040、
--- ADR-0054）；每行几十字节，不进入 256 MiB 的序列预算。
+-- ADR-0054）；每行几十字节，不进入 256 MiB 的序列预算。seen_at 记接收时间，每日
+-- 清理会删除已经进入 trimmed_through（seq < earliest_seq）且超过 30 天的行（Z14）。
 CREATE TABLE sync_commit_seen (
   user_id  TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   uid      TEXT NOT NULL,
   seq      BIGINT NOT NULL,
+  seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, uid)
+);
+CREATE INDEX sync_commit_seen_by_seen_at ON sync_commit_seen(seen_at);
+
+-- 账号当前仍被引用的业务与历史附件哈希（Z11）：由完全同步的客户端按投影与保留历史
+-- 中的引用并集整组替换，不再处于集合且不是当前快照指针的 attachment 行标上
+-- orphaned_at，过了宽限期后一并回收对象字节与索引行。
+CREATE TABLE sync_asset_ref (
+  user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  sha256      TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, sha256)
 );
 
 -- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、快照能力、已经应用到的
@@ -426,10 +459,11 @@ CREATE TABLE nowpay_balance (
 -- 重复上传因此不重复计入。主键的前缀 (user_id) 已能支持按账号求和，不再为回填与
 -- 排查单建 created_at 索引（审查 V6）。
 --
--- orphaned_at 记旧快照让位的时间（ADR-0047、审查 V2）：快照指针换成另一个哈希时
--- 旧哈希这一行标记，同一哈希重复让位保留最早的时间，指针重新使用某个哈希时置空。
--- 回收删除 orphaned_at 早于宽限期、且不是当前快照指针的行：先删对象字节，再删
--- 索引行。待回收的行仍然计入账号总量，与“删除之前仍占空间”的口径一致。
+-- orphaned_at 记旧快照或不再被引用的业务附件待回收的时刻（ADR-0047、Z11）：
+-- 快照指针让位或引用集合移除某个哈希时标记，同一哈希保留最早的 orphaned_at，
+-- 重新被快照指针、引用集合或重新上传使用时置空。回收删除 orphaned_at 早于宽限期、
+-- 不在 sync_asset_ref 且不是当前快照指针的行：先删对象字节，再删索引行。未删除的
+-- 行计入账号附件配额，删除索引行即释放配额。
 CREATE TABLE attachment (
   user_id      TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   sha256       TEXT NOT NULL,

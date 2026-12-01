@@ -38,7 +38,6 @@ String tableLabel(String table) => switch (table) {
   'app_meta' => '设置',
   'learning_goal' => '目标',
   'asset_object' => '附件对象',
-  'asset_chunk' => '附件内容',
   'attachment' => '附件',
   'material' => '材料',
   'material_page' => '材料页',

@@ -41,6 +41,11 @@ Future<void> deleteLocalStudyData({
     await images.delete(recursive: true);
   }
 
+  final assets = Directory(p.join(filesDir, assetsDirName));
+  if (await assets.exists()) {
+    await assets.delete(recursive: true);
+  }
+
   // 语义索引里存着片段正文，是学习数据的派生物，与业务库一起删除。调用方
   // 已经释放句柄；仍然删不掉时留给下一次刷新清理，索引可以从业务库重建。
   if (await vectorIndex.exists()) {

@@ -50,6 +50,10 @@ func (a testAPI) GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params
 
 func (a testAPI) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) { a.h.RenameDevice(w, r) }
 
+func (a testAPI) PutV1SyncAssets(w http.ResponseWriter, r *http.Request, params api.PutV1SyncAssetsParams) {
+	a.h.SyncAssets(w, r, params)
+}
+
 // newTestServer 装配本包处理器与鉴权中间件，返回客户端与用于签发测试令牌的
 // 账号服务；限流由 server 包统一测。
 func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {

@@ -28,7 +28,7 @@ part 'sync_devices.dart';
 part 'sync_refs.dart';
 part 'sync_snapshot.dart';
 
-/// 服务端接受的客户端 schema 与本机不一致：两端要一起升级。
+/// 服务端接受的同步协议与本机不一致：两端要一起升级。
 class SyncSchemaMismatch implements Exception {
   const SyncSchemaMismatch({required this.server, required this.client});
 
@@ -36,7 +36,23 @@ class SyncSchemaMismatch implements Exception {
   final int client;
 
   @override
-  String toString() => '服务端接受 schema $server，本机是 $client；升级应用或服务端后再同步';
+  String toString() => '服务端接受同步协议 v$server，本机是 v$client；升级应用或服务端后再同步';
+}
+
+/// 云端当前提交序列属于更旧的同步协议版本：要先以本机重建云端基线后再继续同步。
+class SyncLogRebaselineRequired implements Exception {
+  const SyncLogRebaselineRequired({
+    required this.cloudVersion,
+    required this.clientVersion,
+  });
+
+  final int cloudVersion;
+  final int clientVersion;
+
+  @override
+  String toString() =>
+      '云端同步序列属于旧协议 v$cloudVersion，当前应用使用 v$clientVersion；'
+      '请在账号页点击“以本机为准重建云端”后再同步';
 }
 
 /// 同步途中切换了服务实例或账号：这次同步的结果属于旧身份，直接丢弃。
@@ -409,6 +425,9 @@ class SyncService {
   /// 重新上传一整份快照（同步方案 3.7 第 3 条）。
   String? _lastSnapshotHash;
 
+  /// 上一次成功上报给 `/v1/sync/assets` 的位点与清单签名，避免空闲同步反复重发。
+  String? _lastAssetManifestKey;
+
   /// 设备名册的缓存，按服务端给出的最近出现时间倒序；只在进程内有效。
   final List<SyncRosterDevice> _devices = [];
 
@@ -650,6 +669,7 @@ class SyncService {
       await syncPreferences.clearSyncState();
       await _forgetSyncPosition();
       _lastSnapshotHash = null;
+      _lastAssetManifestKey = null;
       _knownDigestMismatch = false;
       return await syncNow(confirmBaseline: true, confirmReclone: true);
     } catch (error, stack) {
@@ -720,10 +740,17 @@ class SyncService {
       final remoteHead = await account.call(
         (client, token) => client.head(token, deviceId: deviceId),
       );
-      if (remoteHead.schemaVersion != zhixinSchemaVersion) {
+      if (remoteHead.schemaVersion != zhixinSyncProtocolVersion) {
         throw SyncSchemaMismatch(
           server: remoteHead.schemaVersion,
-          client: zhixinSchemaVersion,
+          client: zhixinSyncProtocolVersion,
+        );
+      }
+      if (remoteHead.logSchemaVersion != 0 &&
+          remoteHead.logSchemaVersion != zhixinSyncProtocolVersion) {
+        throw SyncLogRebaselineRequired(
+          cloudVersion: remoteHead.logSchemaVersion,
+          clientVersion: zhixinSyncProtocolVersion,
         );
       }
       final userId = snapshot.session!.userId;
@@ -746,11 +773,17 @@ class SyncService {
       var alignment = linked
           ? await _cursors.read(RevisionCursor.syncRestoreAlign)
           : null;
-      // 服务端位置比本机记下的位置还小：账号的云端序列被另一台设备清空重建过。
-      // 这不是首次同步，本机已经有这些记录，按首次基线重新对齐时不再要求用户
-      // 确认一次（清空是账号所有者在修复时确认过的），只把云端缺少的行补上去。
+      // 服务端位置倒退或重置代次前进：账号的云端序列被另一台设备清空重建过，
+      // 或者由其他设备完成了跨协议重基线（ADR-0102）。本机遗忘旧同步位点并按
+      // 首次基线重新与云端对齐。
       var serverReset = false;
-      if (linked && remoteHead.head < serverHead) {
+      final storedGeneration = state?.logGeneration;
+      final generationChanged =
+          linked &&
+          ((storedGeneration != null &&
+                  remoteHead.generation != storedGeneration) ||
+              (storedGeneration == null && remoteHead.generation > 0));
+      if (linked && (remoteHead.head < serverHead || generationChanged)) {
         // 服务端序列被清空过，旧位置回到 0，需要重新上传基线；位置在首次
         // 同步收尾时随基线一起重写。
         await _forgetSyncPosition();
@@ -870,15 +903,23 @@ class SyncService {
       final base = stored != null && _sameIdentity(stored, userId, origin)
           ? stored
           : state;
-      final finalState = base.copyWith(syncedAt: clock());
+      final finalState = base.copyWith(
+        syncedAt: clock(),
+        logGeneration: remoteHead.generation,
+      );
       await syncPreferences.saveSyncState(finalState);
       // 空闲登记：同步到 N、没有待推送提交时把当前投影压缩成快照登记到服务端，
       // 服务端据此可以压缩提交序列（同步方案 3.7 第 3 条）。失败只记诊断。
-      await _registerSnapshotQuietly(
+      final registeredSnapshot = await _registerSnapshotQuietly(
         serverHead: serverHead,
         knownSnapshot: remoteHead.snapshot,
         compact: remoteHead.compact,
         deviceId: deviceId,
+      );
+      await _syncAssetManifestQuietly(
+        serverHead: serverHead,
+        deviceId: deviceId,
+        alreadySynced: registeredSnapshot,
       );
       return SyncResult(
         pulledCommits: pulled,
@@ -890,6 +931,7 @@ class SyncService {
       _lastError = _describe(error);
       // 确认与缺快照都是给人看的正常路径，只有校验失败要记诊断。
       if (error is! SyncIdentityChanged &&
+          error is! SyncLogRebaselineRequired &&
           error is! BaselineConfirmationRequired &&
           !(error is SyncSnapshotProblem &&
               error.code != SyncSnapshotCode.invalid)) {
@@ -1052,7 +1094,7 @@ class SyncService {
       yield ServerCommit(
         uid: _baselineUid(deviceId, changes.sublist(start, index)),
         deviceId: deviceId,
-        schemaVersion: zhixinSchemaVersion,
+        schemaVersion: zhixinSyncProtocolVersion,
         kind: RevisionKind.baseline.value,
         actor: 'system',
         action: '首次同步基线',
@@ -1105,6 +1147,12 @@ class SyncService {
           ];
           break;
         } on ServerProblem catch (error) {
+          if (error.isSchemaRebaselineRequired) {
+            throw SyncLogRebaselineRequired(
+              cloudVersion: error.rebaselineLogSchemaVersion,
+              clientVersion: zhixinSyncProtocolVersion,
+            );
+          }
           if (error.status == 400 && batch.isNotEmpty) {
             // 服务端只说“提交校验失败”，本机据此定位是哪一批、哪一条。
             recordFailure(
@@ -1501,7 +1549,7 @@ class SyncService {
             yield ServerCommit(
               uid: commit.uid,
               deviceId: deviceId,
-              schemaVersion: zhixinSchemaVersion,
+              schemaVersion: zhixinSyncProtocolVersion,
               kind: commit.kind.value,
               actor: _actorOf(commit.actor),
               action: commit.action,
@@ -1775,6 +1823,44 @@ class SyncService {
     }
     await flushBatch();
     return downloaded;
+  }
+
+  String _assetManifestSignature(int seq, List<String> hashes) =>
+      '$seq:${AssetStore.hashBytes(utf8.encode(hashes.join(',')))}';
+
+  /// 空闲时上报本机当前仍被引用的全部业务附件哈希清单，供服务端清理已孤立的
+  /// 云端附件（Z11）；已在同一位点通过快照登记携带相同清单时跳过。
+  Future<void> _syncAssetManifestQuietly({
+    required int serverHead,
+    required String deviceId,
+    required bool alreadySynced,
+  }) async {
+    if (alreadySynced || serverHead <= 0) return;
+    if (_pulledSkipped > 0 || _knownDigestMismatch) return;
+    try {
+      final pushed = await _pushedPosition();
+      if ((await revisions.commitsAfter(pushed)).isNotEmpty) return;
+      final hashes = (await engine.allReferencedAssetHashes(
+        database.raw,
+      )).toList()..sort();
+      final signature = _assetManifestSignature(serverHead, hashes);
+      if (signature == _lastAssetManifestKey) return;
+      _ensureIdentity();
+      await account.call(
+        (client, token) => client.syncAssets(
+          token,
+          seq: serverHead,
+          hashes: hashes,
+          deviceId: deviceId,
+        ),
+      );
+      _lastAssetManifestKey = signature;
+    } on ServerProblem catch (error) {
+      if (error.isConflict) return;
+      recordFailure(error, StackTrace.current, kind: 'cloud_sync_assets');
+    } catch (error, stack) {
+      recordFailure(error, stack, kind: 'cloud_sync_assets');
+    }
   }
 
   ServerChange _toServerChange(RevisionChange change) => ServerChange(

@@ -35,7 +35,9 @@ type Service struct {
 	reconcileEnabled bool
 	// hasAccounts 判断库里是否至少存在一个账号，用于防止空库误删对象存储（Z10）。
 	hasAccounts func(context.Context) (bool, error)
-	log         *slog.Logger
+	// hasInstallMarker 检查建库标记是否存在，防止把空白未建标记库连向生产对象存储时误删（Z10）。
+	hasInstallMarker func(context.Context) (bool, error)
+	log              *slog.Logger
 }
 
 // NewService 组装备份服务。objects 与 attachmentKeys 是后台对账的两份来源，

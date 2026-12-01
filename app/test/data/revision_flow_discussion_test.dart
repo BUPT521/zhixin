@@ -162,7 +162,8 @@ void main() {
       imagePaths: [image.path],
     );
     expect(await selectRows(rig.raw, 'asset_object'), hasLength(1));
-    expect(await selectRows(rig.raw, 'asset_chunk'), isNotEmpty);
+    final assetFile = await rig.engine.assets.fileFor(rig.raw, hash);
+    expect(assetFile.existsSync(), isTrue);
 
     final submittedHead = await rig.engine.headId(rig.raw);
     final submitted = await rig.engine.readProjection(rig.raw);
@@ -250,7 +251,6 @@ void main() {
     expect(await selectRows(rig.raw, 'conversation'), isEmpty);
     expect(await selectRows(rig.raw, 'message'), isEmpty);
     expect(await selectRows(rig.raw, 'asset_object'), isEmpty);
-    expect(await selectRows(rig.raw, 'asset_chunk'), isEmpty);
     await rig.close();
   });
 }

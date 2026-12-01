@@ -328,3 +328,26 @@ func TestReconcileDisabledSkipsStartupAndManualRun(t *testing.T) {
 		t.Fatalf("开关关闭时既有对象不应被移动或删除: %v", err)
 	}
 }
+
+// TestReconcileRequiresInstallMarker 守住 Z10 的建库标记检查：即使账号表非空，
+// 建库标记缺失时也跳过对象存储对账。
+func TestReconcileRequiresInstallMarker(t *testing.T) {
+	ctx := context.Background()
+	objects := objectstore.NewMemory()
+	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{}, 1<<20, 2, 35)
+	svc.now = func() time.Time { return fixed }
+	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
+	svc.SetInstallMarkerChecker(func(context.Context) (bool, error) { return false, nil })
+
+	staleKey := objectstore.BackupKey("u1", strings.Repeat("a", 32))
+	if err := objects.PutAt(ctx, staleKey, strings.NewReader("old"), objectstore.Info{Size: 3}, fixed.Add(-2*ReconcileGrace)); err != nil {
+		t.Fatalf("put stale: %v", err)
+	}
+	if handled, err := svc.Reconcile(ctx); err != nil || handled != 0 {
+		t.Fatalf("建库标记缺失时不应处理任何对象: handled=%d err=%v", handled, err)
+	}
+	if _, err := objects.Stat(ctx, staleKey); err != nil {
+		t.Fatalf("建库标记缺失时不应移动对象: %v", err)
+	}
+}

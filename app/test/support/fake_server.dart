@@ -33,9 +33,13 @@ class MemorySecretStore implements SecretStore {
 /// 测试用来验证登录、令牌刷新、备份、提交序列与附件的往返；服务端自己的行为
 /// 由 server/ 下的 Go 用例覆盖，这里不重复实现业务规则。
 class FakeServer {
-  FakeServer({this.schemaVersion = zhixinSchemaVersion});
+  FakeServer({
+    this.schemaVersion = zhixinSyncProtocolVersion,
+    this.backupSchemaVersion = zhixinSchemaVersion,
+  });
 
   final int schemaVersion;
+  final int backupSchemaVersion;
 
   final Map<String, String> _passwords = {};
   final Map<String, String> _userIds = {};
@@ -119,6 +123,14 @@ class FakeServer {
 
   /// 每个账号当前登记的快照指针；没有登记时为空。
   final Map<String, FakeSnapshot> snapshots = {};
+
+  /// 每个账号提交序列使用的同步协议版本与重置代次（ADR-0102）。
+  final Map<String, int> logProtocolVersions = {};
+  final Map<String, int> logGenerations = {};
+
+  /// 每个账号最新上报的业务附件哈希清单（Z11）。
+  final Map<String, Set<String>> assetManifests = {};
+  int assetManifestSyncs = 0;
 
   /// 每个账号的设备名册，key 是设备标识；按请求头记录最近出现时间与能力。
   final Map<String, Map<String, FakeDevice>> devices = {};
@@ -261,7 +273,11 @@ class FakeServer {
         : const <String, Object?>{};
 
     if (method == 'GET' && path == '/readyz') {
-      return _json(200, {'status': 'ready', 'schema_version': schemaVersion});
+      return _json(200, {
+        'status': 'ready',
+        'schema_version': schemaVersion,
+        'backup_schema_version': backupSchemaVersion,
+      });
     }
     if (method == 'POST' && path == '/v1/auth/register') {
       return _register(body);
@@ -401,12 +417,18 @@ class FakeServer {
       snapshots.remove(userId);
       devices.remove(userId);
       refs.remove(userId);
+      logProtocolVersions.remove(userId);
+      logGenerations.remove(userId);
+      assetManifests.remove(userId);
       return http.Response('', 204);
     }
     if (method == 'DELETE' && path == '/v1/sync/commits') {
       commits[userId] = [];
       trimmedThrough.remove(userId);
       snapshots.remove(userId);
+      logProtocolVersions.remove(userId);
+      logGenerations[userId] = (logGenerations[userId] ?? 0) + 1;
+      assetManifests.remove(userId);
       return http.Response('', 204);
     }
     if (path == '/v1/sync/devices') {
@@ -445,6 +467,10 @@ class FakeServer {
         _touchDevice(userId, request);
         return _registerSnapshot(userId, body);
       }
+    }
+    if (path == '/v1/sync/assets' && method == 'PUT') {
+      _touchDevice(userId, request);
+      return _syncAssetsManifest(userId, body);
     }
     if (method == 'GET' && path == '/v1/sync/head') {
       _touchDevice(userId, request);
@@ -515,6 +541,20 @@ class FakeServer {
           return _problem(400, 'invalid_request');
         }
       }
+      final currentLogVersion = logProtocolVersions[userId] ?? 0;
+      for (final commit in incoming) {
+        final v = (commit['schema_version'] as num?)?.toInt() ?? 0;
+        if (currentLogVersion != 0 && v != currentLogVersion) {
+          return _problem(
+            409,
+            'conflict',
+            extra: {
+              'reason': 'schema_rebaseline',
+              'log_schema_version': currentLogVersion,
+            },
+          );
+        }
+      }
       final log = commits.putIfAbsent(userId, () => []);
       final stored = {
         for (final commit in log)
@@ -550,6 +590,8 @@ class FakeServer {
         stored[uid] = seq;
         log.add({...commit, 'seq': seq});
         seqs.add(seq);
+        final v = (commit['schema_version'] as num?)?.toInt() ?? 0;
+        if (v > 0) logProtocolVersions[userId] = v;
       }
       if (deviceId.isNotEmpty) {
         _advanceDevice(userId, deviceId, base, toHead: true);
@@ -646,14 +688,14 @@ class FakeServer {
       if (method == 'POST') {
         final bytes = Uint8List.fromList(request.bodyBytes);
         final sha = request.headers['x-content-sha256'] ?? '';
-        if (request.headers['x-schema-version'] != '$schemaVersion') {
+        if (request.headers['x-schema-version'] != '$backupSchemaVersion') {
           return _problem(400, 'invalid_request');
         }
         final meta = {
           'id': 'backup-${(_backupSeq++)}',
           'sha256': sha,
           'size': bytes.length,
-          'schema_version': schemaVersion,
+          'schema_version': backupSchemaVersion,
           // 设备名按 UTF-8 百分号编码放在头里，与服务端一样解码后保存。
           'device_name': Uri.decodeComponent(
             request.headers['x-device-name'] ?? '',
@@ -689,7 +731,7 @@ class FakeServer {
           200,
           headers: {
             'x-content-sha256': list[index].meta['sha256']! as String,
-            'x-schema-version': '$schemaVersion',
+            'x-schema-version': '$backupSchemaVersion',
           },
         );
       }
@@ -830,6 +872,8 @@ class FakeServer {
     return {
       'head': headOf(userId),
       'schema_version': schemaVersion,
+      'log_schema_version': logProtocolVersions[userId] ?? 0,
+      'generation': logGenerations[userId] ?? 0,
       'earliest_seq': earliestSeqOf(userId),
       'compact': compact,
       if (snapshot != null) 'snapshot': snapshot.toJson(),
@@ -856,6 +900,18 @@ class FakeServer {
     if (!(blobs[userId]?.containsKey(sha) ?? false)) {
       return _problem(400, 'invalid_request');
     }
+    final rawHashes = body['asset_hashes'];
+    Set<String>? parsedAssets;
+    if (rawHashes != null) {
+      if (rawHashes is! List) return _problem(400, 'invalid_request');
+      parsedAssets = <String>{};
+      for (final entry in rawHashes) {
+        if (entry is! String || !hex.hasMatch(entry)) {
+          return _problem(400, 'invalid_request');
+        }
+        parsedAssets.add(entry);
+      }
+    }
     final current = snapshots[userId];
     if (snapshotAlwaysConflicts || (current != null && seq < current.seq)) {
       return _problem(
@@ -870,6 +926,29 @@ class FakeServer {
       digest: digest,
       createdAt: '2026-11-21T10:00:00Z',
     );
+    if (parsedAssets != null) assetManifests[userId] = parsedAssets;
+    return _json(200, _syncHeadBody(userId));
+  }
+
+  http.Response _syncAssetsManifest(String userId, Map<String, Object?> body) {
+    assetManifestSyncs++;
+    final seq = (body['seq'] as num?)?.toInt();
+    final rawHashes = body['hashes'];
+    final hex = RegExp(r'^[0-9a-f]{64}$');
+    if (seq == null || seq < 0 || rawHashes is! List) {
+      return _problem(400, 'invalid_request');
+    }
+    if (seq != headOf(userId)) {
+      return _problem(409, 'conflict', extra: {'head': headOf(userId)});
+    }
+    final parsed = <String>{};
+    for (final entry in rawHashes) {
+      if (entry is! String || !hex.hasMatch(entry)) {
+        return _problem(400, 'invalid_request');
+      }
+      parsed.add(entry);
+    }
+    assetManifests[userId] = parsed;
     return _json(200, _syncHeadBody(userId));
   }
 

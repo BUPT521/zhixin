@@ -418,3 +418,28 @@ func TestPostgresEmbeddingPoolLookupSkipsRecentTimestampUpdate(t *testing.T) {
 		t.Fatalf("超过一天命中的条目应更新 last_used_at: got %v, old %v", gotOld, oldAt)
 	}
 }
+
+// TestPostgresEmbeddingPoolReconcileRequiresInstallMarker 守住 Z10 建库标记保护：
+// 即使账号表与嵌入表都非空，删掉 server_install 标记后对账也会跳过。
+func TestPostgresEmbeddingPoolReconcileRequiresInstallMarker(t *testing.T) {
+	st := newTestStore(t)
+	cache := NewEmbeddingCache(st)
+	ctx := context.Background()
+	mem := st.objects.(*objectstore.Memory)
+	day0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return day0 }
+
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "marker@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	orphan := objectstore.EmbeddingKey("m", cacheHash(88))
+	if err := mem.PutAt(ctx, orphan, bytes.NewReader([]byte{1, 2}), objectstore.Info{Size: 2}, day0.Add(-2*time.Hour)); err != nil {
+		t.Fatalf("put orphan: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `DELETE FROM server_install`); err != nil {
+		t.Fatalf("delete marker: %v", err)
+	}
+	if n, err := cache.ReconcileFull(ctx); err != nil || n != 0 || !statObject(t, st, orphan) {
+		t.Fatalf("缺少建库标记时不应清理对象: n=%d err=%v exists=%v", n, err, statObject(t, st, orphan))
+	}
+}

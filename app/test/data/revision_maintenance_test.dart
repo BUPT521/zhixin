@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show DatabaseConnectionUser;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
@@ -252,7 +255,7 @@ void main() {
     expect(await _referenceKeep(rig), oldKeep);
   });
 
-  test('按容量裁剪只执行一次 VACUUM，保留窗口内的提交不受预算影响', () async {
+  test('按容量裁剪只执行一次增量回收，保留窗口内的提交不受预算影响', () async {
     final clock = MutableTestClock(DateTime(2026, 1, 1, 9));
     final rig = await openTestRig(engine: RevisionEngine(clock: clock.call));
     addTearDown(rig.close);
@@ -266,7 +269,8 @@ void main() {
       retentionDays: 14,
       maxBytes: 1,
     );
-    expect(counted.vacuumCount, 1);
+    expect(counted.incrementalVacuumCount, 1);
+    expect(counted.vacuumCount, 0);
     expect(result.removedCommits, greaterThan(0));
     expect(result.keptFrom, 16);
     // 最近 14 天的提交全部保留，预算再小也不动它们。
@@ -278,7 +282,8 @@ void main() {
       retentionDays: 14,
       maxBytes: 10 * 1024 * 1024,
     );
-    expect(counted.vacuumCount, 1);
+    expect(counted.incrementalVacuumCount, 1);
+    expect(counted.vacuumCount, 0);
   });
 
   test('命名不写检查点，裁剪跨过命名提交后固化并可恢复', () async {
@@ -533,6 +538,141 @@ void main() {
     await addMemory(rig, '第三');
     expect(await commitIds(rig.raw), [3]);
   });
+
+  test('自动裁剪边界持久化到 app_meta，业务表膨胀不触发历史裁剪或整库压缩', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_z4_persist_');
+    RawDatabase? raw;
+    addTearDown(() async {
+      await raw?.close();
+      raw = null;
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final clock = MutableTestClock(DateTime(2026, 1, 1, 9));
+
+    raw = await openZhixinDatabase(path: dbPath, clock: clock.call);
+    var engine = RevisionEngine(
+      clock: clock.call,
+      assets: AssetStore(filesDir: dir.path, clock: clock.call),
+      autoRetentionCommits: 2,
+      autoRetentionBytes: 1,
+    );
+    await raw!.transaction((txn) async {
+      await engine.beginCommand(txn);
+      await insertRow(txn, 'material', {
+        'id': 'mat-large',
+        'title': '大材料',
+        'kind': 'text',
+        'created_at': '2026-01-01 09:00:00',
+        'updated_at': '2026-01-01 09:00:00',
+      });
+      await insertRow(txn, 'material_page', {
+        'id': 'page-1',
+        'material_id': 'mat-large',
+        'page_no': 1,
+        'content': 'A' * 8192,
+        'created_at': '2026-01-01 09:00:00',
+        'updated_at': '2026-01-01 09:00:00',
+      });
+      await engine.finishCommand(txn, action: '写入大材料');
+    });
+
+    // 非历史表膨胀且没有提交被删除时，只因历史体积未越预算而不应误触发压缩。
+    final counted = VacuumCountingDatabase(raw!);
+    final res = await engine.prune(
+      counted,
+      retentionDays: 14,
+      maxBytes: 100 * 1024,
+    );
+    expect(res.removedCommits, 0);
+    expect(counted.vacuumCount, 0);
+    expect(counted.incrementalVacuumCount, 0);
+
+    await insertRow(raw!, 'app_meta', {
+      'key': revisionRetentionDaysKey,
+      'value': '7',
+      'updated_at': '2026-01-01 09:00:00',
+    }, replace: true);
+    clock.advance(const Duration(days: 20));
+    await raw!.transaction((txn) async {
+      await engine.beginCommand(txn);
+      await insertRow(txn, 'memory', {
+        'id': 'mem-new',
+        'kind': 'semantic',
+        'content': '新记忆',
+        'source_kind': 'user',
+        'status': 'active',
+        'created_at': '2026-01-21 09:00:00',
+        'updated_at': '2026-01-21 09:00:00',
+      });
+      await engine.finishCommand(txn, action: '写记忆');
+    });
+    final afterAuto = await engine.autoRetention(
+      raw!,
+      commitCount: 3,
+      historyBytes: 256,
+    );
+    expect(afterAuto, isNotNull);
+    final meta = await selectRows(
+      raw!,
+      'app_meta',
+      where: 'key = ?',
+      whereArgs: [revisionAutoRetentionFromKey],
+    );
+    expect(meta, hasLength(1));
+    await raw!.close();
+    raw = null;
+
+    raw = await openZhixinDatabase(path: dbPath, clock: clock.call);
+    final engineRestarted = RevisionEngine(
+      clock: clock.call,
+      assets: AssetStore(filesDir: dir.path, clock: clock.call),
+      autoRetentionCommits: 1,
+      autoRetentionBytes: 1,
+    );
+    expect(
+      await engineRestarted.autoRetention(
+        raw!,
+        commitCount: 5,
+        historyBytes: 256,
+      ),
+      isNull,
+    );
+  });
+
+  test('孤立附件文件在宽限期内保留，超过宽限期后由垃圾回收清理', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_orphan_gc_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    var now = DateTime(2026, 11, 10, 10);
+    final assets = AssetStore(
+      filesDir: dir.path,
+      gracePeriod: const Duration(hours: 24),
+      clock: () => now,
+    );
+    final raw = await openZhixinDatabase(path: dbPath, clock: () => now);
+    addTearDown(raw.close);
+
+    final orphanBytes = Uint8List.fromList([9, 8, 7, 6]);
+    final orphanHash = AssetStore.hashBytes(orphanBytes);
+    await AssetStore.writeFileAtomic(
+      (await assets.directoryFor(raw)).path,
+      orphanHash,
+      orphanBytes,
+    );
+    final orphanFile = await assets.fileFor(raw, orphanHash);
+    await orphanFile.setLastModified(now);
+
+    now = now.add(const Duration(hours: 12));
+    expect(await assets.collectOrphanFiles(raw), 0);
+    expect(orphanFile.existsSync(), isTrue);
+
+    now = now.add(const Duration(hours: 13));
+    expect(await assets.collectOrphanFiles(raw), 1);
+    expect(orphanFile.existsSync(), isFalse);
+  });
 }
 
 /// 旧算法的 keep 集合：当前投影、全部检查点清单与全部变更明细的附件哈希。
@@ -571,15 +711,20 @@ Future<Set<String>> _referenceKeep(TestRig rig) async {
   return keep;
 }
 
-/// 记下 `VACUUM` 执行次数的执行器包装；裁剪只应压缩一次。
+/// 记下 `VACUUM` 与 `PRAGMA incremental_vacuum` 执行次数的执行器包装；裁剪只应压缩一次。
 class VacuumCountingDatabase implements RawDatabase {
   VacuumCountingDatabase(this._inner);
 
   final RawDatabase _inner;
   int vacuumCount = 0;
+  int incrementalVacuumCount = 0;
 
   void _record(String sql) {
-    if (sql.trimLeft().toUpperCase().startsWith('VACUUM')) vacuumCount++;
+    final upper = sql.trimLeft().toUpperCase();
+    if (upper.startsWith('VACUUM')) vacuumCount++;
+    if (upper.startsWith('PRAGMA INCREMENTAL_VACUUM')) {
+      incrementalVacuumCount++;
+    }
   }
 
   @override

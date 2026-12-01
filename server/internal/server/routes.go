@@ -45,8 +45,9 @@ type routes struct {
 	// “未装配”的降级分支。见 DeleteV1Cloud。
 	cloud func(w http.ResponseWriter, r *http.Request)
 
-	schemaVersion int
-	ready         func(ctx context.Context) error
+	schemaVersion       int
+	backupSchemaVersion int
+	ready               func(ctx context.Context) error
 }
 
 var _ api.ServerInterface = routes{}
@@ -60,7 +61,12 @@ func (rt routes) GetReadyz(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "a dependency is not reachable")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, api.Ready{Status: api.ReadyStatusReady, SchemaVersion: rt.schemaVersion})
+	backupVer := rt.backupSchemaVersion
+	httpx.WriteJSON(w, http.StatusOK, api.Ready{
+		Status:              api.ReadyStatusReady,
+		SchemaVersion:       rt.schemaVersion,
+		BackupSchemaVersion: &backupVer,
+	})
 }
 
 func (rt routes) PostV1AuthRegister(w http.ResponseWriter, r *http.Request) { rt.auth.Register(w, r) }
@@ -124,6 +130,9 @@ func (rt routes) GetV1SyncSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 func (rt routes) PutV1SyncSnapshot(w http.ResponseWriter, r *http.Request, params api.PutV1SyncSnapshotParams) {
 	rt.sync.RegisterSnapshot(w, r, params)
+}
+func (rt routes) PutV1SyncAssets(w http.ResponseWriter, r *http.Request, params api.PutV1SyncAssetsParams) {
+	rt.sync.SyncAssets(w, r, params)
 }
 func (rt routes) GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	rt.sync.Devices(w, r, params)

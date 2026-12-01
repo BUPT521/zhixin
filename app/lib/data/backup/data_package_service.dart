@@ -20,6 +20,7 @@ import 'restore_validation.dart';
 const String manifestEntryName = 'manifest.json';
 const String dbEntryName = 'zhixin.db';
 const String imagesEntryDir = questionImagesDirName;
+const String assetsEntryDir = assetsDirName;
 
 /// 恢复推进到了哪一步：只有正式库关闭之后才需要回滚。
 enum _RestorePhase {
@@ -172,12 +173,14 @@ class DataPackageService {
 
       final nextDatabaseBytes = inspection.databaseBytes;
       final nextImages = inspection.images;
+      final nextAssets = inspection.assets;
       await Isolate.run(
         () => _replaceDatabaseAndImages(
           dbPath: currentDbPath,
           filesDir: currentFilesDir,
           databaseBytes: nextDatabaseBytes,
           images: nextImages,
+          assets: nextAssets,
         ),
       );
 
@@ -462,6 +465,12 @@ class DataPackageService {
     if (await imagesDir.exists()) {
       await _copyDirectory(imagesDir.path, imagesBackup.path);
     }
+    final assetsDir = Directory(p.join(filesDir, assetsEntryDir));
+    final assetsBackup = Directory(p.join(rollbackDir, assetsEntryDir));
+    await assetsBackup.create(recursive: true);
+    if (await assetsDir.exists()) {
+      await _copyDirectory(assetsDir.path, assetsBackup.path);
+    }
   }
 
   static Future<void> _replaceDatabaseAndImages({
@@ -469,6 +478,7 @@ class DataPackageService {
     required String filesDir,
     required Uint8List databaseBytes,
     required Map<String, Uint8List> images,
+    Map<String, Uint8List> assets = const {},
   }) async {
     await _installDatabaseAt(
       dbPath,
@@ -478,6 +488,19 @@ class DataPackageService {
     if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
     for (final entry in images.entries) {
       final file = File(p.join(filesDir, entry.key));
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(entry.value, flush: true);
+    }
+    final assetsDir = Directory(p.join(filesDir, assetsEntryDir));
+    if (await assetsDir.exists()) await assetsDir.delete(recursive: true);
+    for (final entry in assets.entries) {
+      final target = p.normalize(
+        p.joinAll([filesDir, ...entry.key.split('/')]),
+      );
+      if (!p.isWithin(p.normalize(assetsDir.path), target)) {
+        throw BackupException('恢复附件路径超出允许目录：${entry.key}');
+      }
+      final file = File(target);
       await file.parent.create(recursive: true);
       await file.writeAsBytes(entry.value, flush: true);
     }
@@ -561,6 +584,12 @@ class DataPackageService {
     final imagesDir = Directory(p.join(filesDir, imagesEntryDir));
     if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
     await _copyDirectory(imagesBackup.path, imagesDir.path);
+    final assetsBackup = Directory(p.join(rollbackDir, assetsEntryDir));
+    final assetsDir = Directory(p.join(filesDir, assetsEntryDir));
+    if (await assetsDir.exists()) await assetsDir.delete(recursive: true);
+    if (await assetsBackup.exists()) {
+      await _copyDirectory(assetsBackup.path, assetsDir.path);
+    }
     return true;
   }
 

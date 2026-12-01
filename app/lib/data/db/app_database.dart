@@ -7,8 +7,10 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../domain/rules/attachments.dart';
 import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
@@ -20,6 +22,7 @@ import 'drift/app_database.dart';
 import 'drift/drift_raw.dart';
 import 'raw_executor.dart';
 import 'root_zone.dart';
+import 'schema_upgrade.dart';
 import 'sql.dart';
 
 /// 库文件。库文件放在应用私有目录，导出时整份复制。
@@ -47,6 +50,7 @@ Future<RawDatabase> _openZhixinDatabase({
   required String path,
   Clock clock = systemClock,
 }) async {
+  await upgradeClientDatabaseIfNeeded(path: path, clock: clock);
   final readyPort = ReceivePort();
   final exitPort = ReceivePort();
   final exitCompleter = Completer<void>();
@@ -103,8 +107,13 @@ Future<RawDatabase> _openZhixinDatabase({
     try {
       // 触发一次查询，让 drift 在后台 isolate 完成建表、迁移与 WAL 配置。
       await raw.rawQuery('PRAGMA user_version');
-      await RevisionEngine(clock: clock)
-          .initialize(raw, seed: () => _seed(raw, zhixinSchemaVersion, clock));
+      await RevisionEngine(
+        clock: clock,
+        assets: AssetStore(
+          assetsDir: p.join(p.dirname(path), assetsDirName),
+          clock: clock,
+        ),
+      ).initialize(raw, seed: () => _seed(raw, zhixinSchemaVersion, clock));
       return raw;
     } catch (_) {
       await raw.close();
@@ -127,16 +136,30 @@ Future<RawDatabase> _openZhixinDatabase({
 /// 运行在短任务 isolate 内的暂存库检查，避免再多开一层 isolate。
 Future<RawDatabase> openZhixinDatabaseInCurrentIsolate({
   required String path,
+  String? assetsDir,
   Clock clock = systemClock,
 }) async {
+  await upgradeClientDatabaseIfNeeded(
+    path: path,
+    assetsDir: assetsDir,
+    clock: clock,
+    inCurrentIsolate: true,
+  );
   final file = File(path);
   await file.parent.create(recursive: true);
-  final app = AppDatabase(NativeDatabase(file));
+  final app = AppDatabase(
+    NativeDatabase(file, setup: configureZhixinSqliteDatabase),
+  );
   final raw = DriftRawDatabase(app);
   try {
     await raw.rawQuery('PRAGMA user_version');
-    await RevisionEngine(clock: clock)
-        .initialize(raw, seed: () => _seed(raw, zhixinSchemaVersion, clock));
+    await RevisionEngine(
+      clock: clock,
+      assets: AssetStore(
+        assetsDir: assetsDir ?? p.join(p.dirname(path), assetsDirName),
+        clock: clock,
+      ),
+    ).initialize(raw, seed: () => _seed(raw, zhixinSchemaVersion, clock));
     return raw;
   } catch (_) {
     await raw.close();
@@ -195,9 +218,14 @@ void _databaseIsolateMain(_DbIsolateStartup startup) {
     final file = File(startup.path);
     file.parent.createSync(recursive: true);
     sqliteDb = sqlite.sqlite3.open(startup.path);
+    configureZhixinSqliteDatabase(sqliteDb);
     workerPort = ReceivePort('zhixin db worker');
     final sqliteRaw = SqliteRawDatabase(sqliteDb);
-    final engine = RevisionEngine();
+    final engine = RevisionEngine(
+      assets: AssetStore(
+        assetsDir: p.join(p.dirname(startup.path), assetsDirName),
+      ),
+    );
     var queue = Future<void>.value();
     final portToClose = workerPort;
     final driftIsolate = DriftIsolate.inCurrent(
@@ -258,8 +286,7 @@ Future<Object?> _handleDbWorkerRequest(
         assetHashes,
       ];
     case 'currentAssetHashes':
-      final projection = await engine.readProjection(db);
-      return AssetStore.hashesInProjection(projection).toList(growable: false);
+      return (await AssetStore.currentHashes(db)).toList(growable: false);
     case 'buildSnapshot':
       final headCommitDigest = request.args['headCommitDigest'] as String?;
       final projection = await engine.readProjection(db);

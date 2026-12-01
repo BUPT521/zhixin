@@ -7,6 +7,7 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/rules/attachments.dart';
 import '../../domain/rules/package_budget.dart';
 import '../../domain/rules/time_policy.dart';
 import '../atomic_file.dart';
@@ -228,11 +229,13 @@ class RevisionPackageService {
     final exportedAtIso = clock().toUtc().toIso8601String();
     final currentSchema = schemaVersion;
     final currentAppVersion = appVersion;
+    final assetsRoot = (await assets.directoryFor(db)).path;
     try {
       await db.execute('VACUUM INTO ?', [temporaryDb.path]);
       await Isolate.run(
         () => _finalizeRepositoryBackup(
           temporaryDbPath: temporaryDb.path,
+          assetsRoot: assetsRoot,
           outputPath: output.path,
           schemaVersion: currentSchema,
           appVersion: currentAppVersion,
@@ -264,6 +267,7 @@ class RevisionPackageService {
 
   static Future<void> _finalizeRepositoryBackup({
     required String temporaryDbPath,
+    required String assetsRoot,
     required String outputPath,
     required int schemaVersion,
     required String appVersion,
@@ -271,7 +275,8 @@ class RevisionPackageService {
   }) async {
     final temporaryDb = File(temporaryDbPath);
     final output = File(outputPath);
-    final engine = RevisionEngine();
+    final assetStore = AssetStore(assetsDir: assetsRoot);
+    final engine = RevisionEngine(assets: assetStore);
     RawDatabase? copy;
     try {
       copy = openReadOnlyDatabase(temporaryDbPath);
@@ -284,6 +289,19 @@ class RevisionPackageService {
       final assetsProblem = assetProblem(await engine.verifyAssets(copy));
       if (assetsProblem != null) {
         throw StateError('备份中止：$assetsProblem');
+      }
+      final hashes = (await engine.allReferencedAssetHashes(copy)).toList()
+        ..sort();
+      final assetManifest = <String, String>{};
+      final assetEntries = <({String zipPath, Uint8List bytes})>[];
+      for (final hash in hashes) {
+        final bytes = await assetStore.readBytes(copy, hash);
+        if (bytes == null || AssetStore.hashBytes(bytes) != hash) {
+          throw StateError('备份中止：附件 $hash 缺失或校验失败');
+        }
+        final entryPath = assetZipPath(hash, sharded: true);
+        assetManifest[entryPath] = hash;
+        assetEntries.add((zipPath: entryPath, bytes: bytes));
       }
       final digest = sha256.convert(await temporaryDb.readAsBytes()).toString();
       final manifest = BackupManifest(
@@ -308,11 +326,16 @@ class RevisionPackageService {
                 'kind': 'repository',
                 'head': head,
                 'database_sha256': digest,
+                'asset_count': assetEntries.length,
+                'assets': assetManifest,
               }),
             ),
           ),
         );
         await encoder.addFile(temporaryDb, _databaseEntry);
+        for (final entry in assetEntries) {
+          encoder.addArchiveFile(ArchiveFile.bytes(entry.zipPath, entry.bytes));
+        }
         await encoder.close();
         opened = false;
       } catch (_) {
@@ -358,14 +381,66 @@ class RevisionPackageService {
     if (digest is String && sha256.convert(data).toString() != digest) {
       throw const FormatException('版本库备份的数据库校验值不一致');
     }
+
+    final assetBytes = <String, Uint8List>{};
+    final rawAssets = manifest['assets'];
+    if (rawAssets != null) {
+      if (rawAssets is! Map) {
+        throw const FormatException('版本库备份的附件清单格式不对');
+      }
+      final declaredCount = manifest['asset_count'];
+      if (declaredCount is int && declaredCount != rawAssets.length) {
+        throw const FormatException('版本库备份的 asset_count 与清单数量不一致');
+      }
+      final declaredEntries = <String, String>{};
+      for (final item in rawAssets.entries) {
+        final key = item.key;
+        final hash = item.value;
+        if (key is! String ||
+            hash is! String ||
+            !AssetStore.isHash(hash) ||
+            key != assetZipPath(hash, sharded: true)) {
+          throw const FormatException('版本库备份的附件清单包含无效条目');
+        }
+        declaredEntries[key] = hash;
+      }
+      for (final file in archive.files) {
+        if (file.isDirectory || !file.name.startsWith(_assetPrefix)) continue;
+        if (!declaredEntries.containsKey(file.name)) {
+          throw FormatException('版本库备份包含未登记的附件条目：${file.name}');
+        }
+      }
+      for (final item in declaredEntries.entries) {
+        final archiveEntry = archive.findFile(item.key);
+        if (archiveEntry == null) {
+          throw FormatException('版本库备份缺少附件 ${item.value}');
+        }
+        final entryBytes = Uint8List.fromList(
+          archiveEntry.content as List<int>,
+        );
+        if (AssetStore.hashBytes(entryBytes) != item.value) {
+          throw FormatException('版本库备份附件 ${item.value} 校验失败');
+        }
+        assetBytes[item.key] = entryBytes;
+      }
+    }
+
     final dir = await Directory.systemTemp.createTemp(
       'zhixin_repository_check_',
     );
     final path = p.join(dir.path, 'backup.db');
-    final engine = RevisionEngine();
+    final stagedAssetsDir = p.join(dir.path, assetsDirName);
+    final engine = RevisionEngine(
+      assets: AssetStore(assetsDir: stagedAssetsDir),
+    );
     RawDatabase? copy;
     try {
       await File(path).writeAsBytes(data, flush: true);
+      for (final entry in assetBytes.entries) {
+        final target = File(p.joinAll([dir.path, ...entry.key.split('/')]));
+        await target.parent.create(recursive: true);
+        await target.writeAsBytes(entry.value, flush: true);
+      }
       // 恢复入口不再重跑校验：版本、对象白名单、物理完整性、外键与表结构都在
       // 这里一次做完，恢复只写入已经通过的字节。
       await StagedRestoreValidator(schemaVersion: schemaVersion)
@@ -400,6 +475,7 @@ class RevisionPackageService {
         exportedAt: exportedAt is String ? exportedAt : '',
         appVersion: appVersionOfBackup is String ? appVersionOfBackup : '',
         databaseBytes: data,
+        assets: assetBytes,
         expectedRows: await versionedRowCounts(copy),
       );
     } finally {

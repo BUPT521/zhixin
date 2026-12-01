@@ -235,6 +235,18 @@ type NowpayPurchase struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type SchemaMigration struct {
+	Version   int32
+	Name      string
+	AppliedAt pgtype.Timestamptz
+}
+
+type ServerInstall struct {
+	ID            int32
+	InstallID     string
+	InitializedAt pgtype.Timestamptz
+}
+
 type Session struct {
 	ID             string
 	UserID         string
@@ -254,6 +266,12 @@ type SessionRefreshUsed struct {
 	RotatedAt           pgtype.Timestamptz
 	GraceUntil          pgtype.Timestamptz
 	ReplacedRefreshHash string
+}
+
+type SyncAssetRef struct {
+	UserID    string
+	Sha256    string
+	UpdatedAt pgtype.Timestamptz
 }
 
 type SyncCommit struct {
@@ -276,6 +294,7 @@ type SyncCommitSeen struct {
 	UserID string
 	Uid    string
 	Seq    int64
+	SeenAt pgtype.Timestamptz
 }
 
 type SyncDevice struct {
@@ -301,6 +320,9 @@ type SyncState struct {
 	UserID            string
 	Head              int64
 	TrimmedThrough    int64
+	BytesUsed         int64
+	ProtocolVersion   int32
+	Generation        int64
 	SnapshotSeq       pgtype.Int8
 	SnapshotSha256    pgtype.Text
 	SnapshotDigest    pgtype.Text

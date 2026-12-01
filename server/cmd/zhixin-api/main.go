@@ -34,12 +34,42 @@ func main() {
 
 func run(log *slog.Logger, args []string) error {
 	setup := len(args) == 1 && args[0] == "configure-models"
-	if len(args) != 0 && !setup {
-		return errors.New("usage: zhixin-api [configure-models]")
+	migrateOnly := len(args) == 1 && args[0] == "migrate"
+	if len(args) != 0 && !setup && !migrateOnly {
+		return errors.New("usage: zhixin-api [configure-models|migrate]")
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
+	}
+	if migrateOnly {
+		if cfg.DatabaseURL == "" {
+			return errors.New("ZHIXIN_DATABASE_URL is required for migrate")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
+			Objects: objectstore.NewMemory(), Log: log,
+		})
+		if err != nil {
+			return err
+		}
+		defer pgStore.Close()
+		applied, err := pgStore.Migrate(ctx)
+		if err != nil {
+			return err
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		err = pgStore.CheckSchema(checkCtx)
+		if err == nil {
+			err = pgStore.CheckQuotaSchema(checkCtx)
+		}
+		cancel()
+		if err != nil {
+			return err
+		}
+		log.Info("database migration check passed", slog.Int("applied", applied))
+		return nil
 	}
 	if setup {
 		if cfg.AdminToken == "" {
@@ -87,11 +117,16 @@ func run(log *slog.Logger, args []string) error {
 				return err
 			}
 		}
-		// 表结构与 schema.sql 对不上时拒绝启动：开发阶段不写迁移，漏掉的列或旧列
-		// 会在运行时让个别接口返回 500，而自动部署只会替换可执行文件（ADR-0096）。
-		// 额度结算还要有在途预留与嵌入计费两列，以及结算失败的补偿表；缺任何一项
-		// 同样拒绝启动（ADR-0071、ADR-0086）。
+		// Z12：启动时先在 PostgreSQL 咨询锁下按顺序执行未应用的 SQL 迁移，再把库里的
+		// 表、列类型、可空性、默认值、索引与约束同 schema.sql 核对一遍；迁移或核对
+		// 失败时拒绝启动，由部署流程换回上一份可执行文件（ADR-0096、ADR-0102）。
 		if !setup {
+			migrateCtx, migrateCancel := context.WithTimeout(ctx, 30*time.Second)
+			if _, err := pgStore.Migrate(migrateCtx); err != nil {
+				migrateCancel()
+				return err
+			}
+			migrateCancel()
 			checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
 			err = pgStore.CheckSchema(checkCtx)
 			if err == nil {

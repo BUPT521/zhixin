@@ -95,6 +95,7 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 		"PUT /v1/blobs/{sha256}": true,
 		"POST /v1/sync/commits":  true,
 		"PUT /v1/sync/snapshot":  true,
+		"PUT /v1/sync/assets":    true,
 		"PUT /v1/sync/refs":      true,
 		"PUT /v1/sync/devices":   true,
 	}

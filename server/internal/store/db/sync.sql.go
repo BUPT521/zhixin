@@ -11,6 +11,52 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const allAttachmentsOrphanedBefore = `-- name: AllAttachmentsOrphanedBefore :many
+SELECT a.user_id, a.sha256
+FROM attachment a
+LEFT JOIN sync_state st ON st.user_id = a.user_id
+WHERE a.orphaned_at IS NOT NULL
+  AND a.orphaned_at < $1
+  AND (st.snapshot_sha256 IS NULL OR a.sha256 <> st.snapshot_sha256)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
+ORDER BY a.orphaned_at, a.user_id, a.sha256
+LIMIT $2
+`
+
+type AllAttachmentsOrphanedBeforeParams struct {
+	Before   pgtype.Timestamptz
+	RowLimit int32
+}
+
+type AllAttachmentsOrphanedBeforeRow struct {
+	UserID string
+	Sha256 string
+}
+
+// 定期任务按全局扫描到期未回收的附件，避免单设备不再登记快照时永不回收。
+func (q *Queries) AllAttachmentsOrphanedBefore(ctx context.Context, arg AllAttachmentsOrphanedBeforeParams) ([]AllAttachmentsOrphanedBeforeRow, error) {
+	rows, err := q.db.Query(ctx, allAttachmentsOrphanedBefore, arg.Before, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AllAttachmentsOrphanedBeforeRow{}
+	for rows.Next() {
+		var i AllAttachmentsOrphanedBeforeRow
+		if err := rows.Scan(&i.UserID, &i.Sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const attachmentsOrphanedBefore = `-- name: AttachmentsOrphanedBefore :many
 SELECT a.sha256
 FROM attachment a
@@ -18,6 +64,10 @@ WHERE a.user_id = $1
   AND a.orphaned_at IS NOT NULL
   AND a.orphaned_at < $2
   AND ($3::text IS NULL OR a.sha256 <> $3::text)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
 ORDER BY a.orphaned_at, a.sha256
 `
 
@@ -27,8 +77,7 @@ type AttachmentsOrphanedBeforeParams struct {
 	CurrentSha256 pgtype.Text
 }
 
-// 可回收的哈希：让位时间早于宽限期，且不是当前快照指针；SQL 这一层与代码都排除
-// 当前指针，两道都保证当前指针的字节不会被删。
+// 可回收的哈希：让位时间早于宽限期、不是当前快照指针且不在当前引用表；SQL 与代码双保险。
 func (q *Queries) AttachmentsOrphanedBefore(ctx context.Context, arg AttachmentsOrphanedBeforeParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, attachmentsOrphanedBefore, arg.UserID, arg.Before, arg.CurrentSha256)
 	if err != nil {
@@ -78,6 +127,31 @@ WHERE user_id = $1
 // 清空云端数据时清掉本账号全部附件的回收标记；附件索引与字节由附件存储另行清。
 func (q *Queries) ClearAttachmentsOrphaned(ctx context.Context, userID string) error {
 	_, err := q.db.Exec(ctx, clearAttachmentsOrphaned, userID)
+	return err
+}
+
+const clearReferencedAttachmentsOrphaned = `-- name: ClearReferencedAttachmentsOrphaned :exec
+UPDATE attachment a
+SET orphaned_at = NULL
+WHERE a.user_id = $1
+  AND a.orphaned_at IS NOT NULL
+  AND (
+    ($2::text IS NOT NULL AND a.sha256 = $2::text)
+    OR EXISTS (
+      SELECT 1 FROM sync_asset_ref r
+      WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+    )
+  )
+`
+
+type ClearReferencedAttachmentsOrphanedParams struct {
+	UserID         string
+	SnapshotSha256 pgtype.Text
+}
+
+// 清除仍在引用集合或当前快照指针上的 orphaned_at。
+func (q *Queries) ClearReferencedAttachmentsOrphaned(ctx context.Context, arg ClearReferencedAttachmentsOrphanedParams) error {
+	_, err := q.db.Exec(ctx, clearReferencedAttachmentsOrphaned, arg.UserID, arg.SnapshotSha256)
 	return err
 }
 
@@ -233,6 +307,34 @@ func (q *Queries) CommitsAfterBounded(ctx context.Context, arg CommitsAfterBound
 	return items, nil
 }
 
+const compactSyncState = `-- name: CompactSyncState :exec
+UPDATE sync_state
+SET trimmed_through = $1,
+    bytes_used = GREATEST(bytes_used - $2::bigint, 0)
+WHERE user_id = $3
+`
+
+type CompactSyncStateParams struct {
+	TrimmedThrough int64
+	Freed          int64
+	UserID         string
+}
+
+func (q *Queries) CompactSyncState(ctx context.Context, arg CompactSyncStateParams) error {
+	_, err := q.db.Exec(ctx, compactSyncState, arg.TrimmedThrough, arg.Freed, arg.UserID)
+	return err
+}
+
+const deleteSyncAssetRefs = `-- name: DeleteSyncAssetRefs :exec
+DELETE FROM sync_asset_ref
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteSyncAssetRefs(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, deleteSyncAssetRefs, userID)
+	return err
+}
+
 const deleteSyncCommitSeen = `-- name: DeleteSyncCommitSeen :exec
 DELETE FROM sync_commit_seen
 WHERE user_id = $1
@@ -255,10 +357,17 @@ func (q *Queries) DeleteSyncCommits(ctx context.Context, userID string) error {
 	return err
 }
 
-const deleteSyncCommitsThrough = `-- name: DeleteSyncCommitsThrough :exec
-DELETE FROM sync_commit
-WHERE user_id = $1
-  AND seq <= $2
+const deleteSyncCommitsThrough = `-- name: DeleteSyncCommitsThrough :one
+WITH deleted AS (
+  DELETE FROM sync_commit
+  WHERE user_id = $1
+    AND seq <= $2
+  RETURNING (
+    pg_column_size(changes)::bigint + octet_length(action)
+    + octet_length(uid) + octet_length(device_id) + octet_length(kind) + 256
+  )::bigint AS row_bytes
+)
+SELECT COALESCE(SUM(row_bytes), 0)::bigint FROM deleted
 `
 
 type DeleteSyncCommitsThroughParams struct {
@@ -266,9 +375,11 @@ type DeleteSyncCommitsThroughParams struct {
 	ThroughSeq int64
 }
 
-func (q *Queries) DeleteSyncCommitsThrough(ctx context.Context, arg DeleteSyncCommitsThroughParams) error {
-	_, err := q.db.Exec(ctx, deleteSyncCommitsThrough, arg.UserID, arg.ThroughSeq)
-	return err
+func (q *Queries) DeleteSyncCommitsThrough(ctx context.Context, arg DeleteSyncCommitsThroughParams) (int64, error) {
+	row := q.db.QueryRow(ctx, deleteSyncCommitsThrough, arg.UserID, arg.ThroughSeq)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const deleteSyncDevices = `-- name: DeleteSyncDevices :exec
@@ -424,7 +535,27 @@ func (q *Queries) ExistingCommitSeqs(ctx context.Context, arg ExistingCommitSeqs
 	return items, nil
 }
 
-const insertSyncCommit = `-- name: InsertSyncCommit :exec
+const insertSyncAssetRefs = `-- name: InsertSyncAssetRefs :exec
+
+INSERT INTO sync_asset_ref (user_id, sha256)
+SELECT $1, h
+FROM unnest($2::text[]) AS h
+ON CONFLICT (user_id, sha256) DO NOTHING
+`
+
+type InsertSyncAssetRefsParams struct {
+	UserID string
+	Hashes []string
+}
+
+// ---- 旧快照与业务附件引用回收（ADR-0047、Z11） ----
+// 插入账号当前仍被引用的附件哈希（先删旧再按 unnest 批量写入）。
+func (q *Queries) InsertSyncAssetRefs(ctx context.Context, arg InsertSyncAssetRefsParams) error {
+	_, err := q.db.Exec(ctx, insertSyncAssetRefs, arg.UserID, arg.Hashes)
+	return err
+}
+
+const insertSyncCommit = `-- name: InsertSyncCommit :one
 INSERT INTO sync_commit (
   user_id, seq, uid, kind, device_id, schema_version,
   actor, action, created_at, changes, state_digest, table_digests
@@ -435,6 +566,10 @@ VALUES (
   $8, $9, $10,
   $11, $12
 )
+RETURNING (
+  pg_column_size(changes)::bigint + octet_length(action)
+  + octet_length(uid) + octet_length(device_id) + octet_length(kind) + 256
+)::bigint
 `
 
 type InsertSyncCommitParams struct {
@@ -455,8 +590,9 @@ type InsertSyncCommitParams struct {
 // state_digest 与 table_digests 都是可选摘要：客户端只在推送完成且本机没有待推送
 // 提交时带上，服务端原样保存、不解析，拉取时原样带回（改进方案 3.5、ADR-0054）。
 // kind 只表示提交做了什么，取值由契约的 CommitKind 约束（审查 S23、V18）。
-func (q *Queries) InsertSyncCommit(ctx context.Context, arg InsertSyncCommitParams) error {
-	_, err := q.db.Exec(ctx, insertSyncCommit,
+// 返回这一行占用的估算字节，供调用方在同一事务里增量累加 sync_state.bytes_used（Z13）。
+func (q *Queries) InsertSyncCommit(ctx context.Context, arg InsertSyncCommitParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertSyncCommit,
 		arg.UserID,
 		arg.Seq,
 		arg.Uid,
@@ -470,7 +606,9 @@ func (q *Queries) InsertSyncCommit(ctx context.Context, arg InsertSyncCommitPara
 		arg.StateDigest,
 		arg.TableDigests,
 	)
-	return err
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const insertSyncCommitSeen = `-- name: InsertSyncCommitSeen :exec
@@ -492,7 +630,8 @@ func (q *Queries) InsertSyncCommitSeen(ctx context.Context, arg InsertSyncCommit
 }
 
 const lockSyncState = `-- name: LockSyncState :one
-SELECT head, trimmed_through, snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
+SELECT head, trimmed_through, bytes_used, protocol_version, generation,
+  snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
 FROM sync_state
 WHERE user_id = $1
 FOR UPDATE
@@ -501,6 +640,9 @@ FOR UPDATE
 type LockSyncStateRow struct {
 	Head              int64
 	TrimmedThrough    int64
+	BytesUsed         int64
+	ProtocolVersion   int32
+	Generation        int64
 	SnapshotSeq       pgtype.Int8
 	SnapshotSha256    pgtype.Text
 	SnapshotDigest    pgtype.Text
@@ -513,6 +655,9 @@ func (q *Queries) LockSyncState(ctx context.Context, userID string) (LockSyncSta
 	err := row.Scan(
 		&i.Head,
 		&i.TrimmedThrough,
+		&i.BytesUsed,
+		&i.ProtocolVersion,
+		&i.Generation,
 		&i.SnapshotSeq,
 		&i.SnapshotSha256,
 		&i.SnapshotDigest,
@@ -522,7 +667,6 @@ func (q *Queries) LockSyncState(ctx context.Context, userID string) (LockSyncSta
 }
 
 const markAttachmentOrphaned = `-- name: MarkAttachmentOrphaned :exec
-
 UPDATE attachment
 SET orphaned_at = now()
 WHERE user_id = $1 AND sha256 = $2 AND orphaned_at IS NULL
@@ -533,12 +677,52 @@ type MarkAttachmentOrphanedParams struct {
 	Sha256 string
 }
 
-// ---- 旧快照附件（ADR-0047、审查 V2） ----
 // 旧指针让位时标记旧哈希那一行；这一行已经标记过时保留最早的 orphaned_at，宽限期
 // 因此从第一次让位算起。这一行不存在（字节或索引早就不在）时什么也不做。
 func (q *Queries) MarkAttachmentOrphaned(ctx context.Context, arg MarkAttachmentOrphanedParams) error {
 	_, err := q.db.Exec(ctx, markAttachmentOrphaned, arg.UserID, arg.Sha256)
 	return err
+}
+
+const markUnreferencedAttachmentsOrphaned = `-- name: MarkUnreferencedAttachmentsOrphaned :exec
+UPDATE attachment a
+SET orphaned_at = now()
+WHERE a.user_id = $1
+  AND a.orphaned_at IS NULL
+  AND ($2::text IS NULL OR a.sha256 <> $2::text)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
+`
+
+type MarkUnreferencedAttachmentsOrphanedParams struct {
+	UserID         string
+	SnapshotSha256 pgtype.Text
+}
+
+// 把不在引用集合且不是当前快照指针的已存附件标记 orphaned_at；已经标记过的保留最早时间。
+func (q *Queries) MarkUnreferencedAttachmentsOrphaned(ctx context.Context, arg MarkUnreferencedAttachmentsOrphanedParams) error {
+	_, err := q.db.Exec(ctx, markUnreferencedAttachmentsOrphaned, arg.UserID, arg.SnapshotSha256)
+	return err
+}
+
+const pruneSyncCommitSeenBefore = `-- name: PruneSyncCommitSeenBefore :execrows
+DELETE FROM sync_commit_seen AS s
+USING sync_state AS st
+WHERE s.user_id = st.user_id
+  AND s.seq <= st.trimmed_through
+  AND s.seen_at < $1
+`
+
+// Z14：清理已经超过保留下界（seq <= trimmed_through，即 seq < earliest_seq）且
+// 接收时间早于截止时刻的去重记录；未压缩提交的去重行始终保留。
+func (q *Queries) PruneSyncCommitSeenBefore(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneSyncCommitSeenBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneSyncRefTombstonesBefore = `-- name: PruneSyncRefTombstonesBefore :execrows
@@ -660,47 +844,58 @@ func (q *Queries) RenameSyncDevice(ctx context.Context, arg RenameSyncDevicePara
 
 const resetSyncState = `-- name: ResetSyncState :exec
 UPDATE sync_state
-SET head = 0, trimmed_through = 0,
+SET head = 0, trimmed_through = 0, bytes_used = 0, protocol_version = 0,
+    generation = generation + 1,
     snapshot_seq = NULL, snapshot_sha256 = NULL, snapshot_digest = NULL,
     snapshot_created_at = NULL
 WHERE user_id = $1
 `
 
-// 清空云端数据与删号：head、保留下界与快照指针一起回到初始状态。
+// 清空云端数据与删号：head、保留下界、字节计数、协议版本与快照指针一起回到初始状态，
+// 并把重置代次加一，让其余设备据此识别云端曾被重建。
 func (q *Queries) ResetSyncState(ctx context.Context, userID string) error {
 	_, err := q.db.Exec(ctx, resetSyncState, userID)
 	return err
 }
 
-const setSyncHead = `-- name: SetSyncHead :exec
+const setSyncBytesUsed = `-- name: SetSyncBytesUsed :exec
 UPDATE sync_state
-SET head = $1
+SET bytes_used = $1
 WHERE user_id = $2
 `
 
-type SetSyncHeadParams struct {
-	Head   int64
-	UserID string
+type SetSyncBytesUsedParams struct {
+	BytesUsed int64
+	UserID    string
 }
 
-func (q *Queries) SetSyncHead(ctx context.Context, arg SetSyncHeadParams) error {
-	_, err := q.db.Exec(ctx, setSyncHead, arg.Head, arg.UserID)
+func (q *Queries) SetSyncBytesUsed(ctx context.Context, arg SetSyncBytesUsedParams) error {
+	_, err := q.db.Exec(ctx, setSyncBytesUsed, arg.BytesUsed, arg.UserID)
 	return err
 }
 
-const setSyncTrimmedThrough = `-- name: SetSyncTrimmedThrough :exec
+const setSyncHeadAndBytes = `-- name: SetSyncHeadAndBytes :exec
 UPDATE sync_state
-SET trimmed_through = $1
-WHERE user_id = $2
+SET head = $1,
+    bytes_used = bytes_used + $2,
+    protocol_version = $3
+WHERE user_id = $4
 `
 
-type SetSyncTrimmedThroughParams struct {
-	TrimmedThrough int64
-	UserID         string
+type SetSyncHeadAndBytesParams struct {
+	Head            int64
+	Delta           int64
+	ProtocolVersion int32
+	UserID          string
 }
 
-func (q *Queries) SetSyncTrimmedThrough(ctx context.Context, arg SetSyncTrimmedThroughParams) error {
-	_, err := q.db.Exec(ctx, setSyncTrimmedThrough, arg.TrimmedThrough, arg.UserID)
+func (q *Queries) SetSyncHeadAndBytes(ctx context.Context, arg SetSyncHeadAndBytesParams) error {
+	_, err := q.db.Exec(ctx, setSyncHeadAndBytes,
+		arg.Head,
+		arg.Delta,
+		arg.ProtocolVersion,
+		arg.UserID,
+	)
 	return err
 }
 
@@ -748,6 +943,39 @@ func (q *Queries) SyncActiveMinSyncedSeq(ctx context.Context, arg SyncActiveMinS
 	var floor_seq int64
 	err := row.Scan(&floor_seq)
 	return floor_seq, err
+}
+
+const syncBytesMismatches = `-- name: SyncBytesMismatches :many
+SELECT st.user_id
+FROM sync_state st
+WHERE st.bytes_used <> COALESCE((
+  SELECT sum(
+    pg_column_size(c.changes)::bigint + octet_length(c.action)
+    + octet_length(c.uid) + octet_length(c.device_id) + octet_length(c.kind) + 256
+  )::bigint
+  FROM sync_commit c
+  WHERE c.user_id = st.user_id
+), 0)
+`
+
+func (q *Queries) SyncBytesMismatches(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, syncBytesMismatches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const syncCompactionLimit = `-- name: SyncCompactionLimit :one
@@ -941,7 +1169,8 @@ func (q *Queries) SyncRefs(ctx context.Context, userID string) ([]SyncRefsRow, e
 }
 
 const syncState = `-- name: SyncState :one
-SELECT head, trimmed_through, snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
+SELECT head, trimmed_through, bytes_used, protocol_version, generation,
+  snapshot_seq, snapshot_sha256, snapshot_digest, snapshot_created_at
 FROM sync_state
 WHERE user_id = $1
 `
@@ -949,6 +1178,9 @@ WHERE user_id = $1
 type SyncStateRow struct {
 	Head              int64
 	TrimmedThrough    int64
+	BytesUsed         int64
+	ProtocolVersion   int32
+	Generation        int64
 	SnapshotSeq       pgtype.Int8
 	SnapshotSha256    pgtype.Text
 	SnapshotDigest    pgtype.Text
@@ -961,6 +1193,9 @@ func (q *Queries) SyncState(ctx context.Context, userID string) (SyncStateRow, e
 	err := row.Scan(
 		&i.Head,
 		&i.TrimmedThrough,
+		&i.BytesUsed,
+		&i.ProtocolVersion,
+		&i.Generation,
 		&i.SnapshotSeq,
 		&i.SnapshotSha256,
 		&i.SnapshotDigest,

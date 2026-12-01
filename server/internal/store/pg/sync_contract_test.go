@@ -457,3 +457,152 @@ func TestPostgresPullPageSnapshotIsolation(t *testing.T) {
 		t.Fatalf("压缩后 after=0 应只回 earliest_seq=51 且不返回提交，得到 state=%+v len=%d", state, len(got))
 	}
 }
+
+// TestPostgresSyncBytesUsedAndReconcile 验证 Z13：`Append`、`RegisterSnapshot` 压缩、
+// `Reset` 按增量维护 `sync_state.bytes_used`，且 `ReconcileSyncBytes` 能识别并修正偏差。
+func TestPostgresSyncBytesUsedAndReconcile(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "bytes@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	after := json.RawMessage(`{"text":"hello"}`)
+	mk := func(uid string) syncsvc.Commit {
+		return syncsvc.Commit{
+			Uid: uid, Kind: "write", DeviceId: "d1", SchemaVersion: 35,
+			Actor: "user", Action: "写入", CreatedAt: "2026-12-01 10:00:00",
+			Changes: []syncsvc.Change{{Table: "memory", RowKey: uid, Op: "insert", After: &after}},
+		}
+	}
+	if _, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("b1"), mk("b2"), mk("b3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	wantSum, err := st.q.SyncStorageBytes(ctx, "u1")
+	if err != nil || wantSum <= 0 {
+		t.Fatalf("SyncStorageBytes: %d %v", wantSum, err)
+	}
+	var gotUsed int64
+	if err := st.pool.QueryRow(ctx, `SELECT bytes_used FROM sync_state WHERE user_id = 'u1'`).Scan(&gotUsed); err != nil {
+		t.Fatalf("scan bytes_used: %v", err)
+	}
+	if gotUsed != wantSum {
+		t.Fatalf("追加后 bytes_used=%d 应等于全表汇总 %d", gotUsed, wantSum)
+	}
+
+	// 登记快照压缩前两条，bytes_used 应随 DELETE RETURNING 同步下降。
+	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
+		Seq: 2, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	wantAfterCompact, err := st.q.SyncStorageBytes(ctx, "u1")
+	if err != nil {
+		t.Fatalf("SyncStorageBytes after compact: %v", err)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT bytes_used FROM sync_state WHERE user_id = 'u1'`).Scan(&gotUsed); err != nil {
+		t.Fatalf("scan bytes_used after compact: %v", err)
+	}
+	if gotUsed != wantAfterCompact {
+		t.Fatalf("压缩后 bytes_used=%d 应等于剩余汇总 %d", gotUsed, wantAfterCompact)
+	}
+
+	// 人为注入偏差并验证定期对账能发现与修正。
+	if _, err := st.pool.Exec(ctx, `UPDATE sync_state SET bytes_used = bytes_used + 999 WHERE user_id = 'u1'`); err != nil {
+		t.Fatalf("tamper bytes_used: %v", err)
+	}
+	fixed, err := st.ReconcileSyncBytes(ctx)
+	if err != nil || fixed != 1 {
+		t.Fatalf("ReconcileSyncBytes 应修复 1 个账号，得到 fixed=%d err=%v", fixed, err)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT bytes_used FROM sync_state WHERE user_id = 'u1'`).Scan(&gotUsed); err != nil {
+		t.Fatalf("scan bytes_used after reconcile: %v", err)
+	}
+	if gotUsed != wantAfterCompact {
+		t.Fatalf("对账后 bytes_used=%d 应回到 %d", gotUsed, wantAfterCompact)
+	}
+
+	// Reset 应清零 bytes_used 并推进 generation。
+	if err := st.Reset(ctx, "u1"); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	var gen int64
+	if err := st.pool.QueryRow(ctx, `SELECT bytes_used, generation FROM sync_state WHERE user_id = 'u1'`).Scan(&gotUsed, &gen); err != nil {
+		t.Fatalf("scan after reset: %v", err)
+	}
+	if gotUsed != 0 || gen != 1 {
+		t.Fatalf("Reset 后 bytes_used=%d generation=%d", gotUsed, gen)
+	}
+}
+
+// TestPostgresPruneSeenCommitsAndAssetRefs 验证 Z14 的 sync_commit_seen 按保留下界与 30 天
+// 裁剪，以及 Z11 的引用集合整组替换、孤儿标记与跨账号回收。
+func TestPostgresPruneSeenCommitsAndAssetRefs(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "prune@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	after := json.RawMessage(`{}`)
+	mk := func(uid string) syncsvc.Commit {
+		return syncsvc.Commit{
+			Uid: uid, Kind: "write", DeviceId: "d1", SchemaVersion: 35,
+			Actor: "user", Action: "写入", CreatedAt: "2026-12-01 10:00:00",
+			Changes: []syncsvc.Change{{Table: "memory", RowKey: uid, Op: "insert", After: &after}},
+		}
+	}
+	if _, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("s1"), mk("s2"), mk("s3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	// 将 s1、s3 标旧为 40 天前；压缩只删到 seq 2（保留下界到 3），因此仅 s1 会被清理，
+	// 未被压缩的旧行 s3 与近期行 s2 都必须保留。
+	oldAt := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	if _, err := st.pool.Exec(ctx, `UPDATE sync_commit_seen SET seen_at = $1 WHERE user_id = 'u1' AND uid IN ('s1', 's3')`, oldAt); err != nil {
+		t.Fatalf("age seen_at: %v", err)
+	}
+	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
+		Seq: 2, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	pruned, err := st.PruneSeenCommitsBefore(ctx, time.Now().UTC().Add(-30*24*time.Hour))
+	if err != nil || pruned != 1 {
+		t.Fatalf("应仅删除 1 行已压缩且超 30 天的去重记录，实际 pruned=%d err=%v", pruned, err)
+	}
+	var remaining []string
+	rows, err := st.pool.Query(ctx, `SELECT uid FROM sync_commit_seen WHERE user_id = 'u1' ORDER BY seq`)
+	if err != nil {
+		t.Fatalf("query remaining seen: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u string
+		_ = rows.Scan(&u)
+		remaining = append(remaining, u)
+	}
+	if len(remaining) != 2 || remaining[0] != "s2" || remaining[1] != "s3" {
+		t.Fatalf("保留集合应为 [s2 s3]，实际 %v", remaining)
+	}
+
+	// Z11：上传两份附件并仅引用 sha1，sha2 应被标记 orphaned_at 且在宽限期后进待回收清单。
+	bs := NewBlobStore(st)
+	sha1 := strings.Repeat("1", 64)
+	sha2 := strings.Repeat("2", 64)
+	for _, s := range []string{sha1, sha2} {
+		if err := bs.Save(ctx, "u1", s, 4, strings.NewReader("data")); err != nil {
+			t.Fatalf("save %s: %v", s, err)
+		}
+		if _, err := bs.Reserve(ctx, "u1", s, 4, 0); err != nil {
+			t.Fatalf("reserve %s: %v", s, err)
+		}
+	}
+	if _, err := st.SyncAssets(ctx, "u1", 3, []string{sha1}); err != nil {
+		t.Fatalf("SyncAssets: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE attachment SET orphaned_at = now() - interval '2 days' WHERE user_id = 'u1' AND sha256 = $1`, sha2); err != nil {
+		t.Fatalf("age orphan: %v", err)
+	}
+	list, err := st.OrphanedAttachmentsAllBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
+	if err != nil || len(list) != 1 || list[0].SHA256 != sha2 {
+		t.Fatalf("跨账号到期回收列表应仅含 sha2，得到 %+v err=%v", list, err)
+	}
+}

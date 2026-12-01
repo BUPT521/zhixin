@@ -212,7 +212,8 @@ void main() {
 
     final ready = await defaultAccount.checkServer();
     expect(ready.ready, isTrue);
-    expect(ready.schemaVersion, zhixinSchemaVersion);
+    expect(ready.schemaVersion, zhixinSyncProtocolVersion);
+    expect(ready.backupSchemaVersion, zhixinSchemaVersion);
 
     await defaultAccount.register(
       identifier: 'default@example.com',

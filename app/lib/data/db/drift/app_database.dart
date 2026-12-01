@@ -1,15 +1,36 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../../../domain/rules/schema_version.dart';
 import 'tables.dart';
 
 part 'app_database.g.dart';
 
+/// 在尚未建表的全新库上开启增量空闲页回收，之后随 `PRAGMA incremental_vacuum`
+/// 在线归还页空间而不必整库重建（ADR-0019 / 批 5 Z4）。
+void configureZhixinSqliteDatabase(sqlite.Database db) {
+  final hasTables = db.select(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+    "AND name NOT LIKE 'sqlite_%' LIMIT 1",
+  );
+  if (hasTables.isEmpty) {
+    db.execute('PRAGMA auto_vacuum = INCREMENTAL');
+  }
+}
+
+final Map<Object, void Function()> _databaseCloseHooks = {};
+
+/// 为打开的库实例登记关闭清理回调（目前仅用于释放内存库隔离的临时附件目录）。
+void registerDatabaseCloseHook(Object key, void Function() hook) {
+  _databaseCloseHooks[key] = hook;
+}
+
 /// drift 版的本地库：表结构与索引来自 [tables.dart]，打开时建立外键与 WAL。
 ///
-/// 结构变化仍按 ADR-0002 清空重建，不写迁移函数。采集暂存表与触发器由版本
-/// 引擎在打开后安装，这里负责 26 张基础表与表类上声明的索引。
+/// 主路径的版本升级在打开 drift 之前由升级管线转换到新库，这里保留的重建逻辑
+/// 仅用于没有升级路径的早期版本兜底（ADR-0102）。采集暂存表与触发器由版本
+/// 引擎在打开后安装，这里负责 25 张基础表与表类上声明的索引。
 ///
 /// 仓库层的查询写在 `queries/` 下的 `.drift` 文件里，由 [include] 挂进来：
 /// 表名、列名、参数与结果列的可空性在生成阶段检查（ADR-0011）。
@@ -35,7 +56,6 @@ part 'app_database.g.dart';
     AppMeta,
     LearningGoals,
     AssetObjects,
-    AssetChunks,
     Materials,
     MaterialPages,
     Conversations,
@@ -66,7 +86,8 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// 测试与探针使用；真机由 `NativeDatabase(File)` 打开库文件。
-  AppDatabase.memory() : super(NativeDatabase.memory()) {
+  AppDatabase.memory()
+    : super(NativeDatabase.memory(setup: configureZhixinSqliteDatabase)) {
     openSites[this] = _callSite();
   }
 
@@ -74,6 +95,7 @@ class AppDatabase extends _$AppDatabase {
   Future<void> close() async {
     openSites.remove(this);
     await super.close();
+    _databaseCloseHooks.remove(this)?.call();
   }
 
   @override

@@ -149,6 +149,16 @@ jobs:
           rm -f "$NAME.gz"
           cp -p zhixin-api zhixin-api.prev
           chmod 0755 "$NAME"
+          # Z12：先跑迁移与结构核对（能直接读取数据库连接配置时在替换二进制前完成），
+          # 失败则立即中止部署并保留线上原文件；若由服务进程读 /etc/zhixin/api.env，
+          # 新进程也会在监听前于咨询锁下完成迁移，不通过则 /readyz 失败并自动回滚。
+          if [ -r /etc/zhixin/api.env ]; then
+            if ! (set -a && . /etc/zhixin/api.env && set +a && "./$NAME" migrate); then
+              echo "::error::数据库迁移或表结构核对失败，已中止部署并保留现有可执行文件"
+              rm -f "$NAME"
+              exit 1
+            fi
+          fi
           mv -f "$NAME" zhixin-api
           sudo /usr/bin/systemctl restart zhixin-api
           ready=0

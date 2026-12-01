@@ -46,10 +46,12 @@ typedef MaterialColumns = ({
 /// 用户纠正页内文字时直接更新这一页，旧引用随之失效。添加一页只新增，
 /// 页码已存在时拒绝写入，避免静默覆盖已经校对过的原文。
 class MaterialRepository {
-  MaterialRepository(this._db, {this._clock = systemClock});
+  MaterialRepository(this._db, {this._clock = systemClock, AssetStore? assets})
+    : _assets = assets ?? AssetStore();
 
   final RawDatabase _db;
   final Clock _clock;
+  final AssetStore _assets;
 
   Future<String> create({
     required String title,
@@ -386,11 +388,7 @@ LIMIT ? OFFSET ?
     _checkImportedPages(pages);
     Future<String> save(RawExecutor executor) async {
       if (sourceFile != null) {
-        await AssetStore().putBytes(
-          executor,
-          sourceFile.hash,
-          sourceFile.bytes,
-        );
+        await _assets.putBytes(executor, sourceFile.hash, sourceFile.bytes);
       }
       final materialId = await _create(
         title: title,
@@ -420,7 +418,7 @@ LIMIT ? OFFSET ?
     final hash = await _db.selectGenerated(
       (db) => db.materialFileHash(materialId).getSingleOrNull(),
     );
-    return hash == null ? null : AssetStore().readBytes(_db, hash);
+    return hash == null ? null : _assets.readBytes(_db, hash);
   }
 
   void _checkImportedPages(List<MaterialPageDraft> pages) {

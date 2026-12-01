@@ -665,3 +665,51 @@ func TestResetClearsOrphansAndDevices(t *testing.T) {
 		t.Fatalf("清空之后名册应为空: %+v, %v", devices, err)
 	}
 }
+
+// TestPruneSeenCommitsKeepsUncompactedAndRecent 守住 Z14：只清理 seq <= trimmedThrough
+// 且超过 30 天的去重记录；尚未压缩的旧记录与 30 天内已压缩的记录都保留。
+func TestPruneSeenCommitsKeepsUncompactedAndRecent(t *testing.T) {
+	ctx := context.Background()
+	store, clock := newSnapshotStore()
+	svc := newSnapshotService(store, clock).
+		SetAttachments(fakeAttachments{snapshotSHA: 4096}).
+		SetCompact(true).
+		SetCompactKeep(time.Nanosecond).
+		SetSeenKeep(30 * 24 * time.Hour)
+
+	if _, err := svc.Push(ctx, "u1", 0, []Commit{
+		testCommit("c1", snapshotTestSchema),
+		testCommit("c2", snapshotTestSchema),
+	}, DeviceRoster{}); err != nil {
+		t.Fatalf("push old: %v", err)
+	}
+	*clock = clock.Add(20 * 24 * time.Hour)
+	if _, err := svc.Push(ctx, "u1", 2, []Commit{
+		testCommit("c3", snapshotTestSchema),
+	}, DeviceRoster{}); err != nil {
+		t.Fatalf("push recent: %v", err)
+	}
+	*clock = clock.Add(20 * 24 * time.Hour)
+	// 只压缩到 seq 2；c1（>30天前，已压缩）、c2（>30天前，已压缩）进裁剪范围，
+	// 此时第 40 天：c1/c2 在 t=0（距今 40 天 > 30 天），c3 在 t=20（距今 20 天且未压缩）。
+	// 先推进一笔 c4 并只压缩到 seq 3，使 c3（未超 30 天）处于 trimmedThrough 之内、c4 仍在压缩之外。
+	if _, err := svc.RegisterSnapshot(ctx, "u1", api.SnapshotRegistration{Seq: 3, Sha256: snapshotSHA, Digest: snapshotDigest}); err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	if _, err := svc.Push(ctx, "u1", 3, []Commit{testCommit("c4", snapshotTestSchema)}, DeviceRoster{}); err != nil {
+		t.Fatalf("push c4: %v", err)
+	}
+
+	removed, err := svc.PruneSeenCommits(ctx)
+	if err != nil || removed != 2 {
+		t.Fatalf("应仅裁剪 c1、c2 共 2 条，得到 removed=%d err=%v", removed, err)
+	}
+	// c3 仍在去重表里：重复推送回原序号 3；c4 仍在去重表里：重复推送回原序号 4。
+	res, err := svc.Push(ctx, "u1", 0, []Commit{
+		testCommit("c3", snapshotTestSchema),
+		testCommit("c4", snapshotTestSchema),
+	}, DeviceRoster{})
+	if err != nil || len(res.Seqs) != 2 || res.Seqs[0] != 3 || res.Seqs[1] != 4 {
+		t.Fatalf("保留的去重记录应回原序号 [3 4]，得到 %+v err=%v", res, err)
+	}
+}

@@ -330,3 +330,12 @@ WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(revoked_before);
 -- 对账空库保护：只判断库里是否至少存在一个账号，避免空库或连错库时误移对象存储。
 -- name: HasAnyUser :one
 SELECT EXISTS (SELECT 1 FROM app_user)::boolean;
+
+-- 建库标记核对（Z10）：随建库或首次迁移写入，对象存储对账前必须看到这一行。
+-- name: HasServerInstall :one
+SELECT EXISTS (SELECT 1 FROM server_install WHERE id = 1)::boolean;
+
+-- name: EnsureServerInstall :exec
+INSERT INTO server_install (id, install_id)
+VALUES (1, sqlc.arg(install_id))
+ON CONFLICT (id) DO NOTHING;

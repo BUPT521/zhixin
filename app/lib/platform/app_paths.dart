@@ -44,6 +44,8 @@ class AppPaths {
 
   String get imagesDir => p.join(filesDir, questionImagesDirName);
 
+  String get assetsDir => p.join(filesDir, assetsDirName);
+
   String imagePath(String name) => p.join(imagesDir, name);
 
   /// 数据库里的图片名换成可读文件路径。
@@ -51,6 +53,7 @@ class AppPaths {
 
   Future<void> ensureDirectories() async {
     await Directory(imagesDir).create(recursive: true);
+    await Directory(assetsDir).create(recursive: true);
   }
 }
 

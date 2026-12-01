@@ -53,6 +53,7 @@ var cloudWrites = map[string]CloudWrite{
 	"PUT /v1/blobs/{sha256}":  {Upload: true, RequireVerified: true, Spool: AttachmentSpool},
 	"POST /v1/sync/commits":   {Upload: true, RequireVerified: true},
 	"PUT /v1/sync/snapshot":   {RequireVerified: true},
+	"PUT /v1/sync/assets":     {RequireVerified: true},
 	"PUT /v1/sync/refs":       {RequireVerified: true},
 	"PUT /v1/sync/devices":    {RequireVerified: true},
 	"DELETE /v1/backups/{id}": {},

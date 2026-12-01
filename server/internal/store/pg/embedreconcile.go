@@ -21,6 +21,14 @@ func (c *EmbeddingCache) Reconcile(ctx context.Context, since time.Time) (int, e
 	if !c.reconcileEnabled {
 		return 0, nil
 	}
+	ok, err := c.store.HasInstallMarker(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("pg: 检查建库标记失败: %w", err)
+	}
+	if !ok {
+		c.logger().Warn("skipping object reconcile: install marker missing", slog.String("scope", "embedding_pool"))
+		return 0, nil
+	}
 	rows, err := c.store.q.EmbeddingVectorsCreatedSince(ctx, pgtype.Timestamptz{Time: since, Valid: true})
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取当天写入的嵌入条目失败: %w", err)
@@ -40,6 +48,14 @@ func (c *EmbeddingCache) ReconcileFull(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	log := c.logger()
+	ok, err := c.store.HasInstallMarker(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("pg: 检查建库标记失败: %w", err)
+	}
+	if !ok {
+		log.Warn("skipping object reconcile: install marker missing", slog.String("scope", "embedding_pool"))
+		return 0, nil
+	}
 	rows, err := c.store.q.AllEmbeddingVectors(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取全部嵌入条目失败: %w", err)

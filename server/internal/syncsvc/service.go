@@ -26,6 +26,10 @@ const (
 	// DefaultDeviceActive 是压缩门槛看设备是否活跃、以及设备位置门槛看哪些设备
 	// 的时间窗口（ADR-0047、ADR-0054）。
 	DefaultDeviceActive = 720 * time.Hour
+	// DefaultSeenKeep 是去重表在提交被压缩删除之后继续保留的时间窗口（Z14）。
+	DefaultSeenKeep = 30 * 24 * time.Hour
+	// MaxAssetManifestHashes 是单次同步附件引用清单允许携带的最大哈希条数（Z11）。
+	MaxAssetManifestHashes = 50000
 	// capabilitySnapshot 是唯一的能力名，请求头含它时这台设备记为支持快照
 	// （ADR-0048）。
 	capabilitySnapshot = "snapshot"
@@ -75,6 +79,8 @@ type Service struct {
 	snapshotGrace time.Duration
 	// deviceActive 是压缩门槛看设备是否活跃的时间窗口。
 	deviceActive time.Duration
+	// seenKeep 是去重记录在提交被压缩删除后保留的时间窗口（Z14）。
+	seenKeep time.Duration
 	// now 只用于给快照指针打登记时间与判断设备是否活跃，测试里可以替换。
 	now func() time.Time
 	// log 记录名册写入与旧快照回收的失败：这两件事失败都不影响同步响应。
@@ -91,6 +97,7 @@ func NewService(store Store, schemaVersion int, attachments Attachments) *Servic
 		compactKeep:   DefaultCompactKeep,
 		snapshotGrace: DefaultSnapshotGrace,
 		deviceActive:  DefaultDeviceActive,
+		seenKeep:      DefaultSeenKeep,
 		now:           time.Now,
 		log:           slog.Default(),
 	}
@@ -155,6 +162,14 @@ func (s *Service) SetSnapshotGrace(d time.Duration) *Service {
 func (s *Service) SetDeviceActive(d time.Duration) *Service {
 	if d > 0 {
 		s.deviceActive = d
+	}
+	return s
+}
+
+// SetSeenKeep 设置去重记录超出保留下界后的保留时长（Z14），默认 30 天。
+func (s *Service) SetSeenKeep(d time.Duration) *Service {
+	if d > 0 {
+		s.seenKeep = d
 	}
 	return s
 }
@@ -383,11 +398,20 @@ func (s *Service) RegisterSnapshot(
 	if size <= 0 || size > s.snapshotBytes {
 		return State{}, ErrInvalid
 	}
+	var assetHashes []string
+	if in.AssetHashes != nil {
+		cleaned, ok := sanitizeHashManifest(*in.AssetHashes)
+		if !ok {
+			return State{}, ErrInvalid
+		}
+		assetHashes = cleaned
+	}
 	snap := Snapshot{
-		Seq:       in.Seq,
-		SHA256:    in.Sha256,
-		Digest:    in.Digest,
-		CreatedAt: s.now().UTC(),
+		Seq:         in.Seq,
+		SHA256:      in.Sha256,
+		Digest:      in.Digest,
+		CreatedAt:   s.now().UTC(),
+		AssetHashes: assetHashes,
 	}
 	policy, err := s.compactPolicy(ctx, userID)
 	if err != nil {
@@ -401,6 +425,44 @@ func (s *Service) RegisterSnapshot(
 	// 失败，下一轮登记再试（ADR-0047）。
 	s.reclaimOrphans(ctx, userID)
 	return state, nil
+}
+
+// SyncAssets 上报账号当前仍在引用的全部附件哈希集合（Z11）：核对格式与位置后
+// 整组替换账号的引用集合，清除仍在集合中附件的待回收标记，为未被引用的已存
+// 附件打上 orphaned_at，并顺带回收已经超过宽限期的旧附件以释放配额。
+func (s *Service) SyncAssets(ctx context.Context, userID string, seq int64, rawHashes []string) (State, error) {
+	if seq < 0 {
+		return State{}, ErrInvalid
+	}
+	hashes, ok := sanitizeHashManifest(rawHashes)
+	if !ok {
+		return State{}, ErrInvalid
+	}
+	state, err := s.store.SyncAssets(ctx, userID, seq, hashes)
+	if err != nil {
+		return state, err
+	}
+	s.reclaimOrphans(ctx, userID)
+	return state, nil
+}
+
+func sanitizeHashManifest(raw []string) ([]string, bool) {
+	if len(raw) > MaxAssetManifestHashes {
+		return nil, false
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, h := range raw {
+		if !httpx.ValidSHA256(h) {
+			return nil, false
+		}
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out, true
 }
 
 // reclaimOrphans 回收本账号让位时间早于宽限期的旧快照附件。当前指针的哈希不
@@ -538,16 +600,60 @@ func (s *Service) PruneTombstones(ctx context.Context) (int64, error) {
 	return s.store.PruneTombstonesBefore(ctx, cutoff)
 }
 
-// PruneLoop 在启动时清理一次超过保留窗口的命名版本墓碑，之后每天清理一次。
+// PruneSeenCommits 清理已经超过保留下界且接收时间早于保留窗口的去重记录（Z14）。
+func (s *Service) PruneSeenCommits(ctx context.Context) (int64, error) {
+	cutoff := s.now().UTC().Add(-s.seenKeep)
+	return s.store.PruneSeenCommitsBefore(ctx, cutoff)
+}
+
+// ReclaimExpiredOrphans 跨账号回收已经超过宽限期的待回收附件与索引行（Z11）。
+func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
+	cutoff := s.now().UTC().Add(-s.snapshotGrace)
+	const batchLimit = 500
+	items, err := s.store.OrphanedAttachmentsAllBefore(ctx, cutoff, batchLimit)
+	if err != nil {
+		return 0, err
+	}
+	reclaimed := 0
+	for _, item := range items {
+		if err := s.store.ReclaimOrphan(ctx, item.UserID, item.SHA256); err != nil {
+			s.log.Warn("cannot reclaim expired orphaned attachment",
+				slog.String("user_id", item.UserID), slog.String("sha256", item.SHA256), slog.String("error", err.Error()))
+			continue
+		}
+		reclaimed++
+	}
+	return reclaimed, nil
+}
+
+// PruneLoop 在启动时与之后每天执行一次同步维护清理：命名版本墓碑、已压缩的去重记录（Z14）、
+// 到期未引用附件回收（Z11）以及 sync_state.bytes_used 偏差对账（Z13）。
 func (s *Service) PruneLoop(ctx context.Context, log *slog.Logger) {
 	prune := func() {
-		removed, err := s.PruneTombstones(ctx)
+		removedRefs, err := s.PruneTombstones(ctx)
 		if err != nil {
 			log.Error("prune sync ref tombstones", slog.String("error", err.Error()))
-			return
+		} else if removedRefs > 0 {
+			log.Info("pruned sync ref tombstones", slog.Int64("refs", removedRefs))
 		}
-		if removed > 0 {
-			log.Info("pruned sync ref tombstones", slog.Int64("refs", removed))
+		removedSeen, err := s.PruneSeenCommits(ctx)
+		if err != nil {
+			log.Error("prune sync commit seen", slog.String("error", err.Error()))
+		} else if removedSeen > 0 {
+			log.Info("pruned sync commit seen", slog.Int64("rows", removedSeen))
+		}
+		reclaimed, err := s.ReclaimExpiredOrphans(ctx)
+		if err != nil {
+			log.Error("reclaim expired sync attachments", slog.String("error", err.Error()))
+		} else if reclaimed > 0 {
+			log.Info("reclaimed expired sync attachments", slog.Int("attachments", reclaimed))
+		}
+		if reconciler, ok := s.store.(BytesReconciler); ok {
+			if fixed, err := reconciler.ReconcileSyncBytes(ctx); err != nil {
+				log.Error("reconcile sync state bytes_used", slog.String("error", err.Error()))
+			} else if fixed > 0 {
+				log.Warn("reconciled sync state bytes_used mismatches", slog.Int("accounts", fixed))
+			}
 		}
 	}
 	periodic.Run(ctx, 24*time.Hour, prune)

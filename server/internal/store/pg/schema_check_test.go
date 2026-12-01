@@ -8,17 +8,26 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/store"
 )
 
-// TestParseSchemaReadsEveryTable 核对启动核对能读懂 schema.sql：表数、带约束的表
-// 与旧列都不误读。它不需要数据库，改 schema.sql 时立刻能发现解析失败。
+// TestParseSchemaReadsEveryTable 核对启动核对能读懂 schema.sql：表数、列类型、空性、
+// 默认值、索引与约束（主键、唯一、外键、CHECK）都不误读。它不需要数据库，改
+// schema.sql 时立刻能发现解析失败。
 func TestParseSchemaReadsEveryTable(t *testing.T) {
-	tables, err := parseSchema(store.Schema)
+	spec, err := parseSchema(store.Schema)
 	if err != nil {
 		t.Fatalf("parseSchema: %v", err)
 	}
-	if len(tables) != 32 {
-		t.Fatalf("应有 32 张表，实际 %d", len(tables))
+	if len(spec.tables) != 35 {
+		t.Fatalf("应有 35 张表，实际 %d", len(spec.tables))
 	}
-	columns := strings.Join(tables["session_refresh_used"], ",")
+	colNames := func(table string) []string {
+		tbl := spec.tables[table]
+		out := make([]string, 0, len(tbl.columns))
+		for _, c := range tbl.columns {
+			out = append(out, c.name)
+		}
+		return out
+	}
+	columns := strings.Join(colNames("session_refresh_used"), ",")
 	if !strings.Contains(columns, "replaced_refresh_hash") {
 		t.Fatalf("session_refresh_used 没读出 replaced_refresh_hash: %s", columns)
 	}
@@ -26,11 +35,35 @@ func TestParseSchemaReadsEveryTable(t *testing.T) {
 		t.Fatalf("session_refresh_used 读出了已经删除的 replaced_access_hash: %s", columns)
 	}
 	// 约束写在两个空格之后，不能被当成列名。
-	if strings.Contains(strings.Join(tables["sync_commit"], ","), "primary") {
-		t.Fatalf("sync_commit 的 PRIMARY KEY 被当成了列: %v", tables["sync_commit"])
+	if strings.Contains(strings.Join(colNames("sync_commit"), ","), "primary") {
+		t.Fatalf("sync_commit 的 PRIMARY KEY 被当成了列: %v", colNames("sync_commit"))
 	}
-	if len(tables["nowpay_charge"]) == 0 {
+	nowpayTbl := spec.tables["nowpay_charge"]
+	if nowpayTbl == nil || len(nowpayTbl.columns) == 0 {
 		t.Fatal("nowpay_charge 没有读出列")
+	}
+	// 验证 CHECK 约束、外键与索引均被准确解析（Z12）。
+	checkBlob := strings.Join(nowpayTbl.checks, " | ")
+	if !strings.Contains(checkBlob, "abandoned") {
+		t.Fatalf("nowpay_charge CHECK 约束未读出 abandoned: %s", checkBlob)
+	}
+	if len(nowpayTbl.fks) != 1 || nowpayTbl.fks[0].refTable != "app_user" || nowpayTbl.fks[0].onDelete != "n" {
+		t.Fatalf("nowpay_charge 外键解析异常: %+v", nowpayTbl.fks)
+	}
+	if len(spec.indexes) < 20 {
+		t.Fatalf("schema.sql 应至少读出 20 条索引定义，实际 %d", len(spec.indexes))
+	}
+	var seenRetry, seenSeenAt bool
+	for _, idx := range spec.indexes {
+		if idx.name == "nowpay_charge_retry_idx" && idx.partial && !idx.unique {
+			seenRetry = true
+		}
+		if idx.name == "sync_commit_seen_by_seen_at" && idx.table == "sync_commit_seen" {
+			seenSeenAt = true
+		}
+	}
+	if !seenRetry || !seenSeenAt {
+		t.Fatalf("未读出预期索引: retry=%v seen_at=%v", seenRetry, seenSeenAt)
 	}
 }
 
@@ -81,4 +114,72 @@ func TestCheckSchemaRejectsExtraRequiredColumn(t *testing.T) {
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("有默认值之后 CheckSchema 仍报错: %v", err)
 	}
+}
+
+// TestCheckSchemaRejectsTypeNullabilityDefaultIndexAndConstraints 验证 Z12 扩展后的
+// 启动核对：列类型、可空性、默认值、索引与约束（外键、CHECK）漂移时均拒绝启动。
+func TestCheckSchemaRejectsTypeNullabilityDefaultIndexAndConstraints(t *testing.T) {
+	t.Run("type_and_nullability", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE backup ALTER COLUMN size DROP NOT NULL`); err != nil {
+			t.Fatalf("drop not null: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "可空性") {
+			t.Fatalf("可空性变化应拒绝: %v", err)
+		}
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE backup ALTER COLUMN size SET NOT NULL, ALTER COLUMN size TYPE TEXT USING size::text`); err != nil {
+			t.Fatalf("alter type: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "类型不一致") {
+			t.Fatalf("列类型变化应拒绝: %v", err)
+		}
+	})
+
+	t.Run("default", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE sync_state ALTER COLUMN bytes_used DROP DEFAULT`); err != nil {
+			t.Fatalf("drop default: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "默认值") {
+			t.Fatalf("缺少默认值应拒绝: %v", err)
+		}
+	})
+
+	t.Run("index", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `DROP INDEX nowpay_charge_retry_idx`); err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "nowpay_charge_retry_idx") {
+			t.Fatalf("缺索引应拒绝: %v", err)
+		}
+	})
+
+	t.Run("check_constraint", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE nowpay_charge DROP CONSTRAINT nowpay_charge_status_check`); err != nil {
+			t.Fatalf("drop check: %v", err)
+		}
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE nowpay_charge ADD CONSTRAINT nowpay_charge_status_check CHECK (status IN ('pending', 'processing', 'succeeded', 'failed'))`); err != nil {
+			t.Fatalf("add narrow check: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "CHECK") {
+			t.Fatalf("CHECK 缺少取值 abandoned 时应拒绝: %v", err)
+		}
+	})
+
+	t.Run("foreign_key", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE backup DROP CONSTRAINT backup_user_id_fkey`); err != nil {
+			t.Fatalf("drop fk: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "外键") {
+			t.Fatalf("缺外键应拒绝: %v", err)
+		}
+	})
 }

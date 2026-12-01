@@ -29,6 +29,14 @@ class ServerProblem implements Exception {
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
 
+  /// 云端同步日志属于旧协议版本：需要以本机为新基线重建云端同步序列（ADR-0102）。
+  bool get isSchemaRebaselineRequired =>
+      isConflict && extra['reason'] == 'schema_rebaseline';
+
+  /// 服务端返回的旧同步序列协议版本；缺失时为 0。
+  int get rebaselineLogSchemaVersion =>
+      (extra['log_schema_version'] as num?)?.toInt() ?? 0;
+
   /// 拉取位置落在已经压缩的区间：客户端要按快照重新克隆（ADR-0043）。
   bool get isHistoryCompacted => status == 410 || code == 'history_compacted';
 
@@ -495,17 +503,25 @@ class SyncRefRow {
   bool get isDeleted => deletedAt != null;
 }
 
-/// 服务端的就绪状态与它接受的客户端 schema 版本。
+/// 服务端的就绪状态与它接受的客户端协议与结构版本。
 class ServerReady {
-  const ServerReady({required this.ready, required this.schemaVersion});
+  const ServerReady({
+    required this.ready,
+    required this.schemaVersion,
+    this.backupSchemaVersion,
+  });
 
   factory ServerReady.fromJson(Map<String, Object?> json) => ServerReady(
     ready: json['status'] == 'ready',
     schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 0,
+    backupSchemaVersion: (json['backup_schema_version'] as num?)?.toInt(),
   );
 
   final bool ready;
   final int schemaVersion;
+
+  /// 服务端当前接受的整库备份客户端库版本（ADR-0102）；旧版服务端省略时为空。
+  final int? backupSchemaVersion;
 }
 
 /// 服务端序列的最新位置、保留下界、压缩开关与当前快照。
@@ -513,6 +529,8 @@ class ServerHead {
   const ServerHead({
     required this.head,
     required this.schemaVersion,
+    this.logSchemaVersion = 0,
+    this.generation = 0,
     this.earliestSeq = 1,
     this.compact = false,
     this.snapshot,
@@ -521,6 +539,8 @@ class ServerHead {
   factory ServerHead.fromJson(Map<String, Object?> json) => ServerHead(
     head: (json['head'] as num?)?.toInt() ?? 0,
     schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 0,
+    logSchemaVersion: (json['log_schema_version'] as num?)?.toInt() ?? 0,
+    generation: (json['generation'] as num?)?.toInt() ?? 0,
     earliestSeq: (json['earliest_seq'] as num?)?.toInt() ?? 1,
     compact: json['compact'] == true,
     snapshot: _snapshotOf(json['snapshot']),
@@ -528,6 +548,12 @@ class ServerHead {
 
   final int head;
   final int schemaVersion;
+
+  /// 云端当前提交序列使用的同步协议版本；序列为空时为 0（ADR-0102）。
+  final int logSchemaVersion;
+
+  /// 云端提交序列的重置代次；每次清空重建加一（ADR-0102）。
+  final int generation;
 
   /// 保留下界：第一条仍然可以拉取的序号，没有删除过提交时为 1。
   final int earliestSeq;

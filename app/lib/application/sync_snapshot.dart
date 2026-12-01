@@ -396,25 +396,27 @@ extension SyncSnapshotFlow on SyncService {
   /// 内容刚登记过、以及服务端已经有这个附件时都跳过；409 表示服务端已有更新的
   /// 快照（或正在清除云端数据），放弃本次；其他失败只记诊断，不影响这一轮同步
   /// 的结果。
-  Future<void> _registerSnapshotQuietly({
+  Future<bool> _registerSnapshotQuietly({
     required int serverHead,
     required ServerSnapshot? knownSnapshot,
     required bool compact,
     required String deviceId,
   }) async {
-    if (!compact) return;
+    if (!compact) return false;
     try {
-      if (serverHead <= 0) return;
-      if (_pulledSkipped > 0 || _knownDigestMismatch) return;
+      if (serverHead <= 0) return false;
+      if (_pulledSkipped > 0 || _knownDigestMismatch) return false;
       final pushed = await _pushedPosition();
-      if ((await revisions.commitsAfter(pushed)).isNotEmpty) return;
-      if (knownSnapshot != null && knownSnapshot.seq >= serverHead) return;
+      if ((await revisions.commitsAfter(pushed)).isNotEmpty) return false;
+      if (knownSnapshot != null && knownSnapshot.seq >= serverHead) {
+        return false;
+      }
       final remoteHead = await account.call(
         (client, token) => client.head(token, deviceId: deviceId),
       );
       if (remoteHead.snapshot != null &&
           remoteHead.snapshot!.seq >= serverHead) {
-        return;
+        return false;
       }
       final head = await engine.headId(database.raw);
       final headCommit = await engine.commitById(database.raw, head);
@@ -423,11 +425,14 @@ extension SyncSnapshotFlow on SyncService {
         headCommitDigest: headCommit?.stateDigest,
       );
       // 本机表与 HEAD 记录的摘要对不上说明有绕过提交的写入，这份状态不作为快照。
-      if (built == null) return;
+      if (built == null) return false;
       final bytes = built.bytes;
       final hash = built.hash;
       final digest = built.digest;
-      if (hash == _lastSnapshotHash) return;
+      if (hash == _lastSnapshotHash) return false;
+      final assetHashes = (await engine.allReferencedAssetHashes(
+        database.raw,
+      )).toList()..sort();
       _ensureIdentity();
       final exists = await account.call(
         (client, token) => client.blobExists(token, hash),
@@ -444,19 +449,24 @@ extension SyncSnapshotFlow on SyncService {
           seq: serverHead,
           sha256: hash,
           digest: digest,
+          assetHashes: assetHashes,
           deviceId: deviceId,
         ),
       );
       _lastSnapshotHash = hash;
+      _lastAssetManifestKey = _assetManifestSignature(serverHead, assetHashes);
+      return true;
     } on ServerProblem catch (error) {
       if (error.isConflict) {
         // 409：服务端已有更新的快照，或者账号正在清除云端数据；这次放弃，
         // 下一轮同步按当时的位置重新判断。
-        return;
+        return false;
       }
       recordFailure(error, StackTrace.current, kind: 'cloud_sync_snapshot');
+      return false;
     } catch (error, stack) {
       recordFailure(error, stack, kind: 'cloud_sync_snapshot');
+      return false;
     }
   }
 }

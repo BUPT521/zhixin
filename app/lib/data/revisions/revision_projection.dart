@@ -1068,6 +1068,68 @@ mixin RevisionProjectionMixin {
       kind: 'initial',
       projection: targetProjection,
     );
+    await deleteRows(
+      txn,
+      'app_meta',
+      where: 'key = ?',
+      whereArgs: [revisionAutoRetentionFromKey],
+    );
+    self._autoRetentionFrom = null;
+    await self._clearContext(txn);
+    return commit;
+  }
+
+  /// 升级本地库结构后在新库里写入单条 `import` 基线提交与 `initial` 检查点。
+  ///
+  /// 供启动时的本地 schema 升级流水线调用：新库尚未记录历史，只把转换后的
+  /// 投影按整库装入并保留 `table_digests`，不写逐行变更明细（ADR-0102）。
+  Future<RevisionCommit> writeUpgradeBaseline(
+    RawExecutor txn,
+    Projection targetProjection, {
+    int commitId = 1,
+    required int generation,
+    required String action,
+    String actor = 'system',
+  }) async {
+    await updateRow(txn, 'revision_state', {
+      'active_commit': null,
+      'capturing': 0,
+      'suppress': 1,
+    }, where: 'id = 1');
+    await self._replaceProjection(txn, targetProjection);
+    await self._verifyProjection(txn, targetProjection);
+    await deleteRows(txn, 'revision_asset_ref');
+    await deleteRows(txn, 'revision_checkpoint');
+    await deleteRows(txn, 'revision_change');
+    await deleteRows(txn, 'revision_commit');
+    await RevisionShadows(txn).clear();
+    final stateDigest = revisionStateDigest(targetProjection);
+    final tableDigests = revisionTableDigests(targetProjection);
+    final commit = await self._appendCommit(
+      txn,
+      CommitDraft(
+        id: commitId,
+        parentId: null,
+        generation: generation,
+        actor: actor,
+        action: action,
+        kind: RevisionKind.import,
+        changes: const [],
+        stateDigest: stateDigest,
+        tableDigests: tableDigests,
+      ),
+    );
+    await updateRow(txn, 'revision_state', {
+      'next_commit': commitId + 1,
+      'head_commit_id': commitId,
+      'table_digests_json': jsonEncode(tableDigests),
+    }, where: 'id = 1');
+    await self._writeCheckpoint(
+      txn,
+      commitId: commitId,
+      kind: 'initial',
+      projection: targetProjection,
+    );
     await self._clearContext(txn);
     return commit;
   }
@@ -1217,7 +1279,7 @@ mixin RevisionProjectionMixin {
   Future<Set<String>> _currentAssetHashes(RawExecutor executor) async {
     final worker = isolateWorkerOf(executor);
     if (worker != null) return worker.currentAssetHashes();
-    return AssetStore.hashesInProjection(await self.readProjection(executor));
+    return AssetStore.currentHashes(executor);
   }
 
   Future<int> _writeCheckpoint(

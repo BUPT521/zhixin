@@ -811,6 +811,18 @@ func (failingSyncStore) PruneTombstonesBefore(context.Context, time.Time) (int64
 	return 0, errors.New("database is down")
 }
 
+func (failingSyncStore) SyncAssets(context.Context, string, int64, []string) (syncsvc.State, error) {
+	return syncsvc.State{}, errors.New("database is down")
+}
+
+func (failingSyncStore) OrphanedAttachmentsAllBefore(context.Context, time.Time, int) ([]syncsvc.OrphanedAttachment, error) {
+	return nil, errors.New("database is down")
+}
+
+func (failingSyncStore) PruneSeenCommitsBefore(context.Context, time.Time) (int64, error) {
+	return 0, errors.New("database is down")
+}
+
 func TestInternalErrorsAreProblems(t *testing.T) {
 	cfg, err := config.Load(func(key string) string {
 		return map[string]string{

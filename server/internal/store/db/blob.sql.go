@@ -93,7 +93,8 @@ const insertAttachment = `-- name: InsertAttachment :execrows
 
 INSERT INTO attachment (user_id, sha256, size)
 VALUES ($1, $2, $3)
-ON CONFLICT (user_id, sha256) DO NOTHING
+ON CONFLICT (user_id, sha256) DO UPDATE
+SET orphaned_at = NULL
 `
 
 type InsertAttachmentParams struct {
@@ -106,7 +107,7 @@ type InsertAttachmentParams struct {
 //
 // 字节在对象存储里，这里只记“这个账号有这份内容、占多少字节”。账号总量配额按
 // 它求和。参数一律用 sqlc.arg(名字)，与 backup.sql 的约定相同。
-// 幂等写入：同一账号相同内容已经有一行时保持原样，上传用它建立首次的索引行。
+// 幂等写入：同一账号相同内容已经有一行时清除待回收标记，重新激活这一行。
 func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertAttachment, arg.UserID, arg.Sha256, arg.Size)
 	if err != nil {

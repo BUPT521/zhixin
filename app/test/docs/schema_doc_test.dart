@@ -40,12 +40,19 @@ void main() {
   });
 
   test('01 开头的数据版本与客户端常量一致', () {
-    final match = RegExp(r'当前结构为 schema (\d+)').firstMatch(doc);
-    expect(match, isNotNull, reason: '01 开头没有写“当前结构为 schema N”');
+    final schemaMatch = RegExp(r'当前结构为 schema (\d+)').firstMatch(doc);
+    expect(schemaMatch, isNotNull, reason: '01 开头没有写“当前结构为 schema N”');
     expect(
-      int.parse(match!.group(1)!),
+      int.parse(schemaMatch!.group(1)!),
       zhixinSchemaVersion,
       reason: '01 的版本号与 zhixinSchemaVersion 不一致',
+    );
+    final syncMatch = RegExp(r'同步协议为 v(\d+)').firstMatch(doc);
+    expect(syncMatch, isNotNull, reason: '01 开头没有写“同步协议为 vN”');
+    expect(
+      int.parse(syncMatch!.group(1)!),
+      zhixinSyncProtocolVersion,
+      reason: '01 的同步协议版本号与 zhixinSyncProtocolVersion 不一致',
     );
   });
 

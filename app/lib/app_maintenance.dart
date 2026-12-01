@@ -37,6 +37,9 @@ class AppMaintenance {
     try {
       await AttachmentStore(filesDir: _composition.paths.filesDir)
           .cleanupUnreferenced(_composition.db);
+      await _composition.gate.shared(
+        () => _composition.engine.assets.collectOrphanFiles(_composition.db),
+      );
     } catch (error, stack) {
       _composition.crashLog.record(error, stack, kind: 'cleanup_attachments');
     }

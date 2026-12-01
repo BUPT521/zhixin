@@ -14,6 +14,7 @@ class SyncState {
     this.syncedAt,
     this.digestMismatch = false,
     this.differentTables = const [],
+    this.logGeneration,
   });
 
   factory SyncState.fromJson(Map<String, Object?> json) => SyncState(
@@ -24,6 +25,7 @@ class SyncState {
     differentTables: (json['different_tables'] as List? ?? const [])
         .whereType<String>()
         .toList(),
+    logGeneration: (json['log_generation'] as num?)?.toInt(),
   );
 
   final String userId;
@@ -40,16 +42,21 @@ class SyncState {
   final bool digestMismatch;
   final List<String> differentTables;
 
+  /// 最近一轮同步已知的云端提交序列代次；服务端清空重建后代次前进（ADR-0102）。
+  final int? logGeneration;
+
   SyncState copyWith({
     DateTime? syncedAt,
     bool? digestMismatch,
     List<String>? differentTables,
+    int? logGeneration,
   }) => SyncState(
     userId: userId,
     serverOrigin: serverOrigin,
     syncedAt: syncedAt ?? this.syncedAt,
     digestMismatch: digestMismatch ?? this.digestMismatch,
     differentTables: differentTables ?? this.differentTables,
+    logGeneration: logGeneration ?? this.logGeneration,
   );
 
   Map<String, Object?> toJson() => {
@@ -58,6 +65,7 @@ class SyncState {
     'synced_at': syncedAt?.toUtc().toIso8601String(),
     'digest_mismatch': digestMismatch,
     if (differentTables.isNotEmpty) 'different_tables': differentTables,
+    if (logGeneration != null) 'log_generation': logGeneration,
   };
 }
 

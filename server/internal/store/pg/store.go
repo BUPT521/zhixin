@@ -27,7 +27,6 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/retention"
-	"github.com/BUPT521/zhixin/server/internal/store"
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
@@ -111,15 +110,6 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // Close 关闭连接池。
 func (s *Store) Close() { s.pool.Close() }
-
-// ApplySchema 在空库上按 schema.sql 建表；库已有表时保持原样。
-func (s *Store) ApplySchema(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, store.Schema)
-	if err != nil {
-		return fmt.Errorf("pg: 建表失败: %w", err)
-	}
-	return nil
-}
 
 // ---- auth.Store ----
 

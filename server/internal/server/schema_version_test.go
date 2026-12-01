@@ -8,25 +8,34 @@ import (
 	"testing"
 )
 
-// TestClientSchemaVersionMatchesDocs 守住服务端接受的客户端版本与 01 开头的
-// 数据结构版本一致。docs/01 是数据结构的唯一真相，客户端常量与
-// ClientSchemaVersion 各自跟着它走；两边任何一侧漏改，同步与备份都会在线上
-// 才暴露，所以这里在 CI 里直接比对。
+// TestClientSchemaVersionMatchesDocs 守住服务端接受的同步协议版本、客户端库结构
+// 版本与 docs/01 开头写明的版本号一致（ADR-0102）。
 func TestClientSchemaVersionMatchesDocs(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "docs", "01-ER数据模型.md")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("读取 %s：%v", path, err)
 	}
-	match := regexp.MustCompile(`当前结构为 schema (\d+)`).FindSubmatch(raw)
-	if match == nil {
+	schemaMatch := regexp.MustCompile(`当前结构为 schema (\d+)`).FindSubmatch(raw)
+	if schemaMatch == nil {
 		t.Fatal("01 开头没有写“当前结构为 schema N”")
 	}
-	documented, err := strconv.Atoi(string(match[1]))
+	documentedSchema, err := strconv.Atoi(string(schemaMatch[1]))
 	if err != nil {
-		t.Fatalf("解析 01 的版本号：%v", err)
+		t.Fatalf("解析 01 的库结构版本号：%v", err)
 	}
-	if documented != ClientSchemaVersion {
-		t.Fatalf("01 是 schema %d，ClientSchemaVersion 是 %d，两边要一起改", documented, ClientSchemaVersion)
+	if documentedSchema != ClientSchemaVersion {
+		t.Fatalf("01 是 schema %d，ClientSchemaVersion 是 %d，两边要一起改", documentedSchema, ClientSchemaVersion)
+	}
+	syncMatch := regexp.MustCompile(`同步协议为 v(\d+)`).FindSubmatch(raw)
+	if syncMatch == nil {
+		t.Fatal("01 开头没有写“同步协议为 vN”")
+	}
+	documentedSync, err := strconv.Atoi(string(syncMatch[1]))
+	if err != nil {
+		t.Fatalf("解析 01 的同步协议版本号：%v", err)
+	}
+	if documentedSync != SyncProtocolVersion {
+		t.Fatalf("01 同步协议是 v%d，SyncProtocolVersion 是 %d，两边要一起改", documentedSync, SyncProtocolVersion)
 	}
 }
