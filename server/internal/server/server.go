@@ -38,7 +38,7 @@ import (
 // ClientSchemaVersion is the client data schema this server accepts for
 // sync commits and backups. It must equal the schema number at the top of
 // docs/01; both sides move together and old versions are rejected (ADR-0002).
-const ClientSchemaVersion = 34
+const ClientSchemaVersion = 33
 
 // RetentionStore 既写入活跃数据（公开上报与鉴权中间件），也读取管理后台的
 // 留存视图。PostgreSQL 与内存两种实现都满足，装配处因此不用做类型断言。
@@ -130,11 +130,9 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 	} else {
 		payments = nowpay.NewDisabledHandler(log, cfg.RateLimitKeys, cfg.LLM.TokensPerPoint)
 	}
-	// PostgreSQL owns metadata, while backups, attachments and the embedding
-	// pool share the object store for their bytes. Account deletion must remove
-	// those objects too.
+	// PostgreSQL owns metadata, while backups and attachments share the object
+	// store for their bytes. Account deletion must remove those objects too.
 	blobStore := pg.NewBlobStore(db)
-	cacheStore := pg.NewEmbeddingCache(db)
 	return Stores{
 		Auth:          db,
 		Sync:          db,
@@ -144,11 +142,11 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 		Usage:         db,
 		payments:      payments,
 		Catalog:       db,
-		Cache:         cacheStore,
+		Cache:         pg.NewEmbeddingCache(db),
 		Feedback:      db,
 		Retention:     db,
 		Objects:       objects,
-		DeleteAccount: DeleteAccountData(db.DeleteUserObjects, blobStore.DeleteUser, cacheStore.DeleteUser),
+		DeleteAccount: DeleteAccountData(db.DeleteUserObjects, blobStore.DeleteUser),
 		Ready: func(ctx context.Context) error {
 			if err := db.Ping(ctx); err != nil {
 				return err
@@ -400,13 +398,6 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 		go authSvc.PruneLoop(ctx, st.Auth, log)
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
-		// 嵌入池的对账：每小时只比当天写入的范围，全量列举放在每周（ADR-0030
-		// 实施方案第 5 节第 7 条）。进程内的内存实现没有对象存储，因此只在实现
-		// 提供这两个方法时启动。
-		if cache, ok := st.Cache.(embeddingCacheReconciler); ok {
-			go reconcileEmbeddingCacheHourly(ctx, cache, cfg.Location, log)
-			go reconcileEmbeddingCacheWeekly(ctx, cache, log)
-		}
 	}
 
 	// 外层顺序从外到内：先分配 request_id 并回写响应头，再记访问日志（401/404/429

@@ -54,32 +54,19 @@ type Backup struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
-type EmbeddingCacheGeneration struct {
+type EmbeddingCache struct {
 	UserID     string
-	Generation int64
-}
-
-type EmbeddingCacheLink struct {
-	UserID    string
-	Model     string
-	TextHash  string
-	CreatedAt pgtype.Timestamptz
-}
-
-type EmbeddingCacheUsage struct {
-	Day    pgtype.Date
-	Model  string
-	Hits   int64
-	Writes int64
-}
-
-type EmbeddingVector struct {
 	Model      string
 	TextHash   string
 	Dim        int32
-	Bytes      int64
+	Vector     []byte
 	CreatedAt  pgtype.Timestamptz
 	LastUsedAt pgtype.Timestamptz
+}
+
+type EmbeddingCacheGeneration struct {
+	UserID     string
+	Generation int64
 }
 
 type Feedback struct {

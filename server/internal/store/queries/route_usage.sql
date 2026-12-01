@@ -44,18 +44,3 @@ SELECT day, kind, model, provider_id, upstream_model,
   first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
 FROM llm_route_usage
 WHERE day BETWEEN sqlc.arg(from_day) AND sqlc.arg(to_day);
-
--- name: AddEmbeddingCacheUsage :exec
--- 嵌入池的查找命中与写入按自然日与模型累加，和路由用量同一个出口（ADR-0030
--- 实施方案第 5 节第 8 条）。
-INSERT INTO embedding_cache_usage (day, model, hits, writes)
-VALUES (sqlc.arg(day), sqlc.arg(model), sqlc.arg(hits), sqlc.arg(writes))
-ON CONFLICT (day, model) DO UPDATE SET
-  hits = embedding_cache_usage.hits + EXCLUDED.hits,
-  writes = embedding_cache_usage.writes + EXCLUDED.writes;
-
--- name: ListEmbeddingCacheUsage :many
-SELECT day, model, hits, writes
-FROM embedding_cache_usage
-WHERE day BETWEEN sqlc.arg(from_day) AND sqlc.arg(to_day)
-ORDER BY day, model;

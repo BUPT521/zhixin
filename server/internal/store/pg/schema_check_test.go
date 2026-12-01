@@ -15,8 +15,8 @@ func TestParseSchemaReadsEveryTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseSchema: %v", err)
 	}
-	if len(tables) != 32 {
-		t.Fatalf("应有 32 张表，实际 %d", len(tables))
+	if len(tables) != 30 {
+		t.Fatalf("应有 30 张表，实际 %d", len(tables))
 	}
 	columns := strings.Join(tables["session_refresh_used"], ",")
 	if !strings.Contains(columns, "replaced_refresh_hash") {

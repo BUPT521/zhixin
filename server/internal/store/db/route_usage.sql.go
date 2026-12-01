@@ -11,33 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const addEmbeddingCacheUsage = `-- name: AddEmbeddingCacheUsage :exec
-INSERT INTO embedding_cache_usage (day, model, hits, writes)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (day, model) DO UPDATE SET
-  hits = embedding_cache_usage.hits + EXCLUDED.hits,
-  writes = embedding_cache_usage.writes + EXCLUDED.writes
-`
-
-type AddEmbeddingCacheUsageParams struct {
-	Day    pgtype.Date
-	Model  string
-	Hits   int64
-	Writes int64
-}
-
-// 嵌入池的查找命中与写入按自然日与模型累加，和路由用量同一个出口（ADR-0030
-// 实施方案第 5 节第 8 条）。
-func (q *Queries) AddEmbeddingCacheUsage(ctx context.Context, arg AddEmbeddingCacheUsageParams) error {
-	_, err := q.db.Exec(ctx, addEmbeddingCacheUsage,
-		arg.Day,
-		arg.Model,
-		arg.Hits,
-		arg.Writes,
-	)
-	return err
-}
-
 const addRouteUsage = `-- name: AddRouteUsage :exec
 INSERT INTO llm_route_usage (
   day, kind, model, provider_id, upstream_model,
@@ -130,43 +103,6 @@ func (q *Queries) AddRouteUsage(ctx context.Context, arg AddRouteUsageParams) er
 		arg.FailoverCachedReports,
 	)
 	return err
-}
-
-const listEmbeddingCacheUsage = `-- name: ListEmbeddingCacheUsage :many
-SELECT day, model, hits, writes
-FROM embedding_cache_usage
-WHERE day BETWEEN $1 AND $2
-ORDER BY day, model
-`
-
-type ListEmbeddingCacheUsageParams struct {
-	FromDay pgtype.Date
-	ToDay   pgtype.Date
-}
-
-func (q *Queries) ListEmbeddingCacheUsage(ctx context.Context, arg ListEmbeddingCacheUsageParams) ([]EmbeddingCacheUsage, error) {
-	rows, err := q.db.Query(ctx, listEmbeddingCacheUsage, arg.FromDay, arg.ToDay)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []EmbeddingCacheUsage{}
-	for rows.Next() {
-		var i EmbeddingCacheUsage
-		if err := rows.Scan(
-			&i.Day,
-			&i.Model,
-			&i.Hits,
-			&i.Writes,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listRouteUsage = `-- name: ListRouteUsage :many

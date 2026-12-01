@@ -483,62 +483,30 @@ CREATE TABLE llm_route (
 );
 CREATE INDEX llm_route_provider ON llm_route(provider_id);
 
--- 共享嵌入池：一段文本在同一个对外模型下只存一份元数据，原文与向量各存一个
--- 对象，键是 chunks/<文本哈希> 与 embeddings/<对外模型>/<哈希前两位>/<文本哈希>
--- （ADR-0030 决定第 3 条）。检索索引由客户端维护，服务端只承担“模型与文本到
--- 向量”这一层；池是派生数据，可以从业务库与嵌入服务重建，不进入数据包与整库
--- 备份，字节不进关系库（8 GiB 压在系统盘上会占掉两成，还会被每日 pg_dump
--- 复制十四天，见该 ADR 的替代方案）。
---
--- 主键是模型与文本哈希，不含账号：同一个模型与同一段文本算出的向量与谁先算
--- 无关，公共教材因此只付一次嵌入费用。dim 是向量的分量数，向量本体是对象存储
--- 里的 FP16；bytes 是这一条对应的原文与向量两个对象的字节合计，实例级上限按
--- 它求和（见 ZHIXIN_LLM_EMBEDDING_CACHE_BYTES）。写入重复时 ON CONFLICT DO
--- NOTHING，已经算过的向量保持原值；命中时同一条语句更新 last_used_at，上限按
--- 它淘汰最久未用的条目。
-CREATE TABLE embedding_vector (
+-- 嵌入向量缓存：按账号、对外模型与文本哈希保存已经算过的向量（ADR-0030）。
+-- 检索索引由客户端维护，服务端只承担“模型与文本到向量”这一层；缓存是派生数据，
+-- 可以从业务库与嵌入服务重建，不进入数据包与整库备份。向量是小端序 FP16，dim
+-- 是分量数，长度由 CHECK 与 dim 绑定。只给自动同步开启、且这次是索引刷新的嵌入
+-- 请求写入；每账号的字节上限由 ZHIXIN_LLM_EMBEDDING_CACHE_BYTES 控制，写入之后
+-- 按 last_used_at 删除最久未用的行，命中时同一条语句更新 last_used_at。
+CREATE TABLE embedding_cache (
+  user_id       TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   model         TEXT NOT NULL,                     -- 对外模型名
   text_hash     TEXT NOT NULL CHECK (text_hash ~ '^[0-9a-f]{64}$'),
   dim           INTEGER NOT NULL CHECK (dim BETWEEN 1 AND 8192),
-  bytes         BIGINT NOT NULL CHECK (bytes >= 0), -- 原文对象与向量对象的字节合计
+  vector        BYTEA NOT NULL CHECK (octet_length(vector) = dim * 2),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_used_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (model, text_hash)
-);
--- 实例级上限淘汰按 last_used_at 取最久未用的条目，不按账号过滤。
-CREATE INDEX embedding_vector_by_used ON embedding_vector(last_used_at);
-
--- 账号与池里条目的链接：哪个账号存过哪一段文本。主键按账号、模型与文本哈希，
--- 删号时随外键级联；查找按池返回、不查这张表，它只服务于删除与回收：先删链接，
--- 再删没有任何链接的元数据行与两类对象，只被一个账号用过的片段因此同时回收，
--- 被别的账号用过的那一行保留（ADR-0030 决定第 3 条）。
-CREATE TABLE embedding_cache_link (
-  user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  model       TEXT NOT NULL,
-  text_hash   TEXT NOT NULL CHECK (text_hash ~ '^[0-9a-f]{64}$'),
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, model, text_hash)
 );
--- 清除一个账号的数据之后回收只被它用过的条目，按 (model, text_hash) 查链接。
-CREATE INDEX embedding_cache_link_by_vector ON embedding_cache_link(model, text_hash);
+-- 上限清理按账号与 last_used_at 扫，命中时按批更新 last_used_at。
+CREATE INDEX embedding_cache_by_user_used ON embedding_cache(user_id, last_used_at);
+-- 管理后台删除模型或改变维度时按模型删除：全表扫描，不再为它单建索引（审查 V5）。
 
--- 嵌入池的清除代次：清空云端数据时加一，之前发出的嵌入请求即使之后才写回来，
--- 也因为代次对不上而被丢弃（ADR-0037）。比较的对象是链接：元数据可以与别的
--- 账号共用，代次只决定这次请求能不能写链接。账号删除时随外键级联。
+-- 嵌入向量缓存的清除代次：清空云端数据时加一，之前发出的嵌入请求即使之后才写
+-- 缓存，也因为代次对不上而被丢弃（ADR-0037）。账号删除时随外键级联。
 CREATE TABLE embedding_cache_generation (
   user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
   generation  BIGINT NOT NULL DEFAULT 0
-);
-
--- 嵌入池按自然日与对外模型汇总的查找命中与写入计数（ADR-0030 实施方案第 5 节
--- 第 8 条）。它和路由用量同一个出口：后台能看出命中比例，重建慢时能分辨是没
--- 命中还是对象存储慢。只记录数字，不含账号、文本与哈希；与实例用量一样不与账号
--- 关联，删号与清空云端数据都不减少它。
-CREATE TABLE embedding_cache_usage (
-  day     DATE NOT NULL,                          -- ZHIXIN_TIMEZONE 下的自然日
-  model   TEXT NOT NULL,                          -- 对外模型名
-  hits    BIGINT NOT NULL DEFAULT 0,
-  writes  BIGINT NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, model)
 );
 

@@ -38,7 +38,7 @@ void main() {
       hasLength(12),
       reason: '采集表 12 张：记忆使用统计 memory_usage 参与采集，local_memory_use 是本机缓冲',
     );
-    expect(schemaTableNames(), hasLength(26), reason: 'schema 34 共 26 张表');
+    expect(schemaTableNames(), hasLength(26), reason: 'schema 33 共 26 张表');
     final classified = {
       ...versionedTableNames,
       ...revisionMetadataTables,
