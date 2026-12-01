@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -119,12 +120,22 @@ func (c *EmbeddingCache) Lookup(ctx context.Context, model string, hashes []stri
 	}
 	out := make([]llmproxy.CachedVector, 0, len(rows))
 	var gone []vectorKey
+	var touch []string
+	touchBefore := time.Now().UTC().Add(-24 * time.Hour)
 	for i, r := range results {
 		if r.gone {
 			gone = append(gone, vectorKey{model, rows[i].TextHash})
 			continue
 		}
 		out = append(out, llmproxy.CachedVector{Hash: rows[i].TextHash, Dim: r.dim, Vector: r.vec})
+		if rows[i].LastUsedAt.Valid && rows[i].LastUsedAt.Time.Before(touchBefore) {
+			touch = append(touch, rows[i].TextHash)
+		}
+	}
+	if len(touch) > 0 {
+		if err := c.store.q.TouchEmbeddingVectors(ctx, db.TouchEmbeddingVectorsParams{Model: model, Hashes: touch}); err != nil {
+			return out, fmt.Errorf("pg: 更新嵌入最近使用时间失败: %w", err)
+		}
 	}
 	if len(gone) > 0 {
 		if err := c.forget(ctx, gone); err != nil {

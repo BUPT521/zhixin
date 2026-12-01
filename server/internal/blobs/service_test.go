@@ -105,3 +105,50 @@ func TestServicePutDuplicateSHADoesNotDoubleCount(t *testing.T) {
 		t.Fatalf("another account must not be limited: %v", err)
 	}
 }
+
+type cancelSaveStore struct {
+	*ObjectStore
+	cancel          context.CancelFunc
+	releaseCtxErr   error
+	releaseDeadline bool
+	released        bool
+}
+
+func (s *cancelSaveStore) Save(context.Context, string, string, int64, io.Reader) error {
+	s.cancel()
+	return errors.New("client disconnected")
+}
+
+func (s *cancelSaveStore) Release(ctx context.Context, userID, sha string, size int64) error {
+	s.released = true
+	s.releaseCtxErr = ctx.Err()
+	_, s.releaseDeadline = ctx.Deadline()
+	return s.ObjectStore.Release(ctx, userID, sha, size)
+}
+
+// TestServicePutReleasesQuotaWhenRequestCanceled 守住 Z14 第一项：请求上下文被取消
+// 导致 Save 失败时，Release 仍收到未取消且带超时的上下文并删掉预留索引，配额归零。
+func TestServicePutReleasesQuotaWhenRequestCanceled(t *testing.T) {
+	reqCtx, cancel := context.WithCancel(context.Background())
+	base := NewStore(objectstore.NewMemory())
+	store := &cancelSaveStore{ObjectStore: base, cancel: cancel}
+	svc := NewService(store, 1<<20).SetAccountBytes(1024)
+
+	err := svc.Put(reqCtx, "u1", shaA, 6, bytes.NewReader(bytes.Repeat([]byte("a"), 6)))
+	if err == nil {
+		t.Fatal("save failure must return error")
+	}
+	if !store.released {
+		t.Fatal("Release must be called when Save fails")
+	}
+	if store.releaseCtxErr != nil {
+		t.Fatalf("Release context must not inherit request cancellation: %v", store.releaseCtxErr)
+	}
+	if !store.releaseDeadline {
+		t.Fatal("Release context must have a bounded timeout")
+	}
+	used, usedErr := base.Used(context.Background(), "u1")
+	if usedErr != nil || used != 0 {
+		t.Fatalf("quota must be released back to 0, got %d (err %v)", used, usedErr)
+	}
+}

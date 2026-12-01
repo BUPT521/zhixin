@@ -16,6 +16,8 @@ import (
 const (
 	// ActiveKeepDays 是匿名活跃数据的保留天数，见 ADR-0019 第 4 条。
 	ActiveKeepDays = 180
+	// UserActiveKeepDays 是登录账号活跃数据的保留天数，覆盖 28 日留存与年度回看。
+	UserActiveKeepDays = 400
 	// DayLayout 是服务端表示自然日的唯一格式。写入时按它落库，读取时按它把日期
 	// 转回 time.Time，后台视图直接使用日期值，不再把格式化后的字符串解析一遍。
 	DayLayout = "2006-01-02"
@@ -37,6 +39,8 @@ type Store interface {
 	MarkUserActive(ctx context.Context, userID, day string) error
 	// PruneInstallsBefore 删除日期早于 before 的匿名活跃行，before 为 YYYY-MM-DD。
 	PruneInstallsBefore(ctx context.Context, before string) error
+	// PruneUsersBefore 删除日期早于 before 的登录账号活跃行，before 为 YYYY-MM-DD。
+	PruneUsersBefore(ctx context.Context, before string) error
 }
 
 // MemoryStore 把活跃数据留在进程内存里，用于本地开发与测试。
@@ -74,6 +78,18 @@ func (m *MemoryStore) PruneInstallsBefore(_ context.Context, before string) erro
 	for key := range m.installs {
 		if key[1] < before {
 			delete(m.installs, key)
+		}
+	}
+	return nil
+}
+
+// PruneUsersBefore 删除日期早于 before 的登录账号活跃行。
+func (m *MemoryStore) PruneUsersBefore(_ context.Context, before string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key := range m.users {
+		if key[1] < before {
+			delete(m.users, key)
 		}
 	}
 	return nil

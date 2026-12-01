@@ -398,6 +398,7 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 
 	if !setup {
 		go authSvc.PruneLoop(ctx, st.Auth, log)
+		go syncSvc.PruneLoop(ctx, log)
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
 		// 嵌入池的对账：每小时只比当天写入的范围，全量列举放在每周（ADR-0030

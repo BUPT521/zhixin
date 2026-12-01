@@ -111,13 +111,14 @@ VALUES (
   sqlc.arg(access_expires), sqlc.arg(refresh_expires)
 );
 
--- 建会话之前锁住账号行：同一账号的并发登录在锁上串行，先删最旧再插入，会话
--- 数不会因为并发而超上限。锁的是一行账号，不同账号互不影响。
+-- 建会话与预留附件之前锁住账号行：FOR NO KEY UPDATE 与同行的另一把锁互斥，
+-- 但不阻塞子表（session、attachment、sync_commit 等）插入外键检查取 KEY SHARE。
+-- 账号主键 id 不会修改，因此不需要 FOR UPDATE。
 -- name: LockUser :one
-SELECT id FROM app_user WHERE id = sqlc.arg(id) FOR UPDATE;
+SELECT id FROM app_user WHERE id = sqlc.arg(id) FOR NO KEY UPDATE;
 
 -- name: LockUserPassword :one
-SELECT password_hash FROM app_user WHERE id = sqlc.arg(id) FOR UPDATE;
+SELECT password_hash FROM app_user WHERE id = sqlc.arg(id) FOR NO KEY UPDATE;
 
 -- 只保留最新的 keep 条会话，更旧的删掉。排序带上 id，创建时间相同时结果稳定。
 -- name: DeleteOldestSessions :exec

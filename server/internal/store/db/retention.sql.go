@@ -188,8 +188,19 @@ DELETE FROM install_active
 WHERE day < $1::date
 `
 
-// 按保留期删除匿名活跃。登录账号的活跃数据很小，不随匿名数据一起清理。
+// 按保留期删除匿名活跃。
 func (q *Queries) PruneInstallActiveBefore(ctx context.Context, before pgtype.Date) error {
 	_, err := q.db.Exec(ctx, pruneInstallActiveBefore, before)
+	return err
+}
+
+const pruneUserActiveBefore = `-- name: PruneUserActiveBefore :exec
+DELETE FROM user_active
+WHERE day < $1::date
+`
+
+// 登录账号的活跃保留 400 天，覆盖 28 日留存与年度回看。
+func (q *Queries) PruneUserActiveBefore(ctx context.Context, before pgtype.Date) error {
+	_, err := q.db.Exec(ctx, pruneUserActiveBefore, before)
 	return err
 }

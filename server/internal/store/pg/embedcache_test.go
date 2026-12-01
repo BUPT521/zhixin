@@ -322,3 +322,49 @@ func TestPostgresEmbeddingPoolReconcile(t *testing.T) {
 		t.Fatalf("全量对账不应误删正常的条目：%d %v", len(rows), err)
 	}
 }
+
+// TestPostgresEmbeddingPoolLookupSkipsRecentTimestampUpdate 守住 Z14 第三项：一天内
+// 命中的条目不再写 last_used_at，超过一天的条目会更新，且两者都正常返回。
+func TestPostgresEmbeddingPoolLookupSkipsRecentTimestampUpdate(t *testing.T) {
+	st := newTestStore(t)
+	cache := NewEmbeddingCache(st)
+	cache.SetEmbeddingCacheLimit(1 << 20)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "touch@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	hRecent, hOld := cacheHash(11), cacheHash(12)
+	if err := cache.Put(ctx, "u1", "m", []llmproxy.CachedVector{
+		cacheItem(hRecent, "recent", 2, 1),
+		cacheItem(hOld, "old", 2, 2),
+	}, 0); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	recentAt := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond)
+	oldAt := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
+	if _, err := st.pool.Exec(ctx, `UPDATE embedding_vector SET last_used_at = $1 WHERE model = 'm' AND text_hash = $2`, recentAt, hRecent); err != nil {
+		t.Fatalf("set recent: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE embedding_vector SET last_used_at = $1 WHERE model = 'm' AND text_hash = $2`, oldAt, hOld); err != nil {
+		t.Fatalf("set old: %v", err)
+	}
+
+	rows, err := cache.Lookup(ctx, "m", []string{hRecent, hOld})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("lookup 应同时返回新旧两条: %d %v", len(rows), err)
+	}
+
+	var gotRecent, gotOld time.Time
+	if err := st.pool.QueryRow(ctx, `SELECT last_used_at FROM embedding_vector WHERE model = 'm' AND text_hash = $1`, hRecent).Scan(&gotRecent); err != nil {
+		t.Fatalf("read recent: %v", err)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT last_used_at FROM embedding_vector WHERE model = 'm' AND text_hash = $1`, hOld).Scan(&gotOld); err != nil {
+		t.Fatalf("read old: %v", err)
+	}
+	if !gotRecent.UTC().Equal(recentAt) {
+		t.Fatalf("一天内命中的条目不应更新 last_used_at: got %v, want %v", gotRecent, recentAt)
+	}
+	if !gotOld.After(oldAt.Add(time.Hour)) {
+		t.Fatalf("超过一天命中的条目应更新 last_used_at: got %v, old %v", gotOld, oldAt)
+	}
+}

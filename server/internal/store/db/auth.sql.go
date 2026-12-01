@@ -643,11 +643,12 @@ func (q *Queries) ListAccounts(ctx context.Context, arg ListAccountsParams) ([]A
 }
 
 const lockUser = `-- name: LockUser :one
-SELECT id FROM app_user WHERE id = $1 FOR UPDATE
+SELECT id FROM app_user WHERE id = $1 FOR NO KEY UPDATE
 `
 
-// 建会话之前锁住账号行：同一账号的并发登录在锁上串行，先删最旧再插入，会话
-// 数不会因为并发而超上限。锁的是一行账号，不同账号互不影响。
+// 建会话与预留附件之前锁住账号行：FOR NO KEY UPDATE 与同行的另一把锁互斥，
+// 但不阻塞子表（session、attachment、sync_commit 等）插入外键检查取 KEY SHARE。
+// 账号主键 id 不会修改，因此不需要 FOR UPDATE。
 func (q *Queries) LockUser(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRow(ctx, lockUser, id)
 	var id_2 string
@@ -656,7 +657,7 @@ func (q *Queries) LockUser(ctx context.Context, id string) (string, error) {
 }
 
 const lockUserPassword = `-- name: LockUserPassword :one
-SELECT password_hash FROM app_user WHERE id = $1 FOR UPDATE
+SELECT password_hash FROM app_user WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockUserPassword(ctx context.Context, id string) (string, error) {

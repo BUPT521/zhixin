@@ -158,6 +158,9 @@ func (failingStore) MarkUserActive(context.Context, string, string) error {
 func (failingStore) PruneInstallsBefore(context.Context, string) error {
 	return errors.New("db down")
 }
+func (failingStore) PruneUsersBefore(context.Context, string) error {
+	return errors.New("db down")
+}
 
 func TestReportReportsStoreFailure(t *testing.T) {
 	c := newTestServer(t, failingStore{}, nil)

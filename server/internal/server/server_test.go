@@ -803,6 +803,10 @@ func (failingSyncStore) PutRef(context.Context, string, syncsvc.Ref) (syncsvc.Re
 	return syncsvc.Ref{}, errors.New("database is down")
 }
 
+func (failingSyncStore) PruneTombstonesBefore(context.Context, time.Time) (int64, error) {
+	return 0, errors.New("database is down")
+}
+
 func TestInternalErrorsAreProblems(t *testing.T) {
 	cfg, err := config.Load(func(key string) string {
 		return map[string]string{

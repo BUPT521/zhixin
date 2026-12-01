@@ -15,9 +15,14 @@ INSERT INTO user_active (user_id, day)
 VALUES (sqlc.arg(user_id), sqlc.arg(day)::date)
 ON CONFLICT (user_id, day) DO NOTHING;
 
--- 按保留期删除匿名活跃。登录账号的活跃数据很小，不随匿名数据一起清理。
+-- 按保留期删除匿名活跃。
 -- name: PruneInstallActiveBefore :exec
 DELETE FROM install_active
+WHERE day < sqlc.arg(before)::date;
+
+-- 登录账号的活跃保留 400 天，覆盖 28 日留存与年度回看。
+-- name: PruneUserActiveBefore :exec
+DELETE FROM user_active
 WHERE day < sqlc.arg(before)::date;
 
 -- 管理后台的留存视图从这里读。区间下界由服务层按请求天数与保留期算出；两张表

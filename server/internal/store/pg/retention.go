@@ -32,14 +32,22 @@ func (s *Store) MarkUserActive(ctx context.Context, userID, day string) error {
 	})
 }
 
-// PruneInstallsBefore 删除保留期之外的匿名活跃。登录账号的活跃不在这里清理：
-// 它随账号删除级联，行数也很小。
+// PruneInstallsBefore 删除保留期之外的匿名活跃。
 func (s *Store) PruneInstallsBefore(ctx context.Context, before string) error {
 	date, err := pgDate(before)
 	if err != nil {
 		return err
 	}
 	return s.q.PruneInstallActiveBefore(ctx, date)
+}
+
+// PruneUsersBefore 删除保留期之外的登录账号活跃。
+func (s *Store) PruneUsersBefore(ctx context.Context, before string) error {
+	date, err := pgDate(before)
+	if err != nil {
+		return err
+	}
+	return s.q.PruneUserActiveBefore(ctx, date)
 }
 
 // DailyInstallActive 按自然日汇总匿名安装数。区间只影响读取，判断自然日的时区

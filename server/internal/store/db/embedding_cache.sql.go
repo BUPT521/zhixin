@@ -442,11 +442,10 @@ func (q *Queries) InsertEmbeddingVectors(ctx context.Context, arg InsertEmbeddin
 
 const lookupEmbeddingVectors = `-- name: LookupEmbeddingVectors :many
 
-UPDATE embedding_vector
-SET last_used_at = now()
+SELECT text_hash, dim, bytes, last_used_at
+FROM embedding_vector
 WHERE model = $1
   AND text_hash = ANY($2::text[])
-RETURNING text_hash, dim, bytes
 `
 
 type LookupEmbeddingVectorsParams struct {
@@ -455,9 +454,10 @@ type LookupEmbeddingVectorsParams struct {
 }
 
 type LookupEmbeddingVectorsRow struct {
-	TextHash string
-	Dim      int32
-	Bytes    int64
+	TextHash   string
+	Dim        int32
+	Bytes      int64
+	LastUsedAt pgtype.Timestamptz
 }
 
 // 共享嵌入池（internal/store/schema.sql 的 embedding_vector 与
@@ -466,8 +466,9 @@ type LookupEmbeddingVectorsRow struct {
 // 池按模型与文本哈希建键，不含账号：查找按池返回，链接表只服务于删除与回收。
 // 向量本体与原文在对象存储里，这里只存元数据与字节数；参数一律用 sqlc.arg(名字)，
 // 同一个名字在一句里出现多次也只绑一次，哈希按数组批量传入。
-// 命中时同一条语句更新 last_used_at：查找与“最近使用”只花一次往返，实例级上限
-// 淘汰时刚命中的条目排在后面。不按账号过滤，别的账号存过的同一段文本也命中。
+// 查找只读元数据；命中是否需要刷新 last_used_at 由调用方按一天粒度判断，一天内
+// 重复命中不再发 UPDATE，避免每次命中写一次库与 WAL。不按账号过滤，别的账号存过的
+// 同一段文本也命中。
 func (q *Queries) LookupEmbeddingVectors(ctx context.Context, arg LookupEmbeddingVectorsParams) ([]LookupEmbeddingVectorsRow, error) {
 	rows, err := q.db.Query(ctx, lookupEmbeddingVectors, arg.Model, arg.Hashes)
 	if err != nil {
@@ -477,7 +478,12 @@ func (q *Queries) LookupEmbeddingVectors(ctx context.Context, arg LookupEmbeddin
 	items := []LookupEmbeddingVectorsRow{}
 	for rows.Next() {
 		var i LookupEmbeddingVectorsRow
-		if err := rows.Scan(&i.TextHash, &i.Dim, &i.Bytes); err != nil {
+		if err := rows.Scan(
+			&i.TextHash,
+			&i.Dim,
+			&i.Bytes,
+			&i.LastUsedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -549,4 +555,23 @@ func (q *Queries) RemainingEmbeddingTexts(ctx context.Context, hashes []string) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const touchEmbeddingVectors = `-- name: TouchEmbeddingVectors :exec
+UPDATE embedding_vector
+SET last_used_at = now()
+WHERE model = $1
+  AND text_hash = ANY($2::text[])
+  AND last_used_at < now() - interval '1 day'
+`
+
+type TouchEmbeddingVectorsParams struct {
+	Model  string
+	Hashes []string
+}
+
+// 只在 last_used_at 早于一天前时更新，按天粒度维护淘汰顺序，避免热路径写放大。
+func (q *Queries) TouchEmbeddingVectors(ctx context.Context, arg TouchEmbeddingVectorsParams) error {
+	_, err := q.db.Exec(ctx, touchEmbeddingVectors, arg.Model, arg.Hashes)
+	return err
 }

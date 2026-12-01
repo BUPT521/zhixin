@@ -234,6 +234,9 @@ type Store interface {
 	// revive the name; it returns the existing tombstone. ErrRefLimit is
 	// returned when a new name would exceed the per-account limit.
 	PutRef(ctx context.Context, userID string, ref Ref) (Ref, error)
+	// PruneTombstonesBefore deletes named-ref tombstones whose deleted_at is
+	// older than before, returning the number of removed rows.
+	PruneTombstonesBefore(ctx context.Context, before time.Time) (int64, error)
 }
 
 // AppendResult 是一次推送的结果：调用之后的 head，以及与请求逐条对应的序号。
@@ -832,6 +835,22 @@ func (m *MemoryStore) Reset(_ context.Context, userID string) error {
 	defer m.mu.Unlock()
 	delete(m.logs, userID)
 	return nil
+}
+
+// PruneTombstonesBefore 删除 deleted_at 早于 before 的命名版本墓碑。
+func (m *MemoryStore) PruneTombstonesBefore(_ context.Context, before time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var removed int64
+	for _, l := range m.logs {
+		for name, ref := range l.refs {
+			if !ref.DeletedAt.IsZero() && ref.DeletedAt.Before(before) {
+				delete(l.refs, name)
+				removed++
+			}
+		}
+	}
+	return removed, nil
 }
 
 // Validate checks the shape of a commit, not its business meaning: the server

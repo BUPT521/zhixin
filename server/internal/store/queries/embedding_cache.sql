@@ -6,13 +6,21 @@
 -- 同一个名字在一句里出现多次也只绑一次，哈希按数组批量传入。
 
 -- name: LookupEmbeddingVectors :many
--- 命中时同一条语句更新 last_used_at：查找与“最近使用”只花一次往返，实例级上限
--- 淘汰时刚命中的条目排在后面。不按账号过滤，别的账号存过的同一段文本也命中。
+-- 查找只读元数据；命中是否需要刷新 last_used_at 由调用方按一天粒度判断，一天内
+-- 重复命中不再发 UPDATE，避免每次命中写一次库与 WAL。不按账号过滤，别的账号存过的
+-- 同一段文本也命中。
+SELECT text_hash, dim, bytes, last_used_at
+FROM embedding_vector
+WHERE model = sqlc.arg(model)
+  AND text_hash = ANY(sqlc.arg(hashes)::text[]);
+
+-- name: TouchEmbeddingVectors :exec
+-- 只在 last_used_at 早于一天前时更新，按天粒度维护淘汰顺序，避免热路径写放大。
 UPDATE embedding_vector
 SET last_used_at = now()
 WHERE model = sqlc.arg(model)
   AND text_hash = ANY(sqlc.arg(hashes)::text[])
-RETURNING text_hash, dim, bytes;
+  AND last_used_at < now() - interval '1 day';
 
 -- name: InsertEmbeddingVectors :exec
 -- 重复写入不覆盖已有的条目：同一段文本已经算过的向量保持原值，池里不会出现同一

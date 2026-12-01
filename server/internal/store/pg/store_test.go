@@ -20,6 +20,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/retention"
+	"github.com/BUPT521/zhixin/server/internal/store/db"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
@@ -1498,5 +1499,76 @@ func TestPostgresCatalog(t *testing.T) {
 	}
 	if err := st.DeleteModel(ctx, "zhixin-embed"); !errors.Is(err, llmproxy.ErrNotFound) {
 		t.Fatalf("重复删除应返回 ErrNotFound，得到 %v", err)
+	}
+}
+
+// TestPostgresLockUserDoesNotBlockForeignKeyInsert 守住 Z14 第二项：LockUser 与
+// LockUserPassword 使用 FOR NO KEY UPDATE 后，事务一锁住账号行期间，事务二向引用
+// app_user 的子表（session）插入仍能获取 KEY SHARE，不会被锁阻塞。
+func TestPostgresLockUserDoesNotBlockForeignKeyInsert(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "lock@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	tx1, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx1: %v", err)
+	}
+	defer func() { _ = tx1.Rollback(ctx) }()
+	if _, err := st.q.WithTx(tx1).LockUser(ctx, "u1"); err != nil {
+		t.Fatalf("LockUser: %v", err)
+	}
+
+	tx2, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx2: %v", err)
+	}
+	defer func() { _ = tx2.Rollback(ctx) }()
+	if _, err := tx2.Exec(ctx, `SET LOCAL lock_timeout = '1s'`); err != nil {
+		t.Fatalf("set lock_timeout: %v", err)
+	}
+	expires, err := pgTime(time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("pgTime: %v", err)
+	}
+	if err := st.q.WithTx(tx2).CreateSession(ctx, db.CreateSessionParams{
+		ID:             "s1",
+		UserID:         "u1",
+		DeviceName:     "phone",
+		AccessHash:     "a1",
+		RefreshHash:    "r1",
+		AccessExpires:  expires,
+		RefreshExpires: expires,
+	}); err != nil {
+		t.Fatalf("LockUser 不应阻塞子表外键插入: %v", err)
+	}
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatalf("commit tx2: %v", err)
+	}
+}
+
+// TestPostgresPruneUserActiveBefore 守住 Z14 第四项：user_active 按保留日期清理，
+// 边界当天及之后的记录保留。
+func TestPostgresPruneUserActiveBefore(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "userprune@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	for _, day := range []string{"2025-10-13", "2025-10-14", "2026-11-18"} {
+		if err := st.MarkUserActive(ctx, "u1", day); err != nil {
+			t.Fatalf("mark %s: %v", day, err)
+		}
+	}
+	if err := st.PruneUsersBefore(ctx, "2025-10-14"); err != nil {
+		t.Fatalf("prune users: %v", err)
+	}
+	var count int
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM user_active WHERE user_id = $1`, "u1").Scan(&count); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("保留期外的一行应被删除，留下 2 行，得到 %d", count)
 	}
 }

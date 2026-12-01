@@ -103,14 +103,18 @@ func (s *Service) hashInstall(raw string) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// Prune 按配置时区算出保留期的起点，删除更早的匿名活跃。单独导出是为了让
-// 启动与每日清理共用同一段计算。
+// Prune 按配置时区算出保留期的起点，删除更早的匿名活跃与登录账号活跃。单独导出
+// 是为了让启动与每日清理共用同一段计算。
 func Prune(ctx context.Context, store Store, loc *time.Location, now time.Time) error {
 	if loc == nil {
 		loc = time.UTC
 	}
-	before := dayOf(now.AddDate(0, 0, -ActiveKeepDays), loc)
-	return store.PruneInstallsBefore(ctx, before)
+	installBefore := dayOf(now.AddDate(0, 0, -ActiveKeepDays), loc)
+	if err := store.PruneInstallsBefore(ctx, installBefore); err != nil {
+		return err
+	}
+	userBefore := dayOf(now.AddDate(0, 0, -UserActiveKeepDays), loc)
+	return store.PruneUsersBefore(ctx, userBefore)
 }
 
 // PruneLoop 在启动时清理一次，之后每天清理一次，直到 ctx 结束。进程重启不会

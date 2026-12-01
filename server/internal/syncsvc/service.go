@@ -12,6 +12,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+	"github.com/BUPT521/zhixin/server/internal/periodic"
 )
 
 const (
@@ -513,4 +514,26 @@ func NormalizeRefName(raw string) (string, bool) {
 // 状态；账号与整库备份不受影响，规则在这里而不是处理器里。
 func (s *Service) Reset(ctx context.Context, userID string) error {
 	return s.store.Reset(ctx, userID)
+}
+
+// PruneTombstones 清理超过两倍设备活跃窗口的命名版本墓碑，避免墓碑无限累积；
+// 窗口之内保留，确保离线旧设备上线后不会把已经删除的名字重新写回。
+func (s *Service) PruneTombstones(ctx context.Context) (int64, error) {
+	cutoff := s.now().UTC().Add(-2 * s.deviceActive)
+	return s.store.PruneTombstonesBefore(ctx, cutoff)
+}
+
+// PruneLoop 在启动时清理一次超过保留窗口的命名版本墓碑，之后每天清理一次。
+func (s *Service) PruneLoop(ctx context.Context, log *slog.Logger) {
+	prune := func() {
+		removed, err := s.PruneTombstones(ctx)
+		if err != nil {
+			log.Error("prune sync ref tombstones", slog.String("error", err.Error()))
+			return
+		}
+		if removed > 0 {
+			log.Info("pruned sync ref tombstones", slog.Int64("refs", removed))
+		}
+	}
+	periodic.Run(ctx, 24*time.Hour, prune)
 }

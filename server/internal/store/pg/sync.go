@@ -646,6 +646,15 @@ func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syn
 	return refFromRow(row.Name, row.CommitUid, row.Note, row.UpdatedAt.Time, row.DeletedAt), nil
 }
 
+// PruneTombstonesBefore 删除 deleted_at 早于 before 的命名版本墓碑。
+func (s *Store) PruneTombstonesBefore(ctx context.Context, before time.Time) (int64, error) {
+	cutoff, err := pgTime(before)
+	if err != nil {
+		return 0, err
+	}
+	return s.q.PruneSyncRefTombstonesBefore(ctx, cutoff)
+}
+
 // refFromRow 把库里的一行命名版本转成 syncsvc 的类型；deleted_at 为空表示名字仍然
 // 有效。
 func refFromRow(name, commitUID, note string, updatedAt time.Time, deletedAt pgtype.Timestamptz) syncsvc.Ref {

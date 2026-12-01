@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
+
+const releaseTimeout = 5 * time.Second
 
 // Service owns the attachment rules that are not HTTP-level: the per-account
 // total limit and account scoping. The handler deals with HTTP, the content hash
@@ -45,7 +48,11 @@ func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data 
 		return err
 	}
 	if err := s.store.Save(ctx, userID, sha, size, data); err != nil {
-		if releaseErr := s.store.Release(ctx, userID, sha, size); releaseErr != nil {
+		// 客户端断开时请求上下文已取消，回滚预留必须脱离请求生命周期并设独立超时，
+		// 避免 Stat/DeleteAttachment 被取消导致索引行与配额永久残留。
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+		defer cancel()
+		if releaseErr := s.store.Release(releaseCtx, userID, sha, size); releaseErr != nil {
 			// 回滚也失败时把两个错误一起上报：调用方看到 500，日志里能看出
 			// 配额可能多算了一点，由下一次上传或清理收敛。
 			return errors.Join(err, fmt.Errorf("blobs: 回滚附件配额失败: %w", releaseErr))

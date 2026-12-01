@@ -104,6 +104,35 @@ func TestPruneRemovesOnlyRowsOutsideKeepWindow(t *testing.T) {
 	}
 }
 
+func TestPruneRemovesUserActiveAfterKeepWindow(t *testing.T) {
+	store := NewMemoryStore()
+	svc := newTestService(store, "a")
+	ctx := context.Background()
+	// 2026-11-18 往前 400 天是 2025-10-14。
+	if err := store.MarkUserActive(ctx, "u1", "2025-10-13"); err != nil {
+		t.Fatalf("seed old: %v", err)
+	}
+	if err := store.MarkUserActive(ctx, "u1", "2025-10-14"); err != nil {
+		t.Fatalf("seed edge: %v", err)
+	}
+	if err := store.MarkUserActive(ctx, "u1", "2026-11-18"); err != nil {
+		t.Fatalf("seed fresh: %v", err)
+	}
+
+	if err := svc.Prune(ctx); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if got := store.userDayCount(); got != 2 {
+		t.Fatalf("保留期外的一行应被删除，留下 2 行，得到 %d", got)
+	}
+	if _, ok := store.users[[2]string{"u1", "2025-10-13"}]; ok {
+		t.Fatal("2025-10-13 应被删除")
+	}
+	if _, ok := store.users[[2]string{"u1", "2025-10-14"}]; !ok {
+		t.Fatal("保留期起点当天不应被删除")
+	}
+}
+
 func TestRecordUserActiveWritesOncePerDay(t *testing.T) {
 	store := NewMemoryStore()
 	svc := newTestService(store, "a")

@@ -454,6 +454,22 @@ func (q *Queries) MarkAttachmentOrphaned(ctx context.Context, arg MarkAttachment
 	return err
 }
 
+const pruneSyncRefTombstonesBefore = `-- name: PruneSyncRefTombstonesBefore :execrows
+DELETE FROM sync_ref
+WHERE deleted_at IS NOT NULL
+  AND deleted_at < $1
+`
+
+// 清理超过窗口的命名版本墓碑（窗口取 ZHIXIN_SYNC_DEVICE_ACTIVE 的两倍），避免
+// 墓碑无限累积；窗口之内保留，旧设备上线后不会把已删名字写回来。
+func (q *Queries) PruneSyncRefTombstonesBefore(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneSyncRefTombstonesBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const putSyncRefWithinLimit = `-- name: PutSyncRefWithinLimit :one
 INSERT INTO sync_ref (user_id, name, commit_uid, note, updated_at, deleted_at)
 SELECT $1, $2, $3, $4,
