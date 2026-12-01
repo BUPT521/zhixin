@@ -2,4 +2,6 @@
 ///
 /// 与 `data/db/app_database.dart` 打开的库文件对应：版本不一致时清空所有表并按
 /// 当前结构重建（ADR-0002）。同步与服务端之间也按这个版本判断能不能互通。
-const int zhixinSchemaVersion = 33;
+/// schema 34 只改服务端表结构（嵌入缓存改为共享池），客户端表结构不变，版本号
+/// 仍跟着服务端的契约一起升，见 ADR-0030 决定第 3 条。
+const int zhixinSchemaVersion = 34;
