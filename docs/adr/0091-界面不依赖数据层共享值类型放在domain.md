@@ -22,7 +22,7 @@
 
 页面需要的读写由应用服务提供入口。崩溃报告开关经 `SettingsService.setCrashReporting` 与 `CrashReportingSwitch` 端口，设置页不再直接写 `CrashLog.reportEnabled`；应用层的值类型与端口放在 `application`，平台实现留在 `platform`，应用层因此不引 `platform`、`package:flutter` 与 `dart:io`。
 
-`RevisionService` 与 `DataVersionService` 留在白名单里，这是长期状态：`DataServices` 把这两个数据层服务公开给页面，页面只调用方法，拿到的值都是 `domain` 里的类型，因此这两行不构成界面依赖数据层的例外。为它们另写一层包装只让白名单少两行，不改变可见行为，不做。
+`RevisionService` 与 `DataVersionService` 留在白名单里，这是长期状态：`DataServices` 把这两个数据层服务公开给页面，页面只调用方法，拿到的值都是 `domain` 里的类型，这两行按长期状态保留。为它们另写一层包装只让白名单少两行，不改变可见行为，不做。
 
 这条决定由 `app/test/architecture_test.dart` 的两个用例守住。一个约束 domain、ai、data 与 application 的依赖单向；另一个要求界面依赖数据层的文件必须出现在 `_uiDataAllowlist` 里，并且白名单里的文件必须仍然依赖数据层，使清单只减不增。
 
