@@ -34,12 +34,20 @@ func reconcileEmbeddingCacheHourly(ctx context.Context, cache embeddingCacheReco
 }
 
 // reconcileEmbeddingCacheWeekly 做全量对账：全部条目核对对象，再删除没有元数据的
-// 孤儿对象。启动时先跑一次，之后每七天一次。
+// 孤儿对象。它从启动之后满七天开始，每七天一次，启动时不跑：进程重启不该在白天
+// 触发一次全量列目录，当天的条目由每小时那一轮覆盖。
 func reconcileEmbeddingCacheWeekly(ctx context.Context, cache embeddingCacheReconciler, log *slog.Logger) {
-	periodic.Run(ctx, embeddingCacheFullReconcileInterval, func() {
-		removed, err := cache.ReconcileFull(ctx)
-		logReconcile(log, removed, err, "reconcile embedding cache objects")
-	})
+	ticker := time.NewTicker(embeddingCacheFullReconcileInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			removed, err := cache.ReconcileFull(ctx)
+			logReconcile(log, removed, err, "reconcile embedding cache objects")
+		}
+	}
 }
 
 // logReconcile 把一次对账的结果写进日志：失败照常等下一轮，遗留对象不影响请求。
