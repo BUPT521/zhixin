@@ -127,3 +127,134 @@ List<Persona>? decodePersonaItems(String raw) {
   if (value is! List) return null;
   return [for (final entry in value) ?Persona.tryFromJson(entry)];
 }
+
+/// 从纯文本分享内容解析出的待确认人格字段；各字段均可空或空白，交由界面补充或校验。
+final class PersonaPlainTextDraft {
+  const PersonaPlainTextDraft({
+    this.id,
+    required this.name,
+    required this.description,
+    required this.author,
+    required this.text,
+  });
+
+  final String? id;
+  final String name;
+  final String description;
+  final String author;
+  final String text;
+}
+
+const String _personaPlainTextHeader = '知新人格';
+const String _personaPlainTextDivider = '---';
+
+/// 把一份人格编成可读可粘贴的纯文本，用于分享与导出。
+String encodePersonaPlainText(Persona persona) {
+  final buffer = StringBuffer()
+    ..writeln(_personaPlainTextHeader)
+    ..writeln('标识：${persona.id}')
+    ..writeln('名称：${persona.name}')
+    ..writeln('说明：${persona.description}')
+    ..writeln('作者：${persona.author}')
+    ..writeln(_personaPlainTextDivider)
+    ..write(persona.text);
+  return buffer.toString();
+}
+
+final RegExp _headerLinePattern = RegExp(
+  r'^(标识|id|名称|name|说明|description|作者|author)\s*[：:]\s*(.*)$',
+  caseSensitive: false,
+);
+
+/// 解析纯文本格式的人格配置；允许只粘贴一段设定正文（此时其它字段为空）。
+PersonaPlainTextDraft? tryDecodePersonaPlainText(String raw) {
+  final normalized = raw.replaceAll('\r\n', '\n').trim();
+  if (normalized.isEmpty) return null;
+
+  final lines = normalized.split('\n');
+  final dividerIndex = lines.indexWhere(
+    (line) => line.trim() == _personaPlainTextDivider,
+  );
+
+  String? id;
+  var name = '';
+  var description = '';
+  var author = '';
+  final bodyLines = <String>[];
+
+  void applyHeader(String key, String value) {
+    final trimmed = value.trim();
+    switch (key.toLowerCase()) {
+      case '标识':
+      case 'id':
+        if (trimmed.isNotEmpty) id = trimmed;
+      case '名称':
+      case 'name':
+        name = trimmed;
+      case '说明':
+      case 'description':
+        description = trimmed;
+      case '作者':
+      case 'author':
+        author = trimmed;
+    }
+  }
+
+  if (dividerIndex >= 0) {
+    for (var i = 0; i < dividerIndex; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty || line == _personaPlainTextHeader) continue;
+      final match = _headerLinePattern.firstMatch(line);
+      if (match != null) {
+        applyHeader(match.group(1)!, match.group(2)!);
+      }
+    }
+    bodyLines.addAll(lines.skip(dividerIndex + 1));
+  } else {
+    var readingHeader = true;
+    for (final rawLine in lines) {
+      final trimmed = rawLine.trim();
+      if (readingHeader) {
+        if (trimmed.isEmpty || trimmed == _personaPlainTextHeader) continue;
+        final match = _headerLinePattern.firstMatch(trimmed);
+        if (match != null) {
+          applyHeader(match.group(1)!, match.group(2)!);
+          continue;
+        }
+        readingHeader = false;
+      }
+      bodyLines.add(rawLine);
+    }
+  }
+
+  return PersonaPlainTextDraft(
+    id: id,
+    name: name,
+    description: description,
+    author: author,
+    text: bodyLines.join('\n').trim(),
+  );
+}
+
+/// 生成不与既有条目和保留标识冲突的自定义人格标识。
+String allocateCustomPersonaId({
+  String? preferredId,
+  required Iterable<Persona> existing,
+  Set<String> reservedIds = const {},
+}) {
+  final taken = <String>{for (final item in existing) item.id, ...reservedIds};
+  final candidate = preferredId?.trim() ?? '';
+  if (candidate.isNotEmpty && _personaIdPattern.hasMatch(candidate)) {
+    if (!taken.contains(candidate)) return candidate;
+    var suffix = 2;
+    while (taken.contains('$candidate-$suffix')) {
+      suffix++;
+    }
+    return '$candidate-$suffix';
+  }
+  var index = 1;
+  while (taken.contains('custom-$index')) {
+    index++;
+  }
+  return 'custom-$index';
+}

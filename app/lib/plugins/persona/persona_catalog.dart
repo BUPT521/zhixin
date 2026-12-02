@@ -87,22 +87,54 @@ class PersonaCatalog {
     _activeId = id;
   }
 
-  /// 保存一份人格；校验失败时抛出 [PersonaValidationException]。
+  /// 保存一份自定义人格；校验失败或尝试覆盖内置人格时抛出 [PersonaValidationException]。
   ///
-  /// 本版界面不提供导入入口，这个方法留给 M3 的导入与测试；写入之后立刻可在
-  /// 人格页看到，但不形成数据提交。
+  /// 写入之后立刻可在人格页看到，但不形成数据提交。
   Future<void> save(Persona persona) async {
     final error = validatePersona(persona);
     if (error != null) throw PersonaValidationException(error);
-    final next = [
-      for (final item in _items)
-        if (item.id != persona.id) item,
-      persona,
-    ];
+    if (isBuiltinPersonaId(persona.id)) {
+      throw const PersonaValidationException('内置人格不能修改，请另存为自定义人格');
+    }
+    final index = _items.indexWhere((item) => item.id == persona.id);
+    final next = List<Persona>.of(_items);
+    if (index >= 0) {
+      next[index] = persona;
+    } else {
+      next.add(persona);
+    }
     await store.write(personaItemsKey, encodePersonaItems(next));
     _items = next;
     _problem = null;
     if (_activeId != null && _find(_activeId) == null) _activeId = null;
+  }
+
+  /// 删除一份自定义人格；内置人格不可删除。若当前正启用该人格，一并停用。
+  Future<void> delete(String id) async {
+    if (_find(id) == null) throw PersonaNotFound(id);
+    if (isBuiltinPersonaId(id)) {
+      throw const PersonaValidationException('内置人格不能删除');
+    }
+    final next = [
+      for (final item in _items)
+        if (item.id != id) item,
+    ];
+    await store.write(personaItemsKey, encodePersonaItems(next));
+    _items = next;
+    if (_activeId == id) {
+      await store.write(personaActiveKey, '');
+      _activeId = null;
+    }
+  }
+
+  /// 重置为四个内置人格并停用当前选择，用于从损坏配置恢复。
+  Future<void> resetToBuiltins() async {
+    final next = List<Persona>.of(builtinPersonas);
+    await store.write(personaItemsKey, encodePersonaItems(next));
+    await store.write(personaActiveKey, '');
+    _items = next;
+    _activeId = null;
+    _problem = null;
   }
 
   Persona? _find(String? id) {

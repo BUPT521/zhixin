@@ -69,3 +69,10 @@ const builtinPersonas = [
   socraticGuidePersona,
   outlineReviewerPersona,
 ];
+
+/// 内置人格标识集合；内置条目只读，不允许覆盖或删除。
+final Set<String> builtinPersonaIds = {
+  for (final persona in builtinPersonas) persona.id,
+};
+
+bool isBuiltinPersonaId(String id) => builtinPersonaIds.contains(id);

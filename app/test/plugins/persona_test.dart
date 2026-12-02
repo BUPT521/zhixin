@@ -150,6 +150,78 @@ void main() {
     await reloaded.load();
     expect(reloaded.items.map((persona) => persona.id), contains('custom'));
     expect(reloaded.items.last.name, '自定义');
+
+    // 不允许覆盖或删除内置人格，自定义人格删除时会一并停用。
+    await expectLater(
+      reloaded.save(
+        const Persona(
+          id: 'calm-teacher',
+          name: '篡改',
+          description: '说明',
+          author: '作者',
+          text: '正文',
+        ),
+      ),
+      throwsA(isA<PersonaValidationException>()),
+    );
+    await expectLater(
+      reloaded.delete('calm-teacher'),
+      throwsA(isA<PersonaValidationException>()),
+    );
+    await reloaded.setActive('custom');
+    await reloaded.delete('custom');
+    expect(
+      reloaded.items.map((persona) => persona.id),
+      isNot(contains('custom')),
+    );
+    expect(reloaded.active, isNull);
+    expect(store.values[personaActiveKey], isEmpty);
+  });
+
+  test('人格纯文本编码与解析往返一致，并能自动分配不冲突的标识', () {
+    final encoded = encodePersonaPlainText(calmTeacherPersona);
+    expect(encoded, contains('知新人格'));
+    expect(encoded, contains('名称：温和讲题'));
+    expect(encoded, contains('---'));
+
+    final parsed = tryDecodePersonaPlainText(encoded.replaceAll('\n', '\r\n'));
+    expect(parsed, isNotNull);
+    expect(parsed!.id, 'calm-teacher');
+    expect(parsed.name, calmTeacherPersona.name);
+    expect(parsed.description, calmTeacherPersona.description);
+    expect(parsed.author, calmTeacherPersona.author);
+    expect(parsed.text, calmTeacherPersona.text);
+
+    // 只粘贴一段设定正文时保留全文作为设定文本。
+    final bodyOnly = tryDecodePersonaPlainText('先说结论再列步骤。\n不要用比喻。');
+    expect(bodyOnly, isNotNull);
+    expect(bodyOnly!.name, isEmpty);
+    expect(bodyOnly.text, '先说结论再列步骤。\n不要用比喻。');
+    expect(tryDecodePersonaPlainText('   '), isNull);
+
+    // 复制分享内置人格时自动避开保留标识。
+    final allocated = allocateCustomPersonaId(
+      preferredId: parsed.id,
+      existing: builtinPersonas,
+      reservedIds: builtinPersonaIds,
+    );
+    expect(allocated, 'calm-teacher-2');
+    expect(
+      allocateCustomPersonaId(
+        preferredId: 'bad id!',
+        existing: const [
+          Persona(
+            id: 'custom-1',
+            name: '一',
+            description: '说',
+            author: '我',
+            text: '内容',
+          ),
+        ],
+        reservedIds: builtinPersonaIds,
+      ),
+      'custom-2',
+    );
   });
 
   test('app_meta 往返：恢复或清空之后重读，运行时的当前人格立即变化', () async {

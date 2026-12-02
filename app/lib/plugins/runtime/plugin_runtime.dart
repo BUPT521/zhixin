@@ -6,6 +6,7 @@
 library;
 
 import '../../domain/models/buddy_protocol.dart' show BuddyPersona;
+import '../persona/persona.dart';
 import '../persona/persona_catalog.dart';
 import 'plugin.dart';
 import 'plugin_access.dart';
@@ -186,6 +187,24 @@ class PluginRuntime {
   Future<void> setActivePersona(String? id) async {
     if (_personaPlugin == null) throw const PluginNotFound('persona');
     await personas.setActive(id);
+  }
+
+  /// 保存一份自定义人格。
+  Future<void> savePersona(Persona persona) async {
+    if (_personaPlugin == null) throw const PluginNotFound('persona');
+    await personas.save(persona);
+  }
+
+  /// 删除一份自定义人格。
+  Future<void> deletePersona(String id) async {
+    if (_personaPlugin == null) throw const PluginNotFound('persona');
+    await personas.delete(id);
+  }
+
+  /// 将人格清单恢复为内置人格。
+  Future<void> resetPersonas() async {
+    if (_personaPlugin == null) throw const PluginNotFound('persona');
+    await personas.resetToBuiltins();
   }
 
   void _register(FirstPartyPlugin plugin) {

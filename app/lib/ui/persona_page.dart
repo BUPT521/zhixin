@@ -1,21 +1,27 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../application/prefetch_service.dart';
+import '../plugins/persona/builtin_personas.dart';
 import '../plugins/persona/persona.dart';
 import 'copy.dart';
 import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
+import 'persona_dialog.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
+import 'zhixin_menu.dart';
+import 'zhixin_toast.dart';
 
-/// 设置页的“人格”：列出内置人格与当前启用项，单选，另加“不使用人格”。
+/// 设置与“我的”页里的“人格”：列出自定义与内置人格，支持单选启停、导入纯文本、
+/// 编辑、删除与复制分享纯文本。
 ///
-/// 同一时间只启用一个人格；切换写在 `app_meta`，不形成数据提交。导入、编辑与
-/// 分享本次不开放，页面写明而不放不会生效的按钮。
+/// 同一时间只启用一个人格；配置写在 `app_meta`，不形成数据提交。
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
 
@@ -81,28 +87,129 @@ class _PersonaPageState extends State<PersonaPage>
   /// 单选：传入人格启用它，传空表示不使用人格。
   Future<void> _select(Persona? persona) async {
     if (_busy) return;
+    await _runAction(
+      action: '保存人格选择',
+      kind: 'persona_select',
+      kept: '原来的选择没有改动',
+      body: () =>
+          AppScope.of(context).services.plugins.runtime
+              .setActivePersona(persona?.id),
+    );
+  }
+
+  Future<void> _importPersona({PersonaPlainTextDraft? seed}) async {
+    if (_busy) return;
+    final plugins = AppScope.of(context).services.plugins;
+    final created = await showPersonaDialog(
+      context,
+      seed: seed,
+      existing: plugins.personas.items,
+    );
+    if (!mounted || created == null) return;
+    final ok = await _runAction(
+      action: '导入人格',
+      kind: 'persona_save',
+      kept: '原有的人格清单没有改动',
+      body: () => plugins.runtime.savePersona(created),
+    );
+    if (mounted && ok) {
+      showToast(context, '已保存「${created.name}」');
+    }
+  }
+
+  Future<void> _editPersona(Persona persona) async {
+    if (_busy) return;
+    final plugins = AppScope.of(context).services.plugins;
+    final updated = await showPersonaDialog(
+      context,
+      editing: persona,
+      existing: plugins.personas.items,
+    );
+    if (!mounted || updated == null) return;
+    final ok = await _runAction(
+      action: '修改人格',
+      kind: 'persona_save',
+      kept: '原来的人格设定没有改动',
+      body: () => plugins.runtime.savePersona(updated),
+    );
+    if (mounted && ok) {
+      showToast(context, '已更新「${updated.name}」');
+    }
+  }
+
+  Future<void> _deletePersona(Persona persona) async {
+    if (_busy) return;
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除「${persona.name}」',
+      content: const Text('删除之后不可恢复；如果当前正在启用它，搭子会回到默认语气。'),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
+    final plugins = AppScope.of(context).services.plugins;
+    final ok = await _runAction(
+      action: '删除人格',
+      kind: 'persona_delete',
+      kept: '人格清单没有改动',
+      body: () => plugins.runtime.deletePersona(persona.id),
+    );
+    if (mounted && ok) {
+      showToast(context, '已删除「${persona.name}」');
+    }
+  }
+
+  Future<void> _sharePersona(Persona persona) async {
+    await Clipboard.setData(
+      ClipboardData(text: encodePersonaPlainText(persona)),
+    );
+    if (!mounted) return;
+    showToast(context, '已复制「${persona.name}」的纯文本配置');
+  }
+
+  Future<void> _resetBuiltins() async {
+    if (_busy) return;
+    final plugins = AppScope.of(context).services.plugins;
+    final ok = await _runAction(
+      action: '恢复内置人格',
+      kind: 'persona_reset',
+      kept: '原有的原始配置字符串仍留在设置里',
+      body: plugins.runtime.resetPersonas,
+    );
+    if (mounted && ok) {
+      showToast(context, '已恢复为内置人格');
+    }
+  }
+
+  Future<bool> _runAction({
+    required String action,
+    required String kind,
+    required String kept,
+    required Future<void> Function() body,
+  }) async {
     setState(() {
       _busy = true;
       _notice = null;
     });
     try {
-      await AppScope.of(context).services.plugins.runtime
-          .setActivePersona(persona?.id);
-      if (!mounted) return;
+      await body();
+      if (!mounted) return false;
       setState(() {});
+      return true;
     } catch (error, stack) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _notice = describeFailure(
           context,
           error,
           stack,
-          action: '保存人格选择',
-          kind: 'persona_select',
-          kept: '原来的选择没有改动',
+          action: action,
+          kind: kind,
+          kept: kept,
           next: '可以再试一次',
         );
       });
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -132,52 +239,119 @@ class _PersonaPageState extends State<PersonaPage>
     }
     final plugins = AppScope.of(context).services.plugins;
     final personas = plugins.personas.items;
+    final custom = [
+      for (final persona in personas)
+        if (!isBuiltinPersonaId(persona.id)) persona,
+    ];
+    final builtin = [
+      for (final persona in personas)
+        if (isBuiltinPersonaId(persona.id)) persona,
+    ];
     final active = plugins.personas.active;
+    final problem = plugins.personas.problem;
     final pluginEnabled = plugins.runtime.personaPluginEnabled;
     final disabled = _busy || !pluginEnabled;
     return DetailScaffold(
-      header: const ZhixinHeader(title: Text(personaPageTitle), showBack: true),
+      header: ZhixinHeader(
+        title: const Text(personaPageTitle),
+        showBack: true,
+        actions: [
+          ZhixinHeaderButton(
+            label: '导入人格',
+            onPressed: _busy ? null : () => _importPersona(),
+          ),
+        ],
+      ),
       child: ListView(
         padding: theme.space.pageInsets(),
         children: [
-          SectionHeading(
-            title: '内置人格',
-            subtitle: personaBoundaryNotice,
-            first: true,
-            action: StatusTag(
-              active == null ? '未启用' : '已启用',
-              tone: active == null ? TagTone.muted : TagTone.accent,
-            ),
-          ),
           if (_notice != null) InlineNotice(message: _notice!, onRetry: _load),
+          if (problem != null)
+            InlineNotice(
+              message: problem,
+              retryLabel: '恢复内置人格',
+              onRetry: _resetBuiltins,
+            ),
           if (!pluginEnabled)
             InlineNotice(
               message: personaPluginDisabled,
               retryLabel: '去启用',
               onRetry: _openPluginsPage,
             ),
+          if (custom.isNotEmpty) ...[
+            SectionHeading(
+              title: '自定义人格',
+              subtitle: '导入或新建的人格保存在本机，可编辑、分享纯文本或删除。',
+              first: true,
+              action: active != null && !isBuiltinPersonaId(active.id)
+                  ? const StatusTag('已启用', tone: TagTone.accent)
+                  : null,
+            ),
+            for (var i = 0; i < custom.length; i++) ...[
+              if (i > 0) SizedBox(height: theme.space.sm),
+              _PersonaCard(
+                persona: custom[i],
+                active: active?.id == custom[i].id,
+                enabled: !disabled,
+                onSelected: () => _select(custom[i]),
+                menuItems: [
+                  ZhixinMenuItem(
+                    label: '编辑',
+                    onSelected: () => _editPersona(custom[i]),
+                  ),
+                  ZhixinMenuItem(
+                    label: '分享纯文本',
+                    onSelected: () => _sharePersona(custom[i]),
+                  ),
+                  ZhixinMenuItem(
+                    label: '删除',
+                    onSelected: () => _deletePersona(custom[i]),
+                  ),
+                ],
+              ),
+            ],
+          ],
+          SectionHeading(
+            title: '内置人格',
+            subtitle: personaBoundaryNotice,
+            first: custom.isEmpty,
+            action: StatusTag(
+              active == null ? '未启用' : '已启用',
+              tone: active == null ? TagTone.muted : TagTone.accent,
+            ),
+          ),
           _NoPersonaCard(
             active: active == null,
             enabled: !disabled,
             onSelected: () => _select(null),
           ),
           // 间隔放在每张卡之前：没有可选项时不多留一档，末张之后也不再留一段。
-          for (final persona in personas) ...[
+          for (final persona in builtin) ...[
             SizedBox(height: theme.space.sm),
             _PersonaCard(
               persona: persona,
               active: active?.id == persona.id,
               enabled: !disabled,
               onSelected: () => _select(persona),
+              menuItems: [
+                ZhixinMenuItem(
+                  label: '分享纯文本',
+                  onSelected: () => _sharePersona(persona),
+                ),
+                ZhixinMenuItem(
+                  label: '以此新建',
+                  onSelected: () => _importPersona(
+                    seed: PersonaPlainTextDraft(
+                      name: '${persona.name}（副本）',
+                      description: persona.description,
+                      author: '我',
+                      text: persona.text,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
-          SizedBox(height: theme.space.md),
-          Text(
-            personaExtrasUnavailable,
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
         ],
       ),
     );
@@ -222,19 +396,21 @@ class _NoPersonaCard extends StatelessWidget {
   }
 }
 
-/// 一个人格：名称、单选、作者、说明与完整设定文本。
+/// 一个人格：名称、单选、操作菜单、作者、说明与完整设定文本。
 class _PersonaCard extends StatelessWidget {
   const _PersonaCard({
     required this.persona,
     required this.active,
     required this.enabled,
     required this.onSelected,
+    required this.menuItems,
   });
 
   final Persona persona;
   final bool active;
   final bool enabled;
   final VoidCallback onSelected;
+  final List<ZhixinMenuItem> menuItems;
 
   @override
   Widget build(BuildContext context) {
@@ -258,6 +434,7 @@ class _PersonaCard extends StatelessWidget {
                     if (value) onSelected();
                   },
                 ),
+                moreMenu(label: '${persona.name}操作', items: menuItems),
               ],
             ),
             if (active) ...[

@@ -272,7 +272,7 @@ void main() {
     expect(find.textContaining('人格只影响语气、称呼、讲解风格与篇幅倾向'), findsOneWidget);
     expect(find.text('不使用人格'), findsOneWidget);
     expect(find.text(personaDefaultTone), findsOneWidget);
-    expect(find.text(personaExtrasUnavailable), findsOneWidget);
+    expect(find.text('导入人格'), findsOneWidget);
     expect(find.text('未启用'), findsOneWidget);
     expect(find.text('已启用'), findsNothing);
 
@@ -303,5 +303,73 @@ void main() {
     expect(find.text('当前启用'), findsNothing);
     expect(find.text('未启用'), findsOneWidget);
     expect(find.text(personaDefaultTone), findsOneWidget);
+  });
+
+  testWidgets('人格页支持纯文本导入、编辑、分享复制与删除自定义人格', (tester) async {
+    String? copiedText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copiedText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await pumpPage(tester, const PersonaPage());
+    await waitFor(tester, find.text('导入人格'));
+
+    // 打开导入对话框，粘贴纯文本并识别保存。
+    await tester.tap(find.text('导入人格'));
+    await waitFor(tester, find.text('识别纯文本'));
+
+    const sharedRaw = '''知新人格
+名称：严谨审题
+说明：先逐条核对题干条件再动笔
+作者：陈英硕
+---
+先列出全部已知条件，再给出解法。''';
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), sharedRaw);
+    await tester.tap(find.text('识别纯文本'));
+    await tester.pump();
+    await tester.tap(find.text('保存'));
+    await waitFor(tester, find.text('自定义人格'));
+    expect(find.text('严谨审题'), findsOneWidget);
+    expect(find.text('先逐条核对题干条件再动笔'), findsOneWidget);
+
+    // 打开自定义人格菜单：分享纯文本、编辑、删除。
+    await tester.tap(find.bySemanticsLabel('严谨审题操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享纯文本'));
+    await tester.pumpAndSettle();
+    expect(copiedText, contains('名称：严谨审题'));
+    expect(copiedText, contains('先列出全部已知条件，再给出解法。'));
+
+    await tester.tap(find.bySemanticsLabel('严谨审题操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑'));
+    await waitFor(tester, find.text('编辑人格'));
+    await tester.enterText(find.byType(TextField).at(0), '严谨审题二版');
+    await tester.tap(find.text('保存'));
+    await waitFor(tester, find.text('严谨审题二版'));
+
+    await tester.tap(find.bySemanticsLabel('严谨审题二版操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await waitFor(tester, find.text('删除「严谨审题二版」'));
+    await tester.tap(find.widgetWithText(forui.FButton, '删除'));
+    for (var round = 0; round < 100; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      if (find.text('严谨审题二版').evaluate().isEmpty) break;
+    }
+    expect(find.text('严谨审题二版'), findsNothing);
+    expect(find.text('自定义人格'), findsNothing);
   });
 }
