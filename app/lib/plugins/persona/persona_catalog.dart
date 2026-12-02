@@ -1,7 +1,7 @@
 /// 人格清单与当前启用项：读写在 `app_meta`，不形成数据提交。
 ///
 /// `persona.items` 保存 JSON 列表，第一次运行时由 [PersonaCatalog.ensureInitialized]
-/// 写入两个内置人格；`persona.active` 保存当前启用的标识，空串表示没有启用。
+/// 写入四个内置人格；`persona.active` 保存当前启用的标识，空串表示没有启用。
 /// 整库备份包含 `app_meta`，恢复或清空之后重新读取就能拿到新状态。
 ///
 /// 读取路径 [PersonaCatalog.load] 只读：每次回答前都会调它一次，写库会让一次

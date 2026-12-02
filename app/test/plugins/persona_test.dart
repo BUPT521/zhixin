@@ -41,9 +41,9 @@ void main() {
     expect(decodePersonaItems('[]'), isEmpty, reason: '空清单不是读失败');
   });
 
-  test('两个内置人格不超过上限，也不含改变判分、引用与写入的指令', () {
-    expect(builtinPersonas, hasLength(2));
-    expect(builtinPersonas.map((persona) => persona.id).toSet(), hasLength(2));
+  test('四个内置人格不超过上限，也不含改变判分、引用与写入的指令', () {
+    expect(builtinPersonas, hasLength(4));
+    expect(builtinPersonas.map((persona) => persona.id).toSet(), hasLength(4));
     for (final persona in builtinPersonas) {
       expect(validatePersona(persona), isNull);
       expect(persona.text.runes.length, lessThanOrEqualTo(800));
@@ -65,6 +65,8 @@ void main() {
     expect(catalog.items.map((persona) => persona.id), [
       'calm-teacher',
       'brief-coach',
+      'socratic-guide',
+      'outline-reviewer',
     ]);
     expect(store.values[personaItemsKey], isNull, reason: 'load 只读');
     expect(catalog.activeId, isNull);
@@ -104,6 +106,8 @@ void main() {
     expect(catalog.items.map((persona) => persona.id), [
       'calm-teacher',
       'brief-coach',
+      'socratic-guide',
+      'outline-reviewer',
     ], reason: '读不出来时保留上一次读到的人格，不换成内置人格');
     expect(catalog.active, isNull, reason: '读不出来时不继续启用人格');
     expect(store.values[personaItemsKey], '不是 JSON', reason: '读取路径不写库');
@@ -237,6 +241,8 @@ void main() {
     expect(runtime.personas.items.map((persona) => persona.id), [
       'calm-teacher',
       'brief-coach',
+      'socratic-guide',
+      'outline-reviewer',
     ]);
     expect(runtime.activePersonaPrompt, isNull);
     expect(

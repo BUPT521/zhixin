@@ -262,6 +262,8 @@ void main() {
 
     expect(find.byType(PersonaPage), findsOneWidget);
     expect(find.text('简短直接'), findsOneWidget);
+    expect(find.text('苏格拉底追问'), findsOneWidget);
+    expect(find.text('先立提纲'), findsOneWidget);
     expect(find.textContaining('人格只影响语气、称呼、讲解风格与篇幅倾向'), findsOneWidget);
     expect(find.text('不使用人格'), findsOneWidget);
     expect(find.text(personaDefaultTone), findsOneWidget);
@@ -269,12 +271,12 @@ void main() {
     expect(find.text('未启用'), findsOneWidget);
     expect(find.text('已启用'), findsNothing);
 
-    // 三枚单选：不使用人格、温和讲题、简短直接。
+    // 五枚单选：不使用人格、温和讲题、简短直接、苏格拉底追问、先立提纲。
     final radios = find.descendant(
       of: find.byType(PersonaPage),
       matching: find.byType(forui.FRadio),
     );
-    expect(radios, findsNWidgets(3));
+    expect(radios, findsNWidgets(5));
 
     await tester.tap(radios.at(1));
     await waitForMeta(tester, personaActiveKey, 'calm-teacher');
