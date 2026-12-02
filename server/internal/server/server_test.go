@@ -88,7 +88,33 @@ func newHarnessWithStores(t *testing.T, env map[string]string, wrap func(*Stores
 
 func mustBuild(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
 	t.Helper()
-	handler, err := Build(t.Context(), cfg, stores, log)
+	ctx, cancel := context.WithCancel(t.Context())
+	return mustBuildWith(t, cfg, stores, log, ctx, cancel)
+}
+
+// mustBuildWith 与 mustBuild 相同，另外要求调用方给出装配时使用的 ctx 与它的
+// 撤销函数。Build 会按 ctx 起若干周期任务，其中备份对账在启动时立刻写一条日志；
+// 这些 goroutine 只随 ctx 结束而退出，所以用例读完日志之前必须先撤销，否则对账
+// 可能还在写日志缓冲，与测试主协程的读取构成数据竞争。
+func mustBuildWith(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, ctx context.Context, cancel context.CancelFunc) http.Handler {
+	t.Helper()
+	handler, err := Build(ctx, cfg, stores, log)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(cancel)
+	return handler
+}
+
+// buildAndQuiet 装配一个用例用的处理器，并在返回之前撤销上下文、等启动时的周期
+// 任务都停下：这些任务在装配之后随时可能写日志，与用例的断言交错时 -race 会报
+// 竞争。handler 仍然可以继续处理请求，只是没有后台任务在跑。
+func buildAndQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	handler, err := Build(ctx, cfg, stores, log)
+	cancel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +607,7 @@ func TestRefreshRateLimitFollowsAccountAcrossDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := mustBuild(t, cfg, MemoryStores(cfg, log), log)
+	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
 	post := func(path, address string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(mustJSON(t, body)))
@@ -624,7 +650,7 @@ func TestAccessLogRecordsRouteAndRequestID(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := mustBuild(t, cfg, MemoryStores(cfg, log), log)
+	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -654,7 +680,7 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := mustBuild(t, cfg, MemoryStores(cfg, log), log)
+	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
 	req := httptest.NewRequest(http.MethodDelete, "/v1/backups/abc", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -686,7 +712,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := mustBuild(t, cfg, MemoryStores(cfg, log), log)
+	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
 
 	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
 	req := httptest.NewRequest(http.MethodGet, "/v1/sync/commits?since="+marker+"&limit=7", nil)
@@ -723,7 +749,7 @@ func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := mustBuild(t, cfg, MemoryStores(cfg, log), log)
+	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
 	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
