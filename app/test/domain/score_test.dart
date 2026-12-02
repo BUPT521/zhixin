@@ -53,43 +53,8 @@ void main() {
     expect(Score.zero.toString(), 'Score(0.000)');
   });
 
-  group('权重表', () {
-    test('权重等于各来源旧量纲上界除以 112', () {
-      expect(ScoreSource.literal.weight, 1);
-      expect(ScoreSource.semantic.weight, closeTo(13 / 112, 1e-12));
-      expect(ScoreSource.crossSession.weight, closeTo(60 / 112, 1e-12));
-    });
-
-    test('旧量纲的量程端点映射到 0 与自己的权重上', () {
-      expect(ScoreSource.literal.normalize(100), Score.zero);
-      expect(ScoreSource.literal.normalize(112).value, closeTo(1, 1e-12));
-      expect(ScoreSource.literal.normalize(106).value, closeTo(0.5, 1e-12));
-      expect(ScoreSource.semantic.normalize(10), Score.zero);
-      expect(
-        ScoreSource.semantic.normalize(13).value,
-        closeTo(13 / 112, 1e-12),
-      );
-      expect(ScoreSource.crossSession.normalize(0), Score.zero);
-      expect(
-        ScoreSource.crossSession.normalize(60).value,
-        closeTo(60 / 112, 1e-12),
-      );
-    });
-
-    test('同一原始分在同一来源下映射稳定，越界由 clamp 夹住', () {
-      expect(
-        ScoreSource.semantic.normalize(10.4),
-        ScoreSource.semantic.normalize(10.4),
-      );
-      expect(
-        ScoreSource.semantic.normalize(20).value,
-        closeTo(13 / 112, 1e-12),
-      );
-      expect(ScoreSource.semantic.normalize(9).value, 0);
-      expect(ScoreSource.literal.normalize(50), Score.zero);
-    });
-
-    test('同一来源内原始分越高，统一分数越大', () {
+  group('计分权重', () {
+    test('同一来源内原始位置或顺序越靠前，统一分数越大', () {
       expect(
         literalMatchScore(
           offset: 1,
@@ -105,31 +70,34 @@ void main() {
         lessThan(0),
       );
       expect(
-        semanticMatchScore(0.1).compareTo(semanticMatchScore(0.9)),
-        greaterThan(0),
-      );
-      expect(
         crossSessionScore(0).compareTo(crossSessionScore(3)),
         greaterThan(0),
       );
     });
 
-    test('三类来源的分数都落在 0–1，旧量纲的先后关系保持不变', () {
+    test('越界输入被夹在 0–1，顺序保持字面命中在前、跨次作答在后', () {
       final literal = literalMatchScore(offset: 5, textLength: 1000);
+      final literalMax = literalMatchScore(
+        offset: 1,
+        textLength: 100,
+        kindPriority: 5,
+      );
       final cross = crossSessionScore(0);
-      final semantic = semanticMatchScore(0.5);
-      for (final score in [literal, cross, semantic]) {
+      final crossExhausted = crossSessionScore(1000);
+      expect(literalMax, Score.one);
+      expect(crossExhausted, Score.zero);
+      expect(cross.value, closeTo(60 / 112, 1e-12));
+      for (final score in [literal, cross]) {
         expect(score.value, inInclusiveRange(0, 1));
       }
       expect(literal.compareTo(cross), greaterThan(0));
-      expect(cross.compareTo(semantic), greaterThan(0));
     });
   });
 
   group('跨来源合并', () {
     test('原样命中在前，其余按统一分数从高到低', () {
       final bundle = EvidenceBundle.merge('矩阵', const EvidenceScope.userAll(), [
-        _hit('message:1', semanticMatchScore(0.2)),
+        _hit('message:1', Score.clamp(0.1)),
         _hit('message:2', crossSessionScore(0)),
         _hit(
           'message:3',
@@ -147,7 +115,7 @@ void main() {
 
     test('同一条证据被两路命中时保留原样命中那条', () {
       final bundle = EvidenceBundle.merge('矩阵', const EvidenceScope.userAll(), [
-        _hit('message:1', semanticMatchScore(0)),
+        _hit('message:1', Score.clamp(0.1)),
         _hit(
           'message:1',
           literalMatchScore(offset: 1, textLength: 20),
