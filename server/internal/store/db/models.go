@@ -99,15 +99,15 @@ type InstallActive struct {
 }
 
 type LlmChargePending struct {
-	UserID           string
-	Day              pgtype.Date
-	ChargeableTokens int64
-	CreatedAt        pgtype.Timestamptz
+	UserID              string
+	Day                 pgtype.Date
+	ChargeableMicroYuan int64
+	CreatedAt           pgtype.Timestamptz
 }
 
 type LlmInstanceUsage struct {
-	Day    pgtype.Date
-	Tokens int64
+	Day           pgtype.Date
+	CostMicroYuan int64
 }
 
 type LlmModel struct {
@@ -131,10 +131,10 @@ type LlmProvider struct {
 }
 
 type LlmQuotum struct {
-	UserID      string
-	DailyTokens pgtype.Int8
-	Note        string
-	UpdatedAt   pgtype.Timestamptz
+	UserID         string
+	DailyMicroYuan pgtype.Int8
+	Note           string
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type LlmRoute struct {
@@ -181,29 +181,27 @@ type LlmRouteUsage struct {
 }
 
 type LlmSettlementFailure struct {
-	ID             string
-	UserID         string
-	Day            pgtype.Date
-	Kind           string
-	ApiKeyID       string
-	ReservedTokens int64
-	BilledTokens   int64
-	CreatedAt      pgtype.Timestamptz
+	ID                string
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	ReservedMicroYuan int64
+	CostMicroYuan     int64
+	CreatedAt         pgtype.Timestamptz
 }
 
 type LlmUsage struct {
-	UserID                  string
-	Day                     pgtype.Date
-	Kind                    string
-	ApiKeyID                string
-	Tokens                  int64
-	ReservedTokens          int64
-	EmbeddingBilledTokens   int64
-	EmbeddingReservedTokens int64
-	InputTokens             int64
-	CachedTokens            int64
-	Attempts                int64
-	Failures                int64
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	CostMicroYuan     int64
+	ReservedMicroYuan int64
+	InputTokens       int64
+	CachedTokens      int64
+	Attempts          int64
+	Failures          int64
 }
 
 type NowpayBalance struct {
@@ -217,7 +215,7 @@ type NowpayCharge struct {
 	UserID        pgtype.Text
 	Day           pgtype.Date
 	Points        int64
-	BilledTokens  int64
+	CostMicroYuan int64
 	Status        string
 	Note          string
 	CreatedAt     pgtype.Timestamptz

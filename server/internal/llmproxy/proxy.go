@@ -77,7 +77,7 @@ type Proxy struct {
 // points 负责账号页的积分视图；两种能力由装配处按消费方分别注入。
 func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points Points, loc *time.Location, log *slog.Logger) *Proxy {
 	if setter, ok := quota.(quotaLimits); ok {
-		setter.SetQuotaLimits(cfg.DailyTokens, cfg.InstanceDailyTokens)
+		setter.SetQuotaLimits(cfg.DailyMicroYuan, cfg.InstanceDailyMicroYuan)
 	}
 
 	// No overall client timeout: chat streams legitimately last minutes. The
@@ -208,8 +208,8 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 	// 比例只有配置一处来源，由 config.Load 校验为正数；这里不再兜底，避免两处
 	// 默认值各自变化之后客户端换算与核销对不上。
 	out := api.LLMQuota{
-		Day:            openapi_types.Date{Time: p.dayTime()},
-		TokensPerPoint: p.cfg.TokensPerPoint,
+		Day:               openapi_types.Date{Time: p.dayTime()},
+		MicroYuanPerPoint: p.cfg.MicroYuanPerPoint,
 	}
 	for _, k := range []Kind{KindChat, KindEmbedding} {
 		used, err := p.quota.Used(r.Context(), pr.UserID, day, k)
@@ -217,9 +217,9 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteInternal(w, r, p.log, err)
 			return
 		}
-		out.UsedTokens += used
+		out.UsedMicroYuan += used
 		if k == KindEmbedding {
-			out.EmbeddingUsedTokens = used
+			out.EmbeddingUsedMicroYuan = used
 		}
 	}
 	limit, err := p.dailyLimit(r.Context(), pr.UserID)
@@ -227,7 +227,7 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-	out.DailyTokens = limit
+	out.DailyMicroYuan = limit
 	// 积分只在开通收款的实例上有：当天已核销多少、副本里还剩多少，账号页按这两个
 	// 数写“免费额度用完之后今天用了多少、还剩多少”（ADR-0069）。两个字段各按自己
 	// 的数据是否可用决定返回与否：副本缺失时已核销积分照常返回，不跟着一起变 null。
@@ -247,7 +247,7 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// dailyLimit 返回账号当天共用的免费计费 token 上限：先看有没有按账号调整过的
+// dailyLimit 返回账号当天共用的免费成本上限（微元）：先看有没有按账号调整过的
 // 额度，没有时用配置的默认值。调整写 llm_quota 表，不重启服务，下一次请求生效。
 func (p *Proxy) dailyLimit(ctx context.Context, userID string) (int64, error) {
 	limit, ok, err := p.quota.DailyLimit(ctx, userID)
@@ -257,7 +257,7 @@ func (p *Proxy) dailyLimit(ctx context.Context, userID string) (int64, error) {
 	if ok {
 		return limit, nil
 	}
-	return p.cfg.DailyTokens, nil
+	return p.cfg.DailyMicroYuan, nil
 }
 
 // readBody 读入请求体并解成顶层字段；失败时已经写好 problem。
@@ -469,6 +469,10 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		}
 		if errors.Is(err, ErrQuotaExceeded) {
 			p.writeQuotaExceeded(w, r, userID, day, KindChat, quotaReasonOf(err))
+			return
+		}
+		if errors.Is(err, errRouteMissingPrice) {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, errRouteMissingPrice.Error())
 			return
 		}
 		var budgetError quotaReservationError
@@ -1199,13 +1203,13 @@ func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userI
 	}
 	httpx.WriteProblemExtra(w, r, http.StatusTooManyRequests, httpx.CodeQuotaExceeded, detail,
 		map[string]any{
-			"reason":                string(reason),
-			"day":                   day,
-			"kind":                  string(kind),
-			"used_tokens":           used,
-			"daily_tokens":          limit,
-			"instance_used_tokens":  instanceUsed,
-			"instance_daily_tokens": p.cfg.InstanceDailyTokens,
+			"reason":                    string(reason),
+			"day":                       day,
+			"kind":                      string(kind),
+			"used_micro_yuan":           used,
+			"daily_micro_yuan":          limit,
+			"instance_used_micro_yuan":  instanceUsed,
+			"instance_daily_micro_yuan": p.cfg.InstanceDailyMicroYuan,
 		})
 }
 

@@ -114,7 +114,7 @@ func (s *Store) PointCharges(ctx context.Context, userID string, limit int) ([]l
 	for _, row := range rows {
 		charges = append(charges, llmproxy.PointCharge{
 			ID: row.ID, Day: row.Day.Time, Points: row.Points,
-			BilledTokens: row.BilledTokens, Status: row.Status,
+			CostMicroYuan: row.CostMicroYuan, Status: row.Status,
 			CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		})
 	}
@@ -142,7 +142,7 @@ func (s *Store) RefreshPoints(ctx context.Context, userID string) (bool, error) 
 // 时只申请可用积分的那一部分，差额等余额补上之后的下一次结算再算。没有副本时按
 // 当天尚未申请的差额核销。
 func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay.Charge, bool, error) {
-	if charge.Tokens <= 0 || charge.UserID == "" || charge.ID == "" {
+	if charge.CostMicroYuan <= 0 || charge.UserID == "" || charge.ID == "" {
 		return nowpay.Charge{}, false, nil
 	}
 	// 没有配置即刻收商品时没有换算比例，也不该产生待办；这个状态下 ReservePoints
@@ -173,14 +173,14 @@ func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay
 	if ledger.balanceKnown {
 		available = ledger.available()
 	}
-	points := pointBudgetFor(charge.Tokens, ledger.applied, available, s.nowpay.TokensPerPoint()).Due
+	points := pointBudgetFor(charge.CostMicroYuan, ledger.applied, available, s.nowpay.MicroYuanPerPoint()).Due
 	if points <= 0 {
 		return nowpay.Charge{}, false, nil
 	}
 	charge.Points = points
 	if err := q.InsertCharge(ctx, db.InsertChargeParams{
 		ID: charge.ID, UserID: text(charge.UserID), Day: date,
-		Points: charge.Points, BilledTokens: charge.Tokens,
+		Points: charge.Points, CostMicroYuan: charge.CostMicroYuan,
 	}); err != nil {
 		return nowpay.Charge{}, false, fmt.Errorf("pg: 写入积分核销流水失败: %w", err)
 	}
@@ -265,7 +265,7 @@ func chargesFromRows(rows []db.NowpayCharge) []nowpay.Charge {
 	for _, row := range rows {
 		charges = append(charges, nowpay.Charge{
 			ID: row.ID, UserID: row.UserID.String, Day: row.Day.Time.Format("2006-01-02"),
-			Points: row.Points, Tokens: row.BilledTokens, Status: row.Status,
+			Points: row.Points, CostMicroYuan: row.CostMicroYuan, Status: row.Status,
 		})
 	}
 	return charges
@@ -336,7 +336,7 @@ func (s *Store) DailyChargeReconciliation(ctx context.Context, day string) ([]no
 		return nil, err
 	}
 	rows, err := s.q.DailyChargeReconciliation(ctx, db.DailyChargeReconciliationParams{
-		Day: date, DefaultDailyTokens: s.dailyTokens,
+		Day: date, DefaultDailyMicroYuan: s.dailyMicroYuan,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("pg: 读取账号核销对账失败: %w", err)
@@ -344,7 +344,7 @@ func (s *Store) DailyChargeReconciliation(ctx context.Context, day string) ([]no
 	accounts := make([]nowpay.AccountCharges, 0, len(rows))
 	for _, row := range rows {
 		accounts = append(accounts, nowpay.AccountCharges{
-			UserID: row.UserID, ChargeableTokens: chargeableTokens(row.SettledTokens, row.DailyTokens),
+			UserID: row.UserID, ChargeableMicroYuan: chargeableMicroYuan(row.SettledMicroYuan, row.DailyMicroYuan),
 			Applied: row.Applied, Charged: row.Charged,
 		})
 	}
@@ -495,11 +495,11 @@ func text(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: value != ""}
 }
 
-// chargeNowPay 算出当天累计应当由即刻收积分承担的计费 token 数，交给核销执行器；
-// 执行器再减去当天已申请的积分，只补差额（ADR-0067）。
+// chargeNowPay 算出当天累计应当由即刻收积分承担的成本微元，交给核销执行器；
+// 执行器再减去当天已申请的积分，只补差额（ADR-0067、ADR-0072）。
 //
 // 先用当天免费额度，超出部分才折成积分。没有配置每日额度时免费额度不限，不产生
-// 核销。累计量只算已经结算的用量：在途预留还没有产生实际费用，算进去会让并发
+// 核销。累计量只算已经结算的成本：在途预留还没有产生实际费用，算进去会让并发
 // 请求多扣积分（ADR-0071）。
 func (s *Store) chargeNowPay(ctx context.Context, userID, day string, date pgtype.Date) {
 	limit, limited, err := s.accountLimit(ctx, s.q, userID)
@@ -510,18 +510,18 @@ func (s *Store) chargeNowPay(ctx context.Context, userID, day string, date pgtyp
 	if !limited {
 		return
 	}
-	settled, err := settledTokens(ctx, s.q, userID, date, "")
+	settled, err := settledCost(ctx, s.q, userID, date, "")
 	if err != nil {
-		s.log.Error("read the settled tokens for nowpay", "user_id", userID, "error", err)
+		s.log.Error("read the settled cost for nowpay", "user_id", userID, "error", err)
 		return
 	}
-	if chargeable := chargeableTokens(settled, limit); chargeable > 0 {
+	if chargeable := chargeableMicroYuan(settled, limit); chargeable > 0 {
 		s.nowpay.Record(ctx, userID, day, chargeable)
 	}
 }
 
-// chargeableTokens 返回应当由即刻收积分承担的计费 token 数：先扣当天免费额度，
-// 剩下的才折成积分（ADR-0067）。
-func chargeableTokens(used, limit int64) int64 {
+// chargeableMicroYuan 返回应当由即刻收积分承担的成本微元：先扣当天免费额度，
+// 剩下的才折成积分（ADR-0067、ADR-0072）。
+func chargeableMicroYuan(used, limit int64) int64 {
 	return max(0, used-limit)
 }

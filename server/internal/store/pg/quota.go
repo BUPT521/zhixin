@@ -13,11 +13,11 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
 
-// SetQuotaLimits 注入配置里的默认每日额度与实例预算；由 llmproxy.NewHandler
+// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）；由 llmproxy.NewHandler
 // 装配时调用一次，运行期间不再修改，因此不加锁。
-func (s *Store) SetQuotaLimits(dailyTokens, instanceDailyTokens int64) {
-	s.dailyTokens = dailyTokens
-	s.instanceDailyTokens = instanceDailyTokens
+func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan int64) {
+	s.dailyMicroYuan = dailyMicroYuan
+	s.instanceDailyMicroYuan = instanceDailyMicroYuan
 }
 
 // Reserve 在一个事务里完成“比较上限、写入预留”。同一天的预留用事务级 advisory
@@ -25,9 +25,9 @@ func (s *Store) SetQuotaLimits(dailyTokens, instanceDailyTokens int64) {
 // 号额度与实例预算因此在同一个临界区里检查并扣减，不会各自按旧值通过。
 //
 // 聊天与嵌入先占用共享的每日免费额度，超出部分再用积分余额。余额取本地副本。
-// 预留要么拿到 want，要么返回带原因的错误，不按剩余量截断（ADR-0071）。
+// 预留要么拿到 want，要么返回带原因的错误，不按剩余量截断（ADR-0071、ADR-0072）。
 func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.Kind, keyID string, want int64) (int64, error) {
-	if want <= 0 {
+	if want < 0 {
 		return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonAccount}
 	}
 	// 上一次结算失败留下的预留先补退，再判断额度：不退的话这笔预留一直占着当天
@@ -59,7 +59,7 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	if err != nil {
 		return 0, err
 	}
-	used, err := usedTokens(ctx, q, userID, date)
+	used, err := usedCost(ctx, q, userID, date)
 	if err != nil {
 		return 0, err
 	}
@@ -68,16 +68,17 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 		freeRemaining = llmproxy.FreeRemaining(limit, used)
 	}
 	// 免费额度不够这一次预留时才算余额：额度内的请求不读副本，也不触发查询。
-	if paidNeeded := want - freeRemaining; limited && paidNeeded > 0 {
+	// want 为 0 且免费额度已耗尽时同样检查是否仍有积分可用。
+	if paidNeeded := want - freeRemaining; limited && (paidNeeded > 0 || (want == 0 && freeRemaining <= 0)) {
 		var paid int64
 		var hasPoints, syncing bool
 		if s.nowpay != nil {
-			paid, hasPoints, syncing, err = s.paidTokens(ctx, q, userID, date, used, limit)
+			paid, hasPoints, syncing, err = s.paidMicroYuan(ctx, q, userID, date, used, limit)
 			if err != nil {
 				return 0, err
 			}
 		}
-		if paidNeeded > paid {
+		if paidNeeded > paid || (want == 0 && paid <= 0 && !hasPoints) {
 			// 余额副本缺失或过期、刷新刚刚入队时，这一轮说不准是不是真的不够，
 			// 回 syncing 让客户端稍后重试；副本新鲜却不够时，有积分是 points，
 			// 没有积分是 account（ADR-0073）。
@@ -94,24 +95,28 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	// 实例账本只累计免费额度内的部分：超出免费额度、由积分承担的量已经有收入
 	// 覆盖，不再占用给免费额度兜底的实例预算（ADR-0070）。
 	instance := llmproxy.InstancePortion(want, freeRemaining, limited)
-	if s.instanceDailyTokens > 0 {
-		instanceUsed, err := q.InstanceTokens(ctx, date)
+	if s.instanceDailyMicroYuan > 0 {
+		instanceUsed, err := q.InstanceCostMicroYuan(ctx, date)
 		if err != nil {
 			return 0, fmt.Errorf("pg: 读取实例当日用量失败: %w", err)
 		}
-		if instance > max(0, s.instanceDailyTokens-instanceUsed) {
+		if instance > max(0, s.instanceDailyMicroYuan-instanceUsed) {
 			return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonInstance}
 		}
 	}
-	if err := q.AddReservedTokens(ctx, db.AddReservedTokensParams{
-		UserID: userID, Day: date, Kind: string(kind), ApiKeyID: keyID, ReservedTokens: want,
-	}); err != nil {
-		return 0, fmt.Errorf("pg: 写入额度预留失败: %w", err)
+	if want > 0 {
+		if err := q.AddReservedCostMicroYuan(ctx, db.AddReservedCostMicroYuanParams{
+			UserID: userID, Day: date, Kind: string(kind), ApiKeyID: keyID, ReservedMicroYuan: want,
+		}); err != nil {
+			return 0, fmt.Errorf("pg: 写入额度预留失败: %w", err)
+		}
 	}
 	// 实例账本与账号用量在同一个事务里增加：实例预算读的是这份账本，它不随账号
 	// 删除，删号因此不会把已经占用的实例预算重新腾出来（ADR-0036）。
-	if err := q.AddInstanceTokens(ctx, db.AddInstanceTokensParams{Day: date, Delta: instance}); err != nil {
-		return 0, fmt.Errorf("pg: 写入实例额度预留失败: %w", err)
+	if instance > 0 {
+		if err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{Day: date, Delta: instance}); err != nil {
+			return 0, fmt.Errorf("pg: 写入实例额度预留失败: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("pg: 提交额度预留失败: %w", err)
@@ -119,21 +124,19 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	return want, nil
 }
 
-// CheckQuotaSchema 在启动时核对两类额度的预留与计费列，以及结算失败的补偿表；缺
-// 列或缺表时由自动部署回滚到上一份可执行文件。已有实例按运维手册的增量语句补齐。
-// 补偿表必须在服务启动之前建好：每次预留都会先补退一次，缺表虽然不影响放行，却会
-// 让每一次请求都记一条错误日志。
+// CheckQuotaSchema 在启动时核对成本与预留列，以及结算失败的补偿表；缺列或
+// 缺表时由自动部署回滚到上一份可执行文件。
 func (s *Store) CheckQuotaSchema(ctx context.Context) error {
 	var installed bool
-	err := s.pool.QueryRow(ctx, `SELECT count(*) = 3
+	err := s.pool.QueryRow(ctx, `SELECT count(*) = 2
 		FROM information_schema.columns
 		WHERE table_schema = current_schema() AND table_name = 'llm_usage'
-		  AND column_name IN ('reserved_tokens', 'embedding_billed_tokens', 'embedding_reserved_tokens')`).Scan(&installed)
+		  AND column_name IN ('cost_micro_yuan', 'reserved_micro_yuan')`).Scan(&installed)
 	if err != nil {
 		return fmt.Errorf("pg: 检查 llm_usage 结构失败: %w", err)
 	}
 	if !installed {
-		return errors.New("pg: llm_usage 缺少额度预留或嵌入计费列，按运维手册 4.11 加列之后再启动")
+		return errors.New("pg: llm_usage 缺少成本或预留列，执行 0004 迁移之后再启动")
 	}
 	var settlementTable bool
 	err = s.pool.QueryRow(ctx, `SELECT to_regclass('llm_settlement_failure') IS NOT NULL`).Scan(&settlementTable)
@@ -141,7 +144,7 @@ func (s *Store) CheckQuotaSchema(ctx context.Context) error {
 		return fmt.Errorf("pg: 检查结算失败表失败: %w", err)
 	}
 	if !settlementTable {
-		return errors.New("pg: 缺少 llm_settlement_failure 表，按运维手册 4.11 建表之后再启动")
+		return errors.New("pg: 缺少 llm_settlement_failure 表，按运维手册建表之后再启动")
 	}
 	return nil
 }
@@ -150,16 +153,16 @@ func (s *Store) CheckQuotaSchema(ctx context.Context) error {
 // false，表示不限额度。
 func (s *Store) accountLimit(ctx context.Context, q *db.Queries, userID string) (int64, bool, error) {
 	limit, limited, err := quotaOverride(ctx, q, userID)
-	if !limited && s.dailyTokens > 0 {
-		limit, limited = s.dailyTokens, true
+	if !limited && s.dailyMicroYuan > 0 {
+		limit, limited = s.dailyMicroYuan, true
 	}
 	return limit, limited, err
 }
 
-// usedTokens 返回账号当天占用的 token 数，即已结算量与在途预留之和；额度判定
+// usedCost 返回账号当天占用的成本微元，即已结算成本与在途预留之和；额度判定
 // 必须看这个合计，否则同时发起的请求会各自按旧值通过。没有行时是 0。
-func usedTokens(ctx context.Context, q *db.Queries, userID string, day pgtype.Date) (int64, error) {
-	used, err := q.UsedTokens(ctx, db.UsedTokensParams{UserID: userID, Day: day})
+func usedCost(ctx context.Context, q *db.Queries, userID string, day pgtype.Date) (int64, error) {
+	used, err := q.UsedCostMicroYuan(ctx, db.UsedCostMicroYuanParams{UserID: userID, Day: day})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -169,10 +172,10 @@ func usedTokens(ctx context.Context, q *db.Queries, userID string, day pgtype.Da
 	return used, nil
 }
 
-// settledTokens 返回账号当天已经结算的计费 token 数，核销与展示只看这一份：在途
-// 预留还没有产生实际用量，算进去会在并发时多扣积分（ADR-0071）。
-func settledTokens(ctx context.Context, q *db.Queries, userID string, day pgtype.Date, kind llmproxy.Kind) (int64, error) {
-	settled, err := q.SettledTokens(ctx, db.SettledTokensParams{UserID: userID, Day: day, Kind: string(kind)})
+// settledCost 返回账号当天已经结算的成本微元，核销与展示只看这一份：在途
+// 预留还没有产生实际费用，算进去会在并发时多扣积分（ADR-0071、ADR-0072）。
+func settledCost(ctx context.Context, q *db.Queries, userID string, day pgtype.Date, kind llmproxy.Kind) (int64, error) {
+	settled, err := q.SettledCostMicroYuan(ctx, db.SettledCostMicroYuanParams{UserID: userID, Day: day, Kind: string(kind)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -195,9 +198,9 @@ func (s *Store) QuotaOverrides(ctx context.Context, userIDs []string) (map[strin
 	}
 	for _, row := range rows {
 		override := llmproxy.QuotaOverride{Note: row.Note}
-		if row.DailyTokens.Valid {
-			value := row.DailyTokens.Int64
-			override.DailyTokens = &value
+		if row.DailyMicroYuan.Valid {
+			value := row.DailyMicroYuan.Int64
+			override.DailyMicroYuan = &value
 		}
 		if row.UpdatedAt.Valid {
 			override.UpdatedAt = row.UpdatedAt.Time
@@ -215,9 +218,9 @@ func (s *Store) SetQuotaOverride(ctx context.Context, userID string, daily *int6
 		return s.ClearQuotaOverride(ctx, userID)
 	}
 	if err := s.q.UpsertAccountQuota(ctx, db.UpsertAccountQuotaParams{
-		UserID:      userID,
-		DailyTokens: pgInt8(daily),
-		Note:        note,
+		UserID:         userID,
+		DailyMicroYuan: pgInt8(daily),
+		Note:           note,
 	}); err != nil {
 		return fmt.Errorf("pg: 保存账号额度失败: %w", err)
 	}
@@ -267,11 +270,11 @@ func (p settleParams) settleDay() string { return p.day.Time.Format("2006-01-02"
 // token，usage 是上游报告的原始拆分。实例账本只加减免费额度内的那一段，超出
 // 部分由积分承担（ADR-0070）。
 //
-// attempt 记这次尝试与它是否失败，与 token 两列一起写进同一行：失败按 0 结算时
-// token 与预留都回到 0，后台只能靠这两个计数看见失败的调用（ADR-0083）。它们不
-// 参与额度判定、预留与核销，判定用的仍是 UsedTokens 的两列。
+// attempt 记这次尝试与它是否失败，与成本两列一起写进同一行：失败按 0 结算时
+// 成本与预留都回到 0，后台只能靠这两个计数看见失败的调用（ADR-0083）。它们不
+// 参与额度判定、预留与核销，判定用的仍是 Used 的两列。
 //
-// 事务失败时这笔预留还在，而 reserved_tokens 只有结算会减，所以不能只把错误交回
+// 事务失败时这笔预留还在，而 reserved_micro_yuan 只有结算会减，所以不能只把错误交回
 // 调用方：立刻记一条待补偿记录并补退一次，记录也没写成时由每日清掉过去几天的在途
 // 预留兜底（ADR-0086）。
 func (s *Store) Settle(ctx context.Context, userID, day string, kind llmproxy.Kind, keyID string, reserved, actual int64, usage llmproxy.Usage, attempt llmproxy.SettleAttempt) error {
@@ -324,39 +327,34 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	}
 	if limited {
 		// 结算前的账号用量含这次预留，减掉它才是这次请求开始时的用量。
-		used, err := usedTokens(ctx, q, p.userID, p.day)
+		used, err := usedCost(ctx, q, p.userID, p.day)
 		if err != nil {
 			return err
 		}
 		free := llmproxy.FreeRemaining(limit, max(0, used-p.reserved))
 		instanceDelta = llmproxy.InstanceDelta(p.reserved, p.actual, free, true)
 	}
-	rawEmbedding := int64(0)
-	if p.kind == llmproxy.KindEmbedding && p.actual > 0 {
-		rawEmbedding = p.usage.Total()
-	}
-	if err := q.SettleTokens(ctx, db.SettleTokensParams{
-		RawEmbeddingTokens: rawEmbedding,
-		UserID:             p.userID, Day: p.day, Kind: string(p.kind), ApiKeyID: p.keyID,
+	if err := q.SettleCost(ctx, db.SettleCostParams{
+		UserID: p.userID, Day: p.day, Kind: string(p.kind), ApiKeyID: p.keyID,
 		Reserved: p.reserved, Actual: p.actual, InputTokens: p.usage.Input, CachedTokens: p.usage.Cached,
 		Attempts: p.attempt.Attempts, Failures: p.attempt.Failures,
 	}); err != nil {
 		return fmt.Errorf("pg: 结算额度失败: %w", err)
 	}
-	if err := q.AddInstanceTokens(ctx, db.AddInstanceTokensParams{Day: p.day, Delta: instanceDelta}); err != nil {
+	if err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{Day: p.day, Delta: instanceDelta}); err != nil {
 		return fmt.Errorf("pg: 结算实例额度失败: %w", err)
 	}
 	// 核销申请另起一步，用量与待办在同一个事务里落库：进程在那一步之前退出、或者
-	// 那一步读失败时，这一行让补查按当天的累计用量重新申请，跨日也不会漏（ADR-0087）。
-	// 只算已经结算的用量，在途预留还没有产生费用（ADR-0071）。
+	// 那一步读失败时，这一行让补查按当天的累计成本重新申请，跨日也不会漏（ADR-0087）。
+	// 只算已经结算的成本，在途预留还没有产生费用（ADR-0071）。
 	if limited && s.nowpay != nil && p.actual > 0 {
-		settled, err := settledTokens(ctx, q, p.userID, p.day, "")
+		settled, err := settledCost(ctx, q, p.userID, p.day, "")
 		if err != nil {
 			return err
 		}
-		if chargeable := chargeableTokens(settled, limit); chargeable > 0 {
+		if chargeable := chargeableMicroYuan(settled, limit); chargeable > 0 {
 			if err := q.UpsertPendingCharge(ctx, db.UpsertPendingChargeParams{
-				UserID: p.userID, Day: p.day, ChargeableTokens: chargeable,
+				UserID: p.userID, Day: p.day, ChargeableMicroYuan: chargeable,
 			}); err != nil {
 				return fmt.Errorf("pg: 写入待申请的核销用量失败: %w", err)
 			}
@@ -386,11 +384,11 @@ func (s *Store) recordSettlementFailure(ctx context.Context, p settleParams) {
 	defer cancel()
 	if err := s.q.AddSettlementFailure(ctx, db.AddSettlementFailureParams{
 		UserID: p.userID, Day: p.day, Kind: string(p.kind), ApiKeyID: p.keyID,
-		ReservedTokens: p.reserved, BilledTokens: p.actual,
+		ReservedMicroYuan: p.reserved, CostMicroYuan: p.actual,
 	}); err != nil {
 		s.log.Error("record the failed settlement",
 			"user_id", p.userID, "day", p.settleDay(), "kind", string(p.kind),
-			"reserved_tokens", p.reserved, "billed_tokens", p.actual, "error", err)
+			"reserved_micro_yuan", p.reserved, "cost_micro_yuan", p.actual, "error", err)
 		return
 	}
 	released, err := s.retrySettlements(ctx, p.userID)
@@ -401,7 +399,7 @@ func (s *Store) recordSettlementFailure(ctx context.Context, p settleParams) {
 	if released > 0 {
 		s.log.Warn("released a reservation whose settlement failed",
 			"user_id", p.userID, "day", p.settleDay(), "kind", string(p.kind),
-			"reserved_tokens", p.reserved, "billed_tokens", p.actual)
+			"reserved_micro_yuan", p.reserved, "cost_micro_yuan", p.actual)
 	}
 }
 
@@ -446,7 +444,7 @@ func (s *Store) releaseSettlements(ctx context.Context, rows []db.LlmSettlementF
 		// 重记一次可能变成重复扣减，少记一次只是这一次的用量没有算进去（ADR-0086）。
 		p := settleParams{
 			userID: row.UserID, day: row.Day, kind: llmproxy.Kind(row.Kind), keyID: row.ApiKeyID,
-			reserved: row.ReservedTokens,
+			reserved: row.ReservedMicroYuan,
 		}
 		if err := s.settleTx(ctx, p, row.ID); err != nil {
 			return done, err
@@ -471,14 +469,14 @@ func (s *Store) ClearReservationsBefore(ctx context.Context, before time.Time) (
 	return cleared, nil
 }
 
-// InstanceUsed 返回实例当天的总用量，供实例预算与展示使用。读数来自
+// InstanceUsed 返回实例当天的总成本微元，供实例预算与展示使用。读数来自
 // llm_instance_usage，与账号是否还在无关。
 func (s *Store) InstanceUsed(ctx context.Context, day string) (int64, error) {
 	date, err := pgDate(day)
 	if err != nil {
 		return 0, err
 	}
-	used, err := s.q.InstanceTokens(ctx, date)
+	used, err := s.q.InstanceCostMicroYuan(ctx, date)
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取实例当日用量失败: %w", err)
 	}

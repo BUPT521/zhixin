@@ -36,7 +36,7 @@ func (s *Store) SweepPendingCharges(ctx context.Context, before time.Time, limit
 	}
 	done := 0
 	for _, row := range rows {
-		required := nowpay.Points(row.ChargeableTokens, s.nowpay.TokensPerPoint())
+		required := nowpay.Points(row.ChargeableMicroYuan, s.nowpay.MicroYuanPerPoint())
 		applied, err := s.appliedPoints(ctx, row.UserID, row.Day)
 		if err != nil {
 			return done, err
@@ -47,11 +47,11 @@ func (s *Store) SweepPendingCharges(ctx context.Context, before time.Time, limit
 		case time.Since(row.CreatedAt.Time) > pendingChargeKeep:
 			s.log.Warn("drop the pending charge that is still unpaid",
 				"user_id", row.UserID, "day", row.Day.Time.Format("2006-01-02"),
-				"chargeable_tokens", row.ChargeableTokens, "applied_points", applied, "required_points", required)
+				"chargeable_micro_yuan", row.ChargeableMicroYuan, "applied_points", applied, "required_points", required)
 		default:
-			// 按待办里记下的用量再申请一次；余额不够时只申请余额覆盖的那一部分，
+			// 按待办里记下的成本微元再申请一次；余额不够时只申请余额覆盖的那一部分，
 			// 剩下的留给下一轮，用户补充积分之后收齐（ADR-0073）。
-			s.nowpay.Record(ctx, row.UserID, row.Day.Time.Format("2006-01-02"), row.ChargeableTokens)
+			s.nowpay.Record(ctx, row.UserID, row.Day.Time.Format("2006-01-02"), row.ChargeableMicroYuan)
 			done++
 			continue
 		}

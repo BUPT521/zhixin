@@ -29,10 +29,10 @@ type MaintenanceStore interface {
 }
 
 type AccountCharges struct {
-	UserID           string
-	ChargeableTokens int64
-	Applied          int64
-	Charged          int64
+	UserID              string
+	ChargeableMicroYuan int64
+	Applied             int64
+	Charged             int64
 }
 
 // 补查与保留期的参数。这几项是代码常量，不是环境变量：补查的间隔与宽限期按
@@ -143,7 +143,7 @@ func (m *Meter) Sweep(ctx context.Context, olderThan time.Time, limit int) (int,
 // 启动时先跑一次，之后每天一次；任何一步失败只记日志，不影响服务。与 SweepLoop
 // 一样会阻塞到 ctx 结束，调用方要用 goroutine 启动它。loc 是配置的自然日、
 // 与实例账本记 day 用的是同一个时区（ZHIXIN_TIMEZONE）。
-func MaintenanceLoop(ctx context.Context, store MaintenanceStore, loc *time.Location, tokensPerPoint int64, log *slog.Logger) {
+func MaintenanceLoop(ctx context.Context, store MaintenanceStore, loc *time.Location, microYuanPerPoint int64, log *slog.Logger) {
 	if store == nil {
 		return
 	}
@@ -155,7 +155,7 @@ func MaintenanceLoop(ctx context.Context, store MaintenanceStore, loc *time.Loca
 		defer cancel()
 		now := time.Now().In(loc)
 		reconcile(runCtx, store, now.Format(time.DateOnly), log)
-		reconcileAccounts(runCtx, store, now.AddDate(0, 0, -1).Format(time.DateOnly), tokensPerPoint, log)
+		reconcileAccounts(runCtx, store, now.AddDate(0, 0, -1).Format(time.DateOnly), microYuanPerPoint, log)
 		prune(runCtx, store, log)
 	})
 }
@@ -169,7 +169,7 @@ func reconcile(ctx context.Context, store MaintenanceStore, day string, log *slo
 	}
 	instance, err := store.InstanceUsed(ctx, day)
 	if err != nil {
-		log.Error("read the instance tokens for the reconciliation", "day", day, "error", err)
+		log.Error("read the instance cost for the reconciliation", "day", day, "error", err)
 		return
 	}
 	log.Info("nowpay daily reconciliation",
@@ -179,22 +179,22 @@ func reconcile(ctx context.Context, store MaintenanceStore, day string, log *slo
 		"succeeded", counts[StatusSucceeded],
 		"failed", counts[StatusFailed],
 		"abandoned", counts[StatusAbandoned],
-		"instance_tokens", instance)
+		"instance_micro_yuan", instance)
 }
 
 // reconcileAccounts 核对已经结束的自然日，分别报告申请和确认核销的差额。
-func reconcileAccounts(ctx context.Context, store MaintenanceStore, day string, tokensPerPoint int64, log *slog.Logger) {
+func reconcileAccounts(ctx context.Context, store MaintenanceStore, day string, microYuanPerPoint int64, log *slog.Logger) {
 	accounts, err := store.DailyChargeReconciliation(ctx, day)
 	if err != nil {
 		log.Error("read the nowpay account charges for reconciliation", "day", day, "error", err)
 		return
 	}
 	for _, account := range accounts {
-		required := Points(account.ChargeableTokens, tokensPerPoint)
+		required := Points(account.ChargeableMicroYuan, microYuanPerPoint)
 		unapplied, uncharged := required-account.Applied, required-account.Charged
 		if unapplied > 1 || uncharged > 1 {
 			log.Warn("nowpay account reconciliation gap",
-				"day", day, "user_id", account.UserID, "chargeable_tokens", account.ChargeableTokens,
+				"day", day, "user_id", account.UserID, "chargeable_micro_yuan", account.ChargeableMicroYuan,
 				"required_points", required, "applied_points", account.Applied, "charged_points", account.Charged,
 				"unapplied_points", unapplied, "uncharged_points", uncharged)
 		}

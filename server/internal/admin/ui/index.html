@@ -186,8 +186,8 @@
     <p id="key-usage-status" class="hint" role="status" hidden></p>
     <div id="key-usage-report" hidden>
       <dl class="usage-metrics">
-        <div><dt>聊天计费 Token</dt><dd id="key-usage-chat"></dd><dd id="key-usage-ratio" class="usage-detail"></dd></div>
-        <div><dt>嵌入计费 Token</dt><dd id="key-usage-embedding"></dd><dd id="key-usage-reserved" class="usage-detail"></dd></div>
+        <div><dt>聊天成本（微元）</dt><dd id="key-usage-chat"></dd><dd id="key-usage-ratio" class="usage-detail"></dd></div>
+        <div><dt>嵌入成本（微元）</dt><dd id="key-usage-embedding"></dd><dd id="key-usage-reserved" class="usage-detail"></dd></div>
         <div><dt>尝试次数</dt><dd id="key-usage-attempts"></dd><dd id="key-usage-failures" class="usage-detail"></dd></div>
       </dl>
       <section class="usage-card" aria-labelledby="key-usage-title">
@@ -196,10 +196,10 @@
           <label class="usage-group">日期<select id="key-usage-day"></select></label>
         </div>
         <div class="scroll" role="region" aria-labelledby="key-usage-title" tabindex="0"><table class="grid usage-table key-usage-table">
-          <thead><tr><th scope="col">密钥</th><th scope="col">账号</th><th scope="col">聊天 Token</th><th scope="col">约合积分</th><th scope="col">嵌入计费 Token</th><th scope="col">尝试</th><th scope="col">未成功</th><th scope="col">在途 Token</th><th scope="col">每日趋势</th><th scope="col">最近使用</th><th scope="col">状态</th></tr></thead>
+          <thead><tr><th scope="col">密钥</th><th scope="col">账号</th><th scope="col">聊天（微元）</th><th scope="col">约合积分</th><th scope="col">嵌入（微元）</th><th scope="col">尝试</th><th scope="col">未成功</th><th scope="col">在途（微元）</th><th scope="col">每日趋势</th><th scope="col">最近使用</th><th scope="col">状态</th></tr></thead>
           <tbody id="key-usage-rows"></tbody>
         </table></div>
-        <p class="hint usage-note">约合积分按聊天与嵌入合计的计费 Token 折算，未扣除每日免费额度。实际核销请查看账号详情。发起上游尝试前取消的请求不计入尝试。</p>
+        <p class="hint usage-note">约合积分按聊天与嵌入合计的成本微元折算，未扣除每日免费额度。实际核销请查看账号详情。发起上游尝试前取消的请求不计入尝试。</p>
       </section>
     </div>
   </section>
@@ -432,7 +432,7 @@
     <header class="dialog-head">
       <div class="dialog-heading">
         <h2 id="quota-title">账号详情</h2>
-        <p id="quota-desc" class="dialog-sub">每日额度按计费 Token 计算，保存后在下一次模型请求生效。</p>
+        <p id="quota-desc" class="dialog-sub">每日额度按成本微元（1 元 = 1000000 微元）计算，保存后在下一次模型请求生效。</p>
       </div>
       <button type="button" class="icon-button" data-close="quota-dialog" aria-label="关闭">×</button>
     </header>
@@ -465,7 +465,7 @@
           </dl>
           <div class="scroll" role="region" aria-labelledby="quota-points-title" tabindex="0">
             <table class="grid points-table">
-              <thead><tr><th scope="col">时间</th><th scope="col">积分</th><th scope="col">计费 Token</th><th scope="col">状态</th></tr></thead>
+              <thead><tr><th scope="col">时间</th><th scope="col">积分</th><th scope="col">成本微元</th><th scope="col">状态</th></tr></thead>
               <tbody id="quota-points-charges"></tbody>
             </table>
           </div>
@@ -474,8 +474,8 @@
       </section>
       <section class="form-section">
         <div class="field-row">
-          <label>每日共享额度（计费 Token）
-            <input name="daily_tokens" type="number" min="1" step="1" inputmode="numeric" placeholder="留空用默认值" autocomplete="off">
+          <label>每日共享额度（微元）
+            <input name="daily_micro_yuan" type="number" min="1" step="1" inputmode="numeric" placeholder="留空用默认值" autocomplete="off">
             <span class="field-hint">实例默认 <span id="quota-daily-default"></span>；留空表示恢复默认</span>
           </label>
         </div>

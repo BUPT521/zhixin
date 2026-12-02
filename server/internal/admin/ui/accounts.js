@@ -40,7 +40,7 @@ function accountRow(account) {
         accountVerified(account) ? '已验证' : '未验证')),
     el('td', { 'data-label': '注册时间' }, moment(account.created_at) || '—'),
     el('td', { class: 'account-quota', 'data-label': '每日额度' },
-      quotaText('共享', quota.daily_tokens, quota.daily_tokens_override),
+      quotaText('共享', quota.daily_micro_yuan, quota.daily_micro_yuan_override),
       quota.note ? el('div', { class: 'sub' }, quota.note) : null),
     el('td', { class: 'ops', 'data-label': '操作' }, el('div', { class: 'row-actions' },
       el('button', { type: 'button', class: 'link', 'aria-label': `查看 ${account.id} 的账号详情`,
@@ -166,7 +166,7 @@ function renderAccountPoints(points) {
     body.append(el('tr', {},
       el('td', { class: 'nowrap' }, moment(charge.created_at) || charge.day),
       el('td', { class: 'numeric' }, number.format(charge.points)),
-      el('td', { class: 'numeric' }, number.format(charge.billed_tokens)),
+      el('td', { class: 'numeric' }, number.format(charge.cost_micro_yuan)),
       el('td', {}, el('span', { class: 'badge ' + tone }, label))));
   }
   const table = body.closest('table');
@@ -186,19 +186,19 @@ async function openQuota(account) {
     accountQuotaAccount = detail;
     const form = $('#quota-form');
     form.reset();
-    form.elements.daily_tokens.value = detail.quota.daily_tokens_override ?? '';
+    form.elements.daily_micro_yuan.value = detail.quota.daily_micro_yuan_override ?? '';
     form.elements.note.value = detail.quota.note || '';
     $('#quota-account').textContent = `${accountLabel(detail)}（${detail.id}）`;
     $('#quota-usage-day').textContent = detail.usage?.day || '';
     $('#quota-identities').replaceChildren(...detail.identities.map((identity) =>
       el('li', {}, identity.identifier, el('span', { class: 'badge ' + (identity.verified ? 'ok' : 'muted') },
         identity.verified ? '已验证' : '未验证'))));
-    $('#quota-chat-used').textContent = `${number.format(detail.usage?.chat_tokens || 0)} Token`;
-    $('#quota-embedding-used').textContent = `${number.format(detail.usage?.embedding_tokens || 0)} Token`;
-    $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_tokens);
+    $('#quota-chat-used').textContent = `${number.format(detail.usage?.chat_micro_yuan || 0)} 微元`;
+    $('#quota-embedding-used').textContent = `${number.format(detail.usage?.embedding_micro_yuan || 0)} 微元`;
+    $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_micro_yuan);
     $('#quota-updated').textContent = detail.quota.updated_at ? '最近保存 ' + moment(detail.quota.updated_at) : '';
     renderAccountPoints(detail.points);
-    $('#quota-reset').disabled = detail.quota.daily_tokens_override == null && !detail.quota.note;
+    $('#quota-reset').disabled = detail.quota.daily_micro_yuan_override == null && !detail.quota.note;
     clearError('quota-error');
     markClean(form);
     $('#quota-dialog').showModal();
@@ -221,7 +221,7 @@ $('#quota-form').addEventListener('submit', async (event) => {
   const form = event.currentTarget;
   let daily;
   try {
-    daily = quotaInput(form, 'daily_tokens');
+    daily = quotaInput(form, 'daily_micro_yuan');
   } catch (err) {
     showError('quota-error', err.message);
     return;
@@ -229,7 +229,7 @@ $('#quota-form').addEventListener('submit', async (event) => {
   const note = form.elements.note.value.trim();
   await runSave($('#quota-save'), async () => {
     const saved = await api('PUT', '/accounts/' + encodeURIComponent(accountQuotaAccount.id) + '/quota',
-      { daily_tokens: daily, note });
+      { daily_micro_yuan: daily, note });
     const index = state.accounts.findIndex((item) => item.id === saved.id);
     if (index >= 0) state.accounts[index] = saved;
     renderAccounts();

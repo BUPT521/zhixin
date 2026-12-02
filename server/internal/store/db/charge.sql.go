@@ -28,7 +28,7 @@ func (q *Queries) DeletePendingCharge(ctx context.Context, arg DeletePendingChar
 }
 
 const pendingChargesDue = `-- name: PendingChargesDue :many
-SELECT user_id, day, chargeable_tokens, created_at FROM llm_charge_pending
+SELECT user_id, day, chargeable_micro_yuan, created_at FROM llm_charge_pending
 WHERE created_at < $1
 ORDER BY created_at, user_id, day
 LIMIT $2
@@ -52,7 +52,7 @@ func (q *Queries) PendingChargesDue(ctx context.Context, arg PendingChargesDuePa
 		if err := rows.Scan(
 			&i.UserID,
 			&i.Day,
-			&i.ChargeableTokens,
+			&i.ChargeableMicroYuan,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -67,23 +67,23 @@ func (q *Queries) PendingChargesDue(ctx context.Context, arg PendingChargesDuePa
 
 const upsertPendingCharge = `-- name: UpsertPendingCharge :exec
 
-INSERT INTO llm_charge_pending (user_id, day, chargeable_tokens)
+INSERT INTO llm_charge_pending (user_id, day, chargeable_micro_yuan)
 VALUES ($1, $2::date, $3)
 ON CONFLICT (user_id, day) DO UPDATE
-SET chargeable_tokens = GREATEST(llm_charge_pending.chargeable_tokens, EXCLUDED.chargeable_tokens)
+SET chargeable_micro_yuan = GREATEST(llm_charge_pending.chargeable_micro_yuan, EXCLUDED.chargeable_micro_yuan)
 `
 
 type UpsertPendingChargeParams struct {
-	UserID           string
-	Day              pgtype.Date
-	ChargeableTokens int64
+	UserID              string
+	Day                 pgtype.Date
+	ChargeableMicroYuan int64
 }
 
 // 结算之后还没有申请核销的用量（internal/store/schema.sql 的 llm_charge_pending，
 // ADR-0087）。结算事务里写，补查确认收齐之后删。
-// 记下这一天该收的计费 token。同一天的多笔结算取较大的那个：用量只增不减，后续
+// 记下这一天该收的成本微元。同一天的多笔结算取较大的那个：用量只增不减，后续
 // 结算的累计量覆盖前面的，早来的那一条不会把数改小。
 func (q *Queries) UpsertPendingCharge(ctx context.Context, arg UpsertPendingChargeParams) error {
-	_, err := q.db.Exec(ctx, upsertPendingCharge, arg.UserID, arg.Day, arg.ChargeableTokens)
+	_, err := q.db.Exec(ctx, upsertPendingCharge, arg.UserID, arg.Day, arg.ChargeableMicroYuan)
 	return err
 }

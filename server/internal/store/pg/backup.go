@@ -164,13 +164,13 @@ func (s *Store) DeleteAll(ctx context.Context, userID string) error {
 	return s.objects.RemovePrefix(ctx, objectstore.BackupPrefix(userID))
 }
 
-// Used 返回当天已经结算的计费 token 数。用途为空时返回两类合计。
+// Used 返回当天已经结算的成本微元。用途为空时返回两类合计。
 func (s *Store) Used(ctx context.Context, userID, day string, kind llmproxy.Kind) (int64, error) {
 	date, err := pgDate(day)
 	if err != nil {
 		return 0, err
 	}
-	return settledTokens(ctx, s.q, userID, date, kind)
+	return settledCost(ctx, s.q, userID, date, kind)
 }
 
 // DailyLimit 返回账号单独调整过的每日共享额度，未设置时由调用方使用默认值。

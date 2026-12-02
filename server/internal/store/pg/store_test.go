@@ -1386,7 +1386,7 @@ func TestPostgresQuotaOverride(t *testing.T) {
 		t.Fatalf("没有覆盖行时应回落到默认值：ok=%v err=%v", ok, err)
 	}
 
-	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_quota (user_id, daily_tokens, note) VALUES ('u1', 5000, '内测')`); err != nil {
+	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_quota (user_id, daily_micro_yuan, note) VALUES ('u1', 5000, '内测')`); err != nil {
 		t.Fatalf("insert override: %v", err)
 	}
 	limit, ok, err := st.DailyLimit(ctx, "u1")

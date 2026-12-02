@@ -66,8 +66,8 @@ func (f *fakeLedger) ReservePoints(_ context.Context, charge Charge) (Charge, bo
 	if perPoint <= 0 {
 		perPoint = 1000
 	}
-	required := charge.Tokens / perPoint
-	if charge.Tokens%perPoint != 0 {
+	required := charge.CostMicroYuan / perPoint
+	if charge.CostMicroYuan%perPoint != 0 {
 		required++
 	}
 	if f.capped {
@@ -173,8 +173,8 @@ func TestRecordChargesOnlyTokensAboveTheFreeAllowance(t *testing.T) {
 	if len(ledger.created) != 1 {
 		t.Fatalf("应写一条待核销流水，实际 %d 条", len(ledger.created))
 	}
-	if ledger.created[0].Points != 3 || ledger.created[0].Tokens != 2500 {
-		t.Fatalf("2500 计费 token 应按 1 积分 1000 token 向上取整为 3 积分: %+v", ledger.created[0])
+	if ledger.created[0].Points != 3 || ledger.created[0].CostMicroYuan != 2500 {
+		t.Fatalf("2500 微元应按 1 积分 1000 微元向上取整为 3 积分: %+v", ledger.created[0])
 	}
 	if ledger.created[0].Status != StatusPending {
 		t.Fatalf("新流水应为 pending: %+v", ledger.created[0])

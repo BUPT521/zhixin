@@ -121,9 +121,9 @@ func TestMaintenanceLoopReconcilesTheConfiguredDay(t *testing.T) {
 
 func TestReconcileAccountsReportsOnlyGapsOverOnePoint(t *testing.T) {
 	store := &fakeMaintenance{accounts: []AccountCharges{
-		{UserID: "one_point", ChargeableTokens: 20001, Applied: 2, Charged: 2},
-		{UserID: "missing_application", ChargeableTokens: 20001, Applied: 1, Charged: 1},
-		{UserID: "pending_confirmation", ChargeableTokens: 20001, Applied: 3, Charged: 1},
+		{UserID: "one_point", ChargeableMicroYuan: 20001, Applied: 2, Charged: 2},
+		{UserID: "missing_application", ChargeableMicroYuan: 20001, Applied: 1, Charged: 1},
+		{UserID: "pending_confirmation", ChargeableMicroYuan: 20001, Applied: 3, Charged: 1},
 	}}
 	var output bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&output, nil))

@@ -92,20 +92,20 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 	}
 	paidUsage := int64(0)
 	if limited {
-		used, err := usedTokens(ctx, q, userID, date)
+		used, err := usedCost(ctx, q, userID, date)
 		if err != nil {
 			return llmproxy.PointsView{}, err
 		}
-		paidUsage = chargeableTokens(used, limit)
+		paidUsage = chargeableMicroYuan(used, limit)
 	}
-	budget := pointBudgetFor(paidUsage, ledger.applied, ledger.available(), s.nowpay.TokensPerPoint())
+	budget := pointBudgetFor(paidUsage, ledger.applied, ledger.available(), s.nowpay.MicroYuanPerPoint())
 	points.Remaining = budget.Points
 	return points, nil
 }
 
-// paidTokens 返回免费额度之外还能预留的计费 token、是否还有积分可用，以及是否
+// paidMicroYuan 返回免费额度之外还能预留的成本微元、是否还有积分可用，以及是否
 // 已安排一次余额刷新。余额过期时，这次预留仍按当前副本判断。
-func (s *Store) paidTokens(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, used, limit int64) (tokens int64, hasPoints, syncing bool, err error) {
+func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, used, limit int64) (microYuan int64, hasPoints, syncing bool, err error) {
 	if !s.balanceReady.Load() {
 		return 0, false, false, nil
 	}
@@ -120,24 +120,24 @@ func (s *Store) paidTokens(ctx context.Context, q *db.Queries, userID string, da
 		return 0, false, syncing, nil
 	}
 	available := ledger.available()
-	budget := pointBudgetFor(chargeableTokens(used, limit), ledger.applied, available, s.nowpay.TokensPerPoint())
-	return budget.Tokens, available > 0 || budget.Tokens > 0, syncing, nil
+	budget := pointBudgetFor(chargeableMicroYuan(used, limit), ledger.applied, available, s.nowpay.MicroYuanPerPoint())
+	return budget.MicroYuan, available > 0 || budget.MicroYuan > 0, syncing, nil
 }
 
 // pointBudget 是一次积分换算的三个结果：展示用的尚未占用整积分、放行用的剩余
-// 计费 token、扣减用的本次应申请积分。
+// 成本微元、扣减用的本次应申请积分。
 type pointBudget struct {
-	Points int64
-	Tokens int64
-	Due    int64
+	Points    int64
+	MicroYuan int64
+	Due       int64
 }
 
 // pointBudgetFor 是积分口径唯一的换算函数。paidUsage 是当天已经结算、超出免费
-// 额度的计费 token；applied 是当天已经申请的积分；available 是余额副本减去未反映
-// 核销之后的可用积分，负值表示副本未知；perPoint 是一个积分覆盖的计费 token 数。
+// 额度的成本微元；applied 是当天已经申请的积分；available 是余额副本减去未反映
+// 核销之后的可用积分，负值表示副本未知；perPoint 是一个积分覆盖的成本微元。
 //
 // 展示与放行先按已结算用量占用的整积分与不足一分的余量收口，剩下的才是尚未占用
-// 的整积分与还能预留的 token；扣减只看当天还没有申请的差额，再按可用积分截断。
+// 的整积分与还能预留的微元；扣减只看当天还没有申请的差额，再按可用积分截断。
 // 两者从同一份原始量与同一段换算里来，不再各自维护一套修正（ADR-0073）。
 func pointBudgetFor(paidUsage, applied, available, perPoint int64) pointBudget {
 	if perPoint <= 0 {
@@ -174,7 +174,7 @@ func pointBudgetFor(paidUsage, applied, available, perPoint int64) pointBudget {
 	}
 	maxWhole := (math.MaxInt64 - remainder) / perPoint
 	if wallet > maxWhole || prepaid > maxWhole-wallet {
-		return pointBudget{Points: wallet, Tokens: math.MaxInt64, Due: due}
+		return pointBudget{Points: wallet, MicroYuan: math.MaxInt64, Due: due}
 	}
-	return pointBudget{Points: wallet, Tokens: (wallet+prepaid)*perPoint + remainder, Due: due}
+	return pointBudget{Points: wallet, MicroYuan: (wallet+prepaid)*perPoint + remainder, Due: due}
 }

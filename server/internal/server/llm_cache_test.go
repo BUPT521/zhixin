@@ -61,7 +61,7 @@ func TestEmbeddingCacheEndToEnd(t *testing.T) {
 	if code := h.json("POST", "/admin/v1/models", testAdminToken, map[string]any{
 		"name":   "text-embedding-v4",
 		"kind":   "embedding",
-		"routes": []map[string]any{{"provider_id": "up", "upstream_model": "text-embedding-v4"}},
+		"routes": []map[string]any{{"provider_id": "up", "upstream_model": "text-embedding-v4", "input_price": 500000}},
 	}, nil); code != http.StatusCreated {
 		t.Fatalf("post embedding model: %d", code)
 	}
@@ -140,7 +140,7 @@ func TestAdminModelChangeClearsEmbeddingCache(t *testing.T) {
 		}
 		body := map[string]any{
 			"kind": "embedding", "dimensions": dimensions,
-			"routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "text-embedding-v4"}},
+			"routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "text-embedding-v4", "input_price": 500000}},
 		}
 		if !created {
 			body["name"] = "emb-cache"

@@ -1344,7 +1344,7 @@ paths:
       tags: [admin]
       security: [{ admin: [] }]
       summary: 按接入密钥汇总的托管用量与折算积分
-      description: 只读对账视图。返回区间内每把密钥的已结算用量、在途预留、缓存命中与最近使用时间，对话与嵌入分开；访问令牌发起的调用记在 key_id 为空字符串的一行。金额按 tokens_per_point 折算，不参与额度与核销。
+      description: 只读对账视图。返回区间内每把密钥的已结算成本、在途预留、缓存命中与最近使用时间，对话与嵌入分开；访问令牌发起的调用记在 key_id 为空字符串的一行。约合积分按 micro_yuan_per_point 折算，不参与额度与核销。
       parameters:
         - name: days
           in: query
@@ -1461,7 +1461,7 @@ paths:
       security: [{ admin: [] }]
       summary: 调整一个账号的每日模型额度
       description: |
-        整体替换这个账号的共享额度覆盖值。`daily_tokens` 省略或为 null 时回到实例默认额度，额度与备注均为空时删除覆盖行。额度下一次模型请求生效，不需要重启服务。账号不存在时返回 404。
+        整体替换这个账号的共享额度覆盖值。`daily_micro_yuan` 省略或为 null 时回到实例默认额度，额度与备注均为空时删除覆盖行。额度下一次模型请求生效，不需要重启服务。账号不存在时返回 404。
       requestBody:
         required: true
         content:
@@ -1701,13 +1701,13 @@ components:
   schemas:
     QuotaPurchaseOverview:
       type: object
-      required: [balance_points, tokens_per_point]
+      required: [balance_points, micro_yuan_per_point]
       properties:
         product: { $ref: '#/components/schemas/QuotaPurchaseProduct' }
-        tokens_per_point:
+        micro_yuan_per_point:
           type: integer
           format: int64
-          description: 一个积分覆盖的计费 token 数，客户端据此把积分与档位换算成 token，见 ADR-0068
+          description: 一个积分覆盖的成本微元（1 元 = 1000000 微元），客户端据此把积分与档位折算展示，见 ADR-0068、ADR-0072
         balance_points:
           type: integer
           format: int64
@@ -1980,10 +1980,10 @@ components:
           items: { $ref: "#/components/schemas/AdminUsageCache" }
     AdminKeyUsageCounts:
       type: object
-      required: [tokens, reserved_tokens, input_tokens, cached_tokens, attempts, failures]
+      required: [cost_micro_yuan, reserved_micro_yuan, input_tokens, cached_tokens, attempts, failures]
       properties:
-        tokens: { type: integer, format: int64, description: 已结算的计费 token }
-        reserved_tokens: { type: integer, format: int64, description: 尚未结算的在途预留 }
+        cost_micro_yuan: { type: integer, format: int64, description: 已结算成本微元 }
+        reserved_micro_yuan: { type: integer, format: int64, description: 尚未结算的在途预留成本微元 }
         input_tokens: { type: integer, format: int64, description: 上游报告的输入量；内存存储下不累计，保持 0 }
         cached_tokens: { type: integer, format: int64, description: input_tokens 中命中上游缓存的部分 }
         attempts: { type: integer, format: int64, description: 尝试次数，含失败；失败按 0 结算，只有它有记录才看得出调用发生过 }
@@ -2013,12 +2013,12 @@ components:
           additionalProperties: { $ref: "#/components/schemas/AdminKeyUsageDay" }
     AdminKeyUsageReport:
       type: object
-      required: [timezone, from_day, to_day, tokens_per_point, keys]
+      required: [timezone, from_day, to_day, micro_yuan_per_point, keys]
       properties:
         timezone: { type: string }
         from_day: { type: string, format: date, description: 统计区间的首日 }
         to_day: { type: string, format: date, description: 统计区间的末日 }
-        tokens_per_point: { type: integer, format: int64, description: 一个积分覆盖的计费 token 数，与核销同一配置 }
+        micro_yuan_per_point: { type: integer, format: int64, description: 一个积分覆盖的成本微元，与核销同一配置 }
         keys:
           type: array
           items: { $ref: "#/components/schemas/AdminKeyUsage" }
@@ -2060,33 +2060,33 @@ components:
     AdminAccountQuota:
       type: object
       description: 一个账号的模型额度：覆盖值与最终生效值。没有覆盖值时覆盖项省略，表示这一项用实例默认值
-      required: [daily_tokens, default_daily_tokens, note]
+      required: [daily_micro_yuan, default_daily_micro_yuan, note]
       properties:
-        daily_tokens: { type: integer, format: int64, description: 聊天与嵌入共用的生效每日额度 }
-        default_daily_tokens: { type: integer, format: int64, description: 实例配置的默认每日额度 }
-        daily_tokens_override:
+        daily_micro_yuan: { type: integer, format: int64, description: 聊天与嵌入共用的生效每日额度，单位微元 }
+        default_daily_micro_yuan: { type: integer, format: int64, description: 实例配置的默认每日额度，单位微元 }
+        daily_micro_yuan_override:
           type: integer
           format: int64
-          description: 为这个账号调整的每日共享额度；没有覆盖时省略
+          description: 为这个账号调整的每日共享额度（微元）；没有覆盖时省略
         note: { type: string, description: 覆盖行的备注，没有覆盖时为空字符串 }
         updated_at: { type: string, format: date-time, description: 覆盖行最近一次保存的时间；没有覆盖时省略 }
     AdminAccountUsage:
       type: object
-      description: 按服务端时区计算的今日已结算用量，不含在途预留
-      required: [day, chat_tokens, embedding_tokens]
+      description: 按服务端时区计算的今日已结算成本，不含在途预留
+      required: [day, chat_micro_yuan, embedding_micro_yuan]
       properties:
         day: { type: string, format: date, description: 统计自然日 }
-        chat_tokens: { type: integer, format: int64, description: 聊天当天已结算的计费 token }
-        embedding_tokens: { type: integer, format: int64, description: 嵌入当天已结算的计费 token }
+        chat_micro_yuan: { type: integer, format: int64, description: 聊天当天已结算的成本微元 }
+        embedding_micro_yuan: { type: integer, format: int64, description: 嵌入当天已结算的成本微元 }
     AdminPointCharge:
       type: object
       description: 一笔积分核销流水；只读，后台不提供撤销或补扣
-      required: [id, day, points, billed_tokens, status, created_at, updated_at]
+      required: [id, day, points, cost_micro_yuan, status, created_at, updated_at]
       properties:
         id: { type: string, description: 流水编号，同时是提交给即刻收的请求号 }
         day: { type: string, format: date, description: 记账自然日 }
         points: { type: integer, format: int64, description: 这次申请的积分 }
-        billed_tokens: { type: integer, format: int64, description: 这次申请对应的计费 token 数 }
+        cost_micro_yuan: { type: integer, format: int64, description: 这次申请对应的成本微元 }
         status: { type: string, enum: [pending, processing, succeeded, failed, abandoned] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: 终态行的确认时间 }
@@ -2143,7 +2143,7 @@ components:
       additionalProperties: false
       description: 整体替换一个账号的额度覆盖值；省略或为 null 的项回到实例默认值
       properties:
-        daily_tokens: { type: integer, format: int64, minimum: 1, nullable: true, description: 聊天与嵌入的每日共享额度；null 表示用实例默认值 }
+        daily_micro_yuan: { type: integer, format: int64, minimum: 1, nullable: true, description: 聊天与嵌入的每日共享额度（微元）；null 表示用实例默认值 }
         note: { type: string, maxLength: 200, description: 备注，例如调整原因 }
     AdminAccountDelete:
       type: object
@@ -2439,16 +2439,16 @@ components:
         status: { type: string, const: ok }
     LLMQuota:
       type: object
-      required: [day, used_tokens, daily_tokens, embedding_used_tokens, tokens_per_point]
+      required: [day, used_micro_yuan, daily_micro_yuan, embedding_used_micro_yuan, micro_yuan_per_point]
       properties:
         day: { type: string, format: date }
-        used_tokens: { type: integer, format: int64, description: 聊天和嵌入当天已结算的计费 token 合计，不含在途预留 }
-        daily_tokens: { type: integer, format: int64, description: 聊天和嵌入共用的每日免费额度，以计费 token 计 }
-        embedding_used_tokens: { type: integer, format: int64, description: 嵌入当天已结算的计费 token }
-        tokens_per_point:
+        used_micro_yuan: { type: integer, format: int64, description: 聊天和嵌入当天已结算的成本微元合计，不含在途预留 }
+        daily_micro_yuan: { type: integer, format: int64, description: 聊天和嵌入共用的每日免费额度，单位微元 }
+        embedding_used_micro_yuan: { type: integer, format: int64, description: 嵌入当天已结算的成本微元 }
+        micro_yuan_per_point:
           type: integer
           format: int64
-          description: 一个积分覆盖的计费 token 数；客户端按此比例把共享额度和用量换算成积分展示，见 ADR-0068
+          description: 一个积分覆盖的成本微元；客户端按此比例把共享额度和用量换算成积分展示，见 ADR-0068、ADR-0072
         charged_points:
           type: integer
           format: int64
@@ -2462,7 +2462,7 @@ components:
           nullable: true
           description: |
             余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
-            预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余计费 token。没有开通收款
+            预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
             或还没有余额副本时为 null，见 ADR-0073。
     Me:
       type: object

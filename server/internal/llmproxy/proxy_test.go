@@ -54,9 +54,9 @@ type testEnv struct {
 
 func baseConfig() config.LLMConfig {
 	return config.LLMConfig{
-		// 聊天额度按计费 token 计：输出按四倍折算、命中缓存按 1/50。一次预留
-		// （输出上限 4096 折算后约 16k）就比改造前的 10000 大，这里留出余量。
-		DailyTokens: 65536,
+		// 聊天额度按成本微元计：默认单价为每百万 1,000,000 微元（每 token 1 微元），
+		// 一次预留留出余量。
+		DailyMicroYuan: 65536,
 
 		MaxRequestBytes:    1 << 20,
 		EmbeddingMaxInputs: 8,
@@ -123,6 +123,20 @@ func putModel(t *testing.T, c *MemoryCatalog, m ModelRecord) {
 		if m.Routes[i].Weight == 0 {
 			m.Routes[i].Weight = 1
 		}
+		if m.Routes[i].InputPrice == nil {
+			p := microYuanScale
+			m.Routes[i].InputPrice = &p
+		}
+		if m.Kind == KindChat {
+			if m.Routes[i].CachedInputPrice == nil {
+				p := microYuanScale
+				m.Routes[i].CachedInputPrice = &p
+			}
+			if m.Routes[i].OutputPrice == nil {
+				p := microYuanScale
+				m.Routes[i].OutputPrice = &p
+			}
+		}
 	}
 	if err := c.PutModel(context.Background(), m); err != nil {
 		t.Fatal(err)
@@ -145,7 +159,7 @@ func TestHandlerLLMProxy(t *testing.T) {
 
 	// 一次请求按请求字节加默认输出上限预留，额度 8400 够第一次。
 	cfg := baseConfig()
-	cfg.DailyTokens = 65536
+	cfg.DailyMicroYuan = 65536
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
@@ -176,10 +190,10 @@ func TestHandlerLLMProxy(t *testing.T) {
 	}
 
 	var q struct {
-		Used  int64 `json:"used_tokens"`
-		Daily int64 `json:"daily_tokens"`
+		Used  int64 `json:"used_micro_yuan"`
+		Daily int64 `json:"daily_micro_yuan"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 120 || q.Daily != cfg.DailyTokens {
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 120 || q.Daily != cfg.DailyMicroYuan {
 		t.Fatalf("usage: %d %+v", code, q)
 	}
 	// 额度内再发一次应当通过。
@@ -546,7 +560,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := baseConfig()
-	cfg.DailyTokens = 65536
+	cfg.DailyMicroYuan = 65536
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
@@ -562,7 +576,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 		"input": []any{map[string]any{"type": "message", "role": "user", "content": "hi"}},
 	}
 
-	// 默认额度 8400 用得完：先按默认额度发一次，再降到不足一次预留，触发拒绝并
+	// 默认额度够第一次请求：先按默认额度发一次，再降到不足一次预留，触发拒绝并
 	// 记下拒绝时返回的额度。
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, nil); code != http.StatusOK {
 		t.Fatalf("第一次请求应通过，得到 %d", code)
@@ -576,10 +590,10 @@ func TestHandlerQuotaOverride(t *testing.T) {
 	// 调高这个账号之后，同样的用量不再被拒。
 	quota.SetDailyLimit(tokens.UserID, 20000)
 	var q struct {
-		Used        int64 `json:"used_tokens"`
-		DailyTokens int64 `json:"daily_tokens"`
+		Used           int64 `json:"used_micro_yuan"`
+		DailyMicroYuan int64 `json:"daily_micro_yuan"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.DailyTokens != 20000 || q.Used != 120 {
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.DailyMicroYuan != 20000 || q.Used != 120 {
 		t.Fatalf("额度接口应返回调整后的值：%d %+v", code, q)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, nil); code != http.StatusOK {
@@ -591,7 +605,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests {
 		t.Fatalf("调低之后应被拒，得到 %d", code)
 	}
-	if got, _ := p.Extra["daily_tokens"].(float64); got != 100 {
+	if got, _ := p.Extra["daily_micro_yuan"].(float64); got != 100 {
 		t.Fatalf("被拒的额度应为调整后的 100，得到 %v", p.Extra)
 	}
 }
@@ -698,11 +712,11 @@ func TestChatFailsOverToNextSource(t *testing.T) {
 		t.Fatal("冷却中的来源不应先被尝试")
 	}
 	var used struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &used)
 	if used.Used != 4*7 {
-		t.Fatalf("503 与 400 没有产生用量，只应记成功回答的 28：%+v", used)
+		t.Fatalf("503 与 400 没有产生用量，只应记 4 次成功回答的 28 微元：%+v", used)
 	}
 }
 
@@ -1029,8 +1043,8 @@ func TestEmbeddingsSplitAndMerge(t *testing.T) {
 	}
 
 	var q struct {
-		Used    int64 `json:"used_tokens"`
-		EmbUsed int64 `json:"embedding_used_tokens"`
+		Used    int64 `json:"used_micro_yuan"`
+		EmbUsed int64 `json:"embedding_used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
 	if q.Used != 15 || q.EmbUsed != 15 {
@@ -1181,8 +1195,8 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 		t.Fatalf("没有来源用量时响应里的 usage 应为 0：%+v", out.Usage)
 	}
 	var q struct {
-		Used    int64 `json:"used_tokens"`
-		EmbUsed int64 `json:"embedding_used_tokens"`
+		Used    int64 `json:"used_micro_yuan"`
+		EmbUsed int64 `json:"embedding_used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
 	if q.Used != 0 || q.EmbUsed != 0 {
@@ -1242,8 +1256,8 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 				t.Fatalf("三批都失败时应回 502：%d %+v", code, p)
 			}
 			var q struct {
-				Used    int64 `json:"used_tokens"`
-				EmbUsed int64 `json:"embedding_used_tokens"`
+				Used    int64 `json:"used_micro_yuan"`
+				EmbUsed int64 `json:"embedding_used_micro_yuan"`
 			}
 			env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
 			if q.Used != 0 || q.EmbUsed != 0 {
@@ -1261,14 +1275,15 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 	}
 }
 
-func TestEmbeddingUsesSharedQuotaAndRate(t *testing.T) {
+func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
 	cfg := baseConfig()
-	cfg.DailyTokens = 13
-	cfg.EmbeddingBillingPermille = 200
+	cfg.DailyMicroYuan = 13
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
-		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
+		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{
+			{ProviderID: "p", UpstreamModel: "m", InputPrice: ptr64(250_000)},
+		}})
 	})
 	tokens, _ := env.authSvc.Register(context.Background(), "eq@b.cn", "password1", "")
 	token := tokens.AccessToken
@@ -1281,8 +1296,8 @@ func TestEmbeddingUsesSharedQuotaAndRate(t *testing.T) {
 	}
 	var quota api.LLMQuota
 	if code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota); code != http.StatusOK ||
-		quota.UsedTokens != 12 || quota.EmbeddingUsedTokens != 2 || quota.DailyTokens != 13 {
-		t.Fatalf("共享合计应为聊天 10 加嵌入 ceil(6×20%%)，得到 %d %+v", code, quota)
+		quota.UsedMicroYuan != 12 || quota.EmbeddingUsedMicroYuan != 2 || quota.DailyMicroYuan != 13 {
+		t.Fatalf("共享合计应为聊天 10 加嵌入按 250000/1M 结算的 2 微元，得到 %d %+v", code, quota)
 	}
 	var p testutil.Problem
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, body, &p); code != http.StatusTooManyRequests || p.Extra["kind"] != "embedding" {
@@ -1437,7 +1452,7 @@ func TestHandlerConcurrencyLimit(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, proxy := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:     65536,
+		DailyMicroYuan:  65536,
 		MaxRequestBytes: 1 << 20,
 	}, upstream.URL)
 	proxy.SetConcurrencyLimit(1)
@@ -1492,7 +1507,7 @@ func TestHandlerInstanceMemoryBudget(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:      65536,
+		DailyMicroYuan:   65536,
 		MaxRequestBytes:  1 << 20,
 		MaxResponseBytes: 1 << 20,
 		MaxInstanceBytes: 4096,
@@ -1538,7 +1553,7 @@ func TestHandlerRequiresVerifiedContact(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, proxy := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:            65536,
+		DailyMicroYuan:         65536,
 		MaxRequestBytes:        1 << 20,
 		RequireVerifiedContact: true,
 	}, upstream.URL)
@@ -1599,7 +1614,7 @@ func TestHandlerSettlesActualUsage(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:     65536,
+		DailyMicroYuan:  65536,
 		MaxRequestBytes: 1 << 20,
 	}, upstream.URL)
 	token := signIn(t, authSvc, "settle@b.cn")
@@ -1609,7 +1624,7 @@ func TestHandlerSettlesActualUsage(t *testing.T) {
 		t.Fatalf("第一次请求应通过，得到 %d", code)
 	}
 	var q struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 300 {
 		t.Fatalf("应按实际用量 300 结算，得到 %d %+v", code, q)
@@ -1635,7 +1650,7 @@ func TestHandlerQuotaExceededBudget(t *testing.T) {
 		defer upstream.Close()
 
 		c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-			DailyTokens:     10,
+			DailyMicroYuan:  10,
 			MaxRequestBytes: 1 << 20,
 		}, upstream.URL)
 		token := signIn(t, authSvc, "budget@b.cn")
@@ -1645,10 +1660,10 @@ func TestHandlerQuotaExceededBudget(t *testing.T) {
 		if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeQuotaExceeded) {
 			t.Fatalf("额度用完应回 429 quota_exceeded，得到 %d %+v", code, p)
 		}
-		if got, _ := p.Extra["used_tokens"].(float64); got != 0 {
+		if got, _ := p.Extra["used_micro_yuan"].(float64); got != 0 {
 			t.Fatalf("未转发的请求不应消耗额度，得到 %v", p.Extra)
 		}
-		if got, _ := p.Extra["daily_tokens"].(float64); got != 10 {
+		if got, _ := p.Extra["daily_micro_yuan"].(float64); got != 10 {
 			t.Fatalf("extra 应带账号额度 10，得到 %v", p.Extra)
 		}
 	})
@@ -1661,9 +1676,9 @@ func TestHandlerQuotaExceededBudget(t *testing.T) {
 		defer upstream.Close()
 
 		c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-			DailyTokens:         65536,
-			InstanceDailyTokens: 20,
-			MaxRequestBytes:     1 << 20,
+			DailyMicroYuan:         65536,
+			InstanceDailyMicroYuan: 20,
+			MaxRequestBytes:        1 << 20,
 		}, upstream.URL)
 		token := signIn(t, authSvc, "instance@b.cn")
 		chat := map[string]any{"model": "deepseek-flash", "input": []any{map[string]any{"type": "message", "role": "user", "content": "hi"}}}
@@ -1672,10 +1687,10 @@ func TestHandlerQuotaExceededBudget(t *testing.T) {
 		if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeQuotaExceeded) {
 			t.Fatalf("实例预算用完应回 429 quota_exceeded，得到 %d %+v", code, p)
 		}
-		if got, _ := p.Extra["instance_used_tokens"].(float64); got != 0 {
+		if got, _ := p.Extra["instance_used_micro_yuan"].(float64); got != 0 {
 			t.Fatalf("未转发的请求不应消耗实例预算，得到 %v", p.Extra)
 		}
-		if got, _ := p.Extra["instance_daily_tokens"].(float64); got != 20 {
+		if got, _ := p.Extra["instance_daily_micro_yuan"].(float64); got != 20 {
 			t.Fatalf("extra 应带实例预算 20，得到 %v", p.Extra)
 		}
 	})
@@ -1692,7 +1707,7 @@ func TestHandlerRejectsOversizedResponse(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:      65536,
+		DailyMicroYuan:   65536,
 		MaxRequestBytes:  1 << 20,
 		MaxResponseBytes: 64,
 	}, upstream.URL)
@@ -1726,7 +1741,7 @@ func TestHandlerStreamIdleTimeout(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:       65536,
+		DailyMicroYuan:    65536,
 		MaxRequestBytes:   1 << 20,
 		StreamIdleTimeout: 100 * time.Millisecond,
 	}, upstream.URL)
@@ -1777,7 +1792,7 @@ func TestHandlerStreamTotalTimeout(t *testing.T) {
 	defer upstream.Close()
 
 	c, authSvc, _, _ := newHardeningTestServer(t, config.LLMConfig{
-		DailyTokens:        65536,
+		DailyMicroYuan:     65536,
 		MaxRequestBytes:    1 << 20,
 		StreamIdleTimeout:  5 * time.Second,
 		StreamTotalTimeout: 150 * time.Millisecond,

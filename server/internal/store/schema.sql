@@ -240,47 +240,45 @@ CREATE INDEX backup_user_created ON backup(user_id, created_at DESC);
 -- 三个数一致累加。折算口径见 server/internal/llmproxy/billing.go。
 --
 -- attempts 是这一天这个账号用这把密钥发出的尝试次数，failures 是其中失败、按 0
--- 结算的次数。两者只为让后台看见失败的调用：失败按 ADR-0070 记 0，tokens 与
--- reserved_tokens 都回到 0，只看 token 的话一把一直在失败的密钥与没有用过的密钥
--- 分不出来。它们不参与额度判定、预留与核销（ADR-0083）。
+-- 结算的次数。两者只为让后台看见失败的调用：失败按 ADR-0070 记 0，成本微元与
+-- 在途预留都回到 0，只看成本的话一把一直在失败的密钥与没有用过的密钥分不出来。
+-- 它们不参与额度判定、预留与核销（ADR-0083）。
 CREATE TABLE llm_usage (
-  user_id       TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  day           DATE NOT NULL,                  -- ZHIXIN_TIMEZONE 下的自然日
-  kind          TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding')),
-  api_key_id    TEXT NOT NULL DEFAULT '',
-  tokens        BIGINT NOT NULL DEFAULT 0,      -- 聊天计费 token，或嵌入原始 token
-  reserved_tokens BIGINT NOT NULL DEFAULT 0,    -- 聊天在途预留
-  embedding_billed_tokens BIGINT NOT NULL DEFAULT 0,   -- 嵌入已结算的共享额度用量
-  embedding_reserved_tokens BIGINT NOT NULL DEFAULT 0, -- 嵌入在途预留的计费 token
-  input_tokens  BIGINT NOT NULL DEFAULT 0,      -- 上游报告的输入量
-  cached_tokens BIGINT NOT NULL DEFAULT 0,      -- 其中命中缓存的部分
-  attempts      BIGINT NOT NULL DEFAULT 0,      -- 尝试次数，含失败
-  failures      BIGINT NOT NULL DEFAULT 0,      -- 其中失败、按 0 结算的次数
+  user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  day                 DATE NOT NULL,                  -- ZHIXIN_TIMEZONE 下的自然日
+  kind                TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding')),
+  api_key_id          TEXT NOT NULL DEFAULT '',
+  cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,      -- 已结算成本，单位微元（1 元 = 1000000 微元）
+  reserved_micro_yuan BIGINT NOT NULL DEFAULT 0,      -- 在途预留成本，单位微元
+  input_tokens        BIGINT NOT NULL DEFAULT 0,      -- 上游报告的输入量
+  cached_tokens       BIGINT NOT NULL DEFAULT 0,      -- 其中命中缓存的部分
+  attempts            BIGINT NOT NULL DEFAULT 0,      -- 尝试次数，含失败
+  failures            BIGINT NOT NULL DEFAULT 0,      -- 其中失败、按 0 结算的次数
   PRIMARY KEY (user_id, day, kind, api_key_id)
 );
 
--- 实例当天的模型用量：只有自然日与计费 token 数，不与账号关联，删号与清空云端
+-- 实例当天的模型用量：只有自然日与成本微元，不与账号关联，删号与清空云端
 -- 数据都不会减少它。实例日预算据此判断，删号因此不会把已经发生的提供方费用重新
--- 变成可用额度（ADR-0036）。
+-- 变成可用额度（ADR-0036、ADR-0072）。
 CREATE TABLE llm_instance_usage (
-  day     DATE PRIMARY KEY,                     -- ZHIXIN_TIMEZONE 下的自然日
-  tokens  BIGINT NOT NULL DEFAULT 0
+  day             DATE PRIMARY KEY,                     -- ZHIXIN_TIMEZONE 下的自然日
+  cost_micro_yuan BIGINT NOT NULL DEFAULT 0
 );
 
 -- 结算失败、等待补退的预留（ADR-0086）。结算在事务里失败时写一行，之后补退预留与
--- 删除这一行在同一个事务里完成。reserved_tokens 只有结算会减，结算失败之后如果没有
+-- 删除这一行在同一个事务里完成。reserved_micro_yuan 只有结算会减，结算失败之后如果没有
 -- 这份记录，那笔预留再也没有人退，当天的额度就一直被白占，而 `GET /v1/llm/quota`
 -- 只显示已结算用量，用户看到的是“没用多少却一直 429”。下一次请求按账号补退，全局
 -- 补查按创建时间兜底；账号删除时随外键级联，账号不在了也不需要把这笔额度退给谁。
 CREATE TABLE llm_settlement_failure (
-  id              TEXT PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', ''),
-  user_id         TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  day             DATE NOT NULL,                -- ZHIXIN_TIMEZONE 下的自然日
-  kind            TEXT NOT NULL CHECK (kind IN ('chat', 'embedding')),
-  api_key_id      TEXT NOT NULL DEFAULT '',
-  reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens > 0),
-  billed_tokens   BIGINT NOT NULL DEFAULT 0,    -- 这次没有记进已结算用量的计费 token
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  id                  TEXT PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', ''),
+  user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  day                 DATE NOT NULL,                -- ZHIXIN_TIMEZONE 下的自然日
+  kind                TEXT NOT NULL CHECK (kind IN ('chat', 'embedding')),
+  api_key_id          TEXT NOT NULL DEFAULT '',
+  reserved_micro_yuan BIGINT NOT NULL CHECK (reserved_micro_yuan > 0),
+  cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,    -- 这次没有记进已结算用量的成本微元
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- 行在补退成功时立即删除，这张表正常时是空的，两个索引都不留长期成本：
 -- 下一次请求先按账号补退，再判断额度；全局补查按创建时间取最早的一批。
@@ -290,12 +288,12 @@ CREATE INDEX llm_settlement_failure_created_idx ON llm_settlement_failure (creat
 -- 结算之后还没有申请核销的用量（ADR-0087）。结算把用量提交进 llm_usage，申请核销
 -- 另起一步，进程在两步之间退出、或者申请那一步读失败时，这一段用量只有当天之后的
 -- 结算按累计差额补；跨日之后没有结算再写这一天，用量就收不到了。结算事务里同时写
--- 下这一天该收的计费 token，每十分钟一次的补查按它重新申请，收齐之后删除。
+-- 下这一天该收的成本微元，每十分钟一次的补查按它重新申请，收齐之后删除。
 CREATE TABLE llm_charge_pending (
-  user_id           TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  day               DATE NOT NULL,              -- ZHIXIN_TIMEZONE 下的自然日
-  chargeable_tokens BIGINT NOT NULL CHECK (chargeable_tokens > 0),
-  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  user_id               TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  day                   DATE NOT NULL,              -- ZHIXIN_TIMEZONE 下的自然日
+  chargeable_micro_yuan BIGINT NOT NULL CHECK (chargeable_micro_yuan > 0),
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, day)
 );
 -- 补查按创建时间取最早的一批；行在收齐之后立即删除，正常时这张表接近空的。
@@ -371,19 +369,19 @@ CREATE TABLE install_active (
   PRIMARY KEY (install_hash, day)
 );
 
--- 按账号调整每日模型额度：没有行或者某一列为空时用 ZHIXIN_LLM_DAILY_TOKENS
--- 与 ZHIXIN_LLM_EMBEDDING_DAILY_TOKENS。管理后台的账号管理页读写这张表，下一次
--- 模型请求生效，不重启服务；后台不可用时仍可直接改库（ADR-0078）。
+-- 按账号调整每日模型额度：没有行或者对应列为空时用 ZHIXIN_LLM_DAILY_MICRO_YUAN。
+-- 管理后台的账号管理页读写这张表，下一次模型请求生效，不重启服务；后台不可用时
+-- 仍可直接改库（ADR-0072、ADR-0078）。
 CREATE TABLE llm_quota (
-  user_id                 TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
-  daily_tokens            BIGINT CHECK (daily_tokens > 0),
-  note                    TEXT NOT NULL DEFAULT '',
-  updated_at              TIMESTAMPTZ NOT NULL DEFAULT now()
+  user_id          TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
+  daily_micro_yuan BIGINT CHECK (daily_micro_yuan > 0),
+  note             TEXT NOT NULL DEFAULT '',
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- 即刻收积分核销流水（ADR-0067）。id 同时是提交给即刻收的 out_request_no：结果
 -- 未知时只能用原号查询或重试，换号会多扣一次，所以幂等号必须落在本地。points 按
--- 「1 积分 = 配置的计费 token 数」向上取整折算，只对超出免费额度的部分申请；
+-- 「1 积分 = 配置的成本微元」向上取整折算，只对超出免费额度的部分申请；
 -- status 为 failed 的流水不再计入当天已申请量，下一次结算重新算差额。账号删除时
 -- 解除关联而不删行，留作对账。终态行的 updated_at 视为确认时间，副本据此判断哪些
 -- 核销还没有被余额快照反映（ADR-0073）。
@@ -400,18 +398,18 @@ CREATE TABLE llm_quota (
 -- 因为 failed 不计入当天已申请量，下一次结算会按差额重新申请，可能重复扣款。abandoned
 -- 在本地按“已经申请”处理，保留期与 failed、succeeded 一样按更新时间清理。
 CREATE TABLE nowpay_charge (
-  id            TEXT PRIMARY KEY,
-  user_id       TEXT REFERENCES app_user(id) ON DELETE SET NULL,
-  day           DATE NOT NULL,
-  points        BIGINT NOT NULL CHECK (points > 0),
-  billed_tokens BIGINT NOT NULL CHECK (billed_tokens > 0),
-  status        TEXT NOT NULL DEFAULT 'pending'
-                CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'abandoned')),
-  note          TEXT NOT NULL DEFAULT '',
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  claimed_at    TIMESTAMPTZ,
-  attempts      INT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT REFERENCES app_user(id) ON DELETE SET NULL,
+  day             DATE NOT NULL,
+  points          BIGINT NOT NULL CHECK (points > 0),
+  cost_micro_yuan BIGINT NOT NULL CHECK (cost_micro_yuan > 0),
+  status          TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'abandoned')),
+  note            TEXT NOT NULL DEFAULT '',
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  claimed_at      TIMESTAMPTZ,
+  attempts        INT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   last_attempt_at TIMESTAMPTZ
 );
 CREATE INDEX nowpay_charge_user_day_idx ON nowpay_charge (user_id, day);

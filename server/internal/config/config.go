@@ -243,14 +243,14 @@ var productIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{4,128}$`)
 type LLMConfig struct {
 	// RestrictProviders requires public HTTPS endpoints for database sources.
 	RestrictProviders bool
-	// DailyTokens is the per-account free daily budget shared by chat and embeddings.
-	DailyTokens int64
-	// TokensPerPoint 是一个积分覆盖的计费 token 数：即刻收按它把 Usage.Billed
-	// 折算成积分核销，客户端按它把 token 用量换算成积分展示（ADR-0068）。
-	TokensPerPoint int64
-	// InstanceDailyTokens 是整个实例一天的总 token 预算；用尽之后所有账号的
-	// 托管请求都返回 429，防止单个实例的提供方账单失控。
-	InstanceDailyTokens int64
+	// DailyMicroYuan is the per-account free daily cost budget in micro-yuan shared by chat and embeddings.
+	DailyMicroYuan int64
+	// MicroYuanPerPoint 是一个积分覆盖的成本微元（1 元 = 1000000 微元）：即刻收
+	// 按它把实际成本折算成积分核销，客户端按它把成本用量换算成积分展示（ADR-0068、ADR-0072）。
+	MicroYuanPerPoint int64
+	// InstanceDailyMicroYuan 是整个实例一天的总成本预算（微元）；用尽之后所有账号
+	// 的托管请求都返回 429，防止单个实例的提供方账单失控。
+	InstanceDailyMicroYuan int64
 	// MaxRequestBytes caps a proxied request body (images are inlined as base64).
 	MaxRequestBytes int64
 	// RequireVerifiedContact 要求账号至少有一种登录方式已经确认才开放托管额度；
@@ -274,11 +274,6 @@ type LLMConfig struct {
 	StreamIdleTimeout time.Duration
 	// StreamTotalTimeout 是一次流式响应的总时限。
 	StreamTotalTimeout time.Duration
-	// EmbeddingBillingPermille is the billed tokens per thousand raw embedding
-	// tokens. The default 2500 aligns the two kinds by cost: Bailian's real-time
-	// input price is 0.50 CNY per million raw tokens and the channel price for
-	// chat is 0.20 CNY per million billed tokens.
-	EmbeddingBillingPermille int64
 	// EmbeddingMaxInputs caps the number of inputs in one embeddings request.
 	EmbeddingMaxInputs int
 	// EmbeddingCacheBytes 是整个实例的嵌入池上限（ADR-0030 决定第 3 条）：池里的
@@ -473,9 +468,9 @@ func Load(getenv func(string) string) (Config, error) {
 
 		LLM: LLMConfig{
 			RestrictProviders:         get("ZHIXIN_DATABASE_URL", "") != "",
-			DailyTokens:               num("ZHIXIN_LLM_DAILY_TOKENS", "400000"),
-			TokensPerPoint:            num("ZHIXIN_TOKENS_PER_POINT", "10000"),
-			InstanceDailyTokens:       num("ZHIXIN_LLM_INSTANCE_DAILY_TOKENS", "32000000"),
+			DailyMicroYuan:            num("ZHIXIN_LLM_DAILY_MICRO_YUAN", "80000"),
+			MicroYuanPerPoint:         num("ZHIXIN_MICRO_YUAN_PER_POINT", "2000"),
+			InstanceDailyMicroYuan:    num("ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN", "6400000"),
 			MaxRequestBytes:           num("ZHIXIN_LLM_MAX_REQUEST_BYTES", "8388608"),
 			RequireVerifiedContact:    boolean("ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT", "1"),
 			ConcurrentPerUser:         int(num("ZHIXIN_LLM_CONCURRENT_PER_USER", "4")),
@@ -483,7 +478,6 @@ func Load(getenv func(string) string) (Config, error) {
 			MaxResponseBytes:          num("ZHIXIN_LLM_MAX_RESPONSE_BYTES", "33554432"),
 			StreamIdleTimeout:         dur("ZHIXIN_LLM_STREAM_IDLE_TIMEOUT", "90s"),
 			StreamTotalTimeout:        dur("ZHIXIN_LLM_STREAM_TOTAL_TIMEOUT", "30m"),
-			EmbeddingBillingPermille:  num("ZHIXIN_LLM_EMBEDDING_BILLING_PERMILLE", "2500"),
 			EmbeddingMaxInputs:        int(num("ZHIXIN_LLM_EMBEDDING_MAX_INPUTS", "256")),
 			EmbeddingCacheBytes:       num("ZHIXIN_LLM_EMBEDDING_CACHE_BYTES", "8589934592"),
 			MaxAttempts:               int(num("ZHIXIN_LLM_MAX_ATTEMPTS", "3")),
@@ -514,11 +508,8 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.AdminToken != "" && len(cfg.AdminToken) < 32 {
 		errs = append(errs, errors.New("ZHIXIN_ADMIN_TOKEN: use at least 32 characters, e.g. `openssl rand -base64 32`"))
 	}
-	if cfg.LLM.TokensPerPoint > 1000000000 {
-		errs = append(errs, errors.New("ZHIXIN_TOKENS_PER_POINT 必须是 1 到 10 亿之间的整数"))
-	}
-	if cfg.LLM.EmbeddingBillingPermille < 1 || cfg.LLM.EmbeddingBillingPermille > 10000 {
-		errs = append(errs, errors.New("ZHIXIN_LLM_EMBEDDING_BILLING_PERMILLE: want 1 to 10000"))
+	if cfg.LLM.MicroYuanPerPoint > 1000000000 {
+		errs = append(errs, errors.New("ZHIXIN_MICRO_YUAN_PER_POINT 必须是 1 到 10 亿之间的整数"))
 	}
 	if cfg.LLM.BackgroundInstancePercent > 100 {
 		errs = append(errs, errors.New("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT: want 0 to 100"))

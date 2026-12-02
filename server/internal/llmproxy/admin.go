@@ -555,6 +555,11 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 		case rec.Kind == KindChat && (rt.InputPrice != nil || rt.CachedInputPrice != nil || rt.OutputPrice != nil) &&
 			(rt.InputPrice == nil || rt.CachedInputPrice == nil || rt.OutputPrice == nil):
 			return rec, "routes: provide input_price, cached_input_price and output_price together"
+		case rec.Enabled && rt.Enabled && !hasPrices(rec.Kind, rt):
+			if rec.Kind == KindChat {
+				return rec, "routes: input_price, cached_input_price and output_price are required for enabled chat routes"
+			}
+			return rec, "routes: input_price is required for enabled embedding routes"
 		case seen[[2]string{rt.ProviderID, rt.UpstreamModel}]:
 			return rec, "routes: duplicate provider_id and upstream_model"
 		}

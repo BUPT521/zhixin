@@ -167,7 +167,7 @@ func TestMemoryQuotaAttributesUsageToKey(t *testing.T) {
 	}
 	reservedByKey := map[string]int64{}
 	for _, row := range rows {
-		reservedByKey[row.KeyID] = row.ReservedTokens
+		reservedByKey[row.KeyID] = row.ReservedMicroYuan
 	}
 	if reservedByKey["key-a"] != 100 || reservedByKey["key-b"] != 50 || reservedByKey[""] != 20 {
 		t.Fatalf("在途预留应按密钥分开记，得到 %+v", reservedByKey)
@@ -187,7 +187,7 @@ func TestMemoryQuotaAttributesUsageToKey(t *testing.T) {
 	}
 	byKey := map[string]int64{}
 	for _, row := range rows {
-		byKey[row.KeyID] = row.Tokens
+		byKey[row.KeyID] = row.CostMicroYuan
 	}
 	if byKey["key-a"] != 100 || byKey["key-b"] != 50 || byKey[""] != 20 {
 		t.Fatalf("已结算用量应按密钥分开记，得到 %+v", byKey)

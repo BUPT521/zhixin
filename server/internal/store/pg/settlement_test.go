@@ -31,7 +31,7 @@ func TestPostgresQuotaSettleFailureIsCompensated(t *testing.T) {
 		t.Fatal("取消的上下文应让结算失败")
 	}
 	// 失败当场补退：预留回到 0，用量不记，待补偿记录也处理掉了。
-	if reserved := reservedTokens(t, st, "u1", day); reserved != 0 {
+	if reserved := reservedMicroYuan(t, st, "u1", day); reserved != 0 {
 		t.Fatalf("结算失败之后预留应退回，得到 %d", reserved)
 	}
 	if used, err := st.Used(ctx, "u1", day, llmproxy.KindChat); err != nil || used != 0 {
@@ -46,7 +46,7 @@ func TestPostgresQuotaSettleFailureIsCompensated(t *testing.T) {
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 600); err != nil || got != 600 {
 		t.Fatalf("第二次预留应为 600，得到 %d %v", got, err)
 	}
-	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_settlement_failure (user_id, day, kind, reserved_tokens, billed_tokens)
+	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_settlement_failure (user_id, day, kind, reserved_micro_yuan, cost_micro_yuan)
 		VALUES ('u1', $1::date, 'chat', 600, 90)`, day); err != nil {
 		t.Fatalf("记待补偿: %v", err)
 	}
@@ -83,16 +83,16 @@ func TestPostgresSettlementFailureSweepAndStaleReservations(t *testing.T) {
 	if err != nil || cleared != 1 {
 		t.Fatalf("应清掉一行过期预留，得到 %d %v", cleared, err)
 	}
-	if reserved := reservedTokens(t, st, "u1", staleDay); reserved != 0 {
+	if reserved := reservedMicroYuan(t, st, "u1", staleDay); reserved != 0 {
 		t.Fatalf("过期那天的预留应清掉，得到 %d", reserved)
 	}
-	if reserved := reservedTokens(t, st, "u1", day); reserved != 300 {
+	if reserved := reservedMicroYuan(t, st, "u1", day); reserved != 300 {
 		t.Fatalf("当天的预留在清理时不应受影响，得到 %d", reserved)
 	}
 
 	// 两条待补偿记录：一条已经过了宽限期，一条是刚刚写下的。
 	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_settlement_failure
-		(user_id, day, kind, reserved_tokens, billed_tokens, created_at)
+		(user_id, day, kind, reserved_micro_yuan, cost_micro_yuan, created_at)
 		VALUES ('u1', $1::date, 'chat', 300, 50, now() - interval '10 minutes'),
 		       ('u1', $1::date, 'chat', 1, 0, now())`, day); err != nil {
 		t.Fatalf("记待补偿: %v", err)
@@ -101,7 +101,7 @@ func TestPostgresSettlementFailureSweepAndStaleReservations(t *testing.T) {
 	if err != nil || count != 1 {
 		t.Fatalf("补查应处理一条过了宽限期的记录，得到 %d %v", count, err)
 	}
-	if reserved := reservedTokens(t, st, "u1", day); reserved != 0 {
+	if reserved := reservedMicroYuan(t, st, "u1", day); reserved != 0 {
 		t.Fatalf("补查之后预留应退回，得到 %d", reserved)
 	}
 	if rows := settlementFailureRows(t, st); rows != 1 {
@@ -109,12 +109,12 @@ func TestPostgresSettlementFailureSweepAndStaleReservations(t *testing.T) {
 	}
 }
 
-// reservedTokens 返回一个账号当天在途预留的合计，用来核对退预留有没有真的落到
+// reservedMicroYuan 返回一个账号当天在途预留的合计，用来核对退预留有没有真的落到
 // llm_usage 上。
-func reservedTokens(t *testing.T, st *Store, userID, day string) int64 {
+func reservedMicroYuan(t *testing.T, st *Store, userID, day string) int64 {
 	t.Helper()
 	var reserved int64
-	err := st.pool.QueryRow(context.Background(), `SELECT COALESCE(SUM(reserved_tokens + embedding_reserved_tokens), 0)
+	err := st.pool.QueryRow(context.Background(), `SELECT COALESCE(SUM(reserved_micro_yuan), 0)
 		FROM llm_usage WHERE user_id = $1 AND day = $2::date`, userID, day).Scan(&reserved)
 	if err != nil {
 		t.Fatalf("查在途预留: %v", err)

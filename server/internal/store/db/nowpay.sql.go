@@ -68,7 +68,7 @@ func (q *Queries) ClaimCharge(ctx context.Context, arg ClaimChargeParams) (int64
 const dailyChargeReconciliation = `-- name: DailyChargeReconciliation :many
 WITH usage AS (
   SELECT user_id,
-         SUM(CASE WHEN kind = 'embedding' THEN embedding_billed_tokens ELSE tokens END)::bigint AS settled_tokens
+         SUM(cost_micro_yuan)::bigint AS settled_micro_yuan
   FROM llm_usage
   WHERE day = $2::date
   GROUP BY user_id
@@ -80,33 +80,33 @@ WITH usage AS (
   WHERE day = $2::date AND user_id IS NOT NULL
   GROUP BY user_id
 )
-SELECT usage.user_id, usage.settled_tokens,
-       COALESCE(quota.daily_tokens, $1::bigint)::bigint AS daily_tokens,
+SELECT usage.user_id, usage.settled_micro_yuan,
+       COALESCE(quota.daily_micro_yuan, $1::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
        COALESCE(charges.charged, 0)::bigint AS charged
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
-WHERE quota.daily_tokens IS NOT NULL OR $1::bigint > 0
+WHERE quota.daily_micro_yuan IS NOT NULL OR $1::bigint > 0
 ORDER BY usage.user_id
 `
 
 type DailyChargeReconciliationParams struct {
-	DefaultDailyTokens int64
-	Day                pgtype.Date
+	DefaultDailyMicroYuan int64
+	Day                   pgtype.Date
 }
 
 type DailyChargeReconciliationRow struct {
-	UserID        string
-	SettledTokens int64
-	DailyTokens   int64
-	Applied       int64
-	Charged       int64
+	UserID           string
+	SettledMicroYuan int64
+	DailyMicroYuan   int64
+	Applied          int64
+	Charged          int64
 }
 
-// 每个账号的已结算计费量与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
+// 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
 func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyChargeReconciliationParams) ([]DailyChargeReconciliationRow, error) {
-	rows, err := q.db.Query(ctx, dailyChargeReconciliation, arg.DefaultDailyTokens, arg.Day)
+	rows, err := q.db.Query(ctx, dailyChargeReconciliation, arg.DefaultDailyMicroYuan, arg.Day)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +116,8 @@ func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyCharge
 		var i DailyChargeReconciliationRow
 		if err := rows.Scan(
 			&i.UserID,
-			&i.SettledTokens,
-			&i.DailyTokens,
+			&i.SettledMicroYuan,
+			&i.DailyMicroYuan,
 			&i.Applied,
 			&i.Charged,
 		); err != nil {
@@ -246,16 +246,16 @@ func (q *Queries) FailPurchaseLink(ctx context.Context, outRequestNo string) err
 }
 
 const insertCharge = `-- name: InsertCharge :exec
-INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens)
+INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan)
 VALUES ($1, $2, $3::date, $4, $5)
 `
 
 type InsertChargeParams struct {
-	ID           string
-	UserID       pgtype.Text
-	Day          pgtype.Date
-	Points       int64
-	BilledTokens int64
+	ID            string
+	UserID        pgtype.Text
+	Day           pgtype.Date
+	Points        int64
+	CostMicroYuan int64
 }
 
 func (q *Queries) InsertCharge(ctx context.Context, arg InsertChargeParams) error {
@@ -264,7 +264,7 @@ func (q *Queries) InsertCharge(ctx context.Context, arg InsertChargeParams) erro
 		arg.UserID,
 		arg.Day,
 		arg.Points,
-		arg.BilledTokens,
+		arg.CostMicroYuan,
 	)
 	return err
 }
@@ -470,7 +470,7 @@ func (q *Queries) ReadyPurchaseLink(ctx context.Context, arg ReadyPurchaseLinkPa
 }
 
 const recentChargesByUser = `-- name: RecentChargesByUser :many
-SELECT id, day, points, billed_tokens, status, created_at, updated_at
+SELECT id, day, points, cost_micro_yuan, status, created_at, updated_at
 FROM nowpay_charge
 WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
@@ -483,13 +483,13 @@ type RecentChargesByUserParams struct {
 }
 
 type RecentChargesByUserRow struct {
-	ID           string
-	Day          pgtype.Date
-	Points       int64
-	BilledTokens int64
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID            string
+	Day           pgtype.Date
+	Points        int64
+	CostMicroYuan int64
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // 管理后台查看一个账号最近的核销流水，新到旧；删号之后 user_id 被置空的行不取，
@@ -507,7 +507,7 @@ func (q *Queries) RecentChargesByUser(ctx context.Context, arg RecentChargesByUs
 			&i.ID,
 			&i.Day,
 			&i.Points,
-			&i.BilledTokens,
+			&i.CostMicroYuan,
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -606,7 +606,7 @@ func (q *Queries) SetChargeStatus(ctx context.Context, arg SetChargeStatusParams
 }
 
 const unsettledCharges = `-- name: UnsettledCharges :many
-SELECT id, user_id, day, points, billed_tokens, status, note, created_at, updated_at, claimed_at, attempts, last_attempt_at FROM nowpay_charge
+SELECT id, user_id, day, points, cost_micro_yuan, status, note, created_at, updated_at, claimed_at, attempts, last_attempt_at FROM nowpay_charge
 WHERE user_id = $1 AND status IN ('pending', 'processing')
 ORDER BY created_at, id
 LIMIT $2
@@ -631,7 +631,7 @@ func (q *Queries) UnsettledCharges(ctx context.Context, arg UnsettledChargesPara
 			&i.UserID,
 			&i.Day,
 			&i.Points,
-			&i.BilledTokens,
+			&i.CostMicroYuan,
 			&i.Status,
 			&i.Note,
 			&i.CreatedAt,
@@ -651,7 +651,7 @@ func (q *Queries) UnsettledCharges(ctx context.Context, arg UnsettledChargesPara
 }
 
 const unsettledChargesGlobal = `-- name: UnsettledChargesGlobal :many
-SELECT id, user_id, day, points, billed_tokens, status, note, created_at, updated_at, claimed_at, attempts, last_attempt_at FROM nowpay_charge
+SELECT id, user_id, day, points, cost_micro_yuan, status, note, created_at, updated_at, claimed_at, attempts, last_attempt_at FROM nowpay_charge
 WHERE user_id IS NOT NULL AND status IN ('pending', 'processing') AND created_at < $1
 ORDER BY last_attempt_at ASC NULLS FIRST, created_at, id
 LIMIT $2
@@ -684,7 +684,7 @@ func (q *Queries) UnsettledChargesGlobal(ctx context.Context, arg UnsettledCharg
 			&i.UserID,
 			&i.Day,
 			&i.Points,
-			&i.BilledTokens,
+			&i.CostMicroYuan,
 			&i.Status,
 			&i.Note,
 			&i.CreatedAt,

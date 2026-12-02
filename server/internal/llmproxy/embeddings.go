@@ -91,6 +91,8 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, quotaReasonOf(res.err))
 	case errors.Is(res.err, errInstanceBusy):
 		httpx.TooMany(w, r, 1)
+	case errors.Is(res.err, errRouteMissingPrice):
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, errRouteMissingPrice.Error())
 	case errors.As(res.err, &budgetError):
 		httpx.WriteInternal(w, r, p.log, res.err)
 	case res.passthrough != nil:

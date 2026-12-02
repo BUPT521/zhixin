@@ -2,13 +2,13 @@
 -- ADR-0086）。结算事务失败时记一行，之后在同一个事务里退掉这笔预留并删掉这一行；
 -- 没有这份记录，这笔预留会一直占着当天的额度。
 
--- 记一条结算失败：reserved_tokens 是没能退回的预留，billed_tokens 是这次没有记进
--- 已结算用量的量，只用于日志与人工核对，不参与退预留。
+-- 记一条结算失败：reserved_micro_yuan 是没能退回的预留，cost_micro_yuan 是这次
+-- 没有记进已结算用量的成本微元，只用于日志与人工核对，不参与退预留。
 -- name: AddSettlementFailure :exec
-INSERT INTO llm_settlement_failure (user_id, day, kind, api_key_id, reserved_tokens, billed_tokens)
+INSERT INTO llm_settlement_failure (user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan)
 VALUES (
   sqlc.arg(user_id), sqlc.arg(day)::date, sqlc.arg(kind), sqlc.arg(api_key_id),
-  sqlc.arg(reserved_tokens), sqlc.arg(billed_tokens)
+  sqlc.arg(reserved_micro_yuan), sqlc.arg(cost_micro_yuan)
 );
 
 -- 一个账号还没有补退的记录。下一次请求先处理它们，再判断额度，用户不会因为上一次
@@ -36,6 +36,6 @@ DELETE FROM llm_settlement_failure WHERE id = sqlc.arg(id);
 -- 占住。实例账本按自然日各记各的，不跟着改（ADR-0086）。
 -- name: ClearReservationsBefore :execrows
 UPDATE llm_usage
-SET reserved_tokens = 0, embedding_reserved_tokens = 0
+SET reserved_micro_yuan = 0
 WHERE day < sqlc.arg(before)::date
-  AND (reserved_tokens <> 0 OR embedding_reserved_tokens <> 0);
+  AND reserved_micro_yuan <> 0;

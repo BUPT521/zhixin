@@ -158,7 +158,7 @@ func TestSessionHeaderKeepsOneRoute(t *testing.T) {
 	defer upstreamB.Close()
 
 	cfg := baseConfig()
-	cfg.DailyTokens = 10_000_000
+	cfg.DailyMicroYuan = 10_000_000
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "a", upstreamA.URL, "k1")
 		putProvider(t, c, box, "b", upstreamB.URL, "k2")
@@ -253,7 +253,7 @@ func TestSessionSticksToTakeoverRoute(t *testing.T) {
 	defer sourceB.Close()
 
 	cfg := baseConfig()
-	cfg.DailyTokens = 10_000_000
+	cfg.DailyMicroYuan = 10_000_000
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "a", sourceA.URL, "k1")
 		putProvider(t, c, box, "b", sourceB.URL, "k2")

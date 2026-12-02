@@ -66,6 +66,12 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 		`ALTER TABLE sync_state DROP COLUMN IF EXISTS bytes_used, DROP COLUMN IF EXISTS protocol_version, DROP COLUMN IF EXISTS generation`,
 		`ALTER TABLE llm_route DROP COLUMN IF EXISTS cached_input_price, DROP COLUMN IF EXISTS input_price, DROP COLUMN IF EXISTS output_price`,
 		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan`,
+		`ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_billed_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_reserved_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan, DROP COLUMN IF EXISTS reserved_micro_yuan`,
+		`ALTER TABLE llm_instance_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan`,
+		`ALTER TABLE llm_settlement_failure ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens > 0), ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP COLUMN IF EXISTS cost_micro_yuan`,
+		`ALTER TABLE llm_charge_pending ADD COLUMN IF NOT EXISTS chargeable_tokens BIGINT NOT NULL CHECK (chargeable_tokens > 0), DROP COLUMN IF EXISTS chargeable_micro_yuan`,
+		`ALTER TABLE llm_quota ADD COLUMN IF NOT EXISTS daily_tokens BIGINT CHECK (daily_tokens > 0), DROP COLUMN IF EXISTS daily_micro_yuan`,
+		`ALTER TABLE nowpay_charge ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 1 CHECK (billed_tokens > 0), DROP COLUMN IF EXISTS cost_micro_yuan`,
 	} {
 		if _, err := st.pool.Exec(ctx, ddl); err != nil {
 			t.Fatalf("rollback DDL %q: %v", ddl, err)
@@ -76,8 +82,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 2 {
-		t.Fatalf("应应用 2 个新迁移（0002、0003），实际 %d", ran)
+	if ran != 3 {
+		t.Fatalf("应应用 3 个新迁移（0002、0003、0004），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -162,5 +168,53 @@ func TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema(t *testing.T) 
 		`SELECT cost_micro_yuan FROM llm_route_usage WHERE day = '2026-12-01' AND model = 'zhixin-chat'`,
 	).Scan(&cost); err != nil || cost != 0 {
 		t.Fatalf("existing route usage cost = %d, err = %v", cost, err)
+	}
+}
+
+// TestMigrate0004CostMicroYuanBillingPreservesDataAndPassesCheckSchema 验证 0003 升级
+// 到 0004（ADR-0072 第二步）时按 0.2 微元折算已有账号覆盖额度与核销流水，且 CheckSchema 通过。
+func TestMigrate0004CostMicroYuanBillingPreservesDataAndPassesCheckSchema(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := st.pool.Exec(ctx, `INSERT INTO app_user (id, password_hash) VALUES ('u-0004', 'h')`); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	for _, ddl := range []string{
+		`DELETE FROM schema_migrations WHERE version = 4`,
+		`ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_billed_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_reserved_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan, DROP COLUMN IF EXISTS reserved_micro_yuan`,
+		`ALTER TABLE llm_instance_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan`,
+		`ALTER TABLE llm_settlement_failure ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens > 0), ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP COLUMN IF EXISTS cost_micro_yuan`,
+		`ALTER TABLE llm_charge_pending ADD COLUMN IF NOT EXISTS chargeable_tokens BIGINT NOT NULL CHECK (chargeable_tokens > 0), DROP COLUMN IF EXISTS chargeable_micro_yuan`,
+		`ALTER TABLE llm_quota ADD COLUMN IF NOT EXISTS daily_tokens BIGINT CHECK (daily_tokens > 0), DROP COLUMN IF EXISTS daily_micro_yuan`,
+		`ALTER TABLE nowpay_charge ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 1 CHECK (billed_tokens > 0), DROP COLUMN IF EXISTS cost_micro_yuan`,
+	} {
+		if _, err := st.pool.Exec(ctx, ddl); err != nil {
+			t.Fatalf("rollback DDL %q: %v", ddl, err)
+		}
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_quota (user_id, daily_tokens, note) VALUES ('u-0004', 400000, '旧覆盖')`); err != nil {
+		t.Fatalf("seed quota: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status) VALUES ('nc-0004', 'u-0004', '2026-12-01', 1, 10000, 'succeeded')`); err != nil {
+		t.Fatalf("seed charge: %v", err)
+	}
+
+	ran, err := st.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("应应用 1 个迁移（0004），实际 %d", ran)
+	}
+	if err := st.CheckSchema(ctx); err != nil {
+		t.Fatalf("CheckSchema: %v", err)
+	}
+	var dailyMicroYuan, chargeCost int64
+	if err := st.pool.QueryRow(ctx, `SELECT daily_micro_yuan FROM llm_quota WHERE user_id = 'u-0004'`).Scan(&dailyMicroYuan); err != nil || dailyMicroYuan != 80000 {
+		t.Fatalf("daily_micro_yuan = %d, err = %v", dailyMicroYuan, err)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT cost_micro_yuan FROM nowpay_charge WHERE id = 'nc-0004'`).Scan(&chargeCost); err != nil || chargeCost != 2000 {
+		t.Fatalf("cost_micro_yuan = %d, err = %v", chargeCost, err)
 	}
 }

@@ -18,8 +18,8 @@ SELECT
   u.user_id,
   u.api_key_id,
   u.kind,
-  (CASE WHEN u.kind = 'embedding' THEN u.embedding_billed_tokens ELSE u.tokens END)::bigint AS tokens,
-  (CASE WHEN u.kind = 'embedding' THEN u.embedding_reserved_tokens ELSE u.reserved_tokens END)::bigint AS reserved_tokens,
+  u.cost_micro_yuan,
+  u.reserved_micro_yuan,
   u.input_tokens,
   u.cached_tokens,
   u.attempts,
@@ -33,8 +33,7 @@ FROM llm_usage u
 LEFT JOIN api_key k ON k.id = u.api_key_id
 WHERE u.day BETWEEN $1::date AND $2::date
   AND ($3::text = '' OR u.user_id = $3::text)
-  AND (u.tokens <> 0 OR u.reserved_tokens <> 0 OR u.embedding_billed_tokens <> 0
-       OR u.embedding_reserved_tokens <> 0 OR u.input_tokens <> 0
+  AND (u.cost_micro_yuan <> 0 OR u.reserved_micro_yuan <> 0 OR u.input_tokens <> 0
        OR u.cached_tokens <> 0 OR u.attempts <> 0 OR u.failures <> 0)
 ORDER BY u.day, u.user_id, u.api_key_id, u.kind
 `
@@ -46,21 +45,21 @@ type ListKeyUsageParams struct {
 }
 
 type ListKeyUsageRow struct {
-	Day            pgtype.Date
-	UserID         string
-	ApiKeyID       string
-	Kind           string
-	Tokens         int64
-	ReservedTokens int64
-	InputTokens    int64
-	CachedTokens   int64
-	Attempts       int64
-	Failures       int64
-	KeyName        string
-	KeyPrefix      string
-	Revoked        bool
-	KeyPresent     bool
-	LastUsedAt     pgtype.Timestamptz
+	Day               pgtype.Date
+	UserID            string
+	ApiKeyID          string
+	Kind              string
+	CostMicroYuan     int64
+	ReservedMicroYuan int64
+	InputTokens       int64
+	CachedTokens      int64
+	Attempts          int64
+	Failures          int64
+	KeyName           string
+	KeyPrefix         string
+	Revoked           bool
+	KeyPresent        bool
+	LastUsedAt        pgtype.Timestamptz
 }
 
 // 管理后台按密钥的对账视图（ADR-0076）。
@@ -90,8 +89,8 @@ func (q *Queries) ListKeyUsage(ctx context.Context, arg ListKeyUsageParams) ([]L
 			&i.UserID,
 			&i.ApiKeyID,
 			&i.Kind,
-			&i.Tokens,
-			&i.ReservedTokens,
+			&i.CostMicroYuan,
+			&i.ReservedMicroYuan,
 			&i.InputTokens,
 			&i.CachedTokens,
 			&i.Attempts,

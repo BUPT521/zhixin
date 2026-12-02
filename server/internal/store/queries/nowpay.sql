@@ -8,8 +8,8 @@ FROM nowpay_charge
 WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date;
 
 -- name: InsertCharge :exec
-INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens)
-VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(day)::date, sqlc.arg(points), sqlc.arg(billed_tokens));
+INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan)
+VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(day)::date, sqlc.arg(points), sqlc.arg(cost_micro_yuan));
 
 -- 发送核销之前的本地认领（ADR-0088）：只有 status 仍是 pending、并且 claimed_at
 -- 为空或者上一次认领已经超过租约时才成功。状态保持 pending：认领之后进程可能退出，
@@ -30,7 +30,7 @@ LIMIT sqlc.arg(max_rows);
 -- 管理后台查看一个账号最近的核销流水，新到旧；删号之后 user_id 被置空的行不取，
 -- 它们已经不属于任何账号。只读，不改变流水状态。
 -- name: RecentChargesByUser :many
-SELECT id, day, points, billed_tokens, status, created_at, updated_at
+SELECT id, day, points, cost_micro_yuan, status, created_at, updated_at
 FROM nowpay_charge
 WHERE user_id = sqlc.arg(user_id)
 ORDER BY created_at DESC, id DESC
@@ -105,11 +105,11 @@ WHERE id IN (
 -- name: ChargeStatusCounts :many
 SELECT status, count(*)::bigint AS count FROM nowpay_charge GROUP BY status ORDER BY status;
 
--- 每个账号的已结算计费量与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
+-- 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
 -- name: DailyChargeReconciliation :many
 WITH usage AS (
   SELECT user_id,
-         SUM(CASE WHEN kind = 'embedding' THEN embedding_billed_tokens ELSE tokens END)::bigint AS settled_tokens
+         SUM(cost_micro_yuan)::bigint AS settled_micro_yuan
   FROM llm_usage
   WHERE day = sqlc.arg(day)::date
   GROUP BY user_id
@@ -121,14 +121,14 @@ WITH usage AS (
   WHERE day = sqlc.arg(day)::date AND user_id IS NOT NULL
   GROUP BY user_id
 )
-SELECT usage.user_id, usage.settled_tokens,
-       COALESCE(quota.daily_tokens, sqlc.arg(default_daily_tokens)::bigint)::bigint AS daily_tokens,
+SELECT usage.user_id, usage.settled_micro_yuan,
+       COALESCE(quota.daily_micro_yuan, sqlc.arg(default_daily_micro_yuan)::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
        COALESCE(charges.charged, 0)::bigint AS charged
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
-WHERE quota.daily_tokens IS NOT NULL OR sqlc.arg(default_daily_tokens)::bigint > 0
+WHERE quota.daily_micro_yuan IS NOT NULL OR sqlc.arg(default_daily_micro_yuan)::bigint > 0
 ORDER BY usage.user_id;
 
 -- 落核销状态并返回这次的确认时刻。终态行的 updated_at 就是确认时间，核销成功之后

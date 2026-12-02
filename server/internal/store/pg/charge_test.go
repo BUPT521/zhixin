@@ -69,7 +69,7 @@ func TestPostgresPendingChargeIsSwept(t *testing.T) {
 	}
 
 	// 假执行器不写流水，待办还在；补上流水之后补查只删除待办，不再申请一次。
-	if _, ok, err := st.ReservePoints(ctx, nowpay.Charge{ID: "nc_1", UserID: "u1", Day: day, Tokens: 2900}); err != nil || !ok {
+	if _, ok, err := st.ReservePoints(ctx, nowpay.Charge{ID: "nc_1", UserID: "u1", Day: day, CostMicroYuan: 2900}); err != nil || !ok {
 		t.Fatalf("写入核销流水: ok=%v err=%v", ok, err)
 	}
 	if _, err := st.SweepPendingCharges(ctx, time.Now().Add(time.Minute), 10); err != nil {
@@ -83,7 +83,7 @@ func TestPostgresPendingChargeIsSwept(t *testing.T) {
 	}
 
 	// 超过保留期还没有收齐的待办不再重试，删掉之后留一条日志。
-	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_charge_pending (user_id, day, chargeable_tokens, created_at)
+	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_charge_pending (user_id, day, chargeable_micro_yuan, created_at)
 		VALUES ('u1', '2026-11-20', 5000, now() - interval '8 days')`); err != nil {
 		t.Fatalf("insert stale pending charge: %v", err)
 	}

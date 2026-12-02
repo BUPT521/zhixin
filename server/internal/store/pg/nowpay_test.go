@@ -14,7 +14,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 )
 
-func TestChargeableTokensSubtractsTheFreeAllowance(t *testing.T) {
+func TestChargeableMicroYuanSubtractsTheFreeAllowance(t *testing.T) {
 	for _, test := range []struct {
 		name              string
 		used, limit, want int64
@@ -26,8 +26,8 @@ func TestChargeableTokensSubtractsTheFreeAllowance(t *testing.T) {
 		{"没有配置每日额度", 250000, 0, 250000},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := chargeableTokens(test.used, test.limit); got != test.want {
-				t.Fatalf("chargeableTokens(%d, %d) = %d，应为 %d",
+			if got := chargeableMicroYuan(test.used, test.limit); got != test.want {
+				t.Fatalf("chargeableMicroYuan(%d, %d) = %d，应为 %d",
 					test.used, test.limit, got, test.want)
 			}
 		})
@@ -37,16 +37,16 @@ func TestChargeableTokensSubtractsTheFreeAllowance(t *testing.T) {
 func TestPostgresDailyChargeReconciliation(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
-	st.dailyTokens = 10000
+	st.dailyMicroYuan = 10000
 	if _, err := st.pool.Exec(ctx, `
 INSERT INTO app_user (id, password_hash) VALUES ('u1', 'hash'), ('u2', 'hash');
-INSERT INTO llm_quota (user_id, daily_tokens) VALUES ('u1', 5000);
-INSERT INTO llm_usage (user_id, day, kind, api_key_id, tokens, reserved_tokens, embedding_billed_tokens) VALUES
-  ('u1', '2026-11-26', 'chat', '', 13000, 900000, 0),
-  ('u1', '2026-11-26', 'embedding', 'key-a', 3000, 0, 7500),
-  ('u1', '2026-11-27', 'chat', '', 100000, 0, 0),
-  ('u2', '2026-11-26', 'chat', '', 40001, 0, 0);
-INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status) VALUES
+INSERT INTO llm_quota (user_id, daily_micro_yuan) VALUES ('u1', 5000);
+INSERT INTO llm_usage (user_id, day, kind, api_key_id, cost_micro_yuan, reserved_micro_yuan) VALUES
+  ('u1', '2026-11-26', 'chat', '', 13000, 900000),
+  ('u1', '2026-11-26', 'embedding', 'key-a', 7500, 0),
+  ('u1', '2026-11-27', 'chat', '', 100000, 0),
+  ('u2', '2026-11-26', 'chat', '', 40001, 0);
+INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status) VALUES
   ('nc_success', 'u1', '2026-11-26', 2, 20000, 'succeeded'),
   ('nc_pending', 'u1', '2026-11-26', 1, 20000, 'pending'),
   ('nc_processing', 'u1', '2026-11-26', 1, 20000, 'processing'),
@@ -56,14 +56,14 @@ INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status) VALU
 		t.Fatal(err)
 	}
 	want := []nowpay.AccountCharges{
-		{UserID: "u1", ChargeableTokens: 15500, Applied: 5, Charged: 2},
-		{UserID: "u2", ChargeableTokens: 30001},
+		{UserID: "u1", ChargeableMicroYuan: 15500, Applied: 5, Charged: 2},
+		{UserID: "u2", ChargeableMicroYuan: 30001},
 	}
 	got, err := st.DailyChargeReconciliation(ctx, "2026-11-26")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("账号对账 = %+v, %v，应为 %+v", got, err, want)
 	}
-	st.dailyTokens = 0
+	st.dailyMicroYuan = 0
 	got, err = st.DailyChargeReconciliation(ctx, "2026-11-26")
 	if err != nil || !slices.Equal(got, want[:1]) {
 		t.Fatalf("默认额度不限时只核对设置了覆盖值的账号，得到 %+v, %v", got, err)
@@ -109,7 +109,7 @@ func (f *fakeRecorder) QueryBalance(_ context.Context, userID string) error {
 	return f.queryErr
 }
 
-func (f *fakeRecorder) TokensPerPoint() int64 { return f.perPoint }
+func (f *fakeRecorder) MicroYuanPerPoint() int64 { return f.perPoint }
 
 // enablePaidQuota 像启动时那样确认即刻收的表都在，打开免费额度之外的放行。
 func enablePaidQuota(t *testing.T, st *Store) {
@@ -162,10 +162,6 @@ func TestPostgresReserveAllowsPointsBeyondTheFreeAllowance(t *testing.T) {
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 1); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
 		t.Fatalf("两种用途已预留全部余额，应拒绝额外请求：%v", err)
 	}
-	// 历史嵌入用量与预留保留，但不能进入共享核销。
-	if _, err := st.pool.Exec(ctx, "UPDATE llm_usage SET tokens = 2000000, reserved_tokens = 2000 WHERE user_id = 'u1' AND kind = 'embedding'"); err != nil {
-		t.Fatal(err)
-	}
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindEmbedding, "", 2000, 1100, llmproxy.Usage{Input: 5500}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +196,7 @@ func TestPostgresReserveCountsChargesAndUnbilledTokens(t *testing.T) {
 	// 副本同步之后记了一笔 2 个积分、2,000 个计费 token 的流水；已用 3,100 与免费
 	// 额度 100 之间还有 1,000 个 token 没有记进流水。
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: day, Tokens: 2000,
+		ID: "nc_1", UserID: "u1", Day: day, CostMicroYuan: 2000,
 	})
 	if err != nil || !ok || charge.Points != 2 {
 		t.Fatalf("应写入一笔两积分的流水: %+v %v %v", charge, ok, err)
@@ -312,7 +308,7 @@ func TestPostgresPointsView(t *testing.T) {
 		{"nc_2", nowpay.StatusPending, 1, 1000},
 	} {
 		if _, err := st.pool.Exec(ctx,
-			`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status)
+			`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status)
 			 VALUES ($1, 'u1', $2::date, $3, $4, $5)`,
 			charge.id, day, charge.points, charge.tokens, charge.status); err != nil {
 			t.Fatalf("insert charge: %v", err)
@@ -362,7 +358,7 @@ func TestPostgresPointsAdminView(t *testing.T) {
 		{"nc_3", nowpay.StatusPending, 3, 3000},
 	} {
 		if _, err := st.pool.Exec(ctx,
-			`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at, updated_at)
+			`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at, updated_at)
 			 VALUES ($1, 'u1', $2::date, $3, $4, $5, now() - make_interval(mins => $6::int), now() - make_interval(mins => $6::int))`,
 			charge.id, day, charge.points, charge.tokens, charge.status, 10-i); err != nil {
 			t.Fatalf("insert charge: %v", err)
@@ -375,7 +371,7 @@ func TestPostgresPointsAdminView(t *testing.T) {
 	if len(charges) != 2 || charges[0].ID != "nc_3" || charges[1].ID != "nc_2" {
 		t.Fatalf("最近两条流水应新到旧: %+v", charges)
 	}
-	if charges[0].Points != 3 || charges[0].BilledTokens != 3000 || charges[0].Status != nowpay.StatusPending ||
+	if charges[0].Points != 3 || charges[0].CostMicroYuan != 3000 || charges[0].Status != nowpay.StatusPending ||
 		charges[0].Day.Format("2006-01-02") != day {
 		t.Fatalf("流水字段: %+v", charges[0])
 	}
@@ -482,7 +478,7 @@ func TestPostgresPointsAccountForPartialReservationsAndCappedCharges(t *testing.
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "", 1100, 2500, llmproxy.Usage{}, llmproxy.SettleAttempt{}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{ID: "nc_capped", UserID: "u1", Day: day, Tokens: 2400})
+	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{ID: "nc_capped", UserID: "u1", Day: day, CostMicroYuan: 2400})
 	if err != nil || !ok || charge.Points != 1 {
 		t.Fatalf("核销应受余额限制: %+v %v %v", charge, ok, err)
 	}
@@ -518,7 +514,7 @@ func TestPostgresPointsKeepTheChargedTotalWithoutABalanceCopy(t *testing.T) {
 	enablePaidQuota(t, st)
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status)
 		 VALUES ('nc_1', 'u1', $1::date, 2, 2000, 'succeeded')`, day); err != nil {
 		t.Fatalf("insert charge: %v", err)
 	}
@@ -545,7 +541,7 @@ func TestPostgresUnsettledGlobalSkipsChargesWithoutAnOwner(t *testing.T) {
 	}
 	enablePaidQuota(t, st)
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at)
 		 VALUES ('nc_owner', 'u1', current_date, 1, 1000, 'pending', now() - interval '1 hour'),
 		        ('nc_orphan', NULL, current_date, 1, 1000, 'pending', now() - interval '1 hour')`); err != nil {
 		t.Fatalf("insert charges: %v", err)
@@ -569,7 +565,7 @@ func TestPostgresDeleteOrphanCharges(t *testing.T) {
 	}
 	enablePaidQuota(t, st)
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at)
 		 VALUES ('nc_orphan_old', NULL, current_date, 1, 1000, 'pending', now() - interval '200 days'),
 		        ('nc_orphan_new', NULL, current_date, 1, 1000, 'pending', now() - interval '10 days'),
 		        ('nc_orphan_done', NULL, current_date, 1, 1000, 'succeeded', now() - interval '200 days'),
@@ -627,13 +623,13 @@ func TestPostgresReservePointsCapsAtTheBalanceCopy(t *testing.T) {
 		t.Fatalf("save balance: %v", err)
 	}
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 20000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
 	})
 	if err != nil || !ok || charge.Points != 5 {
 		t.Fatalf("应只申请副本里的五积分: %+v %v %v", charge, ok, err)
 	}
 	if _, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_2", UserID: "u1", Day: "2026-11-25", Tokens: 20000,
+		ID: "nc_2", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
 	}); err != nil || ok {
 		t.Fatalf("副本已被占满时不该再写流水: %v %v", ok, err)
 	}
@@ -658,7 +654,7 @@ func TestPostgresReservePointsSharesTheBalanceAcrossDays(t *testing.T) {
 	results := make(chan result, 2)
 	for _, day := range []string{"2026-11-25", "2026-11-26"} {
 		go func() {
-			charge, _, err := st.ReservePoints(ctx, nowpay.Charge{ID: "nc_" + day, UserID: "u1", Day: day, Tokens: 1000})
+			charge, _, err := st.ReservePoints(ctx, nowpay.Charge{ID: "nc_" + day, UserID: "u1", Day: day, CostMicroYuan: 1000})
 			results <- result{points: charge.Points, err: err}
 		}()
 	}
@@ -684,12 +680,12 @@ func TestPostgresReservePointsSubtractsUnreflectedCharges(t *testing.T) {
 		t.Fatalf("save balance: %v", err)
 	}
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status)
 		 VALUES ('nc_old', 'u1', '2026-11-25'::date, 2, 20000, 'pending')`); err != nil {
 		t.Fatalf("insert charge: %v", err)
 	}
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 20000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
 	})
 	if err != nil || !ok || charge.Points != 3 {
 		t.Fatalf("当天合计应只申请五积分，这次补三积分: %+v %v %v", charge, ok, err)
@@ -713,12 +709,12 @@ func TestPostgresReservePointsKeepsApplyingAfterTheDayTotalExceedsTheCopy(t *tes
 		t.Fatalf("save balance: %v", err)
 	}
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status)
 		 VALUES ('nc_old', 'u1', '2026-11-25'::date, 4, 40000, 'pending')`); err != nil {
 		t.Fatalf("insert charge: %v", err)
 	}
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 100000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 100000,
 	})
 	if err != nil || !ok || charge.Points != 1 {
 		t.Fatalf("可用积分只剩一积分时应再申请一积分: %+v %v %v", charge, ok, err)
@@ -773,7 +769,7 @@ func TestPostgresReservePointsCapsTheDifferenceNotTheDayTotal(t *testing.T) {
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
 	// 这笔核销在副本的快照之前已经成功，副本里的一百积分是扣过它之后的值。
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at, updated_at)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at, updated_at)
 		 VALUES ('nc_old', 'u1', '2026-11-25'::date, 40, 400000, 'succeeded',
 		         now() - interval '10 minutes', now() - interval '10 minutes')`); err != nil {
 		t.Fatalf("insert charge: %v", err)
@@ -782,7 +778,7 @@ func TestPostgresReservePointsCapsTheDifferenceNotTheDayTotal(t *testing.T) {
 		t.Fatalf("save balance: %v", err)
 	}
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 1500000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 1500000,
 	})
 	if err != nil || !ok || charge.Points != 100 {
 		t.Fatalf("应只按副本剩余的一百积分收口: %+v %v %v", charge, ok, err)
@@ -801,7 +797,7 @@ func TestPostgresReservePointsWithoutBalanceCopyChargesInFull(t *testing.T) {
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 20000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
 	})
 	if err != nil || !ok || charge.Points != 20 {
 		t.Fatalf("没有副本时应整额申请二十积分: %+v %v %v", charge, ok, err)
@@ -823,7 +819,7 @@ func TestPostgresReservePointsZeroCopyWritesNothing(t *testing.T) {
 		t.Fatalf("save balance: %v", err)
 	}
 	if _, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 20000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
 	}); err != nil || ok {
 		t.Fatalf("副本为零时不该写流水: %v %v", ok, err)
 	}
@@ -1017,7 +1013,7 @@ func TestPostgresUnreflectedChargesFollowTheSnapshot(t *testing.T) {
 		{"nc_failed_new", day, nowpay.StatusFailed, 8, asOf.Add(-time.Hour), asOf.Add(time.Minute)},
 	} {
 		if _, err := st.pool.Exec(ctx,
-			`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at, updated_at)
+			`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at, updated_at)
 			 VALUES ($1, 'u1', $2::date, $3, $3, $4, $5, $6)`,
 			charge.id, charge.day, charge.points, charge.status, charge.created, charge.updated); err != nil {
 			t.Fatalf("insert charge: %v", err)
@@ -1140,7 +1136,7 @@ func TestPostgresUnsettledGlobalOnlyTakesOldCharges(t *testing.T) {
 		{"nc_new_pending", nowpay.StatusPending, now.Add(-time.Minute)},
 	} {
 		if _, err := st.pool.Exec(ctx,
-			`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at, updated_at)
+			`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at, updated_at)
 			 VALUES ($1, 'u1', '2026-11-25'::date, 1, 10000, $2, $3, $3)`,
 			charge.id, charge.status, charge.created); err != nil {
 			t.Fatalf("insert charge: %v", err)
@@ -1173,7 +1169,7 @@ func TestPostgresUnsettledGlobalRotatesAttemptedCharges(t *testing.T) {
 	}
 	now := time.Now()
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at, last_attempt_at)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at, last_attempt_at)
 		 VALUES ('nc_retried', 'u1', current_date, 1, 1000, 'pending', now() - interval '2 hours', now()),
 		        ('nc_fresh', 'u1', current_date, 1, 1000, 'pending', now() - interval '10 minutes', NULL)`); err != nil {
 		t.Fatalf("insert charges: %v", err)
@@ -1205,7 +1201,7 @@ func TestPostgresNoteAttemptCountsAndGivesUp(t *testing.T) {
 	}
 	now := time.Now()
 	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at)
+		`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at)
 		 VALUES ('nc_1', 'u1', current_date, 1, 1000, 'pending', now() - interval '10 minutes')`); err != nil {
 		t.Fatalf("insert charge: %v", err)
 	}
@@ -1288,7 +1284,7 @@ func TestPostgresPrunesExpiredPurchasesAndTerminalCharges(t *testing.T) {
 		{"nc_old_pending", nowpay.StatusPending, now.AddDate(0, 0, -181)},
 	} {
 		if _, err := st.pool.Exec(ctx,
-			`INSERT INTO nowpay_charge (id, user_id, day, points, billed_tokens, status, created_at, updated_at)
+			`INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, created_at, updated_at)
 			 VALUES ($1, 'u1', '2026-11-25'::date, 1, 10000, $2, $3, $3)`,
 			charge.id, charge.status, charge.updated); err != nil {
 			t.Fatalf("insert charge: %v", err)
@@ -1335,7 +1331,7 @@ func TestPostgresClaimCharge(t *testing.T) {
 	}
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
-		ID: "nc_1", UserID: "u1", Day: "2026-11-25", Tokens: 1000,
+		ID: "nc_1", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 1000,
 	})
 	if err != nil || !ok {
 		t.Fatalf("写流水: ok=%v err=%v", ok, err)

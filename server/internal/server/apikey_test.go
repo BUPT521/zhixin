@@ -58,7 +58,7 @@ func TestAPIKeyScopeRevocationAndSharedQuota(t *testing.T) {
 		t.Fatalf("chat with key: %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	h.json("GET", "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 3 {
@@ -168,7 +168,7 @@ func TestAPIKeyFailuresAppearInKeyUsage(t *testing.T) {
 
 	// 失败不扣额度。
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	h.json("GET", "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 0 {
@@ -184,7 +184,7 @@ func TestAPIKeyFailuresAppearInKeyUsage(t *testing.T) {
 		t.Fatalf("失败的调用应留下一条按密钥的记录，得到 %d 条：%+v", len(report.Keys), report.Keys)
 	}
 	row := report.Keys[0]
-	if row.KeyId != created.ID || row.Chat.Attempts != 2 || row.Chat.Failures != 2 || row.Chat.Tokens != 0 {
-		t.Fatalf("应记 2 次尝试、2 次失败、0 个 token，得到 %+v", row)
+	if row.KeyId != created.ID || row.Chat.Attempts != 2 || row.Chat.Failures != 2 || row.Chat.CostMicroYuan != 0 {
+		t.Fatalf("应记 2 次尝试、2 次失败、0 微元，得到 %+v", row)
 	}
 }

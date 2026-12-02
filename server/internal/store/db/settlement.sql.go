@@ -13,7 +13,7 @@ import (
 
 const addSettlementFailure = `-- name: AddSettlementFailure :exec
 
-INSERT INTO llm_settlement_failure (user_id, day, kind, api_key_id, reserved_tokens, billed_tokens)
+INSERT INTO llm_settlement_failure (user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan)
 VALUES (
   $1, $2::date, $3, $4,
   $5, $6
@@ -21,36 +21,36 @@ VALUES (
 `
 
 type AddSettlementFailureParams struct {
-	UserID         string
-	Day            pgtype.Date
-	Kind           string
-	ApiKeyID       string
-	ReservedTokens int64
-	BilledTokens   int64
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	ReservedMicroYuan int64
+	CostMicroYuan     int64
 }
 
 // 结算失败、等待补退的预留（internal/store/schema.sql 的 llm_settlement_failure，
 // ADR-0086）。结算事务失败时记一行，之后在同一个事务里退掉这笔预留并删掉这一行；
 // 没有这份记录，这笔预留会一直占着当天的额度。
-// 记一条结算失败：reserved_tokens 是没能退回的预留，billed_tokens 是这次没有记进
-// 已结算用量的量，只用于日志与人工核对，不参与退预留。
+// 记一条结算失败：reserved_micro_yuan 是没能退回的预留，cost_micro_yuan 是这次
+// 没有记进已结算用量的成本微元，只用于日志与人工核对，不参与退预留。
 func (q *Queries) AddSettlementFailure(ctx context.Context, arg AddSettlementFailureParams) error {
 	_, err := q.db.Exec(ctx, addSettlementFailure,
 		arg.UserID,
 		arg.Day,
 		arg.Kind,
 		arg.ApiKeyID,
-		arg.ReservedTokens,
-		arg.BilledTokens,
+		arg.ReservedMicroYuan,
+		arg.CostMicroYuan,
 	)
 	return err
 }
 
 const clearReservationsBefore = `-- name: ClearReservationsBefore :execrows
 UPDATE llm_usage
-SET reserved_tokens = 0, embedding_reserved_tokens = 0
+SET reserved_micro_yuan = 0
 WHERE day < $1::date
-  AND (reserved_tokens <> 0 OR embedding_reserved_tokens <> 0)
+  AND reserved_micro_yuan <> 0
 `
 
 // 过去几天的在途预留：一次请求不可能跨两天，这些预留既没有结算也没有补退记录
@@ -78,7 +78,7 @@ func (q *Queries) DeleteSettlementFailure(ctx context.Context, id string) (int64
 }
 
 const settlementFailuresByUser = `-- name: SettlementFailuresByUser :many
-SELECT id, user_id, day, kind, api_key_id, reserved_tokens, billed_tokens, created_at FROM llm_settlement_failure
+SELECT id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
 WHERE user_id = $1
 ORDER BY created_at, id
 LIMIT $2
@@ -106,8 +106,8 @@ func (q *Queries) SettlementFailuresByUser(ctx context.Context, arg SettlementFa
 			&i.Day,
 			&i.Kind,
 			&i.ApiKeyID,
-			&i.ReservedTokens,
-			&i.BilledTokens,
+			&i.ReservedMicroYuan,
+			&i.CostMicroYuan,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -121,7 +121,7 @@ func (q *Queries) SettlementFailuresByUser(ctx context.Context, arg SettlementFa
 }
 
 const settlementFailuresDue = `-- name: SettlementFailuresDue :many
-SELECT id, user_id, day, kind, api_key_id, reserved_tokens, billed_tokens, created_at FROM llm_settlement_failure
+SELECT id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
 WHERE created_at < $1
 ORDER BY created_at, id
 LIMIT $2
@@ -149,8 +149,8 @@ func (q *Queries) SettlementFailuresDue(ctx context.Context, arg SettlementFailu
 			&i.Day,
 			&i.Kind,
 			&i.ApiKeyID,
-			&i.ReservedTokens,
-			&i.BilledTokens,
+			&i.ReservedMicroYuan,
+			&i.CostMicroYuan,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

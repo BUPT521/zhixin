@@ -38,7 +38,7 @@ func TestHandlerDoesNotBillSourceRejections(t *testing.T) {
 		t.Fatalf("上游 502 应回 502，得到 %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 0 {
@@ -47,8 +47,8 @@ func TestHandlerDoesNotBillSourceRejections(t *testing.T) {
 }
 
 // TestHandlerBillsForwardedOutputWhenStreamBreaks 核对流式回答中断、没有拿到
-// usage 时按输入估算与已经转出的输出结算，而不是按预留量扣：输入“hi”估 49，
-// 输出“你好”估 2，计费量为 57。
+// usage 时按输入估算与已经转出的输出估算结合路由单价结算，而不是按预留量扣：
+// 输入“hi”估 49，输出“你好”估 2，按每百万 1,000,000 微元单价计为 51 微元。
 func TestHandlerBillsForwardedOutputWhenStreamBreaks(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -75,17 +75,17 @@ func TestHandlerBillsForwardedOutputWhenStreamBreaks(t *testing.T) {
 		t.Fatalf("中断前的内容应照常转发：%d %s", resp.StatusCode, body)
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 57 {
-		t.Fatalf("应按输入 49 加输出 2 结算为 57，得到 %d", quota.Used)
+	if quota.Used != 51 {
+		t.Fatalf("应按输入 49 加输出 2 结算为 51 微元，得到 %d", quota.Used)
 	}
 }
 
 // TestHandlerBillsResponseEstimateWhenUsageMissing 核对来源返回 2xx 却没有
 // usage 时按整段响应的输出估算结算：输入“hi”估 49，输出“你好啊”估 3，
-// 计费量为 61。
+// 按每百万 1,000,000 微元单价计为 52 微元。
 func TestHandlerBillsResponseEstimateWhenUsageMissing(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -110,18 +110,18 @@ func TestHandlerBillsResponseEstimateWhenUsageMissing(t *testing.T) {
 		t.Fatalf("没有 usage 的响应仍应转发，得到 %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 61 {
-		t.Fatalf("应按输入 49 加输出 3 结算为 61，得到 %d", quota.Used)
+	if quota.Used != 52 {
+		t.Fatalf("应按输入 49 加输出 3 结算为 52 微元，得到 %d", quota.Used)
 	}
 }
 
 // TestHandlerBillsDiscardedStreamResponse 核对流式请求收到 2xx 的整段响应时不再
 // 记 0：来源已经处理完这次请求、可能已经计费，响应里的 usage 就是这一笔的上游
-// 用量。来源回 200 JSON（输入 10、输出 20，折 90 计费 token）之后换到备用来源，
-// 备用来源报告的 5 一并计入，当天用量共 95。
+// 用量。来源回 200 JSON（输入 10、输出 20，30 微元）之后换到备用来源，
+// 备用来源报告的 5 微元一并计入，当天用量共 35 微元。
 func TestHandlerBillsDiscardedStreamResponse(t *testing.T) {
 	primary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -137,18 +137,18 @@ func TestHandlerBillsDiscardedStreamResponse(t *testing.T) {
 		t.Fatalf("来源回 JSON 时应换到备用来源：%d %q，备用尝试 %d 次", resp.StatusCode, body, backupHits.Load())
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 95 {
-		t.Fatalf("应按被丢弃响应的 90 与备用来源的 5 结算为 95，得到 %d", quota.Used)
+	if quota.Used != 35 {
+		t.Fatalf("应按被丢弃响应的 30 与备用来源的 5 结算为 35 微元，得到 %d", quota.Used)
 	}
 }
 
 // TestHandlerBillsDiscardedStreamResponseEstimate 核对流式请求收到 2xx 的整段响应、
 // 正文里没有 usage 时按正文估算输出：来源回了一份 Responses 响应对象，输入“hi”
-// 估 49、输出“你好啊”估 3（按输出权重折 12），共 61 与被丢弃的这次尝试一起结算，
-// 备用来源报告的 5 另计，当天用量共 66。
+// 估 49、输出“你好啊”估 3，共 52 微元与被丢弃的这次尝试一起结算，
+// 备用来源报告的 5 另计，当天用量共 57 微元。
 func TestHandlerBillsDiscardedStreamResponseEstimate(t *testing.T) {
 	primary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -166,17 +166,17 @@ func TestHandlerBillsDiscardedStreamResponseEstimate(t *testing.T) {
 		t.Fatalf("来源回 JSON 时应换到备用来源：%d %q，备用尝试 %d 次", resp.StatusCode, body, backupHits.Load())
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 66 {
-		t.Fatalf("应按被丢弃响应的 61 与备用来源的 5 结算为 66，得到 %d", quota.Used)
+	if quota.Used != 57 {
+		t.Fatalf("应按被丢弃响应的 52 与备用来源的 5 结算为 57 微元，得到 %d", quota.Used)
 	}
 }
 
 // TestHandlerDoesNotBillStreamFaultPage 核对流式请求收到 2xx 的故障页时仍然记 0：
 // 页面里没有可核对的上游用量，来源多半没有计费，换到备用来源之后当天用量只有
-// 备用来源报告的 5。
+// 备用来源报告的 5 微元。
 func TestHandlerDoesNotBillStreamFaultPage(t *testing.T) {
 	primary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -192,7 +192,7 @@ func TestHandlerDoesNotBillStreamFaultPage(t *testing.T) {
 		t.Fatalf("来源回页面时应换到备用来源：%d %q，备用尝试 %d 次", resp.StatusCode, body, backupHits.Load())
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 5 {
@@ -201,7 +201,7 @@ func TestHandlerDoesNotBillStreamFaultPage(t *testing.T) {
 }
 
 // TestHandlerReservesImagesByCountNotBytes 核对预留按图片张数而不是 base64
-// 字节数估算：700 KB 的内联图片在 30000 的额度下仍能放行，按字节估会直接拒绝。
+// 字节数估算：700 KB 的内联图片在 30000 微元的额度下仍能放行，按字节估会直接拒绝。
 func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -210,7 +210,7 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := baseConfig()
-	cfg.DailyTokens = 30000
+	cfg.DailyMicroYuan = 30000
 	cfg.MaxRequestBytes = 2 << 20
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
@@ -233,7 +233,7 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 		t.Fatalf("图片按张数估算后应放行，得到 %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used int64 `json:"used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 10 {
@@ -300,9 +300,9 @@ func TestRouteCostMicroYuan(t *testing.T) {
 	}
 }
 
-// TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement 核对 ADR-0072 第一步：
-// 路由用量统计写入成本微元，账号额度结算仍沿用 ADR-0066 的权重口径。
-func TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement(t *testing.T) {
+// TestHandlerSettlesByRouteCostMicroYuan 核对 ADR-0072 第二步：
+// 账号额度结算、路由成本统计与嵌入计费统一按路由单价折算成本微元。
+func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/embeddings" {
@@ -314,7 +314,6 @@ func TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement(t *testing.T)
 	defer upstream.Close()
 
 	cfg := baseConfig()
-	cfg.EmbeddingBillingPermille = 2500
 	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
@@ -329,7 +328,7 @@ func TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement(t *testing.T)
 	})
 	usage := NewMemoryUsage()
 	env.proxy.SetUsageStore(usage)
-	token := signIn(t, env.authSvc, "cost-step1@b.cn")
+	token := signIn(t, env.authSvc, "cost-step2@b.cn")
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{
 		"model": "zhixin-chat",
 		"input": []any{map[string]any{"type": "message", "role": "user", "content": "hi"}},
@@ -343,13 +342,14 @@ func TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement(t *testing.T)
 		t.Fatalf("embed status = %d", code)
 	}
 
-	// ADR-0066 权重口径：1000 + 500/50 + 250*4 = 2010；嵌入 1000 * 2500/1000 = 2500，合计 4510。
+	// 按路由单价成本微元结算：聊天 402 微元 + 嵌入 500 微元，合计 902 微元。
 	var quota struct {
-		Used int64 `json:"used_tokens"`
+		Used          int64 `json:"used_micro_yuan"`
+		EmbeddingUsed int64 `json:"embedding_used_micro_yuan"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 4510 {
-		t.Fatalf("第一步结算仍应保持 ADR-0066 权重 4510，得到 %d", quota.Used)
+	if quota.Used != 902 || quota.EmbeddingUsed != 500 {
+		t.Fatalf("第二步结算应为 used=902 embed=500，得到 %+v", quota)
 	}
 
 	day := env.proxy.dayTime().Format("2006-01-02")
@@ -363,5 +363,29 @@ func TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement(t *testing.T)
 	}
 	if gotCost[KindChat] != 402 || gotCost[KindEmbedding] != 500 {
 		t.Fatalf("路由成本微元应为 chat=402 embed=500，得到 %+v", gotCost)
+	}
+}
+
+func TestHandlerRejectsUnpricedRoute(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("unpriced route must not call upstream")
+	}))
+	defer upstream.Close()
+
+	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+		putProvider(t, c, box, "only", upstream.URL, "sk")
+		if err := c.PutModel(context.Background(), ModelRecord{
+			Name: "zhixin-chat", Kind: KindChat, Enabled: true,
+			Routes: []Route{{ProviderID: "only", UpstreamModel: "m", Enabled: true, Weight: 1}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	token := signIn(t, env.authSvc, "unpriced@b.cn")
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{
+		"model": "zhixin-chat",
+		"input": []any{map[string]any{"type": "message", "role": "user", "content": "hi"}},
+	}, nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("缺价路由不应参与转发，应回 503，得到 %d", code)
 	}
 }

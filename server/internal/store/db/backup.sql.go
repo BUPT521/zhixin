@@ -12,7 +12,7 @@ import (
 )
 
 const accountQuotasByUsers = `-- name: AccountQuotasByUsers :many
-SELECT user_id, daily_tokens, note, updated_at
+SELECT user_id, daily_micro_yuan, note, updated_at
 FROM llm_quota
 WHERE user_id = ANY($1::text[])
 `
@@ -29,7 +29,7 @@ func (q *Queries) AccountQuotasByUsers(ctx context.Context, userIds []string) ([
 		var i LlmQuotum
 		if err := rows.Scan(
 			&i.UserID,
-			&i.DailyTokens,
+			&i.DailyMicroYuan,
 			&i.Note,
 			&i.UpdatedAt,
 		); err != nil {
@@ -43,37 +43,34 @@ func (q *Queries) AccountQuotasByUsers(ctx context.Context, userIds []string) ([
 	return items, nil
 }
 
-const addReservedTokens = `-- name: AddReservedTokens :exec
-INSERT INTO llm_usage (user_id, day, kind, api_key_id, reserved_tokens, embedding_reserved_tokens)
+const addReservedCostMicroYuan = `-- name: AddReservedCostMicroYuan :exec
+INSERT INTO llm_usage (user_id, day, kind, api_key_id, reserved_micro_yuan)
 VALUES (
   $1, $2::date, $3,
-  $4,
-  CASE WHEN $3::text = 'chat' THEN $5::bigint ELSE 0 END,
-  CASE WHEN $3 = 'embedding' THEN $5 ELSE 0 END
+  $4, $5::bigint
 )
 ON CONFLICT (user_id, day, kind, api_key_id)
 DO UPDATE SET
-  reserved_tokens = llm_usage.reserved_tokens + EXCLUDED.reserved_tokens,
-  embedding_reserved_tokens = llm_usage.embedding_reserved_tokens + EXCLUDED.embedding_reserved_tokens
+  reserved_micro_yuan = llm_usage.reserved_micro_yuan + EXCLUDED.reserved_micro_yuan
 `
 
-type AddReservedTokensParams struct {
-	UserID         string
-	Day            pgtype.Date
-	Kind           string
-	ApiKeyID       string
-	ReservedTokens int64
+type AddReservedCostMicroYuanParams struct {
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	ReservedMicroYuan int64
 }
 
 // 记一笔在途预留。api_key_id 记录这次调用用的是哪把密钥，用访问令牌时为空字符串；
-// 结算时由 SettleTokens 把它转进 tokens。
-func (q *Queries) AddReservedTokens(ctx context.Context, arg AddReservedTokensParams) error {
-	_, err := q.db.Exec(ctx, addReservedTokens,
+// 结算时由 SettleCost 把它转进 cost_micro_yuan。
+func (q *Queries) AddReservedCostMicroYuan(ctx context.Context, arg AddReservedCostMicroYuanParams) error {
+	_, err := q.db.Exec(ctx, addReservedCostMicroYuan,
 		arg.UserID,
 		arg.Day,
 		arg.Kind,
 		arg.ApiKeyID,
-		arg.ReservedTokens,
+		arg.ReservedMicroYuan,
 	)
 	return err
 }
@@ -193,7 +190,7 @@ func (q *Queries) InsertBackup(ctx context.Context, arg InsertBackupParams) erro
 }
 
 const lLMQuotaOverride = `-- name: LLMQuotaOverride :one
-SELECT daily_tokens
+SELECT daily_micro_yuan
 FROM llm_quota
 WHERE user_id = $1
 `
@@ -201,9 +198,9 @@ WHERE user_id = $1
 // 按账号调整的每日额度；没有行或者对应列为空时用配置的默认值。
 func (q *Queries) LLMQuotaOverride(ctx context.Context, userID string) (pgtype.Int8, error) {
 	row := q.db.QueryRow(ctx, lLMQuotaOverride, userID)
-	var daily_tokens pgtype.Int8
-	err := row.Scan(&daily_tokens)
-	return daily_tokens, err
+	var daily_micro_yuan pgtype.Int8
+	err := row.Scan(&daily_micro_yuan)
+	return daily_micro_yuan, err
 }
 
 const listAllBackups = `-- name: ListAllBackups :many
@@ -280,23 +277,23 @@ func (q *Queries) ListBackups(ctx context.Context, userID string) ([]ListBackups
 	return items, nil
 }
 
-const settledTokens = `-- name: SettledTokens :one
-SELECT COALESCE(SUM(CASE WHEN kind = 'embedding' THEN embedding_billed_tokens ELSE tokens END), 0)::bigint
+const settledCostMicroYuan = `-- name: SettledCostMicroYuan :one
+SELECT COALESCE(SUM(cost_micro_yuan), 0)::bigint
 FROM llm_usage
 WHERE user_id = $1 AND day = $2::date
   AND ($3::text = '' OR kind = $3)
 `
 
-type SettledTokensParams struct {
+type SettledCostMicroYuanParams struct {
 	UserID string
 	Day    pgtype.Date
 	Kind   string
 }
 
-// 账号当天已经结算的计费 token 数，核销只按这一份算：在途预留还没有产生实际用量，
-// 算进去会在并发时多扣积分（ADR-0071）。
-func (q *Queries) SettledTokens(ctx context.Context, arg SettledTokensParams) (int64, error) {
-	row := q.db.QueryRow(ctx, settledTokens, arg.UserID, arg.Day, arg.Kind)
+// 账号当天已经结算的成本微元，核销只按这一份算：在途预留还没有产生实际用量，
+// 算进去会在并发时多扣积分（ADR-0071、ADR-0072）。
+func (q *Queries) SettledCostMicroYuan(ctx context.Context, arg SettledCostMicroYuanParams) (int64, error) {
+	row := q.db.QueryRow(ctx, settledCostMicroYuan, arg.UserID, arg.Day, arg.Kind)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -341,46 +338,45 @@ func (q *Queries) TrimBackups(ctx context.Context, arg TrimBackupsParams) ([]str
 }
 
 const upsertAccountQuota = `-- name: UpsertAccountQuota :exec
-INSERT INTO llm_quota (user_id, daily_tokens, note, updated_at)
+INSERT INTO llm_quota (user_id, daily_micro_yuan, note, updated_at)
 VALUES (
   $1, $2,
   $3, now()
 )
 ON CONFLICT (user_id) DO UPDATE SET
-  daily_tokens = EXCLUDED.daily_tokens,
+  daily_micro_yuan = EXCLUDED.daily_micro_yuan,
   note = EXCLUDED.note,
   updated_at = now()
 `
 
 type UpsertAccountQuotaParams struct {
-	UserID      string
-	DailyTokens pgtype.Int8
-	Note        string
+	UserID         string
+	DailyMicroYuan pgtype.Int8
+	Note           string
 }
 
-// 管理后台整体替换一个账号的覆盖值；两项额度都为空时调用方先删除这一行，不写
+// 管理后台整体替换一个账号的覆盖值；额度与备注都为空时调用方先删除这一行，不写
 // 一条没有意义的记录。updated_at 在更新分支同样推进，页面据此看出最近一次保存。
 func (q *Queries) UpsertAccountQuota(ctx context.Context, arg UpsertAccountQuotaParams) error {
-	_, err := q.db.Exec(ctx, upsertAccountQuota, arg.UserID, arg.DailyTokens, arg.Note)
+	_, err := q.db.Exec(ctx, upsertAccountQuota, arg.UserID, arg.DailyMicroYuan, arg.Note)
 	return err
 }
 
-const usedTokens = `-- name: UsedTokens :one
-SELECT COALESCE(SUM(CASE WHEN kind = 'embedding'
-  THEN embedding_billed_tokens + embedding_reserved_tokens ELSE tokens + reserved_tokens END), 0)::bigint
+const usedCostMicroYuan = `-- name: UsedCostMicroYuan :one
+SELECT COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan), 0)::bigint
 FROM llm_usage
 WHERE user_id = $1 AND day = $2::date
 `
 
-type UsedTokensParams struct {
+type UsedCostMicroYuanParams struct {
 	UserID string
 	Day    pgtype.Date
 }
 
-// 账号当天的共享额度用量，额度判定看已结算量与在途预留之和：同时发起的请求
-// 必须互相看得见，否则各自按旧值通过（ADR-0063、ADR-0071）。
-func (q *Queries) UsedTokens(ctx context.Context, arg UsedTokensParams) (int64, error) {
-	row := q.db.QueryRow(ctx, usedTokens, arg.UserID, arg.Day)
+// 账号当天的共享额度用量，额度判定看已结算成本与在途预留之和：同时发起的请求
+// 必须互相看得见，否则各自按旧值通过（ADR-0063、ADR-0071、ADR-0072）。
+func (q *Queries) UsedCostMicroYuan(ctx context.Context, arg UsedCostMicroYuanParams) (int64, error) {
+	row := q.db.QueryRow(ctx, usedCostMicroYuan, arg.UserID, arg.Day)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err

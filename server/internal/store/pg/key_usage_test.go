@@ -63,29 +63,29 @@ func TestKeyUsageJoinsKeys(t *testing.T) {
 		t.Fatalf("应有 5 行，得到 %d：%+v", len(got), rows)
 	}
 	chat := got[rowKey{day1, key.ID, "chat"}]
-	if chat.Tokens != 120 || chat.InputTokens != 300 || chat.CachedTokens != 200 ||
+	if chat.CostMicroYuan != 120 || chat.InputTokens != 300 || chat.CachedTokens != 200 ||
 		chat.Name != "脚本" || chat.Prefix != "zx_Usage0000" || !chat.KeyPresent ||
 		!chat.Revoked || chat.LastUsedAt.IsZero() {
 		t.Fatalf("密钥的对话用量不对：%+v", chat)
 	}
-	if embedding := got[rowKey{day1, key.ID, "embedding"}]; embedding.Tokens != 5 {
+	if embedding := got[rowKey{day1, key.ID, "embedding"}]; embedding.CostMicroYuan != 5 {
 		t.Fatalf("嵌入用量不对：%+v", embedding)
 	}
 	token := got[rowKey{day1, "", "chat"}]
-	if token.Tokens != 40 || token.Name != "" || token.Prefix != "" || token.KeyPresent ||
+	if token.CostMicroYuan != 40 || token.Name != "" || token.Prefix != "" || token.KeyPresent ||
 		token.Revoked || !token.LastUsedAt.IsZero() {
 		t.Fatalf("访问令牌的用量不对：%+v", token)
 	}
-	if next := got[rowKey{day2, key.ID, "chat"}]; next.Tokens != 60 {
+	if next := got[rowKey{day2, key.ID, "chat"}]; next.CostMicroYuan != 60 {
 		t.Fatalf("次日用量不对：%+v", next)
 	}
-	if reserved := got[rowKey{day3, key.ID, "chat"}]; reserved.Tokens != 0 || reserved.ReservedTokens != 70 {
+	if reserved := got[rowKey{day3, key.ID, "chat"}]; reserved.CostMicroYuan != 0 || reserved.ReservedMicroYuan != 70 {
 		t.Fatalf("在途预留不对：%+v", reserved)
 	}
 
 	// 区间按自然日过滤：只要 day2 时只剩这一行。
 	rows, err = st.KeyUsage(ctx, day2, day2, "")
-	if err != nil || len(rows) != 1 || rows[0].Day != day2 || rows[0].Tokens != 60 {
+	if err != nil || len(rows) != 1 || rows[0].Day != day2 || rows[0].CostMicroYuan != 60 {
 		t.Fatalf("按区间过滤：%+v %v", rows, err)
 	}
 
@@ -120,11 +120,11 @@ func TestKeyUsageJoinsKeys(t *testing.T) {
 			blankRow = row
 		}
 	}
-	if blankRow.Tokens != 30 || blankRow.Name != "" || !blankRow.KeyPresent || blankRow.Revoked {
+	if blankRow.CostMicroYuan != 30 || blankRow.Name != "" || !blankRow.KeyPresent || blankRow.Revoked {
 		t.Fatalf("名字为空的密钥应仍算在用：%+v", blankRow)
 	}
 
-	// 失败的调用同样留在视图里：预留之后按 0 结算，token 与预留都回到 0，只剩
+	// 失败的调用同样留在视图里：预留之后按 0 结算，成本与预留都回到 0，只剩
 	// 尝试与失败两个计数。没有它们时这一行与没有用过完全一样（ADR-0083）。
 	failed := auth.APIKey{ID: "key-usage-3", UserID: user.ID, Name: "失败的脚本", Prefix: "zx_Failed000"}
 	if err := st.CreateKey(ctx, failed, "hash-usage-3", 20); err != nil {
@@ -151,8 +151,8 @@ func TestKeyUsageJoinsKeys(t *testing.T) {
 	if failedRow.KeyID == "" {
 		t.Fatalf("失败的调用应留下一条记录：%+v", rows)
 	}
-	if failedRow.Tokens != 0 || failedRow.ReservedTokens != 0 || failedRow.Attempts != 1 || failedRow.Failures != 1 {
-		t.Fatalf("失败按 0 结算，token 与预留都不增，尝试与失败各记一次：%+v", failedRow)
+	if failedRow.CostMicroYuan != 0 || failedRow.ReservedMicroYuan != 0 || failedRow.Attempts != 1 || failedRow.Failures != 1 {
+		t.Fatalf("失败按 0 结算，成本与预留都不增，尝试与失败各记一次：%+v", failedRow)
 	}
 
 	// 密钥行清理之后用量还在：左连接读不到名字，页面按“已清理的密钥”展示；

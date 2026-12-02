@@ -59,7 +59,7 @@ func TestPostgresQuotaReserveAndSettle(t *testing.T) {
 	}
 
 	// llm_quota 的覆盖额度优先于配置的默认值。
-	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_quota (user_id, daily_tokens, note) VALUES ('u2', 5000, '测试')`); err != nil {
+	if _, err := st.pool.Exec(ctx, `INSERT INTO llm_quota (user_id, daily_micro_yuan, note) VALUES ('u2', 5000, '测试')`); err != nil {
 		t.Fatalf("insert override: %v", err)
 	}
 	if got, err := st.Reserve(ctx, "u2", day, llmproxy.KindChat, "", 1000); err != nil || got != 1000 {
@@ -250,7 +250,7 @@ func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 			t.Fatalf("密钥 %q 预留应为 %d，得到 %d %v", call.keyID, call.want, got, err)
 		}
 	}
-	rows, err := st.pool.Query(ctx, "SELECT api_key_id, tokens, reserved_tokens FROM llm_usage WHERE user_id = 'u1' ORDER BY api_key_id")
+	rows, err := st.pool.Query(ctx, "SELECT api_key_id, cost_micro_yuan, reserved_micro_yuan FROM llm_usage WHERE user_id = 'u1' ORDER BY api_key_id")
 	if err != nil {
 		t.Fatalf("query usage: %v", err)
 	}
@@ -259,11 +259,11 @@ func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	reservedByKey := map[string]int64{}
 	for rows.Next() {
 		var keyID string
-		var tokens, reserved int64
-		if err := rows.Scan(&keyID, &tokens, &reserved); err != nil {
+		var costMicroYuan, reserved int64
+		if err := rows.Scan(&keyID, &costMicroYuan, &reserved); err != nil {
 			t.Fatalf("scan usage: %v", err)
 		}
-		byKey[keyID] = tokens
+		byKey[keyID] = costMicroYuan
 		reservedByKey[keyID] = reserved
 	}
 	if err := rows.Err(); err != nil {
@@ -281,12 +281,12 @@ func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "key-a", 100, 130, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	var tokens, reserved int64
-	if err := st.pool.QueryRow(ctx, "SELECT tokens, reserved_tokens FROM llm_usage WHERE user_id = 'u1' AND api_key_id = 'key-a'").Scan(&tokens, &reserved); err != nil {
+	var costMicroYuan, reserved int64
+	if err := st.pool.QueryRow(ctx, "SELECT cost_micro_yuan, reserved_micro_yuan FROM llm_usage WHERE user_id = 'u1' AND api_key_id = 'key-a'").Scan(&costMicroYuan, &reserved); err != nil {
 		t.Fatalf("query settled row: %v", err)
 	}
-	if tokens != 130 || reserved != 0 {
-		t.Fatalf("结算之后 key-a 应为 130 且没有在途预留，得到 tokens=%d reserved=%d", tokens, reserved)
+	if costMicroYuan != 130 || reserved != 0 {
+		t.Fatalf("结算之后 key-a 应为 130 且没有在途预留，得到 cost_micro_yuan=%d reserved=%d", costMicroYuan, reserved)
 	}
 	if used, err := st.Used(ctx, "u1", day, llmproxy.KindChat); err != nil || used != 130 {
 		t.Fatalf("结算之后账号合计应为 130，得到 %d %v", used, err)

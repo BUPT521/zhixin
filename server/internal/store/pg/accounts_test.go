@@ -90,7 +90,7 @@ func TestListAccountsAndQuotaOverride(t *testing.T) {
 		t.Fatalf("overrides: %v", err)
 	}
 	a, ok := overrides["user-a"]
-	if !ok || a.DailyTokens == nil || *a.DailyTokens != 5000 ||
+	if !ok || a.DailyMicroYuan == nil || *a.DailyMicroYuan != 5000 ||
 		a.Note != "内测" || a.UpdatedAt.IsZero() {
 		t.Fatalf("override a: %+v", a)
 	}

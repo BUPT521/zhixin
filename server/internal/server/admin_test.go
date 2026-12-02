@@ -82,7 +82,10 @@ func TestAdminModelCapabilityFlags(t *testing.T) {
 	}, nil, http.StatusCreated)
 
 	route := func(extra map[string]any) map[string]any {
-		out := map[string]any{"provider_id": "caps", "upstream_model": "chat"}
+		out := map[string]any{
+			"provider_id": "caps", "upstream_model": "chat",
+			"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
+		}
 		for k, v := range extra {
 			out[k] = v
 		}
@@ -255,7 +258,7 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	}
 	var keyReport api.AdminKeyUsageReport
 	admin("GET", "/admin/v1/key-usage", nil, &keyReport, http.StatusOK)
-	if len(keyReport.Keys) != 0 || keyReport.Timezone != "Asia/Shanghai" || keyReport.TokensPerPoint <= 0 {
+	if len(keyReport.Keys) != 0 || keyReport.Timezone != "Asia/Shanghai" || keyReport.MicroYuanPerPoint <= 0 {
 		t.Fatalf("empty key report: %+v", keyReport)
 	}
 	admin("GET", "/admin/v1/usage?days=31", nil, nil, http.StatusBadRequest)
@@ -272,12 +275,20 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	const backupModel = "org/second+fast"
 	admin("POST", "/admin/v1/models", map[string]any{
 		"name": "chat-test", "kind": "chat", "routes": []map[string]any{
-			{"provider_id": "primary", "upstream_model": "first"},
-			{"provider_id": "backup", "upstream_model": backupModel, "priority": 1},
+			{
+				"provider_id": "primary", "upstream_model": "first",
+				"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
+			},
+			{
+				"provider_id": "backup", "upstream_model": backupModel, "priority": 1,
+				"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
+			},
 		},
 	}, nil, http.StatusCreated)
 	admin("POST", "/admin/v1/models", map[string]any{
-		"name": "embed-test", "kind": "embedding", "routes": []map[string]any{{"provider_id": "backup", "upstream_model": "embed", "max_batch": 1}},
+		"name": "embed-test", "kind": "embedding", "routes": []map[string]any{{
+			"provider_id": "backup", "upstream_model": "embed", "max_batch": 1, "input_price": 1000000,
+		}},
 	}, nil, http.StatusCreated)
 	for _, call := range []struct {
 		path string
@@ -361,7 +372,7 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	if day.Chat.Attempts != 3 || day.Chat.FirstAttempts != 2 || day.Chat.FailoverAttempts != 1 ||
 		day.Chat.Successes != 2 || day.Chat.Tokens != 8 || day.Chat.EstimatedTokens != 32 ||
 		day.Embedding != (api.AdminUsageCounts{
-			Attempts: 1, FirstAttempts: 1, Successes: 1, Tokens: 7, EstimatedTokens: 3, InputTokens: 7,
+			Attempts: 1, FirstAttempts: 1, Successes: 1, Tokens: 7, EstimatedTokens: 3, InputTokens: 7, CostMicroYuan: 7,
 		}) {
 		t.Fatalf("daily totals: %+v", day)
 	}
@@ -379,15 +390,15 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	// 按密钥的对账视图把同一个账号的对话与嵌入分开列出。这两次调用都用访问令牌，
 	// api_key_id 因此是空字符串；内存实现没有密钥名字，页面显示“访问令牌”。
 	admin("GET", "/admin/v1/key-usage?days=1", nil, &keyReport, http.StatusOK)
-	if len(keyReport.Keys) != 1 || keyReport.TokensPerPoint != 10000 {
+	if len(keyReport.Keys) != 1 || keyReport.MicroYuanPerPoint != 2000 {
 		t.Fatalf("key usage: %+v", keyReport)
 	}
 	keyRow := keyReport.Keys[0]
 	today := day.Day.Format("2006-01-02")
 	if keyRow.KeyId != "" || keyRow.UserId == "" || keyRow.Name != "" ||
-		keyRow.Chat.Tokens != day.Chat.Tokens || keyRow.Embedding.Tokens != 18 ||
-		keyRow.Chat.ReservedTokens != 0 ||
-		len(keyRow.Daily) != 1 || keyRow.Daily[today].Chat.Tokens != day.Chat.Tokens {
+		keyRow.Chat.CostMicroYuan != day.Chat.Tokens || keyRow.Embedding.CostMicroYuan != 7 ||
+		keyRow.Chat.ReservedMicroYuan != 0 ||
+		len(keyRow.Daily) != 1 || keyRow.Daily[today].Chat.CostMicroYuan != day.Chat.Tokens {
 		t.Fatalf("key usage row: %+v", keyRow)
 	}
 	yesterday := day.Day.AddDate(0, 0, -1).Format("2006-01-02")
@@ -538,31 +549,47 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 
 	// 配置一个聊天模型与一个嵌入模型。
 	if code := admin("POST", "/admin/v1/models", map[string]any{
-		"name": "zhixin-chat", "kind": "chat", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "qwen-plus"}},
+		"name": "zhixin-chat", "kind": "chat", "routes": []map[string]any{{
+			"provider_id": "bailian", "upstream_model": "qwen-plus",
+			"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
+		}},
 	}, nil); code != http.StatusCreated {
 		t.Fatalf("put chat model: %d", code)
 	}
 	var model map[string]any
 	if code := admin("POST", "/admin/v1/models", map[string]any{
 		"name": "zhixin-embed", "kind": "embedding", "dimensions": 3,
-		"routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "text-embedding-v4", "max_batch": 10, "weight": 2}},
+		"routes": []map[string]any{{
+			"provider_id": "bailian", "upstream_model": "text-embedding-v4",
+			"max_batch": 10, "weight": 2, "input_price": 2500000,
+		}},
 	}, &model); code != http.StatusCreated || model["dimensions"] != float64(3) {
 		t.Fatalf("put embedding model: %d %+v", code, model)
 	}
 	// 新增表单误填已有名称时不能静默覆盖。
 	if code := h.json("POST", "/admin/v1/models", testAdminToken,
-		map[string]any{"name": "zhixin-chat", "kind": "chat", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "other"}}}, nil); code != http.StatusConflict {
+		map[string]any{"name": "zhixin-chat", "kind": "chat", "routes": []map[string]any{{
+			"provider_id": "bailian", "upstream_model": "other",
+			"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
+		}}}, nil); code != http.StatusConflict {
 		t.Fatalf("重复模型名应 409：%d", code)
 	}
 	// 修改不存在的模型返回 404。
-	if code := admin("PUT", "/admin/v1/models/absent", map[string]any{"kind": "chat", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x"}}}, nil); code != http.StatusNotFound {
+	if code := admin("PUT", "/admin/v1/models/absent", map[string]any{
+		"kind": "chat", "routes": []map[string]any{{
+			"provider_id": "bailian", "upstream_model": "x",
+			"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
+		}},
+	}, nil); code != http.StatusNotFound {
 		t.Fatalf("修改不存在的模型应 404：%d", code)
 	}
 	for _, bad := range []map[string]any{
-		{"name": "bad-model", "kind": "chat", "dimensions": 3, "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x"}}},
+		{"name": "bad-model", "kind": "chat", "dimensions": 3, "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x", "input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000}}},
 		{"name": "bad-model", "kind": "chat", "routes": []map[string]any{}},
-		{"name": "bad-model", "kind": "chat", "routes": []map[string]any{{"provider_id": "nobody", "upstream_model": "x"}}},
-		{"name": "bad-model", "kind": "chat", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x", "weight": 0}}},
+		{"name": "bad-model", "kind": "chat", "routes": []map[string]any{{"provider_id": "nobody", "upstream_model": "x", "input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000}}},
+		{"name": "bad-model", "kind": "chat", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x", "weight": 0, "input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000}}},
+		{"name": "bad-model", "kind": "chat", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x"}}},
+		{"name": "bad-model", "kind": "embedding", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x"}}},
 		{"name": "bad-model", "kind": "rerank", "routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "x"}}},
 	} {
 		if code := admin("POST", "/admin/v1/models", bad, nil); code != http.StatusBadRequest {
@@ -603,12 +630,12 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 		t.Fatalf("embeddings via admin route: %d %+v", code, emb)
 	}
 	var quota struct {
-		Used    int64 `json:"used_tokens"`
-		EmbUsed int64 `json:"embedding_used_tokens"`
+		Used    int64 `json:"used_micro_yuan"`
+		EmbUsed int64 `json:"embedding_used_micro_yuan"`
 	}
 	h.json("GET", "/v1/llm/quota", user, nil, &quota)
 	if quota.Used != 13 || quota.EmbUsed != 10 {
-		t.Fatalf("共享用量包含计费后的嵌入：%+v", quota)
+		t.Fatalf("共享用量包含按路由单价结算后的嵌入：%+v", quota)
 	}
 
 	// 测试模型：嵌入模型报告维度。
@@ -673,7 +700,7 @@ func TestAdminKeyUsageFiltersByExactAccount(t *testing.T) {
 	if status := h.json("GET", "/admin/v1/key-usage?days=1&user_id=account", testAdminToken, nil, &report); status != http.StatusOK {
 		t.Fatalf("key usage status: %d", status)
 	}
-	if len(report.Keys) != 1 || report.Keys[0].UserId != "account" || report.Keys[0].Chat.Tokens != 42 {
+	if len(report.Keys) != 1 || report.Keys[0].UserId != "account" || report.Keys[0].Chat.CostMicroYuan != 42 {
 		t.Fatalf("expected usage for the exact account only: %+v", report.Keys)
 	}
 	if report.FromDay.String() != today || report.ToDay.String() != today {

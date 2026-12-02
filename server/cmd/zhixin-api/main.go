@@ -149,7 +149,7 @@ func run(log *slog.Logger, args []string) error {
 			return err
 		}
 		if nowpayClient != nil {
-			meter, err = nowpay.NewMeter(nowpayClient, pgStore, cfg.LLM.TokensPerPoint, log)
+			meter, err = nowpay.NewMeter(nowpayClient, pgStore, cfg.LLM.MicroYuanPerPoint, log)
 			if err != nil {
 				return err
 			}
@@ -190,7 +190,7 @@ func run(log *slog.Logger, args []string) error {
 		meter.Start(ctx)
 		go nowpay.SweepLoop(ctx, meter, log)
 		go nowpay.ChargeSweepLoop(ctx, chargePending, log)
-		go nowpay.MaintenanceLoop(ctx, nowpayMaintenance, cfg.Location, cfg.LLM.TokensPerPoint, log)
+		go nowpay.MaintenanceLoop(ctx, nowpayMaintenance, cfg.Location, cfg.LLM.MicroYuanPerPoint, log)
 	}
 	// 结算失败留下的预留每十分钟补退一次、每天清一次两天之前的在途预留；它不依赖
 	// 收款配置，配了数据库就启用（ADR-0086）。

@@ -32,7 +32,7 @@ func (s *Store) KeyUsage(ctx context.Context, from, to, userID string) ([]llmpro
 			Name: row.KeyName, Prefix: row.KeyPrefix, KeyPresent: row.KeyPresent,
 			Revoked: row.Revoked, Kind: llmproxy.Kind(row.Kind),
 			KeyUsageCounts: llmproxy.KeyUsageCounts{
-				Tokens: row.Tokens, ReservedTokens: row.ReservedTokens,
+				CostMicroYuan: row.CostMicroYuan, ReservedMicroYuan: row.ReservedMicroYuan,
 				InputTokens: row.InputTokens, CachedTokens: row.CachedTokens,
 				Attempts: row.Attempts, Failures: row.Failures,
 			},

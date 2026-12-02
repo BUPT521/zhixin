@@ -64,11 +64,11 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 	if row.KeyID != created.ID || row.Attempts != 3 || row.Failures != 3 {
 		t.Fatalf("应记 3 次尝试、3 次失败，得到 %+v", row)
 	}
-	if row.Tokens != 0 || row.ReservedTokens != 0 {
-		t.Fatalf("失败按 0 结算，token 与预留都不应增加：%+v", row)
+	if row.CostMicroYuan != 0 || row.ReservedMicroYuan != 0 {
+		t.Fatalf("失败按 0 结算，成本与预留都不应增加：%+v", row)
 	}
 
-	// 额度不被失败扣掉：恢复之后一次成功调用记 9 个 token、新增一次尝试而不增
+	// 额度不被失败扣掉：恢复之后一次成功调用记 9 微元（按 1M/1M 单价）、新增一次尝试而不增
 	// 加失败，成功的那一次照常计费。
 	fail.Store(false)
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, body, nil); code != http.StatusOK {
@@ -81,8 +81,8 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("同一个账号、同一把密钥、同一天仍是一行，得到 %d 条：%+v", len(rows), rows)
 	}
-	if got := rows[0]; got.Tokens != 9 || got.Attempts != 4 || got.Failures != 3 || got.ReservedTokens != 0 {
-		t.Fatalf("成功的那一次应计 9 个 token 且只加尝试，得到 %+v", got)
+	if got := rows[0]; got.CostMicroYuan != 9 || got.Attempts != 4 || got.Failures != 3 || got.ReservedMicroYuan != 0 {
+		t.Fatalf("成功的那一次应计 9 微元且只加尝试，得到 %+v", got)
 	}
 }
 
@@ -96,7 +96,10 @@ func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	r = r.WithContext(auth.WithPrincipal(ctx, auth.Principal{UserID: "account", KeyID: "key"}))
 	day := env.proxy.day()
 	model := &liveModel{ModelRecord: ModelRecord{Name: "chat", Kind: KindChat}}
-	finish, err := env.proxy.budget(r, "account", day, model).start(liveRoute{}, Usage{Input: 100}, true)
+	rt := liveRoute{Route: Route{
+		InputPrice: ptr64(microYuanScale), CachedInputPrice: ptr64(microYuanScale), OutputPrice: ptr64(microYuanScale),
+	}}
+	finish, err := env.proxy.budget(r, "account", day, model).start(rt, Usage{Input: 100}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +113,8 @@ func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	if err != nil || len(routes) != 0 {
 		t.Fatalf("unsent attempt should not appear in route usage: %+v, %v", routes, err)
 	}
-	if tokens, err := env.quota.InstanceUsed(t.Context(), day); err != nil || tokens != 0 {
-		t.Fatalf("instance reservation was not released: %d, %v", tokens, err)
+	if cost, err := env.quota.InstanceUsed(t.Context(), day); err != nil || cost != 0 {
+		t.Fatalf("instance reservation was not released: %d, %v", cost, err)
 	}
 }
 
@@ -128,7 +131,7 @@ func TestMemoryKeyUsageAccumulatesCacheAndClearsWithAccount(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("key usage: %+v, %v", rows, err)
 	}
-	if got := rows[0].KeyUsageCounts; got.Tokens != 24 || got.InputTokens != 40 || got.CachedTokens != 20 || got.Attempts != 2 {
+	if got := rows[0].KeyUsageCounts; got.CostMicroYuan != 24 || got.InputTokens != 40 || got.CachedTokens != 20 || got.Attempts != 2 {
 		t.Fatalf("expected accumulated usage: %+v", got)
 	}
 	if err := quota.DeleteUser(ctx, "account"); err != nil {

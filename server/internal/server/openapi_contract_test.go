@@ -158,6 +158,7 @@ func TestOpenAPIContractValidationAndDefaults(t *testing.T) {
 		"routes": []map[string]any{{
 			"provider_id": "contract-up", "upstream_model": "deepseek-chat",
 			"supports_tools": true, "supports_images": true,
+			"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
 		}},
 	}, nil); code != http.StatusCreated {
 		t.Fatalf("create model: %d", code)

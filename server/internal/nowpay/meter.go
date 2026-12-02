@@ -31,12 +31,12 @@ const consumeReason = "知新聊天额度"
 // Charge 是一笔积分核销流水。ID 既是本地主键，也是向即刻收提交的 out_request_no：
 // 结果未知时只能用它查询或重试，不能换号重扣。
 type Charge struct {
-	ID     string
-	UserID string
-	Day    string
-	Points int64
-	Tokens int64
-	Status string
+	ID            string
+	UserID        string
+	Day           string
+	Points        int64
+	CostMicroYuan int64
+	Status        string
 }
 
 // Ledger 保存核销流水，由 store/pg 实现。ReservePoints 必须在同一个事务里比较当天
@@ -81,9 +81,9 @@ const refreshInterval = time.Minute
 // Recorder 是模型代理结算之后的核销入口，由 pg 存储在结算提交后调用；未配置即刻收
 // 时它保持为空，整条路径不启用。
 type Recorder interface {
-	// Record 按这次结算之后应当由积分承担的计费 token 数差额核销。它只写本地流水
+	// Record 按这次结算之后应当由积分承担的成本微元差额核销。它只写本地流水
 	// 并把核销排进队列，不阻塞请求，失败由下次请求前的补查接手。
-	Record(ctx context.Context, userID, day string, chargeableTokens int64)
+	Record(ctx context.Context, userID, day string, chargeableMicroYuan int64)
 	// Resume 把账号尚未终结的流水排进队列补查。
 	Resume(ctx context.Context, userID string)
 	// RefreshBalance 排一次余额查询，供额度预留发现副本缺失或过期时调用；它不阻塞
@@ -94,8 +94,8 @@ type Recorder interface {
 	// 查询失败时返回错误，副本保持原值。它与 RefreshBalance 走同一个客户端调用，
 	// 区别只在这次要等结果。
 	QueryBalance(ctx context.Context, userID string) error
-	// TokensPerPoint 是一个积分覆盖的计费 token 数，额度预留按它把余额折成 token。
-	TokensPerPoint() int64
+	// MicroYuanPerPoint 是一个积分覆盖的成本微元，额度预留按它把余额折成微元。
+	MicroYuanPerPoint() int64
 }
 
 // Meter 把计费 token 折成积分、写待核销流水并异步核销。
@@ -148,13 +148,13 @@ const (
 	claimLease = 2 * time.Minute
 )
 
-// NewMeter 装配一个核销执行器。perPoint 是一个积分覆盖的计费 token 数，来自配置。
+// NewMeter 装配一个核销执行器。perPoint 是一个积分覆盖的成本微元，来自配置。
 func NewMeter(client *Client, ledger Ledger, perPoint int64, log *slog.Logger) (*Meter, error) {
 	if client == nil || ledger == nil {
 		return nil, errors.New("nowpay: 核销需要即刻收客户端与流水存储")
 	}
 	if perPoint < 1 {
-		return nil, errors.New("nowpay: 一个积分覆盖的计费 token 数必须是正整数")
+		return nil, errors.New("nowpay: 一个积分覆盖的成本微元必须是正整数")
 	}
 	if log == nil {
 		log = slog.Default()
@@ -184,17 +184,17 @@ func (m *Meter) loop(ctx context.Context, queue <-chan job) {
 	}
 }
 
-// Record 按当天累计应当由积分承担的计费 token 数核销差额，传入的不是单轮用量。
+// Record 按当天累计应当由积分承担的成本微元核销差额，传入的不是单轮用量。
 // 当天已经申请过的积分（含待确认与处理中）先扣掉，所以同一轮结算重入不会重复扣款，
 // 一整天多记的积分也不超过一个。余额副本已知时由 ReservePoints 在同一个事务里按
 // 可用积分收口，余额不足的申请不会每轮重复写一条流水、再核销失败一次（ADR-0073）。
-func (m *Meter) Record(ctx context.Context, userID, day string, chargeableTokens int64) {
-	if chargeableTokens <= 0 {
+func (m *Meter) Record(ctx context.Context, userID, day string, chargeableMicroYuan int64) {
+	if chargeableMicroYuan <= 0 {
 		return
 	}
 	charge := Charge{
 		ID: newChargeID(), UserID: userID, Day: day,
-		Tokens: chargeableTokens, Status: StatusPending,
+		CostMicroYuan: chargeableMicroYuan, Status: StatusPending,
 	}
 	reserved, ok, err := m.ledger.ReservePoints(ctx, charge)
 	if err != nil {
@@ -272,8 +272,8 @@ func (m *Meter) forgetRefresh(userID string) {
 	delete(m.refreshAt, userID)
 }
 
-// TokensPerPoint 是一个积分覆盖的计费 token 数，额度预留按它把余额折成 token。
-func (m *Meter) TokensPerPoint() int64 { return m.perPoint }
+// MicroYuanPerPoint 是一个积分覆盖的成本微元，额度预留按它把余额折成微元。
+func (m *Meter) MicroYuanPerPoint() int64 { return m.perPoint }
 
 // enqueue 把任务放进对应的队列，不阻塞，返回是否真的入了队。同一笔流水同一时刻只
 // 允许有一份在队列里：Resume 在每次请求之前跑、Sweep 每十分钟跑一次、Record 写完

@@ -19,25 +19,25 @@ import (
 // DailyLimit 读取按账号调整过的每日额度；没有覆盖行时返回 ok=false，由代理用
 // 实例默认的共享额度。管理员在 llm_quota 表里调整，见 server/README。
 type Quota interface {
-	// Used 返回已结算的计费 token；kind 为空时返回两类合计。
+	// Used 返回已结算成本微元；kind 为空时返回两类合计。
 	Used(ctx context.Context, userID, day string, kind Kind) (int64, error)
 	DailyLimit(ctx context.Context, userID string) (int64, bool, error)
-	// Reserve 原子预留 want 个计费 token，成功时返回 want。keyID 是这次调用用的
+	// Reserve 原子预留 want 微元成本，成功时返回 want。keyID 是这次调用用的
 	// 模型代理密钥编号，用访问令牌调用时为空字符串；用量按它分开记，额度仍按账号
 	// 合计。账号额度或实例预算不足以覆盖 want 时返回 *QuotaExceededError，原因写
 	// 在 Reason 里，不再按剩余量截断：调用方据此回 429 并说明是哪种额度用完。
 	Reserve(ctx context.Context, userID, day string, kind Kind, keyID string, want int64) (reserved int64, err error)
-	// Settle 把这次预留转成实际用量：reserved 从在途预留里扣掉，actual 记进已
-	// 结算用量。keyID 必须与这次预留相同，结算才会落到同一行。reserved 与 actual
-	// 都是计费 token（见 Usage.Billed）；usage 是来源报告的原始拆分，只为统计缓存
+	// Settle 把这次预留转成实际成本：reserved 从在途预留里扣掉，actual 记进已
+	// 结算成本微元。keyID 必须与这次预留相同，结算才会落到同一行。reserved 与 actual
+	// 都以微元计（见 CostMicroYuan）；usage 是来源报告的原始拆分，只为统计缓存
 	// 命中，不参与扣减。实例账本只调整免费额度内的那一段，超出部分由积分承担
-	// （ADR-0070）。失败按 0 结算时 actual 是 0，token 两列都不变，所以另外传一次
-	// 尝试与它失败与否，让后台看得见失败的调用（ADR-0083）。
+	// （ADR-0070、ADR-0072）。失败按 0 结算时 actual 是 0，成本两列都不变，所以
+	// 另外传一次尝试与它失败与否，让后台看得见失败的调用（ADR-0083）。
 	//
 	// 返回错误时这笔预留不能继续留在账上：实现要退回它，或者留下一条待补偿记录
 	// 由之后的请求或补查退掉，不能只把错误交回调用方（ADR-0086）。
 	Settle(ctx context.Context, userID, day string, kind Kind, keyID string, reserved, actual int64, usage Usage, attempt SettleAttempt) error
-	// InstanceUsed 返回实例当天的账本用量，用于展示与判断实例预算。账本与账号
+	// InstanceUsed 返回实例当天的账本成本微元，用于展示与判断实例预算。账本与账号
 	// 无关，删号不会减少它。
 	InstanceUsed(ctx context.Context, day string) (int64, error)
 }
@@ -80,9 +80,9 @@ type QuotaStore interface {
 // QuotaOverride 是管理后台看到的一个账号额度覆盖行。指针为空表示这一项没有
 // 单独调整过，实际放行时用配置的默认额度；UpdatedAt 为零值表示没有这一行。
 type QuotaOverride struct {
-	DailyTokens *int64
-	Note        string
-	UpdatedAt   time.Time
+	DailyMicroYuan *int64
+	Note           string
+	UpdatedAt      time.Time
 }
 
 // SettleAttempt 是这次结算对应的尝试与它的结果。失败的尝试按 ADR-0070 记 0，
@@ -118,16 +118,16 @@ type PointsView struct {
 }
 
 // PointCharge 是一笔积分核销流水在管理后台的视图。ID 同时是提交给即刻收的
-// out_request_no；BilledTokens 是这次申请对应的计费 token 数。它只读，后台不提供
+// out_request_no；CostMicroYuan 是这次申请对应的成本微元。它只读，后台不提供
 // 撤销或补扣。
 type PointCharge struct {
-	ID           string
-	Day          time.Time
-	Points       int64
-	BilledTokens int64
-	Status       string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID            string
+	Day           time.Time
+	Points        int64
+	CostMicroYuan int64
+	Status        string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ErrQuotaExceeded 表示账号当日额度或实例总预算不足；代理据此回 429
@@ -165,7 +165,7 @@ func (e *QuotaExceededError) Is(target error) bool { return target == ErrQuotaEx
 // 来源，NewHandler 装配时注入给实现，Reserve 用它做原子比较。内存与 PostgreSQL
 // 两种实现都实现了这个方法。
 type quotaLimits interface {
-	SetQuotaLimits(dailyTokens, instanceDailyTokens int64)
+	SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan int64)
 }
 
 // memoryUsageKey matches the dimensions of an llm_usage row.
@@ -192,10 +192,10 @@ type MemoryQuota struct {
 	// instance 按自然日保存实例用量，删号之后保留（ADR-0036）。
 	instance map[string]int64
 
-	// dailyTokens 与 instanceTokens 是配置里的默认额度与实例预算，由 NewHandler
-	// 装配时注入；小于等于 0 表示不限。
-	dailyTokens    int64
-	instanceTokens int64
+	// dailyMicroYuan 与 instanceMicroYuan 是配置里的默认额度与实例预算（微元），
+	// 由 NewHandler 装配时注入；小于等于 0 表示不限。
+	dailyMicroYuan    int64
+	instanceMicroYuan int64
 }
 
 var _ QuotaStore = (*MemoryQuota)(nil)
@@ -210,19 +210,19 @@ func NewMemoryQuota() *MemoryQuota {
 	}
 }
 
-// SetQuotaLimits 注入配置里的默认每日额度与实例预算；由 NewHandler 在装配时调用。
-func (m *MemoryQuota) SetQuotaLimits(dailyTokens, instanceDailyTokens int64) {
+// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）；由 NewHandler 在装配时调用。
+func (m *MemoryQuota) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.dailyTokens = dailyTokens
-	m.instanceTokens = instanceDailyTokens
+	m.dailyMicroYuan = dailyMicroYuan
+	m.instanceMicroYuan = instanceDailyMicroYuan
 }
 
-// Used 返回已经结算的计费 token 数，不包含在途预留：展示与核销用这一份。
+// Used 返回已经结算的成本微元，不包含在途预留：展示与核销用这一份。
 func (m *MemoryQuota) Used(_ context.Context, userID, day string, kind Kind) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.accountUsageLocked(userID, day, kind).Tokens, nil
+	return m.accountUsageLocked(userID, day, kind).CostMicroYuan, nil
 }
 
 func (m *MemoryQuota) accountUsageLocked(userID, day string, kind Kind) KeyUsageCounts {
@@ -237,9 +237,9 @@ func (m *MemoryQuota) accountUsageLocked(userID, day string, kind Kind) KeyUsage
 
 // Reserve 在锁里完成比较与扣减，同一账号或同一天的并发请求不会各自读到旧值。
 // 比较用账号合计，记在这一次调用的密钥那一行；不足以覆盖 want 时返回带原因的
-// 错误，不再截断（ADR-0071）。
+// 错误，不再截断（ADR-0071、ADR-0072）。
 func (m *MemoryQuota) Reserve(_ context.Context, userID, day string, kind Kind, keyID string, want int64) (int64, error) {
-	if want <= 0 {
+	if want < 0 {
 		return 0, &QuotaExceededError{Reason: QuotaReasonAccount}
 	}
 	m.mu.Lock()
@@ -249,21 +249,23 @@ func (m *MemoryQuota) Reserve(_ context.Context, userID, day string, kind Kind, 
 	free := int64(0)
 	if limited {
 		counts := m.accountUsageLocked(userID, day, "")
-		free = FreeRemaining(limit, counts.Tokens+counts.ReservedTokens)
+		free = FreeRemaining(limit, counts.CostMicroYuan+counts.ReservedMicroYuan)
 	}
-	if limited && want > free {
+	if limited && (want > free || (want == 0 && free <= 0)) {
 		return 0, &QuotaExceededError{Reason: QuotaReasonAccount}
 	}
 	// 实例账本只累计免费额度内的部分：超出免费额度、由积分承担的量已经有收入
 	// 覆盖，不再占用给免费额度兜底的实例预算（ADR-0070）。
 	instance := InstancePortion(want, free, limited)
-	if m.instanceTokens > 0 && instance > max(0, m.instanceTokens-m.instance[day]) {
+	if m.instanceMicroYuan > 0 && instance > max(0, m.instanceMicroYuan-m.instance[day]) {
 		return 0, &QuotaExceededError{Reason: QuotaReasonInstance}
 	}
-	row := m.usage[key]
-	row.ReservedTokens += want
-	m.usage[key] = row
-	m.instance[day] += instance
+	if want > 0 {
+		row := m.usage[key]
+		row.ReservedMicroYuan += want
+		m.usage[key] = row
+		m.instance[day] += instance
+	}
 	return want, nil
 }
 
@@ -281,12 +283,12 @@ func (m *MemoryQuota) Settle(_ context.Context, userID, day string, kind Kind, k
 	instance := InstanceDelta(reserved, actual, 0, false)
 	if limit, limited := m.accountLimitLocked(userID); limited {
 		counts := m.accountUsageLocked(userID, day, "")
-		before := max(0, counts.Tokens+counts.ReservedTokens-reserved)
+		before := max(0, counts.CostMicroYuan+counts.ReservedMicroYuan-reserved)
 		free := FreeRemaining(limit, before)
 		instance = InstanceDelta(reserved, actual, free, true)
 	}
-	row.ReservedTokens = max(0, row.ReservedTokens-reserved)
-	row.Tokens = max(0, row.Tokens+actual)
+	row.ReservedMicroYuan = max(0, row.ReservedMicroYuan-reserved)
+	row.CostMicroYuan = max(0, row.CostMicroYuan+actual)
 	if row.KeyUsageCounts == (KeyUsageCounts{}) {
 		delete(m.usage, key)
 	} else {
@@ -352,18 +354,18 @@ func (m *MemoryQuota) accountLimitLocked(userID string) (int64, bool) {
 	if limit, ok := m.limits[userID]; ok {
 		return limit, true
 	}
-	limit := m.dailyTokens
+	limit := m.dailyMicroYuan
 	return limit, limit > 0
 }
 
-// SetDailyLimit 调整一个账号的每日额度，供本地联调与测试使用；生产上改
+// SetDailyLimit 调整一个账号的每日额度（微元），供本地联调与测试使用；生产上改
 // llm_quota 表。它只写额度值，不走管理后台的保存流程，所以在这里补上
 // quotaUpdated：QuotaOverride 用 UpdatedAt 的零值表示没有这一行，有额度覆盖却
 // 没有保存时间会让后台把这一行当成不存在。
-func (m *MemoryQuota) SetDailyLimit(userID string, tokens int64) {
+func (m *MemoryQuota) SetDailyLimit(userID string, microYuan int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.limits[userID] = tokens
+	m.limits[userID] = microYuan
 	m.quotaUpdated[userID] = time.Now().UTC()
 }
 
@@ -384,7 +386,7 @@ func (m *MemoryQuota) QuotaOverrides(_ context.Context, userIDs []string) (map[s
 		found := false
 		if limit, ok := m.limits[userID]; ok {
 			value := limit
-			override.DailyTokens = &value
+			override.DailyMicroYuan = &value
 			found = true
 		}
 		if note, ok := m.quotaNotes[userID]; ok {

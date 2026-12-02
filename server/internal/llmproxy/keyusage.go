@@ -22,23 +22,23 @@ import (
 // 改变。后台要看的是“哪把密钥用了多少计费 token、大约折成多少积分、还有多少
 // 在途预留”，对账之后再去看 account 或即刻收的流水。
 
-// KeyUsageCounts 是一把密钥在一天里的用量。Tokens 是已结算的计费 token，
-// ReservedTokens 是还没有结算的在途预留；InputTokens 与 CachedTokens 是上游
-// 报告的原始输入量与其中命中缓存的部分，只用于核对缓存命中比例。Attempts 是这
-// 一天的尝试次数，Failures 是其中失败、按 0 结算的次数：失败不产生 token，后台
+// KeyUsageCounts 是一把密钥在一天里的用量。CostMicroYuan 是已结算成本微元，
+// ReservedMicroYuan 是还没有结算的在途预留成本微元；InputTokens 与 CachedTokens
+// 是上游报告的原始输入量与其中命中缓存的部分，只用于核对缓存命中比例。Attempts 是
+// 这一天的尝试次数，Failures 是其中失败、按 0 结算的次数：失败不产生费用，后台
 // 要看见“一直在失败”只能看这两项（ADR-0083）。
 type KeyUsageCounts struct {
-	Tokens         int64
-	ReservedTokens int64
-	InputTokens    int64
-	CachedTokens   int64
-	Attempts       int64
-	Failures       int64
+	CostMicroYuan     int64
+	ReservedMicroYuan int64
+	InputTokens       int64
+	CachedTokens      int64
+	Attempts          int64
+	Failures          int64
 }
 
 func (c *KeyUsageCounts) add(other KeyUsageCounts) {
-	c.Tokens += other.Tokens
-	c.ReservedTokens += other.ReservedTokens
+	c.CostMicroYuan += other.CostMicroYuan
+	c.ReservedMicroYuan += other.ReservedMicroYuan
 	c.InputTokens += other.InputTokens
 	c.CachedTokens += other.CachedTokens
 	c.Attempts += other.Attempts
@@ -47,7 +47,7 @@ func (c *KeyUsageCounts) add(other KeyUsageCounts) {
 
 func (c KeyUsageCounts) view() api.AdminKeyUsageCounts {
 	return api.AdminKeyUsageCounts{
-		Tokens: c.Tokens, ReservedTokens: c.ReservedTokens,
+		CostMicroYuan: c.CostMicroYuan, ReservedMicroYuan: c.ReservedMicroYuan,
 		InputTokens: c.InputTokens, CachedTokens: c.CachedTokens,
 		Attempts: c.Attempts, Failures: c.Failures,
 	}
@@ -75,8 +75,8 @@ type KeyUsageStore interface {
 }
 
 // KeyUsage 汇总区间内按密钥分开记的用量。参数与 /admin/v1/usage 相同：days 含
-// 今天，按服务端时区计算。响应里的 tokens_per_point 与核销同一配置，后台据此把
-// 聊天和嵌入的计费 token 合计折成参考积分，各用途的用量仍单独列出。
+// 今天，按服务端时区计算。响应里的 micro_yuan_per_point 与核销同一配置，后台据此把
+// 聊天和嵌入的成本微元合计折成参考积分，各用途的用量仍单独列出。
 func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1KeyUsageParams) {
 	days := sharedderef.Value(params.Days, 7)
 	if days < 1 || days > 30 {
@@ -144,11 +144,11 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 	}
 
 	out := api.AdminKeyUsageReport{
-		Timezone:       today.Location().String(),
-		FromDay:        openapi_types.Date{Time: first},
-		ToDay:          openapi_types.Date{Time: today},
-		TokensPerPoint: a.proxy.cfg.TokensPerPoint,
-		Keys:           make([]api.AdminKeyUsage, 0, len(byKey)),
+		Timezone:          today.Location().String(),
+		FromDay:           openapi_types.Date{Time: first},
+		ToDay:             openapi_types.Date{Time: today},
+		MicroYuanPerPoint: a.proxy.cfg.MicroYuanPerPoint,
+		Keys:              make([]api.AdminKeyUsage, 0, len(byKey)),
 	}
 	for id, agg := range byKey {
 		view := api.AdminKeyUsage{
@@ -167,8 +167,8 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 	}
 	slices.SortFunc(out.Keys, func(a, b api.AdminKeyUsage) int {
 		return cmp.Or(
-			cmp.Compare(b.Chat.Tokens, a.Chat.Tokens),
-			cmp.Compare(b.Embedding.Tokens, a.Embedding.Tokens),
+			cmp.Compare(b.Chat.CostMicroYuan, a.Chat.CostMicroYuan),
+			cmp.Compare(b.Embedding.CostMicroYuan, a.Embedding.CostMicroYuan),
 			cmp.Compare(a.UserId, b.UserId),
 			cmp.Compare(a.KeyId, b.KeyId),
 		)

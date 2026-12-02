@@ -60,32 +60,47 @@ func TestUsageInputDetails(t *testing.T) {
 	}
 }
 
-// TestBilledTokens 守住计费 token 的折算口径：未命中输入记 1、命中输入记 1/50、
-// 输出记 4；来源没有报告输入拆分时退回按原始 token 记，不把未知的输入当成输出。
-func TestBilledTokens(t *testing.T) {
+// TestCostMicroYuanAndReserve 守住成本微元与预留的折算口径：按路由单价分别乘以
+// 未命中输入、命中输入与输出，命中量超过输入量时截断；嵌入只按输入单价计，正数
+// 用量至少预留 1 微元，零单价路由预留 0。
+func TestCostMicroYuanAndReserve(t *testing.T) {
+	chatRoute := Route{
+		InputPrice:       ptr64(200_000),
+		CachedInputPrice: ptr64(4_000),
+		OutputPrice:      ptr64(800_000),
+	}
+	embedRoute := Route{InputPrice: ptr64(500_000)}
 	cases := []struct {
 		name string
 		used Usage
 		kind Kind
+		rt   Route
 		want int64
 	}{
-		{name: "全部未命中", used: Usage{Input: 1_000_000}, want: 1_000_000},
-		{name: "全部命中", used: Usage{Input: 1_000_000, Cached: 1_000_000}, want: 20_000},
-		{name: "一半命中", used: Usage{Input: 1_000_000, Cached: 500_000}, want: 510_000},
-		{name: "输出按四倍", used: Usage{Input: 1_000_000, Output: 250_000}, want: 2_000_000},
-		{name: "没有输入拆分时按原始计", used: Usage{Output: 900_000}, want: 900_000},
-		{name: "嵌入按原始计", used: Usage{Input: 700_000}, kind: KindEmbedding, want: 700_000},
-		{name: "命中量超过输入量时截断", used: Usage{Input: 100, Cached: 500}, want: 2},
+		{name: "全部未命中", used: Usage{Input: 1_000_000}, kind: KindChat, rt: chatRoute, want: 200_000},
+		{name: "全部命中", used: Usage{Input: 1_000_000, Cached: 1_000_000}, kind: KindChat, rt: chatRoute, want: 4_000},
+		{name: "一半命中", used: Usage{Input: 1_000_000, Cached: 500_000}, kind: KindChat, rt: chatRoute, want: 102_000},
+		{name: "含输出", used: Usage{Input: 1_000_000, Output: 250_000}, kind: KindChat, rt: chatRoute, want: 400_000},
+		{name: "只有输出或总量时按输出计算", used: Usage{Output: 1_000_000}, kind: KindChat, rt: chatRoute, want: 800_000},
+		{name: "嵌入按输入单价计", used: Usage{Input: 700_000}, kind: KindEmbedding, rt: embedRoute, want: 350_000},
+		{name: "命中量超过输入量时截断", used: Usage{Input: 100, Cached: 500}, kind: KindChat, rt: chatRoute, want: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.used.Billed(tc.kind); got != tc.want {
-				t.Fatalf("Billed = %d, want %d", got, tc.want)
+			got, priced := CostMicroYuan(tc.kind, tc.rt, tc.used)
+			if !priced || got != tc.want {
+				t.Fatalf("CostMicroYuan = (%d, %v), want (%d, true)", got, priced, tc.want)
 			}
 		})
 	}
-	if got := (Usage{Input: 1_000, Output: 1_000}).reserve(KindChat); got != 5_000 {
-		t.Fatalf("预留估算 = %d, want 5000", got)
+	if got, priced := reserveCostMicroYuan(KindChat, chatRoute, Usage{Input: 1_000, Output: 1_000}); !priced || got != 1_000 {
+		t.Fatalf("预留估算 = (%d, %v), want (1000, true)", got, priced)
+	}
+	if got, priced := reserveCostMicroYuan(KindEmbedding, Route{InputPrice: ptr64(200_000)}, Usage{Input: 1}); !priced || got != 1 {
+		t.Fatalf("极小收费请求应至少预留 1 微元，得到 (%d, %v)", got, priced)
+	}
+	if got, priced := reserveCostMicroYuan(KindEmbedding, Route{InputPrice: ptr64(0)}, Usage{Input: 100}); !priced || got != 0 {
+		t.Fatalf("零单价路由预留应为 0，得到 (%d, %v)", got, priced)
 	}
 }
 

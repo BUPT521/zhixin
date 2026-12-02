@@ -72,29 +72,29 @@ function keyUsageRow(key, usage, dates, peak, perPoint) {
   const name = tokenRow ? '访问令牌' : key.key_present ? key.name || '未命名密钥' : '已清理的密钥';
   const status = tokenRow ? '—' : !key.key_present ? '已清理' : key.revoked ? '已撤销' : '在用';
   const sub = tokenRow ? '客户端调用' : key.prefix || key.key_id;
-  const points = perPoint > 0 ? '≈' + number.format(Math.ceil((usage.chat.tokens + usage.embedding.tokens) / perPoint)) : '—';
+  const points = perPoint > 0 ? '≈' + number.format(Math.ceil((usage.chat.cost_micro_yuan + usage.embedding.cost_micro_yuan) / perPoint)) : '—';
   const shortID = key.user_id.length <= 12 ? key.user_id : key.user_id.slice(0, 8) + '…';
   const spark = el('span', { class: 'key-spark' });
   for (const day of dates) {
     const observation = key.daily[day];
-    const tokens = observation ? observation.chat.tokens + observation.embedding.tokens : 0;
+    const cost = observation ? observation.chat.cost_micro_yuan + observation.embedding.cost_micro_yuan : 0;
     const bar = el('span', {
-      class: tokens ? 'key-spark-bar' : 'key-spark-bar key-spark-empty',
-      title: `${day}：${number.format(tokens)} Token`,
+      class: cost ? 'key-spark-bar' : 'key-spark-bar key-spark-empty',
+      title: `${day}：${number.format(cost)} 微元`,
     });
-    bar.style.height = tokens ? `${Math.max(6, tokens / peak * 100)}%` : '2px';
+    bar.style.height = cost ? `${Math.max(6, cost / peak * 100)}%` : '2px';
     spark.append(bar);
   }
   return el('tr', {},
     el('td', {}, el('span', { class: 'mono' }, name), el('div', { class: 'sub mono' }, sub)),
     el('td', {}, el('button', { type: 'button', class: 'link mono', title: key.user_id,
       'aria-label': `在账号管理中查找 ${key.user_id}`, onclick: () => openTab('accounts', key.user_id) }, shortID)),
-    el('td', { class: 'numeric' }, number.format(usage.chat.tokens)),
+    el('td', { class: 'numeric' }, number.format(usage.chat.cost_micro_yuan)),
     el('td', { class: 'numeric' }, points),
-    el('td', { class: 'numeric' }, number.format(usage.embedding.tokens)),
+    el('td', { class: 'numeric' }, number.format(usage.embedding.cost_micro_yuan)),
     el('td', { class: 'numeric' }, number.format(usage.chat.attempts + usage.embedding.attempts)),
     el('td', { class: 'numeric' }, number.format(usage.chat.failures + usage.embedding.failures)),
-    el('td', { class: 'numeric' }, number.format(usage.chat.reserved_tokens + usage.embedding.reserved_tokens)),
+    el('td', { class: 'numeric' }, number.format(usage.chat.reserved_micro_yuan + usage.embedding.reserved_micro_yuan)),
     el('td', { class: 'numeric' }, spark),
     el('td', { class: 'nowrap' }, key.last_used_at ? moment(key.last_used_at) : '—'),
     el('td', {}, status));
@@ -102,25 +102,25 @@ function keyUsageRow(key, usage, dates, peak, perPoint) {
 
 function renderKeyUsage() {
   if (!report) return;
-  const perPoint = report.tokens_per_point;
+  const perPoint = report.micro_yuan_per_point;
   const dates = reportDates();
   const peak = report.keys.reduce((max, key) => Object.values(key.daily)
-    .reduce((value, day) => Math.max(value, day.chat.tokens + day.embedding.tokens), max), 1);
+    .reduce((value, day) => Math.max(value, day.chat.cost_micro_yuan + day.embedding.cost_micro_yuan), max), 1);
 
   const rows = [];
   let chat = 0, embedding = 0, reserved = 0, attempts = 0, failures = 0;
   for (const key of report.keys) {
     const usage = selectedDay ? key.daily[selectedDay] : key;
     if (!usage) continue;
-    chat += usage.chat.tokens;
-    embedding += usage.embedding.tokens;
-    reserved += usage.chat.reserved_tokens + usage.embedding.reserved_tokens;
+    chat += usage.chat.cost_micro_yuan;
+    embedding += usage.embedding.cost_micro_yuan;
+    reserved += usage.chat.reserved_micro_yuan + usage.embedding.reserved_micro_yuan;
     attempts += usage.chat.attempts + usage.embedding.attempts;
     failures += usage.chat.failures + usage.embedding.failures;
     rows.push({ key, usage });
   }
-  rows.sort((a, b) => b.usage.chat.tokens - a.usage.chat.tokens ||
-    b.usage.embedding.tokens - a.usage.embedding.tokens || a.key.user_id.localeCompare(b.key.user_id) ||
+  rows.sort((a, b) => b.usage.chat.cost_micro_yuan - a.usage.chat.cost_micro_yuan ||
+    b.usage.embedding.cost_micro_yuan - a.usage.embedding.cost_micro_yuan || a.key.user_id.localeCompare(b.key.user_id) ||
     a.key.key_id.localeCompare(b.key.key_id));
   const body = $('#key-usage-rows');
   body.replaceChildren();
@@ -134,8 +134,8 @@ function renderKeyUsage() {
   $('#key-usage-chat').textContent = number.format(chat);
   $('#key-usage-embedding').textContent = number.format(embedding);
   $('#key-usage-attempts').textContent = number.format(attempts);
-  $('#key-usage-ratio').textContent = perPoint > 0 ? `每积分 ${number.format(perPoint)} 计费 Token` : '未配置积分比例';
-  $('#key-usage-reserved').textContent = `聊天与嵌入共 ${number.format(reserved)} Token 在途`;
+  $('#key-usage-ratio').textContent = perPoint > 0 ? `每积分 ${number.format(perPoint)} 微元` : '未配置积分比例';
+  $('#key-usage-reserved').textContent = `聊天与嵌入共 ${number.format(reserved)} 微元在途`;
   $('#key-usage-failures').textContent = `${number.format(failures)} 次未成功`;
 }
 

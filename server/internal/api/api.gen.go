@@ -478,14 +478,14 @@ type AdminAccountPoints struct {
 
 // AdminAccountQuota 一个账号的模型额度：覆盖值与最终生效值。没有覆盖值时覆盖项省略，表示这一项用实例默认值
 type AdminAccountQuota struct {
-	// DailyTokens 聊天与嵌入共用的生效每日额度
-	DailyTokens int64 `json:"daily_tokens"`
+	// DailyMicroYuan 聊天与嵌入共用的生效每日额度，单位微元
+	DailyMicroYuan int64 `json:"daily_micro_yuan"`
 
-	// DailyTokensOverride 为这个账号调整的每日共享额度；没有覆盖时省略
-	DailyTokensOverride *int64 `json:"daily_tokens_override,omitempty"`
+	// DailyMicroYuanOverride 为这个账号调整的每日共享额度（微元）；没有覆盖时省略
+	DailyMicroYuanOverride *int64 `json:"daily_micro_yuan_override,omitempty"`
 
-	// DefaultDailyTokens 实例配置的默认每日额度
-	DefaultDailyTokens int64 `json:"default_daily_tokens"`
+	// DefaultDailyMicroYuan 实例配置的默认每日额度，单位微元
+	DefaultDailyMicroYuan int64 `json:"default_daily_micro_yuan"`
 
 	// Note 覆盖行的备注，没有覆盖时为空字符串
 	Note string `json:"note"`
@@ -494,16 +494,16 @@ type AdminAccountQuota struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
-// AdminAccountUsage 按服务端时区计算的今日已结算用量，不含在途预留
+// AdminAccountUsage 按服务端时区计算的今日已结算成本，不含在途预留
 type AdminAccountUsage struct {
-	// ChatTokens 聊天当天已结算的计费 token
-	ChatTokens int64 `json:"chat_tokens"`
+	// ChatMicroYuan 聊天当天已结算的成本微元
+	ChatMicroYuan int64 `json:"chat_micro_yuan"`
 
 	// Day 统计自然日
 	Day openapi_types.Date `json:"day"`
 
-	// EmbeddingTokens 嵌入当天已结算的计费 token
-	EmbeddingTokens int64 `json:"embedding_tokens"`
+	// EmbeddingMicroYuan 嵌入当天已结算的成本微元
+	EmbeddingMicroYuan int64 `json:"embedding_micro_yuan"`
 }
 
 // AdminFeedback 后台列表里的一条反馈；诊断摘要不在列表里返回
@@ -615,17 +615,17 @@ type AdminKeyUsageCounts struct {
 	// CachedTokens input_tokens 中命中上游缓存的部分
 	CachedTokens int64 `json:"cached_tokens"`
 
+	// CostMicroYuan 已结算成本微元
+	CostMicroYuan int64 `json:"cost_micro_yuan"`
+
 	// Failures attempts 中失败、按 0 结算的次数
 	Failures int64 `json:"failures"`
 
 	// InputTokens 上游报告的输入量；内存存储下不累计，保持 0
 	InputTokens int64 `json:"input_tokens"`
 
-	// ReservedTokens 尚未结算的在途预留
-	ReservedTokens int64 `json:"reserved_tokens"`
-
-	// Tokens 已结算的计费 token
-	Tokens int64 `json:"tokens"`
+	// ReservedMicroYuan 尚未结算的在途预留成本微元
+	ReservedMicroYuan int64 `json:"reserved_micro_yuan"`
 }
 
 // AdminKeyUsageDay defines model for AdminKeyUsageDay.
@@ -637,15 +637,15 @@ type AdminKeyUsageDay struct {
 // AdminKeyUsageReport defines model for AdminKeyUsageReport.
 type AdminKeyUsageReport struct {
 	// FromDay 统计区间的首日
-	FromDay  openapi_types.Date `json:"from_day"`
-	Keys     []AdminKeyUsage    `json:"keys"`
-	Timezone string             `json:"timezone"`
+	FromDay openapi_types.Date `json:"from_day"`
+	Keys    []AdminKeyUsage    `json:"keys"`
+
+	// MicroYuanPerPoint 一个积分覆盖的成本微元，与核销同一配置
+	MicroYuanPerPoint int64  `json:"micro_yuan_per_point"`
+	Timezone          string `json:"timezone"`
 
 	// ToDay 统计区间的末日
 	ToDay openapi_types.Date `json:"to_day"`
-
-	// TokensPerPoint 一个积分覆盖的计费 token 数，与核销同一配置
-	TokensPerPoint int64 `json:"tokens_per_point"`
 }
 
 // AdminModel defines model for AdminModel.
@@ -681,9 +681,9 @@ type AdminModelList struct {
 
 // AdminPointCharge 一笔积分核销流水；只读，后台不提供撤销或补扣
 type AdminPointCharge struct {
-	// BilledTokens 这次申请对应的计费 token 数
-	BilledTokens int64     `json:"billed_tokens"`
-	CreatedAt    time.Time `json:"created_at"`
+	// CostMicroYuan 这次申请对应的成本微元
+	CostMicroYuan int64     `json:"cost_micro_yuan"`
+	CreatedAt     time.Time `json:"created_at"`
 
 	// Day 记账自然日
 	Day openapi_types.Date `json:"day"`
@@ -774,8 +774,8 @@ type AdminProviderList struct {
 
 // AdminQuotaInput 整体替换一个账号的额度覆盖值；省略或为 null 的项回到实例默认值
 type AdminQuotaInput struct {
-	// DailyTokens 聊天与嵌入的每日共享额度；null 表示用实例默认值
-	DailyTokens *int64 `json:"daily_tokens,omitempty"`
+	// DailyMicroYuan 聊天与嵌入的每日共享额度（微元）；null 表示用实例默认值
+	DailyMicroYuan *int64 `json:"daily_micro_yuan,omitempty"`
 
 	// Note 备注，例如调整原因
 	Note *string `json:"note,omitempty"`
@@ -1255,23 +1255,23 @@ type LLMQuota struct {
 	// 还没有建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
 	ChargedPoints *int64 `json:"charged_points,omitempty"`
 
-	// DailyTokens 聊天和嵌入共用的每日免费额度，以计费 token 计
-	DailyTokens int64              `json:"daily_tokens"`
-	Day         openapi_types.Date `json:"day"`
+	// DailyMicroYuan 聊天和嵌入共用的每日免费额度，单位微元
+	DailyMicroYuan int64              `json:"daily_micro_yuan"`
+	Day            openapi_types.Date `json:"day"`
 
-	// EmbeddingUsedTokens 嵌入当天已结算的计费 token
-	EmbeddingUsedTokens int64 `json:"embedding_used_tokens"`
+	// EmbeddingUsedMicroYuan 嵌入当天已结算的成本微元
+	EmbeddingUsedMicroYuan int64 `json:"embedding_used_micro_yuan"`
+
+	// MicroYuanPerPoint 一个积分覆盖的成本微元；客户端按此比例把共享额度和用量换算成积分展示，见 ADR-0068、ADR-0072
+	MicroYuanPerPoint int64 `json:"micro_yuan_per_point"`
 
 	// RemainingPoints 余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
-	// 预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余计费 token。没有开通收款
+	// 预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
 	// 或还没有余额副本时为 null，见 ADR-0073。
 	RemainingPoints *int64 `json:"remaining_points,omitempty"`
 
-	// TokensPerPoint 一个积分覆盖的计费 token 数；客户端按此比例把共享额度和用量换算成积分展示，见 ADR-0068
-	TokensPerPoint int64 `json:"tokens_per_point"`
-
-	// UsedTokens 聊天和嵌入当天已结算的计费 token 合计，不含在途预留
-	UsedTokens int64 `json:"used_tokens"`
+	// UsedMicroYuan 聊天和嵌入当天已结算的成本微元合计，不含在途预留
+	UsedMicroYuan int64 `json:"used_micro_yuan"`
 }
 
 // Me defines model for Me.
@@ -1375,11 +1375,11 @@ type QuotaPurchaseOverview struct {
 	BalanceUnavailable *bool              `json:"balance_unavailable,omitempty"`
 	LatestPurchase     *QuotaPurchaseLink `json:"latest_purchase,omitempty"`
 
+	// MicroYuanPerPoint 一个积分覆盖的成本微元（1 元 = 1000000 微元），客户端据此把积分与档位折算展示，见 ADR-0068、ADR-0072
+	MicroYuanPerPoint int64 `json:"micro_yuan_per_point"`
+
 	// Product 即刻收商品；服务未配置商品或账号未验证登录方式时整体省略，是否允许购买看 capability_status
 	Product *QuotaPurchaseProduct `json:"product,omitempty"`
-
-	// TokensPerPoint 一个积分覆盖的计费 token 数，客户端据此把积分与档位换算成 token，见 ADR-0068
-	TokensPerPoint int64 `json:"tokens_per_point"`
 }
 
 // QuotaPurchaseProduct 即刻收商品；服务未配置商品或账号未验证登录方式时整体省略，是否允许购买看 capability_status

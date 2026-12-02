@@ -376,12 +376,12 @@ func validBuyer(buyer string) error {
 	return nil
 }
 
-// Points 把计费 token 折算成积分，向上取整：一个积分覆盖 TokensPerPoint 个计费
-// token，不满一个积分的余量也按一个积分计。调用方传入当天累计量并减去当天已申请
-// 的积分，只补差额，多记的量因此整天不超过一个积分，见 ADR-0067。
-func Points(tokens, tokensPerPoint int64) int64 {
-	if tokens <= 0 || tokensPerPoint <= 0 {
+// Points 把成本微元折算成积分，向上取整：一个积分覆盖 microYuanPerPoint 微元，不满
+// 一个积分的余量也按一个积分计。调用方传入当天累计量并减去当天已申请的积分，只补差额，
+// 多记的量因此整天不超过一个积分，见 ADR-0067、ADR-0072。
+func Points(costMicroYuan, microYuanPerPoint int64) int64 {
+	if costMicroYuan <= 0 || microYuanPerPoint <= 0 {
 		return 0
 	}
-	return (tokens + tokensPerPoint - 1) / tokensPerPoint
+	return (costMicroYuan + microYuanPerPoint - 1) / microYuanPerPoint
 }

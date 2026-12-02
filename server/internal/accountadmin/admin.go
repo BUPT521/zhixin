@@ -189,11 +189,11 @@ func (a *Admin) PutQuota(w http.ResponseWriter, r *http.Request, id string) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "note is too long")
 		return
 	}
-	if in.DailyTokens != nil && *in.DailyTokens < 1 {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "daily_tokens: at least 1, or null for the instance default")
+	if in.DailyMicroYuan != nil && *in.DailyMicroYuan < 1 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "daily_micro_yuan: at least 1, or null for the instance default")
 		return
 	}
-	if err := a.quotaAdmin.SetQuotaOverride(r.Context(), id, in.DailyTokens, note); err != nil {
+	if err := a.quotaAdmin.SetQuotaOverride(r.Context(), id, in.DailyMicroYuan, note); err != nil {
 		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
@@ -290,7 +290,7 @@ func (a *Admin) usage(ctx context.Context, id string, now time.Time) (api.AdminA
 		return api.AdminAccountUsage{}, err
 	}
 	return api.AdminAccountUsage{
-		Day: types.Date{Time: now}, ChatTokens: chat, EmbeddingTokens: embedding,
+		Day: types.Date{Time: now}, ChatMicroYuan: chat, EmbeddingMicroYuan: embedding,
 	}, nil
 }
 
@@ -324,7 +324,7 @@ func (a *Admin) pointsView(ctx context.Context, id, day string) (*api.AdminAccou
 	for _, charge := range charges {
 		view.Charges = append(view.Charges, api.AdminPointCharge{
 			Id: charge.ID, Day: types.Date{Time: charge.Day}, Points: charge.Points,
-			BilledTokens: charge.BilledTokens, Status: api.AdminPointChargeStatus(charge.Status),
+			CostMicroYuan: charge.CostMicroYuan, Status: api.AdminPointChargeStatus(charge.Status),
 			CreatedAt: charge.CreatedAt, UpdatedAt: charge.UpdatedAt,
 		})
 	}
@@ -343,13 +343,13 @@ func (a *Admin) accountView(record auth.AccountRecord, override llmproxy.QuotaOv
 		})
 	}
 	quota := api.AdminAccountQuota{
-		DailyTokens:        effectiveLimit(override.DailyTokens, a.dailyDefault),
-		DefaultDailyTokens: a.dailyDefault,
-		Note:               override.Note,
+		DailyMicroYuan:        effectiveLimit(override.DailyMicroYuan, a.dailyDefault),
+		DefaultDailyMicroYuan: a.dailyDefault,
+		Note:                  override.Note,
 	}
-	if override.DailyTokens != nil {
-		value := *override.DailyTokens
-		quota.DailyTokensOverride = &value
+	if override.DailyMicroYuan != nil {
+		value := *override.DailyMicroYuan
+		quota.DailyMicroYuanOverride = &value
 	}
 	if !override.UpdatedAt.IsZero() {
 		updated := override.UpdatedAt

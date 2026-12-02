@@ -884,6 +884,13 @@ $('#model-form').addEventListener('submit', async (event) => {
         return;
       }
     }
+    if (f.enabled.checked && route.enabled) {
+      if (route.input_price === undefined ||
+        (kind === 'chat' && (route.cached_input_price === undefined || route.output_price === undefined))) {
+        showError('model-error', '已启用模型下的启用路由必须填写全部单价（单位：微元/百万 token）。', row.querySelector('[name="input_price"]'));
+        return;
+      }
+    }
     if (kind === 'embedding') route.max_batch = Number(row.querySelector('[name="max_batch"]').value || 0);
     routes.push(route);
   }
