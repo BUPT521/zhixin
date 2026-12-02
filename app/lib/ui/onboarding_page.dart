@@ -364,21 +364,14 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  /// 底部固定的前后页操作：左边上一步，右边这一步的主操作；需要另一条出路
-  /// 时（跳过）放在主操作上面一行。主操作沿用各步原有的文案，“上一步”只补
-  /// 一个入口，不改变每步实际发生的事。
+  /// 底部固定的前后页操作：左边上一步，右边这一步的主操作。主操作沿用各步原有
+  /// 的文案，“上一步”只补一个入口，不改变每步实际发生的事。
+  ///
+  /// 外观这一步只有“完成”：外观本来就可以不改，点“完成”与原先的“跳过”是同一
+  /// 件事，不再并排给出两个结果相同的按钮。
   Widget _navigation(BuildContext context) {
     final theme = context.zhixin;
     final stage = _controller.stage;
-    final secondary = switch (stage) {
-      OnboardingStage.login => null,
-      OnboardingStage.appearance => forui.FButton(
-        variant: forui.FButtonVariant.ghost,
-        mainAxisSize: MainAxisSize.min,
-        onPress: _busy ? null : _finish,
-        child: const Text('跳过'),
-      ),
-    };
     final forward = switch (stage) {
       OnboardingStage.login => forui.FButton(
         variant: forui.FButtonVariant.outline,
@@ -403,28 +396,18 @@ class _OnboardingPageState extends State<OnboardingPage> {
           theme.space.page,
           theme.space.sm,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Row(
           children: [
-            if (secondary case final secondary?) ...[
-              Center(child: secondary),
-              SizedBox(height: theme.space.xs),
-            ],
-            Row(
-              children: [
-                if (stage != OnboardingStage.login)
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _busy ? null : _back,
-                    prefix: const Icon(FLucideIcons.chevronLeft),
-                    child: const Text('上一步'),
-                  ),
-                const Spacer(),
-                forward,
-              ],
-            ),
+            if (stage != OnboardingStage.login)
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _busy ? null : _back,
+                prefix: const Icon(FLucideIcons.chevronLeft),
+                child: const Text('上一步'),
+              ),
+            const Spacer(),
+            forward,
           ],
         ),
       ),
@@ -538,7 +521,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       context,
       stage: OnboardingStage.appearance,
       title: '选择外观',
-      description: '深浅色与主题色点选立即生效，也可以跳过；之后在设置里随时可以改。',
+      description: '深浅色与主题色点选立即生效；不改也可以直接完成，之后在设置里随时可以改。',
       children: [
         forui.FCard(
           child: Padding(

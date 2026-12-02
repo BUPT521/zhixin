@@ -377,6 +377,12 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
     await pumpUntil(tester, find.text('选择外观'));
     expect(find.widgetWithText(forui.FButton, '上一步'), findsOneWidget);
+    expect(
+      find.widgetWithText(forui.FButton, '跳过'),
+      findsNothing,
+      reason: '外观这一步只有完成，不改外观直接点完成',
+    );
+    expect(find.widgetWithText(forui.FButton, '完成'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '上一步'));
     await settle(tester);
