@@ -222,37 +222,43 @@ void main() {
     );
   });
 
-  testWidgets('插件页列出人格插件并可以停用', (tester) async {
+  testWidgets('插件页列出第一方插件并可以分别停用', (tester) async {
     await pumpPage(tester, const PluginsPage());
     await waitFor(tester, find.textContaining('人格插件 · 版本 1.0.0'));
 
     expect(find.byType(PluginsPage), findsOneWidget);
-    expect(find.text('人格'), findsWidgets, reason: '插件名称');
-    expect(find.textContaining('已启用'), findsOneWidget);
+    expect(find.text('人格'), findsWidgets, reason: '人格插件名称');
+    expect(find.text('分享到知新'), findsOneWidget, reason: '分享能力插件名称');
+    expect(find.textContaining('能力插件 · 版本 1.0.0'), findsOneWidget);
+    expect(find.textContaining('已启用'), findsNWidgets(2));
     expect(find.textContaining('权限：不需要权限'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(PluginsPage),
-        matching: find.byType(ZhixinSwitch),
-      ),
-      findsOneWidget,
+    expect(find.textContaining('权限：提交草稿：material_draft'), findsOneWidget);
+    final switches = find.descendant(
+      of: find.byType(PluginsPage),
+      matching: find.byType(ZhixinSwitch),
     );
+    expect(switches, findsNWidgets(2));
 
-    await tester.tap(
-      find
-          .descendant(
-            of: find.byType(PluginsPage),
-            matching: find.byType(ZhixinSwitch),
-          )
-          .first,
-    );
+    await tester.tap(switches.first);
     await waitForMeta(tester, pluginEnabledKey('persona'), '0');
+    await tester.pump(const Duration(milliseconds: 100));
     expect(
       find.descendant(
         of: find.byType(PluginsPage),
         matching: find.textContaining('已停用'),
       ),
       findsOneWidget,
+    );
+
+    await tester.ensureVisible(switches.at(1));
+    await tester.tap(switches.at(1));
+    await waitForMeta(tester, pluginEnabledKey('share-intake'), '0');
+    expect(
+      find.descendant(
+        of: find.byType(PluginsPage),
+        matching: find.textContaining('已停用'),
+      ),
+      findsNWidgets(2),
     );
   });
 

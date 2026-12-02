@@ -8,12 +8,14 @@ import '../app_scope.dart';
 import '../application/active_report_service.dart';
 import '../application/prefetch_service.dart';
 import '../application/update_check_service.dart';
+import '../platform/share_intake_channel.dart';
 import 'copy.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
 import 'plan_page.dart';
 import 'records_page.dart';
+import 'share_intake_sheet.dart';
 import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
@@ -68,10 +70,16 @@ class _HomeShellState extends State<HomeShell> {
   /// 同意之后再从这里开始，匿名统计说明与更新检查都随这一条走。
   bool _networkChecksStarted = false;
 
+  /// 系统分享通道：读取冷启动分享并在运行期接收新分享，弹窗不重叠。
+  final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
+  bool _handlingShare = false;
+
   @override
   void initState() {
     super.initState();
     _index.addListener(_onIndexChanged);
+    _shareChannel.pending.addListener(_onPendingShareChanged);
+    unawaited(_shareChannel.attach());
     // 首页从启动起就是当前栏：首帧之后预读它的二级界面，用户点进记忆时直接有内容。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scheduleSecondaryPrefetch(_areaOf(0));
@@ -142,11 +150,37 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _index.removeListener(_onIndexChanged);
+    _shareChannel.pending.removeListener(_onPendingShareChanged);
+    _shareChannel.dispose();
     _preloadTimer?.cancel();
     _secondaryPrefetchTimer?.cancel();
     // 这些 notifier 由各栏共享，页面卸载时还会移除自己的监听，所以不在这里
     // 销毁：跟着 HomeShell 一起被回收即可。
     super.dispose();
+  }
+
+  void _onPendingShareChanged() {
+    if (!mounted || _handlingShare || _shareChannel.pending.value == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_consumePendingShare());
+    });
+  }
+
+  Future<void> _consumePendingShare() async {
+    if (!mounted || _handlingShare) return;
+    final payload = _shareChannel.takePending();
+    if (payload == null) return;
+    _handlingShare = true;
+    try {
+      await handleIncomingShare(context, payload);
+    } finally {
+      _handlingShare = false;
+      if (mounted && _shareChannel.pending.value != null) {
+        _onPendingShareChanged();
+      }
+    }
   }
 
   /// 切栏（包括首次切到某一栏）之后预读这一栏的二级界面。

@@ -83,7 +83,9 @@ import 'platform/release_signing_key.dart';
 import 'platform/secure_secret_store.dart';
 import 'plugins/persona/persona_catalog.dart';
 import 'plugins/persona/persona_plugin.dart';
+import 'plugins/runtime/plugin_access.dart';
 import 'plugins/runtime/plugin_runtime.dart';
+import 'plugins/share/share_intake_plugin.dart';
 
 /// 应用根的装配：打开一次库，把仓库、服务与运行环境按依赖顺序建好。
 ///
@@ -221,6 +223,7 @@ class AppComposition {
 
   /// 第一方插件运行时；启动时装载，整库恢复与清空之后重读 app_meta。
   PluginRuntime? _pluginRuntime;
+  ShareIntakePlugin? _shareIntakePlugin;
 
   /// 讨论、学习与系统学习共用的回答来源；设置页的连接测试仍用真实客户端。
   BuddyAi get _ai => ai ?? _configuredAi!;
@@ -411,6 +414,7 @@ class AppComposition {
     plugins: PluginServices(
       runtime: _pluginRuntime!,
       personas: _pluginRuntime!.personas,
+      shareIntake: _shareIntakePlugin!,
     ),
     account: AccountServices(
       account: account,
@@ -723,10 +727,13 @@ class AppComposition {
     // 插件运行时只读 app_meta：启停状态与人格配置随整库备份恢复，不形成提交。
     final pluginStore = SettingsPluginMetadataStore(_settings, clock);
     final personaCatalog = PersonaCatalog(store: pluginStore);
+    final shareIntake = ShareIntakePlugin();
+    _shareIntakePlugin = shareIntake;
     _pluginRuntime = PluginRuntime(
       store: pluginStore,
       personas: personaCatalog,
-      plugins: [PersonaPlugin(personaCatalog)],
+      plugins: [PersonaPlugin(personaCatalog), shareIntake],
+      draftSubmit: _MaterialPluginDraftBackend(() => _material),
     );
     await _pluginRuntime!.load();
     _attachmentCache = AttachmentCache(filesDir: () => paths.filesDir);
@@ -927,5 +934,34 @@ class AppComposition {
     if (index != null) unawaited(index.close());
     _searchIndexService = null;
     if (_connection != null) unawaited(_db.close());
+  }
+}
+
+/// 插件提交草稿的后端：把经过清单权限校验的草稿转交给 [MaterialService] 写入。
+final class _MaterialPluginDraftBackend implements PluginDraftSubmitBackend {
+  const _MaterialPluginDraftBackend(this._material);
+
+  final MaterialService Function() _material;
+
+  @override
+  Future<String> submit({
+    required String writeType,
+    required Map<String, Object?> draft,
+  }) async {
+    if (writeType != shareMaterialDraftWriteType) {
+      throw PluginArgumentError('不支持的插件草稿类型：$writeType');
+    }
+    final title = (draft['title'] as String? ?? '').trim();
+    final content = (draft['content'] as String? ?? '').trim();
+    final sourceRef = (draft['sourceRef'] as String?)?.trim();
+    final goalId = (draft['goalId'] as String?)?.trim();
+    if (title.isEmpty) throw const PluginArgumentError('材料标题不能为空');
+    if (content.isEmpty) throw const PluginArgumentError('材料正文不能为空');
+    return _material().importMaterial(
+      title: title,
+      sourceRef: sourceRef == null || sourceRef.isEmpty ? null : sourceRef,
+      goalId: goalId == null || goalId.isEmpty ? null : goalId,
+      pages: [(pageNo: 1, content: content, label: null)],
+    );
   }
 }

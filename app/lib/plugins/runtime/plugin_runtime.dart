@@ -56,6 +56,7 @@ class PluginRuntime {
     required this.store,
     required this.personas,
     required Iterable<FirstPartyPlugin> plugins,
+    this.draftSubmit,
   }) {
     for (final plugin in plugins) {
       _register(plugin);
@@ -66,6 +67,7 @@ class PluginRuntime {
 
   /// 人格清单与启用项；插件运行时只在启用了人格插件时把当前人格交给提示词。
   final PersonaCatalog personas;
+  final PluginDraftSubmitBackend? draftSubmit;
 
   final Map<String, FirstPartyPlugin> _plugins = {};
   final Map<String, PluginAccess> _access = {};
@@ -202,6 +204,9 @@ class PluginRuntime {
       _personaPlugin = plugin;
     }
     _plugins[manifest.id] = plugin;
-    _access[manifest.id] = PluginAccess(manifest: manifest);
+    _access[manifest.id] = PluginAccess(
+      manifest: manifest,
+      draftSubmit: draftSubmit,
+    );
   }
 }

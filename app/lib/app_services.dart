@@ -25,6 +25,7 @@ import 'data/backup/data_version_service.dart';
 import 'data/revisions/revision_service.dart';
 import 'plugins/persona/persona_catalog.dart';
 import 'plugins/runtime/plugin_runtime.dart';
+import 'plugins/share/share_intake_plugin.dart';
 
 /// 应用根持有的全部服务，按使用场景分成八组。
 ///
@@ -148,13 +149,20 @@ class DataServices {
 
 /// 插件运行时与人格清单：启停、权限与当前人格都从这里取。
 class PluginServices {
-  const PluginServices({required this.runtime, required this.personas});
+  const PluginServices({
+    required this.runtime,
+    required this.personas,
+    required this.shareIntake,
+  });
 
   /// 注册第一方插件、读写启停状态、在调用点核对权限。
   final PluginRuntime runtime;
 
   /// 人格列表与当前启用项；提示词只读启用项，页面用它列预置与切换。
   final PersonaCatalog personas;
+
+  /// 系统分享入口插件；通过运行时授予的草稿提交门面写入材料。
+  final ShareIntakePlugin shareIntake;
 }
 
 /// 账号与云同步：登录状态、云端整库备份与按提交的增量同步。
