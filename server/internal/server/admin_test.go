@@ -60,7 +60,7 @@ func fakeProvider(t *testing.T) (*httptest.Server, func() string) {
 
 func TestAdminDisabledWithoutToken(t *testing.T) {
 	h := newHarness(t, nil)
-	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/admin/key-usage.js", "/admin/mark.png", "/admin/v1/providers", "/admin/v1/usage?days=invalid"} {
+	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/admin/icons.js", "/admin/key-usage.js", "/admin/mark.png", "/admin/v1/providers", "/admin/v1/usage?days=invalid"} {
 		resp := h.do("GET", path, testAdminToken, nil, nil)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {

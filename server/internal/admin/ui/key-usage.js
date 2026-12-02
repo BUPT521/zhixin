@@ -1,9 +1,10 @@
-import { $, api, el, number, moment, openTab } from './shared.js';
+import { $, api, el, svgEl, number, percent, moment, formatCostYuan, copyChip, openTab } from './shared.js';
 
 let request;
 let userID = '';
 let selectedDay = '';
 let report;
+let sortState = { key: 'chat', dir: -1 };
 
 function openKeyUsage(id) {
   userID = id;
@@ -28,7 +29,6 @@ async function loadKeyUsage() {
   const status = $('#key-usage-status');
   status.textContent = '正在读取密钥用量…';
   status.hidden = false;
-  $('#key-usage-period').textContent = '';
   $('#key-usage-report').hidden = true;
   $('#clear-key-usage-user').hidden = !userID;
 
@@ -44,7 +44,7 @@ async function loadKeyUsage() {
     $('#key-usage-report').hidden = false;
     status.hidden = true;
   } catch (err) {
-    if (!current.signal.aborted) status.textContent = '读取密钥用量失败。' + err.message;
+    if (!current.signal.aborted) status.textContent = '读取密钥用量失败：' + err.message;
   }
 }
 
@@ -62,42 +62,108 @@ function populateDates() {
   const dates = reportDates();
   if (!dates.includes(selectedDay)) selectedDay = '';
   const field = $('#key-usage-day');
-  field.replaceChildren(el('option', { value: '' }, '整个区间'),
-    ...dates.map((day) => el('option', { value: day }, day)));
+  field.replaceChildren(
+    el('option', { value: '' }, '整个区间'),
+    ...dates.map((day) => el('option', { value: day }, day)),
+  );
   field.value = selectedDay;
+}
+
+function keySparkline(key, dates, peak) {
+  const barW = 4;
+  const gap = 2;
+  const w = Math.max(24, dates.length * (barW + gap) - gap);
+  const h = 20;
+  const svg = svgEl('svg', {
+    class: 'key-spark-svg',
+    width: w,
+    height: h,
+    viewBox: `0 0 ${w} ${h}`,
+    role: 'img',
+    'aria-label': '每日用量趋势',
+  });
+  dates.forEach((day, idx) => {
+    const obs = key.daily[day];
+    const cost = obs ? obs.chat.cost_micro_yuan + obs.embedding.cost_micro_yuan : 0;
+    const barH = cost ? Math.max(3, Math.round((cost / peak) * (h - 2))) : 2;
+    const rect = svgEl('rect', {
+      x: idx * (barW + gap),
+      y: h - barH,
+      width: barW,
+      height: barH,
+      rx: 1,
+      class: cost ? 'chart-bar-chat' : 'chart-grid-line',
+    });
+    const title = svgEl('title');
+    title.textContent = `${day}：${number.format(cost)} 微元（${formatCostYuan(cost)}）`;
+    rect.append(title);
+    svg.append(rect);
+  });
+  return svg;
 }
 
 function keyUsageRow(key, usage, dates, peak, perPoint) {
   const tokenRow = !key.key_id;
   const name = tokenRow ? '访问令牌' : key.key_present ? key.name || '未命名密钥' : '已清理的密钥';
-  const status = tokenRow ? '—' : !key.key_present ? '已清理' : key.revoked ? '已撤销' : '在用';
-  const sub = tokenRow ? '客户端调用' : key.prefix || key.key_id;
-  const points = perPoint > 0 ? '≈' + number.format(Math.ceil((usage.chat.cost_micro_yuan + usage.embedding.cost_micro_yuan) / perPoint)) : '—';
+  const statusBadge = tokenRow
+    ? el('span', { class: 'tag outline' }, '登录会话')
+    : !key.key_present
+      ? el('span', { class: 'tag' }, '已清理')
+      : key.revoked
+        ? el('span', { class: 'badge warn' }, '已撤销')
+        : el('span', { class: 'badge ok' }, '在用');
+  const sub = tokenRow ? '客户端直接调用' : key.prefix || key.key_id;
+  const totalCost = usage.chat.cost_micro_yuan + usage.embedding.cost_micro_yuan;
+  const points = perPoint > 0 ? '≈' + number.format(Math.ceil(totalCost / perPoint)) : '—';
   const shortID = key.user_id.length <= 12 ? key.user_id : key.user_id.slice(0, 8) + '…';
-  const spark = el('span', { class: 'key-spark' });
-  for (const day of dates) {
-    const observation = key.daily[day];
-    const cost = observation ? observation.chat.cost_micro_yuan + observation.embedding.cost_micro_yuan : 0;
-    const bar = el('span', {
-      class: cost ? 'key-spark-bar' : 'key-spark-bar key-spark-empty',
-      title: `${day}：${number.format(cost)} 微元`,
-    });
-    bar.style.height = cost ? `${Math.max(6, cost / peak * 100)}%` : '2px';
-    spark.append(bar);
-  }
+  const cacheText = usage.chat.input_tokens > 0
+    ? `命中 ${percent.format(usage.chat.cached_tokens / usage.chat.input_tokens)}`
+    : '';
+  const attempts = usage.chat.attempts + usage.embedding.attempts;
+  const failures = usage.chat.failures + usage.embedding.failures;
+  const reserved = usage.chat.reserved_micro_yuan + usage.embedding.reserved_micro_yuan;
+
   return el('tr', {},
     el('td', {}, el('span', { class: 'mono' }, name), el('div', { class: 'sub mono' }, sub)),
-    el('td', {}, el('button', { type: 'button', class: 'link mono', title: key.user_id,
-      'aria-label': `在账号管理中查找 ${key.user_id}`, onclick: () => openTab('accounts', key.user_id) }, shortID)),
-    el('td', { class: 'numeric' }, number.format(usage.chat.cost_micro_yuan)),
+    el('td', {},
+      el('div', { class: 'inline-copy' },
+        el('button', {
+          type: 'button',
+          class: 'link mono',
+          title: key.user_id,
+          'aria-label': `在账号管理中查找 ${key.user_id}`,
+          onclick: () => openTab('accounts', key.user_id),
+        }, shortID),
+        copyChip(key.user_id, ''),
+      ),
+    ),
+    el('td', { class: 'numeric' },
+      number.format(usage.chat.cost_micro_yuan),
+      el('div', { class: 'sub' }, formatCostYuan(usage.chat.cost_micro_yuan) + (cacheText ? ` · ${cacheText}` : '')),
+    ),
     el('td', { class: 'numeric' }, points),
-    el('td', { class: 'numeric' }, number.format(usage.embedding.cost_micro_yuan)),
-    el('td', { class: 'numeric' }, number.format(usage.chat.attempts + usage.embedding.attempts)),
-    el('td', { class: 'numeric' }, number.format(usage.chat.failures + usage.embedding.failures)),
-    el('td', { class: 'numeric' }, number.format(usage.chat.reserved_micro_yuan + usage.embedding.reserved_micro_yuan)),
-    el('td', { class: 'numeric' }, spark),
+    el('td', { class: 'numeric' },
+      number.format(usage.embedding.cost_micro_yuan),
+      el('div', { class: 'sub' }, formatCostYuan(usage.embedding.cost_micro_yuan)),
+    ),
+    el('td', { class: 'numeric' }, number.format(attempts)),
+    el('td', { class: 'numeric' },
+      failures > 0 ? el('span', { class: 'badge bad' }, number.format(failures)) : '0',
+    ),
+    el('td', { class: 'numeric' }, number.format(reserved)),
+    el('td', { class: 'numeric' }, keySparkline(key, dates, peak)),
     el('td', { class: 'nowrap' }, key.last_used_at ? moment(key.last_used_at) : '—'),
-    el('td', {}, status));
+    el('td', {}, statusBadge),
+  );
+}
+
+function keySortVal(usage, key) {
+  switch (key) {
+    case 'embedding': return usage.embedding.cost_micro_yuan;
+    case 'attempts': return usage.chat.attempts + usage.embedding.attempts;
+    case 'failures': return usage.chat.failures + usage.embedding.failures;
+    default: return usage.chat.cost_micro_yuan;
+  }
 }
 
 function renderKeyUsage() {
@@ -108,7 +174,11 @@ function renderKeyUsage() {
     .reduce((value, day) => Math.max(value, day.chat.cost_micro_yuan + day.embedding.cost_micro_yuan), max), 1);
 
   const rows = [];
-  let chat = 0, embedding = 0, reserved = 0, attempts = 0, failures = 0;
+  let chat = 0;
+  let embedding = 0;
+  let reserved = 0;
+  let attempts = 0;
+  let failures = 0;
   for (const key of report.keys) {
     const usage = selectedDay ? key.daily[selectedDay] : key;
     if (!usage) continue;
@@ -119,9 +189,20 @@ function renderKeyUsage() {
     failures += usage.chat.failures + usage.embedding.failures;
     rows.push({ key, usage });
   }
-  rows.sort((a, b) => b.usage.chat.cost_micro_yuan - a.usage.chat.cost_micro_yuan ||
-    b.usage.embedding.cost_micro_yuan - a.usage.embedding.cost_micro_yuan || a.key.user_id.localeCompare(b.key.user_id) ||
-    a.key.key_id.localeCompare(b.key.key_id));
+
+  document.querySelectorAll('[data-key-sort]').forEach((btn) => {
+    const active = btn.dataset.keySort === sortState.key;
+    btn.classList.toggle('is-active', active);
+    btn.textContent = btn.textContent.replace(/[↑↓]$/, '').trim() + (active ? (sortState.dir > 0 ? ' ↑' : ' ↓') : '');
+  });
+
+  rows.sort((a, b) =>
+    sortState.dir * (keySortVal(a.usage, sortState.key) - keySortVal(b.usage, sortState.key)) ||
+    b.usage.chat.cost_micro_yuan - a.usage.chat.cost_micro_yuan ||
+    a.key.user_id.localeCompare(b.key.user_id) ||
+    a.key.key_id.localeCompare(b.key.key_id),
+  );
+
   const body = $('#key-usage-rows');
   body.replaceChildren();
   if (rows.length) {
@@ -131,13 +212,24 @@ function renderKeyUsage() {
   } else {
     body.append(el('tr', {}, el('td', { class: 'empty', colspan: 11 }, '所选范围内没有调用记录。')));
   }
+
   $('#key-usage-chat').textContent = number.format(chat);
   $('#key-usage-embedding').textContent = number.format(embedding);
   $('#key-usage-attempts').textContent = number.format(attempts);
-  $('#key-usage-ratio').textContent = perPoint > 0 ? `每积分 ${number.format(perPoint)} 微元` : '未配置积分比例';
-  $('#key-usage-reserved').textContent = `聊天与嵌入共 ${number.format(reserved)} 微元在途`;
+  $('#key-usage-ratio').textContent = `${formatCostYuan(chat)} · ` +
+    (perPoint > 0 ? `每积分 ${number.format(perPoint)} 微元` : '未配置积分比例');
+  $('#key-usage-reserved').textContent = `${formatCostYuan(embedding)} · 共 ${number.format(reserved)} 微元在途`;
   $('#key-usage-failures').textContent = `${number.format(failures)} 次未成功`;
 }
+
+document.querySelectorAll('[data-key-sort]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.keySort;
+    if (sortState.key === key) sortState.dir = -sortState.dir;
+    else sortState = { key, dir: -1 };
+    renderKeyUsage();
+  });
+});
 
 $('#key-usage-filter').addEventListener('submit', (event) => {
   event.preventDefault();

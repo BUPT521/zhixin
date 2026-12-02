@@ -1,9 +1,6 @@
-import { $, api, el, number, moment, toast, askConfirm, showError, clearError } from './shared.js';
+import { $, api, el, number, moment, toast, copyText, copyChip, askConfirm, showError, clearError } from './shared.js';
 
 const state = { feedback: [], feedbackTotal: 0, feedbackLimit: 20, feedbackOffset: 0, feedbackQuery: '' };
-// ---- 反馈 ----
-// 反馈页只调用 /admin/v1/feedback 下的接口。列表按提交时间倒序分页，正文显示
-// 前三行；诊断摘要只在打开单条时读取，删除放在弹窗里并要求确认。
 let feedbackRequest;
 let feedbackDetail = null;
 let feedbackSearchTimer;
@@ -11,14 +8,26 @@ let feedbackSearchTimer;
 function feedbackRow(item) {
   const meta = [item.app_version, item.platform].filter(Boolean).join(' · ');
   return el('tr', {},
-    el('td', { 'data-label': '提交时间' }, moment(item.created_at) || '—',
+    el('td', { 'data-label': '提交时间' },
+      el('div', { class: 'nowrap' }, moment(item.created_at) || '—'),
       meta ? el('div', { class: 'feedback-meta' }, meta) : null,
-      item.has_diagnostics ? el('span', { class: 'tag feedback-diagnostics-tag' }, '含诊断') : null),
-    el('td', { 'data-label': '正文', class: 'feedback-body' }, el('div', { class: 'feedback-content' }, item.content)),
-    el('td', { 'data-label': '联系邮箱' }, item.contact || '—'),
+      item.has_diagnostics ? el('span', { class: 'tag feedback-diagnostics-tag' }, '含诊断摘要') : null,
+    ),
+    el('td', { 'data-label': '反馈正文', class: 'feedback-body' },
+      el('div', { class: 'feedback-content' }, item.content),
+    ),
+    el('td', { 'data-label': '联系邮箱' },
+      item.contact ? copyChip(item.contact) : el('span', { class: 'sub' }, '未填写'),
+    ),
     el('td', { class: 'ops', 'data-label': '操作' }, el('div', { class: 'row-actions' },
-      el('button', { type: 'button', class: 'link', 'aria-label': `查看反馈 ${item.id}`,
-        onclick: () => openFeedback(item) }, '查看'))));
+      el('button', {
+        type: 'button',
+        class: 'ghost sm',
+        'aria-label': `查看反馈 ${item.id}`,
+        onclick: () => openFeedback(item),
+      }, '查看'),
+    )),
+  );
 }
 
 function renderFeedback() {
@@ -53,7 +62,8 @@ async function loadFeedback() {
   status.textContent = '正在读取反馈…';
   status.hidden = false;
   const params = new URLSearchParams({
-    limit: String(state.feedbackLimit), offset: String(state.feedbackOffset),
+    limit: String(state.feedbackLimit),
+    offset: String(state.feedbackOffset),
   });
   if (state.feedbackQuery) params.set('query', state.feedbackQuery);
   try {
@@ -115,13 +125,21 @@ async function openFeedback(item) {
     const diagnostics = detail.diagnostics || '';
     $('#feedback-diagnostics').textContent = diagnostics;
     $('#feedback-diagnostics').hidden = !diagnostics;
+    $('#feedback-copy-diag').hidden = !diagnostics;
     $('#feedback-no-diagnostics').hidden = Boolean(diagnostics);
     clearError('feedback-error');
     $('#feedback-dialog').showModal();
   } catch (err) {
-    toast(err.message);
+    toast(err.message, { error: true });
   }
 }
+
+$('#feedback-copy-id').addEventListener('click', () => {
+  if (feedbackDetail) copyText(feedbackDetail.id, `已复制反馈编号 ${feedbackDetail.id}`);
+});
+$('#feedback-copy-diag').addEventListener('click', () => {
+  if (feedbackDetail?.diagnostics) copyText(feedbackDetail.diagnostics, '已复制诊断摘要');
+});
 
 $('#feedback-delete').addEventListener('click', async () => {
   if (!feedbackDetail) return;
@@ -144,7 +162,6 @@ $('#feedback-delete').addEventListener('click', async () => {
     showError('feedback-error', err.message);
   }
 });
-
 
 function resetFeedback() {
   feedbackRequest?.abort();

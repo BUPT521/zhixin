@@ -1,10 +1,16 @@
+import { svgEl, svgIcon } from './icons.js';
+
 const $ = (sel) => document.querySelector(sel);
+
 const state = {
   token: sessionStorage.getItem('zhixin-admin-token') || '',
-  providers: [], models: [], upstreamNames: new Map(),
+  providers: [],
+  models: [],
+  upstreamNames: new Map(),
 };
 
 const number = new Intl.NumberFormat('zh-CN');
+const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 const kindName = { chat: '聊天', embedding: '嵌入' };
 const kindList = Object.keys(kindName);
@@ -28,19 +34,52 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-function toast(msg) {
+function toast(msg, { error = false } = {}) {
   const t = $('#toast');
   t.textContent = msg;
+  t.classList.toggle('is-error', error);
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, 2600);
+  toast.timer = setTimeout(() => { t.hidden = true; }, error ? 3600 : 2600);
+}
+
+async function copyText(text, label = '已复制') {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(label);
+    return true;
+  } catch {
+    toast('浏览器禁止剪贴板写入，请手动复制。', { error: true });
+    return false;
+  }
+}
+
+function copyChip(value, display = value) {
+  const iconWrap = el('span', { class: 'inline-copy' }, svgIcon('copy', 12));
+  const btn = el('button', {
+    type: 'button',
+    class: 'copy-chip mono',
+    title: `复制 ${value}`,
+    'aria-label': `复制 ${value}`,
+    onclick: async (event) => {
+      event.stopPropagation();
+      const ok = await copyText(value, `已复制 ${value}`);
+      if (!ok) return;
+      iconWrap.replaceChildren(svgIcon('check', 12));
+      setTimeout(() => iconWrap.replaceChildren(svgIcon('copy', 12)), 1400);
+    },
+  }, display, iconWrap);
+  return btn;
 }
 
 async function api(method, path, body, signal) {
   const token = state.token;
   const res = await fetch('/admin/v1' + path, {
     method,
-    headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
     signal,
   });
@@ -53,6 +92,7 @@ async function api(method, path, body, signal) {
       document.dispatchEvent(new CustomEvent('admin:unauthorized', { detail: message }));
     }
     const err = new Error(message);
+    err.status = res.status;
     err.data = data;
     throw err;
   }
@@ -61,7 +101,9 @@ async function api(method, path, body, signal) {
 
 function problemText(p, status) {
   const parts = [p.detail || p.title || ('HTTP ' + status)];
-  if (p.extra && Array.isArray(p.extra.models) && p.extra.models.length) parts.push('相关模型：' + p.extra.models.join('、'));
+  if (p.extra && Array.isArray(p.extra.models) && p.extra.models.length) {
+    parts.push('相关模型：' + p.extra.models.join('、'));
+  }
   return parts.join('。');
 }
 
@@ -69,6 +111,12 @@ function moment(value) {
   const date = new Date(value);
   if (!value || Number.isNaN(date.getTime())) return '';
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function clock(value) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 }
 
 function routeShare(value) {
@@ -86,7 +134,173 @@ function formatCostYuan(microYuan) {
   return '¥' + (n / 1_000_000).toFixed(6).replace(/(\.\d{2})0+$/, '$1');
 }
 
-// ---- 弹窗 ----
+function kpiCard({ label, value, subs = [], tone = '', onClick = null }) {
+  const cls = 'kpi-card' + (onClick ? ' is-interactive' : '');
+  const attrs = onClick ? { class: cls, role: 'button', tabindex: '0', onclick: onClick, onkeydown: (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
+  } } : { class: cls };
+  return el('div', attrs,
+    el('dt', {}, label),
+    el('dd', { class: 'kpi-value' + (tone ? ' tone-' + tone : '') }, value),
+    subs.filter(Boolean).map((sub) => el('dd', { class: 'kpi-sub' }, sub)),
+  );
+}
+
+// 共用 SVG 柱状图：支持堆叠（如聊天+嵌入）与并排分组（如匿名安装+登录账号），带网格线、
+// 悬停提示与点击选中日期。
+function renderBarChart(container, {
+  days,
+  series,
+  stacked = true,
+  selectedDay = null,
+  onSelect = null,
+  formatValue = (v) => compactNumber.format(v),
+  tooltipText = (day) => day.label,
+}) {
+  container.replaceChildren();
+  if (!days.length) return;
+
+  const width = Math.max(560, days.length * 32 + 64);
+  const height = 216;
+  const pad = { top: 14, right: 14, bottom: 28, left: 52 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const totals = days.map((d) => stacked
+    ? series.reduce((sum, s) => sum + (d[s.key] || 0), 0)
+    : Math.max(...series.map((s) => d[s.key] || 0), 0));
+  const peak = Math.max(...totals, 1);
+  const step = 10 ** Math.floor(Math.log10(peak / 4));
+  const ceiling = Math.max(4, 4 * step * Math.ceil(peak / (4 * step)));
+
+  const tooltip = el('div', { class: 'chart-tooltip', hidden: true });
+  const svg = svgEl('svg', {
+    class: 'svg-chart',
+    viewBox: `0 0 ${width} ${height}`,
+    role: 'img',
+    'aria-label': '每日趋势图',
+  });
+
+  // 水平网格线与 Y 轴刻度
+  for (const frac of [0, 0.5, 1]) {
+    const y = pad.top + plotH * (1 - frac);
+    svg.append(svgEl('line', { class: 'chart-grid-line', x1: pad.left, y1: y, x2: width - pad.right, y2: y }));
+    const label = svgEl('text', {
+      class: 'chart-axis-text',
+      x: pad.left - 8,
+      y: y + 4,
+      'text-anchor': 'end',
+    });
+    label.textContent = formatValue(ceiling * frac);
+    svg.append(label);
+  }
+
+  const colW = plotW / days.length;
+  const labelStep = days.length <= 10 ? 1 : Math.ceil(days.length / 8);
+
+  days.forEach((d, idx) => {
+    const x0 = pad.left + idx * colW;
+    const isPressed = selectedDay === d.day;
+    const g = svgEl('g', {
+      class: 'chart-day-col',
+      'data-day': d.day,
+      ...(onSelect ? { tabindex: '0', role: 'button', 'aria-pressed': String(isPressed), 'aria-label': tooltipText(d) } : {}),
+    });
+
+    g.append(svgEl('rect', {
+      class: 'chart-bar-bg',
+      x: x0 + 1,
+      y: pad.top,
+      width: Math.max(4, colW - 2),
+      height: plotH,
+      rx: 4,
+    }));
+
+    if (stacked) {
+      const barW = Math.min(28, Math.max(6, colW * 0.56));
+      const bx = x0 + (colW - barW) / 2;
+      let cursorY = pad.top + plotH;
+      for (const s of series) {
+        const val = d[s.key] || 0;
+        if (val <= 0) continue;
+        const barH = Math.max(2, (val / ceiling) * plotH);
+        cursorY -= barH;
+        g.append(svgEl('rect', {
+          class: s.className,
+          x: bx,
+          y: cursorY,
+          width: barW,
+          height: barH,
+          rx: 2,
+        }));
+      }
+    } else {
+      const barW = Math.min(16, Math.max(4, (colW * 0.68) / series.length));
+      const gap = 2;
+      const totalBarW = series.length * barW + (series.length - 1) * gap;
+      let bx = x0 + (colW - totalBarW) / 2;
+      for (const s of series) {
+        const val = d[s.key] || 0;
+        if (val > 0) {
+          const barH = Math.max(2, (val / ceiling) * plotH);
+          g.append(svgEl('rect', {
+            class: s.className,
+            x: bx,
+            y: pad.top + plotH - barH,
+            width: barW,
+            height: barH,
+            rx: 2,
+          }));
+        }
+        bx += barW + gap;
+      }
+    }
+
+    if (idx % labelStep === 0 || idx === days.length - 1) {
+      const xt = svgEl('text', {
+        class: 'chart-axis-text',
+        x: x0 + colW / 2,
+        y: height - 8,
+        'text-anchor': 'middle',
+      });
+      xt.textContent = d.day.slice(5);
+      svg.append(xt);
+    }
+
+    const hit = svgEl('rect', {
+      class: 'chart-bar-hit',
+      x: x0,
+      y: pad.top,
+      width: colW,
+      height: plotH + 20,
+    });
+    g.append(hit);
+
+    const showTip = () => {
+      tooltip.textContent = tooltipText(d);
+      tooltip.hidden = false;
+    };
+    const hideTip = () => { tooltip.hidden = true; };
+    g.addEventListener('mouseenter', showTip);
+    g.addEventListener('mouseleave', hideTip);
+    g.addEventListener('focus', showTip);
+    g.addEventListener('blur', hideTip);
+    if (onSelect) {
+      g.addEventListener('click', () => onSelect(selectedDay === d.day ? null : d.day));
+      g.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect(selectedDay === d.day ? null : d.day);
+        }
+      });
+    }
+    svg.append(g);
+  });
+
+  container.append(svg, tooltip);
+}
+
+// ---- 弹窗与抽屉管理 ----
 function markClean(form) {
   form.dataset.snapshot = snapshotForm(form);
 }
@@ -107,7 +321,7 @@ async function requestClose(id) {
   if (form && isDirty(form)) {
     const discard = await askConfirm({
       title: '放弃未保存的修改？',
-      message: '这个弹窗里填写的内容还没有保存，关闭之后不会保留。',
+      message: '这个窗口里填写的内容还没有保存，关闭之后不会保留。',
       ok: '放弃修改',
       danger: true,
     });
@@ -126,8 +340,7 @@ document.querySelectorAll('dialog').forEach((dialog) => {
   });
 });
 
-// Escape 不交给浏览器的关闭请求：新版 Edge 里 cancel 事件不可取消，直接关掉会
-// 绕过未保存确认。表单弹窗用 closedby="none" 关掉原生退出，这里自己处理。
+// Escape 不交给浏览器的关闭请求：表单弹窗使用 closedby="none" 防止绕过未保存确认。
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   const top = [...document.querySelectorAll('dialog[open]')].at(-1);
@@ -147,6 +360,7 @@ function askConfirm({ title, message, ok = '确定', danger = false }) {
   const accept = $('#confirm-ok');
   accept.textContent = ok;
   accept.classList.toggle('danger-solid', danger);
+  accept.classList.toggle('primary', !danger);
   $('#confirm-dialog').showModal();
   return new Promise((resolve) => { confirmState = { resolve }; });
 }
@@ -199,9 +413,9 @@ async function runSave(button, action, errorID) {
   }
 }
 
-
 export {
-  $, state, el, api, toast, number, percent, kindName, kindList, moment, routeShare,
-  formatMicroYuanPerMillion, formatCostYuan,
+  $, state, el, svgEl, svgIcon, api, toast, copyText, copyChip,
+  number, compactNumber, percent, kindName, kindList, moment, clock,
+  routeShare, formatMicroYuanPerMillion, formatCostYuan, kpiCard, renderBarChart,
   openTab, markClean, requestClose, askConfirm, settleConfirm, showError, clearError, runSave,
 };

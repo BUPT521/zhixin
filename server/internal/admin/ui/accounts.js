@@ -1,9 +1,9 @@
-import { $, el, api, toast, number, moment, openTab, askConfirm, markClean, requestClose, showError, clearError, runSave } from './shared.js';
+import {
+  $, el, api, toast, copyText, copyChip, number, moment, formatCostYuan,
+  openTab, askConfirm, markClean, requestClose, showError, clearError, runSave,
+} from './shared.js';
 
 // ---- 账号管理 ----
-// 账号页只调用 /admin/v1/accounts 下的接口。列表带额度覆盖值与生效值，单独读取
-// 一个账号时再取今日已结算用量；注销与恢复默认都要求二次确认，删除请求体里
-// 再提交一次账号编号，编号看错时不会误删另一个账号。
 const state = { accounts: [], accountTotal: 0, accountLimit: 20, accountOffset: 0, accountQuery: '' };
 let detailRequest;
 let accountRequest;
@@ -11,7 +11,7 @@ let accountQuotaAccount = null;
 let accountDeleteAccount = null;
 let accountSearchTimer;
 
-const accountLimitText = (value) => (value > 0 ? number.format(value) : '不限');
+const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 微元（${formatCostYuan(value)}）` : '不限');
 
 function accountIdentities(account) {
   return account.identities.map((identity) => identity.identifier).filter(Boolean);
@@ -28,25 +28,37 @@ function accountVerified(account) {
 
 function accountRow(account) {
   const quota = account.quota;
-  const quotaText = (label, effective, override) => el('div', {},
-    `${label} ${accountLimitText(effective)}`,
-    override != null ? el('span', { class: 'quota-tag' }, '已调整') : el('span', { class: 'quota-tag default' }, '默认'));
+  const hasOverride = quota.daily_micro_yuan_override != null;
   return el('tr', {},
     el('td', { class: 'account-cell', 'data-label': '账号' },
-      el('span', { class: 'account-email' }, account.identities.length ? accountLabel(account) : '（没有登录方式）'),
-      el('span', { class: 'account-id mono', title: account.id }, account.id)),
-    el('td', { 'data-label': '状态' },
+      el('div', { class: 'account-email' }, account.identities.length ? accountLabel(account) : '（没有登录方式）'),
+      el('div', { class: 'account-id-row' }, copyChip(account.id)),
+    ),
+    el('td', { 'data-label': '验证状态' },
       el('span', { class: 'badge ' + (accountVerified(account) ? 'ok' : 'muted') },
-        accountVerified(account) ? '已验证' : '未验证')),
+        accountVerified(account) ? '已验证' : '未验证'),
+    ),
     el('td', { 'data-label': '注册时间' }, moment(account.created_at) || '—'),
     el('td', { class: 'account-quota', 'data-label': '每日额度' },
-      quotaText('共享', quota.daily_micro_yuan, quota.daily_micro_yuan_override),
-      quota.note ? el('div', { class: 'sub' }, quota.note) : null),
+      el('div', {},
+        accountLimitText(quota.daily_micro_yuan),
+        hasOverride ? el('span', { class: 'quota-tag' }, '已调整') : el('span', { class: 'quota-tag default' }, '默认'),
+      ),
+      quota.note ? el('div', { class: 'sub' }, quota.note) : null,
+    ),
     el('td', { class: 'ops', 'data-label': '操作' }, el('div', { class: 'row-actions' },
-      el('button', { type: 'button', class: 'link', 'aria-label': `查看 ${account.id} 的账号详情`,
-        onclick: () => openQuota(account) }, '详情'),
-      el('button', { type: 'button', class: 'danger', 'aria-label': `注销 ${account.id}`,
-        onclick: () => openAccountDelete(account) }, '注销'))));
+      el('button', {
+        type: 'button', class: 'ghost sm',
+        'aria-label': `查看 ${account.id} 的账号详情`,
+        onclick: () => openQuota(account),
+      }, '详情'),
+      el('button', {
+        type: 'button', class: 'danger',
+        'aria-label': `注销 ${account.id}`,
+        onclick: () => openAccountDelete(account),
+      }, '注销'),
+    )),
+  );
 }
 
 function renderAccounts() {
@@ -87,7 +99,8 @@ async function loadAccounts() {
   status.textContent = '正在读取账号…';
   status.hidden = false;
   const params = new URLSearchParams({
-    limit: String(state.accountLimit), offset: String(state.accountOffset),
+    limit: String(state.accountLimit),
+    offset: String(state.accountOffset),
   });
   if (state.accountQuery) params.set('query', state.accountQuery);
   try {
@@ -136,8 +149,6 @@ $('#account-next').addEventListener('click', () => {
   loadAccounts();
 });
 
-// 积分一节只读：余额在支付宝一侧，服务端保存的是一份副本，后台可以刷新但不能
-// 补分、扣分或退款。没有开通收款、还没有副本与确实为零是三种不同的状态，文案分开。
 const pointChargeStatus = {
   pending: ['待核销', 'warn'],
   processing: ['处理中', 'warn'],
@@ -167,15 +178,32 @@ function renderAccountPoints(points) {
       el('td', { class: 'nowrap' }, moment(charge.created_at) || charge.day),
       el('td', { class: 'numeric' }, number.format(charge.points)),
       el('td', { class: 'numeric' }, number.format(charge.cost_micro_yuan)),
-      el('td', {}, el('span', { class: 'badge ' + tone }, label))));
+      el('td', {}, el('span', { class: 'badge ' + tone }, label)),
+    ));
   }
   const table = body.closest('table');
   if (table) table.parentElement.hidden = charges.length === 0;
   $('#quota-points-empty').hidden = charges.length > 0;
 }
 
-// openQuota 先读单个账号，取得今天的已结算用量与积分视图再打开弹窗；列表里的额度
-// 可能已经被另一次保存改过，打开时以服务端返回的覆盖值为准。
+function updateQuotaPreview() {
+  const form = $('#quota-form');
+  const raw = form.elements.daily_micro_yuan.value.trim();
+  const preview = $('#quota-daily-preview');
+  if (!raw) {
+    preview.textContent = '留空表示恢复实例默认值';
+    return;
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    preview.textContent = '请输入大于 0 的整数';
+    return;
+  }
+  preview.textContent = `约合 ${formatCostYuan(n)} / 天`;
+}
+
+$('#quota-form').elements.daily_micro_yuan.addEventListener('input', updateQuotaPreview);
+
 async function openQuota(account) {
   detailRequest?.abort();
   const current = new AbortController();
@@ -193,19 +221,26 @@ async function openQuota(account) {
     $('#quota-identities').replaceChildren(...detail.identities.map((identity) =>
       el('li', {}, identity.identifier, el('span', { class: 'badge ' + (identity.verified ? 'ok' : 'muted') },
         identity.verified ? '已验证' : '未验证'))));
-    $('#quota-chat-used').textContent = `${number.format(detail.usage?.chat_micro_yuan || 0)} 微元`;
-    $('#quota-embedding-used').textContent = `${number.format(detail.usage?.embedding_micro_yuan || 0)} 微元`;
+    const chatMicro = detail.usage?.chat_micro_yuan || 0;
+    const embMicro = detail.usage?.embedding_micro_yuan || 0;
+    $('#quota-chat-used').textContent = `${number.format(chatMicro)} 微元（${formatCostYuan(chatMicro)}）`;
+    $('#quota-embedding-used').textContent = `${number.format(embMicro)} 微元（${formatCostYuan(embMicro)}）`;
     $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_micro_yuan);
     $('#quota-updated').textContent = detail.quota.updated_at ? '最近保存 ' + moment(detail.quota.updated_at) : '';
+    updateQuotaPreview();
     renderAccountPoints(detail.points);
     $('#quota-reset').disabled = detail.quota.daily_micro_yuan_override == null && !detail.quota.note;
     clearError('quota-error');
     markClean(form);
     $('#quota-dialog').showModal();
   } catch (err) {
-    if (!current.signal.aborted) toast(err.message);
+    if (!current.signal.aborted) toast(err.message, { error: true });
   }
 }
+
+$('#quota-copy-id').addEventListener('click', () => {
+  if (accountQuotaAccount) copyText(accountQuotaAccount.id, `已复制账号编号 ${accountQuotaAccount.id}`);
+});
 
 function quotaInput(form, name) {
   const raw = form.elements[name].value.trim();
@@ -248,8 +283,7 @@ $('#quota-points-refresh').addEventListener('click', async () => {
   button.textContent = '刷新中…';
   clearError('quota-error');
   try {
-    const points = await api('POST',
-      '/accounts/' + encodeURIComponent(account.id) + '/points/refresh');
+    const points = await api('POST', '/accounts/' + encodeURIComponent(account.id) + '/points/refresh');
     if (accountQuotaAccount !== account || !$('#quota-dialog').open) return;
     account.points = points;
     renderAccountPoints(points);
@@ -284,8 +318,7 @@ function openAccountDelete(account) {
   accountDeleteAccount = account;
   const form = $('#account-delete-form');
   form.reset();
-  $('#account-delete-summary').textContent =
-    `即将注销 ${accountLabel(account)}（${account.id}）。`;
+  $('#account-delete-summary').textContent = `即将注销 ${accountLabel(account)}（${account.id}）。`;
   $('#account-delete-hint').textContent = `请输入 ${accountLabel(account)} 或 ${account.id}`;
   clearError('account-delete-error');
   markClean(form);
@@ -313,7 +346,6 @@ $('#account-delete-form').addEventListener('submit', async (event) => {
     await loadAccounts();
   }, 'account-delete-error');
 });
-
 
 function openAccountSearch(userID) {
   clearTimeout(accountSearchTimer);
