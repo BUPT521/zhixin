@@ -457,6 +457,27 @@ void main() {
     expect(find.text('登录或注册'), findsOneWidget, reason: '点回来');
   });
 
+  testWidgets('键盘弹出时底部操作只按键盘让开，不整页上移', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+
+    // “先在本机用”在底栏右侧，底栏是否移动看它的位置。
+    final button = find.widgetWithText(forui.FButton, '先在本机用');
+    final before = tester.getRect(button);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+
+    final after = tester.getRect(button);
+    expect(
+      after.bottom,
+      closeTo(before.bottom - 400, 0.5),
+      reason: '底栏贴着屏幕底边，键盘弹出时只让开键盘的高度，不整块上浮',
+    );
+    expect(button, findsOneWidget);
+  });
+
   testWidgets('同意对话框里关掉匿名统计，同意的值写进首次说明状态', (tester) async {
     await openApp(tester);
     await pumpUntil(tester, find.text('用户须知与隐私政策'));

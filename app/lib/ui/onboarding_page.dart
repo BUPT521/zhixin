@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -269,39 +270,54 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 底栏要留出的键盘高度：遮住屏幕的键盘减去系统已经让出的底部安全区，剩下
+    // 才是底栏自己要让开的那一段。
+    final media = MediaQuery.of(context);
+    final bottomGap = math.max<double>(
+      0,
+      media.viewInsets.bottom - media.padding.bottom,
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleBack();
       },
       child: forui.FScaffold(
-        child: SafeArea(
-          child: PageWidth(
-            child: ListenableBuilder(
-              listenable: _controller,
-              builder: (context, _) => Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: _progress(context),
-                  ),
-                  Expanded(
-                    // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，
-                    // 松手按划过的比例或速度决定翻过去还是退回原处，不满足条件
-                    // 的一步不跟手。两步常驻，翻回来时登录表单里填过的内容还在。
-                    // 上下滚动仍由每一页自己的滚动区接走。
-                    child: TabSlideStack(
-                      index: _controller.stage.index,
-                      canSwipeTo: _canSwipeTo,
-                      onSwipe: _swipeTo,
-                      children: [
-                        for (final stage in OnboardingStage.values)
-                          _step(context, stage),
-                      ],
+        // 键盘弹出时不整页上移：底部的前后页操作留在屏幕最下面，靠键盘高度
+        // 自己让开，滚动区照常可以滚到最后一行。这样底栏那条分隔线固定在底边，
+        // 不随键盘上浮成一块悬在键盘上面的浮条，与首页底栏的位置一致。
+        resizeToAvoidBottomInset: false,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: SafeArea(
+            child: PageWidth(
+              child: ListenableBuilder(
+                listenable: _controller,
+                builder: (context, _) => Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: _progress(context),
                     ),
-                  ),
-                  _navigation(context),
-                ],
+                    Expanded(
+                      // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，
+                      // 松手按划过的比例或速度决定翻过去还是退回原处，不满足条件
+                      // 的一步不跟手。两步常驻，翻回来时登录表单里填过的内容还在。
+                      // 上下滚动仍由每一页自己的滚动区接走。
+                      child: TabSlideStack(
+                        index: _controller.stage.index,
+                        canSwipeTo: _canSwipeTo,
+                        onSwipe: _swipeTo,
+                        children: [
+                          for (final stage in OnboardingStage.values)
+                            _step(context, stage),
+                        ],
+                      ),
+                    ),
+                    _navigation(context, bottomGap: bottomGap),
+                  ],
+                ),
               ),
             ),
           ),
@@ -367,9 +383,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 底部固定的前后页操作：左边上一步，右边这一步的主操作。主操作沿用各步原有
   /// 的文案，“上一步”只补一个入口，不改变每步实际发生的事。
   ///
+  /// 底栏本身贴着屏幕底边，[bottomGap] 是键盘遮住的那一段：键盘弹出时从这里让开，
+  /// 底栏只上移这一段，不跟着整页上移。
+  ///
   /// 外观这一步只有“完成”：外观本来就可以不改，点“完成”与原先的“跳过”是同一
   /// 件事，不再并排给出两个结果相同的按钮。
-  Widget _navigation(BuildContext context) {
+  Widget _navigation(BuildContext context, {required double bottomGap}) {
     final theme = context.zhixin;
     final stage = _controller.stage;
     final forward = switch (stage) {
@@ -385,30 +404,33 @@ class _OnboardingPageState extends State<OnboardingPage> {
         child: Text(_busy ? '正在保存…' : '完成'),
       ),
     };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: theme.colors.outlineVariant)),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          theme.space.page,
-          theme.space.sm,
-          theme.space.page,
-          theme.space.sm,
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomGap),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: theme.colors.outlineVariant)),
         ),
-        child: Row(
-          children: [
-            if (stage != OnboardingStage.login)
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _busy ? null : _back,
-                prefix: const Icon(FLucideIcons.chevronLeft),
-                child: const Text('上一步'),
-              ),
-            const Spacer(),
-            forward,
-          ],
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            theme.space.page,
+            theme.space.sm,
+            theme.space.page,
+            theme.space.sm,
+          ),
+          child: Row(
+            children: [
+              if (stage != OnboardingStage.login)
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _busy ? null : _back,
+                  prefix: const Icon(FLucideIcons.chevronLeft),
+                  child: const Text('上一步'),
+                ),
+              const Spacer(),
+              forward,
+            ],
+          ),
         ),
       ),
     );
@@ -422,7 +444,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   /// 一页的标题、说明与内容；底部的前后页操作固定在滚动区下面，键盘弹出时
-  /// 由页面骨架让出高度，主操作仍然够得到。
+  /// 只有 [bottomGap] 按键盘高度让开。
   ///
   /// 两步常驻在页面栈里，出错说明只放在当前这一步，不跟着复制到另外一步。
   Widget _page(
