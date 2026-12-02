@@ -1,0 +1,65 @@
+name: 文档与 ADR 索引检查
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs-check.yml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  adr-index:
+    name: 检查 ADR 编号与索引
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: 校验 ADR 编号唯一、标题一致与索引链接有效
+        run: |
+          python3 - <<'PY'
+          import glob, os, re, sys
+
+          files = sorted(glob.glob('docs/adr/[0-9][0-9][0-9][0-9]-*.md'))
+          if not files:
+              sys.exit('未找到任何 ADR 文件')
+
+          nums = {}
+          errors = []
+          for path in files:
+              name = os.path.basename(path)
+              num = name[:4]
+              nums.setdefault(num, []).append(name)
+              with open(path, encoding='utf-8') as f:
+                  first_line = f.readline().strip()
+              if not first_line.startswith(f'# ADR-{num} '):
+                  errors.append(f'{path}: 第一行应以 "# ADR-{num} " 开头，实际为 {first_line!r}')
+
+          dups = {k: v for k, v in nums.items() if len(v) > 1}
+          if dups:
+              errors.append(f'发现重复的 ADR 编号: {dups}')
+
+          with open('docs/adr/README.md', encoding='utf-8') as f:
+              readme = f.read()
+          linked = set(re.findall(r'\[ADR-\d{4}\]\(([^)]+)\)', readme))
+          names = {os.path.basename(p) for p in files}
+
+          missing = sorted(names - linked)
+          if missing:
+              errors.append(f'docs/adr/README.md 缺少索引项: {missing}')
+
+          broken = sorted(x for x in linked if not os.path.exists(os.path.join('docs/adr', x)))
+          if broken:
+              errors.append(f'docs/adr/README.md 存在失效链接: {broken}')
+
+          if errors:
+              sys.exit('\n'.join(errors))
+          print(f'校验通过：共 {len(files)} 篇 ADR，编号唯一且索引链接完整。')
+          PY
