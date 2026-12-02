@@ -13,8 +13,7 @@ import 'package:zhixin/data/vector/embedding_config_store.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_accent_controller.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -125,8 +124,8 @@ void main() {
               data: zhixinForuiTheme,
               child: forui.FToaster(
                 child: AppScope(
-                  themeAccent: ThemeAccentController(),
-                  themeMode: ThemeModeController(),
+                  themeAccent: ThemePreferenceController.accent(),
+                  themeMode: ThemePreferenceController.mode(),
                   serverClientFactory: (baseUrl) =>
                       ServerClient(baseUrl: baseUrl, httpClient: server.client),
                   child: child!,

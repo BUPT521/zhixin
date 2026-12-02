@@ -16,10 +16,8 @@ import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/onboarding_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_accent_controller.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
-import 'package:zhixin/platform/theme_accent_store.dart';
-import 'package:zhixin/platform/theme_mode_store.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/platform/theme_preference_store.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
@@ -168,8 +166,8 @@ void main() {
     bool signedIn = false,
     AppSpaces? spaces,
     String spaceId = AppSpaces.local,
-    ThemeAccentController? themeAccent,
-    ThemeModeController? themeMode,
+    ThemePreferenceController<ZhixinAccent>? themeAccent,
+    ThemePreferenceController<ThemeMode>? themeMode,
   }) async {
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1;
@@ -545,10 +543,12 @@ void main() {
       AppPaths(directory.path, cacheDir: directory.path),
     );
     final localDir = spaces.pathsFor(AppSpaces.local).filesDir;
-    final themeAccent = ThemeAccentController(
-      store: ThemeAccentStore(localDir),
+    final themeAccent = ThemePreferenceController.accent(
+      store: ThemePreferenceStore.accent(localDir),
     );
-    final themeMode = ThemeModeController(store: ThemeModeStore(localDir));
+    final themeMode = ThemePreferenceController.mode(
+      store: ThemePreferenceStore.mode(localDir),
+    );
     addTearDown(themeAccent.dispose);
     addTearDown(themeMode.dispose);
     await openApp(

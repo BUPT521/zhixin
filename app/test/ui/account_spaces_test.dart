@@ -8,8 +8,8 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/platform/app_paths.dart';
-import 'package:zhixin/platform/theme_mode_store.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
+import 'package:zhixin/platform/theme_preference_store.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
@@ -26,8 +26,10 @@ void main() {
     await tester.runAsync(() => disableTelemetryForTests(root.path));
     final spaces = AppSpaces(AppPaths(root.path, cacheDir: root.path));
     final fake = FakeServer();
-    final initialTheme = ThemeModeController(
-      store: ThemeModeStore(spaces.pathsFor(AppSpaces.local).filesDir),
+    final initialTheme = ThemePreferenceController.mode(
+      store: ThemePreferenceStore.mode(
+        spaces.pathsFor(AppSpaces.local).filesDir,
+      ),
     );
     addTearDown(initialTheme.dispose);
 

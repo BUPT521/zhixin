@@ -12,15 +12,13 @@ import 'data/diagnostics/crash_log.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
 import 'platform/onboarding_store.dart';
-import 'platform/theme_accent_store.dart';
-import 'platform/theme_mode_store.dart';
+import 'platform/theme_preference_store.dart';
 import 'ui/home_shell.dart';
 import 'ui/onboarding_consent.dart';
 import 'ui/onboarding_controller.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/theme.dart';
-import 'ui/theme_accent_controller.dart';
-import 'ui/theme_mode_controller.dart';
+import 'ui/theme_preference_controller.dart';
 
 class ZhixinApp extends StatefulWidget {
   const ZhixinApp({
@@ -48,10 +46,10 @@ class ZhixinApp extends StatefulWidget {
   final BuddyAi? ai;
 
   /// 启动前读到的外观；为空时跟随系统，测试与路径解析失败走这里。
-  final ThemeModeController? themeMode;
+  final ThemePreferenceController<ThemeMode>? themeMode;
 
   /// 启动前读到的主题色；为空时用默认的蓝色。
-  final ThemeAccentController? themeAccent;
+  final ThemePreferenceController<ZhixinAccent>? themeAccent;
 
   /// 时间来源；为空时取系统时钟，测试传固定时钟。
   final Clock? clock;
@@ -82,10 +80,10 @@ class ZhixinApp extends StatefulWidget {
 }
 
 class _ZhixinAppState extends State<ZhixinApp> {
-  late ThemeModeController _themeMode =
-      widget.themeMode ?? ThemeModeController();
-  late ThemeAccentController _themeAccent =
-      widget.themeAccent ?? ThemeAccentController();
+  late ThemePreferenceController<ThemeMode> _themeMode =
+      widget.themeMode ?? ThemePreferenceController.mode();
+  late ThemePreferenceController<ZhixinAccent> _themeAccent =
+      widget.themeAccent ?? ThemePreferenceController.accent();
   late String _spaceId = widget.spaceId;
   GlobalKey<AppScopeState> _scopeKey = GlobalKey<AppScopeState>();
   var _changingSpace = false;
@@ -244,8 +242,8 @@ class _ZhixinAppState extends State<ZhixinApp> {
   Future<void> _showSpace(String id) async {
     final dir = widget.spaces!.pathsFor(id).filesDir;
     final (mode, accent) = await (
-      ThemeModeController.load(ThemeModeStore(dir)),
-      ThemeAccentController.load(ThemeAccentStore(dir)),
+      ThemePreferenceController.loadMode(ThemePreferenceStore.mode(dir)),
+      ThemePreferenceController.loadAccent(ThemePreferenceStore.accent(dir)),
     ).wait;
     if (!mounted) {
       mode.dispose();

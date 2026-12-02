@@ -10,8 +10,7 @@ import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/platform/app_info.dart';
 import 'package:zhixin/ui/feedback_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_accent_controller.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 
@@ -74,8 +73,8 @@ void main() {
             data: zhixinForuiTheme,
             child: forui.FToaster(
               child: AppScope(
-                themeAccent: ThemeAccentController(),
-                themeMode: ThemeModeController(),
+                themeAccent: ThemePreferenceController.accent(),
+                themeMode: ThemePreferenceController.mode(),
                 child: child!,
               ),
             ),

@@ -33,8 +33,8 @@ import 'platform/app_paths.dart';
 import 'platform/data_package_export.dart';
 import 'platform/first_frame.dart';
 import 'startup_failure_page.dart';
-import 'ui/theme_accent_controller.dart';
-import 'ui/theme_mode_controller.dart';
+import 'ui/theme.dart';
+import 'ui/theme_preference_controller.dart';
 import 'ui/workspace_widgets.dart';
 
 /// 打开一次库，把仓库与服务挂在这里；页面不从各自开库。
@@ -79,10 +79,10 @@ class AppScope extends StatefulWidget {
   final BuddyAi? ai;
 
   /// 外观由应用根部持有，页面改它之后 MaterialApp 会立即重建。
-  final ThemeModeController themeMode;
+  final ThemePreferenceController<ThemeMode> themeMode;
 
   /// 主题色与深浅色放在一起，同样由应用根部持有，改完立即生效。
-  final ThemeAccentController themeAccent;
+  final ThemePreferenceController<ZhixinAccent> themeAccent;
 
   /// 联网功能是否可用：首次启动引导里同意用户须知之前为假，匿名上报与启动时
   /// 的更新检查都不执行；为空表示这条链路上没有引导，始终可用。
@@ -196,10 +196,10 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
   AccountServices get accountServices => _composition.services.account;
 
   /// 外观在应用根部，页面读它当前的值，也通过它保存。
-  ThemeModeController get themeMode => widget.themeMode;
+  ThemePreferenceController<ThemeMode> get themeMode => widget.themeMode;
 
   /// 当前主题色，设置页读它显示选中的色块，也通过它保存。
-  ThemeAccentController get themeAccent => widget.themeAccent;
+  ThemePreferenceController<ZhixinAccent> get themeAccent => widget.themeAccent;
 
   /// 同意用户须知与隐私政策：写引导状态，并立即打开联网功能。
   Future<void> agreeToTerms() async {

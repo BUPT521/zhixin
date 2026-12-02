@@ -16,8 +16,7 @@ import 'package:zhixin/domain/models/study_plan.dart';
 import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/plan_search_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_accent_controller.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
@@ -308,7 +307,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final themeMode = ThemeModeController();
+    final themeMode = ThemePreferenceController.mode();
     addTearDown(themeMode.dispose);
     await tester.runAsync(() async {
       await tester.pumpWidget(
@@ -329,7 +328,7 @@ void main() {
                 : zhixinDarkForuiTheme,
             child: forui.FToaster(
               child: AppScope(
-                themeAccent: ThemeAccentController(),
+                themeAccent: ThemePreferenceController.accent(),
                 themeMode: themeMode,
                 child: child!,
               ),

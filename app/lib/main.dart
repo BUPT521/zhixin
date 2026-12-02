@@ -20,11 +20,10 @@ import 'platform/legacy_layout.dart';
 import 'platform/onboarding_store.dart';
 import 'platform/prompt_assets.dart';
 import 'platform/secure_secret_store.dart';
-import 'platform/theme_accent_store.dart';
-import 'platform/theme_mode_store.dart';
+import 'platform/theme_preference_store.dart';
 import 'platform/zvec_license.dart';
-import 'ui/theme_accent_controller.dart';
-import 'ui/theme_mode_controller.dart';
+import 'ui/theme.dart';
+import 'ui/theme_preference_controller.dart';
 
 /// 压住第一帧的上限：超过这个时间就露出加载页，不让用户停在一张不会动的
 /// 启动图上等下去。
@@ -196,13 +195,22 @@ Future<AppPaths?> _resolvePaths() async {
 
 /// 启动前读到的外观：深浅色与主题色各读一次，任一项读不出来时该项为空，
 /// 由应用根部回到默认值。
-Future<({ThemeModeController? themeMode, ThemeAccentController? themeAccent})>
+Future<
+  ({
+    ThemePreferenceController<ThemeMode>? themeMode,
+    ThemePreferenceController<ZhixinAccent>? themeAccent,
+  })
+>
 _loadAppearance(AppPaths paths) async {
   final mode = await _readOrNull(
-    () => ThemeModeController.load(ThemeModeStore(paths.filesDir)),
+    () => ThemePreferenceController.loadMode(
+      ThemePreferenceStore.mode(paths.filesDir),
+    ),
   );
   final accent = await _readOrNull(
-    () => ThemeAccentController.load(ThemeAccentStore(paths.filesDir)),
+    () => ThemePreferenceController.loadAccent(
+      ThemePreferenceStore.accent(paths.filesDir),
+    ),
   );
   return (themeMode: mode, themeAccent: accent);
 }

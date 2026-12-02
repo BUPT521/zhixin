@@ -19,8 +19,7 @@ import 'package:zhixin/domain/models/revision_models.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/data_version_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_accent_controller.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -132,7 +131,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final themeMode = ThemeModeController();
+    final themeMode = ThemePreferenceController.mode();
     addTearDown(themeMode.dispose);
     final navigator = GlobalKey<NavigatorState>();
     await tester.runAsync(() async {
@@ -153,7 +152,7 @@ void main() {
             child: forui.FToaster(
               style: zhixinToasterStyle,
               child: AppScope(
-                themeAccent: ThemeAccentController(),
+                themeAccent: ThemePreferenceController.accent(),
                 themeMode: themeMode,
                 serverClientFactory: (baseUrl) =>
                     ServerClient(baseUrl: baseUrl, httpClient: server.client),

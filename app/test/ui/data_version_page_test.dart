@@ -17,8 +17,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/ui/data_version_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_accent_controller.dart';
-import 'package:zhixin/ui/theme_mode_controller.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
@@ -71,7 +70,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final themeMode = ThemeModeController();
+    final themeMode = ThemePreferenceController.mode();
     addTearDown(themeMode.dispose);
     late AppScopeState appScope;
     TestRig? rig;
@@ -602,7 +601,10 @@ void main() {
   });
 }
 
-Widget _host(ThemeModeController themeMode, RevisionService? revisions) {
+Widget _host(
+  ThemePreferenceController<ThemeMode> themeMode,
+  RevisionService? revisions,
+) {
   return MaterialApp(
     title: '知新',
     debugShowCheckedModeBanner: false,
@@ -620,7 +622,7 @@ Widget _host(ThemeModeController themeMode, RevisionService? revisions) {
       child: forui.FToaster(
         style: zhixinToasterStyle,
         child: AppScope(
-          themeAccent: ThemeAccentController(),
+          themeAccent: ThemePreferenceController.accent(),
           themeMode: themeMode,
           child: child!,
         ),
