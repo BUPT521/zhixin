@@ -822,13 +822,21 @@ type AdminRetentionReport struct {
 
 // AdminRoute defines model for AdminRoute.
 type AdminRoute struct {
-	Enabled bool `json:"enabled"`
+	// CachedInputPrice 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由
+	CachedInputPrice *int64 `json:"cached_input_price,omitempty"`
+	Enabled          bool   `json:"enabled"`
 
 	// Health 这条路由自身的健康状态
 	Health AdminHealth `json:"health"`
 
+	// InputPrice 未命中缓存的输入单价，单位微元每百万 token
+	InputPrice *int64 `json:"input_price,omitempty"`
+
 	// MaxBatch 嵌入一次发给来源的最多条数，0 表示不拆分
 	MaxBatch int `json:"max_batch"`
+
+	// OutputPrice 输出单价，单位微元每百万 token；只用于聊天路由
+	OutputPrice *int64 `json:"output_price,omitempty"`
 
 	// Priority 数字小的先试
 	Priority   int             `json:"priority"`
@@ -853,10 +861,18 @@ type AdminRouteState string
 
 // AdminRouteInput defines model for AdminRouteInput.
 type AdminRouteInput struct {
-	Enabled    *bool  `json:"enabled,omitempty"`
+	// CachedInputPrice 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由
+	CachedInputPrice *int64 `json:"cached_input_price,omitempty"`
+	Enabled          *bool  `json:"enabled,omitempty"`
+
+	// InputPrice 未命中缓存的输入单价，单位微元每百万 token
+	InputPrice *int64 `json:"input_price,omitempty"`
 	MaxBatch   *int   `json:"max_batch,omitempty"`
-	Priority   *int   `json:"priority,omitempty"`
-	ProviderId string `json:"provider_id"`
+
+	// OutputPrice 输出单价，单位微元每百万 token；只用于聊天路由
+	OutputPrice *int64 `json:"output_price,omitempty"`
+	Priority    *int   `json:"priority,omitempty"`
+	ProviderId  string `json:"provider_id"`
 
 	// SupportsImages 省略时按支持处理，与加筛选之前的行为一致
 	SupportsImages *bool `json:"supports_images,omitempty"`
@@ -901,6 +917,9 @@ type AdminUsageCounts struct {
 
 	// CanceledAttempts 客户端取消或断开时未完成的尝试
 	CanceledAttempts int64 `json:"canceled_attempts"`
+
+	// CostMicroYuan 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0
+	CostMicroYuan int64 `json:"cost_micro_yuan"`
 
 	// EstimatedTokens 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减
 	EstimatedTokens int64 `json:"estimated_tokens"`

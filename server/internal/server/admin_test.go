@@ -131,6 +131,71 @@ func TestAdminModelCapabilityFlags(t *testing.T) {
 	}
 }
 
+func TestAdminModelRoutePricesAndUsageCost(t *testing.T) {
+	up, _ := fakeProvider(t)
+	h := newHarness(t, map[string]string{
+		"ZHIXIN_ADMIN_TOKEN":                  testAdminToken,
+		"ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT": "0",
+	})
+	admin := func(method, path string, in, out any, want int) {
+		t.Helper()
+		if code := h.json(method, path, testAdminToken, in, out); code != want {
+			t.Fatalf("%s %s: got %d, want %d", method, path, code, want)
+		}
+	}
+	admin("POST", "/admin/v1/providers", map[string]string{
+		"id": "up", "base_url": up.URL + "/v1", "api_key": "sk-up",
+	}, nil, http.StatusCreated)
+
+	// 聊天路由半填单价、嵌入路由填输出单价、负数或超限单价都应返回 400。
+	admin("POST", "/admin/v1/models", map[string]any{
+		"name": "bad-partial", "kind": "chat",
+		"routes": []map[string]any{{"provider_id": "up", "upstream_model": "qwen-plus", "input_price": 200000}},
+	}, nil, http.StatusBadRequest)
+	admin("POST", "/admin/v1/models", map[string]any{
+		"name": "bad-embed", "kind": "embedding",
+		"routes": []map[string]any{{"provider_id": "up", "upstream_model": "text-embedding-v4", "input_price": 500000, "output_price": 0}},
+	}, nil, http.StatusBadRequest)
+	admin("POST", "/admin/v1/models", map[string]any{
+		"name": "bad-range", "kind": "embedding",
+		"routes": []map[string]any{{"provider_id": "up", "upstream_model": "text-embedding-v4", "input_price": 1_000_000_001}},
+	}, nil, http.StatusBadRequest)
+
+	var created api.AdminModel
+	admin("POST", "/admin/v1/models", map[string]any{
+		"name": "priced-chat", "kind": "chat",
+		"routes": []map[string]any{{
+			"provider_id": "up", "upstream_model": "qwen-plus",
+			"input_price": 200000, "cached_input_price": 4000, "output_price": 800000,
+		}},
+	}, &created, http.StatusCreated)
+	if len(created.Routes) != 1 || created.Routes[0].InputPrice == nil || *created.Routes[0].InputPrice != 200000 ||
+		created.Routes[0].CachedInputPrice == nil || *created.Routes[0].CachedInputPrice != 4000 ||
+		created.Routes[0].OutputPrice == nil || *created.Routes[0].OutputPrice != 800000 {
+		t.Fatalf("saved chat prices = %+v", created.Routes)
+	}
+	admin("POST", "/admin/v1/models", map[string]any{
+		"name": "priced-embed", "kind": "embedding",
+		"routes": []map[string]any{{"provider_id": "up", "upstream_model": "text-embedding-v4", "input_price": 500000}},
+	}, nil, http.StatusCreated)
+
+	user := h.signUp("priced-user@example.test")
+	if code := h.json("POST", "/v1/llm/embeddings", user, map[string]any{
+		"model": "priced-embed", "input": []string{"hello"},
+	}, nil); code != http.StatusOK {
+		t.Fatalf("embeddings status = %d", code)
+	}
+	var report api.AdminUsageReport
+	admin("GET", "/admin/v1/usage?days=1", nil, &report, http.StatusOK)
+	// fakeProvider 的 /embeddings 返回 prompt_tokens=4；4 * 500_000 / 1_000_000 = 2 微元
+	if len(report.Daily) != 1 || report.Daily[0].Embedding.CostMicroYuan != 2 {
+		t.Fatalf("usage report embedding cost = %+v", report.Daily)
+	}
+	if len(report.Routes) != 1 || report.Routes[0].Usage.CostMicroYuan != 2 {
+		t.Fatalf("usage route cost = %+v", report.Routes)
+	}
+}
+
 func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	var rejectProbe atomic.Bool
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

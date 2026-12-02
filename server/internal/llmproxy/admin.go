@@ -137,7 +137,10 @@ func (a *Admin) modelView(snap *snapshot, m *liveModel) api.AdminModel {
 			ProviderId: rt.ProviderID, UpstreamModel: rt.UpstreamModel,
 			Priority: rt.Priority, Weight: rt.Weight, MaxBatch: rt.MaxBatch, Enabled: rt.Enabled,
 			SupportsTools: rt.SupportsTools, SupportsImages: rt.SupportsImages,
-			State: state, Health: adminHealthView(health.route),
+			CachedInputPrice: cloneInt64(rt.CachedInputPrice),
+			InputPrice:       cloneInt64(rt.InputPrice),
+			OutputPrice:      cloneInt64(rt.OutputPrice),
+			State:            state, Health: adminHealthView(health.route),
 		})
 	}
 	return v
@@ -514,6 +517,7 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 	if len(in.Routes) == 0 || len(in.Routes) > 16 {
 		return rec, "routes: 1 to 16"
 	}
+	const maxRoutePriceMicroYuan int64 = 1_000_000_000
 	seen := map[[2]string]bool{}
 	for _, ri := range in.Routes {
 		rt := Route{
@@ -525,8 +529,11 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 			Enabled:       sharedderef.Value(ri.Enabled, true),
 			// 能力标记省略时按支持处理：旧版后台脚本不发送这两个字段，行为保持
 			// 与加筛选之前一致。
-			SupportsTools:  sharedderef.Value(ri.SupportsTools, true),
-			SupportsImages: sharedderef.Value(ri.SupportsImages, true),
+			SupportsTools:    sharedderef.Value(ri.SupportsTools, true),
+			SupportsImages:   sharedderef.Value(ri.SupportsImages, true),
+			CachedInputPrice: cloneInt64(ri.CachedInputPrice),
+			InputPrice:       cloneInt64(ri.InputPrice),
+			OutputPrice:      cloneInt64(ri.OutputPrice),
 		}
 		switch {
 		case rt.UpstreamModel == "" || utf8.RuneCountInString(rt.UpstreamModel) > 128:
@@ -537,6 +544,17 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 			return rec, "routes: weight 1 to 1000"
 		case rt.MaxBatch < 0 || rt.MaxBatch > 2048:
 			return rec, "routes: max_batch 0 to 2048"
+		case rt.InputPrice != nil && (*rt.InputPrice < 0 || *rt.InputPrice > maxRoutePriceMicroYuan):
+			return rec, "routes: input_price 0 to 1000000000"
+		case rec.Kind == KindEmbedding && (rt.CachedInputPrice != nil || rt.OutputPrice != nil):
+			return rec, "routes: cached_input_price and output_price only apply to chat models"
+		case rt.CachedInputPrice != nil && (*rt.CachedInputPrice < 0 || *rt.CachedInputPrice > maxRoutePriceMicroYuan):
+			return rec, "routes: cached_input_price 0 to 1000000000"
+		case rt.OutputPrice != nil && (*rt.OutputPrice < 0 || *rt.OutputPrice > maxRoutePriceMicroYuan):
+			return rec, "routes: output_price 0 to 1000000000"
+		case rec.Kind == KindChat && (rt.InputPrice != nil || rt.CachedInputPrice != nil || rt.OutputPrice != nil) &&
+			(rt.InputPrice == nil || rt.CachedInputPrice == nil || rt.OutputPrice == nil):
+			return rec, "routes: provide input_price, cached_input_price and output_price together"
 		case seen[[2]string{rt.ProviderID, rt.UpstreamModel}]:
 			return rec, "routes: duplicate provider_id and upstream_model"
 		}

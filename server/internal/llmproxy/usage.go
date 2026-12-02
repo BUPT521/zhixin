@@ -40,6 +40,9 @@ type UsageCounts struct {
 	// 读成零命中，据此调整路由权重就会调错。
 	FirstInputReports, FirstCachedReports       int64
 	FailoverInputReports, FailoverCachedReports int64
+	// CostMicroYuan 是按路由单价计算的成本微元合计（1 元 = 1000000 微元，ADR-0072）。
+	// 路由尚未配置单价或本次不向账号结算时记 0。
+	CostMicroYuan int64
 }
 
 // recordCache 把一次尝试的缓存数据记进首次或换路那一栏。只有聊天在来源给了输入量
@@ -82,6 +85,7 @@ func (u *UsageCounts) add(other UsageCounts) {
 	u.FirstCachedReports += other.FirstCachedReports
 	u.FailoverInputReports += other.FailoverInputReports
 	u.FailoverCachedReports += other.FailoverCachedReports
+	u.CostMicroYuan += other.CostMicroYuan
 }
 
 func (u UsageCounts) view() api.AdminUsageCounts {
@@ -94,6 +98,7 @@ func (u UsageCounts) view() api.AdminUsageCounts {
 		FailoverInputTokens: u.FailoverInputTokens, FailoverCachedTokens: u.FailoverCachedTokens,
 		FirstInputReports: u.FirstInputReports, FirstCachedReports: u.FirstCachedReports,
 		FailoverInputReports: u.FailoverInputReports, FailoverCachedReports: u.FailoverCachedReports,
+		CostMicroYuan: u.CostMicroYuan,
 	}
 }
 

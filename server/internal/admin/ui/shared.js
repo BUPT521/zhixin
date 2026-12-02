@@ -75,6 +75,17 @@ function routeShare(value) {
   return value > 0 && value < 0.001 ? '<0.1%' : percent.format(value);
 }
 
+function formatMicroYuanPerMillion(microYuan) {
+  if (microYuan == null) return '';
+  return (microYuan / 1_000_000).toFixed(6).replace(/\.?0+$/, '');
+}
+
+function formatCostYuan(microYuan) {
+  const n = Number(microYuan || 0);
+  if (!n) return '¥0.00';
+  return '¥' + (n / 1_000_000).toFixed(6).replace(/(\.\d{2})0+$/, '$1');
+}
+
 // ---- 弹窗 ----
 function markClean(form) {
   form.dataset.snapshot = snapshotForm(form);
@@ -191,5 +202,6 @@ async function runSave(button, action, errorID) {
 
 export {
   $, state, el, api, toast, number, percent, kindName, kindList, moment, routeShare,
+  formatMicroYuanPerMillion, formatCostYuan,
   openTab, markClean, requestClose, askConfirm, settleConfirm, showError, clearError, runSave,
 };

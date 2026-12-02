@@ -85,21 +85,30 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 			if p.usage == nil || result.notSent {
 				return
 			}
+			var cost int64
+			if su, ok := settledUsage(model.Kind, estimate, &result); ok {
+				if c, priced := CostMicroYuan(model.Kind, route.Route, su); priced {
+					cost = c
+				}
+			}
 			canceled := result.clientCanceled || r.Context().Err() != nil
 			p.recordRouteUsage(r.Context(), RouteUsage{
 				Day: day,
 				RouteUsageKey: RouteUsageKey{
 					Kind: model.Kind, Model: model.Name, ProviderID: route.ProviderID, UpstreamModel: route.UpstreamModel,
 				},
-				UsageCounts: routeAttemptUsage(model.Kind, result, first, canceled),
+				UsageCounts: routeAttemptUsage(model.Kind, result, cost, first, canceled),
 			})
 		}, nil
 	}
 }
 
 // routeAttemptUsage records raw upstream tokens separately from quota settlement.
-func routeAttemptUsage(kind Kind, result attemptResult, first, canceled bool) UsageCounts {
-	counts := UsageCounts{Attempts: 1, InputTokens: result.usage.Input, CachedTokens: result.usage.Cached}
+func routeAttemptUsage(kind Kind, result attemptResult, costMicroYuan int64, first, canceled bool) UsageCounts {
+	counts := UsageCounts{
+		Attempts: 1, InputTokens: result.usage.Input, CachedTokens: result.usage.Cached,
+		CostMicroYuan: costMicroYuan,
+	}
 	// 估算列每次都记同一份数字：没有来源用量的尝试由 billedTokens 填好，按 0
 	// 结算的尝试因此也留得下原本的量。
 	counts.EstimatedTokens = result.estimated
@@ -137,20 +146,30 @@ func routeAttemptUsage(kind Kind, result attemptResult, first, canceled bool) Us
 //
 // 估算列与结算在同一处得出：来源没有报告用量时两边是同一份数字，嵌入按批次算过
 // 一部分的沿用那一部分。后台因此分得清哪一笔按估算记账、哪一笔有来源用量。
-func billedTokens(kind Kind, estimate Usage, result *attemptResult) int64 {
+func settledUsage(kind Kind, estimate Usage, result *attemptResult) (Usage, bool) {
 	if result.estimated <= 0 {
 		result.estimated = estimatedTokens(estimate, *result)
 	}
 	switch {
 	case result.notSent || result.unbilled:
-		return 0
+		return Usage{}, false
 	case result.usage.Total() > 0:
-		return result.usage.Billed(kind)
+		return result.usage, true
+	case kind == KindEmbedding:
+		return Usage{}, false
 	case result.outputEstimate > 0:
-		return Usage{Input: estimate.Input, Output: result.outputEstimate}.Billed(kind)
+		return Usage{Input: estimate.Input, Output: result.outputEstimate}, true
 	default:
-		return Usage{Input: estimate.Input}.Billed(kind)
+		return Usage{Input: estimate.Input}, true
 	}
+}
+
+func billedTokens(kind Kind, estimate Usage, result *attemptResult) int64 {
+	u, ok := settledUsage(kind, estimate, result)
+	if !ok {
+		return 0
+	}
+	return u.Billed(kind)
 }
 
 // estimatedTokens 返回一次尝试按输入与已转出输出估算的原始 token 数：来源报告了

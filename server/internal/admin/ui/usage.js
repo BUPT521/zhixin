@@ -1,4 +1,4 @@
-import { $, state, api, el, number, percent, kindList, kindName, routeShare, openTab } from './shared.js';
+import { $, state, api, el, number, percent, kindList, kindName, routeShare, formatCostYuan, openTab } from './shared.js';
 
 // ---- 路由统计 ----
 let usageRequest;
@@ -12,6 +12,7 @@ const usagePart = () => ({
   input_tokens: 0, cached_tokens: 0,
   first_input_tokens: 0, first_cached_tokens: 0, failover_input_tokens: 0, failover_cached_tokens: 0,
   first_input_reports: 0, first_cached_reports: 0, failover_input_reports: 0, failover_cached_reports: 0,
+  cost_micro_yuan: 0,
 });
 function addUsage(total, part) {
   for (const field of Object.keys(total)) total[field] += part[field];
@@ -195,6 +196,7 @@ function renderUsage() {
   $('#usage-period').textContent = `${days[0].day} 至 ${days.at(-1).day} · ${report.timezone}`;
   $('#usage-tokens').textContent = number.format(totals.tokens);
   $('#usage-estimate').textContent = estimateNote(totals.tokens, totals.estimated_tokens);
+  $('#usage-cost').textContent = `成本 ${formatCostYuan(totals.cost_micro_yuan)}（${number.format(totals.cost_micro_yuan)} 微元）`;
   $('#usage-cache').textContent = cacheNotes(chatTotals);
   renderEmbeddingCache(report.cache, kinds, model, usageDay);
   $('#usage-attempts').textContent = number.format(totals.attempts);
@@ -248,7 +250,7 @@ function updateUsageDay(date, routes, byDate) {
   const detail = $('#usage-day-detail');
   const total = day ? addUsage(addUsage(usagePart(), day.chat), day.embedding) : null;
   detail.textContent = total
-    ? `${date} · ${number.format(total.tokens)} Token（${estimateNote(total.tokens, total.estimated_tokens)}） · ${number.format(total.attempts)} 次尝试（${number.format(total.first_attempts)} 首次，${number.format(total.failover_attempts)} 故障切换） · ${number.format(total.attempts - total.successes)} 次未成功${cacheHitRate(day.chat) ? ` · 输入缓存命中 ${cacheHitRate(day.chat)}` : ''}`
+    ? `${date} · ${number.format(total.tokens)} Token（${estimateNote(total.tokens, total.estimated_tokens)}） · 成本 ${formatCostYuan(total.cost_micro_yuan)} · ${number.format(total.attempts)} 次尝试（${number.format(total.first_attempts)} 首次，${number.format(total.failover_attempts)} 故障切换） · ${number.format(total.attempts - total.successes)} 次未成功${cacheHitRate(day.chat) ? ` · 输入缓存命中 ${cacheHitRate(day.chat)}` : ''}`
     : ($('#usage-chart-wrap').hidden ? '' : '选择日期查看当天明细。');
   renderUsageTable(routes, date);
 }
@@ -268,7 +270,7 @@ function renderUsageTable(routes, date) {
   const target = $('#usage-rows');
   target.replaceChildren();
   if (!rows.size) {
-    target.append(el('tr', {}, el('td', { colspan: 9, class: 'empty' }, '没有符合条件的用量记录。')));
+    target.append(el('tr', {}, el('td', { colspan: 10, class: 'empty' }, '没有符合条件的用量记录。')));
     return;
   }
   const sorted = [...rows.values()].sort((a, b) => b.usage.tokens - a.usage.tokens || b.usage.attempts - a.usage.attempts || a.label.localeCompare(b.label));
@@ -282,7 +284,9 @@ function renderUsageTable(routes, date) {
       el('td', { class: 'nowrap' }, kindName[kind]),
       el('td', { class: 'numeric' }, number.format(u.tokens),
         cache ? el('div', { class: 'sub' }, cache) : null),
-      [u.estimated_tokens, u.attempts, u.first_attempts, u.failover_attempts]
+      el('td', { class: 'numeric' }, number.format(u.estimated_tokens)),
+      el('td', { class: 'numeric', title: `${number.format(u.cost_micro_yuan)} 微元` }, formatCostYuan(u.cost_micro_yuan)),
+      [u.attempts, u.first_attempts, u.failover_attempts]
         .map((n) => el('td', { class: 'numeric' }, number.format(n))),
       el('td', { class: 'numeric' }, number.format(u.attempts - u.successes), incomplete ? el('div', { class: 'sub' }, incomplete) : null),
       el('td', { class: 'numeric' }, successRate(u))));

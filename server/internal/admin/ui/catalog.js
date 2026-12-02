@@ -1,5 +1,5 @@
 import {
-  $, state, api, el, toast, kindName, moment, routeShare,
+  $, state, api, el, toast, kindName, moment, routeShare, formatMicroYuanPerMillion,
   markClean, askConfirm, showError, clearError, runSave,
 } from './shared.js';
 import { openRouteUsage } from './usage.js';
@@ -411,6 +411,16 @@ function routeRow(m, r, firstShare, configuredShare) {
   if (firstShare !== null) meta.push(`健康权重占比 ${routeShare(firstShare)}`);
   else if (routeEligible(r)) meta.push('前组不可用或失败后尝试');
   if (m.kind === 'embedding' && r.max_batch) meta.push(`每批 ${r.max_batch} 条`);
+  if (m.kind === 'embedding') {
+    meta.push(r.input_price != null
+      ? `单价 ${formatMicroYuanPerMillion(r.input_price)} 元/百万`
+      : '未设置单价');
+  } else {
+    const priced = r.input_price != null && r.cached_input_price != null && r.output_price != null;
+    meta.push(priced
+      ? `单价 ${formatMicroYuanPerMillion(r.input_price)} / ${formatMicroYuanPerMillion(r.cached_input_price)} / ${formatMicroYuanPerMillion(r.output_price)} 元/百万（输入/命中/输出）`
+      : '未设置单价');
+  }
   // 能力标记只显示例外：关掉的才不会接对应的请求。
   if (r.supports_tools === false) meta.push('不接工具请求');
   if (r.supports_images === false) meta.push('不带图片');
@@ -441,6 +451,11 @@ function routeInput(m, r) {
     priority: r.priority, weight: r.weight, enabled: r.enabled,
     supports_tools: r.supports_tools !== false, supports_images: r.supports_images !== false,
   };
+  if (r.input_price != null) out.input_price = r.input_price;
+  if (m.kind === 'chat') {
+    if (r.cached_input_price != null) out.cached_input_price = r.cached_input_price;
+    if (r.output_price != null) out.output_price = r.output_price;
+  }
   if (m.kind === 'embedding') out.max_batch = r.max_batch;
   return out;
 }
@@ -510,6 +525,7 @@ function syncKind() {
   const emb = form.elements.kind.value === 'embedding';
   form.classList.toggle('is-embedding', emb);
   document.querySelectorAll('#model-dialog .emb-only').forEach((node) => { node.hidden = !emb; });
+  document.querySelectorAll('#model-dialog .chat-only').forEach((node) => { node.hidden = emb; });
 }
 
 let routeRowID = 0;
@@ -585,6 +601,10 @@ function addRouteRow(route, group) {
   const priority = el('select', { name: 'priority', onchange: () => moveRoute(row, priority.value) });
   const weight = el('input', { name: 'weight', type: 'number', min: 1, max: 1000, step: 1, inputmode: 'numeric', value: route.weight ?? 1, title: '同一讨论固定从同一条路由开始，权重决定会话落到各条路由的比例' });
   const batch = el('input', { name: 'max_batch', type: 'number', min: 0, max: 2048, step: 1, inputmode: 'numeric', value: route.max_batch ?? 0, title: '0 表示不拆分' });
+  const priceTitle = '单位：微元每百万 token（1 元 = 1000000 微元），留空表示暂未设置';
+  const inputPrice = el('input', { name: 'input_price', type: 'number', min: 0, max: 1000000000, step: 1, inputmode: 'numeric', value: route.input_price ?? '', placeholder: '例如 200000', title: priceTitle });
+  const cachedPrice = el('input', { name: 'cached_input_price', type: 'number', min: 0, max: 1000000000, step: 1, inputmode: 'numeric', value: route.cached_input_price ?? '', placeholder: '例如 4000', title: priceTitle });
+  const outputPrice = el('input', { name: 'output_price', type: 'number', min: 0, max: 1000000000, step: 1, inputmode: 'numeric', value: route.output_price ?? '', placeholder: '例如 800000', title: priceTitle });
   const enabled = el('input', { name: 'route_enabled', type: 'checkbox', checked: route.enabled ?? true });
   const tools = el('input', { name: 'supports_tools', type: 'checkbox', checked: route.supports_tools ?? true });
   const images = el('input', { name: 'supports_images', type: 'checkbox', checked: route.supports_images ?? true });
@@ -609,6 +629,18 @@ function addRouteRow(route, group) {
     el('label', { class: 'route-field field-num emb-only' },
       el('span', { class: 'field-label' }, '每批条数'),
       batch,
+    ),
+    el('label', { class: 'route-field field-price' },
+      el('span', { class: 'field-label' }, '输入单价（微元/百万）'),
+      inputPrice,
+    ),
+    el('label', { class: 'route-field field-price chat-only' },
+      el('span', { class: 'field-label' }, '命中单价（微元/百万）'),
+      cachedPrice,
+    ),
+    el('label', { class: 'route-field field-price chat-only' },
+      el('span', { class: 'field-label' }, '输出单价（微元/百万）'),
+      outputPrice,
     ),
     el('label', { class: 'check route-enabled' }, enabled, '启用'),
     el('label', { class: 'check route-tools', title: '按实际调用核对过函数调用；关掉之后带 tools 的请求不会走这条路由' }, tools, '工具'),
@@ -655,9 +687,17 @@ function updateRouteControls() {
   renderRoutePreview();
 }
 
+function readOptionalPrice(input) {
+  const raw = input.value.trim();
+  if (!raw) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 1000000000) return NaN;
+  return n;
+}
+
 function readRouteRow(row) {
   const weight = row.querySelector('[name="weight"]');
-  return {
+  const route = {
     provider_id: row.querySelector('[name="provider_id"]').value,
     upstream_model: row.querySelector('[name="upstream_model"]').value.trim(),
     priority: Number(row.querySelector('[name="priority"]').value),
@@ -666,6 +706,16 @@ function readRouteRow(row) {
     supports_tools: row.querySelector('[name="supports_tools"]').checked,
     supports_images: row.querySelector('[name="supports_images"]').checked,
   };
+  const inputPrice = readOptionalPrice(row.querySelector('[name="input_price"]'));
+  if (inputPrice !== undefined) route.input_price = inputPrice;
+  const kind = $('#model-form').elements.kind.value;
+  if (kind === 'chat') {
+    const cachedPrice = readOptionalPrice(row.querySelector('[name="cached_input_price"]'));
+    const outputPrice = readOptionalPrice(row.querySelector('[name="output_price"]'));
+    if (cachedPrice !== undefined) route.cached_input_price = cachedPrice;
+    if (outputPrice !== undefined) route.output_price = outputPrice;
+  }
+  return route;
 }
 
 function renderRoutePreview() {
@@ -814,6 +864,25 @@ $('#model-form').addEventListener('submit', async (event) => {
     if (!route.upstream_model) {
       showError('model-error', '请填写每一条路由的来源侧模型名。', row.querySelector('[name="upstream_model"]'));
       return;
+    }
+    if (Number.isNaN(route.input_price)) {
+      showError('model-error', '单价须为 0 到 1000000000 的整数（单位：微元/百万 token）。', row.querySelector('[name="input_price"]'));
+      return;
+    }
+    if (kind === 'chat') {
+      if (Number.isNaN(route.cached_input_price)) {
+        showError('model-error', '单价须为 0 到 1000000000 的整数（单位：微元/百万 token）。', row.querySelector('[name="cached_input_price"]'));
+        return;
+      }
+      if (Number.isNaN(route.output_price)) {
+        showError('model-error', '单价须为 0 到 1000000000 的整数（单位：微元/百万 token）。', row.querySelector('[name="output_price"]'));
+        return;
+      }
+      const count = [route.input_price, route.cached_input_price, route.output_price].filter((v) => v !== undefined).length;
+      if (count > 0 && count < 3) {
+        showError('model-error', '聊天路由的输入、命中与输出单价请同时填写，或全部留空。', row.querySelector('[name="input_price"]'));
+        return;
+      }
     }
     if (kind === 'embedding') route.max_batch = Number(row.querySelector('[name="max_batch"]').value || 0);
     routes.push(route);

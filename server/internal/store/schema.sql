@@ -333,6 +333,9 @@ CREATE TABLE llm_route_usage (
   first_cached_reports    BIGINT NOT NULL,
   failover_input_reports  BIGINT NOT NULL,
   failover_cached_reports BIGINT NOT NULL,
+  -- 按路由单价计算的成本合计，单位微元（1 元 = 1000000 微元，ADR-0072）。路由尚未
+  -- 配置单价或未产生结算时记 0。
+  cost_micro_yuan         BIGINT NOT NULL DEFAULT 0 CHECK (cost_micro_yuan >= 0),
   PRIMARY KEY (day, kind, model, provider_id, upstream_model)
 );
 
@@ -512,6 +515,12 @@ CREATE TABLE llm_route (
   -- 具备对应能力的候选。默认按支持处理，与加筛选之前的行为一致。
   supports_tools  BOOLEAN NOT NULL DEFAULT true,
   supports_images BOOLEAN NOT NULL DEFAULT true,
+  -- 路由单价，单位微元每百万 token（1 元 = 1000000 微元，ADR-0072）。聊天路由填
+  -- input_price、cached_input_price 与 output_price；嵌入路由只填 input_price。
+  -- 第一步允许为空以兼容存量迁移与后台填写，第二步起切换为启动强制校验。
+  cached_input_price BIGINT CHECK (cached_input_price >= 0),
+  input_price        BIGINT CHECK (input_price >= 0),
+  output_price       BIGINT CHECK (output_price >= 0),
   position        INTEGER NOT NULL,              -- 管理后台里的排列顺序
   PRIMARY KEY (model, provider_id, upstream_model)
 );

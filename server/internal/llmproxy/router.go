@@ -135,6 +135,22 @@ func (r *Router) ValidateStartup() error {
 			return fmt.Errorf("model source %q key cannot be decrypted with ZHIXIN_SECRET_KEY", provider.ID)
 		}
 	}
+	// 第一步允许路由暂未配置单价，以便存量库平滑升级后在管理后台填写，只打警告提示；
+	// 第二步切换为成本微元结算时再改为拒绝加载并报出路由名（ADR-0072）。
+	for _, model := range s.models {
+		if !model.Enabled {
+			continue
+		}
+		for _, rt := range model.Live {
+			if rt.usable() && !hasPrices(model.Kind, rt.Route) && r.log != nil {
+				r.log.Warn("model route has no unit price; cost accounting records 0 until configured",
+					slog.String("model", model.Name),
+					slog.String("provider", rt.ProviderID),
+					slog.String("upstream_model", rt.UpstreamModel),
+				)
+			}
+		}
+	}
 	for _, model := range s.models {
 		if model.usable() {
 			return nil

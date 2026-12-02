@@ -44,7 +44,8 @@ INSERT INTO llm_route_usage (
   attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens,
   input_tokens, cached_tokens,
   first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens,
-  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
+  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports,
+  cost_micro_yuan
 )
 VALUES (
   $1, $2, $3, $4, $5,
@@ -54,7 +55,8 @@ VALUES (
   $16, $17,
   $18, $19,
   $20, $21,
-  $22, $23
+  $22, $23,
+  $24
 )
 ON CONFLICT (day, kind, model, provider_id, upstream_model) DO UPDATE SET
   attempts = llm_route_usage.attempts + EXCLUDED.attempts,
@@ -74,7 +76,8 @@ ON CONFLICT (day, kind, model, provider_id, upstream_model) DO UPDATE SET
   first_input_reports = llm_route_usage.first_input_reports + EXCLUDED.first_input_reports,
   first_cached_reports = llm_route_usage.first_cached_reports + EXCLUDED.first_cached_reports,
   failover_input_reports = llm_route_usage.failover_input_reports + EXCLUDED.failover_input_reports,
-  failover_cached_reports = llm_route_usage.failover_cached_reports + EXCLUDED.failover_cached_reports
+  failover_cached_reports = llm_route_usage.failover_cached_reports + EXCLUDED.failover_cached_reports,
+  cost_micro_yuan = llm_route_usage.cost_micro_yuan + EXCLUDED.cost_micro_yuan
 `
 
 type AddRouteUsageParams struct {
@@ -101,6 +104,7 @@ type AddRouteUsageParams struct {
 	FirstCachedReports    int64
 	FailoverInputReports  int64
 	FailoverCachedReports int64
+	CostMicroYuan         int64
 }
 
 func (q *Queries) AddRouteUsage(ctx context.Context, arg AddRouteUsageParams) error {
@@ -128,6 +132,7 @@ func (q *Queries) AddRouteUsage(ctx context.Context, arg AddRouteUsageParams) er
 		arg.FirstCachedReports,
 		arg.FailoverInputReports,
 		arg.FailoverCachedReports,
+		arg.CostMicroYuan,
 	)
 	return err
 }
@@ -174,7 +179,8 @@ SELECT day, kind, model, provider_id, upstream_model,
   attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens,
   input_tokens, cached_tokens,
   first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens,
-  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
+  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports,
+  cost_micro_yuan
 FROM llm_route_usage
 WHERE day BETWEEN $1 AND $2
 `
@@ -217,6 +223,7 @@ func (q *Queries) ListRouteUsage(ctx context.Context, arg ListRouteUsageParams) 
 			&i.FirstCachedReports,
 			&i.FailoverInputReports,
 			&i.FailoverCachedReports,
+			&i.CostMicroYuan,
 		); err != nil {
 			return nil, err
 		}

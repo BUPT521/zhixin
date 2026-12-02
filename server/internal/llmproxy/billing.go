@@ -1,6 +1,9 @@
 package llmproxy
 
-import "math"
+import (
+	"math"
+	"math/big"
+)
 
 // 计费 token 的折算口径。
 //
@@ -73,4 +76,61 @@ func (p *Proxy) quotaCost(kind Kind, tokens int64) int64 {
 		return math.MaxInt64
 	}
 	return whole*rate + remainder
+}
+
+const microYuanScale int64 = 1_000_000
+
+// hasPrices 报告一条路由是否已填写计费所需的全部单价（ADR-0072）。
+// 嵌入只要求未命中输入单价，聊天要求未命中输入、命中输入与输出三项齐全。
+func hasPrices(kind Kind, rt Route) bool {
+	if rt.InputPrice == nil || *rt.InputPrice < 0 {
+		return false
+	}
+	if kind == KindEmbedding {
+		return true
+	}
+	return rt.CachedInputPrice != nil && *rt.CachedInputPrice >= 0 &&
+		rt.OutputPrice != nil && *rt.OutputPrice >= 0
+}
+
+// CostMicroYuan 按路由单价（微元每百万 token）计算本次用量的成本微元（ADR-0072）。
+// 路由缺价时返回 (0, false)；单价齐全时三项用量乘各自单价累加后除以一百万并四舍五入。
+func CostMicroYuan(kind Kind, rt Route, u Usage) (int64, bool) {
+	if !hasPrices(kind, rt) {
+		return 0, false
+	}
+	if kind == KindEmbedding {
+		return costFromTerms([2]int64{max(u.Total(), 0), *rt.InputPrice}), true
+	}
+	var miss, cached int64
+	if u.Input > 0 {
+		cached = min(max(u.Cached, 0), u.Input)
+		miss = u.Input - cached
+	}
+	output := max(u.Output, 0)
+	return costFromTerms(
+		[2]int64{miss, *rt.InputPrice},
+		[2]int64{cached, *rt.CachedInputPrice},
+		[2]int64{output, *rt.OutputPrice},
+	), true
+}
+
+func costFromTerms(terms ...[2]int64) int64 {
+	total := new(big.Int)
+	for _, term := range terms {
+		tokens, price := term[0], term[1]
+		if tokens <= 0 || price <= 0 {
+			continue
+		}
+		total.Add(total, new(big.Int).Mul(big.NewInt(tokens), big.NewInt(price)))
+	}
+	if total.Sign() == 0 {
+		return 0
+	}
+	total.Add(total, big.NewInt(microYuanScale/2))
+	total.Div(total, big.NewInt(microYuanScale))
+	if !total.IsInt64() {
+		return math.MaxInt64
+	}
+	return total.Int64()
 }

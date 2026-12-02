@@ -262,3 +262,106 @@ func TestMemoryQuotaInstanceCountsFreePortionOnly(t *testing.T) {
 		t.Fatalf("实例账本只应记免费额度内的 100，得到 %d", used)
 	}
 }
+
+func ptr64(v int64) *int64 { return &v }
+
+// TestRouteCostMicroYuan 核对 ADR-0072 的按路由单价成本微元计算：对话按未命中输入、
+// 命中输入与输出三项乘各自单价累加后除以一百万四舍五入，嵌入只看输入单价，缺价
+// 返回 false 且不溢出。
+func TestRouteCostMicroYuan(t *testing.T) {
+	chatRoute := Route{
+		InputPrice:       ptr64(200_000),
+		CachedInputPrice: ptr64(4_000),
+		OutputPrice:      ptr64(800_000),
+	}
+	cost, ok := CostMicroYuan(KindChat, chatRoute, Usage{Input: 1500, Cached: 500, Output: 250})
+	// 未命中 1000*200_000 + 命中 500*4_000 + 输出 250*800_000 = 402_000_000 -> 402 微元
+	if !ok || cost != 402 {
+		t.Fatalf("chat cost = (%d, %v), want (402, true)", cost, ok)
+	}
+	// 四舍五入边界：1*500_000 / 1_000_000 -> 1 微元
+	if got, ok := CostMicroYuan(KindEmbedding, Route{InputPrice: ptr64(500_000)}, Usage{Input: 1}); !ok || got != 1 {
+		t.Fatalf("embedding rounding cost = (%d, %v), want (1, true)", got, ok)
+	}
+	// 大数值不溢出 int64
+	if got, ok := CostMicroYuan(KindChat, Route{
+		InputPrice:       ptr64(1_000_000_000),
+		CachedInputPrice: ptr64(1_000_000_000),
+		OutputPrice:      ptr64(1_000_000_000),
+	}, Usage{Input: 10_000_000, Cached: 0, Output: 10_000_000}); !ok || got != 20_000_000_000 {
+		t.Fatalf("large cost = (%d, %v), want (20000000000, true)", got, ok)
+	}
+	// 缺价返回 false
+	if got, ok := CostMicroYuan(KindChat, Route{InputPrice: ptr64(200_000)}, Usage{Input: 100, Output: 10}); ok || got != 0 {
+		t.Fatalf("partial chat price should return (0, false), got (%d, %v)", got, ok)
+	}
+	if got, ok := CostMicroYuan(KindEmbedding, Route{}, Usage{Input: 100}); ok || got != 0 {
+		t.Fatalf("missing embedding price should return (0, false), got (%d, %v)", got, ok)
+	}
+}
+
+// TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement 核对 ADR-0072 第一步：
+// 路由用量统计写入成本微元，账号额度结算仍沿用 ADR-0066 的权重口径。
+func TestHandlerRecordsRouteCostMicroYuanWithoutChangingSettlement(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/embeddings" {
+			fmt.Fprint(w, `{"data":[{"index":0,"embedding":[0.1,0.2]}],"usage":{"prompt_tokens":1000,"total_tokens":1000}}`)
+			return
+		}
+		fmt.Fprint(w, `{"id":"r","object":"response","output":[],"usage":{"input_tokens":1500,"input_tokens_details":{"cached_tokens":500},"output_tokens":250,"total_tokens":1750}}`)
+	}))
+	defer upstream.Close()
+
+	cfg := baseConfig()
+	cfg.EmbeddingBillingPermille = 2500
+	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+		putProvider(t, c, box, "only", upstream.URL, "sk")
+		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
+			{
+				ProviderID: "only", UpstreamModel: "m-chat",
+				InputPrice: ptr64(200_000), CachedInputPrice: ptr64(4_000), OutputPrice: ptr64(800_000),
+			},
+		}})
+		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Routes: []Route{
+			{ProviderID: "only", UpstreamModel: "m-embed", InputPrice: ptr64(500_000)},
+		}})
+	})
+	usage := NewMemoryUsage()
+	env.proxy.SetUsageStore(usage)
+	token := signIn(t, env.authSvc, "cost-step1@b.cn")
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{
+		"model": "zhixin-chat",
+		"input": []any{map[string]any{"type": "message", "role": "user", "content": "hi"}},
+	}, nil); code != http.StatusOK {
+		t.Fatalf("chat status = %d", code)
+	}
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{
+		"model": "zhixin-embed",
+		"input": []string{"hello"},
+	}, nil); code != http.StatusOK {
+		t.Fatalf("embed status = %d", code)
+	}
+
+	// ADR-0066 权重口径：1000 + 500/50 + 250*4 = 2010；嵌入 1000 * 2500/1000 = 2500，合计 4510。
+	var quota struct {
+		Used int64 `json:"used_tokens"`
+	}
+	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
+	if quota.Used != 4510 {
+		t.Fatalf("第一步结算仍应保持 ADR-0066 权重 4510，得到 %d", quota.Used)
+	}
+
+	day := env.proxy.dayTime().Format("2006-01-02")
+	rows, err := usage.RouteUsage(context.Background(), day, day)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("route usage rows = %+v err = %v", rows, err)
+	}
+	gotCost := map[Kind]int64{}
+	for _, row := range rows {
+		gotCost[row.Kind] = row.CostMicroYuan
+	}
+	if gotCost[KindChat] != 402 || gotCost[KindEmbedding] != 500 {
+		t.Fatalf("路由成本微元应为 chat=402 embed=500，得到 %+v", gotCost)
+	}
+}

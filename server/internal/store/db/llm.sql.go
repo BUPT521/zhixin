@@ -78,25 +78,28 @@ func (q *Queries) GetLLMProvider(ctx context.Context, id string) (LlmProvider, e
 }
 
 const insertLLMRoute = `-- name: InsertLLMRoute :exec
-INSERT INTO llm_route (model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, position)
+INSERT INTO llm_route (model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, cached_input_price, input_price, output_price, position)
 VALUES (
   $1, $2, $3, $4,
   $5, $6, $7, $8,
-  $9, $10
+  $9, $10, $11, $12, $13
 )
 `
 
 type InsertLLMRouteParams struct {
-	Model          string
-	ProviderID     string
-	UpstreamModel  string
-	Priority       int32
-	Weight         int32
-	MaxBatch       int32
-	Enabled        bool
-	SupportsTools  bool
-	SupportsImages bool
-	Position       int32
+	Model            string
+	ProviderID       string
+	UpstreamModel    string
+	Priority         int32
+	Weight           int32
+	MaxBatch         int32
+	Enabled          bool
+	SupportsTools    bool
+	SupportsImages   bool
+	CachedInputPrice pgtype.Int8
+	InputPrice       pgtype.Int8
+	OutputPrice      pgtype.Int8
+	Position         int32
 }
 
 func (q *Queries) InsertLLMRoute(ctx context.Context, arg InsertLLMRouteParams) error {
@@ -110,6 +113,9 @@ func (q *Queries) InsertLLMRoute(ctx context.Context, arg InsertLLMRouteParams) 
 		arg.Enabled,
 		arg.SupportsTools,
 		arg.SupportsImages,
+		arg.CachedInputPrice,
+		arg.InputPrice,
+		arg.OutputPrice,
 		arg.Position,
 	)
 	return err
@@ -190,21 +196,24 @@ func (q *Queries) ListLLMProviders(ctx context.Context) ([]LlmProvider, error) {
 }
 
 const listLLMRoutes = `-- name: ListLLMRoutes :many
-SELECT model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images
+SELECT model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, cached_input_price, input_price, output_price
 FROM llm_route
 ORDER BY model, position
 `
 
 type ListLLMRoutesRow struct {
-	Model          string
-	ProviderID     string
-	UpstreamModel  string
-	Priority       int32
-	Weight         int32
-	MaxBatch       int32
-	Enabled        bool
-	SupportsTools  bool
-	SupportsImages bool
+	Model            string
+	ProviderID       string
+	UpstreamModel    string
+	Priority         int32
+	Weight           int32
+	MaxBatch         int32
+	Enabled          bool
+	SupportsTools    bool
+	SupportsImages   bool
+	CachedInputPrice pgtype.Int8
+	InputPrice       pgtype.Int8
+	OutputPrice      pgtype.Int8
 }
 
 func (q *Queries) ListLLMRoutes(ctx context.Context) ([]ListLLMRoutesRow, error) {
@@ -226,6 +235,9 @@ func (q *Queries) ListLLMRoutes(ctx context.Context) ([]ListLLMRoutesRow, error)
 			&i.Enabled,
 			&i.SupportsTools,
 			&i.SupportsImages,
+			&i.CachedInputPrice,
+			&i.InputPrice,
+			&i.OutputPrice,
 		); err != nil {
 			return nil, err
 		}

@@ -138,16 +138,19 @@ type LlmQuotum struct {
 }
 
 type LlmRoute struct {
-	Model          string
-	ProviderID     string
-	UpstreamModel  string
-	Priority       int32
-	Weight         int32
-	MaxBatch       int32
-	Enabled        bool
-	SupportsTools  bool
-	SupportsImages bool
-	Position       int32
+	Model            string
+	ProviderID       string
+	UpstreamModel    string
+	Priority         int32
+	Weight           int32
+	MaxBatch         int32
+	Enabled          bool
+	SupportsTools    bool
+	SupportsImages   bool
+	CachedInputPrice pgtype.Int8
+	InputPrice       pgtype.Int8
+	OutputPrice      pgtype.Int8
+	Position         int32
 }
 
 type LlmRouteUsage struct {
@@ -174,6 +177,7 @@ type LlmRouteUsage struct {
 	FirstCachedReports    int64
 	FailoverInputReports  int64
 	FailoverCachedReports int64
+	CostMicroYuan         int64
 }
 
 type LlmSettlementFailure struct {

@@ -106,6 +106,9 @@ func (s *Store) Models(ctx context.Context) ([]llmproxy.ModelRecord, error) {
 			ProviderID: r.ProviderID, UpstreamModel: r.UpstreamModel,
 			Priority: int(r.Priority), Weight: int(r.Weight), MaxBatch: int(r.MaxBatch),
 			Enabled: r.Enabled, SupportsTools: r.SupportsTools, SupportsImages: r.SupportsImages,
+			CachedInputPrice: int8Ptr(r.CachedInputPrice),
+			InputPrice:       int8Ptr(r.InputPrice),
+			OutputPrice:      int8Ptr(r.OutputPrice),
 		})
 	}
 	out := make([]llmproxy.ModelRecord, 0, len(models))
@@ -151,7 +154,10 @@ func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord) error {
 			Model: m.Name, ProviderID: r.ProviderID, UpstreamModel: r.UpstreamModel,
 			Priority: int32(r.Priority), Weight: int32(r.Weight), MaxBatch: int32(r.MaxBatch),
 			Enabled: r.Enabled, SupportsTools: r.SupportsTools, SupportsImages: r.SupportsImages,
-			Position: int32(i),
+			CachedInputPrice: pgInt8(r.CachedInputPrice),
+			InputPrice:       pgInt8(r.InputPrice),
+			OutputPrice:      pgInt8(r.OutputPrice),
+			Position:         int32(i),
 		})
 		if isForeignKeyViolation(err) {
 			return llmproxy.ErrUnknownProvider
@@ -178,4 +184,12 @@ func (s *Store) DeleteModel(ctx context.Context, name string) error {
 func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
+func int8Ptr(v pgtype.Int8) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	n := v.Int64
+	return &n
 }

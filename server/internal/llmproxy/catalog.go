@@ -55,7 +55,13 @@ type Route struct {
 	// 支持处理，与加筛选之前的行为一致。
 	SupportsTools  bool
 	SupportsImages bool
-	Enabled        bool
+	// 路由单价，单位微元每百万 token（1 元 = 1,000,000 微元，ADR-0072）。
+	// 聊天路由使用 InputPrice、CachedInputPrice 与 OutputPrice；嵌入路由只使用
+	// InputPrice。第一步允许为空（未填写单价），第二步起切换为启动强制校验。
+	CachedInputPrice *int64
+	InputPrice       *int64
+	OutputPrice      *int64
+	Enabled          bool
 }
 
 // ModelRecord 是客户端看到的一个模型名与它的全部路由。
@@ -156,12 +162,30 @@ func (m *MemoryCatalog) DeleteProvider(_ context.Context, id string) error {
 	return nil
 }
 
+func cloneInt64(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneRoutes(routes []Route) []Route {
+	out := slices.Clone(routes)
+	for i := range out {
+		out[i].CachedInputPrice = cloneInt64(out[i].CachedInputPrice)
+		out[i].InputPrice = cloneInt64(out[i].InputPrice)
+		out[i].OutputPrice = cloneInt64(out[i].OutputPrice)
+	}
+	return out
+}
+
 func (m *MemoryCatalog) Models(context.Context) ([]ModelRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]ModelRecord, 0, len(m.models))
 	for _, model := range m.models {
-		model.Routes = slices.Clone(model.Routes)
+		model.Routes = cloneRoutes(model.Routes)
 		out = append(out, model)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -176,7 +200,7 @@ func (m *MemoryCatalog) PutModel(_ context.Context, model ModelRecord) error {
 			return ErrUnknownProvider
 		}
 	}
-	model.Routes = slices.Clone(model.Routes)
+	model.Routes = cloneRoutes(model.Routes)
 	m.models[model.Name] = model
 	return nil
 }

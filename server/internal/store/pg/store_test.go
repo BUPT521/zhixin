@@ -1465,9 +1465,10 @@ func TestPostgresCatalog(t *testing.T) {
 		t.Fatalf("put second provider: %v", err)
 	}
 
+	pIn, pCached, pOut := int64(500_000), int64(10_000), int64(2_000_000)
 	m := llmproxy.ModelRecord{Name: "zhixin-embed", Kind: llmproxy.KindEmbedding, Enabled: true, Dimensions: 1024, UpdatedAt: now, Routes: []llmproxy.Route{
-		{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3", Priority: 0, Weight: 3, MaxBatch: 32, Enabled: true},
-		{ProviderID: "ds", UpstreamModel: "bge-m3", Priority: 1, Weight: 1, Enabled: false},
+		{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3", Priority: 0, Weight: 3, MaxBatch: 32, Enabled: true, InputPrice: &pIn},
+		{ProviderID: "ds", UpstreamModel: "bge-m3", Priority: 1, Weight: 1, Enabled: false, InputPrice: &pIn, CachedInputPrice: &pCached, OutputPrice: &pOut},
 	}}
 	if err := st.PutModel(ctx, m); err != nil {
 		t.Fatalf("put model: %v", err)
@@ -1482,7 +1483,10 @@ func TestPostgresCatalog(t *testing.T) {
 		t.Fatalf("models: %v %+v", err, models)
 	}
 	got2 := models[0]
-	if got2.Dimensions != 1024 || len(got2.Routes) != 2 || got2.Routes[0].ProviderID != "sf" || got2.Routes[0].MaxBatch != 32 || got2.Routes[1].Enabled {
+	if got2.Dimensions != 1024 || len(got2.Routes) != 2 || got2.Routes[0].ProviderID != "sf" || got2.Routes[0].MaxBatch != 32 ||
+		got2.Routes[0].InputPrice == nil || *got2.Routes[0].InputPrice != pIn || got2.Routes[0].OutputPrice != nil ||
+		got2.Routes[1].Enabled || got2.Routes[1].CachedInputPrice == nil || *got2.Routes[1].CachedInputPrice != pCached ||
+		got2.Routes[1].OutputPrice == nil || *got2.Routes[1].OutputPrice != pOut {
 		t.Fatalf("事务失败后应保留原来的路由并按顺序读回：%+v", got2)
 	}
 

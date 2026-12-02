@@ -4,7 +4,8 @@ INSERT INTO llm_route_usage (
   attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens,
   input_tokens, cached_tokens,
   first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens,
-  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
+  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports,
+  cost_micro_yuan
 )
 VALUES (
   sqlc.arg(day), sqlc.arg(kind), sqlc.arg(model), sqlc.arg(provider_id), sqlc.arg(upstream_model),
@@ -14,7 +15,8 @@ VALUES (
   sqlc.arg(first_input_tokens), sqlc.arg(first_cached_tokens),
   sqlc.arg(failover_input_tokens), sqlc.arg(failover_cached_tokens),
   sqlc.arg(first_input_reports), sqlc.arg(first_cached_reports),
-  sqlc.arg(failover_input_reports), sqlc.arg(failover_cached_reports)
+  sqlc.arg(failover_input_reports), sqlc.arg(failover_cached_reports),
+  sqlc.arg(cost_micro_yuan)
 )
 ON CONFLICT (day, kind, model, provider_id, upstream_model) DO UPDATE SET
   attempts = llm_route_usage.attempts + EXCLUDED.attempts,
@@ -34,14 +36,16 @@ ON CONFLICT (day, kind, model, provider_id, upstream_model) DO UPDATE SET
   first_input_reports = llm_route_usage.first_input_reports + EXCLUDED.first_input_reports,
   first_cached_reports = llm_route_usage.first_cached_reports + EXCLUDED.first_cached_reports,
   failover_input_reports = llm_route_usage.failover_input_reports + EXCLUDED.failover_input_reports,
-  failover_cached_reports = llm_route_usage.failover_cached_reports + EXCLUDED.failover_cached_reports;
+  failover_cached_reports = llm_route_usage.failover_cached_reports + EXCLUDED.failover_cached_reports,
+  cost_micro_yuan = llm_route_usage.cost_micro_yuan + EXCLUDED.cost_micro_yuan;
 
 -- name: ListRouteUsage :many
 SELECT day, kind, model, provider_id, upstream_model,
   attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens,
   input_tokens, cached_tokens,
   first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens,
-  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
+  first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports,
+  cost_micro_yuan
 FROM llm_route_usage
 WHERE day BETWEEN sqlc.arg(from_day) AND sqlc.arg(to_day);
 

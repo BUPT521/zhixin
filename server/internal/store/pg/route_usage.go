@@ -28,6 +28,7 @@ func (s *Store) AddRouteUsage(ctx context.Context, row llmproxy.RouteUsage) erro
 		FailoverInputTokens: row.FailoverInputTokens, FailoverCachedTokens: row.FailoverCachedTokens,
 		FirstInputReports: row.FirstInputReports, FirstCachedReports: row.FirstCachedReports,
 		FailoverInputReports: row.FailoverInputReports, FailoverCachedReports: row.FailoverCachedReports,
+		CostMicroYuan: row.CostMicroYuan,
 	})
 }
 
@@ -60,6 +61,7 @@ func (s *Store) RouteUsage(ctx context.Context, from, to string) ([]llmproxy.Rou
 				FailoverInputTokens: row.FailoverInputTokens, FailoverCachedTokens: row.FailoverCachedTokens,
 				FirstInputReports: row.FirstInputReports, FirstCachedReports: row.FirstCachedReports,
 				FailoverInputReports: row.FailoverInputReports, FailoverCachedReports: row.FailoverCachedReports,
+				CostMicroYuan: row.CostMicroYuan,
 			},
 		})
 	}

@@ -64,6 +64,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 		`DROP INDEX IF EXISTS sync_commit_seen_by_seen_at`,
 		`ALTER TABLE sync_commit_seen DROP COLUMN IF EXISTS seen_at`,
 		`ALTER TABLE sync_state DROP COLUMN IF EXISTS bytes_used, DROP COLUMN IF EXISTS protocol_version, DROP COLUMN IF EXISTS generation`,
+		`ALTER TABLE llm_route DROP COLUMN IF EXISTS cached_input_price, DROP COLUMN IF EXISTS input_price, DROP COLUMN IF EXISTS output_price`,
+		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan`,
 	} {
 		if _, err := st.pool.Exec(ctx, ddl); err != nil {
 			t.Fatalf("rollback DDL %q: %v", ddl, err)
@@ -74,8 +76,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 1 {
-		t.Fatalf("应应用 1 个新迁移（0002），实际 %d", ran)
+	if ran != 2 {
+		t.Fatalf("应应用 2 个新迁移（0002、0003），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -97,5 +99,68 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	// 第二次执行应幂等无操作。
 	if again, err := st.Migrate(ctx); err != nil || again != 0 {
 		t.Fatalf("重复执行 Migrate 应幂等返回 0: again=%d err=%v", again, err)
+	}
+}
+
+// TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema 验证批 5 库升级到
+// 0003（ADR-0072 第一步）时保留已有路由与用量行，且 CheckSchema 通过。
+func TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO llm_provider (id, base_url) VALUES ('p1', 'https://api.example.test/v1')`); err != nil {
+		t.Fatalf("seed provider: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO llm_model (name, kind) VALUES ('zhixin-chat', 'chat')`); err != nil {
+		t.Fatalf("seed model: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO llm_route (model, provider_id, upstream_model, position) VALUES ('zhixin-chat', 'p1', 'm1', 0)`); err != nil {
+		t.Fatalf("seed route: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO llm_route_usage (
+			day, kind, model, provider_id, upstream_model,
+			attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts,
+			tokens, estimated_tokens, input_tokens, cached_tokens,
+			first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens,
+			first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
+		) VALUES (
+			'2026-12-01', 'chat', 'zhixin-chat', 'p1', 'm1',
+			1, 1, 0, 1, 0, 0,
+			100, 0, 60, 20,
+			60, 20, 0, 0,
+			1, 1, 0, 0
+		)`); err != nil {
+		t.Fatalf("seed route usage: %v", err)
+	}
+
+	for _, ddl := range []string{
+		`DELETE FROM schema_migrations WHERE version = 3`,
+		`ALTER TABLE llm_route DROP COLUMN IF EXISTS cached_input_price, DROP COLUMN IF EXISTS input_price, DROP COLUMN IF EXISTS output_price`,
+		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan`,
+	} {
+		if _, err := st.pool.Exec(ctx, ddl); err != nil {
+			t.Fatalf("rollback DDL %q: %v", ddl, err)
+		}
+	}
+
+	ran, err := st.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("应应用 1 个迁移（0003），实际 %d", ran)
+	}
+	if err := st.CheckSchema(ctx); err != nil {
+		t.Fatalf("CheckSchema: %v", err)
+	}
+	var cost int64
+	if err := st.pool.QueryRow(ctx,
+		`SELECT cost_micro_yuan FROM llm_route_usage WHERE day = '2026-12-01' AND model = 'zhixin-chat'`,
+	).Scan(&cost); err != nil || cost != 0 {
+		t.Fatalf("existing route usage cost = %d, err = %v", cost, err)
 	}
 }

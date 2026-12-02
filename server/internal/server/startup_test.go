@@ -101,6 +101,48 @@ func TestModelSetupRepairsCatalogBeforeServing(t *testing.T) {
 	mustBuild(t, cfg, stores, log)
 }
 
+func TestStartupWarnsWhenEnabledRouteMissingPrices(t *testing.T) {
+	cfg := startupTestConfig(t)
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	stores := MemoryStores(cfg, log)
+	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{
+		ID: "up", BaseURL: "https://model.example.test/v1", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{
+		Name: "chat", Kind: llmproxy.KindChat, Enabled: true,
+		Routes: []llmproxy.Route{{ProviderID: "up", UpstreamModel: "m", Enabled: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(t.Context(), cfg, stores, log); err != nil {
+		t.Fatalf("Build with unpriced route in step 1 should still succeed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "model route has no unit price") {
+		t.Fatalf("expected missing price warning in logs, got %q", buf.String())
+	}
+
+	buf.Reset()
+	p200, p4, p800 := int64(200_000), int64(4_000), int64(800_000)
+	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{
+		Name: "chat", Kind: llmproxy.KindChat, Enabled: true,
+		Routes: []llmproxy.Route{{
+			ProviderID: "up", UpstreamModel: "m", Enabled: true,
+			InputPrice: &p200, CachedInputPrice: &p4, OutputPrice: &p800,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(t.Context(), cfg, stores, log); err != nil {
+		t.Fatalf("Build with priced route: %v", err)
+	}
+	if strings.Contains(buf.String(), "model route has no unit price") {
+		t.Fatalf("unexpected missing price warning when priced: %q", buf.String())
+	}
+}
+
 func startupTestConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg, err := config.Load(func(key string) string {

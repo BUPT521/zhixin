@@ -1905,7 +1905,7 @@ components:
         note: { type: string, maxLength: 200 }
     AdminUsageCounts:
       type: object
-      required: [attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens, input_tokens, cached_tokens, first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens, first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports]
+      required: [attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens, input_tokens, cached_tokens, first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens, first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports, cost_micro_yuan]
       properties:
         attempts: { type: integer, format: int64, description: 尝试路由的次数，嵌入拆批仍计一次 }
         first_attempts: { type: integer, format: int64, description: 每次请求首次执行的路由尝试 }
@@ -1925,6 +1925,7 @@ components:
         first_cached_reports: { type: integer, format: int64, description: 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数 }
         failover_input_reports: { type: integer, format: int64, description: 故障切换后的尝试中来源给出输入量的条数 }
         failover_cached_reports: { type: integer, format: int64, description: 故障切换后的尝试中也给出 cached_tokens 的条数 }
+        cost_micro_yuan: { type: integer, format: int64, description: 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0 }
     AdminUsageDay:
       type: object
       required: [day, chat, embedding]
@@ -2195,6 +2196,9 @@ components:
         enabled: { type: boolean }
         supports_tools: { type: boolean, description: 按实际调用核对过函数调用；请求带 tools 时只走这类路由 }
         supports_images: { type: boolean, description: 按实际调用核对过图片输入；请求带图片时只走这类路由 }
+        cached_input_price: { type: integer, format: int64, minimum: 0, description: 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由 }
+        input_price: { type: integer, format: int64, minimum: 0, description: 未命中缓存的输入单价，单位微元每百万 token }
+        output_price: { type: integer, format: int64, minimum: 0, description: 输出单价，单位微元每百万 token；只用于聊天路由 }
         state: { type: string, enum: [ready, cooling, probe_ready, probing, disabled, provider_disabled, key_error, provider_missing] }
         health: { $ref: "#/components/schemas/AdminHealth", description: 这条路由自身的健康状态 }
     AdminRouteInput:
@@ -2210,6 +2214,9 @@ components:
         enabled: { type: boolean, default: true }
         supports_tools: { type: boolean, default: true, description: 省略时按支持处理，与加筛选之前的行为一致 }
         supports_images: { type: boolean, default: true, description: 省略时按支持处理，与加筛选之前的行为一致 }
+        cached_input_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由 }
+        input_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 未命中缓存的输入单价，单位微元每百万 token }
+        output_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 输出单价，单位微元每百万 token；只用于聊天路由 }
     AdminModel:
       type: object
       required: [name, kind, enabled, available, note, routes]
