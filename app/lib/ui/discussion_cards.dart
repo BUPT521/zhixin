@@ -9,7 +9,6 @@ import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/memory.dart' show MemorySourceKind;
-import '../domain/rules/time_format.dart';
 import 'discussion_message.dart';
 import 'workspace_widgets.dart';
 
@@ -50,9 +49,7 @@ class MemoryCard extends StatelessWidget {
                 ? MemorySourceKind.user
                 : MemorySourceKind.message)
             .label;
-    final valid = draft.validUntil == null
-        ? '长期有效'
-        : '有效至 ${formatDate(draft.validUntil!)}';
+    final valid = draft.validLabel;
     final title = pending
         ? switch (action) {
             MemoryCardAction.add => '记忆建议',

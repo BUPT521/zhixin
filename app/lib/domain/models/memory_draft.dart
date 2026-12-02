@@ -56,6 +56,8 @@ class MemoryDraft {
       action != MemoryCardAction.delete &&
       content.trim().length > memoryContentLimit;
 
+  String get validLabel => formatMemoryValidUntil(validUntil);
+
   String get contentId => identity.contentId('memory', [
     action.value,
     targetId,

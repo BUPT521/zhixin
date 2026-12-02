@@ -211,9 +211,11 @@ class Memory {
     return object.isEmpty ? sourceLabel : '$sourceLabel · $object';
   }
 
-  String get validLabel {
-    final until = validUntil;
-    if (until == null) return '长期有效';
-    return '有效至 ${formatDate(until)}';
-  }
+  String get validLabel => formatMemoryValidUntil(validUntil);
+}
+
+/// 记忆与草案共用的有效期文案，保证列表、记忆页与讨论卡说同一个词。
+String formatMemoryValidUntil(DateTime? validUntil) {
+  if (validUntil == null) return '长期有效';
+  return '有效至 ${formatDate(validUntil)}';
 }

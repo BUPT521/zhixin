@@ -449,40 +449,32 @@ class _DataVersionPageState extends State<DataVersionPage>
     final theme = context.zhixin;
     return showZhixinSheet<void>(
       context: context,
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          theme.space.page,
-          0,
-          theme.space.page,
-          theme.space.page,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(commit.action, style: theme.text.titleMedium),
-            Text(
-              '${_timeText(commit.createdAt)} · ${_actorLabel(commit.actor)} · '
-              '${commit.changeCount} 处变化',
-              style: theme.text.bodySmall,
-            ),
-            SizedBox(height: theme.space.md),
-            if (details.changes.isEmpty)
-              const Text('这次提交没有明细。')
-            else
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final change in details.changes)
-                        _changeTile(theme, change),
-                    ],
-                  ),
+      title: commit.action,
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${_timeText(commit.createdAt)} · ${_actorLabel(commit.actor)} · '
+            '${commit.changeCount} 处变化',
+            style: theme.text.bodySmall,
+          ),
+          SizedBox(height: theme.space.md),
+          if (details.changes.isEmpty)
+            const Text('这次提交没有明细。')
+          else
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final change in details.changes)
+                      _changeTile(theme, change),
+                  ],
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -543,39 +535,31 @@ class _DataVersionPageState extends State<DataVersionPage>
     final theme = context.zhixin;
     await showZhixinSheet<void>(
       context: context,
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          theme.space.page,
-          0,
-          theme.space.page,
-          theme.space.page,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('与当前版本比较', style: theme.text.titleMedium),
-            Text(
-              '新增 ${diff.insertCount} · 修改 ${diff.updateCount} · '
-              '删除 ${diff.deleteCount}',
-              style: theme.text.bodySmall,
-            ),
-            SizedBox(height: theme.space.md),
-            if (diff.isEmpty)
-              const Text('两个版本的业务数据一致。')
-            else
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final entry in diff.entries) _diffTile(theme, entry),
-                    ],
-                  ),
+      title: '与当前版本比较',
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '新增 ${diff.insertCount} · 修改 ${diff.updateCount} · '
+            '删除 ${diff.deleteCount}',
+            style: theme.text.bodySmall,
+          ),
+          SizedBox(height: theme.space.md),
+          if (diff.isEmpty)
+            const Text('两个版本的业务数据一致。')
+          else
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final entry in diff.entries) _diffTile(theme, entry),
+                  ],
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
