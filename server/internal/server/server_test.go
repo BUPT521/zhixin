@@ -77,12 +77,20 @@ func newHarnessWithStores(t *testing.T, env map[string]string, wrap func(*Stores
 		wrap(&stores)
 	}
 	// 管理后台的用例会从空目录录入来源和模型，再用普通客户端请求核对配置。
-	handler, err := build(t.Context(), cfg, stores, log, cfg.AdminToken != "")
+	// 装配同时登记一个停止后台任务、关闭测试服务器的清理：周期任务只随上下文
+	// 结束而退出，用例结束时不停下的话，它们会在后续用例运行期间写日志（例如
+	// 写进它们的日志缓冲），-race 下报成那些用例的数据竞争。
+	ctx, cancel := context.WithCancel(t.Context())
+	handler, err := build(ctx, cfg, stores, log, cfg.AdminToken != "")
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		cancel()
+		srv.Close()
+	})
 	return &harness{t: t, srv: srv, cfg: cfg, stores: stores}
 }
 
@@ -112,13 +120,65 @@ func mustBuildWith(t *testing.T, cfg config.Config, stores Stores, log *slog.Log
 // 竞争。handler 仍然可以继续处理请求，只是没有后台任务在跑。
 func buildAndQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
 	t.Helper()
+	handler, release := buildQuiet(t, cfg, stores, log)
+	release()
+	return handler
+}
+
+// buildQuiet 与 buildAndQuiet 相同，另外允许调用方决定什么时候撤销上下文：
+// 用例在撤销之后才能读日志缓冲，撤销之前请求照常处理。release 可以重复调用，
+// 用例在 t.Cleanup 里再调一次也没有影响。
+func buildQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) (handler http.Handler, release func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
+	released := false
+	release = func() {
+		if !released {
+			released = true
+			cancel()
+		}
+	}
+	t.Cleanup(release)
 	handler, err := Build(ctx, cfg, stores, log)
-	cancel()
 	if err != nil {
+		release()
 		t.Fatal(err)
 	}
-	return handler
+	return handler, release
+}
+
+// logBuffer 是可以给 Build 当日志目的地的缓冲：后台周期任务与用例主协程都会
+// 写它、读它，所以每次访问都加同一把锁，-race 不会把这种交错报成数据竞争。
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+// Log 返回写进这个缓冲的 logger，用例把它同时交给 Build 与它的存储。
+func (b *logBuffer) Log() *slog.Logger {
+	return slog.New(slog.NewTextHandler(b, nil))
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// backgroundQuiet 是撤销上下文之后等待后台写入停止的时长：对账任务可能已经进了
+// Reconcile、还停在它的第一句日志之前，撤销本身不会打断它，只有等它走完这一轮。
+const backgroundQuiet = 250 * time.Millisecond
+
+// quietAfter 撤销上下文并等后台任务走完，之后才允许读日志缓冲。
+func quietAfter(release func()) {
+	release()
+	time.Sleep(backgroundQuiet)
 }
 
 func (h *harness) do(method, path, token string, body io.Reader, hdr map[string]string) *http.Response {
@@ -648,9 +708,9 @@ func TestAccessLogRecordsRouteAndRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
+	var logs logBuffer
+	log := logs.Log()
+	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -659,6 +719,9 @@ func TestAccessLogRecordsRouteAndRequestID(t *testing.T) {
 		t.Fatalf("healthz: %d", rec.Code)
 	}
 	requestID := rec.Header().Get("X-Request-Id")
+	// 先撤销上下文，再读日志缓冲。撤销只是关闭 ctx.Done()，对账协程可能已经进了
+	// Reconcile、还停在它的第一句日志之前，所以这里再等一秒，让这一轮走完。
+	quietAfter(release)
 	line := logs.String()
 	for _, want := range []string{`route="GET /healthz"`, "status=200", "request_id=" + requestID} {
 		if !strings.Contains(line, want) {
@@ -678,9 +741,9 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
+	var logs logBuffer
+	log := logs.Log()
+	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
 	req := httptest.NewRequest(http.MethodDelete, "/v1/backups/abc", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -689,6 +752,7 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous delete: %d", rec.Code)
 	}
+	quietAfter(release)
 	line := logs.String()
 	if !strings.Contains(line, `route="DELETE /v1/backups/{id}"`) {
 		t.Fatalf("access log %q does not record the registered pattern", line)
@@ -710,9 +774,9 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
+	var logs logBuffer
+	log := logs.Log()
+	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
 
 	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
 	req := httptest.NewRequest(http.MethodGet, "/v1/sync/commits?since="+marker+"&limit=7", nil)
@@ -729,6 +793,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
+	quietAfter(release)
 	line := logs.String()
 	if strings.Contains(line, marker) {
 		t.Fatalf("访问日志记录了查询串、请求头或请求体：%s", line)
@@ -747,9 +812,9 @@ func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
+	var logs logBuffer
+	log := logs.Log()
+	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
 	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -764,6 +829,7 @@ func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	if got := rec.Header().Get("X-Request-Id"); got != p.RequestID {
 		t.Fatalf("problem request_id %q, header %q", p.RequestID, got)
 	}
+	quietAfter(release)
 	line := logs.String()
 	for _, want := range []string{"status=401", "request_id=" + p.RequestID} {
 		if !strings.Contains(line, want) {
@@ -863,8 +929,8 @@ func TestInternalErrorsAreProblems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
+	var logs logBuffer
+	log := logs.Log()
 	stores := MemoryStores(cfg, log)
 	stores.Sync = failingSyncStore{}
 	handler := mustBuild(t, cfg, stores, log)

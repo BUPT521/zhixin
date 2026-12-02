@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -130,7 +131,11 @@ func TestStartupRejectsEnabledRouteMissingPrices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(t.Context(), cfg, stores, log); err != nil {
+	// 这里没有读日志，但仍要撤销上下文：不撤销的话启动起的备份对账会一直留着，
+	// 在后续用例运行期间随时写日志。
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := Build(ctx, cfg, stores, log); err != nil {
 		t.Fatalf("Build with priced route: %v", err)
 	}
 }
