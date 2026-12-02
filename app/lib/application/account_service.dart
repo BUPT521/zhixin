@@ -117,7 +117,11 @@ class AccountService {
   final String _deviceName;
 
   /// 建服务端客户端的方式；测试注入进程内的假服务，生产留空。
-  final ServerClient Function(String baseUrl)? clientFactory;
+  final ServerClientFactory? clientFactory;
+
+  /// 按同一客户端工厂打开一个调用实例；不缓存到账号会话里。
+  ServerClient createClient(String baseUrl) =>
+      clientFactory?.call(baseUrl) ?? ServerClient(baseUrl: baseUrl);
 
   /// 同步状态被清掉之后的回调：退出登录、删除账号、清除云端与重设密码都会
   /// 调用。同步服务用它把库里的推送位置改成不阻塞并保留位置，重新登录同一
@@ -222,33 +226,36 @@ class AccountService {
     if (uri.hasQuery || uri.hasFragment) {
       throw const FormatException('服务地址不能包含查询参数或片段');
     }
-    final candidate =
-        clientFactory?.call(address) ?? ServerClient(baseUrl: address);
     try {
-      final ready = await candidate.ready();
-      if (!ready.ready || ready.schemaVersion == 0) {
-        throw const AccountConfigException('该地址没有可用的知新服务');
-      }
-      if (ready.schemaVersion != schemaVersion) {
-        throw AccountConfigException(
-          '该服务支持同步协议 ${ready.schemaVersion}，当前客户端使用 $schemaVersion',
-        );
-      }
-      final serverBackupSchema = ready.backupSchemaVersion;
-      if (backupSchemaVersion != null &&
-          serverBackupSchema != null &&
-          serverBackupSchema != backupSchemaVersion) {
-        throw AccountConfigException(
-          '该服务接受备份结构 $serverBackupSchema，当前客户端使用 $backupSchemaVersion',
-        );
-      }
+      await withServerClient(
+        address,
+        (candidate) async {
+          final ready = await candidate.ready();
+          if (!ready.ready || ready.schemaVersion == 0) {
+            throw const AccountConfigException('该地址没有可用的知新服务');
+          }
+          if (ready.schemaVersion != schemaVersion) {
+            throw AccountConfigException(
+              '该服务支持同步协议 ${ready.schemaVersion}，当前客户端使用 $schemaVersion',
+            );
+          }
+          final serverBackupSchema = ready.backupSchemaVersion;
+          if (backupSchemaVersion != null &&
+              serverBackupSchema != null &&
+              serverBackupSchema != backupSchemaVersion) {
+            throw AccountConfigException(
+              '该服务接受备份结构 $serverBackupSchema，当前客户端使用 $backupSchemaVersion',
+            );
+          }
+        },
+        clientFactory: clientFactory,
+        disposeProvided: true,
+      );
     } on FormatException {
       throw const AccountConfigException('该地址没有返回有效的知新服务就绪状态');
     } on ServerProblem catch (error) {
       if (error.code != 'offline') rethrow;
       throw AccountConfigException(error.userMessage);
-    } finally {
-      candidate.dispose();
     }
     if (!await developerMode()) {
       throw const AccountConfigException('请先开启开发者模式');
@@ -881,8 +888,7 @@ class AccountService {
   ServerClient _clientFor(String baseUrl) {
     final existing = _client;
     if (existing != null) return existing;
-    final created =
-        clientFactory?.call(baseUrl) ?? ServerClient(baseUrl: baseUrl);
+    final created = createClient(baseUrl);
     _client = created;
     return created;
   }

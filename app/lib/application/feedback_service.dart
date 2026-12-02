@@ -31,9 +31,6 @@ typedef FeedbackSubmitter = Future<ServerFeedbackReceipt> Function(
   FeedbackDraft draft,
 );
 
-/// 建服务端客户端的方式；测试注入进程内的假服务，生产留空。
-typedef FeedbackClientFactory = ServerClient Function(String baseUrl);
-
 class FeedbackService {
   FeedbackService({
     required this.serverBaseUrl,
@@ -44,26 +41,23 @@ class FeedbackService {
   /// 当前知新服务地址，登录与否都可用。
   final Future<String> Function() serverBaseUrl;
 
-  final FeedbackClientFactory? clientFactory;
+  final ServerClientFactory? clientFactory;
   final Duration timeout;
 
   /// 提交一条反馈；网络与格式问题原样抛出，由页面按 [ServerProblem] 说明。
   Future<ServerFeedbackReceipt> submit(FeedbackDraft draft) async {
     final baseUrl = await serverBaseUrl();
-    final client =
-        clientFactory?.call(baseUrl) ??
-        ServerClient(baseUrl: baseUrl, timeout: timeout);
-    try {
-      return await client.sendFeedback(
+    return withServerClient(
+      baseUrl,
+      (client) => client.sendFeedback(
         content: draft.content,
         contact: draft.contact,
         appVersion: draft.appVersion,
         platform: draft.platform,
         diagnostics: draft.diagnostics,
-      );
-    } finally {
-      // 注入的客户端归调用方管，自己建的用完就关。
-      if (clientFactory == null) client.dispose();
-    }
+      ),
+      clientFactory: clientFactory,
+      timeout: timeout,
+    );
   }
 }

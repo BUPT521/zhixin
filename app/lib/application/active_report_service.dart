@@ -19,11 +19,9 @@ class ActiveReportService {
     required this.crashLog,
     required this.appVersion,
     DateTime Function()? clock,
-    ServerClient Function(String baseUrl)? clientFactory,
+    this.clientFactory,
     this.retryDelay = const Duration(seconds: 3),
-  }) : _clock = clock ?? DateTime.now,
-       _clientFactory =
-           clientFactory ?? ((baseUrl) => ServerClient(baseUrl: baseUrl));
+  }) : _clock = clock ?? DateTime.now;
 
   final TelemetryStore store;
 
@@ -36,7 +34,7 @@ class ActiveReportService {
   final CrashLog crashLog;
   final String appVersion;
   final DateTime Function() _clock;
-  final ServerClient Function(String baseUrl) _clientFactory;
+  final ServerClientFactory? clientFactory;
 
   /// 失败之后重试一次之前的等待；测试传零，避免真的等。
   final Duration retryDelay;
@@ -53,13 +51,14 @@ class ActiveReportService {
       if (await signedIn()) return;
       final day = _dayOf(_clock());
       if (await store.lastReportDay() == day) return;
-      final client = _clientFactory(await serverBaseUrl());
-      try {
-        await _send(client, await store.installId());
-        await store.setLastReportDay(day);
-      } finally {
-        client.dispose();
-      }
+      final installId = await store.installId();
+      await withServerClient(
+        await serverBaseUrl(),
+        (client) => _send(client, installId),
+        clientFactory: clientFactory,
+        disposeProvided: true,
+      );
+      await store.setLastReportDay(day);
     } catch (error, stack) {
       crashLog.record(error, stack, kind: 'telemetry_report', report: false);
     }

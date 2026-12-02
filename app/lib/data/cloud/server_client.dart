@@ -10,6 +10,30 @@ import '../../domain/models/model_api_key.dart';
 import '../../domain/models/quota_purchase.dart';
 import '../../domain/models/server_models.dart';
 
+/// 创建服务端客户端的工厂类型；生产默认构造 [ServerClient]，测试可注入假服务。
+typedef ServerClientFactory = ServerClient Function(String baseUrl);
+
+/// 使用一个临时 [ServerClient] 执行单次请求并在结束时关闭；由调用方注入的客户端
+/// 默认由调用方管理生命周期，[disposeProvided] 为真时同样关闭。
+Future<T> withServerClient<T>(
+  String baseUrl,
+  Future<T> Function(ServerClient client) action, {
+  ServerClientFactory? clientFactory,
+  Duration timeout = const Duration(seconds: 30),
+  bool disposeProvided = false,
+}) async {
+  final client =
+      clientFactory?.call(baseUrl) ??
+      ServerClient(baseUrl: baseUrl, timeout: timeout);
+  try {
+    return await action(client);
+  } finally {
+    if (clientFactory == null || disposeProvided) {
+      client.dispose();
+    }
+  }
+}
+
 /// 自建 API 服务的最小客户端：只拼 HTTP、解 JSON 与把错误统一成
 /// [ServerProblem]，令牌的保存、刷新与重试由账号服务负责。
 ///

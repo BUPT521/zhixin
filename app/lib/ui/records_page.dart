@@ -25,6 +25,7 @@ import 'live_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import 'question_capture_button.dart';
+import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_chip.dart';
 import 'zhixin_dialog.dart';
@@ -85,7 +86,7 @@ class RecordsPage extends StatefulWidget {
 }
 
 class _RecordsPageState extends State<RecordsPage>
-    with DataVersionWatcher<RecordsPage> {
+    with DataVersionWatcher<RecordsPage>, TabAwareState<RecordsPage> {
   final GlobalKey<MaterialListState> _materialsKey =
       GlobalKey<MaterialListState>();
   final TextEditingController _searchHint = TextEditingController();
@@ -125,10 +126,14 @@ class _RecordsPageState extends State<RecordsPage>
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
   String? _notice;
 
-  bool get _active => widget.activeTab.value == widget.tabIndex;
+  @override
+  ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
-  /// 当前栏，或者底栏已经放行预读：两种情况都可以开始订阅。
-  bool get _shouldRead => _active || (widget.preload?.value ?? false);
+  @override
+  int get tabIndex => widget.tabIndex;
+
+  @override
+  ValueListenable<bool>? get tabPreloadListenable => widget.preload;
 
   /// 屏幕上正在显示的记录：第一页在前，继续读取的页去重之后接在后面。
   List<ConversationRecord> get _records {
@@ -155,8 +160,6 @@ class _RecordsPageState extends State<RecordsPage>
   void initState() {
     super.initState();
     _seenRequest = widget.request.value.sequence;
-    widget.activeTab.addListener(_onActiveChanged);
-    widget.preload?.addListener(_onPreload);
     widget.request.addListener(_onRequestChanged);
   }
 
@@ -169,20 +172,12 @@ class _RecordsPageState extends State<RecordsPage>
     watchDataVersion(AppScope.of(context).dataVersion);
     // 未显示的页面等底栏放行预读再订阅，不和首页的首读抢；切到记录时
     // 还没放行的，当场开始。材料页签同时建好，切过去直接是内容。
-    if (_shouldRead) _ensurePreloaded(notify: false);
+    if (shouldReadTab) _ensurePreloaded(notify: false);
   }
 
   @override
   void didUpdateWidget(covariant RecordsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.activeTab != widget.activeTab) {
-      oldWidget.activeTab.removeListener(_onActiveChanged);
-      widget.activeTab.addListener(_onActiveChanged);
-    }
-    if (oldWidget.preload != widget.preload) {
-      oldWidget.preload?.removeListener(_onPreload);
-      widget.preload?.addListener(_onPreload);
-    }
     if (oldWidget.request != widget.request) {
       oldWidget.request.removeListener(_onRequestChanged);
       widget.request.addListener(_onRequestChanged);
@@ -191,8 +186,6 @@ class _RecordsPageState extends State<RecordsPage>
 
   @override
   void dispose() {
-    widget.activeTab.removeListener(_onActiveChanged);
-    widget.preload?.removeListener(_onPreload);
     widget.request.removeListener(_onRequestChanged);
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
     _searchHint.dispose();
@@ -244,8 +237,8 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   /// 切到这一栏时接着订阅；常驻页签的内容不重读。
-  void _onActiveChanged() {
-    if (!mounted || !_active) return;
+  @override
+  void onTabBecameActive() {
     _ensurePreloaded();
     // 期间可能改过截止小时，切回来按当前口径重排一次分组。
     setState(() {});
@@ -253,7 +246,7 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   @override
-  bool get dataVersionActive => _active;
+  bool get dataVersionActive => isTabActive;
 
   /// 截止小时变化与撤销之后换掉分组口径；列表数据由订阅重读，这里只重画分组。
   @override
@@ -261,8 +254,9 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 底栏放行预读：还没订阅的话现在在后台订阅第一页，材料页签一并建好，
   /// 两个页签第一次切过去都是内容。
-  void _onPreload() {
-    if (!mounted || !_shouldRead) return;
+  @override
+  void onTabPreloadReady() {
+    if (!shouldReadTab) return;
     _ensurePreloaded();
   }
 
@@ -296,7 +290,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 生成开始或结束时重画记录；消息数与摘要等下次读取列表时更新。
   void _onGeneratingChanged() {
-    if (!mounted || !_active) return;
+    if (!mounted || !isTabActive) return;
     setState(() {});
   }
 

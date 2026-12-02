@@ -22,6 +22,7 @@ import 'failure_feedback.dart';
 import 'format.dart';
 import 'live_view.dart';
 import 'navigation.dart';
+import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
@@ -57,7 +58,7 @@ class NowPage extends StatefulWidget {
   State<NowPage> createState() => _NowPageState();
 }
 
-class _NowPageState extends State<NowPage> {
+class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   final _input = TextEditingController();
   bool _opening = false;
 
@@ -72,13 +73,11 @@ class _NowPageState extends State<NowPage> {
   /// 首读只通知一次；底栏据此放行其余三栏的预读。
   bool _firstReadReported = false;
 
-  bool get _active => widget.activeTab.value == widget.tabIndex;
+  @override
+  ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
   @override
-  void initState() {
-    super.initState();
-    widget.activeTab.addListener(_onActiveChanged);
-  }
+  int get tabIndex => widget.tabIndex;
 
   @override
   void didChangeDependencies() {
@@ -86,21 +85,11 @@ class _NowPageState extends State<NowPage> {
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
     DiscussionActivity.generating.addListener(_onGeneratingChanged);
     // 未显示的页面不提前订阅，也不在后台读；切到首页时再开始。
-    if (_stream == null && _active) _stream = _createStream();
-  }
-
-  @override
-  void didUpdateWidget(covariant NowPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.activeTab != widget.activeTab) {
-      oldWidget.activeTab.removeListener(_onActiveChanged);
-      widget.activeTab.addListener(_onActiveChanged);
-    }
+    if (_stream == null && isTabActive) _stream = _createStream();
   }
 
   @override
   void dispose() {
-    widget.activeTab.removeListener(_onActiveChanged);
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
     _input.dispose();
     super.dispose();
@@ -141,14 +130,14 @@ class _NowPageState extends State<NowPage> {
   }
 
   /// 切到这一栏时接着订阅；已经有的订阅常驻，切回来不重新读。
-  void _onActiveChanged() {
-    if (!mounted || !_active) return;
+  @override
+  void onTabBecameActive() {
     if (_stream == null) setState(() => _stream = _createStream());
   }
 
   /// 生成开始或结束时重画卡片；消息数与摘要随订阅更新。
   void _onGeneratingChanged() {
-    if (!mounted || !_active) return;
+    if (!mounted || !isTabActive) return;
     setState(() {});
   }
 

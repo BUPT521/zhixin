@@ -685,9 +685,12 @@ class AppComposition {
       serverBaseUrl: account.serverBaseUrl,
       crashLog: crashLog,
       appVersion: appVersion,
-      clientFactory: serverClientFactory,
+      clientFactory: account.createClient,
     );
-    _feedbackService = FeedbackService(serverBaseUrl: account.serverBaseUrl);
+    _feedbackService = FeedbackService(
+      serverBaseUrl: account.serverBaseUrl,
+      clientFactory: serverClientFactory == null ? null : account.createClient,
+    );
     _updateCheckService =
         updates ??
         UpdateCheckService(

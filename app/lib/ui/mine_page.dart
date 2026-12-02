@@ -17,6 +17,7 @@ import 'cloud_sync_prompts.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'navigation.dart';
+import 'tab_aware_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
@@ -46,7 +47,7 @@ class MinePage extends StatefulWidget {
   State<MinePage> createState() => _MinePageState();
 }
 
-class _MinePageState extends State<MinePage> {
+class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   AccountSnapshot? _account;
   SyncStatus? _sync;
   ServerQuota? _quota;
@@ -63,53 +64,33 @@ class _MinePageState extends State<MinePage> {
   String? _notice;
   bool _failed = false;
 
-  bool get _active => widget.activeTab.value == widget.tabIndex;
+  @override
+  ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
   @override
-  void initState() {
-    super.initState();
-    widget.activeTab.addListener(_onActiveChanged);
-    widget.preload?.addListener(_onPreload);
-  }
+  int get tabIndex => widget.tabIndex;
+
+  @override
+  ValueListenable<bool>? get tabPreloadListenable => widget.preload;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 未显示的页面等底栏放行预读再读；切到“我的”时还没放行的，当场读。
     // 预读与切栏读同一份内容，额度也一起读好，切过来不再看到“正在读取”。
-    if (!_loaded && (_active || (widget.preload?.value ?? false))) {
+    if (!_loaded && shouldReadTab) {
       _load();
     }
   }
 
-  @override
-  void didUpdateWidget(covariant MinePage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.activeTab != widget.activeTab) {
-      oldWidget.activeTab.removeListener(_onActiveChanged);
-      widget.activeTab.addListener(_onActiveChanged);
-    }
-    if (oldWidget.preload != widget.preload) {
-      oldWidget.preload?.removeListener(_onPreload);
-      widget.preload?.addListener(_onPreload);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.activeTab.removeListener(_onActiveChanged);
-    widget.preload?.removeListener(_onPreload);
-    super.dispose();
-  }
-
   /// 登录状态与同步状态没有订阅：每次切回这一栏都重读一次。
-  void _onActiveChanged() {
-    if (_active) _load();
-  }
+  @override
+  void onTabBecameActive() => _load();
 
   /// 预读与切栏读同一份内容：登录状态、同步状态与今日额度一起读好。
-  void _onPreload() {
-    if (!mounted || _loaded || _active) return;
+  @override
+  void onTabPreloadReady() {
+    if (_loaded || isTabActive) return;
     if (widget.preload?.value ?? false) _load();
   }
 

@@ -17,6 +17,7 @@ import 'navigation.dart';
 import 'plan_actions.dart';
 import 'plan_goals_tab.dart';
 import 'plan_items_tab.dart';
+import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_segmented.dart';
@@ -69,7 +70,7 @@ class PlanPage extends StatefulWidget {
   State<PlanPage> createState() => _PlanPageState();
 }
 
-class _PlanPageState extends State<PlanPage> {
+class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   Stream<PlanOverview>? _stream;
   String? _error;
 
@@ -81,10 +82,14 @@ class _PlanPageState extends State<PlanPage> {
   bool _openedInitial = false;
   int _tab = 0;
 
-  bool get _active =>
-      widget.activeTab == null || widget.activeTab!.value == widget.tabIndex;
+  @override
+  ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
-  bool get _shouldRead => _active || (widget.preload?.value ?? false);
+  @override
+  int get tabIndex => widget.tabIndex;
+
+  @override
+  ValueListenable<bool>? get tabPreloadListenable => widget.preload;
 
   /// 本地写入失败时给一句可行动的说明；异常本身进本机诊断记录。
   void _reportFailure(
@@ -111,39 +116,27 @@ class _PlanPageState extends State<PlanPage> {
   @override
   void initState() {
     super.initState();
-    widget.activeTab?.addListener(_onActiveChanged);
-    widget.preload?.addListener(_onActiveChanged);
     widget.request?.addListener(_onRequestChanged);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_shouldRead) _stream ??= _watchOverview();
+    if (shouldReadTab) _stream ??= _watchOverview();
   }
 
   @override
   void didUpdateWidget(covariant PlanPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.activeTab != widget.activeTab) {
-      oldWidget.activeTab?.removeListener(_onActiveChanged);
-      widget.activeTab?.addListener(_onActiveChanged);
-    }
-    if (oldWidget.preload != widget.preload) {
-      oldWidget.preload?.removeListener(_onActiveChanged);
-      widget.preload?.addListener(_onActiveChanged);
-    }
     if (oldWidget.request != widget.request) {
       oldWidget.request?.removeListener(_onRequestChanged);
       widget.request?.addListener(_onRequestChanged);
     }
-    if (_shouldRead) _stream ??= _watchOverview();
+    if (shouldReadTab) _stream ??= _watchOverview();
   }
 
   @override
   void dispose() {
-    widget.activeTab?.removeListener(_onActiveChanged);
-    widget.preload?.removeListener(_onActiveChanged);
     widget.request?.removeListener(_onRequestChanged);
     _searchHint.dispose();
     super.dispose();
@@ -214,14 +207,20 @@ class _PlanPageState extends State<PlanPage> {
     unawaited(_openInitial(overview));
   }
 
-  void _onActiveChanged() {
-    if (!mounted || !_shouldRead) return;
+  @override
+  void onTabBecameActive() => _ensureOverviewStream();
+
+  @override
+  void onTabPreloadReady() => _ensureOverviewStream();
+
+  void _ensureOverviewStream() {
+    if (!mounted || !shouldReadTab) return;
     setState(() => _stream ??= _watchOverview());
   }
 
   void _onRequestChanged() {
     setState(() => _tab = 0);
-    _onActiveChanged();
+    _ensureOverviewStream();
   }
 
   /// 已完成列表里可能读到的事项目前不在这一份数据里：先查已读到的，再补读。
@@ -355,7 +354,7 @@ class _PlanPageState extends State<PlanPage> {
                   child: PlanItemsTab(
                     week: overview,
                     actions: actions,
-                    visible: _active && _tab == 0,
+                    visible: isTabActive && _tab == 0,
                   ),
                 ),
                 Padding(
