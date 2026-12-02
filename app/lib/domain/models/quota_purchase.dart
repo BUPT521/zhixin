@@ -62,7 +62,7 @@ class QuotaPurchaseOverview {
   const QuotaPurchaseOverview({
     required this.balancePoints,
     this.balanceUnavailable = false,
-    this.tokensPerPoint,
+    this.microYuanPerPoint,
     this.product,
     this.latestPurchase,
   });
@@ -74,9 +74,9 @@ class QuotaPurchaseOverview {
   /// 界面提示“暂时查不到余额”，商品与档位照常显示（ADR-0073）。
   final bool balanceUnavailable;
 
-  /// 一个积分覆盖的计费 token 数，用来把积分换算成 token；旧版服务端不返回时为
-  /// null，这时界面只显示积分，不做换算。
-  final int? tokensPerPoint;
+  /// 一个积分覆盖的成本微元数，用来把档位折算成可用天数；旧版服务端不返回时为
+  /// null，此时界面只显示积分，不做天数换算。
+  final int? microYuanPerPoint;
   final QuotaPurchaseProduct? product;
 
   /// 最近一次仍然可用、没有过期的购买入口；服务端只回 ready 且未过期的一张。

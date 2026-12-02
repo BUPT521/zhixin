@@ -1,18 +1,18 @@
 import 'format.dart';
 
 /// 分用途列出已结算用量。两类都折成积分并保留一位小数，避免各自取整之后与
-/// 合计差一分；旧版服务端不返回折算比例时退回计费 token。
+/// 合计差一分；缺少折算比例时退回成本微元。
 String modelUsageText({
-  required int chatTokens,
-  required int embeddingTokens,
-  int? tokensPerPoint,
+  required int chatMicroYuan,
+  required int embeddingMicroYuan,
+  int? microYuanPerPoint,
 }) {
-  final ratio = tokensPerPoint;
+  final ratio = microYuanPerPoint;
   if (ratio == null || ratio <= 0) {
-    return '聊天 ${groupDigits(chatTokens)} · 嵌入 ${groupDigits(embeddingTokens)} 计费 token';
+    return '聊天 ${groupDigits(chatMicroYuan)} · 嵌入 ${groupDigits(embeddingMicroYuan)} 微元';
   }
-  String points(int tokens) => (tokens / ratio).toStringAsFixed(1);
-  return '聊天 ${points(chatTokens)} 分 · 嵌入 ${points(embeddingTokens)} 分';
+  String points(int microYuan) => (microYuan / ratio).toStringAsFixed(1);
+  return '聊天 ${points(chatMicroYuan)} 分 · 嵌入 ${points(embeddingMicroYuan)} 分';
 }
 
 /// 购买积分的当日视图：今天已经从积分扣了多少、余额副本里还剩多少。

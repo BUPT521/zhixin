@@ -783,7 +783,7 @@ void main() {
             jsonEncode({
               'balance_points': 0,
               'balance_unavailable': true,
-              'tokens_per_point': 1000,
+              'micro_yuan_per_point': 2000,
               'product': {
                 'capability_status': 'ENABLED',
                 'billing_mode': 'QUANTITY',
@@ -813,7 +813,7 @@ void main() {
       final overview = await client.quotaPurchases('token');
       expect(overview.balanceUnavailable, isTrue);
       expect(overview.balancePoints, 0);
-      expect(overview.tokensPerPoint, 1000);
+      expect(overview.microYuanPerPoint, 2000);
       expect(overview.product!.options.single.skuId, 'sku-1');
       expect(overview.latestPurchase!.purchaseUrl, 'https://example.test/pay');
     });
@@ -823,7 +823,7 @@ void main() {
         baseUrl: 'http://server.test',
         httpClient: MockClient(
           (request) async => http.Response(
-            jsonEncode({'balance_points': 30, 'tokens_per_point': 1000}),
+            jsonEncode({'balance_points': 30, 'micro_yuan_per_point': 2000}),
             200,
             headers: {'content-type': 'application/json'},
           ),

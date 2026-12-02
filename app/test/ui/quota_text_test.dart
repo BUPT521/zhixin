@@ -5,18 +5,18 @@ void main() {
   test('分开显示两种模型的已结算积分', () {
     expect(
       modelUsageText(
-        chatTokens: 12345,
-        embeddingTokens: 6789,
-        tokensPerPoint: 10000,
+        chatMicroYuan: 2400,
+        embeddingMicroYuan: 1400,
+        microYuanPerPoint: 2000,
       ),
       '聊天 1.2 分 · 嵌入 0.7 分',
     );
   });
 
-  test('旧版服务端没有折算比例时退回计费 token', () {
+  test('缺少折算比例时退回成本微元', () {
     expect(
-      modelUsageText(chatTokens: 12345, embeddingTokens: 6789),
-      '聊天 12,345 · 嵌入 6,789 计费 token',
+      modelUsageText(chatMicroYuan: 12345, embeddingMicroYuan: 6789),
+      '聊天 12,345 · 嵌入 6,789 微元',
     );
   });
 

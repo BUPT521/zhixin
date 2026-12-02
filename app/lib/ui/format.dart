@@ -33,41 +33,32 @@ String monthDayRange(DateTime start, DateTime end) =>
 
 String dateText(DateTime? date) => date == null ? '未定' : formatDate(date);
 
-/// 计费 token 的简写：一万以上用“万”，一亿以上用“亿”，其余保留千位分隔。
-///
-/// 积分折算与每日额度都是大数，界面写“100 万”比“1000000”好读，换算口径见
-/// [ADR-0068](../../docs/adr/0068-聊天积分包的档位与价格.md)。
-String tokenAmount(int tokens) {
-  final value = tokens.abs();
-  if (value >= 100000000) return '${_trimZero(tokens / 100000000)} 亿';
-  if (value >= 10000) return '${_trimZero(tokens / 10000)} 万';
-  return _group(tokens);
-}
-
 /// 按每日免费额度算出的天数：十以下保留一位小数，十以上取整。
 String quotaDays(double days) {
   if (days >= 10) return days.round().toString();
   return _trimZero(days);
 }
 
-/// 整数加千位分隔；积分这类不换算成万的数量用它。
+/// 整数加千位分隔；积分和回退展示的数量用它。
 String groupDigits(int value) => _group(value);
 
-/// 把计费 token 换算成积分，向上取整：服务端核销按同一口径取整（ADR-0068）。
+/// 把成本微元换算成积分，向上取整：服务端核销按同一口径取整（ADR-0068、ADR-0072）。
 ///
-/// 比例缺失或不是正数时返回 0，调用方据此退回按 token 显示。
-int quotaPoints(int tokens, int? tokensPerPoint) {
-  if (tokens <= 0 || tokensPerPoint == null || tokensPerPoint <= 0) return 0;
-  return (tokens + tokensPerPoint - 1) ~/ tokensPerPoint;
+/// 比例缺失或不是正数时返回 0，调用方据此退回按微元显示。
+int quotaPoints(int microYuan, int? microYuanPerPoint) {
+  if (microYuan <= 0 || microYuanPerPoint == null || microYuanPerPoint <= 0) {
+    return 0;
+  }
+  return (microYuan + microYuanPerPoint - 1) ~/ microYuanPerPoint;
 }
 
 /// 把每日免费额度换算成积分，向下取整：额度只有凑满一整份积分才算数，向上取整会
-/// 和核销对不上——额度 25,000、一个积分 10,000 计费 token 时，当天用满 25,000 只
-/// 扣两个积分，页面却把额度写成 3 积分，同时又说“已扣 1 分”。用量一侧仍按向上
-/// 取整，见 [quotaPoints]。
-int freeQuotaPoints(int tokens, int? tokensPerPoint) {
-  if (tokens <= 0 || tokensPerPoint == null || tokensPerPoint <= 0) return 0;
-  return tokens ~/ tokensPerPoint;
+/// 和核销对不上。用量一侧仍按向上取整，见 [quotaPoints]。
+int freeQuotaPoints(int microYuan, int? microYuanPerPoint) {
+  if (microYuan <= 0 || microYuanPerPoint == null || microYuanPerPoint <= 0) {
+    return 0;
+  }
+  return microYuan ~/ microYuanPerPoint;
 }
 
 String _trimZero(double value) {

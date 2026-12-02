@@ -688,7 +688,7 @@ class ServerClient {
     return QuotaPurchaseOverview(
       balancePoints: (json['balance_points'] as num?)?.toInt() ?? 0,
       balanceUnavailable: json['balance_unavailable'] == true,
-      tokensPerPoint: (json['tokens_per_point'] as num?)?.toInt(),
+      microYuanPerPoint: (json['micro_yuan_per_point'] as num?)?.toInt(),
       product: product == null ? null : _quotaProduct(product),
       latestPurchase: latest == null ? null : _quotaLink(latest),
     );

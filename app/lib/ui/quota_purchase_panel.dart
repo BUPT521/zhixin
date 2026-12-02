@@ -25,15 +25,15 @@ class QuotaPurchasePanel extends StatefulWidget {
     required this.account,
     required this.enabled,
     required this.onPaid,
-    this.dailyTokens,
+    this.dailyMicroYuan,
     super.key,
   });
 
   final AccountService account;
   final bool enabled;
 
-  /// 聊天每天免费额度的计费 token 数，用来把档位换算成天数；额度读不到时为 null。
-  final int? dailyTokens;
+  /// 每天免费额度的成本微元数，用来把档位折算成天数；额度读不到时为 null。
+  final int? dailyMicroYuan;
 
   /// 余额变多之后回调，让账号页刷新今日额度。
   final Future<void> Function() onPaid;
@@ -390,23 +390,21 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
       return const SizedBox.shrink();
     }
     final enabled = !_purchase.busy && widget.enabled && !_purchase.cooling;
-    final tokensPerPoint = purchases.tokensPerPoint;
-    final ratio = tokensPerPoint != null && tokensPerPoint > 0
-        ? tokensPerPoint
+    final microYuanPerPoint = purchases.microYuanPerPoint;
+    final ratio = microYuanPerPoint != null && microYuanPerPoint > 0
+        ? microYuanPerPoint
         : null;
-    final daily = widget.dailyTokens;
+    final daily = widget.dailyMicroYuan;
     final latest = _purchase.latestLink();
     final retry = _retryAction;
-    // 换算口径见 ADR-0068：一个积分覆盖 ratio 个计费 token，免费额度也按计费
-    // token 计。额度读不到时只说明比例，不猜每天有多少。
+    // 客户端只向用户展示积分与天数，不透出上游渠道的成本微元数（ADR-0072）。
     String? legend;
     if (ratio != null) {
-      legend = '1 积分 = ${tokenAmount(ratio)} 计费 token';
+      legend = '不同模型按实际成本折算成统一积分，聊天与嵌入共用购买积分。';
       if (daily != null && daily > 0) {
         legend =
-            '1 积分 = ${tokenAmount(ratio)} 计费 token；'
-            '今天的免费额度是 ${tokenAmount(daily)} 计费 token，'
-            '约 ${groupDigits(quotaPoints(daily, ratio))} 积分。';
+            '今天的免费额度约合 ${groupDigits(freeQuotaPoints(daily, ratio))} 积分；'
+            '聊天与嵌入共用每日免费额度与购买积分，不同模型按实际成本折算。';
       }
     }
     // 一张卡片从余额说到档位：余额与刷新在上，档位各占一行、价格与积分只写一次，
@@ -613,11 +611,10 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     );
   }
 
-  /// 一档积分的换算：按服务端给的比例换成计费 token，有每日额度时再给出天数。
-  String _conversion(int tokens, int? dailyTokens) {
-    final base = '约 ${tokenAmount(tokens)}计费 token';
-    if (dailyTokens == null || dailyTokens <= 0) return base;
-    return '$base，折合 ${quotaDays(tokens / dailyTokens)} 天的免费额度';
+  /// 一档积分按当前免费额度折算可用天数；缺少每日额度时不显示微元明细。
+  String? _conversion(int costMicroYuan, int? dailyMicroYuan) {
+    if (dailyMicroYuan == null || dailyMicroYuan <= 0) return null;
+    return '按当前免费额度折合 ${quotaDays(costMicroYuan / dailyMicroYuan)} 天用量';
   }
 
   /// 商品不可售时说明原因。已下架与已归档只停新增购买，已有积分照常使用。

@@ -221,7 +221,7 @@ class FakeServer {
   final List<String> embeddingTokens = [];
 
   /// 嵌入当天已用；假服务端按输入字数累计。
-  int embeddingUsedTokens = 0;
+  int embeddingUsedMicroYuan = 0;
 
   /// 打开之后嵌入请求一律返回 429 quota_exceeded。
   bool embeddingQuotaExceeded = false;
@@ -739,9 +739,10 @@ class FakeServer {
     if (path == '/v1/llm/quota') {
       return _json(200, {
         'day': '2026-11-17',
-        'used_tokens': embeddingUsedTokens,
-        'daily_tokens': 400000,
-        'embedding_used_tokens': embeddingUsedTokens,
+        'used_micro_yuan': embeddingUsedMicroYuan,
+        'daily_micro_yuan': 80000,
+        'embedding_used_micro_yuan': embeddingUsedMicroYuan,
+        'micro_yuan_per_point': 2000,
       });
     }
     if (path == '/v1/llm/models') {
@@ -769,7 +770,7 @@ class FakeServer {
       if (embeddingQuotaExceeded) return _problem(429, 'quota_exceeded');
       final input = body['input'];
       final texts = input is String ? [input] : (input as List).cast<String>();
-      embeddingUsedTokens += texts.fold(0, (sum, text) => sum + text.length);
+      embeddingUsedMicroYuan += texts.fold(0, (sum, text) => sum + text.length);
       return _json(200, {
         'object': 'list',
         'model': body['model'],

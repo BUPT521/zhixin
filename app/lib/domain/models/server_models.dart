@@ -655,26 +655,27 @@ class BackupDownload {
 class ServerQuota {
   const ServerQuota({
     required this.day,
-    required this.usedTokens,
-    required this.dailyTokens,
-    this.embeddingUsedTokens = 0,
-    this.tokensPerPoint,
+    required this.usedMicroYuan,
+    required this.dailyMicroYuan,
+    this.embeddingUsedMicroYuan = 0,
+    this.microYuanPerPoint,
     this.chargedPoints,
     this.remainingPoints,
   });
 
   factory ServerQuota.fromJson(Map<String, Object?> json) => ServerQuota(
     day: json['day'] as String? ?? '',
-    usedTokens: (json['used_tokens'] as num?)?.toInt() ?? 0,
-    dailyTokens: (json['daily_tokens'] as num?)?.toInt() ?? 0,
-    embeddingUsedTokens: (json['embedding_used_tokens'] as num?)?.toInt() ?? 0,
-    tokensPerPoint: _ratio(json['tokens_per_point']),
+    usedMicroYuan: (json['used_micro_yuan'] as num?)?.toInt() ?? 0,
+    dailyMicroYuan: (json['daily_micro_yuan'] as num?)?.toInt() ?? 0,
+    embeddingUsedMicroYuan:
+        (json['embedding_used_micro_yuan'] as num?)?.toInt() ?? 0,
+    microYuanPerPoint: _ratio(json['micro_yuan_per_point']),
     // 没有开通收款时服务端不回这两项，界面不显示积分那一行。
     chargedPoints: _points(json['charged_points']),
     remainingPoints: _points(json['remaining_points']),
   );
 
-  /// 比例缺失或不是正数时按缺失处理，界面退回按 token 显示，不显示成 0 积分。
+  /// 比例缺失或不是正数时按缺失处理，界面退回按微元显示，不显示成 0 积分。
   static int? _ratio(Object? value) {
     final number = (value as num?)?.toInt();
     return number != null && number > 0 ? number : null;
@@ -685,18 +686,18 @@ class ServerQuota {
 
   final String day;
 
-  /// 两类模型的当日已用合计与每日共享额度，按计费 token 计；界面按 [tokensPerPoint] 折成积分。
+  /// 两类模型的当日已用合计与每日共享额度，按成本微元计；界面按 [microYuanPerPoint] 折成积分。
   /// 已用不含还在途的请求，服务端结算之后才算进来。
-  final int usedTokens;
-  final int dailyTokens;
+  final int usedMicroYuan;
+  final int dailyMicroYuan;
 
-  /// 嵌入当天已结算的计费 token。
-  final int embeddingUsedTokens;
+  /// 嵌入当天已结算的成本微元。
+  final int embeddingUsedMicroYuan;
 
-  int get chatUsedTokens => usedTokens - embeddingUsedTokens;
+  int get chatUsedMicroYuan => usedMicroYuan - embeddingUsedMicroYuan;
 
-  /// 一个积分覆盖的计费 token 数；旧版服务端不返回时为 null，这时界面只显示 token。
-  final int? tokensPerPoint;
+  /// 一个积分覆盖的成本微元数；缺失时为 null，这时界面退回按微元显示。
+  final int? microYuanPerPoint;
 
   /// 当天已经核销成功的积分与余额副本里还可以使用的积分；没有开通收款时为 null。
   final int? chargedPoints;
