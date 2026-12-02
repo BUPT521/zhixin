@@ -1,0 +1,64 @@
+name: 服务端检查与测试
+
+# 由 ci.yml 与 deploy-server.yml 共用，确保日常 CI 与自动部署执行同一套
+# 格式、模块整洁、静态检查、生成物比对与 PostgreSQL 竞态测试（ADR-0015、ADR-0032）。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: 服务端检查与测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: zhixin_test
+          POSTGRES_DB: zhixin_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U zhixin_test -d zhixin_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go mod tidy -diff
+      - run: go vet ./...
+
+      # 生成代码与客户端 drift 一样提交入库；重新生成后比对，避免契约或查询改了
+      # 却没更新生成文件（ADR-0015、ADR-0032）。两个生成器都只作开发期工具，
+      # 版本钉在这里。
+      - name: 核对 sqlc 生成
+        run: |
+          go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
+          git diff --exit-code -- internal/store/db
+          test -z "$(git status --porcelain -- internal/store/db)"
+
+      - name: 核对契约生成
+        run: |
+          go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.2 \
+            -config api/cfg.yaml api/openapi.yaml
+          git diff --exit-code -- internal/api
+          test -z "$(git status --porcelain -- internal/api)"
+
+      - run: go test -race ./...
+        env:
+          ZHIXIN_TEST_DATABASE_URL: postgresql://zhixin_test@localhost:${{ job.services.postgres.ports[5432] }}/zhixin_test?sslmode=disable

@@ -1,0 +1,105 @@
+name: 客户端检查与测试
+
+# 由 ci.yml 与 release.yml 共用，确保日常检查与发版前门禁执行同一套生成核对、
+# 格式、静态分析与单元测试；Flutter 版本从 ci.yml 的 FLUTTER_VERSION 读取。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: 静态检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: 读取 Flutter 版本
+        id: flutter-version
+        working-directory: .
+        run: |
+          version=$(sed -n "s/^  FLUTTER_VERSION: *'\([^']*\)'.*/\1/p" .github/workflows/ci.yml)
+          if [ -z "$version" ]; then
+            echo "::error::未能从 .github/workflows/ci.yml 读取 FLUTTER_VERSION"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ steps.flutter-version.outputs.version }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # 生成结果随源文件提交，这里重新生成后比对，避免表结构或查询改了却没更新
+      # app_database.g.dart 与 .drift 的生成结果（CONTRIBUTING 第 7 节）。
+      - run: dart run build_runner build
+      - run: git diff --exit-code
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+
+  test:
+    name: 单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: 读取 Flutter 版本
+        id: flutter-version
+        working-directory: .
+        run: |
+          version=$(sed -n "s/^  FLUTTER_VERSION: *'\([^']*\)'.*/\1/p" .github/workflows/ci.yml)
+          if [ -z "$version" ]; then
+            echo "::error::未能从 .github/workflows/ci.yml 读取 FLUTTER_VERSION"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ steps.flutter-version.outputs.version }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # zvec 的 C 库不随 Dart 包发布：测试前下载预编译包，按 SHA-256 校验后解压，
+      # 让测试通过 ZVEC_LIBRARY_PATH 加载它（ADR-0022 实施方案第 7 节）。
+      # 缓存下载目录，命中时省掉 40 MB 下载与 GitHub Releases 偶发的 504。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/zvec-dart
+          key: zvec-sdk-${{ runner.os }}-0.8.0
+
+      - name: 下载并校验 zvec C 库
+        run: |
+          set -euo pipefail
+          VERSION=0.8.0
+          SHA=bc7097a293ec1677ac84c46e76afef880359766cd1e1cdf2494ef669237b134a
+          CACHE="$HOME/.cache/zvec-dart"
+          ARCHIVE="$CACHE/zvec-sdk-linux-amd64-$VERSION.tar.gz"
+          SDK_DIR="$CACHE/linux-amd64-$VERSION"
+          mkdir -p "$CACHE"
+          if [ ! -f "$ARCHIVE" ] || ! echo "$SHA  $ARCHIVE" | sha256sum -c - >/dev/null 2>&1; then
+            curl --fail --location --retry 3 \
+              --output "$ARCHIVE" \
+              "https://github.com/alibaba/zvec/releases/download/v$VERSION/zvec-sdk-linux-amd64.tar.gz"
+          fi
+          echo "$SHA  $ARCHIVE" | sha256sum -c -
+          rm -rf "$SDK_DIR"
+          mkdir -p "$SDK_DIR"
+          tar -xzf "$ARCHIVE" -C "$SDK_DIR"
+          echo "ZVEC_LIBRARY_PATH=$SDK_DIR/lib/libzvec_c_api.so" >> "$GITHUB_ENV"
+
+      - run: flutter test
