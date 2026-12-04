@@ -60,6 +60,7 @@ void main() {
     final target = find.bySemanticsLabel('移除图片');
     expect(target, findsOneWidget);
     expect(tester.getSize(target), const Size(44, 44));
+    expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
     await tester.tap(target);
     expect(removed, [0]);
     expect(tester.takeException(), isNull);

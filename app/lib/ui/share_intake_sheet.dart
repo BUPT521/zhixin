@@ -181,19 +181,23 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
               runSpacing: theme.space.sm,
               children: [
                 for (final path in images)
-                  ClipRRect(
-                    borderRadius: theme.radius.tag,
-                    child: Image.file(
-                      File(path),
-                      width: 64,
-                      height: 64,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
+                  Semantics(
+                    image: true,
+                    label: '待带入的图片',
+                    child: ClipRRect(
+                      borderRadius: theme.radius.tag,
+                      child: Image.file(
+                        File(path),
                         width: 64,
                         height: 64,
-                        color: theme.colors.card,
-                        alignment: Alignment.center,
-                        child: const Icon(FLucideIcons.image, size: 22),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          width: 64,
+                          height: 64,
+                          color: theme.colors.card,
+                          alignment: Alignment.center,
+                          child: const Icon(FLucideIcons.image, size: 22),
+                        ),
                       ),
                     ),
                   ),

@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/ui/discussion_message.dart';
@@ -222,5 +225,37 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(find.textContaining('先看定义', findRichText: true), findsOneWidget);
     expect(find.text('生成中断'), findsOneWidget);
     expect(find.text('已停止生成'), findsNothing);
+  });
+
+  testWidgets('图片缩略图标成按钮并说明可以查看原图', (tester) async {
+    final handle = tester.ensureSemantics();
+    final dir = Directory.systemTemp.createTempSync('discussion-image');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File(p.join(dir.path, 'shot.jpg'))
+      ..writeAsBytesSync(const [0, 1, 2, 3]);
+
+    await tester.pumpWidget(
+      app(
+        DiscussionMessage(
+          message: ChatMessage(
+            id: 'msg-1',
+            conversationId: 'conv-1',
+            role: MessageRole.user,
+            content: '',
+            imagePaths: [file.path],
+          ),
+          imagePath: (path) => path,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final target = find.bySemanticsLabel('查看原图');
+    expect(target, findsOneWidget);
+    expect(
+      tester.getSemantics(target),
+      isSemantics(label: '查看原图', isButton: true),
+    );
+    handle.dispose();
   });
 }

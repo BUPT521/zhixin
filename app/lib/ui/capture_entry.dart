@@ -300,16 +300,20 @@ class CapturePhotoStrip extends StatelessWidget {
                 Positioned(
                   left: 0,
                   bottom: 0,
-                  child: ClipRRect(
-                    borderRadius: theme.radius.tag,
-                    child: Image.file(
-                      File(photos[index].path),
-                      width: size,
-                      height: size,
-                      cacheWidth: cacheWidth,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          SizedBox(width: size, height: size),
+                  child: Semantics(
+                    image: true,
+                    label: '已选图片 ${index + 1}',
+                    child: ClipRRect(
+                      borderRadius: theme.radius.tag,
+                      child: Image.file(
+                        File(photos[index].path),
+                        width: size,
+                        height: size,
+                        cacheWidth: cacheWidth,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) =>
+                            SizedBox(width: size, height: size),
+                      ),
                     ),
                   ),
                 ),

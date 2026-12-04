@@ -752,33 +752,38 @@ class _LearningPageState extends State<LearningPage> {
                 runSpacing: theme.space.sm,
                 children: [
                   for (final path in question.imagePaths)
-                    GestureDetector(
-                      // 原图点开看大图，与讨论里的图片同一处实现。
-                      onTap: () => showImagePreview(
-                        context,
-                        AppScope.of(context).paths.resolveImage(path),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: theme.radius.tag,
-                        child: Image.file(
-                          File(AppScope.of(context).paths.resolveImage(path)),
-                          width: 150,
-                          height: 120,
-                          // 原题图片按显示宽度解码，不把 1600 像素的图整张放进内存。
-                          cacheWidth:
-                              (150 * MediaQuery.devicePixelRatioOf(context))
-                                  .round(),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => ColoredBox(
-                            color: theme.colors.surfaceContainerHigh,
-                            child: SizedBox(
-                              width: 150,
-                              height: 120,
-                              child: Center(
-                                child: Text(
-                                  '本机没有这张原图',
-                                  style: theme.text.bodySmall.copyWith(
-                                    color: theme.colors.onSurfaceVariant,
+                    Semantics(
+                      button: true,
+                      image: true,
+                      label: '查看原图',
+                      child: GestureDetector(
+                        // 原图点开看大图，与讨论里的图片同一处实现。
+                        onTap: () => showImagePreview(
+                          context,
+                          AppScope.of(context).paths.resolveImage(path),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: theme.radius.tag,
+                          child: Image.file(
+                            File(AppScope.of(context).paths.resolveImage(path)),
+                            width: 150,
+                            height: 120,
+                            // 原题图片按显示宽度解码，不把 1600 像素的图整张放进内存。
+                            cacheWidth:
+                                (150 * MediaQuery.devicePixelRatioOf(context))
+                                    .round(),
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => ColoredBox(
+                              color: theme.colors.surfaceContainerHigh,
+                              child: SizedBox(
+                                width: 150,
+                                height: 120,
+                                child: Center(
+                                  child: Text(
+                                    '本机没有这张原图',
+                                    style: theme.text.bodySmall.copyWith(
+                                      color: theme.colors.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
                               ),

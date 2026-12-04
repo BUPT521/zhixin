@@ -48,26 +48,31 @@ class DiscussionMessage extends StatelessWidget {
             runSpacing: theme.space.sm,
             children: [
               for (final path in message.imagePaths)
-                GestureDetector(
-                  onTap: () => showImagePreview(context, imagePath(path)),
-                  child: ClipRRect(
-                    borderRadius: theme.radius.tag,
-                    child: Image.file(
-                      File(imagePath(path)),
-                      width: 160,
-                      height: 120,
-                      cacheWidth: cacheWidth,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => ColoredBox(
-                        color: theme.colors.surfaceContainerHigh,
-                        child: SizedBox(
-                          width: 160,
-                          height: 120,
-                          child: Center(
-                            child: Text(
-                              '本机没有这张原图',
-                              style: theme.text.bodySmall.copyWith(
-                                color: theme.colors.onSurfaceVariant,
+                Semantics(
+                  button: true,
+                  image: true,
+                  label: '查看原图',
+                  child: GestureDetector(
+                    onTap: () => showImagePreview(context, imagePath(path)),
+                    child: ClipRRect(
+                      borderRadius: theme.radius.tag,
+                      child: Image.file(
+                        File(imagePath(path)),
+                        width: 160,
+                        height: 120,
+                        cacheWidth: cacheWidth,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: theme.colors.surfaceContainerHigh,
+                          child: SizedBox(
+                            width: 160,
+                            height: 120,
+                            child: Center(
+                              child: Text(
+                                '本机没有这张原图',
+                                style: theme.text.bodySmall.copyWith(
+                                  color: theme.colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ),
