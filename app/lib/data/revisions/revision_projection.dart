@@ -684,9 +684,14 @@ mixin RevisionProjectionMixin {
       if (digest != targetCommit.stateDigest) {
         throw const _RestoreMismatch('恢复后的摘要与目标版本不一致');
       }
-    } on Exception {
+    } on Exception catch (error) {
       // 唯一约束挡住了中间状态、当前数据已经偏离历史或行核对不一致：这次
-      // 反向写入不能保证得到目标状态，清掉采集交给整库替换重做。
+      // 反向写入不能保证得到目标状态，清掉采集交给整库替换重做。数据库本身
+      // 报出的其他错误不是这条路径能处理的，向上抛出真实原因，事务整体回滚，
+      // 不推进代次也不留下一次不明所以的整库替换。
+      if (error is! _RestoreMismatch && !isSqliteConstraintError(error)) {
+        rethrow;
+      }
       await self._clearStage(txn);
       return null;
     }

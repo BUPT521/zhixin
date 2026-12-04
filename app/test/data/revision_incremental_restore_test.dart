@@ -510,4 +510,46 @@ void main() {
     expect(await rig.engine.readProjection(rig.raw), targetProjection);
     expect((await rig.revisions.verifyIntegrity()).isClean, isTrue);
   });
+
+  test('增量恢复遇到非约束错误时抛出原因，不悄悄退回整库替换', () async {
+    final rig = await openTestRig(engine: _engine());
+    addTearDown(rig.close);
+    final writes = WriteTransactions(rig.db, revisions: rig.engine);
+    await writes.run(
+      (txn) => _insertMemory(txn, 'memory-1', '第一条'),
+      label: '写入记忆',
+    );
+    final target = await rig.engine.headId(rig.raw);
+    await writes.run(
+      (txn) => _renameMemory(txn, 'memory-1', '目标之后改过'),
+      label: '修改记忆',
+    );
+    final head = await rig.engine.headId(rig.raw);
+
+    // 不是唯一约束一类的可恢复失败：触发器里的 JSON 解析直接报 SQLITE_ERROR。
+    await rig.raw.execute('''
+      CREATE TRIGGER fail_restore_unknown BEFORE UPDATE ON memory
+      BEGIN
+        SELECT json('not json');
+      END;
+    ''');
+
+    await expectLater(
+      rig.engine.restore(rig.raw, target, expectedHead: head),
+      throwsA(
+        predicate(
+          (error) => '$error'.toLowerCase().contains('malformed'),
+          '数据库报出的原始错误向上抛出',
+        ),
+      ),
+    );
+    expect(await rig.engine.headId(rig.raw), head, reason: '事务整体回滚，不推进代次');
+    final row = (await selectRows(
+      rig.raw,
+      'memory',
+      where: 'id = ?',
+      whereArgs: ['memory-1'],
+    )).single;
+    expect(row['content'], '目标之后改过', reason: '反向写入没有留下半截结果');
+  });
 }
