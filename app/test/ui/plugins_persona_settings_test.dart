@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/domain/rules/text.dart' show personaTextLimit;
 import 'package:zhixin/plugins/persona/persona_catalog.dart';
 import 'package:zhixin/plugins/runtime/plugin_runtime.dart';
 import 'package:zhixin/ui/copy.dart';
@@ -87,8 +88,15 @@ void main() {
     fail('等待 app_meta $key 变成 $expected 超时');
   }
 
-  /// 只装应用根与一个页面，等首读完成；页面里的列表与开关照常工作。
-  Future<void> pumpPage(WidgetTester tester, Widget page) async {
+  /// 只装应用根，首页留空；页面稍后按路由推进去。
+  ///
+  /// 要先写库再打开页面的用例用它：页面一挂上就读 `app_meta`，先装页面就没有
+  /// 机会在首读之前构造损坏的配置。
+  Future<void> pumpHost(
+    WidgetTester tester, {
+    required Widget home,
+    GlobalKey<NavigatorState>? navigatorKey,
+  }) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -96,6 +104,7 @@ void main() {
     await tester.runAsync(() async {
       await tester.pumpWidget(
         MaterialApp(
+          navigatorKey: navigatorKey,
           theme: zhixinTheme,
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN')],
@@ -113,12 +122,33 @@ void main() {
               ),
             ),
           ),
-          home: page,
+          home: home,
         ),
       );
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
+    await tester.pump();
+  }
+
+  /// 只装应用根与一个页面，等首读完成；页面里的列表与开关照常工作。
+  Future<void> pumpPage(WidgetTester tester, Widget page) =>
+      pumpHost(tester, home: page);
+
+  /// 等某个东西从界面上消失；恢复内置人格这类写库之后的重读要用。
+  Future<void> waitForGone(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 100,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      if (finder.evaluate().isEmpty) return;
+    }
+    fail('等待界面消失超时：$finder');
   }
 
   testWidgets('设置页显示语义索引入口，危险操作在页底', (tester) async {
@@ -371,5 +401,78 @@ void main() {
     }
     expect(find.text('严谨审题二版'), findsNothing);
     expect(find.text('自定义人格'), findsNothing);
+  });
+
+  testWidgets('人格导入的格式错误在保存前逐项说明，改好之后才保存', (tester) async {
+    await pumpPage(tester, const PersonaPage());
+    await waitFor(tester, find.text('导入人格'));
+    await tester.tap(find.text('导入人格'));
+    await waitFor(tester, find.text('识别纯文本'));
+
+    // 只贴一段正文：识别之后名称、说明与作者仍是空的，保存先说明缺哪一项。
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '先列出全部已知条件，再给出解法。');
+    await tester.tap(find.text('识别纯文本'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('保存'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('人格名称不能为空'), findsOneWidget, reason: '格式错误先说缺名称');
+
+    // 补全名称与说明之后，超长的设定文本按码位算出超出多少字。
+    await tester.enterText(find.byType(TextField).at(1), '严谨审题');
+    await tester.enterText(find.byType(TextField).at(2), '先逐条核对题干条件再动笔');
+    await tester.enterText(find.byType(TextField).at(3), '我');
+    await tester.enterText(
+      find.byType(TextField).at(4),
+      '长' * (personaTextLimit + 1),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.text('保存'));
+    await tester.tap(find.text('保存'));
+    // 按钮按下与松开的动画计时器走完，别把计时器留给用例收尾检查。
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(
+      find.textContaining('超出上限'),
+      findsOneWidget,
+      reason: '超长设定说明超出多少字，不静默截断',
+    );
+    expect(find.text('设定文本'), findsOneWidget, reason: '格式错误时对话框不关闭，改好之后可以再保存');
+  });
+
+  testWidgets('人格清单读不出来时说明读取失败，恢复内置人格后回到正常清单', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await pumpHost(
+      tester,
+      home: const SizedBox.shrink(),
+      navigatorKey: navigator,
+    );
+    // 先把 persona.items 写成不是 JSON 数组的内容，再打开人格页，模拟配置损坏。
+    await tester.runAsync(() async {
+      await scope!.testing.db.writeGenerated(
+        (db) => db.saveAppMetadata(
+          personaItemsKey,
+          '{"不是数组":true}',
+          '2026-12-05 10:00:00',
+        ),
+      );
+    });
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(builder: (_) => const PersonaPage()),
+    );
+
+    await waitFor(tester, find.textContaining('人格清单读不出来'), rounds: 150);
+    expect(find.text('恢复内置人格'), findsOneWidget, reason: '读不出来时给出恢复入口');
+    expect(
+      find.text('温和讲题'),
+      findsWidgets,
+      reason: '读不出来时保留上一次读到的人格，不静默换成别的清单',
+    );
+
+    await tester.tap(find.text('恢复内置人格'));
+    await waitForGone(tester, find.textContaining('人格清单读不出来'));
+    await waitFor(tester, find.text('温和讲题'));
+    expect(find.text('恢复内置人格'), findsNothing, reason: '恢复之后不再提示读取失败');
+    expect(tester.takeException(), isNull);
   });
 }
