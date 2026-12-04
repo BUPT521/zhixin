@@ -211,6 +211,15 @@ class FakeServer {
   /// 非空时在第 N 次（从 1 起算）GET `/v1/blobs/{sha256}` 返回 503 `unavailable` 并清空自己。
   int? failBlobDownloadOnAttempt;
 
+  /// 接下来几次整库备份上传、下载、删除返回 503 `unavailable`，次数用掉之后恢复。
+  /// 用例用它验证失败路径不留下本机临时包、服务端记录没有被误删。
+  int backupUploadFailures = 0;
+  int backupDownloadFailures = 0;
+  int backupDeleteFailures = 0;
+
+  /// 打开之后下一次整库备份上传直接断开连接，模拟请求没有到达服务端。
+  bool dropNextBackupUpload = false;
+
   /// `DELETE /v1/cloud` 的请求次数；[cloudClearConflicts] 控制接下来几次返回
   /// 409，模拟上一次清除还没结束。
   int cloudClearRequests = 0;
@@ -692,6 +701,14 @@ class FakeServer {
     }
     if (path == '/v1/backups') {
       if (method == 'POST') {
+        if (dropNextBackupUpload) {
+          dropNextBackupUpload = false;
+          throw http.ClientException('连接中断');
+        }
+        if (backupUploadFailures > 0) {
+          backupUploadFailures--;
+          return _problem(503, 'unavailable');
+        }
         final bytes = Uint8List.fromList(request.bodyBytes);
         final sha = request.headers['x-content-sha256'] ?? '';
         if (request.headers['x-schema-version'] != '$backupSchemaVersion') {
@@ -724,6 +741,14 @@ class FakeServer {
     }
     if (path.startsWith('/v1/backups/')) {
       final id = path.substring('/v1/backups/'.length);
+      if (method == 'GET' && backupDownloadFailures > 0) {
+        backupDownloadFailures--;
+        return _problem(503, 'unavailable');
+      }
+      if (method == 'DELETE' && backupDeleteFailures > 0) {
+        backupDeleteFailures--;
+        return _problem(503, 'unavailable');
+      }
       final list = backups[userId] ?? const <FakeBackup>[];
       final index = list.indexWhere((backup) => backup.meta['id'] == id);
       if (index < 0) return _problem(404, 'not_found');
