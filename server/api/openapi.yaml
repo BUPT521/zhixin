@@ -2672,7 +2672,10 @@ components:
           description: 名字，服务端按 NFC 规范化之后计长度，最长 30 个字符
         commit_uid: { type: string, maxLength: 64, description: 写入时必填，删除时忽略 }
         note: { type: string, maxLength: 200, description: 写入时的备注，删除时忽略 }
-        source_updated_at: { type: string, format: date-time, description: 本机改名时间，用于判断写入是否早于墓碑 }
+        source_updated_at:
+          type: string
+          format: date-time
+          description: 本机编辑时间，写入与删除都可以带；服务端用它与墓碑记录的时间比较，早于墓碑的写入不复活，晚到的旧删除不覆盖较新的名字
         delete: { type: boolean, description: 为真表示删除这个名字，此时不需要 commit_uid }
     SyncDeviceList:
       type: object

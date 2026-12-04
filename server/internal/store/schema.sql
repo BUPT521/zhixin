@@ -213,6 +213,7 @@ CREATE TABLE sync_ref (
   commit_uid  TEXT NOT NULL,                   -- 这个名字指向的提交身份
   note        TEXT NOT NULL DEFAULT '',
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  source_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), -- 本机编辑时间，写入与墓碑用同一基准比较
   deleted_at  TIMESTAMPTZ,
   PRIMARY KEY (user_id, name)
 );

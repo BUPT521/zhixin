@@ -257,6 +257,37 @@ func TestPostgresRefs(t *testing.T) {
 	}
 }
 
+// TestPostgresRefDeleteUsesSourceTime 守住删除与写入共用的本机编辑时间：旧设备晚到
+// 的删除比已存名字更早时不能删掉较新的名字；晚于它时删除生效。
+func TestPostgresRefDeleteUsesSourceTime(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "refs-source@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	writeSource := now.Add(-time.Hour)
+	if _, err := st.PutRef(ctx, "u1", syncsvc.Ref{
+		Name: "第四章", CommitUID: "uid-1", UpdatedAt: now, SourceUpdatedAt: writeSource,
+	}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	oldDelete := writeSource.Add(-time.Hour)
+	kept, err := st.PutRef(ctx, "u1", syncsvc.Ref{
+		Name: "第四章", UpdatedAt: now.Add(time.Minute), SourceUpdatedAt: oldDelete, DeletedAt: now.Add(time.Minute),
+	})
+	if err != nil || !kept.DeletedAt.IsZero() {
+		t.Fatalf("旧删除不应删掉较新的名字: %+v %v", kept, err)
+	}
+	newerDelete := writeSource.Add(time.Hour)
+	gone, err := st.PutRef(ctx, "u1", syncsvc.Ref{
+		Name: "第四章", UpdatedAt: now.Add(2 * time.Minute), SourceUpdatedAt: newerDelete, DeletedAt: now.Add(2 * time.Minute),
+	})
+	if err != nil || gone.DeletedAt.IsZero() {
+		t.Fatalf("晚于写入的删除应留下墓碑: %+v %v", gone, err)
+	}
+}
+
 // intText 把整数写成十进制文本。
 func intText(value int) string {
 	if value == 0 {

@@ -949,10 +949,23 @@ func (m *MemoryStore) PutRef(_ context.Context, userID string, ref Ref) (Ref, er
 	defer m.mu.Unlock()
 	l := m.ensure(userID)
 	current, exists := l.refs[ref.Name]
-	if exists && !current.DeletedAt.IsZero() &&
-		(!ref.DeletedAt.IsZero() || !ref.SourceTime().After(current.DeletedAt)) {
-		// 名字已经是墓碑，而这次写入不晚于删除时间：不复活，也不改变已存的行。
-		return current, nil
+	source, currentSource := ref.SourceTime(), current.SourceTime()
+	switch {
+	case exists && !current.DeletedAt.IsZero() && !ref.DeletedAt.IsZero():
+		// 两个墓碑：保留本机编辑时间较晚的一个，时间相同保留原来的。
+		if !source.After(currentSource) {
+			return current, nil
+		}
+	case exists && !current.DeletedAt.IsZero():
+		// 名字已经是墓碑，写入时间必须晚于墓碑记录的时间才复活。
+		if !source.After(currentSource) {
+			return current, nil
+		}
+	case exists && !ref.DeletedAt.IsZero():
+		// 旧设备晚到的删除不能盖掉较新的有效名字；时间相同按删除生效。
+		if source.Before(currentSource) {
+			return current, nil
+		}
 	}
 	// 写入一个名字会新增一个未删除的名字：原来的行不存在或已经是墓碑时都要看上限。
 	if ref.DeletedAt.IsZero() && (!exists || !current.DeletedAt.IsZero()) {

@@ -235,6 +235,38 @@ func TestReplayedPushDoesNotJumpTheDeviceToHead(t *testing.T) {
 
 // TestPutRefStoresTombstoneWithoutReviving 守住命名版本的写入规则：后写覆盖先写、
 // 删除留墓碑、比删除时间更早的写入不复活（ADR-0054）。
+// TestPutRefDeleteUsesSourceTime 守住删除与写入共用的本机编辑时间：旧设备晚到的
+// 删除比已存名字更早时不能删掉较新的名字；晚于它时删除生效。
+func TestPutRefDeleteUsesSourceTime(t *testing.T) {
+	ctx := context.Background()
+	store, clock := newSnapshotStore()
+	svc := newSnapshotService(store, clock)
+
+	uid := "uid-1"
+	writeSource := clock.Add(-time.Hour)
+	if _, err := svc.PutRef(ctx, "u1", api.SyncRefWrite{
+		Name: "第四章", CommitUid: &uid, SourceUpdatedAt: &writeSource,
+	}); err != nil {
+		t.Fatalf("写入: %v", err)
+	}
+	*clock = clock.Add(10 * time.Minute)
+	deleted := true
+	oldDelete := writeSource.Add(-time.Hour)
+	kept, err := svc.PutRef(ctx, "u1", api.SyncRefWrite{
+		Name: "第四章", Delete: &deleted, SourceUpdatedAt: &oldDelete,
+	})
+	if err != nil || !kept.DeletedAt.IsZero() {
+		t.Fatalf("旧删除不应删掉较新的名字: %+v, %v", kept, err)
+	}
+	newerDelete := writeSource.Add(time.Hour)
+	gone, err := svc.PutRef(ctx, "u1", api.SyncRefWrite{
+		Name: "第四章", Delete: &deleted, SourceUpdatedAt: &newerDelete,
+	})
+	if err != nil || gone.DeletedAt.IsZero() {
+		t.Fatalf("晚于写入的删除应留下墓碑: %+v, %v", gone, err)
+	}
+}
+
 func TestPutRefStoresTombstoneWithoutReviving(t *testing.T) {
 	ctx := context.Background()
 	store, clock := newSnapshotStore()

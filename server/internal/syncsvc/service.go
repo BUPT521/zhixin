@@ -521,12 +521,18 @@ func (s *Service) PutRef(ctx context.Context, userID string, in api.SyncRefWrite
 	// 数据库实现因此按同一个时间比较写入顺序（ADR-0054）。
 	now := s.now().UTC().Truncate(time.Microsecond)
 	write := Ref{Name: name, UpdatedAt: now}
+	// 本机编辑时间写入与删除都带，墓碑比较因此只有一个基准。客户端时钟偏快时
+	// 截到服务端当前时间，未来时间不会把墓碑推开。
+	if in.SourceUpdatedAt != nil {
+		source := in.SourceUpdatedAt.UTC().Truncate(time.Microsecond)
+		if source.After(now) {
+			source = now
+		}
+		write.SourceUpdatedAt = source
+	}
 	if in.Delete != nil && *in.Delete {
 		write.DeletedAt = now
 	} else {
-		if in.SourceUpdatedAt != nil && in.SourceUpdatedAt.Before(now) {
-			write.SourceUpdatedAt = in.SourceUpdatedAt.UTC()
-		}
 		if in.CommitUid == nil {
 			return Ref{}, ErrInvalid
 		}

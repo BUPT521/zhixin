@@ -310,12 +310,13 @@ type SyncDevice struct {
 }
 
 type SyncRef struct {
-	UserID    string
-	Name      string
-	CommitUid string
-	Note      string
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	UserID          string
+	Name            string
+	CommitUid       string
+	Note            string
+	UpdatedAt       pgtype.Timestamptz
+	SourceUpdatedAt pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
 type SyncState struct {

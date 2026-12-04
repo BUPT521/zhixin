@@ -1559,7 +1559,7 @@ type SyncRefWrite struct {
 	// Note 写入时的备注，删除时忽略
 	Note *string `json:"note,omitempty"`
 
-	// SourceUpdatedAt 本机改名时间，用于判断写入是否早于墓碑
+	// SourceUpdatedAt 本机编辑时间，写入与删除都可以带；服务端用它与墓碑记录的时间比较，早于墓碑的写入不复活，晚到的旧删除不覆盖较新的名字
 	SourceUpdatedAt *time.Time `json:"source_updated_at,omitempty"`
 }
 

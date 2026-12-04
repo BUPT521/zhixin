@@ -394,37 +394,42 @@ func (q *Queries) DeleteSyncDevices(ctx context.Context, userID string) error {
 }
 
 const deleteSyncRef = `-- name: DeleteSyncRef :one
-INSERT INTO sync_ref (user_id, name, commit_uid, note, updated_at, deleted_at)
+INSERT INTO sync_ref (user_id, name, commit_uid, note, updated_at, source_updated_at, deleted_at)
 VALUES (
   $1, $2, $3, $4,
-  $5, $5
+  $5, $6, $5
 )
 ON CONFLICT (user_id, name) DO UPDATE
 SET commit_uid = EXCLUDED.commit_uid, note = EXCLUDED.note,
-    deleted_at = EXCLUDED.deleted_at, updated_at = EXCLUDED.updated_at
-WHERE sync_ref.deleted_at IS NULL
-RETURNING name, commit_uid, note, updated_at, deleted_at
+    deleted_at = EXCLUDED.deleted_at, updated_at = EXCLUDED.updated_at,
+    source_updated_at = EXCLUDED.source_updated_at
+WHERE sync_ref.source_updated_at <= EXCLUDED.source_updated_at
+RETURNING name, commit_uid, note, updated_at, source_updated_at, deleted_at
 `
 
 type DeleteSyncRefParams struct {
-	UserID    string
-	Name      string
-	CommitUid string
-	Note      string
-	UpdatedAt pgtype.Timestamptz
+	UserID          string
+	Name            string
+	CommitUid       string
+	Note            string
+	UpdatedAt       pgtype.Timestamptz
+	SourceUpdatedAt pgtype.Timestamptz
 }
 
 type DeleteSyncRefRow struct {
-	Name      string
-	CommitUid string
-	Note      string
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	Name            string
+	CommitUid       string
+	Note            string
+	UpdatedAt       pgtype.Timestamptz
+	SourceUpdatedAt pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
-// 删除一个名字，返回写入之后那一行；名字已经是墓碑时 WHERE 不成立、返回 0 行，
-// 调用方读回原来的墓碑。墓碑只留名字与删除时间：提交编号与备注一并清空，与客户端
-// revision_ref_tombstone 只存名字与删除时间的口径一致（ADR-0054 决定第 4 条）。
+// 删除一个名字，返回写入之后那一行。删除是否生效按写入与删除共用的本机编辑时间
+// 判断：已存这一行的时间更晚时 WHERE 不成立、返回 0 行，调用方读回那一行（仍是
+// 有效名字）；已经是墓碑时同一时间或更晚的删除会覆盖墓碑时间，更早的删除保持原样。
+// 墓碑只留名字与删除时间：提交编号与备注一并清空，与客户端 revision_ref_tombstone
+// 只存名字与删除时间的口径一致（ADR-0054 决定第 4 条）。
 func (q *Queries) DeleteSyncRef(ctx context.Context, arg DeleteSyncRefParams) (DeleteSyncRefRow, error) {
 	row := q.db.QueryRow(ctx, deleteSyncRef,
 		arg.UserID,
@@ -432,6 +437,7 @@ func (q *Queries) DeleteSyncRef(ctx context.Context, arg DeleteSyncRefParams) (D
 		arg.CommitUid,
 		arg.Note,
 		arg.UpdatedAt,
+		arg.SourceUpdatedAt,
 	)
 	var i DeleteSyncRefRow
 	err := row.Scan(
@@ -439,6 +445,7 @@ func (q *Queries) DeleteSyncRef(ctx context.Context, arg DeleteSyncRefParams) (D
 		&i.CommitUid,
 		&i.Note,
 		&i.UpdatedAt,
+		&i.SourceUpdatedAt,
 		&i.DeletedAt,
 	)
 	return i, err
@@ -742,10 +749,10 @@ func (q *Queries) PruneSyncRefTombstonesBefore(ctx context.Context, before pgtyp
 }
 
 const putSyncRefWithinLimit = `-- name: PutSyncRefWithinLimit :one
-INSERT INTO sync_ref (user_id, name, commit_uid, note, updated_at, deleted_at)
+INSERT INTO sync_ref (user_id, name, commit_uid, note, updated_at, source_updated_at, deleted_at)
 SELECT $1, $2, $3, $4,
-  $5, NULL
-WHERE $6::bigint > (
+  $5, $6, NULL
+WHERE $7::bigint > (
   SELECT count(*) FROM sync_ref
   WHERE user_id = $1 AND deleted_at IS NULL
 )
@@ -757,9 +764,10 @@ ON CONFLICT (user_id, name) DO UPDATE
 SET commit_uid = EXCLUDED.commit_uid,
     note = EXCLUDED.note,
     updated_at = EXCLUDED.updated_at,
+    source_updated_at = EXCLUDED.source_updated_at,
     deleted_at = NULL
-WHERE sync_ref.deleted_at IS NULL OR sync_ref.deleted_at < $7::timestamptz
-RETURNING name, commit_uid, note, updated_at, deleted_at
+WHERE sync_ref.deleted_at IS NULL OR sync_ref.source_updated_at < EXCLUDED.source_updated_at
+RETURNING name, commit_uid, note, updated_at, source_updated_at, deleted_at
 `
 
 type PutSyncRefWithinLimitParams struct {
@@ -768,22 +776,25 @@ type PutSyncRefWithinLimitParams struct {
 	CommitUid       string
 	Note            string
 	UpdatedAt       pgtype.Timestamptz
-	MaxAlive        int64
 	SourceUpdatedAt pgtype.Timestamptz
+	MaxAlive        int64
 }
 
 type PutSyncRefWithinLimitRow struct {
-	Name      string
-	CommitUid string
-	Note      string
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	Name            string
+	CommitUid       string
+	Note            string
+	UpdatedAt       pgtype.Timestamptz
+	SourceUpdatedAt pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
 // 写入一个命名版本并核对每账号的上限：新名字（原来没有或只在墓碑上）会新增一个
 // 未删除的名字，未删除的条数已经到上限时受影响行数为 0，调用方按 ErrRefLimit
 // 处理。调用方先锁定账号行，同一个账号的并发写入按顺序核对条数。返回写入之后
 // 那一行；没有写入时返回 0 行，调用方读回这一行判断是没复活还是到了上限。
+// 复活墓碑只看本机编辑时间：写入时间必须晚于墓碑记录的时间，比墓碑更早或相同时
+// 不复活（ADR-0054）。
 func (q *Queries) PutSyncRefWithinLimit(ctx context.Context, arg PutSyncRefWithinLimitParams) (PutSyncRefWithinLimitRow, error) {
 	row := q.db.QueryRow(ctx, putSyncRefWithinLimit,
 		arg.UserID,
@@ -791,8 +802,8 @@ func (q *Queries) PutSyncRefWithinLimit(ctx context.Context, arg PutSyncRefWithi
 		arg.CommitUid,
 		arg.Note,
 		arg.UpdatedAt,
-		arg.MaxAlive,
 		arg.SourceUpdatedAt,
+		arg.MaxAlive,
 	)
 	var i PutSyncRefWithinLimitRow
 	err := row.Scan(
@@ -800,6 +811,7 @@ func (q *Queries) PutSyncRefWithinLimit(ctx context.Context, arg PutSyncRefWithi
 		&i.CommitUid,
 		&i.Note,
 		&i.UpdatedAt,
+		&i.SourceUpdatedAt,
 		&i.DeletedAt,
 	)
 	return i, err
@@ -1121,7 +1133,7 @@ func (q *Queries) SyncIncomingBytes(ctx context.Context, changes [][]byte) (int6
 }
 
 const syncRef = `-- name: SyncRef :one
-SELECT name, commit_uid, note, updated_at, deleted_at
+SELECT name, commit_uid, note, updated_at, source_updated_at, deleted_at
 FROM sync_ref
 WHERE user_id = $1 AND name = $2
 `
@@ -1132,15 +1144,16 @@ type SyncRefParams struct {
 }
 
 type SyncRefRow struct {
-	Name      string
-	CommitUid string
-	Note      string
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	Name            string
+	CommitUid       string
+	Note            string
+	UpdatedAt       pgtype.Timestamptz
+	SourceUpdatedAt pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
-// 写入没有生效时读回这一行：它存在说明名字是墓碑、这次写入没有复活它，不存在
-// 说明未删除的名字已经到上限。
+// 写入没有生效时读回这一行：它存在说明名字是墓碑、这次写入没有复活它，或删除
+// 比已存的名字旧；不存在说明未删除的名字已经到上限。
 func (q *Queries) SyncRef(ctx context.Context, arg SyncRefParams) (SyncRefRow, error) {
 	row := q.db.QueryRow(ctx, syncRef, arg.UserID, arg.Name)
 	var i SyncRefRow
@@ -1149,6 +1162,7 @@ func (q *Queries) SyncRef(ctx context.Context, arg SyncRefParams) (SyncRefRow, e
 		&i.CommitUid,
 		&i.Note,
 		&i.UpdatedAt,
+		&i.SourceUpdatedAt,
 		&i.DeletedAt,
 	)
 	return i, err
@@ -1156,18 +1170,19 @@ func (q *Queries) SyncRef(ctx context.Context, arg SyncRefParams) (SyncRefRow, e
 
 const syncRefs = `-- name: SyncRefs :many
 
-SELECT name, commit_uid, note, updated_at, deleted_at
+SELECT name, commit_uid, note, updated_at, source_updated_at, deleted_at
 FROM sync_ref
 WHERE user_id = $1
 ORDER BY name
 `
 
 type SyncRefsRow struct {
-	Name      string
-	CommitUid string
-	Note      string
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	Name            string
+	CommitUid       string
+	Note            string
+	UpdatedAt       pgtype.Timestamptz
+	SourceUpdatedAt pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
 // ---- 命名版本（ADR-0054） ----
@@ -1185,6 +1200,7 @@ func (q *Queries) SyncRefs(ctx context.Context, userID string) ([]SyncRefsRow, e
 			&i.CommitUid,
 			&i.Note,
 			&i.UpdatedAt,
+			&i.SourceUpdatedAt,
 			&i.DeletedAt,
 		); err != nil {
 			return nil, err

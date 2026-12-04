@@ -845,13 +845,8 @@ func (s *Store) Refs(ctx context.Context, userID string) ([]syncsvc.Ref, error) 
 	}
 	out := make([]syncsvc.Ref, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, syncsvc.Ref{
-			Name:      row.Name,
-			CommitUID: row.CommitUid,
-			Note:      row.Note,
-			UpdatedAt: row.UpdatedAt.Time,
-			DeletedAt: row.DeletedAt.Time,
-		})
+		out = append(out, refFromRow(row.Name, row.CommitUid, row.Note,
+			row.UpdatedAt.Time, row.SourceUpdatedAt.Time, row.DeletedAt))
 	}
 	return out, nil
 }
@@ -861,6 +856,10 @@ func (s *Store) Refs(ctx context.Context, userID string) ([]syncsvc.Ref, error) 
 // （syncsvc.MaxRefsPerAccount）时返回 syncsvc.ErrRefLimit。
 func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syncsvc.Ref, error) {
 	updated, err := pgTime(ref.UpdatedAt)
+	if err != nil {
+		return syncsvc.Ref{}, err
+	}
+	sourceTime, err := pgTime(ref.SourceTime())
 	if err != nil {
 		return syncsvc.Ref{}, err
 	}
@@ -874,10 +873,6 @@ func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syn
 		return syncsvc.Ref{}, err
 	}
 	if ref.DeletedAt.IsZero() {
-		sourceTime, err := pgTime(ref.SourceTime())
-		if err != nil {
-			return syncsvc.Ref{}, err
-		}
 		row, err := q.PutSyncRefWithinLimit(ctx, db.PutSyncRefWithinLimitParams{
 			UserID:          userID,
 			Name:            ref.Name,
@@ -888,7 +883,7 @@ func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syn
 			MaxAlive:        syncsvc.MaxRefsPerAccount,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			// 0 行有两种原因：名字已经是墓碑且这次写入不晚于删除时间（不复活），或者
+			// 0 行有两种原因：名字已经是墓碑且这次写入不晚于墓碑时间（不复活），或者
 			// 未删除的名字已经到上限。前者这一行存在，后者不存在。
 			state, err := q.SyncRef(ctx, db.SyncRefParams{UserID: userID, Name: ref.Name})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -897,8 +892,9 @@ func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syn
 			if err != nil {
 				return syncsvc.Ref{}, err
 			}
-			if state.DeletedAt.Valid && !ref.SourceTime().After(state.DeletedAt.Time) {
-				return refFromRow(state.Name, state.CommitUid, state.Note, state.UpdatedAt.Time, state.DeletedAt), nil
+			if state.DeletedAt.Valid && !ref.SourceTime().After(state.SourceUpdatedAt.Time) {
+				return refFromRow(state.Name, state.CommitUid, state.Note,
+					state.UpdatedAt.Time, state.SourceUpdatedAt.Time, state.DeletedAt), nil
 			}
 			return syncsvc.Ref{}, syncsvc.ErrRefLimit
 		}
@@ -908,22 +904,26 @@ func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syn
 		if err := tx.Commit(ctx); err != nil {
 			return syncsvc.Ref{}, err
 		}
-		return refFromRow(row.Name, row.CommitUid, row.Note, row.UpdatedAt.Time, row.DeletedAt), nil
+		return refFromRow(row.Name, row.CommitUid, row.Note,
+			row.UpdatedAt.Time, row.SourceUpdatedAt.Time, row.DeletedAt), nil
 	}
 	row, err := q.DeleteSyncRef(ctx, db.DeleteSyncRefParams{
-		UserID:    userID,
-		Name:      ref.Name,
-		CommitUid: ref.CommitUID,
-		Note:      ref.Note,
-		UpdatedAt: updated,
+		UserID:          userID,
+		Name:            ref.Name,
+		CommitUid:       ref.CommitUID,
+		Note:            ref.Note,
+		UpdatedAt:       updated,
+		SourceUpdatedAt: sourceTime,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// 名字已经是墓碑：这次删除不改动它，读回原来的墓碑。
+		// 没有写入：已存的名字比这次删除新（保留为有效名字），或者已存墓碑的时间
+		// 比这次删除晚。两种情况都把那一行原样读回来。
 		state, err := q.SyncRef(ctx, db.SyncRefParams{UserID: userID, Name: ref.Name})
 		if err != nil {
 			return syncsvc.Ref{}, err
 		}
-		return refFromRow(state.Name, state.CommitUid, state.Note, state.UpdatedAt.Time, state.DeletedAt), nil
+		return refFromRow(state.Name, state.CommitUid, state.Note,
+			state.UpdatedAt.Time, state.SourceUpdatedAt.Time, state.DeletedAt), nil
 	}
 	if err != nil {
 		return syncsvc.Ref{}, err
@@ -931,7 +931,8 @@ func (s *Store) PutRef(ctx context.Context, userID string, ref syncsvc.Ref) (syn
 	if err := tx.Commit(ctx); err != nil {
 		return syncsvc.Ref{}, err
 	}
-	return refFromRow(row.Name, row.CommitUid, row.Note, row.UpdatedAt.Time, row.DeletedAt), nil
+	return refFromRow(row.Name, row.CommitUid, row.Note,
+		row.UpdatedAt.Time, row.SourceUpdatedAt.Time, row.DeletedAt), nil
 }
 
 // PruneTombstonesBefore 删除 deleted_at 早于 before 的命名版本墓碑。
@@ -944,13 +945,14 @@ func (s *Store) PruneTombstonesBefore(ctx context.Context, before time.Time) (in
 }
 
 // refFromRow 把库里的一行命名版本转成 syncsvc 的类型；deleted_at 为空表示名字仍然
-// 有效。
-func refFromRow(name, commitUID, note string, updatedAt time.Time, deletedAt pgtype.Timestamptz) syncsvc.Ref {
+// 有效。source_updated_at 是本机编辑时间，写入与墓碑用同一个基准比较。
+func refFromRow(name, commitUID, note string, updatedAt, sourceUpdatedAt time.Time, deletedAt pgtype.Timestamptz) syncsvc.Ref {
 	ref := syncsvc.Ref{
-		Name:      name,
-		CommitUID: commitUID,
-		Note:      note,
-		UpdatedAt: updatedAt,
+		Name:            name,
+		CommitUID:       commitUID,
+		Note:            note,
+		UpdatedAt:       updatedAt,
+		SourceUpdatedAt: sourceUpdatedAt,
 	}
 	if deletedAt.Valid {
 		ref.DeletedAt = deletedAt.Time
