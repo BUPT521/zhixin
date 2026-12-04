@@ -52,6 +52,9 @@ class _FakeAi implements BuddyAi {
   Completer<void>? entered;
   Completer<void>? resume;
 
+  /// 每次返回之前调用；用例在这里模拟用户停止或外部取消。
+  void Function(LlmCancelToken? token)? beforeReply;
+
   @override
   Future<Result<LlmConfig?>> config() async => Success(configValue);
 
@@ -74,6 +77,10 @@ class _FakeAi implements BuddyAi {
     entered?.complete();
     final waiting = resume;
     if (waiting != null) await waiting.future;
+    beforeReply?.call(cancelToken);
+    if (cancelToken?.isCancelled ?? false) {
+      throw const LlmException(LlmFailure.cancelled, '用户停止');
+    }
     if (failAtCall != null && calls == failAtCall) {
       throw const LlmException(LlmFailure.timeout, '测试超时');
     }
@@ -455,6 +462,58 @@ void main() {
     );
     expect(h.ai.calls, 2);
     expect(identical(h.ai.lastCancelToken, cancel), isTrue);
+  });
+
+  test('生成中停止后不再补本地步骤，也不为后面的批次发请求', () async {
+    final h = _Harness(
+      config: const LlmConfig(apiKey: 'test'),
+      replies: const [
+        BuddyReply(
+          text: '第一批',
+          studySteps: [
+            StudyStepDraft(title: '模型覆盖第 1–6 页', pageFrom: 1, pageTo: 6),
+          ],
+        ),
+      ],
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final materialId = await h.materialWithPages([1, 2, 3, 4, 5, 6, 7]);
+    final cancel = LlmCancelToken();
+    // 第一批发完之前用户点停止：这一次按取消结束，不再进入第二排。
+    h.ai.beforeReply = (_) {
+      if (h.ai.calls == 1) cancel.cancel();
+    };
+
+    await expectLater(
+      h.service.propose(
+        materialId: materialId,
+        pageFrom: 1,
+        pageTo: 7,
+        cancelToken: cancel,
+      ),
+      throwsA(isA<StudyPlanCancelled>()),
+    );
+    expect(h.ai.calls, 1, reason: '停止之后不再为后面的批次发请求');
+  });
+
+  test('开始之前已经停止时一次请求也不发', () async {
+    final h = _Harness(config: const LlmConfig(apiKey: 'test'));
+    await h.open();
+    addTearDown(h.db.close);
+    final materialId = await h.materialWithPages([1, 2, 3, 4, 5, 6, 7]);
+    final cancel = LlmCancelToken()..cancel();
+
+    await expectLater(
+      h.service.propose(
+        materialId: materialId,
+        pageFrom: 1,
+        pageTo: 7,
+        cancelToken: cancel,
+      ),
+      throwsA(isA<StudyPlanCancelled>()),
+    );
+    expect(h.ai.calls, 0);
   });
 
   test('生成期间数据代次变化时不再返回旧范围的顺序', () async {

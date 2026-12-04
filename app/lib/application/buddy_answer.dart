@@ -45,6 +45,9 @@ class BuddyAnswerRun {
 
   /// 模型已经配置、调用失败；界面据此给出重试入口。
   bool get modelFailed => notices.contains(Notice.modelCallFailed);
+
+  /// 这次调用被用户停止：不算失败，调用方应停止后续批次，不再补发请求。
+  bool get cancelled => failure == LlmFailure.cancelled;
 }
 
 /// 读取模型配置；读取失败按“未配置”处理，并给出统一的状态。

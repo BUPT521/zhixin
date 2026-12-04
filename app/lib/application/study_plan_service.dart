@@ -22,6 +22,14 @@ import 'service_runtime.dart';
 import 'user_failure.dart';
 import '../../domain/rules/uuid_v7.dart';
 
+/// 用户在生成顺序时停止：不是失败，调用方据此回到可重试的状态。
+///
+/// 停止之后不再按页补本地步骤，也不再为后面的批次发请求；已经发出的请求由
+/// 取消令牌结束，不消耗后续额度。
+class StudyPlanCancelled implements Exception {
+  const StudyPlanCancelled();
+}
+
 /// 一份学习计划与它的步骤。
 class StudyPlanView {
   const StudyPlanView({required this.plan, required this.steps});
@@ -375,6 +383,8 @@ class StudyPlanService {
     var modelBatches = 0;
     var localBatches = 0;
     for (var offset = 0; offset < inRange.length; offset += pagesPerRequest) {
+      // 上一批之后用户已经停止：不再为后面的批次发请求，也不补本地步骤。
+      if (cancelToken?.isCancelled ?? false) throw const StudyPlanCancelled();
       final batch = inRange.skip(offset).take(pagesPerRequest).toList();
       final batchFrom = batch.first.pageNo;
       final batchTo = batch.last.pageNo;
@@ -474,6 +484,8 @@ class StudyPlanService {
       cancelToken: cancelToken,
       recordFailure: runtime.recordFailure,
     );
+    // 用户停止不算这批失败：不退回本地顺序，也不继续后面的批次。
+    if (run.cancelled) throw const StudyPlanCancelled();
     final reply = run.answer;
     if (reply == null) {
       // 配置读取失败、调用失败或没有可发送内容：这一批退回本地顺序。

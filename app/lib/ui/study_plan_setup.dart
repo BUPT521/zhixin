@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
 import '../ai/ai_chat_service.dart';
+import '../ai/llm_client.dart';
 import '../app_scope.dart';
 import '../application/study_plan_service.dart';
 import '../domain/models/chat_message.dart';
@@ -108,6 +109,9 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
   bool _loading = false;
   bool _reading = true;
 
+  /// 正在生成时的取消令牌：关闭对话框或点“停止生成”都从这里结束请求。
+  LlmCancelToken? _cancelToken;
+
   /// 一次性结果说明：一次读取或生成之后的消息，以及它是不是失败。
   ///
   /// 页面只保存消息与这一个标记，错误框与一行小字由 [ResultNotice] 决定；页码
@@ -129,6 +133,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel();
     _from.dispose();
     _to.dispose();
     super.dispose();
@@ -235,6 +240,8 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
       _proposal = null;
       _proposedRange = null;
     });
+    final cancel = LlmCancelToken();
+    _cancelToken = cancel;
     try {
       final proposal = await AppScope.of(context).study.systemPlan.propose(
         materialId: widget.material.id,
@@ -242,12 +249,21 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
         pageTo: to,
         goalId: widget.material.goalId,
         conversationFocus: _conversationFocus,
+        cancelToken: cancel,
       );
       if (!mounted) return;
       setState(() {
         _proposal = proposal;
         _proposedRange = (from: from, to: to);
         _loading = false;
+      });
+    } on StudyPlanCancelled {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _proposal = null;
+        _notice = '已停止生成，计划与已有步骤没有改动。';
+        _noticeFailed = false;
       });
     } catch (error, stack) {
       if (!mounted) return;
@@ -265,8 +281,13 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
         );
         _noticeFailed = true;
       });
+    } finally {
+      if (identical(_cancelToken, cancel)) _cancelToken = null;
     }
   }
+
+  /// 停止生成：结束正在等待的批次，剩下的批次不再发请求。
+  void _stopPropose() => _cancelToken?.cancel();
 
   @override
   Widget build(BuildContext context) {
@@ -337,11 +358,25 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
             SizedBox(height: theme.space.gap),
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: forui.FButton(
-                variant: forui.FButtonVariant.secondary,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
-                onPress: _loading ? null : _propose,
-                child: const Text('生成顺序'),
+                children: [
+                  forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _loading ? null : _propose,
+                    child: const Text('生成顺序'),
+                  ),
+                  if (_loading) ...[
+                    SizedBox(width: theme.space.sm),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.ghost,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _stopPropose,
+                      child: const Text('停止生成'),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (_notice != null)
