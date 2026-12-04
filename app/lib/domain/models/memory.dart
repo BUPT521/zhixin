@@ -185,6 +185,16 @@ class Memory {
     return until == null || !until.isBefore(now);
   }
 
+  /// 能否进入范围为 [scope] 的回答：全局条目处处可用，限定了范围的只在同一
+  /// 范围里可用；[scope] 为空表示这次回答没有目标或材料。与仓库查询
+  /// `memoriesForContext` 同一口径。
+  bool appliesTo(String? scope) {
+    final own = this.scope;
+    if (own == null) return true;
+    final wanted = scope?.trim() ?? '';
+    return wanted.isNotEmpty && own == wanted;
+  }
+
   bool get fromModel => sourceKind == MemorySourceKind.message;
 
   String get sourceLabel => sourceKind.label;

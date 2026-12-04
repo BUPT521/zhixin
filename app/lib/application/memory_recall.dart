@@ -36,13 +36,10 @@ class MemoryRecallService {
     Map<String, MemoryUsage> usage = const {},
     DateTime? usageStartedAt,
   }) async {
-    final candidates = await repository.activeForContext(
-      now: now,
-      scope: scope,
-      limit: null,
-    );
+    final loaded = await _load(now, scope);
     return rank(
-      candidates: candidates,
+      candidates: loaded.candidates,
+      indexable: loaded.valid,
       now: now,
       query: query,
       limit: limit,
@@ -63,34 +60,52 @@ class MemoryRecallService {
   }) async {
     final text = query.trim();
     if (text.isEmpty || limit <= 0) return const [];
-    final candidates = await repository.activeForContext(
-      now: now,
-      scope: scope,
-      limit: null,
-    );
+    final loaded = await _load(now, scope);
+    final candidates = loaded.candidates;
     if (candidates.isEmpty) return const [];
-    final indexed = await _indexedSearch(candidates, text, limit, now);
+    final indexed = await _indexedSearch(candidates, loaded.valid, text, limit);
     if (indexed != null) return indexed;
     return _bigramHits(candidates, text, limit);
   }
 
+  /// 一次召回或搜索只读一次记忆表：当前有效的全部条目交给索引同步（范围之外
+  /// 的也留在索引里，换目标或材料时不必重写），本次范围允许的是候选。
+  ///
+  /// 有效与范围的判断与仓库的 `memoriesForContext` 同一口径；顺序沿用
+  /// [MemoryRepository.list] 的更新时间倒序，分层与排序由 [rank] 决定。
+  Future<({List<Memory> valid, List<Memory> candidates})> _load(
+    DateTime now,
+    String? scope,
+  ) async {
+    final active = await repository.list();
+    final valid = [
+      for (final memory in active)
+        if (memory.isValidAt(now)) memory,
+    ];
+    final candidates = [
+      for (final memory in valid)
+        if (memory.appliesTo(scope)) memory,
+    ];
+    return (valid: valid, candidates: candidates);
+  }
+
+  /// 在本次候选里按索引取命中的前 [limit] 条；索引不可用时返回空值。
+  ///
+  /// 检索只在候选里做：先在全部记忆里取前几条再筛范围，会让范围之外的命中
+  /// 占满名额，把范围之内本来能命中的条目挤掉。
   Future<List<Memory>?> _indexedSearch(
     List<Memory> candidates,
+    List<Memory> indexable,
     String query,
     int limit,
-    DateTime now,
   ) async {
     final sorter = ranker;
     if (sorter == null) return null;
     try {
-      final active = await repository.list();
-      final valid = [
-        for (final memory in active)
-          if (memory.isValidAt(now)) memory,
-      ];
       final order = await sorter.searchMemories(
         query: query,
-        memories: valid,
+        memories: indexable,
+        candidateIds: [for (final memory in candidates) memory.id],
         limit: limit,
       );
       if (order == null) return null;
@@ -136,8 +151,11 @@ class MemoryRecallService {
   /// 相关层；相关层按检索相关性、再按更新时间倒序，与常驻一起不超过
   /// [memoryPromptBudgetChars]。超出预算的条目留在本机，由模型用 `search_memory`
   /// 按需读取。
+  ///
+  /// [indexable] 是交给索引同步的全部有效记忆；为空时在这里读一次记忆表。
   Future<MemoryRecallResult> rank({
     required List<Memory> candidates,
+    List<Memory>? indexable,
     required DateTime now,
     String query = '',
     int limit = defaultLimit,
@@ -165,7 +183,12 @@ class MemoryRecallService {
       for (final memory in candidates)
         if (!residentIds.contains(memory.id)) memory,
     ];
-    final ranks = await _relevanceRanks(relatedCandidates, query, now);
+    final ranks = await _relevanceRanks(
+      relatedCandidates,
+      query,
+      now,
+      indexable,
+    );
     final positions = {
       for (var index = 0; index < relatedCandidates.length; index++)
         relatedCandidates[index].id: index,
@@ -214,9 +237,10 @@ class MemoryRecallService {
     List<Memory> memories,
     String query,
     DateTime now,
+    List<Memory>? indexable,
   ) async {
     if (memories.length < 2 || query.trim().isEmpty) return const {};
-    final indexed = await _indexedRanks(memories, query, now);
+    final indexed = await _indexedRanks(memories, query, now, indexable);
     if (indexed != null) return indexed;
     return _bigramRanks(memories, query);
   }
@@ -229,15 +253,17 @@ class MemoryRecallService {
     List<Memory> memories,
     String query,
     DateTime now,
+    List<Memory>? indexable,
   ) async {
     final sorter = ranker;
     if (sorter == null) return null;
     try {
-      final active = await repository.list();
-      final valid = [
-        for (final memory in active)
-          if (memory.isValidAt(now)) memory,
-      ];
+      final valid =
+          indexable ??
+          [
+            for (final memory in await repository.list())
+              if (memory.isValidAt(now)) memory,
+          ];
       final order = await sorter.rankMemories(
         query: query,
         memories: valid,
@@ -354,11 +380,13 @@ abstract interface class MemoryRelevanceRanker {
     required List<String> candidateIds,
   });
 
-  /// 在 [memories] 里按 [query] 取最相关的前 [limit] 条，只返回命中的编号；
-  /// 索引不可用时返回空值，调用方退回本机的二元组排序。
+  /// 同步 [memories] 之后，在 [candidateIds] 里按 [query] 取最相关的前
+  /// [limit] 条，只返回命中的编号；索引不可用时返回空值，调用方退回本机的
+  /// 二元组排序。
   Future<List<String>?> searchMemories({
     required String query,
     required List<Memory> memories,
+    required List<String> candidateIds,
     required int limit,
   });
 }

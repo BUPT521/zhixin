@@ -70,15 +70,17 @@ extension _SearchIndexMemory on SearchIndexService {
     limit: candidateIds.length,
   );
 
-  /// 主动读记忆的命中：在全部有效记忆里取最相关的前 [limit] 条。
+  /// 主动读记忆的命中：按 [memories] 同步之后，在 [candidateIds] 里取最相关
+  /// 的前 [limit] 条。
   Future<List<String>?> memorySearchOrder({
     required String query,
     required List<Memory> memories,
+    required List<String> candidateIds,
     required int limit,
   }) => _memorySearchIds(
     query: query,
     memories: memories,
-    candidateIds: [for (final memory in memories) memory.id],
+    candidateIds: candidateIds,
     limit: limit,
   );
 
@@ -91,73 +93,47 @@ extension _SearchIndexMemory on SearchIndexService {
     final text = query.trim();
     if (_closed || text.isEmpty || candidateIds.isEmpty) return null;
     final generation = _generation;
-    final now = clock();
     try {
       final store = await requireMemoryStore(generation);
       final currentEpoch = await epoch?.call() ?? '0';
+      // 每条记忆的来源版本只算一次：要不要同步、命中是否仍是当前正文都用它。
+      final versions = <String, String>{
+        for (final memory in memories) memory.id: memorySourceVersion(memory),
+      };
       // 读取位置在同步之前读：这一轮同步之后再推进，期间到达的提交留给下一轮。
       final memoryHead = await _readHeadCommit();
-      final storedEpoch = await _useCurrentStore(
-        generation,
-        () => store.meta('epoch'),
-      );
-      if (storedEpoch != currentEpoch) {
-        // 与检索索引同一处理：先归零再清空，下一次按当前记忆表整份同步。
-        await _resetIndexPosition(IndexCursorNames.memory);
-        await _useCurrentStore(generation, () async {
-          await store.clear();
-          await store.setMeta('epoch', currentEpoch);
-        });
-      }
-      final keys = <String>[];
-      final byId = <String, Memory>{};
-      for (final memory in memories) {
-        keys.add(memorySourceKey(memory.id));
-        byId[memory.id] = memory;
-      }
-      final indexed = keys.isEmpty
-          ? const <String, IndexedSource>{}
-          : await _useCurrentStore(
-              generation,
-              () => store.indexedSources(keys),
-            );
-      var written = 0;
-      for (final memory in memories) {
-        _requireCurrent(generation);
-        final chunks = memoryTexts(memory);
-        if (chunks.isEmpty) continue;
-        final key = memorySourceKey(memory.id);
-        final version = memorySourceVersion(memory);
-        final existing = indexed[key];
-        if (existing != null &&
-            existing.sourceVersion == version &&
-            existing.chunks == chunks.length) {
-          continue;
+      await _serialMemorySync(() async {
+        final synced = _memorySynced;
+        if (synced != null &&
+            synced.matches(store, generation, currentEpoch, versions)) {
+          // 记忆与上一次同步完全一致：不再逐条核对索引，只把读取位置跟上。
+          if (memoryHead != synced.head) {
+            await _advanceIndexPosition(IndexCursorNames.memory, memoryHead);
+            synced.head = memoryHead;
+          }
+          return;
         }
-        await _useCurrentStore(
+        // 同步进行中或失败时不留旧状态：下一次一定重新核对。
+        _memorySynced = null;
+        await _syncMemoryStore(
+          store,
           generation,
-          () => store.replaceSource(
-            locator: memoryLocator(memory.id),
-            sourceVersion: version,
-            chunks: chunks,
-            createdAt: formatDateTime(now),
-          ),
+          currentEpoch,
+          memories,
+          versions,
         );
-        written += chunks.length;
-      }
-      await _useCurrentStore(generation, () async {
-        final removed = await store.pruneSources(keys.toSet());
-        if (written > 0 || removed > 0) {
-          await store.finishRefresh(
-            builtAt: formatDateTime(now),
-            sourceCount: keys.length,
-            writtenEntries: written,
-          );
-        }
+        // 记忆索引的读取位置只登记进度，不阻止裁剪；召回本身每次按记忆表的
+        // 版本判断要不要重写，所以位置落后不会漏掉内容（方案 3.12）。
+        await _advanceIndexPosition(IndexCursorNames.memory, memoryHead);
+        _requireCurrent(generation);
+        _memorySynced = _MemorySyncState(
+          store: store,
+          generation: generation,
+          epoch: currentEpoch,
+          versions: versions,
+          head: memoryHead,
+        );
       });
-      // 记忆索引的读取位置只登记进度，不阻止裁剪；召回本身每次按记忆表的版本
-      // 判断要不要重写，所以位置落后不会漏掉内容（方案 3.12）。
-      await _advanceIndexPosition(IndexCursorNames.memory, memoryHead);
       final candidates = {for (final id in candidateIds) memorySourceKey(id)};
       final hits = await _useCurrentStore(
         generation,
@@ -173,18 +149,84 @@ extension _SearchIndexMemory on SearchIndexService {
       for (final hit in hits) {
         final id = memoryIdOf(hit.sourceKey);
         if (id == null || !seen.add(id)) continue;
-        final memory = byId[id];
         // 只认可与当前正文一致的结果：同步期间被编辑或删除的条目不参与排序。
-        if (memory == null ||
-            memorySourceVersion(memory) != hit.sourceVersion) {
-          continue;
-        }
+        if (versions[id] != hit.sourceVersion) continue;
         order.add(id);
       }
       return order;
     } on Object {
       return null;
     }
+  }
+
+  /// 记忆同步一次只跑一份：两份同步交错时，索引里的条目可能一半来自旧的
+  /// 记忆列表、一半来自新的，而记下的同步状态只对得上其中一份。
+  Future<void> _serialMemorySync(Future<void> Function() body) {
+    final next = _memorySyncQueue.then((_) => body());
+    _memorySyncQueue = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+
+  /// 按 [memories] 同步记忆索引：数据代次变了先清空，再逐条补写版本不同的
+  /// 来源，最后删掉不在列表里的来源。
+  Future<void> _syncMemoryStore(
+    VectorStore store,
+    int generation,
+    String currentEpoch,
+    List<Memory> memories,
+    Map<String, String> versions,
+  ) async {
+    final now = clock();
+    final storedEpoch = await _useCurrentStore(
+      generation,
+      () => store.meta('epoch'),
+    );
+    if (storedEpoch != currentEpoch) {
+      // 与检索索引同一处理：先归零再清空，下一次按当前记忆表整份同步。
+      await _resetIndexPosition(IndexCursorNames.memory);
+      await _useCurrentStore(generation, () async {
+        await store.clear();
+        await store.setMeta('epoch', currentEpoch);
+      });
+    }
+    final keys = [for (final memory in memories) memorySourceKey(memory.id)];
+    final indexed = keys.isEmpty
+        ? const <String, IndexedSource>{}
+        : await _useCurrentStore(generation, () => store.indexedSources(keys));
+    var written = 0;
+    for (final memory in memories) {
+      _requireCurrent(generation);
+      final chunks = memoryTexts(memory);
+      if (chunks.isEmpty) continue;
+      final key = memorySourceKey(memory.id);
+      final version = versions[memory.id]!;
+      final existing = indexed[key];
+      if (existing != null &&
+          existing.sourceVersion == version &&
+          existing.chunks == chunks.length) {
+        continue;
+      }
+      await _useCurrentStore(
+        generation,
+        () => store.replaceSource(
+          locator: memoryLocator(memory.id),
+          sourceVersion: version,
+          chunks: chunks,
+          createdAt: formatDateTime(now),
+        ),
+      );
+      written += chunks.length;
+    }
+    await _useCurrentStore(generation, () async {
+      final removed = await store.pruneSources(keys.toSet());
+      if (written > 0 || removed > 0) {
+        await store.finishRefresh(
+          builtAt: formatDateTime(now),
+          sourceCount: keys.length,
+          writtenEntries: written,
+        );
+      }
+    });
   }
 
   /// 一条记忆写进全文索引的切片：正文切成带重叠的块，检索线索单独一块。
@@ -198,5 +240,49 @@ extension _SearchIndexMemory on SearchIndexService {
     final terms = memory.searchTerms.trim();
     if (terms.isNotEmpty) chunks.add(terms);
     return chunks;
+  }
+}
+
+/// 记忆索引上一次同步完成时的状态。
+///
+/// 下一次召回读到的记忆与这里记下的版本完全一致、索引句柄与两种代次也没变
+/// 时，索引内容就是当前记忆表的样子，不必再跨 isolate 逐条核对。清空、释放
+/// 与关闭都会推进代次，结构损坏重建只发生在打开时、会换一个新句柄，所以这几
+/// 种情况都对不上，下一次照常同步。
+class _MemorySyncState {
+  _MemorySyncState({
+    required this.store,
+    required this.generation,
+    required this.epoch,
+    required this.versions,
+    required this.head,
+  });
+
+  final VectorStore store;
+  final int generation;
+  final String epoch;
+
+  /// 记忆编号到来源版本。
+  final Map<String, String> versions;
+
+  /// 已经登记到读取位置的 `HEAD`；只用来省掉重复登记。
+  int? head;
+
+  bool matches(
+    VectorStore store,
+    int generation,
+    String epoch,
+    Map<String, String> versions,
+  ) {
+    if (!identical(store, this.store) ||
+        generation != this.generation ||
+        epoch != this.epoch ||
+        versions.length != this.versions.length) {
+      return false;
+    }
+    for (final entry in versions.entries) {
+      if (this.versions[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 }

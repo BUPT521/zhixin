@@ -428,6 +428,13 @@ class SearchIndexService implements MemoryRelevanceRanker {
   VectorStore? _memoryStore;
   Future<VectorStore>? _memoryOpening;
 
+  /// 记忆索引上一次同步完成时的状态；为空时下一次召回逐条核对（见
+  /// search_index_memory.dart）。
+  _MemorySyncState? _memorySynced;
+
+  /// 记忆同步排队用：同一时刻只有一份同步在写记忆索引。
+  Future<void> _memorySyncQueue = Future<void>.value();
+
   /// 记忆索引目录：与语义索引同级，清空本机数据时一起删除。
   String get memoryIndexDirectory =>
       memoryIndexPath ?? p.join(p.dirname(indexPath), memoryIndexDirectoryName);
@@ -449,8 +456,14 @@ class SearchIndexService implements MemoryRelevanceRanker {
   Future<List<String>?> searchMemories({
     required String query,
     required List<Memory> memories,
+    required List<String> candidateIds,
     required int limit,
-  }) => memorySearchOrder(query: query, memories: memories, limit: limit);
+  }) => memorySearchOrder(
+    query: query,
+    memories: memories,
+    candidateIds: candidateIds,
+    limit: limit,
+  );
 
   /// 按当前数据补建索引；可以重复执行，已经是最新版本的来源会跳过。
   ///

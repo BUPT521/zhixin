@@ -43,15 +43,16 @@ class _FakeRanker implements MemoryRelevanceRanker {
   Future<List<String>?> searchMemories({
     required String query,
     required List<Memory> memories,
+    required List<String> candidateIds,
     required int limit,
   }) async {
     this.query = query;
     this.memories = memories;
+    candidates = candidateIds;
     if (!available) return null;
-    final ids = {for (final memory in memories) memory.id};
     return [
       for (final id in order)
-        if (ids.contains(id)) id,
+        if (candidateIds.contains(id)) id,
     ].take(limit).toList(growable: false);
   }
 }
@@ -388,6 +389,42 @@ void main() {
       ranker.memories.map((memory) => memory.id),
       isNot(contains('m-expired')),
       reason: '过期的条目不再同步进索引',
+    );
+  });
+
+  test('主动搜索只在本次范围里取前几条，范围之外的命中不占名额', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = MemoryRepository(db);
+    await _create(
+      repo,
+      id: 'm-other',
+      kind: MemoryKind.episodic,
+      content: '放缩方向不确定',
+      scope: memoryGoalScope('goal-2'),
+    );
+    await _create(
+      repo,
+      id: 'm-mine',
+      kind: MemoryKind.episodic,
+      content: '放缩时先看上下界',
+      scope: memoryGoalScope('goal-1'),
+    );
+
+    // 索引认为另一个目标的那条更相关；只取一条时，也要拿到本范围的命中。
+    final ranker = _FakeRanker(['m-other', 'm-mine']);
+    final hits = await MemoryRecallService(repo, ranker: ranker).search(
+      now: DateTime(2026, 11, 12, 10),
+      scope: memoryGoalScope('goal-1'),
+      query: '放缩',
+      limit: 1,
+    );
+    expect(hits.map((memory) => memory.id), ['m-mine']);
+    expect(ranker.candidates, ['m-mine']);
+    expect(
+      ranker.memories.map((memory) => memory.id),
+      unorderedEquals(['m-other', 'm-mine']),
+      reason: '同步仍按全部有效记忆，换目标时不必重写',
     );
   });
 

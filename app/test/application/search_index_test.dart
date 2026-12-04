@@ -24,6 +24,7 @@ import 'package:zhixin/domain/models/embedding_config.dart';
 
 import '../support/memory_vector_index.dart';
 
+import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/vector_store.dart';
 
 import '../support/direct_vector_store.dart';
@@ -1756,6 +1757,63 @@ void main() {
     );
   });
 
+  test('记忆没变时不再逐条核对索引，改了一条就重新同步', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final memories = MemoryRepository(db);
+    final memoryIndex = MemoryVectorIndex(textOnlyModelSpec);
+    addTearDown(memoryIndex.close);
+    final store = _CountingVectorStore(memoryIndex);
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      indexPath: '',
+      clock: () => DateTime(2026, 11, 12, 10),
+      memoryStoreOpener: () async => store,
+    );
+    addTearDown(service.close);
+    final root = await memories.create(
+      kind: MemoryKind.episodic,
+      content: '解分式方程时忘记检验增根',
+    );
+    final example = await memories.create(
+      kind: MemoryKind.semantic,
+      content: '讲解时先给一个例子',
+    );
+
+    Future<List<String>?> rank(String query) async => service.rankMemories(
+      query: query,
+      memories: await memories.list(),
+      candidateIds: [root, example],
+    );
+
+    expect((await rank('增根 检验'))!.first, root);
+    expect(store.lookups, 1);
+    expect(memoryIndex.entryCount, 2);
+    // 同一份记忆再查两次（召回与主动搜索各一次）：只查询，不再核对。
+    expect((await rank('增根 检验'))!.first, root);
+    expect(
+      await service.searchMemories(
+        query: '增根 检验',
+        memories: await memories.list(),
+        candidateIds: [root],
+        limit: 1,
+      ),
+      [root],
+    );
+    expect(store.lookups, 1);
+
+    // 改了一条正文：版本对不上，重新同步，新正文能查到、旧正文查不到。
+    await memories.updateContent(
+      root,
+      content: '分式方程解完要把根代回原方程',
+      kind: MemoryKind.episodic,
+    );
+    expect((await rank('代回原方程'))!.first, root);
+    expect(store.lookups, 2);
+    expect(await rank('增根 检验'), isNot(contains(root)));
+    expect(store.lookups, 2);
+  });
+
   test('记忆索引打不开时返回空值，由调用方退回本机排序', () async {
     final db = await openTestDb();
     addTearDown(db.close);
@@ -1991,4 +2049,17 @@ class _LookupClient extends EmbeddingClient {
 
   @override
   void dispose() {}
+}
+
+/// 记下逐条核对（`indexedSources`）次数的记忆索引替身：记忆没变时不该再核对。
+class _CountingVectorStore extends DirectVectorStore {
+  _CountingVectorStore(super.index);
+
+  int lookups = 0;
+
+  @override
+  Future<Map<String, IndexedSource>> indexedSources(List<String> keys) {
+    lookups++;
+    return super.indexedSources(keys);
+  }
 }

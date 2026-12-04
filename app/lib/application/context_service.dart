@@ -109,17 +109,17 @@ class ContextService {
       BuddyMode.chat => MemoryRecallPurpose.chat,
     };
     final usageService = usage;
+    // 没有统计起点时降权不生效（分不清“没用过”与“刚开始记”），合计也就不读。
+    final usageStartedAt = await usageService?.statsStartedAt();
     final recalled = await recallService.recall(
       now: now,
       scope: scope,
       purpose: purpose,
       query: query,
-      usage: usageService == null
+      usage: usageService == null || usageStartedAt == null
           ? const <String, MemoryUsage>{}
           : await usageService.readUsageTotals(),
-      usageStartedAt: usageService == null
-          ? null
-          : await usageService.statsStartedAt(),
+      usageStartedAt: usageStartedAt,
     );
     // 进入提示词的记忆同时记一次使用：只记在本机，不形成提交；常驻的不降权，
     // 所以只记相关层（ADR-0051 决定第 8 条）。
@@ -326,7 +326,7 @@ class ContextService {
       memoryLookup: (id) async {
         final memory = await memories.byId(id);
         if (memory == null || !memory.isValidAt(now)) return null;
-        if (memory.scope != null && memory.scope != scope) return null;
+        if (!memory.appliesTo(scope)) return null;
         return memory;
       },
       onMemoryRead: usage == null
