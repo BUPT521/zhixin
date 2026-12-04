@@ -431,10 +431,14 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	}
 	reqCtx := r.Context()
 	var guard *streamGuard
+	// totalFromBudget 表示非流式的整段时限取自客户端本轮预算；为假时到点的是服务端
+	// 自己的上限，不能对客户端说“你的预算用完了”。
+	var totalFromBudget bool
 	if stream {
 		reqCtx, guard = p.newStreamGuard(reqCtx, deadline)
 		defer guard.stop()
-	} else if total := p.responseTimeout(deadline); total > 0 {
+	} else if total, fromBudget := p.responseTimeout(deadline); total > 0 {
+		totalFromBudget = fromBudget
 		var cancel context.CancelFunc
 		reqCtx, cancel = context.WithTimeout(reqCtx, total)
 		defer cancel()
@@ -459,8 +463,16 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		if r.Context().Err() != nil {
 			return // client went away
 		}
-		if (guard != nil && guard.fromBudget && guard.expired.Load()) || errors.Is(err, context.DeadlineExceeded) {
+		budgetExpired := guard != nil && guard.fromBudget && guard.expired.Load()
+		if guard == nil && totalFromBudget {
+			budgetExpired = errors.Is(err, context.DeadlineExceeded)
+		}
+		switch {
+		case budgetExpired:
 			writeRoundExpired(w, r)
+			return
+		case errors.Is(err, context.DeadlineExceeded):
+			writeUpstreamTimeout(w, r, p.cfg.StreamTotalTimeout)
 			return
 		}
 		if errors.Is(err, errInstanceBusy) {
@@ -539,6 +551,16 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 func writeRoundExpired(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteProblem(w, r, http.StatusGatewayTimeout, httpx.CodeUpstreamFailed,
 		"this round's time budget is used up before a model source answered")
+}
+
+// writeUpstreamTimeout 表示到点的是服务端的整段时限，客户端本轮预算并没有用完：
+// 说明文案不能写成“你的预算用完了”，否则客户端会把服务端的上限当成自己的状态。
+func writeUpstreamTimeout(w http.ResponseWriter, r *http.Request, limit time.Duration) {
+	detail := "model source did not answer within the server time limit"
+	if limit > 0 {
+		detail = fmt.Sprintf("model source did not answer within the server time limit of %s", limit)
+	}
+	httpx.WriteProblem(w, r, http.StatusGatewayTimeout, httpx.CodeUpstreamFailed, detail)
 }
 
 // maxSessionIDBytes 是客户端讨论标识的长度上限。超长或为空的标识按没有处理，
@@ -638,17 +660,18 @@ func (p *Proxy) roundDeadline(raw *int64) time.Time {
 }
 
 // responseTimeout 是整段回答在服务端这一侧的时限：取 StreamTotalTimeout 与本轮
-// 剩余预算中较小的一个，没有客户端预算时只按 StreamTotalTimeout。调用前已经核对
-// 过预算没有用完，所以有截止时间时返回值总是正的；没有时限时返回 0。
-func (p *Proxy) responseTimeout(deadline time.Time) time.Duration {
+// 剩余预算中较小的一个，没有客户端预算时只按 StreamTotalTimeout。第二个返回值表示
+// 这个时限是不是取自客户端预算，超时后的说明据此区分“这一轮预算用完”与“服务端
+// 上限到点”。调用前已经核对过预算没有用完，所以有截止时间时返回值总是正的。
+func (p *Proxy) responseTimeout(deadline time.Time) (time.Duration, bool) {
 	limit := p.cfg.StreamTotalTimeout
 	if deadline.IsZero() {
-		return limit
+		return limit, false
 	}
 	if left := deadline.Sub(p.now()); limit <= 0 || left < limit {
-		return left
+		return left, true
 	}
-	return limit
+	return limit, false
 }
 
 // responsesOutputLimit 确定用于预留和转发的输出上限。访问令牌省略时使用 4096，
