@@ -101,7 +101,11 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		if r.Context().Err() != nil {
 			return
 		}
-		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "could not get embeddings from any model source")
+		detail := "could not get embeddings from any model source"
+		if errors.Is(res.err, errResponseTooLarge) {
+			detail = fmt.Sprintf("embedding response exceeds %d bytes", p.cfg.MaxResponseBytes)
+		}
+		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, detail)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -196,9 +200,13 @@ func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]
 		case res.err != nil:
 			var connection sourceConnectionError
 			var timeout *firstOutputTimeoutError
-			if errors.As(res.err, &connection) || errors.As(res.err, &timeout) {
+			switch {
+			case errors.As(res.err, &connection) || errors.As(res.err, &timeout):
 				outcome = requestFailure(ctx, res.err)
-			} else {
+			case errors.Is(res.err, errResponseTooLarge):
+				// 服务端设的上限，不是来源故障：不记失败、不进冷却。
+				outcome = healthOutcome{reason: "嵌入响应超过上限", sourceReached: res.reached}
+			default:
 				outcome.scope, outcome.reason = routeFailure, res.failure()
 			}
 		}
@@ -321,6 +329,14 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 			return res, true
 		}
 	}
+	// 正文超过上限时不换来源：同一模型的向量正文大小与来源无关，换一家只会重新
+	// 生成一遍再撞同一个上限，还会把这条路由记成故障、让别的请求跟着冷却。
+	for _, o := range outs {
+		if errors.Is(o.err, errResponseTooLarge) {
+			res.err, res.status = o.err, o.resp.status
+			return res, false
+		}
+	}
 
 	// 先找真正的失败：被取消的批次只是受了别的批次连累。
 	for _, o := range outs {
@@ -364,8 +380,9 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	res.status = outs[0].resp.status
 	body := renderEmbeddings(m.Name, merged, res.usage.usage.Total())
 	if p.cfg.MaxResponseBytes > 0 && int64(len(body)) > p.cfg.MaxResponseBytes {
+		// 合并没有改变向量本身，限制是服务端设的，换来源不会让正文变小。
 		res.err = errResponseTooLarge
-		return res, true
+		return res, false
 	}
 	res.usage.success = true
 	res.body, res.dimensions, res.vectors = body, dims, merged
