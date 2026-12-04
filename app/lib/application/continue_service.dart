@@ -82,8 +82,8 @@ class ContinueService {
       conversations.listRecentlyActive(limit: limit),
     ).wait;
     final entries = <ContinueEntry>[
-      for (final plan in openPlans)
-        if (plan.open) ContinueEntry.plan(plan),
+      // `listRecentlyAdvanced` 只返回进行中的计划，这里不必再按状态筛一次。
+      for (final plan in openPlans) ContinueEntry.plan(plan),
       for (final record in records) ContinueEntry.conversation(record),
     ];
     entries.sort(_byRecent);
