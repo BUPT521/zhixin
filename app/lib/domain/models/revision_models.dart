@@ -639,6 +639,7 @@ class RevisionRetentionResult {
     required this.removedAssets,
     required this.keptFrom,
     required this.databaseBytes,
+    this.receiptsPending = false,
   });
 
   final int removedCommits;
@@ -646,6 +647,18 @@ class RevisionRetentionResult {
   final int removedAssets;
   final int keptFrom;
   final int databaseBytes;
+
+  /// 历史已经按这次结果裁剪，但失效回执没有清理完；下一次清理会再试。
+  final bool receiptsPending;
+
+  RevisionRetentionResult withReceiptsPending() => RevisionRetentionResult(
+    removedCommits: removedCommits,
+    removedCheckpoints: removedCheckpoints,
+    removedAssets: removedAssets,
+    keptFrom: keptFrom,
+    databaseBytes: databaseBytes,
+    receiptsPending: true,
+  );
 }
 
 /// SQLite 里一个值的类型与内容；比较时类型和内容一起比较。

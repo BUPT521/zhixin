@@ -178,7 +178,7 @@ class DataVersionFlows {
   Future<RevisionRetentionResult> prune({required int retentionDays}) =>
       revisions.prune(retentionDays: retentionDays);
 
-  Future<void> clearHistory() => revisions.clearHistory();
+  Future<bool> clearHistory() => revisions.clearHistory();
 
   Future<RepositoryIntegrityResult> checkIntegrity() =>
       integrityCheck(revisions);

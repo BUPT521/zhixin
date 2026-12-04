@@ -765,7 +765,11 @@ extension _DataVersionActions on _DataVersionPageState {
     _update(() => _busy = true);
     try {
       final result = await _flows.prune(retentionDays: _keepDays);
-      final notice = result.removedCommits > 0 ? '；更早的回执不再提供撤销入口' : '';
+      final notice = result.receiptsPending
+          ? '；失效回执还没有清理完，下次清理会再试'
+          : result.removedCommits > 0
+          ? '；更早的回执不再提供撤销入口'
+          : '';
       _report(
         '已清理 ${result.removedCommits} 条提交、${result.removedCheckpoints} 个检查点、'
         '${result.removedAssets} 个附件，保留最近 $_keepDays 天内的提交与命名版本$notice',
@@ -841,8 +845,12 @@ extension _DataVersionActions on _DataVersionPageState {
     if (!confirmed || !mounted) return;
     _update(() => _busy = true);
     try {
-      await _flows.clearHistory();
-      _report('已清理本机历史，当前数据保留；更早的回执不再提供撤销入口');
+      final receiptsPending = await _flows.clearHistory();
+      _report(
+        receiptsPending
+            ? '已清理本机历史，当前数据保留；失效回执还没有清理完，下次清理会再试'
+            : '已清理本机历史，当前数据保留；更早的回执不再提供撤销入口',
+      );
     } catch (error, stack) {
       if (!mounted) return;
       _report(

@@ -179,6 +179,53 @@ void main() {
     );
   });
 
+  test('回执清理失败不把已完成的裁剪报成失败，结果标出待重试', () async {
+    final clock = MutableTestClock();
+    final rig = await openTestRig(engine: RevisionEngine(clock: clock.call));
+    addTearDown(rig.close);
+    final messageId = await openConversation(rig);
+    final oldCommit = await addMemory(rig, '旧记忆');
+    clock.advance(const Duration(days: 20));
+    await addMemory(rig, '保留记忆');
+    await updateRow(
+      rig.db,
+      'message',
+      {
+        'structured_json': jsonEncode({
+          'operations': [
+            {'commit_id': oldCommit, 'text': '已添加安排：旧'},
+          ],
+        }),
+      },
+      where: 'id = ?',
+      whereArgs: [messageId],
+    );
+    await rig.raw.execute('''
+      CREATE TRIGGER fail_receipt_cleanup BEFORE UPDATE ON message
+      BEGIN
+        SELECT RAISE(ABORT, '回执清理失败');
+      END;
+    ''');
+
+    final result = await rig.revisions.prune(maxBytes: 1);
+    expect(result.removedCommits, greaterThan(0), reason: '历史已经删掉');
+    expect(result.receiptsPending, isTrue, reason: '回执没有清理完，留给下次');
+    final structured = await readStructured(rig, messageId);
+    expect(structured['operations']! as List, hasLength(1));
+
+    await rig.raw.execute('DROP TRIGGER fail_receipt_cleanup');
+    final retried = await rig.revisions.prune(maxBytes: 1);
+    expect(retried.receiptsPending, isFalse);
+    final rows = await selectRows(
+      rig.raw,
+      'message',
+      columns: ['structured_json'],
+      where: 'id = ?',
+      whereArgs: [messageId],
+    );
+    expect(rows.single['structured_json'], isNull, reason: '唯一一条回执去掉之后结构化补充为空');
+  });
+
   test('没有失效回执时清理历史不额外形成提交', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

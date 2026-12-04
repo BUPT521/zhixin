@@ -481,6 +481,9 @@ class RevisionService {
   /// [retentionDays] 天以内的提交全部保留，更早的按 [maxBytes] 预算保留；
   /// 自动裁剪与这里共用 [RevisionMaintenanceMixin.retentionBoundary] 算出的
   /// 下界，所以手动与自动的结果一致。
+  ///
+  /// 回执清理失败不回滚已经完成的裁剪，结果里标出 `receiptsPending`，界面据此
+  /// 说明下次清理会再试，列表照常刷新。
   Future<RevisionRetentionResult> prune({
     int retentionDays = revisionDefaultRetentionDays,
     int? maxBytes = defaultHistoryBudgetBytes,
@@ -491,22 +494,33 @@ class RevisionService {
         retentionDays: retentionDays,
         maxBytes: maxBytes,
       );
-      await _stripDeadReceipts();
+      final receiptsPending = await _stripDeadReceiptsQuietly();
       db.notifyTables(_historyTables);
-      return result;
+      return receiptsPending ? result.withReceiptsPending() : result;
     });
   }
 
   /// 清理历史；有阻塞的历史读取位置时抛出 [RevisionBlocked]，界面据此显示
-  /// 原因并禁用确认。
-  Future<void> clearHistory() {
+  /// 原因并禁用确认。返回失效回执是否还没有清理完。
+  Future<bool> clearHistory() {
     return db.gate.exclusive(() async {
       final blockers = await engine.historyBlockers(raw(), clearing: true);
       if (blockers.isNotEmpty) throw RevisionBlocked(blockers);
       await engine.clearHistory(raw());
-      await _stripDeadReceipts();
+      final receiptsPending = await _stripDeadReceiptsQuietly();
       db.notifyTables(_historyTables);
+      return receiptsPending;
     });
+  }
+
+  /// 清理失败时不把已经完成的裁剪或清理报成失败；下一次维护会重试。
+  Future<bool> _stripDeadReceiptsQuietly() async {
+    try {
+      await _stripDeadReceipts();
+      return false;
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<void> _stripDeadReceipts() async {
