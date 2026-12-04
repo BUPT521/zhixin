@@ -58,6 +58,26 @@ func TestSpoolBodyRejectsLyingContentLength(t *testing.T) {
 	}
 }
 
+// failingWriter 模拟临时文件写失败（磁盘满、I/O 错误）。
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// TestSpoolWriteFailureIsNotABadBody 守住落盘错误与请求体读取错误的区别：临时文件
+// 写失败是服务端故障，不能被归成 ErrBodyRead 回 400。
+func TestSpoolWriteFailureIsNotABadBody(t *testing.T) {
+	_, err := io.Copy(spoolWriter{failingWriter{}}, strings.NewReader("hello"))
+	if !errors.Is(err, ErrSpoolWrite) {
+		t.Fatalf("写临时文件失败应标记为 ErrSpoolWrite，得到 %v", err)
+	}
+	if errors.Is(spoolError(err), ErrBodyRead) {
+		t.Fatal("服务端写失败不应按请求体读取失败处理")
+	}
+	if !errors.Is(spoolError(err), ErrSpoolWrite) {
+		t.Fatalf("分类之后应保留 ErrSpoolWrite，得到 %v", spoolError(err))
+	}
+}
+
 func TestSpoolCloseRemovesFile(t *testing.T) {
 	rec, req := spoolRequest("x")
 	sp, err := SpoolBody(rec, req, 10)

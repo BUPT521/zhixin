@@ -25,7 +25,37 @@ var (
 	ErrBodyTooLarge = errors.New("httpx: 请求体超过上限")
 	// ErrBodyRead 报告读请求体失败（连接中断等），调用方应返回 400。
 	ErrBodyRead = errors.New("httpx: 读取请求体失败")
+	// ErrSpoolWrite 报告写临时文件失败（磁盘满、I/O 错误等）。它属于服务端故障，
+	// 不是客户端请求体有问题，调用方应返回 500 并记日志。
+	ErrSpoolWrite = errors.New("httpx: 写临时文件失败")
 )
+
+// spoolWriter 把临时文件的写入错误单独标记成 ErrSpoolWrite。落盘与读请求体经
+// io.MultiWriter 走同一次 io.Copy，不分开时临时文件写失败会被当成请求体读不出来，
+// 客户端收到 400，运维侧也没有日志。
+type spoolWriter struct{ w io.Writer }
+
+func (s spoolWriter) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("%w: %v", ErrSpoolWrite, err)
+	}
+	return n, nil
+}
+
+// spoolError 把落盘过程中的错误分类：超限仍是 413，服务端写失败单独保留，
+// 其余按请求体读取失败处理。
+func spoolError(err error) error {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return ErrBodyTooLarge
+	case errors.Is(err, ErrSpoolWrite):
+		return err
+	default:
+		return fmt.Errorf("%w: %v", ErrBodyRead, err)
+	}
+}
 
 // sha256Pattern 与 openapi.yaml 里路径参数和头参数的 pattern 一致。
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -60,6 +90,8 @@ func SpoolVerified(w http.ResponseWriter, r *http.Request, log *slog.Logger, che
 			WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, check.TooLarge)
 		case errors.Is(err, ErrBodyRead):
 			WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "could not read body")
+		case errors.Is(err, ErrSpoolWrite):
+			WriteInternal(w, r, log, err)
 		default:
 			WriteInternal(w, r, log, err)
 		}
@@ -88,15 +120,11 @@ func SpoolBody(w http.ResponseWriter, r *http.Request, limit int64) (*Spool, err
 		body = http.MaxBytesReader(w, r.Body, limit)
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(file, hash), body)
+	n, err := io.Copy(io.MultiWriter(spoolWriter{file}, hash), body)
 	if err != nil {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return nil, ErrBodyTooLarge
-		}
-		return nil, fmt.Errorf("%w: %v", ErrBodyRead, err)
+		return nil, spoolError(err)
 	}
 	return &Spool{file: file, Size: n, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
 }
