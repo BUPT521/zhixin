@@ -43,12 +43,13 @@ type indexSpec struct {
 	name    string
 	table   string
 	unique  bool
-	partial bool
+	columns string
+	where   string
 }
 
 var (
 	createTableHeaderRe = regexp.MustCompile(`(?is)^CREATE TABLE ([a-z_][a-z0-9_]*)\s*\((.*)\)$`)
-	createIndexRe       = regexp.MustCompile(`(?is)^CREATE\s+(UNIQUE\s+)?INDEX\s+([a-z_][a-z0-9_]*)\s+ON\s+([a-z_][a-z0-9_]*)\s*\(`)
+	createIndexRe       = regexp.MustCompile(`(?is)^CREATE\s+(UNIQUE\s+)?INDEX\s+([a-z_][a-z0-9_]*)\s+ON\s+(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*(.*)$`)
 	pkConstraintRe      = regexp.MustCompile(`(?is)^PRIMARY\s+KEY\s*\(([^)]+)\)$`)
 	uniqueConstraintRe  = regexp.MustCompile(`(?is)^UNIQUE\s*\(([^)]+)\)$`)
 	fkRefRe             = regexp.MustCompile(`(?is)\bREFERENCES\s+([a-z_][a-z0-9_]*)\s*\(\s*([a-z_][a-z0-9_]*)\s*\)(?:\s+ON\s+DELETE\s+(CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
@@ -79,13 +80,17 @@ func parseSchema(text string) (*schemaSpec, error) {
 			continue
 		}
 		if match := createIndexRe.FindStringSubmatch(trimmed); match != nil {
-			idx := indexSpec{
+			columns, where, err := parseIndexTail(match[4])
+			if err != nil {
+				return nil, fmt.Errorf("schema.sql 索引 %s 无法解析: %w", match[2], err)
+			}
+			spec.indexes = append(spec.indexes, indexSpec{
 				unique:  strings.TrimSpace(match[1]) != "",
 				name:    strings.ToLower(match[2]),
 				table:   strings.ToLower(match[3]),
-				partial: containsOutsideQuotes(strings.ToUpper(trimmed), " WHERE "),
-			}
-			spec.indexes = append(spec.indexes, idx)
+				columns: columns,
+				where:   where,
+			})
 			continue
 		}
 		// 认不出的 CREATE 语句不能静默跳过：核对范围会随 schema.sql 的写法悄悄缩小，
@@ -226,7 +231,8 @@ type liveColumn struct {
 type liveIndex struct {
 	table   string
 	unique  bool
-	partial bool
+	columns string
+	where   string
 }
 
 type liveConstraint struct {
@@ -286,8 +292,11 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		if gotIdx.unique != wantIdx.unique {
 			return fmt.Errorf("pg: 数据库索引 %s 唯一性不一致（期望 unique=%v，实际=%v）", wantIdx.name, wantIdx.unique, gotIdx.unique)
 		}
-		if wantIdx.partial && !gotIdx.partial {
-			return fmt.Errorf("pg: 数据库索引 %s 缺少条件谓词 WHERE", wantIdx.name)
+		if gotIdx.columns != wantIdx.columns {
+			return fmt.Errorf("pg: 数据库索引 %s 的列不一致（期望 %s，实际 %s）", wantIdx.name, wantIdx.columns, gotIdx.columns)
+		}
+		if gotIdx.where != wantIdx.where {
+			return fmt.Errorf("pg: 数据库索引 %s 的条件不一致（期望 %s，实际 %s）", wantIdx.name, wantIdx.where, gotIdx.where)
 		}
 	}
 	return nil
@@ -621,7 +630,10 @@ func (s *Store) loadLiveColumns(ctx context.Context) (map[string]map[string]live
 }
 
 func (s *Store) loadLiveIndexes(ctx context.Context) (map[string]liveIndex, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t.relname, i.relname, ix.indisunique, ix.indpred IS NOT NULL
+	// pg_get_indexdef 一次给出列、排序方向与谓词，表达式索引也能拿到定义；
+	// 只查名字、表与唯一性会漏掉“同名索引建在别的列上”这类漂移。
+	rows, err := s.pool.Query(ctx, `SELECT t.relname, i.relname, ix.indisunique,
+			pg_get_indexdef(ix.indexrelid) AS def
 		FROM pg_index ix
 		JOIN pg_class i ON i.oid = ix.indexrelid
 		JOIN pg_class t ON t.oid = ix.indrelid
@@ -633,17 +645,106 @@ func (s *Store) loadLiveIndexes(ctx context.Context) (map[string]liveIndex, erro
 	defer rows.Close()
 	out := map[string]liveIndex{}
 	for rows.Next() {
-		var tbl, name string
-		var uniq, partial bool
-		if err := rows.Scan(&tbl, &name, &uniq, &partial); err != nil {
+		var tbl, name, def string
+		var uniq bool
+		if err := rows.Scan(&tbl, &name, &uniq, &def); err != nil {
 			return nil, fmt.Errorf("pg: 扫描数据库索引失败: %w", err)
 		}
-		out[name] = liveIndex{table: tbl, unique: uniq, partial: partial}
+		columns, where, err := parseIndexTail(def)
+		if err != nil {
+			return nil, fmt.Errorf("pg: 数据库索引 %s 的定义无法解析: %w", name, err)
+		}
+		out[name] = liveIndex{table: tbl, unique: uniq, columns: columns, where: where}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pg: 读取数据库索引失败: %w", err)
 	}
 	return out, nil
+}
+
+// parseIndexTail 从索引定义里取出列清单与可选谓词。schema.sql 的尾巴是
+// “(col, col DESC) WHERE ...”，pg_get_indexdef 的是
+// “USING btree (col, col DESC) WHERE ...”，两者都从第一个左括号开始读。
+func parseIndexTail(tail string) (columns, where string, err error) {
+	open := strings.IndexByte(tail, '(')
+	if open < 0 {
+		return "", "", fmt.Errorf("没有列清单")
+	}
+	body, end, ok := extractBalancedParens(tail, open)
+	if !ok {
+		return "", "", fmt.Errorf("括号不配对")
+	}
+	columns = canonicalIndexColumns(body)
+	rest := strings.TrimSpace(tail[end:])
+	if rest == "" {
+		return columns, "", nil
+	}
+	upper := strings.ToUpper(rest)
+	pos, skip := 0, len("WHERE ")
+	if !strings.HasPrefix(upper, "WHERE ") {
+		pos = findOutsideQuotes(upper, " WHERE ")
+		skip = len(" WHERE ")
+		if pos < 0 {
+			return "", "", fmt.Errorf("列清单之后有无法解析的内容: %.60s", rest)
+		}
+	}
+	return columns, canonicalCheck(rest[pos+skip:]), nil
+}
+
+// canonicalIndexColumns 把列清单规范成逗号分隔的标记串；列顺序保留，索引按列
+// 顺序生效，换序要算差异。每一列借用 CHECK 的规范化，括号、多余空格与 ::type
+// 不参与比较，表达式索引因此也能和 PostgreSQL 的打印形式对上；ASC/DESC 与
+// NULLS FIRST/LAST 是普通标记，保留在结果里。
+func canonicalIndexColumns(body string) string {
+	parts := splitTopLevelCommas(body)
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		normalized := canonicalCheck(part)
+		if normalized != "" {
+			out = append(out, strings.ReplaceAll(normalized, "\x00", " "))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// extractBalancedParens 从 open 处的左括号读到配对的右括号，返回括号内文本与
+// 右括号之后的位置。字符串字面量里的括号不参与配对。
+func extractBalancedParens(s string, open int) (string, int, bool) {
+	depth := 0
+	inQuote := false
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '\'':
+			inQuote = !inQuote
+		case '(':
+			if !inQuote {
+				depth++
+			}
+		case ')':
+			if !inQuote {
+				depth--
+				if depth == 0 {
+					return strings.TrimSpace(s[open+1 : i]), i + 1, true
+				}
+			}
+		}
+	}
+	return "", 0, false
+}
+
+// findOutsideQuotes 返回 needle 在 s 中第一次出现的位置，字符串字面量里的不算。
+func findOutsideQuotes(s, needle string) int {
+	inQuote := false
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if s[i] == '\'' {
+			inQuote = !inQuote
+			continue
+		}
+		if !inQuote && s[i:i+len(needle)] == needle {
+			return i
+		}
+	}
+	return -1
 }
 
 func (s *Store) loadLiveConstraints(ctx context.Context) (map[string][]liveConstraint, error) {

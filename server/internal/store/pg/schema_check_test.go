@@ -55,7 +55,7 @@ func TestParseSchemaReadsEveryTable(t *testing.T) {
 	}
 	var seenRetry, seenSeenAt bool
 	for _, idx := range spec.indexes {
-		if idx.name == "nowpay_charge_retry_idx" && idx.partial && !idx.unique {
+		if idx.name == "nowpay_charge_retry_idx" && idx.where != "" && !idx.unique {
 			seenRetry = true
 		}
 		if idx.name == "sync_commit_seen_by_seen_at" && idx.table == "sync_commit_seen" {
@@ -107,6 +107,28 @@ func TestCanonicalCheckMatchesPostgresForms(t *testing.T) {
 					tc.want, tc.live, got, tc.match, canonicalCheck(tc.want), canonicalCheck(tc.live))
 			}
 		})
+	}
+}
+
+// TestParseSchemaReadsExpressionIndex 核对表达式索引与谓词能被读出来：列清单借用
+// CHECK 的规范化，括号不参与比较，表达式与排序方向都保留。
+func TestParseSchemaReadsExpressionIndex(t *testing.T) {
+	spec, err := parseSchema(`
+		CREATE TABLE t (id TEXT);
+		CREATE UNIQUE INDEX t_lower ON t ((lower(id)) DESC) WHERE id <> '';
+	`)
+	if err != nil {
+		t.Fatalf("parseSchema: %v", err)
+	}
+	if len(spec.indexes) != 1 {
+		t.Fatalf("应读出 1 条索引，得到 %d", len(spec.indexes))
+	}
+	idx := spec.indexes[0]
+	if !idx.unique || idx.columns != "lower id desc" || idx.where == "" {
+		t.Fatalf("表达式索引解析异常: %+v", idx)
+	}
+	if !matchesAnyCheck(`id <> ''`, []string{"CHECK ((id <> ''::text))"}) {
+		t.Fatal("索引谓词应能按 CHECK 的规范化比对")
 	}
 }
 
@@ -198,6 +220,51 @@ func TestCheckSchemaRejectsTypeNullabilityDefaultIndexAndConstraints(t *testing.
 		}
 		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "nowpay_charge_retry_idx") {
 			t.Fatalf("缺索引应拒绝: %v", err)
+		}
+	})
+
+	// 同名索引建在别的列上、谓词不同或排序方向不同都要拒绝：旧实现只比名字、
+	// 表与唯一性。
+	t.Run("index_columns", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `DROP INDEX nowpay_charge_user_day_idx`); err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+		if _, err := st.pool.Exec(ctx, `CREATE INDEX nowpay_charge_user_day_idx ON nowpay_charge (created_at)`); err != nil {
+			t.Fatalf("create index: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "列不一致") {
+			t.Fatalf("索引列不同应拒绝，得到 %v", err)
+		}
+	})
+
+	t.Run("index_where", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `DROP INDEX nowpay_charge_unsettled_idx`); err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+		if _, err := st.pool.Exec(ctx, `CREATE INDEX nowpay_charge_unsettled_idx
+			ON nowpay_charge (user_id, created_at) WHERE status = 'pending'`); err != nil {
+			t.Fatalf("create index: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "条件不一致") {
+			t.Fatalf("索引谓词不同应拒绝，得到 %v", err)
+		}
+	})
+
+	t.Run("index_direction", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `DROP INDEX session_by_user`); err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+		if _, err := st.pool.Exec(ctx, `CREATE INDEX session_by_user ON session (user_id, created_at)`); err != nil {
+			t.Fatalf("create index: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "列不一致") {
+			t.Fatalf("索引排序方向不同应拒绝，得到 %v", err)
 		}
 	})
 
