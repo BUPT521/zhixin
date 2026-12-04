@@ -11,37 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const allEmbeddingVectors = `-- name: AllEmbeddingVectors :many
-SELECT model, text_hash
-FROM embedding_vector
-`
-
-type AllEmbeddingVectorsRow struct {
-	Model    string
-	TextHash string
-}
-
-// 对账的每周范围：全部条目，用来核对对象是否齐全、列出孤儿对象。
-func (q *Queries) AllEmbeddingVectors(ctx context.Context) ([]AllEmbeddingVectorsRow, error) {
-	rows, err := q.db.Query(ctx, allEmbeddingVectors)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AllEmbeddingVectorsRow{}
-	for rows.Next() {
-		var i AllEmbeddingVectorsRow
-		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const bumpEmbeddingCacheGeneration = `-- name: BumpEmbeddingCacheGeneration :exec
 INSERT INTO embedding_cache_generation (user_id, generation)
 VALUES ($1, 1)

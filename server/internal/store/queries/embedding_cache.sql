@@ -133,11 +133,6 @@ SELECT model, text_hash
 FROM embedding_vector
 WHERE created_at >= sqlc.arg(since);
 
--- name: AllEmbeddingVectors :many
--- 对账的每周范围：全部条目，用来核对对象是否齐全、列出孤儿对象。
-SELECT model, text_hash
-FROM embedding_vector;
-
 -- name: CountEmbeddingVectors :one
 -- 全量对账先数条目，按行数给已知键的哈希表预留容量；池接近 8 GiB 时条目可达
 -- 百万级，先数一次避免切片反复扩容。
