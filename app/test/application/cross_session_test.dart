@@ -192,6 +192,14 @@ void main() {
     expect(TimeCondition.parse('昨天做对了吗', now)!.from, DateTime(2026, 10, 11));
     expect(TimeCondition.parse('今天复习了吗', now)!.from, DateTime(2026, 10, 12));
     expect(TimeCondition.parse('例 3-2 怎么做', now), isNull);
+    // 不存在的日期不能滚到别的日子：忽略这条条件比按 3 月 2 日查更好。
+    expect(TimeCondition.parse('2 月 30 日做对了吗', now), isNull);
+    expect(TimeCondition.parse('13 月 1 日做对了吗', now), isNull);
+    expect(TimeCondition.parse('2026-02-30 做对了吗', now), isNull);
+    expect(
+      TimeCondition.parse('2024-02-29 做对了吗', now)!.from,
+      DateTime(2024, 2, 29),
+    );
     expect(TimeCondition.hasTemporalCue('后来独立做出来了吗'), isTrue);
     expect(TimeCondition.hasTemporalCue('例 3-2 怎么做'), isFalse);
   });

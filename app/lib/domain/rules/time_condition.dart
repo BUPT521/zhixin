@@ -28,11 +28,12 @@ class TimeCondition {
       r'(\d{4})\s*[-年/.]\s*(\d{1,2})\s*[-月/.]\s*(\d{1,2})\s*日?',
     ).firstMatch(text);
     if (full != null) {
-      final start = DateTime(
+      final start = _validDate(
         int.parse(full.group(1)!),
         int.parse(full.group(2)!),
         int.parse(full.group(3)!),
       );
+      if (start == null) return null;
       return TimeCondition(
         from: start,
         to: start.add(const Duration(days: 1)),
@@ -41,11 +42,12 @@ class TimeCondition {
     }
     final monthDay = RegExp(r'(\d{1,2})\s*月\s*(\d{1,2})\s*日?').firstMatch(text);
     if (monthDay != null) {
-      final start = DateTime(
+      final start = _validDate(
         day.year,
         int.parse(monthDay.group(1)!),
         int.parse(monthDay.group(2)!),
       );
+      if (start == null) return null;
       return TimeCondition(
         from: start,
         to: start.add(const Duration(days: 1)),
@@ -62,6 +64,17 @@ class TimeCondition {
       );
     }
     return null;
+  }
+
+  /// 解析出的日期必须与写下的年月日完全一致：`DateTime(2026, 2, 30)` 会自己
+  /// 滚到 3 月 2 日，`13 月` 会滚到下一年，按滚过去的日期查会把别的日子当成
+  /// 用户写的那一天。
+  static DateTime? _validDate(int year, int month, int day) {
+    final start = DateTime(year, month, day);
+    if (start.year != year || start.month != month || start.day != day) {
+      return null;
+    }
+    return start;
   }
 
   /// “上次、后来、历次”等说法没有日期，但说明用户要沿同一条记录回看。
