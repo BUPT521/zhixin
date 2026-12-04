@@ -507,6 +507,9 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		return
 	}
 	if !stream {
+		// 非流式正文在写回客户端期间仍占用实例预算：占位从读取响应时开始，写回
+		// 结束之后才归还，否则并发写回时实际持有的字节会超过 MaxInstanceBytes。
+		defer reply.releaseBody()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.status)
 		_, _ = w.Write(reply.body)
@@ -837,6 +840,17 @@ type chatReply struct {
 	completion responseCompletion
 	// retryAfter 是上游最后一次拒绝时给出的等待时长，原样转给客户端。
 	retryAfter string
+	// release 归还在读取非流式正文时占用的实例预算。正文交回写回方之后才调用，
+	// 中间不能提前归还，否则写回期间这块字节没有被计入在途占用。
+	release func()
+}
+
+// releaseBody 归还非流式正文的实例预算；没有预留或调用方已经归还时为空操作。
+func (r *chatReply) releaseBody() {
+	if r.release != nil {
+		r.release()
+		r.release = nil
+	}
 }
 
 // dispatch tries the next candidate while a response can still be replaced.
@@ -1025,13 +1039,14 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 		}
 		b, err := readResponse(resp.Body, p.cfg.MaxResponseBytes)
 		resp.Body.Close()
-		release()
 		var response responseObject
 		if err == nil {
 			response, err = parseResponseObject(b)
 		}
 		amount := parseUsage(b, KindChat)
 		if err != nil {
+			// 这次正文不再写回，占位随尝试一起结束。
+			release()
 			outcome := healthOutcome{reason: "聊天响应不可用", scope: routeFailure, sourceReached: true}
 			if ctx.Err() != nil {
 				p.finishAttemptStopped(plan, attempt, reply.status, amount, false, canceledHealth)
@@ -1048,10 +1063,12 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			estimateResponseOutput(response.Output),
 			end == responseCompleted, end == responseOutputLimit, outcome)
 		if outcome.scope == routeFailure {
+			release()
 			lastErr = errors.New(outcome.reason)
 			continue
 		}
-		reply.body, reply.completion = b, end
+		// 正文交给写回方，占位要等到写回结束才归还。
+		reply.body, reply.completion, reply.release = b, end, release
 		return reply, nil
 	}
 	return reply, lastErr
