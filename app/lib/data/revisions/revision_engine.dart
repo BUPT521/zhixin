@@ -148,10 +148,18 @@ class RevisionEngine
     this.idleCheckpointBytes = 8 * 1024 * 1024,
     this.autoRetentionCommits = revisionAutoRetentionCommits,
     this.autoRetentionBytes = revisionHistoryBudgetBytes,
+    this.onMaintenanceFailure,
   }) : assets = assets ?? AssetStore();
 
   final Clock clock;
   final AssetStore assets;
+
+  /// 空闲维护失败的回调：检查点、自动裁剪与统计各自失败时报告一次。
+  ///
+  /// 维护失败不改变已经落库的写入，也不能静默丢掉原因；应用根接到这里写进
+  /// 本机诊断记录，下一次写入会重新判断。
+  final void Function(Object error, StackTrace? stack, String kind)?
+  onMaintenanceFailure;
 
   /// 同库其他文件里的方法通过它取本对象的字段与方法。
   @override

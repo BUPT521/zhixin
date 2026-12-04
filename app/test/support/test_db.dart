@@ -72,6 +72,7 @@ class TestRig {
 Future<TestRig> openTestRig({
   Clock clock = systemClock,
   RevisionEngine? engine,
+  DatabaseGate? gate,
   Future<void> Function()? onDataChanged,
   AttachmentCache? cache,
 }) async {
@@ -79,7 +80,7 @@ Future<TestRig> openTestRig({
   final raw = await openTestDb();
   final revisionEngine = engine ?? RevisionEngine(clock: clock);
   final db = GuardedDatabase(
-    gate: DatabaseGate(),
+    gate: gate ?? DatabaseGate(),
     resolve: () => raw,
     revisions: revisionEngine,
   );
@@ -108,6 +109,7 @@ Future<TestRig> openTestRig({
 Future<TestRig> openTestRigWithUndoRules({
   Clock clock = systemClock,
   RevisionEngine? engine,
+  DatabaseGate? gate,
   Future<void> Function()? onDataChanged,
   AttachmentCache? cache,
   void Function(Object error, StackTrace? stack)? onCacheFailure,
@@ -116,7 +118,7 @@ Future<TestRig> openTestRigWithUndoRules({
   final raw = await openTestDb();
   final revisionEngine = engine ?? RevisionEngine(clock: clock);
   final db = GuardedDatabase(
-    gate: DatabaseGate(),
+    gate: gate ?? DatabaseGate(),
     resolve: () => raw,
     revisions: revisionEngine,
   );

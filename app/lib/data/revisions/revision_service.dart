@@ -301,8 +301,12 @@ class RevisionService {
       );
     }
     final commit = await engine.commitByUid(db.raw, uid);
-    // 独占区已经释放；空闲检查点与索引补建在这里做（ADR-0039 第 2 条）。
-    if (commit != null) await engine.afterCommitIdle(db, head: commit.id);
+    // 独占区已经释放；空闲维护再排一次独占区，避免与恢复、下一条写入并发。
+    if (commit != null) {
+      await db.gate.exclusive(
+        () => engine.afterCommitIdle(db, head: commit.id),
+      );
+    }
     return RemoteApplyResult(
       commit: commit,
       skipped: skipped,
@@ -376,7 +380,11 @@ class RevisionService {
       }
     });
     final resolved = commit;
-    if (resolved != null) await engine.afterCommitIdle(db, head: resolved.id);
+    if (resolved != null) {
+      await db.gate.exclusive(
+        () => engine.afterCommitIdle(db, head: resolved.id),
+      );
+    }
     return resolved;
   }
 

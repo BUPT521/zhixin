@@ -1360,9 +1360,10 @@ mixin RevisionProjectionMixin {
   /// 为避免每次小写入都扫一遍提交表，只在 `head % 32 == 0` 或距上次统计满
   /// 一分钟（含首次）时跑统计；没有越过阈值时不读业务表，越过之后各自单独开
   /// 维护事务，检查点用 [readProjection] 读当前表，自动裁剪走
-  /// [RevisionMaintenanceMixin.autoRetention]。两件事互不影响，失败只丢掉这
-  /// 一次机会，下一次写入会重新判断；同一时刻只允许一个空闲维护，避免重复
-  /// 生成或重复裁剪。
+  /// [RevisionMaintenanceMixin.autoRetention]。调用方已经持有访问协调的独占区，
+  /// 恢复与下一条写入都排在这次维护之后；维护失败不改变已经落库的写入，原因交给
+  /// [RevisionEngine.onMaintenanceFailure]，下一次写入会重新判断。同一时刻只允许
+  /// 一个空闲维护，避免重复生成或重复裁剪。
   Future<void> afterCommitIdle(RawDatabase db, {int? head}) async {
     if (_idleCheckpointRunning) return;
     _idleCheckpointRunning = true;
@@ -1374,8 +1375,9 @@ mixin RevisionProjectionMixin {
       final stats = await _maintenanceStats(db);
       try {
         await _idleCheckpoint(db, stats.pendingBytes);
-      } catch (_) {
+      } catch (error, stack) {
         // 检查点失败只丢掉这一次机会，下一次写入会重新判断。
+        self.onMaintenanceFailure?.call(error, stack, 'idle_checkpoint');
       }
       try {
         await self.autoRetention(
@@ -1383,11 +1385,13 @@ mixin RevisionProjectionMixin {
           commitCount: stats.commitCount,
           historyBytes: stats.historyBytes,
         );
-      } catch (_) {
+      } catch (error, stack) {
         // 自动裁剪失败同样不改变本次写入的结果。
+        self.onMaintenanceFailure?.call(error, stack, 'auto_retention');
       }
-    } catch (_) {
+    } catch (error, stack) {
       // 统计查询失败时不改已经落库的写入，下一次写入再判断。
+      self.onMaintenanceFailure?.call(error, stack, 'maintenance_stats');
     } finally {
       _idleCheckpointRunning = false;
     }

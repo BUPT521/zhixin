@@ -266,10 +266,13 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
         })
         .then((outcome) async {
           // 独占区已经释放；空闲检查点与检索索引补建在这里做，不占用写事务
-          // （ADR-0039 第 2 条）。
+          // （ADR-0039 第 2 条）。维护自己再排一次独占区：恢复、换库与下一条
+          // 写入都排在这次维护之后，不会与维护事务并发。
           final commit = outcome.commit;
           if (engine != null && commit != null) {
-            await engine.afterCommitIdle(_db, head: commit.id);
+            await gate.exclusive(
+              () => engine.afterCommitIdle(_db, head: commit.id),
+            );
           }
           return outcome;
         });

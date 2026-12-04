@@ -720,6 +720,9 @@ class AppComposition {
     _engine = RevisionEngine(
       clock: clock,
       assets: AssetStore(filesDir: paths.filesDir, clock: clock),
+      // 空闲维护失败不影响已经落库的写入，但要留下原因。
+      onMaintenanceFailure: (error, stack, kind) =>
+          crashLog.record(error, stack, kind: kind),
     );
     _db.revisions = _engine;
     await _dataPackages.recoverInterruptedRestore();
