@@ -259,6 +259,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('草稿保存失败后再次保存成功，失败说明随之收起', (tester) async {
+    await openApp(tester);
+    final questionId = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '保存失败后再成功');
+      await scope!.chat.learning.openAttempt(id);
+      return id;
+    }))!;
+    await tester.pumpAndSettle();
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => LearningPage(questionId: questionId),
+      ),
+    );
+    await settle(tester);
+
+    await tester.enterText(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('答案或关键步骤'),
+          matching: find.byType(forui.FTextField),
+        ),
+        matching: editableFields(),
+      ),
+      '第一次没有保存下来的草稿',
+    );
+    await tester.runAsync(() async {
+      await scope!.testing.db.execute('''
+        CREATE TRIGGER fail_attempt_update_once BEFORE UPDATE ON attempt
+        BEGIN
+          SELECT RAISE(ABORT, '模拟草稿保存失败');
+        END;
+      ''');
+    });
+
+    await tester.ensureVisible(find.text('保存草稿'));
+    await tester.tap(find.text('保存草稿'));
+    await settle(tester);
+    expect(find.textContaining('保存草稿没有完成'), findsOneWidget);
+
+    // 故障解除之后再保存一次：成功之后不能继续顶着上一次的失败说明。
+    await tester.runAsync(() async {
+      await scope!.testing.db.execute('DROP TRIGGER fail_attempt_update_once;');
+    });
+    await tester.ensureVisible(find.text('保存草稿'));
+    await tester.tap(find.text('保存草稿'));
+    await settle(tester);
+    expect(find.textContaining('保存草稿没有完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('重新打开学习页仍保持独立重做', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(() async {

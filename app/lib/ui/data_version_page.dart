@@ -267,7 +267,6 @@ class _DataVersionPageState extends State<DataVersionPage>
       next: '可以点重试再读一次',
     );
     _update(() => _loadFailure = message);
-    showToast(context, message);
   }
 
   void _report(String message) {

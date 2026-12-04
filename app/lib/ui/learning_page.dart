@@ -284,6 +284,7 @@ class _LearningPageState extends State<LearningPage> {
       _draftRequest.clear();
       if (!mounted) return true;
       _draftAttemptId = attempt.id;
+      if (_failure != null) setState(() => _failure = null);
       if (notify) {
         showToast(context, '草稿已保存，可继续补充');
       }
@@ -1186,6 +1187,7 @@ class _LearningPageState extends State<LearningPage> {
       app.broughtSources.clear();
       _assessRequest.clear();
       if (!mounted) return;
+      if (_failure != null) setState(() => _failure = null);
       showToast(context, '模型判断已记录');
     } catch (error, stack) {
       if (!mounted) return;
