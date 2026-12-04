@@ -295,6 +295,22 @@ WHERE a.orphaned_at IS NOT NULL
 ORDER BY a.orphaned_at, a.user_id, a.sha256
 LIMIT sqlc.arg(row_limit);
 
+-- 回收前复核：这一行仍然待回收、不是当前快照指针、也没有被资产引用。回收事务
+-- 先锁 sync_state 再锁这一行，登记、资产上报与附件预留因此不会与删除交错。
+-- name: ReclaimableAttachment :one
+SELECT a.sha256
+FROM attachment a
+JOIN sync_state s ON s.user_id = a.user_id
+WHERE a.user_id = sqlc.arg(user_id)
+  AND a.sha256 = sqlc.arg(sha256)
+  AND a.orphaned_at IS NOT NULL
+  AND (s.snapshot_sha256 IS NULL OR s.snapshot_sha256 <> a.sha256)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
+FOR UPDATE OF a;
+
 -- 清空云端数据时清掉本账号全部附件的回收标记；附件索引与字节由附件存储另行清。
 -- name: ClearAttachmentsOrphaned :exec
 UPDATE attachment

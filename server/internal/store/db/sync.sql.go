@@ -805,6 +805,35 @@ func (q *Queries) PutSyncRefWithinLimit(ctx context.Context, arg PutSyncRefWithi
 	return i, err
 }
 
+const reclaimableAttachment = `-- name: ReclaimableAttachment :one
+SELECT a.sha256
+FROM attachment a
+JOIN sync_state s ON s.user_id = a.user_id
+WHERE a.user_id = $1
+  AND a.sha256 = $2
+  AND a.orphaned_at IS NOT NULL
+  AND (s.snapshot_sha256 IS NULL OR s.snapshot_sha256 <> a.sha256)
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_asset_ref r
+    WHERE r.user_id = a.user_id AND r.sha256 = a.sha256
+  )
+FOR UPDATE OF a
+`
+
+type ReclaimableAttachmentParams struct {
+	UserID string
+	Sha256 string
+}
+
+// 回收前复核：这一行仍然待回收、不是当前快照指针、也没有被资产引用。回收事务
+// 先锁 sync_state 再锁这一行，登记、资产上报与附件预留因此不会与删除交错。
+func (q *Queries) ReclaimableAttachment(ctx context.Context, arg ReclaimableAttachmentParams) (string, error) {
+	row := q.db.QueryRow(ctx, reclaimableAttachment, arg.UserID, arg.Sha256)
+	var sha256 string
+	err := row.Scan(&sha256)
+	return sha256, err
+}
+
 const renameSyncDevice = `-- name: RenameSyncDevice :one
 UPDATE sync_device
 SET alias = $1

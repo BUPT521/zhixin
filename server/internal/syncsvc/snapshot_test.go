@@ -675,6 +675,57 @@ func TestBudgetCompactionSeesIncomingDeviceClaim(t *testing.T) {
 	}
 }
 
+// TestReclaimOrphanRechecksOrphanMark 守住回收前的复核：调用方拿到待回收列表之后，
+// 哈希可能已经重新成为当前快照指针，或标记已经被清除；这两种情况都不能删字节。
+func TestReclaimOrphanRechecksOrphanMark(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	var reclaimed []string
+	store.SetOrphanReclaimer(func(_, sha string) error {
+		reclaimed = append(reclaimed, sha)
+		return nil
+	})
+	sha := strings.Repeat("a", 64)
+	store.mu.Lock()
+	l := store.ensure("u1")
+	l.orphans[sha] = time.Now()
+	store.mu.Unlock()
+
+	if err := store.ReclaimOrphan(ctx, "u1", sha); err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if len(reclaimed) != 1 || reclaimed[0] != sha {
+		t.Fatalf("待回收的哈希应被删除一次，得到 %v", reclaimed)
+	}
+	store.mu.Lock()
+	if _, ok := l.orphans[sha]; ok {
+		t.Fatal("回收成功之后应清掉待回收标记")
+	}
+	// 同一个哈希重新成为当前快照指针：不再回收。
+	l.orphans[sha] = time.Now()
+	l.snapshot = &Snapshot{Seq: 1, SHA256: sha}
+	store.mu.Unlock()
+	if err := store.ReclaimOrphan(ctx, "u1", sha); err != nil {
+		t.Fatalf("reclaim current pointer: %v", err)
+	}
+	if len(reclaimed) != 1 {
+		t.Fatalf("当前快照指针不应被回收，得到 %v", reclaimed)
+	}
+	store.mu.Lock()
+	if _, ok := l.orphans[sha]; !ok {
+		t.Fatal("跳过的回收应保留待回收标记")
+	}
+	delete(l.orphans, sha)
+	store.mu.Unlock()
+	// 标记已经被清掉的哈希也不再回收。
+	if err := store.ReclaimOrphan(ctx, "u1", sha); err != nil {
+		t.Fatalf("reclaim cleared mark: %v", err)
+	}
+	if len(reclaimed) != 1 {
+		t.Fatalf("标记已清除的哈希不应被回收，得到 %v", reclaimed)
+	}
+}
+
 // TestResetClearsOrphansAndDevices 守住清空云端数据的范围：待回收行与设备名册
 // 和提交序列、快照指针一起清掉（ADR-0047 第 4 条、ADR-0048 第 1 条）。
 func TestResetClearsOrphansAndDevices(t *testing.T) {

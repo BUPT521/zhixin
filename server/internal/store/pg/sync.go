@@ -697,12 +697,38 @@ func (s *Store) OrphanedAttachmentsBefore(ctx context.Context, userID string, be
 
 // ReclaimOrphan 回收一份旧快照附件：先删对象存储里的字节（不存在按已删除处理），
 // 再删附件索引行。任一步失败都保留索引行，下一轮登记再试（ADR-0047）。
+// ReclaimOrphan 在锁住账号状态之后复核这一行仍然待回收、不是当前快照指针、也没有
+// 被资产引用，再删字节与索引行。调用方读到待回收列表之后，并发登记快照或上报
+// 资产引用都可能让这个哈希重新投入使用，删除之前必须在同一个临界区里再看一次；
+// 附件预留的索引写入会等在行锁之后，字节写入又发生在预留提交之后，因此不会出现
+// 一次上传的字节被这一次回收删掉。
 func (s *Store) ReclaimOrphan(ctx context.Context, userID, sha string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if err := q.EnsureSyncState(ctx, userID); err != nil {
+		return err
+	}
+	if _, err := q.LockSyncState(ctx, userID); err != nil {
+		return err
+	}
+	_, err = q.ReclaimableAttachment(ctx, db.ReclaimableAttachmentParams{UserID: userID, Sha256: sha})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return tx.Commit(ctx) // 已经重新投入使用或标记已清，什么都不删
+	}
+	if err != nil {
+		return err
+	}
 	if err := s.objects.Remove(ctx, objectstore.AttachmentKey(userID, sha)); err != nil {
 		return err
 	}
-	_, err := s.q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha})
-	return err
+	if _, err := q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // TouchDevice 更新名册：最近出现时间写服务端当前时间，快照能力整组替换，位置按

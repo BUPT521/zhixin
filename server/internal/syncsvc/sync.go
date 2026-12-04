@@ -276,6 +276,9 @@ type MemoryBlobTracker interface {
 	ReconcileRefs(userID string, live map[string]bool, now time.Time)
 	OrphanedBefore(userID string, before time.Time, exclude map[string]bool) []string
 	AllOrphanedBefore(before time.Time, excludeByUser map[string]map[string]bool, limit int) []struct{ UserID, SHA256 string }
+	// Reclaimable 报告这个哈希是否仍然待回收。回收读到列表之后，登记或上报可能
+	// 让哈希重新投入使用，删除之前要再看一次。
+	Reclaimable(userID, sha string) bool
 	ReclaimObject(ctx context.Context, userID, sha string) error
 }
 
@@ -730,8 +733,27 @@ func (m *MemoryStore) OrphanedAttachmentsAllBefore(_ context.Context, before tim
 	return out, nil
 }
 
-// ReclaimOrphan 先做字节与索引删除，成功之后才清掉待回收标记；任何一步失败都保留标记。
+// ReclaimOrphan 在同一把锁里复核这一份哈希仍然待回收、不是当前快照指针、也没有被
+// 资产引用，再删字节与标记。调用方读到待回收列表之后，并发登记或上报都可能让它
+// 重新投入使用；删除之前再看一次，避免删掉当前快照的附件。任何一步失败都保留标记。
 func (m *MemoryStore) ReclaimOrphan(ctx context.Context, userID, sha string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.logs[userID]
+	syncOrphan := false
+	if l != nil {
+		_, syncOrphan = l.orphans[sha]
+	}
+	blobOrphan := m.blobTracker != nil && m.blobTracker.Reclaimable(userID, sha)
+	if !syncOrphan && !blobOrphan {
+		return nil
+	}
+	if l != nil && l.snapshot != nil && l.snapshot.SHA256 == sha {
+		return nil
+	}
+	if l != nil && l.hasAssetRefs && l.assetRefs[sha] {
+		return nil
+	}
 	if m.orphanReclaimer != nil {
 		if err := m.orphanReclaimer(userID, sha); err != nil {
 			return err
@@ -742,9 +764,7 @@ func (m *MemoryStore) ReclaimOrphan(ctx context.Context, userID, sha string) err
 			return err
 		}
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if l := m.logs[userID]; l != nil {
+	if l != nil {
 		delete(l.orphans, sha)
 	}
 	return nil

@@ -278,6 +278,14 @@ func (o *ObjectStore) AllOrphanedBefore(before time.Time, excludeByUser map[stri
 	return out
 }
 
+// Reclaimable 报告这个哈希是否仍然待回收；回收前复核，避免删掉已经重新引用的附件。
+func (o *ObjectStore) Reclaimable(userID, sha string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, ok := o.orphaned[userID][sha]
+	return ok
+}
+
 // ReclaimObject 从内存对象存储与配额索引里删除指定附件，释放账号配额（Z11）。
 func (o *ObjectStore) ReclaimObject(ctx context.Context, userID, sha string) error {
 	if err := o.objects.Remove(ctx, objectstore.AttachmentKey(userID, sha)); err != nil {
