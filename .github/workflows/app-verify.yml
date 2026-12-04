@@ -105,4 +105,30 @@ jobs:
           tar -xzf "$ARCHIVE" -C "$SDK_DIR"
           echo "ZVEC_LIBRARY_PATH=$SDK_DIR/lib/libzvec_c_api.so" >> "$GITHUB_ENV"
 
-      - run: flutter test
+      # 时长门禁：CONTRIBUTING 第 7 节规定全量测试四分钟以内、单个用例文件不超过
+      # 100 秒，这里按当前基线留出余量变成可执行的两条上限。基线是全量约 3 分钟、
+      # 单文件 100 秒以内，CI 机器与本机负载不同，全量放到 6 分钟（基准的两倍），
+      # 单个文件放到 150 秒（100 秒留五成余量）。`flutter test` 用 JSON 报告器把
+      # 每个文件“开始装载到最后一个用例结束”的耗时写进事件文件，交给
+      # `tool/check_test_durations.dart` 核对，超限时打印最慢的文件并失败；测试
+      # 本身的失败信息也从同一份事件里打印。外层 `timeout 420` 兜住卡死，步骤
+      # 自身再留一道 10 分钟的超时。
+      - name: 全量测试与时长门禁
+        timeout-minutes: 10
+        run: |
+          set +e
+          start=$(date +%s)
+          timeout 420 flutter test --reporter json > "$RUNNER_TEMP/flutter-test.json" 2>&1
+          test_status=$?
+          elapsed=$(( $(date +%s) - start ))
+          dart run tool/check_test_durations.dart "$RUNNER_TEMP/flutter-test.json" \
+            --file-seconds 150 \
+            --total-seconds 360 \
+            --elapsed-seconds "$elapsed"
+          check_status=$?
+          if [ "$test_status" -ne 0 ]; then
+            echo "::error::flutter test 以 $test_status 退出（124 表示超过 420 秒硬超时）"
+          fi
+          if [ "$test_status" -ne 0 ] || [ "$check_status" -ne 0 ]; then
+            exit 1
+          fi

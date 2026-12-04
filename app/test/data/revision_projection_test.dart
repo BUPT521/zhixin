@@ -18,6 +18,18 @@ RevisionEngine _engine({
 
 DateTime _fixedClock() => DateTime(2026, 11, 10, 9);
 
+/// 不能只按保留的变更明细合并时的说明。
+///
+/// 抛出类型是 `revision_projection.dart` 私有的 `_FoldUnavailable`，用例按它公开
+/// 的说明核对原因：换成别的异常（例如数据损坏）不会被当成同一种情况。
+Matcher _foldUnavailable(String reason) => throwsA(
+  isA<Exception>().having(
+    (error) => error.toString(),
+    'toString',
+    allOf(startsWith('无法按变更明细合并：'), contains(reason)),
+  ),
+);
+
 Future<void> _insertMemory(WriteTransaction txn, String id, String content) =>
     insertRow(txn.executor, 'memory', {
       'id': id,
@@ -388,7 +400,7 @@ void main() {
     // 起点是裁剪留下的断点，只按明细合并拿不到可信结果，compare 才退回重建。
     await expectLater(
       rig.engine.foldChanges(rig.raw, oldest, head),
-      throwsA(anything),
+      _foldUnavailable('起点之前的提交已被裁掉'),
     );
 
     // 断点之后的提交仍能只按明细合并，结果与两次重建一致。
@@ -438,7 +450,7 @@ void main() {
 
     await expectLater(
       rig.engine.foldChanges(rig.raw, from, head),
-      throwsA(anything),
+      _foldUnavailable('变更明细不完整'),
     );
   });
   test('随机写入序列上任意两个提交点的 foldChanges 都与两次重建一致', () async {
