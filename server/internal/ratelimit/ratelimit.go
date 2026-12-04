@@ -94,10 +94,7 @@ func Disabled() *Limiter { return &Limiter{disabled: true, limit: rate.Inf, burs
 func (l *Limiter) TakeOne() int64 { return l.Take("global") }
 
 // Take consumes a token per key, or returns the seconds until a retry.
-func (l *Limiter) Take(keys ...string) int64 { return l.check(true, keys) }
-
-// WouldBlock 只检查这些键当前是否还有令牌，不消费；返回 0 表示可以继续。
-func (l *Limiter) WouldBlock(keys ...string) int64 { return l.check(false, keys) }
+func (l *Limiter) Take(keys ...string) int64 { return l.check(keys) }
 
 // TakeRefundable 在开始密码校验前扣除一个令牌。退款只作用于这一次扣减所属的桶，
 // 已被回收的桶不会因较早的退款重新创建。
@@ -125,8 +122,9 @@ func (l *Limiter) TakeRefundable(key string) (refund func(), delay int64) {
 	}), 0
 }
 
-// check 是所有按键判定的共同实现；take 为假时只看不扣。
-func (l *Limiter) check(take bool, keys []string) int64 {
+// check 是所有按键判定的共同实现：每个键都有令牌时一起扣减，任一键不够时整单
+// 拒绝且不扣任何键。
+func (l *Limiter) check(keys []string) int64 {
 	if l.disabled || len(keys) == 0 {
 		return 0
 	}
@@ -143,9 +141,6 @@ func (l *Limiter) check(take bool, keys []string) int64 {
 		buckets = append(buckets, bucket)
 	}
 	for _, b := range buckets {
-		if !take {
-			continue
-		}
 		b.tokens--
 	}
 	return 0

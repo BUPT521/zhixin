@@ -76,11 +76,6 @@ func EmbeddingKey(model, sha string) string {
 	return EmbeddingObjectPrefix + model + "/" + sha[:2] + "/" + sha
 }
 
-// EmbeddingPrefix 是一个对外模型全部向量对象的前缀。
-func EmbeddingPrefix(model string) string {
-	return EmbeddingObjectPrefix + model + "/"
-}
-
 // QuarantineKey 返回遗留对象移入隔离区之后的对象键：quarantine/<日期>/<原键>。
 func QuarantineKey(date, key string) string {
 	return QuarantinePrefix + date + "/" + strings.TrimPrefix(key, "/")
