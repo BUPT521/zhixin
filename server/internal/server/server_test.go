@@ -886,14 +886,6 @@ func (failingSyncStore) RenameDevice(context.Context, string, string, string) (s
 	return syncsvc.Device{}, errors.New("database is down")
 }
 
-func (failingSyncStore) ActiveDeviceWithoutSnapshot(context.Context, string, time.Time) (bool, error) {
-	return false, errors.New("database is down")
-}
-
-func (failingSyncStore) ActiveMinSyncedSeq(context.Context, string, time.Time) (int64, bool, error) {
-	return 0, false, errors.New("database is down")
-}
-
 func (failingSyncStore) Refs(context.Context, string) ([]syncsvc.Ref, error) {
 	return nil, errors.New("database is down")
 }

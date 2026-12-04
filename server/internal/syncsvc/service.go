@@ -320,11 +320,7 @@ func (s *Service) Push(
 			return AppendResult{}, ErrPushTooLarge
 		}
 	}
-	policy, err := s.compactPolicy(ctx, userID)
-	if err != nil {
-		return AppendResult{}, err
-	}
-	return s.store.Append(ctx, userID, base, commits, policy, roster)
+	return s.store.Append(ctx, userID, base, commits, s.compactPolicy(), roster)
 }
 
 // commitDevices 返回一批提交里出现的设备标识，按首次出现去重；不合形状的值与
@@ -343,33 +339,17 @@ func commitDevices(commits []Commit) []string {
 	return out
 }
 
-// compactPolicy 决定这次登记或推送能不能删除快照覆盖的提交，以及常规压缩不能
-// 越过哪个设备位置（ADR-0047、ADR-0054）。
-//
-// 压缩开关关闭时不允许删除。打开之后还要看设备名册：账号最近
-// ZHIXIN_SYNC_DEVICE_ACTIVE 内出现过的设备里，有任何一台不支持快照就不允许删除；
-// 名册里一台设备都没有时视为可以压缩。允许删除时位置门槛取同一窗口内设备的最小
-// synced_seq，窗口内没有设备时为零；零与负数在压缩查询里都按不设上限处理。预算
-// 压力下的压缩不看这个门槛。
-func (s *Service) compactPolicy(ctx context.Context, userID string) (CompactPolicy, error) {
-	policy := CompactPolicy{Keep: s.compactKeep}
-	if !s.compact {
-		return policy, nil
+// compactPolicy 交给存储的压缩口径（ADR-0047、ADR-0054）。能不能删除、不能越过
+// 哪个设备位置由存储在自己的事务里按名册现算：名册与提交序列在同一把账号锁下，
+// 事务外先读一遍会让并发推进的名册与删除决定各看一份状态。预算压力下的压缩不看
+// 设备位置，只要求开关打开。
+func (s *Service) compactPolicy() CompactPolicy {
+	return CompactPolicy{
+		Keep:         s.compactKeep,
+		Enabled:      s.compact,
+		DeviceActive: s.deviceActive,
+		Now:          s.now().UTC(),
 	}
-	since := s.now().Add(-s.deviceActive)
-	blocked, err := s.store.ActiveDeviceWithoutSnapshot(ctx, userID, since)
-	if err != nil {
-		return policy, err
-	}
-	policy.AllowDelete = !blocked
-	floor, ok, err := s.store.ActiveMinSyncedSeq(ctx, userID, since)
-	if err != nil {
-		return policy, err
-	}
-	if ok {
-		policy.DeviceFloor = floor
-	}
-	return policy, nil
 }
 
 // RegisterSnapshot 登记一份快照，按门槛压缩它覆盖的旧提交，并顺带回收过了
@@ -413,11 +393,7 @@ func (s *Service) RegisterSnapshot(
 		CreatedAt:   s.now().UTC(),
 		AssetHashes: assetHashes,
 	}
-	policy, err := s.compactPolicy(ctx, userID)
-	if err != nil {
-		return State{}, err
-	}
-	state, err := s.store.RegisterSnapshot(ctx, userID, snap, policy)
+	state, err := s.store.RegisterSnapshot(ctx, userID, snap, s.compactPolicy())
 	if err != nil {
 		return state, err
 	}

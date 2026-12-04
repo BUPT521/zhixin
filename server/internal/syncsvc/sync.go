@@ -128,20 +128,23 @@ type State struct {
 	Snapshot        *Snapshot
 }
 
-// CompactPolicy 是压缩的保留口径（ADR-0043）、是否允许删除的开关与设备位置门槛
-// （ADR-0047、ADR-0054）。
+// CompactPolicy 是压缩的配置口径（ADR-0043、ADR-0047、ADR-0054）。能不能删、
+// 不能越过哪个位置由存储实现在自己的事务里按设备名册现算：名册与提交序列在同一
+// 把账号锁下读写，策略在事务外先读一遍会让并发推进的名册与删除决定各看一份状态。
 type CompactPolicy struct {
 	// Keep 是快照位置之下仍然要保留的提交时间窗口：服务端收到时间早于它减去
-	// 当前时间的提交在登记快照时删除。预算不够时调用方忽略它，删掉快照位置及
-	// 之前的全部提交。
+	// 当前时间的提交在登记快照时删除。预算不够时忽略它，删掉快照位置及之前的
+	// 全部提交。
 	Keep time.Duration
-	// AllowDelete 表示这次操作允许删除快照覆盖的提交。压缩开关关闭，或名册里
-	// 有活跃设备没有声明 snapshot 能力时为 false：登记只写指针，预算压力也不删
-	// 提交，仍超限就返回 ErrStorageFull（ADR-0047）。
-	AllowDelete bool
-	// DeviceFloor 是常规压缩不能越过的位置：活跃窗口内设备的最小 synced_seq。
-	// 窗口内没有设备时为零，表示不设上限。预算压力下的压缩不看它（ADR-0054）。
-	DeviceFloor int64
+	// Enabled 是压缩开关。关闭时不许删除，登记只写指针，预算压力也不删提交，
+	// 仍超限就返回 ErrStorageFull（ADR-0047）。
+	Enabled bool
+	// DeviceActive 是判断设备活跃的窗口；窗口内出现过且不支持快照的设备会挡住
+	// 常规压缩（ADR-0047）。
+	DeviceActive time.Duration
+	// Now 是这次操作的服务端时间，零值由存储实现取当前时间。窗口、保留期与
+	// 设备位置都按它计算，同一事务里的判断因此只有一个时间基准。
+	Now time.Time
 }
 
 // Device 是账号名册里的一台设备（ADR-0048、ADR-0054）。SnapshotCapable 对应
@@ -238,13 +241,6 @@ type Store interface {
 	// RenameDevice changes the alias of a known device and returns the updated
 	// row; an unknown device returns ErrDeviceNotFound.
 	RenameDevice(ctx context.Context, userID, deviceID, alias string) (Device, error)
-	// ActiveDeviceWithoutSnapshot reports whether any device seen since the
-	// given time does not support snapshots. An empty roster is not a blocker,
-	// so compaction stays allowed (ADR-0047).
-	ActiveDeviceWithoutSnapshot(ctx context.Context, userID string, since time.Time) (bool, error)
-	// ActiveMinSyncedSeq returns the smallest synced position of the devices
-	// seen since the given time, and false when there is none (ADR-0054).
-	ActiveMinSyncedSeq(ctx context.Context, userID string, since time.Time) (int64, bool, error)
 	// Refs lists every named ref of the account, tombstones included.
 	Refs(ctx context.Context, userID string) ([]Ref, error)
 	// PutRef stores one named ref or its tombstone and returns the row that is
@@ -505,7 +501,8 @@ func (m *MemoryStore) Append(_ context.Context, userID string, base int64, commi
 		// 原样返回，与 PostgreSQL 在同一事务里回滚的语义一致，被拒绝的推送不会
 		// 推进 EarliestSeq（ADR-0043、ADR-0047、ADR-0054）。
 		freed := int64(0)
-		if policy.AllowDelete && l.snapshot != nil {
+		allowDelete, _ := m.policyLocked(userID, policy, roster)
+		if allowDelete && l.snapshot != nil {
 			freed = l.bytesThrough(l.snapshot.Seq)
 		}
 		if l.bytes-freed+added > m.maxBytes {
@@ -611,11 +608,12 @@ func (m *MemoryStore) RegisterSnapshot(_ context.Context, userID string, snap Sn
 		}
 		m.blobTracker.ClearOrphaned(userID, clear)
 	}
-	// 常规压缩按保留期与设备位置：快照位置及之前、早于保留窗口、且不越过
-	// DeviceFloor 的提交删除（ADR-0043、ADR-0054）。压缩开关关闭或有活跃设备没有
-	// 声明能力时只写指针，不删提交（ADR-0047）。
-	if policy.AllowDelete {
-		l.compactOlder(snap.Seq, policy.DeviceFloor, policy.Keep, now.Add(-policy.Keep))
+	// 常规压缩按保留期与设备位置：快照位置及之前、早于保留窗口、且不越过活跃
+	// 设备最小位置的提交删除（ADR-0043、ADR-0054）。压缩开关关闭或有活跃设备
+	// 没有声明能力时只写指针，不删提交（ADR-0047）。
+	allowDelete, floor := m.policyLocked(userID, policy, DeviceRoster{})
+	if allowDelete && policy.Keep > 0 {
+		l.compactOlder(snap.Seq, floor, policy.Keep, now.Add(-policy.Keep))
 	}
 	return stateOf(l), nil
 }
@@ -864,47 +862,48 @@ func (m *MemoryStore) RenameDevice(_ context.Context, userID, deviceID, alias st
 	}, nil
 }
 
-// ActiveDeviceWithoutSnapshot 报告最近 since 之后出现过的设备里有没有任何一台
-// 不支持快照；名册为空时返回 false。
-func (m *MemoryStore) ActiveDeviceWithoutSnapshot(_ context.Context, userID string, since time.Time) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// policyLocked 在进程内的同一把锁下按名册解析压缩策略。roster 是这次推送正要写
+// 进名册的更新：先把 Touch 并入判断，旧客户端在这一次请求里推进名册时，本次预算
+// 压缩就不会删掉它需要的提交。Ensure 的新行没有能力声明，仍按原来的顺序在提交
+// 写入之后补，不影响这里的判断。
+func (m *MemoryStore) policyLocked(userID string, policy CompactPolicy, roster DeviceRoster) (allowDelete bool, floor int64) {
 	l := m.logs[userID]
-	if l == nil {
-		return false, nil
+	if l == nil || !policy.Enabled {
+		return false, 0
 	}
-	for _, d := range l.devices {
+	now := policy.Now
+	if now.IsZero() {
+		now = m.now().UTC()
+	}
+	since := now.Add(-policy.DeviceActive)
+	active := l.devices
+	if roster.Touch != nil {
+		active = make(map[string]*memoryDevice, len(l.devices)+1)
+		for id, d := range l.devices {
+			active[id] = d
+		}
+		device := &memoryDevice{}
+		if known, ok := active[roster.Touch.DeviceID]; ok {
+			*device = *known
+		}
+		device.snapshotCapable = roster.Touch.SnapshotCapable
+		device.lastSeen = now
+		active[roster.Touch.DeviceID] = device
+	}
+	found := false
+	for _, d := range active {
 		if d.lastSeen.Before(since) {
 			continue
 		}
 		if !d.snapshotCapable {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// ActiveMinSyncedSeq 返回最近 since 之后出现过的设备的最小位置；窗口内没有设备
-// 时 ok 为 false，压缩因此不设上限。
-func (m *MemoryStore) ActiveMinSyncedSeq(_ context.Context, userID string, since time.Time) (int64, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	l := m.logs[userID]
-	if l == nil {
-		return 0, false, nil
-	}
-	var floor int64
-	found := false
-	for _, d := range l.devices {
-		if d.lastSeen.Before(since) {
-			continue
+			return false, 0
 		}
 		if !found || d.syncedSeq < floor {
 			floor = d.syncedSeq
 			found = true
 		}
 	}
-	return floor, found, nil
+	return true, floor
 }
 
 // Refs 按名字列出全部命名版本，包括墓碑。

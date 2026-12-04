@@ -54,7 +54,7 @@ func TestPostgresAppendReturnsSeqs(t *testing.T) {
 	// 压缩删掉旧提交之后仍然回得出原序号。
 	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
 		Seq: 4, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
-	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, Enabled: true}); err != nil {
 		t.Fatalf("登记快照: %v", err)
 	}
 	afterCompact, err := st.Append(ctx, "u1", 4, []syncsvc.Commit{mk("a")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{})
@@ -436,7 +436,7 @@ func TestPostgresPullPageSnapshotIsolation(t *testing.T) {
 
 	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
 		Seq: 50, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
-	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, Enabled: true}); err != nil {
 		close(stop)
 		wg.Wait()
 		t.Fatalf("compact: %v", err)
@@ -492,7 +492,7 @@ func TestPostgresSyncBytesUsedAndReconcile(t *testing.T) {
 	// 登记快照压缩前两条，bytes_used 应随 DELETE RETURNING 同步下降。
 	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
 		Seq: 2, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
-	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, Enabled: true}); err != nil {
 		t.Fatalf("compact: %v", err)
 	}
 	wantAfterCompact, err := st.q.SyncStorageBytes(ctx, "u1")
@@ -561,7 +561,7 @@ func TestPostgresPruneSeenCommitsAndAssetRefs(t *testing.T) {
 	}
 	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
 		Seq: 2, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
-	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil {
+	}, syncsvc.CompactPolicy{Keep: time.Nanosecond, Enabled: true}); err != nil {
 		t.Fatalf("compact: %v", err)
 	}
 	pruned, err := st.PruneSeenCommitsBefore(ctx, time.Now().UTC().Add(-30*24*time.Hour))

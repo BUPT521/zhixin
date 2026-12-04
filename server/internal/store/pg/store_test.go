@@ -919,13 +919,13 @@ func TestPostgresSyncSnapshot(t *testing.T) {
 		t.Fatalf("未来位置应返回 ErrInvalid，得到 %v", err)
 	}
 	// 保留窗口之内的提交不删除。
-	if state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{Keep: time.Hour, AllowDelete: true}); err != nil || state.EarliestSeq != 1 {
+	if state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{Keep: time.Hour, Enabled: true}); err != nil || state.EarliestSeq != 1 {
 		t.Fatalf("保留期之内: %+v %v", state, err)
 	}
 
 	// 保留窗口极短：三条提交都早于它，登记时删除，保留下界推进到 4。位置门槛为零
 	// 表示活跃窗口内没有设备，压缩不设上限。
-	if state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{Keep: time.Nanosecond, AllowDelete: true}); err != nil || state.EarliestSeq != 4 || state.Head != 3 {
+	if state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{Keep: time.Nanosecond, Enabled: true}); err != nil || state.EarliestSeq != 4 || state.Head != 3 {
 		t.Fatalf("压缩之后: %+v %v", state, err)
 	}
 	if commits, err := st.After(ctx, "u1", 0, 10); err != nil || len(commits) != 0 {

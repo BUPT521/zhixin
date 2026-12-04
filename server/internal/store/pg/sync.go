@@ -114,6 +114,30 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 		return replayed, syncsvc.ErrSchemaRebaselineRequired
 	}
 
+	// 这次推送带的能力声明先写进名册，再在同一事务里按名册解析压缩策略：
+	// 旧客户端在这一次请求里推进自己且声明不支持快照时，预算压缩不能删掉它
+	// 还要拉取的提交。Ensure 的新行没有能力声明，仍放在提交写入之后补。
+	if roster.Touch != nil {
+		touchPosition := base
+		if len(fresh) > 0 {
+			touchPosition = max(touchPosition, plan.NewHead)
+		}
+		if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
+			UserID:          userID,
+			DeviceID:        roster.Touch.DeviceID,
+			SnapshotCapable: roster.Touch.SnapshotCapable,
+			SyncedSeq:       touchPosition,
+			Head:            plan.NewHead,
+		}); err != nil {
+			return replayed, err
+		}
+	}
+	// 预算压力下的压缩不看设备位置，只要开关打开且没有活跃的不支持快照的设备。
+	allowDelete, _, err := resolveCompactPolicy(ctx, q, userID, policy)
+	if err != nil {
+		return replayed, err
+	}
+
 	incoming := make([][]byte, len(fresh))
 	var metadataBytes int64
 	for i, c := range fresh {
@@ -130,7 +154,7 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 		return replayed, err
 	}
 	if used+added+metadataBytes > syncsvc.MaxAccountBytes {
-		if !policy.AllowDelete {
+		if !allowDelete {
 			return replayed, syncsvc.ErrStorageFull
 		}
 		through, freed, err := compactThroughSnapshot(ctx, q, userID, trimmed)
@@ -185,13 +209,54 @@ func (s *Store) Append(ctx context.Context, userID string, base int64, commits [
 	}); err != nil {
 		return replayed, err
 	}
-	if err := applyDeviceRoster(ctx, q, userID, roster, base, plan.NewHead, true); err != nil {
+	// Touch 已经在解析策略之前写过，这里只补 Ensure 的新行。
+	if err := applyDeviceRoster(ctx, q, userID, syncsvc.DeviceRoster{Ensure: roster.Ensure},
+		base, plan.NewHead, true); err != nil {
 		return replayed, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return replayed, err
 	}
 	return syncsvc.AppendResult{Head: plan.NewHead, Seqs: plan.Seqs}, nil
+}
+
+// resolveCompactPolicy 在 Append 或 RegisterSnapshot 的事务里、锁住 sync_state
+// 之后解析策略：活跃设备里有不支持快照的就不许删，允许删时位置门槛取活跃设备
+// 的最小 synced_seq。名册写与这里的读在同一个账号锁下，删除决定不会与并发的
+// 设备更新各看一份状态。
+func resolveCompactPolicy(ctx context.Context, q *db.Queries, userID string, policy syncsvc.CompactPolicy) (allowDelete bool, floor int64, err error) {
+	if !policy.Enabled {
+		return false, 0, nil
+	}
+	now := policy.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	since, err := pgTime(now.Add(-policy.DeviceActive))
+	if err != nil {
+		return false, 0, err
+	}
+	blocked, err := q.SyncActiveDeviceWithoutSnapshot(ctx, db.SyncActiveDeviceWithoutSnapshotParams{
+		UserID:      userID,
+		ActiveSince: since,
+	})
+	if err != nil {
+		return false, 0, err
+	}
+	if blocked {
+		return false, 0, nil
+	}
+	minSeq, err := q.SyncActiveMinSyncedSeq(ctx, db.SyncActiveMinSyncedSeqParams{
+		UserID:      userID,
+		ActiveSince: since,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, 0, nil
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	return true, minSeq, nil
 }
 
 // applyDeviceRoster 在 Append 的事务里写设备名册：请求带设备标识时把这一台的
@@ -301,6 +366,11 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 	if err != nil {
 		return syncsvc.State{}, err
 	}
+	// 名册在锁住账号状态之后读：设备更新与压缩都不能夹在策略判断与删除之间。
+	allowDelete, deviceFloor, err := resolveCompactPolicy(ctx, q, userID, policy)
+	if err != nil {
+		return syncsvc.State{}, err
+	}
 	out := syncsvc.State{
 		Head:            locked.Head,
 		EarliestSeq:     locked.TrimmedThrough + 1,
@@ -363,12 +433,16 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 	// policy.DeviceFloor 的提交删除，让落后不多的设备继续增量拉取。策略不允许删除
 	// 时只写指针（ADR-0047 第 3 条、ADR-0054 第 3 条）。
 	trimmed := out.EarliestSeq - 1
-	if policy.AllowDelete && policy.Keep > 0 {
-		cutoff := time.Now().UTC().Add(-policy.Keep)
+	if allowDelete && policy.Keep > 0 {
+		now := policy.Now
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		cutoff := now.Add(-policy.Keep)
 		through, err := q.SyncCompactionPoint(ctx, db.SyncCompactionPointParams{
 			UserID:     userID,
 			ThroughSeq: snap.Seq,
-			FloorSeq:   policy.DeviceFloor,
+			FloorSeq:   deviceFloor,
 			Cutoff:     pgtype.Timestamptz{Time: cutoff, Valid: true},
 		})
 		if err != nil {
@@ -632,31 +706,33 @@ func (s *Store) ReclaimOrphan(ctx context.Context, userID, sha string) error {
 }
 
 // TouchDevice 更新名册：最近出现时间写服务端当前时间，快照能力整组替换，位置按
-// position 取较大值且不超过当前 head，别名不动。
+// position 取较大值且不超过当前 head，别名不动。它先锁 sync_state 再写名册，与
+// Append、RegisterSnapshot 的加锁顺序一致：压缩策略在事务里读名册时，设备更新
+// 不会夹在两个动作之间。
 func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, snapshotCapable bool, position int64) error {
-	head, err := s.currentHead(ctx, userID)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	return s.q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if err := q.EnsureSyncState(ctx, userID); err != nil {
+		return err
+	}
+	locked, err := q.LockSyncState(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
 		UserID:          userID,
 		DeviceID:        deviceID,
 		SnapshotCapable: snapshotCapable,
 		SyncedSeq:       position,
-		Head:            head,
-	})
-}
-
-// currentHead 返回账号当前的 head；没有状态行的账号按 0 处理。
-func (s *Store) currentHead(ctx context.Context, userID string) (int64, error) {
-	row, err := s.q.SyncState(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
+		Head:            locked.Head,
+	}); err != nil {
+		return err
 	}
-	if err != nil {
-		return 0, err
-	}
-	return row.Head, nil
+	return tx.Commit(ctx)
 }
 
 // Devices 按最近出现时间倒序列出名册，最多 limit 条。
@@ -689,7 +765,8 @@ func (s *Store) RenameDevice(ctx context.Context, userID, deviceID, alias string
 }
 
 // ActiveDeviceWithoutSnapshot 报告最近 since 之后出现过的设备里有没有任何一台
-// 不支持快照；名册为空或窗口内没有设备时返回 false。
+// 不支持快照；名册为空或窗口内没有设备时返回 false。压缩策略在事务内由
+// resolveCompactPolicy 使用同一对查询，这里保留给用例核对名册变化。
 func (s *Store) ActiveDeviceWithoutSnapshot(ctx context.Context, userID string, since time.Time) (bool, error) {
 	at, err := pgTime(since)
 	if err != nil {

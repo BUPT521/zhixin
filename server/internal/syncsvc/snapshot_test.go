@@ -633,6 +633,48 @@ func TestCompactionGateBlocksEmptyCapabilities(t *testing.T) {
 	}
 }
 
+// TestBudgetCompactionSeesIncomingDeviceClaim 守住同一次推送里的设备声明：旧客户端
+// 在这次请求里登记自己且声明不支持快照时，预算压力压缩不能先删掉它还要拉取的提交；
+// 同一台设备改成声明支持快照之后，同一批推送才允许压缩并写入。
+func TestBudgetCompactionSeesIncomingDeviceClaim(t *testing.T) {
+	ctx := context.Background()
+	store, clock := newSnapshotStore()
+	shaA := strings.Repeat("a", 64)
+	svc := newSnapshotService(store, clock).
+		SetAttachments(fakeAttachments{shaA: 4096}).
+		SetCompact(true).
+		SetCompactKeep(time.Hour).
+		SetSnapshotGrace(time.Hour)
+
+	if _, err := svc.Push(ctx, "u1", 0, []Commit{testCommit("r1", snapshotTestSchema)}, DeviceRoster{}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	if _, err := svc.RegisterSnapshot(ctx, "u1", api.SnapshotRegistration{Seq: 1, Sha256: shaA, Digest: snapshotDigest}); err != nil {
+		t.Fatalf("register snapshot: %v", err)
+	}
+	// 时钟推后两个小时，常规压缩会把旧提交算进保留期之外；这里只走预算压力
+	// 路径，保留期不参与，判断的是设备能力。
+	*clock = clock.Add(2 * time.Hour)
+	store.SetMaxAccountBytes(500)
+
+	legacy := DeviceRoster{Touch: &DeviceClaim{DeviceID: "device-legacy", SnapshotCapable: false}}
+	if _, err := svc.Push(ctx, "u1", 1, []Commit{testCommit("r2", snapshotTestSchema)}, legacy); !errors.Is(err, ErrStorageFull) {
+		t.Fatalf("声明不支持快照的设备应挡住同一次推送的压缩，得到 %v", err)
+	}
+	if state, err := svc.State(ctx, "u1"); err != nil || state.EarliestSeq != 1 || state.Head != 1 {
+		t.Fatalf("被拒绝的推送不应推进保留下界: %+v, %v", state, err)
+	}
+
+	capable := DeviceRoster{Touch: &DeviceClaim{DeviceID: "device-legacy", SnapshotCapable: true}}
+	result, err := svc.Push(ctx, "u1", 1, []Commit{testCommit("r2", snapshotTestSchema)}, capable)
+	if err != nil || result.Head != 2 {
+		t.Fatalf("声明支持快照之后应能压缩并推送: %+v, %v", result, err)
+	}
+	if state, err := svc.State(ctx, "u1"); err != nil || state.EarliestSeq != 2 || state.Head != 2 {
+		t.Fatalf("压缩之后的状态: %+v, %v", state, err)
+	}
+}
+
 // TestResetClearsOrphansAndDevices 守住清空云端数据的范围：待回收行与设备名册
 // 和提交序列、快照指针一起清掉（ADR-0047 第 4 条、ADR-0048 第 1 条）。
 func TestResetClearsOrphansAndDevices(t *testing.T) {
