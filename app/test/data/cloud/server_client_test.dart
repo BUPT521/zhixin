@@ -930,6 +930,45 @@ void main() {
       expect(message({}), contains('学校邮箱'));
     });
   });
+
+  group('命名版本', () {
+    test('写入与删除都带上本机编辑时间', () async {
+      final bodies = <Map<String, Object?>>[];
+      final client = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: MockClient((request) async {
+          bodies.add(jsonDecode(request.body) as Map<String, Object?>);
+          return http.Response(
+            jsonEncode({
+              'name': '期中复习',
+              'commit_uid': 'uid-1',
+              'note': '',
+              'updated_at': '2026-12-01T08:00:00Z',
+              'deleted_at': '2026-12-02T08:00:00Z',
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+
+      await client.putRef(
+        'token',
+        name: '期中复习',
+        commitUid: 'uid-1',
+        sourceUpdatedAt: DateTime.utc(2026, 12, 1, 8),
+      );
+      await client.deleteRef(
+        'token',
+        name: '期中复习',
+        sourceUpdatedAt: DateTime.utc(2026, 12, 2, 8),
+      );
+
+      expect(bodies[0]['source_updated_at'], '2026-12-01T08:00:00.000Z');
+      expect(bodies[1]['delete'], isTrue);
+      expect(bodies[1]['source_updated_at'], '2026-12-02T08:00:00.000Z');
+    });
+  });
 }
 
 String _sha256Of(List<int> bytes) => sha256.convert(bytes).toString();
