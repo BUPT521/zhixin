@@ -87,6 +87,94 @@ func QuarantineOrphans(
 	return moved, nil
 }
 
+// QuarantineOrphansPaged 与 QuarantineOrphans 同一口径，但按 ListPage 分页扫描：
+// 内存只保留当前一页与不超过上限的候选键，live 由调用方按键判断。数量与比例
+// 超过上限时只写日志，不移动任何对象。
+func QuarantineOrphansPaged(
+	ctx context.Context,
+	store Store,
+	prefix string,
+	live func(string) bool,
+	cutoff, now time.Time,
+	log *slog.Logger,
+	pageSize int,
+) (int, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	if pageSize <= 0 {
+		pageSize = 1000
+	}
+	total := 0
+	candidates := make([]string, 0, ReconcileMaxObjects+1)
+	after := ""
+	for {
+		page, err := store.ListPage(ctx, prefix, after, pageSize)
+		if err != nil {
+			return 0, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, obj := range page {
+			total++
+			if live(obj.Key) {
+				continue
+			}
+			if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) {
+				continue
+			}
+			// 超过上限之后不再收集，但计数继续，比例判断仍以全部列出对象为准。
+			if len(candidates) <= ReconcileMaxObjects {
+				candidates = append(candidates, obj.Key)
+			}
+		}
+		after = page[len(page)-1].Key
+		if len(page) < pageSize {
+			break
+		}
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	if len(candidates) > ReconcileMaxObjects || len(candidates)*100 > total*ReconcileMaxPercent {
+		log.Warn("object reconcile exceeded cap; waiting for manual confirmation",
+			slog.String("prefix", prefix),
+			slog.Int("listed", total),
+			slog.Int("orphans", len(candidates)),
+			slog.Int("max_count", ReconcileMaxObjects),
+			slog.Int("max_percent", ReconcileMaxPercent),
+			slog.Any("sample_keys", sampleKeys(candidates, reconcileSampleLimit)),
+		)
+		return 0, nil
+	}
+	date := now.UTC().Format("2006-01-02")
+	moved := 0
+	movedKeys := make([]string, 0, len(candidates))
+	for _, key := range candidates {
+		dst := QuarantineKey(date, key)
+		if err := store.Copy(ctx, key, dst); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return moved, err
+		}
+		if err := store.Remove(ctx, key); err != nil {
+			return moved, err
+		}
+		moved++
+		movedKeys = append(movedKeys, key)
+	}
+	if moved > 0 {
+		log.Info("quarantined orphan objects",
+			slog.String("prefix", prefix),
+			slog.Int("count", moved),
+			slog.Any("sample_keys", sampleKeys(movedKeys, reconcileSampleLimit)),
+		)
+	}
+	return moved, nil
+}
+
 // PurgeQuarantine 删除隔离区里原始键落在 prefixes 中且已满 7 天的对象，并写结构化日志。
 func PurgeQuarantine(
 	ctx context.Context,

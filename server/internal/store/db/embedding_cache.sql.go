@@ -55,6 +55,19 @@ func (q *Queries) BumpEmbeddingCacheGeneration(ctx context.Context, userID strin
 	return err
 }
 
+const countEmbeddingVectors = `-- name: CountEmbeddingVectors :one
+SELECT count(*)::bigint FROM embedding_vector
+`
+
+// 全量对账先数条目，按行数给已知键的哈希表预留容量；池接近 8 GiB 时条目可达
+// 百万级，先数一次避免切片反复扩容。
+func (q *Queries) CountEmbeddingVectors(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countEmbeddingVectors)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteEmbeddingCacheLinksByKeys = `-- name: DeleteEmbeddingCacheLinksByKeys :many
 DELETE FROM embedding_cache_link AS l
 USING (
@@ -347,6 +360,47 @@ func (q *Queries) EmbeddingVectorsCreatedSince(ctx context.Context, since pgtype
 	items := []EmbeddingVectorsCreatedSinceRow{}
 	for rows.Next() {
 		var i EmbeddingVectorsCreatedSinceRow
+		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const embeddingVectorsPage = `-- name: EmbeddingVectorsPage :many
+SELECT model, text_hash
+FROM embedding_vector
+WHERE (model, text_hash) > ($1, $2)
+ORDER BY model, text_hash
+LIMIT $3
+`
+
+type EmbeddingVectorsPageParams struct {
+	AfterModel string
+	AfterHash  string
+	PageSize   int32
+}
+
+type EmbeddingVectorsPageRow struct {
+	Model    string
+	TextHash string
+}
+
+// 全量对账的分页：按 (model, text_hash) 顺序取下一页，每页只把当前页的条目
+// 读进内存，不再一次读出整张表。
+func (q *Queries) EmbeddingVectorsPage(ctx context.Context, arg EmbeddingVectorsPageParams) ([]EmbeddingVectorsPageRow, error) {
+	rows, err := q.db.Query(ctx, embeddingVectorsPage, arg.AfterModel, arg.AfterHash, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EmbeddingVectorsPageRow{}
+	for rows.Next() {
+		var i EmbeddingVectorsPageRow
 		if err := rows.Scan(&i.Model, &i.TextHash); err != nil {
 			return nil, err
 		}

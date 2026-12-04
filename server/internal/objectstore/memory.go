@@ -124,4 +124,27 @@ func (m *Memory) List(_ context.Context, prefix string) ([]Object, error) {
 	return out, nil
 }
 
+// ListPage 按键升序返回 prefix 下大于 after 的至多 limit 个对象。
+func (m *Memory) ListPage(_ context.Context, prefix, after string, limit int) ([]Object, error) {
+	if prefix == "" {
+		return nil, errors.New("objectstore: 拒绝列出空前缀")
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]Object, 0, min(limit, len(m.items)))
+	for key, it := range m.items {
+		if strings.HasPrefix(key, prefix) && key > after {
+			out = append(out, Object{Key: key, ModTime: it.modTime})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (m *Memory) Ping(context.Context) error { return nil }

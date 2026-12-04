@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -72,6 +73,21 @@ func testStore(t *testing.T, newStore func(t *testing.T) Store) {
 	if _, err := s.List(ctx, ""); err == nil {
 		t.Fatal("List with an empty prefix must be rejected")
 	}
+	// 分页列举：按上次最后一个键继续，每页不超过给定条数，键严格大于 after。
+	page, err := s.ListPage(ctx, "attachments/", "", 1)
+	if err != nil || len(page) != 1 || page[0].Key != "attachments/u1/aa" || page[0].ModTime.IsZero() {
+		t.Fatalf("ListPage 第一页 = %+v, %v", page, err)
+	}
+	page, err = s.ListPage(ctx, "attachments/", page[0].Key, 1)
+	if err != nil || len(page) != 1 || page[0].Key != "attachments/u2/bb" {
+		t.Fatalf("ListPage 第二页 = %+v, %v", page, err)
+	}
+	if page, err = s.ListPage(ctx, "attachments/", page[0].Key, 1); err != nil || len(page) != 0 {
+		t.Fatalf("ListPage 末页之后 = %+v, %v", page, err)
+	}
+	if _, err := s.ListPage(ctx, "", "", 1); err == nil {
+		t.Fatal("ListPage with an empty prefix must be rejected")
+	}
 
 	if err := s.RemovePrefix(ctx, "attachments/u1/"); err != nil {
 		t.Fatalf("RemovePrefix: %v", err)
@@ -102,6 +118,61 @@ func testStore(t *testing.T, newStore func(t *testing.T) Store) {
 	}
 	if err := s.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
+	}
+}
+
+// TestQuarantineOrphansPaged 核对分页版的对账：按页列出、只保留候选键，比例在
+// 上限内正常移入隔离区，超限时一个都不动。
+func TestQuarantineOrphansPaged(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	orphans := map[string]bool{"chunks/orphan-1": true, "chunks/orphan-2": true}
+
+	store := NewMemory()
+	for i := 0; i < 100; i++ {
+		key := fmt.Sprintf("chunks/obj-%03d", i)
+		if err := store.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("put %s: %v", key, err)
+		}
+	}
+	for key := range orphans {
+		if err := store.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("put %s: %v", key, err)
+		}
+	}
+	live := func(key string) bool { return !orphans[key] && strings.HasPrefix(key, "chunks/obj-") }
+	moved, err := QuarantineOrphansPaged(ctx, store, "chunks/", live, now.Add(-time.Hour), now, log, 7)
+	if err != nil || moved != 2 {
+		t.Fatalf("应移动两个孤儿对象: %d %v", moved, err)
+	}
+	for key := range orphans {
+		if _, err := store.Stat(ctx, key); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s 应已移走: %v", key, err)
+		}
+	}
+
+	// 比例超过 5% 时只写日志，一个都不移动。
+	small := NewMemory()
+	for i := 0; i < 10; i++ {
+		key := fmt.Sprintf("chunks/obj-%03d", i)
+		if err := small.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("put %s: %v", key, err)
+		}
+	}
+	for key := range orphans {
+		if err := small.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("put %s: %v", key, err)
+		}
+	}
+	moved, err = QuarantineOrphansPaged(ctx, small, "chunks/", live, now.Add(-time.Hour), now, log, 4)
+	if err != nil || moved != 0 {
+		t.Fatalf("超过比例上限不应移动: %d %v", moved, err)
+	}
+	for key := range orphans {
+		if _, err := small.Stat(ctx, key); err != nil {
+			t.Fatalf("%s 不应被移动: %v", key, err)
+		}
 	}
 }
 

@@ -367,6 +367,35 @@ func TestPostgresEmbeddingPoolReconcile(t *testing.T) {
 	}
 }
 
+// TestPostgresEmbeddingPoolReconcileFullPages 核对每周全量对账分页读取超过一页时
+// 仍然逐条核对、不误删正常对象。
+func TestPostgresEmbeddingPoolReconcileFullPages(t *testing.T) {
+	st := newTestStore(t)
+	cache := NewEmbeddingCache(st)
+	cache.SetEmbeddingCacheLimit(1 << 20)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "pages@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	items := make([]llmproxy.CachedVector, 0, cacheReconcileRows+10)
+	for i := 0; i < cacheReconcileRows+10; i++ {
+		items = append(items, cacheItem(cacheHash(i+1000), fmt.Sprintf("text-%d", i), 2, byte(i)))
+	}
+	if err := cache.Put(ctx, "u1", "m", items, 0); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	removed, err := cache.ReconcileFull(ctx)
+	if err != nil || removed != 0 {
+		t.Fatalf("全量对账不应删正常条目: %d %v", removed, err)
+	}
+	if n := vectorRows(t, st); n != len(items) {
+		t.Fatalf("全量对账之后条目数应保持 %d，得到 %d", len(items), n)
+	}
+	if rows, err := cache.Lookup(ctx, "m", []string{items[len(items)-1].Hash}); err != nil || len(rows) != 1 {
+		t.Fatalf("最后一页的条目应仍然命中: %d %v", len(rows), err)
+	}
+}
+
 // TestPostgresEmbeddingPoolReconcileProtections 守住 Z10 在嵌入池对账上的保护：
 // 空库不删、超 5% 上限不移动、隔离区满 7 天后清理、开关关闭时不运行。
 func TestPostgresEmbeddingPoolReconcileProtections(t *testing.T) {

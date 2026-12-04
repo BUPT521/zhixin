@@ -164,6 +164,37 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
 	return out, nil
 }
 
+// ListPage 用 StartAfter 从上次的最后一个键继续列举，最多 limit 个对象。对账
+// 因此只持有当前一页，不必把整个前缀读进内存。
+func (s *S3) ListPage(ctx context.Context, prefix, after string, limit int) ([]Object, error) {
+	if prefix == "" {
+		return nil, errors.New("objectstore: 拒绝列出空前缀")
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
+	listCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := make([]Object, 0, limit)
+	objs := s.client.ListObjects(listCtx, s.bucket, minio.ListObjectsOptions{
+		Prefix:     prefix,
+		Recursive:  true,
+		StartAfter: after,
+		MaxKeys:    limit,
+	})
+	for obj := range objs {
+		if obj.Err != nil {
+			return nil, fmt.Errorf("objectstore: 列出前缀 %q 失败: %w", prefix, obj.Err)
+		}
+		out = append(out, Object{Key: obj.Key, ModTime: obj.LastModified})
+		if len(out) >= limit {
+			cancel()
+			break
+		}
+	}
+	return out, nil
+}
+
 func (s *S3) Ping(ctx context.Context) error {
 	ok, err := s.client.BucketExists(ctx, s.bucket)
 	if err != nil {

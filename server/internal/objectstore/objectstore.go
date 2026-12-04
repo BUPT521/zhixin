@@ -115,6 +115,10 @@ type Store interface {
 	// List 返回以 prefix 开头的全部对象；没有对象时返回空切片而不是错误。
 	// 备份对账要按前缀列出对象，所以三种实现都要能列目录。
 	List(ctx context.Context, prefix string) ([]Object, error)
+	// ListPage 返回 prefix 下键严格大于 after 的至多 limit 个对象，按键升序；
+	// after 为空时从第一个对象开始。嵌入池的每周全量对账按页扫描，不把整个
+	// 前缀的对象清单读进内存。
+	ListPage(ctx context.Context, prefix, after string, limit int) ([]Object, error)
 	// Ping 报告存储是否可用，供 /readyz 使用。
 	Ping(ctx context.Context) error
 }

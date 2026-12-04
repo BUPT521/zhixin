@@ -138,6 +138,20 @@ WHERE created_at >= sqlc.arg(since);
 SELECT model, text_hash
 FROM embedding_vector;
 
+-- name: CountEmbeddingVectors :one
+-- 全量对账先数条目，按行数给已知键的哈希表预留容量；池接近 8 GiB 时条目可达
+-- 百万级，先数一次避免切片反复扩容。
+SELECT count(*)::bigint FROM embedding_vector;
+
+-- name: EmbeddingVectorsPage :many
+-- 全量对账的分页：按 (model, text_hash) 顺序取下一页，每页只把当前页的条目
+-- 读进内存，不再一次读出整张表。
+SELECT model, text_hash
+FROM embedding_vector
+WHERE (model, text_hash) > (sqlc.arg(after_model), sqlc.arg(after_hash))
+ORDER BY model, text_hash
+LIMIT sqlc.arg(page_size);
+
 -- name: EmbeddingCacheGeneration :one
 -- 账号当前的缓存代次；还没有行时是 0。写入缓存前与清除时都用这一句，写入方在
 -- 自己的事务里读，清除方加一，两边对不上就说明中间清过一次（ADR-0037）。

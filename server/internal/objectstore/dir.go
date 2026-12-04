@@ -188,6 +188,29 @@ func (d *Dir) List(_ context.Context, prefix string) ([]Object, error) {
 	return out, err
 }
 
+// ListPage 按键升序返回 prefix 下大于 after 的至多 limit 个对象。本地目录实现
+// 先整份列出再截取：它只用于开发与测试，生产用 S3 的分页列举。
+func (d *Dir) ListPage(ctx context.Context, prefix, after string, limit int) ([]Object, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	objects, err := d.List(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Object, 0, min(limit, len(objects)))
+	for _, obj := range objects {
+		if obj.Key <= after {
+			continue
+		}
+		out = append(out, obj)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (d *Dir) Ping(_ context.Context) error {
 	st, err := os.Stat(d.root)
 	if err != nil {
