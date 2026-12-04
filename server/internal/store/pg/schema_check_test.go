@@ -67,6 +67,15 @@ func TestParseSchemaReadsEveryTable(t *testing.T) {
 	}
 }
 
+// TestParseSchemaRejectsUnparsedCreate 守住核对范围不会被写法悄悄缩小：认不出的
+// CREATE 语句（例如 IF NOT EXISTS）应当直接报错，而不是跳过之后漏掉整张表。
+func TestParseSchemaRejectsUnparsedCreate(t *testing.T) {
+	_, err := parseSchema("CREATE TABLE IF NOT EXISTS app_user (id text PRIMARY KEY);")
+	if err == nil || !strings.Contains(err.Error(), "无法解析") {
+		t.Fatalf("认不出的 CREATE 语句应报错，得到 %v", err)
+	}
+}
+
 func TestCheckSchemaAcceptsCurrentSchema(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.CheckSchema(context.Background()); err != nil {

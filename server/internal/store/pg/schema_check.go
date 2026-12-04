@@ -86,6 +86,11 @@ func parseSchema(text string) (*schemaSpec, error) {
 			spec.indexes = append(spec.indexes, idx)
 			continue
 		}
+		// 认不出的 CREATE 语句不能静默跳过：核对范围会随 schema.sql 的写法悄悄缩小，
+		// 那张表或那条索引整体逃过启动核对（例如写成 CREATE TABLE IF NOT EXISTS）。
+		if strings.HasPrefix(strings.ToUpper(trimmed), "CREATE ") {
+			return nil, fmt.Errorf("schema.sql 里有无法解析的建表语句，核对会漏掉它: %.100s", trimmed)
+		}
 	}
 	if len(spec.tables) == 0 {
 		return nil, fmt.Errorf("schema.sql 里没有读出任何表")
@@ -268,7 +273,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		if err := verifyTableColumns(table, wantTbl, cols); err != nil {
 			return err
 		}
-		if err := verifyTableConstraints(table, wantTbl, liveCons[table], liveIndexes); err != nil {
+		if err := verifyTableConstraints(table, wantTbl, liveCons[table]); err != nil {
 			return err
 		}
 	}
@@ -326,7 +331,7 @@ func verifyTableColumns(table string, wantTbl *tableSpec, live map[string]liveCo
 	return nil
 }
 
-func verifyTableConstraints(table string, wantTbl *tableSpec, cons []liveConstraint, liveIndexes map[string]liveIndex) error {
+func verifyTableConstraints(table string, wantTbl *tableSpec, cons []liveConstraint) error {
 	// 1. 主键
 	var gotPK []string
 	for _, c := range cons {
@@ -385,7 +390,6 @@ func verifyTableConstraints(table string, wantTbl *tableSpec, cons []liveConstra
 			return fmt.Errorf("pg: 数据库表 %s 缺少或 CHECK 约束不一致：%s", table, wantCheck)
 		}
 	}
-	_ = liveIndexes
 	return nil
 }
 
