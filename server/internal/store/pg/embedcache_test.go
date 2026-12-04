@@ -199,6 +199,45 @@ func TestPostgresEmbeddingPool(t *testing.T) {
 	}
 }
 
+// TestPostgresEmbeddingPoolDeletionRechecksMetadata 守住对象回收前的复核：拿到待删
+// 列表之后，同一键可能在并发写入里重新有了元数据与链接，这时不能再删对象；元数据
+// 确实不在了才删，原文对象也只在没有别的模型引用时删。
+func TestPostgresEmbeddingPoolDeletionRechecksMetadata(t *testing.T) {
+	st := newTestStore(t)
+	cache := NewEmbeddingCache(st)
+	cache.SetEmbeddingCacheLimit(1 << 20)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "recheck@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	h := cacheHash(1)
+	if err := cache.Put(ctx, "u1", "m", []llmproxy.CachedVector{cacheItem(h, "text", 2, 1)}, 0); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+
+	// 元数据与链接还在：回收必须跳过，向量与原文对象都保留。
+	if err := cache.removeVectorObjects(ctx, []vectorKey{{"m", h}}); err != nil {
+		t.Fatalf("recheck reclaim: %v", err)
+	}
+	if !statObject(t, st, objectstore.EmbeddingKey("m", h)) || !statObject(t, st, objectstore.ChunkKey(h)) {
+		t.Fatal("元数据还在时不应删对象")
+	}
+
+	// 删掉元数据与链接之后再回收，对象才删。
+	if _, err := st.pool.Exec(ctx, `DELETE FROM embedding_cache_link WHERE user_id = $1`, "u1"); err != nil {
+		t.Fatalf("delete links: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `DELETE FROM embedding_vector WHERE model = 'm' AND text_hash = $1`, h); err != nil {
+		t.Fatalf("delete vector: %v", err)
+	}
+	if err := cache.removeVectorObjects(ctx, []vectorKey{{"m", h}}); err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if statObject(t, st, objectstore.EmbeddingKey("m", h)) || statObject(t, st, objectstore.ChunkKey(h)) {
+		t.Fatal("元数据删除之后对象应回收")
+	}
+}
+
 // TestPostgresEmbeddingPoolLimit 覆盖实例级上限：按元数据里的字节求和，超出时
 // 删最久未用的条目，链接与对象都不留孤儿。
 func TestPostgresEmbeddingPoolLimit(t *testing.T) {

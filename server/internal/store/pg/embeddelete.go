@@ -88,62 +88,77 @@ func (c *EmbeddingCache) recycleUser(ctx context.Context, userID string, bump bo
 	return c.removeVectorObjects(ctx, keys)
 }
 
-// removeVectorObjects 删除一批条目的向量对象，并删掉已经没有别的模型引用的原文
-// 对象。对象不存在不算错误：回收是幂等的，重复执行只会多几次查找。
+// removeVectorObjects 在池锁内删除一批条目的对象：先复核元数据确实已经不在了，
+// 再删向量对象；原文对象只在没有任何模型还引用这个哈希时删。并发写入可能在我们
+// 读到待删列表之后、拿到锁之前重新插入同一行，锁内复核因此不能省：删掉那一行的
+// 对象会留下有元数据与链接、没有向量对象的行。对象不存在不算错误，回收是幂等的。
 func (c *EmbeddingCache) removeVectorObjects(ctx context.Context, keys []vectorKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
+	tx, err := c.store.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pg: 开始嵌入对象回收事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockEmbeddingPool(ctx, tx); err != nil {
+		return err
+	}
+	q := c.store.q.WithTx(tx)
+	byModel := make(map[string][]string, len(keys))
+	for _, key := range keys {
+		byModel[key.model] = append(byModel[key.model], key.hash)
+	}
+	live := make(map[vectorKey]bool, len(keys))
+	for model, hashes := range byModel {
+		present, err := q.EmbeddingVectorsPresent(ctx, db.EmbeddingVectorsPresentParams{Model: model, Hashes: hashes})
+		if err != nil {
+			return fmt.Errorf("pg: 复核嵌入元数据失败: %w", err)
+		}
+		for _, hash := range present {
+			live[vectorKey{model, hash}] = true
+		}
+	}
 	hashes := make([]string, 0, len(keys))
 	seen := make(map[string]bool, len(keys))
+	objects := make([]string, 0, len(keys)+len(hashes))
 	for _, key := range keys {
+		if live[key] {
+			continue
+		}
+		objects = append(objects, objectstore.EmbeddingKey(key.model, key.hash))
 		if !seen[key.hash] {
 			seen[key.hash] = true
 			hashes = append(hashes, key.hash)
 		}
 	}
-	remaining, err := c.store.q.RemainingEmbeddingTexts(ctx, hashes)
+	remaining, err := q.RemainingEmbeddingTexts(ctx, hashes)
 	if err != nil {
 		return fmt.Errorf("pg: 读取仍然被引用的原文失败: %w", err)
 	}
-	live := make(map[string]bool, len(remaining))
+	referenced := make(map[string]bool, len(remaining))
 	for _, hash := range remaining {
-		live[hash] = true
-	}
-	objects := make([]string, 0, len(keys)+len(hashes))
-	for _, key := range keys {
-		objects = append(objects, objectstore.EmbeddingKey(key.model, key.hash))
+		referenced[hash] = true
 	}
 	for _, hash := range hashes {
-		if !live[hash] {
+		if !referenced[hash] {
 			objects = append(objects, objectstore.ChunkKey(hash))
 		}
 	}
-	return c.removeObjects(ctx, objects)
+	if err := c.removeObjects(ctx, objects); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // removeVectorObjectsFor 在按模型删掉元数据之后删掉对象：向量对象逐个删，原文
 // 对象只在没有别的模型引用这个哈希时删。
 func (c *EmbeddingCache) removeVectorObjectsFor(ctx context.Context, model string, hashes []string) error {
-	if len(hashes) == 0 {
-		return nil
-	}
-	remaining, err := c.store.q.RemainingEmbeddingTexts(ctx, hashes)
-	if err != nil {
-		return fmt.Errorf("pg: 读取仍然被引用的原文失败: %w", err)
-	}
-	live := make(map[string]bool, len(remaining))
-	for _, hash := range remaining {
-		live[hash] = true
-	}
-	objects := make([]string, 0, 2*len(hashes))
+	keys := make([]vectorKey, 0, len(hashes))
 	for _, hash := range hashes {
-		objects = append(objects, objectstore.EmbeddingKey(model, hash))
-		if !live[hash] {
-			objects = append(objects, objectstore.ChunkKey(hash))
-		}
+		keys = append(keys, vectorKey{model, hash})
 	}
-	return c.removeObjects(ctx, objects)
+	return c.removeVectorObjects(ctx, keys)
 }
 
 // removeObjects 按一千个键一轮删除对象；对象不存在不算错误。

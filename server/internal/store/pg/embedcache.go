@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/store/db"
@@ -78,6 +80,12 @@ const (
 // embeddingCacheLockPrefix 是缓存事务的 advisory lock 键前缀：写入与清除都用
 // 同一把账号级事务锁，同一账号的两类事务因此排队执行（ADR-0037）。
 const embeddingCacheLockPrefix = "embedding_cache:"
+
+// embeddingPoolLockKey 是池级事务锁的键：元数据写入与对象删除在同一把锁下
+// 排队，写入方在锁内复核向量对象仍在、缺失就补传，删除方在锁内复核元数据确实
+// 不在了才删对象。没有这把锁，写入在事务外查“对象已存在”之后，另一个请求的
+// 淘汰或删模型可以把对象删掉，留下有元数据与链接、没有向量对象的行。
+const embeddingPoolLockKey = "embedding_pool"
 
 // SetEmbeddingCacheLimit 注入实例级的池字节上限（ADR-0030）。
 func (c *EmbeddingCache) SetEmbeddingCacheLimit(bytes int64) { c.limit = bytes }
@@ -264,6 +272,29 @@ func (c *EmbeddingCache) Put(ctx context.Context, userID, model string, items []
 	if generation != expectedGeneration {
 		return nil // 代次对不上，放弃写入；defer 会回滚这个空事务
 	}
+	// 池级锁在账号锁之后：写入与删除都按“账号锁 → 池锁”的顺序，删除方不会
+	// 拿着池锁等账号锁。锁内先复核元数据与对象，再写元数据，删除方因此看不到
+	// 中间状态。
+	if err := lockEmbeddingPool(ctx, tx); err != nil {
+		return err
+	}
+	presentNow, err := q.EmbeddingVectorsPresent(ctx, db.EmbeddingVectorsPresentParams{Model: model, Hashes: hashes})
+	if err != nil {
+		return fmt.Errorf("pg: 查找已有的嵌入条目失败: %w", err)
+	}
+	knownNow := make(map[string]bool, len(presentNow))
+	for _, hash := range presentNow {
+		knownNow[hash] = true
+	}
+	needObjects := make([]llmproxy.CachedVector, 0, len(writeable))
+	for _, item := range writeable {
+		if !knownNow[item.Hash] {
+			needObjects = append(needObjects, item)
+		}
+	}
+	if err := c.ensureObjects(ctx, model, needObjects); err != nil {
+		return err
+	}
 	params := db.InsertEmbeddingVectorsParams{Model: model}
 	for _, item := range writeable {
 		params.Hashes = append(params.Hashes, item.Hash)
@@ -293,6 +324,69 @@ func (c *EmbeddingCache) Put(ctx context.Context, userID, model string, items []
 		}
 	}
 	return nil
+}
+
+// lockEmbeddingPool 取池级事务锁，锁随事务提交或回滚释放。
+func lockEmbeddingPool(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, embeddingPoolLockKey); err != nil {
+		return fmt.Errorf("pg: 锁定嵌入池失败: %w", err)
+	}
+	return nil
+}
+
+// ensureObjects 在池锁内复核这批条目的对象是否齐全：向量对象或原文对象有一个
+// 不在就补传。写入流程在事务外已经上传过一遍，这里只处理上传之后、拿到池锁
+// 之前被并发删除的对象；常见情况下每个键只多做两次 Stat。
+func (c *EmbeddingCache) ensureObjects(ctx context.Context, model string, items []llmproxy.CachedVector) error {
+	if len(items) == 0 {
+		return nil
+	}
+	sem := make(chan struct{}, cacheWriteConcurrency)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var missing []llmproxy.CachedVector
+	var firstErr error
+	for _, item := range items {
+		wg.Add(1)
+		go func(item llmproxy.CachedVector) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			need := false
+			if _, err := c.store.objects.Stat(ctx, objectstore.EmbeddingKey(model, item.Hash)); errors.Is(err, objectstore.ErrNotFound) {
+				need = true
+			} else if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = fmt.Errorf("pg: 复核嵌入向量对象失败: %w", err)
+				}
+				mu.Unlock()
+				return
+			}
+			if item.Text != "" {
+				if _, err := c.store.objects.Stat(ctx, objectstore.ChunkKey(item.Hash)); errors.Is(err, objectstore.ErrNotFound) {
+					need = true
+				} else if err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("pg: 复核嵌入原文对象失败: %w", err)
+					}
+					mu.Unlock()
+					return
+				}
+			}
+			if need {
+				mu.Lock()
+				missing = append(missing, item)
+				mu.Unlock()
+			}
+		}(item)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return c.writeObjects(ctx, model, missing)
 }
 
 // writeObjects 写一批条目的原文与向量对象。原文按内容寻址，已经存在时跳过；
