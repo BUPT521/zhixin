@@ -35,30 +35,33 @@ const String _markerBare =
 
 /// 从正文里读出 DSML 工具调用，并删掉标记。
 ///
-/// 解析分两步：先按 `invoke` 标签读出工具名与参数，再把从第一个标记到块尾的
-/// 内容从正文里删掉。末尾没有闭合标记时按块延伸到正文末尾处理，前面的正文
-/// 保留；有闭合标记时，标记之后的正文照常保留。参数读不出来时只删标记，
-/// 不生成工具调用，正文里因此不会留下原始标记（[02 第 8 章 V1、V6]）。
+/// 解析分两步：先按 `invoke` 标签读出工具名与参数，再把正文里的 DSML 块全部
+/// 删掉。块可能不止一段（上游偶发把两次调用各包一段），每一段都按“开标签到
+/// 最近的块闭合标记”删除，没有闭合标记的那一段删到正文末尾，前面的正文保留；
+/// 闭合标记之后的正文照常保留。参数读不出来时只删标记，不生成工具调用，正文里
+/// 因此不会留下原始标记（[02 第 8 章 V1、V6]）。
 DsmlRead readDsmlToolCalls(String text) {
   if (!text.contains(_markerBare)) {
     return DsmlRead(text: text, calls: const []);
   }
-  final first = text.indexOf(_tagOpen);
-  if (first < 0) {
-    // 只有标记名没有标签，按普通文字处理，只删掉孤立的标记名。
-    return DsmlRead(
-      text: text.replaceAll(_markerBare, '').trim(),
-      calls: const [],
-    );
+  final calls = _callsIn(text);
+  var cleaned = text;
+  while (true) {
+    final start = cleaned.indexOf(_tagOpen);
+    if (start < 0) break;
+    final close = _wrapperClose.firstMatch(cleaned.substring(start));
+    if (close == null) {
+      // 没有闭合标记：这一块延伸到正文末尾，后面的内容都算标记内容。
+      cleaned = cleaned.substring(0, start);
+      break;
+    }
+    cleaned =
+        '${cleaned.substring(0, start)}'
+        '${cleaned.substring(start + close.end)}';
   }
-  final block = text.substring(first);
-  final calls = _callsIn(block);
-  final kept = text.substring(0, first);
-  final close = _wrapperClose.firstMatch(block);
-  // 闭合标记之后可能还有正文；没有闭合标记时整段标记算到正文末尾。
-  final tail = close == null ? '' : block.substring(close.end);
-  final cleaned = '$kept$tail'.trim();
-  return DsmlRead(text: cleaned, calls: calls);
+  // 没有块结构的孤立标记与残留标签一并删掉。
+  cleaned = cleaned.replaceAll(_anyTag, '').replaceAll(_markerBare, '');
+  return DsmlRead(text: cleaned.trim(), calls: calls);
 }
 
 final RegExp _wrapperClose = RegExp(
@@ -86,6 +89,9 @@ final RegExp _attribute = RegExp(r'([a-z_]+)="([^"]*)"');
 List<LlmToolCall> _callsIn(String block) {
   final openings = _invokeOpen.allMatches(block).toList(growable: false);
   final calls = <LlmToolCall>[];
+  // 同一段正文里重复出现的相同调用只算一次：两段包里写了同一个调用时，
+  // 编号不同会让下游按“不同调用”执行两次。
+  final seen = <(String, String)>{};
   for (var index = 0; index < openings.length; index++) {
     final opening = openings[index];
     final name = _readAttribute(opening.group(1) ?? '', 'name');
@@ -96,11 +102,13 @@ List<LlmToolCall> _callsIn(String block) {
     final body = block.substring(opening.end, bodyEnd);
     final arguments = _argumentsIn(body);
     if (arguments == null) continue;
+    final encoded = jsonEncode(arguments);
+    if (!seen.add((name, encoded))) continue;
     calls.add(
       LlmToolCall(
         id: 'dsml-${calls.length + 1}',
         name: name,
-        arguments: jsonEncode(arguments),
+        arguments: encoded,
       ),
     );
   }

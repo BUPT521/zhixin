@@ -79,6 +79,23 @@ void main() {
     expect(read.calls.single.name, 'propose_assessment');
   });
 
+  test('两段各自包裹的标记都删掉，重复的调用只算一次', () {
+    final input = jsonEncode({'query': '长'});
+    String block() =>
+        '${_open('calls')}'
+        '${_open('invoke name="search_memory"')}'
+        '${_open('parameter name="input" string="false"')}$input'
+        '${_close('parameter')}'
+        '${_close('invoke')}'
+        '${_close('calls')}';
+    final raw = '正文一。${block()}中间正文。${block()}正文二。';
+    final read = readDsmlToolCalls(raw);
+    expect(read.text, '正文一。中间正文。正文二。');
+    expect(read.calls, hasLength(1), reason: '同一个调用写了两段，只执行一次');
+    expect(read.calls.single.name, 'search_memory');
+    expect(jsonDecode(read.calls.single.arguments), {'query': '长'});
+  });
+
   test('读不出调用时只删标记，正文保留', () {
     final raw = '正文在前。${_open('calls')} 这一段没有 invoke';
     final read = readDsmlToolCalls(raw);
