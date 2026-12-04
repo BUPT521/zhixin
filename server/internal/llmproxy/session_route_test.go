@@ -88,10 +88,11 @@ func TestSessionOrderFollowsWeights(t *testing.T) {
 // 讨论稳定，换账号、空白或超长标识都不参与会话分配。
 func TestSessionKeyScopesAccount(t *testing.T) {
 	id := "discussion-1"
-	if sessionKey("u1", &id, maxSessionIDBytes) != sessionKey("u1", &id, maxSessionIDBytes) {
-		t.Fatal("同一账号与同一讨论应得到同一个键")
+	key := sessionKey("u1", &id, maxSessionIDBytes)
+	if key == "" {
+		t.Fatal("同一账号与同一讨论应得到非空键")
 	}
-	if sessionKey("u1", &id, maxSessionIDBytes) == sessionKey("u2", &id, maxSessionIDBytes) {
+	if key == sessionKey("u2", &id, maxSessionIDBytes) {
 		t.Fatal("不同账号的同一讨论标识不应共用分配")
 	}
 	if sessionKey("u1", nil, maxSessionIDBytes) != "" {
