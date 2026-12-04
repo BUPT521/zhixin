@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 
 import '../support/test_db.dart';
 
@@ -23,7 +24,10 @@ void main() {
     }
 
     final first = await conversations.list(limit: 2);
-    final second = await conversations.list(limit: 2, offset: 2);
+    final second = await conversations.list(
+      limit: 2,
+      after: _cursorAfter(first.last),
+    );
 
     expect(first.map((record) => record.id), ids.reversed.take(2));
     expect(second.map((record) => record.id), ids.reversed.skip(2).take(2));
@@ -34,6 +38,35 @@ void main() {
           .intersection(second.map((record) => record.id).toSet()),
       isEmpty,
     );
+  });
+
+  test('翻页期间有新写入排到前面时，游标仍从原位置继续，不跳行', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var now = DateTime(2026, 11, 10, 9);
+    final conversations = ConversationRepository(db, clock: () => now);
+    final ids = <String>[];
+    for (var index = 0; index < 4; index++) {
+      now = DateTime(2026, 11, 10, 9, index);
+      final id = await conversations.create(title: '第 $index 条');
+      ids.add(id);
+    }
+
+    final first = await conversations.list(limit: 2);
+    // 翻页期间写入一条新的记录，它会排到第一页之前。
+    now = DateTime(2026, 11, 10, 10);
+    final newer = await conversations.create(title: '刚写入的一条');
+
+    final rest = await conversations.list(
+      limit: 10,
+      after: _cursorAfter(first.last),
+    );
+    expect(
+      rest.map((record) => record.id),
+      ids.reversed.skip(2),
+      reason: '新写入的行不影响游标之后的内容，也不跳过原来的第三、四条',
+    );
+    expect(rest.map((record) => record.id), isNot(contains(newer)));
   });
 
   test('作答状态在查询里筛选，口径与题目视图一致', () async {
@@ -151,3 +184,8 @@ void main() {
     expect(recent.map((record) => record.id), [ids.first, ids.last]);
   });
 }
+
+({String updatedAt, String id}) _cursorAfter(ConversationRecord record) => (
+  updatedAt: formatDateTime(record.updatedAt ?? DateTime(1970)),
+  id: record.id,
+);

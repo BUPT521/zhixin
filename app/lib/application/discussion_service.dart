@@ -178,19 +178,19 @@ class DiscussionService {
 
   final Future<void> Function(Iterable<String> paths) cleanupAttachmentPaths;
 
-  /// 记录列表；[answerStatus] 按作答判定筛选，[limit] 与 [offset] 用于按页读取。
+  /// 记录列表；[answerStatus] 按作答判定筛选，[limit] 与 [after] 用于按游标分页。
   Future<List<ConversationRecord>> records({
     String? goalId,
     bool unassignedOnly = false,
     String? answerStatus,
     int? limit = 200,
-    int offset = 0,
+    ({String updatedAt, String id})? after,
   }) => conversations.list(
     goalId: goalId,
     unassignedOnly: unassignedOnly,
     answerStatus: answerStatus,
     limit: limit,
-    offset: offset,
+    after: after,
   );
 
   Future<ConversationRecord?> byId(String id) => conversations.byId(id);

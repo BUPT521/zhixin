@@ -15,6 +15,7 @@ import '../domain/models/assessment.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
+import '../domain/rules/time_format.dart';
 import 'discussion_activity.dart';
 import 'copy.dart';
 import 'data_version_watcher.dart';
@@ -237,22 +238,25 @@ class _RecordsPageState extends State<RecordsPage>
   Future<void> _reloadOlder() async {
     final count = _older.items.length;
     if (count == 0) return;
+    final firstPage = _view?.records ?? const <ConversationRecord>[];
+    if (firstPage.isEmpty) return;
     final request = ++_olderRequest;
-    final offset = _view?.records.length ?? 0;
+    // 续读页从第一页最后一条之后继续，按 (updated_at, id) 游标，不按行号偏移。
+    final after = _cursorAfter(firstPage.last);
     try {
       final page = await AppScope.of(context).chat.learning.recordsView(
         goalId: _goalFilter,
         unassignedOnly: _unassignedOnly,
         answerStatus: _answerFilter,
         limit: count,
-        offset: offset,
+        after: after,
       );
       if (!mounted || request != _olderRequest) return;
       setState(() {
         _older = PagedResult<ConversationRecord>(
           items: page.records,
           hasMore: page.records.length == count,
-          nextOffset: offset + page.records.length,
+          nextOffset: count,
         );
         _olderQuestions = page.questions;
         _olderAssessments = page.assessments;
@@ -371,12 +375,21 @@ class _RecordsPageState extends State<RecordsPage>
     setState(() {});
   }
 
+  /// 这一条记录在排序键上的位置：`updated_at` 用库里的同一格式写成文本。
+  ({String updatedAt, String id}) _cursorAfter(ConversationRecord record) => (
+    updatedAt: formatDateTime(record.updatedAt ?? DateTime(1970)),
+    id: record.id,
+  );
+
   /// 继续读下一页；筛选条件与排序键不变，不会重复或漏掉记录。
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
     final request = ++_olderRequest;
-    // 起点按已经读到的行数算，不用屏幕上去重后的条数：去重会让起点偏小。
-    final offset = (_view?.records.length ?? 0) + _older.items.length;
+    // 起点是已经读到的最后一条：按 (updated_at, id) 游标继续，写入与翻页并发
+    // 时也不会因为行号移动而跳行。
+    final loaded = [...?_view?.records, ..._older.items];
+    if (loaded.isEmpty) return;
+    final after = _cursorAfter(loaded.last);
     setState(() => _loadingMore = true);
     try {
       final page = await AppScope.of(context).chat.learning.recordsView(
@@ -384,7 +397,7 @@ class _RecordsPageState extends State<RecordsPage>
         unassignedOnly: _unassignedOnly,
         answerStatus: _answerFilter,
         limit: _pageSize,
-        offset: offset,
+        after: after,
       );
       if (!mounted) return;
       if (request != _olderRequest) {
@@ -397,7 +410,7 @@ class _RecordsPageState extends State<RecordsPage>
           PagedResult<ConversationRecord>(
             items: page.records,
             hasMore: page.records.length == _pageSize,
-            nextOffset: offset + page.records.length,
+            nextOffset: loaded.length + page.records.length,
           ),
           key: (record) => record.id,
         );

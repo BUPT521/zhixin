@@ -232,12 +232,15 @@ class LearningService {
   );
 
   /// 读一屏记录：目标列表与这一页记录同时发出，再补每题的判断。
+  ///
+  /// [after] 是上一页最后一条记录的 `(updated_at, id)`，按游标继续读，写入与
+  /// 翻页并发时不会跳行。
   Future<RecordsView> recordsView({
     String? goalId,
     bool unassignedOnly = false,
     String? answerStatus,
     int limit = 30,
-    int offset = 0,
+    ({String updatedAt, String id})? after,
   }) async {
     final (goals, records) = await (
       tasks.goals(),
@@ -246,7 +249,7 @@ class LearningService {
         unassignedOnly: unassignedOnly,
         answerStatus: answerStatus,
         limit: limit,
-        offset: offset,
+        after: after,
       ),
     ).wait;
     final questions = records.isEmpty

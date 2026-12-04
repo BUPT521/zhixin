@@ -333,14 +333,15 @@ class ConversationRepository {
   /// 相同；`open` 只包含已经有作答记录、但还没有提交过的记录。筛选放在查询里，
   /// 界面不必先读回全部记录再逐条比较。
   ///
-  /// [limit] 与 [offset] 用于分页读取。排序键固定，翻页不会重复或漏行；读取量
-  /// 只跟这一页的条数有关，不随库里的记录总数增长。
+  /// [limit] 与 [after] 用于按游标分页读取：排序键是 `(updated_at, id)`，
+  /// [after] 是上一页最后一条记录的这两个值，下一页从它之后继续。写入与翻页
+  /// 并发时，按行号偏移会让起点随新数据移动而跳行，游标不受影响。
   Future<List<ConversationRecord>> list({
     String? goalId,
     bool unassignedOnly = false,
     String? answerStatus,
     int? limit = 200,
-    int offset = 0,
+    ({String updatedAt, String id})? after,
   }) async {
     final rows = await _db.selectGenerated(
       (db) => db
@@ -348,8 +349,9 @@ class ConversationRepository {
             goalId,
             unassignedOnly ? 1 : 0,
             answerStatus,
+            after?.updatedAt,
+            after?.id,
             limit,
-            limit == null ? 0 : offset,
           )
           .get(),
     );

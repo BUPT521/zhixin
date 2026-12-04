@@ -96,8 +96,9 @@ conversationRecords(
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :unassignedOnly AS INT,
   REQUIRED :answerStatus AS TEXT OR NULL,
-  REQUIRED :rowLimit AS INT OR NULL,
-  REQUIRED :rowOffset AS INT
+  REQUIRED :beforeUpdatedAt AS TEXT OR NULL,
+  REQUIRED :beforeId AS TEXT OR NULL,
+  REQUIRED :rowLimit AS INT OR NULL
 ):
 SELECT c.*,
   (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id)
@@ -145,8 +146,11 @@ WHERE (:goalId IS NULL OR c.goal_id = :goalId)
           ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1)
         AND a.is_correct IS NULL))
   )
+  AND (:beforeUpdatedAt IS NULL
+    OR c.updated_at < :beforeUpdatedAt
+    OR (c.updated_at = :beforeUpdatedAt AND c.id < :beforeId))
 ORDER BY c.updated_at DESC, c.id DESC
-LIMIT COALESCE(:rowLimit, -1) OFFSET :rowOffset;
+LIMIT COALESCE(:rowLimit, -1);
 
 -- “继续上次”的候选：按最近一次学习行为取前若干条。
 --
