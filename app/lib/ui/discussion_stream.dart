@@ -19,6 +19,10 @@ class DiscussionStream {
   bool _sending = false;
   bool _retrying = false;
 
+  /// 页面已经释放：离开讨论页之后回答仍会继续生成，回调不能再写已经销毁的
+  /// 通知器（[text]），否则调试与测试期会抛“使用已销毁的对象”。
+  bool _disposed = false;
+
   /// 开始作答的入口在等待打开页面，期间不重复发起。
   bool answering = false;
 
@@ -68,7 +72,7 @@ class DiscussionStream {
   /// 正文每帧最多换一次，肉眼分辨不出，长回答末尾的贴底滚动也不再发涩。
   /// 没有别的绘制要跑时先给自己排一帧，正文不会因为等不到帧卡住。
   void showPartial(String value) {
-    if (!_streaming) return;
+    if (_disposed || !_streaming) return;
     _pending = value;
     if (_flushScheduled) return;
     _flushScheduled = true;
@@ -79,16 +83,18 @@ class DiscussionStream {
     SchedulerBinding.instance.scheduleFrame();
   }
 
-  /// 把攒下的最新正文交给界面；生成已经结束时丢掉，不覆盖收尾后的状态。
+  /// 把攒下的最新正文交给界面；生成已经结束或页面已经释放时丢掉，不覆盖
+  /// 收尾后的状态，也不再写已经销毁的通知器。
   void _flushPending() {
     final pending = _pending;
     _pending = null;
-    if (!_streaming || pending == null) return;
+    if (_disposed || !_streaming || pending == null) return;
     text.value = pending;
   }
 
   /// 一次回答结束：收起生成状态，流式正文不再更新。
   void settle() {
+    if (_disposed) return;
     text.value = '';
     _pending = null;
     _streaming = false;
@@ -96,6 +102,7 @@ class DiscussionStream {
 
   /// 一次回答没有写回：收起生成状态；原因由页面给出。
   void fail() {
+    if (_disposed) return;
     text.value = '';
     _pending = null;
     _streaming = false;
@@ -114,10 +121,16 @@ class DiscussionStream {
   /// 停止本次生成；服务会把已经显示的部分保存为回答。
   void stop() => _cancelToken?.cancel();
 
-  void dispose() => text.dispose();
+  void dispose() {
+    _disposed = true;
+    _streaming = false;
+    _pending = null;
+    text.dispose();
+  }
 
   /// 订阅已经读回这条回答：生成气泡收起，交给正式消息显示。
   void receivedAnswer() {
+    if (_disposed) return;
     _streaming = false;
     text.value = '';
     _pending = null;
