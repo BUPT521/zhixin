@@ -106,6 +106,12 @@ class MemoryUsageService {
   /// 上次冲刷的时刻；没有冲刷过时为空。
   DateTime? get lastFlushAt => _lastFlushAt;
 
+  /// 本次运行里排队的缓冲写入；测试用它等到写入落库，生产代码不读。
+  ///
+  /// 写入是排队的 fire-and-forget 过程，测试等这一项完成再读缓冲表，不再按
+  /// 固定时长猜；生产路径没有需要等写入完成的地方（冲刷入口自己先等队列排空）。
+  Future<void> get writesSettled => _writes;
+
   /// 一条记忆进入相关层。
   void noteRecall(String memoryId, {DateTime? at}) =>
       _note(MemoryUseKind.recall, memoryId, at);
@@ -400,13 +406,15 @@ class MemoryUsageService {
   /// “这台设备刚开始记录”。
   Future<DateTime?> statsStartedAt() async {
     if (_statsStartedAtChecked) return _statsStartedAt;
-    _statsStartedAtChecked = true;
     try {
       final value = await db.selectGenerated(
         (db) => db.appMetaValue(statsStartedAtKey).getSingleOrNull(),
       );
       _statsStartedAt = optionalDateTime(value ?? '');
+      _statsStartedAtChecked = true;
     } catch (_) {
+      // 读不到时下次再试：一次换库窗口不能让这一轮把起点当成“没有记录”，
+      // 否则下一次写入会把已经记了几个月的起点改到现在。
       _statsStartedAt = null;
     }
     return _statsStartedAt;
@@ -416,14 +424,23 @@ class MemoryUsageService {
   Future<void> _ensureStatsStartedAt() async {
     if (await statsStartedAt() != null) return;
     final stamp = formatDateTime(clock());
-    _statsStartedAt = DateTime.tryParse(stamp);
     try {
-      await db.transaction(
-        (txn) => txn.writeGenerated(
+      // 在同一事务里再读一次：读到已经存在的起点就保持原值，不覆盖。
+      final start = await db.transaction((txn) async {
+        final value = await txn.selectGenerated(
+          (db) => db.appMetaValue(statsStartedAtKey).getSingleOrNull(),
+        );
+        final existing = optionalDateTime(value ?? '');
+        if (existing != null) return existing;
+        await txn.writeGenerated(
           (db) => db.saveAppMetadata(statsStartedAtKey, stamp, stamp),
-        ),
-      );
+        );
+        return DateTime.tryParse(stamp);
+      });
+      _statsStartedAt = start;
+      _statsStartedAtChecked = true;
     } catch (_) {
+      // 写不进去时保持“未确认”，下一次记录使用时再试。
       _statsStartedAt = null;
       _statsStartedAtChecked = false;
     }
