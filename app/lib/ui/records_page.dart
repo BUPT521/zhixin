@@ -123,6 +123,9 @@ class _RecordsPageState extends State<RecordsPage>
   bool _hasMore = false;
   bool _loadingMore = false;
 
+  /// 第一页之外的续读请求序号：重读与继续读取共用，晚到的结果按它丢弃。
+  int _olderRequest = 0;
+
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
   String? _notice;
 
@@ -216,10 +219,50 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   /// 第一页回来了：换掉屏幕上的一屏，上一次的失败说明随之收起。
+  ///
+  /// 已经翻过页时，续读页也要跟着重读：第一页之外的边界随新数据移动，旧页里
+  /// 的行还可能被修改或删除，只换第一页会让已经不在库里的记录留在屏幕上，下一次
+  /// 继续读取的起点也会错开。
   void _onRecords(RecordsView view) {
     _view = view;
     _notice = null;
-    if (_older.isEmpty) _hasMore = view.records.length == _pageSize;
+    if (_older.isEmpty) {
+      _hasMore = view.records.length == _pageSize;
+      return;
+    }
+    unawaited(_reloadOlder());
+  }
+
+  /// 按当前第一页重读已经翻过的那几页，条数与之前读到的相同。
+  Future<void> _reloadOlder() async {
+    final count = _older.items.length;
+    if (count == 0) return;
+    final request = ++_olderRequest;
+    final offset = _view?.records.length ?? 0;
+    try {
+      final page = await AppScope.of(context).chat.learning.recordsView(
+        goalId: _goalFilter,
+        unassignedOnly: _unassignedOnly,
+        answerStatus: _answerFilter,
+        limit: count,
+        offset: offset,
+      );
+      if (!mounted || request != _olderRequest) return;
+      setState(() {
+        _older = PagedResult<ConversationRecord>(
+          items: page.records,
+          hasMore: page.records.length == count,
+          nextOffset: offset + page.records.length,
+        );
+        _olderQuestions = page.questions;
+        _olderAssessments = page.assessments;
+        _hasMore = page.records.length == count;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      // 续读页的重读失败不打扰已经显示的第一页；下一次写入或用户点“读取更多”
+      // 时再试。
+    }
   }
 
   void _onRecordsError(Object error, StackTrace stack) {
@@ -331,7 +374,9 @@ class _RecordsPageState extends State<RecordsPage>
   /// 继续读下一页；筛选条件与排序键不变，不会重复或漏掉记录。
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
-    final offset = _records.length;
+    final request = ++_olderRequest;
+    // 起点按已经读到的行数算，不用屏幕上去重后的条数：去重会让起点偏小。
+    final offset = (_view?.records.length ?? 0) + _older.items.length;
     setState(() => _loadingMore = true);
     try {
       final page = await AppScope.of(context).chat.learning.recordsView(
@@ -342,6 +387,11 @@ class _RecordsPageState extends State<RecordsPage>
         offset: offset,
       );
       if (!mounted) return;
+      if (request != _olderRequest) {
+        // 期间第一页被写入触发了续读页重读，这一页的结果已经过时。
+        setState(() => _loadingMore = false);
+        return;
+      }
       setState(() {
         _older = _older.append(
           PagedResult<ConversationRecord>(

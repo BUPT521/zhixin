@@ -147,6 +147,52 @@ void main() {
     expect(find.text('已完成事项 31'), findsNothing);
   });
 
+  testWidgets('已完成事项翻过页之后恢复一项，旧页里的那一项随之消失', (tester) async {
+    await openApp(tester);
+    final ids = <String>[];
+    await tester.runAsync(() async {
+      for (var i = 0; i < 32; i++) {
+        final id = await scope!.testing.tasks.createItem(title: '已完成事项 $i');
+        await scope!.study.plan.setStatus(id, PlanItemStatus.done);
+        ids.add(id);
+      }
+    });
+
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await tester.tap(find.text('事项'));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const PageStorageKey<String>('plan-tab-1')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.tap(find.text('显示已完成（32）'));
+    await settle(tester);
+
+    // 续读第二页，让最后两条都显示出来。
+    await tester.scrollUntilVisible(
+      find.text('已完成事项 2'),
+      350,
+      scrollable: scrollable,
+    );
+    await settle(tester);
+    await tester.drag(scrollable, const Offset(0, -350));
+    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(find.text('已完成事项 0').hitTestable(), findsOneWidget);
+
+    // 恢复一条只出现在第二页的事项：它已经不在已完成列表里，不能留在旧页中。
+    await tester.runAsync(
+      () => scope!.study.plan.setStatus(ids[0], PlanItemStatus.todo),
+    );
+    await settle(tester);
+    expect(find.text('已完成事项 0'), findsNothing);
+    expect(find.text('已完成事项 1').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('系统学习设置框在真机宽度下不溢出', (tester) async {
     await openApp(tester, size: const Size(363, 792));
     await tester.runAsync(() async {

@@ -63,6 +63,9 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   bool _doneLoadScheduled = false;
   static const int _donePageSize = 30;
 
+  /// 已完成事项第一页之外的续读请求序号：重读与继续读取共用，晚到的结果按它丢弃。
+  int _doneOlderRequest = 0;
+
   /// 屏幕上已经读到的已完成事项：第一页在前，继续读取的页去重之后接在后面。
   List<PlanItem> get _doneItems {
     if (_doneOlder.isEmpty) return _doneFirst;
@@ -109,10 +112,33 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   }
 
   /// 第一页回来了：换掉屏幕上的一屏，写入之后的重读也走这里。
+  ///
+  /// 已经读过下一页时，续读页也要跟着重读：第一页之外的边界随完成状态变化而
+  /// 移动，只换第一页会让已经恢复的事项留在已完成列表里。
   void _onDoneFirst(List<PlanItem> page) {
     _doneFirst = page;
     _doneLoadFailed = false;
     _doneFirstFailed = false;
+    if (_doneOlder.isNotEmpty) unawaited(_reloadDoneOlder());
+  }
+
+  /// 按当前第一页重读已经读过的下一页，条数与之前读到的相同。
+  Future<void> _reloadDoneOlder() async {
+    final count = _doneOlder.length;
+    if (count == 0) return;
+    final request = ++_doneOlderRequest;
+    final offset = _doneFirst.length;
+    try {
+      final page = await AppScope.of(context).study.plan
+          .doneItems(limit: count, offset: offset);
+      if (!mounted || request != _doneOlderRequest) return;
+      setState(() {
+        _doneOlder = page;
+        _loadingDone = false;
+      });
+    } catch (_) {
+      // 续读页重读失败不打扰已经显示的第一页；下一次写入或用户点读取更多时再试。
+    }
   }
 
   /// 第一页读取失败：已经读出的内容保持不变，列表底部留重试入口。
@@ -135,7 +161,9 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   /// 继续读取已完成的下一页；已经读到的内容保持不变，失败时留下重试入口。
   Future<void> _loadMoreDone() async {
     if (_loadingDone || !_hasMoreDone) return;
-    final offset = _doneItems.length;
+    // 起点按已经读到的行数算，不用屏幕上去重后的条数：去重会让起点偏小。
+    final offset = _doneFirst.length + _doneOlder.length;
+    final request = ++_doneOlderRequest;
     setState(() {
       _loadingDone = true;
       _doneLoadFailed = false;
@@ -144,6 +172,11 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       final page = await AppScope.of(context).study.plan
           .doneItems(limit: _donePageSize, offset: offset);
       if (!mounted) return;
+      if (request != _doneOlderRequest) {
+        // 期间第一页被写入触发了续读页重读，这一页的结果已经过时。
+        setState(() => _loadingDone = false);
+        return;
+      }
       setState(() {
         _doneOlder = [..._doneOlder, ...page];
         _loadingDone = false;

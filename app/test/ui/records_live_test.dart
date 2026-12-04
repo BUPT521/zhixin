@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
@@ -138,6 +139,52 @@ void main() {
     await seed(tester, () => scope!.chat.learning.capture(stem: '求条件概率'));
     await pumpUntil(tester, find.text('求条件概率'));
     expect(find.text('条件概率为什么这么算'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('翻过页之后清空记录页之外的一条，已经读出的旧页跟着重读', (tester) async {
+    await openApp(tester);
+    // 先写 32 条：第一页 30 条，第二页 2 条。后写的排在前面。
+    final ids = <String, String>{};
+    await tester.runAsync(() async {
+      for (var index = 1; index <= 32; index++) {
+        final title = '记录 ${index.toString().padLeft(2, '0')}';
+        final id = await scope!.chat.discussion.createConversation(
+          title: title,
+        );
+        await scope!.testing.conversations.append(
+          id,
+          role: MessageRole.user,
+          content: '第 $index 条记录的内容',
+        );
+        ids[title] = id;
+      }
+    });
+
+    await tester.tap(find.text(tabRecords).last);
+    await settle(tester);
+    await pumpUntil(tester, find.text('记录 32'));
+    final list = find.byType(ListView);
+    for (var round = 0; round < 12; round++) {
+      if (find.text('记录 01').evaluate().isNotEmpty) break;
+      await tester.drag(list, const Offset(0, -400));
+      await tester.pump(const Duration(milliseconds: 200));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      await tester.pump();
+    }
+    await pumpUntil(tester, find.text('记录 01'));
+    expect(find.text('记录 02'), findsOneWidget);
+    expect(find.text('记录 01'), findsOneWidget);
+
+    // 清掉第二页里的一条：它已经离开数据库，不能继续留在已经读出的旧页里。
+    await seed(tester, () => scope!.chat.discussion.clear(ids['记录 02']!));
+    await settle(tester);
+    expect(find.text('记录 02'), findsNothing);
+    expect(find.text('记录 01'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
