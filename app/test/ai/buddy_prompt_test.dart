@@ -473,6 +473,21 @@ void main() {
     expect(prompt, contains(long), reason: '1000 字的记忆在总预算内完整进入');
   });
 
+  test('预算放不下的记忆整条不带，不截半条送进提示词', () {
+    final first = '甲' * (memoryPromptBudgetChars - 2);
+    final prompt = buildBuddySystemPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 7),
+        memories: [
+          Memory(id: 'memory-1', kind: MemoryKind.semantic, content: first),
+          Memory(id: 'memory-2', kind: MemoryKind.semantic, content: '乙' * 40),
+        ],
+      ),
+    );
+    expect(prompt, contains(first), reason: '前一条在预算内，完整进入');
+    expect(prompt, isNot(contains('乙')), reason: '后一条放不下时整条留在本机');
+  });
+
   test('模型给出的有效期必须在将来且不超过十年', () async {
     // 上下文里的当前时间是 2026-11-06。
     final expired = await _exec(

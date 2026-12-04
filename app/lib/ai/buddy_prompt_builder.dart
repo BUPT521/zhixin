@@ -380,22 +380,21 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
   } else {
     // 提示词里的记忆带本轮短编号，模型据此指名要改或删的条目；短编号与工具
     // 参数共用同一份顺序（ADR-0051 决定第 3 条）。整段记忆共用总字数预算，
-    // 单条不再截到 200 字，超出预算的条目留给 `search_memory` 按需读取。
+    // 放不下的整条不带，留给 `search_memory` 按需读取；不截半条送进提示词。
     var code = 0;
     var remaining = memoryPromptBudgetChars;
     for (final memory in uniqueById(context.memories, (memory) => memory.id)) {
       final body = memory.content.trim();
-      if (body.isEmpty || remaining <= 0) break;
-      final content = body.runes.length <= remaining
-          ? body
-          : truncateCodePoints(body, remaining);
-      remaining -= content.runes.length;
+      if (body.isEmpty) continue;
+      final length = body.runes.length;
+      if (length > remaining) break;
+      remaining -= length;
       code += 1;
       lines.add(
         text.format('system.memory_line', {
           'code': 'm$code',
           'kind': memory.kind.label,
-          'content': content,
+          'content': body,
           'valid': memory.validUntil == null
               ? ''
               : text.format('system.memory_valid', {
