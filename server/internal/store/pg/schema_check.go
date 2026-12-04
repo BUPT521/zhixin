@@ -174,9 +174,7 @@ func parseTableBody(tableName, body string) (*tableSpec, error) {
 				onDelete: action,
 			})
 		}
-		for _, expr := range extractAllChecks(rest) {
-			tbl.checks = append(tbl.checks, expr)
-		}
+		tbl.checks = append(tbl.checks, extractAllChecks(rest)...)
 		tbl.columns = append(tbl.columns, columnSpec{
 			name:       colName,
 			dataType:   colType,
