@@ -204,6 +204,23 @@ void main() {
       isTrue,
     );
 
+    // 字数与表的 CHECK 一样按码位算：表情在 UTF-16 里占两个码元，按码元数会
+    // 把一条 2000 字的记忆误判成超长。
+    expect(
+      MemoryDraft(
+        kind: MemoryKind.semantic,
+        content: '😀' * memoryContentLimit,
+      ).tooLong,
+      isFalse,
+    );
+    expect(
+      MemoryDraft(
+        kind: MemoryKind.semantic,
+        content: '😀' * (memoryContentLimit + 1),
+      ).tooLong,
+      isTrue,
+    );
+
     // 修改与删除要能随消息存回：动作、目标编号与原文都进序列化。
     const edited = MemoryDraft(
       action: MemoryCardAction.update,

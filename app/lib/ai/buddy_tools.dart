@@ -385,14 +385,16 @@ class BuddyTurnTools {
     'content': memory.content,
   };
 
-  static ({DateTime? at, String? problem}) _validUntil(ToolArguments args) {
+  ({DateTime? at, String? problem}) _validUntil(ToolArguments args) {
     final raw = _optionalText(args, 'valid_until');
     if (raw == null) return (at: null, problem: null);
     final parsed = DateTime.tryParse(raw);
     if (parsed == null) {
       return (at: null, problem: 'valid_until 应为有效日期或 null');
     }
-    return (at: parsed, problem: null);
+    // 与记忆整理、手工设置共用同一条范围判断：过去或超过十年的日期写进去
+    // 也不会被召回，等于一条永远不生效的记忆。
+    return (at: parsed, problem: memoryValidUntilProblem(parsed, _context.now));
   }
 
   static String _searchTermsOf(ToolArguments args) =>

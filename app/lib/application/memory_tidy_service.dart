@@ -117,12 +117,9 @@ class MemoryTidyService {
     DateTime until, {
     String? uid,
   }) {
-    final now = runtime.policy.now;
-    if (!until.isAfter(now)) {
-      return Future.value(const WriteResult.skipped('有效期要晚于当前时间'));
-    }
-    if (until.isAfter(DateTime(now.year + 10, now.month, now.day))) {
-      return Future.value(const WriteResult.skipped('有效期最多到十年后'));
+    final problem = memoryValidUntilProblem(until, runtime.policy.now);
+    if (problem != null) {
+      return Future.value(WriteResult.skipped(problem));
     }
     return _run(
       suggestion,

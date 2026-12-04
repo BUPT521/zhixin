@@ -52,9 +52,12 @@ class MemoryDraft {
   final int? commitId;
 
   /// 内容是否超过写入上限；超长的记忆不截半句，直接不写。
+  ///
+  /// 按码位计数，与界面、工具参数校验和表的 `CHECK`（SQLite `length()` 数码位）
+  /// 使用同一个口径；按 UTF-16 码元数会把表情和扩展区汉字算成两倍。
   bool get tooLong =>
       action != MemoryCardAction.delete &&
-      content.trim().length > memoryContentLimit;
+      content.trim().runes.length > memoryContentLimit;
 
   String get validLabel => formatMemoryValidUntil(validUntil);
 

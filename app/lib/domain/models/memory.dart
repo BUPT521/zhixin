@@ -219,3 +219,16 @@ String formatMemoryValidUntil(DateTime? validUntil) {
   if (validUntil == null) return '长期有效';
   return '有效至 ${formatDate(validUntil)}';
 }
+
+/// 有效期允许的范围：晚于 [now]，且不超过十年后（ADR-0051 决定第 3 条）。
+///
+/// 模型工具、记忆整理与手工设置共用这一条判断；返回给用户或模型的说明由调用
+/// 方决定，这里只给出原因，合法时返回空。
+String? memoryValidUntilProblem(DateTime? until, DateTime now) {
+  if (until == null) return null;
+  if (!until.isAfter(now)) return '有效期要晚于当前时间';
+  if (until.isAfter(DateTime(now.year + 10, now.month, now.day))) {
+    return '有效期最多到十年后';
+  }
+  return null;
+}

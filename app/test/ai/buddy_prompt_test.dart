@@ -473,6 +473,44 @@ void main() {
     expect(prompt, contains(long), reason: '1000 字的记忆在总预算内完整进入');
   });
 
+  test('模型给出的有效期必须在将来且不超过十年', () async {
+    // 上下文里的当前时间是 2026-11-06。
+    final expired = await _exec(
+      _tools(BuddyMode.chat),
+      call(addMemoryTool, {
+        'kind': 'semantic',
+        'content': '这条已经过期',
+        'source': 'inferred',
+        'valid_until': '2020-01-01 00:00:00',
+      }),
+    );
+    expect(expired.errorCode, 'invalid_args');
+    expect(expired.content, contains('晚于当前时间'));
+
+    final tooFar = await _exec(
+      _tools(BuddyMode.chat),
+      call(addMemoryTool, {
+        'kind': 'semantic',
+        'content': '这条太远了',
+        'source': 'inferred',
+        'valid_until': '9999-01-01 00:00:00',
+      }),
+    );
+    expect(tooFar.errorCode, 'invalid_args');
+    expect(tooFar.content, contains('十年'));
+
+    final accepted = await _exec(
+      _tools(BuddyMode.chat),
+      call(addMemoryTool, {
+        'kind': 'semantic',
+        'content': '本周晚上只有半小时',
+        'source': 'inferred',
+        'valid_until': '2026-11-20 00:00:00',
+      }),
+    );
+    expect(accepted.errorCode, isNull);
+  });
+
   test('修改与删除只接受本轮看过的记忆编号', () async {
     const memories = [
       Memory(id: 'memory-1', kind: MemoryKind.semantic, content: '原来的一条'),
