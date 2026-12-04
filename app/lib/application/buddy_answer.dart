@@ -80,6 +80,7 @@ Future<BuddyAnswerRun> askBuddyModel({
   void Function(String text)? onPartial,
   LlmCancelToken? cancelToken,
   ModelFailureRecorder? recordFailure,
+  bool requiresImages = false,
 }) async {
   var current = config;
   var notices = <Notice>[];
@@ -93,8 +94,10 @@ Future<BuddyAnswerRun> askBuddyModel({
   if (prepared.omitted.isNotEmpty) notices.add(Notice.imagesUnavailable);
   final modelReady = current?.isConfigured ?? false;
 
-  // 有图但一张都发不出去、又没有文字时没有可问的内容，不调用模型。
-  if (prepared.images.isEmpty && text.trim().isEmpty) {
+  // 有图但一张都发不出去、又没有可问的内容时不调用模型。作答依据检查只带
+  // 一段固定的检查说明，题目本身只有图片时，没有一张图片发出去就没有可检查
+  // 的内容，[requiresImages] 因此要求至少有一张图片。
+  if (prepared.images.isEmpty && (text.trim().isEmpty || requiresImages)) {
     if (!modelReady && !notices.contains(Notice.modelConfigReadFailed)) {
       notices.add(Notice.modelNotConfigured);
     }

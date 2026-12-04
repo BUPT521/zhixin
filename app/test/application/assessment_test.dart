@@ -40,6 +40,7 @@ class _FakeAi implements BuddyAi {
   BuddyContext? lastContext;
   Completer<void>? entered;
   Completer<void>? resume;
+  int calls = 0;
 
   @override
   Future<Result<LlmConfig?>> config() async => const Success(null);
@@ -55,6 +56,7 @@ class _FakeAi implements BuddyAi {
     LlmCancelToken? cancelToken,
     LlmConfigSnapshot? configSnapshot,
   }) async {
+    calls++;
     lastContext = context;
     entered?.complete();
     final waiting = resume;
@@ -73,6 +75,9 @@ class _Harness {
   late DateTime now = DateTime(2026, 11, 6, 20);
   DateTime clock() => now;
   final _FakeAi ai;
+
+  /// 检查作答依据时写进本机诊断的失败种类。
+  final List<String> failures = [];
   int epoch = 0;
   late RawDatabase db;
   late TestRig rig;
@@ -118,7 +123,11 @@ class _Harness {
         conversations: conversations,
         attempts: attempts,
       ),
-      runtime: testRuntime(policy: () => policy, dataEpoch: () => epoch),
+      runtime: testRuntime(
+        policy: () => policy,
+        dataEpoch: () => epoch,
+        recordFailure: (error, stack, {required kind}) => failures.add(kind),
+      ),
       transactions: WriteTransactions(db, revisions: rig.engine),
     );
   }
@@ -621,6 +630,64 @@ void main() {
     expect(assessment.basis, contains('提示'));
     expect(h.ai.lastContext!.attempt!.helps, isNotEmpty);
     expect(h.ai.lastContext!.attempt!.helps.first.content, contains('看过提示'));
+  });
+
+  test('检查依据失败走统一流水线：说明给人话，失败进诊断', () async {
+    final h = _Harness(error: const LlmException(LlmFailure.offline, '断网'));
+    await h.open();
+    addTearDown(h.db.close);
+
+    final questionId = await h.service.capture(stem: '求条件概率');
+    final attempt = await h.service.openAttempt(questionId);
+    await h.service.submit(
+      attemptId: attempt.id,
+      answer: '写完',
+      isCorrect: true,
+      independent: true,
+    );
+
+    await expectLater(
+      h.service.assessWithModel(questionId: questionId, attemptId: attempt.id),
+      throwsA(
+        isA<UserFailure>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('网络不可用'), isNot(contains('offline'))),
+        ),
+      ),
+    );
+    expect(h.failures, contains('model_call'));
+    expect(await h.assessments.forAttempt(attempt.id), isEmpty);
+  });
+
+  test('只有图片的检查在没有发出去的图片时按原因说明，不显示枚举名', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+
+    final questionId = await h.service.capture(
+      stem: '',
+      imagePaths: const ['photo.jpg'],
+    );
+    final attempt = await h.service.openAttempt(questionId);
+    await h.service.submit(
+      attemptId: attempt.id,
+      answer: '写完',
+      isCorrect: true,
+      independent: true,
+    );
+
+    await expectLater(
+      h.service.assessWithModel(questionId: questionId, attemptId: attempt.id),
+      throwsA(
+        isA<UserFailure>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('图片上传已关闭'), isNot(contains('uploadDisabled'))),
+        ),
+      ),
+    );
+    expect(h.ai.calls, 0, reason: '没有可发送的内容时不调用模型');
   });
 
   test('从讨论开始作答只挂一条记录，不再复制题干与回答', () async {

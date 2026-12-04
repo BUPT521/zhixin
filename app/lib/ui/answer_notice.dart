@@ -149,13 +149,5 @@ String _omittedImagesText(List<AttachmentOmissionReason> reasons) {
   if (reasons.isEmpty) return '本次有图片没有发送。';
   final distinct = reasons.toSet().toList()
     ..sort((left, right) => left.index.compareTo(right.index));
-  return '${distinct.map(_omittedImageLabel).join('；')}。';
+  return '${distinct.map((reason) => reason.label).join('；')}。';
 }
-
-String _omittedImageLabel(AttachmentOmissionReason reason) => switch (reason) {
-  AttachmentOmissionReason.uploadDisabled => '图片上传已关闭',
-  AttachmentOmissionReason.tooMany => '超过两张的图片未发送',
-  AttachmentOmissionReason.missing => '部分图片文件已找不到',
-  AttachmentOmissionReason.tooLarge => '超过 4 MB 的图片未发送',
-  AttachmentOmissionReason.unreadable => '部分图片无法读取',
-};

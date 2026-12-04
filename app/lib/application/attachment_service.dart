@@ -3,13 +3,18 @@ import 'dart:io';
 import '../ai/llm_client.dart';
 import '../domain/rules/attachments.dart';
 
-/// 一张图片没有随这次请求发送的原因。
+/// 一张图片没有随这次请求发送的原因；[label] 是给人看的说法，界面与应用层
+/// 的失败说明共用同一份，不再各自拼枚举名。
 enum AttachmentOmissionReason {
-  uploadDisabled,
-  tooMany,
-  missing,
-  tooLarge,
-  unreadable,
+  uploadDisabled('图片上传已关闭'),
+  tooMany('超过两张的图片未发送'),
+  missing('部分图片文件已找不到'),
+  tooLarge('超过 4 MB 的图片未发送'),
+  unreadable('部分图片无法读取');
+
+  const AttachmentOmissionReason(this.label);
+
+  final String label;
 }
 
 class PreparedAttachments {

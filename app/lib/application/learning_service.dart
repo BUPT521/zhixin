@@ -1,7 +1,6 @@
 import '../ai/ai_chat_service.dart';
 import '../ai/llm_client.dart';
 import '../ai/buddy_prompts.dart';
-import '../ai/llm_config.dart';
 import '../data/db/write_transactions.dart';
 import '../domain/rules/revision_actions.dart';
 import '../data/revisions/revision_engine.dart';
@@ -20,9 +19,9 @@ import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
+import 'buddy_answer.dart';
 import 'buddy_fallback.dart';
 import 'buddy_actions.dart';
-import 'attachment_service.dart';
 import '../../domain/rules/uuid_v7.dart';
 import 'context_request.dart';
 import 'context_service.dart';
@@ -717,11 +716,15 @@ class LearningService {
   }
 
   /// 让模型检查这次作答的依据；判断只保存来源、结论与依据，不标记是否核对。
+  ///
+  /// 走统一的回答流水线：配置读取、图片准备、失败归类与诊断记录都在
+  /// [askBuddyModel] 里完成，这里只把结果换成用户能照做的说明并保存判断。
   Future<Assessment> assessWithModel({
     required String questionId,
     required String attemptId,
     Set<String> broughtIdentities = const {},
     String? uid,
+    LlmCancelToken? cancelToken,
   }) async {
     final requestEpoch = runtime.dataEpoch;
     final question = await conversations.question(questionId);
@@ -747,30 +750,43 @@ class LearningService {
         broughtIdentities: broughtIdentities,
       ),
     );
-    final config = (await ai.config()).valueOrNull;
-    final prepared = await AttachmentService(filesDir: () => runtime.filesDir)
-        .prepare(question.imagePaths, enabled: config?.allowImages ?? false);
-    if (question.stem.trim().isEmpty && prepared.images.isEmpty) {
-      throw UserFailure(
-        prepared.omitted.isEmpty
-            ? '没有可发送的题目图片，无法进行模型判断。'
-            : '题目图片都没有发送'
-                  '（${prepared.omitted.map((reason) => reason.name).join('、')}），'
-                  '无法进行模型判断。',
-      );
-    }
-    final answer = await ai.ask(
+    const text =
+        '检查这次作答的依据：先逐项复述作答记录里的自评、独立性、'
+        '延迟情况、应用内帮助、应用外帮助与用户提供的核对依据，再判断证据是否支持；'
+        '没有实际证据的部分必须标为待核实，不得补造。';
+    final run = await askBuddyModel(
+      ai: ai,
+      filesDir: () => runtime.filesDir,
       context: facts,
       history: const [],
-      text:
-          '检查这次作答的依据：先逐项复述作答记录里的自评、独立性、'
-          '延迟情况、应用内帮助、应用外帮助与用户提供的核对依据，再判断证据是否支持；'
-          '没有实际证据的部分必须标为待核实，不得补造。',
-      images: prepared.images,
-      configSnapshot: LlmConfigSnapshot(config),
+      prompt: text,
+      text: text,
+      imagePaths: question.imagePaths,
+      cancelToken: cancelToken,
+      recordFailure: runtime.recordFailure,
+      // 题干为空时题目内容只有图片：一张图都发不出去就没有可检查的作答依据。
+      requiresImages: question.stem.trim().isEmpty,
     );
     // 等待模型期间可能发生了整库恢复或版本恢复；迟到的判断不再写回新数据。
     ensureAnswerEpoch(runtime, requestEpoch);
+    if (run.cancelled) throw UserFailure('已停止生成，这次没有保存模型判断。');
+    if (run.notSent) {
+      throw UserFailure(
+        run.omittedImages.isEmpty
+            ? '没有可发送的题目图片，无法进行模型判断。'
+            : '题目图片都没有发送'
+                  '（${run.omittedImages.map((reason) => reason.label).join('、')}），'
+                  '无法进行模型判断。',
+      );
+    }
+    final answer = run.answer;
+    if (answer == null) {
+      final reason = run.failure;
+      throw UserFailure(
+        '模型判断没有完成${reason == null ? '' : '（${shortTextOf(reason)}）'}，'
+        '这次没有保存判断。',
+      );
+    }
     final draft = answer.assessment;
     if (draft == null) {
       throw UserFailure('模型未提供可用判断');
