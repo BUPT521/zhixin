@@ -79,6 +79,12 @@ class FakeServer {
   /// 这个状态，下一轮同步不能把被覆盖的旧提交再推一次。
   int pushFailures = 0;
 
+  /// 接下来几次成功推送（200）的响应里去掉 `seqs`，只留 `head`。
+  ///
+  /// 用例用它模拟代理或服务端实现不完整：客户端不能把这批提交记成已推送，
+  /// 否则这些提交再也不会重发（契约要求 `seqs` 与请求逐条对应）。
+  int omitPushSeqs = 0;
+
   /// 收到 `GET /v1/sync/head` 之前调用的回调。
   ///
   /// 用例用它模拟“同步途中用户又写了一次”：拉取已经应用、推送还没开始算，
@@ -570,7 +576,7 @@ class FakeServer {
         if (deviceId.isNotEmpty) {
           _advanceDevice(userId, deviceId, base, toHead: false);
         }
-        return _json(200, {
+        return _pushResponse({
           'head': log.length,
           'seqs': [for (final commit in incoming) stored[commit['uid']]],
         });
@@ -596,7 +602,7 @@ class FakeServer {
       if (deviceId.isNotEmpty) {
         _advanceDevice(userId, deviceId, base, toHead: true);
       }
-      return _json(200, {'head': log.length, 'seqs': seqs});
+      return _pushResponse({'head': log.length, 'seqs': seqs});
     }
     if (path == '/v1/blobs/exists' && method == 'POST') {
       blobExistsRequests++;
@@ -1167,6 +1173,13 @@ class FakeServer {
     status,
     headers: {'content-type': 'application/json'},
   );
+
+  /// 推送成功的响应；[omitPushSeqs] 置位时去掉 `seqs`，模拟字段缺失的响应。
+  http.Response _pushResponse(Map<String, Object?> body) {
+    if (omitPushSeqs <= 0) return _json(200, body);
+    omitPushSeqs--;
+    return _json(200, {'head': body['head']});
+  }
 
   http.Response _problem(
     int status,

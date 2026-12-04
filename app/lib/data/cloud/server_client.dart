@@ -438,13 +438,24 @@ class ServerClient {
       },
       headers: _syncHeaders(deviceId),
     );
-    return ServerPushResult(
-      head: (json['head'] as num?)?.toInt() ?? baseSeq,
-      seqs: [
-        for (final item in (json['seqs'] as List? ?? const []))
+    // 契约要求 head 与逐条序号都在；缺一项就不能认为这批提交已经送达，否则
+    // 客户端会把没传上去的提交记成已推送（ADR-0054）。任何不符合契约的响应
+    // 都按失败处理，让同步保留推送位置并在下一轮原样重试。
+    final head = (json['head'] as num?)?.toInt();
+    final rawSeqs = json['seqs'];
+    final seqs = [
+      if (rawSeqs is List)
+        for (final item in rawSeqs)
           if (item is num) item.toInt(),
-      ],
-    );
+    ];
+    if (head == null || rawSeqs is! List || seqs.length != commits.length) {
+      throw const ServerProblem(
+        code: 'invalid_response',
+        status: 200,
+        detail: '推送响应缺少 head，或 seqs 与提交条数不一致',
+      );
+    }
+    return ServerPushResult(head: head, seqs: seqs);
   }
 
   /// 账号的全部命名版本，包括墓碑（ADR-0054 决定第 4 条）。

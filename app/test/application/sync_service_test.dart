@@ -143,6 +143,18 @@ Future<void> _insertMemory(TestRig rig, String id, String content) {
 Future<List<Map<String, Object?>>> _memories(TestRig rig) =>
     rig.raw.rawQuery('SELECT id, content FROM memory ORDER BY id');
 
+/// 推送位置：同步失败时它不能前进，否则没送上去的提交会被当作已推送。
+Future<int> _pushedPosition(TestRig rig) async {
+  final rows = await selectRows(
+    rig.raw,
+    'revision_cursor',
+    columns: ['position'],
+    where: 'name = ?',
+    whereArgs: [RevisionCursor.syncPushed],
+  );
+  return rows.single['position']! as int;
+}
+
 /// 附件引用只认表结构里声明的列（审查 S17）：用材料行的文件哈希引用附件，
 /// 不再把哈希写进记忆正文。
 Future<void> _insertMaterialWithFile(TestRig rig, String id, String hash) {
@@ -494,6 +506,44 @@ void main() {
 
     await expectLater(pending, throwsA(isA<SyncIdentityChanged>()));
     expect(await a.account.syncPreferences.syncState(), isNull);
+  });
+
+  test('推送响应缺 seqs 时按失败处理，推送位置不前进且下一轮照常推送', () async {
+    final a = await device('a@example.com', register: true);
+    await a.sync.syncNow();
+    final userId = (await a.account.snapshot()).session!.userId;
+    final pushedBefore = await _pushedPosition(a.rig);
+    final headBefore = server.headOf(userId);
+
+    await _insertMemory(a.rig, 'm1', '喜欢先看例子');
+    server.omitPushSeqs = 1;
+    await expectLater(
+      a.sync.syncNow(),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_response',
+        ),
+      ),
+      reason: '没有逐条序号时不能认为这批提交已经送达',
+    );
+    expect(
+      await _pushedPosition(a.rig),
+      pushedBefore,
+      reason: '响应不符合契约时推送位置不前进',
+    );
+    expect(
+      server.headOf(userId),
+      headBefore + 1,
+      reason: '准备阶段：服务端已经收下这批提交，只是响应缺字段',
+    );
+
+    // 下一轮从原推送位置重发；服务端按 uid 去重，不会重复计入。
+    final retried = await a.sync.syncNow();
+    expect(retried.pushedCommits, greaterThanOrEqualTo(1));
+    expect(await _pushedPosition(a.rig), greaterThan(pushedBefore));
+    expect(server.headOf(userId), headBefore + 1);
   });
 
   test('推送填提交的 uid：参数再长也不影响推送，重复推送按 uid 去重', () async {
