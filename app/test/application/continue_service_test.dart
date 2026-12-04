@@ -177,13 +177,13 @@ void main() {
     final subscription = service.watchHome().listen(homes.add);
     addTearDown(subscription.cancel);
 
-    await _settle();
+    await _settle(rig);
     expect(homes, hasLength(1), reason: '订阅之后先读一次');
     expect(homes.single.continueEntries, isEmpty);
     expect(homes.single.activity.isEmpty, isTrue);
 
     await conversations.create(title: '一条讨论');
-    await _settle();
+    await _settle(rig);
     expect(homes, hasLength(2), reason: '讨论写入之后重读一次');
     expect(homes.last.continueEntries.single.record!.title, '一条讨论');
   });
@@ -192,9 +192,19 @@ void main() {
 /// 首页活动摘要：这组用例只看继续入口，活动一律为空。
 Future<NowActivity> _noActivity() async => const NowActivity();
 
-/// 让通知、读取与回填排到队尾：这几步都是微任务与定时器。
-Future<void> _settle() =>
-    Future<void>.delayed(const Duration(milliseconds: 20));
+/// 等订阅的重读跑完：提交之后发出的表变更通知、跟随的读取与回填都排在应用
+/// 自己的访问队列上，队列空下来且这一轮没有新的访问排队才算静下来。
+Future<void> _settle(TestRig rig) async {
+  final gate = rig.db.gate;
+  var seen = -1;
+  while (seen != gate.accessCount) {
+    seen = gate.accessCount;
+    // 让通知与重读先进入访问队列，再等它们读完，最后让回填排到队尾。
+    await Future<void>.delayed(Duration.zero);
+    await gate.whenIdle();
+    await Future<void>.delayed(Duration.zero);
+  }
+}
 
 String _label(ContinueEntry entry) {
   if (entry.isPlan) return 'plan';

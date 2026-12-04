@@ -722,7 +722,7 @@ void main() {
         .listen(screens.add);
     addTearDown(subscription.cancel);
 
-    await _settle();
+    await _settle(rig);
     expect(screens, hasLength(1), reason: '订阅之后先读一次');
     expect(screens.single.view.steps.single.title, '阅读定义');
     expect(screens.single.view.steps.single.done, isFalse);
@@ -732,12 +732,22 @@ void main() {
       created.steps.single.id,
       PlanItemStatus.done,
     );
-    await _settle();
+    await _settle(rig);
     expect(screens, hasLength(2), reason: '步骤写入之后重读一次');
     expect(screens.last.view.steps.single.done, isTrue);
   });
 }
 
-/// 让通知、读取与回填排到队尾：这几步都是微任务与定时器。
-Future<void> _settle() =>
-    Future<void>.delayed(const Duration(milliseconds: 20));
+/// 等订阅的重读跑完：提交之后发出的表变更通知、跟随的读取与回填都排在应用
+/// 自己的访问队列上，队列空下来且这一轮没有新的访问排队才算静下来。
+Future<void> _settle(TestRig rig) async {
+  final gate = rig.db.gate;
+  var seen = -1;
+  while (seen != gate.accessCount) {
+    seen = gate.accessCount;
+    // 让通知与重读先进入访问队列，再等它们读完，最后让回填排到队尾。
+    await Future<void>.delayed(Duration.zero);
+    await gate.whenIdle();
+    await Future<void>.delayed(Duration.zero);
+  }
+}

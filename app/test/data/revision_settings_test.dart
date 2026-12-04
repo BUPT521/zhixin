@@ -135,7 +135,7 @@ void main() {
     final values = <SettingsView>[];
     final subscription = service.watchSettings().listen(values.add);
     addTearDown(subscription.cancel);
-    await _settle();
+    await _settle(rig);
     expect(values, hasLength(1), reason: '订阅之后先读一次');
     expect(values.single.cutoffHour, 4);
     expect(values.single.useSystemCamera, isFalse);
@@ -144,7 +144,7 @@ void main() {
     // 采集，写入不形成提交、也不发表通知，订阅因此不重读；设置页拿到新值靠
     // 保存路径在保存之后换一条新流重读。
     await service.saveCutoffHour(6);
-    await _settle();
+    await _settle(rig);
     expect(values, hasLength(1), reason: 'app_meta 的写入不通知订阅');
     expect(await _meta(rig, 'day_cutoff_hour'), '6');
     expect(
@@ -159,13 +159,23 @@ void main() {
 
     // 拍照方式同样写在 app_meta 里，也不经过表通知。
     await service.setUseSystemCamera(true);
-    await _settle();
+    await _settle(rig);
     expect(values, hasLength(1));
     expect((await service.watchSettings().first).useSystemCamera, isTrue);
     expect(await _meta(rig, SettingsService.systemCameraKey), '1');
   });
 }
 
-/// 让通知、读取与回填排到队尾：这几步都是微任务与定时器。
-Future<void> _settle() =>
-    Future<void>.delayed(const Duration(milliseconds: 20));
+/// 等订阅的重读跑完：提交之后发出的表变更通知、跟随的读取与回填都排在应用
+/// 自己的访问队列上，队列空下来且这一轮没有新的访问排队才算静下来。
+Future<void> _settle(TestRig rig) async {
+  final gate = rig.db.gate;
+  var seen = -1;
+  while (seen != gate.accessCount) {
+    seen = gate.accessCount;
+    // 让通知与重读先进入访问队列，再等它们读完，最后让回填排到队尾。
+    await Future<void>.delayed(Duration.zero);
+    await gate.whenIdle();
+    await Future<void>.delayed(Duration.zero);
+  }
+}

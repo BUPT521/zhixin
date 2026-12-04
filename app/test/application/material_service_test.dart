@@ -19,9 +19,19 @@ MaterialService _service(TestRig rig, {Clock? clock, bool live = false}) =>
       runtime: testRuntime(live: live ? rig.db.live : null),
     );
 
-/// 让通知、读取与回填排到队尾：这几步都是微任务与定时器。
-Future<void> _settle() =>
-    Future<void>.delayed(const Duration(milliseconds: 20));
+/// 等订阅的重读跑完：提交之后发出的表变更通知、跟随的读取与回填都排在应用
+/// 自己的访问队列上，队列空下来且这一轮没有新的访问排队才算静下来。
+Future<void> _settle(TestRig rig) async {
+  final gate = rig.db.gate;
+  var seen = -1;
+  while (seen != gate.accessCount) {
+    seen = gate.accessCount;
+    // 让通知与重读先进入访问队列，再等它们读完，最后让回填排到队尾。
+    await Future<void>.delayed(Duration.zero);
+    await gate.whenIdle();
+    await Future<void>.delayed(Duration.zero);
+  }
+}
 
 void main() {
   test('材料和全部页码在同一事务内导入', () async {
@@ -304,7 +314,7 @@ void main() {
         await subscription.cancel();
       }
     });
-    await _settle();
+    await _settle(rig);
     expect(lists.single.single.pageCount, 2);
     expect(rows.single?.title, '概率论讲义');
     expect(pages.single.map((page) => page.pageNo), [1, 2]);
@@ -312,7 +322,7 @@ void main() {
 
     // 补一页之后整份页码跟着重读。
     await service.addPage(materialId: materialId, pageNo: 3, content: '补充的第三页');
-    await _settle();
+    await _settle(rig);
     expect(pages.last.map((page) => page.pageNo), [1, 2, 3]);
     expect(lists.last.single.pageCount, 3);
 
@@ -321,7 +331,7 @@ void main() {
       page: pages.last.singleWhere((page) => page.pageNo == 2),
       corrected: '更正后的第二页',
     );
-    await _settle();
+    await _settle(rig);
     expect(
       pages.last.singleWhere((page) => page.pageNo == 2).content,
       '更正后的第二页',
