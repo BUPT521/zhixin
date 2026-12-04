@@ -507,30 +507,40 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ),
         ),
         SizedBox(height: theme.space.md),
-        // 登录的好处写在标题下面，这里只交代不登录还能做什么，两段不重复。
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              // 图标比一行说明矮 2，下移 1 与首行文字视觉居中。
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(
-                FLucideIcons.info,
-                size: 16,
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            SizedBox(width: theme.space.sm),
-            Expanded(
-              child: Text(
-                '不登录也能用：记录、材料、查找、导出与恢复照常可用；'
-                '模型提示与讲解、云同步需要登录。',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
+        // 登录的好处写在标题下面，这里只交代不登录还能做什么，两段不重复；
+        // 底色与卡片区分开，读起来是附注而不是第二张表单。
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colors.surfaceContainerHigh,
+            borderRadius: theme.radius.control,
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(theme.space.md),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  // 图标比一行说明矮 2，下移 1 与首行文字视觉居中。
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    FLucideIcons.info,
+                    size: 16,
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
-              ),
+                SizedBox(width: theme.space.sm),
+                Expanded(
+                  child: Text(
+                    '不登录也能用：记录、材料、查找、导出与恢复照常可用；'
+                    '模型提示与讲解、云同步需要登录。点下方“先在本机用”直接进入。',
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ],
     );

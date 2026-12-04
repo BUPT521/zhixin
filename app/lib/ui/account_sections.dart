@@ -2,13 +2,19 @@ part of 'account_page.dart';
 
 extension _AccountSections on _AccountPageState {
   /// 验证码的发送按钮：冷却期间不可点，把还要等多久写在按钮上。
+  ///
+  /// [expand] 为真时占满一行，作为这一步唯一的主操作；验证码发出之后退为次要
+  /// 的描边按钮，主操作让给后面的确认或重设。
   Widget _sendCodeButton({
     required AccountAction action,
     required VoidCallback send,
+    bool expand = false,
+    forui.FButtonVariant variant = forui.FButtonVariant.primary,
   }) {
     final cooling = _state.cooling;
     return forui.FButton(
-      mainAxisSize: MainAxisSize.min,
+      variant: variant,
+      mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       onPress: (_state.busy || cooling) ? null : send,
       child: Text(
         cooling
@@ -100,18 +106,41 @@ extension _AccountSections on _AccountPageState {
         title: _showReset ? '找回密码' : '登录或注册',
         first: !_spacesAbove && _notice == null,
         subtitle: _showReset
-            ? '向已经验证的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
+            ? '向已经登记的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
             : '登录之后可以上传整库备份、在多台设备之间同步，并使用知新服务的模型额度。',
       ),
-      if (_snapshot?.serverLabel case final serverLabel?)
-        Padding(
-          padding: EdgeInsets.only(bottom: theme.space.sm),
-          child: Text(serverLabel, style: theme.text.bodySmall),
-        ),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
-          child: _showReset ? _resetForm(context) : _loginForm(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _showReset ? _resetForm(context) : _loginForm(context),
+              // 连的是哪个实例放在卡片底部，作为表单的附注，不占标题下面的位置。
+              if (_snapshot?.serverLabel case final serverLabel?
+                  when serverLabel.isNotEmpty) ...[
+                const CardDivider(),
+                Row(
+                  children: [
+                    Icon(
+                      FLucideIcons.server,
+                      size: 14,
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                    SizedBox(width: theme.space.xs),
+                    Expanded(
+                      child: Text(
+                        serverLabel,
+                        style: theme.text.bodySmall.copyWith(
+                          color: theme.colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     ];
@@ -122,81 +151,195 @@ extension _AccountSections on _AccountPageState {
     identifier: _identifier,
     onSignedIn: _signedIn,
     onForgotPassword: () {
-      _update(() => _showReset = true);
+      _update(() {
+        _showReset = true;
+        _notice = null;
+      });
       _actions.clearCode();
       _actions.clearCooldown();
-      _report('先点“发送验证码”，再填写邮件里的六位数字');
     },
   );
 
-  /// 找回密码的表单；邮箱与登录卡共用同一个输入框控制器。
+  void _backToLogin() => _update(() {
+    _showReset = false;
+    _notice = null;
+    _actions.clearCode();
+    _actions.clearCooldown();
+    _resetCode.clear();
+    _newPassword.clear();
+  });
+
+  /// 找回密码的表单，分两步：先填邮箱收验证码，验证码发出之后在同一张卡里
+  /// 填验证码与新密码。邮箱与登录卡共用同一个输入框控制器。
   Widget _resetForm(BuildContext context) {
     final theme = context.zhixin;
     final codeSent = _state.codeSentFor(AccountAction.sendResetCode);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        forui.FTextField(
-          control: .managed(controller: _identifier),
-          keyboardType: TextInputType.emailAddress,
-          label: const Text('邮箱'),
-        ),
-        SizedBox(height: theme.space.gap),
-        if (codeSent) ...[
-          forui.FTextField(
-            control: .managed(controller: _resetCode),
-            keyboardType: TextInputType.number,
-            label: const Text('邮件里的六位验证码'),
+    final muted = theme.text.bodySmall.copyWith(
+      color: theme.colors.onSurfaceVariant,
+    );
+    final busy = _state.busy;
+    return AutofillGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _resetSteps(context, second: codeSent),
+          SizedBox(height: theme.space.lg),
+          forui.FTextField.email(
+            control: .managed(controller: _identifier),
+            label: const Text('邮箱'),
+            hint: 'name@example.com',
+            prefixBuilder: (context, style, variants) =>
+                forui.FTextField.prefixIconBuilder(
+                  context,
+                  style,
+                  variants,
+                  const Icon(FLucideIcons.mail),
+                ),
+            enabled: !busy,
+            textInputAction: codeSent ? .next : .done,
+            onSubmit: codeSent ? null : (_) => _sendResetCode(),
           ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(controller: _newPassword),
-            obscureText: true,
-            label: const Text('新密码（至少 8 位）'),
-          ),
-          SizedBox(height: theme.space.md),
-        ],
-        Wrap(
-          spacing: theme.space.sm,
-          runSpacing: theme.space.sm,
-          children: [
+          if (!codeSent) ...[
+            SizedBox(height: theme.space.lg),
             _sendCodeButton(
               action: AccountAction.sendResetCode,
               send: _sendResetCode,
+              expand: true,
             ),
-            if (codeSent)
-              forui.FButton(
-                variant: forui.FButtonVariant.outline,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _state.busy ? null : _resetPassword,
-                child: const Text('重设密码'),
-              ),
+          ] else ...[
+            SizedBox(height: theme.space.md),
+            forui.FTextField(
+              control: .managed(controller: _resetCode),
+              keyboardType: TextInputType.number,
+              textInputAction: .next,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(6),
+              ],
+              label: const Text('邮件里的六位验证码'),
+              prefixBuilder: (context, style, variants) =>
+                  forui.FTextField.prefixIconBuilder(
+                    context,
+                    style,
+                    variants,
+                    const Icon(FLucideIcons.mailCheck),
+                  ),
+              enabled: !busy,
+            ),
+            SizedBox(height: theme.space.md),
+            forui.FTextField.password(
+              control: .managed(controller: _newPassword),
+              label: const Text('新密码'),
+              hint: '至少 8 位',
+              autofillHints: const [AutofillHints.newPassword],
+              textInputAction: .done,
+              prefixBuilder: (context, style, obscure, variants) =>
+                  forui.FTextField.prefixIconBuilder(
+                    context,
+                    style,
+                    variants,
+                    const Icon(FLucideIcons.lock),
+                  ),
+              enabled: !busy,
+              onSubmit: (_) => _resetPassword(),
+            ),
+            SizedBox(height: theme.space.lg),
             forui.FButton(
-              variant: forui.FButtonVariant.ghost,
-              mainAxisSize: MainAxisSize.min,
-              onPress: _state.busy
-                  ? null
-                  : () => _update(() {
-                      _showReset = false;
-                      _actions.clearCode();
-                      _actions.clearCooldown();
-                      _resetCode.clear();
-                      _newPassword.clear();
-                    }),
-              child: const Text('返回登录'),
+              onPress: busy ? null : _resetPassword,
+              child: const Text('重设密码'),
+            ),
+            SizedBox(height: theme.space.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('没收到先看垃圾邮件；一分钟内只能发一封，反复重发要等几小时。', style: muted),
+                ),
+                SizedBox(width: theme.space.sm),
+                _sendCodeButton(
+                  action: AccountAction.sendResetCode,
+                  send: _sendResetCode,
+                  variant: forui.FButtonVariant.outline,
+                ),
+              ],
             ),
           ],
-        ),
-        if (codeSent) ...[
-          SizedBox(height: theme.space.sm),
-          Text(
-            '没收到先看垃圾邮件；同一条登录方式一分钟内只能发一封，反复重发要等几小时。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
+          SizedBox(height: theme.space.xs),
+          Center(
+            child: forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              mainAxisSize: MainAxisSize.min,
+              onPress: busy ? null : _backToLogin,
+              prefix: const Icon(FLucideIcons.arrowLeft),
+              child: const Text('返回登录'),
             ),
           ),
         ],
-      ],
+      ),
+    );
+  }
+
+  /// 找回密码的两步进度：当前一步用主题色，已经走过的一步打勾。
+  Widget _resetSteps(BuildContext context, {required bool second}) {
+    final theme = context.zhixin;
+    Widget step(int index, String label) {
+      final active = index == (second ? 2 : 1);
+      final done = second && index == 1;
+      final color = active || done
+          ? theme.colors.primary
+          : theme.colors.onSurfaceVariant;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 20,
+            height: 20,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active ? theme.colors.primary : null,
+              border: Border.all(color: color),
+            ),
+            child: done
+                ? Icon(FLucideIcons.check, size: 12, color: color)
+                : Text(
+                    '$index',
+                    style: theme.text.labelSmall.copyWith(
+                      color: active ? theme.colors.onPrimary : color,
+                    ),
+                  ),
+          ),
+          SizedBox(width: theme.space.xs),
+          Text(
+            label,
+            style: theme.text.labelLarge.copyWith(
+              color: active ? theme.colors.onSurface : color,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Semantics(
+      label: second ? '第 2 步，共 2 步：设置新密码' : '第 1 步，共 2 步：接收验证码',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          step(1, '接收验证码'),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
+              child: Divider(
+                height: 1,
+                color: second
+                    ? theme.colors.primary
+                    : theme.colors.outlineVariant,
+              ),
+            ),
+          ),
+          step(2, '设置新密码'),
+        ],
+      ),
     );
   }
 

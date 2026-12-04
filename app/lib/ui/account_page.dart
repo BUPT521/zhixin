@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart'
+    show
+        FilteringTextInputFormatter,
+        LengthLimitingTextInputFormatter,
+        TextInput;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -317,7 +322,9 @@ class _AccountPageState extends State<AccountPage> {
       password: _newPassword.text,
     );
     // 成功之后清掉两个输入框并回到登录卡；失败时留在原处，输入的内容不丢。
+    // 系统的密码管理器在这里收到“提交完成”，可以提示保存新密码。
     if (!result.failed) {
+      TextInput.finishAutofillContext();
       _newPassword.clear();
       _resetCode.clear();
       _showReset = false;

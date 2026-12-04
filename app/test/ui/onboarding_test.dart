@@ -200,15 +200,21 @@ void main() {
     );
   }
 
-  /// 填好登录表单。
+  /// 填好登录表单；[register] 为真时先切到注册形态，再填确认密码。
   Future<void> enterCredentials(
     WidgetTester tester, {
     required String email,
     String password = syncTestPassword,
+    bool register = false,
   }) async {
+    if (register) {
+      await tester.tap(find.text('注册'));
+      await settle(tester);
+    }
     final fields = find.byType(EditableText);
     await tester.enterText(fields.at(0), email);
     await tester.enterText(fields.at(1), password);
+    if (register) await tester.enterText(fields.at(2), password);
     await tester.pump();
   }
 
@@ -608,8 +614,11 @@ void main() {
     await settle(tester);
     expect(find.text('登录或注册'), findsOneWidget);
 
-    await enterCredentials(tester, email: 'onboarding@example.com');
-    // 已经同意过，登录时不再弹对话框。
+    await enterCredentials(
+      tester,
+      email: 'onboarding@example.com',
+      register: true,
+    );
     await tester.tap(find.widgetWithText(forui.FButton, '注册'));
     await pumpUntil(tester, find.text('选择外观'));
 
@@ -695,6 +704,23 @@ void main() {
       'forgot@example.com',
       reason: '登录页填过的邮箱带过去',
     );
+
+    // 第一步只有邮箱与发送按钮；验证码发出之后同一张卡换成第二步。
+    expect(find.text('接收验证码'), findsOneWidget);
+    expect(find.text('设置新密码'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+    await pumpUntil(tester, find.text('重设密码'));
+    expect(
+      find.byType(EditableText),
+      findsNWidgets(3),
+      reason: '第二步有邮箱、验证码与新密码',
+    );
+    expect(find.text('接收验证码'), findsOneWidget, reason: '第一步的进度保留');
+
+    await tester.tap(find.widgetWithText(forui.FButton, '返回登录'));
+    await settle(tester);
+    expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
+    expect(find.text('发送验证码'), findsNothing, reason: '回到登录卡');
 
     await tester.binding.handlePopRoute();
     await settle(tester, rounds: 60);

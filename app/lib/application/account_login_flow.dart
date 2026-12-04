@@ -37,14 +37,21 @@ class AccountLoginFlow {
   final AccountService account;
 
   /// 输入不合规时返回要显示的说明；为空表示可以提交。
+  ///
+  /// 注册时传入 [confirmation]，两次输入的密码不一致时不提交；登录不传。
   static String? inputProblem({
     required String identifier,
     required String password,
+    String? confirmation,
   }) {
     if (identifier.trim().isEmpty || password.isEmpty) {
       return '填写邮箱与密码后再继续';
     }
+    if (!identifier.contains('@')) return '邮箱格式不对，检查一下“@”前后的内容';
     if (password.length < 8) return '密码至少 8 位';
+    if (confirmation != null && confirmation != password) {
+      return '两次输入的密码不一致';
+    }
     return null;
   }
 
@@ -52,8 +59,13 @@ class AccountLoginFlow {
     required String identifier,
     required String password,
     required bool register,
+    String? confirmation,
   }) async {
-    final problem = inputProblem(identifier: identifier, password: password);
+    final problem = inputProblem(
+      identifier: identifier,
+      password: password,
+      confirmation: register ? confirmation : null,
+    );
     if (problem != null) return AccountInputRejected(problem);
     try {
       final snapshot = register

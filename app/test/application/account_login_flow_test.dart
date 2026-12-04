@@ -1,0 +1,63 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/application/account_login_flow.dart';
+
+void main() {
+  group('AccountLoginFlow.inputProblem', () {
+    test('邮箱或密码为空时要求先填写', () {
+      expect(
+        AccountLoginFlow.inputProblem(identifier: ' ', password: 'password123'),
+        '填写邮箱与密码后再继续',
+      );
+      expect(
+        AccountLoginFlow.inputProblem(identifier: 'a@b.edu', password: ''),
+        '填写邮箱与密码后再继续',
+      );
+    });
+
+    test('邮箱缺少 @ 时在提交之前说明', () {
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'student.edu',
+          password: 'password123',
+        ),
+        contains('邮箱格式不对'),
+      );
+    });
+
+    test('密码不足 8 位时不提交', () {
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'a@b.edu',
+          password: '1234567',
+        ),
+        '密码至少 8 位',
+      );
+    });
+
+    test('注册时两次密码不一致不提交，登录不检查确认密码', () {
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'a@b.edu',
+          password: 'password123',
+          confirmation: 'password124',
+        ),
+        '两次输入的密码不一致',
+      );
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'a@b.edu',
+          password: 'password123',
+          confirmation: 'password123',
+        ),
+        isNull,
+      );
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'a@b.edu',
+          password: 'password123',
+        ),
+        isNull,
+      );
+    });
+  });
+}
