@@ -22,12 +22,15 @@ type embeddingCacheReconciler interface {
 	ReconcileFull(ctx context.Context) (int, error)
 }
 
-// reconcileEmbeddingCacheHourly 从当天零点开始核对条目：只比这一天写入的范围，
-// 对象缺失的那一行元数据与链接删掉，客户端下次刷新重新嵌入。
-func reconcileEmbeddingCacheHourly(ctx context.Context, cache embeddingCacheReconciler, loc *time.Location, log *slog.Logger) {
+// reconcileEmbeddingCacheHourly 核对最近两个周期内写入的条目：对象缺失的那一行
+// 元数据与链接删掉，客户端下次刷新重新嵌入。
+//
+// 窗口按“现在往前两个周期”取，不按当天零点取：零点那条几乎为空，而当天最后
+// 一条之后写入的条目会落在两次运行之间，按天取窗口时它们要等每周一次的全量对账
+// 才被核对。多取一个周期让相邻两次运行重叠，代价只是重复核对少量条目。
+func reconcileEmbeddingCacheHourly(ctx context.Context, cache embeddingCacheReconciler, log *slog.Logger) {
 	periodic.Run(ctx, embeddingCacheReconcileInterval, func() {
-		now := time.Now().In(loc)
-		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		start := time.Now().Add(-2 * embeddingCacheReconcileInterval)
 		removed, err := cache.Reconcile(ctx, start.UTC())
 		logReconcile(log, removed, err, "reconcile embedding cache")
 	})

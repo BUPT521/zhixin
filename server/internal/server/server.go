@@ -421,7 +421,7 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 		// 实施方案第 5 节第 7 条）；受 ZHIXIN_RECONCILE_ENABLED 总开关控制（Z10）。
 		if cfg.ReconcileEnabled {
 			if cache, ok := st.Cache.(embeddingCacheReconciler); ok {
-				go reconcileEmbeddingCacheHourly(ctx, cache, cfg.Location, log)
+				go reconcileEmbeddingCacheHourly(ctx, cache, log)
 				go reconcileEmbeddingCacheWeekly(ctx, cache, log)
 			}
 		} else {
