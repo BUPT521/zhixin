@@ -557,23 +557,32 @@ class EmptyCard extends StatelessWidget {
   );
 }
 
-/// 某一段读取失败时就地说明保留状态与重试入口，不把整页换成一个错误。
+/// 某一段读取或操作失败时就地说明保留状态与下一步，不把整页换成一个错误。
+///
+/// 讨论与学习页的失败提示原先另有一份实现，图标尺寸与内边距已经分叉；现在
+/// 只有这一处。需要按钮时由 [onRetry] 给，需要多个动作时由 [actions] 给。
 class InlineNotice extends StatelessWidget {
   const InlineNotice({
     super.key,
     required this.message,
     this.onRetry,
     this.retryLabel = '重试',
+    this.actions = const [],
+    this.margin,
   });
   final String message;
   final VoidCallback? onRetry;
   final String retryLabel;
+  final List<Widget> actions;
+
+  /// 说明块外面的留白；为空时底部留一档间距。
+  final EdgeInsetsGeometry? margin;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return Padding(
-      padding: EdgeInsets.only(bottom: theme.space.sm),
+      padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: theme.colors.card,
@@ -585,28 +594,42 @@ class InlineNotice extends StatelessWidget {
             theme.space.md,
             theme.space.md,
             theme.space.sm,
-            theme.space.sm,
+            actions.isEmpty ? theme.space.sm : theme.space.md,
           ),
-          child: Row(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  FLucideIcons.circleAlert,
-                  size: 18,
-                  color: theme.colors.error,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(
+                      FLucideIcons.circleAlert,
+                      size: 18,
+                      color: theme.colors.error,
+                    ),
+                  ),
+                  SizedBox(width: theme.space.sm),
+                  Expanded(child: Text(message, style: theme.text.bodySmall)),
+                  if (onRetry != null)
+                    forui.FButton(
+                      variant: forui.FButtonVariant.ghost,
+                      size: forui.FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: onRetry,
+                      child: Text(retryLabel),
+                    ),
+                ],
               ),
-              SizedBox(width: theme.space.sm),
-              Expanded(child: Text(message, style: theme.text.bodySmall)),
-              if (onRetry != null)
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: onRetry,
-                  child: Text(retryLabel),
+              if (actions.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Wrap(
+                    spacing: theme.space.sm,
+                    runSpacing: theme.space.xs,
+                    children: actions,
+                  ),
                 ),
             ],
           ),

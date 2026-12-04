@@ -6,7 +6,6 @@ import '../app_scope.dart';
 import '../application/memory_view.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
-import 'theme.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_toast.dart';
 
@@ -92,69 +91,6 @@ class ModelRecoveryButtons extends StatelessWidget {
             child: const Text('模型设置'),
           ),
       ],
-    );
-  }
-}
-
-/// 一段失败或没有完成的说明：写清保存了什么、下一步怎么继续。
-///
-/// 讨论页的提示条与学习页的错误说明原先各画一遍底色、图标与操作按钮；
-/// 现在共用这一块，按钮由调用方给，排列与留白保持一致。
-class FailureNotice extends StatelessWidget {
-  const FailureNotice({
-    super.key,
-    required this.message,
-    this.actions = const [],
-  });
-
-  final String message;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    // 与 InlineNotice 同一套外观：卡片底、错误色描边、circleAlert 图标，
-    // 两处失败说明在同一个应用里不再有两种长相；动作排在说明下方。
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.colors.card,
-        borderRadius: theme.radius.card,
-        border: Border.all(color: theme.colors.error.withValues(alpha: 0.4)),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(theme.space.md),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(
-                FLucideIcons.circleAlert,
-                size: 16,
-                color: theme.colors.error,
-              ),
-            ),
-            SizedBox(width: theme.space.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(message, style: theme.text.bodySmall),
-                  if (actions.isNotEmpty)
-                    Padding(
-                      padding: EdgeInsets.only(top: theme.space.xs),
-                      child: Wrap(
-                        spacing: theme.space.sm,
-                        runSpacing: theme.space.xs,
-                        children: actions,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

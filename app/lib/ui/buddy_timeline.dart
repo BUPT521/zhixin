@@ -8,7 +8,6 @@ import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
-import 'buddy_flows.dart';
 import 'copy.dart';
 import 'discussion_cards.dart';
 import 'discussion_message.dart';
@@ -276,7 +275,11 @@ class BuddyTimelineEntryView extends StatelessWidget {
                 )
               : EdgeInsets.only(top: space.sm),
           child: failed
-              ? FailureNotice(message: message, actions: actions)
+              ? InlineNotice(
+                  message: message,
+                  actions: actions,
+                  margin: EdgeInsets.zero,
+                )
               : _ResultNoticeRow(message: message, actions: actions),
         ),
     };
