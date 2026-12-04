@@ -52,7 +52,9 @@ var (
 	pkConstraintRe      = regexp.MustCompile(`(?is)^PRIMARY\s+KEY\s*\(([^)]+)\)$`)
 	uniqueConstraintRe  = regexp.MustCompile(`(?is)^UNIQUE\s*\(([^)]+)\)$`)
 	fkRefRe             = regexp.MustCompile(`(?is)\bREFERENCES\s+([a-z_][a-z0-9_]*)\s*\(\s*([a-z_][a-z0-9_]*)\s*\)(?:\s+ON\s+DELETE\s+(CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
-	identTokenRe        = regexp.MustCompile(`'[^']*'|[a-z0-9_]+`)
+	// checkTokenRe 保留运算符与关键字，CHECK 比对因此能区分 a <= 100 与 a > 100。
+	// 字符串字面量整体保留，正则里的方括号不会被当成数组。
+	checkTokenRe = regexp.MustCompile(`'(?:[^']|'')*'|[a-z_][a-z0-9_]*|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|::|=|>|<|~|!~|\(|\)|\[|\]|,`)
 )
 
 // parseSchema 读出 schema.sql 的全部表、列类型/空性/默认值、索引与约束，供启动核对（Z12）。
@@ -376,7 +378,7 @@ func verifyTableConstraints(table string, wantTbl *tableSpec, cons []liveConstra
 		}
 	}
 
-	// 4. CHECK 约束：按词法标记匹配，兼容 PostgreSQL 对 IN (...) -> = ANY(ARRAY[...]) 的规范化。
+	// 4. CHECK 约束：两边都规范成同一组词法标记，运算符参与比对。
 	var gotChecks []string
 	for _, c := range cons {
 		if c.conType == "c" {
@@ -400,43 +402,193 @@ func fkDeleteMatches(actual, want string) bool {
 }
 
 func matchesAnyCheck(wantExpr string, liveDefs []string) bool {
-	wantTokens := checkTokens(wantExpr)
-	if len(wantTokens) == 0 {
+	want := canonicalCheck(wantExpr)
+	if want == "" {
 		return len(liveDefs) > 0
 	}
 	for _, def := range liveDefs {
-		gotTokens := checkTokens(def)
-		if allTokensPresent(wantTokens, gotTokens) {
+		if canonicalCheck(def) == want {
 			return true
 		}
 	}
 	return false
 }
 
-func checkTokens(expr string) []string {
-	matches := identTokenRe.FindAllString(strings.ToLower(expr), -1)
-	out := make([]string, 0, len(matches))
-	for _, tok := range matches {
-		switch tok {
-		case "check", "in", "between", "and", "or", "text", "bigint", "integer", "boolean":
+// canonicalCheck 把一条 CHECK 表达式规范成排序后的词法标记串，供 schema.sql 的写法
+// 与 PostgreSQL 的 constraintdef 直接比较。两边都会遇到 PostgreSQL 的改写：单值
+// IN 变 =，多值 IN 变 = ANY (ARRAY[...])，BETWEEN 展开成 >= 与 <=，字面量带 ::type
+// 转换；规范时把这几种写法还原成同一组标记，运算符与 and/or 保留，括号、逗号与
+// 类型转换不参与比较。标记排序让 AND 两侧换序不算差异，代价是同一张表里两个操作数
+// 互换位置也能通过；这比原来的“只比标识符与字面量”严格，运算符方向不会丢。
+func canonicalCheck(expr string) string {
+	tokens := checkTokenRe.FindAllString(strings.ToLower(expr), -1)
+	out := make([]string, 0, len(tokens))
+	for i := 0; i < len(tokens); i++ {
+		switch tok := tokens[i]; tok {
+		case "(", ")", "[", "]", ",", "check", "any", "array":
+			continue
+		case "::":
+			// 跳过类型名；character varying 这类多词类型一次跳完。
+			for i+1 < len(tokens) && isCheckTypeWord(tokens[i+1]) {
+				i++
+			}
+		case "in":
+			values, next := readCheckList(tokens, i+1)
+			if values == nil {
+				out = append(out, "in")
+				continue
+			}
+			out = append(out, checkMembership(values)...)
+			i = next - 1
+		case "=":
+			values, next := readCheckAny(tokens, i)
+			if values == nil {
+				out = append(out, "=")
+				continue
+			}
+			out = append(out, checkMembership(values)...)
+			i = next - 1
+		case "between":
+			// subject BETWEEN low AND high 与 PostgreSQL 的
+			// (subject >= low) AND (subject <= high) 归一。
+			if len(out) == 0 || i+3 >= len(tokens) || tokens[i+2] != "and" {
+				out = append(out, "between")
+				continue
+			}
+			subject := out[len(out)-1]
+			out = out[:len(out)-1]
+			out = append(out, subject, ">=", tokens[i+1], "and", subject, "<=", tokens[i+3])
+			i += 3
+		default:
+			out = append(out, tok)
+		}
+	}
+	// 先按 and/or 切成比较项，再对比较项排序：比较项内部的顺序保留，因此操作数
+	// 与运算符的对应关系不会在排序时丢掉；AND/OR 换序不算差异。连接词跟着后一个
+	// 比较项一起保留，and 与 or 不会被当成同一种写法。
+	clauses := make([]string, 0, len(out)/3)
+	cur := make([]string, 0, 4)
+	flush := func() {
+		if len(cur) > 0 {
+			clauses = append(clauses, strings.Join(cur, " "))
+			cur = cur[:0]
+		}
+	}
+	for _, tok := range out {
+		if tok == "and" || tok == "or" {
+			flush()
+			cur = append(cur, tok)
 			continue
 		}
-		out = append(out, tok)
+		cur = append(cur, tok)
 	}
-	return out
+	flush()
+	sort.Strings(clauses)
+	return strings.Join(clauses, "\x00")
 }
 
-func allTokensPresent(want, got []string) bool {
-	gotSet := make(map[string]bool, len(got))
-	for _, tok := range got {
-		gotSet[tok] = true
+// checkMembership 把 IN 的值列表归一成与 PostgreSQL 相同的两种形状：一个值用
+// 等号，多个值用 in 加各个值。in 标记只参与比较，不是合法的 SQL 写法。
+func checkMembership(values []string) []string {
+	if len(values) == 1 {
+		return []string{"=", values[0]}
 	}
-	for _, tok := range want {
-		if !gotSet[tok] {
-			return false
+	out := make([]string, 0, len(values)+1)
+	out = append(out, "in")
+	return append(out, values...)
+}
+
+// readCheckList 读 IN 后面的 (v1, v2, ...)，返回各值与右括号之后的位置。
+func readCheckList(tokens []string, i int) ([]string, int) {
+	if i >= len(tokens) || tokens[i] != "(" {
+		return nil, i
+	}
+	i++
+	values := make([]string, 0, 4)
+	for i < len(tokens) {
+		switch tokens[i] {
+		case ")":
+			return values, i + 1
+		case ",":
+			i++
+		case "::":
+			i++
+			for i < len(tokens) && isCheckTypeWord(tokens[i]) {
+				i++
+			}
+		default:
+			values = append(values, tokens[i])
+			i++
+			if i < len(tokens) && tokens[i] == "::" {
+				i++
+				for i < len(tokens) && isCheckTypeWord(tokens[i]) {
+					i++
+				}
+			}
 		}
 	}
-	return true
+	return nil, i
+}
+
+// readCheckAny 读 PostgreSQL 输出的 = ANY (ARRAY[v1, v2, ...])，返回各值与右括号
+// 之后的位置；不是这个形状时返回 nil。
+func readCheckAny(tokens []string, i int) ([]string, int) {
+	j := i + 1
+	if j >= len(tokens) || tokens[j] != "any" {
+		return nil, i
+	}
+	j++
+	if j >= len(tokens) || tokens[j] != "(" {
+		return nil, i
+	}
+	j++
+	if j >= len(tokens) || tokens[j] != "array" {
+		return nil, i
+	}
+	j++
+	if j >= len(tokens) || tokens[j] != "[" {
+		return nil, i
+	}
+	j++
+	values := make([]string, 0, 4)
+	for j < len(tokens) {
+		switch tokens[j] {
+		case "]":
+			j++
+			if j < len(tokens) && tokens[j] == ")" {
+				j++
+			}
+			return values, j
+		case ",":
+			j++
+		case "::":
+			j++
+			for j < len(tokens) && isCheckTypeWord(tokens[j]) {
+				j++
+			}
+		default:
+			values = append(values, tokens[j])
+			j++
+			if j < len(tokens) && tokens[j] == "::" {
+				j++
+				for j < len(tokens) && isCheckTypeWord(tokens[j]) {
+					j++
+				}
+			}
+		}
+	}
+	return nil, i
+}
+
+func isCheckTypeWord(tok string) bool {
+	switch tok {
+	case "text", "character", "varying", "varchar", "bigint", "integer", "int", "int4",
+		"smallint", "numeric", "decimal", "boolean", "bool", "date", "jsonb", "json",
+		"timestamptz", "timestamp", "time", "with", "without", "zone", "double",
+		"precision", "real":
+		return true
+	}
+	return false
 }
 
 func (s *Store) loadLiveColumns(ctx context.Context) (map[string]map[string]liveColumn, error) {

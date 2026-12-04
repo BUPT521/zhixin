@@ -76,6 +76,40 @@ func TestParseSchemaRejectsUnparsedCreate(t *testing.T) {
 	}
 }
 
+// TestCanonicalCheckMatchesPostgresForms 核对 CHECK 归一能读懂 PostgreSQL 的四种
+// 改写：单值 IN 变等号、多值 IN 变 = ANY (ARRAY[...])、BETWEEN 展开、字面量带
+// 类型转换。这里不连数据库，改 schema.sql 的写法时立刻能发现。
+func TestCanonicalCheckMatchesPostgresForms(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		want  string
+		live  string
+		match bool
+	}{
+		{name: "single_in", want: "kind IN ('email')", live: "CHECK ((kind = 'email'::text))", match: true},
+		{name: "multi_in", want: "purpose IN ('verify_contact', 'reset_password')",
+			live: "CHECK ((purpose = ANY (ARRAY['verify_contact'::text, 'reset_password'::text])))", match: true},
+		{name: "between", want: "dimensions BETWEEN 1 AND 8192",
+			live: "CHECK (((dimensions >= 1) AND (dimensions <= 8192)))", match: true},
+		{name: "regex", want: `sha256 ~ '^[0-9a-f]{64}$'`,
+			live: `CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))`, match: true},
+		{name: "comparison", want: "version > 0", live: "CHECK ((version > 0))", match: true},
+		{name: "flipped_operator", want: "size <= 100", live: "CHECK ((size > 100))", match: false},
+		{name: "different_value", want: "id = 1", live: "CHECK ((id = 2))", match: false},
+		{name: "missing_value", want: "status IN ('pending', 'failed')",
+			live: "CHECK ((status = ANY (ARRAY['pending'::text])))", match: false},
+		{name: "and_or_direction", want: "a >= 1 AND b <= 2", live: "CHECK (((a <= 1) AND (b >= 2)))", match: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := matchesAnyCheck(tc.want, []string{tc.live})
+			if got != tc.match {
+				t.Fatalf("matchesAnyCheck(%q, %q) = %v，期望 %v（规范化：want=%q live=%q）",
+					tc.want, tc.live, got, tc.match, canonicalCheck(tc.want), canonicalCheck(tc.live))
+			}
+		})
+	}
+}
+
 func TestCheckSchemaAcceptsCurrentSchema(t *testing.T) {
 	st := newTestStore(t)
 	if err := st.CheckSchema(context.Background()); err != nil {
@@ -178,6 +212,22 @@ func TestCheckSchemaRejectsTypeNullabilityDefaultIndexAndConstraints(t *testing.
 		}
 		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "CHECK") {
 			t.Fatalf("CHECK 缺少取值 abandoned 时应拒绝: %v", err)
+		}
+	})
+
+	// 运算符方向反过来时也要拒绝：旧实现只比标识符与字面量，bytes_used >= 0
+	// 与 bytes_used <= 0 能互相通过。
+	t.Run("check_operator_direction", func(t *testing.T) {
+		st := newTestStore(t)
+		ctx := context.Background()
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE sync_state DROP CONSTRAINT sync_state_bytes_used_check`); err != nil {
+			t.Fatalf("drop check: %v", err)
+		}
+		if _, err := st.pool.Exec(ctx, `ALTER TABLE sync_state ADD CONSTRAINT sync_state_bytes_used_check CHECK (bytes_used <= 0)`); err != nil {
+			t.Fatalf("add flipped check: %v", err)
+		}
+		if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "CHECK") {
+			t.Fatalf("运算符方向相反时应拒绝，得到 %v", err)
 		}
 	})
 
