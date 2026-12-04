@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../domain/models/server_models.dart';
 import '../data/backup/data_version_service.dart';
+import '../domain/rules/package_budget.dart';
 import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
@@ -37,9 +39,7 @@ class CloudBackupService {
   /// 上传当前版本库：先生成本机快照，再按文件流上传，最后删掉临时文件。
   Future<ServerBackup> upload() async {
     await _sweepTemporaryFiles();
-    final file = File(
-      p.join(filesDir, 'cloud_backup_${clock().millisecondsSinceEpoch}.zip'),
-    );
+    final file = File(_temporaryPath('cloud_backup'));
     try {
       await versions.backupRepository(file.path);
       final sha = await _sha256OfFile(file);
@@ -57,18 +57,21 @@ class CloudBackupService {
     }
   }
 
-  /// 下载一份备份到临时文件，边收边核对校验值。
+  /// 下载一份备份到临时文件，边收边核对校验值，超过本机接收上限时提前停下。
   ///
-  /// 返回的临时文件归调用方所有，用完要删除；校验值不一致、超时或写入失败时
-  /// 这里已经删掉，调用方拿到的失败路径上没有残留文件。
+  /// 返回的临时文件归调用方所有，用完要删除；校验值不一致、超过大小上限、超时
+  /// 或写入失败时这里已经删掉，调用方拿到的失败路径上没有残留文件。
   Future<File> download(String id) async {
     await _sweepTemporaryFiles();
-    final file = File(
-      p.join(filesDir, 'cloud_download_${clock().millisecondsSinceEpoch}.zip'),
-    );
+    final file = File(_temporaryPath('cloud_download'));
     try {
       await account.call(
-        (client, token) => client.backupDownloadTo(token, id, file),
+        (client, token) => client.backupDownloadTo(
+          token,
+          id,
+          file,
+          maxBytes: dataPackageMaxBytes,
+        ),
       );
       return file;
     } catch (_) {
@@ -90,6 +93,20 @@ class CloudBackupService {
     final digest = await sha256.bind(file.openRead()).first;
     return digest.toString();
   }
+
+  /// 临时包名带上毫秒时间与随机后缀：同一毫秒内的上传与下载，或者两个页面同时
+  /// 下载，不会写到同一个文件；前缀仍是 `cloud_backup_` 与 `cloud_download_`，
+  /// 清理与旧布局识别照旧认得出。
+  String _temporaryPath(String prefix) {
+    final stamp = clock().millisecondsSinceEpoch;
+    final suffix = _random
+        .nextInt(0x7fffffff)
+        .toRadixString(16)
+        .padLeft(8, '0');
+    return p.join(filesDir, '${prefix}_${stamp}_$suffix.zip');
+  }
+
+  static final Random _random = Random();
 
   /// 删除上次中断留下的临时包，上传与下载都先清一次再生成新文件。
   Future<void> _sweepTemporaryFiles() async {

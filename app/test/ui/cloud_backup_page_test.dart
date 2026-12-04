@@ -119,6 +119,24 @@ void main() {
     fail('等待 $finder 出现超时');
   }
 
+  /// 反过来的等待：推进到 [finder] 从树上消失，用来核对旧说明是否已经收起。
+  Future<void> pumpUntilGone(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 120,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (finder.evaluate().isEmpty) return;
+    }
+    fail('等待 $finder 消失超时');
+  }
+
   /// 打开应用根并登录：先挂一个空白根页，登录之后再把云端备份页换上去。
   ///
   /// 页面只在第一次进入时读列表，先显示未登录状态时不能自己恢复成登录状态，
@@ -152,6 +170,23 @@ void main() {
     await tester.tap(trigger);
     await settleFrames(tester, scope);
   }
+
+  testWidgets('列表读取失败后重试成功，旧的失败说明收起', (tester) async {
+    server.backupListFailures = 1;
+    await openPage(tester);
+    await pumpUntil(tester, find.textContaining('可以检查网络与服务地址后重试'));
+    expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
+
+    await tester.tap(find.text('重试'));
+    await pumpUntilGone(tester, find.textContaining('可以检查网络与服务地址后重试'));
+
+    expect(
+      find.textContaining('可以检查网络与服务地址后重试'),
+      findsNothing,
+      reason: '重试成功之后旧的失败说明不再留在页面上',
+    );
+    expect(find.text('还没有云端备份'), findsOneWidget);
+  });
 
   testWidgets('上传失败时页面说明本机数据与已有备份没有改动，列表仍为空', (tester) async {
     await openPage(tester);

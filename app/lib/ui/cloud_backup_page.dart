@@ -41,6 +41,10 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   bool _busy = false;
   String? _notice;
   bool _failed = false;
+
+  /// 这一次显示的是不是列表读取失败；重试成功之后据此收起旧说明，别的失败
+  /// （上传、下载、删除）不受影响。
+  bool _listFailed = false;
   bool _started = false;
 
   @override
@@ -61,27 +65,45 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   Future<void> _load() async {
     final scope = AppScope.of(context);
+    var signedIn = false;
     try {
       final snapshot = await scope.accountServices.account.snapshot();
       if (!snapshot.signedIn) {
         if (!mounted) return;
+        final hadListFailure = _listFailed;
         setState(() {
           _signedIn = false;
           _loading = false;
+          _listFailed = false;
+          if (hadListFailure) {
+            _notice = null;
+            _failed = false;
+          }
         });
         return;
       }
+      signedIn = true;
       final backups = await scope.accountServices.backups.list();
       if (!mounted) return;
+      final hadListFailure = _listFailed;
       setState(() {
         _signedIn = true;
         _backups = backups;
         _loading = false;
+        _listFailed = false;
+        if (hadListFailure) {
+          _notice = null;
+          _failed = false;
+        }
       });
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
+        // 已经登录时列表读失败仍停在这一页，给出说明与重试；快照本身读失败
+        // 才退回未登录状态。
+        if (signedIn) _signedIn = true;
         _loading = false;
+        _listFailed = true;
         _notice = describeFailure(
           context,
           error,
@@ -101,6 +123,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     setState(() {
       _notice = message;
       _failed = failed;
+      _listFailed = false;
     });
   }
 
@@ -158,11 +181,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       package = await AppScope.of(context).accountServices.backups
           .download(backup.id);
       if (!mounted) return;
-      final size = await package.length();
-      if (size > dataPackageMaxBytes) {
-        _report(dataPackageTooLargeMessage(size), failed: true);
-        return;
-      }
       _report('正在校验云端备份…');
       final bytes = await package.readAsBytes();
       if (!mounted) return;
@@ -177,6 +195,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       if (!mounted) return;
       if (message != null) showToast(context, message);
       _notice = null;
+    } on DataPackageTooLarge catch (error) {
+      if (!mounted) return;
+      _report(dataPackageTooLargeMessage(error.bytes), failed: true);
     } catch (error, stack) {
       if (!mounted) return;
       _report(
@@ -296,7 +317,11 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           first: true,
           subtitle: '云端备份按账号保存；登录之后可以上传整库快照，换机时下载恢复。',
         ),
-        ResultNotice(message: _notice ?? '还没有登录，云端备份与同步都不可用。', failed: true),
+        ResultNotice(
+          message: _notice ?? '还没有登录，云端备份与同步都不可用。',
+          failed: true,
+          onRetry: _busy ? null : _load,
+        ),
         Align(
           alignment: Alignment.centerLeft,
           child: forui.FButton(

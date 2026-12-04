@@ -11,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/domain/rules/package_budget.dart';
 
 import '../../support/fake_server.dart';
 
@@ -466,6 +467,49 @@ void main() {
     await expectLater(
       client.backupDownloadTo('token', 'backup-1', target),
       throwsA(isA<FormatException>()),
+    );
+    expect(await target.exists(), isFalse);
+  });
+
+  test('声明长度超过本机上限时不收整包，删掉临时文件', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_backup_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'backup.zip'));
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming(
+        (request, bodyStream) async => http.StreamedResponse(
+          Stream.value(utf8.encode('zip-bytes')),
+          200,
+          contentLength: 100,
+        ),
+      ),
+    );
+
+    await expectLater(
+      client.backupDownloadTo('token', 'backup-1', target, maxBytes: 10),
+      throwsA(isA<DataPackageTooLarge>()),
+    );
+    expect(await target.exists(), isFalse);
+  });
+
+  test('没有声明长度时边收边数，超过本机上限立即停下', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_backup_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'backup.zip'));
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming(
+        (request, bodyStream) async => http.StreamedResponse(
+          Stream.fromIterable([List<int>.filled(6, 1), List<int>.filled(6, 2)]),
+          200,
+        ),
+      ),
+    );
+
+    await expectLater(
+      client.backupDownloadTo('token', 'backup-1', target, maxBytes: 10),
+      throwsA(isA<DataPackageTooLarge>()),
     );
     expect(await target.exists(), isFalse);
   });

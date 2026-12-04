@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../../domain/models/model_api_key.dart';
 import '../../domain/models/quota_purchase.dart';
 import '../../domain/models/server_models.dart';
+import '../../domain/rules/package_budget.dart';
 
 /// 创建服务端客户端的工厂类型；生产默认构造 [ServerClient]，测试可注入假服务。
 typedef ServerClientFactory = ServerClient Function(String baseUrl);
@@ -561,11 +562,14 @@ class ServerClient {
   ///
   /// 成功时保留 [target] 并返回字节数与哈希；服务端拒绝、超时、连接中断、写入
   /// 失败或校验值不一致时删掉 [target]，调用方在失败路径上不会拿到半个包。
+  /// [maxBytes] 给出本机接收上限时，声明长度或已收字节超过它就在写完整包之前
+  /// 抛 [DataPackageTooLarge]，并删掉已经写出的部分。
   Future<BackupDownload> backupDownloadTo(
     String accessToken,
     String id,
-    File target,
-  ) async {
+    File target, {
+    int? maxBytes,
+  }) async {
     final origin = Uri.parse(baseUrl).origin;
     var uri = _uri('/v1/backups/$id');
     try {
@@ -610,7 +614,7 @@ class ServerClient {
             await response.stream.toBytes(),
           );
         }
-        return await _writeDownload(response, target);
+        return await _writeDownload(response, target, maxBytes: maxBytes);
       }
     } catch (_) {
       await _deleteQuietly(target);
@@ -1051,13 +1055,20 @@ class ServerClient {
   /// 把响应体写到 [target]，同时算 SHA-256 与字节数。
   ///
   /// 声明了 `Content-Length` 或 `X-Content-SHA256` 时逐一核对：两者都是流式下载
-  /// 能拿到的完整性依据，不一致说明传输被截断或被改写。
+  /// 能拿到的完整性依据，不一致说明传输被截断或被改写。给了 [maxBytes] 时，
+  /// 声明长度或累计字节超过上限立即停下，不把整包收完再判断。
   Future<BackupDownload> _writeDownload(
     http.StreamedResponse response,
-    File target,
-  ) async {
+    File target, {
+    int? maxBytes,
+  }) async {
     final declared = response.headers['x-content-sha256'];
     final declaredLength = response.contentLength;
+    if (maxBytes != null &&
+        declaredLength != null &&
+        declaredLength > maxBytes) {
+      throw DataPackageTooLarge(declaredLength);
+    }
     final digest = _DigestSink();
     final input = sha256.startChunkedConversion(digest);
     final sink = target.openWrite();
@@ -1065,6 +1076,9 @@ class ServerClient {
     try {
       await for (final chunk in response.stream.timeout(timeout)) {
         length += chunk.length;
+        if (maxBytes != null && length > maxBytes) {
+          throw DataPackageTooLarge(length);
+        }
         input.add(chunk);
         sink.add(chunk);
       }

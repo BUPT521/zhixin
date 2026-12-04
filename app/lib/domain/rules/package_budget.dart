@@ -28,6 +28,17 @@ const String dataPackageAssetPrefix = 'assets/';
 /// 旧格式备份里题目图片的前缀。
 const String dataPackageImagePrefix = 'question_images/';
 
+/// 超过本机接收上限的数据包。[bytes] 是服务端声明的长度，或者边收边数到的
+/// 字节数；调用方用它给出实际大小，不再继续读取整包。
+class DataPackageTooLarge implements Exception {
+  const DataPackageTooLarge(this.bytes);
+
+  final int bytes;
+
+  @override
+  String toString() => dataPackageTooLargeMessage(bytes);
+}
+
 /// 超过上限时给用户看的一句话，[bytes] 是实际大小。
 String dataPackageTooLargeMessage(int bytes) =>
     '这个数据包约 ${formatPackageSize(bytes)}，超过本机接收的上限 256 MiB，没有读取。';

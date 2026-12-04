@@ -215,6 +215,7 @@ class FakeServer {
   /// 用例用它验证失败路径不留下本机临时包、服务端记录没有被误删。
   int backupUploadFailures = 0;
   int backupDownloadFailures = 0;
+  int backupListFailures = 0;
   int backupDeleteFailures = 0;
 
   /// 打开之后下一次整库备份上传直接断开连接，模拟请求没有到达服务端。
@@ -731,6 +732,10 @@ class FakeServer {
         return _json(201, meta);
       }
       if (method == 'GET') {
+        if (backupListFailures > 0) {
+          backupListFailures--;
+          return _problem(503, 'unavailable');
+        }
         return _json(200, {
           'backups': [
             for (final backup in (backups[userId] ?? const <FakeBackup>[]))

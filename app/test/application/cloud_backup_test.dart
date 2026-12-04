@@ -175,6 +175,18 @@ void main() {
   });
 
   group('下载与恢复', () {
+    test('同一毫秒内的两次下载不共用临时文件', () async {
+      await fixture.addMemory('m1', '喜欢先看例子');
+      final uploaded = await fixture.backups.upload();
+
+      final first = await fixture.backups.download(uploaded.id);
+      final second = await fixture.backups.download(uploaded.id);
+
+      expect(first.path, isNot(second.path));
+      await second.delete();
+      await _expectNoTemporaryFiles(fixture.filesDir);
+    });
+
     test('下载校验值不一致时拒绝恢复，当前库不变且服务端备份还在', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
       final uploaded = await fixture.backups.upload();
