@@ -49,14 +49,18 @@ jobs:
       - run: flutter analyze
 
   test:
-    name: 单元测试（${{ matrix.shard + 1 }}/2）
+    name: 单元测试（${{ matrix.part }}/2）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       # 两片互不依赖，一片失败不影响另一片把结果跑完，便于一次看清两边。
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        include:
+          - shard: 0
+            part: 1
+          - shard: 1
+            part: 2
     defaults:
       run:
         working-directory: app
@@ -120,7 +124,7 @@ jobs:
       # 耗时写进事件文件，交给 `tool/check_test_durations.dart` 核对，超限时打印
       # 最慢的文件并失败；测试本身的失败信息也从同一份事件里打印。外层
       # `timeout 420` 兜住卡死，步骤自身再留一道 10 分钟的超时。
-      - name: 全量测试与时长门禁（分片 ${{ matrix.shard + 1 }}/2）
+      - name: 全量测试与时长门禁（分片 ${{ matrix.part }}/2）
         timeout-minutes: 10
         run: |
           set +e
