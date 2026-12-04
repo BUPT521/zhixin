@@ -167,6 +167,11 @@ func (h *healthBook) completeScope(lease healthLease, success, failed bool, outc
 		s.failures++
 		s.lastError, s.lastErrorAt = outcome.reason, now
 		retryAt := retryAfterTime(outcome.retryAfter, now)
+		// 上游给的 Retry-After 与自算退避同一个上限：一个异常或恶意的大值不应让
+		// 这条路由在进程里冷却数天，那是本地健康状态承受不了的时长。
+		if capped := now.Add(coolMax); retryAt.After(capped) {
+			retryAt = capped
+		}
 		if lease.probe || s.failures >= coolAfterFailures {
 			delay := coolBase << min(max(s.failures-coolAfterFailures, 0), 4)
 			backoff := now.Add(min(delay, coolMax))

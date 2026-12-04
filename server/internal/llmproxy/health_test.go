@@ -34,6 +34,25 @@ func TestRetryAfterLimitsRouteRecovery(t *testing.T) {
 	}
 }
 
+// TestRetryAfterIsCapped 守住上游给出的超长 Retry-After 不会让路由在进程里冷却
+// 数天：冷却上限与自算退避一致。
+func TestRetryAfterIsCapped(t *testing.T) {
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	h := newHealthBook(func() time.Time { return now })
+	m := &liveModel{ModelRecord: ModelRecord{Name: "m", Kind: KindChat}}
+	p := &liveProvider{ProviderRecord: ProviderRecord{ID: "p"}}
+	rt := liveRoute{Provider: p, Route: Route{UpstreamModel: "a"}}
+	m.Live = []liveRoute{rt}
+	lease, ok := h.acquire(m, rt, false)
+	if !ok {
+		t.Fatal("route blocked")
+	}
+	h.complete(lease, false, httpFailure(http.StatusTooManyRequests, "86400"))
+	if got := h.modelViews(m)[0].route.coolingUntil; got.After(now.Add(coolMax)) {
+		t.Fatalf("Retry-After 应截到 %s 以内，得到 %s", coolMax, got.Sub(now))
+	}
+}
+
 func TestHealthLimitsProbesAndIgnoresStaleResults(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
