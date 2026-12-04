@@ -1,8 +1,9 @@
 // Package pg 是 auth、syncsvc、backup 与 llmproxy 四个存储接口的 PostgreSQL 实现。
 //
 // 查询写进 internal/store/queries 下的 .sql 文件，由 sqlc 生成带类型的方法
-// （ADR-0015 第一项）。表结构唯一真相是 internal/store/schema.sql；开发阶段不写
-// 迁移，结构变化时按它重建（ADR-0001）。
+// （ADR-0015 第一项）。表结构唯一真相是 internal/store/schema.sql：新库由它一次
+// 建好并登记基线迁移，已有库由 Migrate 按 internal/store/migrations 下的编号
+// SQL 在启动时增量升级，升级之后核对表、列与约束（ADR-0096、ADR-0102）。
 package pg
 
 import (

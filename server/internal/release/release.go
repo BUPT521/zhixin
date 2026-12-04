@@ -52,7 +52,7 @@ type manifest struct {
 }
 
 // Load 读取并校验发布清单。path 为空表示还没有发布过安装包，返回空清单；
-// 文件存在但内容不合法时返回错误，由启动流程直接报错。开发阶段不写迁移，
+// 文件存在但内容不合法时返回错误，由启动流程直接报错。开发阶段不承诺向下兼容，
 // 清单格式可以随服务端一起改（ADR-0001）。
 func Load(path string) ([]Entry, error) {
 	path = strings.TrimSpace(path)
