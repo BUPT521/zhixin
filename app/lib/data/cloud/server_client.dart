@@ -494,12 +494,18 @@ class ServerClient {
   Future<SyncRefRow> deleteRef(
     String accessToken, {
     required String name,
+    DateTime? sourceUpdatedAt,
   }) async {
     final json = await _json(
       'PUT',
       '/v1/sync/refs',
       accessToken: accessToken,
-      body: {'name': name, 'delete': true},
+      body: {
+        'name': name,
+        'delete': true,
+        if (sourceUpdatedAt != null)
+          'source_updated_at': sourceUpdatedAt.toUtc().toIso8601String(),
+      },
     );
     return SyncRefRow.fromJson(json);
   }

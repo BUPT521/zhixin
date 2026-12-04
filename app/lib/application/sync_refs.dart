@@ -44,7 +44,11 @@ extension SyncNamedRefs on SyncService {
     for (final ref in tombstones) {
       _ensureIdentity();
       await account.call(
-        (client, token) => client.deleteRef(token, name: ref.name),
+        (client, token) => client.deleteRef(
+          token,
+          name: ref.name,
+          sourceUpdatedAt: ref.deletedAt,
+        ),
       );
     }
     for (final ref in dirty) {
