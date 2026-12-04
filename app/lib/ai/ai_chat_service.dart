@@ -166,8 +166,9 @@ class AiChatService implements BuddyAi {
       inputMessageId,
       prompt.turn,
     );
-    // 一轮回答共用同一份期限模板与取消令牌：工具之后的请求、流式回退与下面
-    // “工具不受支持”的兜底请求都从它重启，兜底不再另建默认预算而丢掉取消。
+    // 一轮回答共用同一份期限与取消令牌：工具之后的请求、流式回退与下面
+    // “工具不受支持”的兜底请求都在这份期限里，兜底不再另建默认预算而丢掉取消，
+    // 也不重新计时。
     final budget = LlmRequestBudget.answer(
       cancelToken: cancelToken,
       sessionId: context.sessionId,
@@ -203,7 +204,9 @@ class AiChatService implements BuddyAi {
       final plain = await client.complete(
         system: '$system\n\n本轮不能调用工具，只写正文，不要提交引用、建议或记忆。',
         messages: messages,
-        budget: budget.restart(cancelToken: cancelToken),
+        // 沿用同一轮预算，不重新计时：兜底请求也在这 90 秒里，服务端收到的
+        // 剩余期限与前面几次请求一致（00 第 9 节）。
+        budget: budget,
       );
       final body = plain.text.trim();
       if (body.isEmpty) rethrow;

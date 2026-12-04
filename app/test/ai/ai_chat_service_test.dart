@@ -1354,11 +1354,13 @@ void main() {
   test('模型拒绝工具声明时用首轮证据普通请求回答', () async {
     var plainRequests = 0;
     var plainBudgetMs = 0;
+    var toolBudgetMs = 0;
     final client = MockClient((request) async {
       expect(request.headers['X-Zhixin-Session-Id'], 'discussion-7');
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       final tools = body['tools'];
       if (tools is List && tools.isNotEmpty) {
+        toolBudgetMs = int.parse(request.headers['X-Zhixin-Round-Budget-Ms']!);
         return http.Response(
           jsonEncode({
             'error': {'message': 'tools are not supported'},
@@ -1400,6 +1402,12 @@ void main() {
     // 兜底请求与整轮回答共用同一份 90 秒预算，不再退回 30 秒的默认预算。
     expect(plainBudgetMs, greaterThan(30000));
     expect(plainBudgetMs, lessThanOrEqualTo(90000));
+    // 也不在兜底时重新计时：剩余期限只减不增。
+    expect(
+      plainBudgetMs,
+      lessThanOrEqualTo(toolBudgetMs),
+      reason: '兜底请求沿用同一轮期限',
+    );
   });
 
   test('兜底请求沿用取消令牌，用户停下之后不再当成普通失败', () async {
