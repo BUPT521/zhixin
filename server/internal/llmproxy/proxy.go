@@ -902,12 +902,11 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			}
 			// 连接都没有建立时上游不可能计费，记 0；已经连上之后超时或被取消
 			// 的尝试按输入估算结算，见 billedTokens。
-			var connection sourceConnectionError
 			outcome := requestFailure(ctx, err)
-			if errors.As(err, &connection) {
-				p.finishAttemptUnbilled(plan, attempt, 0, Usage{}, outcome)
-			} else {
+			if sourceWasReached(err) {
 				p.finishAttemptFailed(plan, attempt, 0, Usage{}, 0, outcome)
+			} else {
+				p.finishAttemptUnbilled(plan, attempt, 0, Usage{}, outcome)
 			}
 			if ctx.Err() != nil {
 				return reply, ctx.Err()
@@ -1185,16 +1184,18 @@ func (p *Proxy) attempt(ctx context.Context, prov *liveProvider, path string, bo
 	}
 	resp, err := p.sendToProvider(req, prov)
 	if timer != nil && !timer.Stop() {
-		// 期限在 Do 返回前后到点：响应体已经被取消，当作超时。
+		// 期限在 Do 返回前后到点：响应体已经被取消，当作超时。连接是否已经建立
+		// 要单独记下，健康归类与是否产生上游费用的判断都靠它。
 		if err == nil {
 			resp.Body.Close()
 		}
 		cancel()
-		resp, err = nil, fmt.Errorf("%w (no response within %s)", errFirstOutputTimeout, headerTimeout)
+		resp, err = nil, &firstOutputTimeoutError{timeout: headerTimeout, connected: gotConnection.Load()}
 	}
 	if err != nil {
 		cancel()
-		if !gotConnection.Load() {
+		var timeout *firstOutputTimeoutError
+		if !gotConnection.Load() && !errors.As(err, &timeout) {
 			err = sourceConnectionError{err}
 		}
 		return nil, err
@@ -1408,6 +1409,36 @@ func (end responseCompletion) outcome() healthOutcome {
 // errFirstOutputTimeout 表示等待来源首个有效输出（响应头）的时限到了。这个时限
 // 可能取自本轮剩余预算，调用方据此区分来源慢与这一轮没有时间了。
 var errFirstOutputTimeout = errors.New("llmproxy: 首个有效输出超时")
+
+// firstOutputTimeoutError 是等待响应头超时的具体错误，带一个“连接是否已经建立”
+// 的标记。两种情况都按路由故障归类：时限本身是代理设的，连接没建起来也不能证明
+// 整个来源不可用，不能因此跳过同一来源下的其他路由；只有结算与 sourceReached
+// 按连接状态区分，没连上时不记上游费用。
+type firstOutputTimeoutError struct {
+	timeout   time.Duration
+	connected bool
+}
+
+func (e *firstOutputTimeoutError) Error() string {
+	return fmt.Sprintf("%v (no response within %s)", errFirstOutputTimeout, e.timeout)
+}
+
+func (e *firstOutputTimeoutError) Unwrap() error { return errFirstOutputTimeout }
+
+// sourceWasReached 报告这次尝试有没有把请求送到来源：连接都没有建立，以及等待
+// 响应头超时但没有连上时，来源不可能计费，按 0 结算；其余错误发生时请求已经在
+// 来源侧，按输入估算结算（ADR-0070）。
+func sourceWasReached(err error) bool {
+	var connection sourceConnectionError
+	if errors.As(err, &connection) {
+		return false
+	}
+	var timeout *firstOutputTimeoutError
+	if errors.As(err, &timeout) {
+		return timeout.connected
+	}
+	return true
+}
 
 // errResponseTooLarge 表示上游响应超过配置的字节上限。非流式响应在写响应头之前
 // 发现，调用方按 upstream_failed 回 problem，而不是把半截响应交给客户端；流式

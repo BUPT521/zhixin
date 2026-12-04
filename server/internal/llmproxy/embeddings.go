@@ -195,7 +195,8 @@ func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]
 			outcome = httpFailure(res.status, res.passthrough.retryAfter)
 		case res.err != nil:
 			var connection sourceConnectionError
-			if errors.As(res.err, &connection) {
+			var timeout *firstOutputTimeoutError
+			if errors.As(res.err, &connection) || errors.As(res.err, &timeout) {
 				outcome = requestFailure(ctx, res.err)
 			} else {
 				outcome.scope, outcome.reason = routeFailure, res.failure()
@@ -221,6 +222,8 @@ func (res embedResult) failure() string {
 		return fmt.Sprintf("HTTP %d", res.passthrough.status)
 	case errors.Is(res.err, errBadUpstream):
 		return "嵌入响应不可用：" + res.err.Error()
+	case errors.Is(res.err, errFirstOutputTimeout):
+		return "首个有效输出超时"
 	case res.err != nil:
 		return "无法读取模型来源的响应"
 	}

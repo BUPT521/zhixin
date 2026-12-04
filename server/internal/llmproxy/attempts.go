@@ -128,6 +128,12 @@ func requestFailure(ctx context.Context, err error) healthOutcome {
 	if ctx.Err() != nil {
 		return canceledHealth
 	}
+	var timeout *firstOutputTimeoutError
+	if errors.As(err, &timeout) {
+		// 等待响应头的时限由代理设置，连接没建起来也不等于整个来源不可用：按
+		// 路由故障处理，与流式门控里的“首个有效输出超时”同一口径。
+		return healthOutcome{reason: "首个有效输出超时", scope: routeFailure, sourceReached: timeout.connected}
+	}
 	var connection sourceConnectionError
 	if errors.As(err, &connection) {
 		return healthOutcome{reason: "无法连接模型来源", scope: sourceFailure}
