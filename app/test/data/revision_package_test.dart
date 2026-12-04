@@ -141,7 +141,7 @@ void main() {
     await expectLater(
       packages.exportCurrent(db, current),
       throwsA(
-        isA<StateError>().having(
+        isA<BackupException>().having(
           (error) => error.message,
           'message',
           allOf(contains('附件'), contains(missingHash)),
@@ -153,7 +153,7 @@ void main() {
     final repository = '${dir.path}/repository.zip';
     await expectLater(
       packages.backupRepository(raw, repository),
-      throwsA(anything),
+      throwsA(isA<BackupException>()),
     );
     expect(await File(repository).exists(), isFalse);
   });

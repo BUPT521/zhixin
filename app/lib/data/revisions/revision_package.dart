@@ -95,7 +95,7 @@ class RevisionPackageService {
       if (!await assets.verify(db, hash)) missing.add(hash);
     }
     if (missing.isNotEmpty) {
-      throw StateError('导出中止：${assetProblem(missing)}');
+      throw BackupException('导出中止：${assetProblem(missing)}');
     }
     final output = File(outputPath);
     await output.parent.create(recursive: true);
@@ -127,7 +127,7 @@ class RevisionPackageService {
       );
       for (final hash in hashes) {
         final bytes = await assets.readBytes(db, hash);
-        if (bytes == null) throw StateError('附件 $hash 无法读取');
+        if (bytes == null) throw BackupException('附件 $hash 无法读取');
         encoder.addArchiveFile(ArchiveFile.bytes('$_assetPrefix$hash', bytes));
       }
       await encoder.close();
@@ -284,11 +284,11 @@ class RevisionPackageService {
         temporaryDbPath,
         schemaVersion,
       );
-      if (stagedProblem != null) throw StateError('备份中止：$stagedProblem');
+      if (stagedProblem != null) throw BackupException('备份中止：$stagedProblem');
       final head = await engine.headId(copy);
       final assetsProblem = assetProblem(await engine.verifyAssets(copy));
       if (assetsProblem != null) {
-        throw StateError('备份中止：$assetsProblem');
+        throw BackupException('备份中止：$assetsProblem');
       }
       final hashes = (await engine.allReferencedAssetHashes(copy)).toList()
         ..sort();
@@ -297,7 +297,7 @@ class RevisionPackageService {
       for (final hash in hashes) {
         final bytes = await assetStore.readBytes(copy, hash);
         if (bytes == null || AssetStore.hashBytes(bytes) != hash) {
-          throw StateError('备份中止：附件 $hash 缺失或校验失败');
+          throw BackupException('备份中止：附件 $hash 缺失或校验失败');
         }
         final entryPath = assetZipPath(hash, sharded: true);
         assetManifest[entryPath] = hash;
