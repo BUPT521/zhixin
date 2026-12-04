@@ -6,6 +6,7 @@ import '../db/raw_executor.dart';
 import '../db/drift/app_database.dart';
 import '../db/drift/queries/evidence_scope.dart';
 import 'answer_text.dart';
+import 'attempt_mapping.dart';
 import 'literal_match.dart';
 
 import '../../domain/models/evidence.dart';
@@ -622,7 +623,7 @@ class EvidenceRepository {
     return rows.reversed
         .map(
           (row) => ThreadAttempt(
-            attempt: Attempt(
+            attempt: attemptFromFields(
               id: row.id,
               conversationId: row.conversationId,
               sessionId: row.sessionId,
@@ -631,11 +632,11 @@ class EvidenceRepository {
               solution: row.solution,
               isCorrect: row.isCorrect,
               independent: row.independent,
-              helps: HelpEntry.decodeList(row.helpJson),
+              helpJson: row.helpJson,
               feedback: row.feedback,
               delayed: row.delayed,
-              submittedAt: optionalDateTime(row.submittedAt),
-              createdAt: optionalDateTime(row.createdAt),
+              submittedAt: row.submittedAt,
+              createdAt: row.createdAt,
             ),
             conversationId: row.conversationId,
             stem: row.threadStem,

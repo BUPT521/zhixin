@@ -18,6 +18,7 @@ import '../../domain/rules/uuid_v7.dart';
 
 export '../../domain/models/chat_message.dart';
 export '../../domain/models/conversation.dart';
+import 'attempt_mapping.dart';
 import '../db/write_transactions.dart';
 
 /// 记录列表与“继续上次”挑的列相同，映射按名字转交，不看位置。
@@ -68,8 +69,8 @@ class ConversationRepository {
     payload: ChatMessagePayload.decode(row.structuredJson),
   );
 
-  /// 作答整行直接还原成模型；布尔列已经是 bool，提示条目统一走 [HelpEntry.decodeList]。
-  static Attempt _attemptOf(AttemptRow row) => Attempt(
+  /// 作答整行还原成模型；字段映射与另外四处查询共用 [attemptFromFields]。
+  static Attempt _attemptOf(AttemptRow row) => attemptFromFields(
     id: row.id,
     conversationId: row.conversationId,
     sessionId: row.sessionId,
@@ -78,15 +79,15 @@ class ConversationRepository {
     solution: row.solution,
     isCorrect: row.isCorrect,
     independent: row.independent,
-    helps: HelpEntry.decodeList(row.helpJson),
+    helpJson: row.helpJson,
     feedback: row.feedback,
     delayed: row.delayed,
-    submittedAt: optionalDateTime(row.submittedAt),
-    createdAt: optionalDateTime(row.createdAt),
+    submittedAt: row.submittedAt,
+    createdAt: row.createdAt,
   );
 
   AttemptWithQuestion _attemptWithQuestionOf(RecentSubmittedResult r) {
-    final attempt = Attempt(
+    final attempt = attemptFromFields(
       id: r.attemptId,
       conversationId: r.attemptConversationId,
       sessionId: r.attemptSessionId,
@@ -94,11 +95,11 @@ class ConversationRepository {
       solution: r.attemptSolution,
       isCorrect: r.attemptIsCorrect,
       independent: r.attemptIndependent,
-      helps: HelpEntry.decodeList(r.attemptHelpJson),
+      helpJson: r.attemptHelpJson,
       feedback: r.attemptFeedback,
       delayed: r.attemptDelayed,
-      submittedAt: optionalDateTime(r.attemptSubmittedAt),
-      createdAt: optionalDateTime(r.attemptCreatedAt),
+      submittedAt: r.attemptSubmittedAt,
+      createdAt: r.attemptCreatedAt,
     );
     return AttemptWithQuestion(
       attempt: attempt,
@@ -237,7 +238,7 @@ class ConversationRepository {
       hasDraft: r.hasDraft,
       lastAttempt: attemptId == null
           ? null
-          : Attempt(
+          : attemptFromFields(
               id: attemptId,
               conversationId: question.id,
               sessionId: r.lastAttemptSessionId,
@@ -245,12 +246,12 @@ class ConversationRepository {
               solution: r.lastAttemptSolution,
               isCorrect: r.lastAttemptIsCorrect,
               independent: r.lastAttemptIndependent,
-              helps: HelpEntry.decodeList(r.lastAttemptHelpJson),
+              helpJson: r.lastAttemptHelpJson,
               feedback: r.lastAttemptFeedback,
               // 左连接没有作答时这一列也是空，按未标记处理。
               delayed: r.lastAttemptDelayed ?? false,
-              submittedAt: optionalDateTime(r.lastAttemptSubmittedAt),
-              createdAt: optionalDateTime(r.lastAttemptCreatedAt),
+              submittedAt: r.lastAttemptSubmittedAt,
+              createdAt: r.lastAttemptCreatedAt,
             ),
     );
   }

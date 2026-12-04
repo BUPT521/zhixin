@@ -7,6 +7,7 @@ import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/text.dart';
 import '../../domain/rules/uuid_v7.dart';
 import '../db/write_transactions.dart';
+import 'attempt_mapping.dart';
 
 /// 作答记录（01 `attempt`）：直接挂在一条学习记录上。
 ///
@@ -25,8 +26,8 @@ class AttemptRepository {
     return rows.map(_attemptOf).toList(growable: false);
   }
 
-  /// 表行直接还原成模型；布尔列已经是 bool，提示条目统一走 [HelpEntry.decodeList]。
-  static Attempt _attemptOf(AttemptRow row) => Attempt(
+  /// 表行直接还原成模型；字段映射与另外四处查询共用 [attemptFromFields]。
+  static Attempt _attemptOf(AttemptRow row) => attemptFromFields(
     id: row.id,
     conversationId: row.conversationId,
     sessionId: row.sessionId,
@@ -35,11 +36,11 @@ class AttemptRepository {
     solution: row.solution,
     isCorrect: row.isCorrect,
     independent: row.independent,
-    helps: HelpEntry.decodeList(row.helpJson),
+    helpJson: row.helpJson,
     feedback: row.feedback,
     delayed: row.delayed,
-    submittedAt: optionalDateTime(row.submittedAt),
-    createdAt: optionalDateTime(row.createdAt),
+    submittedAt: row.submittedAt,
+    createdAt: row.createdAt,
   );
 
   /// 这条记录最近一次学习场次的目标。
