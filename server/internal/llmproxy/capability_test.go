@@ -50,6 +50,11 @@ func TestRequiredCapabilities(t *testing.T) {
 			body: `{"input":[],"tools":[]}`,
 		},
 		{
+			name: "工具结果里的图片",
+			body: `{"input":[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`,
+			want: capabilities{images: true},
+		},
+		{
 			name: "工具结果的字符串内容不误判",
 			body: `{"input":[{"type":"function_call_output","call_id":"c","output":"input_image 只是文字"}]}`,
 		},

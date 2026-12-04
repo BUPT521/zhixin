@@ -6,8 +6,9 @@ import (
 )
 
 // requiredCapabilities 从已经通过白名单与类型校验的请求体判断这次请求需要什么
-// 能力：`tools` 非空表示要用函数调用，输入条目的 content 里出现 `input_image`
-// 表示要读图片。其余字段与嵌入请求都不要求额外能力。
+// 能力：`tools` 非空表示要用函数调用，输入条目的 content 或工具结果的 output 里
+// 出现 `input_image` 表示要读图片。工具结果同样可能带回图片，漏掉它会把这类请求
+// 发到不支持视觉的路由上。其余字段与嵌入请求都不要求额外能力。
 func requiredCapabilities(fields map[string]json.RawMessage) capabilities {
 	var need capabilities
 	if raw, ok := fields["tools"]; ok {
@@ -21,13 +22,20 @@ func requiredCapabilities(fields map[string]json.RawMessage) capabilities {
 		return need
 	}
 	var items []struct {
+		Type    string          `json:"type"`
 		Content json.RawMessage `json:"content"`
+		Output  json.RawMessage `json:"output"`
 	}
 	if json.Unmarshal(raw, &items) != nil {
 		return need
 	}
 	for _, item := range items {
 		if contentHasImage(item.Content) {
+			need.images = true
+			break
+		}
+		// function_call_output 的结果放在 output 字段里，形状与 content 相同。
+		if item.Type == "function_call_output" && contentHasImage(item.Output) {
 			need.images = true
 			break
 		}
