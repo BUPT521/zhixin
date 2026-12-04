@@ -12,9 +12,9 @@ import (
 // Quota tracks tokens used per account, model kind, and local day. The day key is a
 // YYYY-MM-DD string in the configured time zone (ZHIXIN_TIMEZONE).
 //
-// 托管额度先预留再结算：转发前按请求体大小估算一个 token 上限并 Reserve，转发
-// 结束后按提供方返回的 usage Settle。预留让同时发起的请求在同一个额度上互相
-// 看得见，结算再按实际用量多退少补。
+// 托管额度先预留再结算：转发前按请求体估算 token 量、乘路由单价折成成本微元并
+// Reserve，转发结束后按提供方返回的 usage 结算。预留让同时发起的请求在同一个
+// 额度上互相看得见，结算再按实际成本多退少补。
 //
 // DailyLimit 读取按账号调整过的每日额度；没有覆盖行时返回 ok=false，由代理用
 // 实例默认的共享额度。管理员在 llm_quota 表里调整，见 server/README。
@@ -320,8 +320,8 @@ func (m *MemoryQuota) RefreshPoints(context.Context, string) (bool, error) {
 	return false, nil
 }
 
-// InstancePortion 返回一次预留里应当记进实例账本的计费 token 数：只有免费额度
-// 内的部分占用实例预算，超出免费额度、由积分承担的量不占（ADR-0070）。内存与
+// InstancePortion 返回一次预留里应当记进实例账本的成本微元：只有免费额度内的
+// 部分占用实例预算，超出免费额度、由积分承担的量不占（ADR-0070）。内存与
 // PostgreSQL 两种实现都调用它，免费额度的口径只维护这一处。
 func InstancePortion(reserved, freeRemaining int64, limited bool) int64 {
 	if !limited {

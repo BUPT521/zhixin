@@ -41,7 +41,7 @@ func TestPostgresPendingChargeIsSwept(t *testing.T) {
 		t.Fatalf("免费额度内不应产生待办，得到 %d 条", rows)
 	}
 
-	// 实际用量 3,000、免费额度 100：超额的那 2,900 个计费 token 要靠申请核销收回。
+	// 实际用量 3,000、免费额度 100：超额的那 2,900 成本微元要靠申请核销收回。
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 100); err != nil || got != 100 {
 		t.Fatalf("预留应为 100，得到 %d %v", got, err)
 	}
@@ -62,7 +62,7 @@ func TestPostgresPendingChargeIsSwept(t *testing.T) {
 		t.Fatalf("补查应处理一条待办，得到 %d %v", count, err)
 	}
 	if len(recorder.charged) != 1 || recorder.charged[0] != 2900 {
-		t.Fatalf("补查应按 2,900 个计费 token 重新申请，得到 %+v", recorder.charged)
+		t.Fatalf("补查应按 2,900 成本微元重新申请，得到 %+v", recorder.charged)
 	}
 	if len(recorder.chargedDays) != 1 || recorder.chargedDays[0] != day {
 		t.Fatalf("补查应记在这一天，得到 %+v", recorder.chargedDays)

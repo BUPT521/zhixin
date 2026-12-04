@@ -34,7 +34,7 @@ type fakeLedger struct {
 	// confirmAt 是每次落状态返回的确认时刻；零值表示这次没有可用的确认时刻。
 	confirmAt time.Time
 
-	// perPoint 是一个积分覆盖的计费 token 数，与执行器的配置一致。
+	// perPoint 是一个积分覆盖的成本微元数，与执行器的配置一致。
 	perPoint int64
 	// capAt 与 capped 模拟 ReservePoints 按余额副本收口：capped 为真时申请量截到
 	// capAt，capAt 为零表示副本没有余额，不写流水。
@@ -202,7 +202,7 @@ func TestRecordChargesTheDaysCumulativeTotalOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 十二轮各 12,480 个计费 token，按当天累计是 14.976 个积分，记 15 个；逐轮取整
+	// 十二轮各 12,480 成本微元，按当天累计是 14.976 个积分，记 15 个；逐轮取整
 	// 会记 24 个，差额不再随轮次放大（ADR-0067）。
 	for i := 1; i <= 12; i++ {
 		meter.Record(context.Background(), "user_1", "2026-11-25", int64(12480*i))

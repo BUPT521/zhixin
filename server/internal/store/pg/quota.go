@@ -266,8 +266,8 @@ func (p settleParams) settleDay() string { return p.day.Time.Format("2006-01-02"
 
 // Settle 把这次预留转成实际用量：reserved 从在途预留里扣掉，actual 记进已结算
 // 用量；两者都为 0 且没有拆分时什么也不写。账号用量与实例账本在同一个事务里改，
-// 任何一步失败都整体回滚，两边的数字不会各写一半。reserved 与 actual 是计费
-// token，usage 是上游报告的原始拆分。实例账本只加减免费额度内的那一段，超出
+// 任何一步失败都整体回滚，两边的数字不会各写一半。reserved 与 actual 是成本
+// 微元，usage 是上游报告的原始拆分。实例账本只加减免费额度内的那一段，超出
 // 部分由积分承担（ADR-0070）。
 //
 // attempt 记这次尝试与它是否失败，与成本两列一起写进同一行：失败按 0 结算时

@@ -129,7 +129,7 @@ func TestPostgresReserveAllowsPointsBeyondTheFreeAllowance(t *testing.T) {
 		t.Fatalf("user: %v", err)
 	}
 	const day = "2026-11-25"
-	// 一个积分一千个计费 token，聊天与嵌入共用 100 个免费计费 token。
+	// 一个积分折一千成本微元，聊天与嵌入共用 100 成本微元的免费额度。
 	recorder := &fakeRecorder{perPoint: 1000}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
@@ -145,7 +145,7 @@ func TestPostgresReserveAllowsPointsBeyondTheFreeAllowance(t *testing.T) {
 	if len(recorder.refreshed) != 1 || recorder.refreshed[0] != "u1" {
 		t.Fatalf("副本缺失时应排一次余额查询: %+v", recorder.refreshed)
 	}
-	// 写入 5 个积分之后，免费额度之外按 5,000 个 token 放行。
+	// 写入 5 个积分之后，免费额度之外按 5,000 成本微元放行。
 	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestPostgresReserveAllowsPointsBeyondTheFreeAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(recorder.charged) != 1 || recorder.charged[0] != 1000 {
-		t.Fatalf("核销只按已结算的超额 1,000 个 token 计算：%+v", recorder.charged)
+		t.Fatalf("核销只按已结算的超额 1,000 成本微元计算：%+v", recorder.charged)
 	}
 	if used, err := st.Used(ctx, "u1", day, ""); err != nil || used != 1100 {
 		t.Fatalf("共享已结算用量 = %d, %v", used, err)
@@ -191,18 +191,18 @@ func TestPostgresReserveCountsChargesAndUnbilledTokens(t *testing.T) {
 		t.Fatalf("save balance: %v", err)
 	}
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 3100); err != nil || got != 3100 {
-		t.Fatalf("五积分的余额应放行 3,100 个 token，得到 %d %v", got, err)
+		t.Fatalf("五个积分的余额应放行 3,100 成本微元，得到 %d %v", got, err)
 	}
-	// 副本同步之后记了一笔 2 个积分、2,000 个计费 token 的流水；已用 3,100 与免费
-	// 额度 100 之间还有 1,000 个 token 没有记进流水。
+	// 副本同步之后记了一笔 2 个积分、2,000 成本微元的流水；已用 3,100 与免费
+	// 额度 100 之间还有 1,000 成本微元没有记进流水。
 	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
 		ID: "nc_1", UserID: "u1", Day: day, CostMicroYuan: 2000,
 	})
 	if err != nil || !ok || charge.Points != 2 {
 		t.Fatalf("应写入一笔两积分的流水: %+v %v %v", charge, ok, err)
 	}
-	// 可用积分 5-2=3 折 3,000 个 token，再减去未记流水的 1,000 个，于是只能再放行
-	// 2,000；超出这个数的请求整单拒绝，原因是有积分但不够。
+	// 可用积分 5-2=3 折 3,000 成本微元，再减去未记流水的 1,000 成本微元，于是只能
+	// 再放行 2,000；超出这个数的请求整单拒绝，原因是有积分但不够。
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 2000); err != nil || got != 2000 {
 		t.Fatalf("核销与未记账用量都应从可放行量里扣掉，得到 %d %v", got, err)
 	}
@@ -404,9 +404,9 @@ func TestPostgresPointsAdminView(t *testing.T) {
 }
 
 // TestPostgresPointsMatchTheAmountThatCanBeReleased 守住账号页的剩余积分与放行
-// 同口径：有在途预留时页面显示的数就是还能放行的积分。免费额度一百、副本五积分
-// （一个积分一千 token），当天已结算一百、另有一笔三千 token 在途，可用积分因此是
-// 5-3=2，放行侧也只还能放行 2,000 个 token（ADR-0073）。
+// 同口径：有在途预留时页面显示的数就是还能放行的积分。免费额度一百成本微元、
+// 副本五积分（一个积分折一千成本微元），当天已结算一百、另有一笔三千成本微元在途，
+// 可用积分因此是 5-3=2，放行侧也只还能放行 2,000 成本微元（ADR-0073）。
 func TestPostgresPointsMatchTheAmountThatCanBeReleased(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -420,14 +420,14 @@ func TestPostgresPointsMatchTheAmountThatCanBeReleased(t *testing.T) {
 	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}
-	// 先把免费的一百 token 用完。
+	// 先把免费的一百成本微元用完。
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 100); err != nil {
 		t.Fatalf("reserve the free quota: %v", err)
 	}
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "", 100, 100, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	// 再发起一笔三千 token 的请求，它还留在途里没有结算。
+	// 再发起一笔三千成本微元的请求，它还留在途里没有结算。
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 3000); err != nil || got != 3000 {
 		t.Fatalf("reserve from the points: %d %v", got, err)
 	}
@@ -436,10 +436,10 @@ func TestPostgresPointsMatchTheAmountThatCanBeReleased(t *testing.T) {
 		t.Fatalf("points: %v", err)
 	}
 	if !points.RemainingKnown || points.Remaining != 2 {
-		t.Fatalf("在途的三千 token 应占三个积分，剩余应为 2: %+v", points)
+		t.Fatalf("在途的三千成本微元应占三个积分，剩余应为 2: %+v", points)
 	}
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 2000); err != nil || got != 2000 {
-		t.Fatalf("与页面一致，应还能放行 2,000 个 token: %d %v", got, err)
+		t.Fatalf("与页面一致，应还能放行 2,000 成本微元: %d %v", got, err)
 	}
 	var quota *llmproxy.QuotaExceededError
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 1); !errors.As(err, &quota) || quota.Reason != llmproxy.QuotaReasonPoints {
@@ -468,7 +468,7 @@ func TestPostgresPointsAccountForPartialReservationsAndCappedCharges(t *testing.
 		t.Fatalf("部分占用的积分不能再作为整积分展示: %+v %v", points, err)
 	}
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 601); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
-		t.Fatalf("只能再放行 600 个计费 token，得到 %v", err)
+		t.Fatalf("只能再放行 600 成本微元，得到 %v", err)
 	}
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 600); err != nil || got != 600 {
 		t.Fatalf("积分覆盖的余量应可以用完，得到 %d %v", got, err)
@@ -491,13 +491,13 @@ func TestPostgresPointsAccountForPartialReservationsAndCappedCharges(t *testing.
 	}
 	points, err = st.Points(ctx, "u1", day)
 	if err != nil || points.Charged != 1 || !points.RemainingKnown || points.Remaining != 0 {
-		t.Fatalf("两分余额已被未覆盖的 1,400 个计费 token 部分占用: %+v %v", points, err)
+		t.Fatalf("两分余额已被未覆盖的 1,400 成本微元部分占用: %+v %v", points, err)
 	}
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 601); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
 		t.Fatalf("截断的流水只覆盖实际申请的一分，得到 %v", err)
 	}
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 600); err != nil || got != 600 {
-		t.Fatalf("补充余额后应能预留 600 个计费 token，得到 %d %v", got, err)
+		t.Fatalf("补充余额后应能预留 600 成本微元，得到 %d %v", got, err)
 	}
 }
 

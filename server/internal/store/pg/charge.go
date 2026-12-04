@@ -16,7 +16,7 @@ import (
 // 日志留给人工核对（ADR-0087）。
 const pendingChargeKeep = 7 * 24 * time.Hour
 
-// SweepPendingCharges 处理创建早于 before 的一批待办：按结算时记下的计费 token 重新
+// SweepPendingCharges 处理创建早于 before 的一批待办：按结算时记下的成本微元重新
 // 申请核销，确认收齐之后删除待办。它兜住结算提交与申请核销之间退出进程、申请那一步
 // 读失败，以及当天最后一个请求的超额用量，跨日也能补（ADR-0087）。
 //

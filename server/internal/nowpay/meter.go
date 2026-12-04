@@ -98,7 +98,7 @@ type Recorder interface {
 	MicroYuanPerPoint() int64
 }
 
-// Meter 把计费 token 折成积分、写待核销流水并异步核销。
+// Meter 把超出免费额度的成本微元折成积分、写待核销流水并异步核销。
 //
 // 交付与核销的先后是“先交付后核销”：模型的回答已经发给用户之后才记账，核销失败
 // 不回滚回答，留在 pending 或 processing 的流水由下一轮请求前补查，见 ADR-0067。
@@ -207,7 +207,7 @@ func (m *Meter) Record(ctx context.Context, userID, day string, chargeableMicroY
 	m.enqueue(job{charge: reserved, verify: true})
 }
 
-// Resume 把还没有确认结果的流水排进队列：pengding 的用原参数重试核销，processing
+// Resume 把还没有确认结果的流水排进队列：pending 的用原参数重试核销，processing
 // 的只查结果。重试核销带原请求号，支付宝按幂等处理，不会重复扣；而只查结果的流量
 // 在“上一次请求根本没到”时永远查不到记录，所以两种状态分开处理。查询失败不影响这
 // 一轮请求：流水留在原状态，下一轮再查。
