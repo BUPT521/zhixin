@@ -151,14 +151,16 @@ func (c *EmbeddingCache) Lookup(ctx context.Context, model string, hashes []stri
 			touch = append(touch, rows[i].TextHash)
 		}
 	}
+	// 最近使用时间与失效行清理都是维护性写入：失败只影响淘汰顺序或让失效行多留
+	// 一轮，已经读到的向量是有效的，不能因此让查找回 500。
 	if len(touch) > 0 {
 		if err := c.store.q.TouchEmbeddingVectors(ctx, db.TouchEmbeddingVectorsParams{Model: model, Hashes: touch}); err != nil {
-			return out, fmt.Errorf("pg: 更新嵌入最近使用时间失败: %w", err)
+			c.logger().Warn("update embedding last-used time", "error", err)
 		}
 	}
 	if len(gone) > 0 {
 		if err := c.forget(ctx, gone); err != nil {
-			return out, err
+			c.logger().Warn("forget embedding rows whose object is missing", "error", err)
 		}
 	}
 	return out, nil
