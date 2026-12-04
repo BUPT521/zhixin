@@ -708,6 +708,16 @@ class DiscussionService {
         outcome = outcome.copyWith(
           notices: [...outcome.notices, Notice.memorySaveFailed],
         );
+        // 提示随消息落库，重新打开讨论仍能看到；落库失败时至少本次结果里还有。
+        final persisted = await conversations.addNotice(
+          assistantMessage.id,
+          Notice.memorySaveFailed,
+        );
+        if (persisted != null) {
+          assistantMessage =
+              await conversations.messageById(assistantMessage.id) ??
+              assistantMessage;
+        }
       }
     }
 

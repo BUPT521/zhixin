@@ -1288,6 +1288,15 @@ void main() {
     expect(messages, hasLength(2));
     expect(messages.last.content, '记住了');
     expect(
+      messages.last.payload?.notices,
+      contains(Notice.memorySaveFailed),
+      reason: '失败说明随消息落库，重新打开讨论仍能看到',
+    );
+    expect(
+      result.assistantMessage.payload?.notices,
+      contains(Notice.memorySaveFailed),
+    );
+    expect(
       await h.memories.activeForContext(now: DateTime(2026, 11, 6, 20, 30)),
       isEmpty,
     );

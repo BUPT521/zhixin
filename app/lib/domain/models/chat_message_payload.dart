@@ -105,6 +105,11 @@ class ChatMessagePayload {
     return null;
   }
 
+  /// 追加一条本轮回答的提示；已经有同一条时不重复。
+  ChatMessagePayload withNotice(Notice notice) => notices.contains(notice)
+      ? this
+      : _copyWith(notices: [...notices, notice]);
+
   /// 记下一条建议已经接受，并写入这次提交的操作回执。
   ChatMessagePayload acceptedStep(
     String title, {
@@ -263,6 +268,7 @@ class ChatMessagePayload {
   }
 
   ChatMessagePayload _copyWith({
+    List<Notice>? notices,
     List<MemoryDraft>? memoryItems,
     List<ChatOperationReceipt>? operations,
     Set<String>? acceptedTitles,
@@ -274,7 +280,7 @@ class ChatMessagePayload {
     modelFailed: modelFailed,
     failureName: failureName,
     quotaReason: quotaReason,
-    notices: notices,
+    notices: notices ?? this.notices,
     memoryItems: memoryItems ?? this.memoryItems,
     nextSteps: nextSteps,
     citations: citations,

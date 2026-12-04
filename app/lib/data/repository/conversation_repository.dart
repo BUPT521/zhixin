@@ -10,6 +10,7 @@ import '../../domain/models/material.dart';
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/attachments.dart';
+import '../../domain/rules/notices.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/text.dart';
@@ -702,6 +703,14 @@ class ConversationRepository {
           payload.memoryItemStatus(itemId, status, commitId: commitId),
     );
   }
+
+  /// 给一条消息追加提示：重新打开讨论时仍能看到，不只是本次结果里带。
+  Future<ChatMessagePayload?> addNotice(String messageId, Notice notice) =>
+      _updatePayload(
+        messageId,
+        transaction: null,
+        update: (payload) => payload.withNotice(notice),
+      );
 
   /// 读出消息的结构化补充，改完写回；没有这条消息或没有改动时不写。
   Future<ChatMessagePayload?> _updatePayload(
