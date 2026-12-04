@@ -152,12 +152,16 @@ func (p *Proxy) embeddingCacheGeneration(ctx context.Context, r *http.Request, u
 // 只在客户端带 X-Zhixin-Embedding-Cache: 1 时写；写入失败不影响已经返回的嵌入
 // 结果，派生的那部分数据下一次索引刷新会重新算一遍。
 //
+// dimensions 是模型配置的维度。来源用 base64 回向量时按数组长度核对不了，缓存
+// 写入前按解码后的长度再核对一次：长度不符的向量不写进共享池，否则别的账号命中
+// 之后会拿到与模型配置不一致的维度。
+//
 // generation 是这次请求开始、调用来源之前读到的账号代次，generationOK 为 false
 // 表示没读（不该写）或读失败。写入时由缓存实现比较代次，对不上就丢弃。
 //
 // 服务端自己按原文计算哈希，客户端不能指定某个哈希对应哪个向量，因此缓存里
 // 的键与客户端查找时算出的键是同一个口径。
-func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, inputs []string, vectors []json.RawMessage, generation int64, generationOK bool) {
+func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, dimensions int, inputs []string, vectors []json.RawMessage, generation int64, generationOK bool) {
 	if p.cache == nil || r.Header.Get(embeddingCacheHeader) != "1" {
 		return
 	}
@@ -179,10 +183,14 @@ func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, inputs []
 			skipped++
 			continue
 		}
+		if dimensions > 0 && len(vec) != dimensions {
+			skipped++
+			continue
+		}
 		items = append(items, CachedVector{Hash: textHash(text), Text: text, Dim: len(vec), Vector: encodeVector(vec)})
 	}
 	if skipped > 0 {
-		p.log.Warn("skip embedding cache write for some vectors that could not be decoded",
+		p.log.Warn("skip embedding cache write for some vectors that could not be decoded or have the wrong dimensions",
 			slog.String("request_id", httpx.RequestIDFrom(r.Context())), slog.Int("skipped", skipped))
 	}
 	if len(items) == 0 {
@@ -212,7 +220,8 @@ func (p *Proxy) SetEmbeddingCache(cache EmbeddingCache) {
 
 // recordEmbeddingCache 把一次查找命中或一次写入按模型记进后台的路由统计，不记录
 // 文本与哈希（ADR-0030 实施方案第 5 节第 8 条）。统计写失败只记日志：嵌入结果
-// 已经在返回，统计不该把它拖住。
+// 已经在返回，统计不该把它拖住。调用方可能传一个没有期限的上下文，这里自己补
+// 一份时限，数据库卡住时不至于一直占着处理器与并发名额。
 func (p *Proxy) recordEmbeddingCache(ctx context.Context, model string, hits, writes int64) {
 	if p.usage == nil || (hits == 0 && writes == 0) {
 		return
@@ -221,7 +230,9 @@ func (p *Proxy) recordEmbeddingCache(ctx context.Context, model string, hits, wr
 	if !ok {
 		return
 	}
-	err := store.AddEmbeddingCacheUsage(context.WithoutCancel(ctx), CacheUsage{
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), embeddingCacheTimeout)
+	defer cancel()
+	err := store.AddEmbeddingCacheUsage(ctx, CacheUsage{
 		Day: p.day(), Model: model, Hits: hits, Writes: writes,
 	})
 	if err != nil {

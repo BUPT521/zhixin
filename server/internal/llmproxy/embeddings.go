@@ -107,7 +107,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(res.body)
 		// 响应已经写出，再把向量写进缓存；客户端带缓存请求头时才有这一步。
-		p.cacheEmbeddings(r, userID, m.Name, inputs, res.vectors, generation, generationOK)
+		p.cacheEmbeddings(r, userID, m.Name, m.Dimensions, inputs, res.vectors, generation, generationOK)
 	}
 }
 
