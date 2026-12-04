@@ -14,8 +14,11 @@ func TestTakeConsumesAndRefills(t *testing.T) {
 	l := New(rate.Limit(1), 2, 0) // 每秒 1 个，最多积 2 个
 	l.nowFn = func() time.Time { return now }
 
-	if l.Take("a") != 0 || l.Take("a") != 0 {
-		t.Fatal("前两次应当放行")
+	// 连续扣两次：两次都要放行，第二次从同一个桶里扣第二枚令牌。
+	for i := 0; i < 2; i++ {
+		if l.Take("a") != 0 {
+			t.Fatalf("第 %d 次应当放行", i+1)
+		}
 	}
 	if l.Take("a") == 0 {
 		t.Fatal("令牌用完应当拒绝")
