@@ -179,6 +179,7 @@ class EvidenceHit {
     this.createdAt,
     this.conversationTitle,
     this.sourceRef,
+    this.materialTitle,
     this.text = '',
   });
 
@@ -203,6 +204,10 @@ class EvidenceHit {
   final DateTime? createdAt;
   final String? conversationTitle;
   final String? sourceRef;
+
+  /// 材料页命中所属材料的标题；其他来源为空。标题与页码的展示形式由 [title]
+  /// 负责，这里保留原始标题，补搜结果与引用来源不必再从展示文案反解。
+  final String? materialTitle;
 
   /// 命中的当前原文；界面显示摘要，排序与核对使用完整文本。
   final String text;
@@ -234,6 +239,7 @@ class EvidenceHit {
       createdAt: createdAt,
       conversationTitle: conversationTitle,
       sourceRef: sourceRef,
+      materialTitle: materialTitle,
       text: text,
     );
   }

@@ -450,6 +450,7 @@ class EvidenceRepository {
       ),
       sourceVersion: evidenceSourceVersion(content, row.updatedAt),
       createdAt: hit.createdAt,
+      materialTitle: row.title,
       text: content,
     );
   }
@@ -970,6 +971,7 @@ class EvidenceRepository {
       final label = row.readNullable<String>('label');
       final pageNo = row.read<int>('page_no');
       final materialId = row.read<String>('material_id');
+      final materialTitle = row.read<String>('material_title');
       final updatedAt = row.readNullable<String>('updated_at');
       final offset = _literalOffset(content, label, text);
       keys.add((materialId: materialId, pageNo: pageNo));
@@ -978,7 +980,7 @@ class EvidenceRepository {
           kind: EvidenceKind.materialPage,
           identity: EvidenceId.materialPage(materialId, pageNo).value,
           title:
-              '《${row.read<String>('material_title')}》${materialPosition(pageNo, isDocx: isDocxFile(row.readNullable<String>('source_file_name')))}',
+              '《$materialTitle》${materialPosition(pageNo, isDocx: isDocxFile(row.readNullable<String>('source_file_name')))}',
           snippet: searchSnippet(content, [text]),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -991,6 +993,7 @@ class EvidenceRepository {
           ),
           sourceVersion: evidenceSourceVersion(content, updatedAt),
           createdAt: optionalDateTime(updatedAt),
+          materialTitle: materialTitle,
         ),
       );
     }

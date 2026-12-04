@@ -178,6 +178,29 @@ void main() {
     expect(blockedBatch.outcomes.single.result.errorCode, 'read_limit');
   });
 
+  test('补搜到的材料页直接用来源标题，不从展示文案反解', () async {
+    // Word 材料的展示文案是“《标题》片段”，没有“第 N 页”，反解会丢标题。
+    const content = '条件概率的切片。';
+    final hit = EvidenceHit(
+      kind: EvidenceKind.materialPage,
+      identity: 'material_page:mat-1:1',
+      title: '《概率论讲义》片段',
+      snippet: content,
+      matchedText: content,
+      literal: false,
+      score: Score.clamp(0.5),
+      location: const EvidenceLocation(materialId: 'mat-1', pageNo: 1),
+      sourceVersion: 'v1',
+      materialTitle: '概率论讲义',
+      text: content,
+    );
+    final tools = BuddyTurnTools(_context((query, limit) async => [hit]));
+    await _run(tools, '条件概率');
+
+    final reply = tools.finish('依据补搜到的材料回答。');
+    expect(reply.providedSources.single.materialTitle, '概率论讲义');
+  });
+
   test('首轮已有摘录或材料页时不开放补搜', () {
     final hit = _page(1, '条件概率的定义。');
     expect(

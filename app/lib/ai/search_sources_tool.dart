@@ -105,11 +105,12 @@ class _SourceReader {
       if (hit.kind == EvidenceKind.materialPage &&
           materialId != null &&
           pageNo != null) {
+        final materialTitle = hit.materialTitle ?? '材料';
         pages.putIfAbsent(
           (materialId, pageNo),
           () => MaterialHit(
             materialId: materialId,
-            materialTitle: _materialTitle(hit.title),
+            materialTitle: materialTitle,
             pageNo: pageNo,
             content: hit.text,
           ),
@@ -119,7 +120,7 @@ class _SourceReader {
             materialId: materialId,
             pageNo: pageNo,
             content: hit.text,
-            materialTitle: _materialTitle(hit.title),
+            materialTitle: materialTitle,
             sourceVersion: hit.sourceVersion,
           ),
         );
@@ -137,11 +138,5 @@ class _SourceReader {
 
   static String _excerpt(String text) {
     return truncateCodePoints(text, excerptLength);
-  }
-
-  static String _materialTitle(String title) {
-    final match = RegExp(r'^《(.+)》第 \d+ 页$').firstMatch(title);
-    final name = match?.group(1)?.trim();
-    return name == null || name.isEmpty ? '材料' : name;
   }
 }
