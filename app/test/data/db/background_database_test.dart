@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqlite3/sqlite3.dart' show SqliteException;
+import 'package:sqlite3/sqlite3.dart' show SqlError, SqliteException;
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/database_gate.dart';
 import 'package:zhixin/data/db/guarded_database.dart';
@@ -112,7 +112,17 @@ void main() {
     final blockerPath = p.join(dir.path, 'blocked.db');
     await Directory(blockerPath).create(recursive: true);
 
-    await expectLater(openZhixinDatabase(path: blockerPath), throwsA(anything));
+    // 路径被目录占住时 SQLite 打不开库文件：按“无法打开”失败，不是别的异常。
+    await expectLater(
+      openZhixinDatabase(path: blockerPath),
+      throwsA(
+        isA<SqliteException>().having(
+          (error) => error.resultCode,
+          'resultCode',
+          SqlError.SQLITE_CANTOPEN,
+        ),
+      ),
+    );
     await Directory(blockerPath).delete(recursive: true);
 
     final raw = await openZhixinDatabase(path: blockerPath);

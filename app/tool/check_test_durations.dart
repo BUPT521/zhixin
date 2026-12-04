@@ -1,0 +1,314 @@
+/// 读 `flutter test --reporter json` 的输出，核对单个用例文件与全量测试的耗时。
+///
+/// CONTRIBUTING 第 7 节规定全量测试四分钟以内、单个用例文件不超过 100 秒。CI 在
+/// 跑完测试之后用它把这两条规则执行掉：事件里每个用例文件都有“开始装载”与
+/// “最后一个用例结束”两个时刻，两者之差就是这份文件的耗时；全量耗时取
+/// `flutter test` 命令的墙钟时间，由调用方传进来。超过上限时打印最慢的文件并
+/// 以非零退出码失败，测试本身的失败信息也从同一份事件里打印出来。
+///
+/// 用法：
+///   dart run tool/check_test_durations.dart <事件文件> [选项]
+///
+/// 选项：
+///   --file-seconds <秒>     单个用例文件的耗时上限；不给时不检查文件耗时
+///   --total-seconds <秒>    全量测试的墙钟耗时上限；不给时不检查全量耗时
+///   --elapsed-seconds <秒>  这次 flutter test 的墙钟耗时，配合全量上限使用
+///   --slowest <个数>        打印最慢的几份文件，默认 10
+///
+/// 退出码：0 通过；1 有用例失败或耗时超限；2 参数或事件文件不可用。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+const String _usage = '''
+用法：dart run tool/check_test_durations.dart <事件文件> [选项]
+
+选项：
+  --file-seconds <秒>     单个用例文件的耗时上限
+  --total-seconds <秒>    全量测试的墙钟耗时上限
+  --elapsed-seconds <秒>  这次 flutter test 的墙钟耗时
+  --slowest <个数>        打印最慢的几份文件，默认 10''';
+
+Future<void> main(List<String> args) async {
+  final options = _parseOptions(args);
+  final eventPath = options.eventPath;
+  if (eventPath == null) {
+    stderr.writeln(_usage);
+    exitCode = 2;
+    return;
+  }
+  final fileSeconds = options.fileSeconds;
+  final totalSeconds = options.totalSeconds;
+  final elapsedSeconds = options.elapsedSeconds;
+  if (totalSeconds != null && elapsedSeconds == null) {
+    stderr.writeln('给了 --total-seconds 就要同时给 --elapsed-seconds');
+    exitCode = 2;
+    return;
+  }
+
+  final eventFile = File(eventPath);
+  if (!await eventFile.exists()) {
+    stderr.writeln('找不到事件文件：$eventPath');
+    exitCode = 2;
+    return;
+  }
+  final report = _TestReport.parse(await eventFile.readAsLines());
+  if (report.suites.isEmpty) {
+    stderr.writeln('事件文件里没有用例文件：$eventPath');
+    exitCode = 2;
+    return;
+  }
+
+  final durations = report.suiteDurations();
+  final failures = report.failures;
+  final problems = <String>[];
+
+  if (failures.isNotEmpty) {
+    stdout.writeln('失败的用例（${failures.length} 个）：');
+    for (final failure in failures) {
+      stdout.writeln('  ${failure.name}');
+      final detail = failure.detail.trim();
+      if (detail.isNotEmpty) {
+        stdout.writeln('    ${detail.replaceAll('\n', '\n    ')}');
+      }
+    }
+    problems.add('有 ${failures.length} 个用例没有通过');
+  }
+
+  if (fileSeconds != null) {
+    final limit = fileSeconds * 1000;
+    final over = [
+      for (final entry in durations.entries)
+        if (entry.value > limit) entry,
+    ]..sort((left, right) => right.value.compareTo(left.value));
+    if (over.isNotEmpty) {
+      for (final entry in over) {
+        problems.add(
+          '${_displayPath(entry.key)} 用了 ${_seconds(entry.value)} 秒，'
+          '超过单个文件上限 $fileSeconds 秒',
+        );
+      }
+    }
+  }
+
+  if (totalSeconds != null && elapsedSeconds! > totalSeconds) {
+    problems.add('全量测试用了 $elapsedSeconds 秒，超过上限 $totalSeconds 秒');
+  }
+
+  final slowest = durations.entries.toList()
+    ..sort((left, right) => right.value.compareTo(left.value));
+  final shown = slowest.take(options.slowest).toList();
+  stdout.writeln('共 ${report.suites.length} 个用例文件；最慢的 ${shown.length} 份：');
+  for (final entry in shown) {
+    stdout.writeln('  ${_seconds(entry.value)} 秒  ${_displayPath(entry.key)}');
+  }
+  if (fileSeconds != null) {
+    stdout.writeln('单个文件上限：$fileSeconds 秒');
+  }
+  if (totalSeconds != null) {
+    stdout.writeln('全量耗时：$elapsedSeconds 秒，上限 $totalSeconds 秒');
+  }
+
+  if (problems.isNotEmpty) {
+    for (final problem in problems) {
+      stdout.writeln('没有通过：$problem');
+    }
+    exitCode = 1;
+    return;
+  }
+  stdout.writeln('时长门禁通过');
+}
+
+String _seconds(int milliseconds) => (milliseconds / 1000).toStringAsFixed(1);
+
+String _displayPath(String path) {
+  final normalized = path.replaceAll('\\', '/');
+  final index = normalized.indexOf('/test/');
+  return index >= 0 ? normalized.substring(index + 1) : normalized;
+}
+
+/// 命令行参数：事件文件与三个上限，以及打印几份最慢的文件。
+final class _Options {
+  const _Options({
+    required this.eventPath,
+    required this.fileSeconds,
+    required this.totalSeconds,
+    required this.elapsedSeconds,
+    required this.slowest,
+  });
+
+  final String? eventPath;
+  final int? fileSeconds;
+  final int? totalSeconds;
+  final int? elapsedSeconds;
+  final int slowest;
+}
+
+_Options _parseOptions(List<String> args) {
+  String? eventPath;
+  int? fileSeconds;
+  int? totalSeconds;
+  int? elapsedSeconds;
+  var slowest = 10;
+  for (var index = 0; index < args.length; index++) {
+    final arg = args[index];
+    int? value() {
+      if (index + 1 >= args.length) return null;
+      return int.tryParse(args[++index]);
+    }
+
+    switch (arg) {
+      case '--file-seconds':
+        fileSeconds = value();
+      case '--total-seconds':
+        totalSeconds = value();
+      case '--elapsed-seconds':
+        elapsedSeconds = value();
+      case '--slowest':
+        slowest = value() ?? slowest;
+      default:
+        if (arg.startsWith('--')) {
+          stderr.writeln('不认识的选项：$arg');
+          exitCode = 2;
+        } else {
+          eventPath = arg;
+        }
+    }
+  }
+  return _Options(
+    eventPath: eventPath,
+    fileSeconds: fileSeconds,
+    totalSeconds: totalSeconds,
+    elapsedSeconds: elapsedSeconds,
+    slowest: slowest,
+  );
+}
+
+/// 一份失败用例：名称与错误说明。
+final class _Failure {
+  const _Failure({required this.name, this.detail = ''});
+
+  final String name;
+  final String detail;
+}
+
+/// `flutter test --reporter json` 的事件汇总。
+///
+/// 只读三类事件：`suite` 给出文件路径，`testStart` 给出每个用例所属文件与开始
+/// 时刻，`testDone` 给出结束时刻与结果；`error` 补上失败原因。非 JSON 行（例如
+/// `flutter pub get` 的输出）直接跳过，不参与统计。
+final class _TestReport {
+  _TestReport();
+
+  final Map<int, String> suites = {};
+  final Map<int, int> _suiteStarted = {};
+  final Map<int, int> _suiteFinished = {};
+  final Map<int, int> _testSuite = {};
+  final Map<int, String> _testName = {};
+  final Map<int, String> _testError = {};
+  final Set<int> _failed = {};
+  final Map<int, String> _failedTestName = {};
+  bool _done = false;
+  bool _success = true;
+
+  static _TestReport parse(List<String> lines) {
+    final report = _TestReport();
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (!trimmed.startsWith('{')) continue;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(trimmed);
+      } on FormatException {
+        continue;
+      }
+      if (decoded is! Map<String, Object?>) continue;
+      report._apply(decoded);
+    }
+    return report;
+  }
+
+  void _apply(Map<String, Object?> event) {
+    switch (event['type']) {
+      case 'suite':
+        final suite = event['suite'];
+        if (suite is Map) {
+          final id = (suite['id'] as num?)?.toInt();
+          final path = suite['path'];
+          if (id != null && path is String) suites[id] = path;
+        }
+      case 'testStart':
+        final test = event['test'];
+        final time = (event['time'] as num?)?.toInt();
+        if (test is Map && time != null) {
+          final id = (test['id'] as num?)?.toInt();
+          final suiteId = (test['suiteID'] as num?)?.toInt();
+          final name = test['name'];
+          if (id != null) {
+            if (name is String) _testName[id] = name;
+            if (suiteId != null) {
+              _testSuite[id] = suiteId;
+              final started = _suiteStarted[suiteId];
+              if (started == null || time < started) {
+                _suiteStarted[suiteId] = time;
+              }
+            }
+          }
+        }
+      case 'testDone':
+        final id = (event['testID'] as num?)?.toInt();
+        final time = (event['time'] as num?)?.toInt();
+        final suiteId = id == null ? null : _testSuite[id];
+        if (suiteId != null && time != null) {
+          final finished = _suiteFinished[suiteId];
+          if (finished == null || time > finished) {
+            _suiteFinished[suiteId] = time;
+          }
+        }
+        if (id != null &&
+            (event['result'] == 'failure' || event['result'] == 'error')) {
+          _failed.add(id);
+          _failedTestName[id] = _testName[id] ?? '用例 $id';
+        }
+      case 'error':
+        final id = (event['testID'] as num?)?.toInt();
+        final error = event['error'];
+        if (id != null && error is String) {
+          _testError[id] = error;
+          _failedTestName[id] = _testName[id] ?? '用例 $id';
+          _failed.add(id);
+        }
+      case 'done':
+        _done = true;
+        _success = event['success'] == true;
+    }
+  }
+
+  /// 每个用例文件从开始装载到最后一个用例结束的毫秒数。
+  Map<String, int> suiteDurations() {
+    final durations = <String, int>{};
+    for (final entry in suites.entries) {
+      final started = _suiteStarted[entry.key];
+      final finished = _suiteFinished[entry.key];
+      if (started == null || finished == null || finished < started) continue;
+      durations[entry.value] = finished - started;
+    }
+    return durations;
+  }
+
+  /// 没有通过的用例；测试进程本身失败但没有具体用例时给一条汇总说明。
+  List<_Failure> get failures {
+    final failures = [
+      for (final id in _failed)
+        _Failure(
+          name: _failedTestName[id] ?? '用例 $id',
+          detail: _testError[id] ?? '',
+        ),
+    ];
+    if (failures.isEmpty && _done && !_success) {
+      return const [_Failure(name: '测试进程报告失败，没有具体用例信息')];
+    }
+    return failures;
+  }
+}

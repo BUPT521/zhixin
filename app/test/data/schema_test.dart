@@ -273,7 +273,20 @@ void main() {
         'created_at': '2026-11-07 09:00:00',
         'updated_at': '2026-11-07 09:00:00',
       }),
-      throwsA(anything),
+      throwsA(
+        isA<sqlite3.SqliteException>()
+            .having(
+              (error) => error.extendedResultCode,
+              'extendedResultCode',
+              sqlite3.SqlExtendedError.SQLITE_CONSTRAINT_NOTNULL,
+            )
+            .having(
+              (error) => error.message,
+              'message',
+              contains('NOT NULL constraint failed: attempt.'),
+            ),
+      ),
+      reason: 'attempt 的必填列缺失时由库的 NOT NULL 约束拒绝，不是别的错误',
     );
   });
 

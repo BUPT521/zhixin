@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
@@ -161,6 +162,62 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('冷启动分享解析不出来时不弹面板，后续有效分享仍然照常接收', (tester) async {
+    // 只有空白的正文与不是字符串的图片路径：与原生宿主传来不完整的参数一样，
+    // 解析结果为空，界面不弹确认面板，也不让这次失败打断后面的分享。
+    initialShare = {
+      'text': '   ',
+      'imagePaths': [42],
+    };
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+    for (var round = 0; round < 20; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('分享到知新'), findsNothing, reason: '没有可用内容就不弹确认面板');
+    expect(tester.takeException(), isNull, reason: '解析失败不能变成未捕获异常');
+
+    // 运行期再来一次有效分享：通道没有被上一次失败卡住。
+    await tester.runAsync(() async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final codec = const StandardMethodCodec();
+      await messenger.handlePlatformMessage(
+        ShareIntakeChannel.channelName,
+        codec.encodeMethodCall(
+          const MethodCall('onShare', {'text': '运行期的一次分享'}),
+        ),
+        (_) {},
+      );
+    });
+    await waitFor(tester, find.text('分享到知新'));
+    expect(find.text('运行期的一次分享'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('分享里的图片文件不可用时用占位图代替，不抛异常', (tester) async {
+    // 宿主给的图片路径在实际读取时已经不存在：面板仍要排出来，缩略图用占位图
+    // 代替，用户还能把文字带入讨论。
+    initialShare = {
+      'text': '帮我看下这一题',
+      'imagePaths': [
+        '${directory.path}${Platform.pathSeparator}missing-share.jpg',
+      ],
+    };
+    await pumpShell(tester);
+    await waitFor(tester, find.text('分享到知新'));
+    await waitFor(
+      tester,
+      find.descendant(
+        of: find.bySemanticsLabel('待带入的图片'),
+        matching: find.byIcon(FLucideIcons.image),
+      ),
+    );
+
+    expect(find.text('带入新讨论'), findsOneWidget, reason: '标记不可用的图片不影响带入文字');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('插件停用后收到分享不再弹出确认面板', (tester) async {

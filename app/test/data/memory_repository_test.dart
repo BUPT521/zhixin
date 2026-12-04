@@ -1,10 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/test_db.dart';
+
+/// 记忆行的合法取值与正文长度上限都由表上的 CHECK 约束兜住：约束拒绝之外的
+/// 任何异常都不该算通过。
+final Matcher _checkConstraintViolation = isA<sqlite.SqliteException>()
+    .having(
+      (error) => error.extendedResultCode,
+      'extendedResultCode',
+      sqlite.SqlExtendedError.SQLITE_CONSTRAINT_CHECK,
+    )
+    .having((error) => error.message, 'message', contains('CHECK'));
 
 /// 依次给出时刻的时钟：写入时间、修改时间与确认保留时间由用例决定。
 Clock _clockAt(Iterable<DateTime> times) {
@@ -60,7 +71,7 @@ void main() {
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
       }),
-      throwsA(anything),
+      throwsA(_checkConstraintViolation),
     );
     await expectLater(
       insertRow(rig.db, 'memory', {
@@ -72,7 +83,7 @@ void main() {
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
       }),
-      throwsA(anything),
+      throwsA(_checkConstraintViolation),
     );
     // 读旧数据时按映射归到三类。
     expect(memoryKindFromLegacy('difficulty'), MemoryKind.episodic);
@@ -107,7 +118,7 @@ void main() {
         'content': '长' * 2001,
         ...base,
       }),
-      throwsA(anything),
+      throwsA(_checkConstraintViolation),
     );
   });
 

@@ -245,7 +245,13 @@ void main() {
           StudyStepDraft(title: '页码无效', pageFrom: 0, pageTo: 0),
         ],
       ),
-      throwsA(anything),
+      throwsA(
+        isA<UserFailure>().having(
+          (error) => error.message,
+          'message',
+          contains('学习步骤页码必须处于第 1–2 页内'),
+        ),
+      ),
     );
     expect(await selectRows(h.db, 'study_plan'), isEmpty);
     expect(

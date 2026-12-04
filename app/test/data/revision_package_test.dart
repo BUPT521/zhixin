@@ -237,7 +237,11 @@ void main() {
     expect(inspection.expectedRows.values.fold(0, (sum, n) => sum + n), 1);
     final broken = await File(path).readAsBytes();
     broken[broken.length ~/ 2] ^= 0xff;
-    await expectLater(packages.inspectRepository(broken), throwsA(anything));
+    // 包内字节被改坏之后按格式错误拒绝；宁可失败也不能当成一份可以恢复的包。
+    await expectLater(
+      packages.inspectRepository(broken),
+      throwsA(isA<FormatException>()),
+    );
   });
 
   test('版本库备份拒绝数据库里额外的触发器，预检也不接受改过的包', () async {
@@ -265,7 +269,7 @@ void main() {
     );
     await expectLater(
       packages.backupRepository(raw, '${dir.path}/with-trigger.zip'),
-      throwsA(anything),
+      throwsA(isA<BackupException>()),
     );
     expect(await File('${dir.path}/with-trigger.zip').exists(), isFalse);
 
