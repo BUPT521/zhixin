@@ -1,0 +1,215 @@
+// 云端备份页：上传、下载恢复与删除的失败说明与列表状态。
+//
+// 页面的上传、下载、删除都直接改服务端状态，失败之后最容易留下“界面说失败、
+// 实际已经改了一半”的印象。这里用假服务端在页面层走一遍：失败时说明里要有
+// 保留状态与下一步，列表与服务端都没有多出或少掉记录，本机数据不动。
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/cloud_backup_page.dart';
+import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/zhixin_icon_button.dart';
+
+import '../support/app_scope_teardown.dart';
+import '../support/app_settle.dart';
+import '../support/fake_server.dart';
+import '../support/sync_rig.dart';
+import '../support/telemetry.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const email = 'cloud-backup-ui@example.com';
+
+  late Directory directory;
+  late FakeServer server;
+  late Map<String, String> secrets;
+  AppScopeState? scope;
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('zhixin-cloud-backup-');
+    await disableTelemetryForTests(directory.path);
+    secrets = {};
+    server = FakeServer();
+
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => directory.path,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async {
+        final args = (call.arguments as Map?)?.cast<String, Object?>() ?? {};
+        final key = args['key'] as String?;
+        switch (call.method) {
+          case 'write':
+            secrets[key!] = args['value']! as String;
+            return null;
+          case 'read':
+            return secrets[key];
+          case 'delete':
+            secrets.remove(key);
+            return null;
+          case 'containsKey':
+            return secrets.containsKey(key);
+          case 'readAll':
+            return secrets;
+          case 'deleteAll':
+            secrets.clear();
+            return null;
+        }
+        return null;
+      },
+    );
+  });
+
+  tearDown(() async {
+    await closeAppScope(scope, directory);
+    scope = null;
+  });
+
+  /// 应用根照生产装配，页面作为根页；换了根页之后应用根的状态保留。
+  Widget host(Widget home) => MaterialApp(
+    theme: zhixinTheme,
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN')],
+    localizationsDelegates: const [
+      ...GlobalMaterialLocalizations.delegates,
+      forui.FLocalizations.delegate,
+    ],
+    builder: (context, child) => forui.FTheme(
+      data: zhixinForuiTheme,
+      child: forui.FToaster(
+        child: AppScope(
+          themeAccent: ThemePreferenceController.accent(),
+          themeMode: ThemePreferenceController.mode(),
+          serverClientFactory: (baseUrl) =>
+              ServerClient(baseUrl: baseUrl, httpClient: server.client),
+          child: child!,
+        ),
+      ),
+    ),
+    home: home,
+  );
+
+  /// 推进帧与真异步，直到 [finder] 出现在树上；页面里的读写都在真异步区。
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 120,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (finder.evaluate().isNotEmpty) return;
+    }
+    fail('等待 $finder 出现超时');
+  }
+
+  /// 打开应用根并登录：先挂一个空白根页，登录之后再把云端备份页换上去。
+  ///
+  /// 页面只在第一次进入时读列表，先显示未登录状态时不能自己恢复成登录状态，
+  /// 所以登录必须发生在页面挂上去之前。
+  Future<void> openPage(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host(const SizedBox.shrink()));
+      scope = tester.state<AppScopeState>(find.byType(AppScope));
+      await scope!.ready;
+      final account = scope!.accountServices.account;
+      await account.setServerBaseUrl(syncTestServerUrl);
+      await account.register(identifier: email, password: syncTestPassword);
+    });
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host(const CloudBackupPage()));
+    });
+    await settleFrames(tester, scope);
+    await pumpUntil(tester, find.textContaining('整库快照'));
+  }
+
+  Future<void> openMoreMenu(WidgetTester tester) async {
+    final trigger = find.byWidgetPredicate(
+      (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+    );
+    await pumpUntil(tester, trigger);
+    expect(trigger, findsOneWidget, reason: '每份备份一个“更多”入口');
+    await tester.tap(trigger);
+    await settleFrames(tester, scope);
+  }
+
+  testWidgets('上传失败时页面说明本机数据与已有备份没有改动，列表仍为空', (tester) async {
+    await openPage(tester);
+    expect(find.text('上传当前版本库'), findsOneWidget);
+    server.backupUploadFailures = 1;
+
+    await tester.tap(find.text('上传当前版本库'));
+    await pumpUntil(tester, find.textContaining('本机数据与已有备份没有改动'));
+
+    expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
+    expect(find.textContaining('可以检查网络后重试'), findsOneWidget);
+    expect(find.text('还没有云端备份'), findsOneWidget);
+    expect(
+      server.backups[server.userIdOf(email)] ?? const <FakeBackup>[],
+      isEmpty,
+      reason: '上传失败不能在服务端留下半份备份',
+    );
+  });
+
+  testWidgets('删除成功后页面与服务端一起清空', (tester) async {
+    await openPage(tester);
+    await tester.tap(find.text('上传当前版本库'));
+    await pumpUntil(tester, find.textContaining('已上传备份'));
+    final userId = server.userIdOf(email);
+    expect(server.backups[userId], hasLength(1));
+
+    await openMoreMenu(tester);
+    await tester.tap(find.text('删除这份备份'));
+    await settleFrames(tester, scope);
+    expect(find.text('删除云端备份'), findsOneWidget, reason: '删除之前要先确认');
+    await tester.tap(find.widgetWithText(forui.FButton, '删除'));
+    await pumpUntil(tester, find.textContaining('已删除这份云端备份'));
+    await pumpUntil(tester, find.text('还没有云端备份'));
+
+    expect(server.backups[userId] ?? const <FakeBackup>[], isEmpty);
+  });
+
+  testWidgets('下载失败时页面说明当前数据保留，服务端备份还在', (tester) async {
+    await openPage(tester);
+    await tester.tap(find.text('上传当前版本库'));
+    await pumpUntil(tester, find.textContaining('已上传备份'));
+    final userId = server.userIdOf(email);
+    expect(server.backups[userId], hasLength(1));
+    server.backupDownloadFailures = 1;
+
+    await openMoreMenu(tester);
+    await tester.tap(find.text('下载并恢复'));
+    await pumpUntil(tester, find.textContaining('当前数据保留'));
+
+    expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
+    expect(find.textContaining('可以重新选择另一份备份'), findsOneWidget);
+    expect(server.backups[userId], hasLength(1), reason: '下载失败不能误删服务端那份备份');
+    // 失败之后列表仍然列出这份备份，用户可以再试一次。
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+      ),
+      findsOneWidget,
+    );
+  });
+}
