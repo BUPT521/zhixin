@@ -25,7 +25,7 @@ func TestPostgresPendingChargeIsSwept(t *testing.T) {
 	recorder := &fakeRecorder{perPoint: 1000, drop: true}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}

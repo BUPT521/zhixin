@@ -243,10 +243,14 @@ var productIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{4,128}$`)
 type LLMConfig struct {
 	// RestrictProviders requires public HTTPS endpoints for database sources.
 	RestrictProviders bool
-	// DailyMicroYuan is the per-account free daily cost budget in micro-yuan shared by chat and embeddings.
+	// DailyFreePoints 是每个账号每天的免费积分，聊天与嵌入共用，按自然日重置
+	// （docs/积分规则.md 第 2 条）。对外的额度一律按积分配置与展示。
+	DailyFreePoints int64
+	// DailyMicroYuan 由 DailyFreePoints 乘 MicroYuanPerPoint 得出，是额度判定在内部
+	// 使用的成本微元上限，不单独配置。
 	DailyMicroYuan int64
-	// MicroYuanPerPoint 是一个积分覆盖的成本微元（1 元 = 1000000 微元）：即刻收
-	// 按它把实际成本折算成积分核销，客户端按它把成本用量换算成积分展示（ADR-0068、ADR-0072）。
+	// MicroYuanPerPoint 是一个积分覆盖的成本微元（1 元 = 1000000 微元），即积分的
+	// 面值：额度判定与核销按它把成本折成积分（docs/积分规则.md 第 1 条）。
 	MicroYuanPerPoint int64
 	// InstanceDailyMicroYuan 是整个实例一天的总成本预算（微元）；用尽之后所有账号
 	// 的托管请求都返回 429，防止单个实例的提供方账单失控。
@@ -303,6 +307,10 @@ type LLMConfig struct {
 }
 
 // Load builds a Config from getenv (normally os.Getenv).
+// MaxDailyFreePoints 是每日免费积分与按账号调整值的上限。上限让免费积分乘面值不会
+// 溢出 int64，也挡住把成本微元误填成积分的配置；管理后台按同一上限校验。
+const MaxDailyFreePoints = 1000000
+
 func Load(getenv func(string) string) (Config, error) {
 	var errs []error
 	get := func(key, def string) string {
@@ -468,7 +476,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 		LLM: LLMConfig{
 			RestrictProviders:         get("ZHIXIN_DATABASE_URL", "") != "",
-			DailyMicroYuan:            num("ZHIXIN_LLM_DAILY_MICRO_YUAN", "80000"),
+			DailyFreePoints:           num("ZHIXIN_LLM_DAILY_FREE_POINTS", "40"),
 			MicroYuanPerPoint:         num("ZHIXIN_MICRO_YUAN_PER_POINT", "2000"),
 			InstanceDailyMicroYuan:    num("ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN", "6400000"),
 			MaxRequestBytes:           num("ZHIXIN_LLM_MAX_REQUEST_BYTES", "8388608"),
@@ -510,6 +518,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.LLM.MicroYuanPerPoint > 1000000000 {
 		errs = append(errs, errors.New("ZHIXIN_MICRO_YUAN_PER_POINT 必须是 1 到 10 亿之间的整数"))
+	}
+	if cfg.LLM.DailyFreePoints > MaxDailyFreePoints {
+		errs = append(errs, fmt.Errorf("ZHIXIN_LLM_DAILY_FREE_POINTS 必须是 1 到 %d 之间的整数", MaxDailyFreePoints))
+	}
+	if cfg.LLM.DailyFreePoints > 0 && cfg.LLM.DailyFreePoints <= MaxDailyFreePoints &&
+		cfg.LLM.MicroYuanPerPoint > 0 && cfg.LLM.MicroYuanPerPoint <= 1000000000 {
+		cfg.LLM.DailyMicroYuan = cfg.LLM.DailyFreePoints * cfg.LLM.MicroYuanPerPoint
 	}
 	if cfg.LLM.BackgroundInstancePercent > 100 {
 		errs = append(errs, errors.New("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT: want 0 to 100"))

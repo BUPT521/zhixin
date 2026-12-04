@@ -14,8 +14,8 @@ import (
 // 消失。管理令牌与账号令牌不能互用这一条也在末尾核对。
 func TestAdminAccountManagement(t *testing.T) {
 	h := newHarness(t, map[string]string{
-		"ZHIXIN_ADMIN_TOKEN":          testAdminToken,
-		"ZHIXIN_LLM_DAILY_MICRO_YUAN": "1000",
+		"ZHIXIN_ADMIN_TOKEN":           testAdminToken,
+		"ZHIXIN_LLM_DAILY_FREE_POINTS": "40",
 	})
 	admin := func(method, path string, in, out any, want int) {
 		t.Helper()
@@ -38,8 +38,8 @@ func TestAdminAccountManagement(t *testing.T) {
 	}
 	a, ok := byID[idA]
 	if !ok || len(a.Identities) != 1 || a.Identities[0].Identifier != "account-a@example.test" ||
-		!a.Identities[0].Verified || a.Quota.DailyMicroYuan != 1000 ||
-		a.Quota.DefaultDailyMicroYuan != 1000 || a.Quota.DailyMicroYuanOverride != nil || a.Usage != nil {
+		!a.Identities[0].Verified || a.Quota.DailyPoints != 40 ||
+		a.Quota.DefaultDailyPoints != 40 || a.Quota.DailyPointsOverride != nil || a.Usage != nil {
 		t.Fatalf("account a: %+v", a)
 	}
 	if b := byID[idB]; b.Identities[0].Verified {
@@ -92,34 +92,36 @@ func TestAdminAccountManagement(t *testing.T) {
 	// 调整共享额度后，账号自己的额度接口立即读到新值。
 	var saved api.AdminAccount
 	admin("PUT", "/admin/v1/accounts/"+idA+"/quota", map[string]any{
-		"daily_micro_yuan": 5000, "note": "内测账号",
+		"daily_points": 100, "note": "内测账号",
 	}, &saved, http.StatusOK)
-	if saved.Quota.DailyMicroYuan != 5000 || saved.Quota.DailyMicroYuanOverride == nil ||
-		*saved.Quota.DailyMicroYuanOverride != 5000 || saved.Quota.Note != "内测账号" {
+	if saved.Quota.DailyPoints != 100 || saved.Quota.DailyPointsOverride == nil ||
+		*saved.Quota.DailyPointsOverride != 100 || saved.Quota.Note != "内测账号" {
 		t.Fatalf("saved quota: %+v", saved.Quota)
 	}
 	var quota api.LLMQuota
 	if code := h.json("GET", "/v1/llm/quota", tokenA, nil, &quota); code != http.StatusOK {
 		t.Fatalf("quota status: %d", code)
 	}
-	if quota.DailyMicroYuan != 5000 {
+	if quota.FreePoints != 100 {
 		t.Fatalf("effective quota: %+v", quota)
 	}
 	for _, bad := range []map[string]any{
-		{"daily_micro_yuan": 0},
+		{"daily_points": 0},
+		{"daily_points": 1000001},
+		{"daily_micro_yuan": 5000},
 		{"embedding_daily_tokens": -1},
 		{"note": strings.Repeat("长", 201)},
 		{"unknown": 1},
 	} {
 		admin("PUT", "/admin/v1/accounts/"+idA+"/quota", bad, nil, http.StatusBadRequest)
 	}
-	admin("PUT", "/admin/v1/accounts/absent/quota", map[string]any{"daily_micro_yuan": 1}, nil, http.StatusNotFound)
+	admin("PUT", "/admin/v1/accounts/absent/quota", map[string]any{"daily_points": 1}, nil, http.StatusNotFound)
 
 	// 清除覆盖值之后回到实例默认额度，备注一起消失。
 	admin("DELETE", "/admin/v1/accounts/"+idA+"/quota", nil, nil, http.StatusNoContent)
 	detail = api.AdminAccount{}
 	admin("GET", "/admin/v1/accounts/"+idA, nil, &detail, http.StatusOK)
-	if detail.Quota.DailyMicroYuan != 1000 || detail.Quota.DailyMicroYuanOverride != nil || detail.Quota.Note != "" {
+	if detail.Quota.DailyPoints != 40 || detail.Quota.DailyPointsOverride != nil || detail.Quota.Note != "" {
 		t.Fatalf("quota should fall back to the default: %+v", detail.Quota)
 	}
 

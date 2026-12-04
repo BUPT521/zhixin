@@ -254,7 +254,7 @@
       <p id="account-status" class="status-banner" role="status" hidden></p>
       <div class="list-surface">
         <table class="grid accounts">
-          <thead><tr><th scope="col">账号</th><th scope="col">验证状态</th><th scope="col">注册时间</th><th scope="col">每日额度</th><th scope="col" class="ops-head">操作</th></tr></thead>
+          <thead><tr><th scope="col">账号</th><th scope="col">验证状态</th><th scope="col">注册时间</th><th scope="col">每日免费积分</th><th scope="col" class="ops-head">操作</th></tr></thead>
           <tbody id="accounts"></tbody>
         </table>
       </div>
@@ -551,7 +551,7 @@
     <header class="dialog-head">
       <div class="dialog-heading">
         <h2 id="quota-title">账号详情</h2>
-        <p id="quota-desc" class="dialog-sub">每日额度按成本微元（1 元 = 1,000,000 微元）计算，保存后在下一次模型请求生效。</p>
+        <p id="quota-desc" class="dialog-sub">每日免费额度按积分计算，聊天与嵌入共用，保存后在下一次模型请求生效。</p>
       </div>
       <button type="button" class="icon-button" data-close="quota-dialog" aria-label="关闭">×</button>
     </header>
@@ -600,9 +600,9 @@
       </section>
 
       <section class="form-section">
-        <h3>每日共享额度覆盖</h3>
-        <label>每日共享额度（微元）
-          <input name="daily_micro_yuan" type="number" min="1" step="1" inputmode="numeric" placeholder="留空使用实例默认值" autocomplete="off">
+        <h3>每日免费积分覆盖</h3>
+        <label>每日免费积分
+          <input name="daily_points" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="留空使用实例默认值" autocomplete="off">
           <span class="field-hint">实例默认 <span id="quota-daily-default"></span>；<span id="quota-daily-preview"></span></span>
         </label>
         <label>备注

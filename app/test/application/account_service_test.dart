@@ -219,7 +219,7 @@ void main() {
       identifier: 'default@example.com',
       password: 'password123',
     );
-    expect((await defaultAccount.quota()).dailyMicroYuan, 80000);
+    expect((await defaultAccount.quota()).freePoints, 40);
     expect(
       (await defaultAccount.models()).map((model) => model.id),
       contains('zhixin-chat'),
@@ -244,10 +244,10 @@ void main() {
 
     server.embeddingUsedMicroYuan = 4000;
     final quota = await account.quota();
-    expect(quota.dailyMicroYuan, 80000);
-    expect(quota.embeddingUsedMicroYuan, 4000);
-    expect(quota.usedMicroYuan, 4000);
-    expect(quota.chatUsedMicroYuan, 0);
+    expect(quota.freePoints, 40);
+    expect(quota.embeddingUsedPoints, 2.0);
+    expect(quota.usedPoints, 2);
+    expect(quota.chatUsedPoints, 0);
   });
 
   test('旧版服务端不带 kind 时按聊天模型处理，不认识的用途跳过', () {
@@ -387,7 +387,7 @@ void main() {
     );
     server.expireAccess = true;
     final quota = await account.quota();
-    expect(quota.dailyMicroYuan, 80000);
+    expect(quota.freePoints, 40);
     final snapshot = await account.snapshot();
     expect(snapshot.signedIn, isTrue);
   });
@@ -403,7 +403,7 @@ void main() {
     server.dropNextRefreshResponse = true;
 
     final quota = await account.quota();
-    expect(quota.dailyMicroYuan, 80000);
+    expect(quota.freePoints, 40);
     expect(server.refreshRequests, hasLength(2));
     final first = server.refreshRequests[0];
     final retry = server.refreshRequests[1];
@@ -859,11 +859,7 @@ void main() {
       if (request.url.path == '/v1/me/model-quota-purchases') {
         if (request.method == 'GET') {
           return http.Response(
-            jsonEncode({
-              'balance_points': 0,
-              'balance_unavailable': true,
-              'micro_yuan_per_point': 2000,
-            }),
+            jsonEncode({'balance_points': 0, 'balance_unavailable': true}),
             200,
             headers: {'content-type': 'application/json'},
           );

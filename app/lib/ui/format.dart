@@ -39,27 +39,8 @@ String quotaDays(double days) {
   return _trimZero(days);
 }
 
-/// 整数加千位分隔；积分和回退展示的数量用它。
+/// 整数加千位分隔；积分数量用它。
 String groupDigits(int value) => _group(value);
-
-/// 把成本微元换算成积分，向上取整：服务端核销按同一口径取整（ADR-0068、ADR-0072）。
-///
-/// 比例缺失或不是正数时返回 0，调用方据此退回按微元显示。
-int quotaPoints(int microYuan, int? microYuanPerPoint) {
-  if (microYuan <= 0 || microYuanPerPoint == null || microYuanPerPoint <= 0) {
-    return 0;
-  }
-  return (microYuan + microYuanPerPoint - 1) ~/ microYuanPerPoint;
-}
-
-/// 把每日免费额度换算成积分，向下取整：额度只有凑满一整份积分才算数，向上取整会
-/// 和核销对不上。用量一侧仍按向上取整，见 [quotaPoints]。
-int freeQuotaPoints(int microYuan, int? microYuanPerPoint) {
-  if (microYuan <= 0 || microYuanPerPoint == null || microYuanPerPoint <= 0) {
-    return 0;
-  }
-  return microYuan ~/ microYuanPerPoint;
-}
 
 String _trimZero(double value) {
   final text = value.toStringAsFixed(1);

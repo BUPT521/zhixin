@@ -18,7 +18,7 @@ func TestPostgresQuotaSettleFailureIsCompensated(t *testing.T) {
 	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "settle@b.cn"); err != nil {
 		t.Fatalf("user: %v", err)
 	}
-	st.SetQuotaLimits(1000, 0)
+	st.SetQuotaLimits(1000, 0, 1)
 	const day = "2026-11-18"
 
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 600); err != nil || got != 600 {
@@ -67,7 +67,7 @@ func TestPostgresSettlementFailureSweepAndStaleReservations(t *testing.T) {
 	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "sweep@b.cn"); err != nil {
 		t.Fatalf("user: %v", err)
 	}
-	st.SetQuotaLimits(1000, 0)
+	st.SetQuotaLimits(1000, 0, 1)
 	const day = "2026-11-18"
 	const staleDay = "2026-11-10"
 

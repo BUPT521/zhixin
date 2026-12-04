@@ -70,28 +70,30 @@ WITH usage AS (
   SELECT user_id,
          SUM(cost_micro_yuan)::bigint AS settled_micro_yuan
   FROM llm_usage
-  WHERE day = $2::date
+  WHERE day = $3::date
   GROUP BY user_id
 ), charges AS (
   SELECT user_id,
          SUM(points) FILTER (WHERE status <> 'failed')::bigint AS applied,
          SUM(points) FILTER (WHERE status = 'succeeded')::bigint AS charged
   FROM nowpay_charge
-  WHERE day = $2::date AND user_id IS NOT NULL
+  WHERE day = $3::date AND user_id IS NOT NULL
   GROUP BY user_id
 )
 SELECT usage.user_id, usage.settled_micro_yuan,
-       COALESCE(quota.daily_micro_yuan, $1::bigint)::bigint AS daily_micro_yuan,
+       COALESCE(quota.daily_points * $1::bigint,
+                $2::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
        COALESCE(charges.charged, 0)::bigint AS charged
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
-WHERE quota.daily_micro_yuan IS NOT NULL OR $1::bigint > 0
+WHERE quota.daily_points IS NOT NULL OR $2::bigint > 0
 ORDER BY usage.user_id
 `
 
 type DailyChargeReconciliationParams struct {
+	MicroYuanPerPoint     int64
 	DefaultDailyMicroYuan int64
 	Day                   pgtype.Date
 }
@@ -106,7 +108,7 @@ type DailyChargeReconciliationRow struct {
 
 // 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
 func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyChargeReconciliationParams) ([]DailyChargeReconciliationRow, error) {
-	rows, err := q.db.Query(ctx, dailyChargeReconciliation, arg.DefaultDailyMicroYuan, arg.Day)
+	rows, err := q.db.Query(ctx, dailyChargeReconciliation, arg.MicroYuanPerPoint, arg.DefaultDailyMicroYuan, arg.Day)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +214,7 @@ const deleteTerminalCharges = `-- name: DeleteTerminalCharges :execrows
 DELETE FROM nowpay_charge
 WHERE id IN (
   SELECT nowpay_charge.id FROM nowpay_charge
-  WHERE nowpay_charge.status IN ('succeeded', 'failed', 'abandoned')
+  WHERE nowpay_charge.status IN ('succeeded', 'failed', 'abandoned', 'waived')
     AND nowpay_charge.updated_at < $1
   ORDER BY nowpay_charge.updated_at
   LIMIT $2
@@ -224,8 +226,9 @@ type DeleteTerminalChargesParams struct {
 	MaxRows int32
 }
 
-// 保留期：终态（succeeded/failed/abandoned）超过 180 天的核销流水分批删除。pending
-// 与 processing 不删，它们还没有结论；abandoned 已经不再重试，按终态一起清理。
+// 保留期：终态（succeeded/failed/abandoned/waived）超过 180 天的核销流水分批删除。
+// pending 与 processing 不删，它们还没有结论；abandoned 已经不再重试、waived 从不
+// 发送，按终态一起清理。
 func (q *Queries) DeleteTerminalCharges(ctx context.Context, arg DeleteTerminalChargesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteTerminalCharges, arg.Before, arg.MaxRows)
 	if err != nil {
@@ -296,6 +299,33 @@ func (q *Queries) InsertPurchaseLink(ctx context.Context, arg InsertPurchaseLink
 		arg.State,
 		arg.PurchaseUrl,
 		arg.ExpiresAt,
+	)
+	return err
+}
+
+const insertWaivedCharge = `-- name: InsertWaivedCharge :exec
+INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, note)
+VALUES ($1, $2, $3::date, $4, $5,
+        'waived', '可用积分不足，按规则免扣')
+`
+
+type InsertWaivedChargeParams struct {
+	ID            string
+	UserID        pgtype.Text
+	Day           pgtype.Date
+	Points        int64
+	CostMicroYuan int64
+}
+
+// 免扣记录（ADR-0104）：应扣积分超过可用积分时，不够的部分直接落成终态 waived，
+// 不发给即刻收。它计入当天已申请量，之后的结算与补查不会再为同一段用量申请。
+func (q *Queries) InsertWaivedCharge(ctx context.Context, arg InsertWaivedChargeParams) error {
+	_, err := q.db.Exec(ctx, insertWaivedCharge,
+		arg.ID,
+		arg.UserID,
+		arg.Day,
+		arg.Points,
+		arg.CostMicroYuan,
 	)
 	return err
 }

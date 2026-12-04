@@ -38,7 +38,6 @@ void main() {
     QuotaPurchaseLink? latest,
   }) => QuotaPurchaseOverview(
     balancePoints: balance,
-    microYuanPerPoint: 2000,
     product: product,
     latestPurchase: latest,
   );

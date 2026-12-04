@@ -370,12 +370,13 @@ CREATE TABLE install_active (
   PRIMARY KEY (install_hash, day)
 );
 
--- 按账号调整每日模型额度：没有行或者对应列为空时用 ZHIXIN_LLM_DAILY_MICRO_YUAN。
+-- 按账号调整每日免费积分：没有行或者 daily_points 为空时用 ZHIXIN_LLM_DAILY_FREE_POINTS。
+-- 单位是积分，额度判定时乘积分面值折成成本微元（docs/积分规则.md 第 2 条、ADR-0104）。
 -- 管理后台的账号管理页读写这张表，下一次模型请求生效，不重启服务；后台不可用时
--- 仍可直接改库（ADR-0072、ADR-0078）。
+-- 仍可直接改库（ADR-0078）。
 CREATE TABLE llm_quota (
   user_id          TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
-  daily_micro_yuan BIGINT CHECK (daily_micro_yuan > 0),
+  daily_points     BIGINT CHECK (daily_points > 0 AND daily_points <= 1000000),
   note             TEXT NOT NULL DEFAULT '',
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -398,6 +399,10 @@ CREATE TABLE llm_quota (
 -- 被最老的一批挤掉。attempts 超过上限的流水落成 abandoned，不再重试；它不记 failed，
 -- 因为 failed 不计入当天已申请量，下一次结算会按差额重新申请，可能重复扣款。abandoned
 -- 在本地按“已经申请”处理，保留期与 failed、succeeded 一样按更新时间清理。
+--
+-- waived 是免扣记录（ADR-0104）：结算之后应扣的积分超过可用积分时，可用的那部分照常
+-- 核销，不够的部分写一行 waived，不发给即刻收、不占可用积分，只计入当天已申请量，
+-- 之后充值也不会把它再扣一次（docs/积分规则.md 第 7 条）。
 CREATE TABLE nowpay_charge (
   id              TEXT PRIMARY KEY,
   user_id         TEXT REFERENCES app_user(id) ON DELETE SET NULL,
@@ -405,7 +410,7 @@ CREATE TABLE nowpay_charge (
   points          BIGINT NOT NULL CHECK (points > 0),
   cost_micro_yuan BIGINT NOT NULL CHECK (cost_micro_yuan > 0),
   status          TEXT NOT NULL DEFAULT 'pending'
-                  CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'abandoned')),
+                  CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'abandoned', 'waived')),
   note            TEXT NOT NULL DEFAULT '',
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),

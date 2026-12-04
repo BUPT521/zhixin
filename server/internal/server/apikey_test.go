@@ -14,7 +14,9 @@ import (
 // 验证”的门槛跟账号共用，撤销之后立即失效，删号时一并消失。
 func TestAPIKeyScopeRevocationAndSharedQuota(t *testing.T) {
 	provider, _ := fakeProvider(t)
-	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	// 面值设为 1 微元一分，额度接口按积分报的用量与结算的成本微元相同，便于逐微元核对。
+	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken,
+		"ZHIXIN_MICRO_YUAN_PER_POINT": "1", "ZHIXIN_LLM_DAILY_FREE_POINTS": "80000"})
 	h.configureModel(provider.URL+"/v1", "zhixin-chat")
 	token := h.signUp("apikey@b.cn")
 
@@ -58,7 +60,7 @@ func TestAPIKeyScopeRevocationAndSharedQuota(t *testing.T) {
 		t.Fatalf("chat with key: %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	h.json("GET", "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 3 {
@@ -141,7 +143,9 @@ func TestAPIKeyFailuresAppearInKeyUsage(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	// 面值设为 1 微元一分，额度接口按积分报的用量与结算的成本微元相同，便于逐微元核对。
+	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken,
+		"ZHIXIN_MICRO_YUAN_PER_POINT": "1", "ZHIXIN_LLM_DAILY_FREE_POINTS": "80000"})
 	h.configureModel(upstream.URL+"/v1", "zhixin-chat")
 	token := h.signUp("apikey-fails@b.cn")
 
@@ -168,7 +172,7 @@ func TestAPIKeyFailuresAppearInKeyUsage(t *testing.T) {
 
 	// 失败不扣额度。
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	h.json("GET", "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 0 {

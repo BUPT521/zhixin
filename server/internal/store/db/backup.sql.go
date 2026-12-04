@@ -12,7 +12,7 @@ import (
 )
 
 const accountQuotasByUsers = `-- name: AccountQuotasByUsers :many
-SELECT user_id, daily_micro_yuan, note, updated_at
+SELECT user_id, daily_points, note, updated_at
 FROM llm_quota
 WHERE user_id = ANY($1::text[])
 `
@@ -29,7 +29,7 @@ func (q *Queries) AccountQuotasByUsers(ctx context.Context, userIds []string) ([
 		var i LlmQuotum
 		if err := rows.Scan(
 			&i.UserID,
-			&i.DailyMicroYuan,
+			&i.DailyPoints,
 			&i.Note,
 			&i.UpdatedAt,
 		); err != nil {
@@ -190,17 +190,17 @@ func (q *Queries) InsertBackup(ctx context.Context, arg InsertBackupParams) erro
 }
 
 const lLMQuotaOverride = `-- name: LLMQuotaOverride :one
-SELECT daily_micro_yuan
+SELECT daily_points
 FROM llm_quota
 WHERE user_id = $1
 `
 
-// 按账号调整的每日额度；没有行或者对应列为空时用配置的默认值。
+// 按账号调整的每日免费积分；没有行或者对应列为空时用配置的默认值。
 func (q *Queries) LLMQuotaOverride(ctx context.Context, userID string) (pgtype.Int8, error) {
 	row := q.db.QueryRow(ctx, lLMQuotaOverride, userID)
-	var daily_micro_yuan pgtype.Int8
-	err := row.Scan(&daily_micro_yuan)
-	return daily_micro_yuan, err
+	var daily_points pgtype.Int8
+	err := row.Scan(&daily_points)
+	return daily_points, err
 }
 
 const listAllBackups = `-- name: ListAllBackups :many
@@ -338,27 +338,27 @@ func (q *Queries) TrimBackups(ctx context.Context, arg TrimBackupsParams) ([]str
 }
 
 const upsertAccountQuota = `-- name: UpsertAccountQuota :exec
-INSERT INTO llm_quota (user_id, daily_micro_yuan, note, updated_at)
+INSERT INTO llm_quota (user_id, daily_points, note, updated_at)
 VALUES (
   $1, $2,
   $3, now()
 )
 ON CONFLICT (user_id) DO UPDATE SET
-  daily_micro_yuan = EXCLUDED.daily_micro_yuan,
+  daily_points = EXCLUDED.daily_points,
   note = EXCLUDED.note,
   updated_at = now()
 `
 
 type UpsertAccountQuotaParams struct {
-	UserID         string
-	DailyMicroYuan pgtype.Int8
-	Note           string
+	UserID      string
+	DailyPoints pgtype.Int8
+	Note        string
 }
 
 // 管理后台整体替换一个账号的覆盖值；额度与备注都为空时调用方先删除这一行，不写
 // 一条没有意义的记录。updated_at 在更新分支同样推进，页面据此看出最近一次保存。
 func (q *Queries) UpsertAccountQuota(ctx context.Context, arg UpsertAccountQuotaParams) error {
-	_, err := q.db.Exec(ctx, upsertAccountQuota, arg.UserID, arg.DailyMicroYuan, arg.Note)
+	_, err := q.db.Exec(ctx, upsertAccountQuota, arg.UserID, arg.DailyPoints, arg.Note)
 	return err
 }
 

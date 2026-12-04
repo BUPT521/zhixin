@@ -11,7 +11,11 @@ let accountQuotaAccount = null;
 let accountDeleteAccount = null;
 let accountSearchTimer;
 
-const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 微元（${formatCostYuan(value)}）` : '不限');
+// 与服务端 config.MaxDailyFreePoints 一致。
+const MAX_DAILY_POINTS = 1000000;
+
+// 每日免费额度按积分配置与显示（docs/积分规则.md 第 2 条），0 表示不限。
+const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 积分` : '不限');
 
 function accountIdentities(account) {
   return account.identities.map((identity) => identity.identifier).filter(Boolean);
@@ -28,7 +32,7 @@ function accountVerified(account) {
 
 function accountRow(account) {
   const quota = account.quota;
-  const hasOverride = quota.daily_micro_yuan_override != null;
+  const hasOverride = quota.daily_points_override != null;
   return el('tr', {},
     el('td', { class: 'account-cell', 'data-label': '账号' },
       el('div', { class: 'account-email' }, account.identities.length ? accountLabel(account) : '（没有登录方式）'),
@@ -39,9 +43,9 @@ function accountRow(account) {
         accountVerified(account) ? '已验证' : '未验证'),
     ),
     el('td', { 'data-label': '注册时间' }, moment(account.created_at) || '—'),
-    el('td', { class: 'account-quota', 'data-label': '每日额度' },
+    el('td', { class: 'account-quota', 'data-label': '每日免费积分' },
       el('div', {},
-        accountLimitText(quota.daily_micro_yuan),
+        accountLimitText(quota.daily_points),
         hasOverride ? el('span', { class: 'quota-tag' }, '已调整') : el('span', { class: 'quota-tag default' }, '默认'),
       ),
       quota.note ? el('div', { class: 'sub' }, quota.note) : null,
@@ -155,6 +159,7 @@ const pointChargeStatus = {
   succeeded: ['已核销', 'ok'],
   failed: ['失败', 'bad'],
   abandoned: ['不再补查', 'muted'],
+  waived: ['免扣', 'muted'],
 };
 
 function renderAccountPoints(points) {
@@ -188,21 +193,21 @@ function renderAccountPoints(points) {
 
 function updateQuotaPreview() {
   const form = $('#quota-form');
-  const raw = form.elements.daily_micro_yuan.value.trim();
+  const raw = form.elements.daily_points.value.trim();
   const preview = $('#quota-daily-preview');
   if (!raw) {
     preview.textContent = '留空表示恢复实例默认值';
     return;
   }
   const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n < 1) {
-    preview.textContent = '请输入大于 0 的整数';
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_DAILY_POINTS) {
+    preview.textContent = `请输入 1 到 ${number.format(MAX_DAILY_POINTS)} 的整数`;
     return;
   }
-  preview.textContent = `约合 ${formatCostYuan(n)} / 天`;
+  preview.textContent = `每天 ${number.format(n)} 积分`;
 }
 
-$('#quota-form').elements.daily_micro_yuan.addEventListener('input', updateQuotaPreview);
+$('#quota-form').elements.daily_points.addEventListener('input', updateQuotaPreview);
 
 async function openQuota(account) {
   detailRequest?.abort();
@@ -214,7 +219,7 @@ async function openQuota(account) {
     accountQuotaAccount = detail;
     const form = $('#quota-form');
     form.reset();
-    form.elements.daily_micro_yuan.value = detail.quota.daily_micro_yuan_override ?? '';
+    form.elements.daily_points.value = detail.quota.daily_points_override ?? '';
     form.elements.note.value = detail.quota.note || '';
     $('#quota-account').textContent = `${accountLabel(detail)}（${detail.id}）`;
     $('#quota-usage-day').textContent = detail.usage?.day || '';
@@ -225,11 +230,11 @@ async function openQuota(account) {
     const embMicro = detail.usage?.embedding_micro_yuan || 0;
     $('#quota-chat-used').textContent = `${number.format(chatMicro)} 微元（${formatCostYuan(chatMicro)}）`;
     $('#quota-embedding-used').textContent = `${number.format(embMicro)} 微元（${formatCostYuan(embMicro)}）`;
-    $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_micro_yuan);
+    $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_points);
     $('#quota-updated').textContent = detail.quota.updated_at ? '最近保存 ' + moment(detail.quota.updated_at) : '';
     updateQuotaPreview();
     renderAccountPoints(detail.points);
-    $('#quota-reset').disabled = detail.quota.daily_micro_yuan_override == null && !detail.quota.note;
+    $('#quota-reset').disabled = detail.quota.daily_points_override == null && !detail.quota.note;
     clearError('quota-error');
     markClean(form);
     $('#quota-dialog').showModal();
@@ -246,7 +251,9 @@ function quotaInput(form, name) {
   const raw = form.elements[name].value.trim();
   if (!raw) return null;
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error('每日额度必须是大于 0 的整数，留空表示使用默认值。');
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_DAILY_POINTS) {
+    throw new Error(`每日免费积分必须是 1 到 ${number.format(MAX_DAILY_POINTS)} 的整数，留空表示使用默认值。`);
+  }
   return value;
 }
 
@@ -256,7 +263,7 @@ $('#quota-form').addEventListener('submit', async (event) => {
   const form = event.currentTarget;
   let daily;
   try {
-    daily = quotaInput(form, 'daily_micro_yuan');
+    daily = quotaInput(form, 'daily_points');
   } catch (err) {
     showError('quota-error', err.message);
     return;
@@ -264,7 +271,7 @@ $('#quota-form').addEventListener('submit', async (event) => {
   const note = form.elements.note.value.trim();
   await runSave($('#quota-save'), async () => {
     const saved = await api('PUT', '/accounts/' + encodeURIComponent(accountQuotaAccount.id) + '/quota',
-      { daily_micro_yuan: daily, note });
+      { daily_points: daily, note });
     const index = state.accounts.findIndex((item) => item.id === saved.id);
     if (index >= 0) state.accounts[index] = saved;
     renderAccounts();

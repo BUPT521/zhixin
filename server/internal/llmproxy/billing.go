@@ -104,3 +104,38 @@ func costFromTerms(terms ...[2]int64) int64 {
 	}
 	return total.Int64()
 }
+
+// PointsToMicroYuan 把积分折成成本微元，perPoint 是积分面值；面值没有配置（测试与
+// 内存联调）时按 1 计。调用方保证积分不超过 config.MaxDailyFreePoints 这一量级，
+// 乘积不会溢出。
+func PointsToMicroYuan(points, perPoint int64) int64 {
+	if perPoint <= 0 {
+		perPoint = 1
+	}
+	return points * perPoint
+}
+
+// MicroYuanToPoints 把成本微元折成整积分，向上取整：不足一分的用量也占一分，与
+// 核销按当天累计向上取整同一方向（docs/积分规则.md 第 5 条）。
+func MicroYuanToPoints(microYuan, perPoint int64) int64 {
+	if microYuan <= 0 {
+		return 0
+	}
+	if perPoint <= 0 {
+		perPoint = 1
+	}
+	return (microYuan + perPoint - 1) / perPoint
+}
+
+// MicroYuanToTenthPoints 把成本微元折成积分并四舍五入到一位小数，供按用途分列的
+// 用量展示：两类各自取整之后相加会与合计对不上，保留一位小数时误差看不出来。
+func MicroYuanToTenthPoints(microYuan, perPoint int64) float64 {
+	if microYuan <= 0 {
+		return 0
+	}
+	if perPoint <= 0 {
+		perPoint = 1
+	}
+	tenths := (microYuan*10 + perPoint/2) / perPoint
+	return float64(tenths) / 10
+}

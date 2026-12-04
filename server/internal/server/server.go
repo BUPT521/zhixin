@@ -97,7 +97,7 @@ func MemoryStores(cfg config.Config, log *slog.Logger) Stores {
 		Blobs:     blobStore,
 		Quota:     quotaStore,
 		Usage:     llmproxy.NewMemoryUsage(),
-		payments:  nowpay.NewDisabledHandler(log, cfg.RateLimitKeys, cfg.LLM.MicroYuanPerPoint),
+		payments:  nowpay.NewDisabledHandler(log, cfg.RateLimitKeys),
 		Catalog:   llmproxy.NewMemoryCatalog(),
 		Cache:     cacheStore,
 		Feedback:  feedback.NewMemoryStore(),
@@ -130,9 +130,9 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 		if err := db.CheckNowPaySchema(checkCtx); err != nil {
 			return Stores{}, err
 		}
-		payments = nowpay.NewHandler(client, db, db, cfg.NowPay.CallbackURL, log, cfg.RateLimitKeys, cfg.LLM.MicroYuanPerPoint)
+		payments = nowpay.NewHandler(client, db, db, cfg.NowPay.CallbackURL, log, cfg.RateLimitKeys)
 	} else {
-		payments = nowpay.NewDisabledHandler(log, cfg.RateLimitKeys, cfg.LLM.MicroYuanPerPoint)
+		payments = nowpay.NewDisabledHandler(log, cfg.RateLimitKeys)
 	}
 	// PostgreSQL owns metadata, while backups, attachments and the embedding
 	// pool share the object store for their bytes. Account deletion must remove
@@ -353,7 +353,7 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 		payments: st.payments,
 		llmAdmin: llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
 		accounts: accountadmin.New(st.Auth, st.Quota, st.Quota, st.Quota, authSvc.DeleteAccountByID,
-			cfg.LLM.DailyMicroYuan, cfg.Location, log, cfg.MaxJSONBytes),
+			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
 		feedback:            feedbackHandler,
 		feedbackAdmin:       feedbackadmin.New(st.Feedback, log),
 		release:             release.NewHandler(cfg.Releases),

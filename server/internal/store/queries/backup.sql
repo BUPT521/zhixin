@@ -80,22 +80,22 @@ ON CONFLICT (user_id, day, kind, api_key_id)
 DO UPDATE SET
   reserved_micro_yuan = llm_usage.reserved_micro_yuan + EXCLUDED.reserved_micro_yuan;
 
--- 按账号调整的每日额度；没有行或者对应列为空时用配置的默认值。
+-- 按账号调整的每日免费积分；没有行或者对应列为空时用配置的默认值。
 -- name: LLMQuotaOverride :one
-SELECT daily_micro_yuan
+SELECT daily_points
 FROM llm_quota
 WHERE user_id = sqlc.arg(user_id);
 
 -- 管理后台整体替换一个账号的覆盖值；额度与备注都为空时调用方先删除这一行，不写
 -- 一条没有意义的记录。updated_at 在更新分支同样推进，页面据此看出最近一次保存。
 -- name: UpsertAccountQuota :exec
-INSERT INTO llm_quota (user_id, daily_micro_yuan, note, updated_at)
+INSERT INTO llm_quota (user_id, daily_points, note, updated_at)
 VALUES (
-  sqlc.arg(user_id), sqlc.narg(daily_micro_yuan),
+  sqlc.arg(user_id), sqlc.narg(daily_points),
   sqlc.arg(note), now()
 )
 ON CONFLICT (user_id) DO UPDATE SET
-  daily_micro_yuan = EXCLUDED.daily_micro_yuan,
+  daily_points = EXCLUDED.daily_points,
   note = EXCLUDED.note,
   updated_at = now();
 
@@ -105,6 +105,6 @@ WHERE user_id = sqlc.arg(user_id);
 
 -- 管理后台的账号列表一次读回一页账号的覆盖行，避免逐账号查询。
 -- name: AccountQuotasByUsers :many
-SELECT user_id, daily_micro_yuan, note, updated_at
+SELECT user_id, daily_points, note, updated_at
 FROM llm_quota
 WHERE user_id = ANY(sqlc.arg(user_ids)::text[]);

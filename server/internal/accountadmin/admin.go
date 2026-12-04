@@ -9,6 +9,7 @@ package accountadmin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/adminlist"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/deref"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
@@ -45,11 +47,12 @@ type AccountStore interface {
 
 // Admin 承载 /admin/v1/accounts 下的处理器。
 type Admin struct {
-	accounts     AccountStore
-	quota        llmproxy.Quota
-	quotaAdmin   llmproxy.QuotaAdmin
-	points       llmproxy.Points
-	delete       func(ctx context.Context, userID string) error
+	accounts   AccountStore
+	quota      llmproxy.Quota
+	quotaAdmin llmproxy.QuotaAdmin
+	points     llmproxy.Points
+	delete     func(ctx context.Context, userID string) error
+	// dailyDefault 是实例默认的每日免费积分，后台只按积分显示与调整额度。
 	dailyDefault int64
 	loc          *time.Location
 	now          func() time.Time
@@ -189,11 +192,12 @@ func (a *Admin) PutQuota(w http.ResponseWriter, r *http.Request, id string) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "note is too long")
 		return
 	}
-	if in.DailyMicroYuan != nil && *in.DailyMicroYuan < 1 {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "daily_micro_yuan: at least 1, or null for the instance default")
+	if in.DailyPoints != nil && (*in.DailyPoints < 1 || *in.DailyPoints > config.MaxDailyFreePoints) {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+			fmt.Sprintf("daily_points: 1 to %d, or null for the instance default", config.MaxDailyFreePoints))
 		return
 	}
-	if err := a.quotaAdmin.SetQuotaOverride(r.Context(), id, in.DailyMicroYuan, note); err != nil {
+	if err := a.quotaAdmin.SetQuotaOverride(r.Context(), id, in.DailyPoints, note); err != nil {
 		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
@@ -343,13 +347,13 @@ func (a *Admin) accountView(record auth.AccountRecord, override llmproxy.QuotaOv
 		})
 	}
 	quota := api.AdminAccountQuota{
-		DailyMicroYuan:        effectiveLimit(override.DailyMicroYuan, a.dailyDefault),
-		DefaultDailyMicroYuan: a.dailyDefault,
-		Note:                  override.Note,
+		DailyPoints:        effectiveLimit(override.DailyPoints, a.dailyDefault),
+		DefaultDailyPoints: a.dailyDefault,
+		Note:               override.Note,
 	}
-	if override.DailyMicroYuan != nil {
-		value := *override.DailyMicroYuan
-		quota.DailyMicroYuanOverride = &value
+	if override.DailyPoints != nil {
+		value := *override.DailyPoints
+		quota.DailyPointsOverride = &value
 	}
 	if !override.UpdatedAt.IsZero() {
 		updated := override.UpdatedAt

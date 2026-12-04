@@ -16,8 +16,9 @@ import (
 // Reserve，转发结束后按提供方返回的 usage 结算。预留让同时发起的请求在同一个
 // 额度上互相看得见，结算再按实际成本多退少补。
 //
-// DailyLimit 读取按账号调整过的每日额度；没有覆盖行时返回 ok=false，由代理用
-// 实例默认的共享额度。管理员在 llm_quota 表里调整，见 server/README。
+// DailyLimit 读取按账号调整过的每日免费额度，覆盖值按积分保存，返回时已经乘积分
+// 面值折成成本微元；没有覆盖行时返回 ok=false，由代理用实例默认的共享额度。
+// 管理员在后台或 llm_quota 表里调整，见 server/README。
 type Quota interface {
 	// Used 返回已结算成本微元；kind 为空时返回两类合计。
 	Used(ctx context.Context, userID, day string, kind Kind) (int64, error)
@@ -48,7 +49,7 @@ type QuotaAdmin interface {
 	// QuotaOverrides 批量读取管理后台用到的额度覆盖行。它只返回有覆盖的账号，
 	// 没有出现说明这一类额度走实例默认值；一次读回一页账号，避免逐行查询。
 	QuotaOverrides(ctx context.Context, userIDs []string) (map[string]QuotaOverride, error)
-	// SetQuotaOverride 整体替换账号的共享额度覆盖值。额度与备注都为空时删除覆盖行。
+	// SetQuotaOverride 整体替换账号的每日免费积分覆盖值。额度与备注都为空时删除覆盖行。
 	SetQuotaOverride(ctx context.Context, userID string, daily *int64, note string) error
 	// ClearQuotaOverride 删除覆盖行，这个账号回到实例默认额度。
 	ClearQuotaOverride(ctx context.Context, userID string) error
@@ -77,12 +78,13 @@ type QuotaStore interface {
 	Points
 }
 
-// QuotaOverride 是管理后台看到的一个账号额度覆盖行。指针为空表示这一项没有
-// 单独调整过，实际放行时用配置的默认额度；UpdatedAt 为零值表示没有这一行。
+// QuotaOverride 是管理后台看到的一个账号额度覆盖行，DailyPoints 以积分计。指针为空
+// 表示这一项没有单独调整过，实际放行时用配置的默认免费积分；UpdatedAt 为零值表示
+// 没有这一行。
 type QuotaOverride struct {
-	DailyMicroYuan *int64
-	Note           string
-	UpdatedAt      time.Time
+	DailyPoints *int64
+	Note        string
+	UpdatedAt   time.Time
 }
 
 // SettleAttempt 是这次结算对应的尝试与它的结果。失败的尝试按 ADR-0070 记 0，
@@ -164,8 +166,11 @@ func (e *QuotaExceededError) Is(target error) bool { return target == ErrQuotaEx
 // quotaLimits 是配额实现接收上限的约定：默认每日额度与实例预算只有配置一处
 // 来源，NewHandler 装配时注入给实现，Reserve 用它做原子比较。内存与 PostgreSQL
 // 两种实现都实现了这个方法。
+//
+// microYuanPerPoint 是积分面值：按账号调整的额度以积分保存，实现读出之后乘它折成
+// 成本微元再参与判定（docs/积分规则.md 第 2 条）。
 type quotaLimits interface {
-	SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan int64)
+	SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint int64)
 }
 
 // memoryUsageKey matches the dimensions of an llm_usage row.
@@ -184,7 +189,7 @@ type MemoryQuota struct {
 	mu         sync.Mutex
 	usage      map[memoryUsageKey]memoryUsageRow
 	keysByUser func(context.Context, string) ([]auth.APIKey, error)
-	// limits 是管理后台调整过的额度覆盖值；quotaNotes 与 quotaUpdated 跟着覆盖行
+	// limits 是管理后台调整过的免费积分覆盖值；quotaNotes 与 quotaUpdated 跟着覆盖行
 	// 一起保存，供后台列表显示备注与保存时间。
 	limits       map[string]int64
 	quotaNotes   map[string]string
@@ -196,6 +201,8 @@ type MemoryQuota struct {
 	// 由 NewHandler 装配时注入；小于等于 0 表示不限。
 	dailyMicroYuan    int64
 	instanceMicroYuan int64
+	// microYuanPerPoint 是积分面值，用来把积分覆盖值折成微元；没有注入时按 1。
+	microYuanPerPoint int64
 }
 
 var _ QuotaStore = (*MemoryQuota)(nil)
@@ -210,12 +217,19 @@ func NewMemoryQuota() *MemoryQuota {
 	}
 }
 
-// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）；由 NewHandler 在装配时调用。
-func (m *MemoryQuota) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan int64) {
+// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）以及积分面值；由
+// NewHandler 在装配时调用。
+func (m *MemoryQuota) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dailyMicroYuan = dailyMicroYuan
 	m.instanceMicroYuan = instanceDailyMicroYuan
+	m.microYuanPerPoint = microYuanPerPoint
+}
+
+// pointsToMicroYuanLocked 把按积分保存的覆盖值折成成本微元。调用方必须持有 m.mu。
+func (m *MemoryQuota) pointsToMicroYuanLocked(points int64) int64 {
+	return PointsToMicroYuan(points, m.microYuanPerPoint)
 }
 
 // Used 返回已经结算的成本微元，不包含在途预留：展示与核销用这一份。
@@ -351,29 +365,32 @@ func InstanceDelta(reserved, actual, freeRemaining int64, limited bool) int64 {
 // accountLimitLocked 返回账号当天的额度：覆盖值优先，其次配置的默认值；都没有
 // 时 ok 为 false，表示不限额度。调用方必须持有 m.mu。
 func (m *MemoryQuota) accountLimitLocked(userID string) (int64, bool) {
-	if limit, ok := m.limits[userID]; ok {
-		return limit, true
+	if points, ok := m.limits[userID]; ok {
+		return m.pointsToMicroYuanLocked(points), true
 	}
 	limit := m.dailyMicroYuan
 	return limit, limit > 0
 }
 
-// SetDailyLimit 调整一个账号的每日额度（微元），供本地联调与测试使用；生产上改
+// SetDailyLimit 调整一个账号的每日免费积分，供本地联调与测试使用；生产上改
 // llm_quota 表。它只写额度值，不走管理后台的保存流程，所以在这里补上
 // quotaUpdated：QuotaOverride 用 UpdatedAt 的零值表示没有这一行，有额度覆盖却
 // 没有保存时间会让后台把这一行当成不存在。
-func (m *MemoryQuota) SetDailyLimit(userID string, microYuan int64) {
+func (m *MemoryQuota) SetDailyLimit(userID string, points int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.limits[userID] = microYuan
+	m.limits[userID] = points
 	m.quotaUpdated[userID] = time.Now().UTC()
 }
 
 func (m *MemoryQuota) DailyLimit(_ context.Context, userID string) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	limit, ok := m.limits[userID]
-	return limit, ok, nil
+	points, ok := m.limits[userID]
+	if !ok {
+		return 0, false, nil
+	}
+	return m.pointsToMicroYuanLocked(points), true, nil
 }
 
 // QuotaOverrides 汇总这一批账号里调整过的额度；没有覆盖的账号不出现在结果里。
@@ -386,7 +403,7 @@ func (m *MemoryQuota) QuotaOverrides(_ context.Context, userIDs []string) (map[s
 		found := false
 		if limit, ok := m.limits[userID]; ok {
 			value := limit
-			override.DailyMicroYuan = &value
+			override.DailyPoints = &value
 			found = true
 		}
 		if note, ok := m.quotaNotes[userID]; ok {

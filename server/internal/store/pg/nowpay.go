@@ -136,11 +136,13 @@ func (s *Store) RefreshPoints(ctx context.Context, userID string) (bool, error) 
 // ReservePoints 在一个事务里比较当天已申请的积分再决定写不写流水。账号的积分
 // 余额跨日通用，所以同一账号的核销申请按账号串行，包括跨日结算。
 //
-// 余额副本也在同一个事务与同一把锁里读，按 pointBudgetFor 算出的应申请积分收口
-// 申请量（ADR-0073）：应扣量由当天累计超额用量与积分折算比例算出，再减去已经申请
-// 的积分、按可用积分截断。可用积分为零时不写流水、不调用即刻收；差额大于可用积分
-// 时只申请可用积分的那一部分，差额等余额补上之后的下一次结算再算。没有副本时按
-// 当天尚未申请的差额核销。
+// 应扣量由当天累计超额用量与积分面值算出，再减去当天已经申请的积分（含免扣），
+// 见 pointBudgetFor。余额副本也在同一个事务与同一把锁里读：副本已知时，可用积分
+// 覆盖的部分写一条待核销流水，不够的部分写一条 waived 免扣记录，不追扣（ADR-0104、
+// docs/积分规则.md 第 7 条）；免扣记录计入当天已申请量，之后用户充值，结算与补查
+// 也不会再为同一段用量申请。可用积分为零时只写免扣记录，不调用即刻收。没有副本时
+// 不知道可用积分，按当天尚未申请的差额整额申请；即刻收以余额不足拒绝之后流水记
+// failed、安排一次余额查询，下一次结算或待办补查按查到的余额重新收口。
 func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay.Charge, bool, error) {
 	if charge.CostMicroYuan <= 0 || charge.UserID == "" || charge.ID == "" {
 		return nowpay.Charge{}, false, nil
@@ -168,27 +170,45 @@ func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay
 	if err != nil {
 		return nowpay.Charge{}, false, err
 	}
-	// available 为负表示副本未知，按整额申请处理。
-	available := int64(-1)
+	perPoint := s.nowpay.MicroYuanPerPoint()
+	// owed 是当天还没有申请的差额，不按余额截断；points 是这次真正发给即刻收的部分。
+	owed := pointBudgetFor(charge.CostMicroYuan, ledger.applied, -1, perPoint).Due
+	points := owed
 	if ledger.balanceKnown {
-		available = ledger.available()
+		points = pointBudgetFor(charge.CostMicroYuan, ledger.applied, ledger.available(), perPoint).Due
 	}
-	points := pointBudgetFor(charge.CostMicroYuan, ledger.applied, available, s.nowpay.MicroYuanPerPoint()).Due
-	if points <= 0 {
+	if waived := owed - points; waived > 0 {
+		if err := q.InsertWaivedCharge(ctx, db.InsertWaivedChargeParams{
+			ID: waivedChargeID(charge.ID), UserID: text(charge.UserID), Day: date,
+			Points: waived, CostMicroYuan: charge.CostMicroYuan,
+		}); err != nil {
+			return nowpay.Charge{}, false, fmt.Errorf("pg: 写入积分免扣记录失败: %w", err)
+		}
+	}
+	if points > 0 {
+		charge.Points = points
+		if err := q.InsertCharge(ctx, db.InsertChargeParams{
+			ID: charge.ID, UserID: text(charge.UserID), Day: date,
+			Points: charge.Points, CostMicroYuan: charge.CostMicroYuan,
+		}); err != nil {
+			return nowpay.Charge{}, false, fmt.Errorf("pg: 写入积分核销流水失败: %w", err)
+		}
+	}
+	if owed <= 0 {
 		return nowpay.Charge{}, false, nil
-	}
-	charge.Points = points
-	if err := q.InsertCharge(ctx, db.InsertChargeParams{
-		ID: charge.ID, UserID: text(charge.UserID), Day: date,
-		Points: charge.Points, CostMicroYuan: charge.CostMicroYuan,
-	}); err != nil {
-		return nowpay.Charge{}, false, fmt.Errorf("pg: 写入积分核销流水失败: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nowpay.Charge{}, false, fmt.Errorf("pg: 提交积分核销流水失败: %w", err)
 	}
+	if points <= 0 {
+		return nowpay.Charge{}, false, nil
+	}
 	return charge, true, nil
 }
+
+// waivedChargeID 由同一次申请的流水号派生免扣记录的编号。免扣记录不发给即刻收，
+// 编号只需在本地唯一；带上原流水号便于对账时把两行对上。
+func waivedChargeID(chargeID string) string { return "waive_" + chargeID }
 
 // ClaimCharge 认领一笔核销流水：把 claimed_at 推到当前时刻，只有这笔流水仍是
 // pending、且上一次认领已经超过租约时才成功。状态保持 pending 而不是 processing：
@@ -336,7 +356,7 @@ func (s *Store) DailyChargeReconciliation(ctx context.Context, day string) ([]no
 		return nil, err
 	}
 	rows, err := s.q.DailyChargeReconciliation(ctx, db.DailyChargeReconciliationParams{
-		Day: date, DefaultDailyMicroYuan: s.dailyMicroYuan,
+		Day: date, DefaultDailyMicroYuan: s.dailyMicroYuan, MicroYuanPerPoint: max(1, s.microYuanPerPoint),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("pg: 读取账号核销对账失败: %w", err)

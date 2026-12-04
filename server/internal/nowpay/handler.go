@@ -75,10 +75,6 @@ type Handler struct {
 	limit     *ratelimit.Limiter
 	global    *ratelimit.Limiter
 
-	// microYuanPerPoint 是一个积分覆盖的成本微元，概览接口原样返回，供客户端把
-	// 积分折算展示；比例只有配置一处来源，由 config.Load 校验为正数。
-	microYuanPerPoint int64
-
 	// capability 是商品收费能力的进程内缓存：概览页每次打开都查一次商品没有意义，
 	// 六十秒内复用上一次的结果；购买入口直接查实时状态，不读这份缓存。
 	capMu        sync.Mutex
@@ -91,24 +87,22 @@ type Handler struct {
 const capabilityTTL = time.Minute
 
 // NewHandler 装配三个接口。client 为空表示没有配置即刻收商品，接口只返回空余额。
-// microYuanPerPoint 由调用方传入已经校验过的配置值，这里不再设默认值，避免配置与
-// 核销各按一套比例。
+// 接口只说积分，不带积分面值：面值是服务端内部的成本口径（docs/积分规则.md 第 10 条）。
 func NewHandler(client *Client, purchases PurchaseStore, balances BalanceStore, callback string,
-	log *slog.Logger, rateKeys int, microYuanPerPoint int64) *Handler {
+	log *slog.Logger, rateKeys int) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Handler{
 		client: client, purchases: purchases, balances: balances, callback: callback, log: log,
-		limit:             ratelimit.New(0.5, 6, 15*time.Minute, rateKeys),
-		global:            ratelimit.NewGlobal(ratelimit.Limit{PerSecond: 12, Burst: 24}),
-		microYuanPerPoint: microYuanPerPoint,
+		limit:  ratelimit.New(0.5, 6, 15*time.Minute, rateKeys),
+		global: ratelimit.NewGlobal(ratelimit.Limit{PerSecond: 12, Burst: 24}),
 	}
 }
 
 // NewDisabledHandler serves the purchase API for instances without a product.
-func NewDisabledHandler(log *slog.Logger, rateKeys int, microYuanPerPoint int64) *Handler {
-	return NewHandler(nil, nil, nil, "", log, rateKeys, microYuanPerPoint)
+func NewDisabledHandler(log *slog.Logger, rateKeys int) *Handler {
+	return NewHandler(nil, nil, nil, "", log, rateKeys)
 }
 
 // Overview 返回商品收费能力与积分余额。商品查询成功就带上状态，客户端
@@ -116,7 +110,7 @@ func NewDisabledHandler(log *slog.Logger, rateKeys int, microYuanPerPoint int64)
 // 让整页 503，而是返回商品信息并标记 balance_unavailable，客户端提示暂时查不到余额。
 func (h *Handler) Overview(w http.ResponseWriter, r *http.Request) {
 	principal := auth.MustPrincipal(r.Context())
-	view := api.QuotaPurchaseOverview{MicroYuanPerPoint: h.microYuanPerPoint}
+	view := api.QuotaPurchaseOverview{}
 	if h.client == nil || !principal.ContactVerified {
 		httpx.WriteJSON(w, http.StatusOK, view)
 		return

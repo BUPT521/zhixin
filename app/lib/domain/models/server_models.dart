@@ -651,53 +651,45 @@ class BackupDownload {
   final String? declaredSha256;
 }
 
-/// 今天的共享额度和已结算用量。
+/// 今天的共享额度和已结算用量，一律按积分表示：服务端已经按面值折好，客户端不再
+/// 换算（docs/积分规则.md 第 10 条）。
 class ServerQuota {
   const ServerQuota({
     required this.day,
-    required this.usedMicroYuan,
-    required this.dailyMicroYuan,
-    this.embeddingUsedMicroYuan = 0,
-    this.microYuanPerPoint,
+    required this.usedPoints,
+    required this.freePoints,
+    this.chatUsedPoints = 0,
+    this.embeddingUsedPoints = 0,
     this.chargedPoints,
     this.remainingPoints,
   });
 
   factory ServerQuota.fromJson(Map<String, Object?> json) => ServerQuota(
     day: json['day'] as String? ?? '',
-    usedMicroYuan: (json['used_micro_yuan'] as num?)?.toInt() ?? 0,
-    dailyMicroYuan: (json['daily_micro_yuan'] as num?)?.toInt() ?? 0,
-    embeddingUsedMicroYuan:
-        (json['embedding_used_micro_yuan'] as num?)?.toInt() ?? 0,
-    microYuanPerPoint: _ratio(json['micro_yuan_per_point']),
+    usedPoints: (json['used_points'] as num?)?.toInt() ?? 0,
+    freePoints: (json['free_points'] as num?)?.toInt() ?? 0,
+    chatUsedPoints: (json['chat_used_points'] as num?)?.toDouble() ?? 0,
+    embeddingUsedPoints:
+        (json['embedding_used_points'] as num?)?.toDouble() ?? 0,
     // 没有开通收款时服务端不回这两项，界面不显示积分那一行。
     chargedPoints: _points(json['charged_points']),
     remainingPoints: _points(json['remaining_points']),
   );
-
-  /// 比例缺失或不是正数时按缺失处理，界面退回按微元显示，不显示成 0 积分。
-  static int? _ratio(Object? value) {
-    final number = (value as num?)?.toInt();
-    return number != null && number > 0 ? number : null;
-  }
 
   /// 积分字段缺失或为 null 时按未开通收款处理；0 是有效值。
   static int? _points(Object? value) => (value as num?)?.toInt();
 
   final String day;
 
-  /// 两类模型的当日已用合计与每日共享额度，按成本微元计；界面按 [microYuanPerPoint] 折成积分。
-  /// 已用不含还在途的请求，服务端结算之后才算进来。
-  final int usedMicroYuan;
-  final int dailyMicroYuan;
+  /// 聊天与嵌入当天已结算用量的合计，向上取整到整积分；不含还在途的请求。
+  final int usedPoints;
 
-  /// 嵌入当天已结算的成本微元。
-  final int embeddingUsedMicroYuan;
+  /// 聊天与嵌入共用的每日免费积分；0 表示不限。
+  final int freePoints;
 
-  int get chatUsedMicroYuan => usedMicroYuan - embeddingUsedMicroYuan;
-
-  /// 一个积分覆盖的成本微元数；缺失时为 null，这时界面退回按微元显示。
-  final int? microYuanPerPoint;
+  /// 两类用量各自折成的积分，保留一位小数，用来看出哪类请求占用了额度。
+  final double chatUsedPoints;
+  final double embeddingUsedPoints;
 
   /// 当天已经核销成功的积分与余额副本里还可以使用的积分；没有开通收款时为 null。
   final int? chargedPoints;

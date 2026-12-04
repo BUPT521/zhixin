@@ -4,20 +4,19 @@ import 'package:zhixin/ui/quota_text.dart';
 void main() {
   test('分开显示两种模型的已结算积分', () {
     expect(
-      modelUsageText(
-        chatMicroYuan: 2400,
-        embeddingMicroYuan: 1400,
-        microYuanPerPoint: 2000,
-      ),
+      modelUsageText(chatPoints: 1.2, embeddingPoints: 0.7),
       '聊天 1.2 分 · 嵌入 0.7 分',
+    );
+    expect(
+      modelUsageText(chatPoints: 0, embeddingPoints: 12),
+      '聊天 0.0 分 · 嵌入 12.0 分',
     );
   });
 
-  test('缺少折算比例时退回成本微元', () {
-    expect(
-      modelUsageText(chatMicroYuan: 12345, embeddingMicroYuan: 6789),
-      '聊天 12,345 · 嵌入 6,789 微元',
-    );
+  test('每日免费额度为 0 时说明不限', () {
+    expect(freeQuotaText(40), '每日免费额度 40 积分');
+    expect(freeQuotaText(1000), '每日免费额度 1,000 积分');
+    expect(freeQuotaText(0), '每日免费额度不限');
   });
 
   test('积分当日视图写明今天已扣多少、还剩多少', () {

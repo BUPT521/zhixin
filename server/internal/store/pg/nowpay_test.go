@@ -40,7 +40,7 @@ func TestPostgresDailyChargeReconciliation(t *testing.T) {
 	st.dailyMicroYuan = 10000
 	if _, err := st.pool.Exec(ctx, `
 INSERT INTO app_user (id, password_hash) VALUES ('u1', 'hash'), ('u2', 'hash');
-INSERT INTO llm_quota (user_id, daily_micro_yuan) VALUES ('u1', 5000);
+INSERT INTO llm_quota (user_id, daily_points) VALUES ('u1', 5000);
 INSERT INTO llm_usage (user_id, day, kind, api_key_id, cost_micro_yuan, reserved_micro_yuan) VALUES
   ('u1', '2026-11-26', 'chat', '', 13000, 900000),
   ('u1', '2026-11-26', 'embedding', 'key-a', 7500, 0),
@@ -133,7 +133,7 @@ func TestPostgresReserveAllowsPointsBeyondTheFreeAllowance(t *testing.T) {
 	recorder := &fakeRecorder{perPoint: 1000}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 100); err != nil || got != 100 {
 		t.Fatalf("免费额度内的预留应为 100，得到 %d %v", got, err)
@@ -185,7 +185,7 @@ func TestPostgresReserveCountsChargesAndUnbilledTokens(t *testing.T) {
 	const day = "2026-11-25"
 	enablePaidQuota(t, st)
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 
 	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
@@ -224,7 +224,7 @@ func TestPostgresReserveRefreshesAStaleBalanceCopy(t *testing.T) {
 	recorder := &fakeRecorder{perPoint: 1000}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 2, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestPostgresChargePayUsesSettledUsageOnly(t *testing.T) {
 	recorder := &fakeRecorder{perPoint: 1000}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 10, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestPostgresPointsMatchTheAmountThatCanBeReleased(t *testing.T) {
 	const day = "2026-11-25"
 	enablePaidQuota(t, st)
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}
@@ -456,7 +456,7 @@ func TestPostgresPointsAccountForPartialReservationsAndCappedCharges(t *testing.
 	const day = "2026-11-25"
 	enablePaidQuota(t, st)
 	st.SetNowPay(&fakeRecorder{perPoint: 1000})
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 1, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}
@@ -489,15 +489,18 @@ func TestPostgresPointsAccountForPartialReservationsAndCappedCharges(t *testing.
 	if err := st.SaveBalance(ctx, "u1", 2, confirmedAt); err != nil {
 		t.Fatalf("save replenished balance: %v", err)
 	}
+	// 不追扣（ADR-0104）：余额只够一分，应扣三分里另外两分写成免扣。补充到两分之后，
+	// 这两分不会被当天已经免扣的用量占用，整积分照常显示；当天已申请的三分覆盖到
+	// 3,000，已用的 2,400 之外还有 600 的零头，所以一共能再预留 2,600。
 	points, err = st.Points(ctx, "u1", day)
-	if err != nil || points.Charged != 1 || !points.RemainingKnown || points.Remaining != 0 {
-		t.Fatalf("两分余额已被未覆盖的 1,400 成本微元部分占用: %+v %v", points, err)
+	if err != nil || points.Charged != 1 || !points.RemainingKnown || points.Remaining != 2 {
+		t.Fatalf("补充的两分不应被已经免扣的用量占用: %+v %v", points, err)
 	}
-	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 601); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
-		t.Fatalf("截断的流水只覆盖实际申请的一分，得到 %v", err)
+	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 2601); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
+		t.Fatalf("只能再放行 2,600 成本微元，得到 %v", err)
 	}
-	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 600); err != nil || got != 600 {
-		t.Fatalf("补充余额后应能预留 600 成本微元，得到 %d %v", got, err)
+	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 2600); err != nil || got != 2600 {
+		t.Fatalf("补充余额后应能预留 2,600 成本微元，得到 %d %v", got, err)
 	}
 }
 
@@ -607,9 +610,10 @@ func TestPostgresSaveBalanceClampsNegative(t *testing.T) {
 	}
 }
 
-// TestPostgresReservePointsCapsAtTheBalanceCopy 守住核销侧按可用积分收口：副本五
-// 积分、应扣二十积分时只写五积分；同一天再申请时副本已经被这笔流水占满，不再写
-// 新流水（ADR-0073）。
+// TestPostgresReservePointsCapsAtTheBalanceCopy 守住核销侧按可用积分收口与不追扣：
+// 副本五积分、应扣二十积分时核销五积分，其余十五积分写成免扣记录；同一天再申请时
+// 差额已经被核销与免扣覆盖，不再写流水；之后余额补到一百积分，同一段用量也不会再
+// 扣一次（ADR-0073、ADR-0104）。
 func TestPostgresReservePointsCapsAtTheBalanceCopy(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -632,6 +636,29 @@ func TestPostgresReservePointsCapsAtTheBalanceCopy(t *testing.T) {
 		ID: "nc_2", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
 	}); err != nil || ok {
 		t.Fatalf("副本已被占满时不该再写流水: %v %v", ok, err)
+	}
+	var waived int64
+	if err := st.pool.QueryRow(ctx,
+		`SELECT COALESCE(sum(points), 0) FROM nowpay_charge WHERE user_id = 'u1' AND status = 'waived'`).Scan(&waived); err != nil {
+		t.Fatalf("sum waived: %v", err)
+	}
+	if waived != 15 {
+		t.Fatalf("不够的十五积分应写成免扣，得到 %d", waived)
+	}
+	if err := st.SaveBalance(ctx, "u1", 100, time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("top up: %v", err)
+	}
+	if _, ok, err := st.ReservePoints(ctx, nowpay.Charge{
+		ID: "nc_3", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 20000,
+	}); err != nil || ok {
+		t.Fatalf("充值之后不追扣已经免扣的用量: %v %v", ok, err)
+	}
+	// 当天之后的新增用量照常核销：累计二十一积分，只补新增的一积分。
+	charge, ok, err = st.ReservePoints(ctx, nowpay.Charge{
+		ID: "nc_4", UserID: "u1", Day: "2026-11-25", CostMicroYuan: 21000,
+	})
+	if err != nil || !ok || charge.Points != 1 {
+		t.Fatalf("新增用量只申请新增的一积分: %+v %v %v", charge, ok, err)
 	}
 }
 
@@ -721,7 +748,7 @@ func TestPostgresReservePointsKeepsApplyingAfterTheDayTotalExceedsTheCopy(t *tes
 	}
 	var total int64
 	if err := st.pool.QueryRow(ctx,
-		`SELECT COALESCE(sum(points), 0) FROM nowpay_charge WHERE user_id = 'u1'`).Scan(&total); err != nil {
+		`SELECT COALESCE(sum(points), 0) FROM nowpay_charge WHERE user_id = 'u1' AND status <> 'waived'`).Scan(&total); err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if total != 5 {
@@ -804,8 +831,8 @@ func TestPostgresReservePointsWithoutBalanceCopyChargesInFull(t *testing.T) {
 	}
 }
 
-// TestPostgresReservePointsZeroCopyWritesNothing 守住副本为零时的跳过：不写流水，
-// 也不留下一个注定失败的核销（ADR-0073）。
+// TestPostgresReservePointsZeroCopyWritesNothing 守住副本为零时的跳过：不写待核销
+// 流水，也不留下一个注定失败的核销；应扣的二十积分整笔写成免扣（ADR-0073、ADR-0104）。
 func TestPostgresReservePointsZeroCopyWritesNothing(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -823,13 +850,14 @@ func TestPostgresReservePointsZeroCopyWritesNothing(t *testing.T) {
 	}); err != nil || ok {
 		t.Fatalf("副本为零时不该写流水: %v %v", ok, err)
 	}
-	var count int64
+	var count, waived int64
 	if err := st.pool.QueryRow(ctx,
-		`SELECT count(*) FROM nowpay_charge WHERE user_id = 'u1'`).Scan(&count); err != nil {
+		`SELECT count(*) FILTER (WHERE status <> 'waived'), COALESCE(sum(points) FILTER (WHERE status = 'waived'), 0)
+		 FROM nowpay_charge WHERE user_id = 'u1'`).Scan(&count, &waived); err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	if count != 0 {
-		t.Fatalf("副本为零时不该留下流水，实际 %d 条", count)
+	if count != 0 || waived != 20 {
+		t.Fatalf("副本为零时只留免扣记录，实际待核销 %d 条、免扣 %d 积分", count, waived)
 	}
 }
 
@@ -842,7 +870,7 @@ func TestPostgresConcurrentReserveAndSettleKeepTheInstanceLedger(t *testing.T) {
 		t.Fatalf("user: %v", err)
 	}
 	const day = "2026-11-25"
-	st.SetQuotaLimits(1_000_000, 1000)
+	st.SetQuotaLimits(1_000_000, 1000, 1)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -878,7 +906,7 @@ func TestPostgresRequiresBalanceTableForPaidQuota(t *testing.T) {
 		t.Fatalf("启用收款时缺余额副本表应拒绝启动: %v", err)
 	}
 	const day = "2026-11-25"
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
 		t.Fatalf("缺表时写副本应跳过而不是报错: %v", err)
 	}
@@ -902,7 +930,7 @@ func TestPostgresReserveReportsSyncingWhileTheCopyIsMissing(t *testing.T) {
 	recorder := &fakeRecorder{perPoint: 1000}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 
 	var quota *llmproxy.QuotaExceededError
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 150); !errors.As(err, &quota) ||
@@ -930,7 +958,7 @@ func TestPostgresReserveReportsSyncingForAStaleCopy(t *testing.T) {
 	recorder := &fakeRecorder{perPoint: 1000}
 	enablePaidQuota(t, st)
 	st.SetNowPay(recorder)
-	st.SetQuotaLimits(100, 0)
+	st.SetQuotaLimits(100, 0, 1)
 	if err := st.SaveBalance(ctx, "u1", 1, time.Now()); err != nil {
 		t.Fatalf("save balance: %v", err)
 	}

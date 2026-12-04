@@ -11,6 +11,13 @@ WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date;
 INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan)
 VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(day)::date, sqlc.arg(points), sqlc.arg(cost_micro_yuan));
 
+-- 免扣记录（ADR-0104）：应扣积分超过可用积分时，不够的部分直接落成终态 waived，
+-- 不发给即刻收。它计入当天已申请量，之后的结算与补查不会再为同一段用量申请。
+-- name: InsertWaivedCharge :exec
+INSERT INTO nowpay_charge (id, user_id, day, points, cost_micro_yuan, status, note)
+VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(day)::date, sqlc.arg(points), sqlc.arg(cost_micro_yuan),
+        'waived', '可用积分不足，按规则免扣');
+
 -- 发送核销之前的本地认领（ADR-0088）：只有 status 仍是 pending、并且 claimed_at
 -- 为空或者上一次认领已经超过租约时才成功。状态保持 pending：认领之后进程可能退出，
 -- 请求根本没有发出去，processing 只能按请求号查结果，查不到就一直停在那里。
@@ -89,13 +96,14 @@ WHERE out_request_no IN (
   LIMIT sqlc.arg(max_rows)
 );
 
--- 保留期：终态（succeeded/failed/abandoned）超过 180 天的核销流水分批删除。pending
--- 与 processing 不删，它们还没有结论；abandoned 已经不再重试，按终态一起清理。
+-- 保留期：终态（succeeded/failed/abandoned/waived）超过 180 天的核销流水分批删除。
+-- pending 与 processing 不删，它们还没有结论；abandoned 已经不再重试、waived 从不
+-- 发送，按终态一起清理。
 -- name: DeleteTerminalCharges :execrows
 DELETE FROM nowpay_charge
 WHERE id IN (
   SELECT nowpay_charge.id FROM nowpay_charge
-  WHERE nowpay_charge.status IN ('succeeded', 'failed', 'abandoned')
+  WHERE nowpay_charge.status IN ('succeeded', 'failed', 'abandoned', 'waived')
     AND nowpay_charge.updated_at < sqlc.arg(before)
   ORDER BY nowpay_charge.updated_at
   LIMIT sqlc.arg(max_rows)
@@ -122,13 +130,14 @@ WITH usage AS (
   GROUP BY user_id
 )
 SELECT usage.user_id, usage.settled_micro_yuan,
-       COALESCE(quota.daily_micro_yuan, sqlc.arg(default_daily_micro_yuan)::bigint)::bigint AS daily_micro_yuan,
+       COALESCE(quota.daily_points * sqlc.arg(micro_yuan_per_point)::bigint,
+                sqlc.arg(default_daily_micro_yuan)::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
        COALESCE(charges.charged, 0)::bigint AS charged
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
-WHERE quota.daily_micro_yuan IS NOT NULL OR sqlc.arg(default_daily_micro_yuan)::bigint > 0
+WHERE quota.daily_points IS NOT NULL OR sqlc.arg(default_daily_micro_yuan)::bigint > 0
 ORDER BY usage.user_id;
 
 -- 落核销状态并返回这次的确认时刻。终态行的 updated_at 就是确认时间，核销成功之后

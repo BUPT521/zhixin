@@ -50,6 +50,7 @@ const (
 	Pending    AdminPointChargeStatus = "pending"
 	Processing AdminPointChargeStatus = "processing"
 	Succeeded  AdminPointChargeStatus = "succeeded"
+	Waived     AdminPointChargeStatus = "waived"
 )
 
 // Valid indicates whether the value is a known member of the AdminPointChargeStatus enum.
@@ -64,6 +65,8 @@ func (e AdminPointChargeStatus) Valid() bool {
 	case Processing:
 		return true
 	case Succeeded:
+		return true
+	case Waived:
 		return true
 	default:
 		return false
@@ -478,14 +481,14 @@ type AdminAccountPoints struct {
 
 // AdminAccountQuota 一个账号的模型额度：覆盖值与最终生效值。没有覆盖值时覆盖项省略，表示这一项用实例默认值
 type AdminAccountQuota struct {
-	// DailyMicroYuan 聊天与嵌入共用的生效每日额度，单位微元
-	DailyMicroYuan int64 `json:"daily_micro_yuan"`
+	// DailyPoints 聊天与嵌入共用的生效每日免费积分
+	DailyPoints int64 `json:"daily_points"`
 
-	// DailyMicroYuanOverride 为这个账号调整的每日共享额度（微元）；没有覆盖时省略
-	DailyMicroYuanOverride *int64 `json:"daily_micro_yuan_override,omitempty"`
+	// DailyPointsOverride 为这个账号调整的每日免费积分；没有覆盖时省略
+	DailyPointsOverride *int64 `json:"daily_points_override,omitempty"`
 
-	// DefaultDailyMicroYuan 实例配置的默认每日额度，单位微元
-	DefaultDailyMicroYuan int64 `json:"default_daily_micro_yuan"`
+	// DefaultDailyPoints 实例配置的默认每日免费积分（ZHIXIN_LLM_DAILY_FREE_POINTS）
+	DefaultDailyPoints int64 `json:"default_daily_points"`
 
 	// Note 覆盖行的备注，没有覆盖时为空字符串
 	Note string `json:"note"`
@@ -692,14 +695,16 @@ type AdminPointCharge struct {
 	Id string `json:"id"`
 
 	// Points 这次申请的积分
-	Points int64                  `json:"points"`
+	Points int64 `json:"points"`
+
+	// Status waived 是可用积分不够时按规则免扣的部分，不发给即刻收，见 docs/积分规则.md 第 7 条
 	Status AdminPointChargeStatus `json:"status"`
 
 	// UpdatedAt 终态行的确认时间
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// AdminPointChargeStatus defines model for AdminPointCharge.Status.
+// AdminPointChargeStatus waived 是可用积分不够时按规则免扣的部分，不发给即刻收，见 docs/积分规则.md 第 7 条
 type AdminPointChargeStatus string
 
 // AdminProbe defines model for AdminProbe.
@@ -774,8 +779,8 @@ type AdminProviderList struct {
 
 // AdminQuotaInput 整体替换一个账号的额度覆盖值；省略或为 null 的项回到实例默认值
 type AdminQuotaInput struct {
-	// DailyMicroYuan 聊天与嵌入的每日共享额度（微元）；null 表示用实例默认值
-	DailyMicroYuan *int64 `json:"daily_micro_yuan,omitempty"`
+	// DailyPoints 聊天与嵌入共用的每日免费积分；null 表示用实例默认值
+	DailyPoints *int64 `json:"daily_points,omitempty"`
 
 	// Note 备注，例如调整原因
 	Note *string `json:"note,omitempty"`
@@ -1249,29 +1254,29 @@ type Identity struct {
 // IdentityKind 登录方式的种类；表结构的 check 约束与这里一致
 type IdentityKind string
 
-// LLMQuota defines model for LLMQuota.
+// LLMQuota 账号当天的模型额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
 type LLMQuota struct {
 	// ChargedPoints 当天已经核销成功的积分；没有开通收款时为 null。开通收款之后即使余额副本
 	// 还没有建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
 	ChargedPoints *int64 `json:"charged_points,omitempty"`
 
-	// DailyMicroYuan 聊天和嵌入共用的每日免费额度，单位微元
-	DailyMicroYuan int64              `json:"daily_micro_yuan"`
+	// ChatUsedPoints 聊天当天已结算用量折成的积分，保留一位小数
+	ChatUsedPoints float64            `json:"chat_used_points"`
 	Day            openapi_types.Date `json:"day"`
 
-	// EmbeddingUsedMicroYuan 嵌入当天已结算的成本微元
-	EmbeddingUsedMicroYuan int64 `json:"embedding_used_micro_yuan"`
+	// EmbeddingUsedPoints 嵌入当天已结算用量折成的积分，保留一位小数
+	EmbeddingUsedPoints float64 `json:"embedding_used_points"`
 
-	// MicroYuanPerPoint 一个积分覆盖的成本微元；客户端按此比例把共享额度和用量换算成积分展示，见 ADR-0068、ADR-0072
-	MicroYuanPerPoint int64 `json:"micro_yuan_per_point"`
+	// FreePoints 聊天和嵌入共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
+	FreePoints int64 `json:"free_points"`
 
 	// RemainingPoints 余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
 	// 预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
 	// 或还没有余额副本时为 null，见 ADR-0073。
 	RemainingPoints *int64 `json:"remaining_points,omitempty"`
 
-	// UsedMicroYuan 聊天和嵌入当天已结算的成本微元合计，不含在途预留
-	UsedMicroYuan int64 `json:"used_micro_yuan"`
+	// UsedPoints 聊天和嵌入当天已结算用量的合计折成积分，向上取整；不含在途预留
+	UsedPoints int64 `json:"used_points"`
 }
 
 // Me defines model for Me.
@@ -1374,9 +1379,6 @@ type QuotaPurchaseOverview struct {
 	// 商品信息照常返回，客户端提示“暂时查不到余额”，见 ADR-0073。
 	BalanceUnavailable *bool              `json:"balance_unavailable,omitempty"`
 	LatestPurchase     *QuotaPurchaseLink `json:"latest_purchase,omitempty"`
-
-	// MicroYuanPerPoint 一个积分覆盖的成本微元（1 元 = 1000000 微元），客户端据此把积分与档位折算展示，见 ADR-0068、ADR-0072
-	MicroYuanPerPoint int64 `json:"micro_yuan_per_point"`
 
 	// Product 即刻收商品；服务未配置商品或账号未验证登录方式时整体省略，是否允许购买看 capability_status
 	Product *QuotaPurchaseProduct `json:"product,omitempty"`

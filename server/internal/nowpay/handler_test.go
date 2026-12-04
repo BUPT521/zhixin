@@ -131,7 +131,7 @@ func newTestHandler(client *Client, purchases *fakePurchases) *Handler {
 }
 
 func newTestHandlerWith(client *Client, purchases *fakePurchases, balances *fakeBalances) *Handler {
-	handler := NewHandler(client, purchases, balances, "", slog.New(slog.NewTextHandler(io.Discard, nil)), 8, 2000)
+	handler := NewHandler(client, purchases, balances, "", slog.New(slog.NewTextHandler(io.Discard, nil)), 8)
 	handler.limit, handler.global = ratelimit.Disabled(), ratelimit.Disabled()
 	return handler
 }
@@ -152,7 +152,7 @@ func decode[T any](t *testing.T, response *httptest.ResponseRecorder) T {
 	return value
 }
 
-func TestOverviewWithoutProductReturnsTheDefaultRatio(t *testing.T) {
+func TestOverviewWithoutProductReturnsNoProductOrPoints(t *testing.T) {
 	handler := newTestHandler(nil, &fakePurchases{})
 	response := httptest.NewRecorder()
 	handler.Overview(response, request(http.MethodGet, "/v1/me/model-quota-purchases", ""))
@@ -163,20 +163,8 @@ func TestOverviewWithoutProductReturnsTheDefaultRatio(t *testing.T) {
 	if view.Product != nil || view.BalancePoints != 0 {
 		t.Fatalf("未配置商品时不回商品与积分: %+v", view)
 	}
-	if view.MicroYuanPerPoint != 2000 {
-		t.Fatalf("未配置商品时仍按默认比例返回: %+v", view)
-	}
-}
-
-func TestOverviewReturnsTheConfiguredMicroYuanPerPoint(t *testing.T) {
-	handler := NewHandler(nil, &fakePurchases{}, &fakeBalances{}, "",
-		slog.New(slog.NewTextHandler(io.Discard, nil)), 8, 500)
-	handler.limit, handler.global = ratelimit.Disabled(), ratelimit.Disabled()
-	response := httptest.NewRecorder()
-	handler.Overview(response, request(http.MethodGet, "/v1/me/model-quota-purchases", ""))
-	view := decode[api.QuotaPurchaseOverview](t, response)
-	if view.MicroYuanPerPoint != 500 {
-		t.Fatalf("概览应原样返回配置的比例: %+v", view)
+	if strings.Contains(response.Body.String(), "micro_yuan") {
+		t.Fatalf("概览只说积分，不带积分面值: %s", response.Body.String())
 	}
 }
 

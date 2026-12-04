@@ -489,12 +489,9 @@ class _AccountCard extends StatelessWidget {
     if (quotaLoading) return '正在读取';
     final quota = this.quota;
     if (quota == null) return '暂时无法读取';
-    final ratio = quota.microYuanPerPoint;
-    if (ratio == null) {
-      return '${quota.usedMicroYuan} / ${quota.dailyMicroYuan} 微元';
-    }
-    return '${quotaPoints(quota.usedMicroYuan, ratio)} / '
-        '${freeQuotaPoints(quota.dailyMicroYuan, ratio)} 积分';
+    if (quota.freePoints <= 0) return '已用 ${groupDigits(quota.usedPoints)} 积分';
+    return '${groupDigits(quota.usedPoints)} / '
+        '${groupDigits(quota.freePoints)} 积分';
   }
 }
 

@@ -174,10 +174,13 @@ func (s *Store) Used(ctx context.Context, userID, day string, kind llmproxy.Kind
 }
 
 // DailyLimit 返回账号单独调整过的每日共享额度，未设置时由调用方使用默认值。
+// DailyLimit 返回按账号调整的每日免费额度，已经按积分面值折成成本微元。
 func (s *Store) DailyLimit(ctx context.Context, userID string) (int64, bool, error) {
-	return quotaOverride(ctx, s.q, userID)
+	points, ok, err := quotaOverride(ctx, s.q, userID)
+	return llmproxy.PointsToMicroYuan(points, s.microYuanPerPoint), ok, err
 }
 
+// quotaOverride 读出按账号调整的每日免费积分；没有行或者列为空时 ok 为 false。
 func quotaOverride(ctx context.Context, q *db.Queries, userID string) (int64, bool, error) {
 	limit, err := q.LLMQuotaOverride(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {

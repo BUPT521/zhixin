@@ -38,7 +38,7 @@ func TestHandlerDoesNotBillSourceRejections(t *testing.T) {
 		t.Fatalf("上游 502 应回 502，得到 %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 0 {
@@ -75,7 +75,7 @@ func TestHandlerBillsForwardedOutputWhenStreamBreaks(t *testing.T) {
 		t.Fatalf("中断前的内容应照常转发：%d %s", resp.StatusCode, body)
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 51 {
@@ -110,7 +110,7 @@ func TestHandlerBillsResponseEstimateWhenUsageMissing(t *testing.T) {
 		t.Fatalf("没有 usage 的响应仍应转发，得到 %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 52 {
@@ -137,7 +137,7 @@ func TestHandlerBillsDiscardedStreamResponse(t *testing.T) {
 		t.Fatalf("来源回 JSON 时应换到备用来源：%d %q，备用尝试 %d 次", resp.StatusCode, body, backupHits.Load())
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 35 {
@@ -166,7 +166,7 @@ func TestHandlerBillsDiscardedStreamResponseEstimate(t *testing.T) {
 		t.Fatalf("来源回 JSON 时应换到备用来源：%d %q，备用尝试 %d 次", resp.StatusCode, body, backupHits.Load())
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 57 {
@@ -192,7 +192,7 @@ func TestHandlerDoesNotBillStreamFaultPage(t *testing.T) {
 		t.Fatalf("来源回页面时应换到备用来源：%d %q，备用尝试 %d 次", resp.StatusCode, body, backupHits.Load())
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 5 {
@@ -233,7 +233,7 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 		t.Fatalf("图片按张数估算后应放行，得到 %d", code)
 	}
 	var quota struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 10 {
@@ -246,7 +246,7 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 func TestMemoryQuotaInstanceCountsFreePortionOnly(t *testing.T) {
 	ctx := context.Background()
 	q := NewMemoryQuota()
-	q.SetQuotaLimits(100, 1000)
+	q.SetQuotaLimits(100, 1000, 1)
 	const day = "2026-11-18"
 
 	if got, err := q.Reserve(ctx, "u1", day, KindChat, "", 100); err != nil || got != 100 {
@@ -344,8 +344,8 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 
 	// 按路由单价成本微元结算：聊天 402 微元 + 嵌入 500 微元，合计 902 微元。
 	var quota struct {
-		Used          int64 `json:"used_micro_yuan"`
-		EmbeddingUsed int64 `json:"embedding_used_micro_yuan"`
+		Used          int64 `json:"used_points"`
+		EmbeddingUsed int64 `json:"embedding_used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
 	if quota.Used != 902 || quota.EmbeddingUsed != 500 {
@@ -387,5 +387,32 @@ func TestHandlerRejectsUnpricedRoute(t *testing.T) {
 		"input": []any{map[string]any{"type": "message", "role": "user", "content": "hi"}},
 	}, nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("缺价路由不应参与转发，应回 503，得到 %d", code)
+	}
+}
+
+// TestPointConversions 守住对外按积分报数的取整方向：合计向上取整，与核销按当天
+// 累计向上取整同一方向；分用途保留一位小数；面值缺省时按 1（docs/积分规则.md）。
+func TestPointConversions(t *testing.T) {
+	for _, c := range []struct {
+		micro, perPoint, points int64
+		tenths                  float64
+	}{
+		{0, 2000, 0, 0},
+		{1, 2000, 1, 0},
+		{2000, 2000, 1, 1},
+		{2001, 2000, 2, 1},
+		{2900, 2000, 2, 1.5},
+		{80000, 2000, 40, 40},
+		{13, 0, 13, 13},
+	} {
+		if got := MicroYuanToPoints(c.micro, c.perPoint); got != c.points {
+			t.Errorf("MicroYuanToPoints(%d, %d) = %d，应为 %d", c.micro, c.perPoint, got, c.points)
+		}
+		if got := MicroYuanToTenthPoints(c.micro, c.perPoint); got != c.tenths {
+			t.Errorf("MicroYuanToTenthPoints(%d, %d) = %v，应为 %v", c.micro, c.perPoint, got, c.tenths)
+		}
+	}
+	if got := PointsToMicroYuan(40, 2000); got != 80000 {
+		t.Fatalf("40 分按 2000 微元一分应为 80000，得到 %d", got)
 	}
 }

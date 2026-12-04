@@ -189,9 +189,10 @@ func TestHandlerLLMProxy(t *testing.T) {
 		t.Fatalf("body not forwarded: %+v", gotBody)
 	}
 
+	// 测试配置没有设积分面值，按 1 微元一分折算，积分数与微元数相同。
 	var q struct {
-		Used  int64 `json:"used_micro_yuan"`
-		Daily int64 `json:"daily_micro_yuan"`
+		Used  int64 `json:"used_points"`
+		Daily int64 `json:"free_points"`
 	}
 	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 120 || q.Daily != cfg.DailyMicroYuan {
 		t.Fatalf("usage: %d %+v", code, q)
@@ -590,10 +591,10 @@ func TestHandlerQuotaOverride(t *testing.T) {
 	// 调高这个账号之后，同样的用量不再被拒。
 	quota.SetDailyLimit(tokens.UserID, 20000)
 	var q struct {
-		Used           int64 `json:"used_micro_yuan"`
-		DailyMicroYuan int64 `json:"daily_micro_yuan"`
+		Used       int64 `json:"used_points"`
+		FreePoints int64 `json:"free_points"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.DailyMicroYuan != 20000 || q.Used != 120 {
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.FreePoints != 20000 || q.Used != 120 {
 		t.Fatalf("额度接口应返回调整后的值：%d %+v", code, q)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, nil); code != http.StatusOK {
@@ -605,7 +606,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests {
 		t.Fatalf("调低之后应被拒，得到 %d", code)
 	}
-	if got, _ := p.Extra["daily_micro_yuan"].(float64); got != 100 {
+	if got, _ := p.Extra["free_points"].(float64); got != 100 {
 		t.Fatalf("被拒的额度应为调整后的 100，得到 %v", p.Extra)
 	}
 }
@@ -712,7 +713,7 @@ func TestChatFailsOverToNextSource(t *testing.T) {
 		t.Fatal("冷却中的来源不应先被尝试")
 	}
 	var used struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &used)
 	if used.Used != 4*7 {
@@ -1043,8 +1044,8 @@ func TestEmbeddingsSplitAndMerge(t *testing.T) {
 	}
 
 	var q struct {
-		Used    int64 `json:"used_micro_yuan"`
-		EmbUsed int64 `json:"embedding_used_micro_yuan"`
+		Used    int64 `json:"used_points"`
+		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
 	if q.Used != 15 || q.EmbUsed != 15 {
@@ -1195,8 +1196,8 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 		t.Fatalf("没有来源用量时响应里的 usage 应为 0：%+v", out.Usage)
 	}
 	var q struct {
-		Used    int64 `json:"used_micro_yuan"`
-		EmbUsed int64 `json:"embedding_used_micro_yuan"`
+		Used    int64 `json:"used_points"`
+		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
 	if q.Used != 0 || q.EmbUsed != 0 {
@@ -1256,8 +1257,8 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 				t.Fatalf("三批都失败时应回 502：%d %+v", code, p)
 			}
 			var q struct {
-				Used    int64 `json:"used_micro_yuan"`
-				EmbUsed int64 `json:"embedding_used_micro_yuan"`
+				Used    int64 `json:"used_points"`
+				EmbUsed int64 `json:"embedding_used_points"`
 			}
 			env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
 			if q.Used != 0 || q.EmbUsed != 0 {
@@ -1296,8 +1297,8 @@ func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	}
 	var quota api.LLMQuota
 	if code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota); code != http.StatusOK ||
-		quota.UsedMicroYuan != 12 || quota.EmbeddingUsedMicroYuan != 2 || quota.DailyMicroYuan != 13 {
-		t.Fatalf("共享合计应为聊天 10 加嵌入按 250000/1M 结算的 2 微元，得到 %d %+v", code, quota)
+		quota.UsedPoints != 12 || quota.EmbeddingUsedPoints != 2 || quota.ChatUsedPoints != 10 || quota.FreePoints != 13 {
+		t.Fatalf("共享合计应为聊天 10 加嵌入按 250000/1M 结算的 2 微元（面值按 1），得到 %d %+v", code, quota)
 	}
 	var p testutil.Problem
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, body, &p); code != http.StatusTooManyRequests || p.Extra["kind"] != "embedding" {
@@ -1624,7 +1625,7 @@ func TestHandlerSettlesActualUsage(t *testing.T) {
 		t.Fatalf("第一次请求应通过，得到 %d", code)
 	}
 	var q struct {
-		Used int64 `json:"used_micro_yuan"`
+		Used int64 `json:"used_points"`
 	}
 	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 300 {
 		t.Fatalf("应按实际用量 300 结算，得到 %d %+v", code, q)
@@ -1660,10 +1661,10 @@ func TestHandlerQuotaExceededBudget(t *testing.T) {
 		if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeQuotaExceeded) {
 			t.Fatalf("额度用完应回 429 quota_exceeded，得到 %d %+v", code, p)
 		}
-		if got, _ := p.Extra["used_micro_yuan"].(float64); got != 0 {
+		if got, _ := p.Extra["used_points"].(float64); got != 0 {
 			t.Fatalf("未转发的请求不应消耗额度，得到 %v", p.Extra)
 		}
-		if got, _ := p.Extra["daily_micro_yuan"].(float64); got != 10 {
+		if got, _ := p.Extra["free_points"].(float64); got != 10 {
 			t.Fatalf("extra 应带账号额度 10，得到 %v", p.Extra)
 		}
 	})
@@ -1687,11 +1688,11 @@ func TestHandlerQuotaExceededBudget(t *testing.T) {
 		if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeQuotaExceeded) {
 			t.Fatalf("实例预算用完应回 429 quota_exceeded，得到 %d %+v", code, p)
 		}
-		if got, _ := p.Extra["instance_used_micro_yuan"].(float64); got != 0 {
-			t.Fatalf("未转发的请求不应消耗实例预算，得到 %v", p.Extra)
+		if p.Extra["reason"] != string(QuotaReasonInstance) {
+			t.Fatalf("extra 应说明是实例预算用完，得到 %v", p.Extra)
 		}
-		if got, _ := p.Extra["instance_daily_micro_yuan"].(float64); got != 20 {
-			t.Fatalf("extra 应带实例预算 20，得到 %v", p.Extra)
+		if _, ok := p.Extra["instance_daily_micro_yuan"]; ok {
+			t.Fatalf("实例预算是运维口径，不写进给用户的响应：%v", p.Extra)
 		}
 	})
 }

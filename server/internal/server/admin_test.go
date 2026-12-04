@@ -481,7 +481,9 @@ func TestAdminTokenAndPage(t *testing.T) {
 
 func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 	provider, lastRequest := fakeProvider(t)
-	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	// 面值设为 1 微元一分，额度接口按积分报的用量与结算的成本微元相同，便于逐微元核对。
+	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken,
+		"ZHIXIN_MICRO_YUAN_PER_POINT": "1", "ZHIXIN_LLM_DAILY_FREE_POINTS": "80000"})
 	admin := func(method, path string, in, out any) int {
 		t.Helper()
 		return h.json(method, path, testAdminToken, in, out)
@@ -630,8 +632,8 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 		t.Fatalf("embeddings via admin route: %d %+v", code, emb)
 	}
 	var quota struct {
-		Used    int64 `json:"used_micro_yuan"`
-		EmbUsed int64 `json:"embedding_used_micro_yuan"`
+		Used    int64 `json:"used_points"`
+		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	h.json("GET", "/v1/llm/quota", user, nil, &quota)
 	if quota.Used != 13 || quota.EmbUsed != 10 {

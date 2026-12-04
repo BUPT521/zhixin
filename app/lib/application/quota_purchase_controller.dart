@@ -224,7 +224,6 @@ class QuotaPurchaseController {
     if (purchases != null) {
       _purchases = QuotaPurchaseOverview(
         balancePoints: balance.remaining,
-        microYuanPerPoint: purchases.microYuanPerPoint,
         product: purchases.product,
         latestPurchase: purchases.latestPurchase,
       );

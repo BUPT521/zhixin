@@ -24,26 +24,19 @@ extension _AccountSections on _AccountPageState {
     );
   }
 
-  /// 共享额度按积分显示：服务端报成本微元，折算比例由 `micro_yuan_per_point` 给出。
-  /// 缺失这一项时退回成本微元，避免把“不知道比例”显示成 0 积分。
+  /// 共享额度按积分显示，服务端已经折好，这里不再换算（docs/积分规则.md 第 10 条）。
   String _modelQuotaText() {
     final quota = _quota;
     if (quota == null) return '额度暂时无法读取';
-    final ratio = quota.microYuanPerPoint;
-    if (ratio == null) {
-      return '今日模型已用 ${groupDigits(quota.usedMicroYuan)} 微元 · '
-          '每日免费额度 ${groupDigits(quota.dailyMicroYuan)} 微元';
-    }
-    return '今日模型已用 ${quotaPoints(quota.usedMicroYuan, ratio)} 积分 · '
-        '每日免费额度 ${freeQuotaPoints(quota.dailyMicroYuan, ratio)} 积分';
+    return '今日模型已用 ${groupDigits(quota.usedPoints)} 积分 · '
+        '${freeQuotaText(quota.freePoints)}';
   }
 
   String _quotaDetailText() {
     final quota = _quota;
     if (quota == null) return '可以稍后重新进入这一页；备份与同步不受影响。';
-    final ratio = quota.microYuanPerPoint;
-    final scale = ratio == null ? '' : '用量按成本折算为积分并向上取整，';
-    return '$scale按 ${quota.day} 统计，重置时间以服务端时区为准。';
+    return '用量按实际成本折算为积分并向上取整，按 ${quota.day} 统计，'
+        '每天 0 点（北京时间）重置。';
   }
 
   Widget _content(BuildContext context) {
@@ -619,9 +612,8 @@ extension _AccountSections on _AccountPageState {
               if (_quota case final quota?)
                 Text(
                   modelUsageText(
-                    chatMicroYuan: quota.chatUsedMicroYuan,
-                    embeddingMicroYuan: quota.embeddingUsedMicroYuan,
-                    microYuanPerPoint: quota.microYuanPerPoint,
+                    chatPoints: quota.chatUsedPoints,
+                    embeddingPoints: quota.embeddingUsedPoints,
                   ),
                   style: theme.text.bodyMedium,
                 ),
@@ -647,7 +639,7 @@ extension _AccountSections on _AccountPageState {
           key: ValueKey((_snapshot!.serverBaseUrl, _snapshot!.session!.userId)),
           account: AppScope.of(context).accountServices.account,
           enabled: !_state.busy,
-          dailyMicroYuan: _quota?.dailyMicroYuan,
+          freePoints: _quota?.freePoints,
           onPaid: _load,
         ),
       SectionHeading(title: '账号与数据管理'),

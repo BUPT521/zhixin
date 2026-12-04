@@ -77,7 +77,7 @@ type Proxy struct {
 // points 负责账号页的积分视图；两种能力由装配处按消费方分别注入。
 func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points Points, loc *time.Location, log *slog.Logger) *Proxy {
 	if setter, ok := quota.(quotaLimits); ok {
-		setter.SetQuotaLimits(cfg.DailyMicroYuan, cfg.InstanceDailyMicroYuan)
+		setter.SetQuotaLimits(cfg.DailyMicroYuan, cfg.InstanceDailyMicroYuan, cfg.MicroYuanPerPoint)
 	}
 
 	// No overall client timeout: chat streams legitimately last minutes. The
@@ -205,29 +205,33 @@ func (p *Proxy) Models(w http.ResponseWriter, r *http.Request) {
 func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 	pr := auth.MustPrincipal(r.Context())
 	day := p.day()
-	// 比例只有配置一处来源，由 config.Load 校验为正数；这里不再兜底，避免两处
-	// 默认值各自变化之后客户端换算与核销对不上。
-	out := api.LLMQuota{
-		Day:               openapi_types.Date{Time: p.dayTime()},
-		MicroYuanPerPoint: p.cfg.MicroYuanPerPoint,
-	}
+	// 对外一律按积分：成本微元只在服务端内部与管理后台对账出现，客户端拿到的已经是
+	// 折好的积分，不再自己换算（docs/积分规则.md 第 10 条、ADR-0104）。面值只有配置
+	// 一处来源，由 config.Load 校验为正数。
+	perPoint := p.cfg.MicroYuanPerPoint
+	out := api.LLMQuota{Day: openapi_types.Date{Time: p.dayTime()}}
+	var used int64
 	for _, k := range []Kind{KindChat, KindEmbedding} {
-		used, err := p.quota.Used(r.Context(), pr.UserID, day, k)
+		kindUsed, err := p.quota.Used(r.Context(), pr.UserID, day, k)
 		if err != nil {
 			httpx.WriteInternal(w, r, p.log, err)
 			return
 		}
-		out.UsedMicroYuan += used
+		used += kindUsed
 		if k == KindEmbedding {
-			out.EmbeddingUsedMicroYuan = used
+			out.EmbeddingUsedPoints = MicroYuanToTenthPoints(kindUsed, perPoint)
+		} else {
+			out.ChatUsedPoints = MicroYuanToTenthPoints(kindUsed, perPoint)
 		}
 	}
+	out.UsedPoints = MicroYuanToPoints(used, perPoint)
 	limit, err := p.dailyLimit(r.Context(), pr.UserID)
 	if err != nil {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-	out.DailyMicroYuan = limit
+	// 免费额度由积分配置而来，是面值的整数倍，这里的除法不会丢掉零头。
+	out.FreePoints = limit / max(1, perPoint)
 	// 积分只在开通收款的实例上有：当天已核销多少、副本里还剩多少，账号页按这两个
 	// 数写“免费额度用完之后今天用了多少、还剩多少”（ADR-0069）。两个字段各按自己
 	// 的数据是否可用决定返回与否：副本缺失时已核销积分照常返回，不跟着一起变 null。
@@ -1215,8 +1219,9 @@ func (c cancelOnClose) Close() error {
 	return err
 }
 
-// writeQuotaExceeded 回 429 quota_exceeded，并带上当天的账号用量、账号额度、实例
-// 预算与用完的是哪一种额度：客户端按 reason 决定是引导购买积分还是只说稍后再试。
+// writeQuotaExceeded 回 429 quota_exceeded，并带上当天按积分计的已用量、免费额度与
+// 用完的是哪一种额度：客户端按 reason 决定是引导购买积分还是只说稍后再试。实例预算
+// 是运维口径，不写进给用户的响应（docs/积分规则.md 第 10 条）。
 func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userID, day string, kind Kind, reason QuotaReason) {
 	used, err := p.quota.Used(r.Context(), userID, day, "")
 	if err != nil {
@@ -1224,11 +1229,6 @@ func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userI
 		return
 	}
 	limit, err := p.dailyLimit(r.Context(), userID)
-	if err != nil {
-		httpx.WriteInternal(w, r, p.log, err)
-		return
-	}
-	instanceUsed, err := p.quota.InstanceUsed(r.Context(), day)
 	if err != nil {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
@@ -1244,13 +1244,11 @@ func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userI
 	}
 	httpx.WriteProblemExtra(w, r, http.StatusTooManyRequests, httpx.CodeQuotaExceeded, detail,
 		map[string]any{
-			"reason":                    string(reason),
-			"day":                       day,
-			"kind":                      string(kind),
-			"used_micro_yuan":           used,
-			"daily_micro_yuan":          limit,
-			"instance_used_micro_yuan":  instanceUsed,
-			"instance_daily_micro_yuan": p.cfg.InstanceDailyMicroYuan,
+			"reason":      string(reason),
+			"day":         day,
+			"kind":        string(kind),
+			"used_points": MicroYuanToPoints(used, p.cfg.MicroYuanPerPoint),
+			"free_points": limit / max(1, p.cfg.MicroYuanPerPoint),
 		})
 }
 

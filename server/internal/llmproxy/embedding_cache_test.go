@@ -299,8 +299,8 @@ func TestEmbeddingLookupDoesNotSpendQuota(t *testing.T) {
 		t.Fatalf("lookup: %d %+v", code, out)
 	}
 	var q struct {
-		Used    int64 `json:"embedding_used_micro_yuan"`
-		ChatUse int64 `json:"used_micro_yuan"`
+		Used    int64 `json:"embedding_used_points"`
+		ChatUse int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", tokens.AccessToken, nil, &q)
 	if q.Used != 0 || q.ChatUse != 0 {

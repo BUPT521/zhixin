@@ -131,10 +131,10 @@ type LlmProvider struct {
 }
 
 type LlmQuotum struct {
-	UserID         string
-	DailyMicroYuan pgtype.Int8
-	Note           string
-	UpdatedAt      pgtype.Timestamptz
+	UserID      string
+	DailyPoints pgtype.Int8
+	Note        string
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type LlmRoute struct {

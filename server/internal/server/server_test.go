@@ -1137,7 +1137,7 @@ func TestTelemetryIsPublicAndIdempotent(t *testing.T) {
 // TestQuotaOverrideIsPerAccount 核对按账号调整的额度只影响这个账号：接口返回
 // 调整后的数字，另一个账号仍用配置的默认值，删号时覆盖行一并清掉。
 func TestQuotaOverrideIsPerAccount(t *testing.T) {
-	h := newHarness(t, map[string]string{"ZHIXIN_LLM_DAILY_MICRO_YUAN": "1000"})
+	h := newHarness(t, map[string]string{"ZHIXIN_LLM_DAILY_FREE_POINTS": "3"})
 	quota := h.stores.Quota.(*llmproxy.MemoryQuota)
 
 	first := h.signUp("quota-a@b.cn")
@@ -1145,18 +1145,16 @@ func TestQuotaOverrideIsPerAccount(t *testing.T) {
 		UserID string `json:"user_id"`
 	}
 	h.json("GET", "/v1/me", first, nil, &me)
-	quota.SetDailyLimit(me.UserID, 5000)
+	quota.SetDailyLimit(me.UserID, 5)
 
 	var status struct {
-		DailyMicroYuan    int64 `json:"daily_micro_yuan"`
-		MicroYuanPerPoint int64 `json:"micro_yuan_per_point"`
+		FreePoints int64 `json:"free_points"`
 	}
-	if code := h.json("GET", "/v1/llm/quota", first, nil, &status); code != http.StatusOK ||
-		status.DailyMicroYuan != 5000 || status.MicroYuanPerPoint != 2000 {
+	if code := h.json("GET", "/v1/llm/quota", first, nil, &status); code != http.StatusOK || status.FreePoints != 5 {
 		t.Fatalf("调整后的额度没有生效：%d %+v", code, status)
 	}
 	second := h.signUp("quota-b@b.cn")
-	if code := h.json("GET", "/v1/llm/quota", second, nil, &status); code != http.StatusOK || status.DailyMicroYuan != 1000 {
+	if code := h.json("GET", "/v1/llm/quota", second, nil, &status); code != http.StatusOK || status.FreePoints != 3 {
 		t.Fatalf("另一个账号应继续用默认额度：%d %+v", code, status)
 	}
 

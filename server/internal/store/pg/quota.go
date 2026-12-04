@@ -13,11 +13,12 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
 
-// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）；由 llmproxy.NewHandler
-// 装配时调用一次，运行期间不再修改，因此不加锁。
-func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan int64) {
+// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）以及积分面值；由
+// llmproxy.NewHandler 装配时调用一次，运行期间不再修改，因此不加锁。
+func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint int64) {
 	s.dailyMicroYuan = dailyMicroYuan
 	s.instanceDailyMicroYuan = instanceDailyMicroYuan
+	s.microYuanPerPoint = microYuanPerPoint
 }
 
 // Reserve 在一个事务里完成“比较上限、写入预留”。同一天的预留用事务级 advisory
@@ -152,7 +153,8 @@ func (s *Store) CheckQuotaSchema(ctx context.Context) error {
 // accountLimit 返回账号当天的额度：覆盖值优先，其次配置的默认值；都没有时 ok 为
 // false，表示不限额度。
 func (s *Store) accountLimit(ctx context.Context, q *db.Queries, userID string) (int64, bool, error) {
-	limit, limited, err := quotaOverride(ctx, q, userID)
+	points, limited, err := quotaOverride(ctx, q, userID)
+	limit := llmproxy.PointsToMicroYuan(points, s.microYuanPerPoint)
 	if !limited && s.dailyMicroYuan > 0 {
 		limit, limited = s.dailyMicroYuan, true
 	}
@@ -198,9 +200,9 @@ func (s *Store) QuotaOverrides(ctx context.Context, userIDs []string) (map[strin
 	}
 	for _, row := range rows {
 		override := llmproxy.QuotaOverride{Note: row.Note}
-		if row.DailyMicroYuan.Valid {
-			value := row.DailyMicroYuan.Int64
-			override.DailyMicroYuan = &value
+		if row.DailyPoints.Valid {
+			value := row.DailyPoints.Int64
+			override.DailyPoints = &value
 		}
 		if row.UpdatedAt.Valid {
 			override.UpdatedAt = row.UpdatedAt.Time
@@ -218,9 +220,9 @@ func (s *Store) SetQuotaOverride(ctx context.Context, userID string, daily *int6
 		return s.ClearQuotaOverride(ctx, userID)
 	}
 	if err := s.q.UpsertAccountQuota(ctx, db.UpsertAccountQuotaParams{
-		UserID:         userID,
-		DailyMicroYuan: pgInt8(daily),
-		Note:           note,
+		UserID:      userID,
+		DailyPoints: pgInt8(daily),
+		Note:        note,
 	}); err != nil {
 		return fmt.Errorf("pg: 保存账号额度失败: %w", err)
 	}

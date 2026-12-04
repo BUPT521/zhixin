@@ -92,7 +92,6 @@ QuotaPurchaseOverview _overview({
 }) => QuotaPurchaseOverview(
   balancePoints: balancePoints,
   balanceUnavailable: balanceUnavailable,
-  microYuanPerPoint: 2000,
   product: _product(),
   latestPurchase: latestPurchase,
 );
@@ -152,7 +151,7 @@ void main() {
     account.dispose();
   });
 
-  Future<void> pumpPanel(WidgetTester tester, {int? dailyMicroYuan}) async {
+  Future<void> pumpPanel(WidgetTester tester, {int? freePoints}) async {
     // 按手机宽度排版：档位名称、价格、积分与购买按钮要在同一行里放得下。
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1;
@@ -174,7 +173,7 @@ void main() {
             child: QuotaPurchasePanel(
               account: account,
               enabled: true,
-              dailyMicroYuan: dailyMicroYuan,
+              freePoints: freePoints,
               onPaid: () async {},
             ),
           ),
@@ -448,7 +447,7 @@ void main() {
   });
 
   testWidgets('说明与档位折算只显示积分与天数，不透出成本微元', (tester) async {
-    await pumpPanel(tester, dailyMicroYuan: 80000);
+    await pumpPanel(tester, freePoints: 40);
 
     expect(find.textContaining('40 积分'), findsOneWidget);
     expect(find.textContaining('2.5 天用量'), findsOneWidget);

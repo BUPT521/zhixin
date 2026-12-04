@@ -30,7 +30,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Addr != ":8080" || cfg.AccessTTL != time.Hour || cfg.RefreshTTL != 720*time.Hour {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.LLM.DailyMicroYuan != 80000 || cfg.LLM.InstanceDailyMicroYuan != 6400000 || cfg.LLM.MaxAttempts != 3 {
+	if cfg.LLM.DailyFreePoints != 40 || cfg.LLM.DailyMicroYuan != 80000 || cfg.LLM.InstanceDailyMicroYuan != 6400000 || cfg.LLM.MaxAttempts != 3 {
 		t.Fatalf("unexpected llm defaults: %+v", cfg.LLM)
 	}
 	if len(cfg.RegisterEmailDomains) != 1 || cfg.RegisterEmailDomains[0] != "bupt.cn" {
@@ -80,13 +80,13 @@ func TestLoadRegisterEmailDomains(t *testing.T) {
 
 func TestLoadRejectsBadValues(t *testing.T) {
 	_, err := Load(env(map[string]string{
-		"ZHIXIN_ACCESS_TTL":           "soon",
-		"ZHIXIN_LLM_DAILY_MICRO_YUAN": "-1",
+		"ZHIXIN_ACCESS_TTL":            "soon",
+		"ZHIXIN_LLM_DAILY_FREE_POINTS": "-1",
 	}))
 	if err == nil {
 		t.Fatal("want error")
 	}
-	for _, key := range []string{"ZHIXIN_ACCESS_TTL", "ZHIXIN_LLM_DAILY_MICRO_YUAN"} {
+	for _, key := range []string{"ZHIXIN_ACCESS_TTL", "ZHIXIN_LLM_DAILY_FREE_POINTS"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error %q does not name %s", err, key)
 		}
@@ -100,8 +100,8 @@ func TestLoadRequiresAccessShorterThanRefresh(t *testing.T) {
 	}
 	// 前面有别的配置写错时，TTL 校验也不能被跳过（S16）。
 	_, err = Load(env(map[string]string{
-		"ZHIXIN_ACCESS_TTL":           "800h",
-		"ZHIXIN_LLM_DAILY_MICRO_YUAN": "-1",
+		"ZHIXIN_ACCESS_TTL":            "800h",
+		"ZHIXIN_LLM_DAILY_FREE_POINTS": "-1",
 	}))
 	if err == nil || !strings.Contains(err.Error(), "ZHIXIN_ACCESS_TTL") {
 		t.Fatalf("无关错误不应跳过 TTL 校验：%v", err)

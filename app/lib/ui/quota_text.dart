@@ -1,19 +1,16 @@
 import 'format.dart';
 
-/// 分用途列出已结算用量。两类都折成积分并保留一位小数，避免各自取整之后与
-/// 合计差一分；缺少折算比例时退回成本微元。
+/// 每日免费额度的说法：服务端以 0 表示不限。
+String freeQuotaText(int freePoints) =>
+    freePoints > 0 ? '每日免费额度 ${groupDigits(freePoints)} 积分' : '每日免费额度不限';
+
+/// 分用途列出已结算用量。两类由服务端各自折成积分并保留一位小数，避免各自取整
+/// 之后与合计差一分。
 String modelUsageText({
-  required int chatMicroYuan,
-  required int embeddingMicroYuan,
-  int? microYuanPerPoint,
-}) {
-  final ratio = microYuanPerPoint;
-  if (ratio == null || ratio <= 0) {
-    return '聊天 ${groupDigits(chatMicroYuan)} · 嵌入 ${groupDigits(embeddingMicroYuan)} 微元';
-  }
-  String points(int microYuan) => (microYuan / ratio).toStringAsFixed(1);
-  return '聊天 ${points(chatMicroYuan)} 分 · 嵌入 ${points(embeddingMicroYuan)} 分';
-}
+  required double chatPoints,
+  required double embeddingPoints,
+}) =>
+    '聊天 ${chatPoints.toStringAsFixed(1)} 分 · 嵌入 ${embeddingPoints.toStringAsFixed(1)} 分';
 
 /// 购买积分的当日视图：今天已经从积分扣了多少、余额副本里还剩多少。
 ///
