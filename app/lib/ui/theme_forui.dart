@@ -475,9 +475,9 @@ forui.FBottomNavigationBarStyle _navigationBarStyle(
         IconThemeData(color: colors.mutedForeground),
       ),
       textStyle: forui.FVariants(
-        text.labelSmall.copyWith(color: colors.mutedForeground),
+        text.labelMedium.copyWith(color: colors.mutedForeground),
         variants: {
-          [forui.FTappableVariant.selected]: text.labelSmall.copyWith(
+          [forui.FTappableVariant.selected]: text.labelMedium.copyWith(
             color: colors.primary,
           ),
         },

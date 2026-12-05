@@ -129,9 +129,9 @@ enum ZhixinAccent {
 const ZhixinAccent kDefaultAccent = ZhixinAccent.blue;
 
 const _tagRadius = Radius.circular(6);
-const _controlRadius = Radius.circular(12);
-const _cardRadius = Radius.circular(16);
-const _featureRadius = Radius.circular(20);
+const _controlRadius = Radius.circular(14);
+const _cardRadius = Radius.circular(20);
+const _featureRadius = Radius.circular(24);
 
 /// 12 与 16 两档的常量形式：控件内边距这类 `const` 样式要在编译期取到它们，
 /// 与 [ZhixinSpace] 的 getter 共用同一个取值，数字只写在这里。

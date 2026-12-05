@@ -540,12 +540,12 @@ class EmptyState extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: kCardInset,
-        vertical: theme.space.xl,
+        vertical: theme.space.lg,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LeadingIcon(icon, size: 48),
+          Icon(icon, size: 28, color: theme.colors.onSurfaceVariant),
           SizedBox(height: theme.space.md),
           Text(
             title,

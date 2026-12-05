@@ -253,10 +253,12 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
         padding: EdgeInsets.only(top: theme.space.sm),
         child: _shortcuts(theme),
       ),
-      (_) => SectionHeading(
-        title: '继续上次',
-        action: SectionLink(label: '查看记录', onPressed: widget.onOpenRecords),
-      ),
+      // 没有可继续的内容时不摆“继续上次”这个空标题，下半屏留给起步区。
+      if (loading || entries.isNotEmpty)
+        (_) => SectionHeading(
+          title: '继续上次',
+          action: SectionLink(label: '查看记录', onPressed: widget.onOpenRecords),
+        ),
     ];
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
@@ -296,16 +298,9 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
       );
     }
     if (!loading && entries.isEmpty) {
-      return SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-          child: Text(
-            '还没有可以继续的学习。提一个问题，这里会记住讨论与材料的位置。',
-            style: theme.text.bodyMedium.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ),
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: _emptyStart(theme),
       );
     }
     return SliverList.builder(
@@ -317,6 +312,54 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
         return _continueCard(theme, entries[index - (loading ? 1 : 0)]);
       },
     );
+  }
+
+  /// 没有可继续的内容时，首屏下半段是起步区：一句说明加三条示例问法。
+  ///
+  /// 只写一行说明时，页面下半屏整块空着；示例问法同时说明这里能做什么、第一句
+  /// 怎么开口，点一下把话填进输入框，光标落在末尾，用户接着补完再发送。
+  Widget _emptyStart(ZhixinTheme theme) {
+    final muted = theme.colors.onSurfaceVariant;
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: theme.space.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('还没有可以继续的学习', style: theme.text.titleMedium),
+            SizedBox(height: theme.space.xs),
+            Text(
+              '提一个问题，或者从下面选一个起点。',
+              style: theme.text.bodySmall.copyWith(color: muted),
+            ),
+            SizedBox(height: theme.space.lg),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: theme.space.sm,
+              runSpacing: theme.space.sm,
+              children: [
+                for (final prompt in _startPrompts)
+                  forui.FButton(
+                    variant: forui.FButtonVariant.outline,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => _fillComposer(prompt),
+                    child: Text(prompt),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static const _startPrompts = ['解释一个概念', '检查我的解法', '出一道练习题'];
+
+  /// 把示例问法填进输入框，光标放到末尾，用户补完再发送。
+  void _fillComposer(String prompt) {
+    _input.text = '帮我$prompt：';
+    _input.selection = TextSelection.collapsed(offset: _input.text.length);
   }
 
   /// 输入区：卡片底色与页面区分开，聚焦时描边换成主色；发送按钮靠右，
