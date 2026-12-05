@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/application/prefetch_results.dart';
+import 'package:zhixin/application/prefetch_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/copy.dart';
@@ -96,6 +98,7 @@ void main() {
     );
     // 预读在切栏动画之后开始，这里等到它读完。
     await settle(tester);
+    await waitForPrefetch<SettingsPagePrewarm>(tester, PrefetchKey.settings);
     await preview(tester, 'mine');
 
     final entry = find.descendant(

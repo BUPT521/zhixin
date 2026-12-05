@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/application/prefetch_service.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
@@ -225,4 +226,26 @@ Future<void> preview(WidgetTester tester, String name) async {
     await File('$target/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
     image.dispose();
   });
+}
+
+/// 等某个二级界面的首屏预读落下结果。
+///
+/// 预读在切栏动画之后才开始，又在后台的真实异步区里跑：固定推几帧推不完，
+/// 慢机器上会晚一些回来。按帧往前推、每帧让真实异步区走一段，等到结果为止；
+/// 预读失败时这一项不会落下，用例在这里超时失败，说明页面打开会退回骨架。
+Future<void> waitForPrefetch<T>(
+  WidgetTester tester,
+  PrefetchKey key, {
+  int rounds = 100,
+}) async {
+  for (var round = 0; round < rounds; round++) {
+    if (scope!.prefetch.peek<T>(key) != null) return;
+    await tester.pump(const Duration(milliseconds: 50));
+    await advanceAsync(
+      tester,
+      scope!.testing.gate,
+      const Duration(milliseconds: 20),
+    );
+  }
+  fail('等待预读超时：$key');
 }
