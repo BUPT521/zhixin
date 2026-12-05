@@ -256,6 +256,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('发码之后改掉邮箱，已发送提示与验证码输入框一起清掉', (tester) async {
+    const email = 'code-stale@example.com';
+    await pumpApp(tester);
+    // 假服务端上先有账号：注册走另一个客户端，应用本身仍然是未登录状态。
+    await tester.runAsync(() async {
+      final other = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: server.client,
+      );
+      await other.register(
+        identifier: email,
+        password: syncTestPassword,
+        code: '123456',
+      );
+      other.dispose();
+    });
+    await openAccountPage(tester);
+    await tester.tap(find.widgetWithText(forui.FButton, '用邮箱验证码登录'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).at(0), email);
+    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+    await waitFor(tester, find.textContaining('验证码已经发到'));
+    expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '发出验证码之后才出现输入框');
+
+    // 换成另一个地址：旧地址的验证码已经用不上，提示与输入框都要收起来，
+    // 主按钮回到“发送验证码”，避免用户对着新地址填旧地址的验证码。
+    await tester.enterText(
+      find.byType(EditableText).at(0),
+      'changed@example.com',
+    );
+    await tester.pump();
+
+    expect(
+      find.textContaining('验证码已经发到'),
+      findsNothing,
+      reason: '旧地址的已发送提示不再成立',
+    );
+    expect(find.text('邮件里的六位验证码'), findsNothing, reason: '旧地址的验证码不再适用，输入框一起收起');
+    expect(find.byType(EditableText), findsOneWidget, reason: '只留下邮箱一个输入框');
+    expect(
+      find.widgetWithText(forui.FButton, '发送验证码'),
+      findsOneWidget,
+      reason: '主按钮回到发送验证码，可以给新地址再发一枚',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('确认登录方式的验证码错误时说明原因并允许重新获取', (tester) async {
     const email = 'verify-failure@example.com';
     await pumpApp(tester);

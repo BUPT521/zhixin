@@ -1,4 +1,9 @@
-import 'package:flutter/services.dart' show TextInput;
+import 'package:flutter/services.dart'
+    show
+        AutofillHints,
+        FilteringTextInputFormatter,
+        LengthLimitingTextInputFormatter,
+        TextInput;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -76,10 +81,36 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   String? _error;
   String? _notice;
 
+  /// 这一步发码时用的地址（去首尾空白之后的值）；为空表示当前没有发出过验证码。
+  ///
+  /// 发码成功时记在这里，输入框里的地址一旦与它不同，已经发到旧地址的那一枚就不再
+  /// 算数：提示与验证码输入框一起清掉，避免用户对着新地址填旧地址的验证码。
+  String _codeIdentifier = '';
+
   bool get _register => _mode == _Mode.register;
 
   @override
+  void initState() {
+    super.initState();
+    widget.identifier.addListener(_onIdentifierChanged);
+  }
+
+  @override
+  void didUpdateWidget(AccountLoginForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.identifier == widget.identifier) return;
+    // 调用方换了一个控制器实例：监听跟着换到新控制器上。新控制器里的地址如果
+    // 已经与发过码的地址不同，已经发出的那一枚同样不再适用。
+    oldWidget.identifier.removeListener(_onIdentifierChanged);
+    widget.identifier.addListener(_onIdentifierChanged);
+    if (_codeSent && widget.identifier.text.trim() != _codeIdentifier) {
+      _clearSentCode();
+    }
+  }
+
+  @override
   void dispose() {
+    widget.identifier.removeListener(_onIdentifierChanged);
     _password.dispose();
     _confirmation.dispose();
     _code.dispose();
@@ -89,6 +120,23 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     super.dispose();
   }
 
+  /// 输入框里的地址与发码时记下的地址不同：清掉提示、验证码与“已发送”状态。
+  ///
+  /// 只在已经发过码时动作，正常的输入与提交不受影响；地址被改回原值时也不再恢复，
+  /// 用户重新点一次“发送验证码”即可。
+  void _onIdentifierChanged() {
+    if (!_codeSent || widget.identifier.text.trim() == _codeIdentifier) return;
+    setState(_clearSentCode);
+  }
+
+  /// 清掉发码之后的状态；调用方负责 setState。
+  void _clearSentCode() {
+    _codeSent = false;
+    _notice = null;
+    _codeIdentifier = '';
+    _code.clear();
+  }
+
   /// 切换登录与注册：邮箱留着，确认密码、验证码与上一次的说明清掉，因为它们只
   /// 属于切换之前的那一种操作；验证码登录也回到密码登录。
   void _switchMode(_Mode mode) {
@@ -96,11 +144,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     setState(() {
       _mode = mode;
       _error = null;
-      _notice = null;
-      _codeSent = false;
       _codeLogin = false;
       _confirmation.clear();
-      _code.clear();
+      _clearSentCode();
     });
   }
 
@@ -111,9 +157,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     setState(() {
       _codeLogin = !_codeLogin;
       _error = null;
-      _notice = null;
-      _codeSent = false;
-      _code.clear();
+      _clearSentCode();
     });
     if (!_codeLogin) _passwordFocus.requestFocus();
   }
@@ -152,10 +196,17 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
       switch (result) {
         case AccountCodeSent(:final message):
           setState(() {
+            _codeIdentifier = identifier;
             _codeSent = true;
             _notice = message;
           });
-          _codeFocus.requestFocus();
+          // 发码途中邮箱被调用方改掉时，这枚验证码已经不属于当前地址，按没有
+          // 发过处理；输入框在发码期间是禁用的，正常操作不会走到这里。
+          if (widget.identifier.text.trim() != identifier) {
+            setState(_clearSentCode);
+          } else {
+            _codeFocus.requestFocus();
+          }
         case AccountCodeRejected(:final message):
           setState(() => _error = message);
         case AccountCodeFailed(:final error, :final stack):
@@ -406,6 +457,13 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               control: .managed(controller: _code),
               focusNode: _codeFocus,
               keyboardType: TextInputType.number,
+              // 与找回密码那一份验证码输入框一致：系统可以从邮件里带出六位数字，
+              // 输入只收数字且最多六位，不必等服务端拒绝。
+              autofillHints: const [AutofillHints.oneTimeCode],
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(6),
+              ],
               label: const Text('邮件里的六位验证码'),
               hint: '六位数字',
               prefixBuilder: (context, style, variants) =>
