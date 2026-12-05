@@ -169,6 +169,7 @@ void main() {
       await appScope.accountServices.account.register(
         identifier: email,
         password: password,
+        code: '123456',
       );
       await prepare(appScope, server.userIdOf(email));
       scope = appScope;

@@ -142,6 +142,7 @@ void main() {
         await scope!.accountServices.account.register(
           identifier: 'embed@example.com',
           password: 'password123',
+          code: '123456',
         );
       }
     });

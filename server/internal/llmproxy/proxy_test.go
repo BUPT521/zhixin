@@ -23,6 +23,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/secretbox"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 // testAPI 只接本包的路由；其余路由没有覆盖，被调用时会 panic。
@@ -94,11 +95,7 @@ func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(*MemoryCatalog
 // signIn 注册一个测试账号并返回访问令牌。
 func signIn(t *testing.T, svc *auth.Service, email string) string {
 	t.Helper()
-	tokens, err := svc.Register(context.Background(), email, "password1", "")
-	if err != nil {
-		t.Fatalf("register %s: %v", email, err)
-	}
-	return tokens.AccessToken
+	return authtest.SignUp(t, svc, email).AccessToken
 }
 
 func putProvider(t *testing.T, c *MemoryCatalog, box *secretbox.Box, id, url, key string) {
@@ -165,10 +162,7 @@ func TestHandlerLLMProxy(t *testing.T) {
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
 	c := env.c
-	tokens, err := env.authSvc.Register(context.Background(), "a@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "a@b.cn")
 	token := tokens.AccessToken
 
 	var p testutil.Problem
@@ -225,10 +219,7 @@ func TestHandlerResponsesForcesStoreOff(t *testing.T) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
-	tokens, err := env.authSvc.Register(context.Background(), "store@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "store@b.cn")
 	token := tokens.AccessToken
 	// 三次请求都要真正到达上游：额度放宽到不会在中途拒绝。
 	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
@@ -280,10 +271,7 @@ func TestHandlerResponsesDropsClientHints(t *testing.T) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
-	tokens, err := env.authSvc.Register(context.Background(), "hints@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "hints@b.cn")
 	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
 
 	req, err := json.Marshal(map[string]any{
@@ -329,10 +317,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
-	tokens, err := env.authSvc.Register(context.Background(), "lenient@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "lenient@b.cn")
 	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
 	principal, err := env.authSvc.Authenticate(context.Background(), tokens.AccessToken)
 	if err != nil {
@@ -567,10 +552,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
 	c, quota := env.c, env.quota
-	tokens, err := env.authSvc.Register(context.Background(), "override@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "override@b.cn")
 	token := tokens.AccessToken
 	chat := map[string]any{
 		"model": "deepseek-flash", "stream": true,
@@ -678,10 +660,7 @@ func TestChatFailsOverToNextSource(t *testing.T) {
 			{ProviderID: "backup", UpstreamModel: "qwen-plus", Priority: 1},
 		}})
 	})
-	tokens, err := env.authSvc.Register(context.Background(), "f@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "f@b.cn")
 	token := tokens.AccessToken
 	// 四次请求都按默认输出上限预留，额度要够整轮失败重试。
 	env.quota.SetDailyLimit(tokens.UserID, 200000)
@@ -1286,7 +1265,7 @@ func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 			{ProviderID: "p", UpstreamModel: "m", InputPrice: ptr64(250_000)},
 		}})
 	})
-	tokens, _ := env.authSvc.Register(context.Background(), "eq@b.cn", "password1", "")
+	tokens := authtest.SignUp(t, env.authSvc, "eq@b.cn")
 	token := tokens.AccessToken
 	if err := env.quota.Settle(context.Background(), tokens.UserID, env.proxy.day(), KindChat, "", 0, 10, Usage{}, attemptOf(false)); err != nil {
 		t.Fatal(err)

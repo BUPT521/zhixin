@@ -70,9 +70,12 @@ func (rt routes) GetReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt routes) PostV1AuthRegister(w http.ResponseWriter, r *http.Request) { rt.auth.Register(w, r) }
-func (rt routes) PostV1AuthLogin(w http.ResponseWriter, r *http.Request)    { rt.auth.Login(w, r) }
-func (rt routes) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request)  { rt.auth.Refresh(w, r) }
-func (rt routes) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)   { rt.auth.Logout(w, r) }
+func (rt routes) PostV1AuthRegisterVerification(w http.ResponseWriter, r *http.Request) {
+	rt.auth.RequestRegisterVerification(w, r)
+}
+func (rt routes) PostV1AuthLogin(w http.ResponseWriter, r *http.Request)   { rt.auth.Login(w, r) }
+func (rt routes) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request) { rt.auth.Refresh(w, r) }
+func (rt routes) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)  { rt.auth.Logout(w, r) }
 func (rt routes) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string) {
 	rt.auth.RequestIdentityVerification(w, r, id)
 }

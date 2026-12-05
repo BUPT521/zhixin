@@ -46,6 +46,10 @@ class FakeServer {
   // 假服务端每个账号只有一条邮箱登录方式，key 是账号 id。
   final Map<String, String> _identityIds = {};
   final Set<String> _verified = {};
+
+  /// 注册时是否把这枚邮箱标为已确认。默认与服务端一致：注册验证码已经确认了
+  /// 邮箱。覆盖“确认登录方式”界面的用例把它设为假，模拟还没有确认的旧账号。
+  bool verifyEmailOnRegister = true;
   final Map<String, _FakeCode> _codes = {};
   int _nextUser = 1;
   int _nextCode = 100000;
@@ -294,6 +298,9 @@ class FakeServer {
         'schema_version': schemaVersion,
         'backup_schema_version': backupSchemaVersion,
       });
+    }
+    if (method == 'POST' && path == '/v1/auth/register/verification') {
+      return _registerVerification(body);
     }
     if (method == 'POST' && path == '/v1/auth/register') {
       return _register(body);
@@ -990,6 +997,19 @@ class FakeServer {
     return _json(200, _syncHeadBody(userId));
   }
 
+  /// 注册的第一步：向还没有注册的邮箱发六位验证码，已经注册过的不再发。
+  http.Response _registerVerification(Map<String, Object?> body) {
+    final identifier = (body['identifier'] as String? ?? '')
+        .trim()
+        .toLowerCase();
+    if (!identifier.contains('@')) return _problem(400, 'invalid_request');
+    if (_passwords.containsKey(identifier)) {
+      return _problem(409, 'identifier_taken');
+    }
+    _codes['$identifier|register'] = _newCode();
+    return http.Response('', 204);
+  }
+
   http.Response _register(Map<String, Object?> body) {
     final identifier = (body['identifier'] as String? ?? '')
         .trim()
@@ -997,10 +1017,22 @@ class FakeServer {
     if (_passwords.containsKey(identifier)) {
       return _problem(409, 'identifier_taken');
     }
+    // 先发过码的用例按真实验证码校验；不关心验证码流程的用例直接给六位数字，
+    // 假服务端在没有发过码时只核对形状，注册流程本身由登录表单的用例覆盖。
+    final givenCode = body['code'] as String? ?? '';
+    final requested = _codes.containsKey('$identifier|register');
+    final codeProblem = requested
+        ? !_takeCode(identifier, 'register', givenCode)
+        : !RegExp(r'^\d{6}$').hasMatch(givenCode);
+    if (codeProblem) {
+      return _problem(400, 'invalid_code');
+    }
     _passwords[identifier] = body['password'] as String? ?? '';
     final userId = 'user-${_nextUser++}';
     _userIds[identifier] = userId;
     _identityIds[userId] = 'identity-$userId';
+    // 注册验证码确认的就是这枚邮箱，账号创建时登录方式已经确认。
+    if (verifyEmailOnRegister) _verified.add('identity-$userId');
     return _tokens(userId, body['device_name'] as String? ?? '');
   }
 

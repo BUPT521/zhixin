@@ -2,7 +2,6 @@ package syncsvc
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 const (
@@ -72,11 +72,7 @@ func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {
 // signIn 注册一个测试账号并返回访问令牌。
 func signIn(t *testing.T, svc *auth.Service, email string) string {
 	t.Helper()
-	tokens, err := svc.Register(context.Background(), email, "password1", "")
-	if err != nil {
-		t.Fatalf("register %s: %v", email, err)
-	}
-	return tokens.AccessToken
+	return authtest.SignUp(t, svc, email).AccessToken
 }
 
 // TestHandlerHeadDeclaresCompact 守住压缩开关的声明：默认关闭，装配打开之后 head

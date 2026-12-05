@@ -18,7 +18,7 @@ func TestAPIKeyScopeRevocationAndSharedQuota(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken,
 		"ZHIXIN_MICRO_YUAN_PER_POINT": "1", "ZHIXIN_LLM_DAILY_FREE_POINTS": "80000"})
 	h.configureModel(provider.URL+"/v1", "zhixin-chat")
-	token := h.signUp("apikey@b.cn")
+	token, _ := h.seedAccount("apikey@b.cn", false)
 
 	var created struct {
 		ID     string `json:"id"`

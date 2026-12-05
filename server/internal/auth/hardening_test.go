@@ -103,23 +103,26 @@ func TestRotateSessionAndRecordRetryWritesBothHashes(t *testing.T) {
 // 全局桶用尽时在解码请求体与哈希之前返回 429，被挡下的注册不会写账号。
 func TestHandlerRegisterGlobalBudget(t *testing.T) {
 	svc := NewService(NewMemoryStore(), time.Hour, 24*time.Hour)
+	mail := resetHandlerMailer()
+	svc.ConfigureCodes(NewSenders(mail), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)
-	// 全局桶只有一个名额、不补充：第二次注册一定会被挡住。
+	// 全局桶只有一个名额、不补充：第二次注册一定会被挡住。发注册验证码不占这个
+	// 名额，挡住的是写账号那一步。
 	h.SetRegisterGlobalLimiter(ratelimit.New(rate.Limit(0), 1, 0))
 	c := testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: h},
 		Middleware(svc, log),
 	))
 
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "first@b.cn", "password": "password1",
-	}, nil); code != http.StatusCreated {
-		t.Fatalf("第一次注册应成功，得到 %d", code)
+	registerAccount(t, c, "first@b.cn", "password1")
+	if code := c.JSON(http.MethodPost, "/v1/auth/register/verification", "",
+		map[string]string{"identifier": "second@b.cn"}, nil); code != http.StatusNoContent {
+		t.Fatalf("第二次发码不受注册上限约束，得到 %d", code)
 	}
 	var p testutil.Problem
 	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "second@b.cn", "password": "password1",
+		"identifier": "second@b.cn", "password": "password1", "code": mail.lastCode(t),
 	}, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeRateLimited) {
 		t.Fatalf("全局桶用尽后应回 429：%d %+v", code, p)
 	}

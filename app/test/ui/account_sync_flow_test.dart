@@ -141,6 +141,7 @@ void main() {
       await scope!.accountServices.account.register(
         identifier: email,
         password: 'password123',
+        code: '123456',
       );
       await scope!.accountServices.account.setAutoSync(false);
       await scope!.testing.db.command((txn) async {

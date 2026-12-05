@@ -160,6 +160,7 @@ void main() {
       final tokens = await client.register(
         identifier: 'refresh-a@example.com',
         password: 'password123',
+        code: '123456',
       );
 
       final refreshed = await client.refresh(
@@ -187,6 +188,7 @@ void main() {
       final tokens = await client.register(
         identifier: 'refresh-b@example.com',
         password: 'password123',
+        code: '123456',
       );
       final refreshed = await client.refresh(
         tokens.refreshToken,
@@ -212,6 +214,49 @@ void main() {
     });
   });
 
+  test('注册先发验证码，验证码不对时不建账号', () async {
+    final server = FakeServer();
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: server.client,
+    );
+    await client.requestRegisterVerification('code@example.com');
+    expect(server.codeFor('code@example.com', 'register'), isNotNull);
+
+    await expectLater(
+      client.register(
+        identifier: 'code@example.com',
+        password: 'password123',
+        code: '000000',
+      ),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_code',
+        ),
+      ),
+    );
+    await expectLater(
+      client.login(identifier: 'code@example.com', password: 'password123'),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_credentials',
+        ),
+      ),
+    );
+
+    await client.requestRegisterVerification('code@example.com');
+    final code = server.codeFor('code@example.com', 'register')!;
+    final tokens = await client.register(
+      identifier: 'code@example.com',
+      password: 'password123',
+      code: code,
+    );
+    expect(tokens.accessToken, isNotEmpty);
+  });
   test('注册与登录返回令牌，重复注册说明邮箱已占用', () async {
     final server = FakeServer();
     final client = ServerClient(
@@ -221,6 +266,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'a@example.com',
       password: 'password123',
+      code: '123456',
       deviceName: '测试设备',
     );
     expect(tokens.accessToken, isNotEmpty);
@@ -228,7 +274,11 @@ void main() {
     expect(tokens.userId, isNotEmpty);
 
     await expectLater(
-      client.register(identifier: 'a@example.com', password: 'password123'),
+      client.register(
+        identifier: 'a@example.com',
+        password: 'password123',
+        code: '123456',
+      ),
       throwsA(
         isA<ServerProblem>()
             .having((error) => error.code, 'code', 'identifier_taken')
@@ -323,6 +373,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'b@example.com',
       password: 'password123',
+      code: '123456',
     );
     final commit = ServerCommit(
       uid: 'r1',
@@ -386,6 +437,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'c@example.com',
       password: 'password123',
+      code: '123456',
     );
     final bytes = Uint8List.fromList(utf8.encode('zip-bytes'));
     final sha = _sha256Of(bytes);
@@ -573,6 +625,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'd@example.com',
       password: 'password123',
+      code: '123456',
     );
     final bytes = Uint8List.fromList([1, 2, 3, 4]);
     final sha = _sha256Of(bytes);
@@ -592,10 +645,12 @@ void main() {
     final tokens = await client.register(
       identifier: 'batch-exists@example.com',
       password: 'password123',
+      code: '123456',
     );
     final otherTokens = await client.register(
       identifier: 'batch-other@example.com',
       password: 'password123',
+      code: '123456',
     );
 
     expect(await client.blobsExist(tokens.accessToken, const []), isEmpty);
@@ -635,6 +690,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'blob-limit@example.com',
       password: 'password123',
+      code: '123456',
     );
 
     final tooLarge = Uint8List.fromList([1, 2, 3, 4]);
@@ -673,6 +729,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'e@example.com',
       password: 'password123',
+      code: '123456',
     );
     await client.deleteAllBackups(tokens.accessToken, password: 'password1');
     await client.deleteSyncLog(tokens.accessToken, password: 'password1');
@@ -688,6 +745,7 @@ void main() {
     final tokens = await client.register(
       identifier: 'cloud@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = tokens.userId;
     server.commits[userId] = [

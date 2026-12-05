@@ -53,6 +53,12 @@ void main() {
     expect(find.text('确认密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '注册'), findsOneWidget);
     expect(
+      find.widgetWithText(forui.FButton, '发送验证码'),
+      findsOneWidget,
+      reason: '注册要先发验证码，第二步才出现验证码输入框',
+    );
+    expect(find.text('邮件里的六位验证码'), findsNothing);
+    expect(
       find.widgetWithText(forui.FButton, '忘记密码'),
       findsNothing,
       reason: '注册时还没有密码可忘',
@@ -65,6 +71,7 @@ void main() {
     expect(find.text('确认密码'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '发送验证码'), findsNothing);
   });
 
   testWidgets('注册时两次密码不一致在提交之前说明，切回登录之后说明消失', (tester) async {
@@ -92,6 +99,29 @@ void main() {
     await tester.tap(_segment('登录'));
     await tester.pumpAndSettle();
     expect(find.text('两次输入的密码不一致'), findsNothing, reason: '切回登录之后上一条注册的说明不再成立');
+  });
+
+  testWidgets('注册没有填验证码时在提交之前说明', (tester) async {
+    final identifier = TextEditingController(text: 'student@bupt.cn');
+    addTearDown(identifier.dispose);
+    await tester.pumpWidget(
+      _host(AccountLoginForm(identifier: identifier, onForgotPassword: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(_segment('注册'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(EditableText);
+    await tester.enterText(fields.at(1), 'password123');
+    await tester.enterText(fields.at(2), 'password123');
+    await tester.tap(find.widgetWithText(forui.FButton, '注册'));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(
+      find.textContaining('发送验证码'),
+      findsWidgets,
+      reason: '没有验证码时不提交，先说明要先发码',
+    );
   });
 
   testWidgets('窄屏与放大文字下登录与注册两种形态都不溢出', (tester) async {

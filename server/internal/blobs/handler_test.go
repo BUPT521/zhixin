@@ -2,7 +2,6 @@ package blobs
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 // testAPI 只接本包的路由；其余路由没有覆盖，被调用时会 panic。
@@ -60,11 +60,7 @@ func newTestServer(t *testing.T, maxBytes, accountBytes int64) (*testutil.Client
 // signIn 注册一个测试账号并返回访问令牌。
 func signIn(t *testing.T, svc *auth.Service, email string) string {
 	t.Helper()
-	tokens, err := svc.Register(context.Background(), email, "password1", "")
-	if err != nil {
-		t.Fatalf("register %s: %v", email, err)
-	}
-	return tokens.AccessToken
+	return authtest.SignUp(t, svc, email).AccessToken
 }
 
 func blobSHA(data []byte) string {

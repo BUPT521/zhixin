@@ -600,7 +600,7 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 	}
 
 	// 客户端立即看到新模型，并按路由调用。
-	user, userID := h.register("route-user@b.cn")
+	user, userID := h.seedAccount("route-user@b.cn", false)
 	if code := h.json("POST", "/v1/llm/embeddings", user, nil, nil); code != http.StatusForbidden {
 		t.Fatalf("未验证邮箱时应拒绝嵌入请求：%d", code)
 	}

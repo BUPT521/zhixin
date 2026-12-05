@@ -45,7 +45,7 @@ func newRefreshService(t *testing.T) (*Service, *clock, *syncBuffer) {
 func TestRefreshKeepsSessionAndRotates(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newRefreshService(t)
-	first, err := s.Register(ctx, "a@b.cn", "password1", "phone")
+	first, err := s.signUp(ctx, "a@b.cn", "password1", "phone")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestRefreshKeepsSessionAndRotates(t *testing.T) {
 func TestRefreshChecksAccountLimitBeforeRotating(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newRefreshService(t)
-	first, err := s.Register(ctx, "a@b.cn", "password1", "")
+	first, err := s.signUp(ctx, "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestRefreshChecksAccountLimitBeforeRotating(t *testing.T) {
 func TestRefreshRetryWithinGrace(t *testing.T) {
 	ctx := context.Background()
 	s, c, buf := newRefreshService(t)
-	first, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 	if _, err := s.refresh(ctx, first.RefreshToken, "req-1", nil); err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestRefreshRetryWithinGrace(t *testing.T) {
 func TestRefreshReplayWithoutRequestIDRevokes(t *testing.T) {
 	ctx := context.Background()
 	s, c, buf := newRefreshService(t)
-	first, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 	second, err := s.refresh(ctx, first.RefreshToken, "req-1", nil)
 	if err != nil {
@@ -166,7 +166,7 @@ func TestRefreshReplayWithoutRequestIDRevokes(t *testing.T) {
 func TestRefreshReplayAfterGraceRevokes(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newRefreshService(t)
-	first, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 	second, err := s.refresh(ctx, first.RefreshToken, "req-1", nil)
 	if err != nil {
@@ -187,7 +187,7 @@ func TestRefreshReplayAfterGraceRevokes(t *testing.T) {
 func TestRefreshReplayDifferentRequestIDRevokes(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newRefreshService(t)
-	first, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 	if _, err := s.refresh(ctx, first.RefreshToken, "req-1", nil); err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestRefreshReplayDifferentRequestIDRevokes(t *testing.T) {
 func TestRefreshRetryDoesNotExtendGrace(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newRefreshService(t)
-	first, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 	if _, err := s.refresh(ctx, first.RefreshToken, "req-1", nil); err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestRefreshRetryDoesNotExtendGrace(t *testing.T) {
 func TestConcurrentRefreshOneWins(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService()
-	reg, err := s.Register(ctx, "a@b.cn", "password1", "")
+	reg, err := s.signUp(ctx, "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestConcurrentRefreshOneWins(t *testing.T) {
 func TestRotateSessionAndRecordCASAllowsOneWinner(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService()
-	reg, err := s.Register(ctx, "a@b.cn", "password1", "")
+	reg, err := s.signUp(ctx, "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestRotateSessionAndRecordCASAllowsOneWinner(t *testing.T) {
 func TestRefreshReplayRevokesAPIKeys(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newRefreshService(t)
-	first, err := s.Register(ctx, "a@b.cn", "password1", "")
+	first, err := s.signUp(ctx, "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

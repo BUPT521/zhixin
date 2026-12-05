@@ -27,10 +27,36 @@ final class AccountLoginFailed extends AccountLoginResult {
   final StackTrace stack;
 }
 
+/// 注册第一步的结果：注册验证码已经发出、输入不合规，或意外失败。
+sealed class AccountCodeResult {
+  const AccountCodeResult();
+}
+
+final class AccountCodeSent extends AccountCodeResult {
+  const AccountCodeSent(this.message);
+
+  final String message;
+}
+
+final class AccountCodeRejected extends AccountCodeResult {
+  const AccountCodeRejected(this.message);
+
+  final String message;
+}
+
+final class AccountCodeFailed extends AccountCodeResult {
+  const AccountCodeFailed(this.error, this.stack);
+
+  final Object error;
+  final StackTrace stack;
+}
+
 /// 登录与注册的业务顺序：校验邮箱与密码，再交给账号服务。
 ///
 /// 账号页与首次启动引导共用同一份表单，表单只保留输入、进行中状态与结果提示；
-/// 校验顺序、格式错误的处理与成功之后返回哪份账号快照都在这里。
+/// 校验顺序、格式错误的处理与成功之后返回哪份账号快照都在这里。注册分两步：
+/// [sendRegisterCode] 先向邮箱发六位验证码，[submit] 再带着验证码注册；验证码不对
+/// 或过期时服务端不建账号，也不返回令牌。
 class AccountLoginFlow {
   const AccountLoginFlow({required this.account});
 
@@ -38,11 +64,13 @@ class AccountLoginFlow {
 
   /// 输入不合规时返回要显示的说明；为空表示可以提交。
   ///
-  /// 注册时传入 [confirmation]，两次输入的密码不一致时不提交；登录不传。
+  /// 注册时传入 [confirmation] 与 [code]：两次输入的密码不一致、没有填验证码时
+  /// 不提交；登录不传这两项。
   static String? inputProblem({
     required String identifier,
     required String password,
     String? confirmation,
+    String? code,
   }) {
     if (identifier.trim().isEmpty || password.isEmpty) {
       return '填写邮箱与密码后再继续';
@@ -52,7 +80,34 @@ class AccountLoginFlow {
     if (confirmation != null && confirmation != password) {
       return '两次输入的密码不一致';
     }
+    if (code != null) {
+      if (code.isEmpty) return '先点“发送验证码”，再把邮件里的六位数字填进来';
+      if (!RegExp(r'^\d{6}$').hasMatch(code)) return '验证码是邮件里的六位数字';
+    }
     return null;
+  }
+
+  /// 发注册验证码之前只要求邮箱填对：密码与确认密码可以随后再填。
+  static String? registerCodeProblem({required String identifier}) {
+    if (identifier.trim().isEmpty) return '先填写要注册的邮箱';
+    if (!identifier.contains('@')) return '邮箱格式不对，检查一下“@”前后的内容';
+    return null;
+  }
+
+  /// 注册第一步：向邮箱发六位验证码，成功后交给表单进入第二步。
+  Future<AccountCodeResult> sendRegisterCode({
+    required String identifier,
+  }) async {
+    final problem = registerCodeProblem(identifier: identifier);
+    if (problem != null) return AccountCodeRejected(problem);
+    try {
+      await account.requestRegisterVerification(identifier);
+      return AccountCodeSent('验证码已经发到 ${identifier.trim()}，十分钟内有效');
+    } on FormatException catch (error) {
+      return AccountCodeRejected(error.message);
+    } catch (error, stack) {
+      return AccountCodeFailed(error, stack);
+    }
   }
 
   Future<AccountLoginResult> submit({
@@ -60,16 +115,22 @@ class AccountLoginFlow {
     required String password,
     required bool register,
     String? confirmation,
+    String? code,
   }) async {
     final problem = inputProblem(
       identifier: identifier,
       password: password,
       confirmation: register ? confirmation : null,
+      code: register ? code : null,
     );
     if (problem != null) return AccountInputRejected(problem);
     try {
       final snapshot = register
-          ? await account.register(identifier: identifier, password: password)
+          ? await account.register(
+              identifier: identifier,
+              password: password,
+              code: code ?? '',
+            )
           : await account.login(identifier: identifier, password: password);
       return AccountSignedIn(snapshot);
     } on FormatException catch (error) {

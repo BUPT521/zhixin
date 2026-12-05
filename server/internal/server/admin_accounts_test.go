@@ -24,7 +24,7 @@ func TestAdminAccountManagement(t *testing.T) {
 		}
 	}
 	tokenA, idA := h.register("account-a@example.test")
-	tokenB, idB := h.register("account-b@example.test")
+	tokenB, idB := h.seedAccount("account-b@example.test", false)
 	h.markContactVerified(idA)
 
 	var list api.AdminAccountList

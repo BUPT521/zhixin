@@ -10,6 +10,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 // TestKeyUsageShowsFailedCalls 核对失败的调用在按密钥的视图里留得下记录：一次
@@ -33,10 +34,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
-	tokens, err := env.authSvc.Register(context.Background(), "fail@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "fail@b.cn")
 	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
 	principal, err := env.authSvc.Authenticate(context.Background(), tokens.AccessToken)
 	if err != nil {

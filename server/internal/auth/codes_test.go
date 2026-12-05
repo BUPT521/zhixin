@@ -86,7 +86,7 @@ func identityID(t *testing.T, s *Service, p Principal) string {
 func TestIdentityVerificationFlow(t *testing.T) {
 	ctx := context.Background()
 	s, c, m := newCodeService(t)
-	tok, err := s.Register(ctx, "student@example.com", "password1", "")
+	tok, err := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestIdentityVerificationFlow(t *testing.T) {
 func TestIdentityVerificationRejectsForeignIdentity(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := newCodeService(t)
-	tok, err := s.Register(ctx, "owner@example.com", "password1", "")
+	tok, err := s.signUpUnverified(ctx, "owner@example.com", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestIdentityVerificationRejectsForeignIdentity(t *testing.T) {
 func TestIdentityVerificationCodeExpires(t *testing.T) {
 	ctx := context.Background()
 	s, c, m := newCodeService(t)
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
@@ -161,7 +161,7 @@ func TestIdentityVerificationCodeExpires(t *testing.T) {
 func TestIdentityVerificationAttemptsAreLimited(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
@@ -182,7 +182,7 @@ func TestIdentityVerificationAttemptsAreLimited(t *testing.T) {
 func TestPasswordResetRevokesSessions(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
@@ -222,7 +222,7 @@ func TestPasswordResetRevokesSessions(t *testing.T) {
 func TestPasswordResetCodeSingleUse(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
@@ -251,7 +251,7 @@ func TestPasswordResetCodeSingleUse(t *testing.T) {
 func TestPasswordResetConfirmsUnverifiedIdentity(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
-	old, err := s.Register(ctx, "student@example.com", "password1", "")
+	old, err := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestUnsupportedIdentityKind(t *testing.T) {
 func TestCodesNeedMailer(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService()
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 	if err := s.RequestIdentityVerification(ctx, p, id); !errors.Is(err, ErrMailUnavailable) {
@@ -306,7 +306,7 @@ func TestMailFailureDropsCode(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
 	m.err = errors.New("smtp down")
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 	if err := s.RequestIdentityVerification(ctx, p, id); !errors.Is(err, ErrMailUnavailable) {
@@ -328,7 +328,7 @@ func TestSendLimitKeyedByKindAndIdentifier(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newCodeService(t)
 	s.SetSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 
@@ -353,12 +353,12 @@ func TestGlobalSendLimitStopsAcrossRecipients(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
 	s.SetGlobalSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
-	tok, _ := s.Register(ctx, "first@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "first@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	if err := s.RequestIdentityVerification(ctx, p, identityID(t, s, p)); err != nil {
 		t.Fatal(err)
 	}
-	tok2, _ := s.Register(ctx, "second@example.com", "password1", "")
+	tok2, _ := s.signUpUnverified(ctx, "second@example.com", "password1", "")
 	p2, _ := s.Authenticate(ctx, tok2.AccessToken)
 	err := s.RequestIdentityVerification(ctx, p2, identityID(t, s, p2))
 	if !errors.As(err, new(instanceSendRateError)) {
@@ -377,7 +377,7 @@ func TestMailFailureRefundsBothSendBudgets(t *testing.T) {
 	s, c, m := newCodeService(t)
 	s.SetSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
 	s.SetGlobalSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
-	tok, _ := s.Register(ctx, "student@example.com", "password1", "")
+	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
 

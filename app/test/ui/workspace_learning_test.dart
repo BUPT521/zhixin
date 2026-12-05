@@ -104,6 +104,7 @@ void main() {
       await account.register(
         identifier: 'retry@example.test',
         password: syncTestPassword,
+        code: '123456',
       );
       expect((await scope!.settings.edit.config()).valueOrNull, isNull);
       expect(await scope!.modelReady(), isTrue);

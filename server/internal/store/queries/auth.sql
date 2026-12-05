@@ -12,9 +12,10 @@ INSERT INTO app_user (id, password_hash)
 VALUES (sqlc.arg(id), sqlc.arg(password_hash));
 
 -- name: CreateIdentity :exec
-INSERT INTO user_identity (id, user_id, kind, identifier)
+INSERT INTO user_identity (id, user_id, kind, identifier, verified_at)
 VALUES (
-  sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(kind), sqlc.arg(identifier)
+  sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(kind), sqlc.arg(identifier),
+  sqlc.narg(verified_at)
 );
 
 -- name: UserByID :one

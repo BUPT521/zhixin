@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -26,9 +27,12 @@ type testAPI struct {
 }
 
 func (a testAPI) PostV1AuthRegister(w http.ResponseWriter, r *http.Request) { a.h.Register(w, r) }
-func (a testAPI) PostV1AuthLogin(w http.ResponseWriter, r *http.Request)    { a.h.Login(w, r) }
-func (a testAPI) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request)  { a.h.Refresh(w, r) }
-func (a testAPI) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)   { a.h.Logout(w, r) }
+func (a testAPI) PostV1AuthRegisterVerification(w http.ResponseWriter, r *http.Request) {
+	a.h.RequestRegisterVerification(w, r)
+}
+func (a testAPI) PostV1AuthLogin(w http.ResponseWriter, r *http.Request)   { a.h.Login(w, r) }
+func (a testAPI) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request) { a.h.Refresh(w, r) }
+func (a testAPI) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)  { a.h.Logout(w, r) }
 func (a testAPI) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string) {
 	a.h.RequestIdentityVerification(w, r, id)
 }
@@ -59,20 +63,68 @@ func (a testAPI) DeleteV1MeApiKeys(w http.ResponseWriter, r *http.Request) {
 // newTestServer 装配本包处理器与鉴权中间件；限流在这里关掉，由 server 包统一测。
 func newTestServer(t *testing.T) *testutil.Client {
 	t.Helper()
-	c, _ := newTestServerWithMail(t)
+	c, _, _ := newTestServerWithMail(t)
 	return c
 }
 
-func newTestServerWithMail(t *testing.T) (*testutil.Client, *fakeMailer) {
+// handlerMailer 是处理器用例共用的假发信器：注册、确认登录方式与找回密码都往里
+// 投递，用例从最后一条取出验证码。每个构造函数开头清空，验证码不会串到下一个用例。
+var handlerMailer = &fakeMailer{}
+
+// resetHandlerMailer 清掉上一个用例投递的邮件。
+func resetHandlerMailer() *fakeMailer {
+	handlerMailer.sent = nil
+	handlerMailer.err = nil
+	return handlerMailer
+}
+
+func newTestServerWithMail(t *testing.T) (*testutil.Client, *fakeMailer, *Service) {
 	t.Helper()
 	svc := NewService(NewMemoryStore(), time.Hour, 24*time.Hour)
-	mail := &fakeMailer{}
+	mail := resetHandlerMailer()
 	svc.ConfigureCodes(NewSenders(mail), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)},
 		Middleware(svc, log),
-	)), mail
+	)), mail, svc
+}
+
+// registerAccount 走完注册的两步：先向邮箱发注册验证码，再用邮件里的验证码注册；
+// 返回注册响应里的访问令牌。
+func registerAccount(t *testing.T, c *testutil.Client, email, password string) string {
+	t.Helper()
+	if code := c.JSON(http.MethodPost, "/v1/auth/register/verification", "",
+		map[string]string{"identifier": email}, nil); code != http.StatusNoContent {
+		t.Fatalf("request register code %s: %d", email, code)
+	}
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
+		"identifier": email, "password": password, "code": handlerMailer.lastCode(t),
+	}, &tok); code != http.StatusCreated {
+		t.Fatalf("register %s: %d", email, code)
+	}
+	return tok.AccessToken
+}
+
+// createUnverifiedAccount 直接在存储里写入一个还没有确认邮箱的账号，供用例覆盖
+// 旧账号的确认登录方式与找回密码流程：新注册的账号创建时已经确认过邮箱。
+func createUnverifiedAccount(t *testing.T, svc *Service, email, password string) {
+	t.Helper()
+	hash, err := HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	now := time.Now()
+	u := User{ID: newID(), PasswordHash: hash, CreatedAt: now}
+	ident := Identity{
+		ID: newID(), UserID: u.ID, Kind: KindEmail, Identifier: email, CreatedAt: now,
+	}
+	if err := svc.store.CreateAccount(context.Background(), u, ident); err != nil {
+		t.Fatalf("create unverified account: %v", err)
+	}
 }
 
 func TestHandlerAuthFlow(t *testing.T) {
@@ -83,23 +135,37 @@ func TestHandlerAuthFlow(t *testing.T) {
 		t.Fatalf("anonymous /v1/me: %d %+v", code, p)
 	}
 
-	var tok struct {
-		AccessToken string `json:"access_token"`
+	// 注册的第一步先向邮箱发码：不存在的邮箱后缀照常受理，格式不对回 400。
+	if code := c.JSON(http.MethodPost, "/v1/auth/register/verification", "",
+		map[string]string{"identifier": "not-an-email"}, &p); code != http.StatusBadRequest || p.Code != string(httpx.CodeInvalidRequest) {
+		t.Fatalf("bad identifier for register code: %d %+v", code, p)
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{"identifier": "a@b.cn", "password": "password1"}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
+	// 没有验证码的注册在写账号之前就被拒绝。
+	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
+		"identifier": "a@b.cn", "password": "password1", "code": "000000",
+	}, &p); code != http.StatusBadRequest || p.Code != string(httpx.CodeInvalidCode) {
+		t.Fatalf("register without code: %d %+v", code, p)
 	}
+
+	token := registerAccount(t, c, "a@b.cn", "password1")
 	var me struct {
 		Identities []struct {
 			Identifier string `json:"identifier"`
 			Verified   bool   `json:"verified"`
 		} `json:"identities"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/me", tok.AccessToken, nil, &me); code != http.StatusOK ||
-		len(me.Identities) != 1 || me.Identities[0].Identifier != "a@b.cn" || me.Identities[0].Verified {
+	if code := c.JSON(http.MethodGet, "/v1/me", token, nil, &me); code != http.StatusOK ||
+		len(me.Identities) != 1 || me.Identities[0].Identifier != "a@b.cn" || !me.Identities[0].Verified {
 		t.Fatalf("me: %d %+v", code, me)
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{"identifier": "a@b.cn", "password": "password1"}, &p); code != http.StatusConflict || p.Code != string(httpx.CodeIdentifierTaken) {
+	// 已经注册过的邮箱不再发码，也不接受重复注册。
+	if code := c.JSON(http.MethodPost, "/v1/auth/register/verification", "",
+		map[string]string{"identifier": "a@b.cn"}, &p); code != http.StatusConflict || p.Code != string(httpx.CodeIdentifierTaken) {
+		t.Fatalf("register code for a taken identifier: %d %+v", code, p)
+	}
+	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
+		"identifier": "a@b.cn", "password": "password1", "code": "000000",
+	}, &p); code != http.StatusConflict || p.Code != string(httpx.CodeIdentifierTaken) {
 		t.Fatalf("duplicate: %d %+v", code, p)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/auth/login", "", map[string]string{"identifier": "a@b.cn", "password": "wrong-pass"}, &p); code != http.StatusUnauthorized || p.Code != string(httpx.CodeInvalidCredentials) {
@@ -108,10 +174,10 @@ func TestHandlerAuthFlow(t *testing.T) {
 	if code := c.JSON(http.MethodPost, "/v1/auth/login", "", map[string]any{"identifier": "a@b.cn", "password": "password1", "extra": 1}, &p); code != http.StatusBadRequest {
 		t.Fatalf("unknown field accepted: %d", code)
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/logout", tok.AccessToken, nil, nil); code != http.StatusNoContent {
+	if code := c.JSON(http.MethodPost, "/v1/auth/logout", token, nil, nil); code != http.StatusNoContent {
 		t.Fatalf("logout %d", code)
 	}
-	if code := c.JSON(http.MethodGet, "/v1/me", tok.AccessToken, nil, nil); code != http.StatusUnauthorized {
+	if code := c.JSON(http.MethodGet, "/v1/me", token, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("token survived logout: %d", code)
 	}
 }
@@ -121,6 +187,7 @@ func TestHandlerAuthFlow(t *testing.T) {
 func newTestServerWithLoginLimit(t *testing.T, burst int) *testutil.Client {
 	t.Helper()
 	svc := NewService(NewMemoryStore(), time.Hour, 24*time.Hour)
+	svc.ConfigureCodes(NewSenders(resetHandlerMailer()), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)
 	h.SetLoginFailLimiter(ratelimit.New(rate.Limit(0), burst, 0))
@@ -137,11 +204,7 @@ func TestHandlerDeleteMeRequiresPassword(t *testing.T) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "a@b.cn", "password": "password1",
-	}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	tok.AccessToken = registerAccount(t, c, "a@b.cn", "password1")
 
 	var p testutil.Problem
 	if code := c.JSON(http.MethodDelete, "/v1/me", tok.AccessToken, map[string]string{
@@ -175,11 +238,7 @@ func TestHandlerDeleteMeRequiresPassword(t *testing.T) {
 // 用完之后在密码校验之前就回 429，正确密码同样被挡。
 func TestHandlerLoginFailBudget(t *testing.T) {
 	c := newTestServerWithLoginLimit(t, 1)
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "a@b.cn", "password": "password1",
-	}, nil); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	registerAccount(t, c, "a@b.cn", "password1")
 	var p testutil.Problem
 	if code := c.JSON(http.MethodPost, "/v1/auth/login", "", map[string]string{
 		"identifier": " A@B.cn ", "password": "wrong-password",
@@ -200,11 +259,7 @@ func TestHandlerDeleteMeFailBudget(t *testing.T) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "a@b.cn", "password": "password1",
-	}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	tok.AccessToken = registerAccount(t, c, "a@b.cn", "password1")
 	var p testutil.Problem
 	for i := 0; i < 2; i++ {
 		if code := c.JSON(http.MethodDelete, "/v1/me", tok.AccessToken, map[string]string{
@@ -230,11 +285,7 @@ func TestHandlerCreateAPIKeyFailBudget(t *testing.T) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "a@b.cn", "password": "password1",
-	}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	tok.AccessToken = registerAccount(t, c, "a@b.cn", "password1")
 	var p testutil.Problem
 	for i := 0; i < 2; i++ {
 		if code := c.JSON(http.MethodPost, "/v1/me/api-keys", tok.AccessToken, map[string]string{
@@ -268,14 +319,16 @@ type meIdentities struct {
 }
 
 func TestHandlerIdentityVerificationAndPasswordReset(t *testing.T) {
-	c, mail := newTestServerWithMail(t)
+	c, mail, svc := newTestServerWithMail(t)
+	// 注册出来的账号创建时就已经确认过邮箱，这里写一个还没有确认的旧账号，覆盖
+	// 确认登录方式与找回密码的流程。
+	createUnverifiedAccount(t, svc, "a@b.cn", "password1")
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
-		"identifier": "a@b.cn", "password": "password1",
-	}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
+	if code := c.JSON(http.MethodPost, "/v1/auth/login", "",
+		map[string]string{"identifier": "a@b.cn", "password": "password1"}, &tok); code != http.StatusOK {
+		t.Fatalf("login unverified account: %d", code)
 	}
 
 	var me meIdentities
@@ -340,10 +393,7 @@ func TestHandlerAPIKeysFlow(t *testing.T) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "",
-		map[string]string{"identifier": "keys@b.cn", "password": "password1"}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	tok.AccessToken = registerAccount(t, c, "keys@b.cn", "password1")
 
 	// 短期凭据不能直接换长期凭据：密码错了不签发，也不返回明文。
 	var bad testutil.Problem
@@ -415,10 +465,7 @@ func TestHandlerRevokeAllAPIKeys(t *testing.T) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := c.JSON(http.MethodPost, "/v1/auth/register", "",
-		map[string]string{"identifier": "revoke-all@b.cn", "password": "password1"}, &tok); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	tok.AccessToken = registerAccount(t, c, "revoke-all@b.cn", "password1")
 	var keys []string
 	for _, name := range []string{"甲", "乙"} {
 		var created struct {

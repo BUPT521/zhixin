@@ -63,6 +63,7 @@ void main() {
       await local.accountServices.account.register(
         identifier: 'a@example.com',
         password: syncTestPassword,
+        code: '123456',
       );
     });
     final first = await ready();
@@ -84,6 +85,7 @@ void main() {
       await secondLocal.accountServices.account.register(
         identifier: 'b@example.com',
         password: syncTestPassword,
+        code: '123456',
       );
     });
     final second = await ready();

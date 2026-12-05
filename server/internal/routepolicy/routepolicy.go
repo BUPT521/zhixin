@@ -17,6 +17,7 @@ var publicOperations = []string{
 	"GET /healthz",
 	"GET /readyz",
 	"POST /v1/auth/register",
+	"POST /v1/auth/register/verification",
 	"POST /v1/auth/login",
 	"POST /v1/auth/refresh",
 	"POST /v1/auth/password/forgot",

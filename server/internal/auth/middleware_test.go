@@ -86,7 +86,7 @@ func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) problem {
 
 func TestMiddlewareAcceptsValidToken(t *testing.T) {
 	h, svc := newAuthedHandler(t, NewMemoryStore())
-	tok, err := svc.Register(context.Background(), "a@b.cn", "password1", "")
+	tok, err := svc.signUp(context.Background(), "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestMiddlewareAcceptsValidToken(t *testing.T) {
 
 func TestMiddlewareRejectsInvalidToken(t *testing.T) {
 	h, svc := newAuthedHandler(t, NewMemoryStore())
-	tok, err := svc.Register(context.Background(), "a@b.cn", "password1", "")
+	tok, err := svc.signUp(context.Background(), "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestMiddlewareRecordsActivityAfterAuth(t *testing.T) {
 	h, svc := newAuthedHandler(t, NewMemoryStore())
 	activity := &fakeActivity{}
 	svc.SetActivityRecorder(activity)
-	tok, err := svc.Register(context.Background(), "a@b.cn", "password1", "")
+	tok, err := svc.signUp(context.Background(), "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestMiddlewareTreatsHeadAsGet(t *testing.T) {
 func TestMiddlewareKeyIsScopedToModels(t *testing.T) {
 	h, svc := newAuthedHandler(t, NewMemoryStore())
 	ctx := context.Background()
-	tok, err := svc.Register(ctx, "key@b.cn", "password1", "")
+	tok, err := svc.signUp(ctx, "key@b.cn", "password1", "")
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestMiddlewareKeyRequestsSkipActivity(t *testing.T) {
 	activity := &countingActivity{}
 	svc.SetActivityRecorder(activity)
 	ctx := context.Background()
-	tok, err := svc.Register(ctx, "quiet@b.cn", "password1", "")
+	tok, err := svc.signUp(ctx, "quiet@b.cn", "password1", "")
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}

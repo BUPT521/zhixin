@@ -201,9 +201,10 @@ func (q *Queries) CreateApiKey(ctx context.Context, arg CreateApiKeyParams) (int
 }
 
 const createIdentity = `-- name: CreateIdentity :exec
-INSERT INTO user_identity (id, user_id, kind, identifier)
+INSERT INTO user_identity (id, user_id, kind, identifier, verified_at)
 VALUES (
-  $1, $2, $3, $4
+  $1, $2, $3, $4,
+  $5
 )
 `
 
@@ -212,6 +213,7 @@ type CreateIdentityParams struct {
 	UserID     string
 	Kind       string
 	Identifier string
+	VerifiedAt pgtype.Timestamptz
 }
 
 func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) error {
@@ -220,6 +222,7 @@ func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) 
 		arg.UserID,
 		arg.Kind,
 		arg.Identifier,
+		arg.VerifiedAt,
 	)
 	return err
 }

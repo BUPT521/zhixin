@@ -55,8 +55,13 @@ paths:
     post:
       tags: [auth]
       security: []
-      summary: 注册并登录当前设备（按来源地址限流，与登录共用一个令牌桶）
+      summary: 用邮箱验证码注册并登录当前设备（按来源地址限流，与登录共用一个令牌桶）
       description: |
+        注册分两步：先调用 `POST /v1/auth/register/verification` 向要注册的邮箱发一枚
+        六位验证码，再在 `code` 里带上它调用本接口。验证码不对、过期或输错次数过多时
+        返回 400 `invalid_code`，不写账号也不返回令牌；验证通过之后账号与它的邮箱登录
+        方式一起写入，登录方式直接标为已确认，账号从创建起就满足托管额度与云端写入
+        的“至少一种登录方式已验证”门槛。
         `identifier` 是登录方式的值，服务端负责识别种类并规范化；现在只有邮箱能注册
         与登录，手机号与微信的入口还没有接，识别出来之后按 `invalid_request` 拒绝。
         同一个邮箱已经被别的账号登记时返回 409 `identifier_taken`。内测期间注册只接受
@@ -66,20 +71,56 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Credentials" }
+            schema: { $ref: "#/components/schemas/Registration" }
       responses:
         "201":
           description: 已注册
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Tokens" }
-        "400": { $ref: "#/components/responses/Problem" }
+        "400":
+          description: "`invalid_code`、`invalid_request` 或 `email_domain_not_allowed`"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "409":
           description: "`identifier_taken`：这种登录方式已经被别的账号使用"
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /v1/auth/register/verification:
+    post:
+      tags: [auth]
+      security: []
+      summary: 向还没有注册的邮箱发送注册验证码
+      description: |
+        注册的第一步。`identifier` 的识别、规范化与允许的邮箱后缀同注册：格式不对或
+        不在允许的域名之内时返回 400，同一个邮箱已经注册过时返回 409
+        `identifier_taken`，两种情况都不发信。刚发过的返回 429 并给出建议等待秒数；
+        这种实例没有配置发信时返回 503。验证码为六位数字，默认十分钟有效，库里只存
+        HMAC-SHA256；它只用于注册，注册成功之后作废。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier]
+              additionalProperties: false
+              properties:
+                identifier: { type: string, maxLength: 254 }
+      responses:
+        "204": { description: 已发送 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409":
+          description: "`identifier_taken`：这个邮箱已经注册过"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/auth/login:
     post:
       tags: [auth]
@@ -2300,6 +2341,23 @@ components:
           maxLength: 254
           description: 登录方式的值，服务端识别种类并规范化；现在只接受邮箱
         password: { type: string, minLength: 8, maxLength: 128 }
+        device_name: { type: string, maxLength: 64 }
+    Registration:
+      type: object
+      required: [identifier, password, code]
+      additionalProperties: false
+      properties:
+        identifier:
+          type: string
+          maxLength: 254
+          description: 登录方式的值，服务端识别种类并规范化；现在只接受邮箱
+        password: { type: string, minLength: 8, maxLength: 128 }
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: "^[0-9]{6}$"
+          description: 先调用 `POST /v1/auth/register/verification` 发到这枚邮箱的六位验证码
         device_name: { type: string, maxLength: 64 }
     Tokens:
       type: object

@@ -159,6 +159,7 @@ void main() {
     final signedIn = await keysAccount.register(
       identifier: 'keys@example.test',
       password: 'password123',
+      code: '123456',
     );
     accessToken = signedIn.session!.accessToken;
 
@@ -218,6 +219,7 @@ void main() {
     await defaultAccount.register(
       identifier: 'default@example.com',
       password: 'password123',
+      code: '123456',
     );
     expect((await defaultAccount.quota()).freePoints, 40);
     expect(
@@ -230,6 +232,7 @@ void main() {
     await account.register(
       identifier: 'kind@example.com',
       password: 'password123',
+      code: '123456',
     );
 
     final models = await account.models();
@@ -265,6 +268,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'embed@example.com',
       password: 'password123',
+      code: '123456',
     );
     final endpoint = await account.embeddingEndpoint();
     expect(endpoint.endpoint, 'http://server.test/v1/llm');
@@ -305,6 +309,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'A@Example.com',
       password: 'password123',
+      code: '123456',
     );
     expect(snapshot.signedIn, isTrue);
     expect(snapshot.displayLabel, 'a@example.com');
@@ -334,6 +339,7 @@ void main() {
     await account.register(
       identifier: 'save@example.com',
       password: 'password123',
+      code: '123456',
     );
     final rig = await openTestRig(clock: _fixedClock);
     addTearDown(rig.close);
@@ -384,6 +390,7 @@ void main() {
     await account.register(
       identifier: 'b@example.com',
       password: 'password123',
+      code: '123456',
     );
     server.expireAccess = true;
     final quota = await account.quota();
@@ -396,6 +403,7 @@ void main() {
     await account.register(
       identifier: 'l@example.com',
       password: 'password123',
+      code: '123456',
     );
     // 下一次带令牌的请求被判过期，客户端先刷新；刷新在服务端已经轮换成功，
     // 但响应在返回之前断开，客户端应当用同一个标识与旧刷新令牌再试一次。
@@ -417,6 +425,7 @@ void main() {
     await account.register(
       identifier: 'c@example.com',
       password: 'password123',
+      code: '123456',
     );
     await account.logout();
     await expectLater(
@@ -435,6 +444,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'd@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = snapshot.session!.userId;
     await account.logout();
@@ -450,6 +460,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'e@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = snapshot.session!.userId;
     server.commits[userId] = [
@@ -477,6 +488,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'e2@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = snapshot.session!.userId;
     await preferences.saveSyncState(
@@ -502,9 +514,12 @@ void main() {
   });
 
   test('注册后登录方式未确认，确认验证码之后状态更新', () async {
+    // 注册验证码已经确认了邮箱，这里模拟内测之前创建、还没有确认的旧账号。
+    server.verifyEmailOnRegister = false;
     final snapshot = await account.register(
       identifier: 'g@example.com',
       password: 'password123',
+      code: '123456',
     );
     expect(snapshot.contactVerified, isFalse);
     // 登录之后立刻读到了资料，账号页因此能直接列出登录方式。
@@ -521,9 +536,11 @@ void main() {
   });
 
   test('验证码错误时服务端返回 invalid_code', () async {
+    server.verifyEmailOnRegister = false;
     final snapshot = await account.register(
       identifier: 'h@example.com',
       password: 'password123',
+      code: '123456',
     );
     final identityId = snapshot.profile!.identities.single.id;
     await account.requestIdentityVerification(identityId);
@@ -540,15 +557,12 @@ void main() {
   });
 
   test('忘记密码重设之后清掉本机会话，旧密码与旧令牌失效', () async {
-    final signedUp = await account.register(
+    await account.register(
       identifier: 'i@example.com',
       password: 'password123',
+      code: '123456',
     );
-    final identityId = signedUp.profile!.identities.single.id;
-    await account.requestIdentityVerification(identityId);
-    final verifyCode = server.codeFor('i@example.com', 'verify_contact')!;
-    await account.confirmIdentityVerification(identityId, verifyCode);
-
+    // 注册时验证过的邮箱已经是已确认状态，重设密码因此可以直接收到验证码。
     final oldSession = await account.snapshot();
     await account.logout();
     await account.requestPasswordReset('i@example.com');
@@ -576,6 +590,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'f@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = snapshot.session!.userId;
     server.commits[userId] = [
@@ -590,6 +605,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'j@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = snapshot.session!.userId;
 
@@ -634,6 +650,7 @@ void main() {
     var snapshot = await account.register(
       identifier: 'profile@example.com',
       password: 'password123',
+      code: '123456',
     );
     final session = snapshot.session!;
     final origin = session.serverOrigin;
@@ -665,6 +682,7 @@ void main() {
     final snapshot = await account.register(
       identifier: 'm@example.com',
       password: 'password123',
+      code: '123456',
     );
     final userId = snapshot.session!.userId;
     await preferences.setAutoSync(true);
@@ -687,6 +705,7 @@ void main() {
     await account.register(
       identifier: 'n@example.com',
       password: 'password123',
+      code: '123456',
     );
     server.expireAccess = true;
     final gate = Completer<void>();
@@ -708,6 +727,7 @@ void main() {
     await account.register(
       identifier: 'q@example.com',
       password: 'password123',
+      code: '123456',
     );
     await account.logout();
     final gate = Completer<void>();
@@ -731,6 +751,7 @@ void main() {
     final first = await account.register(
       identifier: 'o@example.com',
       password: 'password123',
+      code: '123456',
     );
     await preferences.setAutoSync(true);
     await preferences.saveSyncState(
@@ -744,6 +765,7 @@ void main() {
     final second = await account.register(
       identifier: 'p@example.com',
       password: 'password123',
+      code: '123456',
     );
     expect(second.session!.userId, isNot(first.session!.userId));
     expect(second.autoSync, isFalse);
@@ -791,6 +813,7 @@ void main() {
       await account.register(
         identifier: 'contract@example.com',
         password: 'password123',
+        code: '123456',
       );
       final config = await account.authorizeModelConfig(
         const LlmConfig(model: 'zhixin-chat'),
@@ -892,6 +915,7 @@ void main() {
     await purchaseAccount.register(
       identifier: 'purchase@example.test',
       password: 'password123',
+      code: '123456',
     );
 
     final overview = await purchaseAccount.quotaPurchases();
@@ -947,6 +971,7 @@ void main() {
     await purchaseAccount.register(
       identifier: 'purchase-fail@example.test',
       password: 'password123',
+      code: '123456',
     );
 
     await expectLater(

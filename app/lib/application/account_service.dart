@@ -305,18 +305,27 @@ class AccountService {
     return current.copyWith(autoSync: value);
   }
 
-  /// 注册并登录当前设备；这种登录方式已经被占用时抛出 `identifier_taken`。
+  /// 向还没有注册的邮箱发注册验证码；注册的第一步。
+  Future<void> requestRegisterVerification(String identifier) async {
+    final client = await _requireClient();
+    await client.requestRegisterVerification(identifier.trim().toLowerCase());
+  }
+
+  /// 用邮箱验证码注册并登录当前设备；这种登录方式已经被占用时抛出 `identifier_taken`，
+  /// 验证码不对或过期时抛出 `invalid_code`，这两种失败都不会建账号。
   ///
   /// [identifier] 是登录方式的值，服务端负责识别种类并规范化，现在只接受邮箱。
   Future<AccountSnapshot> register({
     required String identifier,
     required String password,
+    required String code,
   }) async {
     final epoch = _epoch;
     final client = await _requireClient();
     final tokens = await client.register(
       identifier: identifier.trim().toLowerCase(),
       password: password,
+      code: code,
       deviceName: _deviceName,
     );
     _ensureIdentityUnchanged(epoch);

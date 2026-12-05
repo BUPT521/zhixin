@@ -40,17 +40,15 @@ func TestPasswordRoundTrip(t *testing.T) {
 
 func TestRegisterLoginAuthenticate(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _, m := newCodeService(t)
 
-	reg, err := s.Register(ctx, " Student@Example.com ", "password1", "PLK110")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Register(ctx, "student@example.com", "password2", ""); !errors.Is(err, ErrIdentifierTaken) {
+	reg := registerWithCode(t, s, m, " Student@Example.com ", "password1", "PLK110")
+	// 邮箱已经登记过时，重复注册在验证码校验之前就被拒绝，答复与发码那一步一致。
+	if _, err := s.Register(ctx, "student@example.com", "password2", "000000", ""); !errors.Is(err, ErrIdentifierTaken) {
 		t.Fatalf("duplicate identifier: %v", err)
 	}
 	p, err := s.Authenticate(ctx, reg.AccessToken)
-	if err != nil || p.UserID != reg.UserID {
+	if err != nil || p.UserID != reg.UserID || !p.ContactVerified {
 		t.Fatalf("authenticate: %v %+v", err, p)
 	}
 	if _, err := s.Login(ctx, "student@example.com", "nope-nope", ""); !errors.Is(err, ErrInvalidCredentials) {
@@ -64,6 +62,62 @@ func TestRegisterLoginAuthenticate(t *testing.T) {
 	}
 }
 
+// TestRegisterRequiresEmailCode 守住注册的第一步：没有发码、验证码不对都不写账号，
+// 验证通过之后账号与已确认的邮箱登录方式一起写入，验证码用过即作废。
+func TestRegisterRequiresEmailCode(t *testing.T) {
+	ctx := context.Background()
+	s, _, m := newCodeService(t)
+
+	if _, err := s.Register(ctx, "student@example.com", "password1", "000000", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("没有发码就注册应返回 ErrInvalidCode，得到 %v", err)
+	}
+	if _, err := s.store.UserByIdentifier(ctx, KindEmail, "student@example.com"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("验证码不对时不应写入账号：%v", err)
+	}
+	if err := s.RequestRegisterVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Register(ctx, "student@example.com", "password1", "000000", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("验证码不对时应返回 ErrInvalidCode，得到 %v", err)
+	}
+	if _, err := s.store.UserByIdentifier(ctx, KindEmail, "student@example.com"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("验证码不对时不应写入账号：%v", err)
+	}
+	tok, err := s.Register(ctx, "student@example.com", "password1", m.lastCode(t), "")
+	if err != nil {
+		t.Fatalf("验证码正确时应注册成功：%v", err)
+	}
+	p, err := s.Authenticate(ctx, tok.AccessToken)
+	if err != nil || !p.ContactVerified {
+		t.Fatalf("注册出来的账号应已有确认过的登录方式：%v %+v", err, p)
+	}
+	// 验证码用过即作废，账号也只落地一份。
+	if _, err := s.Register(ctx, "other@example.com", "password1", m.lastCode(t), ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("别人用过的验证码不能再注册：%v", err)
+	}
+	if err := s.RequestRegisterVerification(ctx, "student@example.com"); !errors.Is(err, ErrIdentifierTaken) {
+		t.Fatalf("已经注册的邮箱不应再发码：%v", err)
+	}
+}
+
+// TestRequestRegisterVerificationValidates 核对发码那一步就挡下格式不对与后缀不在
+// 清单里的邮箱，不发信也不写验证码。
+func TestRequestRegisterVerificationValidates(t *testing.T) {
+	ctx := context.Background()
+	s, _, m := newCodeService(t)
+	s.SetRegisterEmailDomains([]string{"bupt.cn"})
+
+	if err := s.RequestRegisterVerification(ctx, "not-an-email"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("格式不对应返回 ErrInvalidInput，得到 %v", err)
+	}
+	if err := s.RequestRegisterVerification(ctx, "outsider@example.com"); !errors.Is(err, ErrEmailDomainNotAllowed) {
+		t.Fatalf("后缀不在清单里应返回 ErrEmailDomainNotAllowed，得到 %v", err)
+	}
+	if len(m.sent) != 0 {
+		t.Fatalf("被挡下的发码不应发信：%+v", m.sent)
+	}
+}
+
 func TestRegisterValidates(t *testing.T) {
 	s, _ := newTestService()
 	for _, tc := range []struct{ identifier, pw string }{
@@ -73,7 +127,7 @@ func TestRegisterValidates(t *testing.T) {
 		// 手机号与微信的识别已经留好，但登录入口还没有接，注册一律拒绝。
 		{"+8613800138000", "password1"},
 	} {
-		if _, err := s.Register(context.Background(), tc.identifier, tc.pw, ""); !errors.Is(err, ErrInvalidInput) {
+		if _, err := s.Register(context.Background(), tc.identifier, tc.pw, "000000", ""); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%q/%q: got %v", tc.identifier, tc.pw, err)
 		}
 	}
@@ -81,14 +135,14 @@ func TestRegisterValidates(t *testing.T) {
 
 func TestRegisterRestrictsEmailDomains(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _, m := newCodeService(t)
 	s.SetRegisterEmailDomains([]string{"bupt.cn"})
 
 	for _, identifier := range []string{
 		"outsider@example.com",
 		"student@bupt.cn.example.com",
 	} {
-		if _, err := s.Register(ctx, identifier, "password1", ""); !errors.Is(err, ErrEmailDomainNotAllowed) {
+		if _, err := s.Register(ctx, identifier, "password1", "000000", ""); !errors.Is(err, ErrEmailDomainNotAllowed) {
 			t.Fatalf("%q: got %v, want ErrEmailDomainNotAllowed", identifier, err)
 		}
 		// 被挡下的注册不写账号行，换一个合法后缀仍然可以注册。
@@ -96,13 +150,11 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 			t.Fatalf("%q 被拒绝后不应写入账号：%v", identifier, err)
 		}
 	}
-	if _, err := s.Register(ctx, " Student@BUPT.cn ", "password1", ""); err != nil {
-		t.Fatalf("大写与空白应规范化后放行：%v", err)
-	}
+	registerWithCode(t, s, m, " Student@BUPT.cn ", "password1", "")
 
 	// 限制只作用于注册：在收紧之前登记的其他邮箱仍然可以登录。
 	old, _ := newTestService()
-	if _, err := old.Register(ctx, "old@example.com", "password1", ""); err != nil {
+	if _, err := old.signUp(ctx, "old@example.com", "password1", ""); err != nil {
 		t.Fatal(err)
 	}
 	old.SetRegisterEmailDomains([]string{"bupt.cn"})
@@ -114,7 +166,7 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 func TestAccessTokenExpires(t *testing.T) {
 	ctx := context.Background()
 	s, c := newTestService()
-	tok, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	tok, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(time.Hour)
 	if _, err := s.Authenticate(ctx, tok.AccessToken); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expired access token accepted: %v", err)
@@ -124,7 +176,7 @@ func TestAccessTokenExpires(t *testing.T) {
 func TestRefreshRotates(t *testing.T) {
 	ctx := context.Background()
 	s, c := newTestService()
-	first, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 
 	second, err := s.refresh(ctx, first.RefreshToken, "req-1", nil)
@@ -155,7 +207,7 @@ func TestRefreshRotates(t *testing.T) {
 func TestDeleteAccountRunsCleanupFirst(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService()
-	tok, _ := s.Register(ctx, "a@b.cn", "password1", "")
+	tok, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 
 	// 密码不对直接回凭据错误，账号与清理都不动。

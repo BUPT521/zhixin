@@ -138,14 +138,13 @@ void main() {
   Future<void> signInVerified(WidgetTester tester) async {
     await tester.runAsync(() async {
       final account = scope!.accountServices.account;
-      await account.register(identifier: email, password: 'password123');
-      final profile = (await account.refreshAccount()).profile!;
-      final identity = profile.identities.single;
-      await account.requestIdentityVerification(identity.id);
-      await account.confirmIdentityVerification(
-        identity.id,
-        server.codeFor(email, 'verify_contact')!,
+      await account.register(
+        identifier: email,
+        password: 'password123',
+        code: '123456',
       );
+      // 注册验证码已经确认了邮箱，额度入口在登录之后就能出现。
+      await account.refreshAccount();
     });
   }
 

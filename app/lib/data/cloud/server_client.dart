@@ -96,12 +96,22 @@ class ServerClient {
     return ServerReady.fromJson(json);
   }
 
-  /// 注册并登录当前设备；这种登录方式已经被占用时抛出 `identifier_taken`。
+  /// 向还没有注册的邮箱发注册验证码；注册的第一步。
+  Future<void> requestRegisterVerification(String identifier) => _send(
+    'POST',
+    '/v1/auth/register/verification',
+    body: {'identifier': identifier},
+  );
+
+  /// 用邮箱验证码注册并登录当前设备；这种登录方式已经被占用时抛出 `identifier_taken`。
   ///
-  /// [identifier] 是登录方式的值，服务端负责识别种类并规范化，现在只接受邮箱。
+  /// [identifier] 是登录方式的值，服务端负责识别种类并规范化，现在只接受邮箱；
+  /// [code] 是 [requestRegisterVerification] 发到这枚邮箱的六位验证码，不对或过期
+  /// 时抛出 `invalid_code`，账号不会被创建。
   Future<ServerTokens> register({
     required String identifier,
     required String password,
+    required String code,
     String deviceName = '',
   }) async {
     final json = await _json(
@@ -110,6 +120,7 @@ class ServerClient {
       body: {
         'identifier': identifier,
         'password': password,
+        'code': code,
         if (deviceName.isNotEmpty) 'device_name': deviceName,
       },
     );

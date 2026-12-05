@@ -155,6 +155,7 @@ void main() {
       await scope!.accountServices.account.register(
         identifier: email,
         password: syncTestPassword,
+        code: '123456',
       );
       await scope!.accountServices.account.setAutoSync(false);
     });

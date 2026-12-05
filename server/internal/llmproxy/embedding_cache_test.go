@@ -22,6 +22,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/secretbox"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 // newCacheTestServer 装配一个带嵌入模型的测试服务、一份进程内缓存与一个已
@@ -41,10 +42,7 @@ func newCacheTestServer(t *testing.T) (*testEnv, *MemoryEmbeddingCache, auth.Tok
 	})
 	cache := NewMemoryEmbeddingCache()
 	env.proxy.SetEmbeddingCache(cache)
-	tokens, err := env.authSvc.Register(context.Background(), "cache@b.cn", "password1", "")
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "cache@b.cn")
 	return env, cache, tokens
 }
 
@@ -184,10 +182,7 @@ func TestEmbeddingCacheSharedAcrossAccounts(t *testing.T) {
 	env, cache, tokens := newCacheTestServer(t)
 	usage := NewMemoryUsage()
 	env.proxy.SetUsageStore(usage)
-	other, err := env.authSvc.Register(context.Background(), "other@b.cn", "password1", "")
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
+	other := authtest.SignUp(t, env.authSvc, "other@b.cn")
 	texts := inputs(1)
 	h := textHash(texts[0])
 	if code := postEmbeddings(t, env, tokens.AccessToken, texts, true); code != http.StatusOK {
@@ -320,10 +315,7 @@ func TestEmbeddingLookupUsesRowDimensionsWhenModelHasNone(t *testing.T) {
 	})
 	cache := NewMemoryEmbeddingCache()
 	env.proxy.SetEmbeddingCache(cache)
-	tokens, err := env.authSvc.Register(context.Background(), "nodim@b.cn", "password1", "")
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "nodim@b.cn")
 	h := textHash("text-0")
 	putCache(t, cache, tokens.UserID, "no-dim", []CachedVector{
 		{Hash: h, Text: "text-0", Dim: 3, Vector: encodeVector([]float32{0, 1, 2})},
@@ -451,10 +443,7 @@ func TestEmbeddingCachePurgeDuringEmbeddingDropsWrite(t *testing.T) {
 	})
 	cache := NewMemoryEmbeddingCache()
 	env.proxy.SetEmbeddingCache(cache)
-	tokens, err := env.authSvc.Register(context.Background(), "race@b.cn", "password1", "")
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
+	tokens := authtest.SignUp(t, env.authSvc, "race@b.cn")
 	texts := inputs(2)
 
 	done := make(chan int, 1)

@@ -156,7 +156,7 @@ void main() {
     await tester.pump();
   }
 
-  /// 在假服务端建好一个账号，并把登录方式确认掉，找回密码才收得到验证码。
+  /// 在假服务端建好一个账号：注册验证码已经确认了邮箱，找回密码因此收得到验证码。
   Future<String> registeredAndVerified(
     WidgetTester tester,
     String email,
@@ -164,12 +164,13 @@ void main() {
     late String identityId;
     await tester.runAsync(() async {
       final account = scope!.accountServices.account;
-      await account.register(identifier: email, password: syncTestPassword);
+      await account.register(
+        identifier: email,
+        password: syncTestPassword,
+        code: '123456',
+      );
       final snapshot = await account.snapshot();
       identityId = snapshot.profile!.identities.single.id;
-      await account.requestIdentityVerification(identityId);
-      final code = server.codeFor(email, 'verify_contact')!;
-      await account.confirmIdentityVerification(identityId, code);
     });
     return identityId;
   }
@@ -222,10 +223,13 @@ void main() {
   testWidgets('确认登录方式的验证码错误时说明原因并允许重新获取', (tester) async {
     const email = 'verify-failure@example.com';
     await pumpApp(tester);
+    // 注册验证码已经确认了邮箱，这里模拟还没有确认的旧账号。
+    server.verifyEmailOnRegister = false;
     await tester.runAsync(
       () => scope!.accountServices.account.register(
         identifier: email,
         password: syncTestPassword,
+        code: '123456',
       ),
     );
     navigator.currentState!.push(

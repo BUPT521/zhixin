@@ -142,6 +142,7 @@ void main() {
       await account.register(
         identifier: 'api-keys@example.com',
         password: 'password123',
+        code: '123456',
       );
     });
     await settle(tester);

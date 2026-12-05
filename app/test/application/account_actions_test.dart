@@ -44,7 +44,13 @@ void main() {
     );
     addTearDown(account.dispose);
     await account.setServerBaseUrl('http://server.test');
-    await account.register(identifier: email, password: password);
+    // 这组用例覆盖旧账号的确认登录方式流程：注册时不做验证，账号保持未确认。
+    server.verifyEmailOnRegister = false;
+    await account.register(
+      identifier: email,
+      password: password,
+      code: '123456',
+    );
     identityId = (await account.refreshAccount()).profile!.identities.single.id;
     final rig = await openTestRig();
     addTearDown(rig.close);

@@ -399,8 +399,31 @@ func cleanDevice(name string) string {
 	return devicename.Clean(name)
 }
 
+// RequestRegisterVerification 给还没有注册的邮箱发一枚注册验证码。注册的第一步：
+// 账号还不存在，所以验证码的 user_id 为空（ADR-0038 已经为“给还没有注册的联系
+// 方式发码”留好位置）。格式不对、后缀不在允许的域名之内或邮箱已经注册过时直接
+// 返回，不发信也不写验证码。
+func (s *Service) RequestRegisterVerification(ctx context.Context, rawIdentifier string) error {
+	kind, identifier, err := signInIdentifier(rawIdentifier)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	if !s.emailDomainAllowed(identifier) {
+		return ErrEmailDomainNotAllowed
+	}
+	if _, err := s.store.UserByIdentifier(ctx, kind, identifier); err == nil {
+		return ErrIdentifierTaken
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return s.issueCode(ctx, "", PurposeVerifyContact, kind, identifier)
+}
+
 // Register creates an account with one login identity and signs the device in.
-func (s *Service) Register(ctx context.Context, rawIdentifier, password, device string) (Tokens, error) {
+// 注册要带一枚发到该邮箱的验证码：验证码先校验、再作废，通不过时不写账号也不返回
+// 令牌；验证通过之后账号的邮箱登录方式直接标为已确认，账号从创建起就满足托管额度
+// 与云端写入对“至少一种登录方式已验证”的要求。
+func (s *Service) Register(ctx context.Context, rawIdentifier, password, code, device string) (Tokens, error) {
 	kind, identifier, err := signInIdentifier(rawIdentifier)
 	if err != nil {
 		return Tokens{}, err
@@ -412,6 +435,20 @@ func (s *Service) Register(ctx context.Context, rawIdentifier, password, device 
 	if !s.emailDomainAllowed(identifier) {
 		return Tokens{}, ErrEmailDomainNotAllowed
 	}
+	// 邮箱已经登记过时直接拒绝，既省一次验证码校验，也让重复注册的答复与发码那一步
+	// 一致；发码那一步已经会拒掉已注册的邮箱，这里兜住两步之间的并发。
+	if _, err := s.store.UserByIdentifier(ctx, kind, identifier); err == nil {
+		return Tokens{}, ErrIdentifierTaken
+	} else if !errors.Is(err, ErrNotFound) {
+		return Tokens{}, err
+	}
+	// 验证码同样在密码哈希之前校验：输错的注册不占 Argon2 预算，也没有账号会被写。
+	if err := s.checkCode(ctx, PurposeVerifyContact, kind, identifier, code); err != nil {
+		return Tokens{}, err
+	}
+	if err := s.store.DeleteCode(ctx, PurposeVerifyContact, kind, identifier); err != nil {
+		return Tokens{}, err
+	}
 	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
 		return Tokens{}, err
@@ -419,7 +456,8 @@ func (s *Service) Register(ctx context.Context, rawIdentifier, password, device 
 	now := s.now()
 	u := User{ID: newID(), PasswordHash: hash, CreatedAt: now}
 	ident := Identity{
-		ID: newID(), UserID: u.ID, Kind: kind, Identifier: identifier, CreatedAt: now,
+		ID: newID(), UserID: u.ID, Kind: kind, Identifier: identifier,
+		VerifiedAt: now, CreatedAt: now,
 	}
 	if err := s.store.CreateAccount(ctx, u, ident); err != nil {
 		return Tokens{}, err

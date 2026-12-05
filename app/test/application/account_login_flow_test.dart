@@ -48,6 +48,7 @@ void main() {
           identifier: 'a@b.edu',
           password: 'password123',
           confirmation: 'password123',
+          code: '123456',
         ),
         isNull,
       );
@@ -56,6 +57,44 @@ void main() {
           identifier: 'a@b.edu',
           password: 'password123',
         ),
+        isNull,
+      );
+    });
+
+    test('注册没有填验证码或验证码不是六位数字时不提交', () {
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'a@b.edu',
+          password: 'password123',
+          confirmation: 'password123',
+          code: '',
+        ),
+        contains('发送验证码'),
+      );
+      expect(
+        AccountLoginFlow.inputProblem(
+          identifier: 'a@b.edu',
+          password: 'password123',
+          confirmation: 'password123',
+          code: '12345',
+        ),
+        contains('六位数字'),
+      );
+    });
+  });
+
+  group('AccountLoginFlow.registerCodeProblem', () {
+    test('发注册验证码前只要求邮箱填对', () {
+      expect(
+        AccountLoginFlow.registerCodeProblem(identifier: ' '),
+        '先填写要注册的邮箱',
+      );
+      expect(
+        AccountLoginFlow.registerCodeProblem(identifier: 'student.edu'),
+        contains('邮箱格式不对'),
+      );
+      expect(
+        AccountLoginFlow.registerCodeProblem(identifier: 'student@bupt.cn'),
         isNull,
       );
     });

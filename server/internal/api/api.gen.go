@@ -1418,6 +1418,17 @@ type Ready struct {
 // ReadyStatus defines model for Ready.Status.
 type ReadyStatus string
 
+// Registration defines model for Registration.
+type Registration struct {
+	// Code 先调用 `POST /v1/auth/register/verification` 发到这枚邮箱的六位验证码
+	Code       string  `json:"code"`
+	DeviceName *string `json:"device_name,omitempty"`
+
+	// Identifier 登录方式的值，服务端识别种类并规范化；现在只接受邮箱
+	Identifier string `json:"identifier"`
+	Password   string `json:"password"`
+}
+
 // Release defines model for Release.
 type Release struct {
 	// Build Android 的 versionCode
@@ -1672,6 +1683,11 @@ type PostV1AuthRefreshJSONBody struct {
 	RequestId *string `json:"request_id,omitempty"`
 }
 
+// PostV1AuthRegisterVerificationJSONBody defines parameters for PostV1AuthRegisterVerification.
+type PostV1AuthRegisterVerificationJSONBody struct {
+	Identifier string `json:"identifier"`
+}
+
 // DeleteV1BackupsJSONBody defines parameters for DeleteV1Backups.
 type DeleteV1BackupsJSONBody struct {
 	Password string `json:"password"`
@@ -1883,7 +1899,10 @@ type PostV1AuthPasswordResetJSONRequestBody PostV1AuthPasswordResetJSONBody
 type PostV1AuthRefreshJSONRequestBody PostV1AuthRefreshJSONBody
 
 // PostV1AuthRegisterJSONRequestBody defines body for PostV1AuthRegister for application/json ContentType.
-type PostV1AuthRegisterJSONRequestBody = Credentials
+type PostV1AuthRegisterJSONRequestBody = Registration
+
+// PostV1AuthRegisterVerificationJSONRequestBody defines body for PostV1AuthRegisterVerification for application/json ContentType.
+type PostV1AuthRegisterVerificationJSONRequestBody PostV1AuthRegisterVerificationJSONBody
 
 // DeleteV1BackupsJSONRequestBody defines body for DeleteV1Backups for application/json ContentType.
 type DeleteV1BackupsJSONRequestBody DeleteV1BackupsJSONBody
@@ -2234,9 +2253,12 @@ type ServerInterface interface {
 	// PostV1AuthRefresh 用刷新令牌换一组新令牌，旧的两枚立即失效（按账号与来源地址限流）
 	// (POST /v1/auth/refresh)
 	PostV1AuthRefresh(w http.ResponseWriter, r *http.Request)
-	// PostV1AuthRegister 注册并登录当前设备（按来源地址限流，与登录共用一个令牌桶）
+	// PostV1AuthRegister 用邮箱验证码注册并登录当前设备（按来源地址限流，与登录共用一个令牌桶）
 	// (POST /v1/auth/register)
 	PostV1AuthRegister(w http.ResponseWriter, r *http.Request)
+	// PostV1AuthRegisterVerification 向还没有注册的邮箱发送注册验证码
+	// (POST /v1/auth/register/verification)
+	PostV1AuthRegisterVerification(w http.ResponseWriter, r *http.Request)
 	// DeleteV1Backups 清空该账号的全部整库备份
 	// (DELETE /v1/backups)
 	DeleteV1Backups(w http.ResponseWriter, r *http.Request)
@@ -3135,6 +3157,20 @@ func (siw *ServerInterfaceWrapper) PostV1AuthRegister(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1AuthRegister(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1AuthRegisterVerification operation middleware
+func (siw *ServerInterfaceWrapper) PostV1AuthRegisterVerification(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1AuthRegisterVerification(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4403,6 +4439,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/healthz", wrapper.GetHealthz)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/readyz", wrapper.GetReadyz)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/register", wrapper.PostV1AuthRegister)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/register/verification", wrapper.PostV1AuthRegisterVerification)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/login", wrapper.PostV1AuthLogin)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/refresh", wrapper.PostV1AuthRefresh)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/password/forgot", wrapper.PostV1AuthPasswordForgot)

@@ -526,6 +526,7 @@ Future<_BackupFixture> _openFixture(FakeServer server, TestClock clock) async {
   await fixture.account.register(
     identifier: 'cloud-backup@example.com',
     password: syncTestPassword,
+    code: '123456',
   );
   fixture.userId = (await fixture.account.snapshot()).session!.userId;
   fixture.dataVersions = DataVersionService(

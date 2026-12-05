@@ -14,11 +14,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
@@ -34,8 +36,41 @@ type harness struct {
 	srv    *httptest.Server
 	cfg    config.Config
 	stores Stores
+	mail   *harnessMailer
 }
 
+// harnessMailer 收下发出的邮件，从正文里取出六位验证码。注册、确认登录方式与找回
+// 密码都经过它，用例用 codeFor 取最近一封发给这个地址的验证码。
+type harnessMailer struct {
+	mu    sync.Mutex
+	codes map[string]string
+}
+
+var mailCodePattern = regexp.MustCompile(`\b([0-9]{6})\b`)
+
+func (m *harnessMailer) Send(_ context.Context, to string, message auth.MailMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if match := mailCodePattern.FindStringSubmatch(message.Text); len(match) == 2 {
+		if m.codes == nil {
+			m.codes = map[string]string{}
+		}
+		m.codes[to] = match[1]
+	}
+	return nil
+}
+
+// codeFor 返回最近一封发给这个地址的验证码，没有时直接结束用例。
+func (m *harnessMailer) codeFor(t *testing.T, email string) string {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	code := m.codes[email]
+	if code == "" {
+		t.Fatalf("没有发给 %s 的验证码", email)
+	}
+	return code
+}
 func TestProductionStoresRejectsProductWithoutClient(t *testing.T) {
 	cfg := config.Config{NowPay: &config.NowPayConfig{ProductID: "test-product"}}
 	_, err := ProductionStores(t.Context(), cfg, &pg.Store{}, objectstore.NewMemory(), nil, slog.Default())
@@ -48,9 +83,19 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	return newHarnessWithStores(t, env, nil)
 }
 
+// newHarnessWithoutMail 装配时不装发信通道，用于核对没有配置发信时的行为。
+func newHarnessWithoutMail(t *testing.T, env map[string]string) *harness {
+	return newHarnessBuild(t, env, nil, false)
+}
+
 // newHarnessWithStores 与 newHarness 相同，另外允许用例在装配之前替换存储，
 // 用来把一次请求停在指定步骤上。
 func newHarnessWithStores(t *testing.T, env map[string]string, wrap func(*Stores)) *harness {
+	return newHarnessBuild(t, env, wrap, true)
+}
+
+// newHarnessBuild 是三个构造入口共用的装配：withMail 为假时不装发信通道。
+func newHarnessBuild(t *testing.T, env map[string]string, wrap func(*Stores), withMail bool) *harness {
 	t.Helper()
 	// 用例都从同一个来源地址发请求，默认关掉限流，免得相互干扰；
 	// 专门测限流的用例自己把这些变量打开。
@@ -81,7 +126,13 @@ func newHarnessWithStores(t *testing.T, env map[string]string, wrap func(*Stores
 	// 结束而退出，用例结束时不停下的话，它们会在后续用例运行期间写日志（例如
 	// 写进它们的日志缓冲），-race 下报成那些用例的数据竞争。
 	ctx, cancel := context.WithCancel(t.Context())
-	handler, err := build(ctx, cfg, stores, log, cfg.AdminToken != "")
+	var mail *harnessMailer
+	var mailer auth.Mailer
+	if withMail {
+		mail = &harnessMailer{}
+		mailer = mail
+	}
+	handler, err := buildWithMailer(ctx, cfg, stores, log, cfg.AdminToken != "", mailer)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -91,7 +142,7 @@ func newHarnessWithStores(t *testing.T, env map[string]string, wrap func(*Stores
 		cancel()
 		srv.Close()
 	})
-	return &harness{t: t, srv: srv, cfg: cfg, stores: stores}
+	return &harness{t: t, srv: srv, cfg: cfg, stores: stores, mail: mail}
 }
 
 func mustBuild(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
@@ -128,6 +179,34 @@ func buildAndQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Log
 // buildQuiet 与 buildAndQuiet 相同，另外允许调用方决定什么时候撤销上下文：
 // 用例在撤销之后才能读日志缓冲，撤销之前请求照常处理。release 可以重复调用，
 // 用例在 t.Cleanup 里再调一次也没有影响。
+// buildAndQuietWithMailer 与 buildAndQuiet 相同，另外把发信通道换成用例自己给的
+// 实现：注册需要邮箱验证码的用例从这里取回验证码。
+func buildAndQuietWithMailer(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, mail auth.Mailer) http.Handler {
+	t.Helper()
+	handler, release := buildQuietWithMailer(t, cfg, stores, log, mail)
+	release()
+	return handler
+}
+
+// buildQuietWithMailer 与 buildQuiet 相同，另外按调用方给的发信通道装配。
+func buildQuietWithMailer(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, mail auth.Mailer) (http.Handler, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			cancel()
+		}
+	}
+	t.Cleanup(release)
+	handler, err := buildWithMailer(ctx, cfg, stores, log, false, mail)
+	if err != nil {
+		release()
+		t.Fatal(err)
+	}
+	return handler, release
+}
 func buildQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) (handler http.Handler, release func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -242,13 +321,8 @@ func (h *harness) configureModel(baseURL, name string) {
 
 func (h *harness) signUp(email string) string {
 	h.t.Helper()
-	var tok struct {
-		AccessToken string `json:"access_token"`
-	}
-	if code := h.json("POST", "/v1/auth/register", "", map[string]string{"identifier": email, "password": "password1"}, &tok); code != http.StatusCreated {
-		h.t.Fatalf("register: %d", code)
-	}
-	return tok.AccessToken
+	token, _ := h.register(email)
+	return token
 }
 
 type problem struct {
@@ -286,27 +360,24 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_REGISTER_EMAIL_DOMAINS": "bupt.cn"})
 
 	var p problem
-	code := h.json("POST", "/v1/auth/register", "",
-		map[string]string{"identifier": "outsider@example.com", "password": "password1"}, &p)
+	code := h.json("POST", "/v1/auth/register/verification", "",
+		map[string]string{"identifier": "outsider@example.com"}, &p)
 	if code != http.StatusBadRequest || p.Code != string(httpx.CodeEmailDomainNotAllowed) {
-		t.Fatalf("非校内邮箱注册：%d %+v", code, p)
+		t.Fatalf("非校内邮箱发注册验证码：%d %+v", code, p)
 	}
 	if allowed, _ := p.Extra["allowed_domains"].([]any); len(allowed) != 1 || allowed[0] != "bupt.cn" {
 		t.Fatalf("拒绝时应带出允许的域名清单，得到 %v", p.Extra)
 	}
-	// 被挡下的注册不写账号行：用同一个邮箱和密码登录应当得到凭据错误。
+	// 被挡下的发码不写账号行：用同一个邮箱和密码登录应当得到凭据错误。
 	if code := h.json("POST", "/v1/auth/login", "",
 		map[string]string{"identifier": "outsider@example.com", "password": "password1"}, nil); code != http.StatusUnauthorized {
 		t.Fatalf("被拒绝的注册不应留下可登录的账号：%d", code)
 	}
 
 	// 校内邮箱可以注册，更长的子域不因父域在清单里而放行。
-	if code := h.json("POST", "/v1/auth/register", "",
-		map[string]string{"identifier": "student@bupt.cn", "password": "password1"}, nil); code != http.StatusCreated {
-		t.Fatalf("校内邮箱注册：%d", code)
-	}
-	if code := h.json("POST", "/v1/auth/register", "",
-		map[string]string{"identifier": "outsider@bupt.cn.example.com", "password": "password1"}, &p); code != http.StatusBadRequest {
+	h.register("student@bupt.cn")
+	if code := h.json("POST", "/v1/auth/register/verification", "",
+		map[string]string{"identifier": "outsider@bupt.cn.example.com"}, &p); code != http.StatusBadRequest {
 		t.Fatalf("子域不应因父域在清单里而放行：%d", code)
 	}
 }
@@ -314,8 +385,8 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 // TestIdentityVerificationWithoutMailer 守住没配发信时的行为：登录与备份照常，
 // 验证码接口回 503，找回密码统一回 503。
 func TestIdentityVerificationWithoutMailer(t *testing.T) {
-	h := newHarness(t, nil)
-	token := h.signUp("mail@example.com")
+	h := newHarnessWithoutMail(t, nil)
+	token, _ := h.seedAccount("mail@example.com", false)
 
 	var me struct {
 		Identities []struct {
@@ -600,14 +671,13 @@ func TestAuthRateLimitReturns429(t *testing.T) {
 		"ZHIXIN_AUTH_BURST": "1",
 	})
 	body := map[string]string{"identifier": "rate@b.cn", "password": "password1"}
-	var tok struct {
-		AccessToken string `json:"access_token"`
+	// 发注册验证码与注册共用一个按来源地址的桶：第一步用掉唯一的令牌。
+	if code := h.json("POST", "/v1/auth/register/verification", "",
+		map[string]string{"identifier": "rate@b.cn"}, nil); code != http.StatusNoContent {
+		t.Fatalf("第一次发码应当通过，得到 %d", code)
 	}
-	if code := h.json("POST", "/v1/auth/register", "", body, &tok); code != http.StatusCreated {
-		t.Fatalf("第一次注册应当通过，得到 %d", code)
-	}
-
-	resp := h.do("POST", "/v1/auth/login", "", bytes.NewReader(mustJSON(t, body)), map[string]string{"Content-Type": "application/json"})
+	body["code"] = "000000"
+	resp := h.do("POST", "/v1/auth/register", "", bytes.NewReader(mustJSON(t, body)), map[string]string{"Content-Type": "application/json"})
 	var p problem
 	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -632,7 +702,8 @@ func TestRefreshRateLimitReturns429(t *testing.T) {
 	var tok struct {
 		RefreshToken string `json:"refresh_token"`
 	}
-	body := map[string]string{"identifier": "refresh@b.cn", "password": "password1"}
+	h.requestRegisterCode("refresh@b.cn")
+	body := map[string]string{"identifier": "refresh@b.cn", "password": "password1", "code": h.mail.codeFor(t, "refresh@b.cn")}
 	if code := h.json("POST", "/v1/auth/register", "", body, &tok); code != http.StatusCreated {
 		t.Fatalf("register: %d", code)
 	}
@@ -667,7 +738,8 @@ func TestRefreshRateLimitFollowsAccountAcrossDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := buildAndQuiet(t, cfg, MemoryStores(cfg, log), log)
+	mail := &harnessMailer{}
+	handler := buildAndQuietWithMailer(t, cfg, MemoryStores(cfg, log), log, mail)
 	post := func(path, address string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(mustJSON(t, body)))
@@ -678,7 +750,16 @@ func TestRefreshRateLimitFollowsAccountAcrossDevices(t *testing.T) {
 		return result
 	}
 	credentials := map[string]string{"identifier": "devices@example.com", "password": "password1"}
-	first := post("/v1/auth/register", "192.0.2.1:1234", credentials)
+	// 注册分两步：先向邮箱发验证码，再带着验证码注册。
+	if code := post("/v1/auth/register/verification", "192.0.2.1:1234",
+		map[string]string{"identifier": "devices@example.com"}).Code; code != http.StatusNoContent {
+		t.Fatalf("request register code: %d", code)
+	}
+	registered := map[string]string{
+		"identifier": "devices@example.com", "password": "password1",
+		"code": mail.codeFor(t, "devices@example.com"),
+	}
+	first := post("/v1/auth/register", "192.0.2.1:1234", registered)
 	second := post("/v1/auth/login", "192.0.2.2:1234", credentials)
 	if first.Code != http.StatusCreated || second.Code != http.StatusOK {
 		t.Fatalf("register and login: %d, %d", first.Code, second.Code)
@@ -927,18 +1008,37 @@ func TestInternalErrorsAreProblems(t *testing.T) {
 	stores.Sync = failingSyncStore{}
 	handler := mustBuild(t, cfg, stores, log)
 
-	register := httptest.NewRequest(http.MethodPost, "/v1/auth/register",
+	// 注册需要邮箱验证码，这里直接写入一个已验证的账号再登录，把注意力留在 500 的
+	// 响应形状上。
+	store, ok := stores.Auth.(*auth.MemoryStore)
+	if !ok {
+		t.Fatalf("memory store expected, got %T", stores.Auth)
+	}
+	hash, err := auth.HashPassword("password1")
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	now := time.Now()
+	seedUser := auth.User{ID: "error-seed", PasswordHash: hash, CreatedAt: now}
+	seedIdentity := auth.Identity{
+		ID: "error-seed-identity", UserID: seedUser.ID, Kind: auth.KindEmail,
+		Identifier: "fail@b.cn", VerifiedAt: now, CreatedAt: now,
+	}
+	if err := store.CreateAccount(t.Context(), seedUser, seedIdentity); err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+	login := httptest.NewRequest(http.MethodPost, "/v1/auth/login",
 		bytes.NewReader(mustJSON(t, map[string]string{"identifier": "fail@b.cn", "password": "password1"})))
-	register.Header.Set("Content-Type", "application/json")
-	registered := httptest.NewRecorder()
-	handler.ServeHTTP(registered, register)
-	if registered.Code != http.StatusCreated {
-		t.Fatalf("register: %d", registered.Code)
+	login.Header.Set("Content-Type", "application/json")
+	loggedIn := httptest.NewRecorder()
+	handler.ServeHTTP(loggedIn, login)
+	if loggedIn.Code != http.StatusOK {
+		t.Fatalf("login: %d", loggedIn.Code)
 	}
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.Unmarshal(registered.Body.Bytes(), &tok); err != nil {
+	if err := json.Unmarshal(loggedIn.Body.Bytes(), &tok); err != nil {
 		t.Fatalf("decode tokens: %v", err)
 	}
 

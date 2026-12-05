@@ -209,11 +209,11 @@ server/
 
 账号与登录方式分开放：`app_user` 只保存密码，邮箱这类联系方式在 `user_identity` 各占一行，取舍与代价见 [ADR-0038](../docs/adr/0038-账号与登录方式分开.md)。`kind` 的 check 约束已经写好 `email`、`phone`、`wechat` 三种，代码现在只写 `email`，注册与登录遇到识别出的手机号或微信按 `invalid_request` 拒绝。
 
-注册与登录的请求体用 `identifier` 表示登录方式的值，服务端按值的形状识别种类并规范化：含 `@` 的按邮箱、转小写之后按 RFC 5322 的简单地址校验，符合可选加号加 6 至 20 位数字的按手机号，其余是无效输入。同一条联系方式已经登记时注册返回 409 `identifier_taken`。
+注册分两步：先调用 `POST /v1/auth/register/verification` 向要注册的邮箱发一枚六位验证码，再用 `POST /v1/auth/register` 带上 `code` 与密码完成注册。两步的请求体都用 `identifier` 表示登录方式的值，服务端按值的形状识别种类并规范化：含 `@` 的按邮箱、转小写之后按 RFC 5322 的简单地址校验，符合可选加号加 6 至 20 位数字的按手机号，其余是无效输入。同一条联系方式已经登记时发码与注册都返回 409 `identifier_taken`，已经登记过的邮箱不再发信；注册时验证码不对、过期、输错次数过多或没有发过返回 400 `invalid_code`，账号不写入也不返回令牌（[ADR-0105](../docs/adr/0105-注册时要求邮箱验证.md)）。
 
-内测期间注册还受邮箱后缀限制：`ZHIXIN_REGISTER_EMAIL_DOMAINS` 列出允许的域名，默认只有 `bupt.cn`，按 `@` 之后的完整域名精确匹配，其他后缀返回 400 `email_domain_not_allowed` 并在 `extra.allowed_domains` 带出清单。限制只作用于注册，登录、找回密码与已有账号的云端写入照旧；公测开放注册时把这个变量设成 `*` 并重启，取舍见 [ADR-0085](../docs/adr/0085-内测注册限定学校邮箱.md)。
+内测期间注册还受邮箱后缀限制：`ZHIXIN_REGISTER_EMAIL_DOMAINS` 列出允许的域名，默认只有 `bupt.cn`，按 `@` 之后的完整域名精确匹配，其他后缀在发码与注册两步都返回 400 `email_domain_not_allowed` 并在 `extra.allowed_domains` 带出清单。限制只作用于注册，登录、找回密码与已有账号的云端写入照旧；公测开放注册时把这个变量设成 `*` 并重启，取舍见 [ADR-0085](../docs/adr/0085-内测注册限定学校邮箱.md)。
 
-注册之后的账号默认没有任何已验证的登录方式，`GET /v1/me` 返回 `{user_id, created_at, identities: [{id, kind, identifier, verified}]}`，其中 `verified` 全是 `false`。注册接口是公开的，除按来源地址限流外还有实例级上限（`ZHIXIN_REGISTER_GLOBAL_RATE` 与 `ZHIXIN_REGISTER_GLOBAL_BURST`），换地址也不能把未验证的账号刷满库；注册超过 `ZHIXIN_UNVERIFIED_KEEP_DAYS`（默认 7 天）仍没有任何一种已验证登录方式的账号由每日清理删除，登录方式、会话与验证码一并清掉，这个邮箱之后可以重新注册。
+注册成功时账号与它的邮箱登录方式一起写入，登录方式的 `verified_at` 就是注册时间，`GET /v1/me` 返回的 `verified` 为 `true`：注册验证码已经证明这枚邮箱由注册者持有，新账号从创建起就满足托管额度与云端写入的门槛。注册接口是公开的，除按来源地址限流外还有实例级上限（`ZHIXIN_REGISTER_GLOBAL_RATE` 与 `ZHIXIN_REGISTER_GLOBAL_BURST`），超限时在解码请求体与哈希之前返回 429，换地址也不能把账号刷满库。内测之前创建、仍没有任何已验证登录方式的旧账号继续按 `ZHIXIN_UNVERIFIED_KEEP_DAYS`（默认 7 天）由每日清理删除，登录方式、会话与验证码一并清掉，这一段只兜住历史数据，新注册的账号不会落进未验证状态。
 
 `POST /v1/me/identities/{id}/verification` 给指定的登录方式发一条六位数字验证码，`POST /v1/me/identities/{id}/verification/confirm` 用它把这条登录方式标为已确认；`id` 取自 `GET /v1/me`，只认当前账号名下的登录方式，别人的编号返回 404。已经确认过的再次请求直接返回 204，不重复发信。
 
@@ -444,8 +444,8 @@ ORDER BY f.first_day;
 | `ZHIXIN_TIMEZONE` | `Asia/Shanghai` | 额度按这个时区的自然日计 |
 | `ZHIXIN_ACCESS_TTL` | `1h` | 访问令牌有效期 |
 | `ZHIXIN_REFRESH_TTL` | `720h` | 刷新令牌有效期，必须长于访问令牌 |
-| `ZHIXIN_AUTH_RATE` | `0.2` | 注册与登录按来源地址的令牌桶补充速率（个/秒），设 `0` 关闭 |
-| `ZHIXIN_AUTH_BURST` | `10` | 注册与登录的桶容量，两者共用一个桶 |
+| `ZHIXIN_AUTH_RATE` | `0.2` | 发注册验证码、注册与登录按来源地址的令牌桶补充速率（个/秒），设 `0` 关闭 |
+| `ZHIXIN_AUTH_BURST` | `10` | 发注册验证码、注册与登录的桶容量，三者共用一个桶 |
 | `ZHIXIN_REGISTER_EMAIL_DOMAINS` | `bupt.cn` | 注册允许的邮箱域名，逗号分隔，按 `@` 之后的完整域名精确匹配；`*` 表示不限制。内测期间默认只允许学校邮箱，公测开放注册时设为 `*` 并重启（[ADR-0085](../docs/adr/0085-内测注册限定学校邮箱.md)） |
 | `ZHIXIN_LOGIN_FAIL_RATE` | `0.017` | 登录失败按规范化登录方式的补充速率（个/秒），约每分钟一次；注册、登录与删号共用这个预算 |
 | `ZHIXIN_LOGIN_FAIL_BURST` | `10` | 登录失败的桶容量，连续失败十次之后开始返回 429 |

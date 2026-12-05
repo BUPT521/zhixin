@@ -152,7 +152,11 @@ void main() {
       await scope!.ready;
       final account = scope!.accountServices.account;
       await account.setServerBaseUrl(syncTestServerUrl);
-      await account.register(identifier: email, password: syncTestPassword);
+      await account.register(
+        identifier: email,
+        password: syncTestPassword,
+        code: '123456',
+      );
     });
     await tester.runAsync(() async {
       await tester.pumpWidget(host(const CloudBackupPage()));

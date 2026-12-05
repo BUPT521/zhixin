@@ -93,7 +93,7 @@ func TestServiceUsesPasswordBudget(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService()
 	s.SetPasswordBudget(19)
-	if _, err := s.Register(ctx, "a@b.cn", "password1", ""); err != nil {
+	if _, err := s.signUp(ctx, "a@b.cn", "password1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Login(ctx, "a@b.cn", "password1", ""); err != nil {

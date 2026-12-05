@@ -83,7 +83,11 @@ Future<SyncDevice> openSyncDevice(
   );
   await account.setServerBaseUrl(syncTestServerUrl);
   if (register) {
-    await account.register(identifier: email, password: syncTestPassword);
+    await account.register(
+      identifier: email,
+      password: syncTestPassword,
+      code: '123456',
+    );
   } else {
     await account.login(identifier: email, password: syncTestPassword);
   }

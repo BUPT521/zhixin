@@ -33,6 +33,8 @@ void main() {
     await disableTelemetryForTests(directory.path);
     secrets = {};
     server = FakeServer();
+    // 这组用例覆盖旧账号的“确认登录方式”界面：注册时不做验证，账号保持未确认。
+    server.verifyEmailOnRegister = false;
     navigator = GlobalKey<NavigatorState>();
 
     final messenger =
@@ -134,6 +136,7 @@ void main() {
       await scope!.accountServices.account.register(
         identifier: email,
         password: 'password123',
+        code: '123456',
       );
     });
     navigator.currentState!.push(

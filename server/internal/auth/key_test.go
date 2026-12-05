@@ -19,7 +19,7 @@ func newKeyTestService(t *testing.T) (*Service, string, *MemoryStore) {
 	t.Helper()
 	store := NewMemoryStore()
 	svc := NewService(store, time.Hour, 24*time.Hour)
-	tok, err := svc.Register(context.Background(), "tool@b.cn", "password1", "")
+	tok, err := svc.signUpUnverified(context.Background(), "tool@b.cn", "password1", "")
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestAuthenticateAPIKeyThrottlesTouch(t *testing.T) {
 	svc := NewService(store, time.Hour, 24*time.Hour)
 	svc.now = c.now
 	ctx := context.Background()
-	tok, err := svc.Register(ctx, "touch@b.cn", "password1", "")
+	tok, err := svc.signUp(ctx, "touch@b.cn", "password1", "")
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}

@@ -22,7 +22,7 @@ func TestSessionLimitDropsOldest(t *testing.T) {
 	ctx := context.Background()
 	s, c := newTestService()
 	s.SetMaxSessions(3)
-	first, err := s.Register(ctx, "a@b.cn", "password1", "first")
+	first, err := s.signUp(ctx, "a@b.cn", "password1", "first")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestSessionLimitDropsOldest(t *testing.T) {
 func TestDefaultSessionLimit(t *testing.T) {
 	ctx := context.Background()
 	s, c := newTestService()
-	first, err := s.Register(ctx, "a@b.cn", "password1", "first")
+	first, err := s.signUp(ctx, "a@b.cn", "password1", "first")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestSessionLimitHoldsUnderConcurrentLogin(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService()
 	s.SetMaxSessions(2)
-	if _, err := s.Register(ctx, "a@b.cn", "password1", ""); err != nil {
+	if _, err := s.signUp(ctx, "a@b.cn", "password1", ""); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

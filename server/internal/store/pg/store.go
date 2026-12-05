@@ -119,7 +119,8 @@ func (s *Store) Close() { s.pool.Close() }
 
 // CreateAccount 在一个事务里写入账号与它的第一种登录方式：登录方式撞上
 // (kind, identifier) 的唯一约束时整个账号都不落地，返回 ErrIdentifierTaken。
-// 两个创建时间都由表上的默认值给出。
+// 两个创建时间都由表上的默认值给出；注册时验证过邮箱的账号把确认时间一并写入，
+// 账号从创建起就满足“至少一种登录方式已验证”的门槛。
 func (s *Store) CreateAccount(ctx context.Context, u auth.User, ident auth.Identity) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -133,11 +134,16 @@ func (s *Store) CreateAccount(ctx context.Context, u auth.User, ident auth.Ident
 	}); err != nil {
 		return err
 	}
+	verifiedAt := pgtype.Timestamptz{}
+	if !ident.VerifiedAt.IsZero() {
+		verifiedAt = pgtype.Timestamptz{Time: ident.VerifiedAt, Valid: true}
+	}
 	if err := q.CreateIdentity(ctx, db.CreateIdentityParams{
 		ID:         ident.ID,
 		UserID:     ident.UserID,
 		Kind:       ident.Kind,
 		Identifier: ident.Identifier,
+		VerifiedAt: verifiedAt,
 	}); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

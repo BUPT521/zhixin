@@ -1,7 +1,6 @@
 package cloudpurge
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 // testAPI 只接清除路由；其余路由没有覆盖，被调用时会 panic。
@@ -45,11 +45,7 @@ func newTestServerWith(t *testing.T, backups Backups, syncLog SyncLog, blobs Att
 // signIn 注册一个测试账号并返回令牌（含账号 id）。
 func signIn(t *testing.T, svc *auth.Service, email string) auth.Tokens {
 	t.Helper()
-	tokens, err := svc.Register(context.Background(), email, "password1", "")
-	if err != nil {
-		t.Fatalf("register %s: %v", email, err)
-	}
-	return tokens
+	return authtest.SignUp(t, svc, email)
 }
 
 // TestHandlerPurgeEmptyAccount 守住空账号也回 204、重复调用幂等、未登录 401。

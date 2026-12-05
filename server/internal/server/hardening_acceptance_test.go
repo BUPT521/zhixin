@@ -21,14 +21,24 @@ import (
 // 各模块内部的边界仍在各自包的测试里。
 
 // register 注册一个账号并返回访问令牌与账号 id。
+// requestRegisterCode 走注册的第一步，把六位验证码发到邮箱；第二步由调用方带着
+// mail.codeFor 取回的验证码提交。
+func (h *harness) requestRegisterCode(email string) {
+	h.t.Helper()
+	if code := h.json("POST", "/v1/auth/register/verification", "",
+		map[string]string{"identifier": email}, nil); code != http.StatusNoContent {
+		h.t.Fatalf("request register code %s: %d", email, code)
+	}
+}
 func (h *harness) register(email string) (token, userID string) {
 	h.t.Helper()
 	var tokens struct {
 		AccessToken string `json:"access_token"`
 		Refresh     string `json:"refresh_token"`
 	}
+	h.requestRegisterCode(email)
 	if code := h.json("POST", "/v1/auth/register", "", map[string]string{
-		"identifier": email, "password": "password1",
+		"identifier": email, "password": "password1", "code": h.mail.codeFor(h.t, email),
 	}, &tokens); code != http.StatusCreated {
 		h.t.Fatalf("register %s: %d", email, code)
 	}
@@ -39,6 +49,42 @@ func (h *harness) register(email string) (token, userID string) {
 		h.t.Fatalf("me: %d", code)
 	}
 	return tokens.AccessToken, me.UserID
+}
+
+// seedAccount 直接在内存存储里写入一个账号并登录，返回访问令牌与账号编号；
+// verified 决定邮箱登录方式是否已确认。注册需要邮箱验证码，涉及旧账号仍未确认的
+// 用例用这个入口直接造出账号，不必经过注册。
+func (h *harness) seedAccount(email string, verified bool) (token, userID string) {
+	h.t.Helper()
+	store, ok := h.stores.Auth.(*auth.MemoryStore)
+	if !ok {
+		h.t.Fatalf("memory harness expected, got %T", h.stores.Auth)
+	}
+	hash, err := auth.HashPassword("password1")
+	if err != nil {
+		h.t.Fatalf("hash: %v", err)
+	}
+	now := time.Now()
+	userID = "seed-" + email
+	u := auth.User{ID: userID, PasswordHash: hash, CreatedAt: now}
+	ident := auth.Identity{
+		ID: "seed-identity-" + email, UserID: userID, Kind: auth.KindEmail, Identifier: email,
+		CreatedAt: now,
+	}
+	if verified {
+		ident.VerifiedAt = now
+	}
+	if err := store.CreateAccount(h.t.Context(), u, ident); err != nil {
+		h.t.Fatalf("seed account %s: %v", email, err)
+	}
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	if code := h.json("POST", "/v1/auth/login", "",
+		map[string]string{"identifier": email, "password": "password1"}, &tok); code != http.StatusOK {
+		h.t.Fatalf("login seeded account %s: %d", email, code)
+	}
+	return tok.AccessToken, userID
 }
 
 // markContactVerified 把账号名下的第一条登录方式标为已确认，等价于用户收到验证码
@@ -129,8 +175,9 @@ func TestRefreshReplayWithinGraceKeepsSession(t *testing.T) {
 		RefreshToken string `json:"refresh_token"`
 	}
 	var first tokenPair
+	h.requestRegisterCode("grace@b.cn")
 	if code := h.json("POST", "/v1/auth/register", "", map[string]string{
-		"identifier": "grace@b.cn", "password": "password1",
+		"identifier": "grace@b.cn", "password": "password1", "code": h.mail.codeFor(t, "grace@b.cn"),
 	}, &first); code != http.StatusCreated {
 		t.Fatalf("register: %d", code)
 	}
@@ -176,9 +223,7 @@ func TestSessionLimitDropsOldestLogin(t *testing.T) {
 	var registered struct {
 		AccessToken string `json:"access_token"`
 	}
-	if code := h.json("POST", "/v1/auth/register", "", credentials, &registered); code != http.StatusCreated {
-		t.Fatalf("register: %d", code)
-	}
+	registered.AccessToken = h.signUp("sessions@b.cn")
 	tokens = append(tokens, registered)
 	for i := 0; i < 2; i++ {
 		var next struct {
@@ -312,7 +357,7 @@ func TestHostedModelNeedsVerifiedContact(t *testing.T) {
 
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
 	h.configureModel("http://"+upstream.Listener.Addr().String()+"/v1", "deepseek-flash")
-	token, userID := h.register("model@b.cn")
+	token, userID := h.seedAccount("model@b.cn", false)
 	chat := func() (int, problem) {
 		resp := h.do("POST", "/v1/llm/responses", token,
 			bytes.NewReader(mustJSON(t, map[string]any{"model": "deepseek-flash", "stream": false, "input": []any{}})),

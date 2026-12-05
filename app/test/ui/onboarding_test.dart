@@ -200,7 +200,8 @@ void main() {
     );
   }
 
-  /// 填好登录表单；[register] 为真时先切到注册形态，再填确认密码。
+  /// 填好登录表单；[register] 为真时先切到注册形态，填确认密码，再走注册的第一步：
+  /// 点“发送验证码”，把假服务端记下的六位验证码填进新出现的验证码输入框。
   Future<void> enterCredentials(
     WidgetTester tester, {
     required String email,
@@ -216,6 +217,15 @@ void main() {
     await tester.enterText(fields.at(1), password);
     if (register) await tester.enterText(fields.at(2), password);
     await tester.pump();
+    if (register) {
+      await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+      await pumpUntil(tester, find.text('邮件里的六位验证码'));
+      await tester.enterText(
+        find.byType(EditableText).at(3),
+        server.codeFor(email, 'register')!,
+      );
+      await tester.pump();
+    }
   }
 
   /// 等进入应用时弹出的同意对话框出现，勾选之后点“同意并继续”。
@@ -276,6 +286,7 @@ void main() {
       body: jsonEncode({
         'identifier': email,
         'password': syncTestPassword,
+        'code': '123456',
         'device_name': 'seed',
       }),
     );

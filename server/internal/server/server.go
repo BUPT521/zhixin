@@ -205,12 +205,21 @@ func BuildModelSetup(ctx context.Context, cfg config.Config, st Stores, log *slo
 }
 
 func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool) (http.Handler, error) {
+	return buildWithMailer(ctx, cfg, st, log, setup, nil)
+}
+
+// buildWithMailer 与 build 相同，另外允许调用方替换发信通道：邮件内容由它自己
+// 收下，注册需要邮箱验证码的用例据此取回验证码。传 nil 时用配置装配出来的发信器。
+func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool, mailer auth.Mailer) (http.Handler, error) {
 	if cfg.NowPay != nil && cfg.DatabaseURL == "" {
 		return nil, errors.New("ZHIXIN_NOWPAY_PRODUCT_ID requires PostgreSQL")
 	}
 	startup, err := prepareStartup(ctx, cfg, st.Catalog, log, rand.Reader, setup)
 	if err != nil {
 		return nil, err
+	}
+	if mailer != nil {
+		startup.mailer = mailer
 	}
 	mux := http.NewServeMux()
 

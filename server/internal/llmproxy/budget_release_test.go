@@ -9,6 +9,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 // budgetWriter 记录写响应时实例预算的占用：非流式正文写回期间，读取响应时预留的
@@ -54,10 +55,7 @@ func TestHandlerHoldsResponseBudgetWhileWriting(t *testing.T) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
-	token, err := env.authSvc.Register(context.Background(), "budget-write@b.cn", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := authtest.SignUp(t, env.authSvc, "budget-write@b.cn")
 	principal, err := env.authSvc.Authenticate(context.Background(), token.AccessToken)
 	if err != nil {
 		t.Fatal(err)

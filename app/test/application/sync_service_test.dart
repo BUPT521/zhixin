@@ -81,7 +81,11 @@ Future<_Device> _openDevice(
   );
   await account.setServerBaseUrl('http://server.test');
   if (register) {
-    await account.register(identifier: email, password: password);
+    await account.register(
+      identifier: email,
+      password: password,
+      code: '123456',
+    );
   } else {
     await account.login(identifier: email, password: password);
   }

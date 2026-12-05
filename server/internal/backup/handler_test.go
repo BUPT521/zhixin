@@ -2,7 +2,6 @@ package backup
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
+	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
 const (
@@ -69,11 +69,7 @@ func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {
 // signIn 注册一个测试账号并返回访问令牌。
 func signIn(t *testing.T, svc *auth.Service, email string) string {
 	t.Helper()
-	tokens, err := svc.Register(context.Background(), email, "password1", "")
-	if err != nil {
-		t.Fatalf("register %s: %v", email, err)
-	}
-	return tokens.AccessToken
+	return authtest.SignUp(t, svc, email).AccessToken
 }
 
 // upload 按契约发一份备份：请求体是 zip，头里带哈希、schema 版本与设备名；
