@@ -463,25 +463,40 @@ void main() {
     expect(find.text('登录或注册'), findsOneWidget, reason: '点回来');
   });
 
-  testWidgets('键盘弹出时底部操作只按键盘让开，不整页上移', (tester) async {
+  testWidgets('键盘弹出时底栏留在屏幕底边，滚动区在键盘上方结束', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);
 
-    // “先在本机用”在底栏右侧，底栏是否移动看它的位置。
+    // “先在本机用”在底栏右侧，底栏有没有跟着键盘动看它的位置。
     final button = find.widgetWithText(forui.FButton, '先在本机用');
     final before = tester.getRect(button);
+    // 键盘收起时滚动区在底栏上方结束；键盘弹出之后它到键盘上沿为止。
+    final pageBefore = tester.getRect(find.byType(ListView));
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     addTearDown(tester.view.resetViewInsets);
     await settle(tester);
 
-    final after = tester.getRect(button);
+    expect(tester.getRect(button), before, reason: '底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住');
     expect(
-      after.bottom,
-      closeTo(before.bottom - 400, 0.5),
-      reason: '底栏贴着屏幕底边，键盘弹出时只让开键盘的高度，不整块上浮',
+      tester.getRect(find.byType(ListView)).bottom,
+      closeTo(1400 - 400, 0.5),
+      reason: '滚动区到键盘上沿为止，页面顶部不跟着键盘上移，键盘上方也不多留一段空白',
     );
-    expect(button, findsOneWidget);
+    expect(
+      pageBefore.bottom,
+      greaterThan(1400 - 400),
+      reason: '键盘收起时滚动区一直到底栏上沿，键盘弹出后这一段由键盘接走',
+    );
+
+    // 键盘盖住下半页时，表单仍然滚得到底，主按钮停在键盘上面。
+    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await settle(tester);
+    expect(
+      tester.getRect(find.widgetWithText(forui.FButton, '登录')).bottom,
+      lessThanOrEqualTo(1400 - 400),
+      reason: '键盘弹出时登录按钮可以滚到键盘上面',
+    );
   });
 
   testWidgets('同意对话框里关掉匿名统计，同意的值写进首次说明状态', (tester) async {

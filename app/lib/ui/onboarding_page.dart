@@ -270,10 +270,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 底栏要留出的键盘高度：遮住屏幕的键盘减去系统已经让出的底部安全区，剩下
-    // 才是底栏自己要让开的那一段。
+    // 键盘从屏幕底边盖上来多少：遮住屏幕的那一段减去系统已经让出的底部安全区。
+    // 滚动区按这一段在键盘上方结束，页面顶部不动，底栏留在屏幕底边由键盘盖住。
     final media = MediaQuery.of(context);
-    final bottomGap = math.max<double>(
+    final keyboardInset = math.max<double>(
       0,
       media.viewInsets.bottom - media.padding.bottom,
     );
@@ -283,9 +283,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
         if (!didPop) _handleBack();
       },
       child: forui.FScaffold(
-        // 键盘弹出时不整页上移：底部的前后页操作留在屏幕最下面，靠键盘高度
-        // 自己让开，滚动区照常可以滚到最后一行。这样底栏那条分隔线固定在底边，
-        // 不随键盘上浮成一块悬在键盘上面的浮条，与首页底栏的位置一致。
+        // 键盘弹出时整页不重排：底栏留在屏幕底边，由键盘把它连同页面的下半部分
+        // 一起盖住；滚动区只在键盘上方结束，输入框与这一步的主按钮都能滚到键盘
+        // 上面，页面顶部不跟着键盘上移。
         resizeToAvoidBottomInset: false,
         child: MediaQuery.removeViewInsets(
           context: context,
@@ -315,7 +315,16 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         ],
                       ),
                     ),
-                    _navigation(context, bottomGap: bottomGap),
+                    // 键盘比底栏高时，底栏这一段按键盘的高度占位，按钮贴着这一段
+                    // 的下沿，由键盘盖住。滚动区因此正好在键盘上方结束：页面顶部
+                    // 不动，输入框与这一步的主按钮滚得到键盘上面。
+                    ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: keyboardInset),
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: _navigation(context),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -383,12 +392,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 底部固定的前后页操作：左边上一步，右边这一步的主操作。主操作沿用各步原有
   /// 的文案，“上一步”只补一个入口，不改变每步实际发生的事。
   ///
-  /// 底栏本身贴着屏幕底边，[bottomGap] 是键盘遮住的那一段：键盘弹出时从这里让开，
-  /// 底栏只上移这一段，不跟着整页上移。
+  /// 底栏贴着屏幕底边：键盘弹出时不跟着键盘上移，由键盘盖住它，页面顶部与底栏
+  /// 都留在原处；键盘收起之后底栏重新露出来。
   ///
   /// 外观这一步只有“完成”：外观本来就可以不改，点“完成”与原先的“跳过”是同一
   /// 件事，不再并排给出两个结果相同的按钮。
-  Widget _navigation(BuildContext context, {required double bottomGap}) {
+  Widget _navigation(BuildContext context) {
     final theme = context.zhixin;
     final stage = _controller.stage;
     final forward = switch (stage) {
@@ -404,33 +413,30 @@ class _OnboardingPageState extends State<OnboardingPage> {
         child: Text(_busy ? '正在保存…' : '完成'),
       ),
     };
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomGap),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: theme.colors.outlineVariant)),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: theme.colors.outlineVariant)),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          theme.space.page,
+          theme.space.sm,
+          theme.space.page,
+          theme.space.sm,
         ),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            theme.space.page,
-            theme.space.sm,
-            theme.space.page,
-            theme.space.sm,
-          ),
-          child: Row(
-            children: [
-              if (stage != OnboardingStage.login)
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _back,
-                  prefix: const Icon(FLucideIcons.chevronLeft),
-                  child: const Text('上一步'),
-                ),
-              const Spacer(),
-              forward,
-            ],
-          ),
+        child: Row(
+          children: [
+            if (stage != OnboardingStage.login)
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _busy ? null : _back,
+                prefix: const Icon(FLucideIcons.chevronLeft),
+                child: const Text('上一步'),
+              ),
+            const Spacer(),
+            forward,
+          ],
         ),
       ),
     );
@@ -444,7 +450,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   /// 一页的标题、说明与内容；底部的前后页操作固定在滚动区下面，键盘弹出时
-  /// 只有 [bottomGap] 按键盘高度让开。
+  /// 滚动区按键盘高度在键盘上方结束。
   ///
   /// 两步常驻在页面栈里，出错说明只放在当前这一步，不跟着复制到另外一步。
   Widget _page(
