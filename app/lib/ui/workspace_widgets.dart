@@ -417,60 +417,103 @@ class LeadingIcon extends StatelessWidget {
   }
 }
 
-/// 首页的次级入口，整张卡片可点。
-class EntryTile extends StatelessWidget {
-  const EntryTile({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
+/// 一组同类入口：共用一张卡片和一条描边，行与行之间用分隔线，行本身不再各带
+/// 边框。
+///
+/// “我的”与设置这类全是入口的页面按组阅读，一张卡就是一个分组。每个入口各用
+/// 一张卡片时，导航、设置与数据三类内容看起来一样重，用户读不出分组的边界。
+class GroupCard extends StatelessWidget {
+  const GroupCard({super.key, required this.children});
+
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return forui.FTile.raw(
-      style: .delta(
-        rawContentStyle: .delta(
-          padding: .value(
-            EdgeInsets.symmetric(
-              horizontal: kCardInset,
-              vertical: theme.space.md,
-            ),
+    final rows = <Widget>[];
+    for (var index = 0; index < children.length; index++) {
+      if (index > 0) {
+        // 分隔线从标题文字起排：让开左侧图标与图标后的间距。
+        rows.add(
+          Divider(
+            height: 1,
+            thickness: 1,
+            indent: theme.space.lg + theme.space.md + 20,
+            color: theme.colors.outlineVariant,
+          ),
+        );
+      }
+      rows.add(children[index]);
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colors.card,
+        borderRadius: theme.radius.card,
+        border: Border.all(color: theme.colors.outlineVariant),
+      ),
+      child: ClipRRect(
+        borderRadius: theme.radius.card,
+        child: Column(children: rows),
+      ),
+    );
+  }
+}
+
+/// 分组里的一行入口：一个单色图标、标题与说明，行尾箭头，整行可点。
+///
+/// 入口行不用色块托底图标。色块本身没有含义，同类入口排在一起时只增加画面的
+/// 重量；单色图标把注意力留给标题，分组卡片的描边负责划分组。
+class GroupRow extends StatelessWidget {
+  const GroupRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    required this.onPress,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final muted = theme.colors.onSurfaceVariant;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onPress,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: theme.space.lg,
+            vertical: theme.space.md,
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: muted),
+              SizedBox(width: theme.space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: theme.text.bodyLarge),
+                    if (subtitle case final subtitle?) ...[
+                      SizedBox(height: theme.space.xs),
+                      Text(
+                        subtitle,
+                        style: theme.text.bodySmall.copyWith(color: muted),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              SizedBox(width: theme.space.sm),
+              Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+            ],
           ),
         ),
-      ),
-      onPress: onTap,
-      // 一行一个入口：左图标，中间标题与说明，右箭头。
-      child: Row(
-        children: [
-          LeadingIcon(icon),
-          SizedBox(width: theme.space.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.text.titleSmall),
-                Text(
-                  subtitle,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Icon(
-            FLucideIcons.chevronRight,
-            size: 16,
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ],
       ),
     );
   }

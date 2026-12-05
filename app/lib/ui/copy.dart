@@ -67,8 +67,8 @@ const emptyChangesDescription = '$buddyName执行过的变更会出现在这里�
 /// “我的”页的插件与人格入口，以及这两页的标题。
 const pluginsPageTitle = '插件';
 const personaPageTitle = '人格';
-const pluginsEntrySubtitle = '启停随应用编译的插件。';
-const personaEntrySubtitle = '选择搭子的语气、称呼与讲解风格。';
+const pluginsEntrySubtitle = '启停随应用编译的插件';
+const personaEntrySubtitle = '选择搭子的语气、称呼与讲解风格';
 
 /// 人格页的顺序与边界说明；设置页与人格页共用同一句。
 const personaBoundaryNotice =

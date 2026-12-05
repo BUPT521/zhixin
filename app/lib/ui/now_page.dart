@@ -233,31 +233,24 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
               )
             : const SizedBox.shrink(),
       ),
-      (_) => Padding(
-        padding: EdgeInsets.only(top: showActivity ? theme.space.xl : 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '提出一个问题',
-              style: showActivity
-                  ? theme.text.titleMedium
-                  : theme.text.headlineMedium,
+      if (!showActivity)
+        (_) => Padding(
+          padding: EdgeInsets.only(top: theme.space.md),
+          child: Text(
+            '可以直接输入文字，也可以添加题目照片。',
+            style: theme.text.bodyMedium.copyWith(
+              color: theme.colors.onSurfaceVariant,
             ),
-            SizedBox(height: theme.space.xs),
-            Text(
-              '可以直接输入文字，也可以添加题目照片。',
-              style: theme.text.bodyMedium.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            SizedBox(height: theme.space.lg),
-          ],
+          ),
         ),
-      ),
-      (_) => _composer(theme),
       (_) => Padding(
-        padding: EdgeInsets.only(top: theme.space.md),
+        padding: EdgeInsets.only(
+          top: showActivity ? theme.space.xl : theme.space.sm,
+        ),
+        child: _composer(theme),
+      ),
+      (_) => Padding(
+        padding: EdgeInsets.only(top: theme.space.sm),
         child: _shortcuts(theme),
       ),
       (_) => SectionHeading(
@@ -303,12 +296,14 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
       );
     }
     if (!loading && entries.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: forui.FCard(
-          child: EmptyState(
-            icon: FLucideIcons.bookmark,
-            title: '随时回来继续学习',
-            description: '开始提问后，讨论和材料位置会保存在这里。',
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+          child: Text(
+            '还没有可以继续的学习。提一个问题，这里会记住讨论与材料的位置。',
+            style: theme.text.bodyMedium.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
           ),
         ),
       );
@@ -327,8 +322,8 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   /// 输入区：卡片底色与页面区分开，聚焦时描边换成主色；发送按钮靠右，
   /// 与图片入口分在一行的两端，拇指够得着，也不会误点。
   Widget _composer(ZhixinTheme theme) => _ComposerFrame(
-    // 单行输入条：图片入口、输入框、圆形发送按钮排在一行；文字变多时输入框
-    // 向上长到五行，两个按钮贴着底边。
+    // 单行输入条：图片入口、输入框、发送按钮排在一行；文字变多时输入框
+    // 向上长到五行，三个控件贴着底边。发送按钮与讨论页同形同尺寸。
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -352,42 +347,46 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
             ),
           ),
         ),
-        ClipOval(
-          child: ZhixinIconButton(
-            tooltip: '发送问题',
-            variant: forui.FButtonVariant.primary,
-            onPressed: _opening ? null : _newDiscussion,
-            icon: FLucideIcons.arrowUp,
-          ),
+        ZhixinIconButton(
+          tooltip: '发送问题',
+          variant: forui.FButtonVariant.primary,
+          size: forui.FButtonSizeVariant.lg,
+          iconSize: 22,
+          onPressed: _opening ? null : _newDiscussion,
+          icon: FLucideIcons.arrowUp,
         ),
       ],
     ),
   );
 
-  /// 窄屏或放大文字时，次级入口改为上下排列。
+  /// 次级入口：材料与系统学习排在输入区下面，用轻量的文字按钮。
+  ///
+  /// 首页的主要动作是提问与继续，这两个入口各占一张卡片会与“继续上次”抢
+  /// 位置，把首屏的有效内容挤到下面。
   Widget _shortcuts(ZhixinTheme theme) {
-    final tiles = [
-      EntryTile(
-        icon: FLucideIcons.bookOpen,
-        title: '从材料开始学习',
-        subtitle: '导入材料，引用原文',
-        onTap: widget.onOpenMaterials,
-      ),
-      EntryTile(
-        icon: FLucideIcons.route,
-        title: '系统学习',
-        subtitle: '查看计划与学习进度',
-        onTap: () =>
-            openStudyPlanList(context, onOpenMaterials: widget.onOpenMaterials),
-      ),
-    ];
-    // 单列行：窄屏与放大文字时不必再换排法。
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Wrap(
+      spacing: theme.space.sm,
+      runSpacing: theme.space.xs,
       children: [
-        tiles[0],
-        SizedBox(height: theme.space.sm),
-        tiles[1],
+        forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          prefix: const Icon(FLucideIcons.bookOpen),
+          onPress: widget.onOpenMaterials,
+          child: const Text('从材料开始学习'),
+        ),
+        forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          prefix: const Icon(FLucideIcons.route),
+          onPress: () => openStudyPlanList(
+            context,
+            onOpenMaterials: widget.onOpenMaterials,
+          ),
+          child: const Text('系统学习'),
+        ),
       ],
     );
   }
@@ -687,13 +686,12 @@ class _ComposerFrameState extends State<_ComposerFrame> {
       child: AnimatedContainer(
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,
-        // 内边距 4 让圆形发送按钮与外框同心：外框圆角取控件高度的一半加 4。
+        // 内边距 4 让发送按钮与输入框之间留出与卡片一致的边。
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
+          // 与卡片同一档圆角：同一页里不出现两种圆法，发送按钮也不再裁成圆形。
           color: theme.colors.card,
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ZhixinSpace.controlHeight / 2 + 4),
-          ),
+          borderRadius: theme.radius.feature,
           // 与其它输入框同一条边：未聚焦用控件描边，聚焦时换主色。
           border: Border.all(
             color: _focused ? theme.colors.primary : theme.colors.outline,

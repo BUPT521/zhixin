@@ -16,6 +16,7 @@ import 'package:zhixin/ui/plugins_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -193,7 +194,7 @@ void main() {
     expect(find.text('未登录'), findsOneWidget);
     expect(find.text('学习记录只保存在这台设备'), findsOneWidget);
     // 未登录时不显示云端备份；同步按钮只在登录之后出现。
-    expect(find.widgetWithText(forui.FTile, '云端备份'), findsNothing);
+    expect(find.widgetWithText(GroupRow, '云端备份'), findsNothing);
     expect(find.text('立即同步'), findsNothing);
 
     for (final title in [
@@ -205,7 +206,7 @@ void main() {
       '关于',
     ]) {
       expect(
-        find.widgetWithText(forui.FTile, title),
+        find.widgetWithText(GroupRow, title),
         findsOneWidget,
         reason: '我的页缺少入口：$title',
       );
@@ -224,9 +225,9 @@ void main() {
     final active = ValueNotifier<int>(3);
     addTearDown(active.dispose);
     await pumpPage(tester, MinePage(activeTab: active));
-    await waitFor(tester, find.widgetWithText(forui.FTile, '设置'));
+    await waitFor(tester, find.widgetWithText(GroupRow, '设置'));
 
-    await tester.tap(find.widgetWithText(forui.FTile, '设置'));
+    await tester.tap(find.widgetWithText(GroupRow, '设置'));
     await waitFor(tester, find.widgetWithText(forui.FTile, '语义索引'));
     expect(find.byType(SettingsPage), findsOneWidget);
   });

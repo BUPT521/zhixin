@@ -85,7 +85,7 @@ void main() {
 
   testWidgets('首页摘要跟随写入更新，不需要手动重读', (tester) async {
     await openApp(tester, size: const Size(390, 2400));
-    expect(find.text('随时回来继续学习'), findsOneWidget);
+    expect(find.textContaining('还没有可以继续的学习'), findsOneWidget);
 
     final conversationId = await seed(tester, () async {
       final id = await scope!.chat.discussion.createConversation(title: '条件概率');
@@ -99,7 +99,7 @@ void main() {
     expect(conversationId, isNotEmpty);
     expect(find.text('条件概率'), findsOneWidget);
     expect(find.textContaining('上次问：为什么条件概率'), findsOneWidget);
-    expect(find.text('随时回来继续学习'), findsNothing);
+    expect(find.textContaining('还没有可以继续的学习'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

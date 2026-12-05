@@ -232,93 +232,75 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                 child: ResultNotice(message: notice, failed: _failed),
               ),
             const SectionHeading(title: '数据'),
-            if (signedIn) ...[
-              _Entry(
-                icon: FLucideIcons.cloud,
-                title: '云端备份',
-                subtitle: '上传、列出与下载整库快照',
-                onPress: () => _push(openCloudBackup),
-              ),
-              SizedBox(height: theme.space.sm),
-            ],
-            _Entry(
-              icon: FLucideIcons.history,
-              title: '数据版本',
-              subtitle: '提交历史、命名版本、导出与恢复',
-              onPress: () => openDataVersion(context),
+            GroupCard(
+              children: [
+                if (signedIn)
+                  GroupRow(
+                    icon: FLucideIcons.cloud,
+                    title: '云端备份',
+                    subtitle: '上传、列出与下载整库快照',
+                    onPress: () => _push(openCloudBackup),
+                  ),
+                GroupRow(
+                  icon: FLucideIcons.history,
+                  title: '数据版本',
+                  subtitle: '提交历史、命名版本、导出与恢复',
+                  onPress: () => openDataVersion(context),
+                ),
+              ],
             ),
             const SectionHeading(title: '学习'),
-            _Entry(
-              icon: FLucideIcons.brain,
-              title: '学习记忆',
-              subtitle: '查看、修改和删除记忆',
-              onPress: () => openMemory(context),
-            ),
-            SizedBox(height: theme.space.sm),
-            _Entry(
-              icon: FLucideIcons.sparkles,
-              title: personaPageTitle,
-              subtitle: personaEntrySubtitle,
-              onPress: () => openPersona(context),
-            ),
-            SizedBox(height: theme.space.sm),
-            _Entry(
-              icon: FLucideIcons.package,
-              title: pluginsPageTitle,
-              subtitle: pluginsEntrySubtitle,
-              onPress: () => openPlugins(context),
+            GroupCard(
+              children: [
+                GroupRow(
+                  icon: FLucideIcons.brain,
+                  title: '学习记忆',
+                  subtitle: '查看、修改和删除记忆',
+                  onPress: () => openMemory(context),
+                ),
+                GroupRow(
+                  icon: FLucideIcons.sparkles,
+                  title: personaPageTitle,
+                  subtitle: personaEntrySubtitle,
+                  onPress: () => openPersona(context),
+                ),
+                GroupRow(
+                  icon: FLucideIcons.package,
+                  title: pluginsPageTitle,
+                  subtitle: pluginsEntrySubtitle,
+                  onPress: () => openPlugins(context),
+                ),
+              ],
             ),
             const SectionHeading(title: '通用'),
-            _Entry(
-              icon: FLucideIcons.messageCircle,
-              title: '反馈',
-              subtitle: '提交问题与建议，不需要登录',
-              onPress: () => _push(openFeedback),
-            ),
-            SizedBox(height: theme.space.sm),
-            _Entry(
-              icon: FLucideIcons.settings,
-              title: '设置',
-              subtitle: '模型、语义索引、截止时间与外观',
-              // 设置页可能改了模型来源；回来之后账号卡不受影响，不必重读。
-              onPress: () => openSettings(context),
-            ),
-            SizedBox(height: theme.space.sm),
-            _Entry(
-              icon: FLucideIcons.info,
-              title: '关于',
-              subtitle: '版本 $appVersionLabel · 开源许可',
-              onPress: () => openAbout(context),
+            GroupCard(
+              children: [
+                GroupRow(
+                  icon: FLucideIcons.messageCircle,
+                  title: '反馈',
+                  subtitle: '提交问题与建议，不需要登录',
+                  onPress: () => _push(openFeedback),
+                ),
+                GroupRow(
+                  icon: FLucideIcons.settings,
+                  title: '设置',
+                  subtitle: '模型、语义索引、截止时间与外观',
+                  // 设置页可能改了模型来源；回来之后账号卡不受影响，不必重读。
+                  onPress: () => openSettings(context),
+                ),
+                GroupRow(
+                  icon: FLucideIcons.info,
+                  title: '关于',
+                  subtitle: '版本 $appVersionLabel · 开源许可',
+                  onPress: () => openAbout(context),
+                ),
+              ],
             ),
           ],
         ),
       ),
     );
   }
-}
-
-/// 一行次级入口：左侧类型图标，右侧箭头，整行可点。
-class _Entry extends StatelessWidget {
-  const _Entry({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onPress,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onPress;
-
-  @override
-  Widget build(BuildContext context) => forui.FTile(
-    prefix: LeadingIcon(icon),
-    title: Text(title),
-    subtitle: Text(subtitle),
-    suffix: const Icon(FLucideIcons.chevronRight),
-    onPress: onPress,
-  );
 }
 
 /// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后显示邮箱、
@@ -396,10 +378,14 @@ class _AccountCard extends StatelessWidget {
                 ),
               ),
               SizedBox(height: theme.space.md),
-              forui.FButton(
-                onPress: onSignIn,
-                prefix: const Icon(FLucideIcons.logIn),
-                child: const Text('登录或注册'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: forui.FButton(
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onSignIn,
+                  prefix: const Icon(FLucideIcons.logIn),
+                  child: const Text('登录或注册'),
+                ),
               ),
             ] else ...[
               Row(

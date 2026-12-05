@@ -103,7 +103,7 @@ void main() {
 
     final entry = find.descendant(
       of: find.byType(MinePage),
-      matching: find.widgetWithText(forui.FTile, '设置'),
+      matching: find.widgetWithText(GroupRow, '设置'),
     );
     await tester.scrollUntilVisible(
       entry,
