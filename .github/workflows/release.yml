@@ -179,11 +179,14 @@ jobs:
           {
             echo "### 发布清单片段"
             echo ""
-            echo "把下面一段填进 ZHIXIN_RELEASE_FILE 的 releases，url 换成安装包实际下载地址，必须是 https。"
+            echo "把下面一段填进 ZHIXIN_RELEASE_FILE 的 releases。url 换成安装包实际下载地址（必须是 https），"
+            echo "min_version 填本次建议的最低版本（通常同 version，决定旧版本是否看到“建议尽快更新”），"
+            echo "notes 填这一版的更新说明；三项都不能保留占位符。"
             echo ""
             echo '```json'
-            printf '{"platform":"android","version":"%s","build":%s,"published_at":"%s","url":"%s","sha256":"%s","signature":"%s","size":%s}\n' \
-              "$VERSION" "$BUILD" "$(date -u +%F)" "$URL" "$SHA" "$SIGNATURE" "$SIZE"
+            printf '{"platform":"android","version":"%s","build":%s,"published_at":"%s","url":"%s","sha256":"%s","signature":"%s","size":%s,"min_version":"%s","notes":"%s"}\n' \
+              "$VERSION" "$BUILD" "$(date -u +%F)" "$URL" "$SHA" "$SIGNATURE" "$SIZE" \
+              "<本次建议的最低版本>" "<这一版的更新说明>"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

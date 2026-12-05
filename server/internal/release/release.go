@@ -1,9 +1,11 @@
 // Package release 读取应用安装包的发布清单，供应用内的更新检查使用。
 //
 // 清单是一份放在服务端本地的 JSON 文件，只有一个顶层字段 releases；每个平台
-// 一条。服务端只校验字段是否齐全、地址是否是可用的 http(s) 地址，不比较客户端
-// 版本，也不决定某次更新是否必须安装：比较规则留在客户端一处，避免两边各写一套
-// 版本语义。发布清单为什么用文件而不是数据库，见 ADR-0025。
+// 一条。服务端校验字段是否齐全、版本名与平台名的形状、地址是否是可用的
+// http(s) 地址，不比较客户端版本，也不决定某次更新是否必须安装：比较规则留在
+// 客户端一处，避免两边各写一套版本语义。形状校验只做启动时的失败快检，防止
+// 清单写错之后客户端静默收不到更新。发布清单为什么用文件而不是数据库，见
+// ADR-0025。
 package release
 
 import (
@@ -16,9 +18,18 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+)
+
+// 版本名与平台名的形状只做格式校验，用来在启动时拒绝客户端一定解析不了的清单；
+// 是否比客户端新、是否必须更新仍由客户端按自己的解析规则判断（ADR-0025），
+// 服务端不比较版本。版本名的规则与客户端 release_version.dart 保持一致。
+var (
+	versionPattern  = regexp.MustCompile(`^\d+\.\d+\.\d+(?:[-+].*)?$`)
+	platformPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
 // Entry 是发布清单里一个平台的一条记录。
@@ -89,10 +100,18 @@ func Load(path string) ([]Entry, error) {
 		switch {
 		case e.Platform == "":
 			return nil, fmt.Errorf("release: 第 %d 条缺少 platform", i+1)
+		case !platformPattern.MatchString(e.Platform):
+			return nil, fmt.Errorf("release: %s 的 platform 只能用小写字母、数字与连字符", e.Platform)
 		case e.Version == "":
 			return nil, fmt.Errorf("release: %s 缺少 version", e.Platform)
-		case e.Build < 0:
-			return nil, fmt.Errorf("release: %s 的 build 不能是负数", e.Platform)
+		case !versionPattern.MatchString(e.Version):
+			return nil, fmt.Errorf("release: %s 的 version 必须是 x.y.z（可以带 -dev 或 +构建号 后缀）", e.Platform)
+		case e.MinVersion != "" && !versionPattern.MatchString(e.MinVersion):
+			return nil, fmt.Errorf("release: %s 的 min_version 必须是 x.y.z（可以带后缀）", e.Platform)
+		case e.Build <= 0:
+			// Android 的 versionCode 从 1 开始，漏写 build 与写 0 都会让客户端
+			// 把它当成“同样的构建号”而不提示更新。
+			return nil, fmt.Errorf("release: %s 的 build 必须大于 0", e.Platform)
 		case e.Size < 0:
 			return nil, fmt.Errorf("release: %s 的 size 不能是负数", e.Platform)
 		}
