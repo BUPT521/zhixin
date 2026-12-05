@@ -657,6 +657,27 @@ func (s *Store) DeleteCode(ctx context.Context, purpose, kind, identifier string
 	})
 }
 
+// ConsumeCode 只在用途、登录方式、摘要都对上且未过期时删除那一枚验证码，返回是否
+// 删到；复用重设密码用过的那条条件删除语句，0 行说明验证码已经被别的请求用掉、
+// 已经过期或摘要对不上。
+func (s *Store) ConsumeCode(ctx context.Context, purpose, kind, identifier, codeHash string, now time.Time) (bool, error) {
+	at, err := pgTime(now)
+	if err != nil {
+		return false, err
+	}
+	used, err := s.q.DeleteAuthCodeIfMatch(ctx, db.DeleteAuthCodeIfMatchParams{
+		Purpose:    purpose,
+		Kind:       kind,
+		Identifier: identifier,
+		CodeHash:   codeHash,
+		Now:        at,
+	})
+	if err != nil {
+		return false, err
+	}
+	return used > 0, nil
+}
+
 // nullableText 把空串写成 NULL：验证码的 user_id 允许为空，含义是这条联系方式
 // 还没有账号，与“空字符串账号编号”区分开。
 func nullableText(value string) pgtype.Text {

@@ -442,16 +442,23 @@ func (s *Service) Register(ctx context.Context, rawIdentifier, password, code, d
 	} else if !errors.Is(err, ErrNotFound) {
 		return Tokens{}, err
 	}
-	// 验证码同样在密码哈希之前校验：输错的注册不占 Argon2 预算，也没有账号会被写。
+	// 验证码在密码哈希之前校验：输错的注册不占 Argon2 预算，也没有账号会被写。
 	if err := s.checkCode(ctx, PurposeVerifyContact, kind, identifier, code); err != nil {
-		return Tokens{}, err
-	}
-	if err := s.store.DeleteCode(ctx, PurposeVerifyContact, kind, identifier); err != nil {
 		return Tokens{}, err
 	}
 	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
 		return Tokens{}, err
+	}
+	// 哈希成功之后才消费验证码：等待哈希名额超时或哈希失败时不消耗这一枚，用户
+	// 不必等冷却重发。消费是条件删除，校验与建号之间被重新发码覆盖或已被并发注册
+	// 用掉时删到 0 行，这次注册不写账号。
+	consumed, err := s.consumeCode(ctx, PurposeVerifyContact, kind, identifier, code)
+	if err != nil {
+		return Tokens{}, err
+	}
+	if !consumed {
+		return Tokens{}, ErrInvalidCode
 	}
 	now := s.now()
 	u := User{ID: newID(), PasswordHash: hash, CreatedAt: now}
@@ -534,6 +541,17 @@ func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device
 	if err := s.checkCode(ctx, PurposeLogin, kind, identifier, code); err != nil {
 		return Tokens{}, err
 	}
+	// 验证码先作废再发会话：消费是一次条件删除，只有摘要与有效期都对得上的那一枚
+	// 才删得到，两个请求同时提交同一枚时只有一个能继续，后到的按无效验证码结束。
+	// 作废失败时这一次没有会话，用户重新发一枚即可，不会出现验证码用掉了、会话
+	// 没有建起来又登不进去的循环。
+	consumed, err := s.consumeCode(ctx, PurposeLogin, kind, identifier, code)
+	if err != nil {
+		return Tokens{}, err
+	}
+	if !consumed {
+		return Tokens{}, ErrInvalidCode
+	}
 	// 收到验证码说明这枚邮箱在本人手上：旧账号可能还没有确认过任何登录方式，确认
 	// 放在发会话之前，会话里算出的“至少一种登录方式已确认”随即为真。
 	ident, err := s.store.IdentityByIdentifier(ctx, kind, identifier)
@@ -547,11 +565,6 @@ func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device
 		if err := s.store.SetIdentityVerified(ctx, u.ID, ident.ID, s.now()); err != nil {
 			return Tokens{}, err
 		}
-	}
-	// 验证码先作废再发会话：作废失败时这一次没有会话，用户重发一枚再登录，不会
-	// 出现验证码用掉了、会话没建起来又登不进去的情况。
-	if err := s.store.DeleteCode(ctx, PurposeLogin, kind, identifier); err != nil {
-		return Tokens{}, err
 	}
 	// 传当前密码摘要：验证码校验与写会话之间如果重设了密码，这次登录不留下会话，
 	// 与密码登录的收尾一致。存储按摘要不一致拒绝时同样按验证码失效答复，用户重发
@@ -955,6 +968,14 @@ func (s *Service) checkCode(ctx context.Context, purpose, kind, identifier, code
 		return ErrInvalidCode
 	}
 	return nil
+}
+
+// consumeCode 在校验通过之后用一次条件删除把验证码作废：只有摘要与有效期都对得上
+// 的那一枚才删得到，并发请求里只有先到的成功，后到的拿到 false 按无效验证码结束。
+// 输错次数的上限由 checkCode 负责，这里只做收尾。
+func (s *Service) consumeCode(ctx context.Context, purpose, kind, identifier, code string) (bool, error) {
+	return s.store.ConsumeCode(ctx, purpose, kind, identifier,
+		s.hashCode(purpose, kind, identifier, strings.TrimSpace(code)), s.now())
 }
 
 // hashCode 把用途、登录方式与验证码一起做 HMAC：换了登录方式或用途之后同一枚

@@ -369,6 +369,38 @@ func TestGlobalSendLimitStopsAcrossRecipients(t *testing.T) {
 	}
 }
 
+// TestRegisterHashFailureKeepsCode 核对哈希失败时不消耗注册验证码：先占住唯一的
+// 密码哈希名额，再让获取名额的请求上下文已经取消，哈希因此在消费验证码之前失败；
+// 同一枚验证码在正常请求里仍然能注册。
+func TestRegisterHashFailureKeepsCode(t *testing.T) {
+	ctx := context.Background()
+	s, _, m := newCodeService(t)
+	// 预算只有一个名额，先占住；取消的上下文让 Acquire 在等待名额时直接失败。
+	s.SetPasswordBudget(passwordMemoryMiB)
+	if err := s.passwords.Acquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RequestRegisterVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	code := m.lastCode(t)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.Register(canceled, "student@example.com", "password1", code, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("哈希失败应返回上下文错误，得到 %v", err)
+	}
+	if _, err := s.store.Code(ctx, PurposeVerifyContact, KindEmail, "student@example.com"); err != nil {
+		t.Fatalf("哈希失败不应消耗验证码：%v", err)
+	}
+	// 放开名额之后，同一枚验证码在正常请求里仍然可以完成注册。
+	s.passwords.Release()
+	if _, err := s.Register(ctx, "student@example.com", "password1", code, ""); err != nil {
+		t.Fatalf("保留下来的验证码应能注册：%v", err)
+	}
+}
+
 // TestMailFailureRefundsBothSendBudgets 守住发信失败不退预算的修复：收件地址与
 // 实例总量都只在发送成功之后才算用掉，SMTP 抖一次不会让用户重试几次就耗尽当天
 // 的验证码额度。

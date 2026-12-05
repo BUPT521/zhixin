@@ -225,6 +225,11 @@ type Store interface {
 	// IncrementCodeAttempts adds one failed attempt and returns the new count.
 	IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error)
 	DeleteCode(ctx context.Context, purpose, kind, identifier string) error
+	// ConsumeCode 条件消费一枚验证码：只有用途、登录方式、摘要都对上且未过期时
+	// 才删除并返回 true；没有这一枚、摘要对不上或已经过期时返回 false，且不删除。
+	// 校验通过之后由调用方用它完成“先作废再发会话”的收尾，并发请求里只有先到的
+	// 那个删到，后到的按无效验证码结束。
+	ConsumeCode(ctx context.Context, purpose, kind, identifier, codeHash string, now time.Time) (bool, error)
 }
 
 // MemoryStore is a Store kept in process memory.
@@ -672,6 +677,21 @@ func (m *MemoryStore) DeleteCode(_ context.Context, purpose, kind, identifier st
 	delete(m.codes, key)
 	delete(m.codeAttempts, key)
 	return nil
+}
+
+// ConsumeCode 在同一把锁里核对摘要与有效期再删除：并发请求里只有一个删到，
+// 其余拿到 false；输错次数随这一枚一起清掉，与 DeleteCode 一致。
+func (m *MemoryStore) ConsumeCode(_ context.Context, purpose, kind, identifier, codeHash string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := codeKey(purpose, kind, identifier)
+	c, ok := m.codes[key]
+	if !ok || c.CodeHash != codeHash || !now.Before(c.ExpiresAt) {
+		return false, nil
+	}
+	delete(m.codes, key)
+	delete(m.codeAttempts, key)
+	return true, nil
 }
 
 // CreateSession 先核对密码摘要，再按上限删掉最旧的会话并插入新会话，三步在同一

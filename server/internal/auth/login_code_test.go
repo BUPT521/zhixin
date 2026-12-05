@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -144,5 +145,77 @@ func TestLoginCodeAndOtherCodesCoexist(t *testing.T) {
 	}
 	if _, err := s.LoginWithCode(ctx, "student@example.com", loginCode, "device"); err != nil {
 		t.Fatalf("登录验证码应仍然可用：%v", err)
+	}
+}
+
+// TestLoginWithCodeExpired 核对过期的登录验证码不能换会话，那一行已经被校验
+// 删掉；冷却结束之后重新发码可以恢复登录。
+func TestLoginWithCodeExpired(t *testing.T) {
+	ctx := context.Background()
+	s, c, m := newCodeService(t)
+	if _, err := s.signUp(ctx, "student@example.com", "password1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	code := m.lastCode(t)
+
+	// 超过十分钟的有效期：登录按验证码无效结束，库里那一行随校验删掉。
+	c.t = c.t.Add(11 * time.Minute)
+	if _, err := s.LoginWithCode(ctx, "student@example.com", code, "device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("过期验证码登录：%v", err)
+	}
+	if _, err := s.store.Code(ctx, PurposeLogin, KindEmail, "student@example.com"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("过期验证码应被删掉：%v", err)
+	}
+
+	// 冷却已经结束，重新发码之后用新的那一枚可以登录。
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", m.lastCode(t), "device"); err != nil {
+		t.Fatalf("重新发码后应能登录：%v", err)
+	}
+}
+
+// TestLoginWithCodeConcurrentSingleUse 核对同一枚登录验证码被两个请求并发提交时
+// 只有一个能换到会话：条件消费让后到的请求按无效验证码结束。
+func TestLoginWithCodeConcurrentSingleUse(t *testing.T) {
+	ctx := context.Background()
+	s, _, m := newCodeService(t)
+	if _, err := s.signUp(ctx, "student@example.com", "password1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	code := m.lastCode(t)
+
+	const attempts = 2
+	var wg sync.WaitGroup
+	results := make(chan error, attempts)
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.LoginWithCode(ctx, "student@example.com", code, "device")
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	succeeded := 0
+	for err := range results {
+		switch {
+		case err == nil:
+			succeeded++
+		case !errors.Is(err, ErrInvalidCode):
+			t.Fatalf("失败的请求应按无效验证码结束，得到 %v", err)
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("同一枚验证码应只有一个请求成功，实际 %d", succeeded)
 	}
 }

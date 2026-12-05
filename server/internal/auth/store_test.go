@@ -125,3 +125,50 @@ func TestMemoryCodesKeyedByIdentity(t *testing.T) {
 		t.Fatalf("另一个用途不应被覆盖: %+v %v", got, err)
 	}
 }
+
+// TestMemoryConsumeCodeIsConditional 核对条件消费验证码：摘要对不上、已过期或
+// 没有这一枚时返回 false 且不删除；摘要匹配且未过期时才删除并返回 true。
+func TestMemoryConsumeCodeIsConditional(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
+	st := NewMemoryStore()
+	if err := st.PutCode(ctx, Code{
+		Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn", CodeHash: "good",
+		ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if consumed, err := st.ConsumeCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "wrong", now); err != nil || consumed {
+		t.Fatalf("摘要对不上不应消费：consumed=%v err=%v", consumed, err)
+	}
+	if _, err := st.Code(ctx, PurposeLogin, KindEmail, "a@b.cn"); err != nil {
+		t.Fatalf("摘要对不上不应删掉验证码：%v", err)
+	}
+	if consumed, err := st.ConsumeCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "good", now.Add(11*time.Minute)); err != nil || consumed {
+		t.Fatalf("过期验证码不应消费：consumed=%v err=%v", consumed, err)
+	}
+	if _, err := st.Code(ctx, PurposeLogin, KindEmail, "a@b.cn"); err != nil {
+		t.Fatalf("过期验证码不应被删掉：%v", err)
+	}
+	// 同一联系方式上的另一种用途另占一行，消费登录那一枚时不能把它一起删掉。
+	if err := st.PutCode(ctx, Code{
+		Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "a@b.cn", CodeHash: "other",
+		ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if consumed, err := st.ConsumeCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "good", now.Add(time.Minute)); err != nil || !consumed {
+		t.Fatalf("匹配且未过期应消费：consumed=%v err=%v", consumed, err)
+	}
+	if _, err := st.Code(ctx, PurposeLogin, KindEmail, "a@b.cn"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("消费之后验证码应被删掉：%v", err)
+	}
+	if got, err := st.Code(ctx, PurposeVerifyContact, KindEmail, "a@b.cn"); err != nil || got.CodeHash != "other" {
+		t.Fatalf("别的用途不应被删掉：%+v %v", got, err)
+	}
+	// 已经用掉的那一枚再消费返回 false。
+	if consumed, err := st.ConsumeCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "good", now.Add(time.Minute)); err != nil || consumed {
+		t.Fatalf("重复消费应返回假：consumed=%v err=%v", consumed, err)
+	}
+}
