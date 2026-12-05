@@ -8,16 +8,6 @@ SELECT * FROM memory
 WHERE (:activeOnly = 0 OR status = 'active')
 ORDER BY status, updated_at DESC, id DESC;
 
--- 同一范围里仍然有效的某类记忆；范围用空串表示无归属。
---
--- 作答提案用它取同一道题以前写下的情景记忆：困难与进展都是情景标签，哪条是
--- 困难由来源作答的结果判断（ADR-0051 决定第 9 条）。
-activeByKind(REQUIRED :kind AS TEXT, REQUIRED :scope AS TEXT):
-SELECT id, content, source_id FROM memory
-WHERE status = 'active' AND kind = :kind
-  AND ((:scope = '' AND scope IS NULL) OR (:scope <> '' AND scope = :scope))
-ORDER BY id DESC;
-
 -- 按编号取一条。
 memoryById:
 SELECT * FROM memory WHERE id = :id;

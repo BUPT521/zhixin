@@ -133,6 +133,11 @@ class MemoryProposalService {
     };
 
     final records = await attempts.attemptsFor(conversationId);
+    final oldDifficulties = _difficultiesOf(
+      existing,
+      records,
+      runtime.policy.now,
+    );
     final proposals = <MemoryProposal>[];
     final skipped = <String>[];
     final notes = <String>[];
@@ -182,7 +187,9 @@ class MemoryProposalService {
       }
       final removesDifficulty = stuck
           ? null
-          : await _oldDifficultyFor(attempt, scope);
+          : oldDifficulties
+                .where((memory) => memory.sourceId != attempt.id)
+                .firstOrNull;
       final proposal = MemoryProposal(
         id: 'attempt:${attempt.id}:${stuck ? 'difficulty' : 'progress'}',
         kind: MemoryKind.episodic,
@@ -209,29 +216,30 @@ class MemoryProposalService {
     );
   }
 
-  /// 同一道题以前写下的、仍然有效的情景记忆里，来源作答有误的那一条。
+  /// 这道题以前写下的、仍然有效的困难记忆，最近写下的在前。
   ///
-  /// 困难与进展现在都是情景标签，只能按来源作答的结果判断哪条是困难
-  /// （ADR-0051 决定第 9 条）。
-  Future<({String id, String content})?> _oldDifficultyFor(
-    Attempt attempt,
-    String? scope,
-  ) async {
-    final episodes = await memories.activeByKind(MemoryKind.episodic, scope);
-    if (episodes.isEmpty) return null;
-    final stuckAttempts = <String>{};
-    for (final episode in episodes) {
-      final sourceId = episode.sourceId;
-      if (sourceId == null || sourceId == attempt.id) continue;
-      final source = await attempts.attemptById(sourceId);
-      if (source?.isCorrect == false) stuckAttempts.add(episode.id);
-    }
-    for (final episode in episodes) {
-      if (stuckAttempts.contains(episode.id)) {
-        return (id: episode.id, content: episode.content);
-      }
-    }
-    return null;
+  /// 困难与进展都是情景标签，只能按来源作答的结果判断哪条是困难（ADR-0051
+  /// 决定第 9 条）。“同一道题”按来源作答属于这条记录判断：[records] 是这条
+  /// 记录的全部作答，已经读在手里，不再逐条回查作答表；同一目标下其他题的困难
+  /// 不会被这道题的进展带走，记录换了目标之后旧困难也仍然认得出来。
+  static List<Memory> _difficultiesOf(
+    List<Memory> existing,
+    List<Attempt> records,
+    DateTime now,
+  ) {
+    final wrong = {
+      for (final attempt in records)
+        if (attempt.isCorrect == false) attempt.id,
+    };
+    if (wrong.isEmpty) return const [];
+    return [
+      for (final memory in existing)
+        if (memory.kind == MemoryKind.episodic &&
+            memory.sourceKind == MemorySourceKind.attempt &&
+            wrong.contains(memory.sourceId) &&
+            memory.isValidAt(now))
+          memory,
+    ]..sort((left, right) => right.id.compareTo(left.id));
   }
 
   /// 用户确认之后写入记忆，返回写结果供撤销；重复确认同一条提案不再写入。

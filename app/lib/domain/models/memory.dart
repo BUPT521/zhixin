@@ -45,16 +45,9 @@ enum MemoryKind implements CodedEnum {
 /// 按内容把用户手写的偏好与限制归到语义（ADR-0051 决定第 1 条：限制归语义，
 /// 偏好按内容归语义或程序）。
 ///
-/// 用户手写不推断程序类，程序只由模型明确给出；含约束词的那条与其余一样落在
-/// 语义。判断保留在这里，读代码时能看出这条规则覆盖了限制。
-MemoryKind memoryKindForContent(String content) =>
-    _hasConstraintMarker(content) ? MemoryKind.semantic : MemoryKind.semantic;
-
-/// 约束词：写成限制的偏好，按 ADR-0051 归语义。
-const List<String> memoryConstraintMarkers = ['要', '不要', '只能', '不能', '每次', '先'];
-
-bool _hasConstraintMarker(String content) =>
-    memoryConstraintMarkers.any(content.trim().contains);
+/// 用户手写不推断程序类，程序只由模型明确给出；限制与偏好都落在语义，所以
+/// 不看内容。保留这个入口，日后要按内容细分时只改这里。
+MemoryKind memoryKindForContent(String content) => MemoryKind.semantic;
 
 /// 旧四类标签与三类之间的对应，只在读旧数据时用。
 ///
@@ -183,6 +176,16 @@ class Memory {
     if (!active) return false;
     final until = validUntil;
     return until == null || !until.isBefore(now);
+  }
+
+  /// 能否进入范围为 [scope] 的回答：全局条目处处可用，限定了范围的只在同一
+  /// 范围里可用；[scope] 为空表示这次回答没有目标或材料。与仓库查询
+  /// `memoriesForContext` 同一口径。
+  bool appliesTo(String? scope) {
+    final own = this.scope;
+    if (own == null) return true;
+    final wanted = scope?.trim() ?? '';
+    return wanted.isNotEmpty && own == wanted;
   }
 
   bool get fromModel => sourceKind == MemorySourceKind.message;

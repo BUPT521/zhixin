@@ -287,6 +287,45 @@ void main() {
     await service.accept(again, removeDifficulty: false);
     expect((await memories.byId(difficultyId))!.status, MemoryStatus.active);
   });
+  test('进展只带走这道题的旧困难，同一目标下别的题的困难不动', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final seeded = await _seed(rig);
+    final memories = MemoryRepository(rig.db);
+    final conversations = ConversationRepository(rig.db);
+    final attempts = AttemptRepository(rig.db);
+    // 同一目标下的另一道题，做错过一次，困难已经写进记忆，范围也是这个目标。
+    final other = await conversations.create(sourceRef: '例 3-5');
+    await conversations.setGoal(other, seeded.$7);
+    final otherWrong = await attempts.ensureOpenAttempt(other);
+    await attempts.submit(
+      otherWrong.id,
+      answer: '没想出来',
+      isCorrect: false,
+      independent: false,
+    );
+    await memories.create(
+      kind: MemoryKind.episodic,
+      content: '例 3-5：在全概率公式处卡住。',
+      scope: memoryGoalScope(seeded.$7),
+      sourceKind: MemorySourceKind.attempt,
+      sourceId: otherWrong.id,
+    );
+    final service = MemoryProposalService(
+      attempts: attempts,
+      conversations: conversations,
+      memories: memories,
+      transactions: WriteTransactions(rig.db, revisions: rig.engine),
+      runtime: testRuntime(),
+    );
+
+    final outcome = await service.propose(seeded.$2);
+    final progress = outcome.proposals.firstWhere(
+      (proposal) => !proposal.isDifficulty,
+    );
+    expect(progress.removesDifficultyId, isNull);
+  });
+
   test('同一判断来自不同作答时合并成一条提案', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

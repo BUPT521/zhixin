@@ -43,15 +43,16 @@ class _FakeRanker implements MemoryRelevanceRanker {
   Future<List<String>?> searchMemories({
     required String query,
     required List<Memory> memories,
+    required List<String> candidateIds,
     required int limit,
   }) async {
     this.query = query;
     this.memories = memories;
+    candidates = candidateIds;
     if (!available) return null;
-    final ids = {for (final memory in memories) memory.id};
     return [
       for (final id in order)
-        if (ids.contains(id)) id,
+        if (candidateIds.contains(id)) id,
     ].take(limit).toList(growable: false);
   }
 }
@@ -391,6 +392,42 @@ void main() {
     );
   });
 
+  test('主动搜索只在本次范围里取前几条，范围之外的命中不占名额', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = MemoryRepository(db);
+    await _create(
+      repo,
+      id: 'm-other',
+      kind: MemoryKind.episodic,
+      content: '放缩方向不确定',
+      scope: memoryGoalScope('goal-2'),
+    );
+    await _create(
+      repo,
+      id: 'm-mine',
+      kind: MemoryKind.episodic,
+      content: '放缩时先看上下界',
+      scope: memoryGoalScope('goal-1'),
+    );
+
+    // 索引认为另一个目标的那条更相关；只取一条时，也要拿到本范围的命中。
+    final ranker = _FakeRanker(['m-other', 'm-mine']);
+    final hits = await MemoryRecallService(repo, ranker: ranker).search(
+      now: DateTime(2026, 11, 12, 10),
+      scope: memoryGoalScope('goal-1'),
+      query: '放缩',
+      limit: 1,
+    );
+    expect(hits.map((memory) => memory.id), ['m-mine']);
+    expect(ranker.candidates, ['m-mine']);
+    expect(
+      ranker.memories.map((memory) => memory.id),
+      unorderedEquals(['m-other', 'm-mine']),
+      reason: '同步仍按全部有效记忆，换目标时不必重写',
+    );
+  });
+
   test('索引不可用时退回二元组排序', () async {
     final db = await openTestDb();
     addTearDown(db.close);
@@ -585,6 +622,110 @@ void main() {
       usageStartedAt: DateTime(2026, 1, 1),
     );
     expect(result.related.map((memory) => memory.id), ['fresh', 'stale']);
+  });
+
+  test('有查询时降权也生效：同样没命中的旧条目靠后，命中的不被降权压过', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = MemoryRepository(db);
+    for (final id in ['stale', 'fresh']) {
+      await _create(
+        repo,
+        id: id,
+        kind: MemoryKind.episodic,
+        content: id == 'stale' ? '很久以前的情景' : '最近用过的情景',
+        scope: memoryGoalScope('g'),
+      );
+    }
+    // 旧条目的更新时间更新，按时间它本该排前；但它很久没有被用到。
+    await updateRow(
+      db,
+      'memory',
+      {
+        'created_at': '2026-01-01T09:00:00',
+        'updated_at': '2026-11-29T09:00:00',
+      },
+      where: 'id = ?',
+      whereArgs: ['stale'],
+    );
+    await updateRow(
+      db,
+      'memory',
+      {
+        'created_at': '2026-01-01T09:00:00',
+        'updated_at': '2026-11-20T09:00:00',
+      },
+      where: 'id = ?',
+      whereArgs: ['fresh'],
+    );
+    final usage = {
+      'fresh': MemoryUsage(
+        memoryId: 'fresh',
+        deviceId: 'device-1',
+        recallCount: 2,
+        searchCount: 0,
+        updatedAt: DateTime(2026, 12, 1),
+        lastRecalledAt: DateTime(2026, 11, 28),
+      ),
+    };
+
+    Future<List<String>> order(List<String> hits) async {
+      final result = await MemoryRecallService(repo, ranker: _FakeRanker(hits))
+          .recall(
+            now: DateTime(2026, 12, 1, 10),
+            purpose: MemoryRecallPurpose.chat,
+            scope: memoryGoalScope('g'),
+            query: '和两条都无关的问题',
+            usage: usage,
+            usageStartedAt: DateTime(2026, 1, 1),
+          );
+      return [for (final memory in result.related) memory.id];
+    }
+
+    expect(await order(const []), ['fresh', 'stale'], reason: '两条都没命中，并列');
+    expect(await order(['stale']), ['stale', 'fresh'], reason: '相关性先于降权');
+  });
+
+  test('索引不可用时二元组也看检索线索，与主动搜索口径一致', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await MemoryRepository(
+      db,
+      clock: _clockAt(DateTime(2026, 11, 12, 8)),
+    ).create(
+      id: 'm-terms',
+      kind: MemoryKind.episodic,
+      content: '把根代回原方程验算',
+      searchTerms: '解完方程还要做什么',
+    );
+    // 后写的这条只和查询共有“方程”：只看正文时两条打平，按时间它会排前。
+    await MemoryRepository(
+      db,
+      clock: _clockAt(DateTime(2026, 11, 12, 9)),
+    ).create(id: 'm-plain', kind: MemoryKind.episodic, content: '方程两边同乘公分母');
+    final result = await MemoryRecallService(MemoryRepository(db)).recall(
+      now: DateTime(2026, 11, 12, 10),
+      purpose: MemoryRecallPurpose.chat,
+      query: '解完方程还要做什么',
+    );
+    expect(result.related.map((memory) => memory.id), ['m-terms', 'm-plain']);
+  });
+
+  test('相关层放不下的一条跳过，后面放得下的照带', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    Future<void> write(String id, String content, int hour) => MemoryRepository(
+      db,
+      clock: _clockAt(DateTime(2026, 11, 12, hour)),
+    ).create(id: id, kind: MemoryKind.episodic, content: content).then((_) {});
+    await write('long-new', '甲' * 2500, 9);
+    await write('long-old', '乙' * 2000, 8);
+    await write('short', '丙' * 100, 7);
+    final result = await MemoryRecallService(MemoryRepository(db)).recall(
+      now: DateTime(2026, 11, 12, 10),
+      purpose: MemoryRecallPurpose.chat,
+    );
+    expect(result.related.map((memory) => memory.id), ['long-new', 'short']);
   });
 
   test('提示词按三类分组，说明每种记忆的用法', () async {

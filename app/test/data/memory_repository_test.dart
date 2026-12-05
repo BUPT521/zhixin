@@ -234,38 +234,6 @@ void main() {
     expect(global.map((memory) => memory.content), ['晚上学习']);
   });
 
-  test('某类记忆按范围读出，情景标签下困难与进展都能取到来源作答', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final repo = MemoryRepository(rig.db);
-
-    await repo.create(
-      kind: MemoryKind.episodic,
-      content: '放缩方向不确定',
-      scope: memoryGoalScope('goal-1'),
-      sourceKind: MemorySourceKind.attempt,
-      sourceId: 'attempt-1',
-    );
-    await repo.create(
-      kind: MemoryKind.episodic,
-      content: '另一个目标的情景记忆',
-      scope: memoryGoalScope('goal-2'),
-    );
-    await repo.create(kind: MemoryKind.episodic, content: '没有范围的情景记忆');
-    await repo.create(
-      kind: MemoryKind.procedural,
-      content: '同一目标下的做法',
-      scope: memoryGoalScope('goal-1'),
-    );
-
-    final items = await repo.activeByKind(
-      MemoryKind.episodic,
-      memoryGoalScope('goal-1'),
-    );
-    expect(items.map((item) => item.content), ['放缩方向不确定']);
-    expect(items.single.sourceId, 'attempt-1');
-  });
-
   test('修改是原地改写：同一行换内容与线索，更新时间前进', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
