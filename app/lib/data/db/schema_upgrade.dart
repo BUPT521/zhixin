@@ -22,9 +22,6 @@ import 'sql.dart';
 /// 从这一版起的本地库提供结构与数据转换升级；更早的开发库显式退回重建。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
-/// 旧库保存的同步协议版本元数据键名。
-const String syncProtocolVersionMetaKey = 'sync_protocol_version';
-
 /// 旧库版本号高于当前客户端支持的 schema，拒绝降级打开。
 class ClientSchemaDowngradeUnsupported implements Exception {
   const ClientSchemaDowngradeUnsupported({
@@ -126,8 +123,7 @@ Future<void> _upgradeDatabase({
   );
   final requiredHashes = AssetStore.hashesInProjection(transformed);
   for (final hash in requiredHashes) {
-    final data = snapshot.assets[hash];
-    if (data == null || AssetStore.hashBytes(data) != hash) {
+    if (!snapshot.assetLengths.containsKey(hash)) {
       throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
     }
   }
@@ -140,10 +136,6 @@ Future<void> _upgradeDatabase({
   }
 
   try {
-    for (final entry in snapshot.assets.entries) {
-      await AssetStore.writeFileAtomic(assetsDir, entry.key, entry.value);
-    }
-
     final app = AppDatabase(
       NativeDatabase(tempFile, setup: configureZhixinSqliteDatabase),
     );
@@ -185,6 +177,10 @@ Future<void> _upgradeDatabase({
       if (await tmpSide.exists()) await tmpSide.delete();
     }
     await tempFile.rename(path);
+    // 升级之后旧结构的提交历史、命名版本与恢复点都不再保留（ADR-0102 决定第 3
+    // 条）。恢复点是旧 schema 的版本库备份，新版本只接受当前 schema，留在盘上只会
+    // 让数据版本页列出无法恢复的条目并占用空间，因此在换库成功之后一并清掉。
+    await _deleteLegacyRestorePoints(path);
   } catch (error) {
     for (final suffix in const ['', ...zhixinDbSideFiles]) {
       final f = File('$tempDbPath$suffix');
@@ -208,10 +204,8 @@ class _LegacySnapshot {
   const _LegacySnapshot({
     required this.projection,
     required this.metaRows,
-    required this.assets,
+    required this.assetLengths,
     required this.localMemoryUses,
-    required this.refs,
-    required this.refTombstones,
     required this.cursors,
     required this.oldHead,
     required this.oldGeneration,
@@ -220,10 +214,12 @@ class _LegacySnapshot {
 
   final Projection projection;
   final List<Map<String, Object?>> metaRows;
-  final Map<String, Uint8List> assets;
+
+  /// 旧库 `asset_object` 里的附件：哈希到字节数。字节在读取时就写进了 `assets/`
+  /// 目录，不在这里整份驻留，几十万行、几百 MB 图片的库升级时内存只按单个附件
+  /// 计算。
+  final Map<String, int> assetLengths;
   final List<Map<String, Object?>> localMemoryUses;
-  final List<Map<String, Object?>> refs;
-  final List<Map<String, Object?>> refTombstones;
   final Map<String, Map<String, Object?>> cursors;
   final int oldHead;
   final int oldGeneration;
@@ -273,14 +269,6 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'local_memory_use')
         : const <Map<String, Object?>>[];
 
-    final refs = tables.contains('revision_ref')
-        ? await selectRows(oldRaw, 'revision_ref')
-        : const <Map<String, Object?>>[];
-
-    final refTombstones = tables.contains('revision_ref_tombstone')
-        ? await selectRows(oldRaw, 'revision_ref_tombstone')
-        : const <Map<String, Object?>>[];
-
     final cursors = <String, Map<String, Object?>>{};
     if (tables.contains('revision_cursor')) {
       for (final row in await selectRows(oldRaw, 'revision_cursor')) {
@@ -321,7 +309,10 @@ Future<_LegacySnapshot> _readLegacySnapshot(
       unpushedCommits = cnt.isEmpty ? 0 : (cnt.first['count'] as int? ?? 0);
     }
 
-    final assets = <String, Uint8List>{};
+    // 附件逐个组装、逐个写进内容寻址目录，快照里只留哈希与字节数：旧版把整份
+    // `asset_chunk` 读进一个 Map，图片多的时候升级会把进程内存顶满（ADR-0102
+    // 的代价一节要求这种规模的库也能在后台完成升级）。
+    final assetLengths = <String, int>{};
     if (tables.contains('asset_object')) {
       final objectRows = await selectRows(oldRaw, 'asset_object');
       final hasChunks = tables.contains('asset_chunk');
@@ -360,17 +351,18 @@ Future<_LegacySnapshot> _readLegacySnapshot(
             }
           }
         }
-        if (data != null) assets[hash] = data;
+        if (data != null) {
+          await AssetStore.writeFileAtomic(assetsDir, hash, data);
+          assetLengths[hash] = data.length;
+        }
       }
     }
 
     return _LegacySnapshot(
       projection: projection,
       metaRows: metaRows,
-      assets: assets,
+      assetLengths: assetLengths,
       localMemoryUses: localMemoryUses,
-      refs: refs,
-      refTombstones: refTombstones,
       cursors: cursors,
       oldHead: oldHead,
       oldGeneration: oldGeneration,
@@ -431,10 +423,10 @@ Future<void> _populateUpgradedDatabase(
     'updated_at': stamp,
   }, replace: true);
 
-  for (final entry in snapshot.assets.entries) {
+  for (final entry in snapshot.assetLengths.entries) {
     await insertRow(txn, 'asset_object', {
       'hash': entry.key,
-      'byte_length': entry.value.length,
+      'byte_length': entry.value,
       'created_at': stamp,
     }, replace: true);
   }
@@ -456,12 +448,10 @@ Future<void> _populateUpgradedDatabase(
     });
   }
 
-  for (final row in snapshot.refs) {
-    await insertRow(txn, 'revision_ref', row, replace: true);
-  }
-  for (final row in snapshot.refTombstones) {
-    await insertRow(txn, 'revision_ref_tombstone', row, replace: true);
-  }
+  // 命名版本与墓碑不随升级迁移（ADR-0102 决定第 3 条）：旧提交、检查点与命名
+  // 版本在这一步都已经换成新基线，名字指向的 uid 在本机不存在，复制进来只会让
+  // 数据版本页把它们显示成只剩标签，或者在下次同步时把旧的删除标记推到云端。
+  // 云端仍保留的名字在下一轮同步时照常拉回。
 
   final oldProtocol = int.tryParse(oldProtocolMeta ?? '') ?? fromVersion;
   final serverHeadCursor = snapshot.cursors[RevisionCursor.syncServerHead];
@@ -551,6 +541,21 @@ int _pragmaInt(sqlite.Database db, String sql) {
   if (rows.isEmpty) return 0;
   final value = rows.first.values.first;
   return value is int ? value : 0;
+}
+
+/// 升级成功之后清掉旧 schema 留下的恢复点。
+///
+/// 恢复点与库文件在同一个空间目录下（`restore_points/`），每份都是旧结构下的
+/// 版本库备份；新版本只接受当前 schema，这些包在恢复入口一定会被拒绝，留在盘上
+/// 只会让数据版本页列出无法恢复的条目。删不掉不影响升级结果，下一次打开时旧包
+/// 仍然会被恢复入口拒绝。
+Future<void> _deleteLegacyRestorePoints(String dbPath) async {
+  try {
+    final dir = Directory(p.join(p.dirname(dbPath), 'restore_points'));
+    if (await dir.exists()) await dir.delete(recursive: true);
+  } catch (_) {
+    // 忽略清理失败：升级结果与当前数据不受影响。
+  }
 }
 
 Future<void> _deleteSideTempFiles(String path) async {

@@ -23,7 +23,9 @@ import (
 )
 
 const (
-	// testSchemaVersion 与服务端接受的客户端 schema 版本一致（server.ClientSchemaVersion）。
+	// testSchemaVersion 是本包用例自用的备份结构版本：上传接口只把请求头的值与
+	// 这里配置的值比较，与生产使用的具体数字无关；生产值见 server.ClientSchemaVersion，
+	// 这里不从 server 包取常量，避免 import 循环。
 	testSchemaVersion = 30
 	testMaxBytes      = 1 << 20
 	testKept          = 2

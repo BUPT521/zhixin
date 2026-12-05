@@ -19,7 +19,9 @@ import (
 )
 
 const (
-	// testSchemaVersion 与服务端接受的客户端 schema 版本一致（server.ClientSchemaVersion）。
+	// testSchemaVersion 是本包用例自用的同步协议号：提交校验只把请求里的值与这里
+	// 配置的值比较，与生产使用的具体数字无关；生产值见 server.SyncProtocolVersion，
+	// 这里不从 server 包取常量，避免 import 循环。
 	testSchemaVersion = 30
 	testMaxJSON       = 1 << 20
 )

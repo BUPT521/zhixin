@@ -16,7 +16,7 @@ func walkCommit(requestID, deviceID, actor, action string, change map[string]any
 		"uid":            requestID,
 		"kind":           "write",
 		"device_id":      deviceID,
-		"schema_version": ClientSchemaVersion,
+		"schema_version": SyncProtocolVersion,
 		"actor":          actor,
 		"action":         action,
 		"created_at":     "2026-11-18 09:00:00",

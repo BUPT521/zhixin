@@ -266,7 +266,7 @@ func TestHealthAndUnknownRoute(t *testing.T) {
 	var ready struct {
 		SchemaVersion int `json:"schema_version"`
 	}
-	if h.json("GET", "/readyz", "", nil, &ready); ready.SchemaVersion != ClientSchemaVersion {
+	if h.json("GET", "/readyz", "", nil, &ready); ready.SchemaVersion != SyncProtocolVersion {
 		t.Fatalf("readyz %+v", ready)
 	}
 	resp := h.do("GET", "/nope", "", nil, nil)

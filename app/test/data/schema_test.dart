@@ -18,7 +18,7 @@ import '../support/test_db.dart';
 import 'package:zhixin/data/db/sql.dart';
 
 void main() {
-  test('新库是 v33，12 张业务表与版本元数据就位', () async {
+  test('新库是当前 schema，12 张业务表与版本元数据就位', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
@@ -87,8 +87,14 @@ void main() {
     expect(names, isNot(contains('memory_use')), reason: '使用记录改为本机缓冲表');
 
     // 每日截止小时并进 app_meta，键名 day_cutoff_hour；新库还没有写过，读取时
-    // 由 SettingsRepository 回退到默认值。
-    expect(await selectRows(db, 'app_meta'), hasLength(1));
+    // 由 SettingsRepository 回退到默认值。建库同时写下库结构版本与同步协议版本
+    // 两个键（ADR-0102）。
+    final seededMeta = await selectRows(db, 'app_meta');
+    expect(seededMeta, hasLength(2));
+    expect(
+      {for (final row in seededMeta) row['key']},
+      {'schema_version', syncProtocolVersionMetaKey},
+    );
     expect(
       await selectRows(
         db,
@@ -518,7 +524,7 @@ void main() {
     );
     expect(meta.first['value'], '$zhixinSchemaVersion');
     // 个人资料表已删除，截止小时并进 app_meta，重建之后同样没有这一行。
-    expect(await selectRows(rebuilt, 'app_meta'), hasLength(1));
+    expect(await selectRows(rebuilt, 'app_meta'), hasLength(2));
 
     // 旧库的数据不迁移：题目、作答、事项、时间块、记忆与旧步骤都随重建丢弃。
     for (final table in [
@@ -721,6 +727,28 @@ void main() {
       'blocking': 1,
       'updated_at': '2026-11-10 09:00:00',
     });
+    // 旧库的命名版本与恢复点：升级之后都不再保留（ADR-0102 决定第 3 条）。
+    final headId = await RevisionEngine().headId(v34Raw);
+    final headUid =
+        (await selectRows(
+              v34Raw,
+              'revision_commit',
+              columns: ['uid'],
+              where: 'id = ?',
+              whereArgs: [headId],
+            )).single['uid']!
+            as String;
+    await insertRow(v34Raw, 'revision_ref', {
+      'name': '升级前的命名版本',
+      'commit_uid': headUid,
+      'sync_state': 'clean',
+      'created_at': '2026-11-10 09:00:00',
+      'updated_at': '2026-11-10 09:00:00',
+    });
+    final oldRestorePoints = Directory(p.join(dir.path, 'restore_points'));
+    await oldRestorePoints.create(recursive: true);
+    await File(p.join(oldRestorePoints.path, 'restore-20261110-090000-000.zip'))
+        .writeAsBytes([1, 2, 3]);
     await v34Raw.close();
     closedV34 = true;
 
@@ -787,6 +815,11 @@ void main() {
       '4',
     );
     expect(await selectRows(upgraded, 'local_memory_use'), hasLength(1));
+    // 命名版本与旧恢复点都不随升级保留：名字指向的提交已经被新基线替换，恢复包
+    // 只包含旧结构。
+    expect(await selectRows(upgraded, 'revision_ref'), isEmpty);
+    expect(await selectRows(upgraded, 'revision_ref_tombstone'), isEmpty);
+    expect(await oldRestorePoints.exists(), isFalse);
 
     final engine = RevisionEngine(assets: AssetStore(filesDir: dir.path));
     expect(await engine.assets.verify(upgraded, imageHash), isTrue);

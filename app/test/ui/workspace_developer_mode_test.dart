@@ -36,7 +36,10 @@ void main() {
       checked.add(request.url.origin);
       final status = request.url.origin == customAddress ? 'ready' : 'other';
       return http.Response(
-        jsonEncode({'status': status, 'schema_version': zhixinSchemaVersion}),
+        jsonEncode({
+          'status': status,
+          'schema_version': zhixinSyncProtocolVersion,
+        }),
         200,
       );
     });

@@ -174,6 +174,13 @@ Future<void> _seed(RawDatabase db, int version, Clock clock) async {
     'value': '$version',
     'updated_at': now,
   }, replace: true);
+  // 协议版本与库结构版本分开演进（ADR-0102）：新建的库也记下当时的协议版本，
+  // 下一次结构升级按它判断同步位置，而不是拿库版本代替。
+  await insertRow(db, 'app_meta', {
+    'key': syncProtocolVersionMetaKey,
+    'value': '$zhixinSyncProtocolVersion',
+    'updated_at': now,
+  }, replace: true);
 }
 
 class _DbIsolateStartup {

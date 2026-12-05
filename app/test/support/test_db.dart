@@ -26,6 +26,11 @@ Future<RawDatabase> openTestDb() async {
     'value': '$zhixinSchemaVersion',
     'updated_at': '2026-11-10 10:00:00',
   }, replace: true);
+  await insertRow(raw, 'app_meta', {
+    'key': syncProtocolVersionMetaKey,
+    'value': '$zhixinSyncProtocolVersion',
+    'updated_at': '2026-11-10 10:00:00',
+  }, replace: true);
   await RevisionEngine().initialize(raw);
   return raw;
 }
