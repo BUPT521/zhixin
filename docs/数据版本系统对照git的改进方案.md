@@ -121,9 +121,9 @@
 
 验收写成用例，位于 `app/test/data/revision_incremental_restore_test.dart`：对 200 次随机写入的历史任取目标提交，增量恢复与整库替换得到的业务表完全相同（两份库回放同一段历史，其中一份删掉一条提交的明细迫使整库替换）；只差一行的恢复不改其他行的 `rowid`（用 `SELECT rowid` 比对），恢复提交带目标投影的整库摘要；起点已被裁掉的历史退回整库替换并给出同样结果；预览的差异与实际恢复的结果一致。实现见 `app/lib/data/revisions/revision_projection.dart` 的 `restore`、`previewRestore` 与 `_restoreByChanges`。
 
-### 3.10 哈希链与完整性检查（G11，P2）
+### 3.10 完整性检查（G11，P2）
 
-`revision_commit` 的哈希链、摘要与检查点摘要已经随 `24e26c9` 写进数据层：`hash = sha256(parent_hash, uid, kind, 规范化变更明细)` 在 `_appendCommit` 里计算，裁剪之后最早保留的提交记下父提交的哈希作为锚点。`RevisionEngine.verifyIntegrity` 逐条重算保留历史的哈希，父提交还在库里时顺带核对父哈希，再把按当前表重算的摘要与 `HEAD` 的 `state_digest` 比较，因此改动业务行、改动变更明细或改动提交身份都能发现；检查点重建时先比对投影摘要，对不上就不把这份检查点当成起点。数据版本页的“导出与备份”一节有“检查数据完整性”入口，结果框写清检查范围（哈希链、按当前表重算摘要并与 `HEAD` 记录比对、附件核对）与逐处问题；“备份版本库”与“上传云端备份”之前都会自动检查，发现问题先说明再让用户决定是否继续，检查本身失败时中止导出。实现见 `app/lib/data/revisions/revision_digest.dart`、`revision_log.dart` 与 `app/lib/ui/integrity_check.dart`，测试见 `app/test/data/revision_integrity_test.dart` 与 `app/test/ui/data_version_page_test.dart`。
+完整性只认 `state_digest` 一个原语（[数据库结构过度设计审查](数据库结构过度设计审查.md) 的 S1 与 [ADR-0054](adr/0054-数据版本位置标记补强.md) 已经删掉提交哈希链、父哈希与裁剪锚点）：`RevisionEngine.verifyIntegrity` 从最近的检查点把变更明细重放到 `HEAD`，把重放得到的摘要与 `HEAD` 记录的 `state_digest`、按当前表重算的摘要各比一次，再按表指出不一致的表名；检查点重建时先比对投影摘要，对不上就不把这份检查点当成起点。数据版本页的“导出与备份”一节有“检查数据完整性”入口，结果框写清检查范围（从最近检查点重放、按当前表重算摘要并与 `HEAD` 记录比对、附件核对）与逐处问题；“备份版本库”与“上传云端备份”之前都会自动检查，发现问题先说明再让用户决定是否继续，检查本身失败时中止导出。实现见 `app/lib/data/revisions/revision_digest.dart`、`revision_projection.dart` 与 `app/lib/ui/integrity_check.dart`，测试见 `app/test/data/revision_integrity_test.dart` 与 `app/test/ui/data_version_page_test.dart`。
 
 ### 3.11 重做（G12，P2）
 
