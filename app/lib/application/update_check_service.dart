@@ -22,6 +22,7 @@ enum UpdateFailure {
   network,
   invalidAppVersion,
   invalidReleaseVersion,
+  invalidMinimumVersion,
   insecureUrl,
   missingHash,
   signatureMismatch,
@@ -30,7 +31,9 @@ enum UpdateFailure {
 
 /// 一次检查的结果：不提示时 [release] 为空，有更新时带上清单项与是否低于建议的最低版本。
 class UpdateCheckResult {
-  const UpdateCheckResult.upToDate()
+  /// 清单里没有这个平台的条目，或者服务端还没有配置发布清单。手动检查据此说明
+  /// “服务端还没有发布清单”，不再写成“已经是最新版本”。
+  const UpdateCheckResult.upToDate({this.noRelease = false})
     : status = UpdateCheckStatus.upToDate,
       release = null,
       belowMinimum = false,
@@ -42,12 +45,14 @@ class UpdateCheckResult {
     ServerRelease this.release, {
     required this.belowMinimum,
   }) : status = UpdateCheckStatus.updateAvailable,
-       failure = null;
+       failure = null,
+       noRelease = false;
 
   const UpdateCheckResult.failed(UpdateFailure this.failure)
     : status = UpdateCheckStatus.failed,
       release = null,
-      belowMinimum = false;
+      belowMinimum = false,
+      noRelease = false;
 
   final UpdateCheckStatus status;
   final ServerRelease? release;
@@ -55,6 +60,9 @@ class UpdateCheckResult {
   /// 当前版本低于清单里的 `min_version`。只决定提示用哪种措辞，不阻断使用：
   /// 应用仍然提供“以后再说”，本机记录与离线功能照常可用，见 02 第 3.16 节。
   final bool belowMinimum;
+
+  /// 清单里找不到这个平台的条目。启动检查照旧静默，手动检查用来说明原因。
+  final bool noRelease;
   final UpdateFailure? failure;
 
   bool get hasUpdate =>
@@ -65,6 +73,7 @@ class UpdateCheckResult {
     UpdateFailure.network => '无法连接服务端，检查更新失败',
     UpdateFailure.invalidAppVersion => '当前版本号无法解析，检查更新失败',
     UpdateFailure.invalidReleaseVersion => '发布清单里的版本号无法解析',
+    UpdateFailure.invalidMinimumVersion => '发布清单里的最低版本号无法解析',
     UpdateFailure.insecureUrl => '下载地址不是 https，不提示更新',
     UpdateFailure.missingHash => '发布清单缺少合法的 sha256',
     UpdateFailure.signatureMismatch => '发布清单签名没有通过，不提示更新',
@@ -135,6 +144,9 @@ class UpdateCheckService {
   Future<UpdateCheckResult> _check() async {
     final current = ReleaseVersion.parseAppVersion(appVersion);
     if (current == null) {
+      // 构建元数据缺失时更新检查会一直失败，这里和其他失败一样留一条本机诊断，
+      // 发版后用日志能看出是版本串的问题（类注释承诺失败一律写诊断）。
+      _recordReason(UpdateFailure.invalidAppVersion);
       return const UpdateCheckResult.failed(UpdateFailure.invalidAppVersion);
     }
     final List<ServerRelease> releases;
@@ -144,22 +156,34 @@ class UpdateCheckService {
       _record(error, stack);
       return const UpdateCheckResult.failed(UpdateFailure.network);
     }
+    // 同一平台出现多条时取版本最高的一条：服务端启动时会拒绝重复平台，这里只
+    // 对别的实现返回的清单做防御，避免取到较旧的一条而把真正的更新判成已是最新。
+    ReleaseVersion? best;
     ServerRelease? release;
+    var sawInvalid = false;
     for (final item in releases) {
-      if (item.platform == platform) {
+      if (item.platform != platform) continue;
+      final parsed = ReleaseVersion.tryParse(item.version, item.build);
+      if (parsed == null) {
+        sawInvalid = true;
+        continue;
+      }
+      if (best == null || parsed.compareTo(best) > 0) {
+        best = parsed;
         release = item;
-        break;
       }
     }
-    // 清单为空或没有这个平台，说明还没有对外发布安装包（ADR-0025）。
-    if (release == null) return const UpdateCheckResult.upToDate();
-    final remote = ReleaseVersion.tryParse(release.version, release.build);
-    if (remote == null) {
-      _recordReason(UpdateFailure.invalidReleaseVersion);
-      return const UpdateCheckResult.failed(
-        UpdateFailure.invalidReleaseVersion,
-      );
+    if (release == null) {
+      if (sawInvalid) {
+        _recordReason(UpdateFailure.invalidReleaseVersion);
+        return const UpdateCheckResult.failed(
+          UpdateFailure.invalidReleaseVersion,
+        );
+      }
+      // 清单为空或没有这个平台，说明还没有对外发布安装包（ADR-0025）。
+      return const UpdateCheckResult.upToDate(noRelease: true);
     }
+    final remote = best!;
     if (!remote.isNewerThan(current)) return const UpdateCheckResult.upToDate();
 
     final uri = Uri.tryParse(release.url.trim());
@@ -191,7 +215,20 @@ class UpdateCheckService {
       return const UpdateCheckResult.failed(UpdateFailure.signatureMismatch);
     }
 
-    final minimum = ReleaseVersion.tryParse(release.minVersion, 0);
+    var minimum = release.minVersion.trim().isEmpty
+        ? null
+        : ReleaseVersion.tryParse(release.minVersion, 0);
+    if (release.minVersion.trim().isNotEmpty && minimum == null) {
+      // 最低版本号写错时仍然提示更新，只记录原因：安装包本身已经通过哈希与
+      // 签名核对，没有理由因为一句建议的最低版本把它藏起来。
+      _recordReason(UpdateFailure.invalidMinimumVersion);
+    }
+    if (minimum != null && minimum.compareTo(remote) > 0) {
+      // 最低版本比清单里这一版还新：用户更新到这一版也达不到下限，按没有下限
+      // 处理，避免“建议尽快更新”指向一个更新了也不满足的版本。
+      _recordReason(UpdateFailure.invalidMinimumVersion);
+      minimum = null;
+    }
     final belowMinimum = minimum != null && current.compareTo(minimum) < 0;
     return UpdateCheckResult.updateAvailable(
       release,
@@ -212,7 +249,9 @@ class UpdateCheckService {
     UpdateFailure.insecureUrl => '发布清单的下载地址不是 https',
     UpdateFailure.missingHash => '发布清单缺少合法的 sha256',
     UpdateFailure.signatureMismatch => '发布清单签名没有通过',
+    UpdateFailure.invalidAppVersion => '当前应用的版本号无法解析',
     UpdateFailure.invalidReleaseVersion => '发布清单里的版本号无法解析',
+    UpdateFailure.invalidMinimumVersion => '发布清单里的最低版本号无法解析或高于这一版',
     _ => '更新检查没有通过',
   };
 }

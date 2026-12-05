@@ -78,10 +78,14 @@ void main() {
     }) async => signatureValid,
   );
 
-  ServerRelease release({String minVersion = '0.1.0'}) => ServerRelease(
+  ServerRelease release({
+    String version = '0.2.0',
+    int build = 1,
+    String minVersion = '0.1.0',
+  }) => ServerRelease(
     platform: 'android',
-    version: '0.2.0',
-    build: 1,
+    version: version,
+    build: build,
     url: 'https://example.test/zhixin.apk',
     sha256: hash,
     signature: 'c2lnbmF0dXJl',
@@ -91,8 +95,9 @@ void main() {
 
   Future<void> pumpSettings(
     WidgetTester tester,
-    UpdateCheckService updates,
-  ) async {
+    UpdateCheckService updates, {
+    ValueNotifier<bool>? networkAllowed,
+  }) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -113,6 +118,7 @@ void main() {
               child: AppScope(
                 themeAccent: ThemePreferenceController.accent(),
                 themeMode: ThemePreferenceController.mode(),
+                networkAllowed: networkAllowed,
                 child: child!,
               ),
             ),
@@ -145,10 +151,45 @@ void main() {
   }
 
   testWidgets('没有更新时说明已经是最新版本', (tester) async {
-    await pumpSettings(tester, service());
+    await pumpSettings(
+      tester,
+      service(releases: [release(version: '0.1.1', build: 2)]),
+    );
     await tapCheckUpdates(tester);
     await waitFor(tester, find.textContaining('已经是最新版本'));
     expect(find.textContaining('已经是最新版本'), findsOneWidget);
+  });
+
+  testWidgets('清单为空时说明服务端还没有发布清单', (tester) async {
+    await pumpSettings(tester, service());
+    await tapCheckUpdates(tester);
+    await waitFor(tester, find.textContaining('服务端还没有发布清单'));
+    expect(find.textContaining('服务端还没有发布清单'), findsOneWidget);
+  });
+
+  testWidgets('未同意用户须知时检查更新不发请求', (tester) async {
+    var fetches = 0;
+    final updates = UpdateCheckService(
+      serverBaseUrl: () async => 'http://server.test',
+      appVersion: '0.1.1-dev+2',
+      publicKeyPem: '内置公钥',
+      fetchReleases: (_) async {
+        fetches++;
+        return [release()];
+      },
+      verifySignature: ({
+        required publicKeyPem,
+        required sha256Hex,
+        required signatureBase64,
+      }) async => true,
+    );
+    await pumpSettings(tester, updates, networkAllowed: ValueNotifier(false));
+    expect(find.text('同意用户须知之后才能检查更新'), findsOneWidget);
+
+    await tapCheckUpdates(tester);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(fetches, 0);
+    expect(find.text('有新版本可用'), findsNothing);
   });
 
   testWidgets('有更新时说明新版本并弹出提示', (tester) async {

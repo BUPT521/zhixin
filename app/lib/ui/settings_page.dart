@@ -250,8 +250,16 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// 手动检查更新：与启动检查走同一套流程，结果就地说明；有更新时另弹提示。
+  ///
+  /// 同意用户须知之前应用不发出网络请求（02 第 3.1 节），启动检查已经按这个
+  /// 开关跳过，手动检查也要挡住；入口在未同意时本来就是不可点的，这里防的是
+  /// 按下之后、请求发出之前撤销同意或者界面状态变化。
   Future<void> _checkUpdates() async {
     if (_checkingUpdates) return;
+    if (!AppScope.of(context).networkAllowed) {
+      _report(SettingsArea.updates, '同意用户须知之后才能检查更新', failed: true);
+      return;
+    }
     setState(() => _checkingUpdates = true);
     _notices.clear(SettingsArea.updates);
     try {
@@ -261,7 +269,10 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       switch (result.status) {
         case UpdateCheckStatus.upToDate:
-          _report(SettingsArea.updates, '已经是最新版本（$appVersion）');
+          _report(
+            SettingsArea.updates,
+            result.noRelease ? '服务端还没有发布清单，暂时无法检查更新' : '已经是最新版本（$appVersion）',
+          );
         case UpdateCheckStatus.failed:
           _report(SettingsArea.updates, result.failureMessage, failed: true);
         case UpdateCheckStatus.updateAvailable:
@@ -624,6 +635,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _content(BuildContext context, SettingsView? settings) {
     final theme = context.zhixin;
     final signedIn = _account?.signedIn ?? false;
+    // 未同意用户须知时应用不联网，更新检查的入口一并停用（02 第 3.1 节）。
+    final networkAllowed = AppScope.of(context).networkAllowed;
     // 首读失败时按默认值显示，原因写在页面顶部的就地说明里。
     final cutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
     final systemCamera = settings?.useSystemCamera ?? false;
@@ -914,12 +927,18 @@ class _SettingsPageState extends State<SettingsPage> {
           prefix: const LeadingIcon(FLucideIcons.refreshCw),
           title: const Text('检查更新'),
           subtitle: Text(
-            _checkingUpdates ? '正在读取发布清单…' : '当前版本 $appVersionLabel；下载后核对安装包。',
+            !networkAllowed
+                ? '同意用户须知之后才能检查更新'
+                : _checkingUpdates
+                ? '正在读取发布清单…'
+                : '当前版本 $appVersionLabel；下载后核对安装包。',
           ),
           suffix: _checkingUpdates
               ? const forui.FCircularProgress(size: .sm)
               : const Icon(FLucideIcons.chevronRight),
-          onPress: _busy || _checkingUpdates ? null : _checkUpdates,
+          onPress: !networkAllowed || _busy || _checkingUpdates
+              ? null
+              : _checkUpdates,
         ),
         ?_resultFor(SettingsArea.updates),
         const SectionHeading(title: '危险操作', subtitle: '清空之后无法撤销。'),

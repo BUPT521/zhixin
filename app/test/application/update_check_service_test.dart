@@ -38,9 +38,10 @@ void main() {
     bool useRealSignatureCheck = false,
     String publicKeyPem = '内置公钥',
     List<String>? diagnostics,
+    String appVersion = '0.1.1-dev+2',
   }) => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
-    appVersion: '0.1.1-dev+2',
+    appVersion: appVersion,
     publicKeyPem: publicKeyPem,
     fetchReleases: (_) async {
       if (failFetch) throw const ServerProblem.offline('测试断网');
@@ -56,16 +57,18 @@ void main() {
     recordFailure: (error, stack, {required kind}) => diagnostics?.add(kind),
   );
 
-  test('清单为空时不提示更新', () async {
+  test('清单为空时不提示更新，并标明没有发布清单', () async {
     final result = await service().check();
     expect(result.status, UpdateCheckStatus.upToDate);
     expect(result.hasUpdate, isFalse);
+    expect(result.noRelease, isTrue);
   });
 
-  test('清单里没有 android 项时不提示更新', () async {
+  test('清单里没有 android 项时不提示更新，并标明没有发布清单', () async {
     final result = await service(releases: () => [release(platform: 'ios')])
         .check();
     expect(result.status, UpdateCheckStatus.upToDate);
+    expect(result.noRelease, isTrue);
   });
 
   test('构建号更高时提示可选更新，并带上版本名与更新说明', () async {
@@ -178,5 +181,51 @@ void main() {
       releases: () => [release(version: '0.2.0', build: 0)],
     ).check();
     expect(result.status, UpdateCheckStatus.updateAvailable);
+  });
+
+  test('当前版本串解析不了时失败，并留一条诊断', () async {
+    final diagnostics = <String>[];
+    final result = await service(
+      appVersion: '0.4.0+unknown',
+      diagnostics: diagnostics,
+    ).check();
+    expect(result.status, UpdateCheckStatus.failed);
+    expect(result.failure, UpdateFailure.invalidAppVersion);
+    expect(diagnostics, contains('update_check'));
+  });
+
+  test('最低版本号写错时仍然提示更新，并留一条诊断', () async {
+    final diagnostics = <String>[];
+    final result = await service(
+      releases: () => [release(version: '0.4.0', build: 2, minVersion: '0.4')],
+      diagnostics: diagnostics,
+    ).check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.belowMinimum, isFalse);
+    expect(diagnostics, contains('update_check'));
+  });
+
+  test('最低版本高于清单里这一版时按没有下限处理', () async {
+    final diagnostics = <String>[];
+    final result = await service(
+      releases: () => [
+        release(version: '0.2.0', build: 1, minVersion: '0.3.0'),
+      ],
+      diagnostics: diagnostics,
+    ).check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.belowMinimum, isFalse);
+    expect(diagnostics, contains('update_check'));
+  });
+
+  test('同一平台有多条时取版本最高的一条', () async {
+    final result = await service(
+      releases: () => [
+        release(version: '0.2.0', build: 1),
+        release(version: '0.3.0', build: 1),
+      ],
+    ).check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.release?.version, '0.3.0');
   });
 }
