@@ -36,6 +36,7 @@ class ZhixinChip extends StatelessWidget {
     this.onPressed,
     this.icon,
     this.size = forui.FButtonSizeVariant.xs,
+    this.variant,
     super.key,
   });
 
@@ -45,12 +46,18 @@ class ZhixinChip extends StatelessWidget {
   final IconData? icon;
   final forui.FButtonSizeVariant size;
 
+  /// 覆盖按 [selected] 推出的样式；讨论页的状态行用 ghost，让目标、材料与
+  /// 查找读起来是次要动作，不与标题栏的主按钮争重量。
+  final forui.FButtonVariant? variant;
+
   @override
   Widget build(BuildContext context) {
     return forui.FButton(
-      variant: selected
-          ? forui.FButtonVariant.secondary
-          : forui.FButtonVariant.outline,
+      variant:
+          variant ??
+          (selected
+              ? forui.FButtonVariant.secondary
+              : forui.FButtonVariant.outline),
       size: size,
       mainAxisSize: MainAxisSize.min,
       selected: selected,

@@ -129,11 +129,13 @@ extension _DiscussionChatSections on DiscussionChatState {
       ZhixinChip(
         icon: FLucideIcons.flag,
         label: goal?.title ?? '选择目标',
+        variant: forui.FButtonVariant.ghost,
         onPressed: _reply.sending ? null : _chooseGoal,
       ),
       ZhixinChip(
         icon: FLucideIcons.bookOpen,
         label: material ? record.materialLabel : '选择材料',
+        variant: forui.FButtonVariant.ghost,
         onPressed: _reply.sending ? null : _chooseMaterial,
       ),
       if (_messages.isNotEmpty)
@@ -141,6 +143,7 @@ extension _DiscussionChatSections on DiscussionChatState {
           key: const ValueKey('discussion-search-open'),
           icon: FLucideIcons.search,
           label: '查找',
+          variant: forui.FButtonVariant.ghost,
           onPressed: _search.open ? null : _openSearch,
         ),
       if (!record.open)
