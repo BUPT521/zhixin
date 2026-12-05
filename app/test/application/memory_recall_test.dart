@@ -718,14 +718,21 @@ void main() {
       db,
       clock: _clockAt(DateTime(2026, 11, 12, hour)),
     ).create(id: id, kind: MemoryKind.episodic, content: content).then((_) {});
-    await write('long-new', '甲' * 2500, 9);
+    // 单条正文上限 2000 字，预算 4000 字由几条拼满：第三条加入时超出，
+    // 跳过它，第四条仍然放得进去。
+    await write('long-new', '甲' * 1500, 9);
     await write('long-old', '乙' * 2000, 8);
-    await write('short', '丙' * 100, 7);
+    await write('too-long', '丁' * 600, 7);
+    await write('short', '丙' * 300, 6);
     final result = await MemoryRecallService(MemoryRepository(db)).recall(
       now: DateTime(2026, 11, 12, 10),
       purpose: MemoryRecallPurpose.chat,
     );
-    expect(result.related.map((memory) => memory.id), ['long-new', 'short']);
+    expect(result.related.map((memory) => memory.id), [
+      'long-new',
+      'long-old',
+      'short',
+    ]);
   });
 
   test('提示词按三类分组，说明每种记忆的用法', () async {

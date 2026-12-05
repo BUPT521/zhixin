@@ -55,8 +55,8 @@ void main() {
     await openMineEntry(tester, '设置');
 
     final mode = find.widgetWithText(ZhixinSwitch, '开发者模式');
-    final address = find.widgetWithText(forui.FTile, '知新服务地址');
-    final keys = find.widgetWithText(forui.FTile, '知新 API Key');
+    final address = find.widgetWithText(GroupRow, '知新服务地址');
+    final keys = find.widgetWithText(GroupRow, '知新 API Key');
     final model = find.widgetWithText(forui.FTextField, '模型名');
     await tester.scrollUntilVisible(
       mode,
@@ -80,7 +80,7 @@ void main() {
     await tester.ensureVisible(address);
     await _waitUntil(
       tester,
-      () => tester.widget<forui.FTile>(address).onPress != null,
+      () => tester.widget<GroupRow>(address).onPress != null,
     );
     await tester.tap(address);
     await settle(tester);
