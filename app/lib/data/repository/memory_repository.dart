@@ -41,22 +41,6 @@ class MemoryRepository {
     return rows.map(_memoryOf).toList(growable: false);
   }
 
-  /// 同一范围里仍然有效的某类记忆；作答提案据此找同一道题以前写下的情景。
-  ///
-  /// 返回来源作答编号，由调用方判断哪条是困难（作答有误）哪条是进展。
-  Future<List<({String id, String content, String? sourceId})>> activeByKind(
-    MemoryKind kind,
-    String? scope,
-  ) async {
-    final rows = await _db.selectGenerated(
-      (db) => db.activeByKind(kind.value, scope?.trim() ?? '').get(),
-    );
-    return [
-      for (final row in rows)
-        (id: row.id, content: row.content, sourceId: row.sourceId),
-    ];
-  }
-
   Future<Memory?> byId(String id, {WriteTransaction? transaction}) async {
     final row = await writeExecutor(
       transaction,

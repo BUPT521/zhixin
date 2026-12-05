@@ -14209,20 +14209,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.memories.mapFromRow);
   }
 
-  Selectable<ActiveByKindResult> activeByKind(String kind, String scope) {
-    return customSelect(
-      'SELECT id, content, source_id FROM memory WHERE status = \'active\' AND kind = ?1 AND((?2 = \'\' AND scope IS NULL)OR(?2 <> \'\' AND scope = ?2))ORDER BY id DESC',
-      variables: [Variable<String>(kind), Variable<String>(scope)],
-      readsFrom: {this.memories},
-    ).map(
-      (QueryRow row) => ActiveByKindResult(
-        id: row.read<String>('id'),
-        content: row.read<String>('content'),
-        sourceId: row.readNullable<String>('source_id'),
-      ),
-    );
-  }
-
   Selectable<MemoryRow> memoryById(String id) {
     return customSelect(
       'SELECT * FROM memory WHERE id = ?1',
@@ -16360,13 +16346,6 @@ class UsageTotalsResult {
     this.lastSearchedAt,
     this.updatedAt,
   });
-}
-
-class ActiveByKindResult {
-  final String id;
-  final String content;
-  final String? sourceId;
-  ActiveByKindResult({required this.id, required this.content, this.sourceId});
 }
 
 class ActiveMemoryIdentitiesResult {
