@@ -802,12 +802,15 @@ class _SettingsPageState extends State<SettingsPage> {
           title: '模型与索引',
           subtitle: '语义索引、服务地址与聊天模型；开发者模式默认关闭。',
         ),
-        forui.FTile(
-          prefix: const LeadingIcon(FLucideIcons.network),
-          title: const Text('语义索引'),
-          subtitle: Text(_embeddingSubtitle),
-          suffix: const Icon(FLucideIcons.chevronRight),
-          onPress: _busy ? null : _openEmbedding,
+        GroupCard(
+          children: [
+            GroupRow(
+              icon: FLucideIcons.network,
+              title: '语义索引',
+              subtitle: _embeddingSubtitle,
+              onPress: _busy ? null : _openEmbedding,
+            ),
+          ],
         ),
         SizedBox(height: theme.space.sm),
         forui.FCard(
@@ -826,24 +829,25 @@ class _SettingsPageState extends State<SettingsPage> {
         ?_resultFor(SettingsArea.developer),
         if (_developerMode == true) ...[
           SizedBox(height: theme.space.sm),
-          forui.FTile(
-            prefix: const LeadingIcon(FLucideIcons.network),
-            title: const Text('知新服务地址'),
-            subtitle: Text(_account?.serverLabel ?? ''),
-            suffix: const Icon(FLucideIcons.chevronRight),
-            onPress: _busy ? null : _editServerAddress,
-          ),
-          SizedBox(height: theme.space.sm),
-          forui.FTile(
-            prefix: const LeadingIcon(FLucideIcons.keyRound),
-            title: const Text('知新 API Key'),
-            subtitle: Text(signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥'),
-            suffix: const Icon(FLucideIcons.chevronRight),
-            onPress: _busy
-                ? null
-                : signedIn
-                ? () => openModelApiKeys(context)
-                : _openAccount,
+          GroupCard(
+            children: [
+              GroupRow(
+                icon: FLucideIcons.network,
+                title: '知新服务地址',
+                subtitle: _account?.serverLabel ?? '',
+                onPress: _busy ? null : _editServerAddress,
+              ),
+              GroupRow(
+                icon: FLucideIcons.keyRound,
+                title: '知新 API Key',
+                subtitle: signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
+                onPress: _busy
+                    ? null
+                    : signedIn
+                    ? () => openModelApiKeys(context)
+                    : _openAccount,
+              ),
+            ],
           ),
           SizedBox(height: theme.space.md),
           _modelConfiguration(signedIn: signedIn),
@@ -911,44 +915,50 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         ?_resultFor(SettingsArea.diagnostics),
         SizedBox(height: theme.space.sm),
-        forui.FTile(
-          prefix: const LeadingIcon(FLucideIcons.shieldCheck),
-          title: const Text('用户须知与隐私政策'),
-          subtitle: Text(
-            AppScope.of(context).networkAllowed
-                ? '已同意当前版本；登录、云同步与自动检查更新可用。'
-                : '现在只在本机使用；同意之后恢复匿名上报、更新检查与登录。',
-          ),
-          suffix: const Icon(FLucideIcons.chevronRight),
-          onPress: () => openUserTerms(context),
+        GroupCard(
+          children: [
+            GroupRow(
+              icon: FLucideIcons.shieldCheck,
+              title: '用户须知与隐私政策',
+              subtitle: networkAllowed
+                  ? '已同意当前版本；登录、云同步与自动检查更新可用。'
+                  : '现在只在本机使用；同意之后恢复匿名上报、更新检查与登录。',
+              onPress: () => openUserTerms(context),
+            ),
+          ],
         ),
         const SectionHeading(title: '更新', subtitle: '有新版本时提示一次，不在应用内安装。'),
-        forui.FTile(
-          prefix: const LeadingIcon(FLucideIcons.refreshCw),
-          title: const Text('检查更新'),
-          subtitle: Text(
-            !networkAllowed
-                ? '同意用户须知之后才能检查更新'
-                : _checkingUpdates
-                ? '正在读取发布清单…'
-                : '当前版本 $appVersionLabel；下载后核对安装包。',
-          ),
-          suffix: _checkingUpdates
-              ? const forui.FCircularProgress(size: .sm)
-              : const Icon(FLucideIcons.chevronRight),
-          onPress: !networkAllowed || _busy || _checkingUpdates
-              ? null
-              : _checkUpdates,
+        GroupCard(
+          children: [
+            GroupRow(
+              icon: FLucideIcons.refreshCw,
+              title: '检查更新',
+              subtitle: !networkAllowed
+                  ? '同意用户须知之后才能检查更新'
+                  : _checkingUpdates
+                  ? '正在读取发布清单…'
+                  : '当前版本 $appVersionLabel；下载后核对安装包。',
+              suffix: _checkingUpdates
+                  ? const forui.FCircularProgress(size: .sm)
+                  : null,
+              onPress: !networkAllowed || _busy || _checkingUpdates
+                  ? null
+                  : _checkUpdates,
+            ),
+          ],
         ),
         ?_resultFor(SettingsArea.updates),
         const SectionHeading(title: '危险操作', subtitle: '清空之后无法撤销。'),
-        forui.FTile(
-          variant: forui.FItemVariant.destructive,
-          prefix: const LeadingIcon(FLucideIcons.trash2, tone: TagTone.muted),
-          title: const Text('清空全部记录'),
-          subtitle: const Text('删除本机学习记录、图片与语义索引；保留账号、模型配置与外观。'),
-          suffix: const Icon(FLucideIcons.trash2),
-          onPress: _busy ? null : _resetAll,
+        GroupCard(
+          children: [
+            GroupRow(
+              icon: FLucideIcons.trash2,
+              title: '清空全部记录',
+              subtitle: '删除本机学习记录、图片与语义索引；保留账号、模型配置与外观。',
+              destructive: true,
+              onPress: _busy ? null : _resetAll,
+            ),
+          ],
         ),
         ?_resultFor(SettingsArea.danger),
       ],

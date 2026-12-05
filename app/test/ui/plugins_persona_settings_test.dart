@@ -159,13 +159,13 @@ void main() {
     expect(find.byType(SettingsPage), findsOneWidget);
 
     // 搜索页提示“可以在设置里更新”，入口就在模型段之后；没有配置时写“未启用”。
-    expect(find.widgetWithText(forui.FTile, '语义索引'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '语义索引'), findsOneWidget);
     expect(find.text('未启用'), findsOneWidget);
 
     // 账号、插件与人格都移到了“我的”，设置页只留偏好配置。
     expect(find.text('账号与云同步'), findsNothing);
-    expect(find.widgetWithText(forui.FTile, pluginsPageTitle), findsNothing);
-    expect(find.widgetWithText(forui.FTile, personaPageTitle), findsNothing);
+    expect(find.text(pluginsPageTitle), findsNothing);
+    expect(find.text(personaPageTitle), findsNothing);
 
     // 设置页比手机屏长，清空全部记录单独成段，在页底。
     final scrollable = find
@@ -175,13 +175,13 @@ void main() {
         )
         .first;
     for (var step = 0; step < 10; step++) {
-      if (find.widgetWithText(forui.FTile, '清空全部记录').evaluate().isNotEmpty) {
+      if (find.widgetWithText(GroupRow, '清空全部记录').evaluate().isNotEmpty) {
         break;
       }
       await tester.drag(scrollable, const Offset(0, -400));
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.widgetWithText(forui.FTile, '清空全部记录'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '清空全部记录'), findsOneWidget);
     expect(find.text('危险操作'), findsOneWidget);
   });
 
@@ -228,15 +228,15 @@ void main() {
     await waitFor(tester, find.widgetWithText(GroupRow, '设置'));
 
     await tester.tap(find.widgetWithText(GroupRow, '设置'));
-    await waitFor(tester, find.widgetWithText(forui.FTile, '语义索引'));
+    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
   testWidgets('设置页的语义索引入口打开语义索引页', (tester) async {
     await pumpPage(tester, const SettingsPage());
-    await waitFor(tester, find.widgetWithText(forui.FTile, '语义索引'));
+    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
 
-    await tester.tap(find.widgetWithText(forui.FTile, '语义索引'));
+    await tester.tap(find.widgetWithText(GroupRow, '语义索引'));
     await waitFor(tester, find.text('索引状态'));
 
     // 三段分开排：索引状态、嵌入来源、可发送范围。

@@ -470,17 +470,32 @@ class GroupRow extends StatelessWidget {
     required this.title,
     this.subtitle,
     required this.onPress,
+    this.suffix,
+    this.destructive = false,
   });
 
   final IconData icon;
   final String title;
   final String? subtitle;
-  final VoidCallback onPress;
+
+  /// 为空时整行不可点，标题改用次要文字色。
+  final VoidCallback? onPress;
+
+  /// 行尾控件的替代，例如“检查更新”读取时的进度；为空时用箭头。
+  final Widget? suffix;
+
+  /// 危险操作：图标与标题改用错误色，与普通入口区分。
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final muted = theme.colors.onSurfaceVariant;
+    final titleColor = destructive
+        ? theme.colors.error
+        : onPress == null
+        ? muted
+        : null;
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -492,13 +507,20 @@ class GroupRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(icon, size: 20, color: muted),
+              Icon(
+                icon,
+                size: 20,
+                color: destructive ? theme.colors.error : muted,
+              ),
               SizedBox(width: theme.space.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: theme.text.bodyLarge),
+                    Text(
+                      title,
+                      style: theme.text.bodyLarge.copyWith(color: titleColor),
+                    ),
                     if (subtitle case final subtitle?) ...[
                       SizedBox(height: theme.space.xs),
                       Text(
@@ -510,7 +532,7 @@ class GroupRow extends StatelessWidget {
                 ),
               ),
               SizedBox(width: theme.space.sm),
-              Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+              suffix ?? Icon(FLucideIcons.chevronRight, size: 16, color: muted),
             ],
           ),
         ),
