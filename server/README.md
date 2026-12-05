@@ -221,7 +221,7 @@ server/
 
 `POST /v1/auth/password/forgot` 向账号登记的登录方式发送重设验证码，尚未确认的联系方式也可找回账号。`POST /v1/auth/password/reset` 在同一事务中消费验证码、确认收到验证码的那种登录方式、更新密码并撤销全部旧会话与全部模型代理密钥（[ADR-0063](../docs/adr/0063-模型代理接入密钥.md)）。发信按登录方式分发：现在只有邮箱走 SMTP，没有对应发送方的 kind 返回 501 `not_implemented`，发送通道没有配置时返回 503。两种验证码共用按 `kind:identifier` 的令牌桶，每 24 小时补充 4 枚，最多积存 4 枚。
 
-验证码默认十分钟过期，同一种登录方式同一用途一分钟内只能发一次，输错超过五次就作废；库里只保存 HMAC-SHA256，密钥来自 `ZHIXIN_CODE_SECRET`，不保存六位数字本身。发信走 `ZHIXIN_SMTP_*` 配置，启用后台、数据库或收款的实例必须配置 SMTP 才能正常启动，普通内存联调未配置发信时这两个接口返回 503。`ZHIXIN_MAIL_LOG=1` 只用于本机联调，会把邮件正文写进日志，生产不能打开。验证码接口按登录方式、来源地址与联系方式分别限流，参数见下表的 `ZHIXIN_CODE_*`。
+验证码默认十分钟过期，同一种登录方式同一用途一分钟内只能发一次，输错超过五次就作废；库里只保存 HMAC-SHA256，密钥来自 `ZHIXIN_CODE_SECRET`，不保存六位数字本身。发信走 `ZHIXIN_SMTP_*` 配置，启用后台、数据库或收款的实例必须配置 SMTP 才能正常启动，普通内存联调未配置发信时这两个接口返回 503。`ZHIXIN_MAIL_LOG=1` 只用于本机联调，会把邮件正文写进日志，生产不能打开。确认登录方式、找回密码与重设密码的接口另按登录方式、来源地址与联系方式限流，参数见下表的 `ZHIXIN_CODE_*`；`POST /v1/auth/register/verification` 与 `POST /v1/auth/login/verification` 这两个公开入口只受 `ZHIXIN_AUTH_*` 的按来源地址桶、收件地址预算与实例发信总量约束，不经过 `ZHIXIN_CODE_*` 的那两个桶。
 
 发信总量按实例控制：除了按地址与按收件地址的桶，所有发信再共用一个桶（`ZHIXIN_MAIL_GLOBAL_RATE` 与 `ZHIXIN_MAIL_GLOBAL_BURST`），换大量没有注册过的邮箱地址也绕不过去，超限返回 429 并带 `Retry-After`。桶的默认值按 SMTP 服务商免费额的保守值定，部署时按实际通道调整。每次发信同时占用的 SMTP 连接数不超过 `ZHIXIN_SMTP_MAX_CONCURRENT`，超出的请求排队而不是拒绝。连接失败、超时、4xx 这类临时失败按 `ZHIXIN_SMTP_MAX_ATTEMPTS` 重试，间隔为 1 秒与 3 秒，服务商在响应文本里给出 `Retry-After` 时取较大者，等待超过 `ZHIXIN_SMTP_MAX_RETRY_AFTER`（默认 30 秒）就直接放弃这次发送并把验证码作废，不把请求挂住。连续三次临时失败之后整体暂停发信，暂停从 30 秒起翻倍、最长 5 分钟，暂停期间请求返回 429 而不是 503，发信恢复之后计数归零；请求取消不计入临时失败，用户关掉页面不会触发暂停。
 
@@ -472,8 +472,8 @@ ORDER BY f.first_day;
 | `ZHIXIN_CODE_SECRET` | 空 | 验证码 HMAC 的密钥；为空时每次启动随机生成，重启后旧验证码失效，配置了数据库时必填 |
 | `ZHIXIN_CODE_TTL` | `10m` | 验证码有效期 |
 | `ZHIXIN_CODE_COOLDOWN` | `60s` | 同一账号两次发送验证码的最小间隔 |
-| `ZHIXIN_CODE_RATE` | `0.02` | 发送验证码与重设密码按账号或地址的补充速率（个/秒），设 `0` 关闭 |
-| `ZHIXIN_CODE_BURST` | `1` | 验证码与重设密码的桶容量 |
+| `ZHIXIN_CODE_RATE` | `0.02` | 确认登录方式、找回密码与重设密码按账号或地址的补充速率（个/秒），设 `0` 关闭；注册发码与登录发码两个公开入口不受这两项约束，见上文“登录方式验证与找回密码” |
+| `ZHIXIN_CODE_BURST` | `1` | 确认登录方式、找回密码与重设密码的桶容量 |
 | `ZHIXIN_FEEDBACK_RATE` | `0.02` | 应用内反馈按来源地址的补充速率（个/秒），设 `0` 关闭 |
 | `ZHIXIN_FEEDBACK_BURST` | `3` | 应用内反馈的桶容量 |
 | `ZHIXIN_FEEDBACK_GLOBAL_RATE` | `2` | 整个实例的反馈写入补充速率（个/秒），与按地址的桶同时生效 |
