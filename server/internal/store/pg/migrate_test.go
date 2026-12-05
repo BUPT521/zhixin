@@ -83,8 +83,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 5 {
-		t.Fatalf("应应用 5 个新迁移（0002 至 0006），实际 %d", ran)
+	if ran != 6 {
+		t.Fatalf("应应用 6 个新迁移（0002 至 0007），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
