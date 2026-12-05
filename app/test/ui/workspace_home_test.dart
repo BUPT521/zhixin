@@ -255,15 +255,20 @@ void main() {
   });
 
   testWidgets('首页把待办放在接下来', (tester) async {
-    await openApp(tester);
+    await openApp(tester, clock: () => DateTime(2026, 11, 10, 10));
     await tester.runAsync(() async {
-      await scope!.testing.tasks.createItem(title: '整理错题', estMinutes: 25);
+      await scope!.testing.tasks.createItem(
+        title: '整理错题',
+        dueAt: DateTime(2026, 11, 12),
+        estMinutes: 25,
+      );
       scope!.dataVersion.value++;
     });
     await settle(tester);
 
     expect(find.text('接下来'), findsOneWidget);
-    expect(find.text('待开始 · 约 25 分钟'), findsOneWidget);
+    // 待办卡同时写出截止日期与预计用时，日期只写自然日。
+    expect(find.text('待开始 · 截止 2026-11-12 · 约 25 分钟'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
     expect(find.text('查看事项'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -331,15 +331,16 @@ class TaskRepository {
 
   /// 暂停目标只更新目标状态。
   Future<void> pauseGoal(String id, {WriteTransaction? transaction}) =>
-      _setGoalStatus(id, LearningGoalStatus.paused, transaction: transaction);
+      setGoalStatus(id, LearningGoalStatus.paused, transaction: transaction);
 
   Future<void> resumeGoal(String id, {WriteTransaction? transaction}) =>
-      _setGoalStatus(id, LearningGoalStatus.active, transaction: transaction);
+      setGoalStatus(id, LearningGoalStatus.active, transaction: transaction);
 
   Future<void> closeGoal(String id, {WriteTransaction? transaction}) =>
-      _setGoalStatus(id, LearningGoalStatus.done, transaction: transaction);
+      setGoalStatus(id, LearningGoalStatus.done, transaction: transaction);
 
-  Future<void> _setGoalStatus(
+  /// 写入目标状态；调用方先核对当前状态，确有必要时才写。
+  Future<void> setGoalStatus(
     String id,
     LearningGoalStatus status, {
     WriteTransaction? transaction,
@@ -380,9 +381,11 @@ class TaskRepository {
   }
 
   /// 学习事项。`onlyActiveGoals` 只保留无归属或所属目标仍在进行的事项，
-  /// 用于“现在”页的推荐；计划页要看到全部，因此默认关闭。
+  /// 用于“现在”页的推荐；`includeDeferred` 把已暂缓的事项一起读出，安排页用它，
+  /// 首页推荐与提示词不带暂缓的事项。
   Future<List<PlanItem>> items({
     bool openOnly = false,
+    bool includeDeferred = false,
     bool onlyActiveGoals = false,
   }) async {
     final rows = await _db.selectGenerated(
@@ -391,10 +394,11 @@ class TaskRepository {
             openOnly ? 1 : 0,
             PlanItemStatus.todo.value,
             PlanItemStatus.doing.value,
+            includeDeferred ? 1 : 0,
+            PlanItemStatus.deferred.value,
             onlyActiveGoals ? 1 : 0,
             LearningGoalStatus.active.value,
             1,
-            PlanItemStatus.deferred.value,
             PlanItemStatus.done.value,
           )
           .get(),

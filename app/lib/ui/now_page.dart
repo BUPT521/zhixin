@@ -505,13 +505,17 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     PlanItem item, {
     required bool feature,
   }) {
-    final estimate = item.estMinutes == null
-        ? ''
-        : ' · 约 ${item.estMinutes} 分钟';
+    // 截止日期与预计用时都是排先后时要看的依据，首页这一张一并写出；日期只写
+    // 自然日，不把日期选择器写入的零点显示成具体时刻。
+    final label = [
+      '待开始',
+      if (item.dueAt != null) '截止 ${dateText(item.dueAt)}',
+      if (item.estMinutes != null) '约 ${item.estMinutes} 分钟',
+    ].join(' · ');
     return _activityCard(
       theme,
       item,
-      label: '待开始$estimate',
+      label: label,
       note: item.note,
       feature: feature,
     );

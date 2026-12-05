@@ -65,6 +65,10 @@ ORDER BY p.study_plan_id, p.seq, p.id;
 
 -- 事项列表：进行中的排在前面，同一状态内先按优先顺序，再按截止时间排。
 --
+-- `openOnly` 默认只读待办与进行中；安排页把 `includeDeferred` 打开，已暂缓的
+-- 事项排在两类未完成事项之后，仍然看得见、可以恢复待办。首页推荐与提示词不带
+-- 暂缓的事项，它们不该被当成下一件要做的事。
+--
 -- 不带材料来源文件名，是因为事项列表页不显示它；需要的地方用下面的
 -- 单条查询与批量查询。
 items:
@@ -74,7 +78,8 @@ SELECT p.*,
     WHERE sp.id = p.study_plan_id) AS source_file_name
 FROM plan_item p
 LEFT JOIN learning_goal g ON g.id = p.goal_id
-WHERE (:openOnly = 0 OR p.status IN (:todoStatus, :doingStatus))
+WHERE (:openOnly = 0 OR p.status IN (:todoStatus, :doingStatus)
+  OR (:includeDeferred = 1 AND p.status = :deferredStatus))
   AND (:onlyActiveGoals = 0 OR p.goal_id IS NULL OR g.status = :activeStatus)
 ORDER BY
   CASE WHEN :statusFirst = 0 THEN 0

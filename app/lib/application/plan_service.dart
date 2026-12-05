@@ -61,7 +61,8 @@ class PlanService {
 
   Future<PlanOverview> loadOverview() async {
     final (items, goals, doneCount) = await (
-      tasks.items(openOnly: true),
+      // 已暂缓的事项仍算未完成，排在待办与进行中之后；首页推荐不带它们。
+      tasks.items(openOnly: true, includeDeferred: true),
       tasks.goals(),
       tasks.countDone(),
     ).wait;
@@ -104,7 +105,8 @@ class PlanService {
 
   /// 新建事项只写用户明确选择的归属与一段说明；没有选择时就不归属任何目标。
   ///
-  /// 编号按草稿内容生成，同一份草稿连点两次只形成一条提交。
+  /// 在对话框里保存一次是一次新动作，各起一个提交身份；同一份草稿保存两次是
+  /// 两条独立的提交，不再按参数合并。
   Future<WriteResult> addItem({
     required String title,
     String? goalId,
@@ -130,7 +132,7 @@ class PlanService {
     );
   }
 
-  /// 新建目标；编号按标题、范围与截止日期生成，同一份草稿连点两次只写一次。
+  /// 新建目标；在对话框里保存一次是一次新动作，各起一个提交身份。
   Future<WriteResult> addGoal({
     required String title,
     String? scopeText,
@@ -152,38 +154,31 @@ class PlanService {
     );
   }
 
-  Future<WriteResult> pauseGoal(String id) => transactions.run(
-    (txn) async {
-      await tasks.pauseGoal(id, transaction: txn);
+  Future<WriteResult> pauseGoal(String id) =>
+      _changeGoalStatus(id, LearningGoalStatus.paused, label: '暂停目标');
+
+  Future<WriteResult> resumeGoal(String id) =>
+      _changeGoalStatus(id, LearningGoalStatus.active, label: '恢复目标');
+
+  Future<WriteResult> closeGoal(String id) =>
+      _changeGoalStatus(id, LearningGoalStatus.done, label: '结束目标');
+
+  /// 目标状态只在确有变化时写一条提交；对已经暂停、已经恢复或已经结束的目标
+  /// 再点一次同样的命令时按现值跳过，不形成空提交。
+  Future<WriteResult> _changeGoalStatus(
+    String id,
+    LearningGoalStatus status, {
+    required String label,
+  }) {
+    return transactions.run((txn) async {
+      final goal = await tasks.goalById(id, transaction: txn);
+      if (goal == null) return const WriteResult.skipped('这个目标已不存在');
+      if (goal.status == status) {
+        return const WriteResult.skipped('目标已经是这个状态');
+      }
+      await tasks.setGoalStatus(id, status, transaction: txn);
       return txn.result();
-    },
-    label: '暂停目标',
-    uid: newUuidV7(),
-    onDuplicate: (commit) => WriteResult.committed(commit.id),
-  );
-
-  Future<WriteResult> resumeGoal(String id) {
-    return transactions.run(
-      (txn) async {
-        await tasks.resumeGoal(id, transaction: txn);
-        return txn.result();
-      },
-      label: '恢复目标',
-      uid: newUuidV7(),
-      onDuplicate: (commit) => WriteResult.committed(commit.id),
-    );
-  }
-
-  Future<WriteResult> closeGoal(String id) {
-    return transactions.run(
-      (txn) async {
-        await tasks.closeGoal(id, transaction: txn);
-        return txn.result();
-      },
-      label: '结束目标',
-      uid: newUuidV7(),
-      onDuplicate: (commit) => WriteResult.committed(commit.id),
-    );
+    }, label: label);
   }
 
   /// 完成、改回或暂停一个事项；事务内先看当前状态，已经是目标状态时直接跳过，

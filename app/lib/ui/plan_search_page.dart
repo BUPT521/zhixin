@@ -598,7 +598,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       ),
     ];
     final at = hit.at;
-    final time = at == null ? '无截止日期' : '截止 ${shortTime(at)}';
+    final time = at == null ? '无截止日期' : '截止 ${dateText(at)}';
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
       child: forui.FTile(

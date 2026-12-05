@@ -9,6 +9,7 @@ import 'theme.dart';
 import '../app_scope.dart';
 import '../application/plan_service.dart';
 import '../domain/models/study.dart';
+import '../domain/rules/plan_due.dart';
 import 'copy.dart';
 import 'format.dart';
 import 'live_view.dart';
@@ -383,8 +384,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
     final note = item.note?.trim();
     final overdue =
         item.open &&
-        item.dueAt != null &&
-        item.dueAt!.isBefore(AppScope.of(context).timePolicy.now);
+        planItemOverdue(item.dueAt, AppScope.of(context).timePolicy.now);
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
       child: forui.FTile(
@@ -395,7 +395,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
               : item.isStudyStep
               ? FLucideIcons.route
               : FLucideIcons.circlePlay,
-          tone: item.done
+          tone: item.done || item.status == PlanItemStatus.deferred
               ? TagTone.muted
               : item.priority > 0
               ? TagTone.attention
@@ -450,21 +450,24 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
         ),
         suffix: moreMenu(
           items: [
-            ZhixinMenuItem(
-              label: item.isStudyStep ? '完成这一步' : '完成事项',
-              onSelected: () =>
-                  widget.actions.setStatus(item, PlanItemStatus.done),
-            ),
-            ZhixinMenuItem(
-              label: '恢复待办',
-              onSelected: () =>
-                  widget.actions.setStatus(item, PlanItemStatus.todo),
-            ),
-            ZhixinMenuItem(
-              label: '暂缓',
-              onSelected: () =>
-                  widget.actions.setStatus(item, PlanItemStatus.deferred),
-            ),
+            if (!item.done)
+              ZhixinMenuItem(
+                label: item.isStudyStep ? '完成这一步' : '完成事项',
+                onSelected: () =>
+                    widget.actions.setStatus(item, PlanItemStatus.done),
+              ),
+            if (item.status != PlanItemStatus.todo)
+              ZhixinMenuItem(
+                label: '恢复待办',
+                onSelected: () =>
+                    widget.actions.setStatus(item, PlanItemStatus.todo),
+              ),
+            if (item.status != PlanItemStatus.deferred)
+              ZhixinMenuItem(
+                label: '暂缓',
+                onSelected: () =>
+                    widget.actions.setStatus(item, PlanItemStatus.deferred),
+              ),
             if (item.priority != 1)
               ZhixinMenuItem(
                 label: '设为优先',

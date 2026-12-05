@@ -122,10 +122,11 @@ class PlanGoalsTab extends StatelessWidget {
                 label: '恢复目标',
                 onSelected: () => actions.resumeGoal(goal),
               ),
-            ZhixinMenuItem(
-              label: '标记结束',
-              onSelected: () => actions.closeGoal(goal),
-            ),
+            if (goal.active || paused)
+              ZhixinMenuItem(
+                label: '标记结束',
+                onSelected: () => actions.closeGoal(goal),
+              ),
             ZhixinMenuItem(
               label: '编辑目标',
               onSelected: () => actions.editGoal(goal),

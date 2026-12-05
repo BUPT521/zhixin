@@ -53,6 +53,60 @@ void main() {
     );
   });
 
+  test('已暂缓的事项留在安排页，排在未完成事项之后，可以恢复待办', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+
+    final keep = await tasks.createItem(title: '继续做的一项');
+    final deferred = await tasks.createItem(
+      title: '暂时放下的一项',
+      dueAt: DateTime(2026, 11, 9),
+    );
+    await service.setStatus(deferred, PlanItemStatus.deferred);
+
+    final week = await service.loadOverview();
+    expect(week.items.map((item) => item.id), [keep, deferred]);
+    expect(week.items.last.status, PlanItemStatus.deferred);
+    expect(week.doneItemCount, 0, reason: '暂缓不是完成，不进入已完成计数');
+    // 首页“接下来”不把已暂缓的事项当成下一件要做的事。
+    expect((await tasks.nextDue())?.id, keep);
+
+    await service.setStatus(deferred, PlanItemStatus.todo);
+    expect(
+      (await service.loadOverview()).items.last.status,
+      PlanItemStatus.todo,
+    );
+  });
+
+  test('目标状态没有变化时不写空提交', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 10)),
+    );
+    await service.addGoal(title: '一个目标');
+    final goalId = (await tasks.goals()).single.id;
+
+    expect((await service.pauseGoal(goalId)).changed, isTrue);
+    final pausedHead = await rig.engine.headId(rig.raw);
+    final pausedAgain = await service.pauseGoal(goalId);
+    expect(pausedAgain.changed, isFalse);
+    expect(pausedAgain.skippedReason, '目标已经是这个状态');
+    expect(await rig.engine.headId(rig.raw), pausedHead);
+
+    expect((await service.resumeGoal(goalId)).changed, isTrue);
+    expect((await service.resumeGoal(goalId)).changed, isFalse);
+    expect((await service.closeGoal(goalId)).changed, isTrue);
+    expect((await service.closeGoal(goalId)).changed, isFalse);
+  });
+
   test('同参数的动作各起一个身份：新建目标两次是两条，重复状态按现值跳过', () async {
     final rig = await openTestRigWithUndoRules();
     addTearDown(rig.close);

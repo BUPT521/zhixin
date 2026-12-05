@@ -1,6 +1,8 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/goal_picker.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
@@ -141,6 +143,115 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('暂缓的事项留在安排里，提示条撤销后回到待办', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(title: '可以暂缓的一项');
+    });
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await tester.tap(find.text('事项'));
+    await settle(tester);
+
+    await tester.tap(
+      moreButtonOf(
+        find.ancestor(
+          of: find.text('可以暂缓的一项'),
+          matching: find.byType(forui.FTile),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('暂缓'));
+    await settleFrames(tester, scope, rounds: 4);
+
+    // 暂缓不是删除也不是完成：事项仍留在未完成列表里，状态改成已暂缓。
+    expect(find.text('可以暂缓的一项'), findsOneWidget);
+    expect(find.text('已暂缓'), findsOneWidget);
+    expect(find.text('已暂缓事项'), findsOneWidget);
+
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(find.text('已暂缓'), findsNothing);
+    expect(find.text('待办'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已完成事项可以从面板恢复待办，撤销后重新算完成', (tester) async {
+    await openApp(tester);
+    final itemId = await tester.runAsync(() async {
+      final id = await scope!.testing.tasks.createItem(title: '完成过的一项');
+      await scope!.study.plan.setStatus(id, PlanItemStatus.done);
+      return id;
+    });
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await tester.tap(find.text('事项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('显示已完成（1）'));
+    await settle(tester);
+    await tester.tap(find.text('完成过的一项'));
+    await settle(tester);
+
+    await tester.tap(find.text('恢复待办'));
+    await settleFrames(tester, scope, rounds: 4);
+    expect(find.text('已恢复为待办'), findsOneWidget);
+    expect(
+      await tester.runAsync(
+        () async => (await scope!.testing.tasks.byId(itemId!))!.status,
+      ),
+      PlanItemStatus.todo,
+    );
+
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(
+      await tester.runAsync(
+        () async => (await scope!.testing.tasks.byId(itemId!))!.status,
+      ),
+      PlanItemStatus.done,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('事项原来的目标已暂停时，编辑框保留这个归属并写明状态', (tester) async {
+    await openApp(tester);
+    final (goalId, itemId) = await tester.runAsync(() async {
+      await scope!.study.plan.addGoal(title: '暂停的目标');
+      final goal = (await scope!.testing.tasks.goals()).single.id;
+      final item = await scope!.testing.tasks.createItem(
+        title: '目标下的事项',
+        goalId: goal,
+      );
+      await scope!.study.plan.pauseGoal(goal);
+      return (goal, item);
+    }) as (String, String);
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await tester.tap(find.text('事项'));
+    await settle(tester);
+
+    await tester.tap(find.text('目标下的事项'));
+    await settle(tester);
+    await tester.tap(find.text('编辑事项'));
+    await settle(tester);
+
+    // 下拉框里保留原来的目标，并在名称后标出它已经暂停。
+    expect(
+      tester
+          .widget<EditableText>(selectField<GoalChoice>(goalSelectLabel))
+          .controller
+          .text,
+      '暂停的目标（已暂停）',
+    );
+    await tester.tap(dialogButton('保存'));
+    await settle(tester);
+    final saved = await tester.runAsync(
+      () async => (await scope!.testing.tasks.byId(itemId))!.goalId,
+    );
+    expect(saved, goalId, reason: '保存之后归属仍然是原来那个已暂停的目标');
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('目标可以改名，删除后事项保留为无归属并可以撤销', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
