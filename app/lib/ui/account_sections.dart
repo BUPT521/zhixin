@@ -461,6 +461,11 @@ extension _AccountSections on _AccountPageState {
                   forui.FTextField(
                     control: .managed(controller: _verifyCode),
                     keyboardType: TextInputType.number,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(6),
+                    ],
                     label: const Text('邮件里的六位验证码'),
                   ),
                 SizedBox(height: theme.space.md),

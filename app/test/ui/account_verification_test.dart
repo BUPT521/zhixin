@@ -149,6 +149,28 @@ void main() {
     await tester.tap(send);
     await waitFor(tester, find.text('60 秒后可重发'));
 
+    // 验证码输入框与找回密码那一份保持同一套属性：系统可以从邮件里带出六位
+    // 验证码，输入只收数字且最多六位，不必等服务端拒绝。
+    final codeField = tester.widget<forui.FTextField>(
+      find.widgetWithText(forui.FTextField, '邮件里的六位验证码'),
+    );
+    expect(codeField.autofillHints, const [
+      AutofillHints.oneTimeCode,
+    ], reason: '确认登录方式的验证码输入框要支持一次性验证码自动填充');
+    expect(
+      codeField.inputFormatters,
+      hasLength(2),
+      reason: '两个格式化器分别是只收数字与限制六位',
+    );
+    expect(
+      codeField.inputFormatters!.first,
+      isA<FilteringTextInputFormatter>(),
+    );
+    expect(
+      codeField.inputFormatters!.last,
+      isA<LengthLimitingTextInputFormatter>(),
+    );
+
     final cooling = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '60 秒后可重发'),
     );
