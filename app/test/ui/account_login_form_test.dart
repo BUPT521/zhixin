@@ -124,6 +124,39 @@ void main() {
     );
   });
 
+  testWidgets('登录可以改用邮箱验证码，不填邮箱时先提示再发码', (tester) async {
+    final identifier = TextEditingController(text: 'student@bupt.cn');
+    addTearDown(identifier.dispose);
+    await tester.pumpWidget(
+      _host(AccountLoginForm(identifier: identifier, onForgotPassword: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('密码'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '用邮箱验证码登录'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
+    expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
+    expect(
+      find.widgetWithText(forui.FButton, '发送验证码'),
+      findsOneWidget,
+      reason: '还没发码时主按钮就是发码',
+    );
+    expect(find.text('邮件里的六位验证码'), findsNothing, reason: '发出之后才出现验证码输入框');
+
+    identifier.clear();
+    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+    await tester.pump();
+    expect(find.text('先填写登录用的邮箱'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '改用密码登录'));
+    await tester.pumpAndSettle();
+    expect(find.text('密码'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
+    expect(find.text('先填写登录用的邮箱'), findsNothing, reason: '切回密码登录之后上一条说明不再成立');
+  });
+
   testWidgets('窄屏与放大文字下登录与注册两种形态都不溢出', (tester) async {
     tester.view.physicalSize = const Size(320, 700);
     tester.view.devicePixelRatio = 1;

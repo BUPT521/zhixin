@@ -15,8 +15,11 @@ var codeEmailTemplate = template.Must(template.New("code_email").Parse(codeEmail
 
 func renderCodeEmail(purpose, code string, ttl time.Duration) (MailMessage, error) {
 	title, action := "验证邮箱", "确认邮箱"
-	if purpose == PurposeResetPassword {
+	switch purpose {
+	case PurposeResetPassword:
 		title, action = "重设密码", "重设密码"
+	case PurposeLogin:
+		title, action = "登录", "登录"
 	}
 
 	content := struct {

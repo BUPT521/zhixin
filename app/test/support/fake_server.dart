@@ -308,6 +308,12 @@ class FakeServer {
     if (method == 'POST' && path == '/v1/auth/login') {
       return _login(body);
     }
+    if (method == 'POST' && path == '/v1/auth/login/verification') {
+      return _loginVerification(body);
+    }
+    if (method == 'POST' && path == '/v1/auth/login/code') {
+      return _loginWithCode(body);
+    }
     if (method == 'POST' && path == '/v1/auth/refresh') {
       return _refreshToken(body);
     }
@@ -1048,6 +1054,38 @@ class FakeServer {
       return _problem(401, 'invalid_credentials');
     }
     return _tokens(_userIds[identifier]!, body['device_name'] as String? ?? '');
+  }
+
+  /// 验证码登录的第一步：只给已经注册的邮箱发码，没有注册过的回 404，与服务端
+  /// 一致；注册入口本来就会答复邮箱是否已注册。
+  http.Response _loginVerification(Map<String, Object?> body) {
+    final identifier = (body['identifier'] as String? ?? '')
+        .trim()
+        .toLowerCase();
+    if (!identifier.contains('@')) return _problem(400, 'invalid_request');
+    if (_userIds[identifier] == null) return _problem(404, 'not_found');
+    _codes['$identifier|login'] = _newCode();
+    return http.Response('', 204);
+  }
+
+  /// 用验证码登录：验证码对得上才换令牌，用过即作废；登录同时确认登录方式。
+  /// 输错的验证码不消耗那一枚，与真实服务端按次数上限处理一致。
+  http.Response _loginWithCode(Map<String, Object?> body) {
+    final identifier = (body['identifier'] as String? ?? '')
+        .trim()
+        .toLowerCase();
+    final userId = _userIds[identifier];
+    final entry = _codes['$identifier|login'];
+    final given = body['code'] as String? ?? '';
+    if (userId == null ||
+        !RegExp(r'^\d{6}$').hasMatch(given) ||
+        entry == null ||
+        entry.code != given) {
+      return _problem(400, 'invalid_code');
+    }
+    _codes.remove('$identifier|login');
+    _verified.add(_identityIds[userId]!);
+    return _tokens(userId, body['device_name'] as String? ?? '');
   }
 
   /// 命名版本：名字到一行（name、commit_uid、note、updated_at、deleted_at）；按

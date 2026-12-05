@@ -347,6 +347,33 @@ class AccountService {
     return _adopt(tokens);
   }
 
+  /// 向已经注册的邮箱发登录验证码；这个邮箱没有注册过时抛出 `not_found`。
+  ///
+  /// 验证码登录的第一步，与密码登录并列：不想在这台设备上输入密码、或者忘了密码
+  /// 但还想先登录时用它。发信预算与注册验证码、找回密码共用。
+  Future<void> requestLoginVerification(String identifier) async {
+    final client = await _requireClient();
+    await client.requestLoginVerification(identifier.trim().toLowerCase());
+  }
+
+  /// 用发到邮箱的六位验证码登录当前设备；验证码不对或过期时抛出 `invalid_code`。
+  ///
+  /// 登录成功之后与密码登录一样接管会话、读一次账号资料；验证码用过即作废。
+  Future<AccountSnapshot> loginWithCode({
+    required String identifier,
+    required String code,
+  }) async {
+    final epoch = _epoch;
+    final client = await _requireClient();
+    final tokens = await client.loginWithCode(
+      identifier: identifier.trim().toLowerCase(),
+      code: code.trim(),
+      deviceName: _deviceName,
+    );
+    _ensureIdentityUnchanged(epoch);
+    return _adopt(tokens);
+  }
+
   /// 退出当前设备；服务端不可达时也要清掉本机会话。
   Future<void> logout({bool deleteSpace = false}) async {
     final epoch = _epoch;

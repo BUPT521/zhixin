@@ -1,0 +1,148 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// TestLoginWithCodeFlow 走一遍验证码登录：发码、错码、正确码登录、验证码作废与
+// 重新发码之后再次登录。
+func TestLoginWithCodeFlow(t *testing.T) {
+	ctx := context.Background()
+	s, c, m := newCodeService(t)
+	if _, err := s.signUp(ctx, "student@example.com", "password1", "old-device"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RequestLoginVerification(ctx, "nobody@example.com"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("未注册的邮箱发登录验证码：%v", err)
+	}
+	if len(m.sent) != 0 {
+		t.Fatalf("未注册的邮箱不应收到邮件：%+v", m.sent)
+	}
+	// 邮箱格式不对时不发信，也不查账号。
+	if err := s.RequestLoginVerification(ctx, "not-an-email"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("格式不对的登录方式：%v", err)
+	}
+
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.sent) != 1 || m.sent[0].To != "student@example.com" {
+		t.Fatalf("sent %+v", m.sent)
+	}
+	// 冷却期内重发被拒绝，第一枚验证码仍然可用。
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); !errors.Is(err, ErrCodeTooSoon) {
+		t.Fatalf("第二次发码：%v", err)
+	}
+	code := m.lastCode(t)
+
+	if _, err := s.LoginWithCode(ctx, "student@example.com", "000000", "device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("错误验证码：%v", err)
+	}
+	if _, err := s.LoginWithCode(ctx, "nobody@example.com", code, "device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("账号不存在时应按验证码错误结束：%v", err)
+	}
+	tok, err := s.LoginWithCode(ctx, "student@example.com", code, "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Authenticate(ctx, tok.AccessToken)
+	if err != nil || !p.ContactVerified {
+		t.Fatalf("验证码登录之后的会话：%v %+v", err, p)
+	}
+	// 验证码用过即作废，同一枚不能给另一台设备再登录一次。
+	if _, err := s.LoginWithCode(ctx, "student@example.com", code, "second-device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("同一枚验证码再次登录：%v", err)
+	}
+
+	// 冷却结束之后重新发码，用新的验证码可以再登录一台设备。
+	c.t = c.t.Add(2 * time.Minute)
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", m.lastCode(t), "third-device"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLoginWithCodeConfirmsIdentity 核对验证码登录顺带确认登录方式：旧账号还没有
+// 确认过任何登录方式时，用验证码登录之后满足托管额度与云端写入的门槛。
+func TestLoginWithCodeConfirmsIdentity(t *testing.T) {
+	ctx := context.Background()
+	s, _, m := newCodeService(t)
+	if _, err := s.signUpUnverified(ctx, "old@example.com", "password1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestLoginVerification(ctx, "old@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.LoginWithCode(ctx, "old@example.com", m.lastCode(t), "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Authenticate(ctx, tok.AccessToken)
+	if err != nil || !p.ContactVerified {
+		t.Fatalf("登录之后应已确认登录方式：%v %+v", err, p)
+	}
+	_, identities, err := s.Account(ctx, p)
+	if err != nil || len(identities) != 1 || identities[0].VerifiedAt.IsZero() {
+		t.Fatalf("登录方式未确认：%v %+v", err, identities)
+	}
+}
+
+// TestLoginWithCodeAttemptLimit 核对输错次数用完之后的验证码被删掉，正确的那一枚
+// 也不再能登录；重新发码可以恢复。
+func TestLoginWithCodeAttemptLimit(t *testing.T) {
+	ctx := context.Background()
+	s, c, m := newCodeService(t)
+	if _, err := s.signUp(ctx, "student@example.com", "password1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	code := m.lastCode(t)
+	for i := 0; i <= maxCodeAttempts; i++ {
+		if _, err := s.LoginWithCode(ctx, "student@example.com", "000000", "device"); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("第 %d 次输错：%v", i+1, err)
+		}
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", code, "device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("次数用完之后正确验证码也不应登录：%v", err)
+	}
+	c.t = c.t.Add(2 * time.Minute)
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", m.lastCode(t), "device"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLoginCodeAndOtherCodesCoexist 核对三种用途的验证码各占一行：注册或找回密码
+// 发出的验证码不能被拿来登录，登录验证码也不会顶掉另外两种。
+func TestLoginCodeAndOtherCodesCoexist(t *testing.T) {
+	ctx := context.Background()
+	s, _, m := newCodeService(t)
+	if _, err := s.signUpUnverified(ctx, "student@example.com", "password1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	loginCode := m.lastCode(t)
+
+	// 再发一枚找回密码的验证码：它覆盖的是 reset_password 那一行，不影响登录。
+	if err := s.RequestPasswordReset(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", m.lastCode(t), "device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("重设密码的验证码不应能登录：%v", err)
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", loginCode, "device"); err != nil {
+		t.Fatalf("登录验证码应仍然可用：%v", err)
+	}
+}

@@ -497,6 +497,72 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 
 var dummyHash, _ = HashPassword("zhixin-dummy-password")
 
+// RequestLoginVerification sends a sign-in code to the account that owns the
+// identifier. 验证码登录的第一步：给登记了这枚邮箱的账号发一枚六位验证码，没有
+// 注册过的登录方式返回 ErrNotFound，不发信也不写验证码。发注册验证码那一步本来
+// 就会答复邮箱是否已经注册，这里不新增可以探测的信息；收信预算与确认登录方式、
+// 找回密码共用，同一条登录方式一分钟内只发一封。
+func (s *Service) RequestLoginVerification(ctx context.Context, rawIdentifier string) error {
+	kind, identifier, err := signInIdentifier(rawIdentifier)
+	if err != nil {
+		return ErrInvalidInput
+	}
+	u, err := s.store.UserByIdentifier(ctx, kind, identifier)
+	if err != nil {
+		// 没有这类登录方式时按 ErrNotFound 返回，交给处理器回 404。
+		return err
+	}
+	return s.issueCode(ctx, u.ID, PurposeLogin, kind, identifier)
+}
+
+// LoginWithCode signs a device in with the six-digit code sent by
+// RequestLoginVerification. 验证码不对、过期或输错次数过多都按 ErrInvalidCode
+// 结束，账号不存在也是同一个答案；验证通过之后验证码立即作废，这种登录方式还没有
+// 确认时一并确认，账号因此满足托管额度与云端写入的门槛。
+func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device string) (Tokens, error) {
+	kind, identifier, err := signInIdentifier(rawIdentifier)
+	if err != nil {
+		return Tokens{}, ErrInvalidCode
+	}
+	u, err := s.store.UserByIdentifier(ctx, kind, identifier)
+	if errors.Is(err, ErrNotFound) {
+		return Tokens{}, ErrInvalidCode
+	}
+	if err != nil {
+		return Tokens{}, err
+	}
+	if err := s.checkCode(ctx, PurposeLogin, kind, identifier, code); err != nil {
+		return Tokens{}, err
+	}
+	// 收到验证码说明这枚邮箱在本人手上：旧账号可能还没有确认过任何登录方式，确认
+	// 放在发会话之前，会话里算出的“至少一种登录方式已确认”随即为真。
+	ident, err := s.store.IdentityByIdentifier(ctx, kind, identifier)
+	if errors.Is(err, ErrNotFound) {
+		return Tokens{}, ErrInvalidCode
+	}
+	if err != nil {
+		return Tokens{}, err
+	}
+	if ident.VerifiedAt.IsZero() {
+		if err := s.store.SetIdentityVerified(ctx, u.ID, ident.ID, s.now()); err != nil {
+			return Tokens{}, err
+		}
+	}
+	// 验证码先作废再发会话：作废失败时这一次没有会话，用户重发一枚再登录，不会
+	// 出现验证码用掉了、会话没建起来又登不进去的情况。
+	if err := s.store.DeleteCode(ctx, PurposeLogin, kind, identifier); err != nil {
+		return Tokens{}, err
+	}
+	// 传当前密码摘要：验证码校验与写会话之间如果重设了密码，这次登录不留下会话，
+	// 与密码登录的收尾一致。存储按摘要不一致拒绝时同样按验证码失效答复，用户重发
+	// 一枚或用新密码登录。
+	tokens, err := s.issue(ctx, u.ID, device, u.PasswordHash)
+	if errors.Is(err, ErrInvalidCredentials) {
+		return Tokens{}, ErrInvalidCode
+	}
+	return tokens, err
+}
+
 var errRefreshLimited = errors.New("refresh rate limited")
 
 // refreshGrace 是旧刷新令牌按“同一客户端重试”处理的宽限期。固定 60 秒，重试

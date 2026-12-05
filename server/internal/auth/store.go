@@ -46,9 +46,11 @@ const (
 // Code purposes. The values are also the auth_code.purpose check constraint.
 const (
 	// PurposeVerifyContact 确认某一种登录方式；PurposeResetPassword 用于找回密码，
-	// 顺带确认收到验证码的那种登录方式。
+	// 顺带确认收到验证码的那种登录方式；PurposeLogin 用于用验证码登录（ADR-0106），
+	// 登录成功同样确认那种登录方式。
 	PurposeVerifyContact = "verify_contact"
 	PurposeResetPassword = "reset_password"
+	PurposeLogin         = "login"
 )
 
 // Code is one active verification or password reset code. 验证码按登录方式保存，

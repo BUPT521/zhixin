@@ -99,4 +99,42 @@ void main() {
       );
     });
   });
+
+  group('AccountLoginFlow.loginCodeProblem', () {
+    test('发登录验证码只要求邮箱填对，不要求密码', () {
+      expect(AccountLoginFlow.loginCodeProblem(identifier: ' '), '先填写登录用的邮箱');
+      expect(
+        AccountLoginFlow.loginCodeProblem(identifier: 'student.edu'),
+        contains('邮箱格式不对'),
+      );
+      expect(
+        AccountLoginFlow.loginCodeProblem(identifier: 'student@bupt.cn'),
+        isNull,
+      );
+    });
+
+    test('用验证码登录时没有验证码或位数不对都不提交', () {
+      expect(
+        AccountLoginFlow.loginCodeInputProblem(
+          identifier: 'student@bupt.cn',
+          code: '',
+        ),
+        contains('发送验证码'),
+      );
+      expect(
+        AccountLoginFlow.loginCodeInputProblem(
+          identifier: 'student@bupt.cn',
+          code: '12345',
+        ),
+        contains('六位数字'),
+      );
+      expect(
+        AccountLoginFlow.loginCodeInputProblem(
+          identifier: 'student@bupt.cn',
+          code: '123456',
+        ),
+        isNull,
+      );
+    });
+  });
 }

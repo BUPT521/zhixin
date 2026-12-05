@@ -279,6 +279,52 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// RequestLoginVerification 给已经注册的邮箱发一枚登录验证码，是验证码登录的第一步。
+// 邮箱没有注册过时回 404，不发信；格式不对回 400；冷却、收信预算、实例总量与发信
+// 暂停的响应与确认登录方式时一致。
+func (h *Handler) RequestLoginVerification(w http.ResponseWriter, r *http.Request) {
+	if delay := h.byAddr.Take(h.clientHost(r)); delay > 0 {
+		httpx.TooMany(w, r, delay)
+		return
+	}
+	var in api.PostV1AuthLoginVerificationJSONBody
+	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
+		return
+	}
+	err := h.svc.RequestLoginVerification(r.Context(), in.Identifier)
+	switch {
+	case errors.Is(err, ErrInvalidInput):
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "identifier must be a plain email address")
+	case errors.Is(err, ErrNotFound):
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this email is not registered")
+	case h.writeCodeProblem(w, r, err):
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// LoginWithCode 用邮箱验证码登录。验证码不对、过期、输错次数过多与账号不存在都回
+// 400 invalid_code，既不据此区分账号是否存在，也不占用密码哈希的预算。
+func (h *Handler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
+	if delay := h.byAddr.Take(h.clientHost(r)); delay > 0 {
+		httpx.TooMany(w, r, delay)
+		return
+	}
+	var in api.LoginCode
+	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
+		return
+	}
+	t, err := h.svc.LoginWithCode(r.Context(), in.Identifier, in.Code, optional(in.DeviceName))
+	switch {
+	case errors.Is(err, ErrInvalidCode):
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidCode, "the email code is wrong, expired or used too many times")
+	case err != nil:
+		httpx.WriteInternal(w, r, h.log, err)
+	default:
+		httpx.WriteJSON(w, http.StatusOK, tokensJSON(t))
+	}
+}
+
 func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	if delay := h.refreshLimits.Take("address:" + h.clientHost(r)); delay > 0 {
 		httpx.TooMany(w, r, delay)

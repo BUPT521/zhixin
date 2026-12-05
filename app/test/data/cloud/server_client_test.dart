@@ -257,6 +257,62 @@ void main() {
     );
     expect(tokens.accessToken, isNotEmpty);
   });
+  test('验证码登录先给已注册的邮箱发码，验证码用过之后不能再换令牌', () async {
+    final server = FakeServer();
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: server.client,
+    );
+    await client.register(
+      identifier: 'a@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+
+    await expectLater(
+      client.requestLoginVerification('nobody@example.com'),
+      throwsA(
+        isA<ServerProblem>()
+            .having((error) => error.code, 'code', 'not_found')
+            .having((error) => error.userMessage, 'message', isNotEmpty),
+      ),
+    );
+    expect(server.codeFor('nobody@example.com', 'login'), isNull);
+
+    await client.requestLoginVerification('a@example.com');
+    final code = server.codeFor('a@example.com', 'login')!;
+    await expectLater(
+      client.loginWithCode(identifier: 'a@example.com', code: '000000'),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_code',
+        ),
+      ),
+    );
+    final tokens = await client.loginWithCode(
+      identifier: 'a@example.com',
+      code: code,
+      deviceName: '测试设备',
+    );
+    expect(tokens.accessToken, isNotEmpty);
+    expect(tokens.refreshToken, isNotEmpty);
+    final account = await client.me(tokens.accessToken);
+    expect(account.identities.single.verified, isTrue);
+
+    await expectLater(
+      client.loginWithCode(identifier: 'a@example.com', code: code),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_code',
+        ),
+      ),
+    );
+  });
+
   test('注册与登录返回令牌，重复注册说明邮箱已占用', () async {
     final server = FakeServer();
     final client = ServerClient(

@@ -21,6 +21,7 @@ func TestCodeEmailMIME(t *testing.T) {
 	}{
 		{PurposeVerifyContact, "验证邮箱", "确认邮箱"},
 		{PurposeResetPassword, "重设密码", "重设密码"},
+		{PurposeLogin, "登录", "登录"},
 	} {
 		t.Run(tc.purpose, func(t *testing.T) {
 			const code = "012345"

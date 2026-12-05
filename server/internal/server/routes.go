@@ -73,7 +73,13 @@ func (rt routes) PostV1AuthRegister(w http.ResponseWriter, r *http.Request) { rt
 func (rt routes) PostV1AuthRegisterVerification(w http.ResponseWriter, r *http.Request) {
 	rt.auth.RequestRegisterVerification(w, r)
 }
-func (rt routes) PostV1AuthLogin(w http.ResponseWriter, r *http.Request)   { rt.auth.Login(w, r) }
+func (rt routes) PostV1AuthLogin(w http.ResponseWriter, r *http.Request) { rt.auth.Login(w, r) }
+func (rt routes) PostV1AuthLoginVerification(w http.ResponseWriter, r *http.Request) {
+	rt.auth.RequestLoginVerification(w, r)
+}
+func (rt routes) PostV1AuthLoginCode(w http.ResponseWriter, r *http.Request) {
+	rt.auth.LoginWithCode(w, r)
+}
 func (rt routes) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request) { rt.auth.Refresh(w, r) }
 func (rt routes) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)  { rt.auth.Logout(w, r) }
 func (rt routes) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string) {

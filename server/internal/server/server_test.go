@@ -408,6 +408,67 @@ func TestIdentityVerificationWithoutMailer(t *testing.T) {
 	}
 }
 
+// TestLoginWithEmailCode 守住验证码登录的整条路径：未注册的邮箱不发信、发码之后
+// 用邮件里的六位数字换到令牌、同一枚验证码不能再用第二次，旧账号的登录方式在
+// 登录时一并确认（ADR-0106）。
+func TestLoginWithEmailCode(t *testing.T) {
+	h := newHarness(t, nil)
+	const email = "code@bupt.cn"
+	h.register(email)
+
+	var p problem
+	if status := h.json("POST", "/v1/auth/login/verification", "",
+		map[string]string{"identifier": "nobody@bupt.cn"}, &p); status != http.StatusNotFound || p.Code != "not_found" {
+		t.Fatalf("未注册的邮箱发登录验证码：%d %+v", status, p)
+	}
+	if status := h.json("POST", "/v1/auth/login/verification", "",
+		map[string]string{"identifier": email}, nil); status != http.StatusNoContent {
+		t.Fatalf("发登录验证码：%d", status)
+	}
+	if status := h.json("POST", "/v1/auth/login/verification", "",
+		map[string]string{"identifier": email}, &p); status != http.StatusTooManyRequests {
+		t.Fatalf("冷却期内重发：%d %+v", status, p)
+	}
+	code := h.mail.codeFor(t, email)
+	if status := h.json("POST", "/v1/auth/login/code", "",
+		map[string]string{"identifier": email, "code": "000000"}, &p); status != http.StatusBadRequest || p.Code != "invalid_code" {
+		t.Fatalf("验证码不对：%d %+v", status, p)
+	}
+	var tokens struct {
+		AccessToken string `json:"access_token"`
+	}
+	if status := h.json("POST", "/v1/auth/login/code", "",
+		map[string]string{"identifier": email, "code": code, "device_name": "PLK110"}, &tokens); status != http.StatusOK || tokens.AccessToken == "" {
+		t.Fatalf("验证码登录：%d %+v", status, tokens)
+	}
+	if status := h.json("POST", "/v1/auth/login/code", "",
+		map[string]string{"identifier": email, "code": code}, &p); status != http.StatusBadRequest || p.Code != "invalid_code" {
+		t.Fatalf("同一枚验证码再次登录：%d %+v", status, p)
+	}
+
+	// 旧账号还没有确认过登录方式时，验证码登录把它一并确认。
+	const oldEmail = "old@bupt.cn"
+	oldToken, _ := h.seedAccount(oldEmail, false)
+	_ = oldToken
+	if status := h.json("POST", "/v1/auth/login/verification", "",
+		map[string]string{"identifier": oldEmail}, nil); status != http.StatusNoContent {
+		t.Fatalf("旧账号发登录验证码：%d", status)
+	}
+	if status := h.json("POST", "/v1/auth/login/code", "",
+		map[string]string{"identifier": oldEmail, "code": h.mail.codeFor(t, oldEmail)}, &tokens); status != http.StatusOK {
+		t.Fatalf("旧账号验证码登录：%d", status)
+	}
+	var me struct {
+		Identities []struct {
+			Verified bool `json:"verified"`
+		} `json:"identities"`
+	}
+	if status := h.json("GET", "/v1/me", tokens.AccessToken, nil, &me); status != http.StatusOK ||
+		len(me.Identities) != 1 || !me.Identities[0].Verified {
+		t.Fatalf("登录之后登录方式应已确认：%d %+v", status, me)
+	}
+}
+
 func upload(h *harness, token string, data []byte, schema int) *http.Response {
 	sum := sha256.Sum256(data)
 	return h.do("POST", "/v1/backups", token, bytes.NewReader(data), map[string]string{

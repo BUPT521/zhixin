@@ -440,6 +440,41 @@ void main() {
     );
   });
 
+  test('验证码登录换到会话，验证码用过之后不能再用', () async {
+    await account.register(
+      identifier: 'g@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    await account.logout();
+    await account.requestLoginVerification('g@example.com');
+    final code = server.codeFor('g@example.com', 'login')!;
+    final signedIn = await account.loginWithCode(
+      identifier: 'g@example.com',
+      code: code,
+    );
+    expect(signedIn.signedIn, isTrue);
+    expect(signedIn.profile?.identities.single.verified, isTrue);
+
+    await account.logout();
+    await expectLater(
+      account.loginWithCode(identifier: 'g@example.com', code: code),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_code',
+        ),
+      ),
+    );
+    await expectLater(
+      account.requestLoginVerification('nobody@example.com'),
+      throwsA(
+        isA<ServerProblem>().having((error) => error.code, 'code', 'not_found'),
+      ),
+    );
+  });
+
   test('退出登录清掉本机会话，云端数据保留', () async {
     final snapshot = await account.register(
       identifier: 'd@example.com',

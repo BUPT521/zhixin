@@ -144,6 +144,36 @@ class ServerClient {
     return ServerTokens.fromJson(json);
   }
 
+  /// 向已经注册的邮箱发一枚登录验证码；验证码登录的第一步。
+  ///
+  /// 这个邮箱没有注册过时服务端返回 404 `not_found`，不发信。
+  Future<void> requestLoginVerification(String identifier) => _send(
+    'POST',
+    '/v1/auth/login/verification',
+    body: {'identifier': identifier},
+  );
+
+  /// 用发到邮箱的六位验证码登录当前设备。
+  ///
+  /// [code] 是 [requestLoginVerification] 发到这枚邮箱的验证码，不对、过期或输错
+  /// 次数过多时服务端返回 400 `invalid_code`，账号不存在时也是同一个错误码。
+  Future<ServerTokens> loginWithCode({
+    required String identifier,
+    required String code,
+    String deviceName = '',
+  }) async {
+    final json = await _json(
+      'POST',
+      '/v1/auth/login/code',
+      body: {
+        'identifier': identifier,
+        'code': code,
+        if (deviceName.isNotEmpty) 'device_name': deviceName,
+      },
+    );
+    return ServerTokens.fromJson(json);
+  }
+
   /// 用刷新令牌换一组新令牌；旧的两枚立即失效。
   ///
   /// [requestId] 是这次逻辑刷新的标识，网络在响应回来之前断开时用同一个标识与

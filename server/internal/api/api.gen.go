@@ -1279,6 +1279,16 @@ type LLMQuota struct {
 	UsedPoints int64 `json:"used_points"`
 }
 
+// LoginCode defines model for LoginCode.
+type LoginCode struct {
+	// Code 先调用 `POST /v1/auth/login/verification` 发到这枚邮箱的六位验证码
+	Code       string  `json:"code"`
+	DeviceName *string `json:"device_name,omitempty"`
+
+	// Identifier 登录方式的值，服务端识别种类并规范化；现在只接受邮箱
+	Identifier string `json:"identifier"`
+}
+
 // Me defines model for Me.
 type Me struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -1660,6 +1670,11 @@ type GetAdminV1UsageParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
 }
 
+// PostV1AuthLoginVerificationJSONBody defines parameters for PostV1AuthLoginVerification.
+type PostV1AuthLoginVerificationJSONBody struct {
+	Identifier string `json:"identifier"`
+}
+
 // PostV1AuthPasswordForgotJSONBody defines parameters for PostV1AuthPasswordForgot.
 type PostV1AuthPasswordForgotJSONBody struct {
 	Identifier string `json:"identifier"`
@@ -1888,6 +1903,12 @@ type PutAdminV1ProvidersIdJSONRequestBody = AdminProviderInput
 
 // PostV1AuthLoginJSONRequestBody defines body for PostV1AuthLogin for application/json ContentType.
 type PostV1AuthLoginJSONRequestBody = Credentials
+
+// PostV1AuthLoginCodeJSONRequestBody defines body for PostV1AuthLoginCode for application/json ContentType.
+type PostV1AuthLoginCodeJSONRequestBody = LoginCode
+
+// PostV1AuthLoginVerificationJSONRequestBody defines body for PostV1AuthLoginVerification for application/json ContentType.
+type PostV1AuthLoginVerificationJSONRequestBody PostV1AuthLoginVerificationJSONBody
 
 // PostV1AuthPasswordForgotJSONRequestBody defines body for PostV1AuthPasswordForgot for application/json ContentType.
 type PostV1AuthPasswordForgotJSONRequestBody PostV1AuthPasswordForgotJSONBody
@@ -2241,6 +2262,12 @@ type ServerInterface interface {
 	// PostV1AuthLogin 登录，每台设备一个会话（按来源地址限流，与注册共用一个令牌桶）
 	// (POST /v1/auth/login)
 	PostV1AuthLogin(w http.ResponseWriter, r *http.Request)
+	// PostV1AuthLoginCode 用邮箱验证码登录当前设备（按来源地址限流，与注册、密码登录共用一个令牌桶）
+	// (POST /v1/auth/login/code)
+	PostV1AuthLoginCode(w http.ResponseWriter, r *http.Request)
+	// PostV1AuthLoginVerification 向已经注册的邮箱发送登录验证码
+	// (POST /v1/auth/login/verification)
+	PostV1AuthLoginVerification(w http.ResponseWriter, r *http.Request)
 	// PostV1AuthLogout 退出当前设备
 	// (POST /v1/auth/logout)
 	PostV1AuthLogout(w http.ResponseWriter, r *http.Request)
@@ -3087,6 +3114,34 @@ func (siw *ServerInterfaceWrapper) PostV1AuthLogin(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1AuthLogin(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1AuthLoginCode operation middleware
+func (siw *ServerInterfaceWrapper) PostV1AuthLoginCode(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1AuthLoginCode(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1AuthLoginVerification operation middleware
+func (siw *ServerInterfaceWrapper) PostV1AuthLoginVerification(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1AuthLoginVerification(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4441,6 +4496,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/register", wrapper.PostV1AuthRegister)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/register/verification", wrapper.PostV1AuthRegisterVerification)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/login", wrapper.PostV1AuthLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/login/verification", wrapper.PostV1AuthLoginVerification)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/login/code", wrapper.PostV1AuthLoginCode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/refresh", wrapper.PostV1AuthRefresh)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/password/forgot", wrapper.PostV1AuthPasswordForgot)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/password/reset", wrapper.PostV1AuthPasswordReset)

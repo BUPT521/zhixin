@@ -143,6 +143,67 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/login/verification:
+    post:
+      tags: [auth]
+      security: []
+      summary: 向已经注册的邮箱发送登录验证码
+      description: |
+        验证码登录的第一步：给登记了这枚邮箱的账号发一枚六位验证码，之后用
+        `POST /v1/auth/login/code` 提交。这个邮箱没有注册过时返回 404 `not_found`，
+        不发信；发注册验证码那一步本来就会答复邮箱是否已经注册，这里不新增可以探测
+        的信息。刚发过的返回 429 并给出建议等待秒数，实例没有配置发信时返回 503。
+        验证码为六位数字，默认十分钟有效，库里只存 HMAC-SHA256；它只能用于登录，
+        登录成功之后作废。同一条登录方式的发信预算与确认登录方式、找回密码共用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier]
+              additionalProperties: false
+              properties:
+                identifier: { type: string, maxLength: 254 }
+      responses:
+        "204": { description: 已发送 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404":
+          description: "`not_found`：这枚邮箱还没有注册"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/auth/login/code:
+    post:
+      tags: [auth]
+      security: []
+      summary: 用邮箱验证码登录当前设备（按来源地址限流，与注册、密码登录共用一个令牌桶）
+      description: |
+        `code` 是 `POST /v1/auth/login/verification` 发到这枚邮箱的六位验证码。验证码
+        不对、过期或输错次数过多时返回 400 `invalid_code`，不返回令牌；账号不存在时
+        同样返回 `invalid_code`，不区分两种失败。登录成功之后验证码作废，这种登录
+        方式还没有确认时一并确认，账号因此满足托管额度与云端写入的门槛。每条设备一
+        个会话，会话数上限与密码登录相同。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginCode" }
+      responses:
+        "200":
+          description: 已登录
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "400":
+          description: "`invalid_code` 或 `invalid_request`"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/auth/refresh:
     post:
       tags: [auth]
@@ -2341,6 +2402,22 @@ components:
           maxLength: 254
           description: 登录方式的值，服务端识别种类并规范化；现在只接受邮箱
         password: { type: string, minLength: 8, maxLength: 128 }
+        device_name: { type: string, maxLength: 64 }
+    LoginCode:
+      type: object
+      required: [identifier, code]
+      additionalProperties: false
+      properties:
+        identifier:
+          type: string
+          maxLength: 254
+          description: 登录方式的值，服务端识别种类并规范化；现在只接受邮箱
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: "^[0-9]{6}$"
+          description: 先调用 `POST /v1/auth/login/verification` 发到这枚邮箱的六位验证码
         device_name: { type: string, maxLength: 64 }
     Registration:
       type: object

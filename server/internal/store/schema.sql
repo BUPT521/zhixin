@@ -47,12 +47,13 @@ CREATE TABLE user_identity (
 -- 账号页按账号列出登录方式，每日清理按“有没有已验证的登录方式”筛账号。
 CREATE INDEX user_identity_by_user ON user_identity(user_id, created_at);
 
--- 验证码按登录方式保存，不挂在账号上：还没有账号的邮箱也能先发一枚。每种用途、
--- 每种登录方式只保留最新一枚，只存 HMAC-SHA256（验证码只有六位，直接存哈希可以
--- 被穷举）。过期或输错次数达到上限时删除，重新发送时覆盖。kind 与 user_identity
--- 一样现在只有 email 一种取值。
+-- 验证码按登录方式保存，不挂在账号上：还没有账号的邮箱也能先发一枚。purpose 现在
+-- 取 verify_contact、reset_password 与 login 三种，同一登录方式上各占一行，互不覆盖；
+-- 每种用途、每种登录方式只保留最新一枚，只存 HMAC-SHA256（验证码只有六位，直接存
+-- 哈希可以被穷举）。过期或输错次数达到上限时删除，重新发送时覆盖。kind 与
+-- user_identity 一样现在只有 email 一种取值。
 CREATE TABLE auth_code (
-  purpose     TEXT NOT NULL CHECK (purpose IN ('verify_contact', 'reset_password')),
+  purpose     TEXT NOT NULL CHECK (purpose IN ('verify_contact', 'reset_password', 'login')),
   kind        TEXT NOT NULL CHECK (kind IN ('email')),
   identifier  TEXT NOT NULL,
   user_id     TEXT REFERENCES app_user(id) ON DELETE CASCADE,

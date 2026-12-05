@@ -1,3 +1,4 @@
+import '../domain/models/server_models.dart';
 import 'account_service.dart';
 
 /// 一次登录或注册的结果：成功、输入不合规，或意外失败。
@@ -94,6 +95,25 @@ class AccountLoginFlow {
     return null;
   }
 
+  /// 发登录验证码之前只要求邮箱填对：验证码登录不输入密码。
+  static String? loginCodeProblem({required String identifier}) {
+    if (identifier.trim().isEmpty) return '先填写登录用的邮箱';
+    if (!identifier.contains('@')) return '邮箱格式不对，检查一下“@”前后的内容';
+    return null;
+  }
+
+  /// 用验证码登录时只要求邮箱填对、验证码是六位数字；密码不参与这次提交。
+  static String? loginCodeInputProblem({
+    required String identifier,
+    required String code,
+  }) {
+    final problem = loginCodeProblem(identifier: identifier);
+    if (problem != null) return problem;
+    if (code.isEmpty) return '先点“发送验证码”，再把邮件里的六位数字填进来';
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) return '验证码是邮件里的六位数字';
+    return null;
+  }
+
   /// 注册第一步：向邮箱发六位验证码，成功后交给表单进入第二步。
   Future<AccountCodeResult> sendRegisterCode({
     required String identifier,
@@ -107,6 +127,46 @@ class AccountLoginFlow {
       return AccountCodeRejected(error.message);
     } catch (error, stack) {
       return AccountCodeFailed(error, stack);
+    }
+  }
+
+  /// 验证码登录第一步：向已经注册的邮箱发六位验证码，成功后交给表单进入第二步。
+  ///
+  /// 这个邮箱没有注册过时服务端返回 404，这里换一句“还没有注册”的说明：总体的
+  /// `not_found` 文案说的是云端记录，放在这里会让人以为云端数据丢了。
+  Future<AccountCodeResult> sendLoginCode({required String identifier}) async {
+    final problem = loginCodeProblem(identifier: identifier);
+    if (problem != null) return AccountCodeRejected(problem);
+    try {
+      await account.requestLoginVerification(identifier);
+      return AccountCodeSent('验证码已经发到 ${identifier.trim()}，十分钟内有效');
+    } on FormatException catch (error) {
+      return AccountCodeRejected(error.message);
+    } catch (error, stack) {
+      if (error is ServerProblem && error.code == 'not_found') {
+        return const AccountCodeRejected('这枚邮箱还没有注册，换一个或先注册');
+      }
+      return AccountCodeFailed(error, stack);
+    }
+  }
+
+  /// 用邮箱验证码登录：输入不合规时直接给出说明，其余异常保留原始错误与调用栈。
+  Future<AccountLoginResult> submitWithCode({
+    required String identifier,
+    required String code,
+  }) async {
+    final problem = loginCodeInputProblem(identifier: identifier, code: code);
+    if (problem != null) return AccountInputRejected(problem);
+    try {
+      final snapshot = await account.loginWithCode(
+        identifier: identifier,
+        code: code.trim(),
+      );
+      return AccountSignedIn(snapshot);
+    } on FormatException catch (error) {
+      return AccountInputRejected(error.message);
+    } catch (error, stack) {
+      return AccountLoginFailed(error, stack);
     }
   }
 

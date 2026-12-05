@@ -14,11 +14,12 @@ import 'zhixin_segmented.dart';
 /// 登录与注册表单：账号页与首次启动引导共用这一份。
 ///
 /// 表单顶部用一条分段切换登录与注册，下面只有一个主按钮，按钮文字跟着当前形态
-/// 走，用户不必在两个并排的按钮之间猜哪一个是自己要的。注册分两步：先点“发送
-/// 验证码”把六位验证码发到邮箱，再填两次密码与验证码提交；两次密码不一致或没有
-/// 验证码时不提交，验证码不对时服务端不建账号。表单只做输入、校验与提交，成功
-/// 之后由调用方决定后面的界面；登录之后的同步调度由换空间之后新建的应用根在
-/// 装配时安排，表单不再自己调度一次。
+/// 走，用户不必在两个并排的按钮之间猜哪一个是自己要的。登录有两种方式：密码与
+/// 邮箱验证码，验证码登录不输入密码，先点“发送验证码”再把邮件里的六位数字填进来，
+/// 两种方式的登录收尾相同。注册分两步：先点“发送验证码”把六位验证码发到邮箱，再
+/// 填两次密码与验证码提交；两次密码不一致或没有验证码时不提交，验证码不对时服务端
+/// 不建账号。表单只做输入、校验与提交，成功之后由调用方决定后面的界面；登录之后的
+/// 同步调度由换空间之后新建的应用根在装配时安排，表单不再自己调度一次。
 class AccountLoginForm extends StatefulWidget {
   const AccountLoginForm({
     super.key,
@@ -66,6 +67,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   final _confirmationFocus = FocusNode();
   final _codeFocus = FocusNode();
   _Mode _mode = _Mode.login;
+
+  /// 登录形态下改用验证码登录：不输入密码，先发一枚六位验证码再登录。
+  bool _codeLogin = false;
   bool _busy = false;
   bool _codeBusy = false;
   bool _codeSent = false;
@@ -85,8 +89,8 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     super.dispose();
   }
 
-  /// 切换登录与注册：邮箱与密码留着，确认密码、验证码与上一次的说明清掉，因为
-  /// 它们只属于切换之前的那一种操作。
+  /// 切换登录与注册：邮箱留着，确认密码、验证码与上一次的说明清掉，因为它们只
+  /// 属于切换之前的那一种操作；验证码登录也回到密码登录。
   void _switchMode(_Mode mode) {
     if (_busy || _codeBusy || mode == _mode) return;
     setState(() {
@@ -94,18 +98,34 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
       _error = null;
       _notice = null;
       _codeSent = false;
+      _codeLogin = false;
       _confirmation.clear();
       _code.clear();
     });
   }
 
-  /// 注册的第一步：先向邮箱发六位验证码，成功之后才出现验证码输入框。
+  /// 在密码登录与验证码登录之间切换：邮箱与密码留着，验证码与上一次的说明清掉，
+  /// 已经发出的那一枚不再算数。
+  void _toggleCodeLogin() {
+    if (_busy || _codeBusy) return;
+    setState(() {
+      _codeLogin = !_codeLogin;
+      _error = null;
+      _notice = null;
+      _codeSent = false;
+      _code.clear();
+    });
+    if (!_codeLogin) _passwordFocus.requestFocus();
+  }
+
+  /// 验证码登录或注册第一步：先向邮箱发六位验证码，成功之后才出现验证码输入框。
   Future<void> _sendCode() async {
     if (_busy || _codeBusy) return;
+    final register = _register;
     final identifier = widget.identifier.text.trim();
-    final problem = AccountLoginFlow.registerCodeProblem(
-      identifier: identifier,
-    );
+    final problem = register
+        ? AccountLoginFlow.registerCodeProblem(identifier: identifier)
+        : AccountLoginFlow.loginCodeProblem(identifier: identifier);
     if (problem != null) {
       setState(() => _error = problem);
       return;
@@ -124,9 +144,10 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         if (!mounted || !agreed) return;
       }
       await scope.ready;
-      final result = await AccountLoginFlow(
-        account: scope.accountServices.account,
-      ).sendRegisterCode(identifier: identifier);
+      final flow = AccountLoginFlow(account: scope.accountServices.account);
+      final result = register
+          ? await flow.sendRegisterCode(identifier: identifier)
+          : await flow.sendLoginCode(identifier: identifier);
       if (!mounted) return;
       switch (result) {
         case AccountCodeSent(:final message):
@@ -138,14 +159,14 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         case AccountCodeRejected(:final message):
           setState(() => _error = message);
         case AccountCodeFailed(:final error, :final stack):
-          setState(() => _error = _describe(error, stack, register: true));
+          setState(() => _error = _describe(error, stack, register: register));
       }
     } on FormatException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
     } catch (error, stack) {
       if (!mounted) return;
-      setState(() => _error = _describe(error, stack, register: true));
+      setState(() => _error = _describe(error, stack, register: register));
     } finally {
       if (mounted) {
         setState(() => _codeBusy = false);
@@ -156,6 +177,54 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   Future<void> _submit() async {
     if (_busy || _codeBusy) return;
     final register = _register;
+    // 验证码登录：不读密码，先校验邮箱与验证码，再交给应用层换会话。
+    if (!register && _codeLogin) {
+      final identifier = widget.identifier.text.trim();
+      final code = _code.text.trim();
+      final problem = AccountLoginFlow.loginCodeInputProblem(
+        identifier: identifier,
+        code: code,
+      );
+      if (problem != null) {
+        setState(() => _error = problem);
+        return;
+      }
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      final scope = AppScope.of(context);
+      try {
+        if (widget.ensureConsent case final ensureConsent?) {
+          final agreed = await ensureConsent();
+          if (!mounted || !agreed) return;
+        }
+        await scope.ready;
+        final result = await AccountLoginFlow(
+          account: scope.accountServices.account,
+        ).submitWithCode(identifier: identifier, code: code);
+        if (!mounted) return;
+        switch (result) {
+          case AccountSignedIn(:final snapshot):
+            TextInput.finishAutofillContext();
+            _code.clear();
+            await widget.onSignedIn?.call(snapshot, register: false);
+          case AccountInputRejected(:final message):
+            setState(() => _error = message);
+          case AccountLoginFailed(:final error, :final stack):
+            setState(() => _error = _describe(error, stack, register: false));
+        }
+      } on FormatException catch (error) {
+        if (!mounted) return;
+        setState(() => _error = error.message);
+      } catch (error, stack) {
+        if (!mounted) return;
+        setState(() => _error = _describe(error, stack, register: false));
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     final identifier = widget.identifier.text.trim();
     final password = _password.text;
     final confirmation = register ? _confirmation.text : null;
@@ -228,13 +297,16 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         action: register ? '注册' : '登录',
         kind: 'account_login',
         kept: '本机记录没有改动',
-        next: '可以检查邮箱、密码与网络后重试',
+        next: _codeLogin ? '可以检查邮箱与网络后重新发码' : '可以检查邮箱、密码与网络后重试',
       );
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final register = _register;
+    final codeLogin = !register && _codeLogin;
+    final needCode = register || codeLogin;
+    final codeStep = needCode && _codeSent;
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
@@ -272,29 +344,41 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                   const Icon(FLucideIcons.mail),
                 ),
             enabled: !busy,
-            onSubmit: (_) => _passwordFocus.requestFocus(),
+            onSubmit: (_) {
+              if (codeLogin) {
+                if (_codeSent) {
+                  _codeFocus.requestFocus();
+                } else {
+                  _sendCode();
+                }
+              } else {
+                _passwordFocus.requestFocus();
+              }
+            },
           ),
-          SizedBox(height: theme.space.md),
-          forui.FTextField.password(
-            control: .managed(controller: _password),
-            focusNode: _passwordFocus,
-            label: const Text('密码'),
-            hint: register ? '至少 8 位' : null,
-            autofillHints: [
-              register ? AutofillHints.newPassword : AutofillHints.password,
-            ],
-            textInputAction: register ? .next : .done,
-            prefixBuilder: (context, style, obscure, variants) =>
-                forui.FTextField.prefixIconBuilder(
-                  context,
-                  style,
-                  variants,
-                  const Icon(FLucideIcons.lock),
-                ),
-            enabled: !busy,
-            onSubmit: (_) =>
-                register ? _confirmationFocus.requestFocus() : _submit(),
-          ),
+          if (!codeLogin) ...[
+            SizedBox(height: theme.space.md),
+            forui.FTextField.password(
+              control: .managed(controller: _password),
+              focusNode: _passwordFocus,
+              label: const Text('密码'),
+              hint: register ? '至少 8 位' : null,
+              autofillHints: [
+                register ? AutofillHints.newPassword : AutofillHints.password,
+              ],
+              textInputAction: register ? .next : .done,
+              prefixBuilder: (context, style, obscure, variants) =>
+                  forui.FTextField.prefixIconBuilder(
+                    context,
+                    style,
+                    variants,
+                    const Icon(FLucideIcons.lock),
+                  ),
+              enabled: !busy,
+              onSubmit: (_) =>
+                  register ? _confirmationFocus.requestFocus() : _submit(),
+            ),
+          ],
           if (register) ...[
             SizedBox(height: theme.space.md),
             forui.FTextField.password(
@@ -315,44 +399,58 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               onSubmit: (_) =>
                   _codeSent ? _codeFocus.requestFocus() : _sendCode(),
             ),
+          ],
+          if (codeStep) ...[
             SizedBox(height: theme.space.md),
-            if (_codeSent)
-              forui.FTextField(
-                control: .managed(controller: _code),
-                focusNode: _codeFocus,
-                keyboardType: TextInputType.number,
-                label: const Text('邮件里的六位验证码'),
-                hint: '六位数字',
-                prefixBuilder: (context, style, variants) =>
-                    forui.FTextField.prefixIconBuilder(
-                      context,
-                      style,
-                      variants,
-                      const Icon(FLucideIcons.mailCheck),
-                    ),
-                enabled: !busy,
-                onSubmit: (_) => _submit(),
-              ),
-            if (_notice case final notice?) ...[
-              SizedBox(height: theme.space.sm),
-              Text(notice, style: muted),
-            ],
+            forui.FTextField(
+              control: .managed(controller: _code),
+              focusNode: _codeFocus,
+              keyboardType: TextInputType.number,
+              label: const Text('邮件里的六位验证码'),
+              hint: '六位数字',
+              prefixBuilder: (context, style, variants) =>
+                  forui.FTextField.prefixIconBuilder(
+                    context,
+                    style,
+                    variants,
+                    const Icon(FLucideIcons.mailCheck),
+                  ),
+              enabled: !busy,
+              onSubmit: (_) => _submit(),
+            ),
+          ],
+          if (needCode && _notice != null) ...[
+            SizedBox(height: theme.space.sm),
+            Text(_notice!, style: muted),
           ],
           if (_error case final error?) ...[
             SizedBox(height: theme.space.md),
             InlineNotice(message: error),
           ],
           SizedBox(height: theme.space.lg),
-          forui.FButton(
-            onPress: busy ? null : _submit,
-            prefix: _busy
-                ? const forui.FCircularProgress(
-                    size: forui.FCircularProgressSizeVariant.sm,
-                  )
-                : null,
-            child: Text(register ? '注册' : '登录'),
-          ),
-          if (register) ...[
+          // 验证码登录还没发码时主按钮就是“发送验证码”：这一步只有一次请求，
+          // 不必让用户先按一个禁用状态的“登录”。
+          if (codeLogin && !_codeSent)
+            forui.FButton(
+              onPress: busy ? null : _sendCode,
+              prefix: _codeBusy
+                  ? const forui.FCircularProgress(
+                      size: forui.FCircularProgressSizeVariant.sm,
+                    )
+                  : null,
+              child: const Text('发送验证码'),
+            )
+          else
+            forui.FButton(
+              onPress: busy ? null : _submit,
+              prefix: _busy
+                  ? const forui.FCircularProgress(
+                      size: forui.FCircularProgressSizeVariant.sm,
+                    )
+                  : null,
+              child: Text(register ? '注册' : '登录'),
+            ),
+          if (register || (codeLogin && _codeSent)) ...[
             SizedBox(height: theme.space.xs),
             Center(
               child: forui.FButton(
@@ -381,11 +479,27 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               ),
             ),
           ],
-          if (register) ...[
+          if (!register) ...[
+            SizedBox(height: theme.space.xs),
+            // 密码登录与验证码登录是并列的两种方式：切换不清空邮箱，只清掉另一种
+            // 方式已经发出的验证码与上一次的说明。
+            Center(
+              child: forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                mainAxisSize: MainAxisSize.min,
+                onPress: busy ? null : _toggleCodeLogin,
+                child: Text(codeLogin ? '改用密码登录' : '用邮箱验证码登录'),
+              ),
+            ),
+          ],
+          if (needCode) ...[
             SizedBox(height: theme.space.sm),
             Text(
-              '注册要先确认邮箱：点“发送验证码”，把邮件里的六位数字填到验证码一栏；'
-              '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。',
+              register
+                  ? '注册要先确认邮箱：点“发送验证码”，把邮件里的六位数字填到验证码一栏；'
+                        '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。'
+                  : '验证码登录不用密码：点“发送验证码”，把邮件里的六位数字填到验证码一栏；'
+                        '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。',
               textAlign: TextAlign.center,
               style: muted,
             ),

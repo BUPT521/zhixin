@@ -1,6 +1,6 @@
-// 登录、确认登录方式与找回密码的失败路径：网络断开、凭据错误、验证码错误与
-// 服务端拒绝。成功路径与输入校验已在别处覆盖，这里只关心失败时页面给出哪种
-// 说明、停在原来的表单上，以及失败之后能不能继续重试。
+// 登录与找回密码在界面上的表现：成功、失败与重试。失败包括网络断开、凭据错误、
+// 验证码错误与服务端拒绝；这里关心页面给出哪种说明、停在原来的表单上，以及失败
+// 之后能不能继续重试，另外核对验证码登录这条成功路径确实换到已登录状态。
 
 import 'dart:io';
 
@@ -217,6 +217,42 @@ void main() {
       reason: '失败之后邮箱输入不丢',
     );
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('验证码登录：发码之后用邮件里的六位数字换成已登录', (tester) async {
+    const email = 'code-login@example.com';
+    await pumpApp(tester);
+    // 假服务端上先有账号：注册走另一个客户端，应用本身仍然是未登录状态。
+    await tester.runAsync(() async {
+      final other = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: server.client,
+      );
+      await other.register(
+        identifier: email,
+        password: syncTestPassword,
+        code: '123456',
+      );
+      other.dispose();
+    });
+    await openAccountPage(tester);
+    await tester.tap(find.widgetWithText(forui.FButton, '用邮箱验证码登录'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).at(0), email);
+    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+    await waitFor(tester, find.textContaining('验证码已经发到'));
+
+    expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
+    await tester.enterText(
+      find.byType(EditableText).at(1),
+      server.codeFor(email, 'login')!,
+    );
+    await tester.tap(find.widgetWithText(forui.FButton, '登录'));
+    await waitFor(tester, find.text('已登录'));
+
+    expect(find.text('已登录'), findsOneWidget);
+    expect(find.textContaining('登录成功'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
