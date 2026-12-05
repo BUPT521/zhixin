@@ -705,6 +705,138 @@ void main() {
     await tester.pump();
     expect(_scaleOf(tester, find.text('甲')), 1);
   });
+
+  testWidgets('划动切栏松手瞬间从当前位置平滑继续，不发生曲线跳变', (tester) async {
+    await tester.pumpWidget(_host(const _SwipeHost()));
+    await tester.pumpAndSettle();
+
+    // 拖过约 40%（320 / 800）后松手提交。
+    final commit = await tester.startGesture(const Offset(600, 300));
+    await commit.moveBy(const Offset(-320, 0));
+    await tester.pump();
+    final dxBeforeRelease = _dxOf(tester, '第一栏');
+    expect(dxBeforeRelease, lessThan(-250));
+
+    await commit.up();
+    await tester.pump();
+    // 松手后首帧位移应与松手前连续，不应瞬间跳变。
+    expect(_dxOf(tester, '第一栏'), closeTo(dxBeforeRelease, 1.0));
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第二栏'), isTrue);
+
+    // 往回拖约 20% 后松手取消退回。
+    final cancel = await tester.startGesture(const Offset(200, 300));
+    await cancel.moveBy(const Offset(160, 0));
+    await tester.pump();
+    final dxBeforeCancel = _dxOf(tester, '第二栏');
+    expect(dxBeforeCancel, greaterThan(100));
+
+    await cancel.up();
+    await tester.pump();
+    expect(_dxOf(tester, '第二栏'), closeTo(dxBeforeCancel, 1.0));
+    await tester.pump(const Duration(milliseconds: 16));
+    // 退回途中应当持续向 0 靠近，不先往前跳。
+    expect(_dxOf(tester, '第二栏'), lessThanOrEqualTo(dxBeforeCancel));
+    await tester.pumpAndSettle();
+    expect(_dxOf(tester, '第二栏'), 0);
+  });
+
+  testWidgets('ExpandReveal 收起途中屏蔽点击，播完移出树', (tester) async {
+    var tapped = 0;
+    Widget buildReveal(bool visible) => _host(
+      ExpandReveal(
+        visible: visible,
+        child: GestureDetector(
+          onTap: () => tapped++,
+          child: const SizedBox(width: 120, height: 60, child: Text('可点区域')),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildReveal(true));
+    await tester.tap(find.text('可点区域'));
+    expect(tapped, 1);
+
+    await tester.pumpWidget(buildReveal(false));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('可点区域'), warnIfMissed: false);
+    expect(tapped, 1);
+
+    await tester.pumpAndSettle();
+    expect(find.text('可点区域'), findsNothing);
+  });
+
+  testWidgets('桌面路由过渡把页面放进重绘边界', (tester) async {
+    await tester.pumpWidget(_host(const _TransitionHarness()));
+    expect(
+      find.ancestor(
+        of: find.text('新页'),
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsWidgets,
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('ExpandReveal 收起走减速曲线且透明度先落到 0', (tester) async {
+    Widget buildReveal(bool visible) => _host(
+      ExpandReveal(
+        visible: visible,
+        child: const SizedBox(width: 120, height: 60, child: Text('折叠内容')),
+      ),
+    );
+
+    await tester.pumpWidget(buildReveal(true));
+    await tester.pumpWidget(buildReveal(false));
+    await tester.pump();
+    // 走过一半时长（100ms / 200ms）：收起走减速曲线，高度已收起超过一半。
+    await tester.pump(const Duration(milliseconds: 100));
+    final size = tester
+        .widget<SizeTransition>(
+          find
+              .ancestor(
+                of: find.text('折叠内容'),
+                matching: find.byType(SizeTransition),
+              )
+              .first,
+        )
+        .sizeFactor
+        .value;
+    expect(size, lessThan(0.35));
+
+    // 收起过 75%（160ms / 200ms）：透明度已先落到 0，避免收尾阶段生硬裁剪文字。
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(_opacityOf(tester, find.text('折叠内容')), 0);
+
+    await tester.pumpAndSettle();
+    expect(find.text('折叠内容'), findsNothing);
+  });
+
+  testWidgets('SlideSwap 切换时在边界内裁剪，不溢出到相邻区域', (tester) async {
+    await tester.pumpWidget(
+      _host(const SlideSwap(identity: 1, order: 1, child: Text('内容'))),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SlideSwap),
+        matching: find.byType(ClipRect),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('快速甩动切栏比慢拖后松手更快落位', (tester) async {
+    await tester.pumpWidget(_host(const _SwipeHost()));
+    await tester.pumpAndSettle();
+
+    // 高速左甩：较短时间内就应落到目标位置。
+    await tester.fling(find.byType(TabSlideStack), const Offset(-160, 0), 2200);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_dxOf(tester, '第二栏'), closeTo(0, 1.0));
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第二栏'), isTrue);
+  });
 }
 
 /// 划动切栏的宿主：页面栈自己不知道要切到哪一栏，由父层按 [TabSlideStack.onSwipe]

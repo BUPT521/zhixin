@@ -332,15 +332,29 @@ class _BottomBar extends StatelessWidget {
                 forui.FBottomNavigationBarItem(
                   icon: SizedBox(
                     height: _iconHeight,
-                    child: Icon(
-                      icon,
-                      size: 20,
-                      color: i == index
+                    child: TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(
+                        end: i == index
+                            ? theme.colors.primary
+                            : theme.colors.onSurfaceVariant,
+                      ),
+                      duration: context.motionOf(theme.motion.fast),
+                      curve: theme.motion.move,
+                      builder: (context, color, _) =>
+                          Icon(icon, size: 20, color: color),
+                    ),
+                  ),
+                  label: TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(
+                      end: i == index
                           ? theme.colors.primary
                           : theme.colors.onSurfaceVariant,
                     ),
+                    duration: context.motionOf(theme.motion.fast),
+                    curve: theme.motion.move,
+                    builder: (context, color, _) =>
+                        Text(label, style: TextStyle(color: color)),
                   ),
-                  label: Text(label),
                 ),
             ],
           ),

@@ -103,7 +103,7 @@ void main() {
 
     final entry = find.descendant(
       of: find.byType(MinePage),
-      matching: find.widgetWithText(forui.FTile, '设置'),
+      matching: find.widgetWithText(GroupRow, '设置'),
     );
     await tester.scrollUntilVisible(
       entry,
@@ -264,7 +264,7 @@ void main() {
     expect(_swatchSelected(tester, '蓝主题色'), isFalse);
 
     // 页面底色不随主题色改变。
-    expect(context.zhixin.colors.surface, const Color(0xFFFFFFFF));
+    expect(context.zhixin.colors.surface, const Color(0xFFF5F5F7));
     expect(tester.takeException(), isNull);
   });
 
@@ -407,7 +407,7 @@ void main() {
         await tester.tap(find.bySemanticsLabel('${accent.label}主题色'));
         await settle(tester);
 
-        // 换色之后页面底色仍是纯白或纯黑，主色换成了选中的主题色。
+        // 换色之后页面底色仍是微灰画布或纯黑，主色换成了选中的主题色。
         final colors = tester.element(find.byType(SettingsPage)).zhixin.colors;
         expect(
           colors.primary,
@@ -416,7 +416,7 @@ void main() {
         expect(
           colors.surface,
           brightness == null
-              ? const Color(0xFFFFFFFF)
+              ? const Color(0xFFF5F5F7)
               : const Color(0xFF000000),
         );
         expect(_swatchSelected(tester, '${accent.label}主题色'), isTrue);

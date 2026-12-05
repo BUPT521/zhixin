@@ -645,7 +645,6 @@ class _RecordsPageState extends State<RecordsPage>
           child: SectionHeading(
             first: true,
             title: recordsTabLearning,
-            subtitle: '按日期排列，最近的记录在前',
             action: SectionLink(
               label: '贴一道题',
               icon: FLucideIcons.imagePlus,
@@ -677,65 +676,61 @@ class _RecordsPageState extends State<RecordsPage>
                     ),
                   _filterBar(theme),
                   Expanded(
-                    child: loading
-                        // 首读用与记录卡片同高的静态骨架，读完原位替换。
-                        ? SingleChildScrollView(
-                            child: ListSkeleton(
-                              rows: 3,
+                    child: FadeIn(
+                      trigger: (
+                        loading,
+                        _goalFilter,
+                        _unassignedOnly,
+                        _answerFilter,
+                      ),
+                      playOnInit: false,
+                      child: loading
+                          // 首读用与记录卡片同高的静态骨架，读完原位替换并淡入。
+                          ? SingleChildScrollView(
+                              child: ListSkeleton(
+                                rows: 3,
+                                padding: theme.space.pageInsets(
+                                  top: theme.space.xs,
+                                ),
+                              ),
+                            )
+                          : records.isEmpty
+                          ? SingleChildScrollView(
                               padding: theme.space.pageInsets(
                                 top: theme.space.xs,
                               ),
-                            ),
-                          )
-                        : FadeIn(
-                            trigger: (
-                              _goalFilter,
-                              _unassignedOnly,
-                              _answerFilter,
-                            ),
-                            playOnInit: false,
-                            child: records.isEmpty
-                                ? SingleChildScrollView(
-                                    padding: theme.space.pageInsets(
-                                      top: theme.space.xs,
-                                    ),
-                                    child: EmptyCard(
-                                      icon: _filtered
-                                          ? FLucideIcons.filterX
-                                          : FLucideIcons.messageCircle,
-                                      title: _filtered
-                                          ? '没有符合筛选的记录'
-                                          : emptyRecords,
-                                      description: _filtered
-                                          ? '可以调整筛选条件，查看其他记录。'
-                                          : '讨论和题目的作答都会保存在这里。',
-                                      action: _filtered
-                                          ? forui.FButton(
-                                              variant:
-                                                  forui.FButtonVariant.outline,
-                                              mainAxisSize: MainAxisSize.min,
-                                              onPress: () {
-                                                setState(() {
-                                                  _goalFilter = null;
-                                                  _unassignedOnly = false;
-                                                  _answerFilter = null;
-                                                });
-                                                _reload();
-                                              },
-                                              child: const Text('清除筛选'),
-                                            )
-                                          : forui.FButton(
-                                              variant: forui
-                                                  .FButtonVariant
-                                                  .secondary,
-                                              mainAxisSize: MainAxisSize.min,
-                                              onPress: widget.onStartQuestion,
-                                              child: const Text('提出问题'),
-                                            ),
-                                    ),
-                                  )
-                                : _recordList(theme, records),
-                          ),
+                              child: EmptyCard(
+                                icon: _filtered
+                                    ? FLucideIcons.filterX
+                                    : FLucideIcons.messageCircle,
+                                title: _filtered ? '没有符合筛选的记录' : emptyRecords,
+                                description: _filtered
+                                    ? '可以调整筛选条件，查看其他记录。'
+                                    : '讨论和题目的作答都会保存在这里。',
+                                action: _filtered
+                                    ? forui.FButton(
+                                        variant: forui.FButtonVariant.outline,
+                                        mainAxisSize: MainAxisSize.min,
+                                        onPress: () {
+                                          setState(() {
+                                            _goalFilter = null;
+                                            _unassignedOnly = false;
+                                            _answerFilter = null;
+                                          });
+                                          _reload();
+                                        },
+                                        child: const Text('清除筛选'),
+                                      )
+                                    : forui.FButton(
+                                        variant: forui.FButtonVariant.secondary,
+                                        mainAxisSize: MainAxisSize.min,
+                                        onPress: widget.onStartQuestion,
+                                        child: const Text('提出问题'),
+                                      ),
+                              ),
+                            )
+                          : _recordList(theme, records),
+                    ),
                   ),
                 ],
               );
@@ -875,7 +870,13 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   String _clip(String text) {
-    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final plain = text
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+        .replaceAll(RegExp(r'`([^`]*)`'), r'$1')
+        .replaceAll(RegExp(r'(\*\*|__)(.*?)\1'), r'$2')
+        .replaceAll(RegExp(r'(\*|_)(.*?)\1'), r'$2')
+        .replaceAll(RegExp(r'^\s{0,3}(?:#{1,6}\s+|>\s+)', multiLine: true), '');
+    final flat = plain.replaceAll(RegExp(r'\s+'), ' ').trim();
     return truncateCodePoints(flat, 60);
   }
 

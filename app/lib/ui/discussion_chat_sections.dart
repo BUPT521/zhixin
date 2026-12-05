@@ -126,22 +126,31 @@ extension _DiscussionChatSections on DiscussionChatState {
         : _goals.where((item) => item.id == record.goalId).firstOrNull;
     final material = record.hasMaterial;
     final chips = <Widget>[
-      ZhixinChip(
-        icon: FLucideIcons.flag,
-        label: goal?.title ?? '选择目标',
-        onPressed: _reply.sending ? null : _chooseGoal,
+      forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        size: forui.FButtonSizeVariant.sm,
+        mainAxisSize: MainAxisSize.min,
+        prefix: const Icon(FLucideIcons.flag),
+        onPress: _reply.sending ? null : _chooseGoal,
+        child: Text(goal?.title ?? '选择目标'),
       ),
-      ZhixinChip(
-        icon: FLucideIcons.bookOpen,
-        label: material ? record.materialLabel : '选择材料',
-        onPressed: _reply.sending ? null : _chooseMaterial,
+      forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        size: forui.FButtonSizeVariant.sm,
+        mainAxisSize: MainAxisSize.min,
+        prefix: const Icon(FLucideIcons.bookOpen),
+        onPress: _reply.sending ? null : _chooseMaterial,
+        child: Text(material ? record.materialLabel : '选择材料'),
       ),
       if (_messages.isNotEmpty)
-        ZhixinChip(
+        forui.FButton(
           key: const ValueKey('discussion-search-open'),
-          icon: FLucideIcons.search,
-          label: '查找',
-          onPressed: _search.open ? null : _openSearch,
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          prefix: const Icon(FLucideIcons.search),
+          onPress: _search.open ? null : _openSearch,
+          child: const Text('查找'),
         ),
       if (!record.open)
         const StatusTag(
@@ -184,23 +193,21 @@ extension _DiscussionChatSections on DiscussionChatState {
 
   Widget _composer() {
     final theme = context.zhixin;
+    final hasSources = AppScope.of(context).broughtSources.length > 0;
+    final hasPhotos = _attachments.picked.isNotEmpty;
     return SafeArea(
       top: false,
-      child: Container(
+      child: _DiscussionComposerFrame(
         margin: theme.space.pageInsets(
           top: theme.space.xs,
           bottom: theme.space.sm,
         ),
         padding: EdgeInsets.all(theme.space.sm),
-        decoration: BoxDecoration(
-          color: theme.colors.card,
-          border: Border.all(color: theme.colors.outlineVariant),
-          borderRadius: theme.radius.feature,
-        ),
         child: Column(
           children: [
-            if (AppScope.of(context).broughtSources.length > 0)
-              Padding(
+            ExpandReveal(
+              visible: hasSources,
+              child: Padding(
                 padding: EdgeInsets.only(bottom: theme.space.tight),
                 child: Row(
                   children: [
@@ -229,14 +236,17 @@ extension _DiscussionChatSections on DiscussionChatState {
                   ],
                 ),
               ),
-            if (_attachments.picked.isNotEmpty)
-              Padding(
+            ),
+            ExpandReveal(
+              visible: hasPhotos,
+              child: Padding(
                 padding: EdgeInsets.only(bottom: theme.space.tight),
                 child: CapturePhotoStrip(
                   photos: _attachments.picked,
                   onRemove: _attachments.removeAt,
                 ),
               ),
+            ),
             Row(
               children: [
                 ZhixinIconButton(
@@ -283,6 +293,53 @@ extension _DiscussionChatSections on DiscussionChatState {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 讨论输入区外框：与首页输入区一致，聚焦时只插值描边色，不改布局。
+class _DiscussionComposerFrame extends StatefulWidget {
+  const _DiscussionComposerFrame({
+    required this.margin,
+    required this.padding,
+    required this.child,
+  });
+
+  final EdgeInsetsGeometry margin;
+  final EdgeInsetsGeometry padding;
+  final Widget child;
+
+  @override
+  State<_DiscussionComposerFrame> createState() =>
+      _DiscussionComposerFrameState();
+}
+
+class _DiscussionComposerFrameState extends State<_DiscussionComposerFrame> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (value) => setState(() => _focused = value),
+      child: AnimatedContainer(
+        duration: context.motionOf(theme.motion.fast),
+        curve: theme.motion.move,
+        margin: widget.margin,
+        padding: widget.padding,
+        decoration: BoxDecoration(
+          color: theme.colors.card,
+          border: Border.all(
+            color: _focused
+                ? theme.colors.primary
+                : theme.colors.outlineVariant,
+          ),
+          borderRadius: theme.radius.feature,
+        ),
+        child: widget.child,
       ),
     );
   }

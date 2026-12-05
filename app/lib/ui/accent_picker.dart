@@ -75,7 +75,10 @@ class _AccentSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.zhixin.colors;
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final duration = context.motionOf(theme.motion.fast);
+    final curve = theme.motion.move;
     return Semantics(
       button: true,
       selected: selected,
@@ -87,7 +90,9 @@ class _AccentSwatch extends StatelessWidget {
         child: SizedBox(
           height: 44,
           child: Center(
-            child: Container(
+            child: AnimatedContainer(
+              duration: duration,
+              curve: curve,
               width: AccentPicker._swatchSize,
               height: AccentPicker._swatchSize,
               decoration: BoxDecoration(
@@ -95,19 +100,22 @@ class _AccentSwatch extends StatelessWidget {
                 shape: BoxShape.circle,
                 border: Border.all(
                   color: selected ? colors.onSurface : colors.outlineVariant,
-                  width: selected ? 2 : 1,
+                  width: 2,
                 ),
               ),
               // 对勾压在主色上：主色偏暗时用白，偏亮（深色的石墨）时用正文色。
-              child: selected
-                  ? Icon(
-                      Icons.check,
-                      size: 18,
-                      color: accent.light.computeLuminance() > 0.4
-                          ? colors.onSurface
-                          : const Color(0xFFFFFFFF),
-                    )
-                  : null,
+              child: AnimatedOpacity(
+                opacity: selected ? 1 : 0,
+                duration: duration,
+                curve: curve,
+                child: Icon(
+                  Icons.check,
+                  size: 18,
+                  color: accent.light.computeLuminance() > 0.4
+                      ? colors.onSurface
+                      : const Color(0xFFFFFFFF),
+                ),
+              ),
             ),
           ),
         ),

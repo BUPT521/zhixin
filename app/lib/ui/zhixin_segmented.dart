@@ -36,6 +36,8 @@ class ZhixinSegmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final light =
+        forui.FTheme.of(context).colors.brightness == Brightness.light;
     final labelStyle = theme.text.labelLarge.copyWith(
       fontWeight: FontWeight.w600,
     );
@@ -85,7 +87,9 @@ class ZhixinSegmented<T> extends StatelessWidget {
                             child: SizedBox(
                               width: track.maxWidth / count,
                               height: double.infinity,
-                              child: _thumb(theme),
+                              child: RepaintBoundary(
+                                child: _thumb(theme, light: light),
+                              ),
                             ),
                           ),
                         ),
@@ -136,21 +140,35 @@ class ZhixinSegmented<T> extends StatelessWidget {
     return fits;
   }
 
-  Widget _thumb(ZhixinTheme theme) =>
-      DecoratedBox(decoration: _selection(theme, selected: true));
+  Widget _thumb(ZhixinTheme theme, {required bool light}) =>
+      DecoratedBox(decoration: _selection(theme, selected: true, light: light));
 
-  // 分段条与预览一致：容器取抬高一档的表面，选中项取比它还亮一档的
-  // [ZhixinColors.surfaceSelected] 并加一圈容器描边；未选中项保持透明。
-  ShapeDecoration _selection(ZhixinTheme theme, {required bool selected}) =>
-      ShapeDecoration(
-        color: selected ? theme.colors.surfaceSelected : Colors.transparent,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: theme.radius.control,
-          side: BorderSide(
-            color: selected ? theme.colors.outlineVariant : Colors.transparent,
-          ),
-        ),
-      );
+  // 分段条：容器取抬高一档的表面，选中项取比它还亮一档的
+  // [ZhixinColors.surfaceSelected]；浅色下用微阴影托起滑块，深色下用细描边。
+  ShapeDecoration _selection(
+    ZhixinTheme theme, {
+    required bool selected,
+    required bool light,
+  }) => ShapeDecoration(
+    color: selected ? theme.colors.surfaceSelected : Colors.transparent,
+    shadows: selected && light
+        ? [
+            BoxShadow(
+              color: theme.colors.onSurface.withValues(alpha: 0.06),
+              blurRadius: 4,
+              offset: const Offset(0, 1),
+            ),
+          ]
+        : null,
+    shape: RoundedSuperellipseBorder(
+      borderRadius: theme.radius.control,
+      side: BorderSide(
+        color: selected && !light
+            ? theme.colors.outlineVariant
+            : Colors.transparent,
+      ),
+    ),
+  );
 
   Widget _segment(
     BuildContext context,
@@ -184,41 +202,65 @@ class ZhixinSegmented<T> extends StatelessWidget {
       // 时放大的是这一项里面的内容，滑块与相邻项都不动。
       child: PressScale(
         enabled: !isSelected,
-        child: AnimatedContainer(
-          duration: context.motionOf(theme.motion.fast),
+        child: TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: foreground),
+          duration: context.motionOf(theme.motion.standard),
           curve: theme.motion.move,
-          constraints: BoxConstraints(
-            minWidth: _slotMinWidth,
-            // 等分整行时与滚动排布都取 38：轨道高 44，减去 3 的上下内边距之后
-            // 内容刚好填满，选中底色与文字上下居中，不留一条空白。
-            minHeight: 38,
-          ),
-          padding: EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: theme.space.sm,
-          ),
-          // 等分整行时选中底色由滑块画，这里保持透明。
-          decoration: _selection(theme, selected: isSelected && !expand),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (segment.icon != null) ...[
-                Icon(segment.icon, size: _iconSize, color: foreground),
-                const SizedBox(width: _iconSpacing),
-              ],
-              Flexible(
-                // 选中与否都取同一个字重：选中态已经由滑块底色与文字颜色
-                // 说明，字重再变会改变字宽，等分整行时标签会轻微重新居中。
-                child: Text(
-                  segment.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.text.labelLarge.copyWith(color: foreground),
+          builder: (context, color, _) {
+            final fg = color ?? foreground;
+            final content = Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (segment.icon != null) ...[
+                  Icon(segment.icon, size: _iconSize, color: fg),
+                  const SizedBox(width: _iconSpacing),
+                ],
+                Flexible(
+                  // 选中与否都取同一个字重：选中态已经由滑块底色与文字颜色
+                  // 说明，字重再变会改变字宽，等分整行时标签会轻微重新居中。
+                  child: Text(
+                    segment.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.labelLarge.copyWith(color: fg),
+                  ),
                 ),
+              ],
+            );
+            final constraints = const BoxConstraints(
+              minWidth: _slotMinWidth,
+              // 等分整行时与滚动排布都取 38：轨道高 44，减去 3 的上下内边距之后
+              // 内容刚好填满，选中底色与文字上下居中，不留一条空白。
+              minHeight: 38,
+            );
+            final padding = EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: theme.space.sm,
+            );
+            // 等分整行时选中底色由滑块画，不必再套一层 AnimatedContainer。
+            if (expand) {
+              return Container(
+                constraints: constraints,
+                padding: padding,
+                child: content,
+              );
+            }
+            return AnimatedContainer(
+              duration: context.motionOf(theme.motion.standard),
+              curve: theme.motion.move,
+              constraints: constraints,
+              padding: padding,
+              decoration: _selection(
+                theme,
+                selected: isSelected,
+                light:
+                    forui.FTheme.of(context).colors.brightness ==
+                    Brightness.light,
               ),
-            ],
-          ),
+              child: content,
+            );
+          },
         ),
       ),
     );

@@ -286,7 +286,18 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
               ),
               child: InlineNotice(message: _notice!),
             ),
-          Expanded(child: _resultsArea(theme)),
+          Expanded(
+            child: FadeIn(
+              trigger: (
+                _searchState.isLoading && _searchState.page == null,
+                _searchState.isFailed,
+                _searchState.page == null,
+                _searchState.items.isEmpty,
+              ),
+              playOnInit: false,
+              child: _resultsArea(theme),
+            ),
+          ),
         ],
       ),
     );

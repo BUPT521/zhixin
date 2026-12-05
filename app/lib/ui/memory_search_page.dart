@@ -220,7 +220,19 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
               ),
               child: InlineNotice(message: _notice!, onRetry: _search),
             ),
-          Expanded(child: _resultsArea(theme)),
+          Expanded(
+            child: FadeIn(
+              trigger: (
+                _matches.page == null,
+                _matches.isFailed,
+                _matches.phase == SearchPhase.idle,
+                _matches.page?.isEmpty ?? false,
+                _status,
+              ),
+              playOnInit: false,
+              child: _resultsArea(theme),
+            ),
+          ),
         ],
       ),
     );

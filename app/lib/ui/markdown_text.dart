@@ -151,12 +151,17 @@ class _StreamingHintState extends State<StreamingHint>
   @override
   Widget build(BuildContext context) {
     final color = context.zhixin.colors.onSurfaceVariant;
+    final reduced = context.reduceMotion;
     return Semantics(
       label: '正在生成回答',
       child: RepaintBoundary(
         child: CustomPaint(
           size: const Size(_dotSize * 3 + _dotGap * 2, _dotSize),
-          painter: _StreamingDotsPainter(progress: _controller, color: color),
+          painter: _StreamingDotsPainter(
+            progress: _controller,
+            color: color,
+            reduced: reduced,
+          ),
         ),
       ),
     );
@@ -169,19 +174,29 @@ const double _dotGap = 3;
 
 /// 三点提示的画笔：亮度按相位错开，每帧只重画这一小块。
 class _StreamingDotsPainter extends CustomPainter {
-  _StreamingDotsPainter({required this.progress, required this.color})
-    : super(repaint: progress);
+  _StreamingDotsPainter({
+    required this.progress,
+    required this.color,
+    required this.reduced,
+  }) : super(repaint: progress);
 
   final Animation<double> progress;
   final Color color;
+  final bool reduced;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()..style = PaintingStyle.fill;
     for (var index = 0; index < 3; index++) {
-      final phase = (progress.value + index / 3) % 1;
-      final wave = (math.sin(phase * 2 * math.pi) + 1) / 2;
-      paint.color = color.withValues(alpha: 0.25 + 0.75 * wave);
+      if (reduced) {
+        // 减少动态效果时静止绘制三颗均匀可见的圆点，避免停在某个相位导致单点过淡。
+        paint.color = color.withValues(alpha: 0.6);
+      } else {
+        // 余弦钟形波平方让波峰更集中、波谷更柔和，三点依次亮起的节奏更清晰。
+        final phase = (progress.value - index / 3) % 1;
+        final wave = (1 - math.cos(phase * 2 * math.pi)) / 2;
+        paint.color = color.withValues(alpha: 0.22 + 0.78 * wave * wave);
+      }
       canvas.drawCircle(
         Offset(index * (_dotSize + _dotGap) + _dotSize / 2, size.height / 2),
         _dotSize / 2,
@@ -192,5 +207,5 @@ class _StreamingDotsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StreamingDotsPainter oldDelegate) =>
-      oldDelegate.color != color;
+      oldDelegate.color != color || oldDelegate.reduced != reduced;
 }

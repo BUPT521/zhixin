@@ -224,10 +224,12 @@ class _DataVersionPageState extends State<DataVersionPage>
       if (!mounted) return;
       final anchor = _historyKey.currentContext;
       if (anchor == null) return;
+      final motion = context.zhixin.motion;
       Scrollable.ensureVisible(
         anchor,
         alignment: 0.05,
-        duration: const Duration(milliseconds: 240),
+        duration: context.motionOf(motion.standard),
+        curve: motion.move,
       );
     });
   }

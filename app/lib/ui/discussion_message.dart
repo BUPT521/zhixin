@@ -134,16 +134,22 @@ class DiscussionMessage extends StatelessWidget {
         ],
       );
     }
-    if (!highlighted) return body;
     // 查找跳转到的这一条：加一圈主色描边与浅底，不用改文字颜色或字体，
-    // 切到下一处时旧标记随 [highlighted] 一起消失。
-    return Container(
+    // 切到下一处时平滑淡出；未高亮时底色与描边透明、内边距归零。
+    return AnimatedContainer(
+      duration: context.motionOf(theme.motion.fast),
+      curve: theme.motion.move,
       decoration: BoxDecoration(
-        color: theme.colors.primaryContainer.withValues(alpha: 0.35),
+        color: highlighted
+            ? theme.colors.primaryContainer.withValues(alpha: 0.35)
+            : Colors.transparent,
         borderRadius: theme.radius.card,
-        border: Border.all(color: theme.colors.primary, width: 1.5),
+        border: Border.all(
+          color: highlighted ? theme.colors.primary : Colors.transparent,
+          width: highlighted ? 1.5 : 0,
+        ),
       ),
-      padding: EdgeInsets.all(theme.space.xs),
+      padding: highlighted ? EdgeInsets.all(theme.space.xs) : EdgeInsets.zero,
       child: body,
     );
   }

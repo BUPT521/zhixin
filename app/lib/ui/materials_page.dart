@@ -171,14 +171,17 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
 
   /// 滚到某一页：已经建出来的页直接精确对齐，远处的页先按页序滚过去再对齐。
   Future<void> _scrollToPage(int pageNo) async {
+    final motion = context.zhixin.motion;
+    final standard = context.motionOf(motion.standard);
+    final fast = context.motionOf(motion.fast);
     final key = _pageKeys.putIfAbsent(pageNo, () => GlobalKey());
     final built = key.currentContext;
     if (built != null) {
       await Scrollable.ensureVisible(
         built,
         alignment: 0.05,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
+        duration: standard,
+        curve: motion.move,
       );
       return;
     }
@@ -187,11 +190,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
     if (index < 0 || !_scroll.hasClients) return;
     // ListView 只建可视范围附近的页：先按页序滚到大致位置，让目标页进入
     // 建树范围，再精确对到这一页。
-    await _scroll.animateTo(
-      _scroll.position.maxScrollExtent * index / (pages.length + 1),
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOut,
-    );
+    final targetOffset =
+        _scroll.position.maxScrollExtent * index / (pages.length + 1);
+    if (fast == Duration.zero) {
+      _scroll.jumpTo(targetOffset);
+    } else {
+      await _scroll.animateTo(targetOffset, duration: fast, curve: motion.move);
+    }
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
     final after = key.currentContext;
@@ -199,8 +204,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       await Scrollable.ensureVisible(
         after,
         alignment: 0.05,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
+        duration: standard,
+        curve: motion.move,
       );
     }
   }
@@ -726,8 +731,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
                     style: style.clearButtonStyle,
                   ),
           ),
-          if (hasQuery)
-            Padding(
+          ExpandReveal(
+            visible: hasQuery,
+            child: Padding(
               padding: EdgeInsets.only(top: theme.space.xs),
               child: Row(
                 children: [
@@ -764,6 +770,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
                 ],
               ),
             ),
+          ),
         ],
       ),
     );

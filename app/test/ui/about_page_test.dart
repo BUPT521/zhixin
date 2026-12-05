@@ -7,6 +7,7 @@ import 'package:zhixin/platform/app_license.dart';
 import 'package:zhixin/platform/app_info.dart';
 import 'package:zhixin/ui/about_page.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 
 void main() {
   setUpAll(registerAppLicense);
@@ -46,13 +47,14 @@ void main() {
     expect(find.text(appVersionLabel), findsOneWidget);
   });
 
-  testWidgets('两个入口之间留出一档间距', (tester) async {
+  testWidgets('两个入口收在同一张分组卡里并由分隔线隔开', (tester) async {
     await tester.pumpWidget(aboutApp());
 
-    final license = tester.getRect(find.widgetWithText(forui.FTile, '开源许可'));
-    final homepage = tester.getRect(find.widgetWithText(forui.FTile, '项目主页'));
+    final license = tester.getRect(find.widgetWithText(GroupRow, '开源许可'));
+    final homepage = tester.getRect(find.widgetWithText(GroupRow, '项目主页'));
 
-    expect(homepage.top - license.bottom, const ZhixinSpace().sm);
+    expect(find.byType(GroupCard), findsOneWidget);
+    expect(homepage.top - license.bottom, closeTo(0.5, 0.1));
   });
 
   test('应用内 MIT 许可与仓库 LICENSE 同文', () {

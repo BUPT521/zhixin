@@ -519,30 +519,37 @@ class MaterialListState extends State<MaterialList> {
                 ),
               ),
             Expanded(
-              child: showResults
-                  ? _searchArea(theme)
-                  : loading
-                  ? SingleChildScrollView(
-                      child: ListSkeleton(
-                        rows: 3,
+              child: FadeIn(
+                trigger: (
+                  showResults,
+                  showResults ? _matches.page == null : loading,
+                ),
+                playOnInit: false,
+                child: showResults
+                    ? _searchArea(theme)
+                    : loading
+                    ? SingleChildScrollView(
+                        child: ListSkeleton(
+                          rows: 3,
+                          padding: theme.space.pageInsets(top: theme.space.xs),
+                        ),
+                      )
+                    : list.isEmpty
+                    ? SingleChildScrollView(
                         padding: theme.space.pageInsets(top: theme.space.xs),
+                        child: EmptyCard(
+                          icon: FLucideIcons.bookOpenText,
+                          title: '还没有材料',
+                          description: '粘贴原文或选择 .docx 文件，之后可以搜索材料、引用原文或建立学习计划。',
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: theme.space.pageInsets(top: theme.space.xs),
+                        itemCount: list.length,
+                        itemBuilder: (context, index) =>
+                            _materialTile(theme, list[index]),
                       ),
-                    )
-                  : list.isEmpty
-                  ? SingleChildScrollView(
-                      padding: theme.space.pageInsets(top: theme.space.xs),
-                      child: EmptyCard(
-                        icon: FLucideIcons.bookOpenText,
-                        title: '还没有材料',
-                        description: '粘贴原文或选择 .docx 文件，之后可以搜索材料、引用原文或建立学习计划。',
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: theme.space.pageInsets(top: theme.space.xs),
-                      itemCount: list.length,
-                      itemBuilder: (context, index) =>
-                          _materialTile(theme, list[index]),
-                    ),
+              ),
             ),
           ],
         );

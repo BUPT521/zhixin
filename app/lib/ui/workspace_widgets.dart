@@ -131,8 +131,8 @@ class SectionHeading extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(
         top: first ? 0 : theme.space.sectionTop,
-        // 动作的可点区域本身就有 [SectionLink.height] 高，下方少留一档。
-        bottom: action is SectionLink ? theme.space.sm : theme.space.md,
+        // 标题贴近下面所属的卡片，与上一节之间留出明显的节间距。
+        bottom: action is SectionLink ? theme.space.xs : theme.space.sm,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -143,13 +143,21 @@ class SectionHeading extends StatelessWidget {
               children: [
                 Semantics(
                   header: true,
-                  child: Text(title, style: theme.text.titleMedium),
+                  child: Text(
+                    title,
+                    style: theme.text.labelLarge.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
                 ),
                 if (subtitle != null)
-                  Text(
-                    subtitle!,
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurfaceVariant,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      subtitle!,
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
               ],
@@ -325,7 +333,7 @@ class StatusTag extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     final (background, foreground) = switch (tone) {
-      TagTone.accent => (colors.primaryContainer, colors.primary),
+      TagTone.accent => (colors.primarySoft, colors.primary),
       TagTone.attention => (
         colors.attentionContainer,
         colors.onAttentionContainer,
@@ -476,6 +484,144 @@ class EntryTile extends StatelessWidget {
   }
 }
 
+/// 一组同类入口：共用一张卡片，行与行之间用极细分隔线，行本身不再各带边框。
+///
+/// 浅色下白卡在微灰画布上自然浮起，配极轻阴影不再画硬框；深色下靠容器描边分出边界。
+class GroupCard extends StatelessWidget {
+  const GroupCard({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final light =
+        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final rows = <Widget>[];
+    for (var index = 0; index < children.length; index++) {
+      if (index > 0) {
+        // 分隔线从标题文字起排：让开左侧图标与图标后的间距。
+        rows.add(
+          Divider(
+            height: 0.5,
+            thickness: 0.5,
+            indent: theme.space.lg + theme.space.md + 20,
+            color: theme.colors.outlineVariant,
+          ),
+        );
+      }
+      rows.add(children[index]);
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colors.card,
+        borderRadius: theme.radius.card,
+        border: light ? null : Border.all(color: theme.colors.outlineVariant),
+        boxShadow: light
+            ? [
+                BoxShadow(
+                  color: theme.colors.onSurface.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: theme.radius.card,
+        child: Column(children: rows),
+      ),
+    );
+  }
+}
+
+/// 分组里的一行入口：单色图标、标题、可选说明或右侧摘要值，行尾箭头，整行可点。
+class GroupRow extends StatelessWidget {
+  const GroupRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailingText,
+    required this.onPress,
+    this.suffix,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+
+  /// 行尾箭头左侧的简短状态值，例如版本号或数量。
+  final String? trailingText;
+
+  /// 为空时整行不可点，标题改用次要文字色。
+  final VoidCallback? onPress;
+
+  /// 行尾控件的替代；为空时用箭头。
+  final Widget? suffix;
+
+  /// 危险操作：图标与标题改用错误色。
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final muted = theme.colors.onSurfaceVariant;
+    final titleColor = destructive
+        ? theme.colors.error
+        : onPress == null
+        ? muted
+        : null;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onPress,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: theme.space.lg,
+            vertical: subtitle == null ? 14 : theme.space.md,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: destructive ? theme.colors.error : muted,
+              ),
+              SizedBox(width: theme.space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.text.bodyLarge.copyWith(color: titleColor),
+                    ),
+                    if (subtitle case final subtitle?) ...[
+                      SizedBox(height: theme.space.xs),
+                      Text(
+                        subtitle,
+                        style: theme.text.bodySmall.copyWith(color: muted),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailingText case final value?) ...[
+                SizedBox(width: theme.space.sm),
+                Text(value, style: theme.text.bodySmall.copyWith(color: muted)),
+              ],
+              SizedBox(width: theme.space.sm),
+              suffix ?? Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 没有内容时的说明：说清这里会放什么，并给出下一步。内容区的左右留白与
 /// 列表项同取 [kCardInset]，说明文字与列表里的文字从同一处起排。
 class EmptyState extends StatelessWidget {
@@ -497,12 +643,12 @@ class EmptyState extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: kCardInset,
-        vertical: theme.space.xl,
+        vertical: theme.space.lg,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LeadingIcon(icon, size: 48),
+          Icon(icon, size: 28, color: theme.colors.onSurfaceVariant),
           SizedBox(height: theme.space.md),
           Text(
             title,

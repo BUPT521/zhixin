@@ -73,6 +73,9 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   /// 首读只通知一次；底栏据此放行其余三栏的预读。
   bool _firstReadReported = false;
 
+  /// 最近一次非空活动：活动清空时在收起动画期间保留旧内容，播完再移出树。
+  NowActivity? _lastActivity;
+
   @override
   ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
@@ -221,43 +224,46 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   Widget _homeBody(ZhixinTheme theme, NowHome? home, {required bool loading}) {
     final activity = home?.activity;
     final showActivity = !loading && activity != null && !activity.isEmpty;
+    if (showActivity) _lastActivity = activity;
+    final displayedActivity = showActivity ? activity : _lastActivity;
     final entries = home?.continueEntries ?? const <ContinueEntry>[];
     final sections = <WidgetBuilder>[
-      // 当前活动置于输入区之前，让开始按钮留在首屏。
+      // 当前活动置于输入区之前，让开始按钮留在首屏；底部间距一并放进
+      // ExpandReveal，活动清空时卡片与间距同步平滑收起。
       (_) => ExpandReveal(
         visible: showActivity,
-        child: showActivity
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: _activitySections(theme, activity),
+        child: displayedActivity != null
+            ? Padding(
+                padding: EdgeInsets.only(bottom: theme.space.xl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: _activitySections(theme, displayedActivity),
+                ),
               )
             : const SizedBox.shrink(),
       ),
-      (_) => Padding(
-        padding: EdgeInsets.only(top: showActivity ? theme.space.xl : 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '提出一个问题',
-              style: showActivity
-                  ? theme.text.titleMedium
-                  : theme.text.headlineMedium,
+      (_) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '提出一个问题',
+            style: showActivity
+                ? theme.text.titleMedium
+                : theme.text.headlineSmall,
+          ),
+          SizedBox(height: theme.space.xs),
+          Text(
+            '可以直接输入文字，也可以添加题目照片。',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
             ),
-            SizedBox(height: theme.space.xs),
-            Text(
-              '可以直接输入文字，也可以添加题目照片。',
-              style: theme.text.bodyMedium.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            SizedBox(height: theme.space.lg),
-          ],
-        ),
+          ),
+          SizedBox(height: theme.space.md),
+        ],
       ),
       (_) => _composer(theme),
       (_) => Padding(
-        padding: EdgeInsets.only(top: theme.space.md),
+        padding: EdgeInsets.only(top: theme.space.sm),
         child: _shortcuts(theme),
       ),
       (_) => SectionHeading(
@@ -364,30 +370,31 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     ),
   );
 
-  /// 窄屏或放大文字时，次级入口改为上下排列。
+  /// 次级入口：材料与系统学习排在输入区下面，用轻量的文字按钮，不与主输入区和“继续上次”抢重心。
   Widget _shortcuts(ZhixinTheme theme) {
-    final tiles = [
-      EntryTile(
-        icon: FLucideIcons.bookOpen,
-        title: '从材料开始学习',
-        subtitle: '导入材料，引用原文',
-        onTap: widget.onOpenMaterials,
-      ),
-      EntryTile(
-        icon: FLucideIcons.route,
-        title: '系统学习',
-        subtitle: '查看计划与学习进度',
-        onTap: () =>
-            openStudyPlanList(context, onOpenMaterials: widget.onOpenMaterials),
-      ),
-    ];
-    // 单列行：窄屏与放大文字时不必再换排法。
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Wrap(
+      spacing: theme.space.sm,
+      runSpacing: theme.space.xs,
       children: [
-        tiles[0],
-        SizedBox(height: theme.space.sm),
-        tiles[1],
+        forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          prefix: const Icon(FLucideIcons.bookOpen),
+          onPress: widget.onOpenMaterials,
+          child: const Text('从材料开始学习'),
+        ),
+        forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          prefix: const Icon(FLucideIcons.route),
+          onPress: () => openStudyPlanList(
+            context,
+            onOpenMaterials: widget.onOpenMaterials,
+          ),
+          child: const Text('系统学习'),
+        ),
       ],
     );
   }
@@ -678,12 +685,14 @@ class _ComposerFrameState extends State<_ComposerFrame> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final light =
+        forui.FTheme.of(context).colors.brightness == Brightness.light;
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onFocusChange: (value) => setState(() => _focused = value),
       // 描边宽度固定 1：边框宽度会进内边距，一改就整块重新布局、文字跳半个
-      // 像素；聚焦只插值颜色，输入区的位置与大小全程不变。
+      // 像素；聚焦只插值颜色与阴影，输入区的位置与大小全程不变。
       child: AnimatedContainer(
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,
@@ -694,10 +703,25 @@ class _ComposerFrameState extends State<_ComposerFrame> {
           borderRadius: const BorderRadius.all(
             Radius.circular(ZhixinSpace.controlHeight / 2 + 4),
           ),
-          // 与其它输入框同一条边：未聚焦用控件描边，聚焦时换主色。
+          // 浅色画布上未聚焦用轻柔描边加微阴影托起主焦点；聚焦时切到主色。
           border: Border.all(
-            color: _focused ? theme.colors.primary : theme.colors.outline,
+            color: _focused
+                ? theme.colors.primary
+                : light
+                ? theme.colors.outlineVariant
+                : theme.colors.outline,
           ),
+          boxShadow: light
+              ? [
+                  BoxShadow(
+                    color: _focused
+                        ? theme.colors.primary.withValues(alpha: 0.12)
+                        : theme.colors.onSurface.withValues(alpha: 0.05),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
         ),
         child: widget.child,
       ),

@@ -16,6 +16,7 @@ import 'package:zhixin/ui/plugins_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -158,13 +159,13 @@ void main() {
     expect(find.byType(SettingsPage), findsOneWidget);
 
     // 搜索页提示“可以在设置里更新”，入口就在模型段之后；没有配置时写“未启用”。
-    expect(find.widgetWithText(forui.FTile, '语义索引'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '语义索引'), findsOneWidget);
     expect(find.text('未启用'), findsOneWidget);
 
     // 账号、插件与人格都移到了“我的”，设置页只留偏好配置。
     expect(find.text('账号与云同步'), findsNothing);
-    expect(find.widgetWithText(forui.FTile, pluginsPageTitle), findsNothing);
-    expect(find.widgetWithText(forui.FTile, personaPageTitle), findsNothing);
+    expect(find.widgetWithText(GroupRow, pluginsPageTitle), findsNothing);
+    expect(find.widgetWithText(GroupRow, personaPageTitle), findsNothing);
 
     // 设置页比手机屏长，清空全部记录单独成段，在页底。
     final scrollable = find
@@ -174,13 +175,13 @@ void main() {
         )
         .first;
     for (var step = 0; step < 10; step++) {
-      if (find.widgetWithText(forui.FTile, '清空全部记录').evaluate().isNotEmpty) {
+      if (find.widgetWithText(GroupRow, '清空全部记录').evaluate().isNotEmpty) {
         break;
       }
       await tester.drag(scrollable, const Offset(0, -400));
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.widgetWithText(forui.FTile, '清空全部记录'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '清空全部记录'), findsOneWidget);
     expect(find.text('危险操作'), findsOneWidget);
   });
 
@@ -193,7 +194,7 @@ void main() {
     expect(find.text('未登录'), findsOneWidget);
     expect(find.text('学习记录只保存在这台设备'), findsOneWidget);
     // 未登录时不显示云端备份；同步按钮只在登录之后出现。
-    expect(find.widgetWithText(forui.FTile, '云端备份'), findsNothing);
+    expect(find.widgetWithText(GroupRow, '云端备份'), findsNothing);
     expect(find.text('立即同步'), findsNothing);
 
     for (final title in [
@@ -205,13 +206,11 @@ void main() {
       '关于',
     ]) {
       expect(
-        find.widgetWithText(forui.FTile, title),
+        find.widgetWithText(GroupRow, title),
         findsOneWidget,
         reason: '我的页缺少入口：$title',
       );
     }
-    expect(find.text(pluginsEntrySubtitle), findsOneWidget);
-    expect(find.text(personaEntrySubtitle), findsOneWidget);
 
     await tester.tap(find.text('登录或注册'));
     // 账号页先放转圈，读完登录状态才排出服务地址与登录卡。
@@ -224,18 +223,18 @@ void main() {
     final active = ValueNotifier<int>(3);
     addTearDown(active.dispose);
     await pumpPage(tester, MinePage(activeTab: active));
-    await waitFor(tester, find.widgetWithText(forui.FTile, '设置'));
+    await waitFor(tester, find.widgetWithText(GroupRow, '设置'));
 
-    await tester.tap(find.widgetWithText(forui.FTile, '设置'));
-    await waitFor(tester, find.widgetWithText(forui.FTile, '语义索引'));
+    await tester.tap(find.widgetWithText(GroupRow, '设置'));
+    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
   testWidgets('设置页的语义索引入口打开语义索引页', (tester) async {
     await pumpPage(tester, const SettingsPage());
-    await waitFor(tester, find.widgetWithText(forui.FTile, '语义索引'));
+    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
 
-    await tester.tap(find.widgetWithText(forui.FTile, '语义索引'));
+    await tester.tap(find.widgetWithText(GroupRow, '语义索引'));
     await waitFor(tester, find.text('索引状态'));
 
     // 三段分开排：索引状态、嵌入来源、可发送范围。

@@ -339,10 +339,11 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
               size: forui.FButtonSizeVariant.sm,
               mainAxisSize: MainAxisSize.min,
               onPress: _loadingDone ? null : _toggleDone,
-              suffix: Icon(
-                _doneExpanded
-                    ? FLucideIcons.chevronUp
-                    : FLucideIcons.chevronDown,
+              suffix: AnimatedRotation(
+                turns: _doneExpanded ? 0.5 : 0,
+                duration: context.motionOf(theme.motion.fast),
+                curve: theme.motion.move,
+                child: const Icon(FLucideIcons.chevronDown),
               ),
               child: Text(
                 _doneExpanded ? '收起已完成' : '显示已完成（${week.doneItemCount}）',

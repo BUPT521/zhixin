@@ -611,26 +611,30 @@ class _LearningPageState extends State<LearningPage> {
       builder: (context, data, loading) {
         // 只用订阅传进来的这一份：页面字段只给回调读，不参与这次渲染。
         final view = data;
-        if (view == null) {
-          final theme = context.zhixin;
-          // 加载与首读失败都带同一条标题栏，读完标题不变，页面不跳。
-          return DetailScaffold(
-            header: const ZhixinHeader(title: Text('学习中'), showBack: true),
-            child: _readError == null
-                ? Padding(
-                    padding: theme.space.pageInsets(),
-                    child: const ListSkeleton(rows: 3),
-                  )
-                : Padding(
-                    padding: theme.space.pageInsets(),
-                    child: InlineNotice(
-                      message: _readError!,
-                      onRetry: _retryRead,
-                    ),
+        return FadeIn(
+          trigger: view == null,
+          playOnInit: false,
+          child: view == null
+              ? DetailScaffold(
+                  header: const ZhixinHeader(
+                    title: Text('学习中'),
+                    showBack: true,
                   ),
-          );
-        }
-        return _questionPage(context, view);
+                  child: _readError == null
+                      ? Padding(
+                          padding: context.zhixin.space.pageInsets(),
+                          child: const ListSkeleton(rows: 3),
+                        )
+                      : Padding(
+                          padding: context.zhixin.space.pageInsets(),
+                          child: InlineNotice(
+                            message: _readError!,
+                            onRetry: _retryRead,
+                          ),
+                        ),
+                )
+              : _questionPage(context, view),
+        );
       },
     );
   }
@@ -1102,8 +1106,7 @@ class _LearningPageState extends State<LearningPage> {
                   '应用内帮助 ${attempt.helps.length} 次',
                   style: theme.text.bodySmall,
                 ),
-                if (attempt.helps.length <= 2 ||
-                    _expandedHelps.contains(attempt.id))
+                if (attempt.helps.length <= 2)
                   for (final help in attempt.helps)
                     Padding(
                       padding: EdgeInsets.only(top: theme.space.xs / 2),
@@ -1112,15 +1115,39 @@ class _LearningPageState extends State<LearningPage> {
                         style: theme.text.bodySmall,
                       ),
                     )
-                else
-                  for (final help in attempt.helps.reversed.take(2))
+                else ...[
+                  ExpandReveal(
+                    visible: _expandedHelps.contains(attempt.id),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final help in attempt.helps.take(
+                          attempt.helps.length - 2,
+                        ))
+                          Padding(
+                            padding: EdgeInsets.only(top: theme.space.xs / 2),
+                            child: Text(
+                              '· ${_helpLabel(help.kind)}：${help.content}',
+                              style: theme.text.bodySmall,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  for (final help
+                      in _expandedHelps.contains(attempt.id)
+                          ? attempt.helps.skip(attempt.helps.length - 2)
+                          : attempt.helps.reversed.take(2))
                     Padding(
                       padding: EdgeInsets.only(top: theme.space.xs / 2),
                       child: Text(
-                        '· ${_helpLabel(help.kind)}：${_shorten(help.content)}',
+                        _expandedHelps.contains(attempt.id)
+                            ? '· ${_helpLabel(help.kind)}：${help.content}'
+                            : '· ${_helpLabel(help.kind)}：${_shorten(help.content)}',
                         style: theme.text.bodySmall,
                       ),
                     ),
+                ],
                 if (attempt.helps.length > 2)
                   Align(
                     alignment: Alignment.centerLeft,
@@ -1132,6 +1159,12 @@ class _LearningPageState extends State<LearningPage> {
                           _expandedHelps.add(attempt.id);
                         }
                       }),
+                      suffix: AnimatedRotation(
+                        turns: _expandedHelps.contains(attempt.id) ? 0.5 : 0,
+                        duration: context.motionOf(theme.motion.fast),
+                        curve: theme.motion.move,
+                        child: const Icon(FLucideIcons.chevronDown),
+                      ),
                       child: Text(
                         _expandedHelps.contains(attempt.id)
                             ? '收起较早帮助'

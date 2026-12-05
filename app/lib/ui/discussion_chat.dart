@@ -34,7 +34,6 @@ import 'navigation.dart';
 import 'study_plan_setup.dart';
 import 'voice_input_button.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_chip.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 import 'zhixin_menu.dart';
@@ -297,6 +296,7 @@ class DiscussionChatState extends State<DiscussionChat> {
     final id = _highlightedMessageId;
     if (id == null) return;
     final motion = context.zhixin.motion;
+    final duration = context.motionOf(motion.standard);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_search.open || _highlightedMessageId != id) return;
       final target = _messageKeys[id]?.currentContext;
@@ -304,7 +304,7 @@ class DiscussionChatState extends State<DiscussionChat> {
       Scrollable.ensureVisible(
         target,
         alignment: 0.5,
-        duration: motion.standard,
+        duration: duration,
         curve: motion.move,
       );
     });
@@ -395,9 +395,14 @@ class DiscussionChatState extends State<DiscussionChat> {
 
   void _jumpToEnd() {
     final motion = context.zhixin.motion;
+    final duration = context.motionOf(motion.standard);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
-      _scroll.animateTo(0, duration: motion.standard, curve: motion.move);
+      if (duration == Duration.zero) {
+        _scroll.jumpTo(0);
+      } else {
+        _scroll.animateTo(0, duration: duration, curve: motion.move);
+      }
     });
   }
 
@@ -454,8 +459,9 @@ class DiscussionChatState extends State<DiscussionChat> {
           child: Column(
             children: [
               if (record != null) _recordBar(theme, record),
-              if (_search.open)
-                DiscussionSearchBar(
+              ExpandReveal(
+                visible: _search.open,
+                child: DiscussionSearchBar(
                   controller: _search.input,
                   focusNode: _search.focus,
                   query: _search.input.text,
@@ -469,13 +475,18 @@ class DiscussionChatState extends State<DiscussionChat> {
                   onRetry: _search.retry,
                   onClose: _closeSearch,
                 ),
+              ),
               Expanded(
-                child: firstLoad
-                    ? ListSkeleton(
-                        rows: 3,
-                        padding: EdgeInsets.all(theme.space.page),
-                      )
-                    : BuddyTimeline(adapter: _timelineAdapter),
+                child: FadeIn(
+                  trigger: firstLoad,
+                  playOnInit: false,
+                  child: firstLoad
+                      ? ListSkeleton(
+                          rows: 3,
+                          padding: EdgeInsets.all(theme.space.page),
+                        )
+                      : BuddyTimeline(adapter: _timelineAdapter),
+                ),
               ),
               _composer(),
             ],

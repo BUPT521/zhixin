@@ -21,6 +21,7 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
 import 'package:zhixin/domain/models/result.dart';
@@ -197,7 +198,7 @@ Future<void> openMineEntry(WidgetTester tester, String title) async {
   await settle(tester);
   final entry = find.descendant(
     of: find.byType(MinePage),
-    matching: find.widgetWithText(forui.FTile, title),
+    matching: find.widgetWithText(GroupRow, title),
   );
   await tester.scrollUntilVisible(
     entry,

@@ -407,76 +407,85 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               }
             },
           ),
-          if (!codeLogin) ...[
-            SizedBox(height: theme.space.md),
-            forui.FTextField.password(
-              control: .managed(controller: _password),
-              focusNode: _passwordFocus,
-              label: const Text('密码'),
-              hint: register ? '至少 8 位' : null,
-              autofillHints: [
-                register ? AutofillHints.newPassword : AutofillHints.password,
-              ],
-              textInputAction: register ? .next : .done,
-              prefixBuilder: (context, style, obscure, variants) =>
-                  forui.FTextField.prefixIconBuilder(
-                    context,
-                    style,
-                    variants,
-                    const Icon(FLucideIcons.lock),
-                  ),
-              enabled: !busy,
-              onSubmit: (_) =>
-                  register ? _confirmationFocus.requestFocus() : _submit(),
+          ExpandReveal(
+            visible: !codeLogin,
+            child: Padding(
+              padding: EdgeInsets.only(top: theme.space.md),
+              child: forui.FTextField.password(
+                control: .managed(controller: _password),
+                focusNode: _passwordFocus,
+                label: const Text('密码'),
+                hint: register ? '至少 8 位' : null,
+                autofillHints: [
+                  register ? AutofillHints.newPassword : AutofillHints.password,
+                ],
+                textInputAction: register ? .next : .done,
+                prefixBuilder: (context, style, obscure, variants) =>
+                    forui.FTextField.prefixIconBuilder(
+                      context,
+                      style,
+                      variants,
+                      const Icon(FLucideIcons.lock),
+                    ),
+                enabled: !busy,
+                onSubmit: (_) =>
+                    register ? _confirmationFocus.requestFocus() : _submit(),
+              ),
             ),
-          ],
-          if (register) ...[
-            SizedBox(height: theme.space.md),
-            forui.FTextField.password(
-              control: .managed(controller: _confirmation),
-              focusNode: _confirmationFocus,
-              label: const Text('确认密码'),
-              hint: '再输入一次',
-              autofillHints: const [AutofillHints.newPassword],
-              textInputAction: .done,
-              prefixBuilder: (context, style, obscure, variants) =>
-                  forui.FTextField.prefixIconBuilder(
-                    context,
-                    style,
-                    variants,
-                    const Icon(FLucideIcons.lockKeyhole),
-                  ),
-              enabled: !busy,
-              onSubmit: (_) =>
-                  _codeSent ? _codeFocus.requestFocus() : _sendCode(),
+          ),
+          ExpandReveal(
+            visible: register,
+            child: Padding(
+              padding: EdgeInsets.only(top: theme.space.md),
+              child: forui.FTextField.password(
+                control: .managed(controller: _confirmation),
+                focusNode: _confirmationFocus,
+                label: const Text('确认密码'),
+                hint: '再输入一次',
+                autofillHints: const [AutofillHints.newPassword],
+                textInputAction: .done,
+                prefixBuilder: (context, style, obscure, variants) =>
+                    forui.FTextField.prefixIconBuilder(
+                      context,
+                      style,
+                      variants,
+                      const Icon(FLucideIcons.lockKeyhole),
+                    ),
+                enabled: !busy,
+                onSubmit: (_) =>
+                    _codeSent ? _codeFocus.requestFocus() : _sendCode(),
+              ),
             ),
-          ],
-          if (codeStep) ...[
-            SizedBox(height: theme.space.md),
-            forui.FTextField(
-              control: .managed(controller: _code),
-              focusNode: _codeFocus,
-              keyboardType: TextInputType.number,
-              // 与找回密码那一份验证码输入框一致：系统可以从邮件里带出六位数字，
-              // 输入只收数字且最多六位，不必等服务端拒绝。
-              autofillHints: const [AutofillHints.oneTimeCode],
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(6),
-              ],
-              label: const Text('邮件里的六位验证码'),
-              hint: '六位数字',
-              prefixBuilder: (context, style, variants) =>
-                  forui.FTextField.prefixIconBuilder(
-                    context,
-                    style,
-                    variants,
-                    const Icon(FLucideIcons.mailCheck),
-                  ),
-              enabled: !busy,
-              onSubmit: (_) => _submit(),
+          ),
+          ExpandReveal(
+            visible: codeStep,
+            child: Padding(
+              padding: EdgeInsets.only(top: theme.space.md),
+              child: forui.FTextField(
+                control: .managed(controller: _code),
+                focusNode: _codeFocus,
+                keyboardType: TextInputType.number,
+                // 与找回密码那一份验证码输入框一致：系统可以从邮件里带出六位数字，
+                // 输入只收数字且最多六位，不必等服务端拒绝。
+                autofillHints: const [AutofillHints.oneTimeCode],
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(6),
+                ],
+                label: const Text('邮件里的六位验证码'),
+                hint: '六位数字',
+                prefixBuilder: (context, style, variants) =>
+                    forui.FTextField.prefixIconBuilder(
+                      context,
+                      style,
+                      variants,
+                      const Icon(FLucideIcons.mailCheck),
+                    ),
+                enabled: !busy,
+                onSubmit: (_) => _submit(),
+              ),
             ),
-          ],
+          ),
           if (needCode && _notice != null) ...[
             SizedBox(height: theme.space.sm),
             Text(_notice!, style: muted),

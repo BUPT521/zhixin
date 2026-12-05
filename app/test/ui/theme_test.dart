@@ -7,9 +7,10 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
 
-/// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色底是纯白、
+/// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色底是微灰画布、
 /// 深色底是纯黑，底色与表面不带色相，默认主题色是蓝色。
-const _lightPaper = Color(0xFFFFFFFF);
+const _lightPaper = Color(0xFFF5F5F7);
+const _lightCard = Color(0xFFFFFFFF);
 const _darkPaper = Color(0xFF000000);
 const _lightBrand = Color(0xFF2563EB);
 const _darkBrand = Color(0xFF5B9BFF);
@@ -30,11 +31,11 @@ const _blueDarkOnContainer = Color(0xFF7ABBFF);
 /// 换成别的主题色之后仍是同一组色值。
 const _darkInk = Color(0xFFECECEE);
 const _darkMuted = Color(0xFF9D9DA5);
-const _darkCard = Color(0xFF131315);
-const _darkRaised = Color(0xFF1E1E21);
+const _darkCard = Color(0xFF151517);
+const _darkRaised = Color(0xFF1E1E20);
 const _darkSelected = Color(0xFF2F2F2F);
 const _darkCode = Color(0xFF0B0B0D);
-const _darkBorder = Color(0xFF2A2A2E);
+const _darkBorder = Color(0xFF262628);
 const _darkInputBorder = Color(0xFF45454B);
 const _darkError = Color(0xFFFFB4AB);
 const _darkOnError = Color(0xFF690005);
@@ -65,13 +66,13 @@ const _accents = {
 
 /// 换主题色时不该动的颜色角色，深浅各一组。
 const _neutralRoles = [
-  Color(0xFFFFFFFF), // 浅色页面
+  Color(0xFFF5F5F7), // 浅色页面
   Color(0xFFFFFFFF), // 浅色卡片
-  Color(0xFFF4F4F5), // 浅色抬高表面与代码块
+  Color(0xFFEAEAEC), // 浅色抬高表面
   Color(0xFF111111), // 浅色正文
   Color(0xFF6B6B72), // 浅色次要文字
   Color(0xFFC9C9CE), // 浅色输入框描边
-  Color(0xFFE6E6E8), // 浅色卡片描边
+  Color(0xFFE8E8EA), // 浅色卡片描边
   _lightError,
   Color(0xFFFFFFFF), // 压住错误色
 ];
@@ -172,8 +173,9 @@ void main() {
     expect(dark.surface, _darkPaper);
     expect(light.primary, _lightBrand);
     expect(dark.primary, _darkBrand);
-    // 浅色下页面与卡片同为白色，卡片靠描边分开。
-    expect(light.card, light.surface);
+    // 浅色下页面是微灰画布，卡片是纯白，形成自然的层次。
+    expect(light.card, _lightCard);
+    expect(light.card, isNot(light.surface));
     for (final color in [
       light.card,
       dark.card,
@@ -184,7 +186,7 @@ void main() {
     ]) {
       expect(_neutral(color), isTrue, reason: '$color 不该带色相');
     }
-    expect(light.surfaceSelected, _lightPaper);
+    expect(light.surfaceSelected, _lightCard);
     expect(dark.surfaceSelected, _darkSelected);
     // 分段的选中底色在深浅两套里都比轨道亮一档：深色下不会出现一块比轨道
     // 更暗的底，切换时看起来像闪了一下黑。

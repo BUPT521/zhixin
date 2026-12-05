@@ -25,11 +25,14 @@ class ZhixinMotion {
   /// 生成中的三点提示走完一轮的时长；它只在生成期间循环。
   Duration get streaming => const Duration(milliseconds: 900);
 
-  /// 位置与尺寸变化：起步快、收尾慢，停下时不过冲。
-  Curve get move => Curves.easeOutCubic;
+  /// 位置与尺寸变化：起步利落、收尾绵长柔和，停下时不过冲。
+  Curve get move => const Cubic(0.22, 1.0, 0.36, 1.0);
 
-  /// 内容进入。
-  Curve get enter => Curves.easeOut;
+  /// 内容进入：透明度更快建立可读性，末尾平稳落定。
+  Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);
+
+  /// 内容退出与淡出：起步干脆、加速离场，不拖泥带水。
+  Curve get exit => const Cubic(0.4, 0.0, 1.0, 1.0);
 
   /// 新内容进入时自下而上移动的距离。
   double get rise => 6;
@@ -154,11 +157,22 @@ class ZhixinPageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     if (context.reduceMotion) return child;
-    final move = animation.drive(CurveTween(curve: const ZhixinMotion().move));
-    final fade = animation.drive(CurveTween(curve: const ZhixinMotion().enter));
+    const motion = ZhixinMotion();
+    final reversing = animation.status == AnimationStatus.reverse;
+    // 退场时改用翻转后的减速曲线与退场曲线：返回起步立刻响应、收尾柔和，
+    // 透明度干脆淡出，避免直接逆向求值导致退场前慢后猛。
+    final move = animation.drive(
+      CurveTween(curve: reversing ? motion.move.flipped : motion.move),
+    );
+    final fade = animation.drive(
+      CurveTween(curve: reversing ? motion.exit.flipped : motion.enter),
+    );
     return AnimatedBuilder(
       animation: move,
-      child: FadeTransition(opacity: fade, child: child),
+      child: FadeTransition(
+        opacity: fade,
+        child: RepaintBoundary(child: child),
+      ),
       builder: (context, child) => Transform.translate(
         offset: Offset((1 - move.value) * distance, 0),
         child: child,
@@ -239,9 +253,13 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
     vsync: this,
     value: widget.playOnInit ? 0 : 1,
   );
-  late final CurvedAnimation _curved = CurvedAnimation(
+  late final CurvedAnimation _fade = CurvedAnimation(
     parent: _controller,
     curve: const ZhixinMotion().enter,
+  );
+  late final CurvedAnimation _move = CurvedAnimation(
+    parent: _controller,
+    curve: const ZhixinMotion().move,
   );
   bool _started = false;
 
@@ -272,7 +290,8 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
-    _curved.dispose();
+    _move.dispose();
+    _fade.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -280,18 +299,17 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     const motion = ZhixinMotion();
-    final curved = _curved;
     if (widget._sliver) {
-      return SliverFadeTransition(opacity: curved, sliver: widget.child);
+      return SliverFadeTransition(opacity: _fade, sliver: widget.child);
     }
     // 位移只移动这一层；内容放在重绘边界里，动画期间不重画文字与卡片。
     final content = RepaintBoundary(child: widget.child);
-    final fade = FadeTransition(opacity: curved, child: content);
+    final fade = FadeTransition(opacity: _fade, child: content);
     if (!widget.rise) return fade;
     return AnimatedBuilder(
-      animation: curved,
+      animation: _move,
       builder: (context, child) => Transform.translate(
-        offset: Offset(0, (1 - curved.value) * motion.rise),
+        offset: Offset(0, (1 - _move.value) * motion.rise),
         child: child,
       ),
       child: fade,
@@ -338,12 +356,30 @@ class _ExpandRevealState extends State<ExpandReveal>
   late final CurvedAnimation _height = CurvedAnimation(
     parent: _controller,
     curve: const ZhixinMotion().move,
+    // CurvedAnimation 反向直接按 t(1 -> 0) 对 reverseCurve 求值；取 move.flipped
+    // 让收起同样起步立刻响应、末尾柔和归零，避免前慢后猛地撞停。
+    reverseCurve: const ZhixinMotion().move.flipped,
   );
   late final CurvedAnimation _fade = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeIn,
+    curve: const ZhixinMotion().enter,
+    // 收起前 75%（t 从 1 到 0.25）就把透明度落到 0，避免文字在高度压缩到极窄时出现生硬裁剪。
+    reverseCurve: Interval(0.25, 1, curve: const ZhixinMotion().enter.flipped),
   );
   bool _started = false;
+  late bool _mounted = widget.visible;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addStatusListener(_onStatus);
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.visible && _mounted) {
+      setState(() => _mounted = false);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -362,8 +398,10 @@ class _ExpandRevealState extends State<ExpandReveal>
   void _run(bool show) {
     const motion = ZhixinMotion();
     final duration = context.motionOf(motion.standard);
+    if (show) _mounted = true;
     if (duration == Duration.zero) {
       _controller.value = show ? 1 : 0;
+      if (!show) _mounted = false;
       return;
     }
     _controller.duration = duration;
@@ -372,6 +410,7 @@ class _ExpandRevealState extends State<ExpandReveal>
 
   @override
   void dispose() {
+    _controller.removeStatusListener(_onStatus);
     _fade.dispose();
     _height.dispose();
     _controller.dispose();
@@ -380,41 +419,34 @@ class _ExpandRevealState extends State<ExpandReveal>
 
   @override
   Widget build(BuildContext context) {
+    if (!_mounted) {
+      return widget._sliver
+          ? const SliverToBoxAdapter()
+          : const SizedBox.shrink();
+    }
     if (widget._sliver) {
-      return AnimatedBuilder(
-        animation: _controller,
-        child: SliverFadeTransition(
-          opacity: _fade,
-          sliver: SliverIgnorePointer(
-            ignoring: !widget.visible,
-            sliver: widget.child,
-          ),
+      // 每一行从正常高度开始布局，避免展开初期一次构建大量被压缩的行。
+      return SliverFadeTransition(
+        opacity: _fade,
+        sliver: SliverIgnorePointer(
+          ignoring: !widget.visible,
+          sliver: widget.child,
         ),
-        // 每一行从正常高度开始布局，避免展开初期一次构建大量被压缩的行。
-        builder: (context, child) => _controller.isDismissed && !widget.visible
-            ? const SliverToBoxAdapter()
-            : child!,
       );
     }
-    return AnimatedBuilder(
-      animation: _controller,
-      // 收起之后把内容移出树，不再参与布局与语义。
-      builder: (context, _) {
-        if (_controller.value == 0 && !widget.visible) {
-          return const SizedBox.shrink();
-        }
-        // 高度用框架自带的 SizeTransition，透明度用 FadeTransition：两者都
-        // 只改合成与布局，不逐帧重画内容；内容再包一层重绘边界。
-        return FadeTransition(
-          opacity: _fade,
-          child: SizeTransition(
-            sizeFactor: _height,
-            // 与原来的 Align(topCenter) 一致：收起时内容贴着上边被裁掉。
-            alignment: Alignment.topCenter,
-            child: RepaintBoundary(child: widget.child),
-          ),
-        );
-      },
+    // 高度用框架自带的 SizeTransition，透明度用 FadeTransition：两者都
+    // 只改合成与布局，不逐帧重建或重画内容；内容再包一层重绘边界。
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: FadeTransition(
+        opacity: _fade,
+        child: SizeTransition(
+          sizeFactor: _height,
+          // 与原来的 Align(topCenter) 一致：收起时内容贴着上边被裁掉。
+          alignment: Alignment.topCenter,
+          child: RepaintBoundary(child: widget.child),
+        ),
+      ),
     );
   }
 }
@@ -567,6 +599,7 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   /// 播完把滑出去的旧页撤下：它已经移到屏外，语义不该再留在树上。
   void _settle(AnimationStatus status) {
+    if (_dragging) return;
     if (_returning && status == AnimationStatus.dismissed) {
       // 划动没到比例就松了手：退回原位，重新按当前页排版。
       setState(() {
@@ -601,21 +634,23 @@ class _TabSlideStackState extends State<TabSlideStack>
       _controller.value = 1;
       return;
     }
+    _swipeTarget = null;
     _returning = false;
     _dragging = false;
     _dragDx = 0;
     _entering = widget.index;
     _leaving = oldWidget.index;
     _direction = widget.index > oldWidget.index ? 1 : -1;
-    final duration = context.motionOf(const ZhixinMotion().emphasized);
+    const motion = ZhixinMotion();
+    final duration = context.motionOf(motion.emphasized);
     if (duration == Duration.zero) {
       _entering = null;
       _leaving = null;
       _controller.value = 1;
       return;
     }
-    _controller.duration = duration;
-    _controller.forward(from: 0);
+    _controller.value = 0;
+    _controller.animateTo(1, duration: duration, curve: motion.move);
   }
 
   /// 页宽：划动按整幅页宽换算进度。
@@ -646,13 +681,45 @@ class _TabSlideStackState extends State<TabSlideStack>
     if (!_dragging) return;
     _dragDx += details.delta.dx;
     final target = _targetOf(_dragDx);
-    setState(() {
-      _entering = target;
-      if (target != widget.index) _direction = target > widget.index ? 1 : -1;
-    });
+    final nextDirection = target == widget.index
+        ? _direction
+        : (target > widget.index ? 1.0 : -1.0);
+    if (_entering != target || _direction != nextDirection) {
+      setState(() {
+        _entering = target;
+        _direction = nextDirection;
+      });
+    }
+    final width = _pageWidth;
+    if (target == widget.index || width <= 0) {
+      _controller.value = 1;
+    } else {
+      _controller.value = (_dragDx.abs() / width).clamp(0.0, 1.0);
+    }
   }
 
   void _onDragCancel() => _onDragEnd(DragEndDetails());
+
+  /// 按剩余距离与松手速度估算落位时长：快速甩动按速度缩短时长、保持跟手，
+  /// 慢速松手仍留足减速余量；减少动态效果时 [full] 为零，直接返回零时长。
+  static Duration _settleDuration({
+    required double distanceFraction,
+    required double speedPxPerSec,
+    required double width,
+    required Duration full,
+  }) {
+    if (full <= Duration.zero || distanceFraction <= 0) return Duration.zero;
+    final byDistanceMs = full.inMilliseconds * distanceFraction;
+    // 甩动速度够快时用剩余像素除以速度折算，乘上约 1.6 倍补偿减速曲线的尾段。
+    final remainingPx = width * distanceFraction;
+    final bySpeedMs = speedPxPerSec > 0 && width > 0
+        ? (remainingPx / speedPxPerSec) * 1000 * 1.6
+        : byDistanceMs;
+    final targetMs = bySpeedMs < byDistanceMs ? bySpeedMs : byDistanceMs;
+    final minMs = distanceFraction > 0.02 ? 70.0 : 0.0;
+    final clampedMs = targetMs.clamp(minMs, full.inMilliseconds.toDouble());
+    return Duration(milliseconds: clampedMs.round());
+  }
 
   void _onDragEnd(DragEndDetails details) {
     if (!_dragging) return;
@@ -664,39 +731,73 @@ class _TabSlideStackState extends State<TabSlideStack>
     // 划过的比例到了就切过去；比例不够时，同方向划得够快也算。切到更靠右的
     // 一页要手指往左划，所以划动方向与前进方向相反。
     final ahead = target > widget.index ? 1 : -1;
+    final forwardSpeed = -velocity * ahead;
     final commit =
         moving &&
-        (progress >= _commitProgress || -velocity * ahead >= _commitVelocity);
-    setState(() {
-      _dragging = false;
-      _dragDx = 0;
-      if (!moving) {
+        (progress >= _commitProgress || forwardSpeed >= _commitVelocity);
+    if (!moving) {
+      setState(() {
+        _dragging = false;
+        _dragDx = 0;
         _entering = null;
         _leaving = null;
-      }
-    });
-    if (!moving) return;
-    // 退回原处与切过去都从手指停下的进度接着走，不回到起点重来。
-    final full = context.motionOf(const ZhixinMotion().emphasized);
+      });
+      _controller.value = 1;
+      return;
+    }
+    // 退回原处与切过去都从手指停下的进度接着走，且曲线从当前进度平滑起算，
+    // 松手瞬间不跳变。
+    const motion = ZhixinMotion();
+    final full = context.motionOf(motion.emphasized);
     if (commit) {
-      _swipeTarget = target;
-      final remaining = full * (1 - progress);
+      final remaining = _settleDuration(
+        distanceFraction: 1 - progress,
+        speedPxPerSec: forwardSpeed,
+        width: width,
+        full: full,
+      );
+      setState(() {
+        _dragging = false;
+        _dragDx = 0;
+        _swipeTarget = target;
+        if (remaining <= Duration.zero) {
+          _entering = null;
+          _leaving = null;
+        }
+      });
       if (remaining > Duration.zero) {
         _controller.value = progress;
-        _controller.animateTo(1, duration: remaining);
+        _controller.animateTo(1, duration: remaining, curve: motion.move);
+      } else {
+        _controller.value = 1;
       }
       widget.onSwipe?.call(target);
       return;
     }
-    _returning = true;
-    final duration = full * progress;
-    if (duration == Duration.zero) {
-      // 进度归零会触发 dismissed，由 [_settle] 收尾。
-      _controller.value = 0;
+    final duration = _settleDuration(
+      distanceFraction: progress,
+      speedPxPerSec: -forwardSpeed,
+      width: width,
+      full: full,
+    );
+    if (duration <= Duration.zero) {
+      setState(() {
+        _dragging = false;
+        _dragDx = 0;
+        _returning = false;
+        _entering = null;
+        _leaving = null;
+      });
+      _controller.value = 1;
       return;
     }
+    setState(() {
+      _dragging = false;
+      _dragDx = 0;
+      _returning = true;
+    });
     _controller.value = progress;
-    _controller.animateBack(0, duration: duration);
+    _controller.animateBack(0, duration: duration, curve: motion.move);
   }
 
   @override
@@ -707,21 +808,16 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   @override
   Widget build(BuildContext context) {
-    final curve = const ZhixinMotion().move;
     final stack = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final entering = _entering ?? widget.index;
-        // 拖动途中按手指的位移算进度，不套过渡曲线：手指停在哪里，页面就停在
-        // 哪里；到头的页面没有相邻的一页，不跟手，按原位画。
-        final drag = _dragging && entering != widget.index && width > 0
-            ? (_dragDx.abs() / width).clamp(0.0, 1.0)
-            : null;
         return AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
-            final t = drag ?? curve.transform(_controller.value);
+            final t = _controller.value;
             final leaving = _leaving;
+            final sliding = leaving != null && entering != leaving;
             return Stack(
               fit: StackFit.expand,
               children: [
@@ -729,7 +825,9 @@ class _TabSlideStackState extends State<TabSlideStack>
                   _TabLayer(
                     active: i == widget.index,
                     visible: i == entering || i == leaving,
-                    dx: i == entering
+                    dx: !sliding
+                        ? 0
+                        : i == entering
                         ? (1 - t) * width * _direction
                         : i == leaving
                         ? -t * width * _direction
@@ -909,25 +1007,27 @@ class _SlideSwapState extends State<SlideSwap>
             final leaving = _previous;
             final moving = leaving != null && _controller.value < 1;
             final t = curve.transform(_controller.value);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // 两块走同一层结构，只差身份与位移：换内容时旧的那块按 key
-                // 原样留在树上继续画，不重新挂载，订阅与滚动位置都不重来。
-                if (moving)
+            return ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // 两块走同一层结构，只差身份与位移：换内容时旧的那块按 key
+                  // 原样留在树上继续画，不重新挂载，订阅与滚动位置都不重来。
+                  if (moving)
+                    _layer(
+                      identity: _previousIdentity!,
+                      onstage: false,
+                      dx: -t * width * _direction,
+                      child: leaving,
+                    ),
                   _layer(
-                    identity: _previousIdentity!,
-                    onstage: false,
-                    dx: -t * width * _direction,
-                    child: leaving,
+                    identity: widget.identity,
+                    onstage: true,
+                    dx: (moving ? 1 - t : 0) * width * _direction,
+                    child: widget.child,
                   ),
-                _layer(
-                  identity: widget.identity,
-                  onstage: true,
-                  dx: (moving ? 1 - t : 0) * width * _direction,
-                  child: widget.child,
-                ),
-              ],
+                ],
+              ),
             );
           },
         );

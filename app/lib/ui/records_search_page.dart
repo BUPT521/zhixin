@@ -555,7 +555,18 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
                 ),
                 child: InlineNotice(message: _notice!),
               ),
-            Expanded(child: _resultsArea(theme)),
+            Expanded(
+              child: FadeIn(
+                trigger: (
+                  state.isLoading && state.page == null,
+                  state.isFailed,
+                  state.page == null,
+                  state.items.isEmpty,
+                ),
+                playOnInit: false,
+                child: _resultsArea(theme),
+              ),
+            ),
           ],
         ),
       ),

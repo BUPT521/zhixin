@@ -424,19 +424,24 @@ class _OnboardingPageState extends State<OnboardingPage> {
           theme.space.page,
           theme.space.sm,
         ),
-        child: Row(
-          children: [
-            if (stage != OnboardingStage.login)
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _busy ? null : _back,
-                prefix: const Icon(FLucideIcons.chevronLeft),
-                child: const Text('上一步'),
-              ),
-            const Spacer(),
-            forward,
-          ],
+        child: FadeIn(
+          trigger: stage,
+          playOnInit: false,
+          rise: false,
+          child: Row(
+            children: [
+              if (stage != OnboardingStage.login)
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _busy ? null : _back,
+                  prefix: const Icon(FLucideIcons.chevronLeft),
+                  child: const Text('上一步'),
+                ),
+              const Spacer(),
+              forward,
+            ],
+          ),
         ),
       ),
     );

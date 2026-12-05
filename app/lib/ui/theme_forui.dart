@@ -104,6 +104,13 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
           typography: typography,
           touch: true,
         ).copyWith(
+          decoration: colors.brightness == Brightness.light
+              ? forui.DecorationDelta.shapeDelta(
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: style.borderRadius.lg,
+                  ),
+                )
+              : null,
           titleTextStyle: forui.TextStyleDelta.value(text.titleMedium),
           subtitleTextStyle: forui.TextStyleDelta.value(text.bodySmall),
         ),
@@ -147,13 +154,14 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
 
 // 手指刚落下时先显示底色，前 56 毫秒保持原尺寸，给列表滚动留出识别时间。
 // Forui 只缩放绘制内容，大卡片最长边最多缩小 4 个逻辑像素。
-const _pressFeedback = forui.FTappableStyleDelta.delta(
+final _pressFeedback = forui.FTappableStyleDelta.delta(
   pressedEnterDuration: Duration.zero,
-  pressedExitDuration: Duration(milliseconds: 60),
+  pressedExitDuration: const Duration(milliseconds: 60),
   motion: forui.FTappableMotion(
-    bounceDownDuration: Duration(milliseconds: 140),
-    bounceUpDuration: Duration(milliseconds: 110),
-    bounceDownCurve: Interval(0.4, 1, curve: Curves.easeOutCubic),
+    bounceDownDuration: const Duration(milliseconds: 140),
+    bounceUpDuration: const Duration(milliseconds: 110),
+    bounceDownCurve: Interval(0.4, 1, curve: const ZhixinMotion().move),
+    bounceUpCurve: const ZhixinMotion().move,
     bounceFloor: 4,
   ),
 );
@@ -332,6 +340,7 @@ forui.FTextFieldSizeStyles _textFieldStyles(
   forui.FTextFieldStyle fixed(forui.FTextFieldStyle field) => field.copyWith(
     // 输入框与按钮同高，三种尺寸都取这一档；内边距与文字仍在它里面居中。
     constraints: const BoxConstraints(minHeight: ZhixinSpace.controlHeight),
+    color: forui.FVariants.all(colors.card),
     border: forui.FVariants(
       border(zhixin.outline),
       variants: {
@@ -410,8 +419,20 @@ forui.FTileStyles _tileStyles(
     vertical: space.md,
   );
 
+  final light = colors.brightness == Brightness.light;
   final pressFeedback = _tilePressFeedback(colors.muted);
   forui.FTileStyle fixed(forui.FTileStyle tile) => pressFeedback(tile).copyWith(
+    contentDecoration: light
+        ? .delta([
+            .all(
+              .shapeDelta(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: style.borderRadius.lg,
+                ),
+              ),
+            ),
+          ])
+        : null,
     contentStyle: tile.contentStyle.copyWith(
       titleTextStyle: forui.FVariants.all(
         text.titleSmall.copyWith(color: colors.foreground),
@@ -462,23 +483,24 @@ forui.FBottomNavigationBarStyle _navigationBarStyle(
   forui.FStyle style,
   ZhixinTextStyles text,
 ) {
-  final base = forui.FBottomNavigationBarStyle.inherit(
-    colors: colors,
-    typography: typography,
-    style: style,
-  );
   return forui.FBottomNavigationBarStyle(
-    decoration: base.decoration,
+    decoration: BoxDecoration(
+      color: colors.card,
+      border: Border(
+        top: BorderSide(color: colors.border, width: style.borderWidth),
+      ),
+    ),
     itemStyle: forui.FBottomNavigationBarItemStyle(
       // 图标颜色由页面按当前栏给（选中的是正文色、其余是次要文字色），这里只定文字。
       iconStyle: forui.FVariants.all(
         IconThemeData(color: colors.mutedForeground),
       ),
       textStyle: forui.FVariants(
-        text.labelSmall.copyWith(color: colors.mutedForeground),
+        text.labelMedium.copyWith(color: colors.mutedForeground),
         variants: {
-          [forui.FTappableVariant.selected]: text.labelSmall.copyWith(
+          [forui.FTappableVariant.selected]: text.labelMedium.copyWith(
             color: colors.primary,
+            fontWeight: FontWeight.w600,
           ),
         },
       ),

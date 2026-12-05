@@ -57,49 +57,53 @@ class _StudyPlanListPageState extends State<StudyPlanListPage> {
           setState(() => _error = message);
         },
         builder: (context, plans, loading) {
-          if (plans == null && _error == null && loading) {
-            return ListSkeleton(rows: 3, padding: theme.space.pageInsets());
-          }
-          return PageWidth(
-            child: ListView(
-              padding: theme.space.pageInsets(),
-              children: [
-                if (_error case final message?)
-                  InlineNotice(message: message, onRetry: _retry),
-                if (plans?.isEmpty ?? false)
-                  EmptyState(
-                    icon: FLucideIcons.route,
-                    title: '还没有学习计划',
-                    description: '从材料的指定页开始，按步骤保存学习进度。',
-                    action: forui.FButton(
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () {
-                        Navigator.of(context).pop();
-                        widget.onOpenMaterials();
-                      },
-                      child: const Text('选择学习材料'),
+          final waiting = plans == null && _error == null && loading;
+          return FadeIn(
+            trigger: waiting,
+            playOnInit: false,
+            child: waiting
+                ? ListSkeleton(rows: 3, padding: theme.space.pageInsets())
+                : PageWidth(
+                    child: ListView(
+                      padding: theme.space.pageInsets(),
+                      children: [
+                        if (_error case final message?)
+                          InlineNotice(message: message, onRetry: _retry),
+                        if (plans?.isEmpty ?? false)
+                          EmptyState(
+                            icon: FLucideIcons.route,
+                            title: '还没有学习计划',
+                            description: '从材料的指定页开始，按步骤保存学习进度。',
+                            action: forui.FButton(
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () {
+                                Navigator.of(context).pop();
+                                widget.onOpenMaterials();
+                              },
+                              child: const Text('选择学习材料'),
+                            ),
+                          ),
+                        for (final plan in plans ?? const <StudyPlan>[])
+                          Padding(
+                            padding: EdgeInsets.only(bottom: theme.space.sm),
+                            child: forui.FTile(
+                              prefix: const LeadingIcon(FLucideIcons.route),
+                              title: Text(plan.title),
+                              subtitle: Text(
+                                [
+                                  plan.statusLabel,
+                                  plan.progressLabel,
+                                  if (plan.nextStepTitle case final step?
+                                      when plan.open)
+                                    '下一步：$step',
+                                ].join(' · '),
+                              ),
+                              onPress: () => openStudyPlan(context, plan.id),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                for (final plan in plans ?? const <StudyPlan>[])
-                  Padding(
-                    padding: EdgeInsets.only(bottom: theme.space.sm),
-                    child: forui.FTile(
-                      prefix: const LeadingIcon(FLucideIcons.route),
-                      title: Text(plan.title),
-                      subtitle: Text(
-                        [
-                          plan.statusLabel,
-                          plan.progressLabel,
-                          if (plan.nextStepTitle case final step?
-                              when plan.open)
-                            '下一步：$step',
-                        ].join(' · '),
-                      ),
-                      onPress: () => openStudyPlan(context, plan.id),
-                    ),
-                  ),
-              ],
-            ),
           );
         },
       ),

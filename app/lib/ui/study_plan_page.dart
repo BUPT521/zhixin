@@ -266,25 +266,33 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       onError: _onReadError,
       builder: (context, data, loading) {
         final screen = data ?? _screen;
-        if (screen != null) return _planBody(context, screen);
         final theme = context.zhixin;
         // 首读、找不到与读取失败都带同一条标题栏，读完标题不变，页面不跳。
-        return DetailScaffold(
-          header: const ZhixinHeader(title: Text('系统学习'), showBack: true),
-          child: _readFailed
-              ? Padding(
-                  padding: theme.space.pageInsets(),
-                  child: InlineNotice(
-                    message: _notice ?? '暂时无法读取这份学习计划。',
-                    onRetry: _retryRead,
+        return FadeIn(
+          trigger: screen == null,
+          playOnInit: false,
+          child: screen != null
+              ? _planBody(context, screen)
+              : DetailScaffold(
+                  header: const ZhixinHeader(
+                    title: Text('系统学习'),
+                    showBack: true,
                   ),
-                )
-              : loading
-              ? Padding(
-                  padding: theme.space.pageInsets(),
-                  child: const ListSkeleton(rows: 3),
-                )
-              : _notFound(theme),
+                  child: _readFailed
+                      ? Padding(
+                          padding: theme.space.pageInsets(),
+                          child: InlineNotice(
+                            message: _notice ?? '暂时无法读取这份学习计划。',
+                            onRetry: _retryRead,
+                          ),
+                        )
+                      : loading
+                      ? Padding(
+                          padding: theme.space.pageInsets(),
+                          child: const ListSkeleton(rows: 3),
+                        )
+                      : _notFound(theme),
+                ),
         );
       },
     );

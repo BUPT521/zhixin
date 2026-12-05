@@ -247,6 +247,7 @@ void main() {
     await tester.enterText(findField, '导数');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await pumpUntil(tester, find.text('第 1 处 / 共 4 处'));
+    await settle(tester);
 
     // 命中处有可见的高亮：正文按命中位置切成带底色的片段。
     final highlighted = tester
