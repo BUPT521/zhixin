@@ -360,13 +360,14 @@ void main() {
     expect((await rig.engine.refs(rig.raw)).single.name.runes.length, 30);
   });
 
-  test('删除命名版本只删固化后的检查点', () async {
+  test('删除命名版本后，裁剪过的命名提交仍能按保留下来的检查点重建', () async {
     final clock = MutableTestClock(DateTime(2026, 1, 1, 9));
     final rig = await openTestRig(engine: RevisionEngine(clock: clock.call));
     addTearDown(rig.close);
     await addMemory(rig, '第一');
     await addMemory(rig, '第二');
     final namedCommit = await rig.engine.headId(rig.raw);
+    final namedProjection = await rig.engine.projectionAt(rig.raw, namedCommit);
     await rig.engine.nameCommit(rig.raw, namedCommit, name: '命名版本');
     final before = await countCheckpoints(rig.raw);
     // 还没固化时删除名称，检查点不动。
@@ -389,8 +390,26 @@ void main() {
     }
     await rig.engine.prune(rig.raw, retentionDays: 5, maxBytes: 1);
     expect(await countCheckpoints(rig.raw, kind: 'named'), 1);
+
+    // 下界之前的命名提交靠这份检查点才能重建：删名字时保留它并改标成 trimmed，
+    // 历史里继续列着的这条提交因此仍然可以查看、比较与恢复。
     await rig.engine.deleteName(rig.raw, '命名版本');
     expect(await countCheckpoints(rig.raw, kind: 'named'), 0);
+    expect(await countCheckpoints(rig.raw), before + 1);
+    expect(
+      await rig.engine.projectionAt(rig.raw, namedCommit),
+      namedProjection,
+    );
+
+    // 下一次裁剪跨过这条提交时，提交行与改标后的检查点一起删除。
+    clock.advance(const Duration(days: 10));
+    await rig.engine.prune(rig.raw, retentionDays: 5, maxBytes: 1);
+    expect(await commitIds(rig.raw), isNot(contains(namedCommit)));
+    final checkpointsAtCommit = await rig.raw.rawQuery(
+      'SELECT COUNT(*) AS count FROM revision_checkpoint WHERE commit_id = ?',
+      [namedCommit],
+    );
+    expect(checkpointsAtCommit.first['count'], 0);
   });
 
   test('最近保留天数内的提交全部保留，更早的按字节预算保留', () async {

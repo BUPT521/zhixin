@@ -193,11 +193,12 @@ mixin RevisionMaintenanceMixin {
     });
   }
 
-  /// 删除命名版本：去掉名称，只给它独占的 `named` 检查点；留下墓碑。
+  /// 删除命名版本：去掉名称，只处理它独占的 `named` 检查点；留下墓碑。
   ///
   /// 墓碑让别的设备也删掉这个名字，推送成功之后由同步层删行。检查点只在这个
-  /// 命名提交已经固化、且没有别的名字指向它时删除；删检查点时连同它的附件引用
-  /// 行一起删，否则引用表会留下没有主人的行。
+  /// 命名提交已经固化、且没有别的名字指向它时处理：提交还在裁剪下界之后时删除，
+  /// 连同它的附件引用行一起删，否则引用表会留下没有主人的行；提交已经落到下界
+  /// 之前时保留，改标成 `trimmed` 作为这条提交的重建起点（见下方注释）。
   Future<void> deleteName(RawDatabase db, String name) async {
     final normalized = normalizeRefName(name);
     await db.transaction((txn) async {
@@ -235,8 +236,36 @@ mixin RevisionMaintenanceMixin {
         where: 'kind = ? AND commit_id = ?',
         whereArgs: ['named', commitId],
       );
+      // 裁剪已经跨过这条提交时，它的变更明细随下界前的历史一起删掉了，这份命名
+      // 检查点是它唯一的重建起点。删除名字不能连它一起删，否则历史里仍然列着这条
+      // 提交，查看、比较与恢复却都会报“之前没有可用检查点”。保留下来的检查点改成
+      // `trimmed`：它不再受命名检查点的保护，下一次裁剪跨过这条提交时会连同提交行
+      // 一起删除，不会长期占用空间。
+      final trimmedRows = await selectRows(
+        txn,
+        'revision_checkpoint',
+        columns: ['commit_id'],
+        where: 'kind = ?',
+        whereArgs: ['trimmed'],
+        orderBy: 'commit_id DESC',
+        limit: 1,
+      );
+      final trimmedFrom = trimmedRows.isEmpty
+          ? null
+          : trimmedRows.first['commit_id'] as int?;
+      final keepAsBaseline = trimmedFrom != null && commitId < trimmedFrom;
       for (final checkpoint in checkpoints) {
         final id = checkpoint['id']! as int;
+        if (keepAsBaseline) {
+          await updateRow(
+            txn,
+            'revision_checkpoint',
+            {'kind': 'trimmed'},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+          continue;
+        }
         await deleteRows(
           txn,
           'revision_asset_ref',
