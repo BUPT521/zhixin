@@ -38,21 +38,28 @@ val commitFromFile =
 val buildCommit = commitFromScript.ifEmpty { commitFromFile }
 
 if (buildCommit.isNotEmpty()) {
-    // flutter 把全部 --dart-define 编成 base64 的 JSON 数组，经 -Pdart-defines 交给 Gradle；
-    // 项目属性只读，这里写同名的扩展属性把它换成并上提交编号的数组，原有的定义一条不动。
+    // flutter 3.50 起把每条 --dart-define 各自编成 base64、再用逗号连成一串；更早的
+    // 版本把整份 JSON 数组编成一个 base64。两种都先解开，再按逗号分隔的写法写回，
+    // 因为 Dart 侧按逗号拆分后逐条解码，写回整份 base64 会被当成一条定义。
+    val raw = providers.gradleProperty("dart-defines").orNull?.takeIf { it.isNotEmpty() }
+    val decoded =
+        raw?.split(',')
+            ?.map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+            .orEmpty()
     val existing =
-        providers.gradleProperty("dart-defines").orNull?.takeIf { it.isNotEmpty() }
-            ?.let {
-                (groovy.json.JsonSlurper()
-                    .parseText(String(Base64.getDecoder().decode(it), Charsets.UTF_8)) as List<*>)
-                    .map { entry -> entry.toString() }
-            }.orEmpty()
+        if (decoded.size == 1 && decoded.first().trimStart().startsWith("[")) {
+            (groovy.json.JsonSlurper().parseText(decoded.first()) as List<*>)
+                .map { entry -> entry.toString() }
+        } else {
+            decoded
+        }
     val merged =
         existing.filterNot { it.startsWith("ZHIXIN_COMMIT=") } + "ZHIXIN_COMMIT=$buildCommit"
     project.ext.set(
         "dart-defines",
-        Base64.getEncoder()
-            .encodeToString(groovy.json.JsonOutput.toJson(merged).toByteArray(Charsets.UTF_8)),
+        merged.joinToString(",") {
+            Base64.getEncoder().encodeToString(it.toByteArray(Charsets.UTF_8))
+        },
     )
     logger.lifecycle("调试包提交编号：$buildCommit")
 }
