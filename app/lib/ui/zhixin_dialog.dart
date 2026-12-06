@@ -1,6 +1,14 @@
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show
+        CupertinoActionSheet,
+        CupertinoActionSheetAction,
+        showCupertinoModalPopup;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
+import 'haptics.dart';
 import 'theme.dart';
 
 /// 弹出一个 Forui 对话框。
@@ -65,8 +73,9 @@ Future<T?> showZhixinAlert<T>({
 
 /// 一次是否继续的确认：取消固定为幽灵按钮，确认按 [destructive] 选择样式。
 ///
-/// 返回 true 表示用户点了确认；关闭对话框或点取消都返回 false。输入型对话框
-/// 仍直接使用 [showZhixinAlert]。
+/// iOS 平台的破坏性确认走底部 [CupertinoActionSheet]（红字警示 + 底部独立取消），
+/// Android 与桌面端走居中 [FDialog]。返回 true 表示用户点了确认；关闭对话框或点
+/// 取消都返回 false。输入型对话框仍直接使用 [showZhixinAlert]。
 Future<bool> confirmZhixin({
   required BuildContext context,
   required String title,
@@ -74,6 +83,31 @@ Future<bool> confirmZhixin({
   String confirmLabel = '确定',
   bool destructive = false,
 }) async {
+  if (destructive) {
+    ZhixinHaptics.warning();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final result = await showCupertinoModalPopup<bool>(
+        context: context,
+        builder: (context) => CupertinoActionSheet(
+          title: Text(title),
+          message: content,
+          actions: [
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(confirmLabel),
+            ),
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+        ),
+      );
+      return result ?? false;
+    }
+  }
   final result = await showZhixinAlert<bool>(
     context: context,
     title: title,

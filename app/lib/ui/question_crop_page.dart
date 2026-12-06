@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'failure_feedback.dart';
+import 'haptics.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
@@ -91,6 +92,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
 
   Future<void> _confirm() async {
     if (_bytes == null || _saving) return;
+    ZhixinHaptics.light();
     setState(() => _saving = true);
     _controller.crop();
   }
@@ -187,14 +189,17 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
                 theme.space.page,
                 theme.space.md,
               ),
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: theme.colors.card,
-                  borderRadius: theme.radius.card,
-                  border: Border.all(color: theme.colors.outlineVariant),
+              child: ZhixinHero(
+                tag: ZhixinHeroTags.image(widget.sourcePath),
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: theme.colors.card,
+                    borderRadius: theme.radius.card,
+                    border: Border.all(color: theme.colors.outlineVariant),
+                  ),
+                  child: _stage(theme),
                 ),
-                child: _stage(theme),
               ),
             ),
           ),

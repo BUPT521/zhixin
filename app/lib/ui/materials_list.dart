@@ -450,10 +450,13 @@ class MaterialListState extends State<MaterialList> {
       padding: EdgeInsets.only(top: theme.space.tight),
       child: forui.FTile(
         prefix: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
-        title: Text(
-          material.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+        title: ZhixinHero(
+          tag: ZhixinHeroTags.materialTitle(material.id),
+          child: Text(
+            material.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

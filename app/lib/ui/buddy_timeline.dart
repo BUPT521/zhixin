@@ -170,6 +170,8 @@ class BuddyTimeline extends StatelessWidget {
       controller: adapter.controller,
       // 倒序列表把最新一条放在偏移 0，打开长讨论时直接落在底部。
       reverse: true,
+      // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       // 查找时要跳到屏幕外的消息：把列表整列建出来，定位键才有可用的上下文。
       scrollCacheExtent: adapter.revealAll
           ? const ScrollCacheExtent.pixels(_revealAllCacheExtent)

@@ -15,6 +15,7 @@ import 'memory_actions.dart';
 import 'navigation.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 
 /// 记忆：搭子记得什么，可改、可删、可补一条。
@@ -239,7 +240,43 @@ class _MemoryPageState extends State<MemoryPage> {
     final scope = memoryScopeOf(scopeLabels, memory.scope);
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('memory-row-${memory.id}'),
+        previewTitle: memory.content,
+        previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
+        leadingSwipe: ZhixinSwipeAction(
+          label: expired ? '恢复' : '修改',
+          icon: expired ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
+          onTriggered: () => expired
+              ? restoreMemory(context, memory)
+              : editMemory(context, memory),
+        ),
+        trailingSwipe: ZhixinSwipeAction(
+          label: '删除',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onTriggered: () => deleteMemory(context, memory, scopeLabels),
+        ),
+        contextActions: [
+          if (expired)
+            ZhixinContextAction(
+              label: '恢复（延长有效期）',
+              icon: FLucideIcons.rotateCcw,
+              onSelected: () => restoreMemory(context, memory),
+            ),
+          ZhixinContextAction(
+            label: '修改',
+            icon: FLucideIcons.pencil,
+            onSelected: () => editMemory(context, memory),
+          ),
+          ZhixinContextAction(
+            label: '删除',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onSelected: () => deleteMemory(context, memory, scopeLabels),
+          ),
+        ],
+        child: forui.FTile(
         title: Text(memory.content),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -280,6 +317,7 @@ class _MemoryPageState extends State<MemoryPage> {
               onSelected: () => deleteMemory(context, memory, scopeLabels),
             ),
           ],
+        ),
         ),
       ),
     );

@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +13,7 @@ import '../application/prefetch_service.dart';
 import '../application/update_check_service.dart';
 import '../platform/share_intake_channel.dart';
 import 'copy.dart';
+import 'haptics.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
@@ -19,6 +23,7 @@ import 'share_intake_sheet.dart';
 import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
+import 'zhixin_sheet.dart';
 
 /// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
 /// 入口都收在“我的”里。
@@ -226,6 +231,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _open(int index) {
     if (!mounted || _index.value == index) return;
+    ZhixinHaptics.selection();
     _index.value = index;
   }
 
@@ -261,22 +267,29 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: _index,
-      builder: (context, index, _) => forui.FScaffold(
-        footer: _BottomBar(index: index, onChange: _open),
-        // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
-        // 状态不随切换重建。左右划动切到相邻的一栏，指哪一栏就交给 [_open]。
-        child: TabSlideStack(
-          index: index,
-          onSwipe: _open,
-          children: _pages ?? const [],
+    // iOS 端关闭整页左右滑切底栏，把边缘右滑返回与列表行滑动手势留给系统习惯；
+    // Android 等其余平台保留左右划动切栏。
+    final swipeTabs = defaultTargetPlatform != TargetPlatform.iOS;
+    return ZhixinSheetBackdrop(
+      child: ValueListenableBuilder<int>(
+        valueListenable: _index,
+        builder: (context, index, _) => forui.FScaffold(
+          footer: _BottomBar(index: index, onChange: _open),
+          // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
+          // 状态不随切换重建。
+          child: TabSlideStack(
+            index: index,
+            onSwipe: swipeTabs ? _open : null,
+            children: _pages ?? const [],
+          ),
         ),
       ),
     );
   }
 }
 
+/// iOS 风格半透明毛玻璃底栏：
+/// 顶部 0.5pt 发丝分隔线 + 背景高斯模糊 + 选中态颜色过渡与轻量弹簧微弹反馈。
 class _BottomBar extends StatelessWidget {
   const _BottomBar({required this.index, required this.onChange});
 
@@ -286,8 +299,9 @@ class _BottomBar extends StatelessWidget {
     (FLucideIcons.calendarClock, tabPlan),
     (FLucideIcons.circleUserRound, tabMine),
   ];
-  static const _itemPadding = 5.0;
-  static const _iconHeight = 20.0;
+  static const _itemPadding = 4.0;
+  static const _iconSize = 22.0;
+  static const _blurSigma = 20.0;
 
   final int index;
   final ValueChanged<int> onChange;
@@ -295,70 +309,124 @@ class _BottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    // 没有胶囊指示块：图标区 20 高，上下各留一档 tight，选中只换主色。
-    // 左右与页面同一档边距，四个标签与上面的内容区两端对齐。
+    final light =
+        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final reduceMotion = context.reduceMotion;
+    final barColor = reduceMotion
+        ? theme.colors.card
+        : theme.colors.card.withValues(alpha: light ? 0.84 : 0.78);
+    // 左右与页面同一档边距，四个标签与上面的内容区两端对齐；无胶囊指示块，
+    // 贴合 iOS Tab Bar 的简洁比例。
     final barPadding = EdgeInsets.symmetric(
       horizontal: ZhixinSpace.pageInset,
       vertical: theme.space.tight,
     );
-    return RepaintBoundary(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colors.card,
-          border: Border(top: BorderSide(color: theme.colors.outlineVariant)),
+    final barContent = DecoratedBox(
+      decoration: BoxDecoration(
+        color: barColor,
+        border: Border(
+          top: BorderSide(
+            color: theme.colors.outlineVariant.withValues(
+              alpha: light ? 0.85 : 0.7,
+            ),
+            width: 0.5,
+          ),
         ),
-        child: SafeArea(
-          top: false,
-          bottom: false,
-          child: forui.FBottomNavigationBar(
-            index: index,
-            onChange: onChange,
-            style: .delta(
-              decoration: const .value(BoxDecoration()),
-              padding: .value(barPadding),
-              itemStyle: .delta(
-                padding: const .value(EdgeInsets.all(_itemPadding)),
-                // 文字色与字重都在主题里配好，这里只定间距与按下动效。
-                spacing: theme.space.xs,
-                tappableStyle: const .delta(
-                  motion: .delta(
-                    bounceTween: forui.FTappableMotion.noBounceTween,
-                  ),
+      ),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: forui.FBottomNavigationBar(
+          index: index,
+          onChange: onChange,
+          style: .delta(
+            decoration: const .value(BoxDecoration()),
+            padding: .value(barPadding),
+            itemStyle: .delta(
+              padding: const .value(EdgeInsets.all(_itemPadding)),
+              // 文字色与字重都在主题里配好，这里只定间距与按下动效。
+              spacing: theme.space.xs,
+              tappableStyle: const .delta(
+                motion: .delta(
+                  bounceTween: forui.FTappableMotion.noBounceTween,
                 ),
               ),
             ),
-            children: [
-              for (final (i, (icon, label)) in _items.indexed)
-                forui.FBottomNavigationBarItem(
-                  icon: SizedBox(
-                    height: _iconHeight,
-                    child: TweenAnimationBuilder<Color?>(
-                      tween: ColorTween(
-                        end: i == index
-                            ? theme.colors.primary
-                            : theme.colors.onSurfaceVariant,
-                      ),
-                      duration: context.motionOf(theme.motion.fast),
-                      curve: theme.motion.move,
-                      builder: (context, color, _) =>
-                          Icon(icon, size: 20, color: color),
-                    ),
-                  ),
-                  label: TweenAnimationBuilder<Color?>(
-                    tween: ColorTween(
-                      end: i == index
-                          ? theme.colors.primary
-                          : theme.colors.onSurfaceVariant,
-                    ),
-                    duration: context.motionOf(theme.motion.fast),
-                    curve: theme.motion.move,
-                    builder: (context, color, _) =>
-                        Text(label, style: TextStyle(color: color)),
+          ),
+          children: [
+            for (final (i, (icon, label)) in _items.indexed)
+              forui.FBottomNavigationBarItem(
+                icon: SizedBox(
+                  height: _iconSize,
+                  child: _TabBarIcon(
+                    icon: icon,
+                    selected: i == index,
+                    activeColor: theme.colors.primary,
+                    inactiveColor: theme.colors.onSurfaceVariant,
                   ),
                 ),
-            ],
-          ),
+                label: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(
+                    end: i == index
+                        ? theme.colors.primary
+                        : theme.colors.onSurfaceVariant,
+                  ),
+                  duration: context.motionOf(theme.motion.fast),
+                  curve: theme.motion.move,
+                  builder: (context, color, _) =>
+                      Text(label, style: TextStyle(color: color)),
+                ),
+              ),
+          ],
         ),
+      ),
+    );
+    return RepaintBoundary(
+      child: reduceMotion
+          ? barContent
+          : ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(
+                  sigmaX: _blurSigma,
+                  sigmaY: _blurSigma,
+                ),
+                child: barContent,
+              ),
+            ),
+    );
+  }
+}
+
+/// 底栏图标：颜色随选中态平滑过渡，选中瞬间附带克制的弹簧微弹缩放。
+class _TabBarIcon extends StatelessWidget {
+  const _TabBarIcon({
+    required this.icon,
+    required this.selected,
+    required this.activeColor,
+    required this.inactiveColor,
+  });
+
+  final IconData icon;
+  final bool selected;
+  final Color activeColor;
+  final Color inactiveColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final targetColor = selected ? activeColor : inactiveColor;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 1.0, end: selected ? 1.0 : 0.94),
+      duration: context.motionOf(theme.motion.spring),
+      curve: theme.motion.springSnappy,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: TweenAnimationBuilder<Color?>(
+        tween: ColorTween(end: targetColor),
+        duration: context.motionOf(theme.motion.fast),
+        curve: theme.motion.move,
+        builder: (context, color, _) =>
+            Icon(icon, size: _BottomBar._iconSize, color: color),
       ),
     );
   }

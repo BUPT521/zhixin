@@ -31,6 +31,7 @@ import 'workspace_widgets.dart';
 import 'zhixin_chip.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 import 'zhixin_segmented.dart';
 import 'zhixin_toast.dart';
@@ -909,7 +910,56 @@ class _RecordsPageState extends State<RecordsPage>
     final active = hasDraft || record.open;
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('record-row-${record.id}'),
+        previewTitle: title,
+        previewSubtitle: footer,
+        leadingSwipe: ZhixinSwipeAction(
+          label: question != null ? (hasDraft ? '继续作答' : '去作答') : '打开讨论',
+          icon: question != null
+              ? FLucideIcons.notebookPen
+              : FLucideIcons.messageCircle,
+          onTriggered: () => question != null
+              ? _openLearning(record.id)
+              : _openDiscussion(record.id),
+        ),
+        trailingSwipe: ZhixinSwipeAction(
+          label: '清空',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onTriggered: () => _clear(record),
+        ),
+        contextActions: [
+          if (question != null)
+            ZhixinContextAction(
+              label: hasDraft ? '继续作答' : '去作答',
+              icon: FLucideIcons.notebookPen,
+              onSelected: () => _openLearning(record.id),
+            ),
+          if (question != null && !hasDraft && attempt?.submitted == true)
+            ZhixinContextAction(
+              label: '复查（先不看上次）',
+              icon: FLucideIcons.rotateCcw,
+              onSelected: () => _openLearningRedo(record.id),
+            ),
+          ZhixinContextAction(
+            label: '打开讨论',
+            icon: FLucideIcons.messageCircle,
+            onSelected: () => _openDiscussion(record.id),
+          ),
+          ZhixinContextAction(
+            label: '改归属',
+            icon: FLucideIcons.folderInput,
+            onSelected: () => _changeGoal(record),
+          ),
+          ZhixinContextAction(
+            label: '清空记录',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onSelected: () => _clear(record),
+          ),
+        ],
+        child: forui.FTile(
         prefix: LeadingIcon(
           question != null
               ? FLucideIcons.notebookPen
@@ -1034,6 +1084,7 @@ class _RecordsPageState extends State<RecordsPage>
         onPress: () => question != null
             ? _openLearning(record.id)
             : _openDiscussion(record.id),
+        ),
       ),
     );
   }

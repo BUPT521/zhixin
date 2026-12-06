@@ -3,6 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'zhixin_header.dart';
 
 /// 三栏与详情页共用的内容宽度：手机上铺满，平板与横屏上按页面宽度居中。
 ///
@@ -25,6 +26,58 @@ class PageWidth extends StatelessWidget {
   }
 }
 
+/// 监听内容区垂直滚动偏移并驱动 [ZhixinHeader] 折叠与毛玻璃效果的公共骨架。
+class _ScrollTrackedScaffold extends StatefulWidget {
+  const _ScrollTrackedScaffold({
+    this.header,
+    required this.child,
+    this.resizeToAvoidBottomInset = true,
+  });
+
+  final Widget? header;
+  final Widget child;
+  final bool resizeToAvoidBottomInset;
+
+  @override
+  State<_ScrollTrackedScaffold> createState() => _ScrollTrackedScaffoldState();
+}
+
+class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold> {
+  static const double _collapseDistance = 40.0;
+  final ValueNotifier<double> _scrollProgress = ValueNotifier<double>(0.0);
+
+  @override
+  void dispose() {
+    _scrollProgress.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final next = (notification.metrics.pixels / _collapseDistance).clamp(
+      0.0,
+      1.0,
+    );
+    if ((next - _scrollProgress.value).abs() > 0.005) {
+      _scrollProgress.value = next;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => ZhixinHeaderScrollScope(
+    progress: _scrollProgress,
+    child: forui.FScaffold(
+      header: widget.header,
+      resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: widget.child,
+      ),
+    ),
+  );
+}
+
 /// 详情页内容与三栏采用相同的最大宽度。
 class DetailScaffold extends StatelessWidget {
   const DetailScaffold({super.key, this.header, required this.child});
@@ -33,7 +86,7 @@ class DetailScaffold extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => forui.FScaffold(
+  Widget build(BuildContext context) => _ScrollTrackedScaffold(
     header: header,
     child: SafeArea(top: false, child: PageWidth(child: child)),
   );
@@ -101,7 +154,7 @@ class TabScaffold extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => forui.FScaffold(
+  Widget build(BuildContext context) => _ScrollTrackedScaffold(
     header: header,
     resizeToAvoidBottomInset: false,
     child: child,

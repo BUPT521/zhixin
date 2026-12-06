@@ -54,24 +54,27 @@ class DiscussionMessage extends StatelessWidget {
                   label: '查看原图',
                   child: GestureDetector(
                     onTap: () => showImagePreview(context, imagePath(path)),
-                    child: ClipRRect(
-                      borderRadius: theme.radius.tag,
-                      child: Image.file(
-                        File(imagePath(path)),
-                        width: 160,
-                        height: 120,
-                        cacheWidth: cacheWidth,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => ColoredBox(
-                          color: theme.colors.surfaceContainerHigh,
-                          child: SizedBox(
-                            width: 160,
-                            height: 120,
-                            child: Center(
-                              child: Text(
-                                '本机没有这张原图',
-                                style: theme.text.bodySmall.copyWith(
-                                  color: theme.colors.onSurfaceVariant,
+                    child: ZhixinHero(
+                      tag: ZhixinHeroTags.image(imagePath(path)),
+                      child: ClipRRect(
+                        borderRadius: theme.radius.tag,
+                        child: Image.file(
+                          File(imagePath(path)),
+                          width: 160,
+                          height: 120,
+                          cacheWidth: cacheWidth,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => ColoredBox(
+                            color: theme.colors.surfaceContainerHigh,
+                            child: SizedBox(
+                              width: 160,
+                              height: 120,
+                              child: Center(
+                                child: Text(
+                                  '本机没有这张原图',
+                                  style: theme.text.bodySmall.copyWith(
+                                    color: theme.colors.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                             ),
@@ -450,13 +453,16 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
       builder: (context, style) => InteractiveViewer(
         minScale: 1,
         maxScale: 4,
-        child: Image.file(
-          file,
-          cacheWidth: decodeWidth,
-          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded || frame != null) return child;
-            return Image.file(file, cacheWidth: thumbWidth);
-          },
+        child: ZhixinHero(
+          tag: ZhixinHeroTags.image(filePath),
+          child: Image.file(
+            file,
+            cacheWidth: decodeWidth,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) return child;
+              return Image.file(file, cacheWidth: thumbWidth);
+            },
+          ),
         ),
       ),
     ),

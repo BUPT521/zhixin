@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'capture_entry.dart' show captureErrorText, pickCaptureImage;
+import 'haptics.dart';
 import 'theme.dart';
 import 'zhixin_icon_button.dart';
 import 'zhixin_toast.dart';
@@ -203,6 +204,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     }
     setState(() => _capturing = true);
     try {
+      ZhixinHaptics.light();
       final shot = await controller.takePicture();
       if (!mounted) return;
       Navigator.of(context).pop(shot);

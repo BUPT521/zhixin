@@ -722,6 +722,7 @@ class _LearningPageState extends State<LearningPage> {
         // 整页按项建树：原题、草稿与提交按钮在视口里时才建，帮助、记忆与
         // 说明由时间线逐条拆成列表项，帮助正文很长时也只有滚到它才解析与排版。
         child: ListView.builder(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: theme.space.pageInsets(),
           itemCount: sections.length,
           itemBuilder: (context, index) => sections[index],
@@ -766,27 +767,34 @@ class _LearningPageState extends State<LearningPage> {
                           context,
                           AppScope.of(context).paths.resolveImage(path),
                         ),
-                        child: ClipRRect(
-                          borderRadius: theme.radius.tag,
-                          child: Image.file(
-                            File(AppScope.of(context).paths.resolveImage(path)),
-                            width: 150,
-                            height: 120,
-                            // 原题图片按显示宽度解码，不把 1600 像素的图整张放进内存。
-                            cacheWidth:
-                                (150 * MediaQuery.devicePixelRatioOf(context))
-                                    .round(),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => ColoredBox(
-                              color: theme.colors.surfaceContainerHigh,
-                              child: SizedBox(
-                                width: 150,
-                                height: 120,
-                                child: Center(
-                                  child: Text(
-                                    '本机没有这张原图',
-                                    style: theme.text.bodySmall.copyWith(
-                                      color: theme.colors.onSurfaceVariant,
+                        child: ZhixinHero(
+                          tag: ZhixinHeroTags.image(
+                            AppScope.of(context).paths.resolveImage(path),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: theme.radius.tag,
+                            child: Image.file(
+                              File(
+                                AppScope.of(context).paths.resolveImage(path),
+                              ),
+                              width: 150,
+                              height: 120,
+                              // 原题图片按显示宽度解码，不把 1600 像素的图整张放进内存。
+                              cacheWidth:
+                                  (150 * MediaQuery.devicePixelRatioOf(context))
+                                      .round(),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => ColoredBox(
+                                color: theme.colors.surfaceContainerHigh,
+                                child: SizedBox(
+                                  width: 150,
+                                  height: 120,
+                                  child: Center(
+                                    child: Text(
+                                      '本机没有这张原图',
+                                      style: theme.text.bodySmall.copyWith(
+                                        color: theme.colors.onSurfaceVariant,
+                                      ),
                                     ),
                                   ),
                                 ),

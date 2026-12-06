@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import 'failure_feedback.dart';
+import 'haptics.dart';
 import 'zhixin_toast.dart';
 
 /// 撤销一条提交：读出撤销结果、提示用户，必要时再让调用方重读自己的列表。
@@ -22,6 +23,7 @@ Future<void> undoCommitWithFeedback(
   final undo = AppScope.of(context).data.undo;
   try {
     final result = await undo.undoCommit(commitId);
+    ZhixinHaptics.light();
     onUndone?.call();
     if (context.mounted) showToast(context, result.message);
     if (reload != null) await reload();

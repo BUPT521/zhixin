@@ -29,6 +29,7 @@ Future<void> handleIncomingShare(
   final outcome = await showZhixinSheet<_ShareIntakeOutcome>(
     context: context,
     title: '分享到知新',
+    detents: const [0.58, 0.90],
     builder: (sheetContext) => _ShareIntakeSheetBody(payload: payload),
   );
   if (outcome == null || !context.mounted) return;

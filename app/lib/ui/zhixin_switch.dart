@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'haptics.dart';
 import 'theme.dart';
 
 /// 开关：Material 3 的 [Switch]，标签与说明排在左边。
@@ -35,11 +36,17 @@ class ZhixinSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final onChanged = onChange == null
+        ? null
+        : (bool next) {
+            ZhixinHaptics.selection();
+            onChange!(next);
+          };
     // Material 的开关要有一层 Material 才能画状态层；页面骨架是 Forui 的
     // FScaffold，整棵树里没有 Material，这里只补一层透明的，不影响底色与布局。
     final control = Material(
       type: MaterialType.transparency,
-      child: Switch(value: value, onChanged: onChange),
+      child: Switch(value: value, onChanged: onChanged),
     );
     final label = this.label;
     if (label == null) {
@@ -51,7 +58,7 @@ class ZhixinSwitch extends StatelessWidget {
     return MergeSemantics(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onChange == null ? null : () => onChange!(!value),
+        onTap: onChanged == null ? null : () => onChanged(!value),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [

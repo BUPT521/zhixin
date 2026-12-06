@@ -281,6 +281,7 @@ class _ZhixinAppState extends State<ZhixinApp> {
           key: ObjectKey(_scopeKey),
           title: '知新',
           debugShowCheckedModeBanner: false,
+          scrollBehavior: const _ZhixinScrollBehavior(),
           theme: material[Brightness.light],
           // 深浅色跟随系统，设置页可以把外观固定成浅色或深色；主题色另有
           // 六个选项，深浅两套各有一份主色，其余色值不随主题色改变。
@@ -400,4 +401,21 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
 
   @override
   Widget build(BuildContext context) => const HomeShell();
+}
+
+/// 双端滚动行为：iOS / macOS 显式使用橡皮筋弹性回弹（BouncingScrollPhysics），
+/// Android 与其余平台保持系统原生滚动与拉伸越界效果。
+class _ZhixinScrollBehavior extends MaterialScrollBehavior {
+  const _ZhixinScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    final platform = getPlatform(context);
+    if (platform == TargetPlatform.iOS || platform == TargetPlatform.macOS) {
+      return const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      );
+    }
+    return super.getScrollPhysics(context);
+  }
 }

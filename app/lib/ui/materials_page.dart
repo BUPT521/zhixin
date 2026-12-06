@@ -513,7 +513,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       onData: (_) => _clearMaterialNotice(),
       builder: (context, material, loading) => DetailScaffold(
         header: ZhixinHeader(
-          title: Text(material?.title ?? '材料'),
+          title: material == null
+              ? const Text('材料')
+              : ZhixinHero(
+                  tag: ZhixinHeroTags.materialTitle(material.id),
+                  child: Text(material.title),
+                ),
           showBack: true,
           actions: [
             if (material != null) ...[

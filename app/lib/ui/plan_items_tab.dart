@@ -15,6 +15,7 @@ import 'format.dart';
 import 'live_view.dart';
 import 'plan_actions.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 
 /// 骨架卡的四周留白取 space.md。
@@ -388,7 +389,79 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
         planItemOverdue(item.dueAt, AppScope.of(context).timePolicy.now);
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('plan-item-row-${item.id}'),
+        previewTitle: item.title,
+        previewSubtitle: note != null && note.isNotEmpty
+            ? note
+            : (item.isStudyStep
+                  ? '系统学习第 ${item.seq ?? 1} 步'
+                  : widget.actions.goalName(item.goalId)),
+        leadingSwipe: ZhixinSwipeAction(
+          label: item.done
+              ? '恢复待办'
+              : (item.isStudyStep ? '完成这一步' : '完成'),
+          icon: item.done ? FLucideIcons.rotateCcw : FLucideIcons.circleCheck,
+          onTriggered: () => widget.actions.setStatus(
+            item,
+            item.done ? PlanItemStatus.todo : PlanItemStatus.done,
+          ),
+        ),
+        trailingSwipe: item.isStudyStep
+            ? ZhixinSwipeAction(
+                label: item.status == PlanItemStatus.deferred ? '恢复待办' : '暂缓',
+                icon: FLucideIcons.clock,
+                backgroundColor: theme.colors.onSurfaceVariant,
+                onTriggered: () => widget.actions.setStatus(
+                  item,
+                  item.status == PlanItemStatus.deferred
+                      ? PlanItemStatus.todo
+                      : PlanItemStatus.deferred,
+                ),
+              )
+            : ZhixinSwipeAction(
+                label: '删除',
+                icon: FLucideIcons.trash2,
+                destructive: true,
+                onTriggered: () => widget.actions.deleteItem(item),
+              ),
+        contextActions: [
+          if (!item.done)
+            ZhixinContextAction(
+              label: item.isStudyStep ? '完成这一步' : '完成事项',
+              icon: FLucideIcons.circleCheck,
+              onSelected: () =>
+                  widget.actions.setStatus(item, PlanItemStatus.done),
+            ),
+          if (item.status != PlanItemStatus.todo)
+            ZhixinContextAction(
+              label: '恢复待办',
+              icon: FLucideIcons.rotateCcw,
+              onSelected: () =>
+                  widget.actions.setStatus(item, PlanItemStatus.todo),
+            ),
+          if (item.status != PlanItemStatus.deferred)
+            ZhixinContextAction(
+              label: '暂缓',
+              icon: FLucideIcons.clock,
+              onSelected: () =>
+                  widget.actions.setStatus(item, PlanItemStatus.deferred),
+            ),
+          if (!item.isStudyStep)
+            ZhixinContextAction(
+              label: '编辑事项',
+              icon: FLucideIcons.pencil,
+              onSelected: () => widget.actions.editItem(item),
+            ),
+          if (!item.isStudyStep)
+            ZhixinContextAction(
+              label: '删除事项',
+              icon: FLucideIcons.trash2,
+              destructive: true,
+              onSelected: () => widget.actions.deleteItem(item),
+            ),
+        ],
+        child: forui.FTile(
         onPress: () => widget.actions.openItem(item),
         prefix: LeadingIcon(
           item.done
@@ -495,6 +568,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                 onSelected: () => widget.actions.deleteItem(item),
               ),
           ],
+        ),
         ),
       ),
     );

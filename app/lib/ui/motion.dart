@@ -1,7 +1,28 @@
 import 'dart:async';
 
+import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// 基于物理弹簧模型的缓动曲线，参考 iOS Fluid Interfaces 的高阻尼调校：
+/// 起步干脆跟手，收尾自然落定，不做轻浮的反复弹跳。
+class ZhixinSpringCurve extends Curve {
+  ZhixinSpringCurve({
+    double mass = 1.0,
+    double stiffness = 360.0,
+    double damping = 32.0,
+  }) : _simulation = SpringSimulation(
+         SpringDescription(mass: mass, stiffness: stiffness, damping: damping),
+         0.0,
+         1.0,
+         0.0,
+       );
+
+  final SpringSimulation _simulation;
+
+  @override
+  double transformInternal(double t) => _simulation.x(t);
+}
 
 /// 动效的几档时长与曲线；页面与公共组件只从这里取，不再各写一套数字。
 ///
@@ -13,6 +34,20 @@ import 'package:material_ui/material_ui.dart';
 class ZhixinMotion {
   const ZhixinMotion();
 
+  /// 轻快的高阻尼弹簧曲线：微欠阻尼但不过冲感克制，适合分段滑块与底栏图标反馈。
+  static final Curve _springSnappy = ZhixinSpringCurve(
+    mass: 1.0,
+    stiffness: 420.0,
+    damping: 34.0,
+  );
+
+  /// 柔和的临界阻尼弹簧曲线：落位稳健，适合面板与内容展开过渡。
+  static final Curve _springGentle = ZhixinSpringCurve(
+    mass: 1.0,
+    stiffness: 280.0,
+    damping: 33.5,
+  );
+
   /// 按下、描边、选中色这类控件自身的状态变化。
   Duration get fast => const Duration(milliseconds: 120);
 
@@ -22,11 +57,20 @@ class ZhixinMotion {
   /// 整栏切换这类一次换掉大半屏的变化。
   Duration get emphasized => const Duration(milliseconds: 260);
 
+  /// 弹簧微交互的默认时长：让物理曲线完整走完落位。
+  Duration get spring => const Duration(milliseconds: 320);
+
   /// 生成中的三点提示走完一轮的时长；它只在生成期间循环。
   Duration get streaming => const Duration(milliseconds: 900);
 
   /// 位置与尺寸变化：起步利落、收尾绵长柔和，停下时不过冲。
   Curve get move => const Cubic(0.22, 1.0, 0.36, 1.0);
+
+  /// 轻快物理弹簧：用于分段滑块与选中微反馈。
+  Curve get springSnappy => _springSnappy;
+
+  /// 柔和物理弹簧：用于面板与展开过渡。
+  Curve get springGentle => _springGentle;
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
   Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);
@@ -1056,4 +1100,49 @@ class _SlideSwapState extends State<SlideSwap>
       ),
     ),
   );
+}
+
+/// 跨页共享元素转场（Hero）的统一标签命名空间，避免常驻多栏页面之间发生 tag 冲突。
+abstract final class ZhixinHeroTags {
+  static String image(String path) => 'zhixin-hero-image:$path';
+
+  static String materialTitle(String materialId) =>
+      'zhixin-hero-material:$materialId';
+
+  static String continueEntry(String id) => 'zhixin-hero-continue:$id';
+}
+
+/// 遵循知新动效规范的共享元素转场容器：
+/// - 飞行期间自动用透明 [Material] 包裹，避免文本元素丢失默认文字样式；
+/// - 开启系统“减少动态效果”时直接返回 [child]，不做跨页飞行过渡。
+class ZhixinHero extends StatelessWidget {
+  const ZhixinHero({required this.tag, required this.child, super.key});
+
+  final Object tag;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.reduceMotion) return child;
+    return Hero(
+      tag: tag,
+      flightShuttleBuilder:
+          (
+            flightContext,
+            animation,
+            flightDirection,
+            fromHeroContext,
+            toHeroContext,
+          ) {
+            final target = flightDirection == HeroFlightDirection.push
+                ? toHeroContext.widget
+                : fromHeroContext.widget;
+            return Material(
+              type: MaterialType.transparency,
+              child: (target as Hero).child,
+            );
+          },
+      child: child,
+    );
+  }
 }

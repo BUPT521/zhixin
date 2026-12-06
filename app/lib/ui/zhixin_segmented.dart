@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
+import 'haptics.dart';
 import 'theme.dart';
 
 /// 一组互斥的视图切换，例如记录里的“学习记录 / 材料”与安排里的四个页签。
@@ -78,8 +79,8 @@ class ZhixinSegmented<T> extends StatelessWidget {
                       child: IgnorePointer(
                         child: LayoutBuilder(
                           builder: (context, track) => AnimatedAlign(
-                            duration: context.motionOf(theme.motion.standard),
-                            curve: theme.motion.move,
+                            duration: context.motionOf(theme.motion.spring),
+                            curve: theme.motion.springSnappy,
                             alignment: AlignmentDirectional(
                               count == 1 ? 0 : -1 + 2 * index / (count - 1),
                               0,
@@ -196,7 +197,10 @@ class ZhixinSegmented<T> extends StatelessWidget {
         spacing: -2,
       ),
       onPress: () {
-        if (!isSelected) onChanged(segment.value);
+        if (!isSelected) {
+          ZhixinHaptics.selection();
+          onChanged(segment.value);
+        }
       },
       // 按下时这一项放大几个百分点：当前项再按一次没有动作，不放大。等分整行
       // 时放大的是这一项里面的内容，滑块与相邻项都不动。

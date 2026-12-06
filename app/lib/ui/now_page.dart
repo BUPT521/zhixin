@@ -410,6 +410,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     final next = plan.nextStepTitle?.trim();
     final clue = next == null || next.isEmpty ? '没有待完成的步骤' : '下一步：$next';
     return _ContinueTile(
+      heroTag: ZhixinHeroTags.continueEntry(plan.id),
       leading: const LeadingIcon(FLucideIcons.route),
       title: plan.title,
       tags: [
@@ -446,6 +447,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
         : '上次问：$question';
     final active = hasDraft || record.open;
     return _ContinueTile(
+      heroTag: ZhixinHeroTags.continueEntry(record.id),
       leading: LeadingIcon(
         hasDraft ? FLucideIcons.notebookPen : FLucideIcons.messageCircle,
         tone: hasDraft
@@ -740,10 +742,12 @@ class _ContinueTile extends StatelessWidget {
     required this.tags,
     required this.clue,
     required this.onPress,
+    this.heroTag,
     this.time,
     this.resume = false,
   });
 
+  final Object? heroTag;
   final Widget leading;
   final String title;
   final List<Widget> tags;
@@ -758,9 +762,7 @@ class _ContinueTile extends StatelessWidget {
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
-    return Padding(
-      padding: EdgeInsets.only(bottom: theme.space.sm),
-      child: forui.FTile(
+    final tile = forui.FTile(
         prefix: leading,
         // 两行：标题与时间在上；标签与继续位置并在下一行，放不下时换行。
         title: Row(
@@ -793,7 +795,10 @@ class _ContinueTile extends StatelessWidget {
               : theme.colors.onSurfaceVariant,
         ),
         onPress: onPress,
-      ),
+      );
+    return Padding(
+      padding: EdgeInsets.only(bottom: theme.space.sm),
+      child: heroTag == null ? tile : ZhixinHero(tag: heroTag!, child: tile),
     );
   }
 }
