@@ -669,7 +669,11 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
       },
       transitionsBuilder: (routeContext, animation, _, child) {
         if (routeContext.reduceMotion) return child;
-        return FadeTransition(opacity: animation, child: child);
+        final reversing = animation.status == AnimationStatus.reverse;
+        final fade = animation.drive(
+          CurveTween(curve: reversing ? motion.exit : motion.enter),
+        );
+        return FadeTransition(opacity: fade, child: child);
       },
     ),
   );

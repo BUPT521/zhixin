@@ -73,44 +73,38 @@ class _StudyPlanListPageState extends State<StudyPlanListPage> {
         },
         builder: (context, plans, loading) {
           final waiting = plans == null && _error == null && loading;
-          return FadeIn(
-            trigger: waiting,
-            playOnInit: false,
-            child: waiting
-                ? Padding(
-                    padding: theme.space.scrollInsets(context),
-                    child: const ListSkeleton(rows: 3),
-                  )
-                : ListView(
-                    controller: _scroll,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: theme.space.scrollInsets(context),
-                    children: [
-                      if (_error case final message?)
-                        InlineNotice(message: message, onRetry: _retry),
-                      if (plans?.isEmpty ?? false)
-                        EmptyCard(
-                          icon: FLucideIcons.route,
-                          title: '还没有学习计划',
-                          description: '从材料的指定页开始，按步骤保存学习进度。',
-                          action: forui.FButton(
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () {
-                              Navigator.of(context).pop();
-                              widget.onOpenMaterials();
-                            },
-                            child: const Text('选择学习材料'),
-                          ),
-                        )
-                      else if (plans != null)
-                        // 一份计划一行，同一张卡片、行间发丝线；行尾不再各带箭头之外的
-                        // 间距，滚动时整组一起移动。
-                        GroupCard(
-                          children: [for (final plan in plans) _planRow(plan)],
-                        ),
-                    ],
+          if (waiting) {
+            return Padding(
+              padding: theme.space.scrollInsets(context),
+              child: const ListSkeleton(rows: 3),
+            );
+          }
+          return ListView(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: theme.space.scrollInsets(context),
+            children: [
+              if (_error case final message?)
+                InlineNotice(message: message, onRetry: _retry),
+              if (plans?.isEmpty ?? false)
+                EmptyCard(
+                  icon: FLucideIcons.route,
+                  title: '还没有学习计划',
+                  description: '从材料的指定页开始，按步骤保存学习进度。',
+                  action: forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () {
+                      Navigator.of(context).pop();
+                      widget.onOpenMaterials();
+                    },
+                    child: const Text('选择学习材料'),
                   ),
+                )
+              else if (plans != null)
+                // 一份计划一行，同一张卡片、行间发丝线；行尾不再各带箭头之外的
+                // 间距，滚动时整组一起移动。
+                GroupCard(children: [for (final plan in plans) _planRow(plan)]),
+            ],
           );
         },
       ),

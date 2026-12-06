@@ -1,5 +1,4 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -47,25 +46,52 @@ class _ScrollTrackedScaffold extends StatefulWidget {
   State<_ScrollTrackedScaffold> createState() => _ScrollTrackedScaffoldState();
 }
 
-class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold> {
+class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
+    with SingleTickerProviderStateMixin {
   static const double _collapseDistance = 40.0;
   final ValueNotifier<double> _scrollProgress = ValueNotifier<double>(0.0);
+  AnimationController? _syncController;
+  double _syncFrom = 0.0;
+  double _syncTo = 0.0;
 
   @override
   void dispose() {
+    _syncController?.dispose();
     _scrollProgress.dispose();
     super.dispose();
   }
 
-  void _resetProgress() {
-    if (_scrollProgress.value != 0.0) {
-      _scrollProgress.value = 0.0;
+  void _syncProgress(double scrollOffset) {
+    final target = (scrollOffset / _collapseDistance).clamp(0.0, 1.0);
+    if ((target - _scrollProgress.value).abs() <= 0.005) return;
+    final duration = context.motionOf(const ZhixinMotion().standard);
+    if (duration == Duration.zero) {
+      _syncController?.stop();
+      _scrollProgress.value = target;
+      return;
     }
+    _syncFrom = _scrollProgress.value;
+    _syncTo = target;
+    final controller = _syncController ??= AnimationController(vsync: this)
+      ..addListener(_onSyncTick);
+    controller
+      ..duration = duration
+      ..forward(from: 0);
+  }
+
+  void _onSyncTick() {
+    final controller = _syncController;
+    if (controller == null) return;
+    final t = const ZhixinMotion().move.transform(controller.value);
+    _scrollProgress.value = _syncFrom + (_syncTo - _syncFrom) * t;
   }
 
   bool _onScroll(ScrollNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
       return false;
+    }
+    if (_syncController?.isAnimating ?? false) {
+      _syncController!.stop();
     }
     final next = (notification.metrics.pixels / _collapseDistance).clamp(
       0.0,
@@ -100,7 +126,7 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold> {
     );
     return ZhixinHeaderScrollScope(
       progress: _scrollProgress,
-      onReset: _resetProgress,
+      onSync: _syncProgress,
       child: forui.FScaffold(
         resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
         child: header == null
@@ -788,60 +814,136 @@ class GroupRow extends StatelessWidget {
                 subtitle!,
                 style: theme.text.bodySmall.copyWith(color: muted),
               ));
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        splashFactory: defaultTargetPlatform == TargetPlatform.iOS
-            ? NoSplash.splashFactory
-            : null,
-        onTap: onPress,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: theme.space.lg,
-            vertical: subtitleContent == null ? 14 : theme.space.md,
-          ),
-          child: Row(
-            children: [
-              if (leadingWidget != null) ...[
-                leadingWidget,
-                SizedBox(width: theme.space.md),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (titleWidget case final titleWidget?)
-                      DefaultTextStyle.merge(
-                        style: theme.text.bodyLarge.copyWith(color: titleColor),
-                        child: titleWidget,
-                      )
-                    else
-                      Text(
-                        title,
-                        style: theme.text.bodyLarge.copyWith(color: titleColor),
-                      ),
-                    if (subtitleContent != null) ...[
-                      SizedBox(height: theme.space.xs),
-                      DefaultTextStyle.merge(
-                        style: theme.text.bodySmall.copyWith(color: muted),
-                        child: subtitleContent,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (trailingText case final value?) ...[
-                SizedBox(width: theme.space.sm),
-                Text(value, style: theme.text.bodySmall.copyWith(color: muted)),
-              ],
-              if (suffix case final suffix?) ...[
-                SizedBox(width: theme.space.sm),
-                suffix,
-              ] else if (chevron) ...[
-                SizedBox(width: theme.space.sm),
-                Icon(FLucideIcons.chevronRight, size: 16, color: muted),
-              ],
+    return _InstantHighlight(
+      onTap: onPress,
+      highlightColor: Theme.of(context).highlightColor,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.lg,
+          vertical: subtitleContent == null ? 14 : theme.space.md,
+        ),
+        child: Row(
+          children: [
+            if (leadingWidget != null) ...[
+              leadingWidget,
+              SizedBox(width: theme.space.md),
             ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (titleWidget case final titleWidget?)
+                    DefaultTextStyle.merge(
+                      style: theme.text.bodyLarge.copyWith(color: titleColor),
+                      child: titleWidget,
+                    )
+                  else
+                    Text(
+                      title,
+                      style: theme.text.bodyLarge.copyWith(color: titleColor),
+                    ),
+                  if (subtitleContent != null) ...[
+                    SizedBox(height: theme.space.xs),
+                    DefaultTextStyle.merge(
+                      style: theme.text.bodySmall.copyWith(color: muted),
+                      child: subtitleContent,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailingText case final value?) ...[
+              SizedBox(width: theme.space.sm),
+              Text(value, style: theme.text.bodySmall.copyWith(color: muted)),
+            ],
+            if (suffix case final suffix?) ...[
+              SizedBox(width: theme.space.sm),
+              suffix,
+            ] else if (chevron) ...[
+              SizedBox(width: theme.space.sm),
+              Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 列表行的即时按下高亮：落指第 0 帧即显底色，消除水波纹在滚动竞技场中的延迟；
+/// 滑动超过系统阈值或手势取消时立即撤回高亮，不粘连滚动。
+class _InstantHighlight extends StatefulWidget {
+  const _InstantHighlight({
+    required this.onTap,
+    required this.highlightColor,
+    required this.child,
+  });
+
+  final VoidCallback? onTap;
+  final Color highlightColor;
+  final Widget child;
+
+  @override
+  State<_InstantHighlight> createState() => _InstantHighlightState();
+}
+
+class _InstantHighlightState extends State<_InstantHighlight> {
+  int? _pointer;
+  Offset? _downPosition;
+  bool _pressed = false;
+
+  void _onDown(PointerDownEvent event) {
+    if (widget.onTap == null || _pointer != null) return;
+    _pointer = event.pointer;
+    _downPosition = event.position;
+    setState(() => _pressed = true);
+  }
+
+  void _onMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer || _downPosition == null) return;
+    if ((event.position - _downPosition!).distance > kTouchSlop) {
+      _clear();
+    }
+  }
+
+  void _onUp(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _clear();
+  }
+
+  void _clear() {
+    _pointer = null;
+    _downPosition = null;
+    if (_pressed && mounted) setState(() => _pressed = false);
+  }
+
+  @override
+  void didUpdateWidget(covariant _InstantHighlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null && _pressed) _clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: _onUp,
+      onPointerCancel: _onUp,
+      child: Material(
+        type: MaterialType.transparency,
+        child: AnimatedContainer(
+          duration: _pressed
+              ? Duration.zero
+              : context.motionOf(const Duration(milliseconds: 60)),
+          color: _pressed ? widget.highlightColor : Colors.transparent,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: widget.onTap,
+            onTapCancel: _clear,
+            child: widget.child,
           ),
         ),
       ),

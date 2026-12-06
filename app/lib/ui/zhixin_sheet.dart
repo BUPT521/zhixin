@@ -49,17 +49,20 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
       child: RepaintBoundary(child: widget.child),
       builder: (context, depth, content) {
         final scaled = depth > 0 && !reduceMotion;
-        final duration = context.motionOf(motion.spring);
+        final duration = context.motionOf(
+          scaled ? motion.spring : motion.emphasized,
+        );
+        final curve = scaled ? motion.springGentle : motion.move;
         return ColoredBox(
           color: Colors.black,
           child: AnimatedScale(
             scale: scaled ? ZhixinSheetBackdrop._scaledFactor : 1.0,
             alignment: Alignment.bottomCenter,
             duration: duration,
-            curve: motion.springGentle,
+            curve: curve,
             child: AnimatedContainer(
               duration: duration,
-              curve: motion.springGentle,
+              curve: curve,
               clipBehavior: Clip.antiAlias,
               decoration: ShapeDecoration(
                 shape: RoundedSuperellipseBorder(
@@ -103,6 +106,15 @@ Future<T?> showZhixinSheet<T>({
       ? ZhixinSheetBackdrop._maybeOf(context)
       : null;
   backdrop?.enter();
+  const motion = ZhixinMotion();
+  final animationStyle = context.reduceMotion
+      ? AnimationStyle.noAnimation
+      : AnimationStyle(
+          duration: motion.spring,
+          reverseDuration: motion.emphasized,
+          curve: motion.springGentle,
+          reverseCurve: motion.move.flipped,
+        );
   final future = showModalBottomSheet<T>(
     context: context,
     showDragHandle: false,
@@ -110,6 +122,7 @@ Future<T?> showZhixinSheet<T>({
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     elevation: 0,
+    sheetAnimationStyle: animationStyle,
     builder: (sheetContext) {
       if (detents != null && detents.isNotEmpty) {
         final sorted = [...detents]..sort();

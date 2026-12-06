@@ -40,12 +40,26 @@ Widget _wrap(
 );
 
 void main() {
-  test('弹簧物理曲线起点为 0、终点稳健收敛到 1', () {
+  test('弹簧物理曲线起点为 0、终点收敛到 1、零过冲且全程平滑分布', () {
     const motion = ZhixinMotion();
     for (final curve in [motion.springSnappy, motion.springGentle]) {
       expect(curve.transform(0.0), closeTo(0.0, 1e-6));
-      expect(curve.transform(1.0), closeTo(1.0, 1e-2));
+      expect(curve.transform(1.0), closeTo(1.0, 1e-6));
       expect(curve.transform(0.5), greaterThan(0.5));
+      // 时间尺度归一化后，前 25% 进度不会瞬间冲顶导致后半程空转。
+      expect(curve.transform(0.25), lessThan(0.85));
+
+      var prev = 0.0;
+      for (var i = 1; i <= 100; i++) {
+        final v = curve.transform(i / 100);
+        expect(v, greaterThanOrEqualTo(prev));
+        expect(v, lessThanOrEqualTo(1.0));
+        prev = v;
+      }
+    }
+    for (final curve in [motion.slide, motion.release]) {
+      expect(curve.transform(0.0), closeTo(0.0, 1e-6));
+      expect(curve.transform(1.0), closeTo(1.0, 1e-6));
     }
   });
 
@@ -449,6 +463,13 @@ void main() {
     await tester.tap(find.text('第 5 项'));
     await tester.pumpAndSettle();
     expect(find.byType(BackdropFilter), findsNothing);
+
+    // 同步到非零滚动偏移时平滑进入收起态。
+    final targetContext = tester.element(find.text('第 5 项'));
+    ZhixinHeaderScrollScope.sync(targetContext, 80.0);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsOneWidget);
   });
 
   testWidgets('showImagePreview 使用 PageRoute 承载 Hero 大图预览', (tester) async {
@@ -852,6 +873,16 @@ void main() {
 
     await tester.longPress(find.text('测试条目'));
     await tester.pumpAndSettle();
+
+    // 背景毛玻璃独立占满全屏，不放进菜单卡片的 ScaleTransition 里缩放。
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.byType(BackdropFilter),
+        matching: find.byType(ScaleTransition),
+      ),
+      findsNothing,
+    );
 
     final deleteText = tester.widget<Text>(find.text('删除'));
     expect(deleteText.style?.fontWeight, FontWeight.w600);

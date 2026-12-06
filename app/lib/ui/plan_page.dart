@@ -393,7 +393,9 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
       ],
       selected: _tab,
       onChanged: (tab) {
-        ZhixinHeaderScrollScope.reset(tabContext);
+        final target = tab == 0 ? _itemsScroll : _goalsScroll;
+        final offset = target.hasClients ? target.offset : 0.0;
+        ZhixinHeaderScrollScope.sync(tabContext, offset);
         setState(() => _tab = tab);
       },
     ),

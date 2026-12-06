@@ -264,36 +264,31 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
         final screen = data ?? _screen;
         final theme = context.zhixin;
         // 首读、找不到与读取失败都带同一条标题栏，读完标题不变，页面不跳。
-        return FadeIn(
-          trigger: screen == null,
-          playOnInit: false,
-          child: screen != null
-              ? _planBody(context, screen)
-              : DetailScaffold(
-                  header: ZhixinHeader(
-                    title: ZhixinHero(
-                      tag: ZhixinHeroTags.continueEntry(widget.planId),
-                      child: const Text('系统学习'),
+        if (screen != null) return _planBody(context, screen);
+        return DetailScaffold(
+          header: ZhixinHeader(
+            title: ZhixinHero(
+              tag: ZhixinHeroTags.continueEntry(widget.planId),
+              child: const Text('系统学习'),
+            ),
+            showBack: true,
+          ),
+          child: Builder(
+            builder: (context) => _readFailed
+                ? Padding(
+                    padding: theme.space.scrollInsets(context),
+                    child: InlineNotice(
+                      message: _notice ?? '暂时无法读取这份学习计划。',
+                      onRetry: _retryRead,
                     ),
-                    showBack: true,
-                  ),
-                  child: Builder(
-                    builder: (context) => _readFailed
-                        ? Padding(
-                            padding: theme.space.scrollInsets(context),
-                            child: InlineNotice(
-                              message: _notice ?? '暂时无法读取这份学习计划。',
-                              onRetry: _retryRead,
-                            ),
-                          )
-                        : loading
-                        ? Padding(
-                            padding: theme.space.scrollInsets(context),
-                            child: const ListSkeleton(rows: 3),
-                          )
-                        : _notFound(context, theme),
-                  ),
-                ),
+                  )
+                : loading
+                ? Padding(
+                    padding: theme.space.scrollInsets(context),
+                    child: const ListSkeleton(rows: 3),
+                  )
+                : _notFound(context, theme),
+          ),
         );
       },
     );

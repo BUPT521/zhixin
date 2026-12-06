@@ -15,29 +15,32 @@ const double _iconInset = 6;
 class ZhixinHeaderScrollScope extends InheritedWidget {
   const ZhixinHeaderScrollScope({
     required this.progress,
-    this.onReset,
+    this.onSync,
     required super.child,
     super.key,
   });
 
   final ValueListenable<double> progress;
-  final VoidCallback? onReset;
+  final ValueChanged<double>? onSync;
 
   static ValueListenable<double>? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<ZhixinHeaderScrollScope>()
       ?.progress;
 
-  /// 切换页面内部分段页签时将顶栏折叠进度复位为展开状态。
-  static void reset(BuildContext context) {
+  /// 切换页面内部分段页签时将顶栏折叠进度平滑同步到目标页签的滚动偏移。
+  static void sync(BuildContext context, double scrollOffset) {
     context
         .getInheritedWidgetOfExactType<ZhixinHeaderScrollScope>()
-        ?.onReset
-        ?.call();
+        ?.onSync
+        ?.call(scrollOffset);
   }
+
+  /// 切换页面内部分段页签时将顶栏折叠进度复位为展开状态。
+  static void reset(BuildContext context) => sync(context, 0.0);
 
   @override
   bool updateShouldNotify(ZhixinHeaderScrollScope oldWidget) =>
-      progress != oldWidget.progress || onReset != oldWidget.onReset;
+      progress != oldWidget.progress || onSync != oldWidget.onSync;
 }
 
 /// 页面顶部的一条标题栏。

@@ -180,8 +180,8 @@ class _SettingsPageState extends State<SettingsPage> {
       final themeMode = scope.themeMode.value;
       final embedding = await _readEmbeddingSummary(scope);
       if (!mounted) return;
-      // 结果回来时若还在推入动画里，等动画结束再填。
-      await context.afterTransition();
+      // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
+      if (!_prewarmed) await context.afterTransition();
       if (!mounted) return;
       setState(() {
         _account = account;
@@ -521,17 +521,13 @@ class _SettingsPageState extends State<SettingsPage> {
           primaryScrollController: _scroll,
           header: const ZhixinHeader(title: Text('设置'), showBack: true),
           child: Builder(
-            builder: (context) => FadeIn(
-              trigger: waiting,
-              playOnInit: false,
-              child: waiting
-                  ? ListView(
-                      controller: _scroll,
-                      padding: theme.space.scrollInsets(context),
-                      children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                    )
-                  : _content(context, settings),
-            ),
+            builder: (context) => waiting
+                ? ListView(
+                    controller: _scroll,
+                    padding: theme.space.scrollInsets(context),
+                    children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+                  )
+                : _content(context, settings),
           ),
         );
       },

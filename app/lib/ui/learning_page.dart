@@ -648,34 +648,29 @@ class _LearningPageState extends State<LearningPage> {
       builder: (context, data, loading) {
         // 只用订阅传进来的这一份：页面字段只给回调读，不参与这次渲染。
         final view = data;
-        return FadeIn(
-          trigger: view == null,
-          playOnInit: false,
-          child: view == null
-              ? DetailScaffold(
-                  header: ZhixinHeader(
-                    title: ZhixinHero(
-                      tag: ZhixinHeroTags.continueEntry(widget.questionId),
-                      child: const Text('学习中'),
+        if (view != null) return _questionPage(context, view);
+        return DetailScaffold(
+          header: ZhixinHeader(
+            title: ZhixinHero(
+              tag: ZhixinHeroTags.continueEntry(widget.questionId),
+              child: const Text('学习中'),
+            ),
+            showBack: true,
+          ),
+          child: Builder(
+            builder: (context) => _readError == null
+                ? Padding(
+                    padding: context.zhixin.space.scrollInsets(context),
+                    child: const ListSkeleton(rows: 3),
+                  )
+                : Padding(
+                    padding: context.zhixin.space.scrollInsets(context),
+                    child: InlineNotice(
+                      message: _readError!,
+                      onRetry: _retryRead,
                     ),
-                    showBack: true,
                   ),
-                  child: Builder(
-                    builder: (context) => _readError == null
-                        ? Padding(
-                            padding: context.zhixin.space.scrollInsets(context),
-                            child: const ListSkeleton(rows: 3),
-                          )
-                        : Padding(
-                            padding: context.zhixin.space.scrollInsets(context),
-                            child: InlineNotice(
-                              message: _readError!,
-                              onRetry: _retryRead,
-                            ),
-                          ),
-                  ),
-                )
-              : _questionPage(context, view),
+          ),
         );
       },
     );

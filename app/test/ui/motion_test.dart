@@ -551,6 +551,20 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('安卓点击推入二级页只做横向平推，不整页淡入淡出', (tester) async {
+    await tester.pumpWidget(_routeApp());
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 推入途中有横向位移，但页面不透明（不再出现整页淡入）。
+    expect(tester.getTopLeft(find.text('第二页')).dx, greaterThan(0));
+    expect(_opacityOf(tester, find.text('第二页')), 1);
+
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('第二页')).dx, 0);
+  });
+
   testWidgets('安卓的预测性返回跟着手指预览，取消后回到原页', (tester) async {
     await tester.pumpWidget(_routeApp());
     await _openSecondPage(tester);

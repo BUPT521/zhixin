@@ -412,6 +412,55 @@ void main() {
       expect(find.byType(forui.FCard), findsNothing);
     });
   });
+
+  group('列表按下即时高亮', () {
+    testWidgets('主题关闭水波纹，GroupRow 落指立即高亮且滑动时撤回', (tester) async {
+      expect(zhixinTheme.splashFactory, NoSplash.splashFactory);
+      var tapped = 0;
+      await tester.pumpWidget(
+        _host(
+          ListView(
+            children: [
+              GroupCard(
+                children: [GroupRow(title: '设置', onPress: () => tapped++)],
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final containerFinder = find.descendant(
+        of: find.byType(GroupRow),
+        matching: find.byType(AnimatedContainer),
+      );
+      Color? bg() =>
+          (tester.widget<AnimatedContainer>(containerFinder).decoration
+                  as BoxDecoration?)
+              ?.color;
+
+      expect(bg(), Colors.transparent);
+
+      // 落指第 0 帧即显高亮，不等水波纹 100ms 延迟。
+      final tap = await tester.startGesture(tester.getCenter(find.text('设置')));
+      await tester.pump();
+      expect(bg(), isNot(Colors.transparent));
+      await tap.up();
+      await tester.pumpAndSettle();
+      expect(tapped, 1);
+      expect(bg(), Colors.transparent);
+
+      // 开始纵向滑动超过阈值时立即撤回高亮，不触发点击。
+      final drag = await tester.startGesture(tester.getCenter(find.text('设置')));
+      await tester.pump();
+      expect(bg(), isNot(Colors.transparent));
+      await drag.moveBy(const Offset(0, -30));
+      await tester.pump();
+      expect(bg(), Colors.transparent);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tapped, 1);
+    });
+  });
 }
 
 /// 测试里替代 `ZhixinHero`：只检验 GroupRow 把标题控件放进这一行，

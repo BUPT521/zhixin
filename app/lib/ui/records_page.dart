@@ -500,7 +500,11 @@ class _RecordsPageState extends State<RecordsPage>
             ],
             selected: _tab,
             onChanged: (tab) {
-              ZhixinHeaderScrollScope.reset(tabContext);
+              final target = tab == RecordsTab.learning
+                  ? _learningScroll
+                  : _materialsScroll;
+              final offset = target.hasClients ? target.offset : 0.0;
+              ZhixinHeaderScrollScope.sync(tabContext, offset);
               setState(() {
                 _tab = tab;
                 _visited.add(tab);

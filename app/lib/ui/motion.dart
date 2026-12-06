@@ -1,27 +1,54 @@
 import 'dart:async';
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoFullscreenDialogTransition, CupertinoPageTransition;
 import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 基于物理弹簧模型的缓动曲线，参考 iOS Fluid Interfaces 的高阻尼调校：
-/// 起步干脆跟手，收尾自然落定，不做轻浮的反复弹跳。
+/// 基于物理弹簧模型的缓动曲线，参考 iOS 临界阻尼调校：
+/// 起步干脆跟手，收尾自然落定，零过冲、不做反复弹跳。
 class ZhixinSpringCurve extends Curve {
   ZhixinSpringCurve({
     double mass = 1.0,
-    double stiffness = 360.0,
-    double damping = 32.0,
+    double stiffness = 503.551,
+    double damping = 44.8799,
+    double? durationSeconds,
   }) : _simulation = SpringSimulation(
          SpringDescription(mass: mass, stiffness: stiffness, damping: damping),
          0.0,
          1.0,
          0.0,
-       );
+       ) {
+    final seconds = durationSeconds ?? _solveSettleSeconds(_simulation);
+    _durationSeconds = seconds > 0 ? seconds : 0.42;
+    final end = _simulation.x(_durationSeconds);
+    _endValue = end.abs() < 1e-6 ? 1.0 : end;
+  }
 
   final SpringSimulation _simulation;
+  late final double _durationSeconds;
+  late final double _endValue;
+
+  /// 把归一化进度 `t ∈ [0, 1]` 映射到物理弹簧真实收敛时间，
+  /// 避免直接按 1 秒采样导致前半程急冲、后半程长时间静止。
+  static double _solveSettleSeconds(SpringSimulation simulation) {
+    const step = 0.01;
+    for (var t = step; t <= 4.0; t += step) {
+      if ((1.0 - simulation.x(t)).abs() <= 0.002 &&
+          simulation.dx(t).abs() <= 0.05) {
+        return t;
+      }
+    }
+    return 0.42;
+  }
 
   @override
-  double transformInternal(double t) => _simulation.x(t);
+  double transformInternal(double t) {
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    return _simulation.x(t * _durationSeconds) / _endValue;
+  }
 }
 
 /// 动效的几档时长与曲线；页面与公共组件只从这里取，不再各写一套数字。
@@ -34,18 +61,21 @@ class ZhixinSpringCurve extends Curve {
 class ZhixinMotion {
   const ZhixinMotion();
 
-  /// 轻快的高阻尼弹簧曲线：微欠阻尼但不过冲感克制，适合分段滑块与底栏图标反馈。
+  /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
+  /// 适合分段滑块、底栏选中反馈与菜单弹出。
   static final Curve _springSnappy = ZhixinSpringCurve(
     mass: 1.0,
-    stiffness: 420.0,
-    damping: 34.0,
+    stiffness: 503.551,
+    damping: 44.8799,
+    durationSeconds: 0.412,
   );
 
-  /// 柔和的临界阻尼弹簧曲线：落位稳健，适合面板与内容展开过渡。
+  /// 柔和临界阻尼弹簧曲线：零过冲且减速尾段更长，适合面板与底层页面过渡。
   static final Curve _springGentle = ZhixinSpringCurve(
     mass: 1.0,
     stiffness: 280.0,
-    damping: 33.5,
+    damping: 33.4665,
+    durationSeconds: 0.420,
   );
 
   /// 按下、描边、选中色这类控件自身的状态变化。
@@ -66,10 +96,17 @@ class ZhixinMotion {
   /// 位置与尺寸变化：起步利落、收尾绵长柔和，停下时不过冲。
   Curve get move => const Cubic(0.22, 1.0, 0.36, 1.0);
 
-  /// 轻快物理弹簧：用于分段滑块与选中微反馈。
+  /// 整栏或整页的程序触发滑动（参考 iOS 16.3 逐帧拟合曲线）：
+  /// 前段有极短微起势避免首帧突跳，中段快速切过、尾段平滑落定。
+  Curve get slide => Curves.fastEaseInToSlowEaseOut;
+
+  /// 跟手拖拽松手后的惯性收尾：无起势卡顿，紧接松手初速度快速减速落位。
+  Curve get release => Curves.fastLinearToSlowEaseIn;
+
+  /// 轻快物理弹簧（零过冲）：用于分段滑块与选中微反馈。
   Curve get springSnappy => _springSnappy;
 
-  /// 柔和物理弹簧：用于面板与展开过渡。
+  /// 柔和物理弹簧（零过冲）：用于面板与底层缩放过渡。
   Curve get springGentle => _springGentle;
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
@@ -207,13 +244,13 @@ class ZhixinPageTransitionsBuilder extends PageTransitionsBuilder {
     if (context.reduceMotion) return child;
     const motion = ZhixinMotion();
     final reversing = animation.status == AnimationStatus.reverse;
-    // 退场时改用翻转后的减速曲线与退场曲线：返回起步立刻响应、收尾柔和，
-    // 透明度干脆淡出，避免直接逆向求值导致退场前慢后猛。
+    // 退场时位移按翻转后的整页曲线快速离场并柔和停稳，透明度用 exit 直接
+    // 从 1 到 0 干脆淡出，避免 exit.flipped 在 1 -> 0 区间前慢后猛。
     final move = animation.drive(
-      CurveTween(curve: reversing ? motion.move.flipped : motion.move),
+      CurveTween(curve: reversing ? motion.slide.flipped : motion.slide),
     );
     final fade = animation.drive(
-      CurveTween(curve: reversing ? motion.exit.flipped : motion.enter),
+      CurveTween(curve: reversing ? motion.exit : motion.enter),
     );
     return AnimatedBuilder(
       animation: move,
@@ -229,18 +266,18 @@ class ZhixinPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// 安卓二级页面的路由过渡：交给系统的预测性返回。
+/// 安卓二级页面的路由过渡：普通进退走干脆的平推，同时保留系统的预测性返回。
 ///
 /// 手势进行中由 [PredictiveBackPageTransitionsBuilder] 跟着手指展示返回预览，
-/// 普通推入用它自己的回退过渡，时长与曲线由框架决定。系统要求减少动态效果时
-/// 直接显示终态，也不注册手势监听，返回手势仍然可以退出页面。
+/// 点击按钮进退页面时用横向平推替代框架自带的 450 毫秒整页淡入淡出。系统要求
+/// 减少动态效果时直接显示终态，也不注册手势监听，返回手势仍然可以退出页面。
 class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
   const ZhixinAndroidPageTransitionsBuilder();
 
   static const _predictive = PredictiveBackPageTransitionsBuilder();
 
   @override
-  Duration get transitionDuration => _predictive.transitionDuration;
+  Duration get transitionDuration => const Duration(milliseconds: 340);
 
   @override
   Widget buildTransitions<T>(
@@ -251,12 +288,63 @@ class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     if (context.reduceMotion) return child;
-    return _predictive.buildTransitions(
+    final notifier = route.navigator?.userGestureInProgressNotifier;
+    if (notifier == null) {
+      return _buildTransition(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    // 始终保持 _predictive 挂载在同一树位，只在手势切换时交换动画输入，
+    // 避免手势开始瞬间重建卸载手势监听器。
+    return ValueListenableBuilder<bool>(
+      valueListenable: notifier,
+      child: child,
+      builder: (context, _, content) => _buildTransition(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        content!,
+      ),
+    );
+  }
+
+  Widget _buildTransition<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final gestureActive = route.popGestureInProgress;
+    final predictive = _predictive.buildTransitions(
       route,
       context,
-      animation,
-      secondaryAnimation,
+      gestureActive ? animation : kAlwaysCompleteAnimation,
+      gestureActive ? secondaryAnimation : kAlwaysDismissedAnimation,
       child,
+    );
+    final primary = gestureActive ? kAlwaysCompleteAnimation : animation;
+    final secondary = gestureActive
+        ? kAlwaysDismissedAnimation
+        : secondaryAnimation;
+    if (route.fullscreenDialog) {
+      return CupertinoFullscreenDialogTransition(
+        primaryRouteAnimation: primary,
+        secondaryRouteAnimation: secondary,
+        linearTransition: false,
+        child: predictive,
+      );
+    }
+    return CupertinoPageTransition(
+      primaryRouteAnimation: primary,
+      secondaryRouteAnimation: secondary,
+      linearTransition: false,
+      child: predictive,
     );
   }
 }
@@ -698,7 +786,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       return;
     }
     _controller.value = 0;
-    _controller.animateTo(1, duration: duration, curve: motion.move);
+    _controller.animateTo(1, duration: duration, curve: motion.slide);
   }
 
   /// 页宽：划动按整幅页宽换算进度。
@@ -815,7 +903,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       });
       if (remaining > Duration.zero) {
         _controller.value = progress;
-        _controller.animateTo(1, duration: remaining, curve: motion.move);
+        _controller.animateTo(1, duration: remaining, curve: motion.release);
       } else {
         _controller.value = 1;
       }
@@ -845,7 +933,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       _returning = true;
     });
     _controller.value = progress;
-    _controller.animateBack(0, duration: duration, curve: motion.move);
+    _controller.animateBack(0, duration: duration, curve: motion.release);
   }
 
   @override
@@ -1022,7 +1110,11 @@ class _PrimaryScrollScopeState extends State<PrimaryScrollScope>
       controller.jumpTo(0);
     } else {
       unawaited(
-        controller.animateTo(0, duration: duration, curve: Curves.easeOutCubic),
+        controller.animateTo(
+          0,
+          duration: duration,
+          curve: const ZhixinMotion().release,
+        ),
       );
     }
   }
@@ -1134,7 +1226,7 @@ class _SlideSwapState extends State<SlideSwap>
 
   @override
   Widget build(BuildContext context) {
-    final curve = const ZhixinMotion().move;
+    final curve = const ZhixinMotion().slide;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;

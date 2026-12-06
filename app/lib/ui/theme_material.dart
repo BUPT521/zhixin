@@ -77,9 +77,13 @@ ThemeData _materialTheme(_Tokens tokens) {
     dividerColor: palette.border,
   );
   return base.copyWith(
-    // 页面路由的过渡在这里配一次，各页不再各写一套：安卓交给系统的预测性
-    // 返回，手势中显示返回预览；iOS 与 macOS 保留 Cupertino 的滑回手势；
-    // 桌面没有返回手势，用淡入加右推。减少动态效果时由 builder 直接给终态。
+    // 关闭全端水波纹扩散，改用跟手的即时按下底色高亮；与按钮按下反馈保持一致。
+    splashFactory: NoSplash.splashFactory,
+    splashColor: Colors.transparent,
+    highlightColor: palette.ink.withValues(alpha: 0.06),
+    // 页面路由的过渡在这里配一次，各页不再各写一套：安卓在非手势进退时用
+    // 干脆平推、返回手势交给系统预测性返回；iOS 与 macOS 保留 Cupertino 的
+    // 滑回手势；桌面没有返回手势，用淡入加右推。减少动态效果时由 builder 直接给终态。
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.android: ZhixinAndroidPageTransitionsBuilder(),

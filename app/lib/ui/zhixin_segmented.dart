@@ -210,8 +210,10 @@ class ZhixinSegmented<T> extends StatelessWidget {
         enabled: !isSelected,
         child: TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: foreground),
-          duration: context.motionOf(theme.motion.standard),
-          curve: theme.motion.move,
+          duration: context.motionOf(
+            expand ? theme.motion.spring : theme.motion.standard,
+          ),
+          curve: expand ? theme.motion.springSnappy : theme.motion.move,
           builder: (context, color, _) {
             final fg = color ?? foreground;
             final content = Row(

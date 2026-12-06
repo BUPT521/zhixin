@@ -1,7 +1,5 @@
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -103,9 +101,15 @@ class ZhixinInteractiveRow extends StatelessWidget {
       child: Dismissible(
         key: rowKey,
         direction: direction,
+        movementDuration: context.motionOf(const ZhixinMotion().standard),
         dismissThresholds: const {
           DismissDirection.startToEnd: 0.22,
           DismissDirection.endToStart: 0.22,
+        },
+        onUpdate: (details) {
+          if (details.reached && !details.previousReached) {
+            ZhixinHaptics.selection();
+          }
         },
         background: leading == null
             ? const SizedBox.shrink()
@@ -151,25 +155,57 @@ class ZhixinInteractiveRow extends StatelessWidget {
         alpha: reduceTransparency ? 0.45 : 0.28,
       ),
       transitionDuration: context.motionOf(motion.standard),
-      pageBuilder: (dialogContext, _, _) => _ContextMenuOverlay(
+      pageBuilder: (dialogContext, _, _) => _ContextMenuCard(
         title: previewTitle,
         subtitle: previewSubtitle,
         actions: contextActions,
         reduceTransparency: reduceTransparency,
       ),
       transitionBuilder: (dialogContext, animation, _, child) {
-        if (reduceMotion) return child;
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: motion.springSnappy,
-          reverseCurve: motion.exit,
+        final backdrop = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => Navigator.of(dialogContext).pop(),
+          child: reduceTransparency
+              ? const SizedBox.expand()
+              : BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: const SizedBox.expand(),
+                ),
         );
-        return FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+        final card = Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: dialogContext.zhixin.space.xl,
+            ),
             child: child,
           ),
+        );
+        if (reduceMotion) {
+          return Stack(fit: StackFit.expand, children: [backdrop, card]);
+        }
+        final reversing = animation.status == AnimationStatus.reverse;
+        final fadeAnimation = animation.drive(
+          CurveTween(curve: reversing ? motion.exit : motion.enter),
+        );
+        final scaleAnimation = animation.drive(
+          CurveTween(curve: reversing ? motion.exit : motion.springSnappy),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // 模糊层固定占满全屏只做透明度渐变，避免跟着菜单卡片一起缩放露边。
+            FadeTransition(opacity: fadeAnimation, child: backdrop),
+            FadeTransition(
+              opacity: fadeAnimation,
+              child: ScaleTransition(
+                scale: Tween<double>(
+                  begin: 0.94,
+                  end: 1.0,
+                ).animate(scaleAnimation),
+                child: card,
+              ),
+            ),
+          ],
         );
       },
     );
@@ -228,8 +264,8 @@ class _SwipeBackground extends StatelessWidget {
   }
 }
 
-class _ContextMenuOverlay extends StatelessWidget {
-  const _ContextMenuOverlay({
+class _ContextMenuCard extends StatelessWidget {
+  const _ContextMenuCard({
     required this.title,
     required this.subtitle,
     required this.actions,
@@ -259,9 +295,7 @@ class _ContextMenuOverlay extends StatelessWidget {
     final clipShape = RoundedSuperellipseBorder(
       borderRadius: theme.radius.card,
     );
-    final splashFactory = defaultTargetPlatform == TargetPlatform.iOS
-        ? NoSplash.splashFactory
-        : null;
+    const splashFactory = NoSplash.splashFactory;
 
     final menuCard = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 320),
@@ -364,21 +398,6 @@ class _ContextMenuOverlay extends StatelessWidget {
       ),
     );
 
-    final content = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.of(context).pop(),
-      child: Center(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: theme.space.xl),
-          child: GestureDetector(onTap: () {}, child: menuCard),
-        ),
-      ),
-    );
-
-    if (reduceTransparency) return content;
-    return BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-      child: content,
-    );
+    return GestureDetector(onTap: () {}, child: menuCard);
   }
 }

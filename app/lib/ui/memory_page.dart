@@ -121,21 +121,17 @@ class _MemoryPageState extends State<MemoryPage> {
         initial: _initial,
         onError: _onReadError,
         onData: (_) => _clearNotice(),
-        builder: (context, view, loading) => FadeIn(
-          trigger: loading,
-          playOnInit: false,
-          child: ListView(
-            controller: _scroll,
-            padding: theme.space.scrollInsets(context),
-            children: [
-              if (_notice != null)
-                InlineNotice(message: _notice!, onRetry: _reload),
-              if (loading)
-                const ListSkeleton(rows: 3)
-              else
-                ..._sections(theme, view!, AppScope.of(context).timePolicy.now),
-            ],
-          ),
+        builder: (context, view, loading) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context),
+          children: [
+            if (_notice != null)
+              InlineNotice(message: _notice!, onRetry: _reload),
+            if (loading)
+              const ListSkeleton(rows: 3)
+            else
+              ..._sections(theme, view!, AppScope.of(context).timePolicy.now),
+          ],
         ),
       ),
     );

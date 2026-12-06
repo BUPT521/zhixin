@@ -465,6 +465,7 @@ void main() {
     );
 
     await waitFor(tester, find.textContaining('人格清单读不出来'), rounds: 150);
+    await tester.pumpAndSettle();
     expect(find.text('恢复内置人格'), findsOneWidget, reason: '读不出来时给出恢复入口');
     expect(
       find.text('温和讲题'),
