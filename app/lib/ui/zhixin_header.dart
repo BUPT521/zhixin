@@ -48,7 +48,7 @@ class ZhixinHeaderScrollScope extends InheritedWidget {
 /// 左侧除了返回还可以放 [prefixes]，右侧放 [actions]。
 ///
 /// 当祖先挂有 [ZhixinHeaderScrollScope] 时：
-/// - 根页面（[nested] 为 false）在顶部呈现 iOS 大标题（32pt），随内容向上
+/// - 根页面（[nested] 为 false）在顶部呈现 iOS 大标题（28pt），随内容向上
 ///   滚动平滑折叠为紧凑标题栏；
 /// - 滚动后顶栏平滑浮现半透明毛玻璃背景与底部 0.5pt 发丝分隔线；开启系统
 ///   “减少动态效果”时退回实色背景。
@@ -71,8 +71,8 @@ class ZhixinHeader extends StatelessWidget {
   final bool nested;
 
   static const _blurSigma = 20.0;
-  static const _largeTitleSize = 32.0;
-  static const largeMinHeight = 62.0;
+  static const _largeTitleSize = 28.0;
+  static const largeMinHeight = 60.0;
   static const compactMinHeight = 48.0;
   static const nestedMinHeight = 56.0;
 
@@ -103,7 +103,7 @@ class ZhixinHeader extends StatelessWidget {
     final light = Theme.of(context).brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
 
-    // 根页面（四栏主 Tab）在顶部以 32pt 强调字重大标题靠左呈现，滚动后平滑收紧
+    // 根页面（四栏主 Tab）在顶部以 28pt 强调字重大标题靠左呈现，滚动后平滑收紧
     // 并过渡到居中的紧凑标题栏，全程保持 w600 与 0 字距。
     final baseStyle = theme.text.titleLarge;
     final collapsedSize = baseStyle.fontSize ?? 20.0;
