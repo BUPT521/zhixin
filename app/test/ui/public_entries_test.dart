@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/ui/format.dart';
@@ -90,32 +91,29 @@ void main() {
     });
   });
 
-  group('一次性结果提示', () {
-    testWidgets('成功说明是一行小字，不画错误描边', (tester) async {
-      await tester.pumpWidget(_host(const ResultNotice(message: '已保存')));
-      expect(find.text('已保存'), findsOneWidget);
-      expect(find.byType(InlineNotice), findsNothing);
-    });
-
-    testWidgets('失败说明可以带重试', (tester) async {
+  group('就地说明', () {
+    testWidgets('失败说明带警示图标与错误描边', (tester) async {
       var retried = 0;
       await tester.pumpWidget(
-        _host(
-          ResultNotice(message: '没有保存', failed: true, onRetry: () => retried++),
-        ),
+        _host(InlineNotice(message: '没有保存', onRetry: () => retried++)),
       );
-      expect(find.byType(InlineNotice), findsOneWidget);
       expect(find.text('没有保存'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
       expect(retried, 1);
     });
 
-    testWidgets('失败说明不给重试动作时没有按钮', (tester) async {
+    testWidgets('中性说明不带警示图标', (tester) async {
       await tester.pumpWidget(
-        _host(const ResultNotice(message: '没有保存', failed: true)),
+        _host(const InlineNotice(message: '正在校验云端备份…', tone: NoticeTone.info)),
       );
-      expect(find.byType(InlineNotice), findsOneWidget);
+      expect(find.text('正在校验云端备份…'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.circleAlert), findsNothing);
+    });
+
+    testWidgets('失败说明不给重试动作时没有按钮', (tester) async {
+      await tester.pumpWidget(_host(const InlineNotice(message: '没有保存')));
       expect(find.text('重试'), findsNothing);
     });
   });

@@ -1049,10 +1049,15 @@ class EmptyHint extends StatelessWidget {
   }
 }
 
-/// 某一段读取或操作失败时就地说明保留状态与下一步，不把整页换成一个错误。
+/// 就地说明的语气：失败用错误描边与警示图标，信息用卡片描边、不带图标。
+enum NoticeTone { failure, info }
+
+/// 某一段读取或操作失败、或者要停一会儿的说明：就地说明保留状态与下一步，
+/// 不把整页换成一个错误。
 ///
 /// 讨论与学习页的失败提示原先另有一份实现，图标尺寸与内边距已经分叉；现在
 /// 只有这一处。需要按钮时由 [onRetry] 给，需要多个动作时由 [actions] 给。
+/// 一次性的结果不进这里，见 [showToast]。
 class InlineNotice extends StatelessWidget {
   const InlineNotice({
     super.key,
@@ -1061,6 +1066,7 @@ class InlineNotice extends StatelessWidget {
     this.retryLabel = '重试',
     this.actions = const [],
     this.margin,
+    this.tone = NoticeTone.failure,
   });
   final String message;
   final VoidCallback? onRetry;
@@ -1070,9 +1076,13 @@ class InlineNotice extends StatelessWidget {
   /// 说明块外面的留白；为空时底部留一档间距。
   final EdgeInsetsGeometry? margin;
 
+  /// 说明的语气；不改配色与图标时默认按失败处理。
+  final NoticeTone tone;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final failed = tone == NoticeTone.failure;
     return Padding(
       padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
       child: DecoratedBox(
@@ -1080,7 +1090,11 @@ class InlineNotice extends StatelessWidget {
           color: theme.colors.card,
           shape: RoundedSuperellipseBorder(
             borderRadius: theme.radius.card,
-            side: BorderSide(color: theme.colors.error.withValues(alpha: 0.4)),
+            side: BorderSide(
+              color: failed
+                  ? theme.colors.error.withValues(alpha: 0.4)
+                  : theme.colors.outlineVariant,
+            ),
           ),
         ),
         child: Padding(
@@ -1096,16 +1110,18 @@ class InlineNotice extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: Icon(
-                      FLucideIcons.circleAlert,
-                      size: 18,
-                      color: theme.colors.error,
+                  if (failed) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        FLucideIcons.circleAlert,
+                        size: 18,
+                        color: theme.colors.error,
+                      ),
                     ),
-                  ),
-                  SizedBox(width: theme.space.sm),
-                  Expanded(child: Text(message, style: theme.text.bodySmall)),
+                    SizedBox(width: theme.space.sm),
+                  ],
+                  Expanded(child: Text(message, style: theme.text.bodyMedium)),
                   if (onRetry != null)
                     forui.FButton(
                       variant: forui.FButtonVariant.ghost,
@@ -1179,34 +1195,6 @@ class HairlineDivider extends StatelessWidget {
     endIndent: endIndent,
     color: color ?? context.zhixin.colors.outlineVariant,
   );
-}
-
-/// 一次操作之后的说明：失败用带可选重试的就地说明，成功用一行小字。
-///
-/// 账号页、云端备份页、我的页与设置页原先各自拼这两种呈现，连间距也各写一份；
-/// 页面只保存消息、是否失败与可选的重试动作，由这里决定用哪一种。
-/// [failed] 为真时通过 [InlineNotice] 显示，[onRetry] 为空就没有重试按钮。
-class ResultNotice extends StatelessWidget {
-  const ResultNotice({
-    super.key,
-    required this.message,
-    this.failed = false,
-    this.onRetry,
-  });
-
-  final String message;
-  final bool failed;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    if (failed) return InlineNotice(message: message, onRetry: onRetry);
-    return Padding(
-      padding: EdgeInsets.only(bottom: theme.space.sm),
-      child: Text(message, style: theme.text.bodySmall),
-    );
-  }
 }
 
 /// 一段区域内正在进行的异步操作：操作区上方一条细进度条。

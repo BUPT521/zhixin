@@ -37,6 +37,7 @@ import 'haptics.dart';
 import 'zhixin_header.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_form.dart';
+import 'zhixin_toast.dart';
 
 part 'account_sections.dart';
 
@@ -93,8 +94,8 @@ class _AccountPageState extends State<AccountPage> {
   AccountActionState get _state => _actions.state;
 
   /// 页面顶部的一次性说明：失败用就地说明，成功用一行小字。
+  /// 账号操作失败时的就地说明；成功的结果交给短提示。
   String? _notice;
-  bool _failed = false;
 
   /// 失败说明旁边可用的重试动作；成功说明与不需要重试的说明为空。
   VoidCallback? _noticeRetry;
@@ -198,15 +199,22 @@ class _AccountPageState extends State<AccountPage> {
           kept: '本机记录与登录状态没有改动',
           next: '可以稍后再试',
         );
-        _failed = true;
       });
     }
   }
 
   void _report(String message, {bool failed = false, VoidCallback? retry}) {
+    // 一次性的结果只给短提示：它不占版面，也不会在页面上留到下一次操作。
+    if (!failed) {
+      _update(() {
+        _notice = null;
+        _noticeRetry = null;
+      });
+      showToast(context, message);
+      return;
+    }
     _update(() {
       _notice = message;
-      _failed = failed;
       _noticeRetry = retry;
     });
   }

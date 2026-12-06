@@ -12,6 +12,7 @@ import '../domain/models/quota_purchase.dart';
 import 'format.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_toast.dart';
 
 /// “模型额度”一节：展示即刻收的积分余额与档位，按托管购买页完成付款。
 ///
@@ -276,7 +277,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     }
     if (opened) {
       _purchase.setAwaitingReturn(true);
-      _purchase.setNotice('在支付宝里完成付款后回到知新，这里会重新查一次余额。');
+      _purchase.setNotice('在支付宝里完成付款后回到知新，这里会重新查一次余额。', failed: false);
       return;
     }
     _purchase.setNotice('没能打开支付宝，确认已安装后重试。');
@@ -330,7 +331,9 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     if (link == null) return;
     try {
       await Clipboard.setData(ClipboardData(text: link.purchaseUrl));
-      _purchase.setNotice('购买链接已复制，可以粘贴到浏览器里打开。');
+      if (!mounted) return;
+      _purchase.setNotice(null);
+      showToast(context, '购买链接已复制，可以粘贴到浏览器里打开。');
     } catch (_) {
       _purchase.setNotice('复制购买链接失败，可以稍后再试。');
     }
@@ -488,24 +491,24 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
               if (_purchase.notice case final notice?)
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.sm),
-                  child: retry == null
-                      // 没有可以重试的动作时只是一行说明，不画错误描边的说明块。
-                      ? ResultNotice(message: notice)
-                      : InlineNotice(
-                          message: notice,
-                          margin: EdgeInsets.zero,
-                          onRetry: enabled ? retry : null,
-                          actions: [
-                            if (_purchase.failedOpenLink != null)
-                              forui.FButton(
-                                variant: forui.FButtonVariant.ghost,
-                                size: forui.FButtonSizeVariant.sm,
-                                mainAxisSize: MainAxisSize.min,
-                                onPress: _purchase.busy ? null : _copyLink,
-                                child: const Text('复制链接'),
-                              ),
-                          ],
+                  child: InlineNotice(
+                    message: notice,
+                    margin: EdgeInsets.zero,
+                    tone: _purchase.noticeFailed
+                        ? NoticeTone.failure
+                        : NoticeTone.info,
+                    onRetry: enabled ? retry : null,
+                    actions: [
+                      if (_purchase.failedOpenLink != null)
+                        forui.FButton(
+                          variant: forui.FButtonVariant.ghost,
+                          size: forui.FButtonSizeVariant.sm,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: _purchase.busy ? null : _copyLink,
+                          child: const Text('复制链接'),
                         ),
+                    ],
+                  ),
                 ),
               if (_purchase.busy) ...[
                 BusyLine(padding: EdgeInsets.only(top: theme.space.sm)),

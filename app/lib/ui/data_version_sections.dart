@@ -166,7 +166,7 @@ extension _DataVersionSections on _DataVersionPageState {
     if (_restoreStatus case final status?)
       Padding(
         padding: EdgeInsets.only(top: theme.space.sm),
-        child: ResultNotice(message: status),
+        child: InlineNotice(message: status, tone: NoticeTone.info),
       ),
   ];
 

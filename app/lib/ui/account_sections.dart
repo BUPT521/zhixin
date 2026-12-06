@@ -50,7 +50,7 @@ extension _AccountSections on _AccountPageState {
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         if (_notice case final notice?)
-          ResultNotice(message: notice, failed: _failed, onRetry: _noticeRetry),
+          InlineNotice(message: notice, onRetry: _noticeRetry),
         if (!focused && _spaces.isNotEmpty) ..._localSpaces(context),
         if (!signedIn) ..._loggedOut(context),
         if (signedIn) ..._loggedIn(context, snapshot!),

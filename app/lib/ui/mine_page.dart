@@ -22,6 +22,7 @@ import 'tab_aware_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
+import 'zhixin_toast.dart';
 
 /// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按数据、学习、通用分组列出
 /// 次级入口。
@@ -61,9 +62,8 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   bool _loaded = false;
   bool _syncing = false;
 
-  /// 账号卡下方的一次性结果：失败用就地说明，成功用一行小字。
+  /// 账号卡下方失败说明；成功的同步结果走短提示，不留在页面上。
   String? _notice;
-  bool _failed = false;
 
   final _scroll = ScrollController();
 
@@ -163,7 +163,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
           kept: '本机记录与登录状态没有改动',
           next: '可以切到别的页面再回来重试',
         );
-        _failed = true;
       });
     }
   }
@@ -189,14 +188,11 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       );
       ZhixinHaptics.medium();
       if (!mounted) return;
-      setState(() {
-        _failed = false;
-        _notice = syncResultNotice(flow);
-      });
+      // 同步结果是这一次动作的回执，给一条短提示；页面上只留失败说明。
+      showToast(context, syncResultNotice(flow));
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
-        _failed = true;
         _notice = describeFailure(
           context,
           error,
@@ -250,7 +246,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
               if (_notice case final notice?)
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.sm),
-                  child: ResultNotice(message: notice, failed: _failed),
+                  child: InlineNotice(message: notice),
                 ),
               const SectionHeading(title: '数据'),
               GroupCard(

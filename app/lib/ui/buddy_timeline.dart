@@ -276,13 +276,12 @@ class BuddyTimelineEntryView extends StatelessWidget {
                   space.xs,
                 )
               : EdgeInsets.only(top: space.sm),
-          child: failed
-              ? InlineNotice(
-                  message: message,
-                  actions: actions,
-                  margin: EdgeInsets.zero,
-                )
-              : _ResultNoticeRow(message: message, actions: actions),
+          child: InlineNotice(
+            message: message,
+            actions: actions,
+            margin: EdgeInsets.zero,
+            tone: failed ? NoticeTone.failure : NoticeTone.info,
+          ),
         ),
     };
   }
@@ -320,34 +319,6 @@ Widget _helpCard(BuildContext context, BuddyHelpEntry entry) {
         MarkdownText(entry.text!, large: true),
     ],
   );
-}
-
-/// 一次操作的说明：不再画错误描边，动作排在说明下方。
-class _ResultNoticeRow extends StatelessWidget {
-  const _ResultNoticeRow({required this.message, required this.actions});
-
-  final String message;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) {
-    if (actions.isEmpty) return ResultNotice(message: message);
-    final space = context.zhixin.space;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ResultNotice(message: message),
-        Padding(
-          padding: EdgeInsets.only(bottom: space.sm),
-          child: Wrap(
-            spacing: space.sm,
-            runSpacing: space.xs,
-            children: actions,
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 /// 学习页底部的一条讨论摘要：只显示前两行，完整讨论另开。

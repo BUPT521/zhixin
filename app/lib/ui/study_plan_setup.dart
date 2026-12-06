@@ -112,12 +112,10 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
   /// 正在生成时的取消令牌：关闭对话框或点“停止生成”都从这里结束请求。
   LlmCancelToken? _cancelToken;
 
-  /// 一次性结果说明：一次读取或生成之后的消息，以及它是不是失败。
+  /// 一次读取或生成失败的说明；页码范围填错这类要更正的提示也留在这里。
   ///
-  /// 页面只保存消息与这一个标记，错误框与一行小字由 [ResultNotice] 决定；页码
-  /// 范围填错是给用户看的更正提示，不算操作失败。
+  /// 停止生成这类结果只给短提示，不留在页面上。
   String? _notice;
-  bool _noticeFailed = false;
   bool _started = false;
 
   /// 页码与片段在文件名与提示里的说法不同，统一从这里取。
@@ -144,7 +142,6 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
     setState(() {
       _reading = true;
       _notice = null;
-      _noticeFailed = false;
     });
     try {
       final scope = AppScope.of(context);
@@ -171,7 +168,6 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
           _firstPage = null;
           _lastPage = null;
           _notice = '这份材料还没有页码和原文；补充原文后可以建立学习顺序。';
-          _noticeFailed = false;
         });
         return;
       }
@@ -200,7 +196,6 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
           kept: '计划还没有开始建立',
           next: '可以点「重试」再读一次',
         );
-        _noticeFailed = true;
       });
     }
   }
@@ -229,14 +224,12 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
         _notice =
             '页码范围无效：$_unit 应在 $firstPage–$lastPage 之间，'
             '且结束$_unit不早于起始$_unit。';
-        _noticeFailed = false;
       });
       return;
     }
     setState(() {
       _loading = true;
       _notice = null;
-      _noticeFailed = false;
       _proposal = null;
       _proposedRange = null;
     });
@@ -262,9 +255,9 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
       setState(() {
         _loading = false;
         _proposal = null;
-        _notice = '已停止生成，计划与已有步骤没有改动。';
-        _noticeFailed = false;
+        _notice = null;
       });
+      showToast(context, '已停止生成，计划与已有步骤没有改动。');
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
@@ -279,7 +272,6 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
           kept: '计划与已有步骤没有改动',
           next: '可以再试一次',
         );
-        _noticeFailed = true;
       });
     } finally {
       if (identical(_cancelToken, cancel)) _cancelToken = null;
@@ -379,7 +371,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
             if (_notice != null)
               Padding(
                 padding: EdgeInsets.only(top: theme.space.sm),
-                child: ResultNotice(message: _notice!, failed: _noticeFailed),
+                child: InlineNotice(message: _notice!),
               ),
             if (_loading)
               BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.lg)),

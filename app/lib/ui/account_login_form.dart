@@ -80,6 +80,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   bool _codeBusy = false;
   bool _codeSent = false;
   String? _error;
+
+  /// 验证码这一次发到了哪个地址：它是验证码输入框旁边的条件说明，跟着字段一起
+  /// 清掉，所以留在页面上，不走短提示。
   String? _notice;
 
   /// 这一步发码时用的地址（去首尾空白之后的值）；为空表示当前没有发出过验证码。
@@ -476,7 +479,12 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ),
           if (needCode && _notice != null) ...[
             SizedBox(height: theme.space.sm),
-            Text(_notice!, style: muted),
+            Text(
+              _notice!,
+              style: theme.text.bodyMedium.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
           ],
           if (_error case final error?) ...[
             SizedBox(height: theme.space.md),

@@ -60,13 +60,18 @@ class QuotaPurchaseController {
   // —— 一次性说明 ——
 
   String? _notice;
+  bool _noticeFailed = true;
 
-  /// 购买卡片下方的一次性说明；新的一次操作开始时清空。
+  /// 购买卡片下方说明当前状态的文字；新的一次操作开始时清空。
   String? get notice => _notice;
 
-  void setNotice(String? message) {
-    if (_notice == message) return;
+  /// 这条说明是不是失败；一次性的结果不进这里，见 [showToast]。
+  bool get noticeFailed => _noticeFailed;
+
+  void setNotice(String? message, {bool failed = true}) {
+    if (_notice == message && _noticeFailed == failed) return;
     _notice = message;
+    _noticeFailed = failed;
     _changed();
   }
 

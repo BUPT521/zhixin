@@ -39,12 +39,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   StudyPlanScreen? _screen;
   bool _busy = false;
 
-  /// 一次性结果说明：一次动作之后的消息，以及它是不是失败。
-  ///
-  /// 成功与失败都只保存消息与这一个标记，用哪一种是 [ResultNotice] 的事，页面
-  /// 不再每次动作各自拼错误框或一行小字。
+  /// 一次动作的失败说明；成功的结果走短提示，不留在页面上。
   String? _notice;
-  bool _noticeFailed = false;
 
   /// 首读失败过：标题栏照常显示，内容区给说明与重试入口。
   bool _readFailed = false;
@@ -86,7 +82,6 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     setState(() {
       _readFailed = true;
       _notice = message;
-      _noticeFailed = true;
     });
   }
 
@@ -95,18 +90,14 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     setState(() {
       _readFailed = false;
       _notice = null;
-      _noticeFailed = false;
       _stream = AppScope.of(context).study.systemPlan
           .watchScreen(widget.planId);
     });
   }
 
-  /// 记下一条一次性说明；失败的动作与普通说明只差这一个标记。
-  void _setNotice(String message, {required bool failed}) {
-    setState(() {
-      _notice = message;
-      _noticeFailed = failed;
-    });
+  /// 记下一条失败说明；一次性的结果交给短提示。
+  void _fail(String message) {
+    setState(() => _notice = message);
   }
 
   /// 打开这一步的讨论；返回之后这一屏随订阅更新，不再手动重读。
@@ -166,7 +157,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       }
     } catch (error, stack) {
       if (!mounted) return;
-      _setNotice(
+      _fail(
         describeFailure(
           context,
           error,
@@ -176,7 +167,6 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           kept: '计划没有改动',
           next: '可以再试一次',
         ),
-        failed: true,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -189,7 +179,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           .setStepStatus(widget.planId, step.id, status);
     } catch (error, stack) {
       if (!mounted) return;
-      _setNotice(
+      _fail(
         describeFailure(
           context,
           error,
@@ -199,7 +189,6 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           kept: '步骤状态没有改动',
           next: '可以再试一次',
         ),
-        failed: true,
       );
     }
   }
@@ -212,7 +201,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       await _openDiscussion(id);
     } catch (error, stack) {
       if (!mounted) return;
-      _setNotice(
+      _fail(
         describeFailure(
           context,
           error,
@@ -222,7 +211,6 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           kept: '计划没有改动',
           next: '可以再试一次',
         ),
-        failed: true,
       );
     }
   }
@@ -240,7 +228,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       if (!mounted) return;
       final commitId = result.commitId;
       if (!result.changed || commitId == null) {
-        _setNotice('计划状态没有变化。', failed: false);
+        setState(() => _notice = null);
+        showToast(context, '计划状态没有变化。');
         return;
       }
       showActionToast(
@@ -251,7 +240,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       );
     } catch (error, stack) {
       if (!mounted) return;
-      _setNotice(
+      _fail(
         describeFailure(
           context,
           error,
@@ -261,7 +250,6 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           kept: '计划状态没有改动',
           next: '可以再试一次',
         ),
-        failed: true,
       );
     }
   }
@@ -362,9 +350,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
             if (_notice != null)
               Padding(
                 padding: EdgeInsets.only(top: theme.space.md),
-                child: ResultNotice(
+                child: InlineNotice(
                   message: _notice!,
-                  failed: _noticeFailed,
                   onRetry: _readFailed ? _retryRead : null,
                 ),
               ),

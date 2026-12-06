@@ -166,8 +166,10 @@ void main() {
           ...GlobalMaterialLocalizations.delegates,
           forui.FLocalizations.delegate,
         ],
-        builder: (context, child) =>
-            forui.FTheme(data: zhixinForuiTheme, child: child!),
+        builder: (context, child) => forui.FTheme(
+          data: zhixinForuiTheme,
+          child: forui.FToaster(child: child!),
+        ),
         home: Scaffold(
           body: SingleChildScrollView(
             child: QuotaPurchasePanel(

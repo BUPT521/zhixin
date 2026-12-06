@@ -21,6 +21,7 @@ import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
+import 'zhixin_toast.dart';
 import 'workspace_widgets.dart';
 
 /// 云端备份：列出这个账号在服务端保存的整库备份，上传当前版本库，下载后恢复到本机。
@@ -39,8 +40,12 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   bool _signedIn = false;
   bool _loading = true;
   bool _busy = false;
+
+  /// 正在做的一步；一次长时间的下载、校验或上传期间留在页面上。
+  String? _progress;
+
+  /// 失败时的就地说明；上传、下载与删除的结论走短提示。
   String? _notice;
-  bool _failed = false;
 
   /// 这一次显示的是不是列表读取失败；重试成功之后据此收起旧说明，别的失败
   /// （上传、下载、删除）不受影响。
@@ -85,10 +90,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           _signedIn = false;
           _loading = false;
           _listFailed = false;
-          if (hadListFailure) {
-            _notice = null;
-            _failed = false;
-          }
+          if (hadListFailure) _notice = null;
         });
         return;
       }
@@ -101,10 +103,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         _backups = backups;
         _loading = false;
         _listFailed = false;
-        if (hadListFailure) {
-          _notice = null;
-          _failed = false;
-        }
+        if (hadListFailure) _notice = null;
       });
     } catch (error, stack) {
       if (!mounted) return;
@@ -123,16 +122,36 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '本机记录与云端备份没有改动',
           next: '可以检查网络与服务地址后重试',
         );
-        _failed = true;
       });
     }
   }
 
-  void _report(String message, {bool failed = false}) {
+  /// 一次动作的结论：只给短提示，不写进页面状态。
+  void _report(String message) {
     if (!mounted) return;
     setState(() {
+      _progress = null;
+      _notice = null;
+      _listFailed = false;
+    });
+    showToast(context, message);
+  }
+
+  /// 正在做的一步：留在页面上，直到这一步结束或被结论替换。
+  void _setProgress(String message) {
+    if (!mounted) return;
+    setState(() {
+      _progress = message;
+      _listFailed = false;
+    });
+  }
+
+  /// 失败说明：就地显示，带上可以重试的入口。
+  void _fail(String message) {
+    if (!mounted) return;
+    setState(() {
+      _progress = null;
       _notice = message;
-      _failed = failed;
       _listFailed = false;
     });
   }
@@ -155,7 +174,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         if (mounted) _report('已取消上传');
         return;
       }
-      _report('正在生成并上传版本库备份…');
+      _setProgress('正在生成并上传版本库备份…');
       final backup = await AppScope.of(context).accountServices.backups
           .upload();
       _report(
@@ -165,7 +184,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       await _load();
     } catch (error, stack) {
       if (!mounted) return;
-      _report(
+      _fail(
         describeFailure(
           context,
           error,
@@ -175,7 +194,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '本机数据与已有备份没有改动',
           next: '可以检查网络后重试',
         ),
-        failed: true,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -185,13 +203,13 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   Future<void> _restore(ServerBackup backup) async {
     if (_busy) return;
     setState(() => _busy = true);
-    _report('正在下载云端备份…');
+    _setProgress('正在下载云端备份…');
     File? package;
     try {
       package = await AppScope.of(context).accountServices.backups
           .download(backup.id);
       if (!mounted) return;
-      _report('正在校验云端备份…');
+      _setProgress('正在校验云端备份…');
       final bytes = await package.readAsBytes();
       if (!mounted) return;
       final message = await runPackageRestore(
@@ -200,22 +218,23 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         origin:
             '云端备份（${backup.createdAt == null ? '时间未知' : shortTime(backup.createdAt!)}'
             '${backup.deviceName.isEmpty ? '' : '，${backup.deviceName}'}）',
-        onStatus: (status) => _report(status),
+        onStatus: _setProgress,
       );
       if (!mounted) return;
-      // 恢复结果与这一页其他动作一样留在页内说明区，不再换成底部短提示：
-      // 同一页同一层级的动作回执只用一种通道。
       if (message != null) {
         _report(message);
       } else {
-        _notice = null;
+        setState(() {
+          _progress = null;
+          _notice = null;
+        });
       }
     } on DataPackageTooLarge catch (error) {
       if (!mounted) return;
-      _report(dataPackageTooLargeMessage(error.bytes), failed: true);
+      _fail(dataPackageTooLargeMessage(error.bytes));
     } catch (error, stack) {
       if (!mounted) return;
-      _report(
+      _fail(
         describeFailure(
           context,
           error,
@@ -225,7 +244,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '当前数据保留',
           next: '可以重新选择另一份备份',
         ),
-        failed: true,
       );
     } finally {
       if (package != null) {
@@ -255,7 +273,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       await _load();
     } catch (error, stack) {
       if (!mounted) return;
-      _report(
+      _fail(
         describeFailure(
           context,
           error,
@@ -265,7 +283,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '云端备份还在',
           next: '可以再试一次',
         ),
-        failed: true,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -288,7 +305,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       await _load();
     } catch (error, stack) {
       if (!mounted) return;
-      _report(
+      _fail(
         describeFailure(
           context,
           error,
@@ -298,7 +315,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '云端备份没有改动',
           next: '可以检查网络后重试',
         ),
-        failed: true,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -337,9 +353,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           first: true,
           subtitle: '云端备份按账号保存；登录之后可以上传整库快照，换机时下载恢复。',
         ),
-        ResultNotice(
+        InlineNotice(
           message: _notice ?? '还没有登录，云端备份与同步都不可用。',
-          failed: true,
           onRetry: _busy ? null : _load,
         ),
         Align(
@@ -372,12 +387,10 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                   onPressed: _busy ? null : _deleteAll,
                 ),
         ),
+        if (_progress != null)
+          InlineNotice(message: _progress!, tone: NoticeTone.info),
         if (_notice != null)
-          ResultNotice(
-            message: _notice!,
-            failed: _failed,
-            onRetry: _busy ? null : _load,
-          ),
+          InlineNotice(message: _notice!, onRetry: _busy ? null : _load),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),

@@ -30,6 +30,7 @@ import 'zhixin_form.dart';
 import 'zhixin_header.dart';
 import 'zhixin_segmented.dart';
 import 'zhixin_select.dart';
+import 'zhixin_toast.dart';
 
 /// 设置：模型、语义索引、学习、外观、诊断与危险操作。
 ///
@@ -48,7 +49,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 模型配置表单：两个输入框、图片开关与保存前的一次校验。
   final SettingsModelForm _form = SettingsModelForm();
 
-  /// 每段操作的结果与首读失败的说明；呈现交给 [ResultNotice]。
+  /// 每段操作的失败说明与首读失败的说明；呈现交给 [InlineNotice]。
   final SettingsNotices _notices = SettingsNotices();
 
   final ScrollController _scroll = ScrollController();
@@ -293,10 +294,15 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// 结果留在触发操作的那一段卡片下方；失败另用错误描边的就地说明。
+  /// 失败留在触发操作的那一段卡片下方；一次性的结果只给短提示。
   void _report(SettingsArea area, String message, {bool failed = false}) {
     if (!mounted) return;
-    _notices.report(area, message, failed: failed);
+    if (!failed) {
+      _notices.clear(area);
+      showToast(context, message);
+      return;
+    }
+    _notices.report(area, message);
   }
 
   /// 一段操作的结果：与上面那张卡片之间留一档，失败时才有的描边说明不会贴住
@@ -349,7 +355,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _testConfig() async {
     if (_busy) return;
     setState(() => _busy = true);
-    _report(SettingsArea.model, '正在测试连接…');
+    _notices.report(SettingsArea.model, '正在测试连接…', tone: NoticeTone.info);
     try {
       final duration = await AppScope.of(context).settings.edit
           .testConfig(_form.read());
