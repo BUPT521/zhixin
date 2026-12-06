@@ -19,6 +19,7 @@ import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/haptics.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_list_actions.dart';
@@ -1152,5 +1153,122 @@ void main() {
         .toList();
     expect(allMaterials, isNotEmpty);
     expect(materials, isEmpty);
+  });
+
+  testWidgets('ComposerFrame 不叠加离屏 BackdropFilter', (tester) async {
+    await tester.pumpWidget(_wrap(const ComposerFrame(child: Text('输入区'))));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(ClipRSuperellipse), findsNothing);
+  });
+
+  testWidgets('HairlineDivider 对齐 1 个物理像素，GroupCard 带重绘边界', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 2.75),
+          child: GroupCard(
+            children: [
+              GroupRow(title: '第一行', onPress: () {}),
+              GroupRow(title: '第二行', onPress: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final divider = tester.widget<Divider>(find.byType(Divider));
+    expect(divider.height, closeTo(1.0 / 2.75, 1e-6));
+    expect(divider.thickness, closeTo(1.0 / 2.75, 1e-6));
+    expect(
+      find.descendant(
+        of: find.byType(GroupCard),
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('ZhixinSheetBackdrop 静息态跳过黑色背景、对齐缩放与裁切', (tester) async {
+    await tester.pumpWidget(
+      _wrap(const ZhixinSheetBackdrop(child: Text('主内容'))),
+    );
+
+    final box = tester.widget<ColoredBox>(
+      find
+          .descendant(
+            of: find.byType(ZhixinSheetBackdrop),
+            matching: find.byType(ColoredBox),
+          )
+          .first,
+    );
+    final transform = tester.widget<Transform>(
+      find
+          .descendant(
+            of: find.byType(ZhixinSheetBackdrop),
+            matching: find.byType(Transform),
+          )
+          .first,
+    );
+    final clip = tester.widget<ClipRSuperellipse>(
+      find
+          .descendant(
+            of: find.byType(ZhixinSheetBackdrop),
+            matching: find.byType(ClipRSuperellipse),
+          )
+          .first,
+    );
+    expect(box.color, Colors.transparent);
+    expect(transform.alignment, isNull);
+    expect(transform.transform, Matrix4.identity());
+    expect(clip.clipBehavior, Clip.none);
+  });
+
+  testWidgets('TabSlideStack 静止态复用祖先 BackdropGroup，横滑时隔离并像素对齐位移', (
+    tester,
+  ) async {
+    final hostKey = BackdropKey();
+    BackdropKey? seenKey;
+
+    Widget buildStack(int index) => _wrap(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(393, 800), devicePixelRatio: 3.0),
+        child: BackdropGroup(
+          backdropKey: hostKey,
+          child: TabSlideStack(
+            index: index,
+            children: [
+              Builder(
+                builder: (context) {
+                  seenKey = BackdropGroup.of(context)?.backdropKey;
+                  return const Text('第一栏');
+                },
+              ),
+              const Text('第二栏'),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildStack(0));
+    expect(seenKey, hostKey);
+
+    await tester.pumpWidget(buildStack(1));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(seenKey, isNotNull);
+    expect(seenKey, isNot(hostKey));
+
+    final transform = tester.widget<Transform>(
+      find
+          .ancestor(of: find.text('第二栏'), matching: find.byType(Transform))
+          .first,
+    );
+    final dx = transform.transform.getTranslation().x;
+    expect((dx * 3.0 - (dx * 3.0).roundToDouble()).abs(), lessThan(1e-6));
+
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(buildStack(0));
+    await tester.pumpAndSettle();
+    expect(seenKey, hostKey);
   });
 }

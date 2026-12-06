@@ -697,28 +697,30 @@ class GroupCard extends StatelessWidget {
       }
       rows.add(children[index]);
     }
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: theme.radius.card,
-          side: light
-              ? BorderSide.none
-              : BorderSide(color: theme.colors.outlineVariant),
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: theme.colors.card,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: theme.radius.card,
+            side: light
+                ? BorderSide.none
+                : BorderSide(color: theme.colors.outlineVariant),
+          ),
+          shadows: light
+              ? [
+                  BoxShadow(
+                    color: theme.colors.onSurface.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
         ),
-        shadows: light
-            ? [
-                BoxShadow(
-                  color: theme.colors.onSurface.withValues(alpha: 0.03),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRSuperellipse(
-        borderRadius: theme.radius.card,
-        child: Column(children: rows),
+        child: ClipRSuperellipse(
+          borderRadius: theme.radius.card,
+          child: Column(children: rows),
+        ),
       ),
     );
   }
@@ -1296,8 +1298,9 @@ class CardDivider extends StatelessWidget {
   }
 }
 
-/// 发丝分隔线：半像素高，用于分组列表的行间与浮层里的动作分隔，颜色默认为卡片
-/// 描边色。卡片内两组内容之间的分段仍用 [CardDivider]。
+/// 发丝分隔线：对齐 1 个物理像素高，用于分组列表的行间与浮层里的动作分隔，颜色默认
+/// 为卡片描边色。避免固定 0.5 逻辑像素在 2.75x/3x 屏上落成非整数物理像素导致滚动
+/// 闪烁。卡片内两组内容之间的分段仍用 [CardDivider]。
 class HairlineDivider extends StatelessWidget {
   const HairlineDivider({
     super.key,
@@ -1311,13 +1314,17 @@ class HairlineDivider extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => Divider(
-    height: 0.5,
-    thickness: 0.5,
-    indent: indent,
-    endIndent: endIndent,
-    color: color ?? context.zhixin.colors.outlineVariant,
-  );
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
+    return Divider(
+      height: hairline,
+      thickness: hairline,
+      indent: indent,
+      endIndent: endIndent,
+      color: color ?? context.zhixin.colors.outlineVariant,
+    );
+  }
 }
 
 /// 一段区域内正在进行的异步操作：操作区上方一条细进度条。

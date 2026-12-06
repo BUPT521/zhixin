@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -11,8 +9,9 @@ import 'zhixin_icon_button.dart';
 /// 提问输入条的外框：卡片底色、feature 圆角与聚焦时的描边。
 ///
 /// 首页与讨论页原先各有一份：首页用 `BoxDecoration` 的胶囊圆角、1 像素边框，
-/// 讨论页用超椭圆圆角、毛玻璃与 0.8/1.2 像素描边。现在只留这一份，两处的
-/// 外框、材质、聚焦反馈与内边距因此一致；来源说明与待发图片这类附加行由调用方
+/// 讨论页用超椭圆圆角与 0.8/1.2 像素描边。现在只留这一份，两处的外框、聚焦
+/// 反馈与内边距因此一致；输入条底面都是纯色画布，不再叠加无效的离屏毛玻璃，
+/// 避免首页滚动时每帧触发额外背景回读。来源说明与待发图片这类附加行由调用方
 /// 放进 [child] 的顶部。
 class ComposerFrame extends StatefulWidget {
   const ComposerFrame({super.key, required this.child});
@@ -32,21 +31,17 @@ class _ComposerFrameState extends State<ComposerFrame> {
     final colors = theme.colors;
     final light =
         forui.FTheme.of(context).colors.brightness == Brightness.light;
-    final reduceTransparency = context.reduceTransparency;
-    final surfaceColor = reduceTransparency
-        ? colors.card
-        : colors.card.withValues(alpha: light ? 0.90 : 0.86);
     final borderColor = _focused
         ? colors.primary
         : colors.outlineVariant.withValues(alpha: light ? 0.9 : 0.75);
-    Widget panel = AnimatedContainer(
+    final panel = AnimatedContainer(
       duration: context.motionOf(theme.motion.fast),
       curve: theme.motion.move,
       // 内边距让行内按钮与外框同心；聚焦只插值描边颜色与阴影，宽度固定，
       // 输入区的位置与大小全程不变。
       padding: EdgeInsets.all(theme.space.xs + 2),
       decoration: ShapeDecoration(
-        color: surfaceColor,
+        color: colors.card,
         shape: RoundedSuperellipseBorder(
           borderRadius: theme.radius.feature,
           side: BorderSide(color: borderColor, width: _focused ? 1.2 : 0.8),
@@ -63,15 +58,6 @@ class _ComposerFrameState extends State<ComposerFrame> {
       ),
       child: widget.child,
     );
-    if (!reduceTransparency) {
-      panel = ClipRSuperellipse(
-        borderRadius: theme.radius.feature,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: panel,
-        ),
-      );
-    }
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,

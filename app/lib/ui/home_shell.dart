@@ -61,6 +61,7 @@ class _HomeShellState extends State<HomeShell> {
   /// 其余三栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
   final ValueNotifier<bool> _preload = ValueNotifier<bool>(false);
   final ScrollToTopController _scrollToTop = ScrollToTopController();
+  final BackdropKey _backdropKey = BackdropKey();
   Timer? _preloadTimer;
 
   /// 二级界面的预读；每次切栏排一次，切走时取消还没到点的那一次。
@@ -298,31 +299,34 @@ class _HomeShellState extends State<HomeShell> {
         valueListenable: _index,
         builder: (context, index, _) => forui.FScaffold(
           resizeToAvoidBottomInset: false,
-          child: Stack(
-            children: [
-              // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
-              // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
-              Positioned.fill(
-                bottom: bottomInset,
-                child: MediaQuery(
-                  data: media.copyWith(padding: contentPadding),
-                  child: ScrollToTopScope(
-                    controller: _scrollToTop,
-                    child: TabSlideStack(
-                      index: index,
-                      onSwipe: swipeTabs ? _open : null,
-                      children: _pages ?? const [],
+          child: BackdropGroup(
+            backdropKey: _backdropKey,
+            child: Stack(
+              children: [
+                // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
+                // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
+                Positioned.fill(
+                  bottom: bottomInset,
+                  child: MediaQuery(
+                    data: media.copyWith(padding: contentPadding),
+                    child: ScrollToTopScope(
+                      controller: _scrollToTop,
+                      child: TabSlideStack(
+                        index: index,
+                        onSwipe: swipeTabs ? _open : null,
+                        children: _pages ?? const [],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _BottomBar(index: index, onChange: _open),
-              ),
-            ],
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _BottomBar(index: index, onChange: _open),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -344,6 +348,10 @@ class _BottomBar extends StatelessWidget {
   static const _itemPadding = 4.0;
   static const _iconSize = 22.0;
   static const _blurSigma = 20.0;
+  static final _blurFilter = ImageFilter.blur(
+    sigmaX: _blurSigma,
+    sigmaY: _blurSigma,
+  );
 
   final int index;
   final ValueChanged<int> onChange;
@@ -422,11 +430,8 @@ class _BottomBar extends StatelessWidget {
       child: reduceTransparency
           ? barContent
           : ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: _blurSigma,
-                  sigmaY: _blurSigma,
-                ),
+              child: BackdropFilter.grouped(
+                filter: _blurFilter,
                 child: barContent,
               ),
             ),

@@ -170,9 +170,15 @@ class ZhixinHeader extends StatelessWidget {
             )!,
             // FHeader.nested 内部给 title 加了左右 10px 内边距，而外层边距已收掉
             // [_iconInset]；展开态偏移 [_iconInset - 10]（-4px）以与下方内容区
-            // 左缘 [theme.space.page] 对齐，收起居中时归零。
+            // 左缘 [theme.space.page] 对齐，收起居中时归零并按物理像素对齐。
             title: Transform.translate(
-              offset: Offset((_iconInset - 10) * (1 - progress), 0),
+              offset: Offset(
+                _snapToPixel(
+                  (_iconInset - 10) * (1 - progress),
+                  MediaQuery.devicePixelRatioOf(context),
+                ),
+                0,
+              ),
               child: title,
             ),
             suffixes: actions
@@ -204,12 +210,12 @@ class ZhixinHeader extends StatelessWidget {
         ),
       ),
     );
-    // 模糊半径固定为常量，仅按滚动进度淡入底色与发丝线，避免滚动区间逐帧重建
-    // 高斯核以及跨越阈值时重挂标题栏子树。
+    // 模糊半径固定为常量，并与宿主 BackdropGroup 共享同一次背景采样，仅按
+    // 滚动进度淡入底色与发丝线，避免滚动区间逐帧重建高斯核以及跨越阈值时重挂标题栏子树。
     final backdrop = reduceTransparency
         ? surface
         : ClipRect(
-            child: BackdropFilter(filter: _blurFilter, child: surface),
+            child: BackdropFilter.grouped(filter: _blurFilter, child: surface),
           );
     return Stack(
       children: [
@@ -218,6 +224,11 @@ class ZhixinHeader extends StatelessWidget {
       ],
     );
   }
+
+  static double _snapToPixel(double value, double devicePixelRatio) =>
+      devicePixelRatio > 0
+      ? (value * devicePixelRatio).roundToDouble() / devicePixelRatio
+      : value;
 }
 
 /// 图标动作至少占 44 见方的可点区域，图标居中；标题栏两端的边距因此比页面

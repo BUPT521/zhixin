@@ -747,6 +747,16 @@ class _TabSlideStackState extends State<TabSlideStack>
   /// 划动没到比例就松了手，正在退回原处；落回原位时由 [_settle] 收掉两页。
   bool _returning = false;
 
+  /// 双栏同屏滑动时为各栏隔离毛玻璃背景采样，静止时复用祖先 [BackdropGroup]。
+  final List<BackdropKey> _tabBackdropKeys = [];
+
+  BackdropKey _backdropKeyFor(int index) {
+    while (_tabBackdropKeys.length <= index) {
+      _tabBackdropKeys.add(BackdropKey());
+    }
+    return _tabBackdropKeys[index];
+  }
+
   @override
   void initState() {
     super.initState();
@@ -992,6 +1002,8 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final parentBackdropKey = BackdropGroup.of(context)?.backdropKey;
     final stack = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -1011,11 +1023,17 @@ class _TabSlideStackState extends State<TabSlideStack>
                     visible: i == entering || i == leaving,
                     dx: !sliding
                         ? 0
-                        : i == entering
-                        ? (1 - t) * width * _direction
-                        : i == leaving
-                        ? -t * width * _direction
-                        : 0,
+                        : _snapToPixel(
+                            i == entering
+                                ? (1 - t) * width * _direction
+                                : i == leaving
+                                ? -t * width * _direction
+                                : 0,
+                            dpr,
+                          ),
+                    backdropKey: !sliding && parentBackdropKey != null
+                        ? parentBackdropKey
+                        : _backdropKeyFor(i),
                     animation: _controller,
                     child: widget.children[i],
                   ),
@@ -1042,6 +1060,7 @@ class _TabLayer extends StatelessWidget {
     required this.active,
     required this.visible,
     required this.dx,
+    required this.backdropKey,
     required this.animation,
     required this.child,
   });
@@ -1054,6 +1073,7 @@ class _TabLayer extends StatelessWidget {
   /// 本栏相对原位的水平位移，正数向右。
   final double dx;
 
+  final BackdropKey backdropKey;
   final Animation<double> animation;
   final Widget child;
 
@@ -1079,7 +1099,10 @@ class _TabLayer extends StatelessWidget {
             child: Transform.translate(
               offset: Offset(dx, 0),
               child: RepaintBoundary(
-                child: TabTransition(animation: animation, child: child),
+                child: BackdropGroup(
+                  backdropKey: backdropKey,
+                  child: TabTransition(animation: animation, child: child),
+                ),
               ),
             ),
           ),
@@ -1335,6 +1358,7 @@ class _SlideSwapState extends State<SlideSwap>
   @override
   Widget build(BuildContext context) {
     final curve = const ZhixinMotion().slide;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -1354,13 +1378,16 @@ class _SlideSwapState extends State<SlideSwap>
                     _layer(
                       identity: _previousIdentity!,
                       onstage: false,
-                      dx: -t * width * _direction,
+                      dx: _snapToPixel(-t * width * _direction, dpr),
                       child: leaving,
                     ),
                   _layer(
                     identity: widget.identity,
                     onstage: true,
-                    dx: (moving ? 1 - t : 0) * width * _direction,
+                    dx: _snapToPixel(
+                      (moving ? 1 - t : 0) * width * _direction,
+                      dpr,
+                    ),
                     child: widget.child,
                   ),
                 ],
@@ -1394,6 +1421,12 @@ class _SlideSwapState extends State<SlideSwap>
     ),
   );
 }
+
+/// 将位移对齐到物理像素网格，减少横滑期间文字笔画与卡片边缘的亚像素闪烁。
+double _snapToPixel(double value, double devicePixelRatio) =>
+    devicePixelRatio > 0
+    ? (value * devicePixelRatio).roundToDouble() / devicePixelRatio
+    : value;
 
 /// 将列表行的即时按下高亮抑制回调传给行尾按钮、开关等独立子交互控件。
 ///

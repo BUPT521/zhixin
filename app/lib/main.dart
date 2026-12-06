@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:material_ui/material_ui.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -33,6 +34,8 @@ const String _sentryDsn = String.fromEnvironment('SENTRY_DSN');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 开启触控事件重采样，对齐显示刷新节拍，消除高刷屏或触控采样不同步时的拖动微抖。
+  GestureBinding.instance.resamplingEnabled = true;
   // 原生启动图直接接上首页：先压住第一帧，AppScope 准备好首屏数据后再放行。
   // 开库比上限还慢时由下面这个定时器兜底，露出加载页。
   FirstFrameGate.defer();

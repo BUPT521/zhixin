@@ -80,23 +80,24 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
       child: RepaintBoundary(child: widget.child),
       builder: (context, rawProgress, content) {
         final progress = reduceMotion ? 0.0 : rawProgress;
-        final scale = lerpDouble(
-          1.0,
-          ZhixinSheetBackdrop._scaledFactor,
-          progress,
-        )!;
-        final radius = lerpDouble(
-          0.0,
-          ZhixinSheetBackdrop._scaledRadius,
-          progress,
-        )!;
+        final active = progress > 1e-4;
+        final scale = active
+            ? lerpDouble(1.0, ZhixinSheetBackdrop._scaledFactor, progress)!
+            : 1.0;
+        final radius = active
+            ? lerpDouble(0.0, ZhixinSheetBackdrop._scaledRadius, progress)!
+            : 0.0;
         return ColoredBox(
-          color: Colors.black,
-          child: Transform.scale(
-            scale: scale,
-            alignment: Alignment.bottomCenter,
+          color: active ? Colors.black : Colors.transparent,
+          child: Transform(
+            transform: active
+                ? Matrix4.diagonal3Values(scale, scale, 1.0)
+                : Matrix4.identity(),
+            alignment: active ? Alignment.bottomCenter : null,
             child: ClipRSuperellipse(
-              borderRadius: BorderRadius.circular(radius),
+              borderRadius: active
+                  ? BorderRadius.circular(radius)
+                  : BorderRadius.zero,
               clipBehavior: radius <= 0.01 ? Clip.none : Clip.antiAlias,
               child: content,
             ),

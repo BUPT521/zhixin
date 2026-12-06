@@ -42,6 +42,32 @@ class MainActivity : FlutterFragmentActivity() {
         handleShareIntent(intent, fromNewIntent = false)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        requestPreferredRefreshRate()
+    }
+
+    // 请求同分辨率下的最高显示刷新率，避免部分高刷机型把 Flutter 窗口锁在 60Hz。
+    private fun requestPreferredRefreshRate() {
+        runCatching {
+            val currentDisplay = display ?: return
+            val currentMode = currentDisplay.mode
+            val bestMode =
+                currentDisplay.supportedModes
+                    .filter {
+                        it.physicalWidth == currentMode.physicalWidth &&
+                            it.physicalHeight == currentMode.physicalHeight
+                    }
+                    .maxByOrNull { it.refreshRate }
+                    ?: return
+            if (bestMode.modeId != currentMode.modeId && bestMode.refreshRate > currentMode.refreshRate) {
+                val params = window.attributes
+                params.preferredDisplayModeId = bestMode.modeId
+                window.attributes = params
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

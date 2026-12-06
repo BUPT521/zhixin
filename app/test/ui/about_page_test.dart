@@ -54,7 +54,10 @@ void main() {
     final homepage = tester.getRect(find.widgetWithText(GroupRow, '项目主页'));
 
     expect(find.byType(GroupCard), findsOneWidget);
-    expect(homepage.top - license.bottom, closeTo(0.5, 0.1));
+    expect(
+      homepage.top - license.bottom,
+      closeTo(1.0 / tester.view.devicePixelRatio, 0.05),
+    );
   });
 
   test('应用内 MIT 许可与仓库 LICENSE 同文', () {
