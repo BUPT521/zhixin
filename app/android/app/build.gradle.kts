@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -17,10 +18,10 @@ val keystoreProperties =
     }
 val hasReleaseSigning = keystorePropertiesFile.exists()
 
-// 调试包的提交编号：优先认 tool/build_debug.ps1 传进来的 -Pzhixin.commit，没有这个
-// 参数时读它写下的 last_build.json（脚本异常退出、之后用 gradlew 或 Android Studio
-// 直接构建时用）。提交编号随 dart-define 进 Dart 侧，版本串由 platform/app_info.dart
-// 拼出来；构建产物由脚本整理到仓库根目录的 build/debug/，只留最新一份。
+// 调试包的提交编号：tool/build_debug.ps1 与 CI 用 --dart-define=ZHIXIN_COMMIT 交给 Dart 侧，
+// 版本串由 platform/app_info.dart 拼出来；构建产物由脚本整理到仓库根目录的 build/debug/，
+// 只留最新一份。直接跑 gradlew 或 Android Studio 时没有人传这个定义，这里从命令行
+// -Pzhixin.commit 或脚本写下的 last_build.json 取编号，并进 flutter 编好的数组。
 val commitFromScript = providers.gradleProperty("zhixin.commit").orNull?.trim().orEmpty()
 val lastBuildFile = rootProject.file("last_build.json")
 val commitFromFile =
@@ -36,21 +37,27 @@ val commitFromFile =
     }
 val buildCommit = commitFromScript.ifEmpty { commitFromFile }
 
-logger.lifecycle(
-    if (buildCommit.isEmpty()) {
-        "调试包不带提交编号：用 tool/build_debug.ps1 构建，或者传 -Pzhixin.commit=<commit>"
-    } else {
-        "调试包提交编号：$buildCommit"
-    },
-)
+if (buildCommit.isNotEmpty()) {
+    // flutter 把全部 --dart-define 编成 base64 的 JSON 数组，经 -Pdart-defines 交给 Gradle；
+    // 项目属性只读，这里写同名的扩展属性把它换成并上提交编号的数组，原有的定义一条不动。
+    val existing =
+        providers.gradleProperty("dart-defines").orNull?.takeIf { it.isNotEmpty() }
+            ?.let {
+                (groovy.json.JsonSlurper()
+                    .parseText(String(Base64.getDecoder().decode(it), Charsets.UTF_8)) as List<*>)
+                    .map { entry -> entry.toString() }
+            }.orEmpty()
+    val merged =
+        existing.filterNot { it.startsWith("ZHIXIN_COMMIT=") } + "ZHIXIN_COMMIT=$buildCommit"
+    project.ext.set(
+        "dart-defines",
+        Base64.getEncoder()
+            .encodeToString(groovy.json.JsonOutput.toJson(merged).toByteArray(Charsets.UTF_8)),
+    )
+    logger.lifecycle("调试包提交编号：$buildCommit")
+}
 
 android {
-    // Flutter 任务从同名 Gradle 属性读 dart-define；项目属性是只读的，这里写同名的
-    // 系统属性，Gradle 9 读项目属性时会回落到它。命令行传进来的同名数组优先，两边
-    // 不会打架，同一个 key 也不会出现两个值。
-    if (buildCommit.isNotEmpty()) {
-        System.setProperty("dart-defines", "ZHIXIN_COMMIT=$buildCommit")
-    }
     namespace = "com.zhixin.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion

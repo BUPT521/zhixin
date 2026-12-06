@@ -72,7 +72,8 @@ jobs:
 
       - run: flutter pub get
       # 验收用真机都是 arm64：三 ABI 一起打约 160 MB，只打 arm64 约 87 MB。
-      - run: flutter build apk --debug --target-platform android-arm64
+      # 提交编号随 --dart-define 进版本串，装到手上能对上是哪一次推送打的包。
+      - run: flutter build apk --debug --target-platform android-arm64 --dart-define=ZHIXIN_COMMIT=${{ github.sha }}
 
       # 同名制品配 overwrite：每次 push 只留当次这一个 debug 包，不按提交累积，
       # 否则每天十几次推送各存 68 MB，Actions 存储很快超配额。

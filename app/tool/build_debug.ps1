@@ -87,8 +87,12 @@ function Get-CurrentCommit {
     Write-Warning '找不到 git，这一版不带提交号；提交编号是还原崩溃栈的依据，装之前先修好。'
     return ''
   }
-  $commit = (& $git.Source -C $rootDir rev-parse --short=7 HEAD 2>$null | Select-Object -First 1)
-  if ($LASTEXITCODE -ne 0 -or -not "$commit".Trim()) {
+  # 先把输出收进数组再看退出码：管道直接接 Select-Object -First 1 时命令会被提前停掉，
+  # $LASTEXITCODE 拿不到这一次调用的值，PowerShell 7.7 上读到的是空串。
+  $output = @(& $git.Source -C $rootDir rev-parse --short=7 HEAD 2>$null)
+  $exitCode = $LASTEXITCODE
+  $commit = ($output | Select-Object -First 1)
+  if ($exitCode -ne 0 -or -not "$commit".Trim()) {
     Write-Warning '读不到当前提交编号，这一版不带提交号（检查是否在 git 仓库里）。'
     return ''
   }
@@ -133,8 +137,10 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 
 $defines = @('--debug')
 foreach ($platform in $TargetPlatform) { $defines += @('--target-platform', $platform) }
-# 提交编号不在这里传：flutter build 把 -P 当成自己的参数，传不过去，编号由 Gradle 从
-# 刚写下的 last_build.json 里读，与之后直接跑 gradlew 走的是同一条路。
+# 提交编号走 --dart-define：flutter 把它和其他 --dart-define 一起交给 Gradle，服务地址
+# 同时给的时候不会互相顶掉。同一串也写进 last_build.json，脚本异常退出之后直接跑
+# gradlew 或 Android Studio 仍能补上这个编号。
+if ($commit) { $defines += "--dart-define=ZHIXIN_COMMIT=$commit" }
 if ($ServerUrl) {
   # http 地址只在显式开启明文联调的构建里可用，与 ServerClient 的判断一致。
   $defines += "--dart-define=ZHIXIN_SERVER_URL=$($ServerUrl.TrimEnd('/'))"
