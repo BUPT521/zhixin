@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -7,8 +5,6 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
 import '../app_scope.dart';
 import '../application/docx_import.dart';
-import '../application/material_search.dart';
-import '../application/paged_result.dart';
 import '../domain/models/material.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
@@ -18,7 +14,6 @@ import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
 import 'navigation.dart';
-import 'search_state.dart';
 import 'study_plan_setup.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -111,22 +106,6 @@ class MaterialListState extends State<MaterialList> {
   /// 读取失败时就地说明；有内容时仍显示上一次读到的列表。
   String? _notice;
 
-  /// 材料查找：输入框与查找状态。查找是本地查询，不调用模型；查询变化后只
-  /// 显示最后一次请求的结果，翻页按材料标识去重。
-  final TextEditingController _searchField = TextEditingController();
-  final FocusNode _searchFocus = FocusNode();
-  final SearchState<MaterialMatch> _matches = SearchState<MaterialMatch>(
-    key: (match) => match.material.id,
-  );
-  String _appliedQuery = '';
-  String? _searchNotice;
-
-  @override
-  void initState() {
-    super.initState();
-    _matches.addListener(_onSearchChanged);
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -167,91 +146,6 @@ class MaterialListState extends State<MaterialList> {
   void _clearNotice() {
     if (_notice == null) return;
     setState(() => _notice = null);
-  }
-
-  @override
-  void dispose() {
-    _matches.removeListener(_onSearchChanged);
-    _matches.dispose();
-    _searchField.dispose();
-    _searchFocus.dispose();
-    super.dispose();
-  }
-
-  void _onSearchChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// 输入停下之后再查一次，免得每敲一个字都读一遍库。
-  void _onQueryChanged(String text) {
-    setState(() => _appliedQuery = text.trim());
-    _searchNotice = null;
-    final query = _appliedQuery;
-    _matches.onQueryChanged(
-      active: query.isNotEmpty,
-      fetch: _pageFetcher(query),
-    );
-  }
-
-  /// 按一个查询取一页：服务直接返回共用的分页结果，失败说明在这里生成。
-  SearchPage<MaterialMatch> _pageFetcher(String query) {
-    return (offset) async {
-      final loadingMore = _matches.loadingMore;
-      try {
-        return await AppScope.of(context).library.materialSearch
-            .searchPage(query, offset: offset, pageSize: kSearchPageSize);
-      } catch (error, stack) {
-        if (mounted && query == _appliedQuery) {
-          _searchNotice = describeFailure(
-            context,
-            error,
-            stack,
-            action: loadingMore ? '继续读取材料查找结果' : '查找材料',
-            kind: loadingMore ? 'material_search_page' : 'material_search',
-            kept: loadingMore ? '已经显示的结果没有改动' : '已经显示的材料没有改动',
-            next: loadingMore ? '可以再点一次“加载更多结果”' : '可以再查一次',
-          );
-        }
-        rethrow;
-      }
-    };
-  }
-
-  /// 立即按当前条件重取第一页：提交、清除与重试都走这里。
-  void _search(String text) {
-    final query = text.trim();
-    setState(() => _appliedQuery = query);
-    _searchNotice = null;
-    unawaited(
-      _matches.refresh(active: query.isNotEmpty, fetch: _pageFetcher(query)),
-    );
-  }
-
-  /// 继续向后取一页命中；排序与去重已经在前一页完成，这里只追加。
-  Future<void> _loadMore() async {
-    _searchNotice = null;
-    await _matches.loadMore();
-  }
-
-  /// 清空查询，回到原来的材料列表。
-  void _clearSearch() {
-    _searchField.clear();
-    _search('');
-  }
-
-  /// 记录页顶上那条搜索框在材料页签上的写法：就地输入与过滤，不再另开一页。
-  ///
-  /// 学习记录与材料共用记录页的同一个搜索框，材料页里不再放第二条。
-  Widget searchField() {
-    return ZhixinSearchField(
-      key: const ValueKey('materials-search-entry'),
-      controller: _searchField,
-      focusNode: _searchFocus,
-      hint: '按标题、来源或页标签查找材料',
-      onChanged: _onQueryChanged,
-      onSubmitted: _search,
-      onCleared: () => _search(''),
-    );
   }
 
   /// 打开导入对话框之前读一次目标列表；归属选项只在打开对话框时用得到。
@@ -574,38 +468,20 @@ class MaterialListState extends State<MaterialList> {
       builder: (context, materials, loading) {
         final list = materials ?? const <Material>[];
         final canImport = !loading && !_importingWord && !_importingPaste;
-        final showResults =
-            _appliedQuery.isNotEmpty || _matches.phase != SearchPhase.idle;
         return Column(
           children: [
             _heading(theme, canImport: canImport),
             if (_importingWord || _importingPaste) const BusyLine(),
-            if (_matches.isLoading) const BusyLine(),
             if (_notice != null)
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: theme.space.page),
                 child: InlineNotice(message: _notice!, onRetry: reload),
               ),
-            if (_searchNotice != null)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-                child: InlineNotice(
-                  message: _searchNotice!,
-                  onRetry: () => _search(
-                    _appliedQuery.isEmpty ? _searchField.text : _appliedQuery,
-                  ),
-                ),
-              ),
             Expanded(
               child: FadeIn(
-                trigger: (
-                  showResults,
-                  showResults ? _matches.page == null : loading,
-                ),
+                trigger: (loading, list.isEmpty),
                 playOnInit: false,
-                child: showResults
-                    ? _searchArea(theme)
-                    : loading
+                child: loading
                     ? SingleChildScrollView(
                         child: ListSkeleton(
                           rows: 3,
@@ -656,165 +532,6 @@ class MaterialListState extends State<MaterialList> {
           ],
         );
       },
-    );
-  }
-
-  /// 查找结果：命中的材料按列表顺序排列，写清命中原因与片段，底部继续加载。
-  Widget _searchArea(ZhixinTheme theme) {
-    final page = _matches.page;
-    if (page == null) {
-      return SingleChildScrollView(
-        child: ListSkeleton(
-          rows: 3,
-          padding: theme.space.pageInsets(
-            top: theme.space.xs,
-            bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
-          ),
-        ),
-      );
-    }
-    if (page.isEmpty) {
-      return SingleChildScrollView(
-        padding: theme.space.pageInsets(
-          top: theme.space.xs,
-          bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
-        ),
-        child: EmptyCard(
-          icon: FLucideIcons.searchX,
-          title: '没有找到「$_appliedQuery」',
-          description: '可以换一个标题、来源、页标签或正文片段再试。',
-          action: forui.FButton(
-            variant: forui.FButtonVariant.outline,
-            mainAxisSize: MainAxisSize.min,
-            onPress: _clearSearch,
-            child: const Text('清除查询'),
-          ),
-        ),
-      );
-    }
-    final showEnd = !page.hasMore && page.length >= kSearchPageSize;
-    return AutoLoadMore(
-      // 读下一页失败之后不再自动重试，免得停在底部时接连重发；底部的
-      // LoadMoreFooter 与失败说明仍可手动再读。
-      enabled: _matches.canLoadMore && !_matches.loadMoreFailed,
-      onLoadMore: _loadMore,
-      child: ListView(
-        controller: widget.controller,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.pageInsets(
-          top: theme.space.xs,
-          bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          GroupCard(
-            dividerIndent: theme.space.lg + 36 + theme.space.md,
-            children: [
-              for (final match in page.items) _searchResultTile(theme, match),
-            ],
-          ),
-          // 滚到底部自动读下一页；这一行留作读取失败或不想等时的兜底。
-          if (page.hasMore)
-            LoadMoreFooter(
-              label: '加载更多结果',
-              loading: _matches.loadingMore,
-              onPressed: _loadMore,
-            )
-          else if (showEnd)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: Center(
-                child: Text('已经到最后一条', style: theme.text.bodySmall),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// 一条查找命中；页内命中打开详情时直接落到那一页。标签与普通材料行同一套，
-  /// 命中原因排在最前。
-  Widget _searchResultTile(ZhixinTheme theme, MaterialMatch match) {
-    final material = match.material;
-    final snippet = match.snippet;
-    void openHit() => openMaterial(
-      context,
-      material.id,
-      pageFrom: match.pageNo,
-      pageTo: match.pageNo,
-      stepTitle: match.pageNo == null ? null : '查找命中的原文',
-    );
-    return ZhixinInteractiveRow(
-      rowKey: ValueKey('material-search-row-${material.id}'),
-      previewTitle: material.title,
-      previewSubtitle: snippet ?? match.reason,
-      clipRadius: BorderRadius.zero,
-      leadingSwipe: ZhixinSwipeAction(
-        label: '打开原文',
-        icon: FLucideIcons.bookOpen,
-        onTriggered: openHit,
-      ),
-      trailingSwipe: ZhixinSwipeAction(
-        label: '改归属',
-        icon: FLucideIcons.folderInput,
-        backgroundColor: theme.colors.onSurfaceVariant,
-        onTriggered: () => _changeGoal(material),
-      ),
-      contextActions: [
-        ZhixinContextAction(
-          label: '打开原文',
-          icon: FLucideIcons.bookOpen,
-          onSelected: openHit,
-        ),
-        ZhixinContextAction(
-          label: '系统学习',
-          icon: FLucideIcons.route,
-          onSelected: () => showStudyPlanSetup(context, material: material),
-        ),
-        ZhixinContextAction(
-          label: '改归属',
-          icon: FLucideIcons.folderInput,
-          onSelected: () => _changeGoal(material),
-        ),
-      ],
-      child: GroupRow(
-        leading: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
-        title: material.title,
-        titleWidget: ZhixinHero(
-          tag: ZhixinHeroTags.materialTitle(material.id),
-          child: Text(
-            material.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        subtitleWidget: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TagRow(
-              children: [
-                StatusTag(match.reason, tone: TagTone.accent),
-                StatusTag(material.kindLabel),
-                if (material.sourceRef case final source?)
-                  StatusTag(source, icon: FLucideIcons.bookmark),
-                StatusTag(
-                  '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
-                ),
-              ],
-            ),
-            SizedBox(height: theme.space.xs),
-            if (snippet != null && snippet.isNotEmpty)
-              Text(
-                snippet,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurface,
-                ),
-              ),
-          ],
-        ),
-        onPress: openHit,
-      ),
     );
   }
 }

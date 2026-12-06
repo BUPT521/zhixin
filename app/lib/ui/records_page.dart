@@ -475,20 +475,15 @@ class _RecordsPageState extends State<RecordsPage>
         ],
       ),
       child: TabbedPageFrame(
-        // 两个页签共用一条搜索入口：学习记录点开记录查找页，材料页签换成同一
-        // 位置的就地查找框，由材料列表自己给出。
-        searchField: learning || _materialsKey.currentState == null
-            ? ZhixinSearchField(
-                key: const ValueKey('records-search-entry'),
-                controller: _searchHint,
-                readOnly: true,
-                onTap: _openSearch,
-                hint: '搜索讨论、题目或材料原文',
-              )
-            : KeyedSubtree(
-                key: const ValueKey('records-search-entry'),
-                child: _materialsKey.currentState!.searchField(),
-              ),
+        // 两个页签共用一条搜索入口，点开都进同一个查找页：材料不在列表里
+        // 就地筛选，查找范围在查找页里选。
+        searchField: ZhixinSearchField(
+          key: const ValueKey('records-search-entry'),
+          controller: _searchHint,
+          readOnly: true,
+          onTap: _openSearch,
+          hint: '搜索讨论、题目或材料原文',
+        ),
         tabBar: Builder(
           builder: (tabContext) => ZhixinSegmented<RecordsTab>(
             segments: const [

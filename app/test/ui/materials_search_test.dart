@@ -6,19 +6,19 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/records_page.dart';
+import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
 import '../support/telemetry.dart';
 
-/// 材料列表与材料详情的查找入口（02 第 3.14 节）。
+/// 材料相关的查找入口（02 第 3.14 节）。
 ///
-/// 列表按标题、来源与页标签过滤，命中多于一页时继续加载，能翻到最早一条；
-/// 材料详情在本材料内搜索正文，显示第几处与共几处并滚到对应页。查找全部在
-/// 本机完成，不调用模型。
+/// 材料页签上方的搜索入口与学习记录共用一条，点开进入同一个查找页，材料不再
+/// 在列表里就地筛选；材料详情在本材料内搜索正文，显示第几处与共几处并滚到
+/// 对应页。查找全部在本机完成，不调用模型。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
@@ -64,14 +64,6 @@ void main() {
     fail('等待界面出现超时：$finder');
   }
 
-  /// 一次轻量的等待：让一次读取、一次重读或一次滚动收尾。
-  Future<void> flush(WidgetTester tester) async {
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 60)),
-    );
-  }
-
   /// 等首页读取收尾：数据库访问在应用根里排队，读还没结束时直接写库会一直
   /// 等独占权限；写种子又必须在界面之外运行，所以先把界面上的读取放完。
   Future<void> settle(WidgetTester tester) async {
@@ -101,120 +93,18 @@ void main() {
     await settle(tester);
   }
 
-  Finder searchField() => find.descendant(
-    of: find.byKey(const ValueKey('materials-search-entry')),
-    matching: find.byType(EditableText),
-  );
-
-  /// 一直往下拖，直到 [finder] 出现在可视范围里。
-  Future<void> dragUntil(
-    WidgetTester tester,
-    Finder finder, {
-    int rounds = 12,
-  }) async {
-    for (var round = 0; round < rounds; round++) {
-      if (finder.evaluate().isNotEmpty) return;
-      await tester.dragFrom(const Offset(195, 1150), const Offset(0, -500));
-      await flush(tester);
-    }
-  }
-
-  /// 一直拖到列表读完最后一页：滚到底部会自动读下一页，每次拖完等读取与
-  /// 回填收尾，再继续拖。
-  Future<void> dragToEnd(WidgetTester tester, {int rounds = 30}) async {
-    final end = find.text('已经到最后一条');
-    for (var round = 0; round < rounds; round++) {
-      if (end.evaluate().isNotEmpty) return;
-      await tester.dragFrom(const Offset(195, 1150), const Offset(0, -500));
-      await flush(tester);
-    }
-    fail('等待列表读到最后一页超时');
-  }
-
-  testWidgets('材料列表按标题查找，命中多页时能翻到最早一条', (tester) async {
-    await openApp(tester);
-    await tester.runAsync(() async {
-      for (var index = 1; index <= 45; index++) {
-        await scope!.testing.materials.create(
-          title: '分页材料 ${index.toString().padLeft(2, '0')}',
-        );
-      }
-    });
-    await openMaterialsTab(tester);
-    await pumpUntil(tester, searchField());
-
-    await tester.enterText(searchField(), '分页材料');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await pumpUntil(tester, find.textContaining('标题命中'));
-    await settle(tester);
-
-    // 第一页只有最近的二十条，最早的一条要翻到最后才出现。
-    expect(find.text('分页材料 45'), findsOneWidget);
-    expect(find.text('分页材料 01'), findsNothing);
-
-    // 滚到底部时自动读下一页，两页之后 45 条全部取回，不用再点“加载更多结果”。
-    await dragToEnd(tester);
-    expect(find.text('已经到最后一条'), findsOneWidget);
-    expect(find.text('加载更多结果'), findsNothing);
-    await dragUntil(tester, find.text('分页材料 01'));
-    expect(find.text('分页材料 01'), findsOneWidget);
-
-    // 打开最早的一条再返回：查询与结果都还在，列表不重置。
-    await tester.tap(find.text('分页材料 01'));
-    await pumpUntil(tester, find.byType(MaterialDetailPage));
-    await pumpUntil(tester, find.text('这份材料还没有原文'));
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    expect(tester.widget<EditableText>(searchField()).controller.text, '分页材料');
-    // 滚动位置也留着：返回时仍停在最早的一条，而不是跳回第一页。
-    await pumpUntil(tester, find.text('分页材料 01'));
-    expect(find.text('分页材料 01'), findsOneWidget);
-    expect(find.text('已经到最后一条'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('没有命中时保留查询并给出清除，清除后回到原来的列表', (tester) async {
+  testWidgets('材料页签的搜索入口和学习记录一样打开查找页', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
       await scope!.testing.materials.create(title: '概率论讲义');
-      await scope!.testing.materials.create(title: '线性代数讲义');
     });
     await openMaterialsTab(tester);
-    await pumpUntil(tester, searchField());
-
-    await tester.enterText(searchField(), '不存在的材料');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await pumpUntil(tester, find.text('没有找到「不存在的材料」'));
-    expect(find.text('清除查询'), findsOneWidget);
-    // 空查询的入口提示在标题之前就写在输入框里，这里只验证清除恢复列表。
-    expect(find.text('概率论讲义'), findsNothing);
-
-    await tester.tap(find.text('清除查询'));
     await pumpUntil(tester, find.text('概率论讲义'));
-    expect(find.text('线性代数讲义'), findsOneWidget);
-    expect(find.text('没有找到「不存在的材料」'), findsNothing);
-    expect(tester.widget<EditableText>(searchField()).controller.text, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
 
-  testWidgets('查询变化后只显示最后一次请求的结果', (tester) async {
-    await openApp(tester);
-    await tester.runAsync(() async {
-      await scope!.testing.materials.create(title: '概率论讲义');
-      await scope!.testing.materials.create(title: '线性代数讲义');
-    });
-    await openMaterialsTab(tester);
-    await pumpUntil(tester, searchField());
-
-    // 快速换一次查询：先输入一半，再立刻搜另一个词，只留后一次的结果。
-    await tester.enterText(searchField(), '概率');
-    await tester.pump(const Duration(milliseconds: 80));
-    await tester.enterText(searchField(), '线性代数');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await pumpUntil(tester, find.text('线性代数讲义'));
-    await settle(tester);
-    expect(find.text('概率论讲义'), findsNothing);
-    expect(find.text('线性代数讲义'), findsOneWidget);
+    // 材料列表里不再有自己的搜索框，页签上方那条与学习记录共用。
+    expect(find.byKey(const ValueKey('materials-search-entry')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
+    await pumpUntil(tester, find.byType(RecordsSearchPage));
     expect(tester.takeException(), isNull);
   });
 
