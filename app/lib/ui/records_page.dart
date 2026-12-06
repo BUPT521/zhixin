@@ -493,24 +493,29 @@ class _RecordsPageState extends State<RecordsPage>
                 key: const ValueKey('records-search-entry'),
                 child: _materialsKey.currentState!.searchField(),
               ),
-        tabBar: ZhixinSegmented<RecordsTab>(
-          segments: const [
-            ZhixinSegment(
-              value: RecordsTab.learning,
-              label: recordsTabLearning,
-              icon: FLucideIcons.history,
-            ),
-            ZhixinSegment(
-              value: RecordsTab.materials,
-              label: recordsTabMaterials,
-              icon: FLucideIcons.bookOpen,
-            ),
-          ],
-          selected: _tab,
-          onChanged: (tab) => setState(() {
-            _tab = tab;
-            _visited.add(tab);
-          }),
+        tabBar: Builder(
+          builder: (tabContext) => ZhixinSegmented<RecordsTab>(
+            segments: const [
+              ZhixinSegment(
+                value: RecordsTab.learning,
+                label: recordsTabLearning,
+                icon: FLucideIcons.history,
+              ),
+              ZhixinSegment(
+                value: RecordsTab.materials,
+                label: recordsTabMaterials,
+                icon: FLucideIcons.bookOpen,
+              ),
+            ],
+            selected: _tab,
+            onChanged: (tab) {
+              ZhixinHeaderScrollScope.reset(tabContext);
+              setState(() {
+                _tab = tab;
+                _visited.add(tab);
+              });
+            },
+          ),
         ),
         // 两个页签常驻，切换只换显示：材料列表的滚动位置与已经读到的
         // 数据都留住，切回来不再整棵重建、不再重读。首次进入某页签时
@@ -764,7 +769,7 @@ class _RecordsPageState extends State<RecordsPage>
         theme.space.page,
         theme.space.xs,
         theme.space.page,
-        theme.space.xl,
+        theme.space.xl + MediaQuery.paddingOf(context).bottom,
       ),
       itemCount: entries.length + (_hasMore ? 1 : 0),
       itemBuilder: (context, index) {
@@ -960,130 +965,136 @@ class _RecordsPageState extends State<RecordsPage>
           ),
         ],
         child: forui.FTile(
-        prefix: LeadingIcon(
-          question != null
-              ? FLucideIcons.notebookPen
-              : FLucideIcons.messageCircle,
-          tone: hasDraft
-              ? TagTone.attention
-              : active
-              ? TagTone.accent
-              : TagTone.muted,
-        ),
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: theme.space.xs),
-            TagRow(
-              children: [
-                if (question != null) ...[
-                  const StatusTag('题目'),
-                  hasDraft
-                      ? const StatusTag('有未提交草稿', tone: TagTone.attention)
-                      : StatusTag(
-                          statusLabel(question.status),
-                          tone: question.status == 'correct'
-                              ? TagTone.muted
-                              : TagTone.accent,
-                        ),
-                ] else ...[
-                  const StatusTag('讨论'),
-                  StatusTag(
-                    record.open ? '进行中' : '已结束',
-                    tone: record.open ? TagTone.accent : TagTone.muted,
-                  ),
+          prefix: LeadingIcon(
+            question != null
+                ? FLucideIcons.notebookPen
+                : FLucideIcons.messageCircle,
+            tone: hasDraft
+                ? TagTone.attention
+                : active
+                ? TagTone.accent
+                : TagTone.muted,
+          ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: theme.space.xs),
+              TagRow(
+                children: [
+                  if (question != null) ...[
+                    const StatusTag('题目'),
+                    hasDraft
+                        ? const StatusTag('有未提交草稿', tone: TagTone.attention)
+                        : StatusTag(
+                            statusLabel(question.status),
+                            tone: question.status == 'correct'
+                                ? TagTone.muted
+                                : TagTone.accent,
+                          ),
+                  ] else ...[
+                    const StatusTag('讨论'),
+                    StatusTag(
+                      record.open ? '进行中' : '已结束',
+                      tone: record.open ? TagTone.accent : TagTone.muted,
+                    ),
+                  ],
+                  if (DiscussionActivity.isGenerating(record.id))
+                    const StatusTag('正在生成回答', tone: TagTone.accent),
+                  if (question?.question.sourceRef case final source?)
+                    StatusTag(source, icon: FLucideIcons.bookmark),
+                  if (question == null && record.hasMaterial)
+                    StatusTag(
+                      record.materialLabel,
+                      icon: FLucideIcons.bookOpen,
+                    ),
                 ],
-                if (DiscussionActivity.isGenerating(record.id))
-                  const StatusTag('正在生成回答', tone: TagTone.accent),
-                if (question?.question.sourceRef case final source?)
-                  StatusTag(source, icon: FLucideIcons.bookmark),
-                if (question == null && record.hasMaterial)
-                  StatusTag(record.materialLabel, icon: FLucideIcons.bookOpen),
-              ],
-            ),
-            if (preview.isNotEmpty && preview != title)
+              ),
+              if (preview.isNotEmpty && preview != title)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Text(
+                    preview,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              if (answer != null && answer.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Text(
+                    '作答：${_clip(answer)}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurface,
+                    ),
+                  ),
+                ),
+              if (attempt != null && attempt.submitted)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    '自评：${attempt.selfResult}'
+                    '${modelAssessment == null ? '' : '，判断：${_clip(modelAssessment.result)}'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted,
+                  ),
+                ),
               Padding(
                 padding: EdgeInsets.only(top: theme.space.xs),
                 child: Text(
-                  preview,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (answer != null && answer.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  '作答：${_clip(answer)}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurface,
-                  ),
-                ),
-              ),
-            if (attempt != null && attempt.submitted)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  '自评：${attempt.selfResult}'
-                  '${modelAssessment == null ? '' : '，判断：${_clip(modelAssessment.result)}'}',
-                  maxLines: 2,
+                  footer,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: muted,
                 ),
               ),
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.xs),
-              child: Text(
-                footer,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: muted,
-              ),
-            ),
-            if (hasDraft)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.sm),
-                child: forui.FButton(
-                  variant: forui.FButtonVariant.secondary,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => _openLearning(record.id),
-                  prefix: const Icon(FLucideIcons.notebookPen),
-                  child: const Text('继续作答'),
+              if (hasDraft)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.sm),
+                  child: forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => _openLearning(record.id),
+                    prefix: const Icon(FLucideIcons.notebookPen),
+                    child: const Text('继续作答'),
+                  ),
                 ),
-              ),
-          ],
-        ),
-        suffix: moreMenu(
-          items: [
-            if (question != null && !hasDraft)
+            ],
+          ),
+          suffix: moreMenu(
+            items: [
+              if (question != null && !hasDraft)
+                ZhixinMenuItem(
+                  label: '去作答',
+                  onSelected: () => _openLearning(record.id),
+                ),
+              if (question != null && !hasDraft && attempt?.submitted == true)
+                ZhixinMenuItem(
+                  label: '复查（先不看上次）',
+                  onSelected: () => _openLearningRedo(record.id),
+                ),
+              if (hasDraft)
+                ZhixinMenuItem(
+                  label: '打开讨论',
+                  onSelected: () => _openDiscussion(record.id),
+                ),
               ZhixinMenuItem(
-                label: '去作答',
-                onSelected: () => _openLearning(record.id),
+                label: '改归属',
+                onSelected: () => _changeGoal(record),
               ),
-            if (question != null && !hasDraft && attempt?.submitted == true)
-              ZhixinMenuItem(
-                label: '复查（先不看上次）',
-                onSelected: () => _openLearningRedo(record.id),
-              ),
-            if (hasDraft)
-              ZhixinMenuItem(
-                label: '打开讨论',
-                onSelected: () => _openDiscussion(record.id),
-              ),
-            ZhixinMenuItem(label: '改归属', onSelected: () => _changeGoal(record)),
-            ZhixinMenuItem(label: '清空记录', onSelected: () => _clear(record)),
-          ],
-        ),
-        onPress: () => question != null
-            ? _openLearning(record.id)
-            : _openDiscussion(record.id),
+              ZhixinMenuItem(label: '清空记录', onSelected: () => _clear(record)),
+            ],
+          ),
+          onPress: () => question != null
+              ? _openLearning(record.id)
+              : _openDiscussion(record.id),
         ),
       ),
     );

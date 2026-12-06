@@ -10,6 +10,7 @@ import '../domain/models/study.dart';
 import '../domain/rules/plan_due.dart';
 import 'format.dart';
 import 'goal_dialog.dart';
+import 'haptics.dart';
 import 'plan_dialogs.dart';
 import 'undo_feedback.dart';
 import 'workspace_widgets.dart';
@@ -361,6 +362,9 @@ class PlanActions {
     try {
       final result = await AppScope.of(context).study.plan
           .setStatus(item.id, status);
+      if (status == PlanItemStatus.done) {
+        ZhixinHaptics.medium();
+      }
       if (!context.mounted) return;
       final commitId = result.commitId;
       if (commitId == null) return;

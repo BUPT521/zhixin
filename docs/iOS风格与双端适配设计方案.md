@@ -15,11 +15,11 @@
 | D1-4 | 第一批 | iOS 风格毛玻璃卡片 Sheet 与精致拖拽条 | 已做 | `app/lib/ui/zhixin_sheet.dart` |
 | D1-5 | 第一批 | iOS 破坏性确认底部 Action Sheet 分流 | 已做 | `app/lib/ui/zhixin_dialog.dart` |
 | D1-6 | 第一批 | 讨论/学习列表交互式收起键盘与双端滚动物理 | 已做 | `buddy_timeline.dart`、`learning_page.dart`、`app.dart` |
-| D2-1 | 第二批 | 顶部导航栏滚动毛玻璃 + 四栏大标题折叠（Sliver Large Title） | 已做 | `zhixin_header.dart`、`workspace_widgets.dart`（四个主 Tab 与详情页） |
-| D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 已做 | `zhixin_list_actions.dart`、`records_page.dart`、`plan_items_tab.dart`、`memory_page.dart` |
-| D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`learning_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
+| D2-1 | 第二批 | 顶部导航栏滚动毛玻璃 + 四栏大标题折叠（Sliver Large Title） | 已做 | `zhixin_header.dart`、`workspace_widgets.dart`、`records_page.dart`、`plan_page.dart`（四个主 Tab 与详情页） |
+| D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 已做 | `zhixin_list_actions.dart`、`records_page.dart`、`materials_list.dart`、`plan_items_tab.dart`、`plan_goals_tab.dart`、`memory_page.dart` |
+| D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat_sections.dart`、`learning_page.dart`、`study_plan_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
 | D2-4 | 第二批 | iOS 日期/时间选择器滚轮分流 | 已做 | `date_time_dialogs.dart` |
-| D2-5 | 第二批 | 卡片堆叠 Sheet 底层页面微缩放（Scaled Background）与多段高度（Detents） | 已做 | `zhixin_sheet.dart`、`home_shell.dart`、`share_intake_sheet.dart` |
+| D2-5 | 第二批 | 卡片堆叠 Sheet 底层页面微缩放（Scaled Background）与多段高度（Detents） | 已做 | `zhixin_sheet.dart`、`home_shell.dart`、`navigation.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
 | D3-1 | 第三批 | iOS 工程脚手架、Keychain 存储与 Just-in-time 权限说明 | 待排期 | `app/ios/`、`Info.plist` |
 | D3-2 | 第三批 | iOS Share Extension（App Group 对接系统分享接收） | 待排期 | `share_intake_channel.dart`、`app/ios/` |
 | D3-3 | 第三批 | 双端桌面与锁屏小组件（WidgetKit / Glance） | 待排期 | “接下来”待办 + 拍题直达 + 继续上次 |

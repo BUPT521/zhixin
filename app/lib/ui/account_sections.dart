@@ -45,6 +45,7 @@ extension _AccountSections on _AccountPageState {
     final signedIn = snapshot?.signedIn ?? false;
     final focused = _focusedReset;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: theme.space.pageInsets(bottom: 96),
       children: [
         if (_notice case final notice?)

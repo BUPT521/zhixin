@@ -33,6 +33,7 @@ import 'cloud_sync_prompts.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
+import 'haptics.dart';
 import 'zhixin_header.dart';
 import 'workspace_widgets.dart';
 
@@ -336,6 +337,7 @@ class _AccountPageState extends State<AccountPage> {
   Future<void> _syncNow() => _run(AccountAction.sync, () async {
     final flow = await AppScope.of(context).accountServices.sync.flow
         .run(confirm: (confirmation) => confirmSyncStep(context, confirmation));
+    ZhixinHaptics.medium();
     if (!mounted) return null;
     // 同步结束之后先就地更新“待修复”标记，再给结论：完整状态由随后的重读补齐，
     // 提示与状态卡不会在几帧里互相矛盾（ADR-0045）。

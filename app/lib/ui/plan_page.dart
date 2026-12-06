@@ -370,16 +370,21 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
     );
   }
 
-  Widget _tabBar() => ZhixinSegmented<int>(
-    segments: const [
-      ZhixinSegment(
-        value: 0,
-        label: planTabItems,
-        icon: FLucideIcons.listChecks,
-      ),
-      ZhixinSegment(value: 1, label: planTabGoals, icon: FLucideIcons.flag),
-    ],
-    selected: _tab,
-    onChanged: (tab) => setState(() => _tab = tab),
+  Widget _tabBar() => Builder(
+    builder: (tabContext) => ZhixinSegmented<int>(
+      segments: const [
+        ZhixinSegment(
+          value: 0,
+          label: planTabItems,
+          icon: FLucideIcons.listChecks,
+        ),
+        ZhixinSegment(value: 1, label: planTabGoals, icon: FLucideIcons.flag),
+      ],
+      selected: _tab,
+      onChanged: (tab) {
+        ZhixinHeaderScrollScope.reset(tabContext);
+        setState(() => _tab = tab);
+      },
+    ),
   );
 }

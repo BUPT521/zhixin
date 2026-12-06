@@ -274,8 +274,11 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           child: screen != null
               ? _planBody(context, screen)
               : DetailScaffold(
-                  header: const ZhixinHeader(
-                    title: Text('系统学习'),
+                  header: ZhixinHeader(
+                    title: ZhixinHero(
+                      tag: ZhixinHeroTags.continueEntry(widget.planId),
+                      child: const Text('系统学习'),
+                    ),
                     showBack: true,
                   ),
                   child: _readFailed
@@ -320,7 +323,10 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     final current = view.currentStep;
     return DetailScaffold(
       header: ZhixinHeader(
-        title: const Text('系统学习'),
+        title: ZhixinHero(
+          tag: ZhixinHeroTags.continueEntry(widget.planId),
+          child: const Text('系统学习'),
+        ),
         showBack: true,
         actions: [
           ZhixinHeaderAction(

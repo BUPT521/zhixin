@@ -15,19 +15,29 @@ const double _iconInset = 6;
 class ZhixinHeaderScrollScope extends InheritedWidget {
   const ZhixinHeaderScrollScope({
     required this.progress,
+    this.onReset,
     required super.child,
     super.key,
   });
 
   final ValueListenable<double> progress;
+  final VoidCallback? onReset;
 
   static ValueListenable<double>? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<ZhixinHeaderScrollScope>()
       ?.progress;
 
+  /// 切换页面内部分段页签时将顶栏折叠进度复位为展开状态。
+  static void reset(BuildContext context) {
+    context
+        .getInheritedWidgetOfExactType<ZhixinHeaderScrollScope>()
+        ?.onReset
+        ?.call();
+  }
+
   @override
   bool updateShouldNotify(ZhixinHeaderScrollScope oldWidget) =>
-      progress != oldWidget.progress;
+      progress != oldWidget.progress || onReset != oldWidget.onReset;
 }
 
 /// 页面顶部的一条标题栏。
@@ -59,8 +69,8 @@ class ZhixinHeader extends StatelessWidget {
   final bool nested;
 
   static const _blurSigma = 20.0;
-  static const _largeTitleSize = 28.0;
-  static const _largeMinHeight = 60.0;
+  static const _largeTitleSize = 32.0;
+  static const _largeMinHeight = 62.0;
   static const _compactMinHeight = 48.0;
 
   @override
@@ -81,9 +91,10 @@ class ZhixinHeader extends StatelessWidget {
     final progress = rawProgress.clamp(0.0, 1.0);
     final theme = context.zhixin;
     final light = Theme.of(context).brightness == Brightness.light;
-    final reduceMotion = context.reduceMotion;
+    final reduceTransparency = context.reduceTransparency;
 
-    // 根页面（四栏主 Tab）在顶部以大标题呈现，滚动后平滑收紧到标准 titleLarge。
+    // 根页面（四栏主 Tab）在顶部以 32pt Bold 大标题靠左呈现，滚动后平滑收紧并
+    // 过渡到居中的紧凑标题栏。
     final baseStyle = theme.text.titleLarge;
     final collapsedSize = baseStyle.fontSize ?? 20.0;
     final titleStyle = nested
@@ -91,7 +102,11 @@ class ZhixinHeader extends StatelessWidget {
         : baseStyle.copyWith(
             fontSize: lerpDouble(_largeTitleSize, collapsedSize, progress),
             fontWeight: progress < 0.5 ? FontWeight.w700 : baseStyle.fontWeight,
-            letterSpacing: lerpDouble(-0.4, baseStyle.letterSpacing ?? 0, progress),
+            letterSpacing: lerpDouble(
+              -0.4,
+              baseStyle.letterSpacing ?? 0,
+              progress,
+            ),
           );
     final minHeight = nested
         ? 56.0
@@ -134,9 +149,19 @@ class ZhixinHeader extends StatelessWidget {
                 .map((action) => _AlignWithContent(child: action))
                 .toList(),
           )
-        : forui.FHeader(
+        : forui.FHeader.nested(
             style: style,
-            title: title,
+            titleAlignment: Alignment.lerp(
+              Alignment.centerLeft,
+              Alignment.center,
+              progress,
+            )!,
+            // FHeader.nested 内部给 title 加了左右 10px 内边距；展开态补回偏移以与
+            // 页面左边距对齐，收起居中时归零。
+            title: Transform.translate(
+              offset: Offset(-10 * (1 - progress), 0),
+              child: title,
+            ),
             suffixes: actions
                 .map((action) => _AlignWithContent(child: action))
                 .toList(),
@@ -144,7 +169,9 @@ class ZhixinHeader extends StatelessWidget {
 
     if (progress <= 0.01) return header;
 
-    final surfaceAlpha = reduceMotion ? 1.0 : (light ? 0.84 : 0.78) * progress;
+    final surfaceAlpha = reduceTransparency
+        ? 1.0
+        : (light ? 0.84 : 0.78) * progress;
     final bar = DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colors.surface.withValues(alpha: surfaceAlpha),
@@ -160,7 +187,7 @@ class ZhixinHeader extends StatelessWidget {
       child: header,
     );
 
-    if (reduceMotion) return bar;
+    if (reduceTransparency) return bar;
     final sigma = _blurSigma * progress;
     return ClipRect(
       child: BackdropFilter(

@@ -372,6 +372,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
     final showEnd = !page.hasMore && page.length >= kSearchPageSize;
     return ListView(
       controller: _scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: theme.space.pageInsets(top: theme.space.xs),
       children: [
         if (query.isDefault)

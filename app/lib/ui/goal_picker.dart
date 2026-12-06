@@ -60,10 +60,12 @@ Future<GoalChoice?> showGoalChoice(
   return showZhixinSheet<GoalChoice>(
     context: context,
     title: title,
+    detents: const [0.5, 0.88],
     builder: (context) {
       final theme = context.zhixin;
       return ListView(
         shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
         padding: EdgeInsets.zero,
         children: [
           Text(note, style: theme.text.bodySmall),

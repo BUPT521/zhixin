@@ -274,7 +274,9 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                   // 左右边距由页面在每一页的外层给出，页签整幅滑进滑出；这里只留上下的间隔。
                   padding: EdgeInsets.only(
                     top: theme.space.xs,
-                    bottom: theme.space.section,
+                    bottom:
+                        theme.space.section +
+                        MediaQuery.paddingOf(context).bottom,
                   ),
                   sliver: SliverMainAxisGroup(
                     slivers: _slivers(theme, firstLoading: firstLoading),
@@ -398,9 +400,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                   ? '系统学习第 ${item.seq ?? 1} 步'
                   : widget.actions.goalName(item.goalId)),
         leadingSwipe: ZhixinSwipeAction(
-          label: item.done
-              ? '恢复待办'
-              : (item.isStudyStep ? '完成这一步' : '完成'),
+          label: item.done ? '恢复待办' : (item.isStudyStep ? '完成这一步' : '完成'),
           icon: item.done ? FLucideIcons.rotateCcw : FLucideIcons.circleCheck,
           onTriggered: () => widget.actions.setStatus(
             item,
@@ -462,113 +462,113 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
             ),
         ],
         child: forui.FTile(
-        onPress: () => widget.actions.openItem(item),
-        prefix: LeadingIcon(
-          item.done
-              ? FLucideIcons.circleCheck
-              : item.isStudyStep
-              ? FLucideIcons.route
-              : FLucideIcons.circlePlay,
-          tone: item.done || item.status == PlanItemStatus.deferred
-              ? TagTone.muted
-              : item.priority > 0
-              ? TagTone.attention
-              : TagTone.accent,
-        ),
-        title: Text(item.title),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: theme.space.xs),
-            TagRow(
-              children: [
-                StatusTag(
-                  item.status.label,
-                  tone: item.open ? TagTone.accent : TagTone.muted,
-                ),
-                if (item.priority == 2)
-                  const StatusTag('最高优先', tone: TagTone.attention)
-                else if (item.priority == 1)
-                  const StatusTag('优先', tone: TagTone.attention),
-                if (item.dueAt != null)
+          onPress: () => widget.actions.openItem(item),
+          prefix: LeadingIcon(
+            item.done
+                ? FLucideIcons.circleCheck
+                : item.isStudyStep
+                ? FLucideIcons.route
+                : FLucideIcons.circlePlay,
+            tone: item.done || item.status == PlanItemStatus.deferred
+                ? TagTone.muted
+                : item.priority > 0
+                ? TagTone.attention
+                : TagTone.accent,
+          ),
+          title: Text(item.title),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: theme.space.xs),
+              TagRow(
+                children: [
                   StatusTag(
-                    '截止 ${dateText(item.dueAt)}',
-                    icon: FLucideIcons.calendar,
-                    tone: overdue ? TagTone.attention : TagTone.neutral,
+                    item.status.label,
+                    tone: item.open ? TagTone.accent : TagTone.muted,
                   ),
-                if (item.estMinutes != null)
-                  StatusTag('约 ${item.estMinutes} 分钟', tone: TagTone.muted),
-              ],
-            ),
-            SizedBox(height: theme.space.xs),
-            Text(
-              [
-                item.isStudyStep
-                    ? '系统学习第 ${item.seq ?? 1} 步'
-                    : widget.actions.goalName(item.goalId),
-                if (item.pageLabel.isNotEmpty) item.pageLabel,
-              ].join('，'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (note != null && note.isNotEmpty)
+                  if (item.priority == 2)
+                    const StatusTag('最高优先', tone: TagTone.attention)
+                  else if (item.priority == 1)
+                    const StatusTag('优先', tone: TagTone.attention),
+                  if (item.dueAt != null)
+                    StatusTag(
+                      '截止 ${dateText(item.dueAt)}',
+                      icon: FLucideIcons.calendar,
+                      tone: overdue ? TagTone.attention : TagTone.neutral,
+                    ),
+                  if (item.estMinutes != null)
+                    StatusTag('约 ${item.estMinutes} 分钟', tone: TagTone.muted),
+                ],
+              ),
+              SizedBox(height: theme.space.xs),
               Text(
-                note,
-                maxLines: 2,
+                [
+                  item.isStudyStep
+                      ? '系统学习第 ${item.seq ?? 1} 步'
+                      : widget.actions.goalName(item.goalId),
+                  if (item.pageLabel.isNotEmpty) item.pageLabel,
+                ].join('，'),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
+              ),
+              if (note != null && note.isNotEmpty)
+                Text(
+                  note,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
-              ),
-          ],
-        ),
-        suffix: moreMenu(
-          items: [
-            if (!item.done)
-              ZhixinMenuItem(
-                label: item.isStudyStep ? '完成这一步' : '完成事项',
-                onSelected: () =>
-                    widget.actions.setStatus(item, PlanItemStatus.done),
-              ),
-            if (item.status != PlanItemStatus.todo)
-              ZhixinMenuItem(
-                label: '恢复待办',
-                onSelected: () =>
-                    widget.actions.setStatus(item, PlanItemStatus.todo),
-              ),
-            if (item.status != PlanItemStatus.deferred)
-              ZhixinMenuItem(
-                label: '暂缓',
-                onSelected: () =>
-                    widget.actions.setStatus(item, PlanItemStatus.deferred),
-              ),
-            if (item.priority != 1)
-              ZhixinMenuItem(
-                label: '设为优先',
-                onSelected: () => widget.actions.setPriority(item, 1),
-              ),
-            if (item.priority != 2)
-              ZhixinMenuItem(
-                label: '设为最高优先',
-                onSelected: () => widget.actions.setPriority(item, 2),
-              ),
-            if (item.priority != 0)
-              ZhixinMenuItem(
-                label: '取消优先',
-                onSelected: () => widget.actions.setPriority(item, 0),
-              ),
-            if (!item.isStudyStep)
-              ZhixinMenuItem(
-                label: '编辑事项',
-                onSelected: () => widget.actions.editItem(item),
-              ),
-            if (!item.isStudyStep)
-              ZhixinMenuItem(
-                label: '删除事项',
-                onSelected: () => widget.actions.deleteItem(item),
-              ),
-          ],
-        ),
+            ],
+          ),
+          suffix: moreMenu(
+            items: [
+              if (!item.done)
+                ZhixinMenuItem(
+                  label: item.isStudyStep ? '完成这一步' : '完成事项',
+                  onSelected: () =>
+                      widget.actions.setStatus(item, PlanItemStatus.done),
+                ),
+              if (item.status != PlanItemStatus.todo)
+                ZhixinMenuItem(
+                  label: '恢复待办',
+                  onSelected: () =>
+                      widget.actions.setStatus(item, PlanItemStatus.todo),
+                ),
+              if (item.status != PlanItemStatus.deferred)
+                ZhixinMenuItem(
+                  label: '暂缓',
+                  onSelected: () =>
+                      widget.actions.setStatus(item, PlanItemStatus.deferred),
+                ),
+              if (item.priority != 1)
+                ZhixinMenuItem(
+                  label: '设为优先',
+                  onSelected: () => widget.actions.setPriority(item, 1),
+                ),
+              if (item.priority != 2)
+                ZhixinMenuItem(
+                  label: '设为最高优先',
+                  onSelected: () => widget.actions.setPriority(item, 2),
+                ),
+              if (item.priority != 0)
+                ZhixinMenuItem(
+                  label: '取消优先',
+                  onSelected: () => widget.actions.setPriority(item, 0),
+                ),
+              if (!item.isStudyStep)
+                ZhixinMenuItem(
+                  label: '编辑事项',
+                  onSelected: () => widget.actions.editItem(item),
+                ),
+              if (!item.isStudyStep)
+                ZhixinMenuItem(
+                  label: '删除事项',
+                  onSelected: () => widget.actions.deleteItem(item),
+                ),
+            ],
+          ),
         ),
       ),
     );

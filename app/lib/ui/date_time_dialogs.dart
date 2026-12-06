@@ -86,7 +86,8 @@ Future<DateTime?> _showCupertinoDateSheet({
     builder: (sheetContext) => _CupertinoPickerSheetBody(
       title: '选择日期',
       onCancel: () => Navigator.of(sheetContext).pop(),
-      onConfirm: () => Navigator.of(sheetContext).pop(DateUtils.dateOnly(current)),
+      onConfirm: () =>
+          Navigator.of(sheetContext).pop(DateUtils.dateOnly(current)),
       picker: CupertinoDatePicker(
         mode: CupertinoDatePickerMode.date,
         initialDateTime: initialDate,
@@ -119,7 +120,13 @@ Future<TimeOfDay?> _showCupertinoTimeSheet({
       picker: CupertinoDatePicker(
         mode: CupertinoDatePickerMode.time,
         use24hFormat: true,
-        initialDateTime: DateTime(2000, 1, 1, initialTime.hour, initialTime.minute),
+        initialDateTime: DateTime(
+          2000,
+          1,
+          1,
+          initialTime.hour,
+          initialTime.minute,
+        ),
         onDateTimeChanged: (value) {
           final next = TimeOfDay(hour: value.hour, minute: value.minute);
           if (next != current) {
@@ -184,7 +191,11 @@ class _CupertinoPickerSheetBody extends StatelessWidget {
             ],
           ),
         ),
-        Divider(height: 0.5, thickness: 0.5, color: theme.colors.outlineVariant),
+        Divider(
+          height: 0.5,
+          thickness: 0.5,
+          color: theme.colors.outlineVariant,
+        ),
         SizedBox(height: 216, child: picker),
       ],
     );

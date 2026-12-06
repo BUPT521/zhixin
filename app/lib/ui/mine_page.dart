@@ -16,6 +16,7 @@ import 'copy.dart';
 import 'cloud_sync_prompts.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
+import 'haptics.dart';
 import 'navigation.dart';
 import 'tab_aware_state.dart';
 import 'theme.dart';
@@ -178,6 +179,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       final flow = await services.sync.flow.run(
         confirm: (confirmation) => confirmSyncStep(context, confirmation),
       );
+      ZhixinHaptics.medium();
       if (!mounted) return;
       setState(() {
         _failed = false;
@@ -211,7 +213,9 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       header: const ZhixinHeader(nested: false, title: Text(tabMine)),
       child: PageWidth(
         child: ListView(
-          padding: theme.space.pageInsets(),
+          padding: theme.space.pageInsets(
+            bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             FadeIn(
               trigger: _loaded,

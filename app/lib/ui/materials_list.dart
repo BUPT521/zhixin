@@ -10,6 +10,7 @@ import '../application/docx_import.dart';
 import '../application/material_search.dart';
 import '../application/paged_result.dart';
 import '../domain/models/material.dart';
+import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
 import 'copy.dart';
 import 'docx_review_dialog.dart';
@@ -18,10 +19,12 @@ import 'goal_picker.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'search_state.dart';
+import 'study_plan_setup.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_icon_button.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 import 'zhixin_select.dart';
 import 'zhixin_toast.dart';
@@ -443,48 +446,154 @@ class MaterialListState extends State<MaterialList> {
     );
   }
 
+  Future<void> _changeGoal(Material material) async {
+    final scope = AppScope.of(context);
+    final List<LearningGoal> goals;
+    try {
+      goals = await scope.study.plan.goals();
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '读取目标列表',
+          kind: 'materials_goals',
+          kept: '材料的归属没有改动',
+          next: '可以再试一次',
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final choice = await showGoalChoice(
+      context,
+      goals: goals,
+      initialGoalId: material.goalId,
+      title: '这份材料属于哪个目标',
+      note: '可选择目标，也可将材料用于独立讨论。',
+    );
+    if (choice == null || !mounted) return;
+    try {
+      final result = await scope.library.material.setGoal(
+        material.id,
+        choice.goalId,
+      );
+      if (!mounted) return;
+      if (!result.changed) {
+        showToast(context, result.skippedReason ?? '归属没有变化。');
+        return;
+      }
+      final label = choice.goalId == null
+          ? goalUnassigned
+          : goals.where((g) => g.id == choice.goalId).firstOrNull?.title ??
+                goalUnassigned;
+      showToast(context, '已改为「$label」');
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '调整这份材料的归属',
+          kind: 'material_set_goal',
+          kept: '材料的归属没有改动',
+          next: '可以再试一次',
+        ),
+      );
+    }
+  }
+
   /// 一条材料：左侧类型图标，标题下用标签写清类型、出处与页数，与学习记录、
   /// 事项的列表行同一套写法；行尾的菜单放低频的“添加一页”。
   Widget _materialTile(ZhixinTheme theme, Material material) {
+    final subtitle = [
+      material.kindLabel,
+      ?material.sourceRef,
+      '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
+    ].join(' · ');
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
-        prefix: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
-        title: ZhixinHero(
-          tag: ZhixinHeroTags.materialTitle(material.id),
-          child: Text(
-            material.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('material-row-${material.id}'),
+        previewTitle: material.title,
+        previewSubtitle: subtitle,
+        leadingSwipe: ZhixinSwipeAction(
+          label: '系统学习',
+          icon: FLucideIcons.route,
+          onTriggered: () => showStudyPlanSetup(context, material: material),
+        ),
+        trailingSwipe: ZhixinSwipeAction(
+          label: '改归属',
+          icon: FLucideIcons.folderInput,
+          backgroundColor: theme.colors.onSurfaceVariant,
+          onTriggered: () => _changeGoal(material),
+        ),
+        contextActions: [
+          ZhixinContextAction(
+            label: '打开材料',
+            icon: FLucideIcons.bookOpen,
+            onSelected: () => openMaterial(context, material.id),
           ),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: theme.space.xs),
-            TagRow(
-              children: [
-                StatusTag(material.kindLabel),
-                if (material.sourceRef case final source?)
-                  StatusTag(source, icon: FLucideIcons.bookmark),
-                StatusTag(
-                  '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
-                ),
-              ],
+          ZhixinContextAction(
+            label: '系统学习',
+            icon: FLucideIcons.route,
+            onSelected: () => showStudyPlanSetup(context, material: material),
+          ),
+          ZhixinContextAction(
+            label: '改归属',
+            icon: FLucideIcons.folderInput,
+            onSelected: () => _changeGoal(material),
+          ),
+          if (!material.isDocx)
+            ZhixinContextAction(
+              label: '添加一页',
+              icon: FLucideIcons.filePlus,
+              onSelected: () => addMaterialPage(context, material),
             ),
-          ],
-        ),
-        suffix: material.isDocx
-            ? null
-            : moreMenu(
-                items: [
-                  ZhixinMenuItem(
-                    label: '添加一页',
-                    onSelected: () => addMaterialPage(context, material),
+        ],
+        child: forui.FTile(
+          prefix: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
+          title: ZhixinHero(
+            tag: ZhixinHeroTags.materialTitle(material.id),
+            child: Text(
+              material.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: theme.space.xs),
+              TagRow(
+                children: [
+                  StatusTag(material.kindLabel),
+                  if (material.sourceRef case final source?)
+                    StatusTag(source, icon: FLucideIcons.bookmark),
+                  StatusTag(
+                    '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
                   ),
                 ],
               ),
-        onPress: () => openMaterial(context, material.id),
+            ],
+          ),
+          suffix: material.isDocx
+              ? null
+              : moreMenu(
+                  items: [
+                    ZhixinMenuItem(
+                      label: '添加一页',
+                      onSelected: () => addMaterialPage(context, material),
+                    ),
+                  ],
+                ),
+          onPress: () => openMaterial(context, material.id),
+        ),
       ),
     );
   }
@@ -547,7 +656,14 @@ class MaterialListState extends State<MaterialList> {
                         ),
                       )
                     : ListView.builder(
-                        padding: theme.space.pageInsets(top: theme.space.xs),
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: theme.space.pageInsets(
+                          top: theme.space.xs,
+                          bottom:
+                              theme.space.page +
+                              MediaQuery.paddingOf(context).bottom,
+                        ),
                         itemCount: list.length,
                         itemBuilder: (context, index) =>
                             _materialTile(theme, list[index]),
@@ -589,7 +705,11 @@ class MaterialListState extends State<MaterialList> {
     }
     final showEnd = !page.hasMore && page.length >= kSearchPageSize;
     return ListView(
-      padding: theme.space.pageInsets(top: theme.space.xs),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: theme.space.pageInsets(
+        top: theme.space.xs,
+        bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         for (final match in page.items) _searchResultTile(theme, match),
         if (page.hasMore)
@@ -612,48 +732,85 @@ class MaterialListState extends State<MaterialList> {
   Widget _searchResultTile(ZhixinTheme theme, MaterialMatch match) {
     final material = match.material;
     final snippet = match.snippet;
+    void openHit() => openMaterial(
+      context,
+      material.id,
+      pageFrom: match.pageNo,
+      pageTo: match.pageNo,
+      stepTitle: match.pageNo == null ? null : '查找命中的原文',
+    );
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
-        prefix: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
-        title: Text(
-          material.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('material-search-row-${material.id}'),
+        previewTitle: material.title,
+        previewSubtitle: snippet ?? match.reason,
+        leadingSwipe: ZhixinSwipeAction(
+          label: '打开原文',
+          icon: FLucideIcons.bookOpen,
+          onTriggered: openHit,
         ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TagRow(
-              children: [
-                StatusTag(match.reason, tone: TagTone.accent),
-                StatusTag(material.kindLabel),
-                if (material.sourceRef case final source?)
-                  StatusTag(source, icon: FLucideIcons.bookmark),
-                StatusTag(
-                  '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
-                ),
-              ],
+        trailingSwipe: ZhixinSwipeAction(
+          label: '改归属',
+          icon: FLucideIcons.folderInput,
+          backgroundColor: theme.colors.onSurfaceVariant,
+          onTriggered: () => _changeGoal(material),
+        ),
+        contextActions: [
+          ZhixinContextAction(
+            label: '打开原文',
+            icon: FLucideIcons.bookOpen,
+            onSelected: openHit,
+          ),
+          ZhixinContextAction(
+            label: '系统学习',
+            icon: FLucideIcons.route,
+            onSelected: () => showStudyPlanSetup(context, material: material),
+          ),
+          ZhixinContextAction(
+            label: '改归属',
+            icon: FLucideIcons.folderInput,
+            onSelected: () => _changeGoal(material),
+          ),
+        ],
+        child: forui.FTile(
+          prefix: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
+          title: ZhixinHero(
+            tag: ZhixinHeroTags.materialTitle(material.id),
+            child: Text(
+              material.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-            SizedBox(height: theme.space.xs),
-            if (snippet != null && snippet.isNotEmpty)
-              Text(
-                snippet,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurface,
-                ),
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TagRow(
+                children: [
+                  StatusTag(match.reason, tone: TagTone.accent),
+                  StatusTag(material.kindLabel),
+                  if (material.sourceRef case final source?)
+                    StatusTag(source, icon: FLucideIcons.bookmark),
+                  StatusTag(
+                    '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
+                  ),
+                ],
               ),
-          ],
-        ),
-        suffix: const Icon(FLucideIcons.chevronRight),
-        onPress: () => openMaterial(
-          context,
-          material.id,
-          pageFrom: match.pageNo,
-          pageTo: match.pageNo,
-          stepTitle: match.pageNo == null ? null : '查找命中的原文',
+              SizedBox(height: theme.space.xs),
+              if (snippet != null && snippet.isNotEmpty)
+                Text(
+                  snippet,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurface,
+                  ),
+                ),
+            ],
+          ),
+          suffix: const Icon(FLucideIcons.chevronRight),
+          onPress: openHit,
         ),
       ),
     );

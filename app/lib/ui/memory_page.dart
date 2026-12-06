@@ -277,47 +277,49 @@ class _MemoryPageState extends State<MemoryPage> {
           ),
         ],
         child: forui.FTile(
-        title: Text(memory.content),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: theme.space.tight),
-            TagRow(
-              children: [
-                StatusTag(memory.kind.label),
-                StatusTag(
-                  memory.sourceLabel,
-                  tone: memory.fromModel ? TagTone.attention : TagTone.neutral,
+          title: Text(memory.content),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: theme.space.tight),
+              TagRow(
+                children: [
+                  StatusTag(memory.kind.label),
+                  StatusTag(
+                    memory.sourceLabel,
+                    tone: memory.fromModel
+                        ? TagTone.attention
+                        : TagTone.neutral,
+                  ),
+                  if (expired) const StatusTag('已过期', tone: TagTone.muted),
+                ],
+              ),
+              SizedBox(height: theme.space.xs),
+              Text(
+                ['有效期：${memory.validLabel}', ?scope].join(' · '),
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
                 ),
-                if (expired) const StatusTag('已过期', tone: TagTone.muted),
-              ],
-            ),
-            SizedBox(height: theme.space.xs),
-            Text(
-              ['有效期：${memory.validLabel}', ?scope].join(' · '),
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
               ),
-            ),
-          ],
-        ),
-        suffix: moreMenu(
-          items: [
-            if (expired)
+            ],
+          ),
+          suffix: moreMenu(
+            items: [
+              if (expired)
+                ZhixinMenuItem(
+                  label: '恢复（延长有效期）',
+                  onSelected: () => restoreMemory(context, memory),
+                ),
               ZhixinMenuItem(
-                label: '恢复（延长有效期）',
-                onSelected: () => restoreMemory(context, memory),
+                label: '修改',
+                onSelected: () => editMemory(context, memory),
               ),
-            ZhixinMenuItem(
-              label: '修改',
-              onSelected: () => editMemory(context, memory),
-            ),
-            ZhixinMenuItem(
-              label: '删除',
-              onSelected: () => deleteMemory(context, memory, scopeLabels),
-            ),
-          ],
-        ),
+              ZhixinMenuItem(
+                label: '删除',
+                onSelected: () => deleteMemory(context, memory, scopeLabels),
+              ),
+            ],
+          ),
         ),
       ),
     );

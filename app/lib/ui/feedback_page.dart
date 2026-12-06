@@ -187,6 +187,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
     return DetailScaffold(
       header: const ZhixinHeader(title: Text('反馈'), showBack: true),
       child: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(top: theme.space.lg),
         children: [
           if (_receipt != null) _receiptCard(theme, _receipt!),

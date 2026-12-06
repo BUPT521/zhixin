@@ -579,6 +579,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
     return ListView(
       controller: _scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: theme.space.pageInsets(top: theme.space.xs),
       children: [
         for (final hit in state.items) _hitTile(theme, hit),

@@ -89,8 +89,10 @@ Future<MaterialSelection?> showMaterialPicker(
   final page = await showZhixinSheet<MaterialPage>(
     context: context,
     title: '《${material.title}》的${material.isDocx ? '哪一个片段' : '哪一页'}',
+    detents: const [0.5, 0.88],
     builder: (context) => ListView(
       shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       children: [
         for (var index = 0; index < pages.length; index++) ...[

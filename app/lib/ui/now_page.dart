@@ -273,9 +273,12 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     ];
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
-          padding: theme.space.pageInsets(),
+          padding: theme.space.pageInsets(
+            bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+          ),
           sliver: SliverMainAxisGroup(
             slivers: [
               SliverList.builder(
@@ -763,42 +766,49 @@ class _ContinueTile extends StatelessWidget {
       color: theme.colors.onSurfaceVariant,
     );
     final tile = forui.FTile(
-        prefix: leading,
-        // 两行：标题与时间在上；标签与继续位置并在下一行，放不下时换行。
-        title: Row(
+      prefix: leading,
+      // 两行：标题与时间在上；标签与继续位置并在下一行，放不下时换行。
+      title: Row(
+        children: [
+          Expanded(
+            child: heroTag == null
+                ? Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)
+                : ZhixinHero(
+                    tag: heroTag!,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+          ),
+          if (time != null) ...[
+            SizedBox(width: theme.space.sm),
+            Text(time!, style: muted),
+          ],
+        ],
+      ),
+      subtitle: Padding(
+        padding: EdgeInsets.only(top: theme.space.xs),
+        child: Wrap(
+          spacing: theme.space.tight,
+          runSpacing: theme.space.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
-              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            if (time != null) ...[
-              SizedBox(width: theme.space.sm),
-              Text(time!, style: muted),
-            ],
+            ...tags,
+            Text(clue, maxLines: 1, overflow: TextOverflow.ellipsis),
           ],
         ),
-        subtitle: Padding(
-          padding: EdgeInsets.only(top: theme.space.xs),
-          child: Wrap(
-            spacing: theme.space.tight,
-            runSpacing: theme.space.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ...tags,
-              Text(clue, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ],
-          ),
-        ),
-        suffix: Icon(
-          resume ? FLucideIcons.play : FLucideIcons.chevronRight,
-          color: resume
-              ? theme.colors.attention
-              : theme.colors.onSurfaceVariant,
-        ),
-        onPress: onPress,
-      );
+      ),
+      suffix: Icon(
+        resume ? FLucideIcons.play : FLucideIcons.chevronRight,
+        color: resume ? theme.colors.attention : theme.colors.onSurfaceVariant,
+      ),
+      onPress: onPress,
+    );
     return Padding(
       padding: EdgeInsets.only(bottom: theme.space.sm),
-      child: heroTag == null ? tile : ZhixinHero(tag: heroTag!, child: tile),
+      child: tile,
     );
   }
 }

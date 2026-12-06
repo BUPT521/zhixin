@@ -76,8 +76,12 @@ extension _DiscussionChatSections on DiscussionChatState {
   /// 换行；现在它留在标题栏，状态行只剩几个标签和一个低频菜单，窄屏上标签
   /// 换到第二行，不再把“查找”挤出屏幕。
   Widget _header(ConversationRecord? record) {
+    final title = Text(widget.startNew ? '新讨论' : '继续讨论');
+    final heroId = widget.conversationId;
     return ZhixinHeader(
-      title: Text(widget.startNew ? '新讨论' : '继续讨论'),
+      title: heroId == null
+          ? title
+          : ZhixinHero(tag: ZhixinHeroTags.continueEntry(heroId), child: title),
       showBack: true,
       actions: [
         if (_messages.isNotEmpty)

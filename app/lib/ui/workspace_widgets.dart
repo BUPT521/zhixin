@@ -52,8 +52,16 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold> {
     super.dispose();
   }
 
+  void _resetProgress() {
+    if (_scrollProgress.value != 0.0) {
+      _scrollProgress.value = 0.0;
+    }
+  }
+
   bool _onScroll(ScrollNotification notification) {
-    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
     final next = (notification.metrics.pixels / _collapseDistance).clamp(
       0.0,
       1.0,
@@ -67,6 +75,7 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold> {
   @override
   Widget build(BuildContext context) => ZhixinHeaderScrollScope(
     progress: _scrollProgress,
+    onReset: _resetProgress,
     child: forui.FScaffold(
       header: widget.header,
       resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,

@@ -86,6 +86,10 @@ extension ZhixinMotionContext on BuildContext {
   /// 系统要求减少动态效果时为真；测试与无障碍设置都从这里读。
   bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(this) ?? false;
 
+  /// 系统要求减少动态效果或高对比度（降低透明度）时为真；毛玻璃控件据此退回实色。
+  bool get reduceTransparency =>
+      reduceMotion || MediaQuery.highContrastOf(this);
+
   /// 按“减少动态效果”换算后的时长：打开时为零，否则原样返回。
   Duration motionOf(Duration duration) =>
       reduceMotion ? Duration.zero : duration;

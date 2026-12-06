@@ -26,6 +26,7 @@ import 'buddy_timeline.dart';
 import 'discussion_message.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
+import 'haptics.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'workspace_widgets.dart';
@@ -547,6 +548,7 @@ class _LearningPageState extends State<LearningPage> {
         uid: _submitRequest.uidFor(attempt.id),
       );
       _submitRequest.clear();
+      ZhixinHaptics.medium();
       if (!mounted) return;
       // 提交之后这条尝试不再可改：表单的复位由订阅回填新的一屏完成。
       setState(() {
@@ -616,8 +618,11 @@ class _LearningPageState extends State<LearningPage> {
           playOnInit: false,
           child: view == null
               ? DetailScaffold(
-                  header: const ZhixinHeader(
-                    title: Text('学习中'),
+                  header: ZhixinHeader(
+                    title: ZhixinHero(
+                      tag: ZhixinHeroTags.continueEntry(widget.questionId),
+                      child: const Text('学习中'),
+                    ),
                     showBack: true,
                   ),
                   child: _readError == null
@@ -710,7 +715,10 @@ class _LearningPageState extends State<LearningPage> {
       },
       child: DetailScaffold(
         header: ZhixinHeader(
-          title: const Text('学习中'),
+          title: ZhixinHero(
+            tag: ZhixinHeroTags.continueEntry(widget.questionId),
+            child: const Text('学习中'),
+          ),
           showBack: true,
           actions: [
             ZhixinHeaderButton(

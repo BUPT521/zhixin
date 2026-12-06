@@ -8,6 +8,7 @@ import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'plan_actions.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 
 /// 安排页的目标页签：进行中、已暂停与已结束的目标。
@@ -29,7 +30,7 @@ class PlanGoalsTab extends StatelessWidget {
         SliverPadding(
           padding: EdgeInsets.only(
             top: theme.space.xs,
-            bottom: theme.space.section,
+            bottom: theme.space.section + MediaQuery.paddingOf(context).bottom,
           ),
           sliver: SliverMainAxisGroup(slivers: _slivers(theme)),
         ),
@@ -71,71 +72,136 @@ class PlanGoalsTab extends StatelessWidget {
     final scope = goal.scopeText?.trim();
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
-        prefix: LeadingIcon(
-          FLucideIcons.flag,
-          tone: goal.active
-              ? TagTone.accent
-              : paused
-              ? TagTone.attention
-              : TagTone.muted,
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('plan-goal-row-${goal.id}'),
+        previewTitle: goal.title,
+        previewSubtitle: [
+          goal.status.label,
+          if (goal.dueDate != null) '截止 ${goal.dueDate}',
+        ].join(' · '),
+        leadingSwipe: goal.active
+            ? ZhixinSwipeAction(
+                label: '暂停',
+                icon: FLucideIcons.pause,
+                onTriggered: () => actions.pauseGoal(goal),
+              )
+            : paused
+            ? ZhixinSwipeAction(
+                label: '恢复',
+                icon: FLucideIcons.play,
+                onTriggered: () => actions.resumeGoal(goal),
+              )
+            : ZhixinSwipeAction(
+                label: '编辑',
+                icon: FLucideIcons.pencil,
+                onTriggered: () => actions.editGoal(goal),
+              ),
+        trailingSwipe: ZhixinSwipeAction(
+          label: '删除',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onTriggered: () => actions.deleteGoal(goal),
         ),
-        title: Text(goal.title),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: theme.space.xs),
-            TagRow(
-              children: [
-                StatusTag(
-                  goal.status.label,
-                  tone: goal.active
-                      ? TagTone.accent
-                      : paused
-                      ? TagTone.attention
-                      : TagTone.muted,
+        contextActions: [
+          if (goal.active)
+            ZhixinContextAction(
+              label: '暂停目标',
+              icon: FLucideIcons.pause,
+              onSelected: () => actions.pauseGoal(goal),
+            ),
+          if (paused)
+            ZhixinContextAction(
+              label: '恢复目标',
+              icon: FLucideIcons.play,
+              onSelected: () => actions.resumeGoal(goal),
+            ),
+          if (goal.active || paused)
+            ZhixinContextAction(
+              label: '标记结束',
+              icon: FLucideIcons.circleCheck,
+              onSelected: () => actions.closeGoal(goal),
+            ),
+          ZhixinContextAction(
+            label: '编辑目标',
+            icon: FLucideIcons.pencil,
+            onSelected: () => actions.editGoal(goal),
+          ),
+          ZhixinContextAction(
+            label: '删除目标',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onSelected: () => actions.deleteGoal(goal),
+          ),
+        ],
+        child: forui.FTile(
+          prefix: LeadingIcon(
+            FLucideIcons.flag,
+            tone: goal.active
+                ? TagTone.accent
+                : paused
+                ? TagTone.attention
+                : TagTone.muted,
+          ),
+          title: Text(goal.title),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: theme.space.xs),
+              TagRow(
+                children: [
+                  StatusTag(
+                    goal.status.label,
+                    tone: goal.active
+                        ? TagTone.accent
+                        : paused
+                        ? TagTone.attention
+                        : TagTone.muted,
+                  ),
+                  if (goal.dueDate != null)
+                    StatusTag(
+                      '截止 ${goal.dueDate}',
+                      icon: FLucideIcons.calendar,
+                    ),
+                ],
+              ),
+              if (scope != null && scope.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Text(
+                    scope,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                if (goal.dueDate != null)
-                  StatusTag('截止 ${goal.dueDate}', icon: FLucideIcons.calendar),
-              ],
-            ),
-            if (scope != null && scope.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  scope,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+            ],
+          ),
+          suffix: moreMenu(
+            items: [
+              if (goal.active)
+                ZhixinMenuItem(
+                  label: '暂停目标',
+                  onSelected: () => actions.pauseGoal(goal),
                 ),
-              ),
-          ],
-        ),
-        suffix: moreMenu(
-          items: [
-            if (goal.active)
+              if (paused)
+                ZhixinMenuItem(
+                  label: '恢复目标',
+                  onSelected: () => actions.resumeGoal(goal),
+                ),
+              if (goal.active || paused)
+                ZhixinMenuItem(
+                  label: '标记结束',
+                  onSelected: () => actions.closeGoal(goal),
+                ),
               ZhixinMenuItem(
-                label: '暂停目标',
-                onSelected: () => actions.pauseGoal(goal),
+                label: '编辑目标',
+                onSelected: () => actions.editGoal(goal),
               ),
-            if (paused)
               ZhixinMenuItem(
-                label: '恢复目标',
-                onSelected: () => actions.resumeGoal(goal),
+                label: '删除目标',
+                onSelected: () => actions.deleteGoal(goal),
               ),
-            if (goal.active || paused)
-              ZhixinMenuItem(
-                label: '标记结束',
-                onSelected: () => actions.closeGoal(goal),
-              ),
-            ZhixinMenuItem(
-              label: '编辑目标',
-              onSelected: () => actions.editGoal(goal),
-            ),
-            ZhixinMenuItem(
-              label: '删除目标',
-              onSelected: () => actions.deleteGoal(goal),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

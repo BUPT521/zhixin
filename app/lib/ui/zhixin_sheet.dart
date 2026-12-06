@@ -97,7 +97,9 @@ Future<T?> showZhixinSheet<T>({
   bool scaleBackground = true,
 }) {
   ZhixinHaptics.light();
-  final backdrop = scaleBackground ? ZhixinSheetBackdrop._maybeOf(context) : null;
+  final backdrop = scaleBackground
+      ? ZhixinSheetBackdrop._maybeOf(context)
+      : null;
   backdrop?.enter();
   final future = showModalBottomSheet<T>(
     context: context,
@@ -153,8 +155,8 @@ class ZhixinSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final light = Theme.of(context).brightness == Brightness.light;
-    final reduceMotion = context.reduceMotion;
-    final surfaceColor = reduceMotion
+    final reduceTransparency = context.reduceTransparency;
+    final surfaceColor = reduceTransparency
         ? theme.colors.card
         : theme.colors.card.withValues(alpha: light ? 0.90 : 0.86);
     final borderRadius = const BorderRadius.vertical(top: _topRadius);
@@ -230,7 +232,7 @@ class ZhixinSheet extends StatelessWidget {
 
     return ClipRRect(
       borderRadius: borderRadius,
-      child: reduceMotion
+      child: reduceTransparency
           ? sheet
           : BackdropFilter(
               filter: ImageFilter.blur(sigmaX: _blurSigma, sigmaY: _blurSigma),

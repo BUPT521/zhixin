@@ -670,6 +670,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
     return ListView(
       controller: _scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: theme.space.pageInsets(top: theme.space.xs),
       children: [
         for (final entry in state.items) _entryTile(theme, entry),

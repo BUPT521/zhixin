@@ -265,22 +265,48 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _openMemory() => openMemory(context);
 
+  /// 悬浮毛玻璃底栏的预留视觉高度（不含系统底部安全区）；内容区将此高度注入
+  /// 下层 [MediaQuery.padding.bottom]，确保最末一条能滑出底栏，同时列表滚动时
+  /// 会从半透明底栏背后穿过。
+  static const double _bottomBarClearance = 68.0;
+
   @override
   Widget build(BuildContext context) {
     // iOS 端关闭整页左右滑切底栏，把边缘右滑返回与列表行滑动手势留给系统习惯；
     // Android 等其余平台保留左右划动切栏。
     final swipeTabs = defaultTargetPlatform != TargetPlatform.iOS;
+    final media = MediaQuery.of(context);
+    final bottomInset = media.viewInsets.bottom;
+    final contentPadding = media.padding.copyWith(
+      bottom: media.padding.bottom + _bottomBarClearance,
+    );
     return ZhixinSheetBackdrop(
       child: ValueListenableBuilder<int>(
         valueListenable: _index,
         builder: (context, index, _) => forui.FScaffold(
-          footer: _BottomBar(index: index, onChange: _open),
-          // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
-          // 状态不随切换重建。
-          child: TabSlideStack(
-            index: index,
-            onSwipe: swipeTabs ? _open : null,
-            children: _pages ?? const [],
+          resizeToAvoidBottomInset: false,
+          child: Stack(
+            children: [
+              // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
+              // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
+              Positioned.fill(
+                bottom: bottomInset,
+                child: MediaQuery(
+                  data: media.copyWith(padding: contentPadding),
+                  child: TabSlideStack(
+                    index: index,
+                    onSwipe: swipeTabs ? _open : null,
+                    children: _pages ?? const [],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _BottomBar(index: index, onChange: _open),
+              ),
+            ],
           ),
         ),
       ),
@@ -311,10 +337,10 @@ class _BottomBar extends StatelessWidget {
     final theme = context.zhixin;
     final light =
         forui.FTheme.of(context).colors.brightness == Brightness.light;
-    final reduceMotion = context.reduceMotion;
-    final barColor = reduceMotion
+    final reduceTransparency = context.reduceTransparency;
+    final barColor = reduceTransparency
         ? theme.colors.card
-        : theme.colors.card.withValues(alpha: light ? 0.84 : 0.78);
+        : theme.colors.card.withValues(alpha: light ? 0.82 : 0.78);
     // 左右与页面同一档边距，四个标签与上面的内容区两端对齐；无胶囊指示块，
     // 贴合 iOS Tab Bar 的简洁比例。
     final barPadding = EdgeInsets.symmetric(
@@ -333,56 +359,51 @@ class _BottomBar extends StatelessWidget {
           ),
         ),
       ),
-      child: SafeArea(
-        top: false,
-        bottom: false,
-        child: forui.FBottomNavigationBar(
-          index: index,
-          onChange: onChange,
-          style: .delta(
-            decoration: const .value(BoxDecoration()),
-            padding: .value(barPadding),
-            itemStyle: .delta(
-              padding: const .value(EdgeInsets.all(_itemPadding)),
-              // 文字色与字重都在主题里配好，这里只定间距与按下动效。
-              spacing: theme.space.xs,
-              tappableStyle: const .delta(
-                motion: .delta(
-                  bounceTween: forui.FTappableMotion.noBounceTween,
-                ),
-              ),
+      child: forui.FBottomNavigationBar(
+        index: index,
+        onChange: onChange,
+        safeAreaBottom: true,
+        style: .delta(
+          decoration: const .value(BoxDecoration()),
+          padding: .value(barPadding),
+          itemStyle: .delta(
+            padding: const .value(EdgeInsets.all(_itemPadding)),
+            // 文字色与字重都在主题里配好，这里只定间距与按下动效。
+            spacing: theme.space.xs,
+            tappableStyle: const .delta(
+              motion: .delta(bounceTween: forui.FTappableMotion.noBounceTween),
             ),
           ),
-          children: [
-            for (final (i, (icon, label)) in _items.indexed)
-              forui.FBottomNavigationBarItem(
-                icon: SizedBox(
-                  height: _iconSize,
-                  child: _TabBarIcon(
-                    icon: icon,
-                    selected: i == index,
-                    activeColor: theme.colors.primary,
-                    inactiveColor: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-                label: TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(
-                    end: i == index
-                        ? theme.colors.primary
-                        : theme.colors.onSurfaceVariant,
-                  ),
-                  duration: context.motionOf(theme.motion.fast),
-                  curve: theme.motion.move,
-                  builder: (context, color, _) =>
-                      Text(label, style: TextStyle(color: color)),
+        ),
+        children: [
+          for (final (i, (icon, label)) in _items.indexed)
+            forui.FBottomNavigationBarItem(
+              icon: SizedBox(
+                height: _iconSize,
+                child: _TabBarIcon(
+                  icon: icon,
+                  selected: i == index,
+                  activeColor: theme.colors.primary,
+                  inactiveColor: theme.colors.onSurfaceVariant,
                 ),
               ),
-          ],
-        ),
+              label: TweenAnimationBuilder<Color?>(
+                tween: ColorTween(
+                  end: i == index
+                      ? theme.colors.primary
+                      : theme.colors.onSurfaceVariant,
+                ),
+                duration: context.motionOf(theme.motion.fast),
+                curve: theme.motion.move,
+                builder: (context, color, _) =>
+                    Text(label, style: TextStyle(color: color)),
+              ),
+            ),
+        ],
       ),
     );
     return RepaintBoundary(
-      child: reduceMotion
+      child: reduceTransparency
           ? barContent
           : ClipRect(
               child: BackdropFilter(
@@ -397,8 +418,8 @@ class _BottomBar extends StatelessWidget {
   }
 }
 
-/// 底栏图标：颜色随选中态平滑过渡，选中瞬间附带克制的弹簧微弹缩放。
-class _TabBarIcon extends StatelessWidget {
+/// 底栏图标：颜色随选中态平滑过渡，选中瞬间附带 0.92 → 1.0 弹簧微弹，静息态保持 1.0。
+class _TabBarIcon extends StatefulWidget {
   const _TabBarIcon({
     required this.icon,
     required this.selected,
@@ -412,21 +433,57 @@ class _TabBarIcon extends StatelessWidget {
   final Color inactiveColor;
 
   @override
+  State<_TabBarIcon> createState() => _TabBarIconState();
+}
+
+class _TabBarIconState extends State<_TabBarIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    value: 1.0,
+  );
+  late final Animation<double> _scale = Tween<double>(begin: 0.92, end: 1.0)
+      .animate(
+        CurvedAnimation(
+          parent: _pulse,
+          curve: const ZhixinMotion().springSnappy,
+        ),
+      );
+
+  @override
+  void didUpdateWidget(covariant _TabBarIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.selected && widget.selected) {
+      final duration = context.motionOf(const ZhixinMotion().spring);
+      if (duration == Duration.zero) {
+        _pulse.value = 1.0;
+      } else {
+        _pulse.duration = duration;
+        _pulse.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final targetColor = selected ? activeColor : inactiveColor;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 1.0, end: selected ? 1.0 : 0.94),
-      duration: context.motionOf(theme.motion.spring),
-      curve: theme.motion.springSnappy,
-      builder: (context, scale, child) =>
-          Transform.scale(scale: scale, child: child),
+    final targetColor = widget.selected
+        ? widget.activeColor
+        : widget.inactiveColor;
+    return ScaleTransition(
+      scale: _scale,
       child: TweenAnimationBuilder<Color?>(
         tween: ColorTween(end: targetColor),
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,
         builder: (context, color, _) =>
-            Icon(icon, size: _BottomBar._iconSize, color: color),
+            Icon(widget.icon, size: _BottomBar._iconSize, color: color),
       ),
     );
   }

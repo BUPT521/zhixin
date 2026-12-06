@@ -440,31 +440,64 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
   final size = media.size;
   final decodeWidth = (size.width * media.devicePixelRatio * 2).round();
   final thumbWidth = (size.width * media.devicePixelRatio).round();
-  await forui.showFDialog<void>(
-    context: context,
-    builder: (context, style, animation) => forui.FDialog(
-      animation: animation,
-      clipBehavior: Clip.antiAlias,
-      constraints: BoxConstraints(
-        minWidth: 0,
-        maxWidth: size.width - 24,
-        maxHeight: size.height - 24,
-      ),
-      builder: (context, style) => InteractiveViewer(
-        minScale: 1,
-        maxScale: 4,
-        child: ZhixinHero(
-          tag: ZhixinHeroTags.image(filePath),
-          child: Image.file(
-            file,
-            cacheWidth: decodeWidth,
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded || frame != null) return child;
-              return Image.file(file, cacheWidth: thumbWidth);
-            },
+  final motion = context.zhixin.motion;
+  // 使用 PageRoute 而非 DialogRoute，让 Flutter HeroController 能驱动缩略图到
+  // 大图之间的共享元素飞跃转场。
+  await Navigator.of(context).push<void>(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierDismissible: true,
+      barrierLabel: '关闭图片预览',
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      transitionDuration: context.motionOf(motion.emphasized),
+      reverseTransitionDuration: context.motionOf(motion.standard),
+      pageBuilder: (routeContext, _, _) {
+        final theme = routeContext.zhixin;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => Navigator.of(routeContext).maybePop(),
+          child: SafeArea(
+            child: Center(
+              child: GestureDetector(
+                onTap: () {},
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: size.width - 24,
+                    maxHeight: size.height - 24,
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: theme.radius.card,
+                    clipBehavior: Clip.antiAlias,
+                    child: InteractiveViewer(
+                      minScale: 1,
+                      maxScale: 4,
+                      child: ZhixinHero(
+                        tag: ZhixinHeroTags.image(filePath),
+                        child: Image.file(
+                          file,
+                          cacheWidth: decodeWidth,
+                          frameBuilder:
+                              (context, child, frame, wasSynchronouslyLoaded) {
+                                if (wasSynchronouslyLoaded || frame != null) {
+                                  return child;
+                                }
+                                return Image.file(file, cacheWidth: thumbWidth);
+                              },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
+      transitionsBuilder: (routeContext, animation, _, child) {
+        if (routeContext.reduceMotion) return child;
+        return FadeTransition(opacity: animation, child: child);
+      },
     ),
   );
 }

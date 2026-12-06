@@ -133,18 +133,21 @@ class ZhixinInteractiveRow extends StatelessWidget {
   Future<void> _showContextMenu(BuildContext context) async {
     ZhixinHaptics.medium();
     final reduceMotion = context.reduceMotion;
+    final reduceTransparency = context.reduceTransparency;
     const motion = ZhixinMotion();
     final selected = await showGeneralDialog<ZhixinContextAction>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭快捷菜单',
-      barrierColor: Colors.black.withValues(alpha: reduceMotion ? 0.45 : 0.28),
+      barrierColor: Colors.black.withValues(
+        alpha: reduceTransparency ? 0.45 : 0.28,
+      ),
       transitionDuration: context.motionOf(motion.standard),
       pageBuilder: (dialogContext, _, _) => _ContextMenuOverlay(
         title: previewTitle,
         subtitle: previewSubtitle,
         actions: contextActions,
-        reduceMotion: reduceMotion,
+        reduceTransparency: reduceTransparency,
       ),
       transitionBuilder: (dialogContext, animation, _, child) {
         if (reduceMotion) return child;
@@ -182,7 +185,8 @@ class _SwipeBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final bg = action.backgroundColor ??
+    final bg =
+        action.backgroundColor ??
         (action.destructive ? theme.colors.error : theme.colors.primary);
     final fg = action.destructive
         ? theme.colors.onError
@@ -221,19 +225,19 @@ class _ContextMenuOverlay extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.actions,
-    required this.reduceMotion,
+    required this.reduceTransparency,
   });
 
   final String? title;
   final String? subtitle;
   final List<ZhixinContextAction> actions;
-  final bool reduceMotion;
+  final bool reduceTransparency;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final light = Theme.of(context).brightness == Brightness.light;
-    final surface = reduceMotion
+    final surface = reduceTransparency
         ? theme.colors.card
         : theme.colors.card.withValues(alpha: light ? 0.94 : 0.90);
 
@@ -362,7 +366,7 @@ class _ContextMenuOverlay extends StatelessWidget {
       ),
     );
 
-    if (reduceMotion) return content;
+    if (reduceTransparency) return content;
     return BackdropFilter(
       filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
       child: content,
