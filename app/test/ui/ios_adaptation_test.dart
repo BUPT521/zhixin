@@ -301,6 +301,19 @@ void main() {
     final scaleOpen = backdropScale();
     expect(scaleOpen, closeTo(0.94, 1e-3));
 
+    // 从顶部拖拽条向下拖过最低档时面板跟着下沉且底层缩放同步回弹，未过阈值松手弹簧归位。
+    final handleDrag = await tester.startGesture(
+      tester.getRect(find.byType(ZhixinSheet)).topCenter + const Offset(0, 12),
+    );
+    await handleDrag.moveBy(const Offset(0, 24));
+    await handleDrag.moveBy(const Offset(0, 24));
+    await tester.pump();
+    expect(backdropScale(), greaterThan(scaleOpen));
+    await handleDrag.up();
+    await tester.pumpAndSettle();
+    expect(find.text('多段面板'), findsOneWidget);
+    expect(backdropScale(), closeTo(0.94, 1e-3));
+
     // 点遮罩关闭途中底层缩放同步回到 1.0，不等面板完全卸载后再弹回。
     await tester.tapAt(const Offset(10, 10));
     await tester.pump();
@@ -368,6 +381,37 @@ void main() {
     await tester.drag(find.text('测试条目'), const Offset(320, 0));
     await tester.pumpAndSettle();
     expect(swipedLeading, isTrue);
+
+    // 越过 22% 阈值继续向右拖时施加橡皮筋阻尼，不会 1:1 把整行拖出屏幕。
+    final longSwipe = await tester.startGesture(
+      tester.getCenter(find.text('测试条目')),
+    );
+    await longSwipe.moveBy(const Offset(30, 0));
+    await longSwipe.moveBy(const Offset(470, 0));
+    await tester.pump();
+    final dampedDx = tester.getTopLeft(find.text('测试条目')).dx;
+    expect(dampedDx, greaterThan(170));
+    expect(dampedDx, lessThan(260));
+    await longSwipe.up();
+    await tester.pumpAndSettle();
+
+    // 长按蓄力阶段先轻微缩小至 0.96，再弹出预览菜单。
+    final hold = await tester.startGesture(tester.getCenter(find.text('测试条目')));
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 140));
+    final anticipationScale = tester
+        .widget<AnimatedScale>(
+          find
+              .descendant(
+                of: find.byType(ZhixinInteractiveRow),
+                matching: find.byType(AnimatedScale),
+              )
+              .first,
+        )
+        .scale;
+    expect(anticipationScale, closeTo(0.96, 1e-3));
+    await hold.up();
+    await tester.pumpAndSettle();
 
     await tester.longPress(find.text('测试条目'));
     await tester.pumpAndSettle();
@@ -581,14 +625,18 @@ void main() {
       ),
     );
 
+    final hostContext = tester.element(find.byType(TextButton));
     await tester.runAsync(() async {
+      final media = MediaQuery.of(hostContext);
+      final decodeWidth = (media.size.width * media.devicePixelRatio * 2)
+          .round();
+      await precacheImage(
+        ResizeImage(FileImage(file), width: decodeWidth),
+        hostContext,
+      );
       await tester.tap(find.byType(TextButton));
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
     await tester.pumpAndSettle();
 
     expect(find.byType(InteractiveViewer), findsOneWidget);
@@ -600,13 +648,17 @@ void main() {
       findsOneWidget,
     );
 
-    // 双击平滑放大到 2.5 倍，再次双击平滑还原到 1.0 倍。
+    // 双击图片平滑放大到 2.5 倍，再次双击平滑还原到 1.0 倍。
     final viewer = find.byType(InteractiveViewer);
-    expect(tester.getSize(viewer).width, greaterThan(0));
-    final center = tester.getCenter(viewer);
-    await tester.tapAt(center);
+    final imageFinder = find.descendant(
+      of: viewer,
+      matching: find.byType(Hero),
+    );
+    expect(tester.getSize(imageFinder).width, greaterThan(0));
+    final imageCenter = tester.getCenter(imageFinder);
+    await tester.tapAt(imageCenter);
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tapAt(center);
+    await tester.tapAt(imageCenter);
     await tester.pumpAndSettle();
     final zoomedScale = tester
         .widget<InteractiveViewer>(viewer)
@@ -615,9 +667,9 @@ void main() {
         .getMaxScaleOnAxis();
     expect(zoomedScale, closeTo(2.5, 0.05));
 
-    await tester.tapAt(center);
+    await tester.tapAt(imageCenter);
     await tester.pump(const Duration(milliseconds: 50));
-    await tester.tapAt(center);
+    await tester.tapAt(imageCenter);
     await tester.pumpAndSettle();
     final resetScale = tester
         .widget<InteractiveViewer>(viewer)
@@ -638,6 +690,19 @@ void main() {
     // 向下拖过阈值松手关闭大图预览。
     await tester.drag(viewer, const Offset(0, 180));
     await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsNothing);
+
+    // 再次打开后单击黑色留白立即开始退出（不等 300ms 双击延迟）。
+    await tester.runAsync(() async {
+      await tester.tap(find.byType(TextButton));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump();
     expect(find.byType(InteractiveViewer), findsNothing);
   });
 

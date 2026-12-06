@@ -112,10 +112,15 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
 /// 程序弹出与关闭时按面板同一条曲线映射，手指拖拽关闭时切换为线性 1:1 跟手并在
 /// 松手落定前保持线性，避免松手瞬间缩放跳变。
 class _SheetBackdropDriver extends StatefulWidget {
-  const _SheetBackdropDriver({required this.backdrop, required this.child});
+  const _SheetBackdropDriver({
+    required this.backdrop,
+    required this.child,
+    this.dismissProgress,
+  });
 
   final _ZhixinSheetBackdropState backdrop;
   final Widget child;
+  final ValueListenable<double>? dismissProgress;
 
   @override
   State<_SheetBackdropDriver> createState() => _SheetBackdropDriverState();
@@ -126,6 +131,22 @@ class _SheetBackdropDriverState extends State<_SheetBackdropDriver> {
   Animation<double>? _animation;
   bool _pointerDown = false;
   bool _interactive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.dismissProgress?.addListener(_onTick);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SheetBackdropDriver oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dismissProgress != widget.dismissProgress) {
+      oldWidget.dismissProgress?.removeListener(_onTick);
+      widget.dismissProgress?.addListener(_onTick);
+      _onTick();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -174,11 +195,13 @@ class _SheetBackdropDriverState extends State<_SheetBackdropDriver> {
         motion.move.flipped.transform(value),
       _ => motion.springGentle.transform(value),
     };
-    _progress.value = mapped.clamp(0.0, 1.0);
+    final pullDown = (widget.dismissProgress?.value ?? 0.0).clamp(0.0, 1.0);
+    _progress.value = (mapped * (1.0 - pullDown)).clamp(0.0, 1.0);
   }
 
   @override
   void dispose() {
+    widget.dismissProgress?.removeListener(_onTick);
     _detachAnimation();
     widget.backdrop.detach(_progress);
     _progress.dispose();
@@ -238,23 +261,22 @@ Future<T?> showZhixinSheet<T>({
     elevation: 0,
     sheetAnimationStyle: animationStyle,
     builder: (sheetContext) {
-      Widget content;
       if (detents != null && detents.isNotEmpty) {
         final sorted = [...detents]..sort();
         final minSize = sorted.first.clamp(0.2, 0.95);
         final maxSize = sorted.last.clamp(minSize, 0.98);
         final initial = (initialDetent ?? sorted.first).clamp(minSize, maxSize);
-        content = _DetentsSheetHost(
+        return _DetentsSheetHost(
           title: title,
           detents: sorted,
           minSize: minSize,
           maxSize: maxSize,
           initialSize: initial,
+          backdrop: backdrop,
           builder: builder,
         );
-      } else {
-        content = ZhixinSheet(title: title, child: builder(sheetContext));
       }
+      final content = ZhixinSheet(title: title, child: builder(sheetContext));
       if (backdrop == null) return content;
       return _SheetBackdropDriver(backdrop: backdrop, child: content);
     },
@@ -262,7 +284,8 @@ Future<T?> showZhixinSheet<T>({
 }
 
 /// 承载多段吸附高度的面板容器：把顶部拖拽条与滚动区统一接到同一个
-/// [DraggableScrollableController]，并在跨档吸附时给出轻触觉反馈。
+/// [DraggableScrollableController]，并在跨档吸附时给出轻触觉反馈；
+/// 拖过最低档时面板跟着手指向下位移并联动底层缩放同步回弹。
 class _DetentsSheetHost extends StatefulWidget {
   const _DetentsSheetHost({
     required this.title,
@@ -271,6 +294,7 @@ class _DetentsSheetHost extends StatefulWidget {
     required this.maxSize,
     required this.initialSize,
     required this.builder,
+    this.backdrop,
   });
 
   final String? title;
@@ -279,21 +303,51 @@ class _DetentsSheetHost extends StatefulWidget {
   final double maxSize;
   final double initialSize;
   final WidgetBuilder builder;
+  final _ZhixinSheetBackdropState? backdrop;
 
   @override
   State<_DetentsSheetHost> createState() => _DetentsSheetHostState();
 }
 
-class _DetentsSheetHostState extends State<_DetentsSheetHost> {
+class _DetentsSheetHostState extends State<_DetentsSheetHost>
+    with SingleTickerProviderStateMixin {
   final DraggableScrollableController _controller =
       DraggableScrollableController();
+  final ValueNotifier<double> _dismissProgress = ValueNotifier<double>(0.0);
+  late final AnimationController _resetBelowController = AnimationController(
+    vsync: this,
+  )..addListener(_onResetBelowTick);
   late int _activeDetent = _nearestDetentIndex(widget.initialSize);
   double _belowMinDrag = 0.0;
+  double _resetBelowFrom = 0.0;
 
   @override
   void dispose() {
+    _resetBelowController.dispose();
+    _dismissProgress.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _updateBelowMinDrag(double value) {
+    final height = MediaQuery.sizeOf(context).height;
+    final maxPull = height > 0 ? height * widget.minSize : 320.0;
+    final clamped = value.clamp(0.0, maxPull);
+    if ((clamped - _belowMinDrag).abs() > 0.1) {
+      setState(() => _belowMinDrag = clamped);
+    } else {
+      _belowMinDrag = clamped;
+    }
+    _dismissProgress.value = maxPull > 0
+        ? (clamped / maxPull).clamp(0.0, 1.0)
+        : 0.0;
+  }
+
+  void _onResetBelowTick() {
+    final t = const ZhixinMotion().springSnappy.transform(
+      _resetBelowController.value,
+    );
+    _updateBelowMinDrag(_resetBelowFrom * (1.0 - t));
   }
 
   int _nearestDetentIndex(double extent) {
@@ -322,16 +376,33 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost> {
 
   void _onHandleDragUpdate(DragUpdateDetails details) {
     if (!_controller.isAttached) return;
+    _resetBelowController.stop();
     final height = MediaQuery.sizeOf(context).height;
     if (height <= 0) return;
+    if (_belowMinDrag > 0 && details.delta.dy < 0) {
+      final remaining = _belowMinDrag + details.delta.dy;
+      if (remaining > 0) {
+        _updateBelowMinDrag(remaining);
+        return;
+      }
+      _updateBelowMinDrag(0.0);
+      final leftover = -remaining;
+      _controller.jumpTo(
+        (_controller.size + leftover / height).clamp(
+          widget.minSize,
+          widget.maxSize,
+        ),
+      );
+      return;
+    }
     final deltaFraction = -details.delta.dy / height;
     final raw = _controller.size + deltaFraction;
     if (raw < widget.minSize) {
-      _belowMinDrag += details.delta.dy;
       _controller.jumpTo(widget.minSize);
+      _updateBelowMinDrag(_belowMinDrag + details.delta.dy);
       return;
     }
-    _belowMinDrag = 0.0;
+    if (_belowMinDrag > 0) _updateBelowMinDrag(0.0);
     _controller.jumpTo(raw.clamp(widget.minSize, widget.maxSize));
   }
 
@@ -343,9 +414,20 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost> {
     final dismissByPull =
         (_belowMinDrag > 72) ||
         (velocity > 700 && current <= widget.minSize + 0.04);
-    _belowMinDrag = 0.0;
     if (dismissByPull) {
       Navigator.of(context).maybePop();
+      return;
+    }
+    if (_belowMinDrag > 0) {
+      final duration = context.motionOf(const ZhixinMotion().spring);
+      if (duration == Duration.zero) {
+        _updateBelowMinDrag(0.0);
+      } else {
+        _resetBelowFrom = _belowMinDrag;
+        _resetBelowController
+          ..duration = duration
+          ..forward(from: 0);
+      }
       return;
     }
     if (!_controller.isAttached || widget.detents.isEmpty) return;
@@ -373,7 +455,7 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost> {
 
   @override
   Widget build(BuildContext context) {
-    return NotificationListener<DraggableScrollableNotification>(
+    final sheet = NotificationListener<DraggableScrollableNotification>(
       onNotification: _onExtentNotification,
       child: DraggableScrollableSheet(
         controller: _controller,
@@ -383,17 +465,27 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost> {
         initialChildSize: widget.initialSize,
         minChildSize: widget.minSize,
         maxChildSize: widget.maxSize,
-        builder: (dragContext, scrollController) => ZhixinSheet(
-          title: widget.title,
-          onHandleDragUpdate: _onHandleDragUpdate,
-          onHandleDragEnd: _onHandleDragEnd,
-          child: SingleChildScrollView(
-            controller: scrollController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            child: widget.builder(dragContext),
+        builder: (dragContext, scrollController) => Transform.translate(
+          offset: Offset(0, _belowMinDrag),
+          child: ZhixinSheet(
+            title: widget.title,
+            onHandleDragUpdate: _onHandleDragUpdate,
+            onHandleDragEnd: _onHandleDragEnd,
+            child: SingleChildScrollView(
+              controller: scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              child: widget.builder(dragContext),
+            ),
           ),
         ),
       ),
+    );
+    final backdrop = widget.backdrop;
+    if (backdrop == null) return sheet;
+    return _SheetBackdropDriver(
+      backdrop: backdrop,
+      dismissProgress: _dismissProgress,
+      child: sheet,
     );
   }
 }

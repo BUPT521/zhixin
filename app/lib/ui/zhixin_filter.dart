@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import 'haptics.dart';
 import 'theme.dart';
 
 import 'workspace_widgets.dart';
@@ -124,7 +125,10 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
             : forui.FButtonVariant.outline,
         size: forui.FButtonSizeVariant.sm,
         mainAxisSize: MainAxisSize.min,
-        onPress: controller.toggle,
+        onPress: () {
+          ZhixinHaptics.selection();
+          controller.toggle();
+        },
         prefix: Icon(widget.icon, size: 16),
         suffix: const Icon(FLucideIcons.chevronDown, size: 16),
         child: ConstrainedBox(
@@ -161,6 +165,7 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
                   title: option.label,
                   selected: widget.isSelected(option.value),
                   onPress: () {
+                    ZhixinHaptics.selection();
                     controller.hide();
                     widget.onSelected(option.value);
                   },
@@ -175,6 +180,7 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
                 GroupMenuRow(
                   title: action.label,
                   onPress: () {
+                    ZhixinHaptics.selection();
                     controller.hide();
                     action.onSelected();
                   },

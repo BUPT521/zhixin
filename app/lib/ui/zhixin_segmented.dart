@@ -62,6 +62,19 @@ class ZhixinSegmented<T> extends StatelessWidget {
           mainAxisSize: fits ? MainAxisSize.max : MainAxisSize.min,
           children: children,
         );
+        void selectAtDx(double localDx) {
+          final trackWidth = constraints.maxWidth - 2 * _trackPadding;
+          if (trackWidth <= 0 || count <= 1) return;
+          final x = localDx.clamp(0.0, trackWidth);
+          var next = (x / (trackWidth / count)).floor().clamp(0, count - 1);
+          if (Directionality.of(context) == TextDirection.rtl) {
+            next = count - 1 - next;
+          }
+          if (next == index) return;
+          ZhixinHaptics.selection();
+          onChanged(segments[next].value);
+        }
+
         // 容器内边距 3 是滑块与轨道之间的光学间隙，属于微调，不占令牌档位。
         final Widget track = Container(
           padding: const EdgeInsets.all(_trackPadding),
@@ -72,34 +85,45 @@ class ZhixinSegmented<T> extends StatelessWidget {
             ),
           ),
           child: fits && index >= 0
-              ? Stack(
-                  children: [
-                    // 选中底色只有一块，切换时按整条等宽的目标位置平移：旧位置的
-                    // 底色先滑走再停到新的一项下面，不会新旧两块同时淡入淡出，也
-                    // 不会出现字样已经换了、底色还留在上一项的情况。
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: LayoutBuilder(
-                          builder: (context, track) => AnimatedAlign(
-                            duration: context.motionOf(theme.motion.emphasized),
-                            curve: theme.motion.springSnappy,
-                            alignment: AlignmentDirectional(
-                              count == 1 ? 0 : -1 + 2 * index / (count - 1),
-                              0,
-                            ),
-                            child: SizedBox(
-                              width: track.maxWidth / count,
-                              height: double.infinity,
-                              child: RepaintBoundary(
-                                child: _thumb(theme, light: light),
+              ? GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragStart: count > 1
+                      ? (details) => selectAtDx(details.localPosition.dx)
+                      : null,
+                  onHorizontalDragUpdate: count > 1
+                      ? (details) => selectAtDx(details.localPosition.dx)
+                      : null,
+                  child: Stack(
+                    children: [
+                      // 选中底色只有一块，切换时按整条等宽的目标位置平移：旧位置的
+                      // 底色先滑走再停到新的一项下面，不会新旧两块同时淡入淡出，也
+                      // 不会出现字样已经换了、底色还留在上一项的情况。
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: LayoutBuilder(
+                            builder: (context, track) => AnimatedAlign(
+                              duration: context.motionOf(
+                                theme.motion.emphasized,
+                              ),
+                              curve: theme.motion.springSnappy,
+                              alignment: AlignmentDirectional(
+                                count == 1 ? 0 : -1 + 2 * index / (count - 1),
+                                0,
+                              ),
+                              child: SizedBox(
+                                width: track.maxWidth / count,
+                                height: double.infinity,
+                                child: RepaintBoundary(
+                                  child: _thumb(theme, light: light),
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    row,
-                  ],
+                      row,
+                    ],
+                  ),
                 )
               : row,
         );

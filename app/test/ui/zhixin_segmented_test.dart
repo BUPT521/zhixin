@@ -309,6 +309,19 @@ void main() {
       tester.getCenter(thumb).dx,
       closeTo(tester.getCenter(find.bySemanticsLabel('AI 的改动')).dx, 0.5),
     );
+
+    // 横向拖动滑块可以从当前项直接划选到左侧相邻页签。
+    final drag = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('AI 的改动')),
+    );
+    await drag.moveTo(tester.getCenter(find.bySemanticsLabel('事项')));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+    expect(
+      tester.getCenter(thumb).dx,
+      closeTo(tester.getCenter(find.bySemanticsLabel('事项')).dx, 0.5),
+    );
     expect(tester.takeException(), isNull);
   });
 

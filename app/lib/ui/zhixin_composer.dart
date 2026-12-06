@@ -81,11 +81,11 @@ class _ComposerFrameState extends State<ComposerFrame> {
   }
 }
 
-/// 输入条里的一行：图片入口、无边框输入框与圆形发送按钮。
+/// 输入条里的一行：图片入口、无边框输入框与发送按钮。
 ///
-/// 输入框右侧固定语音输入，文字变多时向上长到五行，两个按钮贴着底边。发送按钮
-/// 是圆形主色按钮：正在发送时换成停止生成，[onSend] 为空时不可点。首页与讨论页
-/// 的差别只在传进来的回调与上方附加行，这一行本身不再各写一份。
+/// 输入框右侧固定语音输入，文字变多时向上长到五行，两侧按钮贴着底边。发送按钮
+/// 采用与外框同心的紧凑圆角主色按钮：正在发送时换成停止生成，[onSend] 为空时不可点。
+/// 首页与讨论页的差别只在传进来的回调与上方附加行，这一行本身不再各写一份。
 class ComposerBar extends StatelessWidget {
   const ComposerBar({
     super.key,
@@ -159,14 +159,41 @@ class ComposerBar extends StatelessWidget {
           ),
         ),
         SizedBox(width: theme.space.xs),
-        ClipOval(
-          child: ZhixinIconButton(
-            tooltip: sending ? stopTooltip : sendTooltip,
+        Padding(
+          // 视觉尺寸收成 36×36，外围留 4 像素与左侧图标按钮、单行输入框同高对齐。
+          padding: EdgeInsets.all(theme.space.xs),
+          child: forui.FButton.icon(
             variant: forui.FButtonVariant.primary,
             size: forui.FButtonSizeVariant.md,
-            iconSize: sending ? 18 : 20,
-            onPressed: buttonPressed,
-            icon: sending ? FLucideIcons.square : FLucideIcons.arrowUp,
+            semanticsLabel: sending ? stopTooltip : sendTooltip,
+            semanticsTooltip: sending ? stopTooltip : sendTooltip,
+            onPress: buttonPressed,
+            style: const .delta(
+              contentStyle: .delta(
+                constraints: BoxConstraints.tightFor(width: 36, height: 36),
+                padding: .value(EdgeInsets.zero),
+              ),
+            ),
+            child: AnimatedSwitcher(
+              duration: context.motionOf(theme.motion.fast),
+              switchInCurve: theme.motion.springSnappy,
+              switchOutCurve: theme.motion.exit,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(
+                    begin: 0.72,
+                    end: 1.0,
+                  ).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: Icon(
+                sending ? FLucideIcons.square : FLucideIcons.arrowUp,
+                key: ValueKey(sending),
+                size: sending ? 16 : 18,
+              ),
+            ),
           ),
         ),
       ],

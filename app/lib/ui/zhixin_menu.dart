@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import 'haptics.dart';
 import 'zhixin_icon_button.dart';
 import 'workspace_widgets.dart';
 
@@ -67,6 +68,7 @@ class ZhixinMenu extends StatelessWidget {
                 selected: item.selected,
                 onPress: item.enabled
                     ? () {
+                        ZhixinHaptics.selection();
                         controller.hide();
                         item.onSelected?.call();
                       }
@@ -116,7 +118,10 @@ class _LazyMoreMenuState extends State<_LazyMoreMenu> {
       return ZhixinIconButton(
         tooltip: widget.label,
         icon: widget.icon,
-        onPressed: () => setState(() => _opened = true),
+        onPressed: () {
+          ZhixinHaptics.selection();
+          setState(() => _opened = true);
+        },
       );
     }
     return ZhixinMenu(
@@ -127,7 +132,10 @@ class _LazyMoreMenuState extends State<_LazyMoreMenu> {
       triggerBuilder: (context, controller) => ZhixinIconButton(
         tooltip: widget.label,
         icon: widget.icon,
-        onPressed: controller.toggle,
+        onPressed: () {
+          ZhixinHaptics.selection();
+          controller.toggle();
+        },
       ),
     );
   }

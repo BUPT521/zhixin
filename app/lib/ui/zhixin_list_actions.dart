@@ -1,5 +1,9 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter, lerpDouble;
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/physics.dart' show SpringSimulation, Tolerance;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -41,9 +45,10 @@ class ZhixinSwipeAction {
 /// 为列表项统一提供 iOS 风格的长按预览菜单（Context Menu）与行内左右滑快捷动作
 /// （Swipe Actions）。
 ///
-/// - 长按卡片触发中等触觉反馈，弹出背景模糊的预览态卡片与紧凑动作列表；
-/// - 左右滑行内动作采用 `confirmDismiss` 拦截并弹回，动作执行后由数据流驱动
-///   列表刷新，不直接把节点从树中硬移除。
+/// - 长按前先以轻微蓄力微缩提示，触发时伴随中等触觉反馈并按原行屏幕位置就近弹出
+///   背景模糊的预览卡片与紧凑动作列表；
+/// - 左右滑行内动作跨过 22% 阈值时轻震并弹出图标，越过阈值后施加橡皮筋阻尼，
+///   松手后以物理弹簧回弹，由数据流驱动列表刷新。
 class ZhixinInteractiveRow extends StatelessWidget {
   const ZhixinInteractiveRow({
     required this.rowKey,
@@ -78,9 +83,10 @@ class ZhixinInteractiveRow extends StatelessWidget {
     Widget current = child;
 
     if (contextActions.isNotEmpty) {
-      current = GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onLongPress: () => _showContextMenu(context),
+      current = _ContextMenuRow(
+        previewTitle: previewTitle,
+        previewSubtitle: previewSubtitle,
+        contextActions: contextActions,
         child: current,
       );
     }
@@ -89,60 +95,90 @@ class ZhixinInteractiveRow extends StatelessWidget {
     final trailing = trailingSwipe;
     if (leading == null && trailing == null) return current;
 
-    final direction = switch ((leading != null, trailing != null)) {
-      (true, true) => DismissDirection.horizontal,
-      (true, false) => DismissDirection.startToEnd,
-      (false, true) => DismissDirection.endToStart,
-      (false, false) => DismissDirection.none,
-    };
-
-    return ClipRSuperellipse(
-      borderRadius: clipRadius ?? context.zhixin.radius.card,
-      child: Dismissible(
-        key: rowKey,
-        direction: direction,
-        movementDuration: context.motionOf(const ZhixinMotion().standard),
-        dismissThresholds: const {
-          DismissDirection.startToEnd: 0.22,
-          DismissDirection.endToStart: 0.22,
-        },
-        onUpdate: (details) {
-          if (details.reached && !details.previousReached) {
-            ZhixinHaptics.selection();
-          }
-        },
-        background: leading == null
-            ? const SizedBox.shrink()
-            : _SwipeBackground(
-                action: leading,
-                alignment: Alignment.centerLeft,
-              ),
-        secondaryBackground: trailing == null
-            ? const SizedBox.shrink()
-            : _SwipeBackground(
-                action: trailing,
-                alignment: Alignment.centerRight,
-              ),
-        confirmDismiss: (dir) async {
-          final action = dir == DismissDirection.startToEnd
-              ? leading
-              : trailing;
-          if (action != null) {
-            if (action.destructive) {
-              ZhixinHaptics.warning();
-            } else {
-              ZhixinHaptics.light();
-            }
-            action.onTriggered();
-          }
-          return false;
-        },
-        child: current,
-      ),
+    return _SwipeActionRow(
+      key: rowKey,
+      leading: leading,
+      trailing: trailing,
+      clipRadius: clipRadius ?? context.zhixin.radius.card,
+      child: current,
     );
+  }
+}
+
+/// 承载长按蓄力微缩（1.0 → 0.96）与就近定位弹出的上下文菜单宿主。
+class _ContextMenuRow extends StatefulWidget {
+  const _ContextMenuRow({
+    required this.previewTitle,
+    required this.previewSubtitle,
+    required this.contextActions,
+    required this.child,
+  });
+
+  final String? previewTitle;
+  final String? previewSubtitle;
+  final List<ZhixinContextAction> contextActions;
+  final Widget child;
+
+  @override
+  State<_ContextMenuRow> createState() => _ContextMenuRowState();
+}
+
+class _ContextMenuRowState extends State<_ContextMenuRow> {
+  static const double _anticipationScale = 0.96;
+  static const Duration _anticipationDelay = Duration(milliseconds: 140);
+
+  final GlobalKey _anchorKey = GlobalKey();
+  int? _pointer;
+  Offset? _downPosition;
+  Timer? _anticipationTimer;
+  bool _anticipating = false;
+
+  @override
+  void dispose() {
+    _anticipationTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _downPosition = event.position;
+    _anticipationTimer?.cancel();
+    if (context.reduceMotion) return;
+    _anticipationTimer = Timer(_anticipationDelay, () {
+      if (!mounted || _pointer != event.pointer) return;
+      setState(() => _anticipating = true);
+    });
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer || _downPosition == null) return;
+    if ((event.position - _downPosition!).distance > kTouchSlop) {
+      _clearAnticipation();
+    }
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _clearAnticipation();
+  }
+
+  void _clearAnticipation() {
+    _pointer = null;
+    _downPosition = null;
+    _anticipationTimer?.cancel();
+    _anticipationTimer = null;
+    if (_anticipating && mounted) {
+      setState(() => _anticipating = false);
+    }
   }
 
   Future<void> _showContextMenu(BuildContext context) async {
+    _clearAnticipation();
+    final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
+    final anchorRect = box == null || !box.hasSize
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
     ZhixinHaptics.medium();
     final reduceMotion = context.reduceMotion;
     final reduceTransparency = context.reduceTransparency;
@@ -156,12 +192,14 @@ class ZhixinInteractiveRow extends StatelessWidget {
       ),
       transitionDuration: context.motionOf(motion.standard),
       pageBuilder: (dialogContext, _, _) => _ContextMenuCard(
-        title: previewTitle,
-        subtitle: previewSubtitle,
-        actions: contextActions,
+        title: widget.previewTitle,
+        subtitle: widget.previewSubtitle,
+        actions: widget.contextActions,
         reduceTransparency: reduceTransparency,
       ),
       transitionBuilder: (dialogContext, animation, _, child) {
+        final media = MediaQuery.of(dialogContext);
+        final margin = dialogContext.zhixin.space.xl;
         final backdrop = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => Navigator.of(dialogContext).pop(),
@@ -172,39 +210,30 @@ class ZhixinInteractiveRow extends StatelessWidget {
                   child: const SizedBox.expand(),
                 ),
         );
-        final card = Center(
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: dialogContext.zhixin.space.xl,
-            ),
-            child: child,
+        final scaleAlignment = _scaleAlignmentFor(anchorRect, media.size);
+        final positioned = CustomSingleChildLayout(
+          delegate: _ContextMenuLayoutDelegate(
+            anchorRect: anchorRect,
+            padding: media.padding,
+            horizontalMargin: margin,
           ),
+          child: reduceMotion
+              ? child
+              : _buildAnimatedMenu(animation, motion, scaleAlignment, child),
         );
         if (reduceMotion) {
-          return Stack(fit: StackFit.expand, children: [backdrop, card]);
+          return Stack(fit: StackFit.expand, children: [backdrop, positioned]);
         }
         final reversing = animation.status == AnimationStatus.reverse;
         final fadeAnimation = animation.drive(
           CurveTween(curve: reversing ? motion.exit : motion.enter),
-        );
-        final scaleAnimation = animation.drive(
-          CurveTween(curve: reversing ? motion.exit : motion.springSnappy),
         );
         return Stack(
           fit: StackFit.expand,
           children: [
             // 模糊层固定占满全屏只做透明度渐变，避免跟着菜单卡片一起缩放露边。
             FadeTransition(opacity: fadeAnimation, child: backdrop),
-            FadeTransition(
-              opacity: fadeAnimation,
-              child: ScaleTransition(
-                scale: Tween<double>(
-                  begin: 0.94,
-                  end: 1.0,
-                ).animate(scaleAnimation),
-                child: card,
-              ),
-            ),
+            positioned,
           ],
         );
       },
@@ -218,13 +247,306 @@ class ZhixinInteractiveRow extends StatelessWidget {
       selected.onSelected();
     }
   }
+
+  static Alignment _scaleAlignmentFor(Rect? anchorRect, Size screenSize) {
+    if (anchorRect == null || screenSize.height <= 0) return Alignment.center;
+    final ratio = (anchorRect.center.dy / screenSize.height).clamp(0.0, 1.0);
+    if (ratio < 0.35) return Alignment.topCenter;
+    if (ratio > 0.65) return Alignment.bottomCenter;
+    return Alignment.center;
+  }
+
+  static Widget _buildAnimatedMenu(
+    Animation<double> animation,
+    ZhixinMotion motion,
+    Alignment alignment,
+    Widget child,
+  ) {
+    final reversing = animation.status == AnimationStatus.reverse;
+    final fadeAnimation = animation.drive(
+      CurveTween(curve: reversing ? motion.exit : motion.enter),
+    );
+    final scaleAnimation = animation.drive(
+      CurveTween(curve: reversing ? motion.exit : motion.springSnappy),
+    );
+    return FadeTransition(
+      opacity: fadeAnimation,
+      child: ScaleTransition(
+        alignment: alignment,
+        scale: Tween<double>(begin: 0.92, end: 1.0).animate(scaleAnimation),
+        child: child,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const motion = ZhixinMotion();
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerEnd,
+      onPointerCancel: _onPointerEnd,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: () => _showContextMenu(context),
+        child: AnimatedScale(
+          key: _anchorKey,
+          scale: _anticipating ? _anticipationScale : 1.0,
+          duration: context.motionOf(motion.fast),
+          curve: motion.move,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 按长按行在屏幕中的位置就近摆放菜单卡片，并始终约束在安全区域以内。
+class _ContextMenuLayoutDelegate extends SingleChildLayoutDelegate {
+  const _ContextMenuLayoutDelegate({
+    required this.anchorRect,
+    required this.padding,
+    required this.horizontalMargin,
+  });
+
+  final Rect? anchorRect;
+  final EdgeInsets padding;
+  final double horizontalMargin;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final maxWidth = math.max(0.0, constraints.maxWidth - horizontalMargin * 2);
+    final maxHeight = math.max(
+      0.0,
+      constraints.maxHeight - padding.top - padding.bottom - 32,
+    );
+    return BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight);
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final anchor = anchorRect;
+    final minX = horizontalMargin;
+    final maxX = math.max(
+      minX,
+      size.width - horizontalMargin - childSize.width,
+    );
+    final minY = padding.top + 16;
+    final maxY = math.max(
+      minY,
+      size.height - padding.bottom - 16 - childSize.height,
+    );
+    if (anchor == null) {
+      return Offset(
+        ((size.width - childSize.width) / 2).clamp(minX, maxX),
+        ((size.height - childSize.height) / 2).clamp(minY, maxY),
+      );
+    }
+    final targetX = (anchor.center.dx - childSize.width / 2).clamp(minX, maxX);
+    // 优先贴着原行顶部展开；行靠屏幕下半区时向上收齐，避免遮出底边。
+    final prefersAbove =
+        anchor.top + childSize.height > maxY + childSize.height;
+    final rawY = prefersAbove ? anchor.bottom - childSize.height : anchor.top;
+    final targetY = rawY.clamp(minY, maxY);
+    return Offset(targetX, targetY);
+  }
+
+  @override
+  bool shouldRelayout(covariant _ContextMenuLayoutDelegate oldDelegate) =>
+      anchorRect != oldDelegate.anchorRect ||
+      padding != oldDelegate.padding ||
+      horizontalMargin != oldDelegate.horizontalMargin;
+}
+
+/// 列表行左右滑动快捷动作容器：
+/// - 0 ~ 22% 阈值内 1:1 跟手，图标与文案随进度渐显；
+/// - 越过 22% 阈值时触发轻震并轻弹图标，继续拖动施加橡皮筋阻尼限制最大位移；
+/// - 松手时由临界阻尼弹簧回弹归位。
+class _SwipeActionRow extends StatefulWidget {
+  const _SwipeActionRow({
+    required this.leading,
+    required this.trailing,
+    required this.clipRadius,
+    required this.child,
+    super.key,
+  });
+
+  final ZhixinSwipeAction? leading;
+  final ZhixinSwipeAction? trailing;
+  final BorderRadius clipRadius;
+  final Widget child;
+
+  @override
+  State<_SwipeActionRow> createState() => _SwipeActionRowState();
+}
+
+class _SwipeActionRowState extends State<_SwipeActionRow>
+    with SingleTickerProviderStateMixin {
+  static const double _thresholdFraction = 0.22;
+
+  late final AnimationController _settleController =
+      AnimationController.unbounded(vsync: this)..addListener(_onSettleTick);
+
+  double _rawOffset = 0.0;
+  double _displayOffset = 0.0;
+  double _dragWidth = 0.0;
+  bool _reached = false;
+  bool _dragging = false;
+
+  @override
+  void dispose() {
+    _settleController.dispose();
+    super.dispose();
+  }
+
+  double get _rowWidth => context.size?.width ?? 0.0;
+
+  double _dampedOffset(double raw, double width) {
+    if (raw == 0 || width <= 0) return 0.0;
+    final threshold = width * _thresholdFraction;
+    final absRaw = raw.abs();
+    if (absRaw <= threshold) return raw;
+    final excess = absRaw - threshold;
+    final maxExtra = math.min(width * 0.14, 56.0);
+    final damped =
+        threshold + maxExtra * (1.0 - math.exp(-excess / (maxExtra * 1.4)));
+    return raw.sign * damped;
+  }
+
+  void _onSettleTick() {
+    if (!mounted) return;
+    final next = _settleController.value;
+    setState(() {
+      _displayOffset = next.abs() < 0.25 ? 0.0 : next;
+      if (_displayOffset == 0.0) {
+        _rawOffset = 0.0;
+        _reached = false;
+      }
+    });
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    _settleController.stop();
+    _dragging = true;
+    _dragWidth = _rowWidth;
+    _rawOffset = _displayOffset;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    if (!_dragging) return;
+    final width = _rowWidth;
+    if (width <= 0) return;
+    _dragWidth = width;
+    var nextRaw = _rawOffset + details.delta.dx;
+    if (nextRaw > 0 && widget.leading == null) nextRaw = 0.0;
+    if (nextRaw < 0 && widget.trailing == null) nextRaw = 0.0;
+    final threshold = width * _thresholdFraction;
+    final nextReached = nextRaw.abs() >= threshold;
+    if (nextReached && !_reached) {
+      ZhixinHaptics.selection();
+    }
+    _rawOffset = nextRaw;
+    _reached = nextReached;
+    final nextDisplay = _dampedOffset(nextRaw, width);
+    if ((nextDisplay - _displayOffset).abs() > 0.1 || nextDisplay == 0.0) {
+      setState(() => _displayOffset = nextDisplay);
+    }
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    if (!_dragging) return;
+    _dragging = false;
+    final triggered = _reached
+        ? (_rawOffset > 0 ? widget.leading : widget.trailing)
+        : null;
+    if (triggered != null) {
+      if (triggered.destructive) {
+        ZhixinHaptics.warning();
+      } else {
+        ZhixinHaptics.light();
+      }
+      triggered.onTriggered();
+    }
+    _reached = false;
+    _rawOffset = 0.0;
+    if (_displayOffset == 0.0) return;
+    if (context.reduceMotion) {
+      setState(() => _displayOffset = 0.0);
+      return;
+    }
+    final spring = const ZhixinMotion().springSnappyDescription;
+    _settleController.animateWith(
+      SpringSimulation(
+        spring,
+        _displayOffset,
+        0.0,
+        0.0,
+        snapToEnd: true,
+        tolerance: const Tolerance(distance: 0.25, velocity: 1.0),
+      ),
+    );
+  }
+
+  void _onDragCancel() => _onDragEnd(DragEndDetails());
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _displayOffset != 0.0;
+    final isLeading = _displayOffset > 0.0;
+    final action = isLeading ? widget.leading : widget.trailing;
+    final threshold = _dragWidth > 0 ? _dragWidth * _thresholdFraction : 80.0;
+    final progress = (_displayOffset.abs() / threshold).clamp(0.0, 1.0);
+
+    return ClipRSuperellipse(
+      borderRadius: widget.clipRadius,
+      clipBehavior: active ? Clip.antiAlias : Clip.none,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: _onDragStart,
+        onHorizontalDragUpdate: _onDragUpdate,
+        onHorizontalDragEnd: _onDragEnd,
+        onHorizontalDragCancel: _onDragCancel,
+        child: Stack(
+          children: [
+            if (active && action != null)
+              Positioned.fill(
+                child: _SwipeBackground(
+                  action: action,
+                  alignment: isLeading
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  progress: progress,
+                  reached: _reached,
+                ),
+              ),
+            KeyedSubtree(
+              key: const ValueKey('swipe-row-content'),
+              child: Transform.translate(
+                offset: Offset(_displayOffset, 0),
+                child: widget.child,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _SwipeBackground extends StatelessWidget {
-  const _SwipeBackground({required this.action, required this.alignment});
+  const _SwipeBackground({
+    required this.action,
+    required this.alignment,
+    required this.progress,
+    required this.reached,
+  });
 
   final ZhixinSwipeAction action;
   final Alignment alignment;
+  final double progress;
+  final bool reached;
 
   @override
   Widget build(BuildContext context) {
@@ -236,29 +558,40 @@ class _SwipeBackground extends StatelessWidget {
         ? theme.colors.onError
         : theme.colors.onPrimary;
     final isLeft = alignment == Alignment.centerLeft;
+    final contentOpacity = ((progress - 0.15) / 0.6).clamp(0.0, 1.0);
+    final iconScale = reached ? 1.18 : lerpDouble(0.85, 1.0, progress)!;
+
     return Container(
       alignment: alignment,
       padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
       color: bg,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!isLeft) ...[
-            Text(
-              action.label,
-              style: theme.text.labelLarge.copyWith(color: fg),
+      child: Opacity(
+        opacity: contentOpacity,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!isLeft) ...[
+              Text(
+                action.label,
+                style: theme.text.labelLarge.copyWith(color: fg),
+              ),
+              SizedBox(width: theme.space.xs),
+            ],
+            AnimatedScale(
+              scale: iconScale,
+              duration: context.motionOf(theme.motion.fast),
+              curve: theme.motion.springSnappy,
+              child: Icon(action.icon, color: fg, size: 18),
             ),
-            SizedBox(width: theme.space.xs),
+            if (isLeft) ...[
+              SizedBox(width: theme.space.xs),
+              Text(
+                action.label,
+                style: theme.text.labelLarge.copyWith(color: fg),
+              ),
+            ],
           ],
-          Icon(action.icon, color: fg, size: 18),
-          if (isLeft) ...[
-            SizedBox(width: theme.space.xs),
-            Text(
-              action.label,
-              style: theme.text.labelLarge.copyWith(color: fg),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

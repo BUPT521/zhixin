@@ -748,9 +748,11 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
   Matrix4 _zoomTargetMatrix() {
     final box = _viewerKey.currentContext?.findRenderObject() as RenderBox?;
     final size = box?.size;
-    final focal =
-        _doubleTapPosition ??
-        (size == null ? Offset.zero : Offset(size.width / 2, size.height / 2));
+    final focal = _doubleTapPosition != null && box != null
+        ? box.globalToLocal(_doubleTapPosition!)
+        : (size == null
+              ? Offset.zero
+              : Offset(size.width / 2, size.height / 2));
     var tx = -focal.dx * (_doubleTapScale - 1);
     var ty = -focal.dy * (_doubleTapScale - 1);
     if (size != null) {
@@ -800,72 +802,60 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).maybePop(),
       onVerticalDragStart: _zoomed ? null : _onVerticalDragStart,
       onVerticalDragUpdate: _zoomed ? null : _onVerticalDragUpdate,
       onVerticalDragEnd: _zoomed ? null : _onVerticalDragEnd,
       onVerticalDragCancel: _zoomed ? null : _onVerticalDragCancel,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => Navigator.of(context).maybePop(),
-            child: ColoredBox(
-              color: Colors.black.withValues(alpha: backdropAlpha),
-            ),
-          ),
-          SafeArea(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onDoubleTapDown: (details) =>
-                  _doubleTapPosition = details.localPosition,
-              onDoubleTap: _handleDoubleTap,
-              child: InteractiveViewer(
-                key: _viewerKey,
-                transformationController: _transform,
-                panEnabled: _zoomed,
-                minScale: 1,
-                maxScale: 4,
-                child: Center(
-                  child: Transform.translate(
-                    offset: _dragOffset,
-                    child: Transform.scale(
-                      scale: dragScale,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {},
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: widget.maxWidth,
-                            maxHeight: widget.maxHeight,
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            borderRadius: theme.radius.card,
-                            clipBehavior: Clip.antiAlias,
-                            child: ZhixinHero(
-                              tag: ZhixinHeroTags.image(widget.filePath),
-                              child: Image.file(
-                                widget.file,
-                                cacheWidth: widget.decodeWidth,
-                                frameBuilder:
-                                    (
-                                      context,
-                                      child,
-                                      frame,
-                                      wasSynchronouslyLoaded,
-                                    ) {
-                                      if (wasSynchronouslyLoaded ||
-                                          frame != null) {
-                                        return child;
-                                      }
-                                      return Image.file(
-                                        widget.file,
-                                        cacheWidth: widget.thumbWidth,
-                                      );
-                                    },
-                              ),
-                            ),
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: backdropAlpha),
+        child: SafeArea(
+          child: InteractiveViewer(
+            key: _viewerKey,
+            transformationController: _transform,
+            panEnabled: _zoomed,
+            minScale: 1,
+            maxScale: 4,
+            child: Center(
+              child: Transform.translate(
+                offset: _dragOffset,
+                child: Transform.scale(
+                  scale: dragScale,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    onDoubleTapDown: (details) =>
+                        _doubleTapPosition = details.globalPosition,
+                    onDoubleTap: _handleDoubleTap,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: widget.maxWidth,
+                        maxHeight: widget.maxHeight,
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        borderRadius: theme.radius.card,
+                        clipBehavior: Clip.antiAlias,
+                        child: ZhixinHero(
+                          tag: ZhixinHeroTags.image(widget.filePath),
+                          child: Image.file(
+                            widget.file,
+                            cacheWidth: widget.decodeWidth,
+                            frameBuilder:
+                                (
+                                  context,
+                                  child,
+                                  frame,
+                                  wasSynchronouslyLoaded,
+                                ) {
+                                  if (wasSynchronouslyLoaded || frame != null) {
+                                    return child;
+                                  }
+                                  return Image.file(
+                                    widget.file,
+                                    cacheWidth: widget.thumbWidth,
+                                  );
+                                },
                           ),
                         ),
                       ),
@@ -875,7 +865,7 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
