@@ -321,6 +321,25 @@ class ZhixinSpace {
 
   EdgeInsets pageInsets({double? top, double? bottom}) =>
       EdgeInsets.fromLTRB(page, top ?? md, page, bottom ?? section);
+
+  /// 与 [pageInsets] 相同，并把 [MediaQuery.paddingOf] 的悬浮顶栏/状态栏与可选
+  /// 悬浮底栏/底部安全区高度一并计入滚动容器内边距，让内容在顶栏和底栏背后
+  /// 穿过时保持毛玻璃透底效果。
+  EdgeInsets scrollInsets(
+    BuildContext context, {
+    double? top,
+    double? bottom,
+    bool includeTop = true,
+    bool includeBottom = false,
+  }) {
+    final padding = MediaQuery.paddingOf(context);
+    return EdgeInsets.fromLTRB(
+      page,
+      (top ?? md) + (includeTop ? padding.top : 0),
+      page,
+      (bottom ?? section) + (includeBottom ? padding.bottom : 0),
+    );
+  }
 }
 
 /// 标签、控件、列表卡片与强调卡片的圆角。
@@ -328,7 +347,7 @@ class ZhixinRadius {
   const ZhixinRadius();
 
   /// 标签与小按钮。
-  BorderRadius get tag => const BorderRadius.all(Radius.circular(8));
+  BorderRadius get tag => const BorderRadius.all(_tagRadius);
 
   /// 按钮、输入框、分段控件与对话气泡。
   BorderRadius get control => const BorderRadius.all(_controlRadius);

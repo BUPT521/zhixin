@@ -371,6 +371,15 @@ void main() {
     expect(zhixin.colors.error, zhixinTheme.colorScheme.error);
     expect(zhixin.colors.card, zhixinForuiTheme.colors.card);
     expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(16)));
+    expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.xs2);
+    expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.sm);
+    expect(zhixin.radius.control, zhixinForuiTheme.style.borderRadius.md);
+    expect(zhixin.radius.card, zhixinForuiTheme.style.borderRadius.lg);
+    final toaster = zhixinToasterStyle(zhixinForuiTheme.toasterStyle);
+    final toasterPadding = toaster.padding.resolve(TextDirection.ltr);
+    expect(toasterPadding.left, ZhixinSpace.pageInset);
+    expect(toasterPadding.right, ZhixinSpace.pageInset);
+    expect(toasterPadding.bottom, greaterThanOrEqualTo(108));
     // 容器描边取浅的一档，控件描边取深的一档；Forui 的全局描边跟着容器走。
     expect(zhixin.colors.outlineVariant, isNot(zhixin.colors.outline));
     expect(zhixinForuiTheme.colors.border, zhixin.colors.outlineVariant);

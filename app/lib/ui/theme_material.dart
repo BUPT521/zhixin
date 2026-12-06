@@ -103,13 +103,13 @@ ThemeData _materialTheme(_Tokens tokens) {
     datePickerTheme: DatePickerThemeData(
       backgroundColor: palette.card,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
+      shape: const RoundedSuperellipseBorder(
         borderRadius: BorderRadius.all(_featureRadius),
       ),
     ),
     timePickerTheme: TimePickerThemeData(
       backgroundColor: palette.card,
-      shape: const RoundedRectangleBorder(
+      shape: const RoundedSuperellipseBorder(
         borderRadius: BorderRadius.all(_featureRadius),
       ),
     ),
@@ -145,7 +145,7 @@ ThemeData _materialTheme(_Tokens tokens) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       dragHandleColor: palette.inputBorder,
-      shape: const RoundedRectangleBorder(
+      shape: const RoundedSuperellipseBorder(
         borderRadius: BorderRadius.vertical(top: _featureRadius),
       ),
       clipBehavior: Clip.antiAlias,
@@ -198,7 +198,7 @@ ThemeData _materialTheme(_Tokens tokens) {
           table: TableStyle(
             borderColor: palette.border,
             borderWidth: 1,
-            borderRadius: const Radius.circular(12),
+            borderRadius: _controlRadius,
             cellPadding: const EdgeInsets.symmetric(
               horizontal: 10,
               vertical: 6,
@@ -213,7 +213,7 @@ ThemeData _materialTheme(_Tokens tokens) {
             backgroundColor: palette.code,
             borderColor: palette.border,
             borderWidth: 1,
-            borderRadius: const Radius.circular(12),
+            borderRadius: _controlRadius,
             // 围栏没闭合前不逐片高亮，闭合后再上色。
             highlightWhileStreaming: false,
           ),

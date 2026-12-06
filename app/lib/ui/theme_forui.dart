@@ -38,7 +38,12 @@ final forui.FToasterStyleDelta zhixinToasterStyle =
     forui.FToasterStyleDelta.delta(
       toastAlignment: forui.FToastAlignment.bottomCenter,
       padding: forui.EdgeInsetsGeometryDelta.value(
-        const EdgeInsets.fromLTRB(20, 15, 20, 96),
+        const EdgeInsets.fromLTRB(
+          ZhixinSpace.pageInset,
+          15,
+          ZhixinSpace.pageInset,
+          108,
+        ),
       ),
     );
 

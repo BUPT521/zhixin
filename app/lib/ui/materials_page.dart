@@ -512,6 +512,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       onError: _reportMaterialFailure,
       onData: (_) => _clearMaterialNotice(),
       builder: (context, material, loading) => DetailScaffold(
+        primaryScrollController: _scroll,
         header: ZhixinHeader(
           title: material == null
               ? const Text('材料')
@@ -535,45 +536,47 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
             ],
           ],
         ),
-        child: loading
-            ? ListView(
-                padding: theme.space.pageInsets(),
-                children: [
-                  if (_materialNotice != null)
-                    InlineNotice(message: _materialNotice!, onRetry: _reload),
-                  const ListSkeleton(rows: 3),
-                ],
-              )
-            : material == null
-            ? ListView(
-                padding: theme.space.pageInsets(),
-                children: [
-                  if (_materialNotice != null)
-                    InlineNotice(message: _materialNotice!, onRetry: _reload),
-                  EmptyState(
-                    icon: FLucideIcons.fileText,
-                    title: '未找到这份材料',
-                    description: '它可能已经被删除，可以返回材料列表重新选择。',
-                    action: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.maybePop(context),
-                      child: const Text('返回'),
+        child: Builder(
+          builder: (context) => loading
+              ? ListView(
+                  padding: theme.space.scrollInsets(context),
+                  children: [
+                    if (_materialNotice != null)
+                      InlineNotice(message: _materialNotice!, onRetry: _reload),
+                    const ListSkeleton(rows: 3),
+                  ],
+                )
+              : material == null
+              ? ListView(
+                  padding: theme.space.scrollInsets(context),
+                  children: [
+                    if (_materialNotice != null)
+                      InlineNotice(message: _materialNotice!, onRetry: _reload),
+                    EmptyState(
+                      icon: FLucideIcons.fileText,
+                      title: '未找到这份材料',
+                      description: '它可能已经被删除，可以返回材料列表重新选择。',
+                      action: forui.FButton(
+                        variant: forui.FButtonVariant.outline,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => Navigator.maybePop(context),
+                        child: const Text('返回'),
+                      ),
                     ),
-                  ),
-                ],
-              )
-            : LiveView<List<MaterialPage>>(
-                stream: _pagesStream,
-                onError: _reportPagesFailure,
-                onData: (pages) {
-                  // 命中按订阅读到的页面重算，不在排版时改状态。
-                  _find.updatePages(pages);
-                  _clearPagesNotice();
-                },
-                builder: (context, pages, pagesLoading) =>
-                    _body(theme, material, pages, pagesLoading),
-              ),
+                  ],
+                )
+              : LiveView<List<MaterialPage>>(
+                  stream: _pagesStream,
+                  onError: _reportPagesFailure,
+                  onData: (pages) {
+                    // 命中按订阅读到的页面重算，不在排版时改状态。
+                    _find.updatePages(pages);
+                    _clearPagesNotice();
+                  },
+                  builder: (context, pages, pagesLoading) =>
+                      _body(theme, material, pages, pagesLoading),
+                ),
+        ),
       ),
     );
   }
@@ -640,60 +643,63 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       SizedBox(height: theme.space.gap),
     ];
     final tail = loading || all.isEmpty || visible.isEmpty ? 1 : visible.length;
-    return Column(
-      children: [
-        if (!loading && all.isNotEmpty) _findBar(theme),
-        Expanded(
-          child: SelectionArea(
-            child: ListView.builder(
-              controller: _scroll,
-              padding: theme.space.pageInsets(),
-              itemCount: leading.length + tail,
-              itemBuilder: (context, index) {
-                if (index < leading.length) return leading[index];
-                if (loading) return const ListSkeleton(rows: 3);
-                if (all.isEmpty) {
-                  return EmptyState(
-                    icon: FLucideIcons.fileText,
-                    title: '这份材料还没有原文',
-                    description: material.isDocx
-                        ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
-                        : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
-                    action: material.isDocx
-                        ? null
-                        : forui.FButton(
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => addMaterialPage(context, material),
-                            prefix: const Icon(FLucideIcons.filePlus),
-                            child: const Text('添加一页'),
-                          ),
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          if (!loading && all.isNotEmpty) _findBar(theme),
+          Expanded(
+            child: SelectionArea(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: theme.space.pageInsets(),
+                itemCount: leading.length + tail,
+                itemBuilder: (context, index) {
+                  if (index < leading.length) return leading[index];
+                  if (loading) return const ListSkeleton(rows: 3);
+                  if (all.isEmpty) {
+                    return EmptyState(
+                      icon: FLucideIcons.fileText,
+                      title: '这份材料还没有原文',
+                      description: material.isDocx
+                          ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
+                          : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
+                      action: material.isDocx
+                          ? null
+                          : forui.FButton(
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () => addMaterialPage(context, material),
+                              prefix: const Icon(FLucideIcons.filePlus),
+                              child: const Text('添加一页'),
+                            ),
+                    );
+                  }
+                  if (visible.isEmpty) {
+                    return EmptyState(
+                      icon: FLucideIcons.fileText,
+                      title: '这一步的页码还没有原文',
+                      description: '可以查看全部页面，或先补充这一页。',
+                      action: material.isDocx
+                          ? null
+                          : forui.FButton(
+                              variant: forui.FButtonVariant.outline,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () => addMaterialPage(context, material),
+                              child: const Text('添加一页'),
+                            ),
+                    );
+                  }
+                  return _pageCard(
+                    theme,
+                    material,
+                    visible[index - leading.length],
                   );
-                }
-                if (visible.isEmpty) {
-                  return EmptyState(
-                    icon: FLucideIcons.fileText,
-                    title: '这一步的页码还没有原文',
-                    description: '可以查看全部页面，或先补充这一页。',
-                    action: material.isDocx
-                        ? null
-                        : forui.FButton(
-                            variant: forui.FButtonVariant.outline,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => addMaterialPage(context, material),
-                            child: const Text('添加一页'),
-                          ),
-                  );
-                }
-                return _pageCard(
-                  theme,
-                  material,
-                  visible[index - leading.length],
-                );
-              },
+                },
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -710,31 +716,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       ),
       child: Column(
         children: [
-          forui.FTextField(
+          ZhixinSearchField(
             key: const ValueKey('material-find-entry'),
-            control: .managed(
-              controller: _findField,
-              onChange: (value) => _onFindInput(value.text),
-            ),
-            textInputAction: TextInputAction.search,
-            onSubmit: _applyFind,
+            controller: _findField,
             hint: '在本材料内查找正文',
-            prefixBuilder: (context, style, variants) =>
-                forui.FTextField.prefixIconBuilder(
-                  context,
-                  style,
-                  variants,
-                  const Icon(FLucideIcons.search, size: 16),
-                ),
-            suffixBuilder: (_, style, _) => _findField.text.isEmpty
-                ? const SizedBox.shrink()
-                : ZhixinIconButton(
-                    tooltip: '清除查找',
-                    onPressed: _clearFind,
-                    icon: FLucideIcons.x,
-                    size: forui.FButtonSizeVariant.sm,
-                    style: style.clearButtonStyle,
-                  ),
+            onChanged: _onFindInput,
+            onSubmitted: _applyFind,
+            onCleared: _find.clear,
+            clearTooltip: '清除查找',
           ),
           ExpandReveal(
             visible: hasQuery,

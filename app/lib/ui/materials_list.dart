@@ -23,7 +23,6 @@ import 'study_plan_setup.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
-import 'zhixin_icon_button.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 import 'zhixin_select.dart';
@@ -89,10 +88,7 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
 
 /// 记录页的材料分组：按材料查看页码，导入新的一份或补充一页。
 class MaterialList extends StatefulWidget {
-  const MaterialList({super.key, this.onQueryChanged});
-
-  /// 查找的词变了时调用；记录页据此重建搜索框，清除按钮跟着出现或收起。
-  final VoidCallback? onQueryChanged;
+  const MaterialList({super.key});
 
   @override
   State<MaterialList> createState() => MaterialListState();
@@ -184,9 +180,7 @@ class MaterialListState extends State<MaterialList> {
 
   /// 输入停下之后再查一次，免得每敲一个字都读一遍库。
   void _onQueryChanged(String text) {
-    // 清除按钮跟着输入框里的字出现，不等这一次查找返回；记录页也据此收起页签。
     setState(() => _appliedQuery = text.trim());
-    onQueryChanged?.call();
     _searchNotice = null;
     final query = _appliedQuery;
     _matches.onQueryChanged(
@@ -223,7 +217,6 @@ class MaterialListState extends State<MaterialList> {
   void _search(String text) {
     final query = text.trim();
     setState(() => _appliedQuery = query);
-    onQueryChanged?.call();
     _searchNotice = null;
     unawaited(
       _matches.refresh(active: query.isNotEmpty, fetch: _pageFetcher(query)),
@@ -242,40 +235,18 @@ class MaterialListState extends State<MaterialList> {
     _search('');
   }
 
-  /// 查询词一变就告诉记录页：有词时记录页收起页签，把整块让给查找结果。
-  VoidCallback? get onQueryChanged => widget.onQueryChanged;
-
-  /// 记录页顶上那条搜索框在材料页签上的写法：就地输入与过滤，不再另开一页；
-  /// 切换页签时记录页把焦点交给它，键盘跟着切过去。
+  /// 记录页顶上那条搜索框在材料页签上的写法：就地输入与过滤，不再另开一页。
   ///
   /// 学习记录与材料共用记录页的同一个搜索框，材料页里不再放第二条。
   Widget searchField() {
-    return forui.FTextField(
+    return ZhixinSearchField(
       key: const ValueKey('materials-search-entry'),
+      controller: _searchField,
       focusNode: _searchFocus,
-      control: .managed(
-        controller: _searchField,
-        onChange: (value) => _onQueryChanged(value.text),
-      ),
-      textInputAction: TextInputAction.search,
-      onSubmit: _search,
       hint: '按标题、来源或页标签查找材料',
-      prefixBuilder: (context, style, variants) =>
-          forui.FTextField.prefixIconBuilder(
-            context,
-            style,
-            variants,
-            const Icon(FLucideIcons.search, size: 16),
-          ),
-      suffixBuilder: (_, style, _) => _searchField.text.isEmpty
-          ? const SizedBox.shrink()
-          : ZhixinIconButton(
-              tooltip: '清除查询',
-              onPressed: _clearSearch,
-              icon: FLucideIcons.x,
-              size: forui.FButtonSizeVariant.sm,
-              style: style.clearButtonStyle,
-            ),
+      onChanged: _onQueryChanged,
+      onSubmitted: _search,
+      onCleared: () => _search(''),
     );
   }
 
@@ -643,12 +614,22 @@ class MaterialListState extends State<MaterialList> {
                     ? SingleChildScrollView(
                         child: ListSkeleton(
                           rows: 3,
-                          padding: theme.space.pageInsets(top: theme.space.xs),
+                          padding: theme.space.pageInsets(
+                            top: theme.space.xs,
+                            bottom:
+                                theme.space.page +
+                                MediaQuery.paddingOf(context).bottom,
+                          ),
                         ),
                       )
                     : list.isEmpty
                     ? SingleChildScrollView(
-                        padding: theme.space.pageInsets(top: theme.space.xs),
+                        padding: theme.space.pageInsets(
+                          top: theme.space.xs,
+                          bottom:
+                              theme.space.page +
+                              MediaQuery.paddingOf(context).bottom,
+                        ),
                         child: EmptyCard(
                           icon: FLucideIcons.bookOpenText,
                           title: '还没有材料',
@@ -683,13 +664,19 @@ class MaterialListState extends State<MaterialList> {
       return SingleChildScrollView(
         child: ListSkeleton(
           rows: 3,
-          padding: theme.space.pageInsets(top: theme.space.xs),
+          padding: theme.space.pageInsets(
+            top: theme.space.xs,
+            bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+          ),
         ),
       );
     }
     if (page.isEmpty) {
       return SingleChildScrollView(
-        padding: theme.space.pageInsets(top: theme.space.xs),
+        padding: theme.space.pageInsets(
+          top: theme.space.xs,
+          bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+        ),
         child: EmptyCard(
           icon: FLucideIcons.searchX,
           title: '没有找到「$_appliedQuery」',
@@ -704,26 +691,35 @@ class MaterialListState extends State<MaterialList> {
       );
     }
     final showEnd = !page.hasMore && page.length >= kSearchPageSize;
-    return ListView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: theme.space.pageInsets(
-        top: theme.space.xs,
-        bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+    return AutoLoadMore(
+      // 读下一页失败之后不再自动重试，免得停在底部时接连重发；底部的
+      // LoadMoreFooter 与失败说明仍可手动再读。
+      enabled: _matches.canLoadMore && !_matches.loadMoreFailed,
+      onLoadMore: _loadMore,
+      child: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: theme.space.pageInsets(
+          top: theme.space.xs,
+          bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          for (final match in page.items) _searchResultTile(theme, match),
+          // 滚到底部自动读下一页；这一行留作读取失败或不想等时的兜底。
+          if (page.hasMore)
+            LoadMoreFooter(
+              label: '加载更多结果',
+              loading: _matches.loadingMore,
+              onPressed: _loadMore,
+            )
+          else if (showEnd)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.md),
+              child: Center(
+                child: Text('已经到最后一条', style: theme.text.bodySmall),
+              ),
+            ),
+        ],
       ),
-      children: [
-        for (final match in page.items) _searchResultTile(theme, match),
-        if (page.hasMore)
-          LoadMoreFooter(
-            label: '加载更多结果',
-            loading: _matches.loadingMore,
-            onPressed: _loadMore,
-          )
-        else if (showEnd)
-          Padding(
-            padding: EdgeInsets.only(top: theme.space.md),
-            child: Center(child: Text('已经到最后一条', style: theme.text.bodySmall)),
-          ),
-      ],
     );
   }
 
@@ -845,20 +841,6 @@ class _PageDraft {
   final String? label;
 }
 
-/// 表单字段的错误就地写红字：错误属于这一项，移到别处用户看不出哪项没通过。
-Widget _fieldError(ZhixinTheme theme, String message) {
-  return Padding(
-    padding: EdgeInsets.only(top: theme.space.xs),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: Text(
-        message,
-        style: theme.text.bodySmall.copyWith(color: theme.colors.error),
-      ),
-    ),
-  );
-}
-
 /// 导入一份材料：标题、类型、出处与第一页；也可以先只建材料。
 class _ImportMaterialDialog extends StatefulWidget {
   const _ImportMaterialDialog({required this.goals});
@@ -929,8 +911,8 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             ),
             label: const Text('材料名称'),
             hint: '概率论第 12 讲课件',
+            error: _titleError == null ? null : Text(_titleError!),
           ),
-          if (_titleError != null) _fieldError(theme, _titleError!),
           SizedBox(height: theme.space.gap),
           ZhixinSelect<MaterialKind>(
             value: _kind,
@@ -990,8 +972,8 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             maxLines: 10,
             label: const Text('页面原文'),
             hint: '先粘贴当前问题涉及的那一页，其他内容再逐步补充。',
+            error: _contentError == null ? null : Text(_contentError!),
           ),
-          if (_contentError != null) _fieldError(theme, _contentError!),
         ],
       ),
       actions: [
@@ -1085,6 +1067,8 @@ class _PageDialogState extends State<_PageDialog> {
                   ),
                   keyboardType: TextInputType.number,
                   label: const Text('页码'),
+                  // 页码错误属于这一项，就写在字段下方，不挪到 InlineNotice。
+                  error: _pageNoError == null ? null : Text(_pageNoError!),
                 ),
               ),
               SizedBox(width: theme.space.sm),
@@ -1096,8 +1080,6 @@ class _PageDialogState extends State<_PageDialog> {
               ),
             ],
           ),
-          // 页码错误属于这一项，就写在字段下方，不挪到 InlineNotice。
-          if (_pageNoError != null) _fieldError(theme, _pageNoError!),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(
@@ -1111,8 +1093,8 @@ class _PageDialogState extends State<_PageDialog> {
             minLines: 4,
             maxLines: 10,
             label: const Text('页面原文'),
+            error: _contentError == null ? null : Text(_contentError!),
           ),
-          if (_contentError != null) _fieldError(theme, _contentError!),
         ],
       ),
       actions: [

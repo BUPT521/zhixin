@@ -11,7 +11,7 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
-import 'package:zhixin/ui/zhixin_chip.dart';
+import 'package:zhixin/ui/zhixin_filter.dart';
 
 import 'workspace_support.dart';
 
@@ -54,13 +54,24 @@ void main() {
     );
     await settle(tester);
 
-    // 先按目标筛选，返回后用它判断记录页有没有被换掉重建。
-    ZhixinChip goalChip() => tester.widget<ZhixinChip>(
-      find.ancestor(of: find.text('概率练习'), matching: find.byType(ZhixinChip)),
-    );
-    await tester.tap(find.text('概率练习'));
-    await settle(tester);
-    expect(goalChip().selected, isTrue);
+    // 先按目标筛选，返回后用它判断记录页有没有被换掉重建；筛选按钮上的当前值
+    // 是判断依据，菜单开合不影响记录页的状态。
+    Future<void> filterByGoal() async {
+      await tester.tap(find.byKey(const ValueKey('records-goal-filter')));
+      await settle(tester);
+      expect(find.text('概率练习'), findsOneWidget);
+      await tester.tap(find.text('概率练习'));
+      await settle(tester);
+    }
+
+    String goalFilterValue() => tester
+        .widget<ZhixinFilterMenu<String?>>(
+          find.byKey(const ValueKey('records-goal-filter')),
+        )
+        .valueLabel;
+
+    await filterByGoal();
+    expect(goalFilterValue(), '概率练习');
 
     await tester.tap(find.text('待结束的讨论'));
     await settle(tester);
@@ -79,7 +90,7 @@ void main() {
       find.descendant(of: find.byType(RecordsPage), matching: find.text('已结束')),
       findsOneWidget,
     );
-    expect(goalChip().selected, isTrue);
+    expect(goalFilterValue(), '概率练习');
 
     await tester.tap(
       find.descendant(
@@ -231,7 +242,8 @@ void main() {
     await tester.tap(find.bySemanticsLabel('发送问题'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('导数的定义是什么'), findsOneWidget);
+    // 新讨论的标题取自首条消息，讨论页标题栏与消息气泡各出现一次。
+    expect(find.text('导数的定义是什么'), findsWidgets);
     final records = await tester.runAsync(
       () => scope!.chat.discussion.records(),
     );

@@ -33,7 +33,10 @@ class _ServerAddressDialog extends StatefulWidget {
 class _ServerAddressDialogState extends State<_ServerAddressDialog> {
   late final _address = TextEditingController(text: widget.serverBaseUrl);
   bool _saving = false;
-  String? _error;
+
+  /// 地址没填属于字段问题，写在字段下方；核对服务失败才用底部的说明块。
+  String? _addressError;
+  String? _notice;
 
   @override
   void dispose() {
@@ -44,12 +47,13 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
   Future<void> _save() async {
     if (_saving) return;
     if (_address.text.trim().isEmpty) {
-      setState(() => _error = '请输入知新服务地址');
+      setState(() => _addressError = '请输入知新服务地址');
       return;
     }
     setState(() {
       _saving = true;
-      _error = null;
+      _addressError = null;
+      _notice = null;
     });
     try {
       await widget.onSave(_address.text);
@@ -58,7 +62,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = switch (error) {
+        _notice = switch (error) {
           AccountConfigException() => error.message,
           FormatException() => error.message,
           _ => '无法确认该地址运行着兼容的知新服务，请核对地址和服务状态',
@@ -76,17 +80,21 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           forui.FTextField(
-            control: .managed(controller: _address),
+            control: .managed(
+              controller: _address,
+              onChange: (_) => setState(() => _addressError = null),
+            ),
             label: const Text('实例地址'),
             keyboardType: TextInputType.url,
             enabled: !_saving,
             description: const Text('请填写知新实例的 HTTPS 地址。切换实例后需要重新登录。'),
+            error: _addressError == null ? null : Text(_addressError!),
             onSubmit: (_) => _save(),
           ),
-          if (_error case final error?)
+          if (_notice case final notice?)
             Padding(
               padding: EdgeInsets.only(top: context.zhixin.space.sm),
-              child: InlineNotice(message: error),
+              child: InlineNotice(message: notice),
             ),
         ],
       ),
@@ -164,7 +172,7 @@ class _PasswordConfirmationDialog extends StatefulWidget {
 class _PasswordConfirmationDialogState
     extends State<_PasswordConfirmationDialog> {
   final _password = TextEditingController();
-  bool _missing = false;
+  String? _passwordError;
 
   @override
   void dispose() {
@@ -175,7 +183,7 @@ class _PasswordConfirmationDialogState
   void _submit() {
     final value = _password.text;
     if (value.isEmpty) {
-      setState(() => _missing = true);
+      setState(() => _passwordError = '填写当前密码后再删除');
       return;
     }
     Navigator.of(context).pop(value);
@@ -192,20 +200,17 @@ class _PasswordConfirmationDialogState
           Text(widget.message),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
-            control: .managed(controller: _password),
+            control: .managed(
+              controller: _password,
+              onChange: (_) => setState(() => _passwordError = null),
+            ),
             obscureText: true,
             autofocus: true,
             label: const Text('当前密码'),
             description: const Text('请输入当前密码确认操作。'),
+            error: _passwordError == null ? null : Text(_passwordError!),
             onSubmit: (_) => _submit(),
           ),
-          if (_missing) ...[
-            SizedBox(height: theme.space.sm),
-            Text(
-              '填写当前密码后再删除',
-              style: theme.text.bodySmall.copyWith(color: theme.colors.error),
-            ),
-          ],
         ],
       ),
       actions: [

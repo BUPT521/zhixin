@@ -336,18 +336,13 @@ void main() {
     await openApp(tester);
     await openMineEntry(tester, '设置');
     final cutoffField = selectField<int>('每天的截止时间');
-    await tester.scrollUntilVisible(
-      cutoffField,
-      260,
-      scrollable: settingsScrollable(),
-    );
+    await scrollSettingsTo(tester, cutoffField);
     expect(scope!.timePolicy.cutoffHour, 4);
 
     final headBefore = await tester.runAsync(
       () => scope!.data.versions.currentHead(),
     );
-    await tester.ensureVisible(cutoffField);
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, cutoffField);
     await tester.tap(cutoffField);
     await settle(tester);
     await tester.tap(find.text('0 点').last);

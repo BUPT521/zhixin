@@ -61,9 +61,11 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
               duration: duration,
               curve: motion.springGentle,
               clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(
-                  scaled ? ZhixinSheetBackdrop._scaledRadius : 0,
+              decoration: ShapeDecoration(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(
+                    scaled ? ZhixinSheetBackdrop._scaledRadius : 0,
+                  ),
                 ),
               ),
               child: content,
@@ -146,7 +148,6 @@ class ZhixinSheet extends StatelessWidget {
   /// 面板标题；为空时不显示标题，也不额外加边距。
   final String? title;
 
-  static const _topRadius = Radius.circular(20);
   static const _blurSigma = 24.0;
   static const _handleWidth = 36.0;
   static const _handleHeight = 4.5;
@@ -159,7 +160,9 @@ class ZhixinSheet extends StatelessWidget {
     final surfaceColor = reduceTransparency
         ? theme.colors.card
         : theme.colors.card.withValues(alpha: light ? 0.90 : 0.86);
-    final borderRadius = const BorderRadius.vertical(top: _topRadius);
+    final borderRadius = BorderRadius.vertical(
+      top: theme.radius.feature.topLeft,
+    );
     final title = this.title;
 
     final body = title == null
@@ -192,7 +195,6 @@ class ZhixinSheet extends StatelessWidget {
     final sheet = DecoratedBox(
       decoration: BoxDecoration(
         color: surfaceColor,
-        borderRadius: borderRadius,
         border: Border(
           top: BorderSide(
             color: theme.colors.outlineVariant.withValues(
@@ -230,7 +232,7 @@ class ZhixinSheet extends StatelessWidget {
       ),
     );
 
-    return ClipRRect(
+    return ClipRSuperellipse(
       borderRadius: borderRadius,
       child: reduceTransparency
           ? sheet

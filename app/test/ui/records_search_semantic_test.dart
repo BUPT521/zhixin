@@ -130,7 +130,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索记录'));
+    await pumpUntil(tester, find.text('查找记录'));
   }
 
   Future<void> search(WidgetTester tester, String query) async {

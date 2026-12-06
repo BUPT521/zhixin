@@ -8,6 +8,7 @@ import 'date_time_dialogs.dart';
 import 'format.dart';
 import 'theme.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_form.dart';
 
 /// 新建或修改目标的一次输入。
 class GoalDraft {
@@ -42,6 +43,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   final _title = TextEditingController();
   final _scope = TextEditingController();
   DateTime? _due;
+  String? _titleError;
 
   bool get _editing => widget.initial != null;
 
@@ -62,8 +64,35 @@ class _GoalDialogState extends State<_GoalDialog> {
     super.dispose();
   }
 
+  Future<void> _pickDue() async {
+    final now = AppScope.of(context).timePolicy.now;
+    final today = DateTime(now.year, now.month, now.day);
+    // 修改已经过期的截止日期时，先停在原来的日期上，不能选到过去。
+    final picked = await showZhixinDatePicker(
+      context: context,
+      initialDate: _due ?? now,
+      firstDate: _due != null && _due!.isBefore(today) ? _due! : today,
+      lastDate: DateTime(now.year + 10, now.month, now.day),
+    );
+    if (mounted && picked != null) setState(() => _due = picked);
+  }
+
+  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方，
+  /// 对话框不关闭。
+  void _save() {
+    final title = _title.text.trim();
+    setState(() {
+      _titleError = title.isEmpty ? '先写一个目标名称再保存。' : null;
+    });
+    if (_titleError != null) return;
+    Navigator.of(context).pop(
+      GoalDraft(title: title, scope: nullableText(_scope.text), dueDate: _due),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = context.zhixin;
     return ZhixinDialogLayout(
       title: Text(_editing ? '修改学习目标' : '新建学习目标'),
       content: Column(
@@ -72,49 +101,26 @@ class _GoalDialogState extends State<_GoalDialog> {
           forui.FTextField(
             control: .managed(
               controller: _title,
-              onChange: (_) => setState(() {}),
+              onChange: (_) => setState(() => _titleError = null),
             ),
             label: const Text('目标名称'),
             hint: '周五前完成极限章节作业',
+            error: _titleError == null ? null : Text(_titleError!),
           ),
-          SizedBox(height: context.zhixin.space.gap),
+          SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(controller: _scope),
             label: const Text('相关材料范围（可选）'),
             hint: '教材第 8 章',
           ),
-          SizedBox(height: context.zhixin.space.gap),
-          Row(
-            children: [
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () async {
-                  final now = AppScope.of(context).timePolicy.now;
-                  final today = DateTime(now.year, now.month, now.day);
-                  // 修改已经过期的截止日期时，先停在原来的日期上，不能选到过去。
-                  final picked = await showZhixinDatePicker(
-                    context: context,
-                    initialDate: _due ?? now,
-                    firstDate: _due != null && _due!.isBefore(today)
-                        ? _due!
-                        : today,
-                    lastDate: DateTime(now.year + 10, now.month, now.day),
-                  );
-                  if (context.mounted && picked != null) {
-                    setState(() => _due = picked);
-                  }
-                },
-                child: Text(_due == null ? '选择截止日期（可选）' : dateText(_due)),
-              ),
-              if (_due != null)
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() => _due = null),
-                  child: const Text('清除日期'),
-                ),
-            ],
+          SizedBox(height: theme.space.gap),
+          // 截止日期与新建事项、记忆的有效期共用同一套日期字段写法。
+          ZhixinDateField(
+            label: '截止日期（可选）',
+            text: _due == null ? '选择日期' : dateText(_due),
+            onPressed: _pickDue,
+            onCleared: _due == null ? null : () => setState(() => _due = null),
+            clearLabel: '清除日期',
           ),
         ],
       ),
@@ -122,17 +128,7 @@ class _GoalDialogState extends State<_GoalDialog> {
         cancelZhixinButton(context),
         forui.FButton(
           mainAxisSize: MainAxisSize.min,
-          onPress: _title.text.trim().isEmpty
-              ? null
-              : () {
-                  Navigator.of(context).pop(
-                    GoalDraft(
-                      title: _title.text.trim(),
-                      scope: nullableText(_scope.text),
-                      dueDate: _due,
-                    ),
-                  );
-                },
+          onPress: _save,
           child: const Text('保存'),
         ),
       ],

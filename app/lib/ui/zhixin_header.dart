@@ -48,7 +48,7 @@ class ZhixinHeaderScrollScope extends InheritedWidget {
 /// 左侧除了返回还可以放 [prefixes]，右侧放 [actions]。
 ///
 /// 当祖先挂有 [ZhixinHeaderScrollScope] 时：
-/// - 根页面（[nested] 为 false）在顶部呈现 iOS 大标题（28pt Bold），随内容向上
+/// - 根页面（[nested] 为 false）在顶部呈现 iOS 大标题（32pt），随内容向上
 ///   滚动平滑折叠为紧凑标题栏；
 /// - 滚动后顶栏平滑浮现半透明毛玻璃背景与底部 0.5pt 发丝分隔线；开启系统
 ///   “减少动态效果”时退回实色背景。
@@ -58,6 +58,7 @@ class ZhixinHeader extends StatelessWidget {
     this.actions = const [],
     this.prefixes = const [],
     this.showBack = false,
+    this.onBack,
     this.nested = true,
     super.key,
   });
@@ -66,12 +67,21 @@ class ZhixinHeader extends StatelessWidget {
   final List<Widget> actions;
   final List<Widget> prefixes;
   final bool showBack;
+  final VoidCallback? onBack;
   final bool nested;
 
   static const _blurSigma = 20.0;
   static const _largeTitleSize = 32.0;
-  static const _largeMinHeight = 62.0;
-  static const _compactMinHeight = 48.0;
+  static const largeMinHeight = 62.0;
+  static const compactMinHeight = 48.0;
+  static const nestedMinHeight = 56.0;
+
+  /// 标题栏在展开态下的净高度（不含系统顶部状态栏安全区），供悬浮骨架为内容区
+  /// 注入初始顶部留白。
+  static double clearanceFor(Widget? header) =>
+      header is ZhixinHeader && !header.nested
+      ? largeMinHeight
+      : nestedMinHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -93,24 +103,18 @@ class ZhixinHeader extends StatelessWidget {
     final light = Theme.of(context).brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
 
-    // 根页面（四栏主 Tab）在顶部以 32pt Bold 大标题靠左呈现，滚动后平滑收紧并
-    // 过渡到居中的紧凑标题栏。
+    // 根页面（四栏主 Tab）在顶部以 32pt 强调字重大标题靠左呈现，滚动后平滑收紧
+    // 并过渡到居中的紧凑标题栏，全程保持 w600 与 0 字距。
     final baseStyle = theme.text.titleLarge;
     final collapsedSize = baseStyle.fontSize ?? 20.0;
     final titleStyle = nested
         ? baseStyle
         : baseStyle.copyWith(
             fontSize: lerpDouble(_largeTitleSize, collapsedSize, progress),
-            fontWeight: progress < 0.5 ? FontWeight.w700 : baseStyle.fontWeight,
-            letterSpacing: lerpDouble(
-              -0.4,
-              baseStyle.letterSpacing ?? 0,
-              progress,
-            ),
           );
     final minHeight = nested
-        ? 56.0
-        : lerpDouble(_largeMinHeight, _compactMinHeight, progress)!;
+        ? nestedMinHeight
+        : lerpDouble(largeMinHeight, compactMinHeight, progress)!;
 
     // 标题栏里图标按钮的可点区域是 44 见方，图标居中；左右边距各收 6，图标
     // 与标题文字离屏边是 [ZhixinSpace.page]，与下面内容的行首对齐。
@@ -134,7 +138,7 @@ class ZhixinHeader extends StatelessWidget {
         _AlignWithContent(
           child: forui.FHeaderAction.back(
             key: const ValueKey('zhixin-header-back'),
-            onPress: () => Navigator.maybePop(context),
+            onPress: onBack ?? () => Navigator.maybePop(context),
             semanticsLabel: '返回',
           ),
         ),
@@ -156,10 +160,11 @@ class ZhixinHeader extends StatelessWidget {
               Alignment.center,
               progress,
             )!,
-            // FHeader.nested 内部给 title 加了左右 10px 内边距；展开态补回偏移以与
-            // 页面左边距对齐，收起居中时归零。
+            // FHeader.nested 内部给 title 加了左右 10px 内边距，而外层边距已收掉
+            // [_iconInset]；展开态偏移 [_iconInset - 10]（-4px）以与下方内容区
+            // 左缘 [theme.space.page] 对齐，收起居中时归零。
             title: Transform.translate(
-              offset: Offset(-10 * (1 - progress), 0),
+              offset: Offset((_iconInset - 10) * (1 - progress), 0),
               child: title,
             ),
             suffixes: actions

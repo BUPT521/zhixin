@@ -45,8 +45,9 @@ extension _AccountSections on _AccountPageState {
     final signedIn = snapshot?.signedIn ?? false;
     final focused = _focusedReset;
     return ListView(
+      controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: theme.space.pageInsets(bottom: 96),
+      padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         if (_notice case final notice?)
           ResultNotice(message: notice, failed: _failed, onRetry: _noticeRetry),
@@ -323,12 +324,9 @@ extension _AccountSections on _AccountPageState {
           Expanded(
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
-              child: Divider(
-                height: 1,
-                color: second
-                    ? theme.colors.primary
-                    : theme.colors.outlineVariant,
-              ),
+              // 两步之间的连接线同卡片内的分隔线：一像素高、取描边色，
+              // 当前到哪一步由两端的圆圈与对勾表示。
+              child: const CardDivider(gap: 0),
             ),
           ),
           step(2, '设置新密码'),

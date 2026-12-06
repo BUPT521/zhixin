@@ -521,9 +521,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
         // 登录的好处写在标题下面，这里只交代不登录还能做什么，两段不重复；
         // 底色与卡片区分开，读起来是附注而不是第二张表单。
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: theme.colors.surfaceContainerHigh,
-            borderRadius: theme.radius.control,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: theme.radius.control,
+            ),
           ),
           child: Padding(
             padding: EdgeInsets.all(theme.space.md),

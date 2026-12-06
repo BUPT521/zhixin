@@ -119,6 +119,18 @@ void main() {
     }
   }
 
+  /// 一直拖到列表读完最后一页：滚到底部会自动读下一页，每次拖完等读取与
+  /// 回填收尾，再继续拖。
+  Future<void> dragToEnd(WidgetTester tester, {int rounds = 30}) async {
+    final end = find.text('已经到最后一条');
+    for (var round = 0; round < rounds; round++) {
+      if (end.evaluate().isNotEmpty) return;
+      await tester.dragFrom(const Offset(195, 1150), const Offset(0, -500));
+      await flush(tester);
+    }
+    fail('等待列表读到最后一页超时');
+  }
+
   testWidgets('材料列表按标题查找，命中多页时能翻到最早一条', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
@@ -140,18 +152,10 @@ void main() {
     expect(find.text('分页材料 45'), findsOneWidget);
     expect(find.text('分页材料 01'), findsNothing);
 
-    // 两页“加载更多结果”把 45 条全部取回。
-    for (var page = 0; page < 2; page++) {
-      await dragUntil(tester, find.text('加载更多结果'));
-      expect(find.text('加载更多结果'), findsOneWidget);
-      await tester.ensureVisible(find.text('加载更多结果'));
-      await flush(tester);
-      await tester.tap(find.text('加载更多结果'));
-      await settle(tester);
-    }
-
-    await dragUntil(tester, find.text('已经到最后一条'));
+    // 滚到底部时自动读下一页，两页之后 45 条全部取回，不用再点“加载更多结果”。
+    await dragToEnd(tester);
     expect(find.text('已经到最后一条'), findsOneWidget);
+    expect(find.text('加载更多结果'), findsNothing);
     await dragUntil(tester, find.text('分页材料 01'));
     expect(find.text('分页材料 01'), findsOneWidget);
 

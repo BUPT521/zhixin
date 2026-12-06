@@ -1,0 +1,850 @@
+import 'package:flutter/widgets.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart' show SelectableText;
+
+import '../ai/llm_client.dart';
+import '../app_scope.dart';
+import '../application/answer_outcome.dart';
+import '../application/buddy_actions.dart';
+import '../application/discussion_service.dart';
+import '../application/memory_view.dart';
+import '../domain/models/chat_message.dart';
+import '../domain/models/conversation.dart';
+import '../domain/models/study.dart';
+import '../domain/rules/notices.dart';
+import 'answer_notice.dart';
+import 'buddy_flows.dart';
+import 'capture_entry.dart';
+import 'discussion_activity.dart';
+import 'discussion_attachments.dart';
+import 'discussion_card_actions.dart';
+import 'discussion_search_controller.dart';
+import 'discussion_stream.dart';
+import 'failure_feedback.dart';
+import 'goal_picker.dart';
+import 'haptics.dart';
+import 'material_picker.dart';
+import 'navigation.dart';
+import 'study_plan_setup.dart';
+import 'theme.dart';
+import 'workspace_widgets.dart';
+import 'zhixin_sheet.dart';
+import 'zhixin_toast.dart';
+
+/// 讨论页的统一状态与业务操作控制器。
+///
+/// 将原先分散在 `DiscussionChatState` 及其两个 `part` 文件中的订阅、分页、
+/// 发送/重答/停止、归属与材料选择、卡片动作及讨论内查找收口到一个可监听的
+/// 控制器中，视图层只负责渲染与滚动协调。
+class DiscussionController extends ChangeNotifier {
+  DiscussionController({
+    required this.onSubmitted,
+    required this.isNearBottom,
+    required this.currentScrollOffset,
+    required this.onJumpToEnd,
+    required this.onJumpToBottomImmediate,
+    required this.onJumpToOffset,
+    required this.onRevealSearchHit,
+  });
+
+  final VoidCallback? onSubmitted;
+  final bool Function() isNearBottom;
+  final double Function() currentScrollOffset;
+  final VoidCallback onJumpToEnd;
+  final VoidCallback onJumpToBottomImmediate;
+  final ValueChanged<double> onJumpToOffset;
+  final VoidCallback onRevealSearchHit;
+
+  final TextEditingController input = TextEditingController();
+  final DiscussionStream reply = DiscussionStream();
+
+  late final DiscussionAttachments attachments = DiscussionAttachments(
+    onChanged: _notify,
+  );
+
+  late final DiscussionCardActions cards = DiscussionCardActions(
+    stream: reply,
+    onChanged: _notify,
+    showNotice: showFailure,
+  );
+
+  DiscussionSearch? _search;
+  DiscussionSearch get search => _search!;
+
+  String? _conversationId;
+  Stream<ConversationView>? _stream;
+  ConversationView? _view;
+  List<ChatMessage> _olderMessages = const [];
+  List<ChatMessage> _draftMessages = const [];
+
+  bool _readFailed = false;
+  bool _loadingOlder = false;
+  bool _retryableNotice = false;
+  bool _configured = false;
+  bool _initialized = false;
+  bool _disposed = false;
+
+  String? _failure;
+  String? _result;
+
+  String? get conversationId => _conversationId;
+  Stream<ConversationView>? get stream => _stream;
+  ConversationView? get view => _view;
+  ConversationRecord? get record => _view?.record;
+  List<LearningGoal> get goals => _view?.goals ?? const [];
+  List<PendingSuggestion> get pending => _view?.pending ?? const [];
+  List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
+  List<AppliedChange> get changes => _view?.changes ?? const [];
+  bool get readFailed => _readFailed;
+  bool get loadingOlder => _loadingOlder;
+  bool get retryableNotice => _retryableNotice;
+  bool get configured => _configured;
+  String? get failure => _failure;
+  String? get result => _result;
+
+  /// 查找读到整条讨论之后不再提示“读取较早讨论”，关闭查找时恢复原状态。
+  bool get hasOlderMessages =>
+      (_search?.open ?? false) && (_search?.ready ?? false)
+      ? false
+      : (_view?.hasOlder ?? false);
+
+  /// 查找命中的当前一条；查找关闭或没有命中时为空。
+  String? get highlightedMessageId => _search?.highlightedId;
+
+  /// 首读中：讨论已经打开，订阅还没有回填结果，页面也没有已经拿到的消息。
+  bool get firstLoad =>
+      _conversationId != null &&
+      _view == null &&
+      !_readFailed &&
+      _draftMessages.isEmpty;
+
+  /// 屏幕上正在显示的消息：更早几页 + 订阅最近一页 + 待回填草稿，按编号去重。
+  List<ChatMessage> get messages {
+    final seen = <String>{};
+    return [
+      for (final message in _olderMessages)
+        if (seen.add(message.id)) message,
+      for (final message in _view?.messages ?? const <ChatMessage>[])
+        if (seen.add(message.id)) message,
+      for (final message in _draftMessages)
+        if (seen.add(message.id)) message,
+    ];
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 初始化一次会话：挂接查找控制器、首读订阅与首页带入的文字或图片。
+  void initialize(
+    BuildContext context, {
+    required String? conversationId,
+    required String initialText,
+    required List<XFile> initialImages,
+  }) {
+    if (_initialized) return;
+    _initialized = true;
+    _conversationId = conversationId;
+    input.text = initialText;
+
+    _search = DiscussionSearch(
+      input: TextEditingController(),
+      focus: FocusNode(),
+      onChanged: _notify,
+      onReveal: onRevealSearchHit,
+      isMounted: () => !_disposed && context.mounted,
+      conversationId: () => _conversationId,
+      loadMessages: (id) =>
+          AppScope.of(context).chat.discussion.messagesForSearch(id),
+      describeError: (error, stack) => describeFailure(
+        context,
+        error,
+        stack,
+        action: '在讨论里查找',
+        kind: 'discussion_search',
+        kept: '讨论与已经显示的消息没有改动',
+        next: '可以再试一次，也可以继续聊天',
+      ),
+      onMessagesLoaded: (loaded) {
+        _olderMessages = loaded;
+        _notify();
+      },
+    );
+
+    if (_conversationId != null) {
+      _stream = _createStream(context);
+    }
+    readConfigured(context);
+
+    if (initialImages.isNotEmpty) {
+      // 图片已经在首页取好并框过，这里只摆进输入区；文字与图片由用户确认后再发。
+      attachments.adopt(initialImages);
+    } else if (initialText.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && context.mounted) send(context);
+      });
+    }
+  }
+
+  Stream<ConversationView> _createStream(BuildContext context) {
+    final id = _conversationId;
+    if (id == null) throw StateError('还没有打开任何讨论');
+    return AppScope.of(context).chat.discussion
+        .watchConversation(id, olderMessages: _olderMessages);
+  }
+
+  /// 显示一条失败说明：上一次的回答说明让位。
+  void showFailure(String notice) {
+    _failure = notice;
+    _result = null;
+    _notify();
+  }
+
+  /// 显示一条回答收尾或图片说明：上一次的失败说明不再保留。
+  void showResult(String notice) {
+    _failure = null;
+    _result = notice;
+    _notify();
+  }
+
+  /// 清空“已带入来源”并刷新输入区。
+  void clearBroughtSources(BuildContext context) {
+    AppScope.of(context).broughtSources.clear();
+    _notify();
+  }
+
+  /// 回答下方的恢复入口由登录状态决定；它不随这些表写入变化，只读一次。
+  Future<void> readConfigured(BuildContext context) async {
+    try {
+      final ready = await AppScope.of(context).modelReady();
+      if (_disposed || !context.mounted) return;
+      _configured = ready;
+      _notify();
+    } catch (_) {
+      // 登录状态读不到时按未登录显示，不打断讨论本身的读取与输入。
+    }
+  }
+
+  /// 订阅回填一屏结果：替换记录与消息，并决定是否贴底与收起生成气泡。
+  void onConversation(ConversationView view) {
+    final previousLastId = _view?.messages.lastOrNull?.id;
+    final firstResult = _view == null;
+    _view = view;
+    _readFailed = false;
+    final ids = {for (final message in view.messages) message.id};
+    _draftMessages = [
+      for (final message in _draftMessages)
+        if (!ids.contains(message.id)) message,
+    ];
+    final answeringAfter = reply.answeringAfterMessageId;
+    if (reply.streaming &&
+        answeringAfter != null &&
+        view.messages.any(
+          (message) =>
+              message.id.compareTo(answeringAfter) > 0 &&
+              message.role == MessageRole.assistant,
+        )) {
+      reply.receivedAnswer();
+    }
+    final latestId = view.messages.lastOrNull?.id;
+    if (firstResult || (latestId != previousLastId && isNearBottom())) {
+      onJumpToEnd();
+    }
+  }
+
+  /// 读取失败时保留已经显示的内容，只提示一次；首读失败不再停在骨架屏。
+  void onConversationError(
+    BuildContext context,
+    Object error,
+    StackTrace stack,
+  ) {
+    if (_disposed || !context.mounted) return;
+    _readFailed = true;
+    final message = describeFailure(
+      context,
+      error,
+      stack,
+      action: '读取这条讨论',
+      kind: 'discussion_read',
+      kept: '已经保存的消息没有改动',
+      next: '可以点下面「重试」再读一次',
+    );
+    showFailure(message);
+  }
+
+  /// 读取失败之后重新订阅这条讨论；已经显示的消息留到新结果到达。
+  void retryRead(BuildContext context) {
+    if (_conversationId == null) return;
+    _readFailed = false;
+    _failure = null;
+    _result = null;
+    _stream = _createStream(context);
+    _notify();
+  }
+
+  void openSearch() {
+    search.openBar(older: _olderMessages, offset: currentScrollOffset());
+  }
+
+  void closeSearch() {
+    if (!search.open) return;
+    final restore = search.close();
+    _olderMessages = restore.older;
+    _notify();
+    onJumpToOffset(restore.offset);
+  }
+
+  Future<void> loadOlder(BuildContext context) async {
+    final id = _conversationId;
+    final current = messages;
+    if (id == null ||
+        search.open ||
+        _loadingOlder ||
+        !hasOlderMessages ||
+        current.isEmpty) {
+      return;
+    }
+    final beforeId = current.first.id;
+    final oldOffset = currentScrollOffset();
+    _loadingOlder = true;
+    _notify();
+    try {
+      final page = await AppScope.of(context).chat.discussion
+          .historyPage(id, beforeMessageId: beforeId);
+      if (_disposed || !context.mounted) return;
+      _olderMessages = [...page.messages, ..._olderMessages];
+      _loadingOlder = false;
+      _stream = _createStream(context);
+      _notify();
+      onJumpToOffset(oldOffset);
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      _loadingOlder = false;
+      _failure = describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取较早讨论',
+        kind: 'discussion_read_older',
+        kept: '已经看到的消息保持不变',
+        next: '可以再点一次读取较早讨论',
+      );
+      _result = null;
+      _notify();
+    }
+  }
+
+  void _showUserMessage(ChatMessage message) {
+    if (_disposed || messages.any((item) => item.id == message.id)) return;
+    reply.resume();
+    _draftMessages = [..._draftMessages, message];
+    _notify();
+    onJumpToBottomImmediate();
+  }
+
+  void _settleReply(
+    List<ChatMessage> settledMessages,
+    String? notice, {
+    List<MemorySkip> skipped = const [],
+  }) {
+    final followReply = isNearBottom();
+    reply.settle();
+    _draftMessages = settledMessages;
+    _failure = null;
+    _result = mergeAnswerNotice(notice, skipped);
+    _retryableNotice = false;
+    _notify();
+    if (followReply) onJumpToEnd();
+  }
+
+  LlmCancelToken _beginReply({required bool retrying}) {
+    final cancel = reply.begin(
+      retrying: retrying,
+      afterMessageId: messages.lastOrNull?.id ?? '',
+    );
+    _failure = null;
+    _result = null;
+    _retryableNotice = false;
+    _notify();
+    return cancel;
+  }
+
+  void _failReply(
+    BuildContext context,
+    String reason, {
+    String? fallbackConversationId,
+    bool retryable = true,
+  }) {
+    if (_disposed || !context.mounted) return;
+    reply.fail();
+    if (fallbackConversationId != null && _conversationId == null) {
+      _conversationId = fallbackConversationId;
+      _stream = _createStream(context);
+    }
+    _failure = reason;
+    _result = null;
+    _retryableNotice = retryable;
+    _notify();
+  }
+
+  void _endReply(
+    LlmCancelToken cancel, {
+    required bool retrying,
+    String? activityId,
+  }) {
+    if (activityId != null) DiscussionActivity.end(activityId);
+    reply.end(cancel, retrying: retrying);
+    _notify();
+  }
+
+  Future<void> send(BuildContext context) async {
+    if (reply.sending) return;
+    final text = input.text.trim();
+    final submittedDraft = input.text;
+    if (text.isEmpty && attachments.picked.isEmpty) return;
+    ZhixinHaptics.light();
+    final cancel = _beginReply(retrying: false);
+    String? generatingId;
+    void handleUserMessage(ChatMessage message) {
+      generatingId = message.conversationId;
+      DiscussionActivity.begin(generatingId!);
+      _showUserMessage(message);
+      onSubmitted?.call();
+    }
+
+    final picks = attachments.picked;
+    AppScopeState? scope;
+    var paths = const <String>[];
+    var sent = false;
+    try {
+      scope = AppScope.of(context);
+      paths = await _persistPicked(context, scope);
+      final brought = scope.broughtSources.identities;
+      final result = await scope.chat.discussion.reply(
+        conversationId: _conversationId,
+        text: text,
+        imagePaths: paths,
+        broughtIdentities: brought,
+        onUserMessage: handleUserMessage,
+        onPartial: reply.showPartial,
+        cancelToken: cancel,
+      );
+      sent = true;
+      scope.broughtSources.clear();
+      final id = result.userMessage.conversationId;
+      if (_disposed || !context.mounted) return;
+      if (input.text == submittedDraft) input.clear();
+      _conversationId = id;
+      attachments.clear();
+      _stream ??= _createStream(context);
+      _settleReply(
+        [result.userMessage, result.assistantMessage],
+        _visibleAnswerNotice(result.outcome),
+        skipped: result.skipped,
+      );
+      await deleteTemporaryCaptures(picks);
+    } catch (error, stack) {
+      if (!sent && scope != null && paths.isNotEmpty) {
+        await discardCapturedImages(scope, paths);
+      }
+      if (_disposed || !context.mounted) return;
+      final saved = generatingId != null;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '发送这条消息',
+        kind: 'discussion_send',
+        kept: saved ? '问题已经保存在这条讨论里' : '输入的文字和图片还在页面上',
+        next: saved ? '可以点下方「重试这次回答」' : '可以再试一次',
+      );
+      _failReply(
+        context,
+        message,
+        fallbackConversationId: generatingId,
+        retryable: saved,
+      );
+    } finally {
+      _endReply(cancel, retrying: false, activityId: generatingId);
+    }
+  }
+
+  void stop() {
+    ZhixinHaptics.selection();
+    reply.stop();
+  }
+
+  Future<List<String>> _persistPicked(
+    BuildContext context,
+    AppScopeState scope,
+  ) async {
+    final picks = attachments.picked;
+    if (picks.isEmpty) return const [];
+    final paths = await attachments.persist(scope);
+    if (paths.length < picks.length && !_disposed && context.mounted) {
+      showResult('图片保存失败，本次已改为发送文字。');
+    }
+    return paths;
+  }
+
+  Future<void> startAnswering(BuildContext context) async {
+    final id = _conversationId;
+    if (id == null) return;
+    _failure = null;
+    _result = null;
+    _notify();
+    await cards.startAnswering(context, id);
+  }
+
+  Future<void> chooseGoal(BuildContext context) async {
+    final current = record;
+    if (current == null) return;
+    final choice = await showGoalChoice(
+      context,
+      goals: goals,
+      initialGoalId: current.goalId,
+      title: '选择目标',
+      note: '目标为可选项；更改归属会保留已有记录。',
+    );
+    if (choice == null || _disposed || !context.mounted) return;
+    final service = AppScope.of(context).chat.discussion;
+    try {
+      await service.setGoal(current.id, choice.goalId);
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      showFailure(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '修改这条讨论的目标',
+          kind: 'discussion_goal',
+          kept: '原来的归属没有改动',
+          next: '可以重新选择一次',
+        ),
+      );
+    }
+  }
+
+  Future<void> chooseMaterial(BuildContext context) async {
+    final current = record;
+    if (current == null) return;
+    final selection = await showMaterialPicker(
+      context,
+      initialMaterialId: current.materialId,
+      initialPageNo: current.pageNo,
+    );
+    if (selection == null || _disposed || !context.mounted) return;
+    final service = AppScope.of(context).chat.discussion;
+    try {
+      await service.setMaterial(
+        current.id,
+        materialId: selection.materialId,
+        pageNo: selection.pageNo,
+      );
+      if (_disposed || !context.mounted) return;
+      showToast(context, '已使用材料：${selection.label}');
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      showFailure(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '关联材料',
+          kind: 'discussion_material',
+          kept: '原来的材料没有改动',
+          next: '可以重新选择一次',
+        ),
+      );
+    }
+  }
+
+  Future<void> startStudyPlan(BuildContext context) async {
+    final current = record;
+    final materialId = current?.materialId;
+    if (current == null || materialId == null) return;
+    final scope = AppScope.of(context);
+    final material = await scope.library.material.byId(materialId);
+    if (_disposed || !context.mounted) return;
+    if (material == null) {
+      showFailure('未找到这份材料');
+      return;
+    }
+    await showStudyPlanSetup(
+      context,
+      material: material,
+      conversationId: current.id,
+      initialPage: current.pageNo ?? 1,
+    );
+  }
+
+  Future<void> acceptSuggestion(
+    BuildContext context,
+    PendingSuggestion suggestion, {
+    bool start = false,
+  }) async {
+    final id = _conversationId;
+    if (id == null) return;
+    final choice = await showGoalChoice(
+      context,
+      goals: goals,
+      initialGoalId: record?.goalId,
+      title: '选择目标',
+      note: '可选择目标，也可保存为独立事项。',
+    );
+    if (choice == null || _disposed || !context.mounted) return;
+    await cards.acceptSuggestion(
+      context,
+      conversationId: id,
+      suggestion: suggestion,
+      goalId: choice.goalId,
+      start: start,
+    );
+  }
+
+  Future<void> dismissSuggestion(
+    BuildContext context,
+    PendingSuggestion suggestion,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.dismissSuggestion(
+      context,
+      conversationId: id,
+      suggestion: suggestion,
+    );
+  }
+
+  Future<void> undoChange(BuildContext context, AppliedChange change) =>
+      cards.undoChange(context, change);
+
+  Future<void> acceptMemory(BuildContext context, MemoryItemView item) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.acceptMemory(context, conversationId: id, item: item);
+  }
+
+  Future<void> dismissMemory(BuildContext context, MemoryItemView item) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.dismissMemory(context, conversationId: id, item: item);
+  }
+
+  Future<void> undoMemory(BuildContext context, MemoryItemView item) async {
+    await cards.undoMemory(context, item: item);
+  }
+
+  Future<void> end(BuildContext context) async {
+    final id = _conversationId;
+    final current = record;
+    if (id == null || current == null || !current.open) return;
+    final service = AppScope.of(context).chat.discussion;
+    try {
+      await service.end(id);
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      showFailure(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '结束这条讨论',
+          kind: 'discussion_end',
+          kept: '讨论仍是进行中',
+          next: '可以再试一次',
+        ),
+      );
+    }
+  }
+
+  String? _visibleAnswerNotice(AnswerOutcome outcome) {
+    const covered = {
+      Notice.modelNotConfigured,
+      Notice.modelConfigReadFailed,
+      Notice.userStopped,
+      Notice.answerTruncated,
+      Notice.generationInterrupted,
+    };
+    if (outcome.notices.isNotEmpty && outcome.notices.every(covered.contains)) {
+      return null;
+    }
+    return answerNoticeText(outcome);
+  }
+
+  Future<void> openModelAccount(BuildContext context) async {
+    await openAccount(context);
+    if (!_disposed && context.mounted) await readConfigured(context);
+  }
+
+  Future<void> openModelSettings(BuildContext context) async {
+    final result = await openModelSettingsPage(
+      context,
+      kind: 'discussion_config_read',
+      kept: '这条讨论没有改动',
+    );
+    if (_disposed || !context.mounted) return;
+    final failureNotice = result.notice;
+    if (failureNotice != null) {
+      showFailure(failureNotice);
+      return;
+    }
+    final ready = result.configured;
+    if (ready == null) return;
+    _configured = ready;
+    _notify();
+    showToast(
+      context,
+      ready ? '模型已就绪，可以重新回答上面这个问题。' : '登录之后才能使用模型，现在仍使用本地规则回答。',
+    );
+  }
+
+  Future<void> retry(BuildContext context) async {
+    final id = _conversationId;
+    if (id == null || reply.sending || reply.retrying) return;
+    if (!_configured) {
+      await openModelAccount(context);
+      return;
+    }
+    final cancel = _beginReply(retrying: true);
+    DiscussionActivity.begin(id);
+    try {
+      final result = await AppScope.of(context).chat.discussion.reply(
+        conversationId: id,
+        repeatLast: true,
+        onPartial: reply.showPartial,
+        cancelToken: cancel,
+      );
+      if (_disposed || !context.mounted) return;
+      _settleReply(
+        [
+          for (final message in _draftMessages)
+            if (message.id != result.assistantMessage.id) message,
+          result.assistantMessage,
+        ],
+        _visibleAnswerNotice(result.outcome),
+        skipped: result.skipped,
+      );
+    } on LlmException catch (error) {
+      if (_disposed || !context.mounted) return;
+      final next = switch (error.failure) {
+        LlmFailure.notConfigured => '登录知新服务之后再试',
+        LlmFailure.auth => '请先登录，或者换一个服务端允许的模型名后再试',
+        LlmFailure.contactUnverified => '先在账号页确认一种登录方式后再试',
+        LlmFailure.quotaExhausted => switch (error.quotaReason) {
+          QuotaExhaustedReason.account ||
+          QuotaExhaustedReason.points => '可以在账号页购买积分之后继续，也可以等次日恢复',
+          QuotaExhaustedReason.syncing => '积分余额正在同步，请稍后重试',
+          QuotaExhaustedReason.instance || null => '额度已经用完，可以稍后再试',
+        },
+        _ => '可以点下方重试',
+      };
+      _failReply(context, '重新回答失败（${error.shortText}）；原来的问题与回答没有改动，$next。');
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      _failReply(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '重新回答',
+          kind: 'discussion_retry',
+          kept: '原来的问题与回答没有改动',
+          next: '可以点下方重试',
+        ),
+      );
+    } finally {
+      _endReply(cancel, retrying: true, activityId: id);
+    }
+  }
+
+  Future<void> showSource(
+    BuildContext context,
+    ConversationRecord current,
+  ) async {
+    try {
+      final pageNo = current.pageNo;
+      final page = pageNo == null
+          ? null
+          : await AppScope.of(context).library.material
+                .page(current.materialId!, pageNo);
+      if (_disposed || !context.mounted) return;
+      await showZhixinSheet<void>(
+        context: context,
+        title: current.materialLabel,
+        builder: (sheetContext) {
+          final theme = sheetContext.zhixin;
+          final content = page?.content ?? '';
+          void openFull() {
+            Navigator.of(sheetContext).pop();
+            openMaterial(context, current.materialId!);
+          }
+
+          return SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.only(
+                top: theme.space.sm,
+                bottom: theme.space.lg,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (content.trim().isEmpty)
+                    EmptyState(
+                      icon: FLucideIcons.fileText,
+                      title: '当前页暂无原文',
+                      description: '补充原文后，可以在这里查看这一页。',
+                      action: forui.FButton(
+                        variant: forui.FButtonVariant.outline,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: openFull,
+                        child: const Text('打开完整材料'),
+                      ),
+                    )
+                  else ...[
+                    SelectableText(content, style: theme.text.bodyLarge),
+                    SizedBox(height: theme.space.lg),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: forui.FButton(
+                        variant: forui.FButtonVariant.outline,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: openFull,
+                        child: const Text('打开完整材料'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取材料原文',
+        kind: 'discussion_source_read',
+        kept: '讨论记录没有改动',
+        next: '可以再打开一次',
+      );
+      showToast(context, message);
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    reply.dispose();
+    _search?.dispose();
+    input.dispose();
+    super.dispose();
+  }
+}

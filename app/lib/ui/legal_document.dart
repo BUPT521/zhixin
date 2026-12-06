@@ -41,9 +41,16 @@ class LegalDocumentPage extends StatefulWidget {
 }
 
 class _LegalDocumentPageState extends State<LegalDocumentPage> {
+  final ScrollController _scroll = ScrollController();
   bool _agreeing = false;
   bool _agreedNow = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   Future<void> _agree() async {
     if (_agreeing) return;
@@ -78,53 +85,57 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     final theme = context.zhixin;
     final canAgree = widget.allowAgree && !AppScope.of(context).networkAllowed;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: ZhixinHeader(title: Text(widget.title), showBack: true),
-      child: ListView(
-        padding: theme.space.pageInsets(bottom: 48),
-        children: [
-          MarkdownText(widget.text),
-          SizedBox(height: theme.space.lg),
-          if (widget.showsPrivacyLink) ...[
-            forui.FButton(
-              variant: forui.FButtonVariant.outline,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => openPrivacyPolicy(context),
-              child: const Text('查看隐私政策'),
-            ),
+      child: Builder(
+        builder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context, bottom: 48),
+          children: [
+            MarkdownText(widget.text),
             SizedBox(height: theme.space.lg),
-          ],
-          if (canAgree)
-            forui.FCard(
-              child: Padding(
-                padding: EdgeInsets.all(theme.space.lg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      _agreedNow
-                          ? '已经同意当前版本，可以返回继续使用；匿名使用统计、'
-                                '更新检查与登录已恢复。'
-                          : '你现在只在本机使用，匿名使用统计、更新检查与登录都已停用。'
-                                '同意之后恢复这些联网功能，学习记录不受影响。',
-                      style: theme.text.bodyMedium,
-                    ),
-                    if (_error case final error?) ...[
-                      SizedBox(height: theme.space.sm),
-                      InlineNotice(message: error),
-                    ],
-                    if (!_agreedNow) ...[
-                      SizedBox(height: theme.space.md),
-                      forui.FButton(
-                        mainAxisSize: MainAxisSize.max,
-                        onPress: _agreeing ? null : _agree,
-                        child: Text(_agreeing ? '正在保存…' : '同意并恢复联网'),
+            if (widget.showsPrivacyLink) ...[
+              forui.FButton(
+                variant: forui.FButtonVariant.outline,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => openPrivacyPolicy(context),
+                child: const Text('查看隐私政策'),
+              ),
+              SizedBox(height: theme.space.lg),
+            ],
+            if (canAgree)
+              forui.FCard(
+                child: Padding(
+                  padding: EdgeInsets.all(theme.space.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _agreedNow
+                            ? '已经同意当前版本，可以返回继续使用；匿名使用统计、'
+                                  '更新检查与登录已恢复。'
+                            : '你现在只在本机使用，匿名使用统计、更新检查与登录都已停用。'
+                                  '同意之后恢复这些联网功能，学习记录不受影响。',
+                        style: theme.text.bodyMedium,
                       ),
+                      if (_error case final error?) ...[
+                        SizedBox(height: theme.space.sm),
+                        InlineNotice(message: error),
+                      ],
+                      if (!_agreedNow) ...[
+                        SizedBox(height: theme.space.md),
+                        forui.FButton(
+                          mainAxisSize: MainAxisSize.max,
+                          onPress: _agreeing ? null : _agree,
+                          child: Text(_agreeing ? '正在保存…' : '同意并恢复联网'),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

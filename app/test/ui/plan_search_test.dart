@@ -121,26 +121,9 @@ void main() {
     await settle(tester);
   }
 
-  /// 滚到列表底部找到“加载更多结果”，再点一次；列表按需构建，只能滚过去。
-  Future<void> loadMore(WidgetTester tester) async {
-    for (
-      var round = 0;
-      round < 20 && find.text('加载更多结果').evaluate().isEmpty;
-      round++
-    ) {
-      await tester.dragFrom(const Offset(195, 700), const Offset(0, -400));
-      await settle(tester);
-    }
-    expect(find.text('加载更多结果'), findsOneWidget);
-    await tester.ensureVisible(find.text('加载更多结果'));
-    await settle(tester);
-    await tester.tap(find.text('加载更多结果'));
-    await settle(tester);
-  }
-
-  /// 滚动直到目标文字进入视口。
+  /// 滚到列表底部；接近底部时结果列表自动读下一页，只在需要时往前滚。
   Future<void> scrollTo(WidgetTester tester, String text) async {
-    for (var round = 0; round < 20; round++) {
+    for (var round = 0; round < 30; round++) {
       if (find.text(text).evaluate().isNotEmpty) return;
       await tester.dragFrom(const Offset(195, 700), const Offset(0, -400));
       await settle(tester);
@@ -279,11 +262,9 @@ void main() {
     await openPlanSearch(tester);
     await searchKeyword(tester, '分页事项');
     await pumpUntil(tester, find.text('分页事项 45'));
-    // 第一页按时间从晚到早，最早的一条要翻到最后一页。
+    // 第一页按时间从晚到早，最早的一条要翻到最后一页；滚到底部时自动读下一页。
     expect(find.text('分页事项 01'), findsNothing);
 
-    await loadMore(tester);
-    await loadMore(tester);
     await scrollTo(tester, '分页事项 01');
     expect(find.text('分页事项 01'), findsOneWidget);
     // 最后一页读完，不再有继续读取的入口。
@@ -370,6 +351,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('乙的结果'), findsOneWidget);
     expect(find.text('甲的结果'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('进入页面后自动聚焦，支持防抖实时搜索、清除按钮与展开筛选失焦', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(title: '矩阵求迹练习');
+    });
+
+    await openPlanSearch(tester);
+    final fieldWrapper = find.byKey(const ValueKey('plan-search-field'));
+    final clearButton = find.descendant(
+      of: fieldWrapper,
+      matching: find.byIcon(FLucideIcons.x),
+    );
+    expect(
+      find.descendant(
+        of: fieldWrapper,
+        matching: find.byIcon(FLucideIcons.search),
+      ),
+      findsOneWidget,
+    );
+    expect(clearButton, findsNothing);
+    expect(
+      tester.widget<EditableText>(keywordField()).focusNode.hasFocus,
+      isTrue,
+    );
+
+    await tester.enterText(keywordField(), '矩阵');
+    await pumpUntil(tester, find.text('矩阵求迹练习'));
+    expect(clearButton, findsOneWidget);
+
+    await tester.tap(clearButton);
+    await settle(tester);
+    expect(
+      tester.widget<EditableText>(keywordField()).controller.text,
+      isEmpty,
+    );
+    expect(clearButton, findsNothing);
+    expect(find.textContaining('按标题、说明、目标、状态或截止日期'), findsOneWidget);
+
+    await tester.tap(find.text('目标：全部'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(keywordField()).focusNode.hasFocus,
+      isFalse,
+    );
     expect(tester.takeException(), isNull);
   });
 }

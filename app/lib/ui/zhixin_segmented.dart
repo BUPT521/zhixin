@@ -65,9 +65,11 @@ class ZhixinSegmented<T> extends StatelessWidget {
         // 容器内边距 3 是滑块与轨道之间的光学间隙，属于微调，不占令牌档位。
         final Widget track = Container(
           padding: const EdgeInsets.all(_trackPadding),
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: theme.colors.surfaceContainerHigh,
-            borderRadius: theme.radius.control,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: theme.radius.control,
+            ),
           ),
           child: fits && index >= 0
               ? Stack(

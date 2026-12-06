@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -284,18 +283,11 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   }
 
   /// 搜索入口：只读的一条，点开安排查找页，输入与筛选都在那一页完成。
-  Widget _searchEntry() => forui.FTextField(
+  Widget _searchEntry() => ZhixinSearchField(
     key: const ValueKey('plan-search-entry'),
-    control: .managed(controller: _searchHint),
+    controller: _searchHint,
     readOnly: true,
     onTap: () => openPlanSearch(context),
-    prefixBuilder: (context, style, variants) =>
-        forui.FTextField.prefixIconBuilder(
-          context,
-          style,
-          variants,
-          const Icon(FLucideIcons.search, size: 16),
-        ),
     hint: '搜索事项、目标与计划',
   );
 
@@ -304,13 +296,19 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   Widget _loadingOverview(ZhixinTheme theme) => SingleChildScrollView(
     child: ListSkeleton(
       rows: 3,
-      padding: theme.space.pageInsets(top: theme.space.xs),
+      padding: theme.space.pageInsets(
+        top: theme.space.xs,
+        bottom: theme.space.section + MediaQuery.paddingOf(context).bottom,
+      ),
     ),
   );
 
   /// 首读失败时的一个出口：说明与重试留在同一处。
   Widget _errorNotice(ZhixinTheme theme) => ListView(
-    padding: theme.space.pageInsets(top: theme.space.sm),
+    padding: theme.space.pageInsets(
+      top: theme.space.sm,
+      bottom: theme.space.section + MediaQuery.paddingOf(context).bottom,
+    ),
     children: [
       InlineNotice(message: _error ?? '安排读取失败，请刷新本机数据后重试。', onRetry: _reload),
     ],

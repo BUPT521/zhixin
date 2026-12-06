@@ -1,11 +1,12 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoDatePicker, CupertinoDatePickerMode;
+    show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
+import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 
 /// 选择日期；范围与返回值都按天对齐，初始日期落进范围里再打开。
@@ -162,13 +163,16 @@ class _CupertinoPickerSheetBody extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
           child: Row(
             children: [
-              TextButton(
+              CupertinoButton(
                 onPressed: onCancel,
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colors.onSurfaceVariant,
-                  minimumSize: const Size(56, ZhixinSpace.controlHeight),
+                padding: EdgeInsets.symmetric(horizontal: theme.space.md),
+                minimumSize: const Size(56, ZhixinSpace.controlHeight),
+                child: Text(
+                  '取消',
+                  style: theme.text.bodyLarge.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
-                child: const Text('取消'),
               ),
               Expanded(
                 child: Semantics(
@@ -180,22 +184,23 @@ class _CupertinoPickerSheetBody extends StatelessWidget {
                   ),
                 ),
               ),
-              TextButton(
+              CupertinoButton(
                 onPressed: onConfirm,
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colors.primary,
-                  minimumSize: const Size(56, ZhixinSpace.controlHeight),
+                padding: EdgeInsets.symmetric(horizontal: theme.space.md),
+                minimumSize: const Size(56, ZhixinSpace.controlHeight),
+                child: Text(
+                  '确定',
+                  style: theme.text.bodyLarge.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: theme.colors.primary,
+                  ),
                 ),
-                child: const Text('确定'),
               ),
             ],
           ),
         ),
-        Divider(
-          height: 0.5,
-          thickness: 0.5,
-          color: theme.colors.outlineVariant,
-        ),
+        // 标题行与滚轮之间的分隔线：同卡片内的一像素描边线，不再手写 Divider。
+        const CardDivider(gap: 0),
         SizedBox(height: 216, child: picker),
       ],
     );

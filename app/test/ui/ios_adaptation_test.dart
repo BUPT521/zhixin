@@ -1,9 +1,14 @@
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoActionSheet, CupertinoDatePicker;
+    show
+        CupertinoActionSheet,
+        CupertinoButton,
+        CupertinoDatePicker,
+        CupertinoSwitch;
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -18,6 +23,7 @@ import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_list_actions.dart';
 import 'package:zhixin/ui/zhixin_sheet.dart';
+import 'package:zhixin/ui/zhixin_switch.dart';
 
 Widget _wrap(
   Widget child, {
@@ -216,6 +222,14 @@ void main() {
       await tester.tap(find.text('选日期'));
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoDatePicker), findsOneWidget);
+      expect(find.byType(CupertinoButton), findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: find.byType(ZhixinSheet),
+          matching: find.byType(TextButton),
+        ),
+        findsNothing,
+      );
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
       expect(pickedDate, DateTime(2026, 11, 12));
@@ -347,6 +361,8 @@ void main() {
       ),
     );
     expect(find.byType(Hero), findsOneWidget);
+    final hero = tester.widget<Hero>(find.byType(Hero));
+    expect(hero.transitionOnUserGestures, isTrue);
 
     await tester.pumpWidget(
       _wrap(
@@ -537,5 +553,276 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('TabSlideStack 各栏独立持有 PrimaryScrollController 且仅当前栏响应状态栏回顶', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    var tabIndex = 0;
+    late StateSetter setHostState;
+    try {
+      await tester.pumpWidget(
+        _wrap(
+          StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return TabSlideStack(
+                index: tabIndex,
+                children: [
+                  TabScaffold(
+                    header: const ZhixinHeader(
+                      nested: false,
+                      title: Text('第一栏'),
+                    ),
+                    child: ListView.builder(
+                      key: const ValueKey('tab-0-list'),
+                      itemCount: 40,
+                      itemBuilder: (_, i) =>
+                          SizedBox(height: 60, child: Text('栏一第 $i 项')),
+                    ),
+                  ),
+                  TabScaffold(
+                    header: const ZhixinHeader(
+                      nested: false,
+                      title: Text('第二栏'),
+                    ),
+                    child: ListView.builder(
+                      key: const ValueKey('tab-1-list'),
+                      itemCount: 40,
+                      itemBuilder: (_, i) =>
+                          SizedBox(height: 60, child: Text('栏二第 $i 项')),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+
+      final list0 = find.byKey(const ValueKey('tab-0-list'));
+      await tester.drag(list0, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      final offset0BeforeSwitch = tester
+          .state<ScrollableState>(
+            find.descendant(of: list0, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels;
+      expect(offset0BeforeSwitch, greaterThan(0));
+
+      setHostState(() => tabIndex = 1);
+      await tester.pumpAndSettle();
+
+      final list1 = find.byKey(const ValueKey('tab-1-list'));
+      await tester.drag(list1, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      final offset1BeforeTap = tester
+          .state<ScrollableState>(
+            find.descendant(of: list1, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels;
+      expect(offset1BeforeTap, greaterThan(0));
+
+      // 模拟 iOS 点击状态栏：仅当前可见的第二栏滚回顶部，非当前栏第一栏保持原位。
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.statusBar.name,
+        SystemChannels.statusBar.codec.encodeMethodCall(
+          const MethodCall('handleScrollToTop'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+
+      final offset1AfterTap = tester
+          .state<ScrollableState>(
+            find.descendant(of: list1, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels;
+      expect(offset1AfterTap, 0.0);
+
+      setHostState(() => tabIndex = 0);
+      await tester.pumpAndSettle();
+
+      final offset0AfterSwitchBack = tester
+          .state<ScrollableState>(
+            find.descendant(of: list0, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels;
+      expect(offset0AfterSwitchBack, offset0BeforeSwitch);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('DetailScaffold 传入自建 ScrollController 时同样支持 iOS 状态栏回顶', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    try {
+      await tester.pumpWidget(
+        _wrap(
+          DetailScaffold(
+            primaryScrollController: controller,
+            header: const ZhixinHeader(title: Text('详情'), showBack: true),
+            child: ListView.builder(
+              controller: controller,
+              itemCount: 40,
+              itemBuilder: (_, i) =>
+                  SizedBox(height: 60, child: Text('详情第 $i 项')),
+            ),
+          ),
+        ),
+      );
+
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0));
+
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.statusBar.name,
+        SystemChannels.statusBar.codec.encodeMethodCall(
+          const MethodCall('handleScrollToTop'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.offset, 0.0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('主栏大标题保持 w600 与 0 字距，左缘对齐内容区，滚动时列表从顶栏下穿底', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        TabScaffold(
+          header: const ZhixinHeader(nested: false, title: Text('现在')),
+          child: ListView.builder(
+            itemCount: 40,
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('第 $i 项')),
+          ),
+        ),
+      ),
+    );
+
+    final titleFinder = find.text('现在');
+    final initialTitleStyle = DefaultTextStyle.of(tester.element(titleFinder))
+        .style;
+    expect(initialTitleStyle.fontWeight, FontWeight.w600);
+    expect(initialTitleStyle.letterSpacing, 0);
+    expect(
+      tester.getTopLeft(titleFinder).dx,
+      closeTo(ZhixinSpace.pageInset, 0.5),
+    );
+
+    // 首项应落于悬浮顶栏下方，但列表本身铺满整个页面以穿过毛玻璃顶栏。
+    final headerRect = tester.getRect(find.byType(ZhixinHeader));
+    final listRect = tester.getRect(find.byType(ListView));
+    expect(listRect.top, 0.0);
+    expect(
+      tester.getTopLeft(find.text('第 0 项')).dy,
+      greaterThanOrEqualTo(headerRect.bottom - 0.5),
+    );
+
+    // 滚动到折叠过程及终点时字重保持 w600、字距保持 0，无跳变。
+    await tester.drag(find.byType(ListView), const Offset(0, -20));
+    await tester.pump();
+    final midTitleStyle = DefaultTextStyle.of(tester.element(titleFinder))
+        .style;
+    expect(midTitleStyle.fontWeight, FontWeight.w600);
+    expect(midTitleStyle.letterSpacing, 0);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    final collapsedTitleStyle = DefaultTextStyle.of(tester.element(titleFinder))
+        .style;
+    expect(collapsedTitleStyle.fontWeight, FontWeight.w600);
+    expect(collapsedTitleStyle.letterSpacing, 0);
+  });
+
+  testWidgets(
+    'ZhixinSwitch 在 iOS 端分流 CupertinoSwitch，Android 端保留 Material Switch',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await tester.pumpWidget(
+          _wrap(
+            ZhixinSwitch(
+              value: true,
+              onChange: (_) {},
+              label: const Text('开关'),
+            ),
+          ),
+        );
+        expect(find.byType(CupertinoSwitch), findsOneWidget);
+        expect(find.byType(Switch), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        await tester.pumpWidget(
+          _wrap(
+            ZhixinSwitch(
+              value: true,
+              onChange: (_) {},
+              label: const Text('开关'),
+            ),
+          ),
+        );
+        expect(find.byType(Switch), findsOneWidget);
+        expect(find.byType(CupertinoSwitch), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets('长按预览菜单使用主题圆角超椭圆与 w600 破坏性字重', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        ListView(
+          children: [
+            ZhixinInteractiveRow(
+              rowKey: const ValueKey('row-menu'),
+              previewTitle: '测试条目',
+              contextActions: [
+                ZhixinContextAction(
+                  label: '删除',
+                  destructive: true,
+                  onSelected: () {},
+                ),
+              ],
+              child: const ListTile(title: Text('测试条目')),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await tester.longPress(find.text('测试条目'));
+    await tester.pumpAndSettle();
+
+    final deleteText = tester.widget<Text>(find.text('删除'));
+    expect(deleteText.style?.fontWeight, FontWeight.w600);
+    final materials = tester.widgetList<Material>(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(Material)),
+    );
+    // 无 Dialog 外壳时直接从长按菜单根查找 Material。
+    final allMaterials = tester
+        .widgetList<Material>(find.byType(Material))
+        .where((m) => m.shape is RoundedSuperellipseBorder)
+        .toList();
+    expect(allMaterials, isNotEmpty);
+    expect(materials, isEmpty);
   });
 }

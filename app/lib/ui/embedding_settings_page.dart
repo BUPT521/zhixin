@@ -37,6 +37,7 @@ class EmbeddingSettingsPage extends StatefulWidget {
 
 class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   final _dim = TextEditingController(text: '1024');
+  final ScrollController _scroll = ScrollController();
 
   bool _enabled = false;
   String _provider = EmbeddingProvider.server.value;
@@ -91,6 +92,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   @override
   void dispose() {
     _dim.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -472,16 +474,21 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     final theme = context.zhixin;
     if (_loading) {
       return DetailScaffold(
+        primaryScrollController: _scroll,
         header: const ZhixinHeader(title: Text('语义索引'), showBack: true),
-        child: ListView(
-          padding: theme.space.pageInsets(),
-          children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+        child: Builder(
+          builder: (context) => ListView(
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
+            children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+          ),
         ),
       );
     }
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('语义索引'), showBack: true),
-      child: _content(context),
+      child: Builder(builder: (context) => _content(context)),
     );
   }
 
@@ -494,7 +501,8 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     final sendsText = source != EmbeddingProvider.local;
     final serverDimensions = _selectedServerModel?.dimensions;
     return ListView(
-      padding: theme.space.pageInsets(),
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context),
       children: [
         if (_loadFailed && _notice != null)
           InlineNotice(message: _notice!, onRetry: _retry),

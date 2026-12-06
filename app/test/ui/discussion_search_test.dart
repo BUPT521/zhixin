@@ -236,7 +236,7 @@ void main() {
 
     await openSearch(tester);
     await typeQuery(tester, '苹果');
-    await pumpUntil(tester, find.text('1/4'));
+    await pumpUntil(tester, find.text('第 1 处 / 共 4 处'));
 
     final hits = highlighted(tester);
     expect(hits, hasLength(1));
@@ -260,13 +260,13 @@ void main() {
     );
     await openSearch(tester);
     await typeQuery(tester, '苹果');
-    await pumpUntil(tester, find.text('1/4'));
+    await pumpUntil(tester, find.text('第 1 处 / 共 4 处'));
 
     final first = highlighted(tester).single.message;
 
     await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('2/4'), findsOneWidget);
+    expect(find.text('第 2 处 / 共 4 处'), findsOneWidget);
     final second = highlighted(tester);
     expect(second, hasLength(1));
     expect(second.single.message.content, '回答里也提到苹果。');
@@ -274,11 +274,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('3/4'), findsOneWidget);
+    expect(find.text('第 3 处 / 共 4 处'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('discussion-search-previous')));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('2/4'), findsOneWidget);
+    expect(find.text('第 2 处 / 共 4 处'), findsOneWidget);
     expect(highlighted(tester), hasLength(1));
     expect(highlighted(tester).single.message.id, second.single.message.id);
     expect(tester.takeException(), isNull);
@@ -331,7 +331,7 @@ void main() {
 
     await openSearch(tester);
     await typeQuery(tester, '最早这一条');
-    await pumpUntil(tester, find.text('1/1'));
+    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
     // 目标在屏幕外时，先建出定位键再滚到它：等它进入可见区域才带高亮。
     await pumpUntil(
       tester,
@@ -357,7 +357,7 @@ void main() {
 
     await openSearch(tester);
     await typeQuery(tester, '苹果');
-    await pumpUntil(tester, find.text('1/1'));
+    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
     expect(tester.takeException(), isNull);
   });
 
@@ -388,7 +388,7 @@ void main() {
 
     await openSearch(tester);
     await typeQuery(tester, '最早这条');
-    await pumpUntil(tester, find.text('1/1'));
+    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
     // 命中在最早一条：跳转会离开原来的位置。跳转要看消息载入之后的布局，等它真
     // 的滚开，不按固定时长猜；滚开之后再走一小段，让跳转停稳。
     await pumpUntilTrue(

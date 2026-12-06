@@ -174,7 +174,7 @@ void main() {
     // 切回来第一帧还是原来的记录与筛选：没有重新回到骨架，也没有丢检索条件。
     expect(find.byType(ListSkeleton), findsNothing);
     expect(record, findsOneWidget);
-    expect(find.text('未作答'), findsOneWidget);
+    expect(find.text('作答状态：未作答'), findsOneWidget);
     await settle(tester);
     expect(record, findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -205,13 +205,7 @@ void main() {
   testWidgets('设置页可以把外观固定为深色或浅色', (tester) async {
     await openApp(tester);
     await openMineEntry(tester, '设置');
-    await tester.scrollUntilVisible(
-      selectField<ThemeMode>('深浅色'),
-      260,
-      scrollable: settingsScrollable(),
-    );
-    await tester.ensureVisible(selectField<ThemeMode>('深浅色'));
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, selectField<ThemeMode>('深浅色'));
     expect(select<ThemeMode>('深浅色'), findsOneWidget);
 
     await tester.tap(selectField<ThemeMode>('深浅色'));
@@ -224,8 +218,7 @@ void main() {
     );
     await preview(tester, 'settings-dark');
 
-    await tester.ensureVisible(selectField<ThemeMode>('深浅色'));
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, selectField<ThemeMode>('深浅色'));
     await tester.tap(selectField<ThemeMode>('深浅色'));
     await settle(tester);
     await tester.tap(find.text('浅色').last);
@@ -241,12 +234,7 @@ void main() {
   testWidgets('设置页的主题色一行六个色块，点一下立即换色', (tester) async {
     await openApp(tester);
     await openMineEntry(tester, '设置');
-    await tester.scrollUntilVisible(
-      find.bySemanticsLabel('蓝主题色'),
-      260,
-      scrollable: settingsScrollable(),
-    );
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, find.bySemanticsLabel('蓝主题色'));
 
     // 六个色块都在，当前选中蓝色。
     for (final accent in ZhixinAccent.values) {
@@ -397,13 +385,10 @@ void main() {
         );
         await settle(tester);
         await openMineEntry(tester, '设置');
-        await tester.scrollUntilVisible(
+        await scrollSettingsTo(
+          tester,
           find.bySemanticsLabel('${accent.label}主题色'),
-          260,
-          scrollable: settingsScrollable(),
         );
-        await tester.ensureVisible(find.bySemanticsLabel('${accent.label}主题色'));
-        await tester.pumpAndSettle();
         await tester.tap(find.bySemanticsLabel('${accent.label}主题色'));
         await settle(tester);
 

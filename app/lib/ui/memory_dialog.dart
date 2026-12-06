@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
@@ -12,6 +11,7 @@ import '../domain/models/memory_draft.dart' show memoryContentLimit;
 import 'date_time_dialogs.dart';
 import 'format.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_form.dart';
 import 'zhixin_select.dart';
 
 /// 记忆编辑框返回的草稿：类型、正文与有效期。
@@ -123,7 +123,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
       return;
     }
     // 写入上限与工具写入、表的 CHECK 使用同一个常量；超过时不截半句，直接
-    // 拒绝并说明怎么办（ADR-0051 决定第 6 条）。
+    // 拒绝并说明怎么办（ADR-0051 决定第 6 条）。字段问题写在内容字段下方。
     if (content.runes.length > memoryContentLimit) {
       setState(() => _contentError = '一条记忆最多 $memoryContentLimit 字，长内容请拆成几条。');
       return;
@@ -160,15 +160,14 @@ class _MemoryDialogState extends State<MemoryDialog> {
             control: .managed(
               controller: _content,
               onChange: (_) {
-                if (_contentError != null) {
-                  setState(() => _contentError = null);
-                }
+                setState(() => _contentError = null);
                 _scheduleSimilar();
               },
             ),
             minLines: 2,
             maxLines: 4,
             label: const Text('内容'),
+            error: _contentError == null ? null : Text(_contentError!),
           ),
           if (_similar.isNotEmpty) ...[
             SizedBox(height: theme.space.sm),
@@ -205,51 +204,17 @@ class _MemoryDialogState extends State<MemoryDialog> {
                 ),
               ),
           ],
-          if (_contentError != null)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.xs),
-              child: Text(
-                _contentError!,
-                style: theme.text.bodySmall.copyWith(color: theme.colors.error),
-              ),
-            ),
           SizedBox(height: theme.space.gap),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '有效期',
-                style: theme.text.labelMedium.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-              SizedBox(height: theme.space.xs),
-              Wrap(
-                spacing: theme.space.xs,
-                runSpacing: theme.space.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  forui.FButton(
-                    variant: forui.FButtonVariant.outline,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _pickUntil,
-                    prefix: const Icon(FLucideIcons.calendarDays, size: 16),
-                    child: Text(
-                      _until == null ? '长期有效' : '有效至 ${dateText(_until)}',
-                    ),
-                  ),
-                  if (_until != null)
-                    forui.FButton(
-                      variant: forui.FButtonVariant.ghost,
-                      size: forui.FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => setState(() => _until = null),
-                      child: const Text('改回长期'),
-                    ),
-                ],
-              ),
-            ],
+          // 有效期与截止日期共用同一套日期字段写法：没选时是长期有效，选过之后
+          // 回显日期，可以改回长期。
+          ZhixinDateField(
+            label: '有效期',
+            text: _until == null ? '长期有效' : '有效至 ${dateText(_until)}',
+            onPressed: _pickUntil,
+            onCleared: _until == null
+                ? null
+                : () => setState(() => _until = null),
+            clearLabel: '改回长期',
           ),
         ],
       ),

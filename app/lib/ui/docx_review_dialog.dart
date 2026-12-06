@@ -37,11 +37,23 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
     text: p.basenameWithoutExtension(widget.document.fileName),
   );
   GoalChoice _goal = GoalChoice.unassigned;
+  String? _titleError;
 
   @override
   void dispose() {
     _title.dispose();
     super.dispose();
+  }
+
+  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方，
+  /// 对话框不关闭。
+  void _save() {
+    final title = _title.text.trim();
+    setState(() {
+      _titleError = title.isEmpty ? '先写一个材料名称再保存。' : null;
+    });
+    if (_titleError != null) return;
+    Navigator.of(context).pop((title: title, goalId: _goal.goalId));
   }
 
   @override
@@ -59,9 +71,10 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
           forui.FTextField(
             control: .managed(
               controller: _title,
-              onChange: (_) => setState(() {}),
+              onChange: (_) => setState(() => _titleError = null),
             ),
             label: const Text('材料名称'),
+            error: _titleError == null ? null : Text(_titleError!),
           ),
           if (widget.goals.isNotEmpty) ...[
             SizedBox(height: theme.space.gap),
@@ -82,17 +95,25 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
               itemCount: sections.length,
               itemBuilder: (context, index) {
                 final section = sections[index];
-                return ExpansionTile(
-                  key: PageStorageKey(section.pageNo),
-                  tilePadding: EdgeInsets.zero,
-                  title: Text(
-                    '${materialPosition(section.pageNo, isDocx: true)}'
-                    '${section.label == null ? '' : ' · ${section.label}'}',
+                // 片段预览默认展开，导入前能直接看到每一段的正文；页内折叠区
+                // 与学习页、嵌入设置页共用 forui.FAccordion。
+                return forui.FAccordion(
+                  style: const .delta(
+                    titlePadding: .value(EdgeInsets.symmetric(vertical: 4)),
+                    childPadding: .value(EdgeInsets.only(bottom: 4)),
+                    dividerStyle: .delta(color: Colors.transparent),
                   ),
                   children: [
-                    SelectableText(
-                      section.content,
-                      key: const PageStorageKey('word-preview-text'),
+                    forui.FAccordionItem(
+                      initiallyExpanded: true,
+                      title: Text(
+                        '${materialPosition(section.pageNo, isDocx: true)}'
+                        '${section.label == null ? '' : ' · ${section.label}'}',
+                      ),
+                      child: SelectableText(
+                        section.content,
+                        key: const PageStorageKey('word-preview-text'),
+                      ),
                     ),
                   ],
                 );
@@ -105,11 +126,7 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
         cancelZhixinButton(context),
         forui.FButton(
           mainAxisSize: MainAxisSize.min,
-          onPress: _title.text.trim().isEmpty
-              ? null
-              : () =>
-                    Navigator.of(context)
-                        .pop((title: _title.text.trim(), goalId: _goal.goalId)),
+          onPress: _save,
           child: const Text('保存材料'),
         ),
       ],

@@ -837,6 +837,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(_shown(tester, '第二栏'), isTrue);
   });
+
+  testWidgets('隐藏栏里的同名共享元素不参与转场', (tester) async {
+    // 底栏几栏同时挂载，“继续上次”卡片与记录列表里的同一条记录会给出同名
+    // Hero 标签；只有当前可见栏参与转场，隐藏栏的同名标签不能进入 Hero 查找，
+    // 否则从底栏推入任何页面都会断言同名的 Hero 出现多次。
+    Widget stack(int index) => _host(
+      TabSlideStack(
+        index: index,
+        children: const [
+          _HeroTab(label: '当前栏'),
+          _HeroTab(label: '隐藏栏'),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(stack(0));
+    await tester.pumpAndSettle();
+    expect(find.text('当前栏'), findsOneWidget);
+    expect(find.text('隐藏栏'), findsNothing);
+
+    await tester.tap(find.text('打开第二页'));
+    await tester.pumpAndSettle();
+    expect(find.text('目标页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 回到页面栈再换到另一栏，推入页面时由这一栏的共享元素参与配对。
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(stack(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开第二页'));
+    await tester.pumpAndSettle();
+    expect(find.text('目标页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 /// 划动切栏的宿主：页面栈自己不知道要切到哪一栏，由父层按 [TabSlideStack.onSwipe]
@@ -932,5 +967,35 @@ class _CounterState extends State<_Counter> {
   Widget build(BuildContext context) => GestureDetector(
     onTap: () => setState(() => _count++),
     child: Text('$_count'),
+  );
+}
+
+/// 一栏里带共享元素与打开按钮的探针：两栏用同一个 Hero 标签，模拟“继续上次”
+/// 卡片与记录列表里的同一条记录。
+class _HeroTab extends StatelessWidget {
+  const _HeroTab({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Hero(tag: 'shared-hero', child: Text(label)),
+        TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(
+                body: Center(
+                  child: Hero(tag: 'shared-hero', child: Text('目标页')),
+                ),
+              ),
+            ),
+          ),
+          child: const Text('打开第二页'),
+        ),
+      ],
+    ),
   );
 }

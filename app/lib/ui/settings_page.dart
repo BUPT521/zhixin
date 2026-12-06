@@ -49,6 +49,8 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 每段操作的结果与首读失败的说明；呈现交给 [ResultNotice]。
   final SettingsNotices _notices = SettingsNotices();
 
+  final ScrollController _scroll = ScrollController();
+
   AccountSnapshot? _account;
   bool? _developerMode;
 
@@ -114,6 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _notices.removeListener(_onNoticesChanged);
     _notices.dispose();
     _form.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -507,16 +510,20 @@ class _SettingsPageState extends State<SettingsPage> {
             _loading ||
             (loading && !_prewarmed && _notices.loadFailure == null);
         return DetailScaffold(
+          primaryScrollController: _scroll,
           header: const ZhixinHeader(title: Text('设置'), showBack: true),
-          child: FadeIn(
-            trigger: waiting,
-            playOnInit: false,
-            child: waiting
-                ? ListView(
-                    padding: theme.space.pageInsets(),
-                    children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                  )
-                : _content(context, settings),
+          child: Builder(
+            builder: (context) => FadeIn(
+              trigger: waiting,
+              playOnInit: false,
+              child: waiting
+                  ? ListView(
+                      controller: _scroll,
+                      padding: theme.space.scrollInsets(context),
+                      children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+                    )
+                  : _content(context, settings),
+            ),
           ),
         );
       },
@@ -643,7 +650,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final cutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
     final systemCamera = settings?.useSystemCamera ?? false;
     return ListView(
-      padding: theme.space.pageInsets(),
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context),
       children: [
         if (_notices.loadFailure != null)
           InlineNotice(message: _notices.loadFailure!, onRetry: _retry),

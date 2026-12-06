@@ -34,6 +34,7 @@ import 'zhixin_dialog.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 import 'zhixin_select.dart';
 import 'zhixin_sheet.dart';
@@ -109,11 +110,21 @@ class _DataVersionPageState extends State<DataVersionPage>
   /// 提交历史的定位点：恢复、撤销或导入之后把新增的提交带回视野。
   final _historyKey = GlobalKey();
 
+  /// 页面内容的滚动控制器：交给标题栏接入状态栏点击回顶；首读骨架与内容
+  /// 共用它，读完原位换内容时停在同一处。
+  final ScrollController _scroll = ScrollController();
+
   /// 下一次整屏结果到达时把提交历史滚进视野；写入追加提交之后置位。
   bool _revealHistory = false;
 
   void _update(VoidCallback fn) {
     if (mounted) setState(fn);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   @override
@@ -279,6 +290,7 @@ class _DataVersionPageState extends State<DataVersionPage>
   @override
   Widget build(BuildContext context) {
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('数据版本'), showBack: true),
       child: LiveView<DataVersionOverview>(
         stream: _stream,

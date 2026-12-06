@@ -28,8 +28,8 @@ import 'navigation.dart';
 import 'question_capture_button.dart';
 import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_chip.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
@@ -360,20 +360,13 @@ class _RecordsPageState extends State<RecordsPage>
     await open(questionId);
   }
 
-  /// 记录页顶上的搜索入口：学习记录进记录查找页，材料页签上换成同一位置的
-  /// 就地查找框，由材料列表自己提供。
+  /// 打开学习记录的搜索页。
   Future<void> _openSearch() {
     return openRecordsSearch(
       context,
       onOpenLearning: _openLearning,
       onOpenDiscussion: _openDiscussion,
     );
-  }
-
-  /// 材料查找的词变了：记录页跟着重建，搜索框的清除按钮跟着出现或收起。
-  void _onMaterialQueryChanged() {
-    if (!mounted) return;
-    setState(() {});
   }
 
   /// 这一条记录在排序键上的位置：`updated_at` 用库里的同一格式写成文本。
@@ -475,18 +468,11 @@ class _RecordsPageState extends State<RecordsPage>
         // 两个页签共用一条搜索入口：学习记录点开记录查找页，材料页签换成同一
         // 位置的就地查找框，由材料列表自己给出。
         searchField: learning || _materialsKey.currentState == null
-            ? forui.FTextField(
+            ? ZhixinSearchField(
                 key: const ValueKey('records-search-entry'),
-                control: .managed(controller: _searchHint),
+                controller: _searchHint,
                 readOnly: true,
                 onTap: _openSearch,
-                prefixBuilder: (context, style, variants) =>
-                    forui.FTextField.prefixIconBuilder(
-                      context,
-                      style,
-                      variants,
-                      const Icon(FLucideIcons.search, size: 16),
-                    ),
                 hint: '搜索讨论、题目或材料原文',
               )
             : KeyedSubtree(
@@ -525,10 +511,7 @@ class _RecordsPageState extends State<RecordsPage>
           children: [
             _learningRecords(theme),
             if (_visited.contains(RecordsTab.materials))
-              MaterialList(
-                key: _materialsKey,
-                onQueryChanged: _onMaterialQueryChanged,
-              )
+              MaterialList(key: _materialsKey)
             else
               const SizedBox.shrink(),
           ],
@@ -553,92 +536,99 @@ class _RecordsPageState extends State<RecordsPage>
     _reload();
   }
 
-  /// 筛选只占一行：作答状态的下拉放在最前，目标归属的选项跟在后面横向滚动。
+  /// 筛选只占一行：作答状态与目标归属两枚筛选按钮，放不下时换行。
+  ///
+  /// 两枚按钮统一用 [ZhixinFilterMenu]：图标 + “标签：当前值” + 下箭头，不是
+  /// 默认值时改用次色底。原来作答状态用下拉、归属用一排横向滚动的芯片，两种
+  /// 控件混在一行里，滚动之后还看不出哪几项在生效。
   Widget _filterBar(ZhixinTheme theme) {
-    final answerActive = _answerFilter != null;
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(
-          theme.space.page,
-          theme.space.xs,
-          theme.space.sm,
-          theme.space.xs,
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        theme.space.page,
+        theme.space.xs,
+        theme.space.page,
+        0,
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(
+          spacing: theme.space.xs,
+          runSpacing: theme.space.xs,
+          children: [_answerFilterMenu(), _goalFilterMenu()],
         ),
-        child: Row(
-          children: [
-            ZhixinMenu(
-              key: const ValueKey('records-answer-filter'),
-              semanticsLabel: '筛选作答状态',
-              menuAnchor: AlignmentDirectional.topStart,
-              childAnchor: AlignmentDirectional.bottomStart,
-              items: [
-                ZhixinMenuItem(
-                  label: '全部记录',
-                  selected: _answerFilter == null,
-                  onSelected: () => _setAnswerFilter(null),
-                ),
-                for (final status in _answerFilters)
-                  ZhixinMenuItem(
-                    label: statusLabel(status),
-                    selected: _answerFilter == status,
-                    onSelected: () => _setAnswerFilter(status),
-                  ),
-              ],
-              triggerBuilder: (context, controller) => forui.FButton(
-                variant: answerActive
-                    ? forui.FButtonVariant.secondary
-                    : forui.FButtonVariant.outline,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                // 与右边“全部”“无归属”的芯片同一套圆角，整条筛选的边框一致。
-                style: chipButtonStyle(context),
-                onPress: controller.toggle,
-                suffix: const Icon(FLucideIcons.chevronDown),
-                child: Text(
-                  answerActive ? statusLabel(_answerFilter!) : '作答状态',
-                ),
-              ),
-            ),
-            Container(
-              width: 1,
-              height: 24,
-              margin: EdgeInsets.symmetric(horizontal: theme.space.sm),
-              color: theme.colors.outlineVariant,
-            ),
-            Padding(
-              padding: EdgeInsets.only(right: theme.space.tight),
-              child: ZhixinChip(
-                label: '全部',
-                size: forui.FButtonSizeVariant.sm,
-                selected: _goalFilter == null && !_unassignedOnly,
-                onPressed: () => _setGoalFilter(),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(right: theme.space.tight),
-              child: ZhixinChip(
-                label: '无归属',
-                size: forui.FButtonSizeVariant.sm,
-                selected: _unassignedOnly,
-                onPressed: () => _setGoalFilter(unassigned: true),
-              ),
-            ),
-            for (final goal in _goals)
-              Padding(
-                padding: EdgeInsets.only(right: theme.space.tight),
-                child: ZhixinChip(
-                  label: goal.title,
-                  size: forui.FButtonSizeVariant.sm,
-                  icon: FLucideIcons.flag,
-                  selected: !_unassignedOnly && _goalFilter == goal.id,
-                  onPressed: () => _setGoalFilter(goalId: goal.id),
-                ),
+      ),
+    );
+  }
+
+  /// 作答状态筛选：全部记录与四种状态，按最近一次作答的判定筛。
+  Widget _answerFilterMenu() {
+    return ZhixinFilterMenu<String?>(
+      key: const ValueKey('records-answer-filter'),
+      semanticsLabel: '筛选作答状态',
+      label: '作答状态',
+      valueLabel: _answerFilter == null ? '全部' : statusLabel(_answerFilter!),
+      icon: FLucideIcons.listChecks,
+      active: _answerFilter != null,
+      sections: [
+        ZhixinFilterSection(
+          title: '筛选作答状态',
+          description: '按最近一次作答的判定筛选学习记录；讨论没有作答状态。',
+          options: [
+            const ZhixinFilterOption<String?>(value: null, label: '全部记录'),
+            for (final status in _answerFilters)
+              ZhixinFilterOption<String?>(
+                value: status,
+                label: statusLabel(status),
               ),
           ],
         ),
-      ),
+      ],
+      isSelected: (status) => _answerFilter == status,
+      onSelected: (status) {
+        if (_answerFilter == status) return;
+        _setAnswerFilter(status);
+      },
+    );
+  }
+
+  /// 目标归属筛选：全部、无归属与每个目标；空串表示“无归属”。
+  Widget _goalFilterMenu() {
+    final value = _unassignedOnly ? '' : _goalFilter;
+    final valueLabel = _unassignedOnly
+        ? '无归属'
+        : _goalFilter == null
+        ? '全部'
+        : _goalLabel(_goalFilter);
+    return ZhixinFilterMenu<String?>(
+      key: const ValueKey('records-goal-filter'),
+      semanticsLabel: '筛选目标归属',
+      label: '目标归属',
+      valueLabel: valueLabel,
+      icon: FLucideIcons.flag,
+      active: _goalFilter != null || _unassignedOnly,
+      sections: [
+        ZhixinFilterSection(
+          title: '目标归属',
+          description: '按学习记录所属的目标筛选；没有归属的记录归在“无归属”。',
+          options: [
+            const ZhixinFilterOption<String?>(value: null, label: '全部'),
+            const ZhixinFilterOption<String?>(value: '', label: '无归属'),
+            for (final goal in _goals)
+              ZhixinFilterOption<String?>(value: goal.id, label: goal.title),
+          ],
+        ),
+      ],
+      isSelected: (option) => option == value,
+      onSelected: (option) {
+        if (option == value) return;
+        if (option == null) {
+          _setGoalFilter();
+        } else if (option.isEmpty) {
+          _setGoalFilter(unassigned: true);
+        } else {
+          _setGoalFilter(goalId: option);
+        }
+      },
     );
   }
 
@@ -697,6 +687,9 @@ class _RecordsPageState extends State<RecordsPage>
                                 rows: 3,
                                 padding: theme.space.pageInsets(
                                   top: theme.space.xs,
+                                  bottom:
+                                      theme.space.xl +
+                                      MediaQuery.paddingOf(context).bottom,
                                 ),
                               ),
                             )
@@ -704,6 +697,9 @@ class _RecordsPageState extends State<RecordsPage>
                           ? SingleChildScrollView(
                               padding: theme.space.pageInsets(
                                 top: theme.space.xs,
+                                bottom:
+                                    theme.space.xl +
+                                    MediaQuery.paddingOf(context).bottom,
                               ),
                               child: EmptyCard(
                                 icon: _filtered
@@ -764,51 +760,46 @@ class _RecordsPageState extends State<RecordsPage>
     final entries = <Object>[
       for (final entry in groups.entries) ...[entry.key, ...entry.value],
     ];
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        theme.space.xs,
-        theme.space.page,
-        theme.space.xl + MediaQuery.paddingOf(context).bottom,
-      ),
-      itemCount: entries.length + (_hasMore ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index == entries.length) {
-          // 列表末尾这一项建出来，说明已经滚到离底部一屏以内，自动接着读。
-          _scheduleLoadMore();
-          return LoadMoreFooter(
-            label: '读取更早的记录',
-            loading: _loadingMore,
-            onPressed: _loadMore,
-          );
-        }
-        return switch (entries[index]) {
-          final String heading => Padding(
-            padding: EdgeInsets.only(
-              top: theme.space.md,
-              bottom: theme.space.xs,
-              left: 2,
-            ),
-            child: Text(
-              heading,
-              style: theme.text.labelLarge.copyWith(
-                color: theme.colors.onSurfaceVariant,
+    return AutoLoadMore(
+      enabled: _hasMore && !_loadingMore,
+      onLoadMore: _loadMore,
+      child: ListView.builder(
+        padding: EdgeInsets.fromLTRB(
+          theme.space.page,
+          theme.space.xs,
+          theme.space.page,
+          theme.space.xl + MediaQuery.paddingOf(context).bottom,
+        ),
+        itemCount: entries.length + (_hasMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index == entries.length) {
+            // 自动读下一页由 AutoLoadMore 负责，这里保留按钮作为失败后的兜底。
+            return LoadMoreFooter(
+              label: '读取更早的记录',
+              loading: _loadingMore,
+              onPressed: _loadMore,
+            );
+          }
+          return switch (entries[index]) {
+            final String heading => Padding(
+              padding: EdgeInsets.only(
+                top: theme.space.md,
+                bottom: theme.space.xs,
+                left: 2,
+              ),
+              child: Text(
+                heading,
+                style: theme.text.labelLarge.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
-          final ConversationRecord record => _recordTile(theme, record),
-          _ => const SizedBox.shrink(),
-        };
-      },
+            final ConversationRecord record => _recordTile(theme, record),
+            _ => const SizedBox.shrink(),
+          };
+        },
+      ),
     );
-  }
-
-  /// 滚到列表末尾时自动读下一页；按钮留着，读取失败时可以再点一次。
-  void _scheduleLoadMore() {
-    if (!_hasMore || _loadingMore) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadMore();
-    });
   }
 
   Future<void> _changeGoal(ConversationRecord record) async {
@@ -975,7 +966,10 @@ class _RecordsPageState extends State<RecordsPage>
                 ? TagTone.accent
                 : TagTone.muted,
           ),
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: ZhixinHero(
+            tag: ZhixinHeroTags.continueEntry(record.id),
+            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

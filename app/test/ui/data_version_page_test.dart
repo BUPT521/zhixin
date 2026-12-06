@@ -97,7 +97,12 @@ void main() {
       .first;
 
   Future<void> scrollTo(WidgetTester tester, Finder finder) async {
-    await tester.scrollUntilVisible(finder, 300, scrollable: pageScrollable());
+    final scrollable = pageScrollable();
+    for (var step = 0; step < 50 && finder.evaluate().isEmpty; step++) {
+      await tester.drag(scrollable, const Offset(0, -300));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await Scrollable.ensureVisible(tester.element(finder), alignment: 0.4);
     await settle(tester);
   }
 
@@ -160,6 +165,8 @@ void main() {
     expect(find.textContaining('conversation'), findsNothing);
     expect(find.textContaining('title'), findsNothing);
 
+    // 静态入口成组之后整节更高，先把这一行的动作滚进视野再点。
+    await scrollTo(tester, find.text('保留本机修改'));
     await tester.tap(find.text('保留本机修改'));
     await settle(tester);
 
@@ -183,6 +190,7 @@ void main() {
     expect(find.textContaining('conversation'), findsNothing);
 
     // 没有可以写回的本机值：确认之后把这条说明删掉。
+    await scrollTo(tester, find.text('知道了'));
     await tester.tap(find.text('知道了'));
     await settle(tester);
     expect(page.stub!.dismissedConflictId, 8);
@@ -470,12 +478,7 @@ void main() {
     await settle(tester);
 
     // 撤销提交是 HEAD：标签说“撤销”，菜单给的是“重做”，不再按普通撤销处理。
-    await tester.scrollUntilVisible(
-      find.text('撤销（HEAD）'),
-      300,
-      scrollable: pageScrollable(),
-    );
-    await settle(tester);
+    await scrollTo(tester, find.text('撤销（HEAD）'));
     expect(find.text('撤销（HEAD）'), findsOneWidget);
     final undoCommitTile = find.ancestor(
       of: find.text('撤销（HEAD）'),
@@ -510,12 +513,7 @@ void main() {
     expect(content!.single['content'], '改过的内容');
     // 重做提交按层数显示“重做”，原来那次写入重新可以撤销。
     expect(find.text('重做（HEAD）'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('写入').first,
-      300,
-      scrollable: pageScrollable(),
-    );
-    await settle(tester);
+    await scrollTo(tester, find.text('写入').first);
     final writeTile = find.ancestor(
       of: find.text('写入').first,
       matching: find.byType(forui.FTile),

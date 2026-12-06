@@ -13,7 +13,6 @@ import '../domain/models/material.dart';
 import 'failure_feedback.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_icon_button.dart';
 import 'zhixin_sheet.dart';
 import 'zhixin_toast.dart';
 
@@ -72,7 +71,7 @@ Future<MaterialSelection?> showMaterialPicker(
   }
   final material = await showZhixinSheet<Material>(
     context: context,
-    title: '这次依据哪份材料',
+    title: '查找材料',
     builder: (_) => MaterialPicker(
       materials: materials,
       initialMaterialId: initialMaterialId,
@@ -273,77 +272,60 @@ class _MaterialPickerState extends State<MaterialPicker> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        forui.FTextField(
+        ZhixinSearchField(
           key: const ValueKey('material-picker-search'),
-          control: .managed(
-            controller: _query,
-            onChange: (value) => _onChanged(value.text),
-          ),
-          textInputAction: TextInputAction.search,
-          onSubmit: _search,
+          controller: _query,
           hint: '按标题、来源或页标签查找材料',
-          prefixBuilder: (context, style, variants) =>
-              forui.FTextField.prefixIconBuilder(
-                context,
-                style,
-                variants,
-                const Icon(FLucideIcons.search, size: 16),
-              ),
-          suffixBuilder: (_, style, _) => _query.text.isEmpty
-              ? const SizedBox.shrink()
-              : ZhixinIconButton(
-                  tooltip: '清除查询',
-                  onPressed: _clear,
-                  icon: FLucideIcons.x,
-                  size: forui.FButtonSizeVariant.sm,
-                  style: style.clearButtonStyle,
-                ),
+          onChanged: _onChanged,
+          onSubmitted: _search,
+          onCleared: () => _search(''),
         ),
         SizedBox(height: theme.space.gap),
-        if (_matches.isLoading) const forui.FProgress(),
+        // 已有结果时换关键词才用线性进度条；首查由下面的骨架占位。
+        if (_matches.isLoading && _matches.page != null)
+          const forui.FProgress(),
         if (_notice != null) InlineNotice(message: _notice!),
         Flexible(
-          child: ListView(
-            shrinkWrap: true,
-            padding: EdgeInsets.zero,
-            children: searching
-                ? _searchRows(theme)
-                : [
-                    for (
-                      var index = 0;
-                      index < widget.materials.length;
-                      index++
-                    ) ...[
-                      if (index > 0) SizedBox(height: theme.space.sm),
-                      _materialTile(
-                        theme,
-                        widget.materials[index],
-                        selected:
-                            widget.materials[index].id ==
-                            widget.initialMaterialId,
-                      ),
+          child: AutoLoadMore(
+            enabled: _matches.canLoadMore,
+            onLoadMore: _loadMore,
+            child: ListView(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              children: searching
+                  ? _searchRows(theme)
+                  : [
+                      for (
+                        var index = 0;
+                        index < widget.materials.length;
+                        index++
+                      ) ...[
+                        if (index > 0) SizedBox(height: theme.space.sm),
+                        _materialTile(
+                          theme,
+                          widget.materials[index],
+                          selected:
+                              widget.materials[index].id ==
+                              widget.initialMaterialId,
+                        ),
+                      ],
                     ],
-                  ],
+            ),
           ),
         ),
       ],
     );
   }
 
-  /// 查找结果的几行：读取失败时不留占位，说明已经在上方；没有查询、没有命中
-  /// 与有命中各一种状态。
+  /// 查找结果的几行：读取失败时不留占位，说明已经在上方；没有查询、正在首查、
+  /// 没有命中与有命中各一种状态。
   List<Widget> _searchRows(ZhixinTheme theme) {
     // 首查失败会清空这一页；这里若仍按“正在查找”占位，失败说明下面会一直挂着
     // 一句永远不会消失的读取中。
     if (_matches.isFailed) return const [];
     final page = _matches.page;
     if (page == null) {
-      return [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: theme.space.lg),
-          child: Center(child: Text('正在查找…', style: theme.text.bodySmall)),
-        ),
-      ];
+      return [const ListSkeleton(rows: 3)];
     }
     if (page.isEmpty) {
       return [
@@ -391,9 +373,16 @@ class _MaterialPickerState extends State<MaterialPicker> {
         '${material.kindLabel} · ${material.pageCount} '
         '${material.isDocx ? '个片段' : '页'}'
         '${material.sourceRef == null ? '' : ' · ${material.sourceRef}'}';
+    final title = Text(material.title);
     return forui.FTile(
       prefix: Icon(selected ? FLucideIcons.circleDot : FLucideIcons.bookOpen),
-      title: Text(material.title),
+      // 查找命中与材料列表共用同一个标题 tag：从选择器点开材料时标题能接上。
+      title: match == null
+          ? title
+          : ZhixinHero(
+              tag: ZhixinHeroTags.materialTitle(material.id),
+              child: title,
+            ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

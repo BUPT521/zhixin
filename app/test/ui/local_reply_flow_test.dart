@@ -149,13 +149,14 @@ void main() {
     await waitFor(tester, find.text('登录后使用模型'));
     expect(find.text('本地规则'), findsOneWidget);
 
-    // 首页的记录卡也会显示这个问题；这里只看讨论页里的用户消息只有一条。
+    // 首页的记录卡也会显示这个问题；讨论标题栏也会显示首条消息，这里只看
+    // 讨论页里有没有这条用户消息。
     expect(
       find.descendant(
         of: find.byType(DiscussionChat),
         matching: find.text('解方程 3x+2=8，求 x'),
       ),
-      findsOneWidget,
+      findsWidgets,
     );
   });
 }

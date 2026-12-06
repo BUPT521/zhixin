@@ -3,8 +3,6 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-
 import '../ai/llm_client.dart';
 import '../app_scope.dart';
 import '../application/answer_outcome.dart';
@@ -12,41 +10,25 @@ import '../application/buddy_actions.dart';
 import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
 import '../domain/models/chat_message.dart';
-import '../domain/models/conversation.dart';
 import '../domain/models/material.dart' show Citation;
-import '../domain/models/study.dart';
 import '../domain/rules/notices.dart';
 import 'answer_notice.dart';
 import 'buddy_flows.dart';
 import 'buddy_timeline.dart';
-import 'capture_entry.dart';
-import 'discussion_activity.dart';
-import 'discussion_attachments.dart';
-import 'discussion_card_actions.dart';
+import 'discussion_composer.dart';
+import 'discussion_controller.dart';
+import 'discussion_header.dart';
 import 'discussion_search.dart';
-import 'discussion_search_controller.dart';
-import 'discussion_stream.dart';
-import 'failure_feedback.dart';
-import 'goal_picker.dart';
 import 'live_view.dart';
-import 'material_picker.dart';
 import 'navigation.dart';
-import 'study_plan_setup.dart';
-import 'voice_input_button.dart';
+import 'theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
 
-part 'discussion_chat_actions.dart';
-part 'discussion_chat_sections.dart';
-
-/// 同一条讨论的聊天区：文字或图片发起、继续、接受下一步、选择归属。
+/// 同一条讨论的聊天页：文字或图片发起、继续、接受下一步、选择归属。
 ///
 /// 调用方必须给出 `conversationId` 或把 `startNew` 设为 true，不存在第三种状态，
-/// 因此打开页面时不会悄悄接上别的讨论。
+/// 因此打开页面时不会悄悄接上别的讨论。状态与业务流由 [DiscussionController] 管理，
+/// 视图层只负责滚动协调与组件装配。
 class DiscussionChat extends StatefulWidget {
   const DiscussionChat({
     super.key,
@@ -71,234 +53,124 @@ class DiscussionChat extends StatefulWidget {
   final String emptyHint;
 
   @override
-  State<DiscussionChat> createState() => DiscussionChatState();
+  State<DiscussionChat> createState() => _DiscussionChatState();
 }
 
-class DiscussionChatState extends State<DiscussionChat> {
-  final TextEditingController _input = TextEditingController();
+class _DiscussionChatState extends State<DiscussionChat> {
   final ScrollController _scroll = ScrollController();
-
-  /// 讨论内查找：查询、命中与当前一处由这一个控制器管。
-  late final DiscussionSearch _search = DiscussionSearch(
-    input: TextEditingController(),
-    focus: FocusNode(),
-    onChanged: _onSearchChanged,
-    onReveal: _revealSearchHit,
-    isMounted: () => mounted,
-    conversationId: () => _conversationId,
-    loadMessages: (id) =>
-        AppScope.of(context).chat.discussion.messagesForSearch(id),
-    describeError: (error, stack) => describeFailure(
-      context,
-      error,
-      stack,
-      action: '在讨论里查找',
-      kind: 'discussion_search',
-      kept: '讨论与已经显示的消息没有改动',
-      next: '可以再试一次，也可以继续聊天',
-    ),
-    onMessagesLoaded: (messages) => setState(() => _olderMessages = messages),
-  );
-
-  /// 当前命中那一处消息的定位键；跳转靠它滚动到屏幕外的那一条。
   final Map<String, GlobalKey> _messageKeys = {};
+  final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
 
-  /// 流式回答的正文缓冲、生成标志与这一次的取消信号。
-  final DiscussionStream _reply = DiscussionStream();
-
-  String? _conversationId;
-
-  /// 这条讨论的一屏订阅；记录、消息、归属、建议与记忆卡片都从它读
-  /// （ADR-0014），写入之后由数据层重读，页面不再自己 `_load()`。
-  Stream<ConversationView>? _stream;
-
-  ConversationView? _view;
-
-  /// 按“读取较早讨论”读出来的更早几页，从旧到新排列。
-  ///
-  /// 第一页由订阅给出，这几页由页面按需读取之后作为输入交给订阅，整屏读法
-  /// 把两者按编号去重合并；建议、记忆卡片与回执也随之覆盖已经翻到的部分。
-  List<ChatMessage> _olderMessages = const [];
-
-  /// 发送流程已经拿到、但订阅还没有回填的消息；按编号去重之后补在最后。
-  List<ChatMessage> _draftMessages = const [];
-
-  /// 首读失败时不再显示骨架屏，改为直接显示可输入的空页面并提示原因。
-  bool _readFailed = false;
-
-  /// 输入区待发送的图片与取图状态。
-  late final DiscussionAttachments _attachments = DiscussionAttachments(
-    onChanged: _onAttachmentsChanged,
+  late final DiscussionController _controller = DiscussionController(
+    onSubmitted: widget.onSubmitted,
+    isNearBottom: () => _isNearBottom,
+    currentScrollOffset: () => _scroll.hasClients ? _scroll.position.pixels : 0,
+    onJumpToEnd: _jumpToEnd,
+    onJumpToBottomImmediate: _jumpToBottomImmediate,
+    onJumpToOffset: _jumpToOffset,
+    onRevealSearchHit: _revealSearchHit,
   );
 
-  /// 建议、记忆卡片与回执的操作；确认框仍留在页面。
-  late final DiscussionCardActions _cards = DiscussionCardActions(
-    stream: _reply,
-    onChanged: _onCardsChanged,
-    showNotice: _showFailure,
+  late final BuddyTimelineAdapter _timelineAdapter = _DiscussionTimelineAdapter(
+    this,
   );
 
-  /// 失败说明：用错误样式，按状态带重试入口。
-  String? _failure;
-
-  /// 一次回答的收尾说明或图片保存说明：只说明发生了什么，不画错误样式。
-  String? _result;
-
-  /// 用户消息已经落库、但这一轮没有保存回答；提示条据此给出重试入口。
-  bool _retryableNotice = false;
   bool _followScheduled = false;
-  bool _loadingOlder = false;
-  bool _started = false;
-
-  /// 时间线只向页面取当前消息、卡片与操作，排列与失败说明由共用组件负责。
-  late final BuddyTimelineAdapter _timelineAdapter = _DiscussionTimeline(this);
-
-  /// 模型是否可用（已经登录）：决定本地规则回答下方给登录入口还是重新回答入口。
-  bool _configured = false;
-
-  void _update(VoidCallback fn) {
-    if (mounted) setState(fn);
-  }
 
   @override
   void initState() {
     super.initState();
-    _reply.text.addListener(_onStreamingTextChanged);
+    _controller.reply.text.addListener(_onStreamingTextChanged);
     _scroll.addListener(_onScroll);
   }
-
-  /// 查找状态变了就让页面重建；查找控制器只改自己的字段。
-  void _onSearchChanged() => _update(() {});
-
-  /// 图片列表或取图状态变了就让页面重建。
-  void _onAttachmentsChanged() => _update(() {});
-
-  /// 显示一条失败说明：上一次的回答说明让位，重试入口由读取与发送状态决定。
-  void _showFailure(String notice) {
-    _update(() {
-      _failure = notice;
-      _result = null;
-    });
-  }
-
-  /// 显示一条回答收尾或图片说明：上一次的失败说明不再保留。
-  void _showResult(String notice) {
-    _update(() {
-      _failure = null;
-      _result = notice;
-    });
-  }
-
-  /// 卡片操作改了等待状态就让页面重建。
-  void _onCardsChanged() => _update(() {});
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    _conversationId = widget.conversationId;
-    _input.text = widget.initialText;
-    if (_conversationId != null) _stream = _createStream();
-    _readConfigured();
-    if (widget.initialImages.isNotEmpty) {
-      // 图片已经在首页取好并框过，这里只摆进输入区；文字与图片由用户确认后再发。
-      _attachments.adopt(widget.initialImages);
-    } else if (widget.initialText.trim().isNotEmpty) {
-      // 首条消息等页面挂上之后再发，输入区与骨架屏已经就位。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _send();
-      });
-    }
+    _controller.initialize(
+      context,
+      conversationId: widget.conversationId,
+      initialText: widget.initialText,
+      initialImages: widget.initialImages,
+    );
   }
 
   @override
   void dispose() {
-    _reply.text.removeListener(_onStreamingTextChanged);
+    _controller.reply.text.removeListener(_onStreamingTextChanged);
     _scroll.removeListener(_onScroll);
-    _reply.dispose();
-    _search.dispose();
-    _input.dispose();
+    _controller.dispose();
     _scroll.dispose();
+    _showScrollToBottom.dispose();
     super.dispose();
   }
 
-  /// 当前记录；订阅回填之前为空，讨论栏与目标选择据此等待。
-  ConversationRecord? get _record => _view?.record;
-
-  List<LearningGoal> get _goals => _view?.goals ?? const [];
-
-  List<PendingSuggestion> get _pending => _view?.pending ?? const [];
-
-  List<MemoryItemView> get _memoryItems => _view?.memoryItems ?? const [];
-
-  List<AppliedChange> get _changes => _view?.changes ?? const [];
-
-  /// 查找读到整条讨论之后不再提示“读取较早讨论”，关闭查找时恢复原状态。
-  bool get _hasOlderMessages =>
-      _search.open && _search.ready ? false : (_view?.hasOlder ?? false);
-
-  /// 屏幕上正在显示的消息：更早的几页在前，订阅给出的最近一页在后，发送流程
-  /// 已经拿到但订阅还没有回填的消息补在最后，三处按编号去重。
-  List<ChatMessage> get _messages {
-    final seen = <String>{};
-    return [
-      for (final message in _olderMessages)
-        if (seen.add(message.id)) message,
-      for (final message in _view?.messages ?? const <ChatMessage>[])
-        if (seen.add(message.id)) message,
-      for (final message in _draftMessages)
-        if (seen.add(message.id)) message,
-    ];
+  bool get _isNearBottom {
+    if (!_scroll.hasClients) return true;
+    return _scroll.position.pixels <= 80;
   }
-
-  /// 当前讨论的一屏订阅；阅读较早讨论之后带着新读到的几页重建，整屏读法把
-  /// 它们与最近一页按编号去重合并。
-  Stream<ConversationView> _createStream() {
-    final id = _conversationId;
-    if (id == null) throw StateError('还没有打开任何讨论');
-    return AppScope.of(context).chat.discussion
-        .watchConversation(id, olderMessages: _olderMessages);
-  }
-
-  /// 查找命中的当前一条；查找关闭或没有命中时为空。
-  String? get _highlightedMessageId => _search.highlightedId;
 
   GlobalKey _messageKey(String messageId) =>
       _messageKeys.putIfAbsent(messageId, GlobalKey.new);
 
-  /// 打开查找条：记下当前列表与滚动位置，关闭时原样恢复。
-  void _openSearch() {
-    _search.openBar(
-      older: _olderMessages,
-      offset: _scroll.hasClients ? _scroll.position.pixels : 0,
-    );
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final farFromBottom = _scroll.position.pixels > 240;
+    if (_showScrollToBottom.value != farFromBottom) {
+      _showScrollToBottom.value = farFromBottom;
+    }
+    if (_controller.search.open ||
+        _controller.loadingOlder ||
+        !_controller.hasOlderMessages ||
+        _scroll.position.pixels < _scroll.position.maxScrollExtent - 48) {
+      return;
+    }
+    _controller.loadOlder(context);
   }
 
-  /// 关闭查找：恢复打开之前的列表与滚动位置，当前高亮一并消失。
-  void _closeSearch() {
-    if (!_search.open) return;
-    final restore = _search.close();
-    _update(() => _olderMessages = restore.older);
+  void _jumpToEnd() {
+    final motion = context.zhixin.motion;
+    final duration = context.motionOf(motion.standard);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      if (duration == Duration.zero) {
+        _scroll.jumpTo(0);
+      } else {
+        _scroll.animateTo(0, duration: duration, curve: motion.move);
+      }
+    });
+  }
+
+  void _jumpToBottomImmediate() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(0);
+    });
+  }
+
+  void _jumpToOffset(double offset) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       final position = _scroll.position;
       _scroll.jumpTo(
-        restore.offset
+        offset
             .clamp(position.minScrollExtent, position.maxScrollExtent)
             .toDouble(),
       );
     });
   }
 
-  /// 把当前命中滚到屏幕中间：列表先按整列建出，屏幕外那一条的上下文才可用。
   void _revealSearchHit() {
-    final id = _highlightedMessageId;
+    final id = _controller.highlightedMessageId;
     if (id == null) return;
     final motion = context.zhixin.motion;
     final duration = context.motionOf(motion.standard);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_search.open || _highlightedMessageId != id) return;
+      if (!mounted ||
+          !_controller.search.open ||
+          _controller.highlightedMessageId != id) {
+        return;
+      }
       final target = _messageKeys[id]?.currentContext;
       if (target == null) return;
       Scrollable.ensureVisible(
@@ -310,112 +182,18 @@ class DiscussionChatState extends State<DiscussionChat> {
     });
   }
 
-  /// 回答下方的恢复入口由登录状态决定；它不随这些表写入变化，只读一次。
-  /// 模型只有知新服务一种来源，登录之后才算可用（ADR-0050）。
-  Future<void> _readConfigured() async {
-    try {
-      final ready = await AppScope.of(context).modelReady();
-      if (!mounted) return;
-      _update(() => _configured = ready);
-    } catch (_) {
-      // 登录状态读不到时按未登录显示，不打断讨论本身的读取与输入。
-    }
-  }
-
-  /// 订阅回填一屏结果：替换记录与消息，并决定是否贴底与收起生成气泡。
-  void _onConversation(ConversationView view) {
-    final previousLastId = _view?.messages.lastOrNull?.id;
-    final firstResult = _view == null;
-    _view = view;
-    _readFailed = false;
-    final ids = {for (final message in view.messages) message.id};
-    _draftMessages = [
-      for (final message in _draftMessages)
-        if (!ids.contains(message.id)) message,
-    ];
-    // 回答已经保存而发送流程还没有返回时，用保存的消息替换生成中的气泡，
-    // 避免同一段回答同时以两种形式出现。
-    final answeringAfter = _reply.answeringAfterMessageId;
-    if (_reply.streaming &&
-        answeringAfter != null &&
-        view.messages.any(
-          (message) =>
-              message.id.compareTo(answeringAfter) > 0 &&
-              message.role == MessageRole.assistant,
-        )) {
-      _reply.receivedAnswer();
-    }
-    final latestId = view.messages.lastOrNull?.id;
-    if (firstResult || (latestId != previousLastId && _isNearBottom)) {
-      _jumpToEnd();
-    }
-  }
-
-  /// 读取失败时保留已经显示的内容，只提示一次；首读失败不再停在骨架屏。
-  ///
-  /// 说明放在时间线里就地显示，不再另外弹一条同样的 toast；重试入口随说明
-  /// 一起给出，重新订阅之后读到结果就会收起。
-  void _onConversationError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    _readFailed = true;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取这条讨论',
-      kind: 'discussion_read',
-      kept: '已经保存的消息没有改动',
-      next: '可以点下面「重试」再读一次',
-    );
-    _showFailure(message);
-  }
-
-  /// 读取失败之后重新订阅这条讨论；已经显示的消息留到新结果到达。
-  void _retryRead() {
-    final id = _conversationId;
-    if (id == null) return;
-    _update(() {
-      _readFailed = false;
-      _failure = null;
-      _result = null;
-      _stream = _createStream();
-    });
-  }
-
-  void _onScroll() {
-    if (_search.open ||
-        !_scroll.hasClients ||
-        _loadingOlder ||
-        !_hasOlderMessages ||
-        _scroll.position.pixels < _scroll.position.maxScrollExtent - 48) {
-      return;
-    }
-    _loadOlder();
-  }
-
-  void _jumpToEnd() {
-    final motion = context.zhixin.motion;
-    final duration = context.motionOf(motion.standard);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scroll.hasClients) return;
-      if (duration == Duration.zero) {
-        _scroll.jumpTo(0);
-      } else {
-        _scroll.animateTo(0, duration: duration, curve: motion.move);
-      }
-    });
-  }
-
-  /// 流式正文变化时只排一次贴底，不跟着每个网络分片重复排队。
   void _onStreamingTextChanged() {
-    if (!mounted || !_reply.streaming || !_isNearBottom || _followScheduled) {
+    if (!mounted ||
+        !_controller.reply.streaming ||
+        !_isNearBottom ||
+        _followScheduled) {
       return;
     }
     _followScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _followScheduled = false;
       if (!mounted ||
-          !_reply.streaming ||
+          !_controller.reply.streaming ||
           !_scroll.hasClients ||
           !_isNearBottom) {
         return;
@@ -424,75 +202,316 @@ class DiscussionChatState extends State<DiscussionChat> {
     });
   }
 
-  /// 用户往上翻着看时不再把画面拽回底部。
-  bool get _isNearBottom {
-    if (!_scroll.hasClients) return true;
-    return _scroll.position.pixels <= 80;
-  }
-
   String _imagePath(String stored) =>
       AppScope.of(context).paths.resolveImage(stored);
 
-  /// 首读中：讨论已经打开，订阅还没有回填结果，页面也没有已经拿到的消息。
-  ///
-  /// 新讨论没有编号，读取不会发生，直接显示可输入的空页面；首读失败之后也
-  /// 不停在骨架屏上（ADR-0014 的读取方式与原来的加载态一致）。
-  bool get _firstLoad =>
-      _conversationId != null &&
-      _view == null &&
-      !_readFailed &&
-      _draftMessages.isEmpty;
+  Widget? _localFooter(int index) {
+    final messages = _controller.messages;
+    if (index != messages.length - 1) return null;
+    final message = messages[index];
+    if (message.role != MessageRole.assistant) return null;
+    final payload = message.payload;
+    final fromModel = payload?.fromModel == true;
+    final unfinished =
+        message.interrupted || message.truncated || message.stopped;
+    if (fromModel && !unfinished) return null;
+
+    final failed = payload?.modelFailed == true;
+    final label = failed || unfinished ? '重试这次回答' : '用模型重新回答';
+    final saved = savedAnswerStatus(message);
+    final failureNotice = failed ? savedAnswerNoticeText(saved) : null;
+    final needsConfig =
+        saved.needsConfig ||
+        switch (saved.failure) {
+          LlmFailure.auth ||
+          LlmFailure.modelNotAllowed ||
+          LlmFailure.badResponse ||
+          LlmFailure.toolUnsupported ||
+          LlmFailure.unknown => true,
+          _ => false,
+        };
+    final loginRequired =
+        saved.failure == LlmFailure.notConfigured ||
+        saved.notices.contains(Notice.modelNotConfigured);
+    final purchasePoints =
+        saved.failure == LlmFailure.quotaExhausted &&
+            (saved.quotaReason == QuotaExhaustedReason.account ||
+                saved.quotaReason == QuotaExhaustedReason.points)
+        ? () => openAccount(context)
+        : null;
+    final theme = context.zhixin;
+
+    return Padding(
+      padding: EdgeInsets.only(top: theme.space.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (failureNotice != null &&
+              failureNotice != (_controller.failure ?? _controller.result))
+            Padding(
+              padding: EdgeInsets.only(bottom: theme.space.tight),
+              child: Text(failureNotice, style: theme.text.bodySmall),
+            ),
+          ModelRecoveryButtons(
+            signedIn: _controller.configured,
+            loginRequired: loginRequired,
+            primaryLabel: label,
+            onPrimary: () => _controller.retry(context),
+            onSignIn: () => _controller.openModelAccount(context),
+            onOpenSettings: needsConfig
+                ? () => _controller.openModelSettings(context)
+                : null,
+            onPurchasePoints: purchasePoints,
+            enabled: !(_controller.reply.sending || _controller.reply.retrying),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return LiveView<ConversationView>(
-      stream: _stream,
-      onData: _onConversation,
-      onError: _onConversationError,
-      builder: (context, data, loading) {
-        final theme = context.zhixin;
-        final record = _record;
-        // 首读时顶栏与输入区照常显示，只有消息区先放骨架，读完原位换成消息。
-        final firstLoad = loading && _firstLoad;
-        return DetailScaffold(
-          header: _header(record),
-          child: Column(
-            children: [
-              if (record != null) _recordBar(theme, record),
-              ExpandReveal(
-                visible: _search.open,
-                child: DiscussionSearchBar(
-                  controller: _search.input,
-                  focusNode: _search.focus,
-                  query: _search.input.text,
-                  matchCount: _search.hits.length,
-                  matchIndex: _search.index,
-                  loading: _search.loading,
-                  failure: _search.failure,
-                  onSubmitted: _search.run,
-                  onPrevious: () => _search.step(-1),
-                  onNext: () => _search.step(1),
-                  onRetry: _search.retry,
-                  onClose: _closeSearch,
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        return LiveView<ConversationView>(
+          stream: _controller.stream,
+          onData: _controller.onConversation,
+          onError: (error, stack) =>
+              _controller.onConversationError(context, error, stack),
+          builder: (context, data, loading) {
+            final theme = context.zhixin;
+            final record = _controller.record;
+            final messages = _controller.messages;
+            final firstLoad = loading && _controller.firstLoad;
+            final search = _controller.search;
+
+            return DetailScaffold(
+              header: DiscussionHeader(
+                startNew: widget.startNew,
+                heroConversationId: widget.conversationId,
+                record: record,
+                hasMessages: messages.isNotEmpty,
+                sending: _controller.reply.sending,
+                answering: _controller.reply.answering,
+                onStartAnswering: () => _controller.startAnswering(context),
+                onShowSource: () {
+                  if (record != null) _controller.showSource(context, record);
+                },
+                onStartStudyPlan: () => _controller.startStudyPlan(context),
+                onEnd: () => _controller.end(context),
+              ),
+              child: SafeArea(
+                bottom: false,
+                child: Column(
+                  children: [
+                    if (record != null)
+                      DiscussionContextBar(
+                        record: record,
+                        goals: _controller.goals,
+                        hasMessages: messages.isNotEmpty,
+                        sending: _controller.reply.sending,
+                        searchOpen: search.open,
+                        onChooseGoal: () => _controller.chooseGoal(context),
+                        onChooseMaterial: () =>
+                            _controller.chooseMaterial(context),
+                        onOpenSearch: _controller.openSearch,
+                      ),
+                    ExpandReveal(
+                      visible: search.open,
+                      child: DiscussionSearchBar(
+                        controller: search.input,
+                        focusNode: search.focus,
+                        query: search.input.text,
+                        matchCount: search.hits.length,
+                        matchIndex: search.index,
+                        loading: search.loading,
+                        failure: search.failure,
+                        onSubmitted: search.run,
+                        onPrevious: () => search.step(-1),
+                        onNext: () => search.step(1),
+                        onRetry: search.retry,
+                        onClose: _controller.closeSearch,
+                      ),
+                    ),
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: FadeIn(
+                              trigger: firstLoad,
+                              playOnInit: false,
+                              child: firstLoad
+                                  ? ListSkeleton(
+                                      rows: 3,
+                                      padding: EdgeInsets.all(theme.space.page),
+                                    )
+                                  : BuddyTimeline(adapter: _timelineAdapter),
+                            ),
+                          ),
+                          Positioned(
+                            right: theme.space.page,
+                            bottom: theme.space.sm,
+                            child: ValueListenableBuilder<bool>(
+                              valueListenable: _showScrollToBottom,
+                              builder: (context, visible, _) =>
+                                  DiscussionScrollToBottomButton(
+                                    visible: visible && messages.isNotEmpty,
+                                    onPressed: _jumpToEnd,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    DiscussionComposer(
+                      controller: _controller.input,
+                      broughtSourcesCount: AppScope.of(context)
+                          .broughtSources
+                          .length,
+                      pickedPhotos: _controller.attachments.picked,
+                      pickingPhotos: _controller.attachments.picking,
+                      sending: _controller.reply.sending,
+                      conversationClosed: record?.open == false,
+                      onClearBroughtSources: () =>
+                          _controller.clearBroughtSources(context),
+                      onPickPhotos: () =>
+                          _controller.attachments.choose(context),
+                      onRemovePhoto: _controller.attachments.removeAt,
+                      onSend: () => _controller.send(context),
+                      onStop: _controller.stop,
+                    ),
+                  ],
                 ),
               ),
-              Expanded(
-                child: FadeIn(
-                  trigger: firstLoad,
-                  playOnInit: false,
-                  child: firstLoad
-                      ? ListSkeleton(
-                          rows: 3,
-                          padding: EdgeInsets.all(theme.space.page),
-                        )
-                      : BuddyTimeline(adapter: _timelineAdapter),
-                ),
-              ),
-              _composer(),
-            ],
-          ),
+            );
+          },
         );
       },
     );
   }
+}
+
+class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
+  _DiscussionTimelineAdapter(this._state);
+
+  final _DiscussionChatState _state;
+
+  DiscussionController get _c => _state._controller;
+
+  @override
+  List<BuddyTimelineEntry> get entries {
+    final messages = _c.messages;
+    return [
+      for (var index = 0; index < messages.length; index++)
+        BuddyMessageEntry(
+          message: messages[index],
+          footer: _state._localFooter(index),
+        ),
+      if (_c.reply.streaming) BuddyStreamingEntry(_c.reply.text),
+      for (final item in _c.memoryItems) BuddyMemoryEntry(item),
+      for (final suggestion in _c.pending) BuddySuggestionEntry(suggestion),
+      if (_c.changes.isNotEmpty) BuddyChangesEntry(_c.changes),
+      if (_c.failure != null)
+        BuddyNoticeEntry(
+          message: _c.failure!,
+          failed: true,
+          actions: [
+            if (_c.readFailed && !_c.reply.streaming)
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => _c.retryRead(_state.context),
+                prefix: const Icon(FLucideIcons.refreshCw),
+                child: const Text('重试'),
+              ),
+            if (_c.retryableNotice && !_c.reply.streaming)
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _c.reply.retrying
+                    ? null
+                    : () => _c.retry(_state.context),
+                prefix: const Icon(FLucideIcons.refreshCw),
+                child: const Text('重试这次回答'),
+              ),
+          ],
+        ),
+      if (_c.result != null)
+        BuddyNoticeEntry(message: _c.result!, failed: false),
+    ];
+  }
+
+  @override
+  Widget? get emptyState => Center(
+    child: EmptyState(
+      icon: FLucideIcons.messageCircle,
+      title: '从一个问题开始',
+      description: _state.widget.emptyHint,
+    ),
+  );
+
+  @override
+  bool get scrollable => true;
+
+  @override
+  bool get hasOlder => _c.hasOlderMessages;
+
+  @override
+  bool get loadingOlder => _c.loadingOlder;
+
+  @override
+  Future<void> loadOlder() => _c.loadOlder(_state.context);
+
+  @override
+  ScrollController get controller => _state._scroll;
+
+  @override
+  String imagePath(String stored) => _state._imagePath(stored);
+
+  @override
+  bool isHighlighted(String messageId) => _c.highlightedMessageId == messageId;
+
+  @override
+  Key? messageKey(String messageId) => _c.highlightedMessageId == messageId
+      ? _state._messageKey(messageId)
+      : null;
+
+  @override
+  bool get revealAll => _c.search.open;
+
+  @override
+  void openCitation(Citation citation) {
+    openMaterial(
+      _state.context,
+      citation.materialId,
+      pageFrom: citation.pageNo,
+      pageTo: citation.pageNo,
+      stepTitle: '引用原文',
+    );
+  }
+
+  @override
+  void acceptMemory(MemoryItemView item) =>
+      _c.acceptMemory(_state.context, item);
+
+  @override
+  void dismissMemory(MemoryItemView item) =>
+      _c.dismissMemory(_state.context, item);
+
+  @override
+  void undoMemory(MemoryItemView item) => _c.undoMemory(_state.context, item);
+
+  @override
+  void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) =>
+      _c.acceptSuggestion(_state.context, suggestion, start: start);
+
+  @override
+  void dismissSuggestion(PendingSuggestion suggestion) =>
+      _c.dismissSuggestion(_state.context, suggestion);
+
+  @override
+  void undoChange(AppliedChange change) =>
+      _c.undoChange(_state.context, change);
 }

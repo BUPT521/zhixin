@@ -1,19 +1,24 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
 
 import '../application/discussion_service.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
 import 'copy.dart';
+import 'haptics.dart';
 import 'markdown_text.dart';
+import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_toast.dart';
 
+/// 现代 AI 对话风格的消息条目：
+/// - 用户消息：右对齐紧凑气泡；
+/// - 助手回答：无外框直排正文，配轻量身份抬头、折叠引用区与快捷复制动作；
+/// - 查找命中：整条消息外圈平滑亮起主色描边与浅底。
 class DiscussionMessage extends StatelessWidget {
   const DiscussionMessage({
     super.key,
@@ -23,6 +28,7 @@ class DiscussionMessage extends StatelessWidget {
     this.onOpenCitation,
     this.highlighted = false,
   });
+
   final ChatMessage message;
   final String Function(String) imagePath;
   final ValueChanged<Citation>? onOpenCitation;
@@ -35,7 +41,6 @@ class DiscussionMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 原图长边到 1600 像素，按显示宽度解码即可，一张能省下几 MB 内存。
     final theme = context.zhixin;
     final cacheWidth = (160 * MediaQuery.devicePixelRatioOf(context)).round();
     final content = Column(
@@ -56,8 +61,8 @@ class DiscussionMessage extends StatelessWidget {
                     onTap: () => showImagePreview(context, imagePath(path)),
                     child: ZhixinHero(
                       tag: ZhixinHeroTags.image(imagePath(path)),
-                      child: ClipRRect(
-                        borderRadius: theme.radius.tag,
+                      child: ClipRSuperellipse(
+                        borderRadius: theme.radius.control,
                         child: Image.file(
                           File(imagePath(path)),
                           width: 160,
@@ -92,14 +97,15 @@ class DiscussionMessage extends StatelessWidget {
         ],
       ],
     );
+
     final Widget body;
     if (message.role != MessageRole.assistant) {
-      body = _bubble(context, isUser: message.isUser, child: content);
+      body = _UserBubble(isUser: message.isUser, child: content);
     } else {
       final citations = DiscussionService.citationsOf(message)
-          .where((citation) => citation.quote.isNotEmpty);
-      body = _replyCard(
-        context,
+          .where((citation) => citation.quote.isNotEmpty)
+          .toList(growable: false);
+      body = _AssistantReply(
         status: message.stopped
             ? '已停止生成'
             : message.interrupted
@@ -114,46 +120,236 @@ class DiscussionMessage extends StatelessWidget {
             : message.interrupted || message.truncated
             ? TagTone.attention
             : TagTone.neutral,
+        copyText: message.content.trim().isEmpty ? null : message.content,
         children: [
           content,
           if (citations.isNotEmpty) ...[
             SizedBox(height: theme.space.md),
-            const CardDivider(gap: 0),
-            SizedBox(height: theme.space.sm),
-            Text('参考依据', style: theme.text.labelLarge),
-            for (final (index, citation) in citations.indexed)
-              _CitationTile(
-                key: PageStorageKey((message.id, index)),
-                citation: citation,
-                onOpen:
-                    onOpenCitation == null ||
-                        citation.materialId.isEmpty ||
-                        citation.pageNo <= 0
-                    ? null
-                    : () => onOpenCitation!(citation),
-              ),
+            _CitationsBlock(
+              messageId: message.id,
+              citations: citations,
+              onOpenCitation: onOpenCitation,
+            ),
           ],
           ?footer,
         ],
       );
     }
-    // 查找跳转到的这一条：加一圈主色描边与浅底，不用改文字颜色或字体，
-    // 切到下一处时平滑淡出；未高亮时底色与描边透明、内边距归零。
+
     return AnimatedContainer(
       duration: context.motionOf(theme.motion.fast),
       curve: theme.motion.move,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: highlighted
             ? theme.colors.primaryContainer.withValues(alpha: 0.35)
             : Colors.transparent,
-        borderRadius: theme.radius.card,
-        border: Border.all(
-          color: highlighted ? theme.colors.primary : Colors.transparent,
-          width: highlighted ? 1.5 : 0,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: theme.radius.card,
+          side: BorderSide(
+            color: highlighted ? theme.colors.primary : Colors.transparent,
+            width: highlighted ? 1.5 : 0,
+          ),
         ),
       ),
       padding: highlighted ? EdgeInsets.all(theme.space.xs) : EdgeInsets.zero,
       child: body,
+    );
+  }
+}
+
+/// 助手直排回答区块：无外框卡片，直接铺在画布上，降低长文阅读时的嵌套压迫感。
+class _AssistantReply extends StatelessWidget {
+  const _AssistantReply({
+    this.status,
+    this.statusTone = TagTone.neutral,
+    this.copyText,
+    required this.children,
+  });
+
+  final String? status;
+  final TagTone statusTone;
+  final String? copyText;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return Padding(
+      padding: EdgeInsets.only(top: theme.space.xs, bottom: theme.space.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: ShapeDecoration(
+                  color: colors.primaryContainer.withValues(alpha: 0.75),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: Icon(
+                  FLucideIcons.bookOpenText,
+                  size: 13,
+                  color: colors.primary,
+                ),
+              ),
+              SizedBox(width: theme.space.xs + 2),
+              Expanded(
+                child: Wrap(
+                  spacing: theme.space.sm,
+                  runSpacing: theme.space.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '知新$buddyName',
+                      style: theme.text.labelLarge.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    if (status != null) StatusTag(status!, tone: statusTone),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: theme.space.sm),
+          ...children,
+          if (copyText != null) ...[
+            SizedBox(height: theme.space.xs),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _CopyReplyButton(text: copyText!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CopyReplyButton extends StatefulWidget {
+  const _CopyReplyButton({required this.text});
+
+  final String text;
+
+  @override
+  State<_CopyReplyButton> createState() => _CopyReplyButtonState();
+}
+
+class _CopyReplyButtonState extends State<_CopyReplyButton> {
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    ZhixinHaptics.selection();
+    if (!mounted) return;
+    setState(() => _copied = true);
+    showToast(context, '已复制回答');
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return Semantics(
+      button: true,
+      label: '复制回答',
+      onTap: _copy,
+      excludeSemantics: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _copy,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  _copied ? FLucideIcons.check : FLucideIcons.copy,
+                  size: 14,
+                  color: _copied ? colors.primary : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  _copied ? '已复制' : '复制',
+                  style: theme.text.labelMedium.copyWith(
+                    color: _copied ? colors.primary : colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CitationsBlock extends StatelessWidget {
+  const _CitationsBlock({
+    required this.messageId,
+    required this.citations,
+    this.onOpenCitation,
+  });
+
+  final String messageId;
+  final List<Citation> citations;
+  final ValueChanged<Citation>? onOpenCitation;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return Container(
+      padding: EdgeInsets.all(theme.space.sm),
+      decoration: ShapeDecoration(
+        color: colors.card,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: theme.radius.control,
+          side: BorderSide(color: colors.outlineVariant, width: 0.6),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                FLucideIcons.quote,
+                size: 14,
+                color: colors.onSurfaceVariant,
+              ),
+              SizedBox(width: theme.space.xs),
+              Text(
+                '参考依据',
+                style: theme.text.labelLarge.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          for (final (index, citation) in citations.indexed)
+            _CitationTile(
+              key: PageStorageKey((messageId, index)),
+              citation: citation,
+              onOpen:
+                  onOpenCitation == null ||
+                      citation.materialId.isEmpty ||
+                      citation.pageNo <= 0
+                  ? null
+                  : () => onOpenCitation!(citation),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -169,11 +365,7 @@ class _CitationTile extends StatefulWidget {
 }
 
 class _CitationTileState extends State<_CitationTile> {
-  /// 展开过一次之后才把引文正文放进树里。
-  ///
-  /// 折叠面板会把内容一起排版，收起时也占一次整段引文的排版与一套选择区；
-  /// 一条回答常带三五条引用，打开讨论时就都要付一遍。这里改成展开之后才建，
-  /// 收起状态只剩标题与状态。
+  /// 展开过一次之后才把引文正文放进树里，避免收起状态下提前排版整段引文。
   bool _opened = false;
 
   @override
@@ -184,9 +376,9 @@ class _CitationTileState extends State<_CitationTile> {
     final colors = theme.colors;
     return Container(
       margin: EdgeInsets.only(top: theme.space.sm),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: colors.surface,
-        borderRadius: theme.radius.control,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
       ),
       child: forui.FAccordion(
         control: forui.FAccordionControl.lifted(
@@ -280,16 +472,21 @@ class StreamingMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _replyCard(
-      context,
+    final theme = context.zhixin;
+    return _AssistantReply(
       children: [
         if (text.trim().isEmpty)
           Row(
             children: [
               const forui.FCircularProgress(size: .xs),
-              SizedBox(width: context.zhixin.space.sm),
+              SizedBox(width: theme.space.sm),
               Expanded(
-                child: Text('正在回答', style: context.zhixin.text.bodySmall),
+                child: Text(
+                  '正在回答',
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
               ),
             ],
           )
@@ -300,31 +497,7 @@ class StreamingMessage extends StatelessWidget {
   }
 }
 
-Widget _replyCard(
-  BuildContext context, {
-  String? status,
-  TagTone statusTone = TagTone.neutral,
-  required List<Widget> children,
-}) {
-  final theme = context.zhixin;
-  return DiscussionCard(
-    margin: EdgeInsets.only(bottom: theme.space.md),
-    icon: FLucideIcons.bookOpenText,
-    title: '知新$buddyName',
-    status: status,
-    statusTone: statusTone,
-    children: [
-      const CardDivider(gap: 0),
-      SizedBox(height: theme.space.sm),
-      ...children,
-    ],
-  );
-}
-
-/// 回答、记忆、建议与回执共用卡片的标题、状态和边距。
-///
-/// 标题区的图标底与状态标签原先在这里手画，底色与字号和别处的
-/// [LeadingIcon]、[StatusTag] 对不上；现在两处都改用共用组件。
+/// 记忆、建议、回执与学习页帮助共用的卡片外壳。
 class DiscussionCard extends StatelessWidget {
   const DiscussionCard({
     super.key,
@@ -385,49 +558,51 @@ class DiscussionCard extends StatelessWidget {
   }
 }
 
-Widget _bubble(
-  BuildContext context, {
-  required bool isUser,
-  required Widget child,
-}) {
-  final theme = context.zhixin;
-  final side = BorderSide(color: theme.colors.outlineVariant);
-  return Align(
-    alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-    child: Container(
-      margin: EdgeInsets.only(bottom: theme.space.sm),
-      padding: EdgeInsets.symmetric(
-        horizontal: theme.space.md,
-        vertical: theme.space.md,
-      ),
-      constraints: BoxConstraints(
-        maxWidth:
-            MediaQuery.sizeOf(context).width.clamp(0.0, theme.space.maxWidth) *
-            0.82,
-      ),
-      decoration: BoxDecoration(
-        color: isUser ? theme.colors.primaryContainer : theme.colors.card,
-        borderRadius: BorderRadiusDirectional.only(
-          topStart: theme.radius.card.topLeft,
-          topEnd: theme.radius.card.topRight,
-          bottomStart: theme.radius.card.bottomLeft,
-          bottomEnd: isUser
-              ? theme.radius.tag.bottomRight
-              : theme.radius.card.bottomRight,
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({required this.isUser, required this.child});
+
+  final bool isUser;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final side = BorderSide(color: theme.colors.outlineVariant, width: 0.7);
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: EdgeInsets.only(bottom: theme.space.md),
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.md + 2,
+          vertical: theme.space.sm + 2,
         ),
-        border: isUser ? null : Border.fromBorderSide(side),
+        constraints: BoxConstraints(
+          maxWidth:
+              MediaQuery.sizeOf(context).width
+                  .clamp(0.0, theme.space.maxWidth) *
+              0.80,
+        ),
+        decoration: ShapeDecoration(
+          color: isUser ? theme.colors.primaryContainer : theme.colors.card,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadiusDirectional.only(
+              topStart: theme.radius.feature.topLeft,
+              topEnd: theme.radius.feature.topRight,
+              bottomStart: theme.radius.feature.bottomLeft,
+              bottomEnd: isUser
+                  ? theme.radius.tag.bottomRight
+                  : theme.radius.feature.bottomRight,
+            ),
+            side: isUser ? BorderSide.none : side,
+          ),
+        ),
+        child: child,
       ),
-      child: child,
-    ),
-  );
+    );
+  }
 }
 
 /// 点开一张本机原图看大图；消息里的图片与学习页的原题共用这一处。
-///
-/// [filePath] 是已经解析好的本机文件路径（应用私有目录里的绝对路径）。对话框
-/// 默认限制宽度 280 到 560，看图时改成占满屏宽只留外边距，横屏与平板上不会被
-/// 压窄；手机拍的原图直接解码要占几十 MB，按屏宽 × dpr × 2 设解码尺寸，与看图
-/// 的 4 倍放大配合已经够清晰，大图解码之前先用同一张图的小尺寸垫底。
 Future<void> showImagePreview(BuildContext context, String filePath) async {
   final file = File(filePath);
   if (!await file.exists()) {
@@ -441,8 +616,6 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
   final decodeWidth = (size.width * media.devicePixelRatio * 2).round();
   final thumbWidth = (size.width * media.devicePixelRatio).round();
   final motion = context.zhixin.motion;
-  // 使用 PageRoute 而非 DialogRoute，让 Flutter HeroController 能驱动缩略图到
-  // 大图之间的共享元素飞跃转场。
   await Navigator.of(context).push<void>(
     PageRouteBuilder<void>(
       opaque: false,

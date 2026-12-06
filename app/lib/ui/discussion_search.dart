@@ -6,10 +6,11 @@ import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_icon_button.dart';
 
-/// 讨论页顶部的查找条：输入关键词、看命中数，跳到上一处或下一处。
+/// 讨论页顶部的查找条：输入关键词，下面一行看命中数与提示，跳到上一处或下一处。
 ///
-/// 匹配由页面在本地完成，这里只负责输入与操作；[failure] 表示这次读取消息
-/// 没有完成，重试入口就地给出，输入区与时间线都不受影响。
+/// 输入框、命中计数与跳转按钮都换成了与材料内查找同一套写法：输入框占一行，
+/// 计数或提示文字在左，上一处、下一处与关闭在右。原来计数挤在输入框右侧，
+/// 窄屏上输入框只剩一小截；增减一处命中时输入框宽度还会跟着跳。
 class DiscussionSearchBar extends StatelessWidget {
   const DiscussionSearchBar({
     super.key,
@@ -29,17 +30,11 @@ class DiscussionSearchBar extends StatelessWidget {
 
   final TextEditingController controller;
   final FocusNode focusNode;
-
-  /// 输入框里当前的文字；用来区分空查询与“没有找到”。
   final String query;
-
-  /// 命中的消息条数与当前是第几处（从 0 起，没有命中时为 -1）。
   final int matchCount;
   final int matchIndex;
-
   final bool loading;
   final String? failure;
-
   final ValueChanged<String> onSubmitted;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
@@ -49,73 +44,83 @@ class DiscussionSearchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final colors = theme.colors;
     final trimmed = query.trim();
     final hasMatches = matchCount > 0;
-    return Padding(
+
+    return Container(
       key: const ValueKey('discussion-search-bar'),
       padding: theme.space.pageInsets(
         top: theme.space.xs,
         bottom: theme.space.xs,
       ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: 0.65),
+            width: 0.5,
+          ),
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ZhixinSearchField(
+            key: const ValueKey('discussion-search-field'),
+            controller: controller,
+            focusNode: focusNode,
+            hint: '在这条讨论里查找',
+            onSubmitted: onSubmitted,
+            onCleared: () => onSubmitted(''),
+            clearTooltip: '清除查找',
+          ),
+          SizedBox(height: theme.space.xs),
           Row(
             children: [
-              Expanded(
-                child: forui.FTextField(
-                  key: const ValueKey('discussion-search-field'),
-                  control: .managed(controller: controller),
-                  focusNode: focusNode,
-                  textInputAction: TextInputAction.search,
-                  onSubmit: onSubmitted,
-                  hint: '在这条讨论里查找',
+              Expanded(child: _status(theme, trimmed, hasMatches)),
+              if (hasMatches) ...[
+                ZhixinIconButton(
+                  key: const ValueKey('discussion-search-previous'),
+                  tooltip: '上一处',
+                  onPressed: onPrevious,
+                  icon: FLucideIcons.chevronUp,
+                  size: foruiSize,
                 ),
-              ),
-              SizedBox(width: theme.space.xs),
-              if (hasMatches)
-                Padding(
-                  padding: EdgeInsets.only(right: theme.space.xs),
-                  child: Text(
-                    '${matchIndex + 1}/$matchCount',
-                    key: const ValueKey('discussion-search-count'),
-                    style: theme.text.labelLarge,
-                  ),
+                ZhixinIconButton(
+                  key: const ValueKey('discussion-search-next'),
+                  tooltip: '下一处',
+                  onPressed: onNext,
+                  icon: FLucideIcons.chevronDown,
+                  size: foruiSize,
                 ),
-              ZhixinIconButton(
-                key: const ValueKey('discussion-search-previous'),
-                tooltip: '上一处',
-                onPressed: hasMatches ? onPrevious : null,
-                icon: FLucideIcons.chevronUp,
-              ),
-              ZhixinIconButton(
-                key: const ValueKey('discussion-search-next'),
-                tooltip: '下一处',
-                onPressed: hasMatches ? onNext : null,
-                icon: FLucideIcons.chevronDown,
-              ),
+              ],
               ZhixinIconButton(
                 key: const ValueKey('discussion-search-close'),
                 tooltip: '关闭查找',
                 onPressed: onClose,
                 icon: FLucideIcons.x,
+                size: foruiSize,
               ),
             ],
-          ),
-          Padding(
-            padding: EdgeInsets.only(top: theme.space.xs),
-            child: _status(theme, trimmed, hasMatches),
           ),
         ],
       ),
     );
   }
 
-  /// 空查询、读取中、读取失败与没有命中各用一条说明；命中时只留计数。
+  /// 计数或提示与 [ZhixinSearchField] 的按钮取同一个尺寸。
+  static const foruiSize = forui.FButtonSizeVariant.sm;
+
+  /// 输入框下面那一句提示或计数；失败时就地给说明与重试。
   Widget _status(ZhixinTheme theme, String trimmed, bool hasMatches) {
     final failure = this.failure;
     if (failure != null) {
-      return InlineNotice(message: failure, onRetry: onRetry);
+      return InlineNotice(
+        message: failure,
+        onRetry: onRetry,
+        margin: EdgeInsets.zero,
+      );
     }
     if (loading) {
       return Text('正在查找…', style: theme.text.bodySmall);
@@ -130,6 +135,10 @@ class DiscussionSearchBar extends StatelessWidget {
         style: theme.text.bodySmall,
       );
     }
-    return const SizedBox.shrink();
+    return Text(
+      '第 ${matchIndex + 1} 处 / 共 $matchCount 处',
+      key: const ValueKey('discussion-search-count'),
+      style: theme.text.labelLarge.copyWith(color: theme.colors.primary),
+    );
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
@@ -277,9 +278,14 @@ class _HomeShellState extends State<HomeShell> {
     final swipeTabs = defaultTargetPlatform != TargetPlatform.iOS;
     final media = MediaQuery.of(context);
     final bottomInset = media.viewInsets.bottom;
-    final contentPadding = media.padding.copyWith(
-      bottom: media.padding.bottom + _bottomBarClearance,
-    );
+    // 键盘弹出时内容区已经抬到键盘上方，底栏被键盘盖住，不再重复附加底栏预留高度。
+    final contentBottomPadding = bottomInset > 0
+        ? math.max(
+            0.0,
+            media.padding.bottom + _bottomBarClearance - bottomInset,
+          )
+        : media.padding.bottom + _bottomBarClearance;
+    final contentPadding = media.padding.copyWith(bottom: contentBottomPadding);
     return ZhixinSheetBackdrop(
       child: ValueListenableBuilder<int>(
         valueListenable: _index,

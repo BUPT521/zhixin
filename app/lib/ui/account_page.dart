@@ -71,6 +71,9 @@ class _AccountPageState extends State<AccountPage> {
   final _resetCode = TextEditingController();
   final _newPassword = TextEditingController();
 
+  /// 账号页唯一的竖直滚动视图：详情骨架接上它，状态栏点击时可以回到顶部。
+  final _scroll = ScrollController();
+
   AccountSnapshot? _snapshot;
   SyncStatus? _sync;
   ServerQuota? _quota;
@@ -147,6 +150,7 @@ class _AccountPageState extends State<AccountPage> {
     _verifyCode.dispose();
     _resetCode.dispose();
     _newPassword.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -537,13 +541,17 @@ class _AccountPageState extends State<AccountPage> {
     final theme = context.zhixin;
     return DetailScaffold(
       header: ZhixinHeader(title: Text(_title), showBack: true),
+      primaryScrollController: _scroll,
       // 首读期间保留标题栏，内容用与卡片同高的骨架占位。
-      child: _loading
-          ? ListView(
-              padding: theme.space.pageInsets(bottom: 96),
-              children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-            )
-          : _content(context),
+      child: Builder(
+        builder: (context) => _loading
+            ? ListView(
+                controller: _scroll,
+                padding: theme.space.scrollInsets(context, bottom: 96),
+                children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+              )
+            : _content(context),
+      ),
     );
   }
 }

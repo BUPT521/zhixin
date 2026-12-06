@@ -56,6 +56,8 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
   String? _actionNotice;
   String? _readNotice;
 
+  final ScrollController _scroll = ScrollController();
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -63,6 +65,12 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
     _stream ??= AppScope.of(context).memory.proposals.watchQuestions();
     if (_scopeLabels == null) unawaited(_loadScopeLabels());
     if (_tidyLoading && _tidy.isEmpty) unawaited(_loadTidy());
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   /// 读出“很久没用到”的整理建议；没有统计起点时服务返回空列表。
@@ -285,6 +293,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('记忆建议'), showBack: true),
       child: LiveView<List<QuestionRow>>(
         stream: _stream,
@@ -293,7 +302,8 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
         builder: (context, questions, loading) {
           if (loading) {
             return ListView(
-              padding: theme.space.pageInsets(),
+              controller: _scroll,
+              padding: theme.space.scrollInsets(context),
               children: [
                 if (_readNotice != null)
                   InlineNotice(
@@ -307,7 +317,8 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
           final rows = questions ?? const <QuestionRow>[];
           if (rows.isEmpty) {
             return ListView(
-              padding: theme.space.pageInsets(),
+              controller: _scroll,
+              padding: theme.space.scrollInsets(context),
               children: [
                 if (_readNotice != null)
                   InlineNotice(
@@ -325,7 +336,8 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
             );
           }
           return ListView(
-            padding: theme.space.pageInsets(),
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
             children: [
               const SectionHeading(
                 title: '最近有作答的记录',

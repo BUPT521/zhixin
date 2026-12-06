@@ -35,6 +35,13 @@ class _PersonaPageState extends State<PersonaPage>
   bool _busy = false;
   String? _notice;
   bool _started = false;
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -227,13 +234,17 @@ class _PersonaPageState extends State<PersonaPage>
     final theme = context.zhixin;
     if (_loading) {
       return DetailScaffold(
+        primaryScrollController: _scroll,
         header: const ZhixinHeader(
           title: Text(personaPageTitle),
           showBack: true,
         ),
-        child: ListView(
-          padding: theme.space.pageInsets(),
-          children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+        child: Builder(
+          builder: (context) => ListView(
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
+            children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+          ),
         ),
       );
     }
@@ -252,6 +263,7 @@ class _PersonaPageState extends State<PersonaPage>
     final pluginEnabled = plugins.runtime.personaPluginEnabled;
     final disabled = _busy || !pluginEnabled;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: ZhixinHeader(
         title: const Text(personaPageTitle),
         showBack: true,
@@ -262,97 +274,101 @@ class _PersonaPageState extends State<PersonaPage>
           ),
         ],
       ),
-      child: ListView(
-        padding: theme.space.pageInsets(),
-        children: [
-          if (_notice != null) InlineNotice(message: _notice!, onRetry: _load),
-          if (problem != null)
-            InlineNotice(
-              message: problem,
-              retryLabel: '恢复内置人格',
-              onRetry: _resetBuiltins,
-            ),
-          if (!pluginEnabled)
-            InlineNotice(
-              message: personaPluginDisabled,
-              retryLabel: '去启用',
-              onRetry: _openPluginsPage,
-            ),
-          if (custom.isNotEmpty) ...[
+      child: Builder(
+        builder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context),
+          children: [
+            if (_notice != null)
+              InlineNotice(message: _notice!, onRetry: _load),
+            if (problem != null)
+              InlineNotice(
+                message: problem,
+                retryLabel: '恢复内置人格',
+                onRetry: _resetBuiltins,
+              ),
+            if (!pluginEnabled)
+              InlineNotice(
+                message: personaPluginDisabled,
+                retryLabel: '去启用',
+                onRetry: _openPluginsPage,
+              ),
+            if (custom.isNotEmpty) ...[
+              SectionHeading(
+                title: '自定义人格',
+                subtitle: '导入或新建的人格保存在本机，可编辑、分享纯文本或删除。',
+                first: true,
+                action: active != null && !isBuiltinPersonaId(active.id)
+                    ? const StatusTag('已启用', tone: TagTone.accent)
+                    : null,
+              ),
+              for (var i = 0; i < custom.length; i++) ...[
+                if (i > 0) SizedBox(height: theme.space.sm),
+                _PersonaCard(
+                  persona: custom[i],
+                  active: active?.id == custom[i].id,
+                  enabled: !disabled,
+                  onSelected: () => _select(custom[i]),
+                  menuItems: [
+                    ZhixinMenuItem(
+                      label: '编辑',
+                      onSelected: () => _editPersona(custom[i]),
+                    ),
+                    ZhixinMenuItem(
+                      label: '分享纯文本',
+                      onSelected: () => _sharePersona(custom[i]),
+                    ),
+                    ZhixinMenuItem(
+                      label: '删除',
+                      onSelected: () => _deletePersona(custom[i]),
+                    ),
+                  ],
+                ),
+              ],
+            ],
             SectionHeading(
-              title: '自定义人格',
-              subtitle: '导入或新建的人格保存在本机，可编辑、分享纯文本或删除。',
-              first: true,
-              action: active != null && !isBuiltinPersonaId(active.id)
-                  ? const StatusTag('已启用', tone: TagTone.accent)
-                  : null,
+              title: '内置人格',
+              subtitle: personaBoundaryNotice,
+              first: custom.isEmpty,
+              action: StatusTag(
+                active == null ? '未启用' : '已启用',
+                tone: active == null ? TagTone.muted : TagTone.accent,
+              ),
             ),
-            for (var i = 0; i < custom.length; i++) ...[
-              if (i > 0) SizedBox(height: theme.space.sm),
+            _NoPersonaCard(
+              active: active == null,
+              enabled: !disabled,
+              onSelected: () => _select(null),
+            ),
+            // 间隔放在每张卡之前：没有可选项时不多留一档，末张之后也不再留一段。
+            for (final persona in builtin) ...[
+              SizedBox(height: theme.space.sm),
               _PersonaCard(
-                persona: custom[i],
-                active: active?.id == custom[i].id,
+                persona: persona,
+                active: active?.id == persona.id,
                 enabled: !disabled,
-                onSelected: () => _select(custom[i]),
+                onSelected: () => _select(persona),
                 menuItems: [
                   ZhixinMenuItem(
-                    label: '编辑',
-                    onSelected: () => _editPersona(custom[i]),
-                  ),
-                  ZhixinMenuItem(
                     label: '分享纯文本',
-                    onSelected: () => _sharePersona(custom[i]),
+                    onSelected: () => _sharePersona(persona),
                   ),
                   ZhixinMenuItem(
-                    label: '删除',
-                    onSelected: () => _deletePersona(custom[i]),
+                    label: '以此新建',
+                    onSelected: () => _importPersona(
+                      seed: PersonaPlainTextDraft(
+                        name: '${persona.name}（副本）',
+                        description: persona.description,
+                        author: '我',
+                        text: persona.text,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ],
           ],
-          SectionHeading(
-            title: '内置人格',
-            subtitle: personaBoundaryNotice,
-            first: custom.isEmpty,
-            action: StatusTag(
-              active == null ? '未启用' : '已启用',
-              tone: active == null ? TagTone.muted : TagTone.accent,
-            ),
-          ),
-          _NoPersonaCard(
-            active: active == null,
-            enabled: !disabled,
-            onSelected: () => _select(null),
-          ),
-          // 间隔放在每张卡之前：没有可选项时不多留一档，末张之后也不再留一段。
-          for (final persona in builtin) ...[
-            SizedBox(height: theme.space.sm),
-            _PersonaCard(
-              persona: persona,
-              active: active?.id == persona.id,
-              enabled: !disabled,
-              onSelected: () => _select(persona),
-              menuItems: [
-                ZhixinMenuItem(
-                  label: '分享纯文本',
-                  onSelected: () => _sharePersona(persona),
-                ),
-                ZhixinMenuItem(
-                  label: '以此新建',
-                  onSelected: () => _importPersona(
-                    seed: PersonaPlainTextDraft(
-                      name: '${persona.name}（副本）',
-                      description: persona.description,
-                      author: '我',
-                      text: persona.text,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

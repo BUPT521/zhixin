@@ -43,6 +43,8 @@ class _MemoryPageState extends State<MemoryPage> {
   /// 读取失败时就地说明；有内容时仍显示上一份结果。
   String? _notice;
 
+  final ScrollController _scroll = ScrollController();
+
   /// 三个类型分组的顺序：情景、语义、程序（ADR-0051 与 02 第 3.6 节一致）。
   static const List<MemoryKind> _kinds = [
     MemoryKind.episodic,
@@ -88,9 +90,16 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: ZhixinHeader(
         title: const Text('记忆'),
         showBack: true,
@@ -116,7 +125,8 @@ class _MemoryPageState extends State<MemoryPage> {
           trigger: loading,
           playOnInit: false,
           child: ListView(
-            padding: theme.space.pageInsets(),
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
             children: [
               if (_notice != null)
                 InlineNotice(message: _notice!, onRetry: _reload),
@@ -184,8 +194,9 @@ class _MemoryPageState extends State<MemoryPage> {
           title: kind.label,
           first: first,
           action: first
-              ? ZhixinHeaderButton(
+              ? SectionLink(
                   label: '整理记忆',
+                  icon: FLucideIcons.listChecks,
                   onPressed: () => openMemoryProposal(context),
                 )
               : null,

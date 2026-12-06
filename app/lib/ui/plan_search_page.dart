@@ -18,9 +18,12 @@ import 'format.dart';
 import 'navigation.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_toast.dart';
+
+enum _PlanFilterMenu { goal, status, date }
 
 /// 安排里的查找：按标题、目标、状态与截止日期查找事项与计划步骤。
 ///
@@ -54,9 +57,6 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   /// 最近一次失败时的说明；第一页失败显示在结果区，翻页失败留在列表上方。
   String? _notice;
 
-  /// 失败时的调用栈，交给 `describeFailure` 写进本机诊断记录。
-  StackTrace? _failureStack;
-
   /// 屏幕上这一份结果对应的条件；空态里写的就是它。
   PlanSearchQuery _applied = const PlanSearchQuery();
 
@@ -67,11 +67,19 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
 
   List<LearningGoal> _goals = const [];
   bool _optionsRequested = false;
+  _PlanFilterMenu? _openMenu;
 
   @override
   void initState() {
     super.initState();
     _searchState.addListener(_onSearchStateChanged);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => focusSearchAfterTransition(
+        context,
+        _searchFocus,
+        skip: () => _openMenu != null,
+      ),
+    );
   }
 
   /// 共用状态每次变化（开始读、读完、翻页、失败）都重画一次。
@@ -120,6 +128,21 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     day: _day,
   );
 
+  /// 关键词变化时等输入停下再查；全部条件清空时立即回到入口提示。
+  void _onKeywordChanged(String _) {
+    final query = _currentQuery;
+    _notice = null;
+    if (query.isEmpty) {
+      _applied = query;
+      _searchState.clear();
+      return;
+    }
+    _searchState.onQueryChanged(
+      active: true,
+      fetch: (offset) => _fetchPage(query, offset),
+    );
+  }
+
   /// 一次查找：换一个请求序号，晚到的旧结果由共用状态丢弃。
   Future<void> _search() async {
     final query = _currentQuery;
@@ -133,65 +156,39 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       active: true,
       fetch: (offset) => _fetchPage(query, offset),
     );
-    if (!mounted) return;
-    // 成功时记下这一份结果对应的条件，空态与“已经到最后一条”都按它说明。
-    if (_searchState.phase == SearchPhase.ready) _applied = query;
-    _reportFailure(
-      '查找安排',
-      kind: 'plan_search_read',
-      kept: '已经保存的安排没有改动',
-      next: '可以再查一次',
-    );
   }
 
   /// 取一页结果：服务直接返回共用的分页结果。
   ///
-  /// 失败时记下调用栈再抛出，页面上的说明由 [describeFailure] 生成。
+  /// 在当前条件未改变时同步更新 [_applied] 与失败说明，兼顾防抖触发与立即提交。
   Future<PagedResult<PlanSearchHit>> _fetchPage(
     PlanSearchQuery query,
     int offset,
   ) async {
+    final loadingMore = _searchState.loadingMore;
     try {
-      return await _runSearch(query, offset: offset);
+      final page = await _runSearch(query, offset: offset);
+      if (mounted && query == _currentQuery) _applied = query;
+      return page;
     } catch (error, stack) {
-      _failureStack = stack;
+      if (mounted && query == _currentQuery) {
+        _notice = describeFailure(
+          context,
+          error,
+          stack,
+          action: loadingMore ? '继续读取查找结果' : '查找安排',
+          kind: loadingMore ? 'plan_search_page' : 'plan_search_read',
+          kept: loadingMore ? '已经显示的结果没有改动' : '已经保存的安排没有改动',
+          next: loadingMore ? '可以再点一次“加载更多结果”' : '可以再查一次',
+        );
+      }
       rethrow;
     }
-  }
-
-  /// 第一页或翻页失败时把原始错误转成一句说明。
-  void _reportFailure(
-    String action, {
-    required String kind,
-    required String kept,
-    required String next,
-  }) {
-    if (!mounted) return;
-    final error = _searchState.error;
-    if (error == null) return;
-    setState(
-      () => _notice = describeFailure(
-        context,
-        error,
-        _failureStack ?? StackTrace.current,
-        action: action,
-        kind: kind,
-        kept: kept,
-        next: next,
-      ),
-    );
   }
 
   /// 接着向后取一页；已经显示的结果在失败时保持不变。
   Future<void> _loadMore() async {
     await _searchState.loadMore();
-    if (!mounted || !_searchState.loadMoreFailed) return;
-    _reportFailure(
-      '继续读取查找结果',
-      kind: 'plan_search_page',
-      kept: '已经显示的结果没有改动',
-      next: '可以再点一次“加载更多结果”',
-    );
   }
 
   Future<PagedResult<PlanSearchHit>> _runSearch(
@@ -250,60 +247,63 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     final theme = context.zhixin;
     final state = _searchState;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('查找安排'), showBack: true),
-      child: Column(
-        children: [
-          Padding(
-            padding: theme.space.pageInsets(
-              top: theme.space.sm,
-              bottom: theme.space.xs,
-            ),
-            child: forui.FTextField(
-              control: .managed(controller: _keyword),
-              focusNode: _searchFocus,
-              textInputAction: TextInputAction.search,
-              onSubmit: (_) => _search(),
-              hint: '搜索事项标题或说明',
-              suffixBuilder: (_, style, _) => ZhixinIconButton(
-                tooltip: '查找',
-                onPressed: _search,
-                icon: FLucideIcons.search,
-                style: style.clearButtonStyle,
-              ),
-            ),
-          ),
-          _filterBar(theme),
-          if (state.isLoading) const forui.FProgress(),
-          // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进
-          // 结果区。
-          if (_notice != null && !state.isFailed)
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.page,
-                theme.space.sm,
-                theme.space.page,
-                0,
+              padding: theme.space.pageInsets(
+                top: theme.space.sm,
+                bottom: theme.space.xs,
               ),
-              child: InlineNotice(message: _notice!),
-            ),
-          Expanded(
-            child: FadeIn(
-              trigger: (
-                _searchState.isLoading && _searchState.page == null,
-                _searchState.isFailed,
-                _searchState.page == null,
-                _searchState.items.isEmpty,
+              child: ZhixinSearchField(
+                key: const ValueKey('plan-search-field'),
+                controller: _keyword,
+                focusNode: _searchFocus,
+                hint: '搜索事项标题或说明',
+                onChanged: _onKeywordChanged,
+                onSubmitted: (_) => _search(),
+                onCleared: _search,
               ),
-              playOnInit: false,
-              child: _resultsArea(theme),
             ),
-          ),
-        ],
+            _filterBar(theme),
+            if (state.isLoading && state.page != null) const forui.FProgress(),
+            // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进
+            // 结果区。
+            if (_notice != null && !state.isFailed)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  theme.space.page,
+                  theme.space.sm,
+                  theme.space.page,
+                  0,
+                ),
+                child: InlineNotice(message: _notice!),
+              ),
+            Expanded(
+              child: FadeIn(
+                trigger: (
+                  _searchState.isLoading && _searchState.page == null,
+                  _searchState.isFailed,
+                  _searchState.page == null,
+                  _searchState.items.isEmpty,
+                ),
+                playOnInit: false,
+                child: _resultsArea(theme),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  /// 目标、状态与日期三个筛选；下面一句写明日期用同一个条件。
+  /// 目标、状态与日期三个筛选：触发器与菜单统一用 [ZhixinFilterMenu]。
+  ///
+  /// 三枚按钮排一行，放不下时换行；当前值直接写在按钮文字里，不是默认值时改用
+  /// 次色底，用户一眼能看出哪几项筛选生效。
   Widget _filterBar(ZhixinTheme theme) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -312,182 +312,130 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
         theme.space.page,
         0,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: theme.space.xs,
-            runSpacing: theme.space.xs,
-            children: [_goalMenu(), _statusMenu(), _dateMenu()],
-          ),
-          Padding(
-            padding: EdgeInsets.only(top: theme.space.xs),
-            child: Text('日期按事项的截止日期筛选。', style: theme.text.bodySmall),
-          ),
-        ],
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(
+          spacing: theme.space.xs,
+          runSpacing: theme.space.xs,
+          children: [_goalMenu(), _statusMenu(), _dateMenu()],
+        ),
       ),
     );
   }
 
-  Widget _filterButton(String label, IconData icon, VoidCallback onPressed) {
-    return forui.FButton(
-      variant: forui.FButtonVariant.outline,
-      size: forui.FButtonSizeVariant.sm,
-      mainAxisSize: MainAxisSize.min,
-      onPress: onPressed,
-      prefix: Icon(icon),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 180),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-    );
+  void _onMenuOpenChanged(_PlanFilterMenu menu, bool open) {
+    if (open) {
+      _searchFocus.unfocus();
+      _openMenu = menu;
+    } else if (_openMenu == menu) {
+      _openMenu = null;
+    }
   }
 
   /// 目标筛选：全部目标与每个目标各一项，按目标编号筛选事项。
   Widget _goalMenu() {
-    final label = _goalId.isEmpty ? '目标：全部' : '目标：${_goalLabel(_goalId)}';
-    return forui.FPopoverMenu.tiles(
+    return ZhixinFilterMenu<String>(
       semanticsLabel: '按目标筛选',
-      barrierSemanticsLabel: '关闭目标筛选',
-      menuAnchor: AlignmentDirectional.topStart,
-      childAnchor: AlignmentDirectional.bottomStart,
-      builder: (context, controller, _) =>
-          _filterButton(label, FLucideIcons.flag, controller.toggle),
-      menuBuilder: (context, controller, _) {
-        forui.FTile option(String text, String goalId) => forui.FTile(
-          title: Text(text),
-          selected: _goalId == goalId,
-          suffix: _goalId == goalId
-              ? Icon(FLucideIcons.check, color: context.zhixin.colors.primary)
-              : null,
-          onPress: () {
-            controller.hide();
-            if (_goalId == goalId) return;
-            setState(() => _goalId = goalId);
-            _onFilterChanged();
-          },
-        );
-        return [
-          forui.FTileGroup(
-            children: [
-              forui.FTile(
-                title: const Text('按目标筛选'),
-                subtitle: const Text('适用于学习事项与计划步骤。'),
-                enabled: false,
-              ),
-            ],
-          ),
-          forui.FTileGroup(
-            children: [
-              option('全部目标', ''),
-              for (final goal in _goals) option('目标：${goal.title}', goal.id),
-            ],
-          ),
-        ];
+      label: '目标',
+      valueLabel: _goalId.isEmpty ? '全部' : _goalLabel(_goalId),
+      icon: FLucideIcons.flag,
+      active: _goalId.isNotEmpty,
+      onOpenChanged: (open) => _onMenuOpenChanged(_PlanFilterMenu.goal, open),
+      sections: [
+        ZhixinFilterSection(
+          title: '按目标筛选',
+          description: '适用于学习事项与计划步骤。',
+          options: [
+            const ZhixinFilterOption(value: '', label: '全部目标'),
+            for (final goal in _goals)
+              ZhixinFilterOption(value: goal.id, label: '目标：${goal.title}'),
+          ],
+        ),
+      ],
+      isSelected: (goalId) => _goalId == goalId,
+      onSelected: (goalId) {
+        if (_goalId == goalId) return;
+        setState(() => _goalId = goalId);
+        _onFilterChanged();
       },
     );
   }
 
   /// 状态筛选：全部状态与四个实际状态，没有状态的事项不会出现。
   Widget _statusMenu() {
-    final label = _status == null ? '状态：全部' : '状态：${_status!.label}';
     const options = [
       PlanItemStatus.todo,
       PlanItemStatus.doing,
       PlanItemStatus.done,
       PlanItemStatus.deferred,
     ];
-    return forui.FPopoverMenu.tiles(
+    return ZhixinFilterMenu<PlanItemStatus?>(
       semanticsLabel: '按状态筛选',
-      barrierSemanticsLabel: '关闭状态筛选',
-      menuAnchor: AlignmentDirectional.topStart,
-      childAnchor: AlignmentDirectional.bottomStart,
-      builder: (context, controller, _) =>
-          _filterButton(label, FLucideIcons.listChecks, controller.toggle),
-      menuBuilder: (context, controller, _) {
-        forui.FTile option(String text, PlanItemStatus? status) => forui.FTile(
-          title: Text(text),
-          selected: _status == status,
-          suffix: _status == status
-              ? Icon(FLucideIcons.check, color: context.zhixin.colors.primary)
-              : null,
-          onPress: () {
-            controller.hide();
-            if (_status == status) return;
-            setState(() => _status = status);
-            _onFilterChanged();
-          },
-        );
-        return [
-          forui.FTileGroup(
-            children: [
-              forui.FTile(
-                title: const Text('按状态筛选'),
-                subtitle: const Text('按事项当前状态筛选。'),
-                enabled: false,
+      label: '状态',
+      valueLabel: _status?.label ?? '全部',
+      icon: FLucideIcons.listChecks,
+      active: _status != null,
+      onOpenChanged: (open) => _onMenuOpenChanged(_PlanFilterMenu.status, open),
+      sections: [
+        ZhixinFilterSection(
+          title: '按状态筛选',
+          description: '按事项当前状态筛选。',
+          options: [
+            const ZhixinFilterOption<PlanItemStatus?>(
+              value: null,
+              label: '全部状态',
+            ),
+            for (final status in options)
+              ZhixinFilterOption<PlanItemStatus?>(
+                value: status,
+                label: status.label,
               ),
-            ],
-          ),
-          forui.FTileGroup(
-            children: [
-              option('全部状态', null),
-              for (final status in options) option(status.label, status),
-            ],
-          ),
-        ];
+          ],
+        ),
+      ],
+      isSelected: (status) => _status == status,
+      onSelected: (status) {
+        if (_status == status) return;
+        setState(() => _status = status);
+        _onFilterChanged();
       },
     );
   }
 
   /// 日期筛选：全部、今天、明天与自选一天，三者共用同一个自然日区间。
   Widget _dateMenu() {
-    final label = _day == null ? '日期：全部' : '日期：${dateText(_day)}';
     final now = AppScope.of(context).timePolicy.now;
-    return forui.FPopoverMenu.tiles(
+    return ZhixinFilterMenu<DateTime?>(
       semanticsLabel: '按日期筛选',
-      barrierSemanticsLabel: '关闭日期筛选',
-      menuAnchor: AlignmentDirectional.topStart,
-      childAnchor: AlignmentDirectional.bottomStart,
-      builder: (context, controller, _) =>
-          _filterButton(label, FLucideIcons.calendarDays, controller.toggle),
-      menuBuilder: (context, controller, _) {
-        forui.FTile option(String text, DateTime? day) => forui.FTile(
-          title: Text(text),
-          selected: _sameDay(_day, day),
-          suffix: _sameDay(_day, day)
-              ? Icon(FLucideIcons.check, color: context.zhixin.colors.primary)
-              : null,
-          onPress: () {
-            controller.hide();
-            setState(() => _day = day);
-            _onFilterChanged();
-          },
-        );
-        return [
-          forui.FTileGroup(
-            children: [
-              forui.FTile(
-                title: const Text('按日期筛选'),
-                subtitle: const Text('只显示截止日期为所选日期的事项。'),
-                enabled: false,
-              ),
-            ],
-          ),
-          forui.FTileGroup(
-            children: [
-              option('全部日期', null),
-              option('今天', naturalDay(now)),
-              option('明天', DateTime(now.year, now.month, now.day + 1)),
-              forui.FTile(
-                title: const Text('选择日期…'),
-                onPress: () {
-                  controller.hide();
-                  unawaited(_pickDay());
-                },
-              ),
-            ],
-          ),
-        ];
+      label: '日期',
+      valueLabel: _day == null ? '全部' : dateText(_day),
+      icon: FLucideIcons.calendarDays,
+      active: _day != null,
+      onOpenChanged: (open) => _onMenuOpenChanged(_PlanFilterMenu.date, open),
+      sections: [
+        ZhixinFilterSection(
+          title: '按日期筛选',
+          description: '只显示截止日期为所选日期的事项。',
+          options: [
+            const ZhixinFilterOption<DateTime?>(value: null, label: '全部日期'),
+            ZhixinFilterOption<DateTime?>(value: naturalDay(now), label: '今天'),
+            ZhixinFilterOption<DateTime?>(
+              value: DateTime(now.year, now.month, now.day + 1),
+              label: '明天',
+            ),
+          ],
+        ),
+      ],
+      actions: [
+        ZhixinFilterAction(
+          label: '选择日期…',
+          onSelected: () => unawaited(_pickDay()),
+        ),
+      ],
+      isSelected: (day) => _sameDay(_day, day),
+      onSelected: (day) {
+        setState(() => _day = day);
+        _onFilterChanged();
       },
     );
   }
@@ -577,28 +525,37 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     }
     // 结果不足一页时不写“已经到最后一条”，免得刚查完就多一行结束语。
     final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
-    return ListView(
-      controller: _scroll,
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: theme.space.pageInsets(top: theme.space.xs),
-      children: [
-        for (final hit in state.items) _hitTile(theme, hit),
-        if (state.hasMore)
-          LoadMoreFooter(
-            label: '加载更多结果',
-            loading: state.loadingMore,
-            onPressed: _loadMore,
-          )
-        else if (showEnd)
-          Padding(
-            padding: EdgeInsets.only(top: theme.space.md),
-            child: Center(child: Text('已经到最后一条', style: theme.text.bodySmall)),
-          ),
-      ],
+    return AutoLoadMore(
+      enabled: state.canLoadMore,
+      onLoadMore: _loadMore,
+      child: ListView(
+        controller: _scroll,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: theme.space.pageInsets(top: theme.space.xs),
+        children: [
+          for (final hit in state.items) _hitTile(theme, hit),
+          if (state.hasMore)
+            LoadMoreFooter(
+              label: '加载更多结果',
+              loading: state.loadingMore,
+              onPressed: _loadMore,
+            )
+          else if (showEnd)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.md),
+              child: Center(
+                child: Text('已经到最后一条', style: theme.text.bodySmall),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
   /// 一条结果：类型、状态与时间先写清，再给标题与说明摘要。
+  ///
+  /// 整行与安排列表一样支持长按预览与左右滑：这一步能打开哪一层就滑向哪一层，
+  /// 学习步骤打开这一步的学习内容，其余事项打开事项详情。
   Widget _hitTile(ZhixinTheme theme, PlanSearchHit hit) {
     final isStep = hit.item.isStudyStep;
     final leading = isStep ? FLucideIcons.route : FLucideIcons.listChecks;
@@ -611,29 +568,47 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     ];
     final at = hit.at;
     final time = at == null ? '无截止日期' : '截止 ${dateText(at)}';
+    final openLabel = isStep ? '打开学习内容' : '打开事项';
     return Padding(
       padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
-        prefix: LeadingIcon(leading, tone: TagTone.muted),
-        title: Text(hit.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TagRow(children: tags),
-            SizedBox(height: theme.space.xs),
-            Text(time, style: theme.text.bodySmall),
-            if (hit.note != null)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  hit.note!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
+      child: ZhixinInteractiveRow(
+        rowKey: ValueKey('plan-search-row-${hit.id}'),
+        previewTitle: hit.title,
+        previewSubtitle: time,
+        leadingSwipe: ZhixinSwipeAction(
+          label: openLabel,
+          icon: leading,
+          onTriggered: () => _openHit(hit),
         ),
-        onPress: () => _openHit(hit),
+        contextActions: [
+          ZhixinContextAction(
+            label: openLabel,
+            icon: leading,
+            onSelected: () => _openHit(hit),
+          ),
+        ],
+        child: forui.FTile(
+          prefix: LeadingIcon(leading, tone: TagTone.muted),
+          title: Text(hit.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TagRow(children: tags),
+              SizedBox(height: theme.space.xs),
+              Text(time, style: theme.text.bodySmall),
+              if (hit.note != null)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Text(
+                    hit.note!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+          onPress: () => _openHit(hit),
+        ),
       ),
     );
   }

@@ -561,9 +561,11 @@ class PlanActions {
                 Container(
                   width: double.infinity,
                   padding: EdgeInsets.all(theme.space.md),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: theme.colors.surfaceContainerHigh,
-                    borderRadius: theme.radius.card,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: theme.radius.card,
+                    ),
                   ),
                   child: Text(item.note!, style: theme.text.bodyMedium),
                 ),

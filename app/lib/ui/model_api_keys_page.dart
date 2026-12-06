@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
@@ -10,6 +11,8 @@ import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
+import 'zhixin_icon_button.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_toast.dart';
 
 class ModelApiKeysPage extends StatefulWidget {
@@ -28,6 +31,16 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
   bool _busy = false;
   bool _issuing = false;
   bool _started = false;
+
+  /// 页面内容的滚动控制器：交给标题栏接入状态栏点击回顶；首读骨架与读完的
+  /// 内容共用它，原位换内容时停在同一处。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -160,83 +173,134 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final keys = _keys;
+    // 首读还没有结果也没有报错时，用与列表项同高的骨架占位；标题栏照常显示。
+    final firstLoad = keys == null && _error == null;
     return PopScope(
       canPop: !_issuing,
       child: DetailScaffold(
+        primaryScrollController: _scroll,
         header: const ZhixinHeader(title: Text('知新 API Key'), showBack: true),
-        child: ListView(
-          padding: theme.space.pageInsets(),
-          children: [
-            const SectionHeading(
-              title: '模型代理密钥',
-              subtitle: '供脚本和第三方工具调用知新模型，与当前账号共用额度。密钥一直有效，直到撤销。',
-              first: true,
-            ),
-            Wrap(
-              spacing: theme.space.sm,
-              runSpacing: theme.space.sm,
-              children: [
-                forui.FButton(
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _issue,
-                  child: const Text('申请 API Key'),
-                ),
-                forui.FButton(
-                  mainAxisSize: MainAxisSize.min,
-                  variant: forui.FButtonVariant.outline,
-                  onPress: _busy ? null : _refresh,
-                  child: const Text('刷新列表'),
-                ),
-                if (keys?.any((key) => !key.revoked) ?? false)
-                  forui.FButton(
-                    mainAxisSize: MainAxisSize.min,
-                    variant: forui.FButtonVariant.destructive,
-                    onPress: _busy ? null : () => _revoke(),
-                    child: const Text('撤销全部'),
-                  ),
-              ],
-            ),
-            SizedBox(height: theme.space.gap),
-            if (_busy) const Center(child: forui.FCircularProgress(size: .sm)),
-            if (_error case final error?)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.sm),
-                child: InlineNotice(message: error),
-              ),
-            if (keys?.isEmpty ?? false) const Text('还没有 API Key'),
-            if (keys != null)
-              for (final (index, key) in keys.indexed) ...[
-                if (index > 0) SizedBox(height: theme.space.sm),
-                forui.FTile(
-                  title: Text(key.name),
-                  subtitle: Text(
-                    '${key.prefix}… · ${key.revoked ? '已撤销' : '有效'}\n'
-                    '创建于 ${shortTime(key.createdAt.toLocal())}\n'
-                    '${switch (key.lastUsedAt) {
-                      final time? => '最近使用 ${shortTime(time.toLocal())}',
-                      null => '尚未使用',
-                    }}',
-                  ),
-                  suffix: key.revoked
-                      ? null
-                      : forui.FButton(
-                          mainAxisSize: MainAxisSize.min,
-                          variant: forui.FButtonVariant.ghost,
-                          onPress: _busy ? null : () => _revoke(key),
-                          child: const Text('撤销'),
-                        ),
-                ),
-              ],
-            if (_serverBaseUrl.isNotEmpty) ...[
+        child: Builder(
+          builder: (context) => ListView(
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
+            children: [
               const SectionHeading(
-                title: '调用地址',
-                subtitle:
-                    '把密钥写进请求头 Authorization: Bearer <API Key>；地址随“知新服务地址”变化。',
+                title: '模型代理密钥',
+                subtitle: '供脚本和第三方工具调用知新模型，与当前账号共用额度。密钥一直有效，直到撤销。',
+                first: true,
               ),
-              _endpointCard(theme),
+              if (firstLoad)
+                const ListSkeleton(rows: 3)
+              else ...[
+                Wrap(
+                  spacing: theme.space.sm,
+                  runSpacing: theme.space.sm,
+                  children: [
+                    forui.FButton(
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _busy ? null : _issue,
+                      child: const Text('申请 API Key'),
+                    ),
+                    forui.FButton(
+                      mainAxisSize: MainAxisSize.min,
+                      variant: forui.FButtonVariant.outline,
+                      onPress: _busy ? null : _refresh,
+                      child: const Text('刷新列表'),
+                    ),
+                    if (keys?.any((key) => !key.revoked) ?? false)
+                      forui.FButton(
+                        mainAxisSize: MainAxisSize.min,
+                        variant: forui.FButtonVariant.destructive,
+                        onPress: _busy ? null : () => _revoke(),
+                        child: const Text('撤销全部'),
+                      ),
+                  ],
+                ),
+                SizedBox(height: theme.space.gap),
+                // 读完之后的刷新与撤销在行动作按钮旁边给一个小进度，不占整屏。
+                if (_busy)
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: forui.FCircularProgress(size: .sm),
+                  ),
+                if (_error case final error?)
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.sm),
+                    child: InlineNotice(
+                      message: error,
+                      onRetry: _busy ? null : _refresh,
+                    ),
+                  ),
+                if (keys != null && keys.isEmpty)
+                  const EmptyCard(
+                    icon: FLucideIcons.keyRound,
+                    title: '还没有 API Key',
+                    description: '申请之后完整密钥只显示一次，可以复制给脚本或第三方工具；撤销之后立即失效。',
+                  )
+                else if (keys != null)
+                  GroupCard(children: [for (final key in keys) _keyRow(key)]),
+                if (_serverBaseUrl.isNotEmpty) ...[
+                  const SectionHeading(
+                    title: '调用地址',
+                    subtitle: '把密钥写进请求头 Authorization: Bearer <API Key>；地址随“知新服务地址”变化。',
+                  ),
+                  _endpointCard(theme),
+                ],
+              ],
             ],
-          ],
+          ),
         ),
+      ),
+    );
+  }
+
+  /// 一把 API Key：点按、左滑与长按都走撤销，先弹确认；已撤销的条目只留说明。
+  Widget _keyRow(ModelApiKey key) {
+    final theme = context.zhixin;
+    final status = key.revoked ? '已撤销' : '有效';
+    final lastUsed = switch (key.lastUsedAt) {
+      final time? => '最近使用 ${shortTime(time.toLocal())}',
+      null => '尚未使用',
+    };
+    final subtitle =
+        '${key.prefix}… · $status · 创建于 ${shortTime(key.createdAt.toLocal())} · '
+        '$lastUsed';
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('api-key-row-${key.id}'),
+      previewTitle: key.name,
+      previewSubtitle: subtitle,
+      trailingSwipe: key.revoked
+          ? null
+          : ZhixinSwipeAction(
+              label: '撤销',
+              icon: FLucideIcons.ban,
+              destructive: true,
+              onTriggered: () => _revoke(key),
+            ),
+      contextActions: key.revoked
+          ? const []
+          : [
+              ZhixinContextAction(
+                label: '撤销',
+                icon: FLucideIcons.ban,
+                destructive: true,
+                onSelected: () => _revoke(key),
+              ),
+            ],
+      child: GroupRow(
+        icon: FLucideIcons.keyRound,
+        iconColor: key.revoked ? null : theme.colors.primary,
+        title: key.name,
+        subtitle: subtitle,
+        onPress: key.revoked || _busy ? null : () => _revoke(key),
+        suffix: key.revoked
+            ? const StatusTag('已撤销', tone: TagTone.muted)
+            : ZhixinIconButton(
+                tooltip: '撤销',
+                icon: FLucideIcons.ban,
+                onPressed: _busy ? null : () => _revoke(key),
+              ),
       ),
     );
   }
@@ -298,7 +362,8 @@ class _IssueKeyDialog extends StatefulWidget {
 class _IssueKeyDialogState extends State<_IssueKeyDialog> {
   final _name = TextEditingController();
   final _password = TextEditingController();
-  String? _error;
+  String? _nameError;
+  String? _passwordError;
 
   @override
   void dispose() {
@@ -307,13 +372,19 @@ class _IssueKeyDialogState extends State<_IssueKeyDialog> {
     super.dispose();
   }
 
+  /// 保存按钮保持可点，点按之后统一校验；问题写在对应字段下方，对话框不关闭。
   void _submit() {
     final name = _name.text.trim();
     final password = _password.text;
-    if (name.isEmpty || name.runes.length > 64 || password.isEmpty) {
-      setState(() => _error = '请输入 1 至 64 个字符的密钥名称和当前密码');
-      return;
-    }
+    setState(() {
+      _nameError = switch (name) {
+        '' => '先写一个密钥名称再申请。',
+        _ when name.runes.length > 64 => '密钥名称最多 64 个字符。',
+        _ => null,
+      };
+      _passwordError = password.isEmpty ? '请输入当前密码。' : null;
+    });
+    if (_nameError != null || _passwordError != null) return;
     Navigator.of(context).pop((name: name, password: password));
   }
 
@@ -324,22 +395,25 @@ class _IssueKeyDialogState extends State<_IssueKeyDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         forui.FTextField(
-          control: .managed(controller: _name),
+          control: .managed(
+            controller: _name,
+            onChange: (_) => setState(() => _nameError = null),
+          ),
           label: const Text('密钥名称'),
           hint: '例如：本机脚本',
+          error: _nameError == null ? null : Text(_nameError!),
         ),
         SizedBox(height: context.zhixin.space.gap),
         forui.FTextField(
-          control: .managed(controller: _password),
+          control: .managed(
+            controller: _password,
+            onChange: (_) => setState(() => _passwordError = null),
+          ),
           label: const Text('当前密码'),
           obscureText: true,
           onSubmit: (_) => _submit(),
+          error: _passwordError == null ? null : Text(_passwordError!),
         ),
-        if (_error case final error?)
-          Padding(
-            padding: EdgeInsets.only(top: context.zhixin.space.sm),
-            child: InlineNotice(message: error),
-          ),
       ],
     ),
     actions: [

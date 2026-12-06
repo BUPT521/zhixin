@@ -42,6 +42,7 @@ class FeedbackPage extends StatefulWidget {
 class _FeedbackPageState extends State<FeedbackPage> {
   final _content = TextEditingController();
   final _contact = TextEditingController();
+  final ScrollController _scroll = ScrollController();
 
   bool _includeDiagnostics = false;
   bool _sending = false;
@@ -72,6 +73,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
   void dispose() {
     _content.dispose();
     _contact.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -185,100 +187,106 @@ class _FeedbackPageState extends State<FeedbackPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('反馈'), showBack: true),
-      child: ListView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.pageInsets(top: theme.space.lg),
-        children: [
-          if (_receipt != null) _receiptCard(theme, _receipt!),
-          SectionHeading(
-            title: '问题与建议',
-            subtitle: '写清遇到的情况与期望的结果；不要求登录，也不绑定账号。',
-            // 回执卡出现时标题不再算页面第一节，上方留白跟着换成节间的一档。
-            first: _receipt == null,
-          ),
-          forui.FCard(
-            child: Padding(
-              padding: EdgeInsets.all(theme.space.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  forui.FTextField(
-                    control: .managed(controller: _content),
-                    enabled: !_sending,
-                    minLines: 5,
-                    maxLines: 12,
-                    label: const Text('正文'),
-                    hint: '例如：在记录页按“下一步”没有反应，重开之后仍然一样',
-                  ),
-                  SizedBox(height: theme.space.gap),
-                  forui.FTextField(
-                    control: .managed(controller: _contact),
-                    enabled: !_sending,
-                    keyboardType: TextInputType.emailAddress,
-                    label: const Text('联系邮箱（可选）'),
-                    hint: 'you@example.com',
-                    description: const Text('可以不填；填写时只用于回复这条反馈。'),
-                  ),
-                  SizedBox(height: theme.space.gap),
-                  ZhixinSwitch(
-                    label: const Text('附带本机诊断摘要'),
-                    description: const Text(
-                      '只提交下面预览的几行：启动次数与最近几条错误的来源、时间与摘要；'
-                      '不含学习内容、文件路径与密钥，也不上传整份诊断记录。',
+      child: Builder(
+        builder: (context) => ListView(
+          controller: _scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: theme.space.scrollInsets(context, top: theme.space.lg),
+          children: [
+            if (_receipt != null) _receiptCard(theme, _receipt!),
+            SectionHeading(
+              title: '问题与建议',
+              subtitle: '写清遇到的情况与期望的结果；不要求登录，也不绑定账号。',
+              // 回执卡出现时标题不再算页面第一节，上方留白跟着换成节间的一档。
+              first: _receipt == null,
+            ),
+            forui.FCard(
+              child: Padding(
+                padding: EdgeInsets.all(theme.space.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    forui.FTextField(
+                      control: .managed(controller: _content),
+                      enabled: !_sending,
+                      minLines: 5,
+                      maxLines: 12,
+                      label: const Text('正文'),
+                      hint: '例如：在记录页按“下一步”没有反应，重开之后仍然一样',
                     ),
-                    value: _includeDiagnostics,
-                    onChange: (value) {
-                      if (_sending) return;
-                      setState(() => _includeDiagnostics = value);
-                    },
-                  ),
-                  if (_includeDiagnostics) ...[
-                    SizedBox(height: theme.space.sm),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: theme.colors.surfaceContainerHigh,
-                        borderRadius: theme.radius.card,
+                    SizedBox(height: theme.space.gap),
+                    forui.FTextField(
+                      control: .managed(controller: _contact),
+                      enabled: !_sending,
+                      keyboardType: TextInputType.emailAddress,
+                      label: const Text('联系邮箱（可选）'),
+                      hint: 'you@example.com',
+                      description: const Text('可以不填；填写时只用于回复这条反馈。'),
+                    ),
+                    SizedBox(height: theme.space.gap),
+                    ZhixinSwitch(
+                      label: const Text('附带本机诊断摘要'),
+                      description: const Text(
+                        '只提交下面预览的几行：启动次数与最近几条错误的来源、时间与摘要；'
+                        '不含学习内容、文件路径与密钥，也不上传整份诊断记录。',
                       ),
-                      child: Padding(
-                        padding: EdgeInsets.all(theme.space.md),
-                        child: Text(
-                          _diagnosticsText,
-                          style: theme.text.bodySmall,
+                      value: _includeDiagnostics,
+                      onChange: (value) {
+                        if (_sending) return;
+                        setState(() => _includeDiagnostics = value);
+                      },
+                    ),
+                    if (_includeDiagnostics) ...[
+                      SizedBox(height: theme.space.sm),
+                      DecoratedBox(
+                        decoration: ShapeDecoration(
+                          color: theme.colors.surfaceContainerHigh,
+                          shape: RoundedSuperellipseBorder(
+                            borderRadius: theme.radius.card,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(theme.space.md),
+                          child: Text(
+                            _diagnosticsText,
+                            style: theme.text.bodySmall,
+                          ),
                         ),
                       ),
+                    ],
+                    SizedBox(height: theme.space.md),
+                    Text(
+                      '提交时会自动附带版本 $appVersionLabel 与平台 android。',
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
+                    ),
+                    SizedBox(height: theme.space.md),
+                    forui.FButton(
+                      onPress: _sending ? null : _submit,
+                      child: Text(_sending ? '正在提交' : '提交反馈'),
                     ),
                   ],
-                  SizedBox(height: theme.space.md),
-                  Text(
-                    '提交时会自动附带版本 $appVersionLabel 与平台 android。',
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                  ),
-                  SizedBox(height: theme.space.md),
-                  forui.FButton(
-                    onPress: _sending ? null : _submit,
-                    child: Text(_sending ? '正在提交' : '提交反馈'),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-          if (_error != null) ...[
-            SizedBox(height: theme.space.sm),
-            InlineNotice(
-              message: _error!,
-              onRetry: _retryable && !_sending ? _submit : null,
+            if (_error != null) ...[
+              SizedBox(height: theme.space.sm),
+              InlineNotice(
+                message: _error!,
+                onRetry: _retryable && !_sending ? _submit : null,
+              ),
+            ],
+            SizedBox(height: theme.space.md),
+            Text(
+              '反馈由维护者按保留期查看；删除账号不影响已经提交的反馈，'
+              '因为它本来就不属于账号。',
+              style: theme.text.bodySmall,
             ),
           ],
-          SizedBox(height: theme.space.md),
-          Text(
-            '反馈由维护者按保留期查看；删除账号不影响已经提交的反馈，'
-            '因为它本来就不属于账号。',
-            style: theme.text.bodySmall,
-          ),
-        ],
+        ),
       ),
     );
   }

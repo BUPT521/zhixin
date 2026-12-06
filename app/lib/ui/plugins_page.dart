@@ -29,6 +29,13 @@ class _PluginsPageState extends State<PluginsPage>
   bool _busy = false;
   String? _notice;
   bool _started = false;
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -109,45 +116,54 @@ class _PluginsPageState extends State<PluginsPage>
     final theme = context.zhixin;
     if (_loading) {
       return DetailScaffold(
+        primaryScrollController: _scroll,
         header: const ZhixinHeader(
           title: Text(pluginsPageTitle),
           showBack: true,
         ),
-        child: ListView(
-          padding: theme.space.pageInsets(),
-          children: const [ListSkeleton(rows: 2, rowHeight: 120)],
+        child: Builder(
+          builder: (context) => ListView(
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
+            children: const [ListSkeleton(rows: 2, rowHeight: 120)],
+          ),
         ),
       );
     }
     final runtime = AppScope.of(context).services.plugins.runtime;
     final plugins = runtime.plugins;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text(pluginsPageTitle), showBack: true),
-      child: ListView(
-        padding: theme.space.pageInsets(),
-        children: [
-          const SectionHeading(
-            title: '第一方插件',
-            subtitle: '随应用编译的第一方插件在这里启用或停用；停用之后，这个插件提供的入口、工具与导入来源不再出现。',
-            first: true,
-          ),
-          if (_notice != null) InlineNotice(message: _notice!, onRetry: _load),
-          for (final plugin in plugins) ...[
-            _PluginCard(
-              plugin: plugin,
-              enabled: runtime.isEnabled(plugin.manifest.id),
-              busy: _busy,
-              onChanged: (value) => _toggle(plugin, value),
+      child: Builder(
+        builder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context),
+          children: [
+            const SectionHeading(
+              title: '第一方插件',
+              subtitle: '随应用编译的第一方插件在这里启用或停用；停用之后，这个插件提供的入口、工具与导入来源不再出现。',
+              first: true,
             ),
-            SizedBox(height: theme.space.md),
+            if (_notice != null)
+              InlineNotice(message: _notice!, onRetry: _load),
+            for (final plugin in plugins) ...[
+              _PluginCard(
+                plugin: plugin,
+                enabled: runtime.isEnabled(plugin.manifest.id),
+                busy: _busy,
+                onChanged: (value) => _toggle(plugin, value),
+              ),
+              SizedBox(height: theme.space.md),
+            ],
+            Text(
+              '插件随版本发布，页面不提供在线安装与更新，也不列出第三方插件。',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
           ],
-          Text(
-            '插件随版本发布，页面不提供在线安装与更新，也不列出第三方插件。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

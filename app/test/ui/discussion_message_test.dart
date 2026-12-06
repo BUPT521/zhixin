@@ -166,7 +166,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('本地回答在卡片内标明来源', (tester) async {
+  testWidgets('本地回答在助手消息内标明来源', (tester) async {
     await tester.pumpWidget(
       app(
         DiscussionMessage(
@@ -182,7 +182,8 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       ),
     );
 
-    expect(find.widgetWithText(DiscussionCard, '本地规则'), findsOneWidget);
+    expect(find.widgetWithText(DiscussionMessage, '本地规则'), findsOneWidget);
+    expect(find.bySemanticsLabel('复制回答'), findsOneWidget);
   });
 
   testWidgets('停止生成的回答带标记，重新打开也能看出没写完', (tester) async {

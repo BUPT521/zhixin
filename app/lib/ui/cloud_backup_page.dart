@@ -19,6 +19,7 @@ import 'navigation.dart';
 import 'restore_flow.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
+import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
 import 'zhixin_toast.dart';
 import 'workspace_widgets.dart';
@@ -46,6 +47,16 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   /// （上传、下载、删除）不受影响。
   bool _listFailed = false;
   bool _started = false;
+
+  /// 页面内容的滚动控制器：交给标题栏接入状态栏点击回顶；首读骨架、未登录
+  /// 说明与备份列表共用它，读完之后原位换内容时停在同一处。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -294,23 +305,28 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('云端备份'), showBack: true),
       // 首读期间保留标题栏，内容用与卡片同高的骨架占位。
-      child: _loading
-          ? ListView(
-              padding: theme.space.pageInsets(bottom: 96),
-              children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-            )
-          : _signedIn
-          ? _content(context)
-          : _signedOut(context),
+      child: Builder(
+        builder: (context) => _loading
+            ? ListView(
+                controller: _scroll,
+                padding: theme.space.scrollInsets(context, bottom: 96),
+                children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+              )
+            : _signedIn
+            ? _content(context)
+            : _signedOut(context),
+      ),
     );
   }
 
   Widget _signedOut(BuildContext context) {
     final theme = context.zhixin;
     return ListView(
-      padding: theme.space.pageInsets(bottom: 96),
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         SectionHeading(
           title: '需要登录',
@@ -338,7 +354,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final theme = context.zhixin;
     final backups = _backups ?? const <ServerBackup>[];
     return ListView(
-      padding: theme.space.pageInsets(bottom: 96),
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         SectionHeading(
           title: '整库快照',
@@ -346,12 +363,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           subtitle: '备份包含提交历史、命名版本与附件；上传新的一份时服务端只保留最近几份。',
           action: backups.isEmpty
               ? null
-              : forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _deleteAll,
-                  child: const Text('全部删除'),
+              : SectionLink(
+                  label: '全部删除',
+                  onPressed: _busy ? null : _deleteAll,
                 ),
         ),
         if (_notice != null)
@@ -396,49 +410,79 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
               : '新的在前，共 ${backups.length} 份。',
         ),
         if (backups.isEmpty)
-          forui.FTile(
-            prefix: const LeadingIcon(FLucideIcons.cloud, tone: TagTone.muted),
-            title: const Text('还没有云端备份'),
-            subtitle: const Text('上传之后这里会按时间列出，可以下载恢复或删除。'),
+          const EmptyCard(
+            icon: FLucideIcons.cloud,
+            title: '还没有云端备份',
+            description: '上传之后这里会按时间列出，可以下载恢复或删除。',
           )
         else
-          for (final backup in backups)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.tight),
-              child: forui.FTile(
-                prefix: const LeadingIcon(FLucideIcons.cloud),
-                title: Text(
-                  backup.createdAt == null
-                      ? '时间未知'
-                      : shortTime(backup.createdAt!),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  '${formatBytes(backup.size)}'
-                  '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}'
-                  ' · schema ${backup.schemaVersion}',
-                ),
-                suffix: moreMenu(
-                  items: [
-                    ZhixinMenuItem(
-                      label: '下载并恢复',
-                      onSelected: _busy ? null : () => _restore(backup),
-                    ),
-                    ZhixinMenuItem(
-                      label: '删除这份备份',
-                      onSelected: _busy ? null : () => _delete(backup),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          GroupCard(
+            children: [for (final backup in backups) _backupRow(backup)],
+          ),
         SizedBox(height: theme.space.md),
         Text(
           '下载恢复会先预检包内 HEAD、历史与附件，再让你确认；恢复前自动保存一份本机恢复点。',
           style: theme.text.bodySmall,
         ),
       ],
+    );
+  }
+
+  /// 一份云端备份：点按或右滑下载并恢复，左滑删除；长按预览给出同样两项动作。
+  Widget _backupRow(ServerBackup backup) {
+    final title = backup.createdAt == null
+        ? '时间未知'
+        : shortTime(backup.createdAt!);
+    final subtitle =
+        '${formatBytes(backup.size)}'
+        '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}'
+        ' · schema ${backup.schemaVersion}';
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('cloud-backup-row-${backup.id}'),
+      previewTitle: title,
+      previewSubtitle: subtitle,
+      leadingSwipe: ZhixinSwipeAction(
+        label: '下载并恢复',
+        icon: FLucideIcons.cloudDownload,
+        onTriggered: () => _restore(backup),
+      ),
+      trailingSwipe: ZhixinSwipeAction(
+        label: '删除这份备份',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        onTriggered: () => _delete(backup),
+      ),
+      contextActions: [
+        ZhixinContextAction(
+          label: '下载并恢复',
+          icon: FLucideIcons.cloudDownload,
+          onSelected: () => _restore(backup),
+        ),
+        ZhixinContextAction(
+          label: '删除这份备份',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onSelected: () => _delete(backup),
+        ),
+      ],
+      child: GroupRow(
+        icon: FLucideIcons.cloud,
+        title: title,
+        subtitle: subtitle,
+        onPress: _busy ? null : () => _restore(backup),
+        suffix: moreMenu(
+          items: [
+            ZhixinMenuItem(
+              label: '下载并恢复',
+              onSelected: _busy ? null : () => _restore(backup),
+            ),
+            ZhixinMenuItem(
+              label: '删除这份备份',
+              onSelected: _busy ? null : () => _delete(backup),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

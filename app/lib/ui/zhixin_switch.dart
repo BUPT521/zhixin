@@ -1,14 +1,15 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSwitch;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
 
-/// 开关：Material 3 的 [Switch]，标签与说明排在左边。
+/// 开关：iOS 端使用原生 [CupertinoSwitch]，Android 与桌面端使用 Material 3 的 [Switch]，
+/// 标签与说明排在左边。
 ///
-/// 原来用 Forui 的 FSwitch，轨道是两端全圆的胶囊，与页面里其它 Material 控件
-/// 的形状和按压反馈不一致；这里换成 Material 的开关，轨道、圆钮、状态层与
-/// 点击区域都交给组件本身，颜色取主题里配好的 `switchTheme`。传了 [label]
-/// 时整行都可以按，与 Forui 的写法一致；只有开关、没有可见标签时用
+/// 传了 [label] 时整行都可以按，与 Forui 的写法一致；只有开关、没有可见标签时用
 /// [semanticsLabel] 给读屏一个名称。
 class ZhixinSwitch extends StatelessWidget {
   const ZhixinSwitch({
@@ -42,12 +43,20 @@ class ZhixinSwitch extends StatelessWidget {
             ZhixinHaptics.selection();
             onChange!(next);
           };
-    // Material 的开关要有一层 Material 才能画状态层；页面骨架是 Forui 的
-    // FScaffold，整棵树里没有 Material，这里只补一层透明的，不影响底色与布局。
-    final control = Material(
-      type: MaterialType.transparency,
-      child: Switch(value: value, onChanged: onChanged),
-    );
+    final control = defaultTargetPlatform == TargetPlatform.iOS
+        ? CupertinoSwitch(
+            value: value,
+            onChanged: onChanged,
+            activeTrackColor: theme.colors.primary,
+            inactiveTrackColor: theme.colors.outline,
+            thumbColor: value ? theme.colors.onPrimary : null,
+          )
+        // Material 的开关要有一层 Material 才能画状态层；页面骨架是 Forui 的
+        // FScaffold，整棵树里没有 Material，这里只补一层透明的，不影响底色与布局。
+        : Material(
+            type: MaterialType.transparency,
+            child: Switch(value: value, onChanged: onChanged),
+          );
     final label = this.label;
     if (label == null) {
       // 开关自己的语义已经带状态与开关动作，这里只补一个名称。

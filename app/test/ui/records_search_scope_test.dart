@@ -152,7 +152,7 @@ void main() {
 
     await openRecords(tester);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索记录'));
+    await pumpUntil(tester, find.text('查找记录'));
 
     final searchField = find.descendant(
       of: find.byType(RecordsSearchPage),
@@ -186,7 +186,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsNothing);
-    expect(find.text('搜索记录'), findsOneWidget);
+    expect(find.text('查找记录'), findsOneWidget);
     expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
     await tester.tap(find.byIcon(FLucideIcons.slidersHorizontal));
     await tester.pumpAndSettle();
@@ -263,7 +263,7 @@ void main() {
 
     await openRecords(tester);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索记录'));
+    await pumpUntil(tester, find.text('查找记录'));
 
     final searchField = find.descendant(
       of: find.byType(RecordsSearchPage),
@@ -273,24 +273,19 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await pumpUntil(tester, find.textContaining('分页题'));
     await settle(tester);
+    // 滚到接近底部时列表自动读下一页；等最早那条出现，再继续滚到结束语。
     for (
       var round = 0;
-      round < 20 && find.text('加载更多结果').evaluate().isEmpty;
+      round < 20 && find.text('分页题 1').evaluate().isEmpty;
       round++
     ) {
       await tester.dragFrom(const Offset(195, 700), const Offset(0, -400));
       await settle(tester);
     }
-    expect(find.text('加载更多结果'), findsOneWidget);
-    await tester.ensureVisible(find.text('加载更多结果'));
-    await settle(tester);
-
-    await tester.tap(find.text('加载更多结果'));
-    await pumpUntilGone(tester, find.text('加载更多结果'));
-    // 新取回的一条记录把结束行推到视口下方，滚到底再判断。
+    expect(find.text('分页题 1'), findsOneWidget);
     for (
       var round = 0;
-      round < 10 && find.text('已经到最后一条').evaluate().isEmpty;
+      round < 20 && find.text('已经到最后一条').evaluate().isEmpty;
       round++
     ) {
       await tester.dragFrom(const Offset(195, 700), const Offset(0, -300));
@@ -401,6 +396,62 @@ void main() {
     await pumpUntil(tester, find.textContaining('索引状态暂时无法读取'));
 
     expect(find.textContaining('读取索引状态没有完成'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('输入关键词防抖自动搜索，点清除按钮立即回到初始引导', (tester) async {
+    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const ZhixinApp());
+      scope = tester.state<AppScopeState>(find.byType(AppScope));
+      await scope!.ready;
+    });
+    await settle(tester);
+
+    await tester.runAsync(() async {
+      final id = await scope!.testing.conversations.create(title: '矩阵的秩');
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '矩阵的秩的方法是什么',
+      );
+    });
+
+    await openRecords(tester);
+    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
+    await pumpUntil(tester, find.text('查找记录'));
+
+    final fieldWrapper = find.byKey(const ValueKey('records-search-field'));
+    final clearButton = find.descendant(
+      of: fieldWrapper,
+      matching: find.byIcon(FLucideIcons.x),
+    );
+    expect(
+      find.descendant(
+        of: fieldWrapper,
+        matching: find.byIcon(FLucideIcons.search),
+      ),
+      findsOneWidget,
+    );
+    expect(clearButton, findsNothing);
+
+    final searchField = find.descendant(
+      of: fieldWrapper,
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(searchField, '矩阵的秩');
+    await pumpUntil(tester, find.text('矩阵的秩'));
+    expect(clearButton, findsOneWidget);
+
+    await tester.tap(clearButton);
+    await settle(tester);
+    expect(tester.widget<EditableText>(searchField).controller.text, isEmpty);
+    expect(clearButton, findsNothing);
+    expect(find.text('输入要查找的文字'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

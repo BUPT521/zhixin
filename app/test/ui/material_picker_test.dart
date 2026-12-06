@@ -119,7 +119,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pumpAndSettle();
-    await pumpUntil(tester, find.text('这次依据哪份材料'));
+    await pumpUntil(tester, find.text('查找材料'));
     expect(find.text('概率论讲义'), findsOneWidget);
     expect(find.text('线性代数讲义'), findsOneWidget);
 
@@ -198,7 +198,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pumpAndSettle();
-    await pumpUntil(tester, find.text('这次依据哪份材料'));
+    await pumpUntil(tester, find.text('查找材料'));
 
     final pickerField = find.descendant(
       of: find.byKey(const ValueKey('material-picker-search')),
@@ -241,7 +241,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pumpAndSettle();
-    await pumpUntil(tester, find.text('这次依据哪份材料'));
+    await pumpUntil(tester, find.text('查找材料'));
     expect(find.text('概率论讲义'), findsOneWidget);
 
     // 选好材料之后再读页码：注入一次失败，提示要出现，异常不留给框架。

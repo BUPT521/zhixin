@@ -45,6 +45,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('有效期用统一的日期字段，没选时显示长期有效', (tester) async {
+    await openDialog(tester);
+    expect(find.text('有效期'), findsOneWidget);
+    expect(find.text('长期有效'), findsOneWidget);
+  });
+
   testWidgets('超过 2000 字时不保存，留在弹窗里提示并说明怎么办', (tester) async {
     await openDialog(tester);
     await enterContent(tester, '长' * 2001);

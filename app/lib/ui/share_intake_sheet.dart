@@ -162,10 +162,12 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
             Container(
               constraints: const BoxConstraints(maxHeight: 160),
               padding: EdgeInsets.all(theme.space.md),
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: theme.colors.card,
-                border: Border.all(color: theme.colors.outlineVariant),
-                borderRadius: theme.radius.card,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: theme.radius.card,
+                  side: BorderSide(color: theme.colors.outlineVariant),
+                ),
               ),
               child: SingleChildScrollView(
                 child: SelectableText(
@@ -185,7 +187,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                   Semantics(
                     image: true,
                     label: '待带入的图片',
-                    child: ClipRRect(
+                    child: ClipRSuperellipse(
                       borderRadius: theme.radius.tag,
                       child: Image.file(
                         File(path),

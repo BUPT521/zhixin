@@ -415,6 +415,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.text('保存'));
     await tester.pump(const Duration(milliseconds: 200));
+    // FTextField 的字段错误要下一帧才进入组件树，补一帧再断言。
+    await tester.pump();
     expect(find.text('人格名称不能为空'), findsOneWidget, reason: '格式错误先说缺名称');
 
     // 补全名称与说明之后，超长的设定文本按码位算出超出多少字。
@@ -430,6 +432,8 @@ void main() {
     await tester.tap(find.text('保存'));
     // 按钮按下与松开的动画计时器走完，别把计时器留给用例收尾检查。
     await tester.pump(const Duration(milliseconds: 200));
+    // FTextField 的字段错误要下一帧才进入组件树，补一帧再断言。
+    await tester.pump();
 
     expect(
       find.textContaining('超出上限'),

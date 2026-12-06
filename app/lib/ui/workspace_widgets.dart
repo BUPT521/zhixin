@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'zhixin_header.dart';
+import 'zhixin_icon_button.dart';
 
 /// 三栏与详情页共用的内容宽度：手机上铺满，平板与横屏上按页面宽度居中。
 ///
@@ -32,11 +35,13 @@ class _ScrollTrackedScaffold extends StatefulWidget {
     this.header,
     required this.child,
     this.resizeToAvoidBottomInset = true,
+    this.primaryScrollController,
   });
 
   final Widget? header;
   final Widget child;
   final bool resizeToAvoidBottomInset;
+  final ScrollController? primaryScrollController;
 
   @override
   State<_ScrollTrackedScaffold> createState() => _ScrollTrackedScaffoldState();
@@ -73,30 +78,62 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold> {
   }
 
   @override
-  Widget build(BuildContext context) => ZhixinHeaderScrollScope(
-    progress: _scrollProgress,
-    onReset: _resetProgress,
-    child: forui.FScaffold(
-      header: widget.header,
-      resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
+  Widget build(BuildContext context) {
+    final header = widget.header;
+    final media = MediaQuery.of(context);
+    final topClearance = header == null
+        ? media.padding.top
+        : media.padding.top + ZhixinHeader.clearanceFor(header);
+    final body = PrimaryScrollScope(
+      controller: widget.primaryScrollController,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
-        child: widget.child,
+        child: header == null
+            ? widget.child
+            : MediaQuery(
+                data: media.copyWith(
+                  padding: media.padding.copyWith(top: topClearance),
+                ),
+                child: widget.child,
+              ),
       ),
-    ),
-  );
+    );
+    return ZhixinHeaderScrollScope(
+      progress: _scrollProgress,
+      onReset: _resetProgress,
+      child: forui.FScaffold(
+        resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
+        child: header == null
+            ? body
+            : Stack(
+                children: [
+                  Positioned.fill(child: body),
+                  Positioned(top: 0, left: 0, right: 0, child: header),
+                ],
+              ),
+      ),
+    );
+  }
 }
 
-/// 详情页内容与三栏采用相同的最大宽度。
+/// 详情页内容与三栏采用相同的最大宽度；页面自建列表控制器时可通过
+/// [primaryScrollController] 接入 iOS 状态栏点击回顶。
 class DetailScaffold extends StatelessWidget {
-  const DetailScaffold({super.key, this.header, required this.child});
+  const DetailScaffold({
+    super.key,
+    this.header,
+    this.primaryScrollController,
+    required this.child,
+  });
 
   final Widget? header;
+  final ScrollController? primaryScrollController;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => _ScrollTrackedScaffold(
     header: header,
+    primaryScrollController: primaryScrollController,
     child: SafeArea(top: false, child: PageWidth(child: child)),
   );
 }
@@ -125,27 +162,124 @@ class TabbedPageFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return PageWidth(
-      child: Column(
-        children: [
-          if (searchField != null)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.page,
-                theme.space.xs,
-                theme.space.page,
-                theme.space.md,
+    return SafeArea(
+      bottom: false,
+      child: PageWidth(
+        child: Column(
+          children: [
+            if (searchField != null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  theme.space.page,
+                  theme.space.xs,
+                  theme.space.page,
+                  theme.space.md,
+                ),
+                child: searchField,
               ),
-              child: searchField,
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+              child: tabBar,
             ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-            child: tabBar,
-          ),
-          SizedBox(height: theme.space.sm),
-          Expanded(child: child),
-        ],
+            SizedBox(height: theme.space.sm),
+            Expanded(child: child),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// 等页面进入过渡结束后再给搜索框请求焦点；若期间已经有浮层打开或框体已
+/// 聚焦则跳过，免得键盘与过渡动画或筛选菜单打架。
+Future<void> focusSearchAfterTransition(
+  BuildContext context,
+  FocusNode focusNode, {
+  bool Function()? skip,
+}) async {
+  if (!context.mounted) return;
+  await context.afterTransition();
+  if (!context.mounted || focusNode.hasFocus || (skip?.call() ?? false)) return;
+  focusNode.requestFocus();
+}
+
+/// 共用搜索框：支持独立查找页、页签内就地查找与主栏只读入口三种用法。
+///
+/// 左侧固定放大镜图标，右侧在非空且可编辑时显示清除按钮；内部监听 [controller]
+/// 切换清除按钮显隐，调用方不必为按钮状态整页重建。
+class ZhixinSearchField extends StatelessWidget {
+  const ZhixinSearchField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    this.focusNode,
+    this.readOnly = false,
+    this.onTap,
+    this.onChanged,
+    this.onSubmitted,
+    this.onCleared,
+    this.clearTooltip = '清除查询',
+    this.clearButtonKey,
+  });
+
+  final TextEditingController controller;
+  final String hint;
+  final FocusNode? focusNode;
+  final bool readOnly;
+  final VoidCallback? onTap;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final VoidCallback? onCleared;
+  final String clearTooltip;
+  final Key? clearButtonKey;
+
+  void _clear() {
+    controller.clear();
+    final clear = onCleared;
+    if (clear != null) {
+      clear();
+    } else {
+      onSubmitted?.call('');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return forui.FTextField(
+      focusNode: focusNode,
+      control: .managed(
+        controller: controller,
+        onChange: readOnly || onChanged == null
+            ? null
+            : (value) => onChanged!(value.text),
+      ),
+      readOnly: readOnly,
+      onTap: onTap,
+      textInputAction: TextInputAction.search,
+      onSubmit: readOnly ? null : onSubmitted,
+      hint: hint,
+      prefixBuilder: (context, style, variants) =>
+          forui.FTextField.prefixIconBuilder(
+            context,
+            style,
+            variants,
+            const Icon(FLucideIcons.search, size: 16),
+          ),
+      suffixBuilder: readOnly
+          ? null
+          : (_, style, _) => ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : ZhixinIconButton(
+                      key: clearButtonKey,
+                      tooltip: clearTooltip,
+                      onPressed: _clear,
+                      icon: FLucideIcons.x,
+                      size: forui.FButtonSizeVariant.sm,
+                      style: style.clearButtonStyle,
+                    ),
+            ),
     );
   }
 }
@@ -193,8 +327,8 @@ class SectionHeading extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(
         top: first ? 0 : theme.space.sectionTop,
-        // 标题贴近下面所属的卡片，与上一节之间留出明显的节间距。
-        bottom: action is SectionLink ? theme.space.xs : theme.space.sm,
+        // 带文字动作时标题贴近下面所属的卡片，没有动作时按普通节标题留白。
+        bottom: action == null ? theme.space.sm : theme.space.xs,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -404,12 +538,14 @@ class StatusTag extends StatelessWidget {
       TagTone.muted => (Colors.transparent, colors.onSurfaceVariant),
     };
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: background,
-        borderRadius: theme.radius.tag,
-        border: tone == TagTone.muted
-            ? Border.all(color: colors.outlineVariant)
-            : null,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: theme.radius.tag,
+          side: tone == TagTone.muted
+              ? BorderSide(color: colors.outlineVariant)
+              : BorderSide.none,
+        ),
       ),
       child: Padding(
         // 竖向 2 是标签与文字之间的光学微调，横向取 space.sm。
@@ -478,9 +614,9 @@ class LeadingIcon extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: background,
-        borderRadius: theme.radius.control,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
       ),
       child: Icon(icon, size: 20, color: foreground),
     );
@@ -575,11 +711,15 @@ class GroupCard extends StatelessWidget {
       rows.add(children[index]);
     }
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colors.card,
-        borderRadius: theme.radius.card,
-        border: light ? null : Border.all(color: theme.colors.outlineVariant),
-        boxShadow: light
+        shape: RoundedSuperellipseBorder(
+          borderRadius: theme.radius.card,
+          side: light
+              ? BorderSide.none
+              : BorderSide(color: theme.colors.outlineVariant),
+        ),
+        shadows: light
             ? [
                 BoxShadow(
                   color: theme.colors.onSurface.withValues(alpha: 0.03),
@@ -589,7 +729,7 @@ class GroupCard extends StatelessWidget {
               ]
             : null,
       ),
-      child: ClipRRect(
+      child: ClipRSuperellipse(
         borderRadius: theme.radius.card,
         child: Column(children: rows),
       ),
@@ -603,15 +743,21 @@ class GroupRow extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
+    this.titleWidget,
     this.subtitle,
     this.trailingText,
     required this.onPress,
     this.suffix,
     this.destructive = false,
+    this.iconColor,
   });
 
   final IconData icon;
   final String title;
+
+  /// 标题的替代控件，例如只给标题套共享元素转场时传 `ZhixinHero(child: Text(...))`；
+  /// 文字样式由这一行统一给出，控件里的 `Text` 不必再写一份。
+  final Widget? titleWidget;
   final String? subtitle;
 
   /// 行尾箭头左侧的简短状态值，例如版本号或数量。
@@ -626,6 +772,9 @@ class GroupRow extends StatelessWidget {
   /// 危险操作：图标与标题改用错误色。
   final bool destructive;
 
+  /// 图标颜色；为空时用次要文字色，需要按状态着色时由调用方给出。
+  final Color? iconColor;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -638,6 +787,9 @@ class GroupRow extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
+        splashFactory: defaultTargetPlatform == TargetPlatform.iOS
+            ? NoSplash.splashFactory
+            : null,
         onTap: onPress,
         child: Padding(
           padding: EdgeInsets.symmetric(
@@ -649,17 +801,23 @@ class GroupRow extends StatelessWidget {
               Icon(
                 icon,
                 size: 20,
-                color: destructive ? theme.colors.error : muted,
+                color: destructive ? theme.colors.error : iconColor ?? muted,
               ),
               SizedBox(width: theme.space.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      style: theme.text.bodyLarge.copyWith(color: titleColor),
-                    ),
+                    if (titleWidget case final titleWidget?)
+                      DefaultTextStyle.merge(
+                        style: theme.text.bodyLarge.copyWith(color: titleColor),
+                        child: titleWidget,
+                      )
+                    else
+                      Text(
+                        title,
+                        style: theme.text.bodyLarge.copyWith(color: titleColor),
+                      ),
                     if (subtitle case final subtitle?) ...[
                       SizedBox(height: theme.space.xs),
                       Text(
@@ -792,10 +950,12 @@ class InlineNotice extends StatelessWidget {
     return Padding(
       padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: theme.colors.card,
-          borderRadius: theme.radius.card,
-          border: Border.all(color: theme.colors.error.withValues(alpha: 0.4)),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: theme.radius.card,
+            side: BorderSide(color: theme.colors.error.withValues(alpha: 0.4)),
+          ),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
@@ -895,6 +1055,89 @@ class ResultNotice extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: theme.space.sm),
       child: Text(message, style: theme.text.bodySmall),
+    );
+  }
+}
+
+/// 列表滚到离底部一屏以内时自动读下一页。
+///
+/// 包在可滚动列表外面，监听它冒上来的滚动通知：接近底部时触发一次
+/// [onLoadMore]，等这一页读完（[enabled] 变回假再变真）才重新武装；列表还没
+/// 长到能滚动时，布局尺寸变化补一次判断，首屏只有几条结果时也会接着读。
+/// 底部的 [LoadMoreFooter] 仍然保留，读取失败或用户不想等时可以点。
+class AutoLoadMore extends StatefulWidget {
+  const AutoLoadMore({
+    super.key,
+    required this.enabled,
+    required this.onLoadMore,
+    required this.child,
+  });
+
+  /// 是否还有下一页可读且当前没有在读；由调用方按分页状态给出。
+  final bool enabled;
+
+  final VoidCallback onLoadMore;
+  final Widget child;
+
+  /// 距底部多近开始读下一页。
+  static const double threshold = 240;
+
+  @override
+  State<AutoLoadMore> createState() => _AutoLoadMoreState();
+}
+
+class _AutoLoadMoreState extends State<AutoLoadMore> {
+  bool _armed = true;
+  bool _pending = false;
+
+  @override
+  void didUpdateWidget(covariant AutoLoadMore oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 一页读完、可以读下一页时重新武装；正在读时不再重复触发。
+    if (!oldWidget.enabled && widget.enabled) _armed = true;
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    _evaluate(notification.metrics);
+    return false;
+  }
+
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    _evaluate(notification.metrics);
+    return false;
+  }
+
+  void _evaluate(ScrollMetrics metrics) {
+    if (!metrics.hasContentDimensions || metrics.axis != Axis.vertical) return;
+    if (!widget.enabled) {
+      _armed = true;
+      return;
+    }
+    final threshold = AutoLoadMore.threshold;
+    if (metrics.extentAfter > threshold) {
+      if (metrics.extentAfter > threshold * 2) _armed = true;
+      return;
+    }
+    if (!_armed || _pending) return;
+    _armed = false;
+    _pending = true;
+    // 触发发生在滚动通知里，放到下一帧再读，避免在布局或滚动途中改列表。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pending = false;
+      if (mounted && widget.enabled) widget.onLoadMore();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onMetrics,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -1032,10 +1275,12 @@ class ListSkeleton extends StatelessWidget {
                     horizontal: theme.space.lg,
                     vertical: vertical,
                   ),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: theme.colors.card,
-                    borderRadius: theme.radius.card,
-                    border: Border.all(color: theme.colors.outlineVariant),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: theme.radius.card,
+                      side: BorderSide(color: theme.colors.outlineVariant),
+                    ),
                   ),
                   child: ExcludeSemantics(
                     child: _bars(theme, _widths[row % _widths.length], inner),

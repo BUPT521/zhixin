@@ -927,20 +927,109 @@ class _TabLayer extends StatelessWidget {
     // 滑出的那一栏还在画面上，但它已经不是当前页：控件查找、读屏与测试按
     // 原来的口径只看得到当前栏。
     onstage: active,
-    child: ExcludeFocus(
-      excluding: !active,
-      child: TickerMode(
-        enabled: active,
-        // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
-        child: Transform.translate(
-          offset: Offset(dx, 0),
-          child: RepaintBoundary(
-            child: TabTransition(animation: animation, child: child),
+    // 底栏几栏与页内页签都常驻在同一个路由子树里，不同栏可能给出同名 Hero
+    // 标签（“继续上次”的卡片与记录列表里的同一条记录都指向同一个学习页）。
+    // 共享元素只在当前可见的一栏参与转场，隐藏栏的标签不进入这一层的 Hero
+    // 查找，从任一栏推入的页面都能与可见栏正确配对。
+    child: HeroMode(
+      enabled: active,
+      child: ExcludeFocus(
+        excluding: !active,
+        child: TickerMode(
+          enabled: active,
+          child: PrimaryScrollScope(
+            active: active,
+            // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
+            child: Transform.translate(
+              offset: Offset(dx, 0),
+              child: RepaintBoundary(
+                child: TabTransition(animation: animation, child: child),
+              ),
+            ),
           ),
         ),
       ),
     ),
   );
+}
+
+/// 为所在子树提供独立的 [PrimaryScrollController]，避免常驻多栏同时挂载时
+/// 争抢路由级主滚动控制器，并在 iOS / macOS 点击状态栏时将当前可见栏滚回顶部。
+class PrimaryScrollScope extends StatefulWidget {
+  const PrimaryScrollScope({
+    super.key,
+    this.controller,
+    this.active = true,
+    required this.child,
+  });
+
+  final ScrollController? controller;
+  final bool active;
+  final Widget child;
+
+  @override
+  State<PrimaryScrollScope> createState() => _PrimaryScrollScopeState();
+}
+
+class _PrimaryScrollScopeState extends State<PrimaryScrollScope>
+    with WidgetsBindingObserver {
+  ScrollController? _ownedController;
+  bool _tickerEnabled = true;
+  bool _routeCurrent = true;
+
+  ScrollController get _controller =>
+      widget.controller ?? (_ownedController ??= ScrollController());
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  @override
+  void didUpdateWidget(covariant PrimaryScrollScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == null && widget.controller != null) {
+      _ownedController?.dispose();
+      _ownedController = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _ownedController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void handleStatusBarTap() {
+    if (!mounted || !widget.active || !_tickerEnabled || !_routeCurrent) {
+      return;
+    }
+    final controller = _controller;
+    if (!controller.hasClients || controller.positions.length != 1) return;
+    if (controller.offset <= 0) return;
+    final duration = context.motionOf(const Duration(milliseconds: 500));
+    if (duration == Duration.zero) {
+      controller.jumpTo(0);
+    } else {
+      unawaited(
+        controller.animateTo(0, duration: duration, curve: Curves.easeOutCubic),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      PrimaryScrollController(controller: _controller, child: widget.child);
 }
 
 /// 一栏在页面栈里的显隐：控制是否布局、绘制，以及控件查找能否看到它。
@@ -1117,6 +1206,7 @@ abstract final class ZhixinHeroTags {
 }
 
 /// 遵循知新动效规范的共享元素转场容器：
+/// - 开启 [transitionOnUserGestures]，让 iOS 边缘右滑返回时共享元素能跟手还原；
 /// - 飞行期间自动用透明 [Material] 包裹，避免文本元素丢失默认文字样式；
 /// - 开启系统“减少动态效果”时直接返回 [child]，不做跨页飞行过渡。
 class ZhixinHero extends StatelessWidget {
@@ -1130,6 +1220,7 @@ class ZhixinHero extends StatelessWidget {
     if (context.reduceMotion) return child;
     return Hero(
       tag: tag,
+      transitionOnUserGestures: true,
       flightShuttleBuilder:
           (
             flightContext,

@@ -233,6 +233,14 @@ void main() {
     );
     await settle(tester);
 
+    PopScope<dynamic> popScope() => tester.widget<PopScope<dynamic>>(
+      find.descendant(
+        of: find.byType(LearningPage),
+        matching: find.byWidgetPredicate((w) => w is PopScope),
+      ),
+    );
+    expect(popScope().canPop, isTrue);
+
     await tester.enterText(
       find.descendant(
         of: find.ancestor(
@@ -243,6 +251,8 @@ void main() {
       ),
       '还没保存下来的草稿',
     );
+    await tester.pump();
+    expect(popScope().canPop, isFalse);
     await tester.runAsync(() async {
       await scope!.testing.db.execute('''
         CREATE TRIGGER fail_attempt_update BEFORE UPDATE ON attempt

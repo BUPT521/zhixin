@@ -49,12 +49,20 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   /// 首读失败过：标题栏照常显示，内容区给说明与重试入口。
   bool _readFailed = false;
 
+  final ScrollController _scroll = ScrollController();
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 页面要读应用根上的仓库，等依赖就绪之后再订阅。
     _stream ??= AppScope.of(context).study.systemPlan
         .watchScreen(widget.planId);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   /// 新的一屏回来了：动作处理改用它，界面由订阅重建。
@@ -281,28 +289,30 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                     ),
                     showBack: true,
                   ),
-                  child: _readFailed
-                      ? Padding(
-                          padding: theme.space.pageInsets(),
-                          child: InlineNotice(
-                            message: _notice ?? '暂时无法读取这份学习计划。',
-                            onRetry: _retryRead,
-                          ),
-                        )
-                      : loading
-                      ? Padding(
-                          padding: theme.space.pageInsets(),
-                          child: const ListSkeleton(rows: 3),
-                        )
-                      : _notFound(theme),
+                  child: Builder(
+                    builder: (context) => _readFailed
+                        ? Padding(
+                            padding: theme.space.scrollInsets(context),
+                            child: InlineNotice(
+                              message: _notice ?? '暂时无法读取这份学习计划。',
+                              onRetry: _retryRead,
+                            ),
+                          )
+                        : loading
+                        ? Padding(
+                            padding: theme.space.scrollInsets(context),
+                            child: const ListSkeleton(rows: 3),
+                          )
+                        : _notFound(context, theme),
+                  ),
                 ),
         );
       },
     );
   }
 
-  Widget _notFound(ZhixinTheme theme) => Padding(
-    padding: theme.space.pageInsets(),
+  Widget _notFound(BuildContext context, ZhixinTheme theme) => Padding(
+    padding: theme.space.scrollInsets(context),
     child: EmptyState(
       icon: FLucideIcons.route,
       title: '没有找到这份学习计划',
@@ -322,6 +332,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     final plan = view.plan;
     final current = view.currentStep;
     return DetailScaffold(
+      primaryScrollController: _scroll,
       header: ZhixinHeader(
         title: ZhixinHero(
           tag: ZhixinHeroTags.continueEntry(widget.planId),
@@ -340,33 +351,36 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           ),
         ],
       ),
-      child: ListView(
-        padding: theme.space.pageInsets(),
-        children: [
-          _overviewCard(theme, plan),
-          // 失败说明紧跟概览卡：哪一步操作失败都在同一屏上方看得到，
-          // 不再落到整页最后一项。
-          if (_notice != null)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: ResultNotice(
-                message: _notice!,
-                failed: _noticeFailed,
-                onRetry: _readFailed ? _retryRead : null,
+      child: Builder(
+        builder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context),
+          children: [
+            _overviewCard(theme, plan),
+            // 失败说明紧跟概览卡：哪一步操作失败都在同一屏上方看得到，
+            // 不再落到整页最后一项。
+            if (_notice != null)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.md),
+                child: ResultNotice(
+                  message: _notice!,
+                  failed: _noticeFailed,
+                  onRetry: _readFailed ? _retryRead : null,
+                ),
               ),
-            ),
-          if (current != null) ...[
-            SizedBox(height: theme.space.md),
-            _nextStepCard(theme, current),
+            if (current != null) ...[
+              SizedBox(height: theme.space.md),
+              _nextStepCard(theme, current),
+            ],
+            const SectionHeading(title: '全部步骤'),
+            if (view.steps.isEmpty)
+              Padding(
+                padding: EdgeInsets.only(bottom: theme.space.sm),
+                child: Text('这份计划还没有步骤。', style: theme.text.bodySmall),
+              ),
+            for (final step in view.steps) _stepRow(theme, screen, step),
           ],
-          const SectionHeading(title: '全部步骤'),
-          if (view.steps.isEmpty)
-            Padding(
-              padding: EdgeInsets.only(bottom: theme.space.sm),
-              child: Text('这份计划还没有步骤。', style: theme.text.bodySmall),
-            ),
-          for (final step in view.steps) _stepRow(theme, screen, step),
-        ],
+        ),
       ),
     );
   }

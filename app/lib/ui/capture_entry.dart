@@ -303,7 +303,7 @@ class CapturePhotoStrip extends StatelessWidget {
                   child: Semantics(
                     image: true,
                     label: '已选图片 ${index + 1}',
-                    child: ClipRRect(
+                    child: ClipRSuperellipse(
                       borderRadius: theme.radius.tag,
                       child: Image.file(
                         File(photos[index].path),

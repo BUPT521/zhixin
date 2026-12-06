@@ -1,0 +1,225 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_filter.dart';
+import 'package:zhixin/ui/zhixin_form.dart';
+
+/// 统一后的公共控件：自动分页、筛选菜单与表单字段。
+Widget _host(Widget child) => forui.FTheme(
+  data: zhixinForuiTheme,
+  child: MaterialApp(
+    home: Scaffold(body: Center(child: child)),
+  ),
+);
+
+void main() {
+  group('自动分页', () {
+    testWidgets('滚到离底部一屏以内时读下一页，读完之前不重复触发', (tester) async {
+      var loads = 0;
+      var enabled = true;
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            height: 320,
+            child: StatefulBuilder(
+              builder: (context, setState) => AutoLoadMore(
+                enabled: enabled,
+                onLoadMore: () {
+                  loads++;
+                  setState(() => enabled = false);
+                },
+                child: ListView(
+                  children: [
+                    for (var row = 0; row < 40; row++)
+                      SizedBox(height: 40, child: Text('第 $row 条')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(loads, 0, reason: '还没滚动时不该预取');
+
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pump();
+      await tester.pump();
+      expect(loads, 1);
+
+      // 正在读时 enabled 为假，继续滚动不会再发一次。
+      await tester.drag(find.byType(ListView), const Offset(0, -400));
+      await tester.pump();
+      expect(loads, 1);
+    });
+
+    testWidgets('没有下一页时滚到底部也不触发', (tester) async {
+      var loads = 0;
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            height: 320,
+            child: AutoLoadMore(
+              enabled: false,
+              onLoadMore: () => loads++,
+              child: ListView(
+                children: [
+                  for (var row = 0; row < 40; row++)
+                    SizedBox(height: 40, child: Text('第 $row 条')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.drag(find.byType(ListView), const Offset(0, -4000));
+      await tester.pump();
+      expect(loads, 0);
+    });
+  });
+
+  group('筛选菜单', () {
+    testWidgets('触发器写明当前值，点开按组列选项，选中之后回调并收起', (tester) async {
+      var selected = 0;
+      await tester.pumpWidget(
+        _host(
+          ZhixinFilterMenu<int>(
+            semanticsLabel: '按目标筛选',
+            label: '目标',
+            valueLabel: '全部',
+            icon: FLucideIcons.flag,
+            sections: const [
+              ZhixinFilterSection(
+                title: '按目标筛选',
+                description: '只影响这一次查找。',
+                options: [
+                  ZhixinFilterOption(value: 0, label: '全部目标'),
+                  ZhixinFilterOption(value: 1, label: '目标：期末复习'),
+                ],
+              ),
+            ],
+            isSelected: (value) => value == 0,
+            onSelected: (value) => selected = value,
+          ),
+        ),
+      );
+      expect(find.text('目标：全部'), findsOneWidget);
+
+      await tester.tap(find.text('目标：全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('只影响这一次查找。'), findsOneWidget);
+      expect(find.text('全部目标'), findsOneWidget);
+
+      await tester.tap(find.text('目标：期末复习'));
+      await tester.pumpAndSettle();
+      expect(selected, 1);
+      expect(find.text('目标：期末复习'), findsNothing, reason: '选中之后菜单收起');
+    });
+
+    testWidgets('当前值不是默认值时触发器用次色底', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          ZhixinFilterMenu<int>(
+            semanticsLabel: '按状态筛选',
+            label: '状态',
+            valueLabel: '进行中',
+            icon: FLucideIcons.listChecks,
+            active: true,
+            sections: const [
+              ZhixinFilterSection(
+                options: [
+                  ZhixinFilterOption(value: 0, label: '全部状态'),
+                  ZhixinFilterOption(value: 1, label: '进行中'),
+                ],
+              ),
+            ],
+            isSelected: (value) => value == 1,
+            onSelected: (_) {},
+          ),
+        ),
+      );
+      final button = tester.widget<forui.FButton>(
+        find.descendant(
+          of: find.byType(ZhixinFilterMenu<int>),
+          matching: find.byType(forui.FButton),
+        ),
+      );
+      expect(button.variant, forui.FButtonVariant.secondary);
+    });
+  });
+
+  group('表单字段', () {
+    testWidgets('日期字段有字段标题与日历图标，错误写在按钮下方', (tester) async {
+      var pressed = 0;
+      await tester.pumpWidget(
+        _host(
+          ZhixinDateField(
+            label: '截止日期（可选）',
+            text: '选择日期',
+            onPressed: () => pressed++,
+            error: '先选一个日期',
+          ),
+        ),
+      );
+      expect(find.text('截止日期（可选）'), findsOneWidget);
+      expect(find.text('选择日期'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.calendarDays), findsOneWidget);
+      expect(find.text('先选一个日期'), findsOneWidget);
+
+      await tester.tap(find.text('选择日期'));
+      await tester.pumpAndSettle();
+      expect(pressed, 1);
+    });
+
+    testWidgets('非文本字段的错误行由统一的字段容器给出', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const ZhixinFormField(
+            label: '类别',
+            error: '类别不能为空',
+            child: Text('某个选择框'),
+          ),
+        ),
+      );
+      expect(find.text('类别'), findsOneWidget);
+      expect(find.text('某个选择框'), findsOneWidget);
+      expect(find.text('类别不能为空'), findsOneWidget);
+    });
+  });
+
+  group('分组行', () {
+    testWidgets('标题可以换成带共享元素转场的控件，文字样式沿用这一行', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          GroupCard(
+            children: [
+              GroupRow(
+                icon: FLucideIcons.route,
+                title: '系统学习',
+                titleWidget: ZhixinHeroStub(child: const Text('期末复习')),
+                subtitle: '3 步 · 进行中',
+                onPress: () {},
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('系统学习'), findsNothing);
+      expect(find.text('期末复习'), findsOneWidget);
+      expect(find.text('3 步 · 进行中'), findsOneWidget);
+    });
+  });
+}
+
+/// 测试里替代 `ZhixinHero`：只检验 GroupRow 把标题控件放进这一行，
+/// 不引入跨页转场需要的那一整套 Navigator 与会话。
+class ZhixinHeroStub extends StatelessWidget {
+  const ZhixinHeroStub({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}

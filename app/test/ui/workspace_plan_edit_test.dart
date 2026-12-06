@@ -69,7 +69,8 @@ void main() {
     expect(find.text('原来的名称'), findsNothing);
     expect(find.text('约 45 分钟'), findsOneWidget);
 
-    // 预计时长超出 5–240 分钟时停在对话框里说明原因，保存按钮不可用。
+    // 预计时长超出 5–240 分钟时停在对话框里说明原因；保存按钮保持可点，点按
+    // 之后统一校验，不通过就留在对话框里。
     await tester.tap(find.text('改好的名称'));
     await settle(tester);
     await tester.tap(find.text('编辑事项'));
@@ -77,7 +78,19 @@ void main() {
     await tester.enterText(dialogFields().at(2), '3');
     await settle(tester);
     expect(find.text('预计时长在 5 到 240 分钟之间'), findsOneWidget);
-    expect(tester.widget<forui.FButton>(dialogButton('保存')).onPress, isNull);
+    expect(tester.widget<forui.FButton>(dialogButton('保存')).onPress, isNotNull);
+    await tester.tap(dialogButton('保存'));
+    await settle(tester);
+    expect(
+      find.text('预计时长在 5 到 240 分钟之间'),
+      findsOneWidget,
+      reason: '字段错误写在字段旁',
+    );
+    expect(
+      find.byType(ZhixinDialogLayout),
+      findsOneWidget,
+      reason: '校验不通过时留在对话框',
+    );
     expect(tester.takeException(), isNull);
   });
 

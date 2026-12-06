@@ -212,92 +212,96 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     return TabScaffold(
       header: const ZhixinHeader(nested: false, title: Text(tabMine)),
       child: PageWidth(
-        child: ListView(
-          padding: theme.space.pageInsets(
-            bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            FadeIn(
-              trigger: _loaded,
-              playOnInit: false,
-              rise: false,
-              child: !_loaded
-                  ? const ListSkeleton(rows: 1, rowHeight: 168)
-                  : _AccountCard(
-                      account: _account,
-                      sync: _sync,
-                      quota: _quota,
-                      quotaLoading: _quotaLoading,
-                      syncing: _syncing || (_sync?.syncing ?? false),
-                      onSignIn: () => _push(openAccount),
-                      onManage: () => _push(openAccount),
-                      onSync: _syncNow,
-                    ),
+        child: Builder(
+          builder: (context) => ListView(
+            padding: theme.space.scrollInsets(
+              context,
+              bottom: theme.space.page,
+              includeBottom: true,
             ),
-            if (_notice case final notice?)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.sm),
-                child: ResultNotice(message: notice, failed: _failed),
+            children: [
+              FadeIn(
+                trigger: _loaded,
+                playOnInit: false,
+                rise: false,
+                child: !_loaded
+                    ? const ListSkeleton(rows: 1, rowHeight: 168)
+                    : _AccountCard(
+                        account: _account,
+                        sync: _sync,
+                        quota: _quota,
+                        quotaLoading: _quotaLoading,
+                        syncing: _syncing || (_sync?.syncing ?? false),
+                        onSignIn: () => _push(openAccount),
+                        onManage: () => _push(openAccount),
+                        onSync: _syncNow,
+                      ),
               ),
-            const SectionHeading(title: '数据'),
-            GroupCard(
-              children: [
-                if (signedIn)
+              if (_notice case final notice?)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.sm),
+                  child: ResultNotice(message: notice, failed: _failed),
+                ),
+              const SectionHeading(title: '数据'),
+              GroupCard(
+                children: [
+                  if (signedIn)
+                    GroupRow(
+                      icon: FLucideIcons.cloud,
+                      title: '云端备份',
+                      onPress: () => _push(openCloudBackup),
+                    ),
                   GroupRow(
-                    icon: FLucideIcons.cloud,
-                    title: '云端备份',
-                    onPress: () => _push(openCloudBackup),
+                    icon: FLucideIcons.history,
+                    title: '数据版本',
+                    onPress: () => openDataVersion(context),
                   ),
-                GroupRow(
-                  icon: FLucideIcons.history,
-                  title: '数据版本',
-                  onPress: () => openDataVersion(context),
-                ),
-              ],
-            ),
-            const SectionHeading(title: '学习'),
-            GroupCard(
-              children: [
-                GroupRow(
-                  icon: FLucideIcons.brain,
-                  title: '学习记忆',
-                  onPress: () => openMemory(context),
-                ),
-                GroupRow(
-                  icon: FLucideIcons.sparkles,
-                  title: personaPageTitle,
-                  onPress: () => openPersona(context),
-                ),
-                GroupRow(
-                  icon: FLucideIcons.package,
-                  title: pluginsPageTitle,
-                  onPress: () => openPlugins(context),
-                ),
-              ],
-            ),
-            const SectionHeading(title: '通用'),
-            GroupCard(
-              children: [
-                GroupRow(
-                  icon: FLucideIcons.messageCircle,
-                  title: '反馈',
-                  onPress: () => _push(openFeedback),
-                ),
-                GroupRow(
-                  icon: FLucideIcons.settings,
-                  title: '设置',
-                  // 设置页可能改了模型来源；回来之后账号卡不受影响，不必重读。
-                  onPress: () => openSettings(context),
-                ),
-                GroupRow(
-                  icon: FLucideIcons.info,
-                  title: '关于',
-                  trailingText: appVersionLabel,
-                  onPress: () => openAbout(context),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+              const SectionHeading(title: '学习'),
+              GroupCard(
+                children: [
+                  GroupRow(
+                    icon: FLucideIcons.brain,
+                    title: '学习记忆',
+                    onPress: () => openMemory(context),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.sparkles,
+                    title: personaPageTitle,
+                    onPress: () => openPersona(context),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.package,
+                    title: pluginsPageTitle,
+                    onPress: () => openPlugins(context),
+                  ),
+                ],
+              ),
+              const SectionHeading(title: '通用'),
+              GroupCard(
+                children: [
+                  GroupRow(
+                    icon: FLucideIcons.messageCircle,
+                    title: '反馈',
+                    onPress: () => _push(openFeedback),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.settings,
+                    title: '设置',
+                    // 设置页可能改了模型来源；回来之后账号卡不受影响，不必重读。
+                    onPress: () => openSettings(context),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.info,
+                    title: '关于',
+                    trailingText: appVersionLabel,
+                    onPress: () => openAbout(context),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

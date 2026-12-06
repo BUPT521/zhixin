@@ -211,7 +211,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
           onData: _onHome,
           onError: _onHomeError,
           builder: (context, home, loading) =>
-              _homeBody(theme, home, loading: loading),
+              _homeBody(context, theme, home, loading: loading),
         ),
       ),
     );
@@ -221,7 +221,12 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   ///
   /// 首读用与卡片同高的骨架占位，读完原位替换；读取失败时就地留下说明与
   /// 重试（ADR-0014）。
-  Widget _homeBody(ZhixinTheme theme, NowHome? home, {required bool loading}) {
+  Widget _homeBody(
+    BuildContext context,
+    ZhixinTheme theme,
+    NowHome? home, {
+    required bool loading,
+  }) {
     final activity = home?.activity;
     final showActivity = !loading && activity != null && !activity.isEmpty;
     if (showActivity) _lastActivity = activity;
@@ -276,8 +281,10 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
-          padding: theme.space.pageInsets(
-            bottom: theme.space.page + MediaQuery.paddingOf(context).bottom,
+          padding: theme.space.scrollInsets(
+            context,
+            bottom: theme.space.page,
+            includeBottom: true,
           ),
           sliver: SliverMainAxisGroup(
             slivers: [
@@ -561,14 +568,30 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     );
     final secondaryAction = canOpen
         ? feature
-              ? TextButton.icon(
-                  style: TextButton.styleFrom(
-                    foregroundColor: theme.colors.onPrimary,
-                    textStyle: theme.text.labelLarge,
+              ? forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  style: .delta(
+                    decoration: .delta([
+                      .exact(
+                        {.hovered, .pressed},
+                        .shapeDelta(
+                          color: theme.colors.onPrimary.withValues(alpha: 0.14),
+                        ),
+                      ),
+                    ]),
+                    contentStyle: .delta(
+                      textStyle: .delta([
+                        .all(.delta(color: theme.colors.onPrimary)),
+                      ]),
+                      iconStyle: .delta([
+                        .all(.delta(color: theme.colors.onPrimary)),
+                      ]),
+                    ),
                   ),
-                  onPressed: () => _openPlanItem(item),
-                  icon: const Icon(FLucideIcons.calendarClock, size: 16),
-                  label: const Text('查看事项'),
+                  onPress: () => _openPlanItem(item),
+                  prefix: const Icon(FLucideIcons.calendarClock),
+                  child: const Text('查看事项'),
                 )
               : forui.FButton(
                   variant: forui.FButtonVariant.outline,

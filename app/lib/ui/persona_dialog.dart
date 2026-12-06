@@ -5,6 +5,7 @@ import '../domain/rules/text.dart';
 import '../plugins/persona/builtin_personas.dart';
 import '../plugins/persona/persona.dart';
 import 'theme.dart';
+import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 
 /// 弹出导入、新建或编辑人格对话框。
@@ -42,7 +43,15 @@ class _PersonaDialogState extends State<_PersonaDialog> {
   final _author = TextEditingController();
   final _text = TextEditingController();
   String? _preferredId;
-  String? _error;
+
+  /// 各字段的校验问题分别写在对应字段下方；[_notice] 只留给标识这类没法挂到
+  /// 单个字段上的整份配置问题。
+  String? _rawImportError;
+  String? _nameError;
+  String? _descriptionError;
+  String? _authorError;
+  String? _textError;
+  String? _notice;
 
   bool get _isEditing => widget.editing != null;
 
@@ -81,16 +90,30 @@ class _PersonaDialogState extends State<_PersonaDialog> {
   void _parseRawText() {
     final draft = tryDecodePersonaPlainText(_rawImport.text);
     if (draft == null) {
-      setState(() => _error = '请先粘贴要导入的纯文本内容');
+      setState(() => _rawImportError = '请先粘贴要导入的纯文本内容');
       return;
     }
     setState(() {
-      _error = null;
+      _rawImportError = null;
+      // 识别出的内容填进哪一项，就把那一项上次的校验提示清掉。
       if (draft.id != null) _preferredId = draft.id;
-      if (draft.name.isNotEmpty) _name.text = draft.name;
-      if (draft.description.isNotEmpty) _description.text = draft.description;
-      if (draft.author.isNotEmpty) _author.text = draft.author;
-      if (draft.text.isNotEmpty) _text.text = draft.text;
+      if (draft.name.isNotEmpty) {
+        _name.text = draft.name;
+        _nameError = null;
+      }
+      if (draft.description.isNotEmpty) {
+        _description.text = draft.description;
+        _descriptionError = null;
+      }
+      if (draft.author.isNotEmpty) {
+        _author.text = draft.author;
+        _authorError = null;
+      }
+      if (draft.text.isNotEmpty) {
+        _text.text = draft.text;
+        _textError = null;
+      }
+      _notice = null;
     });
   }
 
@@ -109,9 +132,26 @@ class _PersonaDialogState extends State<_PersonaDialog> {
       author: _author.text.trim(),
       text: _text.text.trim(),
     );
-    final validationError = validatePersona(candidate);
-    if (validationError != null) {
-      setState(() => _error = validationError);
+    setState(() {
+      _nameError = candidate.name.isEmpty ? '人格名称不能为空' : null;
+      _descriptionError = candidate.description.isEmpty ? '人格说明不能为空' : null;
+      _authorError = candidate.author.isEmpty ? '人格作者不能为空' : null;
+      _textError = validatePersonaText(candidate.text);
+      // 名称、说明、作者与设定都逐项写在字段旁；标识由本机按已有清单生成，
+      // 只有它不合格时才需要一条整份配置的说明。
+      _notice =
+          _nameError == null &&
+              _descriptionError == null &&
+              _authorError == null &&
+              _textError == null
+          ? validatePersona(candidate)
+          : null;
+    });
+    if (_nameError != null ||
+        _descriptionError != null ||
+        _authorError != null ||
+        _textError != null ||
+        _notice != null) {
       return;
     }
     Navigator.of(context).pop(candidate);
@@ -130,11 +170,15 @@ class _PersonaDialogState extends State<_PersonaDialog> {
         children: [
           if (!_isEditing) ...[
             forui.FTextField.multiline(
-              control: .managed(controller: _rawImport),
+              control: .managed(
+                controller: _rawImport,
+                onChange: (_) => setState(() => _rawImportError = null),
+              ),
               label: const Text('粘贴分享文本（可选）'),
               hint: '粘贴别人分享的“知新人格”纯文本，点下方识别即可自动填入。',
               minLines: 2,
               maxLines: 4,
+              error: _rawImportError == null ? null : Text(_rawImportError!),
             ),
             SizedBox(height: theme.space.xs),
             Align(
@@ -152,39 +196,43 @@ class _PersonaDialogState extends State<_PersonaDialog> {
           forui.FTextField(
             control: .managed(
               controller: _name,
-              onChange: (_) => setState(() => _error = null),
+              onChange: (_) => setState(() => _nameError = null),
             ),
             label: const Text('名称'),
             hint: '例如：严谨审题',
+            error: _nameError == null ? null : Text(_nameError!),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(
               controller: _description,
-              onChange: (_) => setState(() => _error = null),
+              onChange: (_) => setState(() => _descriptionError = null),
             ),
             label: const Text('说明'),
             hint: '一句话说明适用场景或风格',
+            error: _descriptionError == null ? null : Text(_descriptionError!),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(
               controller: _author,
-              onChange: (_) => setState(() => _error = null),
+              onChange: (_) => setState(() => _authorError = null),
             ),
             label: const Text('作者'),
             hint: '署名或来源',
+            error: _authorError == null ? null : Text(_authorError!),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField.multiline(
             control: .managed(
               controller: _text,
-              onChange: (_) => setState(() => _error = null),
+              onChange: (_) => setState(() => _textError = null),
             ),
             label: const Text('设定文本'),
             hint: '描述搭子的语气、称呼、讲解方式与篇幅倾向',
             minLines: 4,
             maxLines: 8,
+            error: _textError == null ? null : Text(_textError!),
           ),
           SizedBox(height: theme.space.xs),
           Text(
@@ -195,12 +243,9 @@ class _PersonaDialogState extends State<_PersonaDialog> {
                   : theme.colors.onSurfaceVariant,
             ),
           ),
-          if (_error != null) ...[
-            SizedBox(height: theme.space.xs),
-            Text(
-              _error!,
-              style: theme.text.bodySmall.copyWith(color: theme.colors.error),
-            ),
+          if (_notice case final notice?) ...[
+            SizedBox(height: theme.space.sm),
+            InlineNotice(message: notice, margin: EdgeInsets.zero),
           ],
         ],
       ),

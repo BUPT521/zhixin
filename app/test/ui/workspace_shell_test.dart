@@ -279,21 +279,38 @@ void main() {
     const keyboard = 364.0;
     const screenHeight = 924.0;
     await openApp(tester, size: const Size(424, screenHeight));
+    expect(
+      MediaQuery.paddingOf(
+        tester.element(find.byKey(const PageStorageKey('now-scroll'))),
+      ).bottom,
+      68.0,
+    );
     await tester.tap(editableFields().first);
     await settle(tester);
     tester.view.viewInsets = const FakeViewPadding(bottom: keyboard);
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
 
+    expect(
+      MediaQuery.paddingOf(
+        tester.element(find.byKey(const PageStorageKey('now-scroll'))),
+      ).bottom,
+      0.0,
+    );
+
     // 外层的底栏骨架让出一次键盘高度之后，页面高度是屏幕减一次键盘。
     final page = tester.getRect(find.byType(NowPage));
     expect(page.height, closeTo(screenHeight - keyboard, 1));
-    // 页面自己的骨架不再让一次：滚动区域是页面去掉标题栏之后的全部高度。
+    // 页面自己的骨架不再让一次：滚动区域充满页面高度以穿过悬浮顶栏，首个内容仍落于顶栏下方。
     final header = tester.getSize(find.byType(ZhixinHeader));
     final scroll = tester.getRect(
       find.byKey(const PageStorageKey('now-scroll')),
     );
-    expect(scroll.height, closeTo(page.height - header.height, 1));
+    expect(scroll.height, closeTo(page.height, 1));
+    expect(
+      tester.getTopLeft(find.text('提出一个问题')).dy,
+      greaterThanOrEqualTo(page.top + header.height),
+    );
     // 输入区的发送按钮落在滚动区域之内，没有被裁掉。
     final send = tester.getRect(find.bySemanticsLabel('发送问题'));
     expect(send.bottom, lessThanOrEqualTo(scroll.bottom));

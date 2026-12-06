@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 
+import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -74,6 +75,7 @@ class _LearningPageState extends State<LearningPage> {
 
   bool _started = false;
   bool _leaving = false;
+  bool _dirty = false;
 
   /// 生成中的帮助只重建结果卡片，不带着整页题目与历次尝试一起重建。
   final ValueNotifier<String> _streamingHelp = ValueNotifier<String>('');
@@ -91,6 +93,7 @@ class _LearningPageState extends State<LearningPage> {
   final _solutionDraft = TextEditingController();
   final _feedbackDraft = TextEditingController();
   final _checkableDraft = TextEditingController();
+  final ScrollController _scroll = ScrollController();
   bool? _correct;
   bool? _independent;
   bool _delayed = false;
@@ -124,12 +127,30 @@ class _LearningPageState extends State<LearningPage> {
       _view?.recentMessages ?? const <ChatMessage>[];
 
   @override
+  void initState() {
+    super.initState();
+    _answerDraft.addListener(_onDraftChanged);
+    _solutionDraft.addListener(_onDraftChanged);
+    _feedbackDraft.addListener(_onDraftChanged);
+    _checkableDraft.addListener(_onDraftChanged);
+  }
+
+  @override
   void dispose() {
     _streamingHelp.dispose();
-    _answerDraft.dispose();
-    _solutionDraft.dispose();
-    _feedbackDraft.dispose();
-    _checkableDraft.dispose();
+    _answerDraft
+      ..removeListener(_onDraftChanged)
+      ..dispose();
+    _solutionDraft
+      ..removeListener(_onDraftChanged)
+      ..dispose();
+    _feedbackDraft
+      ..removeListener(_onDraftChanged)
+      ..dispose();
+    _checkableDraft
+      ..removeListener(_onDraftChanged)
+      ..dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -234,6 +255,20 @@ class _LearningPageState extends State<LearningPage> {
       if (assessment.kind == AssessmentKind.user) return assessment.result;
     }
     return '';
+  }
+
+  void _onDraftChanged() {
+    final dirty = _hasPendingDraft;
+    if (dirty != _dirty && mounted) {
+      setState(() => _dirty = dirty);
+    }
+  }
+
+  bool get _hasPendingDraft {
+    final open = _view?.openAttempt;
+    final draft = _draft;
+    final saved = _AnswerDraft.from(open, _checkableOf);
+    return (draft.hasContent || saved.hasContent) && draft != saved;
   }
 
   /// 页面当前这一份草稿；文本、自评与独立性只在值对象上比较一次。
@@ -625,18 +660,20 @@ class _LearningPageState extends State<LearningPage> {
                     ),
                     showBack: true,
                   ),
-                  child: _readError == null
-                      ? Padding(
-                          padding: context.zhixin.space.pageInsets(),
-                          child: const ListSkeleton(rows: 3),
-                        )
-                      : Padding(
-                          padding: context.zhixin.space.pageInsets(),
-                          child: InlineNotice(
-                            message: _readError!,
-                            onRetry: _retryRead,
+                  child: Builder(
+                    builder: (context) => _readError == null
+                        ? Padding(
+                            padding: context.zhixin.space.scrollInsets(context),
+                            child: const ListSkeleton(rows: 3),
+                          )
+                        : Padding(
+                            padding: context.zhixin.space.scrollInsets(context),
+                            child: InlineNotice(
+                              message: _readError!,
+                              onRetry: _retryRead,
+                            ),
                           ),
-                        ),
+                  ),
                 )
               : _questionPage(context, view),
         );
@@ -672,13 +709,10 @@ class _LearningPageState extends State<LearningPage> {
         SectionHeading(
           title: '历次尝试',
           action: attempts.isNotEmpty && _view?.openAttempt == null
-              ? forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _startRedo,
-                  prefix: const Icon(FLucideIcons.refreshCw),
-                  child: const Text('复查（先不看上次）'),
+              ? SectionLink(
+                  label: '复查（先不看上次）',
+                  icon: FLucideIcons.refreshCw,
+                  onPressed: _busy ? null : _startRedo,
                 )
               : null,
         ),
@@ -709,17 +743,29 @@ class _LearningPageState extends State<LearningPage> {
       ],
     ];
     return PopScope<void>(
-      canPop: false,
+      canPop: !_hasPendingDraft,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leave();
+        if (didPop) {
+          if (!_leaving) {
+            _leaving = true;
+            unawaited(
+              AppScope.of(context).chat.learning
+                  .closeForQuestion(widget.questionId),
+            );
+          }
+          return;
+        }
+        _leave();
       },
       child: DetailScaffold(
+        primaryScrollController: _scroll,
         header: ZhixinHeader(
           title: ZhixinHero(
             tag: ZhixinHeroTags.continueEntry(widget.questionId),
             child: const Text('学习中'),
           ),
           showBack: true,
+          onBack: _leave,
           actions: [
             ZhixinHeaderButton(
               label: '讨论',
@@ -729,11 +775,14 @@ class _LearningPageState extends State<LearningPage> {
         ),
         // 整页按项建树：原题、草稿与提交按钮在视口里时才建，帮助、记忆与
         // 说明由时间线逐条拆成列表项，帮助正文很长时也只有滚到它才解析与排版。
-        child: ListView.builder(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: theme.space.pageInsets(),
-          itemCount: sections.length,
-          itemBuilder: (context, index) => sections[index],
+        child: Builder(
+          builder: (context) => ListView.builder(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: theme.space.scrollInsets(context),
+            itemCount: sections.length,
+            itemBuilder: (context, index) => sections[index],
+          ),
         ),
       ),
     );
@@ -779,7 +828,7 @@ class _LearningPageState extends State<LearningPage> {
                           tag: ZhixinHeroTags.image(
                             AppScope.of(context).paths.resolveImage(path),
                           ),
-                          child: ClipRRect(
+                          child: ClipRSuperellipse(
                             borderRadius: theme.radius.tag,
                             child: Image.file(
                               File(

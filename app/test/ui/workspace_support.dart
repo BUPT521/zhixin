@@ -57,6 +57,17 @@ Finder settingsScrollable() => find
     )
     .first;
 
+/// 将设置页中的目标控件滚到顶栏之下的可点区域（alignment: 0.4），避免被半透明顶栏遮挡。
+Future<void> scrollSettingsTo(WidgetTester tester, Finder finder) async {
+  final scrollable = settingsScrollable();
+  for (var step = 0; step < 50 && finder.evaluate().isEmpty; step++) {
+    await tester.drag(scrollable, const Offset(0, -260));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.4);
+  await tester.pumpAndSettle();
+}
+
 /// 进入应用之后才回答的模型替身：用例在恢复数据之后才让它返回，
 /// 用来走“等待回答期间发生了恢复”的页面路径。
 class DelayedHelpAi implements BuddyAi {

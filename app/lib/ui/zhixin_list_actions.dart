@@ -1,5 +1,7 @@
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -90,7 +92,7 @@ class ZhixinInteractiveRow extends StatelessWidget {
       (false, false) => DismissDirection.none,
     };
 
-    return ClipRRect(
+    return ClipRSuperellipse(
       borderRadius: context.zhixin.radius.card,
       child: Dismissible(
         key: rowKey,
@@ -241,6 +243,20 @@ class _ContextMenuOverlay extends StatelessWidget {
         ? theme.colors.card
         : theme.colors.card.withValues(alpha: light ? 0.94 : 0.90);
 
+    final borderShape = RoundedSuperellipseBorder(
+      borderRadius: theme.radius.card,
+      side: BorderSide(
+        color: theme.colors.outlineVariant.withValues(alpha: 0.7),
+        width: 0.5,
+      ),
+    );
+    final clipShape = RoundedSuperellipseBorder(
+      borderRadius: theme.radius.card,
+    );
+    final splashFactory = defaultTargetPlatform == TargetPlatform.iOS
+        ? NoSplash.splashFactory
+        : null;
+
     final menuCard = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 320),
       child: Column(
@@ -250,17 +266,11 @@ class _ContextMenuOverlay extends StatelessWidget {
           if (title != null && title!.trim().isNotEmpty) ...[
             Material(
               color: surface,
-              borderRadius: BorderRadius.circular(14),
+              shape: borderShape,
+              clipBehavior: Clip.antiAlias,
               elevation: 0,
-              child: Container(
+              child: Padding(
                 padding: EdgeInsets.all(theme.space.md),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: theme.colors.outlineVariant.withValues(alpha: 0.7),
-                    width: 0.5,
-                  ),
-                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -289,17 +299,11 @@ class _ContextMenuOverlay extends StatelessWidget {
           ],
           Material(
             color: surface,
-            borderRadius: BorderRadius.circular(14),
+            shape: borderShape,
             clipBehavior: Clip.antiAlias,
             elevation: 0,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: theme.colors.outlineVariant.withValues(alpha: 0.7),
-                  width: 0.5,
-                ),
-              ),
+            child: ClipPath(
+              clipper: ShapeBorderClipper(shape: clipShape),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -313,6 +317,7 @@ class _ContextMenuOverlay extends StatelessWidget {
                         ),
                       ),
                     InkWell(
+                      splashFactory: splashFactory,
                       onTap: () => Navigator.of(context).pop(actions[i]),
                       child: Padding(
                         padding: EdgeInsets.symmetric(
@@ -329,7 +334,7 @@ class _ContextMenuOverlay extends StatelessWidget {
                                       ? theme.colors.error
                                       : theme.colors.onSurface,
                                   fontWeight: actions[i].destructive
-                                      ? FontWeight.w500
+                                      ? FontWeight.w600
                                       : FontWeight.w400,
                                 ),
                               ),
