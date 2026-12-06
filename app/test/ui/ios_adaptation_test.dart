@@ -400,7 +400,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('主栏大标题滚动折叠为居中紧凑栏，子滚动不触发且支持重置', (tester) async {
+  testWidgets('主栏顶栏滚动收成紧凑栏，子滚动不触发且支持重置', (tester) async {
     await tester.pumpWidget(
       _wrap(
         TabScaffold(
@@ -438,7 +438,7 @@ void main() {
 
     final initialLeft = tester.getTopLeft(find.text('现在')).dx;
 
-    // 主列表滚动后大标题收起居中并浮现毛玻璃。
+    // 主列表滚动后顶栏收起，标题居中并浮现毛玻璃。
     await tester.drag(find.byType(ListView), const Offset(0, -120));
     await tester.pumpAndSettle();
     expect(find.byType(BackdropFilter), findsOneWidget);
@@ -741,7 +741,7 @@ void main() {
     }
   });
 
-  testWidgets('主栏大标题保持 w600 与 0 字距，左缘对齐内容区，滚动时列表从顶栏下穿底', (tester) async {
+  testWidgets('主栏标题保持 w600 与 0 字距，左缘对齐内容区，滚动时列表从顶栏下穿底', (tester) async {
     await tester.pumpWidget(
       _wrap(
         TabScaffold(
