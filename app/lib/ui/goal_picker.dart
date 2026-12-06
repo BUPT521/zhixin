@@ -1,10 +1,10 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
 import '../domain/models/study.dart';
+import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 
 /// 没有归属时的统一写法；00 与 02 文档都写“无归属”，界面不再写“单独记录”。
@@ -70,35 +70,30 @@ Future<GoalChoice?> showGoalChoice(
         children: [
           Text(note, style: theme.text.bodySmall),
           SizedBox(height: theme.space.gap),
-          forui.FTile(
-            prefix: Icon(
-              initialGoalId == null
-                  ? FLucideIcons.circleDot
-                  : FLucideIcons.circle,
-            ),
-            title: const Text(goalUnassigned),
-            subtitle: const Text('独立问题与讨论可直接回答和继续'),
-            onPress: () => Navigator.of(context).pop(GoalChoice.unassigned),
-          ),
-          for (var index = 0; index < goals.length; index++) ...[
-            // 上面固定有一张“不归属任何目标”，每个目标都在它或前一个目标之后。
-            SizedBox(height: theme.space.sm),
-            forui.FTile(
-              prefix: Icon(
-                initialGoalId == goals[index].id
+          GroupCard(
+            children: [
+              GroupRow(
+                icon: initialGoalId == null
                     ? FLucideIcons.circleDot
                     : FLucideIcons.circle,
+                title: goalUnassigned,
+                subtitle: '独立问题与讨论可直接回答和继续',
+                onPress: () => Navigator.of(context).pop(GoalChoice.unassigned),
               ),
-              title: Text(goals[index].title),
-              subtitle: Text(
-                '${goals[index].status.label}${goals[index].dueDate == null ? '' : ' · 截止 ${goals[index].dueDate}'}',
-              ),
-              enabled: goals[index].active,
-              onPress: goals[index].active
-                  ? () => Navigator.of(context).pop(GoalChoice(goals[index].id))
-                  : null,
-            ),
-          ],
+              for (final goal in goals)
+                GroupRow(
+                  icon: initialGoalId == goal.id
+                      ? FLucideIcons.circleDot
+                      : FLucideIcons.circle,
+                  title: goal.title,
+                  subtitle:
+                      '${goal.status.label}${goal.dueDate == null ? '' : ' · 截止 ${goal.dueDate}'}',
+                  onPress: goal.active
+                      ? () => Navigator.of(context).pop(GoalChoice(goal.id))
+                      : null,
+                ),
+            ],
+          ),
         ],
       );
     },

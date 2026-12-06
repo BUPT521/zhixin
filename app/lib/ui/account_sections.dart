@@ -70,24 +70,26 @@ extension _AccountSections on _AccountPageState {
   /// 因此不算页面第一节，上方要留节间的一档。
   bool get _spacesAbove => !_focusedReset && _spaces.isNotEmpty;
 
-  /// 本机空间一节：每个空间一张卡片，行与行之间留一档间隔，与其他页面竖直
-  /// 排列的条目一致；只有一张卡时不加间隔。
+  /// 本机空间一节：每个空间一行，收进同一张卡片；只有一张时也是这张卡片，
+  /// 与账号页其他分组入口一致。
   List<Widget> _localSpaces(BuildContext context) {
-    final theme = context.zhixin;
     final scope = AppScope.of(context);
     return [
       SectionHeading(title: '本机空间', first: _notice == null),
-      for (final (index, space) in _spaces.indexed) ...[
-        if (index > 0) SizedBox(height: theme.space.sm),
-        forui.FTile(
-          title: Text(
-            space.id == scope.spaceId ? '${space.label}（当前）' : space.label,
-          ),
-          subtitle: Text(formatBytes(space.bytes)),
-          suffix: const Icon(FLucideIcons.trash2),
-          onPress: _state.busy ? null : () => _deleteLocalSpace(space),
-        ),
-      ],
+      GroupCard(
+        children: [
+          for (final space in _spaces)
+            GroupRow(
+              icon: FLucideIcons.hardDrive,
+              title: space.id == scope.spaceId
+                  ? '${space.label}（当前）'
+                  : space.label,
+              subtitle: formatBytes(space.bytes),
+              suffix: const Icon(FLucideIcons.trash2, size: 16),
+              onPress: _state.busy ? null : () => _deleteLocalSpace(space),
+            ),
+        ],
+      ),
     ];
   }
 
@@ -640,30 +642,39 @@ extension _AccountSections on _AccountPageState {
           onPaid: _load,
         ),
       SectionHeading(title: '账号与数据管理'),
-      forui.FTile(
-        variant: forui.FItemVariant.destructive,
-        prefix: const LeadingIcon(FLucideIcons.cloudOff, tone: TagTone.muted),
-        title: const Text('清除全部数据'),
-        subtitle: const Text('清空当前本机空间和云端数据，保留账号与登录状态。'),
-        suffix: const Icon(FLucideIcons.trash2),
-        onPress: _state.busy ? null : _clearAllData,
-      ),
-      SizedBox(height: theme.space.sm),
-      forui.FTile(
-        variant: forui.FItemVariant.destructive,
-        prefix: const LeadingIcon(FLucideIcons.userX, tone: TagTone.muted),
-        title: const Text('删除账号'),
-        subtitle: const Text('删除账号、云端数据及这个账号的本机空间。'),
-        suffix: const Icon(FLucideIcons.trash2),
-        onPress: _state.busy ? null : _deleteAccount,
-      ),
-      SizedBox(height: theme.space.md),
-      forui.FTile(
-        prefix: const LeadingIcon(FLucideIcons.logOut),
-        title: const Text('退出登录'),
-        subtitle: const Text('退出这台设备；云端数据保留，下次登录可以继续同步。'),
-        suffix: const Icon(FLucideIcons.chevronRight),
-        onPress: _state.busy ? null : _logout,
+      GroupCard(
+        children: [
+          GroupRow(
+            icon: FLucideIcons.cloudOff,
+            title: '清除全部数据',
+            subtitle: '清空当前本机空间和云端数据，保留账号与登录状态。',
+            destructive: true,
+            suffix: Icon(
+              FLucideIcons.trash2,
+              size: 16,
+              color: theme.colors.error,
+            ),
+            onPress: _state.busy ? null : _clearAllData,
+          ),
+          GroupRow(
+            icon: FLucideIcons.userX,
+            title: '删除账号',
+            subtitle: '删除账号、云端数据及这个账号的本机空间。',
+            destructive: true,
+            suffix: Icon(
+              FLucideIcons.trash2,
+              size: 16,
+              color: theme.colors.error,
+            ),
+            onPress: _state.busy ? null : _deleteAccount,
+          ),
+          GroupRow(
+            icon: FLucideIcons.logOut,
+            title: '退出登录',
+            subtitle: '退出这台设备；云端数据保留，下次登录可以继续同步。',
+            onPress: _state.busy ? null : _logout,
+          ),
+        ],
       ),
     ];
   }

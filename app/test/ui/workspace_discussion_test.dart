@@ -371,6 +371,9 @@ void main() {
     expect(find.text('写出条件概率公式'), findsOneWidget);
     expect(find.textContaining('上次写于'), findsOneWidget);
     expect(find.textContaining('写到了：先写出 P(A|B)=P(AB)/P(B)'), findsOneWidget);
+    // 两条继续入口收在同一张卡片里，行是分组行，不再各套一张卡片。
+    expect(find.byType(GroupCard), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '写出条件概率公式'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('读完条件概率'),
       160,
@@ -382,6 +385,7 @@ void main() {
           .first,
     );
     expect(find.textContaining('下一步：阅读条件概率的定义'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '读完条件概率'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

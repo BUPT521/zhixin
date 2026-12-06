@@ -3,6 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'zhixin_icon_button.dart';
+import 'workspace_widgets.dart';
 
 /// 一项菜单：文字、选中状态与禁用时仍要显示的说明。
 class ZhixinMenuItem {
@@ -59,12 +60,11 @@ class ZhixinMenu extends StatelessWidget {
         forui.FTileGroup(
           children: [
             for (final item in items)
-              forui.FTile(
-                title: Text(item.label),
-                subtitle: item.subtitle == null ? null : Text(item.subtitle!),
+              GroupMenuRow(
+                title: item.label,
+                subtitle: item.subtitle,
                 enabled: item.enabled,
                 selected: item.selected,
-                suffix: item.selected ? const Icon(FLucideIcons.check) : null,
                 onPress: item.enabled
                     ? () {
                         controller.hide();

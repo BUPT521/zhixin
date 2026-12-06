@@ -115,20 +115,23 @@ class _ConsentDialogState extends State<_ConsentDialog> {
               ),
             ),
             SizedBox(height: theme.space.md),
-            forui.FTile(
-              prefix: const LeadingIcon(FLucideIcons.fileText),
-              title: const Text('用户须知'),
-              subtitle: const Text('使用规则与账号约定'),
-              suffix: const Icon(FLucideIcons.chevronRight),
-              onPress: () => openUserTerms(context, allowAgree: false),
-            ),
-            SizedBox(height: theme.space.sm),
-            forui.FTile(
-              prefix: const LeadingIcon(FLucideIcons.shieldCheck),
-              title: const Text('隐私政策'),
-              subtitle: const Text('收集的信息与保存期限'),
-              suffix: const Icon(FLucideIcons.chevronRight),
-              onPress: () => openPrivacyPolicy(context),
+            // 两份文件是同一类入口，收进同一张卡片，行间由卡片画分隔线。
+            GroupCard(
+              dividerIndent: theme.space.lg + theme.space.md + 36,
+              children: [
+                GroupRow(
+                  leading: const LeadingIcon(FLucideIcons.fileText),
+                  title: '用户须知',
+                  subtitle: '使用规则与账号约定',
+                  onPress: () => openUserTerms(context, allowAgree: false),
+                ),
+                GroupRow(
+                  leading: const LeadingIcon(FLucideIcons.shieldCheck),
+                  title: '隐私政策',
+                  subtitle: '收集的信息与保存期限',
+                  onPress: () => openPrivacyPolicy(context),
+                ),
+              ],
             ),
             SizedBox(height: theme.space.md),
             ZhixinSwitch(

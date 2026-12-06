@@ -8,6 +8,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/material_picker.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
@@ -122,6 +123,9 @@ void main() {
     await pumpUntil(tester, find.text('查找材料'));
     expect(find.text('概率论讲义'), findsOneWidget);
     expect(find.text('线性代数讲义'), findsOneWidget);
+    // 候选材料是同一类入口，收在同一张卡片的行里。
+    expect(find.byType(GroupCard), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '概率论讲义'), findsOneWidget);
 
     final pickerField = find.descendant(
       of: find.byKey(const ValueKey('material-picker-search')),
@@ -159,6 +163,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('第 1 页'));
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(GroupRow, '第 1 页'), findsOneWidget);
     await tester.tap(find.text('第 1 页'));
     await tester.pumpAndSettle();
     await tester.runAsync(

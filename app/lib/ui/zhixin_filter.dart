@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
+import 'workspace_widgets.dart';
+
 /// 筛选菜单里的一个选项：业务值加上界面上的名称。
 class ZhixinFilterOption<T> {
   const ZhixinFilterOption({required this.value, required this.label});
@@ -139,24 +141,25 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
           if (section.title case final title?)
             forui.FTileGroup(
               children: [
-                forui.FTile(
-                  title: Text(title),
-                  subtitle: section.description == null
-                      ? null
-                      : Text(section.description!),
+                GroupMenuRow(
+                  title: title,
+                  subtitle: section.description,
                   enabled: false,
+                  titleStyle: theme.text.labelLarge.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                  subtitleStyle: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
           forui.FTileGroup(
             children: [
               for (final option in section.options)
-                forui.FTile(
-                  title: Text(option.label),
+                GroupMenuRow(
+                  title: option.label,
                   selected: widget.isSelected(option.value),
-                  suffix: widget.isSelected(option.value)
-                      ? Icon(FLucideIcons.check, color: theme.colors.primary)
-                      : null,
                   onPress: () {
                     controller.hide();
                     widget.onSelected(option.value);
@@ -169,8 +172,8 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
           forui.FTileGroup(
             children: [
               for (final action in widget.actions)
-                forui.FTile(
-                  title: Text(action.label),
+                GroupMenuRow(
+                  title: action.label,
                   onPress: () {
                     controller.hide();
                     action.onSelected();

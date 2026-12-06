@@ -94,26 +94,25 @@ Future<MaterialSelection?> showMaterialPicker(
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       children: [
-        for (var index = 0; index < pages.length; index++) ...[
-          if (index > 0) SizedBox(height: context.zhixin.space.sm),
-          forui.FTile(
-            prefix: Icon(
-              pages[index].pageNo == initialPageNo
-                  ? FLucideIcons.circleDot
-                  : FLucideIcons.fileText,
-            ),
-            title: Text(
-              '${material.position(pages[index].pageNo)}'
-              '${pages[index].label == null ? '' : ' · ${pages[index].label}'}',
-            ),
-            subtitle: Text(
-              pages[index].preview,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            onPress: () => Navigator.of(context).pop(pages[index]),
-          ),
-        ],
+        GroupCard(
+          children: [
+            for (final page in pages)
+              GroupRow(
+                icon: page.pageNo == initialPageNo
+                    ? FLucideIcons.circleDot
+                    : FLucideIcons.fileText,
+                title:
+                    '${material.position(page.pageNo)}'
+                    '${page.label == null ? '' : ' · ${page.label}'}',
+                subtitleWidget: Text(
+                  page.preview,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onPress: () => Navigator.of(context).pop(page),
+              ),
+          ],
+        ),
       ],
     ),
   );
@@ -294,20 +293,17 @@ class _MaterialPickerState extends State<MaterialPicker> {
               children: searching
                   ? _searchRows(theme)
                   : [
-                      for (
-                        var index = 0;
-                        index < widget.materials.length;
-                        index++
-                      ) ...[
-                        if (index > 0) SizedBox(height: theme.space.sm),
-                        _materialTile(
-                          theme,
-                          widget.materials[index],
-                          selected:
-                              widget.materials[index].id ==
-                              widget.initialMaterialId,
-                        ),
-                      ],
+                      // 候选材料是同一类入口：共用一张卡片，行间由卡片画分隔线。
+                      GroupCard(
+                        children: [
+                          for (final material in widget.materials)
+                            _materialRow(
+                              theme,
+                              material,
+                              selected: material.id == widget.initialMaterialId,
+                            ),
+                        ],
+                      ),
                     ],
             ),
           ),
@@ -342,15 +338,17 @@ class _MaterialPickerState extends State<MaterialPicker> {
       ];
     }
     return [
-      for (var index = 0; index < page.length; index++) ...[
-        if (index > 0) SizedBox(height: theme.space.sm),
-        _materialTile(
-          theme,
-          page.items[index].material,
-          match: page.items[index],
-          selected: page.items[index].material.id == widget.initialMaterialId,
-        ),
-      ],
+      GroupCard(
+        children: [
+          for (final match in page.items)
+            _materialRow(
+              theme,
+              match.material,
+              match: match,
+              selected: match.material.id == widget.initialMaterialId,
+            ),
+        ],
+      ),
       if (page.hasMore)
         LoadMoreFooter(
           label: '加载更多结果',
@@ -361,7 +359,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
   }
 
   /// 一条候选材料；查找命中时先写命中原因，页内正文命中再附一段片段。
-  Widget _materialTile(
+  Widget _materialRow(
     ZhixinTheme theme,
     Material material, {
     MaterialMatch? match,
@@ -373,16 +371,17 @@ class _MaterialPickerState extends State<MaterialPicker> {
         '${material.isDocx ? '个片段' : '页'}'
         '${material.sourceRef == null ? '' : ' · ${material.sourceRef}'}';
     final title = Text(material.title);
-    return forui.FTile(
-      prefix: Icon(selected ? FLucideIcons.circleDot : FLucideIcons.bookOpen),
+    return GroupRow(
+      icon: selected ? FLucideIcons.circleDot : FLucideIcons.bookOpen,
+      title: material.title,
       // 查找命中与材料列表共用同一个标题 tag：从选择器点开材料时标题能接上。
-      title: match == null
+      titleWidget: match == null
           ? title
           : ZhixinHero(
               tag: ZhixinHeroTags.materialTitle(material.id),
               child: title,
             ),
-      subtitle: Column(
+      subtitleWidget: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (match != null) ...[

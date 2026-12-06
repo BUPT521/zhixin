@@ -331,14 +331,18 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
         ),
       );
     }
-    return SliverList.builder(
-      itemCount: entries.length + (loading ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (loading && index == 0) {
-          return const ListSkeleton(rows: 2, rowHeight: 76);
-        }
-        return _continueCard(theme, entries[index - (loading ? 1 : 0)]);
-      },
+    if (loading) {
+      return const SliverToBoxAdapter(
+        child: ListSkeleton(rows: 2, rowHeight: 76),
+      );
+    }
+    // 继续入口是同一类行：共用一张卡片，行间由卡片画发丝分隔线，不再每张
+    // 各套一层卡片与间距。
+    return SliverToBoxAdapter(
+      child: GroupCard(
+        dividerIndent: theme.space.lg + theme.space.md + 36,
+        children: [for (final entry in entries) _continueCard(theme, entry)],
+      ),
     );
   }
 
@@ -392,7 +396,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     final updatedAt = plan.updatedAt;
     final next = plan.nextStepTitle?.trim();
     final clue = next == null || next.isEmpty ? '没有待完成的步骤' : '下一步：$next';
-    return _ContinueTile(
+    return _ContinueRow(
       heroTag: ZhixinHeroTags.continueEntry(plan.id),
       leading: const LeadingIcon(FLucideIcons.route),
       title: plan.title,
@@ -429,7 +433,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
         ? '还没有提问'
         : '上次问：$question';
     final active = hasDraft || record.open;
-    return _ContinueTile(
+    return _ContinueRow(
       heroTag: ZhixinHeroTags.continueEntry(record.id),
       leading: LeadingIcon(
         hasDraft ? FLucideIcons.notebookPen : FLucideIcons.messageCircle,
@@ -674,9 +678,10 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
 /// “继续上次”的一行：类型图标、标题、状态标签与时间，再写一句继续位置。
 ///
 /// 原来把类型、状态、材料与时间用间隔号连成一行灰字，放不下就截断，最要紧
-/// 的“有草稿”和时间常常被截掉。这里把状态拆成标签，时间单独靠右。
-class _ContinueTile extends StatelessWidget {
-  const _ContinueTile({
+/// 的“有草稿”和时间常常被截掉。这里把状态拆成标签，时间单独靠右；行收进
+/// 同一张 [GroupCard]，与记录、材料、安排这些列表是同一种行。
+class _ContinueRow extends StatelessWidget {
+  const _ContinueRow({
     required this.leading,
     required this.title,
     required this.tags,
@@ -702,10 +707,11 @@ class _ContinueTile extends StatelessWidget {
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
-    final tile = forui.FTile(
-      prefix: leading,
+    return GroupRow(
+      leading: leading,
+      title: title,
       // 两行：标题与时间在上；标签与继续位置并在下一行，放不下时换行。
-      title: Row(
+      titleWidget: Row(
         children: [
           Expanded(
             child: heroTag == null
@@ -725,7 +731,7 @@ class _ContinueTile extends StatelessWidget {
           ],
         ],
       ),
-      subtitle: Padding(
+      subtitleWidget: Padding(
         padding: EdgeInsets.only(top: theme.space.xs),
         child: Wrap(
           spacing: theme.space.tight,
@@ -739,13 +745,10 @@ class _ContinueTile extends StatelessWidget {
       ),
       suffix: Icon(
         resume ? FLucideIcons.play : FLucideIcons.chevronRight,
+        size: 16,
         color: resume ? theme.colors.attention : theme.colors.onSurfaceVariant,
       ),
       onPress: onPress,
-    );
-    return Padding(
-      padding: EdgeInsets.only(bottom: theme.space.sm),
-      child: tile,
     );
   }
 }

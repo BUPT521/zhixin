@@ -21,7 +21,7 @@ void main() {
       ...GlobalMaterialLocalizations.delegates,
       forui.FLocalizations.delegate,
     ],
-    // 关于页的两个入口已换成 Forui 的 FTile，它要求上层有 FTheme。
+    // 关于页的两个入口收在同一张 GroupCard 里，行沿用 Forui 主题，要求上层有 FTheme。
     builder: (context, child) =>
         forui.FTheme(data: zhixinForuiTheme, child: child!),
     home: const AboutPage(),

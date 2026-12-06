@@ -235,6 +235,79 @@ void main() {
       expect(find.text('题目'), findsOneWidget);
       expect(find.byType(HairlineDivider), findsNothing, reason: '只有一行时不画分隔线');
     });
+
+    testWidgets('只读行可以省略行首图标与行尾箭头', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          GroupCard(
+            children: [
+              GroupRow(
+                leading: const SizedBox(width: 20, child: Text('1')),
+                title: '阅读条件概率的定义',
+                subtitle: '第 1 页',
+                onPress: null,
+                mutedWhenDisabled: false,
+                chevron: false,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('阅读条件概率的定义'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.chevronRight), findsNothing);
+    });
+
+    testWidgets('浮层菜单行沿用分组行的字号与留白，选中时画对勾', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          forui.FTileGroup(
+            children: [
+              GroupMenuRow(title: '拍摄照片', onPress: () {}),
+              GroupMenuRow(
+                title: '从相册选择',
+                subtitle: '最近的照片',
+                selected: true,
+                onPress: () {},
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('拍摄照片'), findsOneWidget);
+      expect(find.text('最近的照片'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.check), findsOneWidget);
+      final tiles = tester.widgetList<forui.FTile>(find.byType(forui.FTile));
+      expect(tiles.length, 2);
+      expect(tiles.last.selected, isTrue);
+    });
+
+    testWidgets('浮层菜单按最宽的一项定宽，长选项不会被挤窄', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          forui.FPopoverMenu.tiles(
+            builder: (context, controller, _) => forui.FButton(
+              onPress: controller.toggle,
+              child: const Text('打开菜单'),
+            ),
+            menuBuilder: (context, controller, _) => [
+              forui.FTileGroup(
+                children: [
+                  GroupMenuRow(title: '拍摄照片', onPress: () {}),
+                  GroupMenuRow(title: '从相册选择一张最近的照片', onPress: () {}),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开菜单'));
+      await tester.pumpAndSettle();
+      final row = find.ancestor(
+        of: find.text('从相册选择一张最近的照片'),
+        matching: find.byType(GroupMenuRow),
+      );
+      expect(tester.getSize(row).width, greaterThan(180));
+    });
   });
 
   group('提问输入条', () {

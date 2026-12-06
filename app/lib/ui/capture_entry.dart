@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,6 +11,7 @@ import '../app_scope.dart';
 import 'navigation.dart';
 import 'question_crop_page.dart' show shrinkCaptureImage;
 import 'theme.dart';
+import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 import 'zhixin_toast.dart';
 
@@ -236,23 +236,22 @@ Future<void> deleteTemporaryCaptures(Iterable<XFile> photos) async {
 /// 让用户选择拍摄照片还是从相册取；取消时返回 null。
 ///
 /// 首页、讨论页与“贴一道题”共用同一份选择，三处的按钮文字与顺序不再各写一套。
-/// 面板标题与左右边距由 [showZhixinSheet] 统一给出。
+/// 面板标题与左右边距由 [showZhixinSheet] 统一给出；两个来源是同一类入口，
+/// 收进同一张卡片。
 Future<ImageSource?> chooseCaptureSource(BuildContext context) {
   return showZhixinSheet<ImageSource>(
     context: context,
     title: '添加图片',
-    builder: (context) => Column(
-      mainAxisSize: MainAxisSize.min,
+    builder: (context) => GroupCard(
       children: [
-        forui.FTile(
-          prefix: const Icon(FLucideIcons.camera),
-          title: const Text('拍摄照片'),
+        GroupRow(
+          icon: FLucideIcons.camera,
+          title: '拍摄照片',
           onPress: () => Navigator.of(context).pop(ImageSource.camera),
         ),
-        SizedBox(height: context.zhixin.space.sm),
-        forui.FTile(
-          prefix: const Icon(FLucideIcons.images),
-          title: const Text('从相册选择'),
+        GroupRow(
+          icon: FLucideIcons.images,
+          title: '从相册选择',
           onPress: () => Navigator.of(context).pop(ImageSource.gallery),
         ),
       ],

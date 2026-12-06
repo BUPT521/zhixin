@@ -637,65 +637,6 @@ class LeadingIcon extends StatelessWidget {
   }
 }
 
-/// 首页的次级入口，整张卡片可点。
-class EntryTile extends StatelessWidget {
-  const EntryTile({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return forui.FTile.raw(
-      style: .delta(
-        rawContentStyle: .delta(
-          padding: .value(
-            EdgeInsets.symmetric(
-              horizontal: kCardInset,
-              vertical: theme.space.md,
-            ),
-          ),
-        ),
-      ),
-      onPress: onTap,
-      // 一行一个入口：左图标，中间标题与说明，右箭头。
-      child: Row(
-        children: [
-          LeadingIcon(icon),
-          SizedBox(width: theme.space.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.text.titleSmall),
-                Text(
-                  subtitle,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Icon(
-            FLucideIcons.chevronRight,
-            size: 16,
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 一组同类入口：共用一张卡片，行与行之间用极细分隔线，行本身不再各带边框。
 ///
 /// 浅色下白卡在微灰画布上自然浮起，配极轻阴影不再画硬框；深色下靠容器描边分出边界。
@@ -758,6 +699,9 @@ class GroupCard extends StatelessWidget {
 }
 
 /// 分组里的一行入口：单色图标、标题、可选说明或右侧摘要值，行尾箭头，整行可点。
+///
+/// 行首图标与行尾箭头都可以省略：浮层里的菜单项只有文字和对勾，步骤预览这类
+/// 只读行没有可点动作，两者都不该留下一个空的图标位或箭头位。
 class GroupRow extends StatelessWidget {
   const GroupRow({
     super.key,
@@ -773,9 +717,11 @@ class GroupRow extends StatelessWidget {
     this.destructive = false,
     this.mutedWhenDisabled = true,
     this.iconColor,
-  }) : assert(icon != null || leading != null, '一行要么给 icon，要么给 leading');
+    this.chevron = true,
+  });
 
-  /// 单色小图标；与 [leading] 二选一，给了 [leading] 时忽略这一个。
+  /// 单色小图标；与 [leading] 二选一，给了 [leading] 时忽略这一个，都不给时
+  /// 标题从行首起排。
   final IconData? icon;
 
   /// 自绘的行首控件，例如浅底方块里的 [LeadingIcon]；比 [icon] 大，需要时由
@@ -813,6 +759,9 @@ class GroupRow extends StatelessWidget {
   /// 图标颜色；为空时用次要文字色，需要按状态着色时由调用方给出。
   final Color? iconColor;
 
+  /// 行尾是否画箭头；带 [suffix] 时以 [suffix] 为准，这一项被忽略。
+  final bool chevron;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -824,11 +773,13 @@ class GroupRow extends StatelessWidget {
         : null;
     final leadingWidget =
         leading ??
-        Icon(
-          icon,
-          size: 20,
-          color: destructive ? theme.colors.error : iconColor ?? muted,
-        );
+        (icon == null
+            ? null
+            : Icon(
+                icon,
+                size: 20,
+                color: destructive ? theme.colors.error : iconColor ?? muted,
+              ));
     final subtitleContent =
         subtitleWidget ??
         (subtitle == null
@@ -851,8 +802,10 @@ class GroupRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              leadingWidget,
-              SizedBox(width: theme.space.md),
+              if (leadingWidget != null) ...[
+                leadingWidget,
+                SizedBox(width: theme.space.md),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -881,10 +834,97 @@ class GroupRow extends StatelessWidget {
                 SizedBox(width: theme.space.sm),
                 Text(value, style: theme.text.bodySmall.copyWith(color: muted)),
               ],
-              SizedBox(width: theme.space.sm),
-              suffix ?? Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+              if (suffix case final suffix?) ...[
+                SizedBox(width: theme.space.sm),
+                suffix,
+              ] else if (chevron) ...[
+                SizedBox(width: theme.space.sm),
+                Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+              ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 浮层菜单里的一行：排版与 [GroupRow] 相同，点按、焦点与键盘操作仍交给
+/// Forui 的菜单项承担，因为浮层的分组、焦点域与关闭都由 [forui.FTileGroup]
+/// 统一管理，换成自绘的行会丢掉菜单的焦点顺序与返回键处理。
+///
+/// 行首默认没有图标，行尾只在选中时画对勾；[titleStyle] 供筛选菜单的组标题
+/// 换成小一号的说明文字。
+class GroupMenuRow extends StatelessWidget with forui.FTileMixin {
+  const GroupMenuRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.leading,
+    this.selected = false,
+    this.enabled = true,
+    this.onPress,
+    this.titleStyle,
+    this.subtitleStyle,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? leading;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback? onPress;
+  final TextStyle? titleStyle;
+  final TextStyle? subtitleStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final muted = theme.colors.onSurfaceVariant;
+    final titleColor = enabled ? null : muted;
+    final titleTextStyle = (titleStyle ?? theme.text.bodyLarge).copyWith(
+      color: titleColor,
+    );
+    final subtitleTextStyle =
+        subtitleStyle ?? theme.text.bodySmall.copyWith(color: muted);
+    return forui.FTile.raw(
+      enabled: enabled,
+      selected: selected,
+      onPress: enabled ? onPress : null,
+      // 行内自己留出与 GroupRow 相同的边距，Forui 的 raw 内容边距清零。
+      style: forui.FItemStyleDelta.delta(
+        rawContentStyle: forui.FRawItemContentStyleDelta.delta(
+          padding: forui.EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.lg,
+          vertical: subtitle == null ? 14 : theme.space.md,
+        ),
+        child: Row(
+          children: [
+            if (leading case final leading?) ...[
+              leading,
+              SizedBox(width: theme.space.md),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: titleTextStyle),
+                  if (subtitle case final subtitle?) ...[
+                    SizedBox(height: theme.space.xs),
+                    Text(subtitle, style: subtitleTextStyle),
+                  ],
+                ],
+              ),
+            ),
+            if (selected) ...[
+              SizedBox(width: theme.space.sm),
+              Icon(FLucideIcons.check, size: 16, color: theme.colors.primary),
+            ],
+          ],
         ),
       ),
     );

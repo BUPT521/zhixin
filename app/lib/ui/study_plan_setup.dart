@@ -398,14 +398,23 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
                   padding: EdgeInsets.only(top: theme.space.xs / 2),
                   child: Text(notice, style: theme.text.bodySmall),
                 ),
-              for (var index = 0; index < steps.length; index++)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.tight),
-                  child: forui.FTile(
-                    prefix: Text('${index + 1}'),
-                    title: Text(steps[index].title),
-                    subtitle: Text(
-                      [
+              // 生成结果只是预览，不能点；与可点行用同一种卡片排版，去掉行尾箭头。
+              GroupCard(
+                children: [
+                  for (var index = 0; index < steps.length; index++)
+                    GroupRow(
+                      leading: SizedBox(
+                        width: 20,
+                        child: Text(
+                          '${index + 1}',
+                          textAlign: TextAlign.center,
+                          style: theme.text.bodyMedium.copyWith(
+                            color: theme.colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      title: steps[index].title,
+                      subtitle: [
                         if (steps[index].pageFrom != null)
                           widget.material.position(
                             steps[index].pageFrom,
@@ -414,9 +423,12 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
                         if (steps[index].isPrerequisite) '必要前置内容',
                         if (steps[index].note != null) steps[index].note!,
                       ].join(' · '),
+                      onPress: null,
+                      mutedWhenDisabled: false,
+                      chevron: false,
                     ),
-                  ),
-                ),
+                ],
+              ),
             ],
           ],
         ],
