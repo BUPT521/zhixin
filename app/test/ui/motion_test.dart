@@ -886,6 +886,33 @@ void main() {
     expect(find.text('目标页'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('切栏途中反向打断时从当前位移无缝拉回，不发生跳变', (tester) async {
+    Widget stack(int index) => _host(
+      TabSlideStack(index: index, children: const [Text('第一栏'), Text('第二栏')]),
+    );
+
+    await tester.pumpWidget(stack(0));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(stack(1));
+    await tester.pump(const Duration(milliseconds: 60));
+    final firstDxBeforeInterrupt = _dxOf(tester, '第一栏');
+    final secondDxBeforeInterrupt = _dxOf(tester, '第二栏');
+    expect(firstDxBeforeInterrupt, lessThan(-100));
+    expect(secondDxBeforeInterrupt, greaterThan(100));
+
+    // 切栏尚未结束就反向切回第一栏：首帧位置应与打断瞬间连续，不跳回 ±800。
+    await tester.pumpWidget(stack(0));
+    await tester.pump();
+    expect(_dxOf(tester, '第一栏'), closeTo(firstDxBeforeInterrupt, 1.0));
+    expect(_dxOf(tester, '第二栏'), closeTo(secondDxBeforeInterrupt, 1.0));
+
+    await tester.pumpAndSettle();
+    expect(_dxOf(tester, '第一栏'), 0);
+    expect(_shown(tester, '第一栏'), isTrue);
+    expect(_shown(tester, '第二栏'), isFalse);
+  });
 }
 
 /// 划动切栏的宿主：页面栈自己不知道要切到哪一栏，由父层按 [TabSlideStack.onSwipe]

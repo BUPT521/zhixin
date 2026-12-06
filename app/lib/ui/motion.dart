@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoFullscreenDialogTransition, CupertinoPageTransition;
-import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
+import 'package:flutter/physics.dart'
+    show SpringDescription, SpringSimulation, Tolerance;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,20 +63,32 @@ class ZhixinSpringCurve extends Curve {
 class ZhixinMotion {
   const ZhixinMotion();
 
-  /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
-  /// 适合分段滑块、底栏选中反馈与菜单弹出。
-  static final Curve _springSnappy = ZhixinSpringCurve(
+  static const SpringDescription _snappySpring = SpringDescription(
     mass: 1.0,
     stiffness: 503.551,
     damping: 44.8799,
+  );
+
+  static const SpringDescription _gentleSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 280.0,
+    damping: 33.4665,
+  );
+
+  /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
+  /// 适合分段滑块、底栏选中反馈与菜单弹出。
+  static final Curve _springSnappy = ZhixinSpringCurve(
+    mass: _snappySpring.mass,
+    stiffness: _snappySpring.stiffness,
+    damping: _snappySpring.damping,
     durationSeconds: 0.412,
   );
 
   /// 柔和临界阻尼弹簧曲线：零过冲且减速尾段更长，适合面板与底层页面过渡。
   static final Curve _springGentle = ZhixinSpringCurve(
-    mass: 1.0,
-    stiffness: 280.0,
-    damping: 33.4665,
+    mass: _gentleSpring.mass,
+    stiffness: _gentleSpring.stiffness,
+    damping: _gentleSpring.damping,
     durationSeconds: 0.420,
   );
 
@@ -103,11 +117,17 @@ class ZhixinMotion {
   /// 跟手拖拽松手后的惯性收尾：无起势卡顿，紧接松手初速度快速减速落位。
   Curve get release => Curves.fastLinearToSlowEaseIn;
 
-  /// 轻快物理弹簧（零过冲）：用于分段滑块与选中微反馈。
+  /// 轻快物理弹簧（零过冲）：用于分段滑块、页签切栏与选中微反馈。
   Curve get springSnappy => _springSnappy;
+
+  /// 轻快临界阻尼弹簧的物理参数：用于跟手松手惯性与可打断物理模拟。
+  SpringDescription get springSnappyDescription => _snappySpring;
 
   /// 柔和物理弹簧（零过冲）：用于面板与底层缩放过渡。
   Curve get springGentle => _springGentle;
+
+  /// 柔和临界阻尼弹簧的物理参数。
+  SpringDescription get springGentleDescription => _gentleSpring;
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
   Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);
@@ -736,7 +756,9 @@ class _TabSlideStackState extends State<TabSlideStack>
   /// 播完把滑出去的旧页撤下：它已经移到屏外，语义不该再留在树上。
   void _settle(AnimationStatus status) {
     if (_dragging) return;
-    if (_returning && status == AnimationStatus.dismissed) {
+    if (_returning &&
+        (status == AnimationStatus.dismissed ||
+            status == AnimationStatus.completed)) {
       // 划动没到比例就松了手：退回原位，重新按当前页排版。
       setState(() {
         _returning = false;
@@ -752,6 +774,39 @@ class _TabSlideStackState extends State<TabSlideStack>
       _entering = null;
       _leaving = null;
     });
+  }
+
+  /// 用临界阻尼物理弹簧驱动落位：保留松手初速度，按临界阻尼上界约束速度避免过冲。
+  void _animateWithSpring({
+    required double from,
+    required double to,
+    required double velocity,
+    double speedPxPerSec = 0,
+  }) {
+    const motion = ZhixinMotion();
+    final base = motion.springSnappyDescription;
+    final boost = 1.0 + (speedPxPerSec / 650).clamp(0.0, 3.0);
+    final stiffness = base.stiffness * boost;
+    final omega = math.sqrt(stiffness / base.mass);
+    final spring = SpringDescription(
+      mass: base.mass,
+      stiffness: stiffness,
+      damping: 2.0 * base.mass * omega,
+    );
+    final maxVelocity = omega * (to - from).abs();
+    final clampedVelocity = to >= from
+        ? velocity.clamp(0.0, maxVelocity)
+        : velocity.clamp(-maxVelocity, 0.0);
+    _controller.animateWith(
+      SpringSimulation(
+        spring,
+        from,
+        to,
+        clampedVelocity,
+        snapToEnd: true,
+        tolerance: const Tolerance(distance: 0.001, velocity: 0.01),
+      ),
+    );
   }
 
   @override
@@ -770,6 +825,14 @@ class _TabSlideStackState extends State<TabSlideStack>
       _controller.value = 1;
       return;
     }
+    final reverseInterrupt =
+        _controller.isAnimating &&
+        !_dragging &&
+        widget.index == _leaving &&
+        oldWidget.index == _entering;
+    final currentProgress = _controller.value.clamp(0.0, 1.0);
+    final currentVelocity = _controller.velocity;
+
     _swipeTarget = null;
     _returning = false;
     _dragging = false;
@@ -785,8 +848,15 @@ class _TabSlideStackState extends State<TabSlideStack>
       _controller.value = 1;
       return;
     }
+    if (reverseInterrupt) {
+      // 反向打断时从当前画面的对偶进度接着用物理弹簧拉回，不把两页硬跳回起点。
+      final start = (1.0 - currentProgress).clamp(0.0, 1.0);
+      _controller.value = start;
+      _animateWithSpring(from: start, to: 1.0, velocity: -currentVelocity);
+      return;
+    }
     _controller.value = 0;
-    _controller.animateTo(1, duration: duration, curve: motion.slide);
+    _controller.animateTo(1, duration: duration, curve: motion.springSnappy);
   }
 
   /// 页宽：划动按整幅页宽换算进度。
@@ -836,27 +906,6 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   void _onDragCancel() => _onDragEnd(DragEndDetails());
 
-  /// 按剩余距离与松手速度估算落位时长：快速甩动按速度缩短时长、保持跟手，
-  /// 慢速松手仍留足减速余量；减少动态效果时 [full] 为零，直接返回零时长。
-  static Duration _settleDuration({
-    required double distanceFraction,
-    required double speedPxPerSec,
-    required double width,
-    required Duration full,
-  }) {
-    if (full <= Duration.zero || distanceFraction <= 0) return Duration.zero;
-    final byDistanceMs = full.inMilliseconds * distanceFraction;
-    // 甩动速度够快时用剩余像素除以速度折算，乘上约 1.6 倍补偿减速曲线的尾段。
-    final remainingPx = width * distanceFraction;
-    final bySpeedMs = speedPxPerSec > 0 && width > 0
-        ? (remainingPx / speedPxPerSec) * 1000 * 1.6
-        : byDistanceMs;
-    final targetMs = bySpeedMs < byDistanceMs ? bySpeedMs : byDistanceMs;
-    final minMs = distanceFraction > 0.02 ? 70.0 : 0.0;
-    final clampedMs = targetMs.clamp(minMs, full.inMilliseconds.toDouble());
-    return Duration(milliseconds: clampedMs.round());
-  }
-
   void _onDragEnd(DragEndDetails details) {
     if (!_dragging) return;
     final target = _entering ?? widget.index;
@@ -881,42 +930,36 @@ class _TabSlideStackState extends State<TabSlideStack>
       _controller.value = 1;
       return;
     }
-    // 退回原处与切过去都从手指停下的进度接着走，且曲线从当前进度平滑起算，
-    // 松手瞬间不跳变。
-    const motion = ZhixinMotion();
-    final full = context.motionOf(motion.emphasized);
+    // 退回原处与切过去都从手指停下的进度与松手初速度接入临界阻尼弹簧，
+    // 松手瞬间位移与速度都连续，不跳变。
+    final reduce = context.reduceMotion;
+    final normalizedVelocity = width > 0 ? forwardSpeed / width : 0.0;
     if (commit) {
-      final remaining = _settleDuration(
-        distanceFraction: 1 - progress,
-        speedPxPerSec: forwardSpeed,
-        width: width,
-        full: full,
-      );
+      final instant = reduce || progress >= 0.999;
       setState(() {
         _dragging = false;
         _dragDx = 0;
         _swipeTarget = target;
-        if (remaining <= Duration.zero) {
+        if (instant) {
           _entering = null;
           _leaving = null;
         }
       });
-      if (remaining > Duration.zero) {
+      if (!instant) {
         _controller.value = progress;
-        _controller.animateTo(1, duration: remaining, curve: motion.release);
+        _animateWithSpring(
+          from: progress,
+          to: 1.0,
+          velocity: normalizedVelocity,
+          speedPxPerSec: math.max(0.0, forwardSpeed),
+        );
       } else {
         _controller.value = 1;
       }
       widget.onSwipe?.call(target);
       return;
     }
-    final duration = _settleDuration(
-      distanceFraction: progress,
-      speedPxPerSec: -forwardSpeed,
-      width: width,
-      full: full,
-    );
-    if (duration <= Duration.zero) {
+    if (reduce || progress <= 0.001) {
       setState(() {
         _dragging = false;
         _dragDx = 0;
@@ -933,7 +976,12 @@ class _TabSlideStackState extends State<TabSlideStack>
       _returning = true;
     });
     _controller.value = progress;
-    _controller.animateBack(0, duration: duration, curve: motion.release);
+    _animateWithSpring(
+      from: progress,
+      to: 0.0,
+      velocity: normalizedVelocity,
+      speedPxPerSec: math.max(0.0, -forwardSpeed),
+    );
   }
 
   @override
@@ -1041,8 +1089,53 @@ class _TabLayer extends StatelessWidget {
   );
 }
 
+/// 协调点击当前已选中底栏标签页时的平滑回顶动作。
+///
+/// 宿主（如 [HomeShell]）挂一个 [ScrollToTopScope]，当前可见栏内的
+/// [PrimaryScrollScope] 自动登记进来；再次点按当前底栏标签页时调用
+/// [scrollActiveToTop]，只滚动当前可见且不在顶部的列表。
+class ScrollToTopController {
+  final List<bool Function()> _handlers = [];
+
+  void _register(bool Function() handler) {
+    if (!_handlers.contains(handler)) _handlers.add(handler);
+  }
+
+  void _unregister(bool Function() handler) {
+    _handlers.remove(handler);
+  }
+
+  /// 让当前可见且不在顶部的主列表平滑滚回顶部；有列表发生滚动时返回 true。
+  bool scrollActiveToTop() {
+    var scrolled = false;
+    for (final handler in List<bool Function()>.of(_handlers)) {
+      if (handler()) scrolled = true;
+    }
+    return scrolled;
+  }
+}
+
+/// 将 [ScrollToTopController] 传递给子树中的 [PrimaryScrollScope]。
+class ScrollToTopScope extends InheritedWidget {
+  const ScrollToTopScope({
+    required this.controller,
+    required super.child,
+    super.key,
+  });
+
+  final ScrollToTopController controller;
+
+  static ScrollToTopController? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ScrollToTopScope>()?.controller;
+
+  @override
+  bool updateShouldNotify(ScrollToTopScope oldWidget) =>
+      oldWidget.controller != controller;
+}
+
 /// 为所在子树提供独立的 [PrimaryScrollController]，避免常驻多栏同时挂载时
-/// 争抢路由级主滚动控制器，并在 iOS / macOS 点击状态栏时将当前可见栏滚回顶部。
+/// 争抢路由级主滚动控制器，并在 iOS / macOS 点击状态栏或再次点击当前底栏时
+/// 将当前可见栏滚回顶部。
 class PrimaryScrollScope extends StatefulWidget {
   const PrimaryScrollScope({
     super.key,
@@ -1062,6 +1155,7 @@ class PrimaryScrollScope extends StatefulWidget {
 class _PrimaryScrollScopeState extends State<PrimaryScrollScope>
     with WidgetsBindingObserver {
   ScrollController? _ownedController;
+  ScrollToTopController? _scrollToTop;
   bool _tickerEnabled = true;
   bool _routeCurrent = true;
 
@@ -1079,6 +1173,12 @@ class _PrimaryScrollScopeState extends State<PrimaryScrollScope>
     super.didChangeDependencies();
     _tickerEnabled = TickerMode.valuesOf(context).enabled;
     _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final nextHost = ScrollToTopScope.maybeOf(context);
+    if (nextHost != _scrollToTop) {
+      _scrollToTop?._unregister(_scrollToTopIfActive);
+      _scrollToTop = nextHost;
+      _scrollToTop?._register(_scrollToTopIfActive);
+    }
   }
 
   @override
@@ -1092,19 +1192,21 @@ class _PrimaryScrollScopeState extends State<PrimaryScrollScope>
 
   @override
   void dispose() {
+    _scrollToTop?._unregister(_scrollToTopIfActive);
     WidgetsBinding.instance.removeObserver(this);
     _ownedController?.dispose();
     super.dispose();
   }
 
-  @override
-  void handleStatusBarTap() {
+  bool _scrollToTopIfActive() {
     if (!mounted || !widget.active || !_tickerEnabled || !_routeCurrent) {
-      return;
+      return false;
     }
     final controller = _controller;
-    if (!controller.hasClients || controller.positions.length != 1) return;
-    if (controller.offset <= 0) return;
+    if (!controller.hasClients || controller.positions.length != 1) {
+      return false;
+    }
+    if (controller.offset <= 0) return false;
     final duration = context.motionOf(const Duration(milliseconds: 500));
     if (duration == Duration.zero) {
       controller.jumpTo(0);
@@ -1117,6 +1219,12 @@ class _PrimaryScrollScopeState extends State<PrimaryScrollScope>
         ),
       );
     }
+    return true;
+  }
+
+  @override
+  void handleStatusBarTap() {
+    _scrollToTopIfActive();
   }
 
   @override
@@ -1285,6 +1393,54 @@ class _SlideSwapState extends State<SlideSwap>
       ),
     ),
   );
+}
+
+/// 将列表行的即时按下高亮抑制回调传给行尾按钮、开关等独立子交互控件。
+///
+/// 点击行尾菜单、开关或独立按钮时，由子控件在落指阶段先登记本次指针编号，
+/// 祖先列表行收到同一指针的落指事件后跳过整行高亮。
+class RowHighlightScope extends InheritedWidget {
+  const RowHighlightScope({
+    required this.onSuppress,
+    required super.child,
+    super.key,
+  });
+
+  final ValueChanged<int> onSuppress;
+
+  static void suppress(BuildContext context, int pointer) {
+    context.getInheritedWidgetOfExactType<RowHighlightScope>()?.onSuppress(
+      pointer,
+    );
+  }
+
+  @override
+  bool updateShouldNotify(RowHighlightScope oldWidget) =>
+      onSuppress != oldWidget.onSuppress;
+}
+
+/// 包裹列表行内的独立交互控件（如图标按钮、开关与行内操作按钮），按下它时不
+/// 触发外层整行的按下高亮。
+class SuppressRowHighlight extends StatelessWidget {
+  const SuppressRowHighlight({
+    required this.child,
+    this.enabled = true,
+    super.key,
+  });
+
+  final Widget child;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) =>
+          RowHighlightScope.suppress(context, event.pointer),
+      child: child,
+    );
+  }
 }
 
 /// 跨页共享元素转场（Hero）的统一标签命名空间，避免常驻多栏页面之间发生 tag 冲突。

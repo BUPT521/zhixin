@@ -1,6 +1,8 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
+
 /// 只带图标的按钮；[tooltip] 同时作为读屏标签。
 ///
 /// FButton.icon 本身不带可见提示，这里不再包一层 FTooltip：手机上没有悬停，
@@ -29,14 +31,17 @@ class ZhixinIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return forui.FButton.icon(
-      variant: variant,
-      size: size,
-      style: style,
-      onPress: onPressed,
-      semanticsLabel: tooltip,
-      semanticsTooltip: tooltip,
-      child: Icon(icon, size: iconSize, color: iconColor),
+    return SuppressRowHighlight(
+      enabled: onPressed != null,
+      child: forui.FButton.icon(
+        variant: variant,
+        size: size,
+        style: style,
+        onPress: onPressed,
+        semanticsLabel: tooltip,
+        semanticsTooltip: tooltip,
+        child: Icon(icon, size: iconSize, color: iconColor),
+      ),
     );
   }
 }

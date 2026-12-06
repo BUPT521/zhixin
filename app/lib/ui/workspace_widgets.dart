@@ -64,7 +64,7 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
   void _syncProgress(double scrollOffset) {
     final target = (scrollOffset / _collapseDistance).clamp(0.0, 1.0);
     if ((target - _scrollProgress.value).abs() <= 0.005) return;
-    final duration = context.motionOf(const ZhixinMotion().standard);
+    final duration = context.motionOf(const ZhixinMotion().emphasized);
     if (duration == Duration.zero) {
       _syncController?.stop();
       _scrollProgress.value = target;
@@ -82,7 +82,7 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
   void _onSyncTick() {
     final controller = _syncController;
     if (controller == null) return;
-    final t = const ZhixinMotion().move.transform(controller.value);
+    final t = const ZhixinMotion().springSnappy.transform(controller.value);
     _scrollProgress.value = _syncFrom + (_syncTo - _syncFrom) * t;
   }
 
@@ -858,7 +858,12 @@ class GroupRow extends StatelessWidget {
             ],
             if (suffix case final suffix?) ...[
               SizedBox(width: theme.space.sm),
-              suffix,
+              suffix is forui.FButton
+                  ? SuppressRowHighlight(
+                      enabled: suffix.onPress != null,
+                      child: suffix,
+                    )
+                  : suffix,
             ] else if (chevron) ...[
               SizedBox(width: theme.space.sm),
               Icon(FLucideIcons.chevronRight, size: 16, color: muted),
@@ -889,10 +894,20 @@ class _InstantHighlight extends StatefulWidget {
 
 class _InstantHighlightState extends State<_InstantHighlight> {
   int? _pointer;
+  int? _suppressedPointer;
   Offset? _downPosition;
   bool _pressed = false;
 
+  void _suppress(int pointer) {
+    _suppressedPointer = pointer;
+    if (_pointer == pointer) _clear();
+  }
+
   void _onDown(PointerDownEvent event) {
+    if (_suppressedPointer == event.pointer) {
+      _suppressedPointer = null;
+      return;
+    }
     if (widget.onTap == null || _pointer != null) return;
     _pointer = event.pointer;
     _downPosition = event.position;
@@ -907,6 +922,9 @@ class _InstantHighlightState extends State<_InstantHighlight> {
   }
 
   void _onUp(PointerEvent event) {
+    if (_suppressedPointer == event.pointer) {
+      _suppressedPointer = null;
+    }
     if (event.pointer != _pointer) return;
     _clear();
   }
@@ -931,19 +949,22 @@ class _InstantHighlightState extends State<_InstantHighlight> {
       onPointerMove: _onMove,
       onPointerUp: _onUp,
       onPointerCancel: _onUp,
-      child: Material(
-        type: MaterialType.transparency,
-        child: AnimatedContainer(
-          duration: _pressed
-              ? Duration.zero
-              : context.motionOf(const Duration(milliseconds: 60)),
-          color: _pressed ? widget.highlightColor : Colors.transparent,
-          child: InkWell(
-            splashFactory: NoSplash.splashFactory,
-            highlightColor: Colors.transparent,
-            onTap: widget.onTap,
-            onTapCancel: _clear,
-            child: widget.child,
+      child: RowHighlightScope(
+        onSuppress: _suppress,
+        child: Material(
+          type: MaterialType.transparency,
+          child: AnimatedContainer(
+            duration: _pressed
+                ? Duration.zero
+                : context.motionOf(const Duration(milliseconds: 60)),
+            color: _pressed ? widget.highlightColor : Colors.transparent,
+            child: InkWell(
+              splashFactory: NoSplash.splashFactory,
+              highlightColor: Colors.transparent,
+              onTap: widget.onTap,
+              onTapCancel: _clear,
+              child: widget.child,
+            ),
           ),
         ),
       ),

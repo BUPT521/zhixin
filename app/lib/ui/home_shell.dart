@@ -60,6 +60,7 @@ class _HomeShellState extends State<HomeShell> {
 
   /// 其余三栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
   final ValueNotifier<bool> _preload = ValueNotifier<bool>(false);
+  final ScrollToTopController _scrollToTop = ScrollToTopController();
   Timer? _preloadTimer;
 
   /// 二级界面的预读；每次切栏排一次，切走时取消还没到点的那一次。
@@ -231,7 +232,13 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _open(int index) {
-    if (!mounted || _index.value == index) return;
+    if (!mounted) return;
+    if (_index.value == index) {
+      if (_scrollToTop.scrollActiveToTop()) {
+        ZhixinHaptics.selection();
+      }
+      return;
+    }
     ZhixinHaptics.selection();
     _index.value = index;
   }
@@ -299,10 +306,13 @@ class _HomeShellState extends State<HomeShell> {
                 bottom: bottomInset,
                 child: MediaQuery(
                   data: media.copyWith(padding: contentPadding),
-                  child: TabSlideStack(
-                    index: index,
-                    onSwipe: swipeTabs ? _open : null,
-                    children: _pages ?? const [],
+                  child: ScrollToTopScope(
+                    controller: _scrollToTop,
+                    child: TabSlideStack(
+                      index: index,
+                      onSwipe: swipeTabs ? _open : null,
+                      children: _pages ?? const [],
+                    ),
                   ),
                 ),
               ),

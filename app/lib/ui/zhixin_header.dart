@@ -74,6 +74,10 @@ class ZhixinHeader extends StatelessWidget {
   final bool nested;
 
   static const _blurSigma = 20.0;
+  static final _blurFilter = ImageFilter.blur(
+    sigmaX: _blurSigma,
+    sigmaY: _blurSigma,
+  );
   // 展开态与紧凑态同档：字号不再随滚动变化，留这个常量只为以后单独调大标题。
   static const _expandedTitleSize = 20.0;
   static const largeMinHeight = 56.0;
@@ -176,12 +180,18 @@ class ZhixinHeader extends StatelessWidget {
                 .toList(),
           );
 
-    if (progress <= 0.01) return header;
+    final content = KeyedSubtree(
+      key: const ValueKey('zhixin-header-content'),
+      child: header,
+    );
+    if (progress <= 0.01) {
+      return Stack(children: [content]);
+    }
 
     final surfaceAlpha = reduceTransparency
         ? 1.0
         : (light ? 0.84 : 0.78) * progress;
-    final bar = DecoratedBox(
+    final surface = DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colors.surface.withValues(alpha: surfaceAlpha),
         border: Border(
@@ -193,16 +203,19 @@ class ZhixinHeader extends StatelessWidget {
           ),
         ),
       ),
-      child: header,
     );
-
-    if (reduceTransparency) return bar;
-    final sigma = _blurSigma * progress;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: bar,
-      ),
+    // 模糊半径固定为常量，仅按滚动进度淡入底色与发丝线，避免滚动区间逐帧重建
+    // 高斯核以及跨越阈值时重挂标题栏子树。
+    final backdrop = reduceTransparency
+        ? surface
+        : ClipRect(
+            child: BackdropFilter(filter: _blurFilter, child: surface),
+          );
+    return Stack(
+      children: [
+        Positioned.fill(child: IgnorePointer(child: backdrop)),
+        content,
+      ],
     );
   }
 }

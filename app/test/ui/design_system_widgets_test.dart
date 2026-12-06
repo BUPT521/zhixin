@@ -7,6 +7,7 @@ import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_filter.dart';
 import 'package:zhixin/ui/zhixin_form.dart';
+import 'package:zhixin/ui/zhixin_icon_button.dart';
 
 /// 统一后的公共控件：自动分页、筛选菜单与表单字段。
 Widget _host(Widget child) => forui.FTheme(
@@ -459,6 +460,72 @@ void main() {
       await drag.up();
       await tester.pumpAndSettle();
       expect(tapped, 1);
+    });
+
+    testWidgets('点击 GroupRow 行尾交互按钮不点亮整行，点击纯图标行尾仍正常高亮', (tester) async {
+      var rowTapped = 0;
+      var actionTapped = 0;
+      await tester.pumpWidget(
+        _host(
+          ListView(
+            children: [
+              GroupCard(
+                children: [
+                  GroupRow(
+                    key: const ValueKey('row-with-button'),
+                    title: '带菜单的行',
+                    onPress: () => rowTapped++,
+                    suffix: ZhixinIconButton(
+                      tooltip: '更多',
+                      icon: FLucideIcons.ellipsis,
+                      onPressed: () => actionTapped++,
+                    ),
+                  ),
+                  GroupRow(
+                    key: const ValueKey('row-with-icon'),
+                    title: '纯图标行尾',
+                    onPress: () => rowTapped++,
+                    suffix: const Icon(FLucideIcons.chevronRight, size: 16),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+
+      Color? rowBg(Key key) =>
+          (tester
+                      .widget<AnimatedContainer>(
+                        find.descendant(
+                          of: find.byKey(key),
+                          matching: find.byType(AnimatedContainer),
+                        ),
+                      )
+                      .decoration
+                  as BoxDecoration?)
+              ?.color;
+
+      // 按下行尾独立按钮时整行保持透明，抬起只触发行尾按钮。
+      final btnPress = await tester.startGesture(
+        tester.getCenter(find.byIcon(FLucideIcons.ellipsis)),
+      );
+      await tester.pump();
+      expect(rowBg(const ValueKey('row-with-button')), Colors.transparent);
+      await btnPress.up();
+      await tester.pumpAndSettle();
+      expect(actionTapped, 1);
+      expect(rowTapped, 0);
+
+      // 按下纯展示图标行尾时整行立即高亮并触发行点击。
+      final iconPress = await tester.startGesture(
+        tester.getCenter(find.byIcon(FLucideIcons.chevronRight)),
+      );
+      await tester.pump();
+      expect(rowBg(const ValueKey('row-with-icon')), isNot(Colors.transparent));
+      await iconPress.up();
+      await tester.pumpAndSettle();
+      expect(rowTapped, 1);
     });
   });
 }

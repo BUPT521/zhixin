@@ -81,7 +81,7 @@ class ZhixinSegmented<T> extends StatelessWidget {
                       child: IgnorePointer(
                         child: LayoutBuilder(
                           builder: (context, track) => AnimatedAlign(
-                            duration: context.motionOf(theme.motion.spring),
+                            duration: context.motionOf(theme.motion.emphasized),
                             curve: theme.motion.springSnappy,
                             alignment: AlignmentDirectional(
                               count == 1 ? 0 : -1 + 2 * index / (count - 1),
@@ -211,7 +211,7 @@ class ZhixinSegmented<T> extends StatelessWidget {
         child: TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: foreground),
           duration: context.motionOf(
-            expand ? theme.motion.spring : theme.motion.standard,
+            expand ? theme.motion.emphasized : theme.motion.standard,
           ),
           curve: expand ? theme.motion.springSnappy : theme.motion.move,
           builder: (context, color, _) {

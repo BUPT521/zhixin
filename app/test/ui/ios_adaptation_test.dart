@@ -260,7 +260,7 @@ void main() {
     }
   });
 
-  testWidgets('ZhixinSheet 支持多段高度 detents 与底层页面微缩放', (tester) async {
+  testWidgets('ZhixinSheet 支持多段高度 detents 与底层页面跟手微缩放', (tester) async {
     await tester.pumpWidget(
       _wrap(
         ZhixinSheetBackdrop(
@@ -279,24 +279,38 @@ void main() {
       ),
     );
 
-    final scaleBefore = tester.widget<AnimatedScale>(
-      find.byType(AnimatedScale),
-    );
-    expect(scaleBefore.scale, 1.0);
+    double backdropScale() => tester
+        .widget<Transform>(
+          find
+              .descendant(
+                of: find.byType(ZhixinSheetBackdrop),
+                matching: find.byType(Transform),
+              )
+              .first,
+        )
+        .transform
+        .storage[0];
+
+    expect(backdropScale(), closeTo(1.0, 1e-4));
 
     await tester.tap(find.text('打开多段'));
     await tester.pumpAndSettle();
 
     expect(find.byType(DraggableScrollableSheet), findsOneWidget);
     expect(find.text('多段面板'), findsOneWidget);
-    final scaleOpen = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
-    expect(scaleOpen.scale, lessThan(1.0));
+    final scaleOpen = backdropScale();
+    expect(scaleOpen, closeTo(0.94, 1e-3));
 
+    // 点遮罩关闭途中底层缩放同步回到 1.0，不等面板完全卸载后再弹回。
     await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final scaleClosing = backdropScale();
+    expect(scaleClosing, greaterThan(scaleOpen));
+    expect(scaleClosing, lessThan(1.0));
 
-    final scaleAfter = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
-    expect(scaleAfter.scale, 1.0);
+    await tester.pumpAndSettle();
+    expect(backdropScale(), closeTo(1.0, 1e-4));
   });
 
   testWidgets('TabScaffold 滚动后顶栏浮现毛玻璃背景', (tester) async {
@@ -474,7 +488,14 @@ void main() {
 
   testWidgets('showImagePreview 使用 PageRoute 承载 Hero 大图预览', (tester) async {
     final dir = Directory.systemTemp.createTempSync('zhixin-preview-hero-');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() {
+      PaintingBinding.instance.imageCache.clear();
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Windows 偶发异步图片解码未释放句柄时跳过临时目录清理。
+      }
+    });
     final file = File(p.join(dir.path, 'shot.png'))
       ..writeAsBytesSync(const [
         0x89,
@@ -564,6 +585,10 @@ void main() {
       await tester.tap(find.byType(TextButton));
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byType(InteractiveViewer), findsOneWidget);
@@ -574,6 +599,172 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // 双击平滑放大到 2.5 倍，再次双击平滑还原到 1.0 倍。
+    final viewer = find.byType(InteractiveViewer);
+    expect(tester.getSize(viewer).width, greaterThan(0));
+    final center = tester.getCenter(viewer);
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    final zoomedScale = tester
+        .widget<InteractiveViewer>(viewer)
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+    expect(zoomedScale, closeTo(2.5, 0.05));
+
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    final resetScale = tester
+        .widget<InteractiveViewer>(viewer)
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+    expect(resetScale, closeTo(1.0, 0.05));
+
+    // 未放大时轻拖未过阈值松手回弹，不关闭预览。
+    await tester.timedDrag(
+      viewer,
+      const Offset(0, 40),
+      const Duration(milliseconds: 400),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+
+    // 向下拖过阈值松手关闭大图预览。
+    await tester.drag(viewer, const Offset(0, 180));
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsNothing);
+  });
+
+  testWidgets('ScrollToTopScope 仅回顶当前可见栏，不干扰非当前栏位置', (tester) async {
+    final controller = ScrollToTopController();
+    var tabIndex = 0;
+    late StateSetter setHostState;
+    await tester.pumpWidget(
+      _wrap(
+        ScrollToTopScope(
+          controller: controller,
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return TabSlideStack(
+                index: tabIndex,
+                children: [
+                  TabScaffold(
+                    header: const ZhixinHeader(
+                      nested: false,
+                      title: Text('第一栏'),
+                    ),
+                    child: ListView.builder(
+                      key: const ValueKey('scroll-top-tab-0'),
+                      itemCount: 40,
+                      itemBuilder: (_, i) =>
+                          SizedBox(height: 60, child: Text('甲 $i')),
+                    ),
+                  ),
+                  TabScaffold(
+                    header: const ZhixinHeader(
+                      nested: false,
+                      title: Text('第二栏'),
+                    ),
+                    child: ListView.builder(
+                      key: const ValueKey('scroll-top-tab-1'),
+                      itemCount: 40,
+                      itemBuilder: (_, i) =>
+                          SizedBox(height: 60, child: Text('乙 $i')),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    final list0 = find.byKey(const ValueKey('scroll-top-tab-0'));
+    await tester.drag(list0, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    final offset0 = tester
+        .state<ScrollableState>(
+          find.descendant(of: list0, matching: find.byType(Scrollable)),
+        )
+        .position
+        .pixels;
+    expect(offset0, greaterThan(0));
+
+    setHostState(() => tabIndex = 1);
+    await tester.pumpAndSettle();
+
+    final list1 = find.byKey(const ValueKey('scroll-top-tab-1'));
+    await tester.drag(list1, const Offset(0, -300));
+    await tester.pumpAndSettle();
+
+    // 触发当前栏回顶：第二栏回顶且返回 true，再次触发已在顶部返回 false。
+    expect(controller.scrollActiveToTop(), isTrue);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .state<ScrollableState>(
+            find.descendant(of: list1, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels,
+      0.0,
+    );
+    expect(controller.scrollActiveToTop(), isFalse);
+
+    // 切回第一栏时滚动位置保持不变。
+    setHostState(() => tabIndex = 0);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .state<ScrollableState>(
+            find.descendant(of: list0, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels,
+      offset0,
+    );
+  });
+
+  testWidgets('ZhixinHeader 滚动区间复用固定模糊核，跨阈值不重挂标题子树', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        TabScaffold(
+          header: const ZhixinHeader(nested: false, title: Text('现在')),
+          child: ListView.builder(
+            itemCount: 40,
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('第 $i 项')),
+          ),
+        ),
+      ),
+    );
+
+    final headerElementBefore = tester.element(
+      find.byKey(const ValueKey('zhixin-header-content')),
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -15));
+    await tester.pump();
+    final headerElementMid = tester.element(
+      find.byKey(const ValueKey('zhixin-header-content')),
+    );
+    expect(headerElementMid, same(headerElementBefore));
+    final filterMid = tester
+        .widget<BackdropFilter>(find.byType(BackdropFilter))
+        .filter;
+
+    await tester.drag(find.byType(ListView), const Offset(0, -60));
+    await tester.pumpAndSettle();
+    final filterEnd = tester
+        .widget<BackdropFilter>(find.byType(BackdropFilter))
+        .filter;
+    expect(filterEnd, same(filterMid));
   });
 
   testWidgets('TabSlideStack 各栏独立持有 PrimaryScrollController 且仅当前栏响应状态栏回顶', (

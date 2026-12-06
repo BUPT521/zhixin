@@ -43,20 +43,23 @@ class ZhixinSwitch extends StatelessWidget {
             ZhixinHaptics.selection();
             onChange!(next);
           };
-    final control = defaultTargetPlatform == TargetPlatform.iOS
-        ? CupertinoSwitch(
-            value: value,
-            onChanged: onChanged,
-            activeTrackColor: theme.colors.primary,
-            inactiveTrackColor: theme.colors.outline,
-            thumbColor: value ? theme.colors.onPrimary : null,
-          )
-        // Material 的开关要有一层 Material 才能画状态层；页面骨架是 Forui 的
-        // FScaffold，整棵树里没有 Material，这里只补一层透明的，不影响底色与布局。
-        : Material(
-            type: MaterialType.transparency,
-            child: Switch(value: value, onChanged: onChanged),
-          );
+    final control = SuppressRowHighlight(
+      enabled: onChange != null,
+      child: defaultTargetPlatform == TargetPlatform.iOS
+          ? CupertinoSwitch(
+              value: value,
+              onChanged: onChanged,
+              activeTrackColor: theme.colors.primary,
+              inactiveTrackColor: theme.colors.outline,
+              thumbColor: value ? theme.colors.onPrimary : null,
+            )
+          // Material 的开关要有一层 Material 才能画状态层；页面骨架是 Forui 的
+          // FScaffold，整棵树里没有 Material，这里只补一层透明的，不影响底色与布局。
+          : Material(
+              type: MaterialType.transparency,
+              child: Switch(value: value, onChanged: onChanged),
+            ),
+    );
     final label = this.label;
     if (label == null) {
       // 开关自己的语义已经带状态与开关动作，这里只补一个名称。
