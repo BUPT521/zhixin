@@ -437,7 +437,7 @@ void main() {
     await settle(tester);
     expect(find.text('选择外观'), findsOneWidget, reason: '左划进入外观');
 
-    // 右划回到登录页；上一趟切换播完之前不接新的横拖。
+    // 右划回到登录页；落位停稳之后再往回划。
     final appearanceDx = tester.getTopLeft(find.text('选择外观')).dx;
     final back = await startSwipe();
     await back.moveBy(const Offset(60, 0));

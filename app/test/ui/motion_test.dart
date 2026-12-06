@@ -284,6 +284,44 @@ void main() {
     expect(_shown(tester, '第二栏'), isFalse);
   });
 
+  testWidgets('跨栏点选仍按一对页面滑入滑出，落位之后接着划从当前栏算起', (tester) async {
+    var index = 0;
+    late StateSetter setHost;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, setState) {
+            setHost = setState;
+            return TabSlideStack(
+              index: index,
+              onSwipe: (next) => setState(() => index = next),
+              children: const [Text('第一栏'), Text('第二栏'), Text('第三栏')],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 直接换到第三栏，跨过中间一栏：两页仍然首尾相接，中间一栏不参与这一趟。
+    setHost(() => index = 2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final entering = _dxOf(tester, '第三栏');
+    final leaving = _dxOf(tester, '第一栏');
+    expect(entering, greaterThan(0));
+    expect(leaving, lessThan(0));
+    expect(entering - leaving, closeTo(800, 0.5));
+    expect(_shown(tester, '第二栏'), isFalse);
+    await tester.pumpAndSettle();
+    expect(_dxOf(tester, '第三栏'), 0);
+
+    // 播完从第三栏接着划：落位之后页位置停在当前栏，不会从上一次的进度算起。
+    await tester.fling(find.byType(TabSlideStack), const Offset(160, 0), 1200);
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第二栏'), isTrue);
+  });
+
   testWidgets('切栏滑入不重建其他栏目的状态', (tester) async {
     Widget stack(int index) => _host(
       TabSlideStack(
@@ -435,6 +473,12 @@ void main() {
     await blocked.up();
     await tester.pumpAndSettle();
     expect(swipes, 0, reason: '松手也不当成切过去');
+    expect(_shown(tester, '第一栏'), isTrue);
+
+    // 快速划过同样不算：挡住的是这一侧能不能去，不是划得够不够远。
+    await tester.fling(find.byType(TabSlideStack), const Offset(-160, 0), 1400);
+    await tester.pumpAndSettle();
+    expect(swipes, 0, reason: '被挡住的方向快速划过也不切');
     expect(_shown(tester, '第一栏'), isTrue);
 
     setHost(() => allowed = true);
@@ -850,6 +894,58 @@ void main() {
     expect(_dxOf(tester, '第二栏'), closeTo(0, 1.0));
     await tester.pumpAndSettle();
     expect(_shown(tester, '第二栏'), isTrue);
+  });
+
+  testWidgets('落位途中接着划，同向连着划到再下一栏', (tester) async {
+    await tester.pumpWidget(_host(const _SwipeHost()));
+    await tester.pumpAndSettle();
+
+    // 第一下划过四成松手：落在第一栏与第二栏之间，还没停稳。
+    final first = await tester.startGesture(const Offset(700, 300));
+    await first.moveBy(const Offset(-320, 0));
+    await tester.pump();
+    await first.up();
+    await tester.pump(const Duration(milliseconds: 40));
+    final settling = _dxOf(tester, '第二栏');
+    expect(settling, greaterThan(0), reason: '第二栏还在从右侧进入');
+
+    // 不等停稳接着划：从当前位置继续往左走，落到第三栏。
+    final second = await tester.startGesture(const Offset(790, 300));
+    await second.moveBy(const Offset(-780, 0));
+    await tester.pump();
+    expect(_dxOf(tester, '第二栏'), lessThan(settling), reason: '接着落位的位移继续往左');
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第三栏'), isTrue);
+    expect(_shown(tester, '第二栏'), isFalse);
+  });
+
+  testWidgets('落位途中反向再划，从当前位置退回上一栏', (tester) async {
+    await tester.pumpWidget(_host(const _SwipeHost()));
+    await tester.pumpAndSettle();
+
+    final first = await tester.startGesture(const Offset(700, 300));
+    await first.moveBy(const Offset(-320, 0));
+    await tester.pump();
+    await first.up();
+    await tester.pump(const Duration(milliseconds: 40));
+    final settling = _dxOf(tester, '第二栏');
+    expect(settling, greaterThan(0));
+
+    // 落位途中往右划：接手的位置就是屏幕上此刻的位置，先跟着手指走这一小段。
+    final back = await tester.startGesture(const Offset(100, 300));
+    await back.moveBy(const Offset(60, 0));
+    await tester.pump();
+    final grabbed = _dxOf(tester, '第二栏');
+    expect(grabbed, greaterThan(settling), reason: '从当前位置接着往右走');
+    expect(grabbed, lessThan(settling + 200), reason: '没有一下跳回起点');
+
+    await back.moveBy(const Offset(700, 0));
+    await tester.pump();
+    await back.up();
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第一栏'), isTrue);
+    expect(_shown(tester, '第二栏'), isFalse);
   });
 
   testWidgets('隐藏栏里的同名共享元素不参与转场', (tester) async {
