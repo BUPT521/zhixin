@@ -92,7 +92,7 @@ void main() {
 
     await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('发送问题'));
+    await tester.tap(find.bySemanticsLabel('发送'));
     await waitFor(tester, find.text('本地规则'));
     await clearToasts(tester);
 
@@ -133,7 +133,7 @@ void main() {
 
     await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('发送问题'));
+    await tester.tap(find.bySemanticsLabel('发送'));
     await waitFor(tester, find.text('本地规则'));
 
     // 用户消息已经落库；没有登录时模型调用发不出去，恢复入口只有登录。

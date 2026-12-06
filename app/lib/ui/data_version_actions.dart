@@ -88,52 +88,16 @@ extension _DataVersionActions on _DataVersionPageState {
   Future<void> _name([int? commitId]) async {
     final target = commitId ?? _view?.history.head;
     if (target == null || _busy) return;
-    final name = TextEditingController();
-    final note = TextEditingController();
-    final confirmed = await showZhixinAlert<bool>(
+    final result = await showZhixinDialog<({String name, String note})>(
       context: context,
-      title: '保存命名版本',
-      cancelLabel: '取消',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          forui.FTextField(
-            control: .managed(controller: name),
-            autofocus: true,
-            maxLength: 30,
-            label: const Text('名称'),
-          ),
-          SizedBox(height: context.zhixin.space.gap),
-          forui.FTextField(
-            control: .managed(controller: note),
-            maxLength: 60,
-            label: const Text('备注（可选）'),
-          ),
-        ],
-      ),
-      actions: [
-        // 名称为空时保存按钮不可点，用户不会以为点了没反应。
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: name,
-          builder: (context, value, _) => forui.FButton(
-            mainAxisSize: MainAxisSize.min,
-            onPress: value.text.trim().isEmpty
-                ? null
-                : () => Navigator.of(context).pop(true),
-            child: const Text('保存'),
-          ),
-        ),
-      ],
+      builder: (_) => const _NameVersionDialog(),
     );
-    final label = name.text.trim();
-    final memo = note.text.trim();
-    name.dispose();
-    note.dispose();
-    if (confirmed != true || label.isEmpty) return;
+    if (result == null || !mounted) return;
+    final (:name, :note) = result;
     _update(() => _busy = true);
     try {
-      await _flows.name(target, label: label, note: memo);
-      _report('已保存命名版本“$label”');
+      await _flows.name(target, label: name, note: note);
+      _report('已保存命名版本“$name”');
     } catch (error, stack) {
       if (!mounted) return;
       _report(
@@ -867,5 +831,76 @@ extension _DataVersionActions on _DataVersionPageState {
     } finally {
       _update(() => _busy = false);
     }
+  }
+}
+
+/// 保存命名版本的对话框：保存按钮常亮，名称为空时就地说明并留在弹窗内。
+///
+/// 返回值是名称与备注；取消或点遮罩关闭时返回空，调用方据此不写提交。
+class _NameVersionDialog extends StatefulWidget {
+  const _NameVersionDialog();
+
+  @override
+  State<_NameVersionDialog> createState() => _NameVersionDialogState();
+}
+
+class _NameVersionDialogState extends State<_NameVersionDialog> {
+  final TextEditingController _name = TextEditingController();
+  final TextEditingController _note = TextEditingController();
+  String? _nameError;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final label = _name.text.trim();
+    if (label.isEmpty) {
+      setState(() => _nameError = '先写一个版本名称再保存。');
+      return;
+    }
+    Navigator.of(context).pop((name: label, note: _note.text.trim()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ZhixinDialogLayout(
+      title: const Text('保存命名版本'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          forui.FTextField(
+            control: .managed(
+              controller: _name,
+              onChange: (_) {
+                if (_nameError != null) setState(() => _nameError = null);
+              },
+            ),
+            autofocus: true,
+            maxLength: 30,
+            label: const Text('名称'),
+            error: _nameError == null ? null : Text(_nameError!),
+          ),
+          SizedBox(height: theme.space.gap),
+          forui.FTextField(
+            control: .managed(controller: _note),
+            maxLength: 60,
+            label: const Text('备注（可选）'),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        forui.FButton(
+          mainAxisSize: MainAxisSize.min,
+          onPress: _save,
+          child: const Text('保存'),
+        ),
+      ],
+    );
   }
 }

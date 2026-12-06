@@ -14,6 +14,7 @@ import '../application/account_service.dart';
 import 'failure_feedback.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_form.dart';
 import 'zhixin_segmented.dart';
 
 /// 登录与注册表单：账号页与首次启动引导共用这一份。
@@ -411,24 +412,17 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             visible: !codeLogin,
             child: Padding(
               padding: EdgeInsets.only(top: theme.space.md),
-              child: forui.FTextField.password(
-                control: .managed(controller: _password),
+              child: ZhixinPasswordField(
+                controller: _password,
                 focusNode: _passwordFocus,
-                label: const Text('密码'),
+                label: '密码',
                 hint: register ? '至少 8 位' : null,
                 autofillHints: [
                   register ? AutofillHints.newPassword : AutofillHints.password,
                 ],
                 textInputAction: register ? .next : .done,
-                prefixBuilder: (context, style, obscure, variants) =>
-                    forui.FTextField.prefixIconBuilder(
-                      context,
-                      style,
-                      variants,
-                      const Icon(FLucideIcons.lock),
-                    ),
                 enabled: !busy,
-                onSubmit: (_) =>
+                onSubmitted: (_) =>
                     register ? _confirmationFocus.requestFocus() : _submit(),
               ),
             ),
@@ -437,22 +431,16 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             visible: register,
             child: Padding(
               padding: EdgeInsets.only(top: theme.space.md),
-              child: forui.FTextField.password(
-                control: .managed(controller: _confirmation),
+              child: ZhixinPasswordField(
+                controller: _confirmation,
                 focusNode: _confirmationFocus,
-                label: const Text('确认密码'),
+                label: '确认密码',
                 hint: '再输入一次',
                 autofillHints: const [AutofillHints.newPassword],
                 textInputAction: .done,
-                prefixBuilder: (context, style, obscure, variants) =>
-                    forui.FTextField.prefixIconBuilder(
-                      context,
-                      style,
-                      variants,
-                      const Icon(FLucideIcons.lockKeyhole),
-                    ),
+                prefixIcon: FLucideIcons.lockKeyhole,
                 enabled: !busy,
-                onSubmit: (_) =>
+                onSubmitted: (_) =>
                     _codeSent ? _codeFocus.requestFocus() : _sendCode(),
               ),
             ),

@@ -171,8 +171,8 @@ void main() {
 
     await tester.tap(find.text('记录').last);
     await settle(tester);
-    final record = find.widgetWithText(forui.FTile, '求条件概率');
-    await tester.tap(find.descendant(of: record, matching: find.text('继续作答')));
+    // 记录行按文字直接定位，列表容器换成分组卡片时这一处不必跟着改。
+    await tester.tap(find.text('继续作答'));
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
 

@@ -10,6 +10,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
@@ -219,7 +220,7 @@ void main() {
     // 先点空白处，关掉可能还开着的浮层，避免挡住下面的按钮。
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
-    final materialTile = find.widgetWithText(forui.FTile, '《概率论讲义》第 1 页');
+    final materialTile = find.widgetWithText(GroupRow, '《概率论讲义》第 1 页');
     await tester.tap(
       find.descendant(
         of: materialTile,

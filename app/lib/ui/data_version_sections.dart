@@ -102,8 +102,7 @@ extension _DataVersionSections on _DataVersionPageState {
             ..._retentionSection(theme, history, usage),
             if (history.refs.isNotEmpty) ..._namedRefsSection(theme, history),
             // 没有恢复点时这一节不占位置：它只在恢复过一次之后才有内容可看。
-            if (view.restorePoints.isNotEmpty)
-              ..._restorePointsSection(theme, view),
+            if (view.restorePoints.isNotEmpty) ..._restorePointsSection(view),
             ..._historySection(theme, view, filtered, shown, commitsById),
           ],
         ),
@@ -176,7 +175,13 @@ extension _DataVersionSections on _DataVersionPageState {
       title: '同步覆盖',
       subtitle: '其他设备的修改覆盖了本机内容；可以把本机原来的值写回为一条新提交。',
     ),
-    for (final conflict in _conflicts) _conflictTile(theme, conflict),
+    GroupCard(
+      // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
+      dividerIndent: theme.space.lg + theme.space.md + 36,
+      children: [
+        for (final conflict in _conflicts) _conflictRow(theme, conflict),
+      ],
+    ),
   ];
 
   List<Widget> _retentionSection(
@@ -230,65 +235,72 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
   ];
 
-  List<Widget> _namedRefsSection(ZhixinTheme theme, RevisionHistory history) =>
-      [
-        const SectionHeading(
-          title: '命名版本',
-          subtitle: '命名后在清理本机历史时保留；删除名称不会删除提交，仍可从提交历史恢复到这个版本。',
-        ),
-        for (final ref in history.refs) _namedRefTile(theme, history, ref),
-      ];
+  List<Widget> _namedRefsSection(
+    ZhixinTheme theme,
+    RevisionHistory history,
+  ) => [
+    const SectionHeading(
+      title: '命名版本',
+      subtitle: '命名后在清理本机历史时保留；删除名称不会删除提交，仍可从提交历史恢复到这个版本。',
+    ),
+    GroupCard(
+      // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
+      dividerIndent: theme.space.lg + theme.space.md + 36,
+      children: [for (final ref in history.refs) _namedRefRow(history, ref)],
+    ),
+  ];
 
   /// 一份命名版本：名称右侧的删除按钮、左滑删除名称，右滑恢复到这个版本，
   /// 长按预览给出同样两项动作。
-  Widget _namedRefTile(
-    ZhixinTheme theme,
-    RevisionHistory history,
-    RevisionRef ref,
-  ) {
+  Widget _namedRefRow(RevisionHistory history, RevisionRef ref) {
     final subtitle =
         '${ref.note?.trim().isNotEmpty == true ? '${ref.note} · ' : ''}'
         '${history.refCommitIds[ref.name] == null ? '该版本的历史不在本机，需要长期保留时请导出版本库备份' : '提交 #${history.refCommitIds[ref.name]}'}';
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('named-ref-row-${ref.name}'),
-        previewTitle: ref.name,
-        previewSubtitle: subtitle,
-        leadingSwipe: ZhixinSwipeAction(
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('named-ref-row-${ref.name}'),
+      previewTitle: ref.name,
+      previewSubtitle: subtitle,
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: ZhixinSwipeAction(
+        label: '恢复到这个版本',
+        icon: FLucideIcons.rotateCcw,
+        onTriggered: () => _restoreNamedRef(history, ref),
+      ),
+      trailingSwipe: ZhixinSwipeAction(
+        label: '删除名称',
+        icon: FLucideIcons.x,
+        destructive: true,
+        onTriggered: () => _deleteName(ref),
+      ),
+      contextActions: [
+        ZhixinContextAction(
           label: '恢复到这个版本',
           icon: FLucideIcons.rotateCcw,
-          onTriggered: () => _restoreNamedRef(history, ref),
+          onSelected: () => _restoreNamedRef(history, ref),
         ),
-        trailingSwipe: ZhixinSwipeAction(
-          label: '删除名称',
+        ZhixinContextAction(
+          label: '删除命名',
           icon: FLucideIcons.x,
           destructive: true,
-          onTriggered: () => _deleteName(ref),
+          onSelected: () => _deleteName(ref),
         ),
-        contextActions: [
-          ZhixinContextAction(
-            label: '恢复到这个版本',
-            icon: FLucideIcons.rotateCcw,
-            onSelected: () => _restoreNamedRef(history, ref),
-          ),
-          ZhixinContextAction(
-            label: '删除命名',
-            icon: FLucideIcons.x,
-            destructive: true,
-            onSelected: () => _deleteName(ref),
-          ),
-        ],
-        child: forui.FTile(
-          prefix: const LeadingIcon(FLucideIcons.bookmark),
-          title: Text(ref.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(subtitle),
-          suffix: ZhixinIconButton(
-            tooltip: '删除命名',
-            onPressed: _busy ? null : () => _deleteName(ref),
-            icon: FLucideIcons.x,
-          ),
+      ],
+      child: GroupRow(
+        leading: const LeadingIcon(FLucideIcons.bookmark),
+        title: ref.name,
+        titleWidget: Text(
+          ref.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
+        subtitle: subtitle,
+        suffix: ZhixinIconButton(
+          tooltip: '删除命名',
+          onPressed: _busy ? null : () => _deleteName(ref),
+          icon: FLucideIcons.x,
+        ),
+        onPress: null,
+        mutedWhenDisabled: false,
       ),
     );
   }
@@ -309,17 +321,16 @@ extension _DataVersionSections on _DataVersionPageState {
     _report('这个命名版本指向的提交已经不在本机，可以导出备份后再核对');
   }
 
-  List<Widget> _restorePointsSection(
-    ZhixinTheme theme,
-    DataVersionOverview view,
-  ) => [
+  List<Widget> _restorePointsSection(DataVersionOverview view) => [
     SectionHeading(
       title: '恢复点',
       subtitle:
           '恢复前自动保存一份，最多保留最近 ${view.restorePointKeep} 份；'
           '卸载应用或清空全部记录会一起删除。',
     ),
-    for (final point in view.restorePoints) _pointTile(theme, point),
+    GroupCard(
+      children: [for (final point in view.restorePoints) _pointRow(point)],
+    ),
   ];
 
   List<Widget> _historySection(
@@ -342,7 +353,13 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
     if (_onlyAiChanges && shown.isEmpty)
       const InlineNotice(message: '没有 AI 改动。'),
-    for (final commit in shown) _commitTile(theme, view, commit, commitsById),
+    if (shown.isNotEmpty)
+      GroupCard(
+        children: [
+          for (final commit in shown)
+            _commitRow(theme, view, commit, commitsById),
+        ],
+      ),
     // 滚到底部会自动读更早的提交；这一行留给读取失败或不想等时手动点。
     if (filtered.length > shown.length)
       LoadMoreFooter(
@@ -352,7 +369,7 @@ extension _DataVersionSections on _DataVersionPageState {
       ),
   ];
 
-  Widget _commitTile(
+  Widget _commitRow(
     ZhixinTheme theme,
     DataVersionOverview view,
     RevisionCommit commit,
@@ -370,204 +387,195 @@ extension _DataVersionSections on _DataVersionPageState {
         '${commit.action} · ${_commitTimeAndSource(commit)} · '
         '${_actorLabel(commit.actor)} · ${commit.changeCount} 处'
         '${names.isEmpty ? '' : ' · ${names.map((ref) => ref.name).join('、')}'}';
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('commit-row-${commit.id}'),
-        previewTitle: title,
-        previewSubtitle: subtitle,
-        // 右滑看明细，左滑恢复到这个版本；HEAD 没有可恢复的目标，不给左滑。
-        leadingSwipe: ZhixinSwipeAction(
-          label: '查看明细',
-          icon: FLucideIcons.fileText,
-          onTriggered: () => _details(commit),
-        ),
-        trailingSwipe: current
-            ? null
-            : ZhixinSwipeAction(
-                label: '恢复到这个版本',
-                icon: FLucideIcons.rotateCcw,
-                onTriggered: () => _restore(commit),
-              ),
-        contextActions: [
-          ZhixinContextAction(
-            label: '查看明细',
-            icon: FLucideIcons.fileText,
-            onSelected: () => _details(commit),
-          ),
-          if (!current)
-            ZhixinContextAction(
-              label: '与当前比较',
-              icon: FLucideIcons.arrowLeftRight,
-              onSelected: () => _compare(history.head, commit),
-            ),
-          ZhixinContextAction(
-            label: '保存命名版本',
-            icon: FLucideIcons.bookmarkPlus,
-            onSelected: () => _name(commit.id),
-          ),
-          if (!current)
-            ZhixinContextAction(
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('commit-row-${commit.id}'),
+      previewTitle: title,
+      previewSubtitle: subtitle,
+      clipRadius: BorderRadius.zero,
+      // 右滑看明细，左滑恢复到这个版本；HEAD 没有可恢复的目标，不给左滑。
+      leadingSwipe: ZhixinSwipeAction(
+        label: '查看明细',
+        icon: FLucideIcons.fileText,
+        onTriggered: () => _details(commit),
+      ),
+      trailingSwipe: current
+          ? null
+          : ZhixinSwipeAction(
               label: '恢复到这个版本',
               icon: FLucideIcons.rotateCcw,
-              onSelected: () => _restore(commit),
+              onTriggered: () => _restore(commit),
             ),
-          // 不能撤销时不复制成一项看似可点的动作：原因仍写在“更多”菜单里，
-          // 长按预览只给当前能执行的动作。
-          if (undoReason == null)
-            ZhixinContextAction(
-              label: undoLabel,
-              icon: undoDepth.isOdd ? FLucideIcons.redo2 : FLucideIcons.undo2,
-              onSelected: () => _undo(commit, undoDepth),
-            ),
-        ],
-        child: forui.FTile(
-          // 图标与标题都按提交类型来；动作文案只作说明，放在副标题最前面。
-          // 来自另一台设备的提交用云下载图标，来源与类型分开显示（审查 S23）。
-          prefix: Icon(
-            _kindIcon(
-              commit.kind,
-              undoDepth: undoDepth,
-              isRemote: commit.isRemote,
-            ),
-            color: current
-                ? theme.colors.primary
-                : theme.colors.onSurfaceVariant,
-          ),
-          title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(subtitle),
-          suffix: moreMenu(
-            items: [
-              ZhixinMenuItem(label: '查看明细', onSelected: () => _details(commit)),
-              if (!current)
-                ZhixinMenuItem(
-                  label: '与当前比较',
-                  onSelected: () => _compare(history.head, commit),
-                ),
-              ZhixinMenuItem(
-                label: '保存命名版本',
-                onSelected: () => _name(commit.id),
-              ),
-              if (!current)
-                ZhixinMenuItem(
-                  label: '恢复到这个版本',
-                  onSelected: () => _restore(commit),
-                ),
-              if (undoReason == null)
-                ZhixinMenuItem(
-                  label: undoLabel,
-                  onSelected: () => _undo(commit, undoDepth),
-                )
-              else
-                ZhixinMenuItem(
-                  label: undoLabel,
-                  subtitle: undoReason,
-                  enabled: false,
-                ),
-            ],
-          ),
-          onPress: () => _details(commit),
+      contextActions: [
+        ZhixinContextAction(
+          label: '查看明细',
+          icon: FLucideIcons.fileText,
+          onSelected: () => _details(commit),
         ),
+        if (!current)
+          ZhixinContextAction(
+            label: '与当前比较',
+            icon: FLucideIcons.arrowLeftRight,
+            onSelected: () => _compare(history.head, commit),
+          ),
+        ZhixinContextAction(
+          label: '保存命名版本',
+          icon: FLucideIcons.bookmarkPlus,
+          onSelected: () => _name(commit.id),
+        ),
+        if (!current)
+          ZhixinContextAction(
+            label: '恢复到这个版本',
+            icon: FLucideIcons.rotateCcw,
+            onSelected: () => _restore(commit),
+          ),
+        // 不能撤销时不复制成一项看似可点的动作：原因仍写在“更多”菜单里，
+        // 长按预览只给当前能执行的动作。
+        if (undoReason == null)
+          ZhixinContextAction(
+            label: undoLabel,
+            icon: undoDepth.isOdd ? FLucideIcons.redo2 : FLucideIcons.undo2,
+            onSelected: () => _undo(commit, undoDepth),
+          ),
+      ],
+      child: GroupRow(
+        // 图标与标题都按提交类型来；动作文案只作说明，放在副标题最前面。
+        // 来自另一台设备的提交用云下载图标，来源与类型分开显示（审查 S23）。
+        icon: _kindIcon(
+          commit.kind,
+          undoDepth: undoDepth,
+          isRemote: commit.isRemote,
+        ),
+        iconColor: current ? theme.colors.primary : null,
+        title: title,
+        titleWidget: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: subtitle,
+        suffix: moreMenu(
+          items: [
+            ZhixinMenuItem(label: '查看明细', onSelected: () => _details(commit)),
+            if (!current)
+              ZhixinMenuItem(
+                label: '与当前比较',
+                onSelected: () => _compare(history.head, commit),
+              ),
+            ZhixinMenuItem(label: '保存命名版本', onSelected: () => _name(commit.id)),
+            if (!current)
+              ZhixinMenuItem(
+                label: '恢复到这个版本',
+                onSelected: () => _restore(commit),
+              ),
+            if (undoReason == null)
+              ZhixinMenuItem(
+                label: undoLabel,
+                onSelected: () => _undo(commit, undoDepth),
+              )
+            else
+              ZhixinMenuItem(
+                label: undoLabel,
+                subtitle: undoReason,
+                enabled: false,
+              ),
+          ],
+        ),
+        onPress: () => _details(commit),
       ),
     );
   }
 
   /// 一处被远端覆盖的本机修改：写明哪项内容的哪个字段、本机原来的值与现在的值。
-  Widget _conflictTile(ZhixinTheme theme, RevisionConflict conflict) {
+  Widget _conflictRow(ZhixinTheme theme, RevisionConflict conflict) {
     final lines = _conflictLines(conflict);
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
-        prefix: const LeadingIcon(FLucideIcons.cloudDownload),
-        title: Text(
-          '${_conflictTableLabel(conflict.table)} · '
-          '${_conflictFieldLabel(conflict)}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final line in lines) Text(line, style: theme.text.bodySmall),
-          ],
-        ),
-        suffix: switch (conflict.reason) {
-          // 本机已经删掉这一行，或者远端这一行撞上了本机占着的唯一键：都没有
-          // 可以写回的本机值，用户确认之后把这条说明删掉即可（审查 S18）。
-          RevisionConflict.deletedLocally ||
-          RevisionConflict.uniqueKeyTaken => forui.FButton(
-            variant: forui.FButtonVariant.outline,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: _busy ? null : () => _dismissConflict(conflict),
-            child: const Text('知道了'),
-          ),
-          _ => forui.FButton(
-            variant: forui.FButtonVariant.outline,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: _busy ? null : () => _keepLocal(conflict),
-            child: const Text('保留本机修改'),
-          ),
-        },
+    final title =
+        '${_conflictTableLabel(conflict.table)} · '
+        '${_conflictFieldLabel(conflict)}';
+    return GroupRow(
+      leading: const LeadingIcon(FLucideIcons.cloudDownload),
+      title: title,
+      titleWidget: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitleWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in lines) Text(line, style: theme.text.bodySmall),
+        ],
       ),
+      suffix: switch (conflict.reason) {
+        // 本机已经删掉这一行，或者远端这一行撞上了本机占着的唯一键：都没有
+        // 可以写回的本机值，用户确认之后把这条说明删掉即可（审查 S18）。
+        RevisionConflict.deletedLocally ||
+        RevisionConflict.uniqueKeyTaken => forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: _busy ? null : () => _dismissConflict(conflict),
+          child: const Text('知道了'),
+        ),
+        _ => forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: _busy ? null : () => _keepLocal(conflict),
+          child: const Text('保留本机修改'),
+        ),
+      },
+      onPress: null,
+      mutedWhenDisabled: false,
     );
   }
 
-  Widget _pointTile(ZhixinTheme theme, RestorePoint point) {
+  Widget _pointRow(RestorePoint point) {
     final title = '${_timeText(point.createdAt)} · HEAD ${point.head ?? '未知'}';
     final subtitle =
         '${point.commitCount} 条提交 · ${point.namedCount} 个命名 · '
         '${formatBytes(point.size)}'
         '${point.reason.isEmpty ? '' : ' · ${point.reason}'}';
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('restore-point-row-${point.path}'),
-        previewTitle: title,
-        previewSubtitle: subtitle,
-        // 右滑恢复到这里，左滑删除；长按预览给出同样两项动作。
-        leadingSwipe: ZhixinSwipeAction(
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('restore-point-row-${point.path}'),
+      previewTitle: title,
+      previewSubtitle: subtitle,
+      clipRadius: BorderRadius.zero,
+      // 右滑恢复到这里，左滑删除；长按预览给出同样两项动作。
+      leadingSwipe: ZhixinSwipeAction(
+        label: '恢复到这里',
+        icon: FLucideIcons.rotateCcw,
+        onTriggered: () => _restorePoint(point),
+      ),
+      trailingSwipe: ZhixinSwipeAction(
+        label: '删除',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        onTriggered: () => _deletePoint(point),
+      ),
+      contextActions: [
+        ZhixinContextAction(
           label: '恢复到这里',
           icon: FLucideIcons.rotateCcw,
-          onTriggered: () => _restorePoint(point),
+          onSelected: () => _restorePoint(point),
         ),
-        trailingSwipe: ZhixinSwipeAction(
-          label: '删除',
+        ZhixinContextAction(
+          label: '删除这份恢复点',
           icon: FLucideIcons.trash2,
           destructive: true,
-          onTriggered: () => _deletePoint(point),
+          onSelected: () => _deletePoint(point),
         ),
-        contextActions: [
-          ZhixinContextAction(
-            label: '恢复到这里',
-            icon: FLucideIcons.rotateCcw,
-            onSelected: () => _restorePoint(point),
-          ),
-          ZhixinContextAction(
-            label: '删除这份恢复点',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onSelected: () => _deletePoint(point),
-          ),
-        ],
-        child: forui.FTile(
-          prefix: const Icon(FLucideIcons.rotateCcw),
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(subtitle),
-          suffix: moreMenu(
-            items: [
-              ZhixinMenuItem(
-                label: '恢复到这里',
-                onSelected: () => _restorePoint(point),
-              ),
-              ZhixinMenuItem(
-                label: '删除这份恢复点',
-                onSelected: () => _deletePoint(point),
-              ),
-            ],
-          ),
+      ],
+      child: GroupRow(
+        icon: FLucideIcons.rotateCcw,
+        title: title,
+        titleWidget: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: subtitle,
+        suffix: moreMenu(
+          items: [
+            ZhixinMenuItem(
+              label: '恢复到这里',
+              onSelected: () => _restorePoint(point),
+            ),
+            ZhixinMenuItem(
+              label: '删除这份恢复点',
+              onSelected: () => _deletePoint(point),
+            ),
+          ],
         ),
+        onPress: null,
+        mutedWhenDisabled: false,
       ),
     );
   }

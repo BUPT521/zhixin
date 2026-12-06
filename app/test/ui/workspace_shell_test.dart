@@ -267,7 +267,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('现在').last);
     await settle(tester);
-    await tester.tap(find.bySemanticsLabel('发送问题'));
+    await tester.tap(find.bySemanticsLabel('发送'));
     await settle(tester);
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     addTearDown(tester.view.resetViewInsets);
@@ -312,7 +312,7 @@ void main() {
       greaterThanOrEqualTo(page.top + header.height),
     );
     // 输入区的发送按钮落在滚动区域之内，没有被裁掉。
-    final send = tester.getRect(find.bySemanticsLabel('发送问题'));
+    final send = tester.getRect(find.bySemanticsLabel('发送'));
     expect(send.bottom, lessThanOrEqualTo(scroll.bottom));
     expect(tester.takeException(), isNull);
   });
@@ -324,7 +324,7 @@ void main() {
     );
     await tester.tap(find.text('记录').last);
     await settle(tester);
-    final record = find.widgetWithText(forui.FTile, '求极限 lim sin3x/2x，x 趋于 0');
+    final record = find.widgetWithText(GroupRow, '求极限 lim sin3x/2x，x 趋于 0');
     expect(record, findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('records-answer-filter')));
     await settle(tester);

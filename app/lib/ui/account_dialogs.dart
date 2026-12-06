@@ -6,6 +6,7 @@ import 'format.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_form.dart';
 
 Future<bool?> editZhixinServerAddress(
   BuildContext context, {
@@ -199,17 +200,14 @@ class _PasswordConfirmationDialogState
         children: [
           Text(widget.message),
           SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(
-              controller: _password,
-              onChange: (_) => setState(() => _passwordError = null),
-            ),
-            obscureText: true,
+          ZhixinPasswordField(
+            controller: _password,
+            label: '当前密码',
+            description: '请输入当前密码确认操作。',
+            error: _passwordError,
             autofocus: true,
-            label: const Text('当前密码'),
-            description: const Text('请输入当前密码确认操作。'),
-            error: _passwordError == null ? null : Text(_passwordError!),
-            onSubmit: (_) => _submit(),
+            onChanged: (_) => setState(() => _passwordError = null),
+            onSubmitted: (_) => _submit(),
           ),
         ],
       ),

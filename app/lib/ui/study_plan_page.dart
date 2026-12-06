@@ -374,11 +374,14 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
             ],
             const SectionHeading(title: '全部步骤'),
             if (view.steps.isEmpty)
-              Padding(
-                padding: EdgeInsets.only(bottom: theme.space.sm),
-                child: Text('这份计划还没有步骤。', style: theme.text.bodySmall),
+              const EmptyHint(message: '这份计划还没有步骤。')
+            else
+              GroupCard(
+                dividerIndent: theme.space.lg + 32 + theme.space.md,
+                children: [
+                  for (final step in view.steps) _stepRow(theme, screen, step),
+                ],
               ),
-            for (final step in view.steps) _stepRow(theme, screen, step),
           ],
         ),
       ),
@@ -493,57 +496,57 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           onSelected: () => _mark(step, PlanItemStatus.todo),
         ),
     ];
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.sm),
-      child: forui.FTile(
-        prefix: LeadingIcon(
-          step.done
-              ? FLucideIcons.circleCheck
-              : isCurrent
-              ? FLucideIcons.play
-              : FLucideIcons.circle,
-          tone: step.done
-              ? TagTone.muted
-              : isCurrent
-              ? TagTone.accent
-              : TagTone.neutral,
-          size: 32,
-        ),
-        title: Text('第 ${step.seq ?? 1} 步 · ${step.title}'),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: theme.space.xs),
-            TagRow(
-              children: [
-                StatusTag(
-                  label,
-                  tone: step.done
-                      ? TagTone.muted
-                      : isCurrent
-                      ? TagTone.accent
-                      : TagTone.neutral,
-                ),
-                if (step.pageLabel.isNotEmpty)
-                  StatusTag(step.pageLabel, tone: TagTone.muted),
-              ],
-            ),
-            if (step.note != null && step.note!.trim().isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(step.note!, style: theme.text.bodySmall),
-              ),
-            for (final detail in details)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs / 2),
-                child: Text(detail, style: theme.text.bodySmall),
-              ),
-          ],
-        ),
-        suffix: menuItems.isEmpty
-            ? null
-            : moreMenu(items: menuItems, label: '第 ${step.seq ?? 1} 步的更多操作'),
+    return GroupRow(
+      leading: LeadingIcon(
+        step.done
+            ? FLucideIcons.circleCheck
+            : isCurrent
+            ? FLucideIcons.play
+            : FLucideIcons.circle,
+        tone: step.done
+            ? TagTone.muted
+            : isCurrent
+            ? TagTone.accent
+            : TagTone.neutral,
+        size: 32,
       ),
+      title: '第 ${step.seq ?? 1} 步 · ${step.title}',
+      titleWidget: Text('第 ${step.seq ?? 1} 步 · ${step.title}'),
+      subtitleWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TagRow(
+            children: [
+              StatusTag(
+                label,
+                tone: step.done
+                    ? TagTone.muted
+                    : isCurrent
+                    ? TagTone.accent
+                    : TagTone.neutral,
+              ),
+              if (step.pageLabel.isNotEmpty)
+                StatusTag(step.pageLabel, tone: TagTone.muted),
+            ],
+          ),
+          if (step.note != null && step.note!.trim().isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.xs),
+              child: Text(step.note!, style: theme.text.bodySmall),
+            ),
+          for (final detail in details)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.xs / 2),
+              child: Text(detail, style: theme.text.bodySmall),
+            ),
+        ],
+      ),
+      // 步骤从行尾菜单调整，整行本身不承接点按。
+      onPress: null,
+      mutedWhenDisabled: false,
+      suffix: menuItems.isEmpty
+          ? null
+          : moreMenu(items: menuItems, label: '第 ${step.seq ?? 1} 步的更多操作'),
     );
   }
 }

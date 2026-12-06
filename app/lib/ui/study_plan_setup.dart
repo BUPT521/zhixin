@@ -311,10 +311,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (_reading)
-            Padding(
-              padding: EdgeInsets.symmetric(vertical: theme.space.xl),
-              child: const forui.FProgress(),
-            )
+            BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.xl))
           else if (!ready)
             InlineNotice(message: _notice ?? '这份材料还没有页码和原文。', onRetry: _read)
           else ...[
@@ -385,10 +382,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
                 child: ResultNotice(message: _notice!, failed: _noticeFailed),
               ),
             if (_loading)
-              Padding(
-                padding: EdgeInsets.symmetric(vertical: theme.space.lg),
-                child: const forui.FProgress(),
-              ),
+              BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.lg)),
             if (steps.isNotEmpty) ...[
               SizedBox(height: theme.space.md),
               Text('确认后保存学习顺序', style: theme.text.labelMedium),

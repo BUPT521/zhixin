@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
@@ -86,6 +87,32 @@ void main() {
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '发送验证码'), findsNothing);
+  });
+
+  testWidgets('密码与确认密码默认隐藏，右侧按钮可以切换明文', (tester) async {
+    final identifier = TextEditingController(text: 'student@bupt.cn');
+    addTearDown(identifier.dispose);
+    await tester.pumpWidget(
+      _host(AccountLoginForm(identifier: identifier, onForgotPassword: () {})),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(_segment('注册'));
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(EditableText);
+    bool obscure(int index) =>
+        tester.widget<EditableText>(fields.at(index)).obscureText;
+    expect(obscure(1), isTrue, reason: '密码默认隐藏');
+    expect(obscure(2), isTrue, reason: '确认密码默认隐藏');
+
+    // 明文切换是字段右侧自带的眼睛图标，两颗密码框各一个。
+    expect(find.byIcon(FLucideIcons.eye), findsNWidgets(2));
+    await tester.tap(find.byIcon(FLucideIcons.eye).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(FLucideIcons.eye));
+    await tester.pumpAndSettle();
+    expect(obscure(1), isFalse, reason: '切换之后显示明文');
+    expect(obscure(2), isFalse, reason: '确认密码同样可以切换明文');
   });
 
   testWidgets('注册时两次密码不一致在提交之前说明，切回登录之后说明消失', (tester) async {

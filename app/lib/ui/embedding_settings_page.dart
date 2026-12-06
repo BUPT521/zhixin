@@ -5,6 +5,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
 import 'theme.dart';
+import 'zhixin_checkbox.dart';
 import 'zhixin_switch.dart';
 
 import '../app_scope.dart';
@@ -580,11 +581,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                   SizedBox(height: theme.space.sm),
                   InlineNotice(message: _notice!),
                 ],
-                if (_busy)
-                  Padding(
-                    padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-                    child: const forui.FProgress(),
-                  ),
+                BusyLine(visible: _busy),
                 SizedBox(height: theme.space.md),
                 Wrap(
                   spacing: theme.space.sm,
@@ -717,7 +714,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                       )
                     else
                       for (final material in _materials)
-                        forui.FCheckbox(
+                        ZhixinCheckbox(
                           value: _selectedMaterials.contains(material.id),
                           label: Text(material.title),
                           onChange: (value) => setState(() {
@@ -743,13 +740,19 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           title: '危险操作',
           subtitle: '清空索引只删除本机保存的向量索引，原文与记录不受影响。',
         ),
-        forui.FTile(
-          variant: forui.FItemVariant.destructive,
-          prefix: const LeadingIcon(FLucideIcons.trash2, tone: TagTone.muted),
-          title: const Text('清空索引'),
-          subtitle: const Text('清空之后“按意思找”暂时没有内容，可以按当前数据重新更新。'),
-          suffix: const Icon(FLucideIcons.trash2),
-          onPress: _busy || !configured ? null : _clearIndex,
+        GroupCard(
+          children: [
+            GroupRow(
+              leading: const LeadingIcon(
+                FLucideIcons.trash2,
+                tone: TagTone.muted,
+              ),
+              title: '清空索引',
+              subtitle: '清空之后“按意思找”暂时没有内容，可以按当前数据重新更新。',
+              destructive: true,
+              onPress: _busy || !configured ? null : _clearIndex,
+            ),
+          ],
         ),
       ],
     );

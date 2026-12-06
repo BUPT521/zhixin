@@ -115,7 +115,8 @@ void main() {
     await tester.tap(toggle);
     await settle(tester);
     expect(find.text('已完成事项 31'), findsOneWidget);
-    expect(find.text('已完成事项 2'), findsNothing);
+    // 第一页是最近 30 项（31 到 2）；接着的一页还没读，1 与 0 不在列表里。
+    expect(find.text('已完成事项 1'), findsNothing);
     expect(find.byType(LoadMoreFooter), findsNothing);
 
     await tester.scrollUntilVisible(

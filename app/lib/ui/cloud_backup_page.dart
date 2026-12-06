@@ -21,7 +21,6 @@ import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
-import 'zhixin_toast.dart';
 import 'workspace_widgets.dart';
 
 /// 云端备份：列出这个账号在服务端保存的整库备份，上传当前版本库，下载后恢复到本机。
@@ -204,8 +203,13 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         onStatus: (status) => _report(status),
       );
       if (!mounted) return;
-      if (message != null) showToast(context, message);
-      _notice = null;
+      // 恢复结果与这一页其他动作一样留在页内说明区，不再换成底部短提示：
+      // 同一页同一层级的动作回执只用一种通道。
+      if (message != null) {
+        _report(message);
+      } else {
+        _notice = null;
+      }
     } on DataPackageTooLarge catch (error) {
       if (!mounted) return;
       _report(dataPackageTooLargeMessage(error.bytes), failed: true);

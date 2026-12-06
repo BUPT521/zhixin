@@ -771,6 +771,7 @@ class GroupRow extends StatelessWidget {
     required this.onPress,
     this.suffix,
     this.destructive = false,
+    this.mutedWhenDisabled = true,
     this.iconColor,
   }) : assert(icon != null || leading != null, '一行要么给 icon，要么给 leading');
 
@@ -803,6 +804,12 @@ class GroupRow extends StatelessWidget {
   /// 危险操作：图标与标题改用错误色。
   final bool destructive;
 
+  /// 不可点时标题是否改用次要文字色；默认改用。
+  ///
+  /// 这一行本来就没有主点按、只靠行尾菜单或左右滑动操作时传假，标题保持正文色；
+  /// 因为正忙而暂时不可点的行仍用默认值，看得出当前点不了。
+  final bool mutedWhenDisabled;
+
   /// 图标颜色；为空时用次要文字色，需要按状态着色时由调用方给出。
   final Color? iconColor;
 
@@ -812,7 +819,7 @@ class GroupRow extends StatelessWidget {
     final muted = theme.colors.onSurfaceVariant;
     final titleColor = destructive
         ? theme.colors.error
-        : onPress == null
+        : onPress == null && mutedWhenDisabled
         ? muted
         : null;
     final leadingWidget =

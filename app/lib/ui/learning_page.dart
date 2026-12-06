@@ -698,10 +698,7 @@ class _LearningPageState extends State<LearningPage> {
       // 看完帮助不用往回滚就能提交。
       _helpRow(theme),
       if (_busy)
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: theme.space.md),
-          child: const forui.FProgress(),
-        ),
+        BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.md)),
       for (final entry in timeline)
         BuddyTimelineEntryView(adapter: _timelineAdapter, entry: entry),
       _submitSection(theme),
@@ -716,11 +713,7 @@ class _LearningPageState extends State<LearningPage> {
                 )
               : null,
         ),
-        if (attempts.isEmpty)
-          Padding(
-            padding: EdgeInsets.only(bottom: theme.space.sm),
-            child: Text('提交答案后，这里会显示作答记录。', style: theme.text.bodySmall),
-          ),
+        if (attempts.isEmpty) const EmptyHint(message: '提交答案后，这里会显示作答记录。'),
         for (final attempt in attempts) _attemptTile(theme, attempt),
       ] else
         Padding(

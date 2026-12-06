@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/goal_picker.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
@@ -170,7 +171,7 @@ void main() {
       moreButtonOf(
         find.ancestor(
           of: find.text('可以暂缓的一项'),
-          matching: find.byType(forui.FTile),
+          matching: find.byType(GroupRow),
         ),
       ),
     );
@@ -281,7 +282,7 @@ void main() {
     expect(find.text('原来的目标'), findsOneWidget);
     final goalTile = find.ancestor(
       of: find.text('原来的目标'),
-      matching: find.byType(forui.FTile),
+      matching: find.byType(GroupRow),
     );
     await tester.tap(moreButtonOf(goalTile));
     await settle(tester);
@@ -295,10 +296,7 @@ void main() {
 
     await tester.tap(
       moreButtonOf(
-        find.ancestor(
-          of: find.text('改好的目标'),
-          matching: find.byType(forui.FTile),
-        ),
+        find.ancestor(of: find.text('改好的目标'), matching: find.byType(GroupRow)),
       ),
     );
     await settle(tester);

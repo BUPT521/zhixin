@@ -11,6 +11,7 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_filter.dart';
 
 import 'workspace_support.dart';
@@ -239,7 +240,7 @@ void main() {
           .first,
       '导数的定义是什么',
     );
-    await tester.tap(find.bySemanticsLabel('发送问题'));
+    await tester.tap(find.bySemanticsLabel('发送'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     // 新讨论的标题取自首条消息，讨论页标题栏与消息气泡各出现一次。
@@ -420,13 +421,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
-    expect(find.widgetWithText(forui.FTile, '第 8 题求条件概率'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '第 8 题求条件概率'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
     await settle(tester);
     await tester.enterText(editableFields(), '条件概率');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await settle(tester);
-    expect(find.widgetWithText(forui.FTile, '第 8 题求条件概率'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '第 8 题求条件概率'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

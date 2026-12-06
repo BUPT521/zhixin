@@ -184,11 +184,15 @@ void main() {
 
     final dialog = find.byType(forui.FDialog);
     expect(dialog, findsOneWidget);
-    // 没有文字也没有图片时不能保存；只有图片时也不显示出处与摘录。
+    // 保存按钮常亮；没有文字也没有图片时点按不关闭对话框，在字段下方说明原因。
     final empty = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '保存'),
     );
-    expect(empty.onPress, isNull);
+    expect(empty.onPress, isNotNull);
+    await tester.tap(find.widgetWithText(forui.FButton, '保存'));
+    await settle(tester);
+    expect(find.text('填写题目文字或添加图片后保存。'), findsOneWidget);
+    expect(find.byType(forui.FDialog), findsOneWidget);
     expect(find.text('出处（可选）'), findsNothing);
 
     await tester.enterText(

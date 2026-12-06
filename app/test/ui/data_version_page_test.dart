@@ -18,6 +18,8 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/ui/data_version_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_dialog.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
@@ -382,7 +384,7 @@ void main() {
     // 删除命名版本：先确认，取消之后名称仍在。
     final named = find.ancestor(
       of: find.text('版本一'),
-      matching: find.byType(forui.FTile),
+      matching: find.byType(GroupRow),
     );
     await tester.tap(
       find.descendant(of: named.first, matching: find.byIcon(FLucideIcons.x)),
@@ -404,6 +406,45 @@ void main() {
     expect(find.text('提交历史'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('命名版本的保存按钮常亮，名称为空时就地说明', (tester) async {
+    final appScope = (await openPage(tester)).scope;
+    await scrollTo(tester, find.text('命名当前版本'));
+    await tester.tap(find.text('命名当前版本'));
+    await settle(tester);
+    expect(find.text('保存命名版本'), findsOneWidget);
+
+    // 保存按钮不因名称为空而变灰；点按之后错误写在名称字段下方，弹窗不关闭。
+    final save = find.widgetWithText(forui.FButton, '保存');
+    expect(tester.widget<forui.FButton>(save).onPress, isNotNull);
+    await tester.tap(save);
+    await settle(tester);
+    expect(find.text('先写一个版本名称再保存。'), findsOneWidget);
+    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
+
+    // 补上名称之后再保存：弹窗关闭，命名写进提交历史。
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(ZhixinDialogLayout),
+            matching: find.byType(EditableText),
+          )
+          .first,
+      '版本二',
+    );
+    await tester.tap(save);
+    await settle(tester);
+    expect(find.byType(ZhixinDialogLayout), findsNothing);
+    expect(find.text('已保存命名版本“版本二”'), findsOneWidget);
+    await scrollTo(tester, find.text('版本二'));
+    expect(find.text('版本二'), findsOneWidget);
+    final history = await tester.runAsync(
+      () => appScope.data.revisions.history(),
+    );
+    expect(history!.refs.map((ref) => ref.name), contains('版本二'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('留存一节按保留天数选择，改动写入设置', (tester) async {
     final page = await openPage(tester);
     await scrollTo(tester, find.text('保留天数'));
@@ -482,7 +523,7 @@ void main() {
     expect(find.text('撤销（HEAD）'), findsOneWidget);
     final undoCommitTile = find.ancestor(
       of: find.text('撤销（HEAD）'),
-      matching: find.byType(forui.FTile),
+      matching: find.byType(GroupRow),
     );
     await tester.tap(
       find.descendant(
@@ -516,7 +557,7 @@ void main() {
     await scrollTo(tester, find.text('写入').first);
     final writeTile = find.ancestor(
       of: find.text('写入').first,
-      matching: find.byType(forui.FTile),
+      matching: find.byType(GroupRow),
     );
     await tester.tap(
       find.descendant(
@@ -578,7 +619,7 @@ void main() {
 
     final remoteTile = find.ancestor(
       of: find.text('写入（HEAD）'),
-      matching: find.byType(forui.FTile),
+      matching: find.byType(GroupRow),
     );
     await scrollTo(tester, remoteTile);
     await tester.tap(

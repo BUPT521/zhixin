@@ -24,8 +24,8 @@ import 'live_view.dart';
 import 'navigation.dart';
 import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_composer.dart';
 import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
 import 'zhixin_toast.dart';
 
 /// 新问题与继续学习各有入口，首页不再隐式续接上一条讨论。
@@ -60,6 +60,7 @@ class NowPage extends StatefulWidget {
 
 class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   final _input = TextEditingController();
+  final _scroll = ScrollController();
   bool _opening = false;
 
   /// 首页顶部摘要的订阅：当前活动与继续入口一次读回（ADR-0014）。
@@ -95,6 +96,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   void dispose() {
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
     _input.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -194,6 +196,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return TabScaffold(
+      primaryScrollController: _scroll,
       header: ZhixinHeader(
         nested: false,
         title: const Text('知新'),
@@ -266,7 +269,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
           SizedBox(height: theme.space.md),
         ],
       ),
-      (_) => _composer(theme),
+      (_) => _composer(),
       (_) => Padding(
         padding: EdgeInsets.only(top: theme.space.sm),
         child: _shortcuts(theme),
@@ -278,6 +281,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     ];
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
+      controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
@@ -320,12 +324,10 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     }
     if (!loading && entries.isEmpty) {
       return const SliverToBoxAdapter(
-        child: forui.FCard(
-          child: EmptyState(
-            icon: FLucideIcons.bookmark,
-            title: '随时回来继续学习',
-            description: '开始提问后，讨论和材料位置会保存在这里。',
-          ),
+        child: EmptyCard(
+          icon: FLucideIcons.bookmark,
+          title: '随时回来继续学习',
+          description: '开始提问后，讨论和材料位置会保存在这里。',
         ),
       );
     }
@@ -340,43 +342,14 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     );
   }
 
-  /// 输入区：卡片底色与页面区分开，聚焦时描边换成主色；发送按钮靠右，
-  /// 与图片入口分在一行的两端，拇指够得着，也不会误点。
-  Widget _composer(ZhixinTheme theme) => _ComposerFrame(
-    // 单行输入条：图片入口、输入框、圆形发送按钮排在一行；文字变多时输入框
-    // 向上长到五行，两个按钮贴着底边。
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        ZhixinIconButton(
-          tooltip: '添加图片',
-          onPressed: _opening ? null : _pickForDiscussion,
-          icon: FLucideIcons.imagePlus,
-        ),
-        Expanded(
-          child: forui.FTextField(
-            control: .managed(controller: _input),
-            minLines: 1,
-            maxLines: 5,
-            hint: '输入问题…',
-            style: .delta(
-              border: .delta([.all(InputBorder.none)]),
-              color: .delta([.all(Colors.transparent)]),
-              contentPadding: const .value(
-                EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-              ),
-            ),
-          ),
-        ),
-        ClipOval(
-          child: ZhixinIconButton(
-            tooltip: '发送问题',
-            variant: forui.FButtonVariant.primary,
-            onPressed: _opening ? null : _newDiscussion,
-            icon: FLucideIcons.arrowUp,
-          ),
-        ),
-      ],
+  /// 输入区与讨论页共用同一条输入条：外框、聚焦反馈与按钮位置都不再各写一份。
+  Widget _composer() => ComposerFrame(
+    child: ComposerBar(
+      controller: _input,
+      hint: '输入问题…',
+      onSend: _opening ? null : _newDiscussion,
+      onPickImage: _opening ? null : _pickForDiscussion,
+      pickingImage: _opening,
     ),
   );
 
@@ -695,65 +668,6 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
 
   Future<void> _openPlanItem(PlanItem item) async {
     await openPlanDetail(context, item.id);
-  }
-}
-
-/// 输入区外框：卡片底色加描边，输入框聚焦时描边换成主色。
-class _ComposerFrame extends StatefulWidget {
-  const _ComposerFrame({required this.child});
-  final Widget child;
-
-  @override
-  State<_ComposerFrame> createState() => _ComposerFrameState();
-}
-
-class _ComposerFrameState extends State<_ComposerFrame> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onFocusChange: (value) => setState(() => _focused = value),
-      // 描边宽度固定 1：边框宽度会进内边距，一改就整块重新布局、文字跳半个
-      // 像素；聚焦只插值颜色与阴影，输入区的位置与大小全程不变。
-      child: AnimatedContainer(
-        duration: context.motionOf(theme.motion.fast),
-        curve: theme.motion.move,
-        // 内边距 4 让圆形发送按钮与外框同心：外框圆角取控件高度的一半加 4。
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: theme.colors.card,
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ZhixinSpace.controlHeight / 2 + 4),
-          ),
-          // 浅色画布上未聚焦用轻柔描边加微阴影托起主焦点；聚焦时切到主色。
-          border: Border.all(
-            color: _focused
-                ? theme.colors.primary
-                : light
-                ? theme.colors.outlineVariant
-                : theme.colors.outline,
-          ),
-          boxShadow: light
-              ? [
-                  BoxShadow(
-                    color: _focused
-                        ? theme.colors.primary.withValues(alpha: 0.12)
-                        : theme.colors.onSurface.withValues(alpha: 0.05),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
-        ),
-        child: widget.child,
-      ),
-    );
   }
 }
 

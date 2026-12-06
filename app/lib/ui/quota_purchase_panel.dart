@@ -488,45 +488,29 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
               if (_purchase.notice case final notice?)
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.sm),
-                  child: Text(notice, style: theme.text.bodySmall),
-                ),
-              if (_purchase.busy)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.sm),
-                  child: Row(
-                    children: [
-                      const forui.FCircularProgress(size: .xs),
-                      SizedBox(width: theme.space.sm),
-                      Text('正在与支付宝核对…', style: theme.text.bodySmall),
-                    ],
-                  ),
-                ),
-              if (retry != null || _purchase.failedOpenLink != null)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Wrap(
-                    spacing: theme.space.sm,
-                    runSpacing: theme.space.sm,
-                    children: [
-                      if (retry != null)
-                        forui.FButton(
-                          variant: forui.FButtonVariant.ghost,
-                          size: forui.FButtonSizeVariant.sm,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: enabled ? retry : null,
-                          child: const Text('重试'),
+                  child: retry == null
+                      // 没有可以重试的动作时只是一行说明，不画错误描边的说明块。
+                      ? ResultNotice(message: notice)
+                      : InlineNotice(
+                          message: notice,
+                          margin: EdgeInsets.zero,
+                          onRetry: enabled ? retry : null,
+                          actions: [
+                            if (_purchase.failedOpenLink != null)
+                              forui.FButton(
+                                variant: forui.FButtonVariant.ghost,
+                                size: forui.FButtonSizeVariant.sm,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: _purchase.busy ? null : _copyLink,
+                                child: const Text('复制链接'),
+                              ),
+                          ],
                         ),
-                      if (_purchase.failedOpenLink != null)
-                        forui.FButton(
-                          variant: forui.FButtonVariant.ghost,
-                          size: forui.FButtonSizeVariant.sm,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: _purchase.busy ? null : _copyLink,
-                          child: const Text('复制链接'),
-                        ),
-                    ],
-                  ),
                 ),
+              if (_purchase.busy) ...[
+                BusyLine(padding: EdgeInsets.only(top: theme.space.sm)),
+                Text('正在与支付宝核对…', style: theme.text.bodySmall),
+              ],
             ],
           ),
         ),

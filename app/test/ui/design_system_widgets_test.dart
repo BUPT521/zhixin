@@ -4,6 +4,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_filter.dart';
 import 'package:zhixin/ui/zhixin_form.dart';
 
@@ -233,6 +234,44 @@ void main() {
       expect(find.text('期末复习'), findsOneWidget);
       expect(find.text('题目'), findsOneWidget);
       expect(find.byType(HairlineDivider), findsNothing, reason: '只有一行时不画分隔线');
+    });
+  });
+
+  group('提问输入条', () {
+    testWidgets('首页与讨论页共用一条输入行：占位说明、图片入口、发送与停止', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      var sent = 0;
+      var stopped = 0;
+      var picked = 0;
+      Widget bar({bool sending = false}) => _host(
+        ComposerFrame(
+          child: ComposerBar(
+            controller: controller,
+            hint: '输入问题…',
+            onSend: sending ? null : () => sent++,
+            sending: sending,
+            onStop: () => stopped++,
+            onPickImage: () => picked++,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(bar());
+      expect(find.text('输入问题…'), findsOneWidget);
+      await tester.tap(find.byIcon(FLucideIcons.imagePlus));
+      await tester.pumpAndSettle();
+      expect(picked, 1);
+      await tester.tap(find.byIcon(FLucideIcons.arrowUp));
+      await tester.pumpAndSettle();
+      expect(sent, 1);
+
+      await tester.pumpWidget(bar(sending: true));
+      expect(find.byIcon(FLucideIcons.square), findsOneWidget);
+      await tester.tap(find.byIcon(FLucideIcons.square));
+      await tester.pumpAndSettle();
+      expect(stopped, 1);
+      expect(sent, 1);
     });
   });
 

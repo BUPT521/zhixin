@@ -17,6 +17,7 @@ import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import 'workspace_support.dart';
 
@@ -42,7 +43,7 @@ void main() {
     await tester.tap(find.text('记录').last);
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
-    expect(find.widgetWithText(forui.FTile, '预读之后直接看到的题目'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '预读之后直接看到的题目'), findsOneWidget);
     await settle(tester);
 
     for (final tab in ['安排', '我的']) {
@@ -156,7 +157,7 @@ void main() {
     );
     await tester.tap(find.text('记录').last);
     await settle(tester);
-    final record = find.widgetWithText(forui.FTile, '切栏之后还要看到的题目');
+    final record = find.widgetWithText(GroupRow, '切栏之后还要看到的题目');
     expect(record, findsOneWidget);
 
     // 在记录里选一个筛选，再去别的栏目转一圈。
@@ -205,12 +206,13 @@ void main() {
   testWidgets('设置页可以把外观固定为深色或浅色', (tester) async {
     await openApp(tester);
     await openMineEntry(tester, '设置');
-    await scrollSettingsTo(tester, selectField<ThemeMode>('深浅色'));
-    expect(select<ThemeMode>('深浅色'), findsOneWidget);
+    final appearance = find.byType(ZhixinSegmented<ThemeMode>);
+    await scrollSettingsTo(tester, appearance);
+    expect(appearance, findsOneWidget);
 
-    await tester.tap(selectField<ThemeMode>('深浅色'));
-    await settle(tester);
-    await tester.tap(find.text('深色').last);
+    await tester.tap(
+      find.descendant(of: appearance, matching: find.text('深色')),
+    );
     await settle(tester);
     expect(
       Theme.of(tester.element(find.byType(SettingsPage))).brightness,
@@ -218,10 +220,10 @@ void main() {
     );
     await preview(tester, 'settings-dark');
 
-    await scrollSettingsTo(tester, selectField<ThemeMode>('深浅色'));
-    await tester.tap(selectField<ThemeMode>('深浅色'));
-    await settle(tester);
-    await tester.tap(find.text('浅色').last);
+    await scrollSettingsTo(tester, appearance);
+    await tester.tap(
+      find.descendant(of: appearance, matching: find.text('浅色')),
+    );
     await settle(tester);
     expect(
       Theme.of(tester.element(find.byType(SettingsPage))).brightness,
@@ -283,7 +285,7 @@ void main() {
 
       await tester.tap(find.text('记录').last);
       await settle(tester);
-      await tester.tap(find.widgetWithText(forui.FTile, '外观复核的题目'));
+      await tester.tap(find.widgetWithText(GroupRow, '外观复核的题目'));
       await settle(tester);
       await preview(tester, '$name-learning');
 

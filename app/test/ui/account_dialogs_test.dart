@@ -1,4 +1,5 @@
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/account_dialogs.dart';
@@ -43,6 +44,26 @@ void main() {
     expect(
       find.textContaining('会删除这个账号在服务端保存的备份、同步序列、附件与登录会话'),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('当前密码默认隐藏，右侧按钮可以切换明文', (tester) async {
+    await openDialog(tester);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).obscureText,
+      isTrue,
+    );
+
+    // 明文切换是字段右侧自带的眼睛图标。
+    final toggle = find.byIcon(FLucideIcons.eye);
+    expect(toggle, findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).obscureText,
+      isFalse,
+      reason: '切换之后显示明文',
     );
   });
 

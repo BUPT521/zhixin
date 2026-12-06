@@ -293,37 +293,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
 
   Future<void> _correct(Material material, MaterialPage page) async {
     final scope = AppScope.of(context);
-    final controller = TextEditingController(text: page.content);
-    final corrected = await showZhixinAlert<String>(
+    final corrected = await showZhixinDialog<String>(
       context: context,
-      title: '更正${material.position(page.pageNo)}',
-      cancelLabel: '取消',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('更正内容保存后，后续引用会使用新文字；重新提问可获取更新后的引用。'),
-          SizedBox(height: context.zhixin.space.gap),
-          forui.FTextField(
-            control: .managed(controller: controller),
-            minLines: 5,
-            maxLines: 12,
-          ),
-        ],
-      ),
-      actions: [
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: () => Navigator.of(context).pop(controller.text),
-          child: const Text('保存更正'),
-        ),
-      ],
+      builder: (_) => _CorrectPageDialog(material: material, page: page),
     );
-    if (corrected == null || corrected.trim().isEmpty || !mounted) return;
+    if (corrected == null || !mounted) return;
     try {
       final result = await scope.library.material.correctPage(
         page: page,
-        corrected: corrected.trim(),
+        corrected: corrected,
       );
       if (!mounted) return;
       if (!result.changed) {
@@ -386,40 +364,35 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
           ),
           child: SingleChildScrollView(
             padding: EdgeInsets.only(bottom: theme.space.xs),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (history.isEmpty)
-                  Text('这一页还没有更正记录。', style: theme.text.bodyMedium)
-                else
-                  for (final commit in history)
-                    Padding(
-                      padding: EdgeInsets.only(top: theme.space.tight),
-                      child: forui.FTile(
-                        title: Text(
-                          commit.createdAt == null
+            child: history.isEmpty
+                ? Text('这一页还没有更正记录。', style: theme.text.bodyMedium)
+                : GroupCard(
+                    children: [
+                      for (final commit in history)
+                        GroupRow(
+                          icon: FLucideIcons.penLine,
+                          title: commit.createdAt == null
                               ? '时间未知'
                               : shortTime(commit.createdAt!),
+                          subtitle: active.contains(commit.id)
+                              ? '更正了这一页'
+                              : '已撤销',
+                          suffix: active.contains(commit.id)
+                              ? forui.FButton(
+                                  variant: forui.FButtonVariant.ghost,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: () => _undoCorrection(
+                                    commit.id,
+                                    closeSheet: sheetContext,
+                                  ),
+                                  child: const Text('撤销'),
+                                )
+                              : const SizedBox.shrink(),
+                          onPress: null,
+                          mutedWhenDisabled: false,
                         ),
-                        subtitle: Text(
-                          active.contains(commit.id) ? '更正了这一页' : '已撤销',
-                        ),
-                        suffix: active.contains(commit.id)
-                            ? forui.FButton(
-                                variant: forui.FButtonVariant.ghost,
-                                mainAxisSize: MainAxisSize.min,
-                                onPress: () => _undoCorrection(
-                                  commit.id,
-                                  closeSheet: sheetContext,
-                                ),
-                                child: const Text('撤销'),
-                              )
-                            : null,
-                      ),
-                    ),
-              ],
-            ),
+                    ],
+                  ),
           ),
         ),
       );
@@ -871,6 +844,80 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       spans.add(TextSpan(text: content.substring(cursor)));
     }
     return spans;
+  }
+}
+
+/// 更正一页原文：保存按钮常驻，内容为空时点按在字段下方说明，不关闭对话框。
+class _CorrectPageDialog extends StatefulWidget {
+  const _CorrectPageDialog({required this.material, required this.page});
+
+  final Material material;
+  final MaterialPage page;
+
+  @override
+  State<_CorrectPageDialog> createState() => _CorrectPageDialogState();
+}
+
+class _CorrectPageDialogState extends State<_CorrectPageDialog> {
+  final TextEditingController _content = TextEditingController();
+  String? _contentError;
+
+  @override
+  void initState() {
+    super.initState();
+    _content.text = widget.page.content;
+  }
+
+  @override
+  void dispose() {
+    _content.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final content = _content.text.trim();
+    if (content.isEmpty) {
+      setState(() => _contentError = '先填写更正后的原文再保存。');
+      return;
+    }
+    Navigator.of(context).pop(content);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ZhixinDialogLayout(
+      title: Text('更正${widget.material.position(widget.page.pageNo)}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('更正内容保存后，后续引用会使用新文字；重新提问可获取更新后的引用。'),
+          SizedBox(height: theme.space.gap),
+          forui.FTextField(
+            control: .managed(
+              controller: _content,
+              onChange: (_) {
+                if (_contentError != null) {
+                  setState(() => _contentError = null);
+                }
+              },
+            ),
+            minLines: 5,
+            maxLines: 12,
+            error: _contentError == null ? null : Text(_contentError!),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        forui.FButton(
+          mainAxisSize: MainAxisSize.min,
+          onPress: _save,
+          child: const Text('保存更正'),
+        ),
+      ],
+    );
   }
 }
 

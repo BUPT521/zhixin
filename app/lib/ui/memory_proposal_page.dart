@@ -278,9 +278,6 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
     if (current != null) await _propose(current);
   }
 
-  bool _isCurrent(QuestionRow row) =>
-      _current?.question.conversationId == row.question.conversationId;
-
   /// 范围标识换成目标名或材料名；两者都没有时写明用于全部学习。
   String _scopeLabel(String? scope) {
     if (scope == null) return '全部学习';
@@ -348,13 +345,18 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
               ),
               if (_readNotice != null)
                 InlineNotice(message: _readNotice!, onRetry: _reloadQuestions),
-              for (final row in rows) ...[
-                _rowTile(theme, row),
-                ExpandReveal(
-                  visible: _isCurrent(row),
-                  child: _proposalBlock(theme),
-                ),
-              ],
+              // 同一节的记录共用一张卡；整理结果紧接在卡片下面展开，用户不必
+              // 把整页滚到底。
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  GroupCard(children: [for (final row in rows) _row(row)]),
+                  ExpandReveal(
+                    visible: _current != null,
+                    child: _proposalBlock(theme),
+                  ),
+                ],
+              ),
               ..._tidySection(theme),
             ],
           );
@@ -374,12 +376,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
       if (_tidyLoading)
         const ListSkeleton(rows: 2, rowHeight: 72)
       else if (_tidy.isEmpty)
-        Text(
-          '没有很久没用到的记忆。',
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
-        )
+        const EmptyHint(message: '没有很久没用到的记忆。')
       else
         for (final suggestion in _tidy) _tidyCard(theme, suggestion),
     ];
@@ -443,26 +440,20 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
     );
   }
 
-  Widget _rowTile(ZhixinTheme theme, QuestionRow row) {
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: forui.FTile(
-        title: Text(
-          row.question.displayStem,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Text(
-          [
-            if (row.question.sourceRef != null) row.question.sourceRef!,
-            row.lastAttempt?.judgmentLabel ?? '未判断',
-          ].join(' · '),
-        ),
-        suffix: const Icon(FLucideIcons.chevronRight),
-        selected: _isCurrent(row),
-        enabled: !_busy,
-        onPress: () => _propose(row),
+  Widget _row(QuestionRow row) {
+    return GroupRow(
+      icon: FLucideIcons.notebookPen,
+      title: row.question.displayStem,
+      titleWidget: Text(
+        row.question.displayStem,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
       ),
+      subtitle: [
+        if (row.question.sourceRef != null) row.question.sourceRef!,
+        row.lastAttempt?.judgmentLabel ?? '未判断',
+      ].join(' · '),
+      onPress: _busy ? null : () => _propose(row),
     );
   }
 

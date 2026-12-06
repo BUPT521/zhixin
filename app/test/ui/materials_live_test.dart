@@ -9,6 +9,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/docx_import.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/records_page.dart';
+import 'package:zhixin/ui/zhixin_icon_button.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -158,6 +159,60 @@ void main() {
     await pumpUntil(tester, find.textContaining('第 1 个片段'));
     expect(find.text('添加一页'), findsNothing);
     expect(tester.takeException(), isNull);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+  });
+
+  testWidgets('更正原文弹窗的保存按钮常亮，内容为空时留在弹窗内说明', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      final id = await scope!.library.material.create(
+        title: '更正测试讲义',
+        kind: MaterialKind.text,
+      );
+      await scope!.library.material.addPage(
+        materialId: id,
+        pageNo: 1,
+        content: '更正前的一页原文。',
+      );
+    });
+    await openMaterialsTab(tester);
+    await pumpUntil(tester, find.text('更正测试讲义'));
+    await tester.tap(find.text('更正测试讲义'));
+    await pumpUntil(tester, find.text('更正前的一页原文。'));
+
+    // 页卡片右下角的更多菜单里是更正与更正记录，菜单项点开之后才挂出来。
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+      ),
+    );
+    await pumpUntil(tester, find.text('更正这一页'));
+    await tester.tap(find.text('更正这一页'));
+    await pumpUntil(tester, find.byType(forui.FDialog));
+
+    // 内容清空后保存：说明写在字段下方，对话框不关闭，按钮仍可再点。
+    final field = find.descendant(
+      of: find.byType(forui.FDialog),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '');
+    await tester.tap(find.text('保存更正'));
+    // 说明行随字段下方展开，等这一帧的布局收尾再读。
+    await tester.pumpAndSettle();
+    expect(find.text('先填写更正后的原文再保存。'), findsOneWidget);
+    expect(find.byType(forui.FDialog), findsOneWidget);
+
+    // 补上内容再保存：弹窗关闭，页面按订阅读到更正后的原文。
+    await tester.enterText(field, '更正后的一页原文。');
+    await tester.tap(find.text('保存更正'));
+    // 弹窗退场动画走完才从树上移除。
+    await tester.pumpAndSettle();
+    expect(find.byType(forui.FDialog), findsNothing);
+    await pumpUntil(tester, find.text('更正后的一页原文。'));
+    expect(tester.takeException(), isNull);
+    // 让最后一次重读收尾，再关闭测试库。
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );

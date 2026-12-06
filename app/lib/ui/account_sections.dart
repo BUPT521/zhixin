@@ -223,21 +223,14 @@ extension _AccountSections on _AccountPageState {
               enabled: !busy,
             ),
             SizedBox(height: theme.space.md),
-            forui.FTextField.password(
-              control: .managed(controller: _newPassword),
-              label: const Text('新密码'),
+            ZhixinPasswordField(
+              controller: _newPassword,
+              label: '新密码',
               hint: '至少 8 位',
               autofillHints: const [AutofillHints.newPassword],
               textInputAction: .done,
-              prefixBuilder: (context, style, obscure, variants) =>
-                  forui.FTextField.prefixIconBuilder(
-                    context,
-                    style,
-                    variants,
-                    const Icon(FLucideIcons.lock),
-                  ),
               enabled: !busy,
-              onSubmit: (_) => _resetPassword(),
+              onSubmitted: (_) => _resetPassword(),
             ),
             SizedBox(height: theme.space.lg),
             forui.FButton(

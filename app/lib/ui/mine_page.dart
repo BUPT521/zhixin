@@ -65,6 +65,8 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   String? _notice;
   bool _failed = false;
 
+  final _scroll = ScrollController();
+
   @override
   ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
@@ -87,6 +89,12 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   /// 登录状态与同步状态没有订阅：每次切回这一栏都重读一次。
   @override
   void onTabBecameActive() => _load();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   /// 预读与切栏读同一份内容：登录状态、同步状态与今日额度一起读好。
   @override
@@ -210,10 +218,12 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     final theme = context.zhixin;
     final signedIn = _account?.signedIn ?? false;
     return TabScaffold(
+      primaryScrollController: _scroll,
       header: const ZhixinHeader(nested: false, title: Text(tabMine)),
       child: PageWidth(
         child: Builder(
           builder: (context) => ListView(
+            controller: _scroll,
             padding: theme.space.scrollInsets(
               context,
               bottom: theme.space.page,

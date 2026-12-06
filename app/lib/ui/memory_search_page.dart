@@ -207,8 +207,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
             ),
             _filters(theme),
             // 已有结果时换条件才用线性进度条；首查由下面的骨架占位。
-            if (_matches.isLoading && _matches.page != null)
-              const forui.FProgress(),
+            if (_matches.isLoading && _matches.page != null) const BusyLine(),
             if (_notice != null)
               Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -447,7 +446,9 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
                 ),
               ),
             ),
-          for (final memory in page.items) _tile(theme, memory),
+          GroupCard(
+            children: [for (final memory in page.items) _row(theme, memory)],
+          ),
           if (page.hasMore)
             LoadMoreFooter(
               label: '加载更多结果',
@@ -470,7 +471,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   ///
   /// 整行沿用记忆页的快捷动作：右滑修改（过期的改为恢复），左滑删除，长按预览
   /// 里也能做同样的事；原来只有一个小菜单，和记忆列表的手感对不上。
-  Widget _tile(ZhixinTheme theme, Memory memory) {
+  Widget _row(ZhixinTheme theme, Memory memory) {
     final expired = !memory.isValidAt(AppScope.of(context).timePolicy.now);
     final scope = memoryScopeOf(_scopeLabels, memory.scope);
     void restore() =>
@@ -481,89 +482,92 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       () => deleteMemory(context, memory, _scopeLabels, reload: _search),
     );
     final snippet = _snippet(memory.content, _queryCondition.text);
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('memory-search-row-${memory.id}'),
-        previewTitle: snippet,
-        previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
-        leadingSwipe: ZhixinSwipeAction(
-          label: expired ? '恢复' : '修改',
-          icon: expired ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
-          onTriggered: expired ? restore : edit,
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('memory-search-row-${memory.id}'),
+      previewTitle: snippet,
+      previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: ZhixinSwipeAction(
+        label: expired ? '恢复' : '修改',
+        icon: expired ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
+        onTriggered: expired ? restore : edit,
+      ),
+      trailingSwipe: ZhixinSwipeAction(
+        label: '删除',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        onTriggered: remove,
+      ),
+      contextActions: [
+        if (expired)
+          ZhixinContextAction(
+            label: '恢复（延长有效期）',
+            icon: FLucideIcons.rotateCcw,
+            onSelected: restore,
+          ),
+        ZhixinContextAction(
+          label: '修改',
+          icon: FLucideIcons.pencil,
+          onSelected: edit,
         ),
-        trailingSwipe: ZhixinSwipeAction(
+        ZhixinContextAction(
           label: '删除',
           icon: FLucideIcons.trash2,
           destructive: true,
-          onTriggered: remove,
+          onSelected: remove,
         ),
-        contextActions: [
-          if (expired)
-            ZhixinContextAction(
-              label: '恢复（延长有效期）',
-              icon: FLucideIcons.rotateCcw,
-              onSelected: restore,
+      ],
+      child: GroupRow(
+        icon: FLucideIcons.brain,
+        title: snippet,
+        titleWidget: Text(
+          snippet,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitleWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TagRow(
+              children: [
+                StatusTag(memory.kind.label),
+                StatusTag(
+                  expired ? '已过期' : memory.status.label,
+                  tone: expired ? TagTone.muted : TagTone.accent,
+                ),
+                StatusTag(
+                  memory.sourceLabel,
+                  tone: memory.fromModel ? TagTone.attention : TagTone.neutral,
+                ),
+              ],
             ),
-          ZhixinContextAction(
-            label: '修改',
-            icon: FLucideIcons.pencil,
-            onSelected: edit,
-          ),
-          ZhixinContextAction(
-            label: '删除',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onSelected: remove,
-          ),
-        ],
-        child: forui.FTile(
-          title: Text(snippet, maxLines: 3, overflow: TextOverflow.ellipsis),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(height: theme.space.tight),
-              TagRow(
-                children: [
-                  StatusTag(memory.kind.label),
-                  StatusTag(
-                    expired ? '已过期' : memory.status.label,
-                    tone: expired ? TagTone.muted : TagTone.accent,
-                  ),
-                  StatusTag(
-                    memory.sourceLabel,
-                    tone: memory.fromModel
-                        ? TagTone.attention
-                        : TagTone.neutral,
-                  ),
-                ],
+            SizedBox(height: theme.space.xs),
+            Text(
+              '来源：${memory.sourceDetail}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
               ),
-              SizedBox(height: theme.space.xs),
-              Text(
-                '来源：${memory.sourceDetail}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
+            ),
+            Text(
+              ['有效期：${memory.validLabel}', ?scope].join(' · '),
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
               ),
-              Text(
-                ['有效期：${memory.validLabel}', ?scope].join(' · '),
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          suffix: moreMenu(
-            items: [
-              if (expired)
-                ZhixinMenuItem(label: '恢复（延长有效期）', onSelected: restore),
-              ZhixinMenuItem(label: '修改', onSelected: edit),
-              ZhixinMenuItem(label: '删除', onSelected: remove),
-            ],
-          ),
+            ),
+          ],
         ),
+        suffix: moreMenu(
+          items: [
+            if (expired)
+              ZhixinMenuItem(label: '恢复（延长有效期）', onSelected: restore),
+            ZhixinMenuItem(label: '修改', onSelected: edit),
+            ZhixinMenuItem(label: '删除', onSelected: remove),
+          ],
+        ),
+        onPress: null,
+        mutedWhenDisabled: false,
       ),
     );
   }

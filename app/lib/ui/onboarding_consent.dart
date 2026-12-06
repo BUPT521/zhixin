@@ -131,9 +131,9 @@ class _ConsentDialogState extends State<_ConsentDialog> {
               onPress: () => openPrivacyPolicy(context),
             ),
             SizedBox(height: theme.space.md),
-            forui.FCheckbox(
-              value: _checked,
+            ZhixinSwitch(
               label: const Text('本人已阅读并同意《用户须知》与《隐私政策》'),
+              value: _checked,
               onChange: (value) => setState(() => _checked = value),
             ),
             const CardDivider(),

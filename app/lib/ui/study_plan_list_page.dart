@@ -129,6 +129,7 @@ class _StudyPlanListPageState extends State<StudyPlanListPage> {
     ].join(' · ');
     return ZhixinInteractiveRow(
       rowKey: ValueKey('study-plan-row-${plan.id}'),
+      clipRadius: BorderRadius.zero,
       previewTitle: plan.title,
       previewSubtitle: subtitle,
       contextActions: [

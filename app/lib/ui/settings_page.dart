@@ -26,7 +26,9 @@ import 'settings_notices.dart';
 import 'update_notice.dart';
 import 'zhixin_dialog.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_form.dart';
 import 'zhixin_header.dart';
+import 'zhixin_segmented.dart';
 import 'zhixin_select.dart';
 
 /// 设置：模型、语义索引、学习、外观、诊断与危险操作。
@@ -745,39 +747,39 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ZhixinSelect<ThemeMode>(
-                  value: _themeMode,
+                ZhixinFormField(
                   label: '深浅色',
-                  description: '默认跟随系统，也可以固定为浅色或深色；选择立即生效。',
-                  options: const {
-                    ThemeMode.system: '跟随系统',
-                    ThemeMode.light: '浅色',
-                    ThemeMode.dark: '深色',
-                  },
-                  onChange: (value) async {
-                    if (value == null) return;
-                    try {
-                      await AppScope.of(context).themeMode.select(value);
-                    } catch (error, stack) {
-                      if (!mounted || !context.mounted) return;
-                      _report(
-                        SettingsArea.appearance,
-                        describeFailure(
-                          context,
-                          error,
-                          stack,
-                          action: '保存外观',
-                          kind: 'settings_theme',
-                          kept: '当前外观没有改动',
-                          next: '可以再选一次',
-                        ),
-                        failed: true,
-                      );
-                      return;
-                    }
-                    if (!mounted) return;
-                    setState(() => _themeMode = value);
-                  },
+                  child: ZhixinSegmented<ThemeMode>(
+                    selected: _themeMode,
+                    onChanged: (value) async {
+                      try {
+                        await AppScope.of(context).themeMode.select(value);
+                      } catch (error, stack) {
+                        if (!mounted || !context.mounted) return;
+                        _report(
+                          SettingsArea.appearance,
+                          describeFailure(
+                            context,
+                            error,
+                            stack,
+                            action: '保存外观',
+                            kind: 'settings_theme',
+                            kept: '当前外观没有改动',
+                            next: '可以再选一次',
+                          ),
+                          failed: true,
+                        );
+                        return;
+                      }
+                      if (!mounted) return;
+                      setState(() => _themeMode = value);
+                    },
+                    segments: const [
+                      ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
+                      ZhixinSegment(value: ThemeMode.light, label: '浅色'),
+                      ZhixinSegment(value: ThemeMode.dark, label: '深色'),
+                    ],
+                  ),
                 ),
                 const CardDivider(),
                 AccentPicker(

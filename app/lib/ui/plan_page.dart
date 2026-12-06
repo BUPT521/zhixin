@@ -76,6 +76,11 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   /// 搜索入口只做跳转，输入框自己的文字始终为空。
   final TextEditingController _searchHint = TextEditingController();
 
+  /// 两个页签各用一个滚动控制器：状态栏点击回顶只作用于当前页签，另一个页签的
+  /// 位置留在原处。
+  final ScrollController _itemsScroll = ScrollController();
+  final ScrollController _goalsScroll = ScrollController();
+
   /// 详情入口补读事项失败时的说明；为空表示没有失败。
   String? _openFailure;
   bool _openedInitial = false;
@@ -138,6 +143,8 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   void dispose() {
     widget.request?.removeListener(_onRequestChanged);
     _searchHint.dispose();
+    _itemsScroll.dispose();
+    _goalsScroll.dispose();
     super.dispose();
   }
 
@@ -258,6 +265,7 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
         showBack: widget.initialItemId != null,
         title: const Text(tabPlan),
       ),
+      primaryScrollController: _tab == 0 ? _itemsScroll : _goalsScroll,
       child: TabbedPageFrame(
         // 搜索入口与记录页放在同一处：点开安排查找页，不再在标题栏放一个图标。
         // 详情入口从一条具体的事项推进来，不摆共用的搜索入口。
@@ -353,12 +361,17 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
                     week: overview,
                     actions: actions,
                     visible: isTabActive && _tab == 0,
+                    controller: _itemsScroll,
                   ),
                 ),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: theme.space.page),
                   key: const ValueKey('plan-tab-layer-1'),
-                  child: PlanGoalsTab(week: overview, actions: actions),
+                  child: PlanGoalsTab(
+                    week: overview,
+                    actions: actions,
+                    controller: _goalsScroll,
+                  ),
                 ),
               ],
             ),

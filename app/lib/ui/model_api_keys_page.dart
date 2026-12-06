@@ -10,6 +10,7 @@ import 'format.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_form.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 import 'zhixin_list_actions.dart';
@@ -218,12 +219,8 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                   ],
                 ),
                 SizedBox(height: theme.space.gap),
-                // 读完之后的刷新与撤销在行动作按钮旁边给一个小进度，不占整屏。
-                if (_busy)
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: forui.FCircularProgress(size: .sm),
-                  ),
+                // 读完之后的刷新与撤销在行动作按钮下面给一条细进度条，不占整屏。
+                BusyLine(visible: _busy),
                 if (_error case final error?)
                   Padding(
                     padding: EdgeInsets.only(top: theme.space.sm),
@@ -404,15 +401,12 @@ class _IssueKeyDialogState extends State<_IssueKeyDialog> {
           error: _nameError == null ? null : Text(_nameError!),
         ),
         SizedBox(height: context.zhixin.space.gap),
-        forui.FTextField(
-          control: .managed(
-            controller: _password,
-            onChange: (_) => setState(() => _passwordError = null),
-          ),
-          label: const Text('当前密码'),
-          obscureText: true,
-          onSubmit: (_) => _submit(),
-          error: _passwordError == null ? null : Text(_passwordError!),
+        ZhixinPasswordField(
+          controller: _password,
+          label: '当前密码',
+          error: _passwordError,
+          onChanged: (_) => setState(() => _passwordError = null),
+          onSubmitted: (_) => _submit(),
         ),
       ],
     ),

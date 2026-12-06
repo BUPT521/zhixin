@@ -36,6 +36,7 @@ import 'format.dart';
 import 'haptics.dart';
 import 'zhixin_header.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_form.dart';
 
 part 'account_sections.dart';
 

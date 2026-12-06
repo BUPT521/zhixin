@@ -92,6 +92,12 @@ class _RecordsPageState extends State<RecordsPage>
   final GlobalKey<MaterialListState> _materialsKey =
       GlobalKey<MaterialListState>();
   final TextEditingController _searchHint = TextEditingController();
+
+  /// 两个页签各用一条滚动控制器：页面里同时挂着两栏的列表，状态栏点击回顶
+  /// 只应作用于当前页签，不能把另一栏也一起滚回开头。
+  final ScrollController _learningScroll = ScrollController();
+  final ScrollController _materialsScroll = ScrollController();
+
   static const _answerFilters = ['wrong', 'unjudged', 'correct', 'open'];
 
   /// 一次读这么多条记录与对应的题目；再多由列表底部的入口继续读。
@@ -194,6 +200,8 @@ class _RecordsPageState extends State<RecordsPage>
     widget.request.removeListener(_onRequestChanged);
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
     _searchHint.dispose();
+    _learningScroll.dispose();
+    _materialsScroll.dispose();
     super.dispose();
   }
 
@@ -440,6 +448,8 @@ class _RecordsPageState extends State<RecordsPage>
     final theme = context.zhixin;
     final learning = _tab == RecordsTab.learning;
     return TabScaffold(
+      // 只把当前页签的控制器交给外层：状态栏点击回顶因此只滚当前页签的列表。
+      primaryScrollController: learning ? _learningScroll : _materialsScroll,
       header: ZhixinHeader(
         nested: false,
         // 标题固定为“记录”：两个页签共用同一条标题栏，材料的导入入口放在材料
@@ -511,7 +521,7 @@ class _RecordsPageState extends State<RecordsPage>
           children: [
             _learningRecords(theme),
             if (_visited.contains(RecordsTab.materials))
-              MaterialList(key: _materialsKey)
+              MaterialList(key: _materialsKey, controller: _materialsScroll)
             else
               const SizedBox.shrink(),
           ],
@@ -755,15 +765,14 @@ class _RecordsPageState extends State<RecordsPage>
           : relativeDayHeading(policy.attributionDate(date), now: today);
       groups.putIfAbsent(key, () => []).add(record);
     }
-    // 列表项按“日期标题、一条记录”铺平，交给 ListView.builder 只建可视范围
-    // 内的几项；每读一页也不再重新生成整份 children。
-    final entries = <Object>[
-      for (final entry in groups.entries) ...[entry.key, ...entry.value],
-    ];
+    // 一个日期分组是一张卡片，列表项按“日期标题 + 这一组”排开，交给
+    // ListView.builder 只建可视范围内的几组。
+    final entries = groups.entries.toList(growable: false);
     return AutoLoadMore(
       enabled: _hasMore && !_loadingMore,
       onLoadMore: _loadMore,
       child: ListView.builder(
+        controller: _learningScroll,
         padding: EdgeInsets.fromLTRB(
           theme.space.page,
           theme.space.xs,
@@ -780,25 +789,40 @@ class _RecordsPageState extends State<RecordsPage>
               onPressed: _loadMore,
             );
           }
-          return switch (entries[index]) {
-            final String heading => Padding(
-              padding: EdgeInsets.only(
-                top: theme.space.md,
-                bottom: theme.space.xs,
-                left: 2,
-              ),
-              child: Text(
-                heading,
-                style: theme.text.labelLarge.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-            final ConversationRecord record => _recordTile(theme, record),
-            _ => const SizedBox.shrink(),
-          };
+          final entry = entries[index];
+          return _recordGroup(theme, entry.key, entry.value);
         },
       ),
+    );
+  }
+
+  /// 一个日期分组：日期标题与这一组记录共用一张卡片，行间由卡片画分隔线。
+  Widget _recordGroup(
+    ZhixinTheme theme,
+    String heading,
+    List<ConversationRecord> records,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(
+            top: theme.space.md,
+            bottom: theme.space.xs,
+            left: 2,
+          ),
+          child: Text(
+            heading,
+            style: theme.text.labelLarge.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+        GroupCard(
+          dividerIndent: theme.space.lg + 36 + theme.space.md,
+          children: [for (final record in records) _recordTile(theme, record)],
+        ),
+      ],
     );
   }
 
@@ -904,192 +928,184 @@ class _RecordsPageState extends State<RecordsPage>
       if (submittedAt != null) '作答于 ${shortTime(submittedAt)}',
     ].join('，');
     final active = hasDraft || record.open;
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('record-row-${record.id}'),
-        previewTitle: title,
-        previewSubtitle: footer,
-        leadingSwipe: ZhixinSwipeAction(
-          label: question != null ? (hasDraft ? '继续作答' : '去作答') : '打开讨论',
-          icon: question != null
-              ? FLucideIcons.notebookPen
-              : FLucideIcons.messageCircle,
-          onTriggered: () => question != null
-              ? _openLearning(record.id)
-              : _openDiscussion(record.id),
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('record-row-${record.id}'),
+      previewTitle: title,
+      previewSubtitle: footer,
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: ZhixinSwipeAction(
+        label: question != null ? (hasDraft ? '继续作答' : '去作答') : '打开讨论',
+        icon: question != null
+            ? FLucideIcons.notebookPen
+            : FLucideIcons.messageCircle,
+        onTriggered: () => question != null
+            ? _openLearning(record.id)
+            : _openDiscussion(record.id),
+      ),
+      trailingSwipe: ZhixinSwipeAction(
+        label: '清空',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        onTriggered: () => _clear(record),
+      ),
+      contextActions: [
+        if (question != null)
+          ZhixinContextAction(
+            label: hasDraft ? '继续作答' : '去作答',
+            icon: FLucideIcons.notebookPen,
+            onSelected: () => _openLearning(record.id),
+          ),
+        if (question != null && !hasDraft && attempt?.submitted == true)
+          ZhixinContextAction(
+            label: '复查（先不看上次）',
+            icon: FLucideIcons.rotateCcw,
+            onSelected: () => _openLearningRedo(record.id),
+          ),
+        ZhixinContextAction(
+          label: '打开讨论',
+          icon: FLucideIcons.messageCircle,
+          onSelected: () => _openDiscussion(record.id),
         ),
-        trailingSwipe: ZhixinSwipeAction(
-          label: '清空',
+        ZhixinContextAction(
+          label: '改归属',
+          icon: FLucideIcons.folderInput,
+          onSelected: () => _changeGoal(record),
+        ),
+        ZhixinContextAction(
+          label: '清空记录',
           icon: FLucideIcons.trash2,
           destructive: true,
-          onTriggered: () => _clear(record),
+          onSelected: () => _clear(record),
         ),
-        contextActions: [
-          if (question != null)
-            ZhixinContextAction(
-              label: hasDraft ? '继续作答' : '去作答',
-              icon: FLucideIcons.notebookPen,
-              onSelected: () => _openLearning(record.id),
-            ),
-          if (question != null && !hasDraft && attempt?.submitted == true)
-            ZhixinContextAction(
-              label: '复查（先不看上次）',
-              icon: FLucideIcons.rotateCcw,
-              onSelected: () => _openLearningRedo(record.id),
-            ),
-          ZhixinContextAction(
-            label: '打开讨论',
-            icon: FLucideIcons.messageCircle,
-            onSelected: () => _openDiscussion(record.id),
-          ),
-          ZhixinContextAction(
-            label: '改归属',
-            icon: FLucideIcons.folderInput,
-            onSelected: () => _changeGoal(record),
-          ),
-          ZhixinContextAction(
-            label: '清空记录',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onSelected: () => _clear(record),
-          ),
-        ],
-        child: forui.FTile(
-          prefix: LeadingIcon(
-            question != null
-                ? FLucideIcons.notebookPen
-                : FLucideIcons.messageCircle,
-            tone: hasDraft
-                ? TagTone.attention
-                : active
-                ? TagTone.accent
-                : TagTone.muted,
-          ),
-          title: ZhixinHero(
-            tag: ZhixinHeroTags.continueEntry(record.id),
-            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(height: theme.space.xs),
-              TagRow(
-                children: [
-                  if (question != null) ...[
-                    const StatusTag('题目'),
-                    hasDraft
-                        ? const StatusTag('有未提交草稿', tone: TagTone.attention)
-                        : StatusTag(
-                            statusLabel(question.status),
-                            tone: question.status == 'correct'
-                                ? TagTone.muted
-                                : TagTone.accent,
-                          ),
-                  ] else ...[
-                    const StatusTag('讨论'),
-                    StatusTag(
-                      record.open ? '进行中' : '已结束',
-                      tone: record.open ? TagTone.accent : TagTone.muted,
-                    ),
-                  ],
-                  if (DiscussionActivity.isGenerating(record.id))
-                    const StatusTag('正在生成回答', tone: TagTone.accent),
-                  if (question?.question.sourceRef case final source?)
-                    StatusTag(source, icon: FLucideIcons.bookmark),
-                  if (question == null && record.hasMaterial)
-                    StatusTag(
-                      record.materialLabel,
-                      icon: FLucideIcons.bookOpen,
-                    ),
+      ],
+      child: GroupRow(
+        leading: LeadingIcon(
+          question != null
+              ? FLucideIcons.notebookPen
+              : FLucideIcons.messageCircle,
+          tone: hasDraft
+              ? TagTone.attention
+              : active
+              ? TagTone.accent
+              : TagTone.muted,
+        ),
+        title: title,
+        titleWidget: ZhixinHero(
+          tag: ZhixinHeroTags.continueEntry(record.id),
+          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        subtitleWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TagRow(
+              children: [
+                if (question != null) ...[
+                  const StatusTag('题目'),
+                  hasDraft
+                      ? const StatusTag('有未提交草稿', tone: TagTone.attention)
+                      : StatusTag(
+                          statusLabel(question.status),
+                          tone: question.status == 'correct'
+                              ? TagTone.muted
+                              : TagTone.accent,
+                        ),
+                ] else ...[
+                  const StatusTag('讨论'),
+                  StatusTag(
+                    record.open ? '进行中' : '已结束',
+                    tone: record.open ? TagTone.accent : TagTone.muted,
+                  ),
                 ],
-              ),
-              if (preview.isNotEmpty && preview != title)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Text(
-                    preview,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              if (answer != null && answer.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Text(
-                    '作答：${_clip(answer)}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurface,
-                    ),
-                  ),
-                ),
-              if (attempt != null && attempt.submitted)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    '自评：${attempt.selfResult}'
-                    '${modelAssessment == null ? '' : '，判断：${_clip(modelAssessment.result)}'}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: muted,
-                  ),
-                ),
+                if (DiscussionActivity.isGenerating(record.id))
+                  const StatusTag('正在生成回答', tone: TagTone.accent),
+                if (question?.question.sourceRef case final source?)
+                  StatusTag(source, icon: FLucideIcons.bookmark),
+                if (question == null && record.hasMaterial)
+                  StatusTag(record.materialLabel, icon: FLucideIcons.bookOpen),
+              ],
+            ),
+            if (preview.isNotEmpty && preview != title)
               Padding(
                 padding: EdgeInsets.only(top: theme.space.xs),
                 child: Text(
-                  footer,
-                  maxLines: 1,
+                  preview,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (answer != null && answer.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.xs),
+                child: Text(
+                  '作答：${_clip(answer)}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurface,
+                  ),
+                ),
+              ),
+            if (attempt != null && attempt.submitted)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  '自评：${attempt.selfResult}'
+                  '${modelAssessment == null ? '' : '，判断：${_clip(modelAssessment.result)}'}',
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: muted,
                 ),
               ),
-              if (hasDraft)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.sm),
-                  child: forui.FButton(
-                    variant: forui.FButtonVariant.secondary,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => _openLearning(record.id),
-                    prefix: const Icon(FLucideIcons.notebookPen),
-                    child: const Text('继续作答'),
-                  ),
-                ),
-            ],
-          ),
-          suffix: moreMenu(
-            items: [
-              if (question != null && !hasDraft)
-                ZhixinMenuItem(
-                  label: '去作答',
-                  onSelected: () => _openLearning(record.id),
-                ),
-              if (question != null && !hasDraft && attempt?.submitted == true)
-                ZhixinMenuItem(
-                  label: '复查（先不看上次）',
-                  onSelected: () => _openLearningRedo(record.id),
-                ),
-              if (hasDraft)
-                ZhixinMenuItem(
-                  label: '打开讨论',
-                  onSelected: () => _openDiscussion(record.id),
-                ),
-              ZhixinMenuItem(
-                label: '改归属',
-                onSelected: () => _changeGoal(record),
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.xs),
+              child: Text(
+                footer,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: muted,
               ),
-              ZhixinMenuItem(label: '清空记录', onSelected: () => _clear(record)),
-            ],
-          ),
-          onPress: () => question != null
-              ? _openLearning(record.id)
-              : _openDiscussion(record.id),
+            ),
+            if (hasDraft)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.sm),
+                child: forui.FButton(
+                  variant: forui.FButtonVariant.secondary,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => _openLearning(record.id),
+                  prefix: const Icon(FLucideIcons.notebookPen),
+                  child: const Text('继续作答'),
+                ),
+              ),
+          ],
         ),
+        suffix: moreMenu(
+          items: [
+            if (question != null && !hasDraft)
+              ZhixinMenuItem(
+                label: '去作答',
+                onSelected: () => _openLearning(record.id),
+              ),
+            if (question != null && !hasDraft && attempt?.submitted == true)
+              ZhixinMenuItem(
+                label: '复查（先不看上次）',
+                onSelected: () => _openLearningRedo(record.id),
+              ),
+            if (hasDraft)
+              ZhixinMenuItem(
+                label: '打开讨论',
+                onSelected: () => _openDiscussion(record.id),
+              ),
+            ZhixinMenuItem(label: '改归属', onSelected: () => _changeGoal(record)),
+            ZhixinMenuItem(label: '清空记录', onSelected: () => _clear(record)),
+          ],
+        ),
+        onPress: () => question != null
+            ? _openLearning(record.id)
+            : _openDiscussion(record.id),
       ),
     );
   }

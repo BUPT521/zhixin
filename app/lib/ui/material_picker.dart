@@ -282,8 +282,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
         ),
         SizedBox(height: theme.space.gap),
         // 已有结果时换关键词才用线性进度条；首查由下面的骨架占位。
-        if (_matches.isLoading && _matches.page != null)
-          const forui.FProgress(),
+        if (_matches.isLoading && _matches.page != null) const BusyLine(),
         if (_notice != null) InlineNotice(message: _notice!),
         Flexible(
           child: AutoLoadMore(

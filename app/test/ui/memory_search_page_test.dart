@@ -11,6 +11,7 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/memory_page.dart';
 import 'package:zhixin/ui/memory_search_page.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
@@ -146,7 +147,8 @@ void main() {
     await settle(tester);
   }
 
-  Finder tileOf(String content) => find.widgetWithText(forui.FTile, content);
+  Finder tileOf(String content) =>
+      find.ancestor(of: find.text(content), matching: find.byType(GroupRow));
 
   Future<void> openTileMenu(WidgetTester tester, String content) async {
     await tester.tap(

@@ -493,8 +493,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
               ),
               _searchControls(theme),
               // 已有结果时换条件或合并语义结果才用线性进度条；首查由下面的骨架占位。
-              if (state.isLoading && state.page != null)
-                const forui.FProgress(),
+              if (state.isLoading && state.page != null) const BusyLine(),
               if (AppScope.of(context).broughtSources.length > 0)
                 Padding(
                   padding: EdgeInsets.fromLTRB(
@@ -704,6 +703,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     }
     // 结果不足一页时不写“已经到最后一条”，免得刚搜完就多一行无关的结束语。
     final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
+    // 结果区所有命中行共用一张卡片，行间由卡片画分隔线；分页入口留在卡外。
     return AutoLoadMore(
       enabled: state.canLoadMore,
       onLoadMore: _loadMore,
@@ -712,7 +712,10 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(top: theme.space.xs),
         children: [
-          ...rows,
+          GroupCard(
+            dividerIndent: theme.space.lg + 36 + theme.space.md,
+            children: rows,
+          ),
           if (state.hasMore)
             LoadMoreFooter(
               label: '加载更多结果',
@@ -758,54 +761,53 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     final materialId = hit.location.materialId;
     final title = Text(hit.title, maxLines: 2, overflow: TextOverflow.ellipsis);
     void open() => _openMaterial(hit);
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('records-search-row-${entry.key}'),
-        previewTitle: hit.title,
-        previewSubtitle: hit.snippet,
-        leadingSwipe: ZhixinSwipeAction(
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('records-search-row-${entry.key}'),
+      previewTitle: hit.title,
+      previewSubtitle: hit.snippet,
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: ZhixinSwipeAction(
+        label: '打开材料',
+        icon: FLucideIcons.bookOpen,
+        onTriggered: open,
+      ),
+      contextActions: [
+        ZhixinContextAction(
           label: '打开材料',
           icon: FLucideIcons.bookOpen,
-          onTriggered: open,
+          onSelected: open,
         ),
-        contextActions: [
-          ZhixinContextAction(
-            label: '打开材料',
-            icon: FLucideIcons.bookOpen,
-            onSelected: open,
-          ),
-          ZhixinContextAction(
-            label: '加入本次回答',
-            icon: FLucideIcons.listPlus,
-            onSelected: () => _bring(hit),
-          ),
-        ],
-        child: forui.FTile(
-          prefix: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
-          title: hero && materialId != null
-              ? ZhixinHero(
-                  tag: ZhixinHeroTags.materialTitle(materialId),
-                  child: title,
-                )
-              : title,
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (tags.isNotEmpty) ...[
-                TagRow(children: tags),
-                SizedBox(height: theme.space.xs),
-              ],
-              Text(hit.snippet, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ZhixinContextAction(
+          label: '加入本次回答',
+          icon: FLucideIcons.listPlus,
+          onSelected: () => _bring(hit),
+        ),
+      ],
+      child: GroupRow(
+        leading: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
+        title: hit.title,
+        titleWidget: hero && materialId != null
+            ? ZhixinHero(
+                tag: ZhixinHeroTags.materialTitle(materialId),
+                child: title,
+              )
+            : title,
+        subtitleWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (tags.isNotEmpty) ...[
+              TagRow(children: tags),
+              SizedBox(height: theme.space.xs),
             ],
-          ),
-          suffix: ZhixinIconButton(
-            tooltip: '加入本次回答',
-            icon: FLucideIcons.listPlus,
-            onPressed: () => _bring(hit),
-          ),
-          onPress: open,
+            Text(hit.snippet, maxLines: 2, overflow: TextOverflow.ellipsis),
+          ],
         ),
+        suffix: ZhixinIconButton(
+          tooltip: '加入本次回答',
+          icon: FLucideIcons.listPlus,
+          onPressed: () => _bring(hit),
+        ),
+        onPress: open,
       ),
     );
   }
@@ -846,82 +848,79 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     final leading = question == null
         ? FLucideIcons.messageCircle
         : FLucideIcons.notebookPen;
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('records-search-row-${entry.key}'),
-        previewTitle: title,
-        previewSubtitle: details.isEmpty ? null : details,
-        leadingSwipe: conversationId == null
-            ? null
-            : ZhixinSwipeAction(
-                label: question != null ? '去作答' : '打开讨论',
-                icon: leading,
-                onTriggered: open!,
-              ),
-        trailingSwipe: conversationId == null
-            ? null
-            : ZhixinSwipeAction(
-                label: '清空',
-                icon: FLucideIcons.trash2,
-                destructive: true,
-                onTriggered: () => _clearEntry(entry),
-              ),
-        contextActions: [
-          if (conversationId != null && question != null)
-            ZhixinContextAction(
-              label: '继续作答',
-              icon: FLucideIcons.notebookPen,
-              onSelected: () => widget.onOpenLearning(conversationId),
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('records-search-row-${entry.key}'),
+      previewTitle: title,
+      previewSubtitle: details.isEmpty ? null : details,
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: conversationId == null
+          ? null
+          : ZhixinSwipeAction(
+              label: question != null ? '去作答' : '打开讨论',
+              icon: leading,
+              onTriggered: open!,
             ),
-          if (conversationId != null)
-            ZhixinContextAction(
-              label: '打开讨论',
-              icon: FLucideIcons.messageCircle,
-              onSelected: () => widget.onOpenDiscussion(conversationId),
-            ),
-          if (conversationId != null)
-            ZhixinContextAction(
-              label: '改归属',
-              icon: FLucideIcons.folderInput,
-              onSelected: () => _changeGoal(entry),
-            ),
-          if (conversationId != null)
-            ZhixinContextAction(
-              label: '清空记录',
+      trailingSwipe: conversationId == null
+          ? null
+          : ZhixinSwipeAction(
+              label: '清空',
               icon: FLucideIcons.trash2,
               destructive: true,
-              onSelected: () => _clearEntry(entry),
+              onTriggered: () => _clearEntry(entry),
             ),
-        ],
-        child: forui.FTile(
-          prefix: LeadingIcon(leading, tone: TagTone.muted),
-          title: conversationId == null
-              ? titleText
-              : ZhixinHero(
-                  tag: ZhixinHeroTags.continueEntry(conversationId),
-                  child: titleText,
-                ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (tags.isNotEmpty) ...[
-                TagRow(children: tags),
-                SizedBox(height: theme.space.xs),
-              ],
-              if (details.isNotEmpty)
-                Text(details, maxLines: 3, overflow: TextOverflow.ellipsis),
+      contextActions: [
+        if (conversationId != null && question != null)
+          ZhixinContextAction(
+            label: '继续作答',
+            icon: FLucideIcons.notebookPen,
+            onSelected: () => widget.onOpenLearning(conversationId),
+          ),
+        if (conversationId != null)
+          ZhixinContextAction(
+            label: '打开讨论',
+            icon: FLucideIcons.messageCircle,
+            onSelected: () => widget.onOpenDiscussion(conversationId),
+          ),
+        if (conversationId != null)
+          ZhixinContextAction(
+            label: '改归属',
+            icon: FLucideIcons.folderInput,
+            onSelected: () => _changeGoal(entry),
+          ),
+        if (conversationId != null)
+          ZhixinContextAction(
+            label: '清空记录',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onSelected: () => _clearEntry(entry),
+          ),
+      ],
+      child: GroupRow(
+        leading: LeadingIcon(leading, tone: TagTone.muted),
+        title: title,
+        titleWidget: conversationId == null
+            ? titleText
+            : ZhixinHero(
+                tag: ZhixinHeroTags.continueEntry(conversationId),
+                child: titleText,
+              ),
+        subtitleWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (tags.isNotEmpty) ...[
+              TagRow(children: tags),
+              SizedBox(height: theme.space.xs),
             ],
-          ),
-          suffix: ZhixinIconButton(
-            tooltip: '加入本次回答',
-            icon: FLucideIcons.listPlus,
-            onPressed: entry.hits.isEmpty
-                ? null
-                : () => _bring(entry.hits.first),
-          ),
-          onPress: open,
+            if (details.isNotEmpty)
+              Text(details, maxLines: 3, overflow: TextOverflow.ellipsis),
+          ],
         ),
+        suffix: ZhixinIconButton(
+          tooltip: '加入本次回答',
+          icon: FLucideIcons.listPlus,
+          onPressed: entry.hits.isEmpty ? null : () => _bring(entry.hits.first),
+        ),
+        onPress: open,
       ),
     );
   }

@@ -269,7 +269,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
               ),
             ),
             _filterBar(theme),
-            if (state.isLoading && state.page != null) const forui.FProgress(),
+            if (state.isLoading && state.page != null) const BusyLine(),
             // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进
             // 结果区。
             if (_notice != null && !state.isFailed)
@@ -533,7 +533,11 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(top: theme.space.xs),
         children: [
-          for (final hit in state.items) _hitTile(theme, hit),
+          GroupCard(
+            dividerIndent: theme.space.lg + 36 + theme.space.md,
+            children: [for (final hit in state.items) _hitRow(theme, hit)],
+          ),
+          // 滚到底部自动读下一页；这一行留在卡外，作为读取失败或不想等时的兜底。
           if (state.hasMore)
             LoadMoreFooter(
               label: '加载更多结果',
@@ -556,7 +560,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   ///
   /// 整行与安排列表一样支持长按预览与左右滑：这一步能打开哪一层就滑向哪一层，
   /// 学习步骤打开这一步的学习内容，其余事项打开事项详情。
-  Widget _hitTile(ZhixinTheme theme, PlanSearchHit hit) {
+  Widget _hitRow(ZhixinTheme theme, PlanSearchHit hit) {
     final isStep = hit.item.isStudyStep;
     final leading = isStep ? FLucideIcons.route : FLucideIcons.listChecks;
     final tags = <Widget>[
@@ -569,46 +573,49 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     final at = hit.at;
     final time = at == null ? '无截止日期' : '截止 ${dateText(at)}';
     final openLabel = isStep ? '打开学习内容' : '打开事项';
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.tight),
-      child: ZhixinInteractiveRow(
-        rowKey: ValueKey('plan-search-row-${hit.id}'),
-        previewTitle: hit.title,
-        previewSubtitle: time,
-        leadingSwipe: ZhixinSwipeAction(
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('plan-search-row-${hit.id}'),
+      clipRadius: BorderRadius.zero,
+      previewTitle: hit.title,
+      previewSubtitle: time,
+      leadingSwipe: ZhixinSwipeAction(
+        label: openLabel,
+        icon: leading,
+        onTriggered: () => _openHit(hit),
+      ),
+      contextActions: [
+        ZhixinContextAction(
           label: openLabel,
           icon: leading,
-          onTriggered: () => _openHit(hit),
+          onSelected: () => _openHit(hit),
         ),
-        contextActions: [
-          ZhixinContextAction(
-            label: openLabel,
-            icon: leading,
-            onSelected: () => _openHit(hit),
-          ),
-        ],
-        child: forui.FTile(
-          prefix: LeadingIcon(leading, tone: TagTone.muted),
-          title: Text(hit.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TagRow(children: tags),
-              SizedBox(height: theme.space.xs),
-              Text(time, style: theme.text.bodySmall),
-              if (hit.note != null)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Text(
-                    hit.note!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+      ],
+      child: GroupRow(
+        leading: LeadingIcon(leading, tone: TagTone.muted),
+        title: hit.title,
+        titleWidget: Text(
+          hit.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitleWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TagRow(children: tags),
+            SizedBox(height: theme.space.xs),
+            Text(time, style: theme.text.bodySmall),
+            if (hit.note != null)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.xs),
+                child: Text(
+                  hit.note!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-            ],
-          ),
-          onPress: () => _openHit(hit),
+              ),
+          ],
         ),
+        onPress: () => _openHit(hit),
       ),
     );
   }

@@ -103,6 +103,9 @@ class _CaptureSheetState extends State<_CaptureSheet> {
   /// 取图与框选是一段异步流程，期间再点一次会同时开两个相机。
   bool _picking = false;
 
+  /// 既没有文字也没有图片就点保存：问题写在题目内容的字段下方。
+  String? _stemError;
+
   @override
   void initState() {
     super.initState();
@@ -111,7 +114,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
   }
 
   void _onStemChanged() {
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _stemError = null);
   }
 
   @override
@@ -133,7 +136,10 @@ class _CaptureSheetState extends State<_CaptureSheet> {
         current: _photos.length,
       );
       if (picked != null && mounted) {
-        setState(() => _photos.add(picked));
+        setState(() {
+          _photos.add(picked);
+          _stemError = null;
+        });
       }
     } finally {
       if (mounted) setState(() => _picking = false);
@@ -142,10 +148,25 @@ class _CaptureSheetState extends State<_CaptureSheet> {
 
   bool get _hasText => _stem.text.trim().isNotEmpty;
 
+  /// 保存按钮保持可点，点按之后统一校验；问题写在字段下方，对话框不关闭。
+  void _save() {
+    if (!_hasText && _photos.isEmpty) {
+      setState(() => _stemError = '填写题目文字或添加图片后保存。');
+      return;
+    }
+    Navigator.of(context).pop(
+      _CaptureDraft(
+        stem: _stem.text.trim(),
+        sourceRef: _source.text.trim().isEmpty ? null : _source.text.trim(),
+        contextText: _context.text.trim().isEmpty ? null : _context.text.trim(),
+        photos: List<XFile>.of(_photos),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final canSave = _hasText || _photos.isNotEmpty;
     return ZhixinDialogLayout(
       title: const Text('贴一道题'),
       content: Column(
@@ -185,6 +206,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
             maxLines: 8,
             label: const Text('题目内容（文字或图片）'),
             hint: '填写关键条件和问题',
+            error: _stemError == null ? null : Text(_stemError!),
             suffixBuilder: (_, style, _) => VoiceInputButton(
               controller: _stem,
               style: style.clearButtonStyle,
@@ -234,34 +256,13 @@ class _CaptureSheetState extends State<_CaptureSheet> {
               ),
             ),
           ],
-          if (!canSave)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.xs),
-              child: Text('填写题目文字或添加图片后保存。', style: theme.text.bodySmall),
-            ),
         ],
       ),
       actions: [
         cancelZhixinButton(context),
         forui.FButton(
           mainAxisSize: MainAxisSize.min,
-          onPress: canSave
-              ? () {
-                  final stem = _stem.text.trim();
-                  Navigator.of(context).pop(
-                    _CaptureDraft(
-                      stem: stem,
-                      sourceRef: _source.text.trim().isEmpty
-                          ? null
-                          : _source.text.trim(),
-                      contextText: _context.text.trim().isEmpty
-                          ? null
-                          : _context.text.trim(),
-                      photos: List<XFile>.of(_photos),
-                    ),
-                  );
-                }
-              : null,
+          onPress: _save,
           child: const Text('保存'),
         ),
       ],
