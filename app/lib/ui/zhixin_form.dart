@@ -45,6 +45,80 @@ class ZhixinFormField extends StatelessWidget {
   }
 }
 
+/// 密码输入框：统一的字段标题、锁定图标与右侧明文切换按钮。
+///
+/// 登录、注册、找回密码、删除账号与申请 API Key 原先各写一份：有的用
+/// `FTextField.password` 带显隐切换，有的用普通 `FTextField(obscureText: true)`
+/// 没有切换按钮，输入体验不一致。现在只留这一处，显隐切换由 Forui 的密码框
+/// 内建，页面不再自己判断。
+class ZhixinPasswordField extends StatelessWidget {
+  const ZhixinPasswordField({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.hint,
+    this.description,
+    this.error,
+    this.focusNode,
+    this.autofillHints,
+    this.textInputAction = TextInputAction.done,
+    this.enabled = true,
+    this.autofocus = false,
+    this.onChanged,
+    this.onSubmitted,
+    this.prefixIcon = FLucideIcons.lock,
+  });
+
+  final TextEditingController controller;
+
+  /// 字段标题，例如“密码”“当前密码”“新密码”。
+  final String label;
+  final String? hint;
+  final String? description;
+
+  /// 校验问题写在字段下方，字段本身不显示错误色以外的额外说明。
+  final String? error;
+  final FocusNode? focusNode;
+  final Iterable<String>? autofillHints;
+  final TextInputAction textInputAction;
+  final bool enabled;
+  final bool autofocus;
+
+  /// 内容变化；用于清掉上一次的校验问题。
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  /// 左侧图标；确认密码一类可以换成 [FLucideIcons.lockKeyhole]。
+  final IconData prefixIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    return forui.FTextField.password(
+      control: .managed(
+        controller: controller,
+        onChange: onChanged == null ? null : (value) => onChanged!(value.text),
+      ),
+      focusNode: focusNode,
+      label: Text(label),
+      hint: hint,
+      description: description == null ? null : Text(description!),
+      error: error == null ? null : Text(error!),
+      autofillHints: autofillHints ?? const [AutofillHints.password],
+      textInputAction: textInputAction,
+      enabled: enabled,
+      autofocus: autofocus,
+      prefixBuilder: (context, style, obscure, variants) =>
+          forui.FTextField.prefixIconBuilder(
+            context,
+            style,
+            variants,
+            Icon(prefixIcon),
+          ),
+      onSubmit: onSubmitted,
+    );
+  }
+}
+
 /// 表单里选日期的一行：上方是字段标题，下面是带日历图标的 outline 小按钮，
 /// 右侧可以再放一个清除动作；校验问题写在按钮下方。
 ///

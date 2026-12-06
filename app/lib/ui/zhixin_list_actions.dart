@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
+import 'workspace_widgets.dart';
 
 /// 长按预览菜单中的单个动作项。
 class ZhixinContextAction {
@@ -54,6 +55,7 @@ class ZhixinInteractiveRow extends StatelessWidget {
     this.contextActions = const [],
     this.leadingSwipe,
     this.trailingSwipe,
+    this.clipRadius,
     super.key,
   });
 
@@ -68,6 +70,10 @@ class ZhixinInteractiveRow extends StatelessWidget {
 
   /// 向左滑动（从右到左）触发的快捷动作。
   final ZhixinSwipeAction? trailingSwipe;
+
+  /// 滑动底色裁切用的圆角；为空时按独立卡片的圆角。行收进分组卡片之后由外层
+  /// 卡片负责圆角，这里传 `BorderRadius.zero`，中间行的裁切不再带圆角。
+  final BorderRadius? clipRadius;
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +99,7 @@ class ZhixinInteractiveRow extends StatelessWidget {
     };
 
     return ClipRSuperellipse(
-      borderRadius: context.zhixin.radius.card,
+      borderRadius: clipRadius ?? context.zhixin.radius.card,
       child: Dismissible(
         key: rowKey,
         direction: direction,
@@ -309,9 +315,7 @@ class _ContextMenuOverlay extends StatelessWidget {
                 children: [
                   for (var i = 0; i < actions.length; i++) ...[
                     if (i > 0)
-                      Divider(
-                        height: 0.5,
-                        thickness: 0.5,
+                      HairlineDivider(
                         color: theme.colors.outlineVariant.withValues(
                           alpha: 0.7,
                         ),

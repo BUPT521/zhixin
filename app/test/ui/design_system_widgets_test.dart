@@ -210,6 +210,95 @@ void main() {
       expect(find.text('期末复习'), findsOneWidget);
       expect(find.text('3 步 · 进行中'), findsOneWidget);
     });
+
+    testWidgets('行首可以换成大图标，说明可以换成状态标签与摘要', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          GroupCard(
+            children: [
+              GroupRow(
+                leading: const LeadingIcon(FLucideIcons.notebookPen),
+                title: '期末复习',
+                titleWidget: const Text('期末复习'),
+                subtitleWidget: const TagRow(
+                  children: [StatusTag('题目'), StatusTag('对')],
+                ),
+                onPress: () {},
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.byType(LeadingIcon), findsOneWidget);
+      expect(find.text('期末复习'), findsOneWidget);
+      expect(find.text('题目'), findsOneWidget);
+      expect(find.byType(HairlineDivider), findsNothing, reason: '只有一行时不画分隔线');
+    });
+  });
+
+  group('密码字段', () {
+    testWidgets('默认隐藏输入内容，右侧按钮可切换明文', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(
+          ZhixinPasswordField(
+            controller: controller,
+            label: '密码',
+            hint: '至少 8 位',
+          ),
+        ),
+      );
+      expect(find.text('密码'), findsOneWidget);
+      expect(find.text('至少 8 位'), findsOneWidget);
+      var editable = tester.widget<EditableText>(find.byType(EditableText));
+      expect(editable.obscureText, isTrue);
+
+      await tester.tap(find.byType(forui.FButton));
+      await tester.pumpAndSettle();
+      editable = tester.widget<EditableText>(find.byType(EditableText));
+      expect(editable.obscureText, isFalse, reason: '切换之后显示明文');
+    });
+
+    testWidgets('错误文字由字段本身给出，写在输入框下方', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(
+          ZhixinPasswordField(
+            controller: controller,
+            label: '当前密码',
+            error: '请输入当前密码。',
+          ),
+        ),
+      );
+      // Forui 的字段错误态在下一帧由内部状态控制器更新，展开动画之后再断言。
+      await tester.pumpAndSettle();
+      expect(find.text('请输入当前密码。'), findsOneWidget);
+    });
+  });
+
+  group('忙碌与局部空态', () {
+    testWidgets('忙碌指示是一条细进度条，隐藏时不占位置', (tester) async {
+      await tester.pumpWidget(_host(const BusyLine(visible: false)));
+      expect(find.byType(forui.FProgress), findsNothing);
+
+      await tester.pumpWidget(_host(const BusyLine()));
+      expect(find.byType(forui.FProgress), findsOneWidget);
+    });
+
+    testWidgets('局部空态只写一句说明，不套卡片', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const EmptyHint(
+            message: '提交答案后，这里会显示作答记录。',
+            icon: FLucideIcons.history,
+          ),
+        ),
+      );
+      expect(find.text('提交答案后，这里会显示作答记录。'), findsOneWidget);
+      expect(find.byType(forui.FCard), findsNothing);
+    });
   });
 }
 

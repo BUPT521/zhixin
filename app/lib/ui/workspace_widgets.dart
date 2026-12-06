@@ -291,14 +291,28 @@ class ZhixinSearchField extends StatelessWidget {
 /// 输入区与发送按钮因此被裁掉，键盘上方只剩一条空白。所以这里固定不再按键盘
 /// 缩放，需要弹出键盘的详情页仍用 [DetailScaffold] 的默认行为。
 class TabScaffold extends StatelessWidget {
-  const TabScaffold({super.key, this.header, required this.child});
+  const TabScaffold({
+    super.key,
+    this.header,
+    this.primaryScrollController,
+    required this.child,
+  });
 
   final Widget? header;
+
+  /// 页面自建列表控制器时传进来，状态栏点击回顶因此对四个主栏同样生效。
+  ///
+  /// 一页里同时挂着多个可滚动区域时（记录的材料页签、安排的两个页签），只把
+  /// 当前页签的控制器交给这一层，另一页签的列表用自己显式的控制器，免得同一个
+  /// 控制器挂上两个位置之后回顶失效。
+  final ScrollController? primaryScrollController;
+
   final Widget child;
 
   @override
   Widget build(BuildContext context) => _ScrollTrackedScaffold(
     header: header,
+    primaryScrollController: primaryScrollController,
     resizeToAvoidBottomInset: false,
     child: child,
   );
@@ -685,10 +699,18 @@ class EntryTile extends StatelessWidget {
 /// 一组同类入口：共用一张卡片，行与行之间用极细分隔线，行本身不再各带边框。
 ///
 /// 浅色下白卡在微灰画布上自然浮起，配极轻阴影不再画硬框；深色下靠容器描边分出边界。
+/// 列表页的整段列表也收进这一层：行用 [GroupRow] 或自绘的整行控件，行间不再留
+/// 间距，记录、材料、安排、记忆与查找结果的列表因此和其它分组入口是同一种容器。
 class GroupCard extends StatelessWidget {
-  const GroupCard({super.key, required this.children});
+  const GroupCard({super.key, required this.children, this.dividerIndent});
 
   final List<Widget> children;
+
+  /// 分隔线左侧让开的宽度；为空时按 [GroupRow] 的单色图标计算。
+  ///
+  /// 行首换成 [LeadingIcon] 这类更大的图标时由调用方给出实际宽度，分隔线从标题
+  /// 文字起排。
+  final double? dividerIndent;
 
   @override
   Widget build(BuildContext context) {
@@ -700,10 +722,8 @@ class GroupCard extends StatelessWidget {
       if (index > 0) {
         // 分隔线从标题文字起排：让开左侧图标与图标后的间距。
         rows.add(
-          Divider(
-            height: 0.5,
-            thickness: 0.5,
-            indent: theme.space.lg + theme.space.md + 20,
+          HairlineDivider(
+            indent: dividerIndent ?? theme.space.lg + theme.space.md + 20,
             color: theme.colors.outlineVariant,
           ),
         );
@@ -741,24 +761,35 @@ class GroupCard extends StatelessWidget {
 class GroupRow extends StatelessWidget {
   const GroupRow({
     super.key,
-    required this.icon,
+    this.icon,
+    this.leading,
     required this.title,
     this.titleWidget,
     this.subtitle,
+    this.subtitleWidget,
     this.trailingText,
     required this.onPress,
     this.suffix,
     this.destructive = false,
     this.iconColor,
-  });
+  }) : assert(icon != null || leading != null, '一行要么给 icon，要么给 leading');
 
-  final IconData icon;
+  /// 单色小图标；与 [leading] 二选一，给了 [leading] 时忽略这一个。
+  final IconData? icon;
+
+  /// 自绘的行首控件，例如浅底方块里的 [LeadingIcon]；比 [icon] 大，需要时由
+  /// 调用方给出。
+  final Widget? leading;
+
   final String title;
 
   /// 标题的替代控件，例如只给标题套共享元素转场时传 `ZhixinHero(child: Text(...))`；
   /// 文字样式由这一行统一给出，控件里的 `Text` 不必再写一份。
   final Widget? titleWidget;
   final String? subtitle;
+
+  /// 说明的替代控件，例如状态标签与摘要行；文字样式由这一行统一给出。
+  final Widget? subtitleWidget;
 
   /// 行尾箭头左侧的简短状态值，例如版本号或数量。
   final String? trailingText;
@@ -784,6 +815,21 @@ class GroupRow extends StatelessWidget {
         : onPress == null
         ? muted
         : null;
+    final leadingWidget =
+        leading ??
+        Icon(
+          icon,
+          size: 20,
+          color: destructive ? theme.colors.error : iconColor ?? muted,
+        );
+    final subtitleContent =
+        subtitleWidget ??
+        (subtitle == null
+            ? null
+            : Text(
+                subtitle!,
+                style: theme.text.bodySmall.copyWith(color: muted),
+              ));
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -794,15 +840,11 @@ class GroupRow extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.symmetric(
             horizontal: theme.space.lg,
-            vertical: subtitle == null ? 14 : theme.space.md,
+            vertical: subtitleContent == null ? 14 : theme.space.md,
           ),
           child: Row(
             children: [
-              Icon(
-                icon,
-                size: 20,
-                color: destructive ? theme.colors.error : iconColor ?? muted,
-              ),
+              leadingWidget,
               SizedBox(width: theme.space.md),
               Expanded(
                 child: Column(
@@ -818,11 +860,11 @@ class GroupRow extends StatelessWidget {
                         title,
                         style: theme.text.bodyLarge.copyWith(color: titleColor),
                       ),
-                    if (subtitle case final subtitle?) ...[
+                    if (subtitleContent != null) ...[
                       SizedBox(height: theme.space.xs),
-                      Text(
-                        subtitle,
+                      DefaultTextStyle.merge(
                         style: theme.text.bodySmall.copyWith(color: muted),
+                        child: subtitleContent,
                       ),
                     ],
                   ],
@@ -921,6 +963,43 @@ class EmptyCard extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 一段局部的空列表说明：比 [EmptyState] 轻，不占一张卡片，只写一句这里会放
+/// 什么。用在页面里某一节的小列表为空时；整块内容为空仍用 [EmptyCard]。
+class EmptyHint extends StatelessWidget {
+  const EmptyHint({super.key, required this.message, this.icon});
+
+  final String message;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Padding(
+      padding: EdgeInsets.only(bottom: theme.space.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (icon case final icon?) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(icon, size: 16, color: theme.colors.onSurfaceVariant),
+            ),
+            SizedBox(width: theme.space.xs),
+          ],
+          Expanded(
+            child: Text(
+              message,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 某一段读取或操作失败时就地说明保留状态与下一步，不把整页换成一个错误。
@@ -1031,6 +1110,30 @@ class CardDivider extends StatelessWidget {
   }
 }
 
+/// 发丝分隔线：半像素高，用于分组列表的行间与浮层里的动作分隔，颜色默认为卡片
+/// 描边色。卡片内两组内容之间的分段仍用 [CardDivider]。
+class HairlineDivider extends StatelessWidget {
+  const HairlineDivider({
+    super.key,
+    this.indent = 0,
+    this.endIndent = 0,
+    this.color,
+  });
+
+  final double indent;
+  final double endIndent;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Divider(
+    height: 0.5,
+    thickness: 0.5,
+    indent: indent,
+    endIndent: endIndent,
+    color: color ?? context.zhixin.colors.outlineVariant,
+  );
+}
+
 /// 一次操作之后的说明：失败用带可选重试的就地说明，成功用一行小字。
 ///
 /// 账号页、云端备份页、我的页与设置页原先各自拼这两种呈现，连间距也各写一份；
@@ -1055,6 +1158,29 @@ class ResultNotice extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: theme.space.sm),
       child: Text(message, style: theme.text.bodySmall),
+    );
+  }
+}
+
+/// 一段区域内正在进行的异步操作：操作区上方一条细进度条。
+///
+/// 页面与分节级的等待统一用这一条 `FProgress`，不再在内容区里另摆一个转圈；
+/// 按钮里与列表行尾的等待仍用 `FCircularProgress`，大小跟着所在控件走。上下默认
+/// 留一档间距，紧跟在标题下面的可以传 [padding] 收掉。
+class BusyLine extends StatelessWidget {
+  const BusyLine({super.key, this.visible = true, this.padding});
+
+  /// 为假时不占位置；用于按状态给一行 `if` 之外的写法。
+  final bool visible;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!visible) return const SizedBox.shrink();
+    return Padding(
+      padding:
+          padding ?? EdgeInsets.symmetric(vertical: context.zhixin.space.sm),
+      child: const forui.FProgress(),
     );
   }
 }

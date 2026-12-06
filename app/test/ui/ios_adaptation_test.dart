@@ -700,6 +700,47 @@ void main() {
     }
   });
 
+  testWidgets('TabScaffold 传入自建 ScrollController 时主栏同样支持 iOS 状态栏回顶', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    try {
+      await tester.pumpWidget(
+        _wrap(
+          TabScaffold(
+            primaryScrollController: controller,
+            header: const ZhixinHeader(nested: false, title: Text('现在')),
+            child: ListView.builder(
+              controller: controller,
+              itemCount: 40,
+              itemBuilder: (_, i) =>
+                  SizedBox(height: 60, child: Text('主栏第 $i 项')),
+            ),
+          ),
+        ),
+      );
+
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0));
+
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.statusBar.name,
+        SystemChannels.statusBar.codec.encodeMethodCall(
+          const MethodCall('handleScrollToTop'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.offset, 0.0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('主栏大标题保持 w600 与 0 字距，左缘对齐内容区，滚动时列表从顶栏下穿底', (tester) async {
     await tester.pumpWidget(
       _wrap(
