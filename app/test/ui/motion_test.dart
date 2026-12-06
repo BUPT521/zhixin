@@ -322,6 +322,109 @@ void main() {
     expect(_shown(tester, '第二栏'), isTrue);
   });
 
+  testWidgets('跨栏切换途中接手，顺着推过去就走完', (tester) async {
+    var index = 0;
+    late StateSetter setHost;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, setState) {
+            setHost = setState;
+            return TabSlideStack(
+              index: index,
+              onSwipe: (next) => setState(() => index = next),
+              children: const [Text('第一栏'), Text('第二栏'), Text('第三栏')],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    setHost(() => index = 2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // 不等它播完就接手：这一趟停在手指放下的位置，不再自己往前播。
+    final gesture = await tester.startGesture(const Offset(700, 300));
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump();
+    final held = _dxOf(tester, '第三栏');
+    expect(held, greaterThan(50), reason: '这一趟还没有走完');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_dxOf(tester, '第三栏'), closeTo(held, 3), reason: '停在手指放下的位置');
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第三栏'), isTrue);
+    expect(_dxOf(tester, '第三栏'), 0);
+  });
+
+  testWidgets('跨栏切换途中接手，拉回来退回原栏', (tester) async {
+    var index = 0;
+    late StateSetter setHost;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, setState) {
+            setHost = setState;
+            return TabSlideStack(
+              index: index,
+              onSwipe: (next) => setState(() => index = next),
+              children: const [Text('第一栏'), Text('第二栏'), Text('第三栏')],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    setHost(() => index = 2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // 往回拉：这一趟退回原来那一栏，调用方把 index 也换回去。
+    final back = await tester.startGesture(const Offset(100, 300));
+    await back.moveBy(const Offset(560, 0));
+    await tester.pump();
+    await back.up();
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第一栏'), isTrue);
+    expect(_shown(tester, '第三栏'), isFalse);
+    expect(_dxOf(tester, '第一栏'), 0);
+  });
+
+  testWidgets('调用方没接住划动目标时退回当前栏', (tester) async {
+    var swipes = 0;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, setState) => TabSlideStack(
+            index: 0,
+            onSwipe: (_) => swipes++,
+            children: const [Text('第一栏'), Text('第二栏'), Text('第三栏')],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 第一下提交到第二栏，调用方没有换 index；落位途中再划一次，可到的范围按
+    // 已经提交的那一栏算，因此这一下能够到第三栏。
+    await tester.fling(find.byType(TabSlideStack), const Offset(-200, 0), 1500);
+    await tester.pump(const Duration(milliseconds: 40));
+    final second = await tester.startGesture(const Offset(780, 300));
+    await second.moveBy(const Offset(-780, 0));
+    await tester.pump();
+    expect(_dxOf(tester, '第三栏'), lessThan(750), reason: '按提交的那一栏算，能够到再下一栏');
+    await second.up();
+    await tester.pumpAndSettle();
+
+    // 两趟都没被接住：退回当前栏，不留在别的栏上。
+    expect(swipes, greaterThanOrEqualTo(1));
+    expect(_shown(tester, '第一栏'), isTrue);
+    expect(_dxOf(tester, '第一栏'), 0);
+  });
+
   testWidgets('切栏滑入不重建其他栏目的状态', (tester) async {
     Widget stack(int index) => _host(
       TabSlideStack(
@@ -425,22 +528,31 @@ void main() {
     expect(_shown(tester, '第一栏'), isFalse);
   });
 
-  testWidgets('到头的栏再往外划不跟手，也不换栏', (tester) async {
+  testWidgets('到头的栏再往外划只跟一小段，松手弹回，也不换栏', (tester) async {
     await tester.pumpWidget(_host(const _SwipeHost()));
     await tester.pumpAndSettle();
 
     final gesture = await tester.startGesture(const Offset(100, 300));
     await gesture.moveBy(const Offset(240, 0));
     await tester.pump();
-    expect(_dxOf(tester, '第一栏'), 0);
+    final dragged = _dxOf(tester, '第一栏');
+    expect(dragged, greaterThan(0), reason: '到头的一侧仍要跟手');
+    expect(dragged, lessThan(120), reason: '按比例折算之后不到手指位移的一半');
 
     await gesture.up();
     await tester.pumpAndSettle();
+    expect(_dxOf(tester, '第一栏'), 0, reason: '松手弹回原位');
     expect(_shown(tester, '第一栏'), isTrue);
     expect(_shown(tester, '第二栏'), isFalse);
+
+    // 往外甩同样不会绕到另一端。
+    await tester.fling(find.byType(TabSlideStack), const Offset(200, 0), 1600);
+    await tester.pumpAndSettle();
+    expect(_shown(tester, '第一栏'), isTrue);
+    expect(_shown(tester, '第三栏'), isFalse);
   });
 
-  testWidgets('调用方挡住的一页不跟手，放开之后可以划过去', (tester) async {
+  testWidgets('调用方挡住的一页只跟一小段，放开之后可以划过去', (tester) async {
     var allowed = false;
     var index = 0;
     var swipes = 0;
@@ -468,11 +580,14 @@ void main() {
     final blocked = await tester.startGesture(const Offset(300, 300));
     await blocked.moveBy(const Offset(-240, 0));
     await tester.pump();
-    expect(_dxOf(tester, '第一栏'), 0, reason: '被挡住的方向不跟手');
+    final dragged = _dxOf(tester, '第一栏');
+    expect(dragged, lessThan(0), reason: '被挡住的方向仍然跟一小段');
+    expect(dragged, greaterThan(-120), reason: '按比例折算之后不到手指位移的一半');
     expect(_shown(tester, '第二栏'), isFalse);
     await blocked.up();
     await tester.pumpAndSettle();
     expect(swipes, 0, reason: '松手也不当成切过去');
+    expect(_dxOf(tester, '第一栏'), 0, reason: '松手弹回原位');
     expect(_shown(tester, '第一栏'), isTrue);
 
     // 快速划过同样不算：挡住的是这一侧能不能去，不是划得够不够远。

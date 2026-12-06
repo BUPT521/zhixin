@@ -684,14 +684,16 @@ class _PressScaleState extends State<PressScale> {
 /// 时方向相反；两页在切换途中首尾相接，同一时刻只有一半屏幕在换内容。
 ///
 /// 传入 [onSwipe] 之后，这一层还接左右划动：拖动途中两页跟着手指走，松手按
-/// 划过的比例与划过时的速度决定切过去还是退回原处；到头的页面没有相邻的一页，
-/// 手指往外划时不跟着动。上一趟落位还没走完时也能接着划：这一层从手指按下的
-/// 位置继续走，同向连着划可以走过两页，反向则退回去。调用方收到 [onSwipe]
-/// 之后要把 [index] 换成传过去的那一页，位移才能在划到的位置落定。页面里能
-/// 横向滚动的内容先接走横拖，两者之间由手势竞技场裁决。
+/// 划过的比例与划过时的速度决定切过去还是退回原处；到头的一侧与调用方挡住的
+/// 一侧只跟一小段，松手弹回。上一趟落位还没走完时也能接着划：这一层从手指
+/// 按下的位置继续走，同向连着划可以走过两页，反向则退回去。点选相隔一栏以上
+/// 的跨栏切换途中同样可以接手，手指推动的是这一趟的进度，松手按进度决定走完
+/// 还是退回。调用方收到 [onSwipe] 之后要把 [index] 换成传过去的那一页，位移
+/// 才能在划到的位置落定。页面里能横向滚动的内容先接走横拖，两者之间由手势
+/// 竞技场裁决。
 ///
-/// 传入 [canSwipeTo] 之后，调用方还能挡住某一页：被挡住的方向不跟手，松手也
-/// 不切换，用在条件还没满足的步骤上，例如写盘还没完成时不能划到
+/// 传入 [canSwipeTo] 之后，调用方还能挡住某一页：被挡住的方向只跟一小段，松手
+/// 弹回，不切换，用在条件还没满足的步骤上，例如写盘还没完成时不能划到
 /// 下一步。
 class TabSlideStack extends StatefulWidget {
   const TabSlideStack({
@@ -724,6 +726,12 @@ class _TabSlideStackState extends State<TabSlideStack>
   /// 划过的比例不够时，同方向划得比这个速度（逻辑像素每秒）快也切过去。
   static const double _commitVelocity = 300;
 
+  /// 拖到头或者拖到调用方挡住的一侧时，手指位移按这个比例折算，松手弹回。
+  static const double _overscrollRatio = 0.32;
+
+  /// 折算之后最多拖出这么远，按页宽算。
+  static const double _overscrollLimit = 0.3;
+
   /// 0 到 1 的进度：落位按 [_settleStart] 到 [_settleEnd] 换算成页位置，跨栏
   /// 切换直接当两页之间的进度用。
   late final AnimationController _controller = AnimationController(
@@ -732,7 +740,8 @@ class _TabSlideStackState extends State<TabSlideStack>
   );
 
   /// 跨栏切换里滑入与滑出的两页；不在这种切换途中时都为空。跨过中间几页的
-  /// 切换没有连续的页位置与之对应，仍按一对页面滑入滑出。
+  /// 切换没有连续的页位置与之对应，仍按一对页面滑入滑出，但途中可以被手指
+  /// 接手，接手之后推动的就是这两页的进度。
   int? _entering;
   int? _leaving;
 
@@ -741,6 +750,12 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   /// 手指是否还按在屏上。
   bool _dragging = false;
+
+  /// 这一次拖动接手的是跨栏切换的两页，而不是页位置。
+  bool _draggingPair = false;
+
+  /// 接手跨栏切换时手指按下那一刻的进度。
+  double _pairDragFrom = 0;
 
   /// 手指累计横移，向右为正；松手之后归零。
   double _dragDx = 0;
@@ -751,7 +766,8 @@ class _TabSlideStackState extends State<TabSlideStack>
   /// 手指按在屏上时的页位置：0 表示第 0 页与屏幕对齐，0.5 停在第 0、1 页之间。
   double _dragPosition = 0;
 
-  /// 本次拖动可以到达的页位置下限与上限：到头的一侧与调用方挡住的一侧不动。
+  /// 本次拖动可以到达的页位置下限与上限：到头的一侧与调用方挡住的一侧在这里
+  /// 折算阻尼，松手弹回。
   double _reachMin = 0;
   double _reachMax = 0;
 
@@ -791,16 +807,39 @@ class _TabSlideStackState extends State<TabSlideStack>
     if (_dragging) return;
     final index = widget.index.toDouble();
     if (_leaving != null) {
+      final entering = _entering!;
+      // 停在进度那一头对应的那一页：走完停在进入的一页，退回停在原来的一页。
+      final settled = _controller.value >= 0.5 ? entering : _leaving!;
       setState(() {
         _entering = null;
         _leaving = null;
-        _settleStart = index;
-        _settleEnd = index;
+        _settleStart = settled.toDouble();
+        _settleEnd = _settleStart;
+      });
+      // 调用方没把 index 换成停下那一页时，原路退回它现在的那一页。
+      if (settled != widget.index) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final index = widget.index.toDouble();
+          if ((_settleEnd - index).abs() < 0.0001) return;
+          _swipeTarget = null;
+          _settleTo(_settleEnd, index, speedPxPerSec: 500);
+        });
+      }
+      return;
+    }
+    final target = _swipeTarget;
+    if (target != null) {
+      // 换页由调用方在收到 [TabSlideStack.onSwipe] 之后做。这一趟已经落定，
+      // 调用方还没换过来就算没接住：从停下的位置弹回当前页。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _swipeTarget != target) return;
+        _swipeTarget = null;
+        _settleTo(_settleEnd, widget.index.toDouble(), speedPxPerSec: 500);
       });
       return;
     }
-    // 调用方没把划动目标接住时退回当前页，免得停在不属于任何一栏的位置。
-    if (_swipeTarget == null && (_settleEnd - index).abs() > 0.0001) {
+    if ((_settleEnd - index).abs() > 0.0001) {
       setState(() {
         _settleStart = index;
         _settleEnd = index;
@@ -808,10 +847,11 @@ class _TabSlideStackState extends State<TabSlideStack>
     }
   }
 
-  /// 用临界阻尼物理弹簧把进度从 [from] 拉到 1：保留松手初速度，按临界阻尼上界
-  /// 约束速度避免过冲。
-  void _springToEnd({
-    double from = 0,
+  /// 用临界阻尼物理弹簧把进度从 [from] 拉到 [to]：保留松手初速度，按临界阻尼
+  /// 上界约束速度避免过冲。
+  void _springTo({
+    required double from,
+    required double to,
     double velocity = 0,
     double speedPxPerSec = 0,
   }) {
@@ -825,12 +865,16 @@ class _TabSlideStackState extends State<TabSlideStack>
       stiffness: stiffness,
       damping: 2.0 * base.mass * omega,
     );
+    final maxVelocity = omega * (to - from).abs();
+    final clamped = to >= from
+        ? velocity.clamp(0.0, maxVelocity)
+        : velocity.clamp(-maxVelocity, 0.0);
     _controller.animateWith(
       SpringSimulation(
         spring,
         from,
-        1.0,
-        velocity.clamp(0.0, omega),
+        to,
+        clamped,
         snapToEnd: true,
         tolerance: const Tolerance(distance: 0.001, velocity: 0.01),
       ),
@@ -854,7 +898,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       return;
     }
     final velocity = distance.abs() > 0.0005 ? velocityPages / distance : 0.0;
-    _springToEnd(velocity: velocity, speedPxPerSec: speedPxPerSec);
+    _springTo(from: 0, to: 1, velocity: velocity, speedPxPerSec: speedPxPerSec);
   }
 
   /// 当前画面的页位置：跨栏切换按一对页面的进度换算，拖动时取手指位置，其余
@@ -881,6 +925,7 @@ class _TabSlideStackState extends State<TabSlideStack>
     final from = _currentPosition(oldWidget.index);
     _swipeTarget = null;
     _dragging = false;
+    _draggingPair = false;
     _dragDx = 0;
     // 跨过中间几页的切换没有连续的页位置可接，仍按一对页面滑入滑出。
     if ((widget.index - oldWidget.index).abs() > 1 || _leaving != null) {
@@ -910,7 +955,9 @@ class _TabSlideStackState extends State<TabSlideStack>
     _settleEnd = to.toDouble();
     if (wasAnimating) {
       final distance = _settleEnd - _settleStart;
-      _springToEnd(
+      _springTo(
+        from: 0,
+        to: 1,
         velocity: distance.abs() > 0.0005 ? pagesVelocity / distance : 0.0,
         speedPxPerSec: pagesVelocity.abs() * _pageWidth,
       );
@@ -945,7 +992,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       // 反向打断时从当前画面的对偶进度接着拉回，不把两页硬跳回起点。
       final start = (1.0 - progress).clamp(0.0, 1.0);
       _controller.value = start;
-      _springToEnd(from: start, velocity: -velocity);
+      _springTo(from: start, to: 1, velocity: -velocity);
     } else {
       _controller.value = 0;
       _controller.animateTo(1, duration: duration, curve: motion.springSnappy);
@@ -961,25 +1008,40 @@ class _TabSlideStackState extends State<TabSlideStack>
   double _pageWidth = 0;
 
   /// 横拖超过系统的最小距离之后从这里开始。上一趟落位还没走完时也从这里接手：
-  /// 先按当前页位置停住，再接着手指走，所以可以连着划。
+  /// 先按当前页位置停住，再接着手指走，所以可以连着划。跨栏切换途中接手的是
+  /// 那两页的进度，因为没有连续的页位置可以接。
   void _onDragStart(DragStartDetails details) {
     if (_dragging) return;
-    // 跨栏切换跨过了中间几页，没有连续的页位置可以接手，这一趟不接划动。
-    if (_leaving != null) return;
+    final leaving = _leaving;
+    if (leaving != null) {
+      _controller.stop();
+      _dragging = true;
+      _draggingPair = true;
+      _pairDragFrom = _controller.value.clamp(0.0, 1.0);
+      _dragDx = 0;
+      setState(() {});
+      return;
+    }
     final from = _currentPosition(widget.index);
     _controller.stop();
     _dragging = true;
+    _draggingPair = false;
     _dragDx = 0;
     _dragFrom = from;
     _dragPosition = from;
-    final index = widget.index;
+    // 上一次划动已经提交、调用方还没把 index 换过来时，按提交的那一栏算范围。
+    final anchor = _swipeTarget ?? widget.index;
     final downBlocked =
-        index > 0 && widget.canSwipeTo?.call(index - 1) == false;
+        anchor > 0 && widget.canSwipeTo?.call(anchor - 1) == false;
     final upBlocked =
-        index < widget.children.length - 1 &&
-        widget.canSwipeTo?.call(index + 1) == false;
-    final lowest = downBlocked ? math.min(from, index.toDouble()) : index - 1.0;
-    final highest = upBlocked ? math.max(from, index.toDouble()) : index + 1.0;
+        anchor < widget.children.length - 1 &&
+        widget.canSwipeTo?.call(anchor + 1) == false;
+    final lowest = downBlocked
+        ? math.min(from, anchor.toDouble())
+        : anchor - 1.0;
+    final highest = upBlocked
+        ? math.max(from, anchor.toDouble())
+        : anchor + 1.0;
     _reachMin = math.max(0.0, lowest);
     _reachMax = math.min(widget.children.length - 1.0, highest);
     // 手指按着也算一趟没走完的过渡：页面等落定之后再回填内容。
@@ -987,12 +1049,39 @@ class _TabSlideStackState extends State<TabSlideStack>
     setState(() {});
   }
 
+  /// 拖到头或者拖到调用方挡住的一侧时按比例折算，越往外越拖不动，松手弹回。
+  double _resist(double raw) {
+    if (raw < _reachMin) {
+      final over = math.min(
+        (_reachMin - raw) * _overscrollRatio,
+        _overscrollLimit,
+      );
+      return _reachMin - over;
+    }
+    if (raw > _reachMax) {
+      final over = math.min(
+        (raw - _reachMax) * _overscrollRatio,
+        _overscrollLimit,
+      );
+      return _reachMax + over;
+    }
+    return raw;
+  }
+
   void _onDragUpdate(DragUpdateDetails details) {
     if (!_dragging) return;
     _dragDx += details.delta.dx;
     final width = _pageWidth;
     if (width <= 0) return;
-    final next = (_dragFrom - _dragDx / width).clamp(_reachMin, _reachMax);
+    if (_draggingPair) {
+      final next = (_pairDragFrom - _dragDx / width * _direction).clamp(
+        0.0,
+        1.0,
+      );
+      if (next != _controller.value) _controller.value = next;
+      return;
+    }
+    final next = _resist(_dragFrom - _dragDx / width);
     if (next == _dragPosition) return;
     setState(() => _dragPosition = next);
   }
@@ -1001,11 +1090,15 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   void _onDragEnd(DragEndDetails details) {
     if (!_dragging) return;
-    _dragging = false;
     final width = _pageWidth;
+    final velocityX = details.primaryVelocity ?? 0;
+    if (_draggingPair) {
+      _onPairDragEnd(velocityX, width);
+      return;
+    }
+    _dragging = false;
     final position = _dragPosition;
     final shift = position - _dragFrom;
-    final velocityX = details.primaryVelocity ?? 0;
     // 页位置增加的方向与手指方向相反：手指往左划，页位置往右一页走。
     final direction = shift.abs() > 0.0005
         ? shift.sign
@@ -1044,6 +1137,44 @@ class _TabSlideStackState extends State<TabSlideStack>
     }
     if (targetIndex == widget.index) return;
     widget.onSwipe?.call(targetIndex);
+  }
+
+  /// 接手跨栏切换之后松手：这一趟走过三成五，或者顺着它划得够快，就走完；否则
+  /// 退回起点。点选的时候调用方已经把 index 换成了目标那一栏，退回时要把 index
+  /// 换回原来那一栏。
+  void _onPairDragEnd(double velocityX, double width) {
+    _dragging = false;
+    _draggingPair = false;
+    final entering = _entering;
+    final leaving = _leaving;
+    if (entering == null || leaving == null) return;
+    final progress = _controller.value.clamp(0.0, 1.0);
+    // 两页与手指同速：这一趟前进方向上的速度就是手指速度。
+    final forwardSpeed = -velocityX * _direction;
+    final velocity = width > 0 ? forwardSpeed / width : 0.0;
+    if (progress >= _commitProgress || forwardSpeed >= _commitVelocity) {
+      _springTo(
+        from: progress,
+        to: 1,
+        velocity: velocity,
+        speedPxPerSec: forwardSpeed.abs(),
+      );
+      if (entering != widget.index) {
+        _swipeTarget = entering;
+        widget.onSwipe?.call(entering);
+      }
+      return;
+    }
+    _springTo(
+      from: progress,
+      to: 0,
+      velocity: velocity,
+      speedPxPerSec: forwardSpeed.abs(),
+    );
+    if (leaving != widget.index) {
+      _swipeTarget = leaving;
+      widget.onSwipe?.call(leaving);
+    }
   }
 
   @override
