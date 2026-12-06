@@ -11,7 +11,30 @@ void showToast(BuildContext context, String message) {
   forui.showFToast(
     context: context,
     title: Text(message),
+    style: _toastStyle(context, vertical: _textToastInset),
     duration: toastDuration(context),
+  );
+}
+
+/// 纯文字提示的上下内边距：一行文字 16 高，加上两边各 16，提示高 48。
+const double _textToastInset = 16;
+
+/// 带按钮提示的上下内边距：按钮本身 44 高，上下各留 2，提示与文字那条同为 48。
+///
+/// Forui 默认的上下内边距是 14，纯文字提示 44 高，带按钮的会被按钮撑到 72，
+/// 同一页先后出现的两条提示一高一矮，所以这里只改上下内边距，左右仍取主题。
+const double _actionToastInset = 2;
+
+forui.FToastStyleDelta _toastStyle(
+  BuildContext context, {
+  required double vertical,
+}) {
+  final base = forui.FTheme.of(context).toasterStyle.toastStyles.primary.padding
+      .resolve(Directionality.of(context));
+  return forui.FToastStyleDelta.delta(
+    padding: forui.EdgeInsetsGeometryDelta.value(
+      EdgeInsets.fromLTRB(base.left, vertical, base.right, vertical),
+    ),
   );
 }
 
@@ -41,6 +64,7 @@ void showActionToast(
   forui.showFToast(
     context: context,
     title: Text(message),
+    style: _toastStyle(context, vertical: _actionToastInset),
     suffixBuilder: (context, entry) => forui.FButton(
       variant: forui.FButtonVariant.ghost,
       size: forui.FButtonSizeVariant.sm,

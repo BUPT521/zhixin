@@ -14,6 +14,7 @@ void main() {
     WidgetTester tester, {
     TargetPlatform? platform,
     String message = '本周没有可顺延的搭子预约',
+    bool action = false,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -38,7 +39,18 @@ void main() {
         home: Builder(
           builder: (context) => Center(
             child: forui.FButton(
-              onPress: () => showToast(context, message),
+              onPress: () {
+                if (action) {
+                  showActionToast(
+                    context,
+                    message,
+                    label: '撤销',
+                    onPressed: () {},
+                  );
+                } else {
+                  showToast(context, message);
+                }
+              },
               child: const Text('顺延'),
             ),
           ),
@@ -64,6 +76,19 @@ void main() {
       reason: '底部要留出底栏导航的高度',
     );
     expect(toast.center.dx, closeTo(390 / 2, 1), reason: '提示居中对齐');
+  });
+
+  testWidgets('带操作的短提示与纯文字的一样高', (tester) async {
+    await pumpToast(tester);
+    final text = tester.getRect(find.byType(forui.FToast));
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await pumpToast(tester, action: true, message: '已删除事项');
+    final action = tester.getRect(find.byType(forui.FToast));
+
+    expect(action.height, closeTo(text.height, 0.5), reason: '两条提示要一样高');
   });
 
   testWidgets('手机上的短提示 3 秒收起', (tester) async {
