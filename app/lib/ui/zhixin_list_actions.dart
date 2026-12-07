@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/physics.dart' show SpringSimulation, Tolerance;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -272,9 +275,10 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
     );
     return FadeTransition(
       opacity: fadeAnimation,
-      child: ScaleTransition(
-        alignment: alignment,
+      child: _ContextMenuScale(
+        progress: animation,
         scale: Tween<double>(begin: 0.92, end: 1.0).animate(scaleAnimation),
+        alignment: alignment,
         child: child,
       ),
     );
@@ -300,6 +304,127 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
           child: widget.child,
         ),
       ),
+    );
+  }
+}
+
+/// 菜单卡片弹出时的缩放：动画期间只缩放一张同分辨率快照。
+///
+/// 直接缩放实时文字会让光栅线程按每一帧的比例重建字形图集，实测 67 帧里
+/// `CreateGlyphAtlas` 出现 67 次、累计 154.9ms。这里在第一帧画完之后用
+/// `toImageSync` 取一次快照，过渡期间只对快照做缩放，落定后再换回实时子树；
+/// 实时的菜单项始终留在树里，点击区域与布局尺寸都不变。
+class _ContextMenuScale extends StatefulWidget {
+  const _ContextMenuScale({
+    required this.progress,
+    required this.scale,
+    required this.alignment,
+    required this.child,
+  });
+
+  /// 路由过渡的原始进度，用来判断动画是否仍在推进。
+  final Animation<double> progress;
+
+  /// 已经按曲线与起止值换算好的缩放比例。
+  final Animation<double> scale;
+
+  final Alignment alignment;
+  final Widget child;
+
+  @override
+  State<_ContextMenuScale> createState() => _ContextMenuScaleState();
+}
+
+class _ContextMenuScaleState extends State<_ContextMenuScale> {
+  final GlobalKey _boundaryKey = GlobalKey();
+  ui.Image? _snapshot;
+  Size? _snapshotSize;
+  bool _captureScheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scheduleCapture();
+  }
+
+  @override
+  void dispose() {
+    _snapshot?.dispose();
+    _snapshot = null;
+    super.dispose();
+  }
+
+  void _scheduleCapture() {
+    if (_captureScheduled || _snapshot != null) return;
+    _captureScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _captureScheduled = false;
+      if (!mounted || _snapshot != null) return;
+      final boundary =
+          _boundaryKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
+      if (boundary == null || !boundary.attached || !boundary.hasSize) return;
+      if (boundary.size.isEmpty) return;
+      if (boundary.debugNeedsPaint) {
+        _scheduleCapture();
+        return;
+      }
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      try {
+        final image = boundary.toImageSync(pixelRatio: dpr > 0 ? dpr : 1.0);
+        if (!mounted) {
+          image.dispose();
+          return;
+        }
+        setState(() {
+          _snapshot = image;
+          _snapshotSize = boundary.size;
+        });
+      } catch (_) {
+        // 无图形上下文或软件环境不支持同步截屏时回退实时子树缩放。
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.progress,
+      child: RepaintBoundary(key: _boundaryKey, child: widget.child),
+      builder: (context, live) {
+        final image = _snapshot;
+        final size = _snapshotSize;
+        final animating =
+            widget.progress.status == AnimationStatus.forward ||
+            widget.progress.status == AnimationStatus.reverse;
+        // 过渡落定后直接显示实时子树，文字按最终比例渲染，阴影也不再受快照边界裁切。
+        if (!animating || image == null || size == null) {
+          return Transform.scale(
+            scale: widget.scale.value,
+            alignment: widget.alignment,
+            child: live,
+          );
+        }
+        return Transform.scale(
+          scale: widget.scale.value,
+          alignment: widget.alignment,
+          child: SizedBox.fromSize(
+            size: size,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // 实时子树透明留在树里：保持布局、滚动位置与点击区域，不参与绘制。
+                Opacity(opacity: 0, child: live!),
+                RawImage(
+                  image: image,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.low,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

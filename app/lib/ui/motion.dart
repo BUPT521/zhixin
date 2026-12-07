@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoFullscreenDialogTransition, CupertinoPageTransition;
+    show CupertinoFullscreenDialogTransition;
 import 'package:flutter/physics.dart'
     show SpringDescription, SpringSimulation, Tolerance;
 import 'package:flutter/scheduler.dart';
@@ -295,18 +295,22 @@ class ZhixinPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// 安卓二级页面的路由过渡：普通进退走干脆的平推，同时保留系统的预测性返回。
+/// 安卓二级页面的路由过渡：普通进退走淡入加右移，同时保留系统的预测性返回。
 ///
-/// 手势进行中由 [PredictiveBackPageTransitionsBuilder] 跟着手指展示返回预览，
-/// 点击按钮进退页面时用横向平推替代框架自带的 450 毫秒整页淡入淡出。系统要求
-/// 减少动态效果时直接显示终态，也不注册手势监听，返回手势仍然可以退出页面。
+/// 手势进行中由 [PredictiveBackPageTransitionsBuilder] 跟着手指展示返回预览；
+/// 点击按钮或程序进退时用 [ZhixinPageTransitionsBuilder] 的淡入加右移，不再走
+/// 框架自带的整页平移：`CupertinoPageTransition` 每一帧都要给整页开透明度层并画
+/// 边缘阴影，实测记录到讨论的推入 157 帧里触发 `Canvas::saveLayer` 1158 次，
+/// 是这一场景光栅超预算帧的主要来源。系统要求减少动态效果时直接显示终态，也
+/// 不注册手势监听，返回手势仍然可以退出页面。
 class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
   const ZhixinAndroidPageTransitionsBuilder();
 
   static const _predictive = PredictiveBackPageTransitionsBuilder();
+  static const _plain = ZhixinPageTransitionsBuilder();
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 340);
+  Duration get transitionDuration => const ZhixinMotion().emphasized;
 
   @override
   Widget buildTransitions<T>(
@@ -350,6 +354,12 @@ class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     final gestureActive = route.popGestureInProgress;
+    // 手势期间预测性返回自己带跟手位移、圆角与返回预览，这一层淡入包装留在树里
+    // 但按终态取，既不改视觉，也不在手势开始那一帧换掉预测性返回的树位。
+    final plainAnimation = gestureActive ? kAlwaysCompleteAnimation : animation;
+    final plainSecondary = gestureActive
+        ? kAlwaysDismissedAnimation
+        : secondaryAnimation;
     final predictive = _predictive.buildTransitions(
       route,
       context,
@@ -357,23 +367,22 @@ class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
       gestureActive ? secondaryAnimation : kAlwaysDismissedAnimation,
       child,
     );
-    final primary = gestureActive ? kAlwaysCompleteAnimation : animation;
-    final secondary = gestureActive
-        ? kAlwaysDismissedAnimation
-        : secondaryAnimation;
     if (route.fullscreenDialog) {
       return CupertinoFullscreenDialogTransition(
-        primaryRouteAnimation: primary,
-        secondaryRouteAnimation: secondary,
+        primaryRouteAnimation: plainAnimation,
+        secondaryRouteAnimation: plainSecondary,
         linearTransition: false,
         child: predictive,
       );
     }
-    return CupertinoPageTransition(
-      primaryRouteAnimation: primary,
-      secondaryRouteAnimation: secondary,
-      linearTransition: false,
-      child: predictive,
+    // 普通推入与退出：新页淡入并右移 24 像素，旧页保持不动，没有边缘阴影与
+    // 整页二次位移需要逐帧重绘。
+    return _plain.buildTransitions(
+      route,
+      context,
+      plainAnimation,
+      plainSecondary,
+      predictive,
     );
   }
 }

@@ -710,18 +710,31 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('安卓点击推入二级页只做横向平推，不整页淡入淡出', (tester) async {
+  testWidgets('安卓点击推入二级页用淡入右移，旧页保持不动', (tester) async {
     await tester.pumpWidget(_routeApp());
+    final resting = tester.getTopLeft(find.text('打开'));
     await tester.tap(find.text('打开'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // 推入途中有横向位移，但页面不透明（不再出现整页淡入）。
+    // 推入途中新页淡入并右移；旧页不再跟着整页平移，也不再画边缘阴影。
+    // 预测性返回那一层也带淡入包装，取全部淡入祖先里是否有一层在过渡中。
+    List<double> fadeValues() => tester
+        .widgetList<FadeTransition>(
+          find.ancestor(
+            of: find.text('第二页'),
+            matching: find.byType(FadeTransition),
+          ),
+        )
+        .map((fade) => fade.opacity.value)
+        .toList();
     expect(tester.getTopLeft(find.text('第二页')).dx, greaterThan(0));
-    expect(_opacityOf(tester, find.text('第二页')), 1);
+    expect(fadeValues().any((value) => value < 1), isTrue);
+    expect(tester.getTopLeft(find.text('打开')), resting);
 
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('第二页')).dx, 0);
+    expect(fadeValues().every((value) => value == 1), isTrue);
   });
 
   testWidgets('安卓的预测性返回跟着手指预览，取消后回到原页', (tester) async {
