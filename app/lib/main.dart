@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show GestureBinding;
+import 'package:flutter/scheduler.dart' show Priority, SchedulerBinding;
 import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -26,6 +27,7 @@ import 'platform/theme_preference_store.dart';
 import 'platform/zvec_license.dart';
 import 'ui/theme.dart';
 import 'ui/theme_preference_controller.dart';
+import 'ui/zhixin_glass.dart';
 
 /// 压住第一帧的上限：超过这个时间就露出加载页，不让用户停在一张不会动的
 /// 启动图上等下去。
@@ -94,20 +96,28 @@ Future<void> main() async {
       await DiagnosticsStore(paths.filesDir).read(fallback: !kReleaseMode);
   CrashLog.reportEnabled = reporting;
 
-  void run() => runApp(
-    ZhixinApp(
-      crashLog: crashLog,
-      themeMode: appearance?.themeMode,
-      themeAccent: appearance?.themeAccent,
-      spaces: spaces,
-      spaceId: spaceId,
-      onboardingStore: onboardingStore,
-      onboardingRecord: onboarding,
-      existingUser: existingUser,
-      signedIn: opened?.signedIn ?? false,
-      telemetryEnabled: telemetry?.enabled ?? true,
-    ),
-  );
+  void run() {
+    runApp(
+      ZhixinApp(
+        crashLog: crashLog,
+        themeMode: appearance?.themeMode,
+        themeAccent: appearance?.themeAccent,
+        spaces: spaces,
+        spaceId: spaceId,
+        onboardingStore: onboardingStore,
+        onboardingRecord: onboarding,
+        existingUser: existingUser,
+        signedIn: opened?.signedIn ?? false,
+        telemetryEnabled: telemetry?.enabled ?? true,
+      ),
+    );
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      SchedulerBinding.instance.scheduleTask(
+        () => unawaited(ZhixinGlass.warmup()),
+        Priority.idle,
+      );
+    });
+  }
 
   // 没有 DSN 或用户关闭上报时，不初始化 Sentry，也不产生任何请求。
   if (_sentryDsn.isEmpty || !reporting) {

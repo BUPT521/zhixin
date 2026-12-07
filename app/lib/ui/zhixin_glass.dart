@@ -1,5 +1,6 @@
+import 'dart:collection';
 import 'dart:math' as math;
-import 'dart:ui' show ColorFilter, ImageFilter, PathFillType;
+import 'dart:ui' show ColorFilter, ImageFilter, PathFillType, PictureRecorder;
 
 import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:forui/forui.dart' as forui;
@@ -43,9 +44,13 @@ class ZhixinGlass {
     0,
   ];
 
+  static const ColorFilter _saturationColorFilter = ColorFilter.matrix(
+    _saturationMatrix,
+  );
+
   /// 静态复用的光学液态玻璃滤镜，避免滚动或重绘期间逐帧重建高斯核。
   static final ImageFilter filter = ImageFilter.compose(
-    outer: const ColorFilter.matrix(_saturationMatrix),
+    outer: _saturationColorFilter,
     inner: ImageFilter.blur(
       sigmaX: blurSigma,
       sigmaY: blurSigma,
@@ -71,19 +76,25 @@ class ZhixinGlass {
   static ImageFilter Function(BuildContext, double)?
   _noPopoverBackgroundFilter() => null;
 
-  /// 浮层展开/收起过渡期间按进度缩放模糊半径，停稳后直接返回共享静态滤镜。
+  static final List<ImageFilter?> _animatedFilters = List<ImageFilter?>.filled(
+    25,
+    null,
+  );
+
+  /// 浮层展开/收起过渡期间按档位缓存模糊半径，停稳后直接返回共享静态滤镜。
   static ImageFilter animatedFilter(double t) {
     final progress = t.clamp(0.0, 1.0);
     if (progress >= 0.999) return filter;
     final sigma = blurSigma * progress;
     if (sigma <= 0.01) {
-      return const ColorFilter.matrix(_saturationMatrix);
+      return _saturationColorFilter;
     }
-    return ImageFilter.compose(
-      outer: const ColorFilter.matrix(_saturationMatrix),
+    final bucket = (progress * 24).round().clamp(1, 23);
+    return _animatedFilters[bucket] ??= ImageFilter.compose(
+      outer: _saturationColorFilter,
       inner: ImageFilter.blur(
-        sigmaX: sigma,
-        sigmaY: sigma,
+        sigmaX: blurSigma * (bucket / 24.0),
+        sigmaY: blurSigma * (bucket / 24.0),
         tileMode: TileMode.clamp,
       ),
     );
@@ -102,41 +113,55 @@ class ZhixinGlass {
     return BackdropFilter(filter: resolved, child: child);
   }
 
+  static final LinearGradient _lightSurfaceGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      const Color(0xFFFFFFFF).withValues(alpha: 0.74),
+      const Color(0xFFF6F7FA).withValues(alpha: 0.56),
+      const Color(0xFFFFFFFF).withValues(alpha: 0.66),
+    ],
+    stops: const [0.0, 0.52, 1.0],
+  );
+
+  static final LinearGradient _darkSurfaceGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      const Color(0xFF2E2E35).withValues(alpha: 0.72),
+      const Color(0xFF19191E).withValues(alpha: 0.80),
+      const Color(0xFF24242B).withValues(alpha: 0.70),
+    ],
+    stops: const [0.0, 0.52, 1.0],
+  );
+
+  static final LinearGradient _lightHighlightGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      const Color(0xFFFFFFFF).withValues(alpha: 0.42),
+      const Color(0xFFFFFFFF).withValues(alpha: 0.0),
+    ],
+    stops: const [0.0, 0.45],
+  );
+
+  static final LinearGradient _darkHighlightGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      const Color(0xFFFFFFFF).withValues(alpha: 0.11),
+      const Color(0xFFFFFFFF).withValues(alpha: 0.0),
+    ],
+    stops: const [0.0, 0.45],
+  );
+
   /// 液态玻璃主体垂直渐变底色。
   static LinearGradient surfaceGradient({required bool light}) =>
-      LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: light
-            ? [
-                const Color(0xFFFFFFFF).withValues(alpha: 0.74),
-                const Color(0xFFF6F7FA).withValues(alpha: 0.56),
-                const Color(0xFFFFFFFF).withValues(alpha: 0.66),
-              ]
-            : [
-                const Color(0xFF2E2E35).withValues(alpha: 0.72),
-                const Color(0xFF19191E).withValues(alpha: 0.80),
-                const Color(0xFF24242B).withValues(alpha: 0.70),
-              ],
-        stops: const [0.0, 0.52, 1.0],
-      );
+      light ? _lightSurfaceGradient : _darkSurfaceGradient;
 
   /// 顶部柔和镜面高光带，增强液态玻璃的曲面纵深感。
   static LinearGradient highlightGradient({required bool light}) =>
-      LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: light
-            ? [
-                const Color(0xFFFFFFFF).withValues(alpha: 0.42),
-                const Color(0xFFFFFFFF).withValues(alpha: 0.0),
-              ]
-            : [
-                const Color(0xFFFFFFFF).withValues(alpha: 0.11),
-                const Color(0xFFFFFFFF).withValues(alpha: 0.0),
-              ],
-        stops: const [0.0, 0.45],
-      );
+      light ? _lightHighlightGradient : _darkHighlightGradient;
 
   /// 置于深色模态遮罩之上的磨砂渐变底面（用于底部弹窗与快捷菜单卡片），保证文本对比度。
   static LinearGradient frostedGradient({
@@ -177,6 +202,74 @@ class ZhixinGlass {
     );
   }
 
+  static final List<BoxShadow> _lightSubtleShadows = List.unmodifiable([
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.06),
+      blurRadius: 10,
+      offset: const Offset(0, 3),
+    ),
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.06),
+      blurRadius: 22,
+      offset: const Offset(0, 8),
+    ),
+  ]);
+
+  static final List<BoxShadow> _lightSubtleReducedShadows = List.unmodifiable([
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.07),
+      blurRadius: 10,
+      offset: const Offset(0, 3),
+    ),
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.05),
+      blurRadius: 22,
+      offset: const Offset(0, 8),
+    ),
+  ]);
+
+  static final List<BoxShadow> _lightShadows = List.unmodifiable([
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.07),
+      blurRadius: 12,
+      offset: const Offset(0, 4),
+    ),
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.08),
+      blurRadius: 28,
+      offset: const Offset(0, 10),
+    ),
+  ]);
+
+  static final List<BoxShadow> _lightReducedShadows = List.unmodifiable([
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.08),
+      blurRadius: 12,
+      offset: const Offset(0, 4),
+    ),
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.06),
+      blurRadius: 28,
+      offset: const Offset(0, 10),
+    ),
+  ]);
+
+  static final List<BoxShadow> _darkSubtleShadows = List.unmodifiable([
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.36),
+      blurRadius: 18,
+      offset: const Offset(0, 8),
+    ),
+  ]);
+
+  static final List<BoxShadow> _darkShadows = List.unmodifiable([
+    BoxShadow(
+      color: const Color(0xFF000000).withValues(alpha: 0.44),
+      blurRadius: 24,
+      offset: const Offset(0, 10),
+    ),
+  ]);
+
   /// 纯净外投影参数；配合 [ZhixinGlassShadowPainter] 挖空内部绘制，不染脏玻璃底色。
   static List<BoxShadow> outerShadows({
     required bool light,
@@ -185,43 +278,65 @@ class ZhixinGlass {
   }) {
     if (light) {
       if (subtle) {
-        return [
-          BoxShadow(
-            color: const Color(0xFF000000)
-                .withValues(alpha: reduceTransparency ? 0.07 : 0.06),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-          BoxShadow(
-            color: const Color(0xFF000000)
-                .withValues(alpha: reduceTransparency ? 0.05 : 0.06),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ];
+        return reduceTransparency
+            ? _lightSubtleReducedShadows
+            : _lightSubtleShadows;
       }
-      return [
-        BoxShadow(
-          color: const Color(0xFF000000)
-              .withValues(alpha: reduceTransparency ? 0.08 : 0.07),
-          blurRadius: 12,
-          offset: const Offset(0, 4),
-        ),
-        BoxShadow(
-          color: const Color(0xFF000000)
-              .withValues(alpha: reduceTransparency ? 0.06 : 0.08),
-          blurRadius: 28,
-          offset: const Offset(0, 10),
-        ),
-      ];
+      return reduceTransparency ? _lightReducedShadows : _lightShadows;
     }
-    return [
-      BoxShadow(
-        color: const Color(0xFF000000).withValues(alpha: subtle ? 0.36 : 0.44),
-        blurRadius: subtle ? 18 : 24,
-        offset: Offset(0, subtle ? 8 : 10),
+    return subtle ? _darkSubtleShadows : _darkShadows;
+  }
+
+  static bool _warmedUp = false;
+
+  /// 在首帧后空闲时机预热常见液态玻璃胶囊几何缓存与光栅管线，降低首次进入二级页的着色编译顿挫。
+  static Future<void> warmup() async {
+    if (_warmedUp) return;
+    _warmedUp = true;
+    const pillSize = Size(44, 44);
+    const pillRadius = BorderRadius.all(Radius.circular(999));
+    final recorder = PictureRecorder();
+    final canvas = Canvas(recorder);
+    for (final light in const [true, false]) {
+      ZhixinGlassShadowPainter(
+        borderRadius: pillRadius,
+        textDirection: TextDirection.ltr,
+        light: light,
+        reduceTransparency: false,
+        subtle: true,
+      ).paint(canvas, pillSize);
+      ZhixinGlassRimPainter(
+        borderRadius: pillRadius,
+        textDirection: TextDirection.ltr,
+        light: light,
+        reduceTransparency: false,
+        solidBorderColor: const Color(0xFFE5E5EA),
+      ).paint(canvas, pillSize);
+    }
+    canvas.saveLayer(
+      const Rect.fromLTWH(0, 0, 16, 16),
+      Paint()..imageFilter = filter,
+    );
+    canvas.drawRSuperellipse(
+      RSuperellipse.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, 16, 16),
+        const Radius.circular(8),
       ),
-    ];
+      Paint()
+        ..shader = _lightSurfaceGradient.createShader(
+          const Rect.fromLTWH(0, 0, 16, 16),
+        ),
+    );
+    canvas.restore();
+    final picture = recorder.endRecording();
+    try {
+      final image = await picture.toImage(16, 16);
+      image.dispose();
+    } catch (_) {
+      // 无图形上下文环境（如纯逻辑测试）跳过栅格预热。
+    } finally {
+      picture.dispose();
+    }
   }
 
   static ({
@@ -460,35 +575,61 @@ class ZhixinGlassShadowPainter extends CustomPainter {
   final bool reduceTransparency;
   final bool subtle;
 
+  static const int _maxCacheEntries = 64;
+  static final LinkedHashMap<
+    (Size, BorderRadius, TextDirection, bool, bool, bool),
+    _CachedShadowGeometry
+  >
+  _cache = LinkedHashMap();
+
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
-    final shadows = ZhixinGlass.outerShadows(
-      light: light,
-      reduceTransparency: reduceTransparency,
-      subtle: subtle,
+    if (size.isEmpty) return;
+    final key = (
+      size,
+      borderRadius,
+      textDirection,
+      light,
+      reduceTransparency,
+      subtle,
     );
-    var maxExtent = 0.0;
-    for (final shadow in shadows) {
-      final extent =
-          shadow.blurRadius * 2 +
-          shadow.spreadRadius.abs() +
-          math.max(shadow.offset.dx.abs(), shadow.offset.dy.abs());
-      if (extent > maxExtent) maxExtent = extent;
+    var entry = _cache.remove(key);
+    if (entry == null) {
+      final rect = Offset.zero & size;
+      final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
+      final shadows = ZhixinGlass.outerShadows(
+        light: light,
+        reduceTransparency: reduceTransparency,
+        subtle: subtle,
+      );
+      var maxExtent = 0.0;
+      for (final shadow in shadows) {
+        final extent =
+            shadow.blurRadius * 2 +
+            shadow.spreadRadius.abs() +
+            math.max(shadow.offset.dx.abs(), shadow.offset.dy.abs());
+        if (extent > maxExtent) maxExtent = extent;
+      }
+      final clipPath = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(rect.inflate(maxExtent + 8))
+        ..addRSuperellipse(rse);
+      final layers = [
+        for (final shadow in shadows)
+          (rse: rse.shift(shadow.offset), paint: shadow.toPaint()),
+      ];
+      entry = _CachedShadowGeometry(clipPath: clipPath, layers: layers);
+      if (_cache.length >= _maxCacheEntries) {
+        _cache.remove(_cache.keys.first);
+      }
     }
-    final clipPath = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(rect.inflate(maxExtent + 8))
-      ..addRSuperellipse(rse);
+    _cache[key] = entry;
 
     canvas.save();
-    canvas.clipPath(clipPath);
-
-    for (final shadow in shadows) {
-      canvas.drawRSuperellipse(rse.shift(shadow.offset), shadow.toPaint());
+    canvas.clipPath(entry.clipPath);
+    for (final layer in entry.layers) {
+      canvas.drawRSuperellipse(layer.rse, layer.paint);
     }
-
     canvas.restore();
   }
 
@@ -499,6 +640,13 @@ class ZhixinGlassShadowPainter extends CustomPainter {
       oldDelegate.light != light ||
       oldDelegate.reduceTransparency != reduceTransparency ||
       oldDelegate.subtle != subtle;
+}
+
+class _CachedShadowGeometry {
+  const _CachedShadowGeometry({required this.clipPath, required this.layers});
+
+  final Path clipPath;
+  final List<({RSuperellipse rse, Paint paint})> layers;
 }
 
 /// 外层液态玻璃切面描边：左上与顶部呈清亮折射高光，底部有柔和回弹反光。
@@ -521,42 +669,72 @@ class ZhixinGlassRimPainter extends CustomPainter {
   final Color? borderColorOverride;
   final double strokeWidth;
 
+  static const int _maxCacheEntries = 64;
+  static final LinkedHashMap<
+    (Size, BorderRadius, TextDirection, bool, bool, Color, Color?, double),
+    ({RSuperellipse rse, Paint paint})
+  >
+  _cache = LinkedHashMap();
+
+  static final LinearGradient _lightRimGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      const Color(0xFFFFFFFF).withValues(alpha: 0.94),
+      const Color(0xFF000000).withValues(alpha: 0.07),
+      const Color(0xFFFFFFFF).withValues(alpha: 0.65),
+    ],
+    stops: const [0.0, 0.52, 1.0],
+  );
+
+  static final LinearGradient _darkRimGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      const Color(0xFFFFFFFF).withValues(alpha: 0.30),
+      const Color(0xFFFFFFFF).withValues(alpha: 0.06),
+      const Color(0xFFFFFFFF).withValues(alpha: 0.16),
+    ],
+    stops: const [0.0, 0.52, 1.0],
+  );
+
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(strokeWidth / 2);
-    final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
-
-    if (reduceTransparency || borderColorOverride != null) {
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..color = borderColorOverride ?? solidBorderColor;
-      canvas.drawRSuperellipse(rse, paint);
-      return;
-    }
-
-    final gradient = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: light
-          ? [
-              const Color(0xFFFFFFFF).withValues(alpha: 0.94),
-              const Color(0xFF000000).withValues(alpha: 0.07),
-              const Color(0xFFFFFFFF).withValues(alpha: 0.65),
-            ]
-          : [
-              const Color(0xFFFFFFFF).withValues(alpha: 0.30),
-              const Color(0xFFFFFFFF).withValues(alpha: 0.06),
-              const Color(0xFFFFFFFF).withValues(alpha: 0.16),
-            ],
-      stops: const [0.0, 0.52, 1.0],
+    if (size.isEmpty) return;
+    final key = (
+      size,
+      borderRadius,
+      textDirection,
+      light,
+      reduceTransparency,
+      solidBorderColor,
+      borderColorOverride,
+      strokeWidth,
     );
-
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..shader = gradient.createShader(rect);
-    canvas.drawRSuperellipse(rse, paint);
+    var entry = _cache.remove(key);
+    if (entry == null) {
+      final rect = (Offset.zero & size).deflate(strokeWidth / 2);
+      final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
+      final Paint paint;
+      if (reduceTransparency || borderColorOverride != null) {
+        paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..color = borderColorOverride ?? solidBorderColor;
+      } else {
+        final gradient = light ? _lightRimGradient : _darkRimGradient;
+        paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..shader = gradient.createShader(rect);
+      }
+      entry = (rse: rse, paint: paint);
+      if (_cache.length >= _maxCacheEntries) {
+        _cache.remove(_cache.keys.first);
+      }
+    }
+    _cache[key] = entry;
+    canvas.drawRSuperellipse(entry.rse, entry.paint);
   }
 
   @override
