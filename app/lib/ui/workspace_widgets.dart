@@ -124,19 +124,23 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
               ),
       ),
     );
+    final hasBackdropGroup = BackdropGroup.of(context) != null;
+    final stack = header == null
+        ? body
+        : Stack(
+            children: [
+              Positioned.fill(child: body),
+              Positioned(top: 0, left: 0, right: 0, child: header),
+            ],
+          );
     return ZhixinHeaderScrollScope(
       progress: _scrollProgress,
       onSync: _syncProgress,
       child: forui.FScaffold(
         resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
-        child: header == null
-            ? body
-            : Stack(
-                children: [
-                  Positioned.fill(child: body),
-                  Positioned(top: 0, left: 0, right: 0, child: header),
-                ],
-              ),
+        child: !hasBackdropGroup && header != null
+            ? BackdropGroup(child: stack)
+            : stack,
       ),
     );
   }

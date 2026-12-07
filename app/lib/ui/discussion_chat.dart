@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
@@ -60,6 +63,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   final ScrollController _scroll = ScrollController();
   final Map<String, GlobalKey> _messageKeys = {};
   final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
+  final ValueNotifier<double> _composerClearance = ValueNotifier<double>(76.0);
 
   late final DiscussionController _controller = DiscussionController(
     onSubmitted: widget.onSubmitted,
@@ -102,7 +106,15 @@ class _DiscussionChatState extends State<DiscussionChat> {
     _controller.dispose();
     _scroll.dispose();
     _showScrollToBottom.dispose();
+    _composerClearance.dispose();
     super.dispose();
+  }
+
+  void _updateComposerClearance(double height) {
+    if (!mounted) return;
+    if ((height - _composerClearance.value).abs() > 0.5) {
+      _composerClearance.value = height;
+    }
   }
 
   bool get _isNearBottom {
@@ -350,36 +362,56 @@ class _DiscussionChatState extends State<DiscussionChat> {
                             ),
                           ),
                           Positioned(
-                            right: theme.space.page,
-                            bottom: theme.space.sm,
-                            child: ValueListenableBuilder<bool>(
-                              valueListenable: _showScrollToBottom,
-                              builder: (context, visible, _) =>
-                                  DiscussionScrollToBottomButton(
-                                    visible: visible && messages.isNotEmpty,
-                                    onPressed: _jumpToEnd,
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    right: theme.space.page,
+                                    bottom: theme.space.sm,
                                   ),
+                                  child: ValueListenableBuilder<bool>(
+                                    valueListenable: _showScrollToBottom,
+                                    builder: (context, visible, _) =>
+                                        DiscussionScrollToBottomButton(
+                                          visible:
+                                              visible && messages.isNotEmpty,
+                                          onPressed: _jumpToEnd,
+                                        ),
+                                  ),
+                                ),
+                                _ComposerHeightObserver(
+                                  onHeightChanged: _updateComposerClearance,
+                                  child: DiscussionComposer(
+                                    controller: _controller.input,
+                                    broughtSourcesCount: AppScope.of(context)
+                                        .broughtSources
+                                        .length,
+                                    pickedPhotos:
+                                        _controller.attachments.picked,
+                                    pickingPhotos:
+                                        _controller.attachments.picking,
+                                    sending: _controller.reply.sending,
+                                    conversationClosed: record?.open == false,
+                                    onClearBroughtSources: () => _controller
+                                        .clearBroughtSources(context),
+                                    onPickPhotos: () =>
+                                        _controller.attachments.choose(context),
+                                    onRemovePhoto:
+                                        _controller.attachments.removeAt,
+                                    onSend: () => _controller.send(context),
+                                    onStop: _controller.stop,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    DiscussionComposer(
-                      controller: _controller.input,
-                      broughtSourcesCount: AppScope.of(context)
-                          .broughtSources
-                          .length,
-                      pickedPhotos: _controller.attachments.picked,
-                      pickingPhotos: _controller.attachments.picking,
-                      sending: _controller.reply.sending,
-                      conversationClosed: record?.open == false,
-                      onClearBroughtSources: () =>
-                          _controller.clearBroughtSources(context),
-                      onPickPhotos: () =>
-                          _controller.attachments.choose(context),
-                      onRemovePhoto: _controller.attachments.removeAt,
-                      onSend: () => _controller.send(context),
-                      onStop: _controller.stop,
                     ),
                   ],
                 ),
@@ -482,6 +514,9 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   bool get revealAll => _c.search.open;
 
   @override
+  ValueListenable<double>? get bottomClearance => _state._composerClearance;
+
+  @override
   void openCitation(Citation citation) {
     openMaterial(
       _state.context,
@@ -514,4 +549,45 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void undoChange(AppliedChange change) =>
       _c.undoChange(_state.context, change);
+}
+
+/// 监听悬浮输入条高度变化，在帧末同步到列表底部留白，保证输入行增高时最新消息不被遮挡。
+class _ComposerHeightObserver extends SingleChildRenderObjectWidget {
+  const _ComposerHeightObserver({
+    required this.onHeightChanged,
+    required super.child,
+  });
+
+  final ValueChanged<double> onHeightChanged;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderComposerHeightObserver(onHeightChanged);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderComposerHeightObserver renderObject,
+  ) {
+    renderObject.onHeightChanged = onHeightChanged;
+  }
+}
+
+class _RenderComposerHeightObserver extends RenderProxyBox {
+  _RenderComposerHeightObserver(this.onHeightChanged);
+
+  ValueChanged<double> onHeightChanged;
+  double? _lastHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (_lastHeight == null || (height - _lastHeight!).abs() > 0.5) {
+      _lastHeight = height;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        onHeightChanged(height);
+      });
+    }
+  }
 }

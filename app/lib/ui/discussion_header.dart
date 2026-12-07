@@ -54,17 +54,14 @@ class DiscussionHeader extends StatelessWidget {
       showBack: true,
       actions: [
         if (hasMessages)
-          forui.FButton(
-            variant: forui.FButtonVariant.secondary,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: sending || answering ? null : onStartAnswering,
+          ZhixinHeaderButton(
+            label: record?.hasAttempts == true ? '继续作答' : '开始作答',
+            onPressed: sending || answering ? null : onStartAnswering,
             prefix: answering
                 ? const forui.FCircularProgress(
                     size: forui.FCircularProgressSizeVariant.sm,
                   )
                 : const Icon(FLucideIcons.notebookPen, size: 15),
-            child: Text(record?.hasAttempts == true ? '继续作答' : '开始作答'),
           ),
         if (menuItems.isNotEmpty) moreMenu(items: menuItems, label: '更多讨论操作'),
       ],

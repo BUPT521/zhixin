@@ -3,6 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
+import 'zhixin_glass.dart';
 import 'zhixin_icon_button.dart';
 import 'workspace_widgets.dart';
 
@@ -52,6 +53,7 @@ class ZhixinMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return forui.FPopoverMenu.tiles(
       control: control,
+      style: ZhixinGlass.popoverMenuStyle(context),
       semanticsLabel: semanticsLabel,
       barrierSemanticsLabel: '关闭$semanticsLabel',
       menuAnchor: menuAnchor,

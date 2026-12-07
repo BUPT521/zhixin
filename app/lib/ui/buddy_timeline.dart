@@ -124,6 +124,9 @@ abstract class BuddyTimelineAdapter {
   /// 查找打开时把整列消息都建出来，滚动定位才能拿到屏幕外那条的上下文。
   bool get revealAll => false;
 
+  /// 底部悬浮输入条占用的高度，注入滚动容器底部留白让最新消息完整露在输入条上方。
+  ValueListenable<double>? get bottomClearance => null;
+
   /// 打开引用对应的材料原文；学习页的摘要不显示引用。
   void openCitation(Citation citation) {}
 
@@ -163,29 +166,45 @@ class BuddyTimeline extends StatelessWidget {
   }
 
   Widget _scrolling(BuildContext context, List<BuddyTimelineEntry> entries) {
-    if (entries.isEmpty) {
-      return adapter.emptyState ?? const SizedBox.shrink();
+    final clearance = adapter.bottomClearance;
+    Widget buildWithClearance(double bottom) {
+      if (entries.isEmpty) {
+        final empty = adapter.emptyState ?? const SizedBox.shrink();
+        return bottom > 0
+            ? Padding(
+                padding: EdgeInsets.only(bottom: bottom),
+                child: empty,
+              )
+            : empty;
+      }
+      final space = context.zhixin.space;
+      return ListView.builder(
+        controller: adapter.controller,
+        // 倒序列表把最新一条放在偏移 0，打开长讨论时直接落在底部。
+        reverse: true,
+        // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        // 查找时要跳到屏幕外的消息：把列表整列建出来，定位键才有可用的上下文。
+        scrollCacheExtent: adapter.revealAll
+            ? const ScrollCacheExtent.pixels(_revealAllCacheExtent)
+            : null,
+        padding: EdgeInsets.fromLTRB(0, space.md, 0, space.md + bottom),
+        itemCount: entries.length + (adapter.hasOlder ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index == entries.length) return _olderFooter(context);
+          // 倒序列表的逻辑顺序与新到旧相反，按条目倒着取。
+          return BuddyTimelineEntryView(
+            adapter: adapter,
+            entry: entries[entries.length - 1 - index],
+          );
+        },
+      );
     }
-    return ListView.builder(
-      controller: adapter.controller,
-      // 倒序列表把最新一条放在偏移 0，打开长讨论时直接落在底部。
-      reverse: true,
-      // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      // 查找时要跳到屏幕外的消息：把列表整列建出来，定位键才有可用的上下文。
-      scrollCacheExtent: adapter.revealAll
-          ? const ScrollCacheExtent.pixels(_revealAllCacheExtent)
-          : null,
-      padding: EdgeInsets.symmetric(vertical: context.zhixin.space.md),
-      itemCount: entries.length + (adapter.hasOlder ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index == entries.length) return _olderFooter(context);
-        // 倒序列表的逻辑顺序与新到旧相反，按条目倒着取。
-        return BuddyTimelineEntryView(
-          adapter: adapter,
-          entry: entries[entries.length - 1 - index],
-        );
-      },
+
+    if (clearance == null) return buildWithClearance(0.0);
+    return ValueListenableBuilder<double>(
+      valueListenable: clearance,
+      builder: (context, bottom, _) => buildWithClearance(bottom),
     );
   }
 

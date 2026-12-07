@@ -193,18 +193,24 @@ void main() {
       of: find.text('日程'),
       matching: find.byType(ConstrainedBox),
     );
-    // 选中底色画在等宽的滑块上：它的宽度与位置只在切换时按新的一项重排。
+    // 静息态选中滑块使用高对比度 surfaceSelected 实色底，不启用离屏 BackdropFilter。
+    final colors = tester
+        .element(find.byType(ZhixinSegmented<String>))
+        .zhixin
+        .colors;
     final thumb = find.byWidgetPredicate(
       (widget) =>
           widget is DecoratedBox &&
           widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color != null,
+          (widget.decoration as ShapeDecoration).color ==
+              colors.surfaceSelected,
     );
+    expect(thumb, findsOneWidget);
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
 
-    // 按在未选中的一项上：只有这一项的内容放大，轨道高度、选中底色的位置
-    // 都不变，不会出现旁边一栏闪一下再退回去。
+    // 按在未选中的一项上：只有这一项的内容放大，轨道高度、选中滑块的位置
+    // 都保持不变；连续跟手模式由物理弹簧控制器驱动，不再使用 AnimatedAlign。
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('目标')),
     );
@@ -218,7 +224,14 @@ void main() {
         of: find.byType(ZhixinSegmented<String>),
         matching: find.byType(AnimatedAlign),
       ),
-      findsOneWidget,
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinSegmented<String>),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
     );
     await gesture.up();
     await tester.pumpAndSettle();
@@ -396,5 +409,115 @@ void main() {
           .height,
       ZhixinSpace.controlHeight,
     );
+  });
+
+  testWidgets('等宽分段拖动时滑块浮起成液态玻璃透镜、支持边缘回弹与文字色连续插值，高对比度下退回实色', (tester) async {
+    final selected = ValueNotifier<String>('日程');
+    addTearDown(selected.dispose);
+    Widget buildHarness({bool highContrast = false}) => MaterialApp(
+      theme: zhixinTheme,
+      home: MediaQuery(
+        data: MediaQueryData(
+          size: const Size(390, 844),
+          highContrast: highContrast,
+        ),
+        child: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 342,
+                child: ValueListenableBuilder<String>(
+                  valueListenable: selected,
+                  builder: (context, current, _) => ZhixinSegmented<String>(
+                    segments: const [
+                      ZhixinSegment(value: '日程', label: '日程'),
+                      ZhixinSegment(value: '目标', label: '目标'),
+                      ZhixinSegment(value: '统计', label: '统计'),
+                    ],
+                    selected: current,
+                    onChanged: (next) => selected.value = next,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildHarness());
+    await tester.pumpAndSettle();
+
+    final firstCenter = tester.getCenter(find.text('日程'));
+    final secondCenter = tester.getCenter(find.text('目标'));
+
+    // 从第 0 项向左越界拖动，滑块中心越过首项中心呈现橡皮筋阻力，松手回弹回第 0 项。
+    final overscrollDrag = await tester.startGesture(firstCenter);
+    await tester.pump();
+    await overscrollDrag.moveBy(const Offset(-24, 0));
+    await overscrollDrag.moveBy(const Offset(-24, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+
+    final segmentedBackdrop = find.descendant(
+      of: find.byType(ZhixinSegmented<String>),
+      matching: find.byType(BackdropFilter),
+    );
+    expect(segmentedBackdrop, findsOneWidget);
+    final overscrollThumbCenter = tester.getCenter(segmentedBackdrop).dx;
+    expect(overscrollThumbCenter, lessThan(firstCenter.dx));
+
+    final scaleTransform = tester.widget<Transform>(
+      find
+          .ancestor(of: segmentedBackdrop, matching: find.byType(Transform))
+          .first,
+    );
+    expect(scaleTransform.transform.storage[0], greaterThan(1.02));
+    expect(scaleTransform.transform.storage[5], greaterThan(1.02));
+
+    await overscrollDrag.up();
+    await tester.pumpAndSettle();
+    expect(selected.value, '日程');
+    expect(segmentedBackdrop, findsNothing);
+
+    // 拖动到第 0 项与第 1 项正中间：两项文字色随距离连续插值，既不是未选中灰也不是完整主色。
+    final midDrag = await tester.startGesture(firstCenter);
+    await tester.pump();
+    await midDrag.moveBy(const Offset(24, 0));
+    await midDrag.moveTo(Offset.lerp(firstCenter, secondCenter, 0.5)!);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    final colors = tester
+        .element(find.byType(ZhixinSegmented<String>))
+        .zhixin
+        .colors;
+    final firstColor = tester.widget<Text>(find.text('日程')).style?.color;
+    final secondColor = tester.widget<Text>(find.text('目标')).style?.color;
+    expect(firstColor, isNot(colors.onSurfaceVariant));
+    expect(firstColor, isNot(colors.onPrimaryContainer));
+    expect(secondColor, isNot(colors.onSurfaceVariant));
+    expect(secondColor, isNot(colors.onPrimaryContainer));
+
+    await midDrag.moveTo(secondCenter);
+    await tester.pump(const Duration(milliseconds: 32));
+    await midDrag.up();
+    await tester.pumpAndSettle();
+    expect(selected.value, '目标');
+
+    // 高对比度（减少透明度）时，拖动过程也不渲染 BackdropFilter。
+    await tester.pumpWidget(buildHarness(highContrast: true));
+    await tester.pumpAndSettle();
+    final hcDrag = await tester.startGesture(tester.getCenter(find.text('目标')));
+    await tester.pump();
+    await hcDrag.moveBy(const Offset(-24, 0));
+    await hcDrag.moveTo(tester.getCenter(find.text('日程')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(segmentedBackdrop, findsNothing);
+    await hcDrag.up();
+    await tester.pumpAndSettle();
+    expect(selected.value, '日程');
   });
 }

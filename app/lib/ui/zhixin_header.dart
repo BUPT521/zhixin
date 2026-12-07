@@ -1,14 +1,19 @@
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'zhixin_glass.dart';
 
-/// 标题栏左右边距从 [ZhixinSpace.page] 里收掉的宽度，等于图标按钮可点区域
-/// 与 20 的图标之间那一半留白；见 [ZhixinHeader] 的说明。
-const double _iconInset = 6;
+/// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。
+const double _headerHorizontalMargin = 20.0;
+
+/// 悬浮液态玻璃按钮组与圆形返回按钮的统一尺寸高度。
+const double _pillHeight = ZhixinSpace.controlHeight;
 
 /// 将内容区的垂直滚动折叠进度（0.0 = 位于顶部，1.0 = 已滚动收起）传递给
 /// [ZhixinHeader]，仅触发顶栏局部重绘，不重建页面内容。
@@ -43,18 +48,12 @@ class ZhixinHeaderScrollScope extends InheritedWidget {
       progress != oldWidget.progress || onSync != oldWidget.onSync;
 }
 
-/// 页面顶部的一条标题栏。
+/// 页面顶部的悬浮控制标题栏（iOS 26 Liquid Glass 风格）。
 ///
-/// 原来的页面用 AppBar，进入下一页时由它自动带返回箭头；换成 FHeader 之后
-/// 返回按钮要自己放。标签页里当根页面的用 [nested] 为 false，标题靠左；从别处
-/// 推进来的页面用默认的 nested，标题居中，需要返回时打开 [showBack]。标题栏
-/// 左侧除了返回还可以放 [prefixes]，右侧放 [actions]。
-///
-/// 当祖先挂有 [ZhixinHeaderScrollScope] 时：
-/// - 根页面（[nested] 为 false）的标题与二级页同一档（20pt），靠左呈现；随内容
-///   向上滚动时顶栏收成紧凑高度，标题移到居中；
-/// - 滚动后顶栏平滑浮现半透明毛玻璃背景与底部 0.5pt 发丝分隔线；开启系统
-///   “减少动态效果”时退回实色背景。
+/// 左侧返回按钮为独立圆形液态玻璃按钮，右侧动作按钮收进单枚圆形或成组液态玻璃
+/// 胶囊中，与底部悬浮液态玻璃胶囊首尾呼应。滚动时不绘制全宽毛玻璃横带与硬质
+/// 发丝底边线，仅在标题与状态栏后方淡入极轻的渐变羽化承接滚动内容；系统开启
+/// “高对比度”或“减少动态效果”时玻璃退回实色按钮与实色底面。
 class ZhixinHeader extends StatelessWidget {
   const ZhixinHeader({
     required this.title,
@@ -73,11 +72,6 @@ class ZhixinHeader extends StatelessWidget {
   final VoidCallback? onBack;
   final bool nested;
 
-  static const _blurSigma = 20.0;
-  static final _blurFilter = ImageFilter.blur(
-    sigmaX: _blurSigma,
-    sigmaY: _blurSigma,
-  );
   // 展开态与紧凑态同档：字号不再随滚动变化，留这个常量只为以后单独调大标题。
   static const _expandedTitleSize = 20.0;
   static const largeMinHeight = 56.0;
@@ -124,42 +118,48 @@ class ZhixinHeader extends StatelessWidget {
         ? nestedMinHeight
         : lerpDouble(largeMinHeight, compactMinHeight, progress)!;
 
-    // 标题栏里图标按钮的可点区域是 44 见方，图标居中；左右边距各收 6，图标
-    // 与标题文字离屏边是 [ZhixinSpace.page]，与下面内容的行首对齐。
+    // 顶栏外边距取 20，与底栏悬浮胶囊保持同一侧边距；根页面标题左侧自带 10px 内边距，
+    // 展开态左移 -6px 使文字左缘对齐下方内容区的 [ZhixinSpace.page]（24px）。
     final style = forui.FHeaderStyleDelta.delta(
       padding: .value(
         EdgeInsets.symmetric(
-          horizontal: theme.space.page - _iconInset,
-          vertical: nested ? 6 : lerpDouble(8, 4, progress)!,
+          horizontal: _headerHorizontalMargin,
+          vertical: nested ? 6 : lerpDouble(6, 2, progress)!,
         ),
       ),
       titleTextStyle: .value(titleStyle),
       constraints: BoxConstraints(minHeight: minHeight),
-      actionSpacing: theme.space.xs,
+      actionSpacing: theme.space.sm,
       actionStyle: .delta(
         padding: const .value(EdgeInsets.all(12)),
         iconStyle: .delta([.all(.delta(size: 20))]),
       ),
     );
+
     final leading = <Widget>[
       if (showBack)
-        _AlignWithContent(
-          child: forui.FHeaderAction.back(
+        _HeaderGlassCircle(
+          child: forui.FHeaderAction(
             key: const ValueKey('zhixin-header-back'),
+            icon: const Icon(FLucideIcons.arrowLeft),
             onPress: onBack ?? () => Navigator.maybePop(context),
             semanticsLabel: '返回',
+            semanticsTooltip: '返回',
           ),
         ),
-      for (final prefix in prefixes) _AlignWithContent(child: prefix),
+      if (prefixes.isNotEmpty) _wrapActionGroup(prefixes),
     ];
+
+    final suffixes = actions.isEmpty
+        ? const <Widget>[]
+        : [_wrapActionGroup(actions)];
+
     final header = nested
         ? forui.FHeader.nested(
             style: style,
             title: title,
             prefixes: leading,
-            suffixes: actions
-                .map((action) => _AlignWithContent(child: action))
-                .toList(),
+            suffixes: suffixes,
           )
         : forui.FHeader.nested(
             style: style,
@@ -168,61 +168,53 @@ class ZhixinHeader extends StatelessWidget {
               Alignment.center,
               progress,
             )!,
-            // FHeader.nested 内部给 title 加了左右 10px 内边距，而外层边距已收掉
-            // [_iconInset]；展开态偏移 [_iconInset - 10]（-4px）以与下方内容区
-            // 左缘 [theme.space.page] 对齐，收起居中时归零并按物理像素对齐。
             title: Transform.translate(
               offset: Offset(
                 _snapToPixel(
-                  (_iconInset - 10) * (1 - progress),
+                  (theme.space.page - (_headerHorizontalMargin + 10)) *
+                      (1 - progress),
                   MediaQuery.devicePixelRatioOf(context),
                 ),
                 0,
               ),
               child: title,
             ),
-            suffixes: actions
-                .map((action) => _AlignWithContent(child: action))
-                .toList(),
+            suffixes: suffixes,
           );
 
     final content = KeyedSubtree(
       key: const ValueKey('zhixin-header-content'),
       child: header,
     );
-    if (progress <= 0.01) {
-      return Stack(children: [content]);
-    }
 
-    final surfaceAlpha = reduceTransparency
-        ? 1.0
-        : (light ? 0.84 : 0.78) * progress;
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.colors.surface.withValues(alpha: surfaceAlpha),
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colors.outlineVariant.withValues(
-              alpha: (light ? 0.85 : 0.75) * progress,
-            ),
-            width: 0.5,
-          ),
-        ),
-      ),
-    );
-    // 模糊半径固定为常量，并与宿主 BackdropGroup 共享同一次背景采样，仅按
-    // 滚动进度淡入底色与发丝线，避免滚动区间逐帧重建高斯核以及跨越阈值时重挂标题栏子树。
-    final backdrop = reduceTransparency
-        ? surface
-        : ClipRect(
-            child: BackdropFilter.grouped(filter: _blurFilter, child: surface),
-          );
     return Stack(
       children: [
-        Positioned.fill(child: IgnorePointer(child: backdrop)),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: progress <= 0.01
+                ? const SizedBox.shrink()
+                : CustomPaint(
+                    key: const ValueKey('zhixin-header-feather'),
+                    painter: _HeaderFeatherPainter(
+                      surface: theme.colors.surface,
+                      progress: progress,
+                      light: light,
+                      reduceTransparency: reduceTransparency,
+                    ),
+                  ),
+          ),
+        ),
         content,
       ],
     );
+  }
+
+  /// 将单枚图标收成独立圆形玻璃按钮，多枚动作或文字按钮收进同一枚悬浮玻璃胶囊。
+  Widget _wrapActionGroup(List<Widget> items) {
+    if (items.length == 1 && items.first is ZhixinHeaderAction) {
+      return _HeaderGlassCircle(child: items.first);
+    }
+    return _HeaderGlassCapsule(items: items);
   }
 
   static double _snapToPixel(double value, double devicePixelRatio) =>
@@ -231,25 +223,127 @@ class ZhixinHeader extends StatelessWidget {
       : value;
 }
 
-/// 图标动作至少占 44 见方的可点区域，图标居中；标题栏两端的边距因此比页面
-/// 边距各少 [_iconInset]，图标离屏边仍是页面边距。文字按钮自己带留白，按原样
-/// 摆放不加宽。
-class _AlignWithContent extends StatelessWidget {
-  const _AlignWithContent({required this.child});
+/// 独立圆形液态玻璃按钮底座，容纳单枚图标动作或返回按钮。
+class _HeaderGlassCircle extends StatelessWidget {
+  const _HeaderGlassCircle({required this.child});
 
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    if (child is! forui.FHeaderAction) return child;
     return ConstrainedBox(
       constraints: const BoxConstraints(
-        minWidth: ZhixinSpace.controlHeight,
-        minHeight: ZhixinSpace.controlHeight,
+        minWidth: _pillHeight,
+        minHeight: _pillHeight,
       ),
-      child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      child: ZhixinLiquidGlass(
+        subtleShadow: true,
+        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      ),
     );
   }
+}
+
+/// 成组悬浮液态玻璃胶囊，将右侧多枚动作或文字动作收在同一块玻璃底座内。
+class _HeaderGlassCapsule extends StatelessWidget {
+  const _HeaderGlassCapsule({required this.items});
+
+  final List<Widget> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final multiIcon = items.length > 1;
+    final horizontalPad = multiIcon
+        ? 4.0
+        : (items.first is ZhixinHeaderButton ? 4.0 : 0.0);
+    final headerData = forui.FHeaderData.of(context);
+    final compactActionStyle = multiIcon
+        ? headerData.actionStyle.copyWith(
+            padding: const .value(
+              EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+            ),
+          )
+        : headerData.actionStyle;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        minWidth: _pillHeight,
+        minHeight: _pillHeight,
+      ),
+      child: ZhixinLiquidGlass(
+        subtleShadow: true,
+        child: forui.FHeaderData(
+          actionStyle: compactActionStyle,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  items[i],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏滚动时承接居中标题的极轻垂直渐变羽化，无硬边发丝线。
+class _HeaderFeatherPainter extends CustomPainter {
+  const _HeaderFeatherPainter({
+    required this.surface,
+    required this.progress,
+    required this.light,
+    required this.reduceTransparency,
+  });
+
+  final Color surface;
+  final double progress;
+  final bool light;
+  final bool reduceTransparency;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    if (reduceTransparency) {
+      canvas.drawRect(
+        rect,
+        Paint()..color = surface.withValues(alpha: progress.clamp(0.0, 1.0)),
+      );
+      return;
+    }
+
+    final fadeSpan = math.min(18.0, size.height * 0.4);
+    final midStop = size.height > fadeSpan
+        ? (size.height - fadeSpan) / size.height
+        : 0.5;
+    final topAlpha = (light ? 0.90 : 0.88) * progress;
+    final midAlpha = (light ? 0.76 : 0.72) * progress;
+
+    final gradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        surface.withValues(alpha: topAlpha),
+        surface.withValues(alpha: midAlpha),
+        surface.withValues(alpha: 0.0),
+      ],
+      stops: [0.0, midStop, 1.0],
+    );
+    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeaderFeatherPainter oldDelegate) =>
+      oldDelegate.surface != surface ||
+      oldDelegate.progress != progress ||
+      oldDelegate.light != light ||
+      oldDelegate.reduceTransparency != reduceTransparency;
 }
 
 /// 标题栏右侧的图标动作，读屏标签用同一句。
@@ -276,24 +370,44 @@ class ZhixinHeaderAction extends StatelessWidget {
   }
 }
 
-/// 标题栏右侧的文字动作，按钮压到标题栏能用的尺寸。
+/// 标题栏右侧的文字动作，压到可融入玻璃胶囊的胶囊尺寸与按压圆角。
 class ZhixinHeaderButton extends StatelessWidget {
   const ZhixinHeaderButton({
     required this.label,
     required this.onPressed,
+    this.prefix,
     super.key,
   });
 
   final String label;
   final VoidCallback? onPressed;
+  final Widget? prefix;
 
   @override
   Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final light = Theme.of(context).brightness == Brightness.light;
+    final pressedBg = context.reduceTransparency
+        ? theme.colors.surfaceContainerHigh
+        : (light
+              ? const Color(0xFF000000).withValues(alpha: 0.06)
+              : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
+    final pillShape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(999),
+    );
+
     return forui.FButton(
       variant: forui.FButtonVariant.ghost,
       size: forui.FButtonSizeVariant.sm,
       mainAxisSize: MainAxisSize.min,
+      prefix: prefix,
       onPress: onPressed,
+      style: forui.FButtonStyleDelta.delta(
+        decoration: .delta([
+          .base(forui.DecorationDelta.value(ShapeDecoration(shape: pillShape))),
+          .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
+        ]),
+      ),
       child: Text(label),
     );
   }

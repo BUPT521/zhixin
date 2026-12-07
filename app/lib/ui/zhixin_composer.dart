@@ -4,25 +4,30 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'voice_input_button.dart';
+import 'zhixin_glass.dart';
 import 'zhixin_icon_button.dart';
 
-/// 提问输入条的外框：卡片底色、feature 圆角与聚焦时的描边。
+/// 提问输入条的外框：支持纯色画布与悬浮液态玻璃胶囊两种表面。
 ///
-/// 首页与讨论页原先各有一份：首页用 `BoxDecoration` 的胶囊圆角、1 像素边框，
-/// 讨论页用超椭圆圆角与 0.8/1.2 像素描边。现在只留这一份，两处的外框、聚焦
-/// 反馈与内边距因此一致；输入条底面都是纯色画布，不再叠加无效的离屏毛玻璃，
-/// 避免首页滚动时每帧触发额外背景回读。来源说明与待发图片这类附加行由调用方
-/// 放进 [child] 的顶部。
+/// 首页输入条落在纯色画布中，维持现行纯色卡片（[glass] 为假），不叠加无效的
+/// 离屏毛玻璃；讨论页输入条悬浮在消息流上方（[glass] 为真），使用与底栏同源的
+/// 液态玻璃胶囊，上滑查看历史消息时内容会从输入条背后自然透出，减少透明度或
+/// 高对比度模式下退回实色卡片。来源说明与待发图片这类附加行由调用方放进
+/// [child] 的顶部。
 class ComposerFrame extends StatefulWidget {
-  const ComposerFrame({super.key, required this.child});
+  const ComposerFrame({super.key, required this.child, this.glass = false});
 
   final Widget child;
+
+  /// 为真时以悬浮液态玻璃胶囊承载输入条；为假时维持纯色卡片。
+  final bool glass;
 
   @override
   State<ComposerFrame> createState() => _ComposerFrameState();
 }
 
 class _ComposerFrameState extends State<ComposerFrame> {
+  static final BorderRadius _glassRadius = BorderRadius.circular(28);
   bool _focused = false;
 
   @override
@@ -31,33 +36,51 @@ class _ComposerFrameState extends State<ComposerFrame> {
     final colors = theme.colors;
     final light =
         forui.FTheme.of(context).colors.brightness == Brightness.light;
-    final borderColor = _focused
-        ? colors.primary
-        : colors.outlineVariant.withValues(alpha: light ? 0.9 : 0.75);
-    final panel = AnimatedContainer(
-      duration: context.motionOf(theme.motion.fast),
-      curve: theme.motion.move,
-      // 内边距让行内按钮与外框同心；聚焦只插值描边颜色与阴影，宽度固定，
-      // 输入区的位置与大小全程不变。
-      padding: EdgeInsets.all(theme.space.xs + 2),
-      decoration: ShapeDecoration(
-        color: colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: theme.radius.feature,
-          side: BorderSide(color: borderColor, width: _focused ? 1.2 : 0.8),
+    final innerPadding = EdgeInsets.all(theme.space.xs + 2);
+
+    final Widget panel;
+    if (widget.glass) {
+      final reduceTransparency = context.reduceTransparency;
+      final focusColor = _focused
+          ? colors.primary.withValues(
+              alpha: reduceTransparency ? 1.0 : (light ? 0.80 : 0.88),
+            )
+          : null;
+      panel = ZhixinLiquidGlass(
+        borderRadius: _glassRadius,
+        borderColorOverride: focusColor,
+        borderWidth: _focused ? 1.2 : 1.0,
+        child: Padding(padding: innerPadding, child: widget.child),
+      );
+    } else {
+      final borderColor = _focused
+          ? colors.primary
+          : colors.outlineVariant.withValues(alpha: light ? 0.9 : 0.75);
+      panel = AnimatedContainer(
+        duration: context.motionOf(theme.motion.fast),
+        curve: theme.motion.move,
+        // 内边距让行内按钮与外框同心；聚焦只插值描边颜色与阴影，宽度固定，
+        // 输入区的位置与大小全程不变。
+        padding: innerPadding,
+        decoration: ShapeDecoration(
+          color: colors.card,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: theme.radius.feature,
+            side: BorderSide(color: borderColor, width: _focused ? 1.2 : 0.8),
+          ),
+          shadows: light
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : const [],
         ),
-        shadows: light
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.06),
-                  blurRadius: 16,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : const [],
-      ),
-      child: widget.child,
-    );
+        child: widget.child,
+      );
+    }
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,

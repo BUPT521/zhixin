@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
+import 'zhixin_glass.dart';
 
 import 'workspace_widgets.dart';
 
@@ -118,7 +119,10 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
       barrierSemanticsLabel: '关闭${widget.semanticsLabel}',
       menuAnchor: AlignmentDirectional.topStart,
       childAnchor: AlignmentDirectional.bottomStart,
-      style: forui.FPopoverMenuStyleDelta.delta(maxWidth: widget.menuMaxWidth),
+      style: ZhixinGlass.popoverMenuStyle(
+        context,
+        maxWidth: widget.menuMaxWidth,
+      ),
       builder: (context, controller, _) => forui.FButton(
         variant: widget.active
             ? forui.FButtonVariant.secondary

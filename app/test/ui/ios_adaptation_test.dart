@@ -21,10 +21,14 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/zhixin_filter.dart';
+import 'package:zhixin/ui/zhixin_glass.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_list_actions.dart';
+import 'package:zhixin/ui/zhixin_menu.dart';
 import 'package:zhixin/ui/zhixin_sheet.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
+import 'package:zhixin/ui/zhixin_toast.dart';
 
 Widget _wrap(
   Widget child, {
@@ -327,11 +331,21 @@ void main() {
     expect(backdropScale(), closeTo(1.0, 1e-4));
   });
 
-  testWidgets('TabScaffold 滚动后顶栏浮现毛玻璃背景', (tester) async {
+  testWidgets('TabScaffold 滚动后顶栏浮现渐变羽化且动作保持独立液态玻璃按钮', (tester) async {
     await tester.pumpWidget(
       _wrap(
         TabScaffold(
-          header: const ZhixinHeader(nested: false, title: Text('现在')),
+          header: ZhixinHeader(
+            nested: false,
+            title: const Text('现在'),
+            actions: [
+              ZhixinHeaderAction(
+                icon: FLucideIcons.search,
+                tooltip: '搜索',
+                onPressed: () {},
+              ),
+            ],
+          ),
           child: ListView.builder(
             itemCount: 40,
             itemBuilder: (_, i) => SizedBox(height: 60, child: Text('第 $i 项')),
@@ -340,11 +354,19 @@ void main() {
       ),
     );
 
-    expect(find.byType(BackdropFilter), findsNothing);
+    final feather = find.byKey(const ValueKey('zhixin-header-feather'));
+    expect(feather, findsNothing);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(
+      tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter,
+      same(ZhixinGlass.filter),
+    );
 
     await tester.drag(find.byType(ListView), const Offset(0, -120));
     await tester.pumpAndSettle();
 
+    expect(feather, findsOneWidget);
+    // 滚动后只叠加无发丝线的轻量顶部渐变羽化，不再新增全宽毛玻璃横带。
     expect(find.byType(BackdropFilter), findsOneWidget);
   });
 
@@ -504,31 +526,35 @@ void main() {
       ),
     );
 
-    // 内部嵌套滚动不应驱动顶栏毛玻璃。
+    final feather = find.byKey(const ValueKey('zhixin-header-feather'));
+
+    // 内部嵌套滚动不应驱动顶栏渐变羽化。
     await tester.drag(find.text('内部输入区'), const Offset(0, -100));
     await tester.pumpAndSettle();
+    expect(feather, findsNothing);
     expect(find.byType(BackdropFilter), findsNothing);
 
     final initialLeft = tester.getTopLeft(find.text('现在')).dx;
 
-    // 主列表滚动后顶栏收起，标题居中并浮现毛玻璃。
+    // 主列表滚动后顶栏收起，标题居中并浮现渐变羽化，不画全宽毛玻璃。
     await tester.drag(find.byType(ListView), const Offset(0, -120));
     await tester.pumpAndSettle();
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(feather, findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
     final collapsedCenter = tester.getCenter(find.text('现在')).dx;
     expect(collapsedCenter, greaterThan(initialLeft));
 
     // 重置后恢复顶部展开状态。
     await tester.tap(find.text('第 5 项'));
     await tester.pumpAndSettle();
-    expect(find.byType(BackdropFilter), findsNothing);
+    expect(feather, findsNothing);
 
     // 同步到非零滚动偏移时平滑进入收起态。
     final targetContext = tester.element(find.text('第 5 项'));
     ZhixinHeaderScrollScope.sync(targetContext, 80.0);
     await tester.pump();
     await tester.pumpAndSettle();
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(feather, findsOneWidget);
   });
 
   testWidgets('showImagePreview 使用 PageRoute 承载 Hero 大图预览', (tester) async {
@@ -803,7 +829,22 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         TabScaffold(
-          header: const ZhixinHeader(nested: false, title: Text('现在')),
+          header: ZhixinHeader(
+            nested: false,
+            title: const Text('现在'),
+            actions: [
+              ZhixinHeaderAction(
+                icon: FLucideIcons.search,
+                tooltip: '搜索',
+                onPressed: () {},
+              ),
+              ZhixinHeaderAction(
+                icon: FLucideIcons.settings,
+                tooltip: '设置',
+                onPressed: () {},
+              ),
+            ],
+          ),
           child: ListView.builder(
             itemCount: 40,
             itemBuilder: (_, i) => SizedBox(height: 60, child: Text('第 $i 项')),
@@ -821,12 +862,18 @@ void main() {
       find.byKey(const ValueKey('zhixin-header-content')),
     );
     expect(headerElementMid, same(headerElementBefore));
+    expect(find.byKey(const ValueKey('zhixin-header-feather')), findsOneWidget);
     final filterMid = tester
         .widget<BackdropFilter>(find.byType(BackdropFilter))
         .filter;
+    expect(filterMid, same(ZhixinGlass.filter));
 
     await tester.drag(find.byType(ListView), const Offset(0, -60));
     await tester.pumpAndSettle();
+    final headerElementEnd = tester.element(
+      find.byKey(const ValueKey('zhixin-header-content')),
+    );
+    expect(headerElementEnd, same(headerElementBefore));
     final filterEnd = tester
         .widget<BackdropFilter>(find.byType(BackdropFilter))
         .filter;
@@ -1270,5 +1317,230 @@ void main() {
     await tester.pumpWidget(buildStack(0));
     await tester.pumpAndSettle();
     expect(seenKey, hostKey);
+  });
+
+  testWidgets('ZhixinHeader 渲染独立圆形返回与成组动作胶囊并在高对比度下退回实色', (tester) async {
+    Widget buildHeader({bool highContrast = false}) => _wrap(
+      highContrast: highContrast,
+      DetailScaffold(
+        header: ZhixinHeader(
+          showBack: true,
+          onBack: () {},
+          title: const Text('详情'),
+          actions: [
+            ZhixinHeaderAction(
+              icon: FLucideIcons.search,
+              tooltip: '搜索',
+              onPressed: () {},
+            ),
+            ZhixinHeaderAction(
+              icon: FLucideIcons.ellipsis,
+              tooltip: '更多',
+              onPressed: () {},
+            ),
+          ],
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+
+    await tester.pumpWidget(buildHeader());
+    final glasses = find.descendant(
+      of: find.byType(ZhixinHeader),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    // 左侧独立圆形返回 + 右侧成组动作共用一枚胶囊：共 2 块玻璃。
+    expect(glasses, findsNWidgets(2));
+    expect(find.byType(BackdropFilter), findsNWidgets(2));
+
+    final backCircle = find.ancestor(
+      of: find.byKey(const ValueKey('zhixin-header-back')),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    expect(tester.getSize(backCircle), const Size(44, 44));
+
+    await tester.pumpWidget(buildHeader(highContrast: true));
+    expect(glasses, findsNWidgets(2));
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('showToast 与 showActionToast 使用悬浮液态玻璃胶囊并保持 48 高，高对比度下退回实色', (
+    tester,
+  ) async {
+    var undone = false;
+    late BuildContext captured;
+
+    Widget buildHost({bool highContrast = false}) => _wrap(
+      highContrast: highContrast,
+      forui.FToaster(
+        style: zhixinToasterStyle,
+        child: Builder(
+          builder: (context) {
+            captured = context;
+            return const SizedBox.expand();
+          },
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildHost());
+
+    showToast(captured, '已保存');
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final toastGlass = find.ancestor(
+      of: find.byType(forui.FToast),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    expect(toastGlass, findsOneWidget);
+    expect(
+      find.descendant(of: toastGlass, matching: find.byType(BackdropFilter)),
+      findsOneWidget,
+    );
+    expect(tester.getSize(toastGlass).height, 48);
+
+    showActionToast(
+      captured,
+      '已忽略',
+      label: '撤销',
+      onPressed: () => undone = true,
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final actionGlass = find.ancestor(
+      of: find.text('已忽略'),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    expect(tester.getSize(actionGlass).height, 48);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(undone, isTrue);
+
+    await tester.pumpWidget(buildHost(highContrast: true));
+    showToast(captured, '高对比度提示');
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('高对比度提示'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('ZhixinMenu 与 ZhixinFilterMenu 浮层使用液态玻璃且高对比度下退回实色', (
+    tester,
+  ) async {
+    Future<void> pumpMenuHost({bool highContrast = false}) => tester.pumpWidget(
+      _wrap(
+        highContrast: highContrast,
+        Row(
+          children: [
+            moreMenu(
+              items: [
+                ZhixinMenuItem(label: '编辑', onSelected: () {}),
+                ZhixinMenuItem(label: '删除', onSelected: () {}),
+              ],
+            ),
+            ZhixinFilterMenu<String>(
+              semanticsLabel: '按范围筛选',
+              label: '范围',
+              valueLabel: '全部',
+              icon: FLucideIcons.listFilter,
+              sections: const [
+                ZhixinFilterSection(
+                  options: [ZhixinFilterOption(value: 'all', label: '全部')],
+                ),
+              ],
+              isSelected: (v) => v == 'all',
+              onSelected: (_) {},
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await pumpMenuHost();
+    await tester.tap(find.bySemanticsLabel('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('范围：全部'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await pumpMenuHost(highContrast: true);
+    await tester.tap(find.text('范围：全部'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('讨论页悬浮输入胶囊启用液态玻璃且消息流可从背后滚过，首页维持纯色卡片', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        highContrast: false,
+        Column(
+          children: [
+            const ComposerFrame(child: Text('首页输入')),
+            Expanded(
+              child: BackdropGroup(
+                child: Stack(
+                  children: [
+                    ListView.builder(
+                      itemCount: 30,
+                      itemBuilder: (_, i) =>
+                          SizedBox(height: 56, child: Text('消息 $i')),
+                    ),
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ComposerFrame(glass: true, child: Text('讨论输入')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('首页输入'),
+          matching: find.byType(ComposerFrame),
+        ),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
+
+    final discussionFrame = find.ancestor(
+      of: find.text('讨论输入'),
+      matching: find.byType(ComposerFrame),
+    );
+    expect(
+      find.descendant(
+        of: discussionFrame,
+        matching: find.byType(ZhixinLiquidGlass),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: discussionFrame,
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.drag(find.byType(ListView), const Offset(0, -180));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }

@@ -98,10 +98,12 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
     hapticFeedback: base.hapticFeedback,
     touch: true,
   );
+  final toaster = _toasterStyle(colors, typography, style);
   return forui.FThemeData(
     colors: colors,
     typography: typography,
     style: style,
+    toasterStyle: toaster,
     cardStyle:
         forui.FCardStyle.inherit(
           colors: colors,
@@ -482,6 +484,53 @@ forui.FTileStyleDelta _tilePressFeedback(Color background) => .delta(
 
 /// 底栏：不靠字重与胶囊区分选中，只改颜色：选中为主色，其余为次要文字色。
 /// 容器描边由 Forui 的 border 给出，与卡片、列表项同一档。
+forui.FToasterStyle _toasterStyle(
+  forui.FColors colors,
+  forui.FTypography typography,
+  forui.FStyle style,
+) {
+  final base = forui.FToasterStyle.inherit(
+    colors: colors,
+    typography: typography,
+    style: style,
+    touch: true,
+  );
+  final pillShape = RoundedSuperellipseBorder(
+    side: BorderSide(color: colors.border, width: style.borderWidth),
+    borderRadius: BorderRadius.circular(999),
+  );
+  final primaryToast = base.toastStyles.primary.copyWith(
+    decoration: forui.DecorationDelta.value(
+      ShapeDecoration(shape: pillShape, color: colors.card),
+    ),
+  );
+  final destructiveToast = base.toastStyles.destructive.copyWith(
+    decoration: forui.DecorationDelta.value(
+      ShapeDecoration(shape: pillShape, color: colors.card),
+    ),
+  );
+  return base.copyWith(
+    toastAlignment: forui.FToastAlignment.bottomCenter,
+    padding: const .value(
+      EdgeInsets.fromLTRB(
+        ZhixinSpace.pageInset,
+        15,
+        ZhixinSpace.pageInset,
+        114,
+      ),
+    ),
+    toastStyles: forui.FToastStyles(
+      forui.FVariants.from(
+        primaryToast,
+        variants: {
+          [forui.FToastVariant.primary]: const .delta(),
+          [forui.FToastVariant.destructive]: destructiveToast,
+        },
+      ),
+    ),
+  );
+}
+
 forui.FBottomNavigationBarStyle _navigationBarStyle(
   forui.FColors colors,
   forui.FTypography typography,

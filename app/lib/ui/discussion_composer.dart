@@ -7,10 +7,8 @@ import 'capture_entry.dart';
 import 'theme.dart';
 import 'zhixin_composer.dart';
 
-/// 讨论页底部输入条：共用输入框外框，来源说明与待发图片在输入行上方展开。
-///
-/// 发送与停止生成集中在右侧主按钮上；外框、聚焦反馈与内边距由
-/// [ComposerFrame] 提供，与首页输入条一致。
+/// 讨论页底部悬浮输入条：采用液态玻璃胶囊承载输入框，来源说明与待发图片在
+/// 输入行上方展开，下方聊天消息流上滑时可从输入条背后透出。
 class DiscussionComposer extends StatelessWidget {
   const DiscussionComposer({
     super.key,
@@ -45,14 +43,18 @@ class DiscussionComposer extends StatelessWidget {
     final colors = theme.colors;
     final hasSources = broughtSourcesCount > 0;
     final hasPhotos = pickedPhotos.isNotEmpty;
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
     return SafeArea(
       top: false,
       child: Padding(
-        padding: theme.space.pageInsets(
-          top: theme.space.xs,
-          bottom: theme.space.sm,
+        padding: EdgeInsets.fromLTRB(
+          theme.space.page,
+          theme.space.xs,
+          theme.space.page,
+          bottomSafe > 0 ? 6.0 : theme.space.sm,
         ),
         child: ComposerFrame(
+          glass: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

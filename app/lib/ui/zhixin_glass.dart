@@ -1,0 +1,831 @@
+import 'dart:math' as math;
+import 'dart:ui' show ColorFilter, ImageFilter, PathFillType;
+
+import 'package:flutter/physics.dart' show SpringSimulation;
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
+
+import 'haptics.dart';
+import 'theme.dart';
+
+/// 悬浮控制层的 Apple Liquid Glass 材质令牌与基础原语。
+///
+/// 玻璃材质仅用于悬浮在内容之上的控制层（底栏胶囊、顶栏悬浮按钮组、
+/// 短提示、弹出菜单与讨论页输入胶囊），内容卡片与正文区保持纯白/纯黑
+/// 高对比度。系统开启“减少动态效果”或“高对比度”时自动退回不透明实色表面。
+class ZhixinGlass {
+  const ZhixinGlass._();
+
+  /// 背景毛玻璃高斯模糊半径。
+  static const double blurSigma = 24.0;
+
+  /// 轻微提升穿透玻璃的背景饱和度（1.16x），还原液态玻璃的光学通透感。
+  static const List<double> _saturationMatrix = <double>[
+    1.1259,
+    -0.1144,
+    -0.0115,
+    0,
+    0,
+    -0.0341,
+    1.0456,
+    -0.0115,
+    0,
+    0,
+    -0.0341,
+    -0.1144,
+    1.1485,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+
+  /// 静态复用的光学液态玻璃滤镜，避免滚动或重绘期间逐帧重建高斯核。
+  static final ImageFilter filter = ImageFilter.compose(
+    outer: const ColorFilter.matrix(_saturationMatrix),
+    inner: ImageFilter.blur(
+      sigmaX: blurSigma,
+      sigmaY: blurSigma,
+      tileMode: TileMode.clamp,
+    ),
+  );
+
+  /// 浮层展开/收起过渡期间按进度缩放模糊半径，停稳后直接返回共享静态滤镜。
+  static ImageFilter animatedFilter(double t) {
+    final progress = t.clamp(0.0, 1.0);
+    if (progress >= 0.999) return filter;
+    final sigma = blurSigma * progress;
+    if (sigma <= 0.01) {
+      return const ColorFilter.matrix(_saturationMatrix);
+    }
+    return ImageFilter.compose(
+      outer: const ColorFilter.matrix(_saturationMatrix),
+      inner: ImageFilter.blur(
+        sigmaX: sigma,
+        sigmaY: sigma,
+        tileMode: TileMode.clamp,
+      ),
+    );
+  }
+
+  /// 在祖先存在 [BackdropGroup] 时共享背景采样，否则使用独立 [BackdropFilter]。
+  static Widget backdropFilter(BuildContext context, {required Widget child}) {
+    if (BackdropGroup.of(context) != null) {
+      return BackdropFilter.grouped(filter: filter, child: child);
+    }
+    return BackdropFilter(filter: filter, child: child);
+  }
+
+  /// 液态玻璃主体垂直渐变底色。
+  static LinearGradient surfaceGradient({required bool light}) =>
+      LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: light
+            ? [
+                const Color(0xFFFFFFFF).withValues(alpha: 0.74),
+                const Color(0xFFF6F7FA).withValues(alpha: 0.56),
+                const Color(0xFFFFFFFF).withValues(alpha: 0.66),
+              ]
+            : [
+                const Color(0xFF2E2E35).withValues(alpha: 0.72),
+                const Color(0xFF19191E).withValues(alpha: 0.80),
+                const Color(0xFF24242B).withValues(alpha: 0.70),
+              ],
+        stops: const [0.0, 0.52, 1.0],
+      );
+
+  /// 顶部柔和镜面高光带，增强液态玻璃的曲面纵深感。
+  static LinearGradient highlightGradient({required bool light}) =>
+      LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: light
+            ? [
+                const Color(0xFFFFFFFF).withValues(alpha: 0.42),
+                const Color(0xFFFFFFFF).withValues(alpha: 0.0),
+              ]
+            : [
+                const Color(0xFFFFFFFF).withValues(alpha: 0.11),
+                const Color(0xFFFFFFFF).withValues(alpha: 0.0),
+              ],
+        stops: const [0.0, 0.45],
+      );
+
+  /// 纯净外投影参数；配合 [ZhixinGlassShadowPainter] 挖空内部绘制，不染脏玻璃底色。
+  static List<BoxShadow> outerShadows({
+    required bool light,
+    required bool reduceTransparency,
+    bool subtle = false,
+  }) {
+    if (light) {
+      if (subtle) {
+        return [
+          BoxShadow(
+            color: const Color(0xFF000000)
+                .withValues(alpha: reduceTransparency ? 0.07 : 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+          BoxShadow(
+            color: const Color(0xFF000000)
+                .withValues(alpha: reduceTransparency ? 0.05 : 0.06),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ];
+      }
+      return [
+        BoxShadow(
+          color: const Color(0xFF000000)
+              .withValues(alpha: reduceTransparency ? 0.08 : 0.07),
+          blurRadius: 12,
+          offset: const Offset(0, 4),
+        ),
+        BoxShadow(
+          color: const Color(0xFF000000)
+              .withValues(alpha: reduceTransparency ? 0.06 : 0.08),
+          blurRadius: 28,
+          offset: const Offset(0, 10),
+        ),
+      ];
+    }
+    return [
+      BoxShadow(
+        color: const Color(0xFF000000).withValues(alpha: subtle ? 0.36 : 0.44),
+        blurRadius: subtle ? 18 : 24,
+        offset: Offset(0, subtle ? 8 : 10),
+      ),
+    ];
+  }
+
+  /// 为 [forui.FPopoverMenu] 生成液态玻璃浮层样式，高对比度/减少透明度时退回实色卡片。
+  static forui.FPopoverMenuStyle popoverMenuStyle(
+    BuildContext context, {
+    double? maxWidth,
+  }) {
+    final theme = context.zhixin;
+    final fTheme = forui.FTheme.of(context);
+    final light = fTheme.colors.brightness == Brightness.light;
+    final reduceTransparency = context.reduceTransparency;
+    final base = fTheme.popoverMenuStyle;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
+    final radius = theme.radius.feature;
+    final tileRadius = BorderRadius.circular(12);
+
+    final dividerColor = theme.colors.outlineVariant.withValues(
+      alpha: reduceTransparency ? 1.0 : (light ? 0.55 : 0.45),
+    );
+    final pressedBg = reduceTransparency
+        ? theme.colors.surfaceContainerHigh
+        : (light
+              ? const Color(0xFF000000).withValues(alpha: 0.06)
+              : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
+    final focusedBg = theme.colors.primary.withValues(
+      alpha: light ? 0.10 : 0.18,
+    );
+
+    return base.copyWith(
+      maxWidth: maxWidth ?? base.maxWidth,
+      decoration: forui.DecorationDelta.value(
+        ZhixinGlassDecoration(
+          cardColor: theme.colors.card,
+          solidBorderColor: theme.colors.outlineVariant,
+          light: light,
+          reduceTransparency: reduceTransparency,
+          borderRadius: radius,
+          subtleShadow: true,
+        ),
+      ),
+      backgroundFilter: reduceTransparency
+          ? () => null
+          : () =>
+                (_, animation) => animatedFilter(animation),
+      tileGroupStyle: forui.FTileGroupStyleDelta.delta(
+        decoration: forui.DecorationDelta.value(
+          ShapeDecoration(
+            shape: RoundedSuperellipseBorder(borderRadius: radius),
+          ),
+        ),
+        dividerColor: forui.FVariants.all(dividerColor),
+        dividerWidth: hairline,
+        tileStyles: .delta([
+          .all(
+            .delta(
+              backgroundColor: forui.FVariants.all(Colors.transparent),
+              contentDecoration: .delta([
+                .base(
+                  forui.DecorationDelta.value(
+                    ShapeDecoration(
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: tileRadius,
+                      ),
+                      color: Colors.transparent,
+                    ),
+                  ),
+                ),
+                .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
+                .exact({.focused}, .shapeDelta(color: focusedBg)),
+                .exact({
+                  .disabled,
+                }, const .shapeDelta(color: Colors.transparent)),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 悬浮液态玻璃容器：负责纯净外投影、背景毛玻璃采样、半透明渐变底面、顶部镜面高光
+/// 以及 1px 切面渐变高光描边；系统减少透明度或高对比度时自动退回实色卡片。
+class ZhixinLiquidGlass extends StatelessWidget {
+  const ZhixinLiquidGlass({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
+    this.borderColorOverride,
+    this.borderWidth = 1.0,
+    this.subtleShadow = false,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+  final Color? borderColorOverride;
+  final double borderWidth;
+  final bool subtleShadow;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final light =
+        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final reduceTransparency = context.reduceTransparency;
+    final direction = Directionality.of(context);
+
+    final baseDecoration = reduceTransparency
+        ? BoxDecoration(color: theme.colors.card, borderRadius: borderRadius)
+        : BoxDecoration(
+            borderRadius: borderRadius,
+            gradient: ZhixinGlass.surfaceGradient(light: light),
+          );
+
+    final interior = DecoratedBox(
+      decoration: baseDecoration,
+      child: Stack(
+        children: [
+          if (!reduceTransparency)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: borderRadius,
+                    gradient: ZhixinGlass.highlightGradient(light: light),
+                  ),
+                ),
+              ),
+            ),
+          child,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: ZhixinGlassRimPainter(
+                  borderRadius: borderRadius,
+                  textDirection: direction,
+                  light: light,
+                  reduceTransparency: reduceTransparency,
+                  solidBorderColor:
+                      borderColorOverride ?? theme.colors.outlineVariant,
+                  borderColorOverride: borderColorOverride,
+                  strokeWidth: borderWidth,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return CustomPaint(
+      painter: ZhixinGlassShadowPainter(
+        borderRadius: borderRadius,
+        textDirection: direction,
+        light: light,
+        reduceTransparency: reduceTransparency,
+        subtle: subtleShadow,
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: reduceTransparency
+            ? interior
+            : ZhixinGlass.backdropFilter(context, child: interior),
+      ),
+    );
+  }
+}
+
+/// 纯净外投影画笔：挖空容器内部，只在外围绘制柔和多层悬浮阴影。
+class ZhixinGlassShadowPainter extends CustomPainter {
+  const ZhixinGlassShadowPainter({
+    required this.borderRadius,
+    required this.textDirection,
+    required this.light,
+    required this.reduceTransparency,
+    this.subtle = false,
+  });
+
+  final BorderRadius borderRadius;
+  final TextDirection textDirection;
+  final bool light;
+  final bool reduceTransparency;
+  final bool subtle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = borderRadius
+        .resolve(textDirection)
+        .toRRect(rect)
+        .scaleRadii();
+    final clipPath = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(48))
+      ..addRRect(rrect);
+
+    canvas.save();
+    canvas.clipPath(clipPath);
+
+    final shadows = ZhixinGlass.outerShadows(
+      light: light,
+      reduceTransparency: reduceTransparency,
+      subtle: subtle,
+    );
+    for (final shadow in shadows) {
+      canvas.drawRRect(rrect.shift(shadow.offset), shadow.toPaint());
+    }
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant ZhixinGlassShadowPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.light != light ||
+      oldDelegate.reduceTransparency != reduceTransparency ||
+      oldDelegate.subtle != subtle;
+}
+
+/// 外层液态玻璃切面描边：左上与顶部呈清亮折射高光，底部有柔和回弹反光。
+class ZhixinGlassRimPainter extends CustomPainter {
+  const ZhixinGlassRimPainter({
+    required this.borderRadius,
+    required this.textDirection,
+    required this.light,
+    required this.reduceTransparency,
+    required this.solidBorderColor,
+    this.borderColorOverride,
+    this.strokeWidth = 1.0,
+  });
+
+  final BorderRadius borderRadius;
+  final TextDirection textDirection;
+  final bool light;
+  final bool reduceTransparency;
+  final Color solidBorderColor;
+  final Color? borderColorOverride;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(strokeWidth / 2);
+    final rrect = borderRadius
+        .resolve(textDirection)
+        .toRRect(rect)
+        .scaleRadii();
+
+    if (reduceTransparency || borderColorOverride != null) {
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..color = borderColorOverride ?? solidBorderColor;
+      canvas.drawRRect(rrect, paint);
+      return;
+    }
+
+    final gradient = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: light
+          ? [
+              const Color(0xFFFFFFFF).withValues(alpha: 0.94),
+              const Color(0xFF000000).withValues(alpha: 0.07),
+              const Color(0xFFFFFFFF).withValues(alpha: 0.65),
+            ]
+          : [
+              const Color(0xFFFFFFFF).withValues(alpha: 0.30),
+              const Color(0xFFFFFFFF).withValues(alpha: 0.06),
+              const Color(0xFFFFFFFF).withValues(alpha: 0.16),
+            ],
+      stops: const [0.0, 0.52, 1.0],
+    );
+
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..shader = gradient.createShader(rect);
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant ZhixinGlassRimPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.light != light ||
+      oldDelegate.reduceTransparency != reduceTransparency ||
+      oldDelegate.solidBorderColor != solidBorderColor ||
+      oldDelegate.borderColorOverride != borderColorOverride ||
+      oldDelegate.strokeWidth != strokeWidth;
+}
+
+/// 供 [forui.FPopover] 等只接受 [Decoration] 的容器使用的液态玻璃装饰。
+class ZhixinGlassDecoration extends Decoration {
+  const ZhixinGlassDecoration({
+    required this.cardColor,
+    required this.solidBorderColor,
+    required this.light,
+    required this.reduceTransparency,
+    required this.borderRadius,
+    this.subtleShadow = false,
+  });
+
+  final Color cardColor;
+  final Color solidBorderColor;
+  final bool light;
+  final bool reduceTransparency;
+  final BorderRadius borderRadius;
+  final bool subtleShadow;
+
+  @override
+  Path getClipPath(Rect rect, TextDirection textDirection) {
+    final rrect = borderRadius
+        .resolve(textDirection)
+        .toRRect(rect)
+        .scaleRadii();
+    return Path()..addRRect(rrect.deflate(0.5));
+  }
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _ZhixinGlassBoxPainter(this);
+
+  @override
+  Decoration? lerpFrom(Decoration? a, double t) {
+    if (a is ZhixinGlassDecoration) {
+      return ZhixinGlassDecoration(
+        cardColor: Color.lerp(a.cardColor, cardColor, t) ?? cardColor,
+        solidBorderColor:
+            Color.lerp(a.solidBorderColor, solidBorderColor, t) ??
+            solidBorderColor,
+        light: t < 0.5 ? a.light : light,
+        reduceTransparency: t < 0.5 ? a.reduceTransparency : reduceTransparency,
+        borderRadius:
+            BorderRadius.lerp(a.borderRadius, borderRadius, t) ?? borderRadius,
+        subtleShadow: t < 0.5 ? a.subtleShadow : subtleShadow,
+      );
+    }
+    return super.lerpFrom(a, t);
+  }
+
+  @override
+  Decoration? lerpTo(Decoration? b, double t) {
+    if (b is ZhixinGlassDecoration) return b.lerpFrom(this, t);
+    return super.lerpTo(b, t);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ZhixinGlassDecoration &&
+          cardColor == other.cardColor &&
+          solidBorderColor == other.solidBorderColor &&
+          light == other.light &&
+          reduceTransparency == other.reduceTransparency &&
+          borderRadius == other.borderRadius &&
+          subtleShadow == other.subtleShadow);
+
+  @override
+  int get hashCode => Object.hash(
+    cardColor,
+    solidBorderColor,
+    light,
+    reduceTransparency,
+    borderRadius,
+    subtleShadow,
+  );
+}
+
+class _ZhixinGlassBoxPainter extends BoxPainter {
+  const _ZhixinGlassBoxPainter(this.decoration);
+
+  final ZhixinGlassDecoration decoration;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size;
+    if (size == null || size.isEmpty) return;
+    final rect = offset & size;
+    final direction = configuration.textDirection ?? TextDirection.ltr;
+    final rrect = decoration.borderRadius
+        .resolve(direction)
+        .toRRect(rect)
+        .scaleRadii();
+
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    ZhixinGlassShadowPainter(
+      borderRadius: decoration.borderRadius,
+      textDirection: direction,
+      light: decoration.light,
+      reduceTransparency: decoration.reduceTransparency,
+      subtle: decoration.subtleShadow,
+    ).paint(canvas, size);
+    canvas.restore();
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+    if (decoration.reduceTransparency) {
+      canvas.drawRect(rect, Paint()..color = decoration.cardColor);
+    } else {
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = ZhixinGlass.surfaceGradient(light: decoration.light)
+              .createShader(rect),
+      );
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = ZhixinGlass.highlightGradient(light: decoration.light)
+              .createShader(rect),
+      );
+    }
+    canvas.restore();
+
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    ZhixinGlassRimPainter(
+      borderRadius: decoration.borderRadius,
+      textDirection: direction,
+      light: decoration.light,
+      reduceTransparency: decoration.reduceTransparency,
+      solidBorderColor: decoration.solidBorderColor,
+    ).paint(canvas, size);
+    canvas.restore();
+  }
+}
+
+/// 等宽液态滑块物理引擎，由悬浮底栏与页内分段控件共用。
+///
+/// 管理连续槽位坐标（含临界阻尼弹簧落位与松手速度延续）、拖动浮起放大进度、
+/// 横向速度拉伸因子与边缘橡皮筋阻尼。
+class ZhixinSlotSliderController {
+  ZhixinSlotSliderController({
+    required TickerProvider vsync,
+    required int initialIndex,
+    required this.countProvider,
+    required this.indexProvider,
+    required this.contextProvider,
+    required this.onChange,
+    this.overscrollLimit = 0.18,
+    this.maxOverscrollPx,
+    this.flingVelocity = 260.0,
+    this.onDragStateChanged,
+  }) : _position = AnimationController.unbounded(
+         vsync: vsync,
+         value: initialIndex.toDouble(),
+       ),
+       _lift = AnimationController(
+         vsync: vsync,
+         duration: const Duration(milliseconds: 180),
+         reverseDuration: const Duration(milliseconds: 220),
+         value: 0.0,
+       ),
+       _lastHapticSlot = initialIndex;
+
+  final int Function() countProvider;
+  final int Function() indexProvider;
+  final BuildContext Function() contextProvider;
+  final ValueChanged<int> onChange;
+  final VoidCallback? onDragStateChanged;
+
+  final double overscrollLimit;
+  final double? maxOverscrollPx;
+  final double flingVelocity;
+
+  final AnimationController _position;
+  final AnimationController _lift;
+
+  double _stretch = 0.0;
+  bool _dragging = false;
+  int _dragStartSlot = 0;
+  double _grabOffset = 0.0;
+  int _lastHapticSlot = 0;
+  double? _animatingTarget;
+  bool _disposed = false;
+
+  Animation<double> get position => _position;
+  Animation<double> get lift => _lift;
+  double get stretch => _stretch;
+  bool get dragging => _dragging;
+
+  void syncIndex(int newIndex, int oldIndex) {
+    final maxSlot = math.max(0, countProvider() - 1).toDouble();
+    if (!_dragging && newIndex != oldIndex) {
+      final target = newIndex.toDouble();
+      if (!(_position.isAnimating && _animatingTarget == target)) {
+        _animateToSlot(target);
+      }
+    } else if (_position.value > maxSlot) {
+      _position.value = maxSlot;
+    }
+  }
+
+  void _animateToSlot(double target, {double velocitySlotsPerSecond = 0.0}) {
+    _animatingTarget = target;
+    final context = contextProvider();
+    final duration = context.motionOf(const ZhixinMotion().spring);
+    if (duration == Duration.zero) {
+      _position.value = target;
+      return;
+    }
+    final simulation = SpringSimulation(
+      const ZhixinMotion().springSnappyDescription,
+      _position.value,
+      target,
+      velocitySlotsPerSecond.clamp(-14.0, 14.0),
+    );
+    _position.animateWith(simulation);
+  }
+
+  void _setLift(bool active) {
+    final reduce = contextProvider().reduceMotion;
+    if (reduce) {
+      _lift.value = active ? 1.0 : 0.0;
+      return;
+    }
+    if (active) {
+      _lift.forward();
+    } else {
+      _lift.reverse();
+    }
+  }
+
+  double _rawSlotForDx(double dx, double trackWidth) {
+    final count = countProvider();
+    final slotWidth = trackWidth / count;
+    if (slotWidth <= 0) return indexProvider().toDouble();
+    final isRtl = Directionality.of(contextProvider()) == TextDirection.rtl;
+    final x = isRtl ? trackWidth - dx : dx;
+    return x / slotWidth - 0.5;
+  }
+
+  double _effectiveOverscrollLimit(double trackWidth) {
+    final count = countProvider();
+    final maxPx = maxOverscrollPx;
+    if (maxPx == null || trackWidth <= 0 || count <= 0) {
+      return overscrollLimit;
+    }
+    final slotWidth = trackWidth / count;
+    if (slotWidth <= 0) return overscrollLimit;
+    return math.min(overscrollLimit, maxPx / slotWidth);
+  }
+
+  double _applyRubberBand(double raw, double trackWidth) {
+    final maxSlot = (countProvider() - 1).toDouble();
+    final limit = _effectiveOverscrollLimit(trackWidth);
+    if (limit <= 0) return raw.clamp(0.0, maxSlot);
+    if (raw < 0) {
+      final excess = -raw;
+      return -limit * (1 - math.exp(-excess / limit));
+    }
+    if (raw > maxSlot) {
+      final excess = raw - maxSlot;
+      return maxSlot + limit * (1 - math.exp(-excess / limit));
+    }
+    return raw;
+  }
+
+  void handleDragStart(DragStartDetails details, double trackWidth) {
+    final count = countProvider();
+    if (count <= 1 || trackWidth <= 0) return;
+    _position.stop();
+    final touchSlot = _rawSlotForDx(details.localPosition.dx, trackWidth);
+    final diff = touchSlot - _position.value;
+    // 手指落在当前胶囊附近时保留抓握偏移，避免首帧突跳；落在远处则直接吸附到手指。
+    _grabOffset = diff.abs() <= 0.65 ? diff : 0.0;
+    _dragStartSlot = indexProvider();
+    _lastHapticSlot = _position.value.round().clamp(0, count - 1);
+    _dragging = true;
+    _stretch = 0.0;
+    onDragStateChanged?.call();
+    _setLift(true);
+    if (_grabOffset == 0.0) {
+      _updateDragPosition(touchSlot, trackWidth);
+    }
+  }
+
+  void handleDragUpdate(DragUpdateDetails details, double trackWidth) {
+    final count = countProvider();
+    if (!_dragging || trackWidth <= 0 || count <= 1) return;
+    final touchSlot = _rawSlotForDx(details.localPosition.dx, trackWidth);
+    final raw = touchSlot - _grabOffset;
+    // 拖动距离拉开后逐步衰减抓握偏移，手指指到哪里胶囊就居中到哪里。
+    _grabOffset *= 0.82;
+    final slotWidth = trackWidth / count;
+    final deltaSlots = slotWidth > 0 ? details.delta.dx / slotWidth : 0.0;
+    _stretch = (_stretch * 0.65 + deltaSlots * 2.2).clamp(-1.0, 1.0);
+    _updateDragPosition(raw, trackWidth);
+  }
+
+  void _updateDragPosition(double rawSlot, double trackWidth) {
+    final count = countProvider();
+    final next = _applyRubberBand(rawSlot, trackWidth);
+    _position.value = next;
+    final nearest = next.round().clamp(0, count - 1);
+    if (nearest != _lastHapticSlot) {
+      _lastHapticSlot = nearest;
+      ZhixinHaptics.selection();
+    }
+  }
+
+  void handleDragEnd(DragEndDetails details, double trackWidth) {
+    if (!_dragging) return;
+    final count = countProvider();
+    final currentIndex = indexProvider();
+    final slotWidth = trackWidth / count;
+    final isRtl = Directionality.of(contextProvider()) == TextDirection.rtl;
+    final velocityPx = isRtl
+        ? -details.velocity.pixelsPerSecond.dx
+        : details.velocity.pixelsPerSecond.dx;
+    final velocitySlots = slotWidth > 0 ? velocityPx / slotWidth : 0.0;
+
+    var target = _position.value.round().clamp(0, count - 1);
+    if (velocityPx.abs() >= flingVelocity && target == _dragStartSlot) {
+      target = (target + (velocityPx > 0 ? 1 : -1)).clamp(0, count - 1);
+    }
+
+    _dragging = false;
+    _stretch = 0.0;
+    onDragStateChanged?.call();
+    _setLift(false);
+    _animateToSlot(target.toDouble(), velocitySlotsPerSecond: velocitySlots);
+
+    if (target != currentIndex) {
+      onChange(target);
+      _scheduleReconcile(target);
+    }
+  }
+
+  void handleDragCancel() {
+    if (!_dragging) return;
+    _dragging = false;
+    _stretch = 0.0;
+    onDragStateChanged?.call();
+    _setLift(false);
+    _animateToSlot(indexProvider().toDouble());
+  }
+
+  void handleTap(int index) {
+    final current = indexProvider();
+    if (index != current) {
+      _animateToSlot(index.toDouble());
+    }
+    onChange(index);
+    if (index != current) {
+      _scheduleReconcile(index);
+    }
+  }
+
+  void _scheduleReconcile(int target) {
+    // 调用方如果未接管这次切换（index 仍停在旧值），下一帧自动弹回原位。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposed || _dragging) return;
+      final actual = indexProvider();
+      if (actual != target && _animatingTarget == target.toDouble()) {
+        _animateToSlot(actual.toDouble());
+      }
+    });
+  }
+
+  void dispose() {
+    _disposed = true;
+    _position.dispose();
+    _lift.dispose();
+  }
+}
