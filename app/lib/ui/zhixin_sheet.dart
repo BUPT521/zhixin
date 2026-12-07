@@ -35,16 +35,16 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
     if (_sources.contains(source)) return;
     _sources.add(source);
     source.addListener(_recompute);
-    _recompute();
+    _recompute(fromLifecycle: true);
   }
 
   void detach(ValueListenable<double> source) {
     if (!_sources.remove(source)) return;
     source.removeListener(_recompute);
-    _recompute();
+    _recompute(fromLifecycle: true);
   }
 
-  void _recompute({bool fromPostFrame = false}) {
+  void _recompute({bool fromPostFrame = false, bool fromLifecycle = false}) {
     if (!mounted) return;
     var next = 0.0;
     for (final source in _sources) {
@@ -52,12 +52,17 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
     }
     next = next.clamp(0.0, 1.0);
     if ((next - _progress.value).abs() <= 1e-4) return;
-    if (!fromPostFrame &&
-        SchedulerBinding.instance.schedulerPhase ==
-            SchedulerPhase.persistentCallbacks) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
+    final scheduler = SchedulerBinding.instance;
+    final shouldDefer = fromLifecycle
+        ? scheduler.schedulerPhase != SchedulerPhase.postFrameCallbacks
+        : scheduler.schedulerPhase == SchedulerPhase.persistentCallbacks;
+    if (!fromPostFrame && shouldDefer) {
+      scheduler.addPostFrameCallback((_) {
         if (mounted) _recompute(fromPostFrame: true);
       });
+      if (scheduler.schedulerPhase == SchedulerPhase.idle) {
+        scheduler.ensureVisualUpdate();
+      }
       return;
     }
     _progress.value = next;

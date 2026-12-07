@@ -266,4 +266,38 @@ void main() {
     );
     expect(toastRect.bottom, lessThanOrEqualTo(footerRect.top + 0.5));
   });
+
+  testWidgets(
+    'SchedulerPhase.idle 首帧挂载 ZhixinToastClearance 时不在构建期同步触发 setState',
+    (tester) async {
+      tester.binding.attachRootWidget(
+        tester.binding.wrapWithDefaultView(
+          MaterialApp(
+            theme: zhixinTheme,
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              forui.FLocalizations.delegate,
+            ],
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN')],
+            builder: (context, child) => forui.FTheme(
+              data: zhixinForuiTheme,
+              child: ZhixinToaster(child: child!),
+            ),
+            home: const Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: ZhixinToastClearance(
+                  child: SizedBox(height: 56, width: 120),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

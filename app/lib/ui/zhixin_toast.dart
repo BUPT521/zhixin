@@ -58,6 +58,7 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
     required bool isCurrent,
     required double clearanceAboveSafe,
   }) {
+    if (!mounted || !_entries.contains(entry)) return;
     if (entry.isCurrent == isCurrent &&
         (entry.clearanceAboveSafe - clearanceAboveSafe).abs() <= 0.5) {
       return;
@@ -69,17 +70,20 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
 
   void _scheduleRefresh() {
     if (!mounted) return;
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      if (_refreshScheduled) return;
-      _refreshScheduled = true;
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        _refreshScheduled = false;
-        if (mounted) setState(() {});
-      });
+    final scheduler = SchedulerBinding.instance;
+    if (scheduler.schedulerPhase == SchedulerPhase.postFrameCallbacks) {
+      setState(() {});
       return;
     }
-    setState(() {});
+    if (_refreshScheduled) return;
+    _refreshScheduled = true;
+    scheduler.addPostFrameCallback((_) {
+      _refreshScheduled = false;
+      if (mounted) setState(() {});
+    });
+    if (scheduler.schedulerPhase == SchedulerPhase.idle) {
+      scheduler.ensureVisualUpdate();
+    }
   }
 
   _ToastClearanceEntry? get _activeEntry {
@@ -204,6 +208,7 @@ class _ZhixinToastClearanceState extends State<ZhixinToastClearance> {
   }
 
   void _handleHeight(double height) {
+    if (!mounted) return;
     _lastHeight = height;
     widget.onHeightChanged?.call(height);
     _sync();
