@@ -764,9 +764,21 @@ class _RecordsPageState extends State<RecordsPage>
           : relativeDayHeading(policy.attributionDate(date), now: today);
       groups.putIfAbsent(key, () => []).add(record);
     }
-    // 一个日期分组是一张卡片，列表项按“日期标题 + 这一组”排开，交给
-    // ListView.builder 只建可视范围内的几组。
-    final entries = groups.entries.toList(growable: false);
+    // 展开成“日期标题 + 分组行切片”，交给 ListView.builder 只按视口懒加载构建可视行。
+    final rows =
+        <({String? heading, ConversationRecord? record, int index, int count})>[
+          for (final entry in groups.entries) ...[
+            (heading: entry.key, record: null, index: 0, count: 0),
+            for (var i = 0; i < entry.value.length; i++)
+              (
+                heading: null,
+                record: entry.value[i],
+                index: i,
+                count: entry.value.length,
+              ),
+          ],
+        ];
+    final dividerIndent = theme.space.lg + 36 + theme.space.md;
     return AutoLoadMore(
       enabled: _hasMore && !_loadingMore,
       onLoadMore: _loadMore,
@@ -778,9 +790,9 @@ class _RecordsPageState extends State<RecordsPage>
           theme.space.page,
           theme.space.xl + MediaQuery.paddingOf(context).bottom,
         ),
-        itemCount: entries.length + (_hasMore ? 1 : 0),
+        itemCount: rows.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, index) {
-          if (index == entries.length) {
+          if (index == rows.length) {
             // 自动读下一页由 AutoLoadMore 负责，这里保留按钮作为失败后的兜底。
             return LoadMoreFooter(
               label: '读取更早的记录',
@@ -788,40 +800,30 @@ class _RecordsPageState extends State<RecordsPage>
               onPressed: _loadMore,
             );
           }
-          final entry = entries[index];
-          return _recordGroup(theme, entry.key, entry.value);
+          final item = rows[index];
+          if (item.heading != null) {
+            return Padding(
+              padding: EdgeInsets.only(
+                top: theme.space.md,
+                bottom: theme.space.xs,
+                left: 2,
+              ),
+              child: Text(
+                item.heading!,
+                style: theme.text.labelLarge.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            );
+          }
+          return GroupCardSlice(
+            index: item.index,
+            count: item.count,
+            dividerIndent: dividerIndent,
+            child: _recordTile(theme, item.record!),
+          );
         },
       ),
-    );
-  }
-
-  /// 一个日期分组：日期标题与这一组记录共用一张卡片，行间由卡片画分隔线。
-  Widget _recordGroup(
-    ZhixinTheme theme,
-    String heading,
-    List<ConversationRecord> records,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: EdgeInsets.only(
-            top: theme.space.md,
-            bottom: theme.space.xs,
-            left: 2,
-          ),
-          child: Text(
-            heading,
-            style: theme.text.labelLarge.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-        GroupCard(
-          dividerIndent: theme.space.lg + 36 + theme.space.md,
-          children: [for (final record in records) _recordTile(theme, record)],
-        ),
-      ],
     );
   }
 

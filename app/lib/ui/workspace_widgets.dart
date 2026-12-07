@@ -720,6 +720,234 @@ class GroupCard extends StatelessWidget {
   }
 }
 
+/// 分组卡片的按行切片，供 `ListView.builder` 或 `SliverList.builder` 在长列表中按视口
+/// 懒加载构建各行，同时保持与整张 [GroupCard] 一致的圆角、描边、投影与分隔线。
+class GroupCardSlice extends StatelessWidget {
+  const GroupCardSlice({
+    super.key,
+    required this.index,
+    required this.count,
+    required this.child,
+    this.dividerIndent,
+  });
+
+  final int index;
+  final int count;
+  final Widget child;
+  final double? dividerIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final light =
+        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final isFirst = index == 0;
+    final isLast = index == count - 1;
+    final body = isFirst
+        ? child
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              HairlineDivider(
+                indent: dividerIndent ?? theme.space.lg + theme.space.md + 20,
+                color: theme.colors.outlineVariant,
+              ),
+              child,
+            ],
+          );
+
+    if (isFirst && isLast) {
+      return DecoratedBox(
+        decoration: ShapeDecoration(
+          color: theme.colors.card,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: theme.radius.card,
+            side: light
+                ? BorderSide.none
+                : BorderSide(color: theme.colors.outlineVariant),
+          ),
+          shadows: light
+              ? [
+                  BoxShadow(
+                    color: theme.colors.onSurface.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
+        child: ClipRSuperellipse(borderRadius: theme.radius.card, child: body),
+      );
+    }
+
+    final clipRadius = isFirst
+        ? BorderRadius.only(
+            topLeft: theme.radius.card.topLeft,
+            topRight: theme.radius.card.topRight,
+          )
+        : isLast
+        ? BorderRadius.only(
+            bottomLeft: theme.radius.card.bottomLeft,
+            bottomRight: theme.radius.card.bottomRight,
+          )
+        : BorderRadius.zero;
+
+    final painted = CustomPaint(
+      painter: _GroupCardSlicePainter(
+        isFirst: isFirst,
+        isLast: isLast,
+        cardColor: theme.colors.card,
+        borderColor: theme.colors.outlineVariant,
+        shadowColor: theme.colors.onSurface.withValues(alpha: 0.03),
+        borderRadius: theme.radius.card,
+        textDirection: Directionality.of(context),
+        light: light,
+      ),
+      child: isFirst || isLast
+          ? ClipRSuperellipse(borderRadius: clipRadius, child: body)
+          : body,
+    );
+    return painted;
+  }
+}
+
+/// 分组卡片的惰性 Sliver 版本：只构建当前视口可见行，视觉与 [GroupCard] 一致。
+class SliverGroupCard extends StatelessWidget {
+  const SliverGroupCard({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+    this.dividerIndent,
+  });
+
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  final double? dividerIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    if (itemCount <= 0) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    return SliverList.builder(
+      itemCount: itemCount,
+      itemBuilder: (context, index) => GroupCardSlice(
+        index: index,
+        count: itemCount,
+        dividerIndent: dividerIndent,
+        child: itemBuilder(context, index),
+      ),
+    );
+  }
+}
+
+class _GroupCardSlicePainter extends CustomPainter {
+  const _GroupCardSlicePainter({
+    required this.isFirst,
+    required this.isLast,
+    required this.cardColor,
+    required this.borderColor,
+    required this.shadowColor,
+    required this.borderRadius,
+    required this.textDirection,
+    required this.light,
+  });
+
+  final bool isFirst;
+  final bool isLast;
+  final Color cardColor;
+  final Color borderColor;
+  final Color shadowColor;
+  final BorderRadius borderRadius;
+  final TextDirection textDirection;
+  final bool light;
+
+  static const double _shadowPad = 24.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final clipRect = Rect.fromLTRB(
+      -_shadowPad,
+      isFirst ? -_shadowPad : 0,
+      size.width + _shadowPad,
+      isLast ? size.height + _shadowPad : size.height,
+    );
+    final extendedRect = Rect.fromLTRB(
+      0,
+      isFirst ? 0 : -_shadowPad,
+      size.width,
+      isLast ? size.height : size.height + _shadowPad,
+    );
+    final resolved = borderRadius.resolve(textDirection);
+    final fillPaint = Paint()..color = cardColor;
+
+    canvas.save();
+    canvas.clipRect(clipRect);
+
+    if (!isFirst && !isLast) {
+      if (light) {
+        final shadowPaint = BoxShadow(
+          color: shadowColor,
+          blurRadius: 10,
+          offset: const Offset(0, 2),
+        ).toPaint();
+        canvas.drawRect(extendedRect.shift(const Offset(0, 2)), shadowPaint);
+      }
+      canvas.drawRect(Offset.zero & size, fillPaint);
+      if (!light) {
+        final borderPaint = Paint()
+          ..color = borderColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0;
+        canvas.drawLine(
+          const Offset(0.5, 0),
+          Offset(0.5, size.height),
+          borderPaint,
+        );
+        canvas.drawLine(
+          Offset(size.width - 0.5, 0),
+          Offset(size.width - 0.5, size.height),
+          borderPaint,
+        );
+      }
+      canvas.restore();
+      return;
+    }
+
+    final rse = resolved.toRSuperellipse(extendedRect);
+    if (light) {
+      final shadowPaint = BoxShadow(
+        color: shadowColor,
+        blurRadius: 10,
+        offset: const Offset(0, 2),
+      ).toPaint();
+      canvas.drawRSuperellipse(rse.shift(const Offset(0, 2)), shadowPaint);
+    }
+    canvas.drawRSuperellipse(rse, fillPaint);
+    if (!light) {
+      final borderPaint = Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0;
+      canvas.drawRSuperellipse(rse.deflate(0.5), borderPaint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _GroupCardSlicePainter oldDelegate) =>
+      oldDelegate.isFirst != isFirst ||
+      oldDelegate.isLast != isLast ||
+      oldDelegate.cardColor != cardColor ||
+      oldDelegate.borderColor != borderColor ||
+      oldDelegate.shadowColor != shadowColor ||
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.light != light;
+}
+
 /// 分组里的一行入口：单色图标、标题、可选说明或右侧摘要值，行尾箭头，整行可点。
 ///
 /// 行首图标与行尾箭头都可以省略：浮层里的菜单项只有文字和对勾，步骤预览这类

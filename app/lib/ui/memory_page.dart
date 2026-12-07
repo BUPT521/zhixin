@@ -121,30 +121,45 @@ class _MemoryPageState extends State<MemoryPage> {
         initial: _initial,
         onError: _onReadError,
         onData: (_) => _clearNotice(),
-        builder: (context, view, loading) => ListView(
-          controller: _scroll,
-          padding: theme.space.scrollInsets(context),
-          children: [
-            if (_notice != null)
-              InlineNotice(message: _notice!, onRetry: _reload),
-            if (loading)
-              const ListSkeleton(rows: 3)
-            else
-              ..._sections(theme, view!, AppScope.of(context).timePolicy.now),
-          ],
-        ),
+        builder: (context, view, loading) {
+          final entries = loading
+              ? <Widget Function(BuildContext)>[
+                  (_) => const ListSkeleton(rows: 3),
+                ]
+              : _entries(theme, view!, AppScope.of(context).timePolicy.now);
+          final itemCount = (_notice != null ? 1 : 0) + entries.length;
+          return ListView.builder(
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
+            itemCount: itemCount,
+            itemBuilder: (context, index) {
+              var cursor = index;
+              if (_notice != null) {
+                if (cursor == 0) {
+                  return InlineNotice(message: _notice!, onRetry: _reload);
+                }
+                cursor--;
+              }
+              return entries[cursor](context);
+            },
+          );
+        },
       ),
     );
   }
 
   /// 按类型分组列出有效条目；过期的留在本组末尾并标出，已停用的只在页尾留一句。
-  List<Widget> _sections(ZhixinTheme theme, MemoryPageView view, DateTime now) {
+  List<Widget Function(BuildContext)> _entries(
+    ZhixinTheme theme,
+    MemoryPageView view,
+    DateTime now,
+  ) {
     final memories = view.memories;
     final active = memories.where((memory) => memory.active).toList();
     final inactive = memories.where((memory) => !memory.active).toList();
     if (memories.isEmpty) {
       return [
-        EmptyCard(
+        (_) => EmptyCard(
           icon: FLucideIcons.brain,
           title: emptyMemory,
           description:
@@ -178,16 +193,17 @@ class _MemoryPageState extends State<MemoryPage> {
       groups.putIfAbsent(memory.kind, () => []).add(memory);
     }
 
-    final children = <Widget>[];
+    final builders = <Widget Function(BuildContext)>[];
     var first = true;
     for (final kind in _kinds) {
       final group = groups[kind];
       if (group == null || group.isEmpty) continue;
-      children.add(
-        SectionHeading(
+      final isFirstSection = first;
+      builders.add(
+        (_) => SectionHeading(
           title: kind.label,
-          first: first,
-          action: first
+          first: isFirstSection,
+          action: isFirstSection
               ? SectionLink(
                   label: '整理记忆',
                   icon: FLucideIcons.listChecks,
@@ -197,43 +213,56 @@ class _MemoryPageState extends State<MemoryPage> {
         ),
       );
       // 有效条目在前，过期的排在本组末尾并带「已过期」标签；同一类型的条目
-      // 共用一张卡，行间分隔线由卡片画。
-      children.add(
-        GroupCard(
-          children: [
-            for (final memory in group.where((memory) => memory.isValidAt(now)))
-              _row(theme, memory, view.scopeLabels, now),
-            for (final memory in group.where(
-              (memory) => !memory.isValidAt(now),
-            ))
-              _row(theme, memory, view.scopeLabels, now),
-          ],
-        ),
-      );
+      // 按视口惰性切片渲染，行间分隔线由切片绘制。
+      final ordered = [
+        ...group.where((memory) => memory.isValidAt(now)),
+        ...group.where((memory) => !memory.isValidAt(now)),
+      ];
+      for (var i = 0; i < ordered.length; i++) {
+        final memory = ordered[i];
+        final sliceIndex = i;
+        final sliceCount = ordered.length;
+        builders.add(
+          (_) => GroupCardSlice(
+            index: sliceIndex,
+            count: sliceCount,
+            child: _row(theme, memory, view.scopeLabels, now),
+          ),
+        );
+      }
       first = false;
     }
 
     final unknown = groups[MemoryKind.unknown];
     if (unknown != null && unknown.isNotEmpty) {
-      children.add(
-        SectionHeading(title: MemoryKind.unknown.label, first: first),
-      );
-      children.add(
-        GroupCard(
-          children: [
-            for (final memory in unknown)
-              _row(theme, memory, view.scopeLabels, now),
-          ],
+      final isFirstSection = first;
+      builders.add(
+        (_) => SectionHeading(
+          title: MemoryKind.unknown.label,
+          first: isFirstSection,
         ),
       );
+      for (var i = 0; i < unknown.length; i++) {
+        final memory = unknown[i];
+        final sliceIndex = i;
+        final sliceCount = unknown.length;
+        builders.add(
+          (_) => GroupCardSlice(
+            index: sliceIndex,
+            count: sliceCount,
+            child: _row(theme, memory, view.scopeLabels, now),
+          ),
+        );
+      }
     }
 
     if (inactive.isNotEmpty) {
-      children.add(
+      final hasPrevious = builders.isNotEmpty;
+      builders.add(
         // 只有全部记忆都失效时这一段才成为页面第一块内容，那时不再加节前留白。
-        Padding(
+        (_) => Padding(
           padding: EdgeInsets.only(
-            top: children.isEmpty ? 0 : theme.space.sectionTop,
+            top: hasPrevious ? theme.space.sectionTop : 0,
           ),
           child: Text(
             '已删除的记忆可在数据版本里查看。',
@@ -244,7 +273,7 @@ class _MemoryPageState extends State<MemoryPage> {
         ),
       );
     }
-    return children;
+    return builders;
   }
 
   Widget _row(

@@ -418,51 +418,59 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
     }
 
     final showEnd = !page.hasMore && page.length >= kSearchPageSize;
+    final hasFooter = page.hasMore || showEnd;
+    final itemCount = 1 + page.items.length + (hasFooter ? 1 : 0);
     return AutoLoadMore(
       enabled: _matches.canLoadMore,
       onLoadMore: _loadMore,
-      child: ListView(
+      child: ListView.builder(
         controller: _scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(top: theme.space.xs),
-        children: [
-          if (query.isDefault)
-            Padding(
-              padding: EdgeInsets.only(bottom: theme.space.sm),
-              child: Text(
-                '没有输入关键词，先列出有效与已过期的记忆；输入关键词或选择筛选可以缩小范围。',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            )
-          else
-            Padding(
-              padding: EdgeInsets.only(bottom: theme.space.xs),
-              child: Text(
-                '共 ${page.total ?? page.length} 条命中',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-          GroupCard(
-            children: [for (final memory in page.items) _row(theme, memory)],
-          ),
-          if (page.hasMore)
-            LoadMoreFooter(
-              label: '加载更多结果',
-              loading: _matches.loadingMore,
-              onPressed: _loadMore,
-            )
-          else if (showEnd)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: Center(
-                child: Text('已经到最后一条', style: theme.text.bodySmall),
-              ),
-            ),
-        ],
+        itemCount: itemCount,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return query.isDefault
+                ? Padding(
+                    padding: EdgeInsets.only(bottom: theme.space.sm),
+                    child: Text(
+                      '没有输入关键词，先列出有效与已过期的记忆；输入关键词或选择筛选可以缩小范围。',
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                : Padding(
+                    padding: EdgeInsets.only(bottom: theme.space.xs),
+                    child: Text(
+                      '共 ${page.total ?? page.length} 条命中',
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+          }
+          final rowIndex = index - 1;
+          if (rowIndex < page.items.length) {
+            return GroupCardSlice(
+              index: rowIndex,
+              count: page.items.length,
+              child: _row(theme, page.items[rowIndex]),
+            );
+          }
+          return page.hasMore
+              ? LoadMoreFooter(
+                  label: '加载更多结果',
+                  loading: _matches.loadingMore,
+                  onPressed: _loadMore,
+                )
+              : Padding(
+                  padding: EdgeInsets.only(top: theme.space.md),
+                  child: Center(
+                    child: Text('已经到最后一条', style: theme.text.bodySmall),
+                  ),
+                );
+        },
       ),
     );
   }

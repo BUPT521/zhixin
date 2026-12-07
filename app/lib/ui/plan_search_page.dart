@@ -525,33 +525,39 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     }
     // 结果不足一页时不写“已经到最后一条”，免得刚查完就多一行结束语。
     final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
+    final hasFooter = state.hasMore || showEnd;
+    final dividerIndent = theme.space.lg + 36 + theme.space.md;
     return AutoLoadMore(
       enabled: state.canLoadMore,
       onLoadMore: _loadMore,
-      child: ListView(
+      child: ListView.builder(
         controller: _scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(top: theme.space.xs),
-        children: [
-          GroupCard(
-            dividerIndent: theme.space.lg + 36 + theme.space.md,
-            children: [for (final hit in state.items) _hitRow(theme, hit)],
-          ),
+        itemCount: state.items.length + (hasFooter ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index < state.items.length) {
+            return GroupCardSlice(
+              index: index,
+              count: state.items.length,
+              dividerIndent: dividerIndent,
+              child: _hitRow(theme, state.items[index]),
+            );
+          }
           // 滚到底部自动读下一页；这一行留在卡外，作为读取失败或不想等时的兜底。
-          if (state.hasMore)
-            LoadMoreFooter(
-              label: '加载更多结果',
-              loading: state.loadingMore,
-              onPressed: _loadMore,
-            )
-          else if (showEnd)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: Center(
-                child: Text('已经到最后一条', style: theme.text.bodySmall),
-              ),
-            ),
-        ],
+          return state.hasMore
+              ? LoadMoreFooter(
+                  label: '加载更多结果',
+                  loading: state.loadingMore,
+                  onPressed: _loadMore,
+                )
+              : Padding(
+                  padding: EdgeInsets.only(top: theme.space.md),
+                  child: Center(
+                    child: Text('已经到最后一条', style: theme.text.bodySmall),
+                  ),
+                );
+        },
       ),
     );
   }

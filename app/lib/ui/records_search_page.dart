@@ -682,64 +682,73 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     // 同一份材料可能有多页命中，标题的 Hero tag 只给第一页，避免同一路由里
     // 出现多个相同 tag。
     final materialHeroes = <String>{};
-    final rows = <Widget>[];
+    final specs = <({EvidenceHit? material, bool hero})>[];
     for (final entry in state.items) {
       final material = entry.hits
           .where((hit) => hit.kind == EvidenceKind.materialPage)
           .firstOrNull;
-      if (material != null) {
-        final materialId = material.location.materialId;
-        rows.add(
-          _materialTile(
-            theme,
-            entry,
-            material,
-            hero: materialId != null && materialHeroes.add(materialId),
-          ),
-        );
-      } else {
-        rows.add(_recordTile(theme, entry));
-      }
+      final materialId = material?.location.materialId;
+      final hero =
+          material != null &&
+          materialId != null &&
+          materialHeroes.add(materialId);
+      specs.add((material: material, hero: hero));
     }
     // 结果不足一页时不写“已经到最后一条”，免得刚搜完就多一行无关的结束语。
     final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
-    // 结果区所有命中行共用一张卡片，行间由卡片画分隔线；分页入口留在卡外。
+    final hasFooter = state.hasMore || showEnd;
+    final hasSemanticNote = _semanticHits.isNotEmpty;
+    final itemCount =
+        specs.length + (hasFooter ? 1 : 0) + (hasSemanticNote ? 1 : 0);
+    final dividerIndent = theme.space.lg + 36 + theme.space.md;
+    // 结果区所有命中行共用一张卡片，行间由切片画分隔线，按视口懒加载；分页入口留在卡外。
     return AutoLoadMore(
       enabled: state.canLoadMore,
       onLoadMore: _loadMore,
-      child: ListView(
+      child: ListView.builder(
         controller: _scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(top: theme.space.xs),
-        children: [
-          GroupCard(
-            dividerIndent: theme.space.lg + 36 + theme.space.md,
-            children: rows,
-          ),
-          if (state.hasMore)
-            LoadMoreFooter(
-              label: '加载更多结果',
-              loading: state.loadingMore,
-              onPressed: _loadMore,
-            )
-          else if (showEnd)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: Center(
-                child: Text('已经到最后一条', style: theme.text.bodySmall),
+        itemCount: itemCount,
+        itemBuilder: (context, index) {
+          if (index < specs.length) {
+            final entry = state.items[index];
+            final spec = specs[index];
+            final tile = spec.material != null
+                ? _materialTile(theme, entry, spec.material!, hero: spec.hero)
+                : _recordTile(theme, entry);
+            return GroupCardSlice(
+              index: index,
+              count: specs.length,
+              dividerIndent: dividerIndent,
+              child: tile,
+            );
+          }
+          final extraIndex = index - specs.length;
+          if (hasFooter && extraIndex == 0) {
+            return state.hasMore
+                ? LoadMoreFooter(
+                    label: '加载更多结果',
+                    loading: state.loadingMore,
+                    onPressed: _loadMore,
+                  )
+                : Padding(
+                    padding: EdgeInsets.only(top: theme.space.md),
+                    child: Center(
+                      child: Text('已经到最后一条', style: theme.text.bodySmall),
+                    ),
+                  );
+          }
+          return Padding(
+            padding: EdgeInsets.only(top: theme.space.xs),
+            child: Center(
+              child: Text(
+                '按意思查找最多读取前 ${SearchService.fusionWindow} 条本地候选。',
+                style: theme.text.bodySmall,
               ),
             ),
-          if (_semanticHits.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.xs),
-              child: Center(
-                child: Text(
-                  '按意思查找最多读取前 ${SearchService.fusionWindow} 条本地候选。',
-                  style: theme.text.bodySmall,
-                ),
-              ),
-            ),
-        ],
+          );
+        },
       ),
     );
   }

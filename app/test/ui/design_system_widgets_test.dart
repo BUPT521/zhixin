@@ -527,6 +527,70 @@ void main() {
       await tester.pumpAndSettle();
       expect(rowTapped, 1);
     });
+
+    testWidgets('SliverGroupCard 按视口懒加载长列表且仅首尾切片裁切圆角', (tester) async {
+      final built = <int>[];
+      await tester.pumpWidget(
+        _host(
+          CustomScrollView(
+            slivers: [
+              SliverGroupCard(
+                itemCount: 100,
+                itemBuilder: (context, index) {
+                  built.add(index);
+                  return GroupRow(
+                    key: ValueKey('lazy-row-$index'),
+                    title: '第 $index 项',
+                    onPress: () {},
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(built.length, lessThan(25));
+      expect(built, contains(0));
+      expect(built, isNot(contains(99)));
+      // 首行带圆角裁切与无分隔线，中间行无 ClipRSuperellipse 且带分隔线。
+      expect(
+        find.descendant(
+          of: find
+              .ancestor(
+                of: find.byKey(const ValueKey('lazy-row-0')),
+                matching: find.byType(GroupCardSlice),
+              )
+              .first,
+          matching: find.byType(ClipRSuperellipse),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find
+              .ancestor(
+                of: find.byKey(const ValueKey('lazy-row-1')),
+                matching: find.byType(GroupCardSlice),
+              )
+              .first,
+          matching: find.byType(ClipRSuperellipse),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find
+              .ancestor(
+                of: find.byKey(const ValueKey('lazy-row-1')),
+                matching: find.byType(GroupCardSlice),
+              )
+              .first,
+          matching: find.byType(HairlineDivider),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

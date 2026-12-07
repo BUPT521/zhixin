@@ -507,7 +507,7 @@ class MaterialListState extends State<MaterialList> {
                           description: '粘贴原文或选择 .docx 文件，之后可以搜索材料、引用原文或建立学习计划。',
                         ),
                       )
-                    : ListView(
+                    : ListView.builder(
                         controller: widget.controller,
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
@@ -517,15 +517,13 @@ class MaterialListState extends State<MaterialList> {
                               theme.space.page +
                               MediaQuery.paddingOf(context).bottom,
                         ),
-                        children: [
-                          GroupCard(
-                            dividerIndent: theme.space.lg + 36 + theme.space.md,
-                            children: [
-                              for (final material in list)
-                                _materialTile(material),
-                            ],
-                          ),
-                        ],
+                        itemCount: list.length,
+                        itemBuilder: (context, index) => GroupCardSlice(
+                          index: index,
+                          count: list.length,
+                          dividerIndent: theme.space.lg + 36 + theme.space.md,
+                          child: _materialTile(list[index]),
+                        ),
                       ),
               ),
             ),

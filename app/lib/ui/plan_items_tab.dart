@@ -301,6 +301,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
 
   List<Widget> _slivers(ZhixinTheme theme, {required bool firstLoading}) {
     final week = widget.week;
+    final dividerIndent = theme.space.lg + 36 + theme.space.md;
     final header = <Widget>[
       SectionHeading(
         first: true,
@@ -324,17 +325,18 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
           title: emptyPlanItemsNoneOpen,
           description: '已完成的 ${week.doneItemCount} 项可以展开查看。',
         ),
-      if (week.items.isNotEmpty)
-        GroupCard(
-          dividerIndent: theme.space.lg + 36 + theme.space.md,
-          children: [for (final item in week.items) _itemRow(theme, item)],
-        ),
     ];
     return [
       SliverList.builder(
         itemCount: header.length,
         itemBuilder: (context, index) => header[index],
       ),
+      if (week.items.isNotEmpty)
+        SliverGroupCard(
+          itemCount: week.items.length,
+          dividerIndent: dividerIndent,
+          itemBuilder: (context, index) => _itemRow(theme, week.items[index]),
+        ),
       if (week.doneItemCount > 0)
         ..._doneSection(theme, firstLoading: firstLoading),
     ];
@@ -345,26 +347,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
     final week = widget.week;
     final items = _doneItems;
     final loadingFooter = firstLoading || _loadingDone;
-    final rows = <Widget>[
-      const SectionHeading(title: '已完成', subtitle: '按完成时间从近到远'),
-      if (items.isNotEmpty)
-        GroupCard(
-          dividerIndent: theme.space.lg + 36 + theme.space.md,
-          children: [for (final item in items) _itemRow(theme, item)],
-        ),
-      if (loadingFooter)
-        const Padding(
-          padding: EdgeInsets.all(_skeletonPadding),
-          child: ListSkeleton(rows: 1, rowHeight: 64),
-        ),
-      // 读取下一页失败时已经读出的内容保持不变，这里留一个卡外的重试入口。
-      if (_doneLoadFailed)
-        LoadMoreFooter(
-          label: _doneFirstFailed ? '重试读取已完成事项' : '重试读取更早的已完成事项',
-          loading: false,
-          onPressed: _retryDone,
-        ),
-    ];
+    final dividerIndent = theme.space.lg + 36 + theme.space.md;
     return [
       SliverToBoxAdapter(
         child: Padding(
@@ -391,9 +374,34 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       ExpandReveal.sliver(
         key: const ValueKey('done-items'),
         visible: _doneExpanded,
-        child: SliverList.builder(
-          itemCount: rows.length,
-          itemBuilder: (context, index) => rows[index],
+        child: SliverMainAxisGroup(
+          slivers: [
+            const SliverToBoxAdapter(
+              child: SectionHeading(title: '已完成', subtitle: '按完成时间从近到远'),
+            ),
+            if (items.isNotEmpty)
+              SliverGroupCard(
+                itemCount: items.length,
+                dividerIndent: dividerIndent,
+                itemBuilder: (context, index) => _itemRow(theme, items[index]),
+              ),
+            if (loadingFooter)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(_skeletonPadding),
+                  child: ListSkeleton(rows: 1, rowHeight: 64),
+                ),
+              ),
+            // 读取下一页失败时已经读出的内容保持不变，这里留一个卡外的重试入口。
+            if (_doneLoadFailed)
+              SliverToBoxAdapter(
+                child: LoadMoreFooter(
+                  label: _doneFirstFailed ? '重试读取已完成事项' : '重试读取更早的已完成事项',
+                  loading: false,
+                  onPressed: _retryDone,
+                ),
+              ),
+          ],
         ),
       ),
     ];

@@ -64,11 +64,6 @@ class PlanGoalsTab extends StatelessWidget {
           icon: FLucideIcons.flag,
           title: '按需要建立目标',
           description: '持续学习的相关事项可以归入目标，独立问题单独保留。',
-        )
-      else
-        GroupCard(
-          dividerIndent: theme.space.lg + 36 + theme.space.md,
-          children: [for (final goal in week.goals) _goalRow(theme, goal)],
         ),
     ];
     return [
@@ -76,6 +71,12 @@ class PlanGoalsTab extends StatelessWidget {
         itemCount: header.length,
         itemBuilder: (context, index) => header[index],
       ),
+      if (week.goals.isNotEmpty)
+        SliverGroupCard(
+          itemCount: week.goals.length,
+          dividerIndent: theme.space.lg + 36 + theme.space.md,
+          itemBuilder: (context, index) => _goalRow(theme, week.goals[index]),
+        ),
     ];
   }
 
