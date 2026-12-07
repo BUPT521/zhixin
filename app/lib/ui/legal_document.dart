@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import 'after_transition_build.dart';
 import 'failure_feedback.dart';
 import 'legal_texts.dart';
 import 'markdown_text.dart';
@@ -87,7 +88,13 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: ZhixinHeader(title: Text(widget.title), showBack: true),
-      child: Builder(
+      // 正文与页底按钮等推入过渡落定之后再建，过渡期间先摆骨架。
+      child: AfterTransitionBuild(
+        placeholder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context, bottom: 48),
+          children: const [ListSkeleton(rows: 4)],
+        ),
         builder: (context) => ListView(
           controller: _scroll,
           padding: theme.space.scrollInsets(context, bottom: 48),

@@ -25,6 +25,7 @@ import 'platform/prompt_assets.dart';
 import 'platform/secure_secret_store.dart';
 import 'platform/theme_preference_store.dart';
 import 'platform/zvec_license.dart';
+import 'ui/interface_warmup.dart';
 import 'ui/theme.dart';
 import 'ui/theme_preference_controller.dart';
 import 'ui/zhixin_glass.dart';
@@ -112,10 +113,11 @@ Future<void> main() async {
       ),
     );
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      SchedulerBinding.instance.scheduleTask(
-        () => unawaited(ZhixinGlass.warmup()),
-        Priority.idle,
-      );
+      SchedulerBinding.instance.scheduleTask(() async {
+        // 先让液态玻璃的着色器与几何缓存就绪，再把二级页面过渡与正文排一次。
+        await ZhixinGlass.warmup();
+        await InterfaceWarmup.warm();
+      }, Priority.idle);
     });
   }
 

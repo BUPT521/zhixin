@@ -22,6 +22,7 @@ import '../data/revisions/revision_service.dart'
 import '../domain/models/result.dart';
 import '../domain/rules/package_budget.dart';
 import '../domain/rules/revision_retention.dart';
+import 'after_transition_build.dart';
 import 'copy.dart';
 import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
@@ -292,16 +293,20 @@ class _DataVersionPageState extends State<DataVersionPage>
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('数据版本'), showBack: true),
-      child: LiveView<DataVersionOverview>(
-        stream: _stream,
-        initial: _initial,
-        onData: _onView,
-        onError: _onViewError,
-        builder: (context, view, loading) {
-          if (view != null) return _content(context, view);
-          if (loading && _loadFailure == null) return _loading(context);
-          return _failure(context);
-        },
+      // 正文等推入过渡落定之后再建，过渡期间先摆与首读一致的骨架。
+      child: AfterTransitionBuild(
+        placeholder: (context) => _loading(context),
+        builder: (context) => LiveView<DataVersionOverview>(
+          stream: _stream,
+          initial: _initial,
+          onData: _onView,
+          onError: _onViewError,
+          builder: (context, view, loading) {
+            if (view != null) return _content(context, view);
+            if (loading && _loadFailure == null) return _loading(context);
+            return _failure(context);
+          },
+        ),
       ),
     );
   }

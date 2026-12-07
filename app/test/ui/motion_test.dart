@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/after_transition_build.dart';
 import 'package:zhixin/ui/theme.dart';
 
 Widget _host(Widget child, {bool reduce = false}) => MaterialApp(
@@ -833,6 +834,50 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(settledAt, [AnimationStatus.completed]);
+  });
+
+  testWidgets('二级页正文等推入过渡结束再建，过渡期间显示骨架', (tester) async {
+    var builds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme.copyWith(platform: TargetPlatform.android),
+        home: Scaffold(
+          body: Center(
+            child: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      body: AfterTransitionBuild(
+                        placeholder: (context) => const Text('骨架'),
+                        builder: (context) {
+                          builds++;
+                          return const Text('正文');
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    // 过渡还在走时不建正文。
+    expect(find.text('正文'), findsNothing);
+    expect(find.text('骨架'), findsOneWidget);
+    expect(builds, 0);
+
+    await tester.pumpAndSettle();
+    expect(find.text('正文'), findsOneWidget);
+    expect(find.text('骨架'), findsNothing);
+    expect(builds, greaterThan(0));
   });
 
   testWidgets('按下时放大，松开与取消都回到原尺寸', (tester) async {

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/prefetch_service.dart';
 import '../plugins/runtime/plugin.dart';
+import 'after_transition_build.dart';
 import 'copy.dart';
 import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
@@ -135,7 +136,13 @@ class _PluginsPageState extends State<PluginsPage>
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text(pluginsPageTitle), showBack: true),
-      child: Builder(
+      // 正文等推入过渡落定之后再建，过渡期间先摆与首读一致的骨架。
+      child: AfterTransitionBuild(
+        placeholder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context),
+          children: const [ListSkeleton(rows: 2, rowHeight: 120)],
+        ),
         builder: (context) => ListView(
           controller: _scroll,
           padding: theme.space.scrollInsets(context),

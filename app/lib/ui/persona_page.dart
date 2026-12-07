@@ -6,6 +6,7 @@ import '../app_scope.dart';
 import '../application/prefetch_service.dart';
 import '../plugins/persona/builtin_personas.dart';
 import '../plugins/persona/persona.dart';
+import 'after_transition_build.dart';
 import 'copy.dart';
 import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
@@ -274,7 +275,13 @@ class _PersonaPageState extends State<PersonaPage>
           ),
         ],
       ),
-      child: Builder(
+      // 正文等推入过渡落定之后再建，过渡期间先摆与首读一致的骨架。
+      child: AfterTransitionBuild(
+        placeholder: (context) => ListView(
+          controller: _scroll,
+          padding: theme.space.scrollInsets(context),
+          children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+        ),
         builder: (context) => ListView(
           controller: _scroll,
           padding: theme.space.scrollInsets(context),
