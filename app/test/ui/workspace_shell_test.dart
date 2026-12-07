@@ -1,3 +1,4 @@
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -342,5 +343,34 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('HomeShell 切栏只更新 TabSlideStack 与底栏，不重建外层骨架与背景组', (tester) async {
+    await openApp(tester);
+    final scaffoldBefore = tester.widget<forui.FScaffold>(
+      find.byType(forui.FScaffold).first,
+    );
+    final backdropBefore = tester.widget<BackdropGroup>(
+      find.byType(BackdropGroup).first,
+    );
+    final scrollToTopBefore = tester.widget<ScrollToTopScope>(
+      find.byType(ScrollToTopScope),
+    );
+
+    await tester.tap(find.text('记录').last);
+    await settle(tester);
+
+    expect(
+      tester.widget<forui.FScaffold>(find.byType(forui.FScaffold).first),
+      same(scaffoldBefore),
+    );
+    expect(
+      tester.widget<BackdropGroup>(find.byType(BackdropGroup).first),
+      same(backdropBefore),
+    );
+    expect(
+      tester.widget<ScrollToTopScope>(find.byType(ScrollToTopScope)),
+      same(scrollToTopBefore),
+    );
   });
 }

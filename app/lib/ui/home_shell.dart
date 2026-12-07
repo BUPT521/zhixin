@@ -295,23 +295,23 @@ class _HomeShellState extends State<HomeShell> {
         : media.padding.bottom + barClearance;
     final contentPadding = media.padding.copyWith(bottom: contentBottomPadding);
     return ZhixinSheetBackdrop(
-      child: ValueListenableBuilder<int>(
-        valueListenable: _index,
-        builder: (context, index, _) => forui.FScaffold(
-          resizeToAvoidBottomInset: false,
-          child: BackdropGroup(
-            backdropKey: _backdropKey,
-            child: Stack(
-              children: [
-                // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
-                // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
-                Positioned.fill(
-                  bottom: bottomInset,
-                  child: MediaQuery(
-                    data: media.copyWith(padding: contentPadding),
-                    child: ScrollToTopScope(
-                      controller: _scrollToTop,
-                      child: TabSlideStack(
+      child: forui.FScaffold(
+        resizeToAvoidBottomInset: false,
+        child: BackdropGroup(
+          backdropKey: _backdropKey,
+          child: Stack(
+            children: [
+              // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
+              // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
+              Positioned.fill(
+                bottom: bottomInset,
+                child: MediaQuery(
+                  data: media.copyWith(padding: contentPadding),
+                  child: ScrollToTopScope(
+                    controller: _scrollToTop,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _index,
+                      builder: (context, index, _) => TabSlideStack(
                         index: index,
                         onSwipe: swipeTabs ? _open : null,
                         children: _pages ?? const [],
@@ -319,18 +319,21 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                 ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: ZhixinBottomBar(
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _index,
+                  builder: (context, index, _) => ZhixinBottomBar(
                     index: index,
                     items: _items,
                     onChange: _open,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
