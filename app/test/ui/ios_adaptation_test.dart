@@ -888,6 +888,69 @@ void main() {
     expect(filterEnd, same(filterMid));
   });
 
+  testWidgets('ZhixinHeader 滚动折叠期间不重建二级页顶栏与主栏动作胶囊', (tester) async {
+    var nestedBuilds = 0;
+    await tester.pumpWidget(
+      _wrap(
+        DetailScaffold(
+          header: ZhixinHeader(
+            showBack: true,
+            title: Builder(
+              builder: (_) {
+                nestedBuilds++;
+                return const Text('详情');
+              },
+            ),
+          ),
+          child: ListView.builder(
+            itemCount: 30,
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('详情项 $i')),
+          ),
+        ),
+      ),
+    );
+    expect(nestedBuilds, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, -10));
+    await tester.pump();
+    await tester.drag(find.byType(ListView), const Offset(0, -25));
+    await tester.pumpAndSettle();
+    expect(nestedBuilds, 1);
+
+    var rootActionBuilds = 0;
+    await tester.pumpWidget(
+      _wrap(
+        TabScaffold(
+          header: ZhixinHeader(
+            nested: false,
+            title: const Text('现在'),
+            actions: [
+              ZhixinHeaderButton(
+                label: '筛选',
+                prefix: Builder(
+                  builder: (_) {
+                    rootActionBuilds++;
+                    return const Icon(FLucideIcons.search, size: 15);
+                  },
+                ),
+                onPressed: () {},
+              ),
+            ],
+          ),
+          child: ListView.builder(
+            itemCount: 30,
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('主栏项 $i')),
+          ),
+        ),
+      ),
+    );
+    expect(rootActionBuilds, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, -10));
+    await tester.pump();
+    await tester.drag(find.byType(ListView), const Offset(0, -25));
+    await tester.pumpAndSettle();
+    expect(rootActionBuilds, 1);
+  });
+
   testWidgets('TabSlideStack 各栏独立持有 PrimaryScrollController 且仅当前栏响应状态栏回顶', (
     tester,
   ) async {

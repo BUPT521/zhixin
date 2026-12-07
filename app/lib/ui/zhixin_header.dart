@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -118,55 +119,100 @@ class ZhixinHeader extends StatelessWidget {
     return math.max(base, titleHeight + 16.0);
   }
 
+  static final forui.FHeaderActionStyleDelta _actionStyleDelta =
+      forui.FHeaderActionStyleDelta.delta(
+        padding: .value(EdgeInsets.all(12)),
+        iconStyle: .delta([.all(.delta(size: 20))]),
+      );
+
+  static forui.FHeaderVariant _platformHeaderVariant() =>
+      switch (defaultTargetPlatform) {
+        TargetPlatform.android => forui.FHeaderVariant.android,
+        TargetPlatform.iOS => forui.FHeaderVariant.iOS,
+        TargetPlatform.macOS => forui.FHeaderVariant.macOS,
+        TargetPlatform.windows => forui.FHeaderVariant.windows,
+        TargetPlatform.linux => forui.FHeaderVariant.linux,
+        TargetPlatform.fuchsia => forui.FHeaderVariant.fuchsia,
+      };
+
   @override
   Widget build(BuildContext context) {
     final scrollProgress = ZhixinHeaderScrollScope.maybeOf(context);
-    if (scrollProgress == null) {
-      return _buildBar(context, 0.0);
-    }
-    return RepaintBoundary(
-      child: ValueListenableBuilder<double>(
-        valueListenable: scrollProgress,
-        builder: (context, progress, _) => _buildBar(context, progress),
-      ),
-    );
-  }
-
-  Widget _buildBar(BuildContext context, double rawProgress) {
-    final progress = rawProgress.clamp(0.0, 1.0);
     final theme = context.zhixin;
     final light = Theme.of(context).brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
 
-    // 根页面（四栏主 Tab）的标题与紧凑态同为 20pt，靠左呈现；滚动时只收高度并
-    // 把标题移到居中，全程保持 w600 与 0 字距。
-    final baseStyle = theme.text.titleLarge;
-    final collapsedSize = baseStyle.fontSize ?? 20.0;
-    final titleStyle = nested
-        ? baseStyle
-        : baseStyle.copyWith(
-            fontSize: lerpDouble(_expandedTitleSize, collapsedSize, progress),
-          );
-    final minHeight = nested
-        ? nestedMinHeight
-        : lerpDouble(largeMinHeight, compactMinHeight, progress)!;
+    if (scrollProgress == null || nested) {
+      final bar = _buildStaticContent(context, theme);
+      if (scrollProgress == null) {
+        return bar;
+      }
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: _HeaderFeather(
+                progress: scrollProgress,
+                surface: theme.colors.surface,
+                light: light,
+                reduceTransparency: reduceTransparency,
+              ),
+            ),
+          ),
+          bar,
+        ],
+      );
+    }
 
-    // 顶栏外边距取 20，与底栏悬浮胶囊保持同一侧边距；根页面标题左侧自带 10px 内边距，
-    // 展开态左移 -6px 使文字左缘对齐下方内容区的 [ZhixinSpace.page]（24px）。
-    final style = forui.FHeaderStyleDelta.delta(
-      padding: .value(
-        EdgeInsets.symmetric(
-          horizontal: _headerHorizontalMargin,
-          vertical: nested ? 6 : lerpDouble(6, 2, progress)!,
+    // 主栏顶栏滚动时仅重绘背景羽化与标题位置，右侧液态玻璃胶囊放进 child 复用，
+    // 避免滚动前 40px 内逐帧重建 BackdropFilter 与阴影路径。
+    final baseHeaderStyle = forui.FTheme.of(context).headerStyles
+        .resolve({_platformHeaderVariant(), forui.FHeaderVariant.nested});
+    final resolvedActionStyle = _actionStyleDelta(baseHeaderStyle.actionStyle);
+    final actionCapsule = actions.isEmpty
+        ? null
+        : forui.FHeaderData(
+            actionStyle: resolvedActionStyle,
+            child: _wrapActionGroup(actions),
+          );
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: _HeaderFeather(
+              progress: scrollProgress,
+              surface: theme.colors.surface,
+              light: light,
+              reduceTransparency: reduceTransparency,
+            ),
+          ),
         ),
+        RepaintBoundary(
+          child: ValueListenableBuilder<double>(
+            valueListenable: scrollProgress,
+            child: actionCapsule,
+            builder: (context, rawProgress, cachedActions) => _buildRootContent(
+              context,
+              theme: theme,
+              rawProgress: rawProgress,
+              cachedActions: cachedActions,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStaticContent(BuildContext context, ZhixinTheme theme) {
+    final style = forui.FHeaderStyleDelta.delta(
+      padding: const .value(
+        EdgeInsets.symmetric(horizontal: _headerHorizontalMargin, vertical: 6),
       ),
-      titleTextStyle: .value(titleStyle),
-      constraints: BoxConstraints(minHeight: minHeight),
+      titleTextStyle: .value(theme.text.titleLarge),
+      constraints: const BoxConstraints(minHeight: nestedMinHeight),
       actionSpacing: theme.space.sm,
-      actionStyle: .delta(
-        padding: const .value(EdgeInsets.all(12)),
-        iconStyle: .delta([.all(.delta(size: 20))]),
-      ),
+      actionStyle: _actionStyleDelta,
     );
 
     final leading = <Widget>[
@@ -196,16 +242,11 @@ class ZhixinHeader extends StatelessWidget {
           )
         : forui.FHeader.nested(
             style: style,
-            titleAlignment: Alignment.lerp(
-              Alignment.centerLeft,
-              Alignment.center,
-              progress,
-            )!,
+            titleAlignment: Alignment.centerLeft,
             title: Transform.translate(
               offset: Offset(
                 _snapToPixel(
-                  (theme.space.page - (_headerHorizontalMargin + 10)) *
-                      (1 - progress),
+                  theme.space.page - (_headerHorizontalMargin + 10),
                   MediaQuery.devicePixelRatioOf(context),
                 ),
                 0,
@@ -215,30 +256,82 @@ class ZhixinHeader extends StatelessWidget {
             suffixes: suffixes,
           );
 
-    final content = KeyedSubtree(
-      key: const ValueKey('zhixin-header-content'),
-      child: header,
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: PageWidth(
+        child: KeyedSubtree(
+          key: const ValueKey('zhixin-header-content'),
+          child: header,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRootContent(
+    BuildContext context, {
+    required ZhixinTheme theme,
+    required double rawProgress,
+    required Widget? cachedActions,
+  }) {
+    final progress = rawProgress.clamp(0.0, 1.0);
+
+    // 根页面（四栏主 Tab）的标题与紧凑态同为 20pt，靠左呈现；滚动时只收高度并
+    // 把标题移到居中，全程保持 w600 与 0 字距。
+    final baseStyle = theme.text.titleLarge;
+    final collapsedSize = baseStyle.fontSize ?? 20.0;
+    final titleStyle = baseStyle.copyWith(
+      fontSize: lerpDouble(_expandedTitleSize, collapsedSize, progress),
+    );
+    final minHeight = lerpDouble(largeMinHeight, compactMinHeight, progress)!;
+
+    // 顶栏外边距取 20，与底栏悬浮胶囊保持同一侧边距；根页面标题左侧自带 10px 内边距，
+    // 展开态左移 -6px 使文字左缘对齐下方内容区的 [ZhixinSpace.page]（24px）。
+    final style = forui.FHeaderStyleDelta.delta(
+      padding: .value(
+        EdgeInsets.symmetric(
+          horizontal: _headerHorizontalMargin,
+          vertical: lerpDouble(6, 2, progress)!,
+        ),
+      ),
+      titleTextStyle: .value(titleStyle),
+      constraints: BoxConstraints(minHeight: minHeight),
+      actionSpacing: theme.space.sm,
+      actionStyle: _actionStyleDelta,
     );
 
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: IgnorePointer(
-            child: progress <= 0.01
-                ? const SizedBox.shrink()
-                : CustomPaint(
-                    key: const ValueKey('zhixin-header-feather'),
-                    painter: _HeaderFeatherPainter(
-                      surface: theme.colors.surface,
-                      progress: progress,
-                      light: light,
-                      reduceTransparency: reduceTransparency,
-                    ),
-                  ),
+    final suffixes = cachedActions == null ? const <Widget>[] : [cachedActions];
+
+    final header = forui.FHeader.nested(
+      style: style,
+      titleAlignment: Alignment.lerp(
+        Alignment.centerLeft,
+        Alignment.center,
+        progress,
+      )!,
+      title: Transform.translate(
+        offset: Offset(
+          _snapToPixel(
+            (theme.space.page - (_headerHorizontalMargin + 10)) *
+                (1 - progress),
+            MediaQuery.devicePixelRatioOf(context),
           ),
+          0,
         ),
-        SafeArea(top: false, bottom: false, child: PageWidth(child: content)),
-      ],
+        child: title,
+      ),
+      suffixes: suffixes,
+    );
+
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: PageWidth(
+        child: KeyedSubtree(
+          key: const ValueKey('zhixin-header-content'),
+          child: header,
+        ),
+      ),
     );
   }
 
@@ -325,29 +418,93 @@ class _HeaderGlassCapsule extends StatelessWidget {
   }
 }
 
-/// 顶栏滚动时承接居中标题的极轻垂直渐变羽化，无硬边发丝线。
-class _HeaderFeatherPainter extends CustomPainter {
-  const _HeaderFeatherPainter({
-    required this.surface,
+/// 顶栏滚动渐变羽化宿主：仅在跨越 `0.01` 阈值时增删画布节点，连续滚动时直接
+/// 通过 [CustomPainter] 的 `repaint` 通道重绘，不触发组件重建。
+class _HeaderFeather extends StatefulWidget {
+  const _HeaderFeather({
     required this.progress,
+    required this.surface,
     required this.light,
     required this.reduceTransparency,
   });
 
+  final ValueListenable<double> progress;
   final Color surface;
-  final double progress;
+  final bool light;
+  final bool reduceTransparency;
+
+  @override
+  State<_HeaderFeather> createState() => _HeaderFeatherState();
+}
+
+class _HeaderFeatherState extends State<_HeaderFeather> {
+  late bool _visible = widget.progress.value > 0.01;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.progress.addListener(_onProgressChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeaderFeather oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.progress != widget.progress) {
+      oldWidget.progress.removeListener(_onProgressChanged);
+      widget.progress.addListener(_onProgressChanged);
+      _visible = widget.progress.value > 0.01;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.progress.removeListener(_onProgressChanged);
+    super.dispose();
+  }
+
+  void _onProgressChanged() {
+    final next = widget.progress.value > 0.01;
+    if (next == _visible) return;
+    setState(() => _visible = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    return CustomPaint(
+      key: const ValueKey('zhixin-header-feather'),
+      painter: _HeaderFeatherPainter(
+        progress: widget.progress,
+        surface: widget.surface,
+        light: widget.light,
+        reduceTransparency: widget.reduceTransparency,
+      ),
+    );
+  }
+}
+
+/// 顶栏滚动时承接居中标题的极轻垂直渐变羽化，无硬边发丝线。
+class _HeaderFeatherPainter extends CustomPainter {
+  _HeaderFeatherPainter({
+    required this.surface,
+    required this.progress,
+    required this.light,
+    required this.reduceTransparency,
+  }) : super(repaint: progress);
+
+  final Color surface;
+  final ValueListenable<double> progress;
   final bool light;
   final bool reduceTransparency;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    final value = progress.value.clamp(0.0, 1.0);
+    if (value <= 0.01) return;
     final rect = Offset.zero & size;
     if (reduceTransparency) {
-      canvas.drawRect(
-        rect,
-        Paint()..color = surface.withValues(alpha: progress.clamp(0.0, 1.0)),
-      );
+      canvas.drawRect(rect, Paint()..color = surface.withValues(alpha: value));
       return;
     }
 
@@ -355,8 +512,8 @@ class _HeaderFeatherPainter extends CustomPainter {
     final midStop = size.height > fadeSpan
         ? (size.height - fadeSpan) / size.height
         : 0.5;
-    final topAlpha = (light ? 0.90 : 0.88) * progress;
-    final midAlpha = (light ? 0.76 : 0.72) * progress;
+    final topAlpha = (light ? 0.90 : 0.88) * value;
+    final midAlpha = (light ? 0.76 : 0.72) * value;
 
     final gradient = LinearGradient(
       begin: Alignment.topCenter,
