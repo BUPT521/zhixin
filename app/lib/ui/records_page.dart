@@ -764,21 +764,40 @@ class _RecordsPageState extends State<RecordsPage>
           : relativeDayHeading(policy.attributionDate(date), now: today);
       groups.putIfAbsent(key, () => []).add(record);
     }
-    // 展开成“日期标题 + 分组行切片”，交给 ListView.builder 只按视口懒加载构建可视行。
+    // 小分组（<= 6 条）整组走一张 GroupCard 只付一次投影，大分组按视口切片懒加载。
+    const sliceThreshold = 6;
+    final dividerIndent = theme.space.lg + 36 + theme.space.md;
     final rows =
-        <({String? heading, ConversationRecord? record, int index, int count})>[
+        <
+          ({
+            String? heading,
+            List<ConversationRecord>? group,
+            ConversationRecord? record,
+            int index,
+            int count,
+          })
+        >[
           for (final entry in groups.entries) ...[
-            (heading: entry.key, record: null, index: 0, count: 0),
-            for (var i = 0; i < entry.value.length; i++)
+            (heading: entry.key, group: null, record: null, index: 0, count: 0),
+            if (entry.value.length <= sliceThreshold)
               (
                 heading: null,
-                record: entry.value[i],
-                index: i,
+                group: entry.value,
+                record: null,
+                index: 0,
                 count: entry.value.length,
-              ),
+              )
+            else
+              for (var i = 0; i < entry.value.length; i++)
+                (
+                  heading: null,
+                  group: null,
+                  record: entry.value[i],
+                  index: i,
+                  count: entry.value.length,
+                ),
           ],
         ];
-    final dividerIndent = theme.space.lg + 36 + theme.space.md;
     return AutoLoadMore(
       enabled: _hasMore && !_loadingMore,
       onLoadMore: _loadMore,
@@ -814,6 +833,14 @@ class _RecordsPageState extends State<RecordsPage>
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
+            );
+          }
+          if (item.group != null) {
+            return GroupCard(
+              dividerIndent: dividerIndent,
+              children: [
+                for (final record in item.group!) _recordTile(theme, record),
+              ],
             );
           }
           return GroupCardSlice(

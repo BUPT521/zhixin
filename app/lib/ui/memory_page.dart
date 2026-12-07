@@ -212,23 +212,34 @@ class _MemoryPageState extends State<MemoryPage> {
               : null,
         ),
       );
-      // 有效条目在前，过期的排在本组末尾并带「已过期」标签；同一类型的条目
-      // 按视口惰性切片渲染，行间分隔线由切片绘制。
+      // 有效条目在前，过期的排在本组末尾并带「已过期」标签；小分组整卡直出，大分组
+      // 按视口惰性切片渲染。
       final ordered = [
         ...group.where((memory) => memory.isValidAt(now)),
         ...group.where((memory) => !memory.isValidAt(now)),
       ];
-      for (var i = 0; i < ordered.length; i++) {
-        final memory = ordered[i];
-        final sliceIndex = i;
-        final sliceCount = ordered.length;
+      if (ordered.length <= 6) {
         builders.add(
-          (_) => GroupCardSlice(
-            index: sliceIndex,
-            count: sliceCount,
-            child: _row(theme, memory, view.scopeLabels, now),
+          (_) => GroupCard(
+            children: [
+              for (final memory in ordered)
+                _row(theme, memory, view.scopeLabels, now),
+            ],
           ),
         );
+      } else {
+        for (var i = 0; i < ordered.length; i++) {
+          final memory = ordered[i];
+          final sliceIndex = i;
+          final sliceCount = ordered.length;
+          builders.add(
+            (_) => GroupCardSlice(
+              index: sliceIndex,
+              count: sliceCount,
+              child: _row(theme, memory, view.scopeLabels, now),
+            ),
+          );
+        }
       }
       first = false;
     }
@@ -242,17 +253,28 @@ class _MemoryPageState extends State<MemoryPage> {
           first: isFirstSection,
         ),
       );
-      for (var i = 0; i < unknown.length; i++) {
-        final memory = unknown[i];
-        final sliceIndex = i;
-        final sliceCount = unknown.length;
+      if (unknown.length <= 6) {
         builders.add(
-          (_) => GroupCardSlice(
-            index: sliceIndex,
-            count: sliceCount,
-            child: _row(theme, memory, view.scopeLabels, now),
+          (_) => GroupCard(
+            children: [
+              for (final memory in unknown)
+                _row(theme, memory, view.scopeLabels, now),
+            ],
           ),
         );
+      } else {
+        for (var i = 0; i < unknown.length; i++) {
+          final memory = unknown[i];
+          final sliceIndex = i;
+          final sliceCount = unknown.length;
+          builders.add(
+            (_) => GroupCardSlice(
+              index: sliceIndex,
+              count: sliceCount,
+              child: _row(theme, memory, view.scopeLabels, now),
+            ),
+          );
+        }
       }
     }
 

@@ -147,20 +147,22 @@ class ZhixinHeader extends StatelessWidget {
       if (scrollProgress == null) {
         return bar;
       }
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: _HeaderFeather(
-                progress: scrollProgress,
-                surface: theme.colors.surface,
-                light: light,
-                reduceTransparency: reduceTransparency,
+      return RepaintBoundary(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: _HeaderFeather(
+                  progress: scrollProgress,
+                  surface: theme.colors.surface,
+                  light: light,
+                  reduceTransparency: reduceTransparency,
+                ),
               ),
             ),
-          ),
-          bar,
-        ],
+            bar,
+          ],
+        ),
       );
     }
 

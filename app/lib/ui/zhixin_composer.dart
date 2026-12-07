@@ -66,7 +66,7 @@ class _ComposerFrameState extends State<ComposerFrame> {
           color: colors.card,
           shape: RoundedSuperellipseBorder(
             borderRadius: theme.radius.feature,
-            side: BorderSide(color: borderColor, width: _focused ? 1.2 : 0.8),
+            side: BorderSide(color: borderColor, width: 1.0),
           ),
           shadows: light
               ? [

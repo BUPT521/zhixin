@@ -324,60 +324,58 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
 
   Widget _loadedOverview(ZhixinTheme theme, PlanOverview overview) {
     final actions = _actions(overview);
-    return FadeIn(
-      child: Column(
-        children: [
-          if (_openFailure case final message?)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.page,
-                theme.space.xs,
-                theme.space.page,
-                0,
-              ),
-              child: InlineNotice(
-                message: message,
-                onRetry: () => _retryOpenInitial(overview),
-              ),
+    return Column(
+      children: [
+        if (_openFailure case final message?)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              theme.space.page,
+              theme.space.xs,
+              theme.space.page,
+              0,
             ),
-          if (_error != null)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.page,
-                theme.space.xs,
-                theme.space.page,
-                0,
-              ),
-              child: InlineNotice(message: _error!, onRetry: _reload),
-            ),
-          Expanded(
-            child: TabSlideStack(
-              index: _tab,
-              children: [
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-                  key: const ValueKey('plan-tab-layer-0'),
-                  child: PlanItemsTab(
-                    week: overview,
-                    actions: actions,
-                    visible: isTabActive && _tab == 0,
-                    controller: _itemsScroll,
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-                  key: const ValueKey('plan-tab-layer-1'),
-                  child: PlanGoalsTab(
-                    week: overview,
-                    actions: actions,
-                    controller: _goalsScroll,
-                  ),
-                ),
-              ],
+            child: InlineNotice(
+              message: message,
+              onRetry: () => _retryOpenInitial(overview),
             ),
           ),
-        ],
-      ),
+        if (_error != null)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              theme.space.page,
+              theme.space.xs,
+              theme.space.page,
+              0,
+            ),
+            child: InlineNotice(message: _error!, onRetry: _reload),
+          ),
+        Expanded(
+          child: TabSlideStack(
+            index: _tab,
+            children: [
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+                key: const ValueKey('plan-tab-layer-0'),
+                child: PlanItemsTab(
+                  week: overview,
+                  actions: actions,
+                  visible: isTabActive && _tab == 0,
+                  controller: _itemsScroll,
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+                key: const ValueKey('plan-tab-layer-1'),
+                child: PlanGoalsTab(
+                  week: overview,
+                  actions: actions,
+                  controller: _goalsScroll,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

@@ -799,7 +799,6 @@ class GroupCardSlice extends StatelessWidget {
         isLast: isLast,
         cardColor: theme.colors.card,
         borderColor: theme.colors.outlineVariant,
-        shadowColor: theme.colors.onSurface.withValues(alpha: 0.03),
         borderRadius: theme.radius.card,
         textDirection: Directionality.of(context),
         light: light,
@@ -848,7 +847,6 @@ class _GroupCardSlicePainter extends CustomPainter {
     required this.isLast,
     required this.cardColor,
     required this.borderColor,
-    required this.shadowColor,
     required this.borderRadius,
     required this.textDirection,
     required this.light,
@@ -858,81 +856,56 @@ class _GroupCardSlicePainter extends CustomPainter {
   final bool isLast;
   final Color cardColor;
   final Color borderColor;
-  final Color shadowColor;
   final BorderRadius borderRadius;
   final TextDirection textDirection;
   final bool light;
 
-  static const double _shadowPad = 24.0;
+  static const double _seamPad = 24.0;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final clipRect = Rect.fromLTRB(
-      -_shadowPad,
-      isFirst ? -_shadowPad : 0,
-      size.width + _shadowPad,
-      isLast ? size.height + _shadowPad : size.height,
-    );
-    final extendedRect = Rect.fromLTRB(
-      0,
-      isFirst ? 0 : -_shadowPad,
-      size.width,
-      isLast ? size.height : size.height + _shadowPad,
-    );
-    final resolved = borderRadius.resolve(textDirection);
     final fillPaint = Paint()..color = cardColor;
-
-    canvas.save();
-    canvas.clipRect(clipRect);
+    // 切片行不做逐行 MaskFilter.blur 阴影，浅色改用极轻发丝外边、深色沿用 1px 边框，
+    // 避免长列表每一行触发一次独立高斯模糊 Pass。
+    final borderPaint = Paint()
+      ..color = light ? borderColor.withValues(alpha: 0.45) : borderColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = light ? 0.5 : 1.0;
 
     if (!isFirst && !isLast) {
-      if (light) {
-        final shadowPaint = BoxShadow(
-          color: shadowColor,
-          blurRadius: 10,
-          offset: const Offset(0, 2),
-        ).toPaint();
-        canvas.drawRect(extendedRect.shift(const Offset(0, 2)), shadowPaint);
-      }
       canvas.drawRect(Offset.zero & size, fillPaint);
-      if (!light) {
-        final borderPaint = Paint()
-          ..color = borderColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0;
-        canvas.drawLine(
-          const Offset(0.5, 0),
-          Offset(0.5, size.height),
-          borderPaint,
-        );
-        canvas.drawLine(
-          Offset(size.width - 0.5, 0),
-          Offset(size.width - 0.5, size.height),
-          borderPaint,
-        );
-      }
-      canvas.restore();
+      final inset = borderPaint.strokeWidth / 2;
+      canvas.drawLine(
+        Offset(inset, 0),
+        Offset(inset, size.height),
+        borderPaint,
+      );
+      canvas.drawLine(
+        Offset(size.width - inset, 0),
+        Offset(size.width - inset, size.height),
+        borderPaint,
+      );
       return;
     }
 
-    final rse = resolved.toRSuperellipse(extendedRect);
-    if (light) {
-      final shadowPaint = BoxShadow(
-        color: shadowColor,
-        blurRadius: 10,
-        offset: const Offset(0, 2),
-      ).toPaint();
-      canvas.drawRSuperellipse(rse.shift(const Offset(0, 2)), shadowPaint);
-    }
+    final clipRect = Rect.fromLTRB(0, 0, size.width, size.height);
+    final extendedRect = Rect.fromLTRB(
+      0,
+      isFirst ? 0 : -_seamPad,
+      size.width,
+      isLast ? size.height : size.height + _seamPad,
+    );
+    final rse = borderRadius
+        .resolve(textDirection)
+        .toRSuperellipse(extendedRect);
+    canvas.save();
+    canvas.clipRect(clipRect);
     canvas.drawRSuperellipse(rse, fillPaint);
-    if (!light) {
-      final borderPaint = Paint()
-        ..color = borderColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0;
-      canvas.drawRSuperellipse(rse.deflate(0.5), borderPaint);
-    }
+    canvas.drawRSuperellipse(
+      rse.deflate(borderPaint.strokeWidth / 2),
+      borderPaint,
+    );
     canvas.restore();
   }
 
@@ -942,7 +915,6 @@ class _GroupCardSlicePainter extends CustomPainter {
       oldDelegate.isLast != isLast ||
       oldDelegate.cardColor != cardColor ||
       oldDelegate.borderColor != borderColor ||
-      oldDelegate.shadowColor != shadowColor ||
       oldDelegate.borderRadius != borderRadius ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.light != light;
