@@ -15,6 +15,7 @@ import 'onboarding_consent.dart';
 import 'onboarding_controller.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_glass.dart';
 import 'zhixin_segmented.dart';
 import 'zhixin_toast.dart';
 
@@ -46,6 +47,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   /// 登录表单里的邮箱；换到登录步骤时由表单与找回密码共用。
   final _identifier = TextEditingController();
+  final BackdropKey _backdropKey = BackdropKey();
 
   /// 这一页装上之后是否已经读过一次登录态；重建之后新的 State 会再读一次。
   bool _loginStateChecked = false;
@@ -271,12 +273,21 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 键盘从屏幕底边盖上来多少：遮住屏幕的那一段减去系统已经让出的底部安全区。
-    // 滚动区按这一段在键盘上方结束，页面顶部不动，底栏留在屏幕底边由键盘盖住。
     final media = MediaQuery.of(context);
-    final keyboardInset = math.max<double>(
-      0,
-      media.viewInsets.bottom - media.padding.bottom,
+    final bottomInset = media.viewInsets.bottom;
+    // 悬浮底栏胶囊与内容底部之间的预留高度；随放大字号顺延，键盘弹出时内容区已抬到
+    // 键盘上方，不再重复叠加这一段留白。
+    final scaledLabel = MediaQuery.textScalerOf(context).scale(14.0);
+    final barClearance =
+        ZhixinSpace.controlHeight +
+        24.0 +
+        (scaledLabel - 14.0).clamp(0.0, double.infinity);
+    final contentBottomPadding = bottomInset > 0
+        ? math.max(0.0, media.padding.bottom + barClearance - bottomInset)
+        : media.padding.bottom + barClearance;
+    final contentMedia = media.copyWith(
+      viewInsets: media.viewInsets.copyWith(bottom: 0),
+      padding: media.padding.copyWith(bottom: contentBottomPadding),
     );
     return PopScope(
       canPop: false,
@@ -288,49 +299,57 @@ class _OnboardingPageState extends State<OnboardingPage> {
         // 一起盖住；滚动区只在键盘上方结束，输入框与这一步的主按钮都能滚到键盘
         // 上面，页面顶部不跟着键盘上移。
         resizeToAvoidBottomInset: false,
-        child: MediaQuery.removeViewInsets(
-          context: context,
-          removeBottom: true,
-          child: SafeArea(
-            child: PageWidth(
-              child: ListenableBuilder(
-                listenable: _controller,
-                builder: (context, _) => Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _progress(context),
-                    ),
-                    Expanded(
-                      // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，
-                      // 松手按划过的比例或速度决定翻过去还是退回原处，不满足条件
-                      // 的一步不跟手。两步常驻，翻回来时登录表单里填过的内容还在。
-                      // 上下滚动仍由每一页自己的滚动区接走。
-                      child: TabSlideStack(
-                        index: _controller.stage.index,
-                        canSwipeTo: _canSwipeTo,
-                        onSwipe: _swipeTo,
-                        children: [
-                          for (final stage in OnboardingStage.values)
-                            _step(context, stage),
-                        ],
-                      ),
-                    ),
-                    // 键盘比底栏高时，底栏这一段按键盘的高度占位，按钮贴着这一段
-                    // 的下沿，由键盘盖住。滚动区因此正好在键盘上方结束：页面顶部
-                    // 不动，输入框与这一步的主按钮滚得到键盘上面。
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: keyboardInset),
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: ZhixinToastClearance(
-                          child: _navigation(context),
+        child: BackdropGroup(
+          backdropKey: _backdropKey,
+          child: ListenableBuilder(
+            listenable: _controller,
+            builder: (context, _) => Stack(
+              children: [
+                Positioned.fill(
+                  bottom: bottomInset,
+                  child: MediaQuery(
+                    data: contentMedia,
+                    child: SafeArea(
+                      bottom: false,
+                      child: PageWidth(
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: _progress(context),
+                            ),
+                            Expanded(
+                              // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，
+                              // 松手按划过的比例或速度决定翻过去还是退回原处，不满足条件
+                              // 的一步不跟手。两步常驻，翻回来时登录表单里填过的内容还在。
+                              // 上下滚动仍由每一页自己的滚动区接走。
+                              child: TabSlideStack(
+                                index: _controller.stage.index,
+                                canSwipeTo: _canSwipeTo,
+                                onSwipe: _swipeTo,
+                                children: [
+                                  for (final stage in OnboardingStage.values)
+                                    _step(context, stage),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: MediaQuery.removeViewInsets(
+                    context: context,
+                    removeBottom: true,
+                    child: ZhixinToastClearance(child: _navigation(context)),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -393,57 +412,45 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  /// 底部固定的前后页操作：左边上一步，右边这一步的主操作。主操作沿用各步原有
-  /// 的文案，“上一步”只补一个入口，不改变每步实际发生的事。
+  /// 底部悬浮液态玻璃胶囊操作区：左边上一步，右边这一步的主操作。
   ///
-  /// 底栏贴着屏幕底边：键盘弹出时不跟着键盘上移，由键盘盖住它，页面顶部与底栏
-  /// 都留在原处；键盘收起之后底栏重新露出来。
-  ///
-  /// 外观这一步只有“完成”：外观本来就可以不改，点“完成”与原先的“跳过”是同一
-  /// 件事，不再并排给出两个结果相同的按钮。
+  /// 与顶栏和首页悬浮底栏保持同一套液态玻璃与超椭圆胶囊轮廓：内容滚动区延伸到
+  /// 底部安全区后方，滚动时可从玻璃胶囊背后自然透出；键盘弹出时底栏留在屏幕底边
+  /// 由键盘盖住，收起后重新露出。系统开启“减少透明度”或“高对比度”时自动退回
+  /// 实色表面。
   Widget _navigation(BuildContext context) {
-    final theme = context.zhixin;
+    final padding = MediaQuery.paddingOf(context);
+    final bottomGap = padding.bottom > 0 ? padding.bottom + 6.0 : 12.0;
     final stage = _controller.stage;
     final forward = switch (stage) {
-      OnboardingStage.login => forui.FButton(
-        variant: forui.FButtonVariant.outline,
-        mainAxisSize: MainAxisSize.min,
-        onPress: _busy ? null : _useLocally,
-        child: const Text('先在本机用'),
+      OnboardingStage.login => _OnboardingGlassPill(
+        label: '先在本机用',
+        suffix: const Icon(FLucideIcons.chevronRight),
+        onPressed: _busy ? null : _useLocally,
       ),
-      OnboardingStage.appearance => forui.FButton(
-        mainAxisSize: MainAxisSize.min,
-        onPress: _busy ? null : _finish,
-        child: Text(_busy ? '正在保存…' : '完成'),
+      OnboardingStage.appearance => _OnboardingPrimaryPill(
+        label: _busy ? '正在保存…' : '完成',
+        onPressed: _busy ? null : _finish,
       ),
     };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: theme.colors.outlineVariant)),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          theme.space.page,
-          theme.space.sm,
-          theme.space.page,
-          theme.space.sm,
-        ),
-        child: FadeIn(
-          trigger: stage,
-          playOnInit: false,
-          rise: false,
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: PageWidth(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20.0, 0, 20.0, bottomGap),
           child: Row(
             children: [
               if (stage != OnboardingStage.login)
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _back,
-                  prefix: const Icon(FLucideIcons.chevronLeft),
-                  child: const Text('上一步'),
+                Flexible(
+                  child: _OnboardingGlassPill(
+                    label: '上一步',
+                    prefix: const Icon(FLucideIcons.chevronLeft),
+                    onPressed: _busy ? null : _back,
+                  ),
                 ),
               const Spacer(),
-              forward,
+              Flexible(child: forward),
             ],
           ),
         ),
@@ -473,7 +480,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final theme = context.zhixin;
     final error = stage == _controller.stage ? _error : null;
     return ListView(
-      padding: theme.space.pageInsets(top: theme.space.section, bottom: 48),
+      padding: theme.space.scrollInsets(
+        context,
+        top: theme.space.section,
+        bottom: theme.space.section,
+        includeTop: false,
+        includeBottom: true,
+      ),
       children: [
         if (leading != null) ...[leading, SizedBox(height: theme.space.lg)],
         Text(title, style: theme.text.titleLarge),
@@ -599,6 +612,123 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 引导底部悬浮的液态玻璃次级胶囊按钮（用于“先在本机用”和“上一步”）。
+class _OnboardingGlassPill extends StatelessWidget {
+  const _OnboardingGlassPill({
+    required this.label,
+    required this.onPressed,
+    this.prefix,
+    this.suffix,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final Widget? prefix;
+  final Widget? suffix;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final fColors = forui.FTheme.of(context).colors;
+    final light = fColors.brightness == Brightness.light;
+    final reduceTransparency = context.reduceTransparency;
+    final foreground = theme.colors.onSurface;
+    final disabledForeground = fColors.disable(foreground);
+    final pressedBg = reduceTransparency
+        ? theme.colors.surfaceContainerHigh
+        : (light
+              ? const Color(0xFF000000).withValues(alpha: 0.06)
+              : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
+    final pillShape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(999),
+    );
+
+    return ZhixinLiquidGlass(
+      subtleShadow: true,
+      child: forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        mainAxisSize: MainAxisSize.min,
+        prefix: prefix,
+        suffix: suffix,
+        onPress: onPressed,
+        style: forui.FButtonStyleDelta.delta(
+          decoration: .delta([
+            .base(
+              forui.DecorationDelta.value(ShapeDecoration(shape: pillShape)),
+            ),
+            .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
+          ]),
+          contentStyle: .delta(
+            padding: .value(
+              EdgeInsets.fromLTRB(
+                prefix != null ? 14 : 20,
+                12,
+                suffix != null ? 14 : 20,
+                12,
+              ),
+            ),
+            textStyle: .delta([
+              .all(.delta(color: foreground)),
+              .exact({.disabled}, .delta(color: disabledForeground)),
+            ]),
+            iconStyle: .delta([
+              .all(.delta(color: foreground, size: 18)),
+              .exact({.disabled}, .delta(color: disabledForeground, size: 18)),
+            ]),
+          ),
+        ),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+}
+
+/// 引导最后一步悬浮在底部的胶囊主按钮，与左侧玻璃胶囊保持同一高度、曲率与外投影。
+class _OnboardingPrimaryPill extends StatelessWidget {
+  const _OnboardingPrimaryPill({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final fColors = forui.FTheme.of(context).colors;
+    final light = fColors.brightness == Brightness.light;
+    final reduceTransparency = context.reduceTransparency;
+    final pillRadius = BorderRadius.circular(999);
+    final pillShape = RoundedSuperellipseBorder(
+      borderRadius: pillRadius,
+      side: reduceTransparency
+          ? BorderSide.none
+          : BorderSide(
+              color: Colors.white.withValues(alpha: light ? 0.24 : 0.16),
+              width: 0.75,
+            ),
+    );
+
+    return CustomPaint(
+      painter: ZhixinGlassShadowPainter(
+        borderRadius: pillRadius,
+        textDirection: Directionality.of(context),
+        light: light,
+        reduceTransparency: reduceTransparency,
+        subtle: true,
+      ),
+      child: forui.FButton(
+        mainAxisSize: MainAxisSize.min,
+        onPress: onPressed,
+        style: forui.FButtonStyleDelta.delta(
+          decoration: .delta([.all(.shapeDelta(shape: pillShape))]),
+          contentStyle: const .delta(
+            padding: .value(EdgeInsets.symmetric(horizontal: 22, vertical: 12)),
+          ),
+        ),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
     );
   }
 }

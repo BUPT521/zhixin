@@ -16,6 +16,8 @@ import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/onboarding_page.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/zhixin_glass.dart';
+import 'package:zhixin/ui/zhixin_toast.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
 
@@ -765,5 +767,57 @@ void main() {
       isSemantics(hasTapAction: true),
     );
     handle.dispose();
+  });
+
+  testWidgets('引导底部操作区采用悬浮液态玻璃胶囊并随步骤切换', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+
+    expect(
+      find.ancestor(
+        of: find.widgetWithText(forui.FButton, '先在本机用'),
+        matching: find.byType(ZhixinLiquidGlass),
+      ),
+      findsOneWidget,
+      reason: '登录页底部“先在本机用”收进悬浮液态玻璃胶囊',
+    );
+    expect(find.byType(BackdropFilter), findsWidgets);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await pumpUntil(tester, find.text('选择外观'));
+
+    expect(
+      find.ancestor(
+        of: find.widgetWithText(forui.FButton, '上一步'),
+        matching: find.byType(ZhixinLiquidGlass),
+      ),
+      findsOneWidget,
+      reason: '外观页底部“上一步”采用悬浮液态玻璃胶囊',
+    );
+    expect(find.widgetWithText(forui.FButton, '完成'), findsOneWidget);
+
+    final pageContext = tester.element(find.byType(OnboardingPage));
+    showToast(pageContext, '已保存外观');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final toastRect = tester.getRect(find.byType(forui.FToast));
+    final finishRect = tester.getRect(find.widgetWithText(forui.FButton, '完成'));
+    expect(
+      toastRect.bottom,
+      lessThanOrEqualTo(finishRect.top + 0.5),
+      reason: '短提示必须避让悬浮引导底栏',
+    );
+    await tester.pump(const Duration(seconds: 4));
+    await settle(tester);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    expect(
+      find.byType(BackdropFilter),
+      findsNothing,
+      reason: '系统开启减少动态效果或高对比度时退回实色表面',
+    );
   });
 }
