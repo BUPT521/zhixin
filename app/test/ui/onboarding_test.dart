@@ -757,6 +757,40 @@ void main() {
     expect(server.loginRequests, 0);
   });
 
+  testWidgets('底部操作区两侧留白相等，主操作贴着右边', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+
+    // 底栏离屏幕左右边缘各留 20：按钮宽度跟着文字走，余量留在中间。
+    const margin = 20.0;
+    const screenWidth = 390.0;
+    final local = tester.getRect(find.widgetWithText(forui.FButton, '先在本机用'));
+    expect(
+      local.right,
+      closeTo(screenWidth - margin, 0.5),
+      reason: '登录页只有主操作，贴着右边留白',
+    );
+    expect(local.left, greaterThan(margin), reason: '按钮按文字宽度收窄，不撑满一行');
+
+    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await pumpUntil(tester, find.text('选择外观'));
+    await settle(tester);
+
+    final back = tester.getRect(find.widgetWithText(forui.FButton, '上一步'));
+    final finish = tester.getRect(find.widgetWithText(forui.FButton, '完成'));
+    expect(back.left, closeTo(margin, 0.5), reason: '上一步贴着左边留白');
+    expect(
+      finish.right,
+      closeTo(screenWidth - margin, 0.5),
+      reason: '完成贴着右边留白',
+    );
+    expect(
+      back.left,
+      closeTo(screenWidth - finish.right, 0.5),
+      reason: '两侧留白相等，不因两个按钮宽度不同而一边宽一边窄',
+    );
+  });
+
   testWidgets('引导顶部进度圆点暴露读屏点击语义', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);

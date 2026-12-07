@@ -418,6 +418,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 底部安全区后方，滚动时可从玻璃胶囊背后自然透出；键盘弹出时底栏留在屏幕底边
   /// 由键盘盖住，收起后重新露出。系统开启“减少透明度”或“高对比度”时自动退回
   /// 实色表面。
+  ///
+  /// 两枚胶囊各贴一侧，两侧留白都取 [_barMargin]：按钮宽度跟着文字走，多出来的
+  /// 余量全部留在中间，左边距与右边距因此相等，登录页只有主操作时同样靠右。
   Widget _navigation(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
     final bottomGap = padding.bottom > 0 ? padding.bottom + 6.0 : 12.0;
@@ -438,8 +441,14 @@ class _OnboardingPageState extends State<OnboardingPage> {
       bottom: false,
       child: PageWidth(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(20.0, 0, 20.0, bottomGap),
+          padding: EdgeInsets.fromLTRB(_barMargin, 0, _barMargin, bottomGap),
           child: Row(
+            // 两个胶囊各占一侧：中间的余量由 spaceBetween 吸收，胶囊本身按文字
+            // 宽度收窄。用 Spacer 加松约束的 Flexible 时，按钮用不满的那一份余量
+            // 会留在行尾，右边距看起来比左边宽。
+            mainAxisAlignment: stage == OnboardingStage.login
+                ? MainAxisAlignment.end
+                : MainAxisAlignment.spaceBetween,
             children: [
               if (stage != OnboardingStage.login)
                 Flexible(
@@ -449,7 +458,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     onPressed: _busy ? null : _back,
                   ),
                 ),
-              const Spacer(),
               Flexible(child: forward),
             ],
           ),
@@ -615,6 +623,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 }
+
+/// 引导底部悬浮胶囊离屏幕左右边缘的距离，与首页悬浮底栏的呼吸留白取同一档。
+const double _barMargin = 20.0;
 
 /// 引导底部悬浮的液态玻璃次级胶囊按钮（用于“先在本机用”和“上一步”）。
 class _OnboardingGlassPill extends StatelessWidget {
