@@ -4,8 +4,8 @@
 
 ## 前置
 
-- 手机用 USB 连上并打开 USB 调试，`adb devices` 能看到序列号。
-- `flutter run --profile -d <序列号>` 启动应用，从输出里取 `A Dart VM Service on ...` 的地址。
+- 手机用 USB 连上并打开 USB 调试，`adb devices` 能看到序列号；手机保持解锁亮屏，锁屏时应用不产生帧，采到的结果为空。
+- 手机里已经装好要测的 profile 包（`flutter run --profile` 或 `flutter build apk --profile` 之后安装）；profile 进程启动时会在 logcat 里打印 VM service 地址，脚本据此建立端口转发，不要求 flutter run 一直连着。
 - 本机有 Node 22 以上与 Python 3；脚本从仓库根目录运行，临时文件写在 `.tmp/`。
 
 ## 采样
@@ -26,6 +26,33 @@ node app/tool/perf/perf.mjs report .tmp/timeline-pushdetail.json
 
 `summarize.mjs` 把 `.tmp/res-*.json` 汇总成一张表。
 
+## 重复采样
+
+一次采样会带着上一个场景留下的页面与动画状态，页面打开类场景的第一次推入还要额外承担一次性的管线准备；只采一次时，这些残留很容易盖过改动本身。`sample-repeat.ps1` 让每个样本都从一次应用重启开始，固定等待预热结束再采：
+
+```powershell
+pwsh app/tool/perf/sample-repeat.ps1 -Tag before -Scenarios pushonly,poponly,longpress -Repeat 3
+pwsh app/tool/perf/sample-repeat.ps1 -Tag after -Scenarios pushonly,poponly,longpress -Repeat 3
+```
+
+每个样本从 logcat 里读本次进程的 VM service 地址，结果写到 `results/<日期>/<Tag>/<场景>-<序号>.json`。同一目录里带序号的结果取中位数再比较：
+
+```bash
+node app/tool/perf/medians.mjs app/tool/perf/results/2026-12-08/baseline-ab app/tool/perf/results/2026-12-08/after-ab
+```
+
+步骤、参数与前置条件见同目录的 `sample-repeat.md`。
+
+## 对比
+
+`compare.mjs` 直接比较两份单次结果，表格里写改动后的值与差值：
+
+```bash
+node app/tool/perf/compare.mjs app/tool/perf/results/2026-12-08/before app/tool/perf/results/2026-12-08/after pushdetail longpress login persona
+```
+
+场景帧数相差较大时，看光栅 P95 与超预算帧的绝对数，不要看掉帧率：短过渡的总帧数本来就少，同样两帧超预算在 18 帧和 23 帧里的比例不一样。
+
 ## 测试数据
 
 `seed/zhixin-seed.db` 是 2026-12-07 采样用的数据副本，直接推到设备上即可复现：18 条讨论（90 条消息）、12 份材料（109 页，其中一份 64 页）、28 个事项、24 条记忆、4 个目标。
@@ -37,10 +64,25 @@ adb shell run-as com.zhixin.app cp /data/local/tmp/zhixin-seed.db files/spaces/l
 adb shell run-as com.zhixin.app rm -f files/spaces/local/zhixin.db-wal files/spaces/local/zhixin.db-shm
 ```
 
-推完重新 `flutter run --profile` 启动即可。`seed.py` 是生成这份数据时用的脚本，对着一份刚建库的空库跑一次即可复现同样的行数与分布；库里已有数据时不要重复执行，主键会冲突。
+推完重新启动应用即可。`seed.py` 是生成这份数据时用的脚本，对着一份刚建库的空库跑一次即可复现同样的行数与分布；库里已有数据时不要重复执行，主键会冲突。
+
+## 结果目录
+
+`results/<日期>/` 下按采样批次分目录，看数据之前先确认它来自哪一份、哪种口径：
+
+| 目录 | 采样提交 | 口径 |
+|---|---|---|
+| `before/` | `bb049a1` | 第四轮单次全量，22 个场景各一次，见 `docs/动画流畅性优化方案.md` 第 11 节 |
+| `after/` | `63b40b0` | 第五轮单次全量，场景与顺序同上；其中长按菜单采自带后来回退的快照实现，菜单相关场景实测无差异 |
+| `baseline-ab/` | `bb049a1` | 第五轮对照基线，每个样本重启应用，关键场景 3 次、页面打开场景 1 次 |
+| `after-ab/` | `63b40b0` | 第五轮对照，场景与次数同上 |
+
+单次全量与重复采样是两套口径：前者场景之间互相影响、样本少，适合看整体位置；后者每个样本独立，适合判断一次改动到底有没有用。
 
 ## 口径
 
 - 只认 profile 构建，120Hz 屏幕按 8.33ms 一帧算超预算；60Hz 设备按 16.67ms 换算。
 - 采样窗口里包含 adb 注入手势的间隔，`fps` 会被等待时间拉低，判断卡顿看 p95/p99 与超预算帧数，不看 fps。
 - 页面打开类场景只采“推入 + 首屏”，不按返回，避免在底栏根页按返回把应用退到后台。
+- 页面打开与路由过渡的总帧数随过渡时长变化，比较不同版本时以每次操作里超预算帧的绝对数为准。
+
