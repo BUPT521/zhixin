@@ -1,0 +1,293 @@
+{
+  "frames": 41,
+  "seconds": 3.18,
+  "fps": 12.9,
+  "gap": {
+    "p50": 8.36,
+    "p95": 34.34,
+    "max": 1773.77
+  },
+  "build": {
+    "n": 41,
+    "avg": 1.93,
+    "p50": 0.73,
+    "p90": 3.47,
+    "p95": 4.8,
+    "p99": 29.24,
+    "max": 29.24,
+    "over": 1
+  },
+  "raster": {
+    "n": 41,
+    "avg": 4.58,
+    "p50": 3.66,
+    "p90": 7.94,
+    "p95": 14.41,
+    "p99": 17.68,
+    "max": 17.68,
+    "over": 4
+  },
+  "jankyRate": 12.2,
+  "worst": [
+    {
+      "build": 29.24,
+      "raster": 2.53
+    },
+    {
+      "build": 0.49,
+      "raster": 17.68
+    },
+    {
+      "build": 3.47,
+      "raster": 14.41
+    },
+    {
+      "build": 0.54,
+      "raster": 14.85
+    },
+    {
+      "build": 7.03,
+      "raster": 3.42
+    },
+    {
+      "build": 0.35,
+      "raster": 9.04
+    },
+    {
+      "build": 4.8,
+      "raster": 3.67
+    },
+    {
+      "build": 0.34,
+      "raster": 7.94
+    }
+  ],
+  "hotspots": [
+    {
+      "name": "GPURasterizer::Draw|Embedder",
+      "n": 41,
+      "total": 187.7,
+      "avg": 4.58,
+      "max": 17.68
+    },
+    {
+      "name": "Rasterizer::DoDraw|Embedder",
+      "n": 41,
+      "total": 187.5,
+      "avg": 4.57,
+      "max": 17.68
+    },
+    {
+      "name": "Rasterizer::DrawToSurfaces|Embedder",
+      "n": 41,
+      "total": 187.2,
+      "avg": 4.57,
+      "max": 17.67
+    },
+    {
+      "name": "AndroidExternalViewEmbedder2::SubmitFlutterView|Embedder",
+      "n": 41,
+      "total": 166.1,
+      "avg": 4.05,
+      "max": 14.03
+    },
+    {
+      "name": "SurfaceFrame::Submit|Embedder",
+      "n": 41,
+      "total": 165.6,
+      "avg": 4.04,
+      "max": 14.02
+    },
+    {
+      "name": "Dart_InvokeClosure|API",
+      "n": 142,
+      "total": 147.3,
+      "avg": 1.04,
+      "max": 29.26
+    },
+    {
+      "name": "SurfaceFrame::Encode|Embedder",
+      "n": 41,
+      "total": 138.6,
+      "avg": 3.38,
+      "max": 13.46
+    },
+    {
+      "name": "SceneDisplayLag|Embedder",
+      "n": 13,
+      "total": 104.6,
+      "avg": 8.05,
+      "max": 14.07
+    },
+    {
+      "name": "Animator::BeginFrame|Embedder",
+      "n": 43,
+      "total": 82.4,
+      "avg": 1.92,
+      "max": 29.28
+    },
+    {
+      "name": "PipelineItem|Embedder",
+      "n": 41,
+      "total": 81.8,
+      "avg": 1.99,
+      "max": 29.27
+    },
+    {
+      "name": "PipelineProduce|Embedder",
+      "n": 41,
+      "total": 81.6,
+      "avg": 1.99,
+      "max": 29.27
+    },
+    {
+      "name": "Frame|Dart",
+      "n": 41,
+      "total": 75.6,
+      "avg": 1.84,
+      "max": 29.24
+    },
+    {
+      "name": "Animate|Dart",
+      "n": 41,
+      "total": 58.4,
+      "avg": 1.42,
+      "max": 28.62
+    },
+    {
+      "name": "ConcurrentMark|GC",
+      "n": 3,
+      "total": 45.7,
+      "avg": 15.23,
+      "max": 23.29
+    },
+    {
+      "name": "DartIsolate::HandleMessage|Embedder",
+      "n": 34,
+      "total": 44.5,
+      "avg": 1.31,
+      "max": 42.28
+    },
+    {
+      "name": "CreateGlyphAtlas|Embedder",
+      "n": 41,
+      "total": 41,
+      "avg": 1,
+      "max": 11.44
+    },
+    {
+      "name": "UpdateAtlasBitmap|Embedder",
+      "n": 10,
+      "total": 34.5,
+      "avg": 3.45,
+      "max": 9.81
+    },
+    {
+      "name": "BUILD|Dart",
+      "n": 52,
+      "total": 32,
+      "avg": 0.62,
+      "max": 5.49
+    }
+  ],
+  "rasterTop": [
+    {
+      "name": "GPURasterizer::Draw",
+      "n": 41,
+      "total": 187.7,
+      "avg": 4.58,
+      "max": 17.68
+    },
+    {
+      "name": "Rasterizer::DoDraw",
+      "n": 41,
+      "total": 187.5,
+      "avg": 4.57,
+      "max": 17.68
+    },
+    {
+      "name": "Rasterizer::DrawToSurfaces",
+      "n": 41,
+      "total": 187.2,
+      "avg": 4.57,
+      "max": 17.67
+    },
+    {
+      "name": "AndroidExternalViewEmbedder2::SubmitFlutterView",
+      "n": 41,
+      "total": 166.1,
+      "avg": 4.05,
+      "max": 14.03
+    },
+    {
+      "name": "SurfaceFrame::Submit",
+      "n": 41,
+      "total": 165.6,
+      "avg": 4.04,
+      "max": 14.02
+    },
+    {
+      "name": "SurfaceFrame::Encode",
+      "n": 41,
+      "total": 138.6,
+      "avg": 3.38,
+      "max": 13.46
+    },
+    {
+      "name": "SceneDisplayLag",
+      "n": 13,
+      "total": 104.6,
+      "avg": 8.05,
+      "max": 14.07
+    },
+    {
+      "name": "CreateGlyphAtlas",
+      "n": 41,
+      "total": 41,
+      "avg": 1,
+      "max": 11.44
+    },
+    {
+      "name": "UpdateAtlasBitmap",
+      "n": 10,
+      "total": 34.5,
+      "avg": 3.45,
+      "max": 9.81
+    },
+    {
+      "name": "Canvas::saveLayer",
+      "n": 150,
+      "total": 16.5,
+      "avg": 0.11,
+      "max": 0.66
+    },
+    {
+      "name": "AcquireNextSurface",
+      "n": 41,
+      "total": 14.9,
+      "avg": 0.36,
+      "max": 7.02
+    },
+    {
+      "name": "AcquireNextDrawable",
+      "n": 41,
+      "total": 14.5,
+      "avg": 0.35,
+      "max": 7.01
+    },
+    {
+      "name": "CompositorContext::ScopedFrame::Raster",
+      "n": 41,
+      "total": 3.4,
+      "avg": 0.08,
+      "max": 0.12
+    },
+    {
+      "name": "CreateSwapchainTexture",
+      "n": 1,
+      "total": 2.7,
+      "avg": 2.73,
+      "max": 2.73
+    }
+  ]
+}
