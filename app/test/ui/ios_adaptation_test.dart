@@ -1997,4 +1997,82 @@ void main() {
       expect(composerRect.height, greaterThan(34.0 + 44.0));
     },
   );
+
+  testWidgets('主栏顶栏动作胶囊拥有独立 RepaintBoundary，且热身管线可执行', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        TabScaffold(
+          header: ZhixinHeader(
+            nested: false,
+            title: const Text('现在'),
+            actions: [
+              ZhixinHeaderAction(
+                icon: FLucideIcons.brain,
+                tooltip: '记忆',
+                onPressed: () {},
+              ),
+            ],
+          ),
+          child: ListView(children: const [SizedBox(height: 400)]),
+        ),
+      ),
+    );
+
+    final actionBoundary = find.ancestor(
+      of: find.byType(ZhixinHeaderAction),
+      matching: find.byType(RepaintBoundary),
+    );
+    expect(actionBoundary, findsWidgets);
+    expect(
+      find.ancestor(
+        of: actionBoundary.first,
+        matching: find.byType(ValueListenableBuilder<double>),
+      ),
+      findsOneWidget,
+    );
+
+    await ZhixinGlass.warmup();
+  });
+
+  testWidgets('行内滑动与松手回弹不重建子条目，也不叠加 Opacity 离屏层', (tester) async {
+    var childBuilds = 0;
+    await tester.pumpWidget(
+      _wrap(
+        ListView(
+          children: [
+            ZhixinInteractiveRow(
+              rowKey: const ValueKey('swipe-row-test'),
+              leadingSwipe: ZhixinSwipeAction(
+                label: '完成',
+                icon: FLucideIcons.circleCheck,
+                onTriggered: () {},
+              ),
+              child: Builder(
+                builder: (_) {
+                  childBuilds++;
+                  return const ListTile(title: Text('滑动条目'));
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(childBuilds, 1);
+
+    final drag = await tester.startGesture(tester.getCenter(find.text('滑动条目')));
+    await drag.moveBy(const Offset(60, 0));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinInteractiveRow),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 32));
+    await tester.pumpAndSettle();
+    expect(childBuilds, 1);
+  });
 }

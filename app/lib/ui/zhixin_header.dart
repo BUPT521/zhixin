@@ -173,9 +173,11 @@ class ZhixinHeader extends StatelessWidget {
     final resolvedActionStyle = _actionStyleDelta(baseHeaderStyle.actionStyle);
     final actionCapsule = actions.isEmpty
         ? null
-        : forui.FHeaderData(
-            actionStyle: resolvedActionStyle,
-            child: _wrapActionGroup(actions),
+        : RepaintBoundary(
+            child: forui.FHeaderData(
+              actionStyle: resolvedActionStyle,
+              child: _wrapActionGroup(actions),
+            ),
           );
 
     return Stack(

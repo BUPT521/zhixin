@@ -653,142 +653,106 @@ class _SettingsPageState extends State<SettingsPage> {
     // 首读失败时按默认值显示，原因写在页面顶部的就地说明里。
     final cutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
     final systemCamera = settings?.useSystemCamera ?? false;
-    return ListView(
-      controller: _scroll,
-      padding: theme.space.scrollInsets(context),
-      children: [
-        if (_notices.loadFailure != null)
-          InlineNotice(message: _notices.loadFailure!, onRetry: _retry),
-        const SectionHeading(
-          title: '学习',
-          subtitle: '每天的截止时间与拍照方式影响记录与拍题。',
-          first: true,
-        ),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ZhixinSelect<int>(
-                  value: cutoff,
-                  label: '每天的截止时间',
-                  description: '截止时刻前的凌晨记录计入前一天；保存后立即生效，可在数据版本页撤销。',
-                  options: {
-                    for (var hour = 0; hour <= 6; hour++) hour: '$hour 点',
-                  },
-                  onChange: (value) async {
-                    if (value == null) return;
-                    try {
-                      // 截止小时保存成一条提交，订阅随这次提交重读，界面不另外改值。
-                      await AppScope.of(context).settings.edit
-                          .saveCutoffHour(value);
-                      _report(SettingsArea.learning, '每日截止时间已保存');
-                    } catch (error, stack) {
-                      if (!mounted || !context.mounted) return;
-                      _report(
-                        SettingsArea.learning,
-                        describeFailure(
-                          context,
-                          error,
-                          stack,
-                          action: '保存每日截止时间',
-                          kind: 'settings_cutoff',
-                          kept: '截止时间保持原样',
-                          next: '可以再选一次',
-                        ),
-                        failed: true,
-                      );
-                    }
-                  },
+    final sections = <WidgetBuilder>[
+      if (_notices.loadFailure != null)
+        (_) => InlineNotice(message: _notices.loadFailure!, onRetry: _retry),
+      (_) => const SectionHeading(
+        title: '学习',
+        subtitle: '每天的截止时间与拍照方式影响记录与拍题。',
+        first: true,
+      ),
+      (_) => forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ZhixinSelect<int>(
+                value: cutoff,
+                label: '每天的截止时间',
+                description: '截止时刻前的凌晨记录计入前一天；保存后立即生效，可在数据版本页撤销。',
+                options: {
+                  for (var hour = 0; hour <= 6; hour++) hour: '$hour 点',
+                },
+                onChange: (value) async {
+                  if (value == null) return;
+                  try {
+                    // 截止小时保存成一条提交，订阅随这次提交重读，界面不另外改值。
+                    await AppScope.of(context).settings.edit
+                        .saveCutoffHour(value);
+                    _report(SettingsArea.learning, '每日截止时间已保存');
+                  } catch (error, stack) {
+                    if (!mounted || !context.mounted) return;
+                    _report(
+                      SettingsArea.learning,
+                      describeFailure(
+                        context,
+                        error,
+                        stack,
+                        action: '保存每日截止时间',
+                        kind: 'settings_cutoff',
+                        kept: '截止时间保持原样',
+                        next: '可以再选一次',
+                      ),
+                      failed: true,
+                    );
+                  }
+                },
+              ),
+              SizedBox(height: theme.space.gap),
+              ZhixinSwitch(
+                label: const Text('拍照使用系统相机'),
+                description: const Text(
+                  '关闭时用应用内预览，按下快门直接进入框选；打开后画质交给相机应用，'
+                  '部分机型拍完要多确认一次。',
                 ),
-                SizedBox(height: theme.space.gap),
-                ZhixinSwitch(
-                  label: const Text('拍照使用系统相机'),
-                  description: const Text(
-                    '关闭时用应用内预览，按下快门直接进入框选；打开后画质交给相机应用，'
-                    '部分机型拍完要多确认一次。',
-                  ),
-                  value: systemCamera,
-                  onChange: (value) async {
-                    try {
-                      await AppScope.of(context).settings.edit
-                          .setUseSystemCamera(value);
-                    } catch (error, stack) {
-                      if (!mounted || !context.mounted) return;
-                      _report(
-                        SettingsArea.learning,
-                        describeFailure(
-                          context,
-                          error,
-                          stack,
-                          action: '保存拍照方式',
-                          kind: 'settings_camera',
-                          kept: '拍照方式保持原样',
-                          next: '可以再选一次',
-                        ),
-                        failed: true,
-                      );
-                      return;
-                    }
-                    if (!mounted) return;
-                    // 拍照方式写在 app_meta 里，不形成提交、没有表通知；
-                    // 保存成功之后换一条新流，开关随读到的新值更新。
-                    _reloadSettings();
-                  },
-                ),
-              ],
-            ),
+                value: systemCamera,
+                onChange: (value) async {
+                  try {
+                    await AppScope.of(context).settings.edit
+                        .setUseSystemCamera(value);
+                  } catch (error, stack) {
+                    if (!mounted || !context.mounted) return;
+                    _report(
+                      SettingsArea.learning,
+                      describeFailure(
+                        context,
+                        error,
+                        stack,
+                        action: '保存拍照方式',
+                        kind: 'settings_camera',
+                        kept: '拍照方式保持原样',
+                        next: '可以再选一次',
+                      ),
+                      failed: true,
+                    );
+                    return;
+                  }
+                  if (!mounted) return;
+                  // 拍照方式写在 app_meta 里，不形成提交、没有表通知；
+                  // 保存成功之后换一条新流，开关随读到的新值更新。
+                  _reloadSettings();
+                },
+              ),
+            ],
           ),
         ),
-        ?_resultFor(SettingsArea.learning),
-        const SectionHeading(title: '外观', subtitle: '深浅色与主题色立即生效，只保存在本机。'),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ZhixinFormField(
-                  label: '深浅色',
-                  child: ZhixinSegmented<ThemeMode>(
-                    selected: _themeMode,
-                    onChanged: (value) async {
-                      try {
-                        await AppScope.of(context).themeMode.select(value);
-                      } catch (error, stack) {
-                        if (!mounted || !context.mounted) return;
-                        _report(
-                          SettingsArea.appearance,
-                          describeFailure(
-                            context,
-                            error,
-                            stack,
-                            action: '保存外观',
-                            kind: 'settings_theme',
-                            kept: '当前外观没有改动',
-                            next: '可以再选一次',
-                          ),
-                          failed: true,
-                        );
-                        return;
-                      }
-                      if (!mounted) return;
-                      setState(() => _themeMode = value);
-                    },
-                    segments: const [
-                      ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
-                      ZhixinSegment(value: ThemeMode.light, label: '浅色'),
-                      ZhixinSegment(value: ThemeMode.dark, label: '深色'),
-                    ],
-                  ),
-                ),
-                const CardDivider(),
-                AccentPicker(
-                  selected: AppScope.of(context).themeAccent.value,
-                  onSelected: (accent) async {
+      ),
+      if (_resultFor(SettingsArea.learning) case final notice?) (_) => notice,
+      (_) => const SectionHeading(title: '外观', subtitle: '深浅色与主题色立即生效，只保存在本机。'),
+      (_) => forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ZhixinFormField(
+                label: '深浅色',
+                child: ZhixinSegmented<ThemeMode>(
+                  selected: _themeMode,
+                  onChanged: (value) async {
                     try {
-                      await AppScope.of(context).themeAccent.select(accent);
+                      await AppScope.of(context).themeMode.select(value);
                     } catch (error, stack) {
                       if (!mounted || !context.mounted) return;
                       _report(
@@ -797,185 +761,224 @@ class _SettingsPageState extends State<SettingsPage> {
                           context,
                           error,
                           stack,
-                          action: '保存主题色',
-                          kind: 'settings_accent',
-                          kept: '当前主题色没有改动',
+                          action: '保存外观',
+                          kind: 'settings_theme',
+                          kept: '当前外观没有改动',
                           next: '可以再选一次',
                         ),
                         failed: true,
                       );
+                      return;
                     }
+                    if (!mounted) return;
+                    setState(() => _themeMode = value);
                   },
+                  segments: const [
+                    ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
+                    ZhixinSegment(value: ThemeMode.light, label: '浅色'),
+                    ZhixinSegment(value: ThemeMode.dark, label: '深色'),
+                  ],
                 ),
-              ],
-            ),
-          ),
-        ),
-        ?_resultFor(SettingsArea.appearance),
-        const SectionHeading(title: '模型与索引'),
-        GroupCard(
-          children: [
-            GroupRow(
-              icon: FLucideIcons.network,
-              title: '语义索引',
-              trailingText: _embeddingSubtitle,
-              onPress: _busy ? null : _openEmbedding,
-            ),
-          ],
-        ),
-        SizedBox(height: theme.space.sm),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: ZhixinSwitch(
-              label: const Text('开发者模式'),
-              description: const Text('调整服务地址、模型配置与 API Key。'),
-              value: _developerMode ?? false,
-              onChange: _busy || _developerMode == null
-                  ? null
-                  : _setDeveloperMode,
-            ),
-          ),
-        ),
-        ?_resultFor(SettingsArea.developer),
-        if (_developerMode == true) ...[
-          SizedBox(height: theme.space.sm),
-          GroupCard(
-            children: [
-              GroupRow(
-                icon: FLucideIcons.globe,
-                title: '知新服务地址',
-                subtitle: _account?.serverLabel ?? '',
-                onPress: _busy ? null : _editServerAddress,
               ),
-              GroupRow(
-                icon: FLucideIcons.keyRound,
-                title: '知新 API Key',
-                subtitle: signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
-                onPress: _busy
-                    ? null
-                    : signedIn
-                    ? () => openModelApiKeys(context)
-                    : _openAccount,
+              const CardDivider(),
+              AccentPicker(
+                selected: AppScope.of(context).themeAccent.value,
+                onSelected: (accent) async {
+                  try {
+                    await AppScope.of(context).themeAccent.select(accent);
+                  } catch (error, stack) {
+                    if (!mounted || !context.mounted) return;
+                    _report(
+                      SettingsArea.appearance,
+                      describeFailure(
+                        context,
+                        error,
+                        stack,
+                        action: '保存主题色',
+                        kind: 'settings_accent',
+                        kept: '当前主题色没有改动',
+                        next: '可以再选一次',
+                      ),
+                      failed: true,
+                    );
+                  }
+                },
               ),
             ],
           ),
-          SizedBox(height: theme.space.md),
-          _modelConfiguration(signedIn: signedIn),
-          ?_resultFor(SettingsArea.model),
+        ),
+      ),
+      if (_resultFor(SettingsArea.appearance) case final notice?) (_) => notice,
+      (_) => const SectionHeading(title: '模型与索引'),
+      (_) => GroupCard(
+        children: [
+          GroupRow(
+            icon: FLucideIcons.network,
+            title: '语义索引',
+            trailingText: _embeddingSubtitle,
+            onPress: _busy ? null : _openEmbedding,
+          ),
         ],
-        const SectionHeading(title: '诊断与隐私'),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ZhixinSwitch(
-                  label: const Text('发送崩溃报告'),
-                  description: const Text(
-                    '错误类型、分类与代码位置；不含学习内容。关闭之后立即停止上报，'
-                    '本机诊断记录仍单独保存。',
-                  ),
-                  value: _reportCrashes,
-                  onChange: (value) async {
-                    final previous = _reportCrashes;
-                    final settings = AppScope.of(context).settings.edit;
-                    setState(() => _reportCrashes = value);
-                    try {
-                      await settings.setCrashReporting(value);
-                    } catch (_) {
-                      if (!context.mounted) return;
-                      setState(() => _reportCrashes = previous);
-                      _report(
-                        SettingsArea.diagnostics,
-                        '设置没有保存，可以再试一次',
-                        failed: true,
-                      );
-                    }
-                  },
-                ),
-                const CardDivider(),
-                ZhixinSwitch(
-                  label: const Text('匿名使用统计'),
-                  description: const Text(
-                    '每天最多一次安装标识、应用版本与平台，不含学习内容，也不与账号关联；'
-                    '登录之后由服务端按请求日期统计。关闭之后不再上报。',
-                  ),
-                  value: _reportUsage,
-                  onChange: (value) async {
-                    final previous = _reportUsage;
-                    setState(() => _reportUsage = value);
-                    try {
-                      await AppScope.of(context).accountServices.activeReport
-                          .setEnabled(value);
-                    } catch (_) {
-                      if (!context.mounted) return;
-                      setState(() => _reportUsage = previous);
-                      _report(
-                        SettingsArea.diagnostics,
-                        '设置没有保存，可以再试一次',
-                        failed: true,
-                      );
-                    }
-                  },
-                ),
-              ],
-            ),
+      ),
+      (_) => SizedBox(height: theme.space.sm),
+      (_) => forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: ZhixinSwitch(
+            label: const Text('开发者模式'),
+            description: const Text('调整服务地址、模型配置与 API Key。'),
+            value: _developerMode ?? false,
+            onChange: _busy || _developerMode == null
+                ? null
+                : _setDeveloperMode,
           ),
         ),
-        ?_resultFor(SettingsArea.diagnostics),
-        SizedBox(height: theme.space.sm),
-        GroupCard(
+      ),
+      if (_resultFor(SettingsArea.developer) case final notice?) (_) => notice,
+      if (_developerMode == true) ...[
+        (_) => SizedBox(height: theme.space.sm),
+        (_) => GroupCard(
           children: [
             GroupRow(
-              icon: FLucideIcons.shieldCheck,
-              title: '用户须知与隐私政策',
-              subtitle: AppScope.of(context).networkAllowed
-                  ? '已同意当前版本；登录、云同步与自动检查更新可用。'
-                  : '现在只在本机使用；同意之后恢复匿名上报、更新检查与登录。',
-              onPress: () => openUserTerms(context),
+              icon: FLucideIcons.globe,
+              title: '知新服务地址',
+              subtitle: _account?.serverLabel ?? '',
+              onPress: _busy ? null : _editServerAddress,
             ),
-          ],
-        ),
-        const SectionHeading(title: '更新'),
-        GroupCard(
-          children: [
             GroupRow(
-              icon: FLucideIcons.refreshCw,
-              title: '检查更新',
-              subtitle: !networkAllowed
-                  ? '同意用户须知之后才能检查更新'
-                  : _checkingUpdates
-                  ? '正在读取发布清单…'
-                  : null,
-              trailingText: networkAllowed && !_checkingUpdates
-                  ? appVersionLabel
-                  : null,
-              suffix: _checkingUpdates
-                  ? const forui.FCircularProgress(size: .sm)
-                  : null,
-              onPress: !networkAllowed || _busy || _checkingUpdates
+              icon: FLucideIcons.keyRound,
+              title: '知新 API Key',
+              subtitle: signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
+              onPress: _busy
                   ? null
-                  : _checkUpdates,
+                  : signedIn
+                  ? () => openModelApiKeys(context)
+                  : _openAccount,
             ),
           ],
         ),
-        ?_resultFor(SettingsArea.updates),
-        const SectionHeading(title: '危险操作'),
-        GroupCard(
-          children: [
-            GroupRow(
-              icon: FLucideIcons.trash2,
-              title: '清空全部记录',
-              subtitle: '删除本机学习记录、图片与语义索引；保留账号、模型配置与外观。',
-              destructive: true,
-              onPress: _busy ? null : _resetAll,
-            ),
-          ],
-        ),
-        ?_resultFor(SettingsArea.danger),
+        (_) => SizedBox(height: theme.space.md),
+        (_) => _modelConfiguration(signedIn: signedIn),
+        if (_resultFor(SettingsArea.model) case final notice?) (_) => notice,
       ],
+      (_) => const SectionHeading(title: '诊断与隐私'),
+      (_) => forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ZhixinSwitch(
+                label: const Text('发送崩溃报告'),
+                description: const Text(
+                  '错误类型、分类与代码位置；不含学习内容。关闭之后立即停止上报，'
+                  '本机诊断记录仍单独保存。',
+                ),
+                value: _reportCrashes,
+                onChange: (value) async {
+                  final previous = _reportCrashes;
+                  final settings = AppScope.of(context).settings.edit;
+                  setState(() => _reportCrashes = value);
+                  try {
+                    await settings.setCrashReporting(value);
+                  } catch (_) {
+                    if (!context.mounted) return;
+                    setState(() => _reportCrashes = previous);
+                    _report(
+                      SettingsArea.diagnostics,
+                      '设置没有保存，可以再试一次',
+                      failed: true,
+                    );
+                  }
+                },
+              ),
+              const CardDivider(),
+              ZhixinSwitch(
+                label: const Text('匿名使用统计'),
+                description: const Text(
+                  '每天最多一次安装标识、应用版本与平台，不含学习内容，也不与账号关联；'
+                  '登录之后由服务端按请求日期统计。关闭之后不再上报。',
+                ),
+                value: _reportUsage,
+                onChange: (value) async {
+                  final previous = _reportUsage;
+                  setState(() => _reportUsage = value);
+                  try {
+                    await AppScope.of(context).accountServices.activeReport
+                        .setEnabled(value);
+                  } catch (_) {
+                    if (!context.mounted) return;
+                    setState(() => _reportUsage = previous);
+                    _report(
+                      SettingsArea.diagnostics,
+                      '设置没有保存，可以再试一次',
+                      failed: true,
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      if (_resultFor(SettingsArea.diagnostics) case final notice?)
+        (_) => notice,
+      (_) => SizedBox(height: theme.space.sm),
+      (_) => GroupCard(
+        children: [
+          GroupRow(
+            icon: FLucideIcons.shieldCheck,
+            title: '用户须知与隐私政策',
+            subtitle: AppScope.of(context).networkAllowed
+                ? '已同意当前版本；登录、云同步与自动检查更新可用。'
+                : '现在只在本机使用；同意之后恢复匿名上报、更新检查与登录。',
+            onPress: () => openUserTerms(context),
+          ),
+        ],
+      ),
+      (_) => const SectionHeading(title: '更新'),
+      (_) => GroupCard(
+        children: [
+          GroupRow(
+            icon: FLucideIcons.refreshCw,
+            title: '检查更新',
+            subtitle: !networkAllowed
+                ? '同意用户须知之后才能检查更新'
+                : _checkingUpdates
+                ? '正在读取发布清单…'
+                : null,
+            trailingText: networkAllowed && !_checkingUpdates
+                ? appVersionLabel
+                : null,
+            suffix: _checkingUpdates
+                ? const forui.FCircularProgress(size: .sm)
+                : null,
+            onPress: !networkAllowed || _busy || _checkingUpdates
+                ? null
+                : _checkUpdates,
+          ),
+        ],
+      ),
+      if (_resultFor(SettingsArea.updates) case final notice?) (_) => notice,
+      (_) => const SectionHeading(title: '危险操作'),
+      (_) => GroupCard(
+        children: [
+          GroupRow(
+            icon: FLucideIcons.trash2,
+            title: '清空全部记录',
+            subtitle: '删除本机学习记录、图片与语义索引；保留账号、模型配置与外观。',
+            destructive: true,
+            onPress: _busy ? null : _resetAll,
+          ),
+        ],
+      ),
+      if (_resultFor(SettingsArea.danger) case final notice?) (_) => notice,
+    ];
+    return ListView.builder(
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context),
+      itemCount: sections.length,
+      itemBuilder: (context, index) => sections[index](context),
     );
   }
 }

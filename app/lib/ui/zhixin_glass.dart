@@ -328,6 +328,47 @@ class ZhixinGlass {
         ),
     );
     canvas.restore();
+    // 同步预热模态遮罩模糊、超椭圆裁剪、分组发丝边框与顶栏垂直羽化渐变，减少首滚/首弹管线编译。
+    const unitRect = Rect.fromLTWH(0, 0, 16, 16);
+    final unitRse = RSuperellipse.fromRectAndRadius(
+      unitRect,
+      const Radius.circular(6),
+    );
+    canvas.save();
+    canvas.clipRSuperellipse(unitRse);
+    canvas.drawRect(
+      unitRect,
+      Paint()
+        ..shader = frostedGradient(
+          cardColor: const Color(0xFFFFFFFF),
+          light: true,
+        ).createShader(unitRect),
+    );
+    canvas.drawRect(
+      unitRect,
+      Paint()..shader = highlightGradient(light: true).createShader(unitRect),
+    );
+    canvas.drawRect(
+      unitRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xE6FFFFFF), Color(0xC2FFFFFF), Color(0x00FFFFFF)],
+          stops: [0.0, 0.6, 1.0],
+        ).createShader(unitRect),
+    );
+    canvas.restore();
+    canvas.drawRSuperellipse(
+      unitRse,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.5
+        ..color = const Color(0x73E5E5EA),
+    );
+    canvas.saveLayer(unitRect, Paint()..imageFilter = modalBarrierFilter);
+    canvas.drawRect(unitRect, Paint()..color = const Color(0x47000000));
+    canvas.restore();
     final picture = recorder.endRecording();
     try {
       final image = await picture.toImage(16, 16);

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +32,60 @@ class ZhixinSheetBackdrop extends StatefulWidget {
 class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
   final List<ValueListenable<double>> _sources = [];
   final ValueNotifier<double> _progress = ValueNotifier<double>(0.0);
+  final GlobalKey _boundaryKey = GlobalKey();
+  ui.Image? _snapshot;
+  Size? _snapshotSize;
+  bool _capturePending = false;
+  double _dpr = 1.0;
+  bool _reduceMotion = false;
+  double _lastProgress = 0.0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dpr = MediaQuery.devicePixelRatioOf(context);
+    _reduceMotion = context.reduceMotion;
+  }
+
+  void _releaseSnapshot() {
+    final old = _snapshot;
+    _snapshot = null;
+    _snapshotSize = null;
+    if (old == null) return;
+    // 延迟到当前帧绘制完成再释放旧纹理，避免 RenderImage 在换帧前访问已释放句柄。
+    SchedulerBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
+  void _captureSnapshot() {
+    final boundary =
+        _boundaryKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
+    if (boundary == null || !boundary.attached || !boundary.hasSize) return;
+    if (boundary.size.isEmpty) return;
+    if (boundary.debugNeedsPaint) {
+      if (!_capturePending) {
+        _capturePending = true;
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          _capturePending = false;
+          if (!mounted) return;
+          final progress = _reduceMotion ? 0.0 : _progress.value;
+          if (progress > 1e-4 && progress < 0.999) {
+            _captureSnapshot();
+            if (_snapshot != null) setState(() {});
+          }
+        });
+      }
+      return;
+    }
+    try {
+      final image = boundary.toImageSync(pixelRatio: _dpr > 0 ? _dpr : 1.0);
+      _releaseSnapshot();
+      _snapshot = image;
+      _snapshotSize = boundary.size;
+    } catch (_) {
+      // 无图形上下文或软件环境不支持同步截屏时回退实时子树渲染。
+    }
+  }
 
   void attach(ValueListenable<double> source) {
     if (_sources.contains(source)) return;
@@ -65,6 +121,15 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
       }
       return;
     }
+    final prev = _reduceMotion ? 0.0 : _lastProgress;
+    final curr = _reduceMotion ? 0.0 : next;
+    _lastProgress = next;
+    if (curr <= 1e-4 || curr >= 0.999) {
+      _releaseSnapshot();
+    } else if (_snapshot == null &&
+        ((prev <= 1e-4 && curr > 1e-4) || (prev >= 0.999 && curr < 0.999))) {
+      _captureSnapshot();
+    }
     _progress.value = next;
   }
 
@@ -75,24 +140,57 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
     }
     _sources.clear();
     _progress.dispose();
+    _snapshot?.dispose();
+    _snapshot = null;
+    _snapshotSize = null;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final reduceMotion = context.reduceMotion;
+    _reduceMotion = reduceMotion;
     return ValueListenableBuilder<double>(
       valueListenable: _progress,
-      child: RepaintBoundary(child: widget.child),
+      child: RepaintBoundary(key: _boundaryKey, child: widget.child),
       builder: (context, rawProgress, content) {
         final progress = reduceMotion ? 0.0 : rawProgress;
         final active = progress > 1e-4;
+        final boundary =
+            _boundaryKey.currentContext?.findRenderObject()
+                as RenderRepaintBoundary?;
+        final sizeMatches =
+            boundary == null ||
+            !boundary.hasSize ||
+            _snapshotSize == null ||
+            boundary.size == _snapshotSize;
+        final showSnapshot =
+            active && progress < 0.999 && _snapshot != null && sizeMatches;
         final scale = active
             ? lerpDouble(1.0, ZhixinSheetBackdrop._scaledFactor, progress)!
             : 1.0;
         final radius = active
             ? lerpDouble(0.0, ZhixinSheetBackdrop._scaledRadius, progress)!
             : 0.0;
+        final body = showSnapshot
+            ? Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: Opacity(opacity: 0.0, child: content),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: RawImage(
+                      image: _snapshot,
+                      fit: BoxFit.fill,
+                      filterQuality: FilterQuality.low,
+                    ),
+                  ),
+                ],
+              )
+            : content!;
         return ColoredBox(
           color: active ? Colors.black : Colors.transparent,
           child: Transform(
@@ -105,7 +203,7 @@ class _ZhixinSheetBackdropState extends State<ZhixinSheetBackdrop> {
                   ? BorderRadius.circular(radius)
                   : BorderRadius.zero,
               clipBehavior: radius <= 0.01 ? Clip.none : Clip.antiAlias,
-              child: content,
+              child: body,
             ),
           ),
         );

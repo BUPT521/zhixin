@@ -232,7 +232,7 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            // 模糊层固定占满全屏只做透明度渐变，避免跟着菜单卡片一起缩放露边。
+            // 模糊层固定占满全屏只做透明度渐变，避免跟着菜单卡片一起缩放露边，也避免全屏模糊半径逐帧重建管线。
             FadeTransition(opacity: fadeAnimation, child: backdrop),
             positioned,
           ],
@@ -389,9 +389,9 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
 
   late final AnimationController _settleController =
       AnimationController.unbounded(vsync: this)..addListener(_onSettleTick);
+  final ValueNotifier<double> _offsetNotifier = ValueNotifier<double>(0.0);
 
   double _rawOffset = 0.0;
-  double _displayOffset = 0.0;
   double _dragWidth = 0.0;
   bool _reached = false;
   bool _dragging = false;
@@ -399,6 +399,7 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
   @override
   void dispose() {
     _settleController.dispose();
+    _offsetNotifier.dispose();
     super.dispose();
   }
 
@@ -419,20 +420,19 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
   void _onSettleTick() {
     if (!mounted) return;
     final next = _settleController.value;
-    setState(() {
-      _displayOffset = next.abs() < 0.25 ? 0.0 : next;
-      if (_displayOffset == 0.0) {
-        _rawOffset = 0.0;
-        _reached = false;
-      }
-    });
+    final settled = next.abs() < 0.25 ? 0.0 : next;
+    _offsetNotifier.value = settled;
+    if (settled == 0.0) {
+      _rawOffset = 0.0;
+      _reached = false;
+    }
   }
 
   void _onDragStart(DragStartDetails details) {
     _settleController.stop();
     _dragging = true;
     _dragWidth = _rowWidth;
-    _rawOffset = _displayOffset;
+    _rawOffset = _offsetNotifier.value;
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
@@ -451,8 +451,9 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
     _rawOffset = nextRaw;
     _reached = nextReached;
     final nextDisplay = _dampedOffset(nextRaw, width);
-    if ((nextDisplay - _displayOffset).abs() > 0.1 || nextDisplay == 0.0) {
-      setState(() => _displayOffset = nextDisplay);
+    if ((nextDisplay - _offsetNotifier.value).abs() > 0.1 ||
+        nextDisplay == 0.0) {
+      _offsetNotifier.value = nextDisplay;
     }
   }
 
@@ -472,16 +473,17 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
     }
     _reached = false;
     _rawOffset = 0.0;
-    if (_displayOffset == 0.0) return;
+    final current = _offsetNotifier.value;
+    if (current == 0.0) return;
     if (context.reduceMotion) {
-      setState(() => _displayOffset = 0.0);
+      _offsetNotifier.value = 0.0;
       return;
     }
     final spring = const ZhixinMotion().springSnappyDescription;
     _settleController.animateWith(
       SpringSimulation(
         spring,
-        _displayOffset,
+        current,
         0.0,
         0.0,
         snapToEnd: true,
@@ -494,43 +496,55 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
 
   @override
   Widget build(BuildContext context) {
-    final active = _displayOffset != 0.0;
-    final isLeading = _displayOffset > 0.0;
-    final action = isLeading ? widget.leading : widget.trailing;
-    final threshold = _dragWidth > 0 ? _dragWidth * _thresholdFraction : 80.0;
-    final progress = (_displayOffset.abs() / threshold).clamp(0.0, 1.0);
+    final rowContent = RepaintBoundary(
+      child: KeyedSubtree(
+        key: const ValueKey('swipe-row-content'),
+        child: widget.child,
+      ),
+    );
 
-    return ClipRSuperellipse(
-      borderRadius: widget.clipRadius,
-      clipBehavior: active ? Clip.antiAlias : Clip.none,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: _onDragStart,
-        onHorizontalDragUpdate: _onDragUpdate,
-        onHorizontalDragEnd: _onDragEnd,
-        onHorizontalDragCancel: _onDragCancel,
-        child: Stack(
-          children: [
-            if (active && action != null)
-              Positioned.fill(
-                child: _SwipeBackground(
-                  action: action,
-                  alignment: isLeading
-                      ? Alignment.centerLeft
-                      : Alignment.centerRight,
-                  progress: progress,
-                  reached: _reached,
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: _onDragStart,
+      onHorizontalDragUpdate: _onDragUpdate,
+      onHorizontalDragEnd: _onDragEnd,
+      onHorizontalDragCancel: _onDragCancel,
+      child: AnimatedBuilder(
+        animation: _offsetNotifier,
+        child: rowContent,
+        builder: (context, content) {
+          final displayOffset = _offsetNotifier.value;
+          final active = displayOffset != 0.0;
+          final isLeading = displayOffset > 0.0;
+          final action = isLeading ? widget.leading : widget.trailing;
+          final threshold = _dragWidth > 0
+              ? _dragWidth * _thresholdFraction
+              : 80.0;
+          final progress = (displayOffset.abs() / threshold).clamp(0.0, 1.0);
+          return ClipRSuperellipse(
+            borderRadius: widget.clipRadius,
+            clipBehavior: active ? Clip.antiAlias : Clip.none,
+            child: Stack(
+              children: [
+                if (active && action != null)
+                  Positioned.fill(
+                    child: _SwipeBackground(
+                      action: action,
+                      alignment: isLeading
+                          ? Alignment.centerLeft
+                          : Alignment.centerRight,
+                      progress: progress,
+                      reached: _reached,
+                    ),
+                  ),
+                Transform.translate(
+                  offset: Offset(displayOffset, 0),
+                  child: content,
                 ),
-              ),
-            KeyedSubtree(
-              key: const ValueKey('swipe-row-content'),
-              child: Transform.translate(
-                offset: Offset(_displayOffset, 0),
-                child: widget.child,
-              ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -555,44 +569,40 @@ class _SwipeBackground extends StatelessWidget {
     final bg =
         action.backgroundColor ??
         (action.destructive ? theme.colors.error : theme.colors.primary);
-    final fg = action.destructive
+    final baseFg = action.destructive
         ? theme.colors.onError
         : theme.colors.onPrimary;
     final isLeft = alignment == Alignment.centerLeft;
     final contentOpacity = ((progress - 0.15) / 0.6).clamp(0.0, 1.0);
+    final fg = baseFg.withValues(alpha: baseFg.a * contentOpacity);
     final iconScale = reached ? 1.18 : lerpDouble(0.85, 1.0, progress)!;
 
     return Container(
       alignment: alignment,
       padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
       color: bg,
-      child: Opacity(
-        opacity: contentOpacity,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!isLeft) ...[
-              Text(
-                action.label,
-                style: theme.text.labelLarge.copyWith(color: fg),
-              ),
-              SizedBox(width: theme.space.xs),
-            ],
-            AnimatedScale(
-              scale: iconScale,
-              duration: context.motionOf(theme.motion.fast),
-              curve: theme.motion.springSnappy,
-              child: Icon(action.icon, color: fg, size: 18),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!isLeft) ...[
+            Text(
+              action.label,
+              style: theme.text.labelLarge.copyWith(color: fg),
             ),
-            if (isLeft) ...[
-              SizedBox(width: theme.space.xs),
-              Text(
-                action.label,
-                style: theme.text.labelLarge.copyWith(color: fg),
-              ),
-            ],
+            SizedBox(width: theme.space.xs),
           ],
-        ),
+          Transform.scale(
+            scale: iconScale,
+            child: Icon(action.icon, color: fg, size: 18),
+          ),
+          if (isLeft) ...[
+            SizedBox(width: theme.space.xs),
+            Text(
+              action.label,
+              style: theme.text.labelLarge.copyWith(color: fg),
+            ),
+          ],
+        ],
       ),
     );
   }
