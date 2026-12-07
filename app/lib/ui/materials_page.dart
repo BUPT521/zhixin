@@ -616,61 +616,60 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
       SizedBox(height: theme.space.gap),
     ];
     final tail = loading || all.isEmpty || visible.isEmpty ? 1 : visible.length;
+    final hasFindBar = !loading && all.isNotEmpty;
+    final list = SelectionArea(
+      child: ListView.builder(
+        controller: _scroll,
+        padding: hasFindBar
+            ? theme.space.pageInsets()
+            : theme.space.scrollInsets(context),
+        itemCount: leading.length + tail,
+        itemBuilder: (context, index) {
+          if (index < leading.length) return leading[index];
+          if (loading) return const ListSkeleton(rows: 3);
+          if (all.isEmpty) {
+            return EmptyState(
+              icon: FLucideIcons.fileText,
+              title: '这份材料还没有原文',
+              description: material.isDocx
+                  ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
+                  : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
+              action: material.isDocx
+                  ? null
+                  : forui.FButton(
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () => addMaterialPage(context, material),
+                      prefix: const Icon(FLucideIcons.filePlus),
+                      child: const Text('添加一页'),
+                    ),
+            );
+          }
+          if (visible.isEmpty) {
+            return EmptyState(
+              icon: FLucideIcons.fileText,
+              title: '这一步的页码还没有原文',
+              description: '可以查看全部页面，或先补充这一页。',
+              action: material.isDocx
+                  ? null
+                  : forui.FButton(
+                      variant: forui.FButtonVariant.outline,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () => addMaterialPage(context, material),
+                      child: const Text('添加一页'),
+                    ),
+            );
+          }
+          return _pageCard(theme, material, visible[index - leading.length]);
+        },
+      ),
+    );
+    if (!hasFindBar) return list;
     return SafeArea(
       bottom: false,
       child: Column(
         children: [
-          if (!loading && all.isNotEmpty) _findBar(theme),
-          Expanded(
-            child: SelectionArea(
-              child: ListView.builder(
-                controller: _scroll,
-                padding: theme.space.pageInsets(),
-                itemCount: leading.length + tail,
-                itemBuilder: (context, index) {
-                  if (index < leading.length) return leading[index];
-                  if (loading) return const ListSkeleton(rows: 3);
-                  if (all.isEmpty) {
-                    return EmptyState(
-                      icon: FLucideIcons.fileText,
-                      title: '这份材料还没有原文',
-                      description: material.isDocx
-                          ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
-                          : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
-                      action: material.isDocx
-                          ? null
-                          : forui.FButton(
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: () => addMaterialPage(context, material),
-                              prefix: const Icon(FLucideIcons.filePlus),
-                              child: const Text('添加一页'),
-                            ),
-                    );
-                  }
-                  if (visible.isEmpty) {
-                    return EmptyState(
-                      icon: FLucideIcons.fileText,
-                      title: '这一步的页码还没有原文',
-                      description: '可以查看全部页面，或先补充这一页。',
-                      action: material.isDocx
-                          ? null
-                          : forui.FButton(
-                              variant: forui.FButtonVariant.outline,
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: () => addMaterialPage(context, material),
-                              child: const Text('添加一页'),
-                            ),
-                    );
-                  }
-                  return _pageCard(
-                    theme,
-                    material,
-                    visible[index - leading.length],
-                  );
-                },
-              ),
-            ),
-          ),
+          _findBar(theme),
+          Expanded(child: list),
         ],
       ),
     );

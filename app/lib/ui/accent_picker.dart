@@ -84,6 +84,7 @@ class _AccentSwatch extends StatelessWidget {
       selected: selected,
       label: '${accent.label}主题色',
       excludeSemantics: true,
+      onTap: onPressed,
       child: GestureDetector(
         onTap: onPressed,
         behavior: HitTestBehavior.opaque,

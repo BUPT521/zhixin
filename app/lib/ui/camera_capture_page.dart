@@ -1,5 +1,4 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 
 import 'dart:async';
@@ -289,7 +288,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     return forui.FScaffold(
       scaffoldStyle: forui.FScaffoldStyleDelta.delta(
         backgroundColor: Colors.black,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
+        systemOverlayStyle: zhixinSystemOverlayStyle(Brightness.dark),
       ),
       child: Stack(
         fit: StackFit.expand,
@@ -327,7 +326,13 @@ class _CameraCapturePageState extends State<CameraCapturePage>
               ),
             ),
           SafeArea(
-            child: Column(children: [_topBar(), const Spacer(), _bottomBar()]),
+            child: Column(
+              children: [
+                _topBar(),
+                const Spacer(),
+                ZhixinToastClearance(child: _bottomBar()),
+              ],
+            ),
           ),
         ],
       ),

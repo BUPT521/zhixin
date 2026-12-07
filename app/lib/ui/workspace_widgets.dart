@@ -7,26 +7,7 @@ import 'theme.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 
-/// 三栏与详情页共用的内容宽度：手机上铺满，平板与横屏上按页面宽度居中。
-///
-/// 最大宽度包含两侧的页面边距，屏上的内容字行因此不比手机上更宽，标题栏、
-/// 卡片与底栏的左右边界也与内容一致，不随着屏幕变宽各自贴着两边。
-class PageWidth extends StatelessWidget {
-  const PageWidth({super.key, required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final space = context.zhixin.space;
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: space.maxWidth + space.page * 2),
-        child: child,
-      ),
-    );
-  }
-}
+export 'zhixin_header.dart' show PageWidth;
 
 /// 监听内容区垂直滚动偏移并驱动 [ZhixinHeader] 折叠与毛玻璃效果的公共骨架。
 class _ScrollTrackedScaffold extends StatefulWidget {
@@ -109,7 +90,7 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
     final media = MediaQuery.of(context);
     final topClearance = header == null
         ? media.padding.top
-        : media.padding.top + ZhixinHeader.clearanceFor(header);
+        : media.padding.top + ZhixinHeader.clearanceForContext(context, header);
     final body = PrimaryScrollScope(
       controller: widget.primaryScrollController,
       child: NotificationListener<ScrollNotification>(
@@ -153,18 +134,27 @@ class DetailScaffold extends StatelessWidget {
     super.key,
     this.header,
     this.primaryScrollController,
+    this.safeBottom = true,
     required this.child,
   });
 
   final Widget? header;
   final ScrollController? primaryScrollController;
+
+  /// 是否消费底部系统安全区；自带底部悬浮输入条的页面传假，使列表与胶囊透到
+  /// Home Indicator 后方。
+  final bool safeBottom;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => _ScrollTrackedScaffold(
     header: header,
     primaryScrollController: primaryScrollController,
-    child: SafeArea(top: false, child: PageWidth(child: child)),
+    child: SafeArea(
+      top: false,
+      bottom: safeBottom,
+      child: PageWidth(child: child),
+    ),
   );
 }
 
@@ -344,7 +334,7 @@ class TabScaffold extends StatelessWidget {
     header: header,
     primaryScrollController: primaryScrollController,
     resizeToAvoidBottomInset: false,
-    child: child,
+    child: SafeArea(top: false, bottom: false, child: child),
   );
 }
 

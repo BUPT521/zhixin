@@ -754,4 +754,16 @@ void main() {
     expect(find.text('找回密码'), findsNothing);
     expect(server.loginRequests, 0);
   });
+
+  testWidgets('引导顶部进度圆点暴露读屏点击语义', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+
+    final handle = tester.ensureSemantics();
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('onboarding-step-1'))),
+      isSemantics(hasTapAction: true),
+    );
+    handle.dispose();
+  });
 }

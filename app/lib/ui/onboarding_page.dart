@@ -16,6 +16,7 @@ import 'onboarding_controller.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_segmented.dart';
+import 'zhixin_toast.dart';
 
 /// 首次启动引导：登录或注册、选择外观两步。
 ///
@@ -322,7 +323,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       constraints: BoxConstraints(minHeight: keyboardInset),
                       child: Align(
                         alignment: Alignment.bottomCenter,
-                        child: _navigation(context),
+                        child: ZhixinToastClearance(
+                          child: _navigation(context),
+                        ),
                       ),
                     ),
                   ],
@@ -364,6 +367,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       selected: selected,
       label: selected ? '第 ${index + 1} 步，当前' : '第 ${index + 1} 步',
       excludeSemantics: true,
+      onTap: reachable ? () => _goTo(index) : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: reachable ? () => _goTo(index) : null,

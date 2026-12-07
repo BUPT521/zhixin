@@ -141,9 +141,18 @@ class ZhixinMotion {
 
 extension ZhixinMotionContext on BuildContext {
   /// 系统要求减少动态效果时为真；测试与无障碍设置都从这里读。
-  bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(this) ?? false;
+  ///
+  /// 安卓“移除动画”对应 `disableAnimations`，iOS“减弱动态效果”对应
+  /// `reduceMotion`，两项任一开启都应跳过过渡动画。
+  bool get reduceMotion =>
+      (MediaQuery.maybeDisableAnimationsOf(this) ?? false) ||
+      (MediaQuery.maybeReduceMotionOf(this) ?? false);
 
-  /// 系统要求减少动态效果或高对比度（降低透明度）时为真；毛玻璃控件据此退回实色。
+  /// 系统要求减少动态效果或高对比度时为真；毛玻璃控件据此退回实色。
+  ///
+  /// Flutter 的 `AccessibilityFeatures` 暂未单独暴露 iOS 的“降低透明度”，
+  /// 目前以 `reduceMotion` 与 `highContrast`（iOS“增强对比度”）作为兜底；
+  /// 后续接入原生 iOS 工程后再补充 `UIAccessibility.isReduceTransparencyEnabled`。
   bool get reduceTransparency =>
       reduceMotion || MediaQuery.highContrastOf(this);
 

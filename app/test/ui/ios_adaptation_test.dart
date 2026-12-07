@@ -8,15 +8,22 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoSwitch;
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart' show SemanticsAction;
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/startup_failure_page.dart';
+import 'package:zhixin/ui/accent_picker.dart';
 import 'package:zhixin/ui/date_time_dialogs.dart';
+import 'package:zhixin/ui/discussion_composer.dart';
+import 'package:zhixin/ui/discussion_header.dart';
 import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/haptics.dart';
+import 'package:zhixin/ui/question_crop_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
@@ -26,6 +33,7 @@ import 'package:zhixin/ui/zhixin_glass.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_list_actions.dart';
 import 'package:zhixin/ui/zhixin_menu.dart';
+import 'package:zhixin/ui/zhixin_select.dart';
 import 'package:zhixin/ui/zhixin_sheet.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 import 'package:zhixin/ui/zhixin_toast.dart';
@@ -1067,6 +1075,11 @@ void main() {
   });
 
   testWidgets('主栏标题保持 w600 与 0 字距，左缘对齐内容区，滚动时列表从顶栏下穿底', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(
       _wrap(
         TabScaffold(
@@ -1543,4 +1556,382 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('平板宽屏下主栏顶栏与内容区统一对齐到 PageWidth', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      _wrap(
+        TabScaffold(
+          header: const ZhixinHeader(nested: false, title: Text('现在')),
+          child: ListView(
+            padding: const EdgeInsets.only(top: 120),
+            children: const [
+              PageWidth(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: ZhixinSpace.pageInset,
+                  ),
+                  child: SizedBox(width: double.infinity, child: Text('内容首行')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final titleDx = tester.getTopLeft(find.text('现在')).dx;
+    final bodyDx = tester.getTopLeft(find.text('内容首行')).dx;
+    expect(titleDx, closeTo(bodyDx, 0.5));
+    expect(titleDx, closeTo((1024 - 768) / 2 + ZhixinSpace.pageInset, 0.5));
+  });
+
+  testWidgets('iOS AccessibilityFeatures.reduceMotion 独立关闭动效与透底玻璃', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    var reduceMotionValue = false;
+    Duration heroDuration = const Duration(seconds: 1);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) {
+                reduceMotionValue = context.reduceMotion;
+                heroDuration = context.motionOf(context.zhixin.motion.standard);
+                return Column(
+                  children: [
+                    ZhixinHero(tag: 'hero-rm', child: const Text('英雄元素')),
+                    TextButton(
+                      onPressed: () => showZhixinSheet<void>(
+                        context: context,
+                        title: '无动效面板',
+                        builder: (_) => const Text('面板内容'),
+                      ),
+                      child: const Text('打开面板'),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(reduceMotionValue, isTrue);
+    expect(heroDuration, Duration.zero);
+
+    await tester.tap(find.text('打开面板'));
+    await tester.pumpAndSettle();
+    expect(find.text('面板内容'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('ZhixinSelect 下拉菜单复用液态玻璃样式并在高对比度下退回实色', (tester) async {
+    Widget buildSelect({bool highContrast = false}) => _wrap(
+      Center(
+        child: ZhixinSelect<String>(
+          value: 'a',
+          options: const {'a': '高等数学', 'b': '线性代数'},
+          onChange: (_) {},
+        ),
+      ),
+      highContrast: highContrast,
+    );
+
+    await tester.pumpWidget(buildSelect());
+    await tester.tap(find.text('高等数学'));
+    await tester.pumpAndSettle();
+    expect(find.text('线性代数'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await tester.tap(find.text('线性代数'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(buildSelect(highContrast: true));
+    await tester.tap(find.text('高等数学'));
+    await tester.pumpAndSettle();
+    expect(find.text('线性代数'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('DiscussionScrollToBottomButton 使用液态玻璃且不外包 Opacity', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(DiscussionScrollToBottomButton(visible: false, onPressed: () {})),
+    );
+    expect(find.byType(ZhixinLiquidGlass), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    await tester.pumpWidget(
+      _wrap(DiscussionScrollToBottomButton(visible: true, onPressed: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    final scrollBtn = find.byType(DiscussionScrollToBottomButton);
+    final buttonGlass = find.byType(ZhixinLiquidGlass);
+    expect(buttonGlass, findsOneWidget);
+    expect(
+      find.descendant(of: buttonGlass, matching: find.byType(BackdropFilter)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: scrollBtn, matching: find.byType(Opacity)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: scrollBtn, matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+    'QuestionCropPage 与大字号 ZhixinHeaderButton 适配 DetailScaffold 与安全区',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final dir = Directory.systemTemp.createTempSync('crop_adapt_test_');
+      addTearDown(() async {
+        try {
+          if (dir.existsSync()) await dir.delete(recursive: true);
+        } on FileSystemException {
+          // Windows 上偶发占用交由系统清理，不影响用例结果。
+        }
+      });
+      final file = File(p.join(dir.path, 'q.jpg'));
+      file.writeAsBytesSync(img.encodeJpg(img.Image(width: 24, height: 24)));
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: zhixinTheme,
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              forui.FLocalizations.delegate,
+            ],
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN')],
+            builder: (context, home) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                padding: const EdgeInsets.only(top: 44, bottom: 34),
+                textScaler: const TextScaler.linear(2.0),
+              ),
+              child: forui.FTheme(data: zhixinForuiTheme, child: home!),
+            ),
+            home: QuestionCropPage(sourcePath: file.path, outputDir: dir.path),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+
+      expect(find.byType(DetailScaffold), findsOneWidget);
+      expect(find.byType(BackdropGroup), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.textContaining('拖动四角')).dy,
+        greaterThanOrEqualTo(
+          tester.getRect(find.byType(ZhixinHeader)).bottom - 0.5,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(
+        _wrap(
+          MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+            child: Center(
+              child: ZhixinHeaderButton(label: '归属', onPressed: () {}),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('完整讨论顶栏组合在 390px 窄屏与 2.0x 大字号下不溢出且不压住列表首行', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, home) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            padding: const EdgeInsets.only(top: 44, bottom: 34),
+            textScaler: const TextScaler.linear(2.0),
+          ),
+          child: forui.FTheme(data: zhixinForuiTheme, child: home!),
+        ),
+        home: DetailScaffold(
+          header: DiscussionHeader(
+            startNew: true,
+            heroConversationId: null,
+            record: null,
+            hasMessages: true,
+            sending: false,
+            answering: false,
+            onStartAnswering: () {},
+            onShowSource: () {},
+            onStartStudyPlan: () {},
+            onEnd: () {},
+          ),
+          child: Builder(
+            builder: (context) => ListView(
+              padding: context.zhixin.space.scrollInsets(context),
+              children: const [Text('讨论列表首行')],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.text('讨论列表首行')).dy,
+      greaterThanOrEqualTo(
+        tester.getRect(find.byType(ZhixinHeader)).bottom - 0.5,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AccentPicker 色块读屏暴露点击语义与选中状态', (tester) async {
+    ZhixinAccent? picked;
+    await tester.pumpWidget(
+      _wrap(
+        Center(
+          child: AccentPicker(
+            selected: ZhixinAccent.blue,
+            onSelected: (accent) => picked = accent,
+          ),
+        ),
+      ),
+    );
+
+    final handle = tester.ensureSemantics();
+    final mossSemantics = tester.getSemantics(find.bySemanticsLabel('苔绿主题色'));
+    expect(
+      mossSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    handle.dispose();
+
+    await tester.tap(find.bySemanticsLabel('苔绿主题色'));
+    await tester.pump();
+    expect(picked, ZhixinAccent.moss);
+  });
+
+  testWidgets('StartupFailurePage 受刘海安全区与平板 PageWidth 约束', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, home) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(padding: const EdgeInsets.only(top: 44, bottom: 34)),
+          child: forui.FTheme(data: zhixinForuiTheme, child: home!),
+        ),
+        home: StartupFailurePage(
+          error: StateError('disk full'),
+          stack: StackTrace.current,
+          retrying: false,
+          onRetry: () async {},
+          diagnostics: 'diag',
+        ),
+      ),
+    );
+
+    final titlePos = tester.getTopLeft(find.text('本地数据库没有打开'));
+    expect(titlePos.dy, greaterThanOrEqualTo(44.0));
+    expect(titlePos.dx, greaterThanOrEqualTo((1024 - 768) / 2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'DetailScaffold(safeBottom: false) 将底部安全区保留给 DiscussionComposer',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      double observedBottomSafe = -1;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: zhixinTheme,
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            forui.FLocalizations.delegate,
+          ],
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN')],
+          builder: (context, home) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(padding: const EdgeInsets.only(top: 44, bottom: 34)),
+            child: forui.FTheme(data: zhixinForuiTheme, child: home!),
+          ),
+          home: DetailScaffold(
+            safeBottom: false,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Builder(
+                    builder: (context) {
+                      observedBottomSafe = MediaQuery.paddingOf(context).bottom;
+                      return DiscussionComposer(
+                        controller: controller,
+                        broughtSourcesCount: 0,
+                        pickedPhotos: const [],
+                        pickingPhotos: false,
+                        sending: false,
+                        conversationClosed: false,
+                        onClearBroughtSources: () {},
+                        onPickPhotos: () {},
+                        onRemovePhoto: (_) {},
+                        onSend: () {},
+                        onStop: () {},
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(observedBottomSafe, 34.0);
+      final composerRect = tester.getRect(find.byType(DiscussionComposer));
+      expect(composerRect.bottom, 844.0);
+      expect(composerRect.height, greaterThan(34.0 + 44.0));
+    },
+  );
 }

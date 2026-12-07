@@ -9,6 +9,7 @@ import 'data/cloud/device_preferences_store.dart' show defaultServerBaseUrl;
 import 'domain/models/server_models.dart' show ServerProblem;
 import 'data/diagnostics/crash_log.dart';
 import 'platform/app_info.dart';
+import 'ui/zhixin_header.dart' show PageWidth;
 
 /// 启动装配失败时的页面：说明本机数据没有改动，并给出重试、发送诊断反馈与
 /// 复制诊断信息三个入口。
@@ -101,56 +102,60 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
     final theme = Theme.of(context);
     final reason = CrashLog.describe(widget.error);
     return forui.FScaffold(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('本地数据库没有打开', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Text(
-              '本机的学习记录没有改动。一般是数据目录或数据库文件暂时不可用，'
-              '可以重试一次；重复失败时发送反馈，诊断信息随反馈一起提交。',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            Text('错误：$reason', style: theme.textTheme.bodySmall),
-            const SizedBox(height: 24),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
+      child: SafeArea(
+        child: PageWidth(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                forui.FButton(
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: widget.retrying ? null : widget.onRetry,
-                  child: Text(widget.retrying ? '正在重试' : '重试打开'),
+                Text('本地数据库没有打开', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 12),
+                Text(
+                  '本机的学习记录没有改动。一般是数据目录或数据库文件暂时不可用，'
+                  '可以重试一次；重复失败时发送反馈，诊断信息随反馈一起提交。',
+                  style: theme.textTheme.bodyMedium,
                 ),
-                forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _sending ? null : _sendFeedback,
-                  child: Text(_sending ? '正在提交' : '发送诊断反馈'),
+                const SizedBox(height: 16),
+                Text('错误：$reason', style: theme.textTheme.bodySmall),
+                const SizedBox(height: 24),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    forui.FButton(
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: widget.retrying ? null : widget.onRetry,
+                      child: Text(widget.retrying ? '正在重试' : '重试打开'),
+                    ),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.outline,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _sending ? null : _sendFeedback,
+                      child: Text(_sending ? '正在提交' : '发送诊断反馈'),
+                    ),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.ghost,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _copyDiagnostics,
+                      child: const Text('复制诊断信息'),
+                    ),
+                  ],
                 ),
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _copyDiagnostics,
-                  child: const Text('复制诊断信息'),
-                ),
+                if (_status != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _status!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: _statusIsError
+                          ? theme.colorScheme.error
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ],
             ),
-            if (_status != null) ...[
-              const SizedBox(height: 16),
-              Text(
-                _status!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: _statusIsError
-                      ? theme.colorScheme.error
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );

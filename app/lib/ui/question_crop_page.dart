@@ -148,7 +148,8 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return forui.FScaffold(
+    return DetailScaffold(
+      safeBottom: false,
       header: ZhixinHeader(
         title: const Text('框选题目'),
         prefixes: [
@@ -160,51 +161,54 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
           ),
         ],
       ),
-      child: Column(
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              theme.space.page,
-              theme.space.xs,
-              theme.space.page,
-              theme.space.sm,
-            ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                widget.allowRetake
-                    ? '拖动四角框住一道题，框外的部分不会保存；拍糊了点底栏的重拍。'
-                    : '拖动四角框住一道题，框外的部分不会保存。',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: Padding(
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Padding(
               padding: EdgeInsets.fromLTRB(
                 theme.space.page,
-                0,
+                theme.space.xs,
                 theme.space.page,
-                theme.space.md,
+                theme.space.sm,
               ),
-              child: ZhixinHero(
-                tag: ZhixinHeroTags.image(widget.sourcePath),
-                child: Container(
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: theme.colors.card,
-                    borderRadius: theme.radius.card,
-                    border: Border.all(color: theme.colors.outlineVariant),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  widget.allowRetake
+                      ? '拖动四角框住一道题，框外的部分不会保存；拍糊了点底栏的重拍。'
+                      : '拖动四角框住一道题，框外的部分不会保存。',
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
                   ),
-                  child: _stage(theme),
                 ),
               ),
             ),
-          ),
-          _footer(),
-        ],
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  theme.space.page,
+                  0,
+                  theme.space.page,
+                  theme.space.md,
+                ),
+                child: ZhixinHero(
+                  tag: ZhixinHeroTags.image(widget.sourcePath),
+                  child: Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: theme.colors.card,
+                      borderRadius: theme.radius.card,
+                      border: Border.all(color: theme.colors.outlineVariant),
+                    ),
+                    child: _stage(theme),
+                  ),
+                ),
+              ),
+            ),
+            _footer(),
+          ],
+        ),
       ),
     );
   }
@@ -242,45 +246,47 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   /// 底部包一层 [SafeArea]：手势条或 Home 条不能压住“使用这张图”。
   Widget _footer() {
     final theme = context.zhixin;
-    return SafeArea(
-      key: const ValueKey('question-crop-footer'),
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          theme.space.page,
-          0,
-          theme.space.page,
-          theme.space.md,
-        ),
-        child: Row(
-          children: [
-            if (widget.allowRetake) ...[
+    return ZhixinToastClearance(
+      child: SafeArea(
+        key: const ValueKey('question-crop-footer'),
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            theme.space.page,
+            0,
+            theme.space.page,
+            theme.space.md,
+          ),
+          child: Row(
+            children: [
+              if (widget.allowRetake) ...[
+                Expanded(
+                  child: forui.FButton(
+                    key: const ValueKey('question-crop-retake'),
+                    variant: forui.FButtonVariant.outline,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _saving || _bytes == null ? null : _retake,
+                    prefix: const Icon(FLucideIcons.camera),
+                    child: const Text('重拍'),
+                  ),
+                ),
+                SizedBox(width: theme.space.md),
+              ],
               Expanded(
                 child: forui.FButton(
-                  key: const ValueKey('question-crop-retake'),
-                  variant: forui.FButtonVariant.outline,
+                  key: const ValueKey('question-crop-confirm'),
                   mainAxisSize: MainAxisSize.min,
-                  onPress: _saving || _bytes == null ? null : _retake,
-                  prefix: const Icon(FLucideIcons.camera),
-                  child: const Text('重拍'),
+                  onPress: _saving || _bytes == null ? null : _confirm,
+                  prefix: _saving
+                      ? const forui.FCircularProgress(
+                          size: forui.FCircularProgressSizeVariant.sm,
+                        )
+                      : const Icon(FLucideIcons.check),
+                  child: const Text('使用这张图'),
                 ),
               ),
-              SizedBox(width: theme.space.md),
             ],
-            Expanded(
-              child: forui.FButton(
-                key: const ValueKey('question-crop-confirm'),
-                mainAxisSize: MainAxisSize.min,
-                onPress: _saving || _bytes == null ? null : _confirm,
-                prefix: _saving
-                    ? const forui.FCircularProgress(
-                        size: forui.FCircularProgressSizeVariant.sm,
-                      )
-                    : const Icon(FLucideIcons.check),
-                child: const Text('使用这张图'),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

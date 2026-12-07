@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:forui/forui.dart' as forui;
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -258,5 +260,48 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       isSemantics(label: '查看原图', isButton: true),
     );
     handle.dispose();
+  });
+
+  testWidgets('浅色主题打开图片大图预览时注入深色背景对应的浅色系统栏图标样式', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('discussion-preview-');
+    addTearDown(() async {
+      try {
+        if (dir.existsSync()) await dir.delete(recursive: true);
+      } on FileSystemException {
+        // Windows 偶发占用交由系统清理。
+      }
+    });
+    final file = File(p.join(dir.path, 'shot.jpg'))
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 24, height: 24)));
+
+    await tester.pumpWidget(
+      app(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showImagePreview(context, file.path),
+            child: const Text('预览'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find
+          .ancestor(
+            of: find.byType(InteractiveViewer),
+            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+          )
+          .first,
+    );
+    expect(region.value, zhixinSystemOverlayStyle(Brightness.dark));
+    expect(region.value.statusBarIconBrightness, Brightness.light);
+    expect(region.value.systemNavigationBarIconBrightness, Brightness.light);
   });
 }

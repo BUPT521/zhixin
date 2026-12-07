@@ -19,6 +19,7 @@ import 'ui/onboarding_controller.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/theme.dart';
 import 'ui/theme_preference_controller.dart';
+import 'ui/zhixin_toast.dart';
 
 class ZhixinApp extends StatefulWidget {
   const ZhixinApp({
@@ -295,12 +296,10 @@ class _ZhixinAppState extends State<ZhixinApp> {
             forui.FLocalizations.delegate,
           ],
           // FTheme 放到 AppScope 外面：应用根自己的加载与出错页也要用同一套
-          // Forui 主题，FToaster 则要包住整个导航树，页面里的提示才找得到它。
+          // Forui 主题，ZhixinToaster 则包住整个导航树按当前页场景定位短提示。
           builder: (context, child) => forui.FTheme(
             data: foruiThemes[Theme.of(context).brightness]!,
-            child: forui.FToaster(
-              // 提示的位置与底部留白在主题里统一写好，各平台的短提示都落在下面。
-              style: zhixinToasterStyle,
+            child: ZhixinToaster(
               child: AppScope(
                 key: _scopeKey,
                 spaces: widget.spaces,

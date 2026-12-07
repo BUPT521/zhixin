@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderBackdropFilter;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -519,5 +520,63 @@ void main() {
     await hcDrag.up();
     await tester.pumpAndSettle();
     expect(selected.value, '日程');
+  });
+
+  testWidgets('BackdropGroup 内拖动浮起滑块时通过 BackdropFilter.grouped 共享采样', (
+    tester,
+  ) async {
+    final backdropKey = BackdropKey();
+    final selected = ValueNotifier<String>('日程');
+    addTearDown(selected.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: BackdropGroup(
+              backdropKey: backdropKey,
+              child: Center(
+                child: SizedBox(
+                  width: 342,
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: selected,
+                    builder: (context, current, _) => ZhixinSegmented<String>(
+                      segments: const [
+                        ZhixinSegment(value: '日程', label: '日程'),
+                        ZhixinSegment(value: '目标', label: '目标'),
+                        ZhixinSegment(value: '统计', label: '统计'),
+                      ],
+                      selected: current,
+                      onChanged: (next) => selected.value = next,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final drag = await tester.startGesture(tester.getCenter(find.text('日程')));
+    await tester.pump();
+    await drag.moveBy(const Offset(24, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+
+    final segmentedBackdrop = find.descendant(
+      of: find.byType(ZhixinSegmented<String>),
+      matching: find.byType(BackdropFilter),
+    );
+    expect(segmentedBackdrop, findsOneWidget);
+    final renderBackdrop = tester.renderObject<RenderBackdropFilter>(
+      segmentedBackdrop,
+    );
+    expect(renderBackdrop.backdropKey, equals(backdropKey));
+
+    await drag.up();
+    await tester.pumpAndSettle();
   });
 }

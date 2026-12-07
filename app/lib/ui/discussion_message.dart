@@ -800,62 +800,66 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
     final dragScale = lerpDouble(1.0, 0.78, dragProgress)!;
     final backdropAlpha = lerpDouble(0.72, 0.18, dragProgress)!;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.of(context).maybePop(),
-      onVerticalDragStart: _zoomed ? null : _onVerticalDragStart,
-      onVerticalDragUpdate: _zoomed ? null : _onVerticalDragUpdate,
-      onVerticalDragEnd: _zoomed ? null : _onVerticalDragEnd,
-      onVerticalDragCancel: _zoomed ? null : _onVerticalDragCancel,
-      child: ColoredBox(
-        color: Colors.black.withValues(alpha: backdropAlpha),
-        child: SafeArea(
-          child: InteractiveViewer(
-            key: _viewerKey,
-            transformationController: _transform,
-            panEnabled: _zoomed,
-            minScale: 1,
-            maxScale: 4,
-            child: Center(
-              child: Transform.translate(
-                offset: _dragOffset,
-                child: Transform.scale(
-                  scale: dragScale,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {},
-                    onDoubleTapDown: (details) =>
-                        _doubleTapPosition = details.globalPosition,
-                    onDoubleTap: _handleDoubleTap,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: widget.maxWidth,
-                        maxHeight: widget.maxHeight,
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: theme.radius.card,
-                        clipBehavior: Clip.antiAlias,
-                        child: ZhixinHero(
-                          tag: ZhixinHeroTags.image(widget.filePath),
-                          child: Image.file(
-                            widget.file,
-                            cacheWidth: widget.decodeWidth,
-                            frameBuilder:
-                                (
-                                  context,
-                                  child,
-                                  frame,
-                                  wasSynchronouslyLoaded,
-                                ) {
-                                  if (wasSynchronouslyLoaded || frame != null) {
-                                    return child;
-                                  }
-                                  return Image.file(
-                                    widget.file,
-                                    cacheWidth: widget.thumbWidth,
-                                  );
-                                },
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: zhixinSystemOverlayStyle(Brightness.dark),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(context).maybePop(),
+        onVerticalDragStart: _zoomed ? null : _onVerticalDragStart,
+        onVerticalDragUpdate: _zoomed ? null : _onVerticalDragUpdate,
+        onVerticalDragEnd: _zoomed ? null : _onVerticalDragEnd,
+        onVerticalDragCancel: _zoomed ? null : _onVerticalDragCancel,
+        child: ColoredBox(
+          color: Colors.black.withValues(alpha: backdropAlpha),
+          child: SafeArea(
+            child: InteractiveViewer(
+              key: _viewerKey,
+              transformationController: _transform,
+              panEnabled: _zoomed,
+              minScale: 1,
+              maxScale: 4,
+              child: Center(
+                child: Transform.translate(
+                  offset: _dragOffset,
+                  child: Transform.scale(
+                    scale: dragScale,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                      onDoubleTapDown: (details) =>
+                          _doubleTapPosition = details.globalPosition,
+                      onDoubleTap: _handleDoubleTap,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: widget.maxWidth,
+                          maxHeight: widget.maxHeight,
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: theme.radius.card,
+                          clipBehavior: Clip.antiAlias,
+                          child: ZhixinHero(
+                            tag: ZhixinHeroTags.image(widget.filePath),
+                            child: Image.file(
+                              widget.file,
+                              cacheWidth: widget.decodeWidth,
+                              frameBuilder:
+                                  (
+                                    context,
+                                    child,
+                                    frame,
+                                    wasSynchronouslyLoaded,
+                                  ) {
+                                    if (wasSynchronouslyLoaded ||
+                                        frame != null) {
+                                      return child;
+                                    }
+                                    return Image.file(
+                                      widget.file,
+                                      cacheWidth: widget.thumbWidth,
+                                    );
+                                  },
+                            ),
                           ),
                         ),
                       ),

@@ -418,6 +418,12 @@ class _LiquidSegmentedThumb extends StatelessWidget {
     required this.lift,
   });
 
+  static final ImageFilter _fullBlurFilter = ImageFilter.blur(
+    sigmaX: 14.0,
+    sigmaY: 14.0,
+    tileMode: TileMode.clamp,
+  );
+
   final ZhixinTheme theme;
   final bool light;
   final bool reduceTransparency;
@@ -472,6 +478,14 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       ),
     );
 
+    final blurFilter = lift >= 0.999
+        ? _fullBlurFilter
+        : ImageFilter.blur(
+            sigmaX: 14 * lift,
+            sigmaY: 14 * lift,
+            tileMode: TileMode.clamp,
+          );
+
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: RoundedSuperellipseBorder(borderRadius: radius),
@@ -489,12 +503,9 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       ),
       child: ClipRSuperellipse(
         borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: 14 * lift,
-            sigmaY: 14 * lift,
-            tileMode: TileMode.clamp,
-          ),
+        child: ZhixinGlass.backdropFilter(
+          context,
+          filter: blurFilter,
           child: interior,
         ),
       ),

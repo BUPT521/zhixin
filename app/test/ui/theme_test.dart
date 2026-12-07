@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder;
 import 'package:flutter/rendering.dart' show TransformLayer;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart';
@@ -379,7 +380,22 @@ void main() {
     final toasterPadding = toaster.padding.resolve(TextDirection.ltr);
     expect(toasterPadding.left, ZhixinSpace.pageInset);
     expect(toasterPadding.right, ZhixinSpace.pageInset);
-    expect(toasterPadding.bottom, greaterThanOrEqualTo(108));
+    expect(toasterPadding.bottom, zhixin.space.lg);
+    // Android Edge-to-Edge 透明系统栏叠层样式随亮暗主题自动匹配图标明暗。
+    final lightOverlay = zhixinSystemOverlayStyle(Brightness.light);
+    final darkOverlay = zhixinSystemOverlayStyle(Brightness.dark);
+    expect(lightOverlay, zhixinForuiTheme.colors.systemOverlayStyle);
+    expect(darkOverlay, zhixinDarkForuiTheme.colors.systemOverlayStyle);
+    for (final SystemUiOverlayStyle overlay in [lightOverlay, darkOverlay]) {
+      expect(overlay.statusBarColor, Colors.transparent);
+      expect(overlay.systemNavigationBarColor, Colors.transparent);
+      expect(overlay.systemNavigationBarContrastEnforced, isFalse);
+      expect(overlay.systemStatusBarContrastEnforced, isFalse);
+    }
+    expect(lightOverlay.statusBarIconBrightness, Brightness.dark);
+    expect(lightOverlay.systemNavigationBarIconBrightness, Brightness.dark);
+    expect(darkOverlay.statusBarIconBrightness, Brightness.light);
+    expect(darkOverlay.systemNavigationBarIconBrightness, Brightness.light);
     // 容器描边取浅的一档，控件描边取深的一档；Forui 的全局描边跟着容器走。
     expect(zhixin.colors.outlineVariant, isNot(zhixin.colors.outline));
     expect(zhixinForuiTheme.colors.border, zhixin.colors.outlineVariant);

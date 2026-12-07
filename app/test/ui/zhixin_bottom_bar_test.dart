@@ -1,9 +1,12 @@
+import 'package:flutter/rendering.dart' show SemanticsAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/zhixin_glass.dart';
 
 void main() {
   const items = [
@@ -17,8 +20,11 @@ void main() {
     required ValueNotifier<int> index,
     Brightness brightness = Brightness.light,
     bool disableAnimations = false,
+    bool reduceMotion = false,
     bool highContrast = false,
     double textScale = 1.0,
+    Size viewportSize = const Size(390, 844),
+    EdgeInsets safePadding = EdgeInsets.zero,
     VoidCallback? onSameTabTap,
   }) {
     final fTheme = brightness == Brightness.light
@@ -31,8 +37,10 @@ void main() {
       theme: mTheme,
       home: MediaQuery(
         data: MediaQueryData(
-          size: const Size(390, 844),
+          size: viewportSize,
+          padding: safePadding,
           disableAnimations: disableAnimations,
+          reduceMotion: reduceMotion,
           highContrast: highContrast,
           textScaler: TextScaler.linear(textScale),
         ),
@@ -160,7 +168,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('窄屏与放大文字下悬浮底栏无布局溢出', (tester) async {
+  testWidgets('2.0 倍极限字号缩放与窄屏下悬浮底栏无布局溢出或文字报错', (tester) async {
     tester.view.physicalSize = const Size(320, 700);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -170,9 +178,127 @@ void main() {
     addTearDown(index.dispose);
 
     await tester.pumpWidget(
-      buildHarness(index: index, textScale: 1.4, brightness: Brightness.dark),
+      buildHarness(
+        index: index,
+        textScale: 2.0,
+        viewportSize: const Size(320, 700),
+        brightness: Brightness.dark,
+      ),
     );
     await tester.pumpAndSettle();
+    expect(find.byType(FittedBox), findsNWidgets(items.length));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('iOS reduceMotion 开关单独开启时同样退回实色并跳过动效', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ValueListenableBuilder<int>(
+                valueListenable: index,
+                builder: (context, current, _) => ZhixinBottomBar(
+                  index: current,
+                  items: items,
+                  onChange: (next) => index.value = next,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    expect(index.value, 3);
+  });
+
+  testWidgets('底栏槽位暴露点击语义，并支持键盘 Tab 焦点与 Enter / Space 激活', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+
+    final semanticsHandle = tester.ensureSemantics();
+    final recordSemantics = tester.getSemantics(find.text('记录'));
+    expect(
+      recordSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    semanticsHandle.dispose();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(index.value, 1);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(index.value, 2);
+  });
+
+  testWidgets('横屏左右安全区缩进避让圆角或挖孔边缘', (tester) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(
+      buildHarness(
+        index: index,
+        viewportSize: const Size(844, 390),
+        safePadding: const EdgeInsets.only(left: 44, right: 44, bottom: 21),
+      ),
+    );
+
+    final glassRect = tester.getRect(find.byType(ZhixinLiquidGlass));
+    const space = ZhixinSpace();
+    expect(glassRect.left, greaterThanOrEqualTo(44 + space.md));
+    expect(glassRect.right, lessThanOrEqualTo(844 - 44 - space.md));
+  });
+
+  testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 80 并在 2.0x 下覆盖增高底栏', (
+    tester,
+  ) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index, textScale: 1.0));
+    final normalCtx = tester.element(find.byType(ZhixinBottomBar));
+    expect(ZhixinBottomBar.clearanceFor(normalCtx), ZhixinBottomBar.clearance);
+
+    await tester.pumpWidget(
+      buildHarness(
+        index: index,
+        textScale: 2.0,
+        safePadding: const EdgeInsets.only(bottom: 34),
+      ),
+    );
+    final largeCtx = tester.element(find.byType(ZhixinBottomBar));
+    final barHeight = tester.getSize(find.byType(ZhixinBottomBar)).height;
+    final clearance = ZhixinBottomBar.clearanceFor(largeCtx);
+    expect(clearance, greaterThan(ZhixinBottomBar.clearance));
+    expect(barHeight - 34, lessThanOrEqualTo(clearance));
   });
 }

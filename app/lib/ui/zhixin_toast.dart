@@ -1,15 +1,278 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'zhixin_glass.dart';
 
+class _ToastClearanceEntry {
+  _ToastClearanceEntry({required this.order, required this.ridesAboveKeyboard});
+
+  final int order;
+  final bool ridesAboveKeyboard;
+  bool isCurrent = true;
+  double clearanceAboveSafe = 0.0;
+}
+
+/// 场景感知的短提示宿主：根据当前可见路由是否带悬浮底栏或悬浮输入条、以及
+/// 软键盘高度动态调整 `FToaster` 底部边距，避免二级页悬空、被键盘遮挡或压在
+/// 讨论输入胶囊之上。
+class ZhixinToaster extends StatefulWidget {
+  const ZhixinToaster({required this.child, super.key});
+
+  final Widget child;
+
+  static _ZhixinToasterState? _maybeOf(BuildContext context) =>
+      context.findAncestorStateOfType<_ZhixinToasterState>();
+
+  @override
+  State<ZhixinToaster> createState() => _ZhixinToasterState();
+}
+
+class _ZhixinToasterState extends State<ZhixinToaster> {
+  final List<_ToastClearanceEntry> _entries = [];
+  int _nextOrder = 0;
+  bool _refreshScheduled = false;
+
+  _ToastClearanceEntry register({required bool ridesAboveKeyboard}) {
+    final entry = _ToastClearanceEntry(
+      order: _nextOrder++,
+      ridesAboveKeyboard: ridesAboveKeyboard,
+    );
+    _entries.add(entry);
+    _scheduleRefresh();
+    return entry;
+  }
+
+  void unregister(_ToastClearanceEntry entry) {
+    if (_entries.remove(entry)) {
+      _scheduleRefresh();
+    }
+  }
+
+  void updateEntry(
+    _ToastClearanceEntry entry, {
+    required bool isCurrent,
+    required double clearanceAboveSafe,
+  }) {
+    if (entry.isCurrent == isCurrent &&
+        (entry.clearanceAboveSafe - clearanceAboveSafe).abs() <= 0.5) {
+      return;
+    }
+    entry.isCurrent = isCurrent;
+    entry.clearanceAboveSafe = clearanceAboveSafe;
+    _scheduleRefresh();
+  }
+
+  void _scheduleRefresh() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_refreshScheduled) return;
+      _refreshScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _refreshScheduled = false;
+        if (mounted) setState(() {});
+      });
+      return;
+    }
+    setState(() {});
+  }
+
+  _ToastClearanceEntry? get _activeEntry {
+    _ToastClearanceEntry? best;
+    for (final entry in _entries) {
+      if (!entry.isCurrent) continue;
+      if (best == null || entry.order >= best.order) {
+        best = entry;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final safeBottom = media.padding.bottom;
+    final keyboardAboveSafe = math.max(
+      0.0,
+      media.viewInsets.bottom - safeBottom,
+    );
+    final active = _activeEntry;
+    final baseGap = context.zhixin.space.lg;
+    final bottomPadding = switch (active) {
+      null => keyboardAboveSafe + baseGap,
+      final entry when entry.ridesAboveKeyboard =>
+        keyboardAboveSafe + math.max(baseGap, entry.clearanceAboveSafe),
+      final entry => math.max(
+        entry.clearanceAboveSafe,
+        keyboardAboveSafe + baseGap,
+      ),
+    };
+    return forui.FToaster(
+      style: forui.FToasterStyleDelta.delta(
+        toastAlignment: forui.FToastAlignment.bottomCenter,
+        padding: forui.EdgeInsetsGeometryDelta.value(
+          EdgeInsets.fromLTRB(
+            ZhixinSpace.pageInset,
+            15,
+            ZhixinSpace.pageInset,
+            bottomPadding,
+          ),
+        ),
+      ),
+      child: widget.child,
+    );
+  }
+}
+
+/// 为当前路由底部的悬浮控制层（如底栏或讨论输入条）向最近的 [ZhixinToaster]
+/// 登记实际占用的净高度；当页面随路由切换退居后台或弹出层遮挡时自动失效。
+class ZhixinToastClearance extends StatefulWidget {
+  const ZhixinToastClearance({
+    required this.child,
+    this.gap = 12.0,
+    this.ridesAboveKeyboard = false,
+    this.onHeightChanged,
+    super.key,
+  });
+
+  final Widget child;
+  final double gap;
+
+  /// 控制层是否在键盘弹出时随内容区一起抬升到键盘上方；讨论输入条为真，
+  /// 停在键盘背后的首页底栏为假。
+  final bool ridesAboveKeyboard;
+
+  /// 可选的高度变化回调，供外部（如讨论页列表留白）复用同一次布局测量。
+  final ValueChanged<double>? onHeightChanged;
+
+  @override
+  State<ZhixinToastClearance> createState() => _ZhixinToastClearanceState();
+}
+
+class _ZhixinToastClearanceState extends State<ZhixinToastClearance> {
+  _ZhixinToasterState? _host;
+  _ToastClearanceEntry? _entry;
+  bool _isCurrent = true;
+  double _safeBottom = 0.0;
+  double? _lastHeight;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextHost = ZhixinToaster._maybeOf(context);
+    if (nextHost != _host) {
+      if (_entry case final oldEntry?) {
+        _host?.unregister(oldEntry);
+        _entry = null;
+      }
+      _host = nextHost;
+      if (nextHost != null) {
+        _entry = nextHost.register(
+          ridesAboveKeyboard: widget.ridesAboveKeyboard,
+        );
+      }
+    }
+    _isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    _safeBottom = MediaQuery.paddingOf(context).bottom;
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant ZhixinToastClearance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ridesAboveKeyboard != widget.ridesAboveKeyboard &&
+        _host != null) {
+      if (_entry case final oldEntry?) {
+        _host!.unregister(oldEntry);
+      }
+      _entry = _host!.register(ridesAboveKeyboard: widget.ridesAboveKeyboard);
+    }
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    if (_entry case final entry?) {
+      _host?.unregister(entry);
+    }
+    super.dispose();
+  }
+
+  void _handleHeight(double height) {
+    _lastHeight = height;
+    widget.onHeightChanged?.call(height);
+    _sync();
+  }
+
+  void _sync() {
+    final host = _host;
+    final entry = _entry;
+    if (host == null || entry == null) return;
+    final height = _lastHeight;
+    final clearance = height == null
+        ? 0.0
+        : math.max(0.0, height - _safeBottom) + widget.gap;
+    host.updateEntry(
+      entry,
+      isCurrent: _isCurrent,
+      clearanceAboveSafe: clearance,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _HeightObserver(onHeightChanged: _handleHeight, child: widget.child);
+}
+
+class _HeightObserver extends SingleChildRenderObjectWidget {
+  const _HeightObserver({required this.onHeightChanged, required super.child});
+
+  final ValueChanged<double> onHeightChanged;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightObserver(onHeightChanged);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderHeightObserver renderObject,
+  ) {
+    renderObject.onHeightChanged = onHeightChanged;
+  }
+}
+
+class _RenderHeightObserver extends RenderProxyBox {
+  _RenderHeightObserver(this.onHeightChanged);
+
+  ValueChanged<double> onHeightChanged;
+  double? _lastHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (_lastHeight == null || (height - _lastHeight!).abs() > 0.5) {
+      _lastHeight = height;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        onHeightChanged(height);
+      });
+    }
+  }
+}
+
 /// 页面底部的短提示统一走 Forui 的 FToaster，外形为悬浮液态玻璃胶囊。
 ///
 /// 原来各页直接调 ScaffoldMessenger.showSnackBar，提示随 Material 的 SnackBar
-/// 样式走；现在浮在悬浮底栏正上方，与底栏共用同一套高圆角、背景模糊、
-/// 切面高光描边与纯净外投影；系统开启“减少透明度”或“高对比度”时退回
-/// 不透明实色胶囊。测试里单独构建页面时要自己补一个 FToaster。
+/// 样式走；由 [ZhixinToaster] 动态对齐当前页面底部悬浮控制层或软键盘上方，
+/// 与底栏共用同一套高圆角、背景模糊、切面高光描边与纯净外投影；系统开启
+/// “减少透明度”或“高对比度”时退回不透明实色胶囊。测试里单独构建页面时
+/// 可包 [ZhixinToaster] 或 `FToaster`。
 void showToast(BuildContext context, String message) {
   _showGlassToast(
     context,

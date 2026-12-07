@@ -288,13 +288,11 @@ class _HomeShellState extends State<HomeShell> {
     final swipeTabs = defaultTargetPlatform != TargetPlatform.iOS;
     final media = MediaQuery.of(context);
     final bottomInset = media.viewInsets.bottom;
+    final barClearance = ZhixinBottomBar.clearanceFor(context);
     // 键盘弹出时内容区已经抬到键盘上方，底栏被键盘盖住，不再重复附加底栏预留高度。
     final contentBottomPadding = bottomInset > 0
-        ? math.max(
-            0.0,
-            media.padding.bottom + ZhixinBottomBar.clearance - bottomInset,
-          )
-        : media.padding.bottom + ZhixinBottomBar.clearance;
+        ? math.max(0.0, media.padding.bottom + barClearance - bottomInset)
+        : media.padding.bottom + barClearance;
     final contentPadding = media.padding.copyWith(bottom: contentBottomPadding);
     return ZhixinSheetBackdrop(
       child: ValueListenableBuilder<int>(

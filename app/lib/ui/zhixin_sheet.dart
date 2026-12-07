@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
+import 'zhixin_glass.dart';
 
 /// 包裹页面根部（如 [HomeShell]），当上层弹出带底层微缩放的 [showZhixinSheet] 时，
 /// 让底层内容跟着面板路由进度实时缩放至 0.94 并呈现顶部圆角，还原 iOS 卡片堆叠层次。
@@ -510,7 +511,6 @@ class ZhixinSheet extends StatelessWidget {
   final GestureDragUpdateCallback? onHandleDragUpdate;
   final GestureDragEndCallback? onHandleDragEnd;
 
-  static const _blurSigma = 24.0;
   static const _handleWidth = 36.0;
   static const _handleHeight = 4.5;
 
@@ -519,9 +519,6 @@ class ZhixinSheet extends StatelessWidget {
     final theme = context.zhixin;
     final light = Theme.of(context).brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
-    final surfaceColor = reduceTransparency
-        ? theme.colors.card
-        : theme.colors.card.withValues(alpha: light ? 0.90 : 0.86);
     final borderRadius = BorderRadius.vertical(
       top: theme.radius.feature.topLeft,
     );
@@ -578,29 +575,40 @@ class ZhixinSheet extends StatelessWidget {
       );
     }
 
-    final sheet = DecoratedBox(
-      decoration: BoxDecoration(
-        color: surfaceColor,
-        border: Border(
-          top: BorderSide(
-            color: theme.colors.outlineVariant.withValues(
-              alpha: light ? 0.8 : 0.9,
-            ),
-            width: 0.5,
-          ),
-        ),
+    final sheetContent = SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // iOS 风格顶部居中拖拽指示条。
+          handle,
+          Flexible(child: body),
+        ],
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // iOS 风格顶部居中拖拽指示条。
-            handle,
-            Flexible(child: body),
-          ],
-        ),
+    );
+
+    final sheet = DecoratedBox(
+      decoration: ZhixinGlass.sheetDecoration(
+        cardColor: theme.colors.card,
+        borderColor: theme.colors.outlineVariant,
+        light: light,
+        reduceTransparency: reduceTransparency,
+      ),
+      child: Stack(
+        children: [
+          if (!reduceTransparency)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: ZhixinGlass.highlightGradient(light: light),
+                  ),
+                ),
+              ),
+            ),
+          sheetContent,
+        ],
       ),
     );
 
@@ -608,10 +616,7 @@ class ZhixinSheet extends StatelessWidget {
       borderRadius: borderRadius,
       child: reduceTransparency
           ? sheet
-          : BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: _blurSigma, sigmaY: _blurSigma),
-              child: sheet,
-            ),
+          : ZhixinGlass.backdropFilter(context, child: sheet),
     );
   }
 }

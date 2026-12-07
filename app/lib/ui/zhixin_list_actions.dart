@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/physics.dart' show SpringSimulation, Tolerance;
@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'haptics.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_glass.dart';
 
 /// 长按预览菜单中的单个动作项。
 class ZhixinContextAction {
@@ -206,7 +207,7 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
           child: reduceTransparency
               ? const SizedBox.expand()
               : BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  filter: ZhixinGlass.modalBarrierFilter,
                   child: const SizedBox.expand(),
                 ),
         );
@@ -614,18 +615,17 @@ class _ContextMenuCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final light = Theme.of(context).brightness == Brightness.light;
-    final surface = reduceTransparency
-        ? theme.colors.card
-        : theme.colors.card.withValues(alpha: light ? 0.94 : 0.90);
+    final cardDecoration = ZhixinGlassDecoration(
+      cardColor: theme.colors.card,
+      solidBorderColor: theme.colors.outlineVariant,
+      light: light,
+      reduceTransparency: reduceTransparency,
+      borderRadius: theme.radius.card,
+      subtleShadow: true,
+      frosted: true,
+    );
 
     final borderShape = RoundedSuperellipseBorder(
-      borderRadius: theme.radius.card,
-      side: BorderSide(
-        color: theme.colors.outlineVariant.withValues(alpha: 0.7),
-        width: 0.5,
-      ),
-    );
-    final clipShape = RoundedSuperellipseBorder(
       borderRadius: theme.radius.card,
     );
     const splashFactory = NoSplash.splashFactory;
@@ -637,93 +637,97 @@ class _ContextMenuCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title != null && title!.trim().isNotEmpty) ...[
-            Material(
-              color: surface,
-              shape: borderShape,
-              clipBehavior: Clip.antiAlias,
-              elevation: 0,
-              child: Padding(
-                padding: EdgeInsets.all(theme.space.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.titleSmall,
-                    ),
-                    if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
-                      SizedBox(height: theme.space.tight),
+            DecoratedBox(
+              decoration: cardDecoration,
+              child: Material(
+                type: MaterialType.transparency,
+                shape: borderShape,
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: EdgeInsets.all(theme.space.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        subtitle!,
+                        title!,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodySmall.copyWith(
-                          color: theme.colors.onSurfaceVariant,
-                        ),
+                        style: theme.text.titleSmall,
                       ),
+                      if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
+                        SizedBox(height: theme.space.tight),
+                        Text(
+                          subtitle!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.bodySmall.copyWith(
+                            color: theme.colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
             SizedBox(height: theme.space.sm),
           ],
-          Material(
-            color: surface,
-            shape: borderShape,
-            clipBehavior: Clip.antiAlias,
-            elevation: 0,
-            child: ClipPath(
-              clipper: ShapeBorderClipper(shape: clipShape),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < actions.length; i++) ...[
-                    if (i > 0)
-                      HairlineDivider(
-                        color: theme.colors.outlineVariant.withValues(
-                          alpha: 0.7,
+          DecoratedBox(
+            decoration: cardDecoration,
+            child: Material(
+              type: MaterialType.transparency,
+              shape: borderShape,
+              clipBehavior: Clip.antiAlias,
+              child: ClipPath(
+                clipper: ShapeBorderClipper(shape: borderShape),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < actions.length; i++) ...[
+                      if (i > 0)
+                        HairlineDivider(
+                          color: theme.colors.outlineVariant.withValues(
+                            alpha: 0.7,
+                          ),
                         ),
-                      ),
-                    InkWell(
-                      splashFactory: splashFactory,
-                      onTap: () => Navigator.of(context).pop(actions[i]),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: theme.space.md,
-                          vertical: 13,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                actions[i].label,
-                                style: theme.text.bodyMedium.copyWith(
-                                  color: actions[i].destructive
-                                      ? theme.colors.error
-                                      : theme.colors.onSurface,
-                                  fontWeight: actions[i].destructive
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
+                      InkWell(
+                        splashFactory: splashFactory,
+                        onTap: () => Navigator.of(context).pop(actions[i]),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: theme.space.md,
+                            vertical: 13,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  actions[i].label,
+                                  style: theme.text.bodyMedium.copyWith(
+                                    color: actions[i].destructive
+                                        ? theme.colors.error
+                                        : theme.colors.onSurface,
+                                    fontWeight: actions[i].destructive
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (actions[i].icon case final icon?)
-                              Icon(
-                                icon,
-                                size: 18,
-                                color: actions[i].destructive
-                                    ? theme.colors.error
-                                    : theme.colors.onSurfaceVariant,
-                              ),
-                          ],
+                              if (actions[i].icon case final icon?)
+                                Icon(
+                                  icon,
+                                  size: 18,
+                                  color: actions[i].destructive
+                                      ? theme.colors.error
+                                      : theme.colors.onSurfaceVariant,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

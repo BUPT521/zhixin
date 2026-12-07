@@ -1,11 +1,18 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/ui/question_crop_page.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_toast.dart';
 
 /// 短提示的位置与停留时间：Forui 默认把触屏设备的提示放在顶部、统一停 5 秒，
-/// 应用改成落在下方，手机上 3 秒收起。
+/// 应用改成落在下方，并随底栏、输入胶囊或软键盘自动调整避让高度。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -15,6 +22,9 @@ void main() {
     TargetPlatform? platform,
     String message = '本周没有可顺延的搭子预约',
     bool action = false,
+    double bottomPadding = 0,
+    double bottomViewInset = 0,
+    Widget? bottomOverlay,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -32,27 +42,41 @@ void main() {
           ...GlobalMaterialLocalizations.delegates,
           forui.FLocalizations.delegate,
         ],
-        builder: (context, child) => forui.FTheme(
-          data: zhixinForuiTheme,
-          child: forui.FToaster(style: zhixinToasterStyle, child: child!),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            viewInsets: EdgeInsets.only(bottom: bottomViewInset),
+          ),
+          child: forui.FTheme(
+            data: zhixinForuiTheme,
+            child: ZhixinToaster(child: child!),
+          ),
         ),
-        home: Builder(
-          builder: (context) => Center(
-            child: forui.FButton(
-              onPress: () {
-                if (action) {
-                  showActionToast(
-                    context,
-                    message,
-                    label: '撤销',
-                    onPressed: () {},
-                  );
-                } else {
-                  showToast(context, message);
-                }
-              },
-              child: const Text('顺延'),
-            ),
+        home: Scaffold(
+          body: Stack(
+            children: [
+              Center(
+                child: Builder(
+                  builder: (context) => forui.FButton(
+                    onPress: () {
+                      if (action) {
+                        showActionToast(
+                          context,
+                          message,
+                          label: '撤销',
+                          onPressed: () {},
+                        );
+                      } else {
+                        showToast(context, message);
+                      }
+                    },
+                    child: const Text('顺延'),
+                  ),
+                ),
+              ),
+              if (bottomOverlay != null)
+                Positioned(left: 0, right: 0, bottom: 0, child: bottomOverlay),
+            ],
           ),
         ),
       ),
@@ -64,18 +88,88 @@ void main() {
     expect(find.text(message), findsOneWidget);
   }
 
-  testWidgets('短提示落在屏幕下半部，并让开底部导航', (tester) async {
+  testWidgets('无底栏详情页短提示贴近底部安全区，有悬浮底栏时自动抬升避让', (tester) async {
     const height = 844.0;
-    await pumpToast(tester);
+    await pumpToast(tester, bottomPadding: 34);
 
-    final toast = tester.getRect(find.byType(forui.FToast));
-    expect(toast.center.dy, greaterThan(height / 2), reason: '提示要落在屏幕下半部');
-    expect(
-      toast.bottom,
-      lessThanOrEqualTo(height - 96),
-      reason: '底部要留出底栏导航的高度',
+    final detailToast = tester.getRect(find.byType(forui.FToast));
+    expect(detailToast.center.dy, greaterThan(height / 2));
+    expect(detailToast.bottom, lessThanOrEqualTo(height - 34));
+    expect(detailToast.bottom, greaterThanOrEqualTo(height - 80));
+    expect(detailToast.center.dx, closeTo(390 / 2, 1));
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    await pumpToast(
+      tester,
+      bottomPadding: 34,
+      bottomOverlay: ZhixinBottomBar(
+        index: 0,
+        items: const [
+          ZhixinBottomBarItem(icon: FLucideIcons.house, label: '现在'),
+          ZhixinBottomBarItem(icon: FLucideIcons.history, label: '记录'),
+          ZhixinBottomBarItem(icon: FLucideIcons.calendarClock, label: '安排'),
+        ],
+        onChange: (_) {},
+      ),
     );
-    expect(toast.center.dx, closeTo(390 / 2, 1), reason: '提示居中对齐');
+
+    final homeToast = tester.getRect(find.byType(forui.FToast));
+    final barRect = tester.getRect(find.byType(ZhixinBottomBar));
+    expect(
+      homeToast.bottom,
+      lessThanOrEqualTo(barRect.top + 0.5),
+      reason: '首页提示必须避让悬浮底栏',
+    );
+  });
+
+  testWidgets('短提示随底部输入条增高或软键盘弹出自动避让', (tester) async {
+    const height = 844.0;
+    final composerHeight = ValueNotifier<double>(56);
+    addTearDown(composerHeight.dispose);
+
+    await pumpToast(
+      tester,
+      bottomOverlay: ZhixinToastClearance(
+        ridesAboveKeyboard: true,
+        child: ValueListenableBuilder<double>(
+          valueListenable: composerHeight,
+          builder: (_, h, _) => SizedBox(height: h),
+        ),
+      ),
+    );
+
+    final initialToast = tester.getRect(find.byType(forui.FToast));
+    expect(initialToast.bottom, lessThanOrEqualTo(height - 56));
+
+    composerHeight.value = 140;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final raisedToast = tester.getRect(find.byType(forui.FToast));
+    expect(
+      raisedToast.bottom,
+      lessThanOrEqualTo(height - 140),
+      reason: '输入区拉高后提示同步上移',
+    );
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    await pumpToast(
+      tester,
+      bottomViewInset: 260,
+      bottomOverlay: const ZhixinToastClearance(
+        ridesAboveKeyboard: true,
+        child: SizedBox(height: 64),
+      ),
+    );
+    final keyboardToast = tester.getRect(find.byType(forui.FToast));
+    expect(
+      keyboardToast.bottom,
+      lessThanOrEqualTo(height - 260 - 64),
+      reason: '贴键盘输入区打开键盘时要同时让出键盘和输入区高度',
+    );
   });
 
   testWidgets('带操作的短提示与纯文字的一样高', (tester) async {
@@ -113,5 +207,63 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(forui.FToast), findsNothing);
+  });
+
+  testWidgets('QuestionCropPage 底部操作区登记 ZhixinToastClearance 时短提示自动避让', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final dir = Directory.systemTemp.createTempSync('crop_toast_clear_');
+    addTearDown(() async {
+      try {
+        if (dir.existsSync()) await dir.delete(recursive: true);
+      } on FileSystemException {
+        // Windows 偶发占用交由系统清理。
+      }
+    });
+    final file = File(p.join(dir.path, 'q.jpg'))
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 24, height: 24)));
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: zhixinTheme,
+          localizationsDelegates: const [
+            ...GlobalMaterialLocalizations.delegates,
+            forui.FLocalizations.delegate,
+          ],
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN')],
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(padding: const EdgeInsets.only(top: 44, bottom: 34)),
+            child: forui.FTheme(
+              data: zhixinForuiTheme,
+              child: ZhixinToaster(child: child!),
+            ),
+          ),
+          home: QuestionCropPage(sourcePath: file.path, outputDir: dir.path),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    final footerContext = tester.element(
+      find.byKey(const ValueKey('question-crop-footer')),
+    );
+    showToast(footerContext, '裁剪失败，可以再试一次或者取消');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final toastRect = tester.getRect(find.byType(forui.FToast));
+    final footerRect = tester.getRect(
+      find.byKey(const ValueKey('question-crop-footer')),
+    );
+    expect(toastRect.bottom, lessThanOrEqualTo(footerRect.top + 0.5));
   });
 }

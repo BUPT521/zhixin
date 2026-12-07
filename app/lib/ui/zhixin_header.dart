@@ -9,6 +9,27 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 import 'zhixin_glass.dart';
 
+/// 三栏与详情页共用的内容宽度：手机上铺满，平板与横屏上按页面宽度居中。
+///
+/// 最大宽度包含两侧的页面边距，屏上的内容字行因此不比手机上更宽，标题栏、
+/// 卡片与底栏的左右边界也与内容一致，不随着屏幕变宽各自贴着两边。
+class PageWidth extends StatelessWidget {
+  const PageWidth({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final space = context.zhixin.space;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: space.maxWidth + space.page * 2),
+        child: child,
+      ),
+    );
+  }
+}
+
 /// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。
 const double _headerHorizontalMargin = 20.0;
 
@@ -84,6 +105,18 @@ class ZhixinHeader extends StatelessWidget {
       header is ZhixinHeader && !header.nested
       ? largeMinHeight
       : nestedMinHeight;
+
+  /// 结合当前字号缩放返回顶栏实际所需顶部留白：常规字号维持 [clearanceFor]，
+  /// 超大字号下随标题文字高度顺延，避免顶栏压住内容首行。
+  static double clearanceForContext(BuildContext context, Widget? header) {
+    final base = clearanceFor(header);
+    final fontSize =
+        context.zhixin.text.titleLarge.fontSize ?? _expandedTitleSize;
+    final lineHeight = context.zhixin.text.titleLarge.height ?? 1.3;
+    final titleHeight =
+        MediaQuery.textScalerOf(context).scale(fontSize) * lineHeight;
+    return math.max(base, titleHeight + 16.0);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -204,7 +237,7 @@ class ZhixinHeader extends StatelessWidget {
                   ),
           ),
         ),
-        content,
+        SafeArea(top: false, bottom: false, child: PageWidth(child: content)),
       ],
     );
   }
@@ -408,7 +441,7 @@ class ZhixinHeaderButton extends StatelessWidget {
           .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
         ]),
       ),
-      child: Text(label),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
   }
 }

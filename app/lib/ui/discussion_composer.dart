@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'capture_entry.dart';
 import 'theme.dart';
 import 'zhixin_composer.dart';
+import 'zhixin_glass.dart';
 
 /// 讨论页底部悬浮输入条：采用液态玻璃胶囊承载输入框，来源说明与待发图片在
 /// 输入行上方展开，下方聊天消息流上滑时可从输入条背后透出。
@@ -125,7 +126,7 @@ class DiscussionComposer extends StatelessWidget {
 }
 
 /// 往上翻看历史消息时浮在输入条上方的“回到最新”小按钮。
-class DiscussionScrollToBottomButton extends StatelessWidget {
+class DiscussionScrollToBottomButton extends StatefulWidget {
   const DiscussionScrollToBottomButton({
     super.key,
     required this.visible,
@@ -136,40 +137,104 @@ class DiscussionScrollToBottomButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
+  State<DiscussionScrollToBottomButton> createState() =>
+      _DiscussionScrollToBottomButtonState();
+}
+
+class _DiscussionScrollToBottomButtonState
+    extends State<DiscussionScrollToBottomButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    value: widget.visible ? 1.0 : 0.0,
+  )..addStatusListener(_onStatus);
+
+  late final Animation<double> _scale = Tween<double>(
+    begin: 0.85,
+    end: 1.0,
+  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+
+  bool _mounted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mounted = widget.visible;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     final theme = context.zhixin;
-    final colors = theme.colors;
-    return IgnorePointer(
-      ignoring: !visible,
-      child: AnimatedOpacity(
-        duration: context.motionOf(theme.motion.fast),
-        curve: theme.motion.move,
-        opacity: visible ? 1 : 0,
-        child: AnimatedScale(
-          duration: context.motionOf(theme.motion.fast),
-          curve: theme.motion.move,
-          scale: visible ? 1 : 0.88,
-          child: Semantics(
-            button: true,
-            label: '回到底部',
-            child: Material(
-              color: colors.card,
-              elevation: 2,
-              shadowColor: Colors.black.withValues(alpha: 0.14),
-              shape: CircleBorder(
-                side: BorderSide(color: colors.outlineVariant, width: 0.8),
-              ),
-              child: InkWell(
-                onTap: onPressed,
-                customBorder: const CircleBorder(),
-                child: SizedBox(
-                  width: 38,
-                  height: 38,
-                  child: Icon(
-                    FLucideIcons.arrowDown,
-                    size: 18,
-                    color: colors.onSurface,
-                  ),
+    final duration = context.motionOf(theme.motion.fast);
+    _controller.duration = duration;
+    _controller.reverseDuration = duration;
+    if (duration == Duration.zero) {
+      _controller.value = widget.visible ? 1.0 : 0.0;
+      _mounted = widget.visible;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscussionScrollToBottomButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible == widget.visible) return;
+    final theme = context.zhixin;
+    final duration = context.motionOf(theme.motion.fast);
+    _controller.duration = duration;
+    _controller.reverseDuration = duration;
+    if (widget.visible) {
+      if (!_mounted) setState(() => _mounted = true);
+      if (duration == Duration.zero) {
+        _controller.value = 1.0;
+      } else {
+        _controller.forward();
+      }
+    } else if (duration == Duration.zero) {
+      _controller.value = 0.0;
+      if (_mounted) setState(() => _mounted = false);
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.visible && mounted) {
+      setState(() => _mounted = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_mounted) return const SizedBox.shrink();
+    final colors = context.zhixin.colors;
+    final reduceTransparency = context.reduceTransparency;
+
+    final pill = Semantics(
+      button: true,
+      label: '回到底部',
+      child: ZhixinLiquidGlass(
+        subtleShadow: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: widget.onPressed,
+            customBorder: const CircleBorder(),
+            child: SizedBox(
+              width: 38,
+              height: 38,
+              child: Center(
+                child: Icon(
+                  FLucideIcons.arrowDown,
+                  size: 18,
+                  color: colors.onSurface,
                 ),
               ),
             ),
@@ -177,5 +242,12 @@ class DiscussionScrollToBottomButton extends StatelessWidget {
         ),
       ),
     );
+
+    Widget content = ScaleTransition(scale: _scale, child: pill);
+    // 半透明模糊材质禁止外包 Opacity / FadeTransition，避免逐帧离屏 SaveLayer 闪烁。
+    if (reduceTransparency) {
+      content = FadeTransition(opacity: _controller, child: content);
+    }
+    return IgnorePointer(ignoring: !widget.visible, child: content);
   }
 }

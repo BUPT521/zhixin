@@ -1,6 +1,8 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
+import 'zhixin_glass.dart';
+
 /// 选项以业务标识区分，允许多个目标或事项使用同一个名称。
 class ZhixinSelect<T extends Object> extends StatelessWidget {
   const ZhixinSelect({
@@ -21,6 +23,7 @@ class ZhixinSelect<T extends Object> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return forui.FSelect<T>.rich(
+      style: ZhixinGlass.selectStyle(context),
       control: .lifted(
         value: options.containsKey(value) ? value : null,
         onChange: onChange ?? (_) {},

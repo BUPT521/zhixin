@@ -1,10 +1,12 @@
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'zhixin_glass.dart';
+import 'zhixin_toast.dart';
 
 /// 悬浮液态玻璃底栏的一项。
 class ZhixinBottomBarItem {
@@ -35,6 +37,14 @@ class ZhixinBottomBar extends StatefulWidget {
   /// [MediaQuery.padding.bottom] 后，列表末项可完整滚出胶囊上方，同时滚动时
   /// 内容会从半透明胶囊背后穿过。
   static const double clearance = 80.0;
+
+  /// 按当前文本缩放计算底栏所需预留高度：常规字号维持 [clearance]，超大字号下
+  /// 顺延文字增高部分，防止列表末行被放大后的底栏遮挡。
+  static double clearanceFor(BuildContext context) {
+    final scaled = MediaQuery.textScalerOf(context).scale(11.0) * 1.45;
+    final extra = (scaled - 16.0).clamp(0.0, double.infinity);
+    return clearance + extra;
+  }
 
   /// 胶囊净高下限；大字号下按内容自然增高，避免窄屏放大字体时溢出。
   static const double _barMinHeight = 62.0;
@@ -94,7 +104,8 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
     final light =
         forui.FTheme.of(context).colors.brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
-    final bottomSafeInset = MediaQuery.paddingOf(context).bottom;
+    final padding = MediaQuery.paddingOf(context);
+    final bottomSafeInset = padding.bottom;
     final bottomGap = bottomSafeInset > 0
         ? bottomSafeInset + ZhixinBottomBar._bottomMarginWithInset
         : ZhixinBottomBar._bottomMarginNoInset;
@@ -124,21 +135,23 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
       ),
     );
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        ZhixinBottomBar._horizontalMargin,
-        0,
-        ZhixinBottomBar._horizontalMargin,
-        bottomGap,
-      ),
-      child: Center(
-        heightFactor: 1.0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: ZhixinBottomBar._maxWidth,
-            minHeight: ZhixinBottomBar._barMinHeight,
+    return ZhixinToastClearance(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          padding.left + ZhixinBottomBar._horizontalMargin,
+          0,
+          padding.right + ZhixinBottomBar._horizontalMargin,
+          bottomGap,
+        ),
+        child: Center(
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: ZhixinBottomBar._maxWidth,
+              minHeight: ZhixinBottomBar._barMinHeight,
+            ),
+            child: RepaintBoundary(child: ZhixinLiquidGlass(child: track)),
           ),
-          child: RepaintBoundary(child: ZhixinLiquidGlass(child: track)),
         ),
       ),
     );
@@ -237,18 +250,21 @@ class _LiquidPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(999);
+    final shape = RoundedSuperellipseBorder(borderRadius: radius);
     if (reduceTransparency) {
       return DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: light
               ? theme.colors.primarySoft
               : theme.colors.surfaceSelected,
-          borderRadius: radius,
-          border: Border.all(
-            color: light
-                ? theme.colors.primary.withValues(alpha: 0.24)
-                : theme.colors.outlineVariant,
-            width: 0.75,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: light
+                  ? theme.colors.primary.withValues(alpha: 0.24)
+                  : theme.colors.outlineVariant,
+              width: 0.75,
+            ),
           ),
         ),
       );
@@ -266,8 +282,8 @@ class _LiquidPill extends StatelessWidget {
         : lerpDouble(0.14, 0.20, lift)!;
 
     return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
+      decoration: ShapeDecoration(
+        shape: shape,
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -293,7 +309,7 @@ class _LiquidPill extends StatelessWidget {
                   ),
                 ],
         ),
-        boxShadow: [
+        shadows: [
           if (light)
             BoxShadow(
               color: const Color(0xFF000000)
@@ -312,6 +328,8 @@ class _LiquidPill extends StatelessWidget {
       ),
       child: CustomPaint(
         painter: _LiquidPillRimPainter(
+          borderRadius: radius,
+          textDirection: Directionality.of(context),
           light: light,
           primary: primaryTint,
           lift: lift,
@@ -348,6 +366,8 @@ class _BottomBarSlot extends StatefulWidget {
 
 class _BottomBarSlotState extends State<_BottomBarSlot>
     with SingleTickerProviderStateMixin {
+  bool _focused = false;
+  bool _focusHighlight = false;
   late final AnimationController _pulse = AnimationController(
     vsync: this,
     value: 1.0,
@@ -393,54 +413,87 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
       selected: widget.selected,
       inMutuallyExclusiveGroup: true,
       label: widget.item.label,
+      focusable: true,
+      focused: _focused,
       excludeSemantics: true,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: AnimatedBuilder(
-              animation: widget.position,
-              builder: (context, _) {
-                final distance = (widget.position.value - widget.index)
-                    .abs()
-                    .clamp(0.0, 1.0);
-                final focus = 1.0 - Curves.easeOut.transform(distance);
-                final color =
-                    Color.lerp(
-                      widget.inactiveColor,
-                      widget.activeColor,
-                      focus,
-                    ) ??
-                    widget.inactiveColor;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    SizedBox(
-                      height: ZhixinBottomBar._iconSize,
-                      child: ScaleTransition(
-                        scale: _scale,
-                        child: Icon(
-                          widget.item.icon,
-                          size: ZhixinBottomBar._iconSize,
-                          color: color,
+      onTap: widget.onTap,
+      child: FocusableActionDetector(
+        includeFocusSemantics: false,
+        mouseCursor: SystemMouseCursors.click,
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        onShowFocusHighlight: (show) {
+          if (_focusHighlight != show) setState(() => _focusHighlight = show);
+        },
+        child: forui.FFocusedOutline(
+          focused: _focusHighlight,
+          style: forui.FFocusedOutlineStyle(
+            color: theme.colors.onSurface,
+            borderRadius: BorderRadius.circular(999),
+            width: 2,
+            spacing: -2,
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: AnimatedBuilder(
+                animation: widget.position,
+                builder: (context, _) {
+                  final distance = (widget.position.value - widget.index)
+                      .abs()
+                      .clamp(0.0, 1.0);
+                  final focus = 1.0 - Curves.easeOut.transform(distance);
+                  final color =
+                      Color.lerp(
+                        widget.inactiveColor,
+                        widget.activeColor,
+                        focus,
+                      ) ??
+                      widget.inactiveColor;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        height: ZhixinBottomBar._iconSize,
+                        child: ScaleTransition(
+                          scale: _scale,
+                          child: Icon(
+                            widget.item.icon,
+                            size: ZhixinBottomBar._iconSize,
+                            color: color,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      widget.item.label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: baseLabelStyle.copyWith(color: color),
-                    ),
-                  ],
-                );
-              },
+                      const SizedBox(height: 3),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          widget.item.label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: baseLabelStyle.copyWith(color: color),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -452,11 +505,15 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
 /// 内部液态选中胶囊的高光描边，拖动浮起时高光增强。
 class _LiquidPillRimPainter extends CustomPainter {
   const _LiquidPillRimPainter({
+    required this.borderRadius,
+    required this.textDirection,
     required this.light,
     required this.primary,
     required this.lift,
   });
 
+  final BorderRadius borderRadius;
+  final TextDirection textDirection;
   final bool light;
   final Color primary;
   final double lift;
@@ -465,10 +522,7 @@ class _LiquidPillRimPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     const strokeWidth = 0.85;
     final rect = (Offset.zero & size).deflate(strokeWidth / 2);
-    final rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(rect.height / 2),
-    );
+    final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
 
     final topHighlight = light
         ? lerpDouble(0.95, 1.0, lift)!
@@ -492,11 +546,13 @@ class _LiquidPillRimPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..shader = gradient.createShader(rect);
-    canvas.drawRRect(rrect, paint);
+    canvas.drawRSuperellipse(rse, paint);
   }
 
   @override
   bool shouldRepaint(covariant _LiquidPillRimPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.textDirection != textDirection ||
       oldDelegate.light != light ||
       oldDelegate.primary != primary ||
       oldDelegate.lift != lift;

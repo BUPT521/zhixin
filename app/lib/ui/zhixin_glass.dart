@@ -53,6 +53,24 @@ class ZhixinGlass {
     ),
   );
 
+  /// 模态遮罩（如长按快捷菜单）共享的背景模糊滤镜。
+  static final ImageFilter modalBarrierFilter = ImageFilter.blur(
+    sigmaX: 16,
+    sigmaY: 16,
+    tileMode: TileMode.clamp,
+  );
+
+  static ImageFilter _popoverBackgroundFilter(
+    BuildContext _,
+    double animation,
+  ) => animatedFilter(animation);
+
+  static ImageFilter Function(BuildContext, double)?
+  _providePopoverBackgroundFilter() => _popoverBackgroundFilter;
+
+  static ImageFilter Function(BuildContext, double)?
+  _noPopoverBackgroundFilter() => null;
+
   /// 浮层展开/收起过渡期间按进度缩放模糊半径，停稳后直接返回共享静态滤镜。
   static ImageFilter animatedFilter(double t) {
     final progress = t.clamp(0.0, 1.0);
@@ -72,11 +90,16 @@ class ZhixinGlass {
   }
 
   /// 在祖先存在 [BackdropGroup] 时共享背景采样，否则使用独立 [BackdropFilter]。
-  static Widget backdropFilter(BuildContext context, {required Widget child}) {
+  static Widget backdropFilter(
+    BuildContext context, {
+    ImageFilter? filter,
+    required Widget child,
+  }) {
+    final resolved = filter ?? ZhixinGlass.filter;
     if (BackdropGroup.of(context) != null) {
-      return BackdropFilter.grouped(filter: filter, child: child);
+      return BackdropFilter.grouped(filter: resolved, child: child);
     }
-    return BackdropFilter(filter: filter, child: child);
+    return BackdropFilter(filter: resolved, child: child);
   }
 
   /// 液态玻璃主体垂直渐变底色。
@@ -114,6 +137,45 @@ class ZhixinGlass {
               ],
         stops: const [0.0, 0.45],
       );
+
+  /// 置于深色模态遮罩之上的磨砂渐变底面（用于底部弹窗与快捷菜单卡片），保证文本对比度。
+  static LinearGradient frostedGradient({
+    required Color cardColor,
+    required bool light,
+  }) => LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: light
+        ? [cardColor.withValues(alpha: 0.92), cardColor.withValues(alpha: 0.86)]
+        : [
+            cardColor.withValues(alpha: 0.88),
+            cardColor.withValues(alpha: 0.82),
+          ],
+  );
+
+  /// 为 [ZhixinSheet] 生成兼顾遮罩底色对比度的磨砂底面装饰，仅在顶缘保留 0.5px 分隔线。
+  static BoxDecoration sheetDecoration({
+    required Color cardColor,
+    required Color borderColor,
+    required bool light,
+    required bool reduceTransparency,
+  }) {
+    final topBorder = Border(
+      top: BorderSide(
+        color: borderColor.withValues(
+          alpha: reduceTransparency ? 1.0 : (light ? 0.8 : 0.9),
+        ),
+        width: 0.5,
+      ),
+    );
+    if (reduceTransparency) {
+      return BoxDecoration(color: cardColor, border: topBorder);
+    }
+    return BoxDecoration(
+      gradient: frostedGradient(cardColor: cardColor, light: light),
+      border: topBorder,
+    );
+  }
 
   /// 纯净外投影参数；配合 [ZhixinGlassShadowPainter] 挖空内部绘制，不染脏玻璃底色。
   static List<BoxShadow> outerShadows({
@@ -162,16 +224,28 @@ class ZhixinGlass {
     ];
   }
 
-  /// 为 [forui.FPopoverMenu] 生成液态玻璃浮层样式，高对比度/减少透明度时退回实色卡片。
-  static forui.FPopoverMenuStyle popoverMenuStyle(
-    BuildContext context, {
-    double? maxWidth,
-  }) {
+  static ({
+    ZhixinTheme theme,
+    forui.FThemeData fTheme,
+    bool light,
+    bool reduceTransparency,
+    double hairline,
+    BorderRadius radius,
+    ZhixinGlassDecoration decoration,
+    Color dividerColor,
+    forui.FVariantsDelta<
+      forui.FTappableVariantConstraint,
+      forui.FTappableVariant,
+      Decoration,
+      forui.DecorationDelta
+    >
+    itemContentDecoration,
+  })
+  _menuTokens(BuildContext context) {
     final theme = context.zhixin;
     final fTheme = forui.FTheme.of(context);
     final light = fTheme.colors.brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
-    final base = fTheme.popoverMenuStyle;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
     final radius = theme.radius.feature;
@@ -189,54 +263,99 @@ class ZhixinGlass {
       alpha: light ? 0.10 : 0.18,
     );
 
+    final decoration = ZhixinGlassDecoration(
+      cardColor: theme.colors.card,
+      solidBorderColor: theme.colors.outlineVariant,
+      light: light,
+      reduceTransparency: reduceTransparency,
+      borderRadius: radius,
+      subtleShadow: true,
+    );
+
+    final itemContentDecoration =
+        forui.FVariantsDelta<
+          forui.FTappableVariantConstraint,
+          forui.FTappableVariant,
+          Decoration,
+          forui.DecorationDelta
+        >.delta([
+          .base(
+            forui.DecorationDelta.value(
+              ShapeDecoration(
+                shape: RoundedSuperellipseBorder(borderRadius: tileRadius),
+                color: Colors.transparent,
+              ),
+            ),
+          ),
+          .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
+          .exact({.focused}, .shapeDelta(color: focusedBg)),
+          .exact({.disabled}, const .shapeDelta(color: Colors.transparent)),
+        ]);
+
+    return (
+      theme: theme,
+      fTheme: fTheme,
+      light: light,
+      reduceTransparency: reduceTransparency,
+      hairline: hairline,
+      radius: radius,
+      decoration: decoration,
+      dividerColor: dividerColor,
+      itemContentDecoration: itemContentDecoration,
+    );
+  }
+
+  /// 为 [forui.FPopoverMenu] 生成液态玻璃浮层样式，高对比度/减少透明度时退回实色卡片。
+  static forui.FPopoverMenuStyle popoverMenuStyle(
+    BuildContext context, {
+    double? maxWidth,
+  }) {
+    final tokens = _menuTokens(context);
+    final base = tokens.fTheme.popoverMenuStyle;
+
     return base.copyWith(
       maxWidth: maxWidth ?? base.maxWidth,
-      decoration: forui.DecorationDelta.value(
-        ZhixinGlassDecoration(
-          cardColor: theme.colors.card,
-          solidBorderColor: theme.colors.outlineVariant,
-          light: light,
-          reduceTransparency: reduceTransparency,
-          borderRadius: radius,
-          subtleShadow: true,
-        ),
-      ),
-      backgroundFilter: reduceTransparency
-          ? () => null
-          : () =>
-                (_, animation) => animatedFilter(animation),
+      decoration: forui.DecorationDelta.value(tokens.decoration),
+      backgroundFilter: tokens.reduceTransparency
+          ? _noPopoverBackgroundFilter
+          : _providePopoverBackgroundFilter,
       tileGroupStyle: forui.FTileGroupStyleDelta.delta(
         decoration: forui.DecorationDelta.value(
           ShapeDecoration(
-            shape: RoundedSuperellipseBorder(borderRadius: radius),
+            shape: RoundedSuperellipseBorder(borderRadius: tokens.radius),
           ),
         ),
-        dividerColor: forui.FVariants.all(dividerColor),
-        dividerWidth: hairline,
+        dividerColor: forui.FVariants.all(tokens.dividerColor),
+        dividerWidth: tokens.hairline,
         tileStyles: .delta([
           .all(
             .delta(
               backgroundColor: forui.FVariants.all(Colors.transparent),
-              contentDecoration: .delta([
-                .base(
-                  forui.DecorationDelta.value(
-                    ShapeDecoration(
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: tileRadius,
-                      ),
-                      color: Colors.transparent,
-                    ),
-                  ),
-                ),
-                .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
-                .exact({.focused}, .shapeDelta(color: focusedBg)),
-                .exact({
-                  .disabled,
-                }, const .shapeDelta(color: Colors.transparent)),
-              ]),
+              contentDecoration: tokens.itemContentDecoration,
             ),
           ),
         ]),
+      ),
+    );
+  }
+
+  /// 为 [forui.FSelect] 生成下拉液态玻璃浮层样式，高对比度/减少透明度时退回实色卡片。
+  static forui.FSelectStyle selectStyle(BuildContext context) {
+    final tokens = _menuTokens(context);
+    return tokens.fTheme.selectStyle.copyWith(
+      contentStyle: .delta(
+        decoration: forui.DecorationDelta.value(tokens.decoration),
+        backgroundFilter: tokens.reduceTransparency
+            ? _noPopoverBackgroundFilter
+            : _providePopoverBackgroundFilter,
+        sectionStyle: .delta(
+          dividerColor: forui.FVariants.all(tokens.dividerColor),
+          dividerWidth: tokens.hairline,
+          itemStyle: .delta(
+            backgroundColor: forui.FVariants.all(Colors.transparent),
+            contentDecoration: tokens.itemContentDecoration,
+          ),
+        ),
       ),
     );
   }
@@ -269,11 +388,8 @@ class ZhixinLiquidGlass extends StatelessWidget {
     final direction = Directionality.of(context);
 
     final baseDecoration = reduceTransparency
-        ? BoxDecoration(color: theme.colors.card, borderRadius: borderRadius)
-        : BoxDecoration(
-            borderRadius: borderRadius,
-            gradient: ZhixinGlass.surfaceGradient(light: light),
-          );
+        ? BoxDecoration(color: theme.colors.card)
+        : BoxDecoration(gradient: ZhixinGlass.surfaceGradient(light: light));
 
     final interior = DecoratedBox(
       decoration: baseDecoration,
@@ -284,7 +400,6 @@ class ZhixinLiquidGlass extends StatelessWidget {
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    borderRadius: borderRadius,
                     gradient: ZhixinGlass.highlightGradient(light: light),
                   ),
                 ),
@@ -319,7 +434,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
         reduceTransparency: reduceTransparency,
         subtle: subtleShadow,
       ),
-      child: ClipRRect(
+      child: ClipRSuperellipse(
         borderRadius: borderRadius,
         child: reduceTransparency
             ? interior
@@ -348,25 +463,30 @@ class ZhixinGlassShadowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final rrect = borderRadius
-        .resolve(textDirection)
-        .toRRect(rect)
-        .scaleRadii();
-    final clipPath = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(rect.inflate(48))
-      ..addRRect(rrect);
-
-    canvas.save();
-    canvas.clipPath(clipPath);
-
+    final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
     final shadows = ZhixinGlass.outerShadows(
       light: light,
       reduceTransparency: reduceTransparency,
       subtle: subtle,
     );
+    var maxExtent = 0.0;
     for (final shadow in shadows) {
-      canvas.drawRRect(rrect.shift(shadow.offset), shadow.toPaint());
+      final extent =
+          shadow.blurRadius * 2 +
+          shadow.spreadRadius.abs() +
+          math.max(shadow.offset.dx.abs(), shadow.offset.dy.abs());
+      if (extent > maxExtent) maxExtent = extent;
+    }
+    final clipPath = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(maxExtent + 8))
+      ..addRSuperellipse(rse);
+
+    canvas.save();
+    canvas.clipPath(clipPath);
+
+    for (final shadow in shadows) {
+      canvas.drawRSuperellipse(rse.shift(shadow.offset), shadow.toPaint());
     }
 
     canvas.restore();
@@ -404,17 +524,14 @@ class ZhixinGlassRimPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = (Offset.zero & size).deflate(strokeWidth / 2);
-    final rrect = borderRadius
-        .resolve(textDirection)
-        .toRRect(rect)
-        .scaleRadii();
+    final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
 
     if (reduceTransparency || borderColorOverride != null) {
       final paint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..color = borderColorOverride ?? solidBorderColor;
-      canvas.drawRRect(rrect, paint);
+      canvas.drawRSuperellipse(rse, paint);
       return;
     }
 
@@ -439,7 +556,7 @@ class ZhixinGlassRimPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..shader = gradient.createShader(rect);
-    canvas.drawRRect(rrect, paint);
+    canvas.drawRSuperellipse(rse, paint);
   }
 
   @override
@@ -462,6 +579,7 @@ class ZhixinGlassDecoration extends Decoration {
     required this.reduceTransparency,
     required this.borderRadius,
     this.subtleShadow = false,
+    this.frosted = false,
   });
 
   final Color cardColor;
@@ -470,14 +588,15 @@ class ZhixinGlassDecoration extends Decoration {
   final bool reduceTransparency;
   final BorderRadius borderRadius;
   final bool subtleShadow;
+  final bool frosted;
 
   @override
   Path getClipPath(Rect rect, TextDirection textDirection) {
-    final rrect = borderRadius
+    final rse = borderRadius
         .resolve(textDirection)
-        .toRRect(rect)
-        .scaleRadii();
-    return Path()..addRRect(rrect.deflate(0.5));
+        .toRSuperellipse(rect)
+        .deflate(0.5);
+    return Path()..addRSuperellipse(rse);
   }
 
   @override
@@ -497,6 +616,7 @@ class ZhixinGlassDecoration extends Decoration {
         borderRadius:
             BorderRadius.lerp(a.borderRadius, borderRadius, t) ?? borderRadius,
         subtleShadow: t < 0.5 ? a.subtleShadow : subtleShadow,
+        frosted: t < 0.5 ? a.frosted : frosted,
       );
     }
     return super.lerpFrom(a, t);
@@ -517,7 +637,8 @@ class ZhixinGlassDecoration extends Decoration {
           light == other.light &&
           reduceTransparency == other.reduceTransparency &&
           borderRadius == other.borderRadius &&
-          subtleShadow == other.subtleShadow);
+          subtleShadow == other.subtleShadow &&
+          frosted == other.frosted);
 
   @override
   int get hashCode => Object.hash(
@@ -527,6 +648,7 @@ class ZhixinGlassDecoration extends Decoration {
     reduceTransparency,
     borderRadius,
     subtleShadow,
+    frosted,
   );
 }
 
@@ -541,10 +663,9 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
     if (size == null || size.isEmpty) return;
     final rect = offset & size;
     final direction = configuration.textDirection ?? TextDirection.ltr;
-    final rrect = decoration.borderRadius
+    final rse = decoration.borderRadius
         .resolve(direction)
-        .toRRect(rect)
-        .scaleRadii();
+        .toRSuperellipse(rect);
 
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
@@ -558,16 +679,17 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
     canvas.restore();
 
     canvas.save();
-    canvas.clipRRect(rrect);
+    canvas.clipRSuperellipse(rse);
     if (decoration.reduceTransparency) {
       canvas.drawRect(rect, Paint()..color = decoration.cardColor);
     } else {
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = ZhixinGlass.surfaceGradient(light: decoration.light)
-              .createShader(rect),
-      );
+      final surface = decoration.frosted
+          ? ZhixinGlass.frostedGradient(
+              cardColor: decoration.cardColor,
+              light: decoration.light,
+            )
+          : ZhixinGlass.surfaceGradient(light: decoration.light);
+      canvas.drawRect(rect, Paint()..shader = surface.createShader(rect));
       canvas.drawRect(
         rect,
         Paint()

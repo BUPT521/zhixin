@@ -1,6 +1,4 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/rendering.dart' show RenderProxyBox;
-import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
@@ -26,6 +24,7 @@ import 'live_view.dart';
 import 'navigation.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_toast.dart';
 
 /// 同一条讨论的聊天页：文字或图片发起、继续、接受下一步、选择归属。
 ///
@@ -299,6 +298,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
             final search = _controller.search;
 
             return DetailScaffold(
+              safeBottom: false,
               header: DiscussionHeader(
                 startNew: widget.startNew,
                 heroConversationId: widget.conversationId,
@@ -384,7 +384,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                         ),
                                   ),
                                 ),
-                                _ComposerHeightObserver(
+                                ZhixinToastClearance(
+                                  ridesAboveKeyboard: true,
                                   onHeightChanged: _updateComposerClearance,
                                   child: DiscussionComposer(
                                     controller: _controller.input,
@@ -549,45 +550,4 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void undoChange(AppliedChange change) =>
       _c.undoChange(_state.context, change);
-}
-
-/// 监听悬浮输入条高度变化，在帧末同步到列表底部留白，保证输入行增高时最新消息不被遮挡。
-class _ComposerHeightObserver extends SingleChildRenderObjectWidget {
-  const _ComposerHeightObserver({
-    required this.onHeightChanged,
-    required super.child,
-  });
-
-  final ValueChanged<double> onHeightChanged;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderComposerHeightObserver(onHeightChanged);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    covariant _RenderComposerHeightObserver renderObject,
-  ) {
-    renderObject.onHeightChanged = onHeightChanged;
-  }
-}
-
-class _RenderComposerHeightObserver extends RenderProxyBox {
-  _RenderComposerHeightObserver(this.onHeightChanged);
-
-  ValueChanged<double> onHeightChanged;
-  double? _lastHeight;
-
-  @override
-  void performLayout() {
-    super.performLayout();
-    final height = size.height;
-    if (_lastHeight == null || (height - _lastHeight!).abs() > 0.5) {
-      _lastHeight = height;
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        onHeightChanged(height);
-      });
-    }
-  }
 }

@@ -30,10 +30,11 @@ final forui.FThemeData zhixinDarkForuiTheme = _cachedForui(
   Brightness.dark,
 );
 
-/// 页面短提示的宿主样式：提示压在中下，底部为底栏导航留出高度。
+/// 页面短提示的宿主默认样式：默认在底部居中并按常规留白贴近底边。
 ///
-/// Forui 默认把提示放在触屏设备的顶部，这里统一放到下面，屏幕上的提示位置
-/// 不随平台改变。页面里的提示仍然只通过 `showToast` 与 `showActionToast` 打开。
+/// 实际运行在 [ZhixinToaster] 下时，会按当前页面是否有悬浮底栏、讨论输入条以及
+/// 软键盘高度动态抬升底部边距；单独在测试中直接挂载 `FToaster` 且不带底栏时
+/// 也保持常规底边距，不再悬在半空。
 final forui.FToasterStyleDelta zhixinToasterStyle =
     forui.FToasterStyleDelta.delta(
       toastAlignment: forui.FToastAlignment.bottomCenter,
@@ -42,7 +43,7 @@ final forui.FToasterStyleDelta zhixinToasterStyle =
           ZhixinSpace.pageInset,
           15,
           ZhixinSpace.pageInset,
-          114,
+          _lgValue,
         ),
       ),
     );
@@ -516,7 +517,7 @@ forui.FToasterStyle _toasterStyle(
         ZhixinSpace.pageInset,
         15,
         ZhixinSpace.pageInset,
-        114,
+        _lgValue,
       ),
     ),
     toastStyles: forui.FToastStyles(
@@ -598,8 +599,26 @@ forui.FAccordionStyle _accordionStyle(
 /// outline 按钮这类交互控件用，见 [ZhixinColors.outline] 与
 /// [ZhixinColors.outlineVariant]。深色下卡片比页面亮一档，[border] 同样
 /// 能画出边界。
+/// 全屏 Edge-to-Edge 下的系统状态栏与导航栏样式：透明底色、关闭系统对比度遮罩，
+/// 并按界面明暗切换状态栏与导航栏图标亮度。
+SystemUiOverlayStyle zhixinSystemOverlayStyle(Brightness brightness) {
+  final darkSurface = brightness == Brightness.dark;
+  final iconBrightness = darkSurface ? Brightness.light : Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarBrightness: brightness,
+    statusBarIconBrightness: iconBrightness,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: iconBrightness,
+    systemNavigationBarContrastEnforced: false,
+    systemStatusBarContrastEnforced: false,
+  );
+}
+
 forui.FColors _foruiColors(forui.FColors base, _Palette palette) {
   return base.copyWith(
+    systemOverlayStyle: zhixinSystemOverlayStyle(palette.brightness),
     background: palette.paper,
     foreground: palette.ink,
     primary: palette.brand,
