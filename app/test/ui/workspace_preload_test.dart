@@ -16,6 +16,7 @@ import 'package:zhixin/ui/plan_items_tab.dart';
 import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
@@ -93,7 +94,7 @@ void main() {
     await openApp(tester);
     await tester.tap(
       find.descendant(
-        of: find.byType(forui.FBottomNavigationBar),
+        of: find.byType(ZhixinBottomBar),
         matching: find.text(tabMine),
       ),
     );
@@ -131,7 +132,7 @@ void main() {
     await openApp(tester);
     await tester.tap(
       find.descendant(
-        of: find.byType(forui.FBottomNavigationBar),
+        of: find.byType(ZhixinBottomBar),
         matching: find.text(tabMine),
       ),
     );
@@ -191,9 +192,7 @@ void main() {
     expect(app.darkTheme, same(zhixinDarkTheme));
     expect(app.themeMode, ThemeMode.system);
 
-    final context = tester.element(
-      find.byType(forui.FBottomNavigationBar).first,
-    );
+    final context = tester.element(find.byType(ZhixinBottomBar).first);
     expect(Theme.of(context).brightness, Brightness.dark);
     expect(
       Theme.of(context).scaffoldBackgroundColor,
@@ -381,7 +380,7 @@ void main() {
         await settle(tester);
         await tester.tap(
           find.descendant(
-            of: find.byType(forui.FBottomNavigationBar),
+            of: find.byType(ZhixinBottomBar),
             matching: find.text(tabMine),
           ),
         );

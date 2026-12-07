@@ -12,6 +12,7 @@ import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_filter.dart';
 
 import 'workspace_support.dart';
@@ -49,7 +50,7 @@ void main() {
     tester.testTextInput.hide();
     await tester.tap(
       find.descendant(
-        of: find.byType(forui.FBottomNavigationBar),
+        of: find.byType(ZhixinBottomBar),
         matching: find.text('记录'),
       ),
     );
@@ -95,7 +96,7 @@ void main() {
 
     await tester.tap(
       find.descendant(
-        of: find.byType(forui.FBottomNavigationBar),
+        of: find.byType(ZhixinBottomBar),
         matching: find.text('现在'),
       ),
     );

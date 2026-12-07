@@ -42,7 +42,7 @@ final forui.FToasterStyleDelta zhixinToasterStyle =
           ZhixinSpace.pageInset,
           15,
           ZhixinSpace.pageInset,
-          108,
+          114,
         ),
       ),
     );

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
@@ -24,6 +23,7 @@ import 'share_intake_sheet.dart';
 import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
+import 'zhixin_bottom_bar.dart';
 import 'zhixin_sheet.dart';
 
 /// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
@@ -274,10 +274,12 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _openMemory() => openMemory(context);
 
-  /// 悬浮毛玻璃底栏的预留视觉高度（不含系统底部安全区）；内容区将此高度注入
-  /// 下层 [MediaQuery.padding.bottom]，确保最末一条能滑出底栏，同时列表滚动时
-  /// 会从半透明底栏背后穿过。
-  static const double _bottomBarClearance = 68.0;
+  static const List<ZhixinBottomBarItem> _items = [
+    ZhixinBottomBarItem(icon: FLucideIcons.house, label: tabNow),
+    ZhixinBottomBarItem(icon: FLucideIcons.history, label: tabRecords),
+    ZhixinBottomBarItem(icon: FLucideIcons.calendarClock, label: tabPlan),
+    ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -290,9 +292,9 @@ class _HomeShellState extends State<HomeShell> {
     final contentBottomPadding = bottomInset > 0
         ? math.max(
             0.0,
-            media.padding.bottom + _bottomBarClearance - bottomInset,
+            media.padding.bottom + ZhixinBottomBar.clearance - bottomInset,
           )
-        : media.padding.bottom + _bottomBarClearance;
+        : media.padding.bottom + ZhixinBottomBar.clearance;
     final contentPadding = media.padding.copyWith(bottom: contentBottomPadding);
     return ZhixinSheetBackdrop(
       child: ValueListenableBuilder<int>(
@@ -323,188 +325,16 @@ class _HomeShellState extends State<HomeShell> {
                   left: 0,
                   right: 0,
                   bottom: 0,
-                  child: _BottomBar(index: index, onChange: _open),
+                  child: ZhixinBottomBar(
+                    index: index,
+                    items: _items,
+                    onChange: _open,
+                  ),
                 ),
               ],
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// iOS 风格半透明毛玻璃底栏：
-/// 顶部 0.5pt 发丝分隔线 + 背景高斯模糊 + 选中态颜色过渡与轻量弹簧微弹反馈。
-class _BottomBar extends StatelessWidget {
-  const _BottomBar({required this.index, required this.onChange});
-
-  static const _items = [
-    (FLucideIcons.house, tabNow),
-    (FLucideIcons.history, tabRecords),
-    (FLucideIcons.calendarClock, tabPlan),
-    (FLucideIcons.circleUserRound, tabMine),
-  ];
-  static const _itemPadding = 4.0;
-  static const _iconSize = 22.0;
-  static const _blurSigma = 20.0;
-  static final _blurFilter = ImageFilter.blur(
-    sigmaX: _blurSigma,
-    sigmaY: _blurSigma,
-  );
-
-  final int index;
-  final ValueChanged<int> onChange;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
-    final reduceTransparency = context.reduceTransparency;
-    final barColor = reduceTransparency
-        ? theme.colors.card
-        : theme.colors.card.withValues(alpha: light ? 0.82 : 0.78);
-    // 左右与页面同一档边距，四个标签与上面的内容区两端对齐；无胶囊指示块，
-    // 贴合 iOS Tab Bar 的简洁比例。
-    final barPadding = EdgeInsets.symmetric(
-      horizontal: ZhixinSpace.pageInset,
-      vertical: theme.space.tight,
-    );
-    final barContent = DecoratedBox(
-      decoration: BoxDecoration(
-        color: barColor,
-        border: Border(
-          top: BorderSide(
-            color: theme.colors.outlineVariant.withValues(
-              alpha: light ? 0.85 : 0.7,
-            ),
-            width: 0.5,
-          ),
-        ),
-      ),
-      child: forui.FBottomNavigationBar(
-        index: index,
-        onChange: onChange,
-        safeAreaBottom: true,
-        style: .delta(
-          decoration: const .value(BoxDecoration()),
-          padding: .value(barPadding),
-          itemStyle: .delta(
-            padding: const .value(EdgeInsets.all(_itemPadding)),
-            // 文字色与字重都在主题里配好，这里只定间距与按下动效。
-            spacing: theme.space.xs,
-            tappableStyle: const .delta(
-              motion: .delta(bounceTween: forui.FTappableMotion.noBounceTween),
-            ),
-          ),
-        ),
-        children: [
-          for (final (i, (icon, label)) in _items.indexed)
-            forui.FBottomNavigationBarItem(
-              icon: SizedBox(
-                height: _iconSize,
-                child: _TabBarIcon(
-                  icon: icon,
-                  selected: i == index,
-                  activeColor: theme.colors.primary,
-                  inactiveColor: theme.colors.onSurfaceVariant,
-                ),
-              ),
-              label: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(
-                  end: i == index
-                      ? theme.colors.primary
-                      : theme.colors.onSurfaceVariant,
-                ),
-                duration: context.motionOf(theme.motion.fast),
-                curve: theme.motion.move,
-                builder: (context, color, _) =>
-                    Text(label, style: TextStyle(color: color)),
-              ),
-            ),
-        ],
-      ),
-    );
-    return RepaintBoundary(
-      child: reduceTransparency
-          ? barContent
-          : ClipRect(
-              child: BackdropFilter.grouped(
-                filter: _blurFilter,
-                child: barContent,
-              ),
-            ),
-    );
-  }
-}
-
-/// 底栏图标：颜色随选中态平滑过渡，选中瞬间附带 0.92 → 1.0 弹簧微弹，静息态保持 1.0。
-class _TabBarIcon extends StatefulWidget {
-  const _TabBarIcon({
-    required this.icon,
-    required this.selected,
-    required this.activeColor,
-    required this.inactiveColor,
-  });
-
-  final IconData icon;
-  final bool selected;
-  final Color activeColor;
-  final Color inactiveColor;
-
-  @override
-  State<_TabBarIcon> createState() => _TabBarIconState();
-}
-
-class _TabBarIconState extends State<_TabBarIcon>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    value: 1.0,
-  );
-  late final Animation<double> _scale = Tween<double>(begin: 0.92, end: 1.0)
-      .animate(
-        CurvedAnimation(
-          parent: _pulse,
-          curve: const ZhixinMotion().springSnappy,
-        ),
-      );
-
-  @override
-  void didUpdateWidget(covariant _TabBarIcon oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!oldWidget.selected && widget.selected) {
-      final duration = context.motionOf(const ZhixinMotion().spring);
-      if (duration == Duration.zero) {
-        _pulse.value = 1.0;
-      } else {
-        _pulse.duration = duration;
-        _pulse.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final targetColor = widget.selected
-        ? widget.activeColor
-        : widget.inactiveColor;
-    return ScaleTransition(
-      scale: _scale,
-      child: TweenAnimationBuilder<Color?>(
-        tween: ColorTween(end: targetColor),
-        duration: context.motionOf(theme.motion.fast),
-        curve: theme.motion.move,
-        builder: (context, color, _) =>
-            Icon(widget.icon, size: _BottomBar._iconSize, color: color),
       ),
     );
   }

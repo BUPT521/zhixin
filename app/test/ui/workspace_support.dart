@@ -22,6 +22,7 @@ import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
 import 'package:zhixin/domain/models/result.dart';
@@ -202,7 +203,7 @@ Future<void> openApp(
 Future<void> openMineEntry(WidgetTester tester, String title) async {
   await tester.tap(
     find.descendant(
-      of: find.byType(forui.FBottomNavigationBar),
+      of: find.byType(ZhixinBottomBar),
       matching: find.text(tabMine),
     ),
   );

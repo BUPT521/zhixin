@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +8,7 @@ import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
@@ -166,9 +166,9 @@ void main() {
     });
   }
 
-  testWidgets('底栏按下时图标位置固定，选中只改颜色', (tester) async {
+  testWidgets('底栏按下时图标位置固定，选中时主色切换且支持拖动滑动胶囊切栏', (tester) async {
     await openApp(tester);
-    final bar = find.byType(forui.FBottomNavigationBar);
+    final bar = find.byType(ZhixinBottomBar);
     Finder icon(IconData data) =>
         find.descendant(of: bar, matching: find.byIcon(data));
     Color? iconColor(IconData data) => tester.widget<Icon>(icon(data)).color;
@@ -177,7 +177,6 @@ void main() {
     final targetIcon = icon(FLucideIcons.history);
     final iconRect = tester.getRect(targetIcon);
     final next = iconRect.center;
-    // 没有胶囊指示块：当前栏的图标是正文色，其余是次要文字色。
     expect(
       iconColor(FLucideIcons.house),
       isNot(iconColor(FLucideIcons.history)),
@@ -208,10 +207,8 @@ void main() {
   testWidgets('页面里左右划动切换底栏，两头的栏再往外划不换', (tester) async {
     await openApp(tester);
 
-    forui.FBottomNavigationBar bar() =>
-        tester.widget<forui.FBottomNavigationBar>(
-          find.byType(forui.FBottomNavigationBar),
-        );
+    ZhixinBottomBar bar() =>
+        tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
 
     /// 从标题栏中间横向甩一下：这里没有能横向滚动的控件，手势只会落到页面栈上。
     Future<void> swipe(double dx) async {
@@ -283,7 +280,7 @@ void main() {
       MediaQuery.paddingOf(
         tester.element(find.byKey(const PageStorageKey('now-scroll'))),
       ).bottom,
-      68.0,
+      ZhixinBottomBar.clearance,
     );
     await tester.tap(editableFields().first);
     await settle(tester);
