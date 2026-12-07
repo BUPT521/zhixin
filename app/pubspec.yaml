@@ -50,7 +50,7 @@ dependencies:
   gpt_markdown: ^1.4.1
 
   # 基础控件、路由、Markdown 与本地化，以及 Forui 没有的控件（如底部面板、日期时间选择）。
-  material_ui: ^1.11.1
+  material_ui: ^1.12.0
   # iOS 与 macOS 路由过渡。
   cupertino_ui: ^1.1.7
 
