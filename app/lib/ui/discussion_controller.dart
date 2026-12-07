@@ -291,7 +291,8 @@ class DiscussionController extends ChangeNotifier {
       reply.receivedAnswer();
     }
     final latestId = view.messages.lastOrNull?.id;
-    if (firstResult || (latestId != previousLastId && isNearBottom())) {
+    if ((firstResult && currentScrollOffset() > 0.5) ||
+        (!firstResult && latestId != previousLastId && isNearBottom())) {
       onJumpToEnd();
     }
   }

@@ -648,57 +648,89 @@ class _LearningPageState extends State<LearningPage> {
       builder: (context, data, loading) {
         // 只用订阅传进来的这一份：页面字段只给回调读，不参与这次渲染。
         final view = data;
-        if (view != null) return _questionPage(context, view);
-        return DetailScaffold(
-          header: ZhixinHeader(
-            title: ZhixinHero(
-              tag: ZhixinHeroTags.continueEntry(widget.questionId),
-              child: const Text('学习中'),
-            ),
-            showBack: true,
-          ),
-          child: Builder(
-            builder: (context) => _readError == null
-                ? Padding(
-                    padding: context.zhixin.space.scrollInsets(context),
-                    child: const ListSkeleton(rows: 3),
-                  )
-                : Padding(
-                    padding: context.zhixin.space.scrollInsets(context),
-                    child: InlineNotice(
-                      message: _readError!,
-                      onRetry: _retryRead,
-                    ),
+        // 首读与正文共用同一个 PopScope -> DetailScaffold 骨架，数据回填时只替换内容区，
+        // 避免整棵重建顶栏、BackdropGroup 与液态玻璃按钮。
+        return PopScope<void>(
+          canPop: view == null || !_hasPendingDraft,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) {
+              if (view != null && !_leaving) {
+                _leaving = true;
+                unawaited(
+                  AppScope.of(context).chat.learning
+                      .closeForQuestion(widget.questionId),
+                );
+              }
+              return;
+            }
+            _leave();
+          },
+          child: DetailScaffold(
+            primaryScrollController: _scroll,
+            header: ZhixinHeader(
+              title: ZhixinHero(
+                tag: ZhixinHeroTags.continueEntry(widget.questionId),
+                child: const Text('学习中'),
+              ),
+              showBack: true,
+              onBack: view == null ? null : _leave,
+              actions: [
+                if (view != null)
+                  ZhixinHeaderButton(
+                    label: '讨论',
+                    onPressed: _busy ? null : _openDiscussion,
                   ),
+              ],
+            ),
+            child: view == null
+                ? Builder(
+                    builder: (context) => _readError == null
+                        ? Padding(
+                            padding: context.zhixin.space.scrollInsets(context),
+                            child: const ListSkeleton(rows: 3),
+                          )
+                        : Padding(
+                            padding: context.zhixin.space.scrollInsets(context),
+                            child: InlineNotice(
+                              message: _readError!,
+                              onRetry: _retryRead,
+                            ),
+                          ),
+                  )
+                : _questionBody(context, view),
           ),
         );
       },
     );
   }
 
-  Widget _questionPage(BuildContext context, QuestionView view) {
+  Widget _questionBody(BuildContext context, QuestionView view) {
     final theme = context.zhixin;
     final attempts = view.attempts;
     final timeline = _timelineAdapter.entries;
-    final sections = <Widget>[
-      _questionCard(context, view),
-      SizedBox(height: theme.space.md),
-      _draftCard(theme),
-      if (AppScope.of(context).broughtSources.length > 0) ...[
-        SizedBox(height: theme.space.gap),
-        _broughtSourcesRow(theme),
+    final hasSources = AppScope.of(context).broughtSources.length > 0;
+    // 整页按项惰性建树：各段落、历次尝试与最近讨论只在进入视口附近时才构建，
+    // 减轻动画结束回填那一帧的集中建树开销。
+    final sections = <Widget Function(BuildContext)>[
+      (context) => _questionCard(context, view),
+      (_) => SizedBox(height: theme.space.md),
+      (_) => _draftCard(theme),
+      if (hasSources) ...[
+        (_) => SizedBox(height: theme.space.gap),
+        (_) => _broughtSourcesRow(theme),
       ],
-      SizedBox(height: theme.space.md),
+      (_) => SizedBox(height: theme.space.md),
       // 三个求助入口排在草稿之后，结果落在下面，提交按钮再往下，
       // 看完帮助不用往回滚就能提交。
-      _helpRow(theme),
+      (_) => _helpRow(theme),
       if (_busy)
-        BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.md)),
+        (_) =>
+            BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.md)),
       for (final entry in timeline)
-        BuddyTimelineEntryView(adapter: _timelineAdapter, entry: entry),
-      _submitSection(theme),
+        (_) => BuddyTimelineEntryView(adapter: _timelineAdapter, entry: entry),
+      (_) => _submitSection(theme),
       if (!_independentRedo) ...[
-        SectionHeading(
+        (_) => SectionHeading(
           title: '历次尝试',
           action: attempts.isNotEmpty && _view?.openAttempt == null
               ? SectionLink(
@@ -708,10 +740,11 @@ class _LearningPageState extends State<LearningPage> {
                 )
               : null,
         ),
-        if (attempts.isEmpty) const EmptyHint(message: '提交答案后，这里会显示作答记录。'),
-        for (final attempt in attempts) _attemptTile(theme, attempt),
+        if (attempts.isEmpty)
+          (_) => const EmptyHint(message: '提交答案后，这里会显示作答记录。'),
+        for (final attempt in attempts) (_) => _attemptTile(theme, attempt),
       ] else
-        Padding(
+        (_) => Padding(
           padding: EdgeInsets.only(top: theme.space.md),
           child: Text(
             '独立重做：这次不显示以前的答案与帮助，提交后恢复显示。',
@@ -719,7 +752,7 @@ class _LearningPageState extends State<LearningPage> {
           ),
         ),
       if (!_independentRedo && _recentMessages.isNotEmpty) ...[
-        SectionHeading(
+        (_) => SectionHeading(
           title: '同一条记录里的讨论',
           action: SectionLink(
             label: '打开完整讨论',
@@ -727,51 +760,16 @@ class _LearningPageState extends State<LearningPage> {
           ),
         ),
         for (final message in _timelineMessages)
-          ChatMessagePreview(message: message),
+          (_) => ChatMessagePreview(message: message),
       ],
     ];
-    return PopScope<void>(
-      canPop: !_hasPendingDraft,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) {
-          if (!_leaving) {
-            _leaving = true;
-            unawaited(
-              AppScope.of(context).chat.learning
-                  .closeForQuestion(widget.questionId),
-            );
-          }
-          return;
-        }
-        _leave();
-      },
-      child: DetailScaffold(
-        primaryScrollController: _scroll,
-        header: ZhixinHeader(
-          title: ZhixinHero(
-            tag: ZhixinHeroTags.continueEntry(widget.questionId),
-            child: const Text('学习中'),
-          ),
-          showBack: true,
-          onBack: _leave,
-          actions: [
-            ZhixinHeaderButton(
-              label: '讨论',
-              onPressed: _busy ? null : _openDiscussion,
-            ),
-          ],
-        ),
-        // 整页按项建树：原题、草稿与提交按钮在视口里时才建，帮助、记忆与
-        // 说明由时间线逐条拆成列表项，帮助正文很长时也只有滚到它才解析与排版。
-        child: Builder(
-          builder: (context) => ListView.builder(
-            controller: _scroll,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: theme.space.scrollInsets(context),
-            itemCount: sections.length,
-            itemBuilder: (context, index) => sections[index],
-          ),
-        ),
+    return Builder(
+      builder: (context) => ListView.builder(
+        controller: _scroll,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: theme.space.scrollInsets(context),
+        itemCount: sections.length,
+        itemBuilder: (context, index) => sections[index](context),
       ),
     );
   }

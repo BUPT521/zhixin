@@ -317,6 +317,7 @@ class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     if (context.reduceMotion) return child;
+    final bounded = RepaintBoundary(child: child);
     final notifier = route.navigator?.userGestureInProgressNotifier;
     if (notifier == null) {
       return _buildTransition(
@@ -324,14 +325,14 @@ class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
         context,
         animation,
         secondaryAnimation,
-        child,
+        bounded,
       );
     }
     // 始终保持 _predictive 挂载在同一树位，只在手势切换时交换动画输入，
-    // 避免手势开始瞬间重建卸载手势监听器。
+    // 避免手势开始瞬间重建卸载手势监听器；页面主体放进重绘边界复用光栅层。
     return ValueListenableBuilder<bool>(
       valueListenable: notifier,
-      child: child,
+      child: bounded,
       builder: (context, _, content) => _buildTransition(
         route,
         context,
