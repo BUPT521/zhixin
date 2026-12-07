@@ -545,7 +545,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
         ),
         onPress: () => widget.actions.openItem(item),
         suffix: moreMenu(
-          items: [
+          itemsBuilder: () => [
             if (!item.done)
               ZhixinMenuItem(
                 label: item.isStudyStep ? '完成这一步' : '完成事项',

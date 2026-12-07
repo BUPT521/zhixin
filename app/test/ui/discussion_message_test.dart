@@ -304,4 +304,52 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(region.value.statusBarIconBrightness, Brightness.light);
     expect(region.value.systemNavigationBarIconBrightness, Brightness.light);
   });
+
+  testWidgets(
+    'DiscussionMessage 自带 RepaintBoundary 且非查找态跳过 AnimatedContainer',
+    (tester) async {
+      const message = ChatMessage(
+        id: 'msg-1',
+        conversationId: 'conv-1',
+        role: MessageRole.assistant,
+        content: '普通回答',
+        payload: ChatMessagePayload(fromModel: true),
+      );
+      await tester.pumpWidget(
+        app(DiscussionMessage(message: message, imagePath: (path) => path)),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DiscussionMessage),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DiscussionMessage),
+          matching: find.byType(AnimatedContainer),
+        ),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(
+        app(
+          DiscussionMessage(
+            message: message,
+            imagePath: (path) => path,
+            highlighted: true,
+            searchActive: true,
+          ),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DiscussionMessage),
+          matching: find.byType(AnimatedContainer),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 }

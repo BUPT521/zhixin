@@ -28,7 +28,8 @@ class ZhixinMenuItem {
 class ZhixinMenu extends StatelessWidget {
   const ZhixinMenu({
     required this.semanticsLabel,
-    required this.items,
+    this.items = const [],
+    this.itemsBuilder,
     required this.triggerBuilder,
     this.menuAnchor = AlignmentDirectional.topEnd,
     this.childAnchor = AlignmentDirectional.bottomEnd,
@@ -38,6 +39,7 @@ class ZhixinMenu extends StatelessWidget {
 
   final String semanticsLabel;
   final List<ZhixinMenuItem> items;
+  final List<ZhixinMenuItem> Function()? itemsBuilder;
   final Widget Function(
     BuildContext context,
     forui.FPopoverController controller,
@@ -51,6 +53,7 @@ class ZhixinMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final resolved = itemsBuilder?.call() ?? items;
     return forui.FPopoverMenu.tiles(
       control: control,
       style: ZhixinGlass.popoverMenuStyle(context),
@@ -62,7 +65,7 @@ class ZhixinMenu extends StatelessWidget {
       menuBuilder: (context, controller, _) => [
         forui.FTileGroup(
           children: [
-            for (final item in items)
+            for (final item in resolved)
               GroupMenuRow(
                 title: item.label,
                 subtitle: item.subtitle,
@@ -89,19 +92,27 @@ class ZhixinMenu extends StatelessWidget {
 /// 弹出层，记录列表一屏就有七八行，快速滑过时每帧都要新建几行；改成点开才
 /// 挂之后，没点开的行只有一个普通图标按钮，滑过去不再付这份建树开销。
 Widget moreMenu({
-  required List<ZhixinMenuItem> items,
+  List<ZhixinMenuItem> items = const [],
+  List<ZhixinMenuItem> Function()? itemsBuilder,
   String label = '更多',
   IconData icon = FLucideIcons.ellipsis,
-}) => _LazyMoreMenu(items: items, label: label, icon: icon);
+}) => _LazyMoreMenu(
+  items: items,
+  itemsBuilder: itemsBuilder,
+  label: label,
+  icon: icon,
+);
 
 class _LazyMoreMenu extends StatefulWidget {
   const _LazyMoreMenu({
     required this.items,
+    required this.itemsBuilder,
     required this.label,
     required this.icon,
   });
 
   final List<ZhixinMenuItem> items;
+  final List<ZhixinMenuItem> Function()? itemsBuilder;
   final String label;
   final IconData icon;
 
@@ -129,6 +140,7 @@ class _LazyMoreMenuState extends State<_LazyMoreMenu> {
     return ZhixinMenu(
       semanticsLabel: widget.label,
       items: widget.items,
+      itemsBuilder: widget.itemsBuilder,
       // 点开发生在上一帧，这一次建树直接把菜单显示出来，用户只点一下。
       control: const forui.FPopoverControl.managed(initial: true),
       triggerBuilder: (context, controller) => ZhixinIconButton(

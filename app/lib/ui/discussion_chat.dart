@@ -176,6 +176,15 @@ class _DiscussionChatState extends State<DiscussionChat> {
     if (id == null) return;
     final motion = context.zhixin.motion;
     final duration = context.motionOf(motion.standard);
+    _revealAttempt(id, duration: duration, curve: motion.move, attemptsLeft: 8);
+  }
+
+  void _revealAttempt(
+    String id, {
+    required Duration duration,
+    required Curve curve,
+    required int attemptsLeft,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           !_controller.search.open ||
@@ -183,12 +192,46 @@ class _DiscussionChatState extends State<DiscussionChat> {
         return;
       }
       final target = _messageKeys[id]?.currentContext;
-      if (target == null) return;
-      Scrollable.ensureVisible(
-        target,
-        alignment: 0.5,
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.5,
+          duration: duration,
+          curve: curve,
+        );
+        return;
+      }
+      if (attemptsLeft <= 0 || !_scroll.hasClients) return;
+      final messages = _controller.messages;
+      final index = messages.indexWhere((message) => message.id == id);
+      if (index < 0) return;
+      final position = _scroll.position;
+      // ListView 为 reverse: true，最早消息位于 maxScrollExtent，最新位于 0。
+      final reverseIndex = messages.length - 1 - index;
+      final fraction = messages.length <= 1
+          ? 0.0
+          : reverseIndex / (messages.length - 1);
+      final targetOffset = (fraction * position.maxScrollExtent).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if ((position.pixels - targetOffset).abs() > 1.0) {
+        _scroll.jumpTo(targetOffset);
+      } else {
+        final step = position.viewportDimension * 0.8;
+        final direction = fraction >= 0.5 ? 1.0 : -1.0;
+        final nextOffset = (position.pixels + step * direction).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if ((nextOffset - position.pixels).abs() <= 1.0) return;
+        _scroll.jumpTo(nextOffset);
+      }
+      _revealAttempt(
+        id,
         duration: duration,
-        curve: motion.move,
+        curve: curve,
+        attemptsLeft: attemptsLeft - 1,
       );
     });
   }
@@ -282,83 +325,106 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
+    return ValueListenableBuilder<Stream<ConversationView>?>(
+      valueListenable: _controller.streamListenable,
+      builder: (context, stream, _) {
         return LiveView<ConversationView>(
-          stream: _controller.stream,
+          stream: stream,
           onData: _controller.onConversation,
           onError: (error, stack) =>
               _controller.onConversationError(context, error, stack),
           builder: (context, data, loading) {
             final theme = context.zhixin;
-            final record = _controller.record;
-            final messages = _controller.messages;
-            final firstLoad = loading && _controller.firstLoad;
-            final search = _controller.search;
 
             return DetailScaffold(
               safeBottom: false,
-              header: DiscussionHeader(
-                startNew: widget.startNew,
-                heroConversationId: widget.conversationId,
-                record: record,
-                hasMessages: messages.isNotEmpty,
-                sending: _controller.reply.sending,
-                answering: _controller.reply.answering,
-                onStartAnswering: () => _controller.startAnswering(context),
-                onShowSource: () {
-                  if (record != null) _controller.showSource(context, record);
-                },
-                onStartStudyPlan: () => _controller.startStudyPlan(context),
-                onEnd: () => _controller.end(context),
+              header: ListenableBuilder(
+                listenable: _controller.headerListenable,
+                builder: (context, _) => DiscussionHeader(
+                  startNew: widget.startNew,
+                  heroConversationId: widget.conversationId,
+                  record: _controller.record,
+                  hasMessages: _controller.messages.isNotEmpty,
+                  sending: _controller.reply.sending,
+                  answering: _controller.reply.answering,
+                  onStartAnswering: () => _controller.startAnswering(context),
+                  onShowSource: () {
+                    final record = _controller.record;
+                    if (record != null) _controller.showSource(context, record);
+                  },
+                  onStartStudyPlan: () => _controller.startStudyPlan(context),
+                  onEnd: () => _controller.end(context),
+                ),
               ),
               child: SafeArea(
                 bottom: false,
                 child: Column(
                   children: [
-                    if (record != null)
-                      DiscussionContextBar(
-                        record: record,
-                        goals: _controller.goals,
-                        hasMessages: messages.isNotEmpty,
-                        sending: _controller.reply.sending,
-                        searchOpen: search.open,
-                        onChooseGoal: () => _controller.chooseGoal(context),
-                        onChooseMaterial: () =>
-                            _controller.chooseMaterial(context),
-                        onOpenSearch: _controller.openSearch,
-                      ),
-                    ExpandReveal(
-                      visible: search.open,
-                      child: DiscussionSearchBar(
-                        controller: search.input,
-                        focusNode: search.focus,
-                        query: search.input.text,
-                        matchCount: search.hits.length,
-                        matchIndex: search.index,
-                        loading: search.loading,
-                        failure: search.failure,
-                        onSubmitted: search.run,
-                        onPrevious: () => search.step(-1),
-                        onNext: () => search.step(1),
-                        onRetry: search.retry,
-                        onClose: _controller.closeSearch,
-                      ),
+                    ListenableBuilder(
+                      listenable: _controller.contextBarListenable,
+                      builder: (context, _) {
+                        final record = _controller.record;
+                        if (record == null) return const SizedBox.shrink();
+                        return DiscussionContextBar(
+                          record: record,
+                          goals: _controller.goals,
+                          hasMessages: _controller.messages.isNotEmpty,
+                          sending: _controller.reply.sending,
+                          searchOpen: _controller.search.open,
+                          onChooseGoal: () => _controller.chooseGoal(context),
+                          onChooseMaterial: () =>
+                              _controller.chooseMaterial(context),
+                          onOpenSearch: _controller.openSearch,
+                        );
+                      },
+                    ),
+                    ListenableBuilder(
+                      listenable: _controller.searchListenable,
+                      builder: (context, _) {
+                        final search = _controller.search;
+                        return ExpandReveal(
+                          visible: search.open,
+                          child: DiscussionSearchBar(
+                            controller: search.input,
+                            focusNode: search.focus,
+                            query: search.input.text,
+                            matchCount: search.hits.length,
+                            matchIndex: search.index,
+                            loading: search.loading,
+                            failure: search.failure,
+                            onSubmitted: search.run,
+                            onPrevious: () => search.step(-1),
+                            onNext: () => search.step(1),
+                            onRetry: search.retry,
+                            onClose: _controller.closeSearch,
+                          ),
+                        );
+                      },
                     ),
                     Expanded(
                       child: Stack(
                         children: [
                           Positioned.fill(
-                            child: FadeIn(
-                              trigger: firstLoad,
-                              playOnInit: false,
-                              child: firstLoad
-                                  ? ListSkeleton(
-                                      rows: 3,
-                                      padding: EdgeInsets.all(theme.space.page),
-                                    )
-                                  : BuddyTimeline(adapter: _timelineAdapter),
+                            child: ListenableBuilder(
+                              listenable: _controller.timelineListenable,
+                              builder: (context, _) {
+                                final firstLoad =
+                                    loading && _controller.firstLoad;
+                                return FadeIn(
+                                  trigger: firstLoad,
+                                  playOnInit: false,
+                                  child: firstLoad
+                                      ? ListSkeleton(
+                                          rows: 3,
+                                          padding: EdgeInsets.all(
+                                            theme.space.page,
+                                          ),
+                                        )
+                                      : BuddyTimeline(
+                                          adapter: _timelineAdapter,
+                                        ),
+                                );
+                              },
                             ),
                           ),
                           Positioned(
@@ -374,38 +440,49 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                     right: theme.space.page,
                                     bottom: theme.space.sm,
                                   ),
-                                  child: ValueListenableBuilder<bool>(
-                                    valueListenable: _showScrollToBottom,
-                                    builder: (context, visible, _) =>
-                                        DiscussionScrollToBottomButton(
-                                          visible:
-                                              visible && messages.isNotEmpty,
-                                          onPressed: _jumpToEnd,
-                                        ),
+                                  child: ListenableBuilder(
+                                    listenable: _controller.timelineListenable,
+                                    builder: (context, _) {
+                                      final hasMessages =
+                                          _controller.messages.isNotEmpty;
+                                      return ValueListenableBuilder<bool>(
+                                        valueListenable: _showScrollToBottom,
+                                        builder: (context, visible, _) =>
+                                            DiscussionScrollToBottomButton(
+                                              visible: visible && hasMessages,
+                                              onPressed: _jumpToEnd,
+                                            ),
+                                      );
+                                    },
                                   ),
                                 ),
                                 ZhixinToastClearance(
                                   ridesAboveKeyboard: true,
                                   onHeightChanged: _updateComposerClearance,
-                                  child: DiscussionComposer(
-                                    controller: _controller.input,
-                                    broughtSourcesCount: AppScope.of(context)
-                                        .broughtSources
-                                        .length,
-                                    pickedPhotos:
-                                        _controller.attachments.picked,
-                                    pickingPhotos:
-                                        _controller.attachments.picking,
-                                    sending: _controller.reply.sending,
-                                    conversationClosed: record?.open == false,
-                                    onClearBroughtSources: () => _controller
-                                        .clearBroughtSources(context),
-                                    onPickPhotos: () =>
-                                        _controller.attachments.choose(context),
-                                    onRemovePhoto:
-                                        _controller.attachments.removeAt,
-                                    onSend: () => _controller.send(context),
-                                    onStop: _controller.stop,
+                                  child: ListenableBuilder(
+                                    listenable: _controller.composerListenable,
+                                    builder: (context, _) => DiscussionComposer(
+                                      controller: _controller.input,
+                                      broughtSourcesCount: AppScope.of(context)
+                                          .broughtSources
+                                          .length,
+                                      pickedPhotos:
+                                          _controller.attachments.picked,
+                                      pickingPhotos:
+                                          _controller.attachments.picking,
+                                      sending: _controller.reply.sending,
+                                      conversationClosed:
+                                          _controller.record?.open == false,
+                                      onClearBroughtSources: () => _controller
+                                          .clearBroughtSources(context),
+                                      onPickPhotos: () => _controller
+                                          .attachments
+                                          .choose(context),
+                                      onRemovePhoto:
+                                          _controller.attachments.removeAt,
+                                      onSend: () => _controller.send(context),
+                                      onStop: _controller.stop,
+                                    ),
                                   ),
                                 ),
                               ],

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -61,7 +62,7 @@ class DiscussionController extends ChangeNotifier {
   final DiscussionStream reply = DiscussionStream();
 
   late final DiscussionAttachments attachments = DiscussionAttachments(
-    onChanged: _notify,
+    onChanged: _notifyComposer,
   );
 
   late final DiscussionCardActions cards = DiscussionCardActions(
@@ -69,6 +70,22 @@ class DiscussionController extends ChangeNotifier {
     onChanged: _notify,
     showNotice: showFailure,
   );
+
+  final ValueNotifier<Stream<ConversationView>?> _streamNotifier =
+      ValueNotifier<Stream<ConversationView>?>(null);
+  final _ControllerSignal _headerSignal = _ControllerSignal();
+  final _ControllerSignal _contextBarSignal = _ControllerSignal();
+  final _ControllerSignal _searchSignal = _ControllerSignal();
+  final _ControllerSignal _timelineSignal = _ControllerSignal();
+  final _ControllerSignal _composerSignal = _ControllerSignal();
+
+  ValueListenable<Stream<ConversationView>?> get streamListenable =>
+      _streamNotifier;
+  Listenable get headerListenable => _headerSignal;
+  Listenable get contextBarListenable => _contextBarSignal;
+  Listenable get searchListenable => _searchSignal;
+  Listenable get timelineListenable => _timelineSignal;
+  Listenable get composerListenable => _composerSignal;
 
   DiscussionSearch? _search;
   DiscussionSearch get search => _search!;
@@ -134,7 +151,32 @@ class DiscussionController extends ChangeNotifier {
   }
 
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _headerSignal.fire();
+    _contextBarSignal.fire();
+    _searchSignal.fire();
+    _timelineSignal.fire();
+    _composerSignal.fire();
+    notifyListeners();
+  }
+
+  void _notifyComposer() {
+    if (_disposed) return;
+    _composerSignal.fire();
+    notifyListeners();
+  }
+
+  void _notifySearch() {
+    if (_disposed) return;
+    _contextBarSignal.fire();
+    _searchSignal.fire();
+    _timelineSignal.fire();
+    notifyListeners();
+  }
+
+  void _setStream(Stream<ConversationView>? next) {
+    _stream = next;
+    if (!_disposed) _streamNotifier.value = next;
   }
 
   /// 初始化一次会话：挂接查找控制器、首读订阅与首页带入的文字或图片。
@@ -152,7 +194,7 @@ class DiscussionController extends ChangeNotifier {
     _search = DiscussionSearch(
       input: TextEditingController(),
       focus: FocusNode(),
-      onChanged: _notify,
+      onChanged: _notifySearch,
       onReveal: onRevealSearchHit,
       isMounted: () => !_disposed && context.mounted,
       conversationId: () => _conversationId,
@@ -174,7 +216,7 @@ class DiscussionController extends ChangeNotifier {
     );
 
     if (_conversationId != null) {
-      _stream = _createStream(context);
+      _setStream(_createStream(context));
     }
     readConfigured(context);
 
@@ -212,7 +254,7 @@ class DiscussionController extends ChangeNotifier {
   /// 清空“已带入来源”并刷新输入区。
   void clearBroughtSources(BuildContext context) {
     AppScope.of(context).broughtSources.clear();
-    _notify();
+    _notifyComposer();
   }
 
   /// 回答下方的恢复入口由登录状态决定；它不随这些表写入变化，只读一次。
@@ -280,7 +322,7 @@ class DiscussionController extends ChangeNotifier {
     _readFailed = false;
     _failure = null;
     _result = null;
-    _stream = _createStream(context);
+    _setStream(_createStream(context));
     _notify();
   }
 
@@ -316,7 +358,7 @@ class DiscussionController extends ChangeNotifier {
       if (_disposed || !context.mounted) return;
       _olderMessages = [...page.messages, ..._olderMessages];
       _loadingOlder = false;
-      _stream = _createStream(context);
+      _setStream(_createStream(context));
       _notify();
       onJumpToOffset(oldOffset);
     } catch (error, stack) {
@@ -381,7 +423,7 @@ class DiscussionController extends ChangeNotifier {
     reply.fail();
     if (fallbackConversationId != null && _conversationId == null) {
       _conversationId = fallbackConversationId;
-      _stream = _createStream(context);
+      _setStream(_createStream(context));
     }
     _failure = reason;
     _result = null;
@@ -438,7 +480,7 @@ class DiscussionController extends ChangeNotifier {
       if (input.text == submittedDraft) input.clear();
       _conversationId = id;
       attachments.clear();
-      _stream ??= _createStream(context);
+      if (_stream == null) _setStream(_createStream(context));
       _settleReply(
         [result.userMessage, result.assistantMessage],
         _visibleAnswerNotice(result.outcome),
@@ -845,6 +887,16 @@ class DiscussionController extends ChangeNotifier {
     reply.dispose();
     _search?.dispose();
     input.dispose();
+    _streamNotifier.dispose();
+    _headerSignal.dispose();
+    _contextBarSignal.dispose();
+    _searchSignal.dispose();
+    _timelineSignal.dispose();
+    _composerSignal.dispose();
     super.dispose();
   }
+}
+
+class _ControllerSignal extends ChangeNotifier {
+  void fire() => notifyListeners();
 }

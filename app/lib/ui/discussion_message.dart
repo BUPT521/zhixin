@@ -28,6 +28,7 @@ class DiscussionMessage extends StatelessWidget {
     this.footer,
     this.onOpenCitation,
     this.highlighted = false,
+    this.searchActive = false,
   });
 
   final ChatMessage message;
@@ -39,6 +40,9 @@ class DiscussionMessage extends StatelessWidget {
 
   /// 讨论内查找的当前一处：整条消息带底色与描边，切到下一处后随之消失。
   final bool highlighted;
+
+  /// 讨论内查找开启期间允许平滑过渡高亮框，平时跳过 AnimatedContainer 与圆角边框分配。
+  final bool searchActive;
 
   @override
   Widget build(BuildContext context) {
@@ -137,23 +141,29 @@ class DiscussionMessage extends StatelessWidget {
       );
     }
 
-    return AnimatedContainer(
-      duration: context.motionOf(theme.motion.fast),
-      curve: theme.motion.move,
-      decoration: ShapeDecoration(
-        color: highlighted
-            ? theme.colors.primaryContainer.withValues(alpha: 0.35)
-            : Colors.transparent,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: theme.radius.card,
-          side: BorderSide(
-            color: highlighted ? theme.colors.primary : Colors.transparent,
-            width: highlighted ? 1.5 : 0,
+    if (!highlighted && !searchActive) {
+      return RepaintBoundary(child: body);
+    }
+
+    return RepaintBoundary(
+      child: AnimatedContainer(
+        duration: context.motionOf(theme.motion.fast),
+        curve: theme.motion.move,
+        decoration: ShapeDecoration(
+          color: highlighted
+              ? theme.colors.primaryContainer.withValues(alpha: 0.35)
+              : Colors.transparent,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: theme.radius.card,
+            side: BorderSide(
+              color: highlighted ? theme.colors.primary : Colors.transparent,
+              width: highlighted ? 1.5 : 0,
+            ),
           ),
         ),
+        padding: highlighted ? EdgeInsets.all(theme.space.xs) : EdgeInsets.zero,
+        child: body,
       ),
-      padding: highlighted ? EdgeInsets.all(theme.space.xs) : EdgeInsets.zero,
-      child: body,
     );
   }
 }

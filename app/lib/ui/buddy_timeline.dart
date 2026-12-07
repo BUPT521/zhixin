@@ -184,10 +184,6 @@ class BuddyTimeline extends StatelessWidget {
         reverse: true,
         // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        // 查找时要跳到屏幕外的消息：把列表整列建出来，定位键才有可用的上下文。
-        scrollCacheExtent: adapter.revealAll
-            ? const ScrollCacheExtent.pixels(_revealAllCacheExtent)
-            : null,
         padding: EdgeInsets.fromLTRB(0, space.md, 0, space.md + bottom),
         itemCount: entries.length + (adapter.hasOlder ? 1 : 0),
         itemBuilder: (context, index) {
@@ -207,9 +203,6 @@ class BuddyTimeline extends StatelessWidget {
       builder: (context, bottom, _) => buildWithClearance(bottom),
     );
   }
-
-  /// 查找期间一次建出的列表长度上限：一次查找的讨论消息远小于这个高度。
-  static const double _revealAllCacheExtent = 1000000;
 
   Widget _olderFooter(BuildContext context) {
     return Center(
@@ -255,6 +248,7 @@ class BuddyTimelineEntryView extends StatelessWidget {
           imagePath: adapter.imagePath,
           footer: footer,
           highlighted: adapter.isHighlighted(message.id),
+          searchActive: adapter.revealAll,
           onOpenCitation: adapter.openCitation,
         ),
       ),

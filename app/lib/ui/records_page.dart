@@ -1084,7 +1084,7 @@ class _RecordsPageState extends State<RecordsPage>
           ],
         ),
         suffix: moreMenu(
-          items: [
+          itemsBuilder: () => [
             if (question != null && !hasDraft)
               ZhixinMenuItem(
                 label: '去作答',
