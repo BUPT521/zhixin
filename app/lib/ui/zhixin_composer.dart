@@ -36,7 +36,7 @@ class _ComposerFrameState extends State<ComposerFrame> {
     final colors = theme.colors;
     final light =
         forui.FTheme.of(context).colors.brightness == Brightness.light;
-    final innerPadding = EdgeInsets.all(theme.space.xs + 2);
+    final innerPadding = EdgeInsets.all(theme.space.xs);
 
     final Widget panel;
     if (widget.glass) {
@@ -157,7 +157,7 @@ class ComposerBar extends StatelessWidget {
               border: .delta([.all(InputBorder.none)]),
               color: .delta([.all(Colors.transparent)]),
               contentPadding: const .value(
-                EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+                EdgeInsets.symmetric(horizontal: 4, vertical: 9),
               ),
             ),
             suffixBuilder: (_, style, _) => VoiceInputButton(
@@ -168,18 +168,19 @@ class ComposerBar extends StatelessWidget {
           ),
         ),
         SizedBox(width: theme.space.xs),
+        // 发送按钮取 40 见方，在 44 的行高里上下各留 2；输入条因此比原来矮一档，
+        // 主色块缩到 40 之后也不再是整条里最重的一块。
         Padding(
-          // 视觉尺寸收成 36×36，外围留 4 像素与左侧图标按钮、单行输入框同高对齐。
-          padding: EdgeInsets.all(theme.space.xs),
+          padding: const EdgeInsets.only(bottom: 2),
           child: forui.FButton.icon(
             variant: forui.FButtonVariant.primary,
-            size: forui.FButtonSizeVariant.md,
+            size: forui.FButtonSizeVariant.sm,
             semanticsLabel: sending ? stopTooltip : sendTooltip,
             semanticsTooltip: sending ? stopTooltip : sendTooltip,
             onPress: buttonPressed,
             style: const .delta(
               contentStyle: .delta(
-                constraints: BoxConstraints.tightFor(width: 36, height: 36),
+                constraints: BoxConstraints.tightFor(width: 40, height: 40),
                 padding: .value(EdgeInsets.zero),
               ),
             ),
