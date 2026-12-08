@@ -97,12 +97,38 @@ extension _DataVersionSections on _DataVersionPageState {
             ),
             ..._exportBackupSection(context, theme),
             ..._importRestoreSection(theme),
-            // 只有被其他设备覆盖过、还没处理时才占位置；平时这一节不出现。
-            if (_conflicts.isNotEmpty) ..._conflictsSection(theme),
+            // 只有被其他设备覆盖过、还没处理时才占位置；平时这一节不出现。同步、
+            // 命名版本与恢复之后才冒出来的这几节都按高度展开，下面的提交历史
+            // 不会整块跳下去。
+            ExpandReveal(
+              visible: _conflicts.isNotEmpty,
+              child: _conflicts.isEmpty
+                  ? const SizedBox.shrink()
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: _conflictsSection(theme),
+                    ),
+            ),
             ..._retentionSection(theme, history, usage),
-            if (history.refs.isNotEmpty) ..._namedRefsSection(theme, history),
+            ExpandReveal(
+              visible: history.refs.isNotEmpty,
+              child: history.refs.isEmpty
+                  ? const SizedBox.shrink()
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: _namedRefsSection(theme, history),
+                    ),
+            ),
             // 没有恢复点时这一节不占位置：它只在恢复过一次之后才有内容可看。
-            if (view.restorePoints.isNotEmpty) ..._restorePointsSection(view),
+            ExpandReveal(
+              visible: view.restorePoints.isNotEmpty,
+              child: view.restorePoints.isEmpty
+                  ? const SizedBox.shrink()
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: _restorePointsSection(view),
+                    ),
+            ),
             ..._historySection(theme, view, filtered, shown, commitsById),
           ],
         ),
