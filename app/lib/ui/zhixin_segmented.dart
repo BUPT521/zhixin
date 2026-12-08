@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -257,31 +257,27 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     return fits;
   }
 
-  // 分段条：容器取抬高一档的表面，选中项取比它还亮一档的
-  // [ZhixinColors.surfaceSelected]；浅色下用微阴影托起滑块，深色下用细描边。
+  // 分段条放不下、退回滚动排布或减少透明度时，选中项取轨道底色换算出来的玻璃面
+  // 颜色；等宽排布时这块底色由滑块自己绘制，并带切面高光与暗色轮廓。
   static ShapeDecoration _restingSelection(
     ZhixinTheme theme, {
     required bool selected,
     required bool light,
   }) => ShapeDecoration(
-    color: selected ? theme.colors.surfaceSelected : Colors.transparent,
-    shadows: selected && light
+    color: selected
+        ? ZhixinGlass.faceOn(theme.colors.surfaceContainerHigh, light: light)
+        : Colors.transparent,
+    shadows: selected
         ? [
             BoxShadow(
-              color: theme.colors.onSurface.withValues(alpha: 0.06),
-              blurRadius: 4,
-              offset: const Offset(0, 1),
+              color: const Color(0xFF000000)
+                  .withValues(alpha: light ? 0.07 : 0.26),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
           ]
         : null,
-    shape: RoundedSuperellipseBorder(
-      borderRadius: theme.radius.control,
-      side: BorderSide(
-        color: selected && !light
-            ? theme.colors.outlineVariant
-            : Colors.transparent,
-      ),
-    ),
+    shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
   );
 
   Widget _segment(
@@ -409,7 +405,9 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
   }
 }
 
-/// 分段控件选中滑块：静息态保持高对比度实色滑块，拖动浮起时过渡为透底液态玻璃透镜。
+/// 分段控件选中滑块：静息态就是一块玻璃透镜，面层颜色由轨道底色按液态玻璃的面层
+/// 传递算出，切面高光与暗色轮廓由 [ZhixinGlassChromePainter] 绘制；拖动浮起时改用
+/// 真实的背景采样，玻璃更透、阴影更远。
 class _LiquidSegmentedThumb extends StatelessWidget {
   const _LiquidSegmentedThumb({
     required this.theme,
@@ -418,27 +416,6 @@ class _LiquidSegmentedThumb extends StatelessWidget {
     required this.lift,
   });
 
-  static final ImageFilter _fullBlurFilter = ImageFilter.blur(
-    sigmaX: 14.0,
-    sigmaY: 14.0,
-    tileMode: TileMode.clamp,
-  );
-  static final List<ImageFilter?> _animatedBlurFilters =
-      List<ImageFilter?>.filled(15, null);
-
-  /// 按整数模糊半径档位复用滤镜，避免拖动浮起与回落期间每帧新建高斯模糊核。
-  static ImageFilter? _animatedBlurFor(double lift) {
-    if (lift >= 0.999) return _fullBlurFilter;
-    final bucket = (lift * 14).round().clamp(0, 14);
-    if (bucket <= 0) return null;
-    if (bucket == 14) return _fullBlurFilter;
-    return _animatedBlurFilters[bucket] ??= ImageFilter.blur(
-      sigmaX: bucket.toDouble(),
-      sigmaY: bucket.toDouble(),
-      tileMode: TileMode.clamp,
-    );
-  }
-
   final ZhixinTheme theme;
   final bool light;
   final bool reduceTransparency;
@@ -446,7 +423,8 @@ class _LiquidSegmentedThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (reduceTransparency || lift <= 0.001) {
+    final radius = theme.radius.control;
+    if (reduceTransparency) {
       return DecoratedBox(
         decoration: _ZhixinSegmentedState._restingSelection(
           theme,
@@ -456,44 +434,36 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       );
     }
 
-    final radius = theme.radius.control;
-    final topColor = Color.lerp(
-      theme.colors.surfaceSelected,
-      (light ? const Color(0xFFFFFFFF) : const Color(0xFF3A3A42)).withValues(
-        alpha: light ? 0.72 : 0.56,
-      ),
-      lift,
-    )!;
-    final bottomColor = Color.lerp(
-      theme.colors.surfaceSelected,
-      (light ? const Color(0xFFF6F7FA) : const Color(0xFF26262D)).withValues(
-        alpha: light ? 0.54 : 0.48,
-      ),
-      lift,
-    )!;
-
-    final interior = DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(borderRadius: radius),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [topColor, bottomColor],
-        ),
-      ),
-      child: CustomPaint(
-        painter: ZhixinGlassRimPainter(
-          borderRadius: radius,
-          textDirection: Directionality.of(context),
-          light: light,
-          reduceTransparency: false,
-          solidBorderColor: theme.colors.outlineVariant,
-          strokeWidth: 0.85,
-        ),
-      ),
+    final lifted = lift > 0.001;
+    final chrome = ZhixinGlassChromePainter(
+      borderRadius: radius,
+      textDirection: Directionality.of(context),
+      light: light,
+      reduceTransparency: false,
+      solidBorderColor: theme.colors.outlineVariant,
+      strength: lerpDouble(0.85, 1.2, lift)!,
     );
 
-    final blurFilter = _animatedBlurFor(lift);
+    final interior = SizedBox.expand(child: CustomPaint(painter: chrome));
+
+    // 静息时下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样一次
+    // 背景；拖动时才换成真实背景采样，滑块滑过别的标签时才会透出它们。
+    final face = lifted
+        ? ZhixinGlass.backdropFilter(
+            context,
+            filter: ZhixinGlass.filterFor(light: light),
+            child: interior,
+          )
+        : DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: RoundedSuperellipseBorder(borderRadius: radius),
+              color: ZhixinGlass.faceOn(
+                theme.colors.surfaceContainerHigh,
+                light: light,
+              ),
+            ),
+            child: interior,
+          );
 
     return DecoratedBox(
       decoration: ShapeDecoration(
@@ -502,24 +472,15 @@ class _LiquidSegmentedThumb extends StatelessWidget {
           BoxShadow(
             color: const Color(0xFF000000).withValues(
               alpha: light
-                  ? lerpDouble(0.06, 0.12, lift)!
-                  : lerpDouble(0.0, 0.28, lift)!,
+                  ? lerpDouble(0.07, 0.14, lift)!
+                  : lerpDouble(0.26, 0.40, lift)!,
             ),
-            blurRadius: lerpDouble(4, 14, lift)!,
-            offset: Offset(0, lerpDouble(1, 5, lift)!),
+            blurRadius: lerpDouble(6, 16, lift)!,
+            offset: Offset(0, lerpDouble(2, 6, lift)!),
           ),
         ],
       ),
-      child: ClipRSuperellipse(
-        borderRadius: radius,
-        child: blurFilter == null
-            ? interior
-            : ZhixinGlass.backdropFilter(
-                context,
-                filter: blurFilter,
-                child: interior,
-              ),
-      ),
+      child: ClipRSuperellipse(borderRadius: radius, child: face),
     );
   }
 }

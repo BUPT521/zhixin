@@ -271,68 +271,43 @@ class _LiquidPill extends StatelessWidget {
     }
 
     final primaryTint = theme.colors.primary;
-    final topAlpha = light
-        ? lerpDouble(0.88, 0.96, lift)!
-        : lerpDouble(0.18, 0.28, lift)!;
-    final bottomAlpha = light
-        ? lerpDouble(0.56, 0.68, lift)!
-        : lerpDouble(0.08, 0.14, lift)!;
+    // 底栏本身是一块玻璃，选中的胶囊叠在它上面：面层颜色按底栏的面层再换算一次，
+    // 再补一层主题色；浮起时颜色加深、高光增强、阴影拉开。
+    final barFace = ZhixinGlass.faceOn(theme.colors.surface, light: light);
+    final face = ZhixinGlass.faceOn(barFace, light: light);
     final tintAlpha = light
-        ? lerpDouble(0.06, 0.11, lift)!
-        : lerpDouble(0.14, 0.20, lift)!;
+        ? lerpDouble(0.10, 0.16, lift)!
+        : lerpDouble(0.16, 0.26, lift)!;
 
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: shape,
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: light
-              ? [
-                  Color.alphaBlend(
-                    primaryTint.withValues(alpha: tintAlpha),
-                    const Color(0xFFFFFFFF).withValues(alpha: topAlpha),
-                  ),
-                  Color.alphaBlend(
-                    primaryTint.withValues(alpha: tintAlpha * 0.8),
-                    const Color(0xFFFFFFFF).withValues(alpha: bottomAlpha),
-                  ),
-                ]
-              : [
-                  Color.alphaBlend(
-                    primaryTint.withValues(alpha: tintAlpha),
-                    const Color(0xFFFFFFFF).withValues(alpha: topAlpha),
-                  ),
-                  Color.alphaBlend(
-                    primaryTint.withValues(alpha: tintAlpha * 0.6),
-                    const Color(0xFFFFFFFF).withValues(alpha: bottomAlpha),
-                  ),
-                ],
-        ),
+        color: Color.alphaBlend(primaryTint.withValues(alpha: tintAlpha), face),
         shadows: [
-          if (light)
-            BoxShadow(
-              color: const Color(0xFF000000)
-                  .withValues(alpha: lerpDouble(0.06, 0.11, lift)!),
-              blurRadius: lerpDouble(8, 14, lift)!,
-              offset: Offset(0, lerpDouble(2, 4, lift)!),
-            )
-          else
-            BoxShadow(
-              color: const Color(0xFF000000)
-                  .withValues(alpha: lerpDouble(0.24, 0.36, lift)!),
-              blurRadius: lerpDouble(8, 14, lift)!,
-              offset: Offset(0, lerpDouble(2, 4, lift)!),
+          BoxShadow(
+            color: const Color(0xFF000000).withValues(
+              alpha: light
+                  ? lerpDouble(0.06, 0.11, lift)!
+                  : lerpDouble(0.24, 0.36, lift)!,
             ),
+            blurRadius: lerpDouble(8, 14, lift)!,
+            offset: Offset(0, lerpDouble(2, 4, lift)!),
+          ),
         ],
       ),
-      child: CustomPaint(
-        painter: _LiquidPillRimPainter(
-          borderRadius: radius,
-          textDirection: Directionality.of(context),
-          light: light,
-          primary: primaryTint,
-          lift: lift,
+      child: ClipRSuperellipse(
+        borderRadius: radius,
+        child: SizedBox.expand(
+          child: CustomPaint(
+            painter: ZhixinGlassChromePainter(
+              borderRadius: radius,
+              textDirection: Directionality.of(context),
+              light: light,
+              reduceTransparency: false,
+              solidBorderColor: theme.colors.outlineVariant,
+              strength: lerpDouble(0.9, 1.15, lift)!,
+            ),
+          ),
         ),
       ),
     );
@@ -497,60 +472,4 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
       ),
     );
   }
-}
-
-/// 内部液态选中胶囊的高光描边，拖动浮起时高光增强。
-class _LiquidPillRimPainter extends CustomPainter {
-  const _LiquidPillRimPainter({
-    required this.borderRadius,
-    required this.textDirection,
-    required this.light,
-    required this.primary,
-    required this.lift,
-  });
-
-  final BorderRadius borderRadius;
-  final TextDirection textDirection;
-  final bool light;
-  final Color primary;
-  final double lift;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const strokeWidth = 0.85;
-    final rect = (Offset.zero & size).deflate(strokeWidth / 2);
-    final rse = borderRadius.resolve(textDirection).toRSuperellipse(rect);
-
-    final topHighlight = light
-        ? lerpDouble(0.95, 1.0, lift)!
-        : lerpDouble(0.28, 0.42, lift)!;
-    final bottomHighlight = light
-        ? lerpDouble(0.32, 0.48, lift)!
-        : lerpDouble(0.10, 0.20, lift)!;
-
-    final gradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        const Color(0xFFFFFFFF).withValues(alpha: topHighlight),
-        primary.withValues(alpha: light ? 0.10 : 0.14),
-        const Color(0xFFFFFFFF).withValues(alpha: bottomHighlight),
-      ],
-      stops: const [0.0, 0.55, 1.0],
-    );
-
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..shader = gradient.createShader(rect);
-    canvas.drawRSuperellipse(rse, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LiquidPillRimPainter oldDelegate) =>
-      oldDelegate.borderRadius != borderRadius ||
-      oldDelegate.textDirection != textDirection ||
-      oldDelegate.light != light ||
-      oldDelegate.primary != primary ||
-      oldDelegate.lift != lift;
 }

@@ -367,7 +367,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsOneWidget);
     expect(
       tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter,
-      same(ZhixinGlass.filter),
+      same(ZhixinGlass.filterFor(light: true)),
     );
 
     await tester.drag(find.byType(ListView), const Offset(0, -120));
@@ -874,7 +874,7 @@ void main() {
     final filterMid = tester
         .widget<BackdropFilter>(find.byType(BackdropFilter))
         .filter;
-    expect(filterMid, same(ZhixinGlass.filter));
+    expect(filterMid, same(ZhixinGlass.filterFor(light: true)));
 
     await tester.drag(find.byType(ListView), const Offset(0, -60));
     await tester.pumpAndSettle();

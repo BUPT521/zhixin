@@ -5,6 +5,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/zhixin_glass.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 import 'package:zhixin/ui/zhixin_select.dart';
 
@@ -75,7 +76,9 @@ void main() {
   });
 
   testWidgets('放大文字时键盘能滚动到并切换分段，读屏能识别选中项', (tester) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    // 1.45 倍放不下三项：这一段要验证的是放不下时的横向滚动与键盘聚焦，
+    // 倍数要留出余量，选中项不再套 1px 描边之后 1.3 倍已经刚好排下。
+    tester.platformDispatcher.textScaleFactorTestValue = 1.45;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     const firstLabel = '独立完成';
@@ -194,7 +197,7 @@ void main() {
       of: find.text('日程'),
       matching: find.byType(ConstrainedBox),
     );
-    // 静息态选中滑块使用高对比度 surfaceSelected 实色底，不启用离屏 BackdropFilter。
+    // 静息态选中滑块的面层颜色由轨道底色换算而来，不启用离屏 BackdropFilter。
     final colors = tester
         .element(find.byType(ZhixinSegmented<String>))
         .zhixin
@@ -204,7 +207,7 @@ void main() {
           widget is DecoratedBox &&
           widget.decoration is ShapeDecoration &&
           (widget.decoration as ShapeDecoration).color ==
-              colors.surfaceSelected,
+              ZhixinGlass.faceOn(colors.surfaceContainerHigh, light: true),
     );
     expect(thumb, findsOneWidget);
     final before = tester.getRect(track.first);
@@ -297,13 +300,18 @@ void main() {
     ];
     expect(widths.toSet().length, 1, reason: '四个页签应当等宽：$widths');
 
-    // 选中底色是一块，中心与当前项的中心对齐；切换之后跟着新的一项。
+    // 选中面是一块，中心与当前项的中心对齐；切换之后跟着新的一项。
+    final trackColor = tester
+        .element(find.byType(ZhixinSegmented<int>))
+        .zhixin
+        .colors
+        .surfaceContainerHigh;
     final thumb = find.byWidgetPredicate(
       (widget) =>
           widget is DecoratedBox &&
           widget.decoration is ShapeDecoration &&
           (widget.decoration as ShapeDecoration).color ==
-              const Color(0xFFFFFFFF),
+              ZhixinGlass.faceOn(trackColor, light: true),
     );
     expect(thumb, findsOneWidget);
     expect(
