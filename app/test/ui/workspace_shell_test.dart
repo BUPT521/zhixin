@@ -1,5 +1,5 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/learning_page.dart';
@@ -173,11 +173,14 @@ void main() {
         find.descendant(of: bar, matching: find.byIcon(data));
     Color? iconColor(IconData data) => tester.widget<Icon>(icon(data)).color;
 
-    final start = tester.getCenter(icon(Icons.home));
-    final targetIcon = icon(Icons.history);
+    final start = tester.getCenter(icon(CupertinoIcons.house_fill));
+    final targetIcon = icon(CupertinoIcons.clock_fill);
     final iconRect = tester.getRect(targetIcon);
     final next = iconRect.center;
-    expect(iconColor(Icons.home), isNot(iconColor(Icons.history)));
+    expect(
+      iconColor(CupertinoIcons.house_fill),
+      isNot(iconColor(CupertinoIcons.clock_fill)),
+    );
 
     final gesture = await tester.startGesture(next);
     await tester.pump();
@@ -192,11 +195,14 @@ void main() {
     await tester.tap(targetIcon);
     await settle(tester);
     expect(
-      iconColor(Icons.history),
-      isNot(iconColor(Icons.home)),
+      iconColor(CupertinoIcons.clock_fill),
+      isNot(iconColor(CupertinoIcons.house_fill)),
       reason: '切换之后这一栏换成选中色，原来那一栏回到次要文字色',
     );
-    expect(tester.getCenter(icon(Icons.home)), offsetMoreOrLessEquals(start));
+    expect(
+      tester.getCenter(icon(CupertinoIcons.house_fill)),
+      offsetMoreOrLessEquals(start),
+    );
   });
   testWidgets('页面里左右划动切换底栏，两头的栏再往外划不换', (tester) async {
     await openApp(tester);
