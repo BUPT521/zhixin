@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,6 +20,7 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 import 'package:zhixin/ui/zhixin_toast.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/zhixin_segmented.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -170,15 +172,17 @@ void main() {
     String spaceId = AppSpaces.local,
     ThemePreferenceController<ZhixinAccent>? themeAccent,
     ThemePreferenceController<ThemeMode>? themeMode,
+    OnboardingStore? onboardingStore,
+    Size size = const Size(390, 1400),
   }) async {
-    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.runAsync(() async {
       await tester.pumpWidget(
         ZhixinApp(
-          onboardingStore: OnboardingStore(directory.path),
+          onboardingStore: onboardingStore ?? OnboardingStore(directory.path),
           onboardingRecord: record,
           existingUser: existingUser,
           signedIn: signedIn,
@@ -854,4 +858,119 @@ void main() {
       reason: '系统开启减少动态效果或高对比度时退回实色表面',
     );
   });
+
+  for (final size in const [Size(390, 844), Size(360, 740)]) {
+    testWidgets('登录页在 $size 上不需要滚动', (tester) async {
+      await openApp(tester, size: size);
+      await agreeInConsent(tester);
+      final position = Scrollable.of(tester.element(find.text('登录或注册')))
+          .position;
+      expect(
+        position.maxScrollExtent,
+        0,
+        reason: '第一页的说明收成一句之后整页放得下，登录表单与说明都不必滑动',
+      );
+    });
+  }
+
+  testWidgets('外观这一步点选深浅色时底栏不换成进行中', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await pumpUntil(tester, find.text('选择外观'));
+    await settle(tester);
+
+    await tester.tap(find.text('深色'));
+    await tester.pump();
+
+    // 写下来的是这台手机的外观偏好，不是这一步的主操作：完成按钮不换成
+    // “正在保存…”，也不变灰，选完还可以接着选或者直接完成。
+    expect(find.text('正在保存…'), findsNothing);
+    expect(
+      tester
+          .widget<forui.FButton>(find.widgetWithText(forui.FButton, '完成'))
+          .onPress,
+      isNotNull,
+    );
+    await settle(tester);
+    expect(
+      tester
+          .widget<ZhixinSegmented<ThemeMode>>(
+            find.byType(ZhixinSegmented<ThemeMode>),
+          )
+          .selected,
+      ThemeMode.dark,
+    );
+  });
+
+  testWidgets('写盘慢过一抬手的时间，完成按钮才换成进行中', (tester) async {
+    final store = _SlowOnboardingStore(directory.path);
+    await openApp(tester, onboardingStore: store);
+    await agreeInConsent(tester);
+    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await pumpUntil(tester, find.text('选择外观'));
+    await settle(tester);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '完成'));
+    await tester.pump();
+    expect(find.text('正在保存…'), findsNothing, reason: '第一帧不换，免得闪一下');
+
+    // 过了这一段才换成进行中的说法，换的时候由 AnimatedLabel 淡入。
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('正在保存…'), findsOneWidget);
+    expect(
+      tester
+          .widget<forui.FButton>(find.widgetWithText(forui.FButton, '正在保存…'))
+          .onPress,
+      isNull,
+      reason: '真的在写的时候主操作不可用',
+    );
+
+    store.release();
+    await pumpUntil(tester, find.byType(HomeShell));
+  });
+
+  testWidgets('点完成不在按钮上闪一下，写完成标记之后进入首页', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await pumpUntil(tester, find.text('选择外观'));
+    await settle(tester);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '完成'));
+    await tester.pump();
+
+    // 写盘一抬手就结束：按钮不换成进行中的说法，也不变灰，免得看起来闪了一下。
+    expect(find.text('正在保存…'), findsNothing);
+    expect(
+      tester
+          .widget<forui.FButton>(find.widgetWithText(forui.FButton, '完成'))
+          .onPress,
+      isNotNull,
+    );
+
+    await pumpUntil(tester, find.byType(HomeShell));
+    await tester.runAsync(() async {
+      expect(
+        (await OnboardingStore(directory.path).read()).completed,
+        isTrue,
+        reason: '点完成写完成标记，之后再启动直接进首页',
+      );
+    });
+  });
+}
+
+/// 完成标记的写盘要等用例放行；其余写入照常。
+class _SlowOnboardingStore extends OnboardingStore {
+  _SlowOnboardingStore(super.filesDir);
+
+  final _released = Completer<void>();
+
+  void release() => _released.complete();
+
+  @override
+  Future<void> write(OnboardingRecord record) async {
+    if (record.completed) await _released.future;
+    await super.write(record);
+  }
 }

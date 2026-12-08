@@ -42,7 +42,17 @@ class OnboardingPage extends StatefulWidget {
 }
 
 class _OnboardingPageState extends State<OnboardingPage> {
+  /// 有没有一步主操作正在进行；进行中时不接新的操作，也不划到别的步骤。
   bool _busy = false;
+
+  /// 进行中是否已经显示在底栏上。写盘一抬手就结束，按钮立刻换成“正在保存…”
+  /// 并变灰再变回来，看起来只是闪了一下；过了 [_busyDisplayDelay] 才换。
+  bool _busyShown = false;
+  Timer? _busyTimer;
+
+  /// 一抬手就结束的操作不在按钮上显示进行中；超过这一段才说明还在写。
+  static const _busyDisplayDelay = Duration(milliseconds: 300);
+
   String? _error;
 
   /// 登录表单里的邮箱；换到登录步骤时由表单与找回密码共用。
@@ -51,6 +61,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   /// 这一页装上之后是否已经读过一次登录态；重建之后新的 State 会再读一次。
   bool _loginStateChecked = false;
+
+  /// 外观这一步点选之后的选中态：滑块与色块的对勾立刻跟着换，控制器等这两下
+  /// 动效走完才换主题；为空时按控制器当前的值显示。
+  ThemeMode? _appearanceMode;
+  ZhixinAccent? _appearanceAccent;
 
   OnboardingController get _controller => widget.controller;
 
@@ -72,6 +87,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   void dispose() {
+    _busyTimer?.cancel();
     _identifier.dispose();
     super.dispose();
   }
@@ -101,6 +117,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
       _busy = true;
       _error = null;
     });
+    _busyTimer?.cancel();
+    _busyTimer = Timer(_busyDisplayDelay, () {
+      if (!mounted || !_busy) return;
+      setState(() => _busyShown = true);
+    });
     try {
       await action();
     } catch (error, stack) {
@@ -117,7 +138,74 @@ class _OnboardingPageState extends State<OnboardingPage> {
         );
       });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _busyTimer?.cancel();
+      _busyTimer = null;
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyShown = false;
+        });
+      }
+    }
+  }
+
+  /// 点选深浅色与主题色：这一页的选中态先换，整棵树等点选动效走完再换主题。
+  ///
+  /// 换主题那一帧要重建整页，和滑块落位、对勾淡入挤在一起就能看出卡。写下来的
+  /// 只是这台手机的外观偏好，不算这一步的主操作，所以底栏的“完成”不禁用，也不
+  /// 换成进行中的说法：选完还可以接着选，或者直接完成。写盘失败时选中态退回
+  /// 控制器当前的值，并在这一页说明。
+  Future<void> _selectAppearanceMode(ThemeMode value) async {
+    final scope = AppScope.of(context);
+    if (value == (_appearanceMode ?? scope.themeMode.value)) return;
+    final delay = context.motionOf(const ZhixinMotion().standard);
+    setState(() {
+      _appearanceMode = value;
+      _error = null;
+    });
+    try {
+      await scope.themeMode.select(value, delay: delay);
+    } catch (error, stack) {
+      if (!mounted) return;
+      setState(() {
+        _appearanceMode = null;
+        _error = describeFailure(
+          context,
+          error,
+          stack,
+          action: '保存外观',
+          kind: 'onboarding_theme',
+          kept: '当前外观没有改动',
+          next: '可以再选一次',
+        );
+      });
+    }
+  }
+
+  Future<void> _selectAppearanceAccent(ZhixinAccent accent) async {
+    final scope = AppScope.of(context);
+    if (accent == (_appearanceAccent ?? scope.themeAccent.value)) return;
+    final delay = context.motionOf(const ZhixinMotion().standard);
+    setState(() {
+      _appearanceAccent = accent;
+      _error = null;
+    });
+    try {
+      await scope.themeAccent.select(accent, delay: delay);
+    } catch (error, stack) {
+      if (!mounted) return;
+      setState(() {
+        _appearanceAccent = null;
+        _error = describeFailure(
+          context,
+          error,
+          stack,
+          action: '保存主题色',
+          kind: 'onboarding_accent',
+          kept: '当前主题色没有改动',
+          next: '可以再选一次',
+        );
+      });
     }
   }
 
@@ -429,11 +517,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
       OnboardingStage.login => _OnboardingGlassPill(
         label: '先在本机用',
         suffix: const Icon(FLucideIcons.chevronRight),
-        onPressed: _busy ? null : _useLocally,
+        onPressed: _busyShown ? null : _useLocally,
       ),
       OnboardingStage.appearance => _OnboardingPrimaryPill(
-        label: _busy ? '正在保存…' : '完成',
-        onPressed: _busy ? null : _finish,
+        label: _busyShown ? '正在保存…' : '完成',
+        onPressed: _busyShown ? null : _finish,
       ),
     };
     return SafeArea(
@@ -455,7 +543,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   child: _OnboardingGlassPill(
                     label: '上一步',
                     prefix: const Icon(FLucideIcons.chevronLeft),
-                    onPressed: _busy ? null : _back,
+                    onPressed: _busyShown ? null : _back,
                   ),
                 ),
               Flexible(child: forward),
@@ -543,8 +631,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ),
         ),
         SizedBox(height: theme.space.md),
-        // 登录的好处写在标题下面，这里只交代不登录还能做什么，两段不重复；
-        // 底色与卡片区分开，读起来是附注而不是第二张表单。
+        // 登录的好处写在标题下面，这里只交代哪些功能要登录才能用，两段不重复；
+        // 底色与卡片区分开，读起来是附注而不是第二张表单。只写一句：说明越短，
+        // 这一步在常见手机上越不用滑动。
         DecoratedBox(
           decoration: ShapeDecoration(
             color: theme.colors.surfaceContainerHigh,
@@ -569,8 +658,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 SizedBox(width: theme.space.sm),
                 Expanded(
                   child: Text(
-                    '不登录也能用：记录、材料、查找、导出与恢复照常可用；'
-                    '模型提示与讲解、云同步需要登录。点下方“先在本机用”直接进入。',
+                    '模型提示与讲解、云同步等云端功能需要登录才能正常使用。',
                     style: theme.text.bodySmall.copyWith(
                       color: theme.colors.onSurfaceVariant,
                     ),
@@ -600,9 +688,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 ZhixinSegmented<ThemeMode>(
-                  selected: scope.themeMode.value,
-                  onChanged: (value) =>
-                      _run(() => scope.themeMode.select(value)),
+                  selected: _appearanceMode ?? scope.themeMode.value,
+                  onChanged: _selectAppearanceMode,
                   segments: const [
                     ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
                     ZhixinSegment(value: ThemeMode.light, label: '浅色'),
@@ -611,9 +698,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 ),
                 const CardDivider(),
                 AccentPicker(
-                  selected: scope.themeAccent.value,
-                  onSelected: (accent) =>
-                      _run(() => scope.themeAccent.select(accent)),
+                  selected: _appearanceAccent ?? scope.themeAccent.value,
+                  onSelected: _selectAppearanceAccent,
                 ),
               ],
             ),
@@ -738,7 +824,8 @@ class _OnboardingPrimaryPill extends StatelessWidget {
             padding: .value(EdgeInsets.symmetric(horizontal: 22, vertical: 12)),
           ),
         ),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        // 保存超过一抬手的时间才换成“正在保存…”，换的时候淡入并平滑改变宽度。
+        child: AnimatedLabel(label, maxLines: 1),
       ),
     );
   }

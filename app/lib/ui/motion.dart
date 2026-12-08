@@ -532,6 +532,70 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
   }
 }
 
+/// 按钮上的文字换一种说法：新的说法淡入，按钮宽度平顺地跟到新文字的宽度。
+///
+/// 换说法只把新的那一份放进布局，旧的不留在树里：宽度按新的说法过渡过去，不会
+/// 先撑到两者中较宽的那一个再缩回来，读屏与控件查找在切换途中也只看得到一份
+/// 文字。系统要求减少动态效果时直接换字。
+class AnimatedLabel extends StatelessWidget {
+  const AnimatedLabel(
+    this.text, {
+    super.key,
+    this.style,
+    this.textAlign,
+    this.maxLines = 1,
+    this.alignment = Alignment.center,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+  final int? maxLines;
+
+  /// 宽度变化时文字从哪一侧对齐：按钮里的文字居中，左边对齐的一组数据取
+  /// [Alignment.centerLeft]，切换途中左缘不动。
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    const motion = ZhixinMotion();
+    final label = Text(
+      text,
+      key: ValueKey(text),
+      style: style,
+      textAlign: textAlign,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+    );
+    final duration = context.motionOf(motion.standard);
+    if (duration == Duration.zero) return label;
+    return AnimatedSize(
+      duration: duration,
+      curve: motion.move,
+      alignment: alignment,
+      child: AnimatedSwitcher(
+        duration: duration,
+        switchInCurve: motion.enter,
+        switchOutCurve: motion.exit,
+        // 只说新的那一句：旧的说法不参与这一帧的布局，宽度随新的说法走。
+        layoutBuilder: (current, previous) =>
+            current ?? const SizedBox.shrink(),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.2),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: label,
+      ),
+    );
+  }
+}
+
 /// 可以展开与收起的一块内容：高度平滑变化，内容同时淡入淡出。
 ///
 /// 收起时子组件会在动画结束后移出树，不再参与布局与语义；展开时重新建出来。

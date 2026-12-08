@@ -501,7 +501,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                       size: forui.FCircularProgressSizeVariant.sm,
                     )
                   : null,
-              child: const Text('发送验证码'),
+              child: const AnimatedLabel('发送验证码'),
             )
           else
             forui.FButton(
@@ -511,7 +511,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                       size: forui.FCircularProgressSizeVariant.sm,
                     )
                   : null,
-              child: Text(register ? '注册' : '登录'),
+              child: AnimatedLabel(register ? '注册' : '登录'),
             ),
           if (register || (codeLogin && _codeSent)) ...[
             SizedBox(height: theme.space.xs),
@@ -525,7 +525,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                         size: forui.FCircularProgressSizeVariant.sm,
                       )
                     : null,
-                child: Text(_codeSent ? '重新发送验证码' : '发送验证码'),
+                child: AnimatedLabel(_codeSent ? '重新发送验证码' : '发送验证码'),
               ),
             ),
           ],
@@ -551,7 +551,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 variant: forui.FButtonVariant.ghost,
                 mainAxisSize: MainAxisSize.min,
                 onPress: busy ? null : _toggleCodeLogin,
-                child: Text(codeLogin ? '改用密码登录' : '用邮箱验证码登录'),
+                child: AnimatedLabel(codeLogin ? '改用密码登录' : '用邮箱验证码登录'),
               ),
             ),
           ],

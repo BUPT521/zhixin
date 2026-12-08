@@ -137,6 +137,41 @@ void main() {
     );
   });
 
+  testWidgets('按钮换说法时旧文字立刻退场，新文字淡入，宽度跟着平顺变化', (tester) async {
+    Widget label(String text) => _host(Center(child: AnimatedLabel(text)));
+
+    await tester.pumpWidget(label('完成'));
+    final narrow = tester.getSize(find.byType(AnimatedLabel)).width;
+
+    await tester.pumpWidget(label('正在保存…'));
+    await tester.pump(const Duration(milliseconds: 40));
+
+    expect(find.text('完成'), findsNothing, reason: '旧的说法不留在布局里');
+    expect(find.text('正在保存…'), findsOneWidget);
+    expect(_opacityOf(tester, find.text('正在保存…')), lessThan(1));
+    expect(
+      tester.getSize(find.byType(AnimatedLabel)).width,
+      greaterThan(narrow),
+      reason: '宽度从旧文字的宽度过渡到新文字的宽度',
+    );
+
+    await tester.pumpAndSettle();
+    expect(_opacityOf(tester, find.text('正在保存…')), 1);
+  });
+
+  testWidgets('减少动态效果时按钮直接换字，不做宽度过渡', (tester) async {
+    Widget label(String text) =>
+        _host(Center(child: AnimatedLabel(text)), reduce: true);
+
+    await tester.pumpWidget(label('完成'));
+    await tester.pumpWidget(label('正在保存…'));
+    await tester.pump();
+
+    expect(find.text('完成'), findsNothing);
+    expect(find.text('正在保存…'), findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   testWidgets('收起之后内容移出树，再展开重新出现', (tester) async {
     Widget reveal(bool visible) =>
         _host(ExpandReveal(visible: visible, child: const Text('已完成')));
