@@ -1,5 +1,4 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/material.dart';
@@ -174,14 +173,11 @@ void main() {
         find.descendant(of: bar, matching: find.byIcon(data));
     Color? iconColor(IconData data) => tester.widget<Icon>(icon(data)).color;
 
-    final start = tester.getCenter(icon(FLucideIcons.house));
-    final targetIcon = icon(FLucideIcons.history);
+    final start = tester.getCenter(icon(Icons.home));
+    final targetIcon = icon(Icons.history);
     final iconRect = tester.getRect(targetIcon);
     final next = iconRect.center;
-    expect(
-      iconColor(FLucideIcons.house),
-      isNot(iconColor(FLucideIcons.history)),
-    );
+    expect(iconColor(Icons.home), isNot(iconColor(Icons.history)));
 
     final gesture = await tester.startGesture(next);
     await tester.pump();
@@ -196,14 +192,11 @@ void main() {
     await tester.tap(targetIcon);
     await settle(tester);
     expect(
-      iconColor(FLucideIcons.history),
-      isNot(iconColor(FLucideIcons.house)),
+      iconColor(Icons.history),
+      isNot(iconColor(Icons.home)),
       reason: '切换之后这一栏换成选中色，原来那一栏回到次要文字色',
     );
-    expect(
-      tester.getCenter(icon(FLucideIcons.house)),
-      offsetMoreOrLessEquals(start),
-    );
+    expect(tester.getCenter(icon(Icons.home)), offsetMoreOrLessEquals(start));
   });
   testWidgets('页面里左右划动切换底栏，两头的栏再往外划不换', (tester) async {
     await openApp(tester);

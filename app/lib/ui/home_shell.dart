@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
@@ -274,11 +273,13 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _openMemory() => openMemory(context);
 
+  /// 底栏四栏按苹果导航栏的规范用实心图标：选中靠颜色与玻璃胶囊区分，不靠线宽
+  /// 或图标形状变化。Lucide 只有线条图标，这四处单独取 Material 的实心字形。
   static const List<ZhixinBottomBarItem> _items = [
-    ZhixinBottomBarItem(icon: FLucideIcons.house, label: tabNow),
-    ZhixinBottomBarItem(icon: FLucideIcons.history, label: tabRecords),
-    ZhixinBottomBarItem(icon: FLucideIcons.calendarClock, label: tabPlan),
-    ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
+    ZhixinBottomBarItem(icon: Icons.home, label: tabNow),
+    ZhixinBottomBarItem(icon: Icons.history, label: tabRecords),
+    ZhixinBottomBarItem(icon: Icons.event_note, label: tabPlan),
+    ZhixinBottomBarItem(icon: Icons.account_circle, label: tabMine),
   ];
 
   @override
