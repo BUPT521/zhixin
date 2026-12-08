@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 深色启动页与页面底色同为纯黑，幼苗取深色主题的品牌蓝，土块是同色的三成半
+     透明，与 StartupSplash 画出来的一致。 -->
 <resources>
     <color name="splash_background">#000000</color>
     <color name="splash_foreground">#1A8CFF</color>
-    <color name="splash_soil">#173B66</color>
+    <color name="splash_soil">#591A8CFF</color>
 </resources>
