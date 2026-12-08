@@ -94,8 +94,10 @@ class ZhixinHeader extends StatelessWidget {
   final VoidCallback? onBack;
   final bool nested;
 
-  // 展开态与紧凑态同档：字号不再随滚动变化，留这个常量只为以后单独调大标题。
-  static const _expandedTitleSize = 20.0;
+  /// 四栏主栏标题的字号：展开态取 22，比二级页标题（`titleLarge` 的 20）大一档；
+  /// 滚动收起的过程中回到 20，与二级页标题同档。
+  static const _rootTitleSize = 22.0;
+  static const _rootCompactTitleSize = 20.0;
   static const largeMinHeight = 56.0;
   static const compactMinHeight = 48.0;
   static const nestedMinHeight = 56.0;
@@ -111,9 +113,12 @@ class ZhixinHeader extends StatelessWidget {
   /// 超大字号下随标题文字高度顺延，避免顶栏压住内容首行。
   static double clearanceForContext(BuildContext context, Widget? header) {
     final base = clearanceFor(header);
-    final fontSize =
-        context.zhixin.text.titleLarge.fontSize ?? _expandedTitleSize;
-    final lineHeight = context.zhixin.text.titleLarge.height ?? 1.3;
+    final text = context.zhixin.text.titleLarge;
+    // 四栏主栏的标题比二级页大一档，放大文字时预留的顶部留白按各自字号算。
+    final fontSize = header is ZhixinHeader && !header.nested
+        ? _rootTitleSize
+        : text.fontSize ?? 20.0;
+    final lineHeight = text.height ?? 1.3;
     final titleHeight =
         MediaQuery.textScalerOf(context).scale(fontSize) * lineHeight;
     return math.max(base, titleHeight + 16.0);
@@ -280,12 +285,10 @@ class ZhixinHeader extends StatelessWidget {
   }) {
     final progress = rawProgress.clamp(0.0, 1.0);
 
-    // 根页面（四栏主 Tab）的标题与紧凑态同为 20pt，靠左呈现；滚动时只收高度并
-    // 把标题移到居中，全程保持 w600 与 0 字距。
-    final baseStyle = theme.text.titleLarge;
-    final collapsedSize = baseStyle.fontSize ?? 20.0;
-    final titleStyle = baseStyle.copyWith(
-      fontSize: lerpDouble(_expandedTitleSize, collapsedSize, progress),
+    // 根页面（四栏主 Tab）的标题展开时 22，收起时 20：比二级页标题大一档，
+    // 滚动过程中随高度一起收到同一档；标题只有一个短词，逐帧重排的代价很小。
+    final titleStyle = theme.text.titleLarge.copyWith(
+      fontSize: lerpDouble(_rootTitleSize, _rootCompactTitleSize, progress),
     );
     final minHeight = lerpDouble(largeMinHeight, compactMinHeight, progress)!;
 
