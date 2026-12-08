@@ -686,6 +686,20 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  test('二级页面推入取 page、退回取 emphasized，进入比退回慢一档', () {
+    final page = const ZhixinMotion().page;
+    final back = const ZhixinMotion().emphasized;
+    expect(page, greaterThan(back));
+    // 安卓与桌面走同一套淡入右移，时长也要一起改，避免两端各写一套数字。
+    for (final builder in const <PageTransitionsBuilder>[
+      ZhixinPageTransitionsBuilder(),
+      ZhixinAndroidPageTransitionsBuilder(),
+    ]) {
+      expect(builder.transitionDuration, page);
+      expect(builder.reverseTransitionDuration, back);
+    }
+  });
+
   testWidgets('路由过渡推进时淡入右推，播完停在终态，减少动态效果时直接到终态', (tester) async {
     await tester.pumpWidget(_host(const _TransitionHarness()));
     await tester.pump(const Duration(milliseconds: 100));
@@ -1243,7 +1257,7 @@ class _TransitionHarnessState extends State<_TransitionHarness>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const ZhixinMotion().emphasized,
+    duration: const ZhixinMotion().page,
   )..forward();
 
   @override
