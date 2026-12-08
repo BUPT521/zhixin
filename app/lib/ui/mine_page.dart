@@ -431,7 +431,7 @@ class _AccountCard extends StatelessWidget {
                     child: forui.FButton(
                       onPress: syncing ? null : onSync,
                       prefix: const Icon(FLucideIcons.refreshCw),
-                      child: Text(syncing ? '正在同步' : '立即同步'),
+                      child: AnimatedLabel(syncing ? '正在同步' : '立即同步'),
                     ),
                   ),
                   SizedBox(width: theme.space.sm),
@@ -512,7 +512,13 @@ class _Figure extends StatelessWidget {
           ),
         ),
         SizedBox(height: theme.space.xs),
-        Text(value, style: theme.text.bodyMedium),
+        // 额度与上次同步都要读一会儿：先显示“正在读取”，读回来之后淡入，
+        // 不在一帧里换成另一段文字。
+        AnimatedLabel(
+          value,
+          style: theme.text.bodyMedium,
+          alignment: Alignment.centerLeft,
+        ),
       ],
     );
   }

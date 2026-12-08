@@ -462,4 +462,34 @@ void main() {
     expect(find.textContaining('微元'), findsNothing);
     await settle(tester);
   });
+
+  testWidgets('概览读回来之后购买卡片淡入，余额换数字不硬切', (tester) async {
+    await pumpPanel(tester);
+
+    // 卡片从透明度 0 上来：概览要走一次网络，读完不在那一帧硬切出来。
+    double cardOpacity() => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: find.text('购买积分'),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+    expect(cardOpacity(), lessThan(1));
+
+    // 余额是加载之后才有的数字，换值按新文字淡入，宽度跟着走。
+    expect(
+      find.ancestor(
+        of: find.textContaining('可用积分'),
+        matching: find.byType(AnimatedLabel),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpAndSettle();
+    expect(cardOpacity(), 1);
+  });
 }

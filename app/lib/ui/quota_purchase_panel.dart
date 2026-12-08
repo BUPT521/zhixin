@@ -54,6 +54,9 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
   /// 冷却到点由控制器判断，这个定时器只负责在到点时通知它清掉。
   Timer? _cooldownTimer;
 
+  /// 这一次进行中是手动刷新余额，不是去支付宝付款：底下那一行说明按它取词。
+  bool _refreshing = false;
+
   @override
   void initState() {
     super.initState();
@@ -142,7 +145,12 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
       _purchase.queueRefresh();
       return false;
     }
-    if (!quiet) _purchase.setNotice(null);
+    // 手动点“刷新余额”时底下的进行中说明写“正在刷新余额”，不写支付宝那一句；
+    // 从支付宝回来的补查仍按付款后的说法。
+    if (!quiet) {
+      _refreshing = true;
+      _purchase.setNotice(null);
+    }
     final epoch = widget.account.identityEpoch;
     var refreshed = false;
     try {
@@ -172,6 +180,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     } catch (_) {
       if (mounted) _purchase.setNotice('暂时无法查询余额，请稍后再试。');
     } finally {
+      if (!quiet) _refreshing = false;
       // 忙的时候到来的一次刷新在这里补上，不直接丢掉。
       if (_purchase.end()) unawaited(_refreshBalance(quiet: true));
     }
@@ -403,118 +412,134 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
         : '聊天与嵌入共用购买积分，不同模型按实际成本折算，积分不过期。';
     // 一张卡片从余额说到档位：余额与刷新在上，档位各占一行、价格与积分只写一次，
     // 购买按钮落在自己那一行；说明与重试留在这张卡片的下方，不再和档位按钮挤在
-    // 同一个 Wrap 里。
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.sm),
-      child: forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_purchase.loadFailed)
-                InlineNotice(
-                  message: _purchase.loadError ?? '暂时无法读取购买信息，请稍后重试。',
-                  onRetry: _purchase.busy ? null : _load,
+    // 同一个 Wrap 里。概览要走一次网络，读完卡片淡入并上移几个像素，不在读完的
+    // 那一帧硬切出来；高度动画会把按钮裁在展开途中，这里只改透明度与位移，读完
+    // 就能点。
+    return FadeIn(
+      child: Padding(
+        padding: EdgeInsets.only(top: theme.space.sm),
+        child: forui.FCard(
+          child: Padding(
+            padding: EdgeInsets.all(theme.space.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_purchase.loadFailed)
+                  InlineNotice(
+                    message: _purchase.loadError ?? '暂时无法读取购买信息，请稍后重试。',
+                    onRetry: _purchase.busy ? null : _load,
+                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('购买积分', style: theme.text.titleSmall),
+                          SizedBox(height: theme.space.xs),
+                          // 余额在刷新之后会变：换了数字按新文字淡入，不整段闪一下。
+                          AnimatedLabel(
+                            purchases.balanceUnavailable
+                                ? '暂时查不到余额，稍后再试。'
+                                : '可用积分 ${groupDigits(purchases.balancePoints)} 分',
+                            style: theme.text.titleMedium,
+                            alignment: Alignment.centerLeft,
+                            maxLines: 2,
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: theme.space.sm),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.ghost,
+                      size: forui.FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: enabled ? () => _refreshBalance() : null,
+                      prefix: const Icon(FLucideIcons.refreshCw),
+                      child: const Text('刷新余额'),
+                    ),
+                  ],
                 ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Text(
+                    legend,
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Text(
+                    '聊天和嵌入都可使用。当天免费额度用完后才扣购买积分，余额跨日保留。',
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (product != null && !product.purchasable)
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.xs),
+                    child: Text(_statusText(product.capabilityStatus)),
+                  ),
+                if (options.isNotEmpty) ...[
+                  CardDivider(gap: theme.space.sm),
+                  for (final option in options)
+                    _optionRow(option, enabled: enabled, daily: daily),
+                ],
+                if (latest != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: theme.space.sm),
+                      child: forui.FButton(
+                        variant: forui.FButtonVariant.outline,
+                        size: forui.FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: enabled ? _openLatest : null,
+                        child: const Text('继续上次购买'),
+                      ),
+                    ),
+                  ),
+                if (_purchase.notice case final notice?)
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.sm),
+                    child: InlineNotice(
+                      message: notice,
+                      margin: EdgeInsets.zero,
+                      tone: _purchase.noticeFailed
+                          ? NoticeTone.failure
+                          : NoticeTone.info,
+                      onRetry: enabled ? retry : null,
+                      actions: [
+                        if (_purchase.failedOpenLink != null)
+                          forui.FButton(
+                            variant: forui.FButtonVariant.ghost,
+                            size: forui.FButtonSizeVariant.sm,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: _purchase.busy ? null : _copyLink,
+                            child: const Text('复制链接'),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (_purchase.busy)
+                  FadeIn(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text('购买积分', style: theme.text.titleSmall),
-                        SizedBox(height: theme.space.xs),
+                        BusyLine(padding: EdgeInsets.only(top: theme.space.sm)),
                         Text(
-                          purchases.balanceUnavailable
-                              ? '暂时查不到余额，稍后再试。'
-                              : '可用积分 ${groupDigits(purchases.balancePoints)} 分',
-                          style: theme.text.titleMedium,
+                          _refreshing ? '正在刷新余额…' : '正在与支付宝核对…',
+                          style: theme.text.bodySmall,
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(width: theme.space.sm),
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: enabled ? () => _refreshBalance() : null,
-                    prefix: const Icon(FLucideIcons.refreshCw),
-                    child: const Text('刷新余额'),
-                  ),
-                ],
-              ),
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  legend,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  '聊天和嵌入都可使用。当天免费额度用完后才扣购买积分，余额跨日保留。',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (product != null && !product.purchasable)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Text(_statusText(product.capabilityStatus)),
-                ),
-              if (options.isNotEmpty) ...[
-                CardDivider(gap: theme.space.sm),
-                for (final option in options)
-                  _optionRow(option, enabled: enabled, daily: daily),
               ],
-              if (latest != null)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: theme.space.sm),
-                    child: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
-                      size: forui.FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: enabled ? _openLatest : null,
-                      child: const Text('继续上次购买'),
-                    ),
-                  ),
-                ),
-              if (_purchase.notice case final notice?)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.sm),
-                  child: InlineNotice(
-                    message: notice,
-                    margin: EdgeInsets.zero,
-                    tone: _purchase.noticeFailed
-                        ? NoticeTone.failure
-                        : NoticeTone.info,
-                    onRetry: enabled ? retry : null,
-                    actions: [
-                      if (_purchase.failedOpenLink != null)
-                        forui.FButton(
-                          variant: forui.FButtonVariant.ghost,
-                          size: forui.FButtonSizeVariant.sm,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: _purchase.busy ? null : _copyLink,
-                          child: const Text('复制链接'),
-                        ),
-                    ],
-                  ),
-                ),
-              if (_purchase.busy) ...[
-                BusyLine(padding: EdgeInsets.only(top: theme.space.sm)),
-                Text('正在与支付宝核对…', style: theme.text.bodySmall),
-              ],
-            ],
+            ),
           ),
         ),
       ),
