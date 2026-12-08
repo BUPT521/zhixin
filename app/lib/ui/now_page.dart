@@ -250,33 +250,42 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
               )
             : const SizedBox.shrink(),
       ),
-      (_) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '提出一个问题',
-            style: showActivity
-                ? theme.text.titleMedium
-                : theme.text.headlineSmall,
-          ),
-          SizedBox(height: theme.space.xs),
-          Text(
-            '可以直接输入文字，也可以添加题目照片。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
+      (_) => _pageInset(
+        theme,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '提出一个问题',
+              style: showActivity
+                  ? theme.text.titleMedium
+                  : theme.text.headlineSmall,
             ),
-          ),
-          SizedBox(height: theme.space.md),
-        ],
+            SizedBox(height: theme.space.xs),
+            Text(
+              '可以直接输入文字，也可以添加题目照片。',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+            SizedBox(height: theme.space.md),
+          ],
+        ),
       ),
-      (_) => _composer(),
-      (_) => Padding(
-        padding: EdgeInsets.only(top: theme.space.sm),
-        child: _shortcuts(theme),
+      (_) => _pageInset(theme, _composer()),
+      (_) => _pageInset(
+        theme,
+        Padding(
+          padding: EdgeInsets.only(top: theme.space.sm),
+          child: _shortcuts(theme),
+        ),
       ),
-      (_) => SectionHeading(
-        title: '继续上次',
-        action: SectionLink(label: '查看记录', onPressed: widget.onOpenRecords),
+      (_) => _pageInset(
+        theme,
+        SectionHeading(
+          title: '继续上次',
+          action: SectionLink(label: '查看记录', onPressed: widget.onOpenRecords),
+        ),
       ),
     ];
     return CustomScrollView(
@@ -285,11 +294,15 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
-          padding: theme.space.scrollInsets(
-            context,
-            bottom: theme.space.page,
-            includeBottom: true,
-          ),
+          // 水平留白交给各节自己加：浮岛卡片比其余内容宽出一档，整页不能
+          // 再套一层统一的左右边距。
+          padding: theme.space
+              .scrollInsets(
+                context,
+                bottom: theme.space.page,
+                includeBottom: true,
+              )
+              .copyWith(left: 0, right: 0),
           sliver: SliverMainAxisGroup(
             slivers: [
               SliverList.builder(
@@ -310,6 +323,12 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     );
   }
 
+  /// 一屏内容的常规左右留白；浮岛卡片用 [ZhixinSpace.island] 另算。
+  Widget _pageInset(ZhixinTheme theme, Widget child) => Padding(
+    padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+    child: child,
+  );
+
   Widget _continueList(
     ZhixinTheme theme,
     List<ContinueEntry> entries, {
@@ -319,29 +338,38 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     // 首读失败：说明与重试占用继续入口的位置，输入区照常可用。
     if (failure != null && loading) {
       return SliverToBoxAdapter(
-        child: InlineNotice(message: failure, onRetry: _retry),
+        child: _pageInset(
+          theme,
+          InlineNotice(message: failure, onRetry: _retry),
+        ),
       );
     }
     if (!loading && entries.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: EmptyCard(
-          icon: FLucideIcons.bookmark,
-          title: '随时回来继续学习',
-          description: '开始提问后，讨论和材料位置会保存在这里。',
+      return SliverToBoxAdapter(
+        child: _pageInset(
+          theme,
+          const EmptyCard(
+            icon: FLucideIcons.bookmark,
+            title: '随时回来继续学习',
+            description: '开始提问后，讨论和材料位置会保存在这里。',
+          ),
         ),
       );
     }
     if (loading) {
-      return const SliverToBoxAdapter(
-        child: ListSkeleton(rows: 2, rowHeight: 76),
+      return SliverToBoxAdapter(
+        child: _pageInset(theme, const ListSkeleton(rows: 2, rowHeight: 76)),
       );
     }
     // 继续入口是同一类行：共用一张卡片，行间由卡片画发丝分隔线，不再每张
     // 各套一层卡片与间距。
     return SliverToBoxAdapter(
-      child: GroupCard(
-        dividerIndent: theme.space.lg + theme.space.md + 36,
-        children: [for (final entry in entries) _continueCard(theme, entry)],
+      child: _pageInset(
+        theme,
+        GroupCard(
+          dividerIndent: theme.space.lg + theme.space.md + 36,
+          children: [for (final entry in entries) _continueCard(theme, entry)],
+        ),
       ),
     );
   }
@@ -487,12 +515,18 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     final pending = activity.pending;
     if (pending == null) return const [];
     return [
-      SectionHeading(
-        title: '接下来',
-        first: true,
-        action: SectionLink(label: '查看安排', onPressed: widget.onOpenPlan),
+      _pageInset(
+        theme,
+        SectionHeading(
+          title: '接下来',
+          first: true,
+          action: SectionLink(label: '查看安排', onPressed: widget.onOpenPlan),
+        ),
       ),
-      _pendingActivityCard(theme, pending, feature: true),
+      Padding(
+        padding: EdgeInsets.symmetric(horizontal: theme.space.island),
+        child: _pendingActivityCard(theme, pending, feature: true),
+      ),
     ];
   }
 
@@ -578,20 +612,98 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
                   child: const Text('查看事项'),
                 )
         : null;
-    return Padding(
-      padding: EdgeInsets.only(bottom: theme.space.sm),
-      // 卡片与内边距交给 forui.FCard：首屏主角那张用主色底与 feature 圆角，
-      // 其余用主题卡片样式。Forui 0.27 的 FCard 没有 feature 变体，这里用
-      // style 的 delta 表达同一套取值，视觉与原来自绘的卡片一致。
-      child: forui.FCard(
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(FLucideIcons.clock, size: 16, color: soft),
+            SizedBox(width: theme.space.tight),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.text.labelLarge.copyWith(
+                  color: soft,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            if (duration != null)
+              Text(
+                duration,
+                style: theme.text.labelLarge.copyWith(color: soft),
+              ),
+          ],
+        ),
+        SizedBox(height: theme.space.sm),
+        Text(
+          item.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: (feature ? theme.text.titleLarge : theme.text.titleMedium)
+              .copyWith(color: ink),
+        ),
+        if (text != null && text.isNotEmpty) ...[
+          SizedBox(height: theme.space.tight),
+          Text(
+            '说明：$text',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.bodySmall.copyWith(color: soft),
+          ),
+        ],
+        SizedBox(height: theme.space.lg),
+        if (feature)
+          // 开始按钮与文字入口同一行：首屏的主角卡不再叠两层按钮。
+          Row(
+            children: [
+              Expanded(child: primaryAction),
+              if (secondaryAction != null) ...[
+                SizedBox(width: theme.space.sm),
+                secondaryAction,
+              ],
+            ],
+          )
+        else
+          Wrap(
+            spacing: theme.space.sm,
+            runSpacing: theme.space.sm,
+            children: [primaryAction, ?secondaryAction],
+          ),
+      ],
+    );
+    // 首屏主角是浮岛：比其余内容宽出一档、下方带主色弥散投影与一层凝光，
+    // 滚动时轻微上浮；水平内边距取 page - island，卡内文字与按钮仍与其余
+    // 栏目对齐。普通活动仍用 FCard。
+    final Widget card;
+    if (feature) {
+      final inset = theme.space.page - theme.space.island;
+      card = _IslandCard(
+        key: const ValueKey('now-activity-island'),
+        scroll: _scroll,
+        radius: theme.radius.feature,
+        color: theme.colors.primary,
+        dark: theme.colors.surface.computeLuminance() < 0.35,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            theme.space.lg,
+            inset,
+            theme.space.lg,
+          ),
+          child: content,
+        ),
+      );
+    } else {
+      card = forui.FCard(
         style: forui.FCardStyleDelta.delta(
           decoration: forui.DecorationDelta.shapeDelta(
-            color: feature ? theme.colors.primary : theme.colors.card,
+            color: theme.colors.card,
             shape: RoundedSuperellipseBorder(
-              borderRadius: feature ? theme.radius.feature : theme.radius.card,
-              side: feature
-                  ? BorderSide.none
-                  : BorderSide(color: theme.colors.outlineVariant),
+              borderRadius: theme.radius.card,
+              side: BorderSide(color: theme.colors.outlineVariant),
             ),
           ),
           padding: forui.EdgeInsetsGeometryDelta.value(
@@ -600,69 +712,12 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
         ),
         builder: (context, style, child) =>
             Padding(padding: style.padding, child: child),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(FLucideIcons.clock, size: 16, color: soft),
-                SizedBox(width: theme.space.tight),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.labelLarge.copyWith(
-                      color: soft,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                if (duration != null)
-                  Text(
-                    duration,
-                    style: theme.text.labelLarge.copyWith(color: soft),
-                  ),
-              ],
-            ),
-            SizedBox(height: theme.space.sm),
-            Text(
-              item.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: (feature ? theme.text.titleLarge : theme.text.titleMedium)
-                  .copyWith(color: ink),
-            ),
-            if (text != null && text.isNotEmpty) ...[
-              SizedBox(height: theme.space.tight),
-              Text(
-                '说明：$text',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: theme.text.bodySmall.copyWith(color: soft),
-              ),
-            ],
-            SizedBox(height: theme.space.lg),
-            if (feature)
-              // 开始按钮与文字入口同一行：首屏的主角卡不再叠两层按钮。
-              Row(
-                children: [
-                  Expanded(child: primaryAction),
-                  if (secondaryAction != null) ...[
-                    SizedBox(width: theme.space.sm),
-                    secondaryAction,
-                  ],
-                ],
-              )
-            else
-              Wrap(
-                spacing: theme.space.sm,
-                runSpacing: theme.space.sm,
-                children: [primaryAction, ?secondaryAction],
-              ),
-          ],
-        ),
-      ),
+        child: content,
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(bottom: theme.space.sm),
+      child: card,
     );
   }
 
@@ -672,6 +727,91 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
 
   Future<void> _openPlanItem(PlanItem item) async {
     await openPlanDetail(context, item.id);
+  }
+}
+
+/// 首页主角卡片：主色浮岛，带一层主色弥散投影与一层凝光。
+///
+/// 浮岛比其余内容宽出一档（左右各 [ZhixinSpace.island]），圆角取 feature
+/// 一档；底色是主色渐变，左上叠一层白色径向高光，深色下把高光压低，避免
+/// 主色发灰。滚动时整卡上浮最多 6 个逻辑像素，只改合成层，不重画卡内内容。
+class _IslandCard extends StatelessWidget {
+  const _IslandCard({
+    super.key,
+    required this.child,
+    required this.color,
+    required this.radius,
+    required this.dark,
+    this.scroll,
+  });
+
+  final Widget child;
+  final Color color;
+  final BorderRadius radius;
+  final bool dark;
+  final ScrollController? scroll;
+
+  @override
+  Widget build(BuildContext context) {
+    const white = Color(0xFFFFFFFF);
+    final base = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        Color.lerp(color, white, 0.16)!,
+        color,
+        Color.lerp(color, const Color(0xFF000000), 0.10)!,
+      ],
+      stops: const [0.0, 0.55, 1.0],
+    );
+    final glow = RadialGradient(
+      center: const Alignment(-0.72, -1.05),
+      radius: 1.45,
+      colors: [
+        white.withValues(alpha: dark ? 0.16 : 0.34),
+        white.withValues(alpha: 0),
+      ],
+    );
+    final card = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: dark ? 0.46 : 0.30),
+            blurRadius: 30,
+            spreadRadius: -6,
+            offset: const Offset(0, 14),
+          ),
+        ],
+      ),
+      child: ClipRSuperellipse(
+        borderRadius: radius,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: DecoratedBox(decoration: BoxDecoration(gradient: base)),
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(decoration: BoxDecoration(gradient: glow)),
+              ),
+            ),
+            child,
+          ],
+        ),
+      ),
+    );
+    final controller = scroll;
+    if (controller == null) return card;
+    return AnimatedBuilder(
+      animation: controller,
+      child: card,
+      builder: (context, child) {
+        final offset = controller.hasClients ? controller.offset : 0.0;
+        final lift = (offset / 220).clamp(0.0, 1.0);
+        return Transform.translate(offset: Offset(0, -6 * lift), child: child);
+      },
+    );
   }
 }
 

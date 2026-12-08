@@ -10,40 +10,40 @@ import 'package:zhixin/ui/theme.dart';
 
 /// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色底是微灰画布、
 /// 深色底是纯黑，底色与表面不带色相，默认主题色是蓝色。
-const _lightPaper = Color(0xFFF5F5F7);
+const _lightPaper = Color(0xFFF0F1F2);
 const _lightCard = Color(0xFFFFFFFF);
 const _darkPaper = Color(0xFF000000);
-const _lightBrand = Color(0xFF2563EB);
-const _darkBrand = Color(0xFF5B9BFF);
+const _lightBrand = Color(0xFF0057E6);
+const _darkBrand = Color(0xFF1A8CFF);
 const _darkAttention = Color(0xFFF0B070);
 
 /// 蓝色主题其余主色家族的色值。这几档由主色派生，蓝色主题的取值就是换
 /// 主题色之前的基线，其他主题色按同一套规则生成。
 const _lightOnPrimary = Color(0xFFFFFFFF);
-const _darkOnPrimary = Color(0xFF050021);
-const _blueLightContainer = Color(0xFFEDF3FF);
-const _blueLightContainerDeep = Color(0xFFDDE9FF);
-const _blueLightOnContainer = Color(0xFF0442C8);
-const _blueDarkLight = Color(0xFF2E3642);
-const _blueDarkContainer = Color(0xFF26364E);
-const _blueDarkOnContainer = Color(0xFF7ABBFF);
+const _darkOnPrimary = Color(0xFF08002D);
+const _blueLightContainer = Color(0xFFEBF3FF);
+const _blueLightContainerDeep = Color(0xFFDAE8FE);
+const _blueLightOnContainer = Color(0xFF0033C3);
+const _blueDarkLight = Color(0xFF2B3644);
+const _blueDarkContainer = Color(0xFF1F3653);
+const _blueDarkOnContainer = Color(0xFF44ADFF);
 
 /// 深色外观的正文、卡片、抬高表面、描边与提醒色；这几个角色不随主题色改变，
 /// 换成别的主题色之后仍是同一组色值。
 const _darkInk = Color(0xFFECECEE);
 const _darkMuted = Color(0xFF9D9DA5);
-const _darkCard = Color(0xFF151517);
+const _darkCard = Color(0xFF1A1A1A);
 const _darkRaised = Color(0xFF1E1E20);
 const _darkSelected = Color(0xFF2F2F2F);
 const _darkCode = Color(0xFF0B0B0D);
-const _darkBorder = Color(0xFF262628);
+const _darkBorder = Color(0xFF2B2B2E);
 const _darkInputBorder = Color(0xFF45454B);
 const _darkError = Color(0xFFFFB4AB);
 const _darkOnError = Color(0xFF690005);
 const _lightError = Color(0xFFBA1A1A);
 
 /// 提醒色：默认琥珀，主题色为橙时改用紫色。
-const _lightAttention = Color(0xFFB45309);
+const _lightAttention = Color(0xFFA94C08);
 const _lightAttentionContainer = Color(0xFFFEF1DF);
 const _lightOnAttentionContainer = Color(0xFF7A3A06);
 const _darkAttentionContainer = Color(0xFF3A2A14);
@@ -57,7 +57,7 @@ const _darkVioletOnAttentionContainer = Color(0xFFE4DAFF);
 
 /// 六种主题色在浅色与深色外观下的主色。
 const _accents = {
-  ZhixinAccent.blue: (Color(0xFF2563EB), Color(0xFF5B9BFF)),
+  ZhixinAccent.blue: (Color(0xFF0057E6), Color(0xFF1A8CFF)),
   ZhixinAccent.moss: (Color(0xFF245C48), Color(0xFF6FCF97)),
   ZhixinAccent.violet: (Color(0xFF7C3AED), Color(0xFFA78BFA)),
   ZhixinAccent.rose: (Color(0xFFBE185D), Color(0xFFF472B6)),
@@ -67,7 +67,7 @@ const _accents = {
 
 /// 换主题色时不该动的颜色角色，深浅各一组。
 const _neutralRoles = [
-  Color(0xFFF5F5F7), // 浅色页面
+  Color(0xFFF0F1F2), // 浅色页面
   Color(0xFFFFFFFF), // 浅色卡片
   Color(0xFFEAEAEC), // 浅色抬高表面
   Color(0xFF111111), // 浅色正文
@@ -371,7 +371,7 @@ void main() {
     expect(zhixin.colors.primary, zhixinTheme.colorScheme.primary);
     expect(zhixin.colors.error, zhixinTheme.colorScheme.error);
     expect(zhixin.colors.card, zhixinForuiTheme.colors.card);
-    expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(16)));
+    expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(18)));
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.xs2);
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.sm);
     expect(zhixin.radius.control, zhixinForuiTheme.style.borderRadius.md);

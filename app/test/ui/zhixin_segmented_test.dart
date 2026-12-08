@@ -17,7 +17,7 @@ double _scaleOf(WidgetTester tester, Finder finder) => tester
     .value;
 
 void main() {
-  testWidgets('按下未选中的页签时放大，选中的一项按下不放大', (tester) async {
+  testWidgets('按下未选中的页签时收缩，选中的一项按下不收缩', (tester) async {
     var selected = '学习记录';
     await tester.pumpWidget(
       MaterialApp(
@@ -42,33 +42,33 @@ void main() {
       ),
     );
 
-    // 按在未选中的一项上时放大，抬起之后完成切换。
+    // 按在未选中的一项上时收缩，抬起之后完成切换。
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('材料')),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(_scaleOf(tester, find.text('材料')), closeTo(1.06, 0.001));
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(_scaleOf(tester, find.text('材料')), closeTo(0.95, 0.001));
     expect(_scaleOf(tester, find.text('学习记录')), 1);
     await gesture.up();
     await tester.pumpAndSettle();
     expect(selected, '材料');
 
-    // 切换之后，选中的一项再按不放大：它再按一次没有动作。
+    // 切换之后，选中的一项再按不收缩：它再按一次没有动作。
     final pressed = await tester.startGesture(
       tester.getCenter(find.text('材料')),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 320));
     expect(_scaleOf(tester, find.text('材料')), 1);
     await pressed.up();
     await tester.pumpAndSettle();
 
-    // 另一项仍然可以按下放大，并切换回去。
+    // 另一项仍然可以按下收缩，并切换回去。
     final back = await tester.startGesture(tester.getCenter(find.text('学习记录')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(_scaleOf(tester, find.text('学习记录')), closeTo(1.06, 0.001));
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(_scaleOf(tester, find.text('学习记录')), closeTo(0.95, 0.001));
     await back.up();
     await tester.pumpAndSettle();
     expect(selected, '学习记录');
@@ -210,14 +210,14 @@ void main() {
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
 
-    // 按在未选中的一项上：只有这一项的内容放大，轨道高度、选中滑块的位置
+    // 按在未选中的一项上：只有这一项的内容收缩，轨道高度、选中滑块的位置
     // 都保持不变；连续跟手模式由物理弹簧控制器驱动，不再使用 AnimatedAlign。
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('目标')),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(_scaleOf(tester, find.text('目标')), closeTo(1.06, 0.001));
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(_scaleOf(tester, find.text('目标')), closeTo(0.95, 0.001));
     expect(tester.getRect(track.first), before);
     expect(tester.getRect(thumb.first), thumbBefore);
     expect(

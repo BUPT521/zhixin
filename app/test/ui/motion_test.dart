@@ -880,34 +880,34 @@ void main() {
     expect(builds, greaterThan(0));
   });
 
-  testWidgets('按下时放大，松开与取消都回到原尺寸', (tester) async {
+  testWidgets('按下时收缩，松开与取消都回到原尺寸', (tester) async {
     await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
     expect(_scaleOf(tester, find.text('甲')), 1);
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
-    expect(_scaleOf(tester, find.text('甲')), greaterThan(1));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(_scaleOf(tester, find.text('甲')), closeTo(1.06, 0.001));
+    expect(_scaleOf(tester, find.text('甲')), lessThan(1));
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(_scaleOf(tester, find.text('甲')), closeTo(0.95, 0.001));
 
     await gesture.up();
     await tester.pumpAndSettle();
     expect(_scaleOf(tester, find.text('甲')), 1);
 
-    // 手指移出后由系统收回手势，同样回位，不留在放大状态。
+    // 手指移出后由系统收回手势，同样回位，不留在收缩状态。
     final cancelled = await tester.startGesture(
       tester.getCenter(find.text('甲')),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(_scaleOf(tester, find.text('甲')), closeTo(1.06, 0.001));
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(_scaleOf(tester, find.text('甲')), closeTo(0.95, 0.001));
     await cancelled.cancel();
     await tester.pumpAndSettle();
     expect(_scaleOf(tester, find.text('甲')), 1);
   });
 
-  testWidgets('当前项这类不能切换的位置按下不放大', (tester) async {
+  testWidgets('当前项这类不能切换的位置按下不收缩', (tester) async {
     await tester.pumpWidget(
       _host(const PressScale(enabled: false, child: Text('甲'))),
     );
@@ -929,7 +929,7 @@ void main() {
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
     await tester.pump();
-    expect(_scaleOf(tester, find.text('甲')), closeTo(1.06, 0.001));
+    expect(_scaleOf(tester, find.text('甲')), closeTo(0.95, 0.001));
     expect(tester.binding.hasScheduledFrame, isFalse);
 
     await gesture.up();

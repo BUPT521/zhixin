@@ -295,8 +295,8 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
         child: AnimatedScale(
           key: _anchorKey,
           scale: _anticipating ? _anticipationScale : 1.0,
-          duration: context.motionOf(motion.fast),
-          curve: motion.move,
+          duration: context.motionOf(motion.flexDuration),
+          curve: motion.flex,
           child: widget.child,
         ),
       ),

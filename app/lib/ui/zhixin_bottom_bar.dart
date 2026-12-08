@@ -372,13 +372,10 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
     vsync: this,
     value: 1.0,
   );
-  late final Animation<double> _scale = Tween<double>(begin: 0.92, end: 1.0)
-      .animate(
-        CurvedAnimation(
-          parent: _pulse,
-          curve: const ZhixinMotion().springSnappy,
-        ),
-      );
+  late final Animation<double> _scale = Tween<double>(
+    begin: 0.92,
+    end: 1.0,
+  ).animate(CurvedAnimation(parent: _pulse, curve: const ZhixinMotion().flex));
 
   @override
   void didUpdateWidget(covariant _BottomBarSlot oldWidget) {

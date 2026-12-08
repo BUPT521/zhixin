@@ -16,11 +16,11 @@
   .panel p { font-size: 12px; color: #777; margin: 0 0 12px; line-height: 1.5; }
   .presets { display: flex; gap: 6px; margin-bottom: 8px; }
   .presets button, .tools button { flex: 1; font: inherit; font-size: 12.5px; padding: 7px 0; border-radius: 10px; border: 1px solid #d8d8dc; background: #fff; cursor: pointer; }
-  .presets button.on { background: #2563EB; color: #fff; border-color: #2563EB; }
+  .presets button.on { background: #0057E6; color: #fff; border-color: #0057E6; }
   .grp { font-size: 11px; color: #888; margin: 14px 0 4px; letter-spacing: .5px; }
   .ctl { display: grid; grid-template-columns: 104px 1fr 34px; align-items: center; gap: 8px; font-size: 12.5px; margin: 3px 0; }
-  .ctl output { text-align: right; font-variant-numeric: tabular-nums; color: #2563EB; font-weight: 600; }
-  .ctl input[type=range] { width: 100%; accent-color: #2563EB; }
+  .ctl output { text-align: right; font-variant-numeric: tabular-nums; color: #0057E6; font-weight: 600; }
+  .ctl input[type=range] { width: 100%; accent-color: #0057E6; }
   .ctl .src { grid-column: 1 / -1; font-size: 10.5px; color: #aaa; margin: -2px 0 2px; }
   .tools { display: flex; gap: 6px; margin-top: 14px; }
   .chk { font-size: 12.5px; display: flex; align-items: center; gap: 6px; margin-top: 8px; }
@@ -43,12 +43,12 @@
     --rTag: 8px; --rControl: 14px; --rCard: 20px; --rFeature: 24px;
     --pageTitle: 26px; --titleLarge: 22px; --titleMedium: 16px; --titleSmall: 14px; --body: 14px; --small: 12px; --label: 11px; --lh: 1.5;
     --sm: 8px; --md: 12px; --sectionTop: 20px; --ctlH: 44px; --headH: 62px; --navIcon: 30px; --navPadV: 8px; --itemGap: 8px;
-    --paper:#FFFFFF; --card:#FFFFFF; --raised:#F4F4F5; --border:#E6E6E8; --inputBorder:#C9C9CE; --ink:#111; --muted:#6B6B72;
-    --primary:#2563EB; --onAccent:#fff; --pl:#EAF1FE; --pc:#D9E6FD; --onPc:#12378A; --al:#FEF1DF; --onAl:#7A3A06;
+    --paper:#F0F1F2; --card:#FFFFFF; --raised:#EAEAEC; --border:#E8E8EA; --inputBorder:#C9C9CE; --ink:#111; --muted:#6B6B72;
+    --primary:#0057E6; --onAccent:#fff; --pl:#EAF1FE; --pc:#D9E6FD; --onPc:#12378A; --al:#FEF1DF; --onAl:#7A3A06;
     width: 390px; height: 800px; border-radius: 40px; border: 7px solid #1c1c1c; overflow: hidden; position: relative; display: flex; flex-direction: column;
     background: var(--paper); color: var(--ink); box-shadow: 0 10px 30px rgba(0,0,0,.2); font-size: var(--body); line-height: var(--lh);
   }
-  .phone.dark { --paper:#000; --card:#131315; --raised:#1E1E21; --border:#2A2A2E; --inputBorder:#45454B; --ink:#ECECEE; --muted:#9D9DA5; --primary:#5B9BFF; --onAccent:#001A40; --pl:#14243F; --pc:#1D3C6E; --onPc:#D4E4FF; --al:#3A2A14; --onAl:#FFDDB8; }
+  .phone.dark { --paper:#000; --card:#1A1A1A; --raised:#1E1E20; --border:#2B2B2E; --inputBorder:#45454B; --ink:#ECECEE; --muted:#9D9DA5; --primary:#1A8CFF; --onAccent:#08002D; --pl:#2B3644; --pc:#1F3653; --onPc:#44ADFF; --al:#3A2A14; --onAl:#FFDDB8; }
   .status { height: 30px; padding: 8px 24px 0; font-size: 12px; display: flex; justify-content: space-between; color: var(--muted); flex: none; }
   .scroll { flex: 1; overflow: hidden; position: relative; }
   .grid .scroll::after { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(255,0,80,.2) 1px, transparent 1px); background-size: 100% 8px; z-index: 5; }
@@ -247,7 +247,7 @@ const DEF = [
 ];
 const PX = k => !['lh'].includes(k);
 const PRE = {
-  now: {page:20,cardPad:16,tilePadH:16,tilePadV:12,entryPad:12,itemGap:8,md:12,sectionTop:20,rCard:20,rControl:14,rFeature:24,rTag:8,pageTitle:26,titleLarge:22,titleMedium:16,body:14,small:12,label:11,lh:1.5,ctlH:44,headH:62,navIcon:30,navPadV:8},
+  now: {page:24,cardPad:16,tilePadH:16,tilePadV:12,entryPad:12,itemGap:8,md:12,sectionTop:24,rCard:18,rControl:12,rFeature:24,rTag:6,pageTitle:26,titleLarge:20,titleMedium:16,body:14,small:12,label:11,lh:1.5,ctlH:44,headH:62,navIcon:30,navPadV:8},
   a:   {page:20,cardPad:16,tilePadH:14,tilePadV:12,entryPad:14,itemGap:8,md:12,sectionTop:24,rCard:16,rControl:12,rFeature:20,rTag:6,pageTitle:26,titleLarge:20,titleMedium:16,body:14,small:12,label:11,lh:1.5,ctlH:44,headH:56,navIcon:28,navPadV:6},
   b:   {page:16,cardPad:14,tilePadH:14,tilePadV:10,entryPad:12,itemGap:8,md:12,sectionTop:20,rCard:16,rControl:12,rFeature:20,rTag:6,pageTitle:24,titleLarge:20,titleMedium:15,body:14,small:12,label:11,lh:1.5,ctlH:40,headH:52,navIcon:26,navPadV:6},
 };

@@ -3,7 +3,7 @@ part of 'theme.dart';
 /// 不随主题色改变的底色、表面、描边、文字与错误色，深浅两套各一份。
 ///
 /// 这几档都按灰阶给出，三通道相差不超过两档，肉眼分不出色相；换主题色时
-/// 它们不变，页面与卡片因此始终是纯白或纯黑。
+/// 它们不变，页面与卡片因此保持中性：浅色是灰白画布配纯白卡片，深色是纯黑画布配近黑卡片。
 class _NeutralPalette {
   const _NeutralPalette({
     required this.brightness,
@@ -60,7 +60,7 @@ const _NeutralPalette _lightNeutral = _NeutralPalette(
   brightness: Brightness.light,
   ink: Color(0xFF111111),
   muted: Color(0xFF6B6B72),
-  paper: Color(0xFFF5F5F7),
+  paper: Color(0xFFF0F1F2),
   card: Color(0xFFFFFFFF),
   code: Color(0xFFF0F0F2),
   border: Color(0xFFE8E8EA),
@@ -76,9 +76,9 @@ const _NeutralPalette _darkNeutral = _NeutralPalette(
   ink: Color(0xFFECECEE),
   muted: Color(0xFF9D9DA5),
   paper: Color(0xFF000000),
-  card: Color(0xFF151517),
+  card: Color(0xFF1A1A1A),
   code: Color(0xFF0B0B0D),
-  border: Color(0xFF262628),
+  border: Color(0xFF2B2B2E),
   inputBorder: Color(0xFF45454B),
   raised: Color(0xFF1E1E20),
   selectedSurface: Color(0xFF2F2F2F),
@@ -92,7 +92,7 @@ _NeutralPalette _neutral(Brightness brightness) =>
 /// 可选的六个主题色。每个值只有主色的浅色与深色两个取值，主色家族与提醒色
 /// 都由 [_palette] 按这两个取值派生，页面不各自判断。
 enum ZhixinAccent {
-  blue('蓝', Color(0xFF2563EB), Color(0xFF5B9BFF)),
+  blue('蓝', Color(0xFF0057E6), Color(0xFF1A8CFF)),
   moss('苔绿', Color(0xFF245C48), Color(0xFF6FCF97)),
   violet('紫', Color(0xFF7C3AED), Color(0xFFA78BFA)),
   rose('玫红', Color(0xFFBE185D), Color(0xFFF472B6)),
@@ -130,8 +130,8 @@ const ZhixinAccent kDefaultAccent = ZhixinAccent.blue;
 
 const _tagRadius = Radius.circular(6);
 const _controlRadius = Radius.circular(12);
-const _cardRadius = Radius.circular(16);
-const _featureRadius = Radius.circular(20);
+const _cardRadius = Radius.circular(18);
+const _featureRadius = Radius.circular(24);
 
 /// 12 与 16 两档的常量形式：控件内边距这类 `const` 样式要在编译期取到它们，
 /// 与 [ZhixinSpace] 的 getter 共用同一个取值，数字只写在这里。
@@ -306,6 +306,11 @@ class ZhixinSpace {
   /// 页面左右边距；标题栏、分段条、卡片与底栏都取这一档，内容区的两侧
   /// 因此在整屏上下对齐。标题栏里的图标按可点区域居中，图标离屏边 [page] + 6。
   double get page => pageInset;
+
+  /// 首页浮岛卡片的左右留白：比页面边距 [page] 少一档，卡片比其余内容宽出
+  /// 一截，两侧露出页面底色，读起来像浮在内容之上。同一张卡片里的文字仍按
+  /// 卡片内边距排，不与其它栏目的文字强行对齐。
+  double get island => 12;
 
   /// 空态与对话框这类需要松一些的内边距。
   double get xl => 24;

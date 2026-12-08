@@ -131,7 +131,7 @@ _Palette _palette(_NeutralPalette neutral, ZhixinAccent accent) {
 
 /// 提醒色的三档，依次是提醒色本身、浅底与压在浅底上的文字。
 const (Color, Color, Color) _amberAttentionLight = (
-  Color(0xFFB45309),
+  Color(0xFFA94C08),
   Color(0xFFFEF1DF),
   Color(0xFF7A3A06),
 );

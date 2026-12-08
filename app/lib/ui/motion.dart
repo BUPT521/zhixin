@@ -56,9 +56,9 @@ class ZhixinSpringCurve extends Curve {
 /// 动效的几档时长与曲线；页面与公共组件只从这里取，不再各写一套数字。
 ///
 /// 动效只用来说明“内容换了”“这一块展开了”“选中项移到了这里”“这一下按到了”，
-/// 不做装饰：除底栏、页签与换周按整幅页宽滑入滑出之外，其余位移不超过 24 像素，
-/// 不弹跳、不循环；缩放用于控件的按下反馈，只改绘制，不改版面。系统打开
-/// “减少动态效果”时，[ZhixinMotionContext.motionOf]
+/// 不做装饰：按下反馈带约 4% 的过冲回弹（[flex]），其余位移不超过 24 像素，
+/// 不循环；缩放用于控件的按下反馈，只改绘制，不改版面。系统打开“减少动态效果”
+/// 时，[ZhixinMotionContext.motionOf]
 /// 把时长归零，界面直接到终态。
 class ZhixinMotion {
   const ZhixinMotion();
@@ -73,6 +73,15 @@ class ZhixinMotion {
     mass: 1.0,
     stiffness: 280.0,
     damping: 33.4665,
+  );
+
+  /// 柔性反馈用的弹簧：阻尼比约 0.71，按下收起、松手回弹，末尾过冲约 4% 后
+  /// 落定，接近 ColorOS 17 的柔性反馈手感，只用于按下与选中这类短反馈，
+  /// 整页位移与面板展开仍用零过冲的曲线。
+  static const SpringDescription _flexSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 420.0,
+    damping: 29.0,
   );
 
   /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
@@ -90,6 +99,14 @@ class ZhixinMotion {
     stiffness: _gentleSpring.stiffness,
     damping: _gentleSpring.damping,
     durationSeconds: 0.420,
+  );
+
+  /// 柔性反馈曲线：过冲约 4%，用于按下与选中这类短反馈。
+  static final Curve _flex = ZhixinSpringCurve(
+    mass: _flexSpring.mass,
+    stiffness: _flexSpring.stiffness,
+    damping: _flexSpring.damping,
+    durationSeconds: 0.460,
   );
 
   /// 按下、描边、选中色这类控件自身的状态变化。
@@ -128,6 +145,16 @@ class ZhixinMotion {
 
   /// 柔和临界阻尼弹簧的物理参数。
   SpringDescription get springGentleDescription => _gentleSpring;
+
+  /// 柔性反馈弹簧曲线：按下收起、松手回弹，末尾轻微过冲；用在按钮、列表行、
+  /// 底栏与分段控件的短反馈上。
+  Curve get flex => _flex;
+
+  /// 柔性反馈的物理参数：可打断的选中落位也用它。
+  SpringDescription get flexSpringDescription => _flexSpring;
+
+  /// 柔性反馈的默认时长：让弹簧完整走完一次回弹。
+  Duration get flexDuration => const Duration(milliseconds: 260);
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
   Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);
@@ -625,18 +652,18 @@ class _ExpandRevealState extends State<ExpandReveal>
   }
 }
 
-/// 按下时放大、松开与取消时回位的反馈，用在页内页签这类按下就切换的入口。
+/// 按下时收缩、松开与取消时回弹的反馈，用在页内页签这类按下就切换的入口。
 ///
-/// 放大只改绘制，不改布局：按下期间相邻元素的位置与整块内容的排版都不变，因此
-/// 不会因为按下而抖动，被按的那一项周围也不会空出一块。不能切换的当前项传
-/// [enabled] 为假，按下去不放大，免得看起来像会切到别处。系统要求减少动态效果
-/// 时不做过渡，按下与松开立即到终态。
+/// 收缩只改绘制，不改布局：按下期间相邻元素的位置与整块内容的排版都不变，因此
+/// 不会因为按下而抖动，被按的那一项周围也不会空出一块。回弹带约 4% 的过冲，
+/// 由 [ZhixinMotion.flex] 提供。不能切换的当前项传 [enabled] 为假，按下去不收缩，
+/// 免得看起来像会切到别处。系统要求减少动态效果时不做过渡，按下与松开立即到终态。
 class PressScale extends StatefulWidget {
   const PressScale({
     super.key,
     required this.child,
     this.enabled = true,
-    this.scale = 1.06,
+    this.scale = 0.95,
   });
 
   final Widget child;
@@ -644,7 +671,7 @@ class PressScale extends StatefulWidget {
   /// 为假时忽略按下，按下去保持原尺寸。
   final bool enabled;
 
-  /// 按下时的倍率；默认 1.06，再大就会压到相邻的图标与文字。
+  /// 按下时的倍率；默认 0.95，再小就会让邻近的图标与文字明显错位。
   final double scale;
 
   @override
@@ -682,8 +709,8 @@ class _PressScaleState extends State<PressScale> {
       onPointerCancel: _up,
       child: AnimatedScale(
         scale: _pointer == null ? 1 : widget.scale,
-        duration: context.motionOf(motion.fast),
-        curve: motion.move,
+        duration: context.motionOf(motion.flexDuration),
+        curve: motion.flex,
         child: widget.child,
       ),
     );

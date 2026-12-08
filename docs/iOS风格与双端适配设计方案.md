@@ -34,7 +34,7 @@
 ## 1. 现状与总体策略
 
 知新现有视觉体系已经与 iOS HIG 高度契合：
-- 中性灰阶底色（浅色 `#F5F5F7` / 纯白卡片 `#FFFFFF`；深色纯黑 `#000000` / 抬升灰阶 `#151517`、`#1E1E20`、`#2F2F2F`）；
+- 中性灰阶底色（浅色 `#F0F1F2` / 纯白卡片 `#FFFFFF`；深色纯黑 `#000000` / 抬升灰阶 `#1A1A1A`、`#1E1E20`、`#2F2F2F`）；
 - `44×44pt` 最小触控热区、二级页标题居中；
 - `pageTransitionsTheme` 已按平台区分 Android 预测性返回与 iOS `CupertinoPageTransitionsBuilder`，`app/lib/ui/zhixin_switch.dart` 也按平台在 iOS 端分流使用 `CupertinoSwitch` 并在其余端保留 Material 3 `Switch`。
 
@@ -53,7 +53,7 @@
 
 ### 2.2 轻量弹簧物理动效（`ZhixinMotion` 扩展）
 在不破坏 `motion_test` 既有约束（克制、不花哨、减少动态效果直达终态）的前提下，在 `app/lib/ui/motion.dart` 中引入基于 `SpringSimulation` 的物理曲线 `ZhixinSpringCurve`：
-- 提供两档克制的高阻尼弹簧：`springSnappy`（微欠阻尼，用于分段滑块、底栏选中态微弹）与 `springGentle`（临界阻尼，用于面板与展开过渡，停下不过冲但速度衰减比贝塞尔更自然）。
+- 提供三档克制的高阻尼弹簧：`flex`（阻尼比约 0.71，用于按下、底栏与分段选中的回弹，末尾过冲约 4%）、`springSnappy`（零过冲，用于菜单与弹层落位）与 `springGentle`（临界阻尼，用于面板与展开过渡，停下不过冲但速度衰减比贝塞尔更自然）。
 - 仅用于绘制/平移类轻量控件，保持 `RepaintBoundary` 隔离，不引发整页重绘。
 
 ### 2.3 iOS 风格半透明毛玻璃底栏与手势分流

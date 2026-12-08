@@ -1006,7 +1006,7 @@ class ZhixinSlotSliderController {
       return;
     }
     final simulation = SpringSimulation(
-      const ZhixinMotion().springSnappyDescription,
+      const ZhixinMotion().flexSpringDescription,
       _position.value,
       target,
       velocitySlotsPerSecond.clamp(-14.0, 14.0),

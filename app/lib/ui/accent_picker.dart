@@ -38,7 +38,7 @@ class AccentPicker extends StatelessWidget {
           ),
           SizedBox(height: theme.space.xs),
           Text(
-            '只换按钮、链接、选中态与强调卡片的颜色，页面与卡片保持纯白或纯黑。',
+            '只换按钮、链接、选中态与强调卡片的颜色，页面与卡片保持中性色，不带主题色相。',
             style: theme.text.bodySmall.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),

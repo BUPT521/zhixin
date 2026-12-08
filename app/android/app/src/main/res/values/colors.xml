@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
-    <color name="splash_background">#FFFFFF</color>
-    <color name="splash_foreground">#2563EB</color>
-    <color name="splash_soil">#B3C9F9</color>
+    <color name="ic_launcher_background">#0066FF</color>
+    <color name="splash_background">#0057E6</color>
+    <color name="splash_foreground">#FFFFFF</color>
+    <color name="splash_soil">#59FFFFFF</color>
 </resources>

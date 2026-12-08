@@ -28,7 +28,7 @@ part 'theme_material.dart';
 /// 各一份，不随主题色改变；主色家族（主色、压在主色上的文字、主色浅底、
 /// 主色容器与容器上的文字）与提醒色由 [ZhixinAccent] 生成，见 [_palette]。
 /// 所以换主题色时只有按钮、链接、选中态与强调卡片的颜色变，页面与卡片的
-/// 底色始终是纯白或纯黑，不带主题色的色相。
+/// 底色始终是中性灰或黑，不带主题色的色相。
 ///
 /// 页面不再读 Material 的 `Theme.of`，统一读 Forui 主题里的 [ZhixinTheme]；
 /// Material 的 `ThemeData` 只留给 `gpt_markdown`（它要 `GptMarkdownThemeData`

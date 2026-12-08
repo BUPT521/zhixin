@@ -253,7 +253,7 @@ void main() {
     expect(_swatchSelected(tester, '蓝主题色'), isFalse);
 
     // 页面底色不随主题色改变。
-    expect(context.zhixin.colors.surface, const Color(0xFFF5F5F7));
+    expect(context.zhixin.colors.surface, const Color(0xFFF0F1F2));
     expect(tester.takeException(), isNull);
   });
 
@@ -269,6 +269,20 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       }
       await openApp(tester);
+      // 首屏放一件待开始的事项：外观复核也要拍到首页的浮岛主角卡。
+      await tester.runAsync(() async {
+        final goal = await scope!.testing.tasks.createGoal(
+          title: '高等数学 · 导数与微分',
+        );
+        await scope!.testing.tasks.createItem(
+          title: '做完第三章的课后题',
+          goalId: goal,
+          dueAt: scope!.timePolicy.now,
+          estMinutes: 25,
+          note: '先看例题，再独立做一遍。',
+        );
+      });
+      await settle(tester);
       await tester.runAsync(() async {
         final id = await scope!.chat.learning.capture(stem: '外观复核的题目');
         final attempt = await scope!.chat.learning.openAttempt(id);
@@ -281,6 +295,14 @@ void main() {
       });
       await settle(tester);
       await preview(tester, '$name-home');
+      // 首页的主角卡是浮岛：左右各比其余内容宽出一档，内部文字仍对齐栏目。
+      final island = tester.getRect(
+        find.byKey(const ValueKey('now-activity-island')),
+      );
+      final pageWidth =
+          tester.view.physicalSize.width / tester.view.devicePixelRatio;
+      expect(island.width, pageWidth - 2 * const ZhixinSpace().island);
+      expect(island.left, const ZhixinSpace().island);
 
       await tester.tap(find.text('记录').last);
       await settle(tester);
@@ -402,7 +424,7 @@ void main() {
         expect(
           colors.surface,
           brightness == null
-              ? const Color(0xFFF5F5F7)
+              ? const Color(0xFFF0F1F2)
               : const Color(0xFF000000),
         );
         expect(_swatchSelected(tester, '${accent.label}主题色'), isTrue);

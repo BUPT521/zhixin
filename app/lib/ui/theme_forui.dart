@@ -161,15 +161,17 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
 }
 
 // 手指刚落下时先显示底色，前 56 毫秒保持原尺寸，给列表滚动留出识别时间。
-// Forui 只缩放绘制内容，大卡片最长边最多缩小 4 个逻辑像素。
+// Forui 只缩放绘制内容，大卡片最长边最多缩小 4 个逻辑像素。缩放曲线取柔性
+// 反馈弹簧：按下收起，松手时轻微过冲再落定，按钮、列表行与面板里的入口
+// 都走这一份。
 final _pressFeedback = forui.FTappableStyleDelta.delta(
   pressedEnterDuration: Duration.zero,
   pressedExitDuration: const Duration(milliseconds: 60),
   motion: forui.FTappableMotion(
-    bounceDownDuration: const Duration(milliseconds: 140),
-    bounceUpDuration: const Duration(milliseconds: 110),
-    bounceDownCurve: Interval(0.4, 1, curve: const ZhixinMotion().move),
-    bounceUpCurve: const ZhixinMotion().move,
+    bounceDownDuration: const Duration(milliseconds: 150),
+    bounceUpDuration: const Duration(milliseconds: 190),
+    bounceDownCurve: Interval(0.4, 1, curve: const ZhixinMotion().flex),
+    bounceUpCurve: const ZhixinMotion().flex,
     bounceFloor: 4,
   ),
 );

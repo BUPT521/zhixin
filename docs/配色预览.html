@@ -51,7 +51,7 @@
 </head>
 <body>
 <h1>知新 配色预览</h1>
-<p class="sub">左两列为现在的色值（偏暖的米色底、绿黑深色底、苔绿主色）；右两列为方案（纯中性底、蓝色主题）。示意图，字体与圆角与实际略有差别。</p>
+<p class="sub">左两列为现在的色值（偏暖的米色底、绿黑深色底、苔绿主色）；右两列为已采用的方案（ColorOS 适配后的现行值）。示意图，字体与圆角与实际略有差别。</p>
 
 <div class="row" id="phones"></div>
 <h2>方案色值</h2>
@@ -64,8 +64,8 @@ const cur = {
   dark:  { name:'现状 · 深色', paper:'#141B17', card:'#1E2822', raised:'#28352D', border:'#34443A', inputBorder:'#546B5D', ink:'#E8EFE7', muted:'#A8B8AD', primary:'#A2D7B7', onAccent:'#12231C', pl:'#284637', pc:'#345743', onPc:'#C9ECD6', al:'#412A21', onAl:'#F3CDBD' }
 };
 const nxt = {
-  light: { name:'方案 · 浅色', paper:'#FFFFFF', card:'#FFFFFF', raised:'#F4F4F5', border:'#E6E6E8', inputBorder:'#C9C9CE', ink:'#111111', muted:'#6B6B72', primary:'#2563EB', onAccent:'#FFFFFF', pl:'#EAF1FE', pc:'#D9E6FD', onPc:'#12378A', al:'#FEF1DF', onAl:'#7A3A06' },
-  dark:  { name:'方案 · 深色', paper:'#000000', card:'#131315', raised:'#1E1E21', border:'#2A2A2E', inputBorder:'#45454B', ink:'#ECECEE', muted:'#9D9DA5', primary:'#5B9BFF', onAccent:'#001A40', pl:'#14243F', pc:'#1D3C6E', onPc:'#D4E4FF', al:'#3A2A14', onAl:'#FFDDB8' }
+  light: { name:'现行 · 浅色', paper:'#F0F1F2', card:'#FFFFFF', raised:'#EAEAEC', border:'#E8E8EA', inputBorder:'#C9C9CE', ink:'#111111', muted:'#6B6B72', primary:'#0057E6', onAccent:'#FFFFFF', pl:'#EBF3FF', pc:'#DAE8FE', onPc:'#0033C3', al:'#FEF1DF', onAl:'#7A3A06' },
+  dark:  { name:'现行 · 深色', paper:'#000000', card:'#1A1A1A', raised:'#1E1E20', border:'#2B2B2E', inputBorder:'#45454B', ink:'#ECECEE', muted:'#9D9DA5', primary:'#1A8CFF', onAccent:'#08002D', pl:'#2B3644', pc:'#1F3653', onPc:'#44ADFF', al:'#3A2A14', onAl:'#FFDDB8' }
 };
 const css = p => `--paper:${p.paper};--card:${p.card};--raised:${p.raised};--border:${p.border};--inputBorder:${p.inputBorder};--ink:${p.ink};--muted:${p.muted};--primary:${p.primary};--onAccent:${p.onAccent};--pl:${p.pl};--pc:${p.pc};--onPc:${p.onPc};--al:${p.al};--onAl:${p.onAl}`;
 const phone = (p, note) => `
