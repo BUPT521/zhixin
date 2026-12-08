@@ -372,7 +372,9 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
           rise: false,
           child: GroupCard(
             dividerIndent: theme.space.lg + theme.space.md + 36,
-            children: [for (final entry in entries) _continueCard(theme, entry)],
+            children: [
+              for (final entry in entries) _continueCard(theme, entry),
+            ],
           ),
         ),
       ),
