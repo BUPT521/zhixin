@@ -247,7 +247,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                       size: forui.FCircularProgressSizeVariant.sm,
                     )
                   : const Icon(FLucideIcons.bookPlus),
-              child: Text(_saving ? '正在保存材料' : '导入为材料'),
+              child: AnimatedLabel(_saving ? '正在保存材料' : '导入为材料'),
             ),
           ],
         ],

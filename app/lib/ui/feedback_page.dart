@@ -266,7 +266,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     SizedBox(height: theme.space.md),
                     forui.FButton(
                       onPress: _sending ? null : _submit,
-                      child: Text(_sending ? '正在提交' : '提交反馈'),
+                      child: AnimatedLabel(_sending ? '正在提交' : '提交反馈'),
                     ),
                   ],
                 ),

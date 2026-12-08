@@ -104,7 +104,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
         forui.FButton(
           mainAxisSize: MainAxisSize.min,
           onPress: _saving ? null : _save,
-          child: Text(_saving ? '正在核对实例…' : '保存地址'),
+          child: AnimatedLabel(_saving ? '正在核对实例…' : '保存地址'),
         ),
       ],
     ),

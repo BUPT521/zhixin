@@ -582,13 +582,18 @@ class _SettingsPageState extends State<SettingsPage> {
           primaryScrollController: _scroll,
           header: const ZhixinHeader(title: Text('设置'), showBack: true),
           child: Builder(
-            builder: (context) => waiting
-                ? ListView(
-                    controller: _scroll,
-                    padding: theme.space.scrollInsets(context),
-                    children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                  )
-                : _content(context, settings),
+            builder: (context) => FadeIn(
+              trigger: waiting,
+              playOnInit: false,
+              rise: false,
+              child: waiting
+                  ? ListView(
+                      controller: _scroll,
+                      padding: theme.space.scrollInsets(context),
+                      children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+                    )
+                  : _content(context, settings),
+            ),
           ),
         );
       },

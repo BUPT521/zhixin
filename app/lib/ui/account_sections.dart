@@ -617,24 +617,41 @@ extension _AccountSections on _AccountPageState {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(_modelQuotaText(), style: theme.text.bodyMedium),
-              if (_quota case final quota?)
-                Text(
-                  modelUsageText(
-                    chatPoints: quota.chatUsedPoints,
-                    embeddingPoints: quota.embeddingUsedPoints,
-                  ),
-                  style: theme.text.bodyMedium,
+              // 额度要走一次网络：先显示“额度暂时无法读取”，读回来之后换数字时
+              // 淡入；多出来的两行按高度展开，下面的说明与购买入口不整块跳。
+              AnimatedLabel(
+                _modelQuotaText(),
+                style: theme.text.bodyMedium,
+                maxLines: 2,
+                alignment: Alignment.centerLeft,
+              ),
+              ExpandReveal(
+                visible: _quota != null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_quota case final quota?)
+                      Text(
+                        modelUsageText(
+                          chatPoints: quota.chatUsedPoints,
+                          embeddingPoints: quota.embeddingUsedPoints,
+                        ),
+                        style: theme.text.bodyMedium,
+                      ),
+                    if (pointsQuotaText(
+                          chargedPoints: _quota?.chargedPoints,
+                          remainingPoints: _quota?.remainingPoints,
+                        )
+                        case final pointsText when pointsText.isNotEmpty)
+                      Text(pointsText, style: theme.text.bodyMedium),
+                  ],
                 ),
-              if (pointsQuotaText(
-                    chargedPoints: _quota?.chargedPoints,
-                    remainingPoints: _quota?.remainingPoints,
-                  )
-                  case final pointsText when pointsText.isNotEmpty)
-                Text(pointsText, style: theme.text.bodyMedium),
+              ),
               SizedBox(height: theme.space.xs),
-              Text(
+              AnimatedLabel(
                 _quotaDetailText(),
+                maxLines: 4,
+                alignment: Alignment.centerLeft,
                 style: theme.text.bodySmall.copyWith(
                   color: theme.colors.onSurfaceVariant,
                 ),

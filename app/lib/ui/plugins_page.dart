@@ -143,33 +143,36 @@ class _PluginsPageState extends State<PluginsPage>
           padding: theme.space.scrollInsets(context),
           children: const [ListSkeleton(rows: 2, rowHeight: 120)],
         ),
-        builder: (context) => ListView(
-          controller: _scroll,
-          padding: theme.space.scrollInsets(context),
-          children: [
-            const SectionHeading(
-              title: '第一方插件',
-              subtitle: '随应用编译的第一方插件在这里启用或停用；停用之后，这个插件提供的入口、工具与导入来源不再出现。',
-              first: true,
-            ),
-            if (_notice != null)
-              InlineNotice(message: _notice!, onRetry: _load),
-            for (final plugin in plugins) ...[
-              _PluginCard(
-                plugin: plugin,
-                enabled: runtime.isEnabled(plugin.manifest.id),
-                busy: _busy,
-                onChanged: (value) => _toggle(plugin, value),
+        builder: (context) => FadeIn(
+          rise: false,
+          child: ListView(
+            controller: _scroll,
+            padding: theme.space.scrollInsets(context),
+            children: [
+              const SectionHeading(
+                title: '第一方插件',
+                subtitle: '随应用编译的第一方插件在这里启用或停用；停用之后，这个插件提供的入口、工具与导入来源不再出现。',
+                first: true,
               ),
-              SizedBox(height: theme.space.md),
+              if (_notice != null)
+                InlineNotice(message: _notice!, onRetry: _load),
+              for (final plugin in plugins) ...[
+                _PluginCard(
+                  plugin: plugin,
+                  enabled: runtime.isEnabled(plugin.manifest.id),
+                  busy: _busy,
+                  onChanged: (value) => _toggle(plugin, value),
+                ),
+                SizedBox(height: theme.space.md),
+              ],
+              Text(
+                '插件随版本发布，页面不提供在线安装与更新，也不列出第三方插件。',
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
             ],
-            Text(
-              '插件随版本发布，页面不提供在线安装与更新，也不列出第三方插件。',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

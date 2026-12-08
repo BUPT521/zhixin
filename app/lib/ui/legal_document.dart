@@ -134,7 +134,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
                         forui.FButton(
                           mainAxisSize: MainAxisSize.max,
                           onPress: _agreeing ? null : _agree,
-                          child: Text(_agreeing ? '正在保存…' : '同意并恢复联网'),
+                          child: AnimatedLabel(_agreeing ? '正在保存…' : '同意并恢复联网'),
                         ),
                       ],
                     ],

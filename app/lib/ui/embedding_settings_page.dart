@@ -489,7 +489,11 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('语义索引'), showBack: true),
-      child: Builder(builder: (context) => _content(context)),
+      // 首读的骨架换成正文时淡入，不在同一帧里整块换掉。
+      child: FadeIn(
+        rise: false,
+        child: Builder(builder: (context) => _content(context)),
+      ),
     );
   }
 
@@ -635,49 +639,61 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                 ),
                 if (server) ...[
                   SizedBox(height: theme.space.gap),
-                  if (!_signedIn)
-                    Text(
-                      '还没有登录。知新服务用登录账号的访问令牌，按账号计每天的嵌入额度；'
-                      '先登录，登录之后回到这一页选择模型。',
-                      style: theme.text.bodyMedium,
-                    )
-                  else if (_serverModelsLoading)
-                    Text('正在读取服务端的嵌入模型…', style: theme.text.bodyMedium)
-                  else if (_serverModels.isEmpty)
-                    Text(
-                      '服务端暂时没有可用的嵌入模型，或者模型列表没有读到；'
-                      '可以稍后重新打开这一页再试。',
-                      style: theme.text.bodyMedium,
-                    )
-                  else ...[
-                    ZhixinSelect<String>(
-                      value: _serverModel,
-                      label: '嵌入模型',
-                      description: '原文经知新服务转给后台配置的提供方，额度与聊天分开计。',
-                      options: {
-                        for (final model in _serverModels)
-                          model.id: model.dimensions == null
-                              ? model.id
-                              : '${model.id}（${model.dimensions} 维）',
-                      },
-                      onChange: _pickServerModel,
+                  // 模型列表要等一次请求：从“正在读取”换成下拉框时淡入，不在一帧里
+                  // 换成另一段内容。这里用透明度而不是高度展开：下拉框随后就要点。
+                  FadeIn(
+                    trigger: _serverModelsLoading,
+                    playOnInit: false,
+                    rise: false,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (!_signedIn)
+                          Text(
+                            '还没有登录。知新服务用登录账号的访问令牌，按账号计每天的嵌入额度；'
+                            '先登录，登录之后回到这一页选择模型。',
+                            style: theme.text.bodyMedium,
+                          )
+                        else if (_serverModelsLoading)
+                          Text('正在读取服务端的嵌入模型…', style: theme.text.bodyMedium)
+                        else if (_serverModels.isEmpty)
+                          Text(
+                            '服务端暂时没有可用的嵌入模型，或者模型列表没有读到；'
+                            '可以稍后重新打开这一页再试。',
+                            style: theme.text.bodyMedium,
+                          )
+                        else ...[
+                          ZhixinSelect<String>(
+                            value: _serverModel,
+                            label: '嵌入模型',
+                            description: '原文经知新服务转给后台配置的提供方，额度与聊天分开计。',
+                            options: {
+                              for (final model in _serverModels)
+                                model.id: model.dimensions == null
+                                    ? model.id
+                                    : '${model.id}（${model.dimensions} 维）',
+                            },
+                            onChange: _pickServerModel,
+                          ),
+                          SizedBox(height: theme.space.gap),
+                          if (serverDimensions != null)
+                            Text(
+                              '向量维度 $serverDimensions，由服务端给出。',
+                              style: theme.text.bodySmall.copyWith(
+                                color: theme.colors.onSurfaceVariant,
+                              ),
+                            )
+                          else
+                            forui.FTextField(
+                              control: .managed(controller: _dim),
+                              keyboardType: TextInputType.number,
+                              label: const Text('向量维度'),
+                              description: const Text('服务端没有给出维度，按模型说明填写'),
+                            ),
+                        ],
+                      ],
                     ),
-                    SizedBox(height: theme.space.gap),
-                    if (serverDimensions != null)
-                      Text(
-                        '向量维度 $serverDimensions，由服务端给出。',
-                        style: theme.text.bodySmall.copyWith(
-                          color: theme.colors.onSurfaceVariant,
-                        ),
-                      )
-                    else
-                      forui.FTextField(
-                        control: .managed(controller: _dim),
-                        keyboardType: TextInputType.number,
-                        label: const Text('向量维度'),
-                        description: const Text('服务端没有给出维度，按模型说明填写'),
-                      ),
-                  ],
+                  ),
                 ],
               ],
             ),

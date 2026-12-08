@@ -366,9 +366,14 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     return SliverToBoxAdapter(
       child: _pageInset(
         theme,
-        GroupCard(
-          dividerIndent: theme.space.lg + theme.space.md + 36,
-          children: [for (final entry in entries) _continueCard(theme, entry)],
+        // 首读时这里是与行同高的骨架，读完换成“继续上次”的卡片：卡片淡入，
+        // 灰条不会在同一帧里直接变成文字。
+        FadeIn(
+          rise: false,
+          child: GroupCard(
+            dividerIndent: theme.space.lg + theme.space.md + 36,
+            children: [for (final entry in entries) _continueCard(theme, entry)],
+          ),
         ),
       ),
     );

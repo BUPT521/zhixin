@@ -327,17 +327,23 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('云端备份'), showBack: true),
-      // 首读期间保留标题栏，内容用与卡片同高的骨架占位。
+      // 首读期间保留标题栏，内容用与卡片同高的骨架占位；读完之后内容淡入，
+      // 骨架与正文的替换不在同一帧里整块换掉。
       child: Builder(
-        builder: (context) => _loading
-            ? ListView(
-                controller: _scroll,
-                padding: theme.space.scrollInsets(context, bottom: 96),
-                children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-              )
-            : _signedIn
-            ? _content(context)
-            : _signedOut(context),
+        builder: (context) => FadeIn(
+          trigger: _loading,
+          playOnInit: false,
+          rise: false,
+          child: _loading
+              ? ListView(
+                  controller: _scroll,
+                  padding: theme.space.scrollInsets(context, bottom: 96),
+                  children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+                )
+              : _signedIn
+              ? _content(context)
+              : _signedOut(context),
+        ),
       ),
     );
   }
@@ -397,11 +403,13 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
+                AnimatedLabel(
                   _busy
                       ? '正在处理，请稍候…'
                       : '把当前这台设备的版本库上传到云端，'
                             '换手机或重装之后登录即可下载恢复。',
+                  maxLines: 4,
+                  alignment: Alignment.centerLeft,
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -413,7 +421,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                     mainAxisSize: MainAxisSize.min,
                     onPress: _busy ? null : _upload,
                     prefix: const Icon(FLucideIcons.cloudUpload),
-                    child: Text(backups.isEmpty ? '上传当前版本库' : '再上传一份备份'),
+                    child: AnimatedLabel(
+                      backups.isEmpty ? '上传当前版本库' : '再上传一份备份',
+                    ),
                   ),
                 ),
               ],
