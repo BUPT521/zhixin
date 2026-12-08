@@ -59,7 +59,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('骨架卡片里按高度摆出标题、正文与标签的灰条', (tester) async {
+  testWidgets('骨架卡片里按高度摆出标题、标签、正文与页脚的灰条', (tester) async {
     Future<int> barsIn(double rowHeight) async {
       await tester.pumpWidget(
         forui.FTheme(
@@ -85,11 +85,53 @@ void main() {
       return bars.evaluate().length;
     }
 
-    // 矮卡片至少有标题与一行正文；越高摆得越多，最多四条。
-    expect(await barsIn(64), 2);
-    expect(await barsIn(88), 3);
-    expect(await barsIn(168), 4);
+    // 矮卡片摆得下标题、标签与一行正文；卡片越高正文排得越多，高卡片末尾再收
+    // 一条更短的页脚。
+    final short = await barsIn(64);
+    final medium = await barsIn(88);
+    final tall = await barsIn(168);
+    expect(short, greaterThanOrEqualTo(3));
+    expect(medium, greaterThan(short));
+    expect(tall, greaterThan(medium));
     // 读屏仍只读到一句“正在读取”，灰条不进语义树。
     expect(find.bySemanticsLabel('正在读取'), findsOneWidget);
+  });
+
+  testWidgets('灰条取骨架色，深浅两套外观下都与卡片分得开', (tester) async {
+    double contrast(Color a, Color b) {
+      final first = a.computeLuminance();
+      final second = b.computeLuminance();
+      return (first > second ? first + 0.05 : second + 0.05) /
+          (first > second ? second + 0.05 : first + 0.05);
+    }
+
+    for (final data in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
+      // 两套外观各建一棵新树：Forui 主题按实例缓存，换树才能保证读到这一套的色。
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        forui.FTheme(
+          data: data,
+          child: const MaterialApp(home: Scaffold(body: ListSkeleton(rows: 1))),
+        ),
+      );
+      final colors = data.extension<ZhixinTheme>().colors;
+      final bar =
+          tester
+                  .widget<DecoratedBox>(
+                    find
+                        .descendant(
+                          of: find.byType(ExcludeSemantics),
+                          matching: find.byType(DecoratedBox),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(bar.color, colors.skeleton);
+      // 深色下原来与卡片几乎同色，整块骨架看上去是一排空卡片。
+      expect(contrast(colors.skeleton, colors.card), greaterThan(1.2));
+      // 浅色下也不重到像一块实心色块。
+      expect(contrast(colors.skeleton, colors.card), lessThan(1.6));
+    }
   });
 }

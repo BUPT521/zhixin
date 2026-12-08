@@ -1873,11 +1873,7 @@ class ListSkeleton extends StatelessWidget {
 
     // 高卡片还空着一截时收一条更短的页脚，像真实卡片末尾的条数与时间。
     if (left >= _gap + 4 + _metaHeight) {
-      push(
-        _metaHeight,
-        _line(color, _metaWidth, radius: 3),
-        gap: _gap + 4,
-      );
+      push(_metaHeight, _line(color, _metaWidth, radius: 3), gap: _gap + 4);
     }
 
     return Column(

@@ -212,6 +212,7 @@ class ZhixinColors {
     required this.onSecondaryContainer,
     required this.surface,
     required this.surfaceContainerHigh,
+    required this.skeleton,
     required this.surfaceSelected,
     required this.card,
     required this.attention,
@@ -263,8 +264,15 @@ class ZhixinColors {
   final Color onSecondaryContainer;
   final Color surface;
 
-  /// 比页面底色高一档的中性表面，例如标签底、分段条与骨架块。
+  /// 比页面底色高一档的中性表面，例如标签底与分段条。
   final Color surfaceContainerHigh;
+
+  /// 首读骨架里灰条的颜色：卡片底色上叠一成正文色。
+  ///
+  /// 灰条原先取 [surfaceContainerHigh]，浅色下比卡片只深一点，深色下与卡片几乎
+  /// 同色，整块骨架看上去是一排空卡片；按正文色的比例叠出来，深浅两套外观的
+  /// 对比一致，换主题色也不变。
+  final Color skeleton;
 
   /// 分段控件选中项的底色；深浅两套都比分段条亮一档，切换时不会出现一块更暗的
   /// 底压在轨道上。
@@ -500,6 +508,7 @@ ZhixinColors _colors(_Palette palette) => ZhixinColors(
   onSecondaryContainer: palette.onBrandContainer,
   surface: palette.paper,
   surfaceContainerHigh: palette.raised,
+  skeleton: Color.alphaBlend(palette.ink.withValues(alpha: 0.1), palette.card),
   surfaceSelected: palette.selectedSurface,
   card: palette.card,
   attention: palette.attention,
