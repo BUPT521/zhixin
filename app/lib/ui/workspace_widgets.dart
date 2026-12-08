@@ -675,11 +675,32 @@ class GroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
     final rows = <Widget>[];
-    for (var index = 0; index < children.length; index++) {
-      if (index > 0) {
+    // 只按已经显示的行算分隔线：收起的 [GroupReveal] 不占位置，也不在上下留下
+    // 一条没有内容可分的线。
+    var shown = 0;
+    for (final child in children) {
+      if (child is GroupReveal) {
+        rows.add(
+          ExpandReveal(
+            visible: child.visible,
+            child: Column(
+              children: [
+                if (shown > 0)
+                  HairlineDivider(
+                    indent:
+                        dividerIndent ?? theme.space.lg + theme.space.md + 20,
+                    color: theme.colors.outlineVariant,
+                  ),
+                child.child,
+              ],
+            ),
+          ),
+        );
+        if (child.visible) shown++;
+        continue;
+      }
+      if (shown > 0) {
         // 分隔线从标题文字起排：让开左侧图标与图标后的间距。
         rows.add(
           HairlineDivider(
@@ -688,28 +709,12 @@ class GroupCard extends StatelessWidget {
           ),
         );
       }
-      rows.add(children[index]);
+      rows.add(child);
+      shown++;
     }
     return RepaintBoundary(
       child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: theme.colors.card,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.card,
-            side: light
-                ? BorderSide.none
-                : BorderSide(color: theme.colors.outlineVariant),
-          ),
-          shadows: light
-              ? [
-                  BoxShadow(
-                    color: theme.colors.onSurface.withValues(alpha: 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-        ),
+        decoration: _cardShell(context),
         child: ClipRSuperellipse(
           borderRadius: theme.radius.card,
           child: Column(children: rows),
@@ -717,6 +722,50 @@ class GroupCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 卡片外框：浅色下白卡配极轻投影、不画描边，深色下靠描边分出边界。
+///
+/// [GroupCard]、[GroupCardSlice] 与首读骨架 [ListSkeleton] 共用这一种写法，
+/// 骨架读完原位换成真卡片时，换的只是卡片里的内容，外框不变。
+ShapeDecoration _cardShell(BuildContext context) {
+  final theme = context.zhixin;
+  final light = forui.FTheme.of(context).colors.brightness == Brightness.light;
+  return ShapeDecoration(
+    color: theme.colors.card,
+    shape: RoundedSuperellipseBorder(
+      borderRadius: theme.radius.card,
+      side: light
+          ? BorderSide.none
+          : BorderSide(color: theme.colors.outlineVariant),
+    ),
+    shadows: light
+        ? [
+            BoxShadow(
+              color: theme.colors.onSurface.withValues(alpha: 0.03),
+              blurRadius: 10,
+              offset: const Offset(0, 2),
+            ),
+          ]
+        : null,
+  );
+}
+
+/// 分组卡片里等数据回来才出现的一行：出现时按高度展开，收起时连同上方的分隔线
+/// 一起收掉，下面的行不会多出一条线。
+///
+/// 给 [GroupCard.children] 直接写 `if (条件) GroupRow(...)` 时，整行是一次插进去
+/// 的，卡片高度跟着一下变化，下面的行会跳一下；套一层 [GroupReveal] 之后，
+/// [GroupCard] 只在它显示着的时候画分隔线。
+class GroupReveal extends StatelessWidget {
+  const GroupReveal({super.key, required this.visible, required this.child});
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      ExpandReveal(visible: visible, child: child);
 }
 
 /// 分组卡片的按行切片，供 `ListView.builder` 或 `SliverList.builder` 在长列表中按视口
@@ -1713,7 +1762,10 @@ class StartupSplash extends StatelessWidget {
 /// 首读时的占位骨架：几张与真实卡片同高的静态卡片，读完原位换成内容。
 ///
 /// 卡片里按高度摆出标题、正文与标签的灰条，看上去是一张还没填字的卡片，
-/// 而不是一个空框；每张的条长略有不同，几张叠在一起不像复制出来的。
+/// 而不是一个空框；高一些的卡片在标题右侧同时摆一块标签，末尾收一条更短的
+/// 页脚，分量与列表里的那一行相当。每张的条长略有不同，几张叠在一起不像复制
+/// 出来的。灰条取 [ZhixinColors.skeleton]，深浅两套外观下都看得见。
+///
 /// 不做闪光或呼吸动画：动效口径里不循环，而且不断变化的占位更妨碍阅读。
 /// 高度固定，替换前后页面高度不变，下面的内容不会跟着移动。
 class ListSkeleton extends StatelessWidget {
@@ -1728,17 +1780,24 @@ class ListSkeleton extends StatelessWidget {
   final double rowHeight;
   final EdgeInsetsGeometry padding;
 
-  /// 各张卡片的条长（占卡片内宽的比例）：标题、第一行正文、第二行正文。
-  static const _widths = [
-    (0.46, 0.92, 0.64),
-    (0.62, 0.78, 0.5),
-    (0.38, 0.86, 0.72),
-  ];
+  /// 各张卡片标题条占卡片内宽的比例，几张叠在一起不像复制出来的。
+  static const _titleWidths = [0.46, 0.62, 0.38, 0.54];
+
+  /// 正文各行的长度，一张卡片里接着往下排。
+  static const _lineWidths = [0.92, 0.84, 0.9, 0.74, 0.8];
+
   static const _titleHeight = 14.0;
   static const _lineHeight = 10.0;
-  static const _tagHeight = 18.0;
-  static const _tagWidth = 56.0;
-  static const _lineGap = 10.0;
+  static const _chipHeight = 18.0;
+  static const _chipWidth = 52.0;
+  static const _metaHeight = 8.0;
+  static const _metaWidth = 0.34;
+
+  /// 标题与正文、正文各行之间的间隔。
+  static const _gap = 8.0;
+
+  /// 一张卡片最多摆几行正文：再高也按五行收住，占位不比真实内容还满。
+  static const _maxLines = 5;
 
   @override
   Widget build(BuildContext context) {
@@ -1763,16 +1822,8 @@ class ListSkeleton extends StatelessWidget {
                     horizontal: theme.space.lg,
                     vertical: vertical,
                   ),
-                  decoration: ShapeDecoration(
-                    color: theme.colors.card,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: theme.radius.card,
-                      side: BorderSide(color: theme.colors.outlineVariant),
-                    ),
-                  ),
-                  child: ExcludeSemantics(
-                    child: _bars(theme, _widths[row % _widths.length], inner),
-                  ),
+                  decoration: _cardShell(context),
+                  child: ExcludeSemantics(child: _bars(theme, row, inner)),
                 ),
               ),
             ),
@@ -1781,51 +1832,105 @@ class ListSkeleton extends StatelessWidget {
     );
   }
 
-  /// 按卡片内高从上往下摆条：标题、正文、第二行正文、标签，放不下的不摆。
-  Widget _bars(
-    ZhixinTheme theme,
-    (double, double, double) widths,
-    double inner,
-  ) {
-    final (title, body, second) = widths;
-    final candidates = [
-      (_titleHeight, title, null),
-      (_lineHeight, body, null),
-      (_lineHeight, second, null),
-      (_tagHeight, null, _tagWidth),
-    ];
-    final bars = <Widget>[];
-    var used = 0.0;
-    for (final (height, factor, width) in candidates) {
-      final needed = height + (bars.isEmpty ? 0 : _lineGap);
-      if (used + needed > inner) break;
-      used += needed;
-      if (bars.isNotEmpty) bars.add(const SizedBox(height: _lineGap));
-      final bar = DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(width == null ? 4 : height / 2),
-        ),
-      );
-      bars.add(
-        SizedBox(
-          height: height,
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: width == null
-                ? FractionallySizedBox(
-                    widthFactor: factor,
-                    heightFactor: 1,
-                    child: bar,
-                  )
-                : SizedBox(width: width, height: height, child: bar),
-          ),
+  /// 按卡片内高从上往下摆条：标题与标签一行，正文接着往下排，还有余量时收一条
+  /// 页脚；放不下的不摆，宁可空着也不把卡片撑开。
+  Widget _bars(ZhixinTheme theme, int row, double inner) {
+    final color = theme.colors.skeleton;
+    final items = <Widget>[];
+    var left = inner;
+
+    void push(double height, Widget bar, {double gap = _gap}) {
+      if (items.isNotEmpty) {
+        items.add(SizedBox(height: gap));
+        left -= gap;
+      }
+      items.add(SizedBox(height: height, child: bar));
+      left -= height;
+    }
+
+    // 标题一行；放得下标签时右侧同时摆一块，位置与记录、设置这些卡片里标题旁的
+    // 状态标签相同。
+    final withChip = left >= _chipHeight + _gap + _lineHeight;
+    final header = withChip ? _chipHeight : _titleHeight;
+    if (left >= header) {
+      push(
+        header,
+        _header(
+          color,
+          withChip: withChip,
+          factor: _titleWidths[row % _titleWidths.length],
         ),
       );
     }
+
+    for (var line = 0; line < _maxLines; line++) {
+      if (left < _gap + _lineHeight) break;
+      push(
+        _lineHeight,
+        _line(color, _lineWidths[(row + line) % _lineWidths.length]),
+      );
+    }
+
+    // 高卡片还空着一截时收一条更短的页脚，像真实卡片末尾的条数与时间。
+    if (left >= _gap + 4 + _metaHeight) {
+      push(
+        _metaHeight,
+        _line(color, _metaWidth, radius: 3),
+        gap: _gap + 4,
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: bars,
+      children: items,
     );
   }
+
+  /// 标题一行：标题条靠左，[withChip] 时右侧跟一块标签。
+  Widget _header(
+    Color color, {
+    required bool withChip,
+    required double factor,
+  }) {
+    final title = SizedBox(
+      height: _titleHeight,
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: FractionallySizedBox(
+          widthFactor: factor,
+          heightFactor: 1,
+          child: _bar(color, radius: 4),
+        ),
+      ),
+    );
+    if (!withChip) return title;
+    return Row(
+      children: [
+        Expanded(child: title),
+        const SizedBox(width: _gap),
+        SizedBox(
+          width: _chipWidth,
+          height: _chipHeight,
+          child: _bar(color, radius: 6),
+        ),
+      ],
+    );
+  }
+
+  /// 正文一行：靠左，长度按 [factor] 取卡片内宽的比例。
+  Widget _line(Color color, double factor, {double radius = 4}) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: FractionallySizedBox(
+      widthFactor: factor,
+      heightFactor: 1,
+      child: _bar(color, radius: radius),
+    ),
+  );
+
+  Widget _bar(Color color, {required double radius}) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+    ),
+  );
 }

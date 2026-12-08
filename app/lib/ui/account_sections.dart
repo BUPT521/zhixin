@@ -445,65 +445,77 @@ extension _AccountSections on _AccountPageState {
           ),
         ),
       ),
-      if (_unverifiedIdentity != null) ...[
-        SectionHeading(
-          title: '确认登录方式',
-          subtitle: '验证码发到这条登录方式，十分钟内有效；确认之后找回密码才能用。',
-        ),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${_unverifiedIdentity!.kindLabel} ${_unverifiedIdentity!.identifier}',
-                  style: theme.text.bodyMedium,
-                ),
-                if (codeSent) SizedBox(height: theme.space.md),
-                if (codeSent)
-                  forui.FTextField(
-                    control: .managed(controller: _verifyCode),
-                    keyboardType: TextInputType.number,
-                    autofillHints: const [AutofillHints.oneTimeCode],
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                      LengthLimitingTextInputFormatter(6),
-                    ],
-                    label: const Text('邮件里的六位验证码'),
+      // 确认登录方式要等账号数据刷新回来才出现，插进列表时按高度展开，下面的
+      // “同步”一节不会整块跳下去。
+      ExpandReveal(
+        visible: _unverifiedIdentity != null,
+        child: _unverifiedIdentity == null
+            ? const SizedBox.shrink()
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SectionHeading(
+                    title: '确认登录方式',
+                    subtitle: '验证码发到这条登录方式，十分钟内有效；确认之后找回密码才能用。',
                   ),
-                SizedBox(height: theme.space.md),
-                Wrap(
-                  spacing: theme.space.sm,
-                  runSpacing: theme.space.sm,
-                  children: [
-                    _sendCodeButton(
-                      action: AccountAction.sendIdentityCode,
-                      send: _sendVerification,
-                    ),
-                    if (codeSent)
-                      forui.FButton(
-                        variant: forui.FButtonVariant.outline,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: _state.busy ? null : _confirmVerification,
-                        child: const Text('确认'),
+                  forui.FCard(
+                    child: Padding(
+                      padding: EdgeInsets.all(theme.space.lg),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '${_unverifiedIdentity!.kindLabel} ${_unverifiedIdentity!.identifier}',
+                            style: theme.text.bodyMedium,
+                          ),
+                          if (codeSent) SizedBox(height: theme.space.md),
+                          if (codeSent)
+                            forui.FTextField(
+                              control: .managed(controller: _verifyCode),
+                              keyboardType: TextInputType.number,
+                              autofillHints: const [AutofillHints.oneTimeCode],
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(6),
+                              ],
+                              label: const Text('邮件里的六位验证码'),
+                            ),
+                          SizedBox(height: theme.space.md),
+                          Wrap(
+                            spacing: theme.space.sm,
+                            runSpacing: theme.space.sm,
+                            children: [
+                              _sendCodeButton(
+                                action: AccountAction.sendIdentityCode,
+                                send: _sendVerification,
+                              ),
+                              if (codeSent)
+                                forui.FButton(
+                                  variant: forui.FButtonVariant.outline,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: _state.busy
+                                      ? null
+                                      : _confirmVerification,
+                                  child: const Text('确认'),
+                                ),
+                            ],
+                          ),
+                          if (codeSent) ...[
+                            SizedBox(height: theme.space.sm),
+                            Text(
+                              '没收到先看垃圾邮件；同一条登录方式一分钟内只能发一封，反复重发要等几小时。',
+                              style: theme.text.bodySmall.copyWith(
+                                color: theme.colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                  ],
-                ),
-                if (codeSent) ...[
-                  SizedBox(height: theme.space.sm),
-                  Text(
-                    '没收到先看垃圾邮件；同一条登录方式一分钟内只能发一封，反复重发要等几小时。',
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurfaceVariant,
                     ),
                   ),
                 ],
-              ],
-            ),
-          ),
-        ),
-      ],
+              ),
+      ),
       SectionHeading(
         title: '同步',
         subtitle: '服务端保存同一条提交序列的另一份；两台设备同时修改同一字段时后到达的覆盖先到达的。',
@@ -660,14 +672,28 @@ extension _AccountSections on _AccountPageState {
           ),
         ),
       ),
-      if (_snapshot?.contactVerified == true)
-        QuotaPurchasePanel(
-          key: ValueKey((_snapshot!.serverBaseUrl, _snapshot!.session!.userId)),
-          account: AppScope.of(context).accountServices.account,
-          enabled: !_state.busy,
-          freePoints: _quota?.freePoints,
-          onPaid: _load,
-        ),
+      // 购买积分面板要等账号确认过登录方式之后才有，插进列表时同样按高度展开，
+      // 后面的“账号与数据管理”不会整块跳下去。
+      ExpandReveal(
+        visible: _snapshot?.contactVerified == true,
+        child: _snapshot?.contactVerified != true
+            ? const SizedBox.shrink()
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  QuotaPurchasePanel(
+                    key: ValueKey((
+                      _snapshot!.serverBaseUrl,
+                      _snapshot!.session!.userId,
+                    )),
+                    account: AppScope.of(context).accountServices.account,
+                    enabled: !_state.busy,
+                    freePoints: _quota?.freePoints,
+                    onPaid: _load,
+                  ),
+                ],
+              ),
+      ),
       SectionHeading(title: '账号与数据管理'),
       GroupCard(
         children: [

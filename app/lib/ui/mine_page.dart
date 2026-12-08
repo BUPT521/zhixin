@@ -251,12 +251,16 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
               const SectionHeading(title: '数据'),
               GroupCard(
                 children: [
-                  if (signedIn)
-                    GroupRow(
+                  // 登录状态是读回来的：这一行按登录状态展开收起，不整行插进去，
+                  // 下面的“数据版本”不会在读完账号之后跳一下。
+                  GroupReveal(
+                    visible: signedIn,
+                    child: GroupRow(
                       icon: FLucideIcons.cloud,
                       title: '云端备份',
                       onPress: () => _push(openCloudBackup),
                     ),
+                  ),
                   GroupRow(
                     icon: FLucideIcons.history,
                     title: '数据版本',

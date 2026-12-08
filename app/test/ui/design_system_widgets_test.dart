@@ -237,6 +237,32 @@ void main() {
       expect(find.byType(HairlineDivider), findsNothing, reason: '只有一行时不画分隔线');
     });
 
+    testWidgets('等数据出现的行收在 GroupReveal 里，收起时不画分隔线', (tester) async {
+      Widget build(bool signedIn) => _host(
+        GroupCard(
+          children: [
+            GroupReveal(
+              visible: signedIn,
+              child: GroupRow(title: '云端备份', onPress: () {}),
+            ),
+            GroupRow(title: '数据版本', onPress: () {}),
+          ],
+        ),
+      );
+
+      // 收起时这一行不建、不占位置，也不在“数据版本”上方留下一条线。
+      await tester.pumpWidget(build(false));
+      expect(find.text('云端备份'), findsNothing);
+      expect(find.byType(HairlineDivider), findsNothing);
+      expect(find.text('数据版本'), findsOneWidget);
+
+      // 出现时按高度展开，分隔线跟着这一行走。
+      await tester.pumpWidget(build(true));
+      await tester.pumpAndSettle();
+      expect(find.text('云端备份'), findsOneWidget);
+      expect(find.byType(HairlineDivider), findsOneWidget);
+    });
+
     testWidgets('只读行可以省略行首图标与行尾箭头', (tester) async {
       await tester.pumpWidget(
         _host(
