@@ -698,28 +698,18 @@ class ZhixinSheet extends StatelessWidget {
         light: light,
         reduceTransparency: reduceTransparency,
       ),
-      child: Stack(
-        children: [
-          if (!reduceTransparency)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: ZhixinGlass.highlightGradient(light: light),
-                  ),
-                ),
-              ),
-            ),
-          sheetContent,
-        ],
-      ),
+      child: sheetContent,
     );
 
     return ClipRSuperellipse(
       borderRadius: borderRadius,
       child: reduceTransparency
           ? sheet
-          : ZhixinGlass.backdropFilter(context, child: sheet),
+          : ZhixinGlass.backdropFilter(
+              context,
+              filter: ZhixinGlass.filterFor(light: light),
+              child: sheet,
+            ),
     );
   }
 }

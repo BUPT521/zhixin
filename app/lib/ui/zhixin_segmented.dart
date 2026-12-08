@@ -435,16 +435,15 @@ class _LiquidSegmentedThumb extends StatelessWidget {
     }
 
     final lifted = lift > 0.001;
+    final strength = lerpDouble(0.85, 1.2, lift)!;
     final chrome = ZhixinGlassChromePainter(
       borderRadius: radius,
       textDirection: Directionality.of(context),
       light: light,
       reduceTransparency: false,
       solidBorderColor: theme.colors.outlineVariant,
-      strength: lerpDouble(0.85, 1.2, lift)!,
+      strength: strength,
     );
-
-    final interior = SizedBox.expand(child: CustomPaint(painter: chrome));
 
     // 静息时下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样一次
     // 背景；拖动时才换成真实背景采样，滑块滑过别的标签时才会透出它们。
@@ -452,7 +451,7 @@ class _LiquidSegmentedThumb extends StatelessWidget {
         ? ZhixinGlass.backdropFilter(
             context,
             filter: ZhixinGlass.filterFor(light: light),
-            child: interior,
+            child: const SizedBox.expand(),
           )
         : DecoratedBox(
             decoration: ShapeDecoration(
@@ -462,7 +461,7 @@ class _LiquidSegmentedThumb extends StatelessWidget {
                 light: light,
               ),
             ),
-            child: interior,
+            child: const SizedBox.expand(),
           );
 
     return DecoratedBox(
@@ -480,7 +479,15 @@ class _LiquidSegmentedThumb extends StatelessWidget {
           ),
         ],
       ),
-      child: ClipRSuperellipse(borderRadius: radius, child: face),
+      // 切面叠在面层之上、不参与裁剪：高光跨在轮廓线上，轮廓压在轮廓之外。
+      child: Stack(
+        children: [
+          ClipRSuperellipse(borderRadius: radius, child: face),
+          Positioned.fill(
+            child: IgnorePointer(child: CustomPaint(painter: chrome)),
+          ),
+        ],
+      ),
     );
   }
 }
