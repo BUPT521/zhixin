@@ -56,7 +56,7 @@ class ZhixinSpringCurve extends Curve {
 /// 动效的几档时长与曲线；页面与公共组件只从这里取，不再各写一套数字。
 ///
 /// 动效只用来说明“内容换了”“这一块展开了”“选中项移到了这里”“这一下按到了”，
-/// 不做装饰：按下反馈带约 4% 的过冲回弹（[flex]），其余位移不超过 24 像素，
+/// 不做装饰：按下反馈带约 3% 的过冲回弹（[flex]），其余位移不超过 24 像素，
 /// 不循环；缩放用于控件的按下反馈，只改绘制，不改版面。系统打开“减少动态效果”
 /// 时，[ZhixinMotionContext.motionOf]
 /// 把时长归零，界面直接到终态。
@@ -75,13 +75,13 @@ class ZhixinMotion {
     damping: 33.4665,
   );
 
-  /// 柔性反馈用的弹簧：阻尼比约 0.71，按下收起、松手回弹，末尾过冲约 4% 后
+  /// 柔性反馈用的弹簧：阻尼比约 0.74，按下收起、松手回弹，末尾过冲约 3% 后
   /// 落定，接近 ColorOS 17 的柔性反馈手感，只用于按下与选中这类短反馈，
   /// 整页位移与面板展开仍用零过冲的曲线。
   static const SpringDescription _flexSpring = SpringDescription(
     mass: 1.0,
     stiffness: 420.0,
-    damping: 29.0,
+    damping: 30.5,
   );
 
   /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
@@ -101,7 +101,7 @@ class ZhixinMotion {
     durationSeconds: 0.420,
   );
 
-  /// 柔性反馈曲线：过冲约 4%，用于按下与选中这类短反馈。
+  /// 柔性反馈曲线：过冲约 3%，用于按下与选中这类短反馈。
   static final Curve _flex = ZhixinSpringCurve(
     mass: _flexSpring.mass,
     stiffness: _flexSpring.stiffness,
@@ -655,7 +655,7 @@ class _ExpandRevealState extends State<ExpandReveal>
 /// 按下时收缩、松开与取消时回弹的反馈，用在页内页签这类按下就切换的入口。
 ///
 /// 收缩只改绘制，不改布局：按下期间相邻元素的位置与整块内容的排版都不变，因此
-/// 不会因为按下而抖动，被按的那一项周围也不会空出一块。回弹带约 4% 的过冲，
+/// 不会因为按下而抖动，被按的那一项周围也不会空出一块。回弹带约 3% 的过冲，
 /// 由 [ZhixinMotion.flex] 提供。不能切换的当前项传 [enabled] 为假，按下去不收缩，
 /// 免得看起来像会切到别处。系统要求减少动态效果时不做过渡，按下与松开立即到终态。
 class PressScale extends StatefulWidget {
