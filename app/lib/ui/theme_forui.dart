@@ -168,8 +168,8 @@ final _pressFeedback = forui.FTappableStyleDelta.delta(
   pressedEnterDuration: Duration.zero,
   pressedExitDuration: const Duration(milliseconds: 60),
   motion: forui.FTappableMotion(
-    bounceDownDuration: const Duration(milliseconds: 150),
-    bounceUpDuration: const Duration(milliseconds: 190),
+    bounceDownDuration: const Duration(milliseconds: 130),
+    bounceUpDuration: const Duration(milliseconds: 140),
     bounceDownCurve: Interval(0.4, 1, curve: const ZhixinMotion().flex),
     bounceUpCurve: const ZhixinMotion().flex,
     bounceFloor: 4,

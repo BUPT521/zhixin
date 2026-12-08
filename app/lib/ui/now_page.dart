@@ -751,53 +751,78 @@ class _IslandCard extends StatelessWidget {
   final bool dark;
   final ScrollController? scroll;
 
-  @override
-  Widget build(BuildContext context) {
+  /// 渐变与投影按“主色 + 深浅”缓存：主题色只有六个，深浅各一，最多 12 份；
+  /// 切换主题、重建页面时不再逐次新建渐变与阴影对象。
+  static final Map<
+    (int, bool),
+    ({LinearGradient base, RadialGradient glow, BoxShadow shadow})
+  >
+  _decorations = {};
+
+  static ({LinearGradient base, RadialGradient glow, BoxShadow shadow})
+  _decorationFor(Color color, bool dark) {
     const white = Color(0xFFFFFFFF);
-    final base = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [
-        Color.lerp(color, white, 0.16)!,
-        color,
-        Color.lerp(color, const Color(0xFF000000), 0.10)!,
-      ],
-      stops: const [0.0, 0.55, 1.0],
-    );
-    final glow = RadialGradient(
-      center: const Alignment(-0.72, -1.05),
-      radius: 1.45,
-      colors: [
-        white.withValues(alpha: dark ? 0.16 : 0.34),
-        white.withValues(alpha: 0),
-      ],
-    );
-    final card = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: dark ? 0.46 : 0.30),
-            blurRadius: 30,
-            spreadRadius: -6,
-            offset: const Offset(0, 14),
-          ),
+    return (
+      base: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color.lerp(color, white, 0.16)!,
+          color,
+          Color.lerp(color, const Color(0xFF000000), 0.10)!,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ),
+      glow: RadialGradient(
+        center: const Alignment(-0.72, -1.05),
+        radius: 1.45,
+        colors: [
+          white.withValues(alpha: dark ? 0.16 : 0.34),
+          white.withValues(alpha: 0),
         ],
       ),
-      child: ClipRSuperellipse(
-        borderRadius: radius,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: DecoratedBox(decoration: BoxDecoration(gradient: base)),
-            ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(decoration: BoxDecoration(gradient: glow)),
+      shadow: BoxShadow(
+        color: color.withValues(alpha: dark ? 0.46 : 0.30),
+        blurRadius: 30,
+        spreadRadius: -6,
+        offset: const Offset(0, 14),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final decoration = _decorations.putIfAbsent((
+      color.toARGB32(),
+      dark,
+    ), () => _decorationFor(color, dark));
+    // 渐变、超大圆角裁剪与弥散投影都在这一层里：包一层重绘边界，滚动上浮只改
+    // 图层偏移，卡面不随后续每一帧重绘。
+    final card = RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [decoration.shadow],
+        ),
+        child: ClipRSuperellipse(
+          borderRadius: radius,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(gradient: decoration.base),
+                ),
               ),
-            ),
-            child,
-          ],
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(gradient: decoration.glow),
+                  ),
+                ),
+              ),
+              child,
+            ],
+          ),
         ),
       ),
     );

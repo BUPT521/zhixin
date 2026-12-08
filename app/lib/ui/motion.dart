@@ -80,8 +80,8 @@ class ZhixinMotion {
   /// 整页位移与面板展开仍用零过冲的曲线。
   static const SpringDescription _flexSpring = SpringDescription(
     mass: 1.0,
-    stiffness: 420.0,
-    damping: 30.5,
+    stiffness: 700.0,
+    damping: 39.0,
   );
 
   /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
@@ -154,7 +154,7 @@ class ZhixinMotion {
   SpringDescription get flexSpringDescription => _flexSpring;
 
   /// 柔性反馈的默认时长：让弹簧完整走完一次回弹。
-  Duration get flexDuration => const Duration(milliseconds: 260);
+  Duration get flexDuration => const Duration(milliseconds: 180);
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
   Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);

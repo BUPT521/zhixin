@@ -288,6 +288,11 @@ class _ZhixinAppState extends State<ZhixinApp> {
           // 六个选项，深浅两套各有一份主色，其余色值不随主题色改变。
           darkTheme: material[Brightness.dark],
           themeMode: _themeMode.value,
+          // 界面的底色、卡片与文字读 Forui 主题，深浅色在切换那一刻已经换好；
+          // Material 的主题只影响开关、对话框与日期选择器。默认的 200 毫秒动画
+          // 会让整棵树按帧重建约 12 帧，深色与浅色因此像在卡；Forui 一侧本来就是
+          // 瞬时切换，两套主题一起瞬时换，帧数从十几帧收到一两帧，观感也一致。
+          themeAnimationDuration: Duration.zero,
           // 界面是中文的，Material 自带的日期选择、长按菜单等也跟着走中文。
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN')],
