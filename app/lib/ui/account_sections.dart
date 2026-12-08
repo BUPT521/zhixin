@@ -51,7 +51,17 @@ extension _AccountSections on _AccountPageState {
       children: [
         if (_notice case final notice?)
           InlineNotice(message: notice, onRetry: _noticeRetry),
-        if (!focused && _spaces.isNotEmpty) ..._localSpaces(context),
+        // 本机空间要等这一次读取回来才有：首帧之后才插进列表时按高度展开，下面
+        // 的账号或登录卡跟着让位，不再整块跳一下；删到没有空间时同样平滑收起。
+        ExpandReveal(
+          visible: !focused && _spaces.isNotEmpty,
+          child: _spaces.isEmpty
+              ? const SizedBox.shrink()
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: _localSpaces(context),
+                ),
+        ),
         if (!signedIn) ..._loggedOut(context),
         if (signedIn) ..._loggedIn(context, snapshot!),
         if (!focused) ...[

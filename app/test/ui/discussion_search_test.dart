@@ -213,6 +213,8 @@ void main() {
 
     expect(find.text('查找没有完成；讨论与已经显示的消息没有改动。'), findsOneWidget);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
+    // 说明出现时按高度展开并淡入，等它展开再点里面的动作。
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('重试'));
     expect(retried, 1);
     await tester.pump(const Duration(milliseconds: 150));

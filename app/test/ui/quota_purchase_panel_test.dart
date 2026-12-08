@@ -204,6 +204,9 @@ void main() {
     expect(find.textContaining('8 秒'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
 
+    // 说明出现时按高度展开并淡入，等它展开再点重试。
+    await tester.pump(const Duration(milliseconds: 250));
+
     // 重试之后读到概览，正常显示余额与档位。
     account.overviewError = null;
     await tester.tap(find.text('重试'));
@@ -242,7 +245,8 @@ void main() {
     expect(first!.length, lessThanOrEqualTo(64));
     expect(find.textContaining('网络不可用'), findsOneWidget);
 
-    // 同一次点击失败之后的重试沿用原来的键。
+    // 同一次点击失败之后的重试沿用原来的键；说明展开之后再点重试。
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('重试'));
     await tester.pump();
     await tester.pump();
@@ -354,6 +358,8 @@ void main() {
     expect(find.textContaining('没能打开支付宝'), findsOneWidget);
     expect(find.text('复制链接'), findsOneWidget);
 
+    // 说明展开之后再点里面的复制链接。
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('复制链接'));
     await tester.pump();
     expect(copiedText, 'https://example.test/pay');

@@ -130,6 +130,8 @@ void main() {
     await tester.pumpWidget(wrap(BuddyTimeline(adapter: timeline)));
 
     expect(find.text('模型调用失败，回答已经保存。'), findsOneWidget);
+    // 说明出现时按高度展开并淡入，等它展开再点里面的动作。
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('重试这次回答'));
     expect(retried, 1);
     await tester.pump(const Duration(milliseconds: 150));

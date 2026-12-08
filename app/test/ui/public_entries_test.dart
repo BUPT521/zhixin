@@ -99,6 +99,8 @@ void main() {
       );
       expect(find.text('没有保存'), findsOneWidget);
       expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
+      // 说明出现时按高度展开并淡入，等它展开再点里面的动作。
+      await tester.pump(const Duration(milliseconds: 250));
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
       expect(retried, 1);

@@ -232,6 +232,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('切换深浅色先让滑块落位，再把整页换成深色', (tester) async {
+    await openApp(tester);
+    await openMineEntry(tester, '设置');
+    final appearance = find.byType(ZhixinSegmented<ThemeMode>);
+    await scrollSettingsTo(tester, appearance);
+    Brightness shown() =>
+        Theme.of(tester.element(find.byType(SettingsPage))).brightness;
+
+    await tester.tap(
+      find.descendant(of: appearance, matching: find.text('深色')),
+    );
+    await tester.pump();
+
+    // 点选那一帧只换选中态：滑块与标签已经选中深色，页面还是浅色，换主题
+    // 等这两下动效走完。
+    expect(
+      tester.widget<ZhixinSegmented<ThemeMode>>(appearance).selected,
+      ThemeMode.dark,
+    );
+    expect(shown(), Brightness.light);
+
+    // 让写文件走完，再推进到动效还没走完的时刻：外观仍然没换。
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(shown(), Brightness.light);
+
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump();
+    expect(shown(), Brightness.dark);
+    expect(tester.takeException(), isNull);
+    await settle(tester);
+  });
+
   testWidgets('设置页的主题色一行六个色块，点一下立即换色', (tester) async {
     await openApp(tester);
     await openMineEntry(tester, '设置');

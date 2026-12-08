@@ -29,6 +29,8 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
     expect(find.text('查看原因'), findsOneWidget);
 
+    // 说明出现时按高度展开并淡入，等它展开再点里面的动作。
+    await tester.pumpAndSettle();
     await tester.tap(find.text('重试'));
     await tester.tap(find.text('查看原因'));
     await tester.pumpAndSettle();

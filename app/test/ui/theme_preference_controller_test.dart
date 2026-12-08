@@ -141,4 +141,55 @@ void main() {
       );
     });
   });
+
+  group('等动效走完再换主题', () {
+    test('文件先写完，值等延迟到点才换', () async {
+      final store = ThemePreferenceStore.mode(directory.path);
+      final controller = await ThemePreferenceController.loadMode(store);
+      addTearDown(controller.dispose);
+
+      await controller.select(
+        ThemeMode.dark,
+        delay: const Duration(milliseconds: 60),
+      );
+
+      // 返回时只写完了文件：应用根还没收到通知，界面仍在浅色。
+      expect(controller.value, ThemeMode.system);
+      expect(await store.read(), 'dark');
+
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      expect(controller.value, ThemeMode.dark);
+    });
+
+    test('等待期间又选了别的，只换最后选的那一档', () async {
+      final store = ThemePreferenceStore.accent(directory.path);
+      final controller = await ThemePreferenceController.loadAccent(store);
+      addTearDown(controller.dispose);
+
+      await controller.select(
+        ZhixinAccent.violet,
+        delay: const Duration(milliseconds: 60),
+      );
+      await controller.select(
+        ZhixinAccent.moss,
+        delay: const Duration(milliseconds: 60),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+
+      expect(controller.value, ZhixinAccent.moss);
+      expect(await store.read(), 'moss');
+    });
+
+    test('等待期间控制器被释放时不再换值', () async {
+      final controller = ThemePreferenceController.mode();
+
+      await controller.select(
+        ThemeMode.dark,
+        delay: const Duration(milliseconds: 40),
+      );
+      controller.dispose();
+      // 延迟到点之后不改值；改的话 ValueNotifier 会报已释放。
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+  });
 }

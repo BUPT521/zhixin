@@ -59,7 +59,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 服务端允许的模型；登录且读得到时显示，作为模型名的参照。
   List<String> _serverModels = const [];
+
+  /// 本页当前显示的深浅色与主题色：点选之后先换这两个字段，滑块与色块的对勾
+  /// 立刻响应，控制器在动效走完之后才换主题，应用根那时才重建。
   ThemeMode _themeMode = ThemeMode.system;
+  ZhixinAccent _themeAccent = kDefaultAccent;
 
   bool _reportCrashes = true;
   bool _reportUsage = true;
@@ -88,6 +92,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _started = true;
     final scope = AppScope.of(context);
     _themeMode = scope.themeMode.value;
+    _themeAccent = scope.themeAccent.value;
     // 从“我的”打开时，一级界面切进来之后已经在后台读过这一页的首屏；
     // 先填上，再让下面这一次完整读取刷新。
     final prewarm = scope.prefetch.take<SettingsPagePrewarm>(
@@ -141,6 +146,64 @@ class _SettingsPageState extends State<SettingsPage> {
     _notices.clearLoadFailure();
   }
 
+  /// 点选深浅色：本页的选中态与滑块立刻换，整棵树等这两下动效走完再换主题。
+  ///
+  /// 换主题那一帧要重建整页，和滑块落位、按下回弹挤在一起就能看出卡；控制器
+  /// 延后一段再改值，应用根到那时才重建，点选的反馈仍在按下的那一帧。写文件
+  /// 失败时选中态退回控制器当前的值，由 [SettingsArea.appearance] 就地说明。
+  Future<void> _selectThemeMode(ThemeMode value) async {
+    if (value == _themeMode) return;
+    final scope = AppScope.of(context);
+    final delay = context.motionOf(const ZhixinMotion().standard);
+    setState(() => _themeMode = value);
+    try {
+      await scope.themeMode.select(value, delay: delay);
+    } catch (error, stack) {
+      if (!mounted || !context.mounted) return;
+      setState(() => _themeMode = scope.themeMode.value);
+      _report(
+        SettingsArea.appearance,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '保存外观',
+          kind: 'settings_theme',
+          kept: '当前外观没有改动',
+          next: '可以再选一次',
+        ),
+        failed: true,
+      );
+    }
+  }
+
+  /// 点选主题色：对勾与描边立刻换到新色块，整棵树等对勾淡入之后再换色。
+  Future<void> _selectThemeAccent(ZhixinAccent accent) async {
+    if (accent == _themeAccent) return;
+    final scope = AppScope.of(context);
+    final delay = context.motionOf(const ZhixinMotion().standard);
+    setState(() => _themeAccent = accent);
+    try {
+      await scope.themeAccent.select(accent, delay: delay);
+    } catch (error, stack) {
+      if (!mounted || !context.mounted) return;
+      setState(() => _themeAccent = scope.themeAccent.value);
+      _report(
+        SettingsArea.appearance,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '保存主题色',
+          kind: 'settings_accent',
+          kept: '当前主题色没有改动',
+          next: '可以再选一次',
+        ),
+        failed: true,
+      );
+    }
+  }
+
   void _onSettingsError(Object error, StackTrace stack) {
     if (!mounted) return;
     final message = describeFailure(
@@ -177,7 +240,6 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       final reportCrashes = await scope.settings.edit.crashReporting();
       final reportUsage = await scope.accountServices.activeReport.enabled();
-      final themeMode = scope.themeMode.value;
       final embedding = await _readEmbeddingSummary(scope);
       if (!mounted) return;
       // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
@@ -190,7 +252,6 @@ class _SettingsPageState extends State<SettingsPage> {
         _form.apply(config);
         _reportCrashes = reportCrashes;
         _reportUsage = reportUsage;
-        _themeMode = themeMode;
         _embeddingUsable = embedding.usable;
         _embeddingSources = embedding.sources;
         _loading = false;
@@ -750,29 +811,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 label: '深浅色',
                 child: ZhixinSegmented<ThemeMode>(
                   selected: _themeMode,
-                  onChanged: (value) async {
-                    try {
-                      await AppScope.of(context).themeMode.select(value);
-                    } catch (error, stack) {
-                      if (!mounted || !context.mounted) return;
-                      _report(
-                        SettingsArea.appearance,
-                        describeFailure(
-                          context,
-                          error,
-                          stack,
-                          action: '保存外观',
-                          kind: 'settings_theme',
-                          kept: '当前外观没有改动',
-                          next: '可以再选一次',
-                        ),
-                        failed: true,
-                      );
-                      return;
-                    }
-                    if (!mounted) return;
-                    setState(() => _themeMode = value);
-                  },
+                  onChanged: _selectThemeMode,
                   segments: const [
                     ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
                     ZhixinSegment(value: ThemeMode.light, label: '浅色'),
@@ -782,27 +821,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const CardDivider(),
               AccentPicker(
-                selected: AppScope.of(context).themeAccent.value,
-                onSelected: (accent) async {
-                  try {
-                    await AppScope.of(context).themeAccent.select(accent);
-                  } catch (error, stack) {
-                    if (!mounted || !context.mounted) return;
-                    _report(
-                      SettingsArea.appearance,
-                      describeFailure(
-                        context,
-                        error,
-                        stack,
-                        action: '保存主题色',
-                        kind: 'settings_accent',
-                        kept: '当前主题色没有改动',
-                        next: '可以再选一次',
-                      ),
-                      failed: true,
-                    );
-                  }
-                },
+                selected: _themeAccent,
+                onSelected: _selectThemeAccent,
               ),
             ],
           ),
@@ -835,32 +855,42 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
       if (_resultFor(SettingsArea.developer) case final notice?) (_) => notice,
-      if (_developerMode == true) ...[
-        (_) => SizedBox(height: theme.space.sm),
-        (_) => GroupCard(
-          children: [
-            GroupRow(
-              icon: FLucideIcons.globe,
-              title: '知新服务地址',
-              subtitle: _account?.serverLabel ?? '',
-              onPress: _busy ? null : _editServerAddress,
-            ),
-            GroupRow(
-              icon: FLucideIcons.keyRound,
-              title: '知新 API Key',
-              subtitle: signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
-              onPress: _busy
-                  ? null
-                  : signedIn
-                  ? () => openModelApiKeys(context)
-                  : _openAccount,
-            ),
-          ],
-        ),
-        (_) => SizedBox(height: theme.space.md),
-        (_) => _modelConfiguration(signedIn: signedIn),
-        if (_resultFor(SettingsArea.model) case final notice?) (_) => notice,
-      ],
+      // 开发者模式打开之后多出来的几组按高度展开，关掉时同样平滑收起：这几组
+      // 插在“诊断与隐私”前面，直接增删会让下面的内容整块跳一下。
+      (_) => ExpandReveal(
+        visible: _developerMode == true,
+        child: _developerMode != true
+            ? const SizedBox.shrink()
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(height: theme.space.sm),
+                  GroupCard(
+                    children: [
+                      GroupRow(
+                        icon: FLucideIcons.globe,
+                        title: '知新服务地址',
+                        subtitle: _account?.serverLabel ?? '',
+                        onPress: _busy ? null : _editServerAddress,
+                      ),
+                      GroupRow(
+                        icon: FLucideIcons.keyRound,
+                        title: '知新 API Key',
+                        subtitle: signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
+                        onPress: _busy
+                            ? null
+                            : signedIn
+                            ? () => openModelApiKeys(context)
+                            : _openAccount,
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: theme.space.md),
+                  _modelConfiguration(signedIn: signedIn),
+                  ?_resultFor(SettingsArea.model),
+                ],
+              ),
+      ),
       (_) => const SectionHeading(title: '诊断与隐私'),
       (_) => forui.FCard(
         child: Padding(

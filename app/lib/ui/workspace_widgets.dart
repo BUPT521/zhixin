@@ -1376,6 +1376,9 @@ enum NoticeTone { failure, info }
 /// 讨论与学习页的失败提示原先另有一份实现，图标尺寸与内边距已经分叉；现在
 /// 只有这一处。需要按钮时由 [onRetry] 给，需要多个动作时由 [actions] 给。
 /// 一次性的结果不进这里，见 [showToast]。
+///
+/// 一次说明多半是首读或操作之后才读到，插进版面时按高度展开并淡入，下面的内容
+/// 跟着让位，不再整块跳一下；已经说明着的内容换一句话时不重播这段。
 class InlineNotice extends StatelessWidget {
   const InlineNotice({
     super.key,
@@ -1401,7 +1404,7 @@ class InlineNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final failed = tone == NoticeTone.failure;
-    return Padding(
+    final notice = Padding(
       padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
       child: DecoratedBox(
         decoration: ShapeDecoration(
@@ -1464,6 +1467,7 @@ class InlineNotice extends StatelessWidget {
         ),
       ),
     );
+    return ExpandReveal(visible: true, animateOnInit: true, child: notice);
   }
 }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../platform/theme_preference_store.dart';
@@ -11,6 +13,11 @@ class ThemePreferenceController<T extends Enum> extends ValueNotifier<T> {
   ThemePreferenceController(super.initial, {this.store});
 
   final ThemePreferenceStore? store;
+
+  /// 已经选中、还在等动效走完的那一档；没有等待时为空。
+  T? _pending;
+  Timer? _timer;
+  bool _disposed = false;
 
   /// 构建深浅色控制器，未传存储时只更新内存状态。
   static ThemePreferenceController<ThemeMode> mode({
@@ -41,10 +48,45 @@ class ThemePreferenceController<T extends Enum> extends ValueNotifier<T> {
   }
 
   /// 先写文件再换状态，写失败时保持原样，由调用方提示。
-  Future<void> select(T next) async {
-    if (next == value) return;
+  ///
+  /// [delay] 用于深浅色与主题色：换主题要重建整棵树，那一帧比别的帧重，和点选
+  /// 之后的滑块落位、按下回弹挤在一起就能看出卡。传一段时长进来，等这几下动效
+  /// 走完再换值，界面在点选那一刻先换选中态。写文件仍在点选时就开始，迟到的
+  /// 只有内存里的值，等待期间应用退出也不丢这次选择。
+  ///
+  /// 有等待时本方法在文件写完就返回，不等延迟走完；等待期间再选一档，上一次
+  /// 没到点的值直接作废，只换最后选的那一档。
+  Future<void> select(T next, {Duration delay = Duration.zero}) async {
+    if (_disposed || next == _pending) return;
+    if (next == value && _pending == null) return;
+    _timer?.cancel();
+    _timer = null;
+    _pending = null;
     await store?.write(next.name);
+    if (_disposed) return;
+    if (delay <= Duration.zero) {
+      _apply(next);
+      return;
+    }
+    _pending = next;
+    _timer = Timer(delay, () {
+      _timer = null;
+      _pending = null;
+      _apply(next);
+    });
+  }
+
+  void _apply(T next) {
+    if (_disposed || value == next) return;
     value = next;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _timer = null;
+    super.dispose();
   }
 
   static ThemeMode _parseMode(String? stored) {
