@@ -110,7 +110,7 @@ class DiscussionComposer extends StatelessWidget {
               ),
               ComposerBar(
                 controller: controller,
-                hint: conversationClosed ? '这条讨论已结束，发消息会重新打开' : '输入问题或添加图片',
+                hint: conversationClosed ? '这条讨论已结束，发消息会重新打开' : '输入问题或添加内容',
                 onSend: onSend,
                 sending: sending,
                 onStop: onStop,

@@ -456,7 +456,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                       pickedPhotos:
                                           _controller.attachments.picked,
                                       pickingPhotos:
-                                          _controller.attachments.picking,
+                                          _controller.attachments.busy,
                                       sending: _controller.reply.sending,
                                       conversationClosed:
                                           _controller.record?.open == false,

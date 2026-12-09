@@ -11,8 +11,6 @@ import '../app_scope.dart';
 import 'navigation.dart';
 import 'question_crop_page.dart' show shrinkCaptureImage;
 import 'theme.dart';
-import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
 import 'zhixin_toast.dart';
 
 /// 一次最多添加几张题目图片；讨论、首页提问与“贴一道题”共用这一个上限。
@@ -231,32 +229,6 @@ Future<void> deleteTemporaryCaptures(Iterable<XFile> photos) async {
   for (final photo in photos) {
     await deleteTemporaryCapture(photo.path);
   }
-}
-
-/// 让用户选择拍摄照片还是从相册取；取消时返回 null。
-///
-/// 首页、讨论页与“贴一道题”共用同一份选择，三处的按钮文字与顺序不再各写一套。
-/// 面板标题与左右边距由 [showZhixinSheet] 统一给出；两个来源是同一类入口，
-/// 收进同一张卡片。
-Future<ImageSource?> chooseCaptureSource(BuildContext context) {
-  return showZhixinSheet<ImageSource>(
-    context: context,
-    title: '添加图片',
-    builder: (context) => GroupCard(
-      children: [
-        GroupRow(
-          icon: FLucideIcons.camera,
-          title: '拍摄照片',
-          onPress: () => Navigator.of(context).pop(ImageSource.camera),
-        ),
-        GroupRow(
-          icon: FLucideIcons.images,
-          title: '从相册选择',
-          onPress: () => Navigator.of(context).pop(ImageSource.gallery),
-        ),
-      ],
-    ),
-  );
 }
 
 /// 录入区里的图片缩略图；点叉号移除一张。

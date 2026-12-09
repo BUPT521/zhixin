@@ -16,6 +16,7 @@ import '../application/continue_service.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
 import '../domain/models/study_plan.dart';
+import 'attachment_entry.dart';
 import 'capture_entry.dart';
 import 'discussion_activity.dart';
 import 'failure_feedback.dart';
@@ -144,15 +145,44 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     setState(() {});
   }
 
-  /// 首页取图：先把图片拍好或选好，再带着文字进入新讨论。
+  /// 首页添加内容：先选图片或文件，再带着首页输入框里的文字进入新讨论。
   ///
-  /// 取消取图就留在首页，输入框里的文字原样保留。如果先进页面再取图，取消
-  /// 之后文字已经随着页面打开过，退回首页时原稿就没了。
+  /// 取消就留在首页，输入框里的文字原样保留。如果先进页面再取图，取消之后
+  /// 文字已经随着页面打开过，退回首页时原稿就没了。
   Future<void> _pickForDiscussion() async {
     if (_opening) return;
-    final source = await chooseCaptureSource(context);
-    if (source == null || !mounted) return;
-    await _newDiscussion(imageSource: source);
+    final choice = await chooseAttachment(context);
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case PhotoAttachment(:final source):
+        await _newDiscussion(imageSource: source);
+      case DocumentAttachment():
+        await _newDiscussionWithDocument();
+    }
+  }
+
+  /// 首页添加文件：文件先存成材料并带入这次提问，再带着草稿进入新讨论。
+  ///
+  /// 文件没有存成材料时留在首页，草稿不清；存好之后讨论页顶部显示“已加入
+  /// 1 条来源”，发送这一条时回答按页读到，发送后自动清除。
+  Future<void> _newDiscussionWithDocument() async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    try {
+      final imported = await importDocumentAttachment(context);
+      if (imported == null || !mounted) return;
+      final text = _input.text;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await openNewDiscussion(
+        context,
+        initialText: text,
+        onSubmitted: () {
+          if (mounted) _input.clear();
+        },
+      );
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
   }
 
   /// 新讨论带着首页输入框的文字与图片进入；首条消息写进记录之后首页才清空。

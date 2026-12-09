@@ -121,7 +121,7 @@ class ComposerBar extends StatelessWidget {
   final bool sending;
   final VoidCallback? onStop;
 
-  /// 添加图片；为空时不显示图片入口。
+  /// 添加内容；为空时不显示这个入口。
   final VoidCallback? onPickImage;
 
   /// 正在选图：图片入口先不可点，避免同时开两个相机。
@@ -139,7 +139,7 @@ class ComposerBar extends StatelessWidget {
       children: [
         if (onPickImage != null) ...[
           ZhixinIconButton(
-            tooltip: '添加图片',
+            tooltip: '添加内容',
             variant: forui.FButtonVariant.ghost,
             onPressed: sending || pickingImage ? null : onPickImage,
             icon: FLucideIcons.imagePlus,
