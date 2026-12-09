@@ -53,9 +53,6 @@ dependencies:
   material_ui: ^1.12.0
   # iOS 与 macOS 路由过渡。
   cupertino_ui: ^1.1.7
-  # 底栏四栏的实心字形：CupertinoIcons 的字形随苹果的系统图标，与 Material 的实心
-  # 图标相比更接近导航栏的观感；只有底栏用，业务图标仍走 Lucide。
-  cupertino_icons: ^1.0.9
 
   # 界面组件与主题：页面骨架、按钮、表单、列表、对话框、面板、提示与日期时间选择。
   forui: 0.28.0

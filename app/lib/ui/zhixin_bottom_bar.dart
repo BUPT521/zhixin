@@ -64,9 +64,8 @@ class ZhixinBottomBar extends StatefulWidget {
   /// 胶囊外框与内部可滑动玻璃块之间的内边距。
   static const double _innerPadding = 4.0;
 
-  /// 图标尺寸；实心字形比线条图标占满字框，从 22 提到 23，与 11 的字号配平时视觉重量
-  /// 才与文字相当。
-  static const double _iconSize = 23.0;
+  /// 图标尺寸。
+  static const double _iconSize = 22.0;
 
   final int index;
   final List<ZhixinBottomBarItem> items;

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart' as forui;
-import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../application/active_report_service.dart';
@@ -265,17 +266,11 @@ class _HomeShellState extends State<HomeShell> {
     await openDiscussion(context, conversationId);
   }
 
-  /// 底栏四栏按苹果导航栏的规范用实心图标：选中靠颜色与玻璃胶囊区分，不靠线宽
-  /// 或图标形状变化。Lucide 只有线条图标，这四处取 CupertinoIcons 的实心字形，
-  /// 它的字形跟随苹果的系统图标，比 Material 的实心图标更接近导航栏的观感。
   static const List<ZhixinBottomBarItem> _items = [
-    ZhixinBottomBarItem(icon: CupertinoIcons.house_fill, label: tabNow),
-    ZhixinBottomBarItem(icon: CupertinoIcons.clock_fill, label: tabRecords),
-    ZhixinBottomBarItem(icon: CupertinoIcons.square_list_fill, label: tabPlan),
-    ZhixinBottomBarItem(
-      icon: CupertinoIcons.person_crop_circle_fill,
-      label: tabMine,
-    ),
+    ZhixinBottomBarItem(icon: FLucideIcons.house, label: tabNow),
+    ZhixinBottomBarItem(icon: FLucideIcons.history, label: tabRecords),
+    ZhixinBottomBarItem(icon: FLucideIcons.calendarClock, label: tabPlan),
+    ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
   ];
 
   @override
