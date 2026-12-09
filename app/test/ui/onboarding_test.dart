@@ -492,6 +492,14 @@ void main() {
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    expect(
+      tester.getRect(find.byType(ListView)).bottom,
+      closeTo(pageBefore.bottom, 0.5),
+      reason: '键盘动画期间内容区不跟着逐帧重排，等停稳之后一次让位',
+    );
+
+    await tester.pump(const Duration(milliseconds: 80));
     await settle(tester);
 
     expect(tester.getRect(button), before, reason: '底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住');
@@ -513,6 +521,36 @@ void main() {
       tester.getRect(find.widgetWithText(forui.FButton, '登录')).bottom,
       lessThanOrEqualTo(1400 - 400),
       reason: '键盘弹出时登录按钮可以滚到键盘上面',
+    );
+  });
+
+  testWidgets('键盘高度的小幅变化不带着页面重排', (tester) async {
+    await openApp(tester);
+    await agreeInConsent(tester);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump(const Duration(milliseconds: 200));
+    await settle(tester);
+    final settled = tester.getRect(find.byType(ListView)).bottom;
+
+    // 中文输入法的候选栏在打字时来回变高变矮，一二十像素的变化不动内容区。
+    tester.view.viewInsets = const FakeViewPadding(bottom: 418);
+    await tester.pump(const Duration(milliseconds: 200));
+    await settle(tester);
+    expect(
+      tester.getRect(find.byType(ListView)).bottom,
+      closeTo(settled, 0.5),
+      reason: '候选栏的小幅升降不带着整块内容区抖',
+    );
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 500);
+    await tester.pump(const Duration(milliseconds: 200));
+    await settle(tester);
+    expect(
+      tester.getRect(find.byType(ListView)).bottom,
+      closeTo(1400 - 500, 0.5),
+      reason: '明显的变化仍按最终高度让一次',
     );
   });
 

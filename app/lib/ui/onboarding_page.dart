@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -361,22 +360,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final bottomInset = media.viewInsets.bottom;
-    // 悬浮底栏胶囊与内容底部之间的预留高度；随放大字号顺延，键盘弹出时内容区已抬到
-    // 键盘上方，不再重复叠加这一段留白。
-    final scaledLabel = MediaQuery.textScalerOf(context).scale(14.0);
-    final barClearance =
-        ZhixinSpace.controlHeight +
-        24.0 +
-        (scaledLabel - 14.0).clamp(0.0, double.infinity);
-    final contentBottomPadding = bottomInset > 0
-        ? math.max(0.0, media.padding.bottom + barClearance - bottomInset)
-        : media.padding.bottom + barClearance;
-    final contentMedia = media.copyWith(
-      viewInsets: media.viewInsets.copyWith(bottom: 0),
-      padding: media.padding.copyWith(bottom: contentBottomPadding),
-    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -384,62 +367,53 @@ class _OnboardingPageState extends State<OnboardingPage> {
       },
       child: forui.FScaffold(
         // 键盘弹出时整页不重排：底栏留在屏幕底边，由键盘把它连同页面的下半部分
-        // 一起盖住；滚动区只在键盘上方结束，输入框与这一步的主按钮都能滚到键盘
-        // 上面，页面顶部不跟着键盘上移。
+        // 一起盖住；滚动区在键盘停稳之后一次让到键盘上方，输入框与这一步的主
+        // 按钮都能滚到键盘上面，页面顶部不跟着键盘上移。
         resizeToAvoidBottomInset: false,
         child: BackdropGroup(
           backdropKey: _backdropKey,
           child: ListenableBuilder(
             listenable: _controller,
-            builder: (context, _) => Stack(
-              children: [
-                Positioned.fill(
-                  bottom: bottomInset,
-                  child: MediaQuery(
-                    data: contentMedia,
-                    child: SafeArea(
-                      bottom: false,
-                      child: PageWidth(
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: _progress(context),
-                            ),
-                            Expanded(
-                              // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，
-                              // 松手按划过的比例或速度决定翻过去还是退回原处，不满足条件
-                              // 的一步不跟手。两步常驻，翻回来时登录表单里填过的内容还在。
-                              // 上下滚动仍由每一页自己的滚动区接走。
-                              child: TabSlideStack(
-                                index: _controller.stage.index,
-                                canSwipeTo: _canSwipeTo,
-                                onSwipe: _swipeTo,
-                                children: [
-                                  for (final stage in OnboardingStage.values)
-                                    _step(context, stage),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: MediaQuery.removeViewInsets(
-                    context: context,
-                    removeBottom: true,
-                    child: ZhixinToastClearance(child: _navigation(context)),
-                  ),
-                ),
-              ],
+            builder: (context, _) => _OnboardingKeyboardShell(
+              content: _OnboardingContent(this),
+              navigation: _OnboardingNavigation(this),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// 这一页的内容：顶部进度点与两步的页面栈。
+  ///
+  /// 由 [_OnboardingContent] 在自己的 build 里调用，`context` 落在键盘那一层给
+  /// 出的 MediaQuery 之下，取到的内边距不随键盘动画变化。
+  Widget _buildContent(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: PageWidth(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _progress(context),
+            ),
+            Expanded(
+              // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，松手按划过
+              // 的比例或速度决定翻过去还是退回原处，不满足条件的一步不跟手。两步
+              // 常驻，翻回来时登录表单里填过的内容还在。上下滚动仍由每一页自己的
+              // 滚动区接走。
+              child: TabSlideStack(
+                index: _controller.stage.index,
+                canSwipeTo: _canSwipeTo,
+                onSwipe: _swipeTo,
+                children: [
+                  for (final stage in OnboardingStage.values)
+                    _step(context, stage),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -509,7 +483,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
   ///
   /// 两枚胶囊各贴一侧，两侧留白都取 [_barMargin]：按钮宽度跟着文字走，多出来的
   /// 余量全部留在中间，左边距与右边距因此相等，登录页只有主操作时同样靠右。
-  Widget _navigation(BuildContext context) {
+  ///
+  /// 由 [_OnboardingNavigation] 在自己的 build 里调用：底栏的内边距因此不跟
+  /// 键盘动画逐帧变，胶囊在键盘弹出与收起的过程里不动。
+  Widget _buildNavigation(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
     final bottomGap = padding.bottom > 0 ? padding.bottom + 6.0 : 12.0;
     final stage = _controller.stage;
@@ -703,6 +680,124 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 ),
               ],
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 引导页内容：让 [_OnboardingPageState._buildContent] 拿到的 `context` 落在
+/// 键盘那一层给出的 MediaQuery 之下。
+class _OnboardingContent extends StatelessWidget {
+  const _OnboardingContent(this.page);
+
+  final _OnboardingPageState page;
+
+  @override
+  Widget build(BuildContext context) => page._buildContent(context);
+}
+
+/// 引导页底部操作区：让 [_OnboardingPageState._buildNavigation] 拿到的内边距
+/// 不随键盘动画变化。
+class _OnboardingNavigation extends StatelessWidget {
+  const _OnboardingNavigation(this.page);
+
+  final _OnboardingPageState page;
+
+  @override
+  Widget build(BuildContext context) => page._buildNavigation(context);
+}
+
+/// 键盘让位：只有这一层跟着 `viewInsets` 重建，页面内容与底栏保持同一份 widget
+/// 实例。
+///
+/// 键盘弹出与收起的过程中，insets 每一帧都在变；按每一帧让位就是整块内容区跟着
+/// 键盘逐帧重排，debug 构建下是一段肉眼可见的停顿。这里等 insets 停稳之后才按
+/// 最终高度让一次，弹出与收起各重排一帧，过程里内容区不动；中文输入法的候选栏
+/// 在打字时来回变高变矮，同样只在停稳之后让一次，不带着页面抖。
+///
+/// 内容拿到的 [MediaQuery] 把 `viewInsets` 归零、其余保持不变：键盘动画期间这
+/// 一份数据每帧都相等，页面内容因此不重建。
+class _OnboardingKeyboardShell extends StatefulWidget {
+  const _OnboardingKeyboardShell({
+    required this.content,
+    required this.navigation,
+  });
+
+  final Widget content;
+  final Widget navigation;
+
+  @override
+  State<_OnboardingKeyboardShell> createState() =>
+      _OnboardingKeyboardShellState();
+}
+
+class _OnboardingKeyboardShellState extends State<_OnboardingKeyboardShell> {
+  /// insets 停稳多久算一次让位。60Hz 上键盘动画的相邻两帧间隔约 17ms，动画过程
+  /// 中不会触发。
+  static const _settleDelay = Duration(milliseconds: 60);
+
+  /// 键盘让位至少变这么多才重新排一次。中文输入法的候选栏在打字时来回变高变矮，
+  /// 按每一像素跟随会让整块内容区跟着抖；小变化不动，只让收起与一次明显的升降
+  /// 重排。
+  static const _keyboardStep = 24.0;
+
+  /// 已经让出的键盘高度。
+  double _applied = 0;
+
+  /// 最近一次读到的键盘高度，停稳之后才写进 [_applied]。
+  double _pending = 0;
+
+  Timer? _settleTimer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _pending = MediaQuery.viewInsetsOf(context).bottom;
+    _settleTimer?.cancel();
+    // 收起一定让位；其余只在变化够明显时让，候选栏的一两像素不动。
+    final worthSettling =
+        _pending == 0 || (_pending - _applied).abs() >= _keyboardStep;
+    if (!worthSettling) {
+      _settleTimer = null;
+      return;
+    }
+    _settleTimer = Timer(_settleDelay, () {
+      if (!mounted) return;
+      setState(() => _applied = _pending);
+    });
+  }
+
+  @override
+  void dispose() {
+    _settleTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return Stack(
+      children: [
+        Positioned.fill(
+          bottom: _applied,
+          child: MediaQuery(
+            data: media.copyWith(
+              viewInsets: media.viewInsets.copyWith(bottom: 0),
+            ),
+            child: widget.content,
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          // 底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住。
+          child: MediaQuery.removeViewInsets(
+            context: context,
+            removeBottom: true,
+            child: ZhixinToastClearance(child: widget.navigation),
           ),
         ),
       ],
