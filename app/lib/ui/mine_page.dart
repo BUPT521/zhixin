@@ -318,8 +318,8 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   }
 }
 
-/// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后显示邮箱、
-/// 服务地址、同步状态与今日额度，给“立即同步”和“账号管理”。
+/// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后显示账号标识、
+/// 同步状态、上次同步时间与今日额度，给“立即同步”和“账号管理”。
 class _AccountCard extends StatelessWidget {
   const _AccountCard({
     required this.account,
@@ -368,15 +368,17 @@ class _AccountCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: theme.text.titleMedium,
                       ),
-                      SizedBox(height: theme.space.xs),
-                      Text(
-                        signedIn ? account!.serverLabel : '学习记录只保存在这台设备',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodySmall.copyWith(
-                          color: theme.colors.onSurfaceVariant,
+                      if (!signedIn) ...[
+                        SizedBox(height: theme.space.xs),
+                        Text(
+                          '学习记录只保存在这台设备',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.bodySmall.copyWith(
+                            color: theme.colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

@@ -121,32 +121,7 @@ extension _AccountSections on _AccountPageState {
           padding: EdgeInsets.all(theme.space.lg),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _showReset ? _resetForm(context) : _loginForm(context),
-              // 连的是哪个实例放在卡片底部，作为表单的附注，不占标题下面的位置。
-              if (_snapshot?.serverLabel case final serverLabel?
-                  when serverLabel.isNotEmpty) ...[
-                const CardDivider(),
-                Row(
-                  children: [
-                    Icon(
-                      FLucideIcons.server,
-                      size: 14,
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                    SizedBox(width: theme.space.xs),
-                    Expanded(
-                      child: Text(
-                        serverLabel,
-                        style: theme.text.bodySmall.copyWith(
-                          color: theme.colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
+            children: [_showReset ? _resetForm(context) : _loginForm(context)],
           ),
         ),
       ),
@@ -416,13 +391,6 @@ extension _AccountSections on _AccountPageState {
                 ),
               if ((snapshot.profile?.identities ?? const []).isEmpty)
                 Text('登录方式暂时无法读取', style: theme.text.bodyMedium),
-              SizedBox(height: theme.space.xs),
-              Text(
-                snapshot.serverLabel,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
               SizedBox(height: theme.space.xs),
               Text(
                 snapshot.contactVerified

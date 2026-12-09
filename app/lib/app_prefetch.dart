@@ -22,7 +22,7 @@ class AppPrefetchPolicy {
   late final PrefetchService prefetch = PrefetchService(
     clock: _composition.clock,
     tasks: {
-      PrefetchArea.now: [_warmMemoryPage],
+      // 首页没有二级入口：记忆、设置与数据版本都从“我的”进入，切到“我的”时一并预读。
       PrefetchArea.records: [_warmRecordsSearchOptions, _warmEmbeddingSettings],
       PrefetchArea.plan: [_warmPlanSearchOptions],
       PrefetchArea.mine: [
@@ -35,7 +35,7 @@ class AppPrefetchPolicy {
     },
   );
 
-  /// 记忆页一屏：从这一栏进入记忆时直接有内容。
+  /// 记忆页一屏：从“我的”进入记忆时直接有内容。
   Future<void> _warmMemoryPage() async {
     await prefetch.warm<MemoryPagePrewarm>(
       PrefetchKey.memory,

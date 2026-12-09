@@ -129,8 +129,8 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    // 首读期间是骨架，等语义索引入口出现再操作。
-    await waitFor(tester, find.text('语义索引'));
+    // 首读期间是骨架，等外观一节出现再操作。
+    await waitFor(tester, find.text('外观'));
   }
 
   Future<void> tapCheckUpdates(WidgetTester tester) async {

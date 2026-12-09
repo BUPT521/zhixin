@@ -152,13 +152,39 @@ void main() {
     fail('等待界面消失超时：$finder');
   }
 
-  testWidgets('设置页显示语义索引入口，危险操作在页底', (tester) async {
+  /// 开发者模式默认关闭，打开之后服务地址、密钥、模型与语义索引才出现。
+  Future<void> enableDeveloperMode(WidgetTester tester) async {
+    final mode = find.widgetWithText(ZhixinSwitch, '启用开发者模式');
+    await waitFor(tester, mode);
+    tester.widget<ZhixinSwitch>(mode).onChange!(true);
+    final row = find.widgetWithText(GroupRow, '语义索引');
+    await waitFor(tester, row);
+    // 打开之后还要重读一次本机设置，读完这一行才可以点。
+    for (var round = 0; round < 100; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      if (tester.widget<GroupRow>(row).onPress != null) break;
+    }
+    expect(
+      tester.widget<GroupRow>(row).onPress,
+      isNotNull,
+      reason: '开发者模式打开之后语义索引应当可以点',
+    );
+    // 多出来的几组按高度展开：等展开走完再点，否则命中测试还落在滚动区上。
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('开发者模式打开后显示语义索引入口，危险操作在页底', (tester) async {
     await pumpPage(tester, const SettingsPage());
     // 先等首读骨架换成内容，再核对入口；只看标题栏会在骨架阶段就返回。
-    await waitFor(tester, find.text('语义索引'));
+    await waitFor(tester, find.text('开发者模式'));
     expect(find.byType(SettingsPage), findsOneWidget);
 
-    // 搜索页提示“可以在设置里更新”，入口就在模型段之后；没有配置时写“未启用”。
+    // 语义索引收在开发者模式里；没有配置时写“未启用”。
+    expect(find.widgetWithText(GroupRow, '语义索引'), findsNothing);
+    await enableDeveloperMode(tester);
     expect(find.widgetWithText(GroupRow, '语义索引'), findsOneWidget);
     expect(find.text('未启用'), findsOneWidget);
 
@@ -213,7 +239,7 @@ void main() {
     }
 
     await tester.tap(find.text('登录或注册'));
-    // 账号页先放转圈，读完登录状态才排出服务地址与登录卡。
+    // 账号页先放骨架，读完登录状态才排出登录卡与账号信息。
     await waitFor(tester, find.text('忘记密码'));
     expect(find.text('账号与云同步'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -226,13 +252,13 @@ void main() {
     await waitFor(tester, find.widgetWithText(GroupRow, '设置'));
 
     await tester.tap(find.widgetWithText(GroupRow, '设置'));
-    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
+    await waitFor(tester, find.text('开发者模式'));
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
   testWidgets('设置页的语义索引入口打开语义索引页', (tester) async {
     await pumpPage(tester, const SettingsPage());
-    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
+    await enableDeveloperMode(tester);
 
     await tester.tap(find.widgetWithText(GroupRow, '语义索引'));
     await waitFor(tester, find.text('索引状态'));

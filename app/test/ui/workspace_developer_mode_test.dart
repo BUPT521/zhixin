@@ -54,7 +54,7 @@ void main() {
     final originalAddress = await tester.runAsync(account.serverBaseUrl);
     await openMineEntry(tester, '设置');
 
-    final mode = find.widgetWithText(ZhixinSwitch, '开发者模式');
+    final mode = find.widgetWithText(ZhixinSwitch, '启用开发者模式');
     final address = find.widgetWithText(GroupRow, '知新服务地址');
     final keys = find.widgetWithText(GroupRow, '知新 API Key');
     final model = find.widgetWithText(forui.FTextField, '模型名');

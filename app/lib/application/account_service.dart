@@ -62,6 +62,7 @@ class AccountSnapshot {
   /// 云端写入也不开放。
   bool get contactVerified => profile?.contactVerified ?? false;
 
+  /// 服务地址的一行说明：只在设置页的开发者模式里显示，账号页与“我的”不显示地址。
   String get serverLabel => serverBaseUrl.isEmpty
       ? '还没有填写服务地址'
       : (usesDefaultServer ? '默认地址：$serverBaseUrl' : serverBaseUrl);

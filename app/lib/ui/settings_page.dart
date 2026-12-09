@@ -32,9 +32,10 @@ import 'zhixin_segmented.dart';
 import 'zhixin_select.dart';
 import 'zhixin_toast.dart';
 
-/// 设置：模型、语义索引、学习、外观、诊断与危险操作。
+/// 设置：学习、外观、开发者模式、诊断与危险操作。
 ///
-/// 只放偏好配置；账号、记忆、人格、插件、数据版本与关于从底栏“我的”进入。
+/// 只放偏好配置；服务地址、模型代理密钥、模型与语义索引统一收在默认关闭的
+/// 开发者模式里，账号、记忆、人格、插件、数据版本与关于从底栏“我的”进入。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.updates});
 
@@ -834,24 +835,16 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
       if (_resultFor(SettingsArea.appearance) case final notice?) (_) => notice,
-      (_) => const SectionHeading(title: '模型与索引'),
-      (_) => GroupCard(
-        children: [
-          GroupRow(
-            icon: FLucideIcons.network,
-            title: '语义索引',
-            trailingText: _embeddingSubtitle,
-            onPress: _busy ? null : _openEmbedding,
-          ),
-        ],
+      (_) => const SectionHeading(
+        title: '开发者模式',
+        subtitle: '服务地址、模型代理密钥、模型与语义索引只在这里显示；关闭后入口收起，已经保存的设置继续生效。',
       ),
-      (_) => SizedBox(height: theme.space.sm),
       (_) => forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
           child: ZhixinSwitch(
-            label: const Text('开发者模式'),
-            description: const Text('调整服务地址、模型配置与 API Key。'),
+            label: const Text('启用开发者模式'),
+            description: const Text('按设备保存；日常使用不需要打开。'),
             value: _developerMode ?? false,
             onChange: _busy || _developerMode == null
                 ? null
@@ -872,6 +865,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   SizedBox(height: theme.space.sm),
                   GroupCard(
                     children: [
+                      GroupRow(
+                        icon: FLucideIcons.network,
+                        title: '语义索引',
+                        trailingText: _embeddingSubtitle,
+                        onPress: _busy ? null : _openEmbedding,
+                      ),
                       GroupRow(
                         icon: FLucideIcons.globe,
                         title: '知新服务地址',

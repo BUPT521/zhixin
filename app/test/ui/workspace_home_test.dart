@@ -78,8 +78,8 @@ void main() {
             .toIso8601String(),
       });
     });
-    await tester.tap(find.byIcon(FLucideIcons.brain));
-    await settle(tester);
+    // 记忆从“我的”进入：首页不再放记忆入口。
+    await openMineEntry(tester, '学习记忆');
     expect(find.text('已过期'), findsOneWidget);
     expect(find.text('本周只有半小时可用于复习'), findsOneWidget);
     final memories = await tester.runAsync(

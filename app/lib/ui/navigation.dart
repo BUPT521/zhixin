@@ -180,7 +180,7 @@ Future<void> openUserTerms(BuildContext context, {bool allowAgree = true}) =>
 Future<void> openPrivacyPolicy(BuildContext context) =>
     _push<void>(context, (_) => const LegalDocumentPage.privacy());
 
-/// 打开账号与云同步页：服务地址、登录注册、同步状态与云端数据操作。
+/// 打开账号与云同步页：登录注册、同步状态与云端数据操作。
 ///
 /// [reset] 为真时直接落在找回密码的表单上，首次启动引导的“忘记密码”走这一条；
 /// [identifier] 是带过去预填的邮箱。

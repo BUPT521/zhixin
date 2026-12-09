@@ -87,10 +87,6 @@ class _HomeShellState extends State<HomeShell> {
     _index.addListener(_onIndexChanged);
     _shareChannel.pending.addListener(_onPendingShareChanged);
     unawaited(_shareChannel.attach());
-    // 首页从启动起就是当前栏：首帧之后预读它的二级界面，用户点进记忆时直接有内容。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scheduleSecondaryPrefetch(_areaOf(0));
-    });
   }
 
   @override
@@ -124,7 +120,6 @@ class _HomeShellState extends State<HomeShell> {
         onOpenPlan: _openPlan,
         onOpenRecords: () => _openRecords(RecordsTab.learning),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),
-        onOpenMemory: _openMemory,
         onFirstRead: _releasePreload,
       ),
       RecordsPage(
@@ -270,8 +265,6 @@ class _HomeShellState extends State<HomeShell> {
     if (!mounted) return;
     await openDiscussion(context, conversationId);
   }
-
-  Future<void> _openMemory() => openMemory(context);
 
   /// 底栏四栏按苹果导航栏的规范用实心图标：选中靠颜色与玻璃胶囊区分，不靠线宽
   /// 或图标形状变化。Lucide 只有线条图标，这四处取 CupertinoIcons 的实心字形，

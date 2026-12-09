@@ -38,7 +38,6 @@ class NowPage extends StatefulWidget {
     required this.onOpenPlan,
     required this.onOpenRecords,
     required this.onOpenMaterials,
-    required this.onOpenMemory,
     this.onFirstRead,
   });
 
@@ -49,7 +48,6 @@ class NowPage extends StatefulWidget {
   final VoidCallback onOpenPlan;
   final VoidCallback onOpenRecords;
   final VoidCallback onOpenMaterials;
-  final VoidCallback onOpenMemory;
 
   /// 首页首读完成之后调用一次；底栏用它尽早放行其余三栏的预读。
   final VoidCallback? onFirstRead;
@@ -197,17 +195,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     final theme = context.zhixin;
     return TabScaffold(
       primaryScrollController: _scroll,
-      header: ZhixinHeader(
-        nested: false,
-        title: const Text('知新'),
-        actions: [
-          ZhixinHeaderAction(
-            icon: FLucideIcons.brain,
-            tooltip: '记忆',
-            onPressed: widget.onOpenMemory,
-          ),
-        ],
-      ),
+      header: const ZhixinHeader(nested: false, title: Text('知新')),
       child: PageWidth(
         child: LiveView<NowHome>(
           stream: _stream,
