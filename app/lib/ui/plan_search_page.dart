@@ -13,6 +13,7 @@ import '../application/prefetch_service.dart';
 import '../domain/models/study.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
+import 'goal_picker.dart';
 import 'navigation.dart';
 import 'plan_filter_sheet.dart';
 import 'search_state.dart';
@@ -388,12 +389,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     if (filter.day != null) '日期：${dateText(filter.day)}',
   ].join(' · ');
 
-  String _goalLabel(String goalId) =>
-      _goals
-          .where((goal) => goal.id == goalId)
-          .map((goal) => goal.title)
-          .firstOrNull ??
-      '已删除的目标';
+  String _goalLabel(String goalId) => goalNameOf(_goals, goalId);
 
   /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
   String get _filterSummary => [

@@ -465,13 +465,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
     }
   }
 
-  String _goalLabel(List<LearningGoal> goals, String? goalId) {
-    if (goalId == null) return goalUnassigned;
-    for (final goal in goals) {
-      if (goal.id == goalId) return goal.title;
-    }
-    return goalUnassigned;
-  }
+  String _goalLabel(List<LearningGoal> goals, String? goalId) =>
+      goalNameOf(goals, goalId);
 
   /// 本次范围的页码；Word 材料按片段说。
   String _rangeLabel(Material material) =>

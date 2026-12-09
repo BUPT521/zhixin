@@ -433,11 +433,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  String _goalLabel(String? goalId) {
-    if (goalId == null) return '无归属';
-    return _goals.where((goal) => goal.id == goalId).firstOrNull?.title ??
-        '目标已删除';
-  }
+  String _goalLabel(String? goalId) => goalNameOf(_goals, goalId);
 
   @override
   Widget build(BuildContext context) {

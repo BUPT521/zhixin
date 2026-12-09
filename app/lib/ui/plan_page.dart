@@ -12,6 +12,7 @@ import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
+import 'goal_picker.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
@@ -275,11 +276,8 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
     openStudyPlan: openStudyPlan,
   );
 
-  String _goalName(PlanOverview? week, String? id) {
-    if (id == null) return '无归属';
-    final goals = week?.goals ?? const <LearningGoal>[];
-    return goals.where((goal) => goal.id == id).firstOrNull?.title ?? '目标已删除';
-  }
+  String _goalName(PlanOverview? week, String? id) =>
+      goalNameOf(week?.goals ?? const <LearningGoal>[], id);
 
   @override
   Widget build(BuildContext context) {

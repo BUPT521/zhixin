@@ -10,8 +10,24 @@ import '../domain/models/study.dart';
 /// 没有归属时的统一写法；00 与 02 文档都写“无归属”，界面不再写“单独记录”。
 const goalUnassigned = '无归属';
 
+/// 归属的目标已经删除时的统一写法。
+const goalDeleted = '目标已删除';
+
 /// 表单里选择归属时的标签；选项本身见 [goalChoiceOptions]。
 const goalSelectLabel = '目标（可选）';
+
+/// 一条内容归属的目标名称：没有归属、目标已删除与正常三种情况各一句。
+///
+/// 记录页、安排页、两个查找页与材料页原先各写一份，同一个已经删除的目标会读出
+/// “目标已删除”与“已删除的目标”两种说法，材料页还把它当成“无归属”。名称只从
+/// 这里取，页面不再自己拼。
+String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
+  if (goalId == null) return goalUnassigned;
+  for (final goal in goals) {
+    if (goal.id == goalId) return goal.title;
+  }
+  return goalDeleted;
+}
 
 /// 一次明确的归属选择；`goalId` 为空表示不归属任何目标。
 ///

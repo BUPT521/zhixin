@@ -58,10 +58,9 @@ Future<void> showPlanFilterSheet(
       }
 
       final picked = filter.day;
+      final pickedDay = picked == null ? null : naturalDay(picked);
       final custom =
-          picked != null &&
-          !_sameDay(picked, today) &&
-          !_sameDay(picked, tomorrow);
+          pickedDay != null && pickedDay != today && pickedDay != tomorrow;
 
       // 三组按“状态、截止日期、目标归属”排：目标可能有很多个，放最后，滚动也先
       // 停在常用的两组上。
@@ -105,13 +104,13 @@ Future<void> showPlanFilterSheet(
               ZhixinSheetOption(
                 key: const ValueKey('plan-filter-day-today'),
                 title: '今天',
-                selected: picked != null && _sameDay(picked, today),
+                selected: pickedDay == today,
                 onPress: () => choose(filter.withDay(today)),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('plan-filter-day-tomorrow'),
                 title: '明天',
-                selected: picked != null && _sameDay(picked, tomorrow),
+                selected: pickedDay == tomorrow,
                 onPress: () => choose(filter.withDay(tomorrow)),
               ),
               ZhixinSheetOption(
@@ -161,8 +160,3 @@ Future<void> showPlanFilterSheet(
     },
   );
 }
-
-bool _sameDay(DateTime left, DateTime right) =>
-    left.year == right.year &&
-    left.month == right.month &&
-    left.day == right.day;
