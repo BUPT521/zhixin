@@ -4,9 +4,10 @@ precision highp float;
 // 液态玻璃的切面：内阴影、加色高光与暗色轮廓，按像素法线逐点计算。
 //
 // 参数与构成取自参考实现 liquid_glass_renderer 的 FakeGlass 着色器
-// （MIT，Tim Lehmann），形状按圆角矩形求距离，三档 uPass 分别画内阴影、高光与
-// 轮廓。内阴影只输出黑色与透明度，画在面层换算之前，因此只压透射光；高光输出
-// 加色光，轮廓输出压在外缘的暗线。
+// （MIT，Tim Lehmann）；形状求的是 Flutter 超椭圆（RSuperellipse）的有符号距离，
+// 参数由 Dart 侧照 round_superellipse_param.cc 算出后传进来，因此与裁剪边重合。
+// 三档 uPass 分别画内阴影、高光与轮廓：内阴影只输出黑色与透明度，画在面层换算
+// 之前，因此只压透射光；高光输出加色光，轮廓输出压在外缘的暗线。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -21,6 +22,10 @@ uniform float uContour;
 uniform float uBevel;
 // 光的方向（单位向量），往下照。
 uniform vec2 uLight;
+// 超椭圆几何：两轴的次数与弧张角、圆心、半轴与弧半径，见 ZhixinGlassSurface.rseParameters。
+uniform vec4 uRseDegreeAndSpans;
+uniform vec4 uRseCircleCenters;
+uniform vec4 uRseSemiAxisAndRadii;
 
 out vec4 fragColor;
 
@@ -30,10 +35,62 @@ float sdRoundedBox(vec2 p, vec2 halfSize, float radius) {
   return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+// 单位超椭圆 |x|^n + |y|^n = 1 的一阶距离 F / |grad F|，贴近轮廓时误差小于 0.03。
+float sdSuperellipseArc(vec2 p, float n) {
+  p = abs(p) + vec2(1e-6);
+  float s = pow(p.x, n) + pow(p.y, n);
+  float f = pow(s, 1.0 / n) - 1.0;
+  vec2 gradient =
+      vec2(pow(p.x, n - 1.0), pow(p.y, n - 1.0)) *
+      pow(s, 1.0 / n - 1.0);
+  return f / max(length(gradient), 1e-3);
+}
+
+// Flutter 的超椭圆（Impeller 的对称 SDF）：每个八分之一由一段以对角线为心的
+// 圆弧和一段朝边中点的超椭圆弧拼成，参数由 Dart 侧算好传进来。
+float sdRoundedSuperellipse(vec2 p, vec2 halfSize, float radius) {
+  vec2 local = abs(p);
+  float c = uRseSemiAxisAndRadii.x - uRseSemiAxisAndRadii.y;
+  vec2 octant;
+  float degree;
+  float span;
+  float axis;
+  float circleRadius;
+  vec2 circleCenter;
+  if (local.y + c > local.x) {
+    octant = local + vec2(0.0, c);
+    degree = uRseDegreeAndSpans.x;
+    axis = uRseSemiAxisAndRadii.x;
+    span = uRseDegreeAndSpans.z;
+    circleCenter = uRseCircleCenters.xy;
+    circleRadius = uRseSemiAxisAndRadii.z;
+  } else {
+    octant = local.yx - vec2(0.0, c);
+    degree = uRseDegreeAndSpans.y;
+    axis = uRseSemiAxisAndRadii.y;
+    span = uRseDegreeAndSpans.w;
+    circleCenter = uRseCircleCenters.zw;
+    circleRadius = uRseSemiAxisAndRadii.w;
+  }
+  vec2 relative = octant - circleCenter;
+  float deltaTheta = atan(relative.y, relative.x) - 0.78539816;
+  deltaTheta = mod(deltaTheta + 3.14159265, 6.28318531) - 3.14159265;
+  if (abs(deltaTheta) < abs(span)) {
+    return length(relative) - circleRadius;
+  }
+  if (degree < 2.0) {
+    return max(abs(octant).x - axis, abs(octant).y - axis);
+  }
+  return sdSuperellipseArc(octant / max(axis, 1e-4), degree) * axis;
+}
+
 float shapeDistance(vec2 position) {
   vec2 halfSize = uSize * 0.5;
   float radius = clamp(uRadius, 0.0, min(halfSize.x, halfSize.y));
-  return sdRoundedBox(position, halfSize, radius);
+  if (radius <= 1e-4) {
+    return max(abs(position).x - halfSize.x, abs(position).y - halfSize.y);
+  }
+  return sdRoundedSuperellipse(position, halfSize, radius);
 }
 
 vec2 shapeNormal(vec2 position) {

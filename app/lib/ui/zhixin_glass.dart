@@ -647,6 +647,105 @@ class ZhixinGlassSurface {
     }
   }
 
+  /// 超椭圆的几何参数：照 Flutter 的 `round_superellipse_param.cc` 推出来的
+  /// 两轴次数与弧张角、圆心、半轴与弧半径，共十二个数，供着色器求有符号距离。
+  ///
+  /// 与 Flutter 画裁剪路径用的是同一套构造，着色器的轮廓因此与裁剪边重合，不再是
+  /// 圆角矩形的近似。
+  static List<double> rseParameters(Size size, double cornerRadius) {
+    final halfWidth = size.width / 2;
+    final halfHeight = size.height / 2;
+    final radius = cornerRadius
+        .clamp(0.0, math.min(halfWidth, halfHeight))
+        .toDouble();
+    final top = _rseOctant(halfWidth, radius);
+    final right = _rseOctant(halfHeight, radius);
+    return <double>[
+      top.$1,
+      right.$1,
+      top.$2,
+      right.$2,
+      top.$3.dx,
+      top.$3.dy,
+      right.$3.dx,
+      right.$3.dy,
+      halfWidth,
+      halfHeight,
+      top.$4,
+      right.$4,
+    ];
+  }
+
+  static (double, double) _rseNAndXj(double ratio) {
+    const table = <(double, double)>[
+      (2.00000000, 1.13276676),
+      (2.18349805, 1.20311921),
+      (2.33888662, 1.28698796),
+      (2.48660575, 1.36351941),
+      (2.62226596, 1.44717976),
+      (2.75148990, 1.53385819),
+      (3.36298265, 1.98288283),
+      (4.08649929, 2.23811846),
+      (4.85481134, 2.47563463),
+      (5.62945551, 2.72948597),
+      (6.43023796, 2.98020421),
+    ];
+    if (ratio > 5.0) {
+      final n = 1.559599389 * (ratio - 5.0) + table.last.$1;
+      final kXj = 0.522807185 * (ratio - 5.0) + table.last.$2;
+      return (n, 1.0 - 1.0 / kXj);
+    }
+    final clampedRatio = ratio.clamp(2.0, 5.0);
+    final steps = clampedRatio < 2.5
+        ? (clampedRatio - 2.0) * 10.0
+        : (clampedRatio - 2.5) * 2.0 + 5.0;
+    final left = steps.floor().clamp(0, table.length - 2);
+    final fraction = steps - left;
+    final a = table[left];
+    final b = table[left + 1];
+    return (a.$1 + (b.$1 - a.$1) * fraction, a.$2 + (b.$2 - a.$2) * fraction);
+  }
+
+  static (double, double, Offset, double) _rseOctant(
+    double axis,
+    double radius,
+  ) {
+    if (radius <= 1e-3) return (0.0, 0.0, Offset.zero, 0.0);
+    final (n, xJOverA) = _rseNAndXj(2.0 * axis / radius);
+    final xJ = xJOverA * axis;
+    final yJ =
+        math
+            .pow(math.max(1.0 - math.pow(xJOverA, n).toDouble(), 0.0), 1.0 / n)
+            .toDouble() *
+        axis;
+    final tanPhi = math.pow(xJ / math.max(yJ, 1e-6), n - 1.0).toDouble();
+    final d = (xJ - tanPhi * yJ) / (1.0 - tanPhi);
+    final gap = (1.0 - math.cos(math.pi / 4.0)) * radius;
+    final circleRadius = (axis - d - gap) * math.sqrt2;
+    final pointJ = Offset(xJ, yJ);
+    final pointM = Offset(axis - gap, axis - gap);
+    final chord = pointM - pointJ;
+    final midpoint = (pointJ + pointM) / 2.0;
+    final perpendicular = Offset(-chord.dy, chord.dx);
+    final perpendicularLength = perpendicular.distance;
+    final halfChord = chord.distance / 2.0;
+    final centerDistance = math.sqrt(
+      math.max(circleRadius * circleRadius - halfChord * halfChord, 0.0),
+    );
+    final circleCenter = perpendicularLength <= 1e-6
+        ? midpoint
+        : midpoint - perpendicular * (centerDistance / perpendicularLength);
+    final fromM = pointM - circleCenter;
+    final fromJ = pointJ - circleCenter;
+    final span = math
+        .atan2(
+          fromM.dx * fromJ.dy - fromM.dy * fromJ.dx,
+          fromM.dx * fromJ.dx + fromM.dy * fromJ.dy,
+        )
+        .abs();
+    return (n, span, circleCenter, circleRadius);
+  }
+
   /// 为一次绘制生成 shader：`pass` 0 内阴影、1 高光、2 轮廓。
   static FragmentShader? shader({
     required Size size,
@@ -659,7 +758,7 @@ class ZhixinGlassSurface {
   }) {
     final program = _program;
     if (program == null || size.isEmpty) return null;
-    return program.fragmentShader()
+    final shader = program.fragmentShader()
       ..setFloat(0, size.width)
       ..setFloat(1, size.height)
       ..setFloat(2, radius)
@@ -670,6 +769,11 @@ class ZhixinGlassSurface {
       ..setFloat(7, bevel)
       ..setFloat(8, 0)
       ..setFloat(9, 1);
+    final rse = rseParameters(size, radius);
+    for (var i = 0; i < rse.length; i++) {
+      shader.setFloat(10 + i, rse[i]);
+    }
+    return shader;
   }
 }
 
