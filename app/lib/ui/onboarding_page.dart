@@ -367,8 +367,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
       },
       child: forui.FScaffold(
         // 键盘弹出时整页不重排：底栏留在屏幕底边，由键盘把它连同页面的下半部分
-        // 一起盖住；滚动区在键盘停稳之后一次让到键盘上方，输入框与这一步的主
-        // 按钮都能滚到键盘上面，页面顶部不跟着键盘上移。
+        // 一起盖住；滚动区跟着键盘一帧一帧让到键盘上方，输入框与这一步的主按钮
+        // 都能滚到键盘上面，页面顶部不跟着键盘上移。
         resizeToAvoidBottomInset: false,
         child: BackdropGroup(
           backdropKey: _backdropKey,
@@ -712,10 +712,9 @@ class _OnboardingNavigation extends StatelessWidget {
 /// 键盘让位：只有这一层跟着 `viewInsets` 重建，页面内容与底栏保持同一份 widget
 /// 实例。
 ///
-/// 键盘弹出与收起的过程中，insets 每一帧都在变；按每一帧让位就是整块内容区跟着
-/// 键盘逐帧重排，debug 构建下是一段肉眼可见的停顿。这里等 insets 停稳之后才按
-/// 最终高度让一次，弹出与收起各重排一帧，过程里内容区不动；中文输入法的候选栏
-/// 在打字时来回变高变矮，同样只在停稳之后让一次，不带着页面抖。
+/// 键盘弹出与收起的过程中 insets 每一帧都在变，内容区按当帧高度让位，与系统键盘
+/// 同一帧、同一进度；这里不再重建页面、表单与胶囊，每帧只剩一次视口布局与绘制，
+/// 因此是跟手而不是一顿一顿的重建。
 ///
 /// 内容拿到的 [MediaQuery] 把 `viewInsets` 归零、其余保持不变：键盘动画期间这
 /// 一份数据每帧都相等，页面内容因此不重建。
@@ -734,54 +733,14 @@ class _OnboardingKeyboardShell extends StatefulWidget {
 }
 
 class _OnboardingKeyboardShellState extends State<_OnboardingKeyboardShell> {
-  /// insets 停稳多久算一次让位。60Hz 上键盘动画的相邻两帧间隔约 17ms，动画过程
-  /// 中不会触发。
-  static const _settleDelay = Duration(milliseconds: 60);
-
-  /// 键盘让位至少变这么多才重新排一次。中文输入法的候选栏在打字时来回变高变矮，
-  /// 按每一像素跟随会让整块内容区跟着抖；小变化不动，只让收起与一次明显的升降
-  /// 重排。
-  static const _keyboardStep = 24.0;
-
-  /// 已经让出的键盘高度。
-  double _applied = 0;
-
-  /// 最近一次读到的键盘高度，停稳之后才写进 [_applied]。
-  double _pending = 0;
-
-  Timer? _settleTimer;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _pending = MediaQuery.viewInsetsOf(context).bottom;
-    _settleTimer?.cancel();
-    // 收起一定让位；其余只在变化够明显时让，候选栏的一两像素不动。
-    final worthSettling =
-        _pending == 0 || (_pending - _applied).abs() >= _keyboardStep;
-    if (!worthSettling) {
-      _settleTimer = null;
-      return;
-    }
-    _settleTimer = Timer(_settleDelay, () {
-      if (!mounted) return;
-      setState(() => _applied = _pending);
-    });
-  }
-
-  @override
-  void dispose() {
-    _settleTimer?.cancel();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     return Stack(
       children: [
         Positioned.fill(
-          bottom: _applied,
+          // 跟手：用当帧的键盘高度，不取上一次的落点。
+          bottom: media.viewInsets.bottom,
           child: MediaQuery(
             data: media.copyWith(
               viewInsets: media.viewInsets.copyWith(bottom: 0),
