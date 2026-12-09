@@ -53,14 +53,14 @@ void main() {
     expect(backdrops, isNotEmpty, reason: '遮罩应当把背景压暗');
     for (final backdrop in backdrops) {
       expect(
-        backdrop.filter.toString().contains('blur'),
+        backdrop.filterConfig.filter.toString().contains('blur'),
         isFalse,
-        reason: '对话框的遮罩不应做背景模糊：${backdrop.filter}',
+        reason: '对话框的遮罩不应做背景模糊：${backdrop.filterConfig.filter}',
       );
     }
 
     // 差值大于零说明遮罩确实盖住了背景，不是一层空滤镜。
-    expect(backdrops.first.filter, isNotNull);
+    expect(backdrops.first.filterConfig.filter, isNotNull);
 
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
