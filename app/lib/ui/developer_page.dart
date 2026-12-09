@@ -158,10 +158,11 @@ class _DeveloperPageState extends State<DeveloperPage> {
   Future<EmbeddingSummary> _readEmbeddingSummary(AppScopeState scope) =>
       scope.settings.embedding.summary();
 
-  String get _embeddingSubtitle {
-    if (!_embeddingUsable) return '未启用';
+  /// 语义索引入口右侧的条数：索引没有开启时不写，开启但读不到时说明读取失败。
+  String? get _embeddingCount {
+    if (!_embeddingUsable) return null;
     final sources = _embeddingSources;
-    return sources == null ? '索引状态暂时无法读取' : '$sources 条来源';
+    return sources == null ? '读取失败' : '$sources 条来源';
   }
 
   Future<void> _openEmbedding() async {
@@ -397,10 +398,15 @@ class _DeveloperPageState extends State<DeveloperPage> {
     final sections = <WidgetBuilder>[
       if (_notices.loadFailure case final failure?)
         (_) => InlineNotice(message: failure, onRetry: _retry),
-      (_) => const SectionHeading(
+      (_) => SectionHeading(
         title: '服务与密钥',
-        subtitle: '改的是这台设备连哪一套知新实例，以及这个账号的模型代理密钥。',
+        subtitle: '这台设备连哪一套知新实例，以及账号的模型代理密钥。',
         first: true,
+        // 登录状态决定这一节能不能改密钥，标题右侧先给出当前状态。
+        action: StatusTag(
+          signedIn ? '已登录' : '未登录',
+          tone: signedIn ? TagTone.accent : TagTone.muted,
+        ),
       ),
       (_) => GroupCard(
         children: [
@@ -425,18 +431,25 @@ class _DeveloperPageState extends State<DeveloperPage> {
       if (_resultFor(SettingsArea.developer) case final notice?) (_) => notice,
       (_) => const SectionHeading(
         title: '模型与索引',
-        subtitle: '登录后默认使用 zhixin-chat；语义索引关闭时，检索只按关键词与字面命中。',
+        subtitle: '聊天模型与语义索引都只影响这台设备；索引关闭时检索只按关键词与字面命中。',
       ),
       (_) => GroupCard(
         children: [
           GroupRow(
             icon: FLucideIcons.network,
             title: '语义索引',
-            trailingText: _embeddingSubtitle,
+            trailingText: _embeddingCount,
+            suffix: StatusTag(
+              _embeddingUsable ? '已启用' : '未启用',
+              tone: _embeddingUsable ? TagTone.accent : TagTone.muted,
+            ),
             onPress: _busy ? null : _openEmbedding,
           ),
         ],
       ),
+      // 语义索引与模型配置同属这一节：两张卡片之间留一档间距，摆得开又看得出
+      // 是一组，不贴着排。
+      (_) => SizedBox(height: theme.space.md),
       (_) => _modelConfiguration(signedIn: signedIn),
       if (_resultFor(SettingsArea.model) case final notice?) (_) => notice,
       (_) => const SectionHeading(title: '关闭', subtitle: '入口收起之后，已经保存的配置继续生效。'),
@@ -446,6 +459,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
             icon: FLucideIcons.eyeOff,
             title: '关闭开发者模式',
             subtitle: '设置页不再显示这个入口；要再次打开，在“关于”页连点版本号七次。',
+            destructive: true,
             onPress: _busy ? null : _disable,
           ),
         ],
@@ -459,8 +473,21 @@ class _DeveloperPageState extends State<DeveloperPage> {
     );
   }
 
+  /// 模型配置：当前模型与调用地址、两个输入框、图片开关与三个动作。
+  ///
+  /// 一张卡片从上到下按“现在用的是什么、改哪几项、改完做什么”排：标题行给出
+  /// 模型与上下文上限的现值，调用地址装进一块浅底面板方便选中复制，中间是输入
+  /// 框与开关，底部三个动作与上面的字段用一条分隔线隔开。
   Widget _modelConfiguration({required bool signedIn}) {
     final theme = context.zhixin;
+    final muted = theme.text.bodySmall.copyWith(
+      color: theme.colors.onSurfaceVariant,
+    );
+    final customized = _form.config != null;
+    final model = _form.config?.model ?? LlmConfig.defaultModel;
+    final window =
+        _form.config?.contextWindowTokens ??
+        LlmConfig.defaultContextWindowTokens;
     return forui.FCard(
       child: Padding(
         padding: EdgeInsets.all(theme.space.lg),
@@ -469,34 +496,40 @@ class _DeveloperPageState extends State<DeveloperPage> {
           children: [
             Row(
               children: [
-                Expanded(child: Text('模型配置', style: theme.text.titleSmall)),
+                LeadingIcon(
+                  FLucideIcons.cpu,
+                  tone: customized ? TagTone.accent : TagTone.neutral,
+                ),
+                SizedBox(width: theme.space.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('模型配置', style: theme.text.titleSmall),
+                      SizedBox(height: 2),
+                      Text(
+                        '当前 $model · 上下文 $window token',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: theme.space.sm),
                 StatusTag(
-                  _form.config == null ? '默认模型' : '已自定义',
-                  tone: _form.config == null ? TagTone.muted : TagTone.accent,
+                  customized ? '已自定义' : '默认模型',
+                  tone: customized ? TagTone.accent : TagTone.neutral,
                 ),
               ],
             ),
-            SizedBox(height: theme.space.sm),
-            Text(
-              signedIn
-                  ? '当前模型为 ${_form.config?.model ?? LlmConfig.defaultModel}；请求发往知新服务。'
-                  : '登录后可以通过当前知新服务调用模型。',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
+            if (signedIn) ...[
+              SizedBox(height: theme.space.md),
+              _endpointPanel(
+                AccountService.responsesEndpoint(_account!.serverBaseUrl),
               ),
-            ),
-            if (signedIn)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  AccountService.responsesEndpoint(_account!.serverBaseUrl),
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (!signedIn) ...[
-              SizedBox(height: context.zhixin.space.sm),
+            ] else ...[
+              SizedBox(height: theme.space.md),
               Align(
                 alignment: Alignment.centerLeft,
                 child: forui.FButton(
@@ -508,16 +541,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 ),
               ),
             ],
-            if (signedIn && _serverModels.isNotEmpty) ...[
-              SizedBox(height: context.zhixin.space.xs),
-              Text(
-                '服务端允许的模型：${_serverModels.join('、')}',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-            SizedBox(height: context.zhixin.space.gap),
+            CardDivider(),
             forui.FTextField(
               control: .managed(controller: _form.model),
               label: const Text('模型名'),
@@ -525,21 +549,25 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 '留空使用 ${LlmConfig.defaultModel}，所选模型需要支持工具调用。',
               ),
             ),
-            SizedBox(height: context.zhixin.space.gap),
+            SizedBox(height: theme.space.md),
             forui.FTextField(
               control: .managed(controller: _form.contextWindow),
               keyboardType: TextInputType.number,
               label: const Text('模型上下文上限（token）'),
               description: const Text('按模型公布的上限填写，留空使用 65536。'),
             ),
-            SizedBox(height: context.zhixin.space.gap),
+            SizedBox(height: theme.space.gap),
             ZhixinSwitch(
               label: const Text('允许上传题目图片'),
               description: const Text('请求提示、讲解或读图时发送当前图片。'),
               value: _form.allowImages,
               onChange: (value) => setState(() => _form.setAllowImages(value)),
             ),
-            SizedBox(height: context.zhixin.space.md),
+            if (_serverModels.isNotEmpty) ...[
+              SizedBox(height: theme.space.sm),
+              Text('服务端允许的模型：${_serverModels.join('、')}', style: muted),
+            ],
+            CardDivider(),
             Wrap(
               spacing: theme.space.sm,
               runSpacing: theme.space.sm,
@@ -563,6 +591,37 @@ class _DeveloperPageState extends State<DeveloperPage> {
                     child: const Text('恢复默认'),
                   ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 调用地址：装进一块浅底面板，文字可以长按选中复制，与脚本里填的地址一字不差。
+  Widget _endpointPanel(String url) {
+    final theme = context.zhixin;
+    final muted = theme.colors.onSurfaceVariant;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: theme.colors.surfaceContainerHigh,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.md,
+          vertical: theme.space.sm,
+        ),
+        child: Row(
+          children: [
+            Icon(FLucideIcons.terminal, size: 16, color: muted),
+            SizedBox(width: theme.space.sm),
+            Expanded(
+              child: SelectableText(
+                url,
+                maxLines: 1,
+                style: theme.text.bodySmall.copyWith(color: muted),
+              ),
             ),
           ],
         ),
