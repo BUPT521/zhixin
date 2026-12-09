@@ -112,6 +112,10 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
 
   bool _scopeOptionsRequested = false;
 
+  /// 语义检索入口只对打开开发者模式的设备显示；普通用户只看到原文与关键词查找。
+  bool _developerMode = false;
+  bool _developerModeRequested = false;
+
   @override
   void initState() {
     super.initState();
@@ -135,10 +139,25 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_developerModeRequested) {
+      _developerModeRequested = true;
+      unawaited(_readDeveloperMode());
+    }
     // 范围选项要读应用根上的仓库，放在 initState 里会依赖尚未就绪的上下文。
     if (_scopeOptionsRequested) return;
     _scopeOptionsRequested = true;
     _loadScopeOptions();
+  }
+
+  /// 读开发者模式；读不到按没有开启处理，语义检索入口不显示。
+  Future<void> _readDeveloperMode() async {
+    try {
+      final mode = await AppScope.of(context).accountServices.account
+          .developerMode();
+      if (mounted && mode) setState(() => _developerMode = true);
+    } catch (_) {
+      // 保持不显示。
+    }
   }
 
   @override
@@ -373,7 +392,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   String? get _semanticStatus {
     if (_semanticLoading) return '正在检索…';
     if (_semanticFailed) return '检索索引没有完成，下面是原文与关键词结果';
-    if (_semanticEmptyIndex) return '检索索引还没有内容，可以在设置里更新';
+    if (_semanticEmptyIndex) return '检索索引还没有内容，暂时按原文与关键词查找';
     if (_semanticKeywordOnly) {
       return '只按关键词查找：这次没有取到查询向量，可以再按一次“按意思找”';
     }
@@ -563,16 +582,25 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   }
 
   /// 范围标签、按意思找与语义状态；没有配置嵌入来源时按钮不可用。
+  ///
+  /// 没有打开开发者模式时只留查找范围，语义检索入口与它的状态都不显示。
   Widget _searchControls(ZhixinTheme theme) {
+    final padding = EdgeInsets.fromLTRB(
+      theme.space.page,
+      theme.space.xs,
+      theme.space.page,
+      0,
+    );
+    if (!_developerMode) {
+      return Padding(
+        padding: padding,
+        child: Align(alignment: Alignment.centerLeft, child: _scopeMenu()),
+      );
+    }
     final configured = AppScope.of(context).library.searchIndex.configured;
     final status = _semanticStatus;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        theme.space.xs,
-        theme.space.page,
-        0,
-      ),
+      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

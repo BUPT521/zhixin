@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'workspace_widgets.dart';
 
-/// 设置页的一段操作：结果挂在触发它的那一段卡片下方，长页里也能就近看到。
+/// 设置页与开发者页面的一段操作：结果挂在触发它的那一段卡片下方，长页里也能就近看到。
 enum SettingsArea {
   model,
   developer,

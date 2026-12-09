@@ -16,7 +16,6 @@ import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/notices.dart';
 import 'answer_notice.dart';
-import 'buddy_flows.dart';
 import 'capture_entry.dart';
 import 'discussion_activity.dart';
 import 'discussion_attachments.dart';
@@ -720,28 +719,6 @@ class DiscussionController extends ChangeNotifier {
   Future<void> openModelAccount(BuildContext context) async {
     await openAccount(context);
     if (!_disposed && context.mounted) await readConfigured(context);
-  }
-
-  Future<void> openModelSettings(BuildContext context) async {
-    final result = await openModelSettingsPage(
-      context,
-      kind: 'discussion_config_read',
-      kept: '这条讨论没有改动',
-    );
-    if (_disposed || !context.mounted) return;
-    final failureNotice = result.notice;
-    if (failureNotice != null) {
-      showFailure(failureNotice);
-      return;
-    }
-    final ready = result.configured;
-    if (ready == null) return;
-    _configured = ready;
-    _notify();
-    showToast(
-      context,
-      ready ? '模型已就绪，可以重新回答上面这个问题。' : '登录之后才能使用模型，现在仍使用本地规则回答。',
-    );
   }
 
   Future<void> retry(BuildContext context) async {

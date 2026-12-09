@@ -111,6 +111,8 @@ void main() {
       await tester.pumpWidget(const ZhixinApp());
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
+      // 语义检索入口只对开发者模式显示；这些用例本身就是验证这条入口。
+      await scope!.accountServices.account.setDeveloperMode(true);
     });
     await settle(tester);
   }
@@ -243,7 +245,7 @@ void main() {
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
 
     await tester.tap(find.text('按意思找'));
-    await pumpUntil(tester, find.text('检索索引还没有内容，可以在设置里更新'));
+    await pumpUntil(tester, find.text('检索索引还没有内容，暂时按原文与关键词查找'));
     expect(find.text('没有找到意思相近的记录'), findsNothing);
     expect(find.textContaining('矩阵的秩怎么求'), findsWidgets);
     expect(tester.takeException(), isNull);

@@ -457,11 +457,6 @@ class _RecordsPageState extends State<RecordsPage>
         title: const Text(tabRecords),
         actions: [
           ZhixinHeaderAction(
-            icon: FLucideIcons.network,
-            tooltip: '语义索引',
-            onPressed: () => openEmbeddingSettings(context),
-          ),
-          ZhixinHeaderAction(
             icon: FLucideIcons.refreshCw,
             tooltip: '刷新记录',
             onPressed: () {

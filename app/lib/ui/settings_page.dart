@@ -5,11 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 import 'zhixin_switch.dart';
 
-import '../ai/llm_client.dart';
-import '../ai/llm_config.dart';
 import '../app_scope.dart';
-import '../application/account_service.dart';
-import '../application/embedding_settings.dart';
 import '../application/prefetch_results.dart';
 import '../application/prefetch_service.dart';
 import '../application/settings_service.dart';
@@ -17,11 +13,9 @@ import '../application/update_check_service.dart';
 import '../domain/rules/time_policy.dart';
 import '../platform/app_info.dart';
 import 'accent_picker.dart';
-import 'account_dialogs.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
 import 'live_view.dart';
-import 'settings_model_form.dart';
 import 'settings_notices.dart';
 import 'update_notice.dart';
 import 'zhixin_dialog.dart';
@@ -32,10 +26,11 @@ import 'zhixin_segmented.dart';
 import 'zhixin_select.dart';
 import 'zhixin_toast.dart';
 
-/// 设置：学习、外观、开发者模式、诊断与危险操作。
+/// 设置：学习、外观、诊断与危险操作。
 ///
-/// 只放偏好配置；服务地址、模型代理密钥、模型与语义索引统一收在默认关闭的
-/// 开发者模式里，账号、记忆、人格、插件、数据版本与关于从底栏“我的”进入。
+/// 只放用户日常会改的偏好；服务地址、模型代理密钥、模型与语义索引在开发者
+/// 模式里，入口默认隐藏，解锁之后才在页底出现一行。账号、记忆、人格、插件、
+/// 数据版本与关于从底栏“我的”进入。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.updates});
 
@@ -47,19 +42,13 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  /// 模型配置表单：两个输入框、图片开关与保存前的一次校验。
-  final SettingsModelForm _form = SettingsModelForm();
-
   /// 每段操作的失败说明与首读失败的说明；呈现交给 [InlineNotice]。
   final SettingsNotices _notices = SettingsNotices();
 
   final ScrollController _scroll = ScrollController();
 
-  AccountSnapshot? _account;
+  /// 开发者模式是否已经解锁；解锁之后页底才出现入口。
   bool? _developerMode;
-
-  /// 服务端允许的模型；登录且读得到时显示，作为模型名的参照。
-  List<String> _serverModels = const [];
 
   /// 本页当前显示的深浅色与主题色：点选之后先换这两个字段，滑块与色块的对勾
   /// 立刻响应，控制器在动效走完之后才换主题，应用根那时才重建。
@@ -72,11 +61,6 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 手动检查更新进行中：按钮禁用，副标题改成读取状态。
   bool _checkingUpdates = false;
   bool _loading = true;
-  bool _busy = false;
-
-  /// 语义索引入口的副标题：没有可用来源时写“未启用”，否则写来源条数。
-  bool _embeddingUsable = false;
-  int? _embeddingSources;
 
   bool _started = false;
 
@@ -100,13 +84,8 @@ class _SettingsPageState extends State<SettingsPage> {
       PrefetchKey.settings,
     );
     if (prewarm != null) {
-      _account = prewarm.account;
-      _serverModels = prewarm.models;
-      _form.apply(prewarm.config.valueOrNull);
       _reportCrashes = prewarm.reportCrashes;
       _reportUsage = prewarm.reportUsage;
-      _embeddingUsable = prewarm.embedding.usable;
-      _embeddingSources = prewarm.embedding.sources;
       _loading = false;
       _prewarmed = true;
     }
@@ -124,7 +103,6 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _notices.removeListener(_onNoticesChanged);
     _notices.dispose();
-    _form.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -219,55 +197,22 @@ class _SettingsPageState extends State<SettingsPage> {
     _notices.setLoadFailure(message);
   }
 
-  /// 读本机保存的模型配置与诊断设置，以及语义索引的规模。
+  /// 读本机保存的诊断设置与开发者模式是否已经解锁。
   Future<void> _loadLocal(AppScopeState scope) async {
     try {
-      final read = await scope.settings.edit.config();
-      final config = read.valueOrNull;
-      final configFailure = read.failureOrNull;
-      final account = await scope.accountServices.account.snapshot();
-      final developerMode = await scope.accountServices.account.developerMode();
-      var serverModels = const <String>[];
-      if (developerMode && account.signedIn) {
-        try {
-          serverModels = [
-            // 嵌入模型给语义索引用，回答选不了，不放进这里的提示。
-            for (final model in await scope.accountServices.account.models())
-              if (model.isChat) model.id,
-          ];
-        } catch (_) {
-          // 模型列表只用于提示；读不到时保持空，不打断设置页。
-        }
-      }
       final reportCrashes = await scope.settings.edit.crashReporting();
       final reportUsage = await scope.accountServices.activeReport.enabled();
-      final embedding = await _readEmbeddingSummary(scope);
+      final developerMode = await scope.accountServices.account.developerMode();
       if (!mounted) return;
       // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
       if (!_prewarmed) await context.afterTransition();
       if (!mounted) return;
       setState(() {
-        _account = account;
         _developerMode = developerMode;
-        _serverModels = serverModels;
-        _form.apply(config);
         _reportCrashes = reportCrashes;
         _reportUsage = reportUsage;
-        _embeddingUsable = embedding.usable;
-        _embeddingSources = embedding.sources;
         _loading = false;
       });
-      if (configFailure != null && mounted) {
-        _notices.setLoadFailure(
-          describeFailureReason(
-            context,
-            configFailure,
-            kind: 'settings_config_read',
-            kept: '其他设置照常显示',
-            next: '可以在开发者模式中重新保存模型配置',
-          ),
-        );
-      }
     } catch (error, stack) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -295,26 +240,12 @@ class _SettingsPageState extends State<SettingsPage> {
     await _loadLocal(AppScope.of(context));
   }
 
-  /// 语义索引是否可用与来源条数；读取失败时按没有索引状态处理，不影响整页。
-  Future<EmbeddingSummary> _readEmbeddingSummary(AppScopeState scope) =>
-      scope.settings.embedding.summary();
-
-  String get _embeddingSubtitle {
-    if (!_embeddingUsable) return '未启用';
-    final sources = _embeddingSources;
-    return sources == null ? '索引状态暂时无法读取' : '$sources 条来源';
-  }
-
-  Future<void> _openEmbedding() async {
+  /// 打开开发者模式；返回之后重读解锁状态，关闭时不留下入口。
+  Future<void> _openDeveloper() async {
     final scope = AppScope.of(context);
-    await openEmbeddingSettings(context);
+    await openDeveloperSettings(context);
     if (!mounted) return;
-    final embedding = await _readEmbeddingSummary(scope);
-    if (!mounted) return;
-    setState(() {
-      _embeddingUsable = embedding.usable;
-      _embeddingSources = embedding.sources;
-    });
+    await _loadLocal(scope);
   }
 
   /// 手动检查更新：与启动检查走同一套流程，结果就地说明；有更新时另弹提示。
@@ -376,159 +307,6 @@ class _SettingsPageState extends State<SettingsPage> {
       padding: EdgeInsets.only(top: context.zhixin.space.sm),
       child: result,
     );
-  }
-
-  /// 保存模型配置：只存模型名、上下文上限与图片开关，先确认已经登录。
-  Future<void> _saveConfig() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final config = _form.read();
-      await AppScope.of(context).settings.edit.saveConfig(config);
-      if (!mounted) return;
-      setState(() => _form.apply(config));
-      _report(SettingsArea.model, '模型配置已保存，可以回到原来的讨论或题目重试');
-    } on AccountSignedOut catch (error) {
-      // 没有登录时先说明原因，再带着这次填的模型名去账号页；回来之后表单还在。
-      if (!mounted) return;
-      _report(SettingsArea.model, error.userMessage, failed: true);
-      await _openAccount();
-    } catch (error, stack) {
-      if (!mounted) return;
-      _report(
-        SettingsArea.model,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '保存模型配置',
-          kind: 'settings_model_save',
-          kept: '原来的配置没有改动',
-          next: '可以再试一次',
-        ),
-        failed: true,
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// 测试连接：用当前登录账号的地址与令牌向知新服务发一次最小请求。
-  Future<void> _testConfig() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    _notices.report(SettingsArea.model, '正在测试连接…', tone: NoticeTone.info);
-    try {
-      final duration = await AppScope.of(context).settings.edit
-          .testConfig(_form.read());
-      if (!mounted) return;
-      _report(SettingsArea.model, '连接成功，用时 ${duration.inSeconds} 秒');
-    } on LlmException catch (error, stack) {
-      if (!mounted) return;
-      _report(
-        SettingsArea.model,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '测试模型连接',
-          kind: 'settings_connection',
-          kept: '已保存的配置没有改动',
-          next: error.failure == LlmFailure.modelNotAllowed
-              ? '请选择服务端已启用的聊天模型后重试'
-              : '可以检查登录状态与网络后重试',
-        ),
-        failed: true,
-      );
-    } catch (error, stack) {
-      if (!mounted) return;
-      _report(
-        SettingsArea.model,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '测试模型连接',
-          kind: 'settings_connection',
-          kept: '已保存的配置没有改动',
-          next: '可以检查网络与登录状态后重试',
-        ),
-        failed: true,
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _clearConfig() async {
-    final confirmed = await confirmZhixin(
-      context: context,
-      title: '恢复默认模型配置',
-      content: const Text('将清除本机覆盖的模型名、上下文上限与图片开关，恢复默认配置。'),
-      confirmLabel: '恢复默认',
-    );
-    if (!confirmed || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await AppScope.of(context).settings.edit.clearConfig();
-      if (!mounted) return;
-      setState(() => _form.apply(null));
-      _report(SettingsArea.model, '已恢复默认模型 ${LlmConfig.defaultModel}');
-    } catch (error, stack) {
-      if (!mounted) return;
-      _report(
-        SettingsArea.model,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '恢复默认模型配置',
-          kind: 'settings_model_clear',
-          kept: '原来的配置没有改动',
-          next: '可以再试一次',
-        ),
-        failed: true,
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// 打开账号页；返回之后重新读登录状态，模型是否可用跟着变。
-  Future<void> _openAccount() async {
-    final scope = AppScope.of(context);
-    await openAccount(context);
-    if (!mounted) return;
-    await _loadLocal(scope);
-  }
-
-  Future<void> _setDeveloperMode(bool enabled) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    _notices.clear(SettingsArea.developer);
-    try {
-      final scope = AppScope.of(context);
-      await scope.accountServices.account.setDeveloperMode(enabled);
-      if (!mounted) return;
-      setState(() => _developerMode = enabled);
-      if (enabled) await _loadLocal(scope);
-    } catch (_) {
-      _report(SettingsArea.developer, '开发者模式设置未保存，请重试', failed: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _editServerAddress() async {
-    final scope = AppScope.of(context);
-    final saved = await editZhixinServerAddress(
-      context,
-      serverBaseUrl: _account?.serverBaseUrl ?? '',
-      onSave: scope.configureServerBaseUrl,
-    );
-    if (!mounted || saved != true) return;
-    await _loadLocal(scope);
-    _report(SettingsArea.developer, '知新服务地址已保存');
   }
 
   Future<void> _resetAll() async {
@@ -601,120 +379,8 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _modelConfiguration({required bool signedIn}) {
-    final theme = context.zhixin;
-    return forui.FCard(
-      child: Padding(
-        padding: EdgeInsets.all(theme.space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(child: Text('模型配置', style: theme.text.titleSmall)),
-                StatusTag(
-                  _form.config == null ? '默认模型' : '已自定义',
-                  tone: _form.config == null ? TagTone.muted : TagTone.accent,
-                ),
-              ],
-            ),
-            SizedBox(height: theme.space.sm),
-            Text(
-              signedIn
-                  ? '当前模型为 ${_form.config?.model ?? LlmConfig.defaultModel}；请求发往知新服务。'
-                  : '登录后可以通过当前知新服务调用模型。',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            if (signedIn)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  AccountService.responsesEndpoint(_account!.serverBaseUrl),
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (!signedIn) ...[
-              SizedBox(height: context.zhixin.space.sm),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _openAccount,
-                  prefix: const Icon(FLucideIcons.logIn),
-                  child: const Text('登录或注册'),
-                ),
-              ),
-            ],
-            if (signedIn && _serverModels.isNotEmpty) ...[
-              SizedBox(height: context.zhixin.space.xs),
-              Text(
-                '服务端允许的模型：${_serverModels.join('、')}',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-            SizedBox(height: context.zhixin.space.gap),
-            forui.FTextField(
-              control: .managed(controller: _form.model),
-              label: const Text('模型名'),
-              description: const Text(
-                '留空使用 ${LlmConfig.defaultModel}，所选模型需要支持工具调用。',
-              ),
-            ),
-            SizedBox(height: context.zhixin.space.gap),
-            forui.FTextField(
-              control: .managed(controller: _form.contextWindow),
-              keyboardType: TextInputType.number,
-              label: const Text('模型上下文上限（token）'),
-              description: const Text('按模型公布的上限填写，留空使用 65536。'),
-            ),
-            SizedBox(height: context.zhixin.space.gap),
-            ZhixinSwitch(
-              label: const Text('允许上传题目图片'),
-              description: const Text('请求提示、讲解或读图时发送当前图片。'),
-              value: _form.allowImages,
-              onChange: (value) => setState(() => _form.setAllowImages(value)),
-            ),
-            SizedBox(height: context.zhixin.space.md),
-            Wrap(
-              spacing: theme.space.sm,
-              runSpacing: theme.space.sm,
-              children: [
-                forui.FButton(
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _saveConfig,
-                  child: const Text('保存'),
-                ),
-                forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : _testConfig,
-                  child: const Text('测试连接'),
-                ),
-                if (_form.config != null)
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _busy ? null : _clearConfig,
-                    child: const Text('恢复默认'),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _content(BuildContext context, SettingsView? settings) {
     final theme = context.zhixin;
-    final signedIn = _account?.signedIn ?? false;
     // 未同意用户须知时应用不联网，更新检查的入口一并停用（02 第 3.1 节）。
     final networkAllowed = AppScope.of(context).networkAllowed;
     // 首读失败时按默认值显示，原因写在页面顶部的就地说明里。
@@ -835,66 +501,6 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
       if (_resultFor(SettingsArea.appearance) case final notice?) (_) => notice,
-      (_) => const SectionHeading(
-        title: '开发者模式',
-        subtitle: '服务地址、模型代理密钥、模型与语义索引只在这里显示；关闭后入口收起，已经保存的设置继续生效。',
-      ),
-      (_) => forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: ZhixinSwitch(
-            label: const Text('启用开发者模式'),
-            description: const Text('按设备保存；日常使用不需要打开。'),
-            value: _developerMode ?? false,
-            onChange: _busy || _developerMode == null
-                ? null
-                : _setDeveloperMode,
-          ),
-        ),
-      ),
-      if (_resultFor(SettingsArea.developer) case final notice?) (_) => notice,
-      // 开发者模式打开之后多出来的几组按高度展开，关掉时同样平滑收起：这几组
-      // 插在“诊断与隐私”前面，直接增删会让下面的内容整块跳一下。
-      (_) => ExpandReveal(
-        visible: _developerMode == true,
-        child: _developerMode != true
-            ? const SizedBox.shrink()
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(height: theme.space.sm),
-                  GroupCard(
-                    children: [
-                      GroupRow(
-                        icon: FLucideIcons.network,
-                        title: '语义索引',
-                        trailingText: _embeddingSubtitle,
-                        onPress: _busy ? null : _openEmbedding,
-                      ),
-                      GroupRow(
-                        icon: FLucideIcons.globe,
-                        title: '知新服务地址',
-                        subtitle: _account?.serverLabel ?? '',
-                        onPress: _busy ? null : _editServerAddress,
-                      ),
-                      GroupRow(
-                        icon: FLucideIcons.keyRound,
-                        title: '知新 API Key',
-                        subtitle: signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
-                        onPress: _busy
-                            ? null
-                            : signedIn
-                            ? () => openModelApiKeys(context)
-                            : _openAccount,
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: theme.space.md),
-                  _modelConfiguration(signedIn: signedIn),
-                  ?_resultFor(SettingsArea.model),
-                ],
-              ),
-      ),
       (_) => const SectionHeading(title: '诊断与隐私'),
       (_) => forui.FCard(
         child: Padding(
@@ -987,9 +593,7 @@ class _SettingsPageState extends State<SettingsPage> {
             suffix: _checkingUpdates
                 ? const forui.FCircularProgress(size: .sm)
                 : null,
-            onPress: !networkAllowed || _busy || _checkingUpdates
-                ? null
-                : _checkUpdates,
+            onPress: !networkAllowed || _checkingUpdates ? null : _checkUpdates,
           ),
         ],
       ),
@@ -1002,11 +606,26 @@ class _SettingsPageState extends State<SettingsPage> {
             title: '清空全部记录',
             subtitle: '删除本机学习记录、图片与语义索引；保留账号、模型配置与外观。',
             destructive: true,
-            onPress: _busy ? null : _resetAll,
+            onPress: _resetAll,
           ),
         ],
       ),
       if (_resultFor(SettingsArea.danger) case final notice?) (_) => notice,
+      // 开发者模式解锁之后只在页底留一行入口，服务与模型的设置在它自己的页面里。
+      if (_developerMode == true) ...[
+        (_) =>
+            const SectionHeading(title: '开发', subtitle: '服务地址、模型代理密钥、模型与语义索引。'),
+        (_) => GroupCard(
+          children: [
+            GroupRow(
+              icon: FLucideIcons.terminal,
+              title: '开发者模式',
+              subtitle: '调整服务地址、密钥、模型与语义索引',
+              onPress: _openDeveloper,
+            ),
+          ],
+        ),
+      ],
     ];
     return ListView.builder(
       controller: _scroll,

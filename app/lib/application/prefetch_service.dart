@@ -38,9 +38,6 @@ class PrefetchKey {
   /// 安排查找的目标选项。
   static const planSearchGoals = PrefetchKey._('plan_search_goals');
 
-  /// 语义索引设置页的一组结果。
-  static const embeddingSettings = PrefetchKey._('embedding_settings');
-
   /// 人格与插件页读的 `app_meta`：运行时加载一次，两页共用。
   static const pluginSettings = PrefetchKey._('plugin_settings');
 

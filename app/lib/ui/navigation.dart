@@ -20,6 +20,7 @@ import 'account_page.dart';
 import 'camera_capture_page.dart';
 import 'cloud_backup_page.dart';
 import 'data_version_page.dart';
+import 'developer_page.dart';
 import 'discussion_page.dart';
 import 'embedding_settings_page.dart';
 import 'feedback_page.dart';
@@ -134,6 +135,10 @@ Future<void> openPlanSearch(BuildContext context) =>
 /// 打开设置页。
 Future<void> openSettings(BuildContext context) =>
     _push<void>(context, (_) => const SettingsPage());
+
+/// 打开开发者模式；入口在“关于”页连点版本号七次解锁之后才出现在设置页。
+Future<void> openDeveloperSettings(BuildContext context) =>
+    _push<void>(context, (_) => const DeveloperPage());
 
 Future<void> openModelApiKeys(BuildContext context) =>
     _push<void>(context, (_) => const ModelApiKeysPage());

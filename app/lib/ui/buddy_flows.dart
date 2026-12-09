@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/memory_view.dart';
 import 'failure_feedback.dart';
-import 'navigation.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_toast.dart';
 
@@ -22,7 +21,6 @@ class ModelRecoveryButtons extends StatelessWidget {
     required this.onPrimary,
     required this.onSignIn,
     this.loginRequired = false,
-    this.onOpenSettings,
     this.onPurchasePoints,
     this.enabled = true,
   });
@@ -40,9 +38,6 @@ class ModelRecoveryButtons extends StatelessWidget {
 
   final VoidCallback onPrimary;
   final VoidCallback onSignIn;
-
-  /// 已经配置但凭据或地址有问题时，额外给出模型设置的入口。
-  final VoidCallback? onOpenSettings;
 
   /// 额度用完且购买积分可以继续时，额外给出购买入口；实例预算用完不给。
   final VoidCallback? onPurchasePoints;
@@ -82,68 +77,15 @@ class ModelRecoveryButtons extends StatelessWidget {
             prefix: const Icon(FLucideIcons.coins),
             child: const Text('购买积分'),
           ),
-        if (!showSignIn && onOpenSettings != null)
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onOpenSettings : null,
-            prefix: const Icon(FLucideIcons.settings),
-            child: const Text('模型设置'),
-          ),
       ],
-    );
-  }
-}
-
-/// 打开设置页并重新判断模型能否使用。
-///
-/// 两页原先各写一段“推设置页 → 读配置 → 失败时给说明”；现在只在这里读，
-/// 读取失败用 [describeFailure] 生成说明交给调用方显示。返回的
-/// `configured` 为空表示页面已经关闭或读取失败，调用方不必再改状态。
-Future<({bool? configured, String? notice})> openModelSettingsPage(
-  BuildContext context, {
-  required String kind,
-  required String kept,
-}) async {
-  await openSettings(context);
-  if (!context.mounted) return (configured: null, notice: null);
-  try {
-    final read = await AppScope.of(context).settings.edit.config();
-    if (!context.mounted) return (configured: null, notice: null);
-    if (read.failureOrNull case final failure?) {
-      return (
-        configured: null,
-        notice: describeFailureReason(
-          context,
-          failure,
-          kind: kind,
-          kept: kept,
-          next: '可以回到设置页重新保存一次',
-        ),
-      );
-    }
-    return (configured: await AppScope.of(context).modelReady(), notice: null);
-  } catch (error, stack) {
-    if (!context.mounted) return (configured: null, notice: null);
-    return (
-      configured: null,
-      notice: describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取模型配置',
-        kind: kind,
-        kept: kept,
-        next: '可以回到设置页重新保存一次',
-      ),
     );
   }
 }
 
 /// 模型还不能用时的引导：说明现在能做什么，并把登录入口接回调用方。
 ///
-/// 讨论页用一条带操作的提示，学习页用说明对话框；文案由页面给，打开设置页
-/// 与读完状态之后的提示都走 [openModelSettingsPage]，两处不再各写一套。
+/// 讨论页用一条带操作的提示，学习页用说明对话框；文案由页面给，登录入口接回
+/// 调用方，两处不再各写一套。
 Future<void> showModelSetupGuide(
   BuildContext context, {
   required String title,
@@ -169,7 +111,7 @@ Future<void> showModelSetupGuide(
       forui.FButton(
         mainAxisSize: MainAxisSize.min,
         onPress: () => Navigator.of(context).pop(true),
-        child: const Text('前往设置'),
+        child: const Text('前往登录'),
       ),
     ],
   );

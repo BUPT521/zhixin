@@ -274,16 +274,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
     final label = failed || unfinished ? '重试这次回答' : '用模型重新回答';
     final saved = savedAnswerStatus(message);
     final failureNotice = failed ? savedAnswerNoticeText(saved) : null;
-    final needsConfig =
-        saved.needsConfig ||
-        switch (saved.failure) {
-          LlmFailure.auth ||
-          LlmFailure.modelNotAllowed ||
-          LlmFailure.badResponse ||
-          LlmFailure.toolUnsupported ||
-          LlmFailure.unknown => true,
-          _ => false,
-        };
     final loginRequired =
         saved.failure == LlmFailure.notConfigured ||
         saved.notices.contains(Notice.modelNotConfigured);
@@ -312,9 +302,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
             primaryLabel: label,
             onPrimary: () => _controller.retry(context),
             onSignIn: () => _controller.openModelAccount(context),
-            onOpenSettings: needsConfig
-                ? () => _controller.openModelSettings(context)
-                : null,
             onPurchasePoints: purchasePoints,
             enabled: !(_controller.reply.sending || _controller.reply.retrying),
           ),

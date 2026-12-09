@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'app_composition.dart';
 import 'application/prefetch_results.dart';
 import 'application/prefetch_service.dart';
-import 'application/search_index_service.dart' show IndexStats;
 import 'data/diagnostics/crash_log.dart';
 import 'platform/diagnostics_store.dart';
 
@@ -23,7 +22,7 @@ class AppPrefetchPolicy {
     clock: _composition.clock,
     tasks: {
       // 首页没有二级入口：记忆、设置与数据版本都从“我的”进入，切到“我的”时一并预读。
-      PrefetchArea.records: [_warmRecordsSearchOptions, _warmEmbeddingSettings],
+      PrefetchArea.records: [_warmRecordsSearchOptions],
       PrefetchArea.plan: [_warmPlanSearchOptions],
       PrefetchArea.mine: [
         _warmMemoryPage,
@@ -73,40 +72,16 @@ class AppPrefetchPolicy {
     );
   }
 
-  /// 设置页本机读取的一组结果：模型配置、账号、可选模型与索引概况。
-  ///
-  /// 网络读取失败只留空，与设置页自己读到失败时的处理一致，不影响本机配置。
+  /// 设置页本机读取的一组结果：诊断与匿名统计两个开关。
   Future<void> _warmSettingsPage() async {
     await prefetch.warm<SettingsPagePrewarm>(PrefetchKey.settings, () async {
-      final services = _composition.services;
-      final config = await services.settings.edit.config();
-      final account = services.account.account;
-      final snapshot = await account.snapshot();
-      var models = const <String>[];
-      if (snapshot.signedIn && await account.developerMode()) {
-        try {
-          models = [
-            for (final model in await account.models())
-              if (model.isChat) model.id,
-          ];
-        } catch (_) {
-          // 模型列表只用于提示；读不到时与设置页的处理一样留空。
-        }
-      }
-      final embedding = await services.settings.embedding.summary();
       final reportCrashes = await DiagnosticsStore(
         _composition.devicePaths.filesDir,
       ).read(fallback: !kReleaseMode);
       CrashLog.reportEnabled = reportCrashes;
-      final reportUsage = await services.account.activeReport.enabled();
-      return (
-        config: config,
-        account: snapshot,
-        models: models,
-        embedding: embedding,
-        reportCrashes: reportCrashes,
-        reportUsage: reportUsage,
-      );
+      final reportUsage = await _composition.services.account.activeReport
+          .enabled();
+      return (reportCrashes: reportCrashes, reportUsage: reportUsage);
     });
   }
 
@@ -127,34 +102,6 @@ class AppPrefetchPolicy {
       () async {
         await _composition.services.plugins.runtime.load();
         return true;
-      },
-    );
-  }
-
-  /// 语义索引设置页的一组结果：配置、材料、登录状态与索引状态。
-  Future<void> _warmEmbeddingSettings() async {
-    await prefetch.warm<EmbeddingSettingsPrewarm>(
-      PrefetchKey.embeddingSettings,
-      () async {
-        final services = _composition.services;
-        final embedding = services.settings.embedding;
-        final config = await embedding.read();
-        final materials = await services.library.material.list();
-        final signedIn = (await services.account.account.snapshot()).signedIn;
-        IndexStats? stats;
-        if (embedding.configured) {
-          try {
-            stats = await services.library.searchIndex.stats();
-          } catch (_) {
-            // 索引状态读不出来时页面自己读会给出同样的说明，这里只留空。
-          }
-        }
-        return (
-          config: config,
-          materials: materials,
-          signedIn: signedIn,
-          stats: stats,
-        );
       },
     );
   }

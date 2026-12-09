@@ -7,15 +7,22 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
+import 'package:zhixin/platform/app_info.dart';
+import 'package:zhixin/ui/developer_page.dart';
 import 'package:zhixin/ui/model_api_keys_page.dart';
+import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_switch.dart';
 
 import '../support/fake_server.dart';
 import 'workspace_support.dart';
 
-Future<void> _waitUntil(WidgetTester tester, bool Function() ready) async {
-  for (var frame = 0; frame < 100 && !ready(); frame++) {
+/// 等界面出现或消失；整库测试并行跑时读取会慢，轮次按用途给足。
+Future<void> _waitUntil(
+  WidgetTester tester,
+  bool Function() ready, {
+  int rounds = 600,
+}) async {
+  for (var frame = 0; frame < rounds && !ready(); frame++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
@@ -24,10 +31,73 @@ Future<void> _waitUntil(WidgetTester tester, bool Function() ready) async {
   expect(ready(), isTrue);
 }
 
+/// 开发者页自己的滚动区域；与设置页分开取，避免两个页面的 Scrollable 混在一起。
+Finder _developerScrollable() => find
+    .descendant(
+      of: find.byType(DeveloperPage),
+      matching: find.byType(Scrollable),
+    )
+    .first;
+
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('开发者模式控制实例地址、密钥和模型配置入口', (tester) async {
+  testWidgets('连点关于页版本号七次才开启开发者模式', (tester) async {
+    await openApp(tester, size: const Size(430, 1300));
+    final account = scope!.accountServices.account;
+    expect(await tester.runAsync(account.developerMode), isFalse);
+
+    // 默认设置页没有开发者模式入口，也没有语义索引。
+    Future<void> openSettings() async {
+      tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+      await settle(tester);
+    }
+
+    await openSettings();
+    expect(find.widgetWithText(GroupRow, '开发者模式'), findsNothing);
+    expect(find.text('语义索引'), findsNothing);
+
+    // 回到“我的”，进入关于页，先点六次：还没有写入设备。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await openMineEntry(tester, '关于');
+    final version = find.text('版本 $appVersionLabel');
+    await _waitUntil(tester, () => version.evaluate().isNotEmpty);
+    for (var tap = 0; tap < 6; tap++) {
+      await tester.tap(version);
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(await tester.runAsync(account.developerMode), isFalse);
+
+    // 第七次点按之后写入设备。
+    await tester.tap(version);
+    bool? mode;
+    for (var round = 0; round < 600; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      mode = await tester.runAsync(account.developerMode);
+      if (mode == true) break;
+    }
+    expect(mode, isTrue);
+
+    // 回到“我的”再进设置，页底出现一行入口。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await openSettings();
+    final entry = find.widgetWithText(GroupRow, '开发者模式');
+    await tester.scrollUntilVisible(
+      entry,
+      200,
+      scrollable: settingsScrollable(),
+    );
+    await tester.pumpAndSettle();
+    expect(entry, findsOneWidget);
+    expect(find.text('语义索引'), findsNothing);
+  });
+
+  testWidgets('开发者页面管理服务地址、密钥、模型与语义索引', (tester) async {
     const customAddress = 'https://zhixin.example.test';
     final checked = <String>[];
     final backend = MockClient((request) async {
@@ -52,39 +122,32 @@ void main() {
     );
     final account = scope!.accountServices.account;
     final originalAddress = await tester.runAsync(account.serverBaseUrl);
-    await openMineEntry(tester, '设置');
+    await tester.runAsync(() => account.setDeveloperMode(true));
 
-    final mode = find.widgetWithText(ZhixinSwitch, '启用开发者模式');
+    await openMineEntry(tester, '设置');
+    final entry = find.widgetWithText(GroupRow, '开发者模式');
+    await tester.scrollUntilVisible(
+      entry,
+      200,
+      scrollable: settingsScrollable(),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await settle(tester);
+    expect(find.byType(DeveloperPage), findsOneWidget);
+
     final address = find.widgetWithText(GroupRow, '知新服务地址');
     final keys = find.widgetWithText(GroupRow, '知新 API Key');
+    final semantic = find.widgetWithText(GroupRow, '语义索引');
     final model = find.widgetWithText(forui.FTextField, '模型名');
-    await tester.scrollUntilVisible(
-      mode,
-      160,
-      scrollable: settingsScrollable(),
-    );
-    expect(tester.widget<ZhixinSwitch>(mode).value, isFalse);
-    expect(address, findsNothing);
-    expect(keys, findsNothing);
-    expect(model, findsNothing);
-
-    tester.widget<ZhixinSwitch>(mode).onChange!(true);
-    await _waitUntil(tester, () => tester.widget<ZhixinSwitch>(mode).value);
-    await settle(tester);
-    await tester.scrollUntilVisible(
-      keys,
-      120,
-      scrollable: settingsScrollable(),
-    );
+    await _waitUntil(tester, () => address.evaluate().isNotEmpty, rounds: 1000);
     expect(keys, findsOneWidget);
-    await tester.ensureVisible(address);
-    await _waitUntil(
-      tester,
-      () => tester.widget<GroupRow>(address).onPress != null,
-    );
+    expect(semantic, findsOneWidget);
+    expect(find.text('未启用'), findsOneWidget);
+
+    // 改地址：先输错一次，就地说不可用，原地址不变。
     await tester.tap(address);
     await settle(tester);
-
     final field = find.descendant(
       of: find.widgetWithText(forui.FTextField, '实例地址'),
       matching: find.byType(EditableText),
@@ -97,33 +160,42 @@ void main() {
 
     await tester.enterText(field, customAddress);
     await tester.tap(find.text('保存地址'));
-    await _waitUntil(tester, () => field.evaluate().isEmpty);
+    await _waitUntil(tester, () => field.evaluate().isEmpty, rounds: 1000);
     await settle(tester);
-    expect(field, findsNothing);
     expect(await tester.runAsync(account.serverBaseUrl), customAddress);
     expect(checked, ['https://provider.example.test', customAddress]);
 
+    // 模型配置在这页里，不在设置页。
     await tester.scrollUntilVisible(
       model,
-      120,
-      scrollable: settingsScrollable(),
+      200,
+      scrollable: _developerScrollable(),
     );
     expect(model, findsOneWidget);
     expect(find.text('zhixin-chat'), findsOneWidget);
 
-    tester.state<ScrollableState>(settingsScrollable()).position.jumpTo(0);
-    await tester.pump();
+    // 关闭开发者模式：确认之后回到设置页，入口收起，已保存的地址继续生效。
+    final close = find.widgetWithText(GroupRow, '关闭开发者模式');
     await tester.scrollUntilVisible(
-      mode,
-      160,
-      scrollable: settingsScrollable(),
+      close,
+      200,
+      scrollable: _developerScrollable(),
     );
-    tester.widget<ZhixinSwitch>(mode).onChange!(false);
-    await _waitUntil(tester, () => !tester.widget<ZhixinSwitch>(mode).value);
+    await tester.tap(close);
     await settle(tester);
-    expect(address, findsNothing);
-    expect(keys, findsNothing);
-    expect(model, findsNothing);
+    await tester.tap(find.widgetWithText(forui.FButton, '关闭'));
+    await settle(tester);
+    expect(find.byType(SettingsPage), findsOneWidget);
+    // 回到设置页之后还要重读一次解锁状态，读完入口才收起。
+    for (var round = 0; round < 600; round++) {
+      if (find.widgetWithText(GroupRow, '开发者模式').evaluate().isEmpty) break;
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+    }
+    expect(find.widgetWithText(GroupRow, '开发者模式'), findsNothing);
+    expect(await tester.runAsync(account.developerMode), isFalse);
     expect(await tester.runAsync(account.serverBaseUrl), customAddress);
   });
 

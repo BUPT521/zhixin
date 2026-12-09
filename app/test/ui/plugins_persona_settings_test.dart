@@ -9,6 +9,7 @@ import 'package:zhixin/domain/rules/text.dart' show personaTextLimit;
 import 'package:zhixin/plugins/persona/persona_catalog.dart';
 import 'package:zhixin/plugins/runtime/plugin_runtime.dart';
 import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/developer_page.dart';
 import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/persona_page.dart';
@@ -152,41 +153,15 @@ void main() {
     fail('等待界面消失超时：$finder');
   }
 
-  /// 开发者模式默认关闭，打开之后服务地址、密钥、模型与语义索引才出现。
-  Future<void> enableDeveloperMode(WidgetTester tester) async {
-    final mode = find.widgetWithText(ZhixinSwitch, '启用开发者模式');
-    await waitFor(tester, mode);
-    tester.widget<ZhixinSwitch>(mode).onChange!(true);
-    final row = find.widgetWithText(GroupRow, '语义索引');
-    await waitFor(tester, row);
-    // 打开之后还要重读一次本机设置，读完这一行才可以点。
-    for (var round = 0; round < 100; round++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      if (tester.widget<GroupRow>(row).onPress != null) break;
-    }
-    expect(
-      tester.widget<GroupRow>(row).onPress,
-      isNotNull,
-      reason: '开发者模式打开之后语义索引应当可以点',
-    );
-    // 多出来的几组按高度展开：等展开走完再点，否则命中测试还落在滚动区上。
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets('开发者模式打开后显示语义索引入口，危险操作在页底', (tester) async {
+  testWidgets('设置页不显示开发者模式与语义索引，危险操作在页底', (tester) async {
     await pumpPage(tester, const SettingsPage());
     // 先等首读骨架换成内容，再核对入口；只看标题栏会在骨架阶段就返回。
-    await waitFor(tester, find.text('开发者模式'));
+    await waitFor(tester, find.text('外观'));
     expect(find.byType(SettingsPage), findsOneWidget);
 
-    // 语义索引收在开发者模式里；没有配置时写“未启用”。
+    // 开发者模式入口默认隐藏，语义索引也不在设置页里。
+    expect(find.text('开发者模式'), findsNothing);
     expect(find.widgetWithText(GroupRow, '语义索引'), findsNothing);
-    await enableDeveloperMode(tester);
-    expect(find.widgetWithText(GroupRow, '语义索引'), findsOneWidget);
-    expect(find.text('未启用'), findsOneWidget);
 
     // 账号、插件与人格都移到了“我的”，设置页只留偏好配置。
     expect(find.text('账号与云同步'), findsNothing);
@@ -252,13 +227,13 @@ void main() {
     await waitFor(tester, find.widgetWithText(GroupRow, '设置'));
 
     await tester.tap(find.widgetWithText(GroupRow, '设置'));
-    await waitFor(tester, find.text('开发者模式'));
+    await waitFor(tester, find.text('外观'));
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
-  testWidgets('设置页的语义索引入口打开语义索引页', (tester) async {
-    await pumpPage(tester, const SettingsPage());
-    await enableDeveloperMode(tester);
+  testWidgets('开发者页面的语义索引入口打开语义索引页', (tester) async {
+    await pumpPage(tester, const DeveloperPage());
+    await waitFor(tester, find.widgetWithText(GroupRow, '语义索引'));
 
     await tester.tap(find.widgetWithText(GroupRow, '语义索引'));
     await waitFor(tester, find.text('索引状态'));

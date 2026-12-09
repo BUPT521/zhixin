@@ -9,6 +9,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
@@ -391,8 +392,14 @@ void main() {
       File(path).createSync(recursive: true);
     });
 
-    await openRecords(tester);
-    await tester.tap(find.byIcon(FLucideIcons.network));
+    // 语义索引入口在开发者页面里，这里直接推入页面，只核对读取失败时的说明。
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => const EmbeddingSettingsPage(),
+          ),
+        );
     await pumpUntil(tester, find.text('索引状态'));
     await pumpUntil(tester, find.textContaining('索引状态暂时无法读取'));
 

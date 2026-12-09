@@ -487,27 +487,6 @@ class _LearningPageState extends State<LearningPage> {
     if (mounted) await _readConfigured();
   }
 
-  /// 打开设置页并重新读取登录状态；返回后可以就地重新获取这一次帮助。
-  Future<void> _openSettings() async {
-    final result = await openModelSettingsPage(
-      context,
-      kind: 'learning_config_read',
-      kept: '这道题与作答记录没有改动',
-    );
-    if (!mounted) return;
-    if (result.notice != null) {
-      setState(() => _failure = result.notice);
-      return;
-    }
-    final configured = result.configured;
-    if (configured == null) return;
-    setState(() => _configured = configured);
-    showToast(
-      context,
-      configured ? '模型已就绪，可以点「用模型重新获取」回答这道题。' : '登录之后才能使用模型，现在仍使用本地规则回答。',
-    );
-  }
-
   /// 进入独立重做：新建一条未提交尝试，先隐藏以前的答案与帮助，再把空白草稿
   /// 放到页面上；提交后恢复显示历次尝试。
   Future<void> _startRedo() async {
@@ -1368,11 +1347,6 @@ class _LearningTimeline extends BuddyTimelineAdapter {
                 primaryLabel: retry ? '重试这次回答' : '用模型重新获取',
                 onPrimary: () => state._ask(mode),
                 onSignIn: state._openModelAccount,
-                onOpenSettings:
-                    saved.needsConfig ||
-                        saved.failure == LlmFailure.modelNotAllowed
-                    ? state._openSettings
-                    : null,
                 onPurchasePoints:
                     saved.failure == LlmFailure.quotaExhausted &&
                         (saved.quotaReason == QuotaExhaustedReason.account ||

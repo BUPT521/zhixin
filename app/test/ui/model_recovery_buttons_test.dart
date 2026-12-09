@@ -15,9 +15,8 @@ Widget wrap(Widget child) {
 }
 
 void main() {
-  testWidgets('缺登录的失败只给登录入口，不给模型设置', (tester) async {
+  testWidgets('缺登录的失败只给登录入口，不出现模型设置', (tester) async {
     var signIn = 0;
-    var settings = 0;
     await tester.pumpWidget(
       wrap(
         ModelRecoveryButtons(
@@ -26,7 +25,6 @@ void main() {
           primaryLabel: '用模型重新回答',
           onPrimary: () {},
           onSignIn: () => signIn += 1,
-          onOpenSettings: () => settings += 1,
         ),
       ),
     );
@@ -38,12 +36,10 @@ void main() {
     await tester.tap(find.text('登录后使用模型'));
     await tester.pumpAndSettle();
     expect(signIn, 1);
-    expect(settings, 0);
   });
 
-  testWidgets('其他失败保留重新回答与模型设置', (tester) async {
+  testWidgets('其他失败只保留重新回答，模型配置不再进回答下方', (tester) async {
     var retried = 0;
-    var settings = 0;
     await tester.pumpWidget(
       wrap(
         ModelRecoveryButtons(
@@ -51,18 +47,16 @@ void main() {
           primaryLabel: '重试这次回答',
           onPrimary: () => retried += 1,
           onSignIn: () {},
-          onOpenSettings: () => settings += 1,
         ),
       ),
     );
 
     expect(find.text('重试这次回答'), findsOneWidget);
-    expect(find.text('模型设置'), findsOneWidget);
     expect(find.text('登录后使用模型'), findsNothing);
+    expect(find.text('模型设置'), findsNothing);
 
-    await tester.tap(find.text('模型设置'));
+    await tester.tap(find.text('重试这次回答'));
     await tester.pumpAndSettle();
-    expect(settings, 1);
-    expect(retried, 0);
+    expect(retried, 1);
   });
 }

@@ -62,7 +62,7 @@ class AccountSnapshot {
   /// 云端写入也不开放。
   bool get contactVerified => profile?.contactVerified ?? false;
 
-  /// 服务地址的一行说明：只在设置页的开发者模式里显示，账号页与“我的”不显示地址。
+  /// 服务地址的一行说明：只在开发者页面里显示，账号页与“我的”不显示地址。
   String get serverLabel => serverBaseUrl.isEmpty
       ? '还没有填写服务地址'
       : (usesDefaultServer ? '默认地址：$serverBaseUrl' : serverBaseUrl);
@@ -212,7 +212,7 @@ class AccountService {
 
   /// 先用无凭据请求确认目标实例就绪且支持当前协议与备份结构，再切换服务实例。
   ///
-  /// 只有设置页的开发者模式可以切换实例，未打开开发者模式时直接拒绝。
+  /// 只有开发者页面可以切换实例，未开启开发者模式时直接拒绝。
   Future<void> configureServerBaseUrl(
     String value, {
     required int schemaVersion,
@@ -917,7 +917,7 @@ class AccountService {
   Future<ServerClient> _requireClient() async {
     final base = await serverBaseUrl();
     if (base.isEmpty) {
-      throw const AccountConfigException('请在设置的开发者模式中填写知新服务地址');
+      throw const AccountConfigException('请在开发者模式页面中填写知新服务地址');
     }
     return _clientFor(base);
   }
