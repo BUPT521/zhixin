@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
@@ -9,8 +8,8 @@ import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 import 'zhixin_sheet_options.dart';
 
-/// 一次目标归属筛选的选择：编号为空且没有选中“无归属”时表示全部。
-typedef RecordsGoalFilter = ({String? goalId, bool unassigned});
+/// 一次目标归属筛选的选择；与安排面板共用同一种写法。
+typedef RecordsGoalFilter = GoalFilterChoice;
 
 /// 作答状态筛选项的顺序：“全部记录”之后依次是待处理、未判断、做对过与未作答。
 const recordsAnswerFilters = ['wrong', 'unjudged', 'correct', 'open'];
@@ -38,16 +37,12 @@ Future<void> showRecordsFilterSheet(
     subtitle: '按作答状态与目标归属筛选；讨论没有作答状态。',
     trailing: filtered
         ? Builder(
-            builder: (sheetContext) => forui.FButton(
+            builder: (sheetContext) => ZhixinSheetClearButton(
               key: const ValueKey('records-filter-clear'),
-              variant: forui.FButtonVariant.ghost,
-              size: forui.FButtonSizeVariant.sm,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 Navigator.of(sheetContext).pop();
                 onCleared();
               },
-              child: const Text('清除'),
             ),
           )
         : null,
@@ -85,37 +80,15 @@ Future<void> showRecordsFilterSheet(
             ],
           ),
           const ZhixinSheetSection(title: '目标归属'),
-          GroupCard(
-            children: [
-              ZhixinSheetOption(
-                key: const ValueKey('records-filter-goal-all'),
-                title: '全部',
-                selected: goalId == null && !unassignedOnly,
-                onPress: () {
-                  close();
-                  onGoalSelected((goalId: null, unassigned: false));
-                },
-              ),
-              ZhixinSheetOption(
-                key: const ValueKey('records-filter-goal-unassigned'),
-                title: '无归属',
-                selected: unassignedOnly,
-                onPress: () {
-                  close();
-                  onGoalSelected((goalId: null, unassigned: true));
-                },
-              ),
-              for (final goal in goals)
-                ZhixinSheetOption(
-                  key: ValueKey('records-filter-goal-${goal.id}'),
-                  title: goal.title,
-                  selected: goalId == goal.id,
-                  onPress: () {
-                    close();
-                    onGoalSelected((goalId: goal.id, unassigned: false));
-                  },
-                ),
-            ],
+          ZhixinSheetGoalGroup(
+            goals: goals,
+            goalId: goalId,
+            unassignedOnly: unassignedOnly,
+            keyPrefix: 'records-filter-goal',
+            onSelected: (choice) {
+              close();
+              onGoalSelected(choice);
+            },
           ),
         ],
       );

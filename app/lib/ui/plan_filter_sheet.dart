@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -32,16 +31,12 @@ Future<void> showPlanFilterSheet(
     subtitle: '按目标归属、状态与截止日期筛选；已完成事项同样适用。',
     trailing: filter.isActive
         ? Builder(
-            builder: (sheetContext) => forui.FButton(
+            builder: (sheetContext) => ZhixinSheetClearButton(
               key: const ValueKey('plan-filter-clear'),
-              variant: forui.FButtonVariant.ghost,
-              size: forui.FButtonSizeVariant.sm,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () {
+              onPressed: () {
                 Navigator.of(sheetContext).pop();
                 onSelected(PlanFilter.none);
               },
-              child: const Text('清除'),
             ),
           )
         : null,
@@ -132,28 +127,17 @@ Future<void> showPlanFilterSheet(
             ],
           ),
           const ZhixinSheetSection(title: '目标归属'),
-          GroupCard(
-            children: [
-              ZhixinSheetOption(
-                key: const ValueKey('plan-filter-goal-all'),
-                title: '全部',
-                selected: filter.goalId == null && !filter.unassignedOnly,
-                onPress: () => choose(filter.withGoal()),
+          ZhixinSheetGoalGroup(
+            goals: goals,
+            goalId: filter.goalId,
+            unassignedOnly: filter.unassignedOnly,
+            keyPrefix: 'plan-filter-goal',
+            onSelected: (choice) => choose(
+              filter.withGoal(
+                goalId: choice.goalId,
+                unassigned: choice.unassigned,
               ),
-              ZhixinSheetOption(
-                key: const ValueKey('plan-filter-goal-unassigned'),
-                title: '无归属',
-                selected: filter.unassignedOnly,
-                onPress: () => choose(filter.withGoal(unassigned: true)),
-              ),
-              for (final goal in goals)
-                ZhixinSheetOption(
-                  key: ValueKey('plan-filter-goal-${goal.id}'),
-                  title: goal.title,
-                  selected: filter.goalId == goal.id,
-                  onPress: () => choose(filter.withGoal(goalId: goal.id)),
-                ),
-            ],
+            ),
           ),
         ],
       );
