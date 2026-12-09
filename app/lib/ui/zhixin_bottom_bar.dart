@@ -115,20 +115,26 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final trackWidth = constraints.maxWidth;
-          return GestureDetector(
+          return Listener(
             behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: (d) =>
-                _slider.handleDragStart(d, trackWidth),
-            onHorizontalDragUpdate: (d) =>
-                _slider.handleDragUpdate(d, trackWidth),
-            onHorizontalDragEnd: (d) => _slider.handleDragEnd(d, trackWidth),
-            onHorizontalDragCancel: _slider.handleDragCancel,
-            child: _buildTrackContent(
-              context,
-              theme: theme,
-              light: light,
-              reduceTransparency: reduceTransparency,
-              trackWidth: trackWidth,
+            onPointerDown: (_) => _slider.press(true),
+            onPointerUp: (_) => _slider.press(false),
+            onPointerCancel: (_) => _slider.press(false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragStart: (d) =>
+                  _slider.handleDragStart(d, trackWidth),
+              onHorizontalDragUpdate: (d) =>
+                  _slider.handleDragUpdate(d, trackWidth),
+              onHorizontalDragEnd: (d) => _slider.handleDragEnd(d, trackWidth),
+              onHorizontalDragCancel: _slider.handleDragCancel,
+              child: _buildTrackContent(
+                context,
+                theme: theme,
+                light: light,
+                reduceTransparency: reduceTransparency,
+                trackWidth: trackWidth,
+              ),
             ),
           );
         },

@@ -369,9 +369,12 @@ class _HeaderGlassCircle extends StatelessWidget {
         minWidth: _pillHeight,
         minHeight: _pillHeight,
       ),
-      child: ZhixinLiquidGlass(
-        subtleShadow: true,
-        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      child: PressScale(
+        scale: 0.96,
+        child: ZhixinLiquidGlass(
+          subtleShadow: true,
+          child: Center(widthFactor: 1, heightFactor: 1, child: child),
+        ),
       ),
     );
   }
@@ -403,20 +406,23 @@ class _HeaderGlassCapsule extends StatelessWidget {
         minWidth: _pillHeight,
         minHeight: _pillHeight,
       ),
-      child: ZhixinLiquidGlass(
-        subtleShadow: true,
-        child: forui.FHeaderData(
-          actionStyle: compactActionStyle,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPad),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < items.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 2),
-                  items[i],
+      child: PressScale(
+        scale: 0.96,
+        child: ZhixinLiquidGlass(
+          subtleShadow: true,
+          child: forui.FHeaderData(
+            actionStyle: compactActionStyle,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 2),
+                    items[i],
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

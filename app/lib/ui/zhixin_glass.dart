@@ -1295,6 +1295,12 @@ class ZhixinSlotSliderController {
     return raw;
   }
 
+  /// 手指一按就抬起胶囊，不必等横向拖动识别；抬起后拖动仍然连续跟手。
+  void press(bool active) {
+    if (_dragging) return;
+    _setLift(active);
+  }
+
   void handleDragStart(DragStartDetails details, double trackWidth) {
     final count = countProvider();
     if (count <= 1 || trackWidth <= 0) return;
