@@ -23,7 +23,6 @@ import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_segmented.dart';
-import 'zhixin_toast.dart';
 
 /// 安排页的学习事项与目标。
 class PlanPage extends StatefulWidget {
@@ -112,7 +111,7 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
     String? next,
   }) {
     if (!mounted) return;
-    final message = describeFailure(
+    showFailureToast(
       context,
       error,
       stack,
@@ -121,7 +120,6 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
       kept: kept,
       next: next,
     );
-    showToast(context, message);
   }
 
   @override
@@ -164,10 +162,14 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
     return AppScope.of(context).study.plan.watchOverview(filter: filter);
   }
 
-  void _reload() => setState(() {
-    _stream = _watchOverview();
-    _error = null;
-  });
+  /// 换一条订阅：筛选变化、首读失败后的重试都走这里。
+  void _reload() {
+    if (!mounted) return;
+    setState(() {
+      _stream = _watchOverview();
+      _error = null;
+    });
+  }
 
   /// 一屏结果到达：清掉失败说明，再处理详情入口。界面由 `LiveView` 的 builder
   /// 用传入的 `data` 重建，这里不再另外 setState，一次结果只重建一次。
@@ -181,13 +183,7 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   }
 
   /// 筛选变了：按新条件换一条订阅。条件来自筛选面板，安排页与查找页共用。
-  void _onFilterChanged() {
-    if (!mounted) return;
-    setState(() {
-      _stream = _watchOverview();
-      _error = null;
-    });
-  }
+  void _onFilterChanged() => _reload();
 
   void _onReadError(Object error, StackTrace stack) {
     final message = describeFailure(

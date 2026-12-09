@@ -380,26 +380,45 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     );
   }
 
-  /// 一份筛选的说法：目标归属、状态与日期按固定次序拼起来。
-  String _filterText(PlanFilter filter) => [
-    if (filter.unassignedOnly)
+  /// 一份条件的说法：关键词、目标归属、状态与日期按固定次序拼起来。
+  ///
+  /// 筛选条与空态共用这一份操作，两处的分隔符不同，其余规则只在这里写一次。
+  String _conditionText({
+    String? keyword,
+    String? goalId,
+    bool unassignedOnly = false,
+    PlanItemStatus? status,
+    DateTime? day,
+    String separator = '，',
+  }) => [
+    if (keyword != null && keyword.trim().isNotEmpty) '关键词「${keyword.trim()}」',
+    if (unassignedOnly)
       '无归属'
-    else if (filter.goalId != null)
-      '目标：${_goalLabel(filter.goalId!)}',
-    if (filter.status != null) '状态：${filter.status!.label}',
-    if (filter.day != null) '日期：${dateText(filter.day)}',
-  ].join(' · ');
+    else if (goalId != null)
+      '目标：${_goalLabel(goalId)}',
+    if (status != null) '状态：${status.label}',
+    if (day != null) '日期：${dateText(day)}',
+  ].join(separator);
+
+  /// 筛选条的一句话：目标归属、状态与日期按固定次序拼起来。
+  String _filterText(PlanFilter filter) => _conditionText(
+    goalId: filter.goalId,
+    unassignedOnly: filter.unassignedOnly,
+    status: filter.status,
+    day: filter.day,
+    separator: ' · ',
+  );
 
   String _goalLabel(String goalId) => goalNameOf(_goals, goalId);
 
   /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
-  String get _filterSummary => [
-    if (_applied.keyword.trim().isNotEmpty) '关键词「${_applied.keyword.trim()}」',
-    if (_applied.unassignedOnly) '无归属',
-    if (_applied.goalId != null) '目标：${_goalLabel(_applied.goalId!)}',
-    if (_applied.status != null) '状态：${_applied.status!.label}',
-    if (_applied.day != null) '日期：${dateText(_applied.day)}',
-  ].join('，');
+  String get _filterSummary => _conditionText(
+    keyword: _applied.keyword,
+    goalId: _applied.goalId,
+    unassignedOnly: _applied.unassignedOnly,
+    status: _applied.status,
+    day: _applied.day,
+  );
 
   Widget _resultsArea(ZhixinTheme theme) {
     return SearchResultsView<PlanSearchHit>(

@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../app_scope.dart';
 import '../application/failure_notice.dart';
 import '../domain/models/result.dart';
+import 'zhixin_toast.dart';
 
 /// 把一次本地失败写进本机诊断记录，并返回界面上的说明。
 ///
@@ -19,6 +20,33 @@ String describeFailure(
 }) {
   AppScope.of(context).crashLog.record(error, stack, kind: kind);
   return failureNotice(error, action: action, kept: kept, next: next);
+}
+
+/// 把一次本地失败写进本机诊断记录，并在提示条上给出说明。
+///
+/// 页面里“写诊断记录、再弹一句说明”原先各写两行；失败路径多的地方用这一句
+/// 收口，文案字段与 [describeFailure] 完全一致。
+void showFailureToast(
+  BuildContext context,
+  Object error,
+  StackTrace stack, {
+  required String action,
+  required String kind,
+  String? kept,
+  String? next,
+}) {
+  showToast(
+    context,
+    describeFailure(
+      context,
+      error,
+      stack,
+      action: action,
+      kind: kind,
+      kept: kept,
+      next: next,
+    ),
+  );
 }
 
 /// 结果已经给出失败原因时，补上保留状态与下一步，并写进本机诊断记录。
