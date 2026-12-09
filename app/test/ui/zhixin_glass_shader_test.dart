@@ -111,6 +111,9 @@ void main() {
     final outside = red(240, 60);
 
     expect(outside, lessThan(40), reason: '胶囊之外应是页面底色');
+    // 轮廓压在外缘：紧贴胶囊外侧的那一像素应比页面底色暗。
+    final rim = red(150, 240);
+    expect(rim, lessThan(outside - 2), reason: '外缘应有一圈暗色轮廓');
     expect(insideTop, greaterThan(center + 8), reason: '加色高光应让顶缘明显比面亮');
   });
 }

@@ -239,6 +239,26 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
   }
 }
 
+List<BoxShadow> _pillShadows({
+  required bool light,
+  required bool reduceTransparency,
+  required double lift,
+}) {
+  final rest = ZhixinGlass.outerShadows(
+    light: light,
+    reduceTransparency: reduceTransparency,
+    subtle: true,
+  );
+  final lifted = ZhixinGlass.outerShadows(
+    light: light,
+    reduceTransparency: reduceTransparency,
+  );
+  return [
+    for (var i = 0; i < rest.length; i++)
+      BoxShadow.lerp(rest[i], lifted[i], lift) ?? rest[i],
+  ];
+}
+
 /// 选中的液态玻璃滑动胶囊。
 class _LiquidPill extends StatelessWidget {
   const _LiquidPill({
@@ -288,17 +308,13 @@ class _LiquidPill extends StatelessWidget {
       decoration: ShapeDecoration(
         shape: shape,
         color: Color.alphaBlend(primaryTint.withValues(alpha: tintAlpha), face),
-        shadows: [
-          BoxShadow(
-            color: const Color(0xFF000000).withValues(
-              alpha: light
-                  ? lerpDouble(0.06, 0.11, lift)!
-                  : lerpDouble(0.24, 0.36, lift)!,
-            ),
-            blurRadius: lerpDouble(8, 14, lift)!,
-            offset: Offset(0, lerpDouble(2, 4, lift)!),
-          ),
-        ],
+        // 与其余悬浮控制层共用同一套外投影令牌：静息取轻量那一组，浮起时插值到
+        // 常规那一组。
+        shadows: _pillShadows(
+          light: light,
+          reduceTransparency: reduceTransparency,
+          lift: lift,
+        ),
       ),
       // 切面叠在面层之上、不参与裁剪：高光跨在轮廓线上，轮廓压在轮廓之外。胶囊的
       // 面层是按底栏面层算出来的颜色，这里不再采一次背景。

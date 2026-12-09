@@ -6,8 +6,8 @@ precision highp float;
 // 参数与构成取自参考实现 liquid_glass_renderer 的 FakeGlass 着色器
 // （MIT，Tim Lehmann）；形状求的是 Flutter 超椭圆（RSuperellipse）的有符号距离，
 // 参数由 Dart 侧照 round_superellipse_param.cc 算出后传进来，因此与裁剪边重合。
-// 三档 uPass 分别画内阴影、高光与轮廓：内阴影只输出黑色与透明度，画在面层换算
-// 之前，因此只压透射光；高光输出加色光，轮廓输出压在外缘的暗线。
+// 两档 uPass：内阴影只输出黑色与透明度，画在面层换算之前，因此只压透射光；
+// 高光输出加色光。外缘的暗色轮廓仍由 Skia 描边，不在这里画。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -26,6 +26,9 @@ uniform vec2 uLight;
 uniform vec4 uRseDegreeAndSpans;
 uniform vec4 uRseCircleCenters;
 uniform vec4 uRseSemiAxisAndRadii;
+// 形状中心在画布里的位置：轮廓那一遍画在放大一圈的画布上，中心仍是原形状的中心。
+// 放在最后，与 Dart 侧 setFloat 的下标顺序一致。
+uniform vec2 uOrigin;
 
 out vec4 fragColor;
 
@@ -87,8 +90,10 @@ float sdRoundedSuperellipse(vec2 p, vec2 halfSize, float radius) {
 float shapeDistance(vec2 position) {
   vec2 halfSize = uSize * 0.5;
   float radius = clamp(uRadius, 0.0, min(halfSize.x, halfSize.y));
-  if (radius <= 1e-4) {
-    return max(abs(position).x - halfSize.x, abs(position).y - halfSize.y);
+  // 圆角等于短边一半就是胶囊或圆，圆角矩形求距离是精确的；超椭圆那套参数在
+  // 这个退化情形下算不出圆弧，会画出断断续续的边。
+  if (radius <= 1e-4 || radius >= min(halfSize.x, halfSize.y) - 1e-3) {
+    return sdRoundedBox(position, halfSize, radius);
   }
   return sdRoundedSuperellipse(position, halfSize, radius);
 }
@@ -107,7 +112,7 @@ vec2 shapeNormal(vec2 position) {
 }
 
 void main() {
-  vec2 position = FlutterFragCoord().xy - uSize * 0.5;
+  vec2 position = FlutterFragCoord().xy - uOrigin;
   float distance = shapeDistance(position);
   float inward = max(-distance, 0.0);
   float outwardPx = distance / uPixel;
@@ -140,7 +145,9 @@ void main() {
         0.21 * clamp(1.0 - inward / (glintWidth * 4.0), 0.0, 1.0);
     float lobe = clamp(1.0 - tangency, 0.0, 1.0);
     float amount = clamp(uGlint * 0.252 * lobe * profile, 0.0, 1.0) * 0.75;
-    fragColor = vec4(vec3(amount * inside), 0.0);
+    // 加色绘制也按预乘写：颜色与透明度同为这一份光，Skia 才认这个像素。
+    float light = clamp(amount * inside, 0.0, 1.0);
+    fragColor = vec4(vec3(light), light);
     return;
   }
 

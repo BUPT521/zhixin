@@ -62,6 +62,10 @@ class ZhixinGlass {
 
   /// 顶壁内阴影的强度、深度、偏移与方向性（`GlassRim.bevelShadow*`）。
   static const double bevelStrength = 0.036;
+
+  /// 短边小于这个值的胶囊不画内阴影：深度 16 在 56 以下会盖住近半块面，
+  /// 也只省下一遍铺满玻璃的绘制。
+  static const double bevelMinShortSide = 56;
   static const double bevelDepth = 16;
   static const double bevelOffset = 6;
   static const double bevelDirectionality = 0.5;
@@ -72,6 +76,12 @@ class ZhixinGlass {
   /// 高光按加色光叠上去的权重：参考实现把 1.6 的亮度按 0.151 加到面上。
   static double get glintAmount =>
       highlight * glintPeak * glintScale * glintTarget;
+
+  /// 交给着色器的高光强度：着色器里自己会乘峰值系数、加色缩放与目标亮度。
+  ///
+  /// 深色多给一档：纯黑页面上没有背景可透，边缘光要更亮，玻璃才不是一块纯色板。
+  static double glintShaderWeight({required bool light}) =>
+      highlight * glintTarget * (light ? 1.0 : 2.2);
 
   /// 模态遮罩（如长按快捷菜单）共享的背景模糊滤镜。
   static final ImageFilter modalBarrierFilter = ImageFilter.blur(
@@ -206,13 +216,15 @@ class ZhixinGlass {
   /// 每个 (外观, 毛玻璃档位) 只建一次，滚动与重绘期间不再新建。
   static ImageFilter filterFor({required bool light, double shortSide = 94}) {
     final bucket = (frostFor(shortSide) * 2).round();
+    // 模糊放在最外层：Impeller 只在最外层是模糊时才把这一次采样收进浮层矩形。
+    // 颜色矩阵是逐像素的线性变换，与模糊可交换，所以两层的先后不改变结果。
     return _faceFilters[(light, bucket)] ??= ImageFilter.compose(
-      outer: light ? _lightFaceMatrix : _darkFaceMatrix,
-      inner: ImageFilter.blur(
+      outer: ImageFilter.blur(
         sigmaX: bucket / 2,
         sigmaY: bucket / 2,
         tileMode: TileMode.clamp,
       ),
+      inner: light ? _lightFaceMatrix : _darkFaceMatrix,
     );
   }
 
@@ -752,6 +764,7 @@ class ZhixinGlassSurface {
     required double radius,
     required double pixelRatio,
     required int pass,
+    Offset? origin,
     double glint = 0,
     double contour = 0,
     double bevel = 0,
@@ -769,6 +782,9 @@ class ZhixinGlassSurface {
       ..setFloat(7, bevel)
       ..setFloat(8, 0)
       ..setFloat(9, 1);
+    final center = origin ?? Offset(size.width / 2, size.height / 2);
+    shader.setFloat(22, center.dx);
+    shader.setFloat(23, center.dy);
     final rse = rseParameters(size, radius);
     for (var i = 0; i < rse.length; i++) {
       shader.setFloat(10 + i, rse[i]);
@@ -902,7 +918,7 @@ class ZhixinGlassBevelPainter extends CustomPainter {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
     final shortSide = size.shortestSide;
-    if (shortSide < ZhixinGlass.bevelDepth * 0.6) return;
+    if (shortSide < ZhixinGlass.bevelMinShortSide) return;
     final resolved = borderRadius.resolve(textDirection);
 
     final progress = _smoothstep(
@@ -1040,19 +1056,28 @@ class ZhixinGlassChromePainter extends CustomPainter {
       return;
     }
 
-    if (ZhixinGlassSurface.available && _paintShader(canvas, rect, resolved)) {
+    // 给了描边（如输入条聚焦）时由它接管轮廓，不再并排画两条线。
+    final showContour = borderColorOverride == null;
+
+    final painted =
+        ZhixinGlassSurface.available && _paintShader(canvas, rect, resolved);
+
+    // 外缘的暗色轮廓：压在轮廓之外，深色下是玻璃与亮背景之间那道暗边。这一圈用
+    // Skia 描边：线宽固定，不需要逐像素距离，省一遍铺满玻璃的着色器绘制，圆角处
+    // 也不会断开。
+    if (showContour) {
+      canvas.drawRSuperellipse(
+        resolved.toRSuperellipse(rect.inflate(ZhixinGlass.contourWidth / 2)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = ZhixinGlass.contourWidth
+          ..shader = _contourGradient().createShader(rect),
+      );
+    }
+    if (painted) {
       _paintOverride(canvas, rect, resolved);
       return;
     }
-
-    // 外缘的暗色轮廓：压在轮廓之外，深色下是玻璃与亮背景之间那道暗边。
-    canvas.drawRSuperellipse(
-      resolved.toRSuperellipse(rect.inflate(ZhixinGlass.contourWidth / 2)),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = ZhixinGlass.contourWidth
-        ..shader = _contourGradient().createShader(rect),
-    );
 
     // 高光：先铺四倍宽的柔光，再压 1.2 宽的主线。两条线都是加色的，白面与浅面上
     // 看不出来，压在深色内容上才亮。
@@ -1079,36 +1104,22 @@ class ZhixinGlassChromePainter extends CustomPainter {
     _paintOverride(canvas, rect, resolved);
   }
 
-  /// 着色器路径：先加色高光，再画外缘轮廓，都不参与裁剪。
+  /// 着色器路径：只画加色高光，外缘轮廓交给 Skia 描边。
   bool _paintShader(Canvas canvas, Rect rect, BorderRadius resolved) {
     final glint = ZhixinGlassSurface.shader(
       size: rect.size,
       radius: resolved.topLeft.x,
       pixelRatio: pixelRatio,
       pass: 1,
-      glint: ZhixinGlass.glintAmount * strength,
+      glint: ZhixinGlass.glintShaderWeight(light: light) * strength,
     );
-    if (glint != null) {
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = glint
-          ..blendMode = BlendMode.plus,
-      );
-    }
-
-    // 轮廓画在略大一圈的画布上，半径同比放大，形状仍落在原位。
-    final outset = ZhixinGlass.contourWidth;
-    final outer = rect.inflate(outset);
-    final contour = ZhixinGlassSurface.shader(
-      size: outer.size,
-      radius: resolved.topLeft.x + outset,
-      pixelRatio: pixelRatio,
-      pass: 2,
-      contour: ZhixinGlass.contourStrength * strength,
+    if (glint == null) return false;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = glint
+        ..blendMode = BlendMode.plus,
     );
-    if (contour == null) return glint != null;
-    canvas.drawRect(outer, Paint()..shader = contour);
     return true;
   }
 
@@ -1274,6 +1285,7 @@ class ZhixinGlassDecoration extends Decoration {
     required this.borderRadius,
     this.subtleShadow = false,
     this.frosted = false,
+    this.solidity = 0.86,
   });
 
   final Color cardColor;
@@ -1283,6 +1295,10 @@ class ZhixinGlassDecoration extends Decoration {
   final BorderRadius borderRadius;
   final bool subtleShadow;
   final bool frosted;
+
+  /// 卡片色纱的实底不透明度；低于 0.7 时底色会明显透上来，内阴影按控制层的
+  /// 写法补回，免得面板的顶缘变成一条平白边。
+  final double solidity;
 
   @override
   Path getClipPath(Rect rect, TextDirection textDirection) {
@@ -1311,6 +1327,7 @@ class ZhixinGlassDecoration extends Decoration {
             BorderRadius.lerp(a.borderRadius, borderRadius, t) ?? borderRadius,
         subtleShadow: t < 0.5 ? a.subtleShadow : subtleShadow,
         frosted: t < 0.5 ? a.frosted : frosted,
+        solidity: a.solidity + (solidity - a.solidity) * t,
       );
     }
     return super.lerpFrom(a, t);
@@ -1332,7 +1349,8 @@ class ZhixinGlassDecoration extends Decoration {
           reduceTransparency == other.reduceTransparency &&
           borderRadius == other.borderRadius &&
           subtleShadow == other.subtleShadow &&
-          frosted == other.frosted);
+          frosted == other.frosted &&
+          solidity == other.solidity);
 
   @override
   int get hashCode => Object.hash(
@@ -1343,6 +1361,7 @@ class ZhixinGlassDecoration extends Decoration {
     borderRadius,
     subtleShadow,
     frosted,
+    solidity,
   );
 }
 
@@ -1381,6 +1400,15 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
       canvas.drawRect(rect, Paint()..color = decoration.cardColor);
       canvas.restore();
     } else {
+      // 纱薄到能看见底色时，顶壁内阴影要补回来：它压的是底色而不是卡片。
+      if (decoration.solidity < 0.7) {
+        ZhixinGlassBevelPainter(
+          borderRadius: decoration.borderRadius,
+          textDirection: direction,
+          pixelRatio: configuration.devicePixelRatio ?? 1,
+        ).paint(canvas, size);
+      }
+      final solidity = decoration.solidity;
       canvas.save();
       canvas.clipRSuperellipse(rse);
       canvas.drawRect(
@@ -1395,8 +1423,12 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    decoration.cardColor.withValues(alpha: 0.86),
-                    decoration.cardColor.withValues(alpha: 0.82),
+                    decoration.cardColor.withValues(
+                      alpha: (solidity + 0.04).clamp(0.0, 1.0),
+                    ),
+                    decoration.cardColor.withValues(
+                      alpha: solidity.clamp(0.0, 1.0),
+                    ),
                   ],
                 ).createShader(rect),
       );
