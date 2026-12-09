@@ -15,6 +15,7 @@ import 'failure_feedback.dart';
 import 'memory_actions.dart';
 import 'navigation.dart';
 import 'search_state.dart';
+import 'search_results_view.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
@@ -208,7 +209,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
             _filters(theme),
             // 已有结果时换条件才用线性进度条；首查由下面的骨架占位。
             if (_matches.isLoading && _matches.page != null) const BusyLine(),
-            if (_notice != null)
+            if (_notice != null && !_matches.isFailed)
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   theme.space.page,
@@ -377,33 +378,28 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       );
     }
 
-    final page = _matches.page;
-    if (page == null) {
-      if (_matches.isFailed || _matches.phase == SearchPhase.idle) {
-        return const SingleChildScrollView(
-          child: EmptyState(
-            icon: FLucideIcons.search,
-            title: '输入要查找的文字',
-            description: '可以按正文关键词、类别、适用范围与状态查找；查找只在本机完成，不调用模型。',
-          ),
-        );
-      }
-      return const ListSkeleton(rows: 3);
-    }
-
     final query = _queryCondition;
-    if (page.isEmpty) {
-      if (query.isDefault) {
-        return SingleChildScrollView(
-          child: EmptyState(
+    final page = _matches.page;
+    return SearchResultsView<Memory>(
+      state: _matches,
+      controller: _scroll,
+      notice: _notice,
+      onRetry: _search,
+      loadingPadding: EdgeInsets.zero,
+      entry: const EmptyState(
+        icon: FLucideIcons.search,
+        title: '输入要查找的文字',
+        description: '可以按正文关键词、类别、适用范围与状态查找；查找只在本机完成，不调用模型。',
+      ),
+      empty: (context) {
+        if (query.isDefault) {
+          return EmptyState(
             icon: FLucideIcons.brain,
             title: emptyMemory,
             description: '搭子会在使用中逐步记住你的偏好与卡住的地方，例如“先给提示，再看完整解答”。',
-          ),
-        );
-      }
-      return SingleChildScrollView(
-        child: EmptyState(
+          );
+        }
+        return EmptyState(
           icon: FLucideIcons.searchX,
           title: '没有找到符合条件的记忆',
           description: '可以换一个关键词，或清除筛选后查看有效与已过期的记忆。',
@@ -413,65 +409,25 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
             onPress: _resetFilters,
             child: const Text('清除筛选'),
           ),
-        ),
-      );
-    }
-
-    final showEnd = !page.hasMore && page.length >= kSearchPageSize;
-    final hasFooter = page.hasMore || showEnd;
-    final itemCount = 1 + page.items.length + (hasFooter ? 1 : 0);
-    return AutoLoadMore(
-      enabled: _matches.canLoadMore,
+        );
+      },
+      leading: page == null
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(
+                bottom: query.isDefault ? theme.space.sm : theme.space.xs,
+              ),
+              child: Text(
+                query.isDefault
+                    ? '没有输入关键词，先列出有效与已过期的记忆；输入关键词或选择筛选可以缩小范围。'
+                    : '共 ${page.total ?? page.length} 条命中',
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+      itemBuilder: (context, memory, index) => _row(theme, memory),
       onLoadMore: _loadMore,
-      child: ListView.builder(
-        controller: _scroll,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.pageInsets(top: theme.space.xs),
-        itemCount: itemCount,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return query.isDefault
-                ? Padding(
-                    padding: EdgeInsets.only(bottom: theme.space.sm),
-                    child: Text(
-                      '没有输入关键词，先列出有效与已过期的记忆；输入关键词或选择筛选可以缩小范围。',
-                      style: theme.text.bodySmall.copyWith(
-                        color: theme.colors.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                : Padding(
-                    padding: EdgeInsets.only(bottom: theme.space.xs),
-                    child: Text(
-                      '共 ${page.total ?? page.length} 条命中',
-                      style: theme.text.bodySmall.copyWith(
-                        color: theme.colors.onSurfaceVariant,
-                      ),
-                    ),
-                  );
-          }
-          final rowIndex = index - 1;
-          if (rowIndex < page.items.length) {
-            return GroupCardSlice(
-              index: rowIndex,
-              count: page.items.length,
-              child: _row(theme, page.items[rowIndex]),
-            );
-          }
-          return page.hasMore
-              ? LoadMoreFooter(
-                  label: '加载更多结果',
-                  loading: _matches.loadingMore,
-                  onPressed: _loadMore,
-                )
-              : Padding(
-                  padding: EdgeInsets.only(top: theme.space.md),
-                  child: Center(
-                    child: Text('已经到最后一条', style: theme.text.bodySmall),
-                  ),
-                );
-        },
-      ),
     );
   }
 

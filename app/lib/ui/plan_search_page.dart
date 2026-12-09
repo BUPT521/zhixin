@@ -17,6 +17,7 @@ import 'goal_picker.dart';
 import 'navigation.dart';
 import 'plan_filter_sheet.dart';
 import 'search_state.dart';
+import 'search_results_view.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
@@ -401,86 +402,33 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   ].join('，');
 
   Widget _resultsArea(ZhixinTheme theme) {
-    final state = _searchState;
-    // 第一页读取失败：说明占结果区。
-    if (state.isFailed) {
-      return SingleChildScrollView(
-        padding: theme.space.pageInsets(top: theme.space.sm),
-        child: InlineNotice(message: _notice ?? '查找没有完成，可以再查一次。'),
-      );
-    }
-    if (state.page == null) {
-      if (state.isLoading) {
-        return ListSkeleton(
-          rows: 3,
-          padding: theme.space.pageInsets(top: theme.space.xs),
-        );
-      }
-      return SingleChildScrollView(
-        child: EmptyState(
-          icon: FLucideIcons.search,
-          title: '查找安排',
-          description:
-              '按标题与说明查学习事项与计划步骤，只在安排页当前的目标、状态与'
-              '截止日期之内查找；关键词在本机匹配，断网也能用。',
-        ),
-      );
-    }
-    if (state.items.isEmpty) {
-      // 新的条件还在读时保留上一份结果，空态等这次读完再判断。
-      if (state.isLoading) return const SizedBox.shrink();
-      return SingleChildScrollView(
-        child: EmptyState(
-          icon: FLucideIcons.searchX,
-          title: '没有找到符合条件的内容',
-          description: _filterSummary.isEmpty
-              ? '可以换几个关键词，或换一组筛选条件再试。'
-              : '当前筛选：$_filterSummary。可以换关键词或清除筛选再试。',
-          action: forui.FButton(
-            variant: forui.FButtonVariant.outline,
-            mainAxisSize: MainAxisSize.min,
-            onPress: _clearFilters,
-            child: const Text('清除筛选'),
-          ),
-        ),
-      );
-    }
-    // 结果不足一页时不写“已经到最后一条”，免得刚查完就多一行结束语。
-    final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
-    final hasFooter = state.hasMore || showEnd;
-    final dividerIndent = theme.space.lg + 36 + theme.space.md;
-    return AutoLoadMore(
-      enabled: state.canLoadMore,
-      onLoadMore: _loadMore,
-      child: ListView.builder(
-        controller: _scroll,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.pageInsets(top: theme.space.xs),
-        itemCount: state.items.length + (hasFooter ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index < state.items.length) {
-            return GroupCardSlice(
-              index: index,
-              count: state.items.length,
-              dividerIndent: dividerIndent,
-              child: _hitRow(theme, state.items[index]),
-            );
-          }
-          // 滚到底部自动读下一页；这一行留在卡外，作为读取失败或不想等时的兜底。
-          return state.hasMore
-              ? LoadMoreFooter(
-                  label: '加载更多结果',
-                  loading: state.loadingMore,
-                  onPressed: _loadMore,
-                )
-              : Padding(
-                  padding: EdgeInsets.only(top: theme.space.md),
-                  child: Center(
-                    child: Text('已经到最后一条', style: theme.text.bodySmall),
-                  ),
-                );
-        },
+    return SearchResultsView<PlanSearchHit>(
+      state: _searchState,
+      controller: _scroll,
+      notice: _notice,
+      dividerIndent: theme.space.lg + 36 + theme.space.md,
+      entry: const EmptyState(
+        icon: FLucideIcons.search,
+        title: '查找安排',
+        description:
+            '按标题与说明查学习事项与计划步骤，只在安排页当前的目标、状态与'
+            '截止日期之内查找；关键词在本机匹配，断网也能用。',
       ),
+      empty: (context) => EmptyState(
+        icon: FLucideIcons.searchX,
+        title: '没有找到符合条件的内容',
+        description: _filterSummary.isEmpty
+            ? '可以换几个关键词，或换一组筛选条件再试。'
+            : '当前筛选：$_filterSummary。可以换关键词或清除筛选再试。',
+        action: forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          mainAxisSize: MainAxisSize.min,
+          onPress: _clearFilters,
+          child: const Text('清除筛选'),
+        ),
+      ),
+      itemBuilder: (context, hit, index) => _hitRow(theme, hit),
+      onLoadMore: _loadMore,
     );
   }
 

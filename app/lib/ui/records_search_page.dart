@@ -21,6 +21,7 @@ import 'goal_picker.dart';
 import 'navigation.dart';
 import 'record_actions.dart';
 import 'search_state.dart';
+import 'search_results_view.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
@@ -641,35 +642,36 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
 
   Widget _resultsArea(ZhixinTheme theme) {
     final state = _searchState;
-    // 第一页读取失败：说明占结果区，已经显示的记录已经清空，入口仍在上方。
-    if (state.isFailed) {
-      return SingleChildScrollView(
-        padding: theme.space.pageInsets(top: theme.space.xs),
-        child: InlineNotice(message: _notice ?? '查找没有完成，可以再搜一次。'),
-      );
+    // 同一份材料可能有多页命中，标题的 Hero tag 只给第一页，避免同一路由里
+    // 出现多个相同 tag。
+    final materialHeroes = <String>{};
+    final specs = <({EvidenceHit? material, bool hero})>[];
+    for (final entry in state.items) {
+      final material = entry.hits
+          .where((hit) => hit.kind == EvidenceKind.materialPage)
+          .firstOrNull;
+      final materialId = material?.location.materialId;
+      final hero =
+          material != null &&
+          materialId != null &&
+          materialHeroes.add(materialId);
+      specs.add((material: material, hero: hero));
     }
-    if (state.page == null) {
-      // 首查用与结果卡片同高的骨架占位，标题栏与搜索框不动；读完原位换成结果。
-      if (state.isLoading) {
-        return SingleChildScrollView(
-          padding: theme.space.pageInsets(top: theme.space.xs),
-          child: const ListSkeleton(rows: 3),
-        );
-      }
-      return SingleChildScrollView(
-        child: EmptyState(
-          icon: FLucideIcons.search,
-          title: '输入要查找的文字',
-          description: '题号、公式、原句和带下划线的名称按原样查找，普通问句会同时按关键词查找。',
-        ),
-      );
-    }
-    if (state.items.isEmpty) {
+    return SearchResultsView<SearchEntry>(
+      state: state,
+      controller: _scroll,
+      notice: _notice ?? '查找没有完成，可以再搜一次。',
+      dividerIndent: theme.space.lg + 36 + theme.space.md,
       // “按意思找”还在进行时本地可能暂时为空，空态等这一步结束再判断。
-      if (_semanticLoading) return const SizedBox.shrink();
-      final scoped = _scope.kind != EvidenceScopeKind.all;
-      return SingleChildScrollView(
-        child: EmptyState(
+      holdEmpty: _semanticLoading,
+      entry: const EmptyState(
+        icon: FLucideIcons.search,
+        title: '输入要查找的文字',
+        description: '题号、公式、原句和带下划线的名称按原样查找，普通问句会同时按关键词查找。',
+      ),
+      empty: (context) {
+        final scoped = _scope.kind != EvidenceScopeKind.all;
+        return EmptyState(
           icon: FLucideIcons.searchX,
           title: '没有找到「$_appliedQuery」',
           description: scoped
@@ -701,80 +703,26 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
                   onPress: _clearSearch,
                   child: const Text('清除查询'),
                 ),
-        ),
-      );
-    }
-    // 同一份材料可能有多页命中，标题的 Hero tag 只给第一页，避免同一路由里
-    // 出现多个相同 tag。
-    final materialHeroes = <String>{};
-    final specs = <({EvidenceHit? material, bool hero})>[];
-    for (final entry in state.items) {
-      final material = entry.hits
-          .where((hit) => hit.kind == EvidenceKind.materialPage)
-          .firstOrNull;
-      final materialId = material?.location.materialId;
-      final hero =
-          material != null &&
-          materialId != null &&
-          materialHeroes.add(materialId);
-      specs.add((material: material, hero: hero));
-    }
-    // 结果不足一页时不写“已经到最后一条”，免得刚搜完就多一行无关的结束语。
-    final showEnd = !state.hasMore && state.items.length >= kSearchPageSize;
-    final hasFooter = state.hasMore || showEnd;
-    final hasSemanticNote = _semanticHits.isNotEmpty;
-    final itemCount =
-        specs.length + (hasFooter ? 1 : 0) + (hasSemanticNote ? 1 : 0);
-    final dividerIndent = theme.space.lg + 36 + theme.space.md;
-    // 结果区所有命中行共用一张卡片，行间由切片画分隔线，按视口懒加载；分页入口留在卡外。
-    return AutoLoadMore(
-      enabled: state.canLoadMore,
-      onLoadMore: _loadMore,
-      child: ListView.builder(
-        controller: _scroll,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.pageInsets(top: theme.space.xs),
-        itemCount: itemCount,
-        itemBuilder: (context, index) {
-          if (index < specs.length) {
-            final entry = state.items[index];
-            final spec = specs[index];
-            final tile = spec.material != null
-                ? _materialTile(theme, entry, spec.material!, hero: spec.hero)
-                : _recordTile(theme, entry);
-            return GroupCardSlice(
-              index: index,
-              count: specs.length,
-              dividerIndent: dividerIndent,
-              child: tile,
-            );
-          }
-          final extraIndex = index - specs.length;
-          if (hasFooter && extraIndex == 0) {
-            return state.hasMore
-                ? LoadMoreFooter(
-                    label: '加载更多结果',
-                    loading: state.loadingMore,
-                    onPressed: _loadMore,
-                  )
-                : Padding(
-                    padding: EdgeInsets.only(top: theme.space.md),
-                    child: Center(
-                      child: Text('已经到最后一条', style: theme.text.bodySmall),
-                    ),
-                  );
-          }
-          return Padding(
-            padding: EdgeInsets.only(top: theme.space.xs),
-            child: Center(
-              child: Text(
-                '按意思查找最多读取前 ${SearchService.fusionWindow} 条本地候选。',
-                style: theme.text.bodySmall,
+        );
+      },
+      itemBuilder: (context, entry, index) {
+        final spec = specs[index];
+        return spec.material != null
+            ? _materialTile(theme, entry, spec.material!, hero: spec.hero)
+            : _recordTile(theme, entry);
+      },
+      trailing: _semanticHits.isEmpty
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(top: theme.space.xs),
+              child: Center(
+                child: Text(
+                  '按意思查找最多读取前 ${SearchService.fusionWindow} 条本地候选。',
+                  style: theme.text.bodySmall,
+                ),
               ),
             ),
-          );
-        },
-      ),
+      onLoadMore: _loadMore,
     );
   }
 
