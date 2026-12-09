@@ -1,7 +1,9 @@
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_sheet.dart';
 
 /// 底部面板由 Material 的 showModalBottomSheet 承担，底色与上圆角来自
@@ -76,5 +78,26 @@ void main() {
     final sheet = tester.getRect(find.byType(BottomSheet));
     expect(sheet.top, greaterThanOrEqualTo(0));
     expect(sheet.bottom, lessThanOrEqualTo(600));
+  });
+
+  testWidgets('内容少时面板按内容取高，不铺满屏幕', (tester) async {
+    await tester.pumpWidget(
+      app(
+        title: '添加内容',
+        child: GroupCard(
+          children: [
+            GroupRow(icon: FLucideIcons.camera, title: '拍摄照片', onPress: () {}),
+            GroupRow(icon: FLucideIcons.images, title: '从相册选择', onPress: () {}),
+          ],
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开面板'));
+    await tester.pumpAndSettle();
+
+    // 默认测试画布 800×600：两行入口加标题不到半屏。分组卡片铺满剩余高度时，
+    // 面板会跟着撑到整屏，下面留一大片空白。
+    final sheet = tester.getRect(find.byType(BottomSheet));
+    expect(sheet.height, lessThan(320));
   });
 }

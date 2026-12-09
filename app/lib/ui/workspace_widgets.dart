@@ -703,7 +703,9 @@ class GroupCard extends StatelessWidget {
         decoration: _cardShell(context),
         child: ClipRSuperellipse(
           borderRadius: theme.radius.card,
-          child: Column(children: rows),
+          // 卡片只按行数取高：放进面板的 Flexible 或页面的 Column 时，
+          // 铺满剩余高度会把两行的抽屉撑到整屏，下面留一大片空白。
+          child: Column(mainAxisSize: MainAxisSize.min, children: rows),
         ),
       ),
     );
