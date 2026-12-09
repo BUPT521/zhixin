@@ -12,7 +12,6 @@ import '../application/prefetch_results.dart';
 import '../application/prefetch_service.dart';
 import '../application/search_service.dart';
 import '../application/search_index_service.dart';
-import '../domain/models/conversation.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/search.dart';
 import '../domain/models/study.dart';
@@ -20,14 +19,13 @@ import '../domain/models/material.dart';
 import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
+import 'record_actions.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
 import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 import 'zhixin_list_actions.dart';
-import 'zhixin_toast.dart';
 
 /// 记录查找的读法：页面默认走应用根里的检索服务，测试可以换一份来控制完成
 /// 顺序；与安排查找的入口保持同一种注入方式。
@@ -987,93 +985,22 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   Future<void> _changeGoal(SearchEntry entry) async {
     final conversationId = _conversationIdOf(entry);
     if (conversationId == null) return;
-    final scope = AppScope.of(context);
-    ConversationRecord? record;
-    try {
-      record = await scope.chat.discussion.byId(conversationId);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '读取这条记录的归属',
-          kind: 'records_search_goal_read',
-          kept: '这条记录没有改动',
-          next: '可以再点一次',
-        ),
-      );
-      return;
-    }
-    if (!mounted || record == null) return;
-    final choice = await showGoalChoice(
-      context,
+    await RecordActions(
+      context: context,
       goals: _goals,
-      initialGoalId: record.goalId,
-      title: '这条记录属于哪个目标',
-      note: '目标用于筛选和后续建议，已有记录保持原样。',
-    );
-    if (choice == null || !mounted) return;
-    try {
-      await scope.chat.discussion.setGoal(conversationId, choice.goalId);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '更改记录的目标',
-          kind: 'records_search_goal',
-          kept: '原来的归属没有改动',
-          next: '可以重新选择一次',
-        ),
-      );
-      return;
-    }
-    if (!mounted) return;
-    await _refreshResults();
+      onChanged: () => unawaited(_refreshResults()),
+    ).changeGoal(conversationId);
   }
 
   /// 清空一条记录；消息与作答一起删除，成功后按当前条件重查一次。
   Future<void> _clearEntry(SearchEntry entry) async {
     final conversationId = _conversationIdOf(entry);
     if (conversationId == null) return;
-    final confirmed = await confirmZhixin(
+    await RecordActions(
       context: context,
-      title: '清空这条记录',
-      content: Text(
-        '清空“${_entryTitle(entry)}”后，这条记录的消息与作答将被删除且无法恢复。'
-        '确定清空这条记录？',
-      ),
-      confirmLabel: '清空',
-      destructive: true,
-    );
-    if (!confirmed || !mounted) return;
-    try {
-      await AppScope.of(context).chat.discussion.clear(conversationId);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '清空这条记录',
-          kind: 'records_search_clear',
-          kept: '这条记录还在',
-          next: '可以再试一次',
-        ),
-      );
-      return;
-    }
-    if (!mounted) return;
-    showToast(context, '已清空这条记录');
-    await _refreshResults();
+      goals: _goals,
+      onChanged: () => unawaited(_refreshResults()),
+    ).clear(conversationId: conversationId, title: _entryTitle(entry));
   }
 
   /// 写入之后按屏幕上这份结果的条件重查第一页。

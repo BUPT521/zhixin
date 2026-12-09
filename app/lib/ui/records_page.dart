@@ -25,11 +25,11 @@ import 'live_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import 'paged_list.dart';
+import 'record_actions.dart';
 import 'question_capture_button.dart';
 import 'records_filter_sheet.dart';
 import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
@@ -669,30 +669,7 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   Future<void> _changeGoal(ConversationRecord record) async {
-    final choice = await showGoalChoice(
-      context,
-      goals: _goals,
-      initialGoalId: record.goalId,
-      title: '这条记录属于哪个目标',
-      note: '目标用于筛选和后续建议，已有记录保持原样。',
-    );
-    if (choice == null || !mounted) return;
-    try {
-      await AppScope.of(context).chat.discussion
-          .setGoal(record.id, choice.goalId);
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '更改记录的目标',
-        kind: 'records_goal',
-        kept: '原来的归属没有改动',
-        next: '可以重新选择一次',
-      );
-      showToast(context, message);
-    }
+    await RecordActions(context: context, goals: _goals).changeGoal(record.id);
   }
 
   String _recordTitle(ConversationRecord record) =>
@@ -702,34 +679,10 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 清空一条学习记录；消息与作答一起删除。
   Future<void> _clear(ConversationRecord record) async {
-    final confirmed = await confirmZhixin(
+    await RecordActions(
       context: context,
-      title: '清空这条记录',
-      content: Text(
-        '清空“${_recordTitle(record)}”后，这条记录的消息与作答将被删除且无法恢复。'
-        '确定清空这条记录？',
-      ),
-      confirmLabel: '清空',
-      destructive: true,
-    );
-    if (!confirmed || !mounted) return;
-    try {
-      await AppScope.of(context).chat.discussion.clear(record.id);
-      if (!mounted) return;
-      showToast(context, '已清空这条记录');
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '清空这条记录',
-        kind: 'records_clear',
-        kept: '这条记录还在',
-        next: '可以再试一次',
-      );
-      showToast(context, message);
-    }
+      goals: _goals,
+    ).clear(conversationId: record.id, title: _recordTitle(record));
   }
 
   String _clip(String text) {
