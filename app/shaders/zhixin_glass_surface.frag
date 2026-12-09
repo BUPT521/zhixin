@@ -99,7 +99,11 @@ float shapeDistance(vec2 position) {
 }
 
 vec2 shapeNormal(vec2 position) {
-  float e = max(uPixel * 0.5, 0.25);
+  // 取样步长要比圆弧与超椭圆弧的接缝宽：两段弧在接缝处只是值相等，切线方向相差
+  // 一小段，步长取半个物理像素时差分正好跨在接缝上，法线会突然转向光的方向，
+  // 高光的 lobe 因此在一个像素上跳到最大，圆角 45 度处出现一个白点。步长取两个
+  // 物理像素以上，差分把接缝两侧平均掉，法线连续，圆角上的高光平滑收尾。
+  float e = max(uPixel * 2.0, 0.75);
   float dx =
       shapeDistance(position + vec2(e, 0.0)) -
       shapeDistance(position - vec2(e, 0.0));

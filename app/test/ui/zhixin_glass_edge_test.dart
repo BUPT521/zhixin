@@ -1,0 +1,186 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/zhixin_glass.dart';
+
+/// 切面着色器在圆角处的连续性。
+///
+/// 页签选中滑块的圆角 12 小于短边一半，走的是超椭圆距离场：圆弧段与超椭圆弧段
+/// 在 45 度处接缝。差分步长如果小于接缝宽度，法线会跨在接缝上突然转向光的方向，
+/// 高光就在圆角处留下一个孤立的白点。这里逐像素核对两件事：圆角上不许有孤立的
+/// 亮点，顶缘的高光仍然比面亮。
+void main() {
+  /// 找孤立亮点：一个像素明显亮于它周围一圈，而周围那一圈本身并不亮。
+  List<(int, int)> isolatedBrightPixels(List<int> rgba, int width, int height) {
+    double lum(int x, int y) {
+      final index = (y * width + x) * 4;
+      return 0.2126 * rgba[index] +
+          0.7152 * rgba[index + 1] +
+          0.0722 * rgba[index + 2];
+    }
+
+    final hits = <(int, int)>[];
+    for (var y = 1; y < height - 1; y++) {
+      for (var x = 1; x < width - 1; x++) {
+        final value = lum(x, y);
+        if (value < 80) continue;
+        final ring = <double>[];
+        for (var dy = -1; dy <= 1; dy++) {
+          for (var dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            ring.add(lum(x + dx, y + dy));
+          }
+        }
+        ring.sort();
+        if (value - ring[4] > 25 && ring.last < value - 15) {
+          hits.add((x, y));
+        }
+      }
+    }
+    return hits;
+  }
+
+  /// 画一块玻璃并取回像素；[radius] 决定走超椭圆还是圆角矩形的精确解。
+  Future<({List<int> rgba, int width, int height, double face})> render(
+    WidgetTester tester, {
+    required double radius,
+    required bool light,
+    double width = 153,
+    double height = 38,
+    double dpr = 3.5,
+  }) async {
+    final background = light
+        ? const Color(0xFFF2F2F7)
+        : const Color(0xFF1C1C1E);
+    final face = light ? const Color(0xFFFAFAFC) : const Color(0xFF3C3C3E);
+    final physicalWidth = (200 * dpr).round();
+    final physicalHeight = (90 * dpr).round();
+    tester.view.physicalSize = Size(
+      physicalWidth.toDouble(),
+      physicalHeight.toDouble(),
+    );
+    tester.view.devicePixelRatio = dpr;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final borderRadius = BorderRadius.all(Radius.circular(radius));
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: RepaintBoundary(
+          key: key,
+          child: ColoredBox(
+            color: background,
+            child: Center(
+              child: SizedBox(
+                width: width,
+                height: height,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: ClipRSuperellipse(
+                        borderRadius: borderRadius,
+                        child: ColoredBox(color: face),
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: ZhixinGlassChromePainter(
+                          borderRadius: borderRadius,
+                          textDirection: TextDirection.ltr,
+                          light: light,
+                          reduceTransparency: false,
+                          solidBorderColor: const Color(0xFF3A3A3C),
+                          pixelRatio: dpr,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final rgba = await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: dpr);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    });
+    return (
+      rgba: rgba!.toList(growable: false),
+      width: physicalWidth,
+      height: physicalHeight,
+      face:
+          0.2126 * (face.r * 255) +
+          0.7152 * (face.g * 255) +
+          0.0722 * (face.b * 255),
+    );
+  }
+
+  testWidgets('超椭圆圆角上没有孤立的高光点', (tester) async {
+    await ZhixinGlassSurface.load();
+    expect(ZhixinGlassSurface.available, isTrue);
+
+    for (final light in [false, true]) {
+      final painted = await render(tester, radius: 12, light: light);
+      final hits = isolatedBrightPixels(
+        painted.rgba,
+        painted.width,
+        painted.height,
+      );
+      expect(
+        hits,
+        isEmpty,
+        reason: '圆角处的法线应在接缝上连续；${light ? '浅色' : '深色'}下在 $hits 处出现孤立亮点',
+      );
+    }
+  });
+
+  testWidgets('顶缘高光仍然比玻璃面亮', (tester) async {
+    await ZhixinGlassSurface.load();
+    expect(ZhixinGlassSurface.available, isTrue);
+
+    final painted = await render(tester, radius: 12, light: false);
+    final width = painted.width;
+    final height = painted.height;
+    final centerX = width ~/ 2;
+    final top = ((height - 38 * 3.5) / 2).round();
+
+    double lum(int x, int y) {
+      final index = (y * width + x) * 4;
+      return 0.2126 * painted.rgba[index] +
+          0.7152 * painted.rgba[index + 1] +
+          0.0722 * painted.rgba[index + 2];
+    }
+
+    var topEdge = 0.0;
+    for (var y = top; y <= top + 6; y++) {
+      final value = lum(centerX, y);
+      if (value > topEdge) topEdge = value;
+    }
+    expect(topEdge, greaterThan(painted.face + 20), reason: '顶缘应有一道加色高光');
+  });
+
+  testWidgets('胶囊走圆角矩形的精确解，也不留孤立亮点', (tester) async {
+    await ZhixinGlassSurface.load();
+    expect(ZhixinGlassSurface.available, isTrue);
+
+    final painted = await render(tester, radius: 999, light: false);
+    final hits = isolatedBrightPixels(
+      painted.rgba,
+      painted.width,
+      painted.height,
+    );
+    expect(hits, isEmpty, reason: '胶囊边上出现孤立亮点：$hits');
+  });
+}
