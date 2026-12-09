@@ -64,6 +64,33 @@ float sdOctant(vec2 octant, float degree, float axis, float span,
   return sdSuperellipseArc(octant / max(axis, 1e-4), degree) * axis;
 }
 
+// 形状是否走超椭圆距离场：圆角等于短边一半（胶囊、圆）时改走圆角矩形的精确解。
+bool usesRoundedSuperellipse() {
+  float limit = min(uSize.x, uSize.y) * 0.5;
+  float radius = clamp(uRadius, 0.0, limit);
+  return radius > 1e-4 && radius < limit - 1e-3;
+}
+
+// 接缝一侧那一套八分之一参数给出的距离，两套各算一次时用。
+float octantField(vec2 position, bool topOctant) {
+  vec2 local = abs(position);
+  float c = uRseSemiAxisAndRadii.x - uRseSemiAxisAndRadii.y;
+  if (topOctant) {
+    return sdOctant(local + vec2(0.0, c), uRseDegreeAndSpans.x,
+        uRseSemiAxisAndRadii.x, uRseDegreeAndSpans.z,
+        uRseCircleCenters.xy, uRseSemiAxisAndRadii.z);
+  }
+  return sdOctant(vec2(local.y, max(local.x - c, 0.0)), uRseDegreeAndSpans.y,
+      uRseSemiAxisAndRadii.y, uRseDegreeAndSpans.w,
+      uRseCircleCenters.zw, uRseSemiAxisAndRadii.w);
+}
+
+// 45 度接缝到当前位置的有符号距离，0 就是接缝本身。
+float seamOffset(vec2 position) {
+  vec2 local = abs(position);
+  return local.x - local.y - (uRseSemiAxisAndRadii.x - uRseSemiAxisAndRadii.y);
+}
+
 // Flutter 的超椭圆（Impeller 的对称 SDF）：每个八分之一由一段以对角线为心的
 // 圆弧和一段朝边中点的超椭圆弧拼成，参数由 Dart 侧算好传进来。
 //
@@ -72,25 +99,11 @@ float sdOctant(vec2 octant, float degree, float axis, float span,
 // 会先亮一下再消失，四个圆角各留下一个白点。接缝两侧各留一个逻辑像素，把两套
 // 距离线性过渡；过渡只在贴着边的那一圈做，形状内部仍用各自的一套。
 float sdRoundedSuperellipse(vec2 p, vec2 halfSize, float radius) {
-  vec2 local = abs(p);
-  float c = uRseSemiAxisAndRadii.x - uRseSemiAxisAndRadii.y;
-  float seam = local.x - local.y - c;
+  float seam = seamOffset(p);
   bool onTopOctant = seam < 0.0;
-  float distance = onTopOctant
-      ? sdOctant(local + vec2(0.0, c), uRseDegreeAndSpans.x,
-          uRseSemiAxisAndRadii.x, uRseDegreeAndSpans.z,
-          uRseCircleCenters.xy, uRseSemiAxisAndRadii.z)
-      : sdOctant(local.yx - vec2(0.0, c), uRseDegreeAndSpans.y,
-          uRseSemiAxisAndRadii.y, uRseDegreeAndSpans.w,
-          uRseCircleCenters.zw, uRseSemiAxisAndRadii.w);
+  float distance = octantField(p, onTopOctant);
   if (abs(seam) > 1.0 || abs(distance) > 8.0) return distance;
-  float other = onTopOctant
-      ? sdOctant(local.yx - vec2(0.0, c), uRseDegreeAndSpans.y,
-          uRseSemiAxisAndRadii.y, uRseDegreeAndSpans.w,
-          uRseCircleCenters.zw, uRseSemiAxisAndRadii.w)
-      : sdOctant(local + vec2(0.0, c), uRseDegreeAndSpans.x,
-          uRseSemiAxisAndRadii.x, uRseDegreeAndSpans.z,
-          uRseCircleCenters.xy, uRseSemiAxisAndRadii.z);
+  float other = octantField(p, !onTopOctant);
   float t = smoothstep(-1.0, 1.0, seam);
   return onTopOctant ? mix(distance, other, t) : mix(other, distance, t);
 }
@@ -100,27 +113,53 @@ float shapeDistance(vec2 position) {
   float radius = clamp(uRadius, 0.0, min(halfSize.x, halfSize.y));
   // 圆角等于短边一半就是胶囊或圆，圆角矩形求距离是精确的；超椭圆那套参数在
   // 这个退化情形下算不出圆弧，会画出断断续续的边。
-  if (radius <= 1e-4 || radius >= min(halfSize.x, halfSize.y) - 1e-3) {
+  if (!usesRoundedSuperellipse()) {
     return sdRoundedBox(position, halfSize, radius);
   }
   return sdRoundedSuperellipse(position, halfSize, radius);
 }
 
-vec2 shapeNormal(vec2 position) {
+// 一个场在四个方向上的中心差分，取到单位法线。
+vec2 unitGradient(float right, float left, float down, float up) {
+  vec2 n = vec2(right - left, down - up);
+  float len = length(n);
+  return len > 0.0001 ? n / len : vec2(0.0, -1.0);
+}
+
+vec2 shapeGradient(vec2 position, float e) {
+  vec2 dx = vec2(e, 0.0);
+  vec2 dy = vec2(0.0, e);
+  return unitGradient(shapeDistance(position + dx),
+      shapeDistance(position - dx), shapeDistance(position + dy),
+      shapeDistance(position - dy));
+}
+
+vec2 octantGradient(vec2 position, float e, bool topOctant) {
+  vec2 dx = vec2(e, 0.0);
+  vec2 dy = vec2(0.0, e);
+  return unitGradient(octantField(position + dx, topOctant),
+      octantField(position - dx, topOctant),
+      octantField(position + dy, topOctant),
+      octantField(position - dy, topOctant));
+}
+
+vec2 shapeNormal(vec2 position, float distance) {
   // 取样步长要比圆弧与超椭圆弧的接缝宽：两段弧在接缝处只是值相等，切线方向相差
   // 一小段，步长取半个物理像素时差分正好跨在接缝上，法线会突然转向光的方向，
   // 高光的 lobe 因此在一个像素上跳到最大，圆角 45 度处出现一个白点。步长取两个
   // 物理像素以上，差分把接缝两侧平均掉，法线连续，圆角上的高光平滑收尾。
   float e = max(uPixel * 2.0, 0.75);
-  float dx =
-      shapeDistance(position + vec2(e, 0.0)) -
-      shapeDistance(position - vec2(e, 0.0));
-  float dy =
-      shapeDistance(position + vec2(0.0, e)) -
-      shapeDistance(position - vec2(0.0, e));
-  vec2 n = vec2(dx, dy);
-  float len = length(n);
-  return len > 0.0001 ? n / len : vec2(0.0, -1.0);
+  float seam = seamOffset(position);
+  if (usesRoundedSuperellipse() && abs(seam) <= 1.0 && abs(distance) <= 8.0) {
+    // 直接差分混合后的距离会多出一项沿接缝的梯度，法线被拽向接缝（实测 45 度
+    // 处只有 30 度），圆角上的高光因此拱起一个包。这一圈里两套参数各求一次
+    // 法线，再按同一个权重混合，法线沿圆角连续转过去。
+    vec2 topNormal = octantGradient(position, e, true);
+    vec2 sideNormal = octantGradient(position, e, false);
+    float t = smoothstep(-1.0, 1.0, seam);
+    return normalize(mix(topNormal, sideNormal, t));
+  }
+  return shapeGradient(position, e);
 }
 
 void main() {
@@ -130,7 +169,7 @@ void main() {
   float outwardPx = distance / uPixel;
   float inside = clamp(0.5 - outwardPx, 0.0, 1.0);
 
-  vec2 normal = shapeNormal(position);
+  vec2 normal = shapeNormal(position, distance);
   vec2 lightDir = normalize(uLight + vec2(0.00001));
   float facing = dot(normal, -lightDir);
   float tangency = abs(dot(normal, vec2(-lightDir.y, lightDir.x)));
