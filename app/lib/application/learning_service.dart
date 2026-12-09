@@ -84,6 +84,55 @@ class HelpResult {
   List<Notice> get notices => outcome.notices;
 }
 
+/// 记录页的筛选：目标归属与作答状态。
+///
+/// 与安排页的 `PlanFilter` 同一种写法：条件收成一个不可变值对象，页面只保存一份，
+/// 读取、筛选面板与空态都从它取；两个条件同时变化时也只触发一次重读。
+class RecordsFilter {
+  const RecordsFilter({
+    this.goalId,
+    this.unassignedOnly = false,
+    this.answerStatus,
+  });
+
+  /// 没有筛选。
+  static const none = RecordsFilter();
+
+  /// 目标筛选；为空表示全部目标，[unassignedOnly] 为真时表示无归属。
+  final String? goalId;
+  final bool unassignedOnly;
+
+  /// 作答状态筛选：`wrong`、`unjudged`、`correct`、`open`；为空表示全部记录。
+  final String? answerStatus;
+
+  bool get isActive => goalId != null || unassignedOnly || answerStatus != null;
+
+  /// 换目标归属，其余条件不变。
+  RecordsFilter withGoal({String? goalId, bool unassigned = false}) =>
+      RecordsFilter(
+        goalId: unassigned ? null : goalId,
+        unassignedOnly: unassigned,
+        answerStatus: answerStatus,
+      );
+
+  /// 换作答状态，其余条件不变。
+  RecordsFilter withAnswer(String? status) => RecordsFilter(
+    goalId: goalId,
+    unassignedOnly: unassignedOnly,
+    answerStatus: status,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is RecordsFilter &&
+      other.goalId == goalId &&
+      other.unassignedOnly == unassignedOnly &&
+      other.answerStatus == answerStatus;
+
+  @override
+  int get hashCode => Object.hash(goalId, unassignedOnly, answerStatus);
+}
+
 /// 记录页的一屏：目标、这一页记录与每题最近一次尝试的判断。
 class RecordsView {
   const RecordsView({
@@ -217,18 +266,11 @@ class LearningService {
 
   /// 跟随写入更新的记录一屏；筛选与分页条件都进读取闭包。
   Stream<RecordsView> watchRecords({
-    String? goalId,
-    bool unassignedOnly = false,
-    String? answerStatus,
+    RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
   }) => runtime.watch(
     tables: ScreenTables.records,
-    read: () => recordsView(
-      goalId: goalId,
-      unassignedOnly: unassignedOnly,
-      answerStatus: answerStatus,
-      limit: limit,
-    ),
+    read: () => recordsView(filter: filter, limit: limit),
   );
 
   /// 读一屏记录：目标列表与这一页记录同时发出，再补每题的判断。
@@ -236,18 +278,16 @@ class LearningService {
   /// [after] 是上一页最后一条记录的 `(updated_at, id)`，按游标继续读，写入与
   /// 翻页并发时不会跳行。
   Future<RecordsView> recordsView({
-    String? goalId,
-    bool unassignedOnly = false,
-    String? answerStatus,
+    RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
     ({String updatedAt, String id})? after,
   }) async {
     final (goals, records) = await (
       tasks.goals(),
       conversations.list(
-        goalId: unassignedOnly ? null : goalId,
-        unassignedOnly: unassignedOnly,
-        answerStatus: answerStatus,
+        goalId: filter.unassignedOnly ? null : filter.goalId,
+        unassignedOnly: filter.unassignedOnly,
+        answerStatus: filter.answerStatus,
         limit: limit,
         after: after,
       ),

@@ -100,9 +100,8 @@ class _RecordsPageState extends State<RecordsPage>
   /// 一次读这么多条记录与对应的题目；再多由列表底部的入口继续读。
   static const _pageSize = 30;
 
-  String? _answerFilter;
-  String? _goalFilter;
-  bool _unassignedOnly = false;
+  /// 目标归属与作答状态；筛选面板与列表读的是同一份条件。
+  RecordsFilter _filter = RecordsFilter.none;
   RecordsTab _tab = RecordsTab.learning;
 
   /// 进过的页签常驻：切回来不再重建，也不重新读取，滚动位置一并保住。
@@ -203,12 +202,8 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 当前筛选与分页条件对应的第一页读法。
   Stream<RecordsView> _createStream() {
-    return AppScope.of(context).chat.learning.watchRecords(
-      goalId: _goalFilter,
-      unassignedOnly: _unassignedOnly,
-      answerStatus: _answerFilter,
-      limit: _pageSize,
-    );
+    return AppScope.of(context).chat.learning
+        .watchRecords(filter: _filter, limit: _pageSize);
   }
 
   /// 重新订阅第一页：筛选变化与读取失败后的重试都走这里。
@@ -249,13 +244,8 @@ class _RecordsPageState extends State<RecordsPage>
     // 续读页从第一页最后一条之后继续，按 (updated_at, id) 游标，不按行号偏移。
     final after = _cursorAfter(firstPage.last);
     try {
-      final page = await AppScope.of(context).chat.learning.recordsView(
-        goalId: _goalFilter,
-        unassignedOnly: _unassignedOnly,
-        answerStatus: _answerFilter,
-        limit: count,
-        after: after,
-      );
+      final page = await AppScope.of(context).chat.learning
+          .recordsView(filter: _filter, limit: count, after: after);
       if (!mounted || request != _olderRequest) return;
       setState(() {
         _older = PagedResult<ConversationRecord>(
@@ -390,13 +380,8 @@ class _RecordsPageState extends State<RecordsPage>
     final after = _cursorAfter(loaded.last);
     setState(() => _loadingMore = true);
     try {
-      final page = await AppScope.of(context).chat.learning.recordsView(
-        goalId: _goalFilter,
-        unassignedOnly: _unassignedOnly,
-        answerStatus: _answerFilter,
-        limit: _pageSize,
-        after: after,
-      );
+      final page = await AppScope.of(context).chat.learning
+          .recordsView(filter: _filter, limit: _pageSize, after: after);
       if (!mounted) return;
       if (request != _olderRequest) {
         // 期间第一页被写入触发了续读页重读，这一页的结果已经过时。
@@ -509,19 +494,12 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  bool get _filtered =>
-      _goalFilter != null || _unassignedOnly || _answerFilter != null;
+  bool get _filtered => _filter.isActive;
 
-  void _setGoalFilter({String? goalId, bool unassigned = false}) {
-    setState(() {
-      _goalFilter = unassigned ? null : goalId;
-      _unassignedOnly = unassigned;
-    });
-    _reload();
-  }
-
-  void _setAnswerFilter(String? status) {
-    setState(() => _answerFilter = status);
+  /// 应用一份新的筛选；条件没变时不动，变了按新条件换一次订阅。
+  void _applyFilter(RecordsFilter next) {
+    if (next == _filter) return;
+    _filter = next;
     _reload();
   }
 
@@ -530,29 +508,14 @@ class _RecordsPageState extends State<RecordsPage>
     return showRecordsFilterSheet(
       context,
       goals: _goals,
-      answerFilter: _answerFilter,
-      goalId: _goalFilter,
-      unassignedOnly: _unassignedOnly,
-      onAnswerSelected: (status) {
-        if (status == _answerFilter) return;
-        _setAnswerFilter(status);
-      },
-      onGoalSelected: (choice) {
-        if (choice.goalId == _goalFilter &&
-            choice.unassigned == _unassignedOnly) {
-          return;
-        }
-        _setGoalFilter(goalId: choice.goalId, unassigned: choice.unassigned);
-      },
-      onCleared: () {
-        if (!_filtered) return;
-        setState(() {
-          _goalFilter = null;
-          _unassignedOnly = false;
-          _answerFilter = null;
-        });
-        _reload();
-      },
+      answerFilter: _filter.answerStatus,
+      goalId: _filter.goalId,
+      unassignedOnly: _filter.unassignedOnly,
+      onAnswerSelected: (status) => _applyFilter(_filter.withAnswer(status)),
+      onGoalSelected: (choice) => _applyFilter(
+        _filter.withGoal(goalId: choice.goalId, unassigned: choice.unassigned),
+      ),
+      onCleared: () => _applyFilter(RecordsFilter.none),
     );
   }
 
@@ -596,12 +559,7 @@ class _RecordsPageState extends State<RecordsPage>
                     ),
                   Expanded(
                     child: FadeIn(
-                      trigger: (
-                        loading,
-                        _goalFilter,
-                        _unassignedOnly,
-                        _answerFilter,
-                      ),
+                      trigger: (loading, _filter),
                       playOnInit: false,
                       child: loading
                           // 首读用与记录卡片同高的静态骨架，读完原位替换并淡入。
@@ -636,14 +594,8 @@ class _RecordsPageState extends State<RecordsPage>
                                     ? forui.FButton(
                                         variant: forui.FButtonVariant.outline,
                                         mainAxisSize: MainAxisSize.min,
-                                        onPress: () {
-                                          setState(() {
-                                            _goalFilter = null;
-                                            _unassignedOnly = false;
-                                            _answerFilter = null;
-                                          });
-                                          _reload();
-                                        },
+                                        onPress: () =>
+                                            _applyFilter(RecordsFilter.none),
                                         child: const Text('清除筛选'),
                                       )
                                     : forui.FButton(
