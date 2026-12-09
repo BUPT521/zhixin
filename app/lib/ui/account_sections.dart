@@ -107,7 +107,7 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     // 同意状态没有写进设备文件时（本机模式）不提供登录入口：登录会把内容发到
     // 服务端，先要把用户须知与隐私政策同意回来。
-    if (!AppScope.of(context).networkAllowed) return _localModeOnly(context);
+    if (!NetworkAllowedScope.of(context)) return _localModeOnly(context);
     return [
       SectionHeading(
         title: _showReset ? '找回密码' : '登录或注册',

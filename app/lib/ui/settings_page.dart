@@ -255,7 +255,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 按下之后、请求发出之前撤销同意或者界面状态变化。
   Future<void> _checkUpdates() async {
     if (_checkingUpdates) return;
-    if (!AppScope.of(context).networkAllowed) {
+    if (!NetworkAllowedScope.of(context)) {
       _report(SettingsArea.updates, '同意用户须知之后才能检查更新', failed: true);
       return;
     }
@@ -382,7 +382,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _content(BuildContext context, SettingsView? settings) {
     final theme = context.zhixin;
     // 未同意用户须知时应用不联网，更新检查的入口一并停用（02 第 3.1 节）。
-    final networkAllowed = AppScope.of(context).networkAllowed;
+    final networkAllowed = NetworkAllowedScope.of(context);
     // 首读失败时按默认值显示，原因写在页面顶部的就地说明里。
     final cutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
     final systemCamera = settings?.useSystemCamera ?? false;
@@ -569,7 +569,7 @@ class _SettingsPageState extends State<SettingsPage> {
           GroupRow(
             icon: FLucideIcons.shieldCheck,
             title: '用户须知与隐私政策',
-            subtitle: AppScope.of(context).networkAllowed
+            subtitle: NetworkAllowedScope.of(context)
                 ? '已同意当前版本；登录、云同步与自动检查更新可用。'
                 : '现在只在本机使用；同意之后恢复匿名上报、更新检查与登录。',
             onPress: () => openUserTerms(context),

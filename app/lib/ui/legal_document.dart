@@ -84,7 +84,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final canAgree = widget.allowAgree && !AppScope.of(context).networkAllowed;
+    final canAgree = widget.allowAgree && !NetworkAllowedScope.of(context);
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: ZhixinHeader(title: Text(widget.title), showBack: true),

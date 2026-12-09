@@ -333,22 +333,18 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
   }
 
   Widget _content({required bool allowNetwork}) {
+    final child = NetworkAllowedScope(
+      allowed: allowNetwork,
+      child: widget.child,
+    );
     // 首次启动引导不读数据库：先把引导显示出来，首屏数据在后台继续装配，
     // 引导结束之后再把首页守到就绪状态上。
     if (!widget.waitForData) {
-      return _AppScopeData(
-        state: this,
-        networkAllowed: allowNetwork,
-        child: widget.child,
-      );
+      return _AppScopeData(state: this, child: child);
     }
     if (_initDone) {
       if (_initError case final error?) return _failure(error, _initStack);
-      return _AppScopeData(
-        state: this,
-        networkAllowed: allowNetwork,
-        child: widget.child,
-      );
+      return _AppScopeData(state: this, child: child);
     }
     return FutureBuilder<void>(
       future: ready,
@@ -357,11 +353,7 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
           return _failure(snapshot.error!, snapshot.stackTrace);
         }
         if (snapshot.connectionState == ConnectionState.done) {
-          return _AppScopeData(
-            state: this,
-            networkAllowed: allowNetwork,
-            child: widget.child,
-          );
+          return _AppScopeData(state: this, child: child);
         }
         // 首屏数据还没到位、页面上没有版面可以摆骨架：停在与原生启动图同一幅
         // 画面上（同一块底色加同一株幼苗），不转圈。启动、登录之后换到账号空间、
@@ -391,21 +383,39 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
 }
 
 class _AppScopeData extends InheritedWidget {
-  const _AppScopeData({
-    required this.state,
-    required this.networkAllowed,
-    required super.child,
-  });
+  const _AppScopeData({required this.state, required super.child});
 
   final AppScopeState state;
 
-  /// 联网开关的当前值；变化时依赖应用作用域的页面重画，例如本机模式下账号页
-  /// 换成同意入口、同意之后换回登录卡。
-  final bool networkAllowed;
+  @override
+  bool updateShouldNotify(_AppScopeData oldWidget) => oldWidget.state != state;
+}
+
+/// 联网开关的当前值：同意用户须知之后才打开。
+///
+/// 单独一层，不放在 [AppScope] 上。同意那一刻开关从假变真，如果挂在应用作用域上，
+/// 凡是读过作用域的页面都会重建——引导页正在关同意对话框，整页（含登录表单）重建
+/// 就压在这段退场动画上。只有真正读这项开关的入口（账号页、设置页、须知页）依赖
+/// 这一层，其余页面在同意时不动。
+class NetworkAllowedScope extends InheritedWidget {
+  const NetworkAllowedScope({
+    super.key,
+    required this.allowed,
+    required super.child,
+  });
+
+  final bool allowed;
+
+  /// 读当前值并登记依赖；没有这层（测试装配）时按可用处理。
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<NetworkAllowedScope>()
+          ?.allowed ??
+      true;
 
   @override
-  bool updateShouldNotify(_AppScopeData oldWidget) =>
-      oldWidget.state != state || oldWidget.networkAllowed != networkAllowed;
+  bool updateShouldNotify(NetworkAllowedScope oldWidget) =>
+      oldWidget.allowed != allowed;
 }
 
 /// 测试装配入口：库连接、独占写入区与仓库只在这里露出。

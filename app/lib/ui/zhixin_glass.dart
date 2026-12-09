@@ -211,6 +211,21 @@ class ZhixinGlass {
   static final Map<(bool, int), ImageFilter> _faceFilters = {};
   static final Map<int, ImageFilter> _blurFilters = {};
 
+  /// 对话框遮罩用的滤镜：只把背景压暗，不做背景模糊。
+  ///
+  /// forui 的默认遮罩是“整屏高斯模糊加染色”，而且滤镜按动画进度逐帧重建：打开与
+  /// 关闭的那 150 毫秒里每帧都要把整屏重新采样一遍，模糊核也每帧新算一个，遮罩
+  /// 下面又常有底栏这类自己做背板采样的玻璃，关闭时会掉帧。这里只保留染色，遮罩
+  /// 仍然随动画淡入淡出，成本降为一次全屏纯色合成。
+  static ImageFilter dialogBarrierFilter(
+    BuildContext context,
+    double animation,
+  ) {
+    final barrier = forui.FTheme.of(context).colors.barrier;
+    final color = Color.lerp(Colors.transparent, barrier, animation) ?? barrier;
+    return ColorFilter.mode(color, BlendMode.srcOver);
+  }
+
   /// 控制层的面层滤镜：先按短边毛玻璃，再按 [faceTransfer] 换算颜色。
   ///
   /// 每个 (外观, 毛玻璃档位) 只建一次，滚动与重绘期间不再新建。
