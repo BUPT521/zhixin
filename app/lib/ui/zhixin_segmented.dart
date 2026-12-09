@@ -14,7 +14,8 @@ import 'zhixin_glass.dart';
 /// 阻尼弹簧落位，横向拖动时滑块微幅浮起并伴随速度拉伸、连续跟手与边缘
 /// 橡皮筋回弹，文字与图标色值随滑块距离连续插值。窄屏或放大文字时退回
 /// 按内容宽度横向滚动排布。整条与按钮、输入框同高 [ZhixinSpace.controlHeight]；
-/// 每一项按下去时放大几个百分点，松开或切换之后回位，当前项再按没有动作。
+/// 手指一按选中滑块就与底栏一样浮起，按到的那一项收缩几个百分点，松开或切换
+/// 之后回位，当前项再按没有动作。
 class ZhixinSegmented<T> extends StatefulWidget {
   const ZhixinSegmented({
     super.key,
@@ -134,70 +135,79 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                     _slider.position,
                     _slider.lift,
                   ]);
-                  return GestureDetector(
+                  return Listener(
                     behavior: HitTestBehavior.translucent,
-                    onHorizontalDragStart: count > 1
-                        ? (d) => _slider.handleDragStart(d, trackWidth)
-                        : null,
-                    onHorizontalDragUpdate: count > 1
-                        ? (d) => _slider.handleDragUpdate(d, trackWidth)
-                        : null,
-                    onHorizontalDragEnd: count > 1
-                        ? (d) => _slider.handleDragEnd(d, trackWidth)
-                        : null,
-                    onHorizontalDragCancel: count > 1
-                        ? _slider.handleDragCancel
-                        : null,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: AnimatedBuilder(
-                              animation: anim,
-                              builder: (context, _) {
-                                final pos = _slider.position.value;
-                                final lift = Curves.easeOutCubic.transform(
-                                  _slider.lift.value,
-                                );
-                                final logicalX = pos * slotW;
-                                final dx = isRtl
-                                    ? (trackWidth - slotW - logicalX)
-                                    : logicalX;
-                                final stretchAmt =
-                                    _slider.stretch.abs() * 0.05 * lift;
-                                final scaleX = 1.0 + 0.04 * lift + stretchAmt;
-                                final scaleY =
-                                    1.0 + 0.06 * lift - stretchAmt * 0.45;
-                                return Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Transform.translate(
-                                    offset: Offset(dx, 0),
-                                    child: Transform.scale(
-                                      scaleX: scaleX,
-                                      scaleY: scaleY,
-                                      child: SizedBox(
-                                        width: slotW,
-                                        height: double.infinity,
-                                        child: RepaintBoundary(
-                                          child: _LiquidSegmentedThumb(
-                                            theme: theme,
-                                            light: light,
-                                            reduceTransparency:
-                                                reduceTransparency,
-                                            lift: lift,
+                    // 手指一按就抬起选中滑块，与底部四栏同一套物理：不必等横向
+                    // 拖动识别，按下去胶囊先浮起，松手落回原大小。
+                    onPointerDown: (_) => _slider.press(true),
+                    onPointerUp: (_) => _slider.press(false),
+                    onPointerCancel: (_) => _slider.press(false),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onHorizontalDragStart: count > 1
+                          ? (d) => _slider.handleDragStart(d, trackWidth)
+                          : null,
+                      onHorizontalDragUpdate: count > 1
+                          ? (d) => _slider.handleDragUpdate(d, trackWidth)
+                          : null,
+                      onHorizontalDragEnd: count > 1
+                          ? (d) => _slider.handleDragEnd(d, trackWidth)
+                          : null,
+                      onHorizontalDragCancel: count > 1
+                          ? _slider.handleDragCancel
+                          : null,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: AnimatedBuilder(
+                                animation: anim,
+                                builder: (context, _) {
+                                  final pos = _slider.position.value;
+                                  final lift = Curves.easeOutCubic.transform(
+                                    _slider.lift.value,
+                                  );
+                                  final logicalX = pos * slotW;
+                                  final dx = isRtl
+                                      ? (trackWidth - slotW - logicalX)
+                                      : logicalX;
+                                  final stretchAmt =
+                                      _slider.stretch.abs() * 0.05 * lift;
+                                  final scaleX = 1.0 + 0.04 * lift + stretchAmt;
+                                  final scaleY =
+                                      1.0 + 0.06 * lift - stretchAmt * 0.45;
+                                  return Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Transform.translate(
+                                      offset: Offset(dx, 0),
+                                      child: Transform.scale(
+                                        scaleX: scaleX,
+                                        scaleY: scaleY,
+                                        child: SizedBox(
+                                          width: slotW,
+                                          height: double.infinity,
+                                          child: RepaintBoundary(
+                                            child: _LiquidSegmentedThumb(
+                                              theme: theme,
+                                              light: light,
+                                              reduceTransparency:
+                                                  reduceTransparency,
+                                              lift: lift,
+                                              sampled: _slider.dragging,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                );
-                              },
+                                  );
+                                },
+                              ),
                             ),
                           ),
-                        ),
-                        row,
-                      ],
+                          row,
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -414,12 +424,17 @@ class _LiquidSegmentedThumb extends StatelessWidget {
     required this.light,
     required this.reduceTransparency,
     required this.lift,
+    required this.sampled,
   });
 
   final ZhixinTheme theme;
   final bool light;
   final bool reduceTransparency;
   final double lift;
+
+  /// 是否改用真实背景采样：只有拖动时用，按下时保持轨道底色换算出来的面层，
+  /// 不为一枚滑块多开一次离屏采样。
+  final bool sampled;
 
   @override
   Widget build(BuildContext context) {
@@ -434,7 +449,6 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       );
     }
 
-    final lifted = lift > 0.001;
     final strength = lerpDouble(0.85, 1.2, lift)!;
     final chrome = ZhixinGlassChromePainter(
       borderRadius: radius,
@@ -446,9 +460,9 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       pixelRatio: MediaQuery.devicePixelRatioOf(context),
     );
 
-    // 静息时下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样一次
-    // 背景；拖动时才换成真实背景采样，滑块滑过别的标签时才会透出它们。
-    final face = lifted
+    // 静息与按下时下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样
+    // 一次背景；拖动时才换成真实背景采样，滑块滑过别的标签时才会透出它们。
+    final face = sampled
         ? ZhixinGlass.backdropFilter(
             context,
             filter: ZhixinGlass.filterFor(light: light, shortSide: 36),

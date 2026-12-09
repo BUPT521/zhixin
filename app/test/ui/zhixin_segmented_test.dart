@@ -213,8 +213,8 @@ void main() {
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
 
-    // 按在未选中的一项上：只有这一项的内容收缩，轨道高度、选中滑块的位置
-    // 都保持不变；连续跟手模式由物理弹簧控制器驱动，不再使用 AnimatedAlign。
+    // 按在未选中的一项上：这一项的内容收缩；选中滑块与底部四栏同一套物理，
+    // 一按就浮起（尺寸放大、投影拉开），位置与整条轨道都不动，也不改用背景采样。
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('目标')),
     );
@@ -222,7 +222,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 320));
     expect(_scaleOf(tester, find.text('目标')), closeTo(0.95, 0.001));
     expect(tester.getRect(track.first), before);
-    expect(tester.getRect(thumb.first), thumbBefore);
+    final pressedThumb = tester.getRect(thumb.first);
+    expect(pressedThumb.center.dx, closeTo(thumbBefore.center.dx, 0.5));
+    expect(pressedThumb.width, greaterThan(thumbBefore.width + 1));
     expect(
       find.descendant(
         of: find.byType(ZhixinSegmented<String>),
@@ -236,10 +238,12 @@ void main() {
         matching: find.byType(BackdropFilter),
       ),
       findsNothing,
+      reason: '按下只浮起滑块，不开离屏采样；采样留给拖动',
     );
     await gesture.up();
     await tester.pumpAndSettle();
     expect(tester.getRect(track.first), before);
+    expect(tester.getSize(thumb.first), thumbBefore.size);
   });
 
   testWidgets('安排页四个页签在手机宽度下等分整行，选中底色只落在当前项', (tester) async {
