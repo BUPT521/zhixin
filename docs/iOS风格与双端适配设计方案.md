@@ -61,7 +61,7 @@
 - **视觉材质**：采用 iOS 经典半透明毛玻璃（`ClipRect` + `BackdropFilter(sigmaX: 20, sigmaY: 20)` + 高透底色：浅色约 `0.82` 不透明度，深色约 `0.78` 不透明度），顶部配 `0.5pt` 发丝分隔线。当 `context.reduceTransparency` 为真时自动退回实色，兼顾性能与可读性；不过 Flutter 未暴露 iOS 系统的“降低透明度”开关，所以 `app/lib/ui/motion.dart` 当前仅以“减少动态效果或高对比度（`MediaQuery.highContrastOf`）”作为兜底判断，真实读取 `UIAccessibility.isReduceTransparencyEnabled` 标记为待修，留待 D3-1 补齐 iOS 平台通道。
 - **底部安全区**：正确吃进 `MediaQuery.paddingOf(context).bottom`，贴合 iPhone Home Indicator 与 Android 手势导航条。
 - **选中动效与触觉**：图标切换带轻微弹簧微弹（`0.92 → 1.0`）与色彩平滑过渡，切换触发 `ZhixinHaptics.selection()`。
-- **双端手势分流**：在 iOS 平台（`TargetPlatform.iOS`），关闭首页主内容区的左右横滑切底栏（`onSwipe: null`），避免与 iOS 左边缘右滑返回及后续列表行 Swipe Actions 冲突；Android 保持现有横滑切栏体验。
+- **双端手势分流**：底栏四栏按底栏的点按与拖动切换，主页面的 `TabSlideStack` 不传 `onSwipe`，页面区域的横拖留给内容与列表行自己的左右滑快捷动作；iOS 左边缘右滑返回照旧，两端口径一致。整个应用里仍接这一层横滑的只有首次启动引导的三步。
 
 ### 2.4 iOS 风格毛玻璃卡片 Sheet
 升级 `app/lib/ui/zhixin_sheet.dart`：

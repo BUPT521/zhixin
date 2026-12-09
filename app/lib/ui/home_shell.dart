@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../app_scope.dart';
 import '../application/active_report_service.dart';
@@ -29,8 +27,9 @@ import 'zhixin_sheet.dart';
 /// 入口都收在“我的”里。
 ///
 /// 四栏常驻，不按数据版本换 key：返回详情之后由打开它的栏目自己重读数据，
-/// 其他栏目的筛选、输入与滚动位置不跟着重建。点底栏切栏，也可以在页面区域
-/// 左右划动切到相邻的一栏；划到两头的栏再往外划不换栏。
+/// 其他栏目的筛选、输入与滚动位置不跟着重建。切栏只走底栏的点按与拖动，
+/// 页面区域不接左右划动：列表行有自己的左右滑快捷动作，页面先接走横拖会让
+/// 行跟着偏移，切栏也常常切不成。
 ///
 /// 首页先读；首读完成之后（最迟 [preloadDelay]）放行其余三栏在后台订阅，第一次
 /// 切过去直接是内容，不再在切栏动画里看一段骨架。放行之前就切过去的栏当场读。
@@ -281,9 +280,6 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    // iOS 端关闭整页左右滑切底栏，把边缘右滑返回与列表行滑动手势留给系统习惯；
-    // Android 等其余平台保留左右划动切栏。
-    final swipeTabs = defaultTargetPlatform != TargetPlatform.iOS;
     final media = MediaQuery.of(context);
     final bottomInset = media.viewInsets.bottom;
     final barClearance = ZhixinBottomBar.clearanceFor(context);
@@ -311,7 +307,9 @@ class _HomeShellState extends State<HomeShell> {
                       valueListenable: _index,
                       builder: (context, index, _) => TabSlideStack(
                         index: index,
-                        onSwipe: swipeTabs ? _open : null,
+                        // 页面区域不接左右划动切栏：列表行有自己的左右滑动作，
+                        // 横拖常常先被页面接走，切栏没切成，行还跟着偏移。切栏
+                        // 只走底栏，划动这一层留给首次启动引导。
                         children: _pages ?? const [],
                       ),
                     ),

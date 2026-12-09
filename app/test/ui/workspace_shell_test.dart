@@ -204,72 +204,25 @@ void main() {
       offsetMoreOrLessEquals(start),
     );
   });
-  testWidgets('页面里左右划动切换底栏，两头的栏再往外划不换', (tester) async {
+  testWidgets('页面里左右划动不切底栏，切栏只走底栏', (tester) async {
     await openApp(tester);
 
     ZhixinBottomBar bar() =>
         tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
 
-    /// 从标题栏中间横向甩一下：这里没有能横向滚动的控件，手势只会落到页面栈上。
+    /// 在页面中部横向甩一下：列表行有自己的左右滑动作，页面栈不再接横拖。
     Future<void> swipe(double dx) async {
-      final header = tester.getRect(find.byType(ZhixinHeader).first);
-      await tester.flingFrom(
-        Offset(header.center.dx, header.center.dy),
-        Offset(dx, 0),
-        1200,
-      );
+      await tester.flingFrom(const Offset(195, 360), Offset(dx, 0), 1200);
       await settle(tester);
     }
 
     expect(bar().index, 0);
     await swipe(-240);
-    expect(bar().index, 1);
-    expect(find.byType(RecordsPage), findsOneWidget);
-    expect(find.byType(NowPage), findsNothing);
-
-    await swipe(-240);
-    expect(bar().index, 2);
-    await swipe(240);
-    expect(bar().index, 1);
-
-    // 到头的栏再往外划不换栏，也不绕到最后一栏。
-    await swipe(240);
     expect(bar().index, 0);
     await swipe(240);
     expect(bar().index, 0);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('连着划动时上一趟落位没走完也切到下一栏，到头的一栏不滑出画面', (tester) async {
-    await openApp(tester);
-
-    ZhixinBottomBar bar() =>
-        tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
-
-    /// 两次划动之间只推进一小段假时间：上一趟落位动画还没走完，手指就接着划。
-    /// 起手点取固定的标题栏位置，不取当时那一栏的标题栏矩形：切栏途中它在动，
-    /// 按它算出来的点会跑到屏幕外面。
-    Future<void> swipe(double dx) async {
-      await tester.flingFrom(const Offset(195, 28), Offset(dx, 0), 1200);
-      await tester.pump(const Duration(milliseconds: 80));
-    }
-
-    // 从首页连划三次到“我的”：每一次都按手指位移算一栏，不因为上一趟没落位而少划一栏。
-    await swipe(-240);
-    expect(bar().index, 1);
-    await swipe(-240);
-    expect(bar().index, 2);
-    await swipe(-240);
-    expect(bar().index, 3);
-
-    // “我的”是最后一栏：再往左划不换栏，往右划回到“安排”。
-    await swipe(-240);
-    expect(bar().index, 3);
-    await swipe(240);
-    expect(bar().index, 2);
-
-    await settle(tester);
-    expect(bar().index, 2);
+    expect(find.byType(NowPage), findsOneWidget);
+    expect(find.byType(RecordsPage), findsNothing);
     expect(tester.takeException(), isNull);
   });
   testWidgets('窄屏、放大文字与键盘下核心页面没有布局溢出', (tester) async {
