@@ -1645,6 +1645,50 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
+  testWidgets('菜单项的按下底色铺满整行，圆角交给外框裁切', (tester) async {
+    late forui.FPopoverMenuStyle menu;
+    await tester.pumpWidget(
+      _wrap(
+        Builder(
+          builder: (context) {
+            menu = ZhixinGlass.popoverMenuStyle(context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    final tile = menu.tileGroupStyle.tileStyles.resolve({});
+    // 整行铺满：选项自己不内缩，按下与选中都是整条色带。
+    expect(tile.padding.resolve(TextDirection.ltr), EdgeInsets.zero);
+    expect(tile.backgroundColor.resolve({}), Colors.transparent);
+
+    ShapeBorder? shapeOf(Set<forui.FTappableVariant> variants) {
+      final decoration = tile.contentDecoration.resolve(variants);
+      expect(decoration, isA<ShapeDecoration>());
+      return (decoration as ShapeDecoration).shape;
+    }
+
+    final base = shapeOf(const {});
+    expect(base, isA<RoundedSuperellipseBorder>());
+    expect(
+      (base! as RoundedSuperellipseBorder).borderRadius,
+      BorderRadius.zero,
+    );
+
+    // 按下与悬停沿用同一种形状；Forui 的原值是零圆角矩形，只换颜色会退回方角。
+    for (final variant in [
+      forui.FTappableVariant.pressed,
+      forui.FTappableVariant.hovered,
+      forui.FTappableVariant.focused,
+    ]) {
+      expect(shapeOf({variant}), base);
+      final decoration =
+          tile.contentDecoration.resolve({variant}) as ShapeDecoration;
+      expect(decoration.color, isNot(Colors.transparent));
+    }
+  });
+
   testWidgets('ZhixinSelect 下拉菜单复用液态玻璃样式并在高对比度下退回实色', (tester) async {
     Widget buildSelect({bool highContrast = false}) => _wrap(
       Center(

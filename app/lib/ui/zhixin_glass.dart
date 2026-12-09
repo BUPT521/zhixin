@@ -532,8 +532,10 @@ class ZhixinGlass {
     final reduceTransparency = context.reduceTransparency;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
+    // 浮层外框取强调卡片那一档圆角；菜单项的按下与选中直接铺满整行，四角不在
+    // 这一层画，交给外层浮层的圆角裁切，首末行因此与外框是同一条曲线，中间几行
+    // 就是一条整宽的色带，不再出现“外圈很圆、里圈一块小圆角”的错位。
     final radius = theme.radius.feature;
-    final tileRadius = BorderRadius.circular(12);
 
     final dividerColor = theme.colors.outlineVariant.withValues(
       alpha: reduceTransparency ? 1.0 : (light ? 0.55 : 0.45),
@@ -556,6 +558,9 @@ class ZhixinGlass {
       subtleShadow: true,
     );
 
+    // 每个状态都写明同一种形状：变体上的装饰以 Forui 自己的原值为底，那一份
+    // 带零圆角，只改颜色会得到一条方角底色；这里统一成直角，由外层裁出圆角。
+    const itemShape = RoundedSuperellipseBorder();
     final itemContentDecoration =
         forui.FVariantsDelta<
           forui.FTappableVariantConstraint,
@@ -565,15 +570,20 @@ class ZhixinGlass {
         >.delta([
           .base(
             forui.DecorationDelta.value(
-              ShapeDecoration(
-                shape: RoundedSuperellipseBorder(borderRadius: tileRadius),
-                color: Colors.transparent,
-              ),
+              ShapeDecoration(shape: itemShape, color: Colors.transparent),
             ),
           ),
-          .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
-          .exact({.focused}, .shapeDelta(color: focusedBg)),
-          .exact({.disabled}, const .shapeDelta(color: Colors.transparent)),
+          .exact({
+            .hovered,
+            .pressed,
+          }, .shapeDelta(color: pressedBg, shape: itemShape)),
+          .exact({.focused}, .shapeDelta(color: focusedBg, shape: itemShape)),
+          .exact(
+            {.disabled},
+            forui.DecorationDelta.value(
+              ShapeDecoration(shape: itemShape, color: Colors.transparent),
+            ),
+          ),
         ]);
 
     return (
@@ -628,6 +638,8 @@ class ZhixinGlass {
     final tokens = _menuTokens(context);
     return tokens.fTheme.selectStyle.copyWith(
       contentStyle: .delta(
+        // 选项与菜单项一样铺满整行，内边距清零；圆角由浮层自己裁。
+        padding: const forui.EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
         decoration: forui.DecorationDelta.value(tokens.decoration),
         backgroundFilter: tokens.reduceTransparency
             ? _noPopoverBackgroundFilter
