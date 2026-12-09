@@ -132,10 +132,9 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
 
   /// 按当前第一页重读已经读过的下一页，条数与之前读到的相同。
   Future<void> _reloadDoneOlder() {
-    return _done.reloadOlder((limit, _) async {
-      final offset = _done.first.length;
+    return _done.reloadOlder((limit, anchor) async {
       return AppScope.of(context).study.plan
-          .doneItems(limit: limit, offset: offset, filter: widget.filter);
+          .doneItems(limit: limit, after: anchor, filter: widget.filter);
     });
   }
 
@@ -156,11 +155,11 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   /// 继续读取已完成的下一页；已经读到的内容保持不变，失败时留下重试入口。
   Future<void> _loadMoreDone() async {
     if (_done.loadingMore || !_done.hasMore) return;
-    await _done.loadMore((limit, _) async {
-      // 起点按已经读到的行数算，不用屏幕上去重后的条数：去重会让起点偏小。
-      final offset = _done.loadedCount;
+    await _done.loadMore((limit, anchor) async {
+      // 起点是已经读到的最后一条：按完成时间与编号继续，翻页期间状态变化也
+      // 不会让下一页跳行。
       return AppScope.of(context).study.plan
-          .doneItems(limit: limit, offset: offset, filter: widget.filter);
+          .doneItems(limit: limit, after: anchor, filter: widget.filter);
     });
     if (!mounted || !_done.loadMoreFailed) return;
     _reportFailure(

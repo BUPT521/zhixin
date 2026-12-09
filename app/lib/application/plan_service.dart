@@ -3,6 +3,7 @@ import '../data/repository/study_plan_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/time_format.dart';
 import '../../domain/rules/uuid_v7.dart';
 import 'paged_result.dart';
 import 'plan_search.dart';
@@ -51,11 +52,10 @@ class PlanService {
   /// 目标归属与截止日期同安排页的筛选共用一份条件，已完成的总数也跟着这份条件算。
   Stream<List<PlanItem>> watchDoneItems({
     int limit = 30,
-    int offset = 0,
     PlanFilter filter = PlanFilter.none,
   }) => runtime.watch(
     tables: ScreenTables.planItems,
-    read: () => doneItems(limit: limit, offset: offset, filter: filter),
+    read: () => doneItems(limit: limit, filter: filter),
   );
 
   /// 当前有效的目标；记录检索与记忆建议的归属选择从这里读。
@@ -100,9 +100,12 @@ class PlanService {
   }
 
   /// 已完成事项按页读取；安排页展开“已完成”时逐页调用。
+  ///
+  /// [after] 是上一页最后一条事项，按完成时间与编号继续读，与记录列表同一种
+  /// 游标：翻页期间完成或恢复一项时，下一页不会跳行或重复。
   Future<List<PlanItem>> doneItems({
     int limit = 30,
-    int offset = 0,
+    PlanItem? after,
     PlanFilter filter = PlanFilter.none,
   }) {
     // 筛到待办、进行中或已暂缓时，已完成列表不参与这次筛选。
@@ -112,13 +115,21 @@ class PlanService {
     final range = _filterDayRange(filter);
     return tasks.doneItems(
       limit: limit,
-      offset: offset,
+      after: after == null ? null : _doneCursor(after),
       goalId: filter.goalId,
       unassignedOnly: filter.unassignedOnly,
       dueFrom: range?.start,
       dueTo: range?.endExclusive,
     );
   }
+
+  /// 已完成事项的续读游标：完成时间与库里的同一格式，没有完成时间的按空串。
+  static ({String completedAt, String id}) _doneCursor(PlanItem item) => (
+    completedAt: item.completedAt == null
+        ? ''
+        : formatDateTime(item.completedAt!),
+    id: item.id,
+  );
 
   /// 筛选里的自然日换成左闭右开的截止日期区间；不筛日期时为空。
   ({DateTime start, DateTime endExclusive})? _filterDayRange(

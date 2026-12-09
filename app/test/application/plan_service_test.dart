@@ -45,13 +45,15 @@ void main() {
     expect(week.doneItemCount, 3);
 
     final firstPage = await service.doneItems(limit: 2);
-    final secondPage = await service.doneItems(limit: 2, offset: 2);
+    final secondPage = await service.doneItems(limit: 2, after: firstPage.last);
     expect(firstPage, hasLength(2));
     expect(secondPage, hasLength(1));
     expect(
       {...firstPage, ...secondPage}.map((item) => item.id).toSet(),
       done.toSet(),
     );
+    // 游标按最后一页的最后一条之前继续；再往后没有更多。
+    expect(await service.doneItems(limit: 2, after: secondPage.last), isEmpty);
   });
 
   test('已暂缓的事项留在安排页，排在未完成事项之后，可以恢复待办', () async {

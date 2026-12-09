@@ -470,9 +470,12 @@ class TaskRepository {
   }
 
   /// 已完成事项，按完成时间从近到远分页；目标归属与截止日期可以一并筛，默认不限。
+  ///
+  /// [after] 是上一页最后一条的 `(completedAt, id)`，按游标继续读：翻页期间完成
+  /// 或恢复一项时，已经读到的边界不会移动，下一页不会跳行或重复。
   Future<List<PlanItem>> doneItems({
     int limit = 30,
-    int offset = 0,
+    ({String completedAt, String id})? after,
     String? goalId,
     bool unassignedOnly = false,
     DateTime? dueFrom,
@@ -487,8 +490,9 @@ class TaskRepository {
             unassignedOnly ? 1 : 0,
             dueFrom == null ? null : formatDateTime(dueFrom),
             dueTo == null ? null : formatDateTime(dueTo),
+            after?.completedAt,
+            after?.id,
             limit,
-            offset,
           )
           .get(),
     );

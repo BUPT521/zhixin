@@ -13659,19 +13659,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int unassignedOnly,
     String? dueFrom,
     String? dueTo,
+    String? beforeCompletedAt,
+    String? beforeId,
     int rowLimit,
-    int rowOffset,
   ) {
     return customSelect(
-      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p WHERE p.status = ?1 AND(?2 IS NULL OR p.goal_id = ?2)AND(?3 = 0 OR p.goal_id IS NULL)AND(?4 IS NULL OR(p.due_at IS NOT NULL AND p.due_at >= ?4 AND p.due_at < ?5))ORDER BY p.completed_at DESC, p.id DESC LIMIT ?6 OFFSET ?7',
+      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p WHERE p.status = ?1 AND(?2 IS NULL OR p.goal_id = ?2)AND(?3 = 0 OR p.goal_id IS NULL)AND(?4 IS NULL OR(p.due_at IS NOT NULL AND p.due_at >= ?4 AND p.due_at < ?5))AND(?6 IS NULL OR(COALESCE(p.completed_at, \'\') < ?6 OR(COALESCE(p.completed_at, \'\') = ?6 AND p.id < ?7)))ORDER BY COALESCE(p.completed_at, \'\') DESC, p.id DESC LIMIT ?8',
       variables: [
         Variable<String>(doneStatus),
         Variable<String>(goalId),
         Variable<int>(unassignedOnly),
         Variable<String>(dueFrom),
         Variable<String>(dueTo),
+        Variable<String>(beforeCompletedAt),
+        Variable<String>(beforeId),
         Variable<int>(rowLimit),
-        Variable<int>(rowOffset),
       ],
       readsFrom: {this.materials, this.studyPlans, this.planItems},
     ).map(

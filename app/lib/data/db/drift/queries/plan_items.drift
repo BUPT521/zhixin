@@ -150,14 +150,19 @@ LIMIT 1;
 
 -- 已完成事项，按最近完成时间从新到旧逐页读；目标归属与截止日期同上面的事项
 -- 列表共用一套筛选条件，默认都不限。
+--
+-- 翻页按 (完成时间, 编号) 游标继续，与记录列表同一种方式：翻页期间完成或恢复
+-- 一项时，已经读到的边界不会移动，下一页不会跳行或重复。完成时间为空的行按
+-- 空串参与排序与比较，落在最后的同一组里。
 doneItems(
   REQUIRED :doneStatus AS TEXT,
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :unassignedOnly AS INTEGER,
   REQUIRED :dueFrom AS TEXT OR NULL,
   REQUIRED :dueTo AS TEXT OR NULL,
-  REQUIRED :rowLimit AS INT,
-  REQUIRED :rowOffset AS INT
+  REQUIRED :beforeCompletedAt AS TEXT OR NULL,
+  REQUIRED :beforeId AS TEXT OR NULL,
+  REQUIRED :rowLimit AS INT
 ):
 SELECT p.*,
   (SELECT m.source_file_name FROM study_plan sp
@@ -169,8 +174,11 @@ WHERE p.status = :doneStatus
   AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
   AND (:dueFrom IS NULL OR
     (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo))
-ORDER BY p.completed_at DESC, p.id DESC
-LIMIT :rowLimit OFFSET :rowOffset;
+  AND (:beforeCompletedAt IS NULL OR
+    (COALESCE(p.completed_at, '') < :beforeCompletedAt OR
+      (COALESCE(p.completed_at, '') = :beforeCompletedAt AND p.id < :beforeId)))
+ORDER BY COALESCE(p.completed_at, '') DESC, p.id DESC
+LIMIT :rowLimit;
 
 -- 已完成事项总数；筛选时的总数按同一套条件算，分页与“显示已完成（N）”据此对得上。
 countDoneItems(
