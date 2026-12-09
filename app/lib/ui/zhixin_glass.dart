@@ -18,9 +18,9 @@ import 'theme.dart';
 ///
 /// 光学参数参考 [liquid_glass_renderer](https://github.com/whynotmake-it/flutter_liquid_glass)
 /// 对 iOS 27 常规玻璃的公开拟合（MIT，Tim Lehmann）：面层传递的三项系数、1.2 宽的
-/// 高光线、0.75 宽的暗色轮廓、16 深的内阴影与 4.5 的毛玻璃强度都取自那份实现。这里
-/// 按参数用 Flutter 自带的渐变、描边与颜色矩阵复现，不引入该包：对方的完整效果依赖
-/// Impeller 与 Flutter GPU 预览接口，我们不接受这个运行条件。取舍见 ADR-0107。
+/// 高光线、0.75 宽的暗色轮廓与 4.5 的毛玻璃强度都取自那份实现。这里按参数用 Flutter
+/// 自带的渐变、描边与颜色矩阵复现，不引入该包：对方的完整效果依赖 Impeller 与
+/// Flutter GPU 预览接口，我们不接受这个运行条件。取舍见 ADR-0107。
 class ZhixinGlass {
   const ZhixinGlass._();
 
@@ -348,7 +348,7 @@ class ZhixinGlass {
       canvas.drawRect(unitRect, Paint()..color = const Color(0xFFFFFFFF));
       canvas.restore();
     }
-    // 同步预热模态遮罩模糊、磨砂底面、超椭圆裁剪与发丝边框，减少首滚/首弹管线编译。
+    // 同步预热模态遮罩模糊、磨砂底面与超椭圆裁剪，减少首滚/首弹管线编译。
     final unitRse = RSuperellipse.fromRectAndRadius(
       unitRect,
       const Radius.circular(6),
@@ -363,24 +363,7 @@ class ZhixinGlass {
           light: true,
         ).createShader(unitRect),
     );
-    canvas.drawRect(
-      unitRect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xE6FFFFFF), Color(0xC2FFFFFF), Color(0x00FFFFFF)],
-          stops: [0.0, 0.6, 1.0],
-        ).createShader(unitRect),
-    );
     canvas.restore();
-    canvas.drawRSuperellipse(
-      unitRse,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.5
-        ..color = const Color(0x73E5E5EA),
-    );
     canvas.saveLayer(unitRect, Paint()..imageFilter = modalBarrierFilter);
     canvas.drawRect(unitRect, Paint()..color = const Color(0x47000000));
     canvas.restore();
@@ -607,14 +590,12 @@ class ZhixinLiquidGlass extends StatelessWidget {
   }
 }
 
-/// 悬浮玻璃的切面：顶壁与底壁的折射高光、高光外侧一圈更宽的柔光，以及顶壁投在面上
-/// 的微弱内阴影。这一层画在裁剪之内，外缘的暗色轮廓由 [ZhixinGlassContourPainter]
-/// 画在裁剪之外。
+/// 悬浮玻璃的切面：顶壁与底壁的折射高光、高光外侧一圈更宽的柔光，以及外缘的暗色
+/// 轮廓。
 ///
 /// 参数按 iOS 27 常规玻璃的公开拟合：高光 [glintWidth] 宽，加一圈四倍宽、五分之一
 /// 强度的柔光；只在朝向光的上下两壁成线，绕到侧面渐隐，折射时不会出现一圈均匀的
-/// 亮边。内阴影从顶壁向内约 16 落底、向下偏移 6，只吸收透射进来的那部分光，不改变
-/// 玻璃自身的自发光。系统减少透明度或给了 [borderColorOverride] 时退回一圈实色描边。
+/// 亮边。系统减少透明度或给了 [borderColorOverride] 时退回一圈实色描边。
 class ZhixinGlassChromePainter extends CustomPainter {
   const ZhixinGlassChromePainter({
     required this.borderRadius,
@@ -696,24 +677,6 @@ class ZhixinGlassChromePainter extends CustomPainter {
         ..strokeWidth = glintWidth
         ..shader = _glintGradient().createShader(rect),
     );
-
-    // 顶壁投在面上的内阴影：只有朝向光的一侧有，底壁没有。
-    final shortSide = size.shortestSide;
-    final depth = math.min(16.0, shortSide * 0.32);
-    final offset = math.min(6.0, shortSide * 0.12);
-    if (depth <= 0.5) return;
-    final band = Rect.fromLTWH(0, 0, size.width, offset + depth);
-    canvas.save();
-    canvas.clipRSuperellipse(silhouette);
-    canvas.drawRect(
-      band,
-      Paint()
-        ..shader = _bevelGradient(
-          offset: offset,
-          depth: depth,
-        ).createShader(band),
-    );
-    canvas.restore();
   }
 
   /// 上下两壁的亮线：顶壁最强，越过两侧渐隐，底壁留一道较弱的回光。
@@ -753,25 +716,6 @@ class ZhixinGlassChromePainter extends CustomPainter {
         const Color(0xFF000000).withValues(alpha: end.clamp(0.0, 1.0)),
       ],
       stops: const [0.0, 0.3, 0.7, 1.0],
-    );
-  }
-
-  /// 顶壁压在面上的内阴影：偏移处最深，向内渐淡到零。
-  LinearGradient _bevelGradient({
-    required double offset,
-    required double depth,
-  }) {
-    final peak = (light ? 0.05 : 0.14) * strength;
-    final total = offset + depth;
-    return LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        const Color(0xFF000000).withValues(alpha: 0),
-        const Color(0xFF000000).withValues(alpha: peak.clamp(0.0, 1.0)),
-        const Color(0xFF000000).withValues(alpha: 0),
-      ],
-      stops: [0.0, (offset / total).clamp(0.0, 0.9), 1.0],
     );
   }
 

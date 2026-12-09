@@ -295,28 +295,19 @@ class _LiquidPill extends StatelessWidget {
           ),
         ],
       ),
-      // 切面叠在面层之上、不参与裁剪：高光跨在轮廓线上，轮廓压在轮廓之外。
-      child: Stack(
-        children: [
-          ClipRSuperellipse(
+      // 切面叠在面层之上、不参与裁剪：高光跨在轮廓线上，轮廓压在轮廓之外。胶囊的
+      // 面层是按底栏面层算出来的颜色，这里不再采一次背景。
+      child: IgnorePointer(
+        child: CustomPaint(
+          painter: ZhixinGlassChromePainter(
             borderRadius: radius,
-            child: const SizedBox.expand(),
+            textDirection: Directionality.of(context),
+            light: light,
+            reduceTransparency: false,
+            solidBorderColor: theme.colors.outlineVariant,
+            strength: lerpDouble(0.9, 1.15, lift)!,
           ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: ZhixinGlassChromePainter(
-                  borderRadius: radius,
-                  textDirection: Directionality.of(context),
-                  light: light,
-                  reduceTransparency: false,
-                  solidBorderColor: theme.colors.outlineVariant,
-                  strength: lerpDouble(0.9, 1.15, lift)!,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
