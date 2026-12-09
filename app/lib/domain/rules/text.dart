@@ -35,3 +35,21 @@ String truncateCodePoints(String text, int max, {String ellipsis = '…'}) {
   if (runes.length <= max) return text;
   return '${String.fromCharCodes(runes.take(max))}$ellipsis';
 }
+
+/// 列表里的一段摘要：去掉代码块、行内代码、加粗与标题标记，把空白压成一个
+/// 空格，再按码位截断。
+///
+/// 记录的作答摘要与判断摘要在页面里各剥一遍 Markdown；这件事只影响展示，放在
+/// 这里之后可以单独核对，也省得换一个页面再写第三份。
+String plainSummary(String text, {int max = 60}) {
+  final plain = text
+      .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+      // 行内代码、加粗与斜体按捕获组取回文字：`replaceAll` 的替换串不认 `$1`，
+      // 记录页原先写在这里的三行会把标记换成字面上的 “$1”。
+      .replaceAllMapped(RegExp(r'`([^`]*)`'), (match) => match[1]!)
+      .replaceAllMapped(RegExp(r'(\*\*|__)(.*?)\1'), (match) => match[2]!)
+      .replaceAllMapped(RegExp(r'(\*|_)(.*?)\1'), (match) => match[2]!)
+      .replaceAll(RegExp(r'^\s{0,3}(?:#{1,6}\s+|>\s+)', multiLine: true), '');
+  final flat = plain.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return truncateCodePoints(flat, max);
+}

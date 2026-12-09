@@ -685,17 +685,6 @@ class _RecordsPageState extends State<RecordsPage>
     ).clear(conversationId: record.id, title: _recordTitle(record));
   }
 
-  String _clip(String text) {
-    final plain = text
-        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
-        .replaceAll(RegExp(r'`([^`]*)`'), r'$1')
-        .replaceAll(RegExp(r'(\*\*|__)(.*?)\1'), r'$2')
-        .replaceAll(RegExp(r'(\*|_)(.*?)\1'), r'$2')
-        .replaceAll(RegExp(r'^\s{0,3}(?:#{1,6}\s+|>\s+)', multiLine: true), '');
-    final flat = plain.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return truncateCodePoints(flat, 60);
-  }
-
   /// 一条学习记录：标题下先列类型与状态标签，再给最近一次提问或作答，最后
   /// 一行写消息数、归属与时间。原来这些用间隔号连成两行灰字，状态和时间
   /// 常被截断；拆开之后，有草稿的记录在列表里一眼能认出来。
@@ -835,7 +824,7 @@ class _RecordsPageState extends State<RecordsPage>
               Padding(
                 padding: EdgeInsets.only(top: theme.space.xs),
                 child: Text(
-                  '作答：${_clip(answer)}',
+                  '作答：${plainSummary(answer)}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.text.bodySmall.copyWith(
@@ -848,7 +837,7 @@ class _RecordsPageState extends State<RecordsPage>
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
                   '自评：${attempt.selfResult}'
-                  '${modelAssessment == null ? '' : '，判断：${_clip(modelAssessment.result)}'}',
+                  '${modelAssessment == null ? '' : '，判断：${plainSummary(modelAssessment.result)}'}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: muted,
