@@ -20,7 +20,7 @@
 | D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 待修 | `zhixin_list_actions.dart`、`records_page.dart`、`materials_list.dart`、`plan_items_tab.dart`、`plan_goals_tab.dart`、`memory_page.dart`（菜单与滑动已做，预览背景模糊同样缺 iOS 系统“降低透明度”原生通道读取） |
 | D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat_sections.dart`、`learning_page.dart`、`study_plan_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
 | D2-4 | 第二批 | iOS 日期/时间选择器滚轮分流 | 已做 | `date_time_dialogs.dart` |
-| D2-5 | 第二批 | 卡片堆叠 Sheet 底层页面微缩放（Scaled Background）与多段高度（Detents） | 已做 | `zhixin_sheet.dart`、`home_shell.dart`、`navigation.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
+| D2-5 | 第二批 | 多段高度 Sheet（Detents） | 已做（底层页面微缩已下线，见 [ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)） | `zhixin_sheet.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
 | D3-0 | 第三批 | iOS 上架合规（IAP 内购、备案资质、更新跳转、加密与隐私清单） | 待排期 | `quota_purchase_controller.dart`、`update_notice.dart`、`Info.plist`、`PrivacyInfo.xcprivacy`、[积分规则](积分规则.md)、[计量与计费审查](计量与计费审查.md) |
 | D3-1 | 第三批 | iOS 工程脚手架、Keychain 生命周期、目录保护、无网重试与权限说明 | 待排期 | `app/ios/`、`Info.plist`、首次启动引导与原生辅助通道 |
 | D3-2 | 第三批 | iOS 系统扩展接收（Share Extension 与选中文字 Action Extension） | 待排期 | `share_intake_channel.dart`、`app/ios/` |
@@ -87,7 +87,7 @@
 2. **Context Menu 与 Swipe Actions**：为记录、材料、事项、目标列表行增加长按预览菜单（卡片微放大 + 背景模糊）及行内左右滑快捷动作（右滑继续作答/完成，左滑归属/删除）；长按预览的背景模糊同样依赖 `context.reduceTransparency`（当前状态记为待修，待 `D3-1` 补齐原生通道）。
 3. **共享元素转场**：拍题缩略图 → 裁剪/看图页、首页“继续上次”卡片 → 讨论/学习页、`材料标题` → 材料详情页；`ZhixinHero` 显式启用 `transitionOnUserGestures: true`，保证 iOS 边缘右滑返回时共享元素随手势连续还原而不是松手后瞬移回原位。
 4. **iOS 原生日期/时间选择器**：`date_time_dialogs.dart` 在 iOS 端分流使用滚轮面板（`CupertinoDatePicker`），面板内的“取消 / 确定”操作改用无水波纹的 `CupertinoButton`。
-5. **层叠缩放 Sheet（Scaled Background）与多段高度（Detents）**：支持底层页面轻微后退缩放（`0.94`）与半屏/全屏两段吸附。
+5. **多段高度 Sheet（Detents）**：支持半屏/全屏两段吸附与跟手拖拽切换；打开面板时底层页面保持原尺寸，不跟随面板缩放（[ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)）。
 
 ---
 

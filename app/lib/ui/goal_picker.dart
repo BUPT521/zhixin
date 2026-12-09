@@ -1,11 +1,11 @@
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
-
-import '../domain/models/study.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
+import 'zhixin_sheet_options.dart';
+
+import '../domain/models/study.dart';
 
 /// 没有归属时的统一写法；00 与 02 文档都写“无归属”，界面不再写“单独记录”。
 const goalUnassigned = '无归属';
@@ -60,34 +60,29 @@ Future<GoalChoice?> showGoalChoice(
   return showZhixinSheet<GoalChoice>(
     context: context,
     title: title,
-    detents: const [0.5, 0.88],
+    subtitle: note,
+    detents: const [0.6, 0.9],
     builder: (context) {
       final theme = context.zhixin;
       return ListView(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
+        padding: EdgeInsets.only(bottom: theme.space.lg),
         children: [
-          Text(note, style: theme.text.bodySmall),
-          SizedBox(height: theme.space.gap),
           GroupCard(
             children: [
-              GroupRow(
-                icon: initialGoalId == null
-                    ? FLucideIcons.circleDot
-                    : FLucideIcons.circle,
+              ZhixinSheetOption(
                 title: goalUnassigned,
                 subtitle: '独立问题与讨论可直接回答和继续',
+                selected: initialGoalId == null,
                 onPress: () => Navigator.of(context).pop(GoalChoice.unassigned),
               ),
               for (final goal in goals)
-                GroupRow(
-                  icon: initialGoalId == goal.id
-                      ? FLucideIcons.circleDot
-                      : FLucideIcons.circle,
+                ZhixinSheetOption(
                   title: goal.title,
                   subtitle:
                       '${goal.status.label}${goal.dueDate == null ? '' : ' · 截止 ${goal.dueDate}'}',
+                  selected: initialGoalId == goal.id,
                   onPress: goal.active
                       ? () => Navigator.of(context).pop(GoalChoice(goal.id))
                       : null,

@@ -1,8 +1,6 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
-import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/physics.dart' show SpringSimulation, Tolerance;
 import 'package:material_ui/material_ui.dart';
 
@@ -46,8 +44,8 @@ class ZhixinSwipeAction {
 /// 为列表项统一提供 iOS 风格的长按预览菜单（Context Menu）与行内左右滑快捷动作
 /// （Swipe Actions）。
 ///
-/// - 长按前先以轻微蓄力微缩提示，触发时伴随中等触觉反馈并按原行屏幕位置就近弹出
-///   背景模糊的预览卡片与紧凑动作列表；
+/// - 长按弹出背景模糊的预览卡片与紧凑动作列表，伴随中等触觉反馈，并按原行屏幕
+///   位置就近摆放；长按前的蓄力微缩已经去掉，行本身不缩放；
 /// - 左右滑行内动作跨过 22% 阈值时轻震并弹出图标，越过阈值后施加橡皮筋阻尼，
 ///   松手后以物理弹簧回弹，由数据流驱动列表刷新。
 class ZhixinInteractiveRow extends StatelessWidget {
@@ -106,7 +104,7 @@ class ZhixinInteractiveRow extends StatelessWidget {
   }
 }
 
-/// 承载长按蓄力微缩（1.0 → 0.96）与就近定位弹出的上下文菜单宿主。
+/// 承载就近定位弹出的上下文菜单宿主；行本身不随长按缩放。
 class _ContextMenuRow extends StatefulWidget {
   const _ContextMenuRow({
     required this.previewTitle,
@@ -125,57 +123,9 @@ class _ContextMenuRow extends StatefulWidget {
 }
 
 class _ContextMenuRowState extends State<_ContextMenuRow> {
-  static const double _anticipationScale = 0.96;
-  static const Duration _anticipationDelay = Duration(milliseconds: 140);
-
   final GlobalKey _anchorKey = GlobalKey();
-  int? _pointer;
-  Offset? _downPosition;
-  Timer? _anticipationTimer;
-  bool _anticipating = false;
-
-  @override
-  void dispose() {
-    _anticipationTimer?.cancel();
-    super.dispose();
-  }
-
-  void _onPointerDown(PointerDownEvent event) {
-    if (_pointer != null) return;
-    _pointer = event.pointer;
-    _downPosition = event.position;
-    _anticipationTimer?.cancel();
-    if (context.reduceMotion) return;
-    _anticipationTimer = Timer(_anticipationDelay, () {
-      if (!mounted || _pointer != event.pointer) return;
-      setState(() => _anticipating = true);
-    });
-  }
-
-  void _onPointerMove(PointerMoveEvent event) {
-    if (event.pointer != _pointer || _downPosition == null) return;
-    if ((event.position - _downPosition!).distance > kTouchSlop) {
-      _clearAnticipation();
-    }
-  }
-
-  void _onPointerEnd(PointerEvent event) {
-    if (event.pointer != _pointer) return;
-    _clearAnticipation();
-  }
-
-  void _clearAnticipation() {
-    _pointer = null;
-    _downPosition = null;
-    _anticipationTimer?.cancel();
-    _anticipationTimer = null;
-    if (_anticipating && mounted) {
-      setState(() => _anticipating = false);
-    }
-  }
 
   Future<void> _showContextMenu(BuildContext context) async {
-    _clearAnticipation();
     final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
     final anchorRect = box == null || !box.hasSize
         ? null
@@ -282,24 +232,10 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
 
   @override
   Widget build(BuildContext context) {
-    const motion = ZhixinMotion();
-    return Listener(
+    return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: _onPointerDown,
-      onPointerMove: _onPointerMove,
-      onPointerUp: _onPointerEnd,
-      onPointerCancel: _onPointerEnd,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onLongPress: () => _showContextMenu(context),
-        child: AnimatedScale(
-          key: _anchorKey,
-          scale: _anticipating ? _anticipationScale : 1.0,
-          duration: context.motionOf(motion.flexDuration),
-          curve: motion.flex,
-          child: widget.child,
-        ),
-      ),
+      onLongPress: () => _showContextMenu(context),
+      child: KeyedSubtree(key: _anchorKey, child: widget.child),
     );
   }
 }

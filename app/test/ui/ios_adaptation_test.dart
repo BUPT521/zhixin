@@ -273,70 +273,51 @@ void main() {
     }
   });
 
-  testWidgets('ZhixinSheet 支持多段高度 detents 与底层页面跟手微缩放', (tester) async {
+  testWidgets('ZhixinSheet 支持多段高度 detents，打开时底层页面不缩放', (tester) async {
     await tester.pumpWidget(
       _wrap(
-        ZhixinSheetBackdrop(
-          child: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showZhixinSheet<void>(
-                context: context,
-                title: '多段面板',
-                detents: const [0.5, 0.9],
-                builder: (_) => const SizedBox(height: 600, child: Text('长内容')),
-              ),
-              child: const Text('打开多段'),
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showZhixinSheet<void>(
+              context: context,
+              title: '多段面板',
+              detents: const [0.5, 0.9],
+              builder: (_) => const SizedBox(height: 600, child: Text('长内容')),
             ),
+            child: const Text('打开多段'),
           ),
         ),
       ),
     );
 
-    double backdropScale() => tester
-        .widget<Transform>(
-          find
-              .descendant(
-                of: find.byType(ZhixinSheetBackdrop),
-                matching: find.byType(Transform),
-              )
-              .first,
-        )
-        .transform
-        .storage[0];
-
-    expect(backdropScale(), closeTo(1.0, 1e-4));
+    final pageRect = tester.getRect(find.text('打开多段'));
 
     await tester.tap(find.text('打开多段'));
     await tester.pumpAndSettle();
 
     expect(find.byType(DraggableScrollableSheet), findsOneWidget);
     expect(find.text('多段面板'), findsOneWidget);
-    final scaleOpen = backdropScale();
-    expect(scaleOpen, closeTo(0.94, 1e-3));
+    // 底层页面原地不动：没有缩放、没有圆角裁切。
+    expect(tester.getRect(find.text('打开多段')), pageRect);
 
-    // 从顶部拖拽条向下拖过最低档时面板跟着下沉且底层缩放同步回弹，未过阈值松手弹簧归位。
+    // 从顶部拖拽条向下拖过最低档时面板跟着下沉；未过阈值松手弹簧归位。
     final handleDrag = await tester.startGesture(
       tester.getRect(find.byType(ZhixinSheet)).topCenter + const Offset(0, 12),
     );
     await handleDrag.moveBy(const Offset(0, 24));
     await handleDrag.moveBy(const Offset(0, 24));
     await tester.pump();
-    expect(backdropScale(), greaterThan(scaleOpen));
+    expect(tester.getRect(find.byType(ZhixinSheet)).top, greaterThan(0));
     await handleDrag.up();
     await tester.pumpAndSettle();
     expect(find.text('多段面板'), findsOneWidget);
-    expect(backdropScale(), closeTo(0.94, 1e-3));
+    expect(tester.getRect(find.text('打开多段')), pageRect);
 
-    // 点遮罩关闭途中底层缩放同步回到 1.0，不等面板完全卸载后再弹回。
+    // 点遮罩关闭，底层页面始终停在原位。
     await tester.tapAt(const Offset(10, 10));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 90));
-    final scaleClosing = backdropScale();
-    expect(scaleClosing, greaterThan(scaleOpen));
-    expect(scaleClosing, lessThan(1.0));
-
     await tester.pumpAndSettle();
-    expect(backdropScale(), closeTo(1.0, 1e-4));
+    expect(find.text('多段面板'), findsNothing);
+    expect(tester.getRect(find.text('打开多段')), pageRect);
   });
 
   testWidgets('TabScaffold 滚动后顶栏浮现渐变羽化且动作保持独立液态玻璃按钮', (tester) async {
@@ -426,21 +407,19 @@ void main() {
     await longSwipe.up();
     await tester.pumpAndSettle();
 
-    // 长按蓄力阶段先轻微缩小至 0.96，再弹出预览菜单。
+    // 长按不再有蓄力微缩：按住期间行保持原尺寸，松手之后才弹出预览菜单。
+    final holdRect = tester.getRect(find.text('测试条目'));
     final hold = await tester.startGesture(tester.getCenter(find.text('测试条目')));
     await tester.pump(const Duration(milliseconds: 220));
     await tester.pump(const Duration(milliseconds: 140));
-    final anticipationScale = tester
-        .widget<AnimatedScale>(
-          find
-              .descendant(
-                of: find.byType(ZhixinInteractiveRow),
-                matching: find.byType(AnimatedScale),
-              )
-              .first,
-        )
-        .scale;
-    expect(anticipationScale, closeTo(0.96, 1e-3));
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinInteractiveRow),
+        matching: find.byType(AnimatedScale),
+      ),
+      findsNothing,
+    );
+    expect(tester.getRect(find.text('测试条目')), holdRect);
     await hold.up();
     await tester.pumpAndSettle();
 
@@ -1309,41 +1288,6 @@ void main() {
       ),
       findsWidgets,
     );
-  });
-
-  testWidgets('ZhixinSheetBackdrop 静息态跳过黑色背景、对齐缩放与裁切', (tester) async {
-    await tester.pumpWidget(
-      _wrap(const ZhixinSheetBackdrop(child: Text('主内容'))),
-    );
-
-    final box = tester.widget<ColoredBox>(
-      find
-          .descendant(
-            of: find.byType(ZhixinSheetBackdrop),
-            matching: find.byType(ColoredBox),
-          )
-          .first,
-    );
-    final transform = tester.widget<Transform>(
-      find
-          .descendant(
-            of: find.byType(ZhixinSheetBackdrop),
-            matching: find.byType(Transform),
-          )
-          .first,
-    );
-    final clip = tester.widget<ClipRSuperellipse>(
-      find
-          .descendant(
-            of: find.byType(ZhixinSheetBackdrop),
-            matching: find.byType(ClipRSuperellipse),
-          )
-          .first,
-    );
-    expect(box.color, Colors.transparent);
-    expect(transform.alignment, isNull);
-    expect(transform.transform, Matrix4.identity());
-    expect(clip.clipBehavior, Clip.none);
   });
 
   testWidgets('TabSlideStack 静止态复用祖先 BackdropGroup，横滑时隔离并像素对齐位移', (

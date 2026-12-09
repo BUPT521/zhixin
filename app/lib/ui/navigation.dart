@@ -40,7 +40,6 @@ import 'records_search_page.dart';
 import 'settings_page.dart';
 import 'study_plan_page.dart';
 import 'study_plan_list_page.dart';
-import 'zhixin_sheet.dart';
 
 export 'plan_entry.dart' show openPlanItem;
 
@@ -51,8 +50,7 @@ Future<T?> _push<T>(
   bool fullscreenDialog = false,
 }) => Navigator.of(context).push<T>(
   MaterialPageRoute<T>(
-    builder: (routeContext) =>
-        ZhixinSheetBackdrop(child: builder(routeContext)),
+    builder: (routeContext) => builder(routeContext),
     fullscreenDialog: fullscreenDialog,
   ),
 );

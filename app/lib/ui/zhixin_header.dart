@@ -549,6 +549,7 @@ class ZhixinHeaderAction extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onPressed,
+    this.active = false,
     super.key,
   });
 
@@ -556,10 +557,16 @@ class ZhixinHeaderAction extends StatelessWidget {
   final String tooltip;
   final VoidCallback? onPressed;
 
+  /// 这一项处于生效状态时图标改用主色，例如记录页已经应用了筛选。
+  ///
+  /// 只改图标的颜色，不加角标与底色：标题栏动作的大小、背景与按压态都留给
+  /// 玻璃胶囊统一处理。
+  final bool active;
+
   @override
   Widget build(BuildContext context) {
     return forui.FHeaderAction(
-      icon: Icon(icon),
+      icon: Icon(icon, color: active ? context.zhixin.colors.primary : null),
       onPress: onPressed,
       semanticsLabel: tooltip,
       semanticsTooltip: tooltip,

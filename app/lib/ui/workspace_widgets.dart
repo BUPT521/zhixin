@@ -158,21 +158,12 @@ class DetailScaffold extends StatelessWidget {
   );
 }
 
-/// 记录与安排共用的页框：上面一条搜索入口，下面一行为分段页签，再下面放当前
-/// 页签的内容。
+/// 记录与安排共用的页框：上面一行为分段页签，下面放当前页签的内容。
 ///
-/// 两页的边距与页签位置因此只写一份：换页签时搜索框与页签不移动，内容只在下面
-/// 换；二级入口没有共用的搜索时传空，页签直接接在标题栏下面。
+/// 两页的边距与页签位置因此只写一份：换页签时页签本身不移动，内容只在下面换。
+/// 搜索与筛选入口都在标题栏右侧，页签上方不再单独留一行。
 class TabbedPageFrame extends StatelessWidget {
-  const TabbedPageFrame({
-    super.key,
-    this.searchField,
-    required this.tabBar,
-    required this.child,
-  });
-
-  /// 搜索入口；为空表示这一页没有共用的搜索，不留出这一行。
-  final Widget? searchField;
+  const TabbedPageFrame({super.key, required this.tabBar, required this.child});
 
   /// 分段页签，由页面给出。
   final Widget tabBar;
@@ -187,18 +178,13 @@ class TabbedPageFrame extends StatelessWidget {
       child: PageWidth(
         child: Column(
           children: [
-            if (searchField != null)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  theme.space.page,
-                  theme.space.xs,
-                  theme.space.page,
-                  theme.space.md,
-                ),
-                child: searchField,
-              ),
             Padding(
-              padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+              padding: EdgeInsets.fromLTRB(
+                theme.space.page,
+                theme.space.md,
+                theme.space.page,
+                0,
+              ),
               child: tabBar,
             ),
             SizedBox(height: theme.space.sm),

@@ -14,6 +14,7 @@ import 'failure_feedback.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
+import 'zhixin_sheet_options.dart';
 import 'zhixin_toast.dart';
 
 /// 一次材料页码选择。
@@ -88,27 +89,22 @@ Future<MaterialSelection?> showMaterialPicker(
   final page = await showZhixinSheet<MaterialPage>(
     context: context,
     title: '《${material.title}》的${material.isDocx ? '哪一个片段' : '哪一页'}',
-    detents: const [0.5, 0.88],
+    subtitle: '选中之后打开这一处；材料本身不改动。',
+    detents: const [0.6, 0.9],
     builder: (context) => ListView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
+      padding: EdgeInsets.only(bottom: context.zhixin.space.lg),
       children: [
         GroupCard(
           children: [
             for (final page in pages)
-              GroupRow(
-                icon: page.pageNo == initialPageNo
-                    ? FLucideIcons.circleDot
-                    : FLucideIcons.fileText,
+              ZhixinSheetOption(
                 title:
                     '${material.position(page.pageNo)}'
                     '${page.label == null ? '' : ' · ${page.label}'}',
-                subtitleWidget: Text(
-                  page.preview,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                subtitle: page.preview,
+                selected: page.pageNo == initialPageNo,
                 onPress: () => Navigator.of(context).pop(page),
               ),
           ],

@@ -13,7 +13,7 @@ import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/zhixin_filter.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 
 import 'workspace_support.dart';
 
@@ -22,11 +22,12 @@ void main() {
 
   testWidgets('从记录打开讨论再返回，筛选与首页输入都不重置', (tester) async {
     await openApp(tester);
+    late String goalId;
     await tester.runAsync(() async {
-      final goal = await scope!.testing.tasks.createGoal(title: '概率练习');
+      goalId = await scope!.testing.tasks.createGoal(title: '概率练习');
       final conversation = await scope!.testing.conversations.create(
         title: '待结束的讨论',
-        goalId: goal,
+        goalId: goalId,
       );
       await scope!.testing.conversations.append(
         conversation,
@@ -56,24 +57,39 @@ void main() {
     );
     await settle(tester);
 
-    // 先按目标筛选，返回后用它判断记录页有没有被换掉重建；筛选按钮上的当前值
-    // 是判断依据，菜单开合不影响记录页的状态。
+    // 先按目标筛选，返回后用它判断记录页有没有被换掉重建；筛选面板里选中的
+    // 那一项是判断依据，面板开合不影响记录页的状态。
     Future<void> filterByGoal() async {
-      await tester.tap(find.byKey(const ValueKey('records-goal-filter')));
+      await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
       await settle(tester);
-      expect(find.text('概率练习'), findsOneWidget);
-      await tester.tap(find.text('概率练习'));
+      await tester.tap(find.byKey(ValueKey('records-filter-goal-$goalId')));
       await settle(tester);
     }
 
-    String goalFilterValue() => tester
-        .widget<ZhixinFilterMenu<String?>>(
-          find.byKey(const ValueKey('records-goal-filter')),
-        )
-        .valueLabel;
+    Future<void> expectGoalFilterSelected() async {
+      await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
+      await settle(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('records-filter-goal-$goalId')),
+          matching: find.byIcon(FLucideIcons.check),
+        ),
+        findsOneWidget,
+      );
+      // 点面板上方收起，回到记录列表。
+      await tester.tapAt(const Offset(20, 120));
+      await settle(tester);
+    }
 
     await filterByGoal();
-    expect(goalFilterValue(), '概率练习');
+    expect(
+      tester
+          .widget<ZhixinHeaderAction>(
+            find.byKey(const ValueKey('records-filter-entry')),
+          )
+          .active,
+      isTrue,
+    );
 
     await tester.tap(find.text('待结束的讨论'));
     await settle(tester);
@@ -92,7 +108,7 @@ void main() {
       find.descendant(of: find.byType(RecordsPage), matching: find.text('已结束')),
       findsOneWidget,
     );
-    expect(goalFilterValue(), '概率练习');
+    await expectGoalFilterSelected();
 
     await tester.tap(
       find.descendant(

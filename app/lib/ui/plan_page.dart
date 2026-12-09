@@ -73,9 +73,6 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   Stream<PlanOverview>? _stream;
   String? _error;
 
-  /// 搜索入口只做跳转，输入框自己的文字始终为空。
-  final TextEditingController _searchHint = TextEditingController();
-
   /// 两个页签各用一个滚动控制器：状态栏点击回顶只作用于当前页签，另一个页签的
   /// 位置留在原处。
   final ScrollController _itemsScroll = ScrollController();
@@ -142,7 +139,6 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   @override
   void dispose() {
     widget.request?.removeListener(_onRequestChanged);
-    _searchHint.dispose();
     _itemsScroll.dispose();
     _goalsScroll.dispose();
     super.dispose();
@@ -264,12 +260,20 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
         nested: widget.initialItemId != null,
         showBack: widget.initialItemId != null,
         title: const Text(tabPlan),
+        // 搜索收进标题栏右侧的动作胶囊；从一条具体事项推进来的详情页不摆搜索。
+        actions: widget.initialItemId == null
+            ? [
+                ZhixinHeaderAction(
+                  key: const ValueKey('plan-search-entry'),
+                  icon: FLucideIcons.search,
+                  tooltip: '搜索安排',
+                  onPressed: () => openPlanSearch(context),
+                ),
+              ]
+            : const [],
       ),
       primaryScrollController: _tab == 0 ? _itemsScroll : _goalsScroll,
       child: TabbedPageFrame(
-        // 搜索入口与记录页放在同一处：点开安排查找页，不再在标题栏放一个图标。
-        // 详情入口从一条具体的事项推进来，不摆共用的搜索入口。
-        searchField: widget.initialItemId == null ? _searchEntry() : null,
         tabBar: _tabBar(),
         child: _stream == null
             ? _loadingOverview(theme)
@@ -289,15 +293,6 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
       ),
     );
   }
-
-  /// 搜索入口：只读的一条，点开安排查找页，输入与筛选都在那一页完成。
-  Widget _searchEntry() => ZhixinSearchField(
-    key: const ValueKey('plan-search-entry'),
-    controller: _searchHint,
-    readOnly: true,
-    onTap: () => openPlanSearch(context),
-    hint: '搜索事项、目标与计划',
-  );
 
   /// 首读中的页面：页签先就位，读完只在下面换内容，页面不往下跳。骨架的左右
   /// 边距与读完之后一样。

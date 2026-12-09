@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/restore_helpers.dart';
@@ -222,26 +222,33 @@ void main() {
     await openApp(tester);
     await openRecords(tester);
 
-    // 目标也是这一屏读出来的：新增之后归属筛选菜单里多一个可选的归属。
+    // 目标也是这一屏读出来的：新增之后筛选面板里多一个可选的归属。
     await seed(tester, () => scope!.testing.tasks.createGoal(title: '线代复习'));
-    await tester.tap(find.byIcon(FLucideIcons.flag));
+    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await pumpUntil(tester, find.text('线代复习'));
-    await tester.tapAt(const Offset(4, 4));
+    await tester.tapAt(const Offset(20, 100));
     await settle(tester);
 
-    // 撤销这次提交：数据层回放改动之后按全部表补发一次，筛选菜单回到当前数据。
+    // 撤销这次提交：数据层回放改动之后按全部表补发一次，筛选面板回到当前数据。
     final undone = await tester.runAsync(() async {
       final head = await scope!.data.versions.currentHead();
       return scope!.data.undo.undoCommit(head);
     });
     expect(undone!.applied, isTrue, reason: undone.message);
     await settle(tester);
-    await tester.tap(find.byIcon(FLucideIcons.flag));
+    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
     expect(find.text('线代复习'), findsNothing);
-    await tester.tapAt(const Offset(4, 4));
+    await tester.tapAt(const Offset(20, 100));
     await settle(tester);
-    expect(find.text('目标归属：全部'), findsOneWidget);
+    expect(
+      tester
+          .widget<ZhixinHeaderAction>(
+            find.byKey(const ValueKey('records-filter-entry')),
+          )
+          .active,
+      isFalse,
+    );
 
     // 先留一份备份，再写一条不留在备份里的记录：恢复之后它应当从列表消失。
     await seed(tester, () async {

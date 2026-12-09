@@ -22,7 +22,6 @@ import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
 import 'zhixin_bottom_bar.dart';
-import 'zhixin_sheet.dart';
 
 /// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
 /// 入口都收在“我的”里。
@@ -283,49 +282,47 @@ class _HomeShellState extends State<HomeShell> {
         ? math.max(0.0, media.padding.bottom + barClearance - bottomInset)
         : media.padding.bottom + barClearance;
     final contentPadding = media.padding.copyWith(bottom: contentBottomPadding);
-    return ZhixinSheetBackdrop(
-      child: forui.FScaffold(
-        resizeToAvoidBottomInset: false,
-        child: BackdropGroup(
-          backdropKey: _backdropKey,
-          child: Stack(
-            children: [
-              // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
-              // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
-              Positioned.fill(
-                bottom: bottomInset,
-                child: MediaQuery(
-                  data: media.copyWith(padding: contentPadding),
-                  child: ScrollToTopScope(
-                    controller: _scrollToTop,
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: _index,
-                      builder: (context, index, _) => TabSlideStack(
-                        index: index,
-                        // 页面区域不接左右划动切栏：列表行有自己的左右滑动作，
-                        // 横拖常常先被页面接走，切栏没切成，行还跟着偏移。切栏
-                        // 只走底栏，划动这一层留给首次启动引导。
-                        children: _pages ?? const [],
-                      ),
+    return forui.FScaffold(
+      resizeToAvoidBottomInset: false,
+      child: BackdropGroup(
+        backdropKey: _backdropKey,
+        child: Stack(
+          children: [
+            // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
+            // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
+            Positioned.fill(
+              bottom: bottomInset,
+              child: MediaQuery(
+                data: media.copyWith(padding: contentPadding),
+                child: ScrollToTopScope(
+                  controller: _scrollToTop,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _index,
+                    builder: (context, index, _) => TabSlideStack(
+                      index: index,
+                      // 页面区域不接左右划动切栏：列表行有自己的左右滑动作，
+                      // 横拖常常先被页面接走，切栏没切成，行还跟着偏移。切栏
+                      // 只走底栏，划动这一层留给首次启动引导。
+                      children: _pages ?? const [],
                     ),
                   ),
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: ValueListenableBuilder<int>(
-                  valueListenable: _index,
-                  builder: (context, index, _) => ZhixinBottomBar(
-                    index: index,
-                    items: _items,
-                    onChange: _open,
-                  ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ValueListenableBuilder<int>(
+                valueListenable: _index,
+                builder: (context, index, _) => ZhixinBottomBar(
+                  index: index,
+                  items: _items,
+                  onChange: _open,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

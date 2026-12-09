@@ -26,10 +26,10 @@ import 'live_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import 'question_capture_button.dart';
+import 'records_filter_sheet.dart';
 import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
-import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
@@ -91,14 +91,11 @@ class _RecordsPageState extends State<RecordsPage>
     with DataVersionWatcher<RecordsPage>, TabAwareState<RecordsPage> {
   final GlobalKey<MaterialListState> _materialsKey =
       GlobalKey<MaterialListState>();
-  final TextEditingController _searchHint = TextEditingController();
 
   /// 两个页签各用一条滚动控制器：页面里同时挂着两栏的列表，状态栏点击回顶
   /// 只应作用于当前页签，不能把另一栏也一起滚回开头。
   final ScrollController _learningScroll = ScrollController();
   final ScrollController _materialsScroll = ScrollController();
-
-  static const _answerFilters = ['wrong', 'unjudged', 'correct', 'open'];
 
   /// 一次读这么多条记录与对应的题目；再多由列表底部的入口继续读。
   static const _pageSize = 30;
@@ -199,7 +196,6 @@ class _RecordsPageState extends State<RecordsPage>
   void dispose() {
     widget.request.removeListener(_onRequestChanged);
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
-    _searchHint.dispose();
     _learningScroll.dispose();
     _materialsScroll.dispose();
     super.dispose();
@@ -215,7 +211,7 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 重新订阅第一页：筛选变了与右上角的刷新按钮都走这里。
+  /// 重新订阅第一页：筛选变化与读取失败后的重试都走这里。
   void _reload() {
     setState(() {
       _notice = null;
@@ -453,32 +449,25 @@ class _RecordsPageState extends State<RecordsPage>
       header: ZhixinHeader(
         nested: false,
         // 标题固定为“记录”：两个页签共用同一条标题栏，材料的导入入口放在材料
-        // 列表的节标题上，不再随页签换标题。
+        // 列表的节标题上，不再随页签换标题。搜索与筛选都收进右侧的动作胶囊。
         title: const Text(tabRecords),
         actions: [
           ZhixinHeaderAction(
-            icon: FLucideIcons.refreshCw,
-            tooltip: '刷新记录',
-            onPressed: () {
-              if (_tab == RecordsTab.materials) {
-                _materialsKey.currentState?.reload();
-              } else {
-                _reload();
-              }
-            },
+            key: const ValueKey('records-search-entry'),
+            icon: FLucideIcons.search,
+            tooltip: '搜索记录',
+            onPressed: _openSearch,
+          ),
+          ZhixinHeaderAction(
+            key: const ValueKey('records-filter-entry'),
+            icon: FLucideIcons.listFilter,
+            tooltip: '筛选学习记录',
+            active: _filtered,
+            onPressed: _openFilterSheet,
           ),
         ],
       ),
       child: TabbedPageFrame(
-        // 两个页签共用一条搜索入口，点开都进同一个查找页：材料不在列表里
-        // 就地筛选，查找范围在查找页里选。
-        searchField: ZhixinSearchField(
-          key: const ValueKey('records-search-entry'),
-          controller: _searchHint,
-          readOnly: true,
-          onTap: _openSearch,
-          hint: '搜索讨论、题目或材料原文',
-        ),
         tabBar: Builder(
           builder: (tabContext) => ZhixinSegmented<RecordsTab>(
             segments: const [
@@ -540,103 +529,38 @@ class _RecordsPageState extends State<RecordsPage>
     _reload();
   }
 
-  /// 筛选只占一行：作答状态与目标归属两枚筛选按钮，放不下时换行。
-  ///
-  /// 两枚按钮统一用 [ZhixinFilterMenu]：图标 + “标签：当前值” + 下箭头，不是
-  /// 默认值时改用次色底。原来作答状态用下拉、归属用一排横向滚动的芯片，两种
-  /// 控件混在一行里，滚动之后还看不出哪几项在生效。
-  Widget _filterBar(ZhixinTheme theme) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        theme.space.xs,
-        theme.space.page,
-        0,
-      ),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Wrap(
-          spacing: theme.space.xs,
-          runSpacing: theme.space.xs,
-          children: [_answerFilterMenu(), _goalFilterMenu()],
-        ),
-      ),
-    );
-  }
-
-  /// 作答状态筛选：全部记录与四种状态，按最近一次作答的判定筛。
-  Widget _answerFilterMenu() {
-    return ZhixinFilterMenu<String?>(
-      key: const ValueKey('records-answer-filter'),
-      semanticsLabel: '筛选作答状态',
-      label: '作答状态',
-      valueLabel: _answerFilter == null ? '全部' : statusLabel(_answerFilter!),
-      icon: FLucideIcons.listChecks,
-      active: _answerFilter != null,
-      sections: [
-        ZhixinFilterSection(
-          title: '筛选作答状态',
-          description: '按最近一次作答的判定筛选学习记录；讨论没有作答状态。',
-          options: [
-            const ZhixinFilterOption<String?>(value: null, label: '全部记录'),
-            for (final status in _answerFilters)
-              ZhixinFilterOption<String?>(
-                value: status,
-                label: statusLabel(status),
-              ),
-          ],
-        ),
-      ],
-      isSelected: (status) => _answerFilter == status,
-      onSelected: (status) {
-        if (_answerFilter == status) return;
+  /// 打开记录筛选面板：作答状态与目标归属都在这一张面板里改。
+  Future<void> _openFilterSheet() {
+    return showRecordsFilterSheet(
+      context,
+      goals: _goals,
+      answerFilter: _answerFilter,
+      goalId: _goalFilter,
+      unassignedOnly: _unassignedOnly,
+      onAnswerSelected: (status) {
+        if (status == _answerFilter) return;
         _setAnswerFilter(status);
       },
-    );
-  }
-
-  /// 目标归属筛选：全部、无归属与每个目标；空串表示“无归属”。
-  Widget _goalFilterMenu() {
-    final value = _unassignedOnly ? '' : _goalFilter;
-    final valueLabel = _unassignedOnly
-        ? '无归属'
-        : _goalFilter == null
-        ? '全部'
-        : _goalLabel(_goalFilter);
-    return ZhixinFilterMenu<String?>(
-      key: const ValueKey('records-goal-filter'),
-      semanticsLabel: '筛选目标归属',
-      label: '目标归属',
-      valueLabel: valueLabel,
-      icon: FLucideIcons.flag,
-      active: _goalFilter != null || _unassignedOnly,
-      sections: [
-        ZhixinFilterSection(
-          title: '目标归属',
-          description: '按学习记录所属的目标筛选；没有归属的记录归在“无归属”。',
-          options: [
-            const ZhixinFilterOption<String?>(value: null, label: '全部'),
-            const ZhixinFilterOption<String?>(value: '', label: '无归属'),
-            for (final goal in _goals)
-              ZhixinFilterOption<String?>(value: goal.id, label: goal.title),
-          ],
-        ),
-      ],
-      isSelected: (option) => option == value,
-      onSelected: (option) {
-        if (option == value) return;
-        if (option == null) {
-          _setGoalFilter();
-        } else if (option.isEmpty) {
-          _setGoalFilter(unassigned: true);
-        } else {
-          _setGoalFilter(goalId: option);
+      onGoalSelected: (choice) {
+        if (choice.goalId == _goalFilter &&
+            choice.unassigned == _unassignedOnly) {
+          return;
         }
+        _setGoalFilter(goalId: choice.goalId, unassigned: choice.unassigned);
+      },
+      onCleared: () {
+        if (!_filtered) return;
+        setState(() {
+          _goalFilter = null;
+          _unassignedOnly = false;
+          _answerFilter = null;
+        });
+        _reload();
       },
     );
   }
 
-  /// 学习记录页签：节标题右侧是录入入口，下面是筛选条与按日期分组的记录。
+  /// 学习记录页签：节标题右侧是录入入口，下面是按日期分组的记录。
   Widget _learningRecords(ZhixinTheme theme) {
     return Column(
       children: [
@@ -663,7 +587,7 @@ class _RecordsPageState extends State<RecordsPage>
             onError: _onRecordsError,
             builder: (context, view, loading) {
               final records = _records;
-              // 筛选条不依赖读取结果，首读时就位，读完只在下面换内容，页面不往下跳。
+              // 提示条与列表都不依赖筛选条的位置，首读时只换下面的内容。
               return Column(
                 children: [
                   if (_notice != null)
@@ -674,7 +598,6 @@ class _RecordsPageState extends State<RecordsPage>
                       ),
                       child: InlineNotice(message: _notice!, onRetry: _reload),
                     ),
-                  _filterBar(theme),
                   Expanded(
                     child: FadeIn(
                       trigger: (

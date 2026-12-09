@@ -18,6 +18,7 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import 'workspace_support.dart';
@@ -162,9 +163,9 @@ void main() {
     expect(record, findsOneWidget);
 
     // 在记录里选一个筛选，再去别的栏目转一圈。
-    await tester.tap(find.byKey(const ValueKey('records-answer-filter')));
+    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
-    await tester.tap(find.text('未作答'));
+    await tester.tap(find.byKey(const ValueKey('records-filter-answer-open')));
     await settle(tester);
     expect(record, findsOneWidget);
 
@@ -176,7 +177,14 @@ void main() {
     // 切回来第一帧还是原来的记录与筛选：没有重新回到骨架，也没有丢检索条件。
     expect(find.byType(ListSkeleton), findsNothing);
     expect(record, findsOneWidget);
-    expect(find.text('作答状态：未作答'), findsOneWidget);
+    expect(
+      tester
+          .widget<ZhixinHeaderAction>(
+            find.byKey(const ValueKey('records-filter-entry')),
+          )
+          .active,
+      isTrue,
+    );
     await settle(tester);
     expect(record, findsOneWidget);
     expect(tester.takeException(), isNull);

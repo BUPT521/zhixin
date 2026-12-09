@@ -118,7 +118,7 @@ class MaterialListState extends State<MaterialList> {
   Stream<List<Material>> _createStream() =>
       AppScope.of(context).library.material.watchList();
 
-  /// 重新订阅材料列表；记录页的刷新按钮与切回材料页签都走这里。
+  /// 重新订阅材料列表；切回材料页签时走这里。
   ///
   /// 方法名与原来一致，记录页仍按 `reload()` 调用，实现改成换一条新流。
   void reload() {

@@ -18,7 +18,7 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('记录与安排的搜索入口都在页签上方，创建动作在节标题右侧', (tester) async {
+  testWidgets('记录与安排的搜索入口在标题栏，创建动作在节标题右侧', (tester) async {
     await openApp(tester);
     await tester.tap(find.text('记录').last);
     await settle(tester);
@@ -26,9 +26,12 @@ void main() {
     final recordsSearch = find.byKey(const ValueKey('records-search-entry'));
     expect(recordsSearch, findsOneWidget);
     expect(
-      tester.getBottomLeft(recordsSearch).dy,
-      lessThan(tester.getTopLeft(find.byType(ZhixinSegmented<RecordsTab>)).dy),
+      find.descendant(of: find.byType(ZhixinHeader), matching: recordsSearch),
+      findsOneWidget,
     );
+    // 页签上方不再摆搜索框，搜索与筛选都收进标题栏的动作胶囊。
+    expect(find.byType(forui.FTextField), findsNothing);
+    expect(find.byKey(const ValueKey('records-filter-entry')), findsOneWidget);
     expect(find.widgetWithText(SectionLink, '贴一道题'), findsOneWidget);
 
     await tester.tap(find.text('安排').last);
@@ -37,9 +40,10 @@ void main() {
     final planSearch = find.byKey(const ValueKey('plan-search-entry'));
     expect(planSearch, findsOneWidget);
     expect(
-      tester.getBottomLeft(planSearch).dy,
-      lessThan(tester.getTopLeft(find.byType(ZhixinSegmented<int>)).dy),
+      find.descendant(of: find.byType(ZhixinHeader), matching: planSearch),
+      findsOneWidget,
     );
+    expect(find.byType(forui.FTextField), findsNothing);
     expect(find.widgetWithText(SectionLink, '新建'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -309,14 +313,14 @@ void main() {
     await settle(tester);
     final record = find.widgetWithText(GroupRow, '求极限 lim sin3x/2x，x 趋于 0');
     expect(record, findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('records-answer-filter')));
+    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
-    await tester.tap(find.text('待处理'));
+    await tester.tap(find.byKey(const ValueKey('records-filter-answer-wrong')));
     await settle(tester);
     expect(record, findsNothing);
-    await tester.tap(find.byKey(const ValueKey('records-answer-filter')));
+    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
-    await tester.tap(find.text('未作答'));
+    await tester.tap(find.byKey(const ValueKey('records-filter-answer-open')));
     await settle(tester);
     expect(record, findsOneWidget);
     await tester.tap(find.descendant(of: record, matching: find.text('继续作答')));

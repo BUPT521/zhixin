@@ -373,7 +373,7 @@ class ZhixinAndroidPageTransitionsBuilder extends PageTransitionsBuilder {
       );
     }
     // 始终保持 _predictive 挂载在同一树位，只在手势切换时交换动画输入，
-    // 避免手势开始瞬间重建卸载手势监听器（外层 ZhixinSheetBackdrop 已自带 RepaintBoundary）。
+    // 避免手势开始瞬间重建卸载手势监听器（外层页面已经带重绘边界）。
     return ValueListenableBuilder<bool>(
       valueListenable: notifier,
       child: child,
