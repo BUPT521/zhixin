@@ -49,32 +49,9 @@ float sdSuperellipseArc(vec2 p, float n) {
   return f / max(length(gradient), 1e-3);
 }
 
-// Flutter 的超椭圆（Impeller 的对称 SDF）：每个八分之一由一段以对角线为心的
-// 圆弧和一段朝边中点的超椭圆弧拼成，参数由 Dart 侧算好传进来。
-float sdRoundedSuperellipse(vec2 p, vec2 halfSize, float radius) {
-  vec2 local = abs(p);
-  float c = uRseSemiAxisAndRadii.x - uRseSemiAxisAndRadii.y;
-  vec2 octant;
-  float degree;
-  float span;
-  float axis;
-  float circleRadius;
-  vec2 circleCenter;
-  if (local.y + c > local.x) {
-    octant = local + vec2(0.0, c);
-    degree = uRseDegreeAndSpans.x;
-    axis = uRseSemiAxisAndRadii.x;
-    span = uRseDegreeAndSpans.z;
-    circleCenter = uRseCircleCenters.xy;
-    circleRadius = uRseSemiAxisAndRadii.z;
-  } else {
-    octant = local.yx - vec2(0.0, c);
-    degree = uRseDegreeAndSpans.y;
-    axis = uRseSemiAxisAndRadii.y;
-    span = uRseDegreeAndSpans.w;
-    circleCenter = uRseCircleCenters.zw;
-    circleRadius = uRseSemiAxisAndRadii.w;
-  }
+// 一个八分之一角的距离：落在圆弧段就用圆心与半径的精确距离，其余退回超椭圆弧。
+float sdOctant(vec2 octant, float degree, float axis, float span,
+    vec2 circleCenter, float circleRadius) {
   vec2 relative = octant - circleCenter;
   float deltaTheta = atan(relative.y, relative.x) - 0.78539816;
   deltaTheta = mod(deltaTheta + 3.14159265, 6.28318531) - 3.14159265;
@@ -85,6 +62,37 @@ float sdRoundedSuperellipse(vec2 p, vec2 halfSize, float radius) {
     return max(abs(octant).x - axis, abs(octant).y - axis);
   }
   return sdSuperellipseArc(octant / max(axis, 1e-4), degree) * axis;
+}
+
+// Flutter 的超椭圆（Impeller 的对称 SDF）：每个八分之一由一段以对角线为心的
+// 圆弧和一段朝边中点的超椭圆弧拼成，参数由 Dart 侧算好传进来。
+//
+// 两套八分之一参数在 45 度接缝上给出的距离并不相等：宽而扁的滑块上差约 0.27 个
+// 逻辑像素。逐个像素在接缝上换用另一套，距离就有一个台阶，1.2 宽的高光走到接缝处
+// 会先亮一下再消失，四个圆角各留下一个白点。接缝两侧各留一个逻辑像素，把两套
+// 距离线性过渡；过渡只在贴着边的那一圈做，形状内部仍用各自的一套。
+float sdRoundedSuperellipse(vec2 p, vec2 halfSize, float radius) {
+  vec2 local = abs(p);
+  float c = uRseSemiAxisAndRadii.x - uRseSemiAxisAndRadii.y;
+  float seam = local.x - local.y - c;
+  bool onTopOctant = seam < 0.0;
+  float distance = onTopOctant
+      ? sdOctant(local + vec2(0.0, c), uRseDegreeAndSpans.x,
+          uRseSemiAxisAndRadii.x, uRseDegreeAndSpans.z,
+          uRseCircleCenters.xy, uRseSemiAxisAndRadii.z)
+      : sdOctant(local.yx - vec2(0.0, c), uRseDegreeAndSpans.y,
+          uRseSemiAxisAndRadii.y, uRseDegreeAndSpans.w,
+          uRseCircleCenters.zw, uRseSemiAxisAndRadii.w);
+  if (abs(seam) > 1.0 || abs(distance) > 8.0) return distance;
+  float other = onTopOctant
+      ? sdOctant(local.yx - vec2(0.0, c), uRseDegreeAndSpans.y,
+          uRseSemiAxisAndRadii.y, uRseDegreeAndSpans.w,
+          uRseCircleCenters.zw, uRseSemiAxisAndRadii.w)
+      : sdOctant(local + vec2(0.0, c), uRseDegreeAndSpans.x,
+          uRseSemiAxisAndRadii.x, uRseDegreeAndSpans.z,
+          uRseCircleCenters.xy, uRseSemiAxisAndRadii.z);
+  float t = smoothstep(-1.0, 1.0, seam);
+  return onTopOctant ? mix(distance, other, t) : mix(other, distance, t);
 }
 
 float shapeDistance(vec2 position) {
