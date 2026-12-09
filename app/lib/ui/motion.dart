@@ -8,8 +8,6 @@ import 'package:flutter/physics.dart'
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'haptics.dart';
-
 /// 基于物理弹簧模型的缓动曲线，参考 iOS 临界阻尼调校：
 /// 起步干脆跟手，收尾自然落定，零过冲、不做反复弹跳。
 class ZhixinSpringCurve extends Curve {
@@ -744,9 +742,6 @@ class PressScale extends StatefulWidget {
     required this.child,
     this.enabled = true,
     this.scale = 0.95,
-    this.holdScale = 1.0,
-    this.holdDelay = const Duration(milliseconds: 400),
-    this.onHold,
   });
 
   final Widget child;
@@ -757,16 +752,6 @@ class PressScale extends StatefulWidget {
   /// 按下时的倍率；默认 0.95，再小就会让邻近的图标与文字明显错位。
   final double scale;
 
-  /// 按住满 [holdDelay] 之后的倍率：缩回原尺寸表示“按住成立”，与苹果按住的确认
-  /// 一致；给 0.9 之类的值则继续收，用于需要更重的入口。
-  final double holdScale;
-
-  /// 从按下到“按住成立”的时间。
-  final Duration holdDelay;
-
-  /// 按住成立时回调，用来弹长按菜单；为空时只做视觉与触觉确认。
-  final VoidCallback? onHold;
-
   @override
   State<PressScale> createState() => _PressScaleState();
 }
@@ -774,45 +759,21 @@ class PressScale extends StatefulWidget {
 class _PressScaleState extends State<PressScale> {
   /// 正在按下的那一根手指；松开或取消之前不再接受第二根，避免多指把尺寸来回切换。
   int? _pointer;
-  bool _held = false;
-  Timer? _holdTimer;
-
   void _down(PointerDownEvent event) {
     if (!widget.enabled || _pointer != null) return;
     setState(() => _pointer = event.pointer);
-    _holdTimer?.cancel();
-    _holdTimer = Timer(widget.holdDelay, () {
-      if (!mounted || _pointer == null) return;
-      setState(() => _held = true);
-      ZhixinHaptics.light();
-      widget.onHold?.call();
-    });
   }
 
   void _up(PointerEvent event) {
     if (event.pointer != _pointer) return;
-    _holdTimer?.cancel();
-    setState(() {
-      _pointer = null;
-      _held = false;
-    });
-  }
-
-  @override
-  void dispose() {
-    _holdTimer?.cancel();
-    super.dispose();
+    setState(() => _pointer = null);
   }
 
   @override
   void didUpdateWidget(covariant PressScale oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 按下期间这一项变成了当前项：不再有切换动作，立刻回位。
-    if (oldWidget.enabled && !widget.enabled) {
-      _holdTimer?.cancel();
-      _pointer = null;
-      _held = false;
-    }
+    if (oldWidget.enabled && !widget.enabled) _pointer = null;
   }
 
   @override
@@ -824,7 +785,7 @@ class _PressScaleState extends State<PressScale> {
       onPointerUp: _up,
       onPointerCancel: _up,
       child: AnimatedScale(
-        scale: _pointer == null ? 1 : (_held ? widget.holdScale : widget.scale),
+        scale: _pointer == null ? 1 : widget.scale,
         duration: context.motionOf(motion.flexDuration),
         curve: motion.flex,
         child: widget.child,
