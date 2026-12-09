@@ -217,11 +217,13 @@ Future<void> openRecordsSearch(
   BuildContext context, {
   required Future<void> Function(String questionId) onOpenLearning,
   required Future<void> Function(String conversationId) onOpenDiscussion,
+  Future<void> Function(String questionId)? onOpenLearningRedo,
 }) => _push<void>(
   context,
   (_) => RecordsSearchPage(
     onOpenLearning: onOpenLearning,
     onOpenDiscussion: onOpenDiscussion,
+    onOpenLearningRedo: onOpenLearningRedo,
   ),
 );
 

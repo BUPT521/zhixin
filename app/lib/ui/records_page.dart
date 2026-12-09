@@ -332,6 +332,7 @@ class _RecordsPageState extends State<RecordsPage>
       context,
       onOpenLearning: _openLearning,
       onOpenDiscussion: _openDiscussion,
+      onOpenLearningRedo: _openLearningRedo,
     );
   }
 

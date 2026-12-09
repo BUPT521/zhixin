@@ -13,6 +13,7 @@ import '../application/prefetch_service.dart';
 import '../application/search_service.dart';
 import '../application/search_index_service.dart';
 import '../domain/models/evidence.dart';
+import '../domain/models/conversation.dart';
 import '../domain/models/search.dart';
 import '../domain/models/study.dart';
 import '../domain/models/material.dart';
@@ -27,6 +28,7 @@ import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 import 'zhixin_list_actions.dart';
+import 'zhixin_toast.dart';
 
 /// 记录查找的读法：页面默认走应用根里的检索服务，测试可以换一份来控制完成
 /// 顺序；与安排查找的入口保持同一种注入方式。
@@ -53,11 +55,15 @@ class RecordsSearchPage extends StatefulWidget {
     super.key,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
+    this.onOpenLearningRedo,
     this.search,
   });
 
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String conversationId) onOpenDiscussion;
+
+  /// 从一条记录直接进入“先不看上次”的复查；为空时结果行不提供这项动作。
+  final Future<void> Function(String questionId)? onOpenLearningRedo;
 
   /// 查找读法；为空时走应用根里的检索服务，测试可以换一份。
   final RecordsSearchRunner? search;
@@ -375,6 +381,42 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       pageTo: hit.location.pageNo,
       stepTitle: '搜索命中的原文',
     );
+  }
+
+  /// 复查（先不看上次）：先读这条记录有没有未提交草稿。
+  ///
+  /// 查找结果只带命中，没有记录本身的状态；草稿里的作答与已提交的作答会同时
+  /// 出现在命中里，直接进复查会让人以为上次已经完成。因此点按之后读一次记录，
+  /// 有草稿就接着作答，与记录列表“有草稿时不出现复查”的规则一致。
+  Future<void> _openRedo(SearchEntry entry) async {
+    final conversationId = _conversationIdOf(entry);
+    final redo = widget.onOpenLearningRedo;
+    if (conversationId == null || redo == null) return;
+    final ConversationRecord? record;
+    try {
+      record = await AppScope.of(context).chat.discussion.byId(conversationId);
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '读取这条记录',
+          kind: 'records_search_record_read',
+          kept: '这条记录没有改动',
+          next: '可以再点一次',
+        ),
+      );
+      return;
+    }
+    if (!mounted || record == null) return;
+    if (record.hasDraft) {
+      await widget.onOpenLearning(conversationId);
+      return;
+    }
+    await redo(conversationId);
   }
 
   String get _scopeLabel {
@@ -856,6 +898,15 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
             label: '继续作答',
             icon: FLucideIcons.notebookPen,
             onSelected: () => widget.onOpenLearning(conversationId),
+          ),
+        if (conversationId != null &&
+            question != null &&
+            answers.isNotEmpty &&
+            widget.onOpenLearningRedo != null)
+          ZhixinContextAction(
+            label: '复查（先不看上次）',
+            icon: FLucideIcons.rotateCcw,
+            onSelected: () => _openRedo(entry),
           ),
         if (conversationId != null)
           ZhixinContextAction(
