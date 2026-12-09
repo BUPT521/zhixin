@@ -220,13 +220,13 @@ class _DiscussionScrollToBottomButtonState
     final pill = Semantics(
       button: true,
       label: '回到底部',
-      child: ZhixinLiquidGlass(
-        subtleShadow: true,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: widget.onPressed,
-            customBorder: const CircleBorder(),
+      child: PressScale(
+        scale: 0.94,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: ZhixinLiquidGlass(
+            subtleShadow: true,
             child: SizedBox(
               width: 38,
               height: 38,

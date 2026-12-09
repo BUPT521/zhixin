@@ -98,6 +98,8 @@ Future<void> main() async {
   CrashLog.reportEnabled = reporting;
 
   void run() {
+    // 尽早开始编译切面着色器：首帧画到玻璃时通常已经就绪，没有就先用渐变近似。
+    unawaited(ZhixinGlassSurface.load());
     runApp(
       ZhixinApp(
         crashLog: crashLog,
@@ -115,6 +117,7 @@ Future<void> main() async {
     SchedulerBinding.instance.addPostFrameCallback((_) {
       SchedulerBinding.instance.scheduleTask(() async {
         // 先让液态玻璃的着色器与几何缓存就绪，再把二级页面过渡与正文排一次。
+        await ZhixinGlassSurface.load();
         await ZhixinGlass.warmup();
         await InterfaceWarmup.warm();
       }, Priority.idle);

@@ -1,6 +1,13 @@
 import 'dart:collection';
 import 'dart:math' as math;
-import 'dart:ui' show ColorFilter, ImageFilter, PathFillType, PictureRecorder;
+import 'dart:ui'
+    show
+        ColorFilter,
+        FragmentProgram,
+        FragmentShader,
+        ImageFilter,
+        PathFillType,
+        PictureRecorder;
 
 import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:forui/forui.dart' as forui;
@@ -442,6 +449,27 @@ class ZhixinGlass {
     canvas.saveLayer(unitRect, Paint()..imageFilter = modalBarrierFilter);
     canvas.drawRect(unitRect, Paint()..color = const Color(0x47000000));
     canvas.restore();
+    // 切面着色器：三档各画一次，让管线在首帧前编译完。
+    if (ZhixinGlassSurface.available) {
+      for (var pass = 0; pass < 3; pass++) {
+        final shader = ZhixinGlassSurface.shader(
+          size: const Size(44, 44),
+          radius: 22,
+          pixelRatio: 3,
+          pass: pass,
+          glint: ZhixinGlass.glintAmount,
+          contour: ZhixinGlass.contourStrength,
+          bevel: ZhixinGlass.bevelStrength,
+        );
+        if (shader == null) continue;
+        canvas.drawRect(
+          unitRect,
+          Paint()
+            ..shader = shader
+            ..blendMode = pass == 1 ? BlendMode.plus : BlendMode.srcOver,
+        );
+      }
+    }
     final picture = recorder.endRecording();
     try {
       final image = await picture.toImage(16, 16);
@@ -590,6 +618,61 @@ class ZhixinGlass {
   }
 }
 
+/// 切面着色器：程序只编译一次，每次绘制按尺寸与参数新建一个 shader 实例。
+///
+/// 画的是内阴影、加色高光与暗色轮廓三档：内阴影画在面层换算之前，只压透射光；
+/// 高光与轮廓画在面层之上。程序没就绪（加载失败或首次绘制早于加载）时，
+/// [ZhixinGlassChromePainter] 与 [ZhixinGlassBevelPainter] 退回渐变近似。
+class ZhixinGlassSurface {
+  ZhixinGlassSurface._();
+
+  static const String asset = 'shaders/zhixin_glass_surface.frag';
+
+  static FragmentProgram? _program;
+  static bool _loading = false;
+
+  /// 着色器是否可用。
+  static bool get available => _program != null;
+
+  /// 加载并编译切面着色器；失败时保持不可用，切面走渐变近似。
+  static Future<void> load() async {
+    if (_program != null || _loading) return;
+    _loading = true;
+    try {
+      _program = await FragmentProgram.fromAsset(asset);
+    } catch (_) {
+      _program = null;
+    } finally {
+      _loading = false;
+    }
+  }
+
+  /// 为一次绘制生成 shader：`pass` 0 内阴影、1 高光、2 轮廓。
+  static FragmentShader? shader({
+    required Size size,
+    required double radius,
+    required double pixelRatio,
+    required int pass,
+    double glint = 0,
+    double contour = 0,
+    double bevel = 0,
+  }) {
+    final program = _program;
+    if (program == null || size.isEmpty) return null;
+    return program.fragmentShader()
+      ..setFloat(0, size.width)
+      ..setFloat(1, size.height)
+      ..setFloat(2, radius)
+      ..setFloat(3, pixelRatio > 0 ? 1 / pixelRatio : 1)
+      ..setFloat(4, pass.toDouble())
+      ..setFloat(5, glint)
+      ..setFloat(6, contour)
+      ..setFloat(7, bevel)
+      ..setFloat(8, 0)
+      ..setFloat(9, 1);
+  }
+}
+
 /// 悬浮液态玻璃容器：负责纯净外投影、顶壁内阴影、背景毛玻璃采样与面层换算、切面
 /// 高光与暗色轮廓；系统减少透明度或高对比度时自动退回实色卡片。
 class ZhixinLiquidGlass extends StatelessWidget {
@@ -638,6 +721,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
                           painter: ZhixinGlassBevelPainter(
                             borderRadius: borderRadius,
                             textDirection: direction,
+                            pixelRatio: MediaQuery.devicePixelRatioOf(context),
                           ),
                         ),
                       ),
@@ -679,6 +763,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
                           borderColorOverride ?? theme.colors.outlineVariant,
                       borderColorOverride: borderColorOverride,
                       strokeWidth: borderWidth,
+                      pixelRatio: MediaQuery.devicePixelRatioOf(context),
                     ),
                   ),
                 ),
@@ -695,15 +780,18 @@ class ZhixinLiquidGlass extends StatelessWidget {
 ///
 /// 这一层画在面层换算之前，压的是背景而不是玻璃面：换算时自发光再叠上去，所以它只
 /// 削减透射进来的光，玻璃本身的亮度不受影响。强度按参考实现取 0.036，短边越大越
-/// 明显（最多 1.875 倍），方向性 0.5 让底壁只留一半。
+/// 明显（最多 1.875 倍），方向性 0.5 让底壁只留一半；着色器可用时按像素法线算，
+/// 否则退回上下两条三段渐变。
 class ZhixinGlassBevelPainter extends CustomPainter {
   const ZhixinGlassBevelPainter({
     required this.borderRadius,
     required this.textDirection,
+    this.pixelRatio = 1,
   });
 
   final BorderRadius borderRadius;
   final TextDirection textDirection;
+  final double pixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -711,9 +799,7 @@ class ZhixinGlassBevelPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final shortSide = size.shortestSide;
     if (shortSide < ZhixinGlass.bevelDepth * 0.6) return;
-    final silhouette = borderRadius
-        .resolve(textDirection)
-        .toRSuperellipse(rect);
+    final resolved = borderRadius.resolve(textDirection);
 
     final progress = _smoothstep(
       ZhixinGlass.bevelDepth * 3.5,
@@ -722,6 +808,23 @@ class ZhixinGlassBevelPainter extends CustomPainter {
     );
     final energy = 1 + (ZhixinGlass.bevelEnergyMax - 1) * progress;
     final strength = ZhixinGlass.bevelStrength * energy;
+    if (strength <= 0) return;
+
+    if (ZhixinGlassSurface.available) {
+      final shader = ZhixinGlassSurface.shader(
+        size: size,
+        radius: resolved.topLeft.x,
+        pixelRatio: pixelRatio,
+        pass: 0,
+        bevel: strength,
+      );
+      if (shader != null) {
+        canvas.drawRect(rect, Paint()..shader = shader);
+        return;
+      }
+    }
+
+    final silhouette = resolved.toRSuperellipse(rect);
     final offset = ZhixinGlass.bevelOffset;
     final band = 2 * offset + ZhixinGlass.bevelDepth;
     if (band <= 0) return;
@@ -778,7 +881,8 @@ class ZhixinGlassBevelPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant ZhixinGlassBevelPainter oldDelegate) =>
       oldDelegate.borderRadius != borderRadius ||
-      oldDelegate.textDirection != textDirection;
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.pixelRatio != pixelRatio;
 }
 
 /// 悬浮玻璃的切面：顶壁与底壁的加色高光、外缘的暗色轮廓，以及可选的实色描边。
@@ -786,7 +890,7 @@ class ZhixinGlassBevelPainter extends CustomPainter {
 /// 高光按加色光画：参考实现把 1.6 的亮度按 0.151 的权重加到面上，落成 SDR 就是一层
 /// 白，白面上自然看不出来，透出深色内容的边上才亮起来。柔光不是单独一层，而是高光
 /// 同一条线的 0.21 倍、铺到四倍宽。轮廓强度 0.43，顶壁与底壁让给高光（0.43 乘
-/// 0.23），两侧最重。
+/// 0.23），两侧最重。着色器可用时按像素法线逐点算，否则退回按上下壁的线性渐变。
 class ZhixinGlassChromePainter extends CustomPainter {
   const ZhixinGlassChromePainter({
     required this.borderRadius,
@@ -797,6 +901,7 @@ class ZhixinGlassChromePainter extends CustomPainter {
     this.borderColorOverride,
     this.strokeWidth = 1.0,
     this.strength = 1.0,
+    this.pixelRatio = 1,
   });
 
   final BorderRadius borderRadius;
@@ -809,6 +914,9 @@ class ZhixinGlassChromePainter extends CustomPainter {
 
   /// 切面的整体强度；拖动浮起时略微增强。
   final double strength;
+
+  /// 一个逻辑点对应的物理像素数，用来把线宽换算到像素。
+  final double pixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -825,6 +933,11 @@ class ZhixinGlassChromePainter extends CustomPainter {
           ..strokeWidth = strokeWidth
           ..color = borderColorOverride ?? solidBorderColor,
       );
+      return;
+    }
+
+    if (ZhixinGlassSurface.available && _paintShader(canvas, rect, resolved)) {
+      _paintOverride(canvas, rect, resolved);
       return;
     }
 
@@ -859,17 +972,53 @@ class ZhixinGlassChromePainter extends CustomPainter {
             .createShader(rect),
     );
 
-    // 聚焦等临时状态用一条主题色描边标出来；切面照旧，不整层换成实色边。
-    final override = borderColorOverride;
-    if (override != null) {
-      canvas.drawRSuperellipse(
-        resolved.toRSuperellipse(rect.deflate(strokeWidth / 2)),
+    _paintOverride(canvas, rect, resolved);
+  }
+
+  /// 着色器路径：先加色高光，再画外缘轮廓，都不参与裁剪。
+  bool _paintShader(Canvas canvas, Rect rect, BorderRadius resolved) {
+    final glint = ZhixinGlassSurface.shader(
+      size: rect.size,
+      radius: resolved.topLeft.x,
+      pixelRatio: pixelRatio,
+      pass: 1,
+      glint: ZhixinGlass.glintAmount * strength,
+    );
+    if (glint != null) {
+      canvas.drawRect(
+        rect,
         Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..color = override,
+          ..shader = glint
+          ..blendMode = BlendMode.plus,
       );
     }
+
+    // 轮廓画在略大一圈的画布上，半径同比放大，形状仍落在原位。
+    final outset = ZhixinGlass.contourWidth;
+    final outer = rect.inflate(outset);
+    final contour = ZhixinGlassSurface.shader(
+      size: outer.size,
+      radius: resolved.topLeft.x + outset,
+      pixelRatio: pixelRatio,
+      pass: 2,
+      contour: ZhixinGlass.contourStrength * strength,
+    );
+    if (contour == null) return glint != null;
+    canvas.drawRect(outer, Paint()..shader = contour);
+    return true;
+  }
+
+  /// 聚焦等临时状态用一条主题色描边标出来；切面照旧，不整层换成实色边。
+  void _paintOverride(Canvas canvas, Rect rect, BorderRadius resolved) {
+    final override = borderColorOverride;
+    if (override == null) return;
+    canvas.drawRSuperellipse(
+      resolved.toRSuperellipse(rect.deflate(strokeWidth / 2)),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..color = override,
+    );
   }
 
   /// 上下两壁的加色高光：顶壁与底壁同亮，越过两侧渐隐。
@@ -917,7 +1066,8 @@ class ZhixinGlassChromePainter extends CustomPainter {
       oldDelegate.solidBorderColor != solidBorderColor ||
       oldDelegate.borderColorOverride != borderColorOverride ||
       oldDelegate.strokeWidth != strokeWidth ||
-      oldDelegate.strength != strength;
+      oldDelegate.strength != strength ||
+      oldDelegate.pixelRatio != pixelRatio;
 }
 
 /// 纯净外投影画笔：挖空容器内部，只在外围绘制柔和多层悬浮阴影。
@@ -1158,6 +1308,7 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
         light: decoration.light,
         reduceTransparency: false,
         solidBorderColor: decoration.solidBorderColor,
+        pixelRatio: configuration.devicePixelRatio ?? 1,
       ).paint(canvas, size);
     }
     canvas.restore();

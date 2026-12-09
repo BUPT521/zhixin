@@ -96,3 +96,6 @@ flutter:
   # 提示词与请求文本独立成文件；改文案不需要改 Dart 代码。
   assets:
     - assets/prompts/
+  # 液态玻璃的切面：高光、轮廓与内阴影按像素法线算，Skia 与 Impeller 都能跑。
+  shaders:
+    - shaders/zhixin_glass_surface.frag
