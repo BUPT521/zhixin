@@ -453,8 +453,8 @@ class ZhixinGlass {
     if (ZhixinGlassSurface.available) {
       for (var pass = 0; pass < 3; pass++) {
         final shader = ZhixinGlassSurface.shader(
-          size: const Size(44, 44),
-          radius: 22,
+          size: unitRect.size,
+          radius: 8,
           pixelRatio: 3,
           pass: pass,
           glint: ZhixinGlass.glintAmount,
@@ -1308,7 +1308,14 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
         light: decoration.light,
         reduceTransparency: false,
         solidBorderColor: decoration.solidBorderColor,
-        pixelRatio: configuration.devicePixelRatio ?? 1,
+        pixelRatio:
+            configuration.devicePixelRatio ??
+            WidgetsBinding
+                .instance
+                .platformDispatcher
+                .views
+                .first
+                .devicePixelRatio,
       ).paint(canvas, size);
     }
     canvas.restore();

@@ -443,6 +443,7 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       reduceTransparency: false,
       solidBorderColor: theme.colors.outlineVariant,
       strength: strength,
+      pixelRatio: MediaQuery.devicePixelRatioOf(context),
     );
 
     // 静息时下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样一次

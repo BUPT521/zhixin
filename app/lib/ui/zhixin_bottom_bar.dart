@@ -311,6 +311,7 @@ class _LiquidPill extends StatelessWidget {
             reduceTransparency: false,
             solidBorderColor: theme.colors.outlineVariant,
             strength: lerpDouble(0.9, 1.15, lift)!,
+            pixelRatio: MediaQuery.devicePixelRatioOf(context),
           ),
         ),
       ),
