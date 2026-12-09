@@ -417,7 +417,7 @@ class ZhixinSheet extends StatelessWidget {
           ? sheet
           : ZhixinGlass.backdropFilter(
               context,
-              filter: ZhixinGlass.filterFor(light: light),
+              filter: ZhixinGlass.blurFor(shortSide: 150),
               child: sheet,
             ),
     );

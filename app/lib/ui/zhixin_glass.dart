@@ -16,13 +16,55 @@ import 'theme.dart';
 /// 对比度。系统开启“减少动态效果”“高对比度”或“减少透明度”时自动退回不透明实色
 /// 表面。
 ///
-/// 光学参数参考 [liquid_glass_renderer](https://github.com/whynotmake-it/flutter_liquid_glass)
-/// 对 iOS 27 常规玻璃的公开拟合（MIT，Tim Lehmann）：面层传递的三项系数、1.2 宽的
-/// 高光线、0.75 宽的暗色轮廓与 4.5 的毛玻璃强度都取自那份实现。这里按参数用 Flutter
-/// 自带的渐变、描边与颜色矩阵复现，不引入该包：对方的完整效果依赖 Impeller 与
-/// Flutter GPU 预览接口，我们不接受这个运行条件。取舍见 ADR-0107。
+/// 这里的数一律取自参考实现
+/// [liquid_glass_renderer](https://github.com/whynotmake-it/flutter_liquid_glass)
+/// 的 iOS 27 常规玻璃（MIT，Tim Lehmann）：面层传递、高光 0.6、轮廓 0.43、内阴影
+/// 0.036／深 16／偏 6／方向性 0.5，毛玻璃按短边从 2.1 到 8。三种面共用这一套数：
+/// 控制层是“毛玻璃 + 面层换算 + 切面 + 内阴影”，面板层（菜单、下拉、半屏面板、长按
+/// 卡片）是“毛玻璃 + 底色纱 + 切面”，遮罩层只把模糊放大到 16。按参数用 Flutter 自带
+/// 的渐变、描边与颜色矩阵复现，不引入该包：对方的完整效果依赖 Impeller 与 Flutter
+/// GPU 预览接口，我们不接受这个运行条件。取舍见 ADR-0107。
 class ZhixinGlass {
   const ZhixinGlass._();
+
+  // ---- 参考实现的拟合参数；改动时对照 liquid_glass_settings.dart 的默认值 ----
+
+  /// 高光强度（`LiquidGlassSettings.highlight`）。
+  static const double highlight = 0.6;
+
+  /// 高光线的宽度（`GlassRim.highlightWidth`）。
+  static const double glintWidth = 1.2;
+
+  /// 柔光与高光的权重比（`kGlintBleed`），覆盖四倍宽度。
+  static const double glintBleed = 0.21;
+
+  /// 柔光覆盖的宽度倍数（`kGlintBleedReach`）。
+  static const double glintBleedReach = 4.0;
+
+  /// 高光峰值的换算系数（`kGlintPeak`）与加色光的缩放（`kAdditiveHighlightScale`）。
+  static const double glintPeak = 0.252;
+  static const double glintScale = 0.75;
+
+  /// 高光的目标亮度，高于 SDR 白；落到 SDR 上按加色光叠加。
+  static const double glintTarget = 1.6;
+
+  /// 暗色轮廓的宽度、强度与方向性（`GlassRim.contourWidth` 与常规玻璃的设置）。
+  static const double contourWidth = 0.75;
+  static const double contourStrength = 0.43;
+  static const double contourDirectionality = 0.77;
+
+  /// 顶壁内阴影的强度、深度、偏移与方向性（`GlassRim.bevelShadow*`）。
+  static const double bevelStrength = 0.036;
+  static const double bevelDepth = 16;
+  static const double bevelOffset = 6;
+  static const double bevelDirectionality = 0.5;
+
+  /// 大面板上内阴影的增能上限（参考实现按短边最多放大到 1.875 倍）。
+  static const double bevelEnergyMax = 1.875;
+
+  /// 高光按加色光叠上去的权重：参考实现把 1.6 的亮度按 0.151 加到面上。
+  static double get glintAmount =>
+      highlight * glintPeak * glintScale * glintTarget;
 
   /// 模态遮罩（如长按快捷菜单）共享的背景模糊滤镜。
   static final ImageFilter modalBarrierFilter = ImageFilter.blur(
@@ -31,13 +73,14 @@ class ZhixinGlass {
     tileMode: TileMode.clamp,
   );
 
+  /// 浮层展开与收起时的背景模糊，停稳后回到 [blurFor]。
+  ///
+  /// 弹层一张开就换成完整雾度会闪一下，四档缓存让模糊跟着缩放走，同时避免过渡期间
+  /// 逐帧新建高斯核。
   static ImageFilter _popoverBackgroundFilter(
     BuildContext context,
     double animation,
-  ) => faceFilterRamp(
-    light: forui.FTheme.of(context).colors.brightness == Brightness.light,
-    progress: animation,
-  );
+  ) => blurRamp(progress: animation);
 
   static ImageFilter Function(BuildContext, double)?
   _providePopoverBackgroundFilter() => _popoverBackgroundFilter;
@@ -47,16 +90,18 @@ class ZhixinGlass {
 
   /// 在祖先存在 [BackdropGroup] 时共享背景采样，否则使用独立 [BackdropFilter]。
   ///
-  /// 不给 [filter] 时按当前主题取面层滤镜，浅色与深色各自换算，不再共用一套。
+  /// 不给 [filter] 时按当前主题与短边取面层滤镜，浅色与深色各自换算，不再共用一套。
   static Widget backdropFilter(
     BuildContext context, {
     ImageFilter? filter,
     required Widget child,
+    double shortSide = 94,
   }) {
     final resolved =
         filter ??
         filterFor(
           light: forui.FTheme.of(context).colors.brightness == Brightness.light,
+          shortSide: shortSide,
         );
     if (BackdropGroup.of(context) != null) {
       return BackdropFilter.grouped(filter: resolved, child: child);
@@ -64,20 +109,45 @@ class ZhixinGlass {
     return BackdropFilter(filter: resolved, child: child);
   }
 
-  /// 玻璃面层的传递参数：面 = 自发光 + 透射率 × 背景亮度 + 色度增益 × (背景 − 亮度)。
+  /// 毛玻璃强度：参考实现按玻璃短边取，63 处 2.1、94 处 4.5、118 处 5.6、150 处 8。
+  static double frostFor(double shortSide) {
+    double smooth(double t) {
+      final clamped = t.clamp(0.0, 1.0);
+      return clamped * clamped * (3 - 2 * clamped);
+    }
+
+    final s = shortSide.isFinite && shortSide > 0 ? shortSide : 94.0;
+    return 2.1 +
+        2.4 * smooth((s - 63) / 31) +
+        1.1 * smooth((s - 94) / 24) +
+        2.4 * ((s - 118) / 32).clamp(0.0, 1.0);
+  }
+
+  /// 玻璃面层的传递参数：面 = 自发光 + 透射率 × 亮度 + 色度增益 × (背景 − 亮度)。
   ///
-  /// 深色三项在 iOS 27 常规玻璃的公开拟合（0.1255／0.526／1.005）上再往透明挪了一档：
-  /// 自发光降到 0.105、透射提到 0.60，纯黑底上的玻璃落在 #1B1B1B，亮处更明显地透上来。
-  /// 深色玻璃因此不靠压暗背景成面，而是把背景亮度收到六成再叠一层很薄的自发光；整块
-  /// 同一亮度的灰板正是此前深色玻璃与实机差距最大的地方。
-  ///
-  /// 浅色同样按透明的方向调：自发光 0.40、透射 0.62。拟合原值在浅色底上算出约
-  /// #F6F6F6，与卡片、轨道拉不开差距，看上去偏灰；现在浅色底上落在 #FAFAFA 附近、
-  /// 纯白内容上到纯白，深色内容上落到中灰，透过去的内容按亮度变化。
-  static ({double emission, double transmittance, double chromaGain})
+  /// 数取自参考实现的 iOS 27 拟合：浅色自发光 #FDFCFD 按 0.4032 叠上去、透射 0.5994、
+  /// 色度 1.169；深色自发光 #202020 全量、透射 0.52625、色度 1.005。参考实现还给亮度
+  /// 加了一条中间调抬升（浅 0.216、深 0.583），那是亮度的二次项，颜色矩阵做不到，这里
+  /// 按两端准确、中间调偏暗处理，差最多 8 阶。
+  static ({
+    Color emission,
+    double alpha,
+    double transmittance,
+    double chromaGain,
+  })
   faceTransfer({required bool light}) => light
-      ? (emission: 0.40, transmittance: 0.62, chromaGain: 1.15)
-      : (emission: 0.105, transmittance: 0.60, chromaGain: 1.03);
+      ? (
+          emission: const Color(0xFFFDFCFD),
+          alpha: 0.4032,
+          transmittance: 0.5994,
+          chromaGain: 1.169,
+        )
+      : (
+          emission: const Color(0xFF202020),
+          alpha: 1.0,
+          transmittance: 0.52625,
+          chromaGain: 1.005,
+        );
 
   /// 将背景亮度换算到玻璃面的亮度权重。
   static const double _redLuma = 0.2126;
@@ -91,23 +161,25 @@ class ZhixinGlass {
     final red = k * _redLuma;
     final green = k * _greenLuma;
     final blue = k * _blueLuma;
-    final offset = face.emission * 255.0;
+    final emissionRed = face.emission.r * face.alpha * 255.0;
+    final emissionGreen = face.emission.g * face.alpha * 255.0;
+    final emissionBlue = face.emission.b * face.alpha * 255.0;
     return ColorFilter.matrix(<double>[
       chroma + red,
       green,
       blue,
       0,
-      offset,
+      emissionRed,
       red,
       chroma + green,
       blue,
       0,
-      offset,
+      emissionGreen,
       red,
       green,
       chroma + blue,
       0,
-      offset,
+      emissionBlue,
       0,
       0,
       0,
@@ -119,52 +191,53 @@ class ZhixinGlass {
   static final ColorFilter _lightFaceMatrix = _faceColorFilter(light: true);
   static final ColorFilter _darkFaceMatrix = _faceColorFilter(light: false);
 
-  /// 玻璃面层滤镜：先按参考的毛玻璃强度模糊背景，再按 [faceTransfer] 换算颜色。
+  static final Map<(bool, int), ImageFilter> _faceFilters = {};
+  static final Map<int, ImageFilter> _blurFilters = {};
+
+  /// 控制层的面层滤镜：先按短边毛玻璃，再按 [faceTransfer] 换算颜色。
   ///
-  /// 模糊取 4.5，是 iOS 27 常规玻璃在工具栏尺寸上的拟合值；此前用 24，背景被糊成
-  /// 一片，玻璃看上去像不透明的磨砂板。
-  static final ImageFilter _lightFaceFilter = ImageFilter.compose(
-    outer: _lightFaceMatrix,
-    inner: ImageFilter.blur(sigmaX: 4.5, sigmaY: 4.5, tileMode: TileMode.clamp),
-  );
-
-  static final ImageFilter _darkFaceFilter = ImageFilter.compose(
-    outer: _darkFaceMatrix,
-    inner: ImageFilter.blur(sigmaX: 4.5, sigmaY: 4.5, tileMode: TileMode.clamp),
-  );
-
-  /// 悬浮控制层的面层滤镜；同一主题下复用同一个实例，滚动与重绘期间不再新建。
-  static ImageFilter filterFor({required bool light}) =>
-      light ? _lightFaceFilter : _darkFaceFilter;
-
-  /// 浮层展开与收起期间的四档雾度，停稳后回到 [filterFor]。
-  ///
-  /// 弹层一张开就换成完整雾度会闪一下，按档位缓存能让模糊跟着缩放走，同时避免
-  /// 过渡期间逐帧新建高斯核。
-  static final List<ImageFilter?> _lightFaceRamps = List<ImageFilter?>.filled(
-    4,
-    null,
-  );
-  static final List<ImageFilter?> _darkFaceRamps = List<ImageFilter?>.filled(
-    4,
-    null,
-  );
-
-  static ImageFilter faceFilterRamp({
-    required bool light,
-    required double progress,
-  }) {
-    final p = progress.clamp(0.0, 1.0);
-    if (p >= 0.999) return filterFor(light: light);
-    final bucket = (p * 4).round().clamp(0, 3);
-    final ramps = light ? _lightFaceRamps : _darkFaceRamps;
-    return ramps[bucket] ??= ImageFilter.compose(
+  /// 每个 (外观, 毛玻璃档位) 只建一次，滚动与重绘期间不再新建。
+  static ImageFilter filterFor({required bool light, double shortSide = 94}) {
+    final bucket = (frostFor(shortSide) * 2).round();
+    return _faceFilters[(light, bucket)] ??= ImageFilter.compose(
       outer: light ? _lightFaceMatrix : _darkFaceMatrix,
       inner: ImageFilter.blur(
-        sigmaX: 4.5 * (bucket + 1) / 4,
-        sigmaY: 4.5 * (bucket + 1) / 4,
+        sigmaX: bucket / 2,
+        sigmaY: bucket / 2,
         tileMode: TileMode.clamp,
       ),
+    );
+  }
+
+  /// 面板层与遮罩层的滤镜：只模糊。
+  ///
+  /// 面板底面上已经压了一层 0.82 到 0.92 的卡片色纱，面层换算只能透出剩下的一成左右，
+  /// 再付一次全块颜色矩阵没有收益；遮罩底同理，它下面本来就是全屏内容。
+  static ImageFilter blurFor({double shortSide = 94}) {
+    final bucket = (frostFor(shortSide) * 2).round();
+    return _blurFilters[bucket] ??= ImageFilter.blur(
+      sigmaX: bucket / 2,
+      sigmaY: bucket / 2,
+      tileMode: TileMode.clamp,
+    );
+  }
+
+  /// 浮层展开时的四档模糊，停稳后回到 [blurFor]。
+  ///
+  /// 档位按 (进度, 短边) 落在同一个缓存里，两个短边不同的浮层不会互相顶掉。
+  static ImageFilter blurRamp({
+    required double progress,
+    double shortSide = 94,
+  }) {
+    final p = progress.clamp(0.0, 1.0);
+    if (p >= 0.999) return blurFor(shortSide: shortSide);
+    final bucket = (p * 4).round().clamp(0, 3);
+    final sigma = frostFor(shortSide) * (bucket + 1) / 4;
+    final key = (sigma * 2).round();
+    return _blurFilters[key] ??= ImageFilter.blur(
+      sigmaX: key / 2,
+      sigmaY: key / 2,
+      tileMode: TileMode.clamp,
     );
   }
 
@@ -176,14 +249,16 @@ class ZhixinGlass {
         _redLuma * backdrop.r +
         _greenLuma * backdrop.g +
         _blueLuma * backdrop.b;
-    double channel(double value) =>
-        (face.emission + face.transmittance * y + face.chromaGain * (value - y))
+    double channel(double value, double emission) =>
+        (emission * face.alpha +
+                face.transmittance * y +
+                face.chromaGain * (value - y))
             .clamp(0.0, 1.0);
     return Color.from(
       alpha: 1,
-      red: channel(backdrop.r),
-      green: channel(backdrop.g),
-      blue: channel(backdrop.b),
+      red: channel(backdrop.r, face.emission.r),
+      green: channel(backdrop.g, face.emission.g),
+      blue: channel(backdrop.b, face.emission.b),
     );
   }
 
@@ -515,8 +590,8 @@ class ZhixinGlass {
   }
 }
 
-/// 悬浮液态玻璃容器：负责纯净外投影、背景毛玻璃采样与面层换算、切面高光与暗色
-/// 轮廓；系统减少透明度或高对比度时自动退回实色卡片。
+/// 悬浮液态玻璃容器：负责纯净外投影、顶壁内阴影、背景毛玻璃采样与面层换算、切面
+/// 高光与暗色轮廓；系统减少透明度或高对比度时自动退回实色卡片。
 class ZhixinLiquidGlass extends StatelessWidget {
   const ZhixinLiquidGlass({
     super.key,
@@ -541,61 +616,177 @@ class ZhixinLiquidGlass extends StatelessWidget {
     final reduceTransparency = context.reduceTransparency;
     final direction = Directionality.of(context);
 
-    final clipped = ClipRSuperellipse(
-      borderRadius: borderRadius,
-      child: reduceTransparency
-          ? DecoratedBox(
-              decoration: BoxDecoration(color: theme.colors.card),
-              child: child,
-            )
-          : ZhixinGlass.backdropFilter(
-              context,
-              filter: ZhixinGlass.filterFor(light: light),
-              child: child,
-            ),
-    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final shortSide = constraints.biggest.shortestSide.isFinite
+            ? constraints.biggest.shortestSide
+            : 94.0;
+        final clipped = ClipRSuperellipse(
+          borderRadius: borderRadius,
+          child: reduceTransparency
+              ? DecoratedBox(
+                  decoration: BoxDecoration(color: theme.colors.card),
+                  child: child,
+                )
+              : Stack(
+                  children: [
+                    // 顶壁内阴影画在面层换算之前：它只压缩透射进来的光，玻璃自己的
+                    // 自发光在换算时才叠上去，顶缘因此不会变成一块灰。
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: ZhixinGlassBevelPainter(
+                            borderRadius: borderRadius,
+                            textDirection: direction,
+                          ),
+                        ),
+                      ),
+                    ),
+                    ZhixinGlass.backdropFilter(
+                      context,
+                      filter: ZhixinGlass.filterFor(
+                        light: light,
+                        shortSide: shortSide,
+                      ),
+                      child: child,
+                    ),
+                  ],
+                ),
+        );
 
-    return CustomPaint(
-      painter: ZhixinGlassShadowPainter(
-        borderRadius: borderRadius,
-        textDirection: direction,
-        light: light,
-        reduceTransparency: reduceTransparency,
-        subtle: subtleShadow,
-      ),
-      // 高光与轮廓叠在面层之上、不参与裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
-      // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
-      child: Stack(
-        children: [
-          clipped,
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: ZhixinGlassChromePainter(
-                  borderRadius: borderRadius,
-                  textDirection: direction,
-                  light: light,
-                  reduceTransparency: reduceTransparency,
-                  solidBorderColor:
-                      borderColorOverride ?? theme.colors.outlineVariant,
-                  borderColorOverride: borderColorOverride,
-                  strokeWidth: borderWidth,
+        return CustomPaint(
+          painter: ZhixinGlassShadowPainter(
+            borderRadius: borderRadius,
+            textDirection: direction,
+            light: light,
+            reduceTransparency: reduceTransparency,
+            subtle: subtleShadow,
+          ),
+          // 高光与轮廓叠在面层之上、不参与裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
+          // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
+          child: Stack(
+            children: [
+              clipped,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: ZhixinGlassChromePainter(
+                      borderRadius: borderRadius,
+                      textDirection: direction,
+                      light: light,
+                      reduceTransparency: reduceTransparency,
+                      solidBorderColor:
+                          borderColorOverride ?? theme.colors.outlineVariant,
+                      borderColorOverride: borderColorOverride,
+                      strokeWidth: borderWidth,
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-/// 悬浮玻璃的切面：顶壁与底壁的折射高光、高光外侧一圈更宽的柔光，以及外缘的暗色
-/// 轮廓。
+/// 顶壁内阴影：从顶缘往里压一层很淡的暗，越往里越淡，底壁只有一半。
 ///
-/// 参数按 iOS 27 常规玻璃的公开拟合：高光 [glintWidth] 宽，加一圈四倍宽、五分之一
-/// 强度的柔光；只在朝向光的上下两壁成线，绕到侧面渐隐，折射时不会出现一圈均匀的
-/// 亮边。系统减少透明度或给了 [borderColorOverride] 时退回一圈实色描边。
+/// 这一层画在面层换算之前，压的是背景而不是玻璃面：换算时自发光再叠上去，所以它只
+/// 削减透射进来的光，玻璃本身的亮度不受影响。强度按参考实现取 0.036，短边越大越
+/// 明显（最多 1.875 倍），方向性 0.5 让底壁只留一半。
+class ZhixinGlassBevelPainter extends CustomPainter {
+  const ZhixinGlassBevelPainter({
+    required this.borderRadius,
+    required this.textDirection,
+  });
+
+  final BorderRadius borderRadius;
+  final TextDirection textDirection;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final shortSide = size.shortestSide;
+    if (shortSide < ZhixinGlass.bevelDepth * 0.6) return;
+    final silhouette = borderRadius
+        .resolve(textDirection)
+        .toRSuperellipse(rect);
+
+    final progress = _smoothstep(
+      ZhixinGlass.bevelDepth * 3.5,
+      ZhixinGlass.bevelDepth * 5.0,
+      shortSide * 0.5,
+    );
+    final energy = 1 + (ZhixinGlass.bevelEnergyMax - 1) * progress;
+    final strength = ZhixinGlass.bevelStrength * energy;
+    final offset = ZhixinGlass.bevelOffset;
+    final band = 2 * offset + ZhixinGlass.bevelDepth;
+    if (band <= 0) return;
+
+    final top = Rect.fromLTWH(0, 0, size.width, band);
+    final bottom = Rect.fromLTWH(0, size.height - band, size.width, band);
+    final peak = ((1.5 * offset) / band).clamp(0.0, 0.9);
+
+    canvas.save();
+    canvas.clipRSuperellipse(silhouette);
+    canvas.drawRect(
+      top,
+      Paint()
+        ..shader = _bandGradient(
+          strength: strength,
+          peak: peak,
+          reversed: false,
+        ).createShader(top),
+    );
+    canvas.drawRect(
+      bottom,
+      Paint()
+        ..shader = _bandGradient(
+          // 底壁朝着背面，方向性 0.5 只留一半。
+          strength: strength * (1 - ZhixinGlass.bevelDirectionality),
+          peak: peak,
+          reversed: true,
+        ).createShader(bottom),
+    );
+    canvas.restore();
+  }
+
+  LinearGradient _bandGradient({
+    required double strength,
+    required double peak,
+    required bool reversed,
+  }) {
+    final zero = const Color(0xFF000000).withValues(alpha: 0);
+    final tint = const Color(0xFF000000)
+        .withValues(alpha: strength.clamp(0.0, 1.0));
+    return LinearGradient(
+      begin: reversed ? Alignment.bottomCenter : Alignment.topCenter,
+      end: reversed ? Alignment.topCenter : Alignment.bottomCenter,
+      colors: [zero, tint, zero],
+      stops: [0.0, peak, 1.0],
+    );
+  }
+
+  static double _smoothstep(double edge0, double edge1, double value) {
+    final t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    return t * t * (3 - 2 * t);
+  }
+
+  @override
+  bool shouldRepaint(covariant ZhixinGlassBevelPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.textDirection != textDirection;
+}
+
+/// 悬浮玻璃的切面：顶壁与底壁的加色高光、外缘的暗色轮廓，以及可选的实色描边。
+///
+/// 高光按加色光画：参考实现把 1.6 的亮度按 0.151 的权重加到面上，落成 SDR 就是一层
+/// 白，白面上自然看不出来，透出深色内容的边上才亮起来。柔光不是单独一层，而是高光
+/// 同一条线的 0.21 倍、铺到四倍宽。轮廓强度 0.43，顶壁与底壁让给高光（0.43 乘
+/// 0.23），两侧最重。
 class ZhixinGlassChromePainter extends CustomPainter {
   const ZhixinGlassChromePainter({
     required this.borderRadius,
@@ -616,20 +807,8 @@ class ZhixinGlassChromePainter extends CustomPainter {
   final Color? borderColorOverride;
   final double strokeWidth;
 
-  /// 高光与柔光的整体强度；拖动浮起时略微增强。
+  /// 切面的整体强度；拖动浮起时略微增强。
   final double strength;
-
-  /// 高光线的宽度；与 [ZhixinGlass] 的公开拟合一致。
-  static const double glintWidth = 1.2;
-
-  /// 暗色轮廓的宽度，画在轮廓之外。
-  static const double contourWidth = 0.75;
-
-  /// 柔光与高光的宽度比。
-  static const double haloScale = 4.0;
-
-  /// 柔光与高光的强度比。
-  static const double haloStrength = 0.10;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -638,7 +817,7 @@ class ZhixinGlassChromePainter extends CustomPainter {
     final resolved = borderRadius.resolve(textDirection);
     final silhouette = resolved.toRSuperellipse(rect);
 
-    if (reduceTransparency || borderColorOverride != null) {
+    if (reduceTransparency) {
       canvas.drawRSuperellipse(
         silhouette,
         Paint()
@@ -651,69 +830,79 @@ class ZhixinGlassChromePainter extends CustomPainter {
 
     // 外缘的暗色轮廓：压在轮廓之外，深色下是玻璃与亮背景之间那道暗边。
     canvas.drawRSuperellipse(
-      resolved.toRSuperellipse(rect.inflate(contourWidth / 2)),
+      resolved.toRSuperellipse(rect.inflate(ZhixinGlass.contourWidth / 2)),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = contourWidth
+        ..strokeWidth = ZhixinGlass.contourWidth
         ..shader = _contourGradient().createShader(rect),
     );
 
-    // 柔光只留在轮廓以内：宽高光四倍、强度十分之一，负责曲面转角处那一段渐变。
-    final haloWidth = glintWidth * haloScale;
+    // 高光：先铺四倍宽的柔光，再压 1.2 宽的主线。两条线都是加色的，白面与浅面上
+    // 看不出来，压在深色内容上才亮。
+    final bleedWidth = ZhixinGlass.glintWidth * ZhixinGlass.glintBleedReach;
+    final amount = ZhixinGlass.glintAmount * strength * ZhixinGlass.glintBleed;
     canvas.drawRSuperellipse(
-      resolved.toRSuperellipse(rect.deflate(haloWidth / 2)),
+      resolved.toRSuperellipse(rect.deflate(bleedWidth / 2)),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = haloWidth
-        ..shader = _glintGradient(alphaScale: haloStrength).createShader(rect),
+        ..strokeWidth = bleedWidth
+        ..blendMode = BlendMode.plus
+        ..shader = _glintGradient(amount).createShader(rect),
     );
-
-    // 高光跨在轮廓线上：外侧一半盖住暗色轮廓，边缘因此是一条亮线，而不是亮线里
-    // 再镶一道暗边。高光按朝向的上下两壁成线，绕到侧面渐隐。
     canvas.drawRSuperellipse(
       silhouette,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = glintWidth
-        ..shader = _glintGradient().createShader(rect),
+        ..strokeWidth = ZhixinGlass.glintWidth
+        ..blendMode = BlendMode.plus
+        ..shader = _glintGradient(ZhixinGlass.glintAmount * strength)
+            .createShader(rect),
     );
+
+    // 聚焦等临时状态用一条主题色描边标出来；切面照旧，不整层换成实色边。
+    final override = borderColorOverride;
+    if (override != null) {
+      canvas.drawRSuperellipse(
+        resolved.toRSuperellipse(rect.deflate(strokeWidth / 2)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..color = override,
+      );
+    }
   }
 
-  /// 上下两壁的亮线：顶壁最强，越过两侧渐隐，底壁留一道较弱的回光。
+  /// 上下两壁的加色高光：顶壁与底壁同亮，越过两侧渐隐。
   ///
-  /// 浅色下白线压在白面上几乎看不出来，取 0.45 已经够亮。深色下取 0.50：纯黑页面上
-  /// 没有别的东西反光，0.8 的顶缘比面层亮出一大截，看上去是描出来的一条白边而不是
-  /// 玻璃的切面；压到 0.50 之后顶缘仍有十来阶的亮度差，轮廓那道暗边也还盖得住。底壁
-  /// 跟着压到 0.30，与顶壁保持同向的明暗。淡出区间取 0.14 与 0.86：小控件上亮线只留
-  /// 在上下两条边上，两侧不会被带成全亮的一圈。
-  LinearGradient _glintGradient({double alphaScale = 1.0}) {
-    final top = (light ? 0.45 : 0.50) * strength * alphaScale;
-    final bottom = (light ? 0.24 : 0.30) * strength * alphaScale;
+  /// 参考实现里高光按法线与光的夹角从两侧淡出；这里用 0.14 与 0.86 两个停点取同样的
+  /// 线性淡出，小控件上亮线只留在上下两条边上，两侧不会被带成全亮的一圈。
+  LinearGradient _glintGradient(double amount) {
+    final light = const Color(0xFFFFFFFF)
+        .withValues(alpha: amount.clamp(0.0, 1.0));
+    final zero = const Color(0xFFFFFFFF).withValues(alpha: 0);
     return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: [
-        const Color(0xFFFFFFFF).withValues(alpha: top.clamp(0.0, 1.0)),
-        const Color(0xFFFFFFFF).withValues(alpha: 0),
-        const Color(0xFFFFFFFF).withValues(alpha: 0),
-        const Color(0xFFFFFFFF).withValues(alpha: bottom.clamp(0.0, 1.0)),
-      ],
+      colors: [light, zero, zero, light],
       stops: const [0.0, 0.14, 0.86, 1.0],
     );
   }
 
   /// 压在高光消失处的暗色轮廓：两侧最重，顶壁与底壁让给高光。
   LinearGradient _contourGradient() {
-    final side = (light ? 0.16 : 0.46) * strength;
-    final end = (light ? 0.03 : 0.02) * strength;
+    final side = (ZhixinGlass.contourStrength * strength).clamp(0.0, 1.0);
+    final end = (side * (1 - ZhixinGlass.contourDirectionality)).clamp(
+      0.0,
+      1.0,
+    );
     return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
       colors: [
-        const Color(0xFF000000).withValues(alpha: end.clamp(0.0, 1.0)),
-        const Color(0xFF000000).withValues(alpha: side.clamp(0.0, 1.0)),
-        const Color(0xFF000000).withValues(alpha: side.clamp(0.0, 1.0)),
-        const Color(0xFF000000).withValues(alpha: end.clamp(0.0, 1.0)),
+        const Color(0xFF000000).withValues(alpha: end),
+        const Color(0xFF000000).withValues(alpha: side),
+        const Color(0xFF000000).withValues(alpha: side),
+        const Color(0xFF000000).withValues(alpha: end),
       ],
       stops: const [0.0, 0.3, 0.7, 1.0],
     );

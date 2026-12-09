@@ -450,7 +450,7 @@ class _LiquidSegmentedThumb extends StatelessWidget {
     final face = lifted
         ? ZhixinGlass.backdropFilter(
             context,
-            filter: ZhixinGlass.filterFor(light: light),
+            filter: ZhixinGlass.filterFor(light: light, shortSide: 36),
             child: const SizedBox.expand(),
           )
         : DecoratedBox(

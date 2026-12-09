@@ -578,106 +578,96 @@ class _ContextMenuCard extends StatelessWidget {
 
     final menuCard = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 320),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (title != null && title!.trim().isNotEmpty) ...[
-            DecoratedBox(
-              decoration: cardDecoration,
-              child: Material(
-                type: MaterialType.transparency,
-                shape: borderShape,
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: EdgeInsets.all(theme.space.md),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.titleSmall,
-                      ),
-                      if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
-                        SizedBox(height: theme.space.tight),
+      // 标题与动作在同一张卡片里，只用一条发丝线隔开：两块卡片会各带一份外投影与
+      // 切面，缝里叠出两层阴影。
+      child: DecoratedBox(
+        decoration: cardDecoration,
+        child: Material(
+          type: MaterialType.transparency,
+          shape: borderShape,
+          clipBehavior: Clip.antiAlias,
+          child: ClipPath(
+            clipper: ShapeBorderClipper(shape: borderShape),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title != null && title!.trim().isNotEmpty) ...[
+                  Padding(
+                    padding: EdgeInsets.all(theme.space.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          subtitle!,
+                          title!,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodySmall.copyWith(
-                            color: theme.colors.onSurfaceVariant,
-                          ),
+                          style: theme.text.titleSmall,
                         ),
+                        if (subtitle != null &&
+                            subtitle!.trim().isNotEmpty) ...[
+                          SizedBox(height: theme.space.tight),
+                          Text(
+                            subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.text.bodySmall.copyWith(
+                              color: theme.colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
-            SizedBox(height: theme.space.sm),
-          ],
-          DecoratedBox(
-            decoration: cardDecoration,
-            child: Material(
-              type: MaterialType.transparency,
-              shape: borderShape,
-              clipBehavior: Clip.antiAlias,
-              child: ClipPath(
-                clipper: ShapeBorderClipper(shape: borderShape),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < actions.length; i++) ...[
-                      if (i > 0)
-                        HairlineDivider(
-                          color: theme.colors.outlineVariant.withValues(
-                            alpha: 0.7,
-                          ),
-                        ),
-                      InkWell(
-                        splashFactory: splashFactory,
-                        onTap: () => Navigator.of(context).pop(actions[i]),
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: theme.space.md,
-                            vertical: 13,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  actions[i].label,
-                                  style: theme.text.bodyMedium.copyWith(
-                                    color: actions[i].destructive
-                                        ? theme.colors.error
-                                        : theme.colors.onSurface,
-                                    fontWeight: actions[i].destructive
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ),
-                              if (actions[i].icon case final icon?)
-                                Icon(
-                                  icon,
-                                  size: 18,
-                                  color: actions[i].destructive
-                                      ? theme.colors.error
-                                      : theme.colors.onSurfaceVariant,
-                                ),
-                            ],
-                          ),
-                        ),
+                  HairlineDivider(
+                    color: theme.colors.outlineVariant.withValues(alpha: 0.7),
+                  ),
+                ],
+                for (var i = 0; i < actions.length; i++) ...[
+                  if (i > 0)
+                    HairlineDivider(
+                      color: theme.colors.outlineVariant.withValues(alpha: 0.7),
+                    ),
+                  InkWell(
+                    splashFactory: splashFactory,
+                    onTap: () => Navigator.of(context).pop(actions[i]),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: theme.space.md,
+                        vertical: 13,
                       ),
-                    ],
-                  ],
-                ),
-              ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              actions[i].label,
+                              style: theme.text.bodyMedium.copyWith(
+                                color: actions[i].destructive
+                                    ? theme.colors.error
+                                    : theme.colors.onSurface,
+                                fontWeight: actions[i].destructive
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                          if (actions[i].icon case final icon?)
+                            Icon(
+                              icon,
+                              size: 18,
+                              color: actions[i].destructive
+                                  ? theme.colors.error
+                                  : theme.colors.onSurfaceVariant,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
 

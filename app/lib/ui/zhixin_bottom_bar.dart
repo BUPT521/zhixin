@@ -271,10 +271,9 @@ class _LiquidPill extends StatelessWidget {
     }
 
     final primaryTint = theme.colors.primary;
-    // 底栏本身是一块玻璃，选中的胶囊叠在它上面：面层颜色按底栏的面层再换算一次，
-    // 再补一层主题色；浮起时颜色加深、高光增强、阴影拉开。
-    final barFace = ZhixinGlass.faceOn(theme.colors.surface, light: light);
-    final face = ZhixinGlass.faceOn(barFace, light: light);
+    // 胶囊叠在底栏这块玻璃上，面层按底栏背后的页面底色只换算一次，再补一层主题色；
+    // 浮起时颜色加深、高光增强、阴影拉开。
+    final face = ZhixinGlass.faceOn(theme.colors.surface, light: light);
     final tintAlpha = light
         ? lerpDouble(0.10, 0.16, lift)!
         : lerpDouble(0.16, 0.26, lift)!;
