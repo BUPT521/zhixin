@@ -417,6 +417,40 @@ void main() {
     });
   });
 
+  group('搜索框', () {
+    testWidgets('底面取卡片色，未聚焦用发丝描边，聚焦换主色描边', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(ZhixinSearchField(controller: controller, hint: '搜索记录')),
+      );
+
+      final context = tester.element(find.byType(ZhixinSearchField));
+      final theme = context.zhixin;
+      final field = tester.widget<forui.FTextField>(
+        find.byType(forui.FTextField),
+      );
+      final style = field.style(forui.FTheme.of(context).textFieldStyles.md);
+      // 搜索框落在页面底色上，底面取卡片色才浮得出来；表单里的输入框取的是
+      // 主题给的那一档填充面，两者不是同一个颜色。
+      expect(style.color.base, theme.colors.card);
+      expect(
+        style.color.base,
+        isNot(forui.FTheme.of(context).textFieldStyles.md.color.base),
+      );
+      expect(
+        (style.border.base as OutlineInputBorder).borderSide.color,
+        theme.colors.outlineVariant,
+      );
+      expect(
+        (style.border.resolve({
+          forui.FTextFieldVariant.focused,
+        }) as OutlineInputBorder).borderSide.color,
+        theme.colors.primary,
+      );
+    });
+  });
+
   group('忙碌与局部空态', () {
     testWidgets('忙碌指示是一条细进度条，隐藏时不占位置', (tester) async {
       await tester.pumpWidget(_host(const BusyLine(visible: false)));

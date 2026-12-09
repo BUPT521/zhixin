@@ -442,16 +442,17 @@ void main() {
           .color,
       zhixin.colors.primary,
     );
-    // 输入框未聚焦的边用控件描边，聚焦的边用主色；主题的 border 是容器描边，
-    // 两者要分开。
+    // 输入框是一块填充面：未聚焦用容器描边勾一道发丝边，聚焦的边用主色，
+    // 聚焦时底面回到卡片色；容器描边与控件描边仍是两档颜色。
     final field = zhixinForuiTheme.textFieldStyles.md;
     expect(
       (field.border.base as OutlineInputBorder).borderSide.color,
-      zhixin.colors.outline,
+      zhixin.colors.outlineVariant,
     );
+    expect(field.color.base, zhixin.colors.surfaceContainerHigh);
     expect(
-      (field.border.base as OutlineInputBorder).borderSide.color,
-      isNot(zhixinForuiTheme.colors.border),
+      field.color.resolve({forui.FTextFieldVariant.focused}),
+      zhixin.colors.card,
     );
     expect(
       (field.border.resolve({

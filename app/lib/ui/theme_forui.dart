@@ -322,9 +322,12 @@ forui.FButtonStyles _buttonStyles(
   );
 }
 
-/// Forui 输入框的默认样式：圆角 [ZhixinRadius.control]，未聚焦的边用控件描边
-/// [ZhixinColors.outline]、聚焦的边用主色；输入与占位用 `bodyMedium`，计数用
-/// `bodySmall`。选择框复用这一份尺寸样式。
+/// Forui 输入框的默认样式：填充面加发丝描边，圆角 [ZhixinRadius.control]。
+///
+/// 未聚焦时底面取比所在卡片暗一档的 `raised`（深色下取比卡片亮一档的
+/// `selectedSurface`），描边用容器的 [ZhixinColors.outlineVariant]；聚焦之后
+/// 底面换回卡片色、描边转主色，正在输入的那一块从卡片里亮出来。选择框复用这一份；
+/// 搜索框落在页面底色上，底面另外取卡片色，样式写在 `ZhixinSearchField` 里。
 forui.FTextFieldSizeStyles _textFieldStyles(
   forui.FColors colors,
   ZhixinColors zhixin,
@@ -341,6 +344,11 @@ forui.FTextFieldSizeStyles _textFieldStyles(
     touch: true,
   );
   final radius = style.borderRadius.md;
+  final light = colors.brightness == Brightness.light;
+  final fieldFill = light
+      ? zhixin.surfaceContainerHigh
+      : zhixin.surfaceSelected;
+  final idleBorder = zhixin.outlineVariant;
 
   InputBorder border(Color color) => OutlineInputBorder(
     borderSide: BorderSide(color: color, width: style.borderWidth),
@@ -350,16 +358,23 @@ forui.FTextFieldSizeStyles _textFieldStyles(
   forui.FTextFieldStyle fixed(forui.FTextFieldStyle field) => field.copyWith(
     // 输入框与按钮同高，三种尺寸都取这一档；内边距与文字仍在它里面居中。
     constraints: const BoxConstraints(minHeight: ZhixinSpace.controlHeight),
-    color: forui.FVariants.all(colors.card),
+    color: forui.FVariants(
+      fieldFill,
+      variants: {
+        [forui.FTextFieldVariant.focused]: colors.card,
+        [forui.FTextFieldVariant.disabled]: colors.disable(fieldFill),
+      },
+    ),
     border: forui.FVariants(
-      border(zhixin.outline),
+      border(idleBorder),
       variants: {
         [forui.FTextFieldVariant.focused]: border(colors.primary),
         [forui.FTextFieldVariant.error]: border(colors.error),
-        [forui.FTextFieldVariant.disabled]: border(
-          colors.disable(zhixin.outline),
-        ),
+        [forui.FTextFieldVariant.disabled]: border(colors.disable(idleBorder)),
       },
+    ),
+    iconStyle: forui.FVariants.all(
+      IconThemeData(color: colors.mutedForeground, size: 16),
     ),
     contentTextStyle: forui.FVariants.all(
       text.bodyMedium.copyWith(color: colors.foreground),
