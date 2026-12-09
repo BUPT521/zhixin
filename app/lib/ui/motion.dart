@@ -809,11 +809,11 @@ class _PressScaleState extends State<PressScale> {
 /// 传入 [onSwipe] 之后，这一层还接左右划动：拖动途中两页跟着手指走，松手按
 /// 划过的比例与划过时的速度决定切过去还是退回原处；到头的一侧与调用方挡住的
 /// 一侧只跟一小段，松手弹回。上一趟落位还没走完时也能接着划：这一层从手指
-/// 按下的位置继续走，同向连着划可以走过两页，反向则退回去。点选相隔一栏以上
-/// 的跨栏切换途中同样可以接手，手指推动的是这一趟的进度，松手按进度决定走完
-/// 还是退回。调用方收到 [onSwipe] 之后要把 [index] 换成传过去的那一页，位移
-/// 才能在划到的位置落定。页面里能横向滚动的内容先接走横拖，两者之间由手势
-/// 竞技场裁决。
+/// 按下的位置接着走，翻页按手指从已经定下的那一页起划了多远算，同向连着划可以
+/// 走过两页，反向则退回去。点选相隔一栏以上的跨栏切换途中同样可以接手，手指推动
+/// 的是这一趟的进度，松手按进度决定走完还是退回。调用方收到 [onSwipe] 之后要
+/// 把 [index] 换成传过去的那一页，位移才能在划到的位置落定。页面里能横向滚动的
+/// 内容先接走横拖，两者之间由手势竞技场裁决。
 ///
 /// 传入 [canSwipeTo] 之后，调用方还能挡住某一页：被挡住的方向只跟一小段，松手
 /// 弹回，不切换，用在条件还没满足的步骤上，例如写盘还没完成时不能划到
@@ -888,6 +888,10 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   /// 手指按在屏上时的页位置：0 表示第 0 页与屏幕对齐，0.5 停在第 0、1 页之间。
   double _dragPosition = 0;
+
+  /// 本次拖动开始时已经定下的那一页：翻页按手指从这一页起划了多远来算，而不是按
+  /// 上一趟落位动画停在半路的页位置算。
+  double _dragAnchor = 0;
 
   /// 本次拖动可以到达的页位置下限与上限：到头的一侧与调用方挡住的一侧在这里
   /// 折算阻尼，松手弹回。
@@ -1154,17 +1158,18 @@ class _TabSlideStackState extends State<TabSlideStack>
     _dragPosition = from;
     // 上一次划动已经提交、调用方还没把 index 换过来时，按提交的那一栏算范围。
     final anchor = _swipeTarget ?? widget.index;
+    // 上一趟落位还没走完时手指就接手了：页位置这时与已经定下的那一页差着一截，
+    // 翻页判定与到头阻尼都先把这一截补回来，按手指从那一页起划了多远来算。不补
+    // 的话，连着划两次时第二次的位移有一半花在走完上一趟动画上，一次正常的划动
+    // 只挪小半页，看起来像没反应。
+    _dragAnchor = anchor.toDouble();
     final downBlocked =
         anchor > 0 && widget.canSwipeTo?.call(anchor - 1) == false;
     final upBlocked =
         anchor < widget.children.length - 1 &&
         widget.canSwipeTo?.call(anchor + 1) == false;
-    final lowest = downBlocked
-        ? math.min(from, anchor.toDouble())
-        : anchor - 1.0;
-    final highest = upBlocked
-        ? math.max(from, anchor.toDouble())
-        : anchor + 1.0;
+    final lowest = downBlocked ? anchor.toDouble() : anchor - 1.0;
+    final highest = upBlocked ? anchor.toDouble() : anchor + 1.0;
     _reachMin = math.max(0.0, lowest);
     _reachMax = math.min(widget.children.length - 1.0, highest);
     // 手指按着也算一趟没走完的过渡：页面等落定之后再回填内容。
@@ -1204,7 +1209,10 @@ class _TabSlideStackState extends State<TabSlideStack>
       if (next != _controller.value) _controller.value = next;
       return;
     }
-    final next = _resist(_dragFrom - _dragDx / width);
+    // 阻尼按相对已定下的那一页算：手指接手时页位置可能与那一页差着一截，
+    // 照原样的页位置算，能划的距离会先被这段差吃掉。
+    final pending = _dragFrom - _dragAnchor;
+    final next = _resist(_dragFrom - _dragDx / width - pending) + pending;
     if (next == _dragPosition) return;
     setState(() => _dragPosition = next);
   }
@@ -1226,16 +1234,19 @@ class _TabSlideStackState extends State<TabSlideStack>
     final direction = shift.abs() > 0.0005
         ? shift.sign
         : (velocityX == 0 ? 0.0 : -velocityX.sign);
+    // 翻页判定用的页位置：起手时上一趟落位还没走完，页位置与已经定下的那一页差
+    // 着一段，判定先把这段补回来，按手指从那一页起划出的距离算。
+    final judged = position - (_dragFrom - _dragAnchor);
     // 往划动方向露出的那一页占了几成；够三成五，或者同方向划得够快，就翻过去。
     final reveal = direction > 0
-        ? position - position.floorToDouble()
-        : position.ceilToDouble() - position;
+        ? judged - judged.floorToDouble()
+        : judged.ceilToDouble() - judged;
     final fast = direction != 0 && -velocityX * direction >= _commitVelocity;
     final int target;
     if (direction != 0 && (reveal >= _commitProgress || fast)) {
-      target = direction > 0 ? position.floor() + 1 : position.ceil() - 1;
+      target = direction > 0 ? judged.floor() + 1 : judged.ceil() - 1;
     } else {
-      target = position.round();
+      target = judged.round();
     }
     // 落点还要落在本次拖动能到的范围里：挡住的一侧与到头的一侧快速划过也不切。
     final targetIndex = math.max(

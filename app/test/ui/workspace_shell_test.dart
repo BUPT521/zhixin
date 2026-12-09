@@ -240,6 +240,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('连着划动时上一趟落位没走完也切到下一栏，到头的一栏不滑出画面', (tester) async {
+    await openApp(tester);
+
+    ZhixinBottomBar bar() =>
+        tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
+
+    /// 两次划动之间只推进一小段假时间：上一趟落位动画还没走完，手指就接着划。
+    /// 起手点取固定的标题栏位置，不取当时那一栏的标题栏矩形：切栏途中它在动，
+    /// 按它算出来的点会跑到屏幕外面。
+    Future<void> swipe(double dx) async {
+      await tester.flingFrom(const Offset(195, 28), Offset(dx, 0), 1200);
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    // 从首页连划三次到“我的”：每一次都按手指位移算一栏，不因为上一趟没落位而少划一栏。
+    await swipe(-240);
+    expect(bar().index, 1);
+    await swipe(-240);
+    expect(bar().index, 2);
+    await swipe(-240);
+    expect(bar().index, 3);
+
+    // “我的”是最后一栏：再往左划不换栏，往右划回到“安排”。
+    await swipe(-240);
+    expect(bar().index, 3);
+    await swipe(240);
+    expect(bar().index, 2);
+
+    await settle(tester);
+    expect(bar().index, 2);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('窄屏、放大文字与键盘下核心页面没有布局溢出', (tester) async {
     await openApp(tester, size: const Size(320, 700));
     tester.platformDispatcher.textScaleFactorTestValue = 1.4;
