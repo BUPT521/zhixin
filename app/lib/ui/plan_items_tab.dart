@@ -14,6 +14,7 @@ import '../domain/rules/plan_due.dart';
 import 'copy.dart';
 import 'format.dart';
 import 'live_view.dart';
+import 'paged_list.dart';
 import 'plan_actions.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_list_actions.dart';
@@ -60,70 +61,42 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   /// 已完成事项第一页的订阅；收起时置空，`LiveView` 随之退订。
   Stream<List<PlanItem>>? _doneStream;
 
-  /// 第一页；订阅每带回一页就换掉这一份，界面由 `LiveView` 的 builder 重建。
-  List<PlanItem> _doneFirst = const [];
-
-  /// 继续读取的页：按完成时间接着往后，去重之后接在第一页后面。
-  List<PlanItem> _doneOlder = const [];
+  /// 第一页与续读页；后面还有没有按安排页给出的已完成总数判断，写入之后
+  /// 跟着第一页的重读一起更新。
+  late final PagedList<PlanItem> _done = PagedList<PlanItem>(
+    key: (item) => item.id,
+    pageSize: _donePageSize,
+    more: (loaded, _) => loaded < widget.week.doneItemCount,
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   bool _doneExpanded = false;
-
-  /// 正在读下一页；第一页的读取状态由 `LiveView` 的 loading 给出。
-  bool _loadingDone = false;
-
-  /// 列表底部有重试入口：第一页读取失败，或续读下一页失败。
-  bool _doneLoadFailed = false;
-
-  /// 失败的是第一页：重试要换一条订阅重读，而不是接着往下翻。
-  bool _doneFirstFailed = false;
-
   bool _doneLoadScheduled = false;
   static const int _donePageSize = 30;
-
-  /// 已完成事项第一页之外的续读请求序号：重读与继续读取共用，晚到的结果按它丢弃。
-  int _doneOlderRequest = 0;
-
-  /// 屏幕上已经读到的已完成事项：第一页在前，继续读取的页去重之后接在后面。
-  List<PlanItem> get _doneItems {
-    if (_doneOlder.isEmpty) return _doneFirst;
-    final seen = {for (final item in _doneFirst) item.id};
-    return [
-      ..._doneFirst,
-      for (final item in _doneOlder)
-        if (seen.add(item.id)) item,
-    ];
-  }
-
-  /// 还没读到的已完成事项数量由安排页的总数决定，写入之后跟着一起更新。
-  bool get _hasMoreDone => _doneItems.length < widget.week.doneItemCount;
 
   bool get _canLoadMoreDone =>
       widget.visible &&
       _doneExpanded &&
-      _hasMoreDone &&
-      !_loadingDone &&
-      !_doneLoadFailed;
+      _done.hasMore &&
+      !_done.loadingMore &&
+      !_done.loadMoreFailed;
 
   /// 展开或收起已完成事项；展开时给出订阅，收起时撤掉，已经读出的内容留着。
   void _toggleDone() {
-    if (_loadingDone) return;
-    if (_doneExpanded) {
-      // 已经读出的内容留到收起动画结束，下次展开再重新订阅第一页。
-      setState(() {
+    if (_done.loadingMore) return;
+    setState(() {
+      if (_doneExpanded) {
+        // 已经读出的内容留到收起动画结束，下次展开再重新订阅第一页。
         _doneExpanded = false;
         _doneStream = null;
-        _doneOlder = const [];
-        _doneLoadFailed = false;
-        _doneFirstFailed = false;
-      });
-      return;
-    }
-    setState(() {
-      _doneExpanded = true;
-      _doneOlder = const [];
-      _doneLoadFailed = false;
-      _doneFirstFailed = false;
-      _doneStream = _watchDone();
+        _done.clearOlder(notify: false);
+      } else {
+        _doneExpanded = true;
+        _done.clearOlder(notify: false);
+        _doneStream = _watchDone();
+      }
     });
   }
 
@@ -144,9 +117,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
     if (!showDone && !_doneExpanded) return;
     setState(() {
       if (showDone) _doneExpanded = true;
-      _doneOlder = const [];
-      _doneLoadFailed = false;
-      _doneFirstFailed = false;
+      _done.clearOlder(notify: false);
       _doneStream = _watchDone();
     });
   }
@@ -156,38 +127,22 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   /// 已经读过下一页时，续读页也要跟着重读：第一页之外的边界随完成状态变化而
   /// 移动，只换第一页会让已经恢复的事项留在已完成列表里。
   void _onDoneFirst(List<PlanItem> page) {
-    _doneFirst = page;
-    _doneLoadFailed = false;
-    _doneFirstFailed = false;
-    if (_doneOlder.isNotEmpty) unawaited(_reloadDoneOlder());
+    if (_done.setFirst(page)) unawaited(_reloadDoneOlder());
   }
 
   /// 按当前第一页重读已经读过的下一页，条数与之前读到的相同。
-  Future<void> _reloadDoneOlder() async {
-    final count = _doneOlder.length;
-    if (count == 0) return;
-    final request = ++_doneOlderRequest;
-    final offset = _doneFirst.length;
-    try {
-      final page = await AppScope.of(context).study.plan
-          .doneItems(limit: count, offset: offset, filter: widget.filter);
-      if (!mounted || request != _doneOlderRequest) return;
-      setState(() {
-        _doneOlder = page;
-        _loadingDone = false;
-      });
-    } catch (_) {
-      // 续读页重读失败不打扰已经显示的第一页；下一次写入或用户点读取更多时再试。
-    }
+  Future<void> _reloadDoneOlder() {
+    return _done.reloadOlder((limit, _) async {
+      final offset = _done.first.length;
+      return AppScope.of(context).study.plan
+          .doneItems(limit: limit, offset: offset, filter: widget.filter);
+    });
   }
 
   /// 第一页读取失败：已经读出的内容保持不变，列表底部留重试入口。
   void _onDoneError(Object error, StackTrace stack) {
     if (!mounted) return;
-    setState(() {
-      _doneLoadFailed = true;
-      _doneFirstFailed = true;
-    });
+    _done.markFirstFailed();
     _reportFailure(
       error,
       stack,
@@ -200,56 +155,28 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
 
   /// 继续读取已完成的下一页；已经读到的内容保持不变，失败时留下重试入口。
   Future<void> _loadMoreDone() async {
-    if (_loadingDone || !_hasMoreDone) return;
-    // 起点按已经读到的行数算，不用屏幕上去重后的条数：去重会让起点偏小。
-    final offset = _doneFirst.length + _doneOlder.length;
-    final request = ++_doneOlderRequest;
-    setState(() {
-      _loadingDone = true;
-      _doneLoadFailed = false;
+    if (_done.loadingMore || !_done.hasMore) return;
+    await _done.loadMore((limit, _) async {
+      // 起点按已经读到的行数算，不用屏幕上去重后的条数：去重会让起点偏小。
+      final offset = _done.loadedCount;
+      return AppScope.of(context).study.plan
+          .doneItems(limit: limit, offset: offset, filter: widget.filter);
     });
-    try {
-      final page = await AppScope.of(context).study.plan.doneItems(
-        limit: _donePageSize,
-        offset: offset,
-        filter: widget.filter,
-      );
-      if (!mounted) return;
-      if (request != _doneOlderRequest) {
-        // 期间第一页被写入触发了续读页重读，这一页的结果已经过时。
-        setState(() => _loadingDone = false);
-        return;
-      }
-      setState(() {
-        _doneOlder = [..._doneOlder, ...page];
-        _loadingDone = false;
-      });
-    } catch (error, stack) {
-      if (!mounted) return;
-      setState(() {
-        _loadingDone = false;
-        _doneLoadFailed = true;
-        _doneFirstFailed = false;
-      });
-      _reportFailure(
-        error,
-        stack,
-        action: '读取已完成事项',
-        kind: 'plan_done_read',
-        kept: '已经读出的内容保持不变',
-        next: '可以在列表底部重试',
-      );
-    }
+    if (!mounted || !_done.loadMoreFailed) return;
+    _reportFailure(
+      _done.loadError!,
+      _done.loadErrorStack!,
+      action: '读取已完成事项',
+      kind: 'plan_done_read',
+      kept: '已经读出的内容保持不变',
+      next: '可以在列表底部重试',
+    );
   }
 
   /// 读取失败之后重试：第一页失败时换一条订阅，否则继续读下一页。
   void _retryDone() {
-    if (_doneFirstFailed) {
-      setState(() {
-        _doneLoadFailed = false;
-        _doneFirstFailed = false;
-        _doneStream = _watchDone();
-      });
+    if (_done.firstFailed) {
+      setState(() => _doneStream = _watchDone());
     } else {
       _loadMoreDone();
     }
@@ -266,11 +193,11 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
         !_canLoadMoreDone) {
       return false;
     }
-    final loaded = _doneItems.length;
+    final loaded = _done.loadedCount;
     _doneLoadScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _doneLoadScheduled = false;
-      if (mounted && _canLoadMoreDone && loaded == _doneItems.length) {
+      if (mounted && _canLoadMoreDone && loaded == _done.loadedCount) {
         _loadMoreDone();
       }
     });
@@ -396,8 +323,8 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   List<Widget> _doneSection(ZhixinTheme theme, {required bool firstLoading}) {
     final week = widget.week;
     final forced = widget.filter.status == PlanItemStatus.done;
-    final items = _doneItems;
-    final loadingFooter = firstLoading || _loadingDone;
+    final items = _done.items;
+    final loadingFooter = firstLoading || _done.loadingMore;
     final dividerIndent = theme.space.lg + 36 + theme.space.md;
     return [
       if (!forced)
@@ -409,7 +336,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                 variant: forui.FButtonVariant.ghost,
                 size: forui.FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: _loadingDone ? null : _toggleDone,
+                onPress: _done.loadingMore ? null : _toggleDone,
                 suffix: AnimatedRotation(
                   turns: _doneExpanded ? 0.5 : 0,
                   duration: context.motionOf(theme.motion.fast),
@@ -445,10 +372,10 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                 ),
               ),
             // 读取下一页失败时已经读出的内容保持不变，这里留一个卡外的重试入口。
-            if (_doneLoadFailed)
+            if (_done.loadMoreFailed)
               SliverToBoxAdapter(
                 child: LoadMoreFooter(
-                  label: _doneFirstFailed ? '重试读取已完成事项' : '重试读取更早的已完成事项',
+                  label: _done.firstFailed ? '重试读取已完成事项' : '重试读取更早的已完成事项',
                   loading: false,
                   onPressed: _retryDone,
                 ),

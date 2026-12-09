@@ -10,7 +10,6 @@ import 'theme.dart';
 
 import '../app_scope.dart';
 import '../application/learning_service.dart';
-import '../application/paged_result.dart';
 import '../domain/models/assessment.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
@@ -25,6 +24,7 @@ import 'goal_picker.dart';
 import 'live_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
+import 'paged_list.dart';
 import 'question_capture_button.dart';
 import 'records_filter_sheet.dart';
 import 'tab_aware_state.dart';
@@ -117,18 +117,19 @@ class _RecordsPageState extends State<RecordsPage>
   Stream<RecordsView>? _stream;
   RecordsView? _view;
 
-  /// 继续读取的页；第一页由订阅带回，这里只保存接着往后读到的记录。
-  ///
-  /// 追加与按键去重交给 [PagedResult]，屏幕上的一列由第一页接上它得到。
-  PagedResult<ConversationRecord> _older =
-      const PagedResult<ConversationRecord>();
+  /// 续读页与请求序号；第一页由订阅带回，去重、边界与在途结果的丢弃交给它。
+  late final PagedList<ConversationRecord> _paged =
+      PagedList<ConversationRecord>(
+        key: (record) => record.id,
+        pageSize: _pageSize,
+        onChanged: () {
+          if (mounted) setState(() {});
+        },
+      );
+
+  /// 续读页带回来的题目与判断；第一页的那一份在 [_view] 里。
   Map<String, QuestionRow> _olderQuestions = const {};
   Map<String, List<Assessment>> _olderAssessments = const {};
-  bool _hasMore = false;
-  bool _loadingMore = false;
-
-  /// 第一页之外的续读请求序号：重读与继续读取共用，晚到的结果按它丢弃。
-  int _olderRequest = 0;
 
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
   String? _notice;
@@ -143,13 +144,7 @@ class _RecordsPageState extends State<RecordsPage>
   ValueListenable<bool>? get tabPreloadListenable => widget.preload;
 
   /// 屏幕上正在显示的记录：第一页在前，继续读取的页去重之后接在后面。
-  List<ConversationRecord> get _records {
-    final first = _view?.records ?? const <ConversationRecord>[];
-    if (_older.isEmpty) return first;
-    return PagedResult<ConversationRecord>(items: first)
-        .append(_older, key: (record) => record.id)
-        .items;
-  }
+  List<ConversationRecord> get _records => _paged.items;
 
   Map<String, QuestionRow> get _questions => {
     ...?_view?.questions,
@@ -208,13 +203,11 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 重新订阅第一页：筛选变化与读取失败后的重试都走这里。
   void _reload() {
+    _paged.reset(notify: false);
     setState(() {
       _notice = null;
-      _older = const PagedResult<ConversationRecord>();
       _olderQuestions = const {};
       _olderAssessments = const {};
-      _hasMore = false;
-      _loadingMore = false;
       _stream = _createStream();
     });
   }
@@ -227,41 +220,20 @@ class _RecordsPageState extends State<RecordsPage>
   void _onRecords(RecordsView view) {
     _view = view;
     _notice = null;
-    if (_older.isEmpty) {
-      _hasMore = view.records.length == _pageSize;
-      return;
-    }
-    unawaited(_reloadOlder());
+    if (_paged.setFirst(view.records)) unawaited(_reloadOlder());
   }
 
   /// 按当前第一页重读已经翻过的那几页，条数与之前读到的相同。
-  Future<void> _reloadOlder() async {
-    final count = _older.items.length;
-    if (count == 0) return;
-    final firstPage = _view?.records ?? const <ConversationRecord>[];
-    if (firstPage.isEmpty) return;
-    final request = ++_olderRequest;
-    // 续读页从第一页最后一条之后继续，按 (updated_at, id) 游标，不按行号偏移。
-    final after = _cursorAfter(firstPage.last);
-    try {
+  Future<void> _reloadOlder() {
+    return _paged.reloadOlder((limit, anchor) async {
+      // 续读页从第一页最后一条之后继续，按 (updated_at, id) 游标，不按行号偏移。
+      final after = anchor == null ? null : _cursorAfter(anchor);
       final page = await AppScope.of(context).chat.learning
-          .recordsView(filter: _filter, limit: count, after: after);
-      if (!mounted || request != _olderRequest) return;
-      setState(() {
-        _older = PagedResult<ConversationRecord>(
-          items: page.records,
-          hasMore: page.records.length == count,
-          nextOffset: count,
-        );
-        _olderQuestions = page.questions;
-        _olderAssessments = page.assessments;
-        _hasMore = page.records.length == count;
-        _loadingMore = false;
-      });
-    } catch (_) {
-      // 续读页的重读失败不打扰已经显示的第一页；下一次写入或用户点“读取更多”
-      // 时再试。
-    }
+          .recordsView(filter: _filter, limit: limit, after: after);
+      _olderQuestions = page.questions;
+      _olderAssessments = page.assessments;
+      return page.records;
+    });
   }
 
   void _onRecordsError(Object error, StackTrace stack) {
@@ -371,51 +343,27 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 继续读下一页；筛选条件与排序键不变，不会重复或漏掉记录。
   Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore) return;
-    final request = ++_olderRequest;
-    // 起点是已经读到的最后一条：按 (updated_at, id) 游标继续，写入与翻页并发
-    // 时也不会因为行号移动而跳行。
-    final loaded = [...?_view?.records, ..._older.items];
-    if (loaded.isEmpty) return;
-    final after = _cursorAfter(loaded.last);
-    setState(() => _loadingMore = true);
-    try {
+    await _paged.loadMore((limit, anchor) async {
+      // 起点是已经读到的最后一条：按 (updated_at, id) 游标继续，写入与翻页并发
+      // 时也不会因为行号移动而跳行。
+      final after = anchor == null ? null : _cursorAfter(anchor);
       final page = await AppScope.of(context).chat.learning
-          .recordsView(filter: _filter, limit: _pageSize, after: after);
-      if (!mounted) return;
-      if (request != _olderRequest) {
-        // 期间第一页被写入触发了续读页重读，这一页的结果已经过时。
-        setState(() => _loadingMore = false);
-        return;
-      }
-      setState(() {
-        _older = _older.append(
-          PagedResult<ConversationRecord>(
-            items: page.records,
-            hasMore: page.records.length == _pageSize,
-            nextOffset: loaded.length + page.records.length,
-          ),
-          key: (record) => record.id,
-        );
-        _hasMore = _older.hasMore;
-        _olderQuestions = {..._olderQuestions, ...page.questions};
-        _olderAssessments = {..._olderAssessments, ...page.assessments};
-        _loadingMore = false;
-      });
-    } catch (error, stack) {
-      if (!mounted) return;
-      setState(() => _loadingMore = false);
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取更多记录',
-        kind: 'records_more',
-        kept: '已经读出的内容保持不变',
-        next: '可以再点一次继续读取',
-      );
-      showToast(context, message);
-    }
+          .recordsView(filter: _filter, limit: limit, after: after);
+      _olderQuestions = {..._olderQuestions, ...page.questions};
+      _olderAssessments = {..._olderAssessments, ...page.assessments};
+      return page.records;
+    });
+    if (!mounted || !_paged.loadMoreFailed) return;
+    final message = describeFailure(
+      context,
+      _paged.loadError!,
+      _paged.loadErrorStack!,
+      action: '读取更多记录',
+      kind: 'records_more',
+      kept: '已经读出的内容保持不变',
+      next: '可以再点一次继续读取',
+    );
+    showToast(context, message);
   }
 
   String _goalLabel(String? goalId) => goalNameOf(_goals, goalId);
@@ -665,7 +613,7 @@ class _RecordsPageState extends State<RecordsPage>
           ],
         ];
     return AutoLoadMore(
-      enabled: _hasMore && !_loadingMore,
+      enabled: _paged.hasMore && !_paged.loadingMore,
       onLoadMore: _loadMore,
       child: ListView.builder(
         controller: _learningScroll,
@@ -675,13 +623,13 @@ class _RecordsPageState extends State<RecordsPage>
           theme.space.page,
           theme.space.xl + MediaQuery.paddingOf(context).bottom,
         ),
-        itemCount: rows.length + (_hasMore ? 1 : 0),
+        itemCount: rows.length + (_paged.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index == rows.length) {
             // 自动读下一页由 AutoLoadMore 负责，这里保留按钮作为失败后的兜底。
             return LoadMoreFooter(
               label: '读取更早的记录',
-              loading: _loadingMore,
+              loading: _paged.loadingMore,
               onPressed: _loadMore,
             );
           }
