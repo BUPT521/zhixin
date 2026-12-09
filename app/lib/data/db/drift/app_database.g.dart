@@ -13500,12 +13500,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int includeDeferred,
     String deferredStatus,
     int onlyActiveGoals,
-    String? activeStatus,
+    String activeStatus,
+    String? goalId,
+    int unassignedOnly,
+    String? statusFilter,
+    String? dueFrom,
+    String? dueTo,
     int statusFirst,
     String doneStatus,
   ) {
     return customSelect(
-      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p LEFT JOIN learning_goal AS g ON g.id = p.goal_id WHERE(?1 = 0 OR p.status IN (?2, ?3) OR(?4 = 1 AND p.status = ?5))AND(?6 = 0 OR p.goal_id IS NULL OR g.status = ?7)ORDER BY CASE WHEN ?8 = 0 THEN 0 WHEN p.status = ?3 THEN 0 WHEN p.status = ?2 THEN 1 WHEN p.status = ?5 THEN 2 WHEN p.status = ?9 THEN 3 ELSE 4 END, p.priority DESC, p.due_at IS NULL, p.due_at, p.id DESC',
+      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p LEFT JOIN learning_goal AS g ON g.id = p.goal_id WHERE(?1 = 0 OR p.status IN (?2, ?3) OR(?4 = 1 AND p.status = ?5))AND(?6 = 0 OR p.goal_id IS NULL OR g.status = ?7)AND(?8 IS NULL OR p.goal_id = ?8)AND(?9 = 0 OR p.goal_id IS NULL)AND(?10 IS NULL OR p.status = ?10)AND(?11 IS NULL OR(p.due_at IS NOT NULL AND p.due_at >= ?11 AND p.due_at < ?12))ORDER BY CASE WHEN ?13 = 0 THEN 0 WHEN p.status = ?3 THEN 0 WHEN p.status = ?2 THEN 1 WHEN p.status = ?5 THEN 2 WHEN p.status = ?14 THEN 3 ELSE 4 END, p.priority DESC, p.due_at IS NULL, p.due_at, p.id DESC',
       variables: [
         Variable<int>(openOnly),
         Variable<String>(todoStatus),
@@ -13514,6 +13519,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(deferredStatus),
         Variable<int>(onlyActiveGoals),
         Variable<String>(activeStatus),
+        Variable<String>(goalId),
+        Variable<int>(unassignedOnly),
+        Variable<String>(statusFilter),
+        Variable<String>(dueFrom),
+        Variable<String>(dueTo),
         Variable<int>(statusFirst),
         Variable<String>(doneStatus),
       ],
@@ -13645,13 +13655,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<DoneItemsResult> doneItems(
     String doneStatus,
+    String? goalId,
+    int unassignedOnly,
+    String? dueFrom,
+    String? dueTo,
     int rowLimit,
     int rowOffset,
   ) {
     return customSelect(
-      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p WHERE p.status = ?1 ORDER BY p.completed_at DESC, p.id DESC LIMIT ?2 OFFSET ?3',
+      'SELECT p.*, (SELECT m.source_file_name FROM study_plan AS sp JOIN material AS m ON m.id = sp.material_id WHERE sp.id = p.study_plan_id) AS source_file_name FROM plan_item AS p WHERE p.status = ?1 AND(?2 IS NULL OR p.goal_id = ?2)AND(?3 = 0 OR p.goal_id IS NULL)AND(?4 IS NULL OR(p.due_at IS NOT NULL AND p.due_at >= ?4 AND p.due_at < ?5))ORDER BY p.completed_at DESC, p.id DESC LIMIT ?6 OFFSET ?7',
       variables: [
         Variable<String>(doneStatus),
+        Variable<String>(goalId),
+        Variable<int>(unassignedOnly),
+        Variable<String>(dueFrom),
+        Variable<String>(dueTo),
         Variable<int>(rowLimit),
         Variable<int>(rowOffset),
       ],
@@ -13681,10 +13699,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<int> countDoneItems(String doneStatus) {
+  Selectable<int> countDoneItems(
+    String doneStatus,
+    String? goalId,
+    int unassignedOnly,
+    String? dueFrom,
+    String? dueTo,
+  ) {
     return customSelect(
-      'SELECT COUNT(*) AS n FROM plan_item WHERE status = ?1',
-      variables: [Variable<String>(doneStatus)],
+      'SELECT COUNT(*) AS n FROM plan_item AS p WHERE p.status = ?1 AND(?2 IS NULL OR p.goal_id = ?2)AND(?3 = 0 OR p.goal_id IS NULL)AND(?4 IS NULL OR(p.due_at IS NOT NULL AND p.due_at >= ?4 AND p.due_at < ?5))',
+      variables: [
+        Variable<String>(doneStatus),
+        Variable<String>(goalId),
+        Variable<int>(unassignedOnly),
+        Variable<String>(dueFrom),
+        Variable<String>(dueTo),
+      ],
       readsFrom: {this.planItems},
     ).map((QueryRow row) => row.read<int>('n'));
   }

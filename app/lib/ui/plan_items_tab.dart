@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 
 import '../app_scope.dart';
+import '../application/plan_search.dart';
 import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/plan_due.dart';
@@ -29,6 +30,8 @@ class PlanItemsTab extends StatefulWidget {
     required this.actions,
     required this.visible,
     this.controller,
+    this.filter = PlanFilter.none,
+    this.onClearFilter,
   });
 
   final PlanOverview week;
@@ -41,6 +44,13 @@ class PlanItemsTab extends StatefulWidget {
   /// 这个页签自己的滚动控制器；页面把它交给 `TabScaffold`，状态栏点击回顶因此
   /// 只作用于当前页签。
   final ScrollController? controller;
+
+  /// 目标归属、状态与截止日期；未完成的列表已由服务按这份条件读回，已完成
+  /// 事项的分页与总数也按同一份条件算。
+  final PlanFilter filter;
+
+  /// 清除筛选；筛选之后一条都没有时，空态里给出这个出口。
+  final VoidCallback? onClearFilter;
 
   @override
   State<PlanItemsTab> createState() => _PlanItemsTabState();
@@ -113,8 +123,31 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       _doneOlder = const [];
       _doneLoadFailed = false;
       _doneFirstFailed = false;
-      _doneStream = AppScope.of(context).study.plan
-          .watchDoneItems(limit: _donePageSize);
+      _doneStream = _watchDone();
+    });
+  }
+
+  /// 按当前筛选读已完成事项的第一页。
+  Stream<List<PlanItem>> _watchDone() =>
+      AppScope.of(context).study.plan
+          .watchDoneItems(limit: _donePageSize, filter: widget.filter);
+
+  /// 筛选变了：已完成事项按新条件重读。
+  ///
+  /// 筛到“已完成”时这一页要看的就是已完成列表，直接展开；别的条件下已经展开
+  /// 的，按新条件重读当前这一页，收起的保持收起。
+  @override
+  void didUpdateWidget(covariant PlanItemsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filter == widget.filter) return;
+    final showDone = widget.filter.status == PlanItemStatus.done;
+    if (!showDone && !_doneExpanded) return;
+    setState(() {
+      if (showDone) _doneExpanded = true;
+      _doneOlder = const [];
+      _doneLoadFailed = false;
+      _doneFirstFailed = false;
+      _doneStream = _watchDone();
     });
   }
 
@@ -137,7 +170,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
     final offset = _doneFirst.length;
     try {
       final page = await AppScope.of(context).study.plan
-          .doneItems(limit: count, offset: offset);
+          .doneItems(limit: count, offset: offset, filter: widget.filter);
       if (!mounted || request != _doneOlderRequest) return;
       setState(() {
         _doneOlder = page;
@@ -176,8 +209,11 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       _doneLoadFailed = false;
     });
     try {
-      final page = await AppScope.of(context).study.plan
-          .doneItems(limit: _donePageSize, offset: offset);
+      final page = await AppScope.of(context).study.plan.doneItems(
+        limit: _donePageSize,
+        offset: offset,
+        filter: widget.filter,
+      );
       if (!mounted) return;
       if (request != _doneOlderRequest) {
         // 期间第一页被写入触发了续读页重读，这一页的结果已经过时。
@@ -212,8 +248,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       setState(() {
         _doneLoadFailed = false;
         _doneFirstFailed = false;
-        _doneStream = AppScope.of(context).study.plan
-            .watchDoneItems(limit: _donePageSize);
+        _doneStream = _watchDone();
       });
     } else {
       _loadMoreDone();
@@ -301,12 +336,13 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
 
   List<Widget> _slivers(ZhixinTheme theme, {required bool firstLoading}) {
     final week = widget.week;
+    final filtered = widget.filter.isActive;
     final dividerIndent = theme.space.lg + 36 + theme.space.md;
     final header = <Widget>[
       SectionHeading(
         first: true,
         title: planItemName,
-        subtitle: '默认列出未完成的事项，已完成的按页查看',
+        subtitle: filtered ? '只列出符合筛选的事项，已完成的同样适用' : '默认列出未完成的事项，已完成的按页查看',
         action: SectionLink(
           label: '新建',
           icon: FLucideIcons.plus,
@@ -314,12 +350,24 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
         ),
       ),
       if (week.items.isEmpty && week.doneItemCount == 0)
-        const EmptyCard(
-          icon: FLucideIcons.listChecks,
-          title: emptyPlanItems,
-          description: '接受讨论中的下一步建议，或直接新建一项。',
-        ),
-      if (week.items.isEmpty && week.doneItemCount > 0)
+        filtered
+            ? EmptyCard(
+                icon: FLucideIcons.filterX,
+                title: '没有符合筛选的事项',
+                description: '可以调整筛选条件，或清除筛选。',
+                action: forui.FButton(
+                  variant: forui.FButtonVariant.outline,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: widget.onClearFilter,
+                  child: const Text('清除筛选'),
+                ),
+              )
+            : const EmptyCard(
+                icon: FLucideIcons.listChecks,
+                title: emptyPlanItems,
+                description: '接受讨论中的下一步建议，或直接新建一项。',
+              ),
+      if (week.items.isEmpty && week.doneItemCount > 0 && !filtered)
         EmptyCard(
           icon: FLucideIcons.circleCheck,
           title: emptyPlanItemsNoneOpen,
@@ -343,37 +391,41 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   }
 
   /// 已完成事项：一个展开入口，展开之后按页追加。
+  ///
+  /// 筛到“已完成”时这一页要看的正是它，不再摆展开入口，直接列出。
   List<Widget> _doneSection(ZhixinTheme theme, {required bool firstLoading}) {
     final week = widget.week;
+    final forced = widget.filter.status == PlanItemStatus.done;
     final items = _doneItems;
     final loadingFooter = firstLoading || _loadingDone;
     final dividerIndent = theme.space.lg + 36 + theme.space.md;
     return [
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.only(top: theme.space.sm),
-          child: Center(
-            child: forui.FButton(
-              variant: forui.FButtonVariant.ghost,
-              size: forui.FButtonSizeVariant.sm,
-              mainAxisSize: MainAxisSize.min,
-              onPress: _loadingDone ? null : _toggleDone,
-              suffix: AnimatedRotation(
-                turns: _doneExpanded ? 0.5 : 0,
-                duration: context.motionOf(theme.motion.fast),
-                curve: theme.motion.move,
-                child: const Icon(FLucideIcons.chevronDown),
-              ),
-              child: Text(
-                _doneExpanded ? '收起已完成' : '显示已完成（${week.doneItemCount}）',
+      if (!forced)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.only(top: theme.space.sm),
+            child: Center(
+              child: forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _loadingDone ? null : _toggleDone,
+                suffix: AnimatedRotation(
+                  turns: _doneExpanded ? 0.5 : 0,
+                  duration: context.motionOf(theme.motion.fast),
+                  curve: theme.motion.move,
+                  child: const Icon(FLucideIcons.chevronDown),
+                ),
+                child: Text(
+                  _doneExpanded ? '收起已完成' : '显示已完成（${week.doneItemCount}）',
+                ),
               ),
             ),
           ),
         ),
-      ),
       ExpandReveal.sliver(
         key: const ValueKey('done-items'),
-        visible: _doneExpanded,
+        visible: forced || _doneExpanded,
         child: SliverMainAxisGroup(
           slivers: [
             const SliverToBoxAdapter(

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/application/plan_search.dart';
 import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
@@ -201,6 +202,80 @@ void main() {
     );
     expect(await rig.engine.headId(rig.raw), head, reason: '没有形成提交');
     expect((await tasks.byId(item))!.estMinutes, isNull);
+  });
+
+  test('安排页的筛选按状态、目标与截止日期收窄列表，已完成计数跟着算', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final today = DateTime(2026, 11, 10, 12);
+    final service = _service(
+      rig,
+      policy: TimePolicy(clock: () => DateTime(2026, 11, 10, 9)),
+    );
+
+    final goalA = await tasks.createGoal(title: '概率论');
+    final goalB = await tasks.createGoal(title: '线性代数');
+    final mine = await tasks.createItem(
+      title: '概率论的一道练习',
+      goalId: goalA,
+      dueAt: today,
+    );
+    final other = await tasks.createItem(title: '线性代数的一项', goalId: goalB);
+    final loose = await tasks.createItem(title: '没有归属的一项');
+    final done = await tasks.createItem(title: '已经做完的一项', goalId: goalB);
+    await service.setStatus(done, PlanItemStatus.done);
+
+    // 目标归属：未完成与已完成都按这一份条件算。
+    final byGoal = await service.loadOverview(
+      filter: PlanFilter(goalId: goalA),
+    );
+    expect(byGoal.items.map((item) => item.id), [mine]);
+    expect(byGoal.doneItemCount, 0);
+
+    // 无归属：只留没有目标的事项。
+    final unassigned = await service.loadOverview(
+      filter: const PlanFilter(unassignedOnly: true),
+    );
+    expect(unassigned.items.map((item) => item.id), [loose]);
+    expect(unassigned.doneItemCount, 0);
+
+    // 状态筛到已完成：未完成列表为空，已完成按页读，计数只算这一组。
+    final doneOnly = await service.loadOverview(
+      filter: const PlanFilter(status: PlanItemStatus.done),
+    );
+    expect(doneOnly.items, isEmpty);
+    expect(doneOnly.doneItemCount, 1);
+    final donePage = await service.doneItems(
+      filter: const PlanFilter(status: PlanItemStatus.done),
+    );
+    expect(donePage.map((item) => item.id), [done]);
+
+    // 状态筛到待办：已完成不参与这一组，也不为它多读一页。
+    final todoOnly = await service.loadOverview(
+      filter: const PlanFilter(status: PlanItemStatus.todo),
+    );
+    expect(
+      todoOnly.items.map((item) => item.id),
+      containsAll([mine, other, loose]),
+    );
+    expect(todoOnly.doneItemCount, 0);
+    expect(
+      await service.doneItems(
+        filter: const PlanFilter(status: PlanItemStatus.todo),
+      ),
+      isEmpty,
+    );
+
+    // 截止日期按自然日：今天只剩今天截止的那一条，明天一条都没有。
+    final byDay = await service.loadOverview(filter: PlanFilter(day: today));
+    expect(byDay.items.map((item) => item.id), [mine]);
+    final tomorrow = DateTime(2026, 11, 11, 12);
+    final nextDay = await service.loadOverview(
+      filter: PlanFilter(day: tomorrow),
+    );
+    expect(nextDay.items, isEmpty);
+    expect(nextDay.doneItemCount, 0);
   });
 
   test('删除事项后从安排里消失，撤销删除把它放回来', () async {

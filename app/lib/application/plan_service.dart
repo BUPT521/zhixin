@@ -36,19 +36,27 @@ class PlanService {
   /// 全部目标，当前有效的排在前面；不能靠 [loadOverview] 的页面从这里读。
   Future<List<LearningGoal>> goals() => tasks.goals();
 
-  Stream<PlanOverview> watchOverview() =>
-      runtime.watch(tables: ScreenTables.planOverview, read: loadOverview);
+  Stream<PlanOverview> watchOverview({PlanFilter filter = PlanFilter.none}) =>
+      runtime.watch(
+        tables: ScreenTables.planOverview,
+        read: () => loadOverview(filter: filter),
+      );
 
   /// 跟随写入更新的目标列表；归属选择与筛选条用它。
   Stream<List<LearningGoal>> watchGoals() =>
       runtime.watch(tables: ScreenTables.goals, read: goals);
 
   /// 跟随写入更新的已完成事项分页；展开列表之后每页都是一个订阅。
-  Stream<List<PlanItem>> watchDoneItems({int limit = 30, int offset = 0}) =>
-      runtime.watch(
-        tables: ScreenTables.planItems,
-        read: () => doneItems(limit: limit, offset: offset),
-      );
+  ///
+  /// 目标归属与截止日期同安排页的筛选共用一份条件，已完成的总数也跟着这份条件算。
+  Stream<List<PlanItem>> watchDoneItems({
+    int limit = 30,
+    int offset = 0,
+    PlanFilter filter = PlanFilter.none,
+  }) => runtime.watch(
+    tables: ScreenTables.planItems,
+    read: () => doneItems(limit: limit, offset: offset, filter: filter),
+  );
 
   /// 当前有效的目标；记录检索与记忆建议的归属选择从这里读。
   Future<List<LearningGoal>> activeGoals() => tasks.activeGoals();
@@ -59,21 +67,71 @@ class PlanService {
   /// 学习事项属于系统学习计划时，状态改动后同步计划的继续位置。
   final StudyPlanRepository studyPlans;
 
-  Future<PlanOverview> loadOverview() async {
-    final (items, goals, doneCount) = await (
+  Future<PlanOverview> loadOverview({
+    PlanFilter filter = PlanFilter.none,
+  }) async {
+    final range = _filterDayRange(filter);
+    // 筛到某个未完成状态时已完成列表一定是空的：已完成的事项不会是待办、进行中
+    // 或已暂缓，这里直接给出 0，不再为它多读一次计数。
+    final doneCount =
+        filter.status == null || filter.status == PlanItemStatus.done
+        ? tasks.countDone(
+            goalId: filter.goalId,
+            unassignedOnly: filter.unassignedOnly,
+            dueFrom: range?.start,
+            dueTo: range?.endExclusive,
+          )
+        : Future.value(0);
+    final (items, goals, done) = await (
       // 已暂缓的事项仍算未完成，排在待办与进行中之后；首页推荐不带它们。
-      tasks.items(openOnly: true, includeDeferred: true),
+      tasks.items(
+        openOnly: true,
+        includeDeferred: true,
+        goalId: filter.goalId,
+        unassignedOnly: filter.unassignedOnly,
+        status: filter.status,
+        dueFrom: range?.start,
+        dueTo: range?.endExclusive,
+      ),
       tasks.goals(),
-      tasks.countDone(),
+      doneCount,
     ).wait;
-    return PlanOverview(items: items, goals: goals, doneItemCount: doneCount);
+    return PlanOverview(items: items, goals: goals, doneItemCount: done);
   }
 
   /// 已完成事项按页读取；安排页展开“已完成”时逐页调用。
-  Future<List<PlanItem>> doneItems({int limit = 30, int offset = 0}) =>
-      tasks.doneItems(limit: limit, offset: offset);
+  Future<List<PlanItem>> doneItems({
+    int limit = 30,
+    int offset = 0,
+    PlanFilter filter = PlanFilter.none,
+  }) {
+    // 筛到待办、进行中或已暂缓时，已完成列表不参与这次筛选。
+    if (filter.status != null && filter.status != PlanItemStatus.done) {
+      return Future.value(const []);
+    }
+    final range = _filterDayRange(filter);
+    return tasks.doneItems(
+      limit: limit,
+      offset: offset,
+      goalId: filter.goalId,
+      unassignedOnly: filter.unassignedOnly,
+      dueFrom: range?.start,
+      dueTo: range?.endExclusive,
+    );
+  }
+
+  /// 筛选里的自然日换成左闭右开的截止日期区间；不筛日期时为空。
+  ({DateTime start, DateTime endExclusive})? _filterDayRange(
+    PlanFilter filter,
+  ) {
+    final day = filter.day;
+    return day == null ? null : runtime.policy.naturalDayRange(day);
+  }
 
   /// 按标题、说明、目标、状态和截止日期查找事项。
+  ///
+  /// “无归属”这一档在库里没有独立的查询参数，读回之后按归属为空再筛一遍；
+  /// 关键词同样在应用层筛，两者的规则都只留一份（[planSearchMatches]）。
   Future<PagedResult<PlanSearchHit>> searchPage(
     PlanSearchQuery query, {
     int offset = 0,
@@ -83,18 +141,19 @@ class PlanService {
     final day = query.day;
     final range = day == null ? null : runtime.policy.naturalDayRange(day);
     final items = await tasks.searchItems(
-      goalId: query.goalId,
+      goalId: query.unassignedOnly ? null : query.goalId,
       status: query.status,
       dayStart: range?.start,
       dayEnd: range?.endExclusive,
     );
     final hits = <PlanSearchHit>[
       for (final item in items)
-        if (planSearchMatches(
-          query.keyword,
-          title: item.title,
-          note: item.note,
-        ))
+        if ((!query.unassignedOnly || item.goalId == null) &&
+            planSearchMatches(
+              query.keyword,
+              title: item.title,
+              note: item.note,
+            ))
           PlanSearchHit.item(item),
     ];
     return pagePlanSearchHits(hits, offset: offset, pageSize: pageSize);

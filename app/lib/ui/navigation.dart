@@ -15,6 +15,7 @@ library;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../application/plan_search.dart';
 import 'about_page.dart';
 import 'account_page.dart';
 import 'camera_capture_page.dart';
@@ -127,8 +128,11 @@ Future<void> openStudyPlan(BuildContext context, String planId) =>
 ///
 /// 页面里的结果点开仍走本文件的 [openPlanDetail] 与 [openPlanItem]，查找入口
 /// 不另造导航逻辑。
-Future<void> openPlanSearch(BuildContext context) =>
-    _push<void>(context, (_) => const PlanSearchPage());
+/// 打开安排查找：带上安排页那一份筛选，两页改的是同一个条件。
+Future<void> openPlanSearch(
+  BuildContext context, {
+  ValueNotifier<PlanFilter>? filter,
+}) => _push<void>(context, (_) => PlanSearchPage(filter: filter));
 
 /// 打开设置页。
 Future<void> openSettings(BuildContext context) =>

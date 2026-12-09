@@ -11,32 +11,32 @@ import '../application/paged_result.dart';
 import '../application/plan_search.dart';
 import '../application/prefetch_service.dart';
 import '../domain/models/study.dart';
-import '../domain/rules/time_policy.dart' show naturalDay;
-import 'date_time_dialogs.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'navigation.dart';
+import 'plan_filter_sheet.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_toast.dart';
 
-enum _PlanFilterMenu { goal, status, date }
-
-/// 安排里的查找：按标题、目标、状态与截止日期查找事项与计划步骤。
+/// 安排里的查找：在安排页当前的目标、状态与截止日期之内，按标题与说明查事项。
 ///
-/// 关键词匹配事项标题与说明；目标按编号、状态按 [PlanItemStatus] 筛；日期用
-/// 日期按事项的截止日期筛选。
+/// 关键词匹配事项标题与说明；目标、状态与日期三档筛选不在这一页另摆一行，
+/// 而是与安排页共用同一份条件与同一张筛选面板，标题栏右侧的筛选按钮改的就是
+/// 安排页那一份，因此回到列表看到的也是同一组结果。
 /// 结果按时间从晚到早排，分页继续加载，超过四十条时也能翻到最早一条；查询
 /// 全部在本机完成，断网或没有配置模型时同样可用。第一页、翻页与请求序号由共用的
-/// [SearchState] 负责，查询与筛选条件留在页面上，换条件时发起一次新的查找。
+/// [SearchState] 负责，查询条件留在页面上，换条件时发起一次新的查找。
 class PlanSearchPage extends StatefulWidget {
-  const PlanSearchPage({super.key, this.search});
+  const PlanSearchPage({super.key, this.search, this.filter});
 
   /// 查找读法；为空时走应用根里的安排服务，测试可以换一份。
   final PlanSearchRunner? search;
+
+  /// 与安排页共用的筛选；为空时按不筛选处理，测试可以不传。
+  final ValueNotifier<PlanFilter>? filter;
 
   @override
   State<PlanSearchPage> createState() => _PlanSearchPageState();
@@ -60,26 +60,20 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   /// 屏幕上这一份结果对应的条件；空态里写的就是它。
   PlanSearchQuery _applied = const PlanSearchQuery();
 
-  /// 目标筛选的编号；空串表示全部目标。
-  String _goalId = '';
-  PlanItemStatus? _status;
-  DateTime? _day;
-
+  /// 筛选面板要列出的目标。
   List<LearningGoal> _goals = const [];
   bool _optionsRequested = false;
-  _PlanFilterMenu? _openMenu;
 
   @override
   void initState() {
     super.initState();
     _searchState.addListener(_onSearchStateChanged);
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => focusSearchAfterTransition(
-        context,
-        _searchFocus,
-        skip: () => _openMenu != null,
-      ),
-    );
+    widget.filter?.addListener(_onFilterChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      focusSearchAfterTransition(context, _searchFocus);
+      // 带着筛选进来时直接给出这一组结果，与在安排页选完一项筛选的效果一致。
+      if (mounted && _currentFilter.isActive) await _search();
+    });
   }
 
   /// 共用状态每次变化（开始读、读完、翻页、失败）都重画一次。
@@ -97,7 +91,17 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   }
 
   @override
+  void didUpdateWidget(covariant PlanSearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filter != widget.filter) {
+      oldWidget.filter?.removeListener(_onFilterChanged);
+      widget.filter?.addListener(_onFilterChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.filter?.removeListener(_onFilterChanged);
     _searchState.dispose();
     _keyword.dispose();
     _searchFocus.dispose();
@@ -121,12 +125,11 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     }
   }
 
-  PlanSearchQuery get _currentQuery => PlanSearchQuery(
-    keyword: _keyword.text,
-    goalId: _goalId.isEmpty ? null : _goalId,
-    status: _status,
-    day: _day,
-  );
+  /// 当前生效的筛选：安排页那一份。
+  PlanFilter get _currentFilter => widget.filter?.value ?? PlanFilter.none;
+
+  PlanSearchQuery get _currentQuery =>
+      _currentFilter.withKeyword(_keyword.text);
 
   /// 关键词变化时等输入停下再查；全部条件清空时立即回到入口提示。
   void _onKeywordChanged(String _) {
@@ -203,17 +206,43 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
 
   /// 筛选一改就重查；全部条件清空时回到入口提示。
   void _onFilterChanged() {
+    if (!mounted) return;
+    setState(() {});
     unawaited(_search());
   }
 
-  /// 清除全部条件，回到入口提示；没有命中时也给这个出口。
+  /// 打开与安排页共用的筛选面板。
+  Future<void> _openFilterSheet() {
+    // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
+    _searchFocus.unfocus();
+    return showPlanFilterSheet(
+      context,
+      goals: _goals,
+      filter: _currentFilter,
+      onSelected: (next) {
+        final filter = widget.filter;
+        if (filter == null || next == filter.value) return;
+        filter.value = next;
+      },
+    );
+  }
+
+  /// 只清掉筛选，保留关键词；条件一变就按新条件重查。
+  void _clearFilter() {
+    final filter = widget.filter;
+    if (filter == null || !filter.value.isActive) return;
+    filter.value = PlanFilter.none;
+  }
+
+  /// 清除关键词与筛选，回到入口提示；没有命中时也给这个出口。
   void _clearFilters() {
     _keyword.clear();
-    setState(() {
-      _goalId = '';
-      _status = null;
-      _day = null;
-    });
+    final filter = widget.filter;
+    if (filter != null && filter.value.isActive) {
+      // 改条件会触发重查，不再另外查一次。
+      filter.value = PlanFilter.none;
+      return;
+    }
     unawaited(_search());
   }
 
@@ -248,7 +277,22 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     final state = _searchState;
     return DetailScaffold(
       primaryScrollController: _scroll,
-      header: const ZhixinHeader(title: Text('查找安排'), showBack: true),
+      header: ZhixinHeader(
+        title: const Text('查找安排'),
+        showBack: true,
+        // 筛选与安排页共用一份条件，这里放同一枚按钮，不必退回列表再改。
+        actions: widget.filter == null
+            ? const []
+            : [
+                ZhixinHeaderAction(
+                  key: const ValueKey('plan-search-filter-entry'),
+                  icon: FLucideIcons.listFilter,
+                  tooltip: '筛选安排',
+                  active: _currentFilter.isActive,
+                  onPressed: _openFilterSheet,
+                ),
+              ],
+      ),
       child: SafeArea(
         bottom: false,
         child: Column(
@@ -268,7 +312,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
                 onCleared: _search,
               ),
             ),
-            _filterBar(theme),
+            if (_currentFilter.isActive) _filterLine(theme),
             if (state.isLoading && state.page != null) const BusyLine(),
             // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进
             // 结果区。
@@ -300,165 +344,49 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     );
   }
 
-  /// 目标、状态与日期三个筛选：触发器与菜单统一用 [ZhixinFilterMenu]。
-  ///
-  /// 三枚按钮排一行，放不下时换行；当前值直接写在按钮文字里，不是默认值时改用
-  /// 次色底，用户一眼能看出哪几项筛选生效。
-  Widget _filterBar(ZhixinTheme theme) {
+  /// 当前筛选的一句话：条件是标题栏筛选面板改的，这里只说清现在筛的是什么，
+  /// 并给一个清除入口，免得看到的结果比预期少却不知道原因。
+  Widget _filterLine(ZhixinTheme theme) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         theme.space.page,
-        theme.space.xs,
-        theme.space.page,
         0,
+        theme.space.page,
+        theme.space.xs,
       ),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Wrap(
-          spacing: theme.space.xs,
-          runSpacing: theme.space.xs,
-          children: [_goalMenu(), _statusMenu(), _dateMenu()],
-        ),
+      child: Row(
+        children: [
+          Icon(FLucideIcons.listFilter, size: 16, color: theme.colors.primary),
+          SizedBox(width: theme.space.xs),
+          Expanded(
+            child: Text(
+              '当前筛选：${_filterText(_currentFilter)}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.bodySmall,
+            ),
+          ),
+          forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            size: forui.FButtonSizeVariant.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPress: _clearFilter,
+            child: const Text('清除'),
+          ),
+        ],
       ),
     );
   }
 
-  void _onMenuOpenChanged(_PlanFilterMenu menu, bool open) {
-    if (open) {
-      _searchFocus.unfocus();
-      _openMenu = menu;
-    } else if (_openMenu == menu) {
-      _openMenu = null;
-    }
-  }
-
-  /// 目标筛选：全部目标与每个目标各一项，按目标编号筛选事项。
-  Widget _goalMenu() {
-    return ZhixinFilterMenu<String>(
-      semanticsLabel: '按目标筛选',
-      label: '目标',
-      valueLabel: _goalId.isEmpty ? '全部' : _goalLabel(_goalId),
-      icon: FLucideIcons.flag,
-      active: _goalId.isNotEmpty,
-      onOpenChanged: (open) => _onMenuOpenChanged(_PlanFilterMenu.goal, open),
-      sections: [
-        ZhixinFilterSection(
-          title: '按目标筛选',
-          description: '适用于学习事项与计划步骤。',
-          options: [
-            const ZhixinFilterOption(value: '', label: '全部目标'),
-            for (final goal in _goals)
-              ZhixinFilterOption(value: goal.id, label: '目标：${goal.title}'),
-          ],
-        ),
-      ],
-      isSelected: (goalId) => _goalId == goalId,
-      onSelected: (goalId) {
-        if (_goalId == goalId) return;
-        setState(() => _goalId = goalId);
-        _onFilterChanged();
-      },
-    );
-  }
-
-  /// 状态筛选：全部状态与四个实际状态，没有状态的事项不会出现。
-  Widget _statusMenu() {
-    const options = [
-      PlanItemStatus.todo,
-      PlanItemStatus.doing,
-      PlanItemStatus.done,
-      PlanItemStatus.deferred,
-    ];
-    return ZhixinFilterMenu<PlanItemStatus?>(
-      semanticsLabel: '按状态筛选',
-      label: '状态',
-      valueLabel: _status?.label ?? '全部',
-      icon: FLucideIcons.listChecks,
-      active: _status != null,
-      onOpenChanged: (open) => _onMenuOpenChanged(_PlanFilterMenu.status, open),
-      sections: [
-        ZhixinFilterSection(
-          title: '按状态筛选',
-          description: '按事项当前状态筛选。',
-          options: [
-            const ZhixinFilterOption<PlanItemStatus?>(
-              value: null,
-              label: '全部状态',
-            ),
-            for (final status in options)
-              ZhixinFilterOption<PlanItemStatus?>(
-                value: status,
-                label: status.label,
-              ),
-          ],
-        ),
-      ],
-      isSelected: (status) => _status == status,
-      onSelected: (status) {
-        if (_status == status) return;
-        setState(() => _status = status);
-        _onFilterChanged();
-      },
-    );
-  }
-
-  /// 日期筛选：全部、今天、明天与自选一天，三者共用同一个自然日区间。
-  Widget _dateMenu() {
-    final now = AppScope.of(context).timePolicy.now;
-    return ZhixinFilterMenu<DateTime?>(
-      semanticsLabel: '按日期筛选',
-      label: '日期',
-      valueLabel: _day == null ? '全部' : dateText(_day),
-      icon: FLucideIcons.calendarDays,
-      active: _day != null,
-      onOpenChanged: (open) => _onMenuOpenChanged(_PlanFilterMenu.date, open),
-      sections: [
-        ZhixinFilterSection(
-          title: '按日期筛选',
-          description: '只显示截止日期为所选日期的事项。',
-          options: [
-            const ZhixinFilterOption<DateTime?>(value: null, label: '全部日期'),
-            ZhixinFilterOption<DateTime?>(value: naturalDay(now), label: '今天'),
-            ZhixinFilterOption<DateTime?>(
-              value: DateTime(now.year, now.month, now.day + 1),
-              label: '明天',
-            ),
-          ],
-        ),
-      ],
-      actions: [
-        ZhixinFilterAction(
-          label: '选择日期…',
-          onSelected: () => unawaited(_pickDay()),
-        ),
-      ],
-      isSelected: (day) => _sameDay(_day, day),
-      onSelected: (day) {
-        setState(() => _day = day);
-        _onFilterChanged();
-      },
-    );
-  }
-
-  Future<void> _pickDay() async {
-    final now = AppScope.of(context).timePolicy.now;
-    final picked = await showZhixinDatePicker(
-      context: context,
-      initialDate: _day ?? now,
-      firstDate: DateTime(now.year - 10),
-      lastDate: DateTime(now.year + 10, 12, 31),
-    );
-    if (!mounted || picked == null) return;
-    setState(() => _day = picked);
-    _onFilterChanged();
-  }
-
-  static bool _sameDay(DateTime? left, DateTime? right) {
-    if (left == null || right == null) return left == right;
-    return left.year == right.year &&
-        left.month == right.month &&
-        left.day == right.day;
-  }
+  /// 一份筛选的说法：目标归属、状态与日期按固定次序拼起来。
+  String _filterText(PlanFilter filter) => [
+    if (filter.unassignedOnly)
+      '无归属'
+    else if (filter.goalId != null)
+      '目标：${_goalLabel(filter.goalId!)}',
+    if (filter.status != null) '状态：${filter.status!.label}',
+    if (filter.day != null) '日期：${dateText(filter.day)}',
+  ].join(' · ');
 
   String _goalLabel(String goalId) =>
       _goals
@@ -468,15 +396,13 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       '已删除的目标';
 
   /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
-  String get _filterSummary {
-    final parts = <String>[
-      if (_applied.keyword.trim().isNotEmpty) '关键词「${_applied.keyword.trim()}」',
-      if (_applied.goalId != null) '目标：${_goalLabel(_applied.goalId!)}',
-      if (_applied.status != null) '状态：${_applied.status!.label}',
-      if (_applied.day != null) '日期：${dateText(_applied.day)}',
-    ];
-    return parts.isEmpty ? '' : parts.join('，');
-  }
+  String get _filterSummary => [
+    if (_applied.keyword.trim().isNotEmpty) '关键词「${_applied.keyword.trim()}」',
+    if (_applied.unassignedOnly) '无归属',
+    if (_applied.goalId != null) '目标：${_goalLabel(_applied.goalId!)}',
+    if (_applied.status != null) '状态：${_applied.status!.label}',
+    if (_applied.day != null) '日期：${dateText(_applied.day)}',
+  ].join('，');
 
   Widget _resultsArea(ZhixinTheme theme) {
     final state = _searchState;
@@ -499,8 +425,8 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
           icon: FLucideIcons.search,
           title: '查找安排',
           description:
-              '按标题、说明、目标、状态或截止日期，查学习事项与计划步骤。'
-              '关键词与筛选都在本机完成，断网也能用。',
+              '按标题与说明查学习事项与计划步骤，只在安排页当前的目标、状态与'
+              '截止日期之内查找；关键词在本机匹配，断网也能用。',
         ),
       );
     }

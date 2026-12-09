@@ -6,12 +6,128 @@ import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import 'workspace_support.dart';
 
 void main() {
   registerWorkspaceTests();
+
+  /// 把面板里的一项滚进可见范围再点：目标可能有很多个，排在三组的最后。
+  Future<void> tapSheetOption(WidgetTester tester, Key option) async {
+    final finder = find.byKey(option);
+    final size = tester.view.physicalSize;
+    final ratio = tester.view.devicePixelRatio;
+    final height = size.height / ratio;
+    for (var round = 0; round < 6; round++) {
+      final rect = tester.getRect(finder);
+      if (rect.top > 80 && rect.bottom < height - 24) break;
+      await tester.dragFrom(
+        Offset(size.width / ratio / 2, height - 120),
+        const Offset(0, -220),
+      );
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  /// 在安排页打开标题栏的筛选面板；面板与记录页同一套，选中一项即生效并收起。
+  Future<void> choosePlanFilter(WidgetTester tester, Key option) async {
+    await tester.tap(find.byKey(const ValueKey('plan-filter-entry')));
+    await tester.pumpAndSettle();
+    await tapSheetOption(tester, option);
+    await settle(tester);
+  }
+
+  /// 从面板标题右侧的“清除”清掉全部筛选。
+  Future<void> clearPlanFilter(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('plan-filter-entry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('plan-filter-clear')));
+    await tester.pumpAndSettle();
+    await settle(tester);
+  }
+
+  testWidgets('安排页标题栏的筛选按状态、目标与截止日期收窄列表', (tester) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day, 12);
+    await openApp(tester);
+    final goals = await tester.runAsync(() async {
+      final goalA = await scope!.testing.tasks.createGoal(title: '概率论期末');
+      final goalB = await scope!.testing.tasks.createGoal(title: '线性代数作业');
+      await scope!.testing.tasks.createItem(
+        title: '目标甲的练习',
+        goalId: goalA,
+        dueAt: today,
+      );
+      await scope!.testing.tasks.createItem(title: '目标乙的练习', goalId: goalB);
+      final done = await scope!.testing.tasks.createItem(
+        title: '已经做完的事项',
+        goalId: goalB,
+      );
+      await scope!.study.plan.setStatus(done, PlanItemStatus.done);
+      return (goalA: goalA, goalB: goalB);
+    });
+
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await tester.tap(find.text('事项'));
+    await settle(tester);
+    expect(find.text('目标甲的练习'), findsOneWidget);
+    expect(find.text('目标乙的练习'), findsOneWidget);
+    expect(find.text('显示已完成（1）'), findsOneWidget);
+
+    // 目标归属：只留这个目标的事项，已完成按同一份条件算，所以入口随之消失。
+    await choosePlanFilter(
+      tester,
+      ValueKey('plan-filter-goal-${goals!.goalA}'),
+    );
+    expect(find.text('目标甲的练习'), findsOneWidget);
+    expect(find.text('目标乙的练习'), findsNothing);
+    expect(find.text('已经做完的事项'), findsNothing);
+    expect(find.textContaining('显示已完成'), findsNothing);
+    expect(
+      tester
+          .widget<ZhixinHeaderAction>(
+            find.byKey(const ValueKey('plan-filter-entry')),
+          )
+          .active,
+      isTrue,
+    );
+
+    // 再叠一个“已完成”：这个目标下一条都没有，空态给出清除出口。
+    await choosePlanFilter(tester, const ValueKey('plan-filter-status-done'));
+    expect(find.text('没有符合筛选的事项'), findsOneWidget);
+    await tester.tap(find.text('清除筛选'));
+    await settle(tester);
+    expect(find.text('目标甲的练习'), findsOneWidget);
+    expect(find.text('目标乙的练习'), findsOneWidget);
+
+    // 状态筛到已完成时直接列出已完成，不再摆展开入口。
+    await choosePlanFilter(tester, const ValueKey('plan-filter-status-done'));
+    expect(find.text('已经做完的事项'), findsOneWidget);
+    expect(find.text('目标甲的练习'), findsNothing);
+    expect(find.text('目标乙的练习'), findsNothing);
+    expect(find.textContaining('显示已完成'), findsNothing);
+
+    // 面板标题右侧的“清除”把三组条件一起清掉；已完成已经展开过，保持展开。
+    await clearPlanFilter(tester);
+    expect(find.text('目标甲的练习'), findsOneWidget);
+    expect(find.text('目标乙的练习'), findsOneWidget);
+    expect(find.text('已经做完的事项'), findsOneWidget);
+
+    // 截止日期：只有今天截止的那一条留下，换成明天就没有命中。
+    await choosePlanFilter(tester, const ValueKey('plan-filter-day-today'));
+    expect(find.text('目标甲的练习'), findsOneWidget);
+    expect(find.text('目标乙的练习'), findsNothing);
+    await choosePlanFilter(tester, const ValueKey('plan-filter-day-tomorrow'));
+    expect(find.text('没有符合筛选的事项'), findsOneWidget);
+    await clearPlanFilter(tester);
+    expect(find.text('目标乙的练习'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('事项可定位来源讨论与材料原文', (tester) async {
     await openApp(tester);

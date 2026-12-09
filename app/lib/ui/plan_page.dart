@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 
 import '../app_scope.dart';
+import '../application/plan_search.dart';
 import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'copy.dart';
@@ -14,6 +15,7 @@ import 'failure_feedback.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
+import 'plan_filter_sheet.dart';
 import 'plan_goals_tab.dart';
 import 'plan_items_tab.dart';
 import 'tab_aware_state.dart';
@@ -60,7 +62,7 @@ class PlanPage extends StatefulWidget {
   /// 从别的栏目跳到安排时带的请求；每次变化都把页签复位到事项。
   final ValueListenable<int>? request;
 
-  final Stream<PlanOverview> Function()? watchOverview;
+  final Stream<PlanOverview> Function(PlanFilter filter)? watchOverview;
 
   /// 按编号补读一条事项；为空时走应用根里的安排服务，测试可以换一份。
   final Future<PlanItem?> Function(String id)? itemById;
@@ -72,6 +74,13 @@ class PlanPage extends StatefulWidget {
 class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   Stream<PlanOverview>? _stream;
   String? _error;
+
+  /// 目标归属、状态与截止日期：安排页的列表与查找页共用这一份条件，改动只从
+  /// 筛选面板来；查找页拿的是同一个通知对象，两边看到的是同一份筛选。
+  final ValueNotifier<PlanFilter> _filter = ValueNotifier(PlanFilter.none);
+
+  /// 筛选面板要列出的目标；随每次读回的一屏更新。
+  List<LearningGoal> _goals = const [];
 
   /// 两个页签各用一个滚动控制器：状态栏点击回顶只作用于当前页签，另一个页签的
   /// 位置留在原处。
@@ -117,6 +126,7 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   @override
   void initState() {
     super.initState();
+    _filter.addListener(_onFilterChanged);
     widget.request?.addListener(_onRequestChanged);
   }
 
@@ -138,14 +148,20 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
 
   @override
   void dispose() {
+    _filter.removeListener(_onFilterChanged);
+    _filter.dispose();
     widget.request?.removeListener(_onRequestChanged);
     _itemsScroll.dispose();
     _goalsScroll.dispose();
     super.dispose();
   }
 
-  Stream<PlanOverview> _watchOverview() =>
-      (widget.watchOverview ?? AppScope.of(context).study.plan.watchOverview)();
+  Stream<PlanOverview> _watchOverview() {
+    final filter = _filter.value;
+    final watch = widget.watchOverview;
+    if (watch != null) return watch(filter);
+    return AppScope.of(context).study.plan.watchOverview(filter: filter);
+  }
 
   void _reload() => setState(() {
     _stream = _watchOverview();
@@ -154,9 +170,22 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
 
   /// 一屏结果到达：清掉失败说明，再处理详情入口。界面由 `LiveView` 的 builder
   /// 用传入的 `data` 重建，这里不再另外 setState，一次结果只重建一次。
+  ///
+  /// 这一屏的目标顺手留给筛选面板与归属说法用；它们只在打开面板时读，不参与
+  /// 列表的绘制。
   void _onOverview(PlanOverview overview) {
     _error = null;
+    _goals = overview.goals;
     unawaited(_openInitial(overview));
+  }
+
+  /// 筛选变了：按新条件换一条订阅。条件来自筛选面板，安排页与查找页共用。
+  void _onFilterChanged() {
+    if (!mounted) return;
+    setState(() {
+      _stream = _watchOverview();
+      _error = null;
+    });
   }
 
   void _onReadError(Object error, StackTrace stack) {
@@ -260,14 +289,22 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
         nested: widget.initialItemId != null,
         showBack: widget.initialItemId != null,
         title: const Text(tabPlan),
-        // 搜索收进标题栏右侧的动作胶囊；从一条具体事项推进来的详情页不摆搜索。
+        // 搜索与筛选收进标题栏右侧的动作胶囊，与记录页放在同一处；从一条具体
+        // 事项推进来的详情页不摆这两个入口。
         actions: widget.initialItemId == null
             ? [
                 ZhixinHeaderAction(
                   key: const ValueKey('plan-search-entry'),
                   icon: FLucideIcons.search,
                   tooltip: '搜索安排',
-                  onPressed: () => openPlanSearch(context),
+                  onPressed: () => openPlanSearch(context, filter: _filter),
+                ),
+                ZhixinHeaderAction(
+                  key: const ValueKey('plan-filter-entry'),
+                  icon: FLucideIcons.listFilter,
+                  tooltip: '筛选安排',
+                  active: _filter.value.isActive,
+                  onPressed: _openFilterSheet,
                 ),
               ]
             : const [],
@@ -317,6 +354,17 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
     ],
   );
 
+  /// 打开筛选面板：目标归属、状态与截止日期都在这一张面板里改。
+  Future<void> _openFilterSheet() => showPlanFilterSheet(
+    context,
+    goals: _goals,
+    filter: _filter.value,
+    onSelected: (next) {
+      if (next == _filter.value) return;
+      _filter.value = next;
+    },
+  );
+
   Widget _loadedOverview(ZhixinTheme theme, PlanOverview overview) {
     final actions = _actions(overview);
     return Column(
@@ -356,6 +404,8 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
                   actions: actions,
                   visible: isTabActive && _tab == 0,
                   controller: _itemsScroll,
+                  filter: _filter.value,
+                  onClearFilter: () => _filter.value = PlanFilter.none,
                 ),
               ),
               Padding(

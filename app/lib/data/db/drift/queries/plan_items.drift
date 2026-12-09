@@ -69,9 +69,29 @@ ORDER BY p.study_plan_id, p.seq, p.id;
 -- 事项排在两类未完成事项之后，仍然看得见、可以恢复待办。首页推荐与提示词不带
 -- 暂缓的事项，它们不该被当成下一件要做的事。
 --
+-- 目标归属、状态与截止日期是安排页的筛选条件，默认都不限：`goalId` 为空且
+-- `unassignedOnly` 为 0 时不过滤归属，`statusFilter` 为空时不过滤状态，
+-- `dueFrom` 与 `dueTo` 同时给出时才按自然日区间筛截止日期，截止时间为空的
+-- 事项不进入带日期的结果。日期由应用层按每日截止小时换算成左闭右开区间。
+--
 -- 不带材料来源文件名，是因为事项列表页不显示它；需要的地方用下面的
 -- 单条查询与批量查询。
-items:
+items(
+  REQUIRED :openOnly AS INTEGER,
+  REQUIRED :todoStatus AS TEXT,
+  REQUIRED :doingStatus AS TEXT,
+  REQUIRED :includeDeferred AS INTEGER,
+  REQUIRED :deferredStatus AS TEXT,
+  REQUIRED :onlyActiveGoals AS INTEGER,
+  REQUIRED :activeStatus AS TEXT,
+  REQUIRED :statusFirst AS INTEGER,
+  REQUIRED :doneStatus AS TEXT,
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :unassignedOnly AS INTEGER,
+  REQUIRED :statusFilter AS TEXT OR NULL,
+  REQUIRED :dueFrom AS TEXT OR NULL,
+  REQUIRED :dueTo AS TEXT OR NULL
+):
 SELECT p.*,
   (SELECT m.source_file_name FROM study_plan sp
     JOIN material m ON m.id = sp.material_id
@@ -81,6 +101,11 @@ LEFT JOIN learning_goal g ON g.id = p.goal_id
 WHERE (:openOnly = 0 OR p.status IN (:todoStatus, :doingStatus)
   OR (:includeDeferred = 1 AND p.status = :deferredStatus))
   AND (:onlyActiveGoals = 0 OR p.goal_id IS NULL OR g.status = :activeStatus)
+  AND (:goalId IS NULL OR p.goal_id = :goalId)
+  AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
+  AND (:statusFilter IS NULL OR p.status = :statusFilter)
+  AND (:dueFrom IS NULL OR
+    (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo))
 ORDER BY
   CASE WHEN :statusFirst = 0 THEN 0
     WHEN p.status = :doingStatus THEN 0
@@ -123,20 +148,44 @@ WHERE p.conversation_id = :conversationId
 ORDER BY p.id DESC
 LIMIT 1;
 
--- 已完成事项，按最近完成时间从新到旧逐页读。
-doneItems:
+-- 已完成事项，按最近完成时间从新到旧逐页读；目标归属与截止日期同上面的事项
+-- 列表共用一套筛选条件，默认都不限。
+doneItems(
+  REQUIRED :doneStatus AS TEXT,
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :unassignedOnly AS INTEGER,
+  REQUIRED :dueFrom AS TEXT OR NULL,
+  REQUIRED :dueTo AS TEXT OR NULL,
+  REQUIRED :rowLimit AS INT,
+  REQUIRED :rowOffset AS INT
+):
 SELECT p.*,
   (SELECT m.source_file_name FROM study_plan sp
     JOIN material m ON m.id = sp.material_id
     WHERE sp.id = p.study_plan_id) AS source_file_name
 FROM plan_item p
 WHERE p.status = :doneStatus
+  AND (:goalId IS NULL OR p.goal_id = :goalId)
+  AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
+  AND (:dueFrom IS NULL OR
+    (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo))
 ORDER BY p.completed_at DESC, p.id DESC
 LIMIT :rowLimit OFFSET :rowOffset;
 
--- 已完成事项总数。
-countDoneItems:
-SELECT COUNT(*) AS n FROM plan_item WHERE status = :doneStatus;
+-- 已完成事项总数；筛选时的总数按同一套条件算，分页与“显示已完成（N）”据此对得上。
+countDoneItems(
+  REQUIRED :doneStatus AS TEXT,
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :unassignedOnly AS INTEGER,
+  REQUIRED :dueFrom AS TEXT OR NULL,
+  REQUIRED :dueTo AS TEXT OR NULL
+):
+SELECT COUNT(*) AS n FROM plan_item p
+WHERE p.status = :doneStatus
+  AND (:goalId IS NULL OR p.goal_id = :goalId)
+  AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
+  AND (:dueFrom IS NULL OR
+    (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo));
 
 -- 按编号批量取事项。
 itemsByIds:

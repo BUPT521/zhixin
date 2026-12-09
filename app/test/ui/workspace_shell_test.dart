@@ -18,7 +18,7 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('记录与安排的搜索入口在标题栏，创建动作在节标题右侧', (tester) async {
+  testWidgets('记录与安排的搜索与筛选入口在标题栏，创建动作在节标题右侧', (tester) async {
     await openApp(tester);
     await tester.tap(find.text('记录').last);
     await settle(tester);
@@ -41,6 +41,13 @@ void main() {
     expect(planSearch, findsOneWidget);
     expect(
       find.descendant(of: find.byType(ZhixinHeader), matching: planSearch),
+      findsOneWidget,
+    );
+    // 安排页的筛选与记录页放在同一处：标题栏右侧的同一枚按钮，点开同一套面板。
+    final planFilter = find.byKey(const ValueKey('plan-filter-entry'));
+    expect(planFilter, findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(ZhixinHeader), matching: planFilter),
       findsOneWidget,
     );
     expect(find.byType(forui.FTextField), findsNothing);

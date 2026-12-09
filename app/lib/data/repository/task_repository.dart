@@ -383,10 +383,18 @@ class TaskRepository {
   /// 学习事项。`onlyActiveGoals` 只保留无归属或所属目标仍在进行的事项，
   /// 用于“现在”页的推荐；`includeDeferred` 把已暂缓的事项一起读出，安排页用它，
   /// 首页推荐与提示词不带暂缓的事项。
+  ///
+  /// 目标归属、状态与截止日期是安排页的筛选条件，默认都不限；截止日期按自然日
+  /// 区间 [dueFrom, dueTo) 传入，由调用方按每日截止小时换算。
   Future<List<PlanItem>> items({
     bool openOnly = false,
     bool includeDeferred = false,
     bool onlyActiveGoals = false,
+    String? goalId,
+    bool unassignedOnly = false,
+    PlanItemStatus? status,
+    DateTime? dueFrom,
+    DateTime? dueTo,
   }) async {
     final rows = await _db.selectGenerated(
       (db) => db
@@ -398,6 +406,11 @@ class TaskRepository {
             PlanItemStatus.deferred.value,
             onlyActiveGoals ? 1 : 0,
             LearningGoalStatus.active.value,
+            goalId,
+            unassignedOnly ? 1 : 0,
+            status?.value,
+            dueFrom == null ? null : formatDateTime(dueFrom),
+            dueTo == null ? null : formatDateTime(dueTo),
             1,
             PlanItemStatus.done.value,
           )
@@ -456,18 +469,49 @@ class TaskRepository {
     return row == null ? null : _itemOfTitle(row);
   }
 
-  Future<List<PlanItem>> doneItems({int limit = 30, int offset = 0}) async {
+  /// 已完成事项，按完成时间从近到远分页；目标归属与截止日期可以一并筛，默认不限。
+  Future<List<PlanItem>> doneItems({
+    int limit = 30,
+    int offset = 0,
+    String? goalId,
+    bool unassignedOnly = false,
+    DateTime? dueFrom,
+    DateTime? dueTo,
+  }) async {
     if (limit <= 0) return const [];
     final rows = await _db.selectGenerated(
-      (db) => db.doneItems(PlanItemStatus.done.value, limit, offset).get(),
+      (db) => db
+          .doneItems(
+            PlanItemStatus.done.value,
+            goalId,
+            unassignedOnly ? 1 : 0,
+            dueFrom == null ? null : formatDateTime(dueFrom),
+            dueTo == null ? null : formatDateTime(dueTo),
+            limit,
+            offset,
+          )
+          .get(),
     );
     return rows.map(_itemOfDone).toList(growable: false);
   }
 
-  /// 已完成事项总数，用于“显示已完成（N）”与是否还有下一页。
-  Future<int> countDone() async {
+  /// 已完成事项总数，用于“显示已完成（N）”与是否还有下一页；筛选时按同一套条件算。
+  Future<int> countDone({
+    String? goalId,
+    bool unassignedOnly = false,
+    DateTime? dueFrom,
+    DateTime? dueTo,
+  }) async {
     final rows = await _db.selectGenerated(
-      (db) => db.countDoneItems(PlanItemStatus.done.value).get(),
+      (db) => db
+          .countDoneItems(
+            PlanItemStatus.done.value,
+            goalId,
+            unassignedOnly ? 1 : 0,
+            dueFrom == null ? null : formatDateTime(dueFrom),
+            dueTo == null ? null : formatDateTime(dueTo),
+          )
+          .get(),
     );
     return rows.isEmpty ? 0 : rows.first;
   }

@@ -26,7 +26,7 @@ void main() {
       MaterialPageRoute<void>(
         builder: (_) => PlanPage.detail(
           itemId: itemId,
-          watchOverview: () => Stream<PlanOverview>.value(empty),
+          watchOverview: (_) => Stream<PlanOverview>.value(empty),
           itemById: itemById,
         ),
       ),

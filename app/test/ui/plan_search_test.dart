@@ -109,15 +109,32 @@ void main() {
     await settle(tester);
   }
 
-  /// 点开一个筛选菜单并选一项；菜单项文字与按钮文字不同，取最后一条命中。
-  Future<void> chooseFilter(
-    WidgetTester tester,
-    Finder trigger,
-    String optionLabel,
-  ) async {
-    await tester.tap(trigger);
+  /// 把面板里的一项滚进可见范围再点。
+  Future<void> tapSheetOption(WidgetTester tester, Key option) async {
+    final finder = find.byKey(option);
+    final size = tester.view.physicalSize;
+    final ratio = tester.view.devicePixelRatio;
+    final height = size.height / ratio;
+    for (var round = 0; round < 6; round++) {
+      final rect = tester.getRect(finder);
+      if (rect.top > 80 && rect.bottom < height - 24) break;
+      await tester.dragFrom(
+        Offset(size.width / ratio / 2, height - 120),
+        const Offset(0, -220),
+      );
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(finder);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(optionLabel).last);
+  }
+
+  /// 在安排页打开筛选面板并选一项，等列表按新条件重读。
+  ///
+  /// 面板内容比一屏长时先滚到这一项：面板本身可以上下拖，滚动与吸附在同一层。
+  Future<void> choosePlanFilter(WidgetTester tester, Key option) async {
+    await tester.tap(find.byKey(const ValueKey('plan-filter-entry')));
+    await tester.pumpAndSettle();
+    await tapSheetOption(tester, option);
     await settle(tester);
   }
 
@@ -147,20 +164,20 @@ void main() {
 
     await openPlanSearch(tester);
     // 空查询先给入口提示，不发起查找。
-    expect(find.textContaining('按标题、说明、目标、状态或截止日期'), findsOneWidget);
+    expect(find.textContaining('按标题与说明查学习事项与计划步骤'), findsOneWidget);
 
     await searchKeyword(tester, '矩阵');
     await pumpUntil(tester, find.text('矩阵求迹练习'));
     expect(find.text('程序设计练习'), findsOneWidget);
     expect(find.text('无关的事项'), findsNothing);
 
-    // 没有命中时保留筛选并给清除入口；清除之后回到入口提示。
+    // 没有命中时保留条件并给清除入口；清除之后回到入口提示。
     await searchKeyword(tester, '完全没有出现过的词');
     await pumpUntil(tester, find.text('没有找到符合条件的内容'));
     expect(find.textContaining('关键词「完全没有出现过的词」'), findsOneWidget);
     await tester.tap(find.text('清除筛选'));
     await settle(tester);
-    expect(find.textContaining('按标题、说明、目标、状态或截止日期'), findsOneWidget);
+    expect(find.textContaining('按标题与说明查学习事项与计划步骤'), findsOneWidget);
 
     // 点开一条结果：普通事项打开事项详情面板。
     await searchKeyword(tester, '矩阵求迹');
@@ -199,28 +216,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('目标与状态筛选只留下符合条件的事项', (tester) async {
+  testWidgets('查找只在安排页当前的目标与状态之内进行', (tester) async {
     await openApp(tester);
-    await tester.runAsync(() async {
+    final goals = await tester.runAsync(() async {
       final goalA = await scope!.testing.tasks.createGoal(title: '概率论期末');
       final goalB = await scope!.testing.tasks.createGoal(title: '线性代数作业');
-      await scope!.testing.tasks.createItem(title: '目标甲的练习', goalId: goalA);
-      await scope!.testing.tasks.createItem(title: '目标乙的练习', goalId: goalB);
-      final done = await scope!.testing.tasks.createItem(title: '已经做完的事项');
+      await scope!.testing.tasks.createItem(title: '矩阵练习', goalId: goalA);
+      await scope!.testing.tasks.createItem(title: '矩阵转置练习', goalId: goalB);
+      final done = await scope!.testing.tasks.createItem(
+        title: '已经做完的矩阵题',
+        goalId: goalB,
+      );
       await scope!.study.plan.setStatus(done, PlanItemStatus.done);
+      return (goalA: goalA, goalB: goalB);
     });
 
-    await openPlanSearch(tester);
-    // 没有关键词时筛选本身就能发起查找。
-    await chooseFilter(tester, find.text('目标：全部'), '目标：概率论期末');
-    await pumpUntil(tester, find.text('目标甲的练习'));
-    expect(find.text('目标乙的练习'), findsNothing);
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    // 先在安排页按目标筛，再从标题栏进查找；筛选面板与查找页共用这份条件。
+    await choosePlanFilter(
+      tester,
+      ValueKey('plan-filter-goal-${goals!.goalA}'),
+    );
+    await tester.tap(find.byKey(const ValueKey('plan-search-entry')));
+    await pumpUntil(tester, find.byType(PlanSearchPage));
+    await tester.pump(const Duration(milliseconds: 400));
 
-    await chooseFilter(tester, find.text('目标：概率论期末'), '全部目标');
-    await chooseFilter(tester, find.text('状态：全部'), '已完成');
-    await pumpUntil(tester, find.text('已经做完的事项'));
-    expect(find.text('目标甲的练习'), findsNothing);
-    expect(find.text('目标乙的练习'), findsNothing);
+    expect(find.textContaining('当前筛选：目标：概率论期末'), findsOneWidget);
+    await searchKeyword(tester, '矩阵');
+    await pumpUntil(tester, find.text('矩阵练习'));
+    expect(find.text('矩阵转置练习'), findsNothing);
+    expect(find.text('已经做完的矩阵题'), findsNothing);
+
+    // 在查找页改状态为已完成：结果随之只剩已完成的那一条，但不在这个目标里。
+    await tester.tap(find.byKey(const ValueKey('plan-search-filter-entry')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.byKey(const ValueKey('plan-filter-status-done')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await pumpUntil(tester, find.textContaining('没有找到符合条件的内容'));
     expect(tester.takeException(), isNull);
   });
 
@@ -234,14 +269,14 @@ void main() {
       await scope!.testing.tasks.createItem(title: '明天截止的事项', dueAt: tomorrow);
     });
 
-    await openPlanSearch(tester);
-    // 日期按钮的文字随选中日期变化，统一按图标找到它。
-    final dateFilter = find.byIcon(FLucideIcons.calendarDays);
-    await chooseFilter(tester, dateFilter, '今天');
+    await tester.tap(find.text('安排').last);
+    await settle(tester);
+    await choosePlanFilter(tester, const ValueKey('plan-filter-day-today'));
     await pumpUntil(tester, find.text('今天截止的事项'));
     expect(find.text('明天截止的事项'), findsNothing);
 
-    await chooseFilter(tester, dateFilter, '明天');
+    // 改到明天：同一张面板里换一项，列表跟着换。
+    await choosePlanFilter(tester, const ValueKey('plan-filter-day-tomorrow'));
     await pumpUntil(tester, find.text('明天截止的事项'));
     expect(find.text('今天截止的事项'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -390,9 +425,10 @@ void main() {
       isEmpty,
     );
     expect(clearButton, findsNothing);
-    expect(find.textContaining('按标题、说明、目标、状态或截止日期'), findsOneWidget);
+    expect(find.textContaining('按标题与说明查学习事项与计划步骤'), findsOneWidget);
 
-    await tester.tap(find.text('目标：全部'));
+    // 打开筛选面板时收起输入法，键盘不跟面板挤在一起。
+    await tester.tap(find.byKey(const ValueKey('plan-search-filter-entry')));
     await tester.pumpAndSettle();
     expect(
       tester.widget<EditableText>(keywordField()).focusNode.hasFocus,
