@@ -718,12 +718,14 @@ class ZhixinGlassChromePainter extends CustomPainter {
 
   /// 上下两壁的亮线：顶壁最强，越过两侧渐隐，底壁留一道较弱的回光。
   ///
-  /// 浅色下白线压在白面上几乎看不出来，取 0.45 已经够亮；深色下面层只有 #202020，
-  /// 取 0.8 立得住又不会亮成霓虹。淡出区间取 0.14 与 0.86：小控件上亮线只留在上下
-  /// 两条边上，两侧不会被带成全亮的一圈。
+  /// 浅色下白线压在白面上几乎看不出来，取 0.45 已经够亮。深色下取 0.50：纯黑页面上
+  /// 没有别的东西反光，0.8 的顶缘比面层亮出一大截，看上去是描出来的一条白边而不是
+  /// 玻璃的切面；压到 0.50 之后顶缘仍有十来阶的亮度差，轮廓那道暗边也还盖得住。底壁
+  /// 跟着压到 0.30，与顶壁保持同向的明暗。淡出区间取 0.14 与 0.86：小控件上亮线只留
+  /// 在上下两条边上，两侧不会被带成全亮的一圈。
   LinearGradient _glintGradient({double alphaScale = 1.0}) {
-    final top = (light ? 0.45 : 0.8) * strength * alphaScale;
-    final bottom = (light ? 0.24 : 0.36) * strength * alphaScale;
+    final top = (light ? 0.45 : 0.50) * strength * alphaScale;
+    final bottom = (light ? 0.24 : 0.30) * strength * alphaScale;
     return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
