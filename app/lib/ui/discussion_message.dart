@@ -17,11 +17,12 @@ import 'zhixin_toast.dart';
 
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；
-/// - 助手回答：无外框直排正文，配一枚来源图标、折叠引用区与快捷复制动作；
+/// - 助手回答：无外框直排正文，直接铺在画布上，配折叠引用区与快捷复制动作；
 /// - 查找命中：整条消息外圈平滑亮起主色描边与浅底。
 ///
-/// 回答不写角色名：同一条讨论里只有用户与搭子两种发声，抬头只留图标，
-/// 来源、停止与截断这些状态用标签说明。
+/// 回答不写角色名，也不画来源图标：同一条讨论里只有用户与搭子两种发声，气泡与
+/// 直排正文已经把两者分开。需要说明的只有停止、中断与截断这些状态，用标签写在
+/// 正文上方；本地规则回答的来源与恢复入口在下方同一条提示里。
 class DiscussionMessage extends StatelessWidget {
   const DiscussionMessage({
     super.key,
@@ -115,8 +116,6 @@ class DiscussionMessage extends StatelessWidget {
             ? '生成中断'
             : message.truncated
             ? '回答被截断'
-            : message.payload?.fromModel == false
-            ? '本地规则'
             : null,
         statusTone: message.stopped
             ? TagTone.muted
@@ -182,53 +181,35 @@ class _AssistantReply extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final colors = theme.colors;
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.xs, bottom: theme.space.lg),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              // 抬头只留一枚图标，角色已经由用户气泡与直排正文的位置分开；
-              // 来源、停止与截断这些需要说明的状态另起标签。图标不写字，
-              // 读屏仍要听得出这是搭子的回答。
-              Semantics(
-                label: '搭子的回答',
-                container: true,
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: ShapeDecoration(
-                    color: colors.primaryContainer.withValues(alpha: 0.75),
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  child: Icon(
-                    FLucideIcons.bookOpenText,
-                    size: 13,
-                    color: colors.primary,
-                  ),
-                ),
+    // 上方不再有可见的角色名与图标，读屏仍要听得出这一段是搭子的回答。
+    return Semantics(
+      label: '搭子的回答',
+      container: true,
+      explicitChildNodes: true,
+      child: Padding(
+        padding: EdgeInsets.only(top: theme.space.xs, bottom: theme.space.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (status != null) ...[
+              // 没有抬头，只剩这枚状态标签压在正文上方；间距与原来抬头的行高一致。
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: StatusTag(status!, tone: statusTone),
               ),
-              if (status != null) ...[
-                SizedBox(width: theme.space.sm),
-                Flexible(child: StatusTag(status!, tone: statusTone)),
-              ],
+              SizedBox(height: theme.space.sm),
             ],
-          ),
-          SizedBox(height: theme.space.sm),
-          ...children,
-          if (copyText != null) ...[
-            SizedBox(height: theme.space.xs),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: _CopyReplyButton(text: copyText!),
-            ),
+            ...children,
+            if (copyText != null) ...[
+              SizedBox(height: theme.space.xs),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: _CopyReplyButton(text: copyText!),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

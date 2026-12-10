@@ -11,6 +11,7 @@ import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/markdown_text.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 
 void main() {
   Widget app(Widget body) => MaterialApp(
@@ -168,7 +169,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('本地回答在助手消息内标明来源', (tester) async {
+  testWidgets('本地回答不在正文上方标来源，来源写在下方说明里', (tester) async {
     await tester.pumpWidget(
       app(
         DiscussionMessage(
@@ -184,10 +185,12 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       ),
     );
 
-    expect(find.widgetWithText(DiscussionMessage, '本地规则'), findsOneWidget);
+    expect(find.widgetWithText(DiscussionMessage, '本地规则'), findsNothing);
     expect(find.bySemanticsLabel('复制回答'), findsOneWidget);
-    // 角色名不再写在回答上方，抬头只留图标与来源标签；读屏仍听得出是谁说的。
+    // 回答上方不写角色名，也不画来源图标；正常完成的回答没有状态标签。
     expect(find.text('知新搭子'), findsNothing);
+    expect(find.byType(StatusTag), findsNothing);
+    // 可见的抬头没有了，读屏仍要听得出这一段是搭子的回答。
     expect(find.bySemanticsLabel('搭子的回答'), findsOneWidget);
   });
 

@@ -94,7 +94,7 @@ void main() {
     await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
-    await waitFor(tester, find.text('本地规则'));
+    await waitFor(tester, find.textContaining('本地规则回答', findRichText: true));
     await clearToasts(tester);
 
     // 本地回答针对刚输入的问题给步骤；来源说明与登录入口在回答下方的一条
@@ -143,7 +143,7 @@ void main() {
     await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
-    await waitFor(tester, find.text('本地规则'));
+    await waitFor(tester, find.textContaining('本地规则回答', findRichText: true));
 
     // 用户消息已经落库；没有登录时模型调用发不出去，恢复入口只有登录。
     // 入口在回答下方的那一条提示里，按钮仍是 Forui 的按钮。
@@ -156,7 +156,7 @@ void main() {
     await waitFor(tester, find.text('账号与云同步'));
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await waitFor(tester, find.text('登录后使用模型'));
-    expect(find.text('本地规则'), findsOneWidget);
+    expect(find.textContaining('本地规则回答', findRichText: true), findsOneWidget);
 
     // 首页的记录卡也会显示这个问题；讨论标题栏也会显示首条消息，这里只看
     // 讨论页里有没有这条用户消息。

@@ -261,9 +261,10 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   /// 最后一条回答的收尾说明与恢复入口。
   ///
-  /// 回答本身只留来源标签：失败、截断、停止与本地规则回答要说明的事放在回答
-  /// 下方同一条提示里，和学习页的帮助卡一样，说明与入口都只有一处。重新打开
-  /// 讨论时按保存下来的状态写同一条说明，刷新前后看到的是同一处。
+  /// 回答本身不写角色名、不画来源图标，也不给本地规则回答加标签：失败、截断、
+  /// 停止与本地规则回答要说明的事都放在回答下方同一条提示里，和学习页的帮助卡
+  /// 一样，说明与入口都只有一处。重新打开讨论时按保存下来的状态写同一条说明，
+  /// 刷新前后看到的是同一处。
   BuddyNoticeEntry? _replyNotice() {
     final messages = _controller.messages;
     final last = messages.isEmpty ? null : messages.last;
