@@ -97,7 +97,7 @@ class SettingsService {
       requireDayCutoffHour(await settings.cutoffHour() ?? defaultDayCutoffHour);
 
   /// 截止小时保存成一条提交，数据版本页可以撤销；保存成功后由时间口径控制器
-  /// 重新读取，设置页与归属日立刻使用新值。
+  /// 重新读取，归属日的计算与设置页读到的新值随即生效。
   Future<WriteResult> saveCutoffHour(int hour) async {
     requireDayCutoffHour(hour);
     final result = await transactions.run(
@@ -121,10 +121,11 @@ class SettingsService {
   Future<bool> useSystemCamera() async =>
       await settings.metadata(systemCameraKey) == '1';
 
-  /// 跟随写入更新的设置项读取；页面订阅之后不再在保存之后自己重读。
+  /// 跟随写入更新的设置项读取。
   ///
-  /// 截止小时保存成一条提交，提交收尾通知 app_meta，页面因此立刻用新值；
-  /// 拍照方式写在 app_meta 里，整库恢复与导入时随全部表一起补发（ADR-0014）。
+  /// 两项都写在 app_meta 里，写入不形成提交、也不发表通知，订阅因此不会跟着
+  /// 重读；页面在保存成功之后换一条新的流重读。整库恢复、导入与清空由应用根
+  /// 按全部表补发一次（ADR-0014）。
   Stream<SettingsView> watchSettings() => runtime.watch(
     tables: ScreenTables.settings,
     read: () async => SettingsView(

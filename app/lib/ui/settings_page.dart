@@ -67,6 +67,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 首屏已经从预读结果填过；设置项的订阅第一次回来之前不再摆骨架。
   bool _prewarmed = false;
 
+  /// 本页正在显示的截止小时：点选之后先换它，库里的值读回来或者保存失败时清掉。
+  int? _cutoffHour;
+
   /// 库里设置项的订阅：截止小时与拍照方式随写入更新（ADR-0014）。
   Stream<SettingsView>? _stream;
 
@@ -121,6 +124,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onSettings(SettingsView settings) {
+    // 读回来的截止小时就是刚点选的那个，本页的临时值不再需要；LiveView 已经排了
+    // 这一次重建，这里只改字段。
+    if (_cutoffHour == settings.cutoffHour) _cutoffHour = null;
     if (_notices.loadFailure == null) return;
     _notices.clearLoadFailure();
   }
@@ -384,7 +390,9 @@ class _SettingsPageState extends State<SettingsPage> {
     // 未同意用户须知时应用不联网，更新检查的入口一并停用（02 第 3.1 节）。
     final networkAllowed = NetworkAllowedScope.of(context);
     // 首读失败时按默认值显示，原因写在页面顶部的就地说明里。
-    final cutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
+    final storedCutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
+    // 点选之后先显示刚选的小时，库里的值读回来或者保存失败时再由订阅的值接手。
+    final cutoff = _cutoffHour ?? storedCutoff;
     final systemCamera = settings?.useSystemCamera ?? false;
     final sections = <WidgetBuilder>[
       if (_notices.loadFailure != null)
@@ -408,14 +416,16 @@ class _SettingsPageState extends State<SettingsPage> {
                   for (var hour = 0; hour <= 6; hour++) hour: '$hour 点',
                 },
                 onChange: (value) async {
-                  if (value == null) return;
+                  if (value == null || value == cutoff) return;
+                  // 截止小时写在 app_meta 里，不形成提交、没有表通知；点选之后先
+                  // 换本页的值，保存成功再换一条新流重读，失败时退回原值。
+                  setState(() => _cutoffHour = value);
                   try {
-                    // 截止小时保存成一条提交，订阅随这次提交重读，界面不另外改值。
                     await AppScope.of(context).settings.edit
                         .saveCutoffHour(value);
-                    _report(SettingsArea.learning, '每日截止时间已保存');
                   } catch (error, stack) {
                     if (!mounted || !context.mounted) return;
+                    setState(() => _cutoffHour = null);
                     _report(
                       SettingsArea.learning,
                       describeFailure(
@@ -429,7 +439,11 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       failed: true,
                     );
+                    return;
                   }
+                  if (!mounted) return;
+                  _reloadSettings();
+                  _report(SettingsArea.learning, '每日截止时间已保存');
                 },
               ),
               SizedBox(height: theme.space.gap),

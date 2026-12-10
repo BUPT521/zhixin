@@ -648,6 +648,10 @@ class ZhixinGlass {
           dividerColor: forui.FVariants.all(tokens.dividerColor),
           dividerWidth: tokens.hairline,
           itemStyle: .delta(
+            // 选项自己那圈横向 4 的内边距清零：Forui 把按下与选中的底色画在这圈
+            // 内边距里面，留着它就在浮层左右各留出一道缝。清零之后中间几行是一条
+            // 铺到边框的色带，首末两行由外层的圆角裁切。
+            padding: const forui.EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
             backgroundColor: forui.FVariants.all(Colors.transparent),
             contentDecoration: tokens.itemContentDecoration,
           ),
