@@ -575,31 +575,42 @@ class SyncService {
   /// 首次基线上传需要用户确认，没有确认之前不自动上传，也不反复重试；账号页
   /// 的“立即同步”会先问一次。整库恢复之后同样先不自动同步：下一轮同步要
   /// 用户确认“云端会改成恢复后的内容”（同步方案 3.4）。
+  ///
+  /// 这一次调度自己收住失败，不把异常交给调用方：调用点都是不等待结果的后台
+  /// 安排，没人接收异常；换空间、退出登录与整库恢复还会在这段检查途中关掉库，
+  /// 新的装配启动时自然会重新排一次（ADR-0056）。
   Future<void> schedule({Duration delay = const Duration(seconds: 5)}) async {
     if (_disposed || _paused) return;
-    final snapshot = await account.snapshot();
-    if (!snapshot.signedIn || !snapshot.autoSync) return;
-    final canSchedule = await database.gate.shared(() async {
-      if (_disposed || _paused) return false;
-      final pushed = await _cursors.read(RevisionCursor.syncPushed);
-      if (!_positionLinked(pushed) && await engine.headId(database.raw) > 0) {
-        return false;
-      }
-      return await _cursors.read(RevisionCursor.syncRestoreAlign) == null;
-    });
-    if (!canSchedule) return;
-    if (_disposed || _paused) return;
-    _timer?.cancel();
-    _timer = Timer(delay, () {
-      _timer = null;
+    try {
+      final snapshot = await account.snapshot();
+      if (!snapshot.signedIn || !snapshot.autoSync) return;
+      final canSchedule = await database.gate.shared(() async {
+        if (_disposed || _paused) return false;
+        final pushed = await _cursors.read(RevisionCursor.syncPushed);
+        if (!_positionLinked(pushed) && await engine.headId(database.raw) > 0) {
+          return false;
+        }
+        return await _cursors.read(RevisionCursor.syncRestoreAlign) == null;
+      });
+      if (!canSchedule) return;
       if (_disposed || _paused) return;
-      unawaited(
-        syncNow().catchError((Object error, StackTrace stack) {
-          _lastError = _describe(error);
-          return const SyncResult();
-        }),
-      );
-    });
+      _timer?.cancel();
+      _timer = Timer(delay, () {
+        _timer = null;
+        if (_disposed || _paused) return;
+        unawaited(
+          syncNow().catchError((Object error, StackTrace stack) {
+            _lastError = _describe(error);
+            return const SyncResult();
+          }),
+        );
+      });
+    } catch (error, stack) {
+      // 这一份装配正在关闭时读库失败是换空间的正常顺序，这次调度作废即可，
+      // 不写诊断；其余失败留下原因，等下一次调度或“立即同步”再试。
+      if (_disposed || _paused) return;
+      recordFailure(error, stack, kind: 'sync_schedule');
+    }
   }
 
   /// 退出登录、删除账号或清除云端数据之后清掉账号的同步状态。

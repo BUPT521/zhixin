@@ -11,6 +11,7 @@ import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/data/db/database_gate.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
@@ -20,9 +21,17 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/uuid_v7.dart';
 
 import '../support/fake_server.dart';
+import '../support/sync_rig.dart';
 import '../support/test_db.dart';
 
 DateTime _fixedClock() => DateTime(2026, 11, 17, 10);
+
+/// 读同步位置时库已经关掉：共享访问直接失败，模拟换空间先关库的那一刻。
+class _ClosedGate extends DatabaseGate {
+  @override
+  Future<T> shared<T>(Future<T> Function() action, {bool newReader = false}) =>
+      Future<T>.error(StateError('库已经关闭'));
+}
 
 class _CountingAssetStore extends AssetStore {
   int objectHashesCalls = 0;
@@ -1205,5 +1214,30 @@ void main() {
     await a.sync.syncNow();
     expect(server.assetManifestSyncs, greaterThanOrEqualTo(2));
     expect(server.assetManifests[userId], isEmpty);
+  });
+
+  test('换空间把库关掉之后，排同步不再抛出未捕获的异常', () async {
+    // 换空间先关掉这一份装配的库，再打开新目录；启动装配结尾排的那次同步检查
+    // 可能正在读同步位置，读到已经关掉的库不能变成一个没人接的异常。
+    final failures = <String>[];
+    final rig = await openTestRig(clock: _fixedClock, gate: _ClosedGate());
+    final device = await openSyncDevice(
+      server,
+      rig: rig,
+      email: 'closing@example.com',
+      register: true,
+      deviceId: 'device-closing',
+      clock: TestClock(),
+      recordFailure: (error, stack, {required kind}) => failures.add(kind),
+    );
+    addTearDown(device.close);
+    // 换服务地址会把自动同步先停掉；用例要先打开，才走得到读同步位置这一步。
+    await device.account.setAutoSync(true);
+
+    final snapshot = await device.account.snapshot();
+    expect(snapshot.signedIn, isTrue);
+    expect(snapshot.autoSync, isTrue);
+    await expectLater(device.sync.schedule(), completes);
+    expect(failures, ['sync_schedule'], reason: '读同步位置失败要留在本机诊断里');
   });
 }

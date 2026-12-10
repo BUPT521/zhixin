@@ -9,6 +9,7 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
+import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -143,6 +144,88 @@ void main() {
       expect(await File('${returned.paths.filesDir}/未登录.jpg').exists(), isTrue);
       await returned.closeSpace();
     });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('登录换空间之后首页自己读到账号空间的内容，不留下未接的异常', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final root = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('zhixin-space-reopen'),
+    ))!;
+    AppScopeState? scope;
+    addTearDown(() => closeAppScope(scope, root));
+    await tester.runAsync(() => disableTelemetryForTests(root.path));
+    final spaces = AppSpaces(AppPaths(root.path, cacheDir: root.path));
+    final fake = FakeServer();
+    final themeMode = ThemePreferenceController.mode(
+      store: ThemePreferenceStore.mode(
+        spaces.pathsFor(AppSpaces.local).filesDir,
+      ),
+    );
+    addTearDown(themeMode.dispose);
+
+    Future<AppScopeState> ready() async {
+      final state = (await tester.runAsync(() async {
+        await tester.pump();
+        final opened = tester.state<AppScopeState>(find.byType(AppScope));
+        await opened.ready;
+        return opened;
+      }))!;
+      await tester.pump();
+      return state;
+    }
+
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        ZhixinApp(
+          spaces: spaces,
+          themeMode: themeMode,
+          serverClientFactory: (base) =>
+              ServerClient(baseUrl: base, httpClient: fake.client),
+        ),
+      ),
+    );
+    scope = await ready();
+
+    await tester.runAsync(() async {
+      await scope!.accountServices.account.setServerBaseUrl(syncTestServerUrl);
+      await scope!.accountServices.account.register(
+        identifier: 'reopen@example.com',
+        password: syncTestPassword,
+        code: '123456',
+      );
+    });
+    final accountSpace = await ready();
+    scope = accountSpace;
+    expect(accountSpace.spaceId, isNot(AppSpaces.local));
+    await tester.runAsync(
+      () => accountSpace.testing.conversations.create(title: '账号空间的讨论'),
+    );
+    // 退出登录紧跟在开库之后：换空间与启动装配排的那次同步检查会撞在一起，
+    // 读到已经关掉的库不能变成没人接的异常。
+    await tester.runAsync(() => accountSpace.accountServices.account.logout());
+    final backLocal = await ready();
+    scope = backLocal;
+    expect(backLocal.spaceId, AppSpaces.local);
+
+    await tester.runAsync(
+      () => backLocal.accountServices.account.login(
+        identifier: 'reopen@example.com',
+        password: syncTestPassword,
+      ),
+    );
+    scope = await ready();
+
+    // 不点底栏任何一栏：首页应当在重建之后自己读到账号空间的内容。
+    for (var i = 0; i < 300 && find.text('账号空间的讨论').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+    expect(find.byType(NowPage), findsOneWidget);
+    expect(find.text('账号空间的讨论'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
