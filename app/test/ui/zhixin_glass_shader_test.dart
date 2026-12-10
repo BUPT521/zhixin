@@ -158,4 +158,76 @@ void main() {
     expect(identical(build(contour: 0.4), base), isFalse);
     expect(identical(build(bevel: 0.04), base), isFalse);
   });
+
+  test('同一档内的强度落在同一个键上', () async {
+    await ZhixinGlassSurface.load();
+
+    ui.FragmentShader? build(double glint) => ZhixinGlassSurface.shader(
+      size: const Size(44, 44),
+      radius: 22,
+      pixelRatio: 3,
+      pass: 1,
+      glint: glint,
+    );
+
+    // 高光按 0.01 取整：分段滑块一次拖动每帧换一个强度，不分档就会每帧造一个新
+    // 实例，缓存只多一次查表，还会把别的表面挤出去。
+    expect(
+      identical(build(1.200), build(1.204)),
+      isTrue,
+      reason: '同一档（0.01）内的强度应复用同一个实例',
+    );
+    expect(identical(build(1.200), build(1.212)), isFalse, reason: '跨档要换实例');
+  });
+
+  test('不同表面交替绘制时像素不串，缓存装满后仍然画得一样', () async {
+    await ZhixinGlassSurface.load();
+
+    const width = 60;
+    const height = 40;
+
+    Future<List<int>> paint({
+      required double radius,
+      required double strength,
+    }) async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final rect = Offset.zero & const Size(width * 1.0, height * 1.0);
+      // 深色底：加色高光只有在深底上才看得出来，配色错了这里就会露出来。
+      canvas.drawRect(rect, Paint()..color = const Color(0xFF101010));
+      ZhixinGlassChromePainter(
+        borderRadius: BorderRadius.circular(radius),
+        textDirection: TextDirection.ltr,
+        light: false,
+        reduceTransparency: false,
+        solidBorderColor: const Color(0xFFE5E5EA),
+        strength: strength,
+        pixelRatio: 1,
+      ).paint(canvas, rect.size);
+      final image = await recorder.endRecording().toImage(width, height);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return data!.buffer.asUint8List().toList();
+    }
+
+    final first = await paint(radius: 18, strength: 1.0);
+    final other = await paint(radius: 4, strength: 1.3);
+    final again = await paint(radius: 18, strength: 1.0);
+
+    expect(first, isNot(equals(other)), reason: '圆角与强度都不同的两个表面必须画出不同的结果');
+    expect(again, equals(first), reason: '中间画过另一个表面之后，回到第一个表面必须还是同一张图');
+
+    // 把缓存灌满并挤出最早的几项，再回到第一个表面：重建出来的实例要一模一样。
+    for (var i = 0; i < 300; i++) {
+      ZhixinGlassSurface.shader(
+        size: const Size(44, 44),
+        radius: 22,
+        pixelRatio: 3,
+        pass: 1,
+        glint: 0.5 + i * 0.02,
+      );
+    }
+    final afterEviction = await paint(radius: 18, strength: 1.0);
+    expect(afterEviction, equals(first), reason: '被淘汰之后按同一组参数重建，画出来应与第一次完全一致');
+  });
 }

@@ -845,9 +845,13 @@ class ZhixinGlassSurface {
   /// 为一次绘制取 shader：`pass` 0 内阴影、1 高光、2 轮廓。
   ///
   /// 实例按影响画面的全部参数分键缓存，命中时不再新建、也不再写 uniform；键里少
-  /// 一项就会让高光落到别的位置，所以分键只在 [_SurfaceShaderKey] 一处做。强度类
-  /// 参数按远小于可见差别的单位取整，既不让浮点尾数拆出两个键，也不让缓存无界增长
-  /// （上限 [_maxShaderEntries]，满了淘汰最早的一项）。
+  /// 一项就会让高光落到别的位置，所以分键只在 [_SurfaceShaderKey] 一处做。
+  ///
+  /// 三个强度各用自己的一档，而不是共用一个绝对步长：步长按内阴影的量级（0.001）
+  /// 取，对 2.4 上下的高光就是千分之零点四，等于没分档；按高光的量级取，内阴影又会
+  /// 跳着变。分档粗细决定了缓存能不能兜住连续变化的调用方——分段控件的滑块拖动时
+  /// 每帧换一个强度，分得太细时每帧都是一个新键，缓存只多一次查表，还会把别的表面
+  /// 挤出去；按现在的档位，一次拖动落进几十个键，再次拖动全部命中。
   static FragmentShader? shader({
     required Size size,
     required double radius,
@@ -877,20 +881,20 @@ class ZhixinGlassSurface {
     }
 
     // 一律写键里取整后的值，命中与未命中的结果因此完全一致。
-    final resolvedRadius = key.radius / _geometryStep;
+    final resolvedRadius = key.radiusValue;
     final shader = program.fragmentShader()
       ..setFloat(0, size.width)
       ..setFloat(1, size.height)
       ..setFloat(2, resolvedRadius)
-      ..setFloat(3, key.pixelRatio > 0 ? _geometryStep / key.pixelRatio : 1)
+      ..setFloat(3, key.pixelRatio > 0 ? 1 / key.pixelRatioValue : 1)
       ..setFloat(4, pass.toDouble())
-      ..setFloat(5, key.glint / _strengthStep)
-      ..setFloat(6, key.contour / _strengthStep)
-      ..setFloat(7, key.bevel / _strengthStep)
+      ..setFloat(5, key.glintValue)
+      ..setFloat(6, key.contourValue)
+      ..setFloat(7, key.bevelValue)
       ..setFloat(8, 0)
       ..setFloat(9, 1)
-      ..setFloat(22, key.centerX / _geometryStep)
-      ..setFloat(23, key.centerY / _geometryStep);
+      ..setFloat(22, key.centerXValue)
+      ..setFloat(23, key.centerYValue);
     final rse = rseParameters(size, resolvedRadius);
     for (var i = 0; i < rse.length; i++) {
       shader.setFloat(10 + i, rse[i]);
@@ -905,12 +909,18 @@ class ZhixinGlassSurface {
   /// 缓存键里几何量（圆角、像素比、中心点）的取整单位：1/64 逻辑点远小于一个像素。
   static const double _geometryStep = 64;
 
-  /// 缓存键里强度量（高光、轮廓、内阴影）的取整单位；千分之一看不出来。
-  static const double _strengthStep = 1000;
+  /// 缓存键里高光的取整单位：0.01，相对 2.4 上下是千分之四。
+  static const double _glintStep = 100;
 
-  /// 同时留存的实例上限。底栏胶囊、顶栏胶囊、短提示与面板各按尺寸与档位占几项，
-  /// 96 项足够覆盖一次拖动经过的所有档位。
-  static const int _maxShaderEntries = 96;
+  /// 缓存键里暗色轮廓的取整单位：0.005。
+  static const double _contourStep = 200;
+
+  /// 缓存键里顶壁内阴影的取整单位：0.001，相对 0.036 是百分之三。
+  static const double _bevelStep = 1000;
+
+  /// 同时留存的实例上限。底栏胶囊与分段滑块各按深浅两套外观、每套几十个强度档位
+  /// 占满之后还有余量留给顶栏、短提示、菜单与面板，256 项的量级是几十 KB。
+  static const int _maxShaderEntries = 256;
 
   /// 着色器实例缓存，按最近使用淘汰。
   static final LinkedHashMap<_SurfaceShaderKey, FragmentShader> _shaders =
@@ -934,9 +944,9 @@ class _SurfaceShaderKey {
     required Offset center,
   }) : radius = (radius * ZhixinGlassSurface._geometryStep).round(),
        pixelRatio = (pixelRatio * ZhixinGlassSurface._geometryStep).round(),
-       glint = (glint * ZhixinGlassSurface._strengthStep).round(),
-       contour = (contour * ZhixinGlassSurface._strengthStep).round(),
-       bevel = (bevel * ZhixinGlassSurface._strengthStep).round(),
+       glint = (glint * ZhixinGlassSurface._glintStep).round(),
+       contour = (contour * ZhixinGlassSurface._contourStep).round(),
+       bevel = (bevel * ZhixinGlassSurface._bevelStep).round(),
        centerX = (center.dx * ZhixinGlassSurface._geometryStep).round(),
        centerY = (center.dy * ZhixinGlassSurface._geometryStep).round();
 
@@ -949,6 +959,14 @@ class _SurfaceShaderKey {
   final int bevel;
   final int centerX;
   final int centerY;
+
+  double get radiusValue => radius / ZhixinGlassSurface._geometryStep;
+  double get pixelRatioValue => pixelRatio / ZhixinGlassSurface._geometryStep;
+  double get glintValue => glint / ZhixinGlassSurface._glintStep;
+  double get contourValue => contour / ZhixinGlassSurface._contourStep;
+  double get bevelValue => bevel / ZhixinGlassSurface._bevelStep;
+  double get centerXValue => centerX / ZhixinGlassSurface._geometryStep;
+  double get centerYValue => centerY / ZhixinGlassSurface._geometryStep;
 
   @override
   bool operator ==(Object other) =>
