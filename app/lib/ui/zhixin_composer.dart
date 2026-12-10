@@ -14,21 +14,18 @@ import 'zhixin_icon_button.dart';
 /// 液态玻璃胶囊，上滑查看历史消息时内容会从输入条背后自然透出，减少透明度或
 /// 高对比度模式下退回实色卡片。来源说明与待发图片这类附加行由调用方放进
 /// [child] 的顶部。
-class ComposerFrame extends StatefulWidget {
+///
+/// 两种表面都不随聚焦改变外框：正在输入哪一条由光标、选区与键盘说明，外框再
+/// 换一次颜色只是重复。
+class ComposerFrame extends StatelessWidget {
   const ComposerFrame({super.key, required this.child, this.glass = false});
+
+  static final BorderRadius _glassRadius = BorderRadius.circular(28);
 
   final Widget child;
 
   /// 为真时以悬浮液态玻璃胶囊承载输入条；为假时维持纯色卡片。
   final bool glass;
-
-  @override
-  State<ComposerFrame> createState() => _ComposerFrameState();
-}
-
-class _ComposerFrameState extends State<ComposerFrame> {
-  static final BorderRadius _glassRadius = BorderRadius.circular(28);
-  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -39,34 +36,23 @@ class _ComposerFrameState extends State<ComposerFrame> {
     final innerPadding = EdgeInsets.all(theme.space.xs);
 
     final Widget panel;
-    if (widget.glass) {
-      final reduceTransparency = context.reduceTransparency;
-      final focusColor = _focused
-          ? colors.primary.withValues(
-              alpha: reduceTransparency ? 1.0 : (light ? 0.80 : 0.88),
-            )
-          : null;
+    if (glass) {
       panel = ZhixinLiquidGlass(
         borderRadius: _glassRadius,
-        borderColorOverride: focusColor,
-        borderWidth: _focused ? 1.2 : 1.0,
-        child: Padding(padding: innerPadding, child: widget.child),
+        child: Padding(padding: innerPadding, child: child),
       );
     } else {
-      // 未聚焦时描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦之后
-      // 描边转主色，正在输入的那一条从画布里亮出来。
-      final borderColor = _focused ? colors.primary : colors.card;
+      // 描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦不换描边。
       panel = AnimatedContainer(
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,
-        // 内边距让行内按钮与外框同心；聚焦只插值描边颜色与阴影，宽度固定，
-        // 输入区的位置与大小全程不变。
+        // 内边距让行内按钮与外框同心。
         padding: innerPadding,
         decoration: ShapeDecoration(
           color: colors.card,
           shape: RoundedSuperellipseBorder(
             borderRadius: theme.radius.feature,
-            side: BorderSide(color: borderColor, width: 1.0),
+            side: BorderSide(color: colors.card, width: 1.0),
           ),
           shadows: light
               ? [
@@ -78,15 +64,10 @@ class _ComposerFrameState extends State<ComposerFrame> {
                 ]
               : const [],
         ),
-        child: widget.child,
+        child: child,
       );
     }
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onFocusChange: (value) => setState(() => _focused = value),
-      child: panel,
-    );
+    return panel;
   }
 }
 

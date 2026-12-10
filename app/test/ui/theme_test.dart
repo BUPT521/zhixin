@@ -38,6 +38,8 @@ const _darkSelected = Color(0xFF2F2F2F);
 const _darkCode = Color(0xFF0B0B0D);
 const _darkBorder = Color(0xFF2B2B2E);
 const _darkInputBorder = Color(0xFF45454B);
+const _lightField = Color(0xFFF2F2F4);
+const _darkField = Color(0xFF262628);
 const _darkError = Color(0xFFFFB4AB);
 const _darkOnError = Color(0xFF690005);
 const _lightError = Color(0xFFBA1A1A);
@@ -182,11 +184,16 @@ void main() {
       dark.card,
       light.surfaceContainerHigh,
       dark.surfaceContainerHigh,
+      light.field,
+      dark.field,
       light.surfaceSelected,
       dark.surfaceSelected,
     ]) {
       expect(_neutral(color), isTrue, reason: '$color 不该带色相');
     }
+    // 输入框的填充面比所在卡片暗一档（深色下亮一档），换主题色也不变。
+    expect(light.field, _lightField);
+    expect(dark.field, _darkField);
     expect(light.surfaceSelected, _lightCard);
     expect(dark.surfaceSelected, _darkSelected);
     // 分段的选中底色在深浅两套里都比轨道亮一档：深色下不会出现一块比轨道
@@ -442,23 +449,31 @@ void main() {
           .color,
       zhixin.colors.primary,
     );
-    // 输入框是一块填充面：未聚焦时描边与底面同色，看不出边，聚焦的边用主色，
-    // 聚焦时底面回到卡片色；容器描边与控件描边仍是两档颜色。
+    // 输入框是一块填充面：任何状态都只看见这一块面，聚焦不换底色也不画描边，
+    // 只有校验错误与禁用改颜色；容器描边与控件描边仍是两档颜色。
     final field = zhixinForuiTheme.textFieldStyles.md;
     expect(
       (field.border.base as OutlineInputBorder).borderSide.color,
       field.color.base,
     );
-    expect(field.color.base, zhixin.colors.surfaceContainerHigh);
+    expect(field.color.base, zhixin.colors.field);
     expect(
       field.color.resolve({forui.FTextFieldVariant.focused}),
-      zhixin.colors.card,
+      field.color.base,
+      reason: '聚焦不换底色',
     );
     expect(
       (field.border.resolve({
         forui.FTextFieldVariant.focused,
       }) as OutlineInputBorder).borderSide.color,
-      zhixin.colors.primary,
+      field.color.base,
+      reason: '聚焦不换描边',
+    );
+    expect(
+      (field.border.resolve({
+        forui.FTextFieldVariant.error,
+      }) as OutlineInputBorder).borderSide.color,
+      zhixin.colors.error,
     );
     expect(
       field.contentTextStyle.base.fontSize,
@@ -837,6 +852,8 @@ void main() {
       // 页面与卡片在深浅两套里都是纯白或纯黑。
       expect(light.surface, _lightPaper);
       expect(dark.surface, _darkPaper);
+      expect(light.field, _lightField);
+      expect(dark.field, _darkField);
       // 石墨是无彩色，主色家族也不带色相。
       if (accent == ZhixinAccent.graphite) {
         for (final color in [

@@ -324,10 +324,12 @@ forui.FButtonStyles _buttonStyles(
 
 /// Forui 输入框的默认样式：一块填充面，圆角 [ZhixinRadius.control]。
 ///
-/// 未聚焦时底面取比所在卡片暗一档的 `raised`（深色下取比卡片亮一档的
-/// `selectedSurface`），描边与底面同色，深浅两套外观都看不出边；聚焦之后
-/// 底面换回卡片色、描边转主色，正在输入的那一块从卡片里亮出来。选择框复用这一份；
-/// 搜索框落在页面底色上，底面另外取卡片色，样式写在 `ZhixinSearchField` 里。
+/// 填充面取比所在卡片暗一档的 [ZhixinColors.field]（深色下比卡片亮一档），描边
+/// 与底面同色，深浅两套外观都看不出边。聚焦不换底色也不画描边：文字光标、选区
+/// 与键盘已经说明了正在输入哪一格，控件不再用另一种底色重复一遍。只有校验错误
+/// 与禁用两个状态改变颜色，[forui.FTextFieldVariant.focused] 与静息态同色。
+/// 选择框复用这一份，收起时与输入框是同一块面；搜索框落在页面底色上，底面另外
+/// 取卡片色、两端是半圆胶囊，样式写在 `ZhixinSearchField` 里。
 forui.FTextFieldSizeStyles _textFieldStyles(
   forui.FColors colors,
   ZhixinColors zhixin,
@@ -344,12 +346,7 @@ forui.FTextFieldSizeStyles _textFieldStyles(
     touch: true,
   );
   final radius = style.borderRadius.md;
-  final light = colors.brightness == Brightness.light;
-  final fieldFill = light
-      ? zhixin.surfaceContainerHigh
-      : zhixin.surfaceSelected;
-  // 未聚焦不画可见的边：描边取填充面同色，深浅两套外观都只看见一块填充面。
-  final idleBorder = fieldFill;
+  final fieldFill = zhixin.field;
 
   InputBorder border(Color color) => OutlineInputBorder(
     borderSide: BorderSide(color: color, width: style.borderWidth),
@@ -362,16 +359,15 @@ forui.FTextFieldSizeStyles _textFieldStyles(
     color: forui.FVariants(
       fieldFill,
       variants: {
-        [forui.FTextFieldVariant.focused]: colors.card,
         [forui.FTextFieldVariant.disabled]: colors.disable(fieldFill),
       },
     ),
     border: forui.FVariants(
-      border(idleBorder),
+      // 未聚焦、聚焦与静息态都只看见这一块面：描边取填充面同色。
+      border(fieldFill),
       variants: {
-        [forui.FTextFieldVariant.focused]: border(colors.primary),
         [forui.FTextFieldVariant.error]: border(colors.error),
-        [forui.FTextFieldVariant.disabled]: border(colors.disable(idleBorder)),
+        [forui.FTextFieldVariant.disabled]: border(colors.disable(fieldFill)),
       },
     ),
     iconStyle: forui.FVariants.all(

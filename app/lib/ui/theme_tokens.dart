@@ -14,6 +14,7 @@ class _NeutralPalette {
     required this.code,
     required this.border,
     required this.inputBorder,
+    required this.field,
     required this.raised,
     required this.selectedSurface,
     required this.error,
@@ -43,6 +44,12 @@ class _NeutralPalette {
   /// 输入框未聚焦时的描边。
   final Color inputBorder;
 
+  /// 表单里输入框与选择框的填充面：比所在卡片暗一档，深色下比卡片亮一档。
+  ///
+  /// 取值比 [raised] 更接近卡片，输入框因此是一块安静的内嵌面，不抢正文的
+  /// 注意力；聚焦不再换底色，这一档就是它唯一的样子。
+  final Color field;
+
   /// 比页面底色高一档的表面，例如搜索栏与分段条。
   final Color raised;
 
@@ -65,6 +72,7 @@ const _NeutralPalette _lightNeutral = _NeutralPalette(
   code: Color(0xFFF0F0F2),
   border: Color(0xFFE8E8EA),
   inputBorder: Color(0xFFC9C9CE),
+  field: Color(0xFFF2F2F4),
   raised: Color(0xFFEAEAEC),
   selectedSurface: Color(0xFFFFFFFF),
   error: Color(0xFFBA1A1A),
@@ -80,6 +88,7 @@ const _NeutralPalette _darkNeutral = _NeutralPalette(
   code: Color(0xFF0B0B0D),
   border: Color(0xFF2B2B2E),
   inputBorder: Color(0xFF45454B),
+  field: Color(0xFF262628),
   raised: Color(0xFF1E1E20),
   selectedSurface: Color(0xFF2F2F2F),
   error: Color(0xFFFFB4AB),
@@ -212,6 +221,7 @@ class ZhixinColors {
     required this.onSecondaryContainer,
     required this.surface,
     required this.surfaceContainerHigh,
+    required this.field,
     required this.skeleton,
     required this.surfaceSelected,
     required this.card,
@@ -266,6 +276,12 @@ class ZhixinColors {
 
   /// 比页面底色高一档的中性表面，例如标签底与分段条。
   final Color surfaceContainerHigh;
+
+  /// 表单里输入框与选择框的填充面：比所在卡片暗一档，深色下比卡片亮一档。
+  ///
+  /// 与 [surfaceContainerHigh] 分成两档，是因为输入框嵌在卡片里、标签底压在页面
+  /// 上，前者要更贴近卡片，后者要能在页面上拉出层次。
+  final Color field;
 
   /// 首读骨架里灰条的颜色：卡片底色上叠一成正文色。
   ///
@@ -364,6 +380,12 @@ class ZhixinRadius {
 
   /// 按钮、输入框、分段控件与对话气泡。
   BorderRadius get control => const BorderRadius.all(_controlRadius);
+
+  /// 整行入口的胶囊圆角：搜索框与提问输入条这类占满一行、只有一层的控件取
+  /// 控件高度的一半，两端是半圆；成组排列的输入框仍用 [control]，避免同一张
+  /// 表单里一排圆角半圆、一排圆角方框。
+  BorderRadius get pill =>
+      const BorderRadius.all(Radius.circular(ZhixinSpace.controlHeight / 2));
 
   /// 列表与内容卡片。
   BorderRadius get card => const BorderRadius.all(_cardRadius);
@@ -508,6 +530,7 @@ ZhixinColors _colors(_Palette palette) => ZhixinColors(
   onSecondaryContainer: palette.onBrandContainer,
   surface: palette.paper,
   surfaceContainerHigh: palette.raised,
+  field: palette.field,
   skeleton: Color.alphaBlend(palette.ink.withValues(alpha: 0.1), palette.card),
   surfaceSelected: palette.selectedSurface,
   card: palette.card,

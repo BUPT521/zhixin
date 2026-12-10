@@ -51,6 +51,7 @@ class _Palette {
   Color get code => neutral.code;
   Color get border => neutral.border;
   Color get inputBorder => neutral.inputBorder;
+  Color get field => neutral.field;
   Color get raised => neutral.raised;
   Color get selectedSurface => neutral.selectedSurface;
   Color get error => neutral.error;

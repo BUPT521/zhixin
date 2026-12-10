@@ -374,7 +374,7 @@ void main() {
   });
 
   group('提问输入条', () {
-    testWidgets('首页输入条未聚焦不留边，聚焦之后描边转主色', (tester) async {
+    testWidgets('首页输入条不随聚焦换描边', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
@@ -408,7 +408,11 @@ void main() {
       expect(frameShape().side.color, theme.colors.card);
       await tester.tap(find.byType(forui.FTextField));
       await tester.pumpAndSettle();
-      expect(frameShape().side.color, theme.colors.primary);
+      expect(
+        frameShape().side.color,
+        theme.colors.card,
+        reason: '聚焦不换描边，光标本身已经说明正在输入',
+      );
     });
 
     testWidgets('首页与讨论页共用一条输入行：占位说明、图片入口、发送与停止', (tester) async {
@@ -491,7 +495,7 @@ void main() {
   });
 
   group('搜索框', () {
-    testWidgets('底面取卡片色，未聚焦描边与底面同色，聚焦换主色描边', (tester) async {
+    testWidgets('底面取卡片色，两端是半圆胶囊，聚焦与错误之外不画描边', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
@@ -507,19 +511,23 @@ void main() {
       // 搜索框落在页面底色上，底面取卡片色才浮得出来；表单里的输入框取的是
       // 主题给的那一档填充面，两者不是同一个颜色。
       expect(style.color.base, theme.colors.card);
-      expect(
-        style.color.base,
-        isNot(forui.FTheme.of(context).textFieldStyles.md.color.base),
-      );
-      expect(
-        (style.border.base as OutlineInputBorder).borderSide.color,
-        style.color.base,
-      );
+      expect(style.color.base, isNot(theme.colors.field));
+      final idle = style.border.base as OutlineInputBorder;
+      expect(idle.borderSide.color, style.color.base);
+      expect(idle.borderRadius, theme.radius.pill);
+      expect(theme.radius.pill.topLeft.x, ZhixinSpace.controlHeight / 2);
       expect(
         (style.border.resolve({
           forui.FTextFieldVariant.focused,
         }) as OutlineInputBorder).borderSide.color,
-        theme.colors.primary,
+        style.color.base,
+        reason: '聚焦不换描边',
+      );
+      expect(
+        (style.border.resolve({
+          forui.FTextFieldVariant.error,
+        }) as OutlineInputBorder).borderSide.color,
+        theme.colors.error,
       );
     });
   });
