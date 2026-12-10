@@ -53,9 +53,9 @@ class _ComposerFrameState extends State<ComposerFrame> {
         child: Padding(padding: innerPadding, child: widget.child),
       );
     } else {
-      final borderColor = _focused
-          ? colors.primary
-          : colors.outlineVariant.withValues(alpha: light ? 0.9 : 0.75);
+      // 未聚焦时描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦之后
+      // 描边转主色，正在输入的那一条从画布里亮出来。
+      final borderColor = _focused ? colors.primary : colors.card;
       panel = AnimatedContainer(
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,

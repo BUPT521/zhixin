@@ -374,6 +374,43 @@ void main() {
   });
 
   group('提问输入条', () {
+    testWidgets('首页输入条未聚焦不留边，聚焦之后描边转主色', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(
+          ComposerFrame(
+            child: ComposerBar(
+              controller: controller,
+              hint: '输入问题…',
+              onSend: () {},
+            ),
+          ),
+        ),
+      );
+      final theme = tester.element(find.byType(ComposerFrame)).zhixin;
+      RoundedSuperellipseBorder frameShape() {
+        final decoration =
+            tester
+                    .widget<AnimatedContainer>(
+                      find
+                          .descendant(
+                            of: find.byType(ComposerFrame),
+                            matching: find.byType(AnimatedContainer),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as ShapeDecoration;
+        return decoration.shape as RoundedSuperellipseBorder;
+      }
+
+      expect(frameShape().side.color, theme.colors.card);
+      await tester.tap(find.byType(forui.FTextField));
+      await tester.pumpAndSettle();
+      expect(frameShape().side.color, theme.colors.primary);
+    });
+
     testWidgets('首页与讨论页共用一条输入行：占位说明、图片入口、发送与停止', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);

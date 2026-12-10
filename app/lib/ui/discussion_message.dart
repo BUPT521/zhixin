@@ -322,12 +322,11 @@ class _CitationsBlock extends StatelessWidget {
     final colors = theme.colors;
     return Container(
       padding: EdgeInsets.all(theme.space.sm),
+      // 参考依据是一块卡片色的底压在回答下面，与卡片一样靠填充色分层，不另画边；
+      // 里面每条引文用抬高表面隔开。
       decoration: ShapeDecoration(
         color: colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: theme.radius.control,
-          side: BorderSide(color: colors.outlineVariant, width: 0.6),
-        ),
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

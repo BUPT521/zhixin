@@ -1414,15 +1414,15 @@ class InlineNotice extends StatelessWidget {
     final notice = Padding(
       padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
       child: DecoratedBox(
+        // 说明块底是卡片色，压在页面上已经分得出来；只有失败态保留一圈错误色
+        // 描边，中性说明不画边。
         decoration: ShapeDecoration(
           color: theme.colors.card,
           shape: RoundedSuperellipseBorder(
             borderRadius: theme.radius.card,
-            side: BorderSide(
-              color: failed
-                  ? theme.colors.error.withValues(alpha: 0.4)
-                  : theme.colors.outlineVariant,
-            ),
+            side: failed
+                ? BorderSide(color: theme.colors.error.withValues(alpha: 0.4))
+                : BorderSide.none,
           ),
         ),
         child: Padding(
@@ -1503,7 +1503,7 @@ class CardDivider extends StatelessWidget {
 }
 
 /// 发丝分隔线：对齐 1 个物理像素高，用于分组列表的行间与浮层里的动作分隔，颜色默认
-/// 为卡片描边色。避免固定 0.5 逻辑像素在 2.75x/3x 屏上落成非整数物理像素导致滚动
+/// 取容器描边色。避免固定 0.5 逻辑像素在 2.75x/3x 屏上落成非整数物理像素导致滚动
 /// 闪烁。卡片内两组内容之间的分段仍用 [CardDivider]。
 class HairlineDivider extends StatelessWidget {
   const HairlineDivider({
