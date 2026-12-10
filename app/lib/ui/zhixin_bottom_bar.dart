@@ -104,10 +104,12 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
     final light =
         forui.FTheme.of(context).colors.brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
-    final padding = MediaQuery.paddingOf(context);
-    final bottomSafeInset = padding.bottom;
-    final bottomGap = bottomSafeInset > 0
-        ? bottomSafeInset + ZhixinBottomBar._bottomMarginWithInset
+    // 避让按 viewPadding 算：padding 等于 viewPadding 减 viewInsets，键盘弹起时
+    // 归零，用它会让底栏跟着键盘动画往下沉一截、收起时再升回来；viewPadding 是
+    // 系统的稳定安全区，键盘起落的过程里不变，底栏因此停在原处，只被键盘盖住。
+    final safe = MediaQuery.viewPaddingOf(context);
+    final bottomGap = safe.bottom > 0
+        ? safe.bottom + ZhixinBottomBar._bottomMarginWithInset
         : ZhixinBottomBar._bottomMarginNoInset;
 
     final track = Padding(
@@ -144,9 +146,9 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
     return ZhixinToastClearance(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          padding.left + ZhixinBottomBar._horizontalMargin,
+          safe.left + ZhixinBottomBar._horizontalMargin,
           0,
-          padding.right + ZhixinBottomBar._horizontalMargin,
+          safe.right + ZhixinBottomBar._horizontalMargin,
           bottomGap,
         ),
         child: Center(

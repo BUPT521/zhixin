@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart' show SemanticsAction;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +27,7 @@ void main() {
     double textScale = 1.0,
     Size viewportSize = const Size(390, 844),
     EdgeInsets safePadding = EdgeInsets.zero,
+    double keyboardHeight = 0,
     VoidCallback? onSameTabTap,
   }) {
     final fTheme = brightness == Brightness.light
@@ -38,7 +41,16 @@ void main() {
       home: MediaQuery(
         data: MediaQueryData(
           size: viewportSize,
-          padding: safePadding,
+          // 与引擎一致：padding 是 viewPadding 被键盘吃掉之后剩下的那部分，
+          // 键盘弹起时底部安全区在 padding 里归零，viewPadding 不动。
+          padding: EdgeInsets.fromLTRB(
+            safePadding.left,
+            safePadding.top,
+            safePadding.right,
+            math.max(0, safePadding.bottom - keyboardHeight),
+          ),
+          viewPadding: safePadding,
+          viewInsets: EdgeInsets.only(bottom: keyboardHeight),
           disableAnimations: disableAnimations,
           reduceMotion: reduceMotion,
           highContrast: highContrast,
@@ -47,6 +59,8 @@ void main() {
         child: forui.FTheme(
           data: fTheme,
           child: Scaffold(
+            // 与首页一致：内容区自己让位，页面不随键盘改变尺寸。
+            resizeToAvoidBottomInset: false,
             body: BackdropGroup(
               child: Stack(
                 children: [
@@ -253,6 +267,38 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(index.value, 2);
+  });
+
+  testWidgets('键盘弹出与收起时底栏停在原处，只被键盘盖住', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+    // 手势条占掉一段底部安全区，底栏平时悬在它上方。
+    const safePadding = EdgeInsets.only(bottom: 34);
+
+    await tester.pumpWidget(
+      buildHarness(index: index, safePadding: safePadding),
+    );
+    final resting = tester.getRect(find.byType(ZhixinBottomBar));
+
+    await tester.pumpWidget(
+      buildHarness(index: index, safePadding: safePadding, keyboardHeight: 336),
+    );
+    await tester.pump();
+    expect(
+      tester.getRect(find.byType(ZhixinBottomBar)),
+      resting,
+      reason: '键盘弹起时底部安全区在 padding 里归零，底栏不能跟着键盘往下沉',
+    );
+
+    await tester.pumpWidget(
+      buildHarness(index: index, safePadding: safePadding),
+    );
+    await tester.pump();
+    expect(
+      tester.getRect(find.byType(ZhixinBottomBar)),
+      resting,
+      reason: '键盘收起时底栏也不动，位置始终按 viewPadding 算',
+    );
   });
 
   testWidgets('横屏左右安全区缩进避让圆角或挖孔边缘', (tester) async {

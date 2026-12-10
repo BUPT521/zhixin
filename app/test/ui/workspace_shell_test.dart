@@ -315,6 +315,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('键盘起落的过程中页面与底栏不逐帧重建，只有内容区让位', (tester) async {
+    const screenHeight = 924.0;
+    await openApp(tester, size: const Size(424, screenHeight));
+    final barRect = tester.getRect(find.byType(ZhixinBottomBar));
+    final pageElement = tester.element(find.byType(NowPage));
+
+    // 记下每一帧重建过的元素，用来确认键盘动画没带着页面与底栏一起重建。
+    final rebuilt = <Element>[];
+    debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element);
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    addTearDown(tester.view.resetViewInsets);
+
+    // 键盘弹起的第一帧换一次底部内边距，页面按新的内边距重建这一次。
+    tester.view.viewInsets = const FakeViewPadding(bottom: 120);
+    await tester.pump();
+
+    // 之后每一帧只有让位在变：页面与底栏都不重建，底栏位置不动。
+    for (final height in const [240.0, 360.0, 364.0]) {
+      rebuilt.clear();
+      tester.view.viewInsets = FakeViewPadding(bottom: height);
+      await tester.pump();
+      expect(
+        rebuilt.where((element) => element.widget is NowPage),
+        isEmpty,
+        reason: '键盘逐帧抬高时页面不重建，只重新布局',
+      );
+      expect(
+        rebuilt.where((element) => element.widget is ZhixinBottomBar),
+        isEmpty,
+        reason: '键盘逐帧抬高时底栏不重建，位置按 viewPadding 算定',
+      );
+      expect(tester.getRect(find.byType(ZhixinBottomBar)), barRect);
+      expect(
+        tester.getSize(find.byType(NowPage)).height,
+        closeTo(screenHeight - height, 1),
+        reason: '内容区与键盘同一帧、按当帧高度让位',
+      );
+    }
+
+    expect(tester.element(find.byType(NowPage)), same(pageElement));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('学习中操作条在真机宽度与放大文字下不溢出', (tester) async {
     await openApp(tester, size: const Size(363, 792));
     await tester.runAsync(
