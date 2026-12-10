@@ -57,11 +57,23 @@ class LegalDocumentService implements LegalDocumentSource {
 
   Uri? _last;
 
+  /// 本次运行里已经读到的正文；同一版本的服务端十分钟内不再重复取。
+  ///
+  /// 服务端已经声明 `Cache-Control: public, max-age=600`，但这里的 HTTP 客户端
+  /// 不实现缓存，打开设置页或同意对话框时每次都会多一次往返。只缓存成功的结果，
+  /// 失败仍然走“重新加载”。
+  final Map<LegalDocumentKind, ({String text, DateTime at})> _cache = {};
+  static const Duration cacheTtl = Duration(minutes: 10);
+
   @override
   Uri? get lastUri => _last;
 
   @override
   Future<String> load(LegalDocumentKind kind) async {
+    final cached = _cache[kind];
+    if (cached != null && DateTime.now().difference(cached.at) < cacheTtl) {
+      return cached.text;
+    }
     final uri = (await _baseUri()).resolve(kind.path);
     _last = uri;
     final http.Response response;
@@ -83,6 +95,7 @@ class LegalDocumentService implements LegalDocumentSource {
     if (text.trim().isEmpty) {
       throw const LegalDocumentUnavailable('正文为空');
     }
+    _cache[kind] = (text: text, at: DateTime.now());
     return text;
   }
 

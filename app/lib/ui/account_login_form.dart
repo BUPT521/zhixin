@@ -337,6 +337,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
       case 'identifier_taken' when register:
         setState(() => _identifierError = error.userMessage);
         return true;
+      case 'email_domain_not_allowed' when register:
+        setState(() => _identifierError = error.userMessage);
+        return true;
     }
     return false;
   }
