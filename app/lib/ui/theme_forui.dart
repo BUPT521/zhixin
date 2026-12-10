@@ -322,10 +322,10 @@ forui.FButtonStyles _buttonStyles(
   );
 }
 
-/// Forui 输入框的默认样式：填充面加发丝描边，圆角 [ZhixinRadius.control]。
+/// Forui 输入框的默认样式：一块填充面，圆角 [ZhixinRadius.control]。
 ///
 /// 未聚焦时底面取比所在卡片暗一档的 `raised`（深色下取比卡片亮一档的
-/// `selectedSurface`），描边用容器的 [ZhixinColors.outlineVariant]；聚焦之后
+/// `selectedSurface`），描边与底面同色，深浅两套外观都看不出边；聚焦之后
 /// 底面换回卡片色、描边转主色，正在输入的那一块从卡片里亮出来。选择框复用这一份；
 /// 搜索框落在页面底色上，底面另外取卡片色，样式写在 `ZhixinSearchField` 里。
 forui.FTextFieldSizeStyles _textFieldStyles(
@@ -348,7 +348,8 @@ forui.FTextFieldSizeStyles _textFieldStyles(
   final fieldFill = light
       ? zhixin.surfaceContainerHigh
       : zhixin.surfaceSelected;
-  final idleBorder = zhixin.outlineVariant;
+  // 未聚焦不画可见的边：描边取填充面同色，深浅两套外观都只看见一块填充面。
+  final idleBorder = fieldFill;
 
   InputBorder border(Color color) => OutlineInputBorder(
     borderSide: BorderSide(color: color, width: style.borderWidth),

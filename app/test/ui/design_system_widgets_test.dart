@@ -418,7 +418,7 @@ void main() {
   });
 
   group('搜索框', () {
-    testWidgets('底面取卡片色，未聚焦用发丝描边，聚焦换主色描边', (tester) async {
+    testWidgets('底面取卡片色，未聚焦描边与底面同色，聚焦换主色描边', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
@@ -440,7 +440,7 @@ void main() {
       );
       expect(
         (style.border.base as OutlineInputBorder).borderSide.color,
-        theme.colors.outlineVariant,
+        style.color.base,
       );
       expect(
         (style.border.resolve({

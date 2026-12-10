@@ -442,12 +442,12 @@ void main() {
           .color,
       zhixin.colors.primary,
     );
-    // 输入框是一块填充面：未聚焦用容器描边勾一道发丝边，聚焦的边用主色，
+    // 输入框是一块填充面：未聚焦时描边与底面同色，看不出边，聚焦的边用主色，
     // 聚焦时底面回到卡片色；容器描边与控件描边仍是两档颜色。
     final field = zhixinForuiTheme.textFieldStyles.md;
     expect(
       (field.border.base as OutlineInputBorder).borderSide.color,
-      zhixin.colors.outlineVariant,
+      field.color.base,
     );
     expect(field.color.base, zhixin.colors.surfaceContainerHigh);
     expect(

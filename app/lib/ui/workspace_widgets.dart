@@ -254,7 +254,7 @@ class ZhixinSearchField extends StatelessWidget {
     final theme = context.zhixin;
     // 搜索框多数落在页面底色上，输入框多数落在卡片里：两面正好相反。这里把
     // 底面取成卡片色，灰底页面上才浮得出来；表单里的输入框用主题给的那一档
-    // 填充面，嵌在卡片里。圆角、描边与文字都还是输入框那一套，聚焦时只换描边。
+    // 填充面，嵌在卡片里。未聚焦时描边与底面同色，看不出边；聚焦时只换描边。
     final color = theme.colors;
     InputBorder border(Color side) => OutlineInputBorder(
       borderSide: BorderSide(color: side),
@@ -264,7 +264,7 @@ class ZhixinSearchField extends StatelessWidget {
       style: forui.FTextFieldStyleDelta.delta(
         color: forui.FVariantsValueDelta.delta([.all(color.card)]),
         border: forui.FVariantsValueDelta.delta([
-          .all(border(color.outlineVariant)),
+          .all(border(color.card)),
           .exact({forui.FTextFieldVariant.focused}, border(color.primary)),
           .exact({forui.FTextFieldVariant.error}, border(color.error)),
         ]),
