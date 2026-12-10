@@ -17,6 +17,9 @@ import 'workspace_widgets.dart';
 
 import '../domain/rules/text.dart';
 
+/// 折叠空白用的正则：预览每一行都要用，编译一次复用。
+final RegExp _whitespace = RegExp(r'\s+');
+
 /// 时间线里的一条内容。
 ///
 /// 讨论页从记录消息生成，学习页从这次作答的帮助与最近讨论生成；两页的数据
@@ -338,7 +341,7 @@ class ChatMessagePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = message.content.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final text = message.content.replaceAll(_whitespace, ' ').trim();
     final preview = text.isEmpty
         ? (message.hasImages ? '[图片]' : '[空消息]')
         : truncateCodePoints(text, 80);

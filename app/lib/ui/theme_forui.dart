@@ -137,13 +137,9 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
       style,
       text,
     ),
+    // 对话框的底色、圆角与描边由 ZhixinGlass.dialogStyle 在打开时给，与长按快捷
+    // 菜单同一种磨砂卡片；这里只定字号与四周边距，不再各写一份实色装饰。
     dialogStyle: dialog.copyWith(
-      decoration: forui.DecorationDelta.shapeDelta(
-        shape: RoundedSuperellipseBorder(
-          borderRadius: const BorderRadius.all(_featureRadius),
-          side: BorderSide(color: colors.border),
-        ),
-      ),
       titleTextStyle: forui.TextStyleDelta.value(
         text.titleLarge.copyWith(fontWeight: FontWeight.w600),
       ),

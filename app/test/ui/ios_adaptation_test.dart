@@ -1257,6 +1257,81 @@ void main() {
     expect(materials, isEmpty);
   });
 
+  testWidgets('对话框与长按菜单用同一种磨砂卡片底面', (tester) async {
+    ZhixinGlassDecoration cardDecoration() => tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .map((box) => box.decoration)
+        .whereType<ZhixinGlassDecoration>()
+        .single;
+
+    await tester.pumpWidget(
+      _wrap(
+        ListView(
+          children: [
+            ZhixinInteractiveRow(
+              rowKey: const ValueKey('row-menu-card'),
+              previewTitle: '测试条目',
+              contextActions: [
+                ZhixinContextAction(
+                  label: '删除',
+                  destructive: true,
+                  onSelected: () {},
+                ),
+              ],
+              child: const ListTile(title: Text('测试条目')),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.longPress(find.text('测试条目'));
+    await tester.pumpAndSettle();
+    final menu = cardDecoration();
+    expect(menu.frosted, isTrue);
+    expect(menu.cardColor, zhixinForuiTheme.colors.card);
+
+    // 换一棵树打开对话框，两处的底面逐项对照。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      _wrap(
+        Builder(
+          builder: (context) => Center(
+            child: forui.FButton(
+              onPress: () => showZhixinAlert<void>(
+                context: context,
+                title: '清空全部记录',
+                content: const Text('这条说明只是用例里的占位。'),
+                cancelLabel: '取消',
+                actions: [
+                  forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Text('清空'),
+                  ),
+                ],
+              ),
+              child: const Text('打开对话框'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开对话框'));
+    await tester.pumpAndSettle();
+
+    final dialog = cardDecoration();
+    expect(dialog.cardColor, menu.cardColor);
+    expect(dialog.solidBorderColor, menu.solidBorderColor);
+    expect(dialog.light, menu.light);
+    expect(dialog.reduceTransparency, menu.reduceTransparency);
+    expect(dialog.subtleShadow, menu.subtleShadow);
+    expect(dialog.frosted, menu.frosted);
+    // 圆角按用途各取一档：长按卡片是卡片圆角，对话框是强调圆角。
+    final radius = zhixinForuiTheme.extension<ZhixinTheme>().radius;
+    expect(menu.borderRadius, radius.card);
+    expect(dialog.borderRadius, radius.feature);
+  });
+
   testWidgets('ComposerFrame 不叠加离屏 BackdropFilter', (tester) async {
     await tester.pumpWidget(_wrap(const ComposerFrame(child: Text('输入区'))));
     expect(find.byType(BackdropFilter), findsNothing);

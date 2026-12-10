@@ -22,7 +22,8 @@ import 'zhixin_glass.dart';
 /// 对话框用它，避免没读完就关掉。
 ///
 /// 遮罩只染色、不做背景模糊（[ZhixinGlass.dialogBarrierFilter]）：forui 默认的
-/// 遮罩每帧重建一次整屏模糊，关闭时与页面自己的工作挤在一起会掉帧。
+/// 遮罩每帧重建一次整屏模糊，关闭时与页面自己的工作挤在一起会掉帧。卡片的底色与
+/// 长按快捷菜单同取 [ZhixinGlass.dialogStyle] 的磨砂底面，模糊只补在卡片范围内。
 Future<T?> showZhixinDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -36,6 +37,7 @@ Future<T?> showZhixinDialog<T>({
     ),
     builder: (context, style, animation) => forui.FDialog(
       animation: animation,
+      style: ZhixinGlass.dialogStyle(context),
       builder: (context, style) => builder(context),
     ),
   );

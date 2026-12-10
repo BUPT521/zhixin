@@ -87,22 +87,20 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
   @override
   Widget build(BuildContext context) {
     final header = widget.header;
-    final media = MediaQuery.of(context);
+    // 这里只读 padding 的顶部一项：键盘只改底部 insets，顶部留白在键盘动画期间
+    // 不变，这一层因此不会逐帧重建；键盘高度交给 [_PageContentInsets]。
+    final topPadding = MediaQuery.paddingOf(context).top;
     final topClearance = header == null
-        ? media.padding.top
-        : media.padding.top + ZhixinHeader.clearanceForContext(context, header);
+        ? topPadding
+        : topPadding + ZhixinHeader.clearanceForContext(context, header);
     final body = PrimaryScrollScope(
       controller: widget.primaryScrollController,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
-        child: header == null
-            ? widget.child
-            : MediaQuery(
-                data: media.copyWith(
-                  padding: media.padding.copyWith(top: topClearance),
-                ),
-                child: widget.child,
-              ),
+        child: _PageContentInsets(
+          topClearance: topClearance,
+          child: widget.child,
+        ),
       ),
     );
     final hasBackdropGroup = BackdropGroup.of(context) != null;
@@ -123,6 +121,33 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
             ? BackdropGroup(child: stack)
             : stack,
       ),
+    );
+  }
+}
+
+/// 详情页内容看到的键盘数据：键盘动画期间每一帧都相等，页面因此不逐帧重建。
+///
+/// 键盘高度只在这一层读。详情页的让位交给外层 `FScaffold` 的
+/// `resizeToAvoidBottomInset`（内容区随键盘缩体），页面里的组件不需要再看
+/// `viewInsets`；把 `viewInsets` 归零之后，这一份数据在键盘起落的过程中不变，
+/// 订阅到它的列表、输入条与卡片就不会跟着每一帧重建。
+class _PageContentInsets extends StatelessWidget {
+  const _PageContentInsets({required this.topClearance, required this.child});
+
+  /// 顶栏与状态栏合计占掉的顶部留白。
+  final double topClearance;
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: media.copyWith(
+        padding: media.padding.copyWith(top: topClearance),
+        viewInsets: EdgeInsets.zero,
+      ),
+      child: child,
     );
   }
 }

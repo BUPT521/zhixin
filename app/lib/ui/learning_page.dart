@@ -35,6 +35,9 @@ import 'zhixin_header.dart';
 import 'zhixin_segmented.dart';
 import 'zhixin_toast.dart';
 
+/// 折叠空白用的正则：摘要与预览都要用，编译一次复用。
+final RegExp _whitespace = RegExp(r'\s+');
+
 /// 学习中：原题、历次尝试、提示与讲解，以及这次的结果。
 class LearningPage extends StatefulWidget {
   const LearningPage({
@@ -1284,7 +1287,7 @@ class _LearningPageState extends State<LearningPage> {
   };
 
   String _shorten(String text, {int limit = 80}) {
-    final cleaned = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final cleaned = text.replaceAll(_whitespace, ' ').trim();
     return truncateCodePoints(cleaned, limit);
   }
 }

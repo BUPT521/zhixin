@@ -146,7 +146,6 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
         title: widget.previewTitle,
         subtitle: widget.previewSubtitle,
         actions: widget.contextActions,
-        reduceTransparency: reduceTransparency,
       ),
       transitionBuilder: (dialogContext, animation, _, child) {
         final media = MediaQuery.of(dialogContext);
@@ -157,7 +156,7 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
           child: reduceTransparency
               ? const SizedBox.expand()
               : BackdropFilter(
-                  filter: ZhixinGlass.modalBarrierFilter,
+                  filter: ZhixinGlass.modalBackdropFilter,
                   child: const SizedBox.expand(),
                 ),
         );
@@ -549,27 +548,16 @@ class _ContextMenuCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.actions,
-    required this.reduceTransparency,
   });
 
   final String? title;
   final String? subtitle;
   final List<ZhixinContextAction> actions;
-  final bool reduceTransparency;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light = Theme.of(context).brightness == Brightness.light;
-    final cardDecoration = ZhixinGlassDecoration(
-      cardColor: theme.colors.card,
-      solidBorderColor: theme.colors.outlineVariant,
-      light: light,
-      reduceTransparency: reduceTransparency,
-      borderRadius: theme.radius.card,
-      subtleShadow: true,
-      frosted: true,
-    );
+    final cardDecoration = ZhixinGlass.frostedCard(context);
 
     final borderShape = RoundedSuperellipseBorder(
       borderRadius: theme.radius.card,

@@ -1133,6 +1133,39 @@ class _TabSlideStackState extends State<TabSlideStack>
   /// `context.size`，所以由 [LayoutBuilder] 记下来。
   double _pageWidth = 0;
 
+  /// 最近一次布局时的设备像素比，位移对齐到像素要用。
+  double _dpr = 1;
+
+  /// 滑动层逐帧的位移来源。闭包在 [initState] 里建一次，身份不变，滑动层因此可以
+  /// 被缓存复用；每帧要几个像素由它按当下状态现算。
+  late final double Function(int index) _dxAt = _dxAtForIndex;
+
+  /// 每一栏上一帧用的层：只有选中、参与本次切换、背景采样与子节点变了才换新的，
+  /// 位移交给层内部的 `AnimatedBuilder`。这样切栏动画每帧只重建四个只含一个
+  /// `Transform` 的 builder，不会重建 `HeroMode`、`TickerMode` 那一串包裹层。
+  final List<_TabLayer?> _layerCache = [];
+
+  double _dxAtForIndex(int index) {
+    final leaving = _leaving;
+    final entering = _entering;
+    final pair = leaving != null && entering != null && entering != leaving;
+    final progress = _controller.value;
+    final width = _pageWidth;
+    final position = pair
+        ? 0.0
+        : _dragging
+        ? _dragPosition
+        : _settleStart + (_settleEnd - _settleStart) * progress;
+    final dx = pair
+        ? index == entering
+              ? (1 - progress) * width * _direction
+              : index == leaving
+              ? -progress * width * _direction
+              : 0.0
+        : (index - position) * width;
+    return _snapToPixel(dx, _dpr);
+  }
+
   /// 横拖超过系统的最小距离之后从这里开始。上一趟落位还没走完时也从这里接手：
   /// 先按当前页位置停住，再接着手指走，所以可以连着划。跨栏切换途中接手的是
   /// 那两页的进度，因为没有连续的页位置可以接。
@@ -1316,17 +1349,35 @@ class _TabSlideStackState extends State<TabSlideStack>
     super.dispose();
   }
 
+  /// 按宽度与子节点缓存下来的这一份滑动层。
+  ///
+  /// [LayoutBuilder] 在约束变化时重建子树，而键盘每起落一帧都会改变内容区高度；
+  /// 宽度与子节点都没变时把上一次的 widget 原样返回，四栏（以及栏里的页面骨架）
+  /// 就不会跟着一次键盘动画被重建二十遍。宽度变了（旋转、改窗口大小），或者调用
+  /// 方换了一组子节点，才重建一次。
+  Widget? _slidingLayers;
+  double? _slidingLayersWidth;
+  List<Widget>? _slidingLayersChildren;
+
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final parentBackdropKey = BackdropGroup.of(context)?.backdropKey;
+    _dpr = dpr;
     final stack = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         _pageWidth = width;
-        return AnimatedBuilder(
+        if (_slidingLayers case final cached?
+            when _slidingLayersWidth == width &&
+                identical(_slidingLayersChildren, widget.children)) {
+          return cached;
+        }
+        _slidingLayersWidth = width;
+        _slidingLayersChildren = widget.children;
+        return _slidingLayers = AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
+            final parentBackdropKey = BackdropGroup.of(context)?.backdropKey;
             final leaving = _leaving;
             final entering = _entering;
             final pair =
@@ -1339,33 +1390,25 @@ class _TabSlideStackState extends State<TabSlideStack>
                 : _settleStart + (_settleEnd - _settleStart) * progress;
             // 两页同时画在屏上时各栏独立采样背景，静止时复用祖先那一份。
             final sliding = pair || _dragging || _controller.isAnimating;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                for (var i = 0; i < widget.children.length; i++)
-                  _TabLayer(
-                    active: i == widget.index,
-                    visible: pair
-                        ? i == entering || i == leaving
-                        : (i - position).abs() < 1,
-                    dx: _snapToPixel(
-                      pair
-                          ? i == entering
-                                ? (1 - progress) * width * _direction
-                                : i == leaving
-                                ? -progress * width * _direction
-                                : 0
-                          : (i - position) * width,
-                      dpr,
-                    ),
-                    backdropKey: !sliding && parentBackdropKey != null
-                        ? parentBackdropKey
-                        : _backdropKeyFor(i),
-                    animation: _controller,
-                    child: widget.children[i],
-                  ),
-              ],
-            );
+            final layers = <Widget>[];
+            for (var i = 0; i < widget.children.length; i++) {
+              layers.add(
+                _layerFor(
+                  i,
+                  pair: pair,
+                  position: position,
+                  sliding: sliding,
+                  parentBackdropKey: parentBackdropKey,
+                ),
+              );
+            }
+            if (_layerCache.length > widget.children.length) {
+              _layerCache.removeRange(
+                widget.children.length,
+                _layerCache.length,
+              );
+            }
+            return Stack(fit: StackFit.expand, children: layers);
           },
         );
       },
@@ -1380,15 +1423,63 @@ class _TabSlideStackState extends State<TabSlideStack>
       child: stack,
     );
   }
+
+  /// 取出（必要时新建）某一栏的滑动层。
+  ///
+  /// 位移、图层位置这些逐帧变化的量不进构造函数，层内部的 `AnimatedBuilder` 每帧
+  /// 自己取；这里只比选中、是否参与本次切换、背景采样与子节点这四项，没变就原样
+  /// 返回上一次的 widget，子树不重建。
+  Widget _layerFor(
+    int i, {
+    required bool pair,
+    required double position,
+    required bool sliding,
+    required BackdropKey? parentBackdropKey,
+  }) {
+    final active = i == widget.index;
+    final visible = pair
+        ? i == _entering || i == _leaving
+        : (i - position).abs() < 1;
+    final backdropKey = !sliding && parentBackdropKey != null
+        ? parentBackdropKey
+        : _backdropKeyFor(i);
+    final child = widget.children[i];
+    final cached = i < _layerCache.length ? _layerCache[i] : null;
+    if (cached != null &&
+        cached.active == active &&
+        cached.visible == visible &&
+        cached.index == i &&
+        identical(cached.backdropKey, backdropKey) &&
+        identical(cached.child, child) &&
+        identical(cached.animation, _controller) &&
+        identical(cached.dxAt, _dxAt)) {
+      return cached;
+    }
+    final layer = _TabLayer(
+      active: active,
+      visible: visible,
+      index: i,
+      backdropKey: backdropKey,
+      animation: _controller,
+      dxAt: _dxAt,
+      child: child,
+    );
+    while (_layerCache.length <= i) {
+      _layerCache.add(null);
+    }
+    _layerCache[i] = layer;
+    return layer;
+  }
 }
 
 class _TabLayer extends StatelessWidget {
   const _TabLayer({
     required this.active,
     required this.visible,
-    required this.dx,
+    required this.index,
     required this.backdropKey,
     required this.animation,
+    required this.dxAt,
     required this.child,
   });
 
@@ -1397,11 +1488,15 @@ class _TabLayer extends StatelessWidget {
   /// 是否参与本次切换；不参与时保留状态，但不布局、不绘制，也不占语义。
   final bool visible;
 
-  /// 本栏相对原位的水平位移，正数向右。
-  final double dx;
+  /// 本栏在底栏里的序号。
+  final int index;
 
   final BackdropKey backdropKey;
   final Animation<double> animation;
+
+  /// 本栏逐帧的水平位移，正数向右；由宿主按当下状态现算。
+  final double Function(int index) dxAt;
+
   final Widget child;
 
   @override
@@ -1422,14 +1517,20 @@ class _TabLayer extends StatelessWidget {
           enabled: active,
           child: PrimaryScrollScope(
             active: active,
-            // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
-            child: Transform.translate(
-              offset: Offset(dx, 0),
+            child: AnimatedBuilder(
+              animation: animation,
+              // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
+              // 上面那一串包裹层都不随动画变化，放在 builder 的 child 里只建
+              // 一次；每帧新建的只有一个 Transform。
               child: RepaintBoundary(
                 child: BackdropGroup(
                   backdropKey: backdropKey,
                   child: TabTransition(animation: animation, child: child),
                 ),
+              ),
+              builder: (context, child) => Transform.translate(
+                offset: Offset(dxAt(index), 0),
+                child: child,
               ),
             ),
           ),

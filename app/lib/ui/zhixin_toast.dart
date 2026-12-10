@@ -197,7 +197,9 @@ class _ZhixinToastClearanceState extends State<ZhixinToastClearance> {
       }
     }
     _isCurrent = widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
-    _safeBottom = MediaQuery.paddingOf(context).bottom;
+    // 这里要的是系统安全区，不是被键盘吃掉之后剩下的 padding：被测量的子树
+    // 里包含的那段底部留白是 Home Indicator，与键盘无关。
+    _safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     _sync();
   }
 

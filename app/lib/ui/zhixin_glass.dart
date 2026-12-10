@@ -28,7 +28,7 @@ import 'theme.dart';
 /// 的 iOS 27 常规玻璃（MIT，Tim Lehmann）：面层传递、高光 0.6、轮廓 0.43、内阴影
 /// 0.036／深 16／偏 6／方向性 0.5，毛玻璃按短边从 2.1 到 8。三种面共用这一套数：
 /// 控制层是“毛玻璃 + 面层换算 + 切面 + 内阴影”，面板层（菜单、下拉、半屏面板、长按
-/// 卡片）是“毛玻璃 + 底色纱 + 切面”，遮罩层只把模糊放大到 16。按参数用 Flutter 自带
+/// 卡片）是“毛玻璃 + 底色纱 + 切面”，遮罩层只把模糊放大到 12。按参数用 Flutter 自带
 /// 的渐变、描边与颜色矩阵复现，不引入该包：对方的完整效果依赖 Impeller 与 Flutter
 /// GPU 预览接口，我们不接受这个运行条件。取舍见 ADR-0107。
 class ZhixinGlass {
@@ -83,10 +83,17 @@ class ZhixinGlass {
   static double glintShaderWeight({required bool light}) =>
       highlight * glintTarget * (light ? 1.0 : 2.2);
 
-  /// 模态遮罩（如长按快捷菜单）共享的背景模糊滤镜。
-  static final ImageFilter modalBarrierFilter = ImageFilter.blur(
-    sigmaX: 16,
-    sigmaY: 16,
+  /// 模态卡片背后的模糊雾度：长按快捷菜单的整屏遮罩与对话框卡片共用这一档。
+  ///
+  /// 卡片上压着 0.82 到 0.92 的卡片色纱，模糊只用于把背后的正文推开一层，不必
+  /// 糊成一块色板；参考实现把遮罩放大到 16，实机看上去偏重，这里收到 12。改小了
+  /// 也不会省下采样成本，滤镜本身仍是一个静态实例，不随进出场动画逐帧新建。
+  static const double modalBackdropSigma = 12;
+
+  /// 模态卡片背后的模糊滤镜；遮罩与对话框卡片共用同一个实例。
+  static final ImageFilter modalBackdropFilter = ImageFilter.blur(
+    sigmaX: modalBackdropSigma,
+    sigmaY: modalBackdropSigma,
     tileMode: TileMode.clamp,
   );
 
@@ -311,6 +318,52 @@ class ZhixinGlass {
           ],
   );
 
+  /// 模态卡片共用的磨砂底面：长按快捷菜单与对话框都取这一份。
+  ///
+  /// 两处的卡片都压在模态遮罩上，底色不是给正文垫的白纸，而是一层卡片色纱，让
+  /// 标题、行与按钮在模糊背景上保持对比度；底色、描边、阴影与磨砂程度从这里取，
+  /// 免得各写一遍之后一份是实色、一份是渐变。圆角由调用方给：长按卡片取卡片
+  /// 圆角，对话框取强调圆角。
+  static ZhixinGlassDecoration frostedCard(
+    BuildContext context, {
+    BorderRadius? borderRadius,
+  }) {
+    final theme = context.zhixin;
+    return ZhixinGlassDecoration(
+      cardColor: theme.colors.card,
+      solidBorderColor: theme.colors.outlineVariant,
+      light: forui.FTheme.of(context).colors.brightness == Brightness.light,
+      reduceTransparency: context.reduceTransparency,
+      borderRadius: borderRadius ?? theme.radius.card,
+      subtleShadow: true,
+      frosted: true,
+    );
+  }
+
+  /// 对话框卡片的背景模糊：只模糊卡片范围，雾度与长按菜单遮罩同为
+  /// [modalBackdropSigma]。
+  ///
+  /// [forui.FDialogStyle.backgroundFilter] 按动画进度调用这个函数；滤镜是现成的
+  /// 静态实例，进出场那 150 毫秒里不新建模糊核，采样范围也只有卡片本身，不是整屏。
+  static ImageFilter _dialogBackdropFilter(
+    BuildContext context,
+    double animation,
+  ) => modalBackdropFilter;
+
+  /// 为 [forui.FDialog] 生成与长按快捷菜单一致的磨砂卡片样式。
+  ///
+  /// 对话框的遮罩只压暗、不做背景模糊（见 [dialogBarrierFilter]），卡片自己要透出
+  /// 底色，就在卡片范围内补一次较轻的模糊。减少透明度时退回实色卡片，也不再补模糊。
+  static forui.FDialogStyleDelta dialogStyle(BuildContext context) {
+    final reduceTransparency = context.reduceTransparency;
+    return forui.FDialogStyleDelta.delta(
+      decoration: forui.DecorationDelta.value(
+        frostedCard(context, borderRadius: context.zhixin.radius.feature),
+      ),
+      backgroundFilter: reduceTransparency ? null : _dialogBackdropFilter,
+    );
+  }
+
   /// 为 [ZhixinSheet] 生成兼顾遮罩底色对比度的磨砂底面装饰，仅在顶缘保留 0.5px 分隔线。
   static BoxDecoration sheetDecoration({
     required Color cardColor,
@@ -473,7 +526,7 @@ class ZhixinGlass {
         ).createShader(unitRect),
     );
     canvas.restore();
-    canvas.saveLayer(unitRect, Paint()..imageFilter = modalBarrierFilter);
+    canvas.saveLayer(unitRect, Paint()..imageFilter = modalBackdropFilter);
     canvas.drawRect(unitRect, Paint()..color = const Color(0x47000000));
     canvas.restore();
     // 切面着色器：三档各画一次，让管线在首帧前编译完。
@@ -789,7 +842,12 @@ class ZhixinGlassSurface {
     return (n, span, circleCenter, circleRadius);
   }
 
-  /// 为一次绘制生成 shader：`pass` 0 内阴影、1 高光、2 轮廓。
+  /// 为一次绘制取 shader：`pass` 0 内阴影、1 高光、2 轮廓。
+  ///
+  /// 实例按影响画面的全部参数分键缓存，命中时不再新建、也不再写 uniform；键里少
+  /// 一项就会让高光落到别的位置，所以分键只在 [_SurfaceShaderKey] 一处做。强度类
+  /// 参数按远小于可见差别的单位取整，既不让浮点尾数拆出两个键，也不让缓存无界增长
+  /// （上限 [_maxShaderEntries]，满了淘汰最早的一项）。
   static FragmentShader? shader({
     required Size size,
     required double radius,
@@ -802,26 +860,121 @@ class ZhixinGlassSurface {
   }) {
     final program = _program;
     if (program == null || size.isEmpty) return null;
+    final key = _SurfaceShaderKey(
+      size: size,
+      radius: radius,
+      pixelRatio: pixelRatio,
+      pass: pass,
+      glint: glint,
+      contour: contour,
+      bevel: bevel,
+      center: origin ?? Offset(size.width / 2, size.height / 2),
+    );
+    final cached = _shaders.remove(key);
+    if (cached != null) {
+      _shaders[key] = cached;
+      return cached;
+    }
+
+    // 一律写键里取整后的值，命中与未命中的结果因此完全一致。
+    final resolvedRadius = key.radius / _geometryStep;
     final shader = program.fragmentShader()
       ..setFloat(0, size.width)
       ..setFloat(1, size.height)
-      ..setFloat(2, radius)
-      ..setFloat(3, pixelRatio > 0 ? 1 / pixelRatio : 1)
+      ..setFloat(2, resolvedRadius)
+      ..setFloat(3, key.pixelRatio > 0 ? _geometryStep / key.pixelRatio : 1)
       ..setFloat(4, pass.toDouble())
-      ..setFloat(5, glint)
-      ..setFloat(6, contour)
-      ..setFloat(7, bevel)
+      ..setFloat(5, key.glint / _strengthStep)
+      ..setFloat(6, key.contour / _strengthStep)
+      ..setFloat(7, key.bevel / _strengthStep)
       ..setFloat(8, 0)
-      ..setFloat(9, 1);
-    final center = origin ?? Offset(size.width / 2, size.height / 2);
-    shader.setFloat(22, center.dx);
-    shader.setFloat(23, center.dy);
-    final rse = rseParameters(size, radius);
+      ..setFloat(9, 1)
+      ..setFloat(22, key.centerX / _geometryStep)
+      ..setFloat(23, key.centerY / _geometryStep);
+    final rse = rseParameters(size, resolvedRadius);
     for (var i = 0; i < rse.length; i++) {
       shader.setFloat(10 + i, rse[i]);
     }
+    if (_shaders.length >= _maxShaderEntries) {
+      _shaders.remove(_shaders.keys.first);
+    }
+    _shaders[key] = shader;
     return shader;
   }
+
+  /// 缓存键里几何量（圆角、像素比、中心点）的取整单位：1/64 逻辑点远小于一个像素。
+  static const double _geometryStep = 64;
+
+  /// 缓存键里强度量（高光、轮廓、内阴影）的取整单位；千分之一看不出来。
+  static const double _strengthStep = 1000;
+
+  /// 同时留存的实例上限。底栏胶囊、顶栏胶囊、短提示与面板各按尺寸与档位占几项，
+  /// 96 项足够覆盖一次拖动经过的所有档位。
+  static const int _maxShaderEntries = 96;
+
+  /// 着色器实例缓存，按最近使用淘汰。
+  static final LinkedHashMap<_SurfaceShaderKey, FragmentShader> _shaders =
+      LinkedHashMap();
+}
+
+/// 切面着色器的缓存键：影响画面结果的每一项都在这里，其余地方不再判重。
+///
+/// 尺寸决定着色器里的超椭圆几何，圆角、像素比与中心点决定轮廓与线宽，`pass` 决定
+/// 画的是内阴影、加色高光还是暗色轮廓，三个强度是每帧可能变化的 uniform。
+@immutable
+class _SurfaceShaderKey {
+  _SurfaceShaderKey({
+    required this.size,
+    required double radius,
+    required double pixelRatio,
+    required this.pass,
+    required double glint,
+    required double contour,
+    required double bevel,
+    required Offset center,
+  }) : radius = (radius * ZhixinGlassSurface._geometryStep).round(),
+       pixelRatio = (pixelRatio * ZhixinGlassSurface._geometryStep).round(),
+       glint = (glint * ZhixinGlassSurface._strengthStep).round(),
+       contour = (contour * ZhixinGlassSurface._strengthStep).round(),
+       bevel = (bevel * ZhixinGlassSurface._strengthStep).round(),
+       centerX = (center.dx * ZhixinGlassSurface._geometryStep).round(),
+       centerY = (center.dy * ZhixinGlassSurface._geometryStep).round();
+
+  final Size size;
+  final int radius;
+  final int pixelRatio;
+  final int pass;
+  final int glint;
+  final int contour;
+  final int bevel;
+  final int centerX;
+  final int centerY;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SurfaceShaderKey &&
+      other.size == size &&
+      other.radius == radius &&
+      other.pixelRatio == pixelRatio &&
+      other.pass == pass &&
+      other.glint == glint &&
+      other.contour == contour &&
+      other.bevel == bevel &&
+      other.centerX == centerX &&
+      other.centerY == centerY;
+
+  @override
+  int get hashCode => Object.hash(
+    size,
+    radius,
+    pixelRatio,
+    pass,
+    glint,
+    contour,
+    bevel,
+    centerX,
+    centerY,
+  );
 }
 
 /// 悬浮液态玻璃容器：负责纯净外投影、顶壁内阴影、背景毛玻璃采样与面层换算、切面

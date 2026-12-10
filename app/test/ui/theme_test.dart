@@ -718,10 +718,6 @@ void main() {
         (theme.cardStyle.decoration as ShapeDecoration).color,
         colors.card,
       );
-      expect(
-        (theme.dialogStyle.decoration as ShapeDecoration).color,
-        colors.card,
-      );
     }
   });
 

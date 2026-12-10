@@ -116,4 +116,46 @@ void main() {
     expect(rim, lessThan(outside - 2), reason: '外缘应有一圈暗色轮廓');
     expect(insideTop, greaterThan(center + 8), reason: '加色高光应让顶缘明显比面亮');
   });
+
+  test('切面着色器按影响画面的每一项分键缓存', () async {
+    await ZhixinGlassSurface.load();
+    expect(ZhixinGlassSurface.available, isTrue);
+
+    ui.FragmentShader? build({
+      Size size = const Size(44, 44),
+      double radius = 22,
+      double pixelRatio = 3,
+      int pass = 1,
+      Offset? origin,
+      double glint = 1.2,
+      double contour = 0,
+      double bevel = 0,
+    }) => ZhixinGlassSurface.shader(
+      size: size,
+      radius: radius,
+      pixelRatio: pixelRatio,
+      pass: pass,
+      origin: origin,
+      glint: glint,
+      contour: contour,
+      bevel: bevel,
+    );
+
+    final base = build();
+    expect(base, isNotNull);
+    expect(
+      identical(build(), base),
+      isTrue,
+      reason: '同一组尺寸、圆角、像素比、档位与中心点应复用同一个实例，不再写 uniform',
+    );
+    // 每一项都在键里：少一项，同一份实例就会被画到别的位置上，高光也跟着移位。
+    expect(identical(build(size: const Size(48, 44)), base), isFalse);
+    expect(identical(build(radius: 20), base), isFalse);
+    expect(identical(build(pixelRatio: 2), base), isFalse);
+    expect(identical(build(pass: 0), base), isFalse);
+    expect(identical(build(origin: const Offset(10, 10)), base), isFalse);
+    expect(identical(build(glint: 1.3), base), isFalse);
+    expect(identical(build(contour: 0.4), base), isFalse);
+    expect(identical(build(bevel: 0.04), base), isFalse);
+  });
 }

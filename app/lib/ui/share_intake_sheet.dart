@@ -193,6 +193,11 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                         File(path),
                         width: 64,
                         height: 64,
+                        // 缩略图按显示尺寸解码：分享进来的是相机原图，全尺寸解码
+                        // 一张就要几十兆，四张图一列就够把内存顶上去。
+                        cacheWidth:
+                            (64 * MediaQuery.devicePixelRatioOf(context))
+                                .round(),
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => Container(
                           width: 64,
