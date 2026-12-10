@@ -137,6 +137,7 @@ server/
 │   ├── admin/                  ← 管理令牌校验与后台页面（ui/ 编进可执行文件）
 │   ├── secretbox/              ← 来源 key 的 AES-256-GCM 加密
 │   ├── release/                ← 发布清单的读取、校验与更新检查接口
+│   ├── legal/                  ← 用户须知与隐私政策的正文与 Markdown 转换
 │   ├── feedback/               ← 应用内反馈：校验、限流、保存、保留期清理与存储接口
 │   ├── feedbackadmin/          ← 管理后台的反馈列表、单条读取与删除
 │   ├── retention/              ← 留存统计：匿名活跃上报、登录活跃记录与保留期清理
@@ -386,6 +387,12 @@ DELETE FROM feedback WHERE created_at < now() - interval '365 days';
 ```
 
 删除账号不影响已经提交的反馈，因为反馈本来就不属于账号；删除云端数据也不涉及这张表。正文与诊断摘要不写日志，与访问日志同一口径。
+
+## 用户须知与隐私政策
+
+`GET /legal/terms` 与 `GET /legal/privacy` 公开返回用户须知与隐私政策，不需要登录，也不进 `api/openapi.yaml` 的路由与鉴权中间件，直接挂在 `mux` 上，所以未知的 `/legal/*` 仍走兜底 404 的 problem+json。正文以 [docs/用户须知与隐私政策草稿.md](../docs/用户须知与隐私政策草稿.md) 为准，从它摘进 `internal/legal` 的 `terms.md` 与 `privacy.md` 并随二进制发布，运行时不读文件、没有配置项；改动正文时草稿与这两份文件一起改，客户端不再保存副本，标题、表格、列表与链接都原样保留（[ADR-0111](../docs/adr/0111-用户须知改由服务端提供.md)）。
+
+响应按 `Accept` 协商：带 `text/markdown` 时返回 `text/markdown; charset=utf-8` 与 Markdown 原文，客户端在应用内自己渲染；其余请求（浏览器通常发 `*/*`）返回 `text/html; charset=utf-8`，是一个完整的页面，带 `lang="zh-CN"`、字符集与视口声明、内联样式，不引用外部资源与脚本。两种格式都用 `httpx.Cacheable` 声明 `Cache-Control: public, max-age=600`，并带 `Vary: Accept`，因为同一路径按 `Accept` 返回两种内容，共享缓存要分开存放；正文只随版本变化，十分钟的缓存省掉客户端每次启动的往返。Markdown 由 `internal/legal` 转成 HTML，默认全部转义，只把标题、段落、列表、表格、引用、水平线与行内的加粗、代码、`http` 或 `https` 链接换成标签，其余写法按段落文字输出，链接协议不在 `http` 与 `https` 内时只保留显示文字，不生成 `a`。
 
 ## 留存统计
 

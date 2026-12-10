@@ -1,41 +1,66 @@
+import 'dart:async';
+
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_scope.dart';
-import 'after_transition_build.dart';
+import '../application/legal_document_service.dart';
 import 'failure_feedback.dart';
-import 'legal_texts.dart';
+import 'legal_links.dart';
 import 'markdown_text.dart';
 import 'navigation.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
+import 'zhixin_toast.dart';
 
 /// 应用内的用户须知或隐私政策正文。
 ///
-/// 正文与 `docs/用户须知与隐私政策草稿.md` 同步，草稿定稿时两处一起改。用户
-/// 须知页底部可以再打开隐私政策；用户还没有同意时，这一页底部给一个同意入口，
-/// 同意之后恢复联网功能。
+/// 正文从当前知新实例的 `/legal` 页面读取：应用不再内置一份，改文案不用发版。
+/// 读取失败时这一页只剩“重新加载”与“用浏览器打开”两个出口，不退回旧文本，
+/// 用户不会在不知情的情况下同意一份已经过期的说明。读取发生在同意之前，请求
+/// 不带账号与安装标识（ADR-0110）。
 class LegalDocumentPage extends StatefulWidget {
-  const LegalDocumentPage.terms({super.key, this.allowAgree = true})
-    : title = userTermsTitle,
-      text = userTermsText,
-      showsPrivacyLink = true;
+  const LegalDocumentPage._({
+    required this.kind,
+    required this.allowAgree,
+    required this.showsPrivacyLink,
+    this.source,
+  });
 
-  const LegalDocumentPage.privacy({super.key})
-    : title = privacyPolicyTitle,
-      text = privacyPolicyText,
-      showsPrivacyLink = false,
-      allowAgree = false;
+  /// 用户须知；用户还没有同意时页底给一个同意入口。
+  factory LegalDocumentPage.terms({
+    Key? key,
+    bool allowAgree = true,
+    LegalDocumentSource? source,
+  }) => LegalDocumentPage._(
+    kind: LegalDocumentKind.terms,
+    allowAgree: allowAgree,
+    showsPrivacyLink: true,
+    source: source,
+  );
 
-  final String title;
-  final String text;
+  /// 隐私政策；这一页不再往下跳，也不在页底给同意入口。
+  factory LegalDocumentPage.privacy({Key? key, LegalDocumentSource? source}) =>
+      LegalDocumentPage._(
+        kind: LegalDocumentKind.privacy,
+        allowAgree: false,
+        showsPrivacyLink: false,
+        source: source,
+      );
 
-  /// 用户须知页底部给一个跳到隐私政策的入口。
-  final bool showsPrivacyLink;
+  final LegalDocumentKind kind;
 
   /// 还没同意时是否在页底给同意入口；引导的同意对话框自己带勾选框，打开文档时为假。
   final bool allowAgree;
+
+  /// 用户须知页底部给一个跳到隐私政策的文字链。
+  final bool showsPrivacyLink;
+
+  /// 测试注入的正文来源；为空时按当前实例的服务地址读取。
+  final LegalDocumentSource? source;
 
   @override
   State<LegalDocumentPage> createState() => _LegalDocumentPageState();
@@ -43,21 +68,100 @@ class LegalDocumentPage extends StatefulWidget {
 
 class _LegalDocumentPageState extends State<LegalDocumentPage> {
   final ScrollController _scroll = ScrollController();
+
+  LegalDocumentSource? _source;
+  bool _ownsSource = false;
+  bool _loading = true;
+  String? _text;
+  String? _error;
+
   bool _agreeing = false;
   bool _agreedNow = false;
-  String? _error;
+  String? _agreeError;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_source != null) return;
+    final injected = widget.source;
+    if (injected != null) {
+      _source = injected;
+    } else {
+      final service = LegalDocumentService(
+        serverBaseUrl: AppScope.of(context)
+            .accountServices
+            .account
+            .serverBaseUrl,
+      );
+      _source = service;
+      _ownsSource = true;
+    }
+    unawaited(_load());
+  }
 
   @override
   void dispose() {
     _scroll.dispose();
+    final source = _source;
+    if (_ownsSource && source is LegalDocumentService) source.dispose();
     super.dispose();
+  }
+
+  /// 读一次正文；失败时留在这一页，由用户点“重新加载”再试。
+  Future<void> _load() async {
+    final source = _source;
+    if (source == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final text = await source.load(widget.kind);
+      if (!mounted) return;
+      setState(() {
+        _text = text;
+        _loading = false;
+      });
+    } on LegalDocumentUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.message;
+        _text = null;
+        _loading = false;
+      });
+    } catch (error, stack) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _text = null;
+        _error = describeFailure(
+          context,
+          error,
+          stack,
+          action: '打开${widget.kind.title}',
+          kind: 'legal_document',
+          kept: '应用内的数据没有改动',
+          next: '可以检查网络后重新加载',
+        );
+      });
+    }
+  }
+
+  /// 正文打不开时交给系统浏览器：应用里读不到，不代表这条地址也打不开。
+  Future<void> _openInBrowser() async {
+    final uri = _source?.lastUri;
+    if (uri == null) return;
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      showToast(context, '没有找到可以打开网页的应用');
+    }
   }
 
   Future<void> _agree() async {
     if (_agreeing) return;
     setState(() {
       _agreeing = true;
-      _error = null;
+      _agreeError = null;
     });
     try {
       await AppScope.of(context).agreeToTerms();
@@ -66,7 +170,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
-        _error = describeFailure(
+        _agreeError = describeFailure(
           context,
           error,
           stack,
@@ -84,66 +188,132 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final canAgree = widget.allowAgree && !NetworkAllowedScope.of(context);
     return DetailScaffold(
       primaryScrollController: _scroll,
-      header: ZhixinHeader(title: Text(widget.title), showBack: true),
-      // 正文与页底按钮等推入过渡落定之后再建，过渡期间先摆骨架。
-      child: AfterTransitionBuild(
-        placeholder: (context) => ListView(
-          controller: _scroll,
-          padding: theme.space.scrollInsets(context, bottom: 48),
-          children: const [ListSkeleton(rows: 4)],
-        ),
-        builder: (context) => ListView(
-          controller: _scroll,
-          padding: theme.space.scrollInsets(context, bottom: 48),
-          children: [
-            MarkdownText(widget.text),
-            SizedBox(height: theme.space.lg),
-            if (widget.showsPrivacyLink) ...[
-              forui.FButton(
-                variant: forui.FButtonVariant.outline,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => openPrivacyPolicy(context),
-                child: const Text('查看隐私政策'),
-              ),
-              SizedBox(height: theme.space.lg),
-            ],
-            if (canAgree)
-              forui.FCard(
-                child: Padding(
-                  padding: EdgeInsets.all(theme.space.lg),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        _agreedNow
-                            ? '已经同意当前版本，可以返回继续使用；匿名使用统计、'
-                                  '更新检查与登录已恢复。'
-                            : '你现在只在本机使用，匿名使用统计、更新检查与登录都已停用。'
-                                  '同意之后恢复这些联网功能，学习记录不受影响。',
-                        style: theme.text.bodyMedium,
-                      ),
-                      if (_error case final error?) ...[
-                        SizedBox(height: theme.space.sm),
-                        InlineNotice(message: error),
-                      ],
-                      if (!_agreedNow) ...[
-                        SizedBox(height: theme.space.md),
-                        forui.FButton(
-                          mainAxisSize: MainAxisSize.max,
-                          onPress: _agreeing ? null : _agree,
-                          child: AnimatedLabel(_agreeing ? '正在保存…' : '同意并恢复联网'),
-                        ),
-                      ],
-                    ],
+      header: ZhixinHeader(title: Text(widget.kind.title), showBack: true),
+      child: _loading
+          ? ListView(
+              controller: _scroll,
+              padding: theme.space.scrollInsets(context, bottom: 48),
+              children: const [ListSkeleton(rows: 4)],
+            )
+          : _text == null
+          ? _unavailable(context)
+          : _document(context),
+    );
+  }
+
+  /// 网页读不到时的整页说明：给出原因、这条地址与重新加载，不摆一份旧正文。
+  Widget _unavailable(BuildContext context) {
+    final theme = context.zhixin;
+    final uri = _source?.lastUri;
+    return ListView(
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context, bottom: 48),
+      children: [
+        forui.FCard(
+          child: Padding(
+            padding: EdgeInsets.all(theme.space.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(
+                  FLucideIcons.cloudOff,
+                  size: 28,
+                  color: theme.colors.onSurfaceVariant,
+                ),
+                SizedBox(height: theme.space.sm),
+                Text('这一页暂时打不开', style: theme.text.titleMedium),
+                SizedBox(height: theme.space.xs),
+                Text(
+                  _error == null
+                      ? '检查网络后重新加载。'
+                      : '$_error。检查网络后重新加载；也可以复制下面的地址，用浏览器打开。',
+                  style: theme.text.bodyMedium.copyWith(
+                    color: theme.colors.onSurfaceVariant,
                   ),
                 ),
-              ),
-          ],
+                if (uri != null) ...[
+                  SizedBox(height: theme.space.sm),
+                  SelectableText(
+                    uri.toString(),
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                SizedBox(height: theme.space.md),
+                forui.FButton(onPress: _load, child: const Text('重新加载')),
+                if (uri != null) ...[
+                  SizedBox(height: theme.space.xs),
+                  Center(
+                    child: forui.FButton(
+                      variant: forui.FButtonVariant.ghost,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _openInBrowser,
+                      child: const Text('用浏览器打开'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
-      ),
+      ],
+    );
+  }
+
+  Widget _document(BuildContext context) {
+    final theme = context.zhixin;
+    final canAgree = widget.allowAgree && !NetworkAllowedScope.of(context);
+    return ListView(
+      controller: _scroll,
+      padding: theme.space.scrollInsets(context, bottom: 48),
+      children: [
+        MarkdownText(_text!),
+        if (widget.showsPrivacyLink) ...[
+          SizedBox(height: theme.space.lg),
+          Center(
+            child: LegalTextLink(
+              label: '查看《隐私政策》',
+              onPressed: () => openPrivacyPolicy(context),
+            ),
+          ),
+        ],
+        if (canAgree) ...[
+          SizedBox(height: theme.space.lg),
+          forui.FCard(
+            child: Padding(
+              padding: EdgeInsets.all(theme.space.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    _agreedNow
+                        ? '已经同意当前版本，可以返回继续使用；匿名使用统计、'
+                              '更新检查与登录已恢复。'
+                        : '你现在只在本机使用，匿名使用统计、更新检查与登录都已停用。'
+                              '同意之后恢复这些联网功能，学习记录不受影响。',
+                    style: theme.text.bodyMedium,
+                  ),
+                  if (_agreeError case final error?) ...[
+                    SizedBox(height: theme.space.sm),
+                    InlineNotice(message: error),
+                  ],
+                  if (!_agreedNow) ...[
+                    SizedBox(height: theme.space.md),
+                    forui.FButton(
+                      mainAxisSize: MainAxisSize.max,
+                      onPress: _agreeing ? null : _agree,
+                      child: AnimatedLabel(_agreeing ? '正在保存…' : '同意并恢复联网'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

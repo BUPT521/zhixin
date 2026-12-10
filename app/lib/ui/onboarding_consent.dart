@@ -1,9 +1,9 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import 'legal_links.dart';
 import 'navigation.dart';
 import 'onboarding_controller.dart';
 import 'theme.dart';
@@ -24,8 +24,8 @@ class ConsentChoice {
 /// 弹出用户须知与隐私政策的同意对话框。
 ///
 /// [update] 为真时标题写成“用户须知有更新”，用在已经用过应用的设备上；[telemetryEnabled]
-/// 是匿名使用统计开关的初始值。点两份说明打开应用内页面，回来之后对话框还在，
-/// 已经勾选的状态不丢。
+/// 是匿名使用统计开关的初始值。两份文件的入口放在正文里，以《用户须知》与《隐私政策》
+/// 两条文字链出现，点开从服务端读取正文；回来之后对话框还在，已经勾选的状态不丢。
 ///
 /// 对话框不能点外面或按返回键关掉，只有“同意并继续”与“暂时退出”两个出口：
 /// 后者结束应用，不写同意也不写拒绝，下次启动重新询问。
@@ -115,23 +115,13 @@ class _ConsentDialogState extends State<_ConsentDialog> {
               ),
             ),
             SizedBox(height: theme.space.md),
-            // 两份文件是同一类入口，收进同一张卡片，行间由卡片画分隔线。
-            GroupCard(
-              dividerIndent: theme.space.lg + theme.space.md + 36,
-              children: [
-                GroupRow(
-                  leading: const LeadingIcon(FLucideIcons.fileText),
-                  title: '用户须知',
-                  subtitle: '使用规则与账号约定',
-                  onPress: () => openUserTerms(context, allowAgree: false),
-                ),
-                GroupRow(
-                  leading: const LeadingIcon(FLucideIcons.shieldCheck),
-                  title: '隐私政策',
-                  subtitle: '收集的信息与保存期限',
-                  onPress: () => openPrivacyPolicy(context),
-                ),
-              ],
+            // 两份文件不做成卡片，放在正文里以书名号出现：读起来是同意说明的
+            // 一部分，而不是另一层需要先点开的入口。
+            LegalInlineLinks(
+              prefix: '查看',
+              textAlign: TextAlign.start,
+              onOpenTerms: () => openUserTerms(context, allowAgree: false),
+              onOpenPrivacy: () => openPrivacyPolicy(context),
             ),
             SizedBox(height: theme.space.md),
             ZhixinSwitch(

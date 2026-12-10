@@ -185,7 +185,7 @@ Future<void> openUserTerms(BuildContext context, {bool allowAgree = true}) =>
 
 /// 打开隐私政策。
 Future<void> openPrivacyPolicy(BuildContext context) =>
-    _push<void>(context, (_) => const LegalDocumentPage.privacy());
+    _push<void>(context, (_) => LegalDocumentPage.privacy());
 
 /// 打开账号与云同步页：登录注册、同步状态与云端数据操作。
 ///

@@ -374,6 +374,10 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		ready:               st.Ready,
 	}
 
+	// 协议页面是公开的纯文本与 HTML，不经过生成的路由与鉴权，直接挂在 mux 上；
+	// 必须在兜底之前注册，未知的 /legal/* 才落得到下面的 404。
+	registerLegal(mux)
+
 	// 契约之外的路径给 problem 体，而不是默认的文本 404。
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
