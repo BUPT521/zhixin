@@ -37,7 +37,7 @@ class _NeutralPalette {
   /// 代码块底色。
   final Color code;
 
-  /// 卡片与表格的描边。
+  /// 容器描边：对话框、空心按钮、分隔线、表格与玻璃轮廓。
   final Color border;
 
   /// 输入框未聚焦时的描边。
@@ -251,10 +251,10 @@ class ZhixinColors {
   /// 主色浅底：底栏指示块、标签底。
   final Color primarySoft;
 
-  /// 容器描边：卡片、列表项、分隔线、底栏、对话框与面板；比 [outline] 浅。
+  /// 容器描边：对话框、面板、分隔线与玻璃轮廓；比 [outline] 浅。
   final Color outlineVariant;
 
-  /// 控件描边：输入框、选择框、复选框与 outline 按钮；比 [outlineVariant] 深。
+  /// 控件色：开关关闭时的轨道与 Material 的 outline；比 [outlineVariant] 深。
   final Color outline;
 
   /// 与 [primaryContainer] 同值；次要按钮的底色。

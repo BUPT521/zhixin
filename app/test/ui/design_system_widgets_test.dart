@@ -213,6 +213,42 @@ void main() {
       expect(find.text('3 步 · 进行中'), findsOneWidget);
     });
 
+    testWidgets('分组卡片深浅两套都不画外框，靠填充色与页面分层', (tester) async {
+      for (final theme in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
+        await tester.pumpWidget(
+          forui.FTheme(
+            data: theme,
+            child: MaterialApp(
+              home: Scaffold(
+                body: GroupCard(
+                  children: [
+                    GroupRow(title: '第一行', onPress: () {}),
+                    GroupRow(title: '第二行', onPress: () {}),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        final decoration =
+            tester
+                    .widget<DecoratedBox>(
+                      find
+                          .descendant(
+                            of: find.byType(GroupCard),
+                            matching: find.byType(DecoratedBox),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as ShapeDecoration;
+        expect(
+          (decoration.shape as RoundedSuperellipseBorder).side,
+          BorderSide.none,
+        );
+      }
+    });
+
     testWidgets('行首可以换成大图标，说明可以换成状态标签与摘要', (tester) async {
       await tester.pumpWidget(
         _host(

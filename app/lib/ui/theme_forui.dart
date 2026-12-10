@@ -112,13 +112,13 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
           typography: typography,
           touch: true,
         ).copyWith(
-          decoration: colors.brightness == Brightness.light
-              ? forui.DecorationDelta.shapeDelta(
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: style.borderRadius.lg,
-                  ),
-                )
-              : null,
+          // 深浅两套都只留填充面与圆角，不画外框：浅色靠白卡压在灰白画布上分层，
+          // 深色靠近黑卡片压在纯黑画布上分层，卡片的边不再随外观深浅出现或消失。
+          decoration: forui.DecorationDelta.shapeDelta(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: style.borderRadius.lg,
+            ),
+          ),
           titleTextStyle: forui.TextStyleDelta.value(text.titleMedium),
           subtitleTextStyle: forui.TextStyleDelta.value(text.bodySmall),
         ),
@@ -502,7 +502,7 @@ forui.FTileStyleDelta _tilePressFeedback(Color background) => .delta(
 );
 
 /// 底栏：不靠字重与胶囊区分选中，只改颜色：选中为主色，其余为次要文字色。
-/// 容器描边由 Forui 的 border 给出，与卡片、列表项同一档。
+/// 容器描边由 Forui 的 border 给出，与对话框、面板同一档。
 forui.FToasterStyle _toasterStyle(
   forui.FColors colors,
   forui.FTypography typography,
@@ -610,13 +610,6 @@ forui.FAccordionStyle _accordionStyle(
   );
 }
 
-/// 以 Forui 的中性基底起步，把每一档颜色换成 [_Palette] 的取值。
-///
-/// 浅色下页面、卡片与列表都是同一片白，容器靠 [_Palette.border] 这一档浅
-/// 描边分出层次；[_Palette.inputBorder] 更深，只给输入框、选择框、复选框与
-/// outline 按钮这类交互控件用，见 [ZhixinColors.outline] 与
-/// [ZhixinColors.outlineVariant]。深色下卡片比页面亮一档，[border] 同样
-/// 能画出边界。
 /// 全屏 Edge-to-Edge 下的系统状态栏与导航栏样式：透明底色、关闭系统对比度遮罩，
 /// 并按界面明暗切换状态栏与导航栏图标亮度。
 SystemUiOverlayStyle zhixinSystemOverlayStyle(Brightness brightness) {
@@ -634,6 +627,13 @@ SystemUiOverlayStyle zhixinSystemOverlayStyle(Brightness brightness) {
   );
 }
 
+/// 以 Forui 的中性基底起步，把每一档颜色换成 [_Palette] 的取值。
+///
+/// 卡片、列表与输入框都靠填充色分层：浅色是白卡压在灰白画布上，深色是近黑
+/// 卡片压在纯黑画布上，两套外观同一种做法，不靠描边区分。[_Palette.border]
+/// 留给对话框、空心按钮、短提示、分隔线与玻璃轮廓，[inputBorder] 留给开关
+/// 关闭时的轨道与 Material 的 outline，见 [ZhixinColors.outline] 与
+/// [ZhixinColors.outlineVariant]。
 forui.FColors _foruiColors(forui.FColors base, _Palette palette) {
   return base.copyWith(
     systemOverlayStyle: zhixinSystemOverlayStyle(palette.brightness),

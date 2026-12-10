@@ -73,7 +73,7 @@ const _neutralRoles = [
   Color(0xFF111111), // 浅色正文
   Color(0xFF6B6B72), // 浅色次要文字
   Color(0xFFC9C9CE), // 浅色输入框描边
-  Color(0xFFE8E8EA), // 浅色卡片描边
+  Color(0xFFE8E8EA), // 浅色容器描边
   _lightError,
   Color(0xFFFFFFFF), // 压住错误色
 ];
@@ -521,6 +521,15 @@ void main() {
           button.decoration.resolve({forui.FTappableVariant.pressed}).color,
         );
       }
+    }
+  });
+
+  test('卡片深浅两套都不画外框，靠填充色与页面分层', () {
+    for (final theme in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
+      final shape =
+          (theme.cardStyle.decoration as ShapeDecoration).shape
+              as RoundedSuperellipseBorder;
+      expect(shape.side, BorderSide.none);
     }
   });
 

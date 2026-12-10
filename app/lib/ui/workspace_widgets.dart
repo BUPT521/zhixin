@@ -661,7 +661,8 @@ class LeadingIcon extends StatelessWidget {
 
 /// 一组同类入口：共用一张卡片，行与行之间用极细分隔线，行本身不再各带边框。
 ///
-/// 浅色下白卡在微灰画布上自然浮起，配极轻阴影不再画硬框；深色下靠容器描边分出边界。
+/// 浅色下白卡在微灰画布上自然浮起，配极轻阴影不再画硬框；深色下靠近黑卡片
+/// 与纯黑画布的明度差分出边界，同样不画外框。
 /// 列表页的整段列表也收进这一层：行用 [GroupRow] 或自绘的整行控件，行间不再留
 /// 间距，记录、材料、安排、记忆与查找结果的列表因此和其它分组入口是同一种容器。
 class GroupCard extends StatelessWidget {
@@ -729,10 +730,11 @@ class GroupCard extends StatelessWidget {
   }
 }
 
-/// 卡片外框：浅色下白卡配极轻投影、不画描边，深色下靠描边分出边界。
+/// 卡片外框：浅色下白卡配极轻投影、不画描边，深色下靠近黑卡片与纯黑画布的明度差分出边界。
 ///
 /// [GroupCard]、[GroupCardSlice] 与首读骨架 [ListSkeleton] 共用这一种写法，
-/// 骨架读完原位换成真卡片时，换的只是卡片里的内容，外框不变。
+/// 骨架读完原位换成真卡片时，换的只是卡片里的内容，外框不变。深色同样不画描边，
+/// 与浅色、与普通卡片 [forui.FCard] 一致。
 ShapeDecoration _cardShell(BuildContext context) {
   final theme = context.zhixin;
   final light = forui.FTheme.of(context).colors.brightness == Brightness.light;
@@ -740,9 +742,7 @@ ShapeDecoration _cardShell(BuildContext context) {
     color: theme.colors.card,
     shape: RoundedSuperellipseBorder(
       borderRadius: theme.radius.card,
-      side: light
-          ? BorderSide.none
-          : BorderSide(color: theme.colors.outlineVariant),
+      side: BorderSide.none,
     ),
     shadows: light
         ? [
@@ -774,7 +774,7 @@ class GroupReveal extends StatelessWidget {
 }
 
 /// 分组卡片的按行切片，供 `ListView.builder` 或 `SliverList.builder` 在长列表中按视口
-/// 懒加载构建各行，同时保持与整张 [GroupCard] 一致的圆角、描边、投影与分隔线。
+/// 懒加载构建各行，同时保持与整张 [GroupCard] 一致的圆角、投影与分隔线。
 class GroupCardSlice extends StatelessWidget {
   const GroupCardSlice({
     super.key,
@@ -792,8 +792,6 @@ class GroupCardSlice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
     final isFirst = index == 0;
     final isLast = index == count - 1;
     final body = isFirst
@@ -812,24 +810,7 @@ class GroupCardSlice extends StatelessWidget {
 
     if (isFirst && isLast) {
       return DecoratedBox(
-        decoration: ShapeDecoration(
-          color: theme.colors.card,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.card,
-            side: light
-                ? BorderSide.none
-                : BorderSide(color: theme.colors.outlineVariant),
-          ),
-          shadows: light
-              ? [
-                  BoxShadow(
-                    color: theme.colors.onSurface.withValues(alpha: 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-        ),
+        decoration: _cardShell(context),
         child: ClipRSuperellipse(borderRadius: theme.radius.card, child: body),
       );
     }
@@ -851,10 +832,8 @@ class GroupCardSlice extends StatelessWidget {
         isFirst: isFirst,
         isLast: isLast,
         cardColor: theme.colors.card,
-        borderColor: theme.colors.outlineVariant,
         borderRadius: theme.radius.card,
         textDirection: Directionality.of(context),
-        light: light,
       ),
       child: isFirst || isLast
           ? ClipRSuperellipse(borderRadius: clipRadius, child: body)
@@ -899,19 +878,15 @@ class _GroupCardSlicePainter extends CustomPainter {
     required this.isFirst,
     required this.isLast,
     required this.cardColor,
-    required this.borderColor,
     required this.borderRadius,
     required this.textDirection,
-    required this.light,
   });
 
   final bool isFirst;
   final bool isLast;
   final Color cardColor;
-  final Color borderColor;
   final BorderRadius borderRadius;
   final TextDirection textDirection;
-  final bool light;
 
   static const double _seamPad = 24.0;
 
@@ -919,26 +894,10 @@ class _GroupCardSlicePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final fillPaint = Paint()..color = cardColor;
-    // 切片行不做逐行 MaskFilter.blur 阴影，浅色改用极轻发丝外边、深色沿用 1px 边框，
-    // 避免长列表每一行触发一次独立高斯模糊 Pass。
-    final borderPaint = Paint()
-      ..color = light ? borderColor.withValues(alpha: 0.45) : borderColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = light ? 0.5 : 1.0;
-
+    // 切片只填卡片底色，不画外框：首尾两行按圆角裁出上沿或下沿，中间各行是
+    // 矩形。行与行之间由每行上方的发丝线分开，相邻两片的填充色相接，看不出接缝。
     if (!isFirst && !isLast) {
       canvas.drawRect(Offset.zero & size, fillPaint);
-      final inset = borderPaint.strokeWidth / 2;
-      canvas.drawLine(
-        Offset(inset, 0),
-        Offset(inset, size.height),
-        borderPaint,
-      );
-      canvas.drawLine(
-        Offset(size.width - inset, 0),
-        Offset(size.width - inset, size.height),
-        borderPaint,
-      );
       return;
     }
 
@@ -955,10 +914,6 @@ class _GroupCardSlicePainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(clipRect);
     canvas.drawRSuperellipse(rse, fillPaint);
-    canvas.drawRSuperellipse(
-      rse.deflate(borderPaint.strokeWidth / 2),
-      borderPaint,
-    );
     canvas.restore();
   }
 
@@ -967,10 +922,8 @@ class _GroupCardSlicePainter extends CustomPainter {
       oldDelegate.isFirst != isFirst ||
       oldDelegate.isLast != isLast ||
       oldDelegate.cardColor != cardColor ||
-      oldDelegate.borderColor != borderColor ||
       oldDelegate.borderRadius != borderRadius ||
-      oldDelegate.textDirection != textDirection ||
-      oldDelegate.light != light;
+      oldDelegate.textDirection != textDirection;
 }
 
 /// 分组里的一行入口：单色图标、标题、可选说明或右侧摘要值，行尾箭头，整行可点。
@@ -1352,7 +1305,7 @@ class EmptyState extends StatelessWidget {
 }
 
 /// 列表为空时的一张说明卡：列表里的一行换成 [EmptyState]，外面套上与列表项
-/// 同一种圆角和描边的卡片。
+/// 同一种圆角与填充色的卡片。
 ///
 /// 外面再包一层撑满宽度的盒子，放在可滚动的列表里时不会按文字的固有宽度缩窄；
 /// 记录、材料、事项与目标四类列表的空态因此同宽、同位置。
@@ -1529,7 +1482,7 @@ class InlineNotice extends StatelessWidget {
 ///
 /// 设置页、引导页与购买面板原先各写一份同样的 `Padding` 加 `ColoredBox`；
 /// 默认上下各留 `space.md`，紧凑的分组传 `space.sm`。线色取
-/// [ZhixinColors.outlineVariant]，与卡片、列表项的描边同一档。
+/// [ZhixinColors.outlineVariant]，与对话框、面板的描边同一档。
 class CardDivider extends StatelessWidget {
   const CardDivider({super.key, this.gap});
 
