@@ -539,10 +539,11 @@ class _AccountPageState extends State<AccountPage> {
 
   bool get _isSignedIn => _snapshot?.signedIn ?? false;
 
-  /// 从引导打开时标题跟着卡片走；正常从“我的”进来仍是账号与云同步。
+  /// 从引导直接打开时标题跟着卡片走；正常从“我的”进来，未登录时标题就是“登录”，
+  /// 登录之后才是账号与云同步；未登录时切到找回密码，标题也跟着换。
   String get _title {
-    if (!widget.initialReset) return '账号与云同步';
-    return _showReset ? '找回密码' : '登录或注册';
+    if (!_isSignedIn) return _showReset ? '找回密码' : '登录';
+    return '账号与云同步';
   }
 
   @override

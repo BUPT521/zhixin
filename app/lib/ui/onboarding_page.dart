@@ -487,14 +487,20 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 由 [_OnboardingNavigation] 在自己的 build 里调用：底栏的内边距因此不跟
   /// 键盘动画逐帧变，胶囊在键盘弹出与收起的过程里不动。
   Widget _buildNavigation(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
-    final bottomGap = padding.bottom > 0 ? padding.bottom + 6.0 : 12.0;
+    // 下边距按 viewPadding 算：键盘弹起时 padding.bottom 归零（padding =
+    // viewPadding − viewInsets），用 padding 会让胶囊跟着键盘动画往下沉一截；
+    // viewPadding 在键盘起落的过程里不变，胶囊因此停在原处。
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final bottomGap = bottomInset > 0 ? bottomInset + 6.0 : 12.0;
     final stage = _controller.stage;
     final forward = switch (stage) {
-      OnboardingStage.login => _OnboardingGlassPill(
-        label: '先在本机用',
-        suffix: const Icon(FLucideIcons.chevronRight),
-        onPressed: _busyShown ? null : _useLocally,
+      // 登录页的主操作是表单里的登录按钮，“先在本机用”只是底部的次要动作：
+      // 不拿玻璃主胶囊，避免一眼看过去最显眼的按钮是“不登录”。
+      OnboardingStage.login => forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        mainAxisSize: MainAxisSize.min,
+        onPress: _busyShown ? null : _useLocally,
+        child: const Text('先在本机用'),
       ),
       OnboardingStage.appearance => _OnboardingPrimaryPill(
         label: _busyShown ? '正在保存…' : '完成',
@@ -598,6 +604,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
             child: AccountLoginForm(
               identifier: _identifier,
               onForgotPassword: _openForgotPassword,
+              // 两份文件在表单底部以文字链出现，点开走应用内文档页；文档正文从
+              // 服务端读取，应用不再自己保存一份。
+              onOpenTerms: () => openUserTerms(context),
+              onOpenPrivacy: () => openPrivacyPolicy(context),
               // 第一次登录之前先取得用户须知的同意；登录之后换空间重建、页面
               // 卸载，收尾交给应用根部，这里不再读已经卸载的界面。
               ensureConsent: _ensureConsent,
@@ -753,9 +763,15 @@ class _OnboardingKeyboardShellState extends State<_OnboardingKeyboardShell> {
           right: 0,
           bottom: 0,
           // 底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住。
-          child: MediaQuery.removeViewInsets(
-            context: context,
-            removeBottom: true,
+          //
+          // 这里只把 insets 归零、不动 viewPadding：`MediaQuery.removeViewInsets`
+          // 会连 viewPadding 一起扣掉键盘高度，底栏按 viewPadding 定位，用它会跟着
+          // 键盘往下沉一截。归零之后这一份数据在键盘动画期间每帧相等，底栏因此
+          // 不重建。
+          child: MediaQuery(
+            data: media.copyWith(
+              viewInsets: media.viewInsets.copyWith(bottom: 0),
+            ),
             child: ZhixinToastClearance(child: widget.navigation),
           ),
         ),
@@ -773,13 +789,11 @@ class _OnboardingGlassPill extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.prefix,
-    this.suffix,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final Widget? prefix;
-  final Widget? suffix;
 
   @override
   Widget build(BuildContext context) {
@@ -804,7 +818,6 @@ class _OnboardingGlassPill extends StatelessWidget {
         variant: forui.FButtonVariant.ghost,
         mainAxisSize: MainAxisSize.min,
         prefix: prefix,
-        suffix: suffix,
         onPress: onPressed,
         style: forui.FButtonStyleDelta.delta(
           decoration: .delta([
@@ -815,12 +828,7 @@ class _OnboardingGlassPill extends StatelessWidget {
           ]),
           contentStyle: .delta(
             padding: .value(
-              EdgeInsets.fromLTRB(
-                prefix != null ? 14 : 20,
-                12,
-                suffix != null ? 14 : 20,
-                12,
-              ),
+              EdgeInsets.fromLTRB(prefix != null ? 14 : 20, 12, 20, 12),
             ),
             textStyle: .delta([
               .all(.delta(color: foreground)),

@@ -240,7 +240,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '用邮箱验证码登录'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).at(0), email);
-    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+    await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
     await waitFor(tester, find.textContaining('验证码已经发到'));
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
@@ -256,7 +256,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('发码之后改掉邮箱，已发送提示与验证码输入框一起清掉', (tester) async {
+  testWidgets('发码之后改掉邮箱，已发送提示与旧验证码一起清掉', (tester) async {
     const email = 'code-stale@example.com';
     await pumpApp(tester);
     // 假服务端上先有账号：注册走另一个客户端，应用本身仍然是未登录状态。
@@ -276,12 +276,12 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '用邮箱验证码登录'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).at(0), email);
-    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+    await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
     await waitFor(tester, find.textContaining('验证码已经发到'));
-    expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '发出验证码之后才出现输入框');
+    expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '验证码登录形态里输入框一直显示');
 
-    // 换成另一个地址：旧地址的验证码已经用不上，提示与输入框都要收起来，
-    // 主按钮回到“发送验证码”，避免用户对着新地址填旧地址的验证码。
+    // 换成另一个地址：旧地址的验证码已经用不上，提示清掉，已经填进去的数字也清掉；
+    // 输入框留着，用户不必重新进入验证码登录。
     await tester.enterText(
       find.byType(EditableText).at(0),
       'changed@example.com',
@@ -293,12 +293,12 @@ void main() {
       findsNothing,
       reason: '旧地址的已发送提示不再成立',
     );
-    expect(find.text('邮件里的六位验证码'), findsNothing, reason: '旧地址的验证码不再适用，输入框一起收起');
-    expect(find.byType(EditableText), findsOneWidget, reason: '只留下邮箱一个输入框');
+    expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '输入框留着，旧地址的数字已经清掉');
+    expect(find.byType(EditableText), findsNWidgets(2), reason: '邮箱与验证码两个输入框');
     expect(
-      find.widgetWithText(forui.FButton, '发送验证码'),
+      find.textContaining('获取验证码（'),
       findsOneWidget,
-      reason: '主按钮回到发送验证码，可以给新地址再发一枚',
+      reason: '冷却期内按钮显示还要等多久，冷却结束可以给新地址再发一枚',
     );
     expect(tester.takeException(), isNull);
   });

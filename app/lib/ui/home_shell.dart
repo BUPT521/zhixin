@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -22,6 +21,7 @@ import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
 import 'zhixin_bottom_bar.dart';
+import 'zhixin_toast.dart';
 
 /// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
 /// 入口都收在“我的”里。
@@ -66,6 +66,10 @@ class _HomeShellState extends State<HomeShell> {
   Timer? _secondaryPrefetchTimer;
   int _secondaryPrefetchSequence = 0;
 
+  /// 系统分享通道：读取冷启动分享并在运行期接收新分享，弹窗不重叠。
+  final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
+  bool _handlingShare = false;
+
   /// 各栏页面只建一次；跳转与数据版本都通过 notifier 传，不靠重建。
   List<Widget>? _pages;
 
@@ -76,9 +80,28 @@ class _HomeShellState extends State<HomeShell> {
   /// 同意之后再从这里开始，匿名统计说明与更新检查都随这一条走。
   bool _networkChecksStarted = false;
 
-  /// 系统分享通道：读取冷启动分享并在运行期接收新分享，弹窗不重叠。
-  final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
-  bool _handlingShare = false;
+  /// 换空间之后要在新页面上说的一句：登录成功，或会话过期。
+  ///
+  /// 登录、退出登录与会话过期都会重建整棵界面，原来的页面在请求返回之前就已
+  /// 卸载，提示因此先交给应用根部保存，新的首页挂上之后读走一次。
+  void _showPendingAccountNotice() {
+    final notice = AppScope.of(context).takeAccountNotice();
+    if (notice.isEmpty) return;
+    if (notice == 'session_expired') {
+      showActionToast(
+        context,
+        '登录已失效，请重新登录',
+        label: '去登录',
+        onPressed: () => unawaited(openAccount(context)),
+      );
+      return;
+    }
+    const prefix = 'signed_in:';
+    final label = notice.startsWith(prefix)
+        ? notice.substring(prefix.length)
+        : '';
+    showToast(context, label.isEmpty ? '已登录' : '已登录：$label');
+  }
 
   @override
   void initState() {
@@ -97,6 +120,7 @@ class _HomeShellState extends State<HomeShell> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _preloadTimer = Timer(preloadDelay, _releasePreload);
+        _showPendingAccountNotice();
       });
     }
     // 引导里同意用户须知之后联网开关才打开；在本机模式下启动时这一段不执行，
@@ -274,14 +298,16 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final bottomInset = media.viewInsets.bottom;
-    final barClearance = ZhixinBottomBar.clearanceFor(context);
-    // 键盘弹出时内容区已经抬到键盘上方，底栏被键盘盖住，不再重复附加底栏预留高度。
-    final contentBottomPadding = bottomInset > 0
-        ? math.max(0.0, media.padding.bottom + barClearance - bottomInset)
-        : media.padding.bottom + barClearance;
-    final contentPadding = media.padding.copyWith(bottom: contentBottomPadding);
+    // 这里只取键盘起落过程中不变的两项：系统安全区与底栏预留高度。键盘高度由
+    // [_KeyboardArea] 单独读取，本页、四栏与底栏在键盘动画期间保持同一份 widget
+    // 实例，不跟着每一帧的 insets 重建。
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final restingPadding = EdgeInsets.fromLTRB(
+      viewPadding.left,
+      viewPadding.top,
+      viewPadding.right,
+      viewPadding.bottom + ZhixinBottomBar.clearanceFor(context),
+    );
     return forui.FScaffold(
       resizeToAvoidBottomInset: false,
       child: BackdropGroup(
@@ -291,9 +317,8 @@ class _HomeShellState extends State<HomeShell> {
             // 换栏时新栏从切换方向滑入、旧栏向相反方向滑出；各栏仍然常驻，
             // 状态不随切换重建。键盘弹出时内容区避开键盘高度，底栏留在最下层。
             Positioned.fill(
-              bottom: bottomInset,
-              child: MediaQuery(
-                data: media.copyWith(padding: contentPadding),
+              child: _KeyboardArea(
+                restingPadding: restingPadding,
                 child: ScrollToTopScope(
                   controller: _scrollToTop,
                   child: ValueListenableBuilder<int>(
@@ -324,6 +349,48 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 键盘让位：只有这一层跟着 `viewInsets` 重建，页面与底栏保持同一份 widget 实例。
+///
+/// 键盘弹出与收起的过程里 insets 每一帧都在变，内容区按当帧高度让位，与系统键盘
+/// 同一帧、同一进度；页面拿到的 [MediaQuery] 在动画期间每帧相等——`viewInsets`
+/// 归零，底边内边距只在“键盘收起”与“键盘弹起”两档固定值之间换一次——因此页面
+/// 只在键盘起落的那一帧重建一次，中间每帧只剩一次布局与绘制。
+///
+/// 底边内边距只在两档之间换：键盘收起取 [restingPadding]（系统安全区加底栏预留
+/// 高度），键盘弹起取 0（内容区已经结束在键盘上沿，底栏被键盘盖住，不再留白）。
+/// 不用 `MediaQuery.padding.bottom` 是因为它等于 `viewPadding` 减 `viewInsets`，
+/// 随键盘每帧变化，页面会跟着每帧重建。
+class _KeyboardArea extends StatelessWidget {
+  const _KeyboardArea({required this.restingPadding, required this.child});
+
+  /// 键盘收起时内容区的内边距：系统安全区加底栏预留高度。
+  final EdgeInsets restingPadding;
+
+  /// 内容区：键盘起落的过程中始终是同一个实例，因此不随之重建。
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final keyboardHeight = media.viewInsets.bottom;
+    return Padding(
+      // 让位与键盘同一帧：用当帧高度，不取上一次的落点。
+      padding: EdgeInsets.only(bottom: keyboardHeight),
+      child: MediaQuery(
+        // 键盘弹起时内容区结束在键盘上沿，底栏被键盘盖住，底部不再为安全区与
+        // 底栏留空；动画过程中只有让位在变，这里的数据保持不变。
+        data: media.copyWith(
+          padding: keyboardHeight > 0
+              ? restingPadding.copyWith(bottom: 0)
+              : restingPadding,
+          viewInsets: EdgeInsets.zero,
+        ),
+        child: child,
       ),
     );
   }

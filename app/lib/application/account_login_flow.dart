@@ -52,6 +52,18 @@ final class AccountCodeFailed extends AccountCodeResult {
   final StackTrace stack;
 }
 
+/// 表单里会出错的输入框。校验问题带着它回到对应的字段下方，不再全部堆到
+/// 表单底部，用户不用自己读文案猜是哪一栏。
+enum AccountLoginField { identifier, password, confirmation, code }
+
+/// 一条输入校验问题：出在哪一栏、对用户说什么。
+class AccountLoginProblem {
+  const AccountLoginProblem(this.field, this.message);
+
+  final AccountLoginField field;
+  final String message;
+}
+
 /// 登录与注册的业务顺序：校验邮箱与密码，再交给账号服务。
 ///
 /// 账号页与首次启动引导共用同一份表单，表单只保留输入、进行中状态与结果提示；
@@ -63,27 +75,50 @@ class AccountLoginFlow {
 
   final AccountService account;
 
-  /// 输入不合规时返回要显示的说明；为空表示可以提交。
+  /// 输入不合规时返回出问题的字段与要显示的说明；为空表示可以提交。
   ///
   /// 注册时传入 [confirmation] 与 [code]：两次输入的密码不一致、没有填验证码时
   /// 不提交；登录不传这两项。
-  static String? inputProblem({
+  static AccountLoginProblem? inputProblem({
     required String identifier,
     required String password,
     String? confirmation,
     String? code,
   }) {
-    if (identifier.trim().isEmpty || password.isEmpty) {
-      return '填写邮箱与密码后再继续';
+    if (identifier.trim().isEmpty) {
+      return const AccountLoginProblem(AccountLoginField.identifier, '先填写邮箱');
     }
-    if (!identifier.contains('@')) return '邮箱格式不对，检查一下“@”前后的内容';
-    if (password.length < 8) return '密码至少 8 位';
+    if (!identifier.contains('@')) {
+      return const AccountLoginProblem(
+        AccountLoginField.identifier,
+        '邮箱格式不对，检查一下“@”前后的内容',
+      );
+    }
+    if (password.isEmpty) {
+      return const AccountLoginProblem(AccountLoginField.password, '先填写密码');
+    }
+    if (password.length < 8) {
+      return const AccountLoginProblem(AccountLoginField.password, '密码至少 8 位');
+    }
     if (confirmation != null && confirmation != password) {
-      return '两次输入的密码不一致';
+      return const AccountLoginProblem(
+        AccountLoginField.confirmation,
+        '两次输入的密码不一致',
+      );
     }
     if (code != null) {
-      if (code.isEmpty) return '先点“发送验证码”，再把邮件里的六位数字填进来';
-      if (!RegExp(r'^\d{6}$').hasMatch(code)) return '验证码是邮件里的六位数字';
+      if (code.isEmpty) {
+        return const AccountLoginProblem(
+          AccountLoginField.code,
+          '先点“获取验证码”，再把邮件里的六位数字填进来',
+        );
+      }
+      if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+        return const AccountLoginProblem(
+          AccountLoginField.code,
+          '验证码是邮件里的六位数字',
+        );
+      }
     }
     return null;
   }
@@ -103,14 +138,31 @@ class AccountLoginFlow {
   }
 
   /// 用验证码登录时只要求邮箱填对、验证码是六位数字；密码不参与这次提交。
-  static String? loginCodeInputProblem({
+  static AccountLoginProblem? loginCodeInputProblem({
     required String identifier,
     required String code,
   }) {
-    final problem = loginCodeProblem(identifier: identifier);
-    if (problem != null) return problem;
-    if (code.isEmpty) return '先点“发送验证码”，再把邮件里的六位数字填进来';
-    if (!RegExp(r'^\d{6}$').hasMatch(code)) return '验证码是邮件里的六位数字';
+    if (identifier.trim().isEmpty) {
+      return const AccountLoginProblem(
+        AccountLoginField.identifier,
+        '先填写登录用的邮箱',
+      );
+    }
+    if (!identifier.contains('@')) {
+      return const AccountLoginProblem(
+        AccountLoginField.identifier,
+        '邮箱格式不对，检查一下“@”前后的内容',
+      );
+    }
+    if (code.isEmpty) {
+      return const AccountLoginProblem(
+        AccountLoginField.code,
+        '先点“获取验证码”，再把邮件里的六位数字填进来',
+      );
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      return const AccountLoginProblem(AccountLoginField.code, '验证码是邮件里的六位数字');
+    }
     return null;
   }
 
@@ -156,7 +208,7 @@ class AccountLoginFlow {
     required String code,
   }) async {
     final problem = loginCodeInputProblem(identifier: identifier, code: code);
-    if (problem != null) return AccountInputRejected(problem);
+    if (problem != null) return AccountInputRejected(problem.message);
     try {
       final snapshot = await account.loginWithCode(
         identifier: identifier,
@@ -183,7 +235,7 @@ class AccountLoginFlow {
       confirmation: register ? confirmation : null,
       code: register ? code : null,
     );
-    if (problem != null) return AccountInputRejected(problem);
+    if (problem != null) return AccountInputRejected(problem.message);
     try {
       final snapshot = register
           ? await account.register(

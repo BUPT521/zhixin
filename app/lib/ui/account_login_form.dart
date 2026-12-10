@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart'
     show
         AutofillHints,
@@ -11,21 +13,26 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/account_login_flow.dart';
 import '../application/account_service.dart';
+import '../domain/models/server_models.dart';
 import 'failure_feedback.dart';
+import 'legal_links.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_form.dart';
-import 'zhixin_segmented.dart';
 
 /// 登录与注册表单：账号页与首次启动引导共用这一份。
 ///
-/// 表单顶部用一条分段切换登录与注册，下面只有一个主按钮，按钮文字跟着当前形态
-/// 走，用户不必在两个并排的按钮之间猜哪一个是自己要的。登录有两种方式：密码与
-/// 邮箱验证码，验证码登录不输入密码，先点“发送验证码”再把邮件里的六位数字填进来，
-/// 两种方式的登录收尾相同。注册分两步：先点“发送验证码”把六位验证码发到邮箱，再
-/// 填两次密码与验证码提交；两次密码不一致或没有验证码时不提交，验证码不对时服务端
-/// 不建账号。表单只做输入、校验与提交，成功之后由调用方决定后面的界面；登录之后的
-/// 同步调度由换空间之后新建的应用根在装配时安排，表单不再自己调度一次。
+/// 表单的主按钮只有一颗，登录形态写作“登录”，注册形态写作“注册”；注册不是与
+/// 登录并列的一个页签，而是底部“还没有账号？注册”的文字链，点开在同一张卡里换成
+/// 注册表单并给“已经有账号？返回登录”。登录有两种方式：密码与邮箱验证码，验证码
+/// 登录时验证码输入框旁边给出“获取验证码”，不输入密码。注册分两步：先点“获取
+/// 验证码”把六位验证码发到邮箱，再填密码、确认密码与验证码提交；验证码不对或
+/// 过期时服务端不建账号。
+///
+/// 校验问题写在出问题的字段下方，网络与服务端的问题写在主按钮上方；这两种说明
+/// 不混在一起。发过验证码之后“获取验证码”按服务端的冷却时间禁用并显示还要等
+/// 多久。表单底部用一行小字说明“登录即表示同意”并给出两份文件的入口，两份文件
+/// 由调用方接到服务端的公开页面上，表单不自己打开网页。
 class AccountLoginForm extends StatefulWidget {
   const AccountLoginForm({
     super.key,
@@ -33,6 +40,8 @@ class AccountLoginForm extends StatefulWidget {
     this.onSignedIn,
     this.onForgotPassword,
     this.ensureConsent,
+    this.onOpenTerms,
+    this.onOpenPrivacy,
   });
 
   /// 邮箱输入框的控制器；账号页的“忘记密码”也要用同一个邮箱，所以由页面
@@ -59,11 +68,18 @@ class AccountLoginForm extends StatefulWidget {
   /// 一次会把邮箱交给服务端的请求。
   final Future<bool> Function()? ensureConsent;
 
+  /// 打开《用户须知》与《隐私政策》；两个都提供时表单底部才显示同意说明。
+  final VoidCallback? onOpenTerms;
+  final VoidCallback? onOpenPrivacy;
+
   @override
   State<AccountLoginForm> createState() => _AccountLoginFormState();
 }
 
 enum _Mode { login, register }
+
+/// 服务端默认的验证码冷却时间；成功响应不带 `Retry-After` 时按它开始倒计时。
+const int _defaultCooldownSeconds = 60;
 
 class _AccountLoginFormState extends State<AccountLoginForm> {
   final _password = TextEditingController();
@@ -79,7 +95,15 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   bool _busy = false;
   bool _codeBusy = false;
   bool _codeSent = false;
+
+  /// 网络与服务端的问题，写在主按钮上方；字段的校验问题写在各自字段下方。
   String? _error;
+
+  /// 字段级校验问题：出在哪一栏就写在哪一栏，提交之前不把整张表单的错误堆到一处。
+  String? _identifierError;
+  String? _passwordError;
+  String? _confirmationError;
+  String? _codeError;
 
   /// 验证码这一次发到了哪个地址：它是验证码输入框旁边的条件说明，跟着字段一起
   /// 清掉，所以留在页面上，不走短提示。
@@ -90,6 +114,10 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   /// 发码成功时记在这里，输入框里的地址一旦与它不同，已经发到旧地址的那一枚就不再
   /// 算数：提示与验证码输入框一起清掉，避免用户对着新地址填旧地址的验证码。
   String _codeIdentifier = '';
+
+  /// 距离可以重发验证码还有多少秒；为 0 表示现在就能发。
+  int _cooldownLeft = 0;
+  Timer? _cooldownTimer;
 
   bool get _register => _mode == _Mode.register;
 
@@ -115,6 +143,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   @override
   void dispose() {
     widget.identifier.removeListener(_onIdentifierChanged);
+    _cooldownTimer?.cancel();
     _password.dispose();
     _confirmation.dispose();
     _code.dispose();
@@ -129,6 +158,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   /// 只在已经发过码时动作，正常的输入与提交不受影响；地址被改回原值时也不再恢复，
   /// 用户重新点一次“发送验证码”即可。
   void _onIdentifierChanged() {
+    if (_identifierError != null) {
+      setState(() => _identifierError = null);
+    }
     if (!_codeSent || widget.identifier.text.trim() == _codeIdentifier) return;
     setState(_clearSentCode);
   }
@@ -141,13 +173,56 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     _code.clear();
   }
 
-  /// 切换登录与注册：邮箱留着，确认密码、验证码与上一次的说明清掉，因为它们只
-  /// 属于切换之前的那一种操作；验证码登录也回到密码登录。
+  /// 清掉上一次提交留下的字段问题。
+  void _clearFieldErrors() {
+    _identifierError = null;
+    _passwordError = null;
+    _confirmationError = null;
+    _codeError = null;
+  }
+
+  /// 把一条校验问题写回对应的字段下方。
+  void _applyProblem(AccountLoginProblem problem) {
+    switch (problem.field) {
+      case AccountLoginField.identifier:
+        _identifierError = problem.message;
+      case AccountLoginField.password:
+        _passwordError = problem.message;
+      case AccountLoginField.confirmation:
+        _confirmationError = problem.message;
+      case AccountLoginField.code:
+        _codeError = problem.message;
+    }
+  }
+
+  /// 从服务端的冷却时间或默认值开始倒计时；到点之后重发按钮恢复可点。
+  void _startCooldown(int seconds) {
+    _cooldownTimer?.cancel();
+    _cooldownTimer = null;
+    if (seconds <= 0) {
+      if (mounted) setState(() => _cooldownLeft = 0);
+      return;
+    }
+    if (mounted) setState(() => _cooldownLeft = seconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || _cooldownLeft <= 1) {
+        timer.cancel();
+        _cooldownTimer = null;
+        if (mounted) setState(() => _cooldownLeft = 0);
+        return;
+      }
+      setState(() => _cooldownLeft -= 1);
+    });
+  }
+
+  /// 切换登录与注册：邮箱留着，确认密码、验证码、字段问题与上一次的说明清掉，
+  /// 因为它们只属于切换之前的那一种操作；验证码登录也回到密码登录。
   void _switchMode(_Mode mode) {
     if (_busy || _codeBusy || mode == _mode) return;
     setState(() {
       _mode = mode;
       _error = null;
+      _clearFieldErrors();
       _codeLogin = false;
       _confirmation.clear();
       _clearSentCode();
@@ -161,6 +236,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     setState(() {
       _codeLogin = !_codeLogin;
       _error = null;
+      _clearFieldErrors();
       _clearSentCode();
     });
     if (!_codeLogin) _passwordFocus.requestFocus();
@@ -168,20 +244,24 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
 
   /// 验证码登录或注册第一步：先向邮箱发六位验证码，成功之后才出现验证码输入框。
   Future<void> _sendCode() async {
-    if (_busy || _codeBusy) return;
+    if (_busy || _codeBusy || _cooldownLeft > 0) return;
     final register = _register;
     final identifier = widget.identifier.text.trim();
     final problem = register
         ? AccountLoginFlow.registerCodeProblem(identifier: identifier)
         : AccountLoginFlow.loginCodeProblem(identifier: identifier);
     if (problem != null) {
-      setState(() => _error = problem);
+      setState(() {
+        _clearFieldErrors();
+        _identifierError = problem;
+      });
       return;
     }
     final scope = AppScope.of(context);
     setState(() {
       _codeBusy = true;
       _error = null;
+      _identifierError = null;
       _notice = null;
     });
     try {
@@ -204,6 +284,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             _codeSent = true;
             _notice = message;
           });
+          _startCooldown(_defaultCooldownSeconds);
           // 发码途中邮箱被调用方改掉时，这枚验证码已经不属于当前地址，按没有
           // 发过处理；输入框在发码期间是禁用的，正常操作不会走到这里。
           if (widget.identifier.text.trim() != identifier) {
@@ -215,6 +296,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           setState(() => _error = message);
         case AccountCodeFailed(:final error, :final stack):
           setState(() => _error = _describe(error, stack, register: register));
+          _cooldownFrom(error);
       }
     } on FormatException catch (error) {
       if (!mounted) return;
@@ -222,11 +304,20 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     } catch (error, stack) {
       if (!mounted) return;
       setState(() => _error = _describe(error, stack, register: register));
+      _cooldownFrom(error);
     } finally {
       if (mounted) {
         setState(() => _codeBusy = false);
       }
     }
+  }
+
+  /// 服务端限流时按 `Retry-After` 的秒数继续禁用重发，用户不用自己数还要等多久。
+  void _cooldownFrom(Object error) {
+    if (error is! ServerProblem) return;
+    final seconds = error.retryAfterSeconds;
+    if (seconds == null || seconds <= 0) return;
+    _startCooldown(seconds);
   }
 
   Future<void> _submit() async {
@@ -241,12 +332,17 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         code: code,
       );
       if (problem != null) {
-        setState(() => _error = problem);
+        setState(() {
+          _clearFieldErrors();
+          _applyProblem(problem);
+          _error = null;
+        });
         return;
       }
       setState(() {
         _busy = true;
         _error = null;
+        _clearFieldErrors();
       });
       final scope = AppScope.of(context);
       try {
@@ -292,12 +388,17 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
       code: code,
     );
     if (problem != null) {
-      setState(() => _error = problem);
+      setState(() {
+        _clearFieldErrors();
+        _applyProblem(problem);
+        _error = null;
+      });
       return;
     }
     setState(() {
       _busy = true;
       _error = null;
+      _clearFieldErrors();
     });
     final scope = AppScope.of(context);
     try {
@@ -355,42 +456,35 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         next: _codeLogin ? '可以检查邮箱与网络后重新发码' : '可以检查邮箱、密码与网络后重试',
       );
 
+  /// 验证码输入框旁边那颗次按钮：没发过是“获取验证码”，发过之后按冷却显示
+  /// “重新发送（Ns）”；主按钮的文字不随发码状态变化。
+  String get _codeButtonLabel {
+    final verb = _codeSent ? '重新发送' : '获取验证码';
+    return _cooldownLeft > 0 ? '$verb（${_cooldownLeft}s）' : verb;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final register = _register;
     final codeLogin = !register && _codeLogin;
     final needCode = register || codeLogin;
-    final codeStep = needCode && _codeSent;
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
     final busy = _busy || _codeBusy;
+    final canSend = !busy && _cooldownLeft == 0;
+    // 主按钮始终是这一步的主操作（登录或注册），“获取验证码”是验证码输入框
+    // 旁边的次要动作；按钮文字不随发码状态变化，用户不用猜这一次按下去会做什么。
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ZhixinSegmented<_Mode>(
-            selected: _mode,
-            onChanged: _switchMode,
-            segments: const [
-              ZhixinSegment(
-                value: _Mode.login,
-                label: '登录',
-                semanticsLabel: '登录已有账号',
-              ),
-              ZhixinSegment(
-                value: _Mode.register,
-                label: '注册',
-                semanticsLabel: '注册新账号',
-              ),
-            ],
-          ),
-          SizedBox(height: theme.space.md),
           forui.FTextField.email(
             control: .managed(controller: widget.identifier),
             label: const Text('邮箱'),
             hint: register ? '内测期间只接受学校邮箱' : 'name@example.com',
+            error: _identifierError == null ? null : Text(_identifierError!),
             prefixBuilder: (context, style, variants) =>
                 forui.FTextField.prefixIconBuilder(
                   context,
@@ -400,57 +494,15 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 ),
             enabled: !busy,
             onSubmit: (_) {
-              if (codeLogin) {
-                if (_codeSent) {
-                  _codeFocus.requestFocus();
-                } else {
-                  _sendCode();
-                }
+              if (needCode) {
+                _codeFocus.requestFocus();
               } else {
                 _passwordFocus.requestFocus();
               }
             },
           ),
-          ExpandReveal(
-            visible: !codeLogin,
-            child: Padding(
-              padding: EdgeInsets.only(top: theme.space.sm),
-              child: ZhixinPasswordField(
-                controller: _password,
-                focusNode: _passwordFocus,
-                label: '密码',
-                hint: register ? '至少 8 位' : null,
-                autofillHints: [
-                  register ? AutofillHints.newPassword : AutofillHints.password,
-                ],
-                textInputAction: register ? .next : .done,
-                enabled: !busy,
-                onSubmitted: (_) =>
-                    register ? _confirmationFocus.requestFocus() : _submit(),
-              ),
-            ),
-          ),
-          ExpandReveal(
-            visible: register,
-            child: Padding(
-              padding: EdgeInsets.only(top: theme.space.sm),
-              child: ZhixinPasswordField(
-                controller: _confirmation,
-                focusNode: _confirmationFocus,
-                label: '确认密码',
-                hint: '再输入一次',
-                autofillHints: const [AutofillHints.newPassword],
-                textInputAction: .done,
-                prefixIcon: FLucideIcons.lockKeyhole,
-                enabled: !busy,
-                onSubmitted: (_) =>
-                    _codeSent ? _codeFocus.requestFocus() : _sendCode(),
-              ),
-            ),
-          ),
-          ExpandReveal(
-            visible: codeStep,
-            child: Padding(
+          if (needCode) ...[
+            Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
               child: forui.FTextField(
                 control: .managed(controller: _code),
@@ -459,6 +511,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 // 与找回密码那一份验证码输入框一致：系统可以从邮件里带出六位数字，
                 // 输入只收数字且最多六位，不必等服务端拒绝。
                 autofillHints: const [AutofillHints.oneTimeCode],
+                error: _codeError == null ? null : Text(_codeError!),
                 inputFormatters: [
                   FilteringTextInputFormatter.digitsOnly,
                   LengthLimitingTextInputFormatter(6),
@@ -473,11 +526,71 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                       const Icon(FLucideIcons.mailCheck),
                     ),
                 enabled: !busy,
-                onSubmit: (_) => _submit(),
+                onSubmit: (_) =>
+                    register ? _confirmationFocus.requestFocus() : _submit(),
               ),
             ),
-          ),
-          if (needCode && _notice != null) ...[
+            Align(
+              alignment: Alignment.centerRight,
+              child: forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: canSend ? _sendCode : null,
+                prefix: _codeBusy
+                    ? const forui.FCircularProgress(
+                        size: forui.FCircularProgressSizeVariant.sm,
+                      )
+                    : null,
+                child: AnimatedLabel(_codeButtonLabel),
+              ),
+            ),
+          ],
+          if (!codeLogin)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.sm),
+              child: ZhixinPasswordField(
+                controller: _password,
+                focusNode: _passwordFocus,
+                label: '密码',
+                hint: register ? '至少 8 位' : null,
+                error: _passwordError,
+                autofillHints: [
+                  register ? AutofillHints.newPassword : AutofillHints.password,
+                ],
+                textInputAction: register ? .next : .done,
+                enabled: !busy,
+                onChanged: (_) {
+                  if (_passwordError != null) {
+                    setState(() => _passwordError = null);
+                  }
+                },
+                onSubmitted: (_) =>
+                    register ? _confirmationFocus.requestFocus() : _submit(),
+              ),
+            ),
+          if (register)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.sm),
+              child: ZhixinPasswordField(
+                controller: _confirmation,
+                focusNode: _confirmationFocus,
+                label: '确认密码',
+                hint: '再输入一次',
+                error: _confirmationError,
+                autofillHints: const [AutofillHints.newPassword],
+                textInputAction: .done,
+                prefixIcon: FLucideIcons.lockKeyhole,
+                enabled: !busy,
+                onChanged: (_) {
+                  if (_confirmationError != null) {
+                    setState(() => _confirmationError = null);
+                  }
+                },
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
+          if (_notice != null) ...[
             SizedBox(height: theme.space.sm),
             Text(
               _notice!,
@@ -491,83 +604,110 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             InlineNotice(message: error),
           ],
           SizedBox(height: theme.space.md),
-          // 验证码登录还没发码时主按钮就是“发送验证码”：这一步只有一次请求，
-          // 不必让用户先按一个禁用状态的“登录”。
-          if (codeLogin && !_codeSent)
-            forui.FButton(
-              onPress: busy ? null : _sendCode,
-              prefix: _codeBusy
-                  ? const forui.FCircularProgress(
-                      size: forui.FCircularProgressSizeVariant.sm,
-                    )
-                  : null,
-              child: const AnimatedLabel('发送验证码'),
-            )
-          else
-            forui.FButton(
-              onPress: busy ? null : _submit,
-              prefix: _busy
-                  ? const forui.FCircularProgress(
-                      size: forui.FCircularProgressSizeVariant.sm,
-                    )
-                  : null,
-              child: AnimatedLabel(register ? '注册' : '登录'),
-            ),
-          if (register || (codeLogin && _codeSent)) ...[
-            SizedBox(height: theme.space.xs),
-            Center(
-              child: forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: busy ? null : _sendCode,
-                prefix: _codeBusy
-                    ? const forui.FCircularProgress(
-                        size: forui.FCircularProgressSizeVariant.sm,
-                      )
-                    : null,
-                child: AnimatedLabel(_codeSent ? '重新发送验证码' : '发送验证码'),
-              ),
-            ),
-          ],
-          if (!register && widget.onForgotPassword != null) ...[
-            SizedBox(height: theme.space.xs),
-            // 找回密码放在主按钮下面居中，只在登录形态出现：注册时用户还没有
-            // 密码可忘。
-            Center(
-              child: forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: busy ? null : widget.onForgotPassword,
-                child: const Text('忘记密码'),
-              ),
-            ),
-          ],
+          forui.FButton(
+            onPress: busy ? null : _submit,
+            prefix: _busy
+                ? const forui.FCircularProgress(
+                    size: forui.FCircularProgressSizeVariant.sm,
+                  )
+                : null,
+            child: AnimatedLabel(register ? '注册' : '登录'),
+          ),
+          // 次要动作放在主按钮下面收成一行：忘记密码与换一种登录方式都是同一
+          // 层级的替代路径，不各占一颗大按钮。
           if (!register) ...[
             SizedBox(height: theme.space.xs),
-            // 密码登录与验证码登录是并列的两种方式：切换不清空邮箱，只清掉另一种
-            // 方式已经发出的验证码与上一次的说明。
-            Center(
-              child: forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: busy ? null : _toggleCodeLogin,
-                child: AnimatedLabel(codeLogin ? '改用密码登录' : '用邮箱验证码登录'),
-              ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: theme.space.xs,
+              runSpacing: theme.space.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (!codeLogin && widget.onForgotPassword != null)
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: busy ? null : widget.onForgotPassword,
+                    child: const Text('忘记密码'),
+                  ),
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: busy ? null : _toggleCodeLogin,
+                  child: AnimatedLabel(codeLogin ? '改用密码登录' : '用邮箱验证码登录'),
+                ),
+              ],
             ),
           ],
+          SizedBox(height: theme.space.sm),
+          // 注册与登录互为另一种选择，但不是一个平级的页签：只在底部留一条文字链，
+          // 老用户不会每次都在两个同等权重的选项之间选一次。
+          _InlineLink(
+            label: register ? '已经有账号？返回登录' : '还没有账号？注册',
+            onPressed: busy
+                ? null
+                : () => _switchMode(register ? _Mode.login : _Mode.register),
+          ),
           if (needCode) ...[
             SizedBox(height: theme.space.sm),
             Text(
               register
-                  ? '注册要先确认邮箱：点“发送验证码”，把邮件里的六位数字填到验证码一栏；'
+                  ? '注册要先确认邮箱：填好邮箱点“获取验证码”，把邮件里的六位数字填到验证码一栏；'
                         '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。'
-                  : '验证码登录不用密码：点“发送验证码”，把邮件里的六位数字填到验证码一栏；'
+                  : '验证码登录不用密码：点“获取验证码”，把邮件里的六位数字填到验证码一栏；'
                         '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。',
               textAlign: TextAlign.center,
               style: muted,
             ),
           ],
+          if (widget.onOpenTerms != null && widget.onOpenPrivacy != null) ...[
+            SizedBox(height: theme.space.md),
+            LegalInlineLinks(
+              prefix: '${register ? '注册' : '登录'}即表示同意',
+              onOpenTerms: widget.onOpenTerms!,
+              onOpenPrivacy: widget.onOpenPrivacy!,
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// 表单底部的文字链：注册、返回登录这类“换一种操作”的入口用它，外观与正文
+/// 一致，只靠主色与下划线表示可以点。
+class _InlineLink extends StatelessWidget {
+  const _InlineLink({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final enabled = onPressed != null;
+    return Center(
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        child: GestureDetector(
+          onTap: onPressed,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+            child: Text(
+              label,
+              style: theme.text.bodyMedium.copyWith(
+                color: enabled
+                    ? theme.colors.primary
+                    : theme.colors.onSurfaceVariant,
+                decoration: TextDecoration.underline,
+                decorationColor: enabled
+                    ? theme.colors.primary
+                    : theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

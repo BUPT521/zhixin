@@ -3,46 +3,49 @@ import 'package:zhixin/application/account_login_flow.dart';
 
 void main() {
   group('AccountLoginFlow.inputProblem', () {
-    test('邮箱或密码为空时要求先填写', () {
-      expect(
-        AccountLoginFlow.inputProblem(identifier: ' ', password: 'password123'),
-        '填写邮箱与密码后再继续',
+    test('邮箱或密码为空时指出是哪一栏没有填', () {
+      final blankIdentifier = AccountLoginFlow.inputProblem(
+        identifier: ' ',
+        password: 'password123',
       );
-      expect(
-        AccountLoginFlow.inputProblem(identifier: 'a@b.edu', password: ''),
-        '填写邮箱与密码后再继续',
+      expect(blankIdentifier?.field, AccountLoginField.identifier);
+      expect(blankIdentifier?.message, '先填写邮箱');
+
+      final blankPassword = AccountLoginFlow.inputProblem(
+        identifier: 'a@b.edu',
+        password: '',
       );
+      expect(blankPassword?.field, AccountLoginField.password);
+      expect(blankPassword?.message, '先填写密码');
     });
 
-    test('邮箱缺少 @ 时在提交之前说明', () {
-      expect(
-        AccountLoginFlow.inputProblem(
-          identifier: 'student.edu',
-          password: 'password123',
-        ),
-        contains('邮箱格式不对'),
+    test('邮箱缺少 @ 时在邮箱一栏说明', () {
+      final problem = AccountLoginFlow.inputProblem(
+        identifier: 'student.edu',
+        password: 'password123',
       );
+      expect(problem?.field, AccountLoginField.identifier);
+      expect(problem?.message, contains('邮箱格式不对'));
     });
 
-    test('密码不足 8 位时不提交', () {
-      expect(
-        AccountLoginFlow.inputProblem(
-          identifier: 'a@b.edu',
-          password: '1234567',
-        ),
-        '密码至少 8 位',
+    test('密码不足 8 位时不提交，问题写在密码一栏', () {
+      final problem = AccountLoginFlow.inputProblem(
+        identifier: 'a@b.edu',
+        password: '1234567',
       );
+      expect(problem?.field, AccountLoginField.password);
+      expect(problem?.message, '密码至少 8 位');
     });
 
-    test('注册时两次密码不一致不提交，登录不检查确认密码', () {
-      expect(
-        AccountLoginFlow.inputProblem(
-          identifier: 'a@b.edu',
-          password: 'password123',
-          confirmation: 'password124',
-        ),
-        '两次输入的密码不一致',
+    test('注册时两次密码不一致写在确认密码一栏，登录不检查确认密码', () {
+      final mismatch = AccountLoginFlow.inputProblem(
+        identifier: 'a@b.edu',
+        password: 'password123',
+        confirmation: 'password124',
       );
+      expect(mismatch?.field, AccountLoginField.confirmation);
+      expect(mismatch?.message, '两次输入的密码不一致');
+
       expect(
         AccountLoginFlow.inputProblem(
           identifier: 'a@b.edu',
@@ -62,24 +65,23 @@ void main() {
     });
 
     test('注册没有填验证码或验证码不是六位数字时不提交', () {
-      expect(
-        AccountLoginFlow.inputProblem(
-          identifier: 'a@b.edu',
-          password: 'password123',
-          confirmation: 'password123',
-          code: '',
-        ),
-        contains('发送验证码'),
+      final missing = AccountLoginFlow.inputProblem(
+        identifier: 'a@b.edu',
+        password: 'password123',
+        confirmation: 'password123',
+        code: '',
       );
-      expect(
-        AccountLoginFlow.inputProblem(
-          identifier: 'a@b.edu',
-          password: 'password123',
-          confirmation: 'password123',
-          code: '12345',
-        ),
-        contains('六位数字'),
+      expect(missing?.field, AccountLoginField.code);
+      expect(missing?.message, contains('获取验证码'));
+
+      final malformed = AccountLoginFlow.inputProblem(
+        identifier: 'a@b.edu',
+        password: 'password123',
+        confirmation: 'password123',
+        code: '12345',
       );
+      expect(malformed?.field, AccountLoginField.code);
+      expect(malformed?.message, contains('六位数字'));
     });
   });
 
@@ -114,20 +116,20 @@ void main() {
     });
 
     test('用验证码登录时没有验证码或位数不对都不提交', () {
-      expect(
-        AccountLoginFlow.loginCodeInputProblem(
-          identifier: 'student@bupt.cn',
-          code: '',
-        ),
-        contains('发送验证码'),
+      final missing = AccountLoginFlow.loginCodeInputProblem(
+        identifier: 'student@bupt.cn',
+        code: '',
       );
-      expect(
-        AccountLoginFlow.loginCodeInputProblem(
-          identifier: 'student@bupt.cn',
-          code: '12345',
-        ),
-        contains('六位数字'),
+      expect(missing?.field, AccountLoginField.code);
+      expect(missing?.message, contains('获取验证码'));
+
+      final malformed = AccountLoginFlow.loginCodeInputProblem(
+        identifier: 'student@bupt.cn',
+        code: '12345',
       );
+      expect(malformed?.field, AccountLoginField.code);
+      expect(malformed?.message, contains('六位数字'));
+
       expect(
         AccountLoginFlow.loginCodeInputProblem(
           identifier: 'student@bupt.cn',

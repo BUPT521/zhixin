@@ -207,7 +207,7 @@ void main() {
   }
 
   /// 填好登录表单；[register] 为真时先切到注册形态，填确认密码，再走注册的第一步：
-  /// 点“发送验证码”，把假服务端记下的六位验证码填进新出现的验证码输入框。
+  /// 点“获取验证码”，把假服务端记下的六位验证码填进验证码输入框。
   Future<void> enterCredentials(
     WidgetTester tester, {
     required String email,
@@ -215,23 +215,27 @@ void main() {
     bool register = false,
   }) async {
     if (register) {
-      await tester.tap(find.text('注册'));
+      await tester.tap(find.text('还没有账号？注册'));
       await settle(tester);
     }
     final fields = find.byType(EditableText);
     await tester.enterText(fields.at(0), email);
-    await tester.enterText(fields.at(1), password);
-    if (register) await tester.enterText(fields.at(2), password);
-    await tester.pump();
     if (register) {
-      await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
-      await pumpUntil(tester, find.text('邮件里的六位验证码'));
+      // 注册形态里的输入框依次是邮箱、验证码、密码、确认密码；验证码输入框
+      // 一直显示，“获取验证码”在它下面。
+      await tester.enterText(fields.at(2), password);
+      await tester.enterText(fields.at(3), password);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
+      await pumpUntil(tester, find.textContaining('验证码已经发到'));
       await tester.enterText(
-        find.byType(EditableText).at(3),
+        find.byType(EditableText).at(1),
         server.codeFor(email, 'register')!,
       );
-      await tester.pump();
+    } else {
+      await tester.enterText(fields.at(1), password);
     }
+    await tester.pump();
   }
 
   /// 等进入应用时弹出的同意对话框出现，勾选之后点“同意并继续”。
@@ -481,6 +485,13 @@ void main() {
   });
 
   testWidgets('键盘弹出时底栏留在屏幕底边，滚动区在键盘上方结束', (tester) async {
+    // 真机上手势条占掉一段底部安全区；键盘弹起时这一段在 padding 里被键盘吃掉
+    // 归零，viewPadding 不变，底栏的位置只能按 viewPadding 算。
+    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+    tester.view.padding = const FakeViewPadding(bottom: 34);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+
     await openApp(tester);
     await agreeInConsent(tester);
 
@@ -491,6 +502,7 @@ void main() {
     final pageBefore = tester.getRect(find.byType(ListView));
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    tester.view.padding = FakeViewPadding.zero;
     addTearDown(tester.view.resetViewInsets);
     // 跟手：让位用当帧的键盘高度，不隔一次落位。
     await tester.pump();
@@ -778,7 +790,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '返回登录'));
     await settle(tester);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
-    expect(find.text('发送验证码'), findsNothing, reason: '回到登录卡');
+    expect(find.text('获取验证码'), findsNothing, reason: '回到密码登录，验证码入口一并收起');
 
     await tester.binding.handlePopRoute();
     await settle(tester, rounds: 60);
@@ -842,10 +854,9 @@ void main() {
         of: find.widgetWithText(forui.FButton, '先在本机用'),
         matching: find.byType(ZhixinLiquidGlass),
       ),
-      findsOneWidget,
-      reason: '登录页底部“先在本机用”收进悬浮液态玻璃胶囊',
+      findsNothing,
+      reason: '登录页的主操作是表单里的登录按钮，底部的“先在本机用”只是次要的文字按钮',
     );
-    expect(find.byType(BackdropFilter), findsWidgets);
 
     await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
     await pumpUntil(tester, find.text('选择外观'));

@@ -1,7 +1,6 @@
-// 登录与注册表单的形态切换与提交前校验：两种操作共用一张表单，顶部的分段
-// 决定当前是哪一种，主按钮只有一颗；注册多一个确认密码，两次输入不一致时
-// 不进提交。验证码输入框要发过码才出现，它的自动填充与格式化在文件末尾连
-// 进程内假服务端的那一组里核对。
+// 登录与注册表单的形态切换与提交前校验：登录是主形态，注册走底部的文字链，
+// 主按钮始终是“登录”或“注册”，“获取验证码”在验证码输入框旁边。验证码输入框
+// 用假服务端的那一组核对自动填充与格式化。
 
 import 'dart:io';
 
@@ -15,7 +14,6 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_login_form.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
@@ -41,16 +39,21 @@ Widget _host(Widget child) => forui.FTheme(
   ),
 );
 
-/// 表单顶部的分段；表单内部用的是私有枚举，按组件类型找整条。
-Finder _segment(String label) => find.descendant(
-  of: find.byWidgetPredicate((widget) => widget is ZhixinSegmented),
-  matching: find.text(label),
-);
+/// 从登录形态切到注册形态，回来走“已经有账号？返回登录”。
+Future<void> _openRegister(WidgetTester tester) async {
+  await tester.tap(find.text('还没有账号？注册'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _backToLogin(WidgetTester tester) async {
+  await tester.tap(find.text('已经有账号？返回登录'));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('分段切换登录与注册，注册多一个确认密码，忘记密码只在登录形态出现', (tester) async {
+  testWidgets('登录是主形态，注册走底部文字链，注册多一个确认密码', (tester) async {
     final identifier = TextEditingController(text: 'student@bupt.cn');
     addTearDown(identifier.dispose);
     await tester.pumpWidget(
@@ -61,32 +64,29 @@ void main() {
     expect(find.text('确认密码'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
+    expect(find.text('还没有账号？注册'), findsOneWidget);
+    expect(find.text('已经有账号？返回登录'), findsNothing);
 
-    await tester.tap(_segment('注册'));
-    await tester.pumpAndSettle();
+    await _openRegister(tester);
 
     expect(find.text('确认密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '注册'), findsOneWidget);
-    expect(
-      find.widgetWithText(forui.FButton, '发送验证码'),
-      findsOneWidget,
-      reason: '注册要先发验证码，第二步才出现验证码输入框',
-    );
-    expect(find.text('邮件里的六位验证码'), findsNothing);
+    expect(find.widgetWithText(forui.FButton, '获取验证码'), findsOneWidget);
+    expect(find.text('邮件里的六位验证码'), findsOneWidget);
     expect(
       find.widgetWithText(forui.FButton, '忘记密码'),
       findsNothing,
       reason: '注册时还没有密码可忘',
     );
-    expect(find.textContaining('内测期间只接受学校邮箱'), findsOneWidget);
+    expect(find.text('已经有账号？返回登录'), findsOneWidget);
+    expect(find.text('还没有账号？注册'), findsNothing);
 
-    await tester.tap(_segment('登录'));
-    await tester.pumpAndSettle();
+    await _backToLogin(tester);
 
     expect(find.text('确认密码'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '发送验证码'), findsNothing);
+    expect(find.widgetWithText(forui.FButton, '获取验证码'), findsNothing);
   });
 
   testWidgets('密码与确认密码默认隐藏，右侧按钮可以切换明文', (tester) async {
@@ -96,14 +96,14 @@ void main() {
       _host(AccountLoginForm(identifier: identifier, onForgotPassword: () {})),
     );
     await tester.pumpAndSettle();
-    await tester.tap(_segment('注册'));
-    await tester.pumpAndSettle();
+    await _openRegister(tester);
 
+    // 注册形态里的输入框依次是邮箱、验证码、密码、确认密码。
     final fields = find.byType(EditableText);
     bool obscure(int index) =>
         tester.widget<EditableText>(fields.at(index)).obscureText;
-    expect(obscure(1), isTrue, reason: '密码默认隐藏');
-    expect(obscure(2), isTrue, reason: '确认密码默认隐藏');
+    expect(obscure(2), isTrue, reason: '密码默认隐藏');
+    expect(obscure(3), isTrue, reason: '确认密码默认隐藏');
 
     // 明文切换是字段右侧自带的眼睛图标，两颗密码框各一个。
     expect(find.byIcon(FLucideIcons.eye), findsNWidgets(2));
@@ -111,8 +111,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(FLucideIcons.eye));
     await tester.pumpAndSettle();
-    expect(obscure(1), isFalse, reason: '切换之后显示明文');
-    expect(obscure(2), isFalse, reason: '确认密码同样可以切换明文');
+    expect(obscure(2), isFalse, reason: '切换之后显示明文');
+    expect(obscure(3), isFalse, reason: '确认密码同样可以切换明文');
   });
 
   testWidgets('注册时两次密码不一致在提交之前说明，切回登录之后说明消失', (tester) async {
@@ -123,26 +123,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(_segment('注册'));
-    await tester.pumpAndSettle();
+    await _openRegister(tester);
     final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(1), 'password123');
-    await tester.enterText(fields.at(2), 'password124');
+    await tester.enterText(fields.at(2), 'password123');
+    await tester.enterText(fields.at(3), 'password124');
     await tester.tap(find.widgetWithText(forui.FButton, '注册'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(
       find.text('两次输入的密码不一致'),
       findsOneWidget,
-      reason: '两次输入不一致时不提交，先在表单里说明',
+      reason: '两次输入不一致时不提交，先写在确认密码一栏',
     );
 
-    await tester.tap(_segment('登录'));
-    await tester.pumpAndSettle();
+    await _backToLogin(tester);
     expect(find.text('两次输入的密码不一致'), findsNothing, reason: '切回登录之后上一条注册的说明不再成立');
   });
 
-  testWidgets('注册没有填验证码时在提交之前说明', (tester) async {
+  testWidgets('注册没有填验证码时在提交之前说明写在验证码一栏', (tester) async {
     final identifier = TextEditingController(text: 'student@bupt.cn');
     addTearDown(identifier.dispose);
     await tester.pumpWidget(
@@ -150,17 +148,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(_segment('注册'));
-    await tester.pumpAndSettle();
+    await _openRegister(tester);
     final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(1), 'password123');
     await tester.enterText(fields.at(2), 'password123');
+    await tester.enterText(fields.at(3), 'password123');
     await tester.tap(find.widgetWithText(forui.FButton, '注册'));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('发送验证码'),
-      findsWidgets,
+      find.textContaining('先点“获取验证码”'),
+      findsOneWidget,
       reason: '没有验证码时不提交，先说明要先发码',
     );
   });
@@ -178,17 +175,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
-    expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
-    expect(
-      find.widgetWithText(forui.FButton, '发送验证码'),
-      findsOneWidget,
-      reason: '还没发码时主按钮就是发码',
-    );
-    expect(find.text('邮件里的六位验证码'), findsNothing, reason: '发出之后才出现验证码输入框');
+    expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '获取验证码'), findsOneWidget);
+    expect(find.text('邮件里的六位验证码'), findsOneWidget);
 
     identifier.clear();
-    await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
-    await tester.pump();
+    await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
+    await tester.pumpAndSettle();
     expect(find.text('先填写登录用的邮箱'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '改用密码登录'));
@@ -196,6 +189,33 @@ void main() {
     expect(find.text('密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.text('先填写登录用的邮箱'), findsNothing, reason: '切回密码登录之后上一条说明不再成立');
+  });
+
+  testWidgets('表单底部以文字链给出两份文件，点开走调用方给的入口', (tester) async {
+    final identifier = TextEditingController(text: 'student@bupt.cn');
+    addTearDown(identifier.dispose);
+    var terms = 0;
+    var privacy = 0;
+    await tester.pumpWidget(
+      _host(
+        AccountLoginForm(
+          identifier: identifier,
+          onForgotPassword: () {},
+          onOpenTerms: () => terms += 1,
+          onOpenPrivacy: () => privacy += 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('登录即表示同意'), findsOneWidget);
+    expect(find.text('《用户须知》'), findsOneWidget);
+    expect(find.text('《隐私政策》'), findsOneWidget);
+
+    await tester.tap(find.text('《用户须知》'));
+    await tester.tap(find.text('《隐私政策》'));
+    expect(terms, 1);
+    expect(privacy, 1);
   });
 
   testWidgets('窄屏与放大文字下登录与注册两种形态都不溢出', (tester) async {
@@ -214,12 +234,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    await tester.tap(_segment('注册'));
-    await tester.pumpAndSettle();
+    await _openRegister(tester);
     expect(tester.takeException(), isNull);
   });
 
-  // 验证码输入框要真的发出过验证码才出现，所以这一组把表单放进完整的应用根里，
+  // 验证码要真的发出过才会出现提示与冷却，所以这一组把表单放进完整的应用根里，
   // 连进程内的假服务端；上面的用例仍只覆盖不联网的形态切换与本地校验。
   group('验证码登录的验证码输入框', () {
     late Directory directory;
@@ -354,7 +373,7 @@ void main() {
       await tester.tap(find.widgetWithText(forui.FButton, '用邮箱验证码登录'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText).at(0), email);
-      await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
+      await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
       await waitFor(tester, find.textContaining('验证码已经发到'));
 
       final codeField = tester.widget<forui.FTextField>(

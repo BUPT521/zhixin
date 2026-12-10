@@ -214,9 +214,9 @@ void main() {
     }
 
     await tester.tap(find.text('登录或注册'));
-    // 账号页先放骨架，读完登录状态才排出登录卡与账号信息。
+    // 账号页先放骨架，读完登录状态才排出登录卡与账号信息；未登录时标题就是“登录”。
     await waitFor(tester, find.text('忘记密码'));
-    expect(find.text('账号与云同步'), findsOneWidget);
+    expect(find.text('登录'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 

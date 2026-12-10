@@ -44,6 +44,7 @@ extension _AccountSections on _AccountPageState {
     final snapshot = _snapshot;
     final signedIn = snapshot?.signedIn ?? false;
     final focused = _focusedReset;
+    final firstSection = _notice == null;
     return ListView(
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -51,19 +52,15 @@ extension _AccountSections on _AccountPageState {
       children: [
         if (_notice case final notice?)
           InlineNotice(message: notice, onRetry: _noticeRetry),
-        // 本机空间要等这一次读取回来才有：首帧之后才插进列表时按高度展开，下面
-        // 的账号或登录卡跟着让位，不再整块跳一下；删到没有空间时同样平滑收起。
-        ExpandReveal(
-          visible: !focused && _spaces.isNotEmpty,
-          child: _spaces.isEmpty
-              ? const SizedBox.shrink()
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: _localSpaces(context),
-                ),
-        ),
+        // 未登录时这一页先给登录入口，本机空间与说明都排在它下面：用户从“我的”
+        // 点进来是要登录，不是来管理数据的。登录之后才按账号页原来的顺序，
+        // 本机空间排在最上面。
         if (!signedIn) ..._loggedOut(context),
         if (signedIn) ..._loggedIn(context, snapshot!),
+        if (!focused && _spaces.isNotEmpty) ...[
+          if (!signedIn) SizedBox(height: theme.space.md),
+          ..._localSpaces(context, first: firstSection && signedIn),
+        ],
         if (!focused) ...[
           SizedBox(height: theme.space.md),
           Text(
@@ -76,16 +73,15 @@ extension _AccountSections on _AccountPageState {
     );
   }
 
-  /// 本机空间一节是否排在账号或登录标题上方：有空间时这一节先出现，后面的标题
-  /// 因此不算页面第一节，上方要留节间的一档。
-  bool get _spacesAbove => !_focusedReset && _spaces.isNotEmpty;
-
   /// 本机空间一节：每个空间一行，收进同一张卡片；只有一张时也是这张卡片，
   /// 与账号页其他分组入口一致。
-  List<Widget> _localSpaces(BuildContext context) {
+  ///
+  /// [first] 为真表示这一节是页面第一节：登录之后本机空间排在最上面，未登录时
+  /// 排在登录卡下面，因此上方的留白不同。
+  List<Widget> _localSpaces(BuildContext context, {required bool first}) {
     final scope = AppScope.of(context);
     return [
-      SectionHeading(title: '本机空间', first: _notice == null),
+      SectionHeading(title: '本机空间', first: first),
       GroupCard(
         children: [
           for (final space in _spaces)
@@ -110,8 +106,8 @@ extension _AccountSections on _AccountPageState {
     if (!NetworkAllowedScope.of(context)) return _localModeOnly(context);
     return [
       SectionHeading(
-        title: _showReset ? '找回密码' : '登录或注册',
-        first: !_spacesAbove && _notice == null,
+        title: _showReset ? '找回密码' : '登录',
+        first: _notice == null,
         subtitle: _showReset
             ? '向已经登记的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
             : '登录之后可以上传整库备份、在多台设备之间同步，并使用知新服务的模型额度。',
@@ -132,6 +128,8 @@ extension _AccountSections on _AccountPageState {
   Widget _loginForm(BuildContext context) => AccountLoginForm(
     identifier: _identifier,
     onSignedIn: _signedIn,
+    onOpenTerms: () => openUserTerms(context),
+    onOpenPrivacy: () => openPrivacyPolicy(context),
     onForgotPassword: () {
       _update(() {
         _showReset = true;
@@ -321,7 +319,7 @@ extension _AccountSections on _AccountPageState {
     return [
       SectionHeading(
         title: '登录或注册',
-        first: !_spacesAbove && _notice == null,
+        first: _notice == null,
         subtitle: '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
       ),
       forui.FCard(
@@ -356,7 +354,7 @@ extension _AccountSections on _AccountPageState {
     return [
       SectionHeading(
         title: '账号',
-        first: !_spacesAbove && _notice == null,
+        first: _notice == null,
         subtitle: '一个账号对应一个人的学习数据；退出登录不删除云端数据。',
         action: const StatusTag('已登录', tone: TagTone.accent),
       ),

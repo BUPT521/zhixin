@@ -98,6 +98,12 @@ class _ZhixinAppState extends State<ZhixinApp> {
   /// 联网开关：同意用户须知之后才打开，匿名上报与启动时的更新检查都看它。
   late final ValueNotifier<bool> _networkAllowed;
 
+  /// 换空间之后要在新首页上说的一句；登录成功与会话过期都经过这里。
+  ///
+  /// 换空间会连导航栈一起重建，提示不能靠旧页面的上下文显示，因此先放在应用
+  /// 根部，新的首页挂上之后读走一次。
+  String? _pendingAccountNotice;
+
   @override
   void initState() {
     super.initState();
@@ -322,6 +328,14 @@ class _ZhixinAppState extends State<ZhixinApp> {
                     : _networkAllowed,
                 onAgreeTerms: _onboardingStore == null ? null : _agreeToTerms,
                 updates: widget.updates,
+                onAccountNotice: (notice) {
+                  _pendingAccountNotice = notice.isEmpty ? null : notice;
+                },
+                onTakeAccountNotice: () {
+                  final notice = _pendingAccountNotice;
+                  _pendingAccountNotice = null;
+                  return notice ?? '';
+                },
                 // 完整引导只需要本地状态：先不等开库，第一帧就能显示登录页；
                 // 在首页补同意时首页本身要等数据，照常等。
                 waitForData: !showingOnboarding,

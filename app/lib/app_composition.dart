@@ -104,6 +104,7 @@ class AppComposition {
     this.serverClientFactory,
     this.ai,
     this.updates,
+    this.onAccountNotice,
   });
 
   /// 时间来源；为空时取系统时钟，测试传固定时钟让当天窗口不随运行时刻变化。
@@ -129,6 +130,12 @@ class AppComposition {
 
   /// 启动时已经建好的崩溃记录；为空时按当前数据目录新建。
   final CrashLog? crashLogOverride;
+
+  /// 换空间之后要在新首页上说一句的提示；应用根部保存它，新的首页读走一次。
+  ///
+  /// 登录成功的说明带着账号名，格式是 `signed_in:<账号名>`；会话过期是
+  /// `session_expired`。传空串表示清掉上一条。
+  final void Function(String notice)? onAccountNotice;
 
   /// 连服务端用的客户端；测试换成进程内的假服务端，为空时按地址直连。
   final ServerClient Function(String baseUrl)? serverClientFactory;
@@ -214,6 +221,9 @@ class AppComposition {
   SyncService? _cloudSync;
 
   AccountService get account => _accountService!;
+
+  /// 设备级偏好：服务地址与开发者模式。
+  DevicePreferencesStore get devicePreferences => _devicePreferences;
 
   /// 云端备份与按提交的增量同步；首屏装配完成之前为空。
   SyncService? get sync => _cloudSync;
@@ -653,30 +663,39 @@ class AppComposition {
                 syncScopeFor(session.userId, session.serverOrigin) == spaceId
           : null,
       onSignedIn: managesSpaces
-          ? (session, profile) => spaceCoordinator.changeSpace(
-              syncScopeFor(session.userId, session.serverOrigin),
-              adoptLocal: spaceId == AppSpaces.local,
-              label: profile == null || profile.displayLabel.isEmpty
-                  ? null
-                  : '${profile.displayLabel} · ${Uri.parse(session.serverOrigin).authority}',
-            )
+          ? (session, profile) async {
+              // 换空间会把整棵界面重建，登录成功的说明交给应用根部，新的首页
+              // 挂上之后显示一次。
+              onAccountNotice?.call('signed_in:${profile?.displayLabel ?? ''}');
+              await spaceCoordinator.changeSpace(
+                syncScopeFor(session.userId, session.serverOrigin),
+                adoptLocal: spaceId == AppSpaces.local,
+                label: profile == null || profile.displayLabel.isEmpty
+                    ? null
+                    : '${profile.displayLabel} · ${Uri.parse(session.serverOrigin).authority}',
+              );
+            }
           : null,
       onSignedOut: managesSpaces
-          ? (deleteSpace) => spaceCoordinator.changeSpace(
-              AppSpaces.local,
-              deleteCurrent: deleteSpace,
-            )
+          ? (deleteSpace) async {
+              // 手动退出之后首页不该再提示“登录已失效”，清掉上一次留下的提示。
+              onAccountNotice?.call('');
+              await spaceCoordinator.changeSpace(
+                AppSpaces.local,
+                deleteCurrent: deleteSpace,
+              );
+            }
           : null,
       onSessionExpired: managesSpaces
           ? () {
-              unawaited(
-                spaceCoordinator.changeSpace(AppSpaces.local).catchError((
-                  Object error,
-                  StackTrace stack,
-                ) {
+              unawaited(() async {
+                try {
+                  onAccountNotice?.call('session_expired');
+                  await spaceCoordinator.changeSpace(AppSpaces.local);
+                } catch (error, stack) {
                   crashLog.record(error, stack, kind: 'account_space_expired');
-                }),
-              );
+                }
+              }());
             }
           : null,
     );

@@ -111,7 +111,7 @@ void main() {
 
     // 从回答下方的提示进入账号页，登录后可以重答原问题。
     await tester.tap(find.widgetWithText(forui.FButton, '登录后使用模型'));
-    await waitFor(tester, find.text('账号与云同步'));
+    await waitFor(tester, find.text('还没有账号？注册'));
     expect(storedSecret, isNull);
 
     // 回到原来的讨论：仍然没有登录，恢复入口保持登录引导，不出现重新回答。
@@ -153,7 +153,7 @@ void main() {
 
     // 未登录时点入口进入账号页；关掉之后回到讨论，回答与问题都没有变化。
     await tester.tap(find.widgetWithText(forui.FButton, '登录后使用模型').first);
-    await waitFor(tester, find.text('账号与云同步'));
+    await waitFor(tester, find.text('还没有账号？注册'));
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await waitFor(tester, find.text('登录后使用模型'));
     expect(find.textContaining('本地规则回答', findRichText: true), findsOneWidget);

@@ -58,6 +58,8 @@ class AppScope extends StatefulWidget {
     this.onAgreeTerms,
     this.updates,
     this.waitForData = true,
+    this.onAccountNotice,
+    this.onTakeAccountNotice,
   });
 
   final Widget child;
@@ -98,6 +100,12 @@ class AppScope extends StatefulWidget {
   /// 装配，引导结束之后再把页面守到就绪状态上。
   final bool waitForData;
 
+  /// 换空间之后要在新首页上说一句的提示，由应用根部保存。
+  final void Function(String notice)? onAccountNotice;
+
+  /// 新首页读走提示；应用根部读后清空，同一句只说一次。
+  final String Function()? onTakeAccountNotice;
+
   /// 时间来源；为空时取系统时钟，测试传固定时钟让当天窗口不随运行时刻变化。
   final Clock? clock;
 
@@ -133,6 +141,7 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
     serverClientFactory: widget.serverClientFactory,
     ai: widget.ai,
     updates: widget.updates,
+    onAccountNotice: widget.onAccountNotice,
   );
 
   /// 空间切换与清空。
@@ -197,6 +206,9 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
       );
 
   AccountServices get accountServices => _composition.services.account;
+
+  /// 换空间之后的一次性提示：登录成功或会话过期，新的首页读走并显示一次。
+  String takeAccountNotice() => widget.onTakeAccountNotice?.call() ?? '';
 
   /// 外观在应用根部，页面读它当前的值，也通过它保存。
   ThemePreferenceController<ThemeMode> get themeMode => widget.themeMode;
