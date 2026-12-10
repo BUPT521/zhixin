@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import '../application/discussion_service.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
-import 'copy.dart';
 import 'haptics.dart';
 import 'markdown_text.dart';
 import 'theme.dart';
@@ -18,14 +17,16 @@ import 'zhixin_toast.dart';
 
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；
-/// - 助手回答：无外框直排正文，配轻量身份抬头、折叠引用区与快捷复制动作；
+/// - 助手回答：无外框直排正文，配一枚来源图标、折叠引用区与快捷复制动作；
 /// - 查找命中：整条消息外圈平滑亮起主色描边与浅底。
+///
+/// 回答不写角色名：同一条讨论里只有用户与搭子两种发声，抬头只留图标，
+/// 来源、停止与截断这些状态用标签说明。
 class DiscussionMessage extends StatelessWidget {
   const DiscussionMessage({
     super.key,
     required this.message,
     required this.imagePath,
-    this.footer,
     this.onOpenCitation,
     this.highlighted = false,
     this.searchActive = false,
@@ -34,9 +35,6 @@ class DiscussionMessage extends StatelessWidget {
   final ChatMessage message;
   final String Function(String) imagePath;
   final ValueChanged<Citation>? onOpenCitation;
-
-  /// 回答下方的补充操作，例如本地规则回答的配置与重新回答入口。
-  final Widget? footer;
 
   /// 讨论内查找的当前一处：整条消息带底色与描边，切到下一处后随之消失。
   final bool highlighted;
@@ -136,7 +134,6 @@ class DiscussionMessage extends StatelessWidget {
               onOpenCitation: onOpenCitation,
             ),
           ],
-          ?footer,
         ],
       );
     }
@@ -194,6 +191,8 @@ class _AssistantReply extends StatelessWidget {
         children: [
           Row(
             children: [
+              // 抬头只留一枚图标，角色已经由用户气泡与直排正文的位置分开；
+              // 来源、停止与截断这些需要说明的状态另起标签。
               Container(
                 width: 24,
                 height: 24,
@@ -209,23 +208,10 @@ class _AssistantReply extends StatelessWidget {
                   color: colors.primary,
                 ),
               ),
-              SizedBox(width: theme.space.xs + 2),
-              Expanded(
-                child: Wrap(
-                  spacing: theme.space.sm,
-                  runSpacing: theme.space.xs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      '知新$buddyName',
-                      style: theme.text.labelLarge.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    if (status != null) StatusTag(status!, tone: statusTone),
-                  ],
-                ),
-              ),
+              if (status != null) ...[
+                SizedBox(width: theme.space.sm),
+                Flexible(child: StatusTag(status!, tone: statusTone)),
+              ],
             ],
           ),
           SizedBox(height: theme.space.sm),

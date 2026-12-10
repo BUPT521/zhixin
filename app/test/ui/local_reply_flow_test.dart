@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/discussion_chat.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/telemetry.dart';
@@ -96,11 +97,19 @@ void main() {
     await waitFor(tester, find.text('本地规则'));
     await clearToasts(tester);
 
-    // 本地回答针对刚输入的问题给步骤，卡片标明来源并给出登录入口。
+    // 本地回答针对刚输入的问题给步骤；来源说明与登录入口在回答下方的一条
+    // 提示里，回答本身只留标签，不再在正文里另摆按钮。
     expect(find.textContaining('已知量和要求的量', findRichText: true), findsWidgets);
     expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.widgetWithText(forui.FButton, '登录后使用模型'),
+        matching: find.byType(InlineNotice),
+      ),
+      findsOneWidget,
+    );
 
-    // 从回答卡片进入账号页，登录后可以重答原问题。
+    // 从回答下方的提示进入账号页，登录后可以重答原问题。
     await tester.tap(find.widgetWithText(forui.FButton, '登录后使用模型'));
     await waitFor(tester, find.text('账号与云同步'));
     expect(storedSecret, isNull);

@@ -259,54 +259,98 @@ class _DiscussionChatState extends State<DiscussionChat> {
   String _imagePath(String stored) =>
       AppScope.of(context).paths.resolveImage(stored);
 
-  Widget? _localFooter(int index) {
+  /// 最后一条回答的收尾说明与恢复入口。
+  ///
+  /// 回答本身只留来源标签：失败、截断、停止与本地规则回答要说明的事放在回答
+  /// 下方同一条提示里，和学习页的帮助卡一样，说明与入口都只有一处。重新打开
+  /// 讨论时按保存下来的状态写同一条说明，刷新前后看到的是同一处。
+  BuddyNoticeEntry? _replyNotice() {
     final messages = _controller.messages;
-    if (index != messages.length - 1) return null;
-    final message = messages[index];
-    if (message.role != MessageRole.assistant) return null;
-    final payload = message.payload;
+    final last = messages.isEmpty ? null : messages.last;
+    final assistant = last?.role == MessageRole.assistant ? last : null;
+    final payload = assistant?.payload;
     final fromModel = payload?.fromModel == true;
     final unfinished =
-        message.interrupted || message.truncated || message.stopped;
-    if (fromModel && !unfinished) return null;
-
+        assistant != null &&
+        (assistant.stopped || assistant.interrupted || assistant.truncated);
     final failed = payload?.modelFailed == true;
-    final label = failed || unfinished ? '重试这次回答' : '用模型重新回答';
-    final saved = savedAnswerStatus(message);
-    final failureNotice = failed ? savedAnswerNoticeText(saved) : null;
-    final loginRequired =
-        saved.failure == LlmFailure.notConfigured ||
-        saved.notices.contains(Notice.modelNotConfigured);
+    final saved = assistant == null
+        ? const SavedAnswerStatus()
+        : savedAnswerStatus(assistant);
+    final recovery =
+        assistant != null &&
+        (!fromModel || unfinished) &&
+        !_controller.reply.streaming;
+
+    final failure = _controller.failure;
+    if (failure != null) {
+      return BuddyNoticeEntry(
+        message: failure,
+        failed: true,
+        actions: [
+          if (_controller.readFailed && !_controller.reply.streaming)
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              size: forui.FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => _controller.retryRead(context),
+              prefix: const Icon(FLucideIcons.refreshCw),
+              child: const Text('重试'),
+            ),
+          if (_controller.retryableNotice && !_controller.reply.streaming)
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => _controller.retry(context),
+              prefix: const Icon(FLucideIcons.refreshCw),
+              child: const Text('重试这次回答'),
+            ),
+        ],
+      );
+    }
+
+    final notice =
+        _controller.result ??
+        (recovery
+            ? savedAnswerNoticeText(saved, keptPartial: fromModel)
+            : null);
+    if (notice == null) return null;
+    return BuddyNoticeEntry(
+      message: notice,
+      failed: false,
+      actions: [
+        if (recovery)
+          _recoveryButtons(
+            label: failed || unfinished ? '重试这次回答' : '用模型重新回答',
+            saved: saved,
+          ),
+      ],
+    );
+  }
+
+  /// 本地规则回答与没写完的回答下方的恢复入口；按钮与失败类型都由保存的
+  /// 状态给出，重新打开讨论之后仍然有效。
+  Widget _recoveryButtons({
+    required String label,
+    required SavedAnswerStatus saved,
+  }) {
     final purchasePoints =
         saved.failure == LlmFailure.quotaExhausted &&
             (saved.quotaReason == QuotaExhaustedReason.account ||
                 saved.quotaReason == QuotaExhaustedReason.points)
         ? () => openAccount(context)
         : null;
-    final theme = context.zhixin;
-
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (failureNotice != null &&
-              failureNotice != (_controller.failure ?? _controller.result))
-            Padding(
-              padding: EdgeInsets.only(bottom: theme.space.tight),
-              child: Text(failureNotice, style: theme.text.bodySmall),
-            ),
-          ModelRecoveryButtons(
-            signedIn: _controller.configured,
-            loginRequired: loginRequired,
-            primaryLabel: label,
-            onPrimary: () => _controller.retry(context),
-            onSignIn: () => _controller.openModelAccount(context),
-            onPurchasePoints: purchasePoints,
-            enabled: !(_controller.reply.sending || _controller.reply.retrying),
-          ),
-        ],
-      ),
+    final loginRequired =
+        saved.failure == LlmFailure.notConfigured ||
+        saved.notices.contains(Notice.modelNotConfigured);
+    return ModelRecoveryButtons(
+      signedIn: _controller.configured,
+      loginRequired: loginRequired,
+      primaryLabel: label,
+      onPrimary: () => _controller.retry(context),
+      onSignIn: () => _controller.openModelAccount(context),
+      onPurchasePoints: purchasePoints,
+      enabled: !(_controller.reply.sending || _controller.reply.retrying),
     );
   }
 
@@ -498,45 +542,14 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   List<BuddyTimelineEntry> get entries {
-    final messages = _c.messages;
+    final notice = _state._replyNotice();
     return [
-      for (var index = 0; index < messages.length; index++)
-        BuddyMessageEntry(
-          message: messages[index],
-          footer: _state._localFooter(index),
-        ),
+      for (final message in _c.messages) BuddyMessageEntry(message: message),
       if (_c.reply.streaming) BuddyStreamingEntry(_c.reply.text),
       for (final item in _c.memoryItems) BuddyMemoryEntry(item),
       for (final suggestion in _c.pending) BuddySuggestionEntry(suggestion),
       if (_c.changes.isNotEmpty) BuddyChangesEntry(_c.changes),
-      if (_c.failure != null)
-        BuddyNoticeEntry(
-          message: _c.failure!,
-          failed: true,
-          actions: [
-            if (_c.readFailed && !_c.reply.streaming)
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => _c.retryRead(_state.context),
-                prefix: const Icon(FLucideIcons.refreshCw),
-                child: const Text('重试'),
-              ),
-            if (_c.retryableNotice && !_c.reply.streaming)
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _c.reply.retrying
-                    ? null
-                    : () => _c.retry(_state.context),
-                prefix: const Icon(FLucideIcons.refreshCw),
-                child: const Text('重试这次回答'),
-              ),
-          ],
-        ),
-      if (_c.result != null)
-        BuddyNoticeEntry(message: _c.result!, failed: false),
+      ?notice,
     ];
   }
 

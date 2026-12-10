@@ -27,12 +27,9 @@ sealed class BuddyTimelineEntry {
 
 /// 一条讨论消息。
 class BuddyMessageEntry extends BuddyTimelineEntry {
-  const BuddyMessageEntry({required this.message, this.footer});
+  const BuddyMessageEntry({required this.message});
 
   final ChatMessage message;
-
-  /// 回答下方的恢复入口，例如配置模型或重新回答。
-  final Widget? footer;
 }
 
 /// 正在生成的讨论回答。
@@ -240,13 +237,12 @@ class BuddyTimelineEntryView extends StatelessWidget {
   Widget build(BuildContext context) {
     final space = context.zhixin.space;
     return switch (entry) {
-      BuddyMessageEntry(:final message, :final footer) => Padding(
+      BuddyMessageEntry(:final message) => Padding(
         padding: EdgeInsets.symmetric(horizontal: space.page),
         child: DiscussionMessage(
           key: adapter.messageKey(message.id),
           message: message,
           imagePath: adapter.imagePath,
-          footer: footer,
           highlighted: adapter.isHighlighted(message.id),
           searchActive: adapter.revealAll,
           onOpenCitation: adapter.openCitation,
