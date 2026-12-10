@@ -186,8 +186,9 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
 
     expect(find.widgetWithText(DiscussionMessage, '本地规则'), findsOneWidget);
     expect(find.bySemanticsLabel('复制回答'), findsOneWidget);
-    // 角色名不再写在回答上方，抬头只留图标与来源标签。
+    // 角色名不再写在回答上方，抬头只留图标与来源标签；读屏仍听得出是谁说的。
     expect(find.text('知新搭子'), findsNothing);
+    expect(find.bySemanticsLabel('搭子的回答'), findsOneWidget);
   });
 
   testWidgets('停止生成的回答带标记，重新打开也能看出没写完', (tester) async {

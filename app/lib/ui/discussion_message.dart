@@ -192,20 +192,25 @@ class _AssistantReply extends StatelessWidget {
           Row(
             children: [
               // 抬头只留一枚图标，角色已经由用户气泡与直排正文的位置分开；
-              // 来源、停止与截断这些需要说明的状态另起标签。
-              Container(
-                width: 24,
-                height: 24,
-                decoration: ShapeDecoration(
-                  color: colors.primaryContainer.withValues(alpha: 0.75),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(8),
+              // 来源、停止与截断这些需要说明的状态另起标签。图标不写字，
+              // 读屏仍要听得出这是搭子的回答。
+              Semantics(
+                label: '搭子的回答',
+                container: true,
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: ShapeDecoration(
+                    color: colors.primaryContainer.withValues(alpha: 0.75),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
-                ),
-                child: Icon(
-                  FLucideIcons.bookOpenText,
-                  size: 13,
-                  color: colors.primary,
+                  child: Icon(
+                    FLucideIcons.bookOpenText,
+                    size: 13,
+                    color: colors.primary,
+                  ),
                 ),
               ),
               if (status != null) ...[
