@@ -35,7 +35,11 @@ class PageWidth extends StatelessWidget {
 const double _headerHorizontalMargin = 20.0;
 
 /// 悬浮液态玻璃按钮组与圆形返回按钮的统一尺寸高度。
-const double _pillHeight = ZhixinSpace.controlHeight;
+///
+/// 不取 [ZhixinSpace.controlHeight]：顶栏这枚胶囊里的切面高光、暗色轮廓与图标
+/// 居中都是按 44 调的，跟着表单控件一起长高之后，玻璃的明暗落在错误的位置、
+/// 图标也偏上，所以这里单独固定一档。
+const double _pillHeight = 44;
 
 /// 将内容区的垂直滚动折叠进度（0.0 = 位于顶部，1.0 = 已滚动收起）传递给
 /// [ZhixinHeader]，仅触发顶栏局部重绘，不重建页面内容。
@@ -613,6 +617,14 @@ class ZhixinHeaderButton extends StatelessWidget {
       prefix: prefix,
       onPress: onPressed,
       style: forui.FButtonStyleDelta.delta(
+        // 文字动作压回顶栏胶囊的 44，不跟表单控件一起长高：胶囊里的切面高光与
+        // 图标居中都是按 44 调的，按钮撑到 48 会把玻璃拉长、文字偏上。
+        contentStyle: const .delta(
+          constraints: BoxConstraints(
+            minWidth: _pillHeight,
+            minHeight: _pillHeight,
+          ),
+        ),
         decoration: .delta([
           .base(forui.DecorationDelta.value(ShapeDecoration(shape: pillShape))),
           .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
