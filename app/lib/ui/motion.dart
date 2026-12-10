@@ -1140,6 +1140,13 @@ class _TabSlideStackState extends State<TabSlideStack>
   /// 被缓存复用；每帧要几个像素由它按当下状态现算。
   late final double Function(int index) _dxAt = _dxAtForIndex;
 
+  /// 拖动时页位置的来源。
+  ///
+  /// 拖动不走 [_controller]：页位置每帧由 `setState` 改 [_dragPosition]，落位走弹簧时
+  /// 才把进度放进控制器。滑动层内部的 `AnimatedBuilder` 只听控制器，光靠它刷新在
+  /// 拖动期间会停在首帧，所以这一路要单独作为通知源。
+  final _DragTicks _dragTicks = _DragTicks();
+
   /// 每一栏上一帧用的层：只有选中、参与本次切换、背景采样与子节点变了才换新的，
   /// 位移交给层内部的 `AnimatedBuilder`。这样切栏动画每帧只重建四个只含一个
   /// `Transform` 的 builder，不会重建 `HeroMode`、`TickerMode` 那一串包裹层。
@@ -1247,6 +1254,8 @@ class _TabSlideStackState extends State<TabSlideStack>
     final next = _resist(_dragFrom - _dragDx / width - pending) + pending;
     if (next == _dragPosition) return;
     setState(() => _dragPosition = next);
+    // 页位置只存在状态里，控制器不动，位移要另外通知一次。
+    _dragTicks.tick();
   }
 
   void _onDragCancel() => _onDragEnd(DragEndDetails());
@@ -1346,6 +1355,7 @@ class _TabSlideStackState extends State<TabSlideStack>
   @override
   void dispose() {
     _controller.dispose();
+    _dragTicks.dispose();
     super.dispose();
   }
 
@@ -1375,7 +1385,7 @@ class _TabSlideStackState extends State<TabSlideStack>
         _slidingLayersWidth = width;
         _slidingLayersChildren = widget.children;
         return _slidingLayers = AnimatedBuilder(
-          animation: _controller,
+          animation: Listenable.merge([_controller, _dragTicks]),
           builder: (context, _) {
             final parentBackdropKey = BackdropGroup.of(context)?.backdropKey;
             final leaving = _leaving;
@@ -1452,6 +1462,7 @@ class _TabSlideStackState extends State<TabSlideStack>
         identical(cached.backdropKey, backdropKey) &&
         identical(cached.child, child) &&
         identical(cached.animation, _controller) &&
+        identical(cached.dragTicks, _dragTicks) &&
         identical(cached.dxAt, _dxAt)) {
       return cached;
     }
@@ -1461,6 +1472,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       index: i,
       backdropKey: backdropKey,
       animation: _controller,
+      dragTicks: _dragTicks,
       dxAt: _dxAt,
       child: child,
     );
@@ -1479,6 +1491,7 @@ class _TabLayer extends StatelessWidget {
     required this.index,
     required this.backdropKey,
     required this.animation,
+    required this.dragTicks,
     required this.dxAt,
     required this.child,
   });
@@ -1492,7 +1505,12 @@ class _TabLayer extends StatelessWidget {
   final int index;
 
   final BackdropKey backdropKey;
+
+  /// 落位与点选时逐帧推动位移的动画。
   final Animation<double> animation;
+
+  /// 拖动时页位置变化的通知源：拖动只改状态、不动 [animation]，要靠它再刷新一次。
+  final Listenable dragTicks;
 
   /// 本栏逐帧的水平位移，正数向右；由宿主按当下状态现算。
   final double Function(int index) dxAt;
@@ -1518,7 +1536,7 @@ class _TabLayer extends StatelessWidget {
           child: PrimaryScrollScope(
             active: active,
             child: AnimatedBuilder(
-              animation: animation,
+              animation: Listenable.merge([animation, dragTicks]),
               // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
               // 上面那一串包裹层都不随动画变化，放在 builder 的 child 里只建
               // 一次；每帧新建的只有一个 Transform。
@@ -1538,6 +1556,12 @@ class _TabLayer extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 拖动时页位置变化的通知源：拖动不走动画控制器，位移动画要另有一条通道才会逐帧
+/// 刷新。`_TabSlideStackState` 在每次页位置变化后调一次 [tick]。
+class _DragTicks extends ChangeNotifier {
+  void tick() => notifyListeners();
 }
 
 /// 协调点击当前已选中底栏标签页时的平滑回顶动作。

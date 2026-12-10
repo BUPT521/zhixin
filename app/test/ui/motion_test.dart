@@ -522,10 +522,13 @@ void main() {
     final gesture = await tester.startGesture(const Offset(600, 300));
     await gesture.moveBy(const Offset(-120, 0));
     await tester.pump();
+    // 位移要逐帧跟着手指走：拖动不走动画控制器，只靠 setState 改页位置，
+    // 位移如果不跟着这条通道刷新，第二帧之后就会停在第一次的位置上。
+    expect(_dxOf(tester, '第一栏'), closeTo(-120, 0.5));
     await gesture.moveBy(const Offset(-160, 0));
     await tester.pump();
     // 手指左移：第一栏跟着往左走，第二栏从右侧压过来，两栏始终首尾相接。
-    expect(_dxOf(tester, '第一栏'), lessThan(-100));
+    expect(_dxOf(tester, '第一栏'), closeTo(-280, 0.5));
     expect(_dxOf(tester, '第二栏') - _dxOf(tester, '第一栏'), closeTo(800, 0.5));
     // 还没松手，当前栏仍是第一栏，第二栏只是跟着手指露出来。
     expect(_shown(tester, '第一栏'), isTrue);

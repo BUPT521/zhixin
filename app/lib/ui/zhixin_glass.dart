@@ -925,6 +925,14 @@ class ZhixinGlassSurface {
   /// 着色器实例缓存，按最近使用淘汰。
   static final LinkedHashMap<_SurfaceShaderKey, FragmentShader> _shaders =
       LinkedHashMap();
+
+  /// 当前留存的实例数，供用例核对缓存没有按帧增长。
+  @visibleForTesting
+  static int get cachedShaderCount => _shaders.length;
+
+  /// 清空缓存，供用例从空状态开始核算档位。
+  @visibleForTesting
+  static void clearShaderCache() => _shaders.clear();
 }
 
 /// 切面着色器的缓存键：影响画面结果的每一项都在这里，其余地方不再判重。
