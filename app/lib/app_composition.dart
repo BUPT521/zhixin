@@ -225,6 +225,9 @@ class AppComposition {
   /// 设备级偏好：服务地址与开发者模式。
   DevicePreferencesStore get devicePreferences => _devicePreferences;
 
+  /// 当前实例的服务地址；只读设备文件，不依赖数据库与其余服务。
+  Future<String> serverBaseUrl() => _devicePreferences.serverBaseUrl();
+
   /// 云端备份与按提交的增量同步；首屏装配完成之前为空。
   SyncService? get sync => _cloudSync;
 

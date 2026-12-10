@@ -390,7 +390,7 @@ DELETE FROM feedback WHERE created_at < now() - interval '365 days';
 
 ## 用户须知与隐私政策
 
-`GET /legal/terms` 与 `GET /legal/privacy` 公开返回用户须知与隐私政策，不需要登录，也不进 `api/openapi.yaml` 的路由与鉴权中间件，直接挂在 `mux` 上，所以未知的 `/legal/*` 仍走兜底 404 的 problem+json。正文以 [docs/用户须知与隐私政策草稿.md](../docs/用户须知与隐私政策草稿.md) 为准，从它摘进 `internal/legal` 的 `terms.md` 与 `privacy.md` 并随二进制发布，运行时不读文件、没有配置项；改动正文时草稿与这两份文件一起改，客户端不再保存副本，标题、表格、列表与链接都原样保留（[ADR-0111](../docs/adr/0111-用户须知改由服务端提供.md)）。
+`GET /legal/terms` 与 `GET /legal/privacy` 公开返回用户须知与隐私政策，不需要登录，也不进 `api/openapi.yaml` 的路由与鉴权中间件，直接挂在 `mux` 上，所以未知的 `/legal/*` 仍走兜底 404 的 problem+json。正文以 [docs/用户须知与隐私政策草稿.md](../docs/用户须知与隐私政策草稿.md) 为准；`internal/legal` 的 `terms.md` 与 `privacy.md` 保存的是 2026-11-26 这一版应用内正文，内容与草稿一致、章节层级按应用内渲染保留（`## 一、`），随二进制发布，运行时不读文件、没有配置项；客户端不再保存副本。定稿时以草稿为准重写这两份文件，并同时提升客户端的 `kTermsVersion`（[ADR-0111](../docs/adr/0111-用户须知改由服务端提供.md)）。
 
 响应按 `Accept` 协商：带 `text/markdown` 时返回 `text/markdown; charset=utf-8` 与 Markdown 原文，客户端在应用内自己渲染；其余请求（浏览器通常发 `*/*`）返回 `text/html; charset=utf-8`，是一个完整的页面，带 `lang="zh-CN"`、字符集与视口声明、内联样式，不引用外部资源与脚本。两种格式都用 `httpx.Cacheable` 声明 `Cache-Control: public, max-age=600`，并带 `Vary: Accept`，因为同一路径按 `Accept` 返回两种内容，共享缓存要分开存放；正文只随版本变化，十分钟的缓存省掉客户端每次启动的往返。Markdown 由 `internal/legal` 转成 HTML，默认全部转义，只把标题、段落、列表、表格、引用、水平线与行内的加粗、代码、`http` 或 `https` 链接换成标签，其余写法按段落文字输出，链接协议不在 `http` 与 `https` 内时只保留显示文字，不生成 `a`。
 

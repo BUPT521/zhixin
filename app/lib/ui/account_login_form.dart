@@ -14,6 +14,7 @@ import '../app_scope.dart';
 import '../application/account_login_flow.dart';
 import '../application/account_service.dart';
 import '../domain/models/server_models.dart';
+import '../domain/rules/time_format.dart' show waitText;
 import 'failure_feedback.dart';
 import 'legal_links.dart';
 import 'theme.dart';
@@ -158,8 +159,13 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   /// 只在已经发过码时动作，正常的输入与提交不受影响；地址被改回原值时也不再恢复，
   /// 用户重新点一次“获取验证码”即可。
   void _onIdentifierChanged() {
-    if (_identifierError != null) {
-      setState(() => _identifierError = null);
+    final clearIdentifier = _identifierError != null;
+    final clearError = _error != null;
+    if (clearIdentifier || clearError) {
+      setState(() {
+        if (clearIdentifier) _identifierError = null;
+        if (clearError) _error = null;
+      });
     }
     if (!_codeSent || widget.identifier.text.trim() == _codeIdentifier) return;
     setState(_clearSentCode);
@@ -320,6 +326,21 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     _startCooldown(seconds);
   }
 
+  /// 服务端的问题落在某一栏时直接写回字段：验证码不对写验证码，邮箱已被注册写
+  /// 邮箱。这类问题改一下输入就能解决，不写诊断，也不占表单顶部那一条说明。
+  bool _applyFieldFailure(Object error, {required bool register}) {
+    if (error is! ServerProblem) return false;
+    switch (error.code) {
+      case 'invalid_code':
+        setState(() => _codeError = error.userMessage);
+        return true;
+      case 'identifier_taken' when register:
+        setState(() => _identifierError = error.userMessage);
+        return true;
+    }
+    return false;
+  }
+
   Future<void> _submit() async {
     if (_busy || _codeBusy) return;
     final register = _register;
@@ -363,7 +384,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           case AccountInputRejected(:final message):
             setState(() => _error = message);
           case AccountLoginFailed(:final error, :final stack):
-            setState(() => _error = _describe(error, stack, register: false));
+            if (!_applyFieldFailure(error, register: false)) {
+              setState(() => _error = _describe(error, stack, register: false));
+            }
         }
       } on FormatException catch (error) {
         if (!mounted) return;
@@ -432,7 +455,11 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         case AccountInputRejected(:final message):
           setState(() => _error = message);
         case AccountLoginFailed(:final error, :final stack):
-          setState(() => _error = _describe(error, stack, register: register));
+          if (!_applyFieldFailure(error, register: register)) {
+            setState(
+              () => _error = _describe(error, stack, register: register),
+            );
+          }
       }
     } on FormatException catch (error) {
       if (!mounted) return;
@@ -460,7 +487,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   /// “重新发送（Ns）”；主按钮的文字不随发码状态变化。
   String get _codeButtonLabel {
     final verb = _codeSent ? '重新发送' : '获取验证码';
-    return _cooldownLeft > 0 ? '$verb（${_cooldownLeft}s）' : verb;
+    return _cooldownLeft > 0 ? '$verb（${waitText(_cooldownLeft)}）' : verb;
   }
 
   @override
@@ -508,8 +535,11 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 control: .managed(
                   controller: _code,
                   onChange: (_) {
-                    if (_codeError != null) {
-                      setState(() => _codeError = null);
+                    if (_codeError != null || _error != null) {
+                      setState(() {
+                        _codeError = null;
+                        _error = null;
+                      });
                     }
                   },
                 ),
@@ -534,7 +564,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                     ),
                 enabled: !busy,
                 onSubmit: (_) =>
-                    register ? _confirmationFocus.requestFocus() : _submit(),
+                    register ? _passwordFocus.requestFocus() : _submit(),
               ),
             ),
             Align(
@@ -568,8 +598,11 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 textInputAction: register ? .next : .done,
                 enabled: !busy,
                 onChanged: (_) {
-                  if (_passwordError != null) {
-                    setState(() => _passwordError = null);
+                  if (_passwordError != null || _error != null) {
+                    setState(() {
+                      _passwordError = null;
+                      _error = null;
+                    });
                   }
                 },
                 onSubmitted: (_) =>
@@ -590,8 +623,11 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 prefixIcon: FLucideIcons.lockKeyhole,
                 enabled: !busy,
                 onChanged: (_) {
-                  if (_confirmationError != null) {
-                    setState(() => _confirmationError = null);
+                  if (_confirmationError != null || _error != null) {
+                    setState(() {
+                      _confirmationError = null;
+                      _error = null;
+                    });
                   }
                 },
                 onSubmitted: (_) => _submit(),

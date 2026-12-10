@@ -88,10 +88,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
       _source = injected;
     } else {
       final service = LegalDocumentService(
-        serverBaseUrl: AppScope.of(context)
-            .accountServices
-            .account
-            .serverBaseUrl,
+        serverBaseUrl: AppScope.of(context).serverBaseUrl,
       );
       _source = service;
       _ownsSource = true;

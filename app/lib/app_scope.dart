@@ -15,6 +15,7 @@ import 'application/prefetch_service.dart';
 import 'application/repository_integrity.dart';
 import 'application/service_runtime.dart';
 import 'application/update_check_service.dart';
+import 'data/cloud/device_preferences_store.dart';
 import 'data/cloud/server_client.dart' show ServerClient;
 import 'data/db/database_gate.dart';
 import 'data/db/guarded_database.dart';
@@ -206,6 +207,17 @@ class AppScopeState extends State<AppScope> with WidgetsBindingObserver {
       );
 
   AccountServices get accountServices => _composition.services.account;
+
+  /// 当前实例的服务地址；只读设备文件，不依赖账号服务与数据库，首屏装配完成
+  /// 之前也能读，同意对话框里打开的两份文件用它拼地址。
+  Future<String> serverBaseUrl() async {
+    final spaces = widget.spaces;
+    if (spaces != null) {
+      return DevicePreferencesStore(filesDir: spaces.device.filesDir)
+          .serverBaseUrl();
+    }
+    return _composition.serverBaseUrl();
+  }
 
   /// 换空间之后的一次性提示：登录成功或会话过期，新的首页读走并显示一次。
   String takeAccountNotice() => widget.onTakeAccountNotice?.call() ?? '';

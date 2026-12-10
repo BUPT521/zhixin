@@ -104,14 +104,18 @@ extension _AccountSections on _AccountPageState {
     // 同意状态没有写进设备文件时（本机模式）不提供登录入口：登录会把内容发到
     // 服务端，先要把用户须知与隐私政策同意回来。
     if (!NetworkAllowedScope.of(context)) return _localModeOnly(context);
+    // 页头已经是“登录”或“找回密码”，这里不再放一条同名节标题，只留一句说明。
     return [
-      SectionHeading(
-        title: _showReset ? '找回密码' : '登录',
-        first: _notice == null,
-        subtitle: _showReset
+      if (_notice != null) SizedBox(height: theme.space.md),
+      Text(
+        _showReset
             ? '向已经登记的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
             : '登录之后可以上传整库备份、在多台设备之间同步，并使用知新服务的模型额度。',
+        style: theme.text.bodySmall.copyWith(
+          color: theme.colors.onSurfaceVariant,
+        ),
       ),
+      SizedBox(height: theme.space.sm),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
@@ -317,11 +321,14 @@ extension _AccountSections on _AccountPageState {
   List<Widget> _localModeOnly(BuildContext context) {
     final theme = context.zhixin;
     return [
-      SectionHeading(
-        title: '登录',
-        first: _notice == null,
-        subtitle: '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
+      if (_notice != null) SizedBox(height: theme.space.md),
+      Text(
+        '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
+        style: theme.text.bodySmall.copyWith(
+          color: theme.colors.onSurfaceVariant,
+        ),
       ),
+      SizedBox(height: theme.space.sm),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
