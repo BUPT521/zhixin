@@ -146,7 +146,7 @@ void main() {
     await waitFor(tester, find.text('本地规则'));
 
     // 用户消息已经落库；没有登录时模型调用发不出去，恢复入口只有登录。
-    // 提示条与最后一条回答下方各有入口，两者都是 Forui 的按钮。
+    // 入口在回答下方的那一条提示里，按钮仍是 Forui 的按钮。
     await waitFor(tester, find.widgetWithText(forui.FButton, '登录后使用模型'));
     expect(find.widgetWithText(forui.FButton, '用模型重新回答'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '重试这次回答'), findsNothing);
