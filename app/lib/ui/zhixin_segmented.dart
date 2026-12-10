@@ -32,6 +32,10 @@ class ZhixinSegmented<T> extends StatefulWidget {
   static const _iconSize = 16.0;
   static const _iconSpacing = 6.0;
 
+  /// 图标相对文字的竖向补偿：两者外框都居中，但中文的字面重心在字框里偏
+  /// 下约 1，图标按外框居中就显得偏上。这里把图标下移一档，墨迹中心才对得齐。
+  static const _iconBaselineShift = 1.0;
+
   /// 等分一项时扣掉的横向内边距：左右各 10。窄屏上四个中文页签能等分排下，
   /// 不因为两三个像素的余量退回滚动排布。
   static const _slotInsets = 20.0;
@@ -310,7 +314,14 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (segment.icon != null) ...[
-            Icon(segment.icon, size: ZhixinSegmented._iconSize, color: fg),
+            Transform.translate(
+              offset: const Offset(0, ZhixinSegmented._iconBaselineShift),
+              child: Icon(
+                segment.icon,
+                size: ZhixinSegmented._iconSize,
+                color: fg,
+              ),
+            ),
             const SizedBox(width: ZhixinSegmented._iconSpacing),
           ],
           Flexible(

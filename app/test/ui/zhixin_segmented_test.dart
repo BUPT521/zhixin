@@ -351,6 +351,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('带图标的页签里，图标相对文字下沉一档，两者的墨迹中心对齐', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(20),
+              child: ZhixinSegmented<String>(
+                segments: const [
+                  ZhixinSegment(
+                    value: '记录',
+                    label: '学习记录',
+                    icon: FLucideIcons.history,
+                  ),
+                  ZhixinSegment(
+                    value: '材料',
+                    label: '材料',
+                    icon: FLucideIcons.bookOpen,
+                  ),
+                ],
+                selected: '记录',
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 外框都居中时，中文的字面重心偏下，图标看上去比文字高。图标单独下沉
+    // 一档，这里核对补偿确实加在了图标上，而不是被别处的约束吃掉。
+    final icon = tester.getRect(find.byIcon(FLucideIcons.history).first);
+    final label = tester.getRect(find.text('学习记录'));
+    expect(icon.center.dy, greaterThan(label.center.dy - 2));
+    final shift = find.ancestor(
+      of: find.byIcon(FLucideIcons.history).first,
+      matching: find.byType(Transform),
+    );
+    expect(shift, findsWidgets);
+    final matrix = tester.widget<Transform>(shift.first).transform;
+    expect(matrix.getTranslation().y, closeTo(1, 0.01), reason: '图标下沉 1');
+    expect(icon.height, 16);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('下拉框与输入框、按钮同高，标签与说明另占高度', (tester) async {
     Future<void> pumpField(Widget child) => tester.pumpWidget(
       MaterialApp(
