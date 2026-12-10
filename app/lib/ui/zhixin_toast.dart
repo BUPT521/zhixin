@@ -294,7 +294,12 @@ const double _textToastInset = 16;
 ///
 /// Forui 默认的上下内边距是 14，纯文字提示 44 高，带按钮的会被按钮撑到 72，
 /// 同一页先后出现的两条提示一高一矮，所以这里只改上下内边距，左右配合胶囊曲率留白。
+/// 提示里的按钮不跟表单控件一起长高：提示的高度按一行文字与这条内边距算，
+/// 按钮跟着控件变成 48 会把胶囊撑到 52，与纯文字那条又对不齐。
 const double _actionToastInset = 2;
+
+/// 提示里操作按钮的最小可点区域；与提示自身的 48 高对齐。
+const double _toastActionHeight = 44;
 
 void _showGlassToast(
   BuildContext context, {
@@ -365,6 +370,12 @@ forui.FButtonStyleDelta _actionButtonStyle(BuildContext context) {
       .base(forui.DecorationDelta.value(ShapeDecoration(shape: pillShape))),
       .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
     ]),
+    contentStyle: const .delta(
+      constraints: BoxConstraints(
+        minWidth: _toastActionHeight,
+        minHeight: _toastActionHeight,
+      ),
+    ),
   );
 }
 

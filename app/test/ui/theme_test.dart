@@ -348,6 +348,8 @@ void main() {
     expect(zhixin.text.bodySmall.fontSize, 12);
     expect(zhixin.text.bodyMedium.fontSize, 14);
     expect(zhixin.text.bodyMedium.height, 1.5);
+    // 控件里的字比正文大一档，与 48 的控件高度按同一比例。
+    expect(zhixin.text.control.fontSize, 15);
     // 字重只有常规与强调两档：标题、标签与主标题都是强调，正文与二级页面
     // 标题是常规；中文不写字距，每一档都取 0。
     expect(zhixin.text.bodyMedium.fontWeight, FontWeight.w400);
@@ -371,6 +373,7 @@ void main() {
       zhixin.text.labelLarge,
       zhixin.text.labelMedium,
       zhixin.text.labelSmall,
+      zhixin.text.control,
     ]) {
       expect(style.letterSpacing, 0);
     }
@@ -413,16 +416,16 @@ void main() {
     );
     // Forui 的表单与列表按 body.sm 排正文，取的是同一份 bodyMedium 字号。
     expect(zhixinForuiTheme.typography.body.sm.fontSize, 14);
-    // 按钮标签只有强调字重，sm 的标签 12.5、其余尺寸 14；sm 的横向内边距 14、
-    // 纵向 8，内容区最小高度仍是触摸布局的 40。
+    // 按钮标签只有强调字重，sm 的标签 13、其余尺寸取控件文字的 15；sm 的横向
+    // 内边距 14、纵向 8，内容区最小高度仍是触摸布局的 40。
     for (final (size, fontSize, padding) in [
       (
         forui.FButtonSizeVariant.sm,
-        12.5,
+        13.0,
         const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       ),
-      (forui.FButtonSizeVariant.md, 14.0, null),
-      (forui.FButtonSizeVariant.lg, 14.0, null),
+      (forui.FButtonSizeVariant.md, 15.0, null),
+      (forui.FButtonSizeVariant.lg, 15.0, null),
     ]) {
       final style = zhixinForuiTheme.buttonStyles
           .resolve({forui.FButtonVariant.primary})
@@ -475,10 +478,8 @@ void main() {
       }) as OutlineInputBorder).borderSide.color,
       zhixin.colors.error,
     );
-    expect(
-      field.contentTextStyle.base.fontSize,
-      zhixin.text.bodyMedium.fontSize,
-    );
+    expect(field.contentTextStyle.base.fontSize, zhixin.text.control.fontSize);
+    expect(field.hintTextStyle.base.fontSize, zhixin.text.control.fontSize);
     // 输入框与按钮同高，三种尺寸都取这一档。
     for (final field in [
       zhixinForuiTheme.textFieldStyles.md,
@@ -487,7 +488,7 @@ void main() {
     ]) {
       expect(field.constraints.minHeight, ZhixinSpace.controlHeight);
     }
-    expect(ZhixinSpace.controlHeight, 44);
+    expect(ZhixinSpace.controlHeight, 48);
     // 列表项标题取 titleSmall，右侧箭头 16 用次要文字色。
     final tile = zhixinForuiTheme.tileStyles.primary;
     expect(

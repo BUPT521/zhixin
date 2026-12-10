@@ -1377,7 +1377,7 @@ void main() {
       of: find.byKey(const ValueKey('zhixin-header-back')),
       matching: find.byType(ZhixinLiquidGlass),
     );
-    expect(tester.getSize(backCircle), const Size(44, 44));
+    expect(tester.getSize(backCircle), const Size(48, 48));
 
     await tester.pumpWidget(buildHeader(highContrast: true));
     expect(glasses, findsNWidgets(2));

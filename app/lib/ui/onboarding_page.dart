@@ -561,7 +561,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         includeBottom: true,
       ),
       children: [
-        if (leading != null) ...[leading, SizedBox(height: theme.space.lg)],
+        if (leading != null) ...[leading, SizedBox(height: theme.space.md)],
         Text(title, style: theme.text.titleLarge),
         SizedBox(height: theme.space.sm),
         Text(
@@ -607,7 +607,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
             ),
           ),
         ),
-        SizedBox(height: theme.space.md),
+        SizedBox(height: theme.space.sm),
         // 登录的好处写在标题下面，这里只交代哪些功能要登录才能用，两段不重复；
         // 底色与卡片区分开，读起来是附注而不是第二张表单。只写一句：说明越短，
         // 这一步在常见手机上越不用滑动。

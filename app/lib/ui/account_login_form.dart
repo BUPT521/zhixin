@@ -386,7 +386,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               ),
             ],
           ),
-          SizedBox(height: theme.space.lg),
+          SizedBox(height: theme.space.md),
           forui.FTextField.email(
             control: .managed(controller: widget.identifier),
             label: const Text('邮箱'),
@@ -414,7 +414,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ExpandReveal(
             visible: !codeLogin,
             child: Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
+              padding: EdgeInsets.only(top: theme.space.sm),
               child: ZhixinPasswordField(
                 controller: _password,
                 focusNode: _passwordFocus,
@@ -433,7 +433,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ExpandReveal(
             visible: register,
             child: Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
+              padding: EdgeInsets.only(top: theme.space.sm),
               child: ZhixinPasswordField(
                 controller: _confirmation,
                 focusNode: _confirmationFocus,
@@ -451,7 +451,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ExpandReveal(
             visible: codeStep,
             child: Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
+              padding: EdgeInsets.only(top: theme.space.sm),
               child: forui.FTextField(
                 control: .managed(controller: _code),
                 focusNode: _codeFocus,
@@ -490,7 +490,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             SizedBox(height: theme.space.md),
             InlineNotice(message: error),
           ],
-          SizedBox(height: theme.space.lg),
+          SizedBox(height: theme.space.md),
           // 验证码登录还没发码时主按钮就是“发送验证码”：这一步只有一次请求，
           // 不必让用户先按一个禁用状态的“登录”。
           if (codeLogin && !_codeSent)

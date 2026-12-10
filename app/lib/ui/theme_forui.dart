@@ -177,10 +177,10 @@ final _pressFeedback = forui.FTappableStyleDelta.delta(
 );
 
 /// Forui 按钮的默认样式：圆角与其它控件同为 [ZhixinRadius.control]；标签只用
-/// 强调字重，`sm` 标签 12.5、其余尺寸取 `labelLarge` 的 14。带图标的按钮里图标
-/// 与标签之间的间隔按正文档收窄，内容高度不变；`sm` 的横向内边距 14、纵向 8。
-/// ghost 是文字按钮，图标与文字都用主色。内容区的最小尺寸沿用 Forui 触摸布局
-/// 的取值，可点区域不缩小。
+/// 强调字重，`sm` 标签 13、其余尺寸取 [ZhixinTextStyles.control] 的 15，与输入框
+/// 里的一行字同大。带图标的按钮里图标与标签之间的间隔按正文档收窄，内容高度
+/// 不变；`sm` 的横向内边距 14、纵向 8。ghost 是文字按钮，图标与文字都用主色。
+/// 内容区的最小尺寸沿用 Forui 触摸布局的取值，可点区域不缩小。
 forui.FButtonStyles _buttonStyles(
   forui.FColors colors,
   forui.FTypography typography,
@@ -205,7 +205,7 @@ forui.FButtonStyles _buttonStyles(
       contentStyle: content.copyWith(
         textStyle: forui.FVariants.all(
           content.textStyle.base.copyWith(
-            fontSize: small ? 12.5 : 14,
+            fontSize: small ? 13 : text.control.fontSize,
             fontWeight: text.labelLarge.fontWeight,
             color: color ?? content.textStyle.base.color,
           ),
@@ -374,10 +374,10 @@ forui.FTextFieldSizeStyles _textFieldStyles(
       IconThemeData(color: colors.mutedForeground, size: 16),
     ),
     contentTextStyle: forui.FVariants.all(
-      text.bodyMedium.copyWith(color: colors.foreground),
+      text.control.copyWith(color: colors.foreground),
     ),
     hintTextStyle: forui.FVariants.all(
-      text.bodyMedium.copyWith(color: colors.mutedForeground),
+      text.control.copyWith(color: colors.mutedForeground),
     ),
     counterTextStyle: forui.FVariants.all(
       text.bodySmall.copyWith(color: colors.mutedForeground),

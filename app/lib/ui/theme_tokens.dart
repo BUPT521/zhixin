@@ -179,6 +179,7 @@ class ZhixinTextStyles {
     required this.labelLarge,
     required this.labelMedium,
     required this.labelSmall,
+    required this.control,
     required this.figures,
   });
 
@@ -200,6 +201,10 @@ class ZhixinTextStyles {
   final TextStyle labelLarge;
   final TextStyle labelMedium;
   final TextStyle labelSmall;
+
+  /// 按钮与输入框里的文字：比正文大一档，与控件高度 [ZhixinSpace.controlHeight]
+  /// 按同一比例，输入框里的一行字与整块面看上去才是一体的。
+  final TextStyle control;
 }
 
 /// 页面需要的颜色角色；色值来自 [_Palette]，与 Material 的 `ColorScheme` 同名同值。
@@ -302,7 +307,10 @@ class ZhixinSpace {
   const ZhixinSpace();
 
   /// 按钮、输入框与选择框的内容区高度：三者同高，排在同一行时上下对齐。
-  static const double controlHeight = 44;
+  ///
+  /// 取 48 而不是更常见的 44，是因为控件里的文字比正文大一档（[ZhixinTextStyles.control]
+  /// 的 15），高度与字号按同一比例走，一块输入框或一枚按钮看上去才不空。
+  static const double controlHeight = 48;
 
   /// 页面左右边距的常量形式；主题之外的地方（底栏与标题栏的样式）也取这一档。
   /// [page] 与它是同一个取值。
@@ -510,6 +518,7 @@ ZhixinTextStyles _textStyles(_Palette palette) {
       letterSpacing: 0,
       weight: FontWeight.w400,
     ),
+    control: style(fontSize: 15, height: 1.4, letterSpacing: 0),
   );
 }
 
