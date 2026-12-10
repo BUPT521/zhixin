@@ -304,7 +304,7 @@ void main() {
 
   testWidgets('进入应用就在登录页上弹同意对话框', (tester) async {
     await openApp(tester);
-    expect(find.text('登录或注册'), findsOneWidget);
+    expect(find.text('登录'), findsWidgets);
     expect(find.byKey(const ValueKey('onboarding-step-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('onboarding-step-1')), findsOneWidget);
     expect(
@@ -393,13 +393,13 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await settle(tester);
-    expect(find.text('登录或注册'), findsOneWidget);
+    expect(find.text('登录'), findsWidgets);
   });
 
   testWidgets('底部上一步回到登录页，主操作仍然一步一页', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);
-    expect(find.text('登录或注册'), findsOneWidget);
+    expect(find.text('登录'), findsWidgets);
 
     await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
     await pumpUntil(tester, find.text('选择外观'));
@@ -413,7 +413,7 @@ void main() {
 
     await tester.tap(find.widgetWithText(forui.FButton, '上一步'));
     await settle(tester);
-    expect(find.text('登录或注册'), findsOneWidget, reason: '上一步回到登录页');
+    expect(find.text('登录'), findsWidgets, reason: '上一步回到登录页');
 
     await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
     await pumpUntil(tester, find.text('选择外观'));
@@ -431,13 +431,13 @@ void main() {
     }
 
     // 登录页往前划与“先在本机用”相同：松手翻到外观。
-    final loginDx = tester.getTopLeft(find.text('登录或注册')).dx;
+    final loginDx = tester.getTopLeft(find.text('登录').first).dx;
     final forward = await startSwipe(x: 320);
     await forward.moveBy(const Offset(-60, 0));
     await forward.moveBy(const Offset(-60, 0));
     await tester.pump();
     expect(
-      tester.getTopLeft(find.text('登录或注册')).dx,
+      tester.getTopLeft(find.text('登录').first).dx,
       lessThan(loginDx - 30),
       reason: '拖动途中当前这一步跟着手指走',
     );
@@ -460,9 +460,9 @@ void main() {
     );
     await back.moveBy(const Offset(120, 0));
     await back.up();
-    await pumpUntil(tester, find.text('登录或注册'));
+    await pumpUntil(tester, find.text('登录'));
     await settle(tester);
-    expect(find.text('登录或注册'), findsOneWidget, reason: '右划回到登录页');
+    expect(find.text('登录'), findsWidgets, reason: '右划回到登录页');
   });
 
   testWidgets('点步骤点可以直接到外观，也可以点回来', (tester) async {
@@ -481,7 +481,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('onboarding-step-0')));
     await settle(tester);
-    expect(find.text('登录或注册'), findsOneWidget, reason: '点回来');
+    expect(find.text('登录'), findsWidgets, reason: '点回来');
   });
 
   testWidgets('键盘弹出时底栏留在屏幕底边，滚动区在键盘上方结束', (tester) async {
@@ -682,7 +682,7 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await settle(tester);
-    expect(find.text('登录或注册'), findsOneWidget);
+    expect(find.text('登录'), findsWidgets);
 
     await enterCredentials(
       tester,
@@ -735,7 +735,7 @@ void main() {
     await waitReady(tester, scope!);
     await settle(tester);
 
-    expect(find.text('登录或注册'), findsNothing, reason: '重建之后不再退回登录页');
+    expect(find.text('登录'), findsNothing, reason: '重建之后不再退回登录页');
     expect(
       find.widgetWithText(forui.FButton, '登录'),
       findsNothing,
@@ -794,7 +794,7 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await settle(tester, rounds: 60);
-    expect(find.text('登录或注册'), findsOneWidget);
+    expect(find.text('登录'), findsWidgets);
     expect(find.text('找回密码'), findsNothing);
     expect(server.loginRequests, 0);
   });
@@ -900,7 +900,7 @@ void main() {
     testWidgets('登录页在 $size 上不需要滚动', (tester) async {
       await openApp(tester, size: size);
       await agreeInConsent(tester);
-      final position = Scrollable.of(tester.element(find.text('登录或注册')))
+      final position = Scrollable.of(tester.element(find.text('登录').first))
           .position;
       expect(
         position.maxScrollExtent,

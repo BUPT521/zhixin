@@ -140,7 +140,7 @@ void main() {
     // 预读在切栏动画之后开始，这里等到它读完。
     await settle(tester);
 
-    final signIn = find.text('登录或注册');
+    final signIn = find.text('登录');
     expect(signIn, findsOneWidget);
     await tester.tap(signIn);
     await tester.pump();

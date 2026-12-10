@@ -401,7 +401,7 @@ class _AccountCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   onPress: onSignIn,
                   prefix: const Icon(FLucideIcons.logIn),
-                  child: const Text('登录或注册'),
+                  child: const Text('登录'),
                 ),
               ),
             ] else ...[

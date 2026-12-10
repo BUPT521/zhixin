@@ -18,7 +18,7 @@ import 'zhixin_glass.dart';
 import 'zhixin_segmented.dart';
 import 'zhixin_toast.dart';
 
-/// 首次启动引导：登录或注册、选择外观两步。
+/// 首次启动引导：登录、选择外观两步。
 ///
 /// 用户须知与隐私政策不占一步：进入应用先在登录页上弹同意对话框，同意之前不
 /// 发出任何网络请求，匿名上报与更新检查等引导完成、同意之后才执行；同意之后
@@ -595,7 +595,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         alignment: Alignment.centerLeft,
         child: ZhixinMark(size: 44),
       ),
-      title: '登录或注册',
+      title: '登录',
       description: '登录之后可以使用知新服务的模型额度、云端备份与多设备同步。',
       children: [
         forui.FCard(

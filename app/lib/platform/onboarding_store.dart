@@ -10,7 +10,7 @@ import '../data/atomic_file.dart';
 /// 存下的版本比它旧，就在首页上弹一次同意对话框，同意之后再恢复联网功能。
 const int kTermsVersion = 1;
 
-/// 首次启动引导停在哪一步：登录或注册、选择外观。
+/// 首次启动引导停在哪一步：登录、选择外观。
 ///
 /// 用户须知的同意不是一步，点登录、注册或找回密码时用对话框询问。
 enum OnboardingStage { login, appearance }

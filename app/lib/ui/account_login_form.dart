@@ -156,7 +156,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   /// 输入框里的地址与发码时记下的地址不同：清掉提示、验证码与“已发送”状态。
   ///
   /// 只在已经发过码时动作，正常的输入与提交不受影响；地址被改回原值时也不再恢复，
-  /// 用户重新点一次“发送验证码”即可。
+  /// 用户重新点一次“获取验证码”即可。
   void _onIdentifierChanged() {
     if (_identifierError != null) {
       setState(() => _identifierError = null);
@@ -505,7 +505,14 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
               child: forui.FTextField(
-                control: .managed(controller: _code),
+                control: .managed(
+                  controller: _code,
+                  onChange: (_) {
+                    if (_codeError != null) {
+                      setState(() => _codeError = null);
+                    }
+                  },
+                ),
                 focusNode: _codeFocus,
                 keyboardType: TextInputType.number,
                 // 与找回密码那一份验证码输入框一致：系统可以从邮件里带出六位数字，

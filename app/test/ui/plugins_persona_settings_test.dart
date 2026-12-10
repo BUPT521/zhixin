@@ -190,7 +190,7 @@ void main() {
     final active = ValueNotifier<int>(3);
     addTearDown(active.dispose);
     await pumpPage(tester, MinePage(activeTab: active));
-    await waitFor(tester, find.text('登录或注册'));
+    await waitFor(tester, find.text('登录'));
 
     expect(find.text('未登录'), findsOneWidget);
     expect(find.text('学习记录只保存在这台设备'), findsOneWidget);
@@ -213,7 +213,7 @@ void main() {
       );
     }
 
-    await tester.tap(find.text('登录或注册'));
+    await tester.tap(find.text('登录'));
     // 账号页先放骨架，读完登录状态才排出登录卡与账号信息；未登录时标题就是“登录”。
     await waitFor(tester, find.text('忘记密码'));
     expect(find.text('登录'), findsWidgets);

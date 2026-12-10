@@ -318,7 +318,7 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     return [
       SectionHeading(
-        title: '登录或注册',
+        title: '登录',
         first: _notice == null,
         subtitle: '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
       ),

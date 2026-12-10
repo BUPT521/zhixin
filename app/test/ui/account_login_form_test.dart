@@ -375,6 +375,11 @@ void main() {
       await tester.enterText(find.byType(EditableText).at(0), email);
       await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
       await waitFor(tester, find.textContaining('验证码已经发到'));
+      expect(
+        find.textContaining('重新发送（'),
+        findsOneWidget,
+        reason: '发出验证码之后按服务端冷却时间禁用重发并显示还要等多久',
+      );
 
       final codeField = tester.widget<forui.FTextField>(
         find.widgetWithText(forui.FTextField, '邮件里的六位验证码'),
