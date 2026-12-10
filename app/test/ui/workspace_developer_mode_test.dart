@@ -12,6 +12,7 @@ import 'package:zhixin/ui/developer_page.dart';
 import 'package:zhixin/ui/model_api_keys_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_select.dart';
 
 import '../support/fake_server.dart';
 import 'workspace_support.dart';
@@ -143,7 +144,8 @@ void main() {
     await _waitUntil(tester, () => address.evaluate().isNotEmpty, rounds: 1000);
     expect(keys, findsOneWidget);
     expect(semantic, findsOneWidget);
-    expect(find.text('未启用'), findsOneWidget);
+    // 状态卡上也写一次索引是否启用，两处都写“未启用”。
+    expect(find.text('未启用'), findsNWidgets(2));
 
     // 改地址：先输错一次，就地说不可用，原地址不变。
     await tester.tap(address);
@@ -172,7 +174,17 @@ void main() {
       scrollable: _developerScrollable(),
     );
     expect(model, findsOneWidget);
-    expect(find.text('zhixin-chat'), findsOneWidget);
+    // 状态卡与模型名输入框各写一次当前模型。
+    expect(find.text('zhixin-chat'), findsNWidgets(2));
+
+    // 上下文上限是一列选项，填的值不在给出的几档里时单独补一档。
+    final window = find.byType(ZhixinSelect<int>);
+    await tester.scrollUntilVisible(
+      window,
+      200,
+      scrollable: _developerScrollable(),
+    );
+    expect(find.text('65536（默认）'), findsOneWidget);
 
     // 关闭开发者模式：确认之后回到设置页，入口收起，已保存的地址继续生效。
     final close = find.widgetWithText(GroupRow, '关闭开发者模式');
@@ -181,6 +193,8 @@ void main() {
       200,
       scrollable: _developerScrollable(),
     );
+    // 滚动停下来之后再点，带惯性时这一行还在标题栏底下，点不到。
+    await tester.pumpAndSettle();
     await tester.tap(close);
     await settle(tester);
     await tester.tap(find.widgetWithText(forui.FButton, '关闭'));
