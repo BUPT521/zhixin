@@ -15,7 +15,10 @@ import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/study_plan_page.dart';
+import 'package:zhixin/ui/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
+import 'package:zhixin/ui/zhixin_toast.dart';
 
 import 'workspace_support.dart';
 
@@ -290,6 +293,82 @@ void main() {
     await tester.tap(find.text('首页去重题目'));
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首页提问输入条固定悬在底栏上方，不随待办出现或滚动改变位置', (tester) async {
+    await openApp(tester, clock: () => DateTime(2026, 11, 10, 10));
+    final composerFinder = find.descendant(
+      of: find.byType(NowPage),
+      matching: find.byType(ComposerFrame),
+    );
+    final frame = tester.widget<ComposerFrame>(composerFinder);
+    expect(frame.glass, isTrue);
+
+    final initialComposer = tester.getRect(composerFinder);
+    final bottomBar = tester.getRect(find.byType(ZhixinBottomBar));
+    expect(initialComposer.bottom, lessThanOrEqualTo(bottomBar.top));
+
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(
+        title: '完成今日复习',
+        dueAt: DateTime(2026, 11, 12),
+        estMinutes: 20,
+      );
+      for (var i = 0; i < 4; i++) {
+        await scope!.testing.conversations.create(title: '历史讨论 $i');
+      }
+      scope!.dataVersion.value++;
+    });
+    await settle(tester);
+
+    expect(find.text('接下来'), findsOneWidget);
+    final populatedComposer = tester.getRect(composerFinder);
+    expect(populatedComposer.top, closeTo(initialComposer.top, 0.5));
+    expect(populatedComposer.bottom, closeTo(initialComposer.bottom, 0.5));
+
+    await tester.drag(
+      find.byKey(const PageStorageKey('now-scroll')),
+      const Offset(0, -180),
+    );
+    await settle(tester);
+    final scrolledComposer = tester.getRect(composerFinder);
+    expect(scrolledComposer.top, closeTo(initialComposer.top, 0.5));
+    expect(scrolledComposer.bottom, closeTo(initialComposer.bottom, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首页短提示避让底部输入条，切到其余栏目时回到仅避让底栏', (tester) async {
+    await openApp(tester);
+    final nowContext = tester.element(find.byType(NowPage));
+    showToast(nowContext, '首页底部提示');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final composer = tester.getRect(
+      find.descendant(
+        of: find.byType(NowPage),
+        matching: find.byType(ComposerFrame),
+      ),
+    );
+    final homeToast = tester.getRect(find.byType(forui.FToast));
+    expect(homeToast.bottom, lessThanOrEqualTo(composer.top + 0.5));
+
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+
+    await tester.tap(find.text('记录').last);
+    await settle(tester);
+    final recordsContext = tester.element(find.byType(RecordsPage));
+    showToast(recordsContext, '记录页底部提示');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final bar = tester.getRect(find.byType(ZhixinBottomBar));
+    final recordsToast = tester.getRect(find.byType(forui.FToast));
+    expect(recordsToast.bottom, lessThanOrEqualTo(bar.top + 0.5));
+    // 记录页没有首页底部输入条，提示不必抬到输入条上方那么高。
+    expect(recordsToast.bottom, greaterThan(composer.top));
     expect(tester.takeException(), isNull);
   });
 }

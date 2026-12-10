@@ -89,7 +89,7 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    await waitFor(tester, find.text('提出一个问题'));
+    await waitFor(tester, find.text('输入问题…'));
 
     await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
     await tester.pump();
@@ -138,7 +138,7 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    await waitFor(tester, find.text('提出一个问题'));
+    await waitFor(tester, find.text('输入问题…'));
 
     await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
     await tester.pump();

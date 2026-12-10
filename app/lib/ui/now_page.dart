@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -76,6 +77,9 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   /// 最近一次非空活动：活动清空时在收起动画期间保留旧内容，播完再移出树。
   NowActivity? _lastActivity;
 
+  /// 底部悬浮输入条的净高度，供滚动列表底边距同步让位。
+  final ValueNotifier<double> _composerClearance = ValueNotifier<double>(56.0);
+
   @override
   ValueListenable<int>? get tabActiveListenable => widget.activeTab;
 
@@ -96,7 +100,15 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     DiscussionActivity.generating.removeListener(_onGeneratingChanged);
     _input.dispose();
     _scroll.dispose();
+    _composerClearance.dispose();
     super.dispose();
+  }
+
+  void _updateComposerClearance(double height) {
+    if (!mounted) return;
+    if ((height - _composerClearance.value).abs() > 0.5) {
+      _composerClearance.value = height;
+    }
   }
 
   Stream<NowHome> _createStream() =>
@@ -227,18 +239,30 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
       primaryScrollController: _scroll,
       header: const ZhixinHeader(nested: false, title: Text('知新')),
       child: PageWidth(
-        child: LiveView<NowHome>(
-          stream: _stream,
-          onData: _onHome,
-          onError: _onHomeError,
-          builder: (context, home, loading) =>
-              _homeBody(context, theme, home, loading: loading),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: LiveView<NowHome>(
+                stream: _stream,
+                onData: _onHome,
+                onError: _onHomeError,
+                builder: (context, home, loading) =>
+                    _homeBody(context, theme, home, loading: loading),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _floatingComposer(context, theme),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  /// 一屏内容：当前活动在输入区之前，继续入口在最后。
+  /// 一屏内容：顶部展示当前活动与继续入口，输入条固定悬浮在底栏上方。
   ///
   /// 首读用与卡片同高的骨架占位，读完原位替换；读取失败时就地留下说明与
   /// 重试（ADR-0014）。
@@ -254,54 +278,21 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     final displayedActivity = showActivity ? activity : _lastActivity;
     final entries = home?.continueEntries ?? const <ContinueEntry>[];
     final sections = <WidgetBuilder>[
-      // 当前活动置于输入区之前，让开始按钮留在首屏；底部间距一并放进
-      // ExpandReveal，活动清空时卡片与间距同步平滑收起。
+      // 活动清空时卡片同步平滑收起，下方“继续上次”通过 first 标志接管首节间距。
       (_) => ExpandReveal(
         visible: showActivity,
         child: displayedActivity != null
-            ? Padding(
-                padding: EdgeInsets.only(bottom: theme.space.xl),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: _activitySections(theme, displayedActivity),
-                ),
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _activitySections(theme, displayedActivity),
               )
             : const SizedBox.shrink(),
       ),
       (_) => _pageInset(
         theme,
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '提出一个问题',
-              style: showActivity
-                  ? theme.text.titleMedium
-                  : theme.text.headlineSmall,
-            ),
-            SizedBox(height: theme.space.xs),
-            Text(
-              '可以直接输入文字，也可以添加题目照片。',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            SizedBox(height: theme.space.md),
-          ],
-        ),
-      ),
-      (_) => _pageInset(theme, _composer()),
-      (_) => _pageInset(
-        theme,
-        Padding(
-          padding: EdgeInsets.only(top: theme.space.sm),
-          child: _shortcuts(theme),
-        ),
-      ),
-      (_) => _pageInset(
-        theme,
         SectionHeading(
           title: '继续上次',
+          first: !showActivity,
           action: SectionLink(label: '查看记录', onPressed: widget.onOpenRecords),
         ),
       ),
@@ -311,17 +302,21 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        SliverPadding(
-          // 水平留白交给各节自己加：浮岛卡片比其余内容宽出一档，整页不能
-          // 再套一层统一的左右边距。
-          padding: theme.space
-              .scrollInsets(
-                context,
-                bottom: theme.space.page,
-                includeBottom: true,
-              )
-              .copyWith(left: 0, right: 0),
-          sliver: SliverMainAxisGroup(
+        ValueListenableBuilder<double>(
+          valueListenable: _composerClearance,
+          builder: (context, composerHeight, child) => SliverPadding(
+            // 水平留白交给各节自己加：浮岛卡片比其余内容宽出一档，整页不能
+            // 再套一层统一的左右边距；底部让出底栏与悬浮输入条的高度。
+            padding: theme.space
+                .scrollInsets(
+                  context,
+                  bottom: theme.space.page + composerHeight,
+                  includeBottom: true,
+                )
+                .copyWith(left: 0, right: 0),
+            sliver: child,
+          ),
+          child: SliverMainAxisGroup(
             slivers: [
               SliverList.builder(
                 key: const ValueKey('now-actions'),
@@ -334,10 +329,51 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
                 playOnInit: false,
                 child: _continueList(theme, entries, loading: loading),
               ),
+              SliverToBoxAdapter(
+                child: _pageInset(
+                  theme,
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.md),
+                    child: _shortcuts(theme),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  /// 悬浮在底栏上方的提问输入条：始终停在底部固定位置，键盘弹出时贴着键盘上沿升起。
+  Widget _floatingComposer(BuildContext context, ZhixinTheme theme) {
+    final media = MediaQuery.of(context);
+    final bottomInset = math.max(media.padding.bottom, theme.space.sm);
+    final safeBottom = media.viewPadding.bottom;
+    final extraAboveSafe = math.max(
+      0.0,
+      (media.viewInsets.bottom + bottomInset) -
+          math.max(safeBottom, media.viewInsets.bottom),
+    );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        theme.space.page,
+        0,
+        theme.space.page,
+        bottomInset,
+      ),
+      child: ValueListenableBuilder<int>(
+        valueListenable: widget.activeTab,
+        builder: (context, activeTab, child) => ZhixinToastClearance(
+          active: activeTab == widget.tabIndex,
+          ridesAboveKeyboard: true,
+          includesBottomPadding: false,
+          extraClearanceAboveSafe: extraAboveSafe,
+          onHeightChanged: _updateComposerClearance,
+          child: child!,
+        ),
+        child: _composer(),
+      ),
     );
   }
 
@@ -399,8 +435,9 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
     );
   }
 
-  /// 输入区与讨论页共用同一条输入条：外框、聚焦反馈与按钮位置都不再各写一份。
+  /// 输入区与讨论页共用同一条液态玻璃输入胶囊：外框与按钮位置不再各写一份。
   Widget _composer() => ComposerFrame(
+    glass: true,
     child: ComposerBar(
       controller: _input,
       hint: '输入问题…',

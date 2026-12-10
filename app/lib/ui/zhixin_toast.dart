@@ -90,7 +90,10 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
     _ToastClearanceEntry? best;
     for (final entry in _entries) {
       if (!entry.isCurrent) continue;
-      if (best == null || entry.order >= best.order) {
+      if (best == null ||
+          entry.clearanceAboveSafe > best.clearanceAboveSafe ||
+          (entry.clearanceAboveSafe == best.clearanceAboveSafe &&
+              entry.order >= best.order)) {
         best = entry;
       }
     }
@@ -140,6 +143,9 @@ class ZhixinToastClearance extends StatefulWidget {
     required this.child,
     this.gap = 12.0,
     this.ridesAboveKeyboard = false,
+    this.active = true,
+    this.includesBottomPadding = true,
+    this.extraClearanceAboveSafe = 0.0,
     this.onHeightChanged,
     super.key,
   });
@@ -147,11 +153,20 @@ class ZhixinToastClearance extends StatefulWidget {
   final Widget child;
   final double gap;
 
-  /// 控制层是否在键盘弹出时随内容区一起抬升到键盘上方；讨论输入条为真，
+  /// 控制层是否在键盘弹出时随内容区一起抬升到键盘上方；输入条为真，
   /// 停在键盘背后的首页底栏为假。
   final bool ridesAboveKeyboard;
 
-  /// 可选的高度变化回调，供外部（如讨论页列表留白）复用同一次布局测量。
+  /// 同一路由内存在多个常驻页签时，由外层标出当前是否处于前台。
+  final bool active;
+
+  /// 被测量的子树本身是否已经包含 `MediaQuery.padding.bottom`。
+  final bool includesBottomPadding;
+
+  /// 叠加在系统底部安全区与键盘之上的额外起点偏移（如底栏高度）。
+  final double extraClearanceAboveSafe;
+
+  /// 可选的高度变化回调，供外部（如列表留白）复用同一次布局测量。
   final ValueChanged<double>? onHeightChanged;
 
   @override
@@ -181,7 +196,7 @@ class _ZhixinToastClearanceState extends State<ZhixinToastClearance> {
         );
       }
     }
-    _isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    _isCurrent = widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
     _safeBottom = MediaQuery.paddingOf(context).bottom;
     _sync();
   }
@@ -196,6 +211,7 @@ class _ZhixinToastClearanceState extends State<ZhixinToastClearance> {
       }
       _entry = _host!.register(ridesAboveKeyboard: widget.ridesAboveKeyboard);
     }
+    _isCurrent = widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
     _sync();
   }
 
@@ -219,9 +235,14 @@ class _ZhixinToastClearanceState extends State<ZhixinToastClearance> {
     final entry = _entry;
     if (host == null || entry == null) return;
     final height = _lastHeight;
+    final baseHeight = height == null
+        ? 0.0
+        : widget.includesBottomPadding
+        ? math.max(0.0, height - _safeBottom)
+        : height;
     final clearance = height == null
         ? 0.0
-        : math.max(0.0, height - _safeBottom) + widget.gap;
+        : baseHeight + widget.extraClearanceAboveSafe + widget.gap;
     host.updateEntry(
       entry,
       isCurrent: _isCurrent,

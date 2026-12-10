@@ -10,6 +10,7 @@ import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
@@ -302,10 +303,13 @@ void main() {
     );
     expect(scroll.height, closeTo(page.height, 1));
     expect(
-      tester.getTopLeft(find.text('提出一个问题')).dy,
+      tester.getTopLeft(find.text('继续上次')).dy,
       greaterThanOrEqualTo(page.top + header.height),
     );
-    // 输入区的发送按钮落在滚动区域之内，没有被裁掉。
+    // 悬浮输入区与发送按钮贴在键盘上方，落在当前页面之内，没有被裁掉。
+    final composer = tester.getRect(find.byType(ComposerFrame));
+    expect(composer.top, greaterThanOrEqualTo(page.top + header.height));
+    expect(composer.bottom, lessThanOrEqualTo(page.bottom));
     final send = tester.getRect(find.bySemanticsLabel('发送'));
     expect(send.bottom, lessThanOrEqualTo(scroll.bottom));
     expect(tester.takeException(), isNull);
