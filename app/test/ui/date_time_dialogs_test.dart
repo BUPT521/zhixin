@@ -1,9 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/date_time_dialogs.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/zhixin_calendar.dart';
 
-/// 日期与时间选择改由 Material 的选择器承担；这里验证范围钳制、确认与取消。
+/// 日期与时间选择：Android 与桌面端日期走自研 iOS 风格紧凑日历，时间仍由
+/// Material 选择器承担；这里验证范围钳制、翻月与年月切换、确认与取消。
 void main() {
   testWidgets('日期选择限制范围，确认后返回本地日期', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 640));
@@ -22,9 +25,15 @@ void main() {
 
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
-    expect(find.byType(DatePickerDialog), findsOneWidget);
-    // 初始日期早于范围下界，打开时已经落到 12 日。
-    await tester.tap(find.text('12').last);
+    expect(find.byType(ZhixinDatePickerDialog), findsOneWidget);
+    expect(find.text('2026年11月12日'), findsOneWidget);
+
+    // 范围下界之前的日期不可点，点击后胶囊日期保持在 12 日。
+    await tester.tap(find.text('5'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026年11月12日'), findsOneWidget);
+
+    await tester.tap(find.text('12'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
@@ -32,11 +41,94 @@ void main() {
 
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('13').last);
+    await tester.tap(find.text('13'));
     await tester.pumpAndSettle();
+    expect(find.text('2026年11月13日'), findsOneWidget);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     expect(result, DateTime(2026, 11, 13));
+  });
+
+  testWidgets('日历支持翻月、年月快捷切换与取消返回空值', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var result = DateTime(2000, 1, 1);
+    DateTime? picked;
+    await tester.pumpWidget(
+      _host((context) async {
+        picked = await showZhixinDatePicker(
+          context: context,
+          initialDate: DateTime(2026, 11, 15),
+          firstDate: DateTime(2025, 1, 1),
+          lastDate: DateTime(2027, 12, 31),
+        );
+        result = picked ?? DateTime(1999, 1, 1);
+      }),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026年11月'), findsOneWidget);
+
+    // 翻到下个月。
+    await tester.tap(find.byTooltip('下个月'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026年12月'), findsOneWidget);
+
+    // 打开年月选择器并切到 2027 年 3 月。
+    await tester.tap(find.text('2026年12月'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2027年'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3月'));
+    await tester.pumpAndSettle();
+    expect(find.text('2027年3月'), findsOneWidget);
+
+    await tester.tap(find.text('20'));
+    await tester.pumpAndSettle();
+    expect(find.text('2027年3月20日'), findsOneWidget);
+
+    // 取消返回空值。
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(picked, isNull);
+    expect(result, DateTime(1999, 1, 1));
+  });
+
+  testWidgets('日历在深色外观与放大字号下不溢出', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    DateTime? result;
+    await tester.pumpWidget(
+      _host(
+        (context) async {
+          result = await showZhixinDatePicker(
+            context: context,
+            initialDate: DateTime(2026, 11, 15),
+            firstDate: DateTime(2026, 1, 1),
+            lastDate: DateTime(2027, 12, 31),
+          );
+        },
+        brightness: Brightness.dark,
+        textScale: 1.5,
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ZhixinDatePickerDialog), findsOneWidget);
+
+    await tester.tap(find.text('2026年11月'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1月'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('8'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+
+    expect(result, DateTime(2026, 1, 8));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('时间选择确认返回当前时刻，取消返回空值', (tester) async {
@@ -99,11 +191,28 @@ void main() {
   });
 }
 
-Widget _host(ValueChanged<BuildContext> open) => MaterialApp(
-  theme: zhixinTheme,
-  localizationsDelegates: const [...GlobalMaterialLocalizations.delegates],
+Widget _host(
+  ValueChanged<BuildContext> open, {
+  Brightness brightness = Brightness.light,
+  double textScale = 1.0,
+}) => MaterialApp(
+  theme: brightness == Brightness.light ? zhixinTheme : zhixinDarkTheme,
+  localizationsDelegates: const [
+    ...GlobalMaterialLocalizations.delegates,
+    forui.FLocalizations.delegate,
+  ],
   locale: const Locale('zh', 'CN'),
   supportedLocales: const [Locale('zh', 'CN')],
+  builder: (context, home) => MediaQuery(
+    data: MediaQuery.of(context)
+        .copyWith(textScaler: TextScaler.linear(textScale)),
+    child: forui.FTheme(
+      data: brightness == Brightness.light
+          ? zhixinForuiTheme
+          : zhixinDarkForuiTheme,
+      child: home!,
+    ),
+  ),
   home: Builder(
     builder: (context) => Scaffold(
       body: TextButton(onPressed: () => open(context), child: const Text('打开')),

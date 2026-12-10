@@ -86,7 +86,7 @@
 1. **毛玻璃顶栏与主 Tab 标题折叠**：四个主 Tab（现在、记录、安排、我的）采用自定义折叠顶栏，标题与二级页同一档（`20pt` 半粗 `w600`、`0` 字距），靠左呈现，随列表从顶栏下方穿底滚动时顶栏收成紧凑高度、标题移到居中并浮现毛玻璃紧凑标题栏；顶栏毛玻璃通过 `context.reduceTransparency` 决定是否退回实色，真实读取 iOS 系统“降低透明度”待 `D3-1` 补齐原生通道（当前状态记为待修）。
 2. **Context Menu 与 Swipe Actions**：为记录、材料、事项、目标列表行增加长按预览菜单（卡片微放大 + 背景模糊）及行内左右滑快捷动作（右滑继续作答/完成，左滑归属/删除）；长按预览的背景模糊同样依赖 `context.reduceTransparency`（当前状态记为待修，待 `D3-1` 补齐原生通道）。
 3. **共享元素转场**：拍题缩略图 → 裁剪/看图页、首页“继续上次”卡片 → 讨论/学习页、`材料标题` → 材料详情页；`ZhixinHero` 显式启用 `transitionOnUserGestures: true`，保证 iOS 边缘右滑返回时共享元素随手势连续还原而不是松手后瞬移回原位。
-4. **iOS 原生日期/时间选择器**：`date_time_dialogs.dart` 在 iOS 端分流使用滚轮面板（`CupertinoDatePicker`），面板内的“取消 / 确定”操作改用无水波纹的 `CupertinoButton`。
+4. **iOS 原生日期/时间选择器与紧凑日历**：`date_time_dialogs.dart` 在 iOS 端分流使用滚轮面板（`CupertinoDatePicker`），面板内的“取消 / 确定”操作改用无水波纹的 `CupertinoButton`；Android 与桌面端的日期选择则通过 `zhixin_calendar.dart` 的 `ZhixinDatePickerDialog` 提供与知新设计系统统一的紧凑日历对话框。
 5. **多段高度 Sheet（Detents）**：支持半屏/全屏两段吸附与跟手拖拽切换；打开面板时底层页面保持原尺寸，不跟随面板缩放（[ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)）。
 
 ---

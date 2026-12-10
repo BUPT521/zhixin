@@ -107,6 +107,9 @@ class AppScope extends StatefulWidget {
     return data!.state;
   }
 
+  static AppScopeState? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_AppScopeData>()?.state;
+
   @override
   State<AppScope> createState() => AppScopeState();
 }

@@ -4,15 +4,18 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+import '../app_scope.dart';
 import 'haptics.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_calendar.dart';
+import 'zhixin_dialog.dart';
 import 'zhixin_sheet.dart';
 
 /// 选择日期；范围与返回值都按天对齐，初始日期落进范围里再打开。
 ///
 /// iOS 端使用底部毛玻璃面板承载原生滚轮选择器（[CupertinoDatePicker]），
-/// Android 与桌面端继续使用 Material 日历对话框。
+/// Android 与桌面端使用统一外观的紧凑日历对话框（[ZhixinDatePickerDialog]）。
 Future<DateTime?> showZhixinDatePicker({
   required BuildContext context,
   required DateTime initialDate,
@@ -33,14 +36,15 @@ Future<DateTime?> showZhixinDatePicker({
       lastDate: last,
     );
   }
-  final picked = await showDatePicker(
+  final today = AppScope.maybeOf(context)?.timePolicy.now ?? DateTime.now();
+  final picked = await showZhixinDialog<DateTime>(
     context: context,
-    initialDate: selected,
-    firstDate: first,
-    lastDate: last,
-    helpText: '选择日期',
-    cancelText: '取消',
-    confirmText: '确定',
+    builder: (_) => ZhixinDatePickerDialog(
+      initialDate: selected,
+      firstDate: first,
+      lastDate: last,
+      today: today,
+    ),
   );
   return picked == null ? null : DateUtils.dateOnly(picked);
 }
