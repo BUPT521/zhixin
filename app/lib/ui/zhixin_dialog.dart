@@ -21,9 +21,10 @@ import 'zhixin_glass.dart';
 /// [barrierDismissible] 为假时点遮罩不关闭对话框，只留按钮这一个出口；同意
 /// 对话框用它，避免没读完就关掉。
 ///
-/// 遮罩只染色、不做背景模糊（[ZhixinGlass.dialogBarrierFilter]）：forui 默认的
-/// 遮罩每帧重建一次整屏模糊，关闭时与页面自己的工作挤在一起会掉帧。卡片的底色与
-/// 长按快捷菜单同取 [ZhixinGlass.dialogStyle] 的磨砂底面，模糊只补在卡片范围内。
+/// 遮罩的整屏模糊与长按快捷菜单同一档，按动画分成四档复用现成的滤镜
+/// （[ZhixinGlass.dialogBarrierFilter]）：forui 默认每帧新建一个整屏高斯核，
+/// 关闭时与页面自己的工作挤在一起会掉帧。卡片的底色与长按快捷菜单同取
+/// [ZhixinGlass.dialogStyle] 的磨砂底面，卡片自己不再补一次模糊。
 Future<T?> showZhixinDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,

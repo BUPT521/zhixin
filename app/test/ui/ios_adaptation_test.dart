@@ -1325,9 +1325,9 @@ void main() {
     expect(dialog.reduceTransparency, menu.reduceTransparency);
     expect(dialog.subtleShadow, menu.subtleShadow);
     expect(dialog.frosted, menu.frosted);
-    // 圆角按用途各取一档：长按卡片是卡片圆角，对话框是强调圆角。
+    // 两处只有一档圆角：长按卡片与对话框都取强调圆角。
     final radius = zhixinForuiTheme.extension<ZhixinTheme>().radius;
-    expect(menu.borderRadius, radius.card);
+    expect(menu.borderRadius, radius.feature);
     expect(dialog.borderRadius, radius.feature);
   });
 

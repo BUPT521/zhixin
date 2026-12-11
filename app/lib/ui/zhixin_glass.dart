@@ -214,19 +214,40 @@ class ZhixinGlass {
   static final Map<(bool, int), ImageFilter> _faceFilters = {};
   static final Map<int, ImageFilter> _blurFilters = {};
 
-  /// 对话框遮罩用的滤镜：只把背景压暗，不做背景模糊。
+  /// 对话框遮罩用的滤镜：整屏模糊与长按快捷菜单同一档，再按动画进度叠遮罩色。
   ///
-  /// forui 的默认遮罩是“整屏高斯模糊加染色”，而且滤镜按动画进度逐帧重建：打开与
-  /// 关闭的那 150 毫秒里每帧都要把整屏重新采样一遍，模糊核也每帧新算一个，遮罩
-  /// 下面又常有底栏这类自己做背板采样的玻璃，关闭时会掉帧。这里只保留染色，遮罩
-  /// 仍然随动画淡入淡出，成本降为一次全屏纯色合成。
+  /// 模糊只按进度在四档现成滤镜之间切换（[modalBarrierBlur]），不采用 forui 默认
+  /// 那种按进度新建高斯核的做法：关闭时遮罩、底栏与页面收尾挤在同一段 150 毫秒里，
+  /// 逐帧新算一个整屏核会掉帧。染色仍随动画连续变化，模糊只有四次量化，150 毫秒
+  /// 内看不出台阶。系统开启“减少透明度”时只染色，不做模糊。
   static ImageFilter dialogBarrierFilter(
     BuildContext context,
     double animation,
   ) {
     final barrier = forui.FTheme.of(context).colors.barrier;
     final color = Color.lerp(Colors.transparent, barrier, animation) ?? barrier;
-    return ColorFilter.mode(color, BlendMode.srcOver);
+    final tint = ColorFilter.mode(color, BlendMode.srcOver);
+    if (context.reduceTransparency) return tint;
+    return ImageFilter.compose(outer: modalBarrierBlur(animation), inner: tint);
+  }
+
+  /// 遮罩模糊的四档：从 0 按 [modalBackdropSigma] 的四分之一升到整档，停在
+  /// [modalBackdropFilter]。
+  ///
+  /// 与 [blurRamp] 同一做法，进出场那 150 毫秒里只在这四个滤镜之间切换，不新建
+  /// 高斯核；档位按 sigma 的两倍值进缓存，与面板层的档落在同一张表里。颜色矩阵与
+  /// 模糊可交换，所以四档只负责模糊，染色由调用方逐帧叠上去。动画从 0 起算，第一
+  /// 档就是 0，遮罩不会在刚出现的那一帧先糊一下再淡入。
+  static ImageFilter modalBarrierBlur(double animation) {
+    final p = animation.clamp(0.0, 1.0);
+    if (p >= 0.999) return modalBackdropFilter;
+    final bucket = (p * 4).round().clamp(0, 3);
+    final key = (modalBackdropSigma * bucket / 2).round();
+    return _blurFilters[key] ??= ImageFilter.blur(
+      sigmaX: key / 2,
+      sigmaY: key / 2,
+      tileMode: TileMode.clamp,
+    );
   }
 
   /// 控制层的面层滤镜：先按短边毛玻璃，再按 [faceTransfer] 换算颜色。
@@ -318,8 +339,8 @@ class ZhixinGlass {
   ///
   /// 两处的卡片都压在模态遮罩上，底色不是给正文垫的白纸，而是一层卡片色纱，让
   /// 标题、行与按钮在模糊背景上保持对比度；底色、描边、阴影与磨砂程度从这里取，
-  /// 免得各写一遍之后一份是实色、一份是渐变。圆角由调用方给：长按卡片取卡片
-  /// 圆角，对话框取强调圆角。
+  /// 免得各写一遍之后一份是实色、一份是渐变。圆角默认取强调圆角
+  /// [ZhixinRadius.feature]，两处只有这一档，长按卡片不再比对话框小一档。
   static ZhixinGlassDecoration frostedCard(
     BuildContext context, {
     BorderRadius? borderRadius,
@@ -330,33 +351,19 @@ class ZhixinGlass {
       solidBorderColor: theme.colors.outlineVariant,
       light: context.isLight,
       reduceTransparency: context.reduceTransparency,
-      borderRadius: borderRadius ?? theme.radius.card,
+      borderRadius: borderRadius ?? theme.radius.feature,
       subtleShadow: true,
       frosted: true,
     );
   }
 
-  /// 对话框卡片的背景模糊：只模糊卡片范围，雾度与长按菜单遮罩同为
-  /// [modalBackdropSigma]。
-  ///
-  /// [forui.FDialogStyle.backgroundFilter] 按动画进度调用这个函数；滤镜是现成的
-  /// 静态实例，进出场那 150 毫秒里不新建模糊核，采样范围也只有卡片本身，不是整屏。
-  static ImageFilter _dialogBackdropFilter(
-    BuildContext context,
-    double animation,
-  ) => modalBackdropFilter;
-
   /// 为 [forui.FDialog] 生成与长按快捷菜单一致的磨砂卡片样式。
   ///
-  /// 对话框的遮罩只压暗、不做背景模糊（见 [dialogBarrierFilter]），卡片自己要透出
-  /// 底色，就在卡片范围内补一次较轻的模糊。减少透明度时退回实色卡片，也不再补模糊。
+  /// 对话框的遮罩已经整屏模糊（见 [dialogBarrierFilter]），卡片只叠一层卡片色纱，
+  /// 不再自己补一次背景模糊；减少透明度时 [frostedCard] 退回实色卡片。
   static forui.FDialogStyleDelta dialogStyle(BuildContext context) {
-    final reduceTransparency = context.reduceTransparency;
     return forui.FDialogStyleDelta.delta(
-      decoration: forui.DecorationDelta.value(
-        frostedCard(context, borderRadius: context.zhixin.radius.feature),
-      ),
-      backgroundFilter: reduceTransparency ? null : _dialogBackdropFilter,
+      decoration: forui.DecorationDelta.value(frostedCard(context)),
     );
   }
 

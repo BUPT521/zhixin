@@ -6,11 +6,12 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 
-/// 对话框的遮罩与卡片底面：遮罩只压暗，模糊只补在卡片范围里。
+/// 对话框的遮罩与卡片底面：遮罩整屏模糊，卡片不再自己补一层模糊。
 ///
-/// forui 默认的遮罩按动画进度每帧新建一个“整屏高斯模糊 + 染色”的滤镜，关闭的
-/// 150 毫秒里逐帧重算，遮罩下面又常有自己做背板采样的玻璃，关闭时会掉帧。这里
-/// 核对遮罩仍是纯色滤镜，卡片的模糊只覆盖自己这一块，用的还是现成的静态滤镜。
+/// 遮罩的模糊与长按快捷菜单同一档，并且只从四档缓存里取；forui 默认的遮罩按动画
+/// 进度每帧新建一个“整屏高斯模糊 + 染色”的滤镜，关闭的 150 毫秒里逐帧重算，遮罩
+/// 下面又常有自己做背板采样的玻璃，关闭时会掉帧。卡片压在已经模糊的遮罩上，再补
+/// 一次模糊只是重复采样，所以卡片里不再有第二层模糊。
 void main() {
   Widget host({bool highContrast = false}) => MaterialApp(
     theme: zhixinTheme,
@@ -42,7 +43,34 @@ void main() {
     ),
   );
 
-  testWidgets('对话框遮罩只压暗，背景模糊只留在卡片内', (tester) async {
+  test('遮罩模糊按四档复用现成的滤镜', () {
+    expect(
+      identical(
+        ZhixinGlass.modalBarrierBlur(1),
+        ZhixinGlass.modalBackdropFilter,
+      ),
+      isTrue,
+      reason: '动画停稳时用的就是长按快捷菜单那一档模糊',
+    );
+    expect(
+      identical(
+        ZhixinGlass.modalBarrierBlur(0.3),
+        ZhixinGlass.modalBarrierBlur(0.3),
+      ),
+      isTrue,
+      reason: '同一档在两帧里取到同一个滤镜实例，不新建高斯核',
+    );
+    expect(
+      identical(
+        ZhixinGlass.modalBarrierBlur(0.5),
+        ZhixinGlass.modalBackdropFilter,
+      ),
+      isFalse,
+      reason: '进场途中停在四档里的前一档，不是整档',
+    );
+  });
+
+  testWidgets('对话框遮罩整屏模糊，卡片内不再有第二层模糊', (tester) async {
     await tester.pumpWidget(host());
 
     await tester.tap(find.text('打开对话框'));
@@ -50,27 +78,24 @@ void main() {
     await tester.pump(const Duration(milliseconds: 90));
 
     final dialog = find.byType(forui.FDialog);
-    // 卡片内的模糊：与长按快捷菜单遮罩共用同一个静态滤镜。
-    final cardFilters = tester.renderObjectList<RenderBackdropFilter>(
+    expect(
       find.descendant(of: dialog, matching: find.byType(BackdropFilter)),
+      findsNothing,
+      reason: '遮罩已经整屏模糊，卡片不再重复采样',
     );
-    expect(cardFilters, isNotEmpty, reason: '卡片要把背后的正文推开一层');
-    for (final filter in cardFilters) {
-      expect(filter.filterConfig.filter, same(ZhixinGlass.modalBackdropFilter));
-    }
 
-    // 遮罩在对话框之外，只染色，不做背景模糊。
-    final cardObjects = cardFilters.toSet();
+    // 遮罩在对话框之外，按动画进度取四档里的模糊。
     final barrierFilters = tester
         .renderObjectList<RenderBackdropFilter>(find.byType(BackdropFilter))
-        .where((filter) => !cardObjects.contains(filter))
         .toList();
-    expect(barrierFilters, isNotEmpty, reason: '遮罩应当把背景压暗');
+    expect(barrierFilters, isNotEmpty, reason: '遮罩要把背后的页面推开一层');
     for (final filter in barrierFilters) {
       expect(
-        filter.filterConfig.filter.toString().contains('blur'),
-        isFalse,
-        reason: '对话框的遮罩不应做背景模糊：${filter.filterConfig.filter}',
+        filter.filterConfig.filter.toString(),
+        contains('blur'),
+        reason:
+            '对话框的遮罩与长按菜单一致，应当做背景模糊：'
+            '${filter.filterConfig.filter}',
       );
     }
 
@@ -80,7 +105,7 @@ void main() {
     expect(find.text('清空全部记录'), findsNothing);
   });
 
-  testWidgets('减少透明度时对话框退回实色卡片，不再补背景模糊', (tester) async {
+  testWidgets('减少透明度时遮罩只染色，卡片退回实色', (tester) async {
     await tester.pumpWidget(host(highContrast: true));
 
     await tester.tap(find.text('打开对话框'));
@@ -93,6 +118,17 @@ void main() {
       findsNothing,
       reason: '实色卡片不需要再采样背后的页面',
     );
+    final barrierFilters = tester
+        .renderObjectList<RenderBackdropFilter>(find.byType(BackdropFilter))
+        .toList();
+    expect(barrierFilters, isNotEmpty, reason: '遮罩仍要把背景压暗');
+    for (final filter in barrierFilters) {
+      expect(
+        filter.filterConfig.filter.toString().contains('blur'),
+        isFalse,
+        reason: '减少透明度时不做背景模糊：${filter.filterConfig.filter}',
+      );
+    }
     final decorations = tester
         .widgetList<DecoratedBox>(
           find.descendant(of: dialog, matching: find.byType(DecoratedBox)),

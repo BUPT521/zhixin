@@ -560,7 +560,7 @@ class _ContextMenuCard extends StatelessWidget {
     final cardDecoration = ZhixinGlass.frostedCard(context);
 
     final borderShape = RoundedSuperellipseBorder(
-      borderRadius: theme.radius.card,
+      borderRadius: theme.radius.feature,
     );
     const splashFactory = NoSplash.splashFactory;
 
