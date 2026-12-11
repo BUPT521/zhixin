@@ -324,6 +324,50 @@ void main() {
     expect(glassRect.right, lessThanOrEqualTo(844 - 44 - space.md));
   });
 
+  testWidgets('底栏与槽位取任意高度的胶囊圆角，高于控件高度时两端仍是半圆', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+
+    final glass = tester.widget<ZhixinLiquidGlass>(
+      find.byType(ZhixinLiquidGlass),
+    );
+    final barHeight = tester.getSize(find.byType(ZhixinLiquidGlass)).height;
+    expect(glass.borderRadius, kCapsuleRadius, reason: '底栏两端要收成完整半圆');
+    expect(
+      barHeight,
+      greaterThan(ZhixinSpace.controlHeight),
+      reason: '底栏比 48 高的控件高一截，取控件圆角会在两侧各留一段直边',
+    );
+    expect(
+      glass.borderRadius.topLeft.x,
+      greaterThan(barHeight / 2),
+      reason: '圆角要大到由短边折半，高度变化时仍然是胶囊',
+    );
+  });
+
+  testWidgets('按下槽位不铺底色，底栏只保留选中胶囊随手指抬起', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('记录')),
+    );
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.byType(PressFeedback),
+      ),
+      findsNothing,
+      reason: '按下不换底色，浅色下图标底下不该先亮一下再消失',
+    );
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
   testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 80 并在 2.0x 下覆盖增高底栏', (
     tester,
   ) async {

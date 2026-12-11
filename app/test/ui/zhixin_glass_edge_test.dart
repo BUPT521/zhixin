@@ -186,4 +186,36 @@ void main() {
     );
     expect(hits, isEmpty, reason: '胶囊边上出现孤立亮点：$hits');
   });
+
+  test('圆角超过短边一半时按短边折半，底栏取 999 画出来就是胶囊', () async {
+    // 底栏净高 62：取控件圆角 24 时两侧各留一段直边，左侧仍是实心的圆角矩形；
+    // 取 999 时绘制按短边折半，与直接取半高 31 画出同一条轮廓。
+    const width = 120;
+    const height = 62;
+    Future<int Function(int, int)> paint(double radius) async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawRSuperellipse(
+        RSuperellipse.fromRectAndRadius(
+          const Rect.fromLTWH(0, 0, 120, 62),
+          Radius.circular(radius),
+        ),
+        Paint()..color = const Color(0xFF000000),
+      );
+      final image = await recorder.endRecording().toImage(width, height);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final alpha = data!.buffer.asUint8List();
+      image.dispose();
+      return (int x, int y) => alpha[(y * width + x) * 4 + 3];
+    }
+
+    final control = await paint(24);
+    final halfHeight = await paint(31);
+    final huge = await paint(999);
+
+    expect(control(8, 8), greaterThan(0), reason: '取 24 的圆角时左上角是实心的');
+    expect(halfHeight(8, 8), 0, reason: '取半高时左侧收成半圆');
+    expect(huge(8, 8), 0, reason: '取 999 时同样收成半圆');
+    expect(huge(2, 23), greaterThan(0), reason: '半圆里面仍然是实心的');
+    expect(huge(60, 1), greaterThan(0), reason: '上下边缘中部仍然贴着外框');
+  });
 }

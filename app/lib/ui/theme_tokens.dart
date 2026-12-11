@@ -389,10 +389,19 @@ class ZhixinSpace {
 /// 胶囊圆角：两端收成半圆，按控件高度取一半。
 ///
 /// 主题之外的地方（画布绘制、`const` 形状与默认参数）也取这一档，例如液态玻璃
-/// 的预热几何与查找框的日期胶囊。
+/// 的预热几何与查找框的日期胶囊。这一档只对 48 高以内的控件等于半圆；比控件更高
+/// 的容器（悬浮底栏）取 [kCapsuleRadius]。
 const BorderRadius kPillRadius = BorderRadius.all(
   Radius.circular(ZhixinSpace.controlHeight / 2),
 );
+
+/// 任意高度的胶囊圆角：取值远大于控件短边，绘制时按短边折半，两端因此总是完整
+/// 半圆。
+///
+/// 底栏比 48 高的控件高出一截，取 [kPillRadius] 会把它裁成圆角矩形：两侧各留一段
+/// 直边，看起来不再是胶囊。底栏自身、选中胶囊与槽位按下时的底色都取这一档，高度
+/// 随字号变化时仍然收成半圆。
+const BorderRadius kCapsuleRadius = BorderRadius.all(Radius.circular(999));
 
 /// 标签、控件、列表卡片与强调卡片的圆角。
 class ZhixinRadius {

@@ -157,7 +157,14 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
               maxWidth: ZhixinBottomBar._maxWidth,
               minHeight: ZhixinBottomBar._barMinHeight,
             ),
-            child: RepaintBoundary(child: ZhixinLiquidGlass(child: track)),
+            // 底栏比 48 高的控件高一截，圆角取任意高度的胶囊档，两侧才不会各留
+            // 一段直边。
+            child: RepaintBoundary(
+              child: ZhixinLiquidGlass(
+                borderRadius: kCapsuleRadius,
+                child: track,
+              ),
+            ),
           ),
         ),
       ),
@@ -283,7 +290,7 @@ class _LiquidPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = theme.radius.pill;
+    final radius = kCapsuleRadius;
     if (reduceTransparency) {
       return DecoratedBox(
         decoration: ShapeDecoration(
@@ -538,68 +545,62 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
           focused: _focusHighlight,
           style: forui.FFocusedOutlineStyle(
             color: theme.colors.onSurface,
-            borderRadius: theme.radius.pill,
+            borderRadius: kCapsuleRadius,
             width: 2,
             spacing: -2,
           ),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            // 按当前栏没有动作，不再给按下的样子；按别的栏时铺一层很浅的底色，
-            // 图标位置与大小都不动（滑动接手指时位置要稳），选中胶囊的浮起仍由
-            // 整条底栏负责。
-            child: PressFeedback.tint(
-              enabled: !widget.selected,
-              color: theme.colors.pressed,
-              borderRadius: theme.radius.pill,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                // 每帧只重建图标与文字这两个叶子：颜色要跟着胶囊连续插值，而这两个
-                // 组件本身就是取色的地方。列、固定高度、等比缩小与按下的微弹都放在
-                // 它们外面，随切栏动画逐帧重建的只有下面这两个组件。
-                child: AnimatedBuilder(
-                  animation: Listenable.merge([widget.position, _scale]),
-                  builder: (context, _) {
-                    final distance = (widget.position.value - widget.index)
-                        .abs()
-                        .clamp(0.0, 1.0);
-                    final focus = 1.0 - Curves.easeOut.transform(distance);
-                    final color =
-                        Color.lerp(
-                          widget.inactiveColor,
-                          widget.activeColor,
-                          focus,
-                        ) ??
-                        widget.inactiveColor;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        SizedBox(
-                          height: ZhixinBottomBar._iconSize,
-                          child: Transform.scale(
-                            scale: _scale.value,
-                            child: Icon(
-                              widget.item.icon,
-                              size: ZhixinBottomBar._iconSize,
-                              color: color,
-                            ),
+            // 按下不铺底色：底栏只保留选中胶囊随手指浮起这一种反馈，按别的栏时
+            // 图标位置与大小都不动（滑动接手指时位置要稳）。
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              // 每帧只重建图标与文字这两个叶子：颜色要跟着胶囊连续插值，而这两个
+              // 组件本身就是取色的地方。列、固定高度、等比缩小与按下的微弹都放在
+              // 它们外面，随切栏动画逐帧重建的只有下面这两个组件。
+              child: AnimatedBuilder(
+                animation: Listenable.merge([widget.position, _scale]),
+                builder: (context, _) {
+                  final distance = (widget.position.value - widget.index)
+                      .abs()
+                      .clamp(0.0, 1.0);
+                  final focus = 1.0 - Curves.easeOut.transform(distance);
+                  final color =
+                      Color.lerp(
+                        widget.inactiveColor,
+                        widget.activeColor,
+                        focus,
+                      ) ??
+                      widget.inactiveColor;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        height: ZhixinBottomBar._iconSize,
+                        child: Transform.scale(
+                          scale: _scale.value,
+                          child: Icon(
+                            widget.item.icon,
+                            size: ZhixinBottomBar._iconSize,
+                            color: color,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            widget.item.label,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: baseLabelStyle.copyWith(color: color),
-                          ),
+                      ),
+                      const SizedBox(height: 3),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          widget.item.label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: baseLabelStyle.copyWith(color: color),
                         ),
-                      ],
-                    );
-                  },
-                ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
