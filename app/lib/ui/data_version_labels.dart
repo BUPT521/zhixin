@@ -1,6 +1,7 @@
 part of 'data_version_page.dart';
 
-String _timeText(DateTime? time) => time == null ? '时间未知' : shortTime(time);
+/// 提交、冲突与恢复点的时间写法：没有时间时写“时间未知”，见 domain。
+String _timeText(DateTime? time) => timeText(time);
 
 String _actorLabel(String actor) => switch (actor) {
   'ai' => buddyName,
@@ -156,14 +157,7 @@ const Map<String, String> _fieldLabels = {
   'entry_kind': '记录类型',
   'seq': '序号',
   'role': '角色',
-  'weekday': '星期',
-  'start_time': '开始时间',
-  'end_time': '结束时间',
-  'location': '地点',
-  'start_at': '开始时间',
-  'end_at': '结束时间',
   'ended_at': '结束时间',
-  'locked': '已固定',
   'source': '来源',
   'plan_item_id': '学习事项',
   'study_plan_id': '学习计划',
@@ -186,12 +180,10 @@ const Map<String, String> _fieldLabels = {
   'search_terms': '检索线索',
   'reviewed_at': '确认保留时间',
   'server_seq': '云端序号',
-  'table_digests': '分表摘要',
   'head_commit_id': '当前提交',
 };
 
 const Set<String> _booleanFields = {
-  'locked',
   'independent',
   'delayed',
   'is_correct',

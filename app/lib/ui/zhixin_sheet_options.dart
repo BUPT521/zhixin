@@ -12,17 +12,24 @@ typedef GoalFilterChoice = ({String? goalId, bool unassigned});
 
 /// 抽屉标题右侧的“清除”：已经筛过时才由调用方摆出来，点一下收起面板并清掉
 /// 全部筛选条件。
+///
+/// 收起面板由按钮自己做，调用方只接 [onCleared]；两处筛选面板原先各写一层
+/// [Builder] 只为拿到面板内的 `context` 来 pop，现在不必再包。
 class ZhixinSheetClearButton extends StatelessWidget {
-  const ZhixinSheetClearButton({super.key, required this.onPressed});
+  const ZhixinSheetClearButton({super.key, required this.onCleared});
 
-  final VoidCallback onPressed;
+  /// 面板收起之后调用，清掉调用方手里的筛选条件。
+  final VoidCallback onCleared;
 
   @override
   Widget build(BuildContext context) => forui.FButton(
     variant: forui.FButtonVariant.ghost,
     size: forui.FButtonSizeVariant.sm,
     mainAxisSize: MainAxisSize.min,
-    onPress: onPressed,
+    onPress: () {
+      Navigator.of(context).pop();
+      onCleared();
+    },
     child: const Text('清除'),
   );
 }

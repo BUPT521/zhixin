@@ -91,10 +91,7 @@ Future<MaterialSelection?> showMaterialPicker(
     title: '《${material.title}》的${material.isDocx ? '哪一个片段' : '哪一页'}',
     subtitle: '选中之后打开这一处；材料本身不改动。',
     detents: const [0.6, 0.9],
-    builder: (context) => ListView(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.only(bottom: context.zhixin.space.lg),
+    builder: (context) => ZhixinSheetList(
       children: [
         GroupCard(
           children: [

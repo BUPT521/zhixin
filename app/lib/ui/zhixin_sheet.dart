@@ -425,3 +425,27 @@ class ZhixinSheet extends StatelessWidget {
     );
   }
 }
+
+/// 面板内容的列表：高度按内容走，滚动交给面板自己，底部留一档留白。
+///
+/// 筛选、选择目标与选择页码四处原先各写一份同样的 `ListView`；现在只留这一处，
+/// 调用方只给 [children]，不再各自重复配置滚动与内边距。
+class ZhixinSheetList extends StatelessWidget {
+  const ZhixinSheetList({super.key, required this.children, this.padding});
+
+  final List<Widget> children;
+
+  /// 整块列表的内边距；不传时只在底部留一档 `space.lg`。
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: padding ?? EdgeInsets.only(bottom: theme.space.lg),
+      children: children,
+    );
+  }
+}

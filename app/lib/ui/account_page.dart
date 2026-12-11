@@ -1,10 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart'
-    show
-        FilteringTextInputFormatter,
-        LengthLimitingTextInputFormatter,
-        TextInput;
+import 'package:flutter/services.dart' show TextInput;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -93,7 +89,6 @@ class _AccountPageState extends State<AccountPage> {
 
   AccountActionState get _state => _actions.state;
 
-  /// 页面顶部的一次性说明：失败用就地说明，成功用一行小字。
   /// 账号操作失败时的就地说明；成功的结果交给短提示。
   String? _notice;
 

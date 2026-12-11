@@ -20,9 +20,7 @@ import 'settings_notices.dart';
 import 'update_notice.dart';
 import 'zhixin_dialog.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_form.dart';
 import 'zhixin_header.dart';
-import 'zhixin_segmented.dart';
 import 'zhixin_select.dart';
 import 'zhixin_toast.dart';
 
@@ -480,27 +478,12 @@ class _SettingsPageState extends State<SettingsPage> {
       (_) => forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ZhixinFormField(
-                label: '深浅色',
-                child: ZhixinSegmented<ThemeMode>(
-                  selected: _themeMode,
-                  onChanged: _selectThemeMode,
-                  segments: const [
-                    ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
-                    ZhixinSegment(value: ThemeMode.light, label: '浅色'),
-                    ZhixinSegment(value: ThemeMode.dark, label: '深色'),
-                  ],
-                ),
-              ),
-              const CardDivider(),
-              AccentPicker(
-                selected: _themeAccent,
-                onSelected: _selectThemeAccent,
-              ),
-            ],
+          child: AppearanceEditor(
+            title: '深浅色',
+            mode: _themeMode,
+            onModeChanged: _selectThemeMode,
+            accent: _themeAccent,
+            onAccentChanged: _selectThemeAccent,
           ),
         ),
       ),

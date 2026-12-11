@@ -21,8 +21,6 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -30,6 +28,7 @@ import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
 import '../support/telemetry.dart';
 import '../support/test_db.dart';
+import '../support/ui_harness.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +37,6 @@ void main() {
 
   late Directory directory;
   late FakeServer server;
-  late Map<String, String> secrets;
   late GlobalKey<NavigatorState> navigator;
   late TestClock clock;
   AppScopeState? scope;
@@ -47,7 +45,8 @@ void main() {
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-sync-ui-');
     await disableTelemetryForTests(directory.path);
-    secrets = {};
+    // 会话写在安全存储里：页面重建与再次读取都要读得回来。
+    useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
     clock = TestClock();
@@ -58,32 +57,6 @@ void main() {
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
-    );
-    // 会话写在安全存储里：页面重建与再次读取都要读得回来。
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (call) async {
-        final args = (call.arguments as Map?)?.cast<String, Object?>() ?? {};
-        final key = args['key'] as String?;
-        switch (call.method) {
-          case 'write':
-            secrets[key!] = args['value']! as String;
-            return null;
-          case 'read':
-            return secrets[key];
-          case 'delete':
-            secrets.remove(key);
-            return null;
-          case 'containsKey':
-            return secrets.containsKey(key);
-          case 'readAll':
-            return secrets;
-          case 'deleteAll':
-            secrets.clear();
-            return null;
-        }
-        return null;
-      },
     );
   });
 
@@ -97,56 +70,12 @@ void main() {
 
   /// 装上应用根，等首读完成；页面通过路由推进去，与真实应用的层级一致。
   Future<void> pumpApp(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(390, 2600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigator,
-          theme: zhixinTheme,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            forui.FLocalizations.delegate,
-          ],
-          builder: (context, child) => forui.FTheme(
-            data: zhixinForuiTheme,
-            child: forui.FToaster(
-              child: AppScope(
-                themeAccent: ThemePreferenceController.accent(),
-                themeMode: ThemePreferenceController.mode(),
-                serverClientFactory: (baseUrl) =>
-                    ServerClient(baseUrl: baseUrl, httpClient: server.client),
-                child: child!,
-              ),
-            ),
-          ),
-          home: const SizedBox.shrink(),
-        ),
-      );
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await tester.pump();
-  }
-
-  /// 等界面出现某个文字；页面首读要过数据库与假服务端，按现有用例的写法轮询。
-  Future<void> waitFor(
-    WidgetTester tester,
-    Finder finder, {
-    int rounds = 150,
-  }) async {
-    for (var round = 0; round < rounds; round++) {
-      await tester.runAsync(() async {
-        await tester.pump(const Duration(milliseconds: 100));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('等待界面出现超时：$finder');
+    scope = await pumpAppScope(
+      tester,
+      navigator: navigator,
+      serverClientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
   }
 
   /// 这台设备登录同一个账号；自动同步关掉，用例自己决定什么时候同步。
@@ -250,7 +179,7 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => const AccountPage()),
     );
-    await waitFor(tester, find.text('同步'));
+    await waitFor(tester, find.text('同步'), rounds: 150);
   }
 
   Finder rebuildButton() => find.widgetWithText(forui.FButton, '以本机为准重建云端');
@@ -334,7 +263,7 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => MinePage(activeTab: active)),
     );
-    await waitFor(tester, find.byType(MinePage));
+    await waitFor(tester, find.byType(MinePage), rounds: 150);
   }
 
   testWidgets('摘要不一致时账号页的同步卡显示待修复、说明与一个重建入口', (tester) async {
@@ -342,7 +271,7 @@ void main() {
     await seedCloudAheadMismatch(tester);
 
     await openAccountPage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
 
     expect(find.text('待修复'), findsOneWidget);
     expect(find.text('本机与云端不一致'), findsOneWidget);
@@ -361,13 +290,13 @@ void main() {
     await pumpApp(tester);
     await seedCloudAheadMismatch(tester);
     await openAccountPage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
     final userId = server.userIdOf(email);
     final headBefore = server.headOf(userId);
 
     // 取消：确认框说明会清空云端，退出之后不做修复，云端序列不变。
     await tester.tap(rebuildButton());
-    await waitFor(tester, find.text('以本机为准重建云端'));
+    await waitFor(tester, find.text('以本机为准重建云端'), rounds: 150);
     expect(
       find.descendant(
         of: find.byType(ZhixinDialogLayout),
@@ -391,11 +320,11 @@ void main() {
 
     // 确认：输入当前密码之后清空服务端序列，再把本机当前投影整份上传。
     await tester.tap(rebuildButton());
-    await waitFor(tester, find.text('以本机为准重建云端'));
+    await waitFor(tester, find.text('以本机为准重建云端'), rounds: 150);
     await tester.enterText(find.byType(EditableText), syncTestPassword);
     await tester.tap(dialogAction('重建云端'));
-    await waitFor(tester, find.textContaining('已按本机重建云端'));
-    await waitFor(tester, find.text('空闲'));
+    await waitFor(tester, find.textContaining('已按本机重建云端'), rounds: 150);
+    await waitFor(tester, find.text('空闲'), rounds: 150);
     expect(find.text('待修复'), findsNothing);
     expect(rebuildButton(), findsNothing);
     expect(server.headOf(userId), greaterThan(0), reason: '清空之后本机当前内容作为新的基线上传');
@@ -412,15 +341,15 @@ void main() {
     await pumpApp(tester);
     await seedLocalOnlyMismatch(tester);
     await openAccountPage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
     final userId = server.userIdOf(email);
 
     await tester.tap(rebuildButton());
-    await waitFor(tester, find.text('以本机为准重建云端'));
+    await waitFor(tester, find.text('以本机为准重建云端'), rounds: 150);
     await tester.enterText(find.byType(EditableText), syncTestPassword);
     await tester.tap(dialogAction('重建云端'));
-    await waitFor(tester, find.textContaining('已按本机重建云端'));
-    await waitFor(tester, find.text('空闲'));
+    await waitFor(tester, find.textContaining('已按本机重建云端'), rounds: 150);
+    await waitFor(tester, find.text('空闲'), rounds: 150);
 
     expect(find.text('待修复'), findsNothing);
     expect(server.headOf(userId), 1, reason: '本机投影合成一条基线提交');
@@ -436,10 +365,14 @@ void main() {
     await pumpApp(tester);
     await seedCloudAheadMismatch(tester);
     await openAccountPage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
 
     await tester.tap(find.widgetWithText(forui.FButton, '立即同步'));
-    await waitFor(tester, find.textContaining('同步完成；本机与云端的内容仍不一致'));
+    await waitFor(
+      tester,
+      find.textContaining('同步完成；本机与云端的内容仍不一致'),
+      rounds: 150,
+    );
     // 结果提示里也会重读状态；等到标签仍是“待修复”时再核对文案。
     await tester.pump();
 
@@ -464,7 +397,7 @@ void main() {
 
     try {
       await openAccountPage(tester);
-      await waitFor(tester, find.text('同步中'));
+      await waitFor(tester, find.text('同步中'), rounds: 150);
       expect(find.text('待修复'), findsNothing);
       expect(rebuildButton(), findsOneWidget);
       expect(tester.widget<forui.FButton>(rebuildButton()).onPress, isNull);
@@ -488,7 +421,7 @@ void main() {
     await seedMatched(tester);
 
     await openAccountPage(tester);
-    await waitFor(tester, find.text('空闲'));
+    await waitFor(tester, find.text('空闲'), rounds: 150);
 
     expect(find.text('待修复'), findsNothing);
     expect(find.text('本机与云端不一致'), findsNothing);
@@ -502,7 +435,7 @@ void main() {
     await seedCloudAheadMismatch(tester);
 
     await openMinePage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
 
     expect(find.text('待修复'), findsOneWidget);
     // 重建入口只在账号页：账号卡上不放按钮，也不复制那段说明。
@@ -516,12 +449,12 @@ void main() {
     await seedCloudAheadMismatch(tester);
 
     await openMinePage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
 
     // 让这一轮同步在拉取时失败：同步服务记下上次错误，摘要不一致的标记仍留着。
     server.onPull = () => Future<void>.error(Exception('网络中断'));
     await tester.tap(find.widgetWithText(forui.FButton, '立即同步'));
-    await waitFor(tester, find.text('同步失败'));
+    await waitFor(tester, find.text('同步失败'), rounds: 150);
     server.onPull = null;
 
     final status = await tester.runAsync(
@@ -542,17 +475,17 @@ void main() {
 
     // 在账号页以本机为准重建云端，两边重新一致；再到“我的”看账号卡的状态标。
     await openAccountPage(tester);
-    await waitFor(tester, find.text('待修复'));
+    await waitFor(tester, find.text('待修复'), rounds: 150);
     await tester.tap(rebuildButton());
-    await waitFor(tester, find.text('以本机为准重建云端'));
+    await waitFor(tester, find.text('以本机为准重建云端'), rounds: 150);
     await tester.enterText(find.byType(EditableText), syncTestPassword);
     await tester.tap(dialogAction('重建云端'));
-    await waitFor(tester, find.text('空闲'));
+    await waitFor(tester, find.text('空闲'), rounds: 150);
     navigator.currentState!.pop();
     await tester.pumpAndSettle();
 
     await openMinePage(tester);
-    await waitFor(tester, find.text('已同步'));
+    await waitFor(tester, find.text('已同步'), rounds: 150);
 
     expect(find.text('已同步'), findsOneWidget);
     expect(find.text('待修复'), findsNothing);

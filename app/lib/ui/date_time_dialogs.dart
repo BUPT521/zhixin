@@ -79,33 +79,55 @@ Future<TimeOfDay?> showZhixinTimePicker({
   );
 }
 
+/// iOS 日期与时间共用的滚轮面板：面板、标题行、取消与确定的返回值只在这里维护。
+///
+/// [title] 是标题行的文字，[initial] 是打开时的值；[read] 把滚轮交出的时刻换成
+/// 这一处实际要交出的值（日期侧因此每次都对齐到当天），[buildPicker] 只负责摆
+/// 滚轮，它的回调原样接到这里的状态上。取消返回空，确定交出最后一次读到的值。
+Future<T?> _showCupertinoPickerSheet<T>({
+  required BuildContext context,
+  required String title,
+  required T initial,
+  required T Function(DateTime) read,
+  required Widget Function(T current, ValueChanged<DateTime> onChanged)
+  buildPicker,
+}) {
+  var current = initial;
+  return showZhixinSheet<T>(
+    context: context,
+    builder: (sheetContext) => _CupertinoPickerSheetBody(
+      title: title,
+      onCancel: () => Navigator.of(sheetContext).pop(),
+      onConfirm: () => Navigator.of(sheetContext).pop(current),
+      picker: buildPicker(current, (value) {
+        final next = read(value);
+        if (next != current) {
+          current = next;
+          ZhixinHaptics.selection();
+        }
+      }),
+    ),
+  );
+}
+
 Future<DateTime?> _showCupertinoDateSheet({
   required BuildContext context,
   required DateTime initialDate,
   required DateTime firstDate,
   required DateTime lastDate,
 }) {
-  var current = initialDate;
-  return showZhixinSheet<DateTime>(
+  return _showCupertinoPickerSheet<DateTime>(
     context: context,
-    builder: (sheetContext) => _CupertinoPickerSheetBody(
-      title: '选择日期',
-      onCancel: () => Navigator.of(sheetContext).pop(),
-      onConfirm: () =>
-          Navigator.of(sheetContext).pop(DateUtils.dateOnly(current)),
-      picker: CupertinoDatePicker(
-        mode: CupertinoDatePickerMode.date,
-        initialDateTime: initialDate,
-        minimumDate: firstDate,
-        maximumDate: lastDate,
-        onDateTimeChanged: (value) {
-          final dateOnly = DateUtils.dateOnly(value);
-          if (dateOnly != current) {
-            current = dateOnly;
-            ZhixinHaptics.selection();
-          }
-        },
-      ),
+    title: '选择日期',
+    initial: initialDate,
+    // 滚轮给出的是带时刻的日期，读值时就对齐到当天，确定交出的也是当天。
+    read: DateUtils.dateOnly,
+    buildPicker: (current, onChanged) => CupertinoDatePicker(
+      mode: CupertinoDatePickerMode.date,
+      initialDateTime: current,
+      minimumDate: firstDate,
+      maximumDate: lastDate,
+      onDateTimeChanged: onChanged,
     ),
   );
 }
@@ -115,31 +137,17 @@ Future<TimeOfDay?> _showCupertinoTimeSheet({
   required TimeOfDay initialTime,
   required String helpText,
 }) {
-  var current = initialTime;
-  return showZhixinSheet<TimeOfDay>(
+  return _showCupertinoPickerSheet<TimeOfDay>(
     context: context,
-    builder: (sheetContext) => _CupertinoPickerSheetBody(
-      title: helpText,
-      onCancel: () => Navigator.of(sheetContext).pop(),
-      onConfirm: () => Navigator.of(sheetContext).pop(current),
-      picker: CupertinoDatePicker(
-        mode: CupertinoDatePickerMode.time,
-        use24hFormat: true,
-        initialDateTime: DateTime(
-          2000,
-          1,
-          1,
-          initialTime.hour,
-          initialTime.minute,
-        ),
-        onDateTimeChanged: (value) {
-          final next = TimeOfDay(hour: value.hour, minute: value.minute);
-          if (next != current) {
-            current = next;
-            ZhixinHaptics.selection();
-          }
-        },
-      ),
+    title: helpText,
+    initial: initialTime,
+    // 时间滚轮只交时与分，日期部分固定为 2000 年 1 月 1 日，与滚轮的初值一致。
+    read: (value) => TimeOfDay(hour: value.hour, minute: value.minute),
+    buildPicker: (current, onChanged) => CupertinoDatePicker(
+      mode: CupertinoDatePickerMode.time,
+      use24hFormat: true,
+      initialDateTime: DateTime(2000, 1, 1, current.hour, current.minute),
+      onDateTimeChanged: onChanged,
     ),
   );
 }

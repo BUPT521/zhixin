@@ -16,11 +16,13 @@ import 'package:zhixin/ui/theme.dart';
 import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
 import '../support/telemetry.dart';
+import '../support/ui_harness.dart';
 
 /// 讨论内查找：计数、上一处与下一处、高亮切换、空查询与关闭后恢复。
 ///
 /// 消息直接用仓库写进内存库，页面按同一条记录打开；查找读的是本地库，不经过
-/// 模型，因此这些用例在未配置模型时也能跑完。
+/// 模型，因此这些用例在未配置模型时也能跑完。读写都在后台排队，等界面用
+/// waitFor 轮询，不能依赖 pumpAndSettle。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
@@ -31,15 +33,12 @@ void main() {
       'zhixin-discussion-search-',
     );
     await disableTelemetryForTests(directory.path);
+    useFakeSecureStorage();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
     );
   });
 
@@ -67,19 +66,6 @@ void main() {
     }
     fail('$description超时');
   }
-
-  /// 轮询到目标控件出现或消失：读写都在后台排队，不能依赖 pumpAndSettle。
-  Future<void> pumpUntil(
-    WidgetTester tester,
-    Finder finder, {
-    bool gone = false,
-    int rounds = 480,
-  }) => pumpUntilTrue(
-    tester,
-    () => finder.evaluate().isNotEmpty != gone,
-    description: gone ? '等待控件消失：$finder' : '等待界面出现：$finder',
-    rounds: rounds,
-  );
 
   /// 等后台读取收尾：等应用自己的访问队列清空，再画几帧让回填完成。
   Future<void> settle(WidgetTester tester) async {
@@ -231,14 +217,15 @@ void main() {
       (MessageRole.user, '第三条，苹果又出现了。'),
     ]);
     await openDiscussion(tester, id);
-    await pumpUntil(
+    await waitFor(
       tester,
       find.textContaining('第一行：这里的苹果很甜。', findRichText: true),
+      rounds: 480,
     );
 
     await openSearch(tester);
     await typeQuery(tester, '苹果');
-    await pumpUntil(tester, find.text('第 1 处 / 共 4 处'));
+    await waitFor(tester, find.text('第 1 处 / 共 4 处'), rounds: 480);
 
     final hits = highlighted(tester);
     expect(hits, hasLength(1));
@@ -256,13 +243,14 @@ void main() {
       (MessageRole.user, '第三条，苹果又出现了。'),
     ]);
     await openDiscussion(tester, id);
-    await pumpUntil(
+    await waitFor(
       tester,
       find.textContaining('第一行：这里的苹果很甜。', findRichText: true),
+      rounds: 480,
     );
     await openSearch(tester);
     await typeQuery(tester, '苹果');
-    await pumpUntil(tester, find.text('第 1 处 / 共 4 处'));
+    await waitFor(tester, find.text('第 1 处 / 共 4 处'), rounds: 480);
 
     final first = highlighted(tester).single.message;
 
@@ -293,9 +281,10 @@ void main() {
       (MessageRole.assistant, '回答只有别的内容。'),
     ]);
     await openDiscussion(tester, id);
-    await pumpUntil(
+    await waitFor(
       tester,
       find.textContaining('第一条消息里有苹果。', findRichText: true),
+      rounds: 480,
     );
 
     await openSearch(tester);
@@ -303,12 +292,12 @@ void main() {
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
 
     await typeQuery(tester, '不存在的词');
-    await pumpUntil(tester, find.textContaining('没有找到「不存在的词」'));
+    await waitFor(tester, find.textContaining('没有找到「不存在的词」'), rounds: 480);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
     expect(highlighted(tester), isEmpty);
 
     await typeQuery(tester, '');
-    await pumpUntil(tester, find.text('输入关键词，只在本条讨论的消息里查找。'));
+    await waitFor(tester, find.text('输入关键词，只在本条讨论的消息里查找。'), rounds: 480);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -325,21 +314,23 @@ void main() {
     ]);
     await openDiscussion(tester, id);
     // 第一页只给最近 50 条，最早这条还没有显示在页面上。
-    await pumpUntil(
+    await waitFor(
       tester,
       find.textContaining('第 51 条消息用来占满最近一页。', findRichText: true),
+      rounds: 480,
     );
     expect(find.textContaining('最早的一条', findRichText: true), findsNothing);
 
     await openSearch(tester);
     await typeQuery(tester, '最早这一条');
-    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
+    await waitFor(tester, find.text('第 1 处 / 共 1 处'), rounds: 480);
     // 目标在屏幕外时，先建出定位键再滚到它：等它进入可见区域才带高亮。
-    await pumpUntil(
+    await waitFor(
       tester,
       find.byWidgetPredicate(
         (widget) => widget is DiscussionMessage && widget.highlighted,
       ),
+      rounds: 480,
     );
     expect(highlighted(tester).single.message.content, contains('最早这一条'));
     expect(tester.takeException(), isNull);
@@ -352,14 +343,15 @@ void main() {
       (MessageRole.assistant, '窄屏里的回答。'),
     ]);
     await openDiscussion(tester, id);
-    await pumpUntil(
+    await waitFor(
       tester,
       find.textContaining('窄屏里的第一条消息，带苹果。', findRichText: true),
+      rounds: 480,
     );
 
     await openSearch(tester);
     await typeQuery(tester, '苹果');
-    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
+    await waitFor(tester, find.text('第 1 处 / 共 1 处'), rounds: 480);
     expect(tester.takeException(), isNull);
   });
 
@@ -375,9 +367,10 @@ void main() {
       (MessageRole.user, '最下面的一条，没有关键词。'),
     ]);
     await openDiscussion(tester, id);
-    await pumpUntil(
+    await waitFor(
       tester,
       find.textContaining('最下面的一条，没有关键词。', findRichText: true),
+      rounds: 480,
     );
 
     final controller = tester
@@ -390,7 +383,7 @@ void main() {
 
     await openSearch(tester);
     await typeQuery(tester, '最早这条');
-    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
+    await waitFor(tester, find.text('第 1 处 / 共 1 处'), rounds: 480);
     // 命中在最早一条：跳转会离开原来的位置。跳转要看消息载入之后的布局，等它真
     // 的滚开，不按固定时长猜；滚开之后再走一小段，让跳转停稳。
     await pumpUntilTrue(
@@ -403,10 +396,10 @@ void main() {
     expect(highlighted(tester).single.message.content, contains('最早这条'));
 
     await tester.tap(find.byKey(const ValueKey('discussion-search-close')));
-    await pumpUntil(
+    await waitForGone(
       tester,
       find.byKey(const ValueKey('discussion-search-field')),
-      gone: true,
+      rounds: 480,
     );
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));

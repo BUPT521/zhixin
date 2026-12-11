@@ -6,7 +6,8 @@ import '../domain/rules/weekdays.dart';
 // 星期名在 domain/rules/weekdays.dart 里只写一份，这里转出给界面使用。
 export '../domain/rules/weekdays.dart' show weekdayLabel;
 // 等待时长、短时间与紧凑日期的写法共用一份，见 domain/rules/time_format.dart。
-export '../domain/rules/time_format.dart' show compactDate, shortTime, waitText;
+export '../domain/rules/time_format.dart'
+    show compactDate, shortTime, timeText, waitText;
 // 字节数的写法与数据包预算、服务端拒绝共用一份，见 domain/rules/byte_size.dart。
 export '../domain/rules/byte_size.dart' show formatBytes;
 

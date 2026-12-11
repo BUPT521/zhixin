@@ -192,23 +192,10 @@ extension _AccountSections on _AccountPageState {
             ),
           ] else ...[
             SizedBox(height: theme.space.md),
-            forui.FTextField(
-              control: .managed(controller: _resetCode),
-              keyboardType: TextInputType.number,
+            ZhixinCodeField(
+              controller: _resetCode,
+              label: '邮件里的六位验证码',
               textInputAction: .next,
-              autofillHints: const [AutofillHints.oneTimeCode],
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(6),
-              ],
-              label: const Text('邮件里的六位验证码'),
-              prefixBuilder: (context, style, variants) =>
-                  forui.FTextField.prefixIconBuilder(
-                    context,
-                    style,
-                    variants,
-                    const Icon(FLucideIcons.mailCheck),
-                  ),
               enabled: !busy,
             ),
             SizedBox(height: theme.space.md),
@@ -443,15 +430,10 @@ extension _AccountSections on _AccountPageState {
                           ),
                           if (codeSent) SizedBox(height: theme.space.md),
                           if (codeSent)
-                            forui.FTextField(
-                              control: .managed(controller: _verifyCode),
-                              keyboardType: TextInputType.number,
-                              autofillHints: const [AutofillHints.oneTimeCode],
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(6),
-                              ],
-                              label: const Text('邮件里的六位验证码'),
+                            ZhixinCodeField(
+                              controller: _verifyCode,
+                              label: '邮件里的六位验证码',
+                              prefixIcon: null,
                             ),
                           SizedBox(height: theme.space.md),
                           Wrap(

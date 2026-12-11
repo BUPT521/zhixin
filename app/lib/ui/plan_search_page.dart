@@ -191,11 +191,6 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     }
   }
 
-  /// 接着向后取一页；已经显示的结果在失败时保持不变。
-  Future<void> _loadMore() async {
-    await _searchState.loadMore();
-  }
-
   Future<PagedResult<PlanSearchHit>> _runSearch(
     PlanSearchQuery query, {
     required int offset,
@@ -316,30 +311,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
             ),
             if (_currentFilter.isActive) _filterLine(theme),
             if (state.isLoading && state.page != null) const BusyLine(),
-            // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进
-            // 结果区。
-            if (_notice != null && !state.isFailed)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  theme.space.page,
-                  theme.space.sm,
-                  theme.space.page,
-                  0,
-                ),
-                child: InlineNotice(message: _notice!),
-              ),
-            Expanded(
-              child: FadeIn(
-                trigger: (
-                  _searchState.isLoading && _searchState.page == null,
-                  _searchState.isFailed,
-                  _searchState.page == null,
-                  _searchState.items.isEmpty,
-                ),
-                playOnInit: false,
-                child: _resultsArea(theme),
-              ),
-            ),
+            Expanded(child: _resultsArea(theme)),
           ],
         ),
       ),
@@ -431,21 +403,14 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
             '按标题与说明查学习事项与计划步骤，只在安排页当前的目标、状态与'
             '截止日期之内查找；关键词在本机匹配，断网也能用。',
       ),
-      empty: (context) => EmptyState(
-        icon: FLucideIcons.searchX,
+      empty: (context) => EmptyState.filtered(
         title: '没有找到符合条件的内容',
         description: _filterSummary.isEmpty
             ? '可以换几个关键词，或换一组筛选条件再试。'
             : '当前筛选：$_filterSummary。可以换关键词或清除筛选再试。',
-        action: forui.FButton(
-          variant: forui.FButtonVariant.outline,
-          mainAxisSize: MainAxisSize.min,
-          onPress: _clearFilters,
-          child: const Text('清除筛选'),
-        ),
+        onClear: _clearFilters,
       ),
       itemBuilder: (context, hit, index) => _hitRow(theme, hit),
-      onLoadMore: _loadMore,
     );
   }
 

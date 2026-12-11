@@ -9,10 +9,9 @@ import 'package:zhixin/application/feedback_service.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/platform/app_info.dart';
 import 'package:zhixin/ui/feedback_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
+import '../support/ui_harness.dart';
 
 /// 反馈表单：必填、邮箱格式、成功回执、限流与网络失败；不要求登录。
 void main() {
@@ -22,15 +21,12 @@ void main() {
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-feedback-page-');
+    useFakeSecureStorage();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
     );
   });
 
@@ -39,53 +35,12 @@ void main() {
     scope = null;
   });
 
-  Future<void> waitFor(
-    WidgetTester tester,
-    Finder finder, {
-    int rounds = 100,
-  }) async {
-    for (var round = 0; round < rounds; round++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('等待界面出现超时：$finder');
-  }
-
   Future<void> pumpPage(WidgetTester tester, FeedbackSubmitter submit) async {
-    tester.view.physicalSize = const Size(390, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: zhixinTheme,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            forui.FLocalizations.delegate,
-          ],
-          builder: (context, child) => forui.FTheme(
-            data: zhixinForuiTheme,
-            child: forui.FToaster(
-              child: AppScope(
-                themeAccent: ThemePreferenceController.accent(),
-                themeMode: ThemePreferenceController.mode(),
-                child: child!,
-              ),
-            ),
-          ),
-          home: FeedbackPage(submit: submit),
-        ),
-      );
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await tester.pump();
+    scope = await pumpAppScope(
+      tester,
+      size: const Size(390, 1600),
+      home: FeedbackPage(submit: submit),
+    );
   }
 
   Finder contentField() => find.byType(EditableText).first;
@@ -117,7 +72,7 @@ void main() {
       tester,
       (draft) async => ServerFeedbackReceipt(id: 'feedback-1'),
     );
-    await waitFor(tester, find.text('提交反馈'));
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await tapSubmit(tester);
     expect(find.text('请先写反馈内容'), findsOneWidget);
@@ -130,7 +85,7 @@ void main() {
     // 清掉不合法的邮箱之后就通过本地校验，交给提交实现。
     await fill(tester, contact: '');
     await tapSubmit(tester);
-    await waitFor(tester, find.text('反馈已提交'));
+    await waitFor(tester, find.text('反馈已提交'), rounds: 100);
     expect(find.text('联系邮箱格式不正确，请检查或留空'), findsNothing);
   });
 
@@ -143,7 +98,7 @@ void main() {
         createdAt: DateTime(2026, 11, 18, 10, 30),
       );
     });
-    await waitFor(tester, find.text('提交反馈'));
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await fill(
       tester,
@@ -151,7 +106,7 @@ void main() {
       contact: 'me@example.com',
     );
     await tapSubmit(tester);
-    await waitFor(tester, find.text('反馈已提交'));
+    await waitFor(tester, find.text('反馈已提交'), rounds: 100);
 
     expect(find.text('回执编号：feedback-9'), findsOneWidget);
     expect(find.text('提交时间：2026-11-18 10:30:00'), findsOneWidget);
@@ -174,11 +129,11 @@ void main() {
         retryAfterSeconds: 30,
       ),
     );
-    await waitFor(tester, find.text('提交反馈'));
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await fill(tester, content: '提交太快也要保住内容');
     await tapSubmit(tester);
-    await waitFor(tester, find.textContaining('请 30 秒后再试'));
+    await waitFor(tester, find.textContaining('请 30 秒后再试'), rounds: 100);
 
     expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
     expect(fieldText(tester, contentField()), '提交太快也要保住内容');
@@ -196,17 +151,17 @@ void main() {
         createdAt: DateTime(2026, 11, 18, 11),
       );
     });
-    await waitFor(tester, find.text('提交反馈'));
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await fill(tester, content: '断网时也不丢内容');
     await tapSubmit(tester);
-    await waitFor(tester, find.textContaining('无法连接服务端'));
+    await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 100);
 
     expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
     expect(fieldText(tester, contentField()), '断网时也不丢内容');
 
     await tester.tap(find.widgetWithText(forui.FButton, '重试'));
-    await waitFor(tester, find.text('反馈已提交'));
+    await waitFor(tester, find.text('反馈已提交'), rounds: 100);
     expect(attempts, 2);
     expect(find.text('回执编号：feedback-10'), findsOneWidget);
   });
@@ -217,7 +172,7 @@ void main() {
       submitted = draft;
       return ServerFeedbackReceipt(id: 'feedback-11');
     });
-    await waitFor(tester, find.text('提交反馈'));
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await fill(tester, content: '带上本机诊断');
     await tester.tap(find.text('附带本机诊断摘要'));
@@ -226,7 +181,7 @@ void main() {
     expect(find.textContaining('本机诊断里没有记录到错误。'), findsOneWidget);
 
     await tapSubmit(tester);
-    await waitFor(tester, find.text('反馈已提交'));
+    await waitFor(tester, find.text('反馈已提交'), rounds: 100);
     expect(submitted!.diagnostics, contains('启动次数：'));
     expect(submitted!.diagnostics, isNot(contains('stack')));
   });

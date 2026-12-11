@@ -12,7 +12,8 @@ import 'workspace_widgets.dart';
 /// 卡片排下来，底部是继续读取与“已经到最后一条”。规则相同，只有说明文字、行与
 /// 列表首尾的附加说明不一样，因此把这些交给调用方，其余留在这里。
 ///
-/// 读取中的进度条与翻页失败的提示仍由页面摆在结果区上方，这里只管结果区本身。
+/// 结果区上方的翻页失败说明与整块内容的淡入也在这里：三页原先各写一份同样的
+/// 说明条与 `FadeIn` 触发组合，[notice] 与 [onRetry] 是它们唯一要给的输入。
 class SearchResultsView<T> extends StatelessWidget {
   const SearchResultsView({
     super.key,
@@ -45,10 +46,13 @@ class SearchResultsView<T> extends StatelessWidget {
   /// 一条结果的渲染；外面由这里套上同一张卡片的切片与分隔线。
   final Widget Function(BuildContext context, T item, int index) itemBuilder;
 
-  /// 第一页失败的说明；为空时用一句通用说明。
+  /// 这一次读取失败时的说明；第一页失败时放进结果区，翻页失败时留在列表上方。
+  ///
+  /// 为空时第一页失败只写一句通用说明，翻页失败不另外提示。
   final String? notice;
 
-  /// 第一页失败时的重试入口；为空时只显示说明。
+  /// 读取失败时的重试入口：第一页失败与翻页失败两处说明都用它；为空时只显示
+  /// 说明。
   final VoidCallback? onRetry;
 
   /// 首查骨架的留白；为空时用页面级的左右留白。
@@ -74,6 +78,40 @@ class SearchResultsView<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    return Column(
+      children: [
+        // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进结果区，
+        // 避免整页只剩一条说明和一个空列表。重试入口按调用方给的那一个，记忆
+        // 查找页翻页失败时也能直接重查一次。
+        if (notice != null && !state.isFailed)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              theme.space.page,
+              theme.space.sm,
+              theme.space.page,
+              0,
+            ),
+            child: InlineNotice(message: notice!, onRetry: onRetry),
+          ),
+        Expanded(
+          // 骨架、入口提示、空态与结果之间换内容时按高度展开并淡入；沿用的触发
+          // 组合与三页原先各写的那一份一致。
+          child: FadeIn(
+            trigger: (
+              state.isLoading && state.page == null,
+              state.isFailed,
+              state.page == null,
+              state.items.isEmpty,
+            ),
+            playOnInit: false,
+            child: _results(context, theme),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _results(BuildContext context, ZhixinTheme theme) {
     if (state.isFailed) {
       return SingleChildScrollView(
         padding: theme.space.pageInsets(top: theme.space.sm),

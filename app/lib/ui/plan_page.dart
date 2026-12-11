@@ -102,27 +102,6 @@ class _PlanPageState extends State<PlanPage>
   @override
   ValueListenable<bool>? get tabPreloadListenable => widget.preload;
 
-  /// 本地写入失败时给一句可行动的说明；异常本身进本机诊断记录。
-  void _reportFailure(
-    Object error,
-    StackTrace stack, {
-    required String action,
-    required String kind,
-    String? kept,
-    String? next,
-  }) {
-    if (!mounted) return;
-    showFailureToast(
-      context,
-      error,
-      stack,
-      action: action,
-      kind: kind,
-      kept: kept,
-      next: next,
-    );
-  }
-
   @override
   void initState() {
     super.initState();
@@ -263,7 +242,6 @@ class _PlanPageState extends State<PlanPage>
   PlanActions _actions(PlanOverview? week) => PlanActions(
     context: context,
     week: week,
-    onReportFailure: _reportFailure,
     goalName: (goalId) => _goalName(week, goalId),
     openStudy: openPlanItem,
     openDiscussion: openDiscussion,

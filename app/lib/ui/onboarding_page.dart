@@ -15,7 +15,6 @@ import 'onboarding_controller.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_glass.dart';
-import 'zhixin_segmented.dart';
 import 'zhixin_toast.dart';
 
 /// 首次启动引导：登录、选择外观两步。
@@ -671,24 +670,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ZhixinSegmented<ThemeMode>(
-                  selected: _appearanceMode ?? scope.themeMode.value,
-                  onChanged: _selectAppearanceMode,
-                  segments: const [
-                    ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
-                    ZhixinSegment(value: ThemeMode.light, label: '浅色'),
-                    ZhixinSegment(value: ThemeMode.dark, label: '深色'),
-                  ],
-                ),
-                const CardDivider(),
-                AccentPicker(
-                  selected: _appearanceAccent ?? scope.themeAccent.value,
-                  onSelected: _selectAppearanceAccent,
-                ),
-              ],
+            child: AppearanceEditor(
+              mode: _appearanceMode ?? scope.themeMode.value,
+              onModeChanged: _selectAppearanceMode,
+              accent: _appearanceAccent ?? scope.themeAccent.value,
+              onAccentChanged: _selectAppearanceAccent,
+              showLabel: false,
             ),
           ),
         ),

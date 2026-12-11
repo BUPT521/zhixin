@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-
 import '../domain/models/study.dart';
 import 'format.dart';
 import 'workspace_widgets.dart';
@@ -36,24 +34,15 @@ Future<void> showRecordsFilterSheet(
     title: '筛选学习记录',
     subtitle: '按作答状态与目标归属筛选；讨论没有作答状态。',
     trailing: filtered
-        ? Builder(
-            builder: (sheetContext) => ZhixinSheetClearButton(
-              key: const ValueKey('records-filter-clear'),
-              onPressed: () {
-                Navigator.of(sheetContext).pop();
-                onCleared();
-              },
-            ),
+        ? ZhixinSheetClearButton(
+            key: const ValueKey('records-filter-clear'),
+            onCleared: onCleared,
           )
         : null,
     detents: const [0.7, 0.92],
     builder: (sheetContext) {
-      final theme = sheetContext.zhixin;
       void close() => Navigator.of(sheetContext).pop();
-      return ListView(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.only(bottom: theme.space.lg),
+      return ZhixinSheetList(
         children: [
           const ZhixinSheetSection(first: true, title: '作答状态'),
           GroupCard(

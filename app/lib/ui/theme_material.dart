@@ -94,23 +94,6 @@ ThemeData _materialTheme(_Tokens tokens) {
         TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
       },
     ),
-    appBarTheme: AppBarTheme(
-      backgroundColor: palette.paper,
-      foregroundColor: palette.ink,
-      scrolledUnderElevation: 0,
-      titleTextStyle: text.titleLarge,
-    ),
-    progressIndicatorTheme: ProgressIndicatorThemeData(
-      color: palette.brand,
-      refreshBackgroundColor: palette.card,
-    ),
-    datePickerTheme: DatePickerThemeData(
-      backgroundColor: palette.card,
-      surfaceTintColor: Colors.transparent,
-      shape: const RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.all(_featureRadius),
-      ),
-    ),
     timePickerTheme: TimePickerThemeData(
       backgroundColor: palette.card,
       shape: const RoundedSuperellipseBorder(

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/paged_result.dart';
@@ -10,13 +9,7 @@ import 'package:zhixin/ui/search_state.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
-/// 公共入口的宿主：页面读 `context.zhixin`，与真实界面用同一份 Forui 主题。
-Widget _host(Widget child) => forui.FTheme(
-  data: zhixinForuiTheme,
-  child: MaterialApp(
-    home: Scaffold(body: Center(child: child)),
-  ),
-);
+import '../support/ui_harness.dart';
 
 void main() {
   group('设备标识脱敏', () {
@@ -73,7 +66,7 @@ void main() {
 
   group('分隔线', () {
     testWidgets('一像素高，上下各留一档，取容器描边色', (tester) async {
-      await tester.pumpWidget(_host(const CardDivider()));
+      await tester.pumpWidget(pageHost(const CardDivider(), scaffold: true));
       expect(tester.getSize(find.byType(CardDivider)).height, 25);
       final lineFinder = find.descendant(
         of: find.byType(CardDivider),
@@ -86,7 +79,9 @@ void main() {
     });
 
     testWidgets('紧凑的分组可以改成更小的间距', (tester) async {
-      await tester.pumpWidget(_host(const CardDivider(gap: 8)));
+      await tester.pumpWidget(
+        pageHost(const CardDivider(gap: 8), scaffold: true),
+      );
       expect(tester.getSize(find.byType(CardDivider)).height, 17);
     });
   });
@@ -95,7 +90,10 @@ void main() {
     testWidgets('失败说明带警示图标与错误描边', (tester) async {
       var retried = 0;
       await tester.pumpWidget(
-        _host(InlineNotice(message: '没有保存', onRetry: () => retried++)),
+        pageHost(
+          InlineNotice(message: '没有保存', onRetry: () => retried++),
+          scaffold: true,
+        ),
       );
       expect(find.text('没有保存'), findsOneWidget);
       expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
@@ -108,14 +106,19 @@ void main() {
 
     testWidgets('中性说明不带警示图标', (tester) async {
       await tester.pumpWidget(
-        _host(const InlineNotice(message: '正在校验云端备份…', tone: NoticeTone.info)),
+        pageHost(
+          const InlineNotice(message: '正在校验云端备份…', tone: NoticeTone.info),
+          scaffold: true,
+        ),
       );
       expect(find.text('正在校验云端备份…'), findsOneWidget);
       expect(find.byIcon(FLucideIcons.circleAlert), findsNothing);
     });
 
     testWidgets('失败说明不给重试动作时没有按钮', (tester) async {
-      await tester.pumpWidget(_host(const InlineNotice(message: '没有保存')));
+      await tester.pumpWidget(
+        pageHost(const InlineNotice(message: '没有保存'), scaffold: true),
+      );
       expect(find.text('重试'), findsNothing);
     });
   });

@@ -222,8 +222,6 @@ class ZhixinColors {
     required this.primaryContainer,
     required this.onPrimaryContainer,
     required this.primarySoft,
-    required this.secondaryContainer,
-    required this.onSecondaryContainer,
     required this.surface,
     required this.surfaceContainerHigh,
     required this.field,
@@ -272,11 +270,6 @@ class ZhixinColors {
   /// 控件色：开关关闭时的轨道与 Material 的 outline；比 [outlineVariant] 深。
   final Color outline;
 
-  /// 与 [primaryContainer] 同值；次要按钮的底色。
-  final Color secondaryContainer;
-
-  /// 与 [onPrimaryContainer] 同值。
-  final Color onSecondaryContainer;
   final Color surface;
 
   /// 比页面底色高一档的中性表面，例如标签底与分段条。
@@ -535,8 +528,6 @@ ZhixinColors _colors(_Palette palette) => ZhixinColors(
   primaryContainer: palette.brandContainer,
   onPrimaryContainer: palette.onBrandContainer,
   primarySoft: palette.brandLight,
-  secondaryContainer: palette.brandContainer,
-  onSecondaryContainer: palette.onBrandContainer,
   surface: palette.paper,
   surfaceContainerHigh: palette.raised,
   field: palette.field,

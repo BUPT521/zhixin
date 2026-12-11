@@ -255,7 +255,6 @@ class _RecordsPageState extends State<RecordsPage>
     _ensurePreloaded();
     // 期间可能改过截止小时，切回来按当前口径重排一次分组。
     setState(() {});
-    if (_tab == RecordsTab.materials) _materialsKey.currentState?.reload();
   }
 
   @override
@@ -524,29 +523,24 @@ class _RecordsPageState extends State<RecordsPage>
                                     theme.space.xl +
                                     MediaQuery.paddingOf(context).bottom,
                               ),
-                              child: EmptyCard(
-                                icon: _filtered
-                                    ? FLucideIcons.filterX
-                                    : FLucideIcons.messageCircle,
-                                title: _filtered ? '没有符合筛选的记录' : emptyRecords,
-                                description: _filtered
-                                    ? '可以调整筛选条件，查看其他记录。'
-                                    : '讨论和题目的作答都会保存在这里。',
-                                action: _filtered
-                                    ? forui.FButton(
-                                        variant: forui.FButtonVariant.outline,
-                                        mainAxisSize: MainAxisSize.min,
-                                        onPress: () =>
-                                            _applyFilter(RecordsFilter.none),
-                                        child: const Text('清除筛选'),
-                                      )
-                                    : forui.FButton(
+                              child: _filtered
+                                  ? EmptyState.filtered(
+                                      title: '没有符合筛选的记录',
+                                      description: '可以调整筛选条件，查看其他记录。',
+                                      onClear: () =>
+                                          _applyFilter(RecordsFilter.none),
+                                    )
+                                  : EmptyCard(
+                                      icon: FLucideIcons.messageCircle,
+                                      title: emptyRecords,
+                                      description: '讨论和题目的作答都会保存在这里。',
+                                      action: forui.FButton(
                                         variant: forui.FButtonVariant.secondary,
                                         mainAxisSize: MainAxisSize.min,
                                         onPress: widget.onStartQuestion,
                                         child: const Text('提出问题'),
                                       ),
-                              ),
+                                    ),
                             )
                           : _recordList(theme, records),
                     ),

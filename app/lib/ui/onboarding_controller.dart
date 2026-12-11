@@ -92,9 +92,6 @@ class OnboardingController extends ChangeNotifier {
   /// 已经走完引导；应用根部据此把首页换回来。
   bool get finished => _finished;
 
-  /// 当前是否同意用户须知与隐私政策。
-  bool get agreed => _record.agreed;
-
   /// 联网功能是否可用：同意过当前版本之后才会启动匿名上报与更新检查。
   bool get networkAllowed => _record.consentCurrent;
 
@@ -106,12 +103,6 @@ class OnboardingController extends ChangeNotifier {
 
   /// 当前是第几段（从 0 开始）。
   int get progressIndex => _stage.index;
-
-  set telemetryEnabled(bool value) {
-    if (value == _telemetryEnabled) return;
-    _telemetryEnabled = value;
-    notifyListeners();
-  }
 
   /// 同意：记下当前版本与同意，联网功能随这一条打开。
   Future<void> acceptTerms() =>

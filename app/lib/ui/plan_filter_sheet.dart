@@ -1,8 +1,6 @@
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-
 import '../app_scope.dart';
 import '../application/plan_search.dart';
 import '../domain/models/study.dart';
@@ -30,19 +28,13 @@ Future<void> showPlanFilterSheet(
     title: '筛选安排',
     subtitle: '按目标归属、状态与截止日期筛选；已完成事项同样适用。',
     trailing: filter.isActive
-        ? Builder(
-            builder: (sheetContext) => ZhixinSheetClearButton(
-              key: const ValueKey('plan-filter-clear'),
-              onPressed: () {
-                Navigator.of(sheetContext).pop();
-                onSelected(PlanFilter.none);
-              },
-            ),
+        ? ZhixinSheetClearButton(
+            key: const ValueKey('plan-filter-clear'),
+            onCleared: () => onSelected(PlanFilter.none),
           )
         : null,
     detents: const [0.78, 0.92],
     builder: (sheetContext) {
-      final theme = sheetContext.zhixin;
       final now = AppScope.of(sheetContext).timePolicy.now;
       final today = naturalDay(now);
       final tomorrow = DateTime(today.year, today.month, today.day + 1);
@@ -59,10 +51,7 @@ Future<void> showPlanFilterSheet(
 
       // 三组按“状态、截止日期、目标归属”排：目标可能有很多个，放最后，滚动也先
       // 停在常用的两组上。
-      return ListView(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.only(bottom: theme.space.lg),
+      return ZhixinSheetList(
         children: [
           const ZhixinSheetSection(first: true, title: '状态'),
           GroupCard(

@@ -125,20 +125,8 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   }
 
   /// 统一裁剪结果的格式：JPEG、长边不超过 1600，写进记录的文件大小可控。
-  static Future<Uint8List> _finalize(Uint8List source) {
-    return Isolate.run(() {
-      final decoded = img.decodeImage(source);
-      if (decoded == null) throw const FormatException('图片无法解码');
-      var cropped = decoded;
-      final longest = math.max(cropped.width, cropped.height);
-      if (longest > 1600) {
-        cropped = cropped.width >= cropped.height
-            ? img.copyResize(cropped, width: 1600)
-            : img.copyResize(cropped, height: 1600);
-      }
-      return Uint8List.fromList(img.encodeJpg(cropped, quality: 88));
-    });
-  }
+  static Future<Uint8List> _finalize(Uint8List source) =>
+      shrinkCaptureImage(source, maxSide: 1600, quality: 88);
 
   /// 退出框选页回到相机；取图与再次进入框选由调用方接着完成。
   void _retake() {
@@ -293,57 +281,6 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   }
 }
 
-/// 按归一化坐标裁出一块，并编码成 JPEG。
-///
-/// 长边超过 [maxSide] 时等比缩小，保证写进记录的文件仍符合 1600 像素的约定；
-/// 坐标先夹回 0–1，正常拖动不会越界，异常输入也不会得到空图。
-Uint8List cropToJpeg(
-  Uint8List source,
-  Rect area, {
-  int quality = 88,
-  int maxSide = 1600,
-}) {
-  final decoded = img.decodeImage(source);
-  if (decoded == null) throw const FormatException('图片无法解码');
-  final left = _clampInt(
-    (area.left * decoded.width).floor(),
-    0,
-    decoded.width - 1,
-  );
-  final top = _clampInt(
-    (area.top * decoded.height).floor(),
-    0,
-    decoded.height - 1,
-  );
-  final right = _clampInt(
-    (area.right * decoded.width).ceil(),
-    left + 1,
-    decoded.width,
-  );
-  final bottom = _clampInt(
-    (area.bottom * decoded.height).ceil(),
-    top + 1,
-    decoded.height,
-  );
-
-  var cropped = img.copyCrop(
-    decoded,
-    x: left,
-    y: top,
-    width: right - left,
-    height: bottom - top,
-  );
-  final longest = math.max(cropped.width, cropped.height);
-  if (longest > maxSide) {
-    if (cropped.width >= cropped.height) {
-      cropped = img.copyResize(cropped, width: maxSide);
-    } else {
-      cropped = img.copyResize(cropped, height: maxSide);
-    }
-  }
-  return img.encodeJpg(cropped, quality: quality);
-}
-
 /// 把相机原图压到长边 [maxSide] 以内，作为框选页的输入。
 ///
 /// 应用内相机按传感器能给的最高分辨率出图，整张解码要几十 MB；框选只留一小块，
@@ -373,10 +310,4 @@ Uint8List _shrinkJpeg(
         : img.copyResize(shrunk, height: maxSide);
   }
   return img.encodeJpg(shrunk, quality: quality);
-}
-
-int _clampInt(int value, int lower, int upper) {
-  if (value < lower) return lower;
-  if (value > upper) return upper;
-  return value;
 }

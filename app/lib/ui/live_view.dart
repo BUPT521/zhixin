@@ -21,7 +21,6 @@ class LiveView<T> extends StatefulWidget {
     this.onError,
     this.onData,
     this.initial,
-    this.contentTransition,
   });
 
   /// 跟随写入更新的读取；为空时只显示 [builder] 的空状态。
@@ -39,9 +38,6 @@ class LiveView<T> extends StatefulWidget {
 
   /// 每次结果到达之后调用；分页合并这类界面状态从这里更新。
   final void Function(T data)? onData;
-
-  /// 调用方传入的页签切换动画；有它时回填等它结束。
-  final Animation<double>? contentTransition;
 
   @override
   State<LiveView<T>> createState() => _LiveViewState<T>();
@@ -80,9 +76,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
         if (!mounted) return;
         final request = ++_latest;
         // 读取可以立刻发起，回填要等切栏、返回与推入动画结束（ADR-0007）。
-        await context.afterTransition(
-          contentTransition: widget.contentTransition,
-        );
+        await context.afterTransition();
         if (!mounted || request != _latest) return;
         setState(() {
           _data = data;

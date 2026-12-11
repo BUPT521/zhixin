@@ -10,7 +10,6 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/sync_service.dart';
@@ -19,12 +18,12 @@ import 'package:zhixin/domain/models/revision_models.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/data_version_page.dart';
 import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/telemetry.dart';
+import '../support/ui_harness.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,46 +31,20 @@ void main() {
   const email = 'devices@example.com';
   const password = 'password123';
   late Directory directory;
-  late Map<String, String> secrets;
   late FakeServer server;
   AppScopeState? scope;
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-device-roster-');
     await disableTelemetryForTests(directory.path);
-    secrets = {};
+    // 登录会话要能在页面之间读回来，安全存储按 Map 保存。
+    useFakeSecureStorage();
     server = FakeServer();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
-    );
-    // 登录会话要能在页面之间读回来，安全存储按 Map 保存。
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (call) async {
-        final args = (call.arguments as Map?)?.cast<String, Object?>() ?? {};
-        final key = args['key'] as String?;
-        switch (call.method) {
-          case 'write':
-            secrets[key!] = args['value']! as String;
-            return null;
-          case 'read':
-            return secrets[key];
-          case 'delete':
-            secrets.remove(key);
-            return null;
-          case 'containsKey':
-            return secrets.containsKey(key);
-          case 'readAll':
-            return secrets;
-          case 'deleteAll':
-            secrets.clear();
-            return null;
-        }
-        return null;
-      },
     );
   });
 
@@ -87,17 +60,6 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
     }
-  }
-
-  Future<void> waitFor(WidgetTester tester, Finder finder) async {
-    for (var round = 0; round < 100; round++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('等待界面出现超时：$finder');
   }
 
   Finder pageScrollable(Type page) => find
@@ -127,44 +89,17 @@ void main() {
     required Future<void> Function(AppScopeState appScope, String userId)
     prepare,
   }) async {
-    tester.view.physicalSize = const Size(390, 1700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final themeMode = ThemePreferenceController.mode();
-    addTearDown(themeMode.dispose);
     final navigator = GlobalKey<NavigatorState>();
+    final appScope = await pumpAppScope(
+      tester,
+      navigator: navigator,
+      size: const Size(390, 1700),
+      serverClientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+      toasterStyle: zhixinToasterStyle,
+    );
+    scope = appScope;
     await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigator,
-          title: '知新',
-          debugShowCheckedModeBanner: false,
-          theme: zhixinTheme,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            forui.FLocalizations.delegate,
-          ],
-          builder: (context, child) => forui.FTheme(
-            data: zhixinForuiTheme,
-            child: forui.FToaster(
-              style: zhixinToasterStyle,
-              child: AppScope(
-                themeAccent: ThemePreferenceController.accent(),
-                themeMode: themeMode,
-                serverClientFactory: (baseUrl) =>
-                    ServerClient(baseUrl: baseUrl, httpClient: server.client),
-                child: child!,
-              ),
-            ),
-          ),
-          home: const SizedBox.shrink(),
-        ),
-      );
-      final appScope = tester.state<AppScopeState>(find.byType(AppScope));
-      await appScope.ready;
       await appScope.accountServices.account.setServerBaseUrl(serverUrl);
       await appScope.accountServices.account.register(
         identifier: email,
@@ -172,9 +107,7 @@ void main() {
         code: '123456',
       );
       await prepare(appScope, server.userIdOf(email));
-      scope = appScope;
     });
-    await tester.pump();
     navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => page));
     await settle(tester);
   }
@@ -198,7 +131,7 @@ void main() {
         );
       },
     );
-    await waitFor(tester, find.text('小明的手机'));
+    await waitFor(tester, find.text('小明的手机'), rounds: 100);
 
     expect(find.widgetWithText(SectionHeading, '设备'), findsOneWidget);
     expect(find.text('小明的手机'), findsOneWidget);
@@ -237,7 +170,7 @@ void main() {
         );
       },
     );
-    await waitFor(tester, find.text('小明的手机'));
+    await waitFor(tester, find.text('小明的手机'), rounds: 100);
 
     // 名册按最近出现时间倒序，另一台设备排在前面，它的“改名”是第一个。
     await tester.tap(find.text('改名').first);
@@ -248,7 +181,7 @@ void main() {
     await tester.enterText(find.byType(EditableText).last, '小明的备用手机');
     await tester.tap(find.text('保存'));
     await settle(tester);
-    await waitFor(tester, find.text('小明的备用手机'));
+    await waitFor(tester, find.text('小明的备用手机'), rounds: 100);
 
     expect(find.text('小明的备用手机'), findsOneWidget);
     expect(find.text('小明的手机'), findsNothing, reason: '旧别名被新别名替换');
@@ -285,7 +218,7 @@ void main() {
       300,
       scrollable: pageScrollable(DataVersionPage),
     );
-    await waitFor(tester, source);
+    await waitFor(tester, source, rounds: 100);
     expect(source, findsOneWidget);
     expect(
       find.textContaining('device-other-12345678'),
@@ -312,7 +245,7 @@ void main() {
       300,
       scrollable: pageScrollable(DataVersionPage),
     );
-    await waitFor(tester, source);
+    await waitFor(tester, source, rounds: 100);
     expect(source, findsOneWidget);
     expect(
       find.textContaining('device-unknown-abcdef'),

@@ -1,19 +1,19 @@
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/rules/weekdays.dart' show weekdayNames;
 import 'haptics.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 
-const List<String> _calendarWeekdays = [
-  '周日',
-  '周一',
-  '周二',
-  '周三',
-  '周四',
-  '周五',
-  '周六',
+/// 一周七天的列标签：周日在第 0 列。
+///
+/// [weekdayNames] 从周一起排，这里按 `DateTime.sunday`（7）取模旋一档，周日落到
+/// 第 0 列，与月历网格里 `DateTime(month, month, 1).weekday % 7` 的列号一致。
+final List<String> _calendarWeekdays = [
+  for (var column = 0; column < DateTime.daysPerWeek; column++)
+    weekdayNames[(DateTime.sunday - 1 + column) % DateTime.daysPerWeek],
 ];
 
 /// 以 iOS 紧凑日历样式呈现的日期选择对话框内容。

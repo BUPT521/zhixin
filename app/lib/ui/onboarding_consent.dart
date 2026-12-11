@@ -11,16 +11,6 @@ import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_switch.dart';
 
-/// 同意对话框里的选择；结束应用时为空。
-class ConsentChoice {
-  const ConsentChoice.agreed({required this.telemetryEnabled}) : agreed = true;
-
-  final bool agreed;
-
-  /// 同意时匿名使用统计的开关取值。
-  final bool telemetryEnabled;
-}
-
 /// 弹出用户须知与隐私政策的同意对话框。
 ///
 /// [update] 为真时标题写成“用户须知有更新”，用在已经用过应用的设备上；[telemetryEnabled]
@@ -28,12 +18,14 @@ class ConsentChoice {
 /// 两条文字链出现，点开从服务端读取正文；回来之后对话框还在，已经勾选的状态不丢。
 ///
 /// 对话框不能点外面或按返回键关掉，只有“同意并继续”与“暂时退出”两个出口：
-/// 后者结束应用，不写同意也不写拒绝，下次启动重新询问。
-Future<ConsentChoice?> showOnboardingConsent(
+/// 后者结束应用，不写同意也不写拒绝，下次启动重新询问。返回值是这次的选择，
+/// 结束应用时为空；对话框只有同意一个出口，所以非空即表示已经同意，并带上
+/// 匿名使用统计的开关取值。
+Future<({bool telemetryEnabled})?> showOnboardingConsent(
   BuildContext context, {
   required bool update,
   required bool telemetryEnabled,
-}) => showZhixinDialog<ConsentChoice>(
+}) => showZhixinDialog<({bool telemetryEnabled})>(
   context: context,
   barrierDismissible: false,
   builder: (context) =>
@@ -61,9 +53,7 @@ Future<bool> ensureOnboardingConsent(
     telemetryEnabled: controller.telemetryEnabled,
   );
   if (choice == null) return false;
-  if (choice.agreed) {
-    await controller.acceptTerms();
-  }
+  await controller.acceptTerms();
   // 匿名统计的首次说明与开关跟着这次选择写下去；数据库还没打开时等它就绪，
   // 写不进去不影响同意本身。
   try {
@@ -75,7 +65,7 @@ Future<bool> ensureOnboardingConsent(
   } catch (_) {
     // 引导本身不依赖数据库；这里失败不影响继续。
   }
-  return choice.agreed;
+  return true;
 }
 
 class _ConsentDialog extends StatefulWidget {
@@ -152,8 +142,8 @@ class _ConsentDialogState extends State<_ConsentDialog> {
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
             onPress: _checked
-                ? () => Navigator.of(context)
-                      .pop(ConsentChoice.agreed(telemetryEnabled: _telemetry))
+                ? () =>
+                      Navigator.of(context).pop((telemetryEnabled: _telemetry))
                 : null,
             child: const Text('同意并继续'),
           ),

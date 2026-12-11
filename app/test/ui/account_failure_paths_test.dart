@@ -13,13 +13,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
 import '../support/telemetry.dart';
+import '../support/ui_harness.dart';
 
 /// 一次账号操作失败的界面表现：说明里点名是哪一步、登录状态与输入是否保留、
 /// 是否停在原来的表单上可以重试。
@@ -28,14 +27,14 @@ void main() {
 
   late Directory directory;
   late FakeServer server;
-  late Map<String, String> secrets;
   late GlobalKey<NavigatorState> navigator;
   AppScopeState? scope;
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-account-fail-');
     await disableTelemetryForTests(directory.path);
-    secrets = {};
+    // 会话写在安全存储里：注册、确认登录方式与退出登录都要读得回来。
+    useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
     final messenger =
@@ -43,32 +42,6 @@ void main() {
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
-    );
-    // 会话写在安全存储里：注册、确认登录方式与退出登录都要读得回来。
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (call) async {
-        final args = (call.arguments as Map?)?.cast<String, Object?>() ?? {};
-        final key = args['key'] as String?;
-        switch (call.method) {
-          case 'write':
-            secrets[key!] = args['value']! as String;
-            return null;
-          case 'read':
-            return secrets[key];
-          case 'delete':
-            secrets.remove(key);
-            return null;
-          case 'containsKey':
-            return secrets.containsKey(key);
-          case 'readAll':
-            return secrets;
-          case 'deleteAll':
-            secrets.clear();
-            return null;
-        }
-        return null;
-      },
     );
   });
 
@@ -82,58 +55,12 @@ void main() {
   /// 网络失败用 [MockClient] 模拟：连接在发出之前就断开，与真机上断网时
   /// 客户端收到的 `ClientException` 是同一类。
   Future<void> pumpApp(WidgetTester tester, {http.Client? client}) async {
-    tester.view.physicalSize = const Size(390, 2600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigator,
-          theme: zhixinTheme,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            forui.FLocalizations.delegate,
-          ],
-          builder: (context, child) => forui.FTheme(
-            data: zhixinForuiTheme,
-            child: forui.FToaster(
-              child: AppScope(
-                themeAccent: ThemePreferenceController.accent(),
-                themeMode: ThemePreferenceController.mode(),
-                serverClientFactory: (baseUrl) => ServerClient(
-                  baseUrl: baseUrl,
-                  httpClient: client ?? server.client,
-                ),
-                child: child!,
-              ),
-            ),
-          ),
-          home: const SizedBox.shrink(),
-        ),
-      );
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await tester.pump();
-  }
-
-  /// 推进真实时间与帧，直到界面上出现某个东西；页面首读要过数据库与假服务端。
-  Future<void> waitFor(
-    WidgetTester tester,
-    Finder finder, {
-    int rounds = 150,
-  }) async {
-    for (var round = 0; round < rounds; round++) {
-      await tester.runAsync(() async {
-        await tester.pump(const Duration(milliseconds: 100));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('等待界面出现超时：$finder');
+    scope = await pumpAppScope(
+      tester,
+      navigator: navigator,
+      serverClientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client ?? server.client),
+    );
   }
 
   /// 打开账号页并等它读完账号状态、排出登录卡或账号卡。
@@ -141,7 +68,7 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => const AccountPage()),
     );
-    await waitFor(tester, find.text('忘记密码'));
+    await waitFor(tester, find.text('忘记密码'), rounds: 150);
   }
 
   /// 在账号页的登录卡里填邮箱与密码。
@@ -180,7 +107,7 @@ void main() {
     await openAccountPage(tester);
     await enterLogin(tester, email: 'nobody@example.com');
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await waitFor(tester, find.textContaining('邮箱或密码不正确'));
+    await waitFor(tester, find.textContaining('邮箱或密码不正确'), rounds: 150);
 
     expect(server.loginRequests, 1, reason: '凭据错误来自服务端拒绝');
     expect(
@@ -201,7 +128,7 @@ void main() {
     await openAccountPage(tester);
     await enterLogin(tester, email: 'nobody@example.com');
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await waitFor(tester, find.textContaining('无法连接服务端'));
+    await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 150);
 
     expect(
       find.textContaining('本机记录没有改动'),
@@ -241,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).at(0), email);
     await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
-    await waitFor(tester, find.textContaining('验证码已经发到'));
+    await waitFor(tester, find.textContaining('验证码已经发到'), rounds: 150);
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
     await tester.enterText(
@@ -249,7 +176,7 @@ void main() {
       server.codeFor(email, 'login')!,
     );
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await waitFor(tester, find.text('已登录'));
+    await waitFor(tester, find.text('已登录'), rounds: 150);
 
     expect(find.text('已登录'), findsOneWidget);
     expect(find.textContaining('登录成功'), findsOneWidget);
@@ -277,7 +204,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).at(0), email);
     await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
-    await waitFor(tester, find.textContaining('验证码已经发到'));
+    await waitFor(tester, find.textContaining('验证码已经发到'), rounds: 150);
     expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '验证码登录形态里输入框一直显示');
 
     // 换成另一个地址：旧地址的验证码已经用不上，提示清掉，已经填进去的数字也清掉；
@@ -318,16 +245,20 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => const AccountPage()),
     );
-    await waitFor(tester, find.text('确认登录方式'));
+    await waitFor(tester, find.text('确认登录方式'), rounds: 150);
 
     final send = find.widgetWithText(forui.FButton, '发送验证码');
     await tester.ensureVisible(send);
     await tester.tap(send);
-    await waitFor(tester, find.widgetWithText(forui.FButton, '确认'));
+    await waitFor(
+      tester,
+      find.widgetWithText(forui.FButton, '确认'),
+      rounds: 150,
+    );
 
     await tester.enterText(find.byType(EditableText).last, '000000');
     await tester.tap(find.widgetWithText(forui.FButton, '确认'));
-    await waitFor(tester, find.textContaining('验证码不正确或已经过期'));
+    await waitFor(tester, find.textContaining('验证码不正确或已经过期'), rounds: 150);
 
     expect(
       find.textContaining('登录状态没有改动'),
@@ -350,17 +281,25 @@ void main() {
     await openAccountPage(tester);
 
     await tester.tap(find.text('忘记密码'));
-    await waitFor(tester, find.widgetWithText(forui.FButton, '发送验证码'));
+    await waitFor(
+      tester,
+      find.widgetWithText(forui.FButton, '发送验证码'),
+      rounds: 150,
+    );
     await tester.enterText(find.byType(EditableText).first, email);
     await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
-    await waitFor(tester, find.widgetWithText(forui.FButton, '重设密码'));
+    await waitFor(
+      tester,
+      find.widgetWithText(forui.FButton, '重设密码'),
+      rounds: 150,
+    );
 
     final fields = find.byType(EditableText);
     expect(fields, findsNWidgets(3), reason: '第二步有邮箱、验证码与新密码');
     await tester.enterText(fields.at(1), '000000');
     await tester.enterText(fields.at(2), 'newpassword123');
     await tester.tap(find.widgetWithText(forui.FButton, '重设密码'));
-    await waitFor(tester, find.textContaining('验证码不正确或已经过期'));
+    await waitFor(tester, find.textContaining('验证码不正确或已经过期'), rounds: 150);
 
     expect(
       find.textContaining('密码没有改动'),
@@ -391,16 +330,20 @@ void main() {
       MaterialPageRoute<void>(builder: (_) => const AccountPage()),
     );
     // 首读也走网络失败，页面仍要排出登录卡；这里等登录卡出现再切换到找回密码。
-    await waitFor(tester, find.text('忘记密码'));
+    await waitFor(tester, find.text('忘记密码'), rounds: 150);
     await tester.tap(find.text('忘记密码'));
-    await waitFor(tester, find.widgetWithText(forui.FButton, '发送验证码'));
+    await waitFor(
+      tester,
+      find.widgetWithText(forui.FButton, '发送验证码'),
+      rounds: 150,
+    );
 
     await tester.enterText(
       find.byType(EditableText).first,
       'offline@example.com',
     );
     await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
-    await waitFor(tester, find.textContaining('无法连接服务端'));
+    await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 150);
 
     expect(
       find.textContaining('登录状态与密码没有改动'),

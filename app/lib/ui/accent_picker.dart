@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'workspace_widgets.dart';
+import 'zhixin_form.dart';
+import 'zhixin_segmented.dart';
 
 /// 六个主题色的色块：设置页“外观”与首次启动引导的外观这一步共用。
 ///
@@ -56,6 +59,63 @@ class AccentPicker extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// “深浅色 + 主题色”的外观块：设置页“外观”一节与引导的外观这一步共用。
+///
+/// 上方是深浅色三档，中间一条卡片分隔线，下面接 [AccentPicker]。深浅色与主题色
+/// 的选中态都由调用方传入，点选之后的写盘与动效也留在页面里；[title] 是深浅色
+/// 这一组的字段标题，[showLabel] 透传给 [AccentPicker] 决定要不要再写“主题色”
+/// 标题——引导页的页面标题已经说明这一步在选外观，不再重复。
+class AppearanceEditor extends StatelessWidget {
+  const AppearanceEditor({
+    super.key,
+    required this.mode,
+    required this.onModeChanged,
+    required this.accent,
+    required this.onAccentChanged,
+    this.title,
+    this.showLabel = true,
+  });
+
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onModeChanged;
+  final ZhixinAccent accent;
+  final ValueChanged<ZhixinAccent> onAccentChanged;
+
+  /// 深浅色这一组的字段标题；为空时不加标题。
+  final String? title;
+
+  /// 是否显示 [AccentPicker] 的“主题色”标题与说明。
+  final bool showLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final segments = ZhixinSegmented<ThemeMode>(
+      selected: mode,
+      onChanged: onModeChanged,
+      segments: const [
+        ZhixinSegment(value: ThemeMode.system, label: '跟随系统'),
+        ZhixinSegment(value: ThemeMode.light, label: '浅色'),
+        ZhixinSegment(value: ThemeMode.dark, label: '深色'),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (title case final title?)
+          ZhixinFormField(label: title, child: segments)
+        else
+          segments,
+        const CardDivider(),
+        AccentPicker(
+          selected: accent,
+          onSelected: onAccentChanged,
+          showLabel: showLabel,
         ),
       ],
     );

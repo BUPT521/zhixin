@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 import 'zhixin_sheet_options.dart';
@@ -80,11 +79,7 @@ Future<GoalChoice?> showGoalChoice(
     subtitle: note,
     detents: const [0.6, 0.9],
     builder: (context) {
-      final theme = context.zhixin;
-      return ListView(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.only(bottom: theme.space.lg),
+      return ZhixinSheetList(
         children: [
           GroupCard(
             children: [

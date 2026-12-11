@@ -19,8 +19,6 @@ import 'search_results_view.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_filter.dart';
 import 'zhixin_header.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
 
 /// 记忆查找：按正文、类别、适用范围与状态筛选，只查本机。
 ///
@@ -86,7 +84,10 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   }
 
   void _onSearchChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // 说明只在这一次读取失败之后显示：新的读取一开始（两个失败位都清掉）就收起。
+    if (!_matches.isFailed && !_matches.loadMoreFailed) _notice = null;
+    setState(() {});
   }
 
   Future<void> _loadScopeOptions() async {
@@ -134,7 +135,6 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
 
   /// 立即按当前条件重取第一页；筛选变化、重试与写入之后都走这里。
   Future<void> _search() async {
-    _notice = null;
     await _matches.refresh(
       active: _status != MemoryStatus.deleted,
       fetch: _pageFetcher(_queryCondition),
@@ -143,25 +143,11 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
 
   /// 输入变化：先按有条件的读取中显示，等输入停下来再查，只留最后一次。
   void _onTextChanged(String _) {
-    _notice = null;
     final query = _queryCondition;
     _matches.onQueryChanged(
       active: query.status != MemoryStatus.deleted,
       fetch: _pageFetcher(query),
     );
-  }
-
-  /// 接着向后取一页；过滤与排序已经在前一页完成，这里只追加新的条目。
-  Future<void> _loadMore() async {
-    _notice = null;
-    await _matches.loadMore();
-  }
-
-  /// 写入之后重取当前条件的第一页；撤销也从提示条走同一次重读。
-  Future<void> _afterChange(Future<bool> Function() action) async {
-    final changed = await action();
-    if (!changed || !mounted) return;
-    await _search();
   }
 
   void _resetFilters() {
@@ -209,29 +195,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
             _filters(theme),
             // 已有结果时换条件才用线性进度条；首查由下面的骨架占位。
             if (_matches.isLoading && _matches.page != null) const BusyLine(),
-            if (_notice != null && !_matches.isFailed)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  theme.space.page,
-                  theme.space.sm,
-                  theme.space.page,
-                  0,
-                ),
-                child: InlineNotice(message: _notice!, onRetry: _search),
-              ),
-            Expanded(
-              child: FadeIn(
-                trigger: (
-                  _matches.page == null,
-                  _matches.isFailed,
-                  _matches.phase == SearchPhase.idle,
-                  _matches.page?.isEmpty ?? false,
-                  _status,
-                ),
-                playOnInit: false,
-                child: _resultsArea(theme),
-              ),
-            ),
+            Expanded(child: _resultsArea(theme)),
           ],
         ),
       ),
@@ -399,16 +363,10 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
             description: '搭子会在使用中逐步记住你的偏好与卡住的地方，例如“先给提示，再看完整解答”。',
           );
         }
-        return EmptyState(
-          icon: FLucideIcons.searchX,
+        return EmptyState.filtered(
           title: '没有找到符合条件的记忆',
           description: '可以换一个关键词，或清除筛选后查看有效与已过期的记忆。',
-          action: forui.FButton(
-            variant: forui.FButtonVariant.outline,
-            mainAxisSize: MainAxisSize.min,
-            onPress: _resetFilters,
-            child: const Text('清除筛选'),
-          ),
+          onClear: _resetFilters,
         );
       },
       leading: page == null
@@ -426,112 +384,13 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
                 ),
               ),
             ),
-      itemBuilder: (context, memory, index) => _row(theme, memory),
-      onLoadMore: _loadMore,
-    );
-  }
-
-  /// 一条结果：正文片段、类别、来源与来源对象、有效期、状态，以及原有编辑入口。
-  ///
-  /// 整行沿用记忆页的快捷动作：右滑修改（过期的改为恢复），左滑删除，长按预览
-  /// 里也能做同样的事；原来只有一个小菜单，和记忆列表的手感对不上。
-  Widget _row(ZhixinTheme theme, Memory memory) {
-    final expired = !memory.isValidAt(AppScope.of(context).timePolicy.now);
-    final scope = memoryScopeOf(_scopeLabels, memory.scope);
-    void restore() =>
-        _afterChange(() => restoreMemory(context, memory, reload: _search));
-    void edit() =>
-        _afterChange(() => editMemory(context, memory, reload: _search));
-    void remove() => _afterChange(
-      () => deleteMemory(context, memory, _scopeLabels, reload: _search),
-    );
-    final snippet = _snippet(memory.content, _queryCondition.text);
-    return ZhixinInteractiveRow(
-      rowKey: ValueKey('memory-search-row-${memory.id}'),
-      previewTitle: snippet,
-      previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
-      clipRadius: BorderRadius.zero,
-      leadingSwipe: ZhixinSwipeAction(
-        label: expired ? '恢复' : '修改',
-        icon: expired ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
-        onTriggered: expired ? restore : edit,
-      ),
-      trailingSwipe: ZhixinSwipeAction(
-        label: '删除',
-        icon: FLucideIcons.trash2,
-        destructive: true,
-        onTriggered: remove,
-      ),
-      contextActions: [
-        if (expired)
-          ZhixinContextAction(
-            label: '恢复（延长有效期）',
-            icon: FLucideIcons.rotateCcw,
-            onSelected: restore,
-          ),
-        ZhixinContextAction(
-          label: '修改',
-          icon: FLucideIcons.pencil,
-          onSelected: edit,
-        ),
-        ZhixinContextAction(
-          label: '删除',
-          icon: FLucideIcons.trash2,
-          destructive: true,
-          onSelected: remove,
-        ),
-      ],
-      child: GroupRow(
-        icon: FLucideIcons.brain,
-        title: snippet,
-        titleWidget: Text(
-          snippet,
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitleWidget: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TagRow(
-              children: [
-                StatusTag(memory.kind.label),
-                StatusTag(
-                  expired ? '已过期' : memory.status.label,
-                  tone: expired ? TagTone.muted : TagTone.accent,
-                ),
-                StatusTag(
-                  memory.sourceLabel,
-                  tone: memory.fromModel ? TagTone.attention : TagTone.neutral,
-                ),
-              ],
-            ),
-            SizedBox(height: theme.space.xs),
-            Text(
-              '来源：${memory.sourceDetail}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            Text(
-              ['有效期：${memory.validLabel}', ?scope].join(' · '),
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        suffix: moreMenu(
-          items: [
-            if (expired)
-              ZhixinMenuItem(label: '恢复（延长有效期）', onSelected: restore),
-            ZhixinMenuItem(label: '修改', onSelected: edit),
-            ZhixinMenuItem(label: '删除', onSelected: remove),
-          ],
-        ),
-        onPress: null,
-        mutedWhenDisabled: false,
+      itemBuilder: (context, memory, index) => memoryRow(
+        context,
+        memory,
+        _scopeLabels,
+        withSourceDetail: true,
+        title: _snippet(memory.content, _queryCondition.text),
+        reload: _search,
       ),
     );
   }

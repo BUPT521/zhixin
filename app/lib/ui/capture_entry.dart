@@ -32,7 +32,7 @@ Future<XFile?> pickCaptureImage(ImageSource source) {
 /// 取图之后先框一道题，再交给保存流程；取消框选等于放弃这张图。
 ///
 /// 取图尺寸放到 2048 是因为框选之后只留一小块，留出余量才不至于把小题目
-/// 裁成模糊的图；真正写进记录的图片仍由 [cropToJpeg] 压到长边 1600 以内。
+/// 裁成模糊的图；真正写进记录的图片仍压到长边 1600 以内。
 /// 相机拍糊了可以在框选页直接重拍，回到预览再按一次快门，换下来的旧图删掉。
 Future<XFile?> pickQuestionImage(
   BuildContext context,

@@ -35,5 +35,5 @@ part 'theme_material.dart';
 /// 与 `TextTheme`）和本地化，不再是一份需要单独维护的色板。
 ///
 /// 六个主题色的浅色与深色两套主题由 [foruiThemesFor] 与 [materialThemesFor]
-/// 生成；[zhixinForuiTheme] 与 [zhixinTheme] 是默认蓝色主题，[zhixinDarkForuiTheme]
-/// 与 [zhixinDarkTheme] 是它的深色一套。
+/// 生成，生产入口是 [materialThemesFor]；[zhixinTheme]、[zhixinDarkTheme] 与
+/// 同名的 Forui 主题 [zhixinForuiTheme]、[zhixinDarkForuiTheme] 仅供测试使用。

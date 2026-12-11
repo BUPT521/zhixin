@@ -10,10 +10,9 @@ import 'package:zhixin/application/update_check_service.dart';
 import 'package:zhixin/data/cloud/release_verification.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/ui/settings_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
+import '../support/ui_harness.dart';
 
 /// 设置页的手动“检查更新”：已是最新、有更新与检查失败三种结果。
 void main() {
@@ -27,15 +26,12 @@ void main() {
     directory = await Directory.systemTemp.createTemp(
       'zhixin-settings-update-',
     );
+    useFakeSecureStorage();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
     );
   });
 
@@ -43,21 +39,6 @@ void main() {
     await closeAppScope(scope, directory);
     scope = null;
   });
-
-  Future<void> waitFor(
-    WidgetTester tester,
-    Finder finder, {
-    int rounds = 100,
-  }) async {
-    for (var round = 0; round < rounds; round++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('等待界面出现超时：$finder');
-  }
 
   UpdateCheckService service({
     List<ServerRelease> releases = const [],
@@ -98,39 +79,14 @@ void main() {
     UpdateCheckService updates, {
     ValueNotifier<bool>? networkAllowed,
   }) async {
-    tester.view.physicalSize = const Size(390, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: zhixinTheme,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            forui.FLocalizations.delegate,
-          ],
-          builder: (context, child) => forui.FTheme(
-            data: zhixinForuiTheme,
-            child: forui.FToaster(
-              child: AppScope(
-                themeAccent: ThemePreferenceController.accent(),
-                themeMode: ThemePreferenceController.mode(),
-                networkAllowed: networkAllowed,
-                child: child!,
-              ),
-            ),
-          ),
-          home: SettingsPage(updates: updates),
-        ),
-      );
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
+    scope = await pumpAppScope(
+      tester,
+      size: const Size(390, 1600),
+      networkAllowed: networkAllowed,
+      home: SettingsPage(updates: updates),
+    );
     // 首读期间是骨架，等外观一节出现再操作。
-    await waitFor(tester, find.text('外观'));
+    await waitFor(tester, find.text('外观'), rounds: 100);
   }
 
   Future<void> tapCheckUpdates(WidgetTester tester) async {
@@ -156,14 +112,14 @@ void main() {
       service(releases: [release(version: '0.1.1', build: 2)]),
     );
     await tapCheckUpdates(tester);
-    await waitFor(tester, find.textContaining('已经是最新版本'));
+    await waitFor(tester, find.textContaining('已经是最新版本'), rounds: 100);
     expect(find.textContaining('已经是最新版本'), findsOneWidget);
   });
 
   testWidgets('清单为空时说明服务端还没有发布清单', (tester) async {
     await pumpSettings(tester, service());
     await tapCheckUpdates(tester);
-    await waitFor(tester, find.textContaining('服务端还没有发布清单'));
+    await waitFor(tester, find.textContaining('服务端还没有发布清单'), rounds: 100);
     expect(find.textContaining('服务端还没有发布清单'), findsOneWidget);
   });
 
@@ -195,7 +151,7 @@ void main() {
   testWidgets('有更新时说明新版本并弹出提示', (tester) async {
     await pumpSettings(tester, service(releases: [release()]));
     await tapCheckUpdates(tester);
-    await waitFor(tester, find.text('有新版本可用'));
+    await waitFor(tester, find.text('有新版本可用'), rounds: 100);
 
     // 提示里给出当前版本、新版本与更新说明，并给打开下载地址的按钮。
     expect(find.text('有新版本可用'), findsOneWidget);
@@ -216,7 +172,7 @@ void main() {
       service(releases: [release(minVersion: '0.2.0')]),
     );
     await tapCheckUpdates(tester);
-    await waitFor(tester, find.text('建议尽快更新'));
+    await waitFor(tester, find.text('建议尽快更新'), rounds: 100);
 
     // 文案说明云端功能可能不可用，同时保留“以后再说”，本机功能继续可用。
     expect(find.textContaining('云端同步与在线模型可能不可用'), findsOneWidget);
@@ -232,7 +188,7 @@ void main() {
   testWidgets('网络失败时说明检查失败，没有更新提示', (tester) async {
     await pumpSettings(tester, service(failFetch: true));
     await tapCheckUpdates(tester);
-    await waitFor(tester, find.textContaining('检查更新失败'));
+    await waitFor(tester, find.textContaining('检查更新失败'), rounds: 100);
     expect(find.textContaining('无法连接服务端'), findsOneWidget);
     expect(find.text('有新版本可用'), findsNothing);
   });

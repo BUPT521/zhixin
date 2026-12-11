@@ -16,13 +16,12 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/telemetry.dart';
+import '../support/ui_harness.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,14 +33,13 @@ void main() {
 
   late Directory directory;
   late FakeServer server;
-  late Map<String, String> secrets;
   late GlobalKey<NavigatorState> navigator;
   AppScopeState? scope;
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-syncflow-ui-');
     await disableTelemetryForTests(directory.path);
-    secrets = {};
+    useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
 
@@ -51,31 +49,6 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => directory.path,
     );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (call) async {
-        final args = (call.arguments as Map?)?.cast<String, Object?>() ?? {};
-        final key = args['key'] as String?;
-        switch (call.method) {
-          case 'write':
-            secrets[key!] = args['value']! as String;
-            return null;
-          case 'read':
-            return secrets[key];
-          case 'delete':
-            secrets.remove(key);
-            return null;
-          case 'containsKey':
-            return secrets.containsKey(key);
-          case 'readAll':
-            return secrets;
-          case 'deleteAll':
-            secrets.clear();
-            return null;
-        }
-        return null;
-      },
-    );
   });
 
   tearDown(() async {
@@ -84,55 +57,12 @@ void main() {
   });
 
   Future<void> pumpApp(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(390, 2600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigator,
-          theme: zhixinTheme,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN')],
-          localizationsDelegates: const [
-            ...GlobalMaterialLocalizations.delegates,
-            forui.FLocalizations.delegate,
-          ],
-          builder: (context, child) => forui.FTheme(
-            data: zhixinForuiTheme,
-            child: forui.FToaster(
-              child: AppScope(
-                themeAccent: ThemePreferenceController.accent(),
-                themeMode: ThemePreferenceController.mode(),
-                serverClientFactory: (baseUrl) =>
-                    ServerClient(baseUrl: baseUrl, httpClient: server.client),
-                child: child!,
-              ),
-            ),
-          ),
-          home: const SizedBox.shrink(),
-        ),
-      );
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await tester.pump();
-  }
-
-  Future<void> waitFor(
-    WidgetTester tester,
-    Finder finder, {
-    int rounds = 400,
-  }) async {
-    for (var round = 0; round < rounds; round++) {
-      await tester.runAsync(() async {
-        await tester.pump(const Duration(milliseconds: 100));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('等待界面出现超时：$finder');
+    scope = await pumpAppScope(
+      tester,
+      navigator: navigator,
+      serverClientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
   }
 
   /// 登录并在本机写一条记忆：形成提交，第一次同步因此要确认基线。
@@ -183,13 +113,13 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => const AccountPage()),
     );
-    await waitFor(tester, find.text('同步'));
+    await waitFor(tester, find.text('同步'), rounds: 400);
     await tapSyncNow(tester);
-    await waitFor(tester, find.byType(ZhixinDialogLayout));
+    await waitFor(tester, find.byType(ZhixinDialogLayout), rounds: 400);
     expect(find.text('首次同步会把本机记录合并到账号'), findsOneWidget);
     expect(find.textContaining('本机现在有 1 条提交'), findsOneWidget);
     await tester.tap(dialogAction('取消'));
-    await waitFor(tester, find.text(cancelledBaselineNotice));
+    await waitFor(tester, find.text(cancelledBaselineNotice), rounds: 400);
     expect(
       await tester.runAsync(() => scope!.accountServices.account.autoSync()),
       isFalse,
@@ -207,9 +137,9 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => MinePage(activeTab: active)),
     );
-    await waitFor(tester, find.text('立即同步'));
+    await waitFor(tester, find.text('立即同步'), rounds: 400);
     await tapSyncNow(tester);
-    await waitFor(tester, find.byType(ZhixinDialogLayout));
+    await waitFor(tester, find.byType(ZhixinDialogLayout), rounds: 400);
     expect(find.text('首次同步会把本机记录合并到账号'), findsOneWidget);
     expect(find.textContaining('本机现在有 1 条提交'), findsOneWidget);
     await tester.tap(dialogAction('取消'));

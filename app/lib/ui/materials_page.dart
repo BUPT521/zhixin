@@ -360,9 +360,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       for (final commit in history)
                         GroupRow(
                           icon: FLucideIcons.penLine,
-                          title: commit.createdAt == null
-                              ? '时间未知'
-                              : shortTime(commit.createdAt!),
+                          title: timeText(commit.createdAt),
                           subtitle: active.contains(commit.id)
                               ? '更正了这一页'
                               : '已撤销',

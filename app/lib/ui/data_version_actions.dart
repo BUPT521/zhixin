@@ -144,30 +144,48 @@ extension _DataVersionActions on _DataVersionPageState {
   Future<void> _showDetails(RevisionDetails details) {
     final commit = details.commit;
     final theme = context.zhixin;
+    return _detailSheet(
+      title: commit.action,
+      summary:
+          '${_timeText(commit.createdAt)} · ${_actorLabel(commit.actor)} · '
+          '${commit.changeCount} 处变化',
+      empty: details.changes.isEmpty,
+      emptyText: '这次提交没有明细。',
+      children: [
+        for (final change in details.changes) _changeTile(theme, change),
+      ],
+    );
+  }
+
+  /// 明细与比较两个面板的同构壳子：标题、一行摘要、空句或可滚动的条目列表。
+  ///
+  /// 两处只有标题、摘要、空句与条目不同；滚动结构与留白原先各写一遍，这里只
+  /// 写一次，改版式时两处一起变。
+  Future<void> _detailSheet({
+    required String title,
+    required String summary,
+    required bool empty,
+    required String emptyText,
+    required List<Widget> children,
+  }) {
+    final theme = context.zhixin;
     return showZhixinSheet<void>(
       context: context,
-      title: commit.action,
+      title: title,
       builder: (context) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '${_timeText(commit.createdAt)} · ${_actorLabel(commit.actor)} · '
-            '${commit.changeCount} 处变化',
-            style: theme.text.bodySmall,
-          ),
+          Text(summary, style: theme.text.bodySmall),
           SizedBox(height: theme.space.md),
-          if (details.changes.isEmpty)
-            const Text('这次提交没有明细。')
+          if (empty)
+            Text(emptyText)
           else
             Flexible(
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final change in details.changes)
-                      _changeTile(theme, change),
-                  ],
+                  children: children,
                 ),
               ),
             ),
@@ -197,34 +215,14 @@ extension _DataVersionActions on _DataVersionPageState {
     }
     if (!mounted) return;
     final theme = context.zhixin;
-    await showZhixinSheet<void>(
-      context: context,
+    await _detailSheet(
       title: '与当前版本比较',
-      builder: (context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '新增 ${diff.insertCount} · 修改 ${diff.updateCount} · '
-            '删除 ${diff.deleteCount}',
-            style: theme.text.bodySmall,
-          ),
-          SizedBox(height: theme.space.md),
-          if (diff.isEmpty)
-            const Text('两个版本的业务数据一致。')
-          else
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final entry in diff.entries) _diffTile(theme, entry),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
+      summary:
+          '新增 ${diff.insertCount} · 修改 ${diff.updateCount} · '
+          '删除 ${diff.deleteCount}',
+      empty: diff.isEmpty,
+      emptyText: '两个版本的业务数据一致。',
+      children: [for (final entry in diff.entries) _diffTile(theme, entry)],
     );
   }
 

@@ -47,8 +47,6 @@ void main() {
   late Directory directory;
   AppScopeState? scope;
 
-  setUpAll(() {});
-
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-search-meaning-');
     await disableTelemetryForTests(directory.path);

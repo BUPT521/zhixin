@@ -83,6 +83,44 @@ class PlanGoalsTab extends StatelessWidget {
   Widget _goalRow(ZhixinTheme theme, LearningGoal goal) {
     final paused = goal.status == LearningGoalStatus.paused;
     final scope = goal.scopeText?.trim();
+    // 长按菜单与行尾菜单用同一份动作：条件与文案只写一次，增删一条动作时两处
+    // 不会分叉。
+    final commands =
+        <({String label, IconData icon, bool destructive, VoidCallback run})>[
+          if (goal.active)
+            (
+              label: '暂停目标',
+              icon: FLucideIcons.pause,
+              destructive: false,
+              run: () => actions.pauseGoal(goal),
+            ),
+          if (paused)
+            (
+              label: '恢复目标',
+              icon: FLucideIcons.play,
+              destructive: false,
+              run: () => actions.resumeGoal(goal),
+            ),
+          if (goal.active || paused)
+            (
+              label: '标记结束',
+              icon: FLucideIcons.circleCheck,
+              destructive: false,
+              run: () => actions.closeGoal(goal),
+            ),
+          (
+            label: '编辑目标',
+            icon: FLucideIcons.pencil,
+            destructive: false,
+            run: () => actions.editGoal(goal),
+          ),
+          (
+            label: '删除目标',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            run: () => actions.deleteGoal(goal),
+          ),
+        ];
     return ZhixinInteractiveRow(
       rowKey: ValueKey('plan-goal-row-${goal.id}'),
       clipRadius: BorderRadius.zero,
@@ -115,35 +153,13 @@ class PlanGoalsTab extends StatelessWidget {
         onTriggered: () => actions.deleteGoal(goal),
       ),
       contextActions: [
-        if (goal.active)
+        for (final command in commands)
           ZhixinContextAction(
-            label: '暂停目标',
-            icon: FLucideIcons.pause,
-            onSelected: () => actions.pauseGoal(goal),
+            label: command.label,
+            icon: command.icon,
+            destructive: command.destructive,
+            onSelected: command.run,
           ),
-        if (paused)
-          ZhixinContextAction(
-            label: '恢复目标',
-            icon: FLucideIcons.play,
-            onSelected: () => actions.resumeGoal(goal),
-          ),
-        if (goal.active || paused)
-          ZhixinContextAction(
-            label: '标记结束',
-            icon: FLucideIcons.circleCheck,
-            onSelected: () => actions.closeGoal(goal),
-          ),
-        ZhixinContextAction(
-          label: '编辑目标',
-          icon: FLucideIcons.pencil,
-          onSelected: () => actions.editGoal(goal),
-        ),
-        ZhixinContextAction(
-          label: '删除目标',
-          icon: FLucideIcons.trash2,
-          destructive: true,
-          onSelected: () => actions.deleteGoal(goal),
-        ),
       ],
       child: GroupRow(
         leading: LeadingIcon(
@@ -189,29 +205,8 @@ class PlanGoalsTab extends StatelessWidget {
         mutedWhenDisabled: false,
         suffix: moreMenu(
           items: [
-            if (goal.active)
-              ZhixinMenuItem(
-                label: '暂停目标',
-                onSelected: () => actions.pauseGoal(goal),
-              ),
-            if (paused)
-              ZhixinMenuItem(
-                label: '恢复目标',
-                onSelected: () => actions.resumeGoal(goal),
-              ),
-            if (goal.active || paused)
-              ZhixinMenuItem(
-                label: '标记结束',
-                onSelected: () => actions.closeGoal(goal),
-              ),
-            ZhixinMenuItem(
-              label: '编辑目标',
-              onSelected: () => actions.editGoal(goal),
-            ),
-            ZhixinMenuItem(
-              label: '删除目标',
-              onSelected: () => actions.deleteGoal(goal),
-            ),
+            for (final command in commands)
+              ZhixinMenuItem(label: command.label, onSelected: command.run),
           ],
         ),
       ),

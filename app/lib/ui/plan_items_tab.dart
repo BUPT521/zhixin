@@ -12,6 +12,7 @@ import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/plan_due.dart';
 import 'copy.dart';
+import 'failure_feedback.dart';
 import 'format.dart';
 import 'live_view.dart';
 import 'paged_list.dart';
@@ -73,9 +74,12 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   );
 
   bool _doneExpanded = false;
-  bool _doneLoadScheduled = false;
   static const int _donePageSize = 30;
 
+  /// 现在能不能续读已完成的下一页；页签不可见、列表收起、没有下一页、正在读
+  /// 或上一次读取失败时都不续读。
+  ///
+  /// 滚动到多近才触发由 `AutoLoadMore` 的阈值决定，这里只给门条件。
   bool get _canLoadMoreDone =>
       widget.visible &&
       _doneExpanded &&
@@ -142,7 +146,8 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   void _onDoneError(Object error, StackTrace stack) {
     if (!mounted) return;
     _done.markFirstFailed();
-    _reportFailure(
+    showFailureToast(
+      context,
       error,
       stack,
       action: '读取已完成事项',
@@ -162,7 +167,8 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
           .doneItems(limit: limit, after: anchor, filter: widget.filter);
     });
     if (!mounted || !_done.loadMoreFailed) return;
-    _reportFailure(
+    showFailureToast(
+      context,
       _done.loadError!,
       _done.loadErrorStack!,
       action: '读取已完成事项',
@@ -181,48 +187,6 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
     }
   }
 
-  /// 事项页签滚到距底部一屏以内时续读，收起列表或刷新后丢弃已排队的请求。
-  bool _onItemsScroll(ScrollNotification notification) {
-    final metrics = notification.metrics;
-    if (notification.depth != 0 ||
-        (notification is! ScrollUpdateNotification &&
-            notification is! OverscrollNotification) ||
-        metrics.extentAfter > metrics.viewportDimension ||
-        _doneLoadScheduled ||
-        !_canLoadMoreDone) {
-      return false;
-    }
-    final loaded = _done.loadedCount;
-    _doneLoadScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _doneLoadScheduled = false;
-      if (mounted && _canLoadMoreDone && loaded == _done.loadedCount) {
-        _loadMoreDone();
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-    return false;
-  }
-
-  /// 本地写入失败交给页面统一提示；异常本身进本机诊断记录。
-  void _reportFailure(
-    Object error,
-    StackTrace stack, {
-    required String action,
-    required String kind,
-    String? kept,
-    String? next,
-  }) {
-    widget.actions.onReportFailure(
-      error,
-      stack,
-      action: action,
-      kind: kind,
-      kept: kept,
-      next: next,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -235,26 +199,22 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
         // 先不排续读，读取失败之后也不再自动重试，交给卡外的重试入口。
         enabled: _canLoadMoreDone && !firstLoading,
         onLoadMore: _loadMoreDone,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onItemsScroll,
-          child: CustomScrollView(
-            key: const PageStorageKey<String>('plan-tab-1'),
-            controller: widget.controller,
-            slivers: [
-              SliverPadding(
-                // 左右边距由页面在每一页的外层给出，页签整幅滑进滑出；这里只留上下的间隔。
-                padding: EdgeInsets.only(
-                  top: theme.space.xs,
-                  bottom:
-                      theme.space.section +
-                      MediaQuery.paddingOf(context).bottom,
-                ),
-                sliver: SliverMainAxisGroup(
-                  slivers: _slivers(theme, firstLoading: firstLoading),
-                ),
+        child: CustomScrollView(
+          key: const PageStorageKey<String>('plan-tab-1'),
+          controller: widget.controller,
+          slivers: [
+            SliverPadding(
+              // 左右边距由页面在每一页的外层给出，页签整幅滑进滑出；这里只留上下的间隔。
+              padding: EdgeInsets.only(
+                top: theme.space.xs,
+                bottom:
+                    theme.space.section + MediaQuery.paddingOf(context).bottom,
               ),
-            ],
-          ),
+              sliver: SliverMainAxisGroup(
+                slivers: _slivers(theme, firstLoading: firstLoading),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -277,16 +237,10 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       ),
       if (week.items.isEmpty && week.doneItemCount == 0)
         filtered
-            ? EmptyCard(
-                icon: FLucideIcons.filterX,
+            ? EmptyState.filtered(
                 title: '没有符合筛选的事项',
                 description: '可以调整筛选条件，或清除筛选。',
-                action: forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: widget.onClearFilter,
-                  child: const Text('清除筛选'),
-                ),
+                onClear: () => widget.onClearFilter?.call(),
               )
             : const EmptyCard(
                 icon: FLucideIcons.listChecks,

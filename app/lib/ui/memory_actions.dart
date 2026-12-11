@@ -1,3 +1,4 @@
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
@@ -5,8 +6,12 @@ import '../domain/models/memory.dart';
 import 'date_time_dialogs.dart';
 import 'failure_feedback.dart';
 import 'memory_dialog.dart';
+import 'theme.dart';
 import 'undo_feedback.dart';
+import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_list_actions.dart';
+import 'zhixin_menu.dart';
 import 'zhixin_toast.dart';
 
 /// 记忆页与记忆查找页共用的写入入口：新增、修改、恢复、删除与撤销回执。
@@ -228,5 +233,136 @@ void showMemoryReceipt(
     message,
     label: '撤销',
     onPressed: () => undoCommitWithFeedback(context, commitId, reload: reload),
+  );
+}
+
+/// 一条记忆：左滑恢复或修改，右滑删除，长按预览与行尾菜单给出同样三条动作。
+///
+/// 记忆页与记忆查找页原先各写一份同样的行，动作、确认框与提示条都在上面这一组
+/// 函数里，只有外观上的两处差别留在这里：查找页多出状态标签与来源详情
+/// （[withSourceDetail]），标题可以换成命中位置附近的一段（[title]）。
+///
+/// 写入之后要不要重读由 [reload] 给出：记忆页的内容由订阅带回，查找页按当前
+/// 条件重查一次，撤销也走这一份重读。
+Widget memoryRow(
+  BuildContext context,
+  Memory memory,
+  Map<String, String> scopeLabels, {
+  required bool withSourceDetail,
+  String? title,
+  Future<void> Function()? reload,
+}) {
+  final theme = context.zhixin;
+  final expired = !memory.isValidAt(AppScope.of(context).timePolicy.now);
+  final scope = memoryScopeOf(scopeLabels, memory.scope);
+  final label = title ?? memory.content;
+  // 写入成功之后重读一次自己的结果；撤销也从提示条走同一次重读。
+  Future<void> run(Future<bool> Function() action) async {
+    final changed = await action();
+    if (!changed || !context.mounted) return;
+    await reload?.call();
+  }
+
+  void restore() => run(() => restoreMemory(context, memory, reload: reload));
+  void edit() => run(() => editMemory(context, memory, reload: reload));
+  void remove() =>
+      run(() => deleteMemory(context, memory, scopeLabels, reload: reload));
+  final sourceTag = StatusTag(
+    memory.sourceLabel,
+    tone: memory.fromModel ? TagTone.attention : TagTone.neutral,
+  );
+  return ZhixinInteractiveRow(
+    rowKey: ValueKey(
+      withSourceDetail
+          ? 'memory-search-row-${memory.id}'
+          : 'memory-row-${memory.id}',
+    ),
+    previewTitle: label,
+    previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
+    clipRadius: BorderRadius.zero,
+    leadingSwipe: ZhixinSwipeAction(
+      label: expired ? '恢复' : '修改',
+      icon: expired ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
+      onTriggered: expired ? restore : edit,
+    ),
+    trailingSwipe: ZhixinSwipeAction(
+      label: '删除',
+      icon: FLucideIcons.trash2,
+      destructive: true,
+      onTriggered: remove,
+    ),
+    contextActions: [
+      if (expired)
+        ZhixinContextAction(
+          label: '恢复（延长有效期）',
+          icon: FLucideIcons.rotateCcw,
+          onSelected: restore,
+        ),
+      ZhixinContextAction(
+        label: '修改',
+        icon: FLucideIcons.pencil,
+        onSelected: edit,
+      ),
+      ZhixinContextAction(
+        label: '删除',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        onSelected: remove,
+      ),
+    ],
+    child: GroupRow(
+      icon: FLucideIcons.brain,
+      title: label,
+      titleWidget: withSourceDetail
+          ? Text(label, maxLines: 3, overflow: TextOverflow.ellipsis)
+          : null,
+      subtitleWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TagRow(
+            children: [
+              StatusTag(memory.kind.label),
+              // 查找页按状态显示：过期的写「已过期」，其余写状态；记忆页按类型
+              // 分组列出，状态由分组标题与有效期的写法给出。
+              if (withSourceDetail)
+                StatusTag(
+                  expired ? '已过期' : memory.status.label,
+                  tone: expired ? TagTone.muted : TagTone.accent,
+                )
+              else
+                sourceTag,
+              if (!withSourceDetail && expired)
+                const StatusTag('已过期', tone: TagTone.muted),
+              if (withSourceDetail) sourceTag,
+            ],
+          ),
+          SizedBox(height: theme.space.xs),
+          if (withSourceDetail)
+            Text(
+              '来源：${memory.sourceDetail}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          Text(
+            ['有效期：${memory.validLabel}', ?scope].join(' · '),
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      suffix: moreMenu(
+        items: [
+          if (expired) ZhixinMenuItem(label: '恢复（延长有效期）', onSelected: restore),
+          ZhixinMenuItem(label: '修改', onSelected: edit),
+          ZhixinMenuItem(label: '删除', onSelected: remove),
+        ],
+      ),
+      onPress: null,
+      mutedWhenDisabled: false,
+    ),
   );
 }

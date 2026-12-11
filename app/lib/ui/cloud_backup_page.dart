@@ -216,7 +216,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         context,
         preset: bytes,
         origin:
-            '云端备份（${backup.createdAt == null ? '时间未知' : shortTime(backup.createdAt!)}'
+            '云端备份（${timeText(backup.createdAt)}'
             '${backup.deviceName.isEmpty ? '' : '，${backup.deviceName}'}）',
         onStatus: _setProgress,
       );
@@ -457,9 +457,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   /// 一份云端备份：点按或右滑下载并恢复，左滑删除；长按预览给出同样两项动作。
   Widget _backupRow(ServerBackup backup) {
-    final title = backup.createdAt == null
-        ? '时间未知'
-        : shortTime(backup.createdAt!);
+    final title = timeText(backup.createdAt);
     final subtitle =
         '${formatBytes(backup.size)}'
         '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}'

@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, LengthLimitingTextInputFormatter;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -114,6 +116,79 @@ class ZhixinPasswordField extends StatelessWidget {
             variants,
             Icon(prefixIcon),
           ),
+      onSubmit: onSubmitted,
+    );
+  }
+}
+
+/// 六位验证码输入框：数字键盘、最多六位，并支持从邮件里带出一次性验证码。
+///
+/// 找回密码、验证码登录与确认登录方式原先各写一份，只收数字、限六位与一次性
+/// 验证码自动填充这几条完全一样却各写一遍；现在只留这一处，字段标题、错误行与
+/// 左侧邮件图标也同一套，系统从邮件里带出的六位数字直接就能用。
+class ZhixinCodeField extends StatelessWidget {
+  const ZhixinCodeField({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.hint,
+    this.errorText,
+    this.focusNode,
+    this.enabled = true,
+    this.textInputAction,
+    this.onChanged,
+    this.onSubmitted,
+    this.prefixIcon = FLucideIcons.mailCheck,
+  });
+
+  final TextEditingController controller;
+
+  /// 字段标题，例如“邮件里的六位验证码”。
+  final String label;
+  final String? hint;
+
+  /// 校验问题写在字段下方，与其他表单字段同一位置。
+  final String? errorText;
+  final FocusNode? focusNode;
+  final bool enabled;
+
+  /// 键盘上的动作键；不传时按 Forui 的单行输入框默认值（`done`）。
+  final TextInputAction? textInputAction;
+
+  /// 内容变化；用于清掉上一次的校验问题。
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  /// 左侧图标；不需要图标时传空。
+  final IconData? prefixIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    return forui.FTextField(
+      control: .managed(
+        controller: controller,
+        onChange: onChanged == null ? null : (value) => onChanged!(value.text),
+      ),
+      focusNode: focusNode,
+      keyboardType: TextInputType.number,
+      textInputAction: textInputAction,
+      autofillHints: const [AutofillHints.oneTimeCode],
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(6),
+      ],
+      label: Text(label),
+      hint: hint,
+      error: errorText == null ? null : Text(errorText!),
+      enabled: enabled,
+      prefixBuilder: prefixIcon == null
+          ? null
+          : (context, style, variants) => forui.FTextField.prefixIconBuilder(
+              context,
+              style,
+              variants,
+              Icon(prefixIcon!),
+            ),
       onSubmit: onSubmitted,
     );
   }

@@ -8,6 +8,7 @@ import '../app_scope.dart';
 import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/plan_due.dart';
+import 'failure_feedback.dart';
 import 'format.dart';
 import 'goal_dialog.dart';
 import 'haptics.dart';
@@ -59,7 +60,6 @@ class PlanActions {
   PlanActions({
     required this.context,
     required this.week,
-    required this.onReportFailure,
     required this.goalName,
     required this.openStudy,
     required this.openDiscussion,
@@ -71,17 +71,6 @@ class PlanActions {
 
   /// 页面当前这一周的数据；为空表示首读还没有完成。
   final PlanOverview? week;
-
-  /// 本地写入失败时给一句可行动的说明；异常本身进本机诊断记录。
-  final void Function(
-    Object error,
-    StackTrace stack, {
-    required String action,
-    required String kind,
-    String? kept,
-    String? next,
-  })
-  onReportFailure;
 
   /// 事项所属目标的名称；目标已删除或没有归属时给出说明。
   final String? Function(String? goalId) goalName;
@@ -109,7 +98,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '保存学习事项',
@@ -131,7 +121,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '保存目标',
@@ -172,7 +163,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '修改学习事项',
@@ -205,7 +197,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '删除学习事项',
@@ -237,7 +230,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '修改目标',
@@ -270,7 +264,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '删除目标',
@@ -296,7 +291,13 @@ class PlanActions {
       }
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(error, stack, action: '暂停目标', kind: 'plan_goal_pause');
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '暂停目标',
+        kind: 'plan_goal_pause',
+      );
     }
   }
 
@@ -315,7 +316,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '恢复目标',
@@ -347,7 +349,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '结束目标',
@@ -376,7 +379,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '修改事项状态',
@@ -412,7 +416,8 @@ class PlanActions {
       );
     } catch (error, stack) {
       if (!context.mounted) return;
-      _report(
+      showFailureToast(
+        context,
         error,
         stack,
         action: '修改优先顺序',
@@ -615,23 +620,5 @@ class PlanActions {
       case _ItemCommand.delete:
         await deleteItem(item);
     }
-  }
-
-  void _report(
-    Object error,
-    StackTrace stack, {
-    required String action,
-    required String kind,
-    String? kept,
-    String? next,
-  }) {
-    onReportFailure(
-      error,
-      stack,
-      action: action,
-      kind: kind,
-      kept: kept,
-      next: next,
-    );
   }
 }

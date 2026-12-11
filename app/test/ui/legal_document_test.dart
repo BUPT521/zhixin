@@ -1,10 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart' as forui;
-import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/ui/legal_document.dart';
 import 'package:zhixin/ui/markdown_text.dart';
-import 'package:zhixin/ui/theme.dart';
+
+import '../support/ui_harness.dart';
 
 /// 直接返回正文或抛出读取失败的来源；第二个用例用它模拟“先失败、重新加载之后成功”。
 class _FakeSource implements LegalDocumentSource {
@@ -27,19 +26,6 @@ class _FakeSource implements LegalDocumentSource {
   }
 }
 
-Widget _host(Widget child) => forui.FTheme(
-  data: zhixinForuiTheme,
-  child: MaterialApp(
-    locale: const Locale('zh', 'CN'),
-    supportedLocales: const [Locale('zh', 'CN')],
-    localizationsDelegates: const [
-      ...GlobalMaterialLocalizations.delegates,
-      forui.FLocalizations.delegate,
-    ],
-    home: child,
-  ),
-);
-
 void main() {
   testWidgets('正文读不到时给出重新加载，再试一次成功之后显示正文', (tester) async {
     final source = _FakeSource([
@@ -47,7 +33,7 @@ void main() {
       '# 用户须知\n\n账号是可选的。',
     ]);
     await tester.pumpWidget(
-      _host(LegalDocumentPage.terms(source: source, allowAgree: false)),
+      pageHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
     );
     await tester.pumpAndSettle();
 
@@ -70,7 +56,9 @@ void main() {
 
   testWidgets('正文读到之后直接显示，不再出现加载中的骨架', (tester) async {
     final source = _FakeSource(['# 隐私政策\n\n知新本地优先。']);
-    await tester.pumpWidget(_host(LegalDocumentPage.privacy(source: source)));
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.privacy(source: source)),
+    );
     await tester.pumpAndSettle();
 
     expect(source.calls, 1);

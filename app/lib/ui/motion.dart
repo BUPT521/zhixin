@@ -191,20 +191,19 @@ extension ZhixinMotionContext on BuildContext {
   Duration motionOf(Duration duration) =>
       reduceMotion ? Duration.zero : duration;
 
-  /// 过渡结束后再回填：读取可以立刻发起，结果要等路由、底栏与调用方传入的
-  /// 页签动画结束后再交给界面。
+  /// 过渡结束后再回填：读取可以立刻发起，结果要等路由与底栏动画结束后再
+  /// 交给界面。
   ///
   /// 先等过当前这一帧再判断：切栏动画在状态变化之后的下一帧才开始，直接读
   /// 状态会读到“已经结束”，回填于是又落进动画里。读不到过渡时不多等。
   /// 祖先要在这一帧之内取好：等完这一帧，这块内容可能已经卸载。
-  Future<void> afterTransition({Animation<double>? contentTransition}) async {
+  Future<void> afterTransition() async {
     final route = ModalRoute.of(this)?.animation;
     final tabs = TabTransition.allOf(this);
     await SchedulerBinding.instance.endOfFrame;
     final pending = <Animation<double>>[
       ?_running(route),
       for (final tab in tabs) ?_running(tab),
-      ?_running(contentTransition),
     ];
     if (pending.isEmpty) return;
     await Future.wait(pending.map(_settled));

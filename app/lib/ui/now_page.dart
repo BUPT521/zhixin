@@ -573,16 +573,12 @@ class _NowPageState extends State<NowPage>
       ),
       Padding(
         padding: EdgeInsets.symmetric(horizontal: theme.space.island),
-        child: _pendingActivityCard(theme, pending, feature: true),
+        child: _pendingActivityCard(theme, pending),
       ),
     ];
   }
 
-  Widget _pendingActivityCard(
-    ZhixinTheme theme,
-    PlanItem item, {
-    required bool feature,
-  }) {
+  Widget _pendingActivityCard(ZhixinTheme theme, PlanItem item) {
     // 截止日期与预计用时都是排先后时要看的依据，首页这一张一并写出；日期只写
     // 自然日，不把日期选择器写入的零点显示成具体时刻。
     final label = [
@@ -590,75 +586,56 @@ class _NowPageState extends State<NowPage>
       if (item.dueAt != null) '截止 ${dateText(item.dueAt)}',
       if (item.estMinutes != null) '约 ${item.estMinutes} 分钟',
     ].join(' · ');
-    return _activityCard(
-      theme,
-      item,
-      label: label,
-      note: item.note,
-      feature: feature,
-    );
+    return _activityCard(theme, item, label: label, note: item.note);
   }
 
   /// 有原题或材料页时直接打开学习内容；只有说明的事项仍进入事项详情。
   ///
-  /// [feature] 为真的一张是首屏的主角：主色底、反白文字，开始按钮占满一行；
-  /// 其余活动用普通卡片，避免一页里出现两个同样醒目的按钮。
+  /// 这张卡是首屏的主角：主色底、反白文字，开始按钮占满一行，旁边是文字入口。
   Widget _activityCard(
     ZhixinTheme theme,
     PlanItem item, {
     required String label,
-    String? duration,
     String? note,
-    required bool feature,
   }) {
     final text = note?.trim();
     final canOpen = item.isStudyStep || item.conversationId != null;
-    final ink = feature ? theme.colors.onPrimary : theme.colors.onSurface;
-    final soft = feature
-        ? theme.colors.onPrimary.withValues(alpha: 0.82)
-        : theme.colors.onSurfaceVariant;
+    final ink = theme.colors.onPrimary;
+    final soft = theme.colors.onPrimary.withValues(alpha: 0.82);
     final primaryAction = forui.FButton(
-      // 主色卡片上用浅底按钮；普通卡片也用浅底，让首屏只有一个最醒目的开始。
+      // 主色卡片上用浅底按钮，让首屏只有一个最醒目的开始。
       variant: forui.FButtonVariant.secondary,
-      mainAxisSize: feature ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisSize: MainAxisSize.max,
       onPress: canOpen ? () => _openActivity(item) : () => _openPlanItem(item),
       prefix: Icon(canOpen ? FLucideIcons.play : FLucideIcons.calendarClock),
       child: Text(canOpen ? '开始学习' : '查看事项'),
     );
     final secondaryAction = canOpen
-        ? feature
-              ? forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  mainAxisSize: MainAxisSize.min,
-                  style: .delta(
-                    decoration: .delta([
-                      .exact(
-                        {.hovered, .pressed},
-                        .shapeDelta(
-                          color: theme.colors.onPrimary.withValues(alpha: 0.14),
-                        ),
-                      ),
-                    ]),
-                    contentStyle: .delta(
-                      textStyle: .delta([
-                        .all(.delta(color: theme.colors.onPrimary)),
-                      ]),
-                      iconStyle: .delta([
-                        .all(.delta(color: theme.colors.onPrimary)),
-                      ]),
-                    ),
+        ? forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            mainAxisSize: MainAxisSize.min,
+            style: .delta(
+              decoration: .delta([
+                .exact(
+                  {.hovered, .pressed},
+                  .shapeDelta(
+                    color: theme.colors.onPrimary.withValues(alpha: 0.14),
                   ),
-                  onPress: () => _openPlanItem(item),
-                  prefix: const Icon(FLucideIcons.calendarClock),
-                  child: const Text('查看事项'),
-                )
-              : forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => _openPlanItem(item),
-                  prefix: const Icon(FLucideIcons.calendarClock),
-                  child: const Text('查看事项'),
-                )
+                ),
+              ]),
+              contentStyle: .delta(
+                textStyle: .delta([
+                  .all(.delta(color: theme.colors.onPrimary)),
+                ]),
+                iconStyle: .delta([
+                  .all(.delta(color: theme.colors.onPrimary)),
+                ]),
+              ),
+            ),
+            onPress: () => _openPlanItem(item),
+            prefix: const Icon(FLucideIcons.calendarClock),
+            child: const Text('查看事项'),
+          )
         : null;
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -678,11 +655,6 @@ class _NowPageState extends State<NowPage>
                 ),
               ),
             ),
-            if (duration != null)
-              Text(
-                duration,
-                style: theme.text.labelLarge.copyWith(color: soft),
-              ),
           ],
         ),
         SizedBox(height: theme.space.sm),
@@ -690,8 +662,7 @@ class _NowPageState extends State<NowPage>
           item.title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: (feature ? theme.text.titleLarge : theme.text.titleMedium)
-              .copyWith(color: ink),
+          style: theme.text.titleLarge.copyWith(color: ink),
         ),
         if (text != null && text.isNotEmpty) ...[
           SizedBox(height: theme.space.tight),
@@ -703,66 +674,38 @@ class _NowPageState extends State<NowPage>
           ),
         ],
         SizedBox(height: theme.space.lg),
-        if (feature)
-          // 开始按钮与文字入口同一行：首屏的主角卡不再叠两层按钮。
-          Row(
-            children: [
-              Expanded(child: primaryAction),
-              if (secondaryAction != null) ...[
-                SizedBox(width: theme.space.sm),
-                secondaryAction,
-              ],
+        // 开始按钮与文字入口同一行：首屏的主角卡不再叠两层按钮。
+        Row(
+          children: [
+            Expanded(child: primaryAction),
+            if (secondaryAction != null) ...[
+              SizedBox(width: theme.space.sm),
+              secondaryAction,
             ],
-          )
-        else
-          Wrap(
-            spacing: theme.space.sm,
-            runSpacing: theme.space.sm,
-            children: [primaryAction, ?secondaryAction],
-          ),
+          ],
+        ),
       ],
     );
     // 首屏主角是浮岛：比其余内容宽出一档、下方带主色弥散投影与一层凝光，
     // 滚动时轻微上浮；水平内边距取 page - island，卡内文字与按钮仍与其余
-    // 栏目对齐。普通活动仍用 FCard。
-    final Widget card;
-    if (feature) {
-      final inset = theme.space.page - theme.space.island;
-      card = _IslandCard(
-        key: const ValueKey('now-activity-island'),
-        scroll: _scroll,
-        radius: theme.radius.feature,
-        color: theme.colors.primary,
-        dark: theme.colors.surface.computeLuminance() < 0.35,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            inset,
-            theme.space.lg,
-            inset,
-            theme.space.lg,
-          ),
-          child: content,
+    // 栏目对齐。
+    final inset = theme.space.page - theme.space.island;
+    final card = _IslandCard(
+      key: const ValueKey('now-activity-island'),
+      scroll: _scroll,
+      radius: theme.radius.feature,
+      color: theme.colors.primary,
+      dark: theme.colors.surface.computeLuminance() < 0.35,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          inset,
+          theme.space.lg,
+          inset,
+          theme.space.lg,
         ),
-      );
-    } else {
-      card = forui.FCard(
-        style: forui.FCardStyleDelta.delta(
-          decoration: forui.DecorationDelta.shapeDelta(
-            color: theme.colors.card,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: theme.radius.card,
-              side: BorderSide(color: theme.colors.outlineVariant),
-            ),
-          ),
-          padding: forui.EdgeInsetsGeometryDelta.value(
-            EdgeInsets.all(theme.space.lg),
-          ),
-        ),
-        builder: (context, style, child) =>
-            Padding(padding: style.padding, child: child),
         child: content,
-      );
-    }
+      ),
+    );
     return Padding(
       padding: EdgeInsets.only(bottom: theme.space.sm),
       child: card,

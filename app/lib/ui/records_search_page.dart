@@ -360,11 +360,6 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     );
   }
 
-  /// 接着向后取一页；已经显示的记录在失败时保持不变。
-  Future<void> _loadMore() async {
-    await _searchState.loadMore();
-  }
-
   /// 把这一条来源加入下一次回答；只保存在应用根上，不写进记录。
   void _bring(EvidenceHit hit) {
     AppScope.of(context).broughtSources.add(hit.identity);
@@ -590,30 +585,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
                     ],
                   ),
                 ),
-              // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进
-              // 结果区，避免整页只剩一条说明和一个空列表。
-              if (_notice != null && !state.isFailed)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    theme.space.page,
-                    theme.space.sm,
-                    theme.space.page,
-                    0,
-                  ),
-                  child: InlineNotice(message: _notice!),
-                ),
-              Expanded(
-                child: FadeIn(
-                  trigger: (
-                    state.isLoading && state.page == null,
-                    state.isFailed,
-                    state.page == null,
-                    state.items.isEmpty,
-                  ),
-                  playOnInit: false,
-                  child: _resultsArea(theme),
-                ),
-              ),
+              Expanded(child: _resultsArea(theme)),
             ],
           ),
         ),
@@ -702,7 +674,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     return SearchResultsView<SearchEntry>(
       state: state,
       controller: _scroll,
-      notice: _notice ?? '查找没有完成，可以再搜一次。',
+      notice: _notice,
       dividerIndent: theme.space.lg + 36 + theme.space.md,
       // “按意思找”还在进行时本地可能暂时为空，空态等这一步结束再判断。
       holdEmpty: _semanticLoading,
@@ -764,7 +736,6 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
                 ),
               ),
             ),
-      onLoadMore: _loadMore,
     );
   }
 

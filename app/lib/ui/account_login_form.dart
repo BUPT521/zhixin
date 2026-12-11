@@ -1,11 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart'
-    show
-        AutofillHints,
-        FilteringTextInputFormatter,
-        LengthLimitingTextInputFormatter,
-        TextInput;
+import 'package:flutter/services.dart' show AutofillHints, TextInput;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -534,39 +529,22 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           if (needCode) ...[
             Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
-              child: forui.FTextField(
-                control: .managed(
-                  controller: _code,
-                  onChange: (_) {
-                    if (_codeError != null || _error != null) {
-                      setState(() {
-                        _codeError = null;
-                        _error = null;
-                      });
-                    }
-                  },
-                ),
+              child: ZhixinCodeField(
+                controller: _code,
                 focusNode: _codeFocus,
-                keyboardType: TextInputType.number,
-                // 与找回密码那一份验证码输入框一致：系统可以从邮件里带出六位数字，
-                // 输入只收数字且最多六位，不必等服务端拒绝。
-                autofillHints: const [AutofillHints.oneTimeCode],
-                error: _codeError == null ? null : Text(_codeError!),
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(6),
-                ],
-                label: const Text('邮件里的六位验证码'),
+                label: '邮件里的六位验证码',
                 hint: '六位数字',
-                prefixBuilder: (context, style, variants) =>
-                    forui.FTextField.prefixIconBuilder(
-                      context,
-                      style,
-                      variants,
-                      const Icon(FLucideIcons.mailCheck),
-                    ),
+                errorText: _codeError,
                 enabled: !busy,
-                onSubmit: (_) =>
+                onChanged: (_) {
+                  if (_codeError != null || _error != null) {
+                    setState(() {
+                      _codeError = null;
+                      _error = null;
+                    });
+                  }
+                },
+                onSubmitted: (_) =>
                     register ? _passwordFocus.requestFocus() : _submit(),
               ),
             ),

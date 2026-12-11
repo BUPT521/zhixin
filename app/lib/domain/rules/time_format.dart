@@ -50,6 +50,13 @@ String shortTime(DateTime time, {DateTime? now}) {
   return '${time.month}月${time.day}日 $clock';
 }
 
+/// 可空时刻的说法：没有时间时写“时间未知”，否则按 [shortTime] 写。
+///
+/// 数据版本页、云端备份、材料页的更正记录与恢复点都按这一句写；各处原先各写
+/// 一遍“为空写时间未知”的三元，改的时候容易漏掉一处。
+String timeText(DateTime? time, {DateTime? now}) =>
+    time == null ? '时间未知' : shortTime(time, now: now);
+
 /// 文件名里的紧凑日期：`YYYYMMDD`，与界面日期分开，不带分隔符。
 String compactDate(DateTime time) => formatDate(time).replaceAll('-', '');
 

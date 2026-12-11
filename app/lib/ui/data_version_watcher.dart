@@ -3,8 +3,8 @@ import 'package:flutter/widgets.dart';
 
 /// 数据版本监听：三栏页只在活动时重读，页面销毁时自动退订。
 ///
-/// 安排页、现在页与记录页原先各写一份 `_watchDataVersion` 与 `_dataVersion`
-/// 字段；这里统一订阅、活动判断与退订，页面只实现收到变化后要做什么。
+/// 记录页、插件页、人格页与数据版本页用这个 mixin；安排页与现在页用
+/// [TabAwareState]。这里统一订阅、活动判断与退订，页面只实现收到变化后要做什么。
 mixin DataVersionWatcher<T extends StatefulWidget> on State<T> {
   ValueListenable<int>? _watchedVersion;
 

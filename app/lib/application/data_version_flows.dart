@@ -399,6 +399,5 @@ class DataVersionFlows {
     return parsed == null ? '' : shortTime(parsed.toLocal(), now: clock());
   }
 
-  String _timeText(DateTime? time) =>
-      time == null ? '时间未知' : shortTime(time, now: clock());
+  String _timeText(DateTime? time) => timeText(time, now: clock());
 }
