@@ -49,11 +49,11 @@ jobs:
       - run: flutter analyze
 
   test:
-    name: 单元测试（${{ matrix.part }}/2）
+    name: 单元测试（${{ matrix.part }}/3）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      # 两片互不依赖，一片失败不影响另一片把结果跑完，便于一次看清两边。
+      # 三片互不依赖，一片失败不影响另外两片把结果跑完，便于一次看清三边。
       fail-fast: false
       matrix:
         include:
@@ -61,6 +61,8 @@ jobs:
             part: 1
           - shard: 1
             part: 2
+          - shard: 2
+            part: 3
     defaults:
       run:
         working-directory: app
@@ -101,21 +103,24 @@ jobs:
 
       # 时长门禁：CONTRIBUTING 第 7 节规定全量测试四分钟以内、单个用例文件不超过
       # 100 秒，这里按当前基线留出余量变成可执行的两条上限。基线是全量约 3 分钟、
-      # 单文件 100 秒以内，CI 机器与本机负载不同，全量放到 6 分钟（基准的两倍），
-      # 单个文件放到 150 秒（100 秒留五成余量）。用例总量增大之后一片在四分钟内
-      # 跑不完，CI 把用例文件按 --total-shards 分成两片、在两个 runner 上并行，
-      # 每片仍然受这两条上限约束；分片只决定这一片跑哪些文件，不减少用例。
+      # 单文件 100 秒以内，CI 机器与本机负载不同，一次调用放到 6 分钟（基准的两倍），
+      # 单个文件放到 150 秒（100 秒留五成余量）。用例总量增大之后一片在六分钟内
+      # 跑不完，CI 用 --total-shards 分成三片、在三台 runner 上并行，每片仍然受
+      # 这两条上限约束，分片只决定这一片跑哪些用例，不减少用例。`flutter test` 的
+      # 分片是在每份用例文件内部按用例序号均分，不是按文件切开，所以每片都要装载
+      # 全部用例文件：分片省下的是运行时间，启动与装载的开销每片各付一次，片数
+      # 加到三片以上收益明显变小。
       # `flutter test` 用 JSON 报告器把每个文件“开始装载到最后一个用例结束”的
       # 耗时写进事件文件，交给 `tool/check_test_durations.dart` 核对，超限时打印
       # 最慢的文件并失败；测试本身的失败信息也从同一份事件里打印。外层
       # `timeout 420` 兜住卡死，步骤自身再留一道 10 分钟的超时。
-      - name: 全量测试与时长门禁（分片 ${{ matrix.part }}/2）
+      - name: 全量测试与时长门禁（分片 ${{ matrix.part }}/3）
         timeout-minutes: 10
         run: |
           set +e
           start=$(date +%s)
           timeout 420 flutter test --reporter json \
-            --total-shards 2 --shard-index ${{ matrix.shard }} \
+            --total-shards 3 --shard-index ${{ matrix.shard }} \
             > "$RUNNER_TEMP/flutter-test.json" 2>&1
           test_status=$?
           elapsed=$(( $(date +%s) - start ))

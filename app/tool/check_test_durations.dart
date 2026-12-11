@@ -1,18 +1,20 @@
-/// 读 `flutter test --reporter json` 的输出，核对单个用例文件与全量测试的耗时。
+/// 读 `flutter test --reporter json` 的输出，核对单个用例文件与一次 `flutter test`
+/// 调用的耗时。
 ///
 /// CONTRIBUTING 第 7 节规定全量测试四分钟以内、单个用例文件不超过 100 秒。CI 在
 /// 跑完测试之后用它把这两条规则执行掉：事件里每个用例文件都有“开始装载”与
-/// “最后一个用例结束”两个时刻，两者之差就是这份文件的耗时；全量耗时取
-/// `flutter test` 命令的墙钟时间，由调用方传进来。超过上限时打印最慢的文件并
-/// 以非零退出码失败，测试本身的失败信息也从同一份事件里打印出来。
+/// “最后一个用例结束”两个时刻，两者之差就是这份文件的耗时；一次调用的耗时取
+/// `flutter test` 命令的墙钟时间，由调用方传进来，CI 分片运行时核对的就是这一片。
+/// 超过上限时打印最慢的文件并以非零退出码失败，测试本身的失败信息也从同一份
+/// 事件里打印出来。
 ///
 /// 用法：
 ///   dart run tool/check_test_durations.dart <事件文件> [选项]
 ///
 /// 选项：
 ///   --file-seconds <秒>     单个用例文件的耗时上限；不给时不检查文件耗时
-///   --total-seconds <秒>    全量测试的墙钟耗时上限；不给时不检查全量耗时
-///   --elapsed-seconds <秒>  这次 flutter test 的墙钟耗时，配合全量上限使用
+///   --total-seconds <秒>    一次调用的墙钟耗时上限；不给时不检查调用耗时
+///   --elapsed-seconds <秒>  这次 flutter test 的墙钟耗时，配合上限使用
 ///   --slowest <个数>        打印最慢的几份文件，默认 10
 ///
 /// 退出码：0 通过；1 有用例失败或耗时超限；2 参数或事件文件不可用。
@@ -26,7 +28,7 @@ const String _usage = '''
 
 选项：
   --file-seconds <秒>     单个用例文件的耗时上限
-  --total-seconds <秒>    全量测试的墙钟耗时上限
+  --total-seconds <秒>    一次调用的墙钟耗时上限
   --elapsed-seconds <秒>  这次 flutter test 的墙钟耗时
   --slowest <个数>        打印最慢的几份文件，默认 10''';
 
@@ -93,7 +95,7 @@ Future<void> main(List<String> args) async {
   }
 
   if (totalSeconds != null && elapsedSeconds! > totalSeconds) {
-    problems.add('全量测试用了 $elapsedSeconds 秒，超过上限 $totalSeconds 秒');
+    problems.add('这次 flutter test 用了 $elapsedSeconds 秒，超过上限 $totalSeconds 秒');
   }
 
   final slowest = durations.entries.toList()
@@ -107,7 +109,7 @@ Future<void> main(List<String> args) async {
     stdout.writeln('单个文件上限：$fileSeconds 秒');
   }
   if (totalSeconds != null) {
-    stdout.writeln('全量耗时：$elapsedSeconds 秒，上限 $totalSeconds 秒');
+    stdout.writeln('这次调用耗时：$elapsedSeconds 秒，上限 $totalSeconds 秒');
   }
 
   if (problems.isNotEmpty) {
