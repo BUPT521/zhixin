@@ -235,6 +235,7 @@ class ZhixinColors {
     required this.field,
     required this.skeleton,
     required this.surfaceSelected,
+    required this.pressed,
     required this.card,
     required this.attention,
     required this.attentionContainer,
@@ -299,6 +300,11 @@ class ZhixinColors {
   /// 分段控件选中项的底色；深浅两套都比分段条亮一档，切换时不会出现一块更暗的
   /// 底压在轨道上。
   final Color surfaceSelected;
+
+  /// 按下高亮：列表行落指时的底色，压在页面或卡片底色上。
+  ///
+  /// 取正文色的 6%，浅色下略深、深色下略亮，只让底色轻微一变，不改变文字颜色。
+  final Color pressed;
 
   final Color card;
 }
@@ -548,6 +554,7 @@ ZhixinColors _colors(_Palette palette) => ZhixinColors(
   field: palette.field,
   skeleton: Color.alphaBlend(palette.ink.withValues(alpha: 0.1), palette.card),
   surfaceSelected: palette.selectedSurface,
+  pressed: palette.ink.withValues(alpha: 0.06),
   card: palette.card,
   attention: palette.attention,
   attentionContainer: palette.attentionLight,

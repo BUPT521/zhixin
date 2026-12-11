@@ -1153,7 +1153,7 @@ class GroupRow extends StatelessWidget {
               ));
     return _InstantHighlight(
       onTap: onPress,
-      highlightColor: Theme.of(context).highlightColor,
+      highlightColor: theme.colors.pressed,
       child: Padding(
         padding: _rowPadding(theme, hasSubtitle: subtitleContent != null),
         child: Row(

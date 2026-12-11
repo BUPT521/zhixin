@@ -77,10 +77,11 @@ ThemeData _materialTheme(_Tokens tokens) {
     dividerColor: palette.border,
   );
   return base.copyWith(
-    // 关闭全端水波纹扩散，改用跟手的即时按下底色高亮；与按钮按下反馈保持一致。
+    // 关闭全端水波纹扩散，改用跟手的即时按下底色高亮；底色与 [ZhixinColors.pressed]
+    // 同值，界面从主题取，不再单独算一份。
     splashFactory: NoSplash.splashFactory,
     splashColor: Colors.transparent,
-    highlightColor: palette.ink.withValues(alpha: 0.06),
+    highlightColor: tokens.colors.pressed,
     // 页面路由的过渡在这里配一次，各页不再各写一套：安卓在非手势进退时用淡入
     // 加右移、返回手势交给系统预测性返回；iOS 与 macOS 保留 Cupertino 的滑回
     // 手势；桌面没有返回手势，用淡入加右推。减少动态效果时由 builder 直接给终态。
