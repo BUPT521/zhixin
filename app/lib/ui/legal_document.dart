@@ -265,9 +265,15 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     final canAgree = widget.allowAgree && !NetworkAllowedScope.of(context);
     return ListView(
       controller: _scroll,
-      padding: theme.space.scrollInsets(context, bottom: 48),
+      // 正文从标题栏下面让出一档空白：标题由顶栏给出，正文原来开头的那行同名
+      // 一级标题已经去掉，第一行直接贴到顶栏下面会像被截断了一截。
+      padding: theme.space.scrollInsets(
+        context,
+        top: theme.space.lg,
+        bottom: 48,
+      ),
       children: [
-        MarkdownText(_text!),
+        MarkdownText(_withoutRepeatedTitle(_text!, widget.kind.title)),
         if (widget.showsPrivacyLink) ...[
           SizedBox(height: theme.space.lg),
           Center(
@@ -313,4 +319,23 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
       ],
     );
   }
+}
+
+/// 去掉正文开头与这一页标题相同的一级标题。
+///
+/// 应用内的页面标题由顶栏给出，正文再写一行同名字会出现两个标题，一个在顶栏、
+/// 一个在正文开头；浏览器直接打开同一份 Markdown 时没有顶栏，那一行就是页面的
+/// 正文标题，所以只在应用内跳过，不在服务端删掉。首行不是一级标题、或者文字与
+/// 页名不同时原样返回，章节标题与其它层级不受影响。
+String _withoutRepeatedTitle(String markdown, String title) {
+  final lines = markdown.split('\n');
+  var index = 0;
+  while (index < lines.length && lines[index].trim().isEmpty) {
+    index += 1;
+  }
+  if (index == lines.length) return markdown;
+  final heading = lines[index].trim();
+  if (!heading.startsWith('# ')) return markdown;
+  if (heading.substring(2).trim() != title) return markdown;
+  return lines.skip(index + 1).join('\n');
 }

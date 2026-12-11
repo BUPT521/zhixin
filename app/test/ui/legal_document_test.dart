@@ -65,4 +65,28 @@ void main() {
     expect(find.byType(MarkdownText), findsOneWidget);
     expect(find.text('重新加载'), findsNothing);
   });
+
+  testWidgets('正文开头与页名相同的一级标题不再显示', (tester) async {
+    final source = _FakeSource(['# 用户须知\n\n最后更新：2026-11-26\n\n账号是可选的。']);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
+    );
+    await tester.pumpAndSettle();
+
+    final body = tester.widget<MarkdownText>(find.byType(MarkdownText)).text;
+    expect(body, isNot(startsWith('# 用户须知')), reason: '顶栏已经写过这一页的标题');
+    expect(body, contains('最后更新：2026-11-26'), reason: '标题下面的正文照常显示');
+    expect(body, contains('账号是可选的。'));
+  });
+
+  testWidgets('一级标题与页名不同时保留', (tester) async {
+    final source = _FakeSource(['# 隐私政策（2027 版）\n\n知新本地优先。']);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.privacy(source: source)),
+    );
+    await tester.pumpAndSettle();
+
+    final body = tester.widget<MarkdownText>(find.byType(MarkdownText)).text;
+    expect(body, startsWith('# 隐私政策（2027 版）'), reason: '文字不同就不是同一个标题');
+  });
 }
