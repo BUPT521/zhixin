@@ -146,7 +146,7 @@ class _AccentSwatch extends StatelessWidget {
       excludeSemantics: true,
       onTap: onPressed,
       // 色块只有 32 见方，按下时的收缩比按钮再深一档，点一下才看得出反应。
-      child: PressScale(
+      child: PressFeedback.scale(
         scale: 0.92,
         child: GestureDetector(
           onTap: onPressed,

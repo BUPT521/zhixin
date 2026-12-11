@@ -72,13 +72,16 @@ class MarkdownText extends StatelessWidget {
       button: openable,
       child: GestureDetector(
         onTap: openable ? () => _openLink(context, url) : null,
-        child: Text(
-          openable ? '[外链图片：点击打开]' : '[图片未加载]',
-          style: theme.text.bodySmall.copyWith(
-            color: openable
-                ? theme.colors.primary
-                : theme.colors.onSurfaceVariant,
-            decoration: openable ? TextDecoration.underline : null,
+        child: PressFeedback.dim(
+          enabled: openable,
+          child: Text(
+            openable ? '[外链图片：点击打开]' : '[图片未加载]',
+            style: theme.text.bodySmall.copyWith(
+              color: openable
+                  ? theme.colors.primary
+                  : theme.colors.onSurfaceVariant,
+              decoration: openable ? TextDecoration.underline : null,
+            ),
           ),
         ),
       ),

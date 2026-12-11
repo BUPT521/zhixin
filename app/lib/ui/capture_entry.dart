@@ -296,7 +296,7 @@ class CapturePhotoStrip extends StatelessWidget {
                     label: '移除图片',
                     // 叉号本身只有 26，按下时缩到约 23，点一下才看得出按下去了；
                     // 可点区域仍是 44 见方，缩小只改绘制。
-                    child: PressScale(
+                    child: PressFeedback.scale(
                       scale: 0.9,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,

@@ -297,23 +297,27 @@ class _ZhixinDatePickerDialogState extends State<ZhixinDatePickerDialog> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _jumpToSelectedMonth,
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: theme.colors.field,
-                  shape: const RoundedSuperellipseBorder(
-                    borderRadius: kPillRadius,
+              child: PressFeedback.tint(
+                color: theme.colors.pressed,
+                borderRadius: kPillRadius,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: theme.colors.field,
+                    shape: const RoundedSuperellipseBorder(
+                      borderRadius: kPillRadius,
+                    ),
                   ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  child: Text(
-                    pillLabel,
-                    style: theme.text.labelLarge.copyWith(
-                      color: theme.colors.primary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      pillLabel,
+                      style: theme.text.labelLarge.copyWith(
+                        color: theme.colors.primary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
@@ -337,34 +341,40 @@ class _ZhixinDatePickerDialogState extends State<ZhixinDatePickerDialog> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _toggleMonthYearPicker,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        monthLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.titleMedium.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: theme.colors.onSurface,
+              // 选中年月这一句是文字入口，按下压暗一档；缩放会让标题行跟着抖。
+              child: PressFeedback.dim(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          monthLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.titleMedium.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: theme.colors.onSurface,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    AnimatedRotation(
-                      turns: _pickingMonthYear ? 0.25 : 0.0,
-                      duration: fastDuration,
-                      curve: theme.motion.move,
-                      child: Icon(
-                        FLucideIcons.chevronRight,
-                        size: 16,
-                        color: theme.colors.primary,
+                      const SizedBox(width: 4),
+                      AnimatedRotation(
+                        turns: _pickingMonthYear ? 0.25 : 0.0,
+                        duration: fastDuration,
+                        curve: theme.motion.move,
+                        child: Icon(
+                          FLucideIcons.chevronRight,
+                          size: 16,
+                          color: theme.colors.primary,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -425,16 +435,21 @@ class _MonthNavButton extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? onPressed : null,
-          child: SizedBox(
-            width: 38,
-            height: 38,
-            child: Center(
-              child: Icon(
-                icon,
-                size: 20,
-                color: enabled
-                    ? colors.primary
-                    : colors.onSurfaceVariant.withValues(alpha: 0.28),
+          child: PressFeedback.tint(
+            enabled: enabled,
+            shape: BoxShape.circle,
+            color: colors.pressed,
+            child: SizedBox(
+              width: 38,
+              height: 38,
+              child: Center(
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: enabled
+                      ? colors.primary
+                      : colors.onSurfaceVariant.withValues(alpha: 0.28),
+                ),
               ),
             ),
           ),
@@ -612,22 +627,28 @@ class _MonthGrid extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: isDisabled ? null : () => onDayTap(date),
         child: Center(
-          child: SizedBox(
-            width: circleSize,
-            height: circleSize,
-            child: DecoratedBox(
-              decoration: isSelected
-                  ? BoxDecoration(shape: BoxShape.circle, color: selectedFill)
-                  : const BoxDecoration(),
-              child: Center(
-                child: Text(
-                  '$day',
-                  style: TextStyle(
-                    fontSize: 16,
-                    height: 1.2,
-                    fontWeight: fontWeight,
-                    color: textColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+          // 按下时数字下面铺一层圆底：日期格是要连点的，缩放会让整月网格跟着抖。
+          child: PressFeedback.tint(
+            enabled: !isDisabled,
+            shape: BoxShape.circle,
+            color: theme.colors.pressed,
+            child: SizedBox(
+              width: circleSize,
+              height: circleSize,
+              child: DecoratedBox(
+                decoration: isSelected
+                    ? BoxDecoration(shape: BoxShape.circle, color: selectedFill)
+                    : const BoxDecoration(),
+                child: Center(
+                  child: Text(
+                    '$day',
+                    style: TextStyle(
+                      fontSize: 16,
+                      height: 1.2,
+                      fontWeight: fontWeight,
+                      color: textColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
@@ -715,26 +736,32 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => widget.onYearChanged(year),
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: active
-                            ? widget.selectedFill
-                            : theme.colors.field,
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: theme.radius.control,
+                    child: PressFeedback.tint(
+                      color: theme.colors.pressed,
+                      borderRadius: theme.radius.control,
+                      child: DecoratedBox(
+                        decoration: ShapeDecoration(
+                          color: active
+                              ? widget.selectedFill
+                              : theme.colors.field,
+                          shape: RoundedSuperellipseBorder(
+                            borderRadius: theme.radius.control,
+                          ),
                         ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          '$year年',
-                          style: theme.text.labelLarge.copyWith(
-                            fontWeight: active
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: active
-                                ? theme.colors.primary
-                                : theme.colors.onSurface,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        child: Center(
+                          child: Text(
+                            '$year年',
+                            style: theme.text.labelLarge.copyWith(
+                              fontWeight: active
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: active
+                                  ? theme.colors.primary
+                                  : theme.colors.onSurface,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -794,22 +821,27 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? () => widget.onMonthSelected(month) : null,
-          child: DecoratedBox(
-            decoration: active
-                ? ShapeDecoration(
-                    color: widget.selectedFill,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: theme.radius.control,
-                    ),
-                  )
-                : const BoxDecoration(),
-            child: Center(
-              child: Text(
-                '$month月',
-                style: theme.text.bodyLarge.copyWith(
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                  color: textColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+          child: PressFeedback.tint(
+            enabled: enabled,
+            color: theme.colors.pressed,
+            borderRadius: theme.radius.control,
+            child: DecoratedBox(
+              decoration: active
+                  ? ShapeDecoration(
+                      color: widget.selectedFill,
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: theme.radius.control,
+                      ),
+                    )
+                  : const BoxDecoration(),
+              child: Center(
+                child: Text(
+                  '$month月',
+                  style: theme.text.bodyLarge.copyWith(
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: textColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ),

@@ -220,7 +220,7 @@ class _DiscussionScrollToBottomButtonState
     final pill = Semantics(
       button: true,
       label: '回到底部',
-      child: PressScale(
+      child: PressFeedback.scale(
         scale: 0.94,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,

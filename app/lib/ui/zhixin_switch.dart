@@ -66,34 +66,41 @@ class ZhixinSwitch extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onChanged == null ? null : () => onChanged(!value),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DefaultTextStyle.merge(
-                    style: theme.text.bodyMedium.copyWith(
-                      color: theme.colors.onSurface,
-                    ),
-                    child: label,
-                  ),
-                  if (description case final description?) ...[
-                    SizedBox(height: theme.space.xs),
+        // 点标签行也能切换：整行按下铺一层底色，按开关本身时不点亮，
+        // 由 [SuppressRowHighlight] 把这一根手指撤回去。
+        child: PressFeedback.tint(
+          enabled: onChanged != null,
+          suppressible: true,
+          color: theme.colors.pressed,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     DefaultTextStyle.merge(
-                      style: theme.text.bodySmall.copyWith(
-                        color: theme.colors.onSurfaceVariant,
+                      style: theme.text.bodyMedium.copyWith(
+                        color: theme.colors.onSurface,
                       ),
-                      child: description,
+                      child: label,
                     ),
+                    if (description case final description?) ...[
+                      SizedBox(height: theme.space.xs),
+                      DefaultTextStyle.merge(
+                        style: theme.text.bodySmall.copyWith(
+                          color: theme.colors.onSurfaceVariant,
+                        ),
+                        child: description,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            SizedBox(width: theme.space.sm),
-            control,
-          ],
+              SizedBox(width: theme.space.sm),
+              control,
+            ],
+          ),
         ),
       ),
     );

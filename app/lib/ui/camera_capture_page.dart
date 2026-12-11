@@ -442,34 +442,38 @@ class _CameraCapturePageState extends State<CameraCapturePage>
           Semantics(
             button: true,
             label: '拍照',
-            child: GestureDetector(
-              key: const ValueKey('camera-shutter'),
-              onTap: ready && !_capturing ? _capture : null,
-              child: Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: ready ? Colors.white : Colors.white38,
-                    width: 4,
-                  ),
-                ),
+            child: PressFeedback.scale(
+              scale: 0.94,
+              enabled: ready && !_capturing,
+              child: GestureDetector(
+                key: const ValueKey('camera-shutter'),
+                onTap: ready && !_capturing ? _capture : null,
                 child: Container(
-                  margin: const EdgeInsets.all(6),
+                  width: 72,
+                  height: 72,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: ready ? Colors.white : Colors.white24,
+                    border: Border.all(
+                      color: ready ? Colors.white : Colors.white38,
+                      width: 4,
+                    ),
                   ),
-                  child: _capturing
-                      ? const Center(
-                          child: forui.FCircularProgress(
-                            style: .delta(
-                              iconStyle: .delta(color: Colors.black54),
+                  child: Container(
+                    margin: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: ready ? Colors.white : Colors.white24,
+                    ),
+                    child: _capturing
+                        ? const Center(
+                            child: forui.FCircularProgress(
+                              style: .delta(
+                                iconStyle: .delta(color: Colors.black54),
+                              ),
                             ),
-                          ),
-                        )
-                      : null,
+                          )
+                        : null,
+                  ),
                 ),
               ),
             ),

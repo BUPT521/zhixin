@@ -61,28 +61,31 @@ class DiscussionMessage extends StatelessWidget {
                   button: true,
                   image: true,
                   label: '查看原图',
-                  child: GestureDetector(
-                    onTap: () => showImagePreview(context, imagePath(path)),
-                    child: ZhixinHero(
-                      tag: ZhixinHeroTags.image(imagePath(path)),
-                      child: ClipRSuperellipse(
-                        borderRadius: theme.radius.control,
-                        child: Image.file(
-                          File(imagePath(path)),
-                          width: 160,
-                          height: 120,
-                          cacheWidth: cacheWidth,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => ColoredBox(
-                            color: theme.colors.surfaceContainerHigh,
-                            child: SizedBox(
-                              width: 160,
-                              height: 120,
-                              child: Center(
-                                child: Text(
-                                  '本机没有这张原图',
-                                  style: theme.text.bodySmall.copyWith(
-                                    color: theme.colors.onSurfaceVariant,
+                  child: PressFeedback.scale(
+                    scale: 0.96,
+                    child: GestureDetector(
+                      onTap: () => showImagePreview(context, imagePath(path)),
+                      child: ZhixinHero(
+                        tag: ZhixinHeroTags.image(imagePath(path)),
+                        child: ClipRSuperellipse(
+                          borderRadius: theme.radius.control,
+                          child: Image.file(
+                            File(imagePath(path)),
+                            width: 160,
+                            height: 120,
+                            cacheWidth: cacheWidth,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => ColoredBox(
+                              color: theme.colors.surfaceContainerHigh,
+                              child: SizedBox(
+                                width: 160,
+                                height: 120,
+                                child: Center(
+                                  child: Text(
+                                    '本机没有这张原图',
+                                    style: theme.text.bodySmall.copyWith(
+                                      color: theme.colors.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
                               ),

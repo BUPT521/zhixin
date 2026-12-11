@@ -731,9 +731,12 @@ class _DeveloperPageState extends State<DeveloperPage> {
     final selected = _form.model.text.trim() == model;
     return forui.FTappable.static(
       onPress: _busy ? null : () => setState(() => _form.model.text = model),
-      child: StatusTag(
-        model,
-        tone: selected ? TagTone.accent : TagTone.neutral,
+      child: PressFeedback.dim(
+        enabled: !_busy,
+        child: StatusTag(
+          model,
+          tone: selected ? TagTone.accent : TagTone.neutral,
+        ),
       ),
     );
   }

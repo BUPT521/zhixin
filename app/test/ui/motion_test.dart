@@ -933,7 +933,7 @@ void main() {
   });
 
   testWidgets('按下后先保持原尺寸，再收起并回弹', (tester) async {
-    await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
+    await tester.pumpWidget(_host(const PressFeedback.scale(child: Text('甲'))));
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
     await tester.pump();
@@ -949,7 +949,7 @@ void main() {
   });
 
   testWidgets('按下时收缩，松开与取消都回到原尺寸', (tester) async {
-    await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
+    await tester.pumpWidget(_host(const PressFeedback.scale(child: Text('甲'))));
     expect(_scaleOf(tester, find.text('甲')), 1);
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
@@ -976,7 +976,7 @@ void main() {
   });
 
   testWidgets('拖动超过系统阈值后撤回收缩，滚动或划动不会留下收缩的一项', (tester) async {
-    await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
+    await tester.pumpWidget(_host(const PressFeedback.scale(child: Text('甲'))));
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
     await tester.pump();
@@ -995,7 +995,7 @@ void main() {
 
   testWidgets('当前项这类不能切换的位置按下不收缩', (tester) async {
     await tester.pumpWidget(
-      _host(const PressScale(enabled: false, child: Text('甲'))),
+      _host(const PressFeedback.scale(enabled: false, child: Text('甲'))),
     );
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
@@ -1010,7 +1010,7 @@ void main() {
 
   testWidgets('减少动态效果时按下与松开直接到终态', (tester) async {
     await tester.pumpWidget(
-      _host(const PressScale(child: Text('甲')), reduce: true),
+      _host(const PressFeedback.scale(child: Text('甲')), reduce: true),
     );
 
     final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
@@ -1021,6 +1021,103 @@ void main() {
     await gesture.up();
     await tester.pump();
     expect(_scaleOf(tester, find.text('甲')), 1);
+  });
+
+  testWidgets('按下底色在落指第 0 帧出现，拖动超过阈值与抬起都撤回', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        const PressFeedback.tint(
+          color: Color(0x22000000),
+          child: SizedBox(width: 120, height: 48),
+        ),
+      ),
+    );
+    Color? tint() =>
+        (tester
+                    .widget<AnimatedContainer>(find.byType(AnimatedContainer))
+                    .decoration
+                as BoxDecoration?)
+            ?.color;
+    expect(tint(), Colors.transparent);
+
+    final gesture = await tester.startGesture(const Offset(60, 24));
+    await tester.pump();
+    expect(tint(), isNot(Colors.transparent));
+
+    // 这一下是划动或者滚动：底色立即撤回，抬起之后也不再点亮。
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump();
+    expect(tint(), Colors.transparent);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tint(), Colors.transparent);
+  });
+
+  testWidgets('按下行尾独立控件时整行不点亮', (tester) async {
+    const suffixKey = ValueKey('suffix');
+    await tester.pumpWidget(
+      _host(
+        PressFeedback.tint(
+          suppressible: true,
+          color: const Color(0x22000000),
+          child: Row(
+            children: [
+              const Expanded(child: Text('整行')),
+              SuppressRowHighlight(
+                child: GestureDetector(
+                  key: suffixKey,
+                  onTap: () {},
+                  child: const SizedBox(width: 80, height: 48),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    Color? rowTint() =>
+        (tester
+                    .widget<AnimatedContainer>(find.byType(AnimatedContainer))
+                    .decoration
+                as BoxDecoration?)
+            ?.color;
+
+    // 按整行时点亮。
+    final rowPress = await tester.startGesture(
+      tester.getCenter(find.text('整行')),
+    );
+    await tester.pump();
+    expect(rowTint(), isNot(Colors.transparent));
+    await rowPress.up();
+    await tester.pumpAndSettle();
+
+    // 按行尾独立控件时整行保持透明，由子控件自己给反馈。
+    final suffixPress = await tester.startGesture(
+      tester.getCenter(find.byKey(suffixKey)),
+    );
+    await tester.pump();
+    expect(rowTint(), Colors.transparent);
+    await suffixPress.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('文字动作按下时压暗一档，抬起恢复', (tester) async {
+    await tester.pumpWidget(
+      _host(const PressFeedback.dim(child: Text('查看记录'))),
+    );
+    double opacity() =>
+        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity;
+    expect(opacity(), 1);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('查看记录')),
+    );
+    await tester.pump();
+    expect(opacity(), 0.6);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
   });
 
   testWidgets('划动切栏松手瞬间从当前位置平滑继续，不发生曲线跳变', (tester) async {

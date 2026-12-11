@@ -132,7 +132,7 @@ class ZhixinHeader extends StatelessWidget {
       forui.FHeaderActionStyleDelta.delta(
         padding: .value(EdgeInsets.all(12)),
         iconStyle: .delta([.all(.delta(size: 20))]),
-        // 液态玻璃底座自己按下时收缩（PressScale），里面的动作不再弹跳一次：
+        // 玻璃底座自己按下时收缩（PressFeedback.scale），里面的动作不再弹跳一次：
         // 两层缩放叠在一起，一次按下会缩到约 0.93，比其它按钮深一档。
         tappableStyle: const forui.FTappableStyleDelta.delta(
           motion: forui.FTappableMotion.none,
@@ -365,6 +365,13 @@ class ZhixinHeader extends StatelessWidget {
       : value;
 }
 
+/// 单枚顶栏动作能不能点：为假时玻璃底座不跟着收缩，免得看起来像会切到别处。
+bool _enabledOf(Widget item) => switch (item) {
+  ZhixinHeaderAction(:final onPressed) => onPressed != null,
+  ZhixinHeaderButton(:final onPressed) => onPressed != null,
+  _ => true,
+};
+
 /// 独立圆形液态玻璃按钮底座，容纳单枚图标动作或返回按钮。
 class _HeaderGlassCircle extends StatelessWidget {
   const _HeaderGlassCircle({required this.child});
@@ -378,8 +385,9 @@ class _HeaderGlassCircle extends StatelessWidget {
         minWidth: _pillHeight,
         minHeight: _pillHeight,
       ),
-      child: PressScale(
+      child: PressFeedback.scale(
         scale: 0.96,
+        enabled: _enabledOf(child),
         child: ZhixinLiquidGlass(
           subtleShadow: true,
           child: Center(widthFactor: 1, heightFactor: 1, child: child),
@@ -415,23 +423,27 @@ class _HeaderGlassCapsule extends StatelessWidget {
         minWidth: _pillHeight,
         minHeight: _pillHeight,
       ),
-      child: PressScale(
-        scale: 0.96,
-        child: ZhixinLiquidGlass(
-          subtleShadow: true,
-          child: forui.FHeaderData(
-            actionStyle: compactActionStyle,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: horizontalPad),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < items.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 2),
-                    items[i],
-                  ],
+      // 玻璃胶囊本身不缩放：按下哪一枚就缩哪一枚，多枚动作排在一起时一眼看得出
+      // 按的是哪一枚。动作自己的弹跳已在 FHeaderActionStyle 与 FButton 的样式里
+      // 关掉，这里只留一层。
+      child: ZhixinLiquidGlass(
+        subtleShadow: true,
+        child: forui.FHeaderData(
+          actionStyle: compactActionStyle,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  PressFeedback.scale(
+                    scale: 0.95,
+                    enabled: _enabledOf(items[i]),
+                    child: items[i],
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
@@ -622,7 +634,7 @@ class ZhixinHeaderButton extends StatelessWidget {
       prefix: prefix,
       onPress: onPressed,
       style: forui.FButtonStyleDelta.delta(
-        // 文字动作也放在玻璃胶囊里，按下时由胶囊那一层 PressScale 收缩；这里同样
+        // 文字动作也放在玻璃胶囊里，按下时由动作自己那一层 PressFeedback.scale 收缩；这里同样
         // 关掉按钮自己的弹跳，否则一次按下会叠出两层缩放。
         tappableStyle: const forui.FTappableStyleDelta.delta(
           motion: forui.FTappableMotion.none,

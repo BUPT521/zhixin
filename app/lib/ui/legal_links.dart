@@ -70,12 +70,15 @@ class LegalTextLink extends StatelessWidget {
       link: true,
       child: GestureDetector(
         onTap: onPressed,
-        child: Text(
-          label,
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.primary,
-            decoration: TextDecoration.underline,
-            decorationColor: theme.colors.primary,
+        // 文字链按下压暗一档，与正文里的按钮区分开，也不改版面。
+        child: PressFeedback.dim(
+          child: Text(
+            label,
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.primary,
+              decoration: TextDecoration.underline,
+              decorationColor: theme.colors.primary,
+            ),
           ),
         ),
       ),

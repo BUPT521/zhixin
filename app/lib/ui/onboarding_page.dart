@@ -451,20 +451,25 @@ class _OnboardingPageState extends State<OnboardingPage> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: reachable ? () => _goTo(index) : null,
-        child: SizedBox(
-          width: 36,
-          height: 36,
-          child: Center(
-            child: AnimatedContainer(
-              duration: context.motionOf(theme.motion.fast),
-              curve: theme.motion.move,
-              width: selected ? 20 : 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: index <= current
-                    ? theme.colors.primary
-                    : theme.colors.outlineVariant,
-                borderRadius: BorderRadius.circular(4),
+        child: PressFeedback.tint(
+          enabled: reachable,
+          shape: BoxShape.circle,
+          color: theme.colors.pressed,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Center(
+              child: AnimatedContainer(
+                duration: context.motionOf(theme.motion.fast),
+                curve: theme.motion.move,
+                width: selected ? 20 : 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: index <= current
+                      ? theme.colors.primary
+                      : theme.colors.outlineVariant,
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
             ),
           ),

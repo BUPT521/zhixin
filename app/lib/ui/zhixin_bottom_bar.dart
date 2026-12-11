@@ -545,53 +545,61 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              // 每帧只重建图标与文字这两个叶子：颜色要跟着胶囊连续插值，而这两个
-              // 组件本身就是取色的地方。列、固定高度、等比缩小与按下的微弹都放在
-              // 它们外面，随切栏动画逐帧重建的只有下面这两个组件。
-              child: AnimatedBuilder(
-                animation: Listenable.merge([widget.position, _scale]),
-                builder: (context, _) {
-                  final distance = (widget.position.value - widget.index)
-                      .abs()
-                      .clamp(0.0, 1.0);
-                  final focus = 1.0 - Curves.easeOut.transform(distance);
-                  final color =
-                      Color.lerp(
-                        widget.inactiveColor,
-                        widget.activeColor,
-                        focus,
-                      ) ??
-                      widget.inactiveColor;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        height: ZhixinBottomBar._iconSize,
-                        child: Transform.scale(
-                          scale: _scale.value,
-                          child: Icon(
-                            widget.item.icon,
-                            size: ZhixinBottomBar._iconSize,
-                            color: color,
+            // 按当前栏没有动作，不再给按下的样子；按别的栏时铺一层很浅的底色，
+            // 图标位置与大小都不动（滑动接手指时位置要稳），选中胶囊的浮起仍由
+            // 整条底栏负责。
+            child: PressFeedback.tint(
+              enabled: !widget.selected,
+              color: theme.colors.pressed,
+              borderRadius: theme.radius.pill,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                // 每帧只重建图标与文字这两个叶子：颜色要跟着胶囊连续插值，而这两个
+                // 组件本身就是取色的地方。列、固定高度、等比缩小与按下的微弹都放在
+                // 它们外面，随切栏动画逐帧重建的只有下面这两个组件。
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([widget.position, _scale]),
+                  builder: (context, _) {
+                    final distance = (widget.position.value - widget.index)
+                        .abs()
+                        .clamp(0.0, 1.0);
+                    final focus = 1.0 - Curves.easeOut.transform(distance);
+                    final color =
+                        Color.lerp(
+                          widget.inactiveColor,
+                          widget.activeColor,
+                          focus,
+                        ) ??
+                        widget.inactiveColor;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          height: ZhixinBottomBar._iconSize,
+                          child: Transform.scale(
+                            scale: _scale.value,
+                            child: Icon(
+                              widget.item.icon,
+                              size: ZhixinBottomBar._iconSize,
+                              color: color,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          widget.item.label,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: baseLabelStyle.copyWith(color: color),
+                        const SizedBox(height: 3),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            widget.item.label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: baseLabelStyle.copyWith(color: color),
+                          ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),

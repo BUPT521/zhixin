@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -531,25 +530,29 @@ class SectionLink extends StatelessWidget {
       child: forui.FTappable.static(
         onPress: onPressed,
         behavior: HitTestBehavior.opaque,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: height),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: _hitPadding),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 16, color: color),
-                  SizedBox(width: theme.space.xs),
-                ],
-                Text(
-                  label,
-                  style: theme.text.labelLarge.copyWith(
-                    fontSize: 12.5,
-                    color: color,
+        // 文字动作按下压暗一档：缩放会让一行标题的排版权重跟着抖。
+        child: PressFeedback.dim(
+          enabled: onPressed != null,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: height),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _hitPadding),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 16, color: color),
+                    SizedBox(width: theme.space.xs),
+                  ],
+                  Text(
+                    label,
+                    style: theme.text.labelLarge.copyWith(
+                      fontSize: 12.5,
+                      color: color,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1152,153 +1155,72 @@ class GroupRow extends StatelessWidget {
                 subtitle!,
                 style: theme.text.bodySmall.copyWith(color: muted),
               ));
-    return _InstantHighlight(
-      onTap: onPress,
-      highlightColor: theme.colors.pressed,
-      child: Padding(
-        padding: _rowPadding(theme, hasSubtitle: subtitleContent != null),
-        child: Row(
-          children: [
-            if (leadingWidget != null) ...[
-              leadingWidget,
-              SizedBox(width: theme.space.md),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (titleWidget case final titleWidget?)
-                    DefaultTextStyle.merge(
-                      style: theme.text.bodyLarge.copyWith(color: titleColor),
-                      child: titleWidget,
-                    )
-                  else
-                    Text(
-                      title,
-                      style: theme.text.bodyLarge.copyWith(color: titleColor),
-                    ),
-                  if (subtitleContent != null) ...[
-                    SizedBox(height: theme.space.xs),
-                    DefaultTextStyle.merge(
-                      style: theme.text.bodySmall.copyWith(color: muted),
-                      child: subtitleContent,
-                    ),
-                  ],
+    return PressFeedback.tint(
+      enabled: onPress != null,
+      suppressible: true,
+      color: theme.colors.pressed,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: Colors.transparent,
+          onTap: onPress,
+          child: Padding(
+            padding: _rowPadding(theme, hasSubtitle: subtitleContent != null),
+            child: Row(
+              children: [
+                if (leadingWidget != null) ...[
+                  leadingWidget,
+                  SizedBox(width: theme.space.md),
                 ],
-              ),
-            ),
-            if (trailingText case final value?) ...[
-              SizedBox(width: theme.space.sm),
-              Text(value, style: theme.text.bodySmall.copyWith(color: muted)),
-            ],
-            if (suffix case final suffix?) ...[
-              SizedBox(width: theme.space.sm),
-              suffix is forui.FButton
-                  ? SuppressRowHighlight(
-                      enabled: suffix.onPress != null,
-                      child: suffix,
-                    )
-                  : suffix,
-            ] else if (chevron) ...[
-              SizedBox(width: theme.space.sm),
-              Icon(FLucideIcons.chevronRight, size: 16, color: muted),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 列表行的即时按下高亮：落指第 0 帧即显底色，消除水波纹在滚动竞技场中的延迟；
-/// 滑动超过系统阈值或手势取消时立即撤回高亮，不粘连滚动。
-class _InstantHighlight extends StatefulWidget {
-  const _InstantHighlight({
-    required this.onTap,
-    required this.highlightColor,
-    required this.child,
-  });
-
-  final VoidCallback? onTap;
-  final Color highlightColor;
-  final Widget child;
-
-  @override
-  State<_InstantHighlight> createState() => _InstantHighlightState();
-}
-
-class _InstantHighlightState extends State<_InstantHighlight> {
-  int? _pointer;
-  int? _suppressedPointer;
-  Offset? _downPosition;
-  bool _pressed = false;
-
-  void _suppress(int pointer) {
-    _suppressedPointer = pointer;
-    if (_pointer == pointer) _clear();
-  }
-
-  void _onDown(PointerDownEvent event) {
-    if (_suppressedPointer == event.pointer) {
-      _suppressedPointer = null;
-      return;
-    }
-    if (widget.onTap == null || _pointer != null) return;
-    _pointer = event.pointer;
-    _downPosition = event.position;
-    setState(() => _pressed = true);
-  }
-
-  void _onMove(PointerMoveEvent event) {
-    if (event.pointer != _pointer || _downPosition == null) return;
-    if ((event.position - _downPosition!).distance > kTouchSlop) {
-      _clear();
-    }
-  }
-
-  void _onUp(PointerEvent event) {
-    if (_suppressedPointer == event.pointer) {
-      _suppressedPointer = null;
-    }
-    if (event.pointer != _pointer) return;
-    _clear();
-  }
-
-  void _clear() {
-    _pointer = null;
-    _downPosition = null;
-    if (_pressed && mounted) setState(() => _pressed = false);
-  }
-
-  @override
-  void didUpdateWidget(covariant _InstantHighlight oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.onTap == null && _pressed) _clear();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _onDown,
-      onPointerMove: _onMove,
-      onPointerUp: _onUp,
-      onPointerCancel: _onUp,
-      child: RowHighlightScope(
-        onSuppress: _suppress,
-        child: Material(
-          type: MaterialType.transparency,
-          child: AnimatedContainer(
-            duration: _pressed
-                ? Duration.zero
-                : context.motionOf(const Duration(milliseconds: 60)),
-            color: _pressed ? widget.highlightColor : Colors.transparent,
-            child: InkWell(
-              splashFactory: NoSplash.splashFactory,
-              highlightColor: Colors.transparent,
-              onTap: widget.onTap,
-              onTapCancel: _clear,
-              child: widget.child,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (titleWidget case final titleWidget?)
+                        DefaultTextStyle.merge(
+                          style: theme.text.bodyLarge.copyWith(
+                            color: titleColor,
+                          ),
+                          child: titleWidget,
+                        )
+                      else
+                        Text(
+                          title,
+                          style: theme.text.bodyLarge.copyWith(
+                            color: titleColor,
+                          ),
+                        ),
+                      if (subtitleContent != null) ...[
+                        SizedBox(height: theme.space.xs),
+                        DefaultTextStyle.merge(
+                          style: theme.text.bodySmall.copyWith(color: muted),
+                          child: subtitleContent,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (trailingText case final value?) ...[
+                  SizedBox(width: theme.space.sm),
+                  Text(
+                    value,
+                    style: theme.text.bodySmall.copyWith(color: muted),
+                  ),
+                ],
+                if (suffix case final suffix?) ...[
+                  SizedBox(width: theme.space.sm),
+                  suffix is forui.FButton
+                      ? SuppressRowHighlight(
+                          enabled: suffix.onPress != null,
+                          child: suffix,
+                        )
+                      : suffix,
+                ] else if (chevron) ...[
+                  SizedBox(width: theme.space.sm),
+                  Icon(FLucideIcons.chevronRight, size: 16, color: muted),
+                ],
+              ],
             ),
           ),
         ),

@@ -389,7 +389,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       },
       // 按下时这一项放大几个百分点：当前项再按一次没有动作，不放大；开始横向拖动时
       // 自动回位，交由液态滑块承接浮起与拉伸。
-      child: PressScale(
+      child: PressFeedback.scale(
         enabled: !isSelected && !_slider.dragging,
         child: continuous
             ? AnimatedBuilder(

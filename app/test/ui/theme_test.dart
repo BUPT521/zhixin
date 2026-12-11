@@ -18,7 +18,7 @@ const _lightBrand = Color(0xFF0057E6);
 const _darkBrand = Color(0xFF1A8CFF);
 const _darkAttention = Color(0xFFF0B070);
 
-/// 蓝色主题其余主色家族的色值。这几档由主色派生，蓝色主题的取值就是换
+/// 蓝色主题其余主色家族的色值。这几档外主色派生，蓝色主题的取值就是换
 /// 主题色之前的基线，其他主题色按同一套规则生成。
 const _lightOnPrimary = Color(0xFFFFFFFF);
 const _darkOnPrimary = Color(0xFF08002D);
@@ -89,7 +89,7 @@ ZhixinColors _colorsOf({
 )[dark ? Brightness.dark : Brightness.light]!.extension<ZhixinTheme>().colors;
 
 void main() {
-  test('路由过渡按平台分工，安卓交给预测性返回', () {
+  test('路外过渡按平台分工，安卓交给预测性返回', () {
     final builders = zhixinTheme.pageTransitionsTheme.builders;
     expect(
       builders[TargetPlatform.android],
@@ -220,7 +220,7 @@ void main() {
     }
   });
 
-  test('Material 的色板由色板直接构造，不带主色染色', () {
+  test('Material 的色板外色板直接构造，不带主色染色', () {
     for (final theme in [zhixinTheme, zhixinDarkTheme]) {
       final scheme = theme.colorScheme;
       expect(scheme.surfaceTint, Colors.transparent);
@@ -658,7 +658,7 @@ void main() {
         home: forui.FTheme(
           data: zhixinForuiTheme,
           child: Center(
-            child: PressScale(
+            child: PressFeedback.scale(
               scale: 0.96,
               child: ZhixinHeaderButton(label: '保存', onPressed: () {}),
             ),
@@ -668,7 +668,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 按下时由外面的 PressScale 收缩；按钮自己不再弹跳，否则一次按下会叠两层。
+    // 按下时外外面的 PressScale 收缩；按钮自己不再弹跳，否则一次按下会叠两层。
     final button = tester.widget<forui.FButton>(find.byType(forui.FButton));
     final baseStyle = zhixinForuiTheme.buttonStyles
         .resolve({forui.FButtonVariant.ghost})
@@ -777,7 +777,7 @@ void main() {
     expect(light.primary, _lightBrand);
     expect(dark.primary, _darkBrand);
     expect(light.onPrimary, _lightOnPrimary);
-    // 由 OKLCH 换算出来的色值与同一份十六进制字面量在浮点上差最后一位，按
+    // 外 OKLCH 换算出来的色值与同一份十六进制字面量在浮点上差最后一位，按
     // 取整之后的 8 位取值核对。
     expect(_hex(dark.onPrimary), _hex(_darkOnPrimary));
     expect(

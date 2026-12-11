@@ -734,18 +734,21 @@ class _InlineLink extends StatelessWidget {
         enabled: enabled,
         child: GestureDetector(
           onTap: onPressed,
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: theme.space.xs),
-            child: Text(
-              label,
-              style: theme.text.bodyMedium.copyWith(
-                color: enabled
-                    ? theme.colors.primary
-                    : theme.colors.onSurfaceVariant,
-                decoration: TextDecoration.underline,
-                decorationColor: enabled
-                    ? theme.colors.primary
-                    : theme.colors.onSurfaceVariant,
+          child: PressFeedback.dim(
+            enabled: enabled,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+              child: Text(
+                label,
+                style: theme.text.bodyMedium.copyWith(
+                  color: enabled
+                      ? theme.colors.primary
+                      : theme.colors.onSurfaceVariant,
+                  decoration: TextDecoration.underline,
+                  decorationColor: enabled
+                      ? theme.colors.primary
+                      : theme.colors.onSurfaceVariant,
+                ),
               ),
             ),
           ),

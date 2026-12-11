@@ -162,8 +162,8 @@ class ZhixinMotion {
   Duration get flexDuration => const Duration(milliseconds: 180);
 
   /// 按下反馈的收起时长：手指落下后前 40%（约 52 毫秒）保持原尺寸，给页面的滚动
-  /// 与长按识别留出时间，之后按 [pressCurve] 收起。Forui 控件与 [PressScale] 都取
-  /// 这一档，一次按下在任何组件上都是同一种节奏。
+  /// 与长按识别留出时间，之后按 [pressCurve] 收起。Forui 控件与
+  /// [PressFeedback.scale] 都取这一档，一次按下在任何组件上都是同一种节奏。
   Duration get pressDown => const Duration(milliseconds: 130);
 
   /// 按下反馈的松手回弹时长，与 [pressDown] 用同一条 [flex] 弹簧。
@@ -172,6 +172,10 @@ class ZhixinMotion {
   /// 按下收起的曲线：前 40% 保持原尺寸，之后按 [flex] 弹簧收起，末尾带约 2% 的
   /// 过冲；松手时反向走同一条弹簧，回弹同样可打断。
   Curve get pressCurve => Interval(0.4, 1, curve: flex);
+
+  /// 按下底色的退场时长：抬起或拖动撤回之后，底色用这一档淡出，与 Forui 控件的
+  /// 按下态退场同一时长。
+  Duration get pressRelease => const Duration(milliseconds: 60);
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
   Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);
@@ -293,8 +297,9 @@ class TabTransition extends InheritedWidget {
 /// 二级页面的统一路由过渡：新页淡入并从右侧推入一段距离，旧页不动。
 ///
 /// 缩放类过渡要给整页做快照，也不符合整页只做透明度与位移的口径，这里只用
-/// 透明度与位移（缩放只留给 [PressScale] 的按下反馈）。推入取 [ZhixinMotion.page]，
-/// 退回取 [ZhixinMotion.emphasized]：进入慢一档，退回不必等新页建立。
+/// 透明度与位移（缩放只留给 [PressFeedback.scale] 的按下反馈）。推入取
+/// [ZhixinMotion.page]，退回取 [ZhixinMotion.emphasized]：进入慢一档，退回不必等
+/// 新页建立。
 /// 系统要求减少动态效果时直接显示终态。
 /// 在 `ThemeData.pageTransitionsTheme` 里配置一次，页面不再各写一套。
 class ZhixinPageTransitionsBuilder extends PageTransitionsBuilder {
@@ -742,44 +747,125 @@ class _ExpandRevealState extends State<ExpandReveal>
   }
 }
 
-/// 按下时收缩、松开与取消时回弹的反馈，用在页内页签、顶栏玻璃按钮与发送按钮
-/// 这类按下就切换或提交的入口。
+/// 按下反馈：手指落下后换一层按下态，抬起、取消或拖动超过系统阈值时撤回。
 ///
-/// 节奏与 Forui 控件一致，参数都取自 [ZhixinMotion]：手指落下后前 40% 保持原尺寸，
-/// 给页面的滚动与长按识别留出时间，之后按 [ZhixinMotion.pressCurve] 收起，松手用
-/// [ZhixinMotion.flex] 回弹，末尾带约 2% 的过冲。收缩只改绘制，不改布局：按下期间
-/// 相邻元素的位置与整块内容的排版都不变，因此不会因为按下而抖动，被按的那一项周围
-/// 也不会空出一块。拖动超过系统阈值时按下的收缩立即撤回，从这一项起滚动页面或者
-/// 横向划动都不会让它一直停在收缩状态。不能切换的当前项传 [enabled] 为假，按下去
-/// 不收缩，免得看起来像会切到别处。系统要求减少动态效果时不做过渡，按下与松开
-/// 立即到终态。
-class PressScale extends StatefulWidget {
-  const PressScale({
+/// 三种画法共用一个指针跟踪与同一条节奏，调用方按控件大小与语义挑一种：
+/// - [PressFeedback.scale]：按下时收缩，用于按钮、页签、玻璃底座与图片缩略图；
+/// - [PressFeedback.tint]：按下时铺一层底色，用于列表行、日期格、整行开关与底栏；
+/// - [PressFeedback.dim]：按下时压暗，用于文字链这类缩放与底色都不合适的入口。
+///
+/// 收缩的节奏与 Forui 控件一致，参数取自 [ZhixinMotion]：手指落下后前 40% 保持
+/// 原尺寸，给页面的滚动与长按识别留出时间，之后按 [ZhixinMotion.pressCurve] 收起，
+/// 松手用 [ZhixinMotion.flex] 回弹，末尾带约 2% 的过冲。底色与压暗在落指第 0 帧
+/// 就换上去，不必等手势竞技场判定。三种画法都不改布局，按下期间相邻元素与排版
+/// 不动；拖动超过系统阈值时立即撤回，从这一项起滚动页面或者横向划动都不会让它
+/// 一直停在按下态。不能点的位置传 [enabled] 为假，按下去不变。系统要求减少动态
+/// 效果时直接到终态。
+///
+/// 列表行尾的按钮、开关这类独立子交互控件外面套了 [SuppressRowHighlight] 时，
+/// 按下它们不该点亮整行；包住整行的组件传 [suppressible] 为真，本控件会提供
+/// [RowHighlightScope] 并在收到抑制时撤回自己的按下态。
+class PressFeedback extends StatefulWidget {
+  /// 按下时收缩到 [scale]；默认 0.95，再小就会让邻近的图标与文字明显错位。
+  const PressFeedback.scale({
+    Key? key,
+    required Widget child,
+    bool enabled = true,
+    double scale = 0.95,
+    bool suppressible = false,
+  }) : this._(
+         key: key,
+         child: child,
+         enabled: enabled,
+         scale: scale,
+         suppressible: suppressible,
+       );
+
+  /// 按下时在内容下面铺一层 [color]，形状由 [shape] 与 [borderRadius] 决定。
+  const PressFeedback.tint({
+    Key? key,
+    required Widget child,
+    required Color color,
+    bool enabled = true,
+    BoxShape shape = BoxShape.rectangle,
+    BorderRadius? borderRadius,
+    bool suppressible = false,
+  }) : this._(
+         key: key,
+         child: child,
+         tint: color,
+         enabled: enabled,
+         shape: shape,
+         borderRadius: borderRadius,
+         suppressible: suppressible,
+       );
+
+  /// 按下时把内容压到 [opacity]，用于缩放会显得别扭的文字入口。
+  const PressFeedback.dim({
+    Key? key,
+    required Widget child,
+    bool enabled = true,
+    double opacity = 0.6,
+    bool suppressible = false,
+  }) : this._(
+         key: key,
+         child: child,
+         dim: opacity,
+         enabled: enabled,
+         suppressible: suppressible,
+       );
+
+  const PressFeedback._({
     super.key,
     required this.child,
     this.enabled = true,
-    this.scale = 0.95,
+    this.suppressible = false,
+    this.scale,
+    this.tint,
+    this.dim,
+    this.shape = BoxShape.rectangle,
+    this.borderRadius,
   });
 
   final Widget child;
 
-  /// 为假时忽略按下，按下去保持原尺寸。
+  /// 为假时忽略按下，按下去不换状态。
   final bool enabled;
 
-  /// 按下时的倍率；默认 0.95，再小就会让邻近的图标与文字明显错位。
-  final double scale;
+  /// 为真时给子树提供 [RowHighlightScope]，行尾独立控件按下时不点亮本组件。
+  final bool suppressible;
+
+  /// 按下时的收缩倍率；为空表示不缩放。
+  final double? scale;
+
+  /// 按下时铺在内容下面的底色；为空表示不铺底色。
+  final Color? tint;
+
+  /// 按下时内容的透明度；为空表示不压暗。
+  final double? dim;
+
+  /// 底色形状，圆形用于日期格这类圆底控件。
+  final BoxShape shape;
+
+  /// 底色圆角；[shape] 为矩形时生效。
+  final BorderRadius? borderRadius;
 
   @override
-  State<PressScale> createState() => _PressScaleState();
+  State<PressFeedback> createState() => _PressFeedbackState();
 }
 
-class _PressScaleState extends State<PressScale>
+class _PressFeedbackState extends State<PressFeedback>
     with SingleTickerProviderStateMixin {
-  /// 正在按下的那一根手指；松开或取消之前不再接受第二根，避免多指把尺寸来回切换。
+  /// 正在按下的那一根手指；松开或取消之前不再接受第二根，避免多指把状态来回切换。
   int? _pointer;
 
-  /// 手指落下的位置；移动超过系统阈值之后撤回这一次的收缩。
+  /// 手指落下的位置；移动超过系统阈值之后撤回这一次的按下态。
   Offset? _down;
+
+  /// 子树里的独立控件登记过的指针；这一根手指不再点亮本组件。
+  int? _suppressed;
+
+  bool _pressed = false;
 
   /// 系统要求减少动态效果时为真：按下与松开直接到终态。
   bool _reduceMotion = false;
@@ -794,10 +880,14 @@ class _PressScaleState extends State<PressScale>
     curve: const ZhixinMotion().pressCurve,
     reverseCurve: const ZhixinMotion().flex,
   );
-  late Animation<double> _scale = Tween<double>(
+  late Animation<double> _scaleValue = Tween<double>(
     begin: 1,
-    end: widget.scale,
+    end: widget.scale ?? 1,
   ).animate(_curve);
+
+  bool get _scales => widget.scale != null;
+  bool get _tints => widget.tint != null;
+  bool get _dims => widget.dim != null;
 
   @override
   void didChangeDependencies() {
@@ -807,53 +897,65 @@ class _PressScaleState extends State<PressScale>
 
   void _onDown(PointerDownEvent event) {
     if (!widget.enabled || _pointer != null) return;
-    _pointer = event.pointer;
-    _down = event.position;
-    if (_reduceMotion) {
-      _controller.value = 1;
+    if (_suppressed == event.pointer) {
+      _suppressed = null;
       return;
     }
-    _controller.forward();
+    _pointer = event.pointer;
+    _down = event.position;
+    _setPressed(true);
   }
 
   void _onMove(PointerMoveEvent event) {
     final down = _down;
     if (event.pointer != _pointer || down == null) return;
-    // 超过系统阈值说明这一下是滚动或者划动：这次按下的收缩撤回，到抬起之前不再收缩。
-    if ((event.position - down).distance > kTouchSlop) {
-      _pointer = null;
-      _down = null;
-      _release();
-    }
+    // 超过系统阈值说明这一下是滚动或者划动：这次按下的状态撤回，到抬起之前不再点亮。
+    if ((event.position - down).distance > kTouchSlop) _clear();
   }
 
   void _onUp(PointerEvent event) {
+    if (_suppressed == event.pointer) _suppressed = null;
     if (event.pointer != _pointer) return;
-    _pointer = null;
-    _down = null;
-    _release();
+    _clear();
   }
 
-  void _release() {
+  void _clear() {
+    _pointer = null;
+    _down = null;
+    _setPressed(false);
+  }
+
+  /// 子树里的独立控件按下了：这一根手指不点亮本组件。
+  void _suppress(int pointer) {
+    _suppressed = pointer;
+    if (_pointer == pointer) _clear();
+  }
+
+  void _setPressed(bool pressed) {
+    if (_pressed == pressed) return;
+    _pressed = pressed;
+    if (_tints || _dims) setState(() {});
+    if (!_scales) return;
     if (_reduceMotion) {
-      _controller.value = 0;
-      return;
+      _controller.value = pressed ? 1 : 0;
+    } else if (pressed) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
     }
-    _controller.reverse();
   }
 
   @override
-  void didUpdateWidget(covariant PressScale oldWidget) {
+  void didUpdateWidget(covariant PressFeedback oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scale != widget.scale) {
-      _scale = Tween<double>(begin: 1, end: widget.scale).animate(_curve);
+      _scaleValue = Tween<double>(
+        begin: 1,
+        end: widget.scale ?? 1,
+      ).animate(_curve);
     }
-    // 按下期间这一项变成了当前项：不再有切换动作，立刻回位。
-    if (oldWidget.enabled && !widget.enabled && _pointer != null) {
-      _pointer = null;
-      _down = null;
-      _release();
-    }
+    // 按下期间这一项不再能点：不再有动作，立刻回位。
+    if (oldWidget.enabled && !widget.enabled && _pointer != null) _clear();
   }
 
   @override
@@ -865,13 +967,41 @@ class _PressScaleState extends State<PressScale>
 
   @override
   Widget build(BuildContext context) {
+    const motion = ZhixinMotion();
+    Widget content = widget.child;
+    if (_dims) {
+      content = AnimatedOpacity(
+        opacity: _pressed ? widget.dim! : 1,
+        duration: _pressed ? Duration.zero : context.motionOf(motion.fast),
+        child: content,
+      );
+    }
+    if (_tints) {
+      content = AnimatedContainer(
+        duration: _pressed
+            ? Duration.zero
+            : context.motionOf(motion.pressRelease),
+        decoration: BoxDecoration(
+          color: _pressed ? widget.tint : Colors.transparent,
+          shape: widget.shape,
+          borderRadius: widget.shape == BoxShape.rectangle
+              ? widget.borderRadius
+              : null,
+        ),
+        child: content,
+      );
+    }
+    if (_scales) content = ScaleTransition(scale: _scaleValue, child: content);
+    if (widget.suppressible) {
+      content = RowHighlightScope(onSuppress: _suppress, child: content);
+    }
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _onDown,
       onPointerMove: _onMove,
       onPointerUp: _onUp,
       onPointerCancel: _onUp,
-      child: ScaleTransition(scale: _scale, child: widget.child),
+      child: content,
     );
   }
 }

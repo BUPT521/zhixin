@@ -189,6 +189,50 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('按下日期格立即铺一层底色，划走与抬起都撤回', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host((context) async {
+        await showZhixinDatePicker(
+          context: context,
+          initialDate: DateTime(2026, 11, 15),
+          firstDate: DateTime(2025, 1, 1),
+          lastDate: DateTime(2027, 12, 31),
+        );
+      }),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    final day = find.text('20');
+    final cell = find
+        .ancestor(of: day, matching: find.byType(PressFeedback))
+        .first;
+    Color? tint() =>
+        (tester
+                    .widget<AnimatedContainer>(
+                      find.descendant(
+                        of: cell,
+                        matching: find.byType(AnimatedContainer),
+                      ),
+                    )
+                    .decoration
+                as BoxDecoration?)
+            ?.color;
+    expect(tint(), Colors.transparent);
+
+    // 落指第 0 帧就铺底色，划走超过阈值之后立即撤回。
+    final press = await tester.startGesture(tester.getCenter(day));
+    await tester.pump();
+    expect(tint(), isNot(Colors.transparent));
+    await press.moveBy(const Offset(0, 30));
+    await tester.pump();
+    expect(tint(), Colors.transparent);
+    await press.up();
+    await tester.pumpAndSettle();
+  });
 }
 
 Widget _host(
