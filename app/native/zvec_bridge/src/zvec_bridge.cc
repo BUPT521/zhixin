@@ -710,12 +710,15 @@ int32_t ZB_CALL zb_load(const char* library_path) {
   std::string missing;
   if (!load_api(library, &missing)) {
     close_library(library);
+    // 解析失败时把函数指针表清空：留着指向已卸载动态库的地址，下一次调用会崩。
+    g_api = Api();
     return fail(ZB_INCOMPATIBLE, "zvec C API is missing symbols: " + missing);
   }
   if (!g_api.check_version(0, 9, 0)) {
     const std::string version =
         g_api.get_version != nullptr ? g_api.get_version() : std::string();
     close_library(library);
+    g_api = Api();
     return fail(ZB_INCOMPATIBLE,
                 "zvec 0.9.0 or newer is required, loaded: " + version);
   }

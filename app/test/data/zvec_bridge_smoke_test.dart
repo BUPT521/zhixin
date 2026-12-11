@@ -15,8 +15,10 @@ void main() {
     }
     ZvecBridge.load();
     expect(ZvecBridge.isAvailable, isTrue);
+    expect(ZvecBridge.abiVersion, zvecBridgeAbiVersion);
     expect(ZvecBridge.version, contains('0.9'));
     ZvecBridge.initialize(memoryLimitBytes: 512 * 1024 * 1024);
+    expect(ZvecBridge.isInitialized, isTrue);
 
     final root = Directory.systemTemp.createTempSync('zhixin-bridge-');
     addTearDown(() {

@@ -341,10 +341,20 @@ class ZvecBridge {
   /// 加载 zvec 原生库；可重复调用。
   static void load({String? libraryPath}) {
     if (_loaded) return;
-    if (_zbAbiVersion() != zvecBridgeAbiVersion) {
+    final int abiVersion;
+    try {
+      abiVersion = _zbAbiVersion();
+    } on Object catch (error) {
+      // 构建钩子没跑（例如直接跑 dart 脚本）时，@Native 找不到代码资产会抛错。
+      throw ZvecBridgeException(
+        ZvecBridgeStatus.notAvailable,
+        '原生桥接层没有加载：$error；先执行 flutter pub get 与一次 flutter test',
+      );
+    }
+    if (abiVersion != zvecBridgeAbiVersion) {
       throw ZvecBridgeException(
         ZvecBridgeStatus.incompatible,
-        '原生桥接层的 ABI 版本与 Dart 绑定不一致',
+        '原生桥接层的 ABI 版本（$abiVersion）与 Dart 绑定（$zvecBridgeAbiVersion）不一致',
       );
     }
     final path = resolveLibraryPath(override: libraryPath);
@@ -394,6 +404,9 @@ class ZvecBridge {
   /// 原生库报告的版本串。
   static String get version => _zbZvecVersion().toDartString();
 
+  /// 桥接层与 Dart 绑定共用的 ABI 版本；`flutter analyze` 与冒烟用例用它核对。
+  static int get abiVersion => _zbAbiVersion();
+
   /// zvec 原生库的路径：环境变量优先，否则按平台约定；返回 null 表示交给系统查找。
   static String? resolveLibraryPath({String? override}) {
     final configured = override ?? Platform.environment['ZVEC_LIBRARY_PATH'];
@@ -421,10 +434,13 @@ class ZvecBridge {
     _initialized = false;
   }
 
-  static ZvecBridgeException _failure(String context) {
+  static ZvecBridgeException _failure(
+    String context, [
+    int status = ZvecBridgeStatus.error,
+  ]) {
     final detail = _zbLastError().toDartString();
     return ZvecBridgeException(
-      0,
+      status,
       detail.isEmpty ? context : '$context：$detail',
     );
   }

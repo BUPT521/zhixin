@@ -51,6 +51,11 @@ Future<void> main(List<String> args) async {
   _extract(archiveFile, output);
 
   final library = _libraryPath(output, target);
+  if (!library.existsSync()) {
+    // 布局变了或解压不完整时不要静默给出错误路径。
+    stderr.writeln('警告：解压后的目录里没有找到 ${library.path}，'
+        '请核对 ${manifest.version} 发布包的目录结构');
+  }
   stdout.writeln(library.path);
   stderr.writeln('zvec ${manifest.version} 已解压到：$output');
 }
@@ -186,7 +191,9 @@ Future<void> _download(
     if (current == asset.sha256) return;
   }
   final url = asset.url(manifest.baseUrl, manifest.version);
-  final client = HttpClient();
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 30)
+    ..idleTimeout = const Duration(seconds: 60);
   try {
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
