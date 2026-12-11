@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../plugins/runtime/plugin.dart';
-import 'after_transition_build.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
 import 'plugin_settings_state.dart';
@@ -91,38 +90,20 @@ class _PluginsPageState extends PluginSettingsState<PluginsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    if (loading) {
-      return DetailScaffold(
-        primaryScrollController: _scroll,
-        header: const ZhixinHeader(
-          title: Text(pluginsPageTitle),
-          showBack: true,
-        ),
-        child: Builder(
-          builder: (context) => ListView(
-            controller: _scroll,
-            padding: theme.space.scrollInsets(context),
-            children: const [ListSkeleton(rows: 2, rowHeight: 120)],
-          ),
-        ),
-      );
-    }
-    final runtime = AppScope.of(context).services.plugins.runtime;
-    final plugins = runtime.plugins;
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text(pluginsPageTitle), showBack: true),
-      // 正文等推入过渡落定之后再建，过渡期间先摆与首读一致的骨架。
-      child: AfterTransitionBuild(
-        placeholder: (context) => ListView(
-          controller: _scroll,
-          padding: theme.space.scrollInsets(context),
-          children: const [ListSkeleton(rows: 2, rowHeight: 120)],
-        ),
-        builder: (context) => FadeIn(
-          rise: false,
-          child: ListView(
+      // 首读与推入过渡期间摆同一份骨架，过渡落定之后再建正文。
+      child: DetailLoadingView(
+        loading: loading,
+        waitForTransition: true,
+        controller: _scroll,
+        skeleton: const ListSkeleton(rows: 2, rowHeight: 120),
+        builder: (context) {
+          final theme = context.zhixin;
+          final runtime = AppScope.of(context).services.plugins.runtime;
+          final plugins = runtime.plugins;
+          return ListView(
             controller: _scroll,
             padding: theme.space.scrollInsets(context),
             children: [
@@ -149,8 +130,8 @@ class _PluginsPageState extends PluginSettingsState<PluginsPage> {
                 ),
               ),
             ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }

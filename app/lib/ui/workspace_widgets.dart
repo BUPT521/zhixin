@@ -3,6 +3,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import 'after_transition_build.dart';
 import 'theme.dart';
 import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
@@ -187,8 +188,9 @@ class DetailScaffold extends StatelessWidget {
 /// 读完之后正文淡入，骨架与正文的替换不在同一帧里整块换掉。
 ///
 /// 设置、开发者、账号与云端备份四页原先各写一份同样的 `Builder`、`FadeIn`
-/// 与骨架列表，只有底部留白不同；现在只留这一处，四页的过渡与骨架高度由同一
-/// 条规则决定。
+/// 与骨架列表，只有底部留白不同；插件与人格两页还把骨架列表与
+/// [AfterTransitionBuild] 各写了一遍。现在只留这一处，各页的过渡与骨架高度
+/// 由同一条规则决定。
 class DetailLoadingView extends StatelessWidget {
   const DetailLoadingView({
     super.key,
@@ -197,6 +199,7 @@ class DetailLoadingView extends StatelessWidget {
     required this.builder,
     this.bottom,
     this.skeleton = const ListSkeleton(rows: 3, rowHeight: 96),
+    this.waitForTransition = false,
   });
 
   /// 是否还在首读；为真时显示骨架，为假时淡入 [builder] 建出的正文。
@@ -214,22 +217,37 @@ class DetailLoadingView extends StatelessWidget {
   /// 加载期间的骨架；默认与这几类详情页的卡片同高。
   final Widget skeleton;
 
+  /// 首读之后等路由推入过渡落定再建正文；没有可等的过渡时只延后一帧。
+  ///
+  /// 插件与人格两页的首帧建树偏重，过渡期间先摆骨架；其余详情页不打开这一项，
+  /// 读完立刻显示正文。
+  final bool waitForTransition;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    Widget placeholder(BuildContext context) => ListView(
+      controller: controller,
+      padding: theme.space.scrollInsets(context, bottom: bottom),
+      children: [skeleton],
+    );
     return Builder(
-      builder: (context) => FadeIn(
-        trigger: loading,
-        playOnInit: false,
-        rise: false,
-        child: loading
-            ? ListView(
-                controller: controller,
-                padding: theme.space.scrollInsets(context, bottom: bottom),
-                children: [skeleton],
-              )
-            : builder(context),
-      ),
+      builder: (context) {
+        if (loading) return placeholder(context);
+        // 首读与推入过渡可能重叠：骨架先摆到过渡落定，正文随后整块淡入。
+        if (waitForTransition) {
+          return AfterTransitionBuild(
+            placeholder: placeholder,
+            builder: (context) => FadeIn(rise: false, child: builder(context)),
+          );
+        }
+        return FadeIn(
+          trigger: loading,
+          playOnInit: false,
+          rise: false,
+          child: builder(context),
+        );
+      },
     );
   }
 }

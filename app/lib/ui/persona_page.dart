@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../plugins/persona/builtin_personas.dart';
 import '../plugins/persona/persona.dart';
-import 'after_transition_build.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
@@ -209,59 +208,42 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    if (loading) {
-      return DetailScaffold(
-        primaryScrollController: _scroll,
-        header: const ZhixinHeader(
-          title: Text(personaPageTitle),
-          showBack: true,
-        ),
-        child: Builder(
-          builder: (context) => ListView(
-            controller: _scroll,
-            padding: theme.space.scrollInsets(context),
-            children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-          ),
-        ),
-      );
-    }
-    final plugins = AppScope.of(context).services.plugins;
-    final personas = plugins.personas.items;
-    final custom = [
-      for (final persona in personas)
-        if (!isBuiltinPersonaId(persona.id)) persona,
-    ];
-    final builtin = [
-      for (final persona in personas)
-        if (isBuiltinPersonaId(persona.id)) persona,
-    ];
-    final active = plugins.personas.active;
-    final problem = plugins.personas.problem;
-    final pluginEnabled = plugins.runtime.personaPluginEnabled;
-    final disabled = _busy || !pluginEnabled;
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: ZhixinHeader(
         title: const Text(personaPageTitle),
         showBack: true,
         actions: [
-          ZhixinHeaderButton(
-            label: '导入人格',
-            onPressed: _busy ? null : () => _importPersona(),
-          ),
+          if (!loading)
+            ZhixinHeaderButton(
+              label: '导入人格',
+              onPressed: _busy ? null : () => _importPersona(),
+            ),
         ],
       ),
-      // 正文等推入过渡落定之后再建，过渡期间先摆与首读一致的骨架。
-      child: AfterTransitionBuild(
-        placeholder: (context) => ListView(
-          controller: _scroll,
-          padding: theme.space.scrollInsets(context),
-          children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-        ),
-        builder: (context) => FadeIn(
-          rise: false,
-          child: ListView(
+      // 首读与推入过渡期间摆同一份骨架，过渡落定之后再建正文。
+      child: DetailLoadingView(
+        loading: loading,
+        waitForTransition: true,
+        controller: _scroll,
+        skeleton: const ListSkeleton(rows: 3, rowHeight: 96),
+        builder: (context) {
+          final theme = context.zhixin;
+          final plugins = AppScope.of(context).services.plugins;
+          final personas = plugins.personas.items;
+          final custom = [
+            for (final persona in personas)
+              if (!isBuiltinPersonaId(persona.id)) persona,
+          ];
+          final builtin = [
+            for (final persona in personas)
+              if (isBuiltinPersonaId(persona.id)) persona,
+          ];
+          final active = plugins.personas.active;
+          final problem = plugins.personas.problem;
+          final pluginEnabled = plugins.runtime.personaPluginEnabled;
+          final disabled = _busy || !pluginEnabled;
+          return ListView(
             controller: _scroll,
             padding: theme.space.scrollInsets(context),
             children: [
@@ -354,8 +336,8 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
                 ),
               ],
             ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }
