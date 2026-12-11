@@ -391,6 +391,86 @@ class BuddyTimelineEntryView extends StatelessWidget {
   }
 }
 
+/// 学习页的帮助卡：一次求助开始生成时淡入并上移几个像素。
+///
+/// 帮助卡在页面里按位置复用，元素可能被别的条目借去，挂载即播会在换位时重播，
+/// 所以只在 [active] 由假变真时播一次；生成结束换成整段正文时不再动，系统要求
+/// 减少动态效果时直接到终态。
+class _HelpReveal extends StatefulWidget {
+  const _HelpReveal({required this.active, required this.child});
+
+  /// 这一次求助是否正在生成。
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_HelpReveal> createState() => _HelpRevealState();
+}
+
+class _HelpRevealState extends State<_HelpReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  late final CurvedAnimation _fade = CurvedAnimation(
+    parent: _controller,
+    curve: const ZhixinMotion().enter,
+  );
+  late final CurvedAnimation _move = CurvedAnimation(
+    parent: _controller,
+    curve: const ZhixinMotion().move,
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (widget.active) _play();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HelpReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active) _play();
+  }
+
+  void _play() {
+    const motion = ZhixinMotion();
+    final duration = context.motionOf(motion.standard);
+    if (duration == Duration.zero) {
+      _controller.value = 1;
+      return;
+    }
+    _controller.duration = duration;
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    _fade.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const motion = ZhixinMotion();
+    final content = RepaintBoundary(child: widget.child);
+    return AnimatedBuilder(
+      animation: _move,
+      builder: (context, child) => Transform.translate(
+        offset: Offset(0, (1 - _move.value) * motion.rise),
+        child: child,
+      ),
+      child: FadeTransition(opacity: _fade, child: content),
+    );
+  }
+}
+
 /// 学习页的帮助卡：生成中显示流式正文，生成完显示这一次保存的正文。
 ///
 /// 与回答、记忆、建议共用 [DiscussionCard]，帮助不再单独用提醒色底——这个
@@ -400,28 +480,31 @@ Widget _helpCard(BuildContext context, BuddyHelpEntry entry) {
   if (!entry.generating && (entry.text?.trim().isEmpty ?? true)) {
     return const SizedBox.shrink();
   }
-  return DiscussionCard(
-    margin: EdgeInsets.only(top: theme.space.md),
-    icon: FLucideIcons.lightbulb,
-    title: '搭子的帮助',
-    status: entry.generating ? '正在生成' : null,
-    children: [
-      if (entry.generating)
-        ValueListenableBuilder<String>(
-          valueListenable: entry.streaming,
-          builder: (context, text, _) => text.trim().isEmpty
-              ? Row(
-                  children: [
-                    const forui.FCircularProgress(size: .xs),
-                    SizedBox(width: theme.space.sm),
-                    Text('正在生成', style: theme.text.bodySmall),
-                  ],
-                )
-              : MarkdownText(text, streaming: true, large: true),
-        )
-      else
-        MarkdownText(entry.text!, large: true),
-    ],
+  return _HelpReveal(
+    active: entry.generating,
+    child: DiscussionCard(
+      margin: EdgeInsets.only(top: theme.space.md),
+      icon: FLucideIcons.lightbulb,
+      title: '搭子的帮助',
+      status: entry.generating ? '正在生成' : null,
+      children: [
+        if (entry.generating)
+          ValueListenableBuilder<String>(
+            valueListenable: entry.streaming,
+            builder: (context, text, _) => text.trim().isEmpty
+                ? Row(
+                    children: [
+                      const forui.FCircularProgress(size: .xs),
+                      SizedBox(width: theme.space.sm),
+                      Text('正在生成', style: theme.text.bodySmall),
+                    ],
+                  )
+                : MarkdownText(text, streaming: true, large: true),
+          )
+        else
+          MarkdownText(entry.text!, large: true),
+      ],
+    ),
   );
 }
 

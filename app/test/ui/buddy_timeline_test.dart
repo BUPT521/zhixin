@@ -205,4 +205,45 @@ void main() {
     expect(_opacityOf(tester, find.text('较新的一条')), 1);
     await tester.pumpAndSettle();
   });
+
+  testWidgets('帮助卡开始生成时淡入，生成完换成正文不重播', (tester) async {
+    final streaming = ValueNotifier<String>('');
+    addTearDown(streaming.dispose);
+    final adapter = FakeTimeline([]);
+    Widget help({required bool generating, String? text}) => wrap(
+      BuddyTimelineEntryView(
+        adapter: adapter,
+        entry: BuddyHelpEntry(
+          generating: generating,
+          text: text,
+          streaming: streaming,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(help(generating: true));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(_opacityOf(tester, find.text('搭子的帮助')), lessThan(1));
+
+    // 生成期间转圈一直在转，不能用 pumpAndSettle 等它停。
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_opacityOf(tester, find.text('搭子的帮助')), 1);
+
+    await tester.pumpWidget(help(generating: false, text: '先看定义，再看例题。'));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      _opacityOf(tester, find.text('搭子的帮助')),
+      1,
+      reason: '生成结束换成保存后的正文时不再从透明开始',
+    );
+
+    await tester.pumpWidget(help(generating: true));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      _opacityOf(tester, find.text('搭子的帮助')),
+      lessThan(1),
+      reason: '下一次求助开始生成时重新淡入',
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+  });
 }

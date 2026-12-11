@@ -390,16 +390,22 @@ class _DiscussionChatState extends State<DiscussionChat> {
                       builder: (context, _) {
                         final record = _controller.record;
                         if (record == null) return const SizedBox.shrink();
-                        return DiscussionContextBar(
-                          record: record,
-                          goals: _controller.goals,
-                          hasMessages: _controller.messages.isNotEmpty,
-                          sending: _controller.reply.sending,
-                          searchOpen: _controller.search.open,
-                          onChooseGoal: () => _controller.chooseGoal(context),
-                          onChooseMaterial: () =>
-                              _controller.chooseMaterial(context),
-                          onOpenSearch: _controller.openSearch,
+                        // 目标、材料、查找与结束状态这一行随记录读完才出现，按
+                        // 高度展开，消息列表不在一帧里被它挤下去。
+                        return ExpandReveal(
+                          visible: true,
+                          animateOnInit: true,
+                          child: DiscussionContextBar(
+                            record: record,
+                            goals: _controller.goals,
+                            hasMessages: _controller.messages.isNotEmpty,
+                            sending: _controller.reply.sending,
+                            searchOpen: _controller.search.open,
+                            onChooseGoal: () => _controller.chooseGoal(context),
+                            onChooseMaterial: () =>
+                                _controller.chooseMaterial(context),
+                            onOpenSearch: _controller.openSearch,
+                          ),
                         );
                       },
                     ),
