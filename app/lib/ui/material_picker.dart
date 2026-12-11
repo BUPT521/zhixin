@@ -60,7 +60,7 @@ Future<MaterialSelection?> showMaterialPicker(
         action: '读取材料列表',
         kind: 'material_picker_read',
         kept: '材料没有改动',
-        next: '可以再打开一次',
+        next: retryReopen,
       ),
     );
     return null;
@@ -139,7 +139,7 @@ Future<List<MaterialPage>?> _readPages(
         action: '读取这份材料的页码',
         kind: 'material_picker_pages',
         kept: '材料没有改动',
-        next: '可以再打开一次',
+        next: retryReopen,
       ),
     );
     return null;

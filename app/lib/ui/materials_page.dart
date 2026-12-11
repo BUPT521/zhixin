@@ -392,7 +392,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         action: '读取更正记录',
         kind: 'material_corrections_read',
         kept: '材料没有改动',
-        next: '可以再打开一次',
+        next: retryReopen,
       );
       showToast(context, message);
     }

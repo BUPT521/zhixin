@@ -183,6 +183,57 @@ class DetailScaffold extends StatelessWidget {
   );
 }
 
+/// 详情页首读的骨架与正文切换：加载期间保留标题栏，内容区按卡片高度摆骨架，
+/// 读完之后正文淡入，骨架与正文的替换不在同一帧里整块换掉。
+///
+/// 设置、开发者、账号与云端备份四页原先各写一份同样的 `Builder`、`FadeIn`
+/// 与骨架列表，只有底部留白不同；现在只留这一处，四页的过渡与骨架高度由同一
+/// 条规则决定。
+class DetailLoadingView extends StatelessWidget {
+  const DetailLoadingView({
+    super.key,
+    required this.loading,
+    required this.controller,
+    required this.builder,
+    this.bottom,
+    this.skeleton = const ListSkeleton(rows: 3, rowHeight: 96),
+  });
+
+  /// 是否还在首读；为真时显示骨架，为假时淡入 [builder] 建出的正文。
+  final bool loading;
+
+  /// 骨架列表与正文共用的滚动控制器。
+  final ScrollController controller;
+
+  /// 读完之后的正文；首读期间不构建，与原先各页的写法一致。
+  final WidgetBuilder builder;
+
+  /// 骨架列表的底部留白；为空时按页面级留白。
+  final double? bottom;
+
+  /// 加载期间的骨架；默认与这几类详情页的卡片同高。
+  final Widget skeleton;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Builder(
+      builder: (context) => FadeIn(
+        trigger: loading,
+        playOnInit: false,
+        rise: false,
+        child: loading
+            ? ListView(
+                controller: controller,
+                padding: theme.space.scrollInsets(context, bottom: bottom),
+                children: [skeleton],
+              )
+            : builder(context),
+      ),
+    );
+  }
+}
+
 /// 记录与安排共用的页框：上面一行为分段页签，下面放当前页签的内容。
 ///
 /// 两页的边距与页签位置因此只写一份：换页签时页签本身不移动，内容只在下面换。

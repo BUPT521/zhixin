@@ -543,25 +543,16 @@ class _AccountPageState extends State<AccountPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     return DetailScaffold(
       header: ZhixinHeader(title: Text(_title), showBack: true),
       primaryScrollController: _scroll,
       // 首读期间保留标题栏，内容用与卡片同高的骨架占位；读完之后内容淡入，
       // 骨架与正文的替换不在同一帧里整块换掉。
-      child: Builder(
-        builder: (context) => FadeIn(
-          trigger: _loading,
-          playOnInit: false,
-          rise: false,
-          child: _loading
-              ? ListView(
-                  controller: _scroll,
-                  padding: theme.space.scrollInsets(context, bottom: 96),
-                  children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                )
-              : _content(context),
-        ),
+      child: DetailLoadingView(
+        loading: _loading,
+        controller: _scroll,
+        bottom: 96,
+        builder: (context) => _content(context),
       ),
     );
   }

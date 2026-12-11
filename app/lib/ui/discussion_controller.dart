@@ -564,7 +564,7 @@ class DiscussionController extends ChangeNotifier {
           action: '修改这条讨论的目标',
           kind: 'discussion_goal',
           kept: '原来的归属没有改动',
-          next: '可以重新选择一次',
+          next: retryReselect,
         ),
       );
     }
@@ -598,7 +598,7 @@ class DiscussionController extends ChangeNotifier {
           action: '关联材料',
           kind: 'discussion_material',
           kept: '原来的材料没有改动',
-          next: '可以重新选择一次',
+          next: retryReselect,
         ),
       );
     }
@@ -853,7 +853,7 @@ class DiscussionController extends ChangeNotifier {
         action: '读取材料原文',
         kind: 'discussion_source_read',
         kept: '讨论记录没有改动',
-        next: '可以再打开一次',
+        next: retryReopen,
       );
       showToast(context, message);
     }

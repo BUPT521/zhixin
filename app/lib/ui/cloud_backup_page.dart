@@ -192,7 +192,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '上传云端备份',
           kind: 'cloud_backup_upload',
           kept: '本机数据与已有备份没有改动',
-          next: '可以检查网络后重试',
+          next: retryNetwork,
         ),
       );
     } finally {
@@ -313,7 +313,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '删除全部云端备份',
           kind: 'cloud_backup_delete_all',
           kept: '云端备份没有改动',
-          next: '可以检查网络后重试',
+          next: retryNetwork,
         ),
       );
     } finally {
@@ -323,27 +323,17 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('云端备份'), showBack: true),
       // 首读期间保留标题栏，内容用与卡片同高的骨架占位；读完之后内容淡入，
       // 骨架与正文的替换不在同一帧里整块换掉。
-      child: Builder(
-        builder: (context) => FadeIn(
-          trigger: _loading,
-          playOnInit: false,
-          rise: false,
-          child: _loading
-              ? ListView(
-                  controller: _scroll,
-                  padding: theme.space.scrollInsets(context, bottom: 96),
-                  children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                )
-              : _signedIn
-              ? _content(context)
-              : _signedOut(context),
-        ),
+      child: DetailLoadingView(
+        loading: _loading,
+        controller: _scroll,
+        bottom: 96,
+        builder: (context) =>
+            _signedIn ? _content(context) : _signedOut(context),
       ),
     );
   }

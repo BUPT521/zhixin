@@ -174,7 +174,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           action: '保存外观',
           kind: 'onboarding_theme',
           kept: '当前外观没有改动',
-          next: '可以再选一次',
+          next: retryReselect,
         );
       });
     }
@@ -201,7 +201,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           action: '保存主题色',
           kind: 'onboarding_accent',
           kept: '当前主题色没有改动',
-          next: '可以再选一次',
+          next: retryReselect,
         );
       });
     }

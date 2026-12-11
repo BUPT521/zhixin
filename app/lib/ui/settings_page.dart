@@ -153,7 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
           action: '保存外观',
           kind: 'settings_theme',
           kept: '当前外观没有改动',
-          next: '可以再选一次',
+          next: retryReselect,
         ),
         failed: true,
       );
@@ -180,7 +180,7 @@ class _SettingsPageState extends State<SettingsPage> {
           action: '保存主题色',
           kind: 'settings_accent',
           kept: '当前主题色没有改动',
-          next: '可以再选一次',
+          next: retryReselect,
         ),
         failed: true,
       );
@@ -334,7 +334,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     return LiveView<SettingsView>(
       stream: _stream,
       onData: _onSettings,
@@ -348,19 +347,10 @@ class _SettingsPageState extends State<SettingsPage> {
         return DetailScaffold(
           primaryScrollController: _scroll,
           header: const ZhixinHeader(title: Text('设置'), showBack: true),
-          child: Builder(
-            builder: (context) => FadeIn(
-              trigger: waiting,
-              playOnInit: false,
-              rise: false,
-              child: waiting
-                  ? ListView(
-                      controller: _scroll,
-                      padding: theme.space.scrollInsets(context),
-                      children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                    )
-                  : _content(context, settings),
-            ),
+          child: DetailLoadingView(
+            loading: waiting,
+            controller: _scroll,
+            builder: (context) => _content(context, settings),
           ),
         );
       },
@@ -417,7 +407,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         action: '保存每日截止时间',
                         kind: 'settings_cutoff',
                         kept: '截止时间保持原样',
-                        next: '可以再选一次',
+                        next: retryReselect,
                       ),
                       failed: true,
                     );
@@ -451,7 +441,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         action: '保存拍照方式',
                         kind: 'settings_camera',
                         kept: '拍照方式保持原样',
-                        next: '可以再选一次',
+                        next: retryReselect,
                       ),
                       failed: true,
                     );

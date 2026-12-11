@@ -200,7 +200,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
           action: '同步',
           kind: 'mine_sync',
           kept: '本机记录没有改动，已经同步的部分保留',
-          next: '可以检查网络后重试',
+          next: retryNetwork,
         );
       });
     } finally {

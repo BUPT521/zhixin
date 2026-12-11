@@ -9,7 +9,17 @@ import 'zhixin_toast.dart';
 // application/failure_notice.dart 取；页面已经通过这里的 [describeFailure]
 // 用上它们，再转出一次，调用方不必多导一个 application 层的文件。
 export '../application/failure_notice.dart'
-    show retryAtTop, retryInline, retryLater, retryLoadMore, retryNext;
+    show
+        retryAgain,
+        retryAtTop,
+        retryInline,
+        retryLater,
+        retryLoadMore,
+        retryNetwork,
+        retryNext,
+        retryPackage,
+        retryReopen,
+        retryReselect;
 
 /// 把一次本地失败写进本机诊断记录，并返回界面上的说明。
 ///

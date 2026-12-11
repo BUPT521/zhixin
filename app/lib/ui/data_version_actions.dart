@@ -512,7 +512,7 @@ extension _DataVersionActions on _DataVersionPageState {
               reason,
               kind: 'data_version_import',
               kept: '当前数据没有改动',
-              next: '可以检查数据包后重试',
+              next: retryPackage,
             ),
           );
       }
@@ -526,7 +526,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '导入当前数据',
           kind: 'data_version_import',
           kept: '当前数据没有改动',
-          next: '可以检查数据包后重试',
+          next: retryPackage,
         ),
       );
     } finally {
@@ -571,7 +571,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '恢复数据包',
           kind: 'restore_apply',
           kept: '当前数据保留',
-          next: '可以检查数据包后重试',
+          next: retryPackage,
         ),
       );
     } finally {

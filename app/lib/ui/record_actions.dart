@@ -48,7 +48,7 @@ class RecordActions {
           action: '读取这条记录的归属',
           kind: 'records_goal_read',
           kept: '这条记录没有改动',
-          next: '可以再点一次',
+          next: retryAgain,
         ),
       );
       return;
@@ -75,7 +75,7 @@ class RecordActions {
           action: '更改记录的目标',
           kind: 'records_goal',
           kept: '原来的归属没有改动',
-          next: '可以重新选择一次',
+          next: retryReselect,
         ),
       );
       return;

@@ -364,23 +364,13 @@ class _DeveloperPageState extends State<DeveloperPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('开发者模式'), showBack: true),
-      child: Builder(
-        builder: (context) => FadeIn(
-          trigger: _loading,
-          playOnInit: false,
-          rise: false,
-          child: _loading
-              ? ListView(
-                  controller: _scroll,
-                  padding: theme.space.scrollInsets(context),
-                  children: const [ListSkeleton(rows: 3, rowHeight: 96)],
-                )
-              : _content(context),
-        ),
+      child: DetailLoadingView(
+        loading: _loading,
+        controller: _scroll,
+        builder: (context) => _content(context),
       ),
     );
   }
