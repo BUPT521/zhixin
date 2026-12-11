@@ -199,7 +199,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                                               reduceTransparency:
                                                   reduceTransparency,
                                               lift: lift,
-                                              sampled: _slider.dragging,
                                             ),
                                           ),
                                         ),
@@ -423,26 +422,24 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
   }
 }
 
-/// 分段控件选中滑块：静息态就是一块玻璃透镜，面层颜色由轨道底色按液态玻璃的面层
-/// 传递算出，切面高光与暗色轮廓由 [ZhixinGlassChromePainter] 绘制；拖动浮起时改用
-/// 真实的背景采样，玻璃更透、阴影更远。
+/// 分段控件选中滑块：一块玻璃透镜，面层颜色由轨道底色按液态玻璃的面层传递算出，
+/// 切面高光与暗色轮廓由 [ZhixinGlassChromePainter] 绘制；浮起时阴影更远、切面更亮。
+///
+/// 按下与拖动用同一套面层，不切换成真实背景采样：拖动时改采样会在按住与拖动之间
+/// 换一次底色，看起来像跳了一下；滑块下面本来只有轨道底色，算出来的面层与采样结果
+/// 也是同一个颜色，不必为一枚滑块多开一次离屏采样。
 class _LiquidSegmentedThumb extends StatelessWidget {
   const _LiquidSegmentedThumb({
     required this.theme,
     required this.light,
     required this.reduceTransparency,
     required this.lift,
-    required this.sampled,
   });
 
   final ZhixinTheme theme;
   final bool light;
   final bool reduceTransparency;
   final double lift;
-
-  /// 是否改用真实背景采样：只有拖动时用，按下时保持轨道底色换算出来的面层，
-  /// 不为一枚滑块多开一次离屏采样。
-  final bool sampled;
 
   @override
   Widget build(BuildContext context) {
@@ -468,24 +465,18 @@ class _LiquidSegmentedThumb extends StatelessWidget {
       pixelRatio: MediaQuery.devicePixelRatioOf(context),
     );
 
-    // 静息与按下时下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样
-    // 一次背景；拖动时才换成真实背景采样，滑块滑过别的标签时才会透出它们。
-    final face = sampled
-        ? ZhixinGlass.backdropFilter(
-            context,
-            filter: ZhixinGlass.filterFor(light: light, shortSide: 36),
-            child: const SizedBox.expand(),
-          )
-        : DecoratedBox(
-            decoration: ShapeDecoration(
-              shape: RoundedSuperellipseBorder(borderRadius: radius),
-              color: ZhixinGlass.faceOn(
-                theme.colors.surfaceContainerHigh,
-                light: light,
-              ),
-            ),
-            child: const SizedBox.expand(),
-          );
+    // 滑块下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样一次
+    // 背景；按住与拖动用同一套面层，浮起过程里不会换色。
+    final face = DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(borderRadius: radius),
+        color: ZhixinGlass.faceOn(
+          theme.colors.surfaceContainerHigh,
+          light: light,
+        ),
+      ),
+      child: const SizedBox.expand(),
+    );
 
     return DecoratedBox(
       decoration: ShapeDecoration(
