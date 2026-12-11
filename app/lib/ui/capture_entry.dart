@@ -294,13 +294,18 @@ class CapturePhotoStrip extends StatelessWidget {
                   child: Semantics(
                     button: true,
                     label: '移除图片',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onRemove(index),
-                      child: const SizedBox(
-                        width: _tapTarget,
-                        height: _tapTarget,
-                        child: Center(child: _RemoveBadge()),
+                    // 叉号本身只有 26，按下时缩到约 23，点一下才看得出按下去了；
+                    // 可点区域仍是 44 见方，缩小只改绘制。
+                    child: PressScale(
+                      scale: 0.9,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onRemove(index),
+                        child: const SizedBox(
+                          width: _tapTarget,
+                          height: _tapTarget,
+                          child: Center(child: _RemoveBadge()),
+                        ),
                       ),
                     ),
                   ),

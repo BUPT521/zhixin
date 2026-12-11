@@ -78,6 +78,9 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
       md: const BorderRadius.all(_controlRadius),
       lg: const BorderRadius.all(_cardRadius),
     ),
+    // 按下反馈在这里配一次：按钮、列表项、页内页签、顶栏动作与其它 Forui 可点
+    // 控件都从这里继承，不再各配一份。
+    tappableStyle: _pressFeedback(base.style.tappableStyle),
     // 表单标签取 labelLarge，说明与错误文字取 bodySmall，色值跟着色板走。
     formFieldStyle: forui.FFormFieldStyle(
       labelTextStyle: forui.FVariants.all(
@@ -104,6 +107,8 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
     colors: colors,
     typography: typography,
     style: style,
+    // 直接使用 FTappable 的控件（不经过某个组件的样式）取这一份，与按钮同一节奏。
+    tappableStyle: style.tappableStyle,
     toasterStyle: toaster,
     cardStyle:
         forui.FCardStyle.inherit(
@@ -156,17 +161,17 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
   );
 }
 
-// 手指刚落下时先显示底色，前 56 毫秒保持原尺寸，给列表滚动留出识别时间。
-// Forui 只缩放绘制内容，大卡片最长边最多缩小 4 个逻辑像素。缩放曲线取柔性
-// 反馈弹簧：按下收起，松手时轻微过冲再落定，按钮、列表行与面板里的入口
-// 都走这一份。
+// 按下反馈：手指落下的那一帧就换上按下底色，前 40% 保持原尺寸，给列表滚动与
+// 长按识别留出时间，之后按柔性反馈弹簧收起，松手用同一条弹簧回弹；缩放只改绘制，
+// 大控件最长边最多缩小 4 个逻辑像素。节奏与自绘的 PressScale 共用 ZhixinMotion
+// 的三个值，按钮、列表项、页内页签与顶栏动作都走这一份。
 final _pressFeedback = forui.FTappableStyleDelta.delta(
   pressedEnterDuration: Duration.zero,
   pressedExitDuration: const Duration(milliseconds: 60),
   motion: forui.FTappableMotion(
-    bounceDownDuration: const Duration(milliseconds: 130),
-    bounceUpDuration: const Duration(milliseconds: 140),
-    bounceDownCurve: Interval(0.4, 1, curve: const ZhixinMotion().flex),
+    bounceDownDuration: const ZhixinMotion().pressDown,
+    bounceUpDuration: const ZhixinMotion().pressUp,
+    bounceDownCurve: const ZhixinMotion().pressCurve,
     bounceUpCurve: const ZhixinMotion().flex,
     bounceFloor: 4,
   ),
@@ -197,7 +202,6 @@ forui.FButtonStyles _buttonStyles(
   }) {
     final content = button.contentStyle;
     return button.copyWith(
-      tappableStyle: _pressFeedback(button.tappableStyle),
       contentStyle: content.copyWith(
         textStyle: forui.FVariants.all(
           content.textStyle.base.copyWith(
@@ -486,6 +490,9 @@ forui.FTileStyles _tileStyles(
 }
 
 /// 可点卡片沿用空心按钮的中性按下底色，两个组件都通过平面与描边区分边界。
+///
+/// 列表项的样式在 Forui 里默认把弹跳关掉（`FItemStyle.inherit` 取 `motion: none`），
+/// 所以这里除了底色还要把 [ZhixinMotion] 的按下节奏补回去，列表项才与按钮同一种手感。
 forui.FTileStyleDelta _tilePressFeedback(Color background) => .delta(
   contentDecoration: .delta([
     .exact({.hovered, .pressed}, .shapeDelta(color: background)),

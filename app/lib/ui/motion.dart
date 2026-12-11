@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoFullscreenDialogTransition;
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/physics.dart'
     show SpringDescription, SpringSimulation, Tolerance;
 import 'package:flutter/scheduler.dart';
@@ -159,6 +160,18 @@ class ZhixinMotion {
 
   /// 柔性反馈的默认时长：让弹簧完整走完一次回弹。
   Duration get flexDuration => const Duration(milliseconds: 180);
+
+  /// 按下反馈的收起时长：手指落下后前 40%（约 52 毫秒）保持原尺寸，给页面的滚动
+  /// 与长按识别留出时间，之后按 [pressCurve] 收起。Forui 控件与 [PressScale] 都取
+  /// 这一档，一次按下在任何组件上都是同一种节奏。
+  Duration get pressDown => const Duration(milliseconds: 130);
+
+  /// 按下反馈的松手回弹时长，与 [pressDown] 用同一条 [flex] 弹簧。
+  Duration get pressUp => const Duration(milliseconds: 140);
+
+  /// 按下收起的曲线：前 40% 保持原尺寸，之后按 [flex] 弹簧收起，末尾带约 2% 的
+  /// 过冲；松手时反向走同一条弹簧，回弹同样可打断。
+  Curve get pressCurve => Interval(0.4, 1, curve: flex);
 
   /// 内容进入：透明度更快建立可读性，末尾平稳落定。
   Curve get enter => const Cubic(0.0, 0.0, 0.2, 1.0);
@@ -729,12 +742,17 @@ class _ExpandRevealState extends State<ExpandReveal>
   }
 }
 
-/// 按下时收缩、松开与取消时回弹的反馈，用在页内页签这类按下就切换的入口。
+/// 按下时收缩、松开与取消时回弹的反馈，用在页内页签、顶栏玻璃按钮与发送按钮
+/// 这类按下就切换或提交的入口。
 ///
-/// 收缩只改绘制，不改布局：按下期间相邻元素的位置与整块内容的排版都不变，因此
-/// 不会因为按下而抖动，被按的那一项周围也不会空出一块。回弹带约 2% 的过冲，
-/// 由 [ZhixinMotion.flex] 提供。不能切换的当前项传 [enabled] 为假，按下去不收缩，
-/// 免得看起来像会切到别处。系统要求减少动态效果时不做过渡，按下与松开立即到终态。
+/// 节奏与 Forui 控件一致，参数都取自 [ZhixinMotion]：手指落下后前 40% 保持原尺寸，
+/// 给页面的滚动与长按识别留出时间，之后按 [ZhixinMotion.pressCurve] 收起，松手用
+/// [ZhixinMotion.flex] 回弹，末尾带约 2% 的过冲。收缩只改绘制，不改布局：按下期间
+/// 相邻元素的位置与整块内容的排版都不变，因此不会因为按下而抖动，被按的那一项周围
+/// 也不会空出一块。拖动超过系统阈值时按下的收缩立即撤回，从这一项起滚动页面或者
+/// 横向划动都不会让它一直停在收缩状态。不能切换的当前项传 [enabled] 为假，按下去
+/// 不收缩，免得看起来像会切到别处。系统要求减少动态效果时不做过渡，按下与松开
+/// 立即到终态。
 class PressScale extends StatefulWidget {
   const PressScale({
     super.key,
@@ -755,40 +773,105 @@ class PressScale extends StatefulWidget {
   State<PressScale> createState() => _PressScaleState();
 }
 
-class _PressScaleState extends State<PressScale> {
+class _PressScaleState extends State<PressScale>
+    with SingleTickerProviderStateMixin {
   /// 正在按下的那一根手指；松开或取消之前不再接受第二根，避免多指把尺寸来回切换。
   int? _pointer;
-  void _down(PointerDownEvent event) {
-    if (!widget.enabled || _pointer != null) return;
-    setState(() => _pointer = event.pointer);
+
+  /// 手指落下的位置；移动超过系统阈值之后撤回这一次的收缩。
+  Offset? _down;
+
+  /// 系统要求减少动态效果时为真：按下与松开直接到终态。
+  bool _reduceMotion = false;
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const ZhixinMotion().pressDown,
+    reverseDuration: const ZhixinMotion().pressUp,
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: const ZhixinMotion().pressCurve,
+    reverseCurve: const ZhixinMotion().flex,
+  );
+  late Animation<double> _scale = Tween<double>(
+    begin: 1,
+    end: widget.scale,
+  ).animate(_curve);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = context.reduceMotion;
   }
 
-  void _up(PointerEvent event) {
+  void _onDown(PointerDownEvent event) {
+    if (!widget.enabled || _pointer != null) return;
+    _pointer = event.pointer;
+    _down = event.position;
+    if (_reduceMotion) {
+      _controller.value = 1;
+      return;
+    }
+    _controller.forward();
+  }
+
+  void _onMove(PointerMoveEvent event) {
+    final down = _down;
+    if (event.pointer != _pointer || down == null) return;
+    // 超过系统阈值说明这一下是滚动或者划动：这次按下的收缩撤回，到抬起之前不再收缩。
+    if ((event.position - down).distance > kTouchSlop) {
+      _pointer = null;
+      _down = null;
+      _release();
+    }
+  }
+
+  void _onUp(PointerEvent event) {
     if (event.pointer != _pointer) return;
-    setState(() => _pointer = null);
+    _pointer = null;
+    _down = null;
+    _release();
+  }
+
+  void _release() {
+    if (_reduceMotion) {
+      _controller.value = 0;
+      return;
+    }
+    _controller.reverse();
   }
 
   @override
   void didUpdateWidget(covariant PressScale oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.scale != widget.scale) {
+      _scale = Tween<double>(begin: 1, end: widget.scale).animate(_curve);
+    }
     // 按下期间这一项变成了当前项：不再有切换动作，立刻回位。
-    if (oldWidget.enabled && !widget.enabled) _pointer = null;
+    if (oldWidget.enabled && !widget.enabled && _pointer != null) {
+      _pointer = null;
+      _down = null;
+      _release();
+    }
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    const motion = ZhixinMotion();
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: _down,
-      onPointerUp: _up,
-      onPointerCancel: _up,
-      child: AnimatedScale(
-        scale: _pointer == null ? 1 : widget.scale,
-        duration: context.motionOf(motion.flexDuration),
-        curve: motion.flex,
-        child: widget.child,
-      ),
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: _onUp,
+      onPointerCancel: _onUp,
+      child: ScaleTransition(scale: _scale, child: widget.child),
     );
   }
 }

@@ -1937,8 +1937,24 @@ void main() {
     );
     handle.dispose();
 
-    await tester.tap(find.bySemanticsLabel('苔绿主题色'));
+    // 按住色块时缩一档，松开之后照常点选。
+    final swatch = find.bySemanticsLabel('苔绿主题色');
+    final gesture = await tester.startGesture(tester.getCenter(swatch));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      tester
+          .widget<ScaleTransition>(
+            find
+                .descendant(of: swatch, matching: find.byType(ScaleTransition))
+                .first,
+          )
+          .scale
+          .value,
+      lessThan(1),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
     expect(picked, ZhixinAccent.moss);
   });
 

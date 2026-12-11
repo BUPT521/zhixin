@@ -145,36 +145,40 @@ class _AccentSwatch extends StatelessWidget {
       label: '${accent.label}主题色',
       excludeSemantics: true,
       onTap: onPressed,
-      child: GestureDetector(
-        onTap: onPressed,
-        behavior: HitTestBehavior.opaque,
-        child: SizedBox(
-          height: 44,
-          child: Center(
-            child: AnimatedContainer(
-              duration: duration,
-              curve: curve,
-              width: AccentPicker._swatchSize,
-              height: AccentPicker._swatchSize,
-              decoration: BoxDecoration(
-                color: accent.light,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? colors.onSurface : colors.outlineVariant,
-                  width: 2,
-                ),
-              ),
-              // 对勾压在主色上：主色偏暗时用白，偏亮（深色的石墨）时用正文色。
-              child: AnimatedOpacity(
-                opacity: selected ? 1 : 0,
+      // 色块只有 32 见方，按下时的收缩比按钮再深一档，点一下才看得出反应。
+      child: PressScale(
+        scale: 0.92,
+        child: GestureDetector(
+          onTap: onPressed,
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              child: AnimatedContainer(
                 duration: duration,
                 curve: curve,
-                child: Icon(
-                  Icons.check,
-                  size: 18,
-                  color: accent.light.computeLuminance() > 0.4
-                      ? colors.onSurface
-                      : const Color(0xFFFFFFFF),
+                width: AccentPicker._swatchSize,
+                height: AccentPicker._swatchSize,
+                decoration: BoxDecoration(
+                  color: accent.light,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected ? colors.onSurface : colors.outlineVariant,
+                    width: 2,
+                  ),
+                ),
+                // 对勾压在主色上：主色偏暗时用白，偏亮（深色的石墨）时用正文色。
+                child: AnimatedOpacity(
+                  opacity: selected ? 1 : 0,
+                  duration: duration,
+                  curve: curve,
+                  child: Icon(
+                    Icons.check,
+                    size: 18,
+                    color: accent.light.computeLuminance() > 0.4
+                        ? colors.onSurface
+                        : const Color(0xFFFFFFFF),
+                  ),
                 ),
               ),
             ),

@@ -61,7 +61,25 @@ void main() {
     expect(target, findsOneWidget);
     expect(tester.getSize(target), const Size(44, 44));
     expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
-    await tester.tap(target);
+
+    // 按住时缩一档，可点区域仍是 44 见方。
+    final gesture = await tester.startGesture(tester.getCenter(target));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      tester
+          .widget<ScaleTransition>(
+            find
+                .descendant(of: target, matching: find.byType(ScaleTransition))
+                .first,
+          )
+          .scale
+          .value,
+      lessThan(1),
+    );
+    expect(tester.getSize(target), const Size(44, 44));
+    await gesture.up();
+    await tester.pumpAndSettle();
     expect(removed, [0]);
     expect(tester.takeException(), isNull);
     handle.dispose();

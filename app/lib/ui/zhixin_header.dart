@@ -132,6 +132,11 @@ class ZhixinHeader extends StatelessWidget {
       forui.FHeaderActionStyleDelta.delta(
         padding: .value(EdgeInsets.all(12)),
         iconStyle: .delta([.all(.delta(size: 20))]),
+        // 液态玻璃底座自己按下时收缩（PressScale），里面的动作不再弹跳一次：
+        // 两层缩放叠在一起，一次按下会缩到约 0.93，比其它按钮深一档。
+        tappableStyle: const forui.FTappableStyleDelta.delta(
+          motion: forui.FTappableMotion.none,
+        ),
       );
 
   static forui.FHeaderVariant _platformHeaderVariant() =>

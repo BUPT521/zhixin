@@ -627,6 +627,30 @@ void main() {
     }
   });
 
+  test('按下反馈的节奏只配一处，按钮与列表项都从主题继承', () {
+    const motion = ZhixinMotion();
+    for (final theme in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
+      final styles = [
+        theme.tappableStyle,
+        theme.style.tappableStyle,
+        theme.buttonStyles.resolve({forui.FButtonVariant.primary}).resolve({
+          forui.FButtonSizeVariant.md,
+        }).tappableStyle,
+        theme.buttonStyles.resolve({forui.FButtonVariant.ghost}).resolve({
+          forui.FButtonSizeVariant.sm,
+        }).tappableStyle,
+        theme.tileStyles.primary.tappableStyle,
+        theme.tileGroupStyle.tileStyles.primary.tappableStyle,
+      ];
+      for (final style in styles) {
+        expect(style.pressedEnterDuration, Duration.zero);
+        expect(style.motion.bounceDownDuration, motion.pressDown);
+        expect(style.motion.bounceUpDuration, motion.pressUp);
+        expect(style.motion.bounceFloor, 4);
+      }
+    }
+  });
+
   testWidgets('从按钮或列表项快速起滑时不缩放，轻点仍能触发操作', (tester) async {
     var presses = 0;
     var tilePresses = 0;

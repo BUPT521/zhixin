@@ -932,6 +932,22 @@ void main() {
     expect(builds, greaterThan(0));
   });
 
+  testWidgets('按下后先保持原尺寸，再收起并回弹', (tester) async {
+    await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
+
+    final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
+    await tester.pump();
+    // 前 40% 的时长留给滚动与长按识别，这一段时间里尺寸不变。
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(_scaleOf(tester, find.text('甲')), 1);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(_scaleOf(tester, find.text('甲')), lessThan(1));
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(_scaleOf(tester, find.text('甲')), 1);
+  });
+
   testWidgets('按下时收缩，松开与取消都回到原尺寸', (tester) async {
     await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
     expect(_scaleOf(tester, find.text('甲')), 1);
@@ -955,6 +971,24 @@ void main() {
     await tester.pump(const Duration(milliseconds: 320));
     expect(_scaleOf(tester, find.text('甲')), closeTo(0.95, 0.001));
     await cancelled.cancel();
+    await tester.pumpAndSettle();
+    expect(_scaleOf(tester, find.text('甲')), 1);
+  });
+
+  testWidgets('拖动超过系统阈值后撤回收缩，滚动或划动不会留下收缩的一项', (tester) async {
+    await tester.pumpWidget(_host(const PressScale(child: Text('甲'))));
+
+    final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(_scaleOf(tester, find.text('甲')), closeTo(0.95, 0.001));
+
+    // 移动超过系统阈值：这一下是滚动或者划动，按下的收缩立即撤回。
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pumpAndSettle();
+    expect(_scaleOf(tester, find.text('甲')), 1);
+
+    await gesture.up();
     await tester.pumpAndSettle();
     expect(_scaleOf(tester, find.text('甲')), 1);
   });
