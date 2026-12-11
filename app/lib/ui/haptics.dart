@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, ValueChanged, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 
 /// 应用内统一的触觉反馈语言，参考 iOS HIG 的克制原则：
@@ -45,4 +45,16 @@ abstract final class ZhixinHaptics {
       // 个别设备或测试通道未注册触觉插件时静默降级，不打断交互。
     }
   }
+}
+
+/// 开关与勾选框的切换回调：先给一次轻触反馈，再交给调用方。
+///
+/// 两个控件原先各包一层同样的闭包；传进来的回调为空时原样返回空，控件照旧
+/// 显示为不可更改。
+ValueChanged<bool>? withSelectionFeedback(ValueChanged<bool>? onChange) {
+  if (onChange == null) return null;
+  return (value) {
+    ZhixinHaptics.selection();
+    onChange(value);
+  };
 }

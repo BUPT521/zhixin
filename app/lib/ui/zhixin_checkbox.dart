@@ -30,12 +30,7 @@ class ZhixinCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final onChanged = onChange == null
-        ? null
-        : (bool next) {
-            ZhixinHaptics.selection();
-            onChange!(next);
-          };
+    final onChanged = withSelectionFeedback(onChange);
     final label = this.label;
     return forui.FCheckbox(
       value: value,

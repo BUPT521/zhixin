@@ -37,12 +37,7 @@ class ZhixinSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final onChanged = onChange == null
-        ? null
-        : (bool next) {
-            ZhixinHaptics.selection();
-            onChange!(next);
-          };
+    final onChanged = withSelectionFeedback(onChange);
     final control = SuppressRowHighlight(
       enabled: onChange != null,
       child: defaultTargetPlatform == TargetPlatform.iOS
