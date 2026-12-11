@@ -1,0 +1,49 @@
+# zvec 桥接层
+
+这一层把 zvec 的 C API 收成一组窄接口，交给 Dart 通过 `dart:ffi` 调用，替换掉
+原来 pub.dev 上的 `zvec` Dart 包。这样做的原因与代价见
+[ADR-0112](../../../docs/adr/0112-zvec接入改用自建C++桥接层.md)：
+
+- zvec 的 Dart 包停在 0.8.0，而上游已经到 0.9.0，性能、内存与中文全文检索的
+  修复都在 0.9.0 里；直接用 C API 就不必等包更新。
+- Dart 包装层暴露不了的接口（文档迭代器、单路全文、请求级参数）在 C API 里
+  都能用，以后要收掉 `pruneSources` 的 `not_in` 拼接时不必再等上游。
+- 换 SDK 只换动态库与 `app/tool/zvec_sdk.json` 里的版本号，Dart 侧只在
+  0.9.x 的接口边界变化时改动。
+
+## 目录
+
+```
+include/zvec_bridge.h     对外 C ABI；Dart 侧只认这里声明的函数与结构体
+src/zvec_bridge.cc        实现：加载动态库、翻译结构体、把结果写成 JSON
+third_party/zvec/c_api.h  取自 zvec v0.9.0 的 C API 头文件（Apache-2.0）
+```
+
+## 编译与加载
+
+- 编译由 `app/hook/build.dart` 的原生资产钩子完成：`flutter test` 与
+  `flutter build` 时都用本机工具链（Windows 是 MSVC，Linux 是 clang/gcc，
+  Android 是 NDK 的 clang）编译成代码资产，Dart 侧用
+  `@Native(assetId: 'package:zhixin/data/vector/zvec_bridge.dart')` 找到它。
+- zvec 自己的动态库不在这个仓库里：`app/tool/fetch_zvec.dart` 按
+  `app/tool/zvec_sdk.json` 的版本与 SHA-256 下载解压，Windows 本机测试把它
+  写进 `ZVEC_LIBRARY_PATH`，Android 打包由 `app/android/app/build.gradle.kts`
+  的 `fetchZvecSdk` 任务下载并放进 `jniLibs/arm64-v8a/`。
+- 运行期是否加载成功由 `zb_load` 决定：它解析全部用到的 C API 符号，缺符号或
+  版本低于 0.9.0 时直接失败，不会留一个半可用的状态。
+
+## 约定
+
+- `zb_*` 函数返回 `int32_t` 状态码：0 成功、2 表示 collection 被占用（调用方
+  退避重试）、3 参数不合法、4 尚未加载、5 版本不兼容，其余是普通错误；错误文本
+  用 `zb_last_error` 取，内容是当前线程最近一次失败。
+- 查询结果是 JSON 数组，每条含 `pk`、`score` 与 `fields`；字段类型在打开
+  collection 时从 schema 读一次，取值函数按类型选，字符串按 UTF-8 原样转义。
+- 字符串字段写入时 `value_size` 要含结尾的 0：zvec 按字节数原样拷贝，少一个
+  字节会截断最后一个多字节字符，全文索引随后报 UTF-8 解码失败。
+- 桥接层不持有知新的状态：目录、状态文件、重试、降级与业务规则都在
+  `app/lib/data/vector/zvec_vector_index.dart` 里。
+- 源码里的注释是中文，文件按 UTF-8 保存；`hook/build.dart` 会按平台给编译器加
+  源文件编码参数（Windows 用 MSVC 的 `/utf-8`，其余平台用
+  `-finput-charset=UTF-8`），否则 MSVC 按本地代码页读源文件时可能把中文注释
+  的字节读成续行符。

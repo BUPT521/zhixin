@@ -86,33 +86,18 @@ jobs:
 
       - run: flutter pub get
 
-      # zvec 的 C 库不随 Dart 包发布：测试前下载预编译包，按 SHA-256 校验后解压，
-      # 让测试通过 ZVEC_LIBRARY_PATH 加载它（ADR-0022 实施方案第 7 节）。
-      # 缓存下载目录，命中时省掉 40 MB 下载与 GitHub Releases 偶发的 504。
+      # zvec 的原生库不进仓库：版本与 SHA-256 在 app/tool/zvec_sdk.json，解压
+      # 结果放缓存目录，命中时省掉 40 MB 下载与 GitHub Releases 偶发的 504。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/zvec-dart
-          key: zvec-sdk-${{ runner.os }}-0.8.0
+          path: ~/.cache/zvec-sdk
+          key: zvec-sdk-${{ runner.os }}-${{ hashFiles('app/tool/zvec_sdk.json') }}
 
       - name: 下载并校验 zvec C 库
         run: |
           set -euo pipefail
-          VERSION=0.8.0
-          SHA=bc7097a293ec1677ac84c46e76afef880359766cd1e1cdf2494ef669237b134a
-          CACHE="$HOME/.cache/zvec-dart"
-          ARCHIVE="$CACHE/zvec-sdk-linux-amd64-$VERSION.tar.gz"
-          SDK_DIR="$CACHE/linux-amd64-$VERSION"
-          mkdir -p "$CACHE"
-          if [ ! -f "$ARCHIVE" ] || ! echo "$SHA  $ARCHIVE" | sha256sum -c - >/dev/null 2>&1; then
-            curl --fail --location --retry 3 \
-              --output "$ARCHIVE" \
-              "https://github.com/alibaba/zvec/releases/download/v$VERSION/zvec-sdk-linux-amd64.tar.gz"
-          fi
-          echo "$SHA  $ARCHIVE" | sha256sum -c -
-          rm -rf "$SDK_DIR"
-          mkdir -p "$SDK_DIR"
-          tar -xzf "$ARCHIVE" -C "$SDK_DIR"
-          echo "ZVEC_LIBRARY_PATH=$SDK_DIR/lib/libzvec_c_api.so" >> "$GITHUB_ENV"
+          LIBRARY=$(dart run tool/fetch_zvec.dart --target linux-amd64)
+          echo "ZVEC_LIBRARY_PATH=$LIBRARY" >> "$GITHUB_ENV"
 
       # 时长门禁：CONTRIBUTING 第 7 节规定全量测试四分钟以内、单个用例文件不超过
       # 100 秒，这里按当前基线留出余量变成可执行的两条上限。基线是全量约 3 分钟、

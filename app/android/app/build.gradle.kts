@@ -128,6 +128,64 @@ kotlin {
     }
 }
 
+// zvec 的原生库不进仓库：构建时按 tool/zvec_sdk.json 里的版本与 SHA-256 下载
+// 到缓存目录，再把 arm64 的 libzvec_c_api.so 放进 jniLibs 随包发出。
+// 桥接层的 C++ 代码由 Flutter 的原生资产钩子（hook/build.dart）另行编译，
+// 这里只负责 zvec 自己那一个动态库；换版本只改 zvec_sdk.json。
+val appDirectory = rootProject.projectDir.parentFile
+val zvecSdkDirectory = layout.buildDirectory.dir("zvec-sdk/android-arm64")
+val zvecJniDirectory = layout.buildDirectory.dir("generated/zvec/jniLibs")
+val zvecCApiLibrary = zvecSdkDirectory.map { it.file("lib/libzvec_c_api.so") }
+
+fun flutterDartExecutable(): String {
+    val properties = Properties()
+    val propertiesFile = rootProject.file("local.properties")
+    if (propertiesFile.isFile) {
+        propertiesFile.inputStream().use { properties.load(it) }
+    }
+    val flutterRoot = properties.getProperty("flutter.sdk") ?: System.getenv("FLUTTER_ROOT")
+    val executable = if (System.getProperty("os.name").startsWith("Windows")) "dart.exe" else "dart"
+    return if (flutterRoot != null) {
+        File(File(flutterRoot, "bin/cache/dart-sdk/bin"), executable).absolutePath
+    } else {
+        executable
+    }
+}
+
+val fetchZvecSdk =
+    tasks.register<Exec>("fetchZvecSdk") {
+        group = "flutter"
+        description = "下载并校验 zvec 原生 SDK（tool/zvec_sdk.json）"
+        inputs.file(File(appDirectory, "tool/zvec_sdk.json"))
+        inputs.file(File(appDirectory, "tool/fetch_zvec.dart"))
+        outputs.file(zvecCApiLibrary)
+        workingDir = appDirectory
+        commandLine(
+            flutterDartExecutable(),
+            "run",
+            "tool/fetch_zvec.dart",
+            "--target",
+            "android-arm64",
+            "--output",
+            zvecSdkDirectory.get().asFile.absolutePath,
+        )
+    }
+
+val stageZvecNativeLibraries =
+    tasks.register<Sync>("stageZvecNativeLibraries") {
+        group = "flutter"
+        description = "把 zvec 的 C 库放进 jniLibs"
+        dependsOn(fetchZvecSdk)
+        from(zvecCApiLibrary) { into("arm64-v8a") }
+        into(zvecJniDirectory)
+    }
+
+android {
+    sourceSets.getByName("main").jniLibs.srcDir(zvecJniDirectory.get().asFile)
+}
+
+tasks.named("preBuild").configure { dependsOn(stageZvecNativeLibraries) }
+
 // 调试包与正式包都按 Flutter 默认的 build/app/outputs/ 落盘，文件名固定，脚本
 // 构建完从那里取走；每次构建前脚本会清掉自己那一份。
 flutter {

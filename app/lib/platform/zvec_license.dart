@@ -2,42 +2,29 @@ import 'package:flutter/foundation.dart';
 
 /// 把 zvec C 库的第三方组件许可加入许可页；启动时调用一次。
 ///
-/// zvec 的 Dart 包本身是 Apache-2.0，Flutter 的许可页会自动收集；C 库的发布包
-/// 没有附带第三方许可清单，这里按 zvec 上游仓库 v0.8.0 的 thirdparty/ 目录与
-/// NOTICE 文件补一份（ADR-0022 实施方案第 7 节）。
+/// 知新不再依赖 pub.dev 上的 zvec Dart 包，而是用 `native/zvec_bridge` 的 C++
+/// 桥接层调用 zvec 的 C 库（ADR-0112），因此 C 库的许可要自己补进关于页。正文按
+/// zvec v0.9.0 的 NOTICE 与本仓库自带的 Apache-2.0 原文整理（ADR-0022）。
 void registerZvecLicense() {
   LicenseRegistry.addLicense(() async* {
     yield const LicenseEntryWithLineBreaks(['zvec'], zvecLicenseText);
   });
 }
 
-/// 组件与版本取自 zvec v0.8.0 的 thirdparty/ 目录；Unicode 与 pyglass 两段
-/// 许可证正文逐字取自同版本的 NOTICE 文件。
+/// 组件与版本取自 zvec v0.9.0 的 NOTICE 文件；许可正文逐字照录。
 const String zvecLicenseText =
-    '''zvec C 库（v0.8.0）以 Apache License 2.0 发布，包含以下第三方组件，各组件按自己的许可发布。
+    '''zvec C 库（v0.9.0）以 Apache License 2.0 发布，完整许可原文见
+https://github.com/alibaba/zvec/blob/v0.9.0/LICENSE ，本仓库的副本在
+app/native/zvec_bridge/third_party/zvec/LICENSE。
 
-第三方组件
-----------
-arrow 21.0.0            Apache-2.0
-rocksdb 8.1.1           Apache-2.0
-glog 0.5.0              BSD-3-Clause
-gflags 2.2.2            BSD-3-Clause
-googletest 1.10.0       BSD-3-Clause
-lz4 1.9.4               BSD-2-Clause
-yaml-cpp 0.6.3          MIT
-antlr4                  BSD-3-Clause
-CRoaring 2.0.4          Apache-2.0
-FastPFOR 0.4.0          Apache-2.0
-sparsehash 2.0.4        BSD-3-Clause
-magic_enum 0.9.7        MIT
-RaBitQ-Library 0.7.0    Apache-2.0
-cppjieba 5.6.7          MIT
-limonp 1.0.2            MIT
-utf8proc 2.11.3         MIT
-snowball 3.1.1          BSD-3-Clause
+第三方组件（按 v0.9.0 的 NOTICE）
+---------------------------------
+Apache Arrow 21.0.0      Apache-2.0     LIKE 模式分类的判定规则取自其实现
+Unicode Character Database  Unicode License V3  标准分词器的码位表由 Unicode 17.0.0 数据生成
+pyglass（MIT License）    MIT            LinearPool 与 BlockHeap 的实现改写自它
 
-完整许可原文见 zvec 上游仓库 v0.8.0 的 thirdparty/<组件>/ 目录：
-https://github.com/alibaba/zvec/tree/v0.8.0/thirdparty
+完整清单与出处见 zvec 上游仓库 v0.9.0 的 thirdparty/ 目录：
+https://github.com/alibaba/zvec/tree/v0.9.0/thirdparty
 
 Unicode Character Database（Unicode License V3）
 ------------------------------------------------

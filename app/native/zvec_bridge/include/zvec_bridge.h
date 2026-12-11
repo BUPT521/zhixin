@@ -1,0 +1,227 @@
+﻿// 知新 · zvec 桥接层：把 zvec 0.9.0 的 C API 收成一组窄接口，交给 Dart FFI。
+//
+// 这一层用 C++ 实现，对外只暴露 C ABI：Dart 侧不需要知道 zvec 的句柄、结构体
+// 与所有权规则，也不需要跟着 zvec 的小版本改动重写绑定。zvec 的原生库在运行时
+// 由 [zb_load] 按路径加载，因此编译桥接层不需要拿到 SDK，换 SDK 只换路径。
+//
+// 约定：
+// - 所有函数返回 int32_t，0 表示成功，非 0 见 zb_status；失败时错误文本由
+//   zb_last_error 给出，内容是当前线程最近一次失败，下一次调用时被覆盖。
+// - 输出参数只在成功时写入；JSON 结果由 zb_string_free 释放。
+// - 不抛异常：C++ 异常在桥接层内部捕获并转成错误码。
+#ifndef ZVEC_BRIDGE_H_
+#define ZVEC_BRIDGE_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(_WIN32)
+#define ZB_EXPORT __declspec(dllexport)
+#define ZB_CALL __cdecl
+#else
+#define ZB_EXPORT __attribute__((visibility("default")))
+#define ZB_CALL
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// 桥接层与 Dart 绑定的版本号；两边不一致时宁可失败，也不按旧布局读内存。
+#define ZB_ABI_VERSION 1
+
+typedef enum zb_status {
+  ZB_OK = 0,
+  // 一般错误，原因见 zb_last_error。
+  ZB_ERROR = 1,
+  // collection 被另一个句柄占用；调用方按退避重试。
+  ZB_LOCKED = 2,
+  // 参数不合法，重试也不会成功。
+  ZB_INVALID_ARGUMENT = 3,
+  // 原生库没有加载或引擎没有初始化。
+  ZB_NOT_AVAILABLE = 4,
+  // 与 zvec 的版本不兼容（主版本或次版本低于要求）。
+  ZB_INCOMPATIBLE = 5,
+} zb_status;
+
+// 字段值类型，与 zvec 的标量类型一一对应；JSON 输出按这里的类型编码。
+typedef enum zb_field_type {
+  ZB_FIELD_STRING = 0,
+  ZB_FIELD_INT64 = 1,
+  ZB_FIELD_DOUBLE = 2,
+  // 只用于写入：字段值是 dimension 个 float32，按字节放在 str 里。
+  ZB_FIELD_VECTOR = 3,
+} zb_field_type;
+
+// 字段索引，对应 zvec 的索引参数；ZB_INDEX_NONE 表示不建索引。
+typedef enum zb_index_kind {
+  ZB_INDEX_NONE = 0,
+  ZB_INDEX_INVERT = 1,
+  ZB_INDEX_FTS = 2,
+  ZB_INDEX_FLAT = 3,
+} zb_index_kind;
+
+// 向量距离，与 zvec 的 metric 一致。
+typedef enum zb_metric {
+  ZB_METRIC_L2 = 0,
+  ZB_METRIC_INNER_PRODUCT = 1,
+  ZB_METRIC_COSINE = 2,
+} zb_metric;
+
+typedef struct zb_index zb_index;
+
+// 字段定义；只有向量字段读 dimension 与 metric，只有 FTS 字段读 tokenizer。
+typedef struct zb_field_spec {
+  const char* name;
+  int32_t type;         // zb_field_type
+  int32_t dimension;    // 向量维度，其余字段为 0
+  int32_t index_kind;   // zb_index_kind
+  int32_t metric;       // zb_metric，仅向量字段
+  const char* tokenizer;  // FTS 分词器名，例如 "jieba"；NULL 表示引擎默认
+  int32_t nullable;     // 非 0 表示允许空值
+} zb_field_spec;
+
+typedef struct zb_schema {
+  const char* collection_name;
+  const zb_field_spec* fields;
+  size_t field_count;
+} zb_schema;
+
+// 一条字段值；str 是 UTF-8 字符串或 float32 字节，i64/f64 用于数值。
+typedef struct zb_field {
+  const char* name;
+  int32_t type;      // zb_field_type
+  int32_t is_null;   // 非 0 时忽略其余值，写空值
+  const char* str;   // 字符串值，或向量字节（str_len = dimension * 4）
+  size_t str_len;
+  int64_t i64;
+  double f64;
+} zb_field;
+
+typedef struct zb_doc {
+  const char* pk;
+  const zb_field* fields;
+  size_t field_count;
+} zb_doc;
+
+// ---------------------------------------------------------------------------
+// 原生库与引擎
+// ---------------------------------------------------------------------------
+
+// 返回 ZB_ABI_VERSION；Dart 启动时核对一次。
+ZB_EXPORT int32_t ZB_CALL zb_abi_version(void);
+
+// 加载 zvec 的原生库并解析 C API 符号。可重复调用，路径由调用方决定；
+// 路径为空时按库名交给系统查找（Android 与已加入 PATH 的桌面环境）。
+ZB_EXPORT int32_t ZB_CALL zb_load(const char* library_path);
+
+// 原生库是否已经加载。
+ZB_EXPORT int32_t ZB_CALL zb_is_loaded(void);
+
+// 原生库报告的版本串；未加载时返回空串。
+ZB_EXPORT const char* ZB_CALL zb_zvec_version(void);
+
+// 初始化引擎：内存上限、查询与优化线程数、可选的日志文件。
+// log_directory 为空时不写文件日志；log_file_mb 小于 0 表示用引擎默认值。
+ZB_EXPORT int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
+                                        uint32_t query_threads,
+                                        uint32_t optimize_threads,
+                                        const char* log_directory,
+                                        int32_t log_file_mb,
+                                        int32_t overdue_days);
+
+ZB_EXPORT int32_t ZB_CALL zb_is_initialized(void);
+
+// 释放引擎。知新不调用它：引擎按进程初始化一次，多个 isolate 共用。
+ZB_EXPORT int32_t ZB_CALL zb_shutdown(void);
+
+// 当前线程最近一次失败的原因；成功之后为空串。
+ZB_EXPORT const char* ZB_CALL zb_last_error(void);
+
+// ---------------------------------------------------------------------------
+// collection 生命周期
+// ---------------------------------------------------------------------------
+
+// 在 path 新建 collection 并打开；目录已存在时按打开处理。
+ZB_EXPORT int32_t ZB_CALL zb_collection_create(const char* path,
+                                               const zb_schema* schema,
+                                               zb_index** out_index);
+
+// 打开已经存在的 collection。
+ZB_EXPORT int32_t ZB_CALL zb_collection_open(const char* path,
+                                             zb_index** out_index);
+
+// 释放句柄；写下的数据由 zvec 负责落盘，这里不额外 flush。
+ZB_EXPORT int32_t ZB_CALL zb_collection_close(zb_index* index);
+
+// 刷盘，并把已写入的段合并一次。
+ZB_EXPORT int32_t ZB_CALL zb_collection_flush(zb_index* index);
+ZB_EXPORT int32_t ZB_CALL zb_collection_optimize(zb_index* index);
+
+// 当前文档条数。
+ZB_EXPORT int32_t ZB_CALL zb_collection_doc_count(zb_index* index,
+                                                  uint64_t* out_count);
+
+// ---------------------------------------------------------------------------
+// 写入
+// ---------------------------------------------------------------------------
+
+// 批量写入；单条文档失败不中断整批，失败条数与首条错误写进输出参数。
+// error_messages 由调用方用 zb_string_free 释放，没有失败时写 NULL。
+ZB_EXPORT int32_t ZB_CALL zb_collection_upsert(zb_index* index,
+                                               const zb_doc* docs,
+                                               size_t doc_count,
+                                               uint64_t* out_error_count,
+                                               char** error_messages);
+
+// 按过滤表达式删除；表达式语法与 zvec 一致（source_key = '...' 之类）。
+ZB_EXPORT int32_t ZB_CALL zb_collection_delete_by_filter(zb_index* index,
+                                                         const char* filter);
+
+// ---------------------------------------------------------------------------
+// 查询
+// ---------------------------------------------------------------------------
+
+// 向量检索；filter 可为 NULL。结果是 JSON 数组，一条命中一个对象：
+// {"pk": "...", "score": 0.12, "fields": {"source_key": "..."}}。
+ZB_EXPORT int32_t ZB_CALL zb_collection_search_vector(
+    zb_index* index,
+    const char* field,
+    const float* vector,
+    size_t dimension,
+    int32_t topk,
+    const char* filter,
+    const char* const* output_fields,
+    size_t output_field_count,
+    char** out_json);
+
+// 全文检索；只用于纯文本 collection。结果格式同上，score 是相关度。
+// rank_constant 是名次融合的平滑常数，传 0 用桥接层默认的 60。
+ZB_EXPORT int32_t ZB_CALL zb_collection_search_text(
+    zb_index* index,
+    const char* field,
+    const char* match_string,
+    int32_t topk,
+    int32_t candidates,
+    int32_t rank_constant,
+    const char* filter,
+    const char* const* output_fields,
+    size_t output_field_count,
+    char** out_json);
+
+// 按主键取出文档；结果是 JSON 数组，字段同上。取不到的主键不报错、不出现在结果里。
+ZB_EXPORT int32_t ZB_CALL zb_collection_fetch(zb_index* index,
+                                              const char* const* keys,
+                                              size_t key_count,
+                                              const char* const* output_fields,
+                                              size_t output_field_count,
+                                              char** out_json);
+
+// 释放桥接层分配的字符串。
+ZB_EXPORT void ZB_CALL zb_string_free(char* value);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif
+
+#endif  // ZVEC_BRIDGE_H_

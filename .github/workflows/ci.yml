@@ -64,11 +64,18 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # zvec 的 Gradle 任务从 GitHub Releases 下载 C 库；缓存归档，避免 504 时构建失败。
+      # zvec 的原生库在打包时由 tool/fetch_zvec.dart 下载：版本与 SHA-256 在
+      # app/tool/zvec_sdk.json；缓存解压目录，避免 GitHub Releases 偶发 504。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/zvec-dart
-          key: zvec-sdk-${{ runner.os }}-0.8.0-android-arm64
+          path: ~/.cache/zvec-sdk
+          key: zvec-sdk-${{ runner.os }}-${{ hashFiles('app/tool/zvec_sdk.json') }}
+
+      # 桥接层（app/native/zvec_bridge）由原生资产钩子在构建时编译，Android
+      # 需要 NDK；版本跟 Flutter 的默认值一致（见 FlutterExtension.kt）。
+      - name: 安装 Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" >/dev/null
 
       - run: flutter pub get
       # 验收用真机都是 arm64：三 ABI 一起打约 160 MB，只打 arm64 约 87 MB。

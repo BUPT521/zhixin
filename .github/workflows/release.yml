@@ -57,11 +57,16 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # 同 build-apk：缓存 zvec 的 C 库归档，避免 GitHub Releases 偶发 504。
+      # 同 build-apk：缓存 zvec 的原生 SDK 解压目录，避免 GitHub Releases 偶发 504。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/zvec-dart
-          key: zvec-sdk-${{ runner.os }}-0.8.0-android-arm64
+          path: ~/.cache/zvec-sdk
+          key: zvec-sdk-${{ runner.os }}-${{ hashFiles('app/tool/zvec_sdk.json') }}
+
+      # 桥接层的 C++ 由原生资产钩子编译，Android 需要 NDK（版本同 Flutter 默认值）。
+      - name: 安装 Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" >/dev/null
 
       # 缺 secret 时直接红，别悄悄出一只 debug 签名的包。
       - name: 检查签名 secrets

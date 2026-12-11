@@ -1,0 +1,837 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+import 'package:path/path.dart' as p;
+
+/// zvec 0.9.0 的 C ABI 绑定；桥接层的 C++ 源码在 `native/zvec_bridge/`。
+///
+/// 这一层只负责三件事：把 Dart 值装进 C 结构体、调用桥接层、把返回的 JSON 与
+/// 错误码翻译成 Dart 类型。索引目录、状态文件、重试与降级都在
+/// `zvec_vector_index.dart` 里，与 C++ 侧的实现细节无关。
+///
+/// 原生库由构建钩子 `hook/build.dart` 编译成代码资产，`@Native` 的 assetId
+/// 必须与那个钩子里的 assetName 一致；zvec 自己的动态库在运行时按路径加载，
+/// 见 [resolveLibraryPath]。
+const String _assetId = 'package:zhixin/data/vector/zvec_bridge.dart';
+
+/// 桥接层与 Dart 绑定共用的 ABI 版本；两边不一致时直接失败。
+const int zvecBridgeAbiVersion = 1;
+
+// ---------------------------------------------------------------------------
+// C ABI
+// ---------------------------------------------------------------------------
+
+/// 字段值类型，与 `zvec_bridge.h` 的 `zb_field_type` 一致。
+class ZvecBridgeFieldType {
+  const ZvecBridgeFieldType._();
+
+  static const int string = 0;
+  static const int int64 = 1;
+  static const int double = 2;
+  static const int vector = 3;
+}
+
+/// 字段索引类型，与 `zvec_bridge.h` 的 `zb_index_kind` 一致。
+class ZvecBridgeIndexKind {
+  const ZvecBridgeIndexKind._();
+
+  static const int none = 0;
+  static const int invert = 1;
+  static const int fts = 2;
+  static const int flat = 3;
+}
+
+/// 向量距离，与 `zvec_bridge.h` 的 `zb_metric` 一致。
+class ZvecBridgeMetric {
+  const ZvecBridgeMetric._();
+
+  static const int l2 = 0;
+  static const int innerProduct = 1;
+  static const int cosine = 2;
+}
+
+/// 桥接层返回的状态码，与 `zvec_bridge.h` 的 `zb_status` 一致。
+class ZvecBridgeStatus {
+  const ZvecBridgeStatus._();
+
+  static const int ok = 0;
+  static const int error = 1;
+  static const int locked = 2;
+  static const int invalidArgument = 3;
+  static const int notAvailable = 4;
+  static const int incompatible = 5;
+}
+
+final class ZbFieldSpec extends Struct {
+  external Pointer<Utf8> name;
+  @Int32()
+  external int type;
+  @Int32()
+  external int dimension;
+  @Int32()
+  external int indexKind;
+  @Int32()
+  external int metric;
+  external Pointer<Utf8> tokenizer;
+  @Int32()
+  external int nullable;
+}
+
+final class ZbSchema extends Struct {
+  external Pointer<Utf8> collectionName;
+  external Pointer<ZbFieldSpec> fields;
+  @Size()
+  external int fieldCount;
+}
+
+final class ZbField extends Struct {
+  external Pointer<Utf8> name;
+  @Int32()
+  external int type;
+  @Int32()
+  external int isNull;
+  external Pointer<Utf8> str;
+  @Size()
+  external int strLen;
+  @Int64()
+  external int i64;
+  @Double()
+  external double f64;
+}
+
+final class ZbDoc extends Struct {
+  external Pointer<Utf8> pk;
+  external Pointer<ZbField> fields;
+  @Size()
+  external int fieldCount;
+}
+
+@Native<Int32 Function()>(symbol: 'zb_abi_version', assetId: _assetId)
+external int _zbAbiVersion();
+
+@Native<Int32 Function(Pointer<Utf8>)>(symbol: 'zb_load', assetId: _assetId)
+external int _zbLoad(Pointer<Utf8> libraryPath);
+
+@Native<Pointer<Utf8> Function()>(symbol: 'zb_zvec_version', assetId: _assetId)
+external Pointer<Utf8> _zbZvecVersion();
+
+@Native<Int32 Function(Int64, Uint32, Uint32, Pointer<Utf8>, Int32, Int32)>(
+  symbol: 'zb_initialize',
+  assetId: _assetId,
+)
+external int _zbInitialize(
+  int memoryLimitBytes,
+  int queryThreads,
+  int optimizeThreads,
+  Pointer<Utf8> logDirectory,
+  int logFileMb,
+  int overdueDays,
+);
+
+@Native<Int32 Function()>(symbol: 'zb_is_initialized', assetId: _assetId)
+external int _zbIsInitialized();
+
+@Native<Int32 Function()>(symbol: 'zb_shutdown', assetId: _assetId)
+external int _zbShutdown();
+
+@Native<Pointer<Utf8> Function()>(symbol: 'zb_last_error', assetId: _assetId)
+external Pointer<Utf8> _zbLastError();
+
+@Native<
+  Int32 Function(Pointer<Utf8>, Pointer<ZbSchema>, Pointer<Pointer<NativeType>>)
+>(symbol: 'zb_collection_create', assetId: _assetId)
+external int _zbCollectionCreate(
+  Pointer<Utf8> path,
+  Pointer<ZbSchema> schema,
+  Pointer<Pointer<NativeType>> outIndex,
+);
+
+@Native<Int32 Function(Pointer<Utf8>, Pointer<Pointer<NativeType>>)>(
+  symbol: 'zb_collection_open',
+  assetId: _assetId,
+)
+external int _zbCollectionOpen(
+  Pointer<Utf8> path,
+  Pointer<Pointer<NativeType>> outIndex,
+);
+
+@Native<Int32 Function(Pointer<NativeType>)>(
+  symbol: 'zb_collection_close',
+  assetId: _assetId,
+)
+external int _zbCollectionClose(Pointer<NativeType> index);
+
+@Native<Int32 Function(Pointer<NativeType>)>(
+  symbol: 'zb_collection_flush',
+  assetId: _assetId,
+)
+external int _zbCollectionFlush(Pointer<NativeType> index);
+
+@Native<Int32 Function(Pointer<NativeType>)>(
+  symbol: 'zb_collection_optimize',
+  assetId: _assetId,
+)
+external int _zbCollectionOptimize(Pointer<NativeType> index);
+
+@Native<Int32 Function(Pointer<NativeType>, Pointer<Uint64>)>(
+  symbol: 'zb_collection_doc_count',
+  assetId: _assetId,
+)
+external int _zbCollectionDocCount(
+  Pointer<NativeType> index,
+  Pointer<Uint64> outCount,
+);
+
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
+    Pointer<ZbDoc>,
+    Size,
+    Pointer<Uint64>,
+    Pointer<Pointer<Utf8>>,
+  )
+>(symbol: 'zb_collection_upsert', assetId: _assetId)
+external int _zbCollectionUpsert(
+  Pointer<NativeType> index,
+  Pointer<ZbDoc> docs,
+  int docCount,
+  Pointer<Uint64> outErrorCount,
+  Pointer<Pointer<Utf8>> outErrorMessages,
+);
+
+@Native<Int32 Function(Pointer<NativeType>, Pointer<Utf8>)>(
+  symbol: 'zb_collection_delete_by_filter',
+  assetId: _assetId,
+)
+external int _zbCollectionDeleteByFilter(
+  Pointer<NativeType> index,
+  Pointer<Utf8> filter,
+);
+
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
+    Pointer<Utf8>,
+    Pointer<Float>,
+    Size,
+    Int32,
+    Pointer<Utf8>,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Pointer<Utf8>>,
+  )
+>(symbol: 'zb_collection_search_vector', assetId: _assetId)
+external int _zbCollectionSearchVector(
+  Pointer<NativeType> index,
+  Pointer<Utf8> field,
+  Pointer<Float> vector,
+  int dimension,
+  int topk,
+  Pointer<Utf8> filter,
+  Pointer<Pointer<Utf8>> outputFields,
+  int outputFieldCount,
+  Pointer<Pointer<Utf8>> outJson,
+);
+
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Int32,
+    Int32,
+    Int32,
+    Pointer<Utf8>,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Pointer<Utf8>>,
+  )
+>(symbol: 'zb_collection_search_text', assetId: _assetId)
+external int _zbCollectionSearchText(
+  Pointer<NativeType> index,
+  Pointer<Utf8> field,
+  Pointer<Utf8> matchString,
+  int topk,
+  int candidates,
+  int rankConstant,
+  Pointer<Utf8> filter,
+  Pointer<Pointer<Utf8>> outputFields,
+  int outputFieldCount,
+  Pointer<Pointer<Utf8>> outJson,
+);
+
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Pointer<Utf8>>,
+  )
+>(symbol: 'zb_collection_fetch', assetId: _assetId)
+external int _zbCollectionFetch(
+  Pointer<NativeType> index,
+  Pointer<Pointer<Utf8>> keys,
+  int keyCount,
+  Pointer<Pointer<Utf8>> outputFields,
+  int outputFieldCount,
+  Pointer<Pointer<Utf8>> outJson,
+);
+
+@Native<Void Function(Pointer<Utf8>)>(
+  symbol: 'zb_string_free',
+  assetId: _assetId,
+)
+external void _zbStringFree(Pointer<Utf8> value);
+
+// ---------------------------------------------------------------------------
+// Dart 侧封装
+// ---------------------------------------------------------------------------
+
+/// 桥接层调用失败：状态码之外还带上下文与 zvec 自己的错误文本。
+class ZvecBridgeException implements Exception {
+  ZvecBridgeException(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  /// collection 被另一个句柄占用时，调用方按退避重试。
+  bool get isLocked => status == ZvecBridgeStatus.locked;
+
+  @override
+  String toString() => 'ZvecBridgeException($status): $message';
+}
+
+/// 一条命中：主键、分数与按需取回的字段。
+class ZvecBridgeHit {
+  const ZvecBridgeHit({
+    required this.pk,
+    required this.score,
+    required this.fields,
+  });
+
+  final String? pk;
+  final double score;
+  final Map<String, Object?> fields;
+}
+
+/// 桥接层的进程级入口。
+///
+/// zvec 的引擎按进程初始化一次，因此加载与初始化都做成幂等；多个 isolate 同时
+/// 调用时由原生侧的互斥锁串行化。
+class ZvecBridge {
+  ZvecBridge._();
+
+  static bool _loaded = false;
+  static bool _initialized = false;
+
+  /// 桥接层动态库是否可用；`@Native` 找不到资产时会抛错，这里兜住。
+  static bool get isAvailable {
+    try {
+      return _zbAbiVersion() == zvecBridgeAbiVersion;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// 加载 zvec 原生库；可重复调用。
+  static void load({String? libraryPath}) {
+    if (_loaded) return;
+    if (_zbAbiVersion() != zvecBridgeAbiVersion) {
+      throw ZvecBridgeException(
+        ZvecBridgeStatus.incompatible,
+        '原生桥接层的 ABI 版本与 Dart 绑定不一致',
+      );
+    }
+    final path = resolveLibraryPath(override: libraryPath);
+    final nativePath = path == null ? nullptr : path.toNativeUtf8();
+    final int status;
+    try {
+      status = _zbLoad(nativePath);
+    } finally {
+      if (path != null) malloc.free(nativePath);
+    }
+    if (status != ZvecBridgeStatus.ok) throw _failure('加载 zvec 原生库');
+    _loaded = true;
+  }
+
+  /// 初始化引擎：内存上限、查询与优化线程数、可选的日志目录。
+  static void initialize({
+    int memoryLimitBytes = 2 * 1024 * 1024 * 1024,
+    int queryThreads = 1,
+    int optimizeThreads = 1,
+    String? logDirectory,
+  }) {
+    load();
+    if (_initialized) return;
+    final logPath = logDirectory == null || logDirectory.isEmpty
+        ? nullptr
+        : logDirectory.toNativeUtf8();
+    final int status;
+    try {
+      status = _zbInitialize(
+        memoryLimitBytes,
+        queryThreads,
+        optimizeThreads,
+        logPath,
+        -1,
+        -1,
+      );
+    } finally {
+      // 传入空指针时 free 是空操作，不需要再判空。
+      malloc.free(logPath);
+    }
+    if (status != ZvecBridgeStatus.ok) throw _failure('初始化 zvec 引擎');
+    _initialized = true;
+  }
+
+  static bool get isInitialized => _initialized || _zbIsInitialized() != 0;
+
+  /// 原生库报告的版本串。
+  static String get version => _zbZvecVersion().toDartString();
+
+  /// zvec 原生库的路径：环境变量优先，否则按平台约定；返回 null 表示交给系统查找。
+  static String? resolveLibraryPath({String? override}) {
+    final configured = override ?? Platform.environment['ZVEC_LIBRARY_PATH'];
+    if (configured != null && configured.isNotEmpty) return configured;
+    if (Platform.isAndroid) return 'libzvec_c_api.so';
+    if (Platform.isIOS || Platform.isMacOS) {
+      return 'zvec_native.framework/zvec_native';
+    }
+    final executableDirectory = File(Platform.resolvedExecutable).parent.path;
+    if (Platform.isWindows) {
+      final candidate = p.join(executableDirectory, 'zvec_c_api.dll');
+      return File(candidate).existsSync() ? candidate : null;
+    }
+    if (Platform.isLinux) {
+      final candidate = p.join(executableDirectory, 'lib', 'libzvec_c_api.so');
+      return File(candidate).existsSync() ? candidate : null;
+    }
+    return null;
+  }
+
+  static void shutdown() {
+    if (!_loaded) return;
+    final status = _zbShutdown();
+    if (status != ZvecBridgeStatus.ok) throw _failure('关闭 zvec 引擎');
+    _initialized = false;
+  }
+
+  static ZvecBridgeException _failure(String context) {
+    final detail = _zbLastError().toDartString();
+    return ZvecBridgeException(
+      0,
+      detail.isEmpty ? context : '$context：$detail',
+    );
+  }
+
+  static Never _throw(int status, String context) {
+    final detail = _zbLastError().toDartString();
+    final message = detail.isEmpty ? context : '$context：$detail';
+    throw ZvecBridgeException(status, message);
+  }
+
+  /// 打开或新建一个 collection；目录不存在时创建。
+  static ZvecCollection createCollection(
+    String path, {
+    required List<ZvecFieldSpec> fields,
+    String collectionName = 'zhixin_vector_index',
+  }) {
+    load();
+    return using((Arena arena) {
+      final schema = arena<ZbSchema>();
+      final specs = arena<ZbFieldSpec>(fields.length);
+      for (var i = 0; i < fields.length; i++) {
+        final field = fields[i];
+        final native = specs + i;
+        final name = field.name.toNativeUtf8(allocator: arena);
+        native.ref
+          ..name = name
+          ..type = field.type
+          ..dimension = field.dimension
+          ..indexKind = field.indexKind
+          ..metric = field.metric
+          ..tokenizer = field.tokenizer == null
+              ? nullptr
+              : field.tokenizer!.toNativeUtf8(allocator: arena)
+          ..nullable = field.nullable ? 1 : 0;
+      }
+      schema.ref
+        ..collectionName = collectionName.toNativeUtf8(allocator: arena)
+        ..fields = specs
+        ..fieldCount = fields.length;
+      final outIndex = arena<Pointer<NativeType>>();
+      final status = _zbCollectionCreate(
+        path.toNativeUtf8(allocator: arena),
+        schema,
+        outIndex,
+      );
+      if (status != ZvecBridgeStatus.ok) _throw(status, '创建向量索引');
+      return ZvecCollection._(outIndex.value);
+    });
+  }
+
+  /// 打开已有 collection；被占用时抛出的异常带 [ZvecBridgeException.isLocked]。
+  static ZvecCollection openCollection(String path) {
+    load();
+    return using((Arena arena) {
+      final outIndex = arena<Pointer<NativeType>>();
+      final status = _zbCollectionOpen(
+        path.toNativeUtf8(allocator: arena),
+        outIndex,
+      );
+      if (status != ZvecBridgeStatus.ok) _throw(status, '打开向量索引');
+      return ZvecCollection._(outIndex.value);
+    });
+  }
+}
+
+/// 一个字段的定义；与 `zvec_bridge.h` 的 `zb_field_spec` 对应。
+class ZvecFieldSpec {
+  const ZvecFieldSpec({
+    required this.name,
+    required this.type,
+    this.dimension = 0,
+    this.indexKind = ZvecBridgeIndexKind.none,
+    this.metric = ZvecBridgeMetric.cosine,
+    this.tokenizer,
+    this.nullable = false,
+  });
+
+  final String name;
+  final int type;
+  final int dimension;
+  final int indexKind;
+  final int metric;
+  final String? tokenizer;
+  final bool nullable;
+}
+
+/// 一个字段值；写入时按类型取其中一个成员。
+class ZvecFieldValue {
+  const ZvecFieldValue._({
+    required this.name,
+    required this.type,
+    this.string,
+    this.integer,
+    this.number,
+    this.vector,
+    this.isNull = false,
+  });
+
+  factory ZvecFieldValue.string(String name, String value) => ZvecFieldValue._(
+    name: name,
+    type: ZvecBridgeFieldType.string,
+    string: value,
+  );
+
+  factory ZvecFieldValue.int64(String name, int value) => ZvecFieldValue._(
+    name: name,
+    type: ZvecBridgeFieldType.int64,
+    integer: value,
+  );
+
+  factory ZvecFieldValue.double(String name, double value) => ZvecFieldValue._(
+    name: name,
+    type: ZvecBridgeFieldType.double,
+    number: value,
+  );
+
+  factory ZvecFieldValue.vector(String name, Float32List value) =>
+      ZvecFieldValue._(
+        name: name,
+        type: ZvecBridgeFieldType.vector,
+        vector: value,
+      );
+
+  factory ZvecFieldValue.nullField(String name, {required int type}) =>
+      ZvecFieldValue._(name: name, type: type, isNull: true);
+
+  final String name;
+  final int type;
+  final String? string;
+  final int? integer;
+  final double? number;
+  final Float32List? vector;
+  final bool isNull;
+}
+
+/// 一条待写入的文档：主键加一组字段。
+class ZvecDocument {
+  ZvecDocument({required this.pk, required this.fields});
+
+  final String pk;
+  final List<ZvecFieldValue> fields;
+}
+
+/// 一个打开的 collection；关闭之后句柄失效。
+class ZvecCollection {
+  ZvecCollection._(this._handle);
+
+  final Pointer<NativeType> _handle;
+  bool _closed = false;
+
+  void _ensureOpen() {
+    if (_closed) throw StateError('collection 已经关闭');
+  }
+
+  int docCount() {
+    _ensureOpen();
+    return using((Arena arena) {
+      final out = arena<Uint64>();
+      final status = _zbCollectionDocCount(_handle, out);
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '读取索引条数');
+      }
+      return out.value;
+    });
+  }
+
+  void flush() {
+    _ensureOpen();
+    final status = _zbCollectionFlush(_handle);
+    if (status != ZvecBridgeStatus.ok) ZvecBridge._throw(status, '刷盘');
+  }
+
+  void optimize() {
+    _ensureOpen();
+    final status = _zbCollectionOptimize(_handle);
+    if (status != ZvecBridgeStatus.ok) ZvecBridge._throw(status, '整理索引');
+  }
+
+  /// 批量写入；返回失败条数，失败时抛异常。
+  int upsert(List<ZvecDocument> documents) {
+    _ensureOpen();
+    if (documents.isEmpty) return 0;
+    return using((Arena arena) {
+      final docs = arena<ZbDoc>(documents.length);
+      for (var i = 0; i < documents.length; i++) {
+        final document = documents[i];
+        final native = docs + i;
+        final fields = arena<ZbField>(document.fields.length);
+        for (var f = 0; f < document.fields.length; f++) {
+          final field = document.fields[f];
+          final target = fields + f;
+          target.ref
+            ..name = field.name.toNativeUtf8(allocator: arena)
+            ..type = field.type
+            ..isNull = field.isNull ? 1 : 0
+            ..i64 = field.integer ?? 0
+            ..f64 = field.number ?? 0;
+          final bytes = field.vector;
+          if (bytes != null) {
+            final pointer = arena<Float>(bytes.length);
+            for (var index = 0; index < bytes.length; index++) {
+              (pointer + index).value = bytes[index];
+            }
+            target.ref
+              ..str = pointer.cast<Utf8>()
+              ..strLen = bytes.length * sizeOf<Float>();
+          } else if (field.string != null) {
+            final pointer = field.string!.toNativeUtf8(allocator: arena);
+            target.ref
+              ..str = pointer
+              ..strLen = pointer.length - 1;
+          } else {
+            target.ref
+              ..str = nullptr
+              ..strLen = 0;
+          }
+        }
+        native.ref
+          ..pk = document.pk.toNativeUtf8(allocator: arena)
+          ..fields = fields
+          ..fieldCount = document.fields.length;
+      }
+      final errorCount = arena<Uint64>();
+      final errorMessages = arena<Pointer<Utf8>>();
+      final status = _zbCollectionUpsert(
+        _handle,
+        docs,
+        documents.length,
+        errorCount,
+        errorMessages,
+      );
+      final messages = errorMessages.value;
+      if (messages != nullptr) _zbStringFree(messages);
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '写入向量索引');
+      }
+      return errorCount.value;
+    });
+  }
+
+  void deleteByFilter(String filter) {
+    _ensureOpen();
+    using((Arena arena) {
+      final status = _zbCollectionDeleteByFilter(
+        _handle,
+        filter.toNativeUtf8(allocator: arena),
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '按来源删除索引条目');
+      }
+    });
+  }
+
+  /// 向量检索。
+  List<ZvecBridgeHit> searchVector({
+    required String field,
+    required Float32List vector,
+    required int topk,
+    String? filter,
+    List<String> outputFields = const [],
+  }) {
+    _ensureOpen();
+    return using((Arena arena) {
+      final vectorPointer = arena<Float>(vector.length);
+      for (var i = 0; i < vector.length; i++) {
+        (vectorPointer + i).value = vector[i];
+      }
+      final fields = _allocateStringPointer(
+        arena,
+        outputFields,
+        emptyWhenBlank: true,
+      );
+      final outJson = arena<Pointer<Utf8>>();
+      final status = _zbCollectionSearchVector(
+        _handle,
+        field.toNativeUtf8(allocator: arena),
+        vectorPointer,
+        vector.length,
+        topk,
+        _nullableString(arena, filter),
+        fields,
+        outputFields.length,
+        outJson,
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '向量检索');
+      }
+      return _decodeHits(outJson.value);
+    });
+  }
+
+  /// 全文检索；只有纯文本 collection 支持。
+  List<ZvecBridgeHit> searchText({
+    required String field,
+    required String matchString,
+    required int topk,
+    required int candidates,
+    int rankConstant = 60,
+    String? filter,
+    List<String> outputFields = const [],
+  }) {
+    _ensureOpen();
+    return using((Arena arena) {
+      final fields = _allocateStringPointer(
+        arena,
+        outputFields,
+        emptyWhenBlank: true,
+      );
+      final outJson = arena<Pointer<Utf8>>();
+      final status = _zbCollectionSearchText(
+        _handle,
+        field.toNativeUtf8(allocator: arena),
+        matchString.toNativeUtf8(allocator: arena),
+        topk,
+        candidates,
+        rankConstant,
+        _nullableString(arena, filter),
+        fields,
+        outputFields.length,
+        outJson,
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '关键词检索');
+      }
+      return _decodeHits(outJson.value);
+    });
+  }
+
+  /// 按主键取文档；不存在的主键不出现在结果里。
+  List<ZvecBridgeHit> fetch(
+    List<String> keys, {
+    List<String> outputFields = const [],
+  }) {
+    _ensureOpen();
+    if (keys.isEmpty) return const [];
+    return using((Arena arena) {
+      final nativeKeys = arena<Pointer<Utf8>>(keys.length);
+      for (var i = 0; i < keys.length; i++) {
+        (nativeKeys + i).value = keys[i].toNativeUtf8(allocator: arena);
+      }
+      final fields = _allocateStringPointer(
+        arena,
+        outputFields,
+        emptyWhenBlank: true,
+      );
+      final outJson = arena<Pointer<Utf8>>();
+      final status = _zbCollectionFetch(
+        _handle,
+        nativeKeys,
+        keys.length,
+        fields,
+        outputFields.length,
+        outJson,
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '读取索引条目');
+      }
+      return _decodeHits(outJson.value);
+    });
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    final status = _zbCollectionClose(_handle);
+    if (status != ZvecBridgeStatus.ok) ZvecBridge._throw(status, '关闭向量索引');
+  }
+
+  static List<ZvecBridgeHit> _decodeHits(Pointer<Utf8> json) {
+    if (json == nullptr) return const [];
+    try {
+      final decoded = jsonDecode(json.toDartString());
+      if (decoded is! List) return const [];
+      return [
+        for (final row in decoded)
+          if (row is Map<String, Object?>)
+            ZvecBridgeHit(
+              pk: row['pk'] as String?,
+              score: (row['score'] as num?)?.toDouble() ?? 0,
+              fields: switch (row['fields']) {
+                final Map<String, Object?> fields => fields,
+                _ => const <String, Object?>{},
+              },
+            ),
+      ];
+    } finally {
+      _zbStringFree(json);
+    }
+  }
+
+  static Pointer<Pointer<Utf8>> _allocateStringPointer(
+    Arena arena,
+    List<String> values, {
+    required bool emptyWhenBlank,
+  }) {
+    if (values.isEmpty) {
+      return emptyWhenBlank ? nullptr : arena<Pointer<Utf8>>(0);
+    }
+    final pointer = arena<Pointer<Utf8>>(values.length);
+    for (var i = 0; i < values.length; i++) {
+      (pointer + i).value = values[i].toNativeUtf8(allocator: arena);
+    }
+    return pointer;
+  }
+
+  static Pointer<Utf8> _nullableString(Arena arena, String? value) {
+    if (value == null || value.isEmpty) return nullptr;
+    return value.toNativeUtf8(allocator: arena);
+  }
+}

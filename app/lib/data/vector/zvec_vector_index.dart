@@ -5,12 +5,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-import 'package:zvec/zvec.dart';
 
 import '../../domain/rules/embedding.dart';
 import '../atomic_file.dart';
 import 'vector_index.dart';
 import 'vector_store.dart';
+import 'zvec_bridge.dart';
 
 /// zvec 语义索引：一个 collection 目录与一个状态文件。
 ///
@@ -21,9 +21,11 @@ import 'vector_store.dart';
 /// 状态文件只在打开、清空与一次刷新结束时写入，先写临时文件再改名；
 /// collection 的写入顺序与失败处理见 ADR-0022。
 ///
-/// zvec 的引擎按进程只初始化一次，这里不调用 `Zvec.shutdown`；同一个 collection
-/// 同一时刻只允许一个句柄，打开时遇到占用按退避重试，仍失败就报“索引正被占用”
-/// 且不删除目录。索引结构损坏时改名重建，并交给 [onRebuild] 记一条诊断。
+/// 与 zvec 打交道的部分是 `native/zvec_bridge` 的 C++ 桥接层，Dart 侧只经过
+/// [ZvecBridge]。zvec 的引擎按进程只初始化一次，这里不调用 [ZvecBridge.shutdown]；
+/// 同一个 collection 同一时刻只允许一个句柄，打开时遇到占用按退避重试，仍失败就
+/// 报“索引正被占用”且不删除目录。索引结构损坏时改名重建，并交给 [onRebuild]
+/// 记一条诊断。
 class ZvecVectorIndex implements VectorIndex {
   ZvecVectorIndex._(
     this.rootPath,
@@ -51,7 +53,7 @@ class ZvecVectorIndex implements VectorIndex {
 
   /// `pruneSources` 一条过滤表达式里最多放多少个来源键。
   ///
-  /// zvec 0.8.0 的单条关系表达式只接受不超过两万个列表元素，超过时直接报
+  /// zvec 的单条关系表达式只接受不超过两万个列表元素，超过时直接报
   /// `Analyze SQL info failed`；换机重建与历史裁剪后的全量扫描都会把当时所有
   /// 来源键放进清理条件，二十万片段按每个来源三段就是六七万个键，一条表达式
   /// 必然超限。这里按一万分块，块之间用 AND 连接，逻辑上等于一次
@@ -68,7 +70,7 @@ class ZvecVectorIndex implements VectorIndex {
   @override
   final EmbeddingModelSpec spec;
 
-  Collection _collection;
+  ZvecCollection _collection;
   _IndexState _state;
   bool _closed = false;
 
@@ -103,7 +105,7 @@ class ZvecVectorIndex implements VectorIndex {
       rebuiltReason = '状态文件缺失或无法解析';
       _quarantine(collectionPath, statePath);
     }
-    Collection? collection;
+    ZvecCollection? collection;
     if (collectionDir.existsSync()) {
       try {
         collection = _openWithRetry(collectionPath);
@@ -144,42 +146,23 @@ class ZvecVectorIndex implements VectorIndex {
   /// 引擎按进程只初始化一次；多个 isolate 同时初始化时让后到的一方继续。
   static void _ensureEngine(String? logDirectory) {
     try {
-      if (Zvec.isInitialized) return;
-    } on Object catch (error) {
-      throw VectorStoreFailure('向量引擎加载失败：$error');
+      ZvecBridge.load();
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('向量引擎加载失败：${error.message}');
     }
     // 两万条 1024 维向量的本体约 78 MiB，256 MB 只合六万条；20 万条光本体
     // 就要 781 MiB，加上索引结构、写入缓冲与查询的余量会超。调到 2 GB，约合
     // 五十万条向量的本体。引擎文档要求上限大于 100 MB，这是上限而不是常驻
     // 占用，索引类型与上限的结论见 ADR-0022 决定第 3 条。
-    final config = ConfigData()
-      ..setMemoryLimit(2 * 1024 * 1024 * 1024)
-      ..setQueryThreadCount(1)
-      ..setOptimizeThreadCount(1);
-    if (logDirectory != null && logDirectory.isNotEmpty) {
-      try {
-        Directory(logDirectory).createSync(recursive: true);
-      } on FileSystemException {
-        // 日志目录建不出来时引擎仍可启动，只是没有文件日志。
-      }
-      config.setLogConfig(
-        LogConfig.file(
-          level: LogLevel.warn,
-          directory: logDirectory,
-          // zvec 0.8.0 对单个日志文件有 129 MB 的最小值校验。
-          fileSizeMb: 129,
-          overdueDays: 7,
-        ),
-      );
-    }
     try {
-      Zvec.initialize(config);
-    } on ZvecException catch (error) {
-      if (error.code != ZvecErrorCode.alreadyExists) {
-        throw VectorStoreFailure('向量引擎初始化失败：$error');
-      }
-    } on Object catch (error) {
-      throw VectorStoreFailure('向量引擎初始化失败：$error');
+      ZvecBridge.initialize(
+        memoryLimitBytes: 2 * 1024 * 1024 * 1024,
+        queryThreads: 1,
+        optimizeThreads: 1,
+        logDirectory: logDirectory,
+      );
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('向量引擎初始化失败：${error.message}');
     }
   }
 
@@ -189,57 +172,80 @@ class ZvecVectorIndex implements VectorIndex {
 
   /// 两套 collection 的 schema 由此分开：文本 collection 存正文并建全文索引，
   /// 向量 collection 存向量与文本哈希、不存正文，维度随嵌入来源变化。
-  static Collection _createCollection(String path, EmbeddingModelSpec spec) {
+  static ZvecCollection _createCollection(
+    String path,
+    EmbeddingModelSpec spec,
+  ) {
     final textOnly = _isTextOnly(spec);
-    final fields = <FieldSchema>[
+    final fields = <ZvecFieldSpec>[
       if (!textOnly)
-        VectorSchema(
-          _embeddingField,
-          spec.dim,
-          indexParams: FlatIndexParams(metricType: MetricType.cosine),
+        ZvecFieldSpec(
+          name: _embeddingField,
+          type: ZvecBridgeFieldType.vector,
+          dimension: spec.dim,
+          indexKind: ZvecBridgeIndexKind.flat,
+          metric: ZvecBridgeMetric.cosine,
         ),
-      FieldSchema(name: 'source_key', dataType: DataType.string)
-        ..setIndexParams(InvertIndexParams()),
-      FieldSchema(name: 'kind', dataType: DataType.string)
-        ..setIndexParams(InvertIndexParams()),
-      FieldSchema(name: 'material_id', dataType: DataType.string)
-        ..setIndexParams(InvertIndexParams()),
-      FieldSchema(name: 'conversation_id', dataType: DataType.string)
-        ..setIndexParams(InvertIndexParams()),
+      const ZvecFieldSpec(
+        name: 'source_key',
+        type: ZvecBridgeFieldType.string,
+        indexKind: ZvecBridgeIndexKind.invert,
+      ),
+      const ZvecFieldSpec(
+        name: 'kind',
+        type: ZvecBridgeFieldType.string,
+        indexKind: ZvecBridgeIndexKind.invert,
+      ),
+      const ZvecFieldSpec(
+        name: 'material_id',
+        type: ZvecBridgeFieldType.string,
+        indexKind: ZvecBridgeIndexKind.invert,
+        nullable: true,
+      ),
+      const ZvecFieldSpec(
+        name: 'conversation_id',
+        type: ZvecBridgeFieldType.string,
+        indexKind: ZvecBridgeIndexKind.invert,
+        nullable: true,
+      ),
       if (textOnly)
-        FieldSchema(name: _contentField, dataType: DataType.string)
-          ..setIndexParams(FtsIndexParams(tokenizerName: 'jieba'))
+        const ZvecFieldSpec(
+          name: _contentField,
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.fts,
+          tokenizer: 'jieba',
+        )
       else
-        FieldSchema(name: _textHashField, dataType: DataType.string),
-      FieldSchema(name: 'source_version', dataType: DataType.string),
-      FieldSchema(name: 'locator_json', dataType: DataType.string),
-      FieldSchema(name: 'created_at', dataType: DataType.string),
-      FieldSchema(name: 'chunk', dataType: DataType.int64),
-      FieldSchema(name: 'chunk_count', dataType: DataType.int64),
+        const ZvecFieldSpec(
+          name: _textHashField,
+          type: ZvecBridgeFieldType.string,
+        ),
+      const ZvecFieldSpec(
+        name: 'source_version',
+        type: ZvecBridgeFieldType.string,
+      ),
+      const ZvecFieldSpec(
+        name: 'locator_json',
+        type: ZvecBridgeFieldType.string,
+      ),
+      const ZvecFieldSpec(name: 'created_at', type: ZvecBridgeFieldType.string),
+      const ZvecFieldSpec(name: 'chunk', type: ZvecBridgeFieldType.int64),
+      const ZvecFieldSpec(name: 'chunk_count', type: ZvecBridgeFieldType.int64),
     ];
-    final schema = CollectionSchema(
-      name: 'zhixin_vector_index',
-      fields: fields,
-    );
     try {
-      schema.validate();
-      return Collection.createAndOpen(path, schema);
-    } catch (error) {
-      throw VectorStoreFailure('无法创建向量索引：$error');
-    } finally {
-      schema.destroy();
-      for (final field in fields) {
-        field.destroy();
-      }
+      return ZvecBridge.createCollection(path, fields: fields);
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('无法创建向量索引：${error.message}');
     }
   }
 
-  static Collection _openWithRetry(String path) {
+  static ZvecCollection _openWithRetry(String path) {
     for (var attempt = 0; ; attempt++) {
       try {
-        return Collection.open(path);
-      } on ZvecException catch (error) {
-        if (!_isLocked(error)) rethrow;
+        return ZvecBridge.openCollection(path);
+      } on ZvecBridgeException catch (error) {
+        // 不是“被占用”的错误交给调用方按结构损坏处理：它会改名重建。
+        if (!error.isLocked) rethrow;
         if (attempt >= _lockRetryDelaysMs.length) {
           throw const VectorStoreFailure('索引正被占用');
         }
@@ -247,9 +253,6 @@ class ZvecVectorIndex implements VectorIndex {
       }
     }
   }
-
-  static bool _isLocked(ZvecException error) =>
-      (error.message ?? '').toLowerCase().contains('lock');
 
   /// 把打不开的 collection 移到旁边，交给下一次打开清理。
   static void _quarantine(String collectionPath, String statePath) {
@@ -324,11 +327,11 @@ class ZvecVectorIndex implements VectorIndex {
   /// 另一个句柄是否还开着这个 collection；能打开说明没有，由调用方删除。
   bool _isCollectionInUse(String hash) {
     try {
-      final other = Collection.open(p.join(rootPath, hash));
+      final other = ZvecBridge.openCollection(p.join(rootPath, hash));
       other.close();
       return false;
-    } on ZvecException catch (error) {
-      return _isLocked(error);
+    } on ZvecBridgeException catch (error) {
+      return error.isLocked;
     } on Object {
       // 打不开的目录按损坏处理，可以删除。
       return false;
@@ -381,11 +384,10 @@ class ZvecVectorIndex implements VectorIndex {
 
   @override
   int get entryCount {
-    final stats = _collection.stats;
     try {
-      return stats.docCount;
-    } finally {
-      stats.destroy();
+      return _collection.docCount();
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('读取索引条数失败：${error.message}');
     }
   }
 
@@ -400,23 +402,21 @@ class ZvecVectorIndex implements VectorIndex {
     for (var start = 0; start < keys.length; start += batchSize) {
       final end = (start + batchSize).clamp(start, keys.length);
       final batch = [for (final key in keys.sublist(start, end)) '$key#0'];
-      final docs = _collection.fetch(
-        batch,
-        outputFields: const ['source_key', 'source_version', 'chunk_count'],
-        includeVector: false,
-      );
+      final List<ZvecBridgeHit> hits;
       try {
-        for (final doc in docs) {
-          final key = doc.getString('source_key');
-          final version = doc.getString('source_version');
-          final chunks = doc.getInt64('chunk_count');
-          if (key == null || version == null || chunks == null) continue;
-          result[key] = IndexedSource(sourceVersion: version, chunks: chunks);
-        }
-      } finally {
-        for (final doc in docs) {
-          doc.destroy();
-        }
+        hits = _collection.fetch(
+          batch,
+          outputFields: const ['source_key', 'source_version', 'chunk_count'],
+        );
+      } on ZvecBridgeException catch (error) {
+        throw VectorStoreFailure('读取索引来源失败：${error.message}');
+      }
+      for (final hit in hits) {
+        final key = hit.fields['source_key'];
+        final version = hit.fields['source_version'];
+        final chunks = hit.fields['chunk_count'];
+        if (key is! String || version is! String || chunks is! int) continue;
+        result[key] = IndexedSource(sourceVersion: version, chunks: chunks);
       }
     }
     return result;
@@ -461,8 +461,12 @@ class ZvecVectorIndex implements VectorIndex {
       ..builtAt = builtAt
       ..sourceCount = '$sourceCount';
     _writeState();
-    _collection.flush();
-    if (writtenEntries > _optimizeThreshold) _collection.optimize();
+    try {
+      _collection.flush();
+      if (writtenEntries > _optimizeThreshold) _collection.optimize();
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('收尾整理向量索引失败：${error.message}');
+    }
   }
 
   @override
@@ -485,32 +489,29 @@ class ZvecVectorIndex implements VectorIndex {
     final sourceKey = locator.sourceKey;
     _validateKey(sourceKey);
     if (count == 0) {
-      _collection.deleteByFilter("source_key = '$sourceKey'");
+      _deleteByFilter("source_key = '$sourceKey'");
       return;
     }
-    final tail = <Doc>[];
-    Doc? head;
-    try {
-      for (var index = 1; index < count; index++) {
-        tail.add(
-          _makeDoc(
-            locator: locator,
-            sourceVersion: sourceVersion,
-            chunk: index,
-            chunkCount: count,
-            content: textOnly ? chunks[index] : null,
-            textHash: textOnly ? null : hashes[index],
-            createdAt: createdAt,
-            vector: textOnly ? null : vectors[index],
-          ),
-        );
-      }
-      _writeBatch(tail);
-      // 旧版本多出来的片段先删除，再写 0 号片段作为这个来源的提交记录。
-      _collection.deleteByFilter(
-        "source_key = '$sourceKey' and chunk >= $count",
+    final tail = <ZvecDocument>[];
+    for (var index = 1; index < count; index++) {
+      tail.add(
+        _makeDoc(
+          locator: locator,
+          sourceVersion: sourceVersion,
+          chunk: index,
+          chunkCount: count,
+          content: textOnly ? chunks[index] : null,
+          textHash: textOnly ? null : hashes[index],
+          createdAt: createdAt,
+          vector: textOnly ? null : vectors[index],
+        ),
       );
-      head = _makeDoc(
+    }
+    _writeBatch(tail);
+    // 旧版本多出来的片段先删除，再写 0 号片段作为这个来源的提交记录。
+    _deleteByFilter("source_key = '$sourceKey' and chunk >= $count");
+    _writeBatch([
+      _makeDoc(
         locator: locator,
         sourceVersion: sourceVersion,
         chunk: 0,
@@ -519,17 +520,11 @@ class ZvecVectorIndex implements VectorIndex {
         textHash: textOnly ? null : hashes[0],
         createdAt: createdAt,
         vector: textOnly ? null : vectors[0],
-      );
-      _writeBatch([head]);
-    } finally {
-      head?.destroy();
-      for (final doc in tail) {
-        doc.destroy();
-      }
-    }
+      ),
+    ]);
   }
 
-  Doc _makeDoc({
+  ZvecDocument _makeDoc({
     required SemanticLocator locator,
     required String sourceVersion,
     required int chunk,
@@ -539,50 +534,57 @@ class ZvecVectorIndex implements VectorIndex {
     required String createdAt,
     required List<double>? vector,
   }) {
-    final doc = Doc(id: '${locator.sourceKey}#$chunk');
-    try {
-      if (vector != null) {
-        doc.setVector(
+    final fields = <ZvecFieldValue>[
+      if (vector != null)
+        ZvecFieldValue.vector(
           _embeddingField,
           Float32List.fromList(normalizeVector(vector)),
-        );
-      }
-      doc.setField('source_key', locator.sourceKey);
-      doc.setField('kind', locator.kind);
-      final materialId = locator.materialId;
-      if (materialId == null) {
-        doc.setFieldNull('material_id');
-      } else {
-        doc.setField('material_id', materialId);
-      }
-      final conversationId = locator.conversationId;
-      if (conversationId == null) {
-        doc.setFieldNull('conversation_id');
-      } else {
-        doc.setField('conversation_id', conversationId);
-      }
-      if (content != null) doc.setField(_contentField, content);
-      if (textHash != null) doc.setField(_textHashField, textHash);
-      doc.setField('source_version', sourceVersion);
-      doc.setField('locator_json', VectorIndex.jsonOf(locator));
-      doc.setField('created_at', createdAt);
-      doc.setField('chunk', chunk);
-      doc.setField('chunk_count', chunkCount);
-      return doc;
-    } catch (_) {
-      doc.destroy();
-      rethrow;
+        ),
+      ZvecFieldValue.string('source_key', locator.sourceKey),
+      ZvecFieldValue.string('kind', locator.kind),
+      if (locator.materialId == null)
+        ZvecFieldValue.nullField(
+          'material_id',
+          type: ZvecBridgeFieldType.string,
+        )
+      else
+        ZvecFieldValue.string('material_id', locator.materialId!),
+      if (locator.conversationId == null)
+        ZvecFieldValue.nullField(
+          'conversation_id',
+          type: ZvecBridgeFieldType.string,
+        )
+      else
+        ZvecFieldValue.string('conversation_id', locator.conversationId!),
+      if (content != null) ZvecFieldValue.string(_contentField, content),
+      if (textHash != null) ZvecFieldValue.string(_textHashField, textHash),
+      ZvecFieldValue.string('source_version', sourceVersion),
+      ZvecFieldValue.string('locator_json', VectorIndex.jsonOf(locator)),
+      ZvecFieldValue.string('created_at', createdAt),
+      ZvecFieldValue.int64('chunk', chunk),
+      ZvecFieldValue.int64('chunk_count', chunkCount),
+    ];
+    return ZvecDocument(pk: '${locator.sourceKey}#$chunk', fields: fields);
+  }
+
+  void _writeBatch(List<ZvecDocument> docs) {
+    if (docs.isEmpty) return;
+    final int errors;
+    try {
+      errors = _collection.upsert(docs);
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('写入向量索引失败：${error.message}');
+    }
+    if (errors > 0) {
+      throw VectorStoreFailure('写入向量索引失败：$errors 条');
     }
   }
 
-  void _writeBatch(List<Doc> docs) {
-    if (docs.isEmpty) return;
-    final result = _collection.upsert(docs);
-    if (result.errorCount > 0) {
-      final detail = result.errorMessages.isEmpty
-          ? '${result.errorCount} 条'
-          : result.errorMessages.join('；');
-      throw VectorStoreFailure('写入向量索引失败：$detail');
+  void _deleteByFilter(String filter) {
+    try {
+      _collection.deleteByFilter(filter);
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('按来源清理向量索引失败：${error.message}');
     }
   }
 
@@ -608,7 +610,7 @@ class ZvecVectorIndex implements VectorIndex {
       clause.write(')');
       clauses.add(clause.toString());
     }
-    _collection.deleteByFilter(clauses.join(' and '));
+    _deleteByFilter(clauses.join(' and '));
     return before - entryCount;
   }
 
@@ -621,60 +623,56 @@ class ZvecVectorIndex implements VectorIndex {
     _ensureOpen();
     if (_isTextOnly(spec)) return const [];
     if (k <= 0 || query.isEmpty) return const [];
-    final request = VectorQuery(
-      fieldName: _embeddingField,
-      vector: Float32List.fromList(normalizeVector(query)),
-      topk: k,
-      filter: _filterFor(prefilter),
-      includeVector: false,
-      outputFields: const [
-        'source_key',
-        'chunk',
-        'source_version',
-        'locator_json',
-      ],
-    );
-    final docs = <Doc>[];
+    final List<ZvecBridgeHit> hits;
     try {
-      docs.addAll(_collection.query(request));
-      final result = <StoredVector>[];
-      for (final doc in docs) {
-        final sourceKey = doc.getString('source_key');
-        final chunk = doc.getInt64('chunk');
-        final sourceVersion = doc.getString('source_version');
-        final locatorJson = doc.getString('locator_json');
-        if (sourceKey == null ||
-            chunk == null ||
-            sourceVersion == null ||
-            locatorJson == null) {
-          continue;
-        }
-        result.add(
-          StoredVector(
-            sourceKey: sourceKey,
-            chunk: chunk,
-            // 向量 collection 不存正文，摘要由应用层按当前记录重新计算。
-            content: '',
-            sourceVersion: sourceVersion,
-            locatorJson: locatorJson,
-            distance: doc.score,
-          ),
-        );
-      }
-      return result;
-    } finally {
-      request.destroy();
-      for (final doc in docs) {
-        doc.destroy();
-      }
+      hits = _collection.searchVector(
+        field: _embeddingField,
+        vector: Float32List.fromList(normalizeVector(query)),
+        topk: k,
+        filter: _filterFor(prefilter),
+        outputFields: const [
+          'source_key',
+          'chunk',
+          'source_version',
+          'locator_json',
+        ],
+      );
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('向量检索失败：${error.message}');
     }
+    final result = <StoredVector>[];
+    for (final hit in hits) {
+      final sourceKey = hit.fields['source_key'];
+      final chunk = hit.fields['chunk'];
+      final sourceVersion = hit.fields['source_version'];
+      final locatorJson = hit.fields['locator_json'];
+      if (sourceKey is! String ||
+          chunk is! int ||
+          sourceVersion is! String ||
+          locatorJson is! String) {
+        continue;
+      }
+      result.add(
+        StoredVector(
+          sourceKey: sourceKey,
+          chunk: chunk,
+          // 向量 collection 不存正文，摘要由应用层按当前记录重新计算。
+          content: '',
+          sourceVersion: sourceVersion,
+          locatorJson: locatorJson,
+          distance: hit.score,
+        ),
+      );
+    }
+    return result;
   }
 
   /// 关键词检索：同一条全文子查询发两次，按名次倒数相加融合。
   ///
   /// zvec 的 MultiQuery 至少要有两路子查询，这里不需要第二路数据，发两次相同
   /// 的全文查询即可；融合之后名次与单路 BM25 一致，分数是两倍的
-  /// 1/(常数 + 名次)，比较先后仍然有效。
+  /// 1/(常数 + 名次)，比较先后仍然有效。融合常数由桥接层按
+  /// [vectorFusionRankConstant] 设置。
   @override
   List<StoredVector> searchText(
     String text, {
@@ -687,67 +685,53 @@ class ZvecVectorIndex implements VectorIndex {
     final queryText = text.trim();
     if (queryText.isEmpty) return const [];
     final candidates = math.min(400, math.max(k, k * 4));
-    final request = MultiQuery(
-      subQueries: [
-        SubQuery(
-          fieldName: _contentField,
-          fts: FtsQuery(matchString: queryText),
-          numCandidates: candidates,
-        ),
-        SubQuery(
-          fieldName: _contentField,
-          fts: FtsQuery(matchString: queryText),
-          numCandidates: candidates,
-        ),
-      ],
-      topk: k,
-      filter: _filterFor(prefilter),
-      includeVector: false,
-      outputFields: const [
-        'source_key',
-        'chunk',
-        'content',
-        'source_version',
-        'locator_json',
-      ],
-      rerank: const RrfRerank(rankConstant: vectorFusionRankConstant),
-    );
-    final docs = <Doc>[];
+    final List<ZvecBridgeHit> hits;
     try {
-      docs.addAll(_collection.multiQuery(request));
-      final result = <StoredVector>[];
-      for (final doc in docs) {
-        final sourceKey = doc.getString('source_key');
-        final chunk = doc.getInt64('chunk');
-        final content = doc.getString('content');
-        final sourceVersion = doc.getString('source_version');
-        final locatorJson = doc.getString('locator_json');
-        if (sourceKey == null ||
-            chunk == null ||
-            content == null ||
-            sourceVersion == null ||
-            locatorJson == null) {
-          continue;
-        }
-        result.add(
-          StoredVector(
-            sourceKey: sourceKey,
-            chunk: chunk,
-            content: content,
-            sourceVersion: sourceVersion,
-            locatorJson: locatorJson,
-            distance: 0,
-            score: doc.score,
-          ),
-        );
-      }
-      return result;
-    } finally {
-      request.destroy();
-      for (final doc in docs) {
-        doc.destroy();
-      }
+      hits = _collection.searchText(
+        field: _contentField,
+        matchString: queryText,
+        topk: k,
+        candidates: candidates,
+        rankConstant: vectorFusionRankConstant,
+        filter: _filterFor(prefilter),
+        outputFields: const [
+          'source_key',
+          'chunk',
+          'content',
+          'source_version',
+          'locator_json',
+        ],
+      );
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('关键词检索失败：${error.message}');
     }
+    final result = <StoredVector>[];
+    for (final hit in hits) {
+      final sourceKey = hit.fields['source_key'];
+      final chunk = hit.fields['chunk'];
+      final content = hit.fields['content'];
+      final sourceVersion = hit.fields['source_version'];
+      final locatorJson = hit.fields['locator_json'];
+      if (sourceKey is! String ||
+          chunk is! int ||
+          content is! String ||
+          sourceVersion is! String ||
+          locatorJson is! String) {
+        continue;
+      }
+      result.add(
+        StoredVector(
+          sourceKey: sourceKey,
+          chunk: chunk,
+          content: content,
+          sourceVersion: sourceVersion,
+          locatorJson: locatorJson,
+          distance: 0,
+          score: hit.score,
+        ),
+      );
+    }
+    return result;
   }
 
   /// 把值类型预过滤渲染成 zvec 的过滤表达式；只使用写入后不变的属性。

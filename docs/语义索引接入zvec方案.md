@@ -1,6 +1,6 @@
 # 知新 · 语义索引接入 zvec 的方案
 
-> 本文记录把语义索引的存储引擎从替换前的 SQLite 向量表换成 [zvec](https://github.com/alibaba/zvec) 的做法：改哪一层、数据怎样落盘、每个操作怎样对应、构建与测试怎样调整，以及按什么顺序实施。范围是 2026-11-16 `main` 上的 `app/lib/data/vector/` 与 `search_index_service.dart`；关键词检索、业务库与服务端不在范围内。决定本身记在 [ADR-0022](adr/0022-语义索引改用zvec.md)（已采纳，第 1 至 6 步已完成），本文是它的实施说明，两处不一致时以 ADR 为准。2026-11-19 起语义索引拆成文本与向量两个 collection、融合改在应用层（[ADR-0030 决定第 4 条](adr/0030-服务端不建检索索引.md)），本文第 2、3 节里“一个 collection”与引擎内融合的描述按当时的实现保留，现行口径见 [01 第 6 节](01-ER数据模型.md)与 ADR-0030。
+> 本文记录把语义索引的存储引擎从替换前的 SQLite 向量表换成 [zvec](https://github.com/alibaba/zvec) 的做法：改哪一层、数据怎样落盘、每个操作怎样对应、构建与测试怎样调整，以及按什么顺序实施。范围是 2026-11-16 `main` 上的 `app/lib/data/vector/` 与 `search_index_service.dart`；关键词检索、业务库与服务端不在范围内。决定本身记在 [ADR-0022](adr/0022-语义索引改用zvec.md)（已采纳，第 1 至 6 步已完成），本文是它的实施说明，两处不一致时以 ADR 为准。2026-11-19 起语义索引拆成文本与向量两个 collection、融合改在应用层（[ADR-0030 决定第 4 条](adr/0030-服务端不建检索索引.md)），本文第 2、3 节里“一个 collection”与引擎内融合的描述按当时的实现保留，现行口径见 [01 第 6 节](01-ER数据模型.md)与 ADR-0030。2026-12-11 起接入方式改成仓库内自建的 C++ 桥接层并升到 zvec 0.9.0（[ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)），本文里描述 Dart 包接口、版本号与构建下载方式的段落按该条改写。
 
 ## 1. 结论
 
@@ -105,14 +105,14 @@ filesDir/vector_index/
 | `locator_json` | STRING | — | 还原 `SemanticLocator` |
 | `created_at` | STRING | — | 诊断 |
 
-zvec 0.8.0 的 Dart 接口将 `Doc.setField` 收到的整数写为 INT64，因此片段序号和片段数使用 INT64。`model_key`、`dim` 与 `text_version` 写在状态文件里，每条文档据此关联同一个模型键。
+桥接层把片段序号与片段数按 INT64 写入（`ZB_FIELD_INT64`），与 zvec 的标量类型一致。`model_key`、`dim` 与 `text_version` 写在状态文件里，每条文档据此关联同一个模型键。
 
 ### 4.4 操作对应
 
 | `VectorIndex` 操作 | zvec 实现 |
 |---|---|
-| 打开 | isolate 入口在 `Zvec.isInitialized` 为假时调用 `Zvec.initialize`；`Collection.open`，目录不存在时 `createAndOpen`；被占用时退避重试 |
-| `entryCount` | `collection.stats.docCount` |
+| 打开 | isolate 入口调用 `ZvecBridge.initialize`（引擎已初始化时幂等）与 `ZvecBridge.openCollection`，目录不存在时用 `ZvecBridge.createCollection`；被占用时退避重试 |
+| `entryCount` | `ZvecCollection.docCount()` |
 | `indexedSources(keys)` | 按 500 个一批 `fetch(['<key>#0', …], outputFields: ['source_key', 'source_version', 'chunk_count'], includeVector: false)` |
 | `sourceCount` | 读状态文件的 `source_count`，由刷新结束时写入 |
 | `meta` / `setMeta` | 读写状态文件，只接受 `epoch`、`built_at`、`source_count` |
@@ -120,11 +120,11 @@ zvec 0.8.0 的 Dart 接口将 `Doc.setField` 收到的整数写为 INT64，因�
 | `pruneSources(keep)` | `deleteByFilter("source_key not in (…)")`，返回删除前后 `docCount` 之差；`keep` 为空时整份清空 |
 | `search(query, k, prefilter)` | 一次 `query`，`outputFields` 取齐 `StoredVector` 所需字段 |
 | `clear` | 关闭 collection，目录改名后在原路径新建，再删除改名后的目录 |
-| `close` | `flush` 后调用 `Collection.close()` 释放句柄 |
+| `close` | `flush` 后调用 `ZvecCollection.close()` 释放句柄 |
 
-`indexedSources` 改成按键读取，是因为 zvec 的 Dart 包目前没有封装 C API 里的 `zvec_collection_create_iterator`，没有办法列出全部文档。按键读取反而更贴合刷新流程：`_runRefresh` 本来就先从业务库取到全部来源，再逐个比对，现在把这批键交给索引即可，不必把整个索引的清单读进内存。设置页显示的来源数改从 `sourceCount` 读。
+`indexedSources` 改成按键读取，是因为桥接层目前只暴露了按主键取回，还没有封装 C API 的 `zvec_collection_create_iterator`，没有别的办法列出全部文档。按键读取反而更贴合刷新流程：`_runRefresh` 本来就先从业务库取到全部来源，再逐个比对，现在把这批键交给索引即可，不必把整个索引的清单读进内存。设置页显示的来源数改从 `sourceCount` 读。
 
-`Collection.close()` 会释放原生句柄，`Collection.destroy()` 要求句柄仍有效，并会删除 collection 数据。对已经关闭的句柄调用 `destroy()` 会使进程崩溃，所以普通关闭只释放句柄，清空按表中的目录改名流程处理。引擎随进程退出回收，模型切换时继续供同一进程内的其他 isolate 使用，见 [zvec 0.8.0 collection 接口](https://github.com/alibaba/zvec/blob/v0.8.0/src/binding/c/c_api.cc)。
+桥接层的 `zb_collection_close` 只释放原生句柄，删除 collection 数据不做，清空走表中的目录改名流程。引擎随进程退出回收，模型切换时继续供同一进程内的其他 isolate 使用，见 [zvec 0.9.0 的 C API 头文件](../app/native/zvec_bridge/third_party/zvec/c_api.h)。
 
 ### 4.5 写入顺序与中途退出
 
@@ -148,7 +148,7 @@ zvec 的一次 `upsert` 只保证这一批文档本身，删除和写入之间�
 
 ### 4.7 后台线程与引擎参数
 
-zvec 的写入是单进程独占，知新本来就只有一个后台 isolate 持有索引，这一点不需要调整。`Zvec.initialize` 传入 `ConfigData`：查询与 `optimize` 各用 1 个线程，避免和界面线程争用小核；内存上限设 2 GB，约合五十万条 1024 维 FP32 向量的本体，原先是 256 MB，20 万条时连本体都不够；它仍是上限，不是常驻占用。引擎要求这个值大于 100 MB。日志写到缓存目录的文件里，级别为警告，原因见 ADR-0022 实施方案第 6 节。`Doc`、`VectorQuery` 持有原生内存，`ZvecVectorIndex` 内部用 `try/finally` 调用 `destroy`，不把它们传出 isolate；跨线程传递的仍是现在的 `Map` 与 `List`。
+zvec 的写入是单进程独占，知新本来就只有一个后台 isolate 持有索引，这一点不需要调整。`ZvecBridge.initialize` 传入内存上限与线程数：查询与 `optimize` 各用 1 个线程，避免和界面线程争用小核；内存上限设 2 GB，约合五十万条 1024 维 FP32 向量的本体，原先是 256 MB，20 万条时连本体都不够；它仍是上限，不是常驻占用。引擎要求这个值大于 100 MB。日志写到缓存目录的文件里，级别为警告，原因见 ADR-0022 实施方案第 6 节。原生结构体只在桥接层内部存在，Dart 侧传的都是值类型，查询结果以 JSON 取回；跨线程传递的仍是现在的 `Map` 与 `List`。
 
 Flat 索引不需要 `optimize` 才能检索，但段数增加后检索会变慢。一次刷新写入超过 200 个文档时，在 `flush` 之后调用一次 `optimize` 合并段，两万条的耗时约 0.1 秒。
 
@@ -160,9 +160,9 @@ Flat 索引不需要 `optimize` 才能检索，但段数增加后检索会变慢
 
 ## 5. 依赖、构建与测试
 
-`pubspec.yaml` 固定 `zvec: 0.8.0`（不写 `^`），旧引擎依赖已删除。`sqlite3` 与 `hooks` 一节保留，drift 与 FTS5 仍需要 Android 上随包的 SQLite；`hooks` 上方的注释说明 Android 随包是因为业务库，与语义索引无关。zvec 要求 Android API 28 与 arm64，[ADR-0003](adr/0003-最低系统版本与打包架构.md) 规定的是 API 30 与只出 `arm64-v8a`，两者一致。
+`pubspec.yaml` 已经不再依赖 `zvec` Dart 包（[ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)），只加 `ffi` 与构建钩子的依赖；旧引擎依赖已删除。`sqlite3` 与 `hooks` 一节保留，drift 与 FTS5 仍需要 Android 上随包的 SQLite；`hooks` 上方的注释说明 Android 随包是因为业务库，与语义索引无关。zvec 要求 Android API 28 与 arm64，[ADR-0003](adr/0003-最低系统版本与打包架构.md) 规定的是 API 30 与只出 `arm64-v8a`，两者一致。
 
-zvec 的 Flutter 插件在 Gradle 的 `preBuild` 之前从 GitHub Releases 下载 C 库并校验 SHA-256，缓存目录由环境变量 `ZVEC_SDK_CACHE` 决定，默认是 `~/.cache/zvec-dart`（Windows 为 `%LOCALAPPDATA%\zvec-dart`）。`pubspec.yaml` 里的注释记录过 GitHub Releases 偶发 504，CI 的打包任务因此在 `actions/cache` 里加上这个目录，键取插件版本号。
+zvec 的原生库由 [fetch_zvec.dart](../app/tool/fetch_zvec.dart) 按 [zvec_sdk.json](../app/tool/zvec_sdk.json) 里的版本与 SHA-256 下载并解压，缓存目录由环境变量 `ZVEC_SDK_CACHE` 决定，默认是 `~/.cache/zvec-sdk`（Windows 为 `%LOCALAPPDATA%\zvec-sdk`）；Android 打包在 Gradle 的 `fetchZvecSdk` 任务里调用它，CI 的打包任务缓存这个目录。
 
 测试分五类：
 
@@ -174,7 +174,7 @@ zvec 的 Flutter 插件在 Gradle 的 `preBuild` 之前从 GitHub Releases 下�
 | 范围预过滤 | `vector_prefilter_test.dart`，`hitInScope` 判为在范围内的来源，预过滤必须放行 | 任何环境 |
 | 刷新与代次 | `records_search_semantic_test.dart`：普通写入之后只补新来源、来源表提交之后按安静期补进索引；`guarded_database_test.dart`：净变化提交回调改到的表、空提交不回调 | 前者需要 `ZVEC_LIBRARY_PATH` 与真实 zvec，后者任何环境 |
 
-CI 的 Linux 任务下载 `zvec-sdk-linux-amd64.tar.gz`（约 40 MB），按 `zvec_sdk.json` 里的 SHA-256 校验后放进缓存，再设置 `ZVEC_LIBRARY_PATH`。Windows 本机开发下载 `zvec-sdk-windows-amd64.zip` 后设置这个变量，步骤见 [app/README 的运行一节](../app/README.md#运行)。
+CI 的 Linux 任务执行 `dart run tool/fetch_zvec.dart --target linux-amd64`：脚本按 `zvec_sdk.json` 校验 SHA-256、解压并打印 C 库路径，任务把它写进 `ZVEC_LIBRARY_PATH`。Windows 本机开发下载 `zvec-sdk-windows-amd64.zip` 后设置这个变量，步骤见 [app/README 的运行一节](../app/README.md#运行)。
 
 ## 6. 实施步骤
 
@@ -193,7 +193,7 @@ CI 的 Linux 任务下载 `zvec-sdk-linux-amd64.tar.gz`（约 40 MB），按 `zv
 
 zvec 0.8 内置结巴分词的中文全文检索，可以在一次 `multiQuery` 里融合向量与关键词结果。本文起草时判断关键词留在业务库，理由是它由触发器在同一个事务里维护、整版恢复与导入由版本引擎重建（ADR-0013 第 6 条），搬到 zvec 就要在两个存储之间保证一致；2026-11-21 的 [ADR-0024](adr/0024-关键词检索并入zvec.md) 改为并入，随后 [ADR-0030 决定第 4 条](adr/0030-服务端不建检索索引.md#决定) 把关键词与向量拆成同一引擎里的两个 collection，两边由来源键删除与提交日志驱动刷新，一致性改由引擎承担。
 
-HNSW 与量化的取舍已按[二十万条向量的向量检索基准](向量检索基准.md)在真机上复测。20 万条时 zvec 的量化不减少磁盘，因为引擎同时保留原始向量与量化副本，量化只把查询快 20% 左右，INT4 的召回掉到 0.75～0.82，所以仍然用 Flat 精确检索、不量化；HNSW 与 IVF 能把查询降到 1～12 ms，但建一次索引要几分钟，召回取决于真实嵌入的聚集程度，两种索引都不采用，全部规模都用 Flat FP32（[ADR-0022 决定第 3 条](adr/0022-语义索引改用zvec.md#决定)）。zvec 的 Dart 包补上文档迭代器后，`pruneSources` 可以改为遍历，不再拼接很长的 `not in` 列表；这一项可以给上游提交 PR，C API 已经具备。
+HNSW 与量化的取舍已按[二十万条向量的向量检索基准](向量检索基准.md)在真机上复测。20 万条时 zvec 的量化不减少磁盘，因为引擎同时保留原始向量与量化副本，量化只把查询快 20% 左右，INT4 的召回掉到 0.75～0.82，所以仍然用 Flat 精确检索、不量化；HNSW 与 IVF 能把查询降到 1～12 ms，但建一次索引要几分钟，召回取决于真实嵌入的聚集程度，两种索引都不采用，全部规模都用 Flat FP32（[ADR-0022 决定第 3 条](adr/0022-语义索引改用zvec.md#决定)）。C API 已经有文档迭代器，只是桥接层还没暴露；补上之后 `pruneSources` 可以改为遍历，不再拼接很长的 `not in` 列表（[ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)）。
 
 关键词这一路与 SQLite FTS5 的比较没有在真机上单独测。仓库里只有向量一路的对照：20 万条 1024 维时 zvec Flat FP32 的查询 p50 是 43～63 ms、磁盘 795 MB，sqlite-vec 的 float32 是 702～745 ms、磁盘 789 MB，同一份数据上 zvec 快一个数量级（[向量检索基准第 4、6 节](向量检索基准.md)）。全文检索一侧的公开数字来自 zvec 自己的文章，称原生 FTS 的查询吞吐相对 SQLite FTS5 高一到两个数量级、相对 Elasticsearch 高 1.8～22.3 倍，这是厂商自测，仓库没有复现。把这些数字与[微信全文搜索技术优化](https://cloud.tencent.cn/developer/article/1945694)对照可以看到，微信那一轮升级的主要内容是绕开“索引与业务数据分成两处”的代价：自建 FTS5 的 segment 合并、攒够一百条再批量建索引、用业务标识到行号的映射表加速删除、展示时才校验数据有效性。知新把关键词与向量放进同一个引擎之后，前两项由引擎承担，第三项由来源键删除替代，第四项已经由检索命中后回业务库核对来源版本覆盖（[ADR-0022 决定第 9 条](adr/0022-语义索引改用zvec.md#决定)、[ADR-0030 决定第 4 条](adr/0030-服务端不建检索索引.md#决定)），因此没有把关键词改回 FTS5 的理由。可以借鉴的只有建索引时机：微信在进入搜索界面时也触发一次批量建索引，知新目前只靠 3 秒静默期，用户刚写入就打开查找页时最后一笔可能还没进索引。这一条不做：3 秒静默期内写入的内容本来就进不了索引，收益只覆盖“刚写完就搜”这一瞬间，改成进入查找页时强制刷新会让每次打开查找都多一次写入。
 

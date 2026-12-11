@@ -1,0 +1,46 @@
+{
+  "version": "0.9.0",
+  "baseUrl": "https://github.com/alibaba/zvec/releases/download",
+  "assets": {
+    "android-arm64": {
+      "file": "zvec-sdk-android-arm64.tar.gz",
+      "sha256": "e24f6a1c860f3a380c27168ef295326e0f643575e1bd93418318f43da3fc5c3f"
+    },
+    "ios": {
+      "file": "zvec-sdk-ios.zip",
+      "sha256": "5c256345b47f9f989386c4898f063ee33dc64f2fc1ff14bd30e91a684c8647a6"
+    },
+    "linux-amd64": {
+      "file": "zvec-sdk-linux-amd64.tar.gz",
+      "sha256": "0cd86dc933617d0e7936f9119bbcba70bbe2462a840263ae97a8a65b651c1689"
+    },
+    "linux-arm64": {
+      "file": "zvec-sdk-linux-arm64.tar.gz",
+      "sha256": "70c33edbf4226153506e937d578f1165a98b968ba6278a6aed4ab4523fd9c519"
+    },
+    "linux-musl-amd64": {
+      "file": "zvec-sdk-linux-musl-amd64.tar.gz",
+      "sha256": "fe29ff3d4c7d6ee1a71408decfc07661bcfde8eaccc22f9126e4387c06529fdd"
+    },
+    "linux-musl-arm64": {
+      "file": "zvec-sdk-linux-musl-arm64.tar.gz",
+      "sha256": "8343032520068fded1117cb531716041adf1e40378e274a0db299b814b47f184"
+    },
+    "osx-amd64": {
+      "file": "zvec-sdk-osx-amd64.tar.gz",
+      "sha256": "7588311f544663babf14200bd95521e32474099d6d58ad88226c651d34a5d39f"
+    },
+    "osx-arm64": {
+      "file": "zvec-sdk-osx-arm64.tar.gz",
+      "sha256": "c2ebce22a65a4abe11b8e4003d746bfa88e4ba5f3f94b8f5675dea3c5e4482f8"
+    },
+    "windows-amd64": {
+      "file": "zvec-sdk-windows-amd64.zip",
+      "sha256": "9133bca703ed61d2d3a1578faae12286584898c18eb4220c40d429ce399e8c19"
+    },
+    "windows-arm64": {
+      "file": "zvec-sdk-windows-arm64.zip",
+      "sha256": "17200580200b9b9b3aa755f09ca53f1488f15280ef1966a2becb3a1885aeba0c"
+    }
+  }
+}

@@ -1,0 +1,1331 @@
+// 知新 · zvec 桥接层实现。
+//
+// 这一层只做三件事：按路径加载 zvec 的原生库并解析 C API 符号、把 Dart 传来的
+// 值类型翻译成 zvec 的结构体、把查询结果整理成 JSON。业务规则、状态文件与重试
+// 策略都留在 Dart 侧，桥接层不持有任何知新的状态。
+//
+// 注释用中文，错误文本与日志用英文：前者由 Dart 侧翻译成给用户看的中文，后者
+// 直接进本机诊断记录。源文件按 UTF-8 保存，构建钩子按平台给编译器加
+// `/utf-8` 或 `-finput-charset=UTF-8`，否则 MSVC 在中文 Windows 上按本地代码页
+// 读源文件，中文注释里的字节可能被读成续行符，把下一行拼进注释。
+#include "zvec_bridge.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "c_api.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+// collection 的句柄封装：zvec 的 collection 指针加上字段类型表。
+// 字段类型在打开时读一次，查询结果的 JSON 靠它决定用哪个取值函数。
+struct zb_index {
+  zvec_collection_t* collection = nullptr;
+  std::map<std::string, zvec_data_type_t> field_types;
+};
+
+namespace {
+
+// 名次融合的平滑常数，与 Dart 侧 vectorFusionRankConstant 相同。
+constexpr int32_t kRrfRankConstantDefault = 60;
+
+// zvec C API 的函数指针表；zb_load 一次性填满，之后只读，不需要加锁。
+struct Api {
+  decltype(&zvec_get_version) get_version = nullptr;
+  decltype(&zvec_check_version) check_version = nullptr;
+  decltype(&zvec_get_last_error) get_last_error = nullptr;
+  decltype(&zvec_clear_error) clear_error = nullptr;
+  decltype(&zvec_free) free = nullptr;
+  decltype(&zvec_malloc) malloc = nullptr;
+  decltype(&zvec_is_initialized) is_initialized = nullptr;
+  decltype(&zvec_initialize) initialize = nullptr;
+  decltype(&zvec_shutdown) shutdown = nullptr;
+  decltype(&zvec_config_data_create) config_data_create = nullptr;
+  decltype(&zvec_config_data_destroy) config_data_destroy = nullptr;
+  decltype(&zvec_config_data_set_memory_limit) config_set_memory_limit =
+      nullptr;
+  decltype(&zvec_config_data_set_query_thread_count) config_set_query_threads =
+      nullptr;
+  decltype(&zvec_config_data_set_optimize_thread_count)
+  config_set_optimize_threads = nullptr;
+  decltype(&zvec_config_data_set_log_config) config_set_log_config = nullptr;
+  decltype(&zvec_config_log_create_file) log_create_file = nullptr;
+  decltype(&zvec_config_log_destroy) log_destroy = nullptr;
+
+  decltype(&zvec_index_params_create) index_params_create = nullptr;
+  decltype(&zvec_index_params_destroy) index_params_destroy = nullptr;
+  decltype(&zvec_index_params_set_metric_type) index_params_set_metric = nullptr;
+  decltype(&zvec_index_params_set_fts_params) index_params_set_fts = nullptr;
+  decltype(&zvec_field_schema_create) field_schema_create = nullptr;
+  decltype(&zvec_field_schema_destroy) field_schema_destroy = nullptr;
+  decltype(&zvec_field_schema_set_index_params) field_schema_set_index_params =
+      nullptr;
+  decltype(&zvec_field_schema_get_data_type) field_schema_get_data_type =
+      nullptr;
+  decltype(&zvec_collection_schema_create) collection_schema_create = nullptr;
+  decltype(&zvec_collection_schema_destroy) collection_schema_destroy = nullptr;
+  decltype(&zvec_collection_schema_add_field) collection_schema_add_field =
+      nullptr;
+  decltype(&zvec_collection_schema_validate) collection_schema_validate =
+      nullptr;
+  decltype(&zvec_collection_schema_get_all_field_names)
+  collection_schema_field_names = nullptr;
+  decltype(&zvec_collection_schema_get_field) collection_schema_get_field =
+      nullptr;
+  decltype(&zvec_free_string) free_string = nullptr;
+  decltype(&zvec_string_c_str) string_c_str = nullptr;
+
+  decltype(&zvec_collection_create_and_open) collection_create_and_open =
+      nullptr;
+  decltype(&zvec_collection_open) collection_open = nullptr;
+  decltype(&zvec_collection_close) collection_close = nullptr;
+  decltype(&zvec_collection_flush) collection_flush = nullptr;
+  decltype(&zvec_collection_optimize) collection_optimize = nullptr;
+  decltype(&zvec_collection_get_stats) collection_get_stats = nullptr;
+  decltype(&zvec_collection_stats_destroy) collection_stats_destroy = nullptr;
+  decltype(&zvec_collection_stats_get_doc_count) collection_stats_doc_count =
+      nullptr;
+  decltype(&zvec_collection_delete_by_filter) collection_delete_by_filter =
+      nullptr;
+  decltype(&zvec_collection_get_schema) collection_get_schema = nullptr;
+
+  decltype(&zvec_doc_create) doc_create = nullptr;
+  decltype(&zvec_doc_destroy) doc_destroy = nullptr;
+  decltype(&zvec_doc_set_pk) doc_set_pk = nullptr;
+  decltype(&zvec_doc_add_field_by_value) doc_add_field = nullptr;
+  decltype(&zvec_doc_set_field_null) doc_set_field_null = nullptr;
+  decltype(&zvec_doc_get_pk_pointer) doc_get_pk = nullptr;
+  decltype(&zvec_doc_get_score) doc_get_score = nullptr;
+  decltype(&zvec_doc_get_field_value_basic) doc_get_field_basic = nullptr;
+  decltype(&zvec_doc_get_field_value_pointer) doc_get_field_pointer = nullptr;
+  decltype(&zvec_doc_is_field_null) doc_is_field_null = nullptr;
+  decltype(&zvec_doc_has_field) doc_has_field = nullptr;
+  decltype(&zvec_docs_free) docs_free = nullptr;
+
+  decltype(&zvec_collection_upsert) collection_upsert = nullptr;
+
+  decltype(&zvec_vector_query_create) vector_query_create = nullptr;
+  decltype(&zvec_vector_query_destroy) vector_query_destroy = nullptr;
+  decltype(&zvec_vector_query_set_field_name) vector_query_set_field = nullptr;
+  decltype(&zvec_vector_query_set_query_vector) vector_query_set_vector =
+      nullptr;
+  decltype(&zvec_vector_query_set_topk) vector_query_set_topk = nullptr;
+  decltype(&zvec_vector_query_set_filter) vector_query_set_filter = nullptr;
+  decltype(&zvec_vector_query_set_output_fields) vector_query_set_output_fields =
+      nullptr;
+  decltype(&zvec_vector_query_set_include_vector)
+  vector_query_set_include_vector = nullptr;
+  decltype(&zvec_collection_query) collection_query = nullptr;
+
+  decltype(&zvec_fts_create) fts_create = nullptr;
+  decltype(&zvec_fts_destroy) fts_destroy = nullptr;
+  decltype(&zvec_fts_set_match_string) fts_set_match_string = nullptr;
+  decltype(&zvec_query_params_fts_create) fts_params_create = nullptr;
+  decltype(&zvec_query_params_fts_destroy) fts_params_destroy = nullptr;
+  decltype(&zvec_sub_query_create) sub_query_create = nullptr;
+  decltype(&zvec_sub_query_destroy) sub_query_destroy = nullptr;
+  decltype(&zvec_sub_query_set_field_name) sub_query_set_field = nullptr;
+  decltype(&zvec_sub_query_set_fts_params) sub_query_set_fts_params = nullptr;
+  decltype(&zvec_sub_query_set_fts) sub_query_set_fts = nullptr;
+  decltype(&zvec_sub_query_set_num_candidates) sub_query_set_candidates =
+      nullptr;
+  decltype(&zvec_multi_query_create) multi_query_create = nullptr;
+  decltype(&zvec_multi_query_destroy) multi_query_destroy = nullptr;
+  decltype(&zvec_multi_query_add_sub_query) multi_query_add_sub_query = nullptr;
+  decltype(&zvec_multi_query_set_topk) multi_query_set_topk = nullptr;
+  decltype(&zvec_multi_query_set_filter) multi_query_set_filter = nullptr;
+  decltype(&zvec_multi_query_set_output_fields) multi_query_set_output_fields =
+      nullptr;
+  decltype(&zvec_multi_query_set_include_vector) multi_query_set_include_vector =
+      nullptr;
+  decltype(&zvec_multi_query_set_rerank_rrf) multi_query_set_rerank_rrf =
+      nullptr;
+  decltype(&zvec_collection_multi_query) collection_multi_query = nullptr;
+
+  decltype(&zvec_collection_fetch) collection_fetch = nullptr;
+};
+
+Api g_api;
+void* g_library = nullptr;
+std::mutex g_load_mutex;
+thread_local std::string g_last_error;
+
+void set_error(const std::string& message) { g_last_error = message; }
+
+int32_t fail(int32_t status, const std::string& message) {
+  set_error(message);
+  return status;
+}
+
+std::string lower_ascii(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+    return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  });
+  return value;
+}
+
+// 取 zvec 最后一次错误的文本；取完清掉，避免下一次失败读到旧的。
+std::string take_zvec_error() {
+  if (g_api.get_last_error == nullptr) return std::string();
+  char* message = nullptr;
+  if (g_api.get_last_error(&message) != ZVEC_OK || message == nullptr) {
+    return std::string();
+  }
+  std::string text(message);
+  if (g_api.free != nullptr) g_api.free(message);
+  if (g_api.clear_error != nullptr) g_api.clear_error();
+  return text;
+}
+
+// 把 zvec 的错误码与错误文本转成桥接层的状态码，并写进线程本地的错误文本。
+int32_t fail_from_zvec(const std::string& context, zvec_error_code_t code) {
+  const std::string detail = take_zvec_error();
+  const bool locked = lower_ascii(detail).find("lock") != std::string::npos;
+  int32_t status = ZB_ERROR;
+  if (locked) {
+    status = ZB_LOCKED;
+  } else if (code == ZVEC_ERROR_INVALID_ARGUMENT) {
+    status = ZB_INVALID_ARGUMENT;
+  }
+  std::string message = context;
+  if (!detail.empty()) message.append(": ").append(detail);
+  return fail(status, message);
+}
+
+// JSON 结果用 zvec 的分配器分配，Dart 侧统一用 zb_string_free 释放。
+char* copy_to_native(const std::string& value) {
+  if (g_api.malloc == nullptr) return nullptr;
+  char* buffer = static_cast<char*>(g_api.malloc(value.size() + 1));
+  if (buffer == nullptr) return nullptr;
+  std::memcpy(buffer, value.c_str(), value.size() + 1);
+  return buffer;
+}
+
+void* lookup_symbol(void* library, const char* name) {
+#if defined(_WIN32)
+  return reinterpret_cast<void*>(
+      GetProcAddress(static_cast<HMODULE>(library), name));
+#else
+  return dlsym(library, name);
+#endif
+}
+
+void* open_library(const char* path, std::string* error) {
+#if defined(_WIN32)
+  const char* name =
+      (path != nullptr && path[0] != '\0') ? path : "zvec_c_api.dll";
+  HMODULE handle = LoadLibraryA(name);
+  if (handle == nullptr) {
+    *error = "cannot load zvec C API library (windows error " +
+             std::to_string(GetLastError()) + "): " + name;
+    return nullptr;
+  }
+  return handle;
+#else
+  const char* name =
+      (path != nullptr && path[0] != '\0') ? path : "libzvec_c_api.so";
+  void* handle = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+  if (handle == nullptr) {
+    const char* detail = dlerror();
+    *error = std::string("cannot load zvec C API library: ") +
+             (detail != nullptr ? detail : name);
+    return nullptr;
+  }
+  return handle;
+#endif
+}
+
+void close_library(void* library) {
+#if defined(_WIN32)
+  FreeLibrary(static_cast<HMODULE>(library));
+#else
+  dlclose(library);
+#endif
+}
+
+// 解析全部符号；漏掉任何一个就把库关掉，避免半可用的状态。
+bool load_api(void* library, std::string* missing) {
+#define ZB_RESOLVE(field, symbol)                        \
+  do {                                                   \
+    g_api.field = reinterpret_cast<decltype(g_api.field)>( \
+        lookup_symbol(library, symbol));                 \
+    if (g_api.field == nullptr) {                        \
+      if (!missing->empty()) missing->append(", ");      \
+      missing->append(symbol);                           \
+    }                                                    \
+  } while (0)
+
+  ZB_RESOLVE(get_version, "zvec_get_version");
+  ZB_RESOLVE(check_version, "zvec_check_version");
+  ZB_RESOLVE(get_last_error, "zvec_get_last_error");
+  ZB_RESOLVE(clear_error, "zvec_clear_error");
+  ZB_RESOLVE(free, "zvec_free");
+  ZB_RESOLVE(malloc, "zvec_malloc");
+  ZB_RESOLVE(is_initialized, "zvec_is_initialized");
+  ZB_RESOLVE(initialize, "zvec_initialize");
+  ZB_RESOLVE(shutdown, "zvec_shutdown");
+  ZB_RESOLVE(config_data_create, "zvec_config_data_create");
+  ZB_RESOLVE(config_data_destroy, "zvec_config_data_destroy");
+  ZB_RESOLVE(config_set_memory_limit, "zvec_config_data_set_memory_limit");
+  ZB_RESOLVE(config_set_query_threads,
+             "zvec_config_data_set_query_thread_count");
+  ZB_RESOLVE(config_set_optimize_threads,
+             "zvec_config_data_set_optimize_thread_count");
+  ZB_RESOLVE(config_set_log_config, "zvec_config_data_set_log_config");
+  ZB_RESOLVE(log_create_file, "zvec_config_log_create_file");
+  ZB_RESOLVE(log_destroy, "zvec_config_log_destroy");
+
+  ZB_RESOLVE(index_params_create, "zvec_index_params_create");
+  ZB_RESOLVE(index_params_destroy, "zvec_index_params_destroy");
+  ZB_RESOLVE(index_params_set_metric, "zvec_index_params_set_metric_type");
+  ZB_RESOLVE(index_params_set_fts, "zvec_index_params_set_fts_params");
+  ZB_RESOLVE(field_schema_create, "zvec_field_schema_create");
+  ZB_RESOLVE(field_schema_destroy, "zvec_field_schema_destroy");
+  ZB_RESOLVE(field_schema_set_index_params,
+             "zvec_field_schema_set_index_params");
+  ZB_RESOLVE(field_schema_get_data_type, "zvec_field_schema_get_data_type");
+  ZB_RESOLVE(collection_schema_create, "zvec_collection_schema_create");
+  ZB_RESOLVE(collection_schema_destroy, "zvec_collection_schema_destroy");
+  ZB_RESOLVE(collection_schema_add_field, "zvec_collection_schema_add_field");
+  ZB_RESOLVE(collection_schema_validate, "zvec_collection_schema_validate");
+  ZB_RESOLVE(collection_schema_field_names,
+             "zvec_collection_schema_get_all_field_names");
+  ZB_RESOLVE(collection_schema_get_field, "zvec_collection_schema_get_field");
+  ZB_RESOLVE(free_string, "zvec_free_string");
+  ZB_RESOLVE(string_c_str, "zvec_string_c_str");
+
+  ZB_RESOLVE(collection_create_and_open, "zvec_collection_create_and_open");
+  ZB_RESOLVE(collection_open, "zvec_collection_open");
+  ZB_RESOLVE(collection_close, "zvec_collection_close");
+  ZB_RESOLVE(collection_flush, "zvec_collection_flush");
+  ZB_RESOLVE(collection_optimize, "zvec_collection_optimize");
+  ZB_RESOLVE(collection_get_stats, "zvec_collection_get_stats");
+  ZB_RESOLVE(collection_stats_destroy, "zvec_collection_stats_destroy");
+  ZB_RESOLVE(collection_stats_doc_count, "zvec_collection_stats_get_doc_count");
+  ZB_RESOLVE(collection_delete_by_filter, "zvec_collection_delete_by_filter");
+  ZB_RESOLVE(collection_get_schema, "zvec_collection_get_schema");
+
+  ZB_RESOLVE(doc_create, "zvec_doc_create");
+  ZB_RESOLVE(doc_destroy, "zvec_doc_destroy");
+  ZB_RESOLVE(doc_set_pk, "zvec_doc_set_pk");
+  ZB_RESOLVE(doc_add_field, "zvec_doc_add_field_by_value");
+  ZB_RESOLVE(doc_set_field_null, "zvec_doc_set_field_null");
+  ZB_RESOLVE(doc_get_pk, "zvec_doc_get_pk_pointer");
+  ZB_RESOLVE(doc_get_score, "zvec_doc_get_score");
+  ZB_RESOLVE(doc_get_field_basic, "zvec_doc_get_field_value_basic");
+  ZB_RESOLVE(doc_get_field_pointer, "zvec_doc_get_field_value_pointer");
+  ZB_RESOLVE(doc_is_field_null, "zvec_doc_is_field_null");
+  ZB_RESOLVE(doc_has_field, "zvec_doc_has_field");
+  ZB_RESOLVE(docs_free, "zvec_docs_free");
+  ZB_RESOLVE(collection_upsert, "zvec_collection_upsert");
+
+  ZB_RESOLVE(vector_query_create, "zvec_vector_query_create");
+  ZB_RESOLVE(vector_query_destroy, "zvec_vector_query_destroy");
+  ZB_RESOLVE(vector_query_set_field, "zvec_vector_query_set_field_name");
+  ZB_RESOLVE(vector_query_set_vector, "zvec_vector_query_set_query_vector");
+  ZB_RESOLVE(vector_query_set_topk, "zvec_vector_query_set_topk");
+  ZB_RESOLVE(vector_query_set_filter, "zvec_vector_query_set_filter");
+  ZB_RESOLVE(vector_query_set_output_fields,
+             "zvec_vector_query_set_output_fields");
+  ZB_RESOLVE(vector_query_set_include_vector,
+             "zvec_vector_query_set_include_vector");
+  ZB_RESOLVE(collection_query, "zvec_collection_query");
+
+  ZB_RESOLVE(fts_create, "zvec_fts_create");
+  ZB_RESOLVE(fts_destroy, "zvec_fts_destroy");
+  ZB_RESOLVE(fts_set_match_string, "zvec_fts_set_match_string");
+  ZB_RESOLVE(fts_params_create, "zvec_query_params_fts_create");
+  ZB_RESOLVE(fts_params_destroy, "zvec_query_params_fts_destroy");
+  ZB_RESOLVE(sub_query_create, "zvec_sub_query_create");
+  ZB_RESOLVE(sub_query_destroy, "zvec_sub_query_destroy");
+  ZB_RESOLVE(sub_query_set_field, "zvec_sub_query_set_field_name");
+  ZB_RESOLVE(sub_query_set_fts_params, "zvec_sub_query_set_fts_params");
+  ZB_RESOLVE(sub_query_set_fts, "zvec_sub_query_set_fts");
+  ZB_RESOLVE(sub_query_set_candidates, "zvec_sub_query_set_num_candidates");
+  ZB_RESOLVE(multi_query_create, "zvec_multi_query_create");
+  ZB_RESOLVE(multi_query_destroy, "zvec_multi_query_destroy");
+  ZB_RESOLVE(multi_query_add_sub_query, "zvec_multi_query_add_sub_query");
+  ZB_RESOLVE(multi_query_set_topk, "zvec_multi_query_set_topk");
+  ZB_RESOLVE(multi_query_set_filter, "zvec_multi_query_set_filter");
+  ZB_RESOLVE(multi_query_set_output_fields,
+             "zvec_multi_query_set_output_fields");
+  ZB_RESOLVE(multi_query_set_include_vector,
+             "zvec_multi_query_set_include_vector");
+  ZB_RESOLVE(multi_query_set_rerank_rrf, "zvec_multi_query_set_rerank_rrf");
+  ZB_RESOLVE(collection_multi_query, "zvec_collection_multi_query");
+
+  ZB_RESOLVE(collection_fetch, "zvec_collection_fetch");
+
+#undef ZB_RESOLVE
+  return missing->empty();
+}
+
+int32_t require_loaded() {
+  if (g_library == nullptr) {
+    return fail(ZB_NOT_AVAILABLE, "zvec library is not loaded");
+  }
+  return ZB_OK;
+}
+
+zvec_data_type_t to_zvec_type(int32_t type) {
+  switch (type) {
+    case ZB_FIELD_STRING:
+      return ZVEC_DATA_TYPE_STRING;
+    case ZB_FIELD_INT64:
+      return ZVEC_DATA_TYPE_INT64;
+    case ZB_FIELD_DOUBLE:
+      return ZVEC_DATA_TYPE_DOUBLE;
+    case ZB_FIELD_VECTOR:
+      return ZVEC_DATA_TYPE_VECTOR_FP32;
+    default:
+      return ZVEC_DATA_TYPE_UNDEFINED;
+  }
+}
+
+zvec_metric_type_t to_zvec_metric(int32_t metric) {
+  switch (metric) {
+    case ZB_METRIC_L2:
+      return ZVEC_METRIC_TYPE_L2;
+    case ZB_METRIC_INNER_PRODUCT:
+      return ZVEC_METRIC_TYPE_IP;
+    default:
+      return ZVEC_METRIC_TYPE_COSINE;
+  }
+}
+
+// 把桥接层的字段定义翻译成 zvec 的 field schema，并挂上对应的索引参数。
+int32_t make_field_schema(const zb_field_spec& spec,
+                          zvec_field_schema_t** out_field) {
+  const zvec_data_type_t data_type = to_zvec_type(spec.type);
+  if (data_type == ZVEC_DATA_TYPE_UNDEFINED) {
+    return fail(ZB_INVALID_ARGUMENT, "unknown field type");
+  }
+  const uint32_t dimension =
+      spec.type == ZB_FIELD_VECTOR ? static_cast<uint32_t>(spec.dimension) : 0;
+  zvec_field_schema_t* field = g_api.field_schema_create(
+      spec.name, data_type, spec.nullable != 0, dimension);
+  if (field == nullptr) {
+    return fail_from_zvec("cannot create field schema", ZVEC_ERROR_UNKNOWN);
+  }
+
+  zvec_index_params_t* params = nullptr;
+  zvec_error_code_t code = ZVEC_OK;
+  switch (spec.index_kind) {
+    case ZB_INDEX_FTS:
+      params = g_api.index_params_create(ZVEC_INDEX_TYPE_FTS);
+      if (params != nullptr) {
+        code = g_api.index_params_set_fts(
+            params, spec.tokenizer != nullptr ? spec.tokenizer : "jieba",
+            nullptr, nullptr);
+      }
+      break;
+    case ZB_INDEX_INVERT:
+      params = g_api.index_params_create(ZVEC_INDEX_TYPE_INVERT);
+      break;
+    case ZB_INDEX_FLAT:
+      params = g_api.index_params_create(ZVEC_INDEX_TYPE_FLAT);
+      if (params != nullptr) {
+        code = g_api.index_params_set_metric(params,
+                                             to_zvec_metric(spec.metric));
+      }
+      break;
+    default:
+      break;
+  }
+
+  if (spec.index_kind != ZB_INDEX_NONE) {
+    if (params == nullptr) {
+      g_api.field_schema_destroy(field);
+      return fail_from_zvec("cannot create index params", ZVEC_ERROR_UNKNOWN);
+    }
+    if (code != ZVEC_OK) {
+      g_api.index_params_destroy(params);
+      g_api.field_schema_destroy(field);
+      return fail_from_zvec("cannot configure index params", code);
+    }
+    code = g_api.field_schema_set_index_params(field, params);
+    g_api.index_params_destroy(params);
+    if (code != ZVEC_OK) {
+      g_api.field_schema_destroy(field);
+      return fail_from_zvec("cannot set index params", code);
+    }
+  }
+  *out_field = field;
+  return ZB_OK;
+}
+
+// 用字段类型表把 schema 读回内存；打开已有 collection 时用它决定取值函数。
+bool read_field_types(zvec_collection_t* collection,
+                      std::map<std::string, zvec_data_type_t>* out) {
+  zvec_collection_schema_t* schema = nullptr;
+  if (g_api.collection_get_schema(collection, &schema) != ZVEC_OK ||
+      schema == nullptr) {
+    return false;
+  }
+  const char** names = nullptr;
+  size_t count = 0;
+  bool ok = false;
+  if (g_api.collection_schema_field_names(schema, &names, &count) == ZVEC_OK) {
+    for (size_t i = 0; i < count; ++i) {
+      const char* name = names != nullptr ? names[i] : nullptr;
+      if (name == nullptr) continue;
+      zvec_field_schema_t* field =
+          g_api.collection_schema_get_field(schema, name);
+      if (field == nullptr) continue;
+      (*out)[name] = g_api.field_schema_get_data_type(field);
+    }
+    ok = true;
+    if (names != nullptr && g_api.free != nullptr) {
+      g_api.free(const_cast<void*>(reinterpret_cast<const void*>(names)));
+    }
+  }
+  g_api.collection_schema_destroy(schema);
+  return ok;
+}
+
+void append_json_string(std::string* out, const char* value) {
+  out->push_back('"');
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(value);
+       p != nullptr && *p != '\0'; ++p) {
+    switch (*p) {
+      case '"':
+        out->append("\\\"");
+        break;
+      case '\\':
+        out->append("\\\\");
+        break;
+      case '\b':
+        out->append("\\b");
+        break;
+      case '\f':
+        out->append("\\f");
+        break;
+      case '\n':
+        out->append("\\n");
+        break;
+      case '\r':
+        out->append("\\r");
+        break;
+      case '\t':
+        out->append("\\t");
+        break;
+      default:
+        if (*p < 0x20) {
+          char buffer[8];
+          std::snprintf(buffer, sizeof(buffer), "\\u%04x", *p);
+          out->append(buffer);
+        } else {
+          out->push_back(static_cast<char>(*p));
+        }
+        break;
+    }
+  }
+  out->push_back('"');
+}
+
+std::string format_double(double value) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%.9g", value);
+  return std::string(buffer);
+}
+
+// 把一条文档的字段写进 JSON 对象；类型按打开时读到的字段类型表决定。
+void append_fields_json(std::string* out, const zvec_doc_t* doc,
+                        const std::vector<const char*>& output_fields,
+                        const std::map<std::string, zvec_data_type_t>& types) {
+  out->push_back('{');
+  bool first = true;
+  for (const char* name : output_fields) {
+    if (name == nullptr) continue;
+    const auto type_it = types.find(name);
+    if (type_it == types.end()) continue;
+    const zvec_data_type_t type = type_it->second;
+    if (!g_api.doc_has_field(doc, name)) continue;
+    if (!first) out->push_back(',');
+    first = false;
+    append_json_string(out, name);
+    out->push_back(':');
+    if (g_api.doc_is_field_null(doc, name)) {
+      out->append("null");
+      continue;
+    }
+    switch (type) {
+      case ZVEC_DATA_TYPE_STRING: {
+        const void* value = nullptr;
+        size_t size = 0;
+        if (g_api.doc_get_field_pointer(doc, name, type, &value, &size) ==
+                ZVEC_OK &&
+            value != nullptr) {
+          append_json_string(out, static_cast<const char*>(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_BOOL: {
+        bool value = false;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(value ? "true" : "false");
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_INT32: {
+        int32_t value = 0;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(std::to_string(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_UINT32: {
+        uint32_t value = 0;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(std::to_string(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_INT64: {
+        int64_t value = 0;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(std::to_string(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_UINT64: {
+        uint64_t value = 0;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(std::to_string(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_FLOAT: {
+        float value = 0;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(format_double(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      case ZVEC_DATA_TYPE_DOUBLE: {
+        double value = 0;
+        if (g_api.doc_get_field_basic(doc, name, type, &value, sizeof(value)) ==
+            ZVEC_OK) {
+          out->append(format_double(value));
+        } else {
+          out->append("null");
+        }
+        break;
+      }
+      default:
+        out->append("null");
+        break;
+    }
+  }
+  out->push_back('}');
+}
+
+std::string docs_to_json(zvec_doc_t** docs, size_t count,
+                         const std::vector<const char*>& output_fields,
+                         const std::map<std::string, zvec_data_type_t>& types) {
+  std::string out;
+  out.reserve(count * 256 + 2);
+  out.push_back('[');
+  for (size_t i = 0; i < count; ++i) {
+    if (i > 0) out.push_back(',');
+    const zvec_doc_t* doc = docs[i];
+    out.append("{\"pk\":");
+    const char* pk = g_api.doc_get_pk(doc);
+    if (pk != nullptr) {
+      append_json_string(&out, pk);
+    } else {
+      out.append("null");
+    }
+    out.append(",\"score\":");
+    out.append(format_double(g_api.doc_get_score(doc)));
+    out.append(",\"fields\":");
+    append_fields_json(&out, doc, output_fields, types);
+    out.push_back('}');
+  }
+  out.push_back(']');
+  return out;
+}
+
+void collect_output_fields(const char* const* fields, size_t count,
+                           std::vector<const char*>* out) {
+  out->clear();
+  for (size_t i = 0; i < count; ++i) {
+    if (fields[i] != nullptr) out->push_back(fields[i]);
+  }
+}
+
+int32_t finish_json(const std::string& json, char** out_json) {
+  if (out_json == nullptr) return ZB_OK;
+  char* copy = copy_to_native(json);
+  if (copy == nullptr) {
+    return fail(ZB_ERROR, "cannot allocate result buffer");
+  }
+  *out_json = copy;
+  return ZB_OK;
+}
+
+}  // namespace
+
+extern "C" {
+
+int32_t ZB_CALL zb_abi_version(void) { return ZB_ABI_VERSION; }
+
+int32_t ZB_CALL zb_load(const char* library_path) {
+  std::lock_guard<std::mutex> lock(g_load_mutex);
+  if (g_library != nullptr) return ZB_OK;
+
+  std::string error;
+  void* library = open_library(library_path, &error);
+  if (library == nullptr) return fail(ZB_ERROR, error);
+
+  std::string missing;
+  if (!load_api(library, &missing)) {
+    close_library(library);
+    return fail(ZB_INCOMPATIBLE, "zvec C API is missing symbols: " + missing);
+  }
+  if (!g_api.check_version(0, 9, 0)) {
+    const std::string version =
+        g_api.get_version != nullptr ? g_api.get_version() : std::string();
+    close_library(library);
+    return fail(ZB_INCOMPATIBLE,
+                "zvec 0.9.0 or newer is required, loaded: " + version);
+  }
+  g_library = library;
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_is_loaded(void) { return g_library != nullptr ? 1 : 0; }
+
+const char* ZB_CALL zb_zvec_version(void) {
+  if (g_api.get_version == nullptr) return "";
+  const char* version = g_api.get_version();
+  return version != nullptr ? version : "";
+}
+
+int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
+                              uint32_t query_threads,
+                              uint32_t optimize_threads,
+                              const char* log_directory, int32_t log_file_mb,
+                              int32_t overdue_days) {
+  if (g_library == nullptr) {
+    return fail(ZB_NOT_AVAILABLE, "zvec library is not loaded");
+  }
+  if (g_api.is_initialized()) return ZB_OK;
+
+  zvec_config_data_t* config = g_api.config_data_create();
+  if (config == nullptr) {
+    return fail_from_zvec("cannot create config", ZVEC_ERROR_UNKNOWN);
+  }
+
+  int32_t status = ZB_OK;
+  zvec_log_config_t* log_config = nullptr;
+  do {
+    if (memory_limit_bytes > 0) {
+      const zvec_error_code_t code = g_api.config_set_memory_limit(
+          config, static_cast<uint64_t>(memory_limit_bytes));
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot set memory limit", code);
+        break;
+      }
+    }
+    if (query_threads > 0) {
+      const zvec_error_code_t code =
+          g_api.config_set_query_threads(config, query_threads);
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot set query threads", code);
+        break;
+      }
+    }
+    if (optimize_threads > 0) {
+      const zvec_error_code_t code =
+          g_api.config_set_optimize_threads(config, optimize_threads);
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot set optimize threads", code);
+        break;
+      }
+    }
+    if (log_directory != nullptr && log_directory[0] != '\0') {
+      log_config = g_api.log_create_file(
+          ZVEC_LOG_LEVEL_WARN, log_directory, "zvec",
+          static_cast<uint32_t>(log_file_mb > 0 ? log_file_mb : 129),
+          static_cast<uint32_t>(overdue_days > 0 ? overdue_days : 7));
+      if (log_config == nullptr) {
+        status =
+            fail_from_zvec("cannot create file log config", ZVEC_ERROR_UNKNOWN);
+        break;
+      }
+      const zvec_error_code_t code =
+          g_api.config_set_log_config(config, log_config);
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot set log config", code);
+        break;
+      }
+    }
+    const zvec_error_code_t code = g_api.initialize(config);
+    if (code != ZVEC_OK && !g_api.is_initialized()) {
+      status = fail_from_zvec("cannot initialize zvec engine", code);
+    }
+  } while (false);
+
+  if (log_config != nullptr) g_api.log_destroy(log_config);
+  g_api.config_data_destroy(config);
+  return status;
+}
+
+int32_t ZB_CALL zb_is_initialized(void) {
+  if (g_api.is_initialized == nullptr) return 0;
+  return g_api.is_initialized() ? 1 : 0;
+}
+
+int32_t ZB_CALL zb_shutdown(void) {
+  if (g_library == nullptr) return ZB_OK;
+  const zvec_error_code_t code = g_api.shutdown();
+  if (code != ZVEC_OK) return fail_from_zvec("cannot shutdown zvec", code);
+  return ZB_OK;
+}
+
+const char* ZB_CALL zb_last_error(void) { return g_last_error.c_str(); }
+
+void ZB_CALL zb_string_free(char* value) {
+  if (value != nullptr && g_api.free != nullptr) g_api.free(value);
+}
+
+int32_t ZB_CALL zb_collection_create(const char* path, const zb_schema* schema,
+                                     zb_index** out_index) {
+  if (out_index == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "index out is null");
+  }
+  *out_index = nullptr;
+  if (g_library == nullptr) {
+    return fail(ZB_NOT_AVAILABLE, "zvec library is not loaded");
+  }
+  if (path == nullptr || schema == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "path or schema is null");
+  }
+
+  zvec_collection_schema_t* collection_schema = g_api.collection_schema_create(
+      schema->collection_name != nullptr ? schema->collection_name
+                                         : "zhixin_vector_index");
+  if (collection_schema == nullptr) {
+    return fail_from_zvec("cannot create collection schema",
+                          ZVEC_ERROR_UNKNOWN);
+  }
+
+  int32_t status = ZB_OK;
+  do {
+    for (size_t i = 0; i < schema->field_count; ++i) {
+      const zb_field_spec& spec = schema->fields[i];
+      if (spec.name == nullptr) continue;
+      zvec_field_schema_t* field = nullptr;
+      status = make_field_schema(spec, &field);
+      if (status != ZB_OK) break;
+      const zvec_error_code_t code =
+          g_api.collection_schema_add_field(collection_schema, field);
+      g_api.field_schema_destroy(field);
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot add field schema", code);
+        break;
+      }
+    }
+    if (status != ZB_OK) break;
+
+    zvec_string_t* error_message = nullptr;
+    const zvec_error_code_t code =
+        g_api.collection_schema_validate(collection_schema, &error_message);
+    if (code != ZVEC_OK) {
+      std::string detail;
+      if (error_message != nullptr) {
+        const char* text = g_api.string_c_str(error_message);
+        if (text != nullptr) detail = text;
+        g_api.free_string(error_message);
+      }
+      std::string message = "collection schema is invalid";
+      if (!detail.empty()) message.append(": ").append(detail);
+      status = fail(ZB_INVALID_ARGUMENT, message);
+      break;
+    }
+
+    zvec_collection_t* collection = nullptr;
+    const zvec_error_code_t open_code = g_api.collection_create_and_open(
+        path, collection_schema, nullptr, &collection);
+    if (open_code != ZVEC_OK || collection == nullptr) {
+      status = fail_from_zvec("cannot create collection", open_code);
+      break;
+    }
+
+    zb_index* index = new zb_index();
+    index->collection = collection;
+    if (!read_field_types(collection, &index->field_types)) {
+      g_api.collection_close(collection);
+      delete index;
+      status = fail(ZB_ERROR, "cannot read collection field types");
+      break;
+    }
+    *out_index = index;
+  } while (false);
+
+  g_api.collection_schema_destroy(collection_schema);
+  return status;
+}
+
+int32_t ZB_CALL zb_collection_open(const char* path, zb_index** out_index) {
+  if (out_index == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "index out is null");
+  }
+  *out_index = nullptr;
+  if (g_library == nullptr) {
+    return fail(ZB_NOT_AVAILABLE, "zvec library is not loaded");
+  }
+  if (path == nullptr) return fail(ZB_INVALID_ARGUMENT, "path is null");
+
+  zvec_collection_t* collection = nullptr;
+  const zvec_error_code_t code =
+      g_api.collection_open(path, nullptr, &collection);
+  if (code != ZVEC_OK || collection == nullptr) {
+    return fail_from_zvec("cannot open collection", code);
+  }
+
+  zb_index* index = new zb_index();
+  index->collection = collection;
+  if (!read_field_types(collection, &index->field_types)) {
+    g_api.collection_close(collection);
+    delete index;
+    return fail(ZB_ERROR, "cannot read collection field types");
+  }
+  *out_index = index;
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_collection_close(zb_index* index) {
+  if (index == nullptr) return ZB_OK;
+  int32_t status = ZB_OK;
+  if (index->collection != nullptr) {
+    const zvec_error_code_t code = g_api.collection_close(index->collection);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot close collection", code);
+    }
+    index->collection = nullptr;
+  }
+  delete index;
+  return status;
+}
+
+int32_t ZB_CALL zb_collection_flush(zb_index* index) {
+  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  const zvec_error_code_t code = g_api.collection_flush(index->collection);
+  if (code != ZVEC_OK) return fail_from_zvec("cannot flush collection", code);
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_collection_optimize(zb_index* index) {
+  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  const zvec_error_code_t code = g_api.collection_optimize(index->collection);
+  if (code != ZVEC_OK) return fail_from_zvec("cannot optimize collection", code);
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_collection_doc_count(zb_index* index, uint64_t* out_count) {
+  if (index == nullptr || out_count == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "index or count out is null");
+  }
+  zvec_collection_stats_t* stats = nullptr;
+  const zvec_error_code_t code =
+      g_api.collection_get_stats(index->collection, &stats);
+  if (code != ZVEC_OK || stats == nullptr) {
+    return fail_from_zvec("cannot read collection stats", code);
+  }
+  *out_count = g_api.collection_stats_doc_count(stats);
+  g_api.collection_stats_destroy(stats);
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_collection_upsert(zb_index* index, const zb_doc* docs,
+                                     size_t doc_count,
+                                     uint64_t* out_error_count,
+                                     char** error_messages) {
+  if (out_error_count != nullptr) *out_error_count = 0;
+  if (error_messages != nullptr) *error_messages = nullptr;
+  if (index == nullptr || docs == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "index or docs is null");
+  }
+  if (doc_count == 0) return ZB_OK;
+
+  std::vector<zvec_doc_t*> created;
+  std::vector<const zvec_doc_t*> handles;
+  created.reserve(doc_count);
+  handles.reserve(doc_count);
+  int32_t status = ZB_OK;
+  std::string build_error;
+
+  for (size_t i = 0; i < doc_count && status == ZB_OK; ++i) {
+    const zb_doc& source = docs[i];
+    zvec_doc_t* doc = g_api.doc_create();
+    if (doc == nullptr) {
+      build_error = "cannot create document";
+      status = ZB_ERROR;
+      break;
+    }
+    created.push_back(doc);
+    handles.push_back(doc);
+    if (source.pk != nullptr) g_api.doc_set_pk(doc, source.pk);
+    for (size_t f = 0; f < source.field_count; ++f) {
+      const zb_field& field = source.fields[f];
+      if (field.name == nullptr) continue;
+      if (field.is_null != 0) {
+        const zvec_error_code_t code = g_api.doc_set_field_null(doc, field.name);
+        if (code != ZVEC_OK) {
+          build_error = std::string("cannot set null field ") + field.name;
+          status = ZB_INVALID_ARGUMENT;
+          break;
+        }
+        continue;
+      }
+      const zvec_data_type_t type = to_zvec_type(field.type);
+      if (type == ZVEC_DATA_TYPE_UNDEFINED) {
+        build_error = std::string("unknown field type for ") + field.name;
+        status = ZB_INVALID_ARGUMENT;
+        break;
+      }
+      const void* value = nullptr;
+      int64_t int_value = field.i64;
+      double double_value = field.f64;
+      size_t size = 0;
+      switch (field.type) {
+        case ZB_FIELD_STRING:
+          // 字符串按“含结尾 NUL”的长度交给引擎：zvec 按 value_size 原样拷贝，
+          // 少算一个字节会把最后一个多字节字符截断，全文索引随后报 UTF-8 错误。
+          value = field.str;
+          size = field.str_len + 1;
+          break;
+        case ZB_FIELD_INT64:
+          value = &int_value;
+          size = sizeof(int_value);
+          break;
+        case ZB_FIELD_DOUBLE:
+          value = &double_value;
+          size = sizeof(double_value);
+          break;
+        case ZB_FIELD_VECTOR:
+          value = field.str;
+          size = field.str_len;
+          break;
+        default:
+          break;
+      }
+      if (value == nullptr) {
+        build_error = std::string("missing value for ") + field.name;
+        status = ZB_INVALID_ARGUMENT;
+        break;
+      }
+      const zvec_error_code_t code =
+          g_api.doc_add_field(doc, field.name, type, value, size);
+      if (code != ZVEC_OK) {
+        build_error = std::string("cannot add field ") + field.name;
+        status = ZB_INVALID_ARGUMENT;
+        break;
+      }
+    }
+  }
+
+  if (status != ZB_OK) {
+    for (zvec_doc_t* doc : created) g_api.doc_destroy(doc);
+    return fail(status, build_error);
+  }
+
+  size_t success_count = 0;
+  size_t error_count = 0;
+  const zvec_error_code_t code =
+      g_api.collection_upsert(index->collection, handles.data(), handles.size(),
+                              &success_count, &error_count);
+  for (zvec_doc_t* doc : created) g_api.doc_destroy(doc);
+  if (code != ZVEC_OK) {
+    return fail_from_zvec("cannot upsert documents", code);
+  }
+  if (out_error_count != nullptr) {
+    *out_error_count = static_cast<uint64_t>(error_count);
+  }
+  if (error_count > 0 && error_messages != nullptr) {
+    const std::string detail =
+        std::to_string(error_count) + " document(s) were not written";
+    *error_messages = copy_to_native(detail);
+  }
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_collection_delete_by_filter(zb_index* index,
+                                               const char* filter) {
+  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (filter == nullptr || filter[0] == '\0') {
+    return fail(ZB_INVALID_ARGUMENT, "filter is empty");
+  }
+  const zvec_error_code_t code =
+      g_api.collection_delete_by_filter(index->collection, filter);
+  if (code != ZVEC_OK) {
+    return fail_from_zvec("cannot delete by filter", code);
+  }
+  return ZB_OK;
+}
+
+int32_t ZB_CALL zb_collection_search_vector(
+    zb_index* index, const char* field, const float* vector, size_t dimension,
+    int32_t topk, const char* filter, const char* const* output_fields,
+    size_t output_field_count, char** out_json) {
+  if (out_json != nullptr) *out_json = nullptr;
+  if (index == nullptr || field == nullptr || vector == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "index, field or vector is null");
+  }
+  if (dimension == 0 || topk <= 0) {
+    return fail(ZB_INVALID_ARGUMENT, "dimension or topk is invalid");
+  }
+
+  zvec_vector_query_t* query = g_api.vector_query_create();
+  if (query == nullptr) {
+    return fail_from_zvec("cannot create vector query", ZVEC_ERROR_UNKNOWN);
+  }
+
+  int32_t status = ZB_OK;
+  zvec_doc_t** docs = nullptr;
+  size_t count = 0;
+  std::vector<const char*> fields;
+  collect_output_fields(output_fields, output_field_count, &fields);
+
+  do {
+    zvec_error_code_t code = g_api.vector_query_set_field(query, field);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot set query field", code);
+      break;
+    }
+    code = g_api.vector_query_set_vector(query, vector,
+                                         dimension * sizeof(float));
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot set query vector", code);
+      break;
+    }
+    code = g_api.vector_query_set_topk(query, topk);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot set topk", code);
+      break;
+    }
+    if (filter != nullptr && filter[0] != '\0') {
+      code = g_api.vector_query_set_filter(query, filter);
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot set filter", code);
+        break;
+      }
+    }
+    if (!fields.empty()) {
+      code = g_api.vector_query_set_output_fields(
+          query, const_cast<const char**>(fields.data()), fields.size());
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot set output fields", code);
+        break;
+      }
+    }
+    code = g_api.vector_query_set_include_vector(query, false);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot disable vector output", code);
+      break;
+    }
+    code = g_api.collection_query(index->collection, query, &docs, &count);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("vector query failed", code);
+      break;
+    }
+    status = finish_json(docs_to_json(docs, count, fields, index->field_types),
+                         out_json);
+  } while (false);
+
+  if (docs != nullptr && g_api.docs_free != nullptr) {
+    g_api.docs_free(docs, count);
+  }
+  g_api.vector_query_destroy(query);
+  return status;
+}
+
+int32_t ZB_CALL zb_collection_search_text(
+    zb_index* index, const char* field, const char* match_string, int32_t topk,
+    int32_t candidates, int32_t rank_constant, const char* filter,
+    const char* const* output_fields, size_t output_field_count,
+    char** out_json) {
+  if (out_json != nullptr) *out_json = nullptr;
+  if (index == nullptr || field == nullptr || match_string == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "index, field or match string is null");
+  }
+  if (match_string[0] == '\0' || topk <= 0) {
+    return fail(ZB_INVALID_ARGUMENT, "match string or topk is invalid");
+  }
+
+  const int32_t candidate_count = candidates > 0 ? candidates : topk;
+  const int32_t rrf_constant =
+      rank_constant > 0 ? rank_constant : kRrfRankConstantDefault;
+
+  zvec_fts_t* fts = g_api.fts_create();
+  if (fts == nullptr) {
+    return fail_from_zvec("cannot create fts payload", ZVEC_ERROR_UNKNOWN);
+  }
+
+  zvec_sub_query_t* sub_queries[2] = {nullptr, nullptr};
+  zvec_fts_query_params_t* fts_params[2] = {nullptr, nullptr};
+  zvec_multi_query_t* multi = nullptr;
+  zvec_doc_t** docs = nullptr;
+  size_t count = 0;
+  int32_t status = ZB_OK;
+  std::vector<const char*> fields;
+  collect_output_fields(output_fields, output_field_count, &fields);
+
+  do {
+    zvec_error_code_t code = g_api.fts_set_match_string(fts, match_string);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot set match string", code);
+      break;
+    }
+    // 引擎要求多路查询至少两路；同一条全文子查询发两次再按名次倒数融合，
+    // 先后与单路全文检索一致，名次与分数的换算沿用 Dart 侧的同一常数。
+    for (int i = 0; i < 2 && status == ZB_OK; ++i) {
+      fts_params[i] = g_api.fts_params_create(nullptr);
+      if (fts_params[i] == nullptr) {
+        status = fail_from_zvec("cannot create fts params", ZVEC_ERROR_UNKNOWN);
+        break;
+      }
+      zvec_sub_query_t* sub = g_api.sub_query_create();
+      if (sub == nullptr) {
+        status = fail_from_zvec("cannot create sub query", ZVEC_ERROR_UNKNOWN);
+        break;
+      }
+      sub_queries[i] = sub;
+      code = g_api.sub_query_set_field(sub, field);
+      if (code == ZVEC_OK) {
+        // set_fts_params 转移所有权，之后不再单独销毁。
+        code = g_api.sub_query_set_fts_params(sub, fts_params[i]);
+        if (code == ZVEC_OK) { fts_params[i] = nullptr; }
+      }
+      if (code == ZVEC_OK) code = g_api.sub_query_set_fts(sub, fts);
+      if (code == ZVEC_OK) {
+        code = g_api.sub_query_set_candidates(sub, candidate_count);
+      }
+      if (code != ZVEC_OK) {
+        status = fail_from_zvec("cannot configure fts sub query", code);
+        break;
+      }
+    }
+    if (status != ZB_OK) break;
+
+    multi = g_api.multi_query_create();
+    if (multi == nullptr) {
+      status = fail_from_zvec("cannot create multi query", ZVEC_ERROR_UNKNOWN);
+      break;
+    }
+    for (zvec_sub_query_t* sub : sub_queries) {
+      const zvec_error_code_t add_code =
+          g_api.multi_query_add_sub_query(multi, sub);
+      if (add_code != ZVEC_OK) {
+        status = fail_from_zvec("cannot add sub query", add_code);
+        break;
+      }
+    }
+    if (status != ZB_OK) break;
+
+    zvec_error_code_t query_code = g_api.multi_query_set_topk(multi, topk);
+    if (query_code == ZVEC_OK) {
+      query_code = g_api.multi_query_set_rerank_rrf(multi, rrf_constant);
+    }
+    if (query_code == ZVEC_OK) {
+      query_code = g_api.multi_query_set_include_vector(multi, false);
+    }
+    if (query_code == ZVEC_OK && !fields.empty()) {
+      query_code = g_api.multi_query_set_output_fields(
+          multi, const_cast<const char**>(fields.data()), fields.size());
+    }
+    if (query_code == ZVEC_OK && filter != nullptr && filter[0] != '\0') {
+      query_code = g_api.multi_query_set_filter(multi, filter);
+    }
+    if (query_code != ZVEC_OK) {
+      status = fail_from_zvec("cannot configure multi query", query_code);
+      break;
+    }
+    query_code =
+        g_api.collection_multi_query(index->collection, multi, &docs, &count);
+    if (query_code != ZVEC_OK) {
+      status = fail_from_zvec("full text query failed", query_code);
+      break;
+    }
+    status = finish_json(docs_to_json(docs, count, fields, index->field_types),
+                         out_json);
+  } while (false);
+
+  if (docs != nullptr && g_api.docs_free != nullptr) {
+    g_api.docs_free(docs, count);
+  }
+  if (multi != nullptr) g_api.multi_query_destroy(multi);
+  for (zvec_sub_query_t* sub : sub_queries) {
+    if (sub != nullptr) g_api.sub_query_destroy(sub);
+  }
+  for (zvec_fts_query_params_t* params : fts_params) {
+    if (params != nullptr) g_api.fts_params_destroy(params);
+  }
+  g_api.fts_destroy(fts);
+  return status;
+}
+
+int32_t ZB_CALL zb_collection_fetch(zb_index* index, const char* const* keys,
+                                    size_t key_count,
+                                    const char* const* output_fields,
+                                    size_t output_field_count,
+                                    char** out_json) {
+  if (out_json != nullptr) *out_json = nullptr;
+  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (keys == nullptr && key_count > 0) {
+    return fail(ZB_INVALID_ARGUMENT, "keys is null");
+  }
+  std::vector<const char*> fields;
+  collect_output_fields(output_fields, output_field_count, &fields);
+  if (key_count == 0) return finish_json("[]", out_json);
+
+  zvec_doc_t** docs = nullptr;
+  size_t count = 0;
+  const zvec_error_code_t code = g_api.collection_fetch(
+      index->collection, keys, key_count,
+      fields.empty() ? nullptr : fields.data(), fields.size(), false, &docs,
+      &count);
+  if (code != ZVEC_OK) {
+    return fail_from_zvec("cannot fetch documents", code);
+  }
+  const int32_t status =
+      finish_json(docs_to_json(docs, count, fields, index->field_types),
+                  out_json);
+  if (docs != nullptr && g_api.docs_free != nullptr) {
+    g_api.docs_free(docs, count);
+  }
+  return status;
+}
+
+}  // extern "C"

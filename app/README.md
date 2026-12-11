@@ -22,7 +22,17 @@ pwsh tool/dev.ps1           # 没有设备时先启动第一台 AVD，再执行 
 
 模拟器上的相机是虚拟场景，语音识别走系统服务，数据库、Keystore 与界面行为与手机一致。要验证更接近真实使用的效果，用 USB 连接手机并打开 USB 调试，Android 11 以上也可以用无线调试配对，`adb devices` 能列出之后直接执行 `flutter run`。
 
-Windows 本机跑 `flutter test` 时，zvec 的实现需要一个本机的 C 库：从 zvec 的 GitHub Releases 下载 0.8.0 版本的 `zvec-sdk-windows-amd64.zip`，核对 SHA-256 为 `7fc16b1bf575d3300f4ae4728f09a6a096b67025d508c350c16302c665ccbbe8`，解压后把 `ZVEC_LIBRARY_PATH` 指向 `<解压目录>\lib\zvec_c_api.dll`，再把同一个 `lib` 目录加进 `PATH`，因为 `zvec.dll`、`zvec_core.dll` 与 `zvec_ailego.dll` 都在这个目录里。没有设置这个变量时，索引契约测试与后台 isolate 的用例会跳过并打印原因；CI 的 Linux 任务会下载并设置好，不受影响。
+Windows 本机跑 `flutter test` 时，zvec 的实现需要一个本机的 C 库。版本与校验和只有一处：`tool/zvec_sdk.json`（当前 zvec 0.9.0）。先执行下面的命令下载、校验并解压，再把打印出来的 `zvec_c_api.dll` 路径写进 `ZVEC_LIBRARY_PATH`，并把同目录加进 `PATH`：
+
+```powershell
+dart run tool/fetch_zvec.dart --target windows-amd64   # 打印 <解压目录>\lib\zvec_c_api.dll
+$env:ZVEC_LIBRARY_PATH = "<解压目录>\lib\zvec_c_api.dll"
+$env:PATH = "<解压目录>\lib;$env:PATH"
+```
+
+`0.9.0` 的 Windows 发布包把 `zvec.dll`、`zvec_core.dll` 与 `zvec_ailego.dll` 一起放在 `lib` 目录里，`PATH` 少一项就会出现找不到模块的错误。没有设置这个变量时，索引契约测试、桥接层冒烟用例与后台 isolate 的用例会跳过并打印原因；CI 的 Linux 任务会用同一个脚本下载并设置好，不受影响。
+
+桥接层 `native/zvec_bridge` 的 C++ 代码由原生资产钩子（`hook/build.dart`）在 `flutter test` 与 `flutter build` 时编译，Windows 需要装有 C++ 工具链的 Visual Studio，Linux 需要 clang 或 gcc；Android 打包由同一套钩子用 NDK 编译，版本跟 Flutter 的默认值一致（28.2.13676358）。
 
 最低 Android 11（API 30），只出 arm64。构建需要 JDK 21 与 Android SDK 36；CI 的版本固定在 [ci.yml](../.github/workflows/ci.yml)。
 
@@ -61,6 +71,8 @@ lib/
 │   ├── runtime/                            ← 清单、插件接口、四个权限门面、运行时与设置读写接口
 │   └── persona/                            ← 人格插件：对象与 800 字校验、内置人格、app_meta 存储
 └── ui/                                     ← 现在、记录、记录检索、讨论与讨论内查找、材料与材料查找、系统学习、学习中、安排与安排查找、我的、设置、开发者、记忆与记忆查找、账号、云端备份、反馈、关于；页面导航在 navigation.dart，文案在 copy.dart
+native/zvec_bridge/                          ← C++ 桥接层：按路径加载 zvec 0.9.0 的 C 库、翻译结构体、把查询结果整理成 JSON；C API 头文件在 third_party/zvec/
+hook/build.dart                              ← 原生资产构建钩子：编译上面的桥接层，Dart 侧用 @Native 绑定加载
 ```
 
 `ai/llm_client.dart` 是模型客户端的入口，只做导出：失败、取消与请求预算在 `ai/llm_failure.dart`，HTTP 收发与 SSE 读取在 `ai/llm_transport.dart`，Responses 的请求组装、流式事件解析与整段响应读取在 `ai/llm_protocol.dart`。`ai/ai_chat_service.dart` 按回答模式装配提示、工具和模型配置，`ai/llm_reply_reader.dart` 将增量或普通响应组装成单步结果，`ai/agent_loop.dart` 按调用顺序执行工具，并将助手消息和配对结果一起追加到续接上下文。工具规格与提案解析位于 `ai/buddy_tools.dart`，工具执行与批量调度位于 `ai/agent_tools.dart`，单步输出上限位于 `ai/llm_config.dart`，作答提问与学习步骤提示在 `ai/buddy_prompts.dart`。
@@ -90,7 +102,7 @@ lib/
 - 同一个执行器上只开一个 `AppDatabase`：真机由 `openZhixinDatabase` 在后台隔离区打开一次并经 `DatabaseGate` 协调访问（跨隔离区读写与关库通过 `runWithRealAsync` 在根调度器上推进异步续体并保持调用方错误边界），恢复预检在短任务隔离区另开副本时调用 `openZhixinDatabaseInCurrentIsolate`，避免嵌套派生隔离区，结构元数据复用 `schemaMetadata` 这一个实例而不打开连接。执行整库恢复、清空数据或备份替换之前，先在 `DatabaseGate.exclusive` 内调用关闭流程并等待后台数据库隔离区完全退出、释放文件句柄（外层已持有独占锁时 `closeExclusive` 保留该状态直到新库打开完成），再完成文件替换并重开连接与通知重读；`openZhixinDatabase` 在后台隔离区退出或打开失败时直接返回原始错误并清理隔离区，同时通过 `unwrapDatabaseError` 解包 `DriftRemoteException`，使唯一约束判定与诊断错误码保持一致。drift 自带的“开了多个库”告警按运行时类型计数，多设备用例与没来得及关的库都会让它触发，测试里改由 `test/support/drift_warning_guard.dart` 按执行器判断，同一个执行器上出现第二个库直接让用例失败。
 - 表结构与索引只写在 `lib/data/db/drift/tables.dart`（索引用 `@TableIndex`），`schema.dart` 不再有手写 DDL，只提供从表类派生的表名、必需列与索引名，恢复预检与文档测试都对照实际建库结果。值集合只在表类旁维护一份常量，建库 CHECK 由它生成。会话入口、会话状态、事项来源、材料种类与记忆的来源和状态在领域层是枚举，库里存字符串，读到未知值时回落 `unknown` 而不是顶成某个真实取值。
 - 关键词检索并入 zvec 索引，业务库不再有 FTS5 表、关键词触发器与 `MATCH` 查询。索引拆成两个 collection：文本 collection 的 schema 固定，片段的正文写进 `content` 字段并建全文索引，只发全文查询；向量 collection 只存向量、来源键、来源版本、片段号、文本哈希与预过滤字段，不存正文。检索时两路各取候选，由应用层按名次倒数融合（RRF，平滑常数 60），向量 collection 不存正文，命中之后按当前记录重新计算摘要。没有配置嵌入模型时只有文本 collection，关键词检索照常可用；配置之后加上向量 collection，查询向量取不到时只用文本这一路并在结果里标出本次只按关键词，换模型只重建这一份（[ADR-0024](../docs/adr/0024-关键词检索并入zvec.md)、[ADR-0030](../docs/adr/0030-服务端不建检索索引.md)）。字面命中仍由业务库的 `instr` 按原字符匹配。
-- 索引保存在应用私有目录的 `vector_index/` 下：文本 collection 在 `text/`，向量 collection 在 `vector/`，各自一个 collection 目录与一个同名状态文件，状态文件记录模型键、维度、文本处理版本、数据代次、刷新统计与可发送范围签名；向量这一份按嵌入模型键分目录，模型、维度或文本处理版本改变时换目录并删除旧目录，正文不重写。来源表有净变化的提交之后等 3 秒补建，启动、整版恢复与导入之后也补建；检索索引“已处理到的提交编号”记在库里的 `revision_cursor` 非阻塞位置（`search.index`），不再写进两份状态文件，刷新只读该位置之后 `revision_change` 涉及的材料页、消息与作答，删除行按旧行还原来源键、改动行按主键读回当前来源，只重写与重算这些来源，正文与向量两份 collection 都写成功才推进位置，刷新结束时再比一次 `HEAD`，期间又有提交时自动补跑一次。数据代次（`HEAD` 所在提交的 `generation`）变化、历史裁剪或可发送范围变化时把位置归零并退回全量扫描，普通写入不推进代次，只补变化的来源；同一版本内产生的旧状态文件仍然能读，里面多出来的提交编号在解析时忽略。索引里的向量与片段都能从业务库重建，结构损坏时删除并重建，界面不弹窗，只在本机诊断记录里留一条 `semantic_index` 类的说明；文本 collection 打不开或被占用时关键词与语义检索一起按不可用处理，向量 collection 打不开时关键词一路照常可用，字面命中不受影响；清空全部记录时先释放两份句柄再删除 `vector_index/`，索引不进入数据包（[ADR-0022](../docs/adr/0022-语义索引改用zvec.md)、[ADR-0030](../docs/adr/0030-服务端不建检索索引.md)）。旧的单 collection 目录不再读取，随清空本机数据一起删除，开发阶段不写迁移。
+- 索引保存在应用私有目录的 `vector_index/` 下：文本 collection 在 `text/`，向量 collection 在 `vector/`，各自一个 collection 目录与一个同名状态文件，状态文件记录模型键、维度、文本处理版本、数据代次、刷新统计与可发送范围签名；向量这一份按嵌入模型键分目录，模型、维度或文本处理版本改变时换目录并删除旧目录，正文不重写。来源表有净变化的提交之后等 3 秒补建，启动、整版恢复与导入之后也补建；检索索引“已处理到的提交编号”记在库里的 `revision_cursor` 非阻塞位置（`search.index`），不再写进两份状态文件，刷新只读该位置之后 `revision_change` 涉及的材料页、消息与作答，删除行按旧行还原来源键、改动行按主键读回当前来源，只重写与重算这些来源，正文与向量两份 collection 都写成功才推进位置，刷新结束时再比一次 `HEAD`，期间又有提交时自动补跑一次。数据代次（`HEAD` 所在提交的 `generation`）变化、历史裁剪或可发送范围变化时把位置归零并退回全量扫描，普通写入不推进代次，只补变化的来源；同一版本内产生的旧状态文件仍然能读，里面多出来的提交编号在解析时忽略。索引里的向量与片段都能从业务库重建，结构损坏时删除并重建，界面不弹窗，只在本机诊断记录里留一条 `semantic_index` 类的说明；文本 collection 打不开或被占用时关键词与语义检索一起按不可用处理，向量 collection 打不开时关键词一路照常可用，字面命中不受影响；清空全部记录时先释放两份句柄再删除 `vector_index/`，索引不进入数据包（[ADR-0022](../docs/adr/0022-语义索引改用zvec.md)、[ADR-0030](../docs/adr/0030-服务端不建检索索引.md)）。两份 collection 都由 `lib/data/vector/zvec_vector_index.dart` 通过 `native/zvec_bridge` 的 C++ 桥接层调用 zvec 0.9.0（[ADR-0112](../docs/adr/0112-zvec接入改用自建C++桥接层.md)）：Dart 侧只负责 FFI 调用、值类型与 JSON 解码，SDK 的版本与 SHA-256 在 `tool/zvec_sdk.json`，原生库由 `tool/fetch_zvec.dart` 在构建或测试前下载。旧的单 collection 目录不再读取，随清空本机数据一起删除，开发阶段不写迁移。
 - 记忆召回另用一个纯文本的 collection，目录是应用私有目录下的 `memory_index/`，与语义索引目录同级：每次召回先按 `memory` 表同步有效且未过期的条目，正文或更新时间变了才重写，删除与过期的一并清理，再以来源键列表把排序限制在本次候选之内；只取全文一路，不调用嵌入来源。记忆索引读到哪里也登记在 `revision_cursor` 的非阻塞位置（`memory.index`），只用于记录进度，落后不会漏掉内容；索引打不开时退回原来的二元组排序，索引不进数据包与版本库备份，清空全部记录时随 `vector_index/` 一起删除（[ADR-0026](../docs/adr/0026-记忆召回改用zvec全文索引.md)）。
 - 向量缓存按账号保存在服务端，索引仍只在本机。索引刷新先把同一段正文按 SHA-256 归并，再向知新服务批量查找已经算过的向量（`POST /v1/llm/embeddings/lookup`，返回小端序 FP16 的 base64，解码后按现有方式归一化），只对未命中的片段发嵌入请求，因此换机、索引重建与在模型之间来回切换不必重算已经算过的部分。查找只对知新服务的来源发出，本机哈希没有这个接口，旧服务端返回 404 之后本次会话不再尝试，网络失败与 5xx 退回整批嵌入，401、403 与 429 按来源不可用停下本次更新。写缓存只在登录且自动同步开启时声明，嵌入请求带 `X-Zhixin-Embedding-Cache: 1` 之后服务端才保存，检索查询的嵌入不带这个头（[ADR-0030](../docs/adr/0030-服务端不建检索索引.md)）。
 - 讨论按记录标识打开，可以没有目标归属，也可以只有图片消息；图片按内容哈希先写入临时文件并落盘改名为 `assets/<哈希前两位>/<完整哈希>`，主库的 `asset_object` 只保留长度与创建时间，消息只保存哈希引用，界面读取时从磁盘文件把临时缓存补回 `question_images/`，同一个哈希只保存一份。
