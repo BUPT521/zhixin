@@ -21,6 +21,8 @@ void main(List<String> args) async {
         ? '/utf-8'
         : '-finput-charset=UTF-8';
 
+    final isAndroid = input.config.code.targetOS == OS.android;
+
     final builder = CBuilder.library(
       name: 'zvec_bridge',
       // Dart 侧用 `@Native(assetId: 'package:zhixin/data/vector/zvec_bridge.dart')`
@@ -35,6 +37,9 @@ void main(List<String> args) async {
       std: 'c++17',
       defines: const {'ZVEC_BRIDGE_BUILD': '1'},
       flags: [sourceEncodingFlag],
+      // Android 上把 libc++ 静态链进桥接层：APK 里没有 libc++_shared.so，
+      // 动态依赖会让加载桥接层时找不到库；Windows 不支持这个参数，传 null。
+      cppLinkStdLib: isAndroid ? 'c++_static' : null,
       pic: true,
       // 桥接层只做参数转换，发布构建也要保留符号名，否则 Dart 找不到入口。
       optimizationLevel: OptimizationLevel.o2,

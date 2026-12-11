@@ -29,6 +29,9 @@ third_party/zvec/c_api.h  取自 zvec v0.9.0 的 C API 头文件（Apache-2.0）
   `app/tool/zvec_sdk.json` 的版本与 SHA-256 下载解压，Windows 本机测试把它
   写进 `ZVEC_LIBRARY_PATH`，Android 打包由 `app/android/app/build.gradle.kts`
   的 `fetchZvecSdk` 任务下载并放进 `jniLibs/arm64-v8a/`。
+- Android 上桥接层把 libc++ 静态链进自己（`cppLinkStdLib: 'c++_static'`）：
+  APK 里没有 `libc++_shared.so`，动态依赖会让加载桥接层时直接失败；zvec 的
+  `libzvec_c_api.so` 自己只依赖 `libc`、`libdl`、`liblog` 与 `libm`。
 - 运行期是否加载成功由 `zb_load` 决定：它解析全部用到的 C API 符号，缺符号或
   版本低于 0.9.0 时直接失败，不会留一个半可用的状态。
 
