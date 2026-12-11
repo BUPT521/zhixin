@@ -127,19 +127,6 @@ Future<void> _pumpUntil(
   fail(message);
 }
 
-/// 等界面稳定：各页收尾的 pumpAndSettle 参数收在一处。
-///
-/// 每帧推进 [pump]，语义更新在帧里发出，最多等 5 秒；页面读取与回填本身在
-/// 真异步区里，需要时先走访问队列的推进或 [waitFor] 再收尾。
-Future<void> settleApp(
-  WidgetTester tester, {
-  Duration pump = const Duration(milliseconds: 100),
-}) => tester.pumpAndSettle(
-  pump,
-  EnginePhase.sendSemanticsUpdate,
-  const Duration(seconds: 5),
-);
-
 /// 单独构建页面时的宿主：Forui 主题与中文本地化。
 ///
 /// 页面自己带骨架时不用 [scaffold]；只给一块内容（说明条、分隔线这类）时
