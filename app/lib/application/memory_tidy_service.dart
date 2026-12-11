@@ -163,7 +163,7 @@ class MemoryTidyService {
         if (current == null ||
             !_sameTime(current.updatedAt, expected) ||
             !current.active) {
-          return WriteResult.skipped('这条记忆已经改过或删除，按最新的内容处理。');
+          return WriteResult.skipped('这条记忆已经改过或删除，按最新的内容处理');
         }
         await write(txn, current);
         return txn.result();

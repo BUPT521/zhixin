@@ -257,7 +257,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
         _proposal = null;
         _notice = null;
       });
-      showToast(context, '已停止生成，计划与已有步骤没有改动。');
+      showToast(context, '已停止生成，计划与已有步骤没有改动');
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {

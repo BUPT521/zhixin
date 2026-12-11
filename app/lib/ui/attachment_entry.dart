@@ -125,7 +125,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
           );
     if (!context.mounted) return id;
     scope.broughtSources.add('material_page:$id:1');
-    showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，发送后会读到它。');
+    showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，发送后会读到它');
     return id;
   } catch (error, stack) {
     if (!context.mounted) return null;

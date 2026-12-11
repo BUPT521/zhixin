@@ -294,7 +294,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       );
       if (!mounted) return;
       if (!result.changed) {
-        showToast(context, result.skippedReason ?? '这一页的内容没有变化。');
+        showToast(context, result.skippedReason ?? '这一页的内容没有变化');
         return;
       }
       showActionToast(

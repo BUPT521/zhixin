@@ -140,7 +140,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
       if (!mounted) return;
       setState(() => _tidyBusy = false);
       if (!result.changed) {
-        showToast(context, result.skippedReason ?? '这条记忆没有变化。');
+        showToast(context, result.skippedReason ?? '这条记忆没有变化');
         await _loadTidy();
         return;
       }
@@ -246,7 +246,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
         _notes = const [];
       });
       if (!result.changed) {
-        showToast(context, result.skippedReason ?? '这条来源已经处理过，没有重复写入。');
+        showToast(context, result.skippedReason ?? '这条来源已经处理过，没有重复写入');
         return;
       }
       showMemoryReceipt(context, '已记下这条记忆', result.commitId!, reload: _reload);

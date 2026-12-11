@@ -226,7 +226,7 @@ class _StudyPlanPageState extends State<StudyPlanPage>
       final commitId = result.commitId;
       if (!result.changed || commitId == null) {
         setState(() => _notice = null);
-        showToast(context, '计划状态没有变化。');
+        showToast(context, '计划状态没有变化');
         return;
       }
       showActionToast(

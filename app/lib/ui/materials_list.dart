@@ -122,7 +122,7 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
     );
     if (!context.mounted) return;
     if (!result.changed) {
-      showToast(context, result.skippedReason ?? '归属没有变化。');
+      showToast(context, result.skippedReason ?? '归属没有变化');
       return;
     }
     showToast(context, '已改为「${goalNameOf(goals, choice.goalId)}」');

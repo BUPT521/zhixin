@@ -342,7 +342,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
       await Clipboard.setData(ClipboardData(text: link.purchaseUrl));
       if (!mounted) return;
       _purchase.setNotice(null);
-      showToast(context, '购买链接已复制，可以粘贴到浏览器里打开。');
+      showToast(context, '购买链接已复制，可以粘贴到浏览器里打开');
     } catch (_) {
       _purchase.setNotice('复制购买链接失败，可以稍后再试。');
     }

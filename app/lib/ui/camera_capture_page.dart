@@ -247,7 +247,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       // 没有处理这个 scheme 的平台走下面的说明。
     }
     if (!mounted) return;
-    showToast(context, '在系统设置 → 应用 → 知新 里允许相机使用，再回到这一页。');
+    showToast(context, '在系统设置 → 应用 → 知新 里允许相机使用，再回到这一页');
   }
 
   Future<void> _toggleTorch() async {

@@ -23,7 +23,7 @@ Future<void> handleIncomingShare(
   if (payload.isEmpty || !context.mounted) return;
   final runtime = AppScope.of(context).services.plugins.runtime;
   if (!runtime.isEnabled(shareIntakeManifest.id)) {
-    showToast(context, '「分享到知新」插件已停用，可以在“我的 → 插件”中启用后再接收系统分享。');
+    showToast(context, '「分享到知新」插件已停用，可以在“我的 → 插件”中启用后再接收系统分享');
     return;
   }
   final outcome = await showZhixinSheet<_ShareIntakeOutcome>(
