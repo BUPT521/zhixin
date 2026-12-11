@@ -1685,8 +1685,8 @@ class ZhixinSlotSliderController {
        ),
        _lift = AnimationController(
          vsync: vsync,
-         duration: const Duration(milliseconds: 180),
-         reverseDuration: const Duration(milliseconds: 220),
+         duration: const Duration(milliseconds: 120),
+         reverseDuration: const Duration(milliseconds: 150),
          value: 0.0,
        ),
        _lastHapticSlot = initialIndex;
@@ -1798,6 +1798,21 @@ class ZhixinSlotSliderController {
   void press(bool active) {
     if (_dragging) return;
     _setLift(active);
+  }
+
+  /// 按下的位置落在当前选中项上时才抬起胶囊。
+  ///
+  /// 胶囊画在选中项下面，按别的项也把它放大，看起来像按错了按钮；抬起只留给真正
+  /// 按住的那一枚，按别处与拖动分别交给点击与 [handleDragStart]。
+  void pressAt(Offset localPosition, double trackWidth) {
+    final count = countProvider();
+    final selected = indexProvider();
+    if (selected < 0 || count <= 0 || trackWidth <= 0) return;
+    final slotWidth = trackWidth / count;
+    if (slotWidth <= 0) return;
+    final isRtl = Directionality.of(contextProvider()) == TextDirection.rtl;
+    final x = isRtl ? trackWidth - localPosition.dx : localPosition.dx;
+    if ((x / slotWidth).floor() == selected) press(true);
   }
 
   void handleDragStart(DragStartDetails details, double trackWidth) {

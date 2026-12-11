@@ -213,8 +213,8 @@ void main() {
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
 
-    // 按在未选中的一项上：这一项的内容收缩；选中滑块与底部四栏同一套物理，
-    // 一按就浮起（尺寸放大、投影拉开），位置与整条轨道都不动，也不改用背景采样。
+    // 按在未选中的一项上：只有这一项的内容收缩，选中滑块不跟着放大——放大留给
+    // 按住选中的那一项，按别的项时它先长大一下像是按错了按钮。
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('目标')),
     );
@@ -222,6 +222,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 320));
     expect(_scaleOf(tester, find.text('目标')), closeTo(0.95, 0.001));
     expect(tester.getRect(track.first), before);
+    expect(
+      tester.getRect(thumb.first),
+      rectMoreOrLessEquals(thumbBefore, epsilon: 0.01),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    // 按住选中的那一项：滑块与底部四栏同一套物理，一按就浮起（尺寸放大、投影
+    // 拉开），位置与整条轨道都不动，也不改用背景采样。
+    final held = await tester.startGesture(tester.getCenter(find.text('日程')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
     final pressedThumb = tester.getRect(thumb.first);
     expect(pressedThumb.center.dx, closeTo(thumbBefore.center.dx, 0.5));
     expect(pressedThumb.width, greaterThan(thumbBefore.width + 1));
@@ -240,10 +252,13 @@ void main() {
       findsNothing,
       reason: '按下只浮起滑块，不开离屏采样；采样留给拖动',
     );
-    await gesture.up();
+    await held.up();
     await tester.pumpAndSettle();
     expect(tester.getRect(track.first), before);
-    expect(tester.getSize(thumb.first), thumbBefore.size);
+    expect(
+      tester.getRect(thumb.first),
+      rectMoreOrLessEquals(thumbBefore, epsilon: 0.01),
+    );
   });
 
   testWidgets('安排页四个页签在手机宽度下等分整行，选中底色只落在当前项', (tester) async {

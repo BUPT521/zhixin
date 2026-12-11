@@ -118,7 +118,10 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
           final trackWidth = constraints.maxWidth;
           return Listener(
             behavior: HitTestBehavior.translucent,
-            onPointerDown: (_) => _slider.press(true),
+            // 按住选中的那一栏才抬起胶囊：按别的栏时把选中的胶囊放大，看起来像
+            // 按错了按钮。
+            onPointerDown: (event) =>
+                _slider.pressAt(event.localPosition, trackWidth),
             onPointerUp: (_) => _slider.press(false),
             onPointerCancel: (_) => _slider.press(false),
             child: GestureDetector(
@@ -294,17 +297,13 @@ class _LiquidPill extends StatelessWidget {
     if (reduceTransparency) {
       return DecoratedBox(
         decoration: ShapeDecoration(
+          // 选中块的底色取中性表面，主题色只出现在图标与文字上。
           color: light
-              ? theme.colors.primarySoft
+              ? theme.colors.surfaceContainerHigh
               : theme.colors.surfaceSelected,
           shape: RoundedSuperellipseBorder(
             borderRadius: radius,
-            side: BorderSide(
-              color: light
-                  ? theme.colors.primary.withValues(alpha: 0.24)
-                  : theme.colors.outlineVariant,
-              width: 0.75,
-            ),
+            side: BorderSide(color: theme.colors.outlineVariant, width: 0.75),
           ),
         ),
       );
@@ -366,20 +365,10 @@ class _PillFacePainter extends CustomPainter {
       );
     }
 
-    // 胶囊叠在底栏这块玻璃上，面层按底栏背后的页面底色只换算一次，再补一层主题色；
-    // 浮起时颜色加深。
+    // 胶囊叠在底栏这块玻璃上，面层按底栏背后的页面底色只换算一次。底色不再叠
+    // 主题色：换主题色时只有图标与文字换色，选中块保持中性，浮起靠外投影说明。
     final face = ZhixinGlass.faceOn(theme.colors.surface, light: light);
-    final tintAlpha = light
-        ? lerpDouble(0.10, 0.16, progress)!
-        : lerpDouble(0.16, 0.26, progress)!;
-    canvas.drawRSuperellipse(
-      silhouette,
-      Paint()
-        ..color = Color.alphaBlend(
-          theme.colors.primary.withValues(alpha: tintAlpha),
-          face,
-        ),
-    );
+    canvas.drawRSuperellipse(silhouette, Paint()..color = face);
   }
 
   @override

@@ -347,7 +347,7 @@ void main() {
     );
   });
 
-  testWidgets('按下槽位不铺底色，底栏只保留选中胶囊随手指抬起', (tester) async {
+  testWidgets('按下槽位不铺底色，图标底下不亮一层', (tester) async {
     final index = ValueNotifier<int>(0);
     addTearDown(index.dispose);
 
@@ -366,6 +366,42 @@ void main() {
     );
     await gesture.up();
     await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('按住当前栏才抬起胶囊，按别的栏不放大选中块', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    final pill = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          widget.painter.runtimeType.toString() == '_PillFacePainter',
+    );
+    final rest = tester.getRect(pill);
+
+    // 按住当前栏“现在”：胶囊浮起，尺寸放大。
+    final current = await tester.startGesture(
+      tester.getCenter(find.text('现在')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.getRect(pill).width, greaterThan(rest.width + 1));
+    await current.up();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(pill), rectMoreOrLessEquals(rest, epsilon: 0.01));
+
+    // 按别的栏“记录”：只有切栏，选中块不先长大一下。
+    final other = await tester.startGesture(tester.getCenter(find.text('记录')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      tester.getRect(pill),
+      rectMoreOrLessEquals(rest, epsilon: 0.01),
+      reason: '按别的栏时把选中的那一块放大，看起来像按错了按钮',
+    );
+    await other.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 80 并在 2.0x 下覆盖增高底栏', (

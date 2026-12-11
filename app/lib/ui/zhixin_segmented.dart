@@ -14,8 +14,8 @@ import 'zhixin_glass.dart';
 /// 阻尼弹簧落位，横向拖动时滑块微幅浮起并伴随速度拉伸、连续跟手与边缘
 /// 橡皮筋回弹，文字与图标色值随滑块距离连续插值。窄屏或放大文字时退回
 /// 按内容宽度横向滚动排布。整条与按钮、输入框同高 [ZhixinSpace.controlHeight]；
-/// 手指一按选中滑块就与底栏一样浮起，按到的那一项收缩几个百分点，松开或切换
-/// 之后回位，当前项再按没有动作。
+/// 按住选中的那一项时滑块与底栏一样浮起，按到的那一项收缩几个百分点，松开或
+/// 切换之后回位，当前项再按没有动作；按别的项只收缩被按的那一项，不抬起滑块。
 class ZhixinSegmented<T> extends StatefulWidget {
   const ZhixinSegmented({
     super.key,
@@ -140,9 +140,11 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                   ]);
                   return Listener(
                     behavior: HitTestBehavior.translucent,
-                    // 手指一按就抬起选中滑块，与底部四栏同一套物理：不必等横向
-                    // 拖动识别，按下去胶囊先浮起，松手落回原大小。
-                    onPointerDown: (_) => _slider.press(true),
+                    // 按住选中的那一项才抬起滑块，与底部四栏同一套物理：不必等
+                    // 横向拖动识别，按下去滑块先浮起，松手落回原大小；按别的项
+                    // 不把滑块放大。
+                    onPointerDown: (event) =>
+                        _slider.pressAt(event.localPosition, trackWidth),
                     onPointerUp: (_) => _slider.press(false),
                     onPointerCancel: (_) => _slider.press(false),
                     child: GestureDetector(
