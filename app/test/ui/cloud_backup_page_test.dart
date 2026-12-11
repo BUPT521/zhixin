@@ -4,8 +4,6 @@
 // 实际已经改了一半”的印象。这里用假服务端在页面层走一遍：失败时说明里要有
 // 保留状态与下一步，列表与服务端都没有多出或少掉记录，本机数据不动。
 
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -17,34 +15,24 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
 
   const email = 'cloud-backup-ui@example.com';
 
-  late Directory directory;
   late FakeServer server;
   late Map<String, String> secrets;
-  AppScopeState? scope;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-cloud-backup-');
-    await disableTelemetryForTests(directory.path);
     secrets = {};
     server = FakeServer();
-
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
       (call) async {
@@ -70,11 +58,6 @@ void main() {
         return null;
       },
     );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   /// 应用根照生产装配，页面作为根页；换了根页之后应用根的状态保留。

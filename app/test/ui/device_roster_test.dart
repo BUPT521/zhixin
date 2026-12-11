@@ -6,9 +6,6 @@
 // - 改名弹窗写入之后列表立即显示新别名；
 // - 数据版本页的远端提交来源优先显示别名，没有别名时仍是前 8 位。
 
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
@@ -20,37 +17,21 @@ import 'package:zhixin/ui/data_version_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
   const serverUrl = 'http://server.test';
   const email = 'devices@example.com';
   const password = 'password123';
-  late Directory directory;
   late FakeServer server;
-  AppScopeState? scope;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-device-roster-');
-    await disableTelemetryForTests(directory.path);
     // 登录会话要能在页面之间读回来，安全存储按 Map 保存。
     useFakeSecureStorage();
     server = FakeServer();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   Future<void> settle(WidgetTester tester, {int rounds = 16}) async {

@@ -100,7 +100,10 @@ AppScopeState? scope;
 final previewKey = GlobalKey();
 
 /// 每个用例文件在 main 开头调用一次：绑定、致命点击检查与共享装配的收尾。
-void registerWorkspaceTests() {
+///
+/// [disableTelemetry] 默认先记下匿名统计的首次说明并停掉上报，免得说明弹窗与
+/// 后台请求干扰导航；验证首次说明本身的用例传假，让统计状态从空开始。
+void registerWorkspaceTests({bool disableTelemetry = true}) {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     WidgetController.hitTestWarningShouldBeFatal = true;
@@ -108,7 +111,7 @@ void registerWorkspaceTests() {
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('zhixin-ui-');
-    await disableTelemetryForTests(directory.path);
+    if (disableTelemetry) await disableTelemetryForTests(directory.path);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),

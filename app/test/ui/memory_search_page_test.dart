@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -13,36 +10,13 @@ import 'package:zhixin/ui/memory_page.dart';
 import 'package:zhixin/ui/memory_search_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 记忆查找：按正文、类别、适用范围与状态筛选，结果带着来源与有效期，
 /// 并沿用记忆页的修改、删除与过期恢复入口。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-memory-search-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   /// 推进到所有读取、回填与过渡动画结束。
   ///

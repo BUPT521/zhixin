@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -21,10 +19,9 @@ import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
 import '../support/test_db.dart';
+import 'workspace_support.dart';
 
 /// 数据版本页：提交列表按类型显示、同步覆盖、清理阻塞与两处危险操作确认。
 ///
@@ -32,29 +29,7 @@ import '../support/test_db.dart';
 /// 还是空实现，覆盖“有冲突”与“清理被阻止”两种状态时由 [RevisionService]
 /// 的替身给出结果（[DataVersionPage.revisions] 只用于这两类读取）。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-data-version-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   Future<void> settle(WidgetTester tester, {int rounds = 14}) async {
     await settleFrames(tester, scope, rounds: rounds);

@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
@@ -13,9 +12,8 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 查找页的“按意思找”：本地结果先出，语义完成后按融合顺序刷新；失败、空索引
 /// 与只有语义命中的情况各自给出应有的状态，而不是混成一个空态。
@@ -42,30 +40,8 @@ class _FailingClient extends EmbeddingClient {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
   if (_skipWithoutZvec != null) stdout.writeln(_skipWithoutZvec);
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-search-meaning-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
 
   Future<void> pumpUntil(
     WidgetTester tester,

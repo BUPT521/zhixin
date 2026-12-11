@@ -1,43 +1,24 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/update_check_service.dart';
 import 'package:zhixin/data/cloud/release_verification.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/ui/settings_page.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 /// 设置页的手动“检查更新”：已是最新、有更新与检查失败三种结果。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
+  registerWorkspaceTests();
 
   final hash = releaseSha256Hex(utf8.encode('zhixin apk bytes'));
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp(
-      'zhixin-settings-update-',
-    );
     useFakeSecureStorage();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   UpdateCheckService service({

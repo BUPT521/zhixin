@@ -1,38 +1,20 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/feedback_service.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/platform/app_info.dart';
 import 'package:zhixin/ui/feedback_page.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 /// 反馈表单：必填、邮箱格式、成功回执、限流与网络失败；不要求登录。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
+  registerWorkspaceTests();
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-feedback-page-');
     useFakeSecureStorage();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   Future<void> pumpPage(WidgetTester tester, FeedbackSubmitter submit) async {

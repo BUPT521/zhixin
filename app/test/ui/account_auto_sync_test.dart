@@ -4,51 +4,30 @@
 // 方式变成空值，页面当场回到“登录方式暂时无法读取”“还没有确认任何登录方式”，
 // 额度购买面板随之消失，直到重新进入页面。用例按这条路径核对。
 
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/quota_purchase_panel.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
 
   const email = 'autosync-ui@example.com';
 
-  late Directory directory;
   late FakeServer server;
   late GlobalKey<NavigatorState> navigator;
-  AppScopeState? scope;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-autosync-ui-');
-    await disableTelemetryForTests(directory.path);
     // 会话写在安全存储里：页面重建与再次读取都要读得回来。
     useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
-
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   /// 装上应用根，等首读完成；页面通过路由推进去，与真实应用的层级一致。

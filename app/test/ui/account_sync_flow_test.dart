@@ -5,55 +5,34 @@
 // confirmSyncStep 当作确认回调；用例核对同一份前置状态下，两页弹出的确认框、
 // 取消之后的说明与副作用都相同。
 
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
 
   const email = 'sync-flow-ui@example.com';
 
   /// 取消首次同步之后两页都要给的说明；两页写的是同一句。
   const cancelledBaselineNotice = '已取消首次同步，没有上传本机记录；自动同步已暂停';
 
-  late Directory directory;
   late FakeServer server;
   late GlobalKey<NavigatorState> navigator;
-  AppScopeState? scope;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-syncflow-ui-');
-    await disableTelemetryForTests(directory.path);
     useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
-
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   Future<void> pumpApp(WidgetTester tester) async {

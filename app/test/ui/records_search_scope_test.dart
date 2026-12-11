@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -13,38 +12,15 @@ import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 记录页的查找范围选择器：切换全部、目标与材料之后，结果随范围收窄并在
 /// 页面上写明当前范围，不需要再按一次搜索。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
+  registerWorkspaceTests();
 
   setUpAll(() {});
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-search-scope-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
 
   /// 换到记录栏并等滑入结束。切栏是整幅滑入，动画在换栏之后的下一帧才开始，
   /// 先起一帧再把时间推过时长，记录栏才回到原位置、可以点它的入口。

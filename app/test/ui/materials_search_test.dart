@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -10,9 +7,8 @@ import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 材料相关的查找入口（02 第 3.14 节）。
 ///
@@ -20,31 +16,7 @@ import '../support/telemetry.dart';
 /// 在列表里就地筛选；材料详情在本材料内搜索正文，显示第几处与共几处并滚到
 /// 对应页。查找全部在本机完成，不调用模型。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp(
-      'zhixin-material-search-',
-    );
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   /// 轮询到目标控件出现；读取与回填都在后台完成，不能依赖 pumpAndSettle。
   Future<void> pumpUntil(

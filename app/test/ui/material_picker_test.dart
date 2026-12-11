@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
@@ -10,38 +8,13 @@ import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/material_picker.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 材料选择器：按标题、来源与页标签过滤候选，没有命中时给空态与清除，
 /// 选中之后的返回值与原来一致。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp(
-      'zhixin-material-picker-',
-    );
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   Future<void> pumpUntil(
     WidgetTester tester,

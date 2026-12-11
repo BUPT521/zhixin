@@ -9,13 +9,10 @@
 // 提交，也不会被版本引擎记下来。
 
 import 'dart:async';
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/sql.dart';
@@ -23,49 +20,35 @@ import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
-import '../support/telemetry.dart';
 import '../support/test_db.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
 
   const email = 'sync-ui@example.com';
 
-  late Directory directory;
   late FakeServer server;
   late GlobalKey<NavigatorState> navigator;
   late TestClock clock;
-  AppScopeState? scope;
   final devices = <SyncDevice>[];
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-sync-ui-');
-    await disableTelemetryForTests(directory.path);
     // 会话写在安全存储里：页面重建与再次读取都要读得回来。
     useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
     clock = TestClock();
     devices.clear();
-
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
   });
 
   tearDown(() async {
     for (final device in devices) {
       await device.close();
     }
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   /// 装上应用根，等首读完成；页面通过路由推进去，与真实应用的层级一致。

@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
@@ -8,38 +5,15 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/learning_page.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 讨论页与学习页改成订阅之后，页面之外的写入由数据层重读（ADR-0014）。
 ///
 /// 这里不返回记录页重进，也不点任何刷新入口：写入发生在页面之外，界面只靠
 /// 订阅更新；原来的实现在这些地方要自己调用一次读取。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-learning-live-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   /// 轮询到目标控件出现：读取与回填都在后台完成，不能依赖 pumpAndSettle 收尾。
   Future<void> pumpUntil(

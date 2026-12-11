@@ -16,30 +16,17 @@ import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
+  registerWorkspaceTests();
   Map<String, Object?>? initialShare;
 
   setUp(() async {
     initialShare = null;
-    directory = await Directory.systemTemp.createTemp('zhixin-share-intake-');
-    await disableTelemetryForTests(directory.path);
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
     messenger.setMockMethodCallHandler(
       const MethodChannel(ShareIntakeChannel.channelName),
       (call) async {
@@ -59,8 +46,6 @@ void main() {
           const MethodChannel(ShareIntakeChannel.channelName),
           null,
         );
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   Future<void> waitFor(

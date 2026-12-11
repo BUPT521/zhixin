@@ -2,8 +2,6 @@
 // 主按钮始终是“登录”或“注册”，“获取验证码”在验证码输入框旁边。验证码输入框
 // 用假服务端的那一组核对自动填充与格式化。
 
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -15,10 +13,9 @@ import 'package:zhixin/ui/account_login_form.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 表单读 `context.zhixin` 与 Forui 的控件，宿主与真实界面用同一份主题。
 Widget _host(Widget child) => forui.FTheme(
@@ -51,7 +48,7 @@ Future<void> _backToLogin(WidgetTester tester) async {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
 
   testWidgets('登录是主形态，注册走底部文字链，注册多一个确认密码', (tester) async {
     final identifier = TextEditingController(text: 'student@bupt.cn');
@@ -241,22 +238,14 @@ void main() {
   // 验证码要真的发出过才会出现提示与冷却，所以这一组把表单放进完整的应用根里，
   // 连进程内的假服务端；上面的用例仍只覆盖不联网的形态切换与本地校验。
   group('验证码登录的验证码输入框', () {
-    late Directory directory;
     late FakeServer server;
     late Map<String, String> secrets;
-    AppScopeState? scope;
 
     setUp(() async {
-      directory = await Directory.systemTemp.createTemp('zhixin-login-form-');
-      await disableTelemetryForTests(directory.path);
       secrets = {};
       server = FakeServer();
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
-        const MethodChannel('plugins.flutter.io/path_provider'),
-        (_) async => directory.path,
-      );
       // 会话写在安全存储里：应用根装配与账号服务都要读得回来。
       messenger.setMockMethodCallHandler(
         const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
@@ -283,11 +272,6 @@ void main() {
           return null;
         },
       );
-    });
-
-    tearDown(() async {
-      await closeAppScope(scope, directory);
-      scope = null;
     });
 
     /// 把表单装进应用根里；发码走应用根装配出来的账号服务与假服务端。

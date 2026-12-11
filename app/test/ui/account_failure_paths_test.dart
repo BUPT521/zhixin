@@ -2,52 +2,32 @@
 // 验证码错误与服务端拒绝；这里关心页面给出哪种说明、停在原来的表单上，以及失败
 // 之后能不能继续重试，另外核对验证码登录这条成功路径确实换到已登录状态。
 
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_page.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 /// 一次账号操作失败的界面表现：说明里点名是哪一步、登录状态与输入是否保留、
 /// 是否停在原来的表单上可以重试。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests();
 
-  late Directory directory;
   late FakeServer server;
   late GlobalKey<NavigatorState> navigator;
-  AppScopeState? scope;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-account-fail-');
-    await disableTelemetryForTests(directory.path);
     // 会话写在安全存储里：注册、确认登录方式与退出登录都要读得回来。
     useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   /// 装上应用根并等首读完成；[client] 为空时连进程内的假服务端。

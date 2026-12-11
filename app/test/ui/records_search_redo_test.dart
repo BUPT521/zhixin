@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -14,37 +11,14 @@ import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 
-import '../support/app_scope_teardown.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 记录查找的结果行与记录列表一样提供“复查（先不看上次）”。
 ///
 /// 查找结果只带命中，不带记录本身的状态，所以点按之后先读一次记录：有未提交
 /// 草稿时改为继续作答，与记录列表“有草稿时不出现复查”的规则一致。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-records-redo-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   EvidenceHit hit(EvidenceKind kind, String id, String title, String snippet) {
     return EvidenceHit(

@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -13,10 +10,9 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/discussion_search.dart';
 import 'package:zhixin/ui/theme.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 /// 讨论内查找：计数、上一处与下一处、高亮切换、空查询与关闭后恢复。
 ///
@@ -24,27 +20,10 @@ import '../support/ui_harness.dart';
 /// 模型，因此这些用例在未配置模型时也能跑完。读写都在后台排队，等界面用
 /// waitFor 轮询，不能依赖 pumpAndSettle。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
+  registerWorkspaceTests();
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp(
-      'zhixin-discussion-search-',
-    );
-    await disableTelemetryForTests(directory.path);
     useFakeSecureStorage();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   /// 轮询到条件成立：跳转、选中这类状态没有能等的控件，按同一段早晚轮询判断，

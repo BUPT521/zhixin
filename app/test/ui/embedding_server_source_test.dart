@@ -3,49 +3,31 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/vector/embedding_config_store.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 /// 语义索引页选择知新服务：未登录时说明要先登录，登录之后从服务端的嵌入模型
 /// 里选，维度由服务端给出，保存的配置不带地址与令牌；来源选择只有知新服务与
 /// 本机哈希。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
+  registerWorkspaceTests();
   late Map<String, String> secrets;
   late FakeServer server;
-  AppScopeState? scope;
   final previewKey = GlobalKey();
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-embed-server-');
-    await disableTelemetryForTests(directory.path);
     // 安全存储按键保存：登录会话与嵌入配置都要在页面之间读得回来。
     secrets = useFakeSecureStorage();
     server = FakeServer();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   Future<void> preview(WidgetTester tester, String name) async {

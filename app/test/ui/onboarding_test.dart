@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -23,34 +22,27 @@ import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
 import '../support/sync_rig.dart';
 import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 首次启动引导的两步流程：登录页作首屏、进入时的同意对话框、退出应用、
 /// 外观、老用户与版本升级。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  registerWorkspaceTests(disableTelemetry: false);
 
-  late Directory directory;
   late FakeServer server;
   late Map<String, String> secrets;
   late int updateChecks;
-  AppScopeState? scope;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-onboarding-ui-');
     server = FakeServer();
     secrets = {};
     updateChecks = 0;
     FlutterSecureStorage.setMockInitialValues({});
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
       (call) async {
@@ -76,11 +68,6 @@ void main() {
         return null;
       },
     );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   UpdateCheckService countingUpdates() => UpdateCheckService(

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -20,35 +18,14 @@ import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_switch.dart';
 
-import '../support/app_scope_teardown.dart';
+import 'workspace_support.dart';
 
 /// 设置页、“我的”页的入口，以及插件与人格的列表、启停与切换写进 app_meta。
 ///
 /// 直接装配页面与 [AppScope]，不从首页推进导航：这两页的验收点是列表、文案与
 /// 启停结果，导航动画与首页加载另有用例覆盖。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-plugins-page-');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   Future<void> waitFor(
     WidgetTester tester,

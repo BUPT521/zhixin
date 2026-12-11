@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/app.dart';
@@ -9,10 +8,9 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 
-import '../support/app_scope_teardown.dart';
 import '../support/restore_helpers.dart';
 import '../support/app_settle.dart';
-import '../support/telemetry.dart';
+import 'workspace_support.dart';
 
 /// 记录页改成订阅之后，页面之外的写入与“回到旧数据”都由数据层重读（ADR-0014）。
 ///
@@ -29,29 +27,7 @@ import '../support/telemetry.dart';
 /// 因此撤销这一段改用记录页同一屏里的目标筛选条验证：目标新增会形成可撤销的提交，
 /// 撤销之后筛选条与记录归属都按当前数据重读。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
-
-  setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-records-live-');
-    await disableTelemetryForTests(directory.path);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (_) async => null,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
-  });
+  registerWorkspaceTests();
 
   /// 推进到所有读取、回填与过渡动画结束。
   ///

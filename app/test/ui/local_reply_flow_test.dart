@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:forui/forui.dart' as forui;
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_config_store.dart';
@@ -11,34 +9,18 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/discussion_chat.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
-import '../support/app_scope_teardown.dart';
-import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+import 'workspace_support.dart';
 
 /// 没有模型时的提问、配置与重答入口走同一条界面流程。
 ///
 /// 生成提示一直在动，等界面用 waitFor 轮询，不能依赖 pumpAndSettle 收尾。
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory directory;
-  AppScopeState? scope;
+  registerWorkspaceTests();
   late Map<String, String> secrets;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('zhixin-local-reply-');
-    await disableTelemetryForTests(directory.path);
     secrets = useFakeSecureStorage();
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (_) async => directory.path,
-    );
-  });
-
-  tearDown(() async {
-    await closeAppScope(scope, directory);
-    scope = null;
   });
 
   Future<void> clearToasts(WidgetTester tester) async {
