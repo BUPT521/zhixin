@@ -600,7 +600,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
         child: ZhixinMark(size: 44),
       ),
       title: '登录',
-      description: '登录之后可以使用知新服务的模型额度、云端备份与多设备同步。',
+      // 登录的好处只讲一次：标题下面这一句交代哪些功能要登录，页面上不再另起
+      // 一张附注卡重复同一件事，表单与它之间因此只有一处留白。
+      description:
+          '登录之后才能使用模型提示与讲解、云端备份与多设备同步；不登录也可以'
+          '先记录与本机查看。',
       children: [
         forui.FCard(
           child: Padding(
@@ -618,44 +622,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
               onSignedIn: (snapshot, {required register}) async {
                 await _controller.signedIn();
               },
-            ),
-          ),
-        ),
-        SizedBox(height: theme.space.sm),
-        // 登录的好处写在标题下面，这里只交代哪些功能要登录才能用，两段不重复；
-        // 底色与卡片区分开，读起来是附注而不是第二张表单。只写一句：说明越短，
-        // 这一步在常见手机上越不用滑动。
-        DecoratedBox(
-          decoration: ShapeDecoration(
-            color: theme.colors.surfaceContainerHigh,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: theme.radius.control,
-            ),
-          ),
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.md),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  // 图标比一行说明矮 2，下移 1 与首行文字视觉居中。
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    FLucideIcons.info,
-                    size: 16,
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-                SizedBox(width: theme.space.sm),
-                Expanded(
-                  child: Text(
-                    '模型提示与讲解、云同步等云端功能需要登录才能正常使用。',
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
             ),
           ),
         ),

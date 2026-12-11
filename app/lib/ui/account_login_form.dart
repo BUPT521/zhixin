@@ -488,19 +488,37 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     return _cooldownLeft > 0 ? '$verb（${waitText(_cooldownLeft)}）' : verb;
   }
 
+  /// 发码动作收在验证码输入框的右端：发码与填码在同一处读完，不在框外另起一行，
+  /// 冷却期间按同一位置显示还要等多久，按钮不跳走。
+  Widget _codeAction() {
+    final theme = context.zhixin;
+    final canSend = !_busy && !_codeBusy && _cooldownLeft == 0;
+    return Padding(
+      padding: EdgeInsets.only(right: theme.space.xs),
+      child: forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        size: forui.FButtonSizeVariant.sm,
+        mainAxisSize: MainAxisSize.min,
+        onPress: canSend ? _sendCode : null,
+        prefix: _codeBusy
+            ? const forui.FCircularProgress(
+                size: forui.FCircularProgressSizeVariant.sm,
+              )
+            : null,
+        child: AnimatedLabel(_codeButtonLabel),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final register = _register;
     final codeLogin = !register && _codeLogin;
     final needCode = register || codeLogin;
-    final muted = theme.text.bodySmall.copyWith(
-      color: theme.colors.onSurfaceVariant,
-    );
     final busy = _busy || _codeBusy;
-    final canSend = !busy && _cooldownLeft == 0;
     // 主按钮始终是这一步的主操作（登录或注册），“获取验证码”是验证码输入框
-    // 旁边的次要动作；按钮文字不随发码状态变化，用户不用猜这一次按下去会做什么。
+    // 右端的次要动作；按钮文字不随发码状态变化，用户不用猜这一次按下去会做什么。
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -527,21 +545,24 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             },
           ),
           // 验证码一栏跟着登录方式出现，按高度展开：上面的邮箱不动，主按钮与
-          // 下面的次要动作一起被推下去，不再一帧跳到位。
+          // 下面的次要动作一起被推下去，不再一帧跳到位。发码动作收在输入框
+          // 右端，说明写在框下，这一栏因此只有两行。
           ExpandReveal(
             visible: needCode,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: EdgeInsets.only(top: theme.space.sm),
+                  padding: EdgeInsets.only(top: theme.space.gap),
                   child: ZhixinCodeField(
                     controller: _code,
                     focusNode: _codeFocus,
                     label: '邮件里的六位验证码',
                     hint: '六位数字',
+                    description: '没收到先看垃圾邮件；同一条登录方式一分钟内只能发一封。',
                     errorText: _codeError,
                     enabled: !busy,
+                    suffix: _codeAction(),
                     onChanged: (_) {
                       if (_codeError != null || _error != null) {
                         setState(() {
@@ -554,21 +575,6 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                         register ? _passwordFocus.requestFocus() : _submit(),
                   ),
                 ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: canSend ? _sendCode : null,
-                    prefix: _codeBusy
-                        ? const forui.FCircularProgress(
-                            size: forui.FCircularProgressSizeVariant.sm,
-                          )
-                        : null,
-                    child: AnimatedLabel(_codeButtonLabel),
-                  ),
-                ),
               ],
             ),
           ),
@@ -576,7 +582,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ExpandReveal(
             visible: !codeLogin,
             child: Padding(
-              padding: EdgeInsets.only(top: theme.space.sm),
+              padding: EdgeInsets.only(top: theme.space.gap),
               child: ZhixinPasswordField(
                 controller: _password,
                 focusNode: _passwordFocus,
@@ -605,7 +611,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ExpandReveal(
             visible: register,
             child: Padding(
-              padding: EdgeInsets.only(top: theme.space.sm),
+              padding: EdgeInsets.only(top: theme.space.gap),
               child: ZhixinPasswordField(
                 controller: _confirmation,
                 focusNode: _confirmationFocus,
@@ -632,20 +638,20 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           ExpandReveal(
             visible: _notice != null,
             child: Padding(
-              padding: EdgeInsets.only(top: theme.space.sm),
+              padding: EdgeInsets.only(top: theme.space.gap),
               child: Text(
                 _notice ?? '',
-                style: theme.text.bodyMedium.copyWith(
+                style: theme.text.bodySmall.copyWith(
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
             ),
           ),
           if (_error case final error?) ...[
-            SizedBox(height: theme.space.md),
+            SizedBox(height: theme.space.sm),
             InlineNotice(message: error),
           ],
-          SizedBox(height: theme.space.md),
+          SizedBox(height: theme.space.lg),
           forui.FButton(
             onPress: busy ? null : _submit,
             prefix: _busy
@@ -655,13 +661,14 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 : null,
             child: AnimatedLabel(register ? '注册' : '登录'),
           ),
-          // 次要动作放在主按钮下面收成一行：忘记密码与换一种登录方式都是同一
-          // 层级的替代路径，不各占一颗大按钮。
+          // 次要动作在同一行居中，中间留一档 [ZhixinSpace.lg]：忘记密码与换一种
+          // 登录方式都是同一层级的替代路径，拉开之后不再读成一句话；一行放不下
+          // 时换行，窄屏与放大文字下不挤出边界。
           if (!register) ...[
-            SizedBox(height: theme.space.xs),
+            SizedBox(height: theme.space.sm),
             Wrap(
               alignment: WrapAlignment.center,
-              spacing: theme.space.xs,
+              spacing: theme.space.lg,
               runSpacing: theme.space.xs,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
@@ -681,29 +688,18 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               ],
             ),
           ],
-          SizedBox(height: theme.space.sm),
+          SizedBox(height: theme.space.md),
           // 注册与登录互为另一种选择，但不是一个平级的页签：只在底部留一条文字链，
-          // 老用户不会每次都在两个同等权重的选项之间选一次。
+          // 老用户不会每次都在两个同等权重的选项之间选一次。两份文件的入口与它
+          // 同属页脚，紧挨着排在下面，中间不再空出一段。
           _InlineLink(
             label: register ? '已经有账号？返回登录' : '还没有账号？注册',
             onPressed: busy
                 ? null
                 : () => _switchMode(register ? _Mode.login : _Mode.register),
           ),
-          if (needCode) ...[
-            SizedBox(height: theme.space.sm),
-            Text(
-              register
-                  ? '注册要先确认邮箱：填好邮箱点“获取验证码”，把邮件里的六位数字填到验证码一栏；'
-                        '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。'
-                  : '验证码登录不用密码：点“获取验证码”，把邮件里的六位数字填到验证码一栏；'
-                        '没收到先看垃圾邮件，同一条登录方式一分钟内只能发一封。',
-              textAlign: TextAlign.center,
-              style: muted,
-            ),
-          ],
           if (widget.onOpenTerms != null && widget.onOpenPrivacy != null) ...[
-            SizedBox(height: theme.space.md),
+            SizedBox(height: theme.space.sm),
             LegalInlineLinks(
               prefix: '${register ? '注册' : '登录'}即表示同意',
               onOpenTerms: widget.onOpenTerms!,

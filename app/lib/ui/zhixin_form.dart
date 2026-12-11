@@ -134,6 +134,7 @@ class ZhixinCodeField extends StatelessWidget {
     required this.controller,
     required this.label,
     this.hint,
+    this.description,
     this.errorText,
     this.focusNode,
     this.enabled = true,
@@ -141,6 +142,7 @@ class ZhixinCodeField extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.prefixIcon = FLucideIcons.mailCheck,
+    this.suffix,
   });
 
   final TextEditingController controller;
@@ -149,10 +151,17 @@ class ZhixinCodeField extends StatelessWidget {
   final String label;
   final String? hint;
 
+  /// 字段下方的常驻说明，例如收不到邮件时先看垃圾邮件；为空时不占一行。
+  final String? description;
+
   /// 校验问题写在字段下方，与其他表单字段同一位置。
   final String? errorText;
   final FocusNode? focusNode;
   final bool enabled;
+
+  /// 输入框右端的动作，例如“获取验证码”；放在框里省掉框外单独一行，
+  /// 发码与填码因此在同一处读完。
+  final Widget? suffix;
 
   /// 键盘上的动作键；不传时按 Forui 的单行输入框默认值（`done`）。
   final TextInputAction? textInputAction;
@@ -181,6 +190,7 @@ class ZhixinCodeField extends StatelessWidget {
       ],
       label: Text(label),
       hint: hint,
+      description: description == null ? null : Text(description!),
       error: errorText == null ? null : Text(errorText!),
       enabled: enabled,
       prefixBuilder: prefixIcon == null
@@ -191,6 +201,9 @@ class ZhixinCodeField extends StatelessWidget {
               variants,
               Icon(prefixIcon!),
             ),
+      suffixBuilder: suffix == null
+          ? null
+          : (context, style, variants) => suffix!,
       onSubmit: onSubmitted,
     );
   }
