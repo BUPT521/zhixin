@@ -195,15 +195,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
     _notices.report(area, message);
   }
 
-  Widget? _resultFor(SettingsArea area) {
-    final result = _notices.widgetFor(area);
-    if (result == null) return null;
-    return Padding(
-      padding: EdgeInsets.only(top: context.zhixin.space.sm),
-      child: result,
-    );
-  }
-
   Future<void> _editServerAddress() async {
     final scope = AppScope.of(context);
     final saved = await editZhixinServerAddress(
@@ -405,7 +396,9 @@ class _DeveloperPageState extends State<DeveloperPage> {
       if (_notices.loadFailure case final failure?)
         (_) => InlineNotice(message: failure, onRetry: _retry),
       (_) => _statusCard(context),
-      if (_resultFor(SettingsArea.developer) case final notice?) (_) => notice,
+      if (_notices.resultFor(context, SettingsArea.developer)
+          case final notice?)
+        (_) => notice,
       (_) => const SectionHeading(
         title: '实例',
         subtitle: '这台设备连哪一套知新服务，以及调用它要用的密钥。',
@@ -431,7 +424,8 @@ class _DeveloperPageState extends State<DeveloperPage> {
           ),
         ],
       ),
-      if (_resultFor(SettingsArea.model) case final notice?) (_) => notice,
+      if (_notices.resultFor(context, SettingsArea.model) case final notice?)
+        (_) => notice,
       (_) => const SectionHeading(title: '模型', subtitle: '聊天模型与语义索引都只影响这台设备。'),
       (_) => _modelConfiguration(context),
       (_) => SizedBox(height: theme.space.md),

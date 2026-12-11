@@ -71,7 +71,8 @@ class PlanPage extends StatefulWidget {
   State<PlanPage> createState() => _PlanPageState();
 }
 
-class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
+class _PlanPageState extends State<PlanPage>
+    with TabAwareState<PlanPage>, FailureReporting<PlanPage> {
   Stream<PlanOverview>? _stream;
   String? _error;
 
@@ -185,17 +186,14 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
   /// 筛选变了：按新条件换一条订阅。条件来自筛选面板，安排页与查找页共用。
   void _onFilterChanged() => _reload();
 
-  void _onReadError(Object error, StackTrace stack) {
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取安排',
-      kind: 'plan_read',
-      next: '可以在页面内重试',
-    );
-    setState(() => _error = message);
-  }
+  void _onReadError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取安排',
+    kind: 'plan_read',
+    next: '可以在页面内重试',
+    show: (message) => _error = message,
+  );
 
   /// 详情入口：先在这一份数据里找，找不到再补读一条。
   ///

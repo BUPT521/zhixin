@@ -58,7 +58,8 @@ class NowPage extends StatefulWidget {
   State<NowPage> createState() => _NowPageState();
 }
 
-class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
+class _NowPageState extends State<NowPage>
+    with TabAwareState<NowPage>, FailureReporting<NowPage> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _opening = false;
@@ -78,7 +79,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   NowActivity? _lastActivity;
 
   /// 底部悬浮输入条的净高度，供滚动列表底边距同步让位。
-  final ValueNotifier<double> _composerClearance = ValueNotifier<double>(56.0);
+  final _composerClearance = ClearanceNotifier(56.0);
 
   @override
   ValueListenable<int>? get tabActiveListenable => widget.activeTab;
@@ -89,26 +90,19 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    DiscussionActivity.generating.removeListener(_onGeneratingChanged);
-    DiscussionActivity.generating.addListener(_onGeneratingChanged);
+    DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
+    DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
     // 未显示的页面不提前订阅，也不在后台读；切到首页时再开始。
     if (_stream == null && isTabActive) _stream = _createStream();
   }
 
   @override
   void dispose() {
-    DiscussionActivity.generating.removeListener(_onGeneratingChanged);
+    DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     _input.dispose();
     _scroll.dispose();
     _composerClearance.dispose();
     super.dispose();
-  }
-
-  void _updateComposerClearance(double height) {
-    if (!mounted) return;
-    if ((height - _composerClearance.value).abs() > 0.5) {
-      _composerClearance.value = height;
-    }
   }
 
   Stream<NowHome> _createStream() =>
@@ -131,30 +125,22 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
   }
 
   void _onHomeError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
+    final message = reportFailure(
       error,
       stack,
       action: '读取首页的学习安排',
       kind: 'now_read',
       kept: '屏幕上已经显示的内容保持不变',
       next: '可以点重试再读一次',
+      show: (message) => _loadFailure = message,
     );
-    setState(() => _loadFailure = message);
-    showToast(context, message);
+    if (message != null) showToast(context, message);
   }
 
   /// 切到这一栏时接着订阅；已经有的订阅常驻，切回来不重新读。
   @override
   void onTabBecameActive() {
     if (_stream == null) setState(() => _stream = _createStream());
-  }
-
-  /// 生成开始或结束时重画卡片；消息数与摘要随订阅更新。
-  void _onGeneratingChanged() {
-    if (!mounted || !isTabActive) return;
-    setState(() {});
   }
 
   /// 首页添加内容：先选图片或文件，再带着首页输入框里的文字进入新讨论。
@@ -369,7 +355,7 @@ class _NowPageState extends State<NowPage> with TabAwareState<NowPage> {
           ridesAboveKeyboard: true,
           includesBottomPadding: false,
           extraClearanceAboveSafe: extraAboveSafe,
-          onHeightChanged: _updateComposerClearance,
+          onHeightChanged: _composerClearance.report,
           child: child!,
         ),
         child: _composer(),

@@ -27,6 +27,44 @@ String describeFailure(
   return failureNotice(error, action: action, kept: kept, next: next);
 }
 
+/// 页面读取失败时的就地说明与提示位清空。
+///
+/// 各页原先都重复“判 mounted、写诊断记录、setState 写字段”三步；这里收口一次，
+/// [show] 只决定说明落在哪个字段。页面已经离开时什么也不写，并返回空。
+mixin FailureReporting<T extends StatefulWidget> on State<T> {
+  /// 写诊断记录，再把说明交给页面的提示位。
+  String? reportFailure(
+    Object error,
+    StackTrace stack, {
+    required String action,
+    required String kind,
+    required void Function(String message) show,
+    String? kept,
+    String? next = retryNext,
+  }) {
+    if (!mounted) return null;
+    final message = describeFailure(
+      context,
+      error,
+      stack,
+      action: action,
+      kind: kind,
+      kept: kept,
+      next: next,
+    );
+    setState(() => show(message));
+    return message;
+  }
+
+  /// 清掉一个提示位；已经有说明时才重建。
+  ///
+  /// 记忆页、材料列表与材料页原先各写一份同样的判断，这里只留一处。
+  void clearNotice(String? notice, VoidCallback clear) {
+    if (notice == null || !mounted) return;
+    setState(clear);
+  }
+}
+
 /// 把一次本地失败写进本机诊断记录，并在提示条上给出说明。
 ///
 /// 页面里“写诊断记录、再弹一句说明”原先各写两行；失败路径多的地方用这一句

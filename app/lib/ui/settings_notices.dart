@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'theme.dart';
 import 'workspace_widgets.dart';
 
 /// 设置页与开发者页面的一段操作：结果挂在触发它的那一段卡片下方，长页里也能就近看到。
@@ -70,5 +71,18 @@ class SettingsNotices extends ChangeNotifier {
     final result = _results[area];
     if (result == null) return null;
     return InlineNotice(message: result.message, tone: result.tone);
+  }
+
+  /// 一段操作的结果控件：与触发它的那张卡片之间留一档，失败时才有的描边说明
+  /// 不会贴住触发操作的控件；成功的一行小字同样与卡片分开。
+  ///
+  /// 设置页与开发者页原先各写一份同样的 Padding，这里只留一处。
+  Widget? resultFor(BuildContext context, SettingsArea area) {
+    final result = widgetFor(area);
+    if (result == null) return null;
+    return Padding(
+      padding: EdgeInsets.only(top: context.zhixin.space.sm),
+      child: result,
+    );
   }
 }

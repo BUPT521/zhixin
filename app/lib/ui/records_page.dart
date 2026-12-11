@@ -88,7 +88,10 @@ class RecordsPage extends StatefulWidget {
 }
 
 class _RecordsPageState extends State<RecordsPage>
-    with DataVersionWatcher<RecordsPage>, TabAwareState<RecordsPage> {
+    with
+        DataVersionWatcher<RecordsPage>,
+        TabAwareState<RecordsPage>,
+        FailureReporting<RecordsPage> {
   final GlobalKey<MaterialListState> _materialsKey =
       GlobalKey<MaterialListState>();
 
@@ -168,8 +171,8 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    DiscussionActivity.generating.removeListener(_onGeneratingChanged);
-    DiscussionActivity.generating.addListener(_onGeneratingChanged);
+    DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
+    DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
     // 截止小时改变与整库恢复都会推进数据版本；页面常驻，分组要跟着重画。
     watchDataVersion(AppScope.of(context).dataVersion);
     // 未显示的页面等底栏放行预读再订阅，不和首页的首读抢；切到记录时
@@ -189,7 +192,7 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   void dispose() {
     widget.request.removeListener(_onRequestChanged);
-    DiscussionActivity.generating.removeListener(_onGeneratingChanged);
+    DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     _learningScroll.dispose();
     _materialsScroll.dispose();
     super.dispose();
@@ -236,19 +239,15 @@ class _RecordsPageState extends State<RecordsPage>
     });
   }
 
-  void _onRecordsError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取学习记录',
-      kind: 'records_read',
-      kept: '当前筛选和已经读出的内容保持不变',
-      next: '可以点重试再读一次',
-    );
-    setState(() => _notice = message);
-  }
+  void _onRecordsError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取学习记录',
+    kind: 'records_read',
+    kept: '当前筛选和已经读出的内容保持不变',
+    next: '可以点重试再读一次',
+    show: (message) => _notice = message,
+  );
 
   /// 切到这一栏时接着订阅；常驻页签的内容不重读。
   @override
@@ -300,12 +299,6 @@ class _RecordsPageState extends State<RecordsPage>
       _tab = request.tab;
       _visited.add(request.tab);
     });
-  }
-
-  /// 生成开始或结束时重画记录；消息数与摘要等下次读取列表时更新。
-  void _onGeneratingChanged() {
-    if (!mounted || !isTabActive) return;
-    setState(() {});
   }
 
   /// 打开学习页或讨论页；返回之后记录随订阅自动更新。

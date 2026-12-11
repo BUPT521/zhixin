@@ -93,7 +93,8 @@ class MaterialList extends StatefulWidget {
   State<MaterialList> createState() => MaterialListState();
 }
 
-class MaterialListState extends State<MaterialList> {
+class MaterialListState extends State<MaterialList>
+    with FailureReporting<MaterialList> {
   /// 材料列表的订阅：材料、页码与目标任一被写入之后由数据层整份重读。
   ///
   /// 导入、加页、更正与从详情返回之后不再由页面重读，刷新按钮与切回材料页签
@@ -129,24 +130,17 @@ class MaterialListState extends State<MaterialList> {
     });
   }
 
-  void _reportReadFailure(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取材料列表',
-      kind: 'materials_read',
-      kept: '已有的材料没有改动',
-      next: '可以点重试再读一次',
-    );
-    setState(() => _notice = message);
-  }
+  void _reportReadFailure(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取材料列表',
+    kind: 'materials_read',
+    kept: '已有的材料没有改动',
+    next: '可以点重试再读一次',
+    show: (message) => _notice = message,
+  );
 
-  void _clearNotice() {
-    if (_notice == null) return;
-    setState(() => _notice = null);
-  }
+  void _clearNotice() => clearNotice(_notice, () => _notice = null);
 
   /// 打开导入对话框之前读一次目标列表；归属选项只在打开对话框时用得到。
   Future<List<({String id, String title, bool active})>?> _loadGoals() async {

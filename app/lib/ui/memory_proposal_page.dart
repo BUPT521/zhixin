@@ -31,7 +31,8 @@ class MemoryProposalPage extends StatefulWidget {
   State<MemoryProposalPage> createState() => _MemoryProposalPageState();
 }
 
-class _MemoryProposalPageState extends State<MemoryProposalPage> {
+class _MemoryProposalPageState extends State<MemoryProposalPage>
+    with FailureReporting<MemoryProposalPage> {
   /// 一屏订阅：最近有作答的记录随作答、判断与记忆的写入更新（ADR-0014）。
   ///
   /// 提案只在这一页按用户点选的那条记录提取，不随订阅变化；接受建议之后的
@@ -178,24 +179,17 @@ class _MemoryProposalPageState extends State<MemoryProposalPage> {
     );
   }
 
-  void _onReadError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取有作答的记录',
-      kind: 'memory_proposal',
-      kept: '屏幕上已经显示的记录保持不变',
-      next: '可以点重试再读一次',
-    );
-    setState(() => _readNotice = message);
-  }
+  void _onReadError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取有作答的记录',
+    kind: 'memory_proposal',
+    kept: '屏幕上已经显示的记录保持不变',
+    next: '可以点重试再读一次',
+    show: (message) => _readNotice = message,
+  );
 
-  void _clearReadNotice() {
-    if (_readNotice == null) return;
-    setState(() => _readNotice = null);
-  }
+  void _clearReadNotice() => clearNotice(_readNotice, () => _readNotice = null);
 
   /// 读取失败后的重试：换一条新流，读到结果之前保留已经显示的记录。
   void _reloadQuestions() {

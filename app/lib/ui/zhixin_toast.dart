@@ -136,6 +136,20 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
   }
 }
 
+/// 悬浮控制层给滚动内容让位的高度。
+///
+/// 底部输入条每次布局都会上报一次高度；差值不足半像素时不更新，避免列表为
+/// 亚像素抖动反复重建。首页与讨论页原先各写一份同样的判断，这里只留一处。
+class ClearanceNotifier extends ValueNotifier<double> {
+  ClearanceNotifier(super.value);
+
+  /// 采纳一次高度上报；变化不超过半像素时保持原值。
+  void report(double height) {
+    if ((height - value).abs() <= 0.5) return;
+    value = height;
+  }
+}
+
 /// 为当前路由底部的悬浮控制层（如底栏或讨论输入条）向最近的 [ZhixinToaster]
 /// 登记实际占用的净高度；当页面随路由切换退居后台或弹出层遮挡时自动失效。
 class ZhixinToastClearance extends StatefulWidget {

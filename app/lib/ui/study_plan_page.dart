@@ -29,7 +29,8 @@ class StudyPlanPage extends StatefulWidget {
   State<StudyPlanPage> createState() => _StudyPlanPageState();
 }
 
-class _StudyPlanPageState extends State<StudyPlanPage> {
+class _StudyPlanPageState extends State<StudyPlanPage>
+    with FailureReporting<StudyPlanPage> {
   /// 一屏订阅：计划、步骤与场次随写入更新（ADR-0014）。
   ///
   /// 推进步骤与打开讨论之后的重读都由数据层完成，页面不再自己重读。
@@ -68,22 +69,18 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   }
 
   /// 读取失败时就地说明一次，不再另弹一条同样的 toast；重试入口随说明给出。
-  void _onReadError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取学习计划',
-      kind: 'study_plan_read',
-      kept: '屏幕上已经显示的计划与步骤保持不变',
-      next: '可以点下面「重试」再读一次',
-    );
-    setState(() {
+  void _onReadError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取学习计划',
+    kind: 'study_plan_read',
+    kept: '屏幕上已经显示的计划与步骤保持不变',
+    next: '可以点下面「重试」再读一次',
+    show: (message) {
       _readFailed = true;
       _notice = message;
-    });
-  }
+    },
+  );
 
   /// 重新订阅这份计划；已经显示的内容留到新结果到达。
   void _retryRead() {

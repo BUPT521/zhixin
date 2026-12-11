@@ -58,7 +58,8 @@ class MaterialDetailPage extends StatefulWidget {
   State<MaterialDetailPage> createState() => _MaterialDetailPageState();
 }
 
-class _MaterialDetailPageState extends State<MaterialDetailPage> {
+class _MaterialDetailPageState extends State<MaterialDetailPage>
+    with FailureReporting<MaterialDetailPage> {
   /// 材料行与页码两条订阅：任一表被写入之后由数据层重读（ADR-0014）。
   ///
   /// 更正一页、补充一页、撤销与改归属之后不再由页面重读；从讨论返回时保持
@@ -219,43 +220,31 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
     });
   }
 
-  void _clearMaterialNotice() {
-    if (_materialNotice == null) return;
-    setState(() => _materialNotice = null);
-  }
+  void _clearMaterialNotice() =>
+      clearNotice(_materialNotice, () => _materialNotice = null);
 
-  void _clearPagesNotice() {
-    if (_pagesNotice == null) return;
-    setState(() => _pagesNotice = null);
-  }
+  void _clearPagesNotice() =>
+      clearNotice(_pagesNotice, () => _pagesNotice = null);
 
-  void _reportMaterialFailure(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取这份材料',
-      kind: 'material_detail_read',
-      kept: '材料与页面没有改动',
-      next: '可以点重试再读一次',
-    );
-    setState(() => _materialNotice = message);
-  }
+  void _reportMaterialFailure(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取这份材料',
+    kind: 'material_detail_read',
+    kept: '材料与页面没有改动',
+    next: '可以点重试再读一次',
+    show: (message) => _materialNotice = message,
+  );
 
-  void _reportPagesFailure(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取这份材料的页码',
-      kind: 'material_pages_read',
-      kept: '材料没有改动',
-      next: '可以点重试再读一次',
-    );
-    setState(() => _pagesNotice = message);
-  }
+  void _reportPagesFailure(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取这份材料的页码',
+    kind: 'material_pages_read',
+    kept: '材料没有改动',
+    next: '可以点重试再读一次',
+    show: (message) => _pagesNotice = message,
+  );
 
   Future<void> _startDiscussion(MaterialPage page, Material material) async {
     final scope = AppScope.of(context);

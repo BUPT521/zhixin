@@ -31,7 +31,8 @@ class MemoryPage extends StatefulWidget {
   State<MemoryPage> createState() => _MemoryPageState();
 }
 
-class _MemoryPageState extends State<MemoryPage> {
+class _MemoryPageState extends State<MemoryPage>
+    with FailureReporting<MemoryPage> {
   /// 记忆页一屏的订阅：记忆条目与范围名字一起读回（ADR-0014）。
   ///
   /// 保存、删除与撤销之后的重新读取都由数据层完成，页面不再自己重读。
@@ -62,19 +63,15 @@ class _MemoryPageState extends State<MemoryPage> {
     _initial ??= scope.prefetch.peek<MemoryPageView>(PrefetchKey.memory);
   }
 
-  void _onReadError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取记忆',
-      kind: 'memory_read',
-      kept: '屏幕上已经显示的记忆保持不变',
-      next: '可以点重试再读一次',
-    );
-    setState(() => _notice = message);
-  }
+  void _onReadError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取记忆',
+    kind: 'memory_read',
+    kept: '屏幕上已经显示的记忆保持不变',
+    next: '可以点重试再读一次',
+    show: (message) => _notice = message,
+  );
 
   /// 读取失败后的重试：换一条新流，读到结果之前保留已经显示的条目。
   void _reload() {
@@ -84,10 +81,7 @@ class _MemoryPageState extends State<MemoryPage> {
     });
   }
 
-  void _clearNotice() {
-    if (_notice == null) return;
-    setState(() => _notice = null);
-  }
+  void _clearNotice() => clearNotice(_notice, () => _notice = null);
 
   @override
   void dispose() {

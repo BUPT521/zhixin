@@ -65,7 +65,9 @@ class DataVersionPage extends StatefulWidget {
 }
 
 class _DataVersionPageState extends State<DataVersionPage>
-    with DataVersionWatcher<DataVersionPage> {
+    with
+        DataVersionWatcher<DataVersionPage>,
+        FailureReporting<DataVersionPage> {
   /// 页面业务流程：导出、备份、导入、命名、比较、恢复、裁剪、清理与完整性检查
   /// 的先后顺序与结果文案；State 只调它，不直接持有版本服务。
   late DataVersionFlows _flows;
@@ -269,19 +271,15 @@ class _DataVersionPageState extends State<DataVersionPage>
     _reload();
   }
 
-  void _onViewError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取数据版本',
-      kind: 'data_version_read',
-      kept: '本机数据没有改动',
-      next: '可以点重试再读一次',
-    );
-    _update(() => _loadFailure = message);
-  }
+  void _onViewError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取数据版本',
+    kind: 'data_version_read',
+    kept: '本机数据没有改动',
+    next: '可以点重试再读一次',
+    show: (message) => _loadFailure = message,
+  );
 
   void _report(String message) {
     if (!mounted) return;

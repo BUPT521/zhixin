@@ -304,17 +304,6 @@ class _SettingsPageState extends State<SettingsPage> {
     _notices.report(area, message);
   }
 
-  /// 一段操作的结果：与上面那张卡片之间留一档，失败时才有的描边说明不会贴住
-  /// 触发操作的控件；成功的一行小字同样与卡片分开。
-  Widget? _resultFor(SettingsArea area) {
-    final result = _notices.widgetFor(area);
-    if (result == null) return null;
-    return Padding(
-      padding: EdgeInsets.only(top: context.zhixin.space.sm),
-      child: result,
-    );
-  }
-
   Future<void> _resetAll() async {
     final confirmed = await confirmZhixin(
       context: context,
@@ -485,7 +474,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ),
-      if (_resultFor(SettingsArea.learning) case final notice?) (_) => notice,
+      if (_notices.resultFor(context, SettingsArea.learning) case final notice?)
+        (_) => notice,
       (_) => const SectionHeading(title: '外观', subtitle: '深浅色与主题色立即生效，只保存在本机。'),
       (_) => forui.FCard(
         child: Padding(
@@ -514,7 +504,9 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ),
-      if (_resultFor(SettingsArea.appearance) case final notice?) (_) => notice,
+      if (_notices.resultFor(context, SettingsArea.appearance)
+          case final notice?)
+        (_) => notice,
       (_) => const SectionHeading(title: '诊断与隐私'),
       (_) => forui.FCard(
         child: Padding(
@@ -575,7 +567,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ),
-      if (_resultFor(SettingsArea.diagnostics) case final notice?)
+      if (_notices.resultFor(context, SettingsArea.diagnostics)
+          case final notice?)
         (_) => notice,
       (_) => SizedBox(height: theme.space.sm),
       (_) => GroupCard(
@@ -611,7 +604,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
-      if (_resultFor(SettingsArea.updates) case final notice?) (_) => notice,
+      if (_notices.resultFor(context, SettingsArea.updates) case final notice?)
+        (_) => notice,
       (_) => const SectionHeading(title: '危险操作'),
       (_) => GroupCard(
         children: [
@@ -624,7 +618,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
-      if (_resultFor(SettingsArea.danger) case final notice?) (_) => notice,
+      if (_notices.resultFor(context, SettingsArea.danger) case final notice?)
+        (_) => notice,
       // 开发者模式解锁之后只在页底留一行入口，服务与模型的设置在它自己的页面里。
       if (_developerMode == true) ...[
         (_) =>

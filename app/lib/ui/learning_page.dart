@@ -55,7 +55,8 @@ class LearningPage extends StatefulWidget {
   State<LearningPage> createState() => _LearningPageState();
 }
 
-class _LearningPageState extends State<LearningPage> {
+class _LearningPageState extends State<LearningPage>
+    with FailureReporting<LearningPage> {
   /// 这道题的一屏订阅：原题、历次尝试、最近消息、判断与记忆建议都从它读
   /// （ADR-0014），保存、求助、接受记忆与提交之后的重读由数据层完成。
   Stream<QuestionView>? _stream;
@@ -203,25 +204,21 @@ class _LearningPageState extends State<LearningPage> {
   ///
   /// 有就地说明时不再另外弹一条相同的 toast；重试入口只在首读失败时给出，
   /// 重新订阅这道题之后再读到结果就收起。
-  void _onQuestionError(Object error, StackTrace stack) {
-    if (!mounted) return;
-    final message = describeFailure(
-      context,
-      error,
-      stack,
-      action: '读取这道题与作答记录',
-      kind: 'learning_read',
-      kept: '本机记录没有改动',
-      next: '可以点下面「重试」再读一次',
-    );
-    setState(() {
+  void _onQuestionError(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取这道题与作答记录',
+    kind: 'learning_read',
+    kept: '本机记录没有改动',
+    next: '可以点下面「重试」再读一次',
+    show: (message) {
       if (_view == null) {
         _readError = message;
       } else {
         _failure = message;
       }
-    });
-  }
+    },
+  );
 
   /// 首读失败之后重新订阅这道题；已经显示的内容留到新结果到达。
   void _retryRead() {

@@ -62,7 +62,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   final ScrollController _scroll = ScrollController();
   final Map<String, GlobalKey> _messageKeys = {};
   final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
-  final ValueNotifier<double> _composerClearance = ValueNotifier<double>(76.0);
+  final _composerClearance = ClearanceNotifier(76.0);
 
   late final DiscussionController _controller = DiscussionController(
     onSubmitted: widget.onSubmitted,
@@ -107,13 +107,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
     _showScrollToBottom.dispose();
     _composerClearance.dispose();
     super.dispose();
-  }
-
-  void _updateComposerClearance(double height) {
-    if (!mounted) return;
-    if ((height - _composerClearance.value).abs() > 0.5) {
-      _composerClearance.value = height;
-    }
   }
 
   bool get _isNearBottom {
@@ -490,7 +483,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                 ),
                                 ZhixinToastClearance(
                                   ridesAboveKeyboard: true,
-                                  onHeightChanged: _updateComposerClearance,
+                                  onHeightChanged: _composerClearance.report,
                                   child: ListenableBuilder(
                                     listenable: _controller.composerListenable,
                                     builder: (context, _) => DiscussionComposer(

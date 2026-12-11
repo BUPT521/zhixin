@@ -30,6 +30,15 @@ mixin TabAwareState<T extends StatefulWidget> on State<T> {
   /// 切到当前栏目时触发。
   void onTabBecameActive() {}
 
+  /// 生成开始或结束时重画当前栏目；不在前台时不重建。
+  ///
+  /// 首页与记录页原先各写一份同样的 mounted 与前台判断，这里只留一处；两页
+  /// 把它直接登记为 `DiscussionActivity.generating` 的监听器。
+  void repaintOnGeneratingChanged() {
+    if (!mounted || !isTabActive) return;
+    setState(() {});
+  }
+
   /// 预读开关通知时触发；默认转发到 [onTabBecameActive]。
   void onTabPreloadReady() => onTabBecameActive();
 
