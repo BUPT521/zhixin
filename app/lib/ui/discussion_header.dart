@@ -208,7 +208,7 @@ class _ContextPill extends StatelessWidget {
                 ZhixinHaptics.selection();
                 onTap!();
               },
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: theme.radius.pill,
         child: Ink(
           padding: EdgeInsets.symmetric(
             horizontal: theme.space.sm + 2,
@@ -216,7 +216,7 @@ class _ContextPill extends StatelessWidget {
           ),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: theme.radius.pill,
             border: active
                 ? Border.all(
                     color: colors.primary.withValues(alpha: 0.25),

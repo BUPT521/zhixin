@@ -399,9 +399,7 @@ forui.FButtonStyleDelta _actionButtonStyle(BuildContext context) {
       : (light
             ? const Color(0xFF000000).withValues(alpha: 0.06)
             : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
-  final pillShape = RoundedSuperellipseBorder(
-    borderRadius: BorderRadius.circular(999),
-  );
+  final pillShape = RoundedSuperellipseBorder(borderRadius: theme.radius.pill);
   return forui.FButtonStyleDelta.delta(
     decoration: .delta([
       .base(forui.DecorationDelta.value(ShapeDecoration(shape: pillShape))),

@@ -62,6 +62,15 @@ const emptyPlanItems = '还没有学习事项';
 const emptyPlanItemsNoneOpen = '还没有未完成的学习事项';
 const emptyMemory = '还没有学习记忆';
 
+/// 记忆空态的说明：记忆页与记忆查找页共用这一句。
+const memoryEmptyDescription = '搭子会在使用中逐步记住你的说法、稳定的事实与限制，例如“先给提示，再看完整解答”。';
+
+/// 匿名使用统计上报的内容：首次说明、同意对话框与设置页开关都从这里取。
+const telemetryCollected = '随机安装标识、应用版本与平台，不含学习内容，也不与账号关联';
+
+/// 登录之后的统计口径：服务端按请求日期统计，不再单独上报。
+const telemetrySignedIn = '登录之后由服务端按请求日期统计，不再单独上报';
+
 /// “我的”页的插件与人格入口，以及这两页的标题。
 const pluginsPageTitle = '插件';
 const personaPageTitle = '人格';

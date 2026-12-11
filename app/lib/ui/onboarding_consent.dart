@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import 'copy.dart';
 import 'legal_links.dart';
 import 'navigation.dart';
 import 'onboarding_controller.dart';
@@ -123,8 +124,8 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             ZhixinSwitch(
               label: const Text('匿名使用统计'),
               description: const Text(
-                '采集范围、用途与保存期限见《隐私政策》第二部分，'
-                '可在设置中随时关闭。',
+                '每天最多上报一次匿名活跃：一个$telemetryCollected；'
+                '采集范围、用途与保存期限见《隐私政策》第二部分，可在设置中随时关闭。',
               ),
               value: _telemetry,
               onChange: (value) => setState(() => _telemetry = value),

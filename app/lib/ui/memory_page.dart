@@ -154,9 +154,7 @@ class _MemoryPageState extends State<MemoryPage>
         (_) => EmptyCard(
           icon: FLucideIcons.brain,
           title: emptyMemory,
-          description:
-              '搭子会在使用中逐步记住你的说法、稳定的事实与限制，'
-              '例如“先给提示，再看完整解答”。',
+          description: memoryEmptyDescription,
           action: Wrap(
             spacing: theme.space.sm,
             runSpacing: theme.space.sm,

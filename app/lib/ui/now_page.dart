@@ -411,7 +411,8 @@ class _NowPageState extends State<NowPage>
         FadeIn(
           rise: false,
           child: GroupCard(
-            dividerIndent: theme.space.lg + theme.space.md + 36,
+            dividerIndent:
+                theme.space.lg + theme.space.md + LeadingIcon.defaultSize,
             children: [
               for (final entry in entries) _continueCard(theme, entry),
             ],

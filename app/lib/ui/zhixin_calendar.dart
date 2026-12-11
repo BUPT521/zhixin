@@ -301,7 +301,7 @@ class _ZhixinDatePickerDialogState extends State<ZhixinDatePickerDialog> {
                 decoration: ShapeDecoration(
                   color: theme.colors.field,
                   shape: const RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(999)),
+                    borderRadius: kPillRadius,
                   ),
                 ),
                 child: Padding(

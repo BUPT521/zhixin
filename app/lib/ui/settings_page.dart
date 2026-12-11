@@ -13,6 +13,7 @@ import '../application/update_check_service.dart';
 import '../domain/rules/time_policy.dart';
 import '../platform/app_info.dart';
 import 'accent_picker.dart';
+import 'copy.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
 import 'live_view.dart';
@@ -525,8 +526,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ZhixinSwitch(
                 label: const Text('匿名使用统计'),
                 description: const Text(
-                  '每天最多一次安装标识、应用版本与平台，不含学习内容，也不与账号关联；'
-                  '登录之后由服务端按请求日期统计。关闭之后不再上报。',
+                  '每天最多上报一次匿名活跃：一个$telemetryCollected；'
+                  '$telemetrySignedIn。关闭之后不再上报。',
                 ),
                 value: _reportUsage,
                 onChange: (value) async {

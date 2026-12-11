@@ -480,7 +480,7 @@ class ZhixinGlass {
     if (_warmedUp) return;
     _warmedUp = true;
     const pillSize = Size(44, 44);
-    const pillRadius = BorderRadius.all(Radius.circular(999));
+    const pillRadius = kPillRadius;
     const unitRect = Rect.fromLTWH(0, 0, 16, 16);
     final recorder = PictureRecorder();
     final canvas = Canvas(recorder);
@@ -1009,7 +1009,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
   const ZhixinLiquidGlass({
     super.key,
     required this.child,
-    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
+    this.borderRadius = kPillRadius,
     this.borderColorOverride,
     this.borderWidth = 1.0,
     this.subtleShadow = false,

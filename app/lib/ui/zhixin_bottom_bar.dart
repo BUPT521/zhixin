@@ -284,7 +284,7 @@ class _LiquidPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(999);
+    final radius = theme.radius.pill;
     if (reduceTransparency) {
       return DecoratedBox(
         decoration: ShapeDecoration(
@@ -539,7 +539,7 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
           focused: _focusHighlight,
           style: forui.FFocusedOutlineStyle(
             color: theme.colors.onSurface,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: theme.radius.pill,
             width: 2,
             spacing: -2,
           ),

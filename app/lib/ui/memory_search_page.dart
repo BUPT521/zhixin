@@ -360,7 +360,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
           return EmptyState(
             icon: FLucideIcons.brain,
             title: emptyMemory,
-            description: '搭子会在使用中逐步记住你的偏好与卡住的地方，例如“先给提示，再看完整解答”。',
+            description: memoryEmptyDescription,
           );
         }
         return EmptyState.filtered(

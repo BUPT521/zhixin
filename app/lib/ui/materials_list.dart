@@ -512,7 +512,10 @@ class MaterialListState extends State<MaterialList>
                         itemBuilder: (context, index) => GroupCardSlice(
                           index: index,
                           count: list.length,
-                          dividerIndent: theme.space.lg + 36 + theme.space.md,
+                          dividerIndent:
+                              theme.space.lg +
+                              LeadingIcon.defaultSize +
+                              theme.space.md,
                           child: _materialTile(list[index]),
                         ),
                       ),

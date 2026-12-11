@@ -796,7 +796,7 @@ class _OnboardingGlassPill extends StatelessWidget {
               ? const Color(0xFF000000).withValues(alpha: 0.06)
               : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
     final pillShape = RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(999),
+      borderRadius: theme.radius.pill,
     );
 
     return ZhixinLiquidGlass(
@@ -845,7 +845,7 @@ class _OnboardingPrimaryPill extends StatelessWidget {
     final fColors = forui.FTheme.of(context).colors;
     final light = fColors.brightness == Brightness.light;
     final reduceTransparency = context.reduceTransparency;
-    final pillRadius = BorderRadius.circular(999);
+    final pillRadius = kPillRadius;
     final pillShape = RoundedSuperellipseBorder(
       borderRadius: pillRadius,
       side: reduceTransparency

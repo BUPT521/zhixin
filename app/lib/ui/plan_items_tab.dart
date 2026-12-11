@@ -223,7 +223,8 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   List<Widget> _slivers(ZhixinTheme theme, {required bool firstLoading}) {
     final week = widget.week;
     final filtered = widget.filter.isActive;
-    final dividerIndent = theme.space.lg + 36 + theme.space.md;
+    final dividerIndent =
+        theme.space.lg + LeadingIcon.defaultSize + theme.space.md;
     final header = <Widget>[
       SectionHeading(
         first: true,
@@ -278,7 +279,8 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
     final forced = widget.filter.status == PlanItemStatus.done;
     final items = _done.items;
     final loadingFooter = firstLoading || _done.loadingMore;
-    final dividerIndent = theme.space.lg + 36 + theme.space.md;
+    final dividerIndent =
+        theme.space.lg + LeadingIcon.defaultSize + theme.space.md;
     return [
       if (!forced)
         SliverToBoxAdapter(

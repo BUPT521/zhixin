@@ -203,7 +203,7 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
     GroupCard(
       // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
-      dividerIndent: theme.space.lg + theme.space.md + 36,
+      dividerIndent: theme.space.lg + theme.space.md + LeadingIcon.defaultSize,
       children: [
         for (final conflict in _conflicts) _conflictRow(theme, conflict),
       ],
@@ -271,7 +271,7 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
     GroupCard(
       // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
-      dividerIndent: theme.space.lg + theme.space.md + 36,
+      dividerIndent: theme.space.lg + theme.space.md + LeadingIcon.defaultSize,
       children: [for (final ref in history.refs) _namedRefRow(history, ref)],
     ),
   ];

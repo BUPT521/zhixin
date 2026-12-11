@@ -657,8 +657,12 @@ class LeadingIcon extends StatelessWidget {
     this.icon, {
     super.key,
     this.tone = TagTone.accent,
-    this.size = 36,
+    this.size = defaultSize,
   });
+
+  /// 列表卡片左侧类型图标的默认边长；[GroupCard.dividerIndent] 按它让开图标。
+  static const double defaultSize = 36;
+
   final IconData icon;
   final TagTone tone;
   final double size;

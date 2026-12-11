@@ -508,7 +508,7 @@ forui.FToasterStyle _toasterStyle(
   );
   final pillShape = RoundedSuperellipseBorder(
     side: BorderSide(color: colors.border, width: style.borderWidth),
-    borderRadius: BorderRadius.circular(999),
+    borderRadius: kPillRadius,
   );
   final primaryToast = base.toastStyles.primary.copyWith(
     decoration: forui.DecorationDelta.value(

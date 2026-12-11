@@ -395,7 +395,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       state: _searchState,
       controller: _scroll,
       notice: _notice,
-      dividerIndent: theme.space.lg + 36 + theme.space.md,
+      dividerIndent: theme.space.lg + LeadingIcon.defaultSize + theme.space.md,
       entry: const EmptyState(
         icon: FLucideIcons.search,
         title: '查找安排',

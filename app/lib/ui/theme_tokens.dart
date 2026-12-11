@@ -372,6 +372,14 @@ class ZhixinSpace {
   }
 }
 
+/// 胶囊圆角：两端收成半圆，按控件高度取一半。
+///
+/// 主题之外的地方（画布绘制、`const` 形状与默认参数）也取这一档，例如液态玻璃
+/// 的预热几何与查找框的日期胶囊。
+const BorderRadius kPillRadius = BorderRadius.all(
+  Radius.circular(ZhixinSpace.controlHeight / 2),
+);
+
 /// 标签、控件、列表卡片与强调卡片的圆角。
 class ZhixinRadius {
   const ZhixinRadius();
@@ -385,8 +393,7 @@ class ZhixinRadius {
   /// 整行入口的胶囊圆角：搜索框与提问输入条这类占满一行、只有一层的控件取
   /// 控件高度的一半，两端是半圆；成组排列的输入框仍用 [control]，避免同一张
   /// 表单里一排圆角半圆、一排圆角方框。
-  BorderRadius get pill =>
-      const BorderRadius.all(Radius.circular(ZhixinSpace.controlHeight / 2));
+  BorderRadius get pill => kPillRadius;
 
   /// 列表与内容卡片。
   BorderRadius get card => const BorderRadius.all(_cardRadius);
