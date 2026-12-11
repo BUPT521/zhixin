@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳。2026-12-11 决定并实施：删除 pub.dev 上的 `zvec` Dart 包，改用仓库内 `app/native/zvec_bridge` 的 C++ 桥接层直接调用 zvec 0.9.0 的 C API；客户端三条检查（`dart format`、`flutter analyze`、全量 `flutter test`）与 Android debug 包构建已在开发机通过，CI 的 Linux 与 NDK 安装步骤已同步，iOS 打包与真机复测待补。
+已采纳。2026-12-11 决定并实施：删除 pub.dev 上的 `zvec` Dart 包，改用仓库内 `app/native/zvec_bridge` 的 C++ 桥接层直接调用 zvec 0.9.0 的 C API；客户端三条检查（`dart format`、`flutter analyze`、全量 `flutter test`）与 Android 的 debug、release 包构建已在开发机通过，CI 的 Linux 与 NDK 安装步骤已同步，iOS 打包与真机复测待补。
 
 ## 日期
 
