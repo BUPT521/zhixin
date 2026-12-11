@@ -84,6 +84,21 @@ Widget wrap(Widget child, {bool scrollable = false}) {
   );
 }
 
+/// 一段文字当前的透明度。
+double _opacityOf(WidgetTester tester, Finder finder) => tester
+    .widget<FadeTransition>(
+      find.ancestor(of: finder, matching: find.byType(FadeTransition)).first,
+    )
+    .opacity
+    .value;
+
+ChatMessage reply(String id, String content) => ChatMessage(
+  id: id,
+  conversationId: 'conv-1',
+  role: MessageRole.assistant,
+  content: content,
+);
+
 void main() {
   testWidgets('待确认的记忆卡片沿用共用的确认与忽略操作', (tester) async {
     final timeline = FakeTimeline([BuddyMemoryEntry(memory())]);
@@ -151,5 +166,43 @@ void main() {
     await tester.tap(find.text('读取较早讨论'));
     expect(timeline.loaded, 1);
     await tester.pump(const Duration(milliseconds: 150));
+  });
+
+  testWidgets('追加的消息淡入并上移，已经显示的消息不重播', (tester) async {
+    final entries = <BuddyTimelineEntry>[
+      BuddyMessageEntry(message: message(content: '第一条')),
+    ];
+    final timeline = FakeTimeline(entries, scrollable: true);
+    Widget host() => wrap(BuddyTimeline(adapter: timeline), scrollable: true);
+
+    await tester.pumpWidget(host());
+    expect(_opacityOf(tester, find.text('第一条')), 1, reason: '第一次拿到的整屏内容不播进入');
+
+    entries.add(BuddyMessageEntry(message: reply('msg-2', '第二条')));
+    await tester.pumpWidget(host());
+    await tester.pump(const Duration(milliseconds: 40));
+
+    expect(_opacityOf(tester, find.text('第一条')), 1);
+    expect(_opacityOf(tester, find.text('第二条')), lessThan(1));
+
+    await tester.pumpAndSettle();
+    expect(_opacityOf(tester, find.text('第二条')), 1);
+  });
+
+  testWidgets('读取更早的消息插在前面时不再播进入动画', (tester) async {
+    final entries = <BuddyTimelineEntry>[
+      BuddyMessageEntry(message: message(content: '较新的一条')),
+    ];
+    final timeline = FakeTimeline(entries, scrollable: true);
+    Widget host() => wrap(BuddyTimeline(adapter: timeline), scrollable: true);
+
+    await tester.pumpWidget(host());
+    entries.insert(0, BuddyMessageEntry(message: reply('msg-0', '更早的一条')));
+    await tester.pumpWidget(host());
+    await tester.pump(const Duration(milliseconds: 40));
+
+    expect(_opacityOf(tester, find.text('更早的一条')), 1);
+    expect(_opacityOf(tester, find.text('较新的一条')), 1);
+    await tester.pumpAndSettle();
   });
 }

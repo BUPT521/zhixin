@@ -573,7 +573,13 @@ class _NowPageState extends State<NowPage>
       ),
       Padding(
         padding: EdgeInsets.symmetric(horizontal: theme.space.island),
-        child: _pendingActivityCard(theme, pending),
+        // 上一条待处理事项完成之后，这一张换成下一条：先淡入再上移几个像素，
+        // 最显眼的主色卡不在原位整块换字。
+        child: FadeIn(
+          trigger: pending.id,
+          playOnInit: false,
+          child: _pendingActivityCard(theme, pending),
+        ),
       ),
     ];
   }

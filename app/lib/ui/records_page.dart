@@ -475,9 +475,12 @@ class _RecordsPageState extends State<RecordsPage>
     return Column(
       children: [
         // 筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。位置与
-        // 查找页、安排页一致：都在内容区最上面，标题与列表排在它下面。
-        if (_filtered)
-          Padding(
+        // 查找页、安排页一致：都在内容区最上面，标题与列表排在它下面。条件行
+        // 随筛选出现与消失，按高度展开，下面的标题不整块下移。
+        ExpandReveal(
+          visible: _filtered,
+          animateOnInit: true,
+          child: Padding(
             padding: EdgeInsets.fromLTRB(
               theme.space.page,
               0,
@@ -489,6 +492,7 @@ class _RecordsPageState extends State<RecordsPage>
               onClear: () => _applyFilter(RecordsFilter.none),
             ),
           ),
+        ),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: theme.space.page),
           child: SectionHeading(

@@ -692,10 +692,11 @@ class StatusTag extends StatelessWidget {
               SizedBox(width: theme.space.xs),
             ],
             Flexible(
-              child: Text(
+              // 标签在同步状态、进度与作答状态之间换说法，宽度与文字一起过渡；
+              // 同一段文字反复重建时不播动画。
+              child: AnimatedLabel(
                 label,
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: theme.text.labelMedium.copyWith(color: foreground),
               ),
             ),
@@ -1691,6 +1692,9 @@ class HairlineDivider extends StatelessWidget {
 /// 页面与分节级的等待统一用这一条 `FProgress`，不再在内容区里另摆一个转圈；
 /// 按钮里与列表行尾的等待仍用 `FCircularProgress`，大小跟着所在控件走。上下默认
 /// 留一档间距，紧跟在标题下面的可以传 [padding] 收掉。
+///
+/// 出现与收起按高度展开：它插在表单、标题与列表之间，直接换行会让下面的内容
+/// 整块跳一档；系统要求减少动态效果时直接到终态。
 class BusyLine extends StatelessWidget {
   const BusyLine({super.key, this.visible = true, this.padding});
 
@@ -1700,11 +1704,16 @@ class BusyLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!visible) return const SizedBox.shrink();
-    return Padding(
-      padding:
-          padding ?? EdgeInsets.symmetric(vertical: context.zhixin.space.sm),
-      child: const forui.FProgress(),
+    // 进度线出现与消失都按高度展开：它插在内容区上方，直接换行会让下面的标题、
+    // 表单与列表整块跳一下。系统要求减少动态效果时 ExpandReveal 直接到终态。
+    return ExpandReveal(
+      visible: visible,
+      animateOnInit: true,
+      child: Padding(
+        padding:
+            padding ?? EdgeInsets.symmetric(vertical: context.zhixin.space.sm),
+        child: const forui.FProgress(),
+      ),
     );
   }
 }

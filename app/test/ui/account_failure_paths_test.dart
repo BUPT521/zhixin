@@ -266,6 +266,8 @@ void main() {
       find.widgetWithText(forui.FButton, '发送验证码'),
       rounds: 150,
     );
+    // 找回密码表单与发码按钮都按高度展开，等它们展开到位再点。
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(find.byType(EditableText).first, email);
     await tester.tap(find.widgetWithText(forui.FButton, '发送验证码'));
     await waitFor(
@@ -273,6 +275,7 @@ void main() {
       find.widgetWithText(forui.FButton, '重设密码'),
       rounds: 150,
     );
+    await tester.pump(const Duration(milliseconds: 300));
 
     final fields = find.byType(EditableText);
     expect(fields, findsNWidgets(3), reason: '第二步有邮箱、验证码与新密码');
@@ -317,6 +320,8 @@ void main() {
       find.widgetWithText(forui.FButton, '发送验证码'),
       rounds: 150,
     );
+    // 找回密码表单按高度展开，等它展开到位再输入与点按。
+    await tester.pump(const Duration(milliseconds: 300));
 
     await tester.enterText(
       find.byType(EditableText).first,

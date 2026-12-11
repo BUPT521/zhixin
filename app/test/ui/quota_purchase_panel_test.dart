@@ -400,6 +400,8 @@ void main() {
     await pumpPanel(tester);
 
     expect(find.text('继续上次购买'), findsOneWidget);
+    // 入口按高度展开，等它展开到位再点。
+    await settle(tester);
     await tester.tap(find.text('继续上次购买'));
     await tester.pump();
     await tester.pump();
@@ -427,6 +429,8 @@ void main() {
     account.balance = const QuotaBalance(remaining: 160, total: 160, used: 0);
     await pumpPanel(tester);
 
+    // 入口按高度展开，等它展开到位再点。
+    await settle(tester);
     await tester.tap(find.text('继续上次购买'));
     await tester.pump();
     await tester.pump();
@@ -437,6 +441,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.textContaining('已到账'), findsOneWidget);
+    // 入口收起走完高度动画之后才移出树。
+    await settle(tester);
     expect(find.text('继续上次购买'), findsNothing);
     await settle(tester);
   });

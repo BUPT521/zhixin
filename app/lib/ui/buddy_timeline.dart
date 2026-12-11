@@ -26,6 +26,10 @@ final RegExp _whitespace = RegExp(r'\s+');
 /// 来源不同，共用的是同一套排列、记忆卡片、回执与失败说明。
 sealed class BuddyTimelineEntry {
   const BuddyTimelineEntry();
+
+  /// 这一条在时间线里的身份：新条目进入时按它判断是不是刚出现的，列表换位、
+  /// 重新订阅与读取更早的讨论都不重播进入动画。
+  Object get identity;
 }
 
 /// 一条讨论消息。
@@ -33,6 +37,9 @@ class BuddyMessageEntry extends BuddyTimelineEntry {
   const BuddyMessageEntry({required this.message});
 
   final ChatMessage message;
+
+  @override
+  Object get identity => 'message:${message.id}';
 }
 
 /// 正在生成的讨论回答。
@@ -40,6 +47,10 @@ class BuddyStreamingEntry extends BuddyTimelineEntry {
   const BuddyStreamingEntry(this.text);
 
   final ValueListenable<String> text;
+
+  /// 一次生成只有一条流式回答，正文逐字变化时不再算作新条目。
+  @override
+  Object get identity => 'streaming';
 }
 
 /// 学习页这次求助的帮助：生成中显示流式正文，生成完显示已保存的正文。
@@ -53,6 +64,10 @@ class BuddyHelpEntry extends BuddyTimelineEntry {
   final String? text;
   final bool generating;
   final ValueListenable<String> streaming;
+
+  /// 学习页同时最多只有一条帮助，换一条求助是同一块内容换正文。
+  @override
+  Object get identity => 'help';
 }
 
 /// 一条记忆卡片：待确认时可以记下或不记，已写入时可以撤销。
@@ -60,6 +75,9 @@ class BuddyMemoryEntry extends BuddyTimelineEntry {
   const BuddyMemoryEntry(this.item);
 
   final MemoryItemView item;
+
+  @override
+  Object get identity => 'memory:${item.itemId}';
 }
 
 /// 一条还没有接受的下一步建议；只有讨论里会出现。
@@ -67,6 +85,10 @@ class BuddySuggestionEntry extends BuddyTimelineEntry {
   const BuddySuggestionEntry(this.suggestion);
 
   final PendingSuggestion suggestion;
+
+  @override
+  Object get identity =>
+      'suggestion:${suggestion.messageId}:${suggestion.stepId}';
 }
 
 /// 本次回答实际写入的改动，每条都可以单独撤销。
@@ -74,6 +96,10 @@ class BuddyChangesEntry extends BuddyTimelineEntry {
   const BuddyChangesEntry(this.changes);
 
   final List<AppliedChange> changes;
+
+  @override
+  Object get identity =>
+      'changes:${changes.map((change) => change.commitId).join(',')}';
 }
 
 /// 一段说明：这一轮没有完成什么、已经保留了什么，以及可以怎么继续。
@@ -90,6 +116,9 @@ class BuddyNoticeEntry extends BuddyTimelineEntry {
   final String message;
   final List<Widget> actions;
   final bool failed;
+
+  @override
+  Object get identity => 'notice:$message';
 }
 
 /// 页面交给时间线的数据与操作。
@@ -146,27 +175,91 @@ abstract class BuddyTimelineAdapter {
 /// 两页原先各写一遍条目拼接、记忆卡片操作与失败说明，改一处时另一处容易
 /// 漏掉。现在由这里统一排列，页面只通过 [BuddyTimelineAdapter] 提供数据与
 /// 操作。
-class BuddyTimeline extends StatelessWidget {
+///
+/// 追加到末尾的新条目淡入并上移几个像素，旧条目与读取更早的讨论不重播：
+/// 条目按 [BuddyTimelineEntry.identity] 判断是不是本次新出现的，倒序列表据此
+/// 给每条稳定的 key，换位时元素跟着条目走，动画不会挂到别的消息上。
+class BuddyTimeline extends StatefulWidget {
   const BuddyTimeline({super.key, required this.adapter});
 
   final BuddyTimelineAdapter adapter;
 
   @override
+  State<BuddyTimeline> createState() => _BuddyTimelineState();
+}
+
+class _BuddyTimelineState extends State<BuddyTimeline> {
+  /// 已经出现过的条目身份；第一次拿到的整屏内容不算新条目。
+  final Set<Object> _seen = {};
+  bool _hadContent = false;
+  bool _hadStreaming = false;
+
+  /// 本次需要播进入动画的条目身份。
+  ///
+  /// 只认追加在最后一条已知条目之后的条目：读取更早的讨论把条目插在前面，
+  /// 重新订阅换掉整屏内容时都找不到上一个已知位置，因此不播。
+  Set<Object> _freshOf(List<BuddyTimelineEntry> entries) {
+    final identities = [for (final entry in entries) entry.identity];
+    final fresh = <Object>{};
+    if (_hadContent && identities.isNotEmpty) {
+      var lastKnown = -1;
+      for (var index = 0; index < identities.length; index++) {
+        if (_seen.contains(identities[index])) lastKnown = index;
+      }
+      if (lastKnown >= 0) {
+        for (var index = lastKnown + 1; index < identities.length; index++) {
+          final entry = entries[index];
+          // 流式回答收尾时，同一条回答换成保存后的消息，不再从透明开始。
+          if (_hadStreaming &&
+              entry is BuddyMessageEntry &&
+              entry.message.role == MessageRole.assistant) {
+            continue;
+          }
+          fresh.add(identities[index]);
+        }
+      }
+    }
+    _seen.addAll(identities);
+    if (entries.isNotEmpty) _hadContent = true;
+    _hadStreaming = identities.contains('streaming');
+    return fresh;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final adapter = widget.adapter;
     final entries = adapter.entries;
-    if (adapter.scrollable) return _scrolling(context, entries);
+    final fresh = _freshOf(entries);
+    if (adapter.scrollable) return _scrolling(context, entries, fresh);
     if (entries.isEmpty) return adapter.emptyState ?? const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final entry in entries)
-          BuddyTimelineEntryView(adapter: adapter, entry: entry),
-      ],
+      children: [for (final entry in entries) _entryView(entry, fresh)],
     );
   }
 
-  Widget _scrolling(BuildContext context, List<BuddyTimelineEntry> entries) {
+  Widget _entryView(BuddyTimelineEntry entry, Set<Object> fresh) {
+    final identity = entry.identity;
+    return FadeIn(
+      key: ValueKey<Object>(identity),
+      playOnInit: fresh.contains(identity),
+      child: BuddyTimelineEntryView(adapter: widget.adapter, entry: entry),
+    );
+  }
+
+  Widget _scrolling(
+    BuildContext context,
+    List<BuddyTimelineEntry> entries,
+    Set<Object> fresh,
+  ) {
+    final adapter = widget.adapter;
     final clearance = adapter.bottomClearance;
+    // 倒序列表按条目反着取，这里把身份映射到它当前所在的列表位置，条目插入
+    // 或读取更早的一页之后，已经有元素的 key 能跟着条目移动而不是重建。
+    final indices = <Object, int>{
+      for (var index = 0; index < entries.length; index++)
+        entries[index].identity: entries.length - 1 - index,
+    };
     Widget buildWithClearance(double bottom) {
       if (entries.isEmpty) {
         final empty = adapter.emptyState ?? const SizedBox.shrink();
@@ -186,13 +279,12 @@ class BuddyTimeline extends StatelessWidget {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.fromLTRB(0, space.md, 0, space.md + bottom),
         itemCount: entries.length + (adapter.hasOlder ? 1 : 0),
+        findChildIndexCallback: (key) =>
+            key is ValueKey<Object> ? indices[key.value] : null,
         itemBuilder: (context, index) {
           if (index == entries.length) return _olderFooter(context);
           // 倒序列表的逻辑顺序与新到旧相反，按条目倒着取。
-          return BuddyTimelineEntryView(
-            adapter: adapter,
-            entry: entries[entries.length - 1 - index],
-          );
+          return _entryView(entries[entries.length - 1 - index], fresh);
         },
       );
     }
@@ -208,12 +300,12 @@ class BuddyTimeline extends StatelessWidget {
     return Center(
       child: Padding(
         padding: EdgeInsets.all(context.zhixin.space.md),
-        child: adapter.loadingOlder
+        child: widget.adapter.loadingOlder
             ? const forui.FCircularProgress(size: .sm)
             : forui.FButton(
                 variant: forui.FButtonVariant.ghost,
                 mainAxisSize: MainAxisSize.min,
-                onPress: adapter.loadOlder,
+                onPress: widget.adapter.loadOlder,
                 child: const Text('读取较早讨论'),
               ),
       ),

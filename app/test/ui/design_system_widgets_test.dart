@@ -16,6 +16,14 @@ Widget _host(Widget child) => forui.FTheme(
   ),
 );
 
+/// 一段文字当前的透明度。
+double _opacityOf(WidgetTester tester, Finder finder) => tester
+    .widget<FadeTransition>(
+      find.ancestor(of: finder, matching: find.byType(FadeTransition)).first,
+    )
+    .opacity
+    .value;
+
 void main() {
   group('自动分页', () {
     testWidgets('滚到离底部一屏以内时读下一页，读完之前不重复触发', (tester) async {
@@ -468,6 +476,56 @@ void main() {
 
       await tester.pumpWidget(_host(const BusyLine()));
       expect(find.byType(forui.FProgress), findsOneWidget);
+      // 进度条本身循环转动，不能用 pumpAndSettle 等它停。
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.getSize(find.byType(BusyLine)).height, greaterThan(0));
+    });
+
+    testWidgets('忙碌指示按高度展开与收起，插进内容区不让下面的内容跳一档', (tester) async {
+      await tester.pumpWidget(_host(const BusyLine()));
+      await tester.pump();
+      expect(
+        tester.getSize(find.byType(BusyLine)).height,
+        0,
+        reason: '第一帧从零高开始展开',
+      );
+
+      await tester.pump(const Duration(milliseconds: 250));
+      final open = tester.getSize(find.byType(BusyLine)).height;
+      expect(open, greaterThan(0));
+
+      await tester.pumpWidget(_host(const BusyLine(visible: false)));
+      await tester.pump(const Duration(milliseconds: 60));
+      final closing = tester.getSize(find.byType(BusyLine)).height;
+      expect(closing, lessThan(open));
+      expect(closing, greaterThan(0));
+
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.getSize(find.byType(BusyLine)).height, 0);
+    });
+
+    testWidgets('状态标签换说法时淡入，标签宽度跟着新文字走', (tester) async {
+      await tester.pumpWidget(
+        _host(const StatusTag('空闲', tone: TagTone.muted)),
+      );
+      final narrow = tester.getSize(find.byType(StatusTag)).width;
+
+      await tester.pumpWidget(
+        _host(const StatusTag('同步中', tone: TagTone.accent)),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+
+      expect(find.text('空闲'), findsNothing, reason: '旧的状态不留在布局里');
+      expect(find.text('同步中'), findsOneWidget);
+      expect(_opacityOf(tester, find.text('同步中')), lessThan(1));
+      expect(
+        tester.getSize(find.byType(StatusTag)).width,
+        greaterThan(narrow),
+        reason: '标签宽度从旧文字的宽度过渡到新文字',
+      );
+
+      await tester.pumpAndSettle();
+      expect(_opacityOf(tester, find.text('同步中')), 1);
     });
 
     testWidgets('局部空态只写一句说明，不套卡片', (tester) async {

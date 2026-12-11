@@ -100,16 +100,20 @@ class SearchPageFrame extends StatelessWidget {
                 onCleared: onCleared,
               ),
             ),
-            if (controls != null)
-              Padding(
+            // 条件行与“按意思找”的状态行随筛选出现，按高度展开，结果区不整块下沉。
+            ExpandReveal(
+              visible: controls != null,
+              animateOnInit: true,
+              child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   theme.space.page,
                   theme.space.xs,
                   theme.space.page,
                   0,
                 ),
-                child: controls,
+                child: controls ?? const SizedBox.shrink(),
               ),
+            ),
             if (busy) const BusyLine(),
             ?banner,
             Expanded(child: results),

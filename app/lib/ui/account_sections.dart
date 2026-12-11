@@ -121,7 +121,12 @@ extension _AccountSections on _AccountPageState {
           padding: EdgeInsets.all(theme.space.lg),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [_showReset ? _resetForm(context) : _loginForm(context)],
+            children: [
+              // 登录与找回密码两套表单在同一张卡里换，旧的一套收起、新的一套
+              // 展开，卡片高度跟着变，不在同一帧里整块换掉。
+              ExpandReveal(visible: !_showReset, child: _loginForm(context)),
+              ExpandReveal(visible: _showReset, child: _resetForm(context)),
+            ],
           ),
         ),
       ),
@@ -183,51 +188,69 @@ extension _AccountSections on _AccountPageState {
             textInputAction: codeSent ? .next : .done,
             onSubmit: codeSent ? null : (_) => _sendResetCode(),
           ),
-          if (!codeSent) ...[
-            SizedBox(height: theme.space.lg),
-            _sendCodeButton(
-              action: AccountAction.sendResetCode,
-              send: _sendResetCode,
-              expand: true,
-            ),
-          ] else ...[
-            SizedBox(height: theme.space.md),
-            ZhixinCodeField(
-              controller: _resetCode,
-              label: '邮件里的六位验证码',
-              textInputAction: .next,
-              enabled: !busy,
-            ),
-            SizedBox(height: theme.space.md),
-            ZhixinPasswordField(
-              controller: _newPassword,
-              label: '新密码',
-              hint: '至少 8 位',
-              autofillHints: const [AutofillHints.newPassword],
-              textInputAction: .done,
-              enabled: !busy,
-              onSubmitted: (_) => _resetPassword(),
-            ),
-            SizedBox(height: theme.space.lg),
-            forui.FButton(
-              onPress: busy ? null : _resetPassword,
-              child: const Text('重设密码'),
-            ),
-            SizedBox(height: theme.space.sm),
-            Row(
+          // 发码之后验证码、新密码与重设按钮一起换上来：两段各按高度展开与
+          // 收起，主操作从“发送验证码”过渡到“重设密码”，不在抬起手指时跳走。
+          ExpandReveal(
+            visible: !codeSent,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Text('没收到先看垃圾邮件；一分钟内只能发一封，反复重发要等几小时。', style: muted),
-                ),
-                SizedBox(width: theme.space.sm),
+                SizedBox(height: theme.space.lg),
                 _sendCodeButton(
                   action: AccountAction.sendResetCode,
                   send: _sendResetCode,
-                  variant: forui.FButtonVariant.outline,
+                  expand: true,
                 ),
               ],
             ),
-          ],
+          ),
+          ExpandReveal(
+            visible: codeSent,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(height: theme.space.md),
+                ZhixinCodeField(
+                  controller: _resetCode,
+                  label: '邮件里的六位验证码',
+                  textInputAction: .next,
+                  enabled: !busy,
+                ),
+                SizedBox(height: theme.space.md),
+                ZhixinPasswordField(
+                  controller: _newPassword,
+                  label: '新密码',
+                  hint: '至少 8 位',
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: .done,
+                  enabled: !busy,
+                  onSubmitted: (_) => _resetPassword(),
+                ),
+                SizedBox(height: theme.space.lg),
+                forui.FButton(
+                  onPress: busy ? null : _resetPassword,
+                  child: const Text('重设密码'),
+                ),
+                SizedBox(height: theme.space.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '没收到先看垃圾邮件；一分钟内只能发一封，反复重发要等几小时。',
+                        style: muted,
+                      ),
+                    ),
+                    SizedBox(width: theme.space.sm),
+                    _sendCodeButton(
+                      action: AccountAction.sendResetCode,
+                      send: _sendResetCode,
+                      variant: forui.FButtonVariant.outline,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
           SizedBox(height: theme.space.xs),
           Center(
             child: forui.FButton(
@@ -492,36 +515,49 @@ extension _AccountSections on _AccountPageState {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(_syncSummary(sync), style: theme.text.bodyMedium),
-              if (sync?.digestMismatch == true) ...[
-                SizedBox(height: theme.space.sm),
-                Text(
-                  '本机与云端不一致',
-                  style: theme.text.bodyMedium.copyWith(
-                    color: theme.colors.error,
-                  ),
-                ),
-                if (sync!.differentTables.isNotEmpty)
-                  Text('差异表 ${sync.differentTables.map(tableLabel).join('、')}'),
-                SizedBox(height: theme.space.xs),
-                Text(
-                  '上次同步比较整库摘要时发现两边内容不同。修复只有一个入口：'
-                  '以本机为准重建云端，会清空这个账号在服务端的提交序列，再把本机'
-                  '当前的记录整份上传为新的基线；云端备份与附件保留，其他设备下次'
-                  '同步时会重新上传它们本机的内容。修复只改记录，不影响登录状态。',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-                SizedBox(height: theme.space.sm),
-                forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _state.busy || sync.syncing
-                      ? null
-                      : _rebuildCloudFromLocal,
-                  child: const Text('以本机为准重建云端'),
-                ),
-              ],
+              // 摘要不一致时这一段说明与重建入口才出现，按高度展开，下面两段
+              // 待确认说明与同步按钮不被整块顶走。
+              ExpandReveal(
+                visible: sync?.digestMismatch == true,
+                animateOnInit: true,
+                child: sync?.digestMismatch == true
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(height: theme.space.sm),
+                          Text(
+                            '本机与云端不一致',
+                            style: theme.text.bodyMedium.copyWith(
+                              color: theme.colors.error,
+                            ),
+                          ),
+                          if (sync!.differentTables.isNotEmpty)
+                            Text(
+                              '差异表 ${sync.differentTables.map(tableLabel).join('、')}',
+                            ),
+                          SizedBox(height: theme.space.xs),
+                          Text(
+                            '上次同步比较整库摘要时发现两边内容不同。修复只有一个入口：'
+                            '以本机为准重建云端，会清空这个账号在服务端的提交序列，再把本机'
+                            '当前的记录整份上传为新的基线；云端备份与附件保留，其他设备下次'
+                            '同步时会重新上传它们本机的内容。修复只改记录，不影响登录状态。',
+                            style: theme.text.bodySmall.copyWith(
+                              color: theme.colors.onSurfaceVariant,
+                            ),
+                          ),
+                          SizedBox(height: theme.space.sm),
+                          forui.FButton(
+                            variant: forui.FButtonVariant.outline,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: _state.busy || sync.syncing
+                                ? null
+                                : _rebuildCloudFromLocal,
+                            child: const Text('以本机为准重建云端'),
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
               if (sync?.restoreNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(

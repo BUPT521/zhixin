@@ -639,17 +639,23 @@ class _DeveloperPageState extends State<DeveloperPage> {
               label: const Text('模型名'),
               description: Text('留空使用 ${LlmConfig.defaultModel}；所选模型需要支持工具调用。'),
             ),
-            if (_serverModels.isNotEmpty) ...[
-              SizedBox(height: theme.space.sm),
-              Wrap(
-                spacing: theme.space.sm,
-                runSpacing: theme.space.xs,
-                children: [
-                  for (final model in _serverModels.take(4))
-                    _modelChoice(model),
-                ],
+            // 可选模型要等一次服务端读取才回来，按高度展开，下面的选择器与
+            // 保存按钮不整块跳下去。
+            ExpandReveal(
+              visible: _serverModels.isNotEmpty,
+              animateOnInit: true,
+              child: Padding(
+                padding: EdgeInsets.only(top: theme.space.sm),
+                child: Wrap(
+                  spacing: theme.space.sm,
+                  runSpacing: theme.space.xs,
+                  children: [
+                    for (final model in _serverModels.take(4))
+                      _modelChoice(model),
+                  ],
+                ),
               ),
-            ],
+            ),
             SizedBox(height: theme.space.md),
             ZhixinSelect<int>(
               value: _windowValue,

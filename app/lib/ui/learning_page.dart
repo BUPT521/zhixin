@@ -877,8 +877,11 @@ class _LearningPageState extends State<LearningPage>
             Expanded(child: button('检查', BuddyMode.check)),
           ],
         ),
-        if (_generating)
-          Align(
+        // 生成中可以停止：这一行随生成开始与结束出现，按高度展开，三个求助
+        // 按钮与下面的帮助卡不整块跳一档。
+        ExpandReveal(
+          visible: _generating,
+          child: Align(
             alignment: AlignmentDirectional.centerStart,
             child: Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
@@ -892,6 +895,7 @@ class _LearningPageState extends State<LearningPage>
               ),
             ),
           ),
+        ),
       ],
     );
   }
@@ -917,14 +921,18 @@ class _LearningPageState extends State<LearningPage>
             onChanged: (value) => setState(() => _correct = value),
           ),
         ),
-        if (helps > 0)
-          Padding(
+        // 第一次用了帮助之后这一行才出现，按高度展开，提交按钮不被顶走。
+        ExpandReveal(
+          visible: helps > 0,
+          animateOnInit: true,
+          child: Padding(
             padding: EdgeInsets.only(top: theme.space.sm),
             child: Text(
               '本次已使用应用内帮助 $helps 次，提交后按「辅助完成」记录。',
               style: theme.text.bodySmall,
             ),
           ),
+        ),
         SizedBox(height: theme.space.md),
         forui.FButton(
           mainAxisSize: MainAxisSize.max,

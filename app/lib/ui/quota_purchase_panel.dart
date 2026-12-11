@@ -489,8 +489,12 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                   for (final option in options)
                     _optionRow(option, enabled: enabled, daily: daily),
                 ],
-                if (latest != null)
-                  Align(
+                // 上次的购买链接恢复之后才出现这一颗，按高度展开，说明与
+                // “刷新余额”那一段不整块下移。
+                ExpandReveal(
+                  visible: latest != null,
+                  animateOnInit: true,
+                  child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Padding(
                       padding: EdgeInsets.only(top: theme.space.sm),
@@ -503,6 +507,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                       ),
                     ),
                   ),
+                ),
                 if (_purchase.notice case final notice?)
                   Padding(
                     padding: EdgeInsets.only(top: theme.space.sm),

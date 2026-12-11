@@ -526,46 +526,56 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               }
             },
           ),
-          if (needCode) ...[
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.sm),
-              child: ZhixinCodeField(
-                controller: _code,
-                focusNode: _codeFocus,
-                label: '邮件里的六位验证码',
-                hint: '六位数字',
-                errorText: _codeError,
-                enabled: !busy,
-                onChanged: (_) {
-                  if (_codeError != null || _error != null) {
-                    setState(() {
-                      _codeError = null;
-                      _error = null;
-                    });
-                  }
-                },
-                onSubmitted: (_) =>
-                    register ? _passwordFocus.requestFocus() : _submit(),
-              ),
+          // 验证码一栏跟着登录方式出现，按高度展开：上面的邮箱不动，主按钮与
+          // 下面的次要动作一起被推下去，不再一帧跳到位。
+          ExpandReveal(
+            visible: needCode,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.sm),
+                  child: ZhixinCodeField(
+                    controller: _code,
+                    focusNode: _codeFocus,
+                    label: '邮件里的六位验证码',
+                    hint: '六位数字',
+                    errorText: _codeError,
+                    enabled: !busy,
+                    onChanged: (_) {
+                      if (_codeError != null || _error != null) {
+                        setState(() {
+                          _codeError = null;
+                          _error = null;
+                        });
+                      }
+                    },
+                    onSubmitted: (_) =>
+                        register ? _passwordFocus.requestFocus() : _submit(),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: canSend ? _sendCode : null,
+                    prefix: _codeBusy
+                        ? const forui.FCircularProgress(
+                            size: forui.FCircularProgressSizeVariant.sm,
+                          )
+                        : null,
+                    child: AnimatedLabel(_codeButtonLabel),
+                  ),
+                ),
+              ],
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: canSend ? _sendCode : null,
-                prefix: _codeBusy
-                    ? const forui.FCircularProgress(
-                        size: forui.FCircularProgressSizeVariant.sm,
-                      )
-                    : null,
-                child: AnimatedLabel(_codeButtonLabel),
-              ),
-            ),
-          ],
-          if (!codeLogin)
-            Padding(
+          ),
+          // 密码栏在验证码登录时收起，切回来再展开。
+          ExpandReveal(
+            visible: !codeLogin,
+            child: Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
               child: ZhixinPasswordField(
                 controller: _password,
@@ -590,8 +600,11 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                     register ? _confirmationFocus.requestFocus() : _submit(),
               ),
             ),
-          if (register)
-            Padding(
+          ),
+          // 注册形态多一栏确认密码，展开时主按钮被推下去，不整块跳出。
+          ExpandReveal(
+            visible: register,
+            child: Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
               child: ZhixinPasswordField(
                 controller: _confirmation,
@@ -614,15 +627,20 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 onSubmitted: (_) => _submit(),
               ),
             ),
-          if (_notice != null) ...[
-            SizedBox(height: theme.space.sm),
-            Text(
-              _notice!,
-              style: theme.text.bodyMedium.copyWith(
-                color: theme.colors.onSurfaceVariant,
+          ),
+          // 发码结果说明插在字段与主按钮之间，与下面的错误说明一样按高度展开。
+          ExpandReveal(
+            visible: _notice != null,
+            child: Padding(
+              padding: EdgeInsets.only(top: theme.space.sm),
+              child: Text(
+                _notice ?? '',
+                style: theme.text.bodyMedium.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
               ),
             ),
-          ],
+          ),
           if (_error case final error?) ...[
             SizedBox(height: theme.space.md),
             InlineNotice(message: error),

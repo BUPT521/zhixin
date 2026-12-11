@@ -296,7 +296,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                   curve: theme.motion.move,
                   child: const Icon(FLucideIcons.chevronDown),
                 ),
-                child: Text(
+                child: AnimatedLabel(
                   _doneExpanded ? '收起已完成' : '显示已完成（${week.doneItemCount}）',
                 ),
               ),

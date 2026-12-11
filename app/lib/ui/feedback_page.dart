@@ -195,7 +195,14 @@ class _FeedbackPageState extends State<FeedbackPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: theme.space.scrollInsets(context, top: theme.space.lg),
           children: [
-            if (_receipt != null) _receiptCard(theme, _receipt!),
+            // 回执卡插在列表第一位，按高度展开，提交之后标题与表单不整块下移。
+            ExpandReveal(
+              visible: _receipt != null,
+              animateOnInit: true,
+              child: _receipt == null
+                  ? const SizedBox.shrink()
+                  : _receiptCard(theme, _receipt!),
+            ),
             SectionHeading(
               title: '问题与建议',
               subtitle: '写清遇到的情况与期望的结果；不要求登录，也不绑定账号。',
@@ -238,24 +245,28 @@ class _FeedbackPageState extends State<FeedbackPage> {
                         setState(() => _includeDiagnostics = value);
                       },
                     ),
-                    if (_includeDiagnostics) ...[
-                      SizedBox(height: theme.space.sm),
-                      DecoratedBox(
-                        decoration: ShapeDecoration(
-                          color: theme.colors.surfaceContainerHigh,
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: theme.radius.card,
+                    // 打开开关后预览按高度展开，提交按钮与版本说明不整块跳下去。
+                    ExpandReveal(
+                      visible: _includeDiagnostics,
+                      child: Padding(
+                        padding: EdgeInsets.only(top: theme.space.sm),
+                        child: DecoratedBox(
+                          decoration: ShapeDecoration(
+                            color: theme.colors.surfaceContainerHigh,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: theme.radius.card,
+                            ),
                           ),
-                        ),
-                        child: Padding(
-                          padding: EdgeInsets.all(theme.space.md),
-                          child: Text(
-                            _diagnosticsText,
-                            style: theme.text.bodySmall,
+                          child: Padding(
+                            padding: EdgeInsets.all(theme.space.md),
+                            child: Text(
+                              _diagnosticsText,
+                              style: theme.text.bodySmall,
+                            ),
                           ),
                         ),
                       ),
-                    ],
+                    ),
                     SizedBox(height: theme.space.md),
                     Text(
                       '提交时会自动附带版本 $appVersionLabel 与平台 android。',

@@ -347,10 +347,21 @@ class _StudyPlanPageState extends State<StudyPlanPage>
                   onRetry: _readFailed ? _retryRead : null,
                 ),
               ),
-            if (current != null) ...[
-              SizedBox(height: theme.space.md),
-              _nextStepCard(theme, current),
-            ],
+            // 下一步这张卡在完成一步之后换成下一条，没有下一步时收起：高度与
+            // 正文一起过渡，“全部步骤”不被整块顶走。
+            ExpandReveal(
+              visible: current != null,
+              child: Padding(
+                padding: EdgeInsets.only(top: theme.space.md),
+                child: FadeIn(
+                  trigger: current?.id,
+                  playOnInit: false,
+                  child: current == null
+                      ? const SizedBox.shrink()
+                      : _nextStepCard(theme, current),
+                ),
+              ),
+            ),
             const SectionHeading(title: '全部步骤'),
             if (view.steps.isEmpty)
               const EmptyHint(message: '这份计划还没有步骤。')

@@ -291,12 +291,19 @@ class _PlanPageState extends State<PlanPage>
                 onData: _onOverview,
                 onError: _onReadError,
                 builder: (context, overview, loading) {
-                  // 只用订阅传进来的这一份数据，不再读页面上的影子字段。
-                  if (overview != null) {
-                    return _loadedOverview(theme, overview);
-                  }
-                  if (_error == null && loading) return _loadingOverview(theme);
-                  return _errorNotice(theme);
+                  // 只用订阅传进来的这一份数据，不再读页面上的影子字段。首读的
+                  // 骨架换成正文、换筛选或整库恢复后整屏换数据时淡入，与记录页、
+                  // 材料页同一种写法，灰条不会在同一帧里变成标题与按钮。
+                  return FadeIn(
+                    trigger: (loading, overview != null, _filter.value),
+                    playOnInit: false,
+                    rise: false,
+                    child: overview != null
+                        ? _loadedOverview(theme, overview)
+                        : _error == null && loading
+                        ? _loadingOverview(theme)
+                        : _errorNotice(theme),
+                  );
                 },
               ),
       ),
@@ -375,9 +382,11 @@ class _PlanPageState extends State<PlanPage>
             child: InlineNotice(message: _error!, onRetry: _reload),
           ),
         // 筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。条件只
-        // 作用于事项页签，切到目标时不显示。
-        if (_tab == 0 && _filter.value.isActive)
-          Padding(
+        // 作用于事项页签，切到目标时不显示；出现与收起按高度展开，列表不跳。
+        ExpandReveal(
+          visible: _tab == 0 && _filter.value.isActive,
+          animateOnInit: true,
+          child: Padding(
             padding: EdgeInsets.fromLTRB(
               theme.space.page,
               0,
@@ -389,6 +398,7 @@ class _PlanPageState extends State<PlanPage>
               onClear: () => _filter.value = PlanFilter.none,
             ),
           ),
+        ),
         Expanded(
           child: TabSlideStack(
             index: _tab,
