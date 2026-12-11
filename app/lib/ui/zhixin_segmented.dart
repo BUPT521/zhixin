@@ -371,10 +371,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     final child = forui.FTappable.static(
       selected: isSelected,
       semanticsInMutuallyExclusiveGroup: true,
-      // 标签写短了的一项另给读屏一句完整说法，并把里面的短标签从语义里排除，
-      // 读屏不会读成“AI 的改动 AI”。
-      semanticsLabel: segment.semanticsLabel,
-      excludeSemantics: segment.semanticsLabel != null,
       behavior: HitTestBehavior.opaque,
       focusedOutlineStyle: forui.FFocusedOutlineStyle(
         color: theme.colors.onSurface,
@@ -520,20 +516,11 @@ class _LiquidSegmentedThumb extends StatelessWidget {
 
 /// 分段里的一项。
 class ZhixinSegment<T> {
-  const ZhixinSegment({
-    required this.value,
-    required this.label,
-    this.icon,
-    this.semanticsLabel,
-  });
+  const ZhixinSegment({required this.value, required this.label, this.icon});
 
   final T value;
 
-  /// 显示在整条里的短标签；空间不够时截断。
+  /// 显示在整条里的短标签；空间不够时截断。读屏也读这一句。
   final String label;
   final IconData? icon;
-
-  /// 读屏用的完整说法；为空时读 [label]。标签为了等分排布可以写短，读屏仍
-  /// 读出完整名称。
-  final String? semanticsLabel;
 }

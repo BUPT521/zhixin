@@ -176,7 +176,7 @@ void main() {
                   ZhixinSegment(value: '日程', label: '日程'),
                   ZhixinSegment(value: '事项', label: '事项'),
                   ZhixinSegment(value: '目标', label: '目标'),
-                  ZhixinSegment(value: 'AI 的改动', label: 'AI 的改动'),
+                  ZhixinSegment(value: 'AI', label: 'AI'),
                 ],
                 selected: value,
                 onChanged: (_) {},
@@ -280,7 +280,6 @@ void main() {
                         value: 3,
                         label: 'AI',
                         icon: FLucideIcons.sparkles,
-                        semanticsLabel: 'AI 的改动',
                       ),
                     ],
                     selected: selected,
@@ -297,7 +296,7 @@ void main() {
 
     // 四个页签等分整行，不退回横向滚动；每一段的宽度相同。
     expect(find.byType(SingleChildScrollView), findsNothing);
-    final labels = ['日程', '事项', '目标', 'AI 的改动'];
+    final labels = ['日程', '事项', '目标', 'AI'];
     final widths = [
       for (final label in labels)
         tester.getSize(find.bySemanticsLabel(label)).width,
@@ -329,16 +328,16 @@ void main() {
       tester.getCenter(thumb).dx,
       closeTo(tester.getCenter(find.bySemanticsLabel('目标')).dx, 0.5),
     );
-    await tester.tap(find.bySemanticsLabel('AI 的改动'));
+    await tester.tap(find.bySemanticsLabel('AI'));
     await tester.pumpAndSettle();
     expect(
       tester.getCenter(thumb).dx,
-      closeTo(tester.getCenter(find.bySemanticsLabel('AI 的改动')).dx, 0.5),
+      closeTo(tester.getCenter(find.bySemanticsLabel('AI')).dx, 0.5),
     );
 
     // 横向拖动滑块可以从当前项直接划选到左侧相邻页签。
     final drag = await tester.startGesture(
-      tester.getCenter(find.bySemanticsLabel('AI 的改动')),
+      tester.getCenter(find.bySemanticsLabel('AI')),
     );
     await drag.moveTo(tester.getCenter(find.bySemanticsLabel('事项')));
     await drag.up();

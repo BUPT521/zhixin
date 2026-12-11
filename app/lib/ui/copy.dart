@@ -61,14 +61,10 @@ const emptyRecords = '还没有学习记录';
 const emptyPlanItems = '还没有学习事项';
 const emptyPlanItemsNoneOpen = '还没有未完成的学习事项';
 const emptyMemory = '还没有学习记忆';
-const emptyChangesTitle = '还没有改动';
-const emptyChangesDescription = '$buddyName执行过的变更会出现在这里。';
 
 /// “我的”页的插件与人格入口，以及这两页的标题。
 const pluginsPageTitle = '插件';
 const personaPageTitle = '人格';
-const pluginsEntrySubtitle = '启停随应用编译的插件。';
-const personaEntrySubtitle = '选择搭子的语气、称呼与讲解风格。';
 
 /// 人格页的顺序与边界说明；设置页与人格页共用同一句。
 const personaBoundaryNotice =

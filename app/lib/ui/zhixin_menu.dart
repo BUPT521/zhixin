@@ -31,8 +31,6 @@ class ZhixinMenu extends StatelessWidget {
     this.items = const [],
     this.itemsBuilder,
     required this.triggerBuilder,
-    this.menuAnchor = AlignmentDirectional.topEnd,
-    this.childAnchor = AlignmentDirectional.bottomEnd,
     this.control = const forui.FPopoverControl.managed(),
     super.key,
   });
@@ -45,8 +43,6 @@ class ZhixinMenu extends StatelessWidget {
     forui.FPopoverController controller,
   )
   triggerBuilder;
-  final AlignmentGeometry menuAnchor;
-  final AlignmentGeometry childAnchor;
 
   /// 菜单显示与否的控制方式；默认自己管，点开与关掉都交给浮层控制器。
   final forui.FPopoverControl control;
@@ -59,8 +55,8 @@ class ZhixinMenu extends StatelessWidget {
       style: ZhixinGlass.popoverMenuStyle(context),
       semanticsLabel: semanticsLabel,
       barrierSemanticsLabel: '关闭$semanticsLabel',
-      menuAnchor: menuAnchor,
-      childAnchor: childAnchor,
+      menuAnchor: AlignmentDirectional.topEnd,
+      childAnchor: AlignmentDirectional.bottomEnd,
       builder: (context, controller, _) => triggerBuilder(context, controller),
       menuBuilder: (context, controller, _) => [
         forui.FTileGroup(

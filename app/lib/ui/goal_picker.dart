@@ -13,7 +13,7 @@ const goalUnassigned = '无归属';
 /// 归属的目标已经删除时的统一写法。
 const goalDeleted = '目标已删除';
 
-/// 表单里选择归属时的标签；选项本身见 [goalChoiceOptions]。
+/// 表单里选择归属时的标签；选项本身见 [goalChoiceOptionsFrom]。
 const goalSelectLabel = '目标（可选）';
 
 /// 一条内容归属的目标名称：没有归属、目标已删除与正常三种情况各一句。
@@ -54,12 +54,6 @@ class GoalChoice {
   @override
   int get hashCode => goalId.hashCode;
 }
-
-/// 一个归属选择器的选项：未归属在前，随后是目标。
-Map<GoalChoice, String> goalChoiceOptions(Iterable<LearningGoal> goals) => {
-  GoalChoice.unassigned: goalUnassigned,
-  for (final goal in goals) GoalChoice(goal.id): goal.title,
-};
 
 /// 材料导入等处只缓存目标的编号、名称与是否有效，选项只列仍然有效的目标。
 Map<GoalChoice, String> goalChoiceOptionsFrom(

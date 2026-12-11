@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import '../domain/models/time_values.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/weekdays.dart';
 
@@ -10,8 +9,6 @@ export '../domain/rules/weekdays.dart' show weekdayLabel;
 export '../domain/rules/time_format.dart' show compactDate, shortTime, waitText;
 // 字节数的写法与数据包预算、服务端拒绝共用一份，见 domain/rules/byte_size.dart。
 export '../domain/rules/byte_size.dart' show formatBytes;
-
-String clockOf(DateTime time) => ClockTime(time.hour, time.minute).format();
 
 String dayLabel(DateTime time) =>
     '${time.month}月${time.day}日 ${weekdayLabel(time.weekday)}';
@@ -28,10 +25,6 @@ String relativeDayHeading(DateTime date, {DateTime? now}) {
   if (diff == 1) return '昨天 · ${dayLabel(date)}';
   return dayLabel(date);
 }
-
-/// 一段日期的月日区间，两侧都只写月与日。
-String monthDayRange(DateTime start, DateTime end) =>
-    '${start.month}月${start.day}日 – ${end.month}月${end.day}日';
 
 String dateText(DateTime? date) => date == null ? '未定' : formatDate(date);
 

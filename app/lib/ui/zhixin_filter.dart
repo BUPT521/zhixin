@@ -60,7 +60,6 @@ class ZhixinFilterMenu<T> extends StatefulWidget {
     this.actions = const [],
     this.active = false,
     this.menuMaxWidth = 320,
-    this.control,
     this.onOpenChanged,
   });
 
@@ -89,14 +88,7 @@ class ZhixinFilterMenu<T> extends StatefulWidget {
   /// 菜单的最大宽度。
   final double menuMaxWidth;
 
-  /// 菜单显示与否的控制方式；默认自己管，打开与收起时回调 [onOpenChanged]。
-  ///
-  /// 页面需要在返回键时先收起菜单、或者打开菜单前收起键盘时，传入
-  /// `FPopoverControl.lifted` 自己控制，并把打开与收起的状态变化写进
-  /// 这个控制器的 `onChange`。
-  final forui.FPopoverControl? control;
-
-  /// 菜单打开或收起时回调；传了 [control] 时由控制器自己回调，这里不再调用。
+  /// 菜单打开或收起时回调。
   final ValueChanged<bool>? onOpenChanged;
 
   @override
@@ -104,8 +96,7 @@ class ZhixinFilterMenu<T> extends StatefulWidget {
 }
 
 class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
-  /// 调用方没有给控制器时自己管一个；给了就每次都用调用方的，支持它每帧换新值
-  /// （`FPopoverControl.lifted` 常见这种写法，缓存第一份会让后续的 shown 不生效）。
+  /// 菜单的打开与收起由这一份控制器管，状态变化回调给调用方。
   late final forui.FPopoverControl _owned = forui.FPopoverControl.managed(
     onChange: widget.onOpenChanged,
   );
@@ -114,7 +105,7 @@ class _ZhixinFilterMenuState<T> extends State<ZhixinFilterMenu<T>> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return forui.FPopoverMenu.tiles(
-      control: widget.control ?? _owned,
+      control: _owned,
       semanticsLabel: widget.semanticsLabel,
       barrierSemanticsLabel: '关闭${widget.semanticsLabel}',
       menuAnchor: AlignmentDirectional.topStart,
