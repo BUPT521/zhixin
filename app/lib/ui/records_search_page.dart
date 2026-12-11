@@ -18,6 +18,7 @@ import '../domain/models/search.dart';
 import '../domain/models/study.dart';
 import '../domain/models/material.dart';
 import 'failure_feedback.dart';
+import 'filter_condition_line.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
 import 'record_actions.dart';
@@ -540,17 +541,22 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     );
   }
 
-  /// 开发者模式下的“按意思找”与它的状态；没有打开开发者模式时整块不占位置。
+  /// 当前筛选的说明与“按意思找”；没有打开开发者模式时只剩条件行。
   ///
-  /// 查找范围收在标题栏的筛选面板里，筛选状态与记录列表一样只由那一枚图标的
-  /// 着色表示，搜索框下方不再另写一行。
+  /// 查找范围收在标题栏的筛选面板里，条件与记录列表一样写成一行，用户不必
+  /// 点开面板才知道这次筛的是哪一组记录。
   Widget? _controls(ZhixinTheme theme) {
-    if (!_developerMode) return null;
+    final scoped = _scope.kind != EvidenceScopeKind.all;
+    final condition = scoped
+        ? FilterConditionLine(text: '当前筛选：$_scopeLabel', onClear: _resetScope)
+        : null;
+    if (!_developerMode) return condition;
     final configured = AppScope.of(context).library.searchIndex.configured;
     final status = _semanticStatus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (condition != null) ...[condition, SizedBox(height: theme.space.xs)],
         forui.FButton(
           variant: forui.FButtonVariant.outline,
           size: forui.FButtonSizeVariant.sm,

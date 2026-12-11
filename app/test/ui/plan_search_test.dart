@@ -218,6 +218,7 @@ void main() {
     await pumpUntil(tester, find.byType(PlanSearchPage));
     await tester.pump(const Duration(milliseconds: 400));
 
+    expect(find.textContaining('当前筛选：目标：概率论期末'), findsOneWidget);
     expect(
       tester
           .widget<ZhixinHeaderAction>(

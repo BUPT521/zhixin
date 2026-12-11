@@ -19,6 +19,7 @@ import 'discussion_activity.dart';
 import 'copy.dart';
 import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
+import 'filter_condition_line.dart';
 import 'format.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
@@ -437,6 +438,15 @@ class _RecordsPageState extends State<RecordsPage>
 
   bool get _filtered => _filter.isActive;
 
+  /// 当前筛选的一句话：作答状态与目标归属按固定次序拼起来。
+  String get _filterSummary => [
+    if (_filter.answerStatus case final status?) '状态：${statusLabel(status)}',
+    if (_filter.unassignedOnly)
+      goalUnassigned
+    else if (_filter.goalId != null)
+      goalTagLabel(_goals, _filter.goalId),
+  ].join(' · ');
+
   /// 应用一份新的筛选；条件没变时不动，变了按新条件换一次订阅。
   void _applyFilter(RecordsFilter next) {
     if (next == _filter) return;
@@ -464,6 +474,21 @@ class _RecordsPageState extends State<RecordsPage>
   Widget _learningRecords(ZhixinTheme theme) {
     return Column(
       children: [
+        // 筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。位置与
+        // 查找页、安排页一致：都在内容区最上面，标题与列表排在它下面。
+        if (_filtered)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              theme.space.page,
+              0,
+              theme.space.page,
+              theme.space.xs,
+            ),
+            child: FilterConditionLine(
+              text: '当前筛选：$_filterSummary',
+              onClear: () => _applyFilter(RecordsFilter.none),
+            ),
+          ),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: theme.space.page),
           child: SectionHeading(

@@ -12,6 +12,8 @@ import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
+import 'filter_condition_line.dart';
+import 'format.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
 import 'navigation.dart';
@@ -335,6 +337,16 @@ class _PlanPageState extends State<PlanPage>
     },
   );
 
+  /// 当前筛选的一句话：目标归属、状态与截止日期按固定次序拼起来。
+  String get _filterSummary => [
+    if (_filter.value.unassignedOnly)
+      goalUnassigned
+    else if (_filter.value.goalId != null)
+      goalTagLabel(_goals, _filter.value.goalId),
+    if (_filter.value.status case final status?) '状态：${status.label}',
+    if (_filter.value.day case final day?) '日期：${dateText(day)}',
+  ].join(' · ');
+
   Widget _loadedOverview(ZhixinTheme theme, PlanOverview overview) {
     final actions = _actions(overview);
     return Column(
@@ -361,6 +373,21 @@ class _PlanPageState extends State<PlanPage>
               0,
             ),
             child: InlineNotice(message: _error!, onRetry: _reload),
+          ),
+        // 筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。条件只
+        // 作用于事项页签，切到目标时不显示。
+        if (_tab == 0 && _filter.value.isActive)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              theme.space.page,
+              0,
+              theme.space.page,
+              theme.space.xs,
+            ),
+            child: FilterConditionLine(
+              text: '当前筛选：$_filterSummary',
+              onClear: () => _filter.value = PlanFilter.none,
+            ),
           ),
         Expanded(
           child: TabSlideStack(

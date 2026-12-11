@@ -96,6 +96,7 @@ void main() {
           .active,
       isTrue,
     );
+    expect(find.textContaining('当前筛选：目标：'), findsOneWidget);
 
     // 再叠一个“已完成”：这个目标下一条都没有，空态给出清除出口。
     await choosePlanFilter(tester, const ValueKey('plan-filter-status-done'));
@@ -114,6 +115,7 @@ void main() {
 
     // 面板标题右侧的“清除”把三组条件一起清掉；已完成已经展开过，保持展开。
     await clearPlanFilter(tester);
+    expect(find.textContaining('当前筛选：'), findsNothing);
     expect(find.text('目标甲的练习'), findsOneWidget);
     expect(find.text('目标乙的练习'), findsOneWidget);
     expect(find.text('已经做完的事项'), findsOneWidget);

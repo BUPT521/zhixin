@@ -17,7 +17,7 @@ import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 记录页的查找范围选择器：切换全部、目标与材料之后，结果随范围收窄，标题栏
-/// 的筛选图标随之着色，不需要再按一次搜索。
+/// 图标着色并写出一行当前条件，不需要再按一次搜索。
 void main() {
   registerWorkspaceTests();
 
@@ -180,9 +180,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
 
-    // 选目标之后面板收起，结果由页面自己重查并去掉另一个目标的内容。
+    // 选目标之后面板收起，条件写成一行，结果由页面自己重查并去掉另一个目标的内容。
     await tester.tap(find.text('线性代数作业'));
-    await settle(tester);
+    await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
     expect(filterActive(tester), isTrue);
     await pumpUntilGone(tester, find.text('《概率论讲义》第 1 页'));
     expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
@@ -192,17 +192,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(optionSelected('线性代数作业'), isTrue);
     await tester.tap(find.text('概率论讲义'));
-    await settle(tester);
+    await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
     expect(filterActive(tester), isTrue);
     await pumpUntilGone(tester, find.text('《线性代数讲义》第 2 页'));
     expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
 
-    // 回到全部记录：标题栏的筛选图标恢复默认，两个目标的内容重新出现。
+    // 回到全部记录：条件行收起，图标恢复默认，两个目标的内容重新出现。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     expect(optionSelected('概率论讲义'), isTrue);
     await tester.tap(find.text('本机全部记录'));
-    await settle(tester);
+    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
     expect(filterActive(tester), isFalse);
     await pumpUntil(tester, find.text('《线性代数讲义》第 2 页'));
     expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);

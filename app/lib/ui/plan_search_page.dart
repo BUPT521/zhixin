@@ -11,6 +11,7 @@ import '../application/plan_search.dart';
 import '../application/prefetch_service.dart';
 import '../domain/models/study.dart';
 import 'failure_feedback.dart';
+import 'filter_condition_line.dart';
 import 'format.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
@@ -224,6 +225,13 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     );
   }
 
+  /// 只清掉筛选，保留关键词；条件一变就按新条件重查。
+  void _clearFilter() {
+    final filter = widget.filter;
+    if (filter == null || !filter.value.isActive) return;
+    filter.value = PlanFilter.none;
+  }
+
   /// 清除关键词与筛选，回到入口提示；没有命中时也给这个出口。
   void _clearFilters() {
     _keyword.clear();
@@ -287,18 +295,27 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       onSubmitted: (_) => _search(),
       onCleared: _search,
       scroll: _scroll,
+      controls: _currentFilter.isActive
+          ? FilterConditionLine(
+              text: '当前筛选：${_filterText(_currentFilter)}',
+              onClear: _clearFilter,
+            )
+          : null,
       busy: state.isLoading && state.page != null,
       results: _resultsArea(theme),
     );
   }
 
   /// 一份条件的说法：关键词、目标归属、状态与日期按固定次序拼起来。
+  ///
+  /// 条件行与空态共用这一份操作，两处的分隔符不同，其余规则只在这里写一次。
   String _conditionText({
     String? keyword,
     String? goalId,
     bool unassignedOnly = false,
     PlanItemStatus? status,
     DateTime? day,
+    String separator = '，',
   }) => [
     if (keyword != null && keyword.trim().isNotEmpty) '关键词「${keyword.trim()}」',
     if (unassignedOnly)
@@ -307,7 +324,16 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       goalTagLabel(_goals, goalId),
     if (status != null) '状态：${status.label}',
     if (day != null) '日期：${dateText(day)}',
-  ].join('，');
+  ].join(separator);
+
+  /// 条件行的一句话：目标归属、状态与日期按固定次序拼起来。
+  String _filterText(PlanFilter filter) => _conditionText(
+    goalId: filter.goalId,
+    unassignedOnly: filter.unassignedOnly,
+    status: filter.status,
+    day: filter.day,
+    separator: ' · ',
+  );
 
   /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
   String get _filterSummary => _conditionText(

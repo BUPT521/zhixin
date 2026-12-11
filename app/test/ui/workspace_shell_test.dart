@@ -371,6 +371,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('records-filter-answer-wrong')));
     await settle(tester);
+    expect(find.textContaining('当前筛选：状态：'), findsOneWidget);
     expect(record, findsNothing);
     await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);

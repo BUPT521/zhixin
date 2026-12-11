@@ -11,6 +11,7 @@ import '../application/memory_service.dart';
 import '../application/paged_result.dart';
 import '../domain/models/memory.dart';
 import 'copy.dart';
+import 'filter_condition_line.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
 import 'navigation.dart';
@@ -160,9 +161,27 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
     unawaited(_search());
   }
 
+  /// 只清筛选、保留关键词；条件行里的“清除”走这里。
+  void _clearFilters() {
+    if (!_filtersActive) return;
+    setState(() {
+      _kind = null;
+      _scope = const MemoryScopeFilter.all();
+      _status = MemoryStatus.active;
+    });
+    unawaited(_search());
+  }
+
   /// 三组条件里有没有不是默认值的一项。
   bool get _filtersActive =>
       _kind != null || !_scope.isAll || _status != MemoryStatus.active;
+
+  /// 当前条件的一句话：类别、状态与适用范围按固定次序拼起来。
+  String get _filterSummary => [
+    if (_kind != null) '类别：${_kind!.label}',
+    if (_status != MemoryStatus.active) '状态：${_status.label}',
+    if (!_scope.isAll) '范围：${_scopeOptions[_scope] ?? '全部范围'}',
+  ].join(' · ');
 
   Map<MemoryScopeFilter, String> get _scopeOptions => {
     const MemoryScopeFilter.all(): '全部范围',
@@ -223,6 +242,12 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       onSubmitted: (_) => _search(),
       onCleared: _search,
       scroll: _scroll,
+      controls: _filtersActive
+          ? FilterConditionLine(
+              text: '当前筛选：$_filterSummary',
+              onClear: _clearFilters,
+            )
+          : null,
       busy: _matches.isLoading && _matches.page != null,
       results: _resultsArea(theme),
     );
