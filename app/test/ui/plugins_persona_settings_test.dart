@@ -4,6 +4,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/rules/text.dart' show personaTextLimit;
+import 'package:zhixin/plugins/persona/builtin_personas.dart';
 import 'package:zhixin/plugins/persona/persona_catalog.dart';
 import 'package:zhixin/plugins/runtime/plugin_runtime.dart';
 import 'package:zhixin/ui/copy.dart';
@@ -268,7 +269,7 @@ void main() {
     );
   });
 
-  testWidgets('人格页单选启用与停用，写进 app_meta 并更新状态标签', (tester) async {
+  testWidgets('人格页点整张卡切换启用项，写进 app_meta 并更新对勾', (tester) async {
     await pumpPage(tester, const PersonaPage());
     await waitFor(tester, find.text('温和讲题'));
 
@@ -279,37 +280,62 @@ void main() {
     expect(find.textContaining('人格只影响语气、称呼、讲解风格与篇幅倾向'), findsOneWidget);
     expect(find.text('不使用人格'), findsOneWidget);
     expect(find.text(personaDefaultTone), findsOneWidget);
-    expect(find.text('导入人格'), findsOneWidget);
-    expect(find.text('未启用'), findsOneWidget);
-    expect(find.text('已启用'), findsNothing);
 
-    // 五枚单选：不使用人格、温和讲题、简短直接、苏格拉底追问、先立提纲。
-    final radios = find.descendant(
-      of: find.byType(PersonaPage),
-      matching: find.byType(forui.FRadio),
+    // 右上角只有一枚加号，不再用“导入人格”四个字；单选圈与状态标签也都去掉了，
+    // 选中状态由卡片上的对勾表示。
+    expect(find.byKey(const ValueKey('persona-import-entry')), findsOneWidget);
+    expect(find.text('导入人格'), findsNothing);
+    expect(find.byType(forui.FRadio), findsNothing);
+    expect(find.byKey(const ValueKey('persona-active-none')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('persona-active-calm-teacher')),
+      findsNothing,
     );
-    expect(radios, findsNWidgets(5));
 
-    await tester.tap(radios.at(1));
+    await tester.tap(find.text('温和讲题'));
     await waitForMeta(tester, personaActiveKey, 'calm-teacher');
     await tester.pump();
-    expect(find.text('当前启用'), findsOneWidget);
-    expect(find.text('已启用'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('persona-active-calm-teacher')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('persona-active-none')), findsNothing);
     expect(find.text(personaDefaultTone), findsNothing);
 
-    // 打开第二个人格会替换当前项，同一时间只留一个启用。
-    await tester.tap(radios.at(2));
+    // 点另一个人格会替换当前项，同一时间只留一个启用。
+    await tester.tap(find.text('简短直接'));
     await waitForMeta(tester, personaActiveKey, 'brief-coach');
     await tester.pump();
-    expect(find.text('当前启用'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('persona-active-brief-coach')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('persona-active-calm-teacher')),
+      findsNothing,
+    );
 
-    // 点“不使用人格”停用；状态标签回到未启用。
-    await tester.tap(radios.first);
+    // 点“不使用人格”停用；对勾回到这一项。
+    await tester.tap(find.text('不使用人格'));
     await waitForMeta(tester, personaActiveKey, '');
     await tester.pump();
-    expect(find.text('当前启用'), findsNothing);
-    expect(find.text('未启用'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('persona-active-calm-teacher')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('persona-active-none')), findsOneWidget);
     expect(find.text(personaDefaultTone), findsOneWidget);
+  });
+
+  testWidgets('人格卡只列名称、说明与作者，不再摆设定文本', (tester) async {
+    await pumpPage(tester, const PersonaPage());
+    await waitFor(tester, find.text('温和讲题'));
+
+    expect(find.text(calmTeacherPersona.description), findsOneWidget);
+    expect(find.text('作者：知新内置'), findsWidgets);
+    // 设定文本只在导入与编辑的对话框里核对，卡面上一个字都不露。
+    expect(find.text(calmTeacherPersona.text), findsNothing);
+    expect(find.text('设定文本'), findsNothing);
   });
 
   testWidgets('人格页支持纯文本导入、编辑、分享复制与删除自定义人格', (tester) async {
@@ -327,10 +353,10 @@ void main() {
     );
 
     await pumpPage(tester, const PersonaPage());
-    await waitFor(tester, find.text('导入人格'));
+    await waitFor(tester, find.byKey(const ValueKey('persona-import-entry')));
 
     // 打开导入对话框，粘贴纯文本并识别保存。
-    await tester.tap(find.text('导入人格'));
+    await tester.tap(find.byKey(const ValueKey('persona-import-entry')));
     await waitFor(tester, find.text('识别纯文本'));
 
     const sharedRaw = '''知新人格
@@ -382,8 +408,8 @@ void main() {
 
   testWidgets('人格导入的格式错误在保存前逐项说明，改好之后才保存', (tester) async {
     await pumpPage(tester, const PersonaPage());
-    await waitFor(tester, find.text('导入人格'));
-    await tester.tap(find.text('导入人格'));
+    await waitFor(tester, find.byKey(const ValueKey('persona-import-entry')));
+    await tester.tap(find.byKey(const ValueKey('persona-import-entry')));
     await waitFor(tester, find.text('识别纯文本'));
 
     // 只贴一段正文：识别之后名称、说明与作者仍是空的，保存先说明缺哪一项。
@@ -418,6 +444,7 @@ void main() {
       findsOneWidget,
       reason: '超长设定说明超出多少字，不静默截断',
     );
+    // 对话框仍在：页面上四张人格卡各有一节“设定文本”，对话框里的这一项是第五个。
     expect(find.text('设定文本'), findsOneWidget, reason: '格式错误时对话框不关闭，改好之后可以再保存');
   });
 

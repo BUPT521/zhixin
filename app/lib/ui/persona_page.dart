@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
@@ -17,8 +18,8 @@ import 'zhixin_header.dart';
 import 'zhixin_menu.dart';
 import 'zhixin_toast.dart';
 
-/// 设置与“我的”页里的“人格”：列出自定义与内置人格，支持单选启停、导入纯文本、
-/// 编辑、删除与复制分享纯文本。
+/// 设置与“我的”页里的“人格”：列出自定义与内置人格，整卡点选切换启用项，右上角
+/// 加号导入纯文本，另可编辑、删除与复制分享纯文本。
 ///
 /// 同一时间只启用一个人格；配置写在 `app_meta`，不形成数据提交。
 class PersonaPage extends StatefulWidget {
@@ -68,16 +69,18 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
     });
   }
 
-  /// 单选：传入人格启用它，传空表示不使用人格。
+  /// 点整张卡启用这一项：传入人格启用它，传空表示不使用人格。
+  ///
+  /// 点到的就是当前启用项时不再写库，同一份配置不重复写一遍。
   Future<void> _select(Persona? persona) async {
     if (_busy) return;
+    final services = AppScope.of(context).services;
+    if (services.plugins.personas.active?.id == persona?.id) return;
     await _runAction(
       action: '保存人格选择',
       kind: 'persona_select',
       kept: '原来的选择没有改动',
-      body: () =>
-          AppScope.of(context).services.plugins.runtime
-              .setActivePersona(persona?.id),
+      body: () => services.plugins.runtime.setActivePersona(persona?.id),
     );
   }
 
@@ -215,8 +218,10 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
         showBack: true,
         actions: [
           if (!loading)
-            ZhixinHeaderButton(
-              label: '导入人格',
+            ZhixinHeaderAction(
+              key: const ValueKey('persona-import-entry'),
+              icon: FLucideIcons.plus,
+              tooltip: '导入人格',
               onPressed: _busy ? null : () => _importPersona(),
             ),
         ],
@@ -226,7 +231,7 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
         loading: loading,
         waitForTransition: true,
         controller: _scroll,
-        skeleton: const ListSkeleton(rows: 3, rowHeight: 96),
+        skeleton: const ListSkeleton(rows: 3, rowHeight: 120),
         builder: (context) {
           final theme = context.zhixin;
           final plugins = AppScope.of(context).services.plugins;
@@ -264,14 +269,11 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
               if (custom.isNotEmpty) ...[
                 SectionHeading(
                   title: '自定义人格',
-                  subtitle: '导入或新建的人格保存在本机，可编辑、分享纯文本或删除。',
+                  subtitle: '导入或新建的人格保存在本机，点卡片启用；右侧菜单可编辑、分享或删除。',
                   first: true,
-                  action: active != null && !isBuiltinPersonaId(active.id)
-                      ? const StatusTag('已启用', tone: TagTone.accent)
-                      : null,
                 ),
                 for (var i = 0; i < custom.length; i++) ...[
-                  if (i > 0) SizedBox(height: theme.space.sm),
+                  if (i > 0) SizedBox(height: theme.space.md),
                   _PersonaCard(
                     persona: custom[i],
                     active: active?.id == custom[i].id,
@@ -298,10 +300,6 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
                 title: '内置人格',
                 subtitle: personaBoundaryNotice,
                 first: custom.isEmpty,
-                action: StatusTag(
-                  active == null ? '未启用' : '已启用',
-                  tone: active == null ? TagTone.muted : TagTone.accent,
-                ),
               ),
               _NoPersonaCard(
                 active: active == null,
@@ -310,7 +308,7 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
               ),
               // 间隔放在每张卡之前：没有可选项时不多留一档，末张之后也不再留一段。
               for (final persona in builtin) ...[
-                SizedBox(height: theme.space.sm),
+                SizedBox(height: theme.space.md),
                 _PersonaCard(
                   persona: persona,
                   active: active?.id == persona.id,
@@ -343,7 +341,7 @@ class _PersonaPageState extends PluginSettingsState<PersonaPage> {
   }
 }
 
-/// “不使用人格”：单选的一项，搭子按默认语气回答。
+/// “不使用人格”：与人格卡同一种长相，点一下停用当前人格，搭子按默认语气回答。
 class _NoPersonaCard extends StatelessWidget {
   const _NoPersonaCard({
     required this.active,
@@ -356,32 +354,20 @@ class _NoPersonaCard extends StatelessWidget {
   final VoidCallback onSelected;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return forui.FCard(
-      child: Padding(
-        padding: EdgeInsets.all(theme.space.lg),
-        child: forui.FRadio(
-          value: active,
-          enabled: enabled,
-          semanticsLabel: '不使用人格',
-          label: Text('不使用人格', style: theme.text.titleMedium),
-          description: Text(
-            active ? personaDefaultTone : '停用当前人格之后，搭子使用默认语气。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-          onChange: (value) {
-            if (value) onSelected();
-          },
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _OptionCard(
+    active: active,
+    enabled: enabled,
+    activeKey: const ValueKey('persona-active-none'),
+    onSelected: onSelected,
+    title: '不使用人格',
+    description: active ? personaDefaultTone : '停用当前人格之后，搭子使用默认语气。',
+  );
 }
 
-/// 一个人格：名称、单选、操作菜单、作者、说明与完整设定文本。
+/// 一个人格：名称、说明、作者与右侧操作菜单；整张卡点一下启用。
+///
+/// 设定文本不摆在卡面上：每个人格的原文都是一长段写给模型的说明，读的人少，
+/// 需要在导入或编辑的对话框里核对就够了。
 class _PersonaCard extends StatelessWidget {
   const _PersonaCard({
     required this.persona,
@@ -400,51 +386,135 @@ class _PersonaCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return forui.FCard(
-      child: Padding(
-        padding: EdgeInsets.all(theme.space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(persona.name, style: theme.text.titleMedium),
-                ),
-                forui.FRadio(
-                  value: active,
-                  enabled: enabled,
-                  semanticsLabel: '启用${persona.name}人格',
-                  onChange: (value) {
-                    if (value) onSelected();
-                  },
-                ),
-                moreMenu(label: '${persona.name}操作', items: menuItems),
-              ],
-            ),
-            if (active) ...[
-              SizedBox(height: theme.space.xs),
-              const StatusTag('当前启用', tone: TagTone.accent),
-            ],
-            SizedBox(height: theme.space.xs),
-            Text(
-              '作者：${persona.author}',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            SizedBox(height: theme.space.xs),
-            Text(persona.description, style: theme.text.bodyMedium),
-            SizedBox(height: theme.space.sm),
-            Text(
-              persona.text,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          ],
+    return _OptionCard(
+      active: active,
+      enabled: enabled,
+      activeKey: ValueKey('persona-active-${persona.id}'),
+      onSelected: onSelected,
+      title: persona.name,
+      description: persona.description,
+      trailing: moreMenu(label: '${persona.name}操作', items: menuItems),
+      meta: Text(
+        '作者：${persona.author}',
+        style: theme.text.bodySmall.copyWith(
+          color: theme.colors.onSurfaceVariant,
         ),
       ),
     );
+  }
+}
+
+/// 一张可点选的卡：整卡点一下启用，启用时铺一层很淡的主色并在标题右侧打勾。
+///
+/// 每张卡原来各有一枚单选圈，卡里另有一个“当前启用”标签，节标题上还有一枚
+/// “已启用”，三处说的是同一件事；现在只留一层淡底与一枚对勾，点按范围也从
+/// 一枚小圈扩到整张卡。
+class _OptionCard extends StatelessWidget {
+  const _OptionCard({
+    required this.active,
+    required this.enabled,
+    required this.onSelected,
+    required this.title,
+    required this.description,
+    this.activeKey,
+    this.trailing,
+    this.meta,
+  });
+
+  final bool active;
+  final bool enabled;
+  final VoidCallback onSelected;
+  final String title;
+  final String description;
+
+  /// 对勾的键；用例据此核对哪一项处于启用状态。
+  final Key? activeKey;
+
+  /// 标题右侧的独立控件，例如操作菜单。
+  final Widget? trailing;
+
+  /// 标题与说明之后的一行小字，例如作者。
+  final Widget? meta;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final light = context.isLight;
+    return forui.FCard(
+      // 按下底色裁进卡片圆角，四角不会露出方角。
+      clipBehavior: Clip.antiAlias,
+      // 选中与面板、菜单里的单选项同一种写法：卡片底色铺一层很淡的主色，行尾
+      // 打一枚对勾，不另画描边。
+      style: active
+          ? forui.FCardStyleDelta.delta(
+              decoration: forui.DecorationDelta.shapeDelta(
+                color: Color.alphaBlend(
+                  colors.primary.withValues(alpha: light ? 0.07 : 0.13),
+                  colors.card,
+                ),
+              ),
+            )
+          : const forui.FCardStyleDelta.context(),
+      child: forui.FTappable.static(
+        onPress: enabled ? onSelected : null,
+        behavior: HitTestBehavior.opaque,
+        // 读屏按单选处理：这一项是否选中、同组里只选中一项。
+        selected: active,
+        semanticsButton: false,
+        semanticsChecked: active,
+        semanticsInMutuallyExclusiveGroup: true,
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: theme.text.titleMedium),
+                        SizedBox(height: theme.space.xs),
+                        Text(description, style: theme.text.bodyMedium),
+                      ],
+                    ),
+                  ),
+                  if (active) ...[
+                    SizedBox(width: theme.space.sm),
+                    // 与右侧菜单同高，对勾与三横点落在同一条中线上。
+                    SizedBox(
+                      height: ZhixinSpace.controlHeight,
+                      child: Center(child: _ActiveMark(key: activeKey)),
+                    ),
+                  ],
+                  if (trailing case final trailing?) ...[
+                    SizedBox(width: theme.space.xs),
+                    trailing,
+                  ],
+                ],
+              ),
+              if (meta case final meta?) ...[
+                SizedBox(height: theme.space.sm),
+                meta,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 当前启用的那一项：行尾一枚主色对勾。
+class _ActiveMark extends StatelessWidget {
+  const _ActiveMark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.zhixin.colors;
+    return Icon(FLucideIcons.check, size: 20, color: colors.primary);
   }
 }
