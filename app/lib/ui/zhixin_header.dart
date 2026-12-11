@@ -622,6 +622,11 @@ class ZhixinHeaderButton extends StatelessWidget {
       prefix: prefix,
       onPress: onPressed,
       style: forui.FButtonStyleDelta.delta(
+        // 文字动作也放在玻璃胶囊里，按下时由胶囊那一层 PressScale 收缩；这里同样
+        // 关掉按钮自己的弹跳，否则一次按下会叠出两层缩放。
+        tappableStyle: const forui.FTappableStyleDelta.delta(
+          motion: forui.FTappableMotion.none,
+        ),
         // 文字动作压回顶栏胶囊的 44，不跟表单控件一起长高：胶囊里的切面高光与
         // 图标居中都是按 44 调的，按钮撑到 48 会把玻璃拉长、文字偏上。
         contentStyle: const .delta(

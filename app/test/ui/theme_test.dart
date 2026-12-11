@@ -7,6 +7,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 
 /// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色底是微灰画布、
 /// 深色底是纯黑，底色与表面不带色相，默认主题色是蓝色。
@@ -649,6 +650,31 @@ void main() {
         expect(style.motion.bounceFloor, 4);
       }
     }
+  });
+
+  testWidgets('顶栏文字动作在玻璃胶囊里不再自己弹跳，只缩一层', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Center(
+            child: PressScale(
+              scale: 0.96,
+              child: ZhixinHeaderButton(label: '保存', onPressed: () {}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 按下时由外面的 PressScale 收缩；按钮自己不再弹跳，否则一次按下会叠两层。
+    final button = tester.widget<forui.FButton>(find.byType(forui.FButton));
+    final baseStyle = zhixinForuiTheme.buttonStyles
+        .resolve({forui.FButtonVariant.ghost})
+        .resolve({forui.FButtonSizeVariant.sm});
+    final resolved = button.style(baseStyle);
+    expect(resolved.tappableStyle.motion, forui.FTappableMotion.none);
   });
 
   testWidgets('从按钮或列表项快速起滑时不缩放，轻点仍能触发操作', (tester) async {
