@@ -210,9 +210,9 @@ class ZhixinTextStyles {
   final TextStyle labelMedium;
   final TextStyle labelSmall;
 
-  /// 按钮与输入框里的文字：比正文大一档，与控件高度 [ZhixinSpace.controlHeight]
-  /// 和输入框高度 [ZhixinSpace.fieldHeight] 按同一比例，一块面里的一行字看上去
-  /// 才不空。
+  /// 输入框、选择框与分段控件里的文字：比正文大一档，与控件高度
+  /// [ZhixinSpace.controlHeight] 和输入框高度 [ZhixinSpace.fieldHeight] 按同一比例，
+  /// 一块面里的一行字看上去才不空；按钮的标签单独取 [labelLarge] 的 14。
   final TextStyle control;
 }
 
@@ -314,13 +314,20 @@ class ZhixinColors {
 class ZhixinSpace {
   const ZhixinSpace();
 
-  /// 按钮、输入框与选择框的内容区高度：三者同高，排在同一行时上下对齐。
+  /// 分段控件、选择框与日期对话框里按钮的高度：整条与控件同高，排在同一行时
+  /// 上下对齐。
   ///
   /// 取 48 而不是更常见的 44，是因为控件里的文字比正文大一档（[ZhixinTextStyles.control]
-  /// 的 15），高度与字号按同一比例走，一块输入框或一枚按钮看上去才不空。
+  /// 的 15），高度与字号按同一比例走，一条分段控件看上去才不空。
   static const double controlHeight = 48;
 
-  /// 输入框与搜索框的高度：比按钮高出一档，整行输入因此比同一页的按钮更饱满，
+  /// 按钮的内容区高度：比 [controlHeight] 低一档。
+  ///
+  /// 按钮的标签比控件里的文字小一档（14 对 15），高度跟着收一档，一枚按钮与一块
+  /// 输入框并排时才不会显得比输入框还厚；整页的按钮因此都比同一行的输入框窄一圈。
+  static const double buttonHeight = 44;
+
+  /// 输入框与搜索框的高度：比按钮高出两档，整行输入因此比同一页的按钮更饱满，
   /// 文字上下多出一点余地，两端收成半圆之后也不会显得窄。
   static const double fieldHeight = 52;
 

@@ -454,8 +454,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.getSize(find.byType(forui.FButton)).height,
-      ZhixinSpace.controlHeight,
-      reason: '按钮比输入框矮一档',
+      ZhixinSpace.buttonHeight,
+      reason: '按钮比控件与输入框都矮一档',
     );
 
     // 带标签与说明的选择框，两行说明文字落在框外，框本身仍是同一档。

@@ -270,24 +270,25 @@ void main() {
     }
   });
 
-  test('开关关闭时的轨道取描边色，压在卡片上能看出边界', () {
-    for (final (theme, forui, label) in [
-      (zhixinTheme, zhixinForuiTheme, '浅色'),
-      (zhixinDarkTheme, zhixinDarkForuiTheme, '深色'),
+  test('开关关闭时的轨道取控件色，压在卡片上能看出边界', () {
+    for (final (forui, label) in [
+      (zhixinForuiTheme, '浅色'),
+      (zhixinDarkForuiTheme, '深色'),
     ]) {
-      final colors = forui.colors;
-      final tracks = theme.switchTheme.trackColor!;
-      final off = tracks.resolve({});
-      expect(off, colors.border, reason: '$label 的关闭轨道取描边色');
+      final colors = forui.extension<ZhixinTheme>().colors;
+      // 开关轨道、圆钮与禁用态由 ZhixinSwitch 自绘，色值从这份色板取：关闭时
+      // 轨道取控件色，开启时取主色；圆钮关闭时取次要文字色，深色下也看得出位置。
+      expect(colors.outline, isNot(colors.card), reason: '$label 的关闭轨道与卡片不同色');
       expect(
-        _contrast(off!, colors.card),
+        _contrast(colors.outline, colors.card),
         greaterThanOrEqualTo(1.2),
         reason: '$label 的关闭轨道压在卡片上要能看出边界',
       );
+      expect(colors.primary, isNot(colors.card));
       expect(
-        tracks.resolve({WidgetState.selected}),
-        colors.primary,
-        reason: '$label 的开启轨道取主色',
+        _contrast(colors.onSurfaceVariant, colors.outline),
+        greaterThanOrEqualTo(1.2),
+        reason: '$label 的圆钮压在关闭的轨道上要能看出位置',
       );
     }
   });
@@ -417,16 +418,18 @@ void main() {
     );
     // Forui 的表单与列表按 body.sm 排正文，取的是同一份 bodyMedium 字号。
     expect(zhixinForuiTheme.typography.body.sm.fontSize, 14);
-    // 按钮标签只有强调字重，sm 的标签 13、其余尺寸取控件文字的 15；sm 的横向
-    // 内边距 14、纵向 8，内容区最小高度仍是触摸布局的 40。
+    // 按钮标签只有强调字重，sm 的标签 12.5、其余尺寸取强调标签的 14；按钮比
+    // 控件低一档（44），标签也比控件里的文字小一档，一枚按钮与一块输入框并排
+    // 时不显得比输入框还厚。sm 的横向内边距 14、纵向 8，内容区最小高度仍是
+    // 触摸布局的 40。
     for (final (size, fontSize, padding) in [
       (
         forui.FButtonSizeVariant.sm,
-        13.0,
+        12.5,
         const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       ),
-      (forui.FButtonSizeVariant.md, 15.0, null),
-      (forui.FButtonSizeVariant.lg, 15.0, null),
+      (forui.FButtonSizeVariant.md, 14.0, null),
+      (forui.FButtonSizeVariant.lg, 14.0, null),
     ]) {
       final style = zhixinForuiTheme.buttonStyles
           .resolve({forui.FButtonVariant.primary})
@@ -438,8 +441,8 @@ void main() {
       }
       expect(
         style.contentStyle.constraints.minHeight,
-        ZhixinSpace.controlHeight,
-        reason: '按钮取控件高度这一档',
+        ZhixinSpace.buttonHeight,
+        reason: '按钮取自己那一档高度',
       );
     }
     // ghost 是文字按钮，用主色。
@@ -491,6 +494,7 @@ void main() {
       expect(field.constraints.minHeight, ZhixinSpace.fieldHeight);
     }
     expect(ZhixinSpace.controlHeight, 48);
+    expect(ZhixinSpace.buttonHeight, 44);
     expect(ZhixinSpace.fieldHeight, 52);
     expect(zhixin.radius.field.topLeft.x, ZhixinSpace.fieldHeight / 2);
     expect(

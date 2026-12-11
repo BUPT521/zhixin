@@ -178,10 +178,10 @@ final _pressFeedback = forui.FTappableStyleDelta.delta(
 );
 
 /// Forui 按钮的默认样式：圆角与其它控件同为 [ZhixinRadius.control]；标签只用
-/// 强调字重，`sm` 标签 13、其余尺寸取 [ZhixinTextStyles.control] 的 15，与输入框
-/// 里的一行字同大。带图标的按钮里图标与标签之间的间隔按正文档收窄，内容高度
-/// 不变；`sm` 的横向内边距 14、纵向 8。ghost 是文字按钮，图标与文字都用主色。
-/// 内容区的最小尺寸沿用 Forui 触摸布局的取值，可点区域不缩小。
+/// 强调字重，`sm` 标签 12.5、其余尺寸取 [ZhixinTextStyles.labelLarge] 的 14。带
+/// 图标的按钮里图标与标签之间的间隔按正文档收窄，内容高度不变；`sm` 的横向内边距
+/// 14、纵向 8。ghost 是文字按钮，图标与文字都用主色。内容区的最小尺寸沿用 Forui
+/// 触摸布局的取值，可点区域不缩小。
 forui.FButtonStyles _buttonStyles(
   forui.FColors colors,
   forui.FTypography typography,
@@ -205,7 +205,7 @@ forui.FButtonStyles _buttonStyles(
       contentStyle: content.copyWith(
         textStyle: forui.FVariants.all(
           content.textStyle.base.copyWith(
-            fontSize: small ? 13 : text.control.fontSize,
+            fontSize: small ? 12.5 : text.labelLarge.fontSize,
             fontWeight: text.labelLarge.fontWeight,
             color: color ?? content.textStyle.base.color,
           ),
@@ -215,13 +215,13 @@ forui.FButtonStyles _buttonStyles(
             : forui.FVariants.all(
                 content.iconStyle.base.copyWith(color: color),
               ),
-        // 按钮统一取 [ZhixinSpace.controlHeight]：内容区最小高度按这一档给，
-        // 内边距与标签再在它里面居中。输入框比它高一档（[ZhixinSpace.fieldHeight]），
-        // 一行输入看上去比同一页的按钮更饱满。横向留白与输入框同取
+        // 按钮统一取 [ZhixinSpace.buttonHeight]：内容区最小高度按这一档给，
+        // 内边距与标签再在它里面居中。按钮的标签比控件里的文字小一档，高度
+        // 跟着收一档，与输入框并排时不比输入框还厚。横向留白与输入框同取
         // [_controlPadH]，并排时文字离框边一样远。
         constraints: const BoxConstraints(
-          minWidth: ZhixinSpace.controlHeight,
-          minHeight: ZhixinSpace.controlHeight,
+          minWidth: ZhixinSpace.buttonHeight,
+          minHeight: ZhixinSpace.buttonHeight,
         ),
         spacing: _controlGap,
         padding: small

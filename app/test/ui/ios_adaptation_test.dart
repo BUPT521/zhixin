@@ -1168,44 +1168,34 @@ void main() {
     expect(collapsedTitleStyle.letterSpacing, 0);
   });
 
-  testWidgets(
-    'ZhixinSwitch 在 iOS 端分流 CupertinoSwitch，Android 端保留 Material Switch',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+  testWidgets('开关两端都是同一个自绘控件，拨动之后把新值交给调用方', (tester) async {
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      debugDefaultTargetPlatformOverride = platform;
       try {
+        var value = false;
         await tester.pumpWidget(
           _wrap(
-            ZhixinSwitch(
-              value: true,
-              onChange: (_) {},
-              label: const Text('开关'),
+            StatefulBuilder(
+              builder: (context, setState) => ZhixinSwitch(
+                value: value,
+                onChange: (next) => setState(() => value = next),
+                label: const Text('开关'),
+              ),
             ),
           ),
         );
-        expect(find.byType(CupertinoSwitch), findsOneWidget);
+        expect(find.byType(ZhixinSwitchControl), findsOneWidget);
         expect(find.byType(Switch), findsNothing);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      try {
-        await tester.pumpWidget(
-          _wrap(
-            ZhixinSwitch(
-              value: true,
-              onChange: (_) {},
-              label: const Text('开关'),
-            ),
-          ),
-        );
-        expect(find.byType(Switch), findsOneWidget);
         expect(find.byType(CupertinoSwitch), findsNothing);
+
+        await tester.tap(find.byType(ZhixinSwitchControl));
+        await tester.pumpAndSettle();
+        expect(value, isTrue);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
-    },
-  );
+    }
+  });
 
   testWidgets('长按预览菜单使用主题圆角超椭圆与 w600 破坏性字重', (tester) async {
     await tester.pumpWidget(
