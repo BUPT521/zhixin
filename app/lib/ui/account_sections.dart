@@ -116,24 +116,20 @@ extension _AccountSections on _AccountPageState {
         ),
       ),
       SizedBox(height: theme.space.sm),
-      forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 登录与找回密码两套表单在同一张卡里换，旧的一套收起、新的一套
-              // 展开，卡片高度跟着变，不在同一帧里整块换掉。
-              ExpandReveal(visible: !_showReset, child: _loginForm(context)),
-              ExpandReveal(visible: _showReset, child: _resetForm(context)),
-            ],
-          ),
-        ),
+      // 登录与找回密码两套表单在原地换，旧的一套收起、新的一套展开，页面高度
+      // 跟着变，不在同一帧里整块换掉。表单不套卡片：输入框自己就是一块卡片色
+      // 的面，外面再包一层白卡只是把同一块面画两遍。
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExpandReveal(visible: !_showReset, child: _loginForm(context)),
+          ExpandReveal(visible: _showReset, child: _resetForm(context)),
+        ],
       ),
     ];
   }
 
-  /// 登录卡：与首次启动引导的登录页共用同一个表单。
+  /// 登录表单：与首次启动引导的登录页共用同一个表单。
   Widget _loginForm(BuildContext context) => AccountLoginForm(
     identifier: _identifier,
     onSignedIn: _signedIn,
@@ -167,6 +163,8 @@ extension _AccountSections on _AccountPageState {
       color: theme.colors.onSurfaceVariant,
     );
     final busy = _state.busy;
+    // 与登录表单同一套输入外观：表单直接排在页面底色上，不套卡片。
+    final fieldStyle = pageFieldStyle(context);
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -175,6 +173,7 @@ extension _AccountSections on _AccountPageState {
           SizedBox(height: theme.space.lg),
           forui.FTextField.email(
             control: .managed(controller: _identifier),
+            style: fieldStyle,
             label: const Text('邮箱'),
             hint: 'name@example.com',
             prefixBuilder: (context, style, variants) =>
@@ -212,6 +211,7 @@ extension _AccountSections on _AccountPageState {
                 SizedBox(height: theme.space.md),
                 ZhixinCodeField(
                   controller: _resetCode,
+                  style: fieldStyle,
                   label: '邮件里的六位验证码',
                   textInputAction: .next,
                   enabled: !busy,
@@ -219,6 +219,7 @@ extension _AccountSections on _AccountPageState {
                 SizedBox(height: theme.space.md),
                 ZhixinPasswordField(
                   controller: _newPassword,
+                  style: fieldStyle,
                   label: '新密码',
                   hint: '至少 8 位',
                   autofillHints: const [AutofillHints.newPassword],

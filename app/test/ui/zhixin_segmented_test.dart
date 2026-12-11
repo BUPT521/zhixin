@@ -412,7 +412,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('下拉框与输入框、按钮同高，标签与说明另占高度', (tester) async {
+  testWidgets('下拉框与输入框同一档高度，按钮矮一档，标签与说明另占高度', (tester) async {
     Future<void> pumpField(Widget child) => tester.pumpWidget(
       MaterialApp(
         theme: zhixinTheme,
@@ -428,7 +428,7 @@ void main() {
       (widget) => widget is forui.FSelect<int>,
     );
 
-    // 不带标签与说明的选择框，框本身与输入框、按钮同一档。
+    // 不带标签与说明的选择框，框本身与输入框同一档。
     await pumpField(
       forui.FSelect<int>.rich(
         control: .lifted(value: 1, onChange: (_) {}),
@@ -437,7 +437,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.getSize(select).height, ZhixinSpace.controlHeight);
+    expect(tester.getSize(select).height, ZhixinSpace.fieldHeight);
 
     await pumpField(
       forui.FTextField(
@@ -448,13 +448,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.getSize(find.byType(forui.FTextField)).height,
-      ZhixinSpace.controlHeight,
+      ZhixinSpace.fieldHeight,
     );
     await pumpField(forui.FButton(onPress: () {}, child: const Text('保存')));
     await tester.pumpAndSettle();
     expect(
       tester.getSize(find.byType(forui.FButton)).height,
       ZhixinSpace.controlHeight,
+      reason: '按钮比输入框矮一档',
     );
 
     // 带标签与说明的选择框，两行说明文字落在框外，框本身仍是同一档。
@@ -468,10 +469,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      tester.getSize(select).height,
-      greaterThan(ZhixinSpace.controlHeight),
-    );
+    expect(tester.getSize(select).height, greaterThan(ZhixinSpace.fieldHeight));
     final box = find
         .descendant(of: select, matching: find.byType(EditableText))
         .first;
@@ -481,7 +479,7 @@ void main() {
             find.ancestor(of: box, matching: find.byType(InputDecorator)).first,
           )
           .height,
-      ZhixinSpace.controlHeight,
+      ZhixinSpace.fieldHeight,
     );
   });
 

@@ -211,7 +211,8 @@ class ZhixinTextStyles {
   final TextStyle labelSmall;
 
   /// 按钮与输入框里的文字：比正文大一档，与控件高度 [ZhixinSpace.controlHeight]
-  /// 按同一比例，输入框里的一行字与整块面看上去才是一体的。
+  /// 和输入框高度 [ZhixinSpace.fieldHeight] 按同一比例，一块面里的一行字看上去
+  /// 才不空。
   final TextStyle control;
 }
 
@@ -319,6 +320,10 @@ class ZhixinSpace {
   /// 的 15），高度与字号按同一比例走，一块输入框或一枚按钮看上去才不空。
   static const double controlHeight = 48;
 
+  /// 输入框与搜索框的高度：比按钮高出一档，整行输入因此比同一页的按钮更饱满，
+  /// 文字上下多出一点余地，两端收成半圆之后也不会显得窄。
+  static const double fieldHeight = 52;
+
   /// 页面左右边距的常量形式；主题之外的地方（底栏与标题栏的样式）也取这一档。
   /// [page] 与它是同一个取值。
   static const double pageInset = 24;
@@ -403,6 +408,15 @@ const BorderRadius kPillRadius = BorderRadius.all(
 /// 随字号变化时仍然收成半圆。
 const BorderRadius kCapsuleRadius = BorderRadius.all(Radius.circular(999));
 
+/// 输入框、选择框与搜索框的圆角：取输入框高度的一半，单行时两端是完整半圆，
+/// 多行文本框按同一档收圆角，不再另算一套。
+///
+/// 搜索框与表单里的输入框共用这一档：两者都是“往里打字的一块面”，形状一致之后
+/// 页面上只剩一种输入外观，不再出现一排圆角半圆、一排圆角方框。
+const BorderRadius kFieldRadius = BorderRadius.all(
+  Radius.circular(ZhixinSpace.fieldHeight / 2),
+);
+
 /// 标签、控件、列表卡片与强调卡片的圆角。
 class ZhixinRadius {
   const ZhixinRadius();
@@ -410,12 +424,14 @@ class ZhixinRadius {
   /// 标签与小按钮。
   BorderRadius get tag => const BorderRadius.all(_tagRadius);
 
-  /// 按钮、输入框、分段控件与对话气泡。
+  /// 按钮、分段控件与对话气泡。
   BorderRadius get control => const BorderRadius.all(_controlRadius);
 
-  /// 整行入口的胶囊圆角：搜索框与提问输入条这类占满一行、只有一层的控件取
-  /// 控件高度的一半，两端是半圆；成组排列的输入框仍用 [control]，避免同一张
-  /// 表单里一排圆角半圆、一排圆角方框。
+  /// 输入框、选择框与搜索框：单行两端是半圆，多行按同一档圆角。
+  BorderRadius get field => kFieldRadius;
+
+  /// 整行入口的胶囊圆角：短提示与顶栏动作这类只有一层、高度不定的控件按短边
+  /// 折半，两端是完整半圆。
   BorderRadius get pill => kPillRadius;
 
   /// 列表与内容卡片。

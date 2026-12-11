@@ -451,8 +451,8 @@ void main() {
       expect(style.color.base, isNot(theme.colors.field));
       final idle = style.border.base as OutlineInputBorder;
       expect(idle.borderSide.color, style.color.base);
-      expect(idle.borderRadius, theme.radius.pill);
-      expect(theme.radius.pill.topLeft.x, ZhixinSpace.controlHeight / 2);
+      expect(idle.borderRadius, theme.radius.field);
+      expect(theme.radius.field.topLeft.x, ZhixinSpace.fieldHeight / 2);
       expect(
         (style.border.resolve({
           forui.FTextFieldVariant.focused,

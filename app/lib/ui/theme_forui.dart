@@ -215,9 +215,10 @@ forui.FButtonStyles _buttonStyles(
             : forui.FVariants.all(
                 content.iconStyle.base.copyWith(color: color),
               ),
-        // 按钮与输入框统一 [ZhixinSpace.controlHeight]：内容区最小高度按同一档
-        // 给，内边距与标签再在它里面居中。横向留白与输入框同取 [_controlPadH]，
-        // 并排时文字离框边一样远。
+        // 按钮统一取 [ZhixinSpace.controlHeight]：内容区最小高度按这一档给，
+        // 内边距与标签再在它里面居中。输入框比它高一档（[ZhixinSpace.fieldHeight]），
+        // 一行输入看上去比同一页的按钮更饱满。横向留白与输入框同取
+        // [_controlPadH]，并排时文字离框边一样远。
         constraints: const BoxConstraints(
           minWidth: ZhixinSpace.controlHeight,
           minHeight: ZhixinSpace.controlHeight,
@@ -322,14 +323,14 @@ forui.FButtonStyles _buttonStyles(
   );
 }
 
-/// Forui 输入框的默认样式：一块填充面，圆角 [ZhixinRadius.control]。
+/// Forui 输入框的默认样式：一块填充面，圆角 [ZhixinRadius.field]。
 ///
 /// 填充面取比所在卡片暗一档的 [ZhixinColors.field]（深色下比卡片亮一档），描边
 /// 与底面同色，深浅两套外观都看不出边。聚焦不换底色也不画描边：文字光标、选区
 /// 与键盘已经说明了正在输入哪一格，控件不再用另一种底色重复一遍。只有校验错误
 /// 与禁用两个状态改变颜色，[forui.FTextFieldVariant.focused] 与静息态同色。
-/// 选择框复用这一份，收起时与输入框是同一块面；搜索框落在页面底色上，底面另外
-/// 取卡片色、两端是半圆胶囊，样式写在 `ZhixinSearchField` 里。
+/// 形状与搜索框共用同一档胶囊圆角，高度取 [ZhixinSpace.fieldHeight]：单行输入
+/// 两端是半圆，搜索框与表单里的输入框在页面上因此只有一种外观。
 forui.FTextFieldSizeStyles _textFieldStyles(
   forui.FColors colors,
   ZhixinColors zhixin,
@@ -345,7 +346,7 @@ forui.FTextFieldSizeStyles _textFieldStyles(
     style: style,
     touch: true,
   );
-  final radius = style.borderRadius.md;
+  const radius = kFieldRadius;
   final fieldFill = zhixin.field;
 
   InputBorder border(Color color) => OutlineInputBorder(
@@ -354,8 +355,8 @@ forui.FTextFieldSizeStyles _textFieldStyles(
   );
 
   forui.FTextFieldStyle fixed(forui.FTextFieldStyle field) => field.copyWith(
-    // 输入框与按钮同高，三种尺寸都取这一档；内边距与文字仍在它里面居中。
-    constraints: const BoxConstraints(minHeight: ZhixinSpace.controlHeight),
+    // 输入框比按钮高出一档，三种尺寸都取这一档；内边距与文字仍在它里面居中。
+    constraints: const BoxConstraints(minHeight: ZhixinSpace.fieldHeight),
     color: forui.FVariants(
       fieldFill,
       variants: {
@@ -369,6 +370,10 @@ forui.FTextFieldSizeStyles _textFieldStyles(
         [forui.FTextFieldVariant.error]: border(colors.error),
         [forui.FTextFieldVariant.disabled]: border(colors.disable(fieldFill)),
       },
+    ),
+    // 两端是半圆，文字与图标退到曲线之外，不从圆角上切过去。
+    contentPadding: const .value(
+      EdgeInsets.symmetric(horizontal: 16, vertical: 13),
     ),
     iconStyle: forui.FVariants.all(
       IconThemeData(color: colors.mutedForeground, size: 16),

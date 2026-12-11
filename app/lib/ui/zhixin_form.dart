@@ -49,6 +49,26 @@ class ZhixinFormField extends StatelessWidget {
   }
 }
 
+/// 不套卡片的表单（登录、注册、找回密码）用的输入框样式：填充面取卡片色。
+///
+/// 输入框默认取比所在卡片暗一档的灰，那是在卡片里的做法；表单直接排在页面
+/// 底色上时，灰底压在灰底上看不出边界，改用与搜索框同一块面（卡片色）。形状
+/// 与高度仍由主题统一给出，页面不再各写一套圆角。
+forui.FTextFieldStyleDelta pageFieldStyle(BuildContext context) {
+  final colors = forui.FTheme.of(context).colors;
+  InputBorder border(Color side) => OutlineInputBorder(
+    borderSide: BorderSide(color: side),
+    borderRadius: kFieldRadius,
+  );
+  return forui.FTextFieldStyleDelta.delta(
+    color: forui.FVariantsValueDelta.delta([.all(colors.card)]),
+    border: forui.FVariantsValueDelta.delta([
+      .all(border(colors.card)),
+      .exact({forui.FTextFieldVariant.error}, border(colors.error)),
+    ]),
+  );
+}
+
 /// 密码输入框：统一的字段标题、锁定图标与右侧明文切换按钮。
 ///
 /// 登录、注册、找回密码、删除账号与申请 API Key 原先各写一份：有的用
@@ -71,6 +91,7 @@ class ZhixinPasswordField extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.prefixIcon = FLucideIcons.lock,
+    this.style = const .context(),
   });
 
   final TextEditingController controller;
@@ -95,6 +116,9 @@ class ZhixinPasswordField extends StatelessWidget {
   /// 左侧图标；确认密码一类可以换成 [FLucideIcons.lockKeyhole]。
   final IconData prefixIcon;
 
+  /// 输入框外观的局部覆盖；表单不摆在卡片里时传 [pageFieldStyle]。
+  final forui.FTextFieldStyleDelta style;
+
   @override
   Widget build(BuildContext context) {
     return forui.FTextField.password(
@@ -102,6 +126,7 @@ class ZhixinPasswordField extends StatelessWidget {
         controller: controller,
         onChange: onChanged == null ? null : (value) => onChanged!(value.text),
       ),
+      style: style,
       focusNode: focusNode,
       label: Text(label),
       hint: hint,
@@ -143,6 +168,7 @@ class ZhixinCodeField extends StatelessWidget {
     this.onSubmitted,
     this.prefixIcon = FLucideIcons.mailCheck,
     this.suffix,
+    this.style = const .context(),
   });
 
   final TextEditingController controller;
@@ -173,6 +199,9 @@ class ZhixinCodeField extends StatelessWidget {
   /// 左侧图标；不需要图标时传空。
   final IconData? prefixIcon;
 
+  /// 输入框外观的局部覆盖；表单不摆在卡片里时传 [pageFieldStyle]。
+  final forui.FTextFieldStyleDelta style;
+
   @override
   Widget build(BuildContext context) {
     return forui.FTextField(
@@ -180,6 +209,7 @@ class ZhixinCodeField extends StatelessWidget {
         controller: controller,
         onChange: onChanged == null ? null : (value) => onChanged!(value.text),
       ),
+      style: style,
       focusNode: focusNode,
       keyboardType: TextInputType.number,
       textInputAction: textInputAction,

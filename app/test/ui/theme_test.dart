@@ -439,7 +439,7 @@ void main() {
       expect(
         style.contentStyle.constraints.minHeight,
         ZhixinSpace.controlHeight,
-        reason: '按钮与输入框同高',
+        reason: '按钮取控件高度这一档',
       );
     }
     // ghost 是文字按钮，用主色。
@@ -481,15 +481,22 @@ void main() {
     );
     expect(field.contentTextStyle.base.fontSize, zhixin.text.control.fontSize);
     expect(field.hintTextStyle.base.fontSize, zhixin.text.control.fontSize);
-    // 输入框与按钮同高，三种尺寸都取这一档。
+    // 输入框比按钮高出一档，三种尺寸都取这一档；形状取输入框高度的一半，
+    // 单行两端因此是完整半圆。
     for (final field in [
       zhixinForuiTheme.textFieldStyles.md,
       zhixinForuiTheme.textFieldStyles.sm,
       zhixinForuiTheme.textFieldStyles.lg,
     ]) {
-      expect(field.constraints.minHeight, ZhixinSpace.controlHeight);
+      expect(field.constraints.minHeight, ZhixinSpace.fieldHeight);
     }
     expect(ZhixinSpace.controlHeight, 48);
+    expect(ZhixinSpace.fieldHeight, 52);
+    expect(zhixin.radius.field.topLeft.x, ZhixinSpace.fieldHeight / 2);
+    expect(
+      (field.border.base as OutlineInputBorder).borderRadius,
+      zhixin.radius.field,
+    );
     // 列表项标题取 titleSmall，右侧箭头 16 用次要文字色。
     final tile = zhixinForuiTheme.tileStyles.primary;
     expect(

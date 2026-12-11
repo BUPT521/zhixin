@@ -591,7 +591,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Widget _loginStep(BuildContext context) {
-    final theme = context.zhixin;
     return _page(
       context,
       stage: OnboardingStage.login,
@@ -606,24 +605,21 @@ class _OnboardingPageState extends State<OnboardingPage> {
           '登录之后才能使用模型提示与讲解、云端备份与多设备同步；不登录也可以'
           '先记录与本机查看。',
       children: [
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: AccountLoginForm(
-              identifier: _identifier,
-              onForgotPassword: _openForgotPassword,
-              // 两份文件在表单底部以文字链出现，点开走应用内文档页；文档正文从
-              // 服务端读取，应用不再自己保存一份。
-              onOpenTerms: () => openUserTerms(context),
-              onOpenPrivacy: () => openPrivacyPolicy(context),
-              // 第一次登录之前先取得用户须知的同意；登录之后换空间重建、页面
-              // 卸载，收尾交给应用根部，这里不再读已经卸载的界面。
-              ensureConsent: _ensureConsent,
-              onSignedIn: (snapshot, {required register}) async {
-                await _controller.signedIn();
-              },
-            ),
-          ),
+        // 表单不套卡片：输入框自己就是一块卡片色的面，再包一层白卡只是把同一块
+        // 面画两遍；去掉之后这一页从上到下是标记、标题、一句说明与表单本身。
+        AccountLoginForm(
+          identifier: _identifier,
+          onForgotPassword: _openForgotPassword,
+          // 两份文件在表单底部以文字链出现，点开走应用内文档页；文档正文从
+          // 服务端读取，应用不再自己保存一份。
+          onOpenTerms: () => openUserTerms(context),
+          onOpenPrivacy: () => openPrivacyPolicy(context),
+          // 第一次登录之前先取得用户须知的同意；登录之后换空间重建、页面
+          // 卸载，收尾交给应用根部，这里不再读已经卸载的界面。
+          ensureConsent: _ensureConsent,
+          onSignedIn: (snapshot, {required register}) async {
+            await _controller.signedIn();
+          },
         ),
       ],
     );

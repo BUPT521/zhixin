@@ -517,6 +517,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     final codeLogin = !register && _codeLogin;
     final needCode = register || codeLogin;
     final busy = _busy || _codeBusy;
+    // 表单直接排在页面底色上，不套一层卡片：输入框取与搜索框同一块面，形状与
+    // 高度也由主题统一给出，页面上因此只有一种输入外观。
+    final fieldStyle = pageFieldStyle(context);
     // 主按钮始终是这一步的主操作（登录或注册），“获取验证码”是验证码输入框
     // 右端的次要动作；按钮文字不随发码状态变化，用户不用猜这一次按下去会做什么。
     return AutofillGroup(
@@ -525,6 +528,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         children: [
           forui.FTextField.email(
             control: .managed(controller: widget.identifier),
+            style: fieldStyle,
             label: const Text('邮箱'),
             hint: register ? '内测期间只接受学校邮箱' : 'name@example.com',
             error: _identifierError == null ? null : Text(_identifierError!),
@@ -556,6 +560,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                   padding: EdgeInsets.only(top: theme.space.gap),
                   child: ZhixinCodeField(
                     controller: _code,
+                    style: fieldStyle,
                     focusNode: _codeFocus,
                     label: '邮件里的六位验证码',
                     hint: '六位数字',
@@ -585,6 +590,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               padding: EdgeInsets.only(top: theme.space.gap),
               child: ZhixinPasswordField(
                 controller: _password,
+                style: fieldStyle,
                 focusNode: _passwordFocus,
                 label: '密码',
                 hint: register ? '至少 8 位' : null,
@@ -614,6 +620,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               padding: EdgeInsets.only(top: theme.space.gap),
               child: ZhixinPasswordField(
                 controller: _confirmation,
+                style: fieldStyle,
                 focusNode: _confirmationFocus,
                 label: '确认密码',
                 hint: '再输入一次',
