@@ -222,9 +222,11 @@ void main() {
     );
     await settle(tester);
 
-    // 初始基线来自首次打开库时写下的提交；写入来自刚建的目标，当前是 HEAD。
+    // 初始基线来自首次打开库时写下的提交；写入来自刚建的目标，当前版本用行尾
+    // 的“当前”标出，HEAD 这个词不上界面。
     expect(find.text('初始基线'), findsOneWidget);
-    expect(find.text('写入（HEAD）'), findsOneWidget);
+    expect(find.text('数据写入'), findsOneWidget);
+    expect(find.text('当前'), findsOneWidget);
     expect(find.byIcon(FLucideIcons.flag), findsOneWidget);
     expect(find.byIcon(FLucideIcons.pencil), findsOneWidget);
 
@@ -258,8 +260,8 @@ void main() {
     );
     await settle(tester);
 
-    expect(find.text('写入（HEAD）'), findsOneWidget);
-    expect(find.text('写入'), findsOneWidget);
+    expect(find.text('数据写入'), findsOneWidget);
+    expect(find.text('其他设备新增讨论'), findsOneWidget);
     expect(find.textContaining('其他设备新增讨论'), findsOneWidget);
     expect(find.byIcon(FLucideIcons.cloudDownload), findsOneWidget);
     // 只有远端提交显示来源；本机提交（初始基线）不显示。
@@ -454,7 +456,14 @@ void main() {
     await scrollTo(tester, find.text('按留存清理'));
     await tester.tap(find.text('按留存清理'));
     await settle(tester);
-    expect(find.textContaining('最近 14 天'), findsOneWidget);
+    // 确认框写清保留窗口；页面上的保留天数说明不算在内。
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinDialogLayout),
+        matching: find.textContaining('最近 14 天'),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('超出预算时从最早的开始删'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await settle(tester);
@@ -494,10 +503,10 @@ void main() {
     await settle(tester);
 
     // 撤销提交是 HEAD：标签说“撤销”，菜单给的是“重做”，不再按普通撤销处理。
-    await scrollTo(tester, find.text('撤销（HEAD）'));
-    expect(find.text('撤销（HEAD）'), findsOneWidget);
+    await scrollTo(tester, find.text('撤销'));
+    expect(find.text('撤销'), findsOneWidget);
     final undoCommitTile = find.ancestor(
-      of: find.text('撤销（HEAD）'),
+      of: find.text('撤销'),
       matching: find.byType(GroupRow),
     );
     await tester.tap(
@@ -528,10 +537,10 @@ void main() {
     );
     expect(content!.single['content'], '改过的内容');
     // 重做提交按层数显示“重做”，原来那次写入重新可以撤销。
-    expect(find.text('重做（HEAD）'), findsOneWidget);
-    await scrollTo(tester, find.text('写入').first);
+    expect(find.text('重做'), findsOneWidget);
+    await scrollTo(tester, find.text('数据写入').first);
     final writeTile = find.ancestor(
-      of: find.text('写入').first,
+      of: find.text('数据写入').first,
       matching: find.byType(GroupRow),
     );
     await tester.tap(
@@ -593,7 +602,7 @@ void main() {
     await settle(tester);
 
     final remoteTile = find.ancestor(
-      of: find.text('写入（HEAD）'),
+      of: find.text('其他设备写入记忆'),
       matching: find.byType(GroupRow),
     );
     await scrollTo(tester, remoteTile);

@@ -275,9 +275,15 @@ void main() {
     final scrollable = find
         .descendant(of: page, matching: find.byType(Scrollable))
         .first;
-    // 停在整个列表的最下面，此时新增的提交在视野之外。
+    // 先滚到整页最下面，再回到最旧一条提交的菜单：新增的提交这时不在视野里。
+    for (var step = 0; step < 12; step++) {
+      await tester.drag(scrollable, const Offset(0, -400));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await settle(tester);
     final oldest = find.byIcon(FLucideIcons.ellipsis).last;
-    await tester.scrollUntilVisible(oldest, 300, scrollable: scrollable);
+    // 居中再点：贴着标题栏时点按会被玻璃标题栏接走。
+    await Scrollable.ensureVisible(tester.element(oldest), alignment: 0.5);
     await settle(tester);
     await tester.tap(oldest);
     await settle(tester);
@@ -286,7 +292,7 @@ void main() {
     await tester.tap(find.text('恢复'));
     await settle(tester);
 
-    final newest = find.text('恢复版本（HEAD）');
+    final newest = find.text('恢复版本');
     expect(newest, findsOneWidget);
     final view = tester.getRect(page);
     final rect = tester.getRect(newest);

@@ -290,7 +290,17 @@ class _DataVersionPageState extends State<DataVersionPage>
   Widget build(BuildContext context) {
     return DetailScaffold(
       primaryScrollController: _scroll,
-      header: const ZhixinHeader(title: Text('数据版本'), showBack: true),
+      header: ZhixinHeader(
+        title: const Text('数据版本'),
+        showBack: true,
+        // 命名当前版本是这一页唯一的创建动作，收进标题栏之后正文从提交历史开始。
+        actions: [
+          ZhixinHeaderButton(
+            label: '命名当前版本',
+            onPressed: _busy ? null : () => _name(),
+          ),
+        ],
+      ),
       // 正文等推入过渡落定之后再建，过渡期间先摆与首读一致的骨架。
       child: AfterTransitionBuild(
         placeholder: (context) => _loading(context),

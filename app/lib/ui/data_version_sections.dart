@@ -53,6 +53,12 @@ extension _DataVersionSections on _DataVersionPageState {
     _update(() => _historyLimit += _DataVersionPageState._historyPageSize);
   }
 
+  /// 整页顺序：说明一句，然后是提交历史、命名版本、恢复点、留存，最后才是
+  /// 导出与恢复的数据包入口。
+  ///
+  /// 这一页的主要用途是回看与回到之前的版本，所以提交历史接着说明出现，不再
+  /// 压在五节设置后面；数据包是偶尔用的维护动作，收成一节放在页尾。只有被其他
+  /// 设备覆盖、还没处理的修改要抢在历史前面，平时这一节不出现。
   Widget _content(BuildContext context, DataVersionOverview view) {
     final theme = context.zhixin;
     final history = view.history;
@@ -77,29 +83,19 @@ extension _DataVersionSections on _DataVersionPageState {
             // 已经显示的内容保留时，读取失败在顶上说明一次并就地重试。
             if (_loadFailure != null)
               InlineNotice(message: _loadFailure!, onRetry: _reload),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Text(
-                    '这一页保存每次改动，可以回到之前的版本，也可以导出成文件保存。',
-                    style: theme.text.bodyMedium,
-                  ),
+            // 页面说明只留一句，右侧不再并一颗主按钮：命名当前版本收进标题栏，
+            // 正文从提交历史开始。
+            Padding(
+              padding: EdgeInsets.only(bottom: theme.space.md),
+              child: Text(
+                '每次改动都记成一条提交。可以回到之前的版本，或导出成文件。',
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
                 ),
-                SizedBox(width: theme.space.sm),
-                forui.FButton(
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _busy ? null : () => _name(),
-                  prefix: const Icon(FLucideIcons.bookmarkPlus),
-                  child: const Text('命名当前版本'),
-                ),
-              ],
+              ),
             ),
-            ..._exportBackupSection(context, theme),
-            ..._importRestoreSection(theme),
-            // 只有被其他设备覆盖过、还没处理时才占位置；平时这一节不出现。同步、
-            // 命名版本与恢复之后才冒出来的这几节都按高度展开，下面的提交历史
-            // 不会整块跳下去。
+            // 同步覆盖要用户处理，排在历史前面；命名版本与恢复点跟着历史，
+            // 它们都是按高度展开的，出现时不把整页顶跳一下。
             ExpandReveal(
               visible: _conflicts.isNotEmpty,
               child: _conflicts.isEmpty
@@ -109,7 +105,14 @@ extension _DataVersionSections on _DataVersionPageState {
                       children: _conflictsSection(theme),
                     ),
             ),
-            ..._retentionSection(theme, history, usage),
+            ..._historySection(
+              theme,
+              view,
+              filtered,
+              shown,
+              commitsById,
+              first: _conflicts.isEmpty,
+            ),
             ExpandReveal(
               visible: history.refs.isNotEmpty,
               child: history.refs.isEmpty
@@ -129,52 +132,40 @@ extension _DataVersionSections on _DataVersionPageState {
                       children: _restorePointsSection(view),
                     ),
             ),
-            ..._historySection(theme, view, filtered, shown, commitsById),
+            ..._retentionSection(usage),
+            ..._packageSection(context, theme),
           ],
         ),
       ),
     );
   }
 
-  /// 导出与备份的静态入口：同类入口共用一张卡片，行间由卡片画发丝分隔线。
-  List<Widget> _exportBackupSection(BuildContext context, ZhixinTheme theme) =>
-      [
-        const SectionHeading(title: '导出与备份'),
-        GroupCard(
-          children: [
-            GroupRow(
-              icon: FLucideIcons.shieldCheck,
-              title: '检查数据完整性',
-              subtitle: '从检查点重放到当前版本并比对摘要，核对附件；备份版本库与上传云端备份前也会自动检查。',
-              onPress: _busy ? null : _checkIntegrity,
-            ),
-            GroupRow(
-              icon: FLucideIcons.download,
-              title: '导出当前数据',
-              subtitle: '业务数据与仍在使用的图片。',
-              onPress: _busy ? null : _exportCurrent,
-            ),
-            GroupRow(
-              icon: FLucideIcons.package,
-              title: '备份版本库',
-              subtitle: '整库快照，含历史与附件。',
-              onPress: _busy ? null : _backupRepository,
-            ),
-            GroupRow(
-              icon: FLucideIcons.cloud,
-              title: '云端备份',
-              subtitle: '登录后把版本库上传到服务端，换机时下载恢复。',
-              onPress: _busy ? null : () => openCloudBackup(context),
-            ),
-          ],
-        ),
-      ];
-
-  /// 导入与恢复的静态入口；恢复进行中的说明留在卡片外面，按结果提示更新。
-  List<Widget> _importRestoreSection(ZhixinTheme theme) => [
-    const SectionHeading(title: '导入与恢复'),
+  /// 数据包：导出、备份、导入与恢复的静态入口，一张卡片收齐。
+  ///
+  /// 这六项都是偶尔用的维护动作，底部的说明仍然写清“只在云端备份时上传”，
+  /// 恢复进行中的状态说明留在卡片外面，按结果提示更新。
+  List<Widget> _packageSection(BuildContext context, ZhixinTheme theme) => [
+    const SectionHeading(title: '数据包', subtitle: '导出、备份与恢复都在本机完成，只有云端备份会上传。'),
     GroupCard(
       children: [
+        GroupRow(
+          icon: FLucideIcons.download,
+          title: '导出当前数据',
+          subtitle: '业务数据与仍在使用的图片。',
+          onPress: _busy ? null : _exportCurrent,
+        ),
+        GroupRow(
+          icon: FLucideIcons.package,
+          title: '备份版本库',
+          subtitle: '整库快照，含历史与附件。',
+          onPress: _busy ? null : _backupRepository,
+        ),
+        GroupRow(
+          icon: FLucideIcons.cloud,
+          title: '云端备份',
+          subtitle: '登录后上传到服务端，换机时下载恢复。',
+          onPress: _busy ? null : () => openCloudBackup(context),
+        ),
         GroupRow(
           icon: FLucideIcons.upload,
           title: '导入当前数据',
@@ -184,8 +175,14 @@ extension _DataVersionSections on _DataVersionPageState {
         GroupRow(
           icon: FLucideIcons.rotateCcw,
           title: '从版本库恢复',
-          subtitle: '用版本库备份替换当前数据；恢复前自动保存恢复点。',
+          subtitle: '用备份替换当前数据，恢复前自动保存恢复点。',
           onPress: _busy ? null : _restoreRepository,
+        ),
+        GroupRow(
+          icon: FLucideIcons.shieldCheck,
+          title: '检查数据完整性',
+          subtitle: '重放检查点并比对摘要；备份前也会自动检查。',
+          onPress: _busy ? null : _checkIntegrity,
         ),
       ],
     ),
@@ -200,6 +197,7 @@ extension _DataVersionSections on _DataVersionPageState {
     const SectionHeading(
       title: '同步覆盖',
       subtitle: '其他设备的修改覆盖了本机内容；可以把本机原来的值写回为一条新提交。',
+      first: true,
     ),
     GroupCard(
       // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
@@ -210,52 +208,56 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
   ];
 
-  List<Widget> _retentionSection(
-    ZhixinTheme theme,
-    RevisionHistory history,
-    RevisionStorageUsage usage,
-  ) => [
+  /// 留存：占用与条数写在节标题下，保留天数、两种清理收进同一张卡片。
+  ///
+  /// 原来这一节把统计、保存天数与两个按钮直接摆在页面底色上，既没有卡片的
+  /// 边界，也和上下两节不是同一种排法；现在一行一件事，行与行之间的分隔线
+  /// 由卡片统一画。
+  List<Widget> _retentionSection(RevisionStorageUsage usage) => [
     SectionHeading(
       title: '留存',
       subtitle:
           '共 ${usage.commitCount} 条保留提交 · '
-          '${formatBytes(usage.databaseBytes)} · HEAD ${history.head}',
-      action: SectionLink(
-        label: '清理本机历史',
-        icon: FLucideIcons.eraser,
-        onPressed: _busy ? null : _clearHistory,
-      ),
+          '${formatBytes(usage.databaseBytes)}'
+          ' · 附件 ${formatBytes(usage.assetBytes)}（${usage.assetCount} 个）',
     ),
-    Text(
-      '附件 ${formatBytes(usage.assetBytes)}（${usage.assetCount} 个） · '
-      '检查点 ${usage.checkpointCount} 个 · '
-      '命名 ${usage.namedCount} 个',
-      style: theme.text.bodySmall,
-    ),
-    SizedBox(height: theme.space.md),
-    Row(
+    GroupCard(
       children: [
-        Expanded(
-          child: ZhixinSelect<int>(
-            key: const ValueKey('data-version-retention-days'),
-            value: _keepDays,
-            label: '保留天数',
-            options: {
-              for (final days in {
-                ...revisionRetentionDayOptions,
-                _keepDays,
-              }.toList()..sort())
-                days: '$days 天',
-            },
-            onChange: _busy ? null : _setRetentionDays,
+        GroupRow(
+          icon: FLucideIcons.calendarClock,
+          title: '保留天数',
+          subtitle: '最近 $_keepDays 天的提交全部保留，更早的按空间预算裁剪。',
+          // 这一行本身不点，点的是行尾的选择框。
+          onPress: null,
+          chevron: false,
+          mutedWhenDisabled: false,
+          suffix: SizedBox(
+            width: 112,
+            child: ZhixinSelect<int>(
+              key: const ValueKey('data-version-retention-days'),
+              value: _keepDays,
+              options: {
+                for (final days in {
+                  ...revisionRetentionDayOptions,
+                  _keepDays,
+                }.toList()..sort())
+                  days: '$days 天',
+              },
+              onChange: _busy ? null : _setRetentionDays,
+            ),
           ),
         ),
-        SizedBox(width: theme.space.sm),
-        forui.FButton(
-          variant: forui.FButtonVariant.outline,
-          mainAxisSize: MainAxisSize.min,
+        GroupRow(
+          icon: FLucideIcons.eraser,
+          title: '按留存清理',
+          subtitle: '删掉保留天数之外的提交，这些改动的撤销会跟着失效。',
           onPress: _busy ? null : _prune,
-          child: const Text('按留存清理'),
+        ),
+        GroupRow(
+          icon: FLucideIcons.trash2,
+          title: '清理本机历史',
+          subtitle: '只留一条基线提交；命名版本与恢复点一并删除，当前数据不变。',
+          onPress: _busy ? null : _clearHistory,
         ),
       ],
     ),
@@ -364,11 +366,13 @@ extension _DataVersionSections on _DataVersionPageState {
     DataVersionOverview view,
     List<RevisionCommit> filtered,
     List<RevisionCommit> shown,
-    Map<int, RevisionCommit> commitsById,
-  ) => [
+    Map<int, RevisionCommit> commitsById, {
+    required bool first,
+  }) => [
     SectionHeading(
       key: _historyKey,
       title: '提交历史',
+      first: first,
       action: SectionLink(
         label: _onlyAiChanges ? '显示全部' : '筛选 AI 改动',
         onPressed: () => _update(() {
@@ -395,6 +399,11 @@ extension _DataVersionSections on _DataVersionPageState {
       ),
   ];
 
+  /// 一条提交：标题写这次做了什么，类型、时间、执行者与改动处数放在说明里。
+  ///
+  /// 标题原来一律是“写入”“撤销”这样的类型，一屏五六行读下来每行开头都一样，
+  /// 真正要看的内容挤在灰色说明里；类型改作说明的第一段，行与行才分得开。当前
+  /// 版本用行尾的“当前”标出，不再把 HEAD 这个词写进标题。
   Widget _commitRow(
     ZhixinTheme theme,
     DataVersionOverview view,
@@ -408,10 +417,22 @@ extension _DataVersionSections on _DataVersionPageState {
     // 撤销提交按它在回指链上的层数显示：奇数是撤销、偶数是重做。
     final undoDepth = _undoDepth(commit, commitsById);
     final undoLabel = _undoActionLabel(undoDepth);
-    final title = '${_kindLabel(commit, undoDepth)}${current ? '（HEAD）' : ''}';
+    final kindLabel = _kindLabel(commit, undoDepth);
+    final action = commit.action.trim();
+    // 撤销、重做与基线这几类提交的动作文案就是类型本身，标题直接写类型，
+    // 说明里不再重复；其余提交标题写动作。
+    final typedAction =
+        action.isEmpty ||
+        action == kindLabel ||
+        action == '撤销操作' ||
+        action == '重做操作' ||
+        action == '撤销重做';
+    final title = typedAction ? kindLabel : action;
     final subtitle =
-        '${commit.action} · ${_commitTimeAndSource(commit)} · '
-        '${_actorLabel(commit.actor)} · ${commit.changeCount} 处'
+        '${typedAction ? '' : '$kindLabel · '}'
+        '${_commitTimeAndSource(commit)}'
+        '${commit.actor == 'user' ? '' : ' · ${_actorLabel(commit.actor)}'}'
+        ' · ${commit.changeCount} 处'
         '${names.isEmpty ? '' : ' · ${names.map((ref) => ref.name).join('、')}'}';
     return ZhixinInteractiveRow(
       rowKey: ValueKey('commit-row-${commit.id}'),
@@ -475,6 +496,7 @@ extension _DataVersionSections on _DataVersionPageState {
         title: title,
         titleWidget: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: subtitle,
+        trailingText: current ? '当前' : null,
         suffix: moreMenu(
           items: [
             ZhixinMenuItem(label: '查看明细', onSelected: () => _details(commit)),
