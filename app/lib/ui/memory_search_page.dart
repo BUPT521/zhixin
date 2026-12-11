@@ -11,14 +11,13 @@ import '../application/memory_service.dart';
 import '../application/paged_result.dart';
 import '../domain/models/memory.dart';
 import 'copy.dart';
-import 'failure_feedback.dart';
 import 'memory_actions.dart';
 import 'navigation.dart';
+import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_filter.dart';
-import 'zhixin_header.dart';
 
 /// 记忆查找：按正文、类别、适用范围与状态筛选，只查本机。
 ///
@@ -118,14 +117,14 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
             .search(query, offset: offset, pageSize: kSearchPageSize);
       } catch (error, stack) {
         if (mounted && query == _queryCondition) {
-          _notice = describeFailure(
+          _notice = describeSearchFailure(
             context,
             error,
             stack,
-            action: loadingMore ? '继续读取记忆查找结果' : '查找记忆',
-            kind: loadingMore ? 'memory_search_page' : 'memory_search',
-            kept: loadingMore ? '已经显示的记忆没有改动' : '屏幕上已经显示的记忆保持不变',
-            next: loadingMore ? '可以再点一次“加载更多结果”' : '可以点重试再找一次',
+            action: '查找记忆',
+            kind: 'memory_search',
+            kept: '已经保存的记忆没有改动',
+            loadingMore: loadingMore,
           );
         }
         rethrow;
@@ -170,35 +169,19 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return DetailScaffold(
-      primaryScrollController: _scroll,
-      header: const ZhixinHeader(title: Text('查找记忆'), showBack: true),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: theme.space.pageInsets(
-                top: theme.space.sm,
-                bottom: theme.space.xs,
-              ),
-              child: ZhixinSearchField(
-                key: const ValueKey('memory-search-field'),
-                controller: _query,
-                focusNode: _searchFocus,
-                hint: '搜索记忆正文',
-                onChanged: _onTextChanged,
-                onSubmitted: (_) => _search(),
-                onCleared: _search,
-              ),
-            ),
-            _filters(theme),
-            // 已有结果时换条件才用线性进度条；首查由下面的骨架占位。
-            if (_matches.isLoading && _matches.page != null) const BusyLine(),
-            Expanded(child: _resultsArea(theme)),
-          ],
-        ),
-      ),
+    return SearchPageFrame(
+      title: '查找记忆',
+      searchFieldKey: const ValueKey('memory-search-field'),
+      controller: _query,
+      focusNode: _searchFocus,
+      hint: '搜索记忆正文',
+      onChanged: _onTextChanged,
+      onSubmitted: (_) => _search(),
+      onCleared: _search,
+      scroll: _scroll,
+      controls: _filters(theme),
+      busy: _matches.isLoading && _matches.page != null,
+      results: _resultsArea(theme),
     );
   }
 
@@ -208,20 +191,12 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   /// 画对勾；原来用表单样式的下拉，触发器像一个输入框，与列表上方的筛选不像
   /// 一套。
   Widget _filters(ZhixinTheme theme) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        theme.space.xs,
-        theme.space.page,
-        0,
-      ),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Wrap(
-          spacing: theme.space.xs,
-          runSpacing: theme.space.xs,
-          children: [_kindMenu(), _statusMenu(), _scopeMenu()],
-        ),
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Wrap(
+        spacing: theme.space.xs,
+        runSpacing: theme.space.xs,
+        children: [_kindMenu(), _statusMenu(), _scopeMenu()],
       ),
     );
   }

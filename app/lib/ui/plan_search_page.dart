@@ -16,6 +16,7 @@ import 'format.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
 import 'plan_filter_sheet.dart';
+import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
@@ -177,14 +178,14 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       return page;
     } catch (error, stack) {
       if (mounted && query == _currentQuery) {
-        _notice = describeFailure(
+        _notice = describeSearchFailure(
           context,
           error,
           stack,
-          action: loadingMore ? '继续读取查找结果' : '查找安排',
-          kind: loadingMore ? 'plan_search_page' : 'plan_search_read',
-          kept: loadingMore ? '已经显示的结果没有改动' : '已经保存的安排没有改动',
-          next: loadingMore ? '可以再点一次“加载更多结果”' : '可以再查一次',
+          action: '查找安排',
+          kind: 'plan_search',
+          kept: '已经保存的安排没有改动',
+          loadingMore: loadingMore,
         );
       }
       rethrow;
@@ -272,83 +273,57 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final state = _searchState;
-    return DetailScaffold(
-      primaryScrollController: _scroll,
-      header: ZhixinHeader(
-        title: const Text('查找安排'),
-        showBack: true,
-        // 筛选与安排页共用一份条件，这里放同一枚按钮，不必退回列表再改。
-        actions: widget.filter == null
-            ? const []
-            : [
-                ZhixinHeaderAction(
-                  key: const ValueKey('plan-search-filter-entry'),
-                  icon: FLucideIcons.listFilter,
-                  tooltip: '筛选安排',
-                  active: _currentFilter.isActive,
-                  onPressed: _openFilterSheet,
-                ),
-              ],
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: theme.space.pageInsets(
-                top: theme.space.sm,
-                bottom: theme.space.xs,
+    return SearchPageFrame(
+      title: '查找安排',
+      // 筛选与安排页共用一份条件，这里放同一枚按钮，不必退回列表再改。
+      actions: widget.filter == null
+          ? const []
+          : [
+              ZhixinHeaderAction(
+                key: const ValueKey('plan-search-filter-entry'),
+                icon: FLucideIcons.listFilter,
+                tooltip: '筛选安排',
+                active: _currentFilter.isActive,
+                onPressed: _openFilterSheet,
               ),
-              child: ZhixinSearchField(
-                key: const ValueKey('plan-search-field'),
-                controller: _keyword,
-                focusNode: _searchFocus,
-                hint: '搜索事项标题或说明',
-                onChanged: _onKeywordChanged,
-                onSubmitted: (_) => _search(),
-                onCleared: _search,
-              ),
-            ),
-            if (_currentFilter.isActive) _filterLine(theme),
-            if (state.isLoading && state.page != null) const BusyLine(),
-            Expanded(child: _resultsArea(theme)),
-          ],
-        ),
-      ),
+            ],
+      searchFieldKey: const ValueKey('plan-search-field'),
+      controller: _keyword,
+      focusNode: _searchFocus,
+      hint: '搜索事项标题或说明',
+      onChanged: _onKeywordChanged,
+      onSubmitted: (_) => _search(),
+      onCleared: _search,
+      scroll: _scroll,
+      controls: _currentFilter.isActive ? _filterLine(theme) : null,
+      busy: state.isLoading && state.page != null,
+      results: _resultsArea(theme),
     );
   }
 
   /// 当前筛选的一句话：条件是标题栏筛选面板改的，这里只说清现在筛的是什么，
   /// 并给一个清除入口，免得看到的结果比预期少却不知道原因。
   Widget _filterLine(ZhixinTheme theme) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        0,
-        theme.space.page,
-        theme.space.xs,
-      ),
-      child: Row(
-        children: [
-          Icon(FLucideIcons.listFilter, size: 16, color: theme.colors.primary),
-          SizedBox(width: theme.space.xs),
-          Expanded(
-            child: Text(
-              '当前筛选：${_filterText(_currentFilter)}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.text.bodySmall,
-            ),
+    return Row(
+      children: [
+        Icon(FLucideIcons.listFilter, size: 16, color: theme.colors.primary),
+        SizedBox(width: theme.space.xs),
+        Expanded(
+          child: Text(
+            '当前筛选：${_filterText(_currentFilter)}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.bodySmall,
           ),
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: _clearFilter,
-            child: const Text('清除'),
-          ),
-        ],
-      ),
+        ),
+        forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: _clearFilter,
+          child: const Text('清除'),
+        ),
+      ],
     );
   }
 
