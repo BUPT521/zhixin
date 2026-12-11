@@ -1,3 +1,4 @@
+import '../../domain/rules/byte_size.dart' show formatBytes;
 import '../../domain/rules/time_format.dart' show waitText;
 
 /// 服务端的一次拒绝：`application/problem+json` 里的 `code` 是分支依据，
@@ -109,7 +110,7 @@ class ServerProblem implements Exception {
     if (used == null || limit == null) {
       return '云端附件空间已满，请先清理云端数据或删掉不再需要的附件';
     }
-    return '云端附件空间已满：已用 ${_formatBytes(used)}，上限 ${_formatBytes(limit)}';
+    return '云端附件空间已满：已用 ${formatBytes(used)}，上限 ${formatBytes(limit)}';
   }
 
   static int? _byteCount(Object? value) => switch (value) {
@@ -117,15 +118,6 @@ class ServerProblem implements Exception {
     String text => int.tryParse(text.trim()),
     _ => null,
   };
-
-  static String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).ceil()} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(1)} GB';
-  }
 
   @override
   String toString() => 'ServerProblem($status $code): $detail';

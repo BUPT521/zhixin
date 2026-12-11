@@ -395,7 +395,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     if (unassignedOnly)
       '无归属'
     else if (goalId != null)
-      '目标：${_goalLabel(goalId)}',
+      goalTagLabel(_goals, goalId),
     if (status != null) '状态：${status.label}',
     if (day != null) '日期：${dateText(day)}',
   ].join(separator);
@@ -408,8 +408,6 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     day: filter.day,
     separator: ' · ',
   );
-
-  String _goalLabel(String goalId) => goalNameOf(_goals, goalId);
 
   /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
   String get _filterSummary => _conditionText(

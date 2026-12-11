@@ -422,7 +422,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   String get _scopeLabel {
     return switch (_scope.kind) {
       EvidenceScopeKind.all => '本机全部记录',
-      EvidenceScopeKind.goal => '目标：${goalNameOf(_goals, _scope.goalId)}',
+      EvidenceScopeKind.goal => goalTagLabel(_goals, _scope.goalId),
       EvidenceScopeKind.material =>
         '材料：${_materials.where((material) => material.id == _scope.materialId).map((material) => material.title).firstOrNull ?? '已删除的材料'}',
     };

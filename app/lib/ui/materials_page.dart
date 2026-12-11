@@ -941,18 +941,11 @@ class _GoalTagState extends State<_GoalTag> {
       builder: (context, goals, loading) {
         final goalId = widget.material.goalId;
         if (goalId == null) {
-          return const StatusTag('无归属', tone: TagTone.muted);
+          return const StatusTag(goalUnassigned, tone: TagTone.muted);
         }
-        String? title;
-        for (final goal in goals ?? const <LearningGoal>[]) {
-          if (goal.id == goalId) {
-            title = goal.title;
-            break;
-          }
-        }
-        return StatusTag(
-          title == null ? (loading ? '目标' : '目标：已删除') : '目标：$title',
-        );
+        // 第一次结果还没到：读不到与已经删掉是两件事，先不判成删除。
+        if (loading) return const StatusTag('目标');
+        return StatusTag(goalTagLabel(goals ?? const <LearningGoal>[], goalId));
       },
     );
   }

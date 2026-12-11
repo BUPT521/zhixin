@@ -8,6 +8,8 @@ import '../domain/rules/weekdays.dart';
 export '../domain/rules/weekdays.dart' show weekdayLabel;
 // 等待时长、短时间与紧凑日期的写法共用一份，见 domain/rules/time_format.dart。
 export '../domain/rules/time_format.dart' show compactDate, shortTime, waitText;
+// 字节数的写法与数据包预算、服务端拒绝共用一份，见 domain/rules/byte_size.dart。
+export '../domain/rules/byte_size.dart' show formatBytes;
 
 String clockOf(DateTime time) => ClockTime(time.hour, time.minute).format();
 
@@ -74,21 +76,6 @@ String maskedDeviceId(String? deviceId, {int keep = 8}) {
   final value = deviceId?.trim() ?? '';
   if (value.isEmpty || value.length <= keep) return value;
   return value.substring(0, keep);
-}
-
-/// 字节数的界面写法：不足 1 KiB 写 B，1 KiB 起写整数 KB，1 MiB 起写一位小数
-/// 的 MB，1 GiB 起写一位小数的 GB。
-///
-/// 每一档都四舍五入，1025 B 在任何页面都写成 `1 KB`；云备份页、数据版本页与
-/// 数据包的容量说明原先用 `.ceil()`、`.round()` 与不同的小数位，同一个大小会
-/// 读出两个结果，这里统一成一种写法。
-String formatBytes(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(1)} GB';
 }
 
 /// 防抖的默认等待：输入停下这么久之后才发起查找，免得每敲一个字都读一遍库。

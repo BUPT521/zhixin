@@ -355,10 +355,7 @@ class MaterialListState extends State<MaterialList> {
         showToast(context, result.skippedReason ?? '归属没有变化。');
         return;
       }
-      final label = choice.goalId == null
-          ? goalUnassigned
-          : goals.where((g) => g.id == choice.goalId).firstOrNull?.title ??
-                goalUnassigned;
+      final label = goalNameOf(goals, choice.goalId);
       showToast(context, '已改为「$label」');
     } catch (error, stack) {
       if (!mounted) return;

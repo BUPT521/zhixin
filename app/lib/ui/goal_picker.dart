@@ -29,6 +29,13 @@ String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
   return goalDeleted;
 }
 
+/// 一条内容归属目标在标签上的写法：正常目标是“目标：名称”，没有归属与已经
+/// 删除各用 [goalNameOf] 给的那一句，不再在前面重复“目标：”。
+String goalTagLabel(Iterable<LearningGoal> goals, String? goalId) {
+  final name = goalNameOf(goals, goalId);
+  return name == goalUnassigned || name == goalDeleted ? name : '目标：$name';
+}
+
 /// 一次明确的归属选择；`goalId` 为空表示不归属任何目标。
 ///
 /// 选择器、下拉与提交都用这一个容器，页面不再各自用 0 当哨兵。

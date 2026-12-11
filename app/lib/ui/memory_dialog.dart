@@ -7,25 +7,12 @@ import 'theme.dart';
 
 import '../app_scope.dart';
 import '../domain/models/memory.dart';
-import '../domain/models/memory_draft.dart' show memoryContentLimit;
+import '../domain/models/memory_draft.dart';
 import 'date_time_dialogs.dart';
 import 'format.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_form.dart';
 import 'zhixin_select.dart';
-
-/// 记忆编辑框返回的草稿：类型、正文与有效期。
-class MemoryDraft {
-  const MemoryDraft({
-    required this.kind,
-    required this.content,
-    this.validUntil,
-  });
-
-  final MemoryKind kind;
-  final String content;
-  final DateTime? validUntil;
-}
 
 /// 记忆弹窗的结果：保存这一条，或改为编辑一条已有的相似记忆。
 class MemoryDialogResult {
@@ -33,6 +20,7 @@ class MemoryDialogResult {
 
   const MemoryDialogResult.edit(this.edit) : draft = null;
 
+  /// 保存时带回的草案与工具写入、卡片用的是同一个类，来源按用户明说记。
   final MemoryDraft? draft;
 
   /// 用户点了“改这条”：关掉弹窗之后转到那条记忆的编辑框。
@@ -130,7 +118,12 @@ class _MemoryDialogState extends State<MemoryDialog> {
     }
     Navigator.of(context).pop(
       MemoryDialogResult.confirm(
-        MemoryDraft(kind: _kind, content: content, validUntil: _until),
+        MemoryDraft(
+          kind: _kind,
+          content: content,
+          validUntil: _until,
+          source: MemorySource.user,
+        ),
       ),
     );
   }

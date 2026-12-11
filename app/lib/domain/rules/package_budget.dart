@@ -1,3 +1,5 @@
+import 'byte_size.dart';
+
 /// 一个数据包本机接受的大小上限，与服务端的 `ZHIXIN_MAX_BACKUP_BYTES` 一致。
 ///
 /// 上传、下载与导入都在把包读进内存之前先看这个上限：超过的文件直接拒绝，
@@ -41,22 +43,12 @@ class DataPackageTooLarge implements Exception {
 
 /// 超过上限时给用户看的一句话，[bytes] 是实际大小。
 String dataPackageTooLargeMessage(int bytes) =>
-    '这个数据包约 ${formatPackageSize(bytes)}，超过本机接收的上限 256 MiB，没有读取。';
+    '这个数据包约 ${formatBytes(bytes)}，超过本机接收的上限 256 MiB，没有读取。';
 
-/// 文件大小的简短写法，用于提示与确认框。
-String formatPackageSize(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  final kb = bytes / 1024;
-  if (kb < 1024) return '${kb.round()} KB';
-  final mb = kb / 1024;
-  if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
-  return '${(mb / 1024).toStringAsFixed(1)} GB';
-}
-
-/// 上限值的写法：正好是整 MiB 时写成 MiB，其余沿用 [formatPackageSize]。
+/// 上限值的写法：正好是整 MiB 时写成 MiB，其余沿用 [formatBytes]。
 String _formatPackageLimit(int bytes) => bytes % (1024 * 1024) == 0
     ? '${bytes ~/ (1024 * 1024)} MiB'
-    : formatPackageSize(bytes);
+    : formatBytes(bytes);
 
 /// zip 头里的一项元数据，只描述条目而不包含内容。
 class PackageBudgetEntry {
@@ -100,7 +92,7 @@ class PackageBudget {
     required Iterable<PackageBudgetEntry> entries,
   }) {
     if (packageBytes > maxPackageBytes) {
-      return '这个数据包约 ${formatPackageSize(packageBytes)}，'
+      return '这个数据包约 ${formatBytes(packageBytes)}，'
           '超过本机接收的上限 ${_formatPackageLimit(maxPackageBytes)}，没有读取。';
     }
     final items = entries.toList(growable: false);
@@ -115,23 +107,23 @@ class PackageBudget {
       if (item.name == dataPackageDatabaseEntry &&
           item.uncompressedBytes > maxDatabaseBytes) {
         return '数据包里的 $dataPackageDatabaseEntry 有 '
-            '${formatPackageSize(item.uncompressedBytes)}，'
+            '${formatBytes(item.uncompressedBytes)}，'
             '超过数据库上限 ${_formatPackageLimit(maxDatabaseBytes)}，没有读取。';
       }
       if (_isAttachment(item.name) &&
           item.uncompressedBytes > maxAttachmentBytes) {
         return '数据包里的附件 ${item.name} 有 '
-            '${formatPackageSize(item.uncompressedBytes)}，'
+            '${formatBytes(item.uncompressedBytes)}，'
             '超过单附件上限 ${_formatPackageLimit(maxAttachmentBytes)}，没有读取。';
       }
     }
     if (total > maxUncompressedBytes) {
-      return '数据包解开后共 ${formatPackageSize(total)}，'
+      return '数据包解开后共 ${formatBytes(total)}，'
           '超过累计解压上限 ${_formatPackageLimit(maxUncompressedBytes)}，没有读取。';
     }
     if (packageBytes > 0 && total > packageBytes * maxCompressionRatio) {
       final ratio = (total / packageBytes).toStringAsFixed(0);
-      return '数据包解开后共 ${formatPackageSize(total)}，是压缩包大小的 $ratio 倍，'
+      return '数据包解开后共 ${formatBytes(total)}，是压缩包大小的 $ratio 倍，'
           '超过压缩比上限 $maxCompressionRatio，没有读取。';
     }
     return null;

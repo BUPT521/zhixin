@@ -13,11 +13,10 @@ void main() {
     expect(message, contains('没有读取'));
   });
 
-  test('大小写法按 B、KB、MB 给出', () {
-    expect(formatPackageSize(512), '512 B');
-    expect(formatPackageSize(2048), '2 KB');
-    expect(formatPackageSize(5 * 1024 * 1024), '5.0 MB');
-    expect(formatPackageSize(3 * 1024 * 1024 * 1024), '3.0 GB');
+  test('大小沿用统一的字节写法，1025 B 不向上取整成 2 KB', () {
+    expect(dataPackageTooLargeMessage(512), contains('512 B'));
+    expect(dataPackageTooLargeMessage(1025), contains('约 1 KB'));
+    expect(dataPackageTooLargeMessage(5 * 1024 * 1024), contains('5.0 MB'));
   });
 
   // 小上限下的一组合法条目：数据库 400、附件 200、其他 100，共 700。
