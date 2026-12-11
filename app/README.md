@@ -22,15 +22,14 @@ pwsh tool/dev.ps1           # 没有设备时先启动第一台 AVD，再执行 
 
 模拟器上的相机是虚拟场景，语音识别走系统服务，数据库、Keystore 与界面行为与手机一致。要验证更接近真实使用的效果，用 USB 连接手机并打开 USB 调试，Android 11 以上也可以用无线调试配对，`adb devices` 能列出之后直接执行 `flutter run`。
 
-Windows 本机跑 `flutter test` 时，zvec 的实现需要一个本机的 C 库。版本与校验和只有一处：`tool/zvec_sdk.json`（当前 zvec 0.9.0）。先执行下面的命令下载、校验并解压，再把打印出来的 `zvec_c_api.dll` 路径写进 `ZVEC_LIBRARY_PATH`，并把同目录加进 `PATH`：
+Windows 本机跑 `flutter test` 时，zvec 的实现需要一个本机的 C 库。版本与校验和只有一处：`tool/zvec_sdk.json`（当前 zvec 0.9.0）。先执行下面的命令下载、校验并解压，再把打印出来的 `zvec_c_api.dll` 路径写进 `ZVEC_LIBRARY_PATH`：
 
 ```powershell
 dart run tool/fetch_zvec.dart --target windows-amd64   # 打印 <解压目录>\lib\zvec_c_api.dll
 $env:ZVEC_LIBRARY_PATH = "<解压目录>\lib\zvec_c_api.dll"
-$env:PATH = "<解压目录>\lib;$env:PATH"
 ```
 
-`0.9.0` 的 Windows 发布包把 `zvec.dll`、`zvec_core.dll` 与 `zvec_ailego.dll` 一起放在 `lib` 目录里，`PATH` 少一项就会出现找不到模块的错误。没有设置这个变量时，索引契约测试、桥接层冒烟用例与后台 isolate 的用例会跳过并打印原因；CI 的 Linux 任务会用同一个脚本下载并设置好，不受影响。
+0.9.0 的 Windows 发布包虽然把 `zvec.dll`、`zvec_core.dll` 与 `zvec_ailego.dll` 一起放在 `lib` 目录里，但 `zvec_c_api.dll` 只依赖系统库（`KERNEL32`、`ole32` 等），不需要把它们加进 `PATH`；Android 的发布包同理，APK 里只需要 `libzvec_c_api.so` 一个文件，其余三个不必随包。没有设置 `ZVEC_LIBRARY_PATH` 时，索引契约测试、桥接层冒烟用例与后台 isolate 的用例会跳过并打印原因；CI 的 Linux 任务会用同一个脚本下载并设置好，不受影响。
 
 桥接层 `native/zvec_bridge` 的 C++ 代码由原生资产钩子（`hook/build.dart`）在 `flutter test` 与 `flutter build` 时编译，Windows 需要装有 C++ 工具链的 Visual Studio，Linux 需要 clang 或 gcc；Android 打包由同一套钩子用 NDK 编译，版本跟 Flutter 的默认值一致（28.2.13676358）。
 
@@ -39,12 +38,12 @@ $env:PATH = "<解压目录>\lib;$env:PATH"
 ## 检查
 
 ```bash
-dart format --output=none --set-exit-if-changed lib test
+dart format --output=none --set-exit-if-changed lib test tool hook
 flutter analyze
 flutter test
 ```
 
-CI 跑的就是这三条。测试用 drift 的内存库在 Dart VM 里执行同一套表结构，不必起模拟器；备份与恢复预检的只读副本用 `package:sqlite3` 打开，和执行器是同一个实现。语义索引的契约测试与后台 isolate 用例在 `ZVEC_LIBRARY_PATH` 没有设置时跳过并打印原因，CI 的 Linux 任务会设置这个变量。账号与云同步的用例用 `test/support/fake_server.dart` 的进程内假服务端走登录、刷新、备份、提交序列与附件的往返，不访问网络；服务端自己的行为由 `server/` 下的 Go 用例覆盖。
+CI 跑的就是这三条。构建钩子与下载脚本也在格式检查范围内，因为它们与 `lib/` 一起演进而容易被漏掉。测试用 drift 的内存库在 Dart VM 里执行同一套表结构，不必起模拟器；备份与恢复预检的只读副本用 `package:sqlite3` 打开，和执行器是同一个实现。语义索引的契约测试、桥接层冒烟用例与后台 isolate 用例在 `ZVEC_LIBRARY_PATH` 没有设置时跳过并打印原因，CI 的 Linux 任务会设置这个变量。账号与云同步的用例用 `test/support/fake_server.dart` 的进程内假服务端走登录、刷新、备份、提交序列与附件的往返，不访问网络；服务端自己的行为由 `server/` 下的 Go 用例覆盖。
 
 ## 目录
 

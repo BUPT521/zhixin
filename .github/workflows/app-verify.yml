@@ -45,7 +45,7 @@ jobs:
       # git diff 只比对已跟踪文件：新生成的 .g.dart 还没 git add 时是未跟踪文件，
       # 只靠 diff 会漏过去，干净 clone 反而构建不出来。这里再用 git status 兜住。
       - run: test -z "$(git status --porcelain)"
-      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: dart format --output=none --set-exit-if-changed lib test tool hook
       - run: flutter analyze
 
   test:

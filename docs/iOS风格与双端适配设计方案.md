@@ -128,4 +128,4 @@
 ### 4.6 Android 原生通道与依赖的 iOS 对应实现（D3-6）
 1. **导出数据包实现补齐**：`app/lib/platform/data_package_export.dart` 当前依赖 `app/android/app/src/main/kotlin/com/zhixin/app/MainActivity.kt` 中注册的 `save` 方法，iOS 端缺少对应实现会在导出时直接抛出 `MissingPluginException`；iOS 端需补充系统文件存储界面或分享面板实现，或者统一改由 `file_picker` 等跨端保存能力承接。
 2. **SQLite 随包版本与 FTS5 保障**：`app/pubspec.yaml` 当前在 `hooks.user_defines.sqlite3` 中仅配置 Android 使用 `sqlite3` 自带库，其余平台（含 iOS）均回退到系统自带 SQLite；由于客户端 SQL 查询依赖 `RETURNING` 与 `UPSERT`（要求 SQLite 3.35 以上），旧有检索表也依赖 FTS5 支持，而系统 SQLite 版本会随 iOS 大版本变动，因此建议 iOS 端同样配置随包打包 `sqlite3` 自带库，或者在工程与文档中锁定最低支持的 iOS 系统版本并核对 FTS5 能力。
-3. **`zvec` iOS 原生库构建缓存**：`zvec` 的 iOS 原生库在首次构建时会从 GitHub Releases 下载，与此前 `sqlite3` 在 CI 中遇到的偶发 504 属于同一类构建风险，CI 流水线需要提前配置依赖缓存或镜像（参考 [zvec-dart](https://github.com/zvec-ai/zvec-dart) 与 [Zvec 发布说明](https://zvec.org/en/blog/2026-05-09-zvec-release/)）。
+3. **`zvec` iOS 原生库构建缓存**：iOS 的 zvec 原生库在首次构建时会从 GitHub Releases 下载，与此前 `sqlite3` 在 CI 中遇到的偶发 504 属于同一类构建风险，CI 流水线需要提前配置依赖缓存或镜像。下载与校验已由 [fetch_zvec.dart](../app/tool/fetch_zvec.dart) 按 [zvec_sdk.json](../app/tool/zvec_sdk.json) 统一，iOS 还差把 XCFramework 放进 Runner 的 podspec 与签名流程（[ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)）。

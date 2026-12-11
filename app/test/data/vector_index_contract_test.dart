@@ -25,8 +25,8 @@ import 'package:zhixin/domain/rules/embedding.dart';
 /// [VectorIndex.search]。写入辅助函数同时给两套参数，各实现取自己那一组。
 ///
 /// zvec 实现需要本机 C 库：设置 `ZVEC_LIBRARY_PATH` 指向 `zvec_c_api.dll`
-/// （Linux 为 `libzvec_c_api.so`），并把它的目录加进 `PATH`；没有设置时
-/// zvec 两组整体跳过，并打印原因。
+/// （Linux 为 `libzvec_c_api.so`），库文件只依赖系统库，不需要再改 `PATH`；
+/// 没有设置时 zvec 两组整体跳过，并打印原因。
 const _spec = EmbeddingModelSpec(
   id: 'contract-embed',
   dim: 4,
@@ -77,7 +77,7 @@ String? _zvecSkipReason() {
   final path = Platform.environment['ZVEC_LIBRARY_PATH'];
   if (path == null || path.trim().isEmpty) {
     return '没有设置 ZVEC_LIBRARY_PATH，跳过 zvec 索引实现；'
-        '本机把它指向 sdk-windows-amd64/lib/zvec_c_api.dll，并把该 lib 目录加进 PATH';
+        '本机用 tool/fetch_zvec.dart 下载后指向它打印的 zvec_c_api.dll 路径';
   }
   if (!File(path).existsSync()) {
     return 'ZVEC_LIBRARY_PATH 指向的文件不存在：$path';
@@ -662,7 +662,7 @@ void _runZvecOnlyTests(String? skip) {
 
     test('来源键超过两万个时清理条件分块，不触发引擎的列表上限', () {
       // 换机重建与历史裁剪后的全量扫描会把当时所有来源键放进清理条件，
-      // 二十万片段约六七万个来源；zvec 0.8.0 的单条 not in 列表最多两万个键。
+      // 二十万片段约六七万个来源；zvec 的单条关系表达式最多两万个列表元素。
       final index = openZvec();
       addTearDown(index.close);
       _replace(

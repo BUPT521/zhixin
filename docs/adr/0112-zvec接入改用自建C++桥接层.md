@@ -18,7 +18,7 @@
 
 1. 删除 `zvec` Dart 包依赖。新增 `app/native/zvec_bridge`：C++17 实现，对外只暴露一组 C ABI（`include/zvec_bridge.h`），内部负责加载 zvec 动态库、翻译字段与文档结构体、把查询结果整理成 JSON；Dart 侧的 `app/lib/data/vector/zvec_bridge.dart` 只做 FFI 调用与 JSON 解码。`ZvecVectorIndex` 的公开接口、状态文件、两个 collection 的划分、写入顺序、退避重试与损坏重建都不变，索引数据可以从业务库重建，因此不做迁移。
 2. 桥接层由 Flutter 的原生资产钩子 `app/hook/build.dart` 编译成代码资产，Dart 用 `@Native(assetId: 'package:zhixin/data/vector/zvec_bridge.dart')` 找到它；构建机需要 C++ 工具链（Windows 是 MSVC，Linux 是 clang 或 gcc，Android 是 NDK 的 clang）。源码按 UTF-8 保存，钩子按平台给编译器加 `/utf-8` 或 `-finput-charset=UTF-8`，避免 MSVC 按本地代码页读源文件时把中文注释的字节读成续行符。
-3. zvec 的原生库不进仓库、链接期不参与编译：`app/tool/fetch_zvec.dart` 按 `app/tool/zvec_sdk.json` 的版本与 SHA-256 下载发布包并解压，`zb_load` 在运行期解析全部用到的 C API 符号；版本低于 0.9.0 或缺符号时直接失败。C API 头文件逐字取自 v0.9.0 发布包，放在 `third_party/zvec/c_api.h`，附 Apache-2.0 许可原文。
+3. zvec 的原生库不进仓库、链接期不参与编译：`app/tool/fetch_zvec.dart` 按 `app/tool/zvec_sdk.json` 的版本与 SHA-256 下载发布包并解压，`zb_load` 在运行期解析全部用到的 C API 符号；版本低于 0.9.0 或缺符号时直接失败，并把函数指针表清空，不留半可用的状态。0.9.0 的 `zvec_c_api.dll` 与 `libzvec_c_api.so` 只依赖系统库，测试与 APK 都只需要这一个文件，同目录的 `zvec.dll` 等不必随包。C API 头文件逐字取自 v0.9.0 发布包，放在 `third_party/zvec/c_api.h`，附 Apache-2.0 许可原文。
 4. Android 打包新增两个 Gradle 任务：`fetchZvecSdk` 调用同一个脚本下载 `android-arm64` 的 SDK，`stageZvecNativeLibraries` 把 `libzvec_c_api.so` 放进 `jniLibs/arm64-v8a/`；CI 缓存 `~/.cache/zvec-sdk`，并在打包任务里安装 Flutter 默认版本的 NDK（28.2.13676358）。
 5. zvec 升级到 0.9.0。0.9.0 的关系表达式上限、查询参数默认值与 0.8.0 不同，但桥接层只使用“建表、按来源写入、按过滤条件删除、向量检索、两路全文融合、按主键取回、统计与收尾整理”这几条路径，行为对应用层不变；`pruneSources` 的分块上限继续保留，等改用迭代器之后再删。
 6. 许可页按 zvec v0.9.0 的 NOTICE 重写（Apache-2.0、Unicode License V3、pyglass 的 MIT），不再依赖 Dart 包自动收集。

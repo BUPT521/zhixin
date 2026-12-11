@@ -47,7 +47,7 @@ String? _zvecSkipReason() {
 /// 向量库整体在后台 isolate 里：界面侧只拿到句柄，打开、写入与查询都不经过
 /// 界面线程；打不开时把可捕获的异常交回调用方。
 ///
-/// zvec 的引擎按进程初始化一次，后台 isolate 退出时不调用 `Zvec.shutdown`：
+/// zvec 的引擎按进程初始化一次，后台 isolate 退出时不调用 `ZvecBridge.shutdown`：
 /// 两个 isolate 先后打开、关闭之后，同一个进程里再开第三个仍然可用。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
