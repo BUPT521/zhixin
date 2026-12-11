@@ -237,7 +237,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       ),
       if (week.items.isEmpty && week.doneItemCount == 0)
         filtered
-            ? EmptyState.filtered(
+            ? EmptyCard.filtered(
                 title: '没有符合筛选的事项',
                 description: '可以调整筛选条件，或清除筛选。',
                 onClear: () => widget.onClearFilter?.call(),

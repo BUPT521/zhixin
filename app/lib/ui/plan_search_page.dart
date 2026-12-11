@@ -224,13 +224,6 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     );
   }
 
-  /// 只清掉筛选，保留关键词；条件一变就按新条件重查。
-  void _clearFilter() {
-    final filter = widget.filter;
-    if (filter == null || !filter.value.isActive) return;
-    filter.value = PlanFilter.none;
-  }
-
   /// 清除关键词与筛选，回到入口提示；没有命中时也给这个出口。
   void _clearFilters() {
     _keyword.clear();
@@ -294,27 +287,18 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       onSubmitted: (_) => _search(),
       onCleared: _search,
       scroll: _scroll,
-      controls: _currentFilter.isActive
-          ? SearchConditionLine(
-              text: '当前筛选：${_filterText(_currentFilter)}',
-              onClear: _clearFilter,
-            )
-          : null,
       busy: state.isLoading && state.page != null,
       results: _resultsArea(theme),
     );
   }
 
   /// 一份条件的说法：关键词、目标归属、状态与日期按固定次序拼起来。
-  ///
-  /// 筛选条与空态共用这一份操作，两处的分隔符不同，其余规则只在这里写一次。
   String _conditionText({
     String? keyword,
     String? goalId,
     bool unassignedOnly = false,
     PlanItemStatus? status,
     DateTime? day,
-    String separator = '，',
   }) => [
     if (keyword != null && keyword.trim().isNotEmpty) '关键词「${keyword.trim()}」',
     if (unassignedOnly)
@@ -323,16 +307,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       goalTagLabel(_goals, goalId),
     if (status != null) '状态：${status.label}',
     if (day != null) '日期：${dateText(day)}',
-  ].join(separator);
-
-  /// 筛选条的一句话：目标归属、状态与日期按固定次序拼起来。
-  String _filterText(PlanFilter filter) => _conditionText(
-    goalId: filter.goalId,
-    unassignedOnly: filter.unassignedOnly,
-    status: filter.status,
-    day: filter.day,
-    separator: ' · ',
-  );
+  ].join('，');
 
   /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
   String get _filterSummary => _conditionText(
@@ -349,14 +324,14 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       controller: _scroll,
       notice: _notice,
       dividerIndent: LeadingIcon.indentOf(context),
-      entry: const EmptyState(
+      entry: const EmptyCard(
         icon: FLucideIcons.search,
         title: '查找安排',
         description:
             '按标题与说明查学习事项与计划步骤，只在安排页当前的目标、状态与'
             '截止日期之内查找；关键词在本机匹配，断网也能用。',
       ),
-      empty: (context) => EmptyState.filtered(
+      empty: (context) => EmptyCard.filtered(
         title: '没有找到符合条件的内容',
         description: _filterSummary.isEmpty
             ? '可以换几个关键词，或换一组筛选条件再试。'

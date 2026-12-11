@@ -160,27 +160,9 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
     unawaited(_search());
   }
 
-  /// 只清筛选、保留关键词；与安排查找的“清除”同一口径。
-  void _clearFilters() {
-    if (!_filtersActive) return;
-    setState(() {
-      _kind = null;
-      _scope = const MemoryScopeFilter.all();
-      _status = MemoryStatus.active;
-    });
-    unawaited(_search());
-  }
-
   /// 三组条件里有没有不是默认值的一项。
   bool get _filtersActive =>
       _kind != null || !_scope.isAll || _status != MemoryStatus.active;
-
-  /// 当前条件的一句话：类别、状态与适用范围按固定次序拼起来。
-  String get _filterSummary => [
-    if (_kind != null) '类别：${_kind!.label}',
-    if (_status != MemoryStatus.active) '状态：${_status.label}',
-    if (!_scope.isAll) '范围：${_scopeOptions[_scope] ?? '全部范围'}',
-  ].join(' · ');
 
   Map<MemoryScopeFilter, String> get _scopeOptions => {
     const MemoryScopeFilter.all(): '全部范围',
@@ -241,12 +223,6 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       onSubmitted: (_) => _search(),
       onCleared: _search,
       scroll: _scroll,
-      controls: _filtersActive
-          ? SearchConditionLine(
-              text: '当前筛选：$_filterSummary',
-              onClear: _clearFilters,
-            )
-          : null,
       busy: _matches.isLoading && _matches.page != null,
       results: _resultsArea(theme),
     );
@@ -255,7 +231,8 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   Widget _resultsArea(ZhixinTheme theme) {
     if (_status == MemoryStatus.deleted) {
       return SingleChildScrollView(
-        child: EmptyState(
+        padding: theme.space.pageInsets(top: theme.space.xs),
+        child: EmptyCard(
           icon: FLucideIcons.trash2,
           title: '已删除的记忆不在这里重新列出',
           description: '需要追溯删除前的改动时，打开数据版本查看提交历史、字段变化与恢复入口。',
@@ -289,20 +266,20 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       notice: _notice,
       onRetry: _search,
       loadingPadding: EdgeInsets.zero,
-      entry: const EmptyState(
+      entry: const EmptyCard(
         icon: FLucideIcons.search,
         title: '输入要查找的文字',
         description: '可以按正文关键词、类别、适用范围与状态查找；查找只在本机完成，不调用模型。',
       ),
       empty: (context) {
         if (query.isDefault) {
-          return EmptyState(
+          return EmptyCard(
             icon: FLucideIcons.brain,
             title: emptyMemory,
             description: memoryEmptyDescription,
           );
         }
-        return EmptyState.filtered(
+        return EmptyCard.filtered(
           title: '没有找到符合条件的记忆',
           description: '可以换一个关键词，或清除筛选后查看有效与已过期的记忆。',
           onClear: _resetFilters,

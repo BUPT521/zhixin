@@ -129,12 +129,20 @@ class SearchResultsView<T> extends StatelessWidget {
           child: const ListSkeleton(rows: 3),
         );
       }
-      return SingleChildScrollView(child: entry);
+      // 入口提示与“没有命中”都是整块空态卡，边距与列表里的空态卡一致：左右取
+      // 页面留白，卡片本身再由 [EmptyCard] 套上列表项的圆角与底色。
+      return SingleChildScrollView(
+        padding: theme.space.pageInsets(top: theme.space.xs),
+        child: entry,
+      );
     }
     if (state.items.isEmpty) {
       // 新的条件还在读时保留上一份结果，空态等这次读完再判断。
       if (state.isLoading || holdEmpty) return const SizedBox.shrink();
-      return SingleChildScrollView(child: empty(context));
+      return SingleChildScrollView(
+        padding: theme.space.pageInsets(top: theme.space.xs),
+        child: empty(context),
+      );
     }
 
     final items = state.items;

@@ -450,7 +450,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   children: [
                     if (_materialNotice != null)
                       InlineNotice(message: _materialNotice!, onRetry: _reload),
-                    EmptyState(
+                    EmptyCard(
                       icon: FLucideIcons.fileText,
                       title: '未找到这份材料',
                       description: '它可能已经被删除，可以返回材料列表重新选择。',
@@ -553,7 +553,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           if (index < leading.length) return leading[index];
           if (loading) return const ListSkeleton(rows: 3);
           if (all.isEmpty) {
-            return EmptyState(
+            return EmptyCard(
               icon: FLucideIcons.fileText,
               title: '这份材料还没有原文',
               description: material.isDocx
@@ -570,7 +570,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             );
           }
           if (visible.isEmpty) {
-            return EmptyState(
+            return EmptyCard(
               icon: FLucideIcons.fileText,
               title: '这一步的页码还没有原文',
               description: '可以查看全部页面，或先补充这一页。',

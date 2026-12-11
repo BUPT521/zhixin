@@ -524,7 +524,7 @@ class _RecordsPageState extends State<RecordsPage>
                                     MediaQuery.paddingOf(context).bottom,
                               ),
                               child: _filtered
-                                  ? EmptyState.filtered(
+                                  ? EmptyCard.filtered(
                                       title: '没有符合筛选的记录',
                                       description: '可以调整筛选条件，查看其他记录。',
                                       onClear: () =>

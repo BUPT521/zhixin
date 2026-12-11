@@ -540,23 +540,17 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     );
   }
 
-  /// 当前条件与语义检索的入口：查找范围收在标题栏的筛选面板里，这里只在筛过
-  /// 之后写一句当前条件。
+  /// 开发者模式下的“按意思找”与它的状态；没有打开开发者模式时整块不占位置。
   ///
-  /// 开发者模式下另给“按意思找”与它的状态；没有打开开发者模式时只剩条件行，
-  /// 没有条件时整块不占位置。
+  /// 查找范围收在标题栏的筛选面板里，筛选状态与记录列表一样只由那一枚图标的
+  /// 着色表示，搜索框下方不再另写一行。
   Widget? _controls(ZhixinTheme theme) {
-    final scoped = _scope.kind != EvidenceScopeKind.all;
-    final condition = scoped
-        ? SearchConditionLine(text: '当前筛选：$_scopeLabel', onClear: _resetScope)
-        : null;
-    if (!_developerMode) return condition;
+    if (!_developerMode) return null;
     final configured = AppScope.of(context).library.searchIndex.configured;
     final status = _semanticStatus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (condition != null) ...[condition, SizedBox(height: theme.space.xs)],
         forui.FButton(
           variant: forui.FButtonVariant.outline,
           size: forui.FButtonSizeVariant.sm,
@@ -606,45 +600,30 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       dividerIndent: LeadingIcon.indentOf(context),
       // “按意思找”还在进行时本地可能暂时为空，空态等这一步结束再判断。
       holdEmpty: _semanticLoading,
-      entry: const EmptyState(
+      entry: const EmptyCard(
         icon: FLucideIcons.search,
         title: '输入要查找的文字',
         description: '题号、公式、原句和带下划线的名称按原样查找，普通问句会同时按关键词查找。',
       ),
       empty: (context) {
         final scoped = _scope.kind != EvidenceScopeKind.all;
-        return EmptyState(
+        if (scoped) {
+          return EmptyCard.filtered(
+            title: '没有找到「$_appliedQuery」',
+            description: '当前只在$_scopeLabel里查找；可以清除筛选，回到本机全部记录再试。',
+            onClear: _resetScope,
+          );
+        }
+        return EmptyCard(
           icon: FLucideIcons.searchX,
           title: '没有找到「$_appliedQuery」',
-          description: scoped
-              ? '当前只在$_scopeLabel里查找；可以改回本机全部记录再试。'
-              : '可以换一段原句，或换几个关键词再试。',
-          action: scoped
-              ? Wrap(
-                  spacing: theme.space.sm,
-                  runSpacing: theme.space.sm,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    forui.FButton(
-                      variant: forui.FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: _resetScope,
-                      child: const Text('改回本机全部记录'),
-                    ),
-                    forui.FButton(
-                      variant: forui.FButtonVariant.ghost,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: _clearSearch,
-                      child: const Text('清除查询'),
-                    ),
-                  ],
-                )
-              : forui.FButton(
-                  variant: forui.FButtonVariant.outline,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _clearSearch,
-                  child: const Text('清除查询'),
-                ),
+          description: '可以换一段原句，或换几个关键词再试。',
+          action: forui.FButton(
+            variant: forui.FButtonVariant.outline,
+            mainAxisSize: MainAxisSize.min,
+            onPress: _clearSearch,
+            child: const Text('清除查询'),
+          ),
         );
       },
       itemBuilder: (context, entry, index) {

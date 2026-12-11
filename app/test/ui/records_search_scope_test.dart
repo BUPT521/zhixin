@@ -11,12 +11,13 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 记录页的查找范围选择器：切换全部、目标与材料之后，结果随范围收窄并在
-/// 页面上写明当前范围，不需要再按一次搜索。
+/// 记录页的查找范围选择器：切换全部、目标与材料之后，结果随范围收窄，标题栏
+/// 的筛选图标随之着色，不需要再按一次搜索。
 void main() {
   registerWorkspaceTests();
 
@@ -152,6 +153,14 @@ void main() {
         .evaluate()
         .isNotEmpty;
 
+    /// 标题栏筛选入口是否显示为生效：查找页与记录列表用同一种表示，筛过之后
+    /// 只有这一枚图标换成主色，搜索框下方不再另写一行。
+    bool filterActive(WidgetTester tester) => tester
+        .widget<ZhixinHeaderAction>(
+          find.byKey(const ValueKey('records-search-filter-entry')),
+        )
+        .active;
+
     // 面板按当前的目标与材料生成，默认落在全部记录。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
@@ -173,7 +182,8 @@ void main() {
 
     // 选目标之后面板收起，结果由页面自己重查并去掉另一个目标的内容。
     await tester.tap(find.text('线性代数作业'));
-    await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
+    await settle(tester);
+    expect(filterActive(tester), isTrue);
     await pumpUntilGone(tester, find.text('《概率论讲义》第 1 页'));
     expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
 
@@ -182,16 +192,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(optionSelected('线性代数作业'), isTrue);
     await tester.tap(find.text('概率论讲义'));
-    await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
+    await settle(tester);
+    expect(filterActive(tester), isTrue);
     await pumpUntilGone(tester, find.text('《线性代数讲义》第 2 页'));
     expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
 
-    // 回到全部记录，两个目标的内容重新出现，条件行随之收起。
+    // 回到全部记录：标题栏的筛选图标恢复默认，两个目标的内容重新出现。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     expect(optionSelected('概率论讲义'), isTrue);
     await tester.tap(find.text('本机全部记录'));
-    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
+    await settle(tester);
+    expect(filterActive(tester), isFalse);
     await pumpUntil(tester, find.text('《线性代数讲义》第 2 页'));
     expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
 

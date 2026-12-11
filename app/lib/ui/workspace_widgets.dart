@@ -1378,28 +1378,6 @@ class EmptyState extends StatelessWidget {
     this.action,
   });
 
-  /// 筛选之后一条都不剩时的空态：说明为什么是空的，并给一枚“清除筛选”的
-  /// 描边小按钮，用户不必回到筛选面板里逐项改回来。
-  EmptyState.filtered({
-    Key? key,
-    required String title,
-    required String description,
-    required VoidCallback onClear,
-    IconData icon = FLucideIcons.filterX,
-  }) : this(
-         key: key,
-         icon: icon,
-         title: title,
-         description: description,
-         action: forui.FButton(
-           variant: forui.FButtonVariant.outline,
-           size: forui.FButtonSizeVariant.sm,
-           mainAxisSize: MainAxisSize.min,
-           onPress: onClear,
-           child: const Text('清除筛选'),
-         ),
-       );
-
   final IconData icon;
   final String title;
   final String description;
@@ -1451,6 +1429,31 @@ class EmptyCard extends StatelessWidget {
     required this.description,
     this.action,
   });
+
+  /// 筛选之后一条都不剩时的空态卡：说法与其他空态卡一样，另给一枚“清除筛选”
+  /// 描边小按钮，用户不必回到筛选面板里逐项改回来。
+  ///
+  /// 列表、查找结果与详情页的整块空态都套这张卡；浮层与对话流里不套卡，仍用
+  /// [EmptyState]。
+  EmptyCard.filtered({
+    Key? key,
+    required String title,
+    required String description,
+    required VoidCallback onClear,
+    IconData icon = FLucideIcons.filterX,
+  }) : this(
+         key: key,
+         icon: icon,
+         title: title,
+         description: description,
+         action: forui.FButton(
+           variant: forui.FButtonVariant.outline,
+           size: forui.FButtonSizeVariant.sm,
+           mainAxisSize: MainAxisSize.min,
+           onPress: onClear,
+           child: const Text('清除筛选'),
+         ),
+       );
 
   final IconData icon;
   final String title;

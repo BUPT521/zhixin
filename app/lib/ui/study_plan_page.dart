@@ -293,7 +293,7 @@ class _StudyPlanPageState extends State<StudyPlanPage>
 
   Widget _notFound(BuildContext context, ZhixinTheme theme) => Padding(
     padding: theme.space.scrollInsets(context),
-    child: EmptyState(
+    child: EmptyCard(
       icon: FLucideIcons.route,
       title: '没有找到这份学习计划',
       description: '计划可能已经删除；可以回到安排页再打开一份。',

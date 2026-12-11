@@ -316,7 +316,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
                     message: _readNotice!,
                     onRetry: _reloadQuestions,
                   ),
-                const EmptyState(
+                const EmptyCard(
                   icon: FLucideIcons.listChecks,
                   title: '还没有可以整理的作答',
                   description: '提交一次作答之后，这里会列出可以从这次作答里记下什么的记录。',

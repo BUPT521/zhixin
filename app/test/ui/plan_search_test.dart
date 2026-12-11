@@ -15,6 +15,7 @@ import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/plan_search_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/zhixin_header.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -217,7 +218,14 @@ void main() {
     await pumpUntil(tester, find.byType(PlanSearchPage));
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.textContaining('当前筛选：目标：概率论期末'), findsOneWidget);
+    expect(
+      tester
+          .widget<ZhixinHeaderAction>(
+            find.byKey(const ValueKey('plan-search-filter-entry')),
+          )
+          .active,
+      isTrue,
+    );
     await searchKeyword(tester, '矩阵');
     await pumpUntil(tester, find.text('矩阵练习'));
     expect(find.text('矩阵转置练习'), findsNothing);
