@@ -30,8 +30,7 @@ class ComposerFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final light = context.isLight;
     final innerPadding = EdgeInsets.all(theme.space.xs);
 
     final Widget panel;

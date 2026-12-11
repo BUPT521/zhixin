@@ -162,6 +162,14 @@ const double _controlGap = 6;
 /// 页面里的字号与颜色；从 Forui 主题的应用扩展读取。
 extension ZhixinThemeContext on BuildContext {
   ZhixinTheme get zhixin => forui.FTheme.of(this).extension<ZhixinTheme>();
+
+  /// 当前是否为浅色外观。
+  ///
+  /// 深浅两套的判定只从 Forui 主题取这一处：玻璃、面板、开关与底栏原先有的读
+  /// Material 的 `Theme.brightness`，有的读 Forui 的 `FTheme.colors.brightness`，
+  /// 两者应当同值，但页面里出现两种写法之后，改主题来源时要跟着找两遍。
+  bool get isLight =>
+      forui.FTheme.of(this).colors.brightness == Brightness.light;
 }
 
 /// 页面与表单共用的字号、行高与字重。

@@ -851,7 +851,7 @@ class GroupCard extends StatelessWidget {
 /// 与浅色、与普通卡片 [forui.FCard] 一致。
 ShapeDecoration _cardShell(BuildContext context) {
   final theme = context.zhixin;
-  final light = forui.FTheme.of(context).colors.brightness == Brightness.light;
+  final light = context.isLight;
   return ShapeDecoration(
     color: theme.colors.card,
     shape: RoundedSuperellipseBorder(

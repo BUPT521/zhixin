@@ -304,7 +304,7 @@ class ZhixinSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light = Theme.of(context).brightness == Brightness.light;
+    final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
     final borderRadius = BorderRadius.vertical(
       top: theme.radius.feature.topLeft,

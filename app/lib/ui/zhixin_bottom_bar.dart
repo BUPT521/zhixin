@@ -101,8 +101,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
     // 避让按 viewPadding 算：padding 等于 viewPadding 减 viewInsets，键盘弹起时
     // 归零，用它会让底栏跟着键盘动画往下沉一截、收起时再升回来；viewPadding 是

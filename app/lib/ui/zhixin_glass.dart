@@ -122,11 +122,7 @@ class ZhixinGlass {
     double shortSide = 94,
   }) {
     final resolved =
-        filter ??
-        filterFor(
-          light: forui.FTheme.of(context).colors.brightness == Brightness.light,
-          shortSide: shortSide,
-        );
+        filter ?? filterFor(light: context.isLight, shortSide: shortSide);
     if (BackdropGroup.of(context) != null) {
       return BackdropFilter.grouped(filter: resolved, child: child);
     }
@@ -332,7 +328,7 @@ class ZhixinGlass {
     return ZhixinGlassDecoration(
       cardColor: theme.colors.card,
       solidBorderColor: theme.colors.outlineVariant,
-      light: forui.FTheme.of(context).colors.brightness == Brightness.light,
+      light: context.isLight,
       reduceTransparency: context.reduceTransparency,
       borderRadius: borderRadius ?? theme.radius.card,
       subtleShadow: true,
@@ -581,7 +577,7 @@ class ZhixinGlass {
   _menuTokens(BuildContext context) {
     final theme = context.zhixin;
     final fTheme = forui.FTheme.of(context);
-    final light = fTheme.colors.brightness == Brightness.light;
+    final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
@@ -1024,8 +1020,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light =
-        forui.FTheme.of(context).colors.brightness == Brightness.light;
+    final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
     final direction = Directionality.of(context);
 

@@ -774,7 +774,7 @@ class _RecordsPageState extends State<RecordsPage>
                 if (question != null) ...[
                   const StatusTag('题目'),
                   hasDraft
-                      ? const StatusTag('有未提交草稿', tone: TagTone.attention)
+                      ? const StatusTag('未提交草稿', tone: TagTone.attention)
                       : StatusTag(
                           statusLabel(question.status),
                           tone: question.status == 'correct'

@@ -171,7 +171,7 @@ class _ZhixinDatePickerDialogState extends State<ZhixinDatePickerDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light = Theme.of(context).brightness == Brightness.light;
+    final light = context.isLight;
     final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
     final weekdayHeight = (24.0 * scale).roundToDouble();
     final cellExtent = (38.0 * scale).roundToDouble();

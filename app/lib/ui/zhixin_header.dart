@@ -148,7 +148,7 @@ class ZhixinHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final scrollProgress = ZhixinHeaderScrollScope.maybeOf(context);
     final theme = context.zhixin;
-    final light = Theme.of(context).brightness == Brightness.light;
+    final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
 
     if (scrollProgress == null || nested) {
@@ -600,7 +600,7 @@ class ZhixinHeaderButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light = Theme.of(context).brightness == Brightness.light;
+    final light = context.isLight;
     final pressedBg = context.reduceTransparency
         ? theme.colors.surfaceContainerHigh
         : (light

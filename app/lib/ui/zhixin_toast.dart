@@ -393,7 +393,7 @@ forui.FToastStyleDelta _toastStyle(
 
 forui.FButtonStyleDelta _actionButtonStyle(BuildContext context) {
   final theme = context.zhixin;
-  final light = Theme.of(context).brightness == Brightness.light;
+  final light = context.isLight;
   final pressedBg = context.reduceTransparency
       ? theme.colors.surfaceContainerHigh
       : (light

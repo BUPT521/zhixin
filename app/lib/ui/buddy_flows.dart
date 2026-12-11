@@ -105,7 +105,7 @@ Future<void> showModelSetupGuide(
     content: Text(content),
     actions: [
       cancelZhixinButton(context, label: '继续本地使用'),
-      confirmZhixinButton(context, label: '前往登录'),
+      confirmZhixinButton(context, label: '去登录'),
     ],
   );
   if (go == true && context.mounted) onConfigure();
