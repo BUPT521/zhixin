@@ -67,7 +67,7 @@ class _MemoryPageState extends State<MemoryPage>
     action: '读取记忆',
     kind: 'memory_read',
     kept: '屏幕上已经显示的记忆保持不变',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _notice = message,
   );
 

@@ -23,7 +23,6 @@ import 'zhixin_dialog.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_select.dart';
-import 'zhixin_toast.dart';
 
 /// 设置：学习、外观、诊断与危险操作。
 ///
@@ -197,7 +196,7 @@ class _SettingsPageState extends State<SettingsPage> {
       action: '读取设置',
       kind: 'settings_read',
       kept: '现有设置没有改动',
-      next: '可以在页面顶部重试',
+      next: retryAtTop,
     );
     _notices.setLoadFailure(message);
   }
@@ -229,7 +228,7 @@ class _SettingsPageState extends State<SettingsPage> {
           action: '读取设置',
           kind: 'settings_read',
           kept: '现有设置没有改动',
-          next: '可以在页面顶部重试',
+          next: retryAtTop,
         ),
       );
     }
@@ -295,12 +294,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 失败留在触发操作的那一段卡片下方；一次性的结果只给短提示。
   void _report(SettingsArea area, String message, {bool failed = false}) {
     if (!mounted) return;
-    if (!failed) {
-      _notices.clear(area);
-      showToast(context, message);
-      return;
-    }
-    _notices.report(area, message);
+    _notices.reportResult(context, area, message, failed: failed);
   }
 
   Future<void> _resetAll() async {

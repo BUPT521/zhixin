@@ -131,7 +131,7 @@ class _NowPageState extends State<NowPage>
       action: '读取首页的学习安排',
       kind: 'now_read',
       kept: '屏幕上已经显示的内容保持不变',
-      next: '可以点重试再读一次',
+      next: retryInline,
       show: (message) => _loadFailure = message,
     );
     if (message != null) showToast(context, message);
@@ -411,8 +411,7 @@ class _NowPageState extends State<NowPage>
         FadeIn(
           rise: false,
           child: GroupCard(
-            dividerIndent:
-                theme.space.lg + theme.space.md + LeadingIcon.defaultSize,
+            dividerIndent: LeadingIcon.indentOf(context),
             children: [
               for (final entry in entries) _continueCard(theme, entry),
             ],

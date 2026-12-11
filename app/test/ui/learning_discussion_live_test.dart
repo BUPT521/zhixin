@@ -96,7 +96,7 @@ void main() {
     ))!;
     await pushPage(tester, LearningPage(questionId: questionId));
     await pumpUntil(tester, find.text('作答草稿'));
-    expect(find.text('未提交的草稿'), findsOneWidget);
+    expect(find.text('未提交草稿'), findsOneWidget);
 
     // 页面之外提交这次作答：历次尝试与草稿由订阅重读，页面不自己重新读取。
     await tester.runAsync(() async {
@@ -112,7 +112,7 @@ void main() {
     // 自评与模型判断改成状态标签，独立性在标签里也标出来。
     expect(find.text('独立完成'), findsWidgets);
     expect(find.textContaining('作答：外部写下的答案'), findsOneWidget);
-    expect(find.text('未提交的草稿'), findsNothing);
+    expect(find.text('未提交草稿'), findsNothing);
     expect(tester.takeException(), isNull);
     // 让最后一次重读收尾，再关闭测试库。
     await tester.runAsync(

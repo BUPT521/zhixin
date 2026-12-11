@@ -194,7 +194,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
           action: '读取材料页码',
           kind: 'study_plan_setup_read',
           kept: '计划还没有开始建立',
-          next: '可以点「重试」再读一次',
+          next: retryInline,
         );
       });
     }

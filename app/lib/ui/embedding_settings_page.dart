@@ -286,7 +286,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           action: '保存语义索引设置',
           kind: 'embedding_config',
           kept: '已经保存的原文与记录没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         );
       });
     }
@@ -453,7 +453,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           action: '清空语义索引',
           kind: 'semantic_index',
           kept: '已经保存的原文与记录没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         );
       });
     }

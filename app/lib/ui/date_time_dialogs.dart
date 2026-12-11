@@ -49,6 +49,24 @@ Future<DateTime?> showZhixinDatePicker({
   return picked == null ? null : DateUtils.dateOnly(picked);
 }
 
+/// 选一个截止日期：已经过期时先停在原日期上，不能选到过去，最多选到十年后。
+///
+/// 新建目标与新建事项的截止日期原先各写一遍取今天、定范围与回显的逻辑，
+/// 两处只差一个字段状态；范围口径现在只在这里定一次。
+Future<DateTime?> showDueDatePicker(
+  BuildContext context,
+  DateTime? current,
+) async {
+  final now = AppScope.of(context).timePolicy.now;
+  final today = DateTime(now.year, now.month, now.day);
+  return showZhixinDatePicker(
+    context: context,
+    initialDate: current ?? now,
+    firstDate: current != null && current.isBefore(today) ? current : today,
+    lastDate: DateTime(now.year + 10, now.month, now.day),
+  );
+}
+
 /// 选择时间；界面固定 24 小时制，与页面里的时刻写法一致。
 ///
 /// 同一处连续选两次时间时用 [helpText] 说明这次选的是哪一个，例如容量面板的

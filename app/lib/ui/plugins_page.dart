@@ -77,7 +77,7 @@ class _PluginsPageState extends State<PluginsPage>
           action: '读取插件设置',
           kind: 'plugins_read',
           kept: '已经保存的启停状态没有改动',
-          next: '可以在页面顶部重试',
+          next: retryAtTop,
         );
       });
     }

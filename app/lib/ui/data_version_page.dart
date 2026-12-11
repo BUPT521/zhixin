@@ -277,7 +277,7 @@ class _DataVersionPageState extends State<DataVersionPage>
     action: '读取数据版本',
     kind: 'data_version_read',
     kept: '本机数据没有改动',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _loadFailure = message,
   );
 

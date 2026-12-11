@@ -232,7 +232,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     action: '读取这份材料',
     kind: 'material_detail_read',
     kept: '材料与页面没有改动',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _materialNotice = message,
   );
 
@@ -242,7 +242,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     action: '读取这份材料的页码',
     kind: 'material_pages_read',
     kept: '材料没有改动',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _pagesNotice = message,
   );
 
@@ -398,63 +398,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  Future<void> _changeGoal(Material material) async {
-    final scope = AppScope.of(context);
-    final List<LearningGoal> goals;
-    try {
-      goals = await scope.study.plan.goals();
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取目标列表',
-        kind: 'material_goals_read',
-        kept: '材料的归属没有改动',
-        next: retryNext,
-      );
-      showToast(context, message);
-      return;
-    }
-    if (!mounted) return;
-    final choice = await showGoalChoice(
-      context,
-      goals: goals,
-      initialGoalId: material.goalId,
-      title: '这份材料属于哪个目标',
-      note: '可选择目标，也可将材料用于独立讨论。',
-    );
-    if (choice == null || !mounted) return;
-    try {
-      final result = await scope.library.material.setGoal(
-        material.id,
-        choice.goalId,
-      );
-      if (!mounted) return;
-      if (!result.changed) {
-        showToast(context, result.skippedReason ?? '归属没有变化。');
-        return;
-      }
-      showToast(context, '已改为「${_goalLabel(goals, choice.goalId)}」');
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '调整这份材料的归属',
-        kind: 'material_set_goal',
-        kept: '材料的归属仍是修改前的目标',
-        next: retryNext,
-      );
-      showToast(context, message);
-    }
-  }
-
-  String _goalLabel(List<LearningGoal> goals, String? goalId) =>
-      goalNameOf(goals, goalId);
-
   /// 本次范围的页码；Word 材料按片段说。
   String _rangeLabel(Material material) =>
       material.position(widget.pageFrom, to: widget.pageTo);
@@ -486,7 +429,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
               ZhixinHeaderButton(
                 label: '归属',
-                onPressed: () => _changeGoal(material),
+                onPressed: () => changeMaterialGoal(context, material),
               ),
             ],
           ],

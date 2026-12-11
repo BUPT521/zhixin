@@ -311,7 +311,7 @@ class DiscussionController extends ChangeNotifier {
       action: '读取这条讨论',
       kind: 'discussion_read',
       kept: '已经保存的消息没有改动',
-      next: '可以点下面「重试」再读一次',
+      next: retryInline,
     );
     showFailure(message);
   }
@@ -773,7 +773,7 @@ class DiscussionController extends ChangeNotifier {
           action: '重新回答',
           kind: 'discussion_retry',
           kept: '原来的问题与回答没有改动',
-          next: '可以点下方重试',
+          next: retryInline,
         ),
       );
     } finally {
@@ -816,7 +816,7 @@ class DiscussionController extends ChangeNotifier {
                   if (content.trim().isEmpty)
                     EmptyState(
                       icon: FLucideIcons.fileText,
-                      title: '当前页暂无原文',
+                      title: '当前页还没有原文',
                       description: '补充原文后，可以在这里查看这一页。',
                       action: forui.FButton(
                         variant: forui.FButtonVariant.outline,

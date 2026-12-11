@@ -75,7 +75,7 @@ class _StudyPlanPageState extends State<StudyPlanPage>
     action: '读取学习计划',
     kind: 'study_plan_read',
     kept: '屏幕上已经显示的计划与步骤保持不变',
-    next: '可以点下面「重试」再读一次',
+    next: retryInline,
     show: (message) {
       _readFailed = true;
       _notice = message;
@@ -356,7 +356,7 @@ class _StudyPlanPageState extends State<StudyPlanPage>
               const EmptyHint(message: '这份计划还没有步骤。')
             else
               GroupCard(
-                dividerIndent: theme.space.lg + 32 + theme.space.md,
+                dividerIndent: LeadingIcon.indentOf(context, size: 32),
                 children: [
                   for (final step in view.steps) _stepRow(theme, screen, step),
                 ],

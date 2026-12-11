@@ -192,7 +192,7 @@ class _AccountPageState extends State<AccountPage> {
           action: '读取账号状态',
           kind: 'account_load',
           kept: '本机记录与登录状态没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         );
       });
     }

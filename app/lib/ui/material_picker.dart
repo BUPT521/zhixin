@@ -67,7 +67,7 @@ Future<MaterialSelection?> showMaterialPicker(
   }
   if (!context.mounted) return null;
   if (materials.isEmpty) {
-    showToast(context, '暂无材料。前往“记录 → 材料”导入页面。');
+    showToast(context, '还没有材料。前往“记录 → 材料”导入页面。');
     return null;
   }
   final material = await showZhixinSheet<Material>(
@@ -228,7 +228,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
                 ? 'material_picker_search_page'
                 : 'material_picker_search',
             kept: loadingMore ? '已经显示的材料没有改动' : '材料没有改动',
-            next: loadingMore ? '可以再点一次“加载更多结果”' : '可以再查一次',
+            next: loadingMore ? retryLoadMore : '可以再查一次',
           );
         }
         rethrow;

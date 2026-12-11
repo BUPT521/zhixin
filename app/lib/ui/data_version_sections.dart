@@ -203,7 +203,7 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
     GroupCard(
       // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
-      dividerIndent: theme.space.lg + theme.space.md + LeadingIcon.defaultSize,
+      dividerIndent: LeadingIcon.indentOf(context),
       children: [
         for (final conflict in _conflicts) _conflictRow(theme, conflict),
       ],
@@ -271,7 +271,7 @@ extension _DataVersionSections on _DataVersionPageState {
     ),
     GroupCard(
       // 行首是 36 见方的 LeadingIcon，分隔线让开图标与图标后的间距。
-      dividerIndent: theme.space.lg + theme.space.md + LeadingIcon.defaultSize,
+      dividerIndent: LeadingIcon.indentOf(context),
       children: [for (final ref in history.refs) _namedRefRow(history, ref)],
     ),
   ];
@@ -293,7 +293,7 @@ extension _DataVersionSections on _DataVersionPageState {
         onTriggered: () => _restoreNamedRef(history, ref),
       ),
       trailingSwipe: ZhixinSwipeAction(
-        label: '删除名称',
+        label: '删除命名',
         icon: FLucideIcons.x,
         destructive: true,
         onTriggered: () => _deleteName(ref),

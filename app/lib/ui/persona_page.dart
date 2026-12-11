@@ -83,7 +83,7 @@ class _PersonaPageState extends State<PersonaPage>
         action: '读取人格设置',
         kind: 'persona_read',
         kept: '已经保存的人格与启用项没有改动',
-        next: '可以在页面顶部重试',
+        next: retryAtTop,
       );
     }
     setState(() {

@@ -131,7 +131,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           action: '读取开发者设置',
           kind: 'developer_read',
           kept: '现有设置没有改动',
-          next: '可以点页面顶部重试',
+          next: retryAtTop,
         ),
       );
     }
@@ -187,12 +187,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
   /// 失败留在触发操作的那一段卡片下方；一次性的结果只给短提示。
   void _report(SettingsArea area, String message, {bool failed = false}) {
     if (!mounted) return;
-    if (!failed) {
-      _notices.clear(area);
-      showToast(context, message);
-      return;
-    }
-    _notices.report(area, message);
+    _notices.reportResult(context, area, message, failed: failed);
   }
 
   Future<void> _editServerAddress() async {

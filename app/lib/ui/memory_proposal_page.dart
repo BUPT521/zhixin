@@ -158,7 +158,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
           action: '整理这条记忆',
           kind: 'memory_tidy',
           kept: '这条记忆没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         ),
       );
     }
@@ -185,7 +185,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
     action: '读取有作答的记录',
     kind: 'memory_proposal',
     kept: '屏幕上已经显示的记录保持不变',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _readNotice = message,
   );
 
@@ -226,7 +226,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
           action: '整理这次作答的记忆',
           kind: 'memory_proposal',
           kept: '已经保存的记录没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         );
       });
     }
@@ -261,7 +261,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
           action: '记下这条记忆',
           kind: 'memory_proposal',
           kept: '这条提案仍在待确认',
-          next: '可以稍后再试',
+          next: retryLater,
         );
       });
     }
@@ -321,7 +321,7 @@ class _MemoryProposalPageState extends State<MemoryProposalPage>
                   title: '还没有可以整理的作答',
                   description: '提交一次作答之后，这里会列出可以从这次作答里记下什么的记录。',
                 ),
-                const SizedBox(height: 16),
+                SizedBox(height: theme.space.lg),
                 ..._tidySection(theme),
               ],
             );

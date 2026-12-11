@@ -81,6 +81,68 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
   }
 }
 
+/// 改一份材料的归属：读目标、选一个、写入并回执；列表行与详情页共用这一条。
+///
+/// 两处原先各写一遍同样的读取、选择与写入，诊断分类和保留说明已经分叉；现在只
+/// 留一处，改归属失败时两处给同一句说明，归属保持修改前的目标。
+Future<void> changeMaterialGoal(BuildContext context, Material material) async {
+  final scope = AppScope.of(context);
+  final List<LearningGoal> goals;
+  try {
+    goals = await scope.study.plan.goals();
+  } catch (error, stack) {
+    if (!context.mounted) return;
+    showToast(
+      context,
+      describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取目标列表',
+        kind: 'materials_goals',
+        kept: '材料的归属没有改动',
+        next: retryNext,
+      ),
+    );
+    return;
+  }
+  if (!context.mounted) return;
+  final choice = await showGoalChoice(
+    context,
+    goals: goals,
+    initialGoalId: material.goalId,
+    title: '这份材料属于哪个目标',
+    note: '可选择目标，也可将材料用于独立讨论。',
+  );
+  if (choice == null || !context.mounted) return;
+  try {
+    final result = await scope.library.material.setGoal(
+      material.id,
+      choice.goalId,
+    );
+    if (!context.mounted) return;
+    if (!result.changed) {
+      showToast(context, result.skippedReason ?? '归属没有变化。');
+      return;
+    }
+    showToast(context, '已改为「${goalNameOf(goals, choice.goalId)}」');
+  } catch (error, stack) {
+    if (!context.mounted) return;
+    showToast(
+      context,
+      describeFailure(
+        context,
+        error,
+        stack,
+        action: '调整这份材料的归属',
+        kind: 'material_set_goal',
+        kept: '材料的归属仍是修改前的目标',
+        next: retryNext,
+      ),
+    );
+  }
+}
+
 /// 记录页的材料分组：按材料查看页码，导入新的一份或补充一页。
 class MaterialList extends StatefulWidget {
   const MaterialList({super.key, this.controller});
@@ -136,7 +198,7 @@ class MaterialListState extends State<MaterialList>
     action: '读取材料列表',
     kind: 'materials_read',
     kept: '已有的材料没有改动',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _notice = message,
   );
 
@@ -309,65 +371,6 @@ class MaterialListState extends State<MaterialList>
     );
   }
 
-  Future<void> _changeGoal(Material material) async {
-    final scope = AppScope.of(context);
-    final List<LearningGoal> goals;
-    try {
-      goals = await scope.study.plan.goals();
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '读取目标列表',
-          kind: 'materials_goals',
-          kept: '材料的归属没有改动',
-          next: retryNext,
-        ),
-      );
-      return;
-    }
-    if (!mounted) return;
-    final choice = await showGoalChoice(
-      context,
-      goals: goals,
-      initialGoalId: material.goalId,
-      title: '这份材料属于哪个目标',
-      note: '可选择目标，也可将材料用于独立讨论。',
-    );
-    if (choice == null || !mounted) return;
-    try {
-      final result = await scope.library.material.setGoal(
-        material.id,
-        choice.goalId,
-      );
-      if (!mounted) return;
-      if (!result.changed) {
-        showToast(context, result.skippedReason ?? '归属没有变化。');
-        return;
-      }
-      final label = goalNameOf(goals, choice.goalId);
-      showToast(context, '已改为「$label」');
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '调整这份材料的归属',
-          kind: 'material_set_goal',
-          kept: '材料的归属没有改动',
-          next: retryNext,
-        ),
-      );
-    }
-  }
-
   /// 一条材料：左侧类型图标，标题下用标签写清类型、出处与页数，与学习记录、
   /// 事项的列表行同一套写法；行尾的菜单放低频的“添加一页”。
   Widget _materialTile(Material material) {
@@ -390,7 +393,7 @@ class MaterialListState extends State<MaterialList>
         label: '改归属',
         icon: FLucideIcons.folderInput,
         backgroundColor: context.zhixin.colors.onSurfaceVariant,
-        onTriggered: () => _changeGoal(material),
+        onTriggered: () => changeMaterialGoal(context, material),
       ),
       contextActions: [
         ZhixinContextAction(
@@ -406,7 +409,7 @@ class MaterialListState extends State<MaterialList>
         ZhixinContextAction(
           label: '改归属',
           icon: FLucideIcons.folderInput,
-          onSelected: () => _changeGoal(material),
+          onSelected: () => changeMaterialGoal(context, material),
         ),
         if (!material.isDocx)
           ZhixinContextAction(
@@ -512,10 +515,7 @@ class MaterialListState extends State<MaterialList>
                         itemBuilder: (context, index) => GroupCardSlice(
                           index: index,
                           count: list.length,
-                          dividerIndent:
-                              theme.space.lg +
-                              LeadingIcon.defaultSize +
-                              theme.space.md,
+                          dividerIndent: LeadingIcon.indentOf(context),
                           child: _materialTile(list[index]),
                         ),
                       ),

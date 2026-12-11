@@ -647,7 +647,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       state: state,
       controller: _scroll,
       notice: _notice,
-      dividerIndent: theme.space.lg + LeadingIcon.defaultSize + theme.space.md,
+      dividerIndent: LeadingIcon.indentOf(context),
       // “按意思找”还在进行时本地可能暂时为空，空态等这一步结束再判断。
       holdEmpty: _semanticLoading,
       entry: const EmptyState(

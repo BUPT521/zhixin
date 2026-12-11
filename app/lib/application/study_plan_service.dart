@@ -357,7 +357,7 @@ class StudyPlanService {
       pageTo: pageTo,
     );
     if (inRange.isEmpty) {
-      throw UserFailure('所选范围暂无材料页面。请先添加页码和原文。');
+      throw UserFailure('所选范围还没有材料页面。请先添加页码和原文。');
     }
 
     final read = await readModelConfig(

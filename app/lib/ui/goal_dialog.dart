@@ -1,7 +1,6 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
-import '../app_scope.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
 import 'date_time_dialogs.dart';
@@ -65,15 +64,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   }
 
   Future<void> _pickDue() async {
-    final now = AppScope.of(context).timePolicy.now;
-    final today = DateTime(now.year, now.month, now.day);
-    // 修改已经过期的截止日期时，先停在原来的日期上，不能选到过去。
-    final picked = await showZhixinDatePicker(
-      context: context,
-      initialDate: _due ?? now,
-      firstDate: _due != null && _due!.isBefore(today) ? _due! : today,
-      lastDate: DateTime(now.year + 10, now.month, now.day),
-    );
+    final picked = await showDueDatePicker(context, _due);
     if (mounted && picked != null) setState(() => _due = picked);
   }
 

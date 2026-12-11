@@ -74,8 +74,7 @@ class PlanGoalsTab extends StatelessWidget {
       if (week.goals.isNotEmpty)
         SliverGroupCard(
           itemCount: week.goals.length,
-          dividerIndent:
-              theme.space.lg + LeadingIcon.defaultSize + theme.space.md,
+          dividerIndent: LeadingIcon.indent(theme),
           itemBuilder: (context, index) => _goalRow(theme, week.goals[index]),
         ),
     ];

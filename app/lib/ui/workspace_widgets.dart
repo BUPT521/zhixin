@@ -663,6 +663,17 @@ class LeadingIcon extends StatelessWidget {
   /// 列表卡片左侧类型图标的默认边长；[GroupCard.dividerIndent] 按它让开图标。
   static const double defaultSize = 36;
 
+  /// 行首放这个图标时，[GroupCard.dividerIndent] 应让开的宽度。
+  ///
+  /// 分隔线从标题文字起排：行内边距、图标边长与图标后的间距都由这里算一次，
+  /// 各页不再各写一遍加法；换成非默认边长的图标时由 [size] 给出实际值。
+  static double indent(ZhixinTheme theme, {double size = defaultSize}) =>
+      _rowIndent(theme, size);
+
+  /// [indent] 的上下文版本：只有页面拿到 `BuildContext` 时用。
+  static double indentOf(BuildContext context, {double size = defaultSize}) =>
+      indent(context.zhixin, size: size);
+
   final IconData icon;
   final TagTone tone;
   final double size;
@@ -691,6 +702,25 @@ class LeadingIcon extends StatelessWidget {
     );
   }
 }
+
+/// 分组卡片的分隔线让开行首内容时的宽度：行内边距 + 行首宽度 + 图标后的间距。
+///
+/// 行首是 [GroupRow] 的单色图标或 [LeadingIcon] 的方块，两者共用这一条加法，
+/// 分隔线从标题文字起排。
+double _rowIndent(ZhixinTheme theme, double leading) =>
+    theme.space.lg + leading + theme.space.md;
+
+/// 分组行与浮层菜单行共用的内边距：没有说明时上下各留 14，有说明时取 `space.md`。
+///
+/// 两种行在视觉上属于同一套，内边距原先各写一份；这里只写一次，两处换一行
+/// 说明或改一档留白时一起变。
+EdgeInsetsGeometry _rowPadding(
+  ZhixinTheme theme, {
+  required bool hasSubtitle,
+}) => EdgeInsets.symmetric(
+  horizontal: theme.space.lg,
+  vertical: hasSubtitle ? theme.space.md : 14,
+);
 
 /// 一组同类入口：共用一张卡片，行与行之间用极细分隔线，行本身不再各带边框。
 ///
@@ -726,7 +756,7 @@ class GroupCard extends StatelessWidget {
                 if (shown > 0)
                   HairlineDivider(
                     indent:
-                        dividerIndent ?? theme.space.lg + theme.space.md + 20,
+                        dividerIndent ?? _rowIndent(theme, GroupRow.iconSize),
                     color: theme.colors.outlineVariant,
                   ),
                 child.child,
@@ -741,7 +771,7 @@ class GroupCard extends StatelessWidget {
         // 分隔线从标题文字起排：让开左侧图标与图标后的间距。
         rows.add(
           HairlineDivider(
-            indent: dividerIndent ?? theme.space.lg + theme.space.md + 20,
+            indent: dividerIndent ?? _rowIndent(theme, GroupRow.iconSize),
             color: theme.colors.outlineVariant,
           ),
         );
@@ -834,7 +864,7 @@ class GroupCardSlice extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               HairlineDivider(
-                indent: dividerIndent ?? theme.space.lg + theme.space.md + 20,
+                indent: dividerIndent ?? _rowIndent(theme, GroupRow.iconSize),
                 color: theme.colors.outlineVariant,
               ),
               child,
@@ -1023,6 +1053,9 @@ class GroupRow extends StatelessWidget {
   /// 行尾是否画箭头；带 [suffix] 时以 [suffix] 为准，这一项被忽略。
   final bool chevron;
 
+  /// 行首单色图标的边长；[GroupCard.dividerIndent] 按它让开图标。
+  static const double iconSize = 20;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -1038,7 +1071,7 @@ class GroupRow extends StatelessWidget {
             ? null
             : Icon(
                 icon,
-                size: 20,
+                size: iconSize,
                 color: destructive ? theme.colors.error : iconColor ?? muted,
               ));
     final subtitleContent =
@@ -1053,10 +1086,7 @@ class GroupRow extends StatelessWidget {
       onTap: onPress,
       highlightColor: Theme.of(context).highlightColor,
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: theme.space.lg,
-          vertical: subtitleContent == null ? 14 : theme.space.md,
-        ),
+        padding: _rowPadding(theme, hasSubtitle: subtitleContent != null),
         child: Row(
           children: [
             if (leadingWidget != null) ...[
@@ -1256,10 +1286,7 @@ class GroupMenuRow extends StatelessWidget with forui.FTileMixin {
         ),
       ),
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: theme.space.lg,
-          vertical: subtitle == null ? 14 : theme.space.md,
-        ),
+        padding: _rowPadding(theme, hasSubtitle: subtitle != null),
         child: Row(
           children: [
             if (leading case final leading?) ...[

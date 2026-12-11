@@ -245,7 +245,7 @@ class _RecordsPageState extends State<RecordsPage>
     action: '读取学习记录',
     kind: 'records_read',
     kept: '当前筛选和已经读出的内容保持不变',
-    next: '可以点重试再读一次',
+    next: retryInline,
     show: (message) => _notice = message,
   );
 
@@ -568,8 +568,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
     // 小分组（<= 6 条）整组走一张 GroupCard 只付一次投影，大分组按视口切片懒加载。
     const sliceThreshold = 6;
-    final dividerIndent =
-        theme.space.lg + LeadingIcon.defaultSize + theme.space.md;
+    final dividerIndent = LeadingIcon.indentOf(context);
     final rows =
         <
           ({

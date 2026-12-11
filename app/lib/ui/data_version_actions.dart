@@ -20,7 +20,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '保存保留天数',
           kind: 'data_version_retention_days',
           kept: '保留天数仍是 $previous 天',
-          next: '可以稍后再试',
+          next: retryLater,
         ),
       );
     }
@@ -411,7 +411,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '检查数据完整性',
           kind: 'data_version_integrity_check',
           kept: '本机数据没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         ),
       );
       return null;
@@ -661,7 +661,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '核对清理条件',
           kind: 'data_version_blockers',
           kept: '提交历史没有改动',
-          next: '可以稍后再试',
+          next: retryLater,
         ),
       );
       return false;
@@ -746,7 +746,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '清理旧提交',
           kind: 'data_version_prune',
           kept: '当前数据与命名版本保留',
-          next: '可以稍后再试',
+          next: retryLater,
         ),
       );
     } finally {

@@ -210,7 +210,7 @@ class _LearningPageState extends State<LearningPage>
     action: '读取这道题与作答记录',
     kind: 'learning_read',
     kept: '本机记录没有改动',
-    next: '可以点下面「重试」再读一次',
+    next: retryInline,
     show: (message) {
       if (_view == null) {
         _readError = message;
@@ -1099,7 +1099,7 @@ class _LearningPageState extends State<LearningPage>
                           ),
                         ] else
                           // 未提交的草稿是这一页最需要留意的状态，用留意色标出。
-                          const StatusTag('未提交的草稿', tone: TagTone.attention),
+                          const StatusTag('未提交草稿', tone: TagTone.attention),
                       ],
                     ),
                   ),

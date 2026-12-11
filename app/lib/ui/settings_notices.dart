@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_toast.dart';
 
 /// 设置页与开发者页面的一段操作：结果挂在触发它的那一段卡片下方，长页里也能就近看到。
 enum SettingsArea {
@@ -64,6 +65,24 @@ class SettingsNotices extends ChangeNotifier {
     if (_loadFailure == null) return;
     _loadFailure = null;
     notifyListeners();
+  }
+
+  /// 一次操作的结果：失败留在触发它的那一段卡片下方，成功清掉旧说明并给一句短提示。
+  ///
+  /// 设置页与开发者页原先各写一份同样的判断，两页的成功与失败路径因此容易分叉；
+  /// 现在只在这里决定结果落在哪里。
+  void reportResult(
+    BuildContext context,
+    SettingsArea area,
+    String message, {
+    bool failed = false,
+  }) {
+    if (failed) {
+      report(area, message);
+      return;
+    }
+    clear(area);
+    showToast(context, message);
   }
 
   /// 某一段操作的说明控件；没有说明时为空。

@@ -142,5 +142,5 @@ String describeSearchFailure(
   action: loadingMore ? '继续读取查找结果' : action,
   kind: loadingMore ? '${kind}_page' : kind,
   kept: kept,
-  next: loadingMore ? '可以再点一次“加载更多结果”' : next,
+  next: loadingMore ? retryLoadMore : next,
 );

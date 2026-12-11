@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/memory_view.dart';
 import 'failure_feedback.dart';
+import 'theme.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_toast.dart';
 
@@ -48,9 +49,10 @@ class ModelRecoveryButtons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showSignIn = !signedIn || loginRequired;
+    final space = context.zhixin.space;
     return Wrap(
-      spacing: 8,
-      runSpacing: 4,
+      spacing: space.sm,
+      runSpacing: space.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (showSignIn)
@@ -102,17 +104,8 @@ Future<void> showModelSetupGuide(
     title: title,
     content: Text(content),
     actions: [
-      forui.FButton(
-        variant: forui.FButtonVariant.ghost,
-        mainAxisSize: MainAxisSize.min,
-        onPress: () => Navigator.of(context).pop(false),
-        child: const Text('继续本地使用'),
-      ),
-      forui.FButton(
-        mainAxisSize: MainAxisSize.min,
-        onPress: () => Navigator.of(context).pop(true),
-        child: const Text('前往登录'),
-      ),
+      cancelZhixinButton(context, label: '继续本地使用'),
+      confirmZhixinButton(context, label: '前往登录'),
     ],
   );
   if (go == true && context.mounted) onConfigure();
