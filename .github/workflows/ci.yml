@@ -82,6 +82,24 @@ jobs:
       # 提交编号随 --dart-define 进版本串，装到手上能对上是哪一次推送打的包。
       - run: flutter build apk --debug --target-platform android-arm64 --dart-define=ZHIXIN_COMMIT=${{ github.sha }}
 
+      # 桥接层由 NDK 编译，默认会动态依赖 libc++_shared.so，而 APK 里没有这个库：
+      # 装到设备上加载桥接层就会失败，本用例与看构建日志都发现不了。这里核对
+      # 桥接层的动态依赖只剩系统库，再确认 zvec 的 C 库确实在包里。
+      - name: 核对原生库依赖
+        run: |
+          set -euo pipefail
+          READELF="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          APK=build/app/outputs/flutter-apk/app-debug.apk
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libzvec_c_api.so' \
+            || { echo "::error::APK 里没有 zvec 的 libzvec_c_api.so"; exit 1; }
+          rm -rf "$RUNNER_TEMP/zvec-check"
+          unzip -o -j "$APK" 'lib/arm64-v8a/libzvec_bridge.so' -d "$RUNNER_TEMP/zvec-check" >/dev/null
+          BAD=$("$READELF" -d "$RUNNER_TEMP/zvec-check/libzvec_bridge.so" \
+            | grep NEEDED | grep -v -E 'lib(c|dl|m|log)\.so' || true)
+          if [ -n "$BAD" ]; then
+            echo "::error::桥接层依赖了 APK 里没有的库：$BAD"; exit 1
+          fi
+
       # 同名制品配 overwrite：每次 push 只留当次这一个 debug 包，不按提交累积，
       # 否则每天十几次推送各存 68 MB，Actions 存储很快超配额。
       # 账户配额触顶后删除旧制品并不会立刻恢复，上传失败不该把“能构建”一起标红，
