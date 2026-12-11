@@ -2,12 +2,11 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
-import '../application/prefetch_service.dart';
 import '../plugins/runtime/plugin.dart';
 import 'after_transition_build.dart';
 import 'copy.dart';
-import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
+import 'plugin_settings_state.dart';
 import 'theme.dart';
 import 'zhixin_switch.dart';
 import 'workspace_widgets.dart';
@@ -24,12 +23,9 @@ class PluginsPage extends StatefulWidget {
   State<PluginsPage> createState() => _PluginsPageState();
 }
 
-class _PluginsPageState extends State<PluginsPage>
-    with DataVersionWatcher<PluginsPage> {
-  bool _loading = true;
+class _PluginsPageState extends PluginSettingsState<PluginsPage> {
   bool _busy = false;
   String? _notice;
-  bool _started = false;
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -39,37 +35,18 @@ class _PluginsPageState extends State<PluginsPage>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    final scope = AppScope.of(context);
-    watchDataVersion(scope.dataVersion);
-    // 进入“我的”时已经加载过同一份 app_meta，打开直接用。
-    if (scope.prefetch.peek<bool>(PrefetchKey.pluginSettings) == true) {
-      _loading = false;
-      return;
-    }
-    _load();
-  }
-
-  @override
-  void onDataVersionChanged() {
-    _load();
-  }
-
-  Future<void> _load() async {
+  Future<void> load() async {
     try {
       await AppScope.of(context).services.plugins.runtime.load();
       if (!mounted) return;
       setState(() {
-        _loading = false;
+        loading = false;
         _notice = null;
       });
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
-        _loading = false;
+        loading = false;
         _notice = describeFailure(
           context,
           error,
@@ -115,7 +92,7 @@ class _PluginsPageState extends State<PluginsPage>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    if (_loading) {
+    if (loading) {
       return DetailScaffold(
         primaryScrollController: _scroll,
         header: const ZhixinHeader(
@@ -155,7 +132,7 @@ class _PluginsPageState extends State<PluginsPage>
                 first: true,
               ),
               if (_notice != null)
-                InlineNotice(message: _notice!, onRetry: _load),
+                InlineNotice(message: _notice!, onRetry: load),
               for (final plugin in plugins) ...[
                 _PluginCard(
                   plugin: plugin,

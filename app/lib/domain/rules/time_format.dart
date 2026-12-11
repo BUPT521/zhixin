@@ -38,6 +38,12 @@ String waitText(int seconds) {
   return '$seconds 秒';
 }
 
+/// 界面上的月日：`7月3日`，不带年份。
+///
+/// 日期标题、短时间与提交明细里的日期都按这一句写；各处原先各写一遍
+/// `month月day日`，补零或换写法时容易漏掉一处。
+String monthDay(DateTime time) => '${time.month}月${time.day}日';
+
 /// 界面上的短时间：今天显示时刻，其余显示日期。
 String shortTime(DateTime time, {DateTime? now}) {
   final current = now ?? DateTime.now();
@@ -47,7 +53,7 @@ String shortTime(DateTime time, {DateTime? now}) {
       time.day == current.day;
   final clock = ClockTime(time.hour, time.minute).format();
   if (sameDay) return clock;
-  return '${time.month}月${time.day}日 $clock';
+  return '${monthDay(time)} $clock';
 }
 
 /// 可空时刻的说法：没有时间时写“时间未知”，否则按 [shortTime] 写。

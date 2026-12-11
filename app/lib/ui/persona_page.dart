@@ -3,15 +3,14 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
-import '../application/prefetch_service.dart';
 import '../plugins/persona/builtin_personas.dart';
 import '../plugins/persona/persona.dart';
 import 'after_transition_build.dart';
 import 'copy.dart';
-import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
 import 'persona_dialog.dart';
+import 'plugin_settings_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
@@ -30,12 +29,9 @@ class PersonaPage extends StatefulWidget {
   State<PersonaPage> createState() => _PersonaPageState();
 }
 
-class _PersonaPageState extends State<PersonaPage>
-    with DataVersionWatcher<PersonaPage> {
-  bool _loading = true;
+class _PersonaPageState extends PluginSettingsState<PersonaPage> {
   bool _busy = false;
   String? _notice;
-  bool _started = false;
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -45,26 +41,7 @@ class _PersonaPageState extends State<PersonaPage>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    final scope = AppScope.of(context);
-    watchDataVersion(scope.dataVersion);
-    // 进入“我的”时已经加载过同一份 app_meta，打开直接用。
-    if (scope.prefetch.peek<bool>(PrefetchKey.pluginSettings) == true) {
-      _loading = false;
-      return;
-    }
-    _load();
-  }
-
-  @override
-  void onDataVersionChanged() {
-    _load();
-  }
-
-  Future<void> _load() async {
+  Future<void> load() async {
     String? notice;
     Object? failure;
     StackTrace? failureStack;
@@ -87,7 +64,7 @@ class _PersonaPageState extends State<PersonaPage>
       );
     }
     setState(() {
-      _loading = false;
+      loading = false;
       _notice = notice;
     });
   }
@@ -227,13 +204,13 @@ class _PersonaPageState extends State<PersonaPage>
   Future<void> _openPluginsPage() async {
     await openPlugins(context);
     if (!mounted) return;
-    await _load();
+    await load();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    if (_loading) {
+    if (loading) {
       return DetailScaffold(
         primaryScrollController: _scroll,
         header: const ZhixinHeader(
@@ -289,7 +266,7 @@ class _PersonaPageState extends State<PersonaPage>
             padding: theme.space.scrollInsets(context),
             children: [
               if (_notice != null)
-                InlineNotice(message: _notice!, onRetry: _load),
+                InlineNotice(message: _notice!, onRetry: load),
               if (problem != null)
                 InlineNotice(
                   message: problem,

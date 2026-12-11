@@ -209,7 +209,7 @@ String _fieldText(String table, String key, RevisionValue? value) {
   if (enumText != null) return enumText;
   if (_dateFields.contains(key)) {
     final time = DateTime.tryParse(raw);
-    if (time != null) return '${time.month}月${time.day}日';
+    if (time != null) return monthDay(time);
   }
   if (key.endsWith('_at')) {
     final time = DateTime.tryParse(raw);

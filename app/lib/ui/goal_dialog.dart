@@ -3,8 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
-import 'date_time_dialogs.dart';
-import 'format.dart';
 import 'theme.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_form.dart';
@@ -63,11 +61,6 @@ class _GoalDialogState extends State<_GoalDialog> {
     super.dispose();
   }
 
-  Future<void> _pickDue() async {
-    final picked = await showDueDatePicker(context, _due);
-    if (mounted && picked != null) setState(() => _due = picked);
-  }
-
   /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方，
   /// 对话框不关闭。
   void _save() {
@@ -106,12 +99,9 @@ class _GoalDialogState extends State<_GoalDialog> {
           ),
           SizedBox(height: theme.space.gap),
           // 截止日期与新建事项、记忆的有效期共用同一套日期字段写法。
-          ZhixinDateField(
-            label: '截止日期（可选）',
-            text: _due == null ? '选择日期' : dateText(_due),
-            onPressed: _pickDue,
-            onCleared: _due == null ? null : () => setState(() => _due = null),
-            clearLabel: '清除日期',
+          ZhixinDueDateField(
+            value: _due,
+            onChanged: (value) => setState(() => _due = value),
           ),
         ],
       ),

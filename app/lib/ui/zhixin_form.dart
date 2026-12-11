@@ -4,6 +4,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import 'date_time_dialogs.dart';
+import 'format.dart';
 import 'theme.dart';
 
 /// 表单字段的标题与错误行，样式与 [forui.FTextField] 的 label、error 保持一致。
@@ -192,6 +194,35 @@ class ZhixinCodeField extends StatelessWidget {
       onSubmit: onSubmitted,
     );
   }
+}
+
+/// 表单里的截止日期：字段标题、回显、清除与可选范围由同一处给出。
+///
+/// 新建目标与新建事项原先各写一份 `ZhixinDateField` 与选择回调，回显文案与
+/// 清除动作容易分叉；现在两处都只给当前值与回调。
+class ZhixinDueDateField extends StatelessWidget {
+  const ZhixinDueDateField({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.label = '截止日期（可选）',
+  });
+
+  final DateTime? value;
+  final ValueChanged<DateTime?> onChanged;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => ZhixinDateField(
+    label: label,
+    text: value == null ? '选择日期' : dateText(value),
+    onPressed: () async {
+      final picked = await showDueDatePicker(context, value);
+      if (picked != null) onChanged(picked);
+    },
+    onCleared: value == null ? null : () => onChanged(null),
+    clearLabel: '清除日期',
+  );
 }
 
 /// 表单里选日期的一行：上方是字段标题，下面是带日历图标的 outline 小按钮，

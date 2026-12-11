@@ -7,12 +7,12 @@ import '../domain/rules/weekdays.dart';
 export '../domain/rules/weekdays.dart' show weekdayLabel;
 // 等待时长、短时间与紧凑日期的写法共用一份，见 domain/rules/time_format.dart。
 export '../domain/rules/time_format.dart'
-    show compactDate, shortTime, timeText, waitText;
+    show compactDate, monthDay, shortTime, timeText, waitText;
 // 字节数的写法与数据包预算、服务端拒绝共用一份，见 domain/rules/byte_size.dart。
 export '../domain/rules/byte_size.dart' show formatBytes;
 
 String dayLabel(DateTime time) =>
-    '${time.month}月${time.day}日 ${weekdayLabel(time.weekday)}';
+    '${monthDay(time)} ${weekdayLabel(time.weekday)}';
 
 /// 日期分组的标题：今天与昨天写相对说法，其余写日期与星期。
 ///
