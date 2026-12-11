@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -263,7 +262,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
         action: '打开查找结果',
         kind: 'plan_search_open',
         kept: '事项与学习记录没有改动',
-        next: '可以再点一次',
+        next: retryAgain,
       );
       showToast(context, message);
     }
@@ -295,35 +294,14 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
       onSubmitted: (_) => _search(),
       onCleared: _search,
       scroll: _scroll,
-      controls: _currentFilter.isActive ? _filterLine(theme) : null,
+      controls: _currentFilter.isActive
+          ? SearchConditionLine(
+              text: '当前筛选：${_filterText(_currentFilter)}',
+              onClear: _clearFilter,
+            )
+          : null,
       busy: state.isLoading && state.page != null,
       results: _resultsArea(theme),
-    );
-  }
-
-  /// 当前筛选的一句话：条件是标题栏筛选面板改的，这里只说清现在筛的是什么，
-  /// 并给一个清除入口，免得看到的结果比预期少却不知道原因。
-  Widget _filterLine(ZhixinTheme theme) {
-    return Row(
-      children: [
-        Icon(FLucideIcons.listFilter, size: 16, color: theme.colors.primary),
-        SizedBox(width: theme.space.xs),
-        Expanded(
-          child: Text(
-            '当前筛选：${_filterText(_currentFilter)}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.text.bodySmall,
-          ),
-        ),
-        forui.FButton(
-          variant: forui.FButtonVariant.ghost,
-          size: forui.FButtonSizeVariant.sm,
-          mainAxisSize: MainAxisSize.min,
-          onPress: _clearFilter,
-          child: const Text('清除'),
-        ),
-      ],
     );
   }
 

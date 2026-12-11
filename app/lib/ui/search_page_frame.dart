@@ -1,3 +1,5 @@
+import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter/widgets.dart';
 
 import 'failure_feedback.dart';
@@ -116,6 +118,48 @@ class SearchPageFrame extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 三页共用的当前条件行：筛选生效时说明现在筛的是什么，并给一个清除入口。
+///
+/// 筛选入口收在标题栏右侧，选项在筛选面板里选；这一行只在有条件生效时出现，
+/// 说明文字由各页拼好，例如“当前筛选：目标：概率论期末”。它不提供选项，也不
+/// 占没有筛选时的位置。
+class SearchConditionLine extends StatelessWidget {
+  const SearchConditionLine({
+    super.key,
+    required this.text,
+    required this.onClear,
+  });
+
+  final String text;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Row(
+      children: [
+        Icon(FLucideIcons.listFilter, size: 16, color: theme.colors.primary),
+        SizedBox(width: theme.space.xs),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.bodySmall,
+          ),
+        ),
+        forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: onClear,
+          child: const Text('清除'),
+        ),
+      ],
     );
   }
 }

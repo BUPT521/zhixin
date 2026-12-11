@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
-import 'package:zhixin/ui/zhixin_filter.dart';
 import 'package:zhixin/ui/zhixin_form.dart';
 import 'package:zhixin/ui/zhixin_icon_button.dart';
 
@@ -79,76 +78,6 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -4000));
       await tester.pump();
       expect(loads, 0);
-    });
-  });
-
-  group('筛选菜单', () {
-    testWidgets('触发器写明当前值，点开按组列选项，选中之后回调并收起', (tester) async {
-      var selected = 0;
-      await tester.pumpWidget(
-        _host(
-          ZhixinFilterMenu<int>(
-            semanticsLabel: '按目标筛选',
-            label: '目标',
-            valueLabel: '全部',
-            icon: FLucideIcons.flag,
-            sections: const [
-              ZhixinFilterSection(
-                title: '按目标筛选',
-                description: '只影响这一次查找。',
-                options: [
-                  ZhixinFilterOption(value: 0, label: '全部目标'),
-                  ZhixinFilterOption(value: 1, label: '目标：期末复习'),
-                ],
-              ),
-            ],
-            isSelected: (value) => value == 0,
-            onSelected: (value) => selected = value,
-          ),
-        ),
-      );
-      expect(find.text('目标：全部'), findsOneWidget);
-
-      await tester.tap(find.text('目标：全部'));
-      await tester.pumpAndSettle();
-      expect(find.text('只影响这一次查找。'), findsOneWidget);
-      expect(find.text('全部目标'), findsOneWidget);
-
-      await tester.tap(find.text('目标：期末复习'));
-      await tester.pumpAndSettle();
-      expect(selected, 1);
-      expect(find.text('目标：期末复习'), findsNothing, reason: '选中之后菜单收起');
-    });
-
-    testWidgets('当前值不是默认值时触发器用次色底', (tester) async {
-      await tester.pumpWidget(
-        _host(
-          ZhixinFilterMenu<int>(
-            semanticsLabel: '按状态筛选',
-            label: '状态',
-            valueLabel: '进行中',
-            icon: FLucideIcons.listChecks,
-            active: true,
-            sections: const [
-              ZhixinFilterSection(
-                options: [
-                  ZhixinFilterOption(value: 0, label: '全部状态'),
-                  ZhixinFilterOption(value: 1, label: '进行中'),
-                ],
-              ),
-            ],
-            isSelected: (value) => value == 1,
-            onSelected: (_) {},
-          ),
-        ),
-      );
-      final button = tester.widget<forui.FButton>(
-        find.descendant(
-          of: find.byType(ZhixinFilterMenu<int>),
-          matching: find.byType(forui.FButton),
-        ),
-      );
-      expect(button.variant, forui.FButtonVariant.secondary);
     });
   });
 

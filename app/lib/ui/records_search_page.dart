@@ -21,11 +21,12 @@ import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
 import 'record_actions.dart';
+import 'records_search_filter_sheet.dart';
 import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_filter.dart';
+import 'zhixin_header.dart';
 import 'zhixin_icon_button.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_toast.dart';
@@ -95,11 +96,9 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   String _appliedQuery = '';
 
   EvidenceScope _scope = const EvidenceScope.userAll();
-  bool _scopeMenuOpen = false;
 
-  /// 返回键收起范围菜单时让菜单重建一次：菜单的浮层控制由它自己持有，页面只能
-  /// 通过换 key 让它退场，否则浮层会留在屏幕上。
-  int _scopeMenuEpoch = 0;
+  /// 筛选面板是否打开；页面推入的过渡里用户先点了筛选时，不再抢输入焦点。
+  bool _filterSheetOpen = false;
 
   /// 本次融合使用的语义命中；查询或范围变化时清空，需要重新按。
   List<EvidenceHit> _semanticHits = const [];
@@ -125,13 +124,13 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   void initState() {
     super.initState();
     _searchState.addListener(_onSearchStateChanged);
-    // 输入框在页面推入的过渡结束后再取焦点。过渡期间用户先点了“查找范围”，
-    // 菜单已经打开，这时再弹键盘会盖住菜单，所以跳过这一次聚焦。
+    // 输入框在页面推入的过渡结束后再取焦点。过渡期间用户先点了标题栏的筛选，
+    // 面板已经打开，这时再弹键盘会盖住面板，所以跳过这一次聚焦。
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => focusSearchAfterTransition(
         context,
         _searchFocus,
-        skip: () => _scopeMenuOpen,
+        skip: () => _filterSheetOpen,
       ),
     );
   }
@@ -402,7 +401,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
           action: '读取这条记录',
           kind: 'records_search_record_read',
           kept: '这条记录没有改动',
-          next: '可以再点一次',
+          next: retryAgain,
         ),
       );
       return;
@@ -436,65 +435,30 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     return null;
   }
 
-  /// 查找范围：全部、目标与材料分成三组，说明写清它只影响这一次查找。
-  ///
-  /// 触发器统一为“图标 + 标签：当前值 + 下箭头”，不是全部记录时改用次色底；
-  /// 原来这一枚按钮的文字本身带着“查找范围”前缀，和另外几页的筛选写法不一致。
-  Widget _scopeMenu() {
-    final focus = _searchFocus;
-    return ZhixinFilterMenu<EvidenceScope>(
-      key: ValueKey('records-scope-filter-$_scopeMenuEpoch'),
-      semanticsLabel: '查找范围',
-      label: '查找范围',
-      valueLabel: _scopeLabel,
-      icon: FLucideIcons.slidersHorizontal,
-      active: _scope.kind != EvidenceScopeKind.all,
-      onOpenChanged: (open) {
-        // 打开范围菜单时收起键盘，菜单不会被输入法挡住。
-        if (open) focus.unfocus();
-        setState(() => _scopeMenuOpen = open);
-      },
-      sections: [
-        ZhixinFilterSection(
-          title: '查找范围',
-          description: '只影响这一次查找；回答只使用本次讨论的范围。',
-          options: [
-            const ZhixinFilterOption<EvidenceScope>(
-              value: EvidenceScope.userAll(),
-              label: '本机全部记录',
-            ),
-          ],
-        ),
-        if (_goals.isNotEmpty)
-          ZhixinFilterSection(
-            title: '目标',
-            options: [
-              for (final goal in _goals)
-                ZhixinFilterOption(
-                  value: EvidenceScope.userGoal(goal.id),
-                  label: '目标：${goal.title}',
-                ),
-            ],
-          ),
-        if (_materials.isNotEmpty)
-          ZhixinFilterSection(
-            title: '材料',
-            options: [
-              for (final material in _materials)
-                ZhixinFilterOption(
-                  value: EvidenceScope.userMaterial(material.id),
-                  label: '材料：${material.title}',
-                ),
-            ],
-          ),
-      ],
-      isSelected: (scope) => _sameScope(_scope, scope),
-      onSelected: (scope) {
-        if (_sameScope(scope, _scope)) return;
-        setState(() => _scope = scope);
-        if (_query.text.trim().isNotEmpty) unawaited(_search(_query.text));
-      },
-    );
+  /// 打开标题栏的筛选面板：范围按全部记录、目标与材料三组列，选中一项就生效。
+  Future<void> _openFilterSheet() async {
+    // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
+    _searchFocus.unfocus();
+    _filterSheetOpen = true;
+    try {
+      await showRecordsSearchFilterSheet(
+        context,
+        goals: _goals,
+        materials: _materials,
+        scope: _scope,
+        onSelected: _selectScope,
+      );
+    } finally {
+      _filterSheetOpen = false;
+    }
+  }
+
+  /// 换一个查找范围并按新范围重查；同一个范围不重复查。
+  void _selectScope(EvidenceScope scope) {
+    if (_sameScope(scope, _scope)) return;
+    setState(() => _scope = scope);
+    final query = _query.text.trim();
+    if (query.isNotEmpty) unawaited(_search(query));
   }
 
   /// 两个查找范围是否指向同一组记录；[EvidenceScope] 没有值相等的定义。
@@ -514,31 +478,30 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final state = _searchState;
-    return PopScope<void>(
-      canPop: !_scopeMenuOpen,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || !_scopeMenuOpen) return;
-        // 菜单的浮层控制由它自己持有，换一次 key 让菜单连同浮层一起退场。
-        setState(() {
-          _scopeMenuOpen = false;
-          _scopeMenuEpoch++;
-        });
-      },
-      child: SearchPageFrame(
-        title: '查找记录',
-        searchFieldKey: const ValueKey('records-search-field'),
-        controller: _query,
-        focusNode: _searchFocus,
-        hint: '搜索讨论、题目、作答或材料原文',
-        onChanged: _onQueryChanged,
-        onSubmitted: _search,
-        onCleared: () => _search(''),
-        scroll: _scroll,
-        controls: _searchControls(theme),
-        busy: state.isLoading && state.page != null,
-        banner: _broughtBanner(theme),
-        results: _resultsArea(theme),
-      ),
+    return SearchPageFrame(
+      title: '查找记录',
+      // 每页只有一枚筛选入口，放标题栏右侧：扳开的选项与安排、记忆两页同一种写法。
+      actions: [
+        ZhixinHeaderAction(
+          key: const ValueKey('records-search-filter-entry'),
+          icon: FLucideIcons.listFilter,
+          tooltip: '筛选记录',
+          active: _scope.kind != EvidenceScopeKind.all,
+          onPressed: _openFilterSheet,
+        ),
+      ],
+      searchFieldKey: const ValueKey('records-search-field'),
+      controller: _query,
+      focusNode: _searchFocus,
+      hint: '搜索讨论、题目、作答或材料原文',
+      onChanged: _onQueryChanged,
+      onSubmitted: _search,
+      onCleared: () => _search(''),
+      scroll: _scroll,
+      controls: _controls(theme),
+      busy: state.isLoading && state.page != null,
+      banner: _broughtBanner(theme),
+      results: _resultsArea(theme),
     );
   }
 
@@ -577,37 +540,30 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     );
   }
 
-  /// 范围标签、按意思找与语义状态；没有配置嵌入来源时按钮不可用。
+  /// 当前条件与语义检索的入口：查找范围收在标题栏的筛选面板里，这里只在筛过
+  /// 之后写一句当前条件。
   ///
-  /// 没有打开开发者模式时只留查找范围，语义检索入口与它的状态都不显示。
-  Widget _searchControls(ZhixinTheme theme) {
-    if (!_developerMode) {
-      return Align(alignment: Alignment.centerLeft, child: _scopeMenu());
-    }
+  /// 开发者模式下另给“按意思找”与它的状态；没有打开开发者模式时只剩条件行，
+  /// 没有条件时整块不占位置。
+  Widget? _controls(ZhixinTheme theme) {
+    final scoped = _scope.kind != EvidenceScopeKind.all;
+    final condition = scoped
+        ? SearchConditionLine(text: '当前筛选：$_scopeLabel', onClear: _resetScope)
+        : null;
+    if (!_developerMode) return condition;
     final configured = AppScope.of(context).library.searchIndex.configured;
     final status = _semanticStatus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 范围按钮的当前值较长，换行而不是压缩输入框：窄屏上与“按意思找”
-        // 放在同一行会超出可用宽度。
-        Wrap(
-          spacing: theme.space.sm,
-          runSpacing: theme.space.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _scopeMenu(),
-            forui.FButton(
-              variant: forui.FButtonVariant.outline,
-              size: forui.FButtonSizeVariant.sm,
-              mainAxisSize: MainAxisSize.min,
-              onPress: configured && !_semanticLoading
-                  ? _searchByMeaning
-                  : null,
-              prefix: const Icon(FLucideIcons.brain),
-              child: const Text('按意思找'),
-            ),
-          ],
+        if (condition != null) ...[condition, SizedBox(height: theme.space.xs)],
+        forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: configured && !_semanticLoading ? _searchByMeaning : null,
+          prefix: const Icon(FLucideIcons.brain),
+          child: const Text('按意思找'),
         ),
         if (!configured)
           Padding(

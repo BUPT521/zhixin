@@ -141,55 +141,57 @@ void main() {
     await pumpUntil(tester, find.text('《概率论讲义》第 1 页'));
     await pumpUntil(tester, find.text('《线性代数讲义》第 2 页'));
 
-    bool isSelected(String label) => tester
-        .widget<forui.FTile>(
-          find.ancestor(
+    bool optionSelected(String label) => find
+        .descendant(
+          of: find.ancestor(
             of: find.text(label),
-            matching: find.byType(forui.FTile),
+            matching: find.byType(GroupRow),
           ),
+          matching: find.byIcon(FLucideIcons.check),
         )
-        .selected;
+        .evaluate()
+        .isNotEmpty;
 
-    // 菜单按当前的目标与材料生成，默认落在全部记录。
-    await tester.tap(find.byIcon(FLucideIcons.slidersHorizontal));
+    // 面板按当前的目标与材料生成，默认落在全部记录。
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsOneWidget);
-    expect(find.text('目标：概率论期末'), findsOneWidget);
-    expect(find.text('目标：线性代数作业'), findsOneWidget);
-    expect(find.text('材料：概率论讲义'), findsOneWidget);
-    expect(find.text('材料：线性代数讲义'), findsOneWidget);
-    expect(isSelected('本机全部记录'), isTrue);
+    expect(find.text('概率论期末'), findsOneWidget);
+    expect(find.text('线性代数作业'), findsOneWidget);
+    expect(find.text('概率论讲义'), findsOneWidget);
+    expect(find.text('线性代数讲义'), findsOneWidget);
+    expect(optionSelected('本机全部记录'), isTrue);
 
-    // 返回先关闭菜单，保留当前页面和查询。
+    // 返回先收起面板，保留当前页面和查询。
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsNothing);
     expect(find.text('查找记录'), findsOneWidget);
     expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
-    await tester.tap(find.byIcon(FLucideIcons.slidersHorizontal));
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
 
-    // 选目标之后不再按搜索，结果由页面自己重查并去掉另一个目标的内容。
-    await tester.tap(find.text('目标：线性代数作业'));
-    await pumpUntil(tester, find.textContaining('查找范围：目标：线性代数作业'));
+    // 选目标之后面板收起，结果由页面自己重查并去掉另一个目标的内容。
+    await tester.tap(find.text('线性代数作业'));
+    await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
     await pumpUntilGone(tester, find.text('《概率论讲义》第 1 页'));
     expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
 
-    // 选材料之后只看这份材料的页，讨论不在材料范围里。
-    await tester.tap(find.byIcon(FLucideIcons.slidersHorizontal));
+    // 换材料范围：面板里回显当前选中的目标。
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
-    expect(isSelected('目标：线性代数作业'), isTrue);
-    await tester.tap(find.text('材料：概率论讲义'));
-    await pumpUntil(tester, find.textContaining('查找范围：材料：概率论讲义'));
+    expect(optionSelected('线性代数作业'), isTrue);
+    await tester.tap(find.text('概率论讲义'));
+    await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
     await pumpUntilGone(tester, find.text('《线性代数讲义》第 2 页'));
     expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
 
-    // 回到全部记录，两个目标的内容重新出现。
-    await tester.tap(find.byIcon(FLucideIcons.slidersHorizontal));
+    // 回到全部记录，两个目标的内容重新出现，条件行随之收起。
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
-    expect(isSelected('材料：概率论讲义'), isTrue);
+    expect(optionSelected('概率论讲义'), isTrue);
     await tester.tap(find.text('本机全部记录'));
-    await pumpUntil(tester, find.textContaining('查找范围：本机全部记录'));
+    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
     await pumpUntil(tester, find.text('《线性代数讲义》第 2 页'));
     expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
 
@@ -325,10 +327,10 @@ void main() {
 
     await openRecords(tester);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    // 路由推入共 260 毫秒；在过渡结束前打开范围菜单，焦点不应再被请求。
+    // 路由推入共 260 毫秒；在过渡结束前打开筛选面板，焦点不应再被请求。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.byIcon(FLucideIcons.slidersHorizontal));
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
 
     expect(find.text('本机全部记录'), findsOneWidget);

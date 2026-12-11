@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
@@ -98,26 +97,14 @@ void main() {
     matching: find.byType(EditableText),
   );
 
-  /// 打开一枚筛选菜单并点中一个选项；菜单浮层走路由动画，之后还要等重查。
+  /// 打开标题栏的筛选面板并点中一项；面板收起之后等重查结束。
   ///
-  /// 触发器的文字是“标签：当前值”，与选项文字不同；结果卡片上也有类别与范围
-  /// 文字，所以选项取浮层里最后命中的那一枚 FTile。
-  Future<void> selectOption(WidgetTester tester, Key key, String option) async {
-    await tester.tap(
-      find
-          .descendant(of: find.byKey(key), matching: find.byType(forui.FButton))
-          .first,
-    );
+  /// 结果卡片上也可能有同名文字（例如类别“语义”），面板在结果之上，取最后
+  /// 命中的那一枚。
+  Future<void> selectOption(WidgetTester tester, String option) async {
+    await tester.tap(find.byKey(const ValueKey('memory-search-filter-entry')));
     await tester.pumpAndSettle();
-    // 结果卡片上也可能有同名标签（例如类别“语义”），菜单项取带点击处理的
-    // 那一枚；纯展示的 FTile 不会响应选项。
-    final optionItem = find.ancestor(
-      of: find.text(option),
-      matching: find.byWidgetPredicate(
-        (widget) => widget is forui.FTile && widget.onPress != null,
-      ),
-    );
-    await tester.tap(optionItem.last);
+    await tester.tap(find.text(option).last);
     await settle(tester);
   }
 
@@ -276,36 +263,31 @@ void main() {
     await tester.enterText(searchField(), '');
     await settle(tester);
 
-    // 类别筛选：下拉列三类，选中“语义”之后只剩语义条目。
-    expect(find.byKey(const ValueKey('memory-search-kind')), findsOneWidget);
-    await selectOption(tester, const ValueKey('memory-search-kind'), '语义');
+    // 类别筛选：面板列三类，选中“语义”之后只剩语义条目。
+    expect(
+      find.byKey(const ValueKey('memory-search-filter-entry')),
+      findsOneWidget,
+    );
+    await selectOption(tester, '语义');
     expect(find.text('全局偏好：先看例题'), findsOneWidget);
     expect(find.text('目标困难：漏主对角'), findsOneWidget);
     expect(find.text('材料进展：独立完成第 8 题'), findsNothing);
     expect(find.text('材料困难：把秩算错'), findsNothing);
-    await selectOption(tester, const ValueKey('memory-search-kind'), '全部类别');
+    await selectOption(tester, '全部类别');
 
     // 适用范围叠加：目标范围只保留这一范围的条目。
-    await selectOption(
-      tester,
-      const ValueKey('memory-search-scope'),
-      '目标：概率论期末',
-    );
+    await selectOption(tester, '目标：概率论期末');
     expect(find.text('目标困难：漏主对角'), findsOneWidget);
     expect(find.text('材料困难：把秩算错'), findsNothing);
     expect(find.text('全局偏好：先看例题'), findsNothing);
 
     // 换材料范围，两个材料内的记忆重新出现。
-    await selectOption(
-      tester,
-      const ValueKey('memory-search-scope'),
-      '材料：线性代数讲义',
-    );
+    await selectOption(tester, '材料：线性代数讲义');
     expect(find.text('材料困难：把秩算错'), findsOneWidget);
     expect(find.text('目标困难：漏主对角'), findsNothing);
 
     // 清除范围之后回到默认结果：三条记忆都在，全局那条也回来。
-    await selectOption(tester, const ValueKey('memory-search-scope'), '全部范围');
+    await selectOption(tester, '全部范围');
     expect(find.text('材料进展：独立完成第 8 题'), findsOneWidget);
     expect(find.text('材料困难：把秩算错'), findsOneWidget);
     expect(find.text('全局偏好：先看例题'), findsOneWidget);
@@ -331,7 +313,7 @@ void main() {
     );
 
     await openSearch(tester);
-    await selectOption(tester, const ValueKey('memory-search-status'), '已删除');
+    await selectOption(tester, '已删除');
 
     expect(find.text('已删除的记忆不在这里重新列出'), findsOneWidget);
     expect(find.textContaining('数据版本'), findsWidgets);

@@ -12,12 +12,13 @@ import '../application/paged_result.dart';
 import '../domain/models/memory.dart';
 import 'copy.dart';
 import 'memory_actions.dart';
+import 'memory_filter_sheet.dart';
 import 'navigation.dart';
 import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_filter.dart';
+import 'zhixin_header.dart';
 
 /// 记忆查找：按正文、类别、适用范围与状态筛选，只查本机。
 ///
@@ -159,6 +160,28 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
     unawaited(_search());
   }
 
+  /// 只清筛选、保留关键词；与安排查找的“清除”同一口径。
+  void _clearFilters() {
+    if (!_filtersActive) return;
+    setState(() {
+      _kind = null;
+      _scope = const MemoryScopeFilter.all();
+      _status = MemoryStatus.active;
+    });
+    unawaited(_search());
+  }
+
+  /// 三组条件里有没有不是默认值的一项。
+  bool get _filtersActive =>
+      _kind != null || !_scope.isAll || _status != MemoryStatus.active;
+
+  /// 当前条件的一句话：类别、状态与适用范围按固定次序拼起来。
+  String get _filterSummary => [
+    if (_kind != null) '类别：${_kind!.label}',
+    if (_status != MemoryStatus.active) '状态：${_status.label}',
+    if (!_scope.isAll) '范围：${_scopeOptions[_scope] ?? '全部范围'}',
+  ].join(' · ');
+
   Map<MemoryScopeFilter, String> get _scopeOptions => {
     const MemoryScopeFilter.all(): '全部范围',
     const MemoryScopeFilter.unscoped(): '全部学习（不限定范围）',
@@ -166,11 +189,50 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       MemoryScopeFilter.scoped(entry.key): entry.value,
   };
 
+  /// 打开标题栏的筛选面板：类别、状态与适用范围三组，选中一项就生效。
+  Future<void> _openFilterSheet() async {
+    // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
+    _searchFocus.unfocus();
+    await showMemoryFilterSheet(
+      context,
+      kind: _kind,
+      status: _status,
+      scope: _scope,
+      scopeOptions: _scopeOptions,
+      onSelected: _selectFilter,
+    );
+  }
+
+  /// 面板选中一项之后落到页面上，再按新条件重取第一页。
+  void _selectFilter(MemoryFilterChoice choice) {
+    if (_kind == choice.kind &&
+        _status == choice.status &&
+        _scope == choice.scope) {
+      return;
+    }
+    setState(() {
+      _kind = choice.kind;
+      _status = choice.status;
+      _scope = choice.scope;
+    });
+    unawaited(_search());
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return SearchPageFrame(
       title: '查找记忆',
+      // 三组条件收进标题栏右侧的一枚筛选入口，与记录、安排两页同一种写法。
+      actions: [
+        ZhixinHeaderAction(
+          key: const ValueKey('memory-search-filter-entry'),
+          icon: FLucideIcons.listFilter,
+          tooltip: '筛选记忆',
+          active: _filtersActive,
+          onPressed: _openFilterSheet,
+        ),
+      ],
       searchFieldKey: const ValueKey('memory-search-field'),
       controller: _query,
       focusNode: _searchFocus,
@@ -179,112 +241,14 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       onSubmitted: (_) => _search(),
       onCleared: _search,
       scroll: _scroll,
-      controls: _filters(theme),
+      controls: _filtersActive
+          ? SearchConditionLine(
+              text: '当前筛选：$_filterSummary',
+              onClear: _clearFilters,
+            )
+          : null,
       busy: _matches.isLoading && _matches.page != null,
       results: _resultsArea(theme),
-    );
-  }
-
-  /// 类别、状态与适用范围三枚筛选按钮；放不下时换行，当前值写在按钮文字里。
-  ///
-  /// 三枚按钮统一用 [ZhixinFilterMenu]：不是默认值时改用次色底，菜单里选中项
-  /// 画对勾；原来用表单样式的下拉，触发器像一个输入框，与列表上方的筛选不像
-  /// 一套。
-  Widget _filters(ZhixinTheme theme) {
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Wrap(
-        spacing: theme.space.xs,
-        runSpacing: theme.space.xs,
-        children: [_kindMenu(), _statusMenu(), _scopeMenu()],
-      ),
-    );
-  }
-
-  Widget _kindMenu() {
-    return ZhixinFilterMenu<MemoryKind?>(
-      key: const ValueKey('memory-search-kind'),
-      semanticsLabel: '按类别筛选',
-      label: '类别',
-      valueLabel: _kind?.label ?? '全部',
-      icon: FLucideIcons.tags,
-      active: _kind != null,
-      sections: [
-        ZhixinFilterSection(
-          title: '按类别筛选',
-          description: '记忆分为语义、情景与程序三类；类别不明的条目在全部里。',
-          options: [
-            const ZhixinFilterOption<MemoryKind?>(value: null, label: '全部类别'),
-            for (final kind in MemoryKind.values)
-              if (kind != MemoryKind.unknown)
-                ZhixinFilterOption<MemoryKind?>(value: kind, label: kind.label),
-          ],
-        ),
-      ],
-      isSelected: (kind) => _kind == kind,
-      onSelected: (kind) {
-        if (_kind == kind) return;
-        setState(() => _kind = kind);
-        unawaited(_search());
-      },
-    );
-  }
-
-  Widget _statusMenu() {
-    return ZhixinFilterMenu<MemoryStatus>(
-      key: const ValueKey('memory-search-status'),
-      semanticsLabel: '按状态筛选',
-      label: '状态',
-      valueLabel: _status == MemoryStatus.active ? '有效与已过期' : '已删除',
-      icon: FLucideIcons.circleCheck,
-      active: _status != MemoryStatus.active,
-      sections: [
-        ZhixinFilterSection(
-          title: '按状态筛选',
-          description: '默认只列有效与已过期的记忆；已删除的条目只提示去数据版本追溯。',
-          options: [
-            const ZhixinFilterOption(
-              value: MemoryStatus.active,
-              label: '有效与已过期',
-            ),
-            const ZhixinFilterOption(value: MemoryStatus.deleted, label: '已删除'),
-          ],
-        ),
-      ],
-      isSelected: (status) => _status == status,
-      onSelected: (status) {
-        if (_status == status) return;
-        setState(() => _status = status);
-        unawaited(_search());
-      },
-    );
-  }
-
-  Widget _scopeMenu() {
-    final scopeLabel = _scope.isAll ? '全部' : _scopeOptions[_scope] ?? '全部';
-    return ZhixinFilterMenu<MemoryScopeFilter>(
-      key: const ValueKey('memory-search-scope'),
-      semanticsLabel: '按适用范围筛选',
-      label: '适用范围',
-      valueLabel: scopeLabel,
-      icon: FLucideIcons.target,
-      active: !_scope.isAll,
-      sections: [
-        ZhixinFilterSection(
-          title: '按适用范围筛选',
-          description: '按记忆挂靠的目标或材料筛选；也可以只看不限定范围的学习记忆。',
-          options: [
-            for (final entry in _scopeOptions.entries)
-              ZhixinFilterOption(value: entry.key, label: entry.value),
-          ],
-        ),
-      ],
-      isSelected: (scope) => _scope == scope,
-      onSelected: (scope) {
-        if (_scope == scope) return;
-        setState(() => _scope = scope);
-        unawaited(_search());
-      },
     );
   }
 

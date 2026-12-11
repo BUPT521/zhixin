@@ -28,7 +28,6 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
-import 'package:zhixin/ui/zhixin_filter.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
 import 'package:zhixin/ui/zhixin_list_actions.dart';
@@ -1522,9 +1521,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('ZhixinMenu 与 ZhixinFilterMenu 浮层使用液态玻璃且高对比度下退回实色', (
-    tester,
-  ) async {
+  testWidgets('ZhixinMenu 浮层使用液态玻璃且高对比度下退回实色', (tester) async {
     Future<void> pumpMenuHost({bool highContrast = false}) => tester.pumpWidget(
       _wrap(
         highContrast: highContrast,
@@ -1536,39 +1533,19 @@ void main() {
                 ZhixinMenuItem(label: '删除', onSelected: () {}),
               ],
             ),
-            ZhixinFilterMenu<String>(
-              semanticsLabel: '按范围筛选',
-              label: '范围',
-              valueLabel: '全部',
-              icon: FLucideIcons.listFilter,
-              sections: const [
-                ZhixinFilterSection(
-                  options: [ZhixinFilterOption(value: 'all', label: '全部')],
-                ),
-              ],
-              isSelected: (v) => v == 'all',
-              onSelected: (_) {},
-            ),
           ],
         ),
       ),
     );
 
     await pumpMenuHost();
-    await tester.tap(find.bySemanticsLabel('更多'));
+    await tester.tap(find.byIcon(FLucideIcons.ellipsis));
     await tester.pumpAndSettle();
     expect(find.text('编辑'), findsOneWidget);
     expect(find.byType(BackdropFilter), findsOneWidget);
 
-    await tester.tap(find.text('编辑'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('范围：全部'));
-    await tester.pumpAndSettle();
-    expect(find.byType(BackdropFilter), findsOneWidget);
-
     await pumpMenuHost(highContrast: true);
-    await tester.tap(find.text('范围：全部'));
+    await tester.tap(find.byIcon(FLucideIcons.ellipsis));
     await tester.pumpAndSettle();
     expect(find.byType(BackdropFilter), findsNothing);
   });
