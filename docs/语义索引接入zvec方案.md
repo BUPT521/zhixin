@@ -117,7 +117,7 @@ filesDir/vector_index/
 | `sourceCount` | 读状态文件的 `source_count`，由刷新结束时写入 |
 | `meta` / `setMeta` | 读写状态文件，只接受 `epoch`、`built_at`、`source_count` |
 | `replaceSource` | 见 4.5；每批 `upsert` 检查 `WriteResult.errorCount` |
-| `pruneSources(keep)` | `deleteByFilter("source_key not in (…)")`，返回删除前后 `docCount` 之差；`keep` 为空时整份清空 |
+| `pruneSources(keep)` | 用文档迭代器读一遍快照里的 `source_key`，不在 `keep` 里的按主键分批删除，返回删除条数；`keep` 为空时整份清空 |
 | `search(query, k, prefilter)` | 一次 `query`，`outputFields` 取齐 `StoredVector` 所需字段 |
 | `clear` | 关闭 collection，目录改名后在原路径新建，再删除改名后的目录 |
 | `close` | `flush` 后调用 `ZvecCollection.close()` 释放句柄 |

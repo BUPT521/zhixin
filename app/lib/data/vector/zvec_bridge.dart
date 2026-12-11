@@ -288,6 +288,23 @@ external int _zbCollectionFetch(
 )
 external void _zbStringFree(Pointer<Utf8> value);
 
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
+    Pointer<Utf8>,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Uint64>,
+  )
+>(symbol: 'zb_collection_prune_sources', assetId: _assetId)
+external int _zbCollectionPruneSources(
+  Pointer<NativeType> index,
+  Pointer<Utf8> sourceField,
+  Pointer<Pointer<Utf8>> keepKeys,
+  int keepCount,
+  Pointer<Uint64> outDeleted,
+);
+
 // ---------------------------------------------------------------------------
 // Dart 侧封装
 // ---------------------------------------------------------------------------
@@ -807,6 +824,34 @@ class ZvecCollection {
     _closed = true;
     final status = _zbCollectionClose(_handle);
     if (status != ZvecBridgeStatus.ok) ZvecBridge._throw(status, '关闭向量索引');
+  }
+
+  /// 删除 [field] 的值不在 [keep] 里的全部文档，返回实际删除条数。
+  ///
+  /// 桥接层用引擎的文档迭代器遍历一个快照、按主键分批删除，不把来源键拼成
+  /// `not in` 表达式，因此清理开销只与索引条数有关，与来源数无关。
+  int pruneSources(Set<String> keep, {required String field}) {
+    _ensureOpen();
+    return using((Arena arena) {
+      final keys = keep.isEmpty ? nullptr : arena<Pointer<Utf8>>(keep.length);
+      var index = 0;
+      for (final key in keep) {
+        (keys + index).value = key.toNativeUtf8(allocator: arena);
+        index++;
+      }
+      final outDeleted = arena<Uint64>();
+      final status = _zbCollectionPruneSources(
+        _handle,
+        field.toNativeUtf8(allocator: arena),
+        keys,
+        keep.length,
+        outDeleted,
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '清理索引里过期的来源');
+      }
+      return outDeleted.value;
+    });
   }
 
   static List<ZvecBridgeHit> _decodeHits(Pointer<Utf8> json) {

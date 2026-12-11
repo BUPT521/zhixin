@@ -16,6 +16,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "c_api.h"
@@ -152,6 +153,18 @@ struct Api {
   decltype(&zvec_collection_multi_query) collection_multi_query = nullptr;
 
   decltype(&zvec_collection_fetch) collection_fetch = nullptr;
+
+  decltype(&zvec_iterator_options_create) iterator_options_create = nullptr;
+  decltype(&zvec_iterator_options_destroy) iterator_options_destroy = nullptr;
+  decltype(&zvec_iterator_options_set_output_fields)
+  iterator_options_set_output_fields = nullptr;
+  decltype(&zvec_iterator_options_set_include_vector)
+  iterator_options_set_include_vector = nullptr;
+  decltype(&zvec_collection_create_iterator) collection_create_iterator =
+      nullptr;
+  decltype(&zvec_doc_iterator_next) doc_iterator_next = nullptr;
+  decltype(&zvec_doc_iterator_close) doc_iterator_close = nullptr;
+  decltype(&zvec_collection_delete) collection_delete = nullptr;
 };
 
 Api g_api;
@@ -364,6 +377,17 @@ bool load_api(void* library, std::string* missing) {
   ZB_RESOLVE(collection_multi_query, "zvec_collection_multi_query");
 
   ZB_RESOLVE(collection_fetch, "zvec_collection_fetch");
+
+  ZB_RESOLVE(iterator_options_create, "zvec_iterator_options_create");
+  ZB_RESOLVE(iterator_options_destroy, "zvec_iterator_options_destroy");
+  ZB_RESOLVE(iterator_options_set_output_fields,
+             "zvec_iterator_options_set_output_fields");
+  ZB_RESOLVE(iterator_options_set_include_vector,
+             "zvec_iterator_options_set_include_vector");
+  ZB_RESOLVE(collection_create_iterator, "zvec_collection_create_iterator");
+  ZB_RESOLVE(doc_iterator_next, "zvec_doc_iterator_next");
+  ZB_RESOLVE(doc_iterator_close, "zvec_doc_iterator_close");
+  ZB_RESOLVE(collection_delete, "zvec_collection_delete");
 
 #undef ZB_RESOLVE
   return missing->empty();
@@ -1329,6 +1353,103 @@ int32_t ZB_CALL zb_collection_fetch(zb_index* index, const char* const* keys,
     g_api.docs_free(docs, count);
   }
   return status;
+}
+
+int32_t ZB_CALL zb_collection_prune_sources(zb_index* index,
+                                            const char* source_field,
+                                            const char* const* keep_keys,
+                                            size_t keep_count,
+                                            uint64_t* out_deleted) {
+  if (out_deleted != nullptr) *out_deleted = 0;
+  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (source_field == nullptr) {
+    return fail(ZB_INVALID_ARGUMENT, "source field is null");
+  }
+  if (keep_keys == nullptr && keep_count > 0) {
+    return fail(ZB_INVALID_ARGUMENT, "keep keys is null");
+  }
+
+  std::unordered_set<std::string> keep;
+  keep.reserve(keep_count == 0 ? 1 : keep_count * 2);
+  for (size_t i = 0; i < keep_count; ++i) {
+    if (keep_keys[i] != nullptr) keep.insert(keep_keys[i]);
+  }
+
+  zvec_iterator_options_t* options = g_api.iterator_options_create();
+  if (options == nullptr) {
+    return fail_from_zvec("cannot create iterator options",
+                          ZVEC_ERROR_UNKNOWN);
+  }
+  const char* fields[1] = {source_field};
+  zvec_error_code_t code =
+      g_api.iterator_options_set_output_fields(options, fields, 1);
+  if (code == ZVEC_OK) {
+    code = g_api.iterator_options_set_include_vector(options, false);
+  }
+  if (code != ZVEC_OK) {
+    g_api.iterator_options_destroy(options);
+    return fail_from_zvec("cannot configure iterator options", code);
+  }
+
+  zvec_doc_iterator_t* iterator = nullptr;
+  code = g_api.collection_create_iterator(index->collection, options,
+                                          &iterator);
+  if (code != ZVEC_OK || iterator == nullptr) {
+    g_api.iterator_options_destroy(options);
+    return fail_from_zvec("cannot create iterator", code);
+  }
+
+  // 迭代器持有调用时刻的快照：先收集要删的主键，读完之后再删除，避免一边遍历
+  // 一边写。来源键只取这一列，不读正文与向量。
+  std::vector<std::string> obsolete;
+  int32_t status = ZB_OK;
+  while (true) {
+    zvec_doc_t* doc = nullptr;
+    code = g_api.doc_iterator_next(iterator, &doc);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot iterate collection", code);
+      break;
+    }
+    if (doc == nullptr) break;  // 读到末尾。
+    const char* pk = g_api.doc_get_pk(doc);
+    bool is_obsolete = false;
+    const void* value = nullptr;
+    size_t value_size = 0;
+    if (pk != nullptr && g_api.doc_has_field(doc, source_field) &&
+        g_api.doc_get_field_pointer(doc, source_field, ZVEC_DATA_TYPE_STRING,
+                                    &value, &value_size) == ZVEC_OK &&
+        value != nullptr) {
+      // 字段缺失或为空的文档按保留处理，交给业务层判断，不在清理里删掉。
+      is_obsolete =
+          keep.find(static_cast<const char*>(value)) == keep.end();
+    }
+    if (is_obsolete) obsolete.emplace_back(pk);
+    g_api.doc_destroy(doc);
+  }
+
+  g_api.doc_iterator_close(iterator);
+  g_api.iterator_options_destroy(options);
+  if (status != ZB_OK) return status;
+
+  constexpr size_t kDeleteBatchSize = 1000;
+  uint64_t deleted = 0;
+  for (size_t start = 0; start < obsolete.size(); start += kDeleteBatchSize) {
+    size_t end = start + kDeleteBatchSize;
+    if (end > obsolete.size()) end = obsolete.size();
+    std::vector<const char*> batch;
+    batch.reserve(end - start);
+    for (size_t i = start; i < end; ++i) batch.push_back(obsolete[i].c_str());
+    size_t success_count = 0;
+    size_t error_count = 0;
+    code = g_api.collection_delete(index->collection, batch.data(),
+                                   batch.size(), &success_count, &error_count);
+    if (code != ZVEC_OK) {
+      return fail_from_zvec("cannot delete obsolete documents", code);
+    }
+    deleted += success_count;
+  }
+  if (out_deleted != nullptr) *out_deleted = deleted;
+  return ZB_OK;
 }
 
 }  // extern "C"

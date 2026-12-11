@@ -1,4 +1,4 @@
-﻿// 知新 · zvec 桥接层：把 zvec 0.9.0 的 C API 收成一组窄接口，交给 Dart FFI。
+// 知新 · zvec 桥接层：把 zvec 0.9.0 的 C API 收成一组窄接口，交给 Dart FFI。
 //
 // 这一层用 C++ 实现，对外只暴露 C ABI：Dart 侧不需要知道 zvec 的句柄、结构体
 // 与所有权规则，也不需要跟着 zvec 的小版本改动重写绑定。zvec 的原生库在运行时
@@ -216,6 +216,18 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_fetch(zb_index* index,
                                               const char* const* output_fields,
                                               size_t output_field_count,
                                               char** out_json);
+
+// 删除 source_field 的值不在 keep_keys 里的全部文档，返回实际删除条数。
+//
+// 用引擎的文档迭代器遍历一个快照、按主键分批删除，不把来源键拼成过滤表达式：
+// 表达式有列表长度上限，来源数一大就要分块拼接；遍历只看那一列，条数与来源数
+// 无关。字段缺失或为空的文档不删，交给调用方按业务规则处理。
+ZB_EXPORT int32_t ZB_CALL zb_collection_prune_sources(
+    zb_index* index,
+    const char* source_field,
+    const char* const* keep_keys,
+    size_t keep_count,
+    uint64_t* out_deleted);
 
 // 释放桥接层分配的字符串。
 ZB_EXPORT void ZB_CALL zb_string_free(char* value);

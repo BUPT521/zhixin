@@ -111,6 +111,11 @@ void main() {
     text.deleteByFilter("source_key = 'message:2'");
     expect(text.docCount(), 1);
 
+    // 清理走文档迭代器：只保留一部分来源时，其余来源的条目按主键删除。
+    final pruned = text.pruneSources({'material:1'}, field: 'source_key');
+    expect(pruned, 0); // message:2 已经在上一行按过滤条件删掉。
+    expect(text.docCount(), 1);
+
     final vector = ZvecBridge.createCollection(
       '${root.path}/vector',
       fields: const [
@@ -164,6 +169,10 @@ void main() {
     );
     expect(found, hasLength(2));
     expect(found.first.fields['source_key'], 'a');
+
+    // 向量 collection 也走同一条清理路径：只留 a，按主键删掉 b#0。
+    expect(vector.pruneSources({'a'}, field: 'source_key'), 1);
+    expect(vector.docCount(), 1);
   });
 }
 

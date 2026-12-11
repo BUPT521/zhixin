@@ -20,14 +20,15 @@
 2. 桥接层由 Flutter 的原生资产钩子 `app/hook/build.dart` 编译成代码资产，Dart 用 `@Native(assetId: 'package:zhixin/data/vector/zvec_bridge.dart')` 找到它；构建机需要 C++ 工具链（Windows 是 MSVC，Linux 是 clang 或 gcc，Android 是 NDK 的 clang）。源码按 UTF-8 保存，钩子按平台给编译器加 `/utf-8` 或 `-finput-charset=UTF-8`，避免 MSVC 按本地代码页读源文件时把中文注释的字节读成续行符。
 3. zvec 的原生库不进仓库、链接期不参与编译：`app/tool/fetch_zvec.dart` 按 `app/tool/zvec_sdk.json` 的版本与 SHA-256 下载发布包并解压，`zb_load` 在运行期解析全部用到的 C API 符号；版本低于 0.9.0 或缺符号时直接失败，并把函数指针表清空，不留半可用的状态。0.9.0 的 `zvec_c_api.dll` 与 `libzvec_c_api.so` 只依赖系统库，测试与 APK 都只需要这一个文件，同目录的 `zvec.dll` 等不必随包。C API 头文件逐字取自 v0.9.0 发布包，放在 `third_party/zvec/c_api.h`，附 Apache-2.0 许可原文。
 4. Android 打包新增两个 Gradle 任务：`fetchZvecSdk` 调用同一个脚本下载 `android-arm64` 的 SDK，`stageZvecNativeLibraries` 把 `libzvec_c_api.so` 放进 `jniLibs/arm64-v8a/`；CI 缓存 `~/.cache/zvec-sdk`，并在打包任务里安装 Flutter 默认版本的 NDK（28.2.13676358）。
-5. zvec 升级到 0.9.0。0.9.0 的关系表达式上限、查询参数默认值与 0.8.0 不同，但桥接层只使用“建表、按来源写入、按过滤条件删除、向量检索、两路全文融合、按主键取回、统计与收尾整理”这几条路径，行为对应用层不变；`pruneSources` 的分块上限继续保留，等改用迭代器之后再删。
+5. zvec 升级到 0.9.0。0.9.0 的关系表达式上限、查询参数默认值与 0.8.0 不同，但桥接层只使用“建表、按来源写入、按过滤条件删除、向量检索、两路全文融合、按主键取回、统计与收尾整理”这几条路径，行为对应用层不变。`pruneSources` 不再把来源键拼成 `not in (...)`：桥接层新增 `zb_collection_prune_sources`，用文档迭代器读一遍快照里的来源键、按主键分批删除，开销只与索引条数有关，不再受关系表达式的列表长度限制。
 6. 许可页按 zvec v0.9.0 的 NOTICE 重写（Apache-2.0、Unicode License V3、pyglass 的 MIT），不再依赖 Dart 包自动收集。
 
 ## 代价与边界
 
 - 桥接层与 C API 的接口由自己维护：zvec 0.9.x 的签名或枚举变化时要同步改 `c_api.h`、`zvec_bridge.cc` 与 Dart 绑定，升级流程比改一个版本号重；`zb_load` 的符号清单与 `zvec_check_version(0, 9, 0)` 是防止半可用状态的两道闸。
 - 构建链路多了一步 C++ 编译，`flutter test` 与 `flutter build` 都依赖本机 C++ 工具链；Windows 只有 MSVC 且安装不完整时，测试会在构建钩子阶段失败而不是在被跳过的用例里报错。CI 的 Ubuntu 任务与 Android 打包任务相应增加了编译器与 NDK 的依赖。
-- 查询结果经 JSON 从原生层取回：单次检索最多几百条命中，解析成本可以忽略；以后要用文档迭代器做全量清理时，应按二进制或分块接口返回，不要再走 JSON。
+- 清理走文档迭代器时每次会封存一个写入段，并读一遍全部来源键（2 万条约 0.2 秒，条数线性增长）；它在全量刷新收尾时执行，增量刷新不调用，所以不在热路径上。结果不经过 JSON，主键与来源键都在桥接层内部比较与删除。
+- 查询结果经 JSON 从原生层取回：单次检索最多几百条命中，解析成本可以忽略；以后要是有大批量结果返回，再换成二进制或分块接口。
 - iOS 打包还没接：`fetch_zvec.dart` 已支持 `ios` 目标，但把 XCFramework 放进 Runner 的 podspec 与签名流程未做；项目当前只出 Android 包，iOS 侧在此之前继续没有语义索引。
 - 用 0.8.0 建的旧索引在 0.9.0 下能否直接打开没有实测：打不开时 `open` 按结构损坏改名重建；能打开时旧索引继续可用，但全文排序沿用 0.8.0 写入时的短语位置与文档长度统计，直到用户在设置页重建索引；这属于排序细节，不影响命中与来源核对。
 - [向量检索基准](../向量检索基准.md) 里的数字是在 0.8.0 上测的，0.9.0 的过滤与查询性能、内存占用尚未在同一台真机上复测；`vector_index_contract_test.dart` 的契约断言对两者都成立，但 ADR-0022 决定第 3 条引用的耗时与磁盘占用需要按 0.9.0 复核一次。
