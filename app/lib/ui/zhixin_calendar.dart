@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -260,10 +259,10 @@ class _ZhixinDatePickerDialogState extends State<ZhixinDatePickerDialog> {
                 children: [
                   cancelZhixinButton(context),
                   SizedBox(width: theme.space.sm),
-                  forui.FButton(
-                    mainAxisSize: MainAxisSize.min,
+                  confirmZhixinButton(
+                    context,
+                    label: '确定',
                     onPress: () => Navigator.of(context).pop(_selected),
-                    child: const Text('确定'),
                   ),
                 ],
               ),

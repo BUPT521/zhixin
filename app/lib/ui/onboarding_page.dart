@@ -133,7 +133,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           action: '保存引导状态',
           kind: 'onboarding',
           kept: '这一页的选择还没有保存',
-          next: '可以再试一次',
+          next: retryNext,
         );
       });
     } finally {

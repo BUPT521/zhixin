@@ -213,11 +213,11 @@ class _PasswordConfirmationDialogState
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          variant: forui.FButtonVariant.destructive,
-          mainAxisSize: MainAxisSize.min,
+        confirmZhixinButton(
+          context,
+          label: widget.confirmLabel,
+          destructive: true,
           onPress: _submit,
-          child: Text(widget.confirmLabel),
         ),
       ],
     );

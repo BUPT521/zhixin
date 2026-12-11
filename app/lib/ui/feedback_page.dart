@@ -158,7 +158,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
           action: '提交反馈',
           kind: 'feedback_submit',
           kept: '已经填写的内容还在',
-          next: '可以再试一次',
+          next: retryNext,
         );
         _retryable = true;
       });

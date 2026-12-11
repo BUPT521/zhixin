@@ -500,7 +500,7 @@ class DiscussionController extends ChangeNotifier {
         action: '发送这条消息',
         kind: 'discussion_send',
         kept: saved ? '问题已经保存在这条讨论里' : '输入的文字和图片还在页面上',
-        next: saved ? '可以点下方「重试这次回答」' : '可以再试一次',
+        next: saved ? '可以点下方「重试这次回答」' : retryNext,
       );
       _failReply(
         context,
@@ -696,7 +696,7 @@ class DiscussionController extends ChangeNotifier {
           action: '结束这条讨论',
           kind: 'discussion_end',
           kept: '讨论仍是进行中',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }

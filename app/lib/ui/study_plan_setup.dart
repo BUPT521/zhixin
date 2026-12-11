@@ -60,7 +60,7 @@ Future<void> showStudyPlanSetup(
       action: '创建学习计划',
       kind: 'study_plan_create',
       kept: '没有写入计划',
-      next: '可以再试一次',
+      next: retryNext,
     );
     showToast(context, message);
   }
@@ -270,7 +270,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
           action: '生成学习顺序',
           kind: 'study_plan_generate',
           kept: '计划与已有步骤没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         );
       });
     } finally {
@@ -427,8 +427,9 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
+        confirmZhixinButton(
+          context,
+          label: '保存计划',
           onPress: canSave
               ? () => Navigator.of(context).pop(
                   _PlanSetupResult(
@@ -438,7 +439,6 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
                   ),
                 )
               : null,
-          child: const Text('保存计划'),
         ),
       ],
     );

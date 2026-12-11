@@ -36,7 +36,7 @@ Future<void> undoCommitWithFeedback(
       action: '撤销这次操作',
       kind: 'undo',
       kept: '原来的内容保持不变',
-      next: '可以再试一次',
+      next: retryNext,
     );
     showToast(context, message);
   }

@@ -103,7 +103,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
         action: '打开文件选择器',
         kind: 'document_pick',
         kept: '这次提问没有变动',
-        next: '可以再试一次',
+        next: retryNext,
       ),
     );
     return null;

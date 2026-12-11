@@ -413,7 +413,7 @@ class _LearningPageState extends State<LearningPage> {
           action: '获取帮助',
           kind: 'learning_help',
           kept: '题目与草稿已经保存',
-          next: '可以再试一次',
+          next: retryNext,
         );
       });
     } finally {
@@ -584,7 +584,7 @@ class _LearningPageState extends State<LearningPage> {
           action: '记录这次作答',
           kind: 'learning_submit',
           kept: '答案还留在页面上',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -1270,7 +1270,7 @@ class _LearningPageState extends State<LearningPage> {
           action: '获取模型判断',
           kind: 'learning_assess',
           kept: '这次作答与已有判断没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {

@@ -54,6 +54,25 @@ forui.FButton cancelZhixinButton(BuildContext context, {String label = '取消'}
       child: Text(label),
     );
 
+/// 对话框里的确认按钮：主按钮，排在取消之后，点了返回真值。
+///
+/// [onPress] 为空时直接关闭并返回 `true`，只需确认一次的对话框用它；需要先
+/// 校验再提交的对话框传自己的回调，由回调决定什么时候关闭。[destructive]
+/// 为真时改用破坏性样式，与 [confirmZhixin] 的判断一致。
+forui.FButton confirmZhixinButton(
+  BuildContext context, {
+  required String label,
+  VoidCallback? onPress,
+  bool destructive = false,
+}) => forui.FButton(
+  variant: destructive
+      ? forui.FButtonVariant.destructive
+      : forui.FButtonVariant.primary,
+  mainAxisSize: MainAxisSize.min,
+  onPress: onPress ?? () => Navigator.of(context).pop(true),
+  child: Text(label),
+);
+
 /// 只需一句标题、一段正文与几个动作的对话框。
 ///
 /// 页面里大部分确认框都按 [ZhixinDialogLayout] 排，调用方只写标题、正文与
@@ -123,19 +142,12 @@ Future<bool> confirmZhixin({
     content: content,
     cancelLabel: '取消',
     actions: [
-      if (destructive)
-        forui.FButton(
-          variant: forui.FButtonVariant.destructive,
-          mainAxisSize: MainAxisSize.min,
-          onPress: () => Navigator.of(context).pop(true),
-          child: Text(confirmLabel),
-        )
-      else
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: () => Navigator.of(context).pop(true),
-          child: Text(confirmLabel),
-        ),
+      confirmZhixinButton(
+        context,
+        label: confirmLabel,
+        destructive: destructive,
+        onPress: () => Navigator.of(context).pop(true),
+      ),
     ],
   );
   return result ?? false;

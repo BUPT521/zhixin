@@ -115,7 +115,7 @@ class RecordActions {
           action: '清空这条记录',
           kind: 'records_clear',
           kept: '这条记录还在',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
       return false;

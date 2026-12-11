@@ -154,7 +154,7 @@ Future<void> dismissMemoryCard({
     actionText: '收起这条记忆',
     kind: '${scope}_memory_dismiss',
     kept: '记忆卡片还在页面上',
-    next: '可以再试一次',
+    next: retryNext,
     showNotice: showNotice,
     toast: null,
   );
@@ -184,7 +184,7 @@ Future<void> undoMemoryCard({
         action: '撤销这条记忆',
         kind: '${scope}_memory_undo',
         kept: '这条记忆仍在页面上',
-        next: '可以再试一次',
+        next: retryNext,
       ),
     );
   }

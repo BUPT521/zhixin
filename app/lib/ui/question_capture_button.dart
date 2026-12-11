@@ -67,7 +67,7 @@ Future<void> captureQuestion(
       action: '保存这道题',
       kind: 'question_capture',
       kept: '还没有写入题目',
-      next: '可以再试一次',
+      next: retryNext,
     );
     showToast(context, message);
   }
@@ -260,11 +260,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存'),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }

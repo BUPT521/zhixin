@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../domain/models/server_models.dart' show ServerProblem;
 import 'account_service.dart';
+import 'failure_notice.dart';
 import 'sync_service.dart';
 
 /// 账号页上互斥的一次用户操作。
@@ -90,7 +91,7 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
     action: '退出登录',
     kind: 'account_logout',
     kept: '登录状态没有改动',
-    next: '可以再试一次',
+    next: retryNext,
   ),
   AccountAction.clearAllData => const AccountActionCopy(
     action: '清除全部数据',

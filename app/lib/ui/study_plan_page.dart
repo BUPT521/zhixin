@@ -165,7 +165,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           action: '打开学习步骤',
           kind: 'study_plan_open_step',
           kept: '计划没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -187,7 +187,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           action: '记录学习步骤',
           kind: 'study_plan_step_status',
           kept: '步骤状态没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }
@@ -209,7 +209,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           action: '打开临时问题',
           kind: 'study_plan_temporary',
           kept: '计划没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }
@@ -248,7 +248,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           action: '修改学习计划状态',
           kind: 'study_plan_status',
           kept: '计划状态没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }

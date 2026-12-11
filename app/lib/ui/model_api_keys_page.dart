@@ -412,11 +412,7 @@ class _IssueKeyDialogState extends State<_IssueKeyDialog> {
     ),
     actions: [
       cancelZhixinButton(context),
-      forui.FButton(
-        mainAxisSize: MainAxisSize.min,
-        onPress: _submit,
-        child: const Text('确认申请'),
-      ),
+      confirmZhixinButton(context, label: '确认申请', onPress: _submit),
     ],
   );
 }

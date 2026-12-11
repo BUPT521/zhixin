@@ -251,11 +251,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _submit,
-          child: const Text('保存'),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _submit),
       ],
     );
   }

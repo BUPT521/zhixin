@@ -489,7 +489,7 @@ class _AccountPageState extends State<AccountPage> {
           action: '保存自动同步设置',
           kind: 'account_autosync',
           kept: '自动同步保持原样',
-          next: '可以再试一次',
+          next: retryNext,
         ),
         failed: true,
       );

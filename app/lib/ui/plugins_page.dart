@@ -104,7 +104,7 @@ class _PluginsPageState extends State<PluginsPage>
           action: '保存插件开关',
           kind: 'plugins_toggle',
           kept: '原来的启停状态没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         );
       });
     } finally {

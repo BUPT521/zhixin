@@ -343,7 +343,7 @@ class _SettingsPageState extends State<SettingsPage> {
           action: '清空全部记录',
           kind: 'settings_reset',
           kept: '本机数据没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
         failed: true,
       );

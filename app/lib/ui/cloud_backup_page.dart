@@ -281,7 +281,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '删除云端备份',
           kind: 'cloud_backup_delete',
           kept: '云端备份还在',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {

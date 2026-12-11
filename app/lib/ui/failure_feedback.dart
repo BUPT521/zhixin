@@ -5,6 +5,11 @@ import '../application/failure_notice.dart';
 import '../domain/models/result.dart';
 import 'zhixin_toast.dart';
 
+// 失败之后“可以再试一次”的那一句只从 application/failure_notice.dart 取；
+// 页面已经通过这里的 [describeFailure] 用上它，再转出一次，调用方不必多导
+// 一个 application 层的文件。
+export '../application/failure_notice.dart' show retryNext;
+
 /// 把一次本地失败写进本机诊断记录，并返回界面上的说明。
 ///
 /// 页面只显示返回值；异常类型、消息与调用栈留在诊断记录里，排障时再看。调用

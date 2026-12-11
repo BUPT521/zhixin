@@ -213,11 +213,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存'),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }

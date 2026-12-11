@@ -214,7 +214,7 @@ class _PersonaPageState extends State<PersonaPage>
           action: action,
           kind: kind,
           kept: kept,
-          next: '可以再试一次',
+          next: retryNext,
         );
       });
       return false;

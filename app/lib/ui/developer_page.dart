@@ -242,7 +242,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           action: '保存模型配置',
           kind: 'settings_model_save',
           kept: '原来的配置没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
         failed: true,
       );
@@ -323,7 +323,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           action: '恢复默认模型配置',
           kind: 'settings_model_clear',
           kept: '原来的配置没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
         failed: true,
       );
@@ -370,7 +370,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           action: '关闭开发者模式',
           kind: 'developer_disable',
           kept: '开发者模式仍然打开',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }

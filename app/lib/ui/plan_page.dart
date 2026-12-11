@@ -217,7 +217,7 @@ class _PlanPageState extends State<PlanPage> with TabAwareState<PlanPage> {
         action: '读取事项详情',
         kind: 'plan_item_detail_read',
         kept: '安排与学习记录没有改动',
-        next: '可以再试一次',
+        next: retryNext,
       );
       setState(() => _openFailure = message);
       return;

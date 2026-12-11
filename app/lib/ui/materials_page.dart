@@ -285,7 +285,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
         action: '从这一页开始讨论',
         kind: 'material_start_discussion',
         kept: '材料与记录没有改动',
-        next: '可以再试一次',
+        next: retryNext,
       );
       showToast(context, message);
     }
@@ -323,7 +323,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
         action: '保存这一页的更正',
         kind: 'material_page_correct',
         kept: '原文仍是修改前的内容',
-        next: '可以再试一次',
+        next: retryNext,
       );
       showToast(context, message);
     }
@@ -425,7 +425,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
         action: '读取目标列表',
         kind: 'material_goals_read',
         kept: '材料的归属没有改动',
-        next: '可以再试一次',
+        next: retryNext,
       );
       showToast(context, message);
       return;
@@ -459,7 +459,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage> {
         action: '调整这份材料的归属',
         kind: 'material_set_goal',
         kept: '材料的归属仍是修改前的目标',
-        next: '可以再试一次',
+        next: retryNext,
       );
       showToast(context, message);
     }
@@ -905,11 +905,7 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存更正'),
-        ),
+        confirmZhixinButton(context, label: '保存更正', onPress: _save),
       ],
     );
   }

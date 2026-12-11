@@ -55,7 +55,7 @@ class DiscussionCardActions {
           action: '打开作答',
           kind: 'discussion_start_answer',
           kept: '讨论与作答记录没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -98,7 +98,7 @@ class DiscussionCardActions {
           action: '保存这条学习事项',
           kind: 'discussion_accept_step',
           kept: '建议还在讨论里',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }
@@ -127,7 +127,7 @@ class DiscussionCardActions {
           action: '收起这条建议',
           kind: 'discussion_dismiss_step',
           kept: '建议还在讨论里',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }

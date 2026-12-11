@@ -41,7 +41,7 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
       action: '读取这份材料的页码',
       kind: 'material_pages_read',
       kept: '材料没有改动',
-      next: '可以再试一次',
+      next: retryNext,
     );
     showToast(context, message);
     return;
@@ -75,7 +75,7 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
       action: '保存这一页',
       kind: 'material_page_save',
       kept: '已有页面没有改动',
-      next: '可以再试一次',
+      next: retryNext,
     );
     showToast(context, message);
   }
@@ -165,7 +165,7 @@ class MaterialListState extends State<MaterialList> {
         action: '读取目标列表',
         kind: 'materials_goals',
         kept: '材料没有改动',
-        next: '可以再试一次',
+        next: retryNext,
       );
       showToast(context, message);
       return null;
@@ -331,7 +331,7 @@ class MaterialListState extends State<MaterialList> {
           action: '读取目标列表',
           kind: 'materials_goals',
           kept: '材料的归属没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
       return;
@@ -368,7 +368,7 @@ class MaterialListState extends State<MaterialList> {
           action: '调整这份材料的归属',
           kind: 'material_set_goal',
           kept: '材料的归属没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }
@@ -696,11 +696,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存'),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }
@@ -817,11 +813,7 @@ class _PageDialogState extends State<_PageDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存'),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }

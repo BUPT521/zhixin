@@ -50,7 +50,7 @@ Future<bool> addMemory(
         action: '保存这条记忆',
         kind: 'memory_add',
         kept: '记忆没有写入',
-        next: '可以再试一次',
+        next: retryNext,
       ),
     );
     return false;
@@ -94,7 +94,7 @@ Future<bool> editMemory(
         action: '修改这条记忆',
         kind: 'memory_edit',
         kept: '记忆仍是修改前的内容',
-        next: '可以再试一次',
+        next: retryNext,
       ),
     );
     return false;
@@ -140,7 +140,7 @@ Future<bool> restoreMemory(
         action: '恢复这条记忆',
         kind: 'memory_restore',
         kept: '这条记忆仍是过期的状态',
-        next: '可以再试一次',
+        next: retryNext,
       ),
     );
     return false;
@@ -180,7 +180,7 @@ Future<bool> deleteMemory(
         action: '删除这条记忆',
         kind: 'memory_delete',
         kept: '这条记忆还在',
-        next: '可以再试一次',
+        next: retryNext,
       ),
     );
     return false;

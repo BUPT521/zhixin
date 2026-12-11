@@ -124,11 +124,7 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存材料'),
-        ),
+        confirmZhixinButton(context, label: '保存材料', onPress: _save),
       ],
     );
   }

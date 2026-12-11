@@ -50,7 +50,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '保留本机修改',
           kind: 'data_version_keep_local',
           kept: '本机数据没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -77,7 +77,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '忽略同步覆盖',
           kind: 'data_version_dismiss_conflict',
           kept: '本机数据没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -108,7 +108,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '保存命名版本',
           kind: 'data_version_name',
           kept: '提交历史没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -135,7 +135,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '查看提交明细',
           kind: 'data_version_details',
           kept: '提交历史没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     }
@@ -190,7 +190,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '比较当前版本',
           kind: 'data_version_compare',
           kept: '当前数据没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
       return;
@@ -294,7 +294,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: label,
           kind: undoDepth.isOdd ? 'data_version_redo' : 'data_version_undo',
           kept: '原来的内容保持不变',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -380,7 +380,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '检查数据完整性',
           kind: 'data_version_integrity_check',
           kept: '本机数据没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -596,7 +596,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '读取恢复点',
           kind: 'data_version_restore_point_read',
           kept: '恢复点文件没有改动',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
       return;
@@ -632,7 +632,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '删除恢复点',
           kind: 'data_version_restore_point_delete',
           kept: '恢复点还在',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -787,7 +787,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '删除命名版本',
           kind: 'data_version_name_delete',
           kept: '命名版本还在',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -825,7 +825,7 @@ extension _DataVersionActions on _DataVersionPageState {
           action: '清理本机历史',
           kind: 'data_version_clear_history',
           kept: '当前数据保留',
-          next: '可以再试一次',
+          next: retryNext,
         ),
       );
     } finally {
@@ -895,11 +895,7 @@ class _NameVersionDialogState extends State<_NameVersionDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        forui.FButton(
-          mainAxisSize: MainAxisSize.min,
-          onPress: _save,
-          child: const Text('保存'),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }

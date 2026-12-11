@@ -52,7 +52,7 @@ Future<void> openPlanItem(BuildContext context, PlanItem item) async {
       action: '打开学习内容',
       kind: 'plan_item_open',
       kept: '事项与学习记录没有改动',
-      next: '可以再试一次',
+      next: retryNext,
     );
     showToast(context, message);
   }
