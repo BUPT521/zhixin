@@ -326,6 +326,39 @@ func orphansBefore(t *testing.T, store *MemoryStore, userID string, before time.
 	return hashes
 }
 
+// TestRegisterSnapshotIgnoresAssetManifestBehindHead 守住引用集合只按当前位置的
+// 投影整组替换：登记位置落后于 head 时，清单来自那份旧投影，另一台设备在那之后
+// 推的附件不在清单里，照单替换会把它们标成待回收（宽限期过后删除），而引用它们的
+// 提交仍在序列里。位置等于 head 时同一份清单照常生效。
+func TestRegisterSnapshotIgnoresAssetManifestBehindHead(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newSnapshotStore()
+	atts := fakeAttachments{snapshotSHA: 4096}
+	svc := NewService(store, snapshotTestSchema, nil).SetAttachments(atts)
+	if _, err := svc.Push(ctx, "u1", 0, []Commit{testCommit("r1", snapshotTestSchema), testCommit("r2", snapshotTestSchema)}, DeviceRoster{}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	hashes := []string{strings.Repeat("e", 64)}
+	// head 为 2，登记位置 1 的快照：清单不替换引用集合。
+	if _, err := svc.RegisterSnapshot(ctx, "u1", api.SnapshotRegistration{
+		Seq: 1, Sha256: snapshotSHA, Digest: snapshotDigest, AssetHashes: &hashes,
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if store.logs["u1"].hasAssetRefs {
+		t.Fatal("落后于 head 的清单不应替换引用集合")
+	}
+	// 位置等于 head 时同一份清单照常生效。
+	if _, err := svc.RegisterSnapshot(ctx, "u1", api.SnapshotRegistration{
+		Seq: 2, Sha256: snapshotSHA, Digest: snapshotDigest, AssetHashes: &hashes,
+	}); err != nil {
+		t.Fatalf("register at head: %v", err)
+	}
+	if !store.logs["u1"].hasAssetRefs || !store.logs["u1"].assetRefs[hashes[0]] {
+		t.Fatal("位置等于 head 时清单应替换引用集合")
+	}
+}
+
 // TestRegisterSnapshotRecordsOrphans 守住让位登记：新指针的哈希与旧指针不同时
 // 旧哈希进入待回收表；同一哈希重复让位保留最早的时间；新指针重新使用一个待
 // 回收的哈希时删掉那一行（ADR-0047 第 1 条）。

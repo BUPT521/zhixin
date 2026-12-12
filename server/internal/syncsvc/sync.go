@@ -599,7 +599,11 @@ func (m *MemoryStore) RegisterSnapshot(_ context.Context, userID string, snap Sn
 	stored := snap
 	stored.AssetHashes = nil
 	l.snapshot = &stored
-	if snap.AssetHashes != nil {
+	// 引用集合只按“当前位置”的投影整组替换：登记位置落后于 head 时，清单来自那份
+	// 旧投影，另一台设备在那之后推的附件不在清单里，照单替换会把它们标成待回收，
+	// 而引用它们的提交仍在序列里。与 SyncAssets 的 seq == head 口径一致，落后的
+	// 清单只忽略，指针照常登记（ADR-0047、Z11）。
+	if snap.AssetHashes != nil && snap.Seq == head {
 		l.setAssetRefsLocked(snap.AssetHashes)
 		if m.blobTracker != nil {
 			m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now.UTC())
