@@ -78,6 +78,16 @@ final class ZbFieldSpec extends Struct {
   external Pointer<Utf8> tokenizer;
   @Int32()
   external int nullable;
+  external Pointer<Utf8> ftsFilters;
+  external Pointer<Utf8> ftsParams;
+}
+
+/// 集合级选项；与 `zb_collection_options` 对应，字段为负值时表示不设置。
+final class ZbCollectionOptions extends Struct {
+  @Int32()
+  external int enableMmap;
+  @Int64()
+  external int maxBufferSize;
 }
 
 final class ZbSchema extends Struct {
@@ -141,20 +151,32 @@ external int _zbShutdown();
 external Pointer<Utf8> _zbLastError();
 
 @Native<
-  Int32 Function(Pointer<Utf8>, Pointer<ZbSchema>, Pointer<Pointer<NativeType>>)
+  Int32 Function(
+    Pointer<Utf8>,
+    Pointer<ZbSchema>,
+    Pointer<ZbCollectionOptions>,
+    Pointer<Pointer<NativeType>>,
+  )
 >(symbol: 'zb_collection_create', assetId: _assetId)
 external int _zbCollectionCreate(
   Pointer<Utf8> path,
   Pointer<ZbSchema> schema,
+  Pointer<ZbCollectionOptions> options,
   Pointer<Pointer<NativeType>> outIndex,
 );
 
 @Native<
-  Int32 Function(Pointer<Utf8>, Pointer<ZbSchema>, Pointer<Pointer<NativeType>>)
+  Int32 Function(
+    Pointer<Utf8>,
+    Pointer<ZbSchema>,
+    Pointer<ZbCollectionOptions>,
+    Pointer<Pointer<NativeType>>,
+  )
 >(symbol: 'zb_collection_open', assetId: _assetId)
 external int _zbCollectionOpen(
   Pointer<Utf8> path,
   Pointer<ZbSchema> expected,
+  Pointer<ZbCollectionOptions> options,
   Pointer<Pointer<NativeType>> outIndex,
 );
 
@@ -217,6 +239,7 @@ external int _zbCollectionDeleteByFilter(
     Pointer<Pointer<Utf8>>,
     Size,
     Pointer<Uint64>,
+    Pointer<Pointer<Utf8>>,
   )
 >(symbol: 'zb_collection_delete_docs', assetId: _assetId)
 external int _zbCollectionDeleteDocs(
@@ -224,6 +247,7 @@ external int _zbCollectionDeleteDocs(
   Pointer<Pointer<Utf8>> keys,
   int keyCount,
   Pointer<Uint64> outDeleted,
+  Pointer<Pointer<Utf8>> outErrorMessages,
 );
 
 @Native<
@@ -484,6 +508,7 @@ class ZvecBridge {
     String path, {
     required List<ZvecFieldSpec> fields,
     String collectionName = 'zhixin_vector_index',
+    ZvecCollectionOptions? options,
   }) {
     load();
     return using((Arena arena) {
@@ -492,6 +517,7 @@ class ZvecBridge {
       final status = _zbCollectionCreate(
         path.toNativeUtf8(allocator: arena),
         schema,
+        _fillOptions(arena, options),
         outIndex,
       );
       if (status != ZvecBridgeStatus.ok) _throw(status, '创建向量索引');
@@ -507,6 +533,7 @@ class ZvecBridge {
     String path, {
     List<ZvecFieldSpec>? expectedFields,
     String collectionName = 'zhixin_vector_index',
+    ZvecCollectionOptions? options,
   }) {
     load();
     return using((Arena arena) {
@@ -517,11 +544,27 @@ class ZvecBridge {
       final status = _zbCollectionOpen(
         path.toNativeUtf8(allocator: arena),
         schema,
+        _fillOptions(arena, options),
         outIndex,
       );
       if (status != ZvecBridgeStatus.ok) _throw(status, '打开向量索引');
       return ZvecCollection._(outIndex.value);
     });
+  }
+
+  /// 把集合选项装进 `zb_collection_options`；没有给选项时传空指针用引擎默认值。
+  static Pointer<ZbCollectionOptions> _fillOptions(
+    Arena arena,
+    ZvecCollectionOptions? options,
+  ) {
+    if (options == null) return nullptr;
+    final native = arena<ZbCollectionOptions>();
+    native.ref
+      ..enableMmap = options.enableMmap == null
+          ? -1
+          : (options.enableMmap! ? 1 : 0)
+      ..maxBufferSize = options.maxBufferSize ?? 0;
+    return native;
   }
 
   /// 把字段定义装进 `zb_schema`；创建与打开校验共用同一份装填逻辑。
@@ -544,7 +587,13 @@ class ZvecBridge {
         ..tokenizer = field.tokenizer == null
             ? nullptr
             : field.tokenizer!.toNativeUtf8(allocator: arena)
-        ..nullable = field.nullable ? 1 : 0;
+        ..nullable = field.nullable ? 1 : 0
+        ..ftsFilters = field.ftsFilters == null
+            ? nullptr
+            : field.ftsFilters!.toNativeUtf8(allocator: arena)
+        ..ftsParams = field.ftsParams == null
+            ? nullptr
+            : field.ftsParams!.toNativeUtf8(allocator: arena);
     }
     schema.ref
       ..collectionName = collectionName.toNativeUtf8(allocator: arena)
@@ -564,6 +613,8 @@ class ZvecFieldSpec {
     this.metric = ZvecBridgeMetric.cosine,
     this.tokenizer,
     this.nullable = false,
+    this.ftsFilters,
+    this.ftsParams,
   });
 
   final String name;
@@ -573,6 +624,25 @@ class ZvecFieldSpec {
   final int metric;
   final String? tokenizer;
   final bool nullable;
+
+  /// FTS 词元过滤器，逗号分隔，例如 `lowercase,ascii_folding`；为空时用引擎默认
+  /// 管道。只对 FTS 字段生效。
+  final String? ftsFilters;
+
+  /// FTS 分词参数，JSON 对象串，例如 `{"cut_mode":"search"}`；为空时用引擎默认。
+  /// 只对 FTS 字段生效。
+  final String? ftsParams;
+}
+
+/// 集合级选项；与 `zvec_bridge.h` 的 `zb_collection_options` 对应。
+///
+/// 为空表示不设置，沿用引擎默认值：[enableMmap] 打开内存映射，大索引不必整体读进
+/// 内存；[maxBufferSize] 是写入缓冲上限的字节数，低内存机型可以调小。
+class ZvecCollectionOptions {
+  const ZvecCollectionOptions({this.enableMmap, this.maxBufferSize});
+
+  final bool? enableMmap;
+  final int? maxBufferSize;
 }
 
 /// 一个字段值；写入时按类型取其中一个成员。
@@ -725,11 +795,24 @@ class ZvecCollection {
         errorMessages,
       );
       final messages = errorMessages.value;
-      if (messages != nullptr) _zbStringFree(messages);
+      String? detail;
+      if (messages != nullptr) {
+        detail = messages.toDartString();
+        _zbStringFree(messages);
+      }
       if (status != ZvecBridgeStatus.ok) {
         ZvecBridge._throw(status, '写入向量索引');
       }
-      return errorCount.value;
+      final failed = errorCount.value;
+      if (failed > 0) {
+        // 部分文档没写进去时异常带上失败条数与引擎给出的首条原因，便于区分
+        // 维度不一致、磁盘满或编码异常。
+        throw ZvecBridgeException(
+          ZvecBridgeStatus.error,
+          '写入向量索引：$failed 条未写入${detail == null || detail.isEmpty ? '' : '；$detail'}',
+        );
+      }
+      return failed;
     });
   }
 
@@ -749,7 +832,8 @@ class ZvecCollection {
   /// 按主键批量删除，返回实际删除条数；桥接层按批切分，调用方不必自己分组。
   ///
   /// 删除缩减来源多出来的片段时用它：主键是明确的，不必拼过滤表达式，也不经过
-  /// 表达式解析；不存在的主键不计入删除条数。
+  /// 表达式解析；不存在的主键不计入删除条数。部分主键删不掉时抛异常并带上首条
+  /// 失败的原因，不再只把失败条数吞掉。
   int deleteDocs(List<String> keys) {
     _ensureOpen();
     if (keys.isEmpty) return 0;
@@ -759,14 +843,25 @@ class ZvecCollection {
         (nativeKeys + i).value = keys[i].toNativeUtf8(allocator: arena);
       }
       final outDeleted = arena<Uint64>();
+      final outMessages = arena<Pointer<Utf8>>();
       final status = _zbCollectionDeleteDocs(
         _handle,
         nativeKeys,
         keys.length,
         outDeleted,
+        outMessages,
       );
+      String? detail;
+      final messages = outMessages.value;
+      if (messages != nullptr) {
+        detail = messages.toDartString();
+        _zbStringFree(messages);
+      }
       if (status != ZvecBridgeStatus.ok) {
         ZvecBridge._throw(status, '按主键删除索引条目');
+      }
+      if (detail != null && detail.isNotEmpty) {
+        throw ZvecBridgeException(ZvecBridgeStatus.error, '按主键删除索引条目：$detail');
       }
       return outDeleted.value;
     });

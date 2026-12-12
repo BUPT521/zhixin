@@ -50,6 +50,22 @@ class ZvecVectorIndex implements VectorIndex {
   /// 一次写入的向量条数超过这个值时，刷新结束执行一次 `optimize` 合并段。
   static const int _optimizeThreshold = 200;
 
+  /// 集合选项：打开内存映射，写入缓冲按 256 MiB 给。
+  ///
+  /// 二十万条 1024 维的索引近 800 MB，映射读取让冷启动不必整体读进内存；
+  /// 写入缓冲按窗口批量写入的规模给足即可，不必随索引总额涨。两个值都只对
+  /// 打开或新建 collection 生效，索引类型与内存上限的结论见 ADR-0022。
+  static const ZvecCollectionOptions _collectionOptions = ZvecCollectionOptions(
+    enableMmap: true,
+    maxBufferSize: 256 * 1024 * 1024,
+  );
+
+  /// 全文索引的词元过滤器：小写折叠与 ASCII 折叠。
+  ///
+  /// 中英混排与大小写混写的术语（`HTTP`、`Http`）按同一词元命中；分词参数交给
+  /// 引擎默认的 jieba `search` 模式。
+  static const String _ftsFilters = 'lowercase,ascii_folding';
+
   /// 来源键允许的字符；来源键会直接拼进过滤表达式。
   static final RegExp _safeKey = RegExp(r'^[A-Za-z0-9:_-]+$');
 
@@ -69,6 +85,12 @@ class ZvecVectorIndex implements VectorIndex {
   ZvecCollection _collection;
   _IndexState _state;
   bool _closed = false;
+
+  /// 上一次刷盘之后是否还有写入或删除没有落盘。
+  ///
+  /// 收尾时用它兜底：即使调用方报的写入条数为零，只要这个句柄真的改过索引就
+  /// 刷一次盘；什么都没改过才省掉这次 flush。
+  bool _pendingWrites = false;
 
   /// 打开索引；目录不存在时新建，打不开时按占用或损坏分别处理。
   ///
@@ -134,7 +156,6 @@ class ZvecVectorIndex implements VectorIndex {
     );
     if (!stateFile.existsSync()) index._writeState();
     index._cleanupSiblings(shortHash);
-    index._deleteLegacyDatabase();
     if (rebuiltReason.isNotEmpty) onRebuild?.call(rebuiltReason);
     return index;
   }
@@ -211,6 +232,7 @@ class ZvecVectorIndex implements VectorIndex {
           type: ZvecBridgeFieldType.string,
           indexKind: ZvecBridgeIndexKind.fts,
           tokenizer: 'jieba',
+          ftsFilters: _ftsFilters,
         )
       else
         const ZvecFieldSpec(
@@ -236,7 +258,11 @@ class ZvecVectorIndex implements VectorIndex {
     EmbeddingModelSpec spec,
   ) {
     try {
-      return ZvecBridge.createCollection(path, fields: _fieldSpecs(spec));
+      return ZvecBridge.createCollection(
+        path,
+        fields: _fieldSpecs(spec),
+        options: _collectionOptions,
+      );
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('无法创建向量索引：${error.message}');
     }
@@ -250,6 +276,7 @@ class ZvecVectorIndex implements VectorIndex {
         return ZvecBridge.openCollection(
           path,
           expectedFields: _fieldSpecs(spec),
+          options: _collectionOptions,
         );
       } on ZvecBridgeException catch (error) {
         // 不是“被占用”的错误交给调用方按结构损坏处理：它会改名重建。
@@ -346,23 +373,6 @@ class ZvecVectorIndex implements VectorIndex {
     }
   }
 
-  /// 过渡期的旧 SQLite 索引文件不再使用，打开新引擎时删除。
-  void _deleteLegacyDatabase() {
-    final parent = p.dirname(rootPath);
-    for (final name in const [
-      'vector_index.db',
-      'vector_index.db-wal',
-      'vector_index.db-shm',
-    ]) {
-      try {
-        final file = File(p.join(parent, name));
-        if (file.existsSync()) file.deleteSync();
-      } on FileSystemException {
-        // 删不掉的留着，不影响当前索引。
-      }
-    }
-  }
-
   static _IndexState? _readState(File file, EmbeddingModelSpec spec) {
     final text = AtomicFile(file.path).readTextSync();
     if (text == null) return null;
@@ -423,12 +433,20 @@ class ZvecVectorIndex implements VectorIndex {
         throw VectorStoreFailure('读取索引来源失败：${error.message}');
       }
       for (final hit in hits) {
+        // 主键是唯一可靠的来源键来源：来源键已由 `_safeKey` 限制不含 `#`，
+        // 因此 `'$sourceKey#0'` 只有一种切法。主键不合形状说明索引已经损坏，
+        // 不能静默跳过：跳过的来源会被当成“没写过”，下一轮重复嵌入却永远写
+        // 不进去，这里按结构损坏报出去，由刷新流程整份重建。
         final pk = hit.pk;
-        if (pk == null || !pk.endsWith('#0')) continue;
+        if (pk == null || !pk.endsWith('#0')) {
+          throw VectorStoreFailure('索引来源的主键形状不正确：${pk ?? '空'}');
+        }
         final key = pk.substring(0, pk.length - 2);
         final version = hit.fields['source_version'];
         final chunks = hit.fields['chunk_count'];
-        if (version is! String || chunks is! int) continue;
+        if (version is! String || chunks is! int) {
+          throw VectorStoreFailure('索引来源字段缺失或类型不对：$pk');
+        }
         result[key] = IndexedSource(sourceVersion: version, chunks: chunks);
       }
     }
@@ -475,13 +493,15 @@ class ZvecVectorIndex implements VectorIndex {
       ..builtAt = builtAt
       ..sourceCount = '$sourceCount';
     _writeState();
-    // 写入与删除都是零时没有任何段被改动，只更新状态文件；否则刷盘，并在
-    // “写入 + 删除”超过阈值时合并段。删除也会产生删除标记与碎段，清理过期
-    // 来源之后即使写得少也要合并。
+    // 写入与删除都是零时没有段被改动，通常只更新状态文件；但只要这个句柄自
+    // 上一次刷盘之后真的写过或删过，就照常刷盘。判断依据是本实现自己记下的
+    // 脏标记，不依赖调用方传进来的条数：以后新增不经这里统计的写入路径，也
+    // 不会因为提前返回而漏掉落盘。
     final changed = writtenEntries + removedEntries;
-    if (changed <= 0) return;
+    if (changed <= 0 && !_pendingWrites) return;
     try {
       _collection.flush();
+      _pendingWrites = false;
       if (changed > _optimizeThreshold) _collection.optimize();
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('收尾整理向量索引失败：${error.message}');
@@ -555,7 +575,18 @@ class ZvecVectorIndex implements VectorIndex {
     final tails = <ZvecDocument>[];
     final commits = <ZvecDocument>[];
     final deleteKeys = <String>[];
-    for (final write in writes) {
+    // 单位化按批次做：调用方已经算好时直接复用缓冲；没算好就在这里补一次，
+    // 批量接口不依赖“调用方一定已经单位化”这个约定。
+    final vectorsByWrite = <int, List<Float32List>>{};
+    for (var w = 0; w < writes.length; w++) {
+      final vectors = writes[w].vectors;
+      if (textOnly || vectors.isEmpty) continue;
+      vectorsByWrite[w] = writes[w].normalized
+          ? vectors
+          : [for (final vector in vectors) normalizeVectorF32(vector)];
+    }
+    for (var w = 0; w < writes.length; w++) {
+      final write = writes[w];
       final locator = write.locator;
       final sourceKey = locator.sourceKey;
       _validateKey(sourceKey);
@@ -563,6 +594,7 @@ class ZvecVectorIndex implements VectorIndex {
       if (!textOnly && write.hashes.length != write.vectors.length) {
         throw ArgumentError('片段数与向量数不一致');
       }
+      final vectors = vectorsByWrite[w];
       for (var index = 1; index < count; index++) {
         tails.add(
           _makeDoc(
@@ -573,7 +605,7 @@ class ZvecVectorIndex implements VectorIndex {
             content: textOnly ? write.chunks[index] : null,
             textHash: textOnly ? null : write.hashes[index],
             createdAt: write.createdAt,
-            vector: textOnly ? null : write.vectors[index],
+            vector: textOnly ? null : vectors![index],
           ),
         );
       }
@@ -592,7 +624,7 @@ class ZvecVectorIndex implements VectorIndex {
             content: textOnly ? write.chunks[0] : null,
             textHash: textOnly ? null : write.hashes[0],
             createdAt: write.createdAt,
-            vector: textOnly ? null : write.vectors[0],
+            vector: textOnly ? null : vectors![0],
           ),
         );
       }
@@ -675,22 +707,26 @@ class ZvecVectorIndex implements VectorIndex {
   int _deleteDocs(List<String> keys) {
     if (keys.isEmpty) return 0;
     try {
-      return _collection.deleteDocs(keys);
+      final deleted = _collection.deleteDocs(keys);
+      if (deleted > 0) _pendingWrites = true;
+      return deleted;
     } on ZvecBridgeException catch (error) {
+      // 部分删除失败时抛出的异常带首条原因；已经删掉的部分同样算改动。
+      _pendingWrites = true;
       throw VectorStoreFailure('按主键清理向量索引失败：${error.message}');
     }
   }
 
   void _writeBatch(List<ZvecDocument> docs) {
     if (docs.isEmpty) return;
-    final int errors;
     try {
-      errors = _collection.upsert(docs);
+      // 部分写入失败时桥接层抛出的异常已经带上首条失败原因，这里不再重复条数。
+      _collection.upsert(docs);
+      _pendingWrites = true;
     } on ZvecBridgeException catch (error) {
+      // 整批失败时也可能已经有文档写进去，按有改动处理，收尾仍要刷盘。
+      _pendingWrites = true;
       throw VectorStoreFailure('写入向量索引失败：${error.message}');
-    }
-    if (errors > 0) {
-      throw VectorStoreFailure('写入向量索引失败：$errors 条');
     }
   }
 
@@ -704,7 +740,10 @@ class ZvecVectorIndex implements VectorIndex {
     final int deleted;
     try {
       deleted = _collection.pruneSources(keep, field: 'source_key');
+      if (deleted > 0) _pendingWrites = true;
     } on ZvecBridgeException catch (error) {
+      // 清理中途失败时也可能删掉了一部分，同样按有改动处理。
+      _pendingWrites = true;
       throw VectorStoreFailure('按来源清理向量索引失败：${error.message}');
     }
     return deleted;

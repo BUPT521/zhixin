@@ -557,6 +557,7 @@ extension _SearchIndexRefresh on SearchIndexService {
                   for (final vector in item.vectors)
                     normalizeVectorF32(vector!),
                 ],
+                normalized: true,
               ),
             );
             writeItems.add(item);

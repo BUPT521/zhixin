@@ -213,6 +213,7 @@ final class WriteSourcesRequest extends VectorRequest {
           'vectors': write.vectors,
           'previousChunks': write.previousChunks,
           'createdAt': write.createdAt,
+          'normalized': write.normalized,
         },
     ],
   };
@@ -409,6 +410,7 @@ List<VectorSourceWrite> _writes(Object? value) {
           chunks: _strings(row['chunks']),
           hashes: _strings(row['hashes']),
           vectors: _f32Vectors(row['vectors']),
+          normalized: row['normalized'] == true,
         )
       else
         throw FormatException('应为来源写入对象，实际是 $row'),

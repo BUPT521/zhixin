@@ -61,9 +61,11 @@ class IndexedSource {
 /// 参数在各自的实现里被忽略。文本 collection 不经过批量写入，这个类主要为
 /// 一次刷新窗口里的向量写入服务。
 ///
-/// [vectors] 是已经单位化的 [Float32List]，由调用方用 [normalizeVectorF32] 生成；
-/// 批量接口因此可以把缓冲直接交给引擎，不必在后台线程再转换一次。[previousChunks]
-/// 是写入之前索引里这个来源的片段数，供实现按明确主键删掉缩减后的多余旧片段。
+/// [vectors] 默认按未单位化的原始向量理解，实现会调用 [normalizeVectorF32]
+/// 归一化之后再写入；调用方已经算好单位化向量时把 [normalized] 置为 true，
+/// 实现直接把缓冲交给引擎，省掉一次遍历。这样批量接口不必依赖“调用方一定
+/// 已经单位化”的口头约定。[previousChunks] 是写入之前索引里这个来源的片段数，
+/// 供实现按明确主键删掉缩减后的多余旧片段。
 class VectorSourceWrite {
   const VectorSourceWrite({
     required this.locator,
@@ -73,6 +75,7 @@ class VectorSourceWrite {
     this.chunks = const [],
     this.hashes = const [],
     this.vectors = const [],
+    this.normalized = false,
   });
 
   final SemanticLocator locator;
@@ -84,6 +87,9 @@ class VectorSourceWrite {
   final List<String> chunks;
   final List<String> hashes;
   final List<Float32List> vectors;
+
+  /// [vectors] 是否已经是单位向量；为假时由实现负责归一化。
+  final bool normalized;
 }
 
 /// 只用写入后不变的定位信息筛选候选。

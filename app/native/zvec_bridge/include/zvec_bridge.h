@@ -70,6 +70,15 @@ typedef enum zb_metric {
 
 typedef struct zb_index zb_index;
 
+// 集合级选项；字段为负值时表示不设置、沿用引擎默认值。
+//
+// enable_mmap 打开内存映射，大索引不必整体读进内存；max_buffer_size 是写入
+// 缓冲的上限，低内存机型可以调小。两项都只对之后打开或新建的 collection 生效。
+typedef struct zb_collection_options {
+  int32_t enable_mmap;      // 1 打开、0 关闭、负数沿用默认
+  int64_t max_buffer_size;  // 字节数，<= 0 时沿用默认
+} zb_collection_options;
+
 // 字段定义；只有向量字段读 dimension 与 metric，只有 FTS 字段读 tokenizer。
 typedef struct zb_field_spec {
   const char* name;
@@ -79,6 +88,11 @@ typedef struct zb_field_spec {
   int32_t metric;       // zb_metric，仅向量字段
   const char* tokenizer;  // FTS 分词器名，例如 "jieba"；NULL 表示引擎默认
   int32_t nullable;     // 非 0 表示允许空值
+  // FTS 词元过滤器，逗号分隔，例如 "lowercase,ascii_folding"；NULL 表示引擎
+  // 默认。只有 FTS 字段读它。
+  const char* fts_filters;
+  // FTS 分词参数，JSON 对象串，例如 {"cut_mode":"search"}；NULL 表示引擎默认。
+  const char* fts_params;
 } zb_field_spec;
 
 typedef struct zb_schema {
@@ -147,17 +161,20 @@ ZB_EXPORT const char* ZB_CALL zb_last_error(void);
 // ---------------------------------------------------------------------------
 
 // 在 path 新建 collection 并打开；目录已存在时按打开处理。
+// options 可为 NULL，表示沿用引擎默认的集合选项。
 ZB_EXPORT int32_t ZB_CALL zb_collection_create(const char* path,
                                                const zb_schema* schema,
+                                               const zb_collection_options* options,
                                                zb_index** out_index);
 
 // 打开已经存在的 collection。
 //
 // expected 不为 NULL 时核对实际 schema：expected 里的字段必须都在、标量类型与
 // 向量维度必须相同，不一致返回 ZB_ERROR 并让调用方按结构损坏重建。expected 为
-// NULL 时只打开，用于探测占用之类的场景。
+// NULL 时只打开，用于探测占用之类的场景。options 可为 NULL。
 ZB_EXPORT int32_t ZB_CALL zb_collection_open(const char* path,
                                              const zb_schema* expected,
+                                             const zb_collection_options* options,
                                              zb_index** out_index);
 
 // 释放句柄；写下的数据由 zvec 负责落盘，这里不额外 flush。
@@ -189,11 +206,13 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_delete_by_filter(zb_index* index,
 
 // 按主键批量删除，返回实际删除条数；不存在的主键不计入。内部按批切分，
 // 调用方不必自己分组。删除缩减来源多出来的片段时用它：主键是明确的，
-// 不必拼过滤表达式。
+// 不必拼过滤表达式。部分失败时 error_messages 带失败条数与首条错误文本，
+// 由调用方用 zb_string_free 释放；全部成功时写 NULL。
 ZB_EXPORT int32_t ZB_CALL zb_collection_delete_docs(zb_index* index,
                                                     const char* const* keys,
                                                     size_t key_count,
-                                                    uint64_t* out_deleted);
+                                                    uint64_t* out_deleted,
+                                                    char** error_messages);
 
 // ---------------------------------------------------------------------------
 // 查询
