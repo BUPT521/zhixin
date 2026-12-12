@@ -1,0 +1,106 @@
+# 知新 · zvec 实现审查与优化方案
+
+> 当前状态：在办任务（2026-12-12 基于提交 `8f7af664` 的只读审查）。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](adr/0022-语义索引改用zvec.md)、[ADR-0030](adr/0030-服务端不建检索索引.md) 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。
+
+## 1. 范围与总体判断
+
+本次审查覆盖 `app/native/zvec_bridge/`（`zvec_bridge.h`、`zvec_bridge.cc` 与 `c_api.h`）、`app/lib/data/vector/`（`zvec_bridge.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`vector_protocol.dart`、`vector_index.dart`）、`app/lib/application/search_index*.dart`、`app/lib/data/db/drift/queries/evidence_scope.dart`、`app/lib/domain/rules/embedding.dart`、`app/android/app/build.gradle.kts` 以及 `app/tool/fetch_zvec.dart`。结论以静态阅读为准；其中“单路全文查询接口可行性”“内积度量的加速幅度”与“0.9.0 真机耗时”标记为待验证，需要依托带 `ZVEC_LIBRARY_PATH` 的测试与真机复测确认。
+
+当前实现已经完成从 `zvec` Dart 包到自研桥接层的迁移，生命周期、损坏重建与迭代器清理的主逻辑完整。主要问题集中在四个方面：其一，进程级初始化缺少互斥锁、字符串长度在 Dart 与 C++ 之间存在减一加一错位、查询侧 `IN` 列表没有分块保护，存在并发与边界隐患；其二，全文检索仍沿用 0.8.0 时期的双子查询自融合，且每次查询都跨边界回传生产路径并不使用的正文 `content`，检索各路之间也完全串行；其三，刷新写入按来源逐条调 `upsert` 并盲目执行过滤删除，Dart FFI 层对向量逐元素循环拷贝，全量刷新期间全库原文与切片长期驻留内存；其四，桥接层尚未透传 `zvec_collection_options_t`、详细写入错误数组与 FTS 过滤器参数。
+
+## 2. 优化条目总览
+
+| 编号 | 条目 | 主要位置 | 核心问题 | 优先级 |
+|---|---|---|---|---|
+| ZV-01 | `zb_initialize` 等进程级入口加锁 | `zvec_bridge.cc`、`zvec_vector_index.dart` | 多 Isolate 并发初始化与读取全局句柄存在竞态 | P0 |
+| ZV-02 | 修正 `upsert` 字符串长度计算 | `zvec_bridge.dart`、`zvec_bridge.cc` | `pointer.length - 1` 与 C++ `+ 1` 错位且空串无符号溢出 | P0 |
+| ZV-03 | 查询侧 `source_key in (...)` 分块保护 | `zvec_vector_index.dart` | 记忆召回与带入来源增多后可能触及 `IN` 列表上限 | P0 |
+| ZV-04 | 打开已有集合时校验 Schema | `zvec_bridge.cc`、`zvec_vector_index.dart` | 仅靠同名 `.json` 判断模型与维度，失配会延迟报错 | P0 |
+| ZV-05 | 收紧 Android Gradle `abiFilters` | `build.gradle.kts` | 非指定 `--target-platform` 构建会产成缺少 C 库的 ABI 产物 | P0 |
+| ZV-06 | `searchText` 评估改用单路全文查询 | `zvec_bridge.cc`、`zvec_vector_index.dart` | 同一全文查询发两次并做 RRF，重复扫描倒排索引 | P1 |
+| ZV-07 | 生产检索跳过回传 `content` 正文 | `zvec_vector_index.dart`、`search_index_service.dart`、`search_index_memory.dart` | 生产调用方均丢弃 `candidate.content`，却承担全部 JSON 与跨线程拷贝 | P1 |
+| ZV-08 | 并行执行嵌入、全文与向量检索 | `search_index_service.dart` | 文本与向量在两个独立 Isolate，检索却全程串行等待 | P1 |
+| ZV-09 | 合并或并发 `stats()` 多次往返 | `search_index_service.dart` | `entryCount`、`sourceCount` 与 `meta` 三次串行跨 Isolate 调用 | P1 |
+| ZV-10 | 去除无效过滤删除并按窗口批量 `upsert` | `zvec_vector_index.dart`、`search_index_refresh.dart` | 新来源与单片段来源仍执行 `deleteByFilter`，且未利用 96 片段窗口批量写入 | P1 |
+| ZV-11 | 消除 FFI 逐元素拷贝与多余中间列表 | `zvec_bridge.dart`、`zvec_vector_index.dart`、`vector_protocol.dart` | 向量逐元素写原生指针，跨 Isolate 与归一化重复分配 `List<double>` | P1 |
+| ZV-12 | 降低全量刷新堆内存驻留并减少业务库重读 | `search_index_refresh.dart` | 全库正文与切片长期驻留内存，本地写文本前逐条重查业务库 | P1 |
+| ZV-13 | 精简 `indexedSources` 查询范围与字段 | `search_index_refresh.dart`、`zvec_vector_index.dart` | 向量刷新多查不可发送键，每次 `fetch` 重复带回 `pk` 已含的 `source_key` | P1 |
+| ZV-14 | 优化 `finishRefresh` 的 `optimize` 阈值与空刷盘 | `zvec_vector_index.dart` | 迭代器封段与批量删除不触发 `optimize`，无变化时仍 `flush` | P1 |
+| ZV-15 | 接入 `zvec_collection_upsert_with_results` | `zvec_bridge.cc`、`zvec_bridge.dart` | 仅报失败条数且 Dart 侧丢弃 `errorMessages`，难以排查单条失败原因 | P2 |
+| ZV-16 | 减少桥接层热路径内存分配 | `zvec_bridge.cc` | `prune_sources` 为键集建堆字符串，JSON 序列化多一次整串拷贝 | P2 |
+| ZV-17 | 透传集合选项与 FTS 管道参数 | `zvec_bridge.h`、`zvec_bridge.cc` | 未暴露 `enable_mmap`、`max_buffer_size` 与 FTS `lowercase`/`cut_mode` | P2 |
+| ZV-18 | 评估单位向量内积度量与查询线程数 | `zvec_vector_index.dart` | 向量已单位化仍算余弦模长，20 万条下 `queryThreads` 固定为 1 | P2 |
+| ZV-19 | 清理兼容残留与补齐待测平台项 | `zvec_vector_index.dart`、`ADR-0112` | 清理 `_deleteLegacyDatabase` 残留，补齐 0.9.0 真机基准与 iOS 接入 | P2 |
+
+---
+
+## 3. 并发与正确性隐患（P0）
+
+**ZV-01 进程级初始化与状态读取缺少互斥锁。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:761-841` 与 `app/lib/data/vector/zvec_vector_index.dart:138-158`。`zb_load` 使用 `g_load_mutex` 加锁，而 `zb_initialize`、`zb_is_loaded`、`zb_is_initialized` 与 `zb_shutdown` 直接读写 `g_library`、`g_api` 并调用引擎的 `zvec_initialize`。因为文本、向量与记忆三个 collection 各自在独立 Isolate 中打开，首次并发启动时会同时进入 `zb_initialize` 并各自构造文件日志配置。改法是在 `zvec_bridge.cc` 中让 `zb_initialize`、`zb_is_loaded`、`zb_is_initialized` 与 `zb_shutdown` 共用互斥锁，并在应用入口或文档中明确进程内仅首次初始化的 `logDirectory` 生效，避免后到 Isolate 的日志目录被静默忽略。
+
+**ZV-02 `upsert` 字符串字节长度在 Dart 与 C++ 之间存在错位与空串溢出。** 位置：`app/lib/data/vector/zvec_bridge.dart:667-671` 与 `app/native/zvec_bridge/src/zvec_bridge.cc:1050-1055`。Dart 侧写入 `strLen = pointer.length - 1`，C++ 侧再写 `size = field.str_len + 1`。经核对 `package:ffi` 的 `Utf8Pointer.length` 实现，它返回的是不含结尾 `\0` 的 UTF-8 字节数并且会再扫描一遍字符串；两边一减一加虽然在非空字符串上抵消为不含 `\0` 的字节数，但与 C++ 注释所写的“按含结尾 NUL 的长度交给引擎”不一致，且当字符串为空串 `""` 时，`pointer.length - 1` 得到 `-1`，经无符号 `size_t` 转为最大值后再加一才会溢出绕回 `0`。改法是在 Dart 侧用 `utf8.encode(field.string!)` 一次性写入缓冲区并将准确的字节长度交给 C++，由 C++ 侧按明确约定传入 `zvec_doc_add_field_by_value`，同时消除额外的 `strlen` 扫描。
+
+**ZV-03 查询侧 `source_key in (...)` 过滤表达式未作长度分块保护。** 位置：`app/lib/data/vector/zvec_vector_index.dart:734-751` 与 `app/lib/application/search_index_memory.dart:137-145`。`pruneSources` 已在 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md) 中改用文档迭代器以绕开 `IN` 列表长度上限，但 `_sourceKeysFilter` 与 `_conversationFilter` 仍将所有 `sourceKeys` 拼入单条 `source_key in (...)`。记忆召回会将当前范围内全部有效记忆标识写入 `SourceKeysVectorPrefilter`，随着用户长期记忆或对话带入来源增加，超长列表可能触发 0.9.0 关系表达式上限而抛出异常，导致记忆排序静默退回二元组或检索降级。改法是按安全上限将键列表分块为 `(source_key in (...) or source_key in (...))`，或者在记忆候选覆盖绝大多数记忆时直接跳过索引预过滤而在回表后过滤。
+
+**ZV-04 打开已有 collection 时未校验实际 Schema。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:927-953` 与 `app/lib/data/vector/zvec_vector_index.dart:93-109`。`zb_collection_open` 打开目录后只读取字段名称与标量类型表，既不核对预期字段是否缺失，也不核对向量维度与索引类型，完全依赖同级 `<hash>.json` 状态文件判断兼容性。改法是在 `zb_collection_open` 或 `ZvecVectorIndex.open` 中核对关键字段（`embedding`/`content`、`source_key` 等）及向量维度的实际值，不一致时按结构损坏触发重建，避免错误延迟到写入或检索阶段才暴露。
+
+**ZV-05 Android `defaultConfig` 缺少 `ndk.abiFilters` 约束。** 位置：`app/android/app/build.gradle.kts:77-89,174-185` 与 `app/tool/zvec_sdk.json`。Gradle 任务 `stageZvecNativeLibraries` 仅将 `libzvec_c_api.so` 复制进 `arm64-v8a`，而 `zvec_sdk.json` 也不提供 `android-x64` 构建产物。虽然 CI 与 `app/tool/build_debug.ps1` 默认传入 `--target-platform android-arm64`，但直接执行不带平台参数的 `flutter build apk` 时，原生资产钩子会为多个 ABI 编译 `libzvec_bridge.so` 而 APK 内缺少对应架构的 `libzvec_c_api.so`。改法是在 `defaultConfig` 中显式配置 `ndk { abiFilters += "arm64-v8a" }`，使 Gradle 产物与 [ADR-0003](adr/0003-最低系统版本与打包架构.md) 口径保持一致。
+
+---
+
+## 4. 检索与查询路径优化（P1）
+
+**ZV-06 评估将 `searchText` 从双子查询 RRF 改为单路全文查询（待验证）。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:1218-1323` 与 `app/lib/data/vector/zvec_vector_index.dart:651-688`。当前 `zb_collection_search_text` 将同一份 `zvec_fts_t` 写入两个相同的 `zvec_sub_query_t` 后交给 `zvec_collection_multi_query` 做 RRF 融合，等价于重复执行两次同一倒排扫描与 BM25 打分，同时抹平了原生相关性分差。0.9.0 的 `c_api.h:1359-1361` 写明 `zvec_vector_query_t` 底层即为 `zvec::SearchQuery`，且提供了 `zvec_vector_query_set_fts`（`c_api.h:2303`）与 `zvec_vector_query_set_fts_params`（`c_api.h:2225`）。需在真实 `zvec_c_api` 上验证 `zvec_collection_query` 是否支持不设置向量、仅挂载 FTS 的单路查询；如果支持，直接替换 `multi_query` 可减少约一半全文检索开销并简化桥接层代码。
+
+**ZV-07 生产检索按需不回传 `content` 正文。** 位置：`app/lib/data/vector/zvec_vector_index.dart:678-684`、`app/lib/application/search_index_service.dart:610-617` 与 `app/lib/application/search_index_memory.dart:147-155`。`ZvecVectorIndex.searchText` 在 `outputFields` 中固定取回 `'content'`；当范围不可下推时 `k` 可达 400，几百段中文正文都要经历 C++ JSON 字符串转义、`zvec_malloc` 拷贝、Dart `jsonDecode` 与 Isolate 间 `Map` 拷贝。而生产代码中，`SearchIndexService.search` 随后会从 SQLite 读回当前行并按 `fresh.text` 重算摘要，`_memorySearchIds` 只使用 `sourceKey` 与 `sourceVersion`，`candidate.content` 仅在契约测试中参与断言。改法是为 `searchText` 增加 `includeContent` 参数（生产查询传 `false`），直接省去大字段的读取与跨边界序列化。
+
+**ZV-08 并行发起嵌入请求与两个 Isolate 的检索查询。** 位置：`app/lib/application/search_index_service.dart:512-578`。目前 `SearchIndexService.search` 串行等待 `embedding.embed(query)`、再等 `textStore.entryCount()`、再等 `textStore.searchText(...)`、最后再等 `vectorStore.search(...)`。因为文本集合与向量集合各自运行在独立的后台 Isolate，且 `textStore.searchText` 不依赖查询向量，所以可以在发起 `embedding.embed(query)` 网络请求的同时并行投递 `textStore.searchText`（返回前照常核对 `cancelToken` 与 `generation`）；此外 `entryCount()` 也可以与查询并发或在结果为空时再查询，拿到向量后再并行驱动两路索引读取。
+
+**ZV-09 合并或并发 `stats()` 的多次跨 Isolate 往返。** 位置：`app/lib/application/search_index_service.dart:663-673`。`stats()` 在同一个 `_useCurrentStore` 串行队列内依次 `await` 了 `entryCount()`、`sourceCount()` 与 `meta('built_at')` 三次消息往返。改为 `Future.wait` 并发请求或在协议层提供一个一次性返回索引摘要的请求，可以减少设置页与诊断读取的线程切换次数。
+
+---
+
+## 5. 写入与全量刷新路径优化（P1）
+
+根据 [二十万条向量的向量检索基准](向量检索基准.md#9-应用索引重建路径的耗时拆分桌面-2026-11-30) 第 9 节，桌面端全量重建中跨线程写入占 47%、收尾整理占 20%、业务库重读占 11%，这一节的五项改动直接针对这三段开销。
+
+**ZV-10 消除 `replaceSource` 的无效过滤删除，并按 96 片段窗口合并批量写入。** 位置：`app/lib/data/vector/zvec_vector_index.dart:464-516` 与 `app/lib/application/search_index_refresh.dart:195-239,390-543`。现有实现存在两处浪费：第一，哪怕是索引中不存在的新来源（`existing == null`）或只有 1 个片段的来源（`count == 1`），`replaceSource` 也会固定调用一次 `deleteByFilter("source_key = '...' and chunk >= $count")`；第二，虽然刷新流水线已经按 `_refreshWindowChunks = 96` 组织窗口，但在拿齐窗口内所有向量后仍逐个来源调一次 `store.replaceSource`。改法分为两步：先在知道 `existing` 信息时仅对 `existing.chunks > count` 的来源删除多余片段，且直接按明确主键列表 `['$sourceKey#$count', ...]` 调用 `zvec_collection_delete` 代替过滤表达式解析；再为 `VectorIndex` 与后台协议增加窗口批量写入接口（先一次批量 `upsert` 窗口内所有 `1..n-1` 号片段，再批量按主键删除缩减来源的多余旧片段，最后一次批量 `upsert` 所有 `0` 号提交片段），在保留“0 号片段作来源提交记录”语义的同时，减少跨 Isolate 往返、提高单批 `upsert` 吞吐并减少碎段生成。
+
+**ZV-11 消除 Dart FFI 向量逐元素循环拷贝与多余的 `List<double>` 分配。** 位置：`app/lib/data/vector/zvec_bridge.dart:658-666,724-727`、`app/lib/data/vector/zvec_vector_index.dart:530-533,611` 与 `app/lib/data/vector/vector_protocol.dart:158,330-338`。`ZvecCollection.upsert` 与 `searchVector` 通过 `for` 循环逐元素对 `(pointer + i).value` 赋值，1024 维向量每条产生上千次原生指针写；同时 `_makeDoc` 与 `search` 先经 `normalizeVector` 构造 64 位的 `List<double>` 再转 `Float32List`，跨 Isolate 协议也传输 `List<List<double>>`。改法是用 `pointer.asTypedList(len).setAll(0, vector)` 完成原生内存块拷贝，并将向量在进入 Isolate 前直接归一化为 `Float32List`（大批次刷新可使用 `TransferableTypedData`），减半跨线程数据体积并去掉中间分配。
+
+**ZV-12 降低全量刷新期间的堆内存驻留并减少文本写入前的逐条 SQL 重读。** 位置：`app/lib/application/search_index_refresh.dart:120,173-204`。全量刷新开始时调用 `repository.semanticSources()` 一次性读出全部原文进入 `sources`，紧接着在 174–185 行对全部来源提前执行 `semanticChunks` 并将切片保存至 `pending`，致使整库原文与重叠切片在数分钟的嵌入等待期间同时驻留主 Isolate 堆内存；此外本地文本集合写入前对每个待写来源都再调用一次 `repository.semanticSource` 核对版本，占桌面基准总耗时的 11%。改法是在判完 `needsText`/`stale` 后对已跳过或已写完文本且无需嵌入的条目及时清理正文字段与切片（或按窗口分批加载来源正文），并将仅发生在本地同步读写之间的逐条重读改为按窗口批量核对版本号，迟到校验仍保留在异步网络嵌入之后。
+
+**ZV-13 缩小 `vectorStore.indexedSources` 的查询键集并省略冗余字段 `source_key`。** 位置：`app/lib/application/search_index_refresh.dart:274-276` 与 `app/lib/data/vector/zvec_vector_index.dart:398-411`。在非增量路径上，`search_index_refresh.dart` 向向量集合的 `indexedSources` 传入了全量的 `textKeep`，导致不允许外发（本就会被跳过并由 `pruneSources` 清理）的来源键也参与 500 条一批的 `fetch`；同时 `indexedSources` 的 `outputFields` 请求了 `'source_key'`，但 `docs_to_json` 必然返回 `pk`（即 `'$key#0'`）。非增量分支改传 `vectorKeep`，并且 `indexedSources` 改为只请求 `['source_version', 'chunk_count']`、从 `hit.pk` 去掉末尾 `#0` 还原键名，可省去约 1/3 的标量读取与 JSON 序列化。
+
+**ZV-14 将段清理纳入 `optimize` 触发条件并跳过无变化的 `flush`。** 位置：`app/lib/data/vector/zvec_vector_index.dart:455-460` 与 `app/native/zvec_bridge/third_party/zvec/c_api.h:3905-3907`。`c_api.h` 明确指出在可写集合上调用 `zvec_collection_create_iterator` 会封存当前写入段产生小段；而当前 `finishRefresh` 只在 `writtenEntries > 200` 时才执行 `optimize()`。如果一次全量刷新写入较少但经过 `pruneSources` 清理了大量过期文档，迭代器封段与主键删除会产生大量删除标记与碎段而不触发合并；反之在增量窗口无任何写入与删除时仍无条件执行 `flush()`。改法是把删除条数传递进 `finishRefresh` 并按写入加删除总数判断是否 `optimize`，在写入与删除都为零时只更新状态文件而不重复刷盘。
+
+---
+
+## 6. C++ 桥接层与引擎能力补齐（P2）
+
+**ZV-15 接入 `zvec_collection_upsert_with_results` 返回具体失败原因。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:1091-1108`、`app/lib/data/vector/zvec_bridge.dart:692-696` 与 `app/native/zvec_bridge/third_party/zvec/c_api.h:3707-3709`。当前 `zb_collection_upsert` 只返回失败条数计数文本，Dart 侧在拿到 `errorMessages` 后又直接 `_zbStringFree` 释放并丢弃，发生部分写入失败时只能看到笼统的条数提示。改用 0.9.0 新增的 `zvec_collection_upsert_with_results` 后，桥接层可以收集首个失败文档的错误码与错误文本经 `error_messages` 传回 Dart 异常，便于定位维度不一致、磁盘满或编码异常等问题。
+
+**ZV-16 减少桥接层热路径分配与序列化拷贝。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:566-576,710-718,1372-1376`。可以做三处轻量优化：第一，`zb_collection_prune_sources` 在调用期间 `keep_keys` 指针全程有效，使用 `std::unordered_set<std::string_view>` 可省去数万个 `std::string` 堆分配；第二，`append_fields_json` 在遍历命中文档前先根据 `output_fields` 预查好字段类型数组，避免外层每条命中内层每个字段都构造临时 `std::string` 去查 `std::map`；第三，`docs_to_json` 构造完 `std::string` 后又通过 `copy_to_native` 再次 `zvec_malloc` 并拷贝一次，未来若单次返回或 `fetch` 批量继续放大，可改为直接在缓冲中编码或改用紧凑二进制格式替代 JSON。
+
+**ZV-17 透传集合选项与 FTS 分词管道参数。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:447-454,905-939` 与 `app/native/zvec_bridge/third_party/zvec/c_api.h:1227-1257,2885-2935`。当前创建和打开集合都将 `zvec_collection_options_t` 置为 `nullptr`，没有暴露 `enable_mmap` 与 `max_buffer_size`；对于 20 万条近 800 MB 的大索引和低内存机型，写死 2 GB 内存上限缺乏弹性，缺少在移动端权衡内存映射与写入缓冲的手段。同时 `make_field_schema` 创建 FTS 索引时将 `filters` 和 `extra_params` 传为 `nullptr`，没有透传 `"lowercase"`、`"ascii_folding"` 等词元过滤器及 jieba 的 `cut_mode`（`search`/`mix`/`full`/`hmm`），中英混排或大小写术语检索完全依赖引擎默认管道，后续需要核对默认行为并按需开放配置。
+
+**ZV-18 评估单位向量下改用内积度量与调整 `queryThreads`（待验证）。** 位置：`app/lib/data/vector/zvec_vector_index.dart:151,178,532,611`。当前向量写入与检索前均已由 `normalizeVector` 归一化，而索引仍使用 `COSINE` 度量；改用内积 `ZVEC_METRIC_TYPE_IP`（`c_api.h:869`）理论上可在 Flat 精确扫描时省去向量模长计算与除法，但会改变原始分值方向并涉及 `MemoryVectorIndex` 契约对齐。另外 `queryThreads` 目前写死为 `1`，在 20 万条 Flat 精确检索（0.8.0 真机 p50 为 43–63 ms）场景下可实测适当提高查询线程（保持 `optimizeThreads: 1`）的延迟改善与对 UI 帧率的影响。
+
+---
+
+## 7. 清理与待验证项（P2）
+
+**ZV-19 历史兼容残留清理与 ADR-0112 待补验证。** 位置：`app/lib/data/vector/zvec_vector_index.dart:275-347` 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md#代价与边界)。如 [过度设计审查](过度设计审查.md#6-数据层与检索) 第 6.9 项所记，`_deleteLegacyDatabase` 负责删除早已下线的旧 SQLite 索引文件，属于兼容残留；`_cleanupSiblings` 先逐个 `openCollection` 探测是否加锁再关闭和删除的逻辑也可随并发切换保护策略一并简化。此外，ADR-0112 遗留的“zvec 0.9.0 在真机（PLK110）上的过滤查询性能与内存占用复测”以及“iOS XCFramework 打包接入（若后续恢复 iOS 交付）”仍需单独补齐并回写 [向量检索基准](向量检索基准.md)。
+
+---
+
+## 8. 建议实施批次与验收
+
+上述条目按风险与接口耦合度拆为四个顺序独立的批次，每批单独提交前均需通过 `app/` 下的格式检查、`flutter analyze`，以及配置 `ZVEC_LIBRARY_PATH` 后的全量 `flutter test`（Windows 本机可通过 `dart run tool/fetch_zvec.dart` 获取 C 库并设置环境变量）。
+
+| 批次 | 包含条目 | 主要改动范围 | 验收与说明 |
+|---|---|---|---|
+| 批 1：并发与边界修复 | ZV-01 至 ZV-05 | `zvec_bridge.cc`、`zvec_bridge.dart`、`zvec_vector_index.dart`、`build.gradle.kts` | 不改上层业务接口；补齐空串写入、并发初始化、长 `source_key in (...)` 分块、Schema 不匹配重建及 `arm64-v8a` APK 校验 |
+| 批 2：检索路径优化 | ZV-06 至 ZV-09 | `zvec_bridge.cc`、`zvec_vector_index.dart`、`search_index_service.dart`、`search_index_memory.dart` | 先用烟雾测试验证 `zvec_collection_query` 单路 FTS 行为；确认 `search` 与记忆召回行为与契约测试全绿 |
+| 批 3：写入与刷新优化 | ZV-10 至 ZV-14 | `vector_index.dart`、`vector_protocol.dart`、`zvec_vector_index.dart`、`zvec_bridge.dart`、`search_index_refresh.dart` | 保持“0 号片段作提交记录”的中断恢复契约不变；用 1500 来源/4500 片段脚本对比桌面重建耗时与峰值堆内存 |
+| 批 4：桥接增强与复测 | ZV-15 至 ZV-19 | `zvec_bridge.h`、`zvec_bridge.cc`、`zvec_vector_index.dart`、真机基准文档 | 接入逐条写入错误信息与集合/FTS 选项；在真机完成 0.9.0 过滤查询、内积度量与 `queryThreads` 对照复测并更新基准数字 |
