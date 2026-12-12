@@ -5,10 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 )
 
 const releaseTimeout = 5 * time.Second
+
+// 清理“索引行在、对象存储里没有字节”的附件行时用到的边界。
+const (
+	// pruneRowGrace 是索引行要超过多久才核对对象：上传在两步写之间的那一小段
+	// 窗口里，索引行先于字节出现是正常的。
+	pruneRowGrace = time.Hour
+	// pruneRowBatch 是每轮检查的行数上限。
+	pruneRowBatch = 100
+	// pruneRowMinSample 是允许自动删除的最小样本：行数太少时按比例判断会失真，
+	// 只记日志留给人核对。
+	pruneRowMinSample = 20
+	// pruneRowMaxMissingShare 是允许删除的缺失比例上限（5%）：超过说明对象存储
+	// 指错了桶或者库连错了，本轮一行都不删。
+	pruneRowMaxMissingShare = 20
+)
 
 // Service owns the attachment rules that are not HTTP-level: the per-account
 // total limit and account scoping. The handler deals with HTTP, the content hash
@@ -18,12 +34,21 @@ type Service struct {
 	store        Store
 	maxBytes     int64
 	accountBytes int64
+	// hasInstallMarker 核对库里的建库标记，避免在错连的库上删行；没有注入时
+	// 不做这项核对（内存实现）。
+	hasInstallMarker func(context.Context) (bool, error)
 }
 
 // NewService 组装附件服务。maxBytes 管单个附件；账号总量上限用
 // SetAccountBytes 设置，对应 ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES。
 func NewService(store Store, maxBytes int64) *Service {
 	return &Service{store: store, maxBytes: maxBytes}
+}
+
+// SetInstallMarkerChecker 注入建库标记检查，避免在未写入标记的空库或错库上删行。
+func (s *Service) SetInstallMarkerChecker(fn func(context.Context) (bool, error)) *Service {
+	s.hasInstallMarker = fn
+	return s
 }
 
 // SetAccountBytes 设置一个账号全部附件的总量上限；limit 小于等于 0 表示不设
@@ -60,4 +85,75 @@ func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data 
 		return err
 	}
 	return nil
+}
+
+// PruneMissingRows 删除“索引行在、对象存储里没有字节”的附件行，返回删除的条数。
+//
+// 写入顺序是先预留索引行再写字节：进程在两步之间退出，或者回滚时查对象也失败，
+// 会留下这种行。批量存在查询只看索引行，客户端因此不再补传，这份附件在本账号内
+// 永远下载不到，配额还一直计着。这里按对象是否存在核对并删行，配额随行一起释放。
+//
+// 防误删：对象存储回的不是“确定没有”而是暂时性错误时一行都不动，下一轮再试；
+// 错连的库或指错的桶会让绝大部分行都没有字节，所以本轮检查的行数少于
+// pruneRowMinSample、或者缺失比例超过 5% 时只记日志、等人核对。
+func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, error) {
+	pruner, ok := s.store.(RowPruner)
+	if !ok {
+		return 0, nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	if s.hasInstallMarker != nil {
+		present, err := s.hasInstallMarker(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if !present {
+			log.Warn("skipping attachment row prune: install marker missing")
+			return 0, nil
+		}
+	}
+	before := time.Now().UTC().Add(-pruneRowGrace)
+	rows, err := pruner.StaleAttachmentRows(ctx, before, pruneRowBatch)
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	missing := make([]AttachmentRow, 0, len(rows))
+	for _, row := range rows {
+		_, err := s.store.Stat(ctx, row.UserID, row.SHA256)
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrNotFound):
+			missing = append(missing, row)
+		default:
+			// 对象存储暂时不可用：这一轮不判断，也不删任何行。
+			return 0, err
+		}
+	}
+	if len(missing) == 0 {
+		return 0, nil
+	}
+	if len(rows) < pruneRowMinSample || len(missing)*pruneRowMaxMissingShare > len(rows) {
+		log.Warn("skipping attachment row prune: too many rows without bytes",
+			slog.Int("checked", len(rows)), slog.Int("missing", len(missing)))
+		return 0, nil
+	}
+	dropped := 0
+	for _, row := range missing {
+		if err := pruner.DropAttachmentRow(ctx, row.UserID, row.SHA256); err != nil {
+			log.Error("drop attachment row",
+				slog.String("user_id", row.UserID), slog.String("sha256", row.SHA256),
+				slog.String("error", err.Error()))
+			continue
+		}
+		dropped++
+	}
+	if dropped > 0 {
+		log.Info("pruned attachment rows without bytes", slog.Int("rows", dropped))
+	}
+	return dropped, nil
 }

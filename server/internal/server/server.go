@@ -26,6 +26,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
+	"github.com/BUPT521/zhixin/server/internal/periodic"
 	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/release"
 	"github.com/BUPT521/zhixin/server/internal/retention"
@@ -42,6 +43,11 @@ const SyncProtocolVersion = 35
 
 // ClientSchemaVersion 是客户端本地 SQLite 库结构及整库备份接受的版本（ADR-0102）。
 const ClientSchemaVersion = 35
+
+// attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。
+// 这类行只在一次上传中断时留下一两条，六小时一轮足够，也让对象存储指错桶时
+// 的误判落不到太多行上。
+const attachmentRowPruneInterval = 6 * time.Hour
 
 // RetentionStore 既写入活跃数据（公开上报与鉴权中间件），也读取管理后台的
 // 留存视图。PostgreSQL 与内存两种实现都满足，装配处因此不用做类型断言。
@@ -325,6 +331,11 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	// 账号附件总量上限必须显式设置，否则只受单附件上限约束。
 	blobSvc := blobs.NewService(st.Blobs, cfg.MaxAttachmentBytes).SetAccountBytes(cfg.MaxAccountAttachmentBytes)
+	if marker, ok := st.Auth.(interface {
+		HasInstallMarker(context.Context) (bool, error)
+	}); ok {
+		blobSvc.SetInstallMarkerChecker(marker.HasInstallMarker)
+	}
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
 
 	// 云端清除编排备份、提交序列、附件与遗留对象；清除与写请求的互斥、清除
@@ -434,6 +445,15 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		go syncSvc.PruneLoop(ctx, log)
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
+		// 附件索引行在、对象存储里没有字节的行按对象存在性核对并删行释放配额；
+		// 与对象对账共用同一个总开关（Z10）。
+		if cfg.ReconcileEnabled {
+			go periodic.Run(ctx, attachmentRowPruneInterval, func() {
+				if _, err := blobSvc.PruneMissingRows(ctx, log); err != nil {
+					log.Error("prune attachment rows without bytes", slog.String("error", err.Error()))
+				}
+			})
+		}
 		// 嵌入池的对账：每小时只比当天写入的范围，全量列举放在每周（ADR-0030
 		// 实施方案第 5 节第 7 条）；受 ZHIXIN_RECONCILE_ENABLED 总开关控制（Z10）。
 		if cfg.ReconcileEnabled {

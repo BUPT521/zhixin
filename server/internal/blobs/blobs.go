@@ -67,6 +67,20 @@ type Store interface {
 	DeleteUser(ctx context.Context, userID string) error
 }
 
+// AttachmentRow 是一条附件索引行：账号与内容哈希。清理“索引行在、对象存储里
+// 没有字节”的行时用它（见 Service.PruneMissingRows）。
+type AttachmentRow struct {
+	UserID string
+	SHA256 string
+}
+
+// RowPruner 是可选能力：按创建时间列出一批附件索引行，并删掉其中一条。
+// PostgreSQL 实现提供；内存实现的索引随进程消失，重启之后本来就没有这些行。
+type RowPruner interface {
+	StaleAttachmentRows(ctx context.Context, before time.Time, limit int) ([]AttachmentRow, error)
+	DropAttachmentRow(ctx context.Context, userID, sha256 string) error
+}
+
 // ObjectStore 是生产实现：附件键放在共享的对象存储里，配额索引留在进程内存。
 //
 // 索引只在内存里的代价是重启之后配额从 0 重新算起；PostgreSQL 装配下改用

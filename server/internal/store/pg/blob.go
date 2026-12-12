@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -163,5 +164,33 @@ func mapObjectErr(err error) error {
 	if errors.Is(err, objectstore.ErrNotFound) {
 		return blobs.ErrNotFound
 	}
+	return err
+}
+
+// StaleAttachmentRows 列出创建早于 before 的附件索引行，最多 limit 条，供每日
+// 维护核对“索引行在、对象存储里没有字节”的行（blobs.Service.PruneMissingRows）。
+func (b *BlobStore) StaleAttachmentRows(ctx context.Context, before time.Time, limit int) ([]blobs.AttachmentRow, error) {
+	at, err := pgTime(before)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := b.store.q.StaleAttachmentRows(ctx, db.StaleAttachmentRowsParams{
+		Before:   at,
+		RowLimit: int32(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]blobs.AttachmentRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, blobs.AttachmentRow{UserID: row.UserID, SHA256: row.Sha256})
+	}
+	return out, nil
+}
+
+// DropAttachmentRow 删掉一条附件索引行，配额随行一起释放；对象已经不存在，
+// 不会留下孤儿字节。
+func (b *BlobStore) DropAttachmentRow(ctx context.Context, userID, sha string) error {
+	_, err := b.store.q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha})
 	return err
 }

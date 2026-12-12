@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -62,5 +63,54 @@ func TestPostgresBlobListAllKeys(t *testing.T) {
 	}
 	if len(keys) != 2 {
 		t.Fatalf("ListAllKeys 应返回 2 个键，得到 %v", keys)
+	}
+}
+
+// TestPostgresStaleAttachmentRows 核对“索引行在、对象存储里没有字节”的反向对账
+// 所需的两步：按创建时间列出早于 cutoff 的行，删掉其中一条之后配额回落、
+// 行不再出现。晚于 cutoff 的行不会被取到，避免和正在上传的请求抢。
+func TestPostgresStaleAttachmentRows(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "u1@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	bs := NewBlobStore(st)
+	oldSha := strings.Repeat("d", 64)
+	freshSha := strings.Repeat("e", 64)
+	for _, sha := range []string{oldSha, freshSha} {
+		if _, err := bs.Reserve(ctx, "u1", sha, 8, 0); err != nil {
+			t.Fatalf("reserve %s: %v", sha, err)
+		}
+	}
+	if _, err := st.pool.Exec(ctx,
+		`UPDATE attachment SET created_at = now() - interval '2 hours' WHERE sha256 = $1`, oldSha); err != nil {
+		t.Fatalf("age row: %v", err)
+	}
+
+	rows, err := bs.StaleAttachmentRows(ctx, time.Now().Add(-time.Hour), 100)
+	if err != nil {
+		t.Fatalf("stale rows: %v", err)
+	}
+	if len(rows) != 1 || rows[0].SHA256 != oldSha || rows[0].UserID != "u1" {
+		t.Fatalf("只应列出两小时之前的那一行，得到 %+v", rows)
+	}
+
+	if err := bs.DropAttachmentRow(ctx, "u1", oldSha); err != nil {
+		t.Fatalf("drop row: %v", err)
+	}
+	used, err := bs.Used(ctx, "u1")
+	if err != nil {
+		t.Fatalf("used: %v", err)
+	}
+	if used != 8 {
+		t.Fatalf("删掉一行之后配额应剩 8，得到 %d", used)
+	}
+	rows, err = bs.StaleAttachmentRows(ctx, time.Now().Add(-time.Hour), 100)
+	if err != nil {
+		t.Fatalf("stale rows after drop: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("删掉的行不应再被列出，得到 %+v", rows)
 	}
 }

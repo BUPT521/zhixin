@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const attachmentSize = `-- name: AttachmentSize :one
@@ -136,6 +138,48 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]ListAllAttachmentsR
 	items := []ListAllAttachmentsRow{}
 	for rows.Next() {
 		var i ListAllAttachmentsRow
+		if err := rows.Scan(&i.UserID, &i.Sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const staleAttachmentRows = `-- name: StaleAttachmentRows :many
+SELECT user_id, sha256
+FROM attachment
+WHERE created_at < $1
+ORDER BY created_at
+LIMIT $2::int
+`
+
+type StaleAttachmentRowsParams struct {
+	Before   pgtype.Timestamptz
+	RowLimit int32
+}
+
+type StaleAttachmentRowsRow struct {
+	UserID string
+	Sha256 string
+}
+
+// 创建早于某个时刻的附件索引行，按创建时间从早到晚取一批，供每日维护核对
+// “索引行在、对象存储里没有字节”的行：写入顺序是先预留索引行再写字节，进程在
+// 两步之间退出，或者回滚时查对象也失败，会留下这种行。批量存在查询只看索引行，
+// 客户端因此不再补传，这份附件一直下载不到，配额还一直计着。
+func (q *Queries) StaleAttachmentRows(ctx context.Context, arg StaleAttachmentRowsParams) ([]StaleAttachmentRowsRow, error) {
+	rows, err := q.db.Query(ctx, staleAttachmentRows, arg.Before, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StaleAttachmentRowsRow{}
+	for rows.Next() {
+		var i StaleAttachmentRowsRow
 		if err := rows.Scan(&i.UserID, &i.Sha256); err != nil {
 			return nil, err
 		}
