@@ -303,7 +303,7 @@ void main() {
       matching: find.byType(ComposerFrame),
     );
     final frame = tester.widget<ComposerFrame>(composerFinder);
-    expect(frame.glass, isTrue);
+    expect(frame.glass, isFalse);
 
     final initialComposer = tester.getRect(composerFinder);
     final bottomBar = tester.getRect(find.byType(ZhixinBottomBar));

@@ -4,13 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_glass.dart';
 
-/// 首页的一张气泡卡：浅色下是带极轻投影的白卡，深色下靠与纯黑画布的明度差分开。
+/// 首页的一张气泡卡：白底、大圆角与一层柔和投影，像一轮对话里的消息块。
 ///
 /// 问候气泡、待办卡、继续入口卡与起步建议卡共用这一种外框，圆角取
 /// [ZhixinRadius.feature]，读起来是一段话而不是一张表；卡片宽度铺满版心，不做
-/// 右侧留空的聊天气泡形状。
+/// 右侧留空的聊天气泡形状。深色下靠卡片与纯黑画布的明度差分开。
 class NowBubble extends StatelessWidget {
   const NowBubble({super.key, required this.child, this.padding});
 
@@ -25,14 +24,13 @@ class NowBubble extends StatelessWidget {
       decoration: ShapeDecoration(
         color: theme.colors.card,
         shape: RoundedSuperellipseBorder(borderRadius: theme.radius.feature),
-        // 浅色下与 GroupCard 一样带一层 3% 正文色、10 模糊的极轻投影；深色不画
-        // 投影也不画描边，靠卡片与纯黑底的明度差分开。
+        // 投影只把卡片从页面底色上托起一档；深色下不画，靠卡片明度与黑色底分开。
         shadows: light
             ? [
                 BoxShadow(
-                  color: theme.colors.onSurface.withValues(alpha: 0.03),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
+                  color: theme.colors.onSurface.withValues(alpha: 0.05),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
                 ),
               ]
             : null,
@@ -65,8 +63,9 @@ class NowBubbleHeading extends StatelessWidget {
         Expanded(
           child: Text(
             text,
-            style: theme.text.bodyMedium.copyWith(
-              color: theme.colors.onSurfaceVariant,
+            style: theme.text.titleSmall.copyWith(
+              fontWeight: FontWeight.w600,
+              color: theme.colors.onSurface,
             ),
           ),
         ),
@@ -120,10 +119,10 @@ class NowBubbleLink extends StatelessWidget {
   }
 }
 
-/// 气泡卡里的一组建议行：整组套一个描边框，行与行之间用发丝线分隔。
+/// 气泡卡里的一组建议行：每行一块独立的描边圆角面，行与行之间留一档间距。
 ///
-/// 一行一个描边框会多出三倍的高度；连成一组也更接近记录、材料这些列表的容器
-/// 规则。分隔线从标题文字起排，让开行首图标。
+/// 参考图把每个入口画成一张浅框卡片，整组连成一张表会让首页读起来像设置页；
+/// 分开之后每一行的图标、标题与说明各自成块，按下的范围也按行分开。
 class NowSuggestionGroup extends StatelessWidget {
   const NowSuggestionGroup({super.key, required this.children});
 
@@ -132,34 +131,47 @@ class NowSuggestionGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final rows = <Widget>[];
-    for (var index = 0; index < children.length; index++) {
-      if (index > 0) {
-        rows.add(
-          HairlineDivider(
-            indent: LeadingIcon.indent(theme),
-            color: theme.colors.outlineVariant,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var index = 0; index < children.length; index++)
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: index == children.length - 1 ? 0 : theme.space.sm,
+            ),
+            child: children[index],
           ),
-        );
-      }
-      rows.add(children[index]);
-    }
+      ],
+    );
+  }
+}
+
+/// 建议行与继续行的共同外框：白底、细描边、圆角按列表卡片一档。
+///
+/// 描边让行从外层白卡上分出来，行内不再铺浅色底；按下时的底色仍由调用方放在
+/// 这一层里面，裁切之后不会溢出圆角。
+class _NowRowSurface extends StatelessWidget {
+  const _NowRowSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
     return DecoratedBox(
       decoration: ShapeDecoration(
+        color: theme.colors.card,
         shape: RoundedSuperellipseBorder(
           borderRadius: theme.radius.card,
           side: BorderSide(color: theme.colors.outlineVariant),
         ),
       ),
-      child: ClipRSuperellipse(
-        borderRadius: theme.radius.card,
-        child: Column(mainAxisSize: MainAxisSize.min, children: rows),
-      ),
+      child: ClipRSuperellipse(borderRadius: theme.radius.card, child: child),
     );
   }
 }
 
-/// 一条固定建议：浅底方块里的类型图标、标题与一行说明，行尾箭头，整行可点。
+/// 一条固定建议：浅底方块里的类型图标、标题与一行说明，整行可点。
 class NowSuggestionTile extends StatelessWidget {
   const NowSuggestionTile({
     super.key,
@@ -177,56 +189,60 @@ class NowSuggestionTile extends StatelessWidget {
   final VoidCallback? onPressed;
   final TagTone tone;
 
-  /// 行尾控件的替代；为空时用箭头。
+  /// 行尾控件；为空时行尾不画箭头，整行仍然可以点。
   final Widget? suffix;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final muted = theme.colors.onSurfaceVariant;
-    return PressFeedback.tint(
-      enabled: onPressed != null,
-      suppressible: true,
-      color: theme.colors.pressed,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: Colors.transparent,
-          onTap: onPressed,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: theme.space.lg,
-              vertical: theme.space.md,
-            ),
-            child: Row(
-              children: [
-                LeadingIcon(icon, tone: tone),
-                SizedBox(width: theme.space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodyLarge,
-                      ),
-                      SizedBox(height: theme.space.xs),
-                      Text(
-                        description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodySmall.copyWith(color: muted),
-                      ),
-                    ],
+    final suffix = this.suffix;
+    return _NowRowSurface(
+      child: PressFeedback.tint(
+        enabled: onPressed != null,
+        suppressible: true,
+        color: theme.colors.pressed,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: onPressed,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: theme.space.md,
+                vertical: theme.space.md,
+              ),
+              child: Row(
+                children: [
+                  LeadingIcon(icon, tone: tone),
+                  SizedBox(width: theme.space.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.bodyLarge,
+                        ),
+                        SizedBox(height: theme.space.xs),
+                        Text(
+                          description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.bodySmall.copyWith(color: muted),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                SizedBox(width: theme.space.sm),
-                suffix ??
-                    Icon(FLucideIcons.chevronRight, size: 16, color: muted),
-              ],
+                  if (suffix != null) ...[
+                    SizedBox(width: theme.space.sm),
+                    suffix,
+                  ],
+                ],
+              ),
             ),
           ),
         ),
@@ -272,76 +288,78 @@ class NowContinueTile extends StatelessWidget {
       color: theme.colors.onSurfaceVariant,
     );
     final titleStyle = theme.text.bodyLarge;
-    return PressFeedback.tint(
-      enabled: true,
-      suppressible: true,
-      color: theme.colors.pressed,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: Colors.transparent,
-          onTap: onPressed,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: theme.space.lg,
-              vertical: theme.space.md,
-            ),
-            child: Row(
-              children: [
-                LeadingIcon(icon, tone: tone),
-                SizedBox(width: theme.space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (heroTag == null)
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: titleStyle,
-                        )
-                      else
-                        ZhixinHero(
-                          tag: heroTag!,
-                          child: Text(
+    return _NowRowSurface(
+      child: PressFeedback.tint(
+        enabled: true,
+        suppressible: true,
+        color: theme.colors.pressed,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: onPressed,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: theme.space.md,
+                vertical: theme.space.md,
+              ),
+              child: Row(
+                children: [
+                  LeadingIcon(icon, tone: tone),
+                  SizedBox(width: theme.space.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (heroTag == null)
+                          Text(
                             title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: titleStyle,
+                          )
+                        else
+                          ZhixinHero(
+                            tag: heroTag!,
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: titleStyle,
+                            ),
                           ),
+                        SizedBox(height: theme.space.xs),
+                        // 时间与标签、继续位置排在同一行：时间长短随日期变化，
+                        // 放在标题右侧会把标题挤成零宽，这里交给 Wrap 换行。
+                        Wrap(
+                          spacing: theme.space.tight,
+                          runSpacing: theme.space.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (time != null) Text(time!, style: muted),
+                            ...tags,
+                            Text(
+                              clue,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: muted,
+                            ),
+                          ],
                         ),
-                      SizedBox(height: theme.space.xs),
-                      // 时间与标签、继续位置排在同一行：时间长短随日期变化，
-                      // 放在标题右侧会把标题挤成零宽，这里交给 Wrap 换行。
-                      Wrap(
-                        spacing: theme.space.tight,
-                        runSpacing: theme.space.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (time != null) Text(time!, style: muted),
-                          ...tags,
-                          Text(
-                            clue,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: muted,
-                          ),
-                        ],
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                SizedBox(width: theme.space.sm),
-                Icon(
-                  resume ? FLucideIcons.play : FLucideIcons.chevronRight,
-                  size: 16,
-                  color: resume
-                      ? theme.colors.attention
-                      : theme.colors.onSurfaceVariant,
-                ),
-              ],
+                  SizedBox(width: theme.space.sm),
+                  Icon(
+                    resume ? FLucideIcons.play : FLucideIcons.chevronRight,
+                    size: 16,
+                    color: resume
+                        ? theme.colors.attention
+                        : theme.colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -457,12 +475,129 @@ class NowPendingTile extends StatelessWidget {
   }
 }
 
-/// 顶栏中间的人格胶囊：头像加名字，点开人格页。
+/// 首页顶栏：左边新建、右边搜索，中间留空，人格头像在内容区顶部单独出现。
+///
+/// 两枚按钮用白底圆形与一层柔和投影，不再套液态玻璃；首页背景是页面底色，
+/// 纯色圆形已经分得出来，玻璃只会让按钮和背后的内容一起变浑。
+class NowHeader extends StatelessWidget {
+  const NowHeader({super.key, required this.onNew, required this.onSearch});
+
+  final VoidCallback? onNew;
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return SafeArea(
+      bottom: false,
+      child: PageWidth(
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: theme.space.page,
+            vertical: 6,
+          ),
+          child: SizedBox(
+            height: 44,
+            child: Stack(
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _NowCircleAction(
+                    key: const ValueKey('now-new-discussion'),
+                    tooltip: '新建',
+                    icon: FLucideIcons.squarePen,
+                    onPressed: onNew,
+                  ),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: _NowCircleAction(
+                    key: const ValueKey('now-search'),
+                    tooltip: '搜索',
+                    icon: FLucideIcons.search,
+                    onPressed: onSearch,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏的一枚白底圆形动作；按下时只缩到 0.95，不再换底色。
+class _NowCircleAction extends StatelessWidget {
+  const _NowCircleAction({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final light = context.isLight;
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: tooltip,
+      excludeSemantics: true,
+      child: PressFeedback.scale(
+        scale: 0.95,
+        enabled: onPressed != null,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: theme.colors.card,
+            shape: const CircleBorder(),
+            shadows: light
+                ? [
+                    BoxShadow(
+                      color: theme.colors.onSurface.withValues(alpha: 0.06),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              splashFactory: NoSplash.splashFactory,
+              highlightColor: Colors.transparent,
+              onTap: onPressed,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: onPressed == null
+                      ? theme.colors.onSurfaceVariant
+                      : theme.colors.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 首页的人格介绍：一枚带头像的大圆与下面的名字胶囊，点开人格页。
 ///
 /// 没有启用人格、人格插件停用或清单读不出来时，名字写“知新”、头像用启动图的
-/// 幼苗；自定义人格取名字第一个字。胶囊跟着主题色变，不另配一套颜色。
-class NowPersonaCapsule extends StatelessWidget {
-  const NowPersonaCapsule({
+/// 幼苗；自定义人格取名字第一个字。头像与名字都跟着主题色变，不另配一套颜色。
+class NowPersonaIntro extends StatelessWidget {
+  const NowPersonaIntro({
     super.key,
     required this.label,
     required this.onPressed,
@@ -483,57 +618,88 @@ class NowPersonaCapsule extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
+    final light = context.isLight;
     final avatar = Container(
-      width: 28,
-      height: 28,
+      width: 60,
+      height: 60,
+      padding: const EdgeInsets.all(3),
       decoration: ShapeDecoration(
-        color: colors.primaryContainer,
+        color: colors.card,
         shape: const CircleBorder(),
-      ),
-      child: Center(
-        child: sprout
-            ? const ZhixinMark(size: 18)
-            : icon != null
-            ? Icon(icon, size: 16, color: colors.onPrimaryContainer)
-            : Text(
-                label.isEmpty ? '知' : label.substring(0, 1),
-                style: theme.text.labelLarge.copyWith(
-                  color: colors.onPrimaryContainer,
+        shadows: light
+            ? [
+                BoxShadow(
+                  color: colors.onSurface.withValues(alpha: 0.08),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
                 ),
-              ),
+              ]
+            : null,
+      ),
+      child: Container(
+        decoration: ShapeDecoration(
+          color: colors.primaryContainer,
+          shape: const CircleBorder(),
+        ),
+        child: Center(
+          child: sprout
+              ? const ZhixinMark(size: 28)
+              : icon != null
+              ? Icon(icon, size: 26, color: colors.onPrimaryContainer)
+              : Text(
+                  label.isEmpty ? '知' : label.substring(0, 1),
+                  style: theme.text.titleLarge.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
+                ),
+        ),
       ),
     );
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 44),
-      child: forui.FTappable.static(
-        onPress: onPressed,
-        behavior: HitTestBehavior.opaque,
-        child: PressFeedback.scale(
-          scale: 0.97,
-          child: ZhixinLiquidGlass(
-            subtleShadow: true,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  avatar,
-                  SizedBox(width: theme.space.sm),
-                  // 名字超过 8 个字截断；这里再给一档宽度上限，放大文字时胶囊不会
-                  // 撑满顶栏、把两侧按钮挤出去。
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 110),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.bodyMedium,
+    return forui.FTappable.static(
+      onPress: onPressed,
+      behavior: HitTestBehavior.opaque,
+      child: PressFeedback.scale(
+        scale: 0.97,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            avatar,
+            SizedBox(height: theme.space.xs),
+            DecoratedBox(
+              decoration: ShapeDecoration(
+                color: colors.card,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: theme.radius.pill,
+                ),
+                shadows: light
+                    ? [
+                        BoxShadow(
+                          color: colors.onSurface.withValues(alpha: 0.05),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: theme.space.lg,
+                  vertical: theme.space.xs,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 160),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.bodyMedium.copyWith(
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

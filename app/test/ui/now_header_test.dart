@@ -8,11 +8,11 @@ import 'package:zhixin/ui/records_search_page.dart';
 
 import 'workspace_support.dart';
 
-/// 首页顶栏与背景：三枚入口、人格胶囊的取值，以及高对比度下的点阵背景。
+/// 首页顶栏与背景：两枚入口、人格介绍，以及高对比度下的点阵背景。
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('顶栏三枚入口分别打开新讨论、人格页与记录查找', (tester) async {
+  testWidgets('顶栏两枚入口与人格介绍分别打开新讨论、搜索与人格页', (tester) async {
     await openApp(tester);
     // 输入框里先写一句：左上“新建”把它带进讨论，没有发送就退回时草稿还在。
     await tester.enterText(editableFields().first, '顶栏草稿');
@@ -28,7 +28,7 @@ void main() {
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.text('顶栏草稿'), findsOneWidget);
 
-    // 中间的人格胶囊：没有人格时写“知新”，进人格页换一个，回来跟着换名。
+    // 内容区顶部的人格介绍：没有人格时写“知新”，进人格页换一个，回来跟着换名。
     expect(find.text('知新'), findsOneWidget);
     await tester.tap(find.text('知新'));
     await settle(tester);
@@ -48,7 +48,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('人格插件停用之后胶囊写回知新', (tester) async {
+  testWidgets('人格插件停用之后介绍写回知新', (tester) async {
     await openApp(tester);
     await tester.runAsync(
       () => scope!.services.plugins.runtime.setActivePersona('brief-coach'),

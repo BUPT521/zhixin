@@ -8,8 +8,8 @@ import 'theme.dart';
 import 'zhixin_composer.dart';
 import 'zhixin_glass.dart';
 
-/// 讨论页底部悬浮输入条：采用液态玻璃胶囊承载输入框，来源说明与待发图片在
-/// 输入行上方展开，下方聊天消息流上滑时可从输入条背后透出。
+/// 讨论页底部悬浮输入条：实色白胶囊承载输入框，来源说明与待发图片在输入行
+/// 上方展开。首页与讨论页共用同一种输入条表面，打开讨论时输入区不换材质。
 class DiscussionComposer extends StatelessWidget {
   const DiscussionComposer({
     super.key,
@@ -55,7 +55,6 @@ class DiscussionComposer extends StatelessWidget {
           bottomSafe > 0 ? 6.0 : theme.space.sm,
         ),
         child: ComposerFrame(
-          glass: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

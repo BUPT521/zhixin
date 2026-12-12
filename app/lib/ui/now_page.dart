@@ -27,7 +27,6 @@ import 'tab_aware_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_composer.dart';
-import 'zhixin_header.dart';
 import 'zhixin_toast.dart';
 
 /// 首页“现在”：顶栏是当前人格，下面一句按时间和进度生成的问候，再下面一张或
@@ -305,25 +304,9 @@ class _NowPageState extends State<NowPage>
     final theme = context.zhixin;
     return TabScaffold(
       primaryScrollController: _scroll,
-      header: ZhixinHeader(
-        nested: true,
-        title: _personaCapsule(theme),
-        prefixes: [
-          ZhixinHeaderAction(
-            key: const ValueKey('now-new-discussion'),
-            icon: FLucideIcons.squarePen,
-            tooltip: '新建',
-            onPressed: _opening ? null : () => _newDiscussion(),
-          ),
-        ],
-        actions: [
-          ZhixinHeaderAction(
-            key: const ValueKey('now-search'),
-            icon: FLucideIcons.search,
-            tooltip: '搜索',
-            onPressed: _openSearch,
-          ),
-        ],
+      header: NowHeader(
+        onNew: _opening ? null : () => _newDiscussion(),
+        onSearch: _openSearch,
       ),
       child: PageWidth(
         child: Stack(
@@ -351,8 +334,9 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 顶栏中间的人格胶囊：名字超过 8 个字截断，没有启用人格时写“知新”。
-  Widget _personaCapsule(ZhixinTheme theme) {
+  /// 顶栏下方的人格介绍：头像与名字。首页不再把人格收进顶栏胶囊，头像给这一页
+  /// 一个“谁在说话”的开头，名字仍点开人格页。
+  Widget _personaIntro() {
     final persona = _persona;
     final name = persona?.name.trim() ?? '';
     final label = name.isEmpty
@@ -360,7 +344,7 @@ class _NowPageState extends State<NowPage>
         : name.length <= 8
         ? name
         : '${name.substring(0, 8)}…';
-    return NowPersonaCapsule(
+    return NowPersonaIntro(
       label: label,
       icon: persona == null ? null : _builtinPersonaIcon(persona.id),
       sprout: persona == null,
@@ -398,6 +382,15 @@ class _NowPageState extends State<NowPage>
     final greeting = nowGreeting(home, now, failed: failed);
 
     final children = <Widget>[
+      // 头像与名字先于问候出现，首页读起来是搭子先开口；名字点开人格页。
+      // 顶栏中间留空，头像上移 20 与左右两枚按钮落在同一条视觉中心上。
+      Padding(
+        padding: EdgeInsets.only(bottom: theme.space.sm),
+        child: Transform.translate(
+          offset: const Offset(0, -20),
+          child: Center(child: _personaIntro()),
+        ),
+      ),
       // 日期戳给下面那句问候一个时间锚点，读的人知道“今天”是哪天。
       Padding(
         padding: EdgeInsets.symmetric(vertical: theme.space.sm),
@@ -671,9 +664,8 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 输入区与讨论页共用同一条液态玻璃输入胶囊：外框与按钮位置不再各写一份。
+  /// 首页输入条用实色白胶囊：底色已经足够干净，不必再叠一层毛玻璃。
   Widget _composer() => ComposerFrame(
-    glass: true,
     child: ComposerBar(
       controller: _input,
       hint: '输入问题…',

@@ -9,17 +9,16 @@ import 'zhixin_icon_button.dart';
 
 /// 提问输入条的外框：支持纯色画布与悬浮液态玻璃胶囊两种表面。
 ///
-/// 首页与讨论页的底部输入条都悬浮在滚动内容上方（[glass] 为真），使用与底栏同源的
-/// 液态玻璃胶囊，滑动页面时内容会从输入条背后自然透出，减少透明度或高对比度模式下
-/// 退回实色卡片；若嵌入纯色画布中可设 [glass] 为假以维持实色卡片，不叠加无效的
-/// 离屏毛玻璃。来源说明与待发图片这类附加行由调用方放进 [child] 的顶部。
+/// 首页与讨论页的底部输入条都悬浮在滚动内容上方，现在都用纯色白胶囊：底色是
+/// 页面底色，输入条靠圆角、投影与内部留白从内容上浮起来，不叠一层毛玻璃。
+/// 若确需玻璃表面，可设 [glass] 为真；减少透明度或高对比度模式下仍退回实色卡片。
 ///
 /// 两种表面都不随聚焦改变外框：正在输入哪一条由光标、选区与键盘说明，外框再
 /// 换一次颜色只是重复。
 class ComposerFrame extends StatelessWidget {
   const ComposerFrame({super.key, required this.child, this.glass = false});
 
-  static final BorderRadius _glassRadius = BorderRadius.circular(28);
+  static final BorderRadius _frameRadius = BorderRadius.circular(28);
 
   final Widget child;
 
@@ -36,7 +35,7 @@ class ComposerFrame extends StatelessWidget {
     final Widget panel;
     if (glass) {
       panel = ZhixinLiquidGlass(
-        borderRadius: _glassRadius,
+        borderRadius: _frameRadius,
         child: Padding(padding: innerPadding, child: child),
       );
     } else {
@@ -49,15 +48,15 @@ class ComposerFrame extends StatelessWidget {
         decoration: ShapeDecoration(
           color: colors.card,
           shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.feature,
+            borderRadius: _frameRadius,
             side: BorderSide(color: colors.card, width: 1.0),
           ),
           shadows: light
               ? [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
+                    color: Colors.black.withValues(alpha: 0.07),
+                    blurRadius: 18,
+                    offset: const Offset(0, 5),
                   ),
                 ]
               : const [],

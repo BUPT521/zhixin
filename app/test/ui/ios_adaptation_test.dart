@@ -1540,7 +1540,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('讨论页悬浮输入胶囊启用液态玻璃且消息流可从背后滚过，首页维持纯色卡片', (tester) async {
+  testWidgets('首页与讨论页的悬浮输入条都用纯色胶囊，消息流从背后滚过', (tester) async {
     await tester.pumpWidget(
       _wrap(
         highContrast: false,
@@ -1560,7 +1560,7 @@ void main() {
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      child: ComposerFrame(glass: true, child: Text('讨论输入')),
+                      child: ComposerFrame(child: Text('讨论输入')),
                     ),
                   ],
                 ),
@@ -1571,35 +1571,20 @@ void main() {
       ),
     );
 
-    expect(
-      find.descendant(
-        of: find.ancestor(
-          of: find.text('首页输入'),
-          matching: find.byType(ComposerFrame),
-        ),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsNothing,
-    );
-
-    final discussionFrame = find.ancestor(
-      of: find.text('讨论输入'),
-      matching: find.byType(ComposerFrame),
-    );
-    expect(
-      find.descendant(
-        of: discussionFrame,
-        matching: find.byType(ZhixinLiquidGlass),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: discussionFrame,
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
-    );
+    for (final label in ['首页输入', '讨论输入']) {
+      final frame = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(ComposerFrame),
+      );
+      expect(
+        find.descendant(of: frame, matching: find.byType(BackdropFilter)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: frame, matching: find.byType(ZhixinLiquidGlass)),
+        findsNothing,
+      );
+    }
 
     await tester.drag(find.byType(ListView), const Offset(0, -180));
     await tester.pumpAndSettle();

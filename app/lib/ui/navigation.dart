@@ -41,6 +41,7 @@ import 'records_search_page.dart';
 import 'settings_page.dart';
 import 'study_plan_page.dart';
 import 'study_plan_list_page.dart';
+import 'theme.dart';
 
 export 'plan_entry.dart' show openPlanItem;
 
@@ -56,6 +57,38 @@ Future<T?> _push<T>(
   ),
 );
 
+/// 打开一条讨论：与首页同一块页面底色，用淡入代替横向推入。
+///
+/// 首页的问候、卡片与讨论页的消息、输入条在同一种底色上，淡入时背景不跟着换，
+/// 两页像同一条对话换了内容；减少动态效果时直接显示终态。
+Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) =>
+    Navigator.of(context).push<T>(
+      PageRouteBuilder<T>(
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            builder(context),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          if (context.reduceMotion) return child;
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: const ZhixinMotion().enter,
+            reverseCurve: const ZhixinMotion().exit,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.02),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+
 /// 打开学习页：原题、历次尝试与这一次的提示。
 Future<void> openLearning(BuildContext context, String questionId) =>
     _push<void>(context, (_) => LearningPage(questionId: questionId));
@@ -69,7 +102,10 @@ Future<void> openLearningRedo(BuildContext context, String questionId) =>
 
 /// 打开一条已有讨论。
 Future<void> openDiscussion(BuildContext context, String conversationId) =>
-    _push<void>(context, (_) => DiscussionPage(conversationId: conversationId));
+    _pushConversation(
+      context,
+      (_) => DiscussionPage(conversationId: conversationId),
+    );
 
 /// 从首页带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
 Future<void> openNewDiscussion(
@@ -77,7 +113,7 @@ Future<void> openNewDiscussion(
   String initialText = '',
   List<XFile> initialImages = const [],
   VoidCallback? onSubmitted,
-}) => _push<void>(
+}) => _pushConversation(
   context,
   (_) => DiscussionPage(
     startNew: true,

@@ -6,6 +6,7 @@ import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/materials_list.dart';
 import 'package:zhixin/ui/now_page.dart';
+import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
@@ -297,7 +298,7 @@ void main() {
     final page = tester.getRect(find.byType(NowPage));
     expect(page.height, closeTo(screenHeight - keyboard, 1));
     // 页面自己的骨架不再让一次：滚动区域充满页面高度以穿过悬浮顶栏，首个内容仍落于顶栏下方。
-    final header = tester.getSize(find.byType(ZhixinHeader));
+    final header = tester.getSize(find.byType(NowHeader));
     final scroll = tester.getRect(
       find.byKey(const PageStorageKey('now-scroll')),
     );
