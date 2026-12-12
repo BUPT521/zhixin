@@ -3,40 +3,47 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
-import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
-
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../application/context_service.dart';
 import '../application/continue_service.dart';
-import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
 import '../domain/models/study_plan.dart';
+import '../plugins/persona/persona.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
 import 'discussion_activity.dart';
+import 'dot_paper_background.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'live_view.dart';
 import 'navigation.dart';
+import 'now_greeting.dart';
+import 'now_widgets.dart';
 import 'tab_aware_state.dart';
+import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_composer.dart';
 import 'zhixin_header.dart';
 import 'zhixin_toast.dart';
 
-/// 新问题与继续学习各有入口，首页不再隐式续接上一条讨论。
+/// 首页“现在”：顶栏是当前人格，下面一句按时间和进度生成的问候，再下面一张或
+/// 几张气泡卡，输入条固定悬浮在底栏上方。
+///
+/// “接下来”与“上次停在这几处”的数据不变，只是从分区标题加卡片改成写在气泡卡里
+/// 的建议行；没有待办时气泡卡 A 不出现，空库时起步建议紧跟问候。新问题与继续学习
+/// 各有入口，首页不再隐式续接上一条讨论。
 class NowPage extends StatefulWidget {
   const NowPage({
     super.key,
     required this.activeTab,
     this.tabIndex = 0,
     required this.onOpenLearning,
+    required this.onOpenLearningRedo,
+    required this.onOpenDiscussion,
     required this.onOpenPlan,
     required this.onOpenRecords,
     required this.onOpenMaterials,
@@ -47,6 +54,8 @@ class NowPage extends StatefulWidget {
   final ValueListenable<int> activeTab;
   final int tabIndex;
   final Future<void> Function(String questionId) onOpenLearning;
+  final Future<void> Function(String questionId) onOpenLearningRedo;
+  final Future<void> Function(String conversationId) onOpenDiscussion;
   final VoidCallback onOpenPlan;
   final VoidCallback onOpenRecords;
   final VoidCallback onOpenMaterials;
@@ -59,7 +68,11 @@ class NowPage extends StatefulWidget {
 }
 
 class _NowPageState extends State<NowPage>
-    with TabAwareState<NowPage>, FailureReporting<NowPage> {
+    with
+        TabAwareState<NowPage>,
+        FailureReporting<NowPage>,
+        WidgetsBindingObserver,
+        SingleTickerProviderStateMixin {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _opening = false;
@@ -78,6 +91,16 @@ class _NowPageState extends State<NowPage>
   /// 最近一次非空活动：活动清空时在收起动画期间保留旧内容，播完再移出树。
   NowActivity? _lastActivity;
 
+  /// 当前启用的人格；为空表示没有人格或插件停用，顶栏写“知新”。
+  Persona? _persona;
+
+  /// 首读完成时问候与各张卡依次淡入，只播一次。
+  late final AnimationController _reveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+  bool _revealPlayed = false;
+
   /// 底部悬浮输入条的净高度，供滚动列表底边距同步让位。
   final _composerClearance = ClearanceNotifier(56.0);
 
@@ -88,21 +111,37 @@ class _NowPageState extends State<NowPage>
   int get tabIndex => widget.tabIndex;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
     // 未显示的页面不提前订阅，也不在后台读；切到首页时再开始。
     if (_stream == null && isTabActive) _stream = _createStream();
+    // 插件运行时在应用装配时已经读过一次，这里只取内存里的当前人格，不再读库。
+    _syncPersona(rebuild: false);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
+    _reveal.dispose();
     _input.dispose();
     _scroll.dispose();
     _composerClearance.dispose();
     super.dispose();
+  }
+
+  /// 回到前台时重算一次问候：跨过时段或每日截止点之后，句子跟着换。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
   }
 
   Stream<NowHome> _createStream() =>
@@ -116,9 +155,17 @@ class _NowPageState extends State<NowPage>
     });
   }
 
-  /// 新结果回来了：清掉上一次失败留下的说明。
+  /// 新结果回来了：清掉上一次失败留下的说明，播一次首读的进入动画。
   void _onHome(NowHome _) {
     if (_loadFailure != null) setState(() => _loadFailure = null);
+    if (!_revealPlayed) {
+      _revealPlayed = true;
+      if (context.reduceMotion) {
+        _reveal.value = 1;
+      } else {
+        _reveal.forward(from: 0);
+      }
+    }
     if (_firstReadReported) return;
     _firstReadReported = true;
     widget.onFirstRead?.call();
@@ -140,8 +187,43 @@ class _NowPageState extends State<NowPage>
   /// 切到这一栏时接着订阅；已经有的订阅常驻，切回来不重新读。
   @override
   void onTabBecameActive() {
-    if (_stream == null) setState(() => _stream = _createStream());
+    setState(() {
+      _stream ??= _createStream();
+      _persona = _activePersona;
+    });
   }
+
+  /// 当前启用的人格；插件停用、清单读不出来或没有启用项时为空，胶囊写“知新”。
+  Persona? get _activePersona {
+    final plugins = AppScope.of(context).services.plugins;
+    return plugins.runtime.personaPluginEnabled
+        ? plugins.personas.active
+        : null;
+  }
+
+  /// 取一次当前人格；人格在人格页或插件页改过，返回首页后按这一份重画顶栏。
+  void _syncPersona({bool rebuild = true}) {
+    final next = _activePersona;
+    if (next?.id == _persona?.id && next?.name == _persona?.name) return;
+    if (rebuild && mounted) {
+      setState(() => _persona = next);
+    } else {
+      _persona = next;
+    }
+  }
+
+  Future<void> _openPersonaPage() async {
+    await openPersona(context);
+    if (!mounted) return;
+    _syncPersona();
+  }
+
+  Future<void> _openSearch() => openRecordsSearch(
+    context,
+    onOpenLearning: widget.onOpenLearning,
+    onOpenLearningRedo: widget.onOpenLearningRedo,
+    onOpenDiscussion: widget.onOpenDiscussion,
+  );
 
   /// 首页添加内容：先选图片或文件，再带着首页输入框里的文字进入新讨论。
   ///
@@ -223,10 +305,31 @@ class _NowPageState extends State<NowPage>
     final theme = context.zhixin;
     return TabScaffold(
       primaryScrollController: _scroll,
-      header: const ZhixinHeader(nested: false, title: Text('知新')),
+      header: ZhixinHeader(
+        nested: true,
+        title: _personaCapsule(theme),
+        prefixes: [
+          ZhixinHeaderAction(
+            key: const ValueKey('now-new-discussion'),
+            icon: FLucideIcons.squarePen,
+            tooltip: '新建',
+            onPressed: _opening ? null : () => _newDiscussion(),
+          ),
+        ],
+        actions: [
+          ZhixinHeaderAction(
+            key: const ValueKey('now-search'),
+            icon: FLucideIcons.search,
+            tooltip: '搜索',
+            onPressed: _openSearch,
+          ),
+        ],
+      ),
       child: PageWidth(
         child: Stack(
           children: [
+            // 点阵纸只在内容区最底下铺一层，滚动时内容像在纸上滑过。
+            const Positioned.fill(child: DotPaperBackground()),
             Positioned.fill(
               child: LiveView<NowHome>(
                 stream: _stream,
@@ -248,41 +351,114 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 一屏内容：顶部展示当前活动与继续入口，输入条固定悬浮在底栏上方。
+  /// 顶栏中间的人格胶囊：名字超过 8 个字截断，没有启用人格时写“知新”。
+  Widget _personaCapsule(ZhixinTheme theme) {
+    final persona = _persona;
+    final name = persona?.name.trim() ?? '';
+    final label = name.isEmpty
+        ? '知新'
+        : name.length <= 8
+        ? name
+        : '${name.substring(0, 8)}…';
+    return NowPersonaCapsule(
+      label: label,
+      icon: persona == null ? null : _builtinPersonaIcon(persona.id),
+      sprout: persona == null,
+      onPressed: _openPersonaPage,
+    );
+  }
+
+  /// 四个内置人格各一枚图标；自定义人格返回空，胶囊改用名字第一个字。
+  static IconData? _builtinPersonaIcon(String id) => switch (id) {
+    'calm-teacher' => FLucideIcons.heartHandshake,
+    'brief-coach' => FLucideIcons.zap,
+    'socratic-guide' => FLucideIcons.messageCircleQuestionMark,
+    'outline-reviewer' => FLucideIcons.listTree,
+    _ => null,
+  };
+
+  /// 一屏内容：日期戳、问候、待办、继续入口与起步建议，输入条固定悬浮在底栏上方。
   ///
-  /// 首读用与卡片同高的骨架占位，读完原位替换；读取失败时就地留下说明与
-  /// 重试（ADR-0014）。
+  /// 首读时问候照常显示，下面一张与真卡同外框的骨架；读取失败时说明占住继续
+  /// 入口的位置，起步建议与输入条照常可用（ADR-0014）。
   Widget _homeBody(
     BuildContext context,
     ZhixinTheme theme,
     NowHome? home, {
     required bool loading,
   }) {
-    final activity = home?.activity;
-    final showActivity = !loading && activity != null && !activity.isEmpty;
-    if (showActivity) _lastActivity = activity;
-    final displayedActivity = showActivity ? activity : _lastActivity;
+    final failed = _loadFailure != null && loading;
+    final now = AppScope.of(context).clock();
     final entries = home?.continueEntries ?? const <ContinueEntry>[];
-    final sections = <WidgetBuilder>[
-      // 活动清空时卡片同步平滑收起，下方“继续上次”通过 first 标志接管首节间距。
-      (_) => ExpandReveal(
-        visible: showActivity,
-        child: displayedActivity != null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: _activitySections(theme, displayedActivity),
-              )
-            : const SizedBox.shrink(),
+    final pending = home?.activity.pending;
+    if (pending != null) _lastActivity = home!.activity;
+    final displayed = pending != null
+        ? home!.activity
+        : (_lastActivity ?? home?.activity);
+    final greeting = nowGreeting(home, now, failed: failed);
+
+    final children = <Widget>[
+      // 日期戳给下面那句问候一个时间锚点，读的人知道“今天”是哪天。
+      Padding(
+        padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+        child: Text(
+          nowDateStamp(now),
+          textAlign: TextAlign.center,
+          style: theme.text.labelMedium.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
+        ),
       ),
-      (_) => _pageInset(
-        theme,
-        SectionHeading(
-          title: '继续上次',
-          first: !showActivity,
-          action: SectionLink(label: '查看记录', onPressed: widget.onOpenRecords),
+      NowBubble(
+        key: const ValueKey('now-greeting'),
+        child: AnimatedSwitcher(
+          // 首读回来时第二句才拼得出来：整句淡入，不逐字打出来。
+          duration: context.motionOf(const ZhixinMotion().standard),
+          switchInCurve: const ZhixinMotion().enter,
+          child: Text(
+            greeting,
+            key: ValueKey(greeting),
+            style: theme.text.bodyLarge,
+          ),
         ),
       ),
     ];
+
+    var index = 0;
+    void addCard(Widget card) {
+      children.add(
+        Padding(
+          padding: EdgeInsets.only(top: theme.space.md),
+          child: _revealChild(index++, card),
+        ),
+      );
+    }
+
+    if (loading && !failed) {
+      addCard(_skeletonBubble(theme));
+    } else {
+      if (displayed?.pending != null) {
+        addCard(
+          ExpandReveal(
+            visible: pending != null,
+            child: _activityBubble(theme, displayed!.pending!),
+          ),
+        );
+      }
+      if (failed) {
+        addCard(
+          InlineNotice(
+            message: _loadFailure!,
+            onRetry: _retry,
+            margin: EdgeInsets.zero,
+          ),
+        );
+      } else if (entries.isNotEmpty) {
+        addCard(_continueBubble(theme, entries));
+      }
+      addCard(_startBubble(theme));
+    }
+
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
       controller: _scroll,
@@ -291,43 +467,175 @@ class _NowPageState extends State<NowPage>
         ValueListenableBuilder<double>(
           valueListenable: _composerClearance,
           builder: (context, composerHeight, child) => SliverPadding(
-            // 水平留白交给各节自己加：浮岛卡片比其余内容宽出一档，整页不能
-            // 再套一层统一的左右边距；底部让出底栏与悬浮输入条的高度。
-            padding: theme.space
-                .scrollInsets(
-                  context,
-                  bottom: theme.space.page + composerHeight,
-                  includeBottom: true,
-                )
-                .copyWith(left: 0, right: 0),
+            // 底部让出底栏与悬浮输入条的高度；左右留白统一取版心，气泡卡与
+            // 顶栏、输入条的边界对齐。
+            padding: theme.space.scrollInsets(
+              context,
+              bottom: theme.space.page + composerHeight,
+              includeBottom: true,
+            ),
             sliver: child,
           ),
-          child: SliverMainAxisGroup(
-            slivers: [
-              SliverList.builder(
-                key: const ValueKey('now-actions'),
-                itemCount: sections.length,
-                itemBuilder: (context, index) => sections[index](context),
+          child: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 首读骨架：与真卡同一种外框，引导语一根短灰条下面两行同高灰条。
+  Widget _skeletonBubble(ZhixinTheme theme) {
+    Widget bar({required double width, required double height}) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: theme.colors.skeleton,
+        borderRadius: BorderRadius.circular(5),
+      ),
+    );
+    return NowBubble(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: bar(width: 72, height: 10),
+          ),
+          SizedBox(height: theme.space.md),
+          bar(width: double.infinity, height: 44),
+          SizedBox(height: theme.space.sm),
+          bar(width: double.infinity, height: 44),
+        ],
+      ),
+    );
+  }
+
+  /// 首读完成时各张卡依次淡入并上移 8 像素，相邻两张错开 40 毫秒。
+  Widget _revealChild(int index, Widget child) {
+    if (!_revealPlayed || _reveal.value >= 1) return child;
+    return AnimatedBuilder(
+      animation: _reveal,
+      child: child,
+      builder: (context, child) {
+        final value = _revealValue(index);
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 8 * (1 - value)),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  double _revealValue(int index) {
+    if (context.reduceMotion) return 1;
+    final start = (index * 40) / 300;
+    final end = (index * 40 + 220) / 300;
+    final raw = _reveal.value;
+    if (raw <= start) return 0;
+    if (raw >= end) return 1;
+    return const ZhixinMotion().enter.transform((raw - start) / (end - start));
+  }
+
+  /// 气泡卡 A：接下来。只在有待办时出现，主色浅底的一行加一颗实心主色按钮。
+  Widget _activityBubble(ZhixinTheme theme, PlanItem item) {
+    final canOpen = item.isStudyStep || item.conversationId != null;
+    // 截止日期与预计用时都是排先后时要看的依据，首页这一张一并写出；日期只写
+    // 自然日，不把日期选择器写入的零点显示成具体时刻。
+    final label = [
+      '待开始',
+      if (item.dueAt != null) '截止 ${dateText(item.dueAt)}',
+      if (item.estMinutes != null) '约 ${item.estMinutes} 分钟',
+    ].join(' · ');
+    return NowBubble(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NowBubbleHeading(
+            text: '接下来',
+            action: NowBubbleLink(label: '查看安排', onPressed: widget.onOpenPlan),
+          ),
+          SizedBox(height: theme.space.sm),
+          NowPendingTile(
+            key: const ValueKey('now-activity-island'),
+            label: label,
+            title: item.title,
+            note: item.note,
+            canOpen: canOpen,
+            onPrimary: () => _openActivity(item),
+            onDetail: () => _openPlanItem(item),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 气泡卡 B：上次停在这几处。最多四条的由 continue_service 管，界面不另截。
+  Widget _continueBubble(ZhixinTheme theme, List<ContinueEntry> entries) {
+    return NowBubble(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NowBubbleHeading(
+            text: '上次停在这几处',
+            action: NowBubbleLink(
+              label: '查看记录',
+              onPressed: widget.onOpenRecords,
+            ),
+          ),
+          SizedBox(height: theme.space.sm),
+          NowSuggestionGroup(
+            children: [
+              for (final entry in entries) _continueTile(theme, entry),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 气泡卡 C：起步建议。始终出现；空库时它紧跟问候，是首屏的主体。
+  Widget _startBubble(ZhixinTheme theme) {
+    return NowBubble(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const NowBubbleHeading(text: '也可以从一件小事开始'),
+          SizedBox(height: theme.space.sm),
+          NowSuggestionGroup(
+            children: [
+              NowSuggestionTile(
+                icon: FLucideIcons.camera,
+                title: '拍一道题问我',
+                description: '框出题目，带着它开一条讨论',
+                onPressed: () =>
+                    _newDiscussion(imageSource: ImageSource.camera),
               ),
-              FadeIn.sliver(
-                key: const ValueKey('continue-content'),
-                trigger: loading,
-                playOnInit: false,
-                child: _continueList(theme, entries, loading: loading),
+              NowSuggestionTile(
+                icon: FLucideIcons.bookOpen,
+                title: '从材料开始学习',
+                description: '讲义、课件，按页读给你听',
+                onPressed: widget.onOpenMaterials,
               ),
-              SliverToBoxAdapter(
-                child: _pageInset(
-                  theme,
-                  Padding(
-                    padding: EdgeInsets.only(top: theme.space.md),
-                    child: _shortcuts(theme),
-                  ),
+              NowSuggestionTile(
+                icon: FLucideIcons.route,
+                title: '系统学习',
+                description: '按章节排好步骤，一步步推进',
+                onPressed: () => openStudyPlanList(
+                  context,
+                  onOpenMaterials: widget.onOpenMaterials,
                 ),
               ),
             ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -363,64 +671,6 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 一屏内容的常规左右留白；浮岛卡片用 [ZhixinSpace.island] 另算。
-  Widget _pageInset(ZhixinTheme theme, Widget child) => Padding(
-    padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-    child: child,
-  );
-
-  Widget _continueList(
-    ZhixinTheme theme,
-    List<ContinueEntry> entries, {
-    required bool loading,
-  }) {
-    final failure = _loadFailure;
-    // 首读失败：说明与重试占用继续入口的位置，输入区照常可用。
-    if (failure != null && loading) {
-      return SliverToBoxAdapter(
-        child: _pageInset(
-          theme,
-          InlineNotice(message: failure, onRetry: _retry),
-        ),
-      );
-    }
-    if (!loading && entries.isEmpty) {
-      return SliverToBoxAdapter(
-        child: _pageInset(
-          theme,
-          const EmptyCard(
-            icon: FLucideIcons.bookmark,
-            title: '随时回来继续学习',
-            description: '开始提问后，讨论和材料位置会保存在这里。',
-          ),
-        ),
-      );
-    }
-    if (loading) {
-      return SliverToBoxAdapter(
-        child: _pageInset(theme, const ListSkeleton(rows: 2, rowHeight: 76)),
-      );
-    }
-    // 继续入口是同一类行：共用一张卡片，行间由卡片画发丝分隔线，不再每张
-    // 各套一层卡片与间距。
-    return SliverToBoxAdapter(
-      child: _pageInset(
-        theme,
-        // 首读时这里是与行同高的骨架，读完换成“继续上次”的卡片：卡片淡入，
-        // 灰条不会在同一帧里直接变成文字。
-        FadeIn(
-          rise: false,
-          child: GroupCard(
-            dividerIndent: LeadingIcon.indentOf(context),
-            children: [
-              for (final entry in entries) _continueCard(theme, entry),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   /// 输入区与讨论页共用同一条液态玻璃输入胶囊：外框与按钮位置不再各写一份。
   Widget _composer() => ComposerFrame(
     glass: true,
@@ -433,48 +683,19 @@ class _NowPageState extends State<NowPage>
     ),
   );
 
-  /// 次级入口：材料与系统学习排在输入区下面，用轻量的文字按钮，不与主输入区和“继续上次”抢重心。
-  Widget _shortcuts(ZhixinTheme theme) {
-    return Wrap(
-      spacing: theme.space.sm,
-      runSpacing: theme.space.xs,
-      children: [
-        forui.FButton(
-          variant: forui.FButtonVariant.ghost,
-          size: forui.FButtonSizeVariant.sm,
-          mainAxisSize: MainAxisSize.min,
-          prefix: const Icon(FLucideIcons.bookOpen),
-          onPress: widget.onOpenMaterials,
-          child: const Text('从材料开始学习'),
-        ),
-        forui.FButton(
-          variant: forui.FButtonVariant.ghost,
-          size: forui.FButtonSizeVariant.sm,
-          mainAxisSize: MainAxisSize.min,
-          prefix: const Icon(FLucideIcons.route),
-          onPress: () => openStudyPlanList(
-            context,
-            onOpenMaterials: widget.onOpenMaterials,
-          ),
-          child: const Text('系统学习'),
-        ),
-      ],
-    );
-  }
-
-  Widget _continueCard(ZhixinTheme theme, ContinueEntry entry) {
+  Widget _continueTile(ZhixinTheme theme, ContinueEntry entry) {
     final plan = entry.plan;
-    if (plan != null) return _planCard(theme, plan);
-    return _conversationCard(theme, entry.record!);
+    if (plan != null) return _planTile(theme, plan);
+    return _conversationTile(theme, entry);
   }
 
-  Widget _planCard(ZhixinTheme theme, StudyPlan plan) {
+  Widget _planTile(ZhixinTheme theme, StudyPlan plan) {
     final updatedAt = plan.updatedAt;
     final next = plan.nextStepTitle?.trim();
     final clue = next == null || next.isEmpty ? '没有待完成的步骤' : '下一步：$next';
-    return _ContinueRow(
+    return NowContinueTile(
       heroTag: ZhixinHeroTags.continueEntry(plan.id),
-      leading: const LeadingIcon(FLucideIcons.route),
+      icon: FLucideIcons.route,
       title: plan.title,
       tags: [
         const StatusTag('系统学习', tone: TagTone.accent),
@@ -482,13 +703,14 @@ class _NowPageState extends State<NowPage>
       ],
       time: updatedAt == null ? null : '上次推进 ${shortTime(updatedAt)}',
       clue: clue,
-      onPress: () async {
+      onPressed: () async {
         await openStudyPlan(context, plan.id);
       },
     );
   }
 
-  Widget _conversationCard(ZhixinTheme theme, ConversationRecord record) {
+  Widget _conversationTile(ZhixinTheme theme, ContinueEntry entry) {
+    final record = entry.record!;
     final hasDraft = record.hasDraft;
     final time = hasDraft
         ? (record.draftUpdatedAt ?? record.updatedAt)
@@ -509,17 +731,15 @@ class _NowPageState extends State<NowPage>
         ? '还没有提问'
         : '上次问：$question';
     final active = hasDraft || record.open;
-    return _ContinueRow(
+    return NowContinueTile(
       heroTag: ZhixinHeroTags.continueEntry(record.id),
-      leading: LeadingIcon(
-        hasDraft ? FLucideIcons.notebookPen : FLucideIcons.messageCircle,
-        tone: hasDraft
-            ? TagTone.attention
-            : active
-            ? TagTone.accent
-            : TagTone.muted,
-      ),
-      title: _recordTitle(record),
+      icon: hasDraft ? FLucideIcons.notebookPen : FLucideIcons.messageCircle,
+      tone: hasDraft
+          ? TagTone.attention
+          : active
+          ? TagTone.accent
+          : TagTone.muted,
+      title: nowEntryTitle(entry),
       tags: [
         if (hasDraft)
           const StatusTag('未提交草稿', tone: TagTone.attention)
@@ -536,7 +756,7 @@ class _NowPageState extends State<NowPage>
       time: timeLabel,
       clue: clue,
       resume: hasDraft,
-      onPress: () async {
+      onPressed: () async {
         if (hasDraft) {
           await widget.onOpenLearning(record.id);
         } else {
@@ -546,176 +766,10 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 有标题时用标题；没有标题时用最近一次提问的第一行，其次用记录类型。
-  static String _recordTitle(ConversationRecord record) {
-    final title = record.title?.trim();
-    if (title != null && title.isNotEmpty) return title;
-    return _firstLine(record.lastUserMessage) ?? record.displayTitle;
-  }
-
-  /// 卡片上只放第一行，避免把整段消息塞进标题或线索。
+  /// 卡片上只放第一行，避免把整段消息塞进线索。
   static String? _firstLine(String? text) {
     final line = text?.split('\n').first.trim();
     return line == null || line.isEmpty ? null : line;
-  }
-
-  List<Widget> _activitySections(ZhixinTheme theme, NowActivity activity) {
-    final pending = activity.pending;
-    if (pending == null) return const [];
-    return [
-      _pageInset(
-        theme,
-        SectionHeading(
-          title: '接下来',
-          first: true,
-          action: SectionLink(label: '查看安排', onPressed: widget.onOpenPlan),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.symmetric(horizontal: theme.space.island),
-        // 上一条待处理事项完成之后，这一张换成下一条：先淡入再上移几个像素，
-        // 最显眼的主色卡不在原位整块换字。
-        child: FadeIn(
-          trigger: pending.id,
-          playOnInit: false,
-          child: _pendingActivityCard(theme, pending),
-        ),
-      ),
-    ];
-  }
-
-  Widget _pendingActivityCard(ZhixinTheme theme, PlanItem item) {
-    // 截止日期与预计用时都是排先后时要看的依据，首页这一张一并写出；日期只写
-    // 自然日，不把日期选择器写入的零点显示成具体时刻。
-    final label = [
-      '待开始',
-      if (item.dueAt != null) '截止 ${dateText(item.dueAt)}',
-      if (item.estMinutes != null) '约 ${item.estMinutes} 分钟',
-    ].join(' · ');
-    return _activityCard(theme, item, label: label, note: item.note);
-  }
-
-  /// 有原题或材料页时直接打开学习内容；只有说明的事项仍进入事项详情。
-  ///
-  /// 这张卡是首屏的主角：主色底、反白文字，开始按钮占满一行，旁边是文字入口。
-  Widget _activityCard(
-    ZhixinTheme theme,
-    PlanItem item, {
-    required String label,
-    String? note,
-  }) {
-    final text = note?.trim();
-    final canOpen = item.isStudyStep || item.conversationId != null;
-    final ink = theme.colors.onPrimary;
-    final soft = theme.colors.onPrimary.withValues(alpha: 0.82);
-    final primaryAction = forui.FButton(
-      // 主色卡片上用浅底按钮，让首屏只有一个最醒目的开始。
-      variant: forui.FButtonVariant.secondary,
-      mainAxisSize: MainAxisSize.max,
-      onPress: canOpen ? () => _openActivity(item) : () => _openPlanItem(item),
-      prefix: Icon(canOpen ? FLucideIcons.play : FLucideIcons.calendarClock),
-      child: Text(canOpen ? '开始学习' : '查看事项'),
-    );
-    final secondaryAction = canOpen
-        ? forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            mainAxisSize: MainAxisSize.min,
-            style: .delta(
-              decoration: .delta([
-                .exact(
-                  {.hovered, .pressed},
-                  .shapeDelta(
-                    color: theme.colors.onPrimary.withValues(alpha: 0.14),
-                  ),
-                ),
-              ]),
-              contentStyle: .delta(
-                textStyle: .delta([
-                  .all(.delta(color: theme.colors.onPrimary)),
-                ]),
-                iconStyle: .delta([
-                  .all(.delta(color: theme.colors.onPrimary)),
-                ]),
-              ),
-            ),
-            onPress: () => _openPlanItem(item),
-            prefix: const Icon(FLucideIcons.calendarClock),
-            child: const Text('查看事项'),
-          )
-        : null;
-    final content = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(FLucideIcons.clock, size: 16, color: soft),
-            SizedBox(width: theme.space.tight),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.text.labelLarge.copyWith(
-                  color: soft,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: theme.space.sm),
-        Text(
-          item.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.text.titleLarge.copyWith(color: ink),
-        ),
-        if (text != null && text.isNotEmpty) ...[
-          SizedBox(height: theme.space.tight),
-          Text(
-            '说明：$text',
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: theme.text.bodySmall.copyWith(color: soft),
-          ),
-        ],
-        SizedBox(height: theme.space.lg),
-        // 开始按钮与文字入口同一行：首屏的主角卡不再叠两层按钮。
-        Row(
-          children: [
-            Expanded(child: primaryAction),
-            if (secondaryAction != null) ...[
-              SizedBox(width: theme.space.sm),
-              secondaryAction,
-            ],
-          ],
-        ),
-      ],
-    );
-    // 首屏主角是浮岛：比其余内容宽出一档、下方带主色弥散投影与一层凝光，
-    // 滚动时轻微上浮；水平内边距取 page - island，卡内文字与按钮仍与其余
-    // 栏目对齐。
-    final inset = theme.space.page - theme.space.island;
-    final card = _IslandCard(
-      key: const ValueKey('now-activity-island'),
-      scroll: _scroll,
-      radius: theme.radius.feature,
-      color: theme.colors.primary,
-      dark: theme.colors.surface.computeLuminance() < 0.35,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          inset,
-          theme.space.lg,
-          inset,
-          theme.space.lg,
-        ),
-        child: content,
-      ),
-    );
-    return Padding(
-      padding: EdgeInsets.only(bottom: theme.space.sm),
-      child: card,
-    );
   }
 
   Future<void> _openActivity(PlanItem item) async {
@@ -724,193 +778,5 @@ class _NowPageState extends State<NowPage>
 
   Future<void> _openPlanItem(PlanItem item) async {
     await openPlanDetail(context, item.id);
-  }
-}
-
-/// 首页主角卡片：主色浮岛，带一层主色弥散投影与一层凝光。
-///
-/// 浮岛比其余内容宽出一档（左右各 [ZhixinSpace.island]），圆角取 feature
-/// 一档；底色是主色渐变，左上叠一层白色径向高光，深色下把高光压低，避免
-/// 主色发灰。滚动时整卡上浮最多 6 个逻辑像素，只改合成层，不重画卡内内容。
-class _IslandCard extends StatelessWidget {
-  const _IslandCard({
-    super.key,
-    required this.child,
-    required this.color,
-    required this.radius,
-    required this.dark,
-    this.scroll,
-  });
-
-  final Widget child;
-  final Color color;
-  final BorderRadius radius;
-  final bool dark;
-  final ScrollController? scroll;
-
-  /// 渐变与投影按“主色 + 深浅”缓存：主题色只有六个，深浅各一，最多 12 份；
-  /// 切换主题、重建页面时不再逐次新建渐变与阴影对象。
-  static final Map<
-    (int, bool),
-    ({LinearGradient base, RadialGradient glow, BoxShadow shadow})
-  >
-  _decorations = {};
-
-  static ({LinearGradient base, RadialGradient glow, BoxShadow shadow})
-  _decorationFor(Color color, bool dark) {
-    const white = Color(0xFFFFFFFF);
-    return (
-      base: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Color.lerp(color, white, 0.16)!,
-          color,
-          Color.lerp(color, const Color(0xFF000000), 0.10)!,
-        ],
-        stops: const [0.0, 0.55, 1.0],
-      ),
-      glow: RadialGradient(
-        center: const Alignment(-0.72, -1.05),
-        radius: 1.45,
-        colors: [
-          white.withValues(alpha: dark ? 0.16 : 0.34),
-          white.withValues(alpha: 0),
-        ],
-      ),
-      shadow: BoxShadow(
-        color: color.withValues(alpha: dark ? 0.46 : 0.30),
-        blurRadius: 30,
-        spreadRadius: -6,
-        offset: const Offset(0, 14),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final decoration = _decorations.putIfAbsent((
-      color.toARGB32(),
-      dark,
-    ), () => _decorationFor(color, dark));
-    // 渐变、超大圆角裁剪与弥散投影都在这一层里：包一层重绘边界，滚动上浮只改
-    // 图层偏移，卡面不随后续每一帧重绘。
-    final card = RepaintBoundary(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          boxShadow: [decoration.shadow],
-        ),
-        child: ClipRSuperellipse(
-          borderRadius: radius,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(gradient: decoration.base),
-                ),
-              ),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(gradient: decoration.glow),
-                  ),
-                ),
-              ),
-              child,
-            ],
-          ),
-        ),
-      ),
-    );
-    final controller = scroll;
-    if (controller == null) return card;
-    return AnimatedBuilder(
-      animation: controller,
-      child: card,
-      builder: (context, child) {
-        final offset = controller.hasClients ? controller.offset : 0.0;
-        final lift = (offset / 220).clamp(0.0, 1.0);
-        return Transform.translate(offset: Offset(0, -6 * lift), child: child);
-      },
-    );
-  }
-}
-
-/// “继续上次”的一行：类型图标、标题、状态标签与时间，再写一句继续位置。
-///
-/// 原来把类型、状态、材料与时间用间隔号连成一行灰字，放不下就截断，最要紧
-/// 的“有草稿”和时间常常被截掉。这里把状态拆成标签，时间单独靠右；行收进
-/// 同一张 [GroupCard]，与记录、材料、安排这些列表是同一种行。
-class _ContinueRow extends StatelessWidget {
-  const _ContinueRow({
-    required this.leading,
-    required this.title,
-    required this.tags,
-    required this.clue,
-    required this.onPress,
-    this.heroTag,
-    this.time,
-    this.resume = false,
-  });
-
-  final Object? heroTag;
-  final Widget leading;
-  final String title;
-  final List<Widget> tags;
-  final String? time;
-  final String clue;
-  final bool resume;
-  final VoidCallback onPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final muted = theme.text.bodySmall.copyWith(
-      color: theme.colors.onSurfaceVariant,
-    );
-    return GroupRow(
-      leading: leading,
-      title: title,
-      // 两行：标题与时间在上；标签与继续位置并在下一行，放不下时换行。
-      titleWidget: Row(
-        children: [
-          Expanded(
-            child: heroTag == null
-                ? Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)
-                : ZhixinHero(
-                    tag: heroTag!,
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-          ),
-          if (time != null) ...[
-            SizedBox(width: theme.space.sm),
-            Text(time!, style: muted),
-          ],
-        ],
-      ),
-      subtitleWidget: Padding(
-        padding: EdgeInsets.only(top: theme.space.xs),
-        child: Wrap(
-          spacing: theme.space.tight,
-          runSpacing: theme.space.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ...tags,
-            Text(clue, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ],
-        ),
-      ),
-      suffix: Icon(
-        resume ? FLucideIcons.play : FLucideIcons.chevronRight,
-        size: 16,
-        color: resume ? theme.colors.attention : theme.colors.onSurfaceVariant,
-      ),
-      onPress: onPress,
-    );
   }
 }

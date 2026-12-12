@@ -140,6 +140,8 @@ class _HomeShellState extends State<HomeShell> {
         activeTab: _index,
         tabIndex: 0,
         onOpenLearning: _openLearning,
+        onOpenLearningRedo: _openLearningRedo,
+        onOpenDiscussion: _openDiscussion,
         onOpenPlan: _openPlan,
         onOpenRecords: () => _openRecords(RecordsTab.learning),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),

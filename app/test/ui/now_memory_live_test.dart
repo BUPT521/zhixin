@@ -59,7 +59,7 @@ void main() {
 
   testWidgets('首页摘要跟随写入更新，不需要手动重读', (tester) async {
     await openApp(tester, size: const Size(390, 2400));
-    expect(find.text('随时回来继续学习'), findsOneWidget);
+    expect(find.text('拍一道题问我'), findsOneWidget);
 
     final conversationId = await seed(tester, () async {
       final id = await scope!.chat.discussion.createConversation(title: '条件概率');
@@ -73,7 +73,10 @@ void main() {
     expect(conversationId, isNotEmpty);
     expect(find.text('条件概率'), findsOneWidget);
     expect(find.textContaining('上次问：为什么条件概率'), findsOneWidget);
-    expect(find.text('随时回来继续学习'), findsNothing);
+    // 继续入口出现之后问候的第二句跟着换：空库时那句“拍一道题……”不再出现，
+    // 改成接着上一条讨论。
+    expect(find.textContaining('上次停在《条件概率》'), findsOneWidget);
+    expect(find.textContaining('拍一道题、导入一份材料'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

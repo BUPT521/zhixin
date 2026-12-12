@@ -11,6 +11,7 @@ import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/materials_list.dart';
 import 'package:zhixin/ui/mine_page.dart';
+import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/plan_goals_tab.dart';
 import 'package:zhixin/ui/plan_items_tab.dart';
 import 'package:zhixin/ui/settings_page.dart';
@@ -312,7 +313,7 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       }
       await openApp(tester);
-      // 首屏放一件待开始的事项：外观复核也要拍到首页的浮岛主角卡。
+      // 首屏放一件待开始的事项：外观复核也要拍到首页的待办主角行。
       await tester.runAsync(() async {
         final goal = await scope!.testing.tasks.createGoal(
           title: '高等数学 · 导数与微分',
@@ -338,14 +339,22 @@ void main() {
       });
       await settle(tester);
       await preview(tester, '$name-home');
-      // 首页的主角卡是浮岛：左右各比其余内容宽出一档，内部文字仍对齐栏目。
-      final island = tester.getRect(
+      // 待办行铺满气泡卡的内宽，与问候气泡的左缘只差卡片内边距：首页不再有比
+      // 其余内容宽出一档的浮岛卡片。
+      final pending = tester.getRect(
         find.byKey(const ValueKey('now-activity-island')),
       );
-      final pageWidth =
-          tester.view.physicalSize.width / tester.view.devicePixelRatio;
-      expect(island.width, pageWidth - 2 * const ZhixinSpace().island);
-      expect(island.left, const ZhixinSpace().island);
+      final greeting = tester.getRect(
+        find.byKey(const ValueKey('now-greeting')),
+      );
+      expect(
+        pending.left,
+        closeTo(greeting.left + const ZhixinSpace().lg, 0.5),
+      );
+      expect(
+        pending.right,
+        closeTo(greeting.right - const ZhixinSpace().lg, 0.5),
+      );
 
       await tester.tap(find.text('记录').last);
       await settle(tester);
@@ -407,7 +416,25 @@ void main() {
 
       await tester.tap(find.text('现在').last);
       await settle(tester);
-      await tester.tap(find.text('从材料开始学习'));
+      // 首页有继续入口时起步建议排在最后，先滚到这一行再点：只滚到“露出来”
+      // 还不够，悬浮输入条会盖住行心。
+      final startEntry = find.text('从材料开始学习');
+      await tester.scrollUntilVisible(
+        startEntry,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(NowPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await Scrollable.ensureVisible(
+        tester.element(startEntry),
+        alignment: 0.25,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(startEntry.hitTestable());
       await settle(tester);
       // 空库时标题栏与空态各有一个导入入口。
       expect(find.text('导入材料'), findsWidgets);

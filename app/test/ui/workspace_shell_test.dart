@@ -303,7 +303,7 @@ void main() {
     );
     expect(scroll.height, closeTo(page.height, 1));
     expect(
-      tester.getTopLeft(find.text('继续上次')).dy,
+      tester.getTopLeft(find.byKey(const ValueKey('now-greeting'))).dy,
       greaterThanOrEqualTo(page.top + header.height),
     );
     // 悬浮输入区与发送按钮贴在键盘上方，落在当前页面之内，没有被裁掉。

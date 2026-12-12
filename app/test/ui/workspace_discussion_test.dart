@@ -10,6 +10,7 @@ import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
+import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
@@ -388,9 +389,9 @@ void main() {
     expect(find.text('写出条件概率公式'), findsOneWidget);
     expect(find.textContaining('上次写于'), findsOneWidget);
     expect(find.textContaining('写到了：先写出 P(A|B)=P(AB)/P(B)'), findsOneWidget);
-    // 两条继续入口收在同一张卡片里，行是分组行，不再各套一张卡片。
-    expect(find.byType(GroupCard), findsOneWidget);
-    expect(find.widgetWithText(GroupRow, '写出条件概率公式'), findsOneWidget);
+    // 两条继续入口收在同一张气泡卡里，行是建议行，不再各套一张卡片。
+    expect(find.byType(NowContinueTile), findsNWidgets(2));
+    expect(find.widgetWithText(NowContinueTile, '写出条件概率公式'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('读完条件概率'),
       160,
@@ -402,7 +403,7 @@ void main() {
           .first,
     );
     expect(find.textContaining('下一步：阅读条件概率的定义'), findsOneWidget);
-    expect(find.widgetWithText(GroupRow, '读完条件概率'), findsOneWidget);
+    expect(find.widgetWithText(NowContinueTile, '读完条件概率'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
