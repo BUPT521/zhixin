@@ -429,7 +429,7 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 	// 而引用它们的提交仍在序列里。与 SyncAssets 的 seq == head 口径一致，落后的
 	// 清单只忽略，指针照常登记（ADR-0047、Z11）。
 	if snap.AssetHashes != nil && snap.Seq == out.Head {
-		if err := replaceSyncAssetRefs(ctx, q, userID, snap.AssetHashes, pgtype.Text{String: snap.SHA256, Valid: true}); err != nil {
+		if err := replaceSyncAssetRefs(ctx, q, userID, snap.AssetHashes, pgtype.Text{String: snap.SHA256, Valid: true}, locked.TrimmedThrough > 0); err != nil {
 			return syncsvc.State{}, err
 		}
 	}
@@ -484,7 +484,10 @@ func (s *Store) RegisterSnapshot(ctx context.Context, userID string, snap syncsv
 	}, nil
 }
 
-func replaceSyncAssetRefs(ctx context.Context, q *db.Queries, userID string, hashes []string, snapSHA pgtype.Text) error {
+// replaceSyncAssetRefs 整组替换引用集合，清除仍在集合中的附件的回收标记；reclaim
+// 为真时再把不在集合里的附件标记成待回收。日志从第 1 条起保留（保留下界为 1）时
+// 不能标：新设备会回放全部提交，只被更早提交引用的附件仍然要能下载（Z11）。
+func replaceSyncAssetRefs(ctx context.Context, q *db.Queries, userID string, hashes []string, snapSHA pgtype.Text, reclaim bool) error {
 	if err := q.DeleteSyncAssetRefs(ctx, userID); err != nil {
 		return err
 	}
@@ -502,13 +505,18 @@ func replaceSyncAssetRefs(ctx context.Context, q *db.Queries, userID string, has
 	}); err != nil {
 		return err
 	}
+	if !reclaim {
+		return nil
+	}
 	return q.MarkUnreferencedAttachmentsOrphaned(ctx, db.MarkUnreferencedAttachmentsOrphanedParams{
 		UserID:         userID,
 		SnapshotSha256: snapSHA,
 	})
 }
 
-// SyncAssets 在 seq 等于当前 head 时整组替换账号的附件引用集合并维护 attachment.orphaned_at（Z11）。
+// SyncAssets 在 seq 等于当前 head 时整组替换账号的附件引用集合并维护 attachment.orphaned_at：
+// 保留下界大于 1（日志已经压缩）时把不在集合里的附件标成待回收，否则只替换集合与清除
+// 标记（Z11）。
 func (s *Store) SyncAssets(ctx context.Context, userID string, seq int64, hashes []string) (syncsvc.State, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -542,7 +550,7 @@ func (s *Store) SyncAssets(ctx context.Context, userID string, seq int64, hashes
 	if seq != out.Head {
 		return out, syncsvc.ErrHeadMoved
 	}
-	if err := replaceSyncAssetRefs(ctx, q, userID, hashes, snapSHA); err != nil {
+	if err := replaceSyncAssetRefs(ctx, q, userID, hashes, snapSHA, locked.TrimmedThrough > 0); err != nil {
 		return syncsvc.State{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

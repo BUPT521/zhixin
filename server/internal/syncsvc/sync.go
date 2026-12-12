@@ -248,9 +248,11 @@ type Store interface {
 	// revive the name; it returns the existing tombstone. ErrRefLimit is
 	// returned when a new name would exceed the per-account limit.
 	PutRef(ctx context.Context, userID string, ref Ref) (Ref, error)
-	// SyncAssets replaces the account's referenced attachment set at seq,
-	// clears orphan marks for hashes still in the set (or the active snapshot),
-	// and marks unreferenced attachments as orphaned (Z11).
+	// SyncAssets replaces the account's referenced attachment set at seq and
+	// clears orphan marks for hashes still in the set (or the active snapshot).
+	// Unreferenced attachments are marked as orphaned only after the server log
+	// has been compacted (earliest_seq > 1), because a log that still starts at
+	// seq 1 must keep everything its oldest commits reference (Z11).
 	SyncAssets(ctx context.Context, userID string, seq int64, hashes []string) (State, error)
 	// OrphanedAttachmentsAllBefore returns orphaned attachments older than
 	// before across all accounts for scheduled reclamation (Z11).
@@ -270,7 +272,9 @@ type BytesReconciler interface {
 // 附件回收标记并在到期后真正删除对象与索引行、释放配额（Z11）。
 type MemoryBlobTracker interface {
 	ClearOrphaned(userID string, hashes []string)
-	ReconcileRefs(userID string, live map[string]bool, now time.Time)
+	// ReconcileRefs 记下不再被引用的附件；reclaim 为假时只清除仍在引用集合里的
+	// 标记，不新增待回收标记（Z11：日志还没压缩，旧提交引用的附件必须留着）。
+	ReconcileRefs(userID string, live map[string]bool, now time.Time, reclaim bool)
 	OrphanedBefore(userID string, before time.Time, exclude map[string]bool) []string
 	AllOrphanedBefore(before time.Time, excludeByUser map[string]map[string]bool, limit int) []struct{ UserID, SHA256 string }
 	// Reclaimable 报告这个哈希是否仍然待回收。回收读到列表之后，登记或上报可能
@@ -603,7 +607,7 @@ func (m *MemoryStore) RegisterSnapshot(_ context.Context, userID string, snap Sn
 	if snap.AssetHashes != nil && snap.Seq == head {
 		l.setAssetRefsLocked(snap.AssetHashes)
 		if m.blobTracker != nil {
-			m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now.UTC())
+			m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now.UTC(), l.logCompactedLocked())
 		}
 	} else if m.blobTracker != nil {
 		clear := []string{snap.SHA256}
@@ -641,8 +645,14 @@ func (l *memoryLog) liveHashesLocked() map[string]bool {
 	return live
 }
 
+// logCompactedLocked 报告服务端日志是否已经压缩（保留下界大于 1）。业务附件只在这
+// 之后按引用清单回收：日志从第 1 条起保留时，新设备会回放全部提交，旧提交引用的
+// 附件不能删（Z11）。
+func (l *memoryLog) logCompactedLocked() bool { return l.trimmedThrough > 0 }
+
 // SyncAssets 在 seq == head 时替换本账号仍被引用的业务与历史附件集合，并为不再处于
-// 集合且不是当前快照指针的附件标记待回收时间（Z11）。
+// 集合且不是当前快照指针的附件标记待回收时间；日志还没有压缩（保留下界仍为 1）时
+// 只替换集合与清除标记，不新增待回收标记（Z11）。
 func (m *MemoryStore) SyncAssets(_ context.Context, userID string, seq int64, hashes []string) (State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -662,7 +672,7 @@ func (m *MemoryStore) SyncAssets(_ context.Context, userID string, seq int64, ha
 		}
 	}
 	if m.blobTracker != nil {
-		m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now)
+		m.blobTracker.ReconcileRefs(userID, l.liveHashesLocked(), now, l.logCompactedLocked())
 	}
 	return stateOf(l), nil
 }

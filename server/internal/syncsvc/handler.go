@@ -218,8 +218,8 @@ func (h *Handler) RegisterSnapshot(w http.ResponseWriter, r *http.Request, param
 	httpx.WriteJSON(w, http.StatusOK, h.syncHead(state))
 }
 
-// SyncAssets 接收客户端当前仍被引用的全部附件哈希清单，整组替换引用集合并
-// 标记未引用附件为待回收（Z11）。
+// SyncAssets 接收客户端当前仍被引用的全部附件哈希清单，整组替换引用集合，并在
+// 日志已经压缩之后把不在清单里的附件标记为待回收（Z11）。
 func (h *Handler) SyncAssets(w http.ResponseWriter, r *http.Request, params api.PutV1SyncAssetsParams) {
 	p := auth.MustPrincipal(r.Context())
 	if id, capable, ok := deviceFromRequest(params.XDeviceId, params.XSyncCapabilities); ok {

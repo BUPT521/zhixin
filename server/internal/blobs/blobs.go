@@ -229,8 +229,9 @@ func (o *ObjectStore) ClearOrphaned(userID string, hashes []string) {
 }
 
 // ReconcileRefs 按仍被引用的集合（live）标记未被引用的附件并保留最早的 orphaned_at，
-// 仍在集合里的清除标记；仅用于内存测试后端同步回收行为（Z11）。
-func (o *ObjectStore) ReconcileRefs(userID string, live map[string]bool, now time.Time) {
+// 仍在集合里的清除标记；reclaim 为假时只清除标记、不新增，因为服务端日志还没压缩，
+// 旧提交引用的附件仍然要能下载（Z11）。仅用于内存测试后端同步回收行为。
+func (o *ObjectStore) ReconcileRefs(userID string, live map[string]bool, now time.Time, reclaim bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	files := o.index[userID]
@@ -245,6 +246,9 @@ func (o *ObjectStore) ReconcileRefs(userID string, live map[string]bool, now tim
 	for sha := range files {
 		if live[sha] {
 			delete(marks, sha)
+			continue
+		}
+		if !reclaim {
 			continue
 		}
 		if _, ok := marks[sha]; !ok {

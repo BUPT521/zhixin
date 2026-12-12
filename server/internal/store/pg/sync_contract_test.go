@@ -552,6 +552,25 @@ func TestPostgresPruneSeenCommitsAndAssetRefs(t *testing.T) {
 	if _, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("s1"), mk("s2"), mk("s3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil {
 		t.Fatalf("append: %v", err)
 	}
+	// Z11 的门槛：日志还从第 1 条起保留时，上报只替换引用集合，不把不在清单里的
+	// 附件标成待回收——那台离线设备之后回放这些提交时还要下载它们。
+	bs := NewBlobStore(st)
+	sha1 := strings.Repeat("1", 64)
+	sha2 := strings.Repeat("2", 64)
+	for _, s := range []string{sha1, sha2} {
+		if err := bs.Save(ctx, "u1", s, 4, strings.NewReader("data")); err != nil {
+			t.Fatalf("save %s: %v", s, err)
+		}
+		if _, err := bs.Reserve(ctx, "u1", s, 4, 0); err != nil {
+			t.Fatalf("reserve %s: %v", s, err)
+		}
+	}
+	if _, err := st.SyncAssets(ctx, "u1", 3, []string{sha1}); err != nil {
+		t.Fatalf("SyncAssets before compaction: %v", err)
+	}
+	if got := attachmentOrphanedAt(t, ctx, st, "u1", sha2); got != "" {
+		t.Fatalf("日志未压缩时不应标记待回收，得到 %q", got)
+	}
 	// 将 s1、s3 标旧为 40 天前；压缩只删到 seq 2（保留下界到 3），因此仅 s1 会被清理，
 	// 未被压缩的旧行 s3 与近期行 s2 都必须保留。
 	oldAt := time.Now().UTC().Add(-40 * 24 * time.Hour)
@@ -582,20 +601,13 @@ func TestPostgresPruneSeenCommitsAndAssetRefs(t *testing.T) {
 		t.Fatalf("保留集合应为 [s2 s3]，实际 %v", remaining)
 	}
 
-	// Z11：上传两份附件并仅引用 sha1，sha2 应被标记 orphaned_at 且在宽限期后进待回收清单。
-	bs := NewBlobStore(st)
-	sha1 := strings.Repeat("1", 64)
-	sha2 := strings.Repeat("2", 64)
-	for _, s := range []string{sha1, sha2} {
-		if err := bs.Save(ctx, "u1", s, 4, strings.NewReader("data")); err != nil {
-			t.Fatalf("save %s: %v", s, err)
-		}
-		if _, err := bs.Reserve(ctx, "u1", s, 4, 0); err != nil {
-			t.Fatalf("reserve %s: %v", s, err)
-		}
-	}
+	// Z11：压缩之后保留下界大于 1，同上一次上报把不在清单里的 sha2 标成待回收，
+	// 宽限期过后的跨账号回收清单里因此出现它。
 	if _, err := st.SyncAssets(ctx, "u1", 3, []string{sha1}); err != nil {
 		t.Fatalf("SyncAssets: %v", err)
+	}
+	if got := attachmentOrphanedAt(t, ctx, st, "u1", sha2); got == "" {
+		t.Fatal("日志压缩之后不在清单里的附件应标记待回收")
 	}
 	if _, err := st.pool.Exec(ctx, `UPDATE attachment SET orphaned_at = now() - interval '2 days' WHERE user_id = 'u1' AND sha256 = $1`, sha2); err != nil {
 		t.Fatalf("age orphan: %v", err)
@@ -604,4 +616,16 @@ func TestPostgresPruneSeenCommitsAndAssetRefs(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].SHA256 != sha2 {
 		t.Fatalf("跨账号到期回收列表应仅含 sha2，得到 %+v err=%v", list, err)
 	}
+}
+
+// attachmentOrphanedAt 返回附件行的回收标记，没有标记时返回空串。
+func attachmentOrphanedAt(t *testing.T, ctx context.Context, st *Store, userID, sha string) string {
+	t.Helper()
+	var marked string
+	if err := st.pool.QueryRow(ctx,
+		`SELECT COALESCE(to_char(orphaned_at, 'YYYY-MM-DD HH24:MI:SS'), '') FROM attachment WHERE user_id = $1 AND sha256 = $2`,
+		userID, sha).Scan(&marked); err != nil {
+		t.Fatalf("read orphaned_at: %v", err)
+	}
+	return marked
 }
