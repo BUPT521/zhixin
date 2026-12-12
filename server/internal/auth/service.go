@@ -499,7 +499,14 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 	if !ok {
 		return Tokens{}, ErrInvalidCredentials
 	}
-	return s.issue(ctx, u.ID, device, u.PasswordHash)
+	tokens, err := s.issue(ctx, u.ID, device, u.PasswordHash)
+	if errors.Is(err, ErrNotFound) {
+		// 核对密码与写会话之间账号被删掉（另一台设备删号或管理后台注销）：这一次
+		// 已经没有可依附的账号行，按凭据错误结束，与内存实现“查不到账号”的答案
+		// 一致，不能把存储层的 ErrNotFound 冒成服务端故障。
+		return Tokens{}, ErrInvalidCredentials
+	}
+	return tokens, err
 }
 
 var dummyHash, _ = HashPassword("zhixin-dummy-password")
@@ -568,9 +575,10 @@ func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device
 	}
 	// 传当前密码摘要：验证码校验与写会话之间如果重设了密码，这次登录不留下会话，
 	// 与密码登录的收尾一致。存储按摘要不一致拒绝时同样按验证码失效答复，用户重发
-	// 一枚或用新密码登录。
+	// 一枚或用新密码登录；账号在这期间被删掉时也没有可依附的行，同样按验证码失效
+	// 结束，不把 ErrNotFound 冒成服务端故障。
 	tokens, err := s.issue(ctx, u.ID, device, u.PasswordHash)
-	if errors.Is(err, ErrInvalidCredentials) {
+	if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrNotFound) {
 		return Tokens{}, ErrInvalidCode
 	}
 	return tokens, err
@@ -729,13 +737,21 @@ func (s *Service) Logout(ctx context.Context, p Principal) error {
 	return err
 }
 
-// Account 返回账号与它的登录方式，供 GET /v1/me 使用。
+// Account 返回账号与它的登录方式，供 GET /v1/me 使用。账号在鉴权之后、读取之前
+// 被删掉时已经没有可以继续使用的身份，按令牌失效结束，客户端据此重新登录，不能
+// 把存储层的 ErrNotFound 冒成服务端故障。
 func (s *Service) Account(ctx context.Context, p Principal) (User, []Identity, error) {
 	u, err := s.store.UserByID(ctx, p.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return User{}, nil, ErrInvalidToken
+	}
 	if err != nil {
 		return User{}, nil, err
 	}
 	identities, err := s.store.Identities(ctx, p.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return User{}, nil, ErrInvalidToken
+	}
 	if err != nil {
 		return User{}, nil, err
 	}
@@ -756,6 +772,9 @@ func (s *Service) RequestIdentityVerification(ctx context.Context, p Principal, 
 }
 
 // ConfirmIdentityVerification checks the code and marks that identity verified.
+// 与验证码登录、注册同序：先条件消费这一枚再做确认。读码与消费之间被重新发码
+// 覆盖或已被另一个请求用掉时，这一次按无效验证码结束，不会把用户刚收到的那一枚
+// 删掉。作废之后确认失败时这一枚已经用掉，用户重新发一枚即可。
 func (s *Service) ConfirmIdentityVerification(ctx context.Context, p Principal, identityID, code string) error {
 	ident, err := s.store.Identity(ctx, p.UserID, identityID)
 	if err != nil {
@@ -764,10 +783,14 @@ func (s *Service) ConfirmIdentityVerification(ctx context.Context, p Principal, 
 	if err := s.checkCode(ctx, PurposeVerifyContact, ident.Kind, ident.Identifier, code); err != nil {
 		return err
 	}
-	if err := s.store.SetIdentityVerified(ctx, p.UserID, ident.ID, s.now()); err != nil {
+	consumed, err := s.consumeCode(ctx, PurposeVerifyContact, ident.Kind, ident.Identifier, code)
+	if err != nil {
 		return err
 	}
-	return s.store.DeleteCode(ctx, PurposeVerifyContact, ident.Kind, ident.Identifier)
+	if !consumed {
+		return ErrInvalidCode
+	}
+	return s.store.SetIdentityVerified(ctx, p.UserID, ident.ID, s.now())
 }
 
 // RequestPasswordReset sends a code to the account that owns the identifier. The
@@ -1025,21 +1048,39 @@ func (s *Service) VerifyCurrentPassword(ctx context.Context, p Principal, passwo
 // caller-supplied data first, then the user row. Identities, sessions, sync log,
 // backups and usage go with it through the schema's ON DELETE CASCADE. Any
 // cleanup failure stops before the user row is removed, so the request can be
-// retried.
+// retried. 本人删号在装配处按账号独占执行，同账号的在途云端写在请求进来时就被
+// 挡掉，所以这里不提前结束会话：清理失败时会话照旧可用，用户不必重新登录。
 func (s *Service) DeleteAccount(ctx context.Context, p Principal, password string) error {
 	if err := s.VerifyCurrentPassword(ctx, p, password); err != nil {
 		return err
 	}
-	return s.DeleteAccountByID(ctx, p.UserID)
+	return s.deleteAccountStorage(ctx, p.UserID)
 }
 
-// DeleteAccountByID 注销一个账号，供管理后台使用：不核对账号本人的密码，其余
-// 清理与 DeleteAccount 相同，先删各业务包的数据，再删账号行。账号不存在时返回
-// ErrNotFound。这个入口只在管理令牌之后被调用，调用方负责确认要注销的编号。
+// DeleteAccountByID 注销一个账号，供管理后台使用：不核对账号本人的密码，现有数据
+// 清理与 DeleteAccount 相同。管理入口不经过按账号的独占，所以先结束会话与模型代理
+// 密钥，再删各业务包的数据，最后删账号行：清理对象存储可能持续数秒，这期间不应该
+// 再以这个账号的身份读写云端数据，否则会给按前缀清理过的对象存储留下没有元数据的
+// 孤儿字节。两步都是幂等的；清理失败时账号还在，管理员再点一次即可继续，用户需要
+// 重新登录。账号不存在时返回 ErrNotFound。这个入口只在管理令牌之后被调用，调用方
+// 负责确认要注销的编号。
 func (s *Service) DeleteAccountByID(ctx context.Context, userID string) error {
 	if _, err := s.store.UserByID(ctx, userID); err != nil {
 		return err
 	}
+	if err := s.store.DeleteUserSessions(ctx, userID); err != nil {
+		return err
+	}
+	if _, err := s.store.RevokeAllKeys(ctx, userID); err != nil {
+		return err
+	}
+	return s.deleteAccountStorage(ctx, userID)
+}
+
+// deleteAccountStorage 先让各业务包删掉这个账号的数据（备份与附件的字节、嵌入
+// 池里的链接等），再删账号行；删行成功之后子表按外键级联清空。清理失败时不删行，
+// 调用方可以重试。
+func (s *Service) deleteAccountStorage(ctx context.Context, userID string) error {
 	if s.deleteAccountData != nil {
 		if err := s.deleteAccountData(ctx, userID); err != nil {
 			return err

@@ -458,11 +458,16 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 // Me 返回账号与它的登录方式；顶层的 email 已经去掉，以后加昵称或头像只需在
-// 契约里多一个 profile 字段。
+// 契约里多一个 profile 字段。账号在鉴权之后、读取之前被删掉时回 401，让客户端
+// 清掉本地令牌重新登录，而不是显示服务端故障。
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	p := MustPrincipal(r.Context())
 	u, identities, err := h.svc.Account(r.Context(), p)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrInvalidToken):
+		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "the session is no longer valid")
+		return
+	case err != nil:
 		httpx.WriteInternal(w, r, h.log, err)
 		return
 	}

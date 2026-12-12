@@ -314,11 +314,13 @@ func (m *MemoryStore) UserByIdentifier(_ context.Context, kind, identifier strin
 	return u, nil
 }
 
+// Identities 按创建顺序列出账号的登录方式。账号不存在时返回空列表：与 PostgreSQL
+// 实现（没有匹配的行就是空切片）保持同一个答案，调用方不需要为两种存储写两套判断。
 func (m *MemoryStore) Identities(_ context.Context, userID string) ([]Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.users[userID]; !ok {
-		return nil, ErrNotFound
+		return nil, nil
 	}
 	return m.identitiesLocked(userID), nil
 }
