@@ -28,6 +28,13 @@ type BlobStore struct {
 // NewBlobStore 建立附件存储；它不访问网络，连通性由 Store 的 Ping 负责。
 func NewBlobStore(store *Store) *BlobStore { return &BlobStore{store: store} }
 
+// 装配处按这两个接口取用：Store 是附件读写与配额，RowPruner 是“索引行在而对象
+// 缺失”的每日维护。少实现一个方法会在这里编译失败，不会在运行期静默跳过。
+var (
+	_ blobs.Store     = (*BlobStore)(nil)
+	_ blobs.RowPruner = (*BlobStore)(nil)
+)
+
 // Stat 返回附件字节数。存在与否以对象存储为准；索引行由 Reserve 在上传时
 // 一并写入，配额按索引求和。
 func (b *BlobStore) Stat(ctx context.Context, userID, sha string) (int64, error) {
