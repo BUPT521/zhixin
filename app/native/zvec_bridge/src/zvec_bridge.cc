@@ -72,6 +72,8 @@ struct Api {
       nullptr;
   decltype(&zvec_field_schema_get_data_type) field_schema_get_data_type =
       nullptr;
+  decltype(&zvec_field_schema_get_dimension) field_schema_get_dimension =
+      nullptr;
   decltype(&zvec_collection_schema_create) collection_schema_create = nullptr;
   decltype(&zvec_collection_schema_destroy) collection_schema_destroy = nullptr;
   decltype(&zvec_collection_schema_add_field) collection_schema_add_field =
@@ -169,7 +171,9 @@ struct Api {
 
 Api g_api;
 void* g_library = nullptr;
-std::mutex g_load_mutex;
+// 加载库、初始化引擎、读取状态与关闭共用同一把锁：文本、向量与记忆三个
+// collection 各在独立的 isolate 中打开，首次启动时会同时进入 zb_initialize。
+std::mutex g_state_mutex;
 thread_local std::string g_last_error;
 
 void set_error(const std::string& message) { g_last_error = message; }
@@ -306,6 +310,7 @@ bool load_api(void* library, std::string* missing) {
   ZB_RESOLVE(field_schema_set_index_params,
              "zvec_field_schema_set_index_params");
   ZB_RESOLVE(field_schema_get_data_type, "zvec_field_schema_get_data_type");
+  ZB_RESOLVE(field_schema_get_dimension, "zvec_field_schema_get_dimension");
   ZB_RESOLVE(collection_schema_create, "zvec_collection_schema_create");
   ZB_RESOLVE(collection_schema_destroy, "zvec_collection_schema_destroy");
   ZB_RESOLVE(collection_schema_add_field, "zvec_collection_schema_add_field");
@@ -510,6 +515,55 @@ bool read_field_types(zvec_collection_t* collection,
     ok = true;
     if (names != nullptr && g_api.free != nullptr) {
       g_api.free(const_cast<void*>(reinterpret_cast<const void*>(names)));
+    }
+  }
+  g_api.collection_schema_destroy(schema);
+  return ok;
+}
+
+// 核对已有 collection 的实际 schema：expected 里的字段必须都在、标量类型与向量
+// 维度必须相同。多出来的字段不影响使用，不在这里报错；状态文件只记模型键与
+// 维度，结构是否对得上还得由引擎回答，不能只信同名 JSON。
+bool matches_expected_schema(zvec_collection_t* collection,
+                             const zb_schema* expected, std::string* error) {
+  if (expected == nullptr || expected->fields == nullptr ||
+      expected->field_count == 0) {
+    return true;
+  }
+  zvec_collection_schema_t* schema = nullptr;
+  if (g_api.collection_get_schema(collection, &schema) != ZVEC_OK ||
+      schema == nullptr) {
+    *error = "cannot read collection schema";
+    return false;
+  }
+  bool ok = true;
+  for (size_t i = 0; i < expected->field_count && ok; ++i) {
+    const zb_field_spec& spec = expected->fields[i];
+    if (spec.name == nullptr) continue;
+    zvec_field_schema_t* field =
+        g_api.collection_schema_get_field(schema, spec.name);
+    if (field == nullptr) {
+      *error = std::string("field is missing: ") + spec.name;
+      ok = false;
+      break;
+    }
+    const zvec_data_type_t wanted = to_zvec_type(spec.type);
+    if (wanted == ZVEC_DATA_TYPE_UNDEFINED) {
+      *error = std::string("unknown field type: ") + spec.name;
+      ok = false;
+      break;
+    }
+    if (g_api.field_schema_get_data_type(field) != wanted) {
+      *error = std::string("field type does not match: ") + spec.name;
+      ok = false;
+      break;
+    }
+    if (wanted == ZVEC_DATA_TYPE_VECTOR_FP32 && spec.dimension > 0 &&
+        g_api.field_schema_get_dimension(field) !=
+            static_cast<uint32_t>(spec.dimension)) {
+      *error = std::string("vector dimension does not match: ") + spec.name;
+      ok = false;
+      break;
     }
   }
   g_api.collection_schema_destroy(schema);
@@ -724,7 +778,7 @@ extern "C" {
 int32_t ZB_CALL zb_abi_version(void) { return ZB_ABI_VERSION; }
 
 int32_t ZB_CALL zb_load(const char* library_path) {
-  std::lock_guard<std::mutex> lock(g_load_mutex);
+  std::lock_guard<std::mutex> lock(g_state_mutex);
   if (g_library != nullptr) return ZB_OK;
 
   std::string error;
@@ -750,9 +804,13 @@ int32_t ZB_CALL zb_load(const char* library_path) {
   return ZB_OK;
 }
 
-int32_t ZB_CALL zb_is_loaded(void) { return g_library != nullptr ? 1 : 0; }
+int32_t ZB_CALL zb_is_loaded(void) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  return g_library != nullptr ? 1 : 0;
+}
 
 const char* ZB_CALL zb_zvec_version(void) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
   if (g_api.get_version == nullptr) return "";
   const char* version = g_api.get_version();
   return version != nullptr ? version : "";
@@ -763,6 +821,7 @@ int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
                               uint32_t optimize_threads,
                               const char* log_directory, int32_t log_file_mb,
                               int32_t overdue_days) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
   if (g_library == nullptr) {
     return fail(ZB_NOT_AVAILABLE, "zvec library is not loaded");
   }
@@ -829,11 +888,13 @@ int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
 }
 
 int32_t ZB_CALL zb_is_initialized(void) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
   if (g_api.is_initialized == nullptr) return 0;
   return g_api.is_initialized() ? 1 : 0;
 }
 
 int32_t ZB_CALL zb_shutdown(void) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
   if (g_library == nullptr) return ZB_OK;
   const zvec_error_code_t code = g_api.shutdown();
   if (code != ZVEC_OK) return fail_from_zvec("cannot shutdown zvec", code);
@@ -924,7 +985,8 @@ int32_t ZB_CALL zb_collection_create(const char* path, const zb_schema* schema,
   return status;
 }
 
-int32_t ZB_CALL zb_collection_open(const char* path, zb_index** out_index) {
+int32_t ZB_CALL zb_collection_open(const char* path, const zb_schema* expected,
+                                   zb_index** out_index) {
   if (out_index == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "index out is null");
   }
@@ -939,6 +1001,13 @@ int32_t ZB_CALL zb_collection_open(const char* path, zb_index** out_index) {
       g_api.collection_open(path, nullptr, &collection);
   if (code != ZVEC_OK || collection == nullptr) {
     return fail_from_zvec("cannot open collection", code);
+  }
+
+  std::string schema_error;
+  if (!matches_expected_schema(collection, expected, &schema_error)) {
+    g_api.collection_close(collection);
+    return fail(ZB_ERROR,
+                "collection schema does not match: " + schema_error);
   }
 
   zb_index* index = new zb_index();
@@ -1048,10 +1117,11 @@ int32_t ZB_CALL zb_collection_upsert(zb_index* index, const zb_doc* docs,
       size_t size = 0;
       switch (field.type) {
         case ZB_FIELD_STRING:
-          // 字符串按“含结尾 NUL”的长度交给引擎：zvec 按 value_size 原样拷贝，
-          // 少算一个字节会把最后一个多字节字符截断，全文索引随后报 UTF-8 错误。
+          // 字符串按“不含结尾 NUL”的字节数交给引擎，与 zb_field.str_len 的约定
+          // 一致；Dart 侧写入的缓冲区末尾仍然留了 NUL，引擎按 strlen 读也不会
+          // 越界，空串的长度就是 0。
           value = field.str;
-          size = field.str_len + 1;
+          size = field.str_len;
           break;
         case ZB_FIELD_INT64:
           value = &int_value;

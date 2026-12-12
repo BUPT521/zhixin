@@ -54,6 +54,12 @@ class ZvecVectorIndex implements VectorIndex {
   /// 来源键允许的字符；来源键会直接拼进过滤表达式。
   static final RegExp _safeKey = RegExp(r'^[A-Za-z0-9:_-]+$');
 
+  /// 一条过滤表达式里 `source_key in (...)` 最多放几个键。
+  ///
+  /// 记忆召回会把当前范围内全部有效记忆写进预过滤，长期使用后可能上百上千条；
+  /// 引擎对关系表达式的长度有上限，超过就只能报错并让排序降级，所以按块拆开。
+  static const int _filterKeysPerChunk = 128;
+
   final String rootPath;
   final String collectionPath;
   final String statePath;
@@ -99,7 +105,7 @@ class ZvecVectorIndex implements VectorIndex {
     ZvecCollection? collection;
     if (collectionDir.existsSync()) {
       try {
-        collection = _openWithRetry(collectionPath);
+        collection = _openWithRetry(collectionPath, spec);
       } on VectorStoreFailure {
         rethrow;
       } on Object catch (error) {
@@ -134,7 +140,11 @@ class ZvecVectorIndex implements VectorIndex {
     return index;
   }
 
-  /// 引擎按进程只初始化一次；多个 isolate 同时初始化时让后到的一方继续。
+  /// 引擎按进程只初始化一次；多个 isolate 同时初始化时，原生侧用互斥锁把
+  /// 加载、初始化与状态读取串起来，后到的调用直接返回成功。
+  ///
+  /// 日志目录只在第一次成功初始化时生效：文本、向量与记忆三个 collection 各自
+  /// 在独立 isolate 中打开，谁先到谁决定日志写到哪里，后到的一方不会再改。
   static void _ensureEngine(String? logDirectory) {
     try {
       ZvecBridge.load();
@@ -163,12 +173,9 @@ class ZvecVectorIndex implements VectorIndex {
 
   /// 两套 collection 的 schema 由此分开：文本 collection 存正文并建全文索引，
   /// 向量 collection 存向量与文本哈希、不存正文，维度随嵌入来源变化。
-  static ZvecCollection _createCollection(
-    String path,
-    EmbeddingModelSpec spec,
-  ) {
+  static List<ZvecFieldSpec> _fieldSpecs(EmbeddingModelSpec spec) {
     final textOnly = _isTextOnly(spec);
-    final fields = <ZvecFieldSpec>[
+    return <ZvecFieldSpec>[
       if (!textOnly)
         ZvecFieldSpec(
           name: _embeddingField,
@@ -223,17 +230,28 @@ class ZvecVectorIndex implements VectorIndex {
       const ZvecFieldSpec(name: 'chunk', type: ZvecBridgeFieldType.int64),
       const ZvecFieldSpec(name: 'chunk_count', type: ZvecBridgeFieldType.int64),
     ];
+  }
+
+  static ZvecCollection _createCollection(
+    String path,
+    EmbeddingModelSpec spec,
+  ) {
     try {
-      return ZvecBridge.createCollection(path, fields: fields);
+      return ZvecBridge.createCollection(path, fields: _fieldSpecs(spec));
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('无法创建向量索引：${error.message}');
     }
   }
 
-  static ZvecCollection _openWithRetry(String path) {
+  /// 打开已有 collection，并把期望的 schema 交给原生侧核对；字段或维度对不上
+  /// 时按结构损坏抛出，由 [open] 改名重建。
+  static ZvecCollection _openWithRetry(String path, EmbeddingModelSpec spec) {
     for (var attempt = 0; ; attempt++) {
       try {
-        return ZvecBridge.openCollection(path);
+        return ZvecBridge.openCollection(
+          path,
+          expectedFields: _fieldSpecs(spec),
+        );
       } on ZvecBridgeException catch (error) {
         // 不是“被占用”的错误交给调用方按结构损坏处理：它会改名重建。
         if (!error.isLocked) rethrow;
@@ -733,8 +751,27 @@ class ZvecVectorIndex implements VectorIndex {
   /// 只按来源键放行；空的键集合用不可能命中的等值表达式表示。
   String _sourceKeysFilter(Set<String> sourceKeys) {
     if (sourceKeys.isEmpty) return "source_key = ''";
-    final values = [for (final key in sourceKeys) "'${_escape(key)}'"];
-    return 'source_key in (${values.join(', ')})';
+    return _sourceKeysClause(sourceKeys);
+  }
+
+  /// 把来源键拼成一条或几条 `source_key in (...)`。
+  ///
+  /// 超过 [_filterKeysPerChunk] 个键时按块拆开、块之间用 `or` 连接，并套一层
+  /// 括号，保证与 [VectorPrefilter] 其他条件组合时优先级不变。
+  String _sourceKeysClause(Set<String> sourceKeys) {
+    final clauses = <String>[];
+    var values = <String>[];
+    for (final key in sourceKeys) {
+      values.add("'${_escape(key)}'");
+      if (values.length >= _filterKeysPerChunk) {
+        clauses.add('source_key in (${values.join(', ')})');
+        values = <String>[];
+      }
+    }
+    if (values.isNotEmpty) {
+      clauses.add('source_key in (${values.join(', ')})');
+    }
+    return clauses.length == 1 ? clauses.first : '(${clauses.join(' or ')})';
   }
 
   String _conversationFilter(String? conversationId, Set<String> sourceKeys) {
@@ -743,8 +780,7 @@ class ZvecVectorIndex implements VectorIndex {
       clauses.add("conversation_id = '${_escape(conversationId)}'");
     }
     if (sourceKeys.isNotEmpty) {
-      final values = [for (final key in sourceKeys) "'${_escape(key)}'"];
-      clauses.add('source_key in (${values.join(', ')})');
+      clauses.add(_sourceKeysClause(sourceKeys));
     }
     // 两个条件都为空时业务规则一条也不放行；用不可能命中的等值表达式表示。
     return clauses.isEmpty ? "source_key = ''" : clauses.join(' or ');

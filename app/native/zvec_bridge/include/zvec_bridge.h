@@ -93,6 +93,8 @@ typedef struct zb_field {
   int32_t type;      // zb_field_type
   int32_t is_null;   // 非 0 时忽略其余值，写空值
   const char* str;   // 字符串值，或向量字节（str_len = dimension * 4）
+  // 字符串按不含结尾 NUL 的 UTF-8 字节数写入，缓冲区末尾仍要留一个 NUL；
+  // 空串写 0。向量按字节数写入，不含结尾 NUL。
   size_t str_len;
   int64_t i64;
   double f64;
@@ -123,6 +125,8 @@ ZB_EXPORT const char* ZB_CALL zb_zvec_version(void);
 
 // 初始化引擎：内存上限、查询与优化线程数、可选的日志文件。
 // log_directory 为空时不写文件日志；log_file_mb 小于 0 表示用引擎默认值。
+// 引擎按进程只初始化一次：多个 isolate 同时进入时由原生侧的互斥锁串行化，只有
+// 第一次成功初始化时传进来的 log_directory 生效，后到的调用直接返回成功。
 ZB_EXPORT int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
                                         uint32_t query_threads,
                                         uint32_t optimize_threads,
@@ -148,7 +152,12 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_create(const char* path,
                                                zb_index** out_index);
 
 // 打开已经存在的 collection。
+//
+// expected 不为 NULL 时核对实际 schema：expected 里的字段必须都在、标量类型与
+// 向量维度必须相同，不一致返回 ZB_ERROR 并让调用方按结构损坏重建。expected 为
+// NULL 时只打开，用于探测占用之类的场景。
 ZB_EXPORT int32_t ZB_CALL zb_collection_open(const char* path,
+                                             const zb_schema* expected,
                                              zb_index** out_index);
 
 // 释放句柄；写下的数据由 zvec 负责落盘，这里不额外 flush。

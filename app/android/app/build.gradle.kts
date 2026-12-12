@@ -86,6 +86,13 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // ADR-0003 与 ADR-0112：只出 arm64 包，zvec 的 C 库也只有 arm64-v8a。
+        // 不写这一行时，不带 --target-platform 的 flutter build apk 会让原生资产
+        // 钩子为多个 ABI 编译桥接层，而 APK 里只有 arm64-v8a 的 libzvec_c_api.so，
+        // 其余架构装上去就打不开索引。
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {

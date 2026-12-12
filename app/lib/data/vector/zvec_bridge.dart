@@ -149,12 +149,12 @@ external int _zbCollectionCreate(
   Pointer<Pointer<NativeType>> outIndex,
 );
 
-@Native<Int32 Function(Pointer<Utf8>, Pointer<Pointer<NativeType>>)>(
-  symbol: 'zb_collection_open',
-  assetId: _assetId,
-)
+@Native<
+  Int32 Function(Pointer<Utf8>, Pointer<ZbSchema>, Pointer<Pointer<NativeType>>)
+>(symbol: 'zb_collection_open', assetId: _assetId)
 external int _zbCollectionOpen(
   Pointer<Utf8> path,
+  Pointer<ZbSchema> expected,
   Pointer<Pointer<NativeType>> outIndex,
 );
 
@@ -476,27 +476,7 @@ class ZvecBridge {
   }) {
     load();
     return using((Arena arena) {
-      final schema = arena<ZbSchema>();
-      final specs = arena<ZbFieldSpec>(fields.length);
-      for (var i = 0; i < fields.length; i++) {
-        final field = fields[i];
-        final native = specs + i;
-        final name = field.name.toNativeUtf8(allocator: arena);
-        native.ref
-          ..name = name
-          ..type = field.type
-          ..dimension = field.dimension
-          ..indexKind = field.indexKind
-          ..metric = field.metric
-          ..tokenizer = field.tokenizer == null
-              ? nullptr
-              : field.tokenizer!.toNativeUtf8(allocator: arena)
-          ..nullable = field.nullable ? 1 : 0;
-      }
-      schema.ref
-        ..collectionName = collectionName.toNativeUtf8(allocator: arena)
-        ..fields = specs
-        ..fieldCount = fields.length;
+      final schema = _fillSchema(arena, fields, collectionName);
       final outIndex = arena<Pointer<NativeType>>();
       final status = _zbCollectionCreate(
         path.toNativeUtf8(allocator: arena),
@@ -509,17 +489,57 @@ class ZvecBridge {
   }
 
   /// 打开已有 collection；被占用时抛出的异常带 [ZvecBridgeException.isLocked]。
-  static ZvecCollection openCollection(String path) {
+  ///
+  /// [expectedFields] 不为空时由原生侧核对已有 collection 的实际字段与向量维度；
+  /// 对不上时按结构损坏抛异常，由调用方改名重建，避免错误延迟到写入或检索。
+  static ZvecCollection openCollection(
+    String path, {
+    List<ZvecFieldSpec>? expectedFields,
+    String collectionName = 'zhixin_vector_index',
+  }) {
     load();
     return using((Arena arena) {
+      final schema = expectedFields == null
+          ? nullptr
+          : _fillSchema(arena, expectedFields, collectionName);
       final outIndex = arena<Pointer<NativeType>>();
       final status = _zbCollectionOpen(
         path.toNativeUtf8(allocator: arena),
+        schema,
         outIndex,
       );
       if (status != ZvecBridgeStatus.ok) _throw(status, '打开向量索引');
       return ZvecCollection._(outIndex.value);
     });
+  }
+
+  /// 把字段定义装进 `zb_schema`；创建与打开校验共用同一份装填逻辑。
+  static Pointer<ZbSchema> _fillSchema(
+    Arena arena,
+    List<ZvecFieldSpec> fields,
+    String collectionName,
+  ) {
+    final schema = arena<ZbSchema>();
+    final specs = arena<ZbFieldSpec>(fields.length);
+    for (var i = 0; i < fields.length; i++) {
+      final field = fields[i];
+      final native = specs + i;
+      native.ref
+        ..name = field.name.toNativeUtf8(allocator: arena)
+        ..type = field.type
+        ..dimension = field.dimension
+        ..indexKind = field.indexKind
+        ..metric = field.metric
+        ..tokenizer = field.tokenizer == null
+            ? nullptr
+            : field.tokenizer!.toNativeUtf8(allocator: arena)
+        ..nullable = field.nullable ? 1 : 0;
+    }
+    schema.ref
+      ..collectionName = collectionName.toNativeUtf8(allocator: arena)
+      ..fields = specs
+      ..fieldCount = fields.length;
+    return schema;
   }
 }
 
@@ -665,10 +685,15 @@ class ZvecCollection {
               ..str = pointer.cast<Utf8>()
               ..strLen = bytes.length * sizeOf<Float>();
           } else if (field.string != null) {
-            final pointer = field.string!.toNativeUtf8(allocator: arena);
+            // 一次编码出 UTF-8 字节，末尾补 NUL 交给引擎按 C 字符串读，长度按
+            // 不含 NUL 的字节数写：`Utf8Pointer.length` 会再扫描一遍字符串，
+            // 而且空串上减一会得到 -1。
+            final bytes = utf8.encode(field.string!);
+            final pointer = arena<Uint8>(bytes.length + 1);
+            pointer.asTypedList(bytes.length + 1).setAll(0, bytes);
             target.ref
-              ..str = pointer
-              ..strLen = pointer.length - 1;
+              ..str = pointer.cast<Utf8>()
+              ..strLen = bytes.length;
           } else {
             target.ref
               ..str = nullptr
