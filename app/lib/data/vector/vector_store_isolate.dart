@@ -22,6 +22,10 @@ class IsolateVectorStore implements VectorStore {
   @override
   final EmbeddingModelSpec spec;
 
+  /// 后台线程已经退出时句柄不再可用；服务侧据此丢弃句柄重开索引。
+  @override
+  bool get closed => _closed;
+
   final ReceivePort _responses;
   ReceivePort? _control;
   StreamSubscription<Object?>? _controlSubscription;
@@ -217,7 +221,7 @@ class IsolateVectorStore implements VectorStore {
   }
 
   @override
-  Future<List<StoredVector>> searchText(
+  Future<TextSearchResult> searchText(
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
@@ -231,19 +235,22 @@ class IsolateVectorStore implements VectorStore {
         prefilter,
         includeContent: includeContent,
       ),
-    ) as List;
-    return [
-      for (final row in value.cast<Map>())
-        StoredVector(
-          sourceKey: row['sourceKey'] as String,
-          chunk: row['chunk'] as int,
-          content: row['content'] as String,
-          sourceVersion: row['sourceVersion'] as String,
-          locatorJson: row['locatorJson'] as String,
-          distance: 0,
-          score: (row['score'] as num).toDouble(),
-        ),
-    ];
+    ) as Map;
+    return TextSearchResult(
+      entries: value['entries'] as int,
+      hits: [
+        for (final row in (value['hits'] as List).cast<Map>())
+          StoredVector(
+            sourceKey: row['sourceKey'] as String,
+            chunk: row['chunk'] as int,
+            content: row['content'] as String,
+            sourceVersion: row['sourceVersion'] as String,
+            locatorJson: row['locatorJson'] as String,
+            distance: 0,
+            score: (row['score'] as num).toDouble(),
+          ),
+      ],
+    );
   }
 
   @override
@@ -464,22 +471,27 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
         :final prefilter,
         :final includeContent,
       ) =>
-        [
-          for (final row in index.searchText(
-            text,
-            k: k,
-            prefilter: prefilter,
-            includeContent: includeContent,
-          ))
-            {
-              'sourceKey': row.sourceKey,
-              'chunk': row.chunk,
-              'content': row.content,
-              'sourceVersion': row.sourceVersion,
-              'locatorJson': row.locatorJson,
-              'score': row.score,
-            },
-        ],
+        {
+          // 条数与候选在同一条回包里交给界面线程：检索关键路径上少一次往返，
+          // 条数读的也是这次查询之前的规模，含义与单独的 entryCount 相同。
+          'entries': index.entryCount,
+          'hits': [
+            for (final row in index.searchText(
+              text,
+              k: k,
+              prefilter: prefilter,
+              includeContent: includeContent,
+            ))
+              {
+                'sourceKey': row.sourceKey,
+                'chunk': row.chunk,
+                'content': row.content,
+                'sourceVersion': row.sourceVersion,
+                'locatorJson': row.locatorJson,
+                'score': row.score,
+              },
+          ],
+        },
       ClearRequest() => () {
         index.clear();
         return null;

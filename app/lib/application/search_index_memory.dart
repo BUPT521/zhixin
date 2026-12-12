@@ -147,7 +147,7 @@ extension _SearchIndexMemory on SearchIndexService {
       _requireCurrent(generation);
       final order = <String>[];
       final seen = <String>{};
-      for (final hit in hits) {
+      for (final hit in hits.hits) {
         final id = memoryIdOf(hit.sourceKey);
         if (id == null || !seen.add(id)) continue;
         // 只认可与当前正文一致的结果：同步期间被编辑或删除的条目不参与排序。

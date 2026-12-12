@@ -28,7 +28,9 @@ extern "C" {
 #endif
 
 // 桥接层与 Dart 绑定的版本号；两边不一致时宁可失败，也不按旧布局读内存。
-#define ZB_ABI_VERSION 1
+// 2：zb_collection_prune_sources 多一个错误消息出参，旧的 Dart 绑定调用它时
+// 参数个数不对，靠版本号在启动时挡住，而不是等到清理索引时写穿内存。
+#define ZB_ABI_VERSION 2
 
 typedef enum zb_status {
   ZB_OK = 0,
@@ -161,7 +163,8 @@ ZB_EXPORT const char* ZB_CALL zb_last_error(void);
 // ---------------------------------------------------------------------------
 
 // 在 path 新建 collection 并打开；目录已存在时按打开处理。
-// options 可为 NULL，表示沿用引擎默认的集合选项。
+// options 可为 NULL，表示沿用引擎默认的集合选项；选项创建或设置失败时返回非 0
+// 状态，不会退回默认值继续建表，避免调用方以为内存映射与写入缓冲已经生效。
 ZB_EXPORT int32_t ZB_CALL zb_collection_create(const char* path,
                                                const zb_schema* schema,
                                                const zb_collection_options* options,
@@ -169,9 +172,11 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_create(const char* path,
 
 // 打开已经存在的 collection。
 //
-// expected 不为 NULL 时核对实际 schema：expected 里的字段必须都在、标量类型与
-// 向量维度必须相同，不一致返回 ZB_ERROR 并让调用方按结构损坏重建。expected 为
-// NULL 时只打开，用于探测占用之类的场景。options 可为 NULL。
+// expected 不为 NULL 时核对实际 schema：expected 里的字段必须都在、标量类型、
+// 向量维度、要求建索引的字段的索引类型以及 FLAT 向量索引的度量都必须相同，
+// 不一致返回 ZB_ERROR 并让调用方按结构损坏重建。expected 为 NULL 时只打开，
+// 用于探测占用之类的场景。options 可为 NULL；选项创建或设置失败时返回非 0
+// 状态，不会退回默认值继续打开。
 ZB_EXPORT int32_t ZB_CALL zb_collection_open(const char* path,
                                              const zb_schema* expected,
                                              const zb_collection_options* options,
@@ -257,12 +262,19 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_fetch(zb_index* index,
 // 用引擎的文档迭代器遍历一个快照、按主键分批删除，不把来源键拼成过滤表达式：
 // 表达式有列表长度上限，来源数一大就要分块拼接；遍历只看那一列，条数与来源数
 // 无关。字段缺失或为空的文档不删，交给调用方按业务规则处理。
+//
+// 返回值语义与 zb_collection_delete_docs 一致：返回 0 表示清理流程走完，
+// out_deleted 是确实删掉的条数；部分主键删除失败时仍返回 0，失败条数与首条原因
+// 由 out_error_messages 带出，全部成功时保持调用方置入的 NULL 不变。迭代或整批
+// 删除本身失败时返回非 0 状态，原因用 zb_last_error 取。out_error_messages 由
+// 调用方用 zb_string_free 释放，调用前要先把它置 NULL。
 ZB_EXPORT int32_t ZB_CALL zb_collection_prune_sources(
     zb_index* index,
     const char* source_field,
     const char* const* keep_keys,
     size_t keep_count,
-    uint64_t* out_deleted);
+    uint64_t* out_deleted,
+    char** out_error_messages);
 
 // 释放桥接层分配的字符串。
 ZB_EXPORT void ZB_CALL zb_string_free(char* value);

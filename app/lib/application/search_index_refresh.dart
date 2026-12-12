@@ -151,24 +151,25 @@ extension _SearchIndexRefresh on SearchIndexService {
 
       // 增量刷新不能调用 pruneSources：没有变化的来源不在本次窗口里，按窗口里
       // 的来源清理会把它们一起删掉。删除的来源用空的片段显式删除，片段数为零
-      // 在实现里就是删除这一条来源。
-      if (incremental) {
+      // 在实现里就是删除这一条来源；一个窗口的删除合成一次批量写入，逐条发
+      // replaceSource 只是把同样的工作拆成多次跨线程往返。
+      if (incremental && deletions.isNotEmpty) {
+        _requireCurrent(generation);
+        textDeleted += await _useCurrentStore(
+          generation,
+          () => textStore.writeSources([
+            for (final locator in deletions)
+              VectorSourceWrite(
+                locator: locator,
+                sourceVersion: '',
+                previousChunks: textIndexed[locator.sourceKey]?.chunks ?? 0,
+                createdAt: formatDateTime(now),
+              ),
+          ]),
+        );
         for (final locator in deletions) {
-          _requireCurrent(generation);
           final previous = textIndexed[locator.sourceKey];
-          await _useCurrentStore(
-            generation,
-            () => textStore.replaceSource(
-              locator: locator,
-              sourceVersion: '',
-              previousChunks: previous?.chunks ?? 0,
-              createdAt: formatDateTime(now),
-            ),
-          );
-          if (previous != null && previous.chunks > 0) {
-            textSourceCount--;
-            textDeleted += previous.chunks;
-          }
+          if (previous != null && previous.chunks > 0) textSourceCount--;
         }
       }
 
@@ -206,49 +207,84 @@ extension _SearchIndexRefresh on SearchIndexService {
       }
 
       // 文本集合不调用嵌入来源，先把正文写进索引：即使随后向量集合打不开或
-      // 嵌入失败，关键词检索也已经是最新的。
-      for (final item in pending) {
-        if (!item.needsText) continue;
+      // 嵌入失败，关键词检索也已经是最新的。写入与向量一侧用同一个窗口口径：
+      // 一个窗口里需要重写正文的来源拼成一次 writeSources，全量重建从每个来源
+      // 一次跨线程往返降到每九十几片一次，一条来源的失败也只影响自己那一批。
+      final textPending = [
+        for (final item in pending)
+          if (item.needsText) item,
+      ];
+      var textStart = 0;
+      while (textStart < textPending.length) {
         _requireCurrent(generation);
-        final writeStarted = DateTime.now();
-        if (!await sourceCurrent(item)) {
-          // 读取期间来源被更正、删除或撤销：这一条放弃，等下一次更新再处理。
-          lateSkipped++;
-          item.abandoned = true;
-          continue;
+        var textEnd = textStart;
+        var windowChunks = 0;
+        while (textEnd < textPending.length) {
+          final size = textPending[textEnd].chunkCount;
+          if (textEnd > textStart &&
+              windowChunks + size > SearchIndexService._refreshWindowChunks) {
+            break;
+          }
+          windowChunks += size;
+          textEnd++;
         }
-        try {
-          await _useCurrentStore(
-            generation,
-            () => textStore.replaceSource(
+        final window = textPending.sublist(textStart, textEnd);
+        textStart = textEnd;
+        final writes = <VectorSourceWrite>[];
+        final writeItems = <_PendingSource>[];
+        final writeStarted = DateTime.now();
+        for (final item in window) {
+          _requireCurrent(generation);
+          if (!await sourceCurrent(item)) {
+            // 读取期间来源被更正、删除或撤销：这一条放弃，等下一次更新再处理。
+            lateSkipped++;
+            item.abandoned = true;
+            continue;
+          }
+          writes.add(
+            VectorSourceWrite(
               locator: item.locator,
               sourceVersion: item.sourceVersion,
-              chunks: [for (final chunk in item.chunks) chunk.text],
               previousChunks: item.textPreviousChunks,
               createdAt: formatDateTime(now),
+              chunks: [for (final chunk in item.chunks) chunk.text],
             ),
           );
-          textWritten++;
-          item.textWritten = true;
-          textEntries += item.chunkCount;
-          final key = item.locator.sourceKey;
-          if (incremental) {
-            // 增量刷新没有读到全部来源，来源总数只能用上一次的值加上新增、
-            // 减去删除；写入之前先看这一条此前在不在索引里。
-            final previous = textIndexed[key];
-            final was = previous != null && previous.chunks > 0;
-            final present = item.chunkCount > 0;
-            if (present && !was) textSourceCount++;
-            if (!present && was) textSourceCount--;
-          } else if (item.chunkCount == 0) {
-            textCommitted!.remove(key);
-          } else {
-            textCommitted!.add(key);
+          writeItems.add(item);
+        }
+        try {
+          if (writes.isNotEmpty) {
+            textDeleted += await _useCurrentStore(
+              generation,
+              () => textStore.writeSources(writes),
+            );
+          }
+          for (final item in writeItems) {
+            textWritten++;
+            item.textWritten = true;
+            textEntries += item.chunkCount;
+            final key = item.locator.sourceKey;
+            if (incremental) {
+              // 增量刷新没有读到全部来源，来源总数只能用上一次的值加上新增、
+              // 减去删除；写入之前先看这一条此前在不在索引里。
+              final previous = textIndexed[key];
+              final was = previous != null && previous.chunks > 0;
+              final present = item.chunkCount > 0;
+              if (present && !was) textSourceCount++;
+              if (!present && was) textSourceCount--;
+            } else if (item.chunkCount == 0) {
+              textCommitted!.remove(key);
+            } else {
+              textCommitted!.add(key);
+            }
           }
         } catch (_) {
           if (_closed || generation != _generation) rethrow;
-          item.failed = true;
-          textFailures++;
+          // 整批失败时窗口内的来源一起记为失败，下一次更新再补。
+          for (final item in writeItems) {
+            item.failed = true;
+            textFailures++;
+          }
         } finally {
           writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
         }
@@ -269,7 +305,10 @@ extension _SearchIndexRefresh on SearchIndexService {
       final textCleanupStarted = DateTime.now();
       await _useCurrentStore(generation, () async {
         if (!incremental) {
-          textDeleted = await textStore.pruneSources(textKeep);
+          // 全量重建先按全部来源清掉不再属于任何来源的旧条目；批量写入自己
+          // 删掉的缩减片段已经在 [textDeleted] 里，两个数相加才是这一次实际
+          // 删除的条数。
+          textDeleted += await textStore.pruneSources(textKeep);
         }
         await textStore.finishRefresh(
           builtAt: formatDateTime(now),
@@ -316,29 +355,35 @@ extension _SearchIndexRefresh on SearchIndexService {
         var vectorEntries = 0;
 
         // 增量刷新按提交日志里的删除显式删除向量；没有变化的来源不清理。
-        if (incremental) {
+        // 删除与写入一样按批提交：一个窗口里的删除合成一次 writeSources，
+        // 逐条 replaceSource 会把同一段工作拆成多次跨线程往返。
+        if (incremental && deletions.isNotEmpty) {
+          _requireCurrent(generation);
+          final deletedNow = await _useCurrentStore(
+            generation,
+            () => store.writeSources([
+              for (final locator in deletions)
+                VectorSourceWrite(
+                  locator: locator,
+                  sourceVersion: '',
+                  previousChunks: vectorIndexed[locator.sourceKey]?.chunks ?? 0,
+                  createdAt: formatDateTime(now),
+                ),
+            ]),
+          );
+          removed += deletedNow;
+          deletedEntries += deletedNow;
           for (final locator in deletions) {
-            _requireCurrent(generation);
             final previous = vectorIndexed[locator.sourceKey];
-            await _useCurrentStore(
-              generation,
-              () => store.replaceSource(
-                locator: locator,
-                sourceVersion: '',
-                previousChunks: previous?.chunks ?? 0,
-                createdAt: formatDateTime(now),
-              ),
-            );
-            if (previous != null && previous.chunks > 0) {
-              vectorSourceCount--;
-              removed += previous.chunks;
-              deletedEntries += previous.chunks;
-            }
+            if (previous != null && previous.chunks > 0) vectorSourceCount--;
           }
         }
 
         // 向量集合按自己的版本与片段数判断：正文没有变化而模型换了，也要重建。
         final vectorPending = <_PendingSource>[];
+        // 可发送范围不再包含的来源同样是一次删除，先收起来，等这一轮判定
+        // 结束一并提交，避免在循环中间等一次写入。
+        final dropWrites = <VectorSourceWrite>[];
         for (final item in pending) {
           if (item.abandoned || item.failed) continue;
           final key = item.locator.sourceKey;
@@ -351,18 +396,14 @@ extension _SearchIndexRefresh on SearchIndexService {
             if (!item.sendable) {
               // 可发送范围不再包含这一条：正文保留，旧向量显式删除。
               if (existing != null && existing.chunks > 0) {
-                await _useCurrentStore(
-                  generation,
-                  () => store.replaceSource(
+                dropWrites.add(
+                  VectorSourceWrite(
                     locator: item.locator,
                     sourceVersion: item.sourceVersion,
                     previousChunks: existing.chunks,
                     createdAt: formatDateTime(now),
                   ),
                 );
-                vectorSourceCount--;
-                removed += existing.chunks;
-                deletedEntries += existing.chunks;
               }
               continue;
             }
@@ -375,6 +416,15 @@ extension _SearchIndexRefresh on SearchIndexService {
             ..vectorPreviousChunks = existing?.chunks ?? 0
             ..needsVector = true;
           vectorPending.add(item);
+        }
+        if (dropWrites.isNotEmpty) {
+          final deletedNow = await _useCurrentStore(
+            generation,
+            () => store.writeSources(dropWrites),
+          );
+          removed += deletedNow;
+          deletedEntries += deletedNow;
+          vectorSourceCount -= dropWrites.length;
         }
         // 不进入向量写入的条目（正文已是最新、范围外或已放弃）不再需要正文
         // 切片，随判随放，嵌入等待期间不必替它们保留整库正文。
@@ -942,8 +992,8 @@ class _PendingSource {
   /// 片段条数；切片释放之后仍然要用。
   final int chunkCount;
 
-  /// 文本集合里这个来源的旧片段数；不知道时为空。
-  final int? textPreviousChunks;
+  /// 文本集合里这个来源的旧片段数；批量写入靠它删掉缩减之后多出来的片段。
+  final int textPreviousChunks;
 
   /// 文本集合里的版本或片段数与当前来源不一致，需要重写正文。
   final bool needsText;

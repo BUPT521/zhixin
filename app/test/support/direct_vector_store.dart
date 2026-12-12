@@ -12,6 +12,11 @@ class DirectVectorStore implements VectorStore {
   @override
   EmbeddingModelSpec get spec => index.spec;
 
+  /// 测试里的索引在本进程内同步打开，关闭之后不再有新的调用，句柄不会被
+  /// 后台线程带走，所以这里始终为假。
+  @override
+  bool get closed => false;
+
   @override
   Future<int> entryCount() async => index.entryCount;
 
@@ -78,16 +83,19 @@ class DirectVectorStore implements VectorStore {
   }) async => index.search(query, k: k, prefilter: prefilter);
 
   @override
-  Future<List<StoredVector>> searchText(
+  Future<TextSearchResult> searchText(
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
     bool includeContent = true,
-  }) async => index.searchText(
-    text,
-    k: k,
-    prefilter: prefilter,
-    includeContent: includeContent,
+  }) async => TextSearchResult(
+    hits: index.searchText(
+      text,
+      k: k,
+      prefilter: prefilter,
+      includeContent: includeContent,
+    ),
+    entries: index.entryCount,
   );
 
   @override

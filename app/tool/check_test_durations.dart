@@ -6,7 +6,9 @@
 /// “最后一个用例结束”两个时刻，两者之差就是这份文件的耗时；一次调用的耗时取
 /// `flutter test` 命令的墙钟时间，由调用方传进来，CI 分片运行时核对的就是这一片。
 /// 超过上限时打印最慢的文件并以非零退出码失败，测试本身的失败信息也从同一份
-/// 事件里打印出来。
+/// 事件里打印出来。整组被跳过的用例（例如没有 ZVEC_LIBRARY_PATH 时的契约用例与
+/// 冒烟用例）同样从这份事件里统计并打印，跳过的个数写进汇总行；跳过只进报告，
+/// 不参与通过与否的判断，退出码规则保持不变。
 ///
 /// 用法：
 ///   dart run tool/check_test_durations.dart <事件文件> [选项]
@@ -64,6 +66,7 @@ Future<void> main(List<String> args) async {
 
   final durations = report.suiteDurations();
   final failures = report.failures;
+  final skipped = report.skipped;
   final problems = <String>[];
 
   if (failures.isNotEmpty) {
@@ -76,6 +79,16 @@ Future<void> main(List<String> args) async {
       }
     }
     problems.add('有 ${failures.length} 个用例没有通过');
+  }
+
+  if (skipped.isNotEmpty) {
+    stdout.writeln('跳过的用例（${skipped.length} 个）：');
+    for (final entry in skipped) {
+      stdout.writeln('  ${entry.name}  ${_displayPath(entry.suite)}');
+      if (entry.reason.isNotEmpty) {
+        stdout.writeln('    原因：${entry.reason}');
+      }
+    }
   }
 
   if (fileSeconds != null) {
@@ -101,7 +114,10 @@ Future<void> main(List<String> args) async {
   final slowest = durations.entries.toList()
     ..sort((left, right) => right.value.compareTo(left.value));
   final shown = slowest.take(options.slowest).toList();
-  stdout.writeln('共 ${report.suites.length} 个用例文件；最慢的 ${shown.length} 份：');
+  stdout.writeln(
+    '共 ${report.suites.length} 个用例文件，跳过的用例 ${skipped.length} 个；'
+    '最慢的 ${shown.length} 份：',
+  );
   for (final entry in shown) {
     stdout.writeln('  ${_seconds(entry.value)} 秒  ${_displayPath(entry.key)}');
   }
@@ -195,11 +211,21 @@ final class _Failure {
   final String detail;
 }
 
+/// 一份被跳过的用例：名称、所属用例文件与跳过原因。
+final class _Skipped {
+  const _Skipped({required this.name, required this.suite, this.reason = ''});
+
+  final String name;
+  final String suite;
+  final String reason;
+}
+
 /// `flutter test --reporter json` 的事件汇总。
 ///
-/// 只读三类事件：`suite` 给出文件路径，`testStart` 给出每个用例所属文件与开始
-/// 时刻，`testDone` 给出结束时刻与结果；`error` 补上失败原因。非 JSON 行（例如
-/// `flutter pub get` 的输出）直接跳过，不参与统计。
+/// 只读这几类事件：`suite` 给出文件路径，`testStart` 给出每个用例所属文件与开始
+/// 时刻，`testDone` 给出结束时刻、结果与是否跳过；`error` 补上失败原因，消息类事件
+/// 里 `messageType` 为 `skip` 的补上跳过原因。非 JSON 行（例如 `flutter pub get`
+/// 的输出）直接跳过，不参与统计。
 final class _TestReport {
   _TestReport();
 
@@ -211,6 +237,8 @@ final class _TestReport {
   final Map<int, String> _testError = {};
   final Set<int> _failed = {};
   final Map<int, String> _failedTestName = {};
+  final Set<int> _skipped = {};
+  final Map<int, String> _skipReason = {};
   bool _done = false;
   bool _success = true;
 
@@ -256,6 +284,17 @@ final class _TestReport {
                 _suiteStarted[suiteId] = time;
               }
             }
+            // 声明式跳过（`test(..., skip: '原因')`）的原因写在 metadata 里；
+            // 运行期调用 markTestSkipped 的原因走下面的 skip 消息。
+            final metadata = test['metadata'];
+            if (metadata is Map) {
+              final reason = metadata['skipReason'];
+              if (metadata['skip'] == true &&
+                  reason is String &&
+                  reason.isNotEmpty) {
+                _skipReason[id] = reason;
+              }
+            }
           }
         }
       case 'testDone':
@@ -272,6 +311,22 @@ final class _TestReport {
             (event['result'] == 'failure' || event['result'] == 'error')) {
           _failed.add(id);
           _failedTestName[id] = _testName[id] ?? '用例 $id';
+        }
+        // `hidden` 为真的 event 是装载用例文件本身的伪用例，不计入跳过。
+        if (id != null && event['skipped'] == true && event['hidden'] != true) {
+          _skipped.add(id);
+        }
+      case 'message' || 'print':
+        final id = (event['testID'] as num?)?.toInt();
+        final type = event['messageType'] ?? event['message-type'];
+        final message = event['message'] ?? event['text'];
+        if (id != null && type == 'skip' && message is String) {
+          final reason = message.startsWith('Skip: ')
+              ? message.substring('Skip: '.length)
+              : message;
+          if (reason.trim().isNotEmpty) {
+            _skipReason.putIfAbsent(id, () => reason.trim());
+          }
         }
       case 'error':
         final id = (event['testID'] as num?)?.toInt();
@@ -297,6 +352,24 @@ final class _TestReport {
       durations[entry.value] = finished - started;
     }
     return durations;
+  }
+
+  /// 被跳过的用例，按用例文件与名称排序；原因取声明式跳过的 metadata 或运行期
+  /// 的 skip 消息，两者都没有时留空，不猜。
+  List<_Skipped> get skipped {
+    final entries = [
+      for (final id in _skipped)
+        _Skipped(
+          name: _testName[id] ?? '用例 $id',
+          suite: suites[_testSuite[id]] ?? '',
+          reason: _skipReason[id] ?? '',
+        ),
+    ];
+    entries.sort((left, right) {
+      final bySuite = left.suite.compareTo(right.suite);
+      return bySuite != 0 ? bySuite : left.name.compareTo(right.name);
+    });
+    return entries;
   }
 
   /// 没有通过的用例；测试进程本身失败但没有具体用例时给一条汇总说明。

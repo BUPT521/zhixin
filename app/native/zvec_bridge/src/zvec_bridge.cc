@@ -63,6 +63,7 @@ struct Api {
   decltype(&zvec_index_params_create) index_params_create = nullptr;
   decltype(&zvec_index_params_destroy) index_params_destroy = nullptr;
   decltype(&zvec_index_params_set_metric_type) index_params_set_metric = nullptr;
+  decltype(&zvec_index_params_get_metric_type) index_params_get_metric = nullptr;
   decltype(&zvec_index_params_set_fts_params) index_params_set_fts = nullptr;
   decltype(&zvec_string_array_create) string_array_create = nullptr;
   decltype(&zvec_string_array_add) string_array_add = nullptr;
@@ -80,6 +81,10 @@ struct Api {
   decltype(&zvec_field_schema_get_data_type) field_schema_get_data_type =
       nullptr;
   decltype(&zvec_field_schema_get_dimension) field_schema_get_dimension =
+      nullptr;
+  decltype(&zvec_field_schema_get_index_type) field_schema_get_index_type =
+      nullptr;
+  decltype(&zvec_field_schema_get_index_params) field_schema_get_index_params =
       nullptr;
   decltype(&zvec_collection_schema_create) collection_schema_create = nullptr;
   decltype(&zvec_collection_schema_destroy) collection_schema_destroy = nullptr;
@@ -236,7 +241,25 @@ void* open_library(const char* path, std::string* error) {
 #if defined(_WIN32)
   const char* name =
       (path != nullptr && path[0] != '\0') ? path : "zvec_c_api.dll";
-  HMODULE handle = LoadLibraryA(name);
+  // 桌面路径可能含中文：LoadLibraryA 按 ANSI 代码页解释路径，Dart 传来的 UTF-8
+  // 字节会被读成乱码，即使库文件存在也会加载失败，所以先把路径转成 UTF-16 再交给
+  // LoadLibraryW。转换失败与加载失败都要带出 GetLastError 的数值，便于对照
+  // Windows 的错误码表定位问题。
+  const int wide_length =
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, nullptr, 0);
+  if (wide_length <= 0) {
+    *error = "cannot convert zvec C API library path to UTF-16 (windows error " +
+             std::to_string(GetLastError()) + "): " + name;
+    return nullptr;
+  }
+  std::wstring wide_path(static_cast<size_t>(wide_length), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1,
+                          wide_path.data(), wide_length) <= 0) {
+    *error = "cannot convert zvec C API library path to UTF-16 (windows error " +
+             std::to_string(GetLastError()) + "): " + name;
+    return nullptr;
+  }
+  HMODULE handle = LoadLibraryW(wide_path.c_str());
   if (handle == nullptr) {
     *error = "cannot load zvec C API library (windows error " +
              std::to_string(GetLastError()) + "): " + name;
@@ -315,6 +338,11 @@ bool load_api(void* library, std::string* missing) {
              "zvec_field_schema_set_index_params");
   ZB_RESOLVE(field_schema_get_data_type, "zvec_field_schema_get_data_type");
   ZB_RESOLVE(field_schema_get_dimension, "zvec_field_schema_get_dimension");
+  ZB_RESOLVE(field_schema_get_index_type,
+             "zvec_field_schema_get_index_type");
+  ZB_RESOLVE(field_schema_get_index_params,
+             "zvec_field_schema_get_index_params");
+  ZB_RESOLVE(index_params_get_metric, "zvec_index_params_get_metric_type");
   ZB_RESOLVE(collection_schema_create, "zvec_collection_schema_create");
   ZB_RESOLVE(collection_schema_destroy, "zvec_collection_schema_destroy");
   ZB_RESOLVE(collection_schema_add_field, "zvec_collection_schema_add_field");
@@ -425,6 +453,21 @@ zvec_metric_type_t to_zvec_metric(int32_t metric) {
   }
 }
 
+// 桥接层的索引种类与引擎的索引类型一一对应；没有索引时返回 UNDEFINED，
+// 打开已有 collection 时据此判断调用方是否要求建了某种索引。
+zvec_index_type_t to_zvec_index_type(int32_t kind) {
+  switch (kind) {
+    case ZB_INDEX_INVERT:
+      return ZVEC_INDEX_TYPE_INVERT;
+    case ZB_INDEX_FTS:
+      return ZVEC_INDEX_TYPE_FTS;
+    case ZB_INDEX_FLAT:
+      return ZVEC_INDEX_TYPE_FLAT;
+    default:
+      return ZVEC_INDEX_TYPE_UNDEFINED;
+  }
+}
+
 // 把逗号分隔的过滤器名拆成引擎要的字符串数组；空串或 NULL 返回 NULL。
 zvec_string_array_t* make_filters(const char* filters) {
   if (filters == nullptr || filters[0] == '\0') return nullptr;
@@ -514,26 +557,37 @@ int32_t make_field_schema(const zb_field_spec& spec,
   return ZB_OK;
 }
 
-// 按调用方给的选项构造集合选项；没有选项要设时返回 NULL，交给引擎默认值。
-zvec_collection_options_t* make_collection_options(
-    const zb_collection_options* options) {
-  if (options == nullptr) return nullptr;
-  if (options->enable_mmap < 0 && options->max_buffer_size <= 0) return nullptr;
+// 按调用方给的选项构造集合选项。没有选项要设时把 *out 留成 NULL 并返回成功，
+// 交给引擎默认值；创建或设置失败时返回非零状态并留下错误文本，调用方据此返回
+// 失败，不能把“设置没生效”当成“沿用默认值”继续打开 collection。
+int32_t make_collection_options(const zb_collection_options* options,
+                                zvec_collection_options_t** out) {
+  *out = nullptr;
+  if (options == nullptr) return ZB_OK;
+  if (options->enable_mmap < 0 && options->max_buffer_size <= 0) return ZB_OK;
   zvec_collection_options_t* created = g_api.collection_options_create();
-  if (created == nullptr) return nullptr;
-  bool ok = true;
+  if (created == nullptr) {
+    return fail_from_zvec("cannot create collection options",
+                          ZVEC_ERROR_UNKNOWN);
+  }
   if (options->enable_mmap >= 0) {
-    ok = g_api.options_set_mmap(created, options->enable_mmap != 0) == ZVEC_OK;
+    const zvec_error_code_t code =
+        g_api.options_set_mmap(created, options->enable_mmap != 0);
+    if (code != ZVEC_OK) {
+      g_api.collection_options_destroy(created);
+      return fail_from_zvec("cannot set collection mmap option", code);
+    }
   }
-  if (ok && options->max_buffer_size > 0) {
-    ok = g_api.options_set_buffer(
-             created, static_cast<size_t>(options->max_buffer_size)) == ZVEC_OK;
+  if (options->max_buffer_size > 0) {
+    const zvec_error_code_t code = g_api.options_set_buffer(
+        created, static_cast<size_t>(options->max_buffer_size));
+    if (code != ZVEC_OK) {
+      g_api.collection_options_destroy(created);
+      return fail_from_zvec("cannot set collection buffer option", code);
+    }
   }
-  if (!ok) {
-    g_api.collection_options_destroy(created);
-    return nullptr;
-  }
-  return created;
+  *out = created;
+  return ZB_OK;
 }
 
 // 用字段类型表把 schema 读回内存；打开已有 collection 时用它决定取值函数。
@@ -566,8 +620,10 @@ bool read_field_types(zvec_collection_t* collection,
 }
 
 // 核对已有 collection 的实际 schema：expected 里的字段必须都在、标量类型与向量
-// 维度必须相同。多出来的字段不影响使用，不在这里报错；状态文件只记模型键与
-// 维度，结构是否对得上还得由引擎回答，不能只信同名 JSON。
+// 维度必须相同、要求建索引的字段其索引类型必须相同，FLAT 向量索引的度量也必须
+// 相同。多出来的字段不影响使用，不在这里报错；状态文件只记模型键与维度，结构
+// 是否对得上还得由引擎回答，不能只信同名 JSON。索引类型与度量在这里一起核对，
+// 是因为缺 FTS 索引或换了度量时打开不会报错，要到检索才失败。
 bool matches_expected_schema(zvec_collection_t* collection,
                              const zb_schema* expected, std::string* error) {
   if (expected == nullptr || expected->fields == nullptr ||
@@ -608,6 +664,39 @@ bool matches_expected_schema(zvec_collection_t* collection,
       *error = std::string("vector dimension does not match: ") + spec.name;
       ok = false;
       break;
+    }
+    // 调用方要求建索引时必须核对索引类型：集合少了 FTS 索引或换了别的索引，
+    // 打开阶段就该失败，不能等到检索时才暴露。
+    const zvec_index_type_t wanted_index =
+        to_zvec_index_type(spec.index_kind);
+    if (wanted_index != ZVEC_INDEX_TYPE_UNDEFINED) {
+      const zvec_index_type_t actual_index =
+          g_api.field_schema_get_index_type(field);
+      if (actual_index != wanted_index) {
+        *error = std::string("field index type does not match: ") + spec.name;
+        ok = false;
+        break;
+      }
+      // FLAT 向量索引的距离度量存在索引参数里，必须与调用方的 spec.metric
+      // 相同；get_index_params 返回的指针归 field schema 所有，注释明确要求
+      // 不要销毁，这里只读取，不释放。
+      if (wanted == ZVEC_DATA_TYPE_VECTOR_FP32 &&
+          actual_index == ZVEC_INDEX_TYPE_FLAT) {
+        const zvec_index_params_t* params =
+            g_api.field_schema_get_index_params(field);
+        if (params == nullptr) {
+          *error =
+              std::string("field index params are missing: ") + spec.name;
+          ok = false;
+          break;
+        }
+        if (g_api.index_params_get_metric(params) !=
+            to_zvec_metric(spec.metric)) {
+          *error = std::string("vector metric does not match: ") + spec.name;
+          ok = false;
+          break;
+        }
+      }
     }
   }
   g_api.collection_schema_destroy(schema);
@@ -836,6 +925,68 @@ int32_t finish_json(const std::string& json, char** out_json) {
   return ZB_OK;
 }
 
+// 按主键分批删除，并统计逐条结果。成功条数、失败条数与首条失败原因交给调用方；
+// 整批调用本身失败时直接返回 zvec 错误码，已经删掉的批次不回滚，所以调用方看到
+// 的条数只包含确实成功的部分。delete_docs 与 prune_sources 共用这一份逻辑，
+// 两处的失败口径才不会各自演化。
+int32_t delete_keys_in_batches(zvec_collection_t* collection,
+                               const std::vector<const char*>& keys,
+                               const char* context, uint64_t* out_deleted,
+                               uint64_t* out_failed,
+                               std::string* first_failure) {
+  constexpr size_t kDeleteBatchSize = 1000;
+  for (size_t start = 0; start < keys.size(); start += kDeleteBatchSize) {
+    size_t end = start + kDeleteBatchSize;
+    if (end > keys.size()) end = keys.size();
+    const std::vector<const char*> batch(keys.begin() + start,
+                                         keys.begin() + end);
+    size_t success_count = 0;
+    size_t error_count = 0;
+    zvec_write_result_t* results = nullptr;
+    size_t result_count = 0;
+    zvec_error_code_t code = ZVEC_ERROR_UNKNOWN;
+    const bool detailed = g_api.collection_delete_with_results != nullptr &&
+                          g_api.write_results_free != nullptr;
+    if (detailed) {
+      code = g_api.collection_delete_with_results(
+          collection, batch.data(), batch.size(), &results, &result_count);
+    } else {
+      code = g_api.collection_delete(collection, batch.data(), batch.size(),
+                                     &success_count, &error_count);
+    }
+    if (code != ZVEC_OK) {
+      if (detailed && results != nullptr) {
+        g_api.write_results_free(results, result_count);
+      }
+      return fail_from_zvec(context, code);
+    }
+    if (detailed) {
+      // 结果按输入顺序一一对应：失败的主键与错误文本一起带出去，不再只剩一个
+      // “少删了几条”的条数。
+      for (size_t i = 0; i < result_count; ++i) {
+        if (results[i].code == ZVEC_OK) {
+          ++success_count;
+          continue;
+        }
+        ++error_count;
+        if (first_failure->empty()) {
+          const size_t index = start + i;
+          first_failure->append(index < keys.size() ? keys[index]
+                                                    : "<unknown>");
+          first_failure->append(": ");
+          first_failure->append(results[i].message != nullptr
+                                    ? results[i].message
+                                    : "unspecified");
+        }
+      }
+      if (results != nullptr) g_api.write_results_free(results, result_count);
+    }
+    *out_deleted += success_count;
+    *out_failed += error_count;
+  }
+  return ZB_OK;
+}
+
 }  // namespace
 
 extern "C" {
@@ -994,10 +1145,12 @@ int32_t ZB_CALL zb_collection_create(const char* path, const zb_schema* schema,
                           ZVEC_ERROR_UNKNOWN);
   }
 
-  zvec_collection_options_t* collection_options =
-      make_collection_options(options);
-  int32_t status = ZB_OK;
+  zvec_collection_options_t* collection_options = nullptr;
+  int32_t status = make_collection_options(options, &collection_options);
   do {
+    // 选项构造失败时不能带着引擎默认值继续建表：内存映射与写入缓冲没生效，
+    // 调用方却会以为设置成功。
+    if (status != ZB_OK) break;
     for (size_t i = 0; i < schema->field_count; ++i) {
       const zb_field_spec& spec = schema->fields[i];
       if (spec.name == nullptr) continue;
@@ -1068,8 +1221,10 @@ int32_t ZB_CALL zb_collection_open(const char* path, const zb_schema* expected,
   }
   if (path == nullptr) return fail(ZB_INVALID_ARGUMENT, "path is null");
 
-  zvec_collection_options_t* collection_options =
-      make_collection_options(options);
+  zvec_collection_options_t* collection_options = nullptr;
+  const int32_t options_status =
+      make_collection_options(options, &collection_options);
+  if (options_status != ZB_OK) return options_status;
   zvec_collection_t* collection = nullptr;
   const zvec_error_code_t code =
       g_api.collection_open(path, collection_options, &collection);
@@ -1315,68 +1470,21 @@ int32_t ZB_CALL zb_collection_delete_docs(zb_index* index,
   }
   if (key_count == 0) return ZB_OK;
 
-  // 与清理过期来源相同的分批：引擎一次删除的条数不宜过大，主键列表也来自
-  // 调用方的数组，按批切分不会改变结果。
-  constexpr size_t kDeleteBatchSize = 1000;
+  // 主键数组由调用方持有，调用期间一直有效，这里只过滤空指针，不再复制字符串。
+  std::vector<const char*> key_list;
+  key_list.reserve(key_count);
+  for (size_t i = 0; i < key_count; ++i) {
+    if (keys[i] != nullptr) key_list.push_back(keys[i]);
+  }
+  if (key_list.empty()) return ZB_OK;
+
   uint64_t deleted = 0;
   uint64_t failed = 0;
   std::string first_failure;
-  for (size_t start = 0; start < key_count; start += kDeleteBatchSize) {
-    size_t end = start + kDeleteBatchSize;
-    if (end > key_count) end = key_count;
-    std::vector<const char*> batch;
-    std::vector<std::string> batch_names;
-    batch.reserve(end - start);
-    batch_names.reserve(end - start);
-    for (size_t i = start; i < end; ++i) {
-      if (keys[i] == nullptr) continue;
-      batch_names.emplace_back(keys[i]);
-      batch.push_back(batch_names.back().c_str());
-    }
-    if (batch.empty()) continue;
-    size_t success_count = 0;
-    size_t error_count = 0;
-    zvec_write_result_t* results = nullptr;
-    size_t result_count = 0;
-    zvec_error_code_t code = ZVEC_ERROR_UNKNOWN;
-    const bool detailed = g_api.collection_delete_with_results != nullptr &&
-                          g_api.write_results_free != nullptr;
-    if (detailed) {
-      code = g_api.collection_delete_with_results(
-          index->collection, batch.data(), batch.size(), &results,
-          &result_count);
-    } else {
-      code = g_api.collection_delete(index->collection, batch.data(),
-                                     batch.size(), &success_count, &error_count);
-    }
-    if (code != ZVEC_OK) {
-      if (detailed && results != nullptr) {
-        g_api.write_results_free(results, result_count);
-      }
-      return fail_from_zvec("cannot delete documents by pk", code);
-    }
-    if (detailed) {
-      // 结果按输入顺序一一对应：失败的主键与错误文本一起带出去，不再只剩
-      // 一个“少删了几条”的条数。
-      for (size_t i = 0; i < result_count; ++i) {
-        if (results[i].code == ZVEC_OK) {
-          ++success_count;
-          continue;
-        }
-        ++error_count;
-        if (first_failure.empty()) {
-          first_failure = i < batch_names.size() ? batch_names[i] : "<unknown>";
-          first_failure.append(": ");
-          first_failure.append(results[i].message != nullptr
-                                   ? results[i].message
-                                   : "unspecified");
-        }
-      }
-      if (results != nullptr) g_api.write_results_free(results, result_count);
-    }
-    deleted += success_count;
-    failed += error_count;
-  }
+  const int32_t status = delete_keys_in_batches(
+      index->collection, key_list, "cannot delete documents by pk", &deleted,
+      &failed, &first_failure);
+  if (status != ZB_OK) return status;
   if (out_deleted != nullptr) *out_deleted = deleted;
   if (failed > 0 && out_error_messages != nullptr) {
     std::string detail =
@@ -1582,8 +1690,11 @@ int32_t ZB_CALL zb_collection_prune_sources(zb_index* index,
                                             const char* source_field,
                                             const char* const* keep_keys,
                                             size_t keep_count,
-                                            uint64_t* out_deleted) {
+                                            uint64_t* out_deleted,
+                                            char** out_error_messages) {
   if (out_deleted != nullptr) *out_deleted = 0;
+  // out_error_messages 由调用方先置 NULL：全部成功时不改写它，只有存在删除失败
+  // 时才写入新的错误文本，调用方据此判断这是不是一次完整的清理。
   if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
   if (source_field == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "source field is null");
@@ -1656,24 +1767,26 @@ int32_t ZB_CALL zb_collection_prune_sources(zb_index* index,
   g_api.iterator_options_destroy(options);
   if (status != ZB_OK) return status;
 
-  constexpr size_t kDeleteBatchSize = 1000;
+  // 删除沿用与 delete_docs 相同的分批与逐条状态统计：部分主键删不掉时把失败
+  // 条数与首条原因带回去，调用方才能区分“没有可删的条目”和“删了一部分没删完”。
+  std::vector<const char*> obsolete_keys;
+  obsolete_keys.reserve(obsolete.size());
+  for (const std::string& pk : obsolete) obsolete_keys.push_back(pk.c_str());
+
   uint64_t deleted = 0;
-  for (size_t start = 0; start < obsolete.size(); start += kDeleteBatchSize) {
-    size_t end = start + kDeleteBatchSize;
-    if (end > obsolete.size()) end = obsolete.size();
-    std::vector<const char*> batch;
-    batch.reserve(end - start);
-    for (size_t i = start; i < end; ++i) batch.push_back(obsolete[i].c_str());
-    size_t success_count = 0;
-    size_t error_count = 0;
-    code = g_api.collection_delete(index->collection, batch.data(),
-                                   batch.size(), &success_count, &error_count);
-    if (code != ZVEC_OK) {
-      return fail_from_zvec("cannot delete obsolete documents", code);
-    }
-    deleted += success_count;
-  }
+  uint64_t failed = 0;
+  std::string first_failure;
+  status = delete_keys_in_batches(index->collection, obsolete_keys,
+                                  "cannot delete obsolete documents", &deleted,
+                                  &failed, &first_failure);
+  if (status != ZB_OK) return status;
   if (out_deleted != nullptr) *out_deleted = deleted;
+  if (failed > 0 && out_error_messages != nullptr) {
+    std::string detail =
+        std::to_string(failed) + " document(s) were not deleted";
+    if (!first_failure.empty()) detail.append(", first: ").append(first_failure);
+    *out_error_messages = copy_to_native(detail);
+  }
   return ZB_OK;
 }
 

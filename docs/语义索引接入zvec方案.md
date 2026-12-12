@@ -174,7 +174,7 @@ zvec 的原生库由 [fetch_zvec.dart](../app/tool/fetch_zvec.dart) 按 [zvec_sd
 | 范围预过滤 | `vector_prefilter_test.dart`，`hitInScope` 判为在范围内的来源，预过滤必须放行 | 任何环境 |
 | 刷新与代次 | `records_search_semantic_test.dart`：普通写入之后只补新来源、来源表提交之后按安静期补进索引；`guarded_database_test.dart`：净变化提交回调改到的表、空提交不回调 | 前者需要 `ZVEC_LIBRARY_PATH` 与真实 zvec，后者任何环境 |
 
-CI 的 Linux 任务执行 `dart run tool/fetch_zvec.dart --target linux-amd64`：脚本按 `zvec_sdk.json` 校验 SHA-256、解压并打印 C 库路径，任务把它写进 `ZVEC_LIBRARY_PATH`。Windows 本机开发下载 `zvec-sdk-windows-amd64.zip` 后设置这个变量，步骤见 [app/README 的运行一节](../app/README.md#运行)。
+CI 的 Linux 任务执行 `dart run tool/fetch_zvec.dart --target linux-amd64`：脚本按 `zvec_sdk.json` 校验 SHA-256、解压并打印 C 库路径，任务核对该路径存在后写进 `ZVEC_LIBRARY_PATH`；解压后找不到 C 库时脚本以非零退出码失败，避免原生用例整组跳过而门禁照样通过。Windows 本机开发下载 `zvec-sdk-windows-amd64.zip` 后设置这个变量，步骤见 [app/README 的运行一节](../app/README.md#运行)。
 
 ## 6. 实施步骤
 

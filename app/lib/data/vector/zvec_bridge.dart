@@ -18,7 +18,10 @@ import 'package:path/path.dart' as p;
 const String _assetId = 'package:zhixin/data/vector/zvec_bridge.dart';
 
 /// 桥接层与 Dart 绑定共用的 ABI 版本；两边不一致时直接失败。
-const int zvecBridgeAbiVersion = 1;
+///
+/// 2 对应 `zb_collection_prune_sources` 增加错误消息出参：清空索引时部分主键
+/// 删不掉，原生侧要能把原因交回 Dart，而不是只让返回条数偏小。
+const int zvecBridgeAbiVersion = 2;
 
 // ---------------------------------------------------------------------------
 // C ABI
@@ -330,6 +333,7 @@ external void _zbStringFree(Pointer<Utf8> value);
     Pointer<Pointer<Utf8>>,
     Size,
     Pointer<Uint64>,
+    Pointer<Pointer<Utf8>>,
   )
 >(symbol: 'zb_collection_prune_sources', assetId: _assetId)
 external int _zbCollectionPruneSources(
@@ -338,6 +342,7 @@ external int _zbCollectionPruneSources(
   Pointer<Pointer<Utf8>> keepKeys,
   int keepCount,
   Pointer<Uint64> outDeleted,
+  Pointer<Pointer<Utf8>> outErrorMessages,
 );
 
 // ---------------------------------------------------------------------------
@@ -984,7 +989,9 @@ class ZvecCollection {
   /// 删除 [field] 的值不在 [keep] 里的全部文档，返回实际删除条数。
   ///
   /// 桥接层用引擎的文档迭代器遍历一个快照、按主键分批删除，不把来源键拼成
-  /// `not in` 表达式，因此清理开销只与索引条数有关，与来源数无关。
+  /// `not in` 表达式，因此清理开销只与索引条数有关，与来源数无关。部分主键删
+  /// 不掉时与 [deleteDocs] 同口径：抛异常并带上失败条数与首条原因，不再只让
+  /// 返回条数偏小。
   int pruneSources(Set<String> keep, {required String field}) {
     _ensureOpen();
     return using((Arena arena) {
@@ -995,15 +1002,29 @@ class ZvecCollection {
         index++;
       }
       final outDeleted = arena<Uint64>();
+      // 原生侧只在确有删除失败时才写这条错误文本，全部成功时保持这里置入的
+      // 空指针不变，所以进入调用前必须先置空，不能依赖 arena 的初值。
+      final outMessages = arena<Pointer<Utf8>>();
+      outMessages.value = nullptr;
       final status = _zbCollectionPruneSources(
         _handle,
         field.toNativeUtf8(allocator: arena),
         keys,
         keep.length,
         outDeleted,
+        outMessages,
       );
+      String? detail;
+      final messages = outMessages.value;
+      if (messages != nullptr) {
+        detail = messages.toDartString();
+        _zbStringFree(messages);
+      }
       if (status != ZvecBridgeStatus.ok) {
         ZvecBridge._throw(status, '清理索引里过期的来源');
+      }
+      if (detail != null && detail.isNotEmpty) {
+        throw ZvecBridgeException(ZvecBridgeStatus.error, '清理索引里过期的来源：$detail');
       }
       return outDeleted.value;
     });

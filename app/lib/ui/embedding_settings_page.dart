@@ -383,9 +383,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           _status = '测试查询没有完成：${_failureLabel(result.failure)}。';
           _statusDetail = null;
         } else if (result.keywordOnly) {
+          // 查询向量没算出来与向量集合这一路失败是两回事，分开说明，排查方向
+          // 不同（前者看网络与凭据，后者看索引这一份本身）。
+          final reason = result.embedFailure != IndexFailure.none
+              ? '查询向量没有取到（${_failureLabel(result.embedFailure)}）'
+              : '向量集合这一路没有完成（${_failureLabel(result.vectorFailure)}）';
           _status =
-              '测试查询只取了关键词一路：查询向量没有取到'
-              '（${_failureLabel(result.embedFailure)}），'
+              '测试查询只取了关键词一路：$reason，'
               '索引里现在有 ${result.entries} 条片段。';
           _statusDetail = null;
         } else {
@@ -536,6 +540,8 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                     children: [
                       StatusTag('${stats.sources} 条来源'),
                       StatusTag('${stats.entries} 条片段'),
+                      if (stats.vectorEntries != null)
+                        StatusTag('${stats.vectorEntries} 条向量片段'),
                     ],
                   ),
                   SizedBox(height: theme.space.xs),
@@ -546,6 +552,18 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                       color: theme.colors.onSurfaceVariant,
                     ),
                   ),
+                  // 向量这一份打不开时正文索引仍然可用，但界面必须说清语义一路
+                  // 没有参与，不能与“语义检索正常”看起来一样。
+                  if (stats.vectorProblem != null) ...[
+                    SizedBox(height: theme.space.xs),
+                    Text(
+                      '向量索引这一份现在读不出来，检索只按关键词：'
+                      '${stats.vectorProblem}',
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
                 if (_status != null) ...[
                   SizedBox(height: theme.space.sm),
