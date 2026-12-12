@@ -58,8 +58,35 @@ class MemoryVectorIndex implements VectorIndex {
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
+    int removedEntries = 0,
   }) {
     _metadata.addAll({'built_at': builtAt, 'source_count': '$sourceCount'});
+  }
+
+  @override
+  int writeSources(List<VectorSourceWrite> writes) {
+    var deleted = 0;
+    for (final write in writes) {
+      final sourceKey = write.locator.sourceKey;
+      final count = _textOnly ? write.chunks.length : write.hashes.length;
+      if (!_textOnly && write.hashes.length != write.vectors.length) {
+        throw ArgumentError('片段数与向量数不一致');
+      }
+      final previous = _sources[sourceKey]?.count ?? 0;
+      if (previous > count) deleted += previous - count;
+      if (count == 0) {
+        _sources.remove(sourceKey);
+        continue;
+      }
+      _sources[sourceKey] = _MemorySource(
+        locator: write.locator,
+        version: write.sourceVersion,
+        count: count,
+        chunks: _textOnly ? List.of(write.chunks) : const [],
+        vectors: _textOnly ? const [] : write.vectors,
+      );
+    }
+    return deleted;
   }
 
   @override
@@ -69,6 +96,7 @@ class MemoryVectorIndex implements VectorIndex {
     List<String> chunks = const [],
     List<String> hashes = const [],
     List<List<double>> vectors = const [],
+    int? previousChunks,
     required String createdAt,
   }) {
     final sourceKey = locator.sourceKey;
@@ -198,7 +226,7 @@ class MemoryVectorIndex implements VectorIndex {
     if (vector.length != spec.dim) {
       throw ArgumentError.value(vector.length, 'dimension', '需要 ${spec.dim} 维');
     }
-    return Float32List.fromList(normalizeVector(vector));
+    return normalizeVectorF32(vector);
   }
 
   @override

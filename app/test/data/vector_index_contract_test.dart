@@ -216,6 +216,65 @@ void runVectorIndexContract(
       );
     }, skip: skip);
 
+    test('窗口批量写入合并提交，缩减的旧片段按主键删除', () {
+      final index = openIndex();
+      _replace(
+        index,
+        _pageA,
+        version: 'v1',
+        chunks: const ['甲-0', '甲-1', '甲-2'],
+        vectors: const [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+          [0, 0, 1, 0],
+        ],
+      );
+      expect(index.entryCount, 3);
+
+      // 一个窗口里两条来源：pageA 缩减到一段，pageB 是新来源的两段。
+      final deleted = index.writeSources([
+        VectorSourceWrite(
+          locator: _pageA,
+          sourceVersion: 'v2',
+          previousChunks: 3,
+          createdAt: _createdAt,
+          chunks: const ['甲-新'],
+          hashes: [embeddingTextHash('甲-新')],
+          vectors: [
+            normalizeVectorF32(const [0.5, 0.5, 0, 0]),
+          ],
+        ),
+        VectorSourceWrite(
+          locator: _pageB,
+          sourceVersion: 'v1',
+          previousChunks: 0,
+          createdAt: _createdAt,
+          chunks: const ['乙-0', '乙-1'],
+          hashes: [embeddingTextHash('乙-0'), embeddingTextHash('乙-1')],
+          vectors: [
+            normalizeVectorF32(const [0, 0, 1, 0]),
+            normalizeVectorF32(const [0, 0, 0, 1]),
+          ],
+        ),
+      ]);
+
+      expect(deleted, 2);
+      expect(index.entryCount, 3);
+      expect(_identities(index.search(_unitVector, k: 10)), {
+        '${_pageA.sourceKey}#0',
+        '${_pageB.sourceKey}#0',
+        '${_pageB.sourceKey}#1',
+      });
+      final indexed = index.indexedSources([
+        _pageA.sourceKey,
+        _pageB.sourceKey,
+      ]);
+      expect(indexed[_pageA.sourceKey]!.sourceVersion, 'v2');
+      expect(indexed[_pageA.sourceKey]!.chunks, 1);
+      expect(indexed[_pageB.sourceKey]!.sourceVersion, 'v1');
+      expect(indexed[_pageB.sourceKey]!.chunks, 2);
+    }, skip: skip);
+
     test('片段清空即删除来源', () {
       final index = openIndex();
       _replace(

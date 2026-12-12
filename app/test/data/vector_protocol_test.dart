@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/vector_protocol.dart';
+import 'package:zhixin/domain/rules/embedding.dart';
 
 void main() {
   test('每条请求都能编码再解回，参数按名字对应', () {
@@ -45,6 +48,49 @@ void main() {
     expect(refresh.builtAt, '2026-11-27 10:00:00');
     expect(refresh.sourceCount, 2);
     expect(refresh.writtenEntries, 5);
+  });
+
+  test('窗口批量写入与删除条数都能编码再解回', () {
+    final request = WriteSourcesRequest(13, [
+      VectorSourceWrite(
+        locator: const SemanticLocator(
+          kind: 'message',
+          sourceKey: 'message:m1',
+          messageId: 'm1',
+        ),
+        sourceVersion: 'v1',
+        previousChunks: 3,
+        createdAt: '2026-11-27 10:00:00',
+        hashes: const ['hash-0', 'hash-1'],
+        vectors: [
+          Float32List.fromList([1.0, 0.0]),
+          Float32List.fromList([0.0, 1.0]),
+        ],
+      ),
+    ]);
+
+    final decoded =
+        VectorRequest.decode(request.encode()) as WriteSourcesRequest;
+    final write = decoded.writes.single;
+    expect(write.locator.sourceKey, 'message:m1');
+    expect(write.sourceVersion, 'v1');
+    expect(write.previousChunks, 3);
+    expect(write.hashes, ['hash-0', 'hash-1']);
+    // 向量跨线程仍按 Float32List 传输，字节数比 List<double> 少一半。
+    expect(write.vectors, hasLength(2));
+    expect(write.vectors.first, isA<Float32List>());
+    expect(write.vectors.first, [1.0, 0.0]);
+
+    final finish = VectorRequest.decode(
+      const FinishRefreshRequest(
+        14,
+        '2026-11-27 10:00:00',
+        2,
+        5,
+        removedEntries: 9,
+      ).encode(),
+    ) as FinishRefreshRequest;
+    expect(finish.removedEntries, 9);
   });
 
   test('未知操作、缺少编号与类型不对的字段都按格式错误拒绝', () {

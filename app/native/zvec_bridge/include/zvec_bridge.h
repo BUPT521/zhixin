@@ -187,6 +187,14 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_upsert(zb_index* index,
 ZB_EXPORT int32_t ZB_CALL zb_collection_delete_by_filter(zb_index* index,
                                                          const char* filter);
 
+// 按主键批量删除，返回实际删除条数；不存在的主键不计入。内部按批切分，
+// 调用方不必自己分组。删除缩减来源多出来的片段时用它：主键是明确的，
+// 不必拼过滤表达式。
+ZB_EXPORT int32_t ZB_CALL zb_collection_delete_docs(zb_index* index,
+                                                    const char* const* keys,
+                                                    size_t key_count,
+                                                    uint64_t* out_deleted);
+
 // ---------------------------------------------------------------------------
 // 查询
 // ---------------------------------------------------------------------------

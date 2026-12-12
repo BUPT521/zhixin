@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/vector/embedding_codec.dart';
+import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/vector_store.dart';
 import 'package:zhixin/data/vector/vector_store_isolate.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
@@ -181,6 +182,41 @@ void main() {
       ]))[_locator.sourceKey]!.sourceVersion,
       'v1',
     );
+  }, skip: skip);
+
+  test('窗口批量写入在后台线程执行，缩减的旧片段按主键删除', () async {
+    final store = await IsolateVectorStore.open(path: indexPath(), spec: _spec);
+    addTearDown(store.close);
+    await _replace(
+      store,
+      chunks: const ['甲-0', '甲-1', '甲-2'],
+      vectors: const [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0],
+      ],
+    );
+    expect(await store.entryCount(), 3);
+
+    final deleted = await store.writeSources([
+      VectorSourceWrite(
+        locator: _locator,
+        sourceVersion: 'v2',
+        previousChunks: 3,
+        createdAt: _builtAt,
+        hashes: [embeddingTextHash('甲-新')],
+        vectors: [
+          normalizeVectorF32(const [1, 0, 0, 0]),
+        ],
+      ),
+    ]);
+
+    expect(deleted, 2);
+    expect(await store.entryCount(), 1);
+    final sources = await store.indexedSources([_locator.sourceKey]);
+    expect(sources[_locator.sourceKey]!.sourceVersion, 'v2');
+    expect(sources[_locator.sourceKey]!.chunks, 1);
+    expect(await store.search(const [1, 0, 0, 0], k: 3), hasLength(1));
   }, skip: skip);
 
   test('文本集合在后台 isolate 里写入与关键词检索', () async {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 /// 文本处理版本：切块方式、规范化方式或索引字段改变时递增，旧索引据此失效。
 const String semanticTextVersion = 'zhixin-text-v2';
@@ -88,6 +89,24 @@ List<double> normalizeVector(List<double> values) {
   if (sum == 0) return List<double>.filled(values.length, 0);
   final scale = 1 / math.sqrt(sum);
   return [for (final value in values) value * scale];
+}
+
+/// 单位化向量并一次写成 [Float32List]。
+///
+/// 与 [normalizeVector] 的结果相同，但直接从入参算到目标类型的缓冲区，不再先
+/// 造一份 64 位的 `List<double>` 再逐元素转换；向量写入与查询都走这里。
+Float32List normalizeVectorF32(List<double> values) {
+  var sum = 0.0;
+  for (final value in values) {
+    sum += value * value;
+  }
+  final result = Float32List(values.length);
+  if (sum == 0) return result;
+  final scale = 1 / math.sqrt(sum);
+  for (var index = 0; index < values.length; index++) {
+    result[index] = values[index] * scale;
+  }
+  return result;
 }
 
 /// 余弦距离越小越相似，取值 0 到 2；zvec 的 Flat 余弦距离与此口径相同。

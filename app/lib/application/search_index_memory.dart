@@ -213,6 +213,7 @@ extension _SearchIndexMemory on SearchIndexService {
           locator: memoryLocator(memory.id),
           sourceVersion: version,
           chunks: chunks,
+          previousChunks: existing?.chunks ?? 0,
           createdAt: formatDateTime(now),
         ),
       );
@@ -225,6 +226,7 @@ extension _SearchIndexMemory on SearchIndexService {
           builtAt: formatDateTime(now),
           sourceCount: keys.length,
           writtenEntries: written,
+          removedEntries: removed,
         );
       }
     });

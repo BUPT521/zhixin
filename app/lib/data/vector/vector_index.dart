@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../../domain/rules/embedding.dart';
 
@@ -52,6 +53,37 @@ class IndexedSource {
 
   final String sourceVersion;
   final int chunks;
+}
+
+/// 窗口批量写入里的一条来源。
+///
+/// 向量 collection 读 [hashes] 与 [vectors]，文本 collection 读 [chunks]；另一个
+/// 参数在各自的实现里被忽略。文本 collection 不经过批量写入，这个类主要为
+/// 一次刷新窗口里的向量写入服务。
+///
+/// [vectors] 是已经单位化的 [Float32List]，由调用方用 [normalizeVectorF32] 生成；
+/// 批量接口因此可以把缓冲直接交给引擎，不必在后台线程再转换一次。[previousChunks]
+/// 是写入之前索引里这个来源的片段数，供实现按明确主键删掉缩减后的多余旧片段。
+class VectorSourceWrite {
+  const VectorSourceWrite({
+    required this.locator,
+    required this.sourceVersion,
+    required this.previousChunks,
+    required this.createdAt,
+    this.chunks = const [],
+    this.hashes = const [],
+    this.vectors = const [],
+  });
+
+  final SemanticLocator locator;
+  final String sourceVersion;
+
+  /// 写入之前索引里这个来源的片段数；不知道时为零，表示没有旧片段要删。
+  final int previousChunks;
+  final String createdAt;
+  final List<String> chunks;
+  final List<String> hashes;
+  final List<Float32List> vectors;
 }
 
 /// 只用写入后不变的定位信息筛选候选。
@@ -116,23 +148,44 @@ abstract interface class VectorIndex {
   void setMeta(String key, String value);
 
   /// 结算同一次刷新产生的统计，供实现按写入量处理持久化。
+  ///
+  /// [removedEntries] 是这一次刷新删除的片段条数（清理过期来源、删掉缩减之后
+  /// 多出来的旧片段）。实现按“写入 + 删除”的总量决定要不要合并段；两者都是零
+  /// 时只更新状态文件，不再重复刷盘。
   void finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
+    int removedEntries = 0,
   });
+
+  /// 窗口批量写入：一个窗口里的多条来源一次写完。
+  ///
+  /// 顺序固定为：先批量写入全部 `1..n-1` 号片段，再按主键批量删除缩减来源在
+  /// 旧版本里多出来的片段，最后批量写入全部 `0` 号片段。`0` 号片段仍然作为这个
+  /// 来源的提交记录：中断时后面的来源读不到新的 `0` 号片段，下一次刷新按旧版本
+  /// 重写，已经写好的其他片段只是被覆盖。
+  ///
+  /// 返回按主键删除的片段条数；[VectorSourceWrite.previousChunks] 大于本次片段
+  /// 数时才会删除。
+  int writeSources(List<VectorSourceWrite> writes);
 
   /// 写入一个来源的全部片段；片段数为零表示删除这个来源。
   ///
   /// 文本 collection 读 [chunks]（正文），向量 collection 读 [hashes] 与
   /// [vectors]；另一个参数在各自的实现里被忽略。写入顺序仍然是先写 1..n 号
   /// 片段、删除多余片段、最后写 0 号片段作为这个来源的提交记录。
+  ///
+  /// [previousChunks] 是写入之前索引里这个来源的片段数。给出时只在它大于本次
+  /// 片段数时按明确主键删除多余旧片段；不给出时由实现自行读取当前片段数，避免
+  /// 对每条新来源都发一次没有作用的过滤删除。
   void replaceSource({
     required SemanticLocator locator,
     required String sourceVersion,
     List<String> chunks = const [],
     List<String> hashes = const [],
     List<List<double>> vectors = const [],
+    int? previousChunks,
     required String createdAt,
   });
 

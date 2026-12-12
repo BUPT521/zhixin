@@ -18,20 +18,32 @@ abstract interface class VectorStore {
 
   Future<void> setMeta(String key, String value);
 
+  /// 结算同一次刷新的统计；[removedEntries] 是这一次删除的片段条数，实现按
+  /// “写入 + 删除”的总量决定要不要合并段。
   Future<void> finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
+    int removedEntries = 0,
   });
+
+  /// 窗口批量写入：一个窗口里的多条来源一次写完。
+  ///
+  /// 顺序与 [VectorIndex.writeSources] 一致：先写 `1..n-1` 号片段，再按主键删除
+  /// 缩减来源多出来的旧片段，最后写 `0` 号片段作提交记录。返回删除的片段条数。
+  Future<int> writeSources(List<VectorSourceWrite> writes);
 
   /// 写入一个来源的全部片段；文本 collection 读 [chunks]，向量 collection 读
   /// [hashes] 与 [vectors]，片段数为零表示删除这个来源。
+  ///
+  /// [previousChunks] 给出时只在它大于本次片段数时删除多余旧片段。
   Future<void> replaceSource({
     required SemanticLocator locator,
     required String sourceVersion,
     List<String> chunks = const [],
     List<String> hashes = const [],
     List<List<double>> vectors = const [],
+    int? previousChunks,
     required String createdAt,
   });
 

@@ -214,6 +214,21 @@ external int _zbCollectionDeleteByFilter(
 @Native<
   Int32 Function(
     Pointer<NativeType>,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Uint64>,
+  )
+>(symbol: 'zb_collection_delete_docs', assetId: _assetId)
+external int _zbCollectionDeleteDocs(
+  Pointer<NativeType> index,
+  Pointer<Pointer<Utf8>> keys,
+  int keyCount,
+  Pointer<Uint64> outDeleted,
+);
+
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
     Pointer<Utf8>,
     Pointer<Float>,
     Size,
@@ -673,10 +688,9 @@ class ZvecCollection {
             ..f64 = field.number ?? 0;
           final bytes = field.vector;
           if (bytes != null) {
+            // 整块拷贝：逐元素写原生指针在 1024 维向量上一条就是上千次写。
             final pointer = arena<Float>(bytes.length);
-            for (var index = 0; index < bytes.length; index++) {
-              (pointer + index).value = bytes[index];
-            }
+            pointer.asTypedList(bytes.length).setAll(0, bytes);
             target.ref
               ..str = pointer.cast<Utf8>()
               ..strLen = bytes.length * sizeOf<Float>();
@@ -732,6 +746,32 @@ class ZvecCollection {
     });
   }
 
+  /// 按主键批量删除，返回实际删除条数；桥接层按批切分，调用方不必自己分组。
+  ///
+  /// 删除缩减来源多出来的片段时用它：主键是明确的，不必拼过滤表达式，也不经过
+  /// 表达式解析；不存在的主键不计入删除条数。
+  int deleteDocs(List<String> keys) {
+    _ensureOpen();
+    if (keys.isEmpty) return 0;
+    return using((Arena arena) {
+      final nativeKeys = arena<Pointer<Utf8>>(keys.length);
+      for (var i = 0; i < keys.length; i++) {
+        (nativeKeys + i).value = keys[i].toNativeUtf8(allocator: arena);
+      }
+      final outDeleted = arena<Uint64>();
+      final status = _zbCollectionDeleteDocs(
+        _handle,
+        nativeKeys,
+        keys.length,
+        outDeleted,
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '按主键删除索引条目');
+      }
+      return outDeleted.value;
+    });
+  }
+
   /// 向量检索。
   List<ZvecBridgeHit> searchVector({
     required String field,
@@ -743,9 +783,8 @@ class ZvecCollection {
     _ensureOpen();
     return using((Arena arena) {
       final vectorPointer = arena<Float>(vector.length);
-      for (var i = 0; i < vector.length; i++) {
-        (vectorPointer + i).value = vector[i];
-      }
+      // 整块拷贝，避免按元素写原生指针。
+      vectorPointer.asTypedList(vector.length).setAll(0, vector);
       final fields = _allocateStringPointer(
         arena,
         outputFields,

@@ -412,18 +412,23 @@ class ZvecVectorIndex implements VectorIndex {
       final batch = [for (final key in keys.sublist(start, end)) '$key#0'];
       final List<ZvecBridgeHit> hits;
       try {
+        // 来源键与主键的关系是固定的：主键就是 `'$sourceKey#0'`，`docs_to_json`
+        // 必然带回 `pk`，因此不必再取一列 `source_key`。版本与片段数才是判断
+        // 要不要重写需要的。
         hits = _collection.fetch(
           batch,
-          outputFields: const ['source_key', 'source_version', 'chunk_count'],
+          outputFields: const ['source_version', 'chunk_count'],
         );
       } on ZvecBridgeException catch (error) {
         throw VectorStoreFailure('读取索引来源失败：${error.message}');
       }
       for (final hit in hits) {
-        final key = hit.fields['source_key'];
+        final pk = hit.pk;
+        if (pk == null || !pk.endsWith('#0')) continue;
+        final key = pk.substring(0, pk.length - 2);
         final version = hit.fields['source_version'];
         final chunks = hit.fields['chunk_count'];
-        if (key is! String || version is! String || chunks is! int) continue;
+        if (version is! String || chunks is! int) continue;
         result[key] = IndexedSource(sourceVersion: version, chunks: chunks);
       }
     }
@@ -463,15 +468,21 @@ class ZvecVectorIndex implements VectorIndex {
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
+    int removedEntries = 0,
   }) {
     _ensureOpen();
     _state
       ..builtAt = builtAt
       ..sourceCount = '$sourceCount';
     _writeState();
+    // 写入与删除都是零时没有任何段被改动，只更新状态文件；否则刷盘，并在
+    // “写入 + 删除”超过阈值时合并段。删除也会产生删除标记与碎段，清理过期
+    // 来源之后即使写得少也要合并。
+    final changed = writtenEntries + removedEntries;
+    if (changed <= 0) return;
     try {
       _collection.flush();
-      if (writtenEntries > _optimizeThreshold) _collection.optimize();
+      if (changed > _optimizeThreshold) _collection.optimize();
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('收尾整理向量索引失败：${error.message}');
     }
@@ -484,6 +495,7 @@ class ZvecVectorIndex implements VectorIndex {
     List<String> chunks = const [],
     List<String> hashes = const [],
     List<List<double>> vectors = const [],
+    int? previousChunks,
     required String createdAt,
   }) {
     _ensureOpen();
@@ -496,8 +508,11 @@ class ZvecVectorIndex implements VectorIndex {
     }
     final sourceKey = locator.sourceKey;
     _validateKey(sourceKey);
+    // 知道旧片段数时只用它判断要不要删；不知道时按 0 号片段读一次当前片段数。
+    // 无论哪条路径，新来源与单片段来源都不再发一次没有作用的删除。
+    final previous = previousChunks ?? _currentChunkCount(sourceKey);
     if (count == 0) {
-      _deleteByFilter("source_key = '$sourceKey'");
+      _deleteChunkKeys(sourceKey, 0, previous);
       return;
     }
     final tail = <ZvecDocument>[];
@@ -511,13 +526,13 @@ class ZvecVectorIndex implements VectorIndex {
           content: textOnly ? chunks[index] : null,
           textHash: textOnly ? null : hashes[index],
           createdAt: createdAt,
-          vector: textOnly ? null : vectors[index],
+          vector: textOnly ? null : normalizeVectorF32(vectors[index]),
         ),
       );
     }
     _writeBatch(tail);
-    // 旧版本多出来的片段先删除，再写 0 号片段作为这个来源的提交记录。
-    _deleteByFilter("source_key = '$sourceKey' and chunk >= $count");
+    // 旧版本多出来的片段按明确主键删除，再写 0 号片段作为这个来源的提交记录。
+    _deleteChunkKeys(sourceKey, count, previous);
     _writeBatch([
       _makeDoc(
         locator: locator,
@@ -527,9 +542,65 @@ class ZvecVectorIndex implements VectorIndex {
         content: textOnly ? chunks[0] : null,
         textHash: textOnly ? null : hashes[0],
         createdAt: createdAt,
-        vector: textOnly ? null : vectors[0],
+        vector: textOnly ? null : normalizeVectorF32(vectors[0]),
       ),
     ]);
+  }
+
+  @override
+  int writeSources(List<VectorSourceWrite> writes) {
+    _ensureOpen();
+    if (writes.isEmpty) return 0;
+    final textOnly = _isTextOnly(spec);
+    final tails = <ZvecDocument>[];
+    final commits = <ZvecDocument>[];
+    final deleteKeys = <String>[];
+    for (final write in writes) {
+      final locator = write.locator;
+      final sourceKey = locator.sourceKey;
+      _validateKey(sourceKey);
+      final count = textOnly ? write.chunks.length : write.hashes.length;
+      if (!textOnly && write.hashes.length != write.vectors.length) {
+        throw ArgumentError('片段数与向量数不一致');
+      }
+      for (var index = 1; index < count; index++) {
+        tails.add(
+          _makeDoc(
+            locator: locator,
+            sourceVersion: write.sourceVersion,
+            chunk: index,
+            chunkCount: count,
+            content: textOnly ? write.chunks[index] : null,
+            textHash: textOnly ? null : write.hashes[index],
+            createdAt: write.createdAt,
+            vector: textOnly ? null : write.vectors[index],
+          ),
+        );
+      }
+      if (write.previousChunks > count) {
+        for (var index = count; index < write.previousChunks; index++) {
+          deleteKeys.add('$sourceKey#$index');
+        }
+      }
+      if (count > 0) {
+        commits.add(
+          _makeDoc(
+            locator: locator,
+            sourceVersion: write.sourceVersion,
+            chunk: 0,
+            chunkCount: count,
+            content: textOnly ? write.chunks[0] : null,
+            textHash: textOnly ? null : write.hashes[0],
+            createdAt: write.createdAt,
+            vector: textOnly ? null : write.vectors[0],
+          ),
+        );
+      }
+    }
+    _writeBatch(tails);
+    final deleted = _deleteDocs(deleteKeys);
+    _writeBatch(commits);
+    return deleted;
   }
 
   ZvecDocument _makeDoc({
@@ -540,14 +611,10 @@ class ZvecVectorIndex implements VectorIndex {
     required String? content,
     required String? textHash,
     required String createdAt,
-    required List<double>? vector,
+    required Float32List? vector,
   }) {
     final fields = <ZvecFieldValue>[
-      if (vector != null)
-        ZvecFieldValue.vector(
-          _embeddingField,
-          Float32List.fromList(normalizeVector(vector)),
-        ),
+      if (vector != null) ZvecFieldValue.vector(_embeddingField, vector),
       ZvecFieldValue.string('source_key', locator.sourceKey),
       ZvecFieldValue.string('kind', locator.kind),
       if (locator.materialId == null)
@@ -575,6 +642,45 @@ class ZvecVectorIndex implements VectorIndex {
     return ZvecDocument(pk: '${locator.sourceKey}#$chunk', fields: fields);
   }
 
+  /// 当前索引里这个来源的片段数；没有 0 号片段时为零。
+  ///
+  /// 只在调用方没有给出旧片段数时使用，比固定发一次过滤删除便宜：过滤删除无论
+  /// 有没有旧片段都要解析表达式并扫一遍索引。
+  int _currentChunkCount(String sourceKey) {
+    final List<ZvecBridgeHit> hits;
+    try {
+      hits = _collection.fetch(
+        ['$sourceKey#0'],
+        outputFields: const ['chunk_count'],
+      );
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('读取来源片段数失败：${error.message}');
+    }
+    for (final hit in hits) {
+      final chunks = hit.fields['chunk_count'];
+      if (chunks is int) return chunks;
+    }
+    return 0;
+  }
+
+  /// 按明确主键删除这个来源的 [from, to) 号片段。
+  int _deleteChunkKeys(String sourceKey, int from, int to) {
+    if (to <= from) return 0;
+    return _deleteDocs([
+      for (var index = from; index < to; index++) '$sourceKey#$index',
+    ]);
+  }
+
+  /// 按明确主键批量删除，返回删除条数；没有要删的不调用引擎。
+  int _deleteDocs(List<String> keys) {
+    if (keys.isEmpty) return 0;
+    try {
+      return _collection.deleteDocs(keys);
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('按主键清理向量索引失败：${error.message}');
+    }
+  }
+
   void _writeBatch(List<ZvecDocument> docs) {
     if (docs.isEmpty) return;
     final int errors;
@@ -585,14 +691,6 @@ class ZvecVectorIndex implements VectorIndex {
     }
     if (errors > 0) {
       throw VectorStoreFailure('写入向量索引失败：$errors 条');
-    }
-  }
-
-  void _deleteByFilter(String filter) {
-    try {
-      _collection.deleteByFilter(filter);
-    } on ZvecBridgeException catch (error) {
-      throw VectorStoreFailure('按来源清理向量索引失败：${error.message}');
     }
   }
 
@@ -625,7 +723,7 @@ class ZvecVectorIndex implements VectorIndex {
     try {
       hits = _collection.searchVector(
         field: _embeddingField,
-        vector: Float32List.fromList(normalizeVector(query)),
+        vector: normalizeVectorF32(query),
         topk: k,
         filter: _filterFor(prefilter),
         outputFields: const [

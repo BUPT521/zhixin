@@ -149,11 +149,22 @@ class IsolateVectorStore implements VectorStore {
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
+    int removedEntries = 0,
   }) async {
     await _send(
-      (id) => FinishRefreshRequest(id, builtAt, sourceCount, writtenEntries),
+      (id) => FinishRefreshRequest(
+        id,
+        builtAt,
+        sourceCount,
+        writtenEntries,
+        removedEntries: removedEntries,
+      ),
     );
   }
+
+  @override
+  Future<int> writeSources(List<VectorSourceWrite> writes) async =>
+      await _send((id) => WriteSourcesRequest(id, writes)) as int;
 
   @override
   Future<void> replaceSource({
@@ -162,6 +173,7 @@ class IsolateVectorStore implements VectorStore {
     List<String> chunks = const [],
     List<String> hashes = const [],
     List<List<double>> vectors = const [],
+    int? previousChunks,
     required String createdAt,
   }) async {
     await _send(
@@ -173,6 +185,7 @@ class IsolateVectorStore implements VectorStore {
         hashes,
         vectors,
         createdAt,
+        previousChunks: previousChunks,
       ),
     );
   }
@@ -396,12 +409,14 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
         :final builtAt,
         :final sourceCount,
         :final writtenEntries,
+        :final removedEntries,
       ) =>
         () {
           index.finishRefresh(
             builtAt: builtAt,
             sourceCount: sourceCount,
             writtenEntries: writtenEntries,
+            removedEntries: removedEntries,
           );
           return null;
         }(),
@@ -411,6 +426,7 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
         :final chunks,
         :final hashes,
         :final vectors,
+        :final previousChunks,
         :final createdAt,
       ) =>
         () {
@@ -424,10 +440,12 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
             chunks: chunks,
             hashes: hashes,
             vectors: vectors,
+            previousChunks: previousChunks,
             createdAt: createdAt,
           );
           return null;
         }(),
+      WriteSourcesRequest(:final writes) => index.writeSources(writes),
       PruneSourcesRequest(:final keep) => index.pruneSources(keep.toSet()),
       SearchRequest(:final query, :final k, :final prefilter) => [
         for (final row in index.search(query, k: k, prefilter: prefilter))

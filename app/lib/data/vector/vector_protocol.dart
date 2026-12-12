@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import '../../domain/rules/embedding.dart';
 import 'vector_index.dart';
 
 /// 界面线程与后台索引线程之间的协议：一条语句一个请求类，一项结果一个响应类。
@@ -37,6 +40,9 @@ sealed class VectorRequest {
         _string(message['builtAt']),
         _int(message['sourceCount']),
         _int(message['writtenEntries']),
+        removedEntries: message['removedEntries'] == null
+            ? 0
+            : _int(message['removedEntries']),
       ),
       'replaceSource' => ReplaceSourceRequest(
         id,
@@ -46,7 +52,11 @@ sealed class VectorRequest {
         _strings(message['hashes']),
         _vectors(message['vectors']),
         _string(message['createdAt']),
+        previousChunks: message['previousChunks'] == null
+            ? null
+            : _int(message['previousChunks']),
       ),
+      'writeSources' => WriteSourcesRequest(id, _writes(message['writes'])),
       'pruneSources' => PruneSourcesRequest(id, _strings(message['keep'])),
       'search' => SearchRequest(
         id,
@@ -124,12 +134,16 @@ final class FinishRefreshRequest extends VectorRequest {
     super.id,
     this.builtAt,
     this.sourceCount,
-    this.writtenEntries,
-  );
+    this.writtenEntries, {
+    this.removedEntries = 0,
+  });
 
   final String builtAt;
   final int sourceCount;
   final int writtenEntries;
+
+  /// 这一次刷新删除的片段条数；与 [writtenEntries] 一起决定要不要合并段。
+  final int removedEntries;
 
   @override
   Map<String, Object?> encode() => {
@@ -138,6 +152,7 @@ final class FinishRefreshRequest extends VectorRequest {
     'builtAt': builtAt,
     'sourceCount': sourceCount,
     'writtenEntries': writtenEntries,
+    'removedEntries': removedEntries,
   };
 }
 
@@ -149,8 +164,9 @@ final class ReplaceSourceRequest extends VectorRequest {
     this.chunks,
     this.hashes,
     this.vectors,
-    this.createdAt,
-  );
+    this.createdAt, {
+    this.previousChunks,
+  });
 
   final String locatorJson;
   final String sourceVersion;
@@ -158,6 +174,9 @@ final class ReplaceSourceRequest extends VectorRequest {
   final List<String> hashes;
   final List<List<double>> vectors;
   final String createdAt;
+
+  /// 写入之前索引里这个来源的片段数；为空时由后台线程自行读取。
+  final int? previousChunks;
 
   @override
   Map<String, Object?> encode() => {
@@ -168,7 +187,34 @@ final class ReplaceSourceRequest extends VectorRequest {
     'chunks': chunks,
     'hashes': hashes,
     'vectors': vectors,
+    'previousChunks': previousChunks,
     'createdAt': createdAt,
+  };
+}
+
+/// 窗口批量写入；线上格式与 [ReplaceSourceRequest] 的单个来源相同，只是排成
+/// 一个列表，向量已经单位化并改用 [Float32List]，跨线程的字节数减半。
+final class WriteSourcesRequest extends VectorRequest {
+  const WriteSourcesRequest(super.id, this.writes);
+
+  final List<VectorSourceWrite> writes;
+
+  @override
+  Map<String, Object?> encode() => {
+    'id': id,
+    'op': 'writeSources',
+    'writes': [
+      for (final write in writes)
+        {
+          'locatorJson': VectorIndex.jsonOf(write.locator),
+          'sourceVersion': write.sourceVersion,
+          'chunks': write.chunks,
+          'hashes': write.hashes,
+          'vectors': write.vectors,
+          'previousChunks': write.previousChunks,
+          'createdAt': write.createdAt,
+        },
+    ],
   };
 }
 
@@ -346,4 +392,42 @@ List<double> _doubles(Object? value) {
 List<List<double>> _vectors(Object? value) {
   if (value is! List) throw FormatException('应为向量列表，实际是 $value');
   return [for (final vector in value) _doubles(vector)];
+}
+
+/// 解出窗口批量写入的来源列表；向量按 [Float32List] 收下，已经是这个类型的
+/// 直接复用缓冲，形状不对时按格式错误拒绝。
+List<VectorSourceWrite> _writes(Object? value) {
+  if (value is! List) throw FormatException('应为来源写入列表，实际是 $value');
+  return [
+    for (final row in value)
+      if (row is Map)
+        VectorSourceWrite(
+          locator: _locator(_string(row['locatorJson'])),
+          sourceVersion: _string(row['sourceVersion']),
+          previousChunks: _int(row['previousChunks']),
+          createdAt: _string(row['createdAt']),
+          chunks: _strings(row['chunks']),
+          hashes: _strings(row['hashes']),
+          vectors: _f32Vectors(row['vectors']),
+        )
+      else
+        throw FormatException('应为来源写入对象，实际是 $row'),
+  ];
+}
+
+List<Float32List> _f32Vectors(Object? value) {
+  if (value is! List) throw FormatException('应为向量列表，实际是 $value');
+  return [
+    for (final vector in value)
+      if (vector is Float32List)
+        vector
+      else
+        Float32List.fromList(_doubles(vector)),
+  ];
+}
+
+SemanticLocator _locator(String raw) {
+  final locator = SemanticLocator.fromJson(raw);
+  if (locator == null) throw const FormatException('来源定位信息无法解析');
+  return locator;
 }

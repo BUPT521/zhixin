@@ -1158,6 +1158,44 @@ int32_t ZB_CALL zb_collection_delete_by_filter(zb_index* index,
   return ZB_OK;
 }
 
+int32_t ZB_CALL zb_collection_delete_docs(zb_index* index,
+                                          const char* const* keys,
+                                          size_t key_count,
+                                          uint64_t* out_deleted) {
+  if (out_deleted != nullptr) *out_deleted = 0;
+  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (keys == nullptr && key_count > 0) {
+    return fail(ZB_INVALID_ARGUMENT, "keys is null");
+  }
+  if (key_count == 0) return ZB_OK;
+
+  // 与清理过期来源相同的分批：引擎一次删除的条数不宜过大，主键列表也来自
+  // 调用方的数组，按批切分不会改变结果。
+  constexpr size_t kDeleteBatchSize = 1000;
+  uint64_t deleted = 0;
+  for (size_t start = 0; start < key_count; start += kDeleteBatchSize) {
+    size_t end = start + kDeleteBatchSize;
+    if (end > key_count) end = key_count;
+    std::vector<const char*> batch;
+    batch.reserve(end - start);
+    for (size_t i = start; i < end; ++i) {
+      if (keys[i] != nullptr) batch.push_back(keys[i]);
+    }
+    if (batch.empty()) continue;
+    size_t success_count = 0;
+    size_t error_count = 0;
+    const zvec_error_code_t code = g_api.collection_delete(
+        index->collection, batch.data(), batch.size(), &success_count,
+        &error_count);
+    if (code != ZVEC_OK) {
+      return fail_from_zvec("cannot delete documents by pk", code);
+    }
+    deleted += success_count;
+  }
+  if (out_deleted != nullptr) *out_deleted = deleted;
+  return ZB_OK;
+}
+
 int32_t ZB_CALL zb_collection_search_vector(
     zb_index* index, const char* field, const float* vector, size_t dimension,
     int32_t topk, const char* filter, const char* const* output_fields,

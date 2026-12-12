@@ -34,11 +34,17 @@ class DirectVectorStore implements VectorStore {
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
+    int removedEntries = 0,
   }) async => index.finishRefresh(
     builtAt: builtAt,
     sourceCount: sourceCount,
     writtenEntries: writtenEntries,
+    removedEntries: removedEntries,
   );
+
+  @override
+  Future<int> writeSources(List<VectorSourceWrite> writes) async =>
+      index.writeSources(writes);
 
   @override
   Future<void> replaceSource({
@@ -47,6 +53,7 @@ class DirectVectorStore implements VectorStore {
     List<String> chunks = const [],
     List<String> hashes = const [],
     List<List<double>> vectors = const [],
+    int? previousChunks,
     required String createdAt,
   }) async {
     index.replaceSource(
@@ -55,6 +62,7 @@ class DirectVectorStore implements VectorStore {
       chunks: chunks,
       hashes: hashes,
       vectors: vectors,
+      previousChunks: previousChunks,
       createdAt: createdAt,
     );
   }
