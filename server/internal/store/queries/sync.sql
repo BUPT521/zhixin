@@ -445,10 +445,3 @@ WHERE user_id = sqlc.arg(user_id) AND name = sqlc.arg(name);
 -- name: DeleteSyncRefs :exec
 DELETE FROM sync_ref
 WHERE user_id = sqlc.arg(user_id);
-
--- 清理超过窗口的命名版本墓碑（窗口取 ZHIXIN_SYNC_DEVICE_ACTIVE 的两倍），避免
--- 墓碑无限累积；窗口之内保留，旧设备上线后不会把已删名字写回来。
--- name: PruneSyncRefTombstonesBefore :execrows
-DELETE FROM sync_ref
-WHERE deleted_at IS NOT NULL
-  AND deleted_at < sqlc.arg(before);

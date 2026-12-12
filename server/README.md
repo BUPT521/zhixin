@@ -78,7 +78,7 @@ go tool sqlc generate
 | `sync_commit` | 提交本身，`uid` 是客户端在用户动作发生时生成的提交身份，`kind` 是这条提交做了什么 | `user_id` 外键级联删除，主键 `(user_id, seq)`，`kind` 非空且取值与客户端的提交类型一致，`uid` 不再单独建唯一约束，可空的 `state_digest` 与 `table_digests`（分表摘要） |
 | `sync_commit_seen` | 已经接收过的提交身份与它当时的序号，压缩删除旧提交之后仍然按它去重，整批重放时回出原序号 | `user_id` 外键级联删除，主键 `(user_id, uid)`，`seq`；每行几十字节，不进入 256 MiB 的序列预算 |
 | `sync_device` | 账号级设备名册，记录设备标识、别名、快照能力、已经应用到的位置与首次、最近出现时间（[ADR-0048](../docs/adr/0048-设备名册与提交来源的别名.md)、[ADR-0054](../docs/adr/0054-数据版本位置标记补强.md)） | `user_id` 外键级联删除，主键 `(user_id, device_id)`，`snapshot_capable` 是布尔列，`synced_seq` 记录设备位置且不超过 head；`(user_id, last_seen DESC)` 支撑设备列表与压缩门槛 |
-| `sync_ref` | 账号级命名版本，名字指向一条提交的 `uid`，删除之后留墓碑（[ADR-0054](../docs/adr/0054-数据版本位置标记补强.md)） | `user_id` 外键级联删除，主键 `(user_id, name)`，`commit_uid`、`note`、`updated_at`、`source_updated_at` 与可空的 `deleted_at`；`source_updated_at` 是客户端给的编辑时间，写入与删除共用它判断谁更新，写入只有晚于墓碑时间才复活、删除只有不早于已存行才生效；名字按 NFC 规范化，最长 30 个字符，未删除的名字每账号最多 200 个；墓碑保留两倍 `ZHIXIN_SYNC_DEVICE_ACTIVE` 窗口后由每日清理删除 |
+| `sync_ref` | 账号级命名版本，名字指向一条提交的 `uid`，删除之后留墓碑（[ADR-0054](../docs/adr/0054-数据版本位置标记补强.md)） | `user_id` 外键级联删除，主键 `(user_id, name)`，`commit_uid`、`note`、`updated_at`、`source_updated_at` 与可空的 `deleted_at`；`source_updated_at` 是客户端给的编辑时间，写入与删除共用它判断谁更新，写入只有晚于墓碑时间才复活、删除只有不早于已存行才生效；名字按 NFC 规范化，最长 30 个字符，未删除的名字每账号最多 200 个；墓碑永久保留，不计入条数上限 |
 
 被新快照替换下来的旧附件不再单独建表：`attachment` 表增加可空列 `orphaned_at` 记让位时间，回收时删除让位时间早于宽限期、且不是当前快照指针的附件行（[ADR-0047](../docs/adr/0047-快照附件回收与压缩前的客户端门槛.md)、[数据库结构过度设计审查](../docs/数据库结构过度设计审查.md) 的 V2）。
 

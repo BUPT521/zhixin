@@ -1027,10 +1027,6 @@ func (failingSyncStore) PutRef(context.Context, string, syncsvc.Ref) (syncsvc.Re
 	return syncsvc.Ref{}, errors.New("database is down")
 }
 
-func (failingSyncStore) PruneTombstonesBefore(context.Context, time.Time) (int64, error) {
-	return 0, errors.New("database is down")
-}
-
 func (failingSyncStore) SyncAssets(context.Context, string, int64, []string) (syncsvc.State, error) {
 	return syncsvc.State{}, errors.New("database is down")
 }

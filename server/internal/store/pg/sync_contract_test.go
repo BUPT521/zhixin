@@ -344,38 +344,6 @@ func TestPostgresResetClearsDevicePositions(t *testing.T) {
 	}
 }
 
-// TestPostgresPruneTombstonesBefore 守住 Z14 第四项：超过清理截止时间的命名版本墓碑
-// 被删除，截止时间之后的墓碑与未删除命名版本保留。
-func TestPostgresPruneTombstonesBefore(t *testing.T) {
-	st := newTestStore(t)
-	ctx := context.Background()
-	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "tombprune@b.cn"); err != nil {
-		t.Fatalf("user: %v", err)
-	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	if _, err := st.PutRef(ctx, "u1", syncsvc.Ref{Name: "alive", CommitUID: "c1", UpdatedAt: now.Add(-100 * time.Hour)}); err != nil {
-		t.Fatalf("seed alive: %v", err)
-	}
-	if _, err := st.PutRef(ctx, "u1", syncsvc.Ref{Name: "old-tomb", UpdatedAt: now.Add(-72 * time.Hour), DeletedAt: now.Add(-72 * time.Hour)}); err != nil {
-		t.Fatalf("seed old tomb: %v", err)
-	}
-	if _, err := st.PutRef(ctx, "u1", syncsvc.Ref{Name: "recent-tomb", UpdatedAt: now.Add(-12 * time.Hour), DeletedAt: now.Add(-12 * time.Hour)}); err != nil {
-		t.Fatalf("seed recent tomb: %v", err)
-	}
-
-	removed, err := st.PruneTombstonesBefore(ctx, now.Add(-48*time.Hour))
-	if err != nil {
-		t.Fatalf("prune tombstones: %v", err)
-	}
-	if removed != 1 {
-		t.Fatalf("应删掉 1 条过期墓碑，得到 %d", removed)
-	}
-	refs, err := st.Refs(ctx, "u1")
-	if err != nil || len(refs) != 2 {
-		t.Fatalf("应保留未删除项与窗口内墓碑: %+v %v", refs, err)
-	}
-}
-
 // TestDecodeBoundedCommitsSkipsOutOfBudgetRows 守住 Z9：当页预算只够前两条大提交时，
 // 超出预算的后续行不会进入 json.Unmarshal（用计数包装 json.Unmarshal 验证）。
 func TestDecodeBoundedCommitsSkipsOutOfBudgetRows(t *testing.T) {

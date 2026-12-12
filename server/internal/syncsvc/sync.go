@@ -248,9 +248,6 @@ type Store interface {
 	// revive the name; it returns the existing tombstone. ErrRefLimit is
 	// returned when a new name would exceed the per-account limit.
 	PutRef(ctx context.Context, userID string, ref Ref) (Ref, error)
-	// PruneTombstonesBefore deletes named-ref tombstones whose deleted_at is
-	// older than before, returning the number of removed rows.
-	PruneTombstonesBefore(ctx context.Context, before time.Time) (int64, error)
 	// SyncAssets replaces the account's referenced attachment set at seq,
 	// clears orphan marks for hashes still in the set (or the active snapshot),
 	// and marks unreferenced attachments as orphaned (Z11).
@@ -1102,22 +1099,6 @@ func (m *MemoryStore) PruneSeenCommitsBefore(_ context.Context, before time.Time
 			if !at.IsZero() && at.Before(before) {
 				delete(l.seen, uid)
 				delete(l.seenAt, uid)
-				removed++
-			}
-		}
-	}
-	return removed, nil
-}
-
-// PruneTombstonesBefore 删除 deleted_at 早于 before 的命名版本墓碑。
-func (m *MemoryStore) PruneTombstonesBefore(_ context.Context, before time.Time) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var removed int64
-	for _, l := range m.logs {
-		for name, ref := range l.refs {
-			if !ref.DeletedAt.IsZero() && ref.DeletedAt.Before(before) {
-				delete(l.refs, name)
 				removed++
 			}
 		}

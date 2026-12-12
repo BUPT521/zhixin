@@ -575,13 +575,6 @@ func (s *Service) Reset(ctx context.Context, userID string) error {
 	return s.store.Reset(ctx, userID)
 }
 
-// PruneTombstones 清理超过两倍设备活跃窗口的命名版本墓碑，避免墓碑无限累积；
-// 窗口之内保留，确保离线旧设备上线后不会把已经删除的名字重新写回。
-func (s *Service) PruneTombstones(ctx context.Context) (int64, error) {
-	cutoff := s.now().UTC().Add(-2 * s.deviceActive)
-	return s.store.PruneTombstonesBefore(ctx, cutoff)
-}
-
 // PruneSeenCommits 清理已经超过保留下界且接收时间早于保留窗口的去重记录（Z14）。
 func (s *Service) PruneSeenCommits(ctx context.Context) (int64, error) {
 	cutoff := s.now().UTC().Add(-s.seenKeep)
@@ -608,16 +601,12 @@ func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
 	return reclaimed, nil
 }
 
-// PruneLoop 在启动时与之后每天执行一次同步维护清理：命名版本墓碑、已压缩的去重记录（Z14）、
-// 到期未引用附件回收（Z11）以及 sync_state.bytes_used 偏差对账（Z13）。
+// PruneLoop 在启动时与之后每天执行一次同步维护清理：已压缩的去重记录（Z14）、
+// 到期未引用附件回收（Z11）以及 sync_state.bytes_used 偏差对账（Z13）。命名版本的
+// 墓碑不在这里删：ADR-0054 定为永久保留，删掉之后离线很久的设备或旧备份会把已经
+// 删除的名字重新推回来，而每行只有几十字节。
 func (s *Service) PruneLoop(ctx context.Context, log *slog.Logger) {
 	prune := func() {
-		removedRefs, err := s.PruneTombstones(ctx)
-		if err != nil {
-			log.Error("prune sync ref tombstones", slog.String("error", err.Error()))
-		} else if removedRefs > 0 {
-			log.Info("pruned sync ref tombstones", slog.Int64("refs", removedRefs))
-		}
 		removedSeen, err := s.PruneSeenCommits(ctx)
 		if err != nil {
 			log.Error("prune sync commit seen", slog.String("error", err.Error()))
