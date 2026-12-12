@@ -166,20 +166,7 @@ func mustBuildWith(t *testing.T, cfg config.Config, stores Stores, log *slog.Log
 	return handler
 }
 
-// buildAndQuiet 装配一个用例用的处理器，并在返回之前撤销上下文、等启动时的周期
-// 任务都停下：这些任务在装配之后随时可能写日志，与用例的断言交错时 -race 会报
-// 竞争。handler 仍然可以继续处理请求，只是没有后台任务在跑。
-func buildAndQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
-	t.Helper()
-	handler, release := buildQuiet(t, cfg, stores, log)
-	release()
-	return handler
-}
-
-// buildQuiet 与 buildAndQuiet 相同，另外允许调用方决定什么时候撤销上下文：
-// 用例在撤销之后才能读日志缓冲，撤销之前请求照常处理。release 可以重复调用，
-// 用例在 t.Cleanup 里再调一次也没有影响。
-// buildAndQuietWithMailer 与 buildAndQuiet 相同，另外把发信通道换成用例自己给的
+// buildAndQuietWithMailer 与 buildQuiet 相同，另外把发信通道换成用例自己给的
 // 实现：注册需要邮箱验证码的用例从这里取回验证码。
 func buildAndQuietWithMailer(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, mail auth.Mailer) http.Handler {
 	t.Helper()
@@ -207,6 +194,10 @@ func buildQuietWithMailer(t *testing.T, cfg config.Config, stores Stores, log *s
 	}
 	return handler, release
 }
+
+// buildQuiet 装配一个用例用的处理器，并在撤销上下文之后停下启动时的周期任务：
+// 这些任务在装配之后随时可能写日志，与用例的断言交错时 -race 会报竞争。release
+// 可以重复调用，用例在 t.Cleanup 里再调一次也没有影响。
 func buildQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) (handler http.Handler, release func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())

@@ -44,16 +44,6 @@ func (s *Service) createTestAccount(ctx context.Context, rawIdentifier, password
 	return s.issue(ctx, u.ID, device, hash)
 }
 
-// signUpVerified 是 signUp 的用例版：失败直接结束用例。
-func signUpVerified(t *testing.T, s *Service, email, password string) Tokens {
-	t.Helper()
-	tok, err := s.signUp(context.Background(), email, password, "")
-	if err != nil {
-		t.Fatalf("sign up %s: %v", email, err)
-	}
-	return tok
-}
-
 // registerWithCode 走一遍真实的注册流程：先向邮箱发注册验证码，再用邮件里的
 // 验证码注册；返回注册之后签出的令牌。
 func registerWithCode(t *testing.T, s *Service, m *fakeMailer, email, password, device string) Tokens {
