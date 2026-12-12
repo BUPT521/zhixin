@@ -179,6 +179,39 @@ func TestLoginWithCodeExpired(t *testing.T) {
 	}
 }
 
+// consumeBetweenReadAndCount 模拟另一个请求在“读到验证码”与“记一次输错”之间把
+// 这一枚消费掉：Code 照常返回，下一次 IncrementCodeAttempts 先删掉那一枚再计数，
+// 于是计数那一步拿到 ErrNotFound。真实的并发提交会在两步之间出现同样的中间状态。
+type consumeBetweenReadAndCount struct{ *MemoryStore }
+
+func (s consumeBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error) {
+	if err := s.MemoryStore.DeleteCode(ctx, purpose, kind, identifier); err != nil {
+		return 0, err
+	}
+	return s.MemoryStore.IncrementCodeAttempts(ctx, purpose, kind, identifier)
+}
+
+// TestLoginWithCodeConsumedBetweenReadAndCount 守住读验证码与记输错之间被并发
+// 消费的窗口：这一枚已经不在库里时，这一次登录按无效验证码结束，不能把存储层的
+// ErrNotFound 冒成服务端故障。
+func TestLoginWithCodeConsumedBetweenReadAndCount(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)}
+	s := NewService(consumeBetweenReadAndCount{NewMemoryStore()}, time.Hour, 30*24*time.Hour)
+	s.now = c.now
+	m := &fakeMailer{}
+	s.ConfigureCodes(NewSenders(m), []byte("test-secret"), 10*time.Minute, time.Minute)
+	if _, err := s.signUp(ctx, "student@example.com", "password1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoginWithCode(ctx, "student@example.com", m.lastCode(t), "device"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("被并发消费的验证码应按无效结束，得到 %v", err)
+	}
+}
+
 // TestLoginWithCodeConcurrentSingleUse 核对同一枚登录验证码被两个请求并发提交时
 // 只有一个能换到会话：条件消费让后到的请求按无效验证码结束。
 func TestLoginWithCodeConcurrentSingleUse(t *testing.T) {

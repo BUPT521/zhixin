@@ -955,6 +955,12 @@ func (s *Service) checkCode(ctx context.Context, purpose, kind, identifier, code
 		return ErrInvalidCode
 	}
 	attempts, err := s.store.IncrementCodeAttempts(ctx, purpose, kind, identifier)
+	if errors.Is(err, ErrNotFound) {
+		// 读到验证码与记这一次输错之间，这一枚被另一个请求消费掉、被重新发码覆盖或
+		// 因过期删除：与“读的时候就不存在”是同一种结果，按无效验证码结束，不能把
+		// 存储层的 ErrNotFound 冒成服务端故障。
+		return ErrInvalidCode
+	}
 	if err != nil {
 		return err
 	}
