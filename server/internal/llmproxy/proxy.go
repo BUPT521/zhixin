@@ -1055,7 +1055,14 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				p.finishAttemptStopped(plan, attempt, reply.status, amount, false, canceledHealth)
 				return reply, ctx.Err()
 			}
-			p.finishAttemptFailed(plan, attempt, reply.status, amount, 0, outcome)
+			// 来源回了 2xx 但正文读不出来或解析不成响应对象：ADR-0070 定的是页面与
+			// 错误体这类没有可用回答的正文记 0，与流式路径同一口径，不能退回到按输入
+			// 估算扣额度；正文里带了 usage 时仍按 usage 结算。
+			if amount.Total() <= 0 {
+				p.finishAttemptUnbilled(plan, attempt, reply.status, amount, outcome)
+			} else {
+				p.finishAttemptFailed(plan, attempt, reply.status, amount, 0, outcome)
+			}
 			lastErr = err
 			continue
 		}

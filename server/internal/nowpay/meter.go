@@ -453,6 +453,11 @@ func (m *Meter) apply(ctx context.Context, charge Charge, consume Consume, err e
 		confirmed := m.setStatus(ctx, charge, StatusFailed, "即刻收判定本次核销失败")
 		if consume.RemainingKnown {
 			m.saveBalance(ctx, charge.UserID, consume.Remaining, laterOf(asOf, confirmed))
+		} else {
+			// FAILED 不带剩余积分时无法判断是不是余额不足（即刻收既用错误码也用
+			// FAILED 表达额度不足），副本可能停在旧值上让下一次结算按整额再申请，
+			// 每次结算都白打一次核销。与 Insufficient 一样排一次查询收口。
+			m.queueBalanceRefresh(charge.UserID, true)
 		}
 	case err == nil && consume.Status == ConsumeProcessing:
 		m.setStatus(ctx, charge, StatusProcessing, "")

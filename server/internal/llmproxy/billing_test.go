@@ -83,6 +83,40 @@ func TestHandlerBillsForwardedOutputWhenStreamBreaks(t *testing.T) {
 	}
 }
 
+// TestHandlerDoesNotBillUnparseableSuccessBody 核对来源回了 2xx、正文却既不是
+// Responses 响应对象也没有 usage（页面、错误体或被截断的 JSON）时记 0。ADR-0070
+// 把这类尝试归入“没有可用回答”的一档，与流式路径同一口径；按输入估算扣额度会让
+// 一次失败尝试也占掉当天额度，而它并没有交付任何回答。
+func TestHandlerDoesNotBillUnparseableSuccessBody(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"error":{"message":"bad"}}`)
+	}))
+	defer upstream.Close()
+
+	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+		putProvider(t, c, box, "only", upstream.URL, "sk")
+		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
+			{ProviderID: "only", UpstreamModel: "m"},
+		}})
+	})
+	token := signIn(t, env.authSvc, "unparseable@b.cn")
+	chat := map[string]any{"model": "zhixin-chat", "input": []any{
+		map[string]any{"type": "message", "role": "user", "content": "hi"},
+	}}
+
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, nil); code != http.StatusBadGateway {
+		t.Fatalf("没有可用回答时应换源，候选耗尽之后回 502，得到 %d", code)
+	}
+	var quota struct {
+		Used int64 `json:"used_points"`
+	}
+	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
+	if quota.Used != 0 {
+		t.Fatalf("正文不可解析且没有 usage 时不应扣额度，得到 %d", quota.Used)
+	}
+}
+
 // TestHandlerBillsResponseEstimateWhenUsageMissing 核对来源返回 2xx 却没有
 // usage 时按整段响应的输出估算结算：输入“hi”估 49，输出“你好啊”估 3，
 // 按每百万 1,000,000 微元单价计为 52 微元。

@@ -327,6 +327,31 @@ func TestFailedChargeSavesTheReportedRemaining(t *testing.T) {
 	}
 }
 
+// TestFailedChargeWithoutRemainingQueuesABalanceRefresh 守住 FAILED 不带剩余积分
+// 的处置：余额不足既可能以错误码表达，也可能以 FAILED 表达（client.go 的两处约定），
+// 副本停在旧值上会让下一次结算按整额再申请，每次结算都白打一次核销。这里排一次
+// 余额查询把副本收口，与错误码形式同一处置。
+func TestFailedChargeWithoutRemainingQueuesABalanceRefresh(t *testing.T) {
+	caller := &fakeCaller{replies: map[string]string{
+		methodVerify: `{"code":"10000","consume_status":"FAILED"}`,
+		methodQuota:  `{"code":"10000","quota_unit":"POINT","total":10,"used":9,"remaining":1,"as_of_time":"2026-11-25 09:30:00"}`,
+	}}
+	ledger := &fakeLedger{balances: map[string]int64{"user_1": 40}}
+	meter := newTestMeter(t, ledger, caller)
+	charge := Charge{ID: "nc_1", UserID: "user_1", Day: "2026-11-25", Points: 5, Status: StatusPending}
+	meter.run(context.Background(), job{charge: charge, verify: true})
+	if got := ledger.last(); got.status != StatusFailed {
+		t.Fatalf("FAILED 应记失败: %+v", got)
+	}
+	if len(meter.refreshQueue) != 1 {
+		t.Fatal("FAILED 不带剩余积分时应排一次余额查询")
+	}
+	meter.run(context.Background(), <-meter.refreshQueue)
+	if ledger.balances["user_1"] != 1 {
+		t.Fatalf("查询后应把实际余额 1 写进副本: %+v", ledger.balances)
+	}
+}
+
 // TestProcessingDoesNotOverwriteTheCopy 守住 PROCESSING 的剩余积分不当余额：它是否
 // 已经扣住这笔预占还没有确认，拿来覆盖副本会让副本偏低（ADR-0073）。
 func TestProcessingDoesNotOverwriteTheCopy(t *testing.T) {
