@@ -72,6 +72,8 @@ Future<_Device> _openDevice(
   required bool register,
   String? deviceId,
   AssetStore? assets,
+  void Function(Object error, StackTrace stack, {required String kind})?
+  recordFailure,
 }) async {
   final rig = await openTestRig(clock: _fixedClock);
   final dir = await Directory.systemTemp.createTemp('zhixin_sync_test');
@@ -108,7 +110,7 @@ Future<_Device> _openDevice(
     assets: assets ?? rig.engine.assets,
     cache: AttachmentCache(filesDir: () => dir.path),
     clock: _fixedClock,
-    recordFailure: (error, stack, {required kind}) {},
+    recordFailure: recordFailure ?? (error, stack, {required kind}) {},
   );
   return _Device(rig: rig, account: account, sync: sync, dir: dir);
 }
@@ -215,6 +217,8 @@ void main() {
     bool register = false,
     String? deviceId,
     AssetStore? assets,
+    void Function(Object error, StackTrace stack, {required String kind})?
+    recordFailure,
   }) async {
     final opened = await _openDevice(
       server,
@@ -223,6 +227,7 @@ void main() {
       register: register,
       deviceId: deviceId,
       assets: assets,
+      recordFailure: recordFailure,
     );
     devices.add(opened);
     return opened;
@@ -1047,6 +1052,59 @@ void main() {
     expect(retry.downloadedAssets, 2);
     expect(await b.rig.engine.assets.objectHashes(b.rig.raw), hasLength(10));
     expect(server.blobDownloadAttempts, 11);
+  });
+
+  test('拉取时服务端已经回收附件，去掉引用照常应用并留下诊断', () async {
+    final a = await device(
+      'a@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    final bytes = Uint8List.fromList([9, 9, 9]);
+    final hash = AssetStore.hashBytes(bytes);
+    await a.rig.db.command((txn) async {
+      await a.rig.engine.assets.putBytes(txn, hash, bytes);
+      await insertRow(txn, 'material', {
+        'id': 'mat-gone',
+        'title': '附件已经被回收的材料',
+        'kind': 'text',
+        'source_file_name': 'gone.png',
+        'source_file_hash': hash,
+        'created_at': '2026-11-17 10:00:00',
+        'updated_at': '2026-11-17 10:00:00',
+      });
+    }, label: '保存带附件的材料');
+    await a.sync.syncNow(confirmBaseline: true);
+
+    // 服务端回收这份附件之后，另一台设备拉取同一条提交只能拿到 404。同步不再整批
+    // 失败：材料行照常落库，文件名与文件哈希成对置空，诊断留下一条。
+    final userId = (await a.account.snapshot()).session!.userId;
+    server.blobs[userId]!.remove(hash);
+    final failures = <String>[];
+    final b = await device(
+      'a@example.com',
+      deviceId: 'device-b',
+      recordFailure: (error, stack, {required kind}) => failures.add(kind),
+    );
+    final result = await b.sync.syncNow();
+    expect(result.pulledCommits, greaterThanOrEqualTo(1));
+    final rows = await selectRows(
+      b.rig.raw,
+      'material',
+      columns: ['title', 'source_file_name', 'source_file_hash'],
+      where: 'id = ?',
+      whereArgs: ['mat-gone'],
+    );
+    expect(rows, hasLength(1), reason: '材料行本身仍要应用');
+    expect(rows.single['title'], '附件已经被回收的材料');
+    expect(rows.single['source_file_name'], isNull);
+    expect(rows.single['source_file_hash'], isNull);
+    expect(failures, contains('cloud_sync_asset_missing'));
+    // 缺失的附件不落库，业务行因此没有指向一个不存在的对象。
+    expect(
+      await b.rig.engine.assets.objectHashes(b.rig.raw),
+      isNot(contains(hash)),
+    );
   });
 
   test('下载附件超过 4 MiB 时提前成批落库，中途失败保留已写批次', () async {

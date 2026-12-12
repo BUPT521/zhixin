@@ -1246,6 +1246,9 @@ class SyncService {
     // 为了绕开唯一键把本机行改过号的次数：这一次拉取的整库摘要因此可能与
     // 云端不同，比对的结论没有意义，跳过这一次比较（审查 S18）。
     var adjusted = 0;
+    // 服务端已经回收、本机因此去掉引用的附件条数：写进本机的行与云端提交不同，
+    // 摘要比较同样没有意义，跳过这一次（Z11）。
+    var degraded = 0;
     // 这一次拉取最后读到的一条提交带的摘要；最新一条没有带时为空。
     String? latestDigest;
     Map<String, String>? latestTableDigests;
@@ -1269,6 +1272,7 @@ class SyncService {
         final applied = await _applyRemote(commit);
         _pulledSkipped += applied.skipped;
         adjusted += applied.adjusted;
+        degraded += applied.degraded;
         if (touchedRows != null) {
           // 服务端序列里的行全部来自远端提交：变化明细里出现过的行即被触及，
           // 本机这份只是副本。被跳过或被删除的变化也记下，对应的本机行要么已经
@@ -1288,7 +1292,7 @@ class SyncService {
       if (persist) await _saveServerHead(current);
       if (!page.hasMore) break;
     }
-    if (latestDigest != null && adjusted == 0) {
+    if (latestDigest != null && adjusted == 0 && degraded == 0) {
       await _comparePulledDigest(
         latestDigest,
         serverHead: current,
@@ -1614,6 +1618,7 @@ class SyncService {
       Set<String> assetHashes,
       int skipped,
       int adjusted,
+      int degraded,
       int downloaded,
     })
   >
@@ -1624,8 +1629,20 @@ class SyncService {
         : 'user';
     final assetHashes = AssetStore.hashesInChanges(changes);
     // 引用附件的业务行（材料行的文件哈希）有指向 `asset_object` 的外键，先把附件
-    // 落库再写业务行；反过来的顺序会在提交时触发外键约束失败。
+    // 落库再写业务行；反过来的顺序会在提交时触发外键约束失败。服务端已经没有的
+    // 附件按 Z11 降级：去掉这些引用照常应用，不因为一份旧附件让整批同步停住。
     final fetched = await _downloadAssets(assetHashes);
+    final degraded = AssetStore.withoutMissingAssets(changes, fetched.missing);
+    if (degraded.degraded > 0) {
+      recordFailure(
+        UserFailure(
+          '同步 ${commit.uid} 时服务端缺少 ${fetched.missing.length} 个附件，'
+          '这些引用没有写进本机',
+        ),
+        StackTrace.current,
+        kind: 'cloud_sync_asset_missing',
+      );
+    }
     final result = await revisions.applyRemoteCommit(
       uid: commit.uid,
       action: commit.action.isEmpty ? '从其他设备同步' : commit.action,
@@ -1633,7 +1650,7 @@ class SyncService {
       // 提交类型沿用远端那条提交的类型：`kind` 只表示做了什么，来源是另一台
       // 设备只看 `origin_device`（审查 S23）。
       kind: RevisionKind.fromValue(commit.kind),
-      changes: changes,
+      changes: degraded.changes,
       // 服务端带来的设备标识、作者创建时间与云端序号原样落到本机提交行；本机
       // 提交的来源设备与作者时间仍为空（方案 3.12、ADR-0054 决定第 2 条）。
       originDevice: commit.deviceId,
@@ -1652,7 +1669,8 @@ class SyncService {
       assetHashes: assetHashes,
       skipped: result.skipped,
       adjusted: result.adjusted,
-      downloaded: fetched,
+      degraded: degraded.degraded,
+      downloaded: fetched.downloaded,
     );
   }
 
@@ -1777,10 +1795,17 @@ class SyncService {
     return uploaded;
   }
 
-  Future<int> _downloadAssets(Set<String> hashes) async {
-    if (hashes.isEmpty) return 0;
+  /// 下载这一条提交引用的附件，返回落库条数与服务端已经不存在的哈希。
+  ///
+  /// 这份附件被服务端回收之后（Z11），拉取到引用它的旧提交会拿到 404：这一份按
+  /// 缺失处理，交给调用方去掉引用照常应用，其余失败照旧向上抛出。
+  Future<({int downloaded, Set<String> missing})> _downloadAssets(
+    Set<String> hashes,
+  ) async {
+    if (hashes.isEmpty) return (downloaded: 0, missing: const <String>{});
     final local = await _localAssetHashes();
     final batch = <String, Uint8List>{};
+    final missing = <String>{};
     var batchBytes = 0;
     var downloaded = 0;
 
@@ -1809,9 +1834,20 @@ class SyncService {
     for (final hash in hashes) {
       _ensureIdentity();
       if (local.contains(hash)) continue;
-      final bytes = await account.call(
-        (client, token) => client.blobDownload(token, hash),
-      );
+      final Uint8List bytes;
+      try {
+        bytes = await account.call(
+          (client, token) => client.blobDownload(token, hash),
+        );
+      } on ServerProblem catch (error) {
+        // 服务端只有“这个账号没有这一份附件”一种 404；其余状态码仍然让这一轮
+        // 同步失败，网络故障不当作附件缺失。
+        if (error.status == 404) {
+          missing.add(hash);
+          continue;
+        }
+        rethrow;
+      }
       if (AssetStore.hashBytes(bytes) != hash) {
         recordFailure(
           StateError('服务端返回的附件 $hash 校验失败'),
@@ -1833,7 +1869,7 @@ class SyncService {
       }
     }
     await flushBatch();
-    return downloaded;
+    return (downloaded: downloaded, missing: missing);
   }
 
   String _assetManifestSignature(int seq, List<String> hashes) =>

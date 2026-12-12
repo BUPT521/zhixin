@@ -355,11 +355,19 @@ extension SyncSnapshotFlow on SyncService {
         revisionStateDigest(projection) != snapshot.digest) {
       throw const SyncSnapshotProblem.invalid('快照的整库摘要与登记的不一致');
     }
-    final downloaded = await _downloadAssets(
+    final fetched = await _downloadAssets(
       AssetStore.hashesInProjection(projection),
     );
+    // 快照的投影是一整份数据，缺一份附件就没法整库导入：材料行引用的附件有外键。
+    // 这里不按拉取的降级路径处理，直接说明缺了哪几份，让用户换一台还留着完整历史
+    // 的设备重建（ADR-0046）。
+    if (fetched.missing.isNotEmpty) {
+      throw SyncSnapshotProblem.invalid(
+        '快照引用的 ${fetched.missing.length} 个附件在服务端已经不存在',
+      );
+    }
     _ensureIdentity();
-    return (projection: projection, downloaded: downloaded);
+    return (projection: projection, downloaded: fetched.downloaded);
   }
 
   /// 用快照投影替换本机数据并追加一条本机提交；页面按业务表与版本表重读。

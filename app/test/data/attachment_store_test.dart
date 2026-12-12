@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/attachment_store.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
+import 'package:zhixin/data/revisions/asset_store.dart';
+import 'package:zhixin/domain/models/revision_models.dart';
 
 import '../support/test_db.dart';
 
@@ -82,5 +84,79 @@ void main() {
     expect(await shared.exists(), isTrue);
     expect(await orphan.exists(), isFalse);
     expect(await unrelated.exists(), isTrue);
+  });
+
+  group('拉取时服务端缺少附件的降级', () {
+    final gone = 'a' * 64;
+    final kept = 'b' * 64;
+
+    RevisionChange change(
+      String table,
+      String rowKey,
+      Map<String, Object?> after,
+    ) => RevisionChange(
+      commitId: 1,
+      seq: 1,
+      table: table,
+      rowKey: rowKey,
+      op: ChangeOp.insert,
+      after: {
+        for (final entry in after.entries)
+          entry.key: RevisionValue.of(entry.value),
+      },
+    );
+
+    test('没有缺失的附件时原样返回', () {
+      final changes = [
+        change('material', 'm1', {'source_file_hash': gone}),
+      ];
+      final result = AssetStore.withoutMissingAssets(changes, const {});
+      expect(result.changes, same(changes));
+      expect(result.degraded, 0);
+    });
+
+    test('材料行的文件名与文件哈希成对置空，其余列保留', () {
+      final result = AssetStore.withoutMissingAssets(
+        [
+          change('material', 'm1', {
+            'title': '讲义',
+            'source_file_name': 'm1.pdf',
+            'source_file_hash': gone,
+          }),
+        ],
+        {gone},
+      );
+      expect(result.degraded, 1);
+      final after = result.changes.single.after!;
+      expect(after['title']!.value, '讲义');
+      expect(after['source_file_name']!.isNull, isTrue);
+      expect(after['source_file_hash']!.isNull, isTrue);
+    });
+
+    test('消息的图片数组只去掉缺失的那几项，一项不剩时置空', () {
+      final result = AssetStore.withoutMissingAssets(
+        [
+          change('message', 'msg1', {
+            'image_hashes_json': '["$gone", "$kept"]',
+          }),
+          change('message', 'msg2', {'image_hashes_json': '["$gone"]'}),
+        ],
+        {gone},
+      );
+      expect(result.degraded, 2);
+      expect(result.changes[0].after!['image_hashes_json']!.value, '["$kept"]');
+      expect(result.changes[1].after!['image_hashes_json']!.isNull, isTrue);
+    });
+
+    test('没有引用缺失附件的提交不受影响', () {
+      final result = AssetStore.withoutMissingAssets(
+        [
+          change('material', 'm2', {'title': '另一份', 'source_file_hash': kept}),
+        ],
+        {gone},
+      );
+      expect(result.degraded, 0);
+      expect(result.changes.single.after!['source_file_hash']!.value, kept);
+    });
   });
 }

@@ -7,7 +7,10 @@ import 'package:path/path.dart' as p;
 import '../atomic_file.dart';
 import '../db/drift/app_database.dart' show registerDatabaseCloseHook;
 import '../db/drift/tables.dart'
-    show AttachmentReferenceKind, attachmentReferenceColumns;
+    show
+        AttachmentReferenceKind,
+        attachmentReferenceColumns,
+        revisionColumnGroups;
 import '../db/raw_executor.dart';
 import '../db/sql.dart';
 
@@ -316,6 +319,107 @@ class AssetStore {
       declared.substring(0, separator),
       declared.substring(separator + 1),
     );
+  }
+
+  /// 远端变化引用的附件在服务端已经不存在时的降级：去掉这些引用，其余照常应用。
+  ///
+  /// 服务端日志从第 1 条起保留时不再按引用清单回收业务附件（Z11），但压缩点之后
+  /// 的提交仍可能引用过后来被回收的附件，拉取到这类提交时整批失败会让同步再也
+  /// 走不下去。这里按列声明改值：`hash` 列连同它所在的列组一起置空（材料行的
+  /// 文件名与文件哈希由同一个 CHECK 约束成对出现，只清一列整条提交都落不下去），
+  /// `hashArray` 列去掉缺的项，一项不剩时置空。写进本机的行因此与云端提交不同，
+  /// 这一轮不比较整库摘要，调用方另记一条诊断。
+  ///
+  /// 返回改过的变化列表与被改过的变化条数；[missing] 为空时原样返回。
+  static ({List<RevisionChange> changes, int degraded}) withoutMissingAssets(
+    List<RevisionChange> changes,
+    Set<String> missing,
+  ) {
+    if (missing.isEmpty) return (changes: changes, degraded: 0);
+    var degraded = 0;
+    final out = <RevisionChange>[];
+    for (final change in changes) {
+      final after = change.after;
+      final rewritten = after == null
+          ? null
+          : _withoutMissingAssets(change.table, after, missing);
+      if (rewritten == null) {
+        out.add(change);
+        continue;
+      }
+      degraded++;
+      out.add(
+        RevisionChange(
+          commitId: change.commitId,
+          seq: change.seq,
+          table: change.table,
+          rowKey: change.rowKey,
+          op: change.op,
+          before: change.before,
+          after: rewritten,
+        ),
+      );
+    }
+    return (changes: out, degraded: degraded);
+  }
+
+  /// 改掉一行里引用了缺失附件的列；没有要改的列时返回空。
+  static Map<String, RevisionValue>? _withoutMissingAssets(
+    String table,
+    Map<String, RevisionValue> row,
+    Set<String> missing,
+  ) {
+    Map<String, RevisionValue>? result;
+    for (final declared in attachmentReferenceColumns.entries) {
+      final (declaredTable, column) = _splitColumn(declared.key);
+      if (declaredTable != table) continue;
+      final value = row[column];
+      if (value == null || value.type != RevisionValueType.text) continue;
+      final text = value.value! as String;
+      switch (declared.value) {
+        case AttachmentReferenceKind.hash:
+          if (!missing.contains(text.trim())) continue;
+          // 列组整组置空，跨列 CHECK 因此不会被半行更新破坏。
+          final group = revisionColumnGroups.where(
+            (columns) => columns.contains(declared.key),
+          );
+          final columns = group.isEmpty ? [declared.key] : group.first;
+          for (final key in columns) {
+            final (groupTable, groupColumn) = _splitColumn(key);
+            if (groupTable != table) continue;
+            (result ??= Map.of(row))[groupColumn] = RevisionValue.of(null);
+          }
+        case AttachmentReferenceKind.hashArray:
+          final kept = _hashesWithoutMissing(text, missing);
+          if (kept == null) continue;
+          (result ??= Map.of(row))[column] = kept.isEmpty
+              ? RevisionValue.of(null)
+              : RevisionValue.of(jsonEncode(kept));
+      }
+    }
+    return result;
+  }
+
+  /// 从 JSON 数组里去掉缺失的哈希；一项都不缺时返回空。
+  static List<String>? _hashesWithoutMissing(String text, Set<String> missing) {
+    if (!text.startsWith('[')) return null;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! List) return null;
+    final kept = <String>[];
+    var dropped = false;
+    for (final item in decoded) {
+      if (item is String && missing.contains(item.trim())) {
+        dropped = true;
+        continue;
+      }
+      if (item is String) kept.add(item);
+    }
+    return dropped ? kept : null;
   }
 
   /// 当前业务表仍被引用的附件哈希（只读取 [attachmentReferenceColumns] 声明的非空列，避免读取整库投影）。
