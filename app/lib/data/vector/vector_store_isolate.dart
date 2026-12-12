@@ -208,9 +208,17 @@ class IsolateVectorStore implements VectorStore {
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
+    bool includeContent = true,
   }) async {
-    final value =
-        await _send((id) => SearchTextRequest(id, text, k, prefilter)) as List;
+    final value = await _send(
+      (id) => SearchTextRequest(
+        id,
+        text,
+        k,
+        prefilter,
+        includeContent: includeContent,
+      ),
+    ) as List;
     return [
       for (final row in value.cast<Map>())
         StoredVector(
@@ -432,17 +440,28 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
             'distance': row.distance,
           },
       ],
-      SearchTextRequest(:final text, :final k, :final prefilter) => [
-        for (final row in index.searchText(text, k: k, prefilter: prefilter))
-          {
-            'sourceKey': row.sourceKey,
-            'chunk': row.chunk,
-            'content': row.content,
-            'sourceVersion': row.sourceVersion,
-            'locatorJson': row.locatorJson,
-            'score': row.score,
-          },
-      ],
+      SearchTextRequest(
+        :final text,
+        :final k,
+        :final prefilter,
+        :final includeContent,
+      ) =>
+        [
+          for (final row in index.searchText(
+            text,
+            k: k,
+            prefilter: prefilter,
+            includeContent: includeContent,
+          ))
+            {
+              'sourceKey': row.sourceKey,
+              'chunk': row.chunk,
+              'content': row.content,
+              'sourceVersion': row.sourceVersion,
+              'locatorJson': row.locatorJson,
+              'score': row.score,
+            },
+        ],
       ClearRequest() => () {
         index.clear();
         return null;

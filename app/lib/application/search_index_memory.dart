@@ -141,6 +141,7 @@ extension _SearchIndexMemory on SearchIndexService {
           text,
           k: limit,
           prefilter: SourceKeysVectorPrefilter(candidates),
+          includeContent: false,
         ),
       );
       _requireCurrent(generation);

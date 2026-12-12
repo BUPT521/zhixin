@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -666,37 +665,35 @@ class ZvecVectorIndex implements VectorIndex {
     return result;
   }
 
-  /// 关键词检索：同一条全文子查询发两次，按名次倒数相加融合。
+  /// 关键词检索：单路全文查询，相关度由引擎的 BM25 给出。
   ///
-  /// zvec 的 MultiQuery 至少要有两路子查询，这里不需要第二路数据，发两次相同
-  /// 的全文查询即可；融合之后名次与单路 BM25 一致，分数是两倍的
-  /// 1/(常数 + 名次)，比较先后仍然有效。融合常数由桥接层按
-  /// [vectorFusionRankConstant] 设置。
+  /// 查询只挂全文载荷、不设向量，一次倒排扫描就得到前 [k] 条；不再把同一条
+  /// 子查询发两次做名次融合，名次与分数都直接用引擎的结果。
+  /// [includeContent] 为 false 时不取回正文：生产路径随后会按当前记录重算摘要，
+  /// 只有契约测试需要正文。
   @override
   List<StoredVector> searchText(
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
+    bool includeContent = true,
   }) {
     _ensureOpen();
     if (!_isTextOnly(spec)) return const [];
     if (k <= 0) return const [];
     final queryText = text.trim();
     if (queryText.isEmpty) return const [];
-    final candidates = math.min(400, math.max(k, k * 4));
     final List<ZvecBridgeHit> hits;
     try {
       hits = _collection.searchText(
         field: _contentField,
         matchString: queryText,
         topk: k,
-        candidates: candidates,
-        rankConstant: vectorFusionRankConstant,
         filter: _filterFor(prefilter),
-        outputFields: const [
+        outputFields: [
           'source_key',
           'chunk',
-          'content',
+          if (includeContent) 'content',
           'source_version',
           'locator_json',
         ],
@@ -713,7 +710,7 @@ class ZvecVectorIndex implements VectorIndex {
       final locatorJson = hit.fields['locator_json'];
       if (sourceKey is! String ||
           chunk is! int ||
-          content is! String ||
+          (includeContent && content is! String) ||
           sourceVersion is! String ||
           locatorJson is! String) {
         continue;
@@ -722,7 +719,7 @@ class ZvecVectorIndex implements VectorIndex {
         StoredVector(
           sourceKey: sourceKey,
           chunk: chunk,
-          content: content,
+          content: includeContent ? content as String : '',
           sourceVersion: sourceVersion,
           locatorJson: locatorJson,
           distance: 0,

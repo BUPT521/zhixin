@@ -148,13 +148,15 @@ abstract interface class VectorIndex {
 
   /// 关键词检索；只有文本 collection 支持，向量 collection 返回空列表。
   ///
-  /// 返回值按相关度从高到低，[StoredVector.score] 已填。引擎要求多路查询至少
-  /// 两路，实现把同一条全文查询发两次再按名次倒数相加融合，先后与单路全文
-  /// 检索一致；两路结果在应用层再由 `SearchIndexService` 融合一次。
+  /// 返回值按相关度从高到低，[StoredVector.score] 已填。查询是单路全文检索，
+  /// 先后与分数直接取引擎的排序；两路候选在应用层再由 `SearchIndexService`
+  /// 融合一次。[includeContent] 为 false 时 [StoredVector.content] 是空串，
+  /// 生产路径用它省掉正文字段的读取与跨线程拷贝。
   List<StoredVector> searchText(
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
+    bool includeContent = true,
   });
 
   void clear();

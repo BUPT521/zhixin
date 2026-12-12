@@ -36,9 +36,6 @@ struct zb_index {
 
 namespace {
 
-// 名次融合的平滑常数，与 Dart 侧 vectorFusionRankConstant 相同。
-constexpr int32_t kRrfRankConstantDefault = 60;
-
 // zvec C API 的函数指针表；zb_load 一次性填满，之后只读，不需要加锁。
 struct Api {
   decltype(&zvec_get_version) get_version = nullptr;
@@ -127,6 +124,9 @@ struct Api {
       nullptr;
   decltype(&zvec_vector_query_set_include_vector)
   vector_query_set_include_vector = nullptr;
+  decltype(&zvec_vector_query_set_fts) vector_query_set_fts = nullptr;
+  decltype(&zvec_vector_query_set_fts_params) vector_query_set_fts_params =
+      nullptr;
   decltype(&zvec_collection_query) collection_query = nullptr;
 
   decltype(&zvec_fts_create) fts_create = nullptr;
@@ -134,25 +134,6 @@ struct Api {
   decltype(&zvec_fts_set_match_string) fts_set_match_string = nullptr;
   decltype(&zvec_query_params_fts_create) fts_params_create = nullptr;
   decltype(&zvec_query_params_fts_destroy) fts_params_destroy = nullptr;
-  decltype(&zvec_sub_query_create) sub_query_create = nullptr;
-  decltype(&zvec_sub_query_destroy) sub_query_destroy = nullptr;
-  decltype(&zvec_sub_query_set_field_name) sub_query_set_field = nullptr;
-  decltype(&zvec_sub_query_set_fts_params) sub_query_set_fts_params = nullptr;
-  decltype(&zvec_sub_query_set_fts) sub_query_set_fts = nullptr;
-  decltype(&zvec_sub_query_set_num_candidates) sub_query_set_candidates =
-      nullptr;
-  decltype(&zvec_multi_query_create) multi_query_create = nullptr;
-  decltype(&zvec_multi_query_destroy) multi_query_destroy = nullptr;
-  decltype(&zvec_multi_query_add_sub_query) multi_query_add_sub_query = nullptr;
-  decltype(&zvec_multi_query_set_topk) multi_query_set_topk = nullptr;
-  decltype(&zvec_multi_query_set_filter) multi_query_set_filter = nullptr;
-  decltype(&zvec_multi_query_set_output_fields) multi_query_set_output_fields =
-      nullptr;
-  decltype(&zvec_multi_query_set_include_vector) multi_query_set_include_vector =
-      nullptr;
-  decltype(&zvec_multi_query_set_rerank_rrf) multi_query_set_rerank_rrf =
-      nullptr;
-  decltype(&zvec_collection_multi_query) collection_multi_query = nullptr;
 
   decltype(&zvec_collection_fetch) collection_fetch = nullptr;
 
@@ -356,6 +337,8 @@ bool load_api(void* library, std::string* missing) {
              "zvec_vector_query_set_output_fields");
   ZB_RESOLVE(vector_query_set_include_vector,
              "zvec_vector_query_set_include_vector");
+  ZB_RESOLVE(vector_query_set_fts, "zvec_vector_query_set_fts");
+  ZB_RESOLVE(vector_query_set_fts_params, "zvec_vector_query_set_fts_params");
   ZB_RESOLVE(collection_query, "zvec_collection_query");
 
   ZB_RESOLVE(fts_create, "zvec_fts_create");
@@ -363,23 +346,6 @@ bool load_api(void* library, std::string* missing) {
   ZB_RESOLVE(fts_set_match_string, "zvec_fts_set_match_string");
   ZB_RESOLVE(fts_params_create, "zvec_query_params_fts_create");
   ZB_RESOLVE(fts_params_destroy, "zvec_query_params_fts_destroy");
-  ZB_RESOLVE(sub_query_create, "zvec_sub_query_create");
-  ZB_RESOLVE(sub_query_destroy, "zvec_sub_query_destroy");
-  ZB_RESOLVE(sub_query_set_field, "zvec_sub_query_set_field_name");
-  ZB_RESOLVE(sub_query_set_fts_params, "zvec_sub_query_set_fts_params");
-  ZB_RESOLVE(sub_query_set_fts, "zvec_sub_query_set_fts");
-  ZB_RESOLVE(sub_query_set_candidates, "zvec_sub_query_set_num_candidates");
-  ZB_RESOLVE(multi_query_create, "zvec_multi_query_create");
-  ZB_RESOLVE(multi_query_destroy, "zvec_multi_query_destroy");
-  ZB_RESOLVE(multi_query_add_sub_query, "zvec_multi_query_add_sub_query");
-  ZB_RESOLVE(multi_query_set_topk, "zvec_multi_query_set_topk");
-  ZB_RESOLVE(multi_query_set_filter, "zvec_multi_query_set_filter");
-  ZB_RESOLVE(multi_query_set_output_fields,
-             "zvec_multi_query_set_output_fields");
-  ZB_RESOLVE(multi_query_set_include_vector,
-             "zvec_multi_query_set_include_vector");
-  ZB_RESOLVE(multi_query_set_rerank_rrf, "zvec_multi_query_set_rerank_rrf");
-  ZB_RESOLVE(collection_multi_query, "zvec_collection_multi_query");
 
   ZB_RESOLVE(collection_fetch, "zvec_collection_fetch");
 
@@ -1270,9 +1236,8 @@ int32_t ZB_CALL zb_collection_search_vector(
 
 int32_t ZB_CALL zb_collection_search_text(
     zb_index* index, const char* field, const char* match_string, int32_t topk,
-    int32_t candidates, int32_t rank_constant, const char* filter,
-    const char* const* output_fields, size_t output_field_count,
-    char** out_json) {
+    const char* filter, const char* const* output_fields,
+    size_t output_field_count, char** out_json) {
   if (out_json != nullptr) *out_json = nullptr;
   if (index == nullptr || field == nullptr || match_string == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "index, field or match string is null");
@@ -1281,18 +1246,15 @@ int32_t ZB_CALL zb_collection_search_text(
     return fail(ZB_INVALID_ARGUMENT, "match string or topk is invalid");
   }
 
-  const int32_t candidate_count = candidates > 0 ? candidates : topk;
-  const int32_t rrf_constant =
-      rank_constant > 0 ? rank_constant : kRrfRankConstantDefault;
-
+  // 单路全文查询：查询只挂 FTS 载荷、不设向量，字段是建了全文索引的那一列。
+  // 引擎直接按 BM25 给出前 topk 条，不再发两次相同子查询做名次融合。
   zvec_fts_t* fts = g_api.fts_create();
   if (fts == nullptr) {
     return fail_from_zvec("cannot create fts payload", ZVEC_ERROR_UNKNOWN);
   }
 
-  zvec_sub_query_t* sub_queries[2] = {nullptr, nullptr};
-  zvec_fts_query_params_t* fts_params[2] = {nullptr, nullptr};
-  zvec_multi_query_t* multi = nullptr;
+  zvec_fts_query_params_t* fts_params = nullptr;
+  zvec_vector_query_t* query = nullptr;
   zvec_doc_t** docs = nullptr;
   size_t count = 0;
   int32_t status = ZB_OK;
@@ -1305,74 +1267,41 @@ int32_t ZB_CALL zb_collection_search_text(
       status = fail_from_zvec("cannot set match string", code);
       break;
     }
-    // 引擎要求多路查询至少两路；同一条全文子查询发两次再按名次倒数融合，
-    // 先后与单路全文检索一致，名次与分数的换算沿用 Dart 侧的同一常数。
-    for (int i = 0; i < 2 && status == ZB_OK; ++i) {
-      fts_params[i] = g_api.fts_params_create(nullptr);
-      if (fts_params[i] == nullptr) {
-        status = fail_from_zvec("cannot create fts params", ZVEC_ERROR_UNKNOWN);
-        break;
-      }
-      zvec_sub_query_t* sub = g_api.sub_query_create();
-      if (sub == nullptr) {
-        status = fail_from_zvec("cannot create sub query", ZVEC_ERROR_UNKNOWN);
-        break;
-      }
-      sub_queries[i] = sub;
-      code = g_api.sub_query_set_field(sub, field);
-      if (code == ZVEC_OK) {
-        // set_fts_params 转移所有权，之后不再单独销毁。
-        code = g_api.sub_query_set_fts_params(sub, fts_params[i]);
-        if (code == ZVEC_OK) { fts_params[i] = nullptr; }
-      }
-      if (code == ZVEC_OK) code = g_api.sub_query_set_fts(sub, fts);
-      if (code == ZVEC_OK) {
-        code = g_api.sub_query_set_candidates(sub, candidate_count);
-      }
-      if (code != ZVEC_OK) {
-        status = fail_from_zvec("cannot configure fts sub query", code);
-        break;
-      }
-    }
-    if (status != ZB_OK) break;
-
-    multi = g_api.multi_query_create();
-    if (multi == nullptr) {
-      status = fail_from_zvec("cannot create multi query", ZVEC_ERROR_UNKNOWN);
+    fts_params = g_api.fts_params_create(nullptr);
+    if (fts_params == nullptr) {
+      status = fail_from_zvec("cannot create fts params", ZVEC_ERROR_UNKNOWN);
       break;
     }
-    for (zvec_sub_query_t* sub : sub_queries) {
-      const zvec_error_code_t add_code =
-          g_api.multi_query_add_sub_query(multi, sub);
-      if (add_code != ZVEC_OK) {
-        status = fail_from_zvec("cannot add sub query", add_code);
-        break;
-      }
-    }
-    if (status != ZB_OK) break;
-
-    zvec_error_code_t query_code = g_api.multi_query_set_topk(multi, topk);
-    if (query_code == ZVEC_OK) {
-      query_code = g_api.multi_query_set_rerank_rrf(multi, rrf_constant);
-    }
-    if (query_code == ZVEC_OK) {
-      query_code = g_api.multi_query_set_include_vector(multi, false);
-    }
-    if (query_code == ZVEC_OK && !fields.empty()) {
-      query_code = g_api.multi_query_set_output_fields(
-          multi, const_cast<const char**>(fields.data()), fields.size());
-    }
-    if (query_code == ZVEC_OK && filter != nullptr && filter[0] != '\0') {
-      query_code = g_api.multi_query_set_filter(multi, filter);
-    }
-    if (query_code != ZVEC_OK) {
-      status = fail_from_zvec("cannot configure multi query", query_code);
+    query = g_api.vector_query_create();
+    if (query == nullptr) {
+      status = fail_from_zvec("cannot create query", ZVEC_ERROR_UNKNOWN);
       break;
     }
-    query_code =
-        g_api.collection_multi_query(index->collection, multi, &docs, &count);
-    if (query_code != ZVEC_OK) {
-      status = fail_from_zvec("full text query failed", query_code);
+    code = g_api.vector_query_set_field(query, field);
+    if (code == ZVEC_OK) {
+      // set_fts_params 转移所有权，成功之后不再单独销毁。
+      code = g_api.vector_query_set_fts_params(query, fts_params);
+      if (code == ZVEC_OK) fts_params = nullptr;
+    }
+    if (code == ZVEC_OK) code = g_api.vector_query_set_fts(query, fts);
+    if (code == ZVEC_OK) code = g_api.vector_query_set_topk(query, topk);
+    if (code == ZVEC_OK) {
+      code = g_api.vector_query_set_include_vector(query, false);
+    }
+    if (code == ZVEC_OK && !fields.empty()) {
+      code = g_api.vector_query_set_output_fields(
+          query, const_cast<const char**>(fields.data()), fields.size());
+    }
+    if (code == ZVEC_OK && filter != nullptr && filter[0] != '\0') {
+      code = g_api.vector_query_set_filter(query, filter);
+    }
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("cannot configure text query", code);
+      break;
+    }
+    code = g_api.collection_query(index->collection, query, &docs, &count);
+    if (code != ZVEC_OK) {
+      status = fail_from_zvec("full text query failed", code);
       break;
     }
     status = finish_json(docs_to_json(docs, count, fields, index->field_types),
@@ -1382,13 +1311,8 @@ int32_t ZB_CALL zb_collection_search_text(
   if (docs != nullptr && g_api.docs_free != nullptr) {
     g_api.docs_free(docs, count);
   }
-  if (multi != nullptr) g_api.multi_query_destroy(multi);
-  for (zvec_sub_query_t* sub : sub_queries) {
-    if (sub != nullptr) g_api.sub_query_destroy(sub);
-  }
-  for (zvec_fts_query_params_t* params : fts_params) {
-    if (params != nullptr) g_api.fts_params_destroy(params);
-  }
+  if (query != nullptr) g_api.vector_query_destroy(query);
+  if (fts_params != nullptr) g_api.fts_params_destroy(fts_params);
   g_api.fts_destroy(fts);
   return status;
 }

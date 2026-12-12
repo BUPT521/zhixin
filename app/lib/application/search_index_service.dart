@@ -506,6 +506,22 @@ class SearchIndexService implements MemoryRelevanceRanker {
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }
+    // 范围能下推时引擎在索引内部先过滤，候选保留四倍；不能下推的目标范围
+    // 仍取二十倍并封顶 400，避免收窄范围后漏召回。两路用同一个 k。
+    final prefilter = vectorPrefilterFor(scope);
+    final candidateLimit = prefilter == null
+        ? (scope.limitsToAll ? limit * 4 : limit * 20)
+        : limit * 4;
+    final k = math.min(400, math.max(limit, candidateLimit));
+    final indexStarted = Stopwatch()..start();
+    // 文本集合不依赖查询向量：先把这一路投递出去，嵌入请求的同一段时间里由
+    // 文本集合的 isolate 执行全文查询，两条路各自失败的降级口径不变。
+    final textFuture = _textCandidates(
+      generation: generation,
+      query: query,
+      k: k,
+      prefilter: prefilter,
+    );
     final embedStarted = Stopwatch()..start();
     List<double>? vector;
     var embedFailure = IndexFailure.none;
@@ -539,24 +555,14 @@ class SearchIndexService implements MemoryRelevanceRanker {
       }
     }
     final embedMs = embedStarted.elapsedMilliseconds;
-    final indexStarted = Stopwatch()..start();
     try {
+      final text = await textFuture;
+      if (text.error != null) {
+        Error.throwWithStackTrace(text.error!, text.stack!);
+      }
       // 文本集合总是参与；它的条数就是索引里现有的片段数。
-      final textStore = await _requireTextStore(generation);
-      final entries = await textStore.entryCount();
-      _requireCurrent(generation);
-      // 范围能下推时引擎在索引内部先过滤，候选保留四倍；不能下推的目标范围
-      // 仍取二十倍并封顶 400，避免收窄范围后漏召回。两路用同一个 k。
-      final prefilter = vectorPrefilterFor(scope);
-      final candidateLimit = prefilter == null
-          ? (scope.limitsToAll ? limit * 4 : limit * 20)
-          : limit * 4;
-      final k = math.min(400, math.max(limit, candidateLimit));
-      final textCandidates = await textStore.searchText(
-        query,
-        k: k,
-        prefilter: prefilter,
-      );
+      final entries = text.entries;
+      final textCandidates = text.candidates;
       _requireCurrent(generation);
       // 向量集合打不开或查询失败时只用关键词一路：索引坏了不该让关键词检索
       // 一起不可用，这种情况不置 failure。
@@ -642,6 +648,51 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
   }
 
+  /// 文本集合的一路检索：先取条数再查全文。
+  ///
+  /// 失败不在这里抛出，而是收进返回值：这一路与嵌入请求并发，嵌入失败时整次
+  /// 查找只按关键词给出结果，文本这一路失败时退回原文，两种口径都由调用方决定。
+  Future<
+    ({
+      int entries,
+      List<StoredVector> candidates,
+      Object? error,
+      StackTrace? stack,
+    })
+  >
+  _textCandidates({
+    required int generation,
+    required String query,
+    required int k,
+    required VectorPrefilter? prefilter,
+  }) async {
+    try {
+      final textStore = await _requireTextStore(generation);
+      final entries = await textStore.entryCount();
+      _requireCurrent(generation);
+      final candidates = await textStore.searchText(
+        query,
+        k: k,
+        prefilter: prefilter,
+        includeContent: false,
+      );
+      _requireCurrent(generation);
+      return (
+        entries: entries,
+        candidates: candidates,
+        error: null,
+        stack: null,
+      );
+    } catch (error, stack) {
+      return (
+        entries: 0,
+        candidates: const <StoredVector>[],
+        error: error,
+        stack: stack,
+      );
+    }
+  }
+
   /// 索引规模与最近一次更新的结果，给设置页显示。
   ///
   /// 条数与来源数取文本集合：它总是参与检索，也是检索结果条数的来源。模型键
@@ -660,17 +711,23 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
     final generation = _generation;
     final textStore = await _requireTextStore(generation);
-    final stats = await _useCurrentStore(
-      generation,
-      () async => IndexStats(
+    final stats = await _useCurrentStore(generation, () async {
+      // 三条读取都在文本集合这一条串行队列上，并发投递只省线程切换，不减
+      // 队列里的工作；不要因此拆成三个 await。
+      final values = await Future.wait<Object?>([
+        textStore.entryCount(),
+        textStore.sourceCount(),
+        textStore.meta('built_at'),
+      ]);
+      return IndexStats(
         configured: true,
-        entries: await textStore.entryCount(),
-        sources: await textStore.sourceCount(),
+        entries: values[0]! as int,
+        sources: values[1]! as int,
         modelKey: spec.indexKey,
-        builtAt: await textStore.meta('built_at'),
+        builtAt: values[2] as String?,
         lastRefresh: _lastRefresh,
-      ),
-    );
+      );
+    });
     _requireCurrent(generation);
     return stats;
   }

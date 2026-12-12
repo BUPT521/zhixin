@@ -74,7 +74,13 @@ class DirectVectorStore implements VectorStore {
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
-  }) async => index.searchText(text, k: k, prefilter: prefilter);
+    bool includeContent = true,
+  }) async => index.searchText(
+    text,
+    k: k,
+    prefilter: prefilter,
+    includeContent: includeContent,
+  );
 
   @override
   Future<void> clear() async => index.clear();

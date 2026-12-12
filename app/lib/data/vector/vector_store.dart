@@ -45,10 +45,13 @@ abstract interface class VectorStore {
   });
 
   /// 关键词检索；只有文本 collection 支持，向量 collection 返回空列表。
+  ///
+  /// [includeContent] 为 false 时不取回正文，生产检索随后会按当前记录重算摘要。
   Future<List<StoredVector>> searchText(
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
+    bool includeContent = true,
   });
 
   Future<void> clear();

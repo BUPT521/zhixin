@@ -242,8 +242,6 @@ external int _zbCollectionSearchVector(
     Pointer<Utf8>,
     Pointer<Utf8>,
     Int32,
-    Int32,
-    Int32,
     Pointer<Utf8>,
     Pointer<Pointer<Utf8>>,
     Size,
@@ -255,8 +253,6 @@ external int _zbCollectionSearchText(
   Pointer<Utf8> field,
   Pointer<Utf8> matchString,
   int topk,
-  int candidates,
-  int rankConstant,
   Pointer<Utf8> filter,
   Pointer<Pointer<Utf8>> outputFields,
   int outputFieldCount,
@@ -775,12 +771,14 @@ class ZvecCollection {
   }
 
   /// 全文检索；只有纯文本 collection 支持。
+  ///
+  /// 查询只挂全文载荷、不设向量，引擎按 BM25 直接给出前 [topk] 条，分数是引擎
+  /// 的相关度。[includeContent] 为 false 时不取回正文，生产路径不需要它，省下
+  /// 大字段的序列化与跨线程拷贝。
   List<ZvecBridgeHit> searchText({
     required String field,
     required String matchString,
     required int topk,
-    required int candidates,
-    int rankConstant = 60,
     String? filter,
     List<String> outputFields = const [],
   }) {
@@ -797,8 +795,6 @@ class ZvecCollection {
         field.toNativeUtf8(allocator: arena),
         matchString.toNativeUtf8(allocator: arena),
         topk,
-        candidates,
-        rankConstant,
         _nullableString(arena, filter),
         fields,
         outputFields.length,

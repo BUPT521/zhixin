@@ -204,15 +204,14 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_search_vector(
     size_t output_field_count,
     char** out_json);
 
-// 全文检索；只用于纯文本 collection。结果格式同上，score 是相关度。
-// rank_constant 是名次融合的平滑常数，传 0 用桥接层默认的 60。
+// 全文检索；只用于纯文本 collection。结果是 JSON 数组，一条命中一个对象：
+// {"pk": "...", "score": 0.12, "fields": {"source_key": "..."}}，score 是引擎
+// 给出的相关度。查询只挂 FTS 载荷、不设向量，直接返回前 topk 条。
 ZB_EXPORT int32_t ZB_CALL zb_collection_search_text(
     zb_index* index,
     const char* field,
     const char* match_string,
     int32_t topk,
-    int32_t candidates,
-    int32_t rank_constant,
     const char* filter,
     const char* const* output_fields,
     size_t output_field_count,

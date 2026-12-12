@@ -59,6 +59,7 @@ sealed class VectorRequest {
         _string(message['text']),
         _int(message['k']),
         decodePrefilter(message['prefilter']),
+        includeContent: message['includeContent'] != false,
       ),
       'clear' => ClearRequest(id),
       'close' => CloseRequest(id),
@@ -202,11 +203,20 @@ final class SearchRequest extends VectorRequest {
 }
 
 final class SearchTextRequest extends VectorRequest {
-  const SearchTextRequest(super.id, this.text, this.k, this.prefilter);
+  const SearchTextRequest(
+    super.id,
+    this.text,
+    this.k,
+    this.prefilter, {
+    this.includeContent = true,
+  });
 
   final String text;
   final int k;
   final VectorPrefilter? prefilter;
+
+  /// 是否取回正文；生产检索传 false，只有契约测试需要正文。
+  final bool includeContent;
 
   @override
   Map<String, Object?> encode() => {
@@ -215,6 +225,7 @@ final class SearchTextRequest extends VectorRequest {
     'text': text,
     'k': k,
     'prefilter': encodePrefilter(prefilter),
+    'includeContent': includeContent,
   };
 }
 

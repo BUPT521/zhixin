@@ -92,7 +92,6 @@ void main() {
       field: 'content',
       matchString: '矩阵 乘法',
       topk: 5,
-      candidates: 20,
       outputFields: const ['source_key', 'chunk', 'content', 'source_version'],
     );
     expect(hits, isNotEmpty);

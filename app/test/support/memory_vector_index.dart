@@ -140,6 +140,7 @@ class MemoryVectorIndex implements VectorIndex {
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
+    bool includeContent = true,
   }) {
     if (!_textOnly || k <= 0) return const [];
     final terms = bigrams(text.trim()).toSet();
@@ -161,7 +162,7 @@ class MemoryVectorIndex implements VectorIndex {
           StoredVector(
             sourceKey: source.locator.sourceKey,
             chunk: chunk,
-            content: content,
+            content: includeContent ? content : '',
             sourceVersion: source.version,
             locatorJson: locatorJson,
             distance: 0,
