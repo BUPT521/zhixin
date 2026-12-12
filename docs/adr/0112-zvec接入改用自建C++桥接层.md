@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳。2026-12-11 决定并实施：删除 pub.dev 上的 `zvec` Dart 包，改用仓库内 `app/native/zvec_bridge` 的 C++ 桥接层直接调用 zvec 0.9.0 的 C API；客户端三条检查（`dart format`、`flutter analyze`、全量 `flutter test`）与 Android 的 debug、release 包构建已在开发机通过，CI 的 Linux 与 NDK 安装步骤已同步，iOS 打包与真机复测待补。
+已采纳。2026-12-11 决定并实施：删除 pub.dev 上的 `zvec` Dart 包，改用仓库内 `app/native/zvec_bridge` 的 C++ 桥接层直接调用 zvec 0.9.0 的 C API；客户端三条检查（`dart format`、`flutter analyze`、全量 `flutter test`）与 Android 的 debug、release 包构建已在开发机通过，CI 的 Linux 与 NDK 安装步骤已同步，iOS 打包与真机复测待补。2026-12-12 按 [zvec 优化审查与方案](../zvec优化审查与方案.md) 的四个批次补上了并发锁、写入长度约定、Schema 校验、单路全文查询、窗口批量写入、逐条写入错误、集合选项与 FTS 过滤器的实现；该文第 9 节记下仍未完成的真机复测与 iOS 打包。
 
 ## 日期
 
@@ -20,7 +20,7 @@
 2. 桥接层由 Flutter 的原生资产钩子 `app/hook/build.dart` 编译成代码资产，Dart 用 `@Native(assetId: 'package:zhixin/data/vector/zvec_bridge.dart')` 找到它；构建机需要 C++ 工具链（Windows 是 MSVC，Linux 是 clang 或 gcc，Android 是 NDK 的 clang）。源码按 UTF-8 保存，钩子按平台给编译器加 `/utf-8` 或 `-finput-charset=UTF-8`，避免 MSVC 按本地代码页读源文件时把中文注释的字节读成续行符。
 3. zvec 的原生库不进仓库、链接期不参与编译：`app/tool/fetch_zvec.dart` 按 `app/tool/zvec_sdk.json` 的版本与 SHA-256 下载发布包并解压，`zb_load` 在运行期解析全部用到的 C API 符号；版本低于 0.9.0 或缺符号时直接失败，并把函数指针表清空，不留半可用的状态。0.9.0 的 `zvec_c_api.dll` 与 `libzvec_c_api.so` 只依赖系统库，测试与 APK 都只需要这一个文件，同目录的 `zvec.dll` 等不必随包。C API 头文件逐字取自 v0.9.0 发布包，放在 `third_party/zvec/c_api.h`，附 Apache-2.0 许可原文。
 4. Android 打包新增两个 Gradle 任务：`fetchZvecSdk` 调用同一个脚本下载 `android-arm64` 的 SDK，`stageZvecNativeLibraries` 把 `libzvec_c_api.so` 放进 `jniLibs/arm64-v8a/`；CI 缓存 `~/.cache/zvec-sdk`，并在打包任务里安装 Flutter 默认版本的 NDK（28.2.13676358）。
-5. zvec 升级到 0.9.0。0.9.0 的关系表达式上限、查询参数默认值与 0.8.0 不同，但桥接层只使用“建表、按来源写入、按过滤条件删除、向量检索、两路全文融合、按主键取回、统计与收尾整理”这几条路径，行为对应用层不变。`pruneSources` 不再把来源键拼成 `not in (...)`：桥接层新增 `zb_collection_prune_sources`，用文档迭代器读一遍快照里的来源键、按主键分批删除，开销只与索引条数有关，不再受关系表达式的列表长度限制。
+5. zvec 升级到 0.9.0。0.9.0 的关系表达式上限、查询参数默认值与 0.8.0 不同，但桥接层只使用“建表、按来源写入、按过滤条件删除、向量检索、单路全文检索、按主键取回、统计与收尾整理”这几条路径，行为对应用层不变。`pruneSources` 不再把来源键拼成 `not in (...)`：桥接层新增 `zb_collection_prune_sources`，用文档迭代器读一遍快照里的来源键、按主键分批删除，开销只与索引条数有关，不再受关系表达式的列表长度限制。全文检索在 2026-12-12 由“同一份子查询发两次做名次融合”改为单路查询：查询只挂全文载荷、不设向量，一次倒排扫描按 BM25 给出前若干条（[zvec 优化审查与方案](../zvec优化审查与方案.md) 的 ZV-06）。
 6. 许可页按 zvec v0.9.0 的 NOTICE 重写（Apache-2.0、Unicode License V3、pyglass 的 MIT），不再依赖 Dart 包自动收集。
 
 ## 代价与边界
@@ -33,6 +33,7 @@
 - 用 0.8.0 建的旧索引在 0.9.0 下能否直接打开没有实测：打不开时 `open` 按结构损坏改名重建；能打开时旧索引继续可用，但全文排序沿用 0.8.0 写入时的短语位置与文档长度统计，直到用户在设置页重建索引；这属于排序细节，不影响命中与来源核对。
 - [向量检索基准](../向量检索基准.md) 里的数字是在 0.8.0 上测的，0.9.0 的过滤与查询性能、内存占用尚未在同一台真机上复测；`vector_index_contract_test.dart` 的契约断言对两者都成立，但 ADR-0022 决定第 3 条引用的耗时与磁盘占用需要按 0.9.0 复核一次。
 - 桥接层的 C++ 源码注释保留中文，靠构建钩子的编码参数保证可编译；如果换到只有 clang 的 Windows 工具链，`/utf-8` 参数需要按编译器调整。
+- 2026-12-12 的实现给桥接层加了几条与引擎能力绑定的约定，升级 zvec 时要一起核对：文本 collection 的正文索引带 `lowercase` 与 `ascii_folding` 两个词元过滤器（过滤器名或默认值变化会改变命中），集合打开时打开内存映射并把写入缓冲定为 256 MiB（`enable_mmap`、`max_buffer_size` 只对之后打开或新建的 collection 生效，旧索引不会自动改变），写入与删除走 `zvec_collection_upsert_with_results` 与 `zvec_collection_delete_with_results` 的逐条状态（0.9.0 之前没有这两个符号时会退回只报条数的接口）。
 
 ## 替代方案
 

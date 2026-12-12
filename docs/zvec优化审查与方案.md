@@ -1,6 +1,6 @@
 # 知新 · zvec 实现审查与优化方案
 
-> 当前状态：在办任务（2026-12-12 基于提交 `8f7af664` 的只读审查）。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](adr/0022-语义索引改用zvec.md)、[ADR-0030](adr/0030-服务端不建检索索引.md) 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。
+> 当前状态：代码部分已全部落地（2026-12-12 基于提交 `8f7af664` 的只读审查，同日按四个批次实现并合入 `main`）。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](adr/0022-语义索引改用zvec.md)、[ADR-0030](adr/0030-服务端不建检索索引.md) 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。第 9 节记下尚未完成的部分：依赖真机与 iOS 打包的项，以及一项没有基准脚本支撑的验收。
 
 ## 1. 范围与总体判断
 
@@ -102,5 +102,20 @@
 |---|---|---|---|
 | 批 1：并发与边界修复 | ZV-01 至 ZV-05 | `zvec_bridge.cc`、`zvec_bridge.dart`、`zvec_vector_index.dart`、`build.gradle.kts` | 不改上层业务接口；补齐空串写入、并发初始化、长 `source_key in (...)` 分块、Schema 不匹配重建及 `arm64-v8a` APK 校验 |
 | 批 2：检索路径优化 | ZV-06 至 ZV-09 | `zvec_bridge.cc`、`zvec_vector_index.dart`、`search_index_service.dart`、`search_index_memory.dart` | 先用烟雾测试验证 `zvec_collection_query` 单路 FTS 行为；确认 `search` 与记忆召回行为与契约测试全绿 |
-| 批 3：写入与刷新优化 | ZV-10 至 ZV-14 | `vector_index.dart`、`vector_protocol.dart`、`zvec_vector_index.dart`、`zvec_bridge.dart`、`search_index_refresh.dart` | 保持“0 号片段作提交记录”的中断恢复契约不变；用 1500 来源/4500 片段脚本对比桌面重建耗时与峰值堆内存 |
-| 批 4：桥接增强与复测 | ZV-15 至 ZV-19 | `zvec_bridge.h`、`zvec_bridge.cc`、`zvec_vector_index.dart`、真机基准文档 | 接入逐条写入错误信息与集合/FTS 选项；在真机完成 0.9.0 过滤查询、内积度量与 `queryThreads` 对照复测并更新基准数字 |
+| 批 3：写入与刷新优化 | ZV-10 至 ZV-14 | `vector_index.dart`、`vector_protocol.dart`、`zvec_vector_index.dart`、`zvec_bridge.dart`、`search_index_refresh.dart` | 保持“0 号片段作提交记录”的中断恢复契约不变；桌面重建耗时与峰值堆内存的前后对比未做，见第 9 节 |
+| 批 4：桥接增强与复测 | ZV-15 至 ZV-19 | `zvec_bridge.h`、`zvec_bridge.cc`、`zvec_vector_index.dart`、真机基准文档 | 逐条写入错误信息与集合、FTS 选项已接入；真机上的 0.9.0 过滤查询、内积度量与 `queryThreads` 对照复测未做，见第 9 节 |
+
+---
+
+## 9. 实施结论与未完成项
+
+四个批次已于 2026-12-12 全部合入 `main`：批 1 是 `15cf2149`，批 2 是 `52c6b911`，批 3 是 `20a9490f`，批 4 是 `6089f239`。每批都通过 `dart format`、`flutter analyze`，以及 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`；最后一次全量是 1739 条用例全部通过。
+
+已落地但对原条目作了调整的地方有三处。第一，ZV-11 只把窗口批量写入的协议改成 `Float32List`，单条 `replaceSource` 与 `search` 仍传 `List<double>`：这两处是低频路径，换成 typed data 要牵动线上格式与多个测试夹具，收益与改动面不成比例。第二，ZV-12 的“按窗口批量核对版本”没有做，仓库层只有逐条与全量两个读法，没有按 locator 批量读版本的接口，因此按条目给的退路保留逐条核对，迟到校验照旧。第三，ZV-12 的“按窗口分批加载来源正文”没有做，切片仍在构建待写列表时一次算完，释放的是原文与已判定不需要的切片，峰值随待嵌入来源数增长而不是随整库增长。
+
+还有三项没有完成，都需要真机、iOS 工程或基准脚本才能做，不是代码没写：
+
+- **ZV-18 的内积度量与 `queryThreads` 复测。** 向量已单位化，但索引仍用余弦度量、`queryThreads` 固定为 1；改成内积会改变分值方向并牵动契约测试里与内存实现的对齐，需要有真机数据证明确有收益再动，因此保留现状。
+- **ADR-0112 遗留的 0.9.0 真机复测。** `vector_index_contract_test.dart` 的契约断言在 0.9.0 上成立，但 [向量检索基准](向量检索基准.md) 里的过滤查询耗时与内存占用是在 0.8.0 的 PLK110 上测的，还没有在 0.9.0 与新的集合选项（内存映射、256 MiB 写入缓冲）下复测，ADR-0022 决定第 3 条引用的数字需要按新参数复核一次。
+- **iOS 打包接入。** `fetch_zvec.dart` 已支持 `ios` 目标，把 XCFramework 放进 Runner 的 podspec 与签名流程仍未做；项目当前只出 Android 包。
+- **批 3 的耗时与内存对比验收。** 条目里写的 1500 来源/4500 片段脚本没有落成工具，本次只按用例回归与静态口径验证，重建耗时与峰值堆内存缺少前后对比数字。
