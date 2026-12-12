@@ -298,6 +298,9 @@ class SearchIndexService implements MemoryRelevanceRanker {
   /// 清空 `_refreshing` 之后再排一次。
   bool _catchUpPending = false;
 
+  /// 上一次记下的向量一路失败说明；同样的失败在诊断记录里只留一条。
+  String? _lastQueryFailure;
+
   IndexRefreshResult? get lastRefresh => _lastRefresh;
 
   bool get configured => client != null;
@@ -362,9 +365,13 @@ class SearchIndexService implements MemoryRelevanceRanker {
       if (existing != null && !existing.closed) return existing;
       if (existing != null && existing.closed) {
         // 旧句柄所在的线程已经退出，关一次是空操作；留着它只会让之后每次
-        // 检索都撞同一堵墙。
+        // 检索都撞同一堵墙。关闭排在当前操作之后，失败也吞掉：句柄已经失效，
+        // 关闭报错不改变“重开一份”这个判断。
         handle.store = null;
-        unawaited(_queueStoreOperation(existing.close));
+        unawaited(
+          _queueStoreOperation(existing.close)
+              .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        );
       }
       final store = await open();
       if (generation != _generation) {
@@ -448,9 +455,15 @@ class SearchIndexService implements MemoryRelevanceRanker {
   /// 这一路失败不打断整次检索（关键词照常给结果），但设置页只读文本集合的统计，
   /// 不记下来就看不出“向量集合坏了”与“语义检索正常”的区别。错误原文与调用栈
   /// 留在诊断记录里，界面只据此说明哪一部分没参与。
+  ///
+  /// 诊断记录整份读写、只留最近二十条，向量集合坏掉时每次检索都写一遍会把别的
+  /// 诊断挤掉，所以同一段失败只记第一次；向量一路重新正常之后再失败时才再记一次。
   void _recordQueryFailure(String reason, Object error, StackTrace stack) {
     final record = recordFailure;
     if (record == null) return;
+    final text = '$reason：$error';
+    if (_lastQueryFailure == text) return;
+    _lastQueryFailure = text;
     record(_QueryFailed(reason, error), stack, kind: 'semantic_index');
   }
 
@@ -626,6 +639,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
           final error = found.error;
           if (error == null) {
             vectorCandidates = found.hits;
+            _lastQueryFailure = null;
             _requireCurrent(generation);
           } else {
             if (_closed || generation != _generation) {
