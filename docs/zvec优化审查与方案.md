@@ -131,11 +131,13 @@
 | 打包收窄 ABI | `abiFilters` 先 `clear()` 再 `+= "arm64-v8a"`：Flutter 的 Gradle 插件在 apply 时先清空再填入三个 ABI，只写加号最终仍是三个 | `app/android/app/build.gradle.kts` |
 | 门禁不再空跑 | 解压后找不到 C 库时以非零退出码失败、stdout 不再打印路径；CI 再核对一次路径存在 | `app/tool/fetch_zvec.dart`、`app-verify.yml` |
 | 检索两路并行 | 查询向量拿到后立刻投出向量一路，文本与向量在各自 isolate 上并行，总耗时取较慢的一路 | `search_index_service.dart` |
-| 检索有上界 | 索引这一段与整次检索共用一个预算，落在刷新收尾之后的检索按超时返回，不再无限等 | `search_index_service.dart` |
+| 检索等待有上界 | 索引这一段与整次检索共用一个预算，落在刷新收尾之后的检索按超时返回，页面不再无限等待；只限调用方的等待，不取消已经在执行的那一次请求 | `search_index_service.dart` |
 | 死句柄重开 | 句柄报已关闭或抛 `VectorStoreClosedException` 时丢弃并按同一路径重开，不必重启应用 | `search_index_service.dart`、`vector_store*.dart` |
 | 条数并入回包 | `searchText` 的回包同时带片段条数，检索关键路径上少一次跨线程往返 | `vector_store.dart`、`vector_store_isolate.dart`、`vector_protocol.dart` |
 | 向量失败可见 | 向量一路失败记本机诊断；`stats()` 单独读向量集合，设置页因此能报出“这一份读不出来” | `search_index_service.dart`、`embedding_settings_page.dart` |
 | 文本批量写入 | 文本集合改用窗口 `writeSources`，全量重建从每个来源一次往返降到每九十几片一次；三处增量删除各合成一批 | `search_index_refresh.dart` |
+
+超时只改变调用方等多久，不改变后台在做什么。界面线程与后台索引线程之间的协议只有请求与回包，没有取消这一条：超时之后，那条请求仍在后台 isolate 的串行队列里执行完，回包照常产生，只是界面侧不再等它；引擎停住不返回时，后面的检索排在它后面，各自等到自己的预算用完再按超时返回，于是连续几次检索会依次超时。刷新收尾同样不设上限：清理、刷盘与合并段占着同一份 collection 的串行队列，检索按预算返回，收尾不会被打断；桌面基准里文本集合 4500 个片段的收尾用 1.7 秒、3 万个片段用 5.2 秒（[向量检索基准](向量检索基准.md#9-应用索引重建路径的耗时拆分桌面-2026-11-30)），这段时间里发起的检索只能等到它做完或者超时。要真正缩短这一段，得改引擎的调用方式，例如合并段按更小的批次执行，或者放到另一个进程里执行，这一轮没有做。
 
 桥接层同时补了四处：集合选项创建或设置失败时上报，不再静默退回引擎默认值；打开已有集合时核对索引类型与 FLAT 向量索引的度量，缺 FTS 索引或换了度量在打开阶段就失败；`zb_collection_prune_sources` 与 `delete_docs` 共用一份分批删除与逐条状态统计，部分主键删不掉时把失败条数与首条原因交回 Dart；Windows 改用 `LoadLibraryW` 加载，桌面路径含中文时不再失败。`zb_collection_prune_sources` 的参数变化把 `ZB_ABI_VERSION` 升到 2，两边不一致时启动即失败，不按旧布局读内存。
 
