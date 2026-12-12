@@ -37,6 +37,10 @@ const (
 	pointsQueryTimeout = 8 * time.Second
 )
 
+// ErrAccountBusy 表示这个账号有云端写入在途，注销要等它们结束再试。装配处把
+// 云端写入互斥的独占入口接到注销上，处理器据此回 409 conflict。
+var ErrAccountBusy = errors.New("accountadmin: another cloud operation is in progress")
+
 // AccountStore 是账号管理需要的 auth 存储子集。账号列表与管理接口都不看密码，
 // 但复用 auth.Store 的实现，避免另一套账号索引。
 type AccountStore interface {
@@ -237,11 +241,16 @@ func (a *Admin) DeleteAccount(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	if err := a.delete(r.Context(), id); err != nil {
-		if errors.Is(err, auth.ErrNotFound) {
+		switch {
+		case errors.Is(err, ErrAccountBusy):
+			// 这个账号有云端写入在途（推送、上传、快照登记或清除），清理对象存储与
+			// 在途写入会互相等锁，也可能在按前缀清理之后留下孤儿字节；稍后重试。
+			httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "another cloud operation is in progress")
+		case errors.Is(err, auth.ErrNotFound):
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
-			return
+		default:
+			httpx.WriteInternal(w, r, a.log, err)
 		}
-		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

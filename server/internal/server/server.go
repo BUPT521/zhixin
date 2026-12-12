@@ -329,7 +329,10 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	// 云端清除编排备份、提交序列、附件与遗留对象；清除与写请求的互斥、清除
 	// 期间写请求的 409 由进程内的 cloudOperations 中间件保证（审查 9.3 的 V10）。
+	// 管理后台注销账号与清除共用同一个对象：两条路径都按前缀删对象存储里的字节，
+	// 都要独占这个账号的云端写入。
 	purgeSvc := cloudpurge.New(st.Backups, st.Sync, st.Blobs, st.Cache, st.Objects)
+	cloudOps := newCloudOperations(cfg.DatabaseURL != "")
 
 	adminGuard := admin.Middleware(admin.Options{Token: cfg.AdminToken, Limiter: adminLimits, ClientHost: clientHost})
 
@@ -361,7 +364,8 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		llm:      llmProxy,
 		payments: st.payments,
 		llmAdmin: llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
-		accounts: accountadmin.New(st.Auth, st.Quota, st.Quota, st.Quota, authSvc.DeleteAccountByID,
+		accounts: accountadmin.New(st.Auth, st.Quota, st.Quota, st.Quota,
+			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
 		feedback:            feedbackHandler,
 		feedbackAdmin:       feedbackadmin.New(st.Feedback, log),
@@ -399,7 +403,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 			cachePublic,
 			syncConcurrency(cfg.SyncMaxConcurrent),
 			temporaryUploadBudget(cfg.UploadTempBudgetBytes, cfg.MaxBackupBytes, cfg.MaxAttachmentBytes),
-			cloudOperations(cfg.DatabaseURL != ""),
+			cloudOps.middleware,
 			uploadLimit(uploadLimits),
 			func(next http.Handler) http.Handler {
 				account := accountGuard(next)

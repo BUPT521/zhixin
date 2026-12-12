@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -9,6 +11,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/BUPT521/zhixin/server/internal/accountadmin"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
@@ -222,5 +225,62 @@ func TestUploadQuotaCoversRejectedWrites(t *testing.T) {
 	}
 	if status := serve(http.MethodPost, "/v1/backups", "user", true); status != http.StatusTooManyRequests {
 		t.Fatalf("额度用掉之后再上传: %d", status)
+	}
+}
+
+// TestExclusiveAccountRefusesWhileAWritesIsInFlight 守住管理后台注销与云端写入
+// 共用同一把互斥：注销要按前缀删对象存储里的字节，与推送并发时两边的锁顺序相反，
+// 放行会死锁或在清理之后留下孤儿字节。有写在途时返回 ErrAccountBusy（处理器回
+// 409），写结束之后正常执行，不同账号互不影响。
+func TestExclusiveAccountRefusesWhileAWritesInFlight(t *testing.T) {
+	ops := newCloudOperations(false)
+	release, ok := ops.enter("user", false)
+	if !ok {
+		t.Fatal("没有在途操作时应能进入")
+	}
+	called := false
+	deleteAccount := ops.exclusiveAccount(func(context.Context, string) error {
+		called = true
+		return nil
+	})
+	err := deleteAccount(context.Background(), "user")
+	if !errors.Is(err, accountadmin.ErrAccountBusy) {
+		t.Fatalf("有写在途时应返回 ErrAccountBusy，得到 %v", err)
+	}
+	if called {
+		t.Fatal("被拒绝时不应执行注销")
+	}
+	release()
+	if err := deleteAccount(context.Background(), "user"); err != nil || !called {
+		t.Fatalf("写结束之后应能注销：err=%v called=%v", err, called)
+	}
+	// 注销期间同账号的写入与另一次注销都被挡住，别的账号照常。
+	block := make(chan struct{})
+	started := make(chan struct{})
+	busy := make(chan error, 1)
+	go func() {
+		busy <- ops.exclusiveAccount(func(context.Context, string) error {
+			close(started)
+			<-block
+			return nil
+		})(context.Background(), "user")
+	}()
+	<-started
+	if release, ok := ops.enter("user", false); ok {
+		release()
+		t.Fatal("注销进行中不应允许同一账号的写入")
+	}
+	if release, ok := ops.enter("user", true); ok {
+		release()
+		t.Fatal("注销进行中不应允许第二次注销")
+	}
+	if release, ok := ops.enter("other", false); !ok {
+		t.Fatal("别的账号不应被挡住")
+	} else {
+		release()
+	}
+	close(block)
+	if err := <-busy; err != nil {
+		t.Fatalf("注销应正常结束：%v", err)
 	}
 }
