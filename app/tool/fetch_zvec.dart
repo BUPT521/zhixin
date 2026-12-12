@@ -11,7 +11,8 @@
 //   dart run tool/fetch_zvec.dart --list              # 列出可下载的平台
 //
 // 脚本只下载与解压，不设置环境变量；需要 ZVEC_LIBRARY_PATH 的地方（本机测试、
-// CI）用打印出来的 C 库路径。
+// CI）用打印出来的 C 库路径。解压后找不到 C 库时以非零退出码失败，stdout 不再
+// 打印路径：调用方把不存在的路径写进环境变量之后，测试会整组跳过而门禁仍通过。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -52,11 +53,14 @@ Future<void> main(List<String> args) async {
 
   final library = _libraryPath(output, target);
   if (!library.existsSync()) {
-    // 布局变了或解压不完整时不要静默给出错误路径。
+    // 布局变了或解压不完整时不要静默给出错误路径：调用方拿到不存在的路径后会
+    // 把整个原生用例组跳过，CI 仍然全绿，所以这里写清原因并以非零退出码失败。
     stderr.writeln(
-      '警告：解压后的目录里没有找到 ${library.path}，'
+      '错误：解压后的目录里没有找到 ${library.path}，'
       '请核对 ${manifest.version} 发布包的目录结构',
     );
+    exitCode = 1;
+    return;
   }
   stdout.writeln(library.path);
   stderr.writeln('zvec ${manifest.version} 已解压到：$output');

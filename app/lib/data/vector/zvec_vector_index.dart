@@ -270,7 +270,12 @@ class ZvecVectorIndex implements VectorIndex {
 
   /// 打开已有 collection，并把期望的 schema 交给原生侧核对；字段或维度对不上
   /// 时按结构损坏抛出，由 [open] 改名重建。
+  ///
+  /// “被占用”靠错误文本里是否含 `lock` 判断，这只是一种经验：某些平台与版本的
+  /// 占用报错不含这个词，判错一侧的代价是一次全量重新嵌入。所以不是锁的错误也先
+  /// 退避重试一次，仍失败才交给调用方按结构损坏处理。
   static ZvecCollection _openWithRetry(String path, EmbeddingModelSpec spec) {
+    var retriedAfterOtherError = false;
     for (var attempt = 0; ; attempt++) {
       try {
         return ZvecBridge.openCollection(
@@ -279,8 +284,12 @@ class ZvecVectorIndex implements VectorIndex {
           options: _collectionOptions,
         );
       } on ZvecBridgeException catch (error) {
-        // 不是“被占用”的错误交给调用方按结构损坏处理：它会改名重建。
-        if (!error.isLocked) rethrow;
+        if (!error.isLocked) {
+          if (retriedAfterOtherError) rethrow;
+          retriedAfterOtherError = true;
+          sleep(Duration(milliseconds: _lockRetryDelaysMs.first));
+          continue;
+        }
         if (attempt >= _lockRetryDelaysMs.length) {
           throw const VectorStoreFailure('索引正被占用');
         }

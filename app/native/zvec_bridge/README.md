@@ -47,7 +47,12 @@ third_party/zvec/c_api.h  取自 zvec v0.9.0 的 C API 头文件（Apache-2.0）
   collection 时从 schema 读一次，取值函数按类型选，字符串按 UTF-8 原样转义。
 - 字符串字段写入时 `value_size` 要含结尾的 0：zvec 按字节数原样拷贝，少一个
   字节会截断最后一个多字节字符，全文索引随后报 UTF-8 解码失败。
-- `zb_collection_prune_sources` 用 C API 的文档迭代器读一遍 `source_key`，把不在保留集合里的文档按主键分批删除；迭代器持有快照，所以先读完再删，结果也不经过 JSON。
+- `zb_collection_prune_sources` 用 C API 的文档迭代器读一遍 `source_key`，把不在
+  保留集合里的文档按主键分批删除；迭代器持有快照，所以先读完再删，结果也不经过
+  JSON。返回值与 `zb_collection_delete_docs` 同一口径：返回 0 表示清理流程走完，
+  `out_deleted` 是确实删掉的条数，部分主键删不掉时仍返回 0，失败条数与首条原因由
+  `out_error_messages` 带出；只有迭代或整批删除本身失败才返回非 0，原因用
+  `zb_last_error` 取。
 - 桥接层不持有知新的状态：目录、状态文件、重试、降级与业务规则都在
   `app/lib/data/vector/zvec_vector_index.dart` 里。
 - 源码里的注释是中文，文件按 UTF-8 保存；`hook/build.dart` 会按平台给编译器加

@@ -30,7 +30,16 @@ extension _SearchIndexMemory on SearchIndexService {
   Future<VectorStore> openMemory(int generation) async {
     _requireCurrent(generation);
     final existing = _memoryStore;
-    if (existing != null) return existing;
+    if (existing != null && !existing.closed) return existing;
+    if (existing != null) {
+      // 后台线程退出之后句柄不再可用：与文本、向量两份 collection 一样丢掉重开，
+      // 否则记忆召回会一直退回二元组排序，直到重启应用。
+      _memoryStore = null;
+      unawaited(
+        _queueStoreOperation(existing.close)
+            .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      );
+    }
     final opener = _openMemoryStore;
     final store = opener != null
         ? await opener()
@@ -147,7 +156,7 @@ extension _SearchIndexMemory on SearchIndexService {
       _requireCurrent(generation);
       final order = <String>[];
       final seen = <String>{};
-      for (final hit in hits) {
+      for (final hit in hits.hits) {
         final id = memoryIdOf(hit.sourceKey);
         if (id == null || !seen.add(id)) continue;
         // 只认可与当前正文一致的结果：同步期间被编辑或删除的条目不参与排序。

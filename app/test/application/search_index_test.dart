@@ -1837,6 +1837,159 @@ void main() {
     );
     expect(ordered, isNull);
   });
+
+  test('文本与向量两路并行：向量查询不等到文本回包才开始', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final textGate = Completer<TextSearchResult>();
+    final vectorStarted = Completer<void>();
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      textStoreOpener: () async => _GatedStore(
+        MemoryVectorIndex(textOnlyModelSpec),
+        onSearchText: () => textGate.future,
+      ),
+      vectorStoreOpener: () async => _GatedStore(
+        MemoryVectorIndex(_spec),
+        onSearch: () {
+          if (!vectorStarted.isCompleted) vectorStarted.complete();
+        },
+      ),
+      queryTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(service.close);
+    await service.refresh();
+
+    final pending = service.search(
+      _pageEntropy,
+      scope: const EvidenceScope.userAll(),
+      limit: 3,
+    );
+    // 文本这一路还卡在闸门上，向量这一路却已经开始：两路是各自后台 isolate 上
+    // 的独立查询，彼此不排队的实现才能等到这个事件。
+    await vectorStarted.future.timeout(const Duration(seconds: 2));
+    textGate.complete(const TextSearchResult());
+    final result = await pending;
+    expect(result.usable, isTrue);
+  });
+
+  test('后台线程退出后丢弃死句柄重开，检索不必重启应用', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    var opens = 0;
+    final closed = _GatedStore(MemoryVectorIndex(textOnlyModelSpec));
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      indexPath: '',
+      textStoreOpener: () async {
+        opens++;
+        return opens == 1
+            ? closed
+            : _GatedStore(MemoryVectorIndex(textOnlyModelSpec));
+      },
+      queryTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(service.close);
+    await service.refresh();
+    expect(opens, 1);
+
+    // 后台索引线程退出：句柄自己报已关闭，这一份索引在这一进程里本该再也开不
+    // 回来。索引是派生数据，下一次检索丢掉死句柄、按同一路径重开即可。
+    closed.markClosed();
+    final again = await service.search(
+      _pageEntropy,
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(opens, 2);
+    expect(again.usable, isTrue);
+  });
+
+  test('向量集合这一路失败时关键词照常返回，并把原因记进诊断', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final recorded = <String>[];
+    final vectorStore = _GatedStore(MemoryVectorIndex(_spec));
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      textStoreOpener: () async =>
+          _GatedStore(MemoryVectorIndex(textOnlyModelSpec)),
+      vectorStoreOpener: () async => vectorStore,
+      recordFailure: (error, stack, {required String kind}) =>
+          recorded.add('$kind:$error'),
+      queryTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(service.close);
+    await service.refresh();
+
+    vectorStore.failSearch = true;
+    final result = await service.search(
+      _pageEntropy,
+      scope: const EvidenceScope.userAll(),
+    );
+    // 关键词一路照常给出结果，整次检索仍然可用；向量这一路的原因单独标出来。
+    expect(result.usable, isTrue);
+    expect(result.vectorFailure, IndexFailure.error);
+    expect(result.keywordOnly, isTrue);
+    expect(recorded, hasLength(1));
+    expect(recorded.single, contains('semantic_index'));
+    expect(recorded.single, contains('向量集合查询失败'));
+  });
+
+  test('索引这一段有超时上界：文本集合不回包时检索按时返回', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final never = Completer<TextSearchResult>();
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      indexPath: '',
+      textStoreOpener: () async => _GatedStore(
+        MemoryVectorIndex(textOnlyModelSpec),
+        onSearchText: () => never.future,
+      ),
+      queryTimeout: const Duration(milliseconds: 200),
+    );
+    addTearDown(service.close);
+    await service.refresh();
+
+    final started = Stopwatch()..start();
+    final result = await service.search(
+      _pageEntropy,
+      scope: const EvidenceScope.userAll(),
+    );
+    // 刷新收尾占着 collection 的串行队列时，等它做完没有尽头；检索按预算返回，
+    // 页面上的“正在检索…”因此有上界。
+    expect(result.failure, IndexFailure.timeout);
+    expect(started.elapsed, lessThan(const Duration(seconds: 2)));
+  });
+
+  test('全量刷新把文本写入合并成批量提交', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final textStore = _GatedStore(MemoryVectorIndex(textOnlyModelSpec));
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      textStoreOpener: () async => textStore,
+      vectorStoreOpener: () async => _GatedStore(MemoryVectorIndex(_spec)),
+    );
+    addTearDown(service.close);
+
+    final refresh = await service.refresh();
+    expect(refresh.failed, 0);
+    expect(refresh.textWritten, greaterThan(0));
+    expect(textStore.replaceSourceCalls, 0);
+    expect(textStore.writeSourcesCalls, 1);
+  });
 }
 
 /// 两路各命中一条的固定装配：`矩阵的秩怎么求` 由关键词与向量两路命中，
@@ -2061,5 +2214,89 @@ class _CountingVectorStore extends DirectVectorStore {
   Future<Map<String, IndexedSource>> indexedSources(List<String> keys) {
     lookups++;
     return super.indexedSources(keys);
+  }
+}
+
+/// 检索路径的替身：可以卡住关键词查询、记下向量查询的开始、按需报出“句柄
+/// 已经关闭”与查询失败，其余操作照常转给 [DirectVectorStore]。
+class _GatedStore extends DirectVectorStore {
+  _GatedStore(super.index, {this.onSearchText, this.onSearch});
+
+  final Future<TextSearchResult> Function()? onSearchText;
+  final void Function()? onSearch;
+
+  int writeSourcesCalls = 0;
+  int replaceSourceCalls = 0;
+  bool failSearch = false;
+
+  /// 句柄所在的后台线程已经退出。
+  bool closedFlag = false;
+
+  void markClosed() => closedFlag = true;
+
+  @override
+  bool get closed => closedFlag || super.closed;
+
+  @override
+  Future<TextSearchResult> searchText(
+    String text, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+    bool includeContent = true,
+  }) {
+    if (closedFlag) {
+      return Future<TextSearchResult>.error(const VectorStoreClosedException());
+    }
+    final hook = onSearchText;
+    if (hook != null) return hook();
+    return super.searchText(
+      text,
+      k: k,
+      prefilter: prefilter,
+      includeContent: includeContent,
+    );
+  }
+
+  @override
+  Future<List<StoredVector>> search(
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  }) {
+    onSearch?.call();
+    if (failSearch) {
+      return Future<List<StoredVector>>.error(
+        const VectorStoreFailure('向量集合查询失败'),
+      );
+    }
+    return super.search(query, k: k, prefilter: prefilter);
+  }
+
+  @override
+  Future<int> writeSources(List<VectorSourceWrite> writes) {
+    writeSourcesCalls++;
+    return super.writeSources(writes);
+  }
+
+  @override
+  Future<void> replaceSource({
+    required SemanticLocator locator,
+    required String sourceVersion,
+    List<String> chunks = const [],
+    List<String> hashes = const [],
+    List<List<double>> vectors = const [],
+    int? previousChunks,
+    required String createdAt,
+  }) {
+    replaceSourceCalls++;
+    return super.replaceSource(
+      locator: locator,
+      sourceVersion: sourceVersion,
+      chunks: chunks,
+      hashes: hashes,
+      vectors: vectors,
+      previousChunks: previousChunks,
+      createdAt: createdAt,
+    );
   }
 }

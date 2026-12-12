@@ -89,8 +89,12 @@ android {
         // ADR-0003 与 ADR-0112：只出 arm64 包，zvec 的 C 库也只有 arm64-v8a。
         // 不写这一行时，不带 --target-platform 的 flutter build apk 会让原生资产
         // 钩子为多个 ABI 编译桥接层，而 APK 里只有 arm64-v8a 的 libzvec_c_api.so，
-        // 其余架构装上去就打不开索引。
+        // 其余架构装上去就打不开索引。Flutter 的 Gradle 插件在 apply 时先 clear 再
+        // 填入自己的三个 ABI（FlutterPlugin.kt 的 configureAbiWithoutSplits），
+        // 加号只加不减，所以这里同样先 clear 再 add，最终只剩 arm64-v8a：否则声明
+        // 支持 x86_64 却没有对应的 libflutter.so，APK 还多带约 1.8 MB 用不上的插件库。
         ndk {
+            abiFilters.clear()
             abiFilters += "arm64-v8a"
         }
     }

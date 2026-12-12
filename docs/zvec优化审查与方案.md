@@ -1,6 +1,6 @@
 # 知新 · zvec 实现审查与优化方案
 
-> 当前状态：代码部分已全部落地（2026-12-12 基于提交 `8f7af664` 的只读审查，同日按四个批次实现并合入 `main`）。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](adr/0022-语义索引改用zvec.md)、[ADR-0030](adr/0030-服务端不建检索索引.md) 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。第 9 节记下尚未完成的部分：依赖真机与 iOS 打包的项，以及一项没有基准脚本支撑的验收。
+> 当前状态：代码部分已全部落地（2026-12-12 基于提交 `8f7af664` 的只读审查，同日按四个批次实现并合入 `main`），第 10 节记下同日第二轮复核的落地情况与两项保留原状的判断。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](adr/0022-语义索引改用zvec.md)、[ADR-0030](adr/0030-服务端不建检索索引.md) 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。第 9 节记下尚未完成的部分：依赖真机与 iOS 打包的项，以及一项没有基准脚本支撑的验收。
 
 ## 1. 范围与总体判断
 
@@ -44,7 +44,7 @@
 
 **ZV-04 打开已有 collection 时未校验实际 Schema。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:927-953` 与 `app/lib/data/vector/zvec_vector_index.dart:93-109`。`zb_collection_open` 打开目录后只读取字段名称与标量类型表，既不核对预期字段是否缺失，也不核对向量维度与索引类型，完全依赖同级 `<hash>.json` 状态文件判断兼容性。改法是在 `zb_collection_open` 或 `ZvecVectorIndex.open` 中核对关键字段（`embedding`/`content`、`source_key` 等）及向量维度的实际值，不一致时按结构损坏触发重建，避免错误延迟到写入或检索阶段才暴露。
 
-**ZV-05 Android `defaultConfig` 缺少 `ndk.abiFilters` 约束。** 位置：`app/android/app/build.gradle.kts:77-89,174-185` 与 `app/tool/zvec_sdk.json`。Gradle 任务 `stageZvecNativeLibraries` 仅将 `libzvec_c_api.so` 复制进 `arm64-v8a`，而 `zvec_sdk.json` 也不提供 `android-x64` 构建产物。虽然 CI 与 `app/tool/build_debug.ps1` 默认传入 `--target-platform android-arm64`，但直接执行不带平台参数的 `flutter build apk` 时，原生资产钩子会为多个 ABI 编译 `libzvec_bridge.so` 而 APK 内缺少对应架构的 `libzvec_c_api.so`。改法是在 `defaultConfig` 中显式配置 `ndk { abiFilters += "arm64-v8a" }`，使 Gradle 产物与 [ADR-0003](adr/0003-最低系统版本与打包架构.md) 口径保持一致。
+**ZV-05 Android `defaultConfig` 缺少 `ndk.abiFilters` 约束。** 位置：`app/android/app/build.gradle.kts:77-89,174-185` 与 `app/tool/zvec_sdk.json`。Gradle 任务 `stageZvecNativeLibraries` 仅将 `libzvec_c_api.so` 复制进 `arm64-v8a`，而 `zvec_sdk.json` 也不提供 `android-x64` 构建产物。虽然 CI 与 `app/tool/build_debug.ps1` 默认传入 `--target-platform android-arm64`，但直接执行不带平台参数的 `flutter build apk` 时，原生资产钩子会为多个 ABI 编译 `libzvec_bridge.so` 而 APK 内缺少对应架构的 `libzvec_c_api.so`。改法是在 `defaultConfig` 中显式配置 `ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }`：Flutter 的 Gradle 插件在 apply 时先 clear 再填入自己支持的三个 ABI，只写加号加不减，最终仍是三个 ABI，使 Gradle 产物与 [ADR-0003](adr/0003-最低系统版本与打包架构.md) 口径保持一致。
 
 ---
 
@@ -119,3 +119,29 @@
 - **ADR-0112 遗留的 0.9.0 真机复测。** `vector_index_contract_test.dart` 的契约断言在 0.9.0 上成立，但 [向量检索基准](向量检索基准.md) 里的过滤查询耗时与内存占用是在 0.8.0 的 PLK110 上测的，还没有在 0.9.0 与新的集合选项（内存映射、256 MiB 写入缓冲）下复测，ADR-0022 决定第 3 条引用的数字需要按新参数复核一次。
 - **iOS 打包接入。** `fetch_zvec.dart` 已支持 `ios` 目标，把 XCFramework 放进 Runner 的 podspec 与签名流程仍未做；项目当前只出 Android 包。
 - **批 3 的耗时与内存对比验收。** 条目里写的 1500 来源/4500 片段脚本没有落成工具，本次只按用例回归与静态口径验证，重建耗时与峰值堆内存缺少前后对比数字。
+
+---
+
+## 10. 第二轮审查（2026-12-12）
+
+四批合入之后又复核了一遍“已经落地、但没有达到目的”的地方，改动集中在八组，都通过 `dart format`、`flutter analyze` 与 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`（1744 条用例全部通过）。
+
+| 组 | 改动 | 位置 |
+|---|---|---|
+| 打包收窄 ABI | `abiFilters` 先 `clear()` 再 `+= "arm64-v8a"`：Flutter 的 Gradle 插件在 apply 时先清空再填入三个 ABI，只写加号最终仍是三个 | `app/android/app/build.gradle.kts` |
+| 门禁不再空跑 | 解压后找不到 C 库时以非零退出码失败、stdout 不再打印路径；CI 再核对一次路径存在 | `app/tool/fetch_zvec.dart`、`app-verify.yml` |
+| 检索两路并行 | 查询向量拿到后立刻投出向量一路，文本与向量在各自 isolate 上并行，总耗时取较慢的一路 | `search_index_service.dart` |
+| 检索等待有上界 | 索引这一段与整次检索共用一个预算，落在刷新收尾之后的检索按超时返回，页面不再无限等待；只限调用方的等待，不取消已经在执行的那一次请求 | `search_index_service.dart` |
+| 死句柄重开 | 句柄报已关闭或抛 `VectorStoreClosedException` 时丢弃并按同一路径重开，不必重启应用 | `search_index_service.dart`、`vector_store*.dart` |
+| 条数并入回包 | `searchText` 的回包同时带片段条数，检索关键路径上少一次跨线程往返 | `vector_store.dart`、`vector_store_isolate.dart`、`vector_protocol.dart` |
+| 向量失败可见 | 向量一路失败记本机诊断；`stats()` 单独读向量集合，设置页因此能报出“这一份读不出来” | `search_index_service.dart`、`embedding_settings_page.dart` |
+| 文本批量写入 | 文本集合改用窗口 `writeSources`，全量重建从每个来源一次往返降到每九十几片一次；三处增量删除各合成一批 | `search_index_refresh.dart` |
+
+超时只改变调用方等多久，不改变后台在做什么。界面线程与后台索引线程之间的协议只有请求与回包，没有取消这一条：超时之后，那条请求仍在后台 isolate 的串行队列里执行完，回包照常产生，只是界面侧不再等它；引擎停住不返回时，后面的检索排在它后面，各自等到自己的预算用完再按超时返回，于是连续几次检索会依次超时。刷新收尾同样不设上限：清理、刷盘与合并段占着同一份 collection 的串行队列，检索按预算返回，收尾不会被打断；桌面基准里文本集合 4500 个片段的收尾用 1.7 秒、3 万个片段用 5.2 秒（[向量检索基准](向量检索基准.md#9-应用索引重建路径的耗时拆分桌面-2026-11-30)），这段时间里发起的检索只能等到它做完或者超时。要真正缩短这一段，得改引擎的调用方式，例如合并段按更小的批次执行，或者放到另一个进程里执行，这一轮没有做。
+
+桥接层同时补了四处：集合选项创建或设置失败时上报，不再静默退回引擎默认值；打开已有集合时核对索引类型与 FLAT 向量索引的度量，缺 FTS 索引或换了度量在打开阶段就失败；`zb_collection_prune_sources` 与 `delete_docs` 共用一份分批删除与逐条状态统计，部分主键删不掉时把失败条数与首条原因交回 Dart；Windows 改用 `LoadLibraryW` 加载，桌面路径含中文时不再失败。`zb_collection_prune_sources` 的参数变化把 `ZB_ABI_VERSION` 升到 2，两边不一致时启动即失败，不按旧布局读内存。
+
+许可与 CI 一并处理：许可页补 cppjieba（MIT，随 zvec 0.9.0 分发，发布包里没有许可原文，按上游 `thirdparty/` 与 C 库里的源码路径复核）；三处 zvec 缓存的键带上下载平台，测试任务与打包任务不再互相顶掉归档；release 包也核对 `libzvec_c_api.so` 与桥接层动态依赖。
+
+两项保留原状。被占用仍按错误文本里是否含 `lock` 判断，只是非锁失败也先退避一次再按结构损坏隔离，彻底改用错误码要等 0.9.0 给出稳定的占用状态码。FTS 的 `default_operator`、Flat 的查询参数与 stats 的索引完整度属检索质量实验，没有基准数据不动。
+

@@ -107,8 +107,12 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   bool _semanticLoading = false;
   bool _semanticFailed = false;
 
-  /// 这一次只按关键词找到了结果：查询向量没有取到，界面据此说明原因。
+  /// 这一次只按关键词找到了结果：查询向量没有取到，或者向量集合这一路失败，
+  /// 界面据此说明原因。
   bool _semanticKeywordOnly = false;
+
+  /// 只按关键词时向量集合这一路的失败原因；为空表示问题出在查询向量。
+  IndexFailure _semanticVectorFailure = IndexFailure.none;
   bool _semanticEmptyIndex = false;
   bool _semanticAttempted = false;
 
@@ -206,6 +210,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     _semanticLoading = false;
     _semanticFailed = false;
     _semanticKeywordOnly = false;
+    _semanticVectorFailure = IndexFailure.none;
     _semanticEmptyIndex = false;
     _semanticAttempted = false;
   }
@@ -305,6 +310,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       _semanticLoading = true;
       _semanticFailed = false;
       _semanticKeywordOnly = false;
+      _semanticVectorFailure = IndexFailure.none;
       _semanticEmptyIndex = false;
       _semanticAttempted = false;
       _notice = null;
@@ -340,6 +346,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       _semanticHits = result.hits;
       _semanticEmptyIndex = result.entries == 0;
       _semanticKeywordOnly = result.keywordOnly;
+      _semanticVectorFailure = result.vectorFailure;
       _semanticAttempted = true;
     });
     if (result.hits.isNotEmpty) await _reloadFused(query);
@@ -430,6 +437,11 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     if (_semanticFailed) return '检索索引没有完成，下面是原文与关键词结果';
     if (_semanticEmptyIndex) return '检索索引还没有内容，暂时按原文与关键词查找';
     if (_semanticKeywordOnly) {
+      // 查询向量没算出来与向量集合这一份没读出来是两回事：前者看网络与凭据，
+      // 后者看索引本身，状态行分开说，不把两种原因混成一句。
+      if (_semanticVectorFailure != IndexFailure.none) {
+        return '只按关键词查找：向量索引这一份这次没有读完，可以再按一次“按意思找”';
+      }
       return '只按关键词查找：这次没有取到查询向量，可以再按一次“按意思找”';
     }
     if (_semanticAttempted && _semanticHits.isEmpty) return '索引里没有其他相关的记录';

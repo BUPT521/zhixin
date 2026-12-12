@@ -19,8 +19,8 @@
 
 | 项 | 选择 |
 |---|---|
-| 客户端 | Flutter 3.50.1（Dart 3.14.0），本期只交付 Android；版本固定在 [ci.yml](.github/workflows/ci.yml) 的 `FLUTTER_VERSION` |
-| 界面组件 | Forui 0.28.0 承担页面骨架、按钮、表单、列表、对话框、提示、进度与主题；底部面板与日期时间选择用 `material_ui` 的对应控件，基础控件、路由、Markdown 与本地化也用 `material_ui`，图标统一用 Lucide（`forui_lucide`） |
+| 客户端 | Flutter 3.50.3（Dart 3.14.3），本期只交付 Android；版本固定在 [ci.yml](.github/workflows/ci.yml) 的 `FLUTTER_VERSION` |
+| 界面组件 | Forui 0.28.1 承担页面骨架、按钮、表单、列表、对话框、提示、进度与主题；底部面板与日期时间选择用 `material_ui` 的对应控件，基础控件、路由、Markdown 与本地化也用 `material_ui`，图标统一用 Lucide（`forui_lucide`） |
 | 最低系统 | Android 11（API 30）；只出 arm64 包，不兼容 32 位设备 |
 | 本地数据 | 本机 SQLite 文件（drift，连接使用随包的 sqlite3）与内容寻址目录 `assets/`，业务表、提交历史与附件元数据存在主库、附件字节按内容哈希存文件，表结构、升级路径与版本规则见 [01](docs/01-ER数据模型.md) |
 | 模型 | 只有知新服务一种来源，即登录之后经服务端模型代理调用，模型名与上下文上限可在设置页填写；不登录时回答按本地兜底给出，见 [ADR-0050](docs/adr/0050-客户端统一为知新服务.md) |

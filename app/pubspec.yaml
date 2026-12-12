@@ -50,12 +50,12 @@ dependencies:
   gpt_markdown: ^1.4.1
 
   # 基础控件、路由、Markdown 与本地化，以及 Forui 没有的控件（如底部面板、日期时间选择）。
-  material_ui: ^1.12.0
+  material_ui: ^1.13.0
   # iOS 与 macOS 路由过渡。
   cupertino_ui: ^1.1.7
 
   # 界面组件与主题：页面骨架、按钮、表单、列表、对话框、面板、提示与日期时间选择。
-  forui: 0.28.0
+  forui: ^0.28.1
   # 界面图标：业务图标与 Forui 控件内部用同一套 Lucide 图形。
   forui_lucide: ^0.28.0
 

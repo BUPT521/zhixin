@@ -35,6 +35,7 @@ class IndexResult {
     this.hits = const [],
     this.failure = IndexFailure.none,
     this.embedFailure = IndexFailure.none,
+    this.vectorFailure = IndexFailure.none,
     this.timings = const EvidenceTimings(),
     this.entries = 0,
   });
@@ -47,6 +48,11 @@ class IndexResult {
   /// 界面上说明本次只按关键词。
   final IndexFailure embedFailure;
 
+  /// 查询向量取到了、向量集合这一路却失败的次数；这时 [hits] 同样只来自关键词
+  /// 一路，整次检索仍然可用。它与 [embedFailure] 分开记：前者是查询向量没有
+  /// 算出来，后者是索引这一份打不开或查询失败，排查方向不同。
+  final IndexFailure vectorFailure;
+
   final EvidenceTimings timings;
 
   /// 索引里现有的片段条数（取文本集合）；界面据此区分“没有找到”和“索引还
@@ -55,8 +61,10 @@ class IndexResult {
 
   bool get usable => failure == IndexFailure.none;
 
-  /// 本次只按关键词：查询向量没有取到，语义一路没有参与融合。
-  bool get keywordOnly => embedFailure != IndexFailure.none;
+  /// 本次只按关键词：查询向量没有取到，或者向量集合这一路失败，语义一路没有
+  /// 参与融合。
+  bool get keywordOnly =>
+      embedFailure != IndexFailure.none || vectorFailure != IndexFailure.none;
 }
 
 /// 索引更新一次的结果，后台更新与界面提示共用。
@@ -290,6 +298,9 @@ class SearchIndexService implements MemoryRelevanceRanker {
   /// 清空 `_refreshing` 之后再排一次。
   bool _catchUpPending = false;
 
+  /// 上一次记下的向量一路失败说明；同样的失败在诊断记录里只留一条。
+  String? _lastQueryFailure;
+
   IndexRefreshResult? get lastRefresh => _lastRefresh;
 
   bool get configured => client != null;
@@ -332,6 +343,10 @@ class SearchIndexService implements MemoryRelevanceRanker {
 
   /// 取一份 collection 的句柄；第一次用时才打开，打开与建表都在后台 isolate
   /// 里完成。两份 collection 各自按代次检查，代次变化时旧句柄关闭、不写回。
+  ///
+  /// 句柄自己报“已经关闭”时不放进 [handle]：那是后台线程退出了，拿它再发请求
+  /// 只会继续失败。索引是派生数据，这里按同一路径重开一份，这一进程内的检索
+  /// 因此不必重启应用才恢复。
   Future<VectorStore> _requireStoreHandle(
     _StoreHandle handle,
     int generation,
@@ -347,7 +362,17 @@ class SearchIndexService implements MemoryRelevanceRanker {
     final future = _queueStoreOperation(() async {
       _requireCurrent(generation);
       final existing = handle.store;
-      if (existing != null) return existing;
+      if (existing != null && !existing.closed) return existing;
+      if (existing != null && existing.closed) {
+        // 旧句柄所在的线程已经退出，关一次是空操作；留着它只会让之后每次
+        // 检索都撞同一堵墙。关闭排在当前操作之后，失败也吞掉：句柄已经失效，
+        // 关闭报错不改变“重开一份”这个判断。
+        handle.store = null;
+        unawaited(
+          _queueStoreOperation(existing.close)
+              .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        );
+      }
       final store = await open();
       if (generation != _generation) {
         await store.close();
@@ -423,6 +448,23 @@ class SearchIndexService implements MemoryRelevanceRanker {
     final record = recordFailure;
     if (record == null) return;
     record(_IndexRebuilt(reason), null, kind: 'semantic_index');
+  }
+
+  /// 向量一路查询失败时记一条本机诊断。
+  ///
+  /// 这一路失败不打断整次检索（关键词照常给结果），但设置页只读文本集合的统计，
+  /// 不记下来就看不出“向量集合坏了”与“语义检索正常”的区别。错误原文与调用栈
+  /// 留在诊断记录里，界面只据此说明哪一部分没参与。
+  ///
+  /// 诊断记录整份读写、只留最近二十条，向量集合坏掉时每次检索都写一遍会把别的
+  /// 诊断挤掉，所以同一段失败只记第一次；向量一路重新正常之后再失败时才再记一次。
+  void _recordQueryFailure(String reason, Object error, StackTrace stack) {
+    final record = recordFailure;
+    if (record == null) return;
+    final text = '$reason：$error';
+    if (_lastQueryFailure == text) return;
+    _lastQueryFailure = text;
+    record(_QueryFailed(reason, error), stack, kind: 'semantic_index');
   }
 
   VectorStore? _memoryStore;
@@ -525,6 +567,10 @@ class SearchIndexService implements MemoryRelevanceRanker {
     final embedStarted = Stopwatch()..start();
     List<double>? vector;
     var embedFailure = IndexFailure.none;
+    // 向量一路的 Future 在这里就投出去，与嵌入请求、文本一路同时在飞：向量集合
+    // 的句柄可能还没打开，那一次打开也因此不必等到文本回包之后才开始。
+    Future<({List<StoredVector> hits, Object? error, StackTrace? stack})>?
+    vectorResult;
     if (embedding != null) {
       try {
         vector = await embedding.embed(query).timeout(effectiveTimeout);
@@ -553,10 +599,25 @@ class SearchIndexService implements MemoryRelevanceRanker {
           ),
         );
       }
+      final queryVector = vector;
+      if (queryVector != null) {
+        vectorResult = _vectorCandidates(
+          generation: generation,
+          vector: queryVector,
+          k: k,
+          prefilter: prefilter,
+        );
+      }
     }
     final embedMs = embedStarted.elapsedMilliseconds;
     try {
-      final text = await textFuture;
+      // 索引这一段有自己的上界：刷新收尾（清理旧条目、刷盘、合并段）与检索在
+      // 同一份 collection 的串行队列上，收尾落在前面的检索只能等它做完，桌面
+      // 基准这一段就要 1.9–5.2 秒，真机按 2–4 倍放大，页面上的“正在检索…”
+      // 因此会一直没有尽头。两路共用一个从检索开始算起的预算。
+      final text = await textFuture.timeout(
+        _remainingBudget(total, effectiveTimeout),
+      );
       if (text.error != null) {
         Error.throwWithStackTrace(text.error!, text.stack!);
       }
@@ -565,20 +626,36 @@ class SearchIndexService implements MemoryRelevanceRanker {
       final textCandidates = text.candidates;
       _requireCurrent(generation);
       // 向量集合打不开或查询失败时只用关键词一路：索引坏了不该让关键词检索
-      // 一起不可用，这种情况不置 failure。
+      // 一起不可用，这种情况不置 failure；失败原因记进本机诊断，设置页能看出
+      // 向量这一份与“语义检索正常”的区别。
+      var vectorFailure = IndexFailure.none;
       var vectorCandidates = const <StoredVector>[];
-      if (vector != null) {
+      final pendingVector = vectorResult;
+      if (pendingVector != null) {
         try {
-          final vectorStore = await _requireVectorStore(generation);
-          vectorCandidates = await vectorStore.search(
-            vector,
-            k: k,
-            prefilter: prefilter,
+          final found = await pendingVector.timeout(
+            _remainingBudget(total, effectiveTimeout),
           );
-          _requireCurrent(generation);
-        } catch (_) {
-          if (_closed || generation != _generation) rethrow;
+          final error = found.error;
+          if (error == null) {
+            vectorCandidates = found.hits;
+            _lastQueryFailure = null;
+            _requireCurrent(generation);
+          } else {
+            if (_closed || generation != _generation) {
+              Error.throwWithStackTrace(error, found.stack!);
+            }
+            _forgetClosedStore(_vectorHandle, error);
+            vectorFailure = IndexFailure.error;
+            _recordQueryFailure(
+              '语义检索的向量一路失败',
+              error,
+              found.stack ?? StackTrace.empty,
+            );
+          }
+        } on TimeoutException {
           vectorCandidates = const [];
+          vectorFailure = IndexFailure.timeout;
         }
       }
       // 应用层按名次倒数相加融合两路候选（ADR-0030 决定第 4 条）；同一片段
@@ -626,6 +703,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
         hits: hits,
         entries: entries,
         embedFailure: embedFailure,
+        vectorFailure: vectorFailure,
         timings: EvidenceTimings(
           embedMs: embedMs,
           indexMs: indexMs,
@@ -634,10 +712,22 @@ class SearchIndexService implements MemoryRelevanceRanker {
           candidates: candidates.length,
         ),
       );
+    } on TimeoutException {
+      // 索引这一段等过了预算：本地索引没有按时回包，按超时退回原文，页面上
+      // 的“正在检索…”到此为止。
+      return IndexResult(
+        failure: generation == _generation && !_closed
+            ? IndexFailure.timeout
+            : IndexFailure.cancelled,
+        timings: EvidenceTimings(
+          embedMs: embedMs,
+          totalMs: total.elapsedMilliseconds,
+        ),
+      );
     } catch (_) {
       // 文本集合打不开或读取失败时退回原文；调用方只看 usable。
       return IndexResult(
-        failure: generation == _generation
+        failure: generation == _generation && !_closed
             ? IndexFailure.error
             : IndexFailure.cancelled,
         timings: EvidenceTimings(
@@ -648,7 +738,27 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
   }
 
-  /// 文本集合的一路检索：先取条数再查全文。
+  /// 索引这一段还剩多少预算；用完时不等索引回包，整次检索按超时返回。
+  ///
+  /// 预算从整次检索开始时算起，两路共用一个：文本集合的全文查询与向量集合的
+  /// 查询本来并行，但两者都要排在各自后台线程的串行队列上，谁落在刷新收尾之后
+  /// 谁就得等。这里只给等待设上界，不取消已经在跑的那一条请求。
+  Duration _remainingBudget(Stopwatch total, Duration limit) {
+    final left = limit - total.elapsed;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// 句柄报“已经关闭”时把它从服务里丢掉，下一次按同一路径重开。
+  ///
+  /// 后台线程可能在句柄检查之后、请求发出之前退出，那一次请求因此拿到
+  /// [VectorStoreClosedException]；索引是派生数据，丢掉死句柄重开即可，不必让
+  /// 这一进程内的检索一直失败到重启应用。
+  void _forgetClosedStore(_StoreHandle handle, Object error) {
+    if (error is! VectorStoreClosedException) return;
+    handle.store = null;
+  }
+
+  /// 文本集合的一路检索：一次回包同时给出候选与片段条数。
   ///
   /// 失败不在这里抛出，而是收进返回值：这一路与嵌入请求并发，嵌入失败时整次
   /// 查找只按关键词给出结果，文本这一路失败时退回原文，两种口径都由调用方决定。
@@ -668,9 +778,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
   }) async {
     try {
       final textStore = await _requireTextStore(generation);
-      final entries = await textStore.entryCount();
-      _requireCurrent(generation);
-      final candidates = await textStore.searchText(
+      final result = await textStore.searchText(
         query,
         k: k,
         prefilter: prefilter,
@@ -678,18 +786,40 @@ class SearchIndexService implements MemoryRelevanceRanker {
       );
       _requireCurrent(generation);
       return (
-        entries: entries,
-        candidates: candidates,
+        entries: result.entries,
+        candidates: result.hits,
         error: null,
         stack: null,
       );
     } catch (error, stack) {
+      _forgetClosedStore(_textHandle, error);
       return (
         entries: 0,
         candidates: const <StoredVector>[],
         error: error,
         stack: stack,
       );
+    }
+  }
+
+  /// 向量集合的一路检索；失败收进返回值，由调用方按“只用关键词”处理。
+  ///
+  /// 这里不抛异常：这一路的 Future 与文本一路同时投出去，文本一路先失败时调用方
+  /// 已经返回，抛出来的错误就没人接收，会变成一条无人处理的异步错误。
+  Future<({List<StoredVector> hits, Object? error, StackTrace? stack})>
+  _vectorCandidates({
+    required int generation,
+    required List<double> vector,
+    required int k,
+    required VectorPrefilter? prefilter,
+  }) async {
+    try {
+      final store = await _requireVectorStore(generation);
+      final hits = await store.search(vector, k: k, prefilter: prefilter);
+      _requireCurrent(generation);
+      return (hits: hits, error: null, stack: null);
+    } catch (error, stack) {
+      return (hits: const <StoredVector>[], error: error, stack: stack);
     }
   }
 
@@ -711,7 +841,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
     final generation = _generation;
     final textStore = await _requireTextStore(generation);
-    final stats = await _useCurrentStore(generation, () async {
+    final text = await _useCurrentStore(generation, () async {
       // 三条读取都在文本集合这一条串行队列上，并发投递只省线程切换，不减
       // 队列里的工作；不要因此拆成三个 await。
       final values = await Future.wait<Object?>([
@@ -719,17 +849,38 @@ class SearchIndexService implements MemoryRelevanceRanker {
         textStore.sourceCount(),
         textStore.meta('built_at'),
       ]);
-      return IndexStats(
-        configured: true,
+      return (
         entries: values[0]! as int,
         sources: values[1]! as int,
-        modelKey: spec.indexKey,
         builtAt: values[2] as String?,
-        lastRefresh: _lastRefresh,
       );
     });
     _requireCurrent(generation);
-    return stats;
+    // 向量这一份的规模单独读：它坏了不该让整页统计一起失败，但也不能不声不响
+    // 地只报文本集合，让界面上与“语义检索正常”无法区分。
+    int? vectorEntries;
+    String? vectorProblem;
+    try {
+      final vectorStore = await _requireVectorStore(generation);
+      vectorEntries = await _useCurrentStore(
+        generation,
+        vectorStore.entryCount,
+      );
+      _requireCurrent(generation);
+    } catch (error) {
+      if (_closed || generation != _generation) rethrow;
+      vectorProblem = '$error';
+    }
+    return IndexStats(
+      configured: true,
+      entries: text.entries,
+      sources: text.sources,
+      modelKey: spec.indexKey,
+      builtAt: text.builtAt,
+      lastRefresh: _lastRefresh,
+      vectorEntries: vectorEntries,
+      vectorProblem: vectorProblem,
+    );
   }
 
   /// 清空全部记录之前释放索引句柄：关闭 collection 但不关闭服务。
@@ -816,6 +967,8 @@ class IndexStats {
     required this.modelKey,
     this.builtAt,
     this.lastRefresh,
+    this.vectorEntries,
+    this.vectorProblem,
   });
 
   final bool configured;
@@ -824,6 +977,14 @@ class IndexStats {
   final String modelKey;
   final String? builtAt;
   final IndexRefreshResult? lastRefresh;
+
+  /// 向量集合里的片段条数；没有配置嵌入来源、或者这一份打不开时为空。
+  final int? vectorEntries;
+
+  /// 向量集合这一份打不开或读不出规模时的说明；为空表示这一份可以正常读取。
+  ///
+  /// 文本集合照常可用，所以整页统计不因此失败；界面按它说明语义一路没有参与。
+  final String? vectorProblem;
 }
 
 /// 索引结构损坏被重建时交给本机诊断记录的说明；原文与调用栈不进入界面。
@@ -834,4 +995,17 @@ class _IndexRebuilt implements Exception {
 
   @override
   String toString() => '检索索引结构损坏，已重建空索引：$reason';
+}
+
+/// 向量一路查询失败时交给本机诊断记录的说明；这次检索仍然只用关键词。
+class _QueryFailed implements Exception {
+  const _QueryFailed(this.reason, this.cause);
+
+  final String reason;
+
+  /// 失败原文；诊断记录要留着它，排查时才知道是哪一类失败。
+  final Object cause;
+
+  @override
+  String toString() => '$reason：$cause';
 }

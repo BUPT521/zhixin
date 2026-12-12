@@ -25,7 +25,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: 读取 Flutter 版本
         id: flutter-version
@@ -38,18 +38,18 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ steps.flutter-version.outputs.version }}
           channel: stable
           cache: true
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
@@ -58,10 +58,11 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-
 
       # 同 build-apk：缓存 zvec 的原生 SDK 解压目录，避免 GitHub Releases 偶发 504。
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # 键里带下载目标平台 android-arm64，与测试任务的 linux-amd64 归档分开。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/zvec-sdk
-          key: zvec-sdk-${{ runner.os }}-${{ hashFiles('app/tool/zvec_sdk.json') }}
+          key: zvec-sdk-${{ runner.os }}-android-arm64-${{ hashFiles('app/tool/zvec_sdk.json') }}
 
       # 桥接层的 C++ 由原生资产钩子编译，Android 需要 NDK（版本同 Flutter 默认值）。
       - name: 安装 Android NDK
@@ -112,6 +113,25 @@ jobs:
         env:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: flutter build apk --release --target-platform android-arm64 --dart-define=SENTRY_DSN="$SENTRY_DSN"
+
+      # 同 ci.yml 对 debug 包的核对：桥接层由 NDK 编译，默认会动态依赖
+      # libc++_shared.so，而 APK 里没有这个库，装到设备上加载桥接层就会失败；
+      # release 包只校验证书与 SHA-256 时发现不了，所以这里核对 arm64 目录下有
+      # zvec 的 C 库、桥接层的动态依赖只剩系统库。
+      - name: 核对原生库依赖
+        run: |
+          set -euo pipefail
+          READELF="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libzvec_c_api.so' \
+            || { echo "::error::APK 里没有 zvec 的 libzvec_c_api.so"; exit 1; }
+          rm -rf "$RUNNER_TEMP/zvec-check"
+          unzip -o -j "$APK" 'lib/arm64-v8a/libzvec_bridge.so' -d "$RUNNER_TEMP/zvec-check" >/dev/null
+          BAD=$("$READELF" -d "$RUNNER_TEMP/zvec-check/libzvec_bridge.so" \
+            | grep NEEDED | grep -v -E 'lib(c|dl|m|log)\.so' || true)
+          if [ -n "$BAD" ]; then
+            echo "::error::桥接层依赖了 APK 里没有的库：$BAD"; exit 1
+          fi
 
       - name: 校验证书不是 debug
         run: |
@@ -195,7 +215,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zhixin-release-manifest-${{ github.run_number }}
           path: |
@@ -204,7 +224,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zhixin-release-apk-${{ github.run_number }}
           path: app/build/app/outputs/flutter-apk/app-release.apk
@@ -212,7 +232,7 @@ jobs:
           retention-days: 30
 
       # R8 混淆表：线上崩溃栈要靠它还原，跟包一起留档。
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zhixin-release-mapping-${{ github.run_number }}
           path: app/build/app/outputs/mapping/release/mapping.txt

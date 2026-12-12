@@ -8,6 +8,12 @@ import 'vector_index.dart';
 abstract interface class VectorStore {
   EmbeddingModelSpec get spec;
 
+  /// 后台线程已经退出，这个句柄不再可用。
+  ///
+  /// 索引是派生数据，服务侧见到它为真时丢掉句柄按同一路径重开；句柄留在手里
+  /// 不放，这一进程内的检索就再也开不回来，只能重启应用。
+  bool get closed;
+
   Future<int> entryCount();
 
   Future<int> sourceCount();
@@ -56,10 +62,12 @@ abstract interface class VectorStore {
     VectorPrefilter? prefilter,
   });
 
-  /// 关键词检索；只有文本 collection 支持，向量 collection 返回空列表。
+  /// 关键词检索；只有文本 collection 支持，向量 collection 返回空结果。
   ///
   /// [includeContent] 为 false 时不取回正文，生产检索随后会按当前记录重算摘要。
-  Future<List<StoredVector>> searchText(
+  /// 结果里带着这一份集合现有的片段条数（[TextSearchResult.entries]）：检索
+  /// 关键路径上因此不必先发一条 [entryCount] 再发查询，两条消息合成一条。
+  Future<TextSearchResult> searchText(
     String text, {
     int k = 20,
     VectorPrefilter? prefilter,
@@ -69,6 +77,19 @@ abstract interface class VectorStore {
   Future<void> clear();
 
   Future<void> close();
+}
+
+/// 一次关键词检索的结果：候选与这一份集合现有的片段条数。
+///
+/// 条数取回包时顺带读出，界面上用它区分“没有找到”和“索引还没有内容”；
+/// 它与候选在同一次跨线程往返里回来，不占检索关键路径。
+class TextSearchResult {
+  const TextSearchResult({this.hits = const [], this.entries = 0});
+
+  final List<StoredVector> hits;
+
+  /// 这一份集合现在有多少条片段。
+  final int entries;
 }
 
 /// 后台索引操作失败；异常原文与调用栈留在本机诊断记录里，界面只据此说明

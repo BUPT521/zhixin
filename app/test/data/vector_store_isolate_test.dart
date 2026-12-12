@@ -105,7 +105,7 @@ void main() {
       contains('"source_key":"message:msg-1"'),
     );
     expect(matches.single.distance, lessThan(0.1));
-    expect(await store.searchText('熵', k: 3), isEmpty);
+    expect((await store.searchText('熵', k: 3)).hits, isEmpty);
 
     await store.close();
     expect(Directory(indexPath()).existsSync(), isTrue);
@@ -234,10 +234,11 @@ void main() {
     expect(await store.entryCount(), 2);
     expect(await store.search([1, 0, 0, 0], k: 3), isEmpty);
 
-    final hits = await store.searchText('熵', k: 3);
-    expect(hits, hasLength(2));
-    expect(hits.every((hit) => hit.content.contains('熵')), isTrue);
-    expect(hits.every((hit) => hit.score > 0), isTrue);
+    final found = await store.searchText('熵', k: 3);
+    expect(found.entries, 2);
+    expect(found.hits, hasLength(2));
+    expect(found.hits.every((hit) => hit.content.contains('熵')), isTrue);
+    expect(found.hits.every((hit) => hit.score > 0), isTrue);
 
     // 两个参数都为空表示删除这个来源，按 source_key 删除两套集合的片段。
     await store.replaceSource(
@@ -246,7 +247,7 @@ void main() {
       createdAt: _builtAt,
     );
     expect(await store.entryCount(), 0);
-    expect(await store.searchText('熵', k: 3), isEmpty);
+    expect((await store.searchText('熵', k: 3)).hits, isEmpty);
   }, skip: skip);
 
   test('索引路径被文件占住时把异常交回调用方', () async {
