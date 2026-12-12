@@ -17,7 +17,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: 读取 Flutter 版本
         id: flutter-version
@@ -30,7 +30,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ steps.flutter-version.outputs.version }}
           channel: stable
@@ -70,7 +70,7 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: 读取 Flutter 版本
         id: flutter-version
@@ -83,7 +83,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ steps.flutter-version.outputs.version }}
           channel: stable
@@ -93,15 +93,21 @@ jobs:
 
       # zvec 的原生库不进仓库：版本与 SHA-256 在 app/tool/zvec_sdk.json，解压
       # 结果放缓存目录，命中时省掉 40 MB 下载与 GitHub Releases 偶发的 504。
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # 键里带下载目标平台：测试任务下的是 linux-amd64，打包任务下的是
+      # android-arm64，共用一个键时后到的归档会被判为已保存而跳过。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/zvec-sdk
-          key: zvec-sdk-${{ runner.os }}-${{ hashFiles('app/tool/zvec_sdk.json') }}
+          key: zvec-sdk-${{ runner.os }}-linux-amd64-${{ hashFiles('app/tool/zvec_sdk.json') }}
 
       - name: 下载并校验 zvec C 库
         run: |
           set -euo pipefail
           LIBRARY=$(dart run tool/fetch_zvec.dart --target linux-amd64)
+          # 脚本找不到库时已经以非零退出码失败，这里再核对一次文件：发布包的目录
+          # 结构变了的话，上面拿到的路径就不能静默写进下面测试的环境变量。
+          test -f "$LIBRARY" \
+            || { echo "::error::zvec 的 C 库不存在：$LIBRARY（发布包的目录结构可能变了）"; exit 1; }
           echo "ZVEC_LIBRARY_PATH=$LIBRARY" >> "$GITHUB_ENV"
 
       # 按文件分片。`flutter test --total-shards` 会把每份文件里的用例按序号均分，
