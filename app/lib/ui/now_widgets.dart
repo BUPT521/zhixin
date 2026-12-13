@@ -476,7 +476,7 @@ class NowPendingTile extends StatelessWidget {
   }
 }
 
-/// 首页顶栏：左边新建、右边搜索，两枚入口都是 44 见的超椭圆液态玻璃按钮。
+/// 首页顶栏：左边新建、右边搜索，两枚入口都是 44 见的圆形液态玻璃按钮。
 ///
 /// 顶栏这一行是 44 高、上边距 8：44 的入口中心落在状态栏下方 30 处，与下面 56
 /// 见方的人格头像同一条中线。两枚入口因此不再各占一个角，而是和头像并成一排，
@@ -512,7 +512,7 @@ class NowHeader extends StatelessWidget {
               children: [
                 Align(
                   alignment: AlignmentDirectional.centerStart,
-                  child: _NowGlassAction(
+                  child: _NowCircleAction(
                     key: const ValueKey('now-new-discussion'),
                     tooltip: '新建',
                     icon: FLucideIcons.squarePen,
@@ -521,7 +521,7 @@ class NowHeader extends StatelessWidget {
                 ),
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: _NowGlassAction(
+                  child: _NowCircleAction(
                     key: const ValueKey('now-search'),
                     tooltip: '搜索',
                     icon: FLucideIcons.search,
@@ -537,13 +537,13 @@ class NowHeader extends StatelessWidget {
   }
 }
 
-/// 顶栏的一枚液态玻璃动作；按下时只缩到 0.95，不再换底色。
+/// 顶栏的一枚圆形液态玻璃动作；按下时只缩到 0.95，不再换底色。
 ///
-/// 形状取超椭圆，与卡片里的类型图标、页面的表单控件是同一套圆角语言；圆形只留给
-/// 人格头像，读的人一眼分得开“人”和“能做的事”。系统开“减少透明度”或“高对比度”
+/// 形状、玻璃与投影都交给 [ZhixinLiquidGlass]：圆角取边长的一半，首页和讨论页的
+/// 顶栏按钮因此是同一种圆形，也与人格头像同一种形状。系统开“减少透明度”或“高对比度”
 /// 时由玻璃自己退回实色面。
-class _NowGlassAction extends StatelessWidget {
-  const _NowGlassAction({
+class _NowCircleAction extends StatelessWidget {
+  const _NowCircleAction({
     super.key,
     required this.tooltip,
     required this.icon,
@@ -557,7 +557,6 @@ class _NowGlassAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final shape = RoundedSuperellipseBorder(borderRadius: theme.radius.control);
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -571,11 +570,11 @@ class _NowGlassAction extends StatelessWidget {
           height: NowHeader.actionSize,
           child: ZhixinLiquidGlass(
             subtleShadow: true,
-            borderRadius: theme.radius.control,
+            borderRadius: BorderRadius.circular(NowHeader.actionSize / 2),
             child: Material(
               type: MaterialType.transparency,
               child: InkWell(
-                customBorder: shape,
+                customBorder: const CircleBorder(),
                 splashFactory: NoSplash.splashFactory,
                 highlightColor: Colors.transparent,
                 onTap: onPressed,

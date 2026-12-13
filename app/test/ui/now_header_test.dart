@@ -6,7 +6,6 @@ import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/persona_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
-import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 
 import 'workspace_support.dart';
@@ -74,7 +73,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('顶栏两枚入口是超椭圆液态玻璃，与人格头像落在同一条中线', (tester) async {
+  testWidgets('顶栏两枚入口是圆形液态玻璃，与人格头像落在同一条中线', (tester) async {
     await openApp(tester);
     const size = NowHeader.actionSize;
     for (final key in const ['now-new-discussion', 'now-search']) {
@@ -83,10 +82,10 @@ void main() {
         matching: find.byType(ZhixinLiquidGlass),
       );
       expect(glass, findsOneWidget, reason: '$key 是液态玻璃按钮');
-      // 形状取控件那一档的超椭圆，与圆形的人格头像分开：动作入口不再是圆。
+      // 圆角按边长取半，44 见方的入口因此是圆，与圆形的人格头像同一种形状。
       expect(
         tester.widget<ZhixinLiquidGlass>(glass).borderRadius,
-        const ZhixinRadius().control,
+        const BorderRadius.all(Radius.circular(size / 2)),
       );
       final rect = tester.getRect(find.byKey(ValueKey(key)));
       expect(rect.width, size);
