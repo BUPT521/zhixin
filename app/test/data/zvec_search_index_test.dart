@@ -1,0 +1,284 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/application/search_index_service.dart';
+import 'package:zhixin/data/db/raw_executor.dart';
+import 'package:zhixin/data/repository/conversation_repository.dart';
+import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/memory_repository.dart';
+import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/data/vector/vector_index.dart';
+import 'package:zhixin/data/vector/vector_store.dart';
+import 'package:zhixin/data/vector/vector_store_isolate.dart';
+import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
+import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/rules/embedding.dart';
+
+import '../support/fixed_embedding_client.dart';
+import '../support/test_db.dart';
+
+/// 服务层接真实 zvec 的集成用例。
+///
+/// 其余服务层用例都用 `MemoryVectorIndex` 替身：替身的行为由本仓库定义，改坏了
+/// 引擎层的调用顺序、字段名或过滤表达式也发现不了。这里让 `SearchIndexService`
+/// 直接开两份真实的 collection（文本与向量），核对补建、关键词一路、语义一路
+/// 与重开之后的持久化。
+///
+/// 需要本机 C 库：设置 `ZVEC_LIBRARY_PATH` 指向 `zvec_c_api.dll`（Linux 为
+/// `libzvec_c_api.so`）；没有设置时整组跳过，原因写进跳过信息。
+const _spec = EmbeddingModelSpec(
+  id: 'integration-embed',
+  dim: 4,
+  provider: 'test',
+);
+
+const _pageEntropy = '熵是系统混乱程度的度量。';
+const _pageDerivative = 'f(x)=x² 的导数是 2x。';
+const _messageEntropy = '熵增与时间箭头有关系吗';
+const _querySynonym = '系统混乱程度怎么衡量';
+
+/// 固定向量：页面与消息各自一维，同义改写与熵那一页接近。
+const _vectors = {
+  _pageEntropy: [1.0, 0.0, 0.0, 0.0],
+  _pageDerivative: [0.0, 1.0, 0.0, 0.0],
+  _messageEntropy: [0.0, 0.0, 1.0, 0.0],
+  _querySynonym: [0.98, 0.1, 0.0, 0.0],
+};
+
+String? _skipReason() {
+  final path = Platform.environment['ZVEC_LIBRARY_PATH'];
+  if (path == null || path.trim().isEmpty) {
+    return '没有设置 ZVEC_LIBRARY_PATH，跳过真实 zvec 的服务层集成用例；'
+        '本机用 tool/fetch_zvec.dart 下载后指向它打印的 zvec_c_api.dll 路径';
+  }
+  if (!File(path).existsSync()) {
+    return 'ZVEC_LIBRARY_PATH 指向的文件不存在：$path';
+  }
+  return null;
+}
+
+Future<({String entropyPage, String derivativePage})> _seed(
+  RawDatabase db,
+) async {
+  final tasks = TaskRepository(db);
+  final materials = MaterialRepository(db);
+  final conversations = ConversationRepository(db);
+  final goal = await tasks.createGoal(title: '概率论期末');
+  final material = await materials.create(title: '概率论讲义', goalId: goal);
+  await materials.addPage(
+    materialId: material,
+    pageNo: 1,
+    content: _pageEntropy,
+  );
+  await materials.addPage(
+    materialId: material,
+    pageNo: 2,
+    content: _pageDerivative,
+  );
+  final discussion = await conversations.create(title: '熵与时间');
+  await conversations.setGoal(discussion, goal);
+  await conversations.setMaterial(discussion, materialId: material, pageNo: 1);
+  await conversations.append(
+    discussion,
+    role: MessageRole.user,
+    content: _messageEntropy,
+  );
+  return (
+    entropyPage: EvidenceId.materialPage(material, 1).value,
+    derivativePage: EvidenceId.materialPage(material, 2).value,
+  );
+}
+
+/// 一份指向临时目录的真实索引；文本与向量各一份 collection，与服务层生产
+/// 路径上的两个目录一致。
+({Future<VectorStore> Function() text, Future<VectorStore> Function() vector})
+_openers(String root) => (
+  text: () => IsolateVectorStore.open(
+    path: p.join(root, textCollectionDirectoryName),
+    spec: textOnlyModelSpec,
+  ),
+  vector: () => IsolateVectorStore.open(
+    path: p.join(root, vectorCollectionDirectoryName),
+    spec: _spec,
+  ),
+);
+
+void main() {
+  final reason = _skipReason();
+
+  test('服务层在真实 zvec 上补建索引，关键词与语义两路都能命中', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('zhixin-index-');
+    addTearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final corpus = await _seed(db);
+    final repository = EvidenceRepository(db);
+    final openers = _openers(root.path);
+    final service = SearchIndexService(
+      repository: repository,
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
+      indexPath: root.path,
+      textStoreOpener: openers.text,
+      vectorStoreOpener: openers.vector,
+      queryTimeout: const Duration(seconds: 20),
+    );
+    addTearDown(service.close);
+
+    final refreshed = await service.refresh();
+    expect(refreshed.failure, IndexFailure.none);
+    expect(refreshed.failed, 0, reason: '嵌入来源为每段正文都准备了向量');
+    expect(refreshed.textWritten, 3);
+    expect(refreshed.embedded, 3);
+
+    // 关键词一路：中文词元由引擎的 jieba 分词给出。
+    final keyword = await service.search(
+      '熵',
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(keyword.usable, isTrue);
+    expect(
+      keyword.hits.map((hit) => hit.identity),
+      contains(corpus.entropyPage),
+    );
+    expect(
+      keyword.hits
+          .map((hit) => hit.identity)
+          .where((identity) => identity.startsWith('message:')),
+      isNotEmpty,
+      reason: '消息正文也进文本集合',
+    );
+
+    // 语义一路：同义改写命中熵那一页，且同一来源只占一个名额。
+    final semantic = await service.search(
+      _querySynonym,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(semantic.usable, isTrue);
+    expect(semantic.keywordOnly, isFalse);
+    final identities = semantic.hits.map((hit) => hit.identity).toList();
+    expect(identities, contains(corpus.entropyPage));
+    expect(
+      identities.where((identity) => identity == corpus.entropyPage),
+      hasLength(1),
+    );
+  });
+
+  test('索引写到磁盘之后重开一份服务仍能检索', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('zhixin-index-reopen-');
+    addTearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final corpus = await _seed(db);
+    final repository = EvidenceRepository(db);
+    final openers = _openers(root.path);
+    final client = FixedEmbeddingClient(spec: _spec, vectors: _vectors);
+
+    final first = SearchIndexService(
+      repository: repository,
+      initialClient: client,
+      indexPath: root.path,
+      textStoreOpener: openers.text,
+      vectorStoreOpener: openers.vector,
+      queryTimeout: const Duration(seconds: 20),
+    );
+    await first.refresh();
+    await first.close();
+
+    final second = SearchIndexService(
+      repository: repository,
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
+      indexPath: root.path,
+      textStoreOpener: openers.text,
+      vectorStoreOpener: openers.vector,
+      queryTimeout: const Duration(seconds: 20),
+    );
+    addTearDown(second.close);
+    final keyword = await second.search(
+      '导数',
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(keyword.usable, isTrue);
+    expect(
+      keyword.hits.map((hit) => hit.identity),
+      contains(corpus.derivativePage),
+    );
+    expect(keyword.entries, 3, reason: '重开之后片段条数仍在');
+  });
+
+  test('记忆索引与检索索引共用文本 collection 的读取路径，两条都能命中', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('zhixin-index-memory-');
+    addTearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final memories = MemoryRepository(db);
+    final rootId = await memories.create(
+      kind: MemoryKind.episodic,
+      content: '解分式方程时忘记检验增根',
+    );
+    final exampleId = await memories.create(
+      kind: MemoryKind.semantic,
+      content: '讲解时先给一个例子',
+    );
+    final openers = _openers(root.path);
+    final memoryPath = p.join(root.path, memoryIndexDirectoryName);
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      indexPath: root.path,
+      memoryIndexPath: memoryPath,
+      textStoreOpener: openers.text,
+      vectorStoreOpener: openers.vector,
+      // 记忆索引只做全文索引，不配置嵌入来源也要能建立。
+      memoryStoreOpener: () =>
+          IsolateVectorStore.open(path: memoryPath, spec: textOnlyModelSpec),
+      queryTimeout: const Duration(seconds: 20),
+    );
+    addTearDown(service.close);
+
+    // 记忆的来源键是 `memory:<id>`，与证据标识不是同一种写法：文本 collection
+    // 的读取路径把它当成“认不出定位的命中”，不能因此丢掉。
+    final ordered = await service.rankMemories(
+      query: '增根怎么检验',
+      memories: await memories.list(),
+      candidateIds: [rootId, exampleId],
+    );
+    expect(ordered, isNotNull);
+    expect(ordered, isNotEmpty);
+    expect(ordered!.first, rootId);
+  });
+}

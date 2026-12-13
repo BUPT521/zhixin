@@ -142,8 +142,12 @@ double cosineDistance(List<double> left, List<double> right) {
 ///
 /// 标识自带种类、主记录编号与页码，材料与讨论编号在核对命中时按当前业务记录
 /// 重新填，所以索引不必再为每条片段存一份定位 JSON：读取时少一次解串，写入时
-/// 也少一份体积。认不出的标识返回空，调用方按候选不可用处理。
+/// 也少一份体积。记忆索引与检索索引共用文本 collection 的读取路径，它的来源键
+/// 不是证据标识，单独按前缀还原；认不出的标识返回空，用到定位的一路自己跳过。
 SemanticLocator? locatorForSourceKey(String sourceKey) {
+  if (sourceKey.startsWith('memory:')) {
+    return SemanticLocator(kind: 'memory', sourceKey: sourceKey);
+  }
   final id = EvidenceId.tryParse(sourceKey);
   if (id == null) return null;
   final primary = id.primaryId;

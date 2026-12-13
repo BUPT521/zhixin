@@ -606,6 +606,39 @@ void runVectorIndexContract(
       }, skip: skip);
     }
 
+    if (openTextOnly != null) {
+      test('来源键超过一处 `in (...)` 分块时预过滤仍然可用', () {
+        final textIndex = openTextOnly(root);
+        addTearDown(textIndex.close);
+        // 记忆召回会把当前范围内的全部记忆写进预过滤，长期使用后可能上百上千
+        // 条；过滤表达式按 128 个键一块拼接，这里让放行的键跨过这个边界。
+        const total = 300;
+        const allowedCount = 150;
+        final keys = [
+          for (var index = 0; index < total; index++) 'memory:bulk-$index',
+        ];
+        textIndex.writeSources([
+          for (final key in keys)
+            VectorSourceWrite(
+              locator: SemanticLocator(kind: 'memory', sourceKey: key),
+              sourceVersion: 'v1',
+              previousChunks: 0,
+              createdAt: _createdAt,
+              chunks: ['共同词元 ${key.split('-').last}'],
+            ),
+        ]);
+        final allowed = keys.sublist(0, allowedCount);
+        final hits = textIndex.searchText(
+          '共同词元',
+          k: total,
+          prefilter: SourceKeysVectorPrefilter(allowed),
+        );
+        final found = {for (final hit in hits) hit.sourceKey};
+        expect(found, isNotEmpty);
+        expect(found.difference(allowed.toSet()), isEmpty);
+      }, skip: skip);
+    }
+
     test('统计在 finishRefresh 之后写入，clear 之后归零', () {
       final index = openIndex();
       expect(index.sourceCount, 0);

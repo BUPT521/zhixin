@@ -118,7 +118,7 @@
 - **ZV-18 的内积度量与 `queryThreads` 复测。** 向量已单位化，但索引仍用余弦度量、`queryThreads` 固定为 1；改成内积会改变分值方向并牵动契约测试里与内存实现的对齐，需要有真机数据证明确有收益再动，因此保留现状。
 - **ADR-0112 遗留的 0.9.0 真机复测。** `vector_index_contract_test.dart` 的契约断言在 0.9.0 上成立，但 [向量检索基准](向量检索基准.md) 里的过滤查询耗时与内存占用是在 0.8.0 的 PLK110 上测的，还没有在 0.9.0 与新的集合选项（内存映射、256 MiB 写入缓冲）下复测，ADR-0022 决定第 3 条引用的数字需要按新参数复核一次。
 - **iOS 打包接入。** `fetch_zvec.dart` 已支持 `ios` 目标，把 XCFramework 放进 Runner 的 podspec 与签名流程仍未做；项目当前只出 Android 包。
-- **批 3 的耗时与内存对比验收。** 条目里写的 1500 来源/4500 片段脚本没有落成工具，本次只按用例回归与静态口径验证，重建耗时与峰值堆内存缺少前后对比数字。
+- **批 3 的耗时与内存对比验收。** 复测脚本已经落成：[index_rebuild_bench_test.dart](../app/test/evaluation/index_rebuild_bench_test.dart) 用真实 zvec 按刷新窗口写入两份 collection，量本地写入、收尾、查询与 RSS，运行方式与一次基线见 [向量检索基准](向量检索基准.md#10-本机重建基线的复测脚本2026-12-13)。它不覆盖嵌入与业务库重读；改动前后的对照仍要在两个提交上各跑一次同参数，本次只有基线。
 
 ---
 
@@ -165,7 +165,7 @@
 | Schema 校验补项 | 打开已有 collection 时同时核对可空性、FTS 分词器、词元过滤器与分词参数；schema 只读一次，校验与字段类型表用同一份 | `zvec_bridge.cc` |
 | JSON 与空指针防护 | 分值不是有限值时写成 0，避免一条坏分让 Dart 侧整份 `jsonDecode` 失败；字符串末尾的 0 显式写入；各入口校验句柄带着还开着的 collection | `zvec_bridge.cc`、`zvec_bridge.dart` |
 | 全文查询按实词 | 全文一路把查询按本地切词规则去掉虚词与标点后用空格拼起来，相邻词元固定按 OR 组合：整句问句直接交给 FTS 会因虚词、标点与 AND 约束一条也命不中 | `search_terms.dart`、`search_index_service.dart`、`search_index_memory.dart`、`zvec_bridge.cc` |
-| 命中不再读定位 JSON | 检索结果不再取回 `locator_json`：命中由来源键还原定位（`locatorForSourceKey`），几百条候选每条少一次解串与一段字符串拷贝；写入仍保留这一列，旧 collection 的这一列是非空字段，缺了它引擎会按“字段缺失”拒掉整条文档，保留它就不必抬升文本处理版本、让既有用户整库重新嵌入 | `vector_index.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`embedding.dart` |
+| 命中不再读定位 JSON | 检索结果不再取回 `locator_json`：命中由来源键还原定位（`locatorForSourceKey`），几百条候选每条少一次解串与一段字符串拷贝；记忆索引与检索索引共用文本 collection 的读取路径，`memory:<编号>` 不是证据标识，按前缀单独还原，认不出定位的命中保留下来、由用到定位的一路自己跳过，读取层不丢条目。写入仍保留这一列，旧 collection 的这一列是非空字段，缺了它引擎会按“字段缺失”拒掉整条文档，保留它就不必抬升文本处理版本、让既有用户整库重新嵌入 | `vector_index.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`embedding.dart` |
 | 写入与关闭的边角 | 批量写入时字段名在当次调用里只编码一次；关闭请求里关库失败也走完回执与关闭命令通道，后台线程退出后发请求不再让等待方永久挂着 | `zvec_bridge.dart`、`vector_store_isolate.dart` |
 | 回归用例 | 桥接层补空串写入与读回、全文分词管道与可空性不一致时打开失败两条用例；检索规则补切词、全文查询串、摘要与切块位置的用例；索引设置页读取失败用例改成在应用启动前占住索引目录，不再删除已经被打开的数据目录 | `zvec_bridge_smoke_test.dart`、`search_terms_test.dart`、`records_search_scope_test.dart` |
 | 摘要按片段定位 | 语义一路命中的长页没有字面词时，摘要按命中片段在原文里的位置取窗口（`semanticChunkStart` 折算，压缩空白后的位置按比例还原），不再固定从页首截一百个字 | `search_terms.dart`、`embedding.dart`、`search_index_service.dart` |

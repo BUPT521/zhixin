@@ -868,15 +868,15 @@ class ZvecVectorIndex implements VectorIndex {
           sourceVersion is! String) {
         continue;
       }
-      final locator = locatorForSourceKey(sourceKey);
-      if (locator == null) continue;
       result.add(
         StoredVector(
           sourceKey: sourceKey,
           chunk: chunk,
           content: includeContent ? content as String : '',
           sourceVersion: sourceVersion,
-          locator: locator,
+          // 文本 collection 也存记忆正文，记忆的来源键不是证据标识；认不出定位
+          // 时保留这条命中，由用到定位的一路自己跳过，不能在这里丢掉。
+          locator: locatorForSourceKey(sourceKey),
           distance: 0,
           score: hit.score,
         ),
