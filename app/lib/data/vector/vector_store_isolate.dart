@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import '../../domain/rules/embedding.dart';
 import 'vector_index.dart';
@@ -205,8 +206,9 @@ class IsolateVectorStore implements VectorStore {
     int k = 20,
     VectorPrefilter? prefilter,
   }) async {
-    final value =
-        await _send((id) => SearchRequest(id, query, k, prefilter)) as List;
+    final value = await _send(
+      (id) => SearchRequest(id, Float32List.fromList(query), k, prefilter),
+    ) as List;
     return [
       for (final row in value.cast<Map>())
         StoredVector(

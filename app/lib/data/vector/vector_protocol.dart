@@ -60,7 +60,7 @@ sealed class VectorRequest {
       'pruneSources' => PruneSourcesRequest(id, _strings(message['keep'])),
       'search' => SearchRequest(
         id,
-        _doubles(message['query']),
+        _f32Vector(message['query']),
         _int(message['k']),
         decodePrefilter(message['prefilter']),
       ),
@@ -233,9 +233,10 @@ final class PruneSourcesRequest extends VectorRequest {
 }
 
 final class SearchRequest extends VectorRequest {
-  const SearchRequest(super.id, this.query, this.k, this.prefilter);
+  SearchRequest(super.id, this.query, this.k, this.prefilter);
 
-  final List<double> query;
+  /// 查询向量；跨线程按 [Float32List] 传，字节数是 `List<double>` 的一半。
+  final Float32List query;
   final int k;
   final VectorPrefilter? prefilter;
 
@@ -426,6 +427,22 @@ List<Float32List> _f32Vectors(Object? value) {
       else
         Float32List.fromList(_doubles(vector)),
   ];
+}
+
+/// 解出一个 [Float32List]；已经是这个类型时直接复用缓冲，不复制。
+///
+/// 逐元素检查类型：`List.cast<double>()` 是惰性的，错误会推迟到构造
+/// `Float32List` 时以 `_TypeError` 抛出来，调用方按格式错误处理的约定就断了。
+Float32List _f32Vector(Object? value) {
+  if (value is Float32List) return value;
+  if (value is! List) throw FormatException('应为向量，实际是 $value');
+  final result = Float32List(value.length);
+  for (var index = 0; index < value.length; index++) {
+    final item = value[index];
+    if (item is! num) throw FormatException('向量元素不是数字：$item');
+    result[index] = item.toDouble();
+  }
+  return result;
 }
 
 SemanticLocator _locator(String raw) {

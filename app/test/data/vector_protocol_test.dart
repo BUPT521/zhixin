@@ -26,7 +26,7 @@ void main() {
         '2026-11-27 10:00:00',
       ),
       const PruneSourcesRequest(8, ['message:m1']),
-      const SearchRequest(9, [1.0, 0.0], 3, null),
+      SearchRequest(9, Float32List.fromList([1.0, 0.0]), 3, null),
       const SearchTextRequest(10, '熵', 3, null),
       const ClearRequest(11),
       const CloseRequest(12),
