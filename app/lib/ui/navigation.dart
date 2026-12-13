@@ -57,32 +57,29 @@ Future<T?> _push<T>(
   ),
 );
 
-/// 打开一条讨论：与首页同一张点阵纸与页面底色，只做淡入淡出。
+/// 打开一条讨论：整页不淡入，只有标题栏与内容各自就位。
 ///
-/// 首页的问候、卡片与讨论页的消息、输入条铺在同一层纸、同一种底色上，两页的
-/// 点阵又固定在屏幕上的同一处，所以这里不做横向推入，也不做纵向升起：纸一旦
-/// 跟着页面移动，淡入的两层点阵就会错开半格，看上去是一层在抖。只换内容不换
-/// 纸，打开讨论像是同一条对话换了内容；减少动态效果时直接显示终态。
-Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) =>
-    Navigator.of(context).push<T>(
-      PageRouteBuilder<T>(
-        transitionDuration: const Duration(milliseconds: 260),
-        reverseTransitionDuration: const Duration(milliseconds: 220),
-        pageBuilder: (context, animation, secondaryAnimation) =>
-            builder(context),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          if (context.reduceMotion) return child;
-          return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: const ZhixinMotion().enter,
-              reverseCurve: const ZhixinMotion().exit,
-            ),
-            child: child,
-          );
-        },
-      ),
-    );
+/// 首页与讨论页铺同一层点阵纸、同一种页面底色，两者落在同一处：整页做不透明度
+/// 动画时，两页的点阵在过渡途中叠在一起，读者看到的是两层内容互相透出来，纸和
+/// 底色却没有变化。所以路由一开始就把讨论页整页摆上去，纸与底色第一帧就在原处，
+/// 标题栏与正文由 [DiscussionChat] 按这条路由的动画各自归位；返回时反过来先让
+/// 内容退出，再撤掉整页，露出的仍是同一张纸。系统开减少动态效果时两个时长都取零。
+Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
+  final reduceMotion = context.reduceMotion;
+  return Navigator.of(context).push<T>(
+    PageRouteBuilder<T>(
+      transitionDuration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      reverseTransitionDuration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+          child,
+    ),
+  );
+}
 
 /// 打开学习页：原题、历次尝试与这一次的提示。
 Future<void> openLearning(BuildContext context, String questionId) =>

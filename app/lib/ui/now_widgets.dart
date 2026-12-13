@@ -476,15 +476,22 @@ class NowPendingTile extends StatelessWidget {
   }
 }
 
-/// 首页顶栏：左边新建、右边搜索，两枚入口都是圆形液态玻璃按钮，中间留空。
+/// 首页顶栏：左边新建、右边搜索，两枚入口都是 44 见的超椭圆液态玻璃按钮。
 ///
-/// 人格头像紧接这一带出现，比两枚 44 的按钮高出一点：头像居中，两侧各一枚入口，
-/// 首页的顶栏因此和详情页的顶栏是同一种材质，按钮背后的点阵与滚动内容透过来。
+/// 顶栏这一行是 44 高、上边距 8：44 的入口中心落在状态栏下方 30 处，与下面 56
+/// 见方的人格头像同一条中线。两枚入口因此不再各占一个角，而是和头像并成一排，
+/// 首页第一眼看到的是人，两侧是可以立刻做的事。
 class NowHeader extends StatelessWidget {
   const NowHeader({super.key, required this.onNew, required this.onSearch});
 
   final VoidCallback? onNew;
   final VoidCallback onSearch;
+
+  /// 入口的边长；人格头像比它大一档，两者中心线对齐。
+  static const double actionSize = 44;
+
+  /// 顶栏上边距：与首页内容的顶部留白一起决定两枚入口和头像的中心线。
+  static const double topPadding = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -493,21 +500,19 @@ class NowHeader extends StatelessWidget {
       bottom: false,
       child: PageWidth(
         child: Padding(
-          // 两枚按钮比状态栏低一档，中心线也比头像低一点：头像顶缘因此高过
-          // 两枚图标，顶栏这一带的视觉重心落在头像上。
           padding: EdgeInsets.fromLTRB(
             theme.space.page,
-            12,
+            topPadding,
             theme.space.page,
             0,
           ),
           child: SizedBox(
-            height: 44,
+            height: actionSize,
             child: Stack(
               children: [
                 Align(
                   alignment: AlignmentDirectional.centerStart,
-                  child: _NowCircleAction(
+                  child: _NowGlassAction(
                     key: const ValueKey('now-new-discussion'),
                     tooltip: '新建',
                     icon: FLucideIcons.squarePen,
@@ -516,7 +521,7 @@ class NowHeader extends StatelessWidget {
                 ),
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: _NowCircleAction(
+                  child: _NowGlassAction(
                     key: const ValueKey('now-search'),
                     tooltip: '搜索',
                     icon: FLucideIcons.search,
@@ -532,12 +537,13 @@ class NowHeader extends StatelessWidget {
   }
 }
 
-/// 顶栏的一枚圆形液态玻璃动作；按下时只缩到 0.95，不再换底色。
+/// 顶栏的一枚液态玻璃动作；按下时只缩到 0.95，不再换底色。
 ///
-/// 形状、玻璃与投影都交给 [ZhixinLiquidGlass]：首页和讨论页的顶栏按钮因此是同
-/// 一种材质；系统开“减少透明度”或“高对比度”时退回实色圆形。
-class _NowCircleAction extends StatelessWidget {
-  const _NowCircleAction({
+/// 形状取超椭圆，与卡片里的类型图标、页面的表单控件是同一套圆角语言；圆形只留给
+/// 人格头像，读的人一眼分得开“人”和“能做的事”。系统开“减少透明度”或“高对比度”
+/// 时由玻璃自己退回实色面。
+class _NowGlassAction extends StatelessWidget {
+  const _NowGlassAction({
     super.key,
     required this.tooltip,
     required this.icon,
@@ -551,6 +557,7 @@ class _NowCircleAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final shape = RoundedSuperellipseBorder(borderRadius: theme.radius.control);
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -560,15 +567,15 @@ class _NowCircleAction extends StatelessWidget {
         scale: 0.95,
         enabled: onPressed != null,
         child: SizedBox(
-          width: 44,
-          height: 44,
+          width: NowHeader.actionSize,
+          height: NowHeader.actionSize,
           child: ZhixinLiquidGlass(
             subtleShadow: true,
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: theme.radius.control,
             child: Material(
               type: MaterialType.transparency,
               child: InkWell(
-                customBorder: const CircleBorder(),
+                customBorder: shape,
                 splashFactory: NoSplash.splashFactory,
                 highlightColor: Colors.transparent,
                 onTap: onPressed,
@@ -618,8 +625,9 @@ class NowPersonaIntro extends StatelessWidget {
     final colors = theme.colors;
     final light = context.isLight;
     final avatar = Container(
-      width: 60,
-      height: 60,
+      key: const ValueKey('now-persona-avatar'),
+      width: 56,
+      height: 56,
       padding: const EdgeInsets.all(3),
       decoration: ShapeDecoration(
         color: colors.card,

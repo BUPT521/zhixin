@@ -7,6 +7,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/ui/discussion_chat.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
 import 'package:zhixin/ui/learning_page.dart';
@@ -123,22 +124,50 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('讨论页铺同一层点阵纸，打开讨论时纸不移动', (tester) async {
+  testWidgets('讨论页铺同一层点阵纸，打开讨论时纸不移动、只换内容', (tester) async {
     await openApp(tester);
     final homePaper = tester.getRect(find.byType(DotPaperBackground));
 
     await tester.tap(find.byKey(const ValueKey('now-new-discussion')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 90));
-    // 过渡途中两页都在树上：两层的纸落在同一处，说明淡入没有带着纸一起位移。
+    // 过渡途中两页都在树上：两层的纸落在同一处，说明过渡没有带着纸一起位移。
     final papers = find.byType(DotPaperBackground);
     expect(papers, findsNWidgets(2));
     expect(tester.getRect(papers.at(0)), homePaper);
     expect(tester.getRect(papers.at(1)), homePaper);
 
+    // 整页不做不透明度动画：纸不参与淡入，淡入的是标题栏下面的正文。
+    expect(
+      find.ancestor(of: papers.at(1), matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+    final enter = find.byType(DiscussionEnterTransition);
+    expect(enter, findsNWidgets(2));
+    final headerEnter = find.byWidgetPredicate(
+      (widget) => widget is DiscussionEnterTransition && !widget.fade,
+    );
+    final bodyEnter = find.byWidgetPredicate(
+      (widget) => widget is DiscussionEnterTransition && widget.fade,
+    );
+    // 标题栏里有液态玻璃，只做位移，不套不透明度。
+    expect(
+      find.descendant(of: headerEnter, matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+    final bodyFade = find
+        .descendant(of: bodyEnter, matching: find.byType(FadeTransition))
+        .first;
+    expect(
+      tester.widget<FadeTransition>(bodyFade).opacity.value,
+      greaterThan(0),
+    );
+    expect(tester.widget<FadeTransition>(bodyFade).opacity.value, lessThan(1));
+
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(find.byType(DotPaperBackground), findsOneWidget);
+    expect(tester.widget<FadeTransition>(bodyFade).opacity.value, 1);
     expect(tester.takeException(), isNull);
   });
 

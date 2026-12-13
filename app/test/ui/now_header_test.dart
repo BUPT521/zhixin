@@ -6,6 +6,7 @@ import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/persona_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 
 import 'workspace_support.dart';
@@ -73,26 +74,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('顶栏两枚入口是液态玻璃，人格头像的顶缘高过它们', (tester) async {
+  testWidgets('顶栏两枚入口是超椭圆液态玻璃，与人格头像落在同一条中线', (tester) async {
     await openApp(tester);
+    const size = NowHeader.actionSize;
     for (final key in const ['now-new-discussion', 'now-search']) {
-      expect(
-        find.descendant(
-          of: find.byKey(ValueKey(key)),
-          matching: find.byType(ZhixinLiquidGlass),
-        ),
-        findsOneWidget,
-        reason: '$key 是圆形液态玻璃按钮',
+      final glass = find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(ZhixinLiquidGlass),
       );
+      expect(glass, findsOneWidget, reason: '$key 是液态玻璃按钮');
+      // 形状取控件那一档的超椭圆，与圆形的人格头像分开：动作入口不再是圆。
+      expect(
+        tester.widget<ZhixinLiquidGlass>(glass).borderRadius,
+        const ZhixinRadius().control,
+      );
+      final rect = tester.getRect(find.byKey(ValueKey(key)));
+      expect(rect.width, size);
+      expect(rect.height, size);
     }
-    // 头像压在顶栏这一带：内容从状态栏下方起算，头像比两枚 44 的入口高一截。
-    final persona = tester.getRect(find.byType(NowPersonaIntro));
+    // 头像 56 见方，与两枚 44 的入口同一条中线，顶缘因此高过它们。
+    final avatar = tester.getRect(
+      find.byKey(const ValueKey('now-persona-avatar')),
+    );
     final left = tester.getRect(
       find.byKey(const ValueKey('now-new-discussion')),
     );
     final right = tester.getRect(find.byKey(const ValueKey('now-search')));
-    expect(persona.top, lessThan(left.top));
-    expect(persona.top, lessThan(right.top));
+    expect(avatar.width, 56);
+    expect(avatar.height, 56);
+    expect(avatar.center.dy, closeTo(left.center.dy, 0.5));
+    expect(avatar.center.dy, closeTo(right.center.dy, 0.5));
+    expect(avatar.top, lessThan(left.top));
+    expect(avatar.top, lessThan(right.top));
     expect(left.top, closeTo(right.top, 0.5));
     expect(tester.takeException(), isNull);
   });

@@ -364,191 +364,209 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
             return DetailScaffold(
               safeBottom: false,
-              header: ListenableBuilder(
-                listenable: _controller.headerListenable,
-                builder: (context, _) => DiscussionHeader(
-                  startNew: widget.startNew,
-                  heroConversationId: widget.conversationId,
-                  record: _controller.record,
-                  hasMessages: _controller.messages.isNotEmpty,
-                  sending: _controller.reply.sending,
-                  answering: _controller.reply.answering,
-                  onStartAnswering: () => _controller.startAnswering(context),
-                  onShowSource: () {
-                    final record = _controller.record;
-                    if (record != null) _controller.showSource(context, record);
-                  },
-                  onStartStudyPlan: () => _controller.startStudyPlan(context),
-                  onEnd: () => _controller.end(context),
+              header: DiscussionEnterTransition(
+                offset: const Offset(0, -8),
+                fade: false,
+                child: ListenableBuilder(
+                  listenable: _controller.headerListenable,
+                  builder: (context, _) => DiscussionHeader(
+                    startNew: widget.startNew,
+                    heroConversationId: widget.conversationId,
+                    record: _controller.record,
+                    hasMessages: _controller.messages.isNotEmpty,
+                    sending: _controller.reply.sending,
+                    answering: _controller.reply.answering,
+                    onStartAnswering: () => _controller.startAnswering(context),
+                    onShowSource: () {
+                      final record = _controller.record;
+                      if (record != null) {
+                        _controller.showSource(context, record);
+                      }
+                    },
+                    onStartStudyPlan: () => _controller.startStudyPlan(context),
+                    onEnd: () => _controller.end(context),
+                  ),
                 ),
               ),
               child: Stack(
                 children: [
                   // 与首页同一层点阵纸，铺在最底下，位置与首页完全一致：打开讨论
-                  // 是淡入，两页的纸叠在同一处，过渡时只有内容在换。
+                  // 时整页第一帧就立在原处，这层纸不参与淡入，过渡途中不会闪。
                   const Positioned.fill(child: DotPaperBackground()),
                   Positioned.fill(
-                    child: SafeArea(
-                      bottom: false,
-                      child: Column(
-                        children: [
-                          ListenableBuilder(
-                            listenable: _controller.contextBarListenable,
-                            builder: (context, _) {
-                              final record = _controller.record;
-                              if (record == null) {
-                                return const SizedBox.shrink();
-                              }
-                              // 目标、材料、查找与结束状态这一行随记录读完才出现，按
-                              // 高度展开，消息列表不在一帧里被它挤下去。
-                              return ExpandReveal(
-                                visible: true,
-                                animateOnInit: true,
-                                child: DiscussionContextBar(
-                                  record: record,
-                                  goals: _controller.goals,
-                                  hasMessages: _controller.messages.isNotEmpty,
-                                  sending: _controller.reply.sending,
-                                  searchOpen: _controller.search.open,
-                                  onChooseGoal: () =>
-                                      _controller.chooseGoal(context),
-                                  onChooseMaterial: () =>
-                                      _controller.chooseMaterial(context),
-                                  onOpenSearch: _controller.openSearch,
-                                ),
-                              );
-                            },
-                          ),
-                          ListenableBuilder(
-                            listenable: _controller.searchListenable,
-                            builder: (context, _) {
-                              final search = _controller.search;
-                              return ExpandReveal(
-                                visible: search.open,
-                                child: DiscussionSearchBar(
-                                  controller: search.input,
-                                  focusNode: search.focus,
-                                  query: search.input.text,
-                                  matchCount: search.hits.length,
-                                  matchIndex: search.index,
-                                  loading: search.loading,
-                                  failure: search.failure,
-                                  onSubmitted: search.run,
-                                  onPrevious: () => search.step(-1),
-                                  onNext: () => search.step(1),
-                                  onRetry: search.retry,
-                                  onClose: _controller.closeSearch,
-                                ),
-                              );
-                            },
-                          ),
-                          Expanded(
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: ListenableBuilder(
-                                    listenable: _controller.timelineListenable,
-                                    builder: (context, _) {
-                                      final firstLoad =
-                                          loading && _controller.firstLoad;
-                                      return FadeIn(
-                                        trigger: firstLoad,
-                                        playOnInit: false,
-                                        child: firstLoad
-                                            ? ListSkeleton(
-                                                rows: 3,
-                                                padding: EdgeInsets.all(
-                                                  theme.space.page,
-                                                ),
-                                              )
-                                            : BuddyTimeline(
-                                                adapter: _timelineAdapter,
-                                              ),
-                                      );
-                                    },
+                    child: DiscussionEnterTransition(
+                      offset: const Offset(0, 8),
+                      child: SafeArea(
+                        bottom: false,
+                        child: Column(
+                          children: [
+                            ListenableBuilder(
+                              listenable: _controller.contextBarListenable,
+                              builder: (context, _) {
+                                final record = _controller.record;
+                                if (record == null) {
+                                  return const SizedBox.shrink();
+                                }
+                                // 目标、材料、查找与结束状态这一行随记录读完才出现，按
+                                // 高度展开，消息列表不在一帧里被它挤下去。
+                                return ExpandReveal(
+                                  visible: true,
+                                  animateOnInit: true,
+                                  child: DiscussionContextBar(
+                                    record: record,
+                                    goals: _controller.goals,
+                                    hasMessages:
+                                        _controller.messages.isNotEmpty,
+                                    sending: _controller.reply.sending,
+                                    searchOpen: _controller.search.open,
+                                    onChooseGoal: () =>
+                                        _controller.chooseGoal(context),
+                                    onChooseMaterial: () =>
+                                        _controller.chooseMaterial(context),
+                                    onOpenSearch: _controller.openSearch,
                                   ),
-                                ),
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Padding(
-                                        padding: EdgeInsets.only(
-                                          right: theme.space.page,
-                                          bottom: theme.space.sm,
-                                        ),
-                                        child: ListenableBuilder(
-                                          listenable:
-                                              _controller.timelineListenable,
-                                          builder: (context, _) {
-                                            final hasMessages =
-                                                _controller.messages.isNotEmpty;
-                                            return ValueListenableBuilder<bool>(
-                                              valueListenable:
-                                                  _showScrollToBottom,
-                                              builder: (context, visible, _) =>
-                                                  DiscussionScrollToBottomButton(
-                                                    visible:
-                                                        visible && hasMessages,
-                                                    onPressed: _jumpToEnd,
-                                                  ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      ZhixinToastClearance(
-                                        ridesAboveKeyboard: true,
-                                        onHeightChanged:
-                                            _composerClearance.report,
-                                        child: ListenableBuilder(
-                                          listenable:
-                                              _controller.composerListenable,
-                                          builder: (context, _) =>
-                                              DiscussionComposer(
-                                                controller: _controller.input,
-                                                broughtSourcesCount:
-                                                    AppScope.of(context)
-                                                        .broughtSources
-                                                        .length,
-                                                pickedPhotos: _controller
-                                                    .attachments
-                                                    .picked,
-                                                pickingPhotos: _controller
-                                                    .attachments
-                                                    .busy,
-                                                sending:
-                                                    _controller.reply.sending,
-                                                conversationClosed:
-                                                    _controller.record?.open ==
-                                                    false,
-                                                onClearBroughtSources: () =>
-                                                    _controller
-                                                        .clearBroughtSources(
-                                                          context,
-                                                        ),
-                                                onPickPhotos: () => _controller
-                                                    .attachments
-                                                    .choose(context),
-                                                onRemovePhoto: _controller
-                                                    .attachments
-                                                    .removeAt,
-                                                onSend: () =>
-                                                    _controller.send(context),
-                                                onStop: _controller.stop,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                                );
+                              },
                             ),
-                          ),
-                        ],
+                            ListenableBuilder(
+                              listenable: _controller.searchListenable,
+                              builder: (context, _) {
+                                final search = _controller.search;
+                                return ExpandReveal(
+                                  visible: search.open,
+                                  child: DiscussionSearchBar(
+                                    controller: search.input,
+                                    focusNode: search.focus,
+                                    query: search.input.text,
+                                    matchCount: search.hits.length,
+                                    matchIndex: search.index,
+                                    loading: search.loading,
+                                    failure: search.failure,
+                                    onSubmitted: search.run,
+                                    onPrevious: () => search.step(-1),
+                                    onNext: () => search.step(1),
+                                    onRetry: search.retry,
+                                    onClose: _controller.closeSearch,
+                                  ),
+                                );
+                              },
+                            ),
+                            Expanded(
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: ListenableBuilder(
+                                      listenable:
+                                          _controller.timelineListenable,
+                                      builder: (context, _) {
+                                        final firstLoad =
+                                            loading && _controller.firstLoad;
+                                        return FadeIn(
+                                          trigger: firstLoad,
+                                          playOnInit: false,
+                                          child: firstLoad
+                                              ? ListSkeleton(
+                                                  rows: 3,
+                                                  padding: EdgeInsets.all(
+                                                    theme.space.page,
+                                                  ),
+                                                )
+                                              : BuddyTimeline(
+                                                  adapter: _timelineAdapter,
+                                                ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Padding(
+                                          padding: EdgeInsets.only(
+                                            right: theme.space.page,
+                                            bottom: theme.space.sm,
+                                          ),
+                                          child: ListenableBuilder(
+                                            listenable:
+                                                _controller.timelineListenable,
+                                            builder: (context, _) {
+                                              final hasMessages = _controller
+                                                  .messages
+                                                  .isNotEmpty;
+                                              return ValueListenableBuilder<
+                                                bool
+                                              >(
+                                                valueListenable:
+                                                    _showScrollToBottom,
+                                                builder: (context, visible, _) =>
+                                                    DiscussionScrollToBottomButton(
+                                                      visible:
+                                                          visible &&
+                                                          hasMessages,
+                                                      onPressed: _jumpToEnd,
+                                                    ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                        ZhixinToastClearance(
+                                          ridesAboveKeyboard: true,
+                                          onHeightChanged:
+                                              _composerClearance.report,
+                                          child: ListenableBuilder(
+                                            listenable:
+                                                _controller.composerListenable,
+                                            builder: (context, _) =>
+                                                DiscussionComposer(
+                                                  controller: _controller.input,
+                                                  broughtSourcesCount:
+                                                      AppScope.of(context)
+                                                          .broughtSources
+                                                          .length,
+                                                  pickedPhotos: _controller
+                                                      .attachments
+                                                      .picked,
+                                                  pickingPhotos: _controller
+                                                      .attachments
+                                                      .busy,
+                                                  sending:
+                                                      _controller.reply.sending,
+                                                  conversationClosed:
+                                                      _controller
+                                                          .record
+                                                          ?.open ==
+                                                      false,
+                                                  onClearBroughtSources: () =>
+                                                      _controller
+                                                          .clearBroughtSources(
+                                                            context,
+                                                          ),
+                                                  onPickPhotos: () =>
+                                                      _controller.attachments
+                                                          .choose(context),
+                                                  onRemovePhoto: _controller
+                                                      .attachments
+                                                      .removeAt,
+                                                  onSend: () =>
+                                                      _controller.send(context),
+                                                  onStop: _controller.stop,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -558,6 +576,52 @@ class _DiscussionChatState extends State<DiscussionChat> {
           },
         );
       },
+    );
+  }
+}
+
+/// 讨论页打开与返回时，标题栏与内容各自的归位方式。
+///
+/// 整页不做不透明度动画：讨论页与首页铺的是同一层点阵纸，整页淡入只是让两层
+/// 一模一样的内容互相透出，纸和底色都看不出变化；而且标题栏的液态玻璃一旦被
+/// [Opacity] 包住，模糊取不到背景，过渡途中会变成一块灰。这里只让内容动：标题栏
+/// 从上方 8 个逻辑像素落到原位，正文淡入并上移 8 个逻辑像素，纸留在原处不动。
+///
+/// 动画取所在这条路由的 [ModalRoute.animation]：首页的“新建”与继续入口、记录与
+/// 安排里的讨论都经由同一个路由打开，三处因此是同一种归位方式。系统开减少动态
+/// 效果时直接给终态。
+class DiscussionEnterTransition extends StatelessWidget {
+  const DiscussionEnterTransition({
+    super.key,
+    required this.child,
+    required this.offset,
+    this.fade = true,
+  });
+
+  final Widget child;
+
+  /// 动画起点的位移，归位到零；标题栏从上方来，正文从下方来。
+  final Offset offset;
+
+  /// 是否同时淡入。标题栏里有液态玻璃，只做位移。
+  final bool fade;
+
+  @override
+  Widget build(BuildContext context) {
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || context.reduceMotion) return child;
+    final curve = CurvedAnimation(
+      parent: animation,
+      curve: const ZhixinMotion().enter,
+      reverseCurve: const ZhixinMotion().exit,
+    );
+    Widget content = child;
+    if (fade) content = FadeTransition(opacity: curve, child: content);
+    return AnimatedBuilder(
+      animation: curve,
+      child: content,
+      builder: (context, child) =>
+          Transform.translate(offset: offset * (1 - curve.value), child: child),
     );
   }
 }

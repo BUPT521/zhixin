@@ -34,7 +34,7 @@ class PageWidth extends StatelessWidget {
 /// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。
 const double _headerHorizontalMargin = 20.0;
 
-/// 悬浮液态玻璃按钮组与圆形返回按钮的统一尺寸高度。
+/// 悬浮液态玻璃按钮组与单枚动作按钮的统一尺寸高度。
 ///
 /// 不取 [ZhixinSpace.controlHeight]：顶栏这枚胶囊里的切面高光、暗色轮廓与图标
 /// 居中都是按 44 调的，跟着表单控件一起长高之后，玻璃的明暗落在错误的位置、
@@ -76,8 +76,8 @@ class ZhixinHeaderScrollScope extends InheritedWidget {
 
 /// 页面顶部的悬浮控制标题栏（iOS 26 Liquid Glass 风格）。
 ///
-/// 左侧返回按钮为独立圆形液态玻璃按钮，右侧动作按钮收进单枚圆形或成组液态玻璃
-/// 胶囊中，与底部悬浮液态玻璃胶囊首尾呼应。滚动时不绘制全宽毛玻璃横带与硬质
+/// 左侧返回按钮为独立超椭圆液态玻璃按钮，右侧动作按钮收进单枚超椭圆或成组液态
+/// 玻璃胶囊中，与底部悬浮液态玻璃胶囊首尾呼应。滚动时不绘制全宽毛玻璃横带与硬质
 /// 发丝底边线，仅在标题与状态栏后方淡入极轻的渐变羽化承接滚动内容；系统开启
 /// “高对比度”或“减少动态效果”时玻璃退回实色按钮与实色底面。
 class ZhixinHeader extends StatelessWidget {
@@ -235,7 +235,7 @@ class ZhixinHeader extends StatelessWidget {
 
     final leading = <Widget>[
       if (showBack)
-        _HeaderGlassCircle(
+        _HeaderGlassAction(
           child: forui.FHeaderAction(
             key: const ValueKey('zhixin-header-back'),
             icon: const Icon(FLucideIcons.arrowLeft),
@@ -351,10 +351,10 @@ class ZhixinHeader extends StatelessWidget {
     );
   }
 
-  /// 将单枚图标收成独立圆形玻璃按钮，多枚动作或文字按钮收进同一枚悬浮玻璃胶囊。
+  /// 将单枚图标收成独立超椭圆玻璃按钮，多枚动作或文字按钮收进同一枚悬浮玻璃胶囊。
   Widget _wrapActionGroup(List<Widget> items) {
     if (items.length == 1 && items.first is ZhixinHeaderAction) {
-      return _HeaderGlassCircle(child: items.first);
+      return _HeaderGlassAction(child: items.first);
     }
     return _HeaderGlassCapsule(items: items);
   }
@@ -372,9 +372,12 @@ bool _enabledOf(Widget item) => switch (item) {
   _ => true,
 };
 
-/// 独立圆形液态玻璃按钮底座，容纳单枚图标动作或返回按钮。
-class _HeaderGlassCircle extends StatelessWidget {
-  const _HeaderGlassCircle({required this.child});
+/// 独立超椭圆液态玻璃按钮底座，容纳单枚图标动作或返回按钮。
+///
+/// 圆角取控件那一档，与首页顶栏的两枚入口同一种形状：圆形只留给首页的人格头像，
+/// 动作入口一律是超椭圆，打开讨论时两个页面的顶栏因此不换一套圆角语言。
+class _HeaderGlassAction extends StatelessWidget {
+  const _HeaderGlassAction({required this.child});
 
   final Widget child;
 
@@ -390,6 +393,7 @@ class _HeaderGlassCircle extends StatelessWidget {
         enabled: _enabledOf(child),
         child: ZhixinLiquidGlass(
           subtleShadow: true,
+          borderRadius: context.zhixin.radius.control,
           child: Center(widthFactor: 1, heightFactor: 1, child: child),
         ),
       ),
