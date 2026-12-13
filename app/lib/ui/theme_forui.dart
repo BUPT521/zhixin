@@ -680,7 +680,11 @@ forui.FTypeface _systemFace(forui.FTypeface base) => base.copyWith(
 );
 
 /// 复制一份不带字族的文字样式；[TextStyle.copyWith] 无法清空字族，只能重建。
+///
+/// 预览截图时字族取 [debugPreviewFontFamily]，其余时候为空，由系统字体提供
+/// 字形；见 theme.dart 的说明。
 TextStyle _systemText(TextStyle style) => TextStyle(
+  fontFamily: debugPreviewFontFamily,
   color: style.color,
   foreground: style.foreground,
   backgroundColor: style.backgroundColor,

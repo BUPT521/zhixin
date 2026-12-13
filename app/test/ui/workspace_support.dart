@@ -122,16 +122,6 @@ void registerWorkspaceTests({bool disableTelemetry = true}) {
           const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
           (_) async => null,
         );
-    final fontPath = Platform.environment['ZHIXIN_PREVIEW_FONT'];
-    if (fontPath != null) {
-      final bytes = ByteData.sublistView(await File(fontPath).readAsBytes());
-      for (final family in ['Roboto', 'Ahem']) {
-        await (FontLoader(family)..addFont(Future.value(bytes))).load();
-      }
-      await (FontLoader(
-        'MaterialIcons',
-      )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-    }
   });
 
   tearDown(() async {

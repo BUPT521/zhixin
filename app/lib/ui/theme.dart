@@ -16,6 +16,15 @@ part 'theme_tokens.dart';
 part 'theme_forui.dart';
 part 'theme_material.dart';
 
+/// 预览截图用的字族，生产环境保持 null，页面文字跟随手机系统字体。
+///
+/// `flutter test` 的引擎只有一份占位字体，每个字形都画成方块，截图里的标题、
+/// 正文与图标都读不出内容。截图用例在取主题之前把它设成测试里加载好的真实
+/// 字族，两套主题里没有单独指定字族的每一档文字都带上它；主题生成一次就缓存，
+/// 所以只能在第一次取主题之前设置，之后再改不会重新生成。
+@visibleForTesting
+String? debugPreviewFontFamily;
+
 /// 应用的两套外观：色值与字号只在这一组文件里定义一次，Forui 主题、页面读到的
 /// 字号与颜色、回答正文的 Markdown 主题都从同一份生成。
 ///

@@ -45,6 +45,8 @@ flutter test
 
 CI 跑的就是这三条。构建钩子与下载脚本也在格式检查范围内，因为它们与 `lib/` 一起演进而容易被漏掉。测试用 drift 的内存库在 Dart VM 里执行同一套表结构，不必起模拟器；备份与恢复预检的只读副本用 `package:sqlite3` 打开，和执行器是同一个实现。语义索引的契约测试、桥接层冒烟用例与后台 isolate 用例在 `ZVEC_LIBRARY_PATH` 没有设置时跳过并打印原因，CI 的 Linux 任务会设置这个变量。账号与云同步的用例用 `test/support/fake_server.dart` 的进程内假服务端走登录、刷新、备份、提交序列与附件的往返，不访问网络；服务端自己的行为由 `server/` 下的 Go 用例覆盖。
 
+界面用例里的 `preview()` 用来出预览截图：把 `ZHIXIN_UI_PREVIEW_DIR` 设成一个目录再跑对应用例，页面会按 2 倍像素截成 PNG 放进去。测试引擎只带一份占位字体，所有字形都画成方块，所以设了这个变量之后，`test/support/preview_fonts.dart` 会从系统里找一份中文字体（Windows 取微软雅黑，Linux 与 macOS 取 Noto 与苹方，也可以用 `ZHIXIN_PREVIEW_FONT` 指定文件），连同 Flutter 的图标字体与 Forui 的 Inter、Lucide 一起加载，再把两套主题的字族固定到它，截图里的标题、正文与图标才读得出内容；没有设这个变量时不加载任何字体，用例仍按占位字体的宽度判断布局与换行。
+
 ## 目录
 
 ```

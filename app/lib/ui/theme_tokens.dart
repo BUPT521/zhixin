@@ -479,7 +479,9 @@ ZhixinTextStyles _textStyles(_Palette palette) {
   }) => TextStyle(
     // 不指定字族，中文与西文都跟随手机系统字体：指定自定义字族时，中文会
     // 回落到思源黑体，绕过厂商的系统字体，而且回退字重往往只有常规与粗体
-    // 两档，w500、w600 会被就近取成粗体，整屏显得处处都粗。
+    // 两档，w500、w600 会被就近取成粗体，整屏显得处处都粗。预览截图时由
+    // [debugPreviewFontFamily] 固定成测试里加载的真实字体，见 theme.dart。
+    fontFamily: debugPreviewFontFamily,
     fontSize: fontSize,
     height: height,
     letterSpacing: letterSpacing,
