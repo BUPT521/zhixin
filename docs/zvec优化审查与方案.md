@@ -149,7 +149,7 @@
 
 ## 11. 第三轮审查（2026-12-13）
 
-这一轮按“先修正确性，再拆并发与热路径”的顺序复核，改动分十七组，全部通过 `dart format`、`flutter analyze` 与带 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`。
+这一轮按“先修正确性，再拆并发与热路径”的顺序复核，改动分十八组，全部通过 `dart format`、`flutter analyze` 与带 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`。
 
 | 组 | 改动 | 位置 |
 |---|---|---|
@@ -168,6 +168,7 @@
 | 命中不再读定位 JSON | 检索结果不再取回 `locator_json`：命中由来源键还原定位（`locatorForSourceKey`），几百条候选每条少一次解串与一段字符串拷贝；记忆索引与检索索引共用文本 collection 的读取路径，`memory:<编号>` 不是证据标识，按前缀单独还原，认不出定位的命中保留下来、由用到定位的一路自己跳过，读取层不丢条目。写入仍保留这一列，旧 collection 的这一列是非空字段，缺了它引擎会按“字段缺失”拒掉整条文档，保留它就不必抬升文本处理版本、让既有用户整库重新嵌入 | `vector_index.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`embedding.dart` |
 | 切块按句子边界 | 切点优先落在段落、换行、句号、分号、感叹号与问号之后，块长在三百二十字上下小幅波动；块序号与来源版本不变，已经写进索引的旧块仍然可检索，文本处理版本不动，块数变了的来源在下一次刷新时按新规则重写（只重写块数变化的来源，不是整库重嵌）。摘要的片段位置改为按同一套规则重算（`semanticChunkStartOf`），不再按固定步长估 | `embedding.dart`、`search_index_service.dart`、`search_index_refresh.dart` |
 | 写入与关闭的边角 | 批量写入时字段名在当次调用里只编码一次；关闭请求里关库失败也走完回执与关闭命令通道，后台线程退出后发请求不再让等待方永久挂着 | `zvec_bridge.dart`、`vector_store_isolate.dart` |
+| 端侧内存分级 | 引擎内存上限按物理内存四分之一、夹在 256 MiB 与 2 GiB 之间，读不到 `/proc/meminfo` 时沿用 2 GiB；文本与记忆集合的写入缓冲降到 64 MiB，向量集合保持 256 MiB | `data/vector/memory_budget.dart`、`zvec_vector_index.dart` |
 | 回归用例 | 桥接层补空串写入与读回、全文分词管道与可空性不一致时打开失败两条用例；检索规则补切词、全文查询串、摘要与切块位置的用例；索引设置页读取失败用例改成在应用启动前占住索引目录，不再删除已经被打开的数据目录 | `zvec_bridge_smoke_test.dart`、`search_terms_test.dart`、`records_search_scope_test.dart` |
 | 摘要按片段定位 | 语义一路命中的长页没有字面词时，摘要按命中片段在原文里的位置取窗口（按同一套切块规则重算片段起点，压缩空白后的位置按比例还原），不再固定从页首截一百个字 | `search_terms.dart`、`embedding.dart`、`search_index_service.dart` |
 
@@ -177,7 +178,7 @@
 - **`text_hash` 的片段复用。** 向量 collection 仍为每条片段写一份文本哈希，但没有读取处：ADR-0030 设想的“局部修改页只重算变化片段”还没有实现，现在换模型或文本处理版本时仍整份重新嵌入。它同样不能只停写（向量 collection 里是必填字段），要真正兑现得给 `fetch` 增加取回向量的能力并按哈希复用未变片段，这一轮没有做。
 - **全量刷新写文本前的版本核对。** 这一轮把逐条 `semanticSource` 换成按窗口一次批量读取（`semanticSourceVersions`，按来源种类各发一条 `IN` 查询），语义不变；逐条读取只剩嵌入之后的那次迟到核对，它只处理本窗口待写的来源，条数与嵌入批次同量级。
 - **归一化与协议传输。** 嵌入来源已经返回单位向量，刷新与查询又各算一遍范数；`SearchRequest` 仍传 `List<double>`，批量写入协议没有用 `TransferableTypedData`。前者每片段只多一遍乘加，后者要改线上协议与多处夹具，收益小于改动面。
-- **端侧内存分级。** 引擎内存上限仍写死 2 GiB，集合选项对三份 collection 相同。按设备内存与集合角色分化需要真机的内存与耗时数据，没有数据时调整只是换一个猜测值。
+- **端侧内存分级。** 引擎内存上限改为按物理内存的四分之一取值、夹在 256 MiB 与 2 GiB 之间（`data/vector/memory_budget.dart` 读 `/proc/meminfo` 的 `MemTotal`，读不到时沿用 2 GiB）；集合写入缓冲按角色分化，文本与记忆集合 64 MiB，向量集合保持 256 MiB。剩下的是 `queryThreads` 与内积度量：两者都会改变分值或延迟特性，仍需要真机数据。
 - **查询线程与内积度量。** 仍是 `queryThreads: 1` 与余弦度量（ZV-18 未完成项），原因与第 9 节相同。
 - **清理旧模型目录时的占用探测。** `_isCollectionInUse` 仍整份打开再关闭，切换模型后残留大索引会多一次 manifest 与 mmap 加载；它只发生在换模型时，暂不改。
 - **`optimize` 的空窗执行。** 收尾仍独占所在 collection 的队列数秒，同一时间落入的检索只能等预算用完；要真正错开得改引擎的调用方式或换进程，不在这一轮。

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../domain/rules/embedding.dart';
+import 'memory_budget.dart';
 import '../atomic_file.dart';
 import 'vector_index.dart';
 import 'vector_store.dart';
@@ -50,15 +51,20 @@ class ZvecVectorIndex implements VectorIndex {
   /// 一次写入的向量条数超过这个值时，刷新结束执行一次 `optimize` 合并段。
   static const int _optimizeThreshold = 200;
 
-  /// 集合选项：打开内存映射，写入缓冲按 256 MiB 给。
+  /// 集合选项：打开内存映射；写入缓冲按集合角色给。
   ///
   /// 二十万条 1024 维的索引近 800 MB，映射读取让冷启动不必整体读进内存；
-  /// 写入缓冲按窗口批量写入的规模给足即可，不必随索引总额涨。两个值都只对
-  /// 打开或新建 collection 生效，索引类型与内存上限的结论见 ADR-0022。
-  static const ZvecCollectionOptions _collectionOptions = ZvecCollectionOptions(
-    enableMmap: true,
-    maxBufferSize: 256 * 1024 * 1024,
-  );
+  /// 写入缓冲是上限而不是预分配，但给大了会抬高并发写入时的内存峰值。向量
+  /// 集合按 256 MiB 给足窗口批量写入的规模，纯文本集合（正文与记忆索引）只
+  /// 存文字，64 MiB 已经远大于一个窗口的正文量。两个值都只对打开或新建
+  /// collection 生效，索引类型与内存上限的结论见 ADR-0022。
+  static ZvecCollectionOptions _collectionOptionsFor(EmbeddingModelSpec spec) {
+    final textOnly = _isTextOnly(spec);
+    return ZvecCollectionOptions(
+      enableMmap: true,
+      maxBufferSize: (textOnly ? 64 : 256) * 1024 * 1024,
+    );
+  }
 
   /// 全文索引的词元过滤器：小写折叠与 ASCII 折叠。
   ///
@@ -180,13 +186,15 @@ class ZvecVectorIndex implements VectorIndex {
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('向量引擎加载失败：${error.message}');
     }
-    // 两万条 1024 维向量的本体约 78 MiB，256 MB 只合六万条；20 万条光本体
-    // 就要 781 MiB，加上索引结构、写入缓冲与查询的余量会超。调到 2 GB，约合
-    // 五十万条向量的本体。引擎文档要求上限大于 100 MB，这是上限而不是常驻
-    // 占用，索引类型与上限的结论见 ADR-0022 决定第 3 条。
+    // 内存上限按设备物理内存的四分之一给，夹在 256 MiB 与 2 GiB 之间：两万条
+    // 1024 维向量的本体约 78 MiB，二十万条光本体就要 781 MiB，上限给到 2 GB
+    // 才能装下；但 Android 上 4–8 GB 的机型写死 2 GB 会留下太小余量，系统回收
+    // 进程往往发生在总量接近时。读不到物理内存时沿用 2 GB。引擎文档要求上限
+    // 大于 100 MB，这是上限而不是常驻占用，索引类型与上限的结论见 ADR-0022
+    // 决定第 3 条。
     try {
       ZvecBridge.initialize(
-        memoryLimitBytes: 2 * 1024 * 1024 * 1024,
+        memoryLimitBytes: engineMemoryLimitBytes(),
         queryThreads: 1,
         optimizeThreads: 1,
         logDirectory: logDirectory,
@@ -274,7 +282,7 @@ class ZvecVectorIndex implements VectorIndex {
       return ZvecBridge.createCollection(
         path,
         fields: _fieldSpecs(spec),
-        options: _collectionOptions,
+        options: _collectionOptionsFor(spec),
       );
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('无法创建向量索引：${error.message}');
@@ -294,7 +302,7 @@ class ZvecVectorIndex implements VectorIndex {
         return ZvecBridge.openCollection(
           path,
           expectedFields: _fieldSpecs(spec),
-          options: _collectionOptions,
+          options: _collectionOptionsFor(spec),
         );
       } on ZvecBridgeException catch (error) {
         if (!error.isLocked) {
