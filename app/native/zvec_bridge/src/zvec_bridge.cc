@@ -817,11 +817,19 @@ bool matches_expected_schema(zvec_collection_schema_t* schema,
   return ok;
 }
 
-void append_json_string(std::string* out, const char* value) {
+// 把 [value] 的前 [size] 个字节写成 JSON 字符串。
+//
+// 引擎返回的 size 可能含结尾 NUL、也可能不含，这里统一削掉结尾的 0；字符串
+// 中间的 0 按 `\u0000` 转义，读回来与写入时一致，不会被当成结尾。用给定长度
+// 而不是扫描到 `\0`，几百条命中、每条十来列时省掉的 strlen 是这段热路径里唯一
+// 可以省掉的一次逐字节扫描。
+void append_json_string_n(std::string* out, const char* value, size_t size) {
+  size_t length = value == nullptr ? 0 : size;
+  while (length > 0 && value[length - 1] == '\0') --length;
   out->push_back('"');
-  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(value);
-       p != nullptr && *p != '\0'; ++p) {
-    switch (*p) {
+  for (size_t index = 0; index < length; ++index) {
+    const unsigned char byte = static_cast<unsigned char>(value[index]);
+    switch (byte) {
       case '"':
         out->append("\\\"");
         break;
@@ -844,17 +852,21 @@ void append_json_string(std::string* out, const char* value) {
         out->append("\\t");
         break;
       default:
-        if (*p < 0x20) {
+        if (byte < 0x20) {
           char buffer[8];
-          std::snprintf(buffer, sizeof(buffer), "\\u%04x", *p);
+          std::snprintf(buffer, sizeof(buffer), "\\u%04x", byte);
           out->append(buffer);
         } else {
-          out->push_back(static_cast<char>(*p));
+          out->push_back(static_cast<char>(byte));
         }
         break;
     }
   }
   out->push_back('"');
+}
+
+void append_json_string(std::string* out, const char* value) {
+  append_json_string_n(out, value, value == nullptr ? 0 : std::strlen(value));
 }
 
 // 浮点数写进 JSON。JSON 没有 NaN 与 Inf：引擎给出非有限值时写成 0，再由应用层
@@ -912,7 +924,7 @@ void append_fields_json(std::string* out, const zvec_doc_t* doc,
         if (g_api.doc_get_field_pointer(doc, name, type, &value, &size) ==
                 ZVEC_OK &&
             value != nullptr) {
-          append_json_string(out, static_cast<const char*>(value));
+          append_json_string_n(out, static_cast<const char*>(value), size);
         } else {
           out->append("null");
         }
@@ -1904,8 +1916,15 @@ int32_t ZB_CALL zb_collection_prune_sources(zb_index* index,
                                     &value, &value_size) == ZVEC_OK &&
         value != nullptr) {
       // 字段缺失或为空的文档按保留处理，交给业务层判断，不在清理里删掉。
-      is_obsolete = keep.find(std::string_view(static_cast<const char*>(value))) ==
-                    keep.end();
+      // 用 value_size 而不是扫描到 `\0`：迭代器在几万条上跑一遍，省掉每次
+      // strlen 是这一段的主要成本；结尾的 0 按不含在键内处理。
+      const char* key_bytes = static_cast<const char*>(value);
+      size_t key_length = value_size;
+      while (key_length > 0 && key_bytes[key_length - 1] == '\0') {
+        --key_length;
+      }
+      is_obsolete =
+          keep.find(std::string_view(key_bytes, key_length)) == keep.end();
     }
     if (is_obsolete) obsolete.emplace_back(pk);
     g_api.doc_destroy(doc);
