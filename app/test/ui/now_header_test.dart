@@ -6,6 +6,8 @@ import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/persona_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 
 import 'workspace_support.dart';
@@ -106,6 +108,20 @@ void main() {
     expect(avatar.top, lessThan(left.top));
     expect(avatar.top, lessThan(right.top));
     expect(left.top, closeTo(right.top, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未启用人格时头像里的幼苗取主题色', (tester) async {
+    await openApp(tester);
+    final colors = tester.element(find.byType(NowPage)).zhixin.colors;
+    final mark = tester.widget<ZhixinMark>(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-persona-avatar')),
+        matching: find.byType(ZhixinMark),
+      ),
+    );
+    // 幼苗与内置人格的图标同取 onPrimaryContainer：换主题色时跟着换，不留在品牌蓝上。
+    expect(mark.ink, colors.onPrimaryContainer);
     expect(tester.takeException(), isNull);
   });
 

@@ -557,21 +557,25 @@ class SectionLink extends StatelessWidget {
   }
 }
 
-/// 品牌标记：启动页上的那株幼苗，颜色与原生启动图一致。
+/// 品牌标记：启动页上的那株幼苗，默认颜色与原生启动图一致。
 ///
 /// 图形取自启动页的 `android/.../ic_splash_sprout.xml`（108 见方的视口），与桌面
-/// 图标的 `ic_launcher_foreground.xml` 同形：叶片与茎用品牌蓝的深浅两档，土块取
-/// 同一颜色的三成半透明。标记固定为品牌蓝，不随主题色切换，接得上手机上的启动图。
+/// 图标的 `ic_launcher_foreground.xml` 同形：叶片与茎用一色，土块取它的三成半透明。
+/// 不传 [ink] 时取品牌蓝，接得上手机上的启动图；用在跟随主题色的位置时（首页没有
+/// 启用人格时的头像）由调用方传入主题里的颜色。
 class ZhixinMark extends StatelessWidget {
-  const ZhixinMark({super.key, this.size = 36});
+  const ZhixinMark({super.key, this.size = 36, this.ink});
 
   /// 幼苗的高度；宽度按图形比例约为它的 0.72。
   final double size;
 
+  /// 叶片与茎的颜色，土块取它的三成半透明；为空时取品牌蓝。
+  final Color? ink;
+
   @override
   Widget build(BuildContext context) {
     final brightness = forui.FTheme.of(context).colors.brightness;
-    final ink = ZhixinAccent.blue.primaryFor(brightness);
+    final ink = this.ink ?? ZhixinAccent.blue.primaryFor(brightness);
     return SizedBox(
       width: size,
       height: size,

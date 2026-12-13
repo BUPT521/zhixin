@@ -599,7 +599,8 @@ class _NowCircleAction extends StatelessWidget {
 /// 首页的人格介绍：一枚带头像的大圆与下面的名字胶囊，点开人格页。
 ///
 /// 没有启用人格、人格插件停用或清单读不出来时，名字写“知新”、头像用启动图的
-/// 幼苗；自定义人格取名字第一个字。头像与名字都跟着主题色变，不另配一套颜色。
+/// 幼苗，幼苗与内置人格的图标同取 `onPrimaryContainer`；自定义人格取名字第一个字。
+/// 头像与名字都跟着主题色变，不另配一套颜色。
 class NowPersonaIntro extends StatelessWidget {
   const NowPersonaIntro({
     super.key,
@@ -648,7 +649,7 @@ class NowPersonaIntro extends StatelessWidget {
         ),
         child: Center(
           child: sprout
-              ? const ZhixinMark(size: 28)
+              ? ZhixinMark(size: 28, ink: colors.onPrimaryContainer)
               : icon != null
               ? Icon(icon, size: 26, color: colors.onPrimaryContainer)
               : Text(
