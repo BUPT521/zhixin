@@ -11,6 +11,7 @@
 #include "zvec_bridge.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -86,6 +87,8 @@ struct Api {
       nullptr;
   decltype(&zvec_field_schema_get_index_params) field_schema_get_index_params =
       nullptr;
+  decltype(&zvec_field_schema_is_nullable) field_schema_is_nullable = nullptr;
+  decltype(&zvec_index_params_get_fts_params) index_params_get_fts = nullptr;
   decltype(&zvec_collection_schema_create) collection_schema_create = nullptr;
   decltype(&zvec_collection_schema_destroy) collection_schema_destroy = nullptr;
   decltype(&zvec_collection_schema_add_field) collection_schema_add_field =
@@ -204,15 +207,45 @@ std::string take_zvec_error() {
   return text;
 }
 
+// 句柄必须带着还开着的 collection：关闭之后的句柄保持为 NULL，此时再用它读
+// 写只会空指针解引用。空 collection 与“没有句柄”一样按参数不合法报出。
+bool collection_ready(const zb_index* index) {
+  return index != nullptr && index->collection != nullptr;
+}
+
 // 把 zvec 的错误码与错误文本转成桥接层的状态码，并写进线程本地的错误文本。
+//
+// 打开 collection 失败时，调用方要区分“目录或 schema 坏了”与“这次环境不行”：
+// 前者改名重建，后者必须保留原索引。后者包括内存耗尽、落盘无权限、引擎暂时
+// 不可用与操作不受支持，都单独成码；其余错误码与 schema 校验失败仍按 ZB_ERROR
+// 表示内容不对。
 int32_t fail_from_zvec(const std::string& context, zvec_error_code_t code) {
   const std::string detail = take_zvec_error();
   const bool locked = lower_ascii(detail).find("lock") != std::string::npos;
   int32_t status = ZB_ERROR;
   if (locked) {
     status = ZB_LOCKED;
-  } else if (code == ZVEC_ERROR_INVALID_ARGUMENT) {
-    status = ZB_INVALID_ARGUMENT;
+  } else {
+    switch (code) {
+      case ZVEC_ERROR_INVALID_ARGUMENT:
+        status = ZB_INVALID_ARGUMENT;
+        break;
+      case ZVEC_ERROR_RESOURCE_EXHAUSTED:
+        status = ZB_RESOURCE_EXHAUSTED;
+        break;
+      case ZVEC_ERROR_PERMISSION_DENIED:
+        status = ZB_PERMISSION_DENIED;
+        break;
+      case ZVEC_ERROR_UNAVAILABLE:
+        status = ZB_UNAVAILABLE;
+        break;
+      case ZVEC_ERROR_NOT_SUPPORTED:
+        status = ZB_NOT_SUPPORTED;
+        break;
+      default:
+        status = ZB_ERROR;
+        break;
+    }
   }
   std::string message = context;
   if (!detail.empty()) message.append(": ").append(detail);
@@ -267,8 +300,13 @@ void* open_library(const char* path, std::string* error) {
   }
   return handle;
 #else
+#if defined(__APPLE__)
+  const char* name =
+      (path != nullptr && path[0] != '\0') ? path : "libzvec_c_api.dylib";
+#else
   const char* name =
       (path != nullptr && path[0] != '\0') ? path : "libzvec_c_api.so";
+#endif
   void* handle = dlopen(name, RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
     const char* detail = dlerror();
@@ -342,6 +380,8 @@ bool load_api(void* library, std::string* missing) {
              "zvec_field_schema_get_index_type");
   ZB_RESOLVE(field_schema_get_index_params,
              "zvec_field_schema_get_index_params");
+  ZB_RESOLVE(field_schema_is_nullable, "zvec_field_schema_is_nullable");
+  ZB_RESOLVE(index_params_get_fts, "zvec_index_params_get_fts_params");
   ZB_RESOLVE(index_params_get_metric, "zvec_index_params_get_metric_type");
   ZB_RESOLVE(collection_schema_create, "zvec_collection_schema_create");
   ZB_RESOLVE(collection_schema_destroy, "zvec_collection_schema_destroy");
@@ -468,10 +508,10 @@ zvec_index_type_t to_zvec_index_type(int32_t kind) {
   }
 }
 
-// 把逗号分隔的过滤器名拆成引擎要的字符串数组；空串或 NULL 返回 NULL。
-zvec_string_array_t* make_filters(const char* filters) {
-  if (filters == nullptr || filters[0] == '\0') return nullptr;
+// 把逗号分隔的过滤器名拆开；构造索引参数与核对已有索引共用这一种拆法。
+std::vector<std::string> split_filter_names(const char* filters) {
   std::vector<std::string> names;
+  if (filters == nullptr) return names;
   std::string current;
   for (const char* p = filters; *p != '\0'; ++p) {
     if (*p == ',') {
@@ -483,6 +523,12 @@ zvec_string_array_t* make_filters(const char* filters) {
     current.push_back(*p);
   }
   if (!current.empty()) names.push_back(current);
+  return names;
+}
+
+// 把逗号分隔的过滤器名装成引擎要的字符串数组；空串或 NULL 返回 NULL。
+zvec_string_array_t* make_filters(const char* filters) {
+  const std::vector<std::string> names = split_filter_names(filters);
   if (names.empty()) return nullptr;
   zvec_string_array_t* array = g_api.string_array_create(names.size());
   if (array == nullptr) return nullptr;
@@ -591,13 +637,12 @@ int32_t make_collection_options(const zb_collection_options* options,
 }
 
 // 用字段类型表把 schema 读回内存；打开已有 collection 时用它决定取值函数。
-bool read_field_types(zvec_collection_t* collection,
+//
+// schema 由调用方读取并负责销毁：打开 collection 时 schema 校验与类型表要用
+// 同一份，读两次既多一次引擎调用，也可能读到两次调用之间被改动的结构。
+bool read_field_types(zvec_collection_schema_t* schema,
                       std::map<std::string, zvec_data_type_t>* out) {
-  zvec_collection_schema_t* schema = nullptr;
-  if (g_api.collection_get_schema(collection, &schema) != ZVEC_OK ||
-      schema == nullptr) {
-    return false;
-  }
+  if (schema == nullptr) return false;
   const char** names = nullptr;
   size_t count = 0;
   bool ok = false;
@@ -615,24 +660,82 @@ bool read_field_types(zvec_collection_t* collection,
       g_api.free(const_cast<void*>(reinterpret_cast<const void*>(names)));
     }
   }
-  g_api.collection_schema_destroy(schema);
   return ok;
 }
 
-// 核对已有 collection 的实际 schema：expected 里的字段必须都在、标量类型与向量
-// 维度必须相同、要求建索引的字段其索引类型必须相同，FLAT 向量索引的度量也必须
-// 相同。多出来的字段不影响使用，不在这里报错；状态文件只记模型键与维度，结构
-// 是否对得上还得由引擎回答，不能只信同名 JSON。索引类型与度量在这里一起核对，
-// 是因为缺 FTS 索引或换了度量时打开不会报错，要到检索才失败。
-bool matches_expected_schema(zvec_collection_t* collection,
+// 核对 FTS 字段的分词管道：调用方指定了分词器、词元过滤器或分词参数时，实际
+// 配置必须一致。分词管道决定索引里的词元，换过管道之后旧索引与新的查询对不上，
+// 打开时按结构不符重建，比继续用一份对不上的词元表省事。
+bool fts_params_match(const zvec_field_schema_t* field,
+                      const zb_field_spec& spec, std::string* error) {
+  const zvec_index_params_t* params = g_api.field_schema_get_index_params(field);
+  if (params == nullptr) {
+    *error = std::string("field index params are missing: ") + spec.name;
+    return false;
+  }
+  const char* tokenizer = nullptr;
+  zvec_string_array_t* filters = nullptr;
+  const char* extra = nullptr;
+  const zvec_error_code_t code =
+      g_api.index_params_get_fts(params, &tokenizer, &filters, &extra);
+  if (code != ZVEC_OK) {
+    if (filters != nullptr) g_api.string_array_destroy(filters);
+    *error = std::string("cannot read fts params: ") + spec.name;
+    return false;
+  }
+  bool ok = true;
+  if (spec.tokenizer != nullptr && tokenizer != nullptr &&
+      lower_ascii(spec.tokenizer) != lower_ascii(tokenizer)) {
+    *error = std::string("field tokenizer does not match: ") + spec.name;
+    ok = false;
+  }
+  // 过滤器顺序不影响词元，按集合比较；引擎可能按自己的顺序返回。
+  if (ok && spec.fts_filters != nullptr) {
+    std::vector<std::string> wanted = split_filter_names(spec.fts_filters);
+    std::vector<std::string> actual;
+    if (filters != nullptr) {
+      for (size_t i = 0; i < filters->count; ++i) {
+        const zvec_string_t& item = filters->strings[i];
+        if (item.data != nullptr && item.length > 0) {
+          actual.emplace_back(item.data, item.length);
+        }
+      }
+    }
+    std::sort(wanted.begin(), wanted.end());
+    std::sort(actual.begin(), actual.end());
+    if (wanted != actual) {
+      *error = std::string("field fts filters do not match: ") + spec.name;
+      ok = false;
+    }
+  }
+  // 分词参数是 JSON 对象串，两边都由本项目生成，按原文比较。
+  if (ok && spec.fts_params != nullptr) {
+    const std::string actual = extra != nullptr ? std::string(extra)
+                                                : std::string();
+    if (std::string(spec.fts_params) != actual) {
+      *error = std::string("field fts params do not match: ") + spec.name;
+      ok = false;
+    }
+  }
+  if (filters != nullptr) g_api.string_array_destroy(filters);
+  return ok;
+}
+
+// 核对已有 collection 的实际 schema：expected 里的字段必须都在、标量类型、
+// 可空性与向量维度必须相同、要求建索引的字段其索引类型必须相同，FLAT 向量索引
+// 的度量与 FTS 字段的分词管道也必须相同。多出来的字段不影响使用，不在这里
+// 报错；状态文件只记模型键与维度，结构是否对得上还得由引擎回答，不能只信同名
+// JSON。索引类型、度量与分词管道在这里一起核对，是因为缺 FTS 索引、换了度量或
+// 换了分词器时打开不会报错，要到检索才暴露。
+//
+// schema 由调用方读取并销毁；这里不取得也不释放它。
+bool matches_expected_schema(zvec_collection_schema_t* schema,
                              const zb_schema* expected, std::string* error) {
   if (expected == nullptr || expected->fields == nullptr ||
       expected->field_count == 0) {
     return true;
   }
-  zvec_collection_schema_t* schema = nullptr;
-  if (g_api.collection_get_schema(collection, &schema) != ZVEC_OK ||
-      schema == nullptr) {
+  if (schema == nullptr) {
     *error = "cannot read collection schema";
     return false;
   }
@@ -655,6 +758,13 @@ bool matches_expected_schema(zvec_collection_t* collection,
     }
     if (g_api.field_schema_get_data_type(field) != wanted) {
       *error = std::string("field type does not match: ") + spec.name;
+      ok = false;
+      break;
+    }
+    // 可空性影响写入与读取的口径：调用方按非空写入而实际可空，读回时字段可能
+    // 缺失；反过来则写入空值会失败。两边不一致按结构不符处理。
+    if (g_api.field_schema_is_nullable(field) != (spec.nullable != 0)) {
+      *error = std::string("field nullability does not match: ") + spec.name;
       ok = false;
       break;
     }
@@ -697,9 +807,13 @@ bool matches_expected_schema(zvec_collection_t* collection,
           break;
         }
       }
+      if (actual_index == ZVEC_INDEX_TYPE_FTS &&
+          !fts_params_match(field, spec, error)) {
+        ok = false;
+        break;
+      }
     }
   }
-  g_api.collection_schema_destroy(schema);
   return ok;
 }
 
@@ -743,7 +857,10 @@ void append_json_string(std::string* out, const char* value) {
   out->push_back('"');
 }
 
+// 浮点数写进 JSON。JSON 没有 NaN 与 Inf：引擎给出非有限值时写成 0，再由应用层
+// 按分数处理；原样写出会让 Dart 侧整份 jsonDecode 失败，一条坏分连累整批命中。
 std::string format_double(double value) {
+  if (!std::isfinite(value)) return "0";
   char buffer[32];
   std::snprintf(buffer, sizeof(buffer), "%.9g", value);
   return std::string(buffer);
@@ -1193,7 +1310,13 @@ int32_t ZB_CALL zb_collection_create(const char* path, const zb_schema* schema,
 
     zb_index* index = new zb_index();
     index->collection = collection;
-    if (!read_field_types(collection, &index->field_types)) {
+    zvec_collection_schema_t* created_schema = nullptr;
+    bool types_ok = false;
+    if (g_api.collection_get_schema(collection, &created_schema) == ZVEC_OK) {
+      types_ok = read_field_types(created_schema, &index->field_types);
+      g_api.collection_schema_destroy(created_schema);
+    }
+    if (!types_ok) {
       g_api.collection_close(collection);
       delete index;
       status = fail(ZB_ERROR, "cannot read collection field types");
@@ -1235,8 +1358,16 @@ int32_t ZB_CALL zb_collection_open(const char* path, const zb_schema* expected,
     return fail_from_zvec("cannot open collection", code);
   }
 
+  // schema 只读一次：校验与字段类型表用同一份，两次读取之间结构不会变。
+  zvec_collection_schema_t* schema = nullptr;
+  if (g_api.collection_get_schema(collection, &schema) != ZVEC_OK ||
+      schema == nullptr) {
+    g_api.collection_close(collection);
+    return fail(ZB_ERROR, "cannot read collection schema");
+  }
   std::string schema_error;
-  if (!matches_expected_schema(collection, expected, &schema_error)) {
+  if (!matches_expected_schema(schema, expected, &schema_error)) {
+    g_api.collection_schema_destroy(schema);
     g_api.collection_close(collection);
     return fail(ZB_ERROR,
                 "collection schema does not match: " + schema_error);
@@ -1244,11 +1375,13 @@ int32_t ZB_CALL zb_collection_open(const char* path, const zb_schema* expected,
 
   zb_index* index = new zb_index();
   index->collection = collection;
-  if (!read_field_types(collection, &index->field_types)) {
+  if (!read_field_types(schema, &index->field_types)) {
+    g_api.collection_schema_destroy(schema);
     g_api.collection_close(collection);
     delete index;
     return fail(ZB_ERROR, "cannot read collection field types");
   }
+  g_api.collection_schema_destroy(schema);
   *out_index = index;
   return ZB_OK;
 }
@@ -1268,21 +1401,25 @@ int32_t ZB_CALL zb_collection_close(zb_index* index) {
 }
 
 int32_t ZB_CALL zb_collection_flush(zb_index* index) {
-  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (!collection_ready(index)) {
+    return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
+  }
   const zvec_error_code_t code = g_api.collection_flush(index->collection);
   if (code != ZVEC_OK) return fail_from_zvec("cannot flush collection", code);
   return ZB_OK;
 }
 
 int32_t ZB_CALL zb_collection_optimize(zb_index* index) {
-  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (!collection_ready(index)) {
+    return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
+  }
   const zvec_error_code_t code = g_api.collection_optimize(index->collection);
   if (code != ZVEC_OK) return fail_from_zvec("cannot optimize collection", code);
   return ZB_OK;
 }
 
 int32_t ZB_CALL zb_collection_doc_count(zb_index* index, uint64_t* out_count) {
-  if (index == nullptr || out_count == nullptr) {
+  if (!collection_ready(index) || out_count == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "index or count out is null");
   }
   zvec_collection_stats_t* stats = nullptr;
@@ -1302,7 +1439,7 @@ int32_t ZB_CALL zb_collection_upsert(zb_index* index, const zb_doc* docs,
                                      char** error_messages) {
   if (out_error_count != nullptr) *out_error_count = 0;
   if (error_messages != nullptr) *error_messages = nullptr;
-  if (index == nullptr || docs == nullptr) {
+  if (!collection_ready(index) || docs == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "index or docs is null");
   }
   if (doc_count == 0) return ZB_OK;
@@ -1445,7 +1582,9 @@ int32_t ZB_CALL zb_collection_upsert(zb_index* index, const zb_doc* docs,
 
 int32_t ZB_CALL zb_collection_delete_by_filter(zb_index* index,
                                                const char* filter) {
-  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (!collection_ready(index)) {
+    return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
+  }
   if (filter == nullptr || filter[0] == '\0') {
     return fail(ZB_INVALID_ARGUMENT, "filter is empty");
   }
@@ -1464,7 +1603,9 @@ int32_t ZB_CALL zb_collection_delete_docs(zb_index* index,
                                           char** out_error_messages) {
   if (out_deleted != nullptr) *out_deleted = 0;
   if (out_error_messages != nullptr) *out_error_messages = nullptr;
-  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (!collection_ready(index)) {
+    return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
+  }
   if (keys == nullptr && key_count > 0) {
     return fail(ZB_INVALID_ARGUMENT, "keys is null");
   }
@@ -1500,7 +1641,7 @@ int32_t ZB_CALL zb_collection_search_vector(
     int32_t topk, const char* filter, const char* const* output_fields,
     size_t output_field_count, char** out_json) {
   if (out_json != nullptr) *out_json = nullptr;
-  if (index == nullptr || field == nullptr || vector == nullptr) {
+  if (!collection_ready(index) || field == nullptr || vector == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "index, field or vector is null");
   }
   if (dimension == 0 || topk <= 0) {
@@ -1576,7 +1717,7 @@ int32_t ZB_CALL zb_collection_search_text(
     const char* filter, const char* const* output_fields,
     size_t output_field_count, char** out_json) {
   if (out_json != nullptr) *out_json = nullptr;
-  if (index == nullptr || field == nullptr || match_string == nullptr) {
+  if (!collection_ready(index) || field == nullptr || match_string == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "index, field or match string is null");
   }
   if (match_string[0] == '\0' || topk <= 0) {
@@ -1604,7 +1745,10 @@ int32_t ZB_CALL zb_collection_search_text(
       status = fail_from_zvec("cannot set match string", code);
       break;
     }
-    fts_params = g_api.fts_params_create(nullptr);
+    // 相邻词元默认按 OR 组合：查询串在应用层已经去掉虚词与标点，剩下的实词
+    // 之间不该互相约束成必须同时出现，否则长问句在全文一路上一条也命中不了。
+    // 排序仍由引擎的 BM25 给出，融合与核对在应用层完成。
+    fts_params = g_api.fts_params_create("OR");
     if (fts_params == nullptr) {
       status = fail_from_zvec("cannot create fts params", ZVEC_ERROR_UNKNOWN);
       break;
@@ -1660,7 +1804,9 @@ int32_t ZB_CALL zb_collection_fetch(zb_index* index, const char* const* keys,
                                     size_t output_field_count,
                                     char** out_json) {
   if (out_json != nullptr) *out_json = nullptr;
-  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (!collection_ready(index)) {
+    return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
+  }
   if (keys == nullptr && key_count > 0) {
     return fail(ZB_INVALID_ARGUMENT, "keys is null");
   }
@@ -1695,7 +1841,9 @@ int32_t ZB_CALL zb_collection_prune_sources(zb_index* index,
   if (out_deleted != nullptr) *out_deleted = 0;
   // out_error_messages 由调用方先置 NULL：全部成功时不改写它，只有存在删除失败
   // 时才写入新的错误文本，调用方据此判断这是不是一次完整的清理。
-  if (index == nullptr) return fail(ZB_INVALID_ARGUMENT, "index is null");
+  if (!collection_ready(index)) {
+    return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
+  }
   if (source_field == nullptr) {
     return fail(ZB_INVALID_ARGUMENT, "source field is null");
   }

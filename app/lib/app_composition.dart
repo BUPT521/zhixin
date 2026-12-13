@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Directory;
 
 import 'package:flutter/foundation.dart' show ValueNotifier, kReleaseMode;
 
@@ -301,7 +302,8 @@ class AppComposition {
 
   SearchIndexService? _searchIndexService;
 
-  /// 已经建好的检索索引；没有配置嵌入来源时为空，维护不在这里新建索引。
+  /// 已经建好的检索索引；维护与检索都经这里取，没有配置嵌入来源时只建全文
+  /// 索引。
   SearchIndexService? get currentSearchIndex => _searchIndexService;
 
   /// 检索索引的来源表：这几张表有了提交才需要补建索引。
@@ -811,7 +813,15 @@ class AppComposition {
     // 重启之后按当前数据补建索引：数据代次与索引里的不一致时整份重建。
     // 向量库的打开、初始化 zvec 引擎与建表都在后台 isolate 里进行，首帧只发起
     // 请求，不等待它完成。
-    if (_embeddingSettings.configured) maintenance.refreshSearchIndexNow();
+    //
+    // 没有配置嵌入来源时，只有已经建过文本索引才在启动时刷新：这一趟是为把上
+    // 次之后的变化补上，第一次建索引放在第一次写入提交之后，新装用户启动时不
+    // 必为一个空库打开索引。文本 collection 与关键词检索都不依赖嵌入来源
+    // （ADR-0024、ADR-0030），写入提交与数据代次变化两处照常刷新。
+    if (_embeddingSettings.configured ||
+        Directory(_searchIndex.textIndexDirectory).existsSync()) {
+      maintenance.refreshSearchIndexNow();
+    }
     // 附件清理与缓存补建跟首屏无关，而且耗时随数据量增长：放到首帧之后在
     // 后台做，首屏不再等它们，启动速度也不再取决于用久了攒下的图片数量。
     maintenance.scheduleAttachmentMaintenance();
@@ -877,7 +887,11 @@ class AppComposition {
     dataVersion.value++;
     // 版本恢复与单项撤销换掉了当前数据，订阅中的页面按全部表重读一次。
     _db.notifyAllTables();
-    maintenance.refreshSearchIndex();
+    // 换库之后索引里的行已经不对应当前数据，等静默期没有意义：立刻按当前数据
+    // 重建，静默期里落入的检索会在一份对不上的索引上查询，只能靠逐条核对把
+    // 结果挡掉。
+    maintenance.cancelIndexTimer();
+    maintenance.refreshSearchIndexNow();
   }
 
   /// 清空本机学习数据：关掉连接、删库与附件，再按当前结构重开一个空库。

@@ -41,7 +41,7 @@ StoredVector withFusionScore(StoredVector row, double score) => StoredVector(
   chunk: row.chunk,
   content: row.content,
   sourceVersion: row.sourceVersion,
-  locatorJson: row.locatorJson,
+  locator: row.locator,
   distance: row.distance,
   score: score,
 );

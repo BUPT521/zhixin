@@ -309,7 +309,11 @@ class EvidenceRepository {
     );
     final hits = <EvidenceHit>[];
     var rejected = 0;
+    final seen = <String>{};
     for (final candidate in candidates) {
+      // 同一来源只认排在最前的那一条候选：索引按片段给候选，长来源会连着
+      // 出现好几段，按片段计满 [limit] 会在同一个来源上重复占位。
+      if (!seen.add(candidate.identity)) continue;
       final fresh = inScope.contains(candidate.identity)
           ? _currentHit(candidate, rows)
           : null;

@@ -8,40 +8,12 @@ part of 'search_index_service.dart';
 /// 接口与排序结果都不变。
 extension _SearchIndexMemory on SearchIndexService {
   /// 取记忆索引句柄；第一次排序时才在后台 isolate 里打开并建表。
-  Future<VectorStore> requireMemoryStore(int generation) async {
-    _requireCurrent(generation);
-    final opening = _memoryOpening;
-    if (opening != null) {
-      final store = await opening;
-      _requireCurrent(generation);
-      return store;
-    }
-    final future = _queueStoreOperation(() => openMemory(generation));
-    _memoryOpening = future;
-    try {
-      final store = await future;
-      _requireCurrent(generation);
-      return store;
-    } finally {
-      if (identical(_memoryOpening, future)) _memoryOpening = null;
-    }
-  }
+  Future<VectorStore> requireMemoryStore(int generation) =>
+      _requireStoreHandle(_memoryHandle, generation, _openMemoryCollection);
 
-  Future<VectorStore> openMemory(int generation) async {
-    _requireCurrent(generation);
-    final existing = _memoryStore;
-    if (existing != null && !existing.closed) return existing;
-    if (existing != null) {
-      // 后台线程退出之后句柄不再可用：与文本、向量两份 collection 一样丢掉重开，
-      // 否则记忆召回会一直退回二元组排序，直到重启应用。
-      _memoryStore = null;
-      unawaited(
-        _queueStoreOperation(existing.close)
-            .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-      );
-    }
+  Future<VectorStore> _openMemoryCollection() async {
     final opener = _openMemoryStore;
-    final store = opener != null
+    return opener != null
         ? await opener()
         : await IsolateVectorStore.open(
             path: memoryIndexDirectory,
@@ -51,12 +23,6 @@ extension _SearchIndexMemory on SearchIndexService {
             logDirectory: indexLogPath,
             onRebuild: _recordRebuild,
           );
-    if (generation != _generation) {
-      await store.close();
-      _requireCurrent(generation);
-    }
-    _memoryStore = store;
-    return store;
   }
 
   /// 记忆召回的排序：先按当前记忆表同步索引，再在候选里按查询相关度给出先后。
@@ -144,12 +110,19 @@ extension _SearchIndexMemory on SearchIndexService {
         );
       });
       final candidates = {for (final id in candidateIds) memorySourceKey(id)};
-      final hits = await _useCurrentStore(
+      // 候选覆盖全部有效记忆时预过滤没有意义，省掉一条可能上千项的 `in (...)`。
+      final prefilter = candidateIds.length >= memories.length
+          ? null
+          : SourceKeysVectorPrefilter(candidates);
+      // 每条记忆是若干正文片段加一块检索线索，按片段取 [limit] 条去重之后会
+      // 少于 [limit] 条记忆，所以这里先取四倍再按记忆编号去重。
+      final hits = await _useStore(
+        _memoryHandle,
         generation,
         () => store.searchText(
-          text,
-          k: limit,
-          prefilter: SourceKeysVectorPrefilter(candidates),
+          ftsQuery(text),
+          k: math.min(400, limit * 4),
+          prefilter: prefilter,
           includeContent: false,
         ),
       );
@@ -163,7 +136,7 @@ extension _SearchIndexMemory on SearchIndexService {
         if (versions[id] != hit.sourceVersion) continue;
         order.add(id);
       }
-      return order;
+      return order.length > limit ? order.sublist(0, limit) : order;
     } on Object {
       return null;
     }
@@ -187,14 +160,15 @@ extension _SearchIndexMemory on SearchIndexService {
     Map<String, String> versions,
   ) async {
     final now = clock();
-    final storedEpoch = await _useCurrentStore(
+    final storedEpoch = await _useStore(
+      _memoryHandle,
       generation,
       () => store.meta('epoch'),
     );
     if (storedEpoch != currentEpoch) {
       // 与检索索引同一处理：先归零再清空，下一次按当前记忆表整份同步。
       await _resetIndexPosition(IndexCursorNames.memory);
-      await _useCurrentStore(generation, () async {
+      await _useStore(_memoryHandle, generation, () async {
         await store.clear();
         await store.setMeta('epoch', currentEpoch);
       });
@@ -202,8 +176,15 @@ extension _SearchIndexMemory on SearchIndexService {
     final keys = [for (final memory in memories) memorySourceKey(memory.id)];
     final indexed = keys.isEmpty
         ? const <String, IndexedSource>{}
-        : await _useCurrentStore(generation, () => store.indexedSources(keys));
+        : await _useStore(
+            _memoryHandle,
+            generation,
+            () => store.indexedSources(keys),
+          );
     var written = 0;
+    // 版本或片段数不同的记忆攒成窗口批量写入：逐条 replaceSource 在上百条记忆
+    // 时是上百次跨线程往返，与检索索引全量刷新同一口径按片段数切窗口。
+    final pending = <VectorSourceWrite>[];
     for (final memory in memories) {
       _requireCurrent(generation);
       final chunks = memoryTexts(memory);
@@ -216,9 +197,8 @@ extension _SearchIndexMemory on SearchIndexService {
           existing.chunks == chunks.length) {
         continue;
       }
-      await _useCurrentStore(
-        generation,
-        () => store.replaceSource(
+      pending.add(
+        VectorSourceWrite(
           locator: memoryLocator(memory.id),
           sourceVersion: version,
           chunks: chunks,
@@ -228,7 +208,29 @@ extension _SearchIndexMemory on SearchIndexService {
       );
       written += chunks.length;
     }
-    await _useCurrentStore(generation, () async {
+    var start = 0;
+    while (start < pending.length) {
+      _requireCurrent(generation);
+      var end = start;
+      var windowChunks = 0;
+      while (end < pending.length) {
+        final size = pending[end].chunks.length;
+        if (end > start &&
+            windowChunks + size > SearchIndexService._refreshWindowChunks) {
+          break;
+        }
+        windowChunks += size;
+        end++;
+      }
+      final window = pending.sublist(start, end);
+      start = end;
+      await _useStore(
+        _memoryHandle,
+        generation,
+        () => store.writeSources(window),
+      );
+    }
+    await _useStore(_memoryHandle, generation, () async {
       final removed = await store.pruneSources(keys.toSet());
       if (written > 0 || removed > 0) {
         await store.finishRefresh(

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
@@ -363,6 +364,11 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
+    // 索引根目录的位置先放一个同名文件：打开索引时无法创建目录，启动补建与
+    // 设置页读取状态都会失败。这一步要在应用启动之前做：启动之后文本集合已经
+    // 打开，Windows 上删不动那份目录。
+    File(p.join(directory.path, 'vector_index')).createSync(recursive: true);
+
     await tester.runAsync(() async {
       await tester.pumpWidget(const ZhixinApp());
       scope = tester.state<AppScopeState>(find.byType(AppScope));
@@ -370,16 +376,11 @@ void main() {
     });
     await settle(tester);
 
-    // 已经配置了嵌入来源，但向量索引根目录的位置被一个同名文件占住，索引打开
-    // 时无法创建目录，读取索引状态因此失败。
+    // 配置了嵌入来源，但索引目录建不出来，读取索引状态因此失败。
     await tester.runAsync(() async {
       scope!.settings.embedding.apply(
         const EmbeddingConfig(enabled: true, provider: 'local', dim: 4),
       );
-      final path = scope!.paths.vectorIndexPath;
-      final existing = Directory(path);
-      if (existing.existsSync()) existing.deleteSync(recursive: true);
-      File(path).createSync(recursive: true);
     });
 
     // 语义索引入口在开发者页面里，这里直接推入页面，只核对读取失败时的说明。

@@ -36,7 +36,15 @@ void main(List<String> args) async {
       language: Language.cpp,
       std: 'c++17',
       defines: const {'ZVEC_BRIDGE_BUILD': '1'},
-      flags: [sourceEncodingFlag],
+      flags: [
+        sourceEncodingFlag,
+        // 非 Windows 工具链只导出头文件里标了 ZB_EXPORT 的入口：默认可见性改成
+        // hidden 之后，其余 C++ 符号不进动态符号表，体积与重定位都少一部分。
+        if (input.config.code.targetOS != OS.windows) ...[
+          '-fvisibility=hidden',
+          '-fvisibility-inlines-hidden',
+        ],
+      ],
       // Android 上把 libc++ 静态链进桥接层：APK 里没有 libc++_shared.so，
       // 动态依赖会让加载桥接层时找不到库；Windows 不支持这个参数，传 null。
       cppLinkStdLib: isAndroid ? 'c++_static' : null,

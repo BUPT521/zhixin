@@ -44,6 +44,14 @@ typedef enum zb_status {
   ZB_NOT_AVAILABLE = 4,
   // 与 zvec 的版本不兼容（主版本或次版本低于要求）。
   ZB_INCOMPATIBLE = 5,
+  // 资源不足（内存、文件句柄）：可以等资源恢复后重试，索引内容本身没有问题。
+  ZB_RESOURCE_EXHAUSTED = 6,
+  // 权限不足：环境问题，不是索引内容损坏。
+  ZB_PERMISSION_DENIED = 7,
+  // 引擎暂时不可用：可以重试，索引内容本身没有问题。
+  ZB_UNAVAILABLE = 8,
+  // 引擎不支持这次操作：版本或配置不匹配，重试不会成功，也不是内容损坏。
+  ZB_NOT_SUPPORTED = 9,
 } zb_status;
 
 // 字段值类型，与 zvec 的标量类型一一对应；JSON 输出按这里的类型编码。

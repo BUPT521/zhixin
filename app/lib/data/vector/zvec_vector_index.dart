@@ -129,6 +129,15 @@ class ZvecVectorIndex implements VectorIndex {
         collection = _openWithRetry(collectionPath, spec);
       } on VectorStoreFailure {
         rethrow;
+      } on ZvecBridgeException catch (error) {
+        if (error.isEnvironmentFailure) {
+          // 内存不足、权限受限、引擎暂不可用之类不是索引内容的问题：目录保持
+          // 原样，把失败交给调用方，下一次刷新或下一轮检索再试。
+          throw VectorStoreFailure('索引暂时打不开：${error.message}');
+        }
+        rebuiltReason = '索引结构损坏：$error';
+        _quarantine(collectionPath, statePath);
+        state = null;
       } on Object catch (error) {
         rebuiltReason = '索引结构损坏：$error';
         _quarantine(collectionPath, statePath);
@@ -241,10 +250,6 @@ class ZvecVectorIndex implements VectorIndex {
         ),
       const ZvecFieldSpec(
         name: 'source_version',
-        type: ZvecBridgeFieldType.string,
-      ),
-      const ZvecFieldSpec(
-        name: 'locator_json',
         type: ZvecBridgeFieldType.string,
       ),
       const ZvecFieldSpec(name: 'created_at', type: ZvecBridgeFieldType.string),
@@ -498,23 +503,27 @@ class ZvecVectorIndex implements VectorIndex {
     int removedEntries = 0,
   }) {
     _ensureOpen();
-    _state
-      ..builtAt = builtAt
-      ..sourceCount = '$sourceCount';
-    _writeState();
     // 写入与删除都是零时没有段被改动，通常只更新状态文件；但只要这个句柄自
     // 上一次刷盘之后真的写过或删过，就照常刷盘。判断依据是本实现自己记下的
     // 脏标记，不依赖调用方传进来的条数：以后新增不经这里统计的写入路径，也
     // 不会因为提前返回而漏掉落盘。
     final changed = writtenEntries + removedEntries;
-    if (changed <= 0 && !_pendingWrites) return;
-    try {
-      _collection.flush();
-      _pendingWrites = false;
-      if (changed > _optimizeThreshold) _collection.optimize();
-    } on ZvecBridgeException catch (error) {
-      throw VectorStoreFailure('收尾整理向量索引失败：${error.message}');
+    if (changed > 0 || _pendingWrites) {
+      try {
+        _collection.flush();
+        _pendingWrites = false;
+        if (changed > _optimizeThreshold) _collection.optimize();
+      } on ZvecBridgeException catch (error) {
+        throw VectorStoreFailure('收尾整理向量索引失败：${error.message}');
+      }
     }
+    // 状态文件最后写：`built_at` 与 `source_count` 表示“这次刷新已经完成”，
+    // 刷盘或合并段失败、进程在收尾途中退出时都不能提前留下这个标记，否则下次
+    // 刷新会把一份没有落盘的旧内容当成最新状态，跳过本该重做的写入。
+    _state
+      ..builtAt = builtAt
+      ..sourceCount = '$sourceCount';
+    _writeState();
   }
 
   @override
@@ -675,7 +684,6 @@ class ZvecVectorIndex implements VectorIndex {
       if (content != null) ZvecFieldValue.string(_contentField, content),
       if (textHash != null) ZvecFieldValue.string(_textHashField, textHash),
       ZvecFieldValue.string('source_version', sourceVersion),
-      ZvecFieldValue.string('locator_json', VectorIndex.jsonOf(locator)),
       ZvecFieldValue.string('created_at', createdAt),
       ZvecFieldValue.int64('chunk', chunk),
       ZvecFieldValue.int64('chunk_count', chunkCount),
@@ -774,12 +782,7 @@ class ZvecVectorIndex implements VectorIndex {
         vector: normalizeVectorF32(query),
         topk: k,
         filter: _filterFor(prefilter),
-        outputFields: const [
-          'source_key',
-          'chunk',
-          'source_version',
-          'locator_json',
-        ],
+        outputFields: const ['source_key', 'chunk', 'source_version'],
       );
     } on ZvecBridgeException catch (error) {
       throw VectorStoreFailure('向量检索失败：${error.message}');
@@ -789,13 +792,11 @@ class ZvecVectorIndex implements VectorIndex {
       final sourceKey = hit.fields['source_key'];
       final chunk = hit.fields['chunk'];
       final sourceVersion = hit.fields['source_version'];
-      final locatorJson = hit.fields['locator_json'];
-      if (sourceKey is! String ||
-          chunk is! int ||
-          sourceVersion is! String ||
-          locatorJson is! String) {
+      if (sourceKey is! String || chunk is! int || sourceVersion is! String) {
         continue;
       }
+      final locator = locatorForSourceKey(sourceKey);
+      if (locator == null) continue;
       result.add(
         StoredVector(
           sourceKey: sourceKey,
@@ -803,7 +804,7 @@ class ZvecVectorIndex implements VectorIndex {
           // 向量 collection 不存正文，摘要由应用层按当前记录重新计算。
           content: '',
           sourceVersion: sourceVersion,
-          locatorJson: locatorJson,
+          locator: locator,
           distance: hit.score,
         ),
       );
@@ -841,7 +842,6 @@ class ZvecVectorIndex implements VectorIndex {
           'chunk',
           if (includeContent) 'content',
           'source_version',
-          'locator_json',
         ],
       );
     } on ZvecBridgeException catch (error) {
@@ -853,21 +853,21 @@ class ZvecVectorIndex implements VectorIndex {
       final chunk = hit.fields['chunk'];
       final content = hit.fields['content'];
       final sourceVersion = hit.fields['source_version'];
-      final locatorJson = hit.fields['locator_json'];
       if (sourceKey is! String ||
           chunk is! int ||
           (includeContent && content is! String) ||
-          sourceVersion is! String ||
-          locatorJson is! String) {
+          sourceVersion is! String) {
         continue;
       }
+      final locator = locatorForSourceKey(sourceKey);
+      if (locator == null) continue;
       result.add(
         StoredVector(
           sourceKey: sourceKey,
           chunk: chunk,
           content: includeContent ? content as String : '',
           sourceVersion: sourceVersion,
-          locatorJson: locatorJson,
+          locator: locator,
           distance: 0,
           score: hit.score,
         ),

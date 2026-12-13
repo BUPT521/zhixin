@@ -276,15 +276,15 @@ class SearchIndexService implements MemoryRelevanceRanker {
     if (vector != null && vector.spec.indexKey != nextModel) {
       _vectorHandle.store = null;
       _vectorHandle.opening = null;
-      unawaited(_queueStoreOperation(vector.close));
+      unawaited(_vectorHandle.run(vector.close));
     }
     if (previousModel != nextModel) _lastRefresh = null;
   }
 
-  /// 一份 collection 的句柄与正在进行的打开；文本与向量各一份。
+  /// 一份 collection 的句柄与正在进行的打开；文本、向量与记忆各一份。
   final _StoreHandle _textHandle = _StoreHandle();
   final _StoreHandle _vectorHandle = _StoreHandle();
-  Future<void> _storeOperations = Zone.root.run(Future<void>.value);
+  final _StoreHandle _memoryHandle = _StoreHandle();
   Future<void>? _closing;
   int _generation = 0;
   bool _closed = false;
@@ -303,13 +303,20 @@ class SearchIndexService implements MemoryRelevanceRanker {
 
   IndexRefreshResult? get lastRefresh => _lastRefresh;
 
+  /// 是否配置了嵌入来源；只决定向量一路与“按意思找”是否可用，文本集合与
+  /// 关键词检索不依赖它。
   bool get configured => client != null;
+
+  /// 服务是否已经释放；释放之后不再接受新的刷新与检索。
+  bool get closed => _closed;
 
   void _invalidateOperations() {
     _generation++;
     // 进行中的打开会因为代次变化自行关闭，这里的句柄留空，等下一次重新打开。
     _textHandle.opening = null;
     _vectorHandle.opening = null;
+    _memoryHandle.opening = null;
+    _memorySynced = null;
     _refreshing = null;
   }
 
@@ -320,18 +327,19 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
   }
 
-  Future<T> _queueStoreOperation<T>(Future<T> Function() operation) {
-    final next = _storeOperations.then((_) => operation());
-    // 每个请求处理自己的失败，后续操作仍可关闭或重新打开索引。
-    _storeOperations = next.then<void>((_) {}, onError: (Object _) {});
-    return next;
-  }
-
-  Future<T> _useCurrentStore<T>(int generation, Future<T> Function() use) =>
-      _queueStoreOperation(() {
-        _requireCurrent(generation);
-        return use();
-      });
+  /// 在指定 collection 的串行队列上执行一次读写。
+  ///
+  /// 三个 collection 各有独立目录与 handles，这里也各有独立队列：一份集合的
+  /// 全量写入与收尾（刷盘、合并段）不会挡住另一份集合的打开与查询，对话前的
+  /// 记忆召回因此不必等检索索引的刷新收尾。
+  Future<T> _useStore<T>(
+    _StoreHandle handle,
+    int generation,
+    Future<T> Function() use,
+  ) => handle.run(() {
+    _requireCurrent(generation);
+    return use();
+  });
 
   /// 文本 collection 的根目录；固定 schema，不随嵌入配置变化。
   String get textIndexDirectory =>
@@ -359,7 +367,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
       _requireCurrent(generation);
       return store;
     }
-    final future = _queueStoreOperation(() async {
+    final future = handle.run(() async {
       _requireCurrent(generation);
       final existing = handle.store;
       if (existing != null && !existing.closed) return existing;
@@ -369,7 +377,8 @@ class SearchIndexService implements MemoryRelevanceRanker {
         // 关闭报错不改变“重开一份”这个判断。
         handle.store = null;
         unawaited(
-          _queueStoreOperation(existing.close)
+          handle
+              .run(existing.close)
               .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
         );
       }
@@ -467,9 +476,6 @@ class SearchIndexService implements MemoryRelevanceRanker {
     record(_QueryFailed(reason, error), stack, kind: 'semantic_index');
   }
 
-  VectorStore? _memoryStore;
-  Future<VectorStore>? _memoryOpening;
-
   /// 记忆索引上一次同步完成时的状态；为空时下一次召回逐条核对（见
   /// search_index_memory.dart）。
   _MemorySyncState? _memorySynced;
@@ -548,19 +554,23 @@ class SearchIndexService implements MemoryRelevanceRanker {
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }
-    // 范围能下推时引擎在索引内部先过滤，候选保留四倍；不能下推的目标范围
+    // 范围能下推时引擎在索引内部先过滤，候选保留八倍；不能下推的目标范围
     // 仍取二十倍并封顶 400，避免收窄范围后漏召回。两路用同一个 k。
+    //
+    // 乘数比“按片段取够 limit 条”的口径大一档：同一来源的长页会在多条片段上
+    // 连续命中，按来源标识去重之后条数会明显少于 k，乘数留出这部分余量。
     final prefilter = vectorPrefilterFor(scope);
     final candidateLimit = prefilter == null
         ? (scope.limitsToAll ? limit * 4 : limit * 20)
-        : limit * 4;
+        : limit * 8;
     final k = math.min(400, math.max(limit, candidateLimit));
     final indexStarted = Stopwatch()..start();
     // 文本集合不依赖查询向量：先把这一路投递出去，嵌入请求的同一段时间里由
-    // 文本集合的 isolate 执行全文查询，两条路各自失败的降级口径不变。
+    // 文本集合的 isolate 执行全文查询，两条路各自失败的降级口径不变。查询串先
+    // 按本地切词规则去掉虚词与标点，整句问句交给 FTS 会一条也匹配不上。
     final textFuture = _textCandidates(
       generation: generation,
-      query: query,
+      query: ftsQuery(query),
       k: k,
       prefilter: prefilter,
     );
@@ -670,10 +680,16 @@ class SearchIndexService implements MemoryRelevanceRanker {
       // 候选先换成这一轮的结果条目，再交给仓库成批核对：按来源种类一次读回
       // 当前行，返回按候选顺序核对通过的命中。核对条数由 limit 截住，凑够
       // 之后不再为后面的候选计算版本摘要。
+      //
+      // 同一来源的多个片段只留排在最前的一段：融合按片段计分，长页会连着
+      // 命中好几段，按片段交给核对会把 limit 个名额花在同一份来源上，随后按
+      // 来源标识合并时结果只剩很少几条。
       final stubs = <EvidenceHit>[];
       var verifiedOut = 0;
+      final seenSources = <String>{};
       for (final candidate in candidates) {
-        final locator = SemanticLocator.fromJson(candidate.locatorJson);
+        if (!seenSources.add(candidate.sourceKey)) continue;
+        final locator = candidate.locator;
         if (locator == null) {
           verifiedOut++;
           continue;
@@ -841,7 +857,7 @@ class SearchIndexService implements MemoryRelevanceRanker {
     }
     final generation = _generation;
     final textStore = await _requireTextStore(generation);
-    final text = await _useCurrentStore(generation, () async {
+    final text = await _useStore(_textHandle, generation, () async {
       // 三条读取都在文本集合这一条串行队列上，并发投递只省线程切换，不减
       // 队列里的工作；不要因此拆成三个 await。
       final values = await Future.wait<Object?>([
@@ -862,7 +878,8 @@ class SearchIndexService implements MemoryRelevanceRanker {
     String? vectorProblem;
     try {
       final vectorStore = await _requireVectorStore(generation);
-      vectorEntries = await _useCurrentStore(
+      vectorEntries = await _useStore(
+        _vectorHandle,
         generation,
         vectorStore.entryCount,
       );
@@ -892,16 +909,40 @@ class SearchIndexService implements MemoryRelevanceRanker {
     _invalidateOperations();
     final text = _textHandle.store;
     final vector = _vectorHandle.store;
-    final memory = _memoryStore;
-    _textHandle.store = null;
-    _vectorHandle.store = null;
-    _memoryStore = null;
+    final memory = _memoryHandle.store;
     _lastRefresh = null;
-    await _queueStoreOperation(() async {
-      await text?.close();
-      await vector?.close();
-      await memory?.close();
-    });
+    // 三份 collection 各自关闭：关一份不必等另外两份。
+    await Future.wait([
+      _closeHandle(_textHandle, text),
+      _closeHandle(_vectorHandle, vector),
+      _closeHandle(_memoryHandle, memory),
+    ]);
+  }
+
+  /// 关掉一份 collection 的句柄并把句柄位清空。
+  ///
+  /// 不排在 [handle.run] 的队列里：正在进行的打开可能还在等后台线程回包，排在
+  /// 它后面会让关闭一直等下去，换空间与释放数据时整个界面跟着卡住。这里改为等
+  /// 那次打开自己结束再关它：换空间之前要保证目录里的文件都已经释放，否则
+  /// Windows 上紧接着改名会拿到“拒绝访问”。
+  Future<void> _closeHandle(_StoreHandle handle, VectorStore? store) async {
+    final opening = handle.opening;
+    handle.store = null;
+    handle.opening = null;
+    if (store == null && opening != null) {
+      try {
+        store = await opening;
+      } catch (_) {
+        // 打不开就没有东西要关。
+        store = null;
+      }
+    }
+    if (store == null) return;
+    try {
+      await store.close();
+    } catch (_) {
+      // 关闭报错不改变“句柄已经释放”这个判断。
+    }
   }
 
   /// 清空两份索引的条目；记忆索引与嵌入配置无关，已经在用时一并清空。
@@ -916,14 +957,18 @@ class SearchIndexService implements MemoryRelevanceRanker {
     final generation = _generation;
     final spec = client?.spec;
     final textStore = await _requireTextStore(generation);
-    await _useCurrentStore(generation, textStore.clear);
+    await _useStore(_textHandle, generation, textStore.clear);
     if (spec != null) {
       final vectorStore = await _requireVectorStore(generation);
-      await _useCurrentStore(generation, vectorStore.clear);
+      await _useStore(_vectorHandle, generation, vectorStore.clear);
     }
     // 没有打开过的记忆索引不在这里新建：它只保存记忆正文，下一次召回会按
     // 记忆表重新同步。
-    await _useCurrentStore(generation, () async => _memoryStore?.clear());
+    await _useStore(
+      _memoryHandle,
+      generation,
+      () async => _memoryHandle.store?.clear(),
+    );
     if (generation == _generation) _lastRefresh = null;
   }
 
@@ -934,28 +979,36 @@ class SearchIndexService implements MemoryRelevanceRanker {
     _invalidateOperations();
     final text = _textHandle.store;
     final vector = _vectorHandle.store;
-    final memory = _memoryStore;
-    _textHandle.store = null;
-    _vectorHandle.store = null;
-    _memoryStore = null;
-    final next = _closing = _queueStoreOperation(() async {
-      await text?.close();
-      await vector?.close();
-      await memory?.close();
-    });
+    final memory = _memoryHandle.store;
+    final next = _closing = Future.wait([
+      _closeHandle(_textHandle, text),
+      _closeHandle(_vectorHandle, vector),
+      _closeHandle(_memoryHandle, memory),
+    ]);
     _client?.dispose();
     _client = null;
     return next;
   }
 }
 
-/// 一份 collection 的句柄与正在进行的打开。
+/// 一份 collection 的句柄、正在进行的打开与其串行队列。
 ///
-/// 文本与向量各一份：换模型只把向量这一份关掉，另一份保持打开；打开期间另一
-/// 个调用复用同一个 Future，不重复建表。
+/// 文本、向量与记忆各一份：换模型只把向量这一份关掉，别的一份保持打开；
+/// 打开期间另一个调用复用同一个 Future，不重复建表。队列也按 collection
+/// 分开，一份的写入与收尾不挡住另一份。
 class _StoreHandle {
   VectorStore? store;
   Future<VectorStore>? opening;
+
+  Future<void> _operations = Zone.root.run(Future<void>.value);
+
+  /// 把一次读写排到这一份 collection 的队尾。
+  Future<T> run<T>(Future<T> Function() operation) {
+    final next = _operations.then((_) => operation());
+    // 每个请求处理自己的失败，后续操作仍可关闭或重新打开索引。
+    _operations = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
 }
 
 /// 索引规模与状态；界面只显示这些信息，不读取向量内容。

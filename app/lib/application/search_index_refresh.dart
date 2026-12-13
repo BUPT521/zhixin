@@ -58,7 +58,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         // 先把读取位置归零再清空：清空成功而位置没归零时，下一次增量刷新会
         // 跳过已经不在索引里的提交（方案 3.12）。
         await _resetIndexPosition(IndexCursorNames.search);
-        await _useCurrentStore(generation, () async {
+        await _useStore(_textHandle, generation, () async {
           await textStore.clear();
           await textStore.setMeta('epoch', currentEpoch);
         });
@@ -155,7 +155,8 @@ extension _SearchIndexRefresh on SearchIndexService {
       // replaceSource 只是把同样的工作拆成多次跨线程往返。
       if (incremental && deletions.isNotEmpty) {
         _requireCurrent(generation);
-        textDeleted += await _useCurrentStore(
+        textDeleted += await _useStore(
+          _textHandle,
           generation,
           () => textStore.writeSources([
             for (final locator in deletions)
@@ -254,7 +255,8 @@ extension _SearchIndexRefresh on SearchIndexService {
         }
         try {
           if (writes.isNotEmpty) {
-            textDeleted += await _useCurrentStore(
+            textDeleted += await _useStore(
+              _textHandle,
               generation,
               () => textStore.writeSources(writes),
             );
@@ -303,7 +305,7 @@ extension _SearchIndexRefresh on SearchIndexService {
           ? math.max(0, textSourceCount)
           : textCommitted!.length;
       final textCleanupStarted = DateTime.now();
-      await _useCurrentStore(generation, () async {
+      await _useStore(_textHandle, generation, () async {
         if (!incremental) {
           // 全量重建先按全部来源清掉不再属于任何来源的旧条目；批量写入自己
           // 删掉的缩减片段已经在 [textDeleted] 里，两个数相加才是这一次实际
@@ -359,7 +361,8 @@ extension _SearchIndexRefresh on SearchIndexService {
         // 逐条 replaceSource 会把同一段工作拆成多次跨线程往返。
         if (incremental && deletions.isNotEmpty) {
           _requireCurrent(generation);
-          final deletedNow = await _useCurrentStore(
+          final deletedNow = await _useStore(
+            _vectorHandle,
             generation,
             () => store.writeSources([
               for (final locator in deletions)
@@ -418,7 +421,8 @@ extension _SearchIndexRefresh on SearchIndexService {
           vectorPending.add(item);
         }
         if (dropWrites.isNotEmpty) {
-          final deletedNow = await _useCurrentStore(
+          final deletedNow = await _useStore(
+            _vectorHandle,
             generation,
             () => store.writeSources(dropWrites),
           );
@@ -615,7 +619,8 @@ extension _SearchIndexRefresh on SearchIndexService {
           if (writes.isNotEmpty) {
             final writeStarted = DateTime.now();
             try {
-              deletedEntries += await _useCurrentStore(
+              deletedEntries += await _useStore(
+                _vectorHandle,
                 generation,
                 () => store.writeSources(writes),
               );
@@ -673,14 +678,15 @@ extension _SearchIndexRefresh on SearchIndexService {
             ? math.max(0, vectorSourceCount)
             : vectorCommitted!.length;
         final vectorCleanupStarted = DateTime.now();
-        final pruned = await _useCurrentStore(generation, () async {
+        final pruned = await _useStore(_vectorHandle, generation, () async {
           if (incremental) return 0;
           return store.pruneSources(vectorKeep);
         });
         // 删掉旧来源也是写操作：删除条数与写入条数一起交给收尾，清理大量过期
         // 文档之后即使写得少也要合并段。
         deletedEntries += pruned;
-        await _useCurrentStore(
+        await _useStore(
+          _vectorHandle,
           generation,
           () => store.finishRefresh(
             builtAt: formatDateTime(now),
@@ -892,16 +898,18 @@ extension _SearchIndexRefresh on SearchIndexService {
     String currentEpoch,
   ) async {
     final epochMatches =
-        await _useCurrentStore(generation, () => store.meta('epoch')) ==
+        await _useStore(_vectorHandle, generation, () => store.meta('epoch')) ==
         currentEpoch;
-    final finished = await _useCurrentStore(
+    final finished = await _useStore(
+      _vectorHandle,
       generation,
       () => store.meta('built_at'),
     );
     final signature = _readShareSignature();
     final storedSignature = signature == null
         ? null
-        : await _useCurrentStore(
+        : await _useStore(
+            _vectorHandle,
             generation,
             () => store.meta('share_signature'),
           );
@@ -910,7 +918,7 @@ extension _SearchIndexRefresh on SearchIndexService {
     if (needsRebuild) {
       await _resetIndexPosition(IndexCursorNames.search);
       if (!epochMatches || signatureChanged) {
-        await _useCurrentStore(generation, () async {
+        await _useStore(_vectorHandle, generation, () async {
           await store.clear();
           if (!epochMatches) await store.setMeta('epoch', currentEpoch);
           if (signature != null) {
@@ -922,7 +930,8 @@ extension _SearchIndexRefresh on SearchIndexService {
     }
     if (signature != null && storedSignature == null) {
       // 旧状态文件还没有这个字段：按当前范围补记，不重建。
-      await _useCurrentStore(
+      await _useStore(
+        _vectorHandle,
         generation,
         () => store.setMeta('share_signature', signature),
       );

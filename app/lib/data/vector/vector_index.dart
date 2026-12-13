@@ -22,13 +22,17 @@ const String vectorCollectionDirectoryName = 'vector';
 const int vectorFusionRankConstant = 60;
 
 /// 索引里的一条命中：来源、片段正文与写入时的版本。
+///
+/// [locator] 由来源键在读取时还原（[locatorForSourceKey]），索引不再另存一份
+/// 定位 JSON：命中条数最多几百条，少一次解串与一段字符串拷贝是检索热路径上的
+/// 直接收益。
 class StoredVector {
   const StoredVector({
     required this.sourceKey,
     required this.chunk,
     required this.content,
     required this.sourceVersion,
-    required this.locatorJson,
+    required this.locator,
     required this.distance,
     this.score = 0,
   });
@@ -39,7 +43,9 @@ class StoredVector {
   /// 片段正文；只有文本 collection 保存正文，向量 collection 返回空串。
   final String content;
   final String sourceVersion;
-  final String locatorJson;
+
+  /// 来源定位；来源键认不出来时为空，调用方按候选不可用处理。
+  final SemanticLocator? locator;
   final double distance;
 
   /// 检索得分，越大越相关；文本 collection 的 [VectorIndex.searchText] 会填，

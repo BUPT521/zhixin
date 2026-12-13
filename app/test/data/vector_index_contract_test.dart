@@ -179,12 +179,13 @@ void runVectorIndexContract(
         '${_pageA.sourceKey}#0',
         '${_pageA.sourceKey}#1',
       });
-      // 向量 collection 不存正文，检索结果只带来源、片段号与版本。
+      // 向量 collection 不存正文，检索结果只带来源、片段号与版本；定位由来源键
+      // 还原，不再单独存一份 JSON。
       expect(first.first.content, isEmpty);
       expect(first.first.sourceVersion, 'v1');
       expect(first.first.chunk, 0);
       expect(first.first.distance, lessThan(0.001));
-      expect(first.first.locatorJson, contains(_pageA.sourceKey));
+      expect(first.first.locator?.sourceKey, _pageA.sourceKey);
 
       final indexed = index.indexedSources([
         _pageA.sourceKey,

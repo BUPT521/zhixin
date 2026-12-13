@@ -66,6 +66,10 @@ class ZvecBridgeStatus {
   static const int invalidArgument = 3;
   static const int notAvailable = 4;
   static const int incompatible = 5;
+  static const int resourceExhausted = 6;
+  static const int permissionDenied = 7;
+  static const int unavailable = 8;
+  static const int notSupported = 9;
 }
 
 final class ZbFieldSpec extends Struct {
@@ -359,6 +363,16 @@ class ZvecBridgeException implements Exception {
   /// collection 被另一个句柄占用时，调用方按退避重试。
   bool get isLocked => status == ZvecBridgeStatus.locked;
 
+  /// 失败来自运行环境而不是索引内容：内存不足、权限受限、引擎暂不可用或这次
+  /// 操作不受支持。调用方据此保留磁盘上的索引、把失败当可重试处理；把它当成
+  /// 结构损坏会把一份好索引删掉重建，代价是整库重新嵌入。
+  bool get isEnvironmentFailure =>
+      status == ZvecBridgeStatus.resourceExhausted ||
+      status == ZvecBridgeStatus.permissionDenied ||
+      status == ZvecBridgeStatus.unavailable ||
+      status == ZvecBridgeStatus.notSupported ||
+      status == ZvecBridgeStatus.notAvailable;
+
   @override
   String toString() => 'ZvecBridgeException($status): $message';
 }
@@ -465,17 +479,29 @@ class ZvecBridge {
   static int get abiVersion => _zbAbiVersion();
 
   /// zvec 原生库的路径：环境变量优先，否则按平台约定；返回 null 表示交给系统查找。
+  ///
+  /// 桌面平台上 C 库放在可执行文件旁边或它的 `lib` 子目录（`fetch_zvec.dart`
+  /// 解压出来的布局）；macOS 的 `.app` 包里还可能是 `Contents/Frameworks`。iOS
+  /// 走 XCFramework 静态链接，不按路径打开，这一层在 Xcode 工程里接。
   static String? resolveLibraryPath({String? override}) {
     final configured = override ?? Platform.environment['ZVEC_LIBRARY_PATH'];
     if (configured != null && configured.isNotEmpty) return configured;
     if (Platform.isAndroid) return 'libzvec_c_api.so';
-    if (Platform.isIOS || Platform.isMacOS) {
-      return 'zvec_native.framework/zvec_native';
-    }
+    if (Platform.isIOS) return null;
     final executableDirectory = File(Platform.resolvedExecutable).parent.path;
     if (Platform.isWindows) {
       final candidate = p.join(executableDirectory, 'zvec_c_api.dll');
       return File(candidate).existsSync() ? candidate : null;
+    }
+    if (Platform.isMacOS) {
+      for (final candidate in [
+        p.join(executableDirectory, 'libzvec_c_api.dylib'),
+        p.join(executableDirectory, '..', 'Frameworks', 'libzvec_c_api.dylib'),
+        p.join(executableDirectory, 'lib', 'libzvec_c_api.dylib'),
+      ]) {
+        if (File(candidate).existsSync()) return candidate;
+      }
+      return null;
     }
     if (Platform.isLinux) {
       final candidate = p.join(executableDirectory, 'lib', 'libzvec_c_api.so');
@@ -747,6 +773,11 @@ class ZvecCollection {
     _ensureOpen();
     if (documents.isEmpty) return 0;
     return using((Arena arena) {
+      // 字段名在一条文档里重复出现、在一批文档里更是反复出现：同一次调用里每个
+      // 名字只编码一次，原生指针放进当次 Arena 一起释放。
+      final fieldNames = <String, Pointer<Utf8>>{};
+      Pointer<Utf8> nameOf(String name) =>
+          fieldNames[name] ??= name.toNativeUtf8(allocator: arena);
       final docs = arena<ZbDoc>(documents.length);
       for (var i = 0; i < documents.length; i++) {
         final document = documents[i];
@@ -756,7 +787,7 @@ class ZvecCollection {
           final field = document.fields[f];
           final target = fields + f;
           target.ref
-            ..name = field.name.toNativeUtf8(allocator: arena)
+            ..name = nameOf(field.name)
             ..type = field.type
             ..isNull = field.isNull ? 1 : 0
             ..i64 = field.integer ?? 0
@@ -772,10 +803,13 @@ class ZvecCollection {
           } else if (field.string != null) {
             // 一次编码出 UTF-8 字节，末尾补 NUL 交给引擎按 C 字符串读，长度按
             // 不含 NUL 的字节数写：`Utf8Pointer.length` 会再扫描一遍字符串，
-            // 而且空串上减一会得到 -1。
+            // 而且空串上减一会得到 -1。末尾的 0 显式写入，不依赖 Arena 默认
+            // 清零：换分配器之后这里仍然是合法的 C 字符串。
             final bytes = utf8.encode(field.string!);
             final pointer = arena<Uint8>(bytes.length + 1);
-            pointer.asTypedList(bytes.length + 1).setAll(0, bytes);
+            final typed = pointer.asTypedList(bytes.length + 1);
+            typed.setAll(0, bytes);
+            typed[bytes.length] = 0;
             target.ref
               ..str = pointer.cast<Utf8>()
               ..strLen = bytes.length;

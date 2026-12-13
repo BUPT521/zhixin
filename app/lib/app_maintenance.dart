@@ -81,14 +81,16 @@ class AppMaintenance {
     refreshSearchIndex();
   }
 
-  /// 数据代次变化后按当前数据补建检索索引；没有配置时只建全文索引。
+  /// 数据代次变化后按当前数据补建检索索引；没有配置嵌入来源时只建全文索引。
   ///
-  /// 来源表有提交之后与数据代次变化之后都走这里，等 [searchIndexQuietPeriod]
-  /// 再执行，期间再次触发只顺延，避免连续提交时每次都全量扫库；立即需要索引的
-  /// 入口仍直接调用刷新。
+  /// 文本 collection 不依赖嵌入来源（ADR-0024、ADR-0030），所以这里不以
+  /// `configured` 为条件：没有配置嵌入的用户也要有可用的关键词检索，否则
+  /// 检索打开并查询的是一份空集合。来源表有提交之后与数据代次变化之后都走
+  /// 这里，等 [searchIndexQuietPeriod] 再执行，期间再次触发只顺延，避免连续
+  /// 提交时每次都全量扫库；立即需要索引的入口仍直接调用刷新。
   void refreshSearchIndex() {
     final index = _composition.currentSearchIndex;
-    if (index == null || !index.configured) return;
+    if (index == null || index.closed) return;
     cancelIndexTimer();
     _searchIndexRefreshTimer = Timer(searchIndexQuietPeriod, () {
       _searchIndexRefreshTimer = null;
@@ -107,7 +109,7 @@ class AppMaintenance {
   /// 要等索引写完再结束，不留下一个没人等的写入。
   Future<void> refreshSearchIndexNowAndWait() async {
     final index = _composition.currentSearchIndex;
-    if (index == null || !index.configured) return;
+    if (index == null || index.closed) return;
     try {
       await index.refresh();
     } catch (error, stack) {

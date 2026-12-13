@@ -93,7 +93,9 @@ class AppSpaces {
     await dir.parent.create(recursive: true);
     if (adoptLocal && id != local && !await dir.exists()) {
       final source = _directory(local);
-      if (await source.exists()) await source.rename(dir.path);
+      if (await source.exists()) {
+        await _renameWithRetry(source, dir.path);
+      }
       await source.create(recursive: true);
     }
     await dir.create(recursive: true);
@@ -104,9 +106,42 @@ class AppSpaces {
     await AtomicFile(_pointer).writeText(id);
   }
 
+  /// 改名或删除数据目录；被占用时短暂重试。
+  ///
+  /// 换空间之前装配已经关闭，句柄由后台线程释放；Windows 上文件句柄的释放比
+  /// 关闭调用晚一步，索引目录里的文件还会占用一小段时间，改名因此可能拿到
+  /// “拒绝访问”。重试几次仍失败才按错误报出，不把一次已经完成的换空间判成失败。
+  Future<void> _renameWithRetry(Directory source, String target) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await source.rename(target);
+        return;
+      } on FileSystemException {
+        if (attempt >= _busyRetryDelaysMs.length) rethrow;
+        await Future<void>.delayed(
+          Duration(milliseconds: _busyRetryDelaysMs[attempt]),
+        );
+      }
+    }
+  }
+
+  /// 目录被占用时的退避间隔；合计约 1.5 秒。
+  static const List<int> _busyRetryDelaysMs = [100, 200, 400, 800];
+
   Future<void> delete(String id) async {
     final dir = _directory(id);
-    if (await dir.exists()) await dir.delete(recursive: true);
+    if (!await dir.exists()) return;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await dir.delete(recursive: true);
+        return;
+      } on FileSystemException {
+        if (attempt >= _busyRetryDelaysMs.length) rethrow;
+        await Future<void>.delayed(
+          Duration(milliseconds: _busyRetryDelaysMs[attempt]),
+        );
+      }
+    }
   }
 
   Future<List<LocalSpace>> list() async {

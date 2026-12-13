@@ -143,7 +143,6 @@ class MemoryVectorIndex implements VectorIndex {
     final matches = <StoredVector>[];
     for (final source in _sources.values) {
       if (prefilter != null && !prefilter.allows(source.locator)) continue;
-      final locatorJson = VectorIndex.jsonOf(source.locator);
       for (var chunk = 0; chunk < source.vectors.length; chunk++) {
         matches.add(
           StoredVector(
@@ -152,7 +151,7 @@ class MemoryVectorIndex implements VectorIndex {
             // 向量 collection 不存正文，摘要由应用层按当前记录重新计算。
             content: '',
             sourceVersion: source.version,
-            locatorJson: locatorJson,
+            locator: source.locator,
             distance: cosineDistance(vector, source.vectors[chunk]),
           ),
         );
@@ -176,7 +175,6 @@ class MemoryVectorIndex implements VectorIndex {
     final matches = <StoredVector>[];
     for (final source in _sources.values) {
       if (prefilter != null && !prefilter.allows(source.locator)) continue;
-      final locatorJson = VectorIndex.jsonOf(source.locator);
       for (var chunk = 0; chunk < source.chunks.length; chunk++) {
         final content = source.chunks[chunk];
         // 测试替身按子串出现次数判断关键词相关度，与引擎按词频排序的口径
@@ -192,7 +190,7 @@ class MemoryVectorIndex implements VectorIndex {
             chunk: chunk,
             content: includeContent ? content : '',
             sourceVersion: source.version,
-            locatorJson: locatorJson,
+            locator: source.locator,
             distance: 0,
             score: overlap.toDouble(),
           ),

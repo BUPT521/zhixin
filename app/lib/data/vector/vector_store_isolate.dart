@@ -214,7 +214,9 @@ class IsolateVectorStore implements VectorStore {
           chunk: row['chunk'] as int,
           content: row['content'] as String,
           sourceVersion: row['sourceVersion'] as String,
-          locatorJson: row['locatorJson'] as String,
+          // 定位由来源键还原，回包里不再带一份 JSON：几百条命中每条少一次
+          // 解串与一段字符串拷贝。
+          locator: locatorForSourceKey(row['sourceKey'] as String),
           distance: (row['distance'] as num).toDouble(),
         ),
     ];
@@ -245,7 +247,7 @@ class IsolateVectorStore implements VectorStore {
             chunk: row['chunk'] as int,
             content: row['content'] as String,
             sourceVersion: row['sourceVersion'] as String,
-            locatorJson: row['locatorJson'] as String,
+            locator: locatorForSourceKey(row['sourceKey'] as String),
             distance: 0,
             score: (row['score'] as num).toDouble(),
           ),
@@ -267,13 +269,13 @@ class IsolateVectorStore implements VectorStore {
     final completer = Completer<Object?>();
     final id = _nextId++;
     _pending[id] = completer;
-    _commands.send(CloseRequest(id).encode());
     try {
+      _commands.send(CloseRequest(id).encode());
       // 等后台线程关闭数据库再释放端口；不设超时，避免在测试的假时钟里留下
       // 悬空的 Timer。后台线程意外退出时由控制端口的退出消息结束等待。
       await completer.future;
     } catch (_) {
-      // 后台线程已经退出时不必再报一次。
+      // 后台线程已经退出、关闭命令发不出去时不必再报一次。
     }
     await _controlSubscription?.cancel();
     _control?.close();
@@ -288,7 +290,15 @@ class IsolateVectorStore implements VectorStore {
     final id = _nextId++;
     final completer = Completer<Object?>();
     _pending[id] = completer;
-    _commands.send(build(id).encode());
+    try {
+      _commands.send(build(id).encode());
+    } catch (error) {
+      // 命令端口已经不可用：不抛出去留在 `_pending` 里，等待方会一直挂着。
+      _pending.remove(id);
+      _closed = true;
+      completer.completeError(VectorStoreFailure('后台索引线程不可用：$error'));
+      _failPending(const VectorStoreClosedException());
+    }
     return completer.future;
   }
 
@@ -382,7 +392,14 @@ void _vectorStoreMain(_SpawnRequest request) {
     if (decoded is CloseRequest) {
       // 先关库再回执：界面收到结果后会结束后台线程，顺序反过来会留下未关闭的
       // 数据库句柄，测试里紧接着删除临时目录就会失败。
-      index.close();
+      //
+      // 冷库失败也要走完回执与关闭命令通道：把异常抛在这里会让等待方一直挂在
+      // `_close` 上，句柄已经不能再用，回一条成功、让调用方继续收尾更稳妥。
+      try {
+        index.close();
+      } catch (_) {
+        // 关闭阶段的失败不再上报：句柄已经释放或本来就不可用。
+      }
       request.responses.send(VectorSuccess(id, null).encode());
       commands.close();
       return;
@@ -461,7 +478,6 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
             'chunk': row.chunk,
             'content': row.content,
             'sourceVersion': row.sourceVersion,
-            'locatorJson': row.locatorJson,
             'distance': row.distance,
           },
       ],
@@ -487,7 +503,6 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
                 'chunk': row.chunk,
                 'content': row.content,
                 'sourceVersion': row.sourceVersion,
-                'locatorJson': row.locatorJson,
                 'score': row.score,
               },
           ],

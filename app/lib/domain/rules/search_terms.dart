@@ -109,6 +109,17 @@ List<String> searchTerms(String query, {int? maxTerms}) {
       : unique.take(maxTerms).toList(growable: false);
 }
 
+/// 全文检索（zvec 的 FTS 一路）用的查询串：按 [searchTerms] 拆出实词，用空格
+/// 连起来。
+///
+/// 引擎按词元匹配，整句自然语言提问里的虚词、标点与疑问句式在索引里没有对应的
+/// 词元，直接传整句会让这一路一条也命不中；先切词再拼，检索只看实词，先后仍由
+/// 引擎的相关度给出。查询本身没有可用实词时退回原文，交给引擎按自己的分词处理。
+String ftsQuery(String query) {
+  final terms = searchTerms(query, maxTerms: 16);
+  return terms.isEmpty ? query.trim() : terms.join(' ');
+}
+
 String searchSnippet(String content, Iterable<String> terms, {int limit = 80}) {
   final text = content.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (text.length <= limit) return text;

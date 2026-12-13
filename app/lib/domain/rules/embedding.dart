@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../models/evidence_id.dart';
+
 /// 文本处理版本：切块方式、规范化方式或索引字段改变时递增，旧索引据此失效。
 const String semanticTextVersion = 'zhixin-text-v2';
 
@@ -122,6 +124,42 @@ double cosineDistance(List<double> left, List<double> right) {
   }
   if (leftNorm == 0 || rightNorm == 0) return 1;
   return 1 - dot / math.sqrt(leftNorm * rightNorm);
+}
+
+/// 由来源键还原检索命中的定位。
+///
+/// 标识自带种类、主记录编号与页码，材料与讨论编号在核对命中时按当前业务记录
+/// 重新填，所以索引不必再为每条片段存一份定位 JSON：读取时少一次解串，写入时
+/// 也少一份体积。认不出的标识返回空，调用方按候选不可用处理。
+SemanticLocator? locatorForSourceKey(String sourceKey) {
+  final id = EvidenceId.tryParse(sourceKey);
+  if (id == null) return null;
+  final primary = id.primaryId;
+  if (primary == null) return null;
+  return switch (id.kind) {
+    'material_page' => SemanticLocator(
+      kind: 'material_page',
+      sourceKey: sourceKey,
+      materialId: primary,
+      pageNo: id.pageNo,
+    ),
+    'message' => SemanticLocator(
+      kind: 'message',
+      sourceKey: sourceKey,
+      messageId: primary,
+    ),
+    'attempt' => SemanticLocator(
+      kind: 'answer',
+      sourceKey: sourceKey,
+      attemptId: primary,
+    ),
+    'question' => SemanticLocator(
+      kind: 'question',
+      sourceKey: sourceKey,
+      conversationId: primary,
+    ),
+    _ => null,
+  };
 }
 
 /// 向量条目的定位信息；来源标识、所属记录与片段位置都保存在这里。

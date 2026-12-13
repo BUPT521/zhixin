@@ -100,10 +100,7 @@ void main() {
     expect(matches.single.sourceKey, _locator.sourceKey);
     // 向量集合不存正文，摘要由服务层按当前记录重新计算。
     expect(matches.single.content, isEmpty);
-    expect(
-      matches.single.locatorJson,
-      contains('"source_key":"message:msg-1"'),
-    );
+    expect(matches.single.locator?.sourceKey, 'message:msg-1');
     expect(matches.single.distance, lessThan(0.1));
     expect((await store.searchText('熵', k: 3)).hits, isEmpty);
 
