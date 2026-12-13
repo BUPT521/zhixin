@@ -56,20 +56,45 @@ void main() {
       final chunks = semanticChunks('熵是系统混乱程度的度量。');
       expect(chunks, hasLength(1));
       expect(chunks.single.index, 0);
+      expect(chunks.single.start, 0);
     });
 
-    test('长文本按固定步长切块并保留重叠', () {
+    test('长文本按上限切块并保留重叠', () {
+      // 全是同一个字，没有可用的切点，按上限硬切。
       final text = '甲' * 400;
       final chunks = semanticChunks(text);
       expect(chunks, hasLength(2));
       expect(chunks.first.text.length, semanticChunkMaxChars);
-      expect(chunks.last.text.length, 400 - semanticChunkStart(1));
-      // 相邻块的起点相差“块长减重叠”，重叠部分两边都能取到。
+      expect(chunks.last.start, semanticChunkMaxChars - semanticChunkOverlap);
+      expect(chunks.last.text.length, 400 - chunks.last.start);
+      // 重叠部分两边都能取到。
       expect(
-        semanticChunkStart(1),
-        semanticChunkMaxChars - semanticChunkOverlap,
+        chunks.last.text.startsWith(
+          chunks.first.text.substring(chunks.last.start),
+        ),
+        isTrue,
       );
-      expect(semanticChunkStart(0), 0);
+      expect(semanticChunkStartOf(text, 0), 0);
+      expect(semanticChunkStartOf(text, 1), chunks.last.start);
+      expect(semanticChunkStartOf(text, 9), 0);
+    });
+
+    test('切点落在句号之后，不把一句话切断', () {
+      final text = '${'甲' * 260}。${'乙' * 260}。';
+      final chunks = semanticChunks(text);
+      expect(chunks, hasLength(2));
+      // 上限是 320，但句号在 260 字处：这一块在句末收住，不留半句。
+      expect(chunks.first.text.endsWith('。'), isTrue);
+      expect(chunks.first.text.length, 261);
+      expect(
+        chunks.first.text.length,
+        lessThanOrEqualTo(semanticChunkMaxChars),
+      );
+      // 块起点按同一套规则可以重算出来，摘要据此定位命中段。
+      for (final chunk in chunks) {
+        expect(semanticChunkStartOf(text, chunk.index), chunk.start);
+        expect(text.substring(chunk.start).startsWith(chunk.text), isTrue);
+      }
     });
   });
 }

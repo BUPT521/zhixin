@@ -63,18 +63,32 @@ const EmbeddingModelSpec textOnlyModelSpec = EmbeddingModelSpec(
 const int semanticChunkMaxChars = 320;
 const int semanticChunkOverlap = 40;
 
-/// 第 [index] 块在原文里的起始位置估计。
+/// 切块优先切在这些字符之后：段落、换行、句号、分号、感叹号与问号。
+const String _chunkBoundaryChars = '\n。；！？;!?';
+
+/// 第 [chunk] 块在原文里的起始位置；块号超出范围时返回 0。
 ///
-/// 摘要定位用它在没有字面命中时先落到命中片段附近：块的起点是固定的步长，
-/// 原文里的偏移按这个步长乘块号计算，与实际位置只差切块时压缩掉的空白。
-int semanticChunkStart(int index) =>
-    index <= 0 ? 0 : index * (semanticChunkMaxChars - semanticChunkOverlap);
+/// 切块会按段落与句号找切点，块起点不再是一个固定步长，所以这里按同一套规则
+/// 把原文重切一遍再取。摘要只在没有字面命中时才需要这个位置，几 KB 正文重切
+/// 一次的代价可以忽略；按固定步长估出来的位置在边界切块之后会越漂越远。
+int semanticChunkStartOf(String text, int chunk) {
+  if (chunk <= 0) return 0;
+  final chunks = semanticChunks(text);
+  if (chunk >= chunks.length) return 0;
+  return chunks[chunk].start;
+}
 
 /// 把一段原文切成带重叠的块；短文本只有一块。
 ///
-/// 跨块重叠避免一句话正好落在边界时两边都取不到；块序号与原文一起构成向量
-/// 条目的位置，合并时按来源标识去重。
-List<({int index, String text})> semanticChunks(
+/// 切点优先落在段落、换行、句号、分号与问号之后：整句话被切断时，嵌入看到的是
+/// 半句，命中之后摘要也只能给出半句。切点只在块的后半段找，块长因此不会明显
+/// 小于 [maxChars]；找不到边界时退回按 [maxChars] 硬切，块不会无限变长。
+///
+/// 跨块重叠避免一句话正好落在边界时两边都取不到；块序号、块起点与原文一起构成
+/// 向量条目的位置，合并时按来源标识去重。换切块方式不需要抬升文本处理版本：
+/// 已经写进索引的旧块仍然可检索，块数变了的来源在下一次刷新时按新规则重写，
+/// 块数没变的沿用旧块，两种边界可以共存。
+List<({int index, int start, String text})> semanticChunks(
   String text, {
   int maxChars = semanticChunkMaxChars,
   int overlap = semanticChunkOverlap,
@@ -82,14 +96,29 @@ List<({int index, String text})> semanticChunks(
   final normalized = text.replaceAll('\r\n', '\n').trim();
   if (normalized.isEmpty) return const [];
   if (normalized.length <= maxChars) {
-    return [(index: 0, text: normalized)];
+    return [(index: 0, start: 0, text: normalized)];
   }
-  final chunks = <({int index, String text})>[];
-  final step = math.max(1, maxChars - overlap);
-  for (var start = 0; start < normalized.length; start += step) {
-    final end = math.min(start + maxChars, normalized.length);
-    chunks.add((index: chunks.length, text: normalized.substring(start, end)));
+  final chunks = <({int index, int start, String text})>[];
+  var start = 0;
+  while (start < normalized.length) {
+    var end = math.min(start + maxChars, normalized.length);
+    if (end < normalized.length) {
+      // 只在后半段找切点：切得太早会让这一块明显短于 maxChars，碎片变多。
+      final floor = start + (maxChars ~/ 2);
+      for (var at = end; at > floor; at--) {
+        if (_chunkBoundaryChars.contains(normalized[at - 1])) {
+          end = at;
+          break;
+        }
+      }
+    }
+    chunks.add((
+      index: chunks.length,
+      start: start,
+      text: normalized.substring(start, end),
+    ));
     if (end >= normalized.length) break;
+    start = math.max(start + 1, end - overlap);
   }
   return chunks;
 }

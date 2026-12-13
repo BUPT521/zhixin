@@ -149,7 +149,7 @@
 
 ## 11. 第三轮审查（2026-12-13）
 
-这一轮按“先修正确性，再拆并发与热路径”的顺序复核，改动分十四组，全部通过 `dart format`、`flutter analyze` 与带 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`。
+这一轮按“先修正确性，再拆并发与热路径”的顺序复核，改动分十七组，全部通过 `dart format`、`flutter analyze` 与带 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`。
 
 | 组 | 改动 | 位置 |
 |---|---|---|
@@ -166,16 +166,16 @@
 | JSON 与空指针防护 | 分值不是有限值时写成 0，避免一条坏分让 Dart 侧整份 `jsonDecode` 失败；字符串末尾的 0 显式写入；各入口校验句柄带着还开着的 collection | `zvec_bridge.cc`、`zvec_bridge.dart` |
 | 全文查询按实词 | 全文一路把查询按本地切词规则去掉虚词与标点后用空格拼起来，相邻词元固定按 OR 组合：整句问句直接交给 FTS 会因虚词、标点与 AND 约束一条也命不中 | `search_terms.dart`、`search_index_service.dart`、`search_index_memory.dart`、`zvec_bridge.cc` |
 | 命中不再读定位 JSON | 检索结果不再取回 `locator_json`：命中由来源键还原定位（`locatorForSourceKey`），几百条候选每条少一次解串与一段字符串拷贝；记忆索引与检索索引共用文本 collection 的读取路径，`memory:<编号>` 不是证据标识，按前缀单独还原，认不出定位的命中保留下来、由用到定位的一路自己跳过，读取层不丢条目。写入仍保留这一列，旧 collection 的这一列是非空字段，缺了它引擎会按“字段缺失”拒掉整条文档，保留它就不必抬升文本处理版本、让既有用户整库重新嵌入 | `vector_index.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`embedding.dart` |
+| 切块按句子边界 | 切点优先落在段落、换行、句号、分号、感叹号与问号之后，块长在三百二十字上下小幅波动；块序号与来源版本不变，已经写进索引的旧块仍然可检索，文本处理版本不动，块数变了的来源在下一次刷新时按新规则重写（只重写块数变化的来源，不是整库重嵌）。摘要的片段位置改为按同一套规则重算（`semanticChunkStartOf`），不再按固定步长估 | `embedding.dart`、`search_index_service.dart`、`search_index_refresh.dart` |
 | 写入与关闭的边角 | 批量写入时字段名在当次调用里只编码一次；关闭请求里关库失败也走完回执与关闭命令通道，后台线程退出后发请求不再让等待方永久挂着 | `zvec_bridge.dart`、`vector_store_isolate.dart` |
 | 回归用例 | 桥接层补空串写入与读回、全文分词管道与可空性不一致时打开失败两条用例；检索规则补切词、全文查询串、摘要与切块位置的用例；索引设置页读取失败用例改成在应用启动前占住索引目录，不再删除已经被打开的数据目录 | `zvec_bridge_smoke_test.dart`、`search_terms_test.dart`、`records_search_scope_test.dart` |
-| 摘要按片段定位 | 语义一路命中的长页没有字面词时，摘要按命中片段在原文里的位置取窗口（`semanticChunkStart` 折算，压缩空白后的位置按比例还原），不再固定从页首截一百个字 | `search_terms.dart`、`embedding.dart`、`search_index_service.dart` |
+| 摘要按片段定位 | 语义一路命中的长页没有字面词时，摘要按命中片段在原文里的位置取窗口（按同一套切块规则重算片段起点，压缩空白后的位置按比例还原），不再固定从页首截一百个字 | `search_terms.dart`、`embedding.dart`、`search_index_service.dart` |
 
 这一轮没有动的项与理由：
 
 - **`created_at` 列。** 每条片段写一份时间串，全仓没有读取处。它不能只停写：新 collection 里这一列是必填字段，缺了它引擎会按“字段缺失”拒掉整条文档（`locator_json` 已经实测过这一行为），要删就得同时抬升文本处理版本、连旧 collection 一起重建。省下的体积（约每片段二十来字节）与整库重嵌的代价不成比例，保留写入。
 - **`text_hash` 的片段复用。** 向量 collection 仍为每条片段写一份文本哈希，但没有读取处：ADR-0030 设想的“局部修改页只重算变化片段”还没有实现，现在换模型或文本处理版本时仍整份重新嵌入。它同样不能只停写（向量 collection 里是必填字段），要真正兑现得给 `fetch` 增加取回向量的能力并按哈希复用未变片段，这一轮没有做。
 - **全量刷新写文本前的版本核对。** 这一轮把逐条 `semanticSource` 换成按窗口一次批量读取（`semanticSourceVersions`，按来源种类各发一条 `IN` 查询），语义不变；逐条读取只剩嵌入之后的那次迟到核对，它只处理本窗口待写的来源，条数与嵌入批次同量级。
-- **切块边界。** 按段落、换行与句号边界切块会改变词元，需要递增 `semanticTextVersion`，现有索引整份重建并重新嵌入；这一轮没有动，等真机基准与一次集中的索引版本升级一起做。摘要窗口现在按片段号折算位置（`semanticChunkStart`），折算用的是“每块固定三百二十字、重叠四十字”的步长；改成边界切块之后块长不再固定，得把每块的起始偏移存进索引（或随命中回传）才能继续对准，这一条也要一起改。
 - **归一化与协议传输。** 嵌入来源已经返回单位向量，刷新与查询又各算一遍范数；`SearchRequest` 仍传 `List<double>`，批量写入协议没有用 `TransferableTypedData`。前者每片段只多一遍乘加，后者要改线上协议与多处夹具，收益小于改动面。
 - **端侧内存分级。** 引擎内存上限仍写死 2 GiB，集合选项对三份 collection 相同。按设备内存与集合角色分化需要真机的内存与耗时数据，没有数据时调整只是换一个猜测值。
 - **查询线程与内积度量。** 仍是 `queryThreads: 1` 与余弦度量（ZV-18 未完成项），原因与第 9 节相同。

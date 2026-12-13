@@ -991,7 +991,7 @@ class _PendingSource {
     required this.locator,
     required this.sourceVersion,
     required this.sendable,
-    required List<({int index, String text})> chunks,
+    required List<({int index, int start, String text})> chunks,
     required this.needsText,
     required this.textPreviousChunks,
   }) : _chunks = chunks,
@@ -1015,10 +1015,10 @@ class _PendingSource {
 
   final List<List<double>?> vectors;
 
-  List<({int index, String text})>? _chunks;
+  List<({int index, int start, String text})>? _chunks;
 
   /// 仍然保留的正文切片；已经释放时为空。
-  List<({int index, String text})> get chunks => _chunks ?? const [];
+  List<({int index, int start, String text})> get chunks => _chunks ?? const [];
 
   /// 正文切片不再需要时释放，避免整库切片在嵌入等待期间一直驻留。
   void releaseChunks() => _chunks = null;

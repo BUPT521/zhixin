@@ -721,7 +721,9 @@ class SearchIndexService implements MemoryRelevanceRanker {
             fresh.text,
             terms,
             limit: 100,
-            fallbackAt: chunk == null ? null : semanticChunkStart(chunk),
+            fallbackAt: chunk == null
+                ? null
+                : semanticChunkStartOf(fresh.text, chunk),
           ),
         );
       }
