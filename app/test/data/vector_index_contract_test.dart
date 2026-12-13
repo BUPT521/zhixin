@@ -10,6 +10,7 @@ import '../support/memory_vector_index.dart';
 
 import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/vector_store.dart';
+import 'package:zhixin/data/vector/zvec_bridge.dart';
 import 'package:zhixin/data/vector/zvec_vector_index.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
@@ -798,6 +799,79 @@ void _runZvecOnlyTests(String? skip) {
           jsonDecode(stateFile.readAsStringSync()) as Map<String, Object?>;
       expect(rewritten.containsKey('commit_id'), isFalse);
       expect(rewritten['epoch'], '3');
+    }, skip: skip);
+
+    test('分词管道与期望不一致时按结构损坏重建', () {
+      // 打开时要核对 FTS 的分词器与词元过滤器：换了管道之后旧索引里的词元与
+      // 新的查询对不上，继续用那份索引会让关键词一路悄悄漏召回。
+      final hash = _shortHash(textOnlyModelSpec);
+      final collectionPath = p.join(root.path, hash);
+      final collection = ZvecBridge.createCollection(
+        collectionPath,
+        fields: const [
+          ZvecFieldSpec(
+            name: 'source_key',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.invert,
+          ),
+          ZvecFieldSpec(
+            name: 'kind',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.invert,
+          ),
+          ZvecFieldSpec(
+            name: 'material_id',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.invert,
+            nullable: true,
+          ),
+          ZvecFieldSpec(
+            name: 'conversation_id',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.invert,
+            nullable: true,
+          ),
+          // 只留 lowercase，少了应用期望的 ascii_folding。
+          ZvecFieldSpec(
+            name: 'content',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.fts,
+            tokenizer: 'jieba',
+            ftsFilters: 'lowercase',
+          ),
+          ZvecFieldSpec(
+            name: 'source_version',
+            type: ZvecBridgeFieldType.string,
+          ),
+          ZvecFieldSpec(name: 'locator_json', type: ZvecBridgeFieldType.string),
+          ZvecFieldSpec(name: 'created_at', type: ZvecBridgeFieldType.string),
+          ZvecFieldSpec(name: 'chunk', type: ZvecBridgeFieldType.int64),
+          ZvecFieldSpec(name: 'chunk_count', type: ZvecBridgeFieldType.int64),
+        ],
+      );
+      collection.close();
+      File(_statePath(root, textOnlyModelSpec)).writeAsStringSync(
+        jsonEncode({
+          'model_key': textOnlyModelSpec.indexKey,
+          'dim': textOnlyModelSpec.dim,
+          'text_version': textOnlyModelSpec.textVersion,
+          'epoch': '0',
+          'built_at': _builtAt,
+          'source_count': '0',
+          'share_signature': null,
+        }),
+      );
+
+      String? rebuilt;
+      final index = ZvecVectorIndex.open(
+        rootPath: root.path,
+        spec: textOnlyModelSpec,
+        onRebuild: (reason) => rebuilt = reason,
+      );
+      addTearDown(index.close);
+      expect(rebuilt, isNotNull);
+      expect(rebuilt, contains('field fts filters do not match'));
+      expect(index.entryCount, 0, reason: '不一致的集合被隔离，换成了空索引');
     }, skip: skip);
 
     test('模型 A→B→A 快速切换后 A 的内容还在', () {
