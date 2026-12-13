@@ -58,14 +58,26 @@ const EmbeddingModelSpec textOnlyModelSpec = EmbeddingModelSpec(
   provider: 'local',
 );
 
+/// 切块参数：一块最多 [semanticChunkMaxChars] 个字符，相邻两块重叠
+/// [semanticChunkOverlap] 个字符。
+const int semanticChunkMaxChars = 320;
+const int semanticChunkOverlap = 40;
+
+/// 第 [index] 块在原文里的起始位置估计。
+///
+/// 摘要定位用它在没有字面命中时先落到命中片段附近：块的起点是固定的步长，
+/// 原文里的偏移按这个步长乘块号计算，与实际位置只差切块时压缩掉的空白。
+int semanticChunkStart(int index) =>
+    index <= 0 ? 0 : index * (semanticChunkMaxChars - semanticChunkOverlap);
+
 /// 把一段原文切成带重叠的块；短文本只有一块。
 ///
 /// 跨块重叠避免一句话正好落在边界时两边都取不到；块序号与原文一起构成向量
 /// 条目的位置，合并时按来源标识去重。
 List<({int index, String text})> semanticChunks(
   String text, {
-  int maxChars = 320,
-  int overlap = 40,
+  int maxChars = semanticChunkMaxChars,
+  int overlap = semanticChunkOverlap,
 }) {
   final normalized = text.replaceAll('\r\n', '\n').trim();
   if (normalized.isEmpty) return const [];

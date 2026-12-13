@@ -120,7 +120,12 @@ String ftsQuery(String query) {
   return terms.isEmpty ? query.trim() : terms.join(' ');
 }
 
-String searchSnippet(String content, Iterable<String> terms, {int limit = 80}) {
+String searchSnippet(
+  String content,
+  Iterable<String> terms, {
+  int limit = 80,
+  int? fallbackAt,
+}) {
   final text = content.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (text.length <= limit) return text;
   var matchAt = -1;
@@ -128,7 +133,21 @@ String searchSnippet(String content, Iterable<String> terms, {int limit = 80}) {
     final index = text.toLowerCase().indexOf(term.toLowerCase());
     if (index >= 0 && (matchAt < 0 || index < matchAt)) matchAt = index;
   }
-  if (matchAt < 0) return truncateCodePoints(text, limit);
+  if (matchAt < 0) {
+    // 没有字面命中时按调用方给的原文位置取窗口：语义一路命中的是长页里的某
+    // 一段，从页首截一百个字看不出命中的是哪一段。位置按原文长度给出，压缩
+    // 空白之后按比例折算到这段文本里。
+    final hint = fallbackAt;
+    if (hint == null || hint <= 0 || content.isEmpty) {
+      return truncateCodePoints(text, limit);
+    }
+    final ratio = (hint / content.length).clamp(0.0, 1.0);
+    final at = (ratio * text.length).round();
+    final start = (at - (limit ~/ 3)).clamp(0, text.length);
+    final end = (start + limit).clamp(0, text.length);
+    return '${start > 0 ? '…' : ''}${text.substring(start, end)}'
+        '${end < text.length ? '…' : ''}';
+  }
   final start = (matchAt - (limit ~/ 3)).clamp(0, text.length);
   final end = (start + limit).clamp(0, text.length);
   return '${start > 0 ? '…' : ''}${text.substring(start, end)}'

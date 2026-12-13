@@ -706,14 +706,27 @@ class SearchIndexService implements MemoryRelevanceRanker {
         limit: limit,
       );
       verifiedOut += verified.rejected;
-      final hits = <EvidenceHit>[
-        for (final fresh in verified.hits)
+      // 来源命中在第几段：语义一路命中的长页没有字面词时，摘要按这一段的位置
+      // 取窗口，不再退回页首。
+      final chunkOf = <String, int>{};
+      for (final candidate in candidates) {
+        chunkOf.putIfAbsent(candidate.sourceKey, () => candidate.chunk);
+      }
+      EvidenceHit withSnippet(EvidenceHit fresh) {
+        final chunk = chunkOf[fresh.identity];
+        return fresh.copyWith(
+          literal: false,
           // 摘要按当前记录重新计算：向量集合不存正文，候选里也可能只有片段。
-          fresh.copyWith(
-            literal: false,
-            snippet: searchSnippet(fresh.text, terms, limit: 100),
+          snippet: searchSnippet(
+            fresh.text,
+            terms,
+            limit: 100,
+            fallbackAt: chunk == null ? null : semanticChunkStart(chunk),
           ),
-      ];
+        );
+      }
+
+      final hits = [for (final fresh in verified.hits) withSnippet(fresh)];
       _requireCurrent(generation);
       return IndexResult(
         hits: hits,

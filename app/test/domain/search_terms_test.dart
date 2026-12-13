@@ -1,0 +1,75 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/domain/rules/embedding.dart';
+import 'package:zhixin/domain/rules/search_terms.dart';
+
+/// 检索规则：查询切词、全文查询串、摘要与切块位置。
+///
+/// 这几条规则同时被 SQL 字面命中、zvec 全文一路与向量切块使用，单独核对，
+/// 改动时不必先跑一遍索引。
+void main() {
+  group('查询切词', () {
+    test('长问句按虚词切开，短词原样保留', () {
+      expect(searchTerms('熵增与时间箭头有关系吗'), ['熵增', '时间箭头', '关系']);
+      expect(searchTerms('矩阵'), ['矩阵']);
+    });
+
+    test('按标点切开并去重', () {
+      expect(searchTerms('秩，秩。'), ['秩']);
+    });
+
+    test('全文查询串用空格拼词元', () {
+      expect(ftsQuery('量子力学，怎么理解'), '量子力学 怎么理解');
+      expect(ftsQuery('   '), '');
+    });
+  });
+
+  group('摘要', () {
+    test('短文本整段返回', () {
+      expect(searchSnippet('矩阵乘法', const ['矩阵']), '矩阵乘法');
+    });
+
+    test('长文本以命中词为中心取窗口', () {
+      final content = '${'甲' * 200}阻抗匹配${'乙' * 200}';
+      final snippet = searchSnippet(content, const ['阻抗匹配'], limit: 60);
+      expect(snippet, contains('阻抗匹配'));
+      expect(snippet, startsWith('…'));
+      expect(snippet, endsWith('…'));
+    });
+
+    test('没有字面命中时按片段位置取窗口，不退到页首', () {
+      // 语义一路命中的是长页里的某一段；不给位置时摘要固定从页首截，给了位置
+      // 之后窗口落在命中那一段附近。
+      final content = '${'甲' * 200}靶心${'乙' * 200}';
+      expect(searchSnippet(content, const ['不存在']), isNot(contains('靶心')));
+      final around = searchSnippet(
+        content,
+        const ['不存在'],
+        limit: 60,
+        fallbackAt: 200,
+      );
+      expect(around, contains('靶心'));
+    });
+  });
+
+  group('切块', () {
+    test('短文本只有一块', () {
+      final chunks = semanticChunks('熵是系统混乱程度的度量。');
+      expect(chunks, hasLength(1));
+      expect(chunks.single.index, 0);
+    });
+
+    test('长文本按固定步长切块并保留重叠', () {
+      final text = '甲' * 400;
+      final chunks = semanticChunks(text);
+      expect(chunks, hasLength(2));
+      expect(chunks.first.text.length, semanticChunkMaxChars);
+      expect(chunks.last.text.length, 400 - semanticChunkStart(1));
+      // 相邻块的起点相差“块长减重叠”，重叠部分两边都能取到。
+      expect(
+        semanticChunkStart(1),
+        semanticChunkMaxChars - semanticChunkOverlap,
+      );
+      expect(semanticChunkStart(0), 0);
+    });
+  });
+}
