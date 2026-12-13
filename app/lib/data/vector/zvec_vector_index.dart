@@ -252,6 +252,14 @@ class ZvecVectorIndex implements VectorIndex {
         name: 'source_version',
         type: ZvecBridgeFieldType.string,
       ),
+      // 定位串仍然写：旧 collection 的这一列是非空字段，写入时缺了它，引擎会
+      // 按“字段缺失”拒掉整条文档（见 zb_collection_upsert 的逐条失败）。检索
+      // 侧已经不读它，命中由来源键还原定位；留这一列换来的是不必抬升文本处理
+      // 版本、也不必让既有用户整库重新嵌入。
+      const ZvecFieldSpec(
+        name: 'locator_json',
+        type: ZvecBridgeFieldType.string,
+      ),
       const ZvecFieldSpec(name: 'created_at', type: ZvecBridgeFieldType.string),
       const ZvecFieldSpec(name: 'chunk', type: ZvecBridgeFieldType.int64),
       const ZvecFieldSpec(name: 'chunk_count', type: ZvecBridgeFieldType.int64),
@@ -684,6 +692,7 @@ class ZvecVectorIndex implements VectorIndex {
       if (content != null) ZvecFieldValue.string(_contentField, content),
       if (textHash != null) ZvecFieldValue.string(_textHashField, textHash),
       ZvecFieldValue.string('source_version', sourceVersion),
+      ZvecFieldValue.string('locator_json', VectorIndex.jsonOf(locator)),
       ZvecFieldValue.string('created_at', createdAt),
       ZvecFieldValue.int64('chunk', chunk),
       ZvecFieldValue.int64('chunk_count', chunkCount),

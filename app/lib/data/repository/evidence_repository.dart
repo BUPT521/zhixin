@@ -728,6 +728,80 @@ class EvidenceRepository {
     return result;
   }
 
+  /// 按定位批量读取当前来源版本；已经不存在的来源不出现在结果里。
+  ///
+  /// 全量刷新写文本前要核对每条来源是否仍是读到的那个版本：逐条调用
+  /// [semanticSource] 时一轮重建要发上万次单行查询，这里按来源种类各发一条
+  /// `IN` 查询，查询次数只随出现的种类增长，不随来源条数增长。
+  Future<Map<String, String>> semanticSourceVersions(
+    List<SemanticLocator> locators,
+  ) async {
+    final versions = <String, String>{};
+    if (locators.isEmpty) return versions;
+    final materialIds = <String>{};
+    final pageKeys = <String>[];
+    final messageIds = <String>{};
+    final attemptIds = <String>{};
+    for (final locator in locators) {
+      switch (locator.kind) {
+        case 'material_page':
+          final materialId = locator.materialId;
+          final pageNo = locator.pageNo;
+          if (materialId == null || pageNo == null) continue;
+          materialIds.add(materialId);
+          pageKeys.add(locator.sourceKey);
+        case 'message':
+          final messageId = locator.messageId;
+          if (messageId == null) continue;
+          messageIds.add(messageId);
+        case 'answer':
+          final attemptId = locator.attemptId;
+          if (attemptId == null) continue;
+          attemptIds.add(attemptId);
+      }
+    }
+    if (pageKeys.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) => db
+            .evidenceMaterialPagesCurrent(
+              jsonEncode(materialIds.toList()),
+              jsonEncode(pageKeys),
+            )
+            .get(),
+      );
+      for (final row in rows) {
+        versions[EvidenceId.materialPage(row.materialId, row.pageNo).value] =
+            evidenceSourceVersion(row.content, row.updatedAt);
+      }
+    }
+    if (messageIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceMessagesCurrent(jsonEncode(messageIds.toList())).get(),
+      );
+      for (final row in rows) {
+        versions[EvidenceId.message(row.id).value] = evidenceSourceVersion(
+          row.content,
+          row.createdAt,
+        );
+      }
+    }
+    if (attemptIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceAnswersCurrent(jsonEncode(attemptIds.toList())).get(),
+      );
+      for (final row in rows) {
+        final content = answerText(row.userAnswer, row.solution, row.feedback);
+        versions[EvidenceId.attempt(row.id).value] = evidenceSourceVersion(
+          content,
+          row.submittedAt,
+        );
+      }
+    }
+    return versions;
+  }
+
   /// 重新读取一条来源的当前版本；来源已删除时返回空。
   ///
   /// 嵌入请求可能很慢，写回之前必须重新读一次，避免把等待模型期间被更正、

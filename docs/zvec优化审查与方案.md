@@ -149,7 +149,7 @@
 
 ## 11. 第三轮审查（2026-12-13）
 
-这一轮按“先修正确性，再拆并发与热路径”的顺序复核，改动分十三组，全部通过 `dart format`、`flutter analyze` 与带 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`。
+这一轮按“先修正确性，再拆并发与热路径”的顺序复核，改动分十四组，全部通过 `dart format`、`flutter analyze` 与带 `ZVEC_LIBRARY_PATH` 指向 zvec 0.9.0 的全量 `flutter test`。
 
 | 组 | 改动 | 位置 |
 |---|---|---|
@@ -159,19 +159,21 @@
 | 三份 collection 各自一条队列 | 文本、向量与记忆各一条串行队列，一份的全量写入与收尾（刷盘、合并段）不再挡住另一份的打开、查询与记忆召回 | `search_index_service.dart`、`search_index_memory.dart`、`search_index_refresh.dart` |
 | 候选按来源去重 | 检索候选在交给仓库核对之前按来源标识去重，`verify` 也按同一口径去重：长页的多个片段不再占满 `limit` 个名额；范围可下推时单路 `k` 从四倍放大到八倍，给去重留出余量 | `search_index_service.dart`、`evidence_repository.dart` |
 | 记忆同步批量写 | 记忆同步改按片段窗口 `writeSources`，上百条记忆不再是一百多次跨线程往返；记忆候选覆盖全部有效记忆时省略预过滤，取四倍片段再按记忆编号去重并截回 `limit` | `search_index_memory.dart` |
+| 版本核对批量读 | 全量刷新写文本前按窗口一次读回来源版本（`semanticSourceVersions`，按来源种类各发一条 `IN` 查询），不再对每条来源发一次单行查询 | `evidence_repository.dart`、`search_index_refresh.dart` |
 | 收尾顺序 | `finishRefresh` 先刷盘、按写入加删除的总量决定合并段，最后才写 `built_at` 与 `source_count`：刷盘失败或进程中途退出时不会留下“已完成”的状态 | `zvec_vector_index.dart` |
 | 环境失败与内容损坏分开 | 桥接层新增 6 到 9 四个状态码（资源不足、权限不足、暂不可用、不受支持），打开 collection 遇到这些错误时保留目录并把失败交给调用方，只有其余错误才按结构损坏改名重建 | `zvec_bridge.h`、`zvec_bridge.cc`、`zvec_bridge.dart`、`zvec_vector_index.dart` |
 | Schema 校验补项 | 打开已有 collection 时同时核对可空性、FTS 分词器、词元过滤器与分词参数；schema 只读一次，校验与字段类型表用同一份 | `zvec_bridge.cc` |
 | JSON 与空指针防护 | 分值不是有限值时写成 0，避免一条坏分让 Dart 侧整份 `jsonDecode` 失败；字符串末尾的 0 显式写入；各入口校验句柄带着还开着的 collection | `zvec_bridge.cc`、`zvec_bridge.dart` |
 | 全文查询按实词 | 全文一路把查询按本地切词规则去掉虚词与标点后用空格拼起来，相邻词元固定按 OR 组合：整句问句直接交给 FTS 会因虚词、标点与 AND 约束一条也命不中 | `search_terms.dart`、`search_index_service.dart`、`search_index_memory.dart`、`zvec_bridge.cc` |
-| 命中不再带定位 JSON | 索引不再写 `locator_json`，命中由来源键还原定位：几百条候选每条少一次解串与一段字符串拷贝；旧 collection 多出这一列不影响打开（校验只要求期望字段都在且一致） | `vector_index.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`embedding.dart` |
+| 命中不再读定位 JSON | 检索结果不再取回 `locator_json`：命中由来源键还原定位（`locatorForSourceKey`），几百条候选每条少一次解串与一段字符串拷贝；写入仍保留这一列，旧 collection 的这一列是非空字段，缺了它引擎会按“字段缺失”拒掉整条文档，保留它就不必抬升文本处理版本、让既有用户整库重新嵌入 | `vector_index.dart`、`zvec_vector_index.dart`、`vector_store_isolate.dart`、`embedding.dart` |
 | 写入与关闭的边角 | 批量写入时字段名在当次调用里只编码一次；关闭请求里关库失败也走完回执与关闭命令通道，后台线程退出后发请求不再让等待方永久挂着 | `zvec_bridge.dart`、`vector_store_isolate.dart` |
+| 回归用例 | 桥接层补空串写入与读回、全文分词管道与可空性不一致时打开失败两条用例；索引设置页读取失败用例改成在应用启动前占住索引目录，不再删除已经被打开的数据目录 | `zvec_bridge_smoke_test.dart`、`records_search_scope_test.dart` |
 
 这一轮没有动的项与理由：
 
 - **`created_at` 列。** 每条片段写一份时间串，全仓没有读取处。删除它要同时改 `VectorSourceWrite` 的参数、协议与多份测试夹具，省下的体积（约每片段二十来字节）与改动面不成比例，保留。
 - **`text_hash` 的片段复用。** 向量 collection 仍为每条片段写一份文本哈希，但没有读取处：ADR-0030 设想的“局部修改页只重算变化片段”还没有实现，现在换模型或文本处理版本时仍整份重新嵌入。
-- **全量刷新写文本前的逐条核对。** 文本写入前仍对每条来源调一次 `repository.semanticSource` 核对版本。省掉它能再少一批单行查询，但来源在这两步之间被删除时会把一条已经不存在的正文写进索引并推进读取位置，要保留这个保护就得按窗口做批量版本读取，仓库层目前没有这个接口。
+- **全量刷新写文本前的版本核对。** 这一轮把逐条 `semanticSource` 换成按窗口一次批量读取（`semanticSourceVersions`，按来源种类各发一条 `IN` 查询），语义不变；逐条读取只剩嵌入之后的那次迟到核对，它只处理本窗口待写的来源，条数与嵌入批次同量级。
 - **切块边界与摘要定位。** 按段落、换行与句号边界切块会改变词元，需要递增 `semanticTextVersion`，现有索引整份重建并重新嵌入；记忆召回命中长文时摘要仍从页首截取。两项都影响检索质量但代价是一次全库重算，等真机基准与一次集中的索引版本升级一起做。
 - **归一化与协议传输。** 嵌入来源已经返回单位向量，刷新与查询又各算一遍范数；`SearchRequest` 仍传 `List<double>`，批量写入协议没有用 `TransferableTypedData`。前者每片段只多一遍乘加，后者要改线上协议与多处夹具，收益小于改动面。
 - **端侧内存分级。** 引擎内存上限仍写死 2 GiB，集合选项对三份 collection 相同。按设备内存与集合角色分化需要真机的内存与耗时数据，没有数据时调整只是换一个猜测值。

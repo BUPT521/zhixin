@@ -234,9 +234,15 @@ extension _SearchIndexRefresh on SearchIndexService {
         final writes = <VectorSourceWrite>[];
         final writeItems = <_PendingSource>[];
         final writeStarted = DateTime.now();
+        // 一个窗口只核对一次版本：逐条调用 semanticSource 在全量重建里是上万次
+        // 单行查询，按来源种类各发一条 `IN` 查询就够了；删掉或改过的来源不在
+        // 结果里，或者版本对不上。
+        final currentVersions = await repository.semanticSourceVersions([
+          for (final item in window) item.locator,
+        ]);
         for (final item in window) {
           _requireCurrent(generation);
-          if (!await sourceCurrent(item)) {
+          if (currentVersions[item.locator.sourceKey] != item.sourceVersion) {
             // 读取期间来源被更正、删除或撤销：这一条放弃，等下一次更新再处理。
             lateSkipped++;
             item.abandoned = true;

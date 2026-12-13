@@ -107,6 +107,30 @@ void main() {
     expect(fetched.first.fields['chunk_count'], 1);
     expect(fetched.first.fields['content'], '矩阵乘法要求内维相同，这是线性代数的基础。');
 
+    // 空串按零字节写入，读回来仍是空串：末尾的 NUL 不算正文，也不能被当成截断。
+    expect(
+      text.upsert([
+        ZvecDocument(
+          pk: 'empty#0',
+          fields: [
+            ZvecFieldValue.string('source_key', 'empty'),
+            ZvecFieldValue.string('kind', 'message'),
+            ZvecFieldValue.string('content', ''),
+            ZvecFieldValue.string('source_version', 'v1'),
+            ZvecFieldValue.int64('chunk', 0),
+            ZvecFieldValue.int64('chunk_count', 1),
+          ],
+        ),
+      ]),
+      0,
+    );
+    final emptyRow = text.fetch(
+      const ['empty#0'],
+      outputFields: const ['content'],
+    );
+    expect(emptyRow.single.fields['content'], '');
+    text.deleteByFilter("source_key = 'empty'");
+
     text.deleteByFilter("source_key = 'message:2'");
     expect(text.docCount(), 1);
 
@@ -172,6 +196,108 @@ void main() {
     // 向量 collection 也走同一条清理路径：只留 a，按主键删掉 b#0。
     expect(vector.pruneSources({'a'}, field: 'source_key'), 1);
     expect(vector.docCount(), 1);
+  });
+
+  test('打开集合时核对全文分词管道与可空性', () {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    ZvecBridge.load();
+    ZvecBridge.initialize(memoryLimitBytes: 512 * 1024 * 1024);
+    final root = Directory.systemTemp.createTempSync('zhixin-bridge-schema-');
+    addTearDown(() {
+      try {
+        root.deleteSync(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+
+    // 建出来的集合只挂 lowercase 过滤器，material_id 不可空。
+    final created = ZvecBridge.createCollection(
+      '${root.path}/text',
+      fields: const [
+        ZvecFieldSpec(
+          name: 'content',
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.fts,
+          tokenizer: 'jieba',
+          ftsFilters: 'lowercase',
+        ),
+        ZvecFieldSpec(
+          name: 'material_id',
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.invert,
+        ),
+      ],
+    );
+    created.close();
+
+    // 期望的词元过滤器多一项：打开阶段就该失败，不能等到检索时才暴露。
+    expect(
+      () => ZvecBridge.openCollection(
+        '${root.path}/text',
+        expectedFields: const [
+          ZvecFieldSpec(
+            name: 'content',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.fts,
+            tokenizer: 'jieba',
+            ftsFilters: 'lowercase,ascii_folding',
+          ),
+          ZvecFieldSpec(
+            name: 'material_id',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.invert,
+          ),
+        ],
+      ),
+      throwsA(isA<ZvecBridgeException>()),
+    );
+
+    // 分词管道一致、可空性不一致：同样按结构不符报出。
+    expect(
+      () => ZvecBridge.openCollection(
+        '${root.path}/text',
+        expectedFields: const [
+          ZvecFieldSpec(
+            name: 'content',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.fts,
+            tokenizer: 'jieba',
+            ftsFilters: 'lowercase',
+          ),
+          ZvecFieldSpec(
+            name: 'material_id',
+            type: ZvecBridgeFieldType.string,
+            indexKind: ZvecBridgeIndexKind.invert,
+            nullable: true,
+          ),
+        ],
+      ),
+      throwsA(isA<ZvecBridgeException>()),
+    );
+
+    // 与期望完全一致时可以打开。
+    final reopened = ZvecBridge.openCollection(
+      '${root.path}/text',
+      expectedFields: const [
+        ZvecFieldSpec(
+          name: 'content',
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.fts,
+          tokenizer: 'jieba',
+          ftsFilters: 'lowercase',
+        ),
+        ZvecFieldSpec(
+          name: 'material_id',
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.invert,
+        ),
+      ],
+    );
+    reopened.close();
   });
 }
 
