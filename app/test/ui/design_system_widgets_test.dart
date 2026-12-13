@@ -387,6 +387,63 @@ void main() {
       expect(stopped, 1);
       expect(sent, 1);
     });
+
+    testWidgets('单行输入条高 52、图标与文字同一中线、发送按钮为正圆且深色用输入表面', (tester) async {
+      final controller = TextEditingController(text: '示例问题');
+      addTearDown(controller.dispose);
+
+      Widget buildBar(forui.FThemeData theme) => forui.FTheme(
+        data: theme,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ComposerFrame(
+                child: ComposerBar(
+                  controller: controller,
+                  hint: '输入问题…',
+                  onSend: () {},
+                  onPickImage: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildBar(zhixinForuiTheme));
+      final frameRect = tester.getRect(find.byType(ComposerFrame));
+      expect(frameRect.height, closeTo(ZhixinSpace.fieldHeight, 0.5));
+
+      final imageCenter = tester.getCenter(find.byIcon(FLucideIcons.imagePlus));
+      final micCenter = tester.getCenter(find.byIcon(FLucideIcons.mic));
+      final sendCenter = tester.getCenter(find.byIcon(FLucideIcons.arrowUp));
+      final textCenter = tester.getCenter(find.byType(EditableText));
+      expect(imageCenter.dy, closeTo(frameRect.center.dy, 1.0));
+      expect(micCenter.dy, closeTo(frameRect.center.dy, 1.0));
+      expect(sendCenter.dy, closeTo(frameRect.center.dy, 1.0));
+      expect(textCenter.dy, closeTo(frameRect.center.dy, 1.5));
+
+      final sendButton = tester.getRect(find.bySemanticsLabel('发送'));
+      expect(sendButton.width, 40);
+      expect(sendButton.height, 40);
+
+      await tester.pumpWidget(buildBar(zhixinDarkForuiTheme));
+      await tester.pumpAndSettle();
+      final darkTheme = tester.element(find.byType(ComposerFrame)).zhixin;
+      final decoration =
+          tester
+                  .widget<AnimatedContainer>(
+                    find
+                        .descendant(
+                          of: find.byType(ComposerFrame),
+                          matching: find.byType(AnimatedContainer),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as ShapeDecoration;
+      expect(decoration.color, darkTheme.colors.field);
+    });
   });
 
   group('密码字段', () {

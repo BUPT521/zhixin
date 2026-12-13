@@ -18,7 +18,9 @@ import 'zhixin_icon_button.dart';
 class ComposerFrame extends StatelessWidget {
   const ComposerFrame({super.key, required this.child, this.glass = false});
 
-  static final BorderRadius _frameRadius = BorderRadius.circular(28);
+  /// 单行输入行高 44 加上下各 4 的内边距共 52，圆角取一半 26（与 [kFieldRadius] 同档），
+  /// 两侧因此收成完整半圆，与左右圆形按钮同心。
+  static final BorderRadius _frameRadius = kFieldRadius;
 
   final Widget child;
 
@@ -31,6 +33,9 @@ class ComposerFrame extends StatelessWidget {
     final colors = theme.colors;
     final light = context.isLight;
     final innerPadding = EdgeInsets.all(theme.space.xs);
+    // 浅色用纯白卡片配合柔和投影浮起；深色用比内容卡片亮一档的输入表面，滚动卡片经过
+    // 背后时仍能自然分层，不依赖描边。
+    final surfaceColor = light ? colors.card : colors.field;
 
     final Widget panel;
     if (glass) {
@@ -40,23 +45,30 @@ class ComposerFrame extends StatelessWidget {
       );
     } else {
       // 描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦不换描边。
+      // AnimatedContainer 会把 ShapeDecoration 的 1 宽描边计入内边距，这里减掉 1，
+      // 实际留白仍是 4，单行总高恰好落在 52。
       panel = AnimatedContainer(
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,
         // 内边距让行内按钮与外框同心。
-        padding: innerPadding,
+        padding: EdgeInsets.all(theme.space.xs - 1),
         decoration: ShapeDecoration(
-          color: colors.card,
+          color: surfaceColor,
           shape: RoundedSuperellipseBorder(
             borderRadius: _frameRadius,
-            side: BorderSide(color: colors.card, width: 1.0),
+            side: BorderSide(color: surfaceColor, width: 1.0),
           ),
           shadows: light
               ? [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.07),
-                    blurRadius: 18,
-                    offset: const Offset(0, 5),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
                   ),
                 ]
               : const [],
@@ -68,10 +80,11 @@ class ComposerFrame extends StatelessWidget {
   }
 }
 
-/// 输入条里的一行：图片入口、无边框输入框与发送按钮。
+/// 输入条里的一行：图片入口、无边框输入框、语音入口与发送按钮。
 ///
-/// 输入框右侧固定语音输入，文字变多时向上长到五行，两侧按钮贴着底边。发送按钮
-/// 采用与外框同心的紧凑圆角主色按钮：正在发送时换成停止生成，[onSend] 为空时不可点。
+/// 输入框默认单行 44 高并垂直居中，文字变多时向上长到五行，左右功能按钮与发送按钮
+/// 保持贴底。左侧图片入口与语音入口取次要文字色、圆形点击反馈；发送按钮采用与外框
+/// 同心的 40 见方圆形主色按钮：正在发送时换成停止生成，[onSend] 为空时不可点。
 /// 首页与讨论页的差别只在传进来的回调与上方附加行，这一行本身不再各写一份。
 class ComposerBar extends StatelessWidget {
   const ComposerBar({
@@ -107,11 +120,21 @@ class ComposerBar extends StatelessWidget {
   final String sendTooltip;
   final String stopTooltip;
 
+  static forui.FButtonStyleDelta _circleIconStyle(double size) => .delta(
+    decoration: .delta([.all(.shapeDelta(shape: const CircleBorder()))]),
+    iconContentStyle: .delta(
+      constraints: BoxConstraints.tightFor(width: size, height: size),
+      padding: const .value(EdgeInsets.zero),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final onPickImage = this.onPickImage;
     final buttonPressed = sending ? onStop : onSend;
+    final accessoryColor = theme.colors.onSurfaceVariant;
+    final disabledAccessoryColor = accessoryColor.withValues(alpha: 0.38);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -121,6 +144,11 @@ class ComposerBar extends StatelessWidget {
             variant: forui.FButtonVariant.ghost,
             onPressed: sending || pickingImage ? null : onPickImage,
             icon: FLucideIcons.imagePlus,
+            iconSize: 20,
+            iconColor: sending || pickingImage
+                ? disabledAccessoryColor
+                : accessoryColor,
+            style: _circleIconStyle(44),
           ),
           SizedBox(width: theme.space.xs),
         ],
@@ -129,39 +157,41 @@ class ComposerBar extends StatelessWidget {
             control: .managed(controller: controller),
             minLines: 1,
             maxLines: 5,
+            textAlignVertical: TextAlignVertical.center,
             textInputAction: TextInputAction.newline,
             hint: hint,
             style: .delta(
+              constraints: const BoxConstraints(minHeight: 44),
               border: .delta([.all(InputBorder.none)]),
               color: .delta([.all(Colors.transparent)]),
               contentPadding: const .value(
-                EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                EdgeInsets.symmetric(horizontal: 4, vertical: 10),
               ),
-            ),
-            suffixBuilder: (_, style, _) => VoiceInputButton(
-              controller: controller,
-              iconSize: 20,
-              style: style.clearButtonStyle,
             ),
           ),
         ),
         SizedBox(width: theme.space.xs),
-        // 发送按钮取 40 见方，在 44 的行高里上下各留 2；输入条因此比原来矮一档，
-        // 主色块缩到 40 之后也不再是整条里最重的一块。
         Padding(
-          padding: const EdgeInsets.only(bottom: 2),
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          child: VoiceInputButton(
+            controller: controller,
+            iconSize: 20,
+            iconColor: accessoryColor,
+            style: _circleIconStyle(40),
+          ),
+        ),
+        SizedBox(width: theme.space.xs),
+        // 发送按钮取 40 见方正圆，在 44 的行高里上下各留 2、右侧再留 2（连同外框 4 的
+        // 内边距共 6），20 + 6 = 26 与外框胶囊圆角同心。
+        Padding(
+          padding: const EdgeInsets.only(top: 2, right: 2, bottom: 2),
           child: forui.FButton.icon(
             variant: forui.FButtonVariant.primary,
             size: forui.FButtonSizeVariant.sm,
             semanticsLabel: sending ? stopTooltip : sendTooltip,
             semanticsTooltip: sending ? stopTooltip : sendTooltip,
             onPress: buttonPressed,
-            style: const .delta(
-              contentStyle: .delta(
-                constraints: BoxConstraints.tightFor(width: 40, height: 40),
-                padding: .value(EdgeInsets.zero),
-              ),
-            ),
+            style: _circleIconStyle(40),
             child: AnimatedSwitcher(
               duration: context.motionOf(theme.motion.fast),
               switchInCurve: theme.motion.springSnappy,
@@ -179,7 +209,7 @@ class ComposerBar extends StatelessWidget {
               child: Icon(
                 sending ? FLucideIcons.square : FLucideIcons.arrowUp,
                 key: ValueKey(sending),
-                size: sending ? 16 : 18,
+                size: sending ? 15 : 18,
               ),
             ),
           ),

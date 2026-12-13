@@ -30,15 +30,17 @@ class VoiceInputButton extends StatefulWidget {
   const VoiceInputButton({
     super.key,
     required this.controller,
-    required this.style,
+    this.style = const forui.FButtonStyleDelta.context(),
     this.iconSize,
+    this.iconColor,
   });
 
   final TextEditingController controller;
 
-  /// 输入框后缀按钮的样式，取 FTextField 的 clearButtonStyle，尺寸与颜色才与输入框一致。
-  final forui.FButtonStyle style;
+  /// 按钮样式覆盖；嵌在输入框内时传 clearButtonStyle，独立放在输入行里时按行内按钮定尺寸与形状。
+  final forui.FButtonStyleDelta style;
   final double? iconSize;
+  final Color? iconColor;
 
   @override
   State<VoiceInputButton> createState() => _VoiceInputButtonState();
@@ -124,7 +126,7 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
       onPressed: _toggle,
       icon: FLucideIcons.mic,
       iconSize: widget.iconSize,
-      iconColor: _listening ? context.zhixin.colors.error : null,
+      iconColor: _listening ? context.zhixin.colors.error : widget.iconColor,
       style: widget.style,
     );
   }

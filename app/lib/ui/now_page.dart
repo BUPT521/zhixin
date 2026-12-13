@@ -636,8 +636,12 @@ class _NowPageState extends State<NowPage>
   /// 悬浮在底栏上方的提问输入条：始终停在底部固定位置，键盘弹出时贴着键盘上沿升起。
   Widget _floatingComposer(BuildContext context, ZhixinTheme theme) {
     final media = MediaQuery.of(context);
-    final bottomInset = math.max(media.padding.bottom, theme.space.sm);
     final safeBottom = media.viewPadding.bottom;
+    // 无系统手势条时底栏贴底留白是 12（有手势条时是 6），补齐到统一 12 的间距。
+    final restingExtra = safeBottom == 0 ? theme.space.tight : 0.0;
+    final bottomInset = media.padding.bottom > 0
+        ? media.padding.bottom + restingExtra
+        : theme.space.sm;
     final extraAboveSafe = math.max(
       0.0,
       (media.viewInsets.bottom + bottomInset) -
