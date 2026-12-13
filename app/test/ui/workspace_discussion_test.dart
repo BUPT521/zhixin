@@ -8,6 +8,7 @@ import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/discussion_page.dart';
+import 'package:zhixin/ui/dot_paper_background.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
@@ -119,6 +120,25 @@ void main() {
     );
     await settle(tester);
     expect(find.text('保留这个问题'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('讨论页铺同一层点阵纸，打开讨论时纸不移动', (tester) async {
+    await openApp(tester);
+    final homePaper = tester.getRect(find.byType(DotPaperBackground));
+
+    await tester.tap(find.byKey(const ValueKey('now-new-discussion')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    // 过渡途中两页都在树上：两层的纸落在同一处，说明淡入没有带着纸一起位移。
+    final papers = find.byType(DotPaperBackground);
+    expect(papers, findsNWidgets(2));
+    expect(tester.getRect(papers.at(0)), homePaper);
+    expect(tester.getRect(papers.at(1)), homePaper);
+
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.byType(DotPaperBackground), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

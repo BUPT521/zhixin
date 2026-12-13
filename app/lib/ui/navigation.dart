@@ -57,10 +57,12 @@ Future<T?> _push<T>(
   ),
 );
 
-/// 打开一条讨论：与首页同一块页面底色，用淡入代替横向推入。
+/// 打开一条讨论：与首页同一张点阵纸与页面底色，只做淡入淡出。
 ///
-/// 首页的问候、卡片与讨论页的消息、输入条在同一种底色上，淡入时背景不跟着换，
-/// 两页像同一条对话换了内容；减少动态效果时直接显示终态。
+/// 首页的问候、卡片与讨论页的消息、输入条铺在同一层纸、同一种底色上，两页的
+/// 点阵又固定在屏幕上的同一处，所以这里不做横向推入，也不做纵向升起：纸一旦
+/// 跟着页面移动，淡入的两层点阵就会错开半格，看上去是一层在抖。只换内容不换
+/// 纸，打开讨论像是同一条对话换了内容；减少动态效果时直接显示终态。
 Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) =>
     Navigator.of(context).push<T>(
       PageRouteBuilder<T>(
@@ -70,20 +72,13 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) =>
             builder(context),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           if (context.reduceMotion) return child;
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: const ZhixinMotion().enter,
-            reverseCurve: const ZhixinMotion().exit,
-          );
           return FadeTransition(
-            opacity: curved,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, 0.02),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: const ZhixinMotion().enter,
+              reverseCurve: const ZhixinMotion().exit,
             ),
+            child: child,
           );
         },
       ),
