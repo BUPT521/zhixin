@@ -49,7 +49,21 @@ Future<void> main(List<String> args) async {
   Directory(cacheRoot).createSync(recursive: true);
   await _download(manifest, asset, archiveFile);
   _verify(archiveFile, asset.sha256);
-  _extract(archiveFile, output);
+  // 已经按同一版本、同一平台与同一份校验和完整解压过时跳过解压：CI 每跑一次
+  // 都解压几百兆文件，而这份目录在两次任务之间通常还在缓存里。标记写在解压
+  // 完成之后，上次中途退出时没有标记，下次仍会重来。
+  final stamp = '${manifest.version}\n$target\n${asset.sha256}\n';
+  final marker = File(p.join(output, _markerName));
+  final upToDate = marker.existsSync() && marker.readAsStringSync() == stamp;
+  if (!upToDate) {
+    final directory = Directory(output);
+    if (directory.existsSync()) {
+      // 换版本或上次解压不完整：整份重来，不把旧版本的文件留在同一目录里。
+      directory.deleteSync(recursive: true);
+    }
+    _extract(archiveFile, output);
+    marker.writeAsStringSync(stamp);
+  }
 
   final library = _libraryPath(output, target);
   if (!library.existsSync()) {
@@ -258,6 +272,9 @@ void _extract(String archiveFile, String output) {
       ..writeAsBytesSync(entry.content);
   }
 }
+
+/// 解压完成标记：内容是这个目录对应的版本、平台与校验和。
+const String _markerName = '.extracted';
 
 /// 目标平台对应的 C 库；判断依据是下载的 SDK 而不是运行脚本的机器。
 File _libraryPath(String output, String target) {
