@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
@@ -281,4 +282,90 @@ void main() {
     expect(ordered, isNotEmpty);
     expect(ordered!.first, rootId);
   });
+
+  test('长页切成多段之后只占一个命中名额，摘要落在命中段附近', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('zhixin-index-long-');
+    addTearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final materials = MaterialRepository(db);
+    final goal = await tasks.createGoal(title: '线性代数期末');
+    final material = await materials.create(title: '线性代数讲义', goalId: goal);
+    // 三段各三百来字、以句号收尾，切块会落在句末；末段带一个只在这里出现的词。
+    const tail = '末尾专有词';
+    final content = '${'甲' * 300}。\n${'乙' * 300}。\n${'丙' * 280}$tail。';
+    await materials.addPage(materialId: material, pageNo: 1, content: content);
+    final pageKey = EvidenceId.materialPage(material, 1).value;
+
+    // 长页切成多段之后只占一个命中名额，摘要落在命中段附近。
+    //
+    // 嵌入用本用例自己的替身：含末段专有词的片段给一个方向，其余片段给另一个
+    // 方向；查询取与末段相同的方向。这样不依赖切块细节，也不受 DB 往返之后
+    // 正文是否逐字相同的影响。
+    final chunks = semanticChunks(content);
+    expect(chunks.length, greaterThan(2), reason: '长页应当切成多段');
+    const query = '最后一段讲的是什么';
+
+    final openers = _openers(root.path);
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: _TailAwareClient(_spec, tail: tail, query: query),
+      indexPath: root.path,
+      textStoreOpener: openers.text,
+      vectorStoreOpener: openers.vector,
+      queryTimeout: const Duration(seconds: 20),
+    );
+    addTearDown(service.close);
+
+    final refreshed = await service.refresh();
+    expect(refreshed.failed, 0);
+    expect(refreshed.textWritten, 1, reason: '一个来源');
+
+    final found = await service.search(
+      query,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(found.usable, isTrue);
+    // 同一个长页的多个片段在核对之前按来源去重，只占一个名额。
+    expect(found.hits, hasLength(1));
+    final hit = found.hits.single;
+    expect(hit.identity, pageKey);
+    expect(hit.text.length, content.length);
+    // 摘要不是从页首截的：窗口落在命中那一段附近。
+    final snippetBody = hit.snippet.replaceAll('…', '').trim();
+    expect(snippetBody, isNotEmpty);
+    expect(hit.text.indexOf(snippetBody), greaterThan(300));
+  });
+}
+
+/// 按正文里是否含专有词给向量：末段一个方向，其余片段另一个方向，查询与末段
+/// 同向。用例不依赖切块细节，也不受正文经数据库往返之后是否逐字相同的影响。
+class _TailAwareClient extends EmbeddingClient {
+  _TailAwareClient(this.spec, {required this.tail, required this.query});
+
+  @override
+  final EmbeddingModelSpec spec;
+  final String tail;
+  final String query;
+
+  @override
+  Future<List<double>> embed(String text, {bool writeCache = false}) async =>
+      text == query || text.contains(tail)
+      ? const [0.0, 0.0, 0.0, 1.0]
+      : const [0.0, 1.0, 0.0, 0.0];
+
+  @override
+  void dispose() {}
 }
