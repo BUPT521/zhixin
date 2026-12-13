@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_glass.dart';
 
 /// 首页的一张气泡卡：白底、大圆角与一层柔和投影，像一轮对话里的消息块。
 ///
@@ -475,10 +476,10 @@ class NowPendingTile extends StatelessWidget {
   }
 }
 
-/// 首页顶栏：左边新建、右边搜索，中间留空，人格头像在内容区顶部单独出现。
+/// 首页顶栏：左边新建、右边搜索，两枚入口都是圆形液态玻璃按钮，中间留空。
 ///
-/// 两枚按钮用白底圆形与一层柔和投影，不再套液态玻璃；首页背景是页面底色，
-/// 纯色圆形已经分得出来，玻璃只会让按钮和背后的内容一起变浑。
+/// 人格头像紧接这一带出现，比两枚 44 的按钮高出一点：头像居中，两侧各一枚入口，
+/// 首页的顶栏因此和详情页的顶栏是同一种材质，按钮背后的点阵与滚动内容透过来。
 class NowHeader extends StatelessWidget {
   const NowHeader({super.key, required this.onNew, required this.onSearch});
 
@@ -492,9 +493,13 @@ class NowHeader extends StatelessWidget {
       bottom: false,
       child: PageWidth(
         child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: theme.space.page,
-            vertical: 6,
+          // 两枚按钮比状态栏低一档，中心线也比头像低一点：头像顶缘因此高过
+          // 两枚图标，顶栏这一带的视觉重心落在头像上。
+          padding: EdgeInsets.fromLTRB(
+            theme.space.page,
+            12,
+            theme.space.page,
+            0,
           ),
           child: SizedBox(
             height: 44,
@@ -527,7 +532,10 @@ class NowHeader extends StatelessWidget {
   }
 }
 
-/// 顶栏的一枚白底圆形动作；按下时只缩到 0.95，不再换底色。
+/// 顶栏的一枚圆形液态玻璃动作；按下时只缩到 0.95，不再换底色。
+///
+/// 形状、玻璃与投影都交给 [ZhixinLiquidGlass]：首页和讨论页的顶栏按钮因此是同
+/// 一种材质；系统开“减少透明度”或“高对比度”时退回实色圆形。
 class _NowCircleAction extends StatelessWidget {
   const _NowCircleAction({
     super.key,
@@ -543,7 +551,6 @@ class _NowCircleAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final light = context.isLight;
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -552,36 +559,27 @@ class _NowCircleAction extends StatelessWidget {
       child: PressFeedback.scale(
         scale: 0.95,
         enabled: onPressed != null,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: theme.colors.card,
-            shape: const CircleBorder(),
-            shadows: light
-                ? [
-                    BoxShadow(
-                      color: theme.colors.onSurface.withValues(alpha: 0.06),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              splashFactory: NoSplash.splashFactory,
-              highlightColor: Colors.transparent,
-              onTap: onPressed,
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: Icon(
-                  icon,
-                  size: 20,
-                  color: onPressed == null
-                      ? theme.colors.onSurfaceVariant
-                      : theme.colors.onSurface,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: ZhixinLiquidGlass(
+            subtleShadow: true,
+            borderRadius: BorderRadius.circular(22),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                splashFactory: NoSplash.splashFactory,
+                highlightColor: Colors.transparent,
+                onTap: onPressed,
+                child: Center(
+                  child: Icon(
+                    icon,
+                    size: 20,
+                    color: onPressed == null
+                        ? theme.colors.onSurfaceVariant
+                        : theme.colors.onSurface,
+                  ),
                 ),
               ),
             ),

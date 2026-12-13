@@ -383,13 +383,11 @@ class _NowPageState extends State<NowPage>
 
     final children = <Widget>[
       // 头像与名字先于问候出现，首页读起来是搭子先开口；名字点开人格页。
-      // 顶栏中间留空，头像上移 20 与左右两枚按钮落在同一条视觉中心上。
+      // 头像与两枚玻璃入口落在同一带：内容从状态栏下方就开始排，头像比 44 的
+      // 按钮高出一截，顶缘高过左右两枚图标。
       Padding(
         padding: EdgeInsets.only(bottom: theme.space.sm),
-        child: Transform.translate(
-          offset: const Offset(0, -20),
-          child: Center(child: _personaIntro()),
-        ),
+        child: Center(child: _personaIntro()),
       ),
       // 日期戳给下面那句问候一个时间锚点，读的人知道“今天”是哪天。
       Padding(
@@ -461,10 +459,13 @@ class _NowPageState extends State<NowPage>
           valueListenable: _composerClearance,
           builder: (context, composerHeight, child) => SliverPadding(
             // 底部让出底栏与悬浮输入条的高度；左右留白统一取版心，气泡卡与
-            // 顶栏、输入条的边界对齐。
+            // 顶栏、输入条的边界对齐。顶部不从顶栏下方起算：头像要压进顶栏
+            // 这一带，比左右两枚按钮高出一截，所以只让出状态栏与 2 的缝。
             padding: theme.space.scrollInsets(
               context,
+              top: MediaQuery.viewPaddingOf(context).top + 2,
               bottom: theme.space.page + composerHeight,
+              includeTop: false,
               includeBottom: true,
             ),
             sliver: child,

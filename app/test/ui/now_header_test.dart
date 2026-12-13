@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
 import 'package:zhixin/ui/now_page.dart';
+import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/persona_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/zhixin_glass.dart';
 
 import 'workspace_support.dart';
 
@@ -71,6 +73,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('顶栏两枚入口是液态玻璃，人格头像的顶缘高过它们', (tester) async {
+    await openApp(tester);
+    for (final key in const ['now-new-discussion', 'now-search']) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(ZhixinLiquidGlass),
+        ),
+        findsOneWidget,
+        reason: '$key 是圆形液态玻璃按钮',
+      );
+    }
+    // 头像压在顶栏这一带：内容从状态栏下方起算，头像比两枚 44 的入口高一截。
+    final persona = tester.getRect(find.byType(NowPersonaIntro));
+    final left = tester.getRect(
+      find.byKey(const ValueKey('now-new-discussion')),
+    );
+    final right = tester.getRect(find.byKey(const ValueKey('now-search')));
+    expect(persona.top, lessThan(left.top));
+    expect(persona.top, lessThan(right.top));
+    expect(left.top, closeTo(right.top, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('高对比度下不画点阵背景', (tester) async {
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(highContrast: true);
@@ -85,6 +111,14 @@ void main() {
     );
     expect(find.byType(DotPaperBackground), findsOneWidget);
     expect(dots(), findsNothing);
+    // 玻璃退回实色：顶栏两枚入口在“高对比度”下不采样背景。
+    expect(
+      find.descendant(
+        of: find.byType(NowHeader),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
 
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures();
