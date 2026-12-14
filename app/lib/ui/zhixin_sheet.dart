@@ -417,8 +417,7 @@ class ZhixinSheet extends StatelessWidget {
           ? sheet
           : ZhixinGlass.backdropFilter(
               context,
-              // 面板底板压了 0.72 到 0.86 的卡片色，模糊只透出两成上下，按常规尺寸
-              // 取 4.5 就够；按 150 的短边取 8 会把成本加在看不见的地方。
+              // 面板只透出少量背景色，沿用常规尺寸的模糊半径。
               filter: ZhixinGlass.blurFor(),
               child: sheet,
             ),
