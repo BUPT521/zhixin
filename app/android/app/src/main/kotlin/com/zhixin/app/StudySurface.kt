@@ -67,7 +67,7 @@ class StudySurface(private val activity: MainActivity) {
                     "finish" -> {
                         // 用户已经划掉提示时，不再另外发送完成通知。
                         val visible = runCatching { notifications.activeNotifications.any { it.id == ID } }.getOrDefault(false)
-                        val posted = visible && publish(if (call.arguments == true) "回答已生成" else "回答未完整生成")
+                        val posted = visible && publish(if (call.arguments == true) Answer.COMPLETE else Answer.INCOMPLETE)
                         if (!posted) clear()
                         result.success(posted)
                     }
@@ -111,8 +111,14 @@ class StudySurface(private val activity: MainActivity) {
         channel?.invokeMethod("ready", null)
     }
 
+    private enum class Answer(val icon: Int, val title: String, val hint: String) {
+        GENERATING(R.drawable.ic_study, "正在生成回答", "点按返回讨论"),
+        COMPLETE(R.drawable.ic_answer_complete, "回答已生成", "点按查看回答"),
+        INCOMPLETE(R.drawable.ic_answer_incomplete, "回答未完整生成", "点按查看讨论记录"),
+    }
+
     // 用户每次主动跟踪一项生成任务。系统决定是否提升为实时更新。
-    private fun publish(resultTitle: String? = null): Boolean {
+    private fun publish(state: Answer = Answer.GENERATING): Boolean {
         val token = tracking ?: return false
         return runCatching {
             val manager = notifications
@@ -123,14 +129,24 @@ class StudySurface(private val activity: MainActivity) {
             manager.createNotificationChannel(channel)
             val importance = manager.getNotificationChannel(CHANNEL).importance
             if (importance == NotificationManager.IMPORTANCE_NONE) return false
-            val ongoing = resultTitle == null
+            val ongoing = state == Answer.GENERATING
             val promote = ongoing && importance > NotificationManager.IMPORTANCE_MIN && Build.VERSION.SDK_INT >= 36 &&
                 runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
             val notification = NotificationCompat.Builder(activity, CHANNEL)
-                .setSmallIcon(R.drawable.ic_study)
-                .setContentTitle(resultTitle ?: "正在生成回答")
-                .setContentText(if (ongoing) "点按返回原讨论" else "点按查看讨论记录")
-                .apply { if (ongoing) setShortCriticalText("生成中") }
+                .setSmallIcon(state.icon)
+                .setColor(when (state) {
+                    Answer.GENERATING -> WidgetTheme.primaryColor(activity)
+                    Answer.COMPLETE -> activity.getColor(R.color.widget_primary_moss)
+                    Answer.INCOMPLETE -> activity.getColor(R.color.widget_primary_orange)
+                })
+                .setContentTitle(state.title)
+                .setContentText(state.hint)
+                .apply {
+                    if (ongoing) {
+                        setShortCriticalText("生成中")
+                        setProgress(0, 0, true)
+                    }
+                }
                 .setContentIntent(StudyWidget.pending(activity, token))
                 .setOngoing(ongoing)
                 .setAutoCancel(!ongoing)

@@ -16,7 +16,7 @@ internal object WidgetTheme {
 
     fun apply(context: Context, views: RemoteViews) {
         val accent = accent(context)
-        views.setInt(R.id.resume_study, "setBackgroundResource", pill(accent))
+        views.setInt(R.id.resume_study, "setBackgroundResource", accent.pill)
         views.setTextColor(R.id.resume_study, onPill(accent, night(context)))
     }
 
@@ -33,26 +33,27 @@ internal object WidgetTheme {
         manager.updateAppWidget(ids, views)
     }
 
-    private fun accent(context: Context): String {
-        val raw = runCatching { File(context.filesDir, ACCENT_FILE).readText().trim() }.getOrDefault("")
-        return if (raw in setOf("blue", "moss", "violet", "rose", "orange", "graphite")) raw else "blue"
+    private enum class Accent(val pill: Int, val color: Int) {
+        BLUE(R.drawable.study_primary, R.color.widget_primary_blue),
+        MOSS(R.drawable.study_primary_moss, R.color.widget_primary_moss),
+        VIOLET(R.drawable.study_primary_violet, R.color.widget_primary_violet),
+        ROSE(R.drawable.study_primary_rose, R.color.widget_primary_rose),
+        ORANGE(R.drawable.study_primary_orange, R.color.widget_primary_orange),
+        GRAPHITE(R.drawable.study_primary_graphite, R.color.widget_primary_graphite),
+    }
+
+    fun primaryColor(context: Context): Int = context.getColor(accent(context).color)
+
+    private fun accent(context: Context): Accent {
+        val raw = runCatching { File(context.filesDir, ACCENT_FILE).readText().trim() }.getOrNull()
+        return Accent.entries.firstOrNull { it.name.lowercase() == raw } ?: Accent.BLUE
     }
 
     private fun night(context: Context): Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-    private fun pill(accent: String): Int =
-        when (accent) {
-            "moss" -> R.drawable.study_primary_moss
-            "violet" -> R.drawable.study_primary_violet
-            "rose" -> R.drawable.study_primary_rose
-            "orange" -> R.drawable.study_primary_orange
-            "graphite" -> R.drawable.study_primary_graphite
-            else -> R.drawable.study_primary
-        }
-
     // 深色下的苔绿、紫、玫红、橙与石墨是浅底，压深色文字；深色蓝仍是深底，压白字。
-    private fun onPill(accent: String, night: Boolean): Int =
-        if (!night || accent == "blue") Color.WHITE else Color.parseColor("#111111")
+    private fun onPill(accent: Accent, night: Boolean): Int =
+        if (!night || accent == Accent.BLUE) Color.WHITE else Color.parseColor("#111111")
 }
