@@ -8,6 +8,9 @@
     <!-- 题目图片改由应用内相机拍摄，按下快门直接进入框选；首次打开相机时申请。 -->
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- 仅在用户主动跟踪本次生成时请求通知权限。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- 数据默认留在本机，不开启系统自动备份，避免出现第二份说不清的副本。 -->
     <application
         android:label="知新"
@@ -19,6 +22,12 @@
         <!-- 由 Dart 在读取用户设置后初始化。原生崩溃转储不经过 Dart 的事件过滤。 -->
         <meta-data android:name="io.sentry.auto-init" android:value="false" />
         <meta-data android:name="io.sentry.ndk.enable" android:value="false" />
+        <receiver android:name=".StudyWidget" android:label="知新 · 学习入口" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/study_widget" />
+        </receiver>
         <activity
             android:name=".MainActivity"
             android:exported="true"

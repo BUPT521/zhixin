@@ -28,6 +28,7 @@ import 'haptics.dart';
 import 'material_picker.dart';
 import 'navigation.dart';
 import 'study_plan_setup.dart';
+import 'study_surface.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
@@ -90,6 +91,18 @@ class DiscussionController extends ChangeNotifier {
   DiscussionSearch get search => _search!;
 
   String? _conversationId;
+  String? _trackingId;
+  LlmCancelToken? _trackingRequest;
+
+  VoidCallback? trackingAction(BuildContext context) {
+    final id = _trackingId;
+    final request = _trackingRequest;
+    if (!StudySurface.supported || id == null || request == null) return null;
+    return () {
+      if (_trackingRequest == request) StudySurface.track(context, id, request);
+    };
+  }
+
   Stream<ConversationView>? _stream;
   ConversationView? _view;
   List<ChatMessage> _olderMessages = const [];
@@ -436,7 +449,16 @@ class DiscussionController extends ChangeNotifier {
     LlmCancelToken cancel, {
     required bool retrying,
     String? activityId,
+    required AnswerOutcome? outcome,
   }) {
+    StudySurface.finish(
+      cancel,
+      complete: cancel.isCancelled || outcome?.stopped == true
+          ? null
+          : outcome?.usable ?? false,
+    );
+    _trackingRequest = null;
+    _trackingId = null;
     if (activityId != null) DiscussionActivity.end(activityId);
     reply.end(cancel, retrying: retrying);
     _notify();
@@ -449,9 +471,12 @@ class DiscussionController extends ChangeNotifier {
     if (text.isEmpty && attachments.picked.isEmpty) return;
     ZhixinHaptics.light();
     final cancel = _beginReply(retrying: false);
+    AnswerOutcome? outcome;
     String? generatingId;
     void handleUserMessage(ChatMessage message) {
       generatingId = message.conversationId;
+      _trackingId = generatingId;
+      _trackingRequest = cancel;
       DiscussionActivity.begin(generatingId!);
       _showUserMessage(message);
       onSubmitted?.call();
@@ -474,6 +499,7 @@ class DiscussionController extends ChangeNotifier {
         onPartial: reply.showPartial,
         cancelToken: cancel,
       );
+      outcome = result.outcome;
       sent = true;
       scope.broughtSources.clear();
       final id = result.userMessage.conversationId;
@@ -510,7 +536,12 @@ class DiscussionController extends ChangeNotifier {
         retryable: saved,
       );
     } finally {
-      _endReply(cancel, retrying: false, activityId: generatingId);
+      _endReply(
+        cancel,
+        outcome: outcome,
+        retrying: false,
+        activityId: generatingId,
+      );
     }
   }
 
@@ -730,7 +761,11 @@ class DiscussionController extends ChangeNotifier {
       return;
     }
     final cancel = _beginReply(retrying: true);
+    _trackingId = id;
+    _trackingRequest = cancel;
+    _notify();
     DiscussionActivity.begin(id);
+    AnswerOutcome? outcome;
     try {
       final result = await AppScope.of(context).chat.discussion.reply(
         conversationId: id,
@@ -738,6 +773,7 @@ class DiscussionController extends ChangeNotifier {
         onPartial: reply.showPartial,
         cancelToken: cancel,
       );
+      outcome = result.outcome;
       if (_disposed || !context.mounted) return;
       _settleReply(
         [
@@ -778,7 +814,7 @@ class DiscussionController extends ChangeNotifier {
         ),
       );
     } finally {
-      _endReply(cancel, retrying: true, activityId: id);
+      _endReply(cancel, outcome: outcome, retrying: true, activityId: id);
     }
   }
 

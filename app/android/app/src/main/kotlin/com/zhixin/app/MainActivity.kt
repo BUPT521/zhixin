@@ -28,6 +28,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterFragmentActivity() {
+    private val studySurface = StudySurface(this)
     private data class PendingExport(val source: File, val result: MethodChannel.Result)
 
     private data class UriMetadata(val displayName: String?, val sizeBytes: Long?)
@@ -102,6 +103,8 @@ class MainActivity : FlutterFragmentActivity() {
         attachDragListenerIfNeeded()
         val restoredHandled = savedInstanceState?.getBoolean(STATE_SHARE_HANDLED, false) ?: false
         if (!restoredHandled) {
+            studySurface.accept(intent)
+            if (intent?.action?.startsWith(StudyWidget.PREFIX) == true) currentIntentHandled = true
             handleShareIntent(intent, fromNewIntent = false)
         } else {
             currentIntentHandled = true
@@ -150,11 +153,14 @@ class MainActivity : FlutterFragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         currentIntentHandled = false
+        studySurface.accept(intent)
+        if (intent.action?.startsWith(StudyWidget.PREFIX) == true) currentIntentHandled = true
         handleShareIntent(intent, fromNewIntent = true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        studySurface.attach(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/data_package")
             .setMethodCallHandler { call, result ->
                 if (call.method != "save") {

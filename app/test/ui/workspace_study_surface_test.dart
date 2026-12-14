@@ -1,0 +1,173 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ui/discussion_page.dart';
+import 'package:zhixin/ui/home_shell.dart';
+import 'package:zhixin/ui/study_surface.dart';
+
+import 'workspace_support.dart';
+
+void main() {
+  registerWorkspaceTests();
+  String? pending;
+  var allowed = true;
+  final calls = <MethodCall>[];
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  setUp(() {
+    pending = null;
+    calls.clear();
+    allowed = true;
+    messenger.setMockMethodCallHandler(StudySurface.channel, (call) async {
+      calls.add(call);
+      if (call.method == 'take') {
+        final key = pending;
+        pending = null;
+        return key;
+      }
+      if (call.method == 'track' || call.method == 'finish') return allowed;
+      return null;
+    });
+  });
+
+  tearDown(
+    () => messenger.setMockMethodCallHandler(StudySurface.channel, null),
+  );
+
+  Future<void> deliver(WidgetTester tester, String key) async {
+    pending = key;
+    await messenger.handlePlatformMessage(
+      StudySurface.channel.name,
+      const StandardMethodCodec().encodeMethodCall(const MethodCall('ready')),
+      (_) {},
+    );
+    await settle(tester);
+  }
+
+  testWidgets('冷启动的新建入口只打开编辑框，不发送也不写入记录', (tester) async {
+    pending = 'new';
+    await openApp(tester);
+    final page = tester.widget<DiscussionPage>(find.byType(DiscussionPage));
+    expect(page.startNew, isTrue);
+    expect(page.autoSend, isFalse);
+    expect(pending, isNull);
+    expect(
+      await tester.runAsync(() => scope!.study.continueLast.load()),
+      isEmpty,
+    );
+  });
+
+  testWidgets('已有窗口重新查询最近记录，旧进度提示无法指定讨论编号', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(
+      () => scope!.study.continueLast.conversations.create(title: '测试讨论'),
+    );
+    await deliver(tester, 'live-$id');
+    expect(find.byType(DiscussionPage), findsNothing);
+    await deliver(tester, 'resume');
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
+      id,
+    );
+  });
+
+  testWidgets('最近学习在应用内选择后打开对应讨论', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(
+      () => scope!.study.continueLast.conversations.create(title: '积分换元'),
+    );
+    await deliver(tester, 'recent');
+    await tester.tap(find.text('积分换元').last);
+    await settle(tester);
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
+      id,
+    );
+  });
+
+  testWidgets('拒绝通知后不再发布结果，仍保留应用内入口', (tester) async {
+    allowed = false;
+    await openApp(tester);
+    final request = Object();
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      'id',
+      request,
+    );
+    StudySurface.finish(request, complete: true);
+    await settle(tester);
+    expect(calls.where((call) => call.method == 'finish'), isEmpty);
+    expect(find.byType(HomeShell), findsOneWidget);
+  });
+
+  testWidgets('后台回答中断时更新同一条提示，点击返回原讨论', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(
+      () => scope!.study.continueLast.conversations.create(title: '原讨论'),
+    );
+    final request = Object();
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      id!,
+      request,
+    );
+    final key =
+        calls.lastWhere((call) => call.method == 'track').arguments as String;
+    await deliver(tester, 'new');
+    StudySurface.finish(request, complete: false);
+    await tester.pump();
+    expect(
+      calls.singleWhere((call) => call.method == 'finish').arguments,
+      isFalse,
+    );
+    await deliver(tester, key);
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
+      id,
+    );
+  });
+
+  testWidgets('原讨论不存在时仍消费提示，后续完成事件不会重新发布', (tester) async {
+    await openApp(tester);
+    final request = Object();
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      'missing',
+      request,
+    );
+    final key =
+        calls.singleWhere((call) => call.method == 'track').arguments as String;
+    await deliver(tester, 'new');
+    await deliver(tester, key);
+    StudySurface.finish(request, complete: true);
+    await settle(tester);
+    expect(calls.where((call) => call.method == 'clear'), hasLength(1));
+    expect(calls.where((call) => call.method == 'finish'), isEmpty);
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).startNew,
+      isTrue,
+    );
+  });
+
+  testWidgets('只向系统发送随机串，旧请求结束不撤掉新提示，换库时撤掉提示', (tester) async {
+    await openApp(tester);
+    final context = tester.element(find.byType(HomeShell));
+    final first = Object();
+    final second = Object();
+    await StudySurface.track(context, 'private-id', first);
+    await StudySurface.track(context, 'another-private-id', second);
+    final tokens = calls
+        .where((call) => call.method == 'track')
+        .map((call) => call.arguments)
+        .toSet();
+    expect(tokens, hasLength(2));
+    expect(tokens, everyElement(matches(RegExp(r'^live-[0-9a-f]{32}$'))));
+    StudySurface.finish(first);
+    expect(calls.where((call) => call.method == 'clear'), isEmpty);
+    scope!.dataVersion.value++;
+    await settle(tester);
+    expect(calls.where((call) => call.method == 'clear'), hasLength(1));
+    await deliver(tester, tokens.last as String);
+    expect(find.byType(DiscussionPage), findsNothing);
+  });
+}

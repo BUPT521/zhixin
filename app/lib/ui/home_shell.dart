@@ -18,6 +18,7 @@ import 'now_page.dart';
 import 'plan_page.dart';
 import 'records_page.dart';
 import 'share_intake_sheet.dart';
+import 'study_surface.dart';
 import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
@@ -70,6 +71,7 @@ class _HomeShellState extends State<HomeShell> {
 
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
+  StudySurface? _surface;
   bool _handlingShare = false;
   String? _activeShareFingerprint;
   Set<String> _activeSharePaths = const <String>{};
@@ -129,6 +131,7 @@ class _HomeShellState extends State<HomeShell> {
         if (!mounted) return;
         _preloadTimer = Timer(preloadDelay, _releasePreload);
         _showPendingAccountNotice();
+        _surface = StudySurface(context, scope, () => _open(0))..attach();
       });
     }
     // 引导里同意用户须知之后联网开关才打开；在本机模式下启动时这一段不执行，
@@ -188,6 +191,7 @@ class _HomeShellState extends State<HomeShell> {
     _shareChannel.pending.removeListener(_onPendingShareChanged);
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
     _removeDragOverlay();
+    _surface?.dispose();
     _shareChannel.dispose();
     _preloadTimer?.cancel();
     _secondaryPrefetchTimer?.cancel();

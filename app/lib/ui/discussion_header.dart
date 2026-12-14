@@ -20,6 +20,7 @@ class DiscussionHeader extends StatelessWidget {
     required this.hasMessages,
     required this.sending,
     required this.answering,
+    this.onTrack,
     required this.onStartAnswering,
     required this.onShowSource,
     required this.onStartStudyPlan,
@@ -32,6 +33,7 @@ class DiscussionHeader extends StatelessWidget {
   final bool hasMessages;
   final bool sending;
   final bool answering;
+  final VoidCallback? onTrack;
   final VoidCallback onStartAnswering;
   final VoidCallback onShowSource;
   final VoidCallback onStartStudyPlan;
@@ -53,7 +55,9 @@ class DiscussionHeader extends StatelessWidget {
           : ZhixinHero(tag: ZhixinHeroTags.continueEntry(heroId), child: title),
       showBack: true,
       actions: [
-        if (hasMessages)
+        if (onTrack != null)
+          ZhixinHeaderButton(label: '跟踪进度', onPressed: onTrack)
+        else if (hasMessages)
           ZhixinHeaderButton(
             label: record?.hasAttempts == true ? '继续作答' : '开始作答',
             onPressed: sending || answering ? null : onStartAnswering,
