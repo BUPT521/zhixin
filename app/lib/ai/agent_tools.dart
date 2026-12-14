@@ -174,6 +174,7 @@ typedef PreparedToolCall = ({
   AgentTool? tool,
   ToolArguments? arguments,
   bool conflict,
+  String signature,
 });
 
 typedef AgentToolOutcome = ({
@@ -246,6 +247,7 @@ class AgentToolSet {
             : null,
         arguments: arguments,
         conflict: conflict,
+        signature: _callSignature(call.name, arguments, call.arguments),
       ));
     }
     return prepared;
@@ -311,6 +313,31 @@ class AgentToolSet {
     } on Exception {
       return const AgentToolResult.error('execution_failed', '工具执行失败，请调整参数后重试');
     }
+  }
+
+  /// 一次调用的身份只取工具名与参数，调用编号每次都会重新分配。
+  static String _callSignature(
+    String name,
+    ToolArguments? arguments,
+    String rawArguments,
+  ) {
+    final body = arguments == null ? rawArguments : _canonicalJson(arguments);
+    return '$name\u0000$body';
+  }
+
+  static String _canonicalJson(Object? value) {
+    if (value is Map) {
+      final entries = [
+        for (final entry in value.entries)
+          MapEntry('${entry.key}', _canonicalJson(entry.value)),
+      ]..sort((left, right) => left.key.compareTo(right.key));
+      final body = entries
+          .map((entry) => '${jsonEncode(entry.key)}:${entry.value}')
+          .join(',');
+      return '{$body}';
+    }
+    if (value is List) return '[${value.map(_canonicalJson).join(',')}]';
+    return jsonEncode(value);
   }
 
   String _nextId() {

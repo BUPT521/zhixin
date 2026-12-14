@@ -50,6 +50,7 @@ class AgentLoop {
       onTextDelta: onText == null ? null : text.addDelta,
     );
     var stalledSteps = 0;
+    final failedCalls = <String>{};
     var remaining =
         contextBudget.inputLimit - contextBudget.fixedTokens(system, schemas);
     for (final message in transcript.messages) {
@@ -120,7 +121,18 @@ class AgentLoop {
         if (nextRemaining < 0) throw _contextLimit;
         transcript.commitStep(assistant, results);
         remaining = nextRemaining;
-        stalledSteps = batch.madeProgress ? 0 : stalledSteps + 1;
+        if (batch.madeProgress) {
+          stalledSteps = 0;
+          failedCalls.clear();
+        } else {
+          // 参数或工具变了的调用是修正中的尝试，只算一次新的失败；重复提交
+          // 本轮已经失败过的调用才累计，连续两步后按停滞收束。
+          final signatures = {for (final entry in calls) entry.signature};
+          final repeated =
+              signatures.isNotEmpty && signatures.every(failedCalls.contains);
+          stalledSteps = repeated ? stalledSteps + 1 : 1;
+          failedCalls.addAll(signatures);
+        }
       }
     } on LlmException catch (error) {
       if (error.failure == LlmFailure.truncated) {

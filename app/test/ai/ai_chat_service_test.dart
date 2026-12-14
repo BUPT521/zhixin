@@ -239,7 +239,7 @@ void main() {
     expect(resultOf(outputs.last)['result'], '已暂存提案');
   });
 
-  test('重复读取已返回的范围只回传位置，连续无进展后收束正文', () async {
+  test('重复读取已返回的范围只回传位置，相同调用连续两次无进展后收束正文', () async {
     var requests = 0;
     String? contentId;
     final service = await serviceWith(
@@ -272,7 +272,7 @@ void main() {
             _callItem('call_reused', readMaterialPageTool, {
               'material_id': 'mat-2',
               'page_no': 7,
-              'offset': requests == 1 ? 0 : requests - 1,
+              'offset': requests == 1 ? 0 : 1,
             }),
           ],
         );
@@ -285,6 +285,101 @@ void main() {
     );
     expect(reply.text, '根据已有原文回答。');
     expect(requests, 4);
+  });
+
+  test('出错后调整参数仍无新增结果时按修正尝试继续，不按重复失败收束', () async {
+    var requests = 0;
+    final service = await serviceWith(
+      MockClient((request) async {
+        requests++;
+        final body =
+            jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, Object?>;
+        if (requests == 1) {
+          return _chatReply(
+            calls: [
+              _callItem('call_page', readMaterialPageTool, {
+                'material_id': 'mat-2',
+                'page_no': 7,
+                'offset': 0,
+              }),
+            ],
+          );
+        }
+        if (requests == 2) {
+          expect(body['tool_choice'], 'auto');
+          return _chatReply(
+            calls: [
+              _callItem('call_bad_offset', readMaterialPageTool, {
+                'material_id': 'mat-2',
+                'page_no': 7,
+                'offset': -1,
+              }),
+            ],
+          );
+        }
+        if (requests == 3) {
+          final error = resultOf(outputsIn(body).last);
+          expect(error['code'], 'invalid_args');
+          expect(error['error'], contains('offset'));
+          expect(body['tool_choice'], 'auto');
+          return _chatReply(
+            calls: [
+              _callItem('call_fixed_offset', readMaterialPageTool, {
+                'material_id': 'mat-2',
+                'page_no': 7,
+                'offset': 1,
+              }),
+            ],
+          );
+        }
+        if (requests == 4) {
+          final result = resultOf(outputsIn(body).last)['result'] as Map;
+          expect(result['note'], contains('已在本轮返回'));
+          expect(body['tool_choice'], 'auto');
+          return _chatReply(text: '根据已有原文回答。');
+        }
+        throw StateError('多出的请求：$requests');
+      }),
+    );
+    final reply = await service.ask(
+      context: withMaterial(),
+      history: const [],
+      text: '请看原文',
+    );
+    expect(reply.text, '根据已有原文回答。');
+    expect(requests, 4);
+  });
+
+  test('同一出错调用连续两次没有新增结果时收束正文', () async {
+    var requests = 0;
+    final service = await serviceWith(
+      MockClient((request) async {
+        requests++;
+        final body =
+            jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, Object?>;
+        if (requests == 3) {
+          expect(body['tool_choice'], 'none');
+          return _chatReply(text: '根据已有原文回答。');
+        }
+        expect(body['tool_choice'], 'auto');
+        return _chatReply(
+          calls: [
+            _callItem('call_bad_offset', readMaterialPageTool, {
+              'material_id': 'mat-2',
+              'page_no': 7,
+              'offset': -1,
+            }),
+          ],
+        );
+      }),
+    );
+    final reply = await service.ask(
+      context: withMaterial(),
+      history: const [],
+      text: '请看原文',
+    );
+    expect(reply.text, '根据已有原文回答。');
+    expect(requests, 3);
   });
 
   test('坏参数、未开放工具与冲突编号各有可配对的结果，合法调用继续执行', () async {
