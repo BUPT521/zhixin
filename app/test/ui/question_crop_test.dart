@@ -1,6 +1,7 @@
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:image/image.dart' as img;
@@ -21,6 +22,51 @@ void main() {
     final kept = img.decodeJpg(await shrinkCaptureImage(jpeg, maxSide: 1600))!;
     expect(kept.width, 1200);
     expect(kept.height, 800);
+  });
+
+  test('目标尺寸保持原图比例，长边落在上限以内', () {
+    expect(captureTargetSize(1200, 800, 600), (width: 600, height: 400));
+    expect(captureTargetSize(800, 1200, 300), (width: 200, height: 300));
+    // 没有超过上限的图不放大。
+    expect(captureTargetSize(1200, 800, 1600), (width: 1200, height: 800));
+    // 极端长条压到一像素宽也要给出正数尺寸。
+    expect(captureTargetSize(10000, 3, 1000), (width: 1000, height: 1));
+  });
+
+  test('平台压缩把按原图比例算出的目标尺寸与质量交给插件', () async {
+    final compressor = _RecordingCompressor();
+    final previous = FlutterImageCompressPlatform.instance;
+    FlutterImageCompressPlatform.instance = compressor;
+    addTearDown(() => FlutterImageCompressPlatform.instance = previous);
+
+    final jpeg = Uint8List.fromList(
+      img.encodeJpg(img.Image(width: 1200, height: 800), quality: 100),
+    );
+
+    final shrunk = await shrinkCaptureImage(jpeg, maxSide: 600, quality: 80);
+
+    expect(compressor.minWidth, 600);
+    expect(compressor.minHeight, 400);
+    expect(compressor.quality, 80);
+    expect(compressor.format, CompressFormat.jpeg);
+    expect(shrunk, jpeg);
+  });
+
+  test('带 EXIF 旋转的原图按旋转后的宽高算目标尺寸', () async {
+    final compressor = _RecordingCompressor();
+    final previous = FlutterImageCompressPlatform.instance;
+    FlutterImageCompressPlatform.instance = compressor;
+    addTearDown(() => FlutterImageCompressPlatform.instance = previous);
+
+    final source = img.Image(width: 40, height: 20);
+    source.exif.imageIfd.orientation = 6;
+    final jpeg = Uint8List.fromList(img.encodeJpg(source));
+
+    await shrinkCaptureImage(jpeg, maxSide: 20);
+
+    // 竖过来显示时是 20×40，压到长边 20 之后短边是 10。
+    expect(compressor.minWidth, 10);
+    expect(compressor.minHeight, 20);
   });
 
   testWidgets('从相机进来时底栏给出重拍与使用这张图，放弃只留标题栏的 X', (tester) async {
@@ -86,3 +132,82 @@ Widget _host(Widget child) => forui.FTheme(
     home: child,
   ),
 );
+
+/// 记下插件收到的参数，并把原图原样返回：真机上的压缩由平台完成，主机测试只
+/// 核对传进去的尺寸、质量与格式。
+class _RecordingCompressor extends FlutterImageCompressPlatform {
+  int? minWidth;
+  int? minHeight;
+  int? quality;
+  CompressFormat? format;
+
+  @override
+  FlutterImageCompressValidator get validator =>
+      FlutterImageCompressValidator(const MethodChannel('test.compress'));
+
+  @override
+  Future<void> showNativeLog(bool value) async {}
+
+  @override
+  Future<Uint8List> compressWithList(
+    Uint8List image, {
+    int minWidth = 1920,
+    int minHeight = 1080,
+    int quality = 95,
+    int rotate = 0,
+    int inSampleSize = 1,
+    bool autoCorrectionAngle = true,
+    CompressFormat format = CompressFormat.jpeg,
+    bool keepExif = false,
+  }) async {
+    this.minWidth = minWidth;
+    this.minHeight = minHeight;
+    this.quality = quality;
+    this.format = format;
+    return image;
+  }
+
+  @override
+  Future<Uint8List?> compressWithFile(
+    String path, {
+    int minWidth = 1920,
+    int minHeight = 1080,
+    int inSampleSize = 1,
+    int quality = 95,
+    int rotate = 0,
+    bool autoCorrectionAngle = true,
+    CompressFormat format = CompressFormat.jpeg,
+    bool keepExif = false,
+    int numberOfRetries = 5,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<XFile?> compressAndGetFile(
+    String path,
+    String targetPath, {
+    int minWidth = 1920,
+    int minHeight = 1080,
+    int inSampleSize = 1,
+    int quality = 95,
+    int rotate = 0,
+    bool autoCorrectionAngle = true,
+    CompressFormat format = CompressFormat.jpeg,
+    bool keepExif = false,
+    int numberOfRetries = 5,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<Uint8List?> compressAssetImage(
+    String assetName, {
+    int minWidth = 1920,
+    int minHeight = 1080,
+    int quality = 95,
+    int rotate = 0,
+    bool autoCorrectionAngle = true,
+    CompressFormat format = CompressFormat.jpeg,
+    bool keepExif = false,
+  }) => throw UnimplementedError();
+
+  @override
+  void ignoreCheckSupportPlatform(bool value) {}
+}

@@ -40,7 +40,10 @@ dependencies:
   image_picker: ^1.2.4
   # 拍照用应用内相机：快门之后直接框选，不经过系统相机的确认界面。
   camera: ^0.12.2
-  # 裁剪题目图片：纯 Dart 解码、裁剪与 JPEG 编码，不引原生库。
+  # 手机上的图片缩放与 JPEG 编码：Android 走 Bitmap 与 libjpeg-turbo，iOS 走
+  # UIGraphicsImageRenderer 与 ImageIO，解码与缩放都在原生层完成（ADR-0113）。
+  flutter_image_compress: ^2.5.1
+  # 裁剪题目图片；桌面与测试进程没有平台压缩实现时，用它做纯 Dart 解码兜底。
   image: ^4.13.1
   # 框选交互用现成控件，裁剪在 compute 里完成。
   crop_your_image: ^2.0.1

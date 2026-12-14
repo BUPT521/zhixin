@@ -155,3 +155,4 @@
 | [ADR-0110](0110-浮层打开时不再缩放底层页面.md) | 浮层打开时不再缩放底层页面 | 已采纳；删除底部面板的底层页面微缩放与纹理快照，列表长按不再蓄力微缩，面板滑入、多段高度与菜单淡入保留 | 2026-12-09 |
 | [ADR-0111](0111-用户须知改由服务端提供.md) | 用户须知与隐私政策改由服务端提供 | 已采纳；服务端新增 `/legal/terms` 与 `/legal/privacy`，按 `Accept` 回 Markdown 或 HTML；客户端不再内置正文，读不到时只给重新加载与用浏览器打开；同意之前读取这两份公开文档是该规则的一条例外；登录与注册改为登录主按钮加注册文字链 | 2026-12-10 |
 | [ADR-0112](0112-zvec接入改用自建C++桥接层.md) | zvec 接入改用自建 C++ 桥接层并升级到 0.9.0 | 已采纳；删除 pub.dev 的 `zvec` Dart 包，`app/native/zvec_bridge` 用 C++ 直接调 C API，经原生资产钩子编译、运行期按路径加载 zvec 0.9.0 动态库；SDK 由 `tool/fetch_zvec.dart` 按 `tool/zvec_sdk.json` 下载校验；客户端检查与 Android debug 包已在开发机通过，iOS 打包与真机复测待补 | 2026-12-11 |
+| [ADR-0113](0113-图片压缩改用平台原生实现.md) | 图片压缩改用 `flutter_image_compress` 的平台实现 | 已采纳；Android 走 Bitmap 与 libjpeg-turbo、iOS 走 CoreGraphics 与 ImageIO 完成解码、缩放与 JPEG 编码，目标尺寸由编码头算出，桌面与主机测试继续用 `package:image` 兜底；客户端三条检查与 Android debug 包构建通过，真机上的耗时与内存对照待补 | 2026-12-14 |

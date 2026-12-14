@@ -2,8 +2,10 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:crop_your_image/crop_your_image.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
@@ -284,15 +286,84 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
 /// 把相机原图压到长边 [maxSide] 以内，作为框选页的输入。
 ///
 /// 应用内相机按传感器能给的最高分辨率出图，整张解码要几十 MB；框选只留一小块，
-/// 先压到取图上限，后面的预览、裁剪与保存都不至于占满内存。
+/// 先压到取图上限，后面的预览、裁剪与保存都不至于占满内存。Android 与 iOS 走
+/// `flutter_image_compress` 的平台实现，解码、缩放与 JPEG 编码都在原生层完成
+/// （ADR-0113）；桌面与测试进程没有平台实现，退回包内的纯 Dart 解码。
 Future<Uint8List> shrinkCaptureImage(
   Uint8List source, {
   int maxSide = 2048,
   int quality = 90,
 }) {
-  return Isolate.run(
-    () => _shrinkJpeg(source, maxSide: maxSide, quality: quality),
+  if (!_usesPlatformCompressor) {
+    return Isolate.run(
+      () => _shrinkJpeg(source, maxSide: maxSide, quality: quality),
+    );
+  }
+  return _shrinkOnPlatform(source, maxSide: maxSide, quality: quality);
+}
+
+/// 平台实现只在 Android 与 iOS 注册，其余平台拿到的是
+/// [UnsupportedFlutterImageCompress]；没有注册时继续走纯 Dart 解码，测试与
+/// 桌面调试图才跑得通。
+bool get _usesPlatformCompressor =>
+    FlutterImageCompressPlatform.instance is! UnsupportedFlutterImageCompress;
+
+/// 平台压缩：读出编码尺寸算出目标尺寸，再让插件按目标尺寸缩放并编码为 JPEG。
+///
+/// 插件的 `minWidth`、`minHeight` 是输出尺寸的下界，只给一个下界时短边贴住
+/// 下界、长边反而超出上限，所以两者都按原图比例算出来再传。EXIF 旋转由插件
+/// 自动校正，读到的宽高与它旋转后的方向一致，传进去的下界正好落在成图上。
+Future<Uint8List> _shrinkOnPlatform(
+  Uint8List source, {
+  required int maxSide,
+  required int quality,
+}) async {
+  final size = await _encodedSize(source);
+  final target = captureTargetSize(size.width, size.height, maxSide);
+  final compressed = await FlutterImageCompress.compressWithList(
+    source,
+    minWidth: target.width,
+    minHeight: target.height,
+    quality: quality,
+    format: CompressFormat.jpeg,
   );
+  if (compressed.isEmpty) throw const FormatException('图片压缩结果为空');
+  return compressed;
+}
+
+/// 按长边上限算输出尺寸：保持原图比例，长边落在 [maxSide]，长边不超上限时不放大。
+({int width, int height}) captureTargetSize(
+  int width,
+  int height,
+  int maxSide,
+) {
+  final longest = math.max(width, height);
+  if (longest <= maxSide) return (width: width, height: height);
+  final scale = maxSide / longest;
+  return (
+    width: math.max(1, (width * scale).round()),
+    height: math.max(1, (height * scale).round()),
+  );
+}
+
+/// 读编码后的宽高：只解析文件头，不把整张图解码成像素。
+Future<({int width, int height})> _encodedSize(Uint8List source) async {
+  final buffer = await ui.ImmutableBuffer.fromUint8List(source);
+  try {
+    final ui.ImageDescriptor descriptor;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+    } catch (_) {
+      throw const FormatException('图片无法解码');
+    }
+    try {
+      return (width: descriptor.width, height: descriptor.height);
+    } finally {
+      descriptor.dispose();
+    }
+  } finally {
+    buffer.dispose();
+  }
 }
 
 Uint8List _shrinkJpeg(
