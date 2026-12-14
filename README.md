@@ -20,15 +20,13 @@ Android 版已支持讨论与作答、材料导入、系统学习、记忆管理
 
 | 项 | 选择 |
 |---|---|
-| 客户端 | Flutter 3.50.3（Dart 3.14.3），本期只交付 Android；版本固定在 [ci.yml](.github/workflows/ci.yml) 的 `FLUTTER_VERSION` |
-| 界面组件 | Forui 0.28.1 承担页面骨架、按钮、表单、列表、对话框、提示、进度与主题；底部面板与日期时间选择用 `material_ui` 的对应控件，基础控件、路由、Markdown 与本地化也用 `material_ui`，图标统一用 Lucide（`forui_lucide`） |
-| 最低系统 | Android 11（API 30）；只出 arm64 包，不兼容 32 位设备 |
-| 本地数据 | 本机 SQLite 文件（drift，连接使用随包的 sqlite3）与内容寻址目录 `assets/`，业务表、提交历史与附件元数据存在主库、附件字节按内容哈希存文件，表结构、升级路径与版本规则见 [01](docs/01-ER数据模型.md) |
-| 模型 | 只有知新服务一种来源，即登录之后经服务端模型代理调用，模型名与上下文上限可在设置页填写；不登录时回答按本地兜底给出，见 [ADR-0050](docs/adr/0050-客户端统一为知新服务.md) |
-| 服务端 | Go 1.27 单个可执行文件 `zhixin-api`，标准库 `net/http`；账号、提交序列、整库备份、附件与模型代理按契约实现，元数据使用 PostgreSQL，备份和附件字节放 S3 兼容的对象存储，第一套实例用阿里云 OSS，本地联调可用内存或本机目录，限制见 [server/README](server/README.md)，取舍见 [ADR-0009](docs/adr/0009-API后端采用Go与分层框架.md) 与 [ADR-0015](docs/adr/0015-服务端引入代码生成与限流依赖.md) |
-| 构建 | JDK 21 + Android SDK 36，命令 `flutter build apk --debug`（内测包用 `--release`），见 [app/README](app/README.md) |
+| 客户端 | Flutter 3.50.3、Dart 3.14.3、Forui、material_ui 和 Lucide，版本见 [CI](.github/workflows/ci.yml) 与 [pubspec.yaml](app/pubspec.yaml) |
+| Android | Android 11（API 30）及以上，arm64，构建使用 JDK 21 和 Android SDK 36 |
+| 本地数据 | Drift 与 SQLite 保存业务记录和版本历史，附件按内容哈希存为文件，见[数据模型](docs/01-ER数据模型.md) |
+| 模型 | 登录后使用[知新服务](docs/adr/0050-客户端统一为知新服务.md)，离线时提供本地建议 |
+| 服务端 | Go 1.27、PostgreSQL 和 S3 兼容对象存储，配置与本地运行见[服务端说明](server/README.md) |
 
-应用代码在 `app/` 目录，先 `cd app`，再执行 `flutter pub get` 和 `flutter run` 就能装到真机上。CI 配置见 [ci.yml](.github/workflows/ci.yml)：代码推送和 PR 都会跑生成代码核对、格式检查、`flutter analyze` 与 `flutter test`，纯文档的提交跳过这几项；`main` 的 push 和每个 PR 都会构建 debug APK。正式包在 Actions 里手动运行 [release.yml](.github/workflows/release.yml)（“发版”）生成。服务端在 `main` 收到 `server/` 的改动后自动部署，检查、回滚与手工发布见 [deploy-server.yml](.github/workflows/deploy-server.yml) 与[运维手册](server/运维手册.md#49-自动部署与回滚)。
+在 `app/` 依次执行 `flutter pub get` 和 `flutter run`。打包与签名见[应用说明](app/README.md)和[发版工作流](.github/workflows/release.yml)，服务端部署与回滚见[运维手册](server/运维手册.md#49-自动部署与回滚)。
 
 ## 文档
 
@@ -68,11 +66,7 @@ Android 版已支持讨论与作答、材料导入、系统学习、记忆管理
 
 ## 文档维护
 
-- 先改“唯一真相”：定义改 00，字段改 01，页面与验收改 02，分工与节点改 03；其他文档只引用，不另造数字。
-- 有取舍才记一条决定：单一领域写进对应文档的一句话或提交正文，跨模块的写一条 ADR，规则见 [AGENTS 第 3 节](AGENTS.md)。
-- 方案、审查与工作单一类的文档，开头写明当前状态（现行口径、背景材料或在办任务），完成或失效时改开头这一句；本文的文档表只登记用途与状态，口径以各篇正文为准。
-- 开发阶段（1.0.0 之前）不承诺向下兼容，破坏性重构与数据重建按 [ADR-0001](docs/adr/0001-开发阶段不向下兼容.md) 执行。
-- 写文档的口径（中文长句、全角标点、链接可打开、表格不错位）见 [AGENTS 第 6 节](AGENTS.md)，推送前删掉临时文件。
+产品定义、数据结构、交互验收和分工分别由 00、01、02、03 维护。方案与审查注明适用版本或完成状态，跨模块取舍见 [ADR](docs/adr/README.md)，协作与写作约定见 [AGENTS](AGENTS.md)。
 
 ## 许可
 
