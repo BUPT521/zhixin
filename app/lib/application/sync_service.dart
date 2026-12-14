@@ -220,6 +220,7 @@ class SyncStatus {
     this.restoreNeedsConfirmation = false,
     this.digestMismatch = false,
     this.differentTables = const [],
+    this.protocolRebaseline = false,
     this.lastSyncedAt,
     this.lastError,
   });
@@ -246,6 +247,11 @@ class SyncStatus {
   /// 显示“本机与云端不一致”与重建云端的入口，不阻塞同步本身。
   final bool digestMismatch;
   final List<String> differentTables;
+
+  /// 云端提交序列属于更旧的同步协议：升级之后第一次同步会停下来，要先以本机
+  /// 为准重建云端（ADR-0102 决定 4）。账号页据此显示重建入口；它与摘要不一致
+  /// 分开记，因为起因不同，修复动作是同一个。
+  final bool protocolRebaseline;
   final DateTime? lastSyncedAt;
   final String? lastError;
 
@@ -266,6 +272,26 @@ class SyncStatus {
     restoreNeedsConfirmation: restoreNeedsConfirmation,
     digestMismatch: mismatch,
     differentTables: mismatch ? differentTables : const [],
+    protocolRebaseline: protocolRebaseline,
+    lastSyncedAt: lastSyncedAt,
+    lastError: lastError,
+  );
+
+  /// 换掉“云端序列属于旧协议”的标记，其余字段保持原样。
+  SyncStatus withProtocolRebaseline(bool required) => SyncStatus(
+    signedIn: signedIn,
+    accountLabel: accountLabel,
+    autoSync: autoSync,
+    syncing: syncing,
+    pendingCommits: pendingCommits,
+    localHead: localHead,
+    serverHead: serverHead,
+    needsBootstrap: needsBootstrap,
+    baselineNeedsConfirmation: baselineNeedsConfirmation,
+    restoreNeedsConfirmation: restoreNeedsConfirmation,
+    digestMismatch: digestMismatch,
+    differentTables: differentTables,
+    protocolRebaseline: required,
     lastSyncedAt: lastSyncedAt,
     lastError: lastError,
   );
@@ -519,6 +545,7 @@ class SyncService {
         baselineNeedsConfirmation: localHead > 0,
         digestMismatch: identityState?.digestMismatch ?? false,
         differentTables: identityState?.differentTables ?? const [],
+        protocolRebaseline: identityState?.protocolRebaseline ?? false,
         lastError: _lastError,
       );
     }
@@ -536,6 +563,7 @@ class SyncService {
       restoreNeedsConfirmation: alignment != null,
       digestMismatch: identityState?.digestMismatch ?? false,
       differentTables: identityState?.differentTables ?? const [],
+      protocolRebaseline: identityState?.protocolRebaseline ?? false,
       lastSyncedAt: identityState?.syncedAt,
       lastError: _lastError,
     );
@@ -917,6 +945,8 @@ class SyncService {
       final finalState = base.copyWith(
         syncedAt: clock(),
         logGeneration: remoteHead.generation,
+        // 这一轮能走完说明两端协议已经对上，旧协议的标记不再成立。
+        protocolRebaseline: false,
       );
       await syncPreferences.saveSyncState(finalState);
       // 空闲登记：同步到 N、没有待推送提交时把当前投影压缩成快照登记到服务端，
@@ -940,6 +970,20 @@ class SyncService {
       );
     } catch (error, stack) {
       _lastError = _describe(error);
+      if (error is SyncLogRebaselineRequired) {
+        // 把“云端序列属于旧协议”记进这个身份的同步状态：账号页据此显示重建
+        // 入口，否则用户只看到一句让它点入口的说明，而入口只在摘要不一致的
+        // 分支里出现（ADR-0102 决定 4）。
+        try {
+          await _saveProtocolRebaseline(true);
+        } catch (saveError, saveStack) {
+          recordFailure(
+            saveError,
+            saveStack,
+            kind: 'cloud_sync_rebaseline_state',
+          );
+        }
+      }
       // 确认与缺快照都是给人看的正常路径，只有校验失败要记诊断。
       if (error is! SyncIdentityChanged &&
           error is! SyncLogRebaselineRequired &&
@@ -1457,6 +1501,22 @@ class SyncService {
     }
     await syncPreferences.saveSyncState(
       base.copyWith(digestMismatch: mismatch, differentTables: differentTables),
+    );
+  }
+
+  /// 记下或清掉“云端提交序列属于旧协议”的标记；与摘要不一致分开存。
+  Future<void> _saveProtocolRebaseline(bool required) async {
+    final snapshot = await account.snapshot();
+    if (!snapshot.signedIn) return;
+    final origin = await account.serverOrigin();
+    final userId = snapshot.session!.userId;
+    final stored = await syncPreferences.syncState();
+    final base = stored != null && _sameIdentity(stored, userId, origin)
+        ? stored
+        : SyncState(userId: userId, serverOrigin: origin);
+    if (base.protocolRebaseline == required) return;
+    await syncPreferences.saveSyncState(
+      base.copyWith(protocolRebaseline: required),
     );
   }
 

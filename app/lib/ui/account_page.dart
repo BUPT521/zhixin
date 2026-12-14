@@ -261,7 +261,11 @@ class _AccountPageState extends State<AccountPage> {
         retry: result.failed ? retry : null,
       );
       if (result.clearDigestMismatch) {
-        _update(() => _sync = _sync?.withDigestMismatch(false));
+        _update(
+          () => _sync = _sync
+              ?.withDigestMismatch(false)
+              .withProtocolRebaseline(false),
+        );
       }
       if (result.reload) await _load(keepNotice: true);
     } catch (error, stack) {
@@ -343,16 +347,24 @@ class _AccountPageState extends State<AccountPage> {
 
   /// 立即同步：确认顺序与执行在 [SyncFlow] 里，页面只提供确认框与结论文案。
   Future<void> _syncNow() => _run(AccountAction.sync, () async {
-    final flow = await AppScope.of(context).accountServices.sync.flow
-        .run(confirm: (confirmation) => confirmSyncStep(context, confirmation));
-    ZhixinHaptics.medium();
-    if (!mounted) return null;
-    // 同步结束之后先就地更新“待修复”标记，再给结论：完整状态由随后的重读补齐，
-    // 提示与状态卡不会在几帧里互相矛盾（ADR-0045）。
-    if (flow.digestMismatch case final mismatch?) {
-      _update(() => _sync = _sync?.withDigestMismatch(mismatch));
+    try {
+      final flow = await AppScope.of(context).accountServices.sync.flow.run(
+        confirm: (confirmation) => confirmSyncStep(context, confirmation),
+      );
+      ZhixinHaptics.medium();
+      if (!mounted) return null;
+      // 同步结束之后先就地更新“待修复”标记，再给结论：完整状态由随后的重读补齐，
+      // 提示与状态卡不会在几帧里互相矛盾（ADR-0045）。
+      if (flow.digestMismatch case final mismatch?) {
+        _update(() => _sync = _sync?.withDigestMismatch(mismatch));
+      }
+      return AccountActionResult.ok(syncResultNotice(flow), reload: true);
+    } on SyncLogRebaselineRequired {
+      // 云端序列属于旧协议：状态卡先标成待修复，页面上随即给出重建入口；
+      // 失败说明仍由外面统一的错误提示给出（ADR-0102 决定 4）。
+      _update(() => _sync = _sync?.withProtocolRebaseline(true));
+      rethrow;
     }
-    return AccountActionResult.ok(syncResultNotice(flow), reload: true);
   });
 
   /// 摘要不一致时的唯一修复入口：以本机为准重建云端。

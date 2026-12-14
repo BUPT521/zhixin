@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
@@ -341,6 +342,42 @@ void main() {
         '${(change as Map)['table']}/${change['row_key']}',
     ];
     expect(rows, containsAll(['memory/m1', 'memory/m2']));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('云端序列属于旧协议时账号页给出重建入口，重建之后恢复同步', (tester) async {
+    await pumpApp(tester);
+    await signInThisDevice(tester);
+    await insertThisDeviceMemory(tester, 'm1', '喜欢先看例子');
+    await syncThisDevice(tester, confirmBaseline: true);
+    final userId = server.userIdOf(email);
+    // 云端序列停在上一个协议版本：升级到当前版本之后第一次同步会遇到（ADR-0102）。
+    server.logProtocolVersions[userId] = zhixinSyncProtocolVersion - 1;
+
+    await openAccountPage(tester);
+    final syncButton = find.widgetWithText(forui.FButton, '立即同步');
+    await tester.ensureVisible(syncButton);
+    await tester.tap(syncButton);
+    await waitFor(tester, find.text('待修复'), rounds: 150);
+
+    // 说明与重建入口都要在：旧协议没有别的修复路径。
+    expect(find.text('云端同步序列属于旧协议'), findsOneWidget);
+    expect(find.textContaining('这个账号在服务端的提交序列是旧协议版本建立的'), findsOneWidget);
+    expect(rebuildButton(), findsOneWidget);
+
+    final rebuild = rebuildButton();
+    await tester.ensureVisible(rebuild);
+    await tester.pumpAndSettle();
+    await tester.tap(rebuild);
+    await waitFor(tester, find.text('以本机为准重建云端'), rounds: 150);
+    await tester.enterText(find.byType(EditableText), syncTestPassword);
+    await tester.tap(dialogAction('重建云端'));
+    await waitFor(tester, find.textContaining('已按本机重建云端'), rounds: 150);
+    await waitFor(tester, find.text('空闲'), rounds: 150);
+
+    expect(find.text('待修复'), findsNothing);
+    expect(rebuildButton(), findsNothing);
+    expect(server.logProtocolVersions[userId], zhixinSyncProtocolVersion);
     expect(tester.takeException(), isNull);
   });
 

@@ -1181,11 +1181,17 @@ void main() {
             ),
       ),
     );
+    expect(
+      (await a.sync.status()).protocolRebaseline,
+      isTrue,
+      reason: '旧协议要记成待重建，账号页才会显示重建入口',
+    );
 
     final rebuilt = await a.sync.rebuildCloudFromLocal(password: 'password123');
     expect(rebuilt.pushedCommits, greaterThan(0));
     expect(server.logProtocolVersions[userId], zhixinSyncProtocolVersion);
     expect(server.logGenerations[userId], 1);
+    expect((await a.sync.status()).protocolRebaseline, isFalse);
   });
 
   test('其他设备重置云端导致 generation 前进时即使 head 未变小也遗忘旧游标重新对齐', () async {

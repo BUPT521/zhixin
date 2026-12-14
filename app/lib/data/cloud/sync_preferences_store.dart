@@ -14,6 +14,7 @@ class SyncState {
     this.syncedAt,
     this.digestMismatch = false,
     this.differentTables = const [],
+    this.protocolRebaseline = false,
     this.logGeneration,
   });
 
@@ -25,6 +26,7 @@ class SyncState {
     differentTables: (json['different_tables'] as List? ?? const [])
         .whereType<String>()
         .toList(),
+    protocolRebaseline: json['protocol_rebaseline'] == true,
     logGeneration: (json['log_generation'] as num?)?.toInt(),
   );
 
@@ -42,6 +44,12 @@ class SyncState {
   final bool digestMismatch;
   final List<String> differentTables;
 
+  /// 云端提交序列属于更旧的同步协议：升级之后要先以本机为准重建云端，
+  /// 账号页据此显示重建入口（ADR-0102 决定 4）。
+  ///
+  /// 与 [digestMismatch] 分开记：两者的起因和说明不同，修复入口是同一个。
+  final bool protocolRebaseline;
+
   /// 最近一轮同步已知的云端提交序列代次；服务端清空重建后代次前进（ADR-0102）。
   final int? logGeneration;
 
@@ -49,6 +57,7 @@ class SyncState {
     DateTime? syncedAt,
     bool? digestMismatch,
     List<String>? differentTables,
+    bool? protocolRebaseline,
     int? logGeneration,
   }) => SyncState(
     userId: userId,
@@ -56,6 +65,7 @@ class SyncState {
     syncedAt: syncedAt ?? this.syncedAt,
     digestMismatch: digestMismatch ?? this.digestMismatch,
     differentTables: differentTables ?? this.differentTables,
+    protocolRebaseline: protocolRebaseline ?? this.protocolRebaseline,
     logGeneration: logGeneration ?? this.logGeneration,
   );
 
@@ -65,6 +75,7 @@ class SyncState {
     'synced_at': syncedAt?.toUtc().toIso8601String(),
     'digest_mismatch': digestMismatch,
     if (differentTables.isNotEmpty) 'different_tables': differentTables,
+    'protocol_rebaseline': protocolRebaseline,
     if (logGeneration != null) 'log_generation': logGeneration,
   };
 }
