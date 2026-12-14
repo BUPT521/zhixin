@@ -13,4 +13,12 @@
     <color name="widget_ink">#111111</color>
     <color name="widget_primary">#0057E6</color>
     <color name="widget_on_primary">#FFFFFF</color>
+
+    <!-- 六个主题色在桌面卡片上的主色，与 theme_tokens.dart 的浅色取值一致。 -->
+    <color name="widget_primary_blue">#0057E6</color>
+    <color name="widget_primary_moss">#245C48</color>
+    <color name="widget_primary_violet">#7C3AED</color>
+    <color name="widget_primary_rose">#BE185D</color>
+    <color name="widget_primary_orange">#C2410C</color>
+    <color name="widget_primary_graphite">#18181B</color>
 </resources>

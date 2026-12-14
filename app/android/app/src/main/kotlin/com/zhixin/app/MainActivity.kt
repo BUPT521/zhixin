@@ -123,6 +123,12 @@ class MainActivity : FlutterFragmentActivity() {
         window.decorView.post { attachDragListenerIfNeeded() }
     }
 
+    // 切到后台时再刷新桌面卡片：主题色与深浅色在这之前已经落盘。
+    override fun onPause() {
+        super.onPause()
+        runCatching { WidgetTheme.refreshIfChanged(this) }
+    }
+
     override fun onPostResume() {
         super.onPostResume()
         attachDragListenerIfNeeded()

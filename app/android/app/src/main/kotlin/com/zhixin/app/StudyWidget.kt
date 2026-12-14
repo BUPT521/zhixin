@@ -13,20 +13,26 @@ import android.widget.RemoteViews
 // 桌面不缓存账号、讨论编号或正文。点击后由当前空间重新查询。
 class StudyWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val views = RemoteViews(context.packageName, R.layout.study_widget)
-        for ((view, action) in mapOf(
-            R.id.resume_study to "resume",
-            R.id.new_discussion to "new",
-            R.id.recent_study to "recent",
-            R.id.next_study to "next",
-        )) {
-            views.setOnClickPendingIntent(view, pending(context, action))
-        }
+        val views = build(context) ?: return
         manager.updateAppWidget(ids, views)
     }
 
     companion object {
         const val PREFIX = "com.zhixin.app.study."
+
+        fun build(context: Context): RemoteViews? {
+            val views = RemoteViews(context.packageName, R.layout.study_widget)
+            for ((view, action) in mapOf(
+                R.id.resume_study to "resume",
+                R.id.new_discussion to "new",
+                R.id.recent_study to "recent",
+                R.id.next_study to "next",
+            )) {
+                views.setOnClickPendingIntent(view, pending(context, action))
+            }
+            WidgetTheme.apply(context, views)
+            return views
+        }
 
         private fun intent(context: Context, action: String) =
             Intent(context, MainActivity::class.java).setAction(PREFIX + action)
