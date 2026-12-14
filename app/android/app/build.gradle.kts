@@ -20,48 +20,86 @@ val hasReleaseSigning = keystorePropertiesFile.exists()
 
 // 调试包的提交编号：tool/build_debug.ps1 与 CI 用 --dart-define=ZHIXIN_COMMIT 交给 Dart 侧，
 // 版本串由 platform/app_info.dart 拼出来；构建产物由脚本整理到仓库根目录的 build/debug/，
-// 只留最新一份。直接跑 gradlew 或 Android Studio 时没有人传这个定义，这里从命令行
-// -Pzhixin.commit 或脚本写下的 last_build.json 取编号，并进 flutter 编好的数组。
-val commitFromScript = providers.gradleProperty("zhixin.commit").orNull?.trim().orEmpty()
-val lastBuildFile = rootProject.file("last_build.json")
-val commitFromFile =
-    if (commitFromScript.isEmpty() && lastBuildFile.exists()) {
-        Regex("\"commit\"\\s*:\\s*\"([0-9a-fA-F]{7,40})\"")
-            .find(lastBuildFile.readText())
-            ?.groupValues
-            ?.get(1)
-            ?.lowercase()
-            .orEmpty()
-    } else {
-        ""
-    }
-val buildCommit = commitFromScript.ifEmpty { commitFromFile }
-
-if (buildCommit.isNotEmpty()) {
-    // flutter 3.50 起把每条 --dart-define 各自编成 base64、再用逗号连成一串；更早的
-    // 版本把整份 JSON 数组编成一个 base64。两种都先解开，再按逗号分隔的写法写回，
-    // 因为 Dart 侧按逗号拆分后逐条解码，写回整份 base64 会被当成一条定义。
-    val raw = providers.gradleProperty("dart-defines").orNull?.takeIf { it.isNotEmpty() }
-    val decoded =
-        raw?.split(',')
-            ?.map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
-            .orEmpty()
-    val existing =
-        if (decoded.size == 1 && decoded.first().trimStart().startsWith("[")) {
-            (groovy.json.JsonSlurper().parseText(decoded.first()) as List<*>)
-                .map { entry -> entry.toString() }
+// 只留最新一份。直接跑 gradlew、Android Studio 或 flutter run 时没有人传这个定义，这里按
+// 下面的顺序补上，并进 flutter 编好的数组：
+//   1. 已经传进来的值：脚本与 CI 的 ZHIXIN_COMMIT，或者本机临时覆盖的 -Pzhixin.commit；
+//   2. 现场用 git 读 HEAD 与工作区状态，不读上一次构建写下的文件：那份文件是本机缓存，
+//      HEAD 变了它不会跟着变，按它打出的包会标成旧提交。
+// 工作区有未提交改动时同时写 ZHIXIN_COMMIT_DIRTY=true，Dart 侧在版本串后加 -dirty。
+fun Project.git(vararg args: String): String? {
+    val directory = projectDir
+    return runCatching {
+        val output =
+            providers.exec {
+                workingDir = directory
+                commandLine("git", *args)
+                isIgnoreExitValue = true
+            }
+        if (output.result.get().exitValue == 0) {
+            output.standardOutput.asText.get().trim()
         } else {
-            decoded
+            null
         }
+    }.getOrNull()
+}
+
+// flutter 3.50 起把每条 --dart-define 各自编成 base64、再用逗号连成一串；更早的
+// 版本把整份 JSON 数组编成一个 base64。两种都先解开，再按逗号分隔的写法写回，
+// 因为 Dart 侧按逗号拆分后逐条解码，写回整份 base64 会被当成一条定义。
+val declaredDefines =
+    providers.gradleProperty("dart-defines").orNull
+        ?.takeIf { it.isNotEmpty() }
+        ?.split(',')
+        ?.map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+        .orEmpty()
+val existingDefines =
+    if (declaredDefines.size == 1 && declaredDefines.first().trimStart().startsWith("[")) {
+        (groovy.json.JsonSlurper().parseText(declaredDefines.first()) as List<*>)
+            .map { entry -> entry.toString() }
+    } else {
+        declaredDefines
+    }
+
+fun declaredValue(key: String): String? =
+    existingDefines.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')?.trim()
+
+val explicitCommit = declaredValue("ZHIXIN_COMMIT")?.takeIf { it.isNotEmpty() }
+val explicitDirty = declaredValue("ZHIXIN_COMMIT_DIRTY")?.let { it.equals("true", ignoreCase = true) }
+val commitFromScript = providers.gradleProperty("zhixin.commit").orNull?.trim().orEmpty()
+
+// 机器上没有 git、或者源码不是从仓库检出时读不到，编号留空，不拿别的值顶替。
+val headCommit by lazy { project.git("rev-parse", "--short=7", "HEAD")?.takeIf { it.isNotEmpty() } }
+val worktreeDirty by lazy {
+    // 只看 app/ 下已跟踪文件的改动：临时脚本、构建产物与生成的文件不算，服务器目录
+    // 的改动也不影响这一份安装包，不算进来免得每次都标成 -dirty。
+    project.git("status", "--porcelain", "--untracked-files=no", "--", "..")?.isNotEmpty()
+}
+
+val buildCommit =
+    commitFromScript
+        .ifEmpty { explicitCommit ?: headCommit ?: "" }
+        .takeIf { Regex("[0-9a-fA-F]{7,40}").matches(it) }
+        .orEmpty()
+val buildDirty = explicitDirty ?: worktreeDirty ?: false
+
+if (buildCommit.isNotEmpty() && (buildCommit != explicitCommit || buildDirty != (explicitDirty ?: false))) {
     val merged =
-        existing.filterNot { it.startsWith("ZHIXIN_COMMIT=") } + "ZHIXIN_COMMIT=$buildCommit"
+        existingDefines.filterNot {
+            it.startsWith("ZHIXIN_COMMIT=") || it.startsWith("ZHIXIN_COMMIT_DIRTY=")
+        } +
+            listOfNotNull(
+                "ZHIXIN_COMMIT=$buildCommit",
+                if (buildDirty) "ZHIXIN_COMMIT_DIRTY=true" else null,
+            )
     project.ext.set(
         "dart-defines",
         merged.joinToString(",") {
             Base64.getEncoder().encodeToString(it.toByteArray(Charsets.UTF_8))
         },
     )
-    logger.lifecycle("调试包提交编号：$buildCommit")
+    logger.lifecycle(
+        "调试包提交编号：$buildCommit" + if (buildDirty) "（工作区有未提交改动）" else "",
+    )
 }
 
 android {

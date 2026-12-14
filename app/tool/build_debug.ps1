@@ -6,11 +6,13 @@
 .DESCRIPTION
 构建产物整理到仓库根目录的 build/debug/，每次构建前清掉，目录里只剩这一次的
 安装包、哈希与说明，装到手机上时不会拿错包。版本串读 pubspec.yaml 的 version，
-按 debug 构建的打法加 -dev，再接上 HEAD 提交的前 7 位，例如 0.2.0-dev+3。
+按 debug 构建的打法加 -dev，再接上 HEAD 提交的前 7 位，例如 0.5.0-dev+393ff0f；
+app/ 下还有未提交改动时再加 -dirty，表示这一版不是任何一个提交的内容。
 
-构建时把提交编号与产物路径写进 app/android/last_build.json，脚本异常退出之后
-`android/gradlew assembleDebug` 与 Android Studio 再构建也带同一个编号；下一次
-由本脚本构建、提交变了或者提交编号无法解析时删掉它。
+构建时把提交编号、工作区状态与产物路径写进 app/android/last_build.json，供人
+查看。编号本身由本脚本和 Gradle 各自从 git 现读：直接跑 `android/gradlew
+assembleDebug`、Android Studio 或 `flutter run` 时取当前 HEAD，不读上一次构建
+留下的旧编号。
 
 服务地址：本机模拟器要用 http://10.0.2.2:8080 连本机的服务器，开发包默认连的
 是线上实例，所以目标里有模拟器时自动带上。用 -ServerUrl 指定线上实例或局域网
@@ -99,14 +101,14 @@ function Get-CurrentCommit {
   return "$commit".Trim()
 }
 
-# 上一次留下的构建信息：只在本脚本异常退出、Gradle 直接接手时有用。
-function Read-LastBuild {
-  if (-not (Test-Path $lastBuildFile)) { return $null }
-  try {
-    return Get-Content -Raw -Path $lastBuildFile | ConvertFrom-Json
-  } catch {
-    return $null
-  }
+# app/ 下已跟踪文件的未提交改动：未跟踪的临时文件与构建产物不算，服务器目录的
+# 改动也不影响这一份安装包。构建脚本和 Gradle 用同一套判据，两边的标签才一致。
+function Test-WorktreeDirty {
+  $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if (-not $git) { return $false }
+  $output = @(& $git.Source -C $rootDir status --porcelain --untracked-files=no -- app 2>$null)
+  return $LASTEXITCODE -eq 0 -and $output.Count -gt 0
 }
 
 $flutter = Resolve-Flutter
@@ -116,19 +118,17 @@ $versionFull = (Get-Content (Join-Path $appDir 'pubspec.yaml') |
   Select-Object -First 1) -replace '^version:\s*', ''
 if (-not $versionFull) { throw 'pubspec.yaml 里没有 version 一行。' }
 $versionBase = ($versionFull -split '\+', 2)[0]
-$versionLabel = if ($commit) { "$versionBase-dev+$commit" } else { "$versionBase-dev" }
+$dirty = if ($commit) { Test-WorktreeDirty } else { $false }
+$versionLabel = if ($commit) {
+  "$versionBase-dev+$commit$(if ($dirty) { '-dirty' } else { '' })"
+} else {
+  "$versionBase-dev"
+}
 
 if (-not $NoServerUrl -and -not $ServerUrl -and
   ($TargetPlatform -contains 'android-x64' -or $TargetPlatform -contains 'android-x86')) {
   $ServerUrl = 'http://10.0.2.2:8080'
   Write-Host '目标里有模拟器：开发包连本机的服务器 http://10.0.2.2:8080，登录账户记在模拟器里。'
-}
-
-# 上一次的信息指向哪一份包：Gradle 只从这份文件读提交编号，内容坏掉时删掉，
-# 免得下一次构建读到半截 JSON。
-$lastBuild = Read-LastBuild
-if (-not $lastBuild) {
-  Remove-Item -LiteralPath $lastBuildFile -Force -ErrorAction SilentlyContinue
 }
 
 # 只留最新的一份：先清目录，构建失败时也不留着旧包冒充这一版。
@@ -138,9 +138,11 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $defines = @('--debug')
 foreach ($platform in $TargetPlatform) { $defines += @('--target-platform', $platform) }
 # 提交编号走 --dart-define：flutter 把它和其他 --dart-define 一起交给 Gradle，服务地址
-# 同时给的时候不会互相顶掉。同一串也写进 last_build.json，脚本异常退出之后直接跑
-# gradlew 或 Android Studio 仍能补上这个编号。
-if ($commit) { $defines += "--dart-define=ZHIXIN_COMMIT=$commit" }
+# 同时给的时候不会互相顶掉。工作区状态一并传过去，界面上的版本串才和这里一致。
+if ($commit) {
+  $defines += "--dart-define=ZHIXIN_COMMIT=$commit"
+  $defines += "--dart-define=ZHIXIN_COMMIT_DIRTY=$($dirty.ToString().ToLowerInvariant())"
+}
 if ($ServerUrl) {
   # http 地址只在显式开启明文联调的构建里可用，与 ServerClient 的判断一致。
   $defines += "--dart-define=ZHIXIN_SERVER_URL=$($ServerUrl.TrimEnd('/'))"
@@ -148,11 +150,12 @@ if ($ServerUrl) {
 }
 
 Write-Host "构建调试包 $versionLabel（$($TargetPlatform -join '、')）……"
+# 构建之前就把这一版的信息写下来，成功之后再补哈希与结束时间；这份文件供人查看
+# 上一次构建用的是哪个提交，Gradle 不读它，直接构建时自己从 git 取 HEAD。
 $startedAt = Get-Date
-# 构建之前就把这一版的信息写下来：Gradle 从这里读提交编号写进 Dart 侧，之后直接跑
-# gradlew 或 Android Studio 也沿用，直到下一次由本脚本构建。
 $lastBuild = @{
   commit = $commit
+  dirty = $dirty
   server_url = $ServerUrl
   target_platform = ($TargetPlatform -join ',')
   apk_path = (Join-Path $outputDir "zhixin-debug-$versionLabel.apk")
@@ -191,7 +194,7 @@ $summary = @"
 | 项 | 值 |
 |---|---|
 | 版本 | $versionLabel |
-| 提交 | $commit |
+| 提交 | $commit$(if ($dirty) { '（工作区有未提交改动）' } else { '' }) |
 | 服务地址 | $(if ($ServerUrl) { $ServerUrl } else { '线上实例（默认）' }) |
 | 目标 | $($TargetPlatform -join '、') |
 | 大小 | $([math]::Round((Get-Item $apkPath).Length / 1MB, 1)) MB |
@@ -203,7 +206,7 @@ $summary = @"
 Set-Content -LiteralPath (Join-Path $outputDir 'build.md') -Value $summary -Encoding utf8NoBOM
 
 Write-Host "调试包：$apkPath"
-Write-Host "版本 $versionLabel，提交 $commit，SHA-256 $sha256"
+Write-Host "版本 $versionLabel，提交 $commit$(if ($dirty) { '（工作区有未提交改动）' } else { '' })，SHA-256 $sha256"
 
 if (-not $Install) { return }
 
