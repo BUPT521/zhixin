@@ -259,10 +259,16 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  _copied ? FLucideIcons.check : FLucideIcons.copy,
-                  size: 14,
-                  color: _copied ? colors.primary : colors.onSurfaceVariant,
+                AnimatedSwitcher(
+                  duration: context.motionOf(theme.motion.fast),
+                  transitionBuilder: (child, animation) =>
+                      ScaleTransition(scale: animation, child: child),
+                  child: Icon(
+                    _copied ? FLucideIcons.check : FLucideIcons.copy,
+                    key: ValueKey(_copied),
+                    size: 14,
+                    color: _copied ? colors.primary : colors.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(width: 4),
                 Text(
@@ -553,6 +559,8 @@ class _UserBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final side = BorderSide(color: theme.colors.outlineVariant, width: 0.7);
+    final tinted = isUser && !MediaQuery.highContrastOf(context);
+    final fill = isUser ? theme.colors.primaryContainer : theme.colors.card;
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -568,7 +576,20 @@ class _UserBubble extends StatelessWidget {
               0.80,
         ),
         decoration: ShapeDecoration(
-          color: isUser ? theme.colors.primaryContainer : theme.colors.card,
+          color: tinted ? null : fill,
+          gradient: tinted
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    fill,
+                    Color.alphaBlend(
+                      theme.colors.primary.withValues(alpha: 0.08),
+                      fill,
+                    ),
+                  ],
+                )
+              : null,
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadiusDirectional.only(
               topStart: theme.radius.feature.topLeft,

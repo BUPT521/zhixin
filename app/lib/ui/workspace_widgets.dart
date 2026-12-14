@@ -1371,13 +1371,15 @@ class GroupMenuRow extends StatelessWidget with forui.FTileMixin {
 class EmptyState extends StatelessWidget {
   const EmptyState({
     super.key,
-    required this.icon,
+    this.icon,
+    this.illustration,
     required this.title,
     required this.description,
     this.action,
-  });
+  }) : assert((icon == null) != (illustration == null));
 
-  final IconData icon;
+  final IconData? icon;
+  final Widget? illustration;
   final String title;
   final String description;
   final Widget? action;
@@ -1393,7 +1395,8 @@ class EmptyState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 28, color: theme.colors.onSurfaceVariant),
+          illustration ??
+              Icon(icon, size: 28, color: theme.colors.onSurfaceVariant),
           SizedBox(height: theme.space.md),
           Text(
             title,

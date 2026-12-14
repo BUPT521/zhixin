@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/companion_badge.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
 import 'package:zhixin/ui/now_page.dart';
@@ -18,6 +19,7 @@ void main() {
 
   testWidgets('顶栏两枚入口与人格介绍分别打开新讨论、搜索与人格页', (tester) async {
     await openApp(tester);
+    await preview(tester, 'now-welcome');
     // 输入框里先写一句：左上“新建”把它带进讨论，没有发送就退回时草稿还在。
     await tester.enterText(editableFields().first, '顶栏草稿');
     tester.testTextInput.hide();
@@ -27,6 +29,7 @@ void main() {
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(find.text('顶栏草稿'), findsWidgets);
+    await preview(tester, 'discussion-welcome');
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
@@ -125,7 +128,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('高对比度下不画点阵背景', (tester) async {
+  testWidgets('移除动画时首页和新讨论直接显示静止的幼苗', (tester) async {
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(
+      tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+    );
+    await openApp(tester);
+
+    void expectStaticBadge() {
+      final badge = find.byType(CompanionBadge);
+      expect(
+        find.descendant(of: badge, matching: find.byType(ZhixinMark)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: badge,
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+        findsNothing,
+      );
+    }
+
+    expectStaticBadge();
+    await tester.tap(find.byKey(const ValueKey('now-new-discussion')));
+    await settle(tester);
+    expect(find.text('从一个问题开始'), findsOneWidget);
+    await preview(tester, 'discussion-empty');
+    expectStaticBadge();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('高对比度下不画点阵背景和头像光环', (tester) async {
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(highContrast: true);
     addTearDown(
@@ -139,6 +174,11 @@ void main() {
     );
     expect(find.byType(DotPaperBackground), findsOneWidget);
     expect(dots(), findsNothing);
+    Finder rings() => find.descendant(
+      of: find.byType(CompanionBadge),
+      matching: find.byType(TweenAnimationBuilder<double>),
+    );
+    expect(rings(), findsNothing);
     // 玻璃退回实色：顶栏两枚入口在“高对比度”下不采样背景。
     expect(
       find.descendant(
@@ -152,6 +192,7 @@ void main() {
         const FakeAccessibilityFeatures();
     await tester.pump();
     expect(dots(), findsOneWidget);
+    expect(rings(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

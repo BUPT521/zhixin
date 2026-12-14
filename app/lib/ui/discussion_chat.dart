@@ -16,6 +16,7 @@ import '../domain/rules/notices.dart';
 import 'answer_notice.dart';
 import 'buddy_flows.dart';
 import 'buddy_timeline.dart';
+import 'companion_badge.dart';
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'discussion_header.dart';
@@ -654,10 +655,31 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   Widget? get emptyState => Center(
-    child: EmptyState(
-      icon: FLucideIcons.messageCircle,
-      title: '从一个问题开始',
-      description: _state.widget.emptyHint,
+    child: SingleChildScrollView(
+      child: EmptyState(
+        illustration: Builder(
+          builder: (context) {
+            final colors = context.zhixin.colors;
+            return Padding(
+              padding: const EdgeInsets.all(8),
+              child: CompanionBadge(
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child: ZhixinMark(size: 30, ink: colors.onPrimaryContainer),
+                ),
+              ),
+            );
+          },
+        ),
+        title: '从一个问题开始',
+        description: _state.widget.emptyHint,
+      ),
     ),
   );
 

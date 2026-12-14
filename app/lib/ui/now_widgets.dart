@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import 'companion_badge.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_glass.dart';
@@ -12,7 +13,14 @@ import 'zhixin_glass.dart';
 /// [ZhixinRadius.feature]，读起来是一段话而不是一张表；卡片宽度铺满版心，不做
 /// 右侧留空的聊天气泡形状。深色下靠卡片与纯黑画布的明度差分开。
 class NowBubble extends StatelessWidget {
-  const NowBubble({super.key, required this.child, this.padding});
+  const NowBubble({
+    super.key,
+    required this.child,
+    this.padding,
+    this.highlight = false,
+  });
+
+  final bool highlight;
 
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -21,9 +29,23 @@ class NowBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final light = context.isLight;
+    final tinted = highlight && !MediaQuery.highContrastOf(context);
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: theme.colors.card,
+        color: tinted ? null : theme.colors.card,
+        gradient: tinted
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(
+                    theme.colors.primary.withValues(alpha: light ? 0.12 : 0.18),
+                    theme.colors.card,
+                  ),
+                  theme.colors.card,
+                ],
+              )
+            : null,
         shape: RoundedSuperellipseBorder(borderRadius: theme.radius.feature),
         // 投影只把卡片从页面底色上托起一档；深色下不画，靠卡片明度与黑色底分开。
         shadows: light
@@ -478,9 +500,7 @@ class NowPendingTile extends StatelessWidget {
 
 /// 首页顶栏：左边新建、右边搜索，两枚入口都是 44 见的圆形液态玻璃按钮。
 ///
-/// 顶栏这一行是 44 高、上边距 8：44 的入口中心落在状态栏下方 30 处，与下面 56
-/// 见方的人格头像同一条中线。两枚入口因此不再各占一个角，而是和头像并成一排，
-/// 首页第一眼看到的是人，两侧是可以立刻做的事。
+/// 顶栏的两枚入口与人格头像共用一条水平中线，头像上方留出光环的位置。
 class NowHeader extends StatelessWidget {
   const NowHeader({super.key, required this.onNew, required this.onSearch});
 
@@ -491,7 +511,9 @@ class NowHeader extends StatelessWidget {
   static const double actionSize = 44;
 
   /// 顶栏上边距：与首页内容的顶部留白一起决定两枚入口和头像的中心线。
-  static const double topPadding = 8;
+  static const double avatarTop = 8;
+  static const double avatarSize = 56;
+  static const double topPadding = avatarTop + (avatarSize - actionSize) / 2;
 
   @override
   Widget build(BuildContext context) {
@@ -626,8 +648,8 @@ class NowPersonaIntro extends StatelessWidget {
     final light = context.isLight;
     final avatar = Container(
       key: const ValueKey('now-persona-avatar'),
-      width: 56,
-      height: 56,
+      width: NowHeader.avatarSize,
+      height: NowHeader.avatarSize,
       padding: const EdgeInsets.all(3),
       decoration: ShapeDecoration(
         color: colors.card,
@@ -669,7 +691,7 @@ class NowPersonaIntro extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            avatar,
+            CompanionBadge(child: avatar),
             SizedBox(height: theme.space.xs),
             DecoratedBox(
               decoration: ShapeDecoration(

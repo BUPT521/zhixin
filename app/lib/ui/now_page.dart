@@ -380,6 +380,15 @@ class _NowPageState extends State<NowPage>
         ? home!.activity
         : (_lastActivity ?? home?.activity);
     final greeting = nowGreeting(home, now, failed: failed);
+    final greetingText = Text(
+      greeting,
+      key: ValueKey(greeting),
+      textAlign: TextAlign.center,
+      style: theme.text.bodyLarge.copyWith(
+        fontWeight: FontWeight.w500,
+        height: 1.55,
+      ),
+    );
 
     final children = <Widget>[
       // 头像与名字先于问候出现，首页读起来是搭子先开口；名字点开人格页。
@@ -402,16 +411,20 @@ class _NowPageState extends State<NowPage>
       ),
       NowBubble(
         key: const ValueKey('now-greeting'),
-        child: AnimatedSwitcher(
-          // 首读回来时第二句才拼得出来：整句淡入，不逐字打出来。
-          duration: context.motionOf(const ZhixinMotion().standard),
-          switchInCurve: const ZhixinMotion().enter,
-          child: Text(
-            greeting,
-            key: ValueKey(greeting),
-            style: theme.text.bodyLarge,
-          ),
-        ),
+        highlight: true,
+        child: context.reduceMotion
+            ? greetingText
+            : AnimatedSize(
+                alignment: Alignment.topCenter,
+                duration: theme.motion.standard,
+                curve: theme.motion.move,
+                child: AnimatedSwitcher(
+                  // 首读回来时第二句才拼得出来：整句淡入，不逐字打出来。
+                  duration: theme.motion.standard,
+                  switchInCurve: theme.motion.enter,
+                  child: greetingText,
+                ),
+              ),
       ),
     ];
 
@@ -460,10 +473,10 @@ class _NowPageState extends State<NowPage>
           builder: (context, composerHeight, child) => SliverPadding(
             // 底部让出底栏与悬浮输入条的高度；左右留白统一取版心，气泡卡与
             // 顶栏、输入条的边界对齐。顶部不从顶栏下方起算：头像要压进顶栏
-            // 这一带，比左右两枚按钮高出一截，所以只让出状态栏与 2 的缝。
+            // 这一带，头像上方留出光环的位置，中心与两侧按钮对齐。
             padding: theme.space.scrollInsets(
               context,
-              top: MediaQuery.viewPaddingOf(context).top + 2,
+              top: MediaQuery.viewPaddingOf(context).top + NowHeader.avatarTop,
               bottom: theme.space.page + composerHeight,
               includeTop: false,
               includeBottom: true,
