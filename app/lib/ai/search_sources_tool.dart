@@ -10,12 +10,8 @@ import '../domain/rules/text.dart';
 
 const searchSourcesTool = 'search_sources';
 
-/// 首轮证据不足时才开放补搜：既没有检索摘录，也没有其他材料页可读。
 bool canSearchSources(BuddyContext context) =>
-    context.sourceSearch != null &&
-    context.mode != BuddyMode.plan &&
-    context.evidence.isEmpty &&
-    context.additionalMaterialHits.isEmpty;
+    context.sourceSearch != null && context.mode != BuddyMode.plan;
 
 AgentTool searchSourcesReader(
   SourceSearch search, {
@@ -39,7 +35,6 @@ AgentTool searchSourcesReader(
           'query': {
             'type': 'string',
             'minLength': 1,
-            'maxLength': 200,
             'description': PromptText.instance['tool.search_sources.query'],
           },
         },
@@ -59,7 +54,6 @@ class _SourceReader {
     required this.pages,
   });
 
-  static const int maxCalls = 2;
   static const int maxResults = 5;
   static const int excerptLength = 200;
 
@@ -69,25 +63,17 @@ class _SourceReader {
 
   /// 补搜到的材料页加进本轮可补读的页，模型可以继续用材料读取工具分段读原文。
   final Map<(String, int), MaterialHit> pages;
-  var _calls = 0;
 
   Future<AgentToolResult> read(String query) async {
     if (query.isEmpty) {
       return const AgentToolResult.invalid('query 不能为空');
     }
-    if (_calls >= maxCalls) {
-      return const AgentToolResult.error(
-        'search_limit',
-        '本轮补搜已经达到两次上限，请根据已有内容回答',
-      );
-    }
     if (budget.exhausted) {
       return const AgentToolResult.error('read_limit', '本轮材料读取已达上限，请根据已有内容回答');
     }
-    _calls++;
     final hits = await search(query, maxResults);
     if (hits.isEmpty) {
-      return const AgentToolResult.unchanged('没有找到更多记录，请根据已有内容回答');
+      return const AgentToolResult.unchanged('没有找到匹配的记录');
     }
     final results = <Map<String, Object?>>[];
     for (final hit in hits.take(maxResults)) {
@@ -129,11 +115,7 @@ class _SourceReader {
     if (results.isEmpty) {
       return const AgentToolResult.error('read_limit', '本轮材料读取已达上限，请根据已有内容回答');
     }
-    return AgentToolResult({
-      'query': query,
-      'calls_left': maxCalls - _calls,
-      'results': results,
-    });
+    return AgentToolResult({'query': query, 'results': results});
   }
 
   static String _excerpt(String text) {

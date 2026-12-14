@@ -21,9 +21,8 @@ const String deleteMemoryTool = 'delete_memory';
 /// 模型按需读记忆；本轮没有进入提示词的条目靠它找到。
 const String searchMemoryTool = 'search_memory';
 
-/// 主动搜索记忆一轮能读的字数与调用次数；两个数都是初值，按内测数据调。
+/// 本轮主动读取记忆的字数预算。
 const int memoryReadBudgetChars = 4000;
-const int memorySearchMaxCalls = 3;
 
 /// 普通问答可以提交的下一步建议。
 const String proposeNextStepsTool = 'propose_next_steps';
@@ -106,9 +105,7 @@ class BuddyTurnTools {
   /// 记忆编号到本轮短编号（`m1` 这类）；提示词里的编号与工具参数共用一份。
   final _memoryCodes = <String, String>{};
 
-  /// 本轮主动搜索记忆的读取预算与调用次数上限。
   final _memoryReadBudget = AgentReadBudget(memoryReadBudgetChars);
-  var _memorySearches = 0;
 
   /// 把一条记忆记为“本轮看过”，并给它一个短编号；已经看过的不重复编号。
   Memory _remember(Memory memory) {
@@ -300,21 +297,14 @@ class BuddyTurnTools {
       if (query.isEmpty) {
         return const AgentToolResult.invalid('query 与 memory_id 至少给一个');
       }
-      if (_memorySearches >= memorySearchMaxCalls) {
-        return const AgentToolResult.error(
-          'search_limit',
-          '本轮主动搜索记忆已经达到上限，请根据已有内容回答',
-        );
-      }
       if (_memoryReadBudget.exhausted) return _readLimit;
-      _memorySearches++;
       final search = _context.memorySearch;
       if (search == null) {
         return const AgentToolResult.unchanged('本轮没有可读的记忆，请根据已有内容回答');
       }
       final found = await search(query, 5);
       if (found.isEmpty) {
-        return const AgentToolResult.unchanged('没有找到相关的记忆，请根据已有内容回答');
+        return const AgentToolResult.unchanged('没有找到相关的记忆');
       }
       final results = <Map<String, Object?>>[];
       var cut = false;

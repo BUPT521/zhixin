@@ -96,31 +96,19 @@ void main() {
     expect(reply.providedSources.first.sourceVersion, isNotNull);
   });
 
-  test('每轮最多两次补搜，超出后不再查询', () async {
-    var calls = 0;
+  test('首轮命中后仍能多次补搜，长查询完整交给检索服务', () async {
+    final queries = <String>[];
     final tools = BuddyTurnTools(
       _context((query, limit) async {
-        calls++;
-        return [_page(1, '条件概率定义。')];
-      }),
+        queries.add(query);
+        return [_page(queries.length + 1, query)];
+      }, evidence: [_page(1, '定义')]),
     );
-    await _run(tools, '第一次', id: 'a');
-    await _run(tools, '第二次', id: 'b');
-    final budget = LlmRequestBudget(timeout: const Duration(seconds: 5));
-    final prepared = tools.registry.prepare([
-      LlmToolCall(
-        id: 'c',
-        name: searchSourcesTool,
-        arguments: '{"query":"第三次"}',
-      ),
-    ], budget);
-    final batch = await tools.registry.execute(
-      prepared,
-      budget,
-      extraResultTokens: 0,
-    );
-    expect(calls, 2);
-    expect(batch.outcomes.single.result.errorCode, 'search_limit');
+    final terms = ['定义', '推导', '例题' * 120];
+    for (final term in terms) {
+      expect(await _run(tools, term), hasLength(1));
+    }
+    expect(queries, terms);
   });
 
   test('补搜与材料读取共用四万八千字的读取预算', () async {
@@ -201,19 +189,18 @@ void main() {
     expect(reply.providedSources.single.materialTitle, '概率论讲义');
   });
 
-  test('首轮已有摘录或材料页时不开放补搜', () {
+  test('补搜取决于检索服务是否可用', () {
     final hit = _page(1, '条件概率的定义。');
     expect(
-      BuddyTurnTools(_context((q, l) async => [hit])).registry.schemas
-          .map((tool) => tool.name),
-      contains(searchSourcesTool),
+      BuddyTurnTools(_context(null)).registry.schemas.map((tool) => tool.name),
+      isNot(contains(searchSourcesTool)),
     );
     expect(
       BuddyTurnTools(_context((q, l) async => [hit], evidence: [hit]))
           .registry
           .schemas
           .map((tool) => tool.name),
-      isNot(contains(searchSourcesTool)),
+      contains(searchSourcesTool),
     );
     expect(
       BuddyTurnTools(
@@ -229,7 +216,7 @@ void main() {
           ],
         ),
       ).registry.schemas.map((tool) => tool.name),
-      isNot(contains(searchSourcesTool)),
+      contains(searchSourcesTool),
     );
   });
 }

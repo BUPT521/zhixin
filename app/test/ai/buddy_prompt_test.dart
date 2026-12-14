@@ -634,6 +634,24 @@ void main() {
     expect(second.memories.single.content, '喜欢先看例子');
   });
 
+  test('读取预算充足时可以继续搜索不同记忆', () async {
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        memorySearch: (query, limit) async => [
+          Memory(id: query, kind: MemoryKind.procedural, content: query),
+        ],
+      ),
+    );
+    for (final query in ['甲', '乙', '丙', '丁']) {
+      final result = await _exec(
+        tools,
+        call(searchMemoryTool, {'query': query}),
+      );
+      expect(result.madeProgress, isTrue);
+    }
+  });
+
   test('主动搜索按字数预算截断，读到的编号可以接着改', () async {
     final memories = [
       for (var index = 0; index < 5; index++)
