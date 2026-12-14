@@ -10,7 +10,7 @@
     <color name="widget_surface">#1A1A1A</color>
     <color name="widget_ink">#ECECEE</color>
     <color name="widget_primary">#1A8CFF</color>
-    <color name="widget_on_primary">#FFFFFF</color>
+    <color name="widget_on_primary">#111111</color>
 
     <!-- 深色下六个主题色的主色，与 theme_tokens.dart 的深色取值一致。 -->
     <color name="widget_primary_blue">#1A8CFF</color>

@@ -11,28 +11,36 @@ import android.graphics.drawable.Icon
 import android.widget.RemoteViews
 
 // 桌面不缓存账号、讨论编号或正文。点击后由当前空间重新查询。
-class StudyWidget : AppWidgetProvider() {
+abstract class StudyActionWidget(
+    private val layout: Int,
+    private val actions: Map<Int, String>,
+) : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val views = build(context) ?: return
+        val views = RemoteViews(context.packageName, layout)
+        for ((view, action) in actions) {
+            views.setOnClickPendingIntent(view, StudyWidget.pending(context, action))
+        }
+        WidgetTheme.apply(context, views)
         manager.updateAppWidget(ids, views)
     }
+}
 
+class CameraWidget : StudyActionWidget(
+    R.layout.camera_widget,
+    mapOf(R.id.widget_primary_action to "camera"),
+)
+
+class StudyWidget : StudyActionWidget(
+    R.layout.study_widget,
+    mapOf(
+        R.id.widget_primary_action to "resume",
+        R.id.new_discussion to "new",
+        R.id.recent_study to "recent",
+        R.id.next_study to "next",
+    ),
+) {
     companion object {
         const val PREFIX = "com.zhixin.app.study."
-
-        fun build(context: Context): RemoteViews? {
-            val views = RemoteViews(context.packageName, R.layout.study_widget)
-            for ((view, action) in mapOf(
-                R.id.resume_study to "resume",
-                R.id.new_discussion to "new",
-                R.id.recent_study to "recent",
-                R.id.next_study to "next",
-            )) {
-                views.setOnClickPendingIntent(view, pending(context, action))
-            }
-            WidgetTheme.apply(context, views)
-            return views
-        }
 
         private fun intent(context: Context, action: String) =
             Intent(context, MainActivity::class.java).setAction(PREFIX + action)

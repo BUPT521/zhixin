@@ -1,6 +1,6 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/study_widget"
-    android:previewLayout="@layout/study_widget_preview"
+    android:previewLayout="@layout/study_widget"
     android:previewImage="@drawable/study_widget_preview"
     android:description="@string/study_widget_description"
     android:minWidth="250dp" android:minHeight="110dp"
