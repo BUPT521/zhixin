@@ -85,7 +85,9 @@ class ZhixinGlass {
 
   /// 模态卡片背后的模糊雾度：长按快捷菜单的整屏遮罩与对话框卡片共用这一档。
   ///
-  /// 遮罩模糊背景正文，进出场动画复用同一个滤镜实例。
+  /// 卡片上压着 0.72 到 0.86 的卡片色纱，模糊只用于把背后的正文推开一层，不必
+  /// 糊成一块色板；参考实现把遮罩放大到 16，实机看上去偏重，这里收到 12。改小了
+  /// 也不会省下采样成本，滤镜本身仍是一个静态实例，不随进出场动画逐帧新建。
   static const double modalBackdropSigma = 12;
 
   /// 模态卡片背后的模糊滤镜；遮罩与对话框卡片共用同一个实例。
@@ -270,7 +272,8 @@ class ZhixinGlass {
 
   /// 面板层与遮罩层的滤镜：只模糊。
   ///
-  /// 面板底面只透出少量背景色，无需再对整块背景应用颜色矩阵。
+  /// 面板底面上已经压了一层 0.72 到 0.86 的卡片色纱，面层换算只能透出剩下的一到三成，
+  /// 再付一次全块颜色矩阵没有收益；遮罩底同理，它下面本来就是全屏内容。
   static ImageFilter blurFor({double shortSide = 94}) {
     final bucket = (frostFor(shortSide) * 2).round();
     return _blurFilters[bucket] ??= ImageFilter.blur(
@@ -322,16 +325,21 @@ class ZhixinGlass {
 
   /// 置于深色模态遮罩之上的磨砂渐变底面（用于底部弹窗与快捷菜单卡片），保证文本对比度。
   ///
-  /// 深浅外观都只透出 2% 到 4% 的背景色，避免面板底色接近输入框的填充色。
-  static LinearGradient frostedGradient({required Color cardColor}) =>
-      LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          cardColor.withValues(alpha: 0.98),
-          cardColor.withValues(alpha: 0.96),
-        ],
-      );
+  /// 上缘到下缘的不透明度浅色 0.86／0.78、深色 0.80／0.72：背后滚动的正文透上来两成
+  /// 上下，面板在模糊背景上仍是一层读得清文字的色纱，边框交给描边与切面。
+  static LinearGradient frostedGradient({
+    required Color cardColor,
+    required bool light,
+  }) => LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: light
+        ? [cardColor.withValues(alpha: 0.86), cardColor.withValues(alpha: 0.78)]
+        : [
+            cardColor.withValues(alpha: 0.80),
+            cardColor.withValues(alpha: 0.72),
+          ],
+  );
 
   /// 模态卡片共用的磨砂底面：长按快捷菜单与对话框都取这一份。
   ///
@@ -384,7 +392,7 @@ class ZhixinGlass {
       return BoxDecoration(color: cardColor, border: topBorder);
     }
     return BoxDecoration(
-      gradient: frostedGradient(cardColor: cardColor),
+      gradient: frostedGradient(cardColor: cardColor, light: light),
       border: topBorder,
     );
   }
@@ -521,8 +529,10 @@ class ZhixinGlass {
     canvas.drawRect(
       unitRect,
       Paint()
-        ..shader = frostedGradient(cardColor: const Color(0xFFFFFFFF))
-            .createShader(unitRect),
+        ..shader = frostedGradient(
+          cardColor: const Color(0xFFFFFFFF),
+          light: true,
+        ).createShader(unitRect),
     );
     canvas.restore();
     canvas.saveLayer(unitRect, Paint()..imageFilter = modalBackdropFilter);
@@ -1504,7 +1514,7 @@ class ZhixinGlassDecoration extends Decoration {
   final bool subtleShadow;
   final bool frosted;
 
-  /// 卡片色纱的实底不透明度，默认 0.80；低于 0.7 时底色
+  /// 卡片色纱的实底不透明度，默认 0.80，与磨砂底面的上缘同一档；低于 0.7 时底色
   /// 会明显透上来，内阴影按控制层的写法补回，免得面板的顶缘变成一条平白边。
   final double solidity;
 
@@ -1623,8 +1633,10 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
         rect,
         Paint()
           ..shader = decoration.frosted
-              ? ZhixinGlass.frostedGradient(cardColor: decoration.cardColor)
-                    .createShader(rect)
+              ? ZhixinGlass.frostedGradient(
+                  cardColor: decoration.cardColor,
+                  light: decoration.light,
+                ).createShader(rect)
               : LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,

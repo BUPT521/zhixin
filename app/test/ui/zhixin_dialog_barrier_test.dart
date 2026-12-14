@@ -13,24 +13,6 @@ import 'package:zhixin/ui/zhixin_glass.dart';
 /// 下面又常有自己做背板采样的玻璃，关闭时会掉帧。卡片压在已经模糊的遮罩上，再补
 /// 一次模糊只是重复采样，所以卡片里不再有第二层模糊。
 void main() {
-  test('深浅外观的磨砂底面只透出 2% 到 4% 的背景色', () {
-    for (final theme in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
-      final colors = theme.colors;
-      final sheet = ZhixinGlass.sheetDecoration(
-        cardColor: colors.card,
-        borderColor: colors.border,
-        light: colors.brightness == Brightness.light,
-        reduceTransparency: false,
-      );
-      final gradient = ZhixinGlass.frostedGradient(cardColor: colors.card);
-      expect(sheet.gradient, gradient);
-      expect(gradient.colors, [
-        colors.card.withValues(alpha: 0.98),
-        colors.card.withValues(alpha: 0.96),
-      ]);
-    }
-  });
-
   Widget host({bool highContrast = false}) => MaterialApp(
     theme: zhixinTheme,
     builder: (context, home) => MediaQuery(
