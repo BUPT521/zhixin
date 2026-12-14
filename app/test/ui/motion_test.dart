@@ -1101,6 +1101,34 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('选中态的底色常驻，按下与选中只画同一层', (tester) async {
+    const tintColor = Color(0x221A6BFF);
+    await tester.pumpWidget(
+      _host(
+        const PressFeedback.tint(
+          color: tintColor,
+          selected: true,
+          child: SizedBox(width: 48, height: 48),
+        ),
+      ),
+    );
+    Color? tint() =>
+        (tester
+                    .widget<AnimatedContainer>(find.byType(AnimatedContainer))
+                    .decoration
+                as BoxDecoration?)
+            ?.color;
+    expect(tint(), tintColor);
+
+    // 已经选中时按下不另叠一层，抬起之后仍是同一档。
+    final gesture = await tester.startGesture(const Offset(24, 24));
+    await tester.pump();
+    expect(tint(), tintColor);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tint(), tintColor);
+  });
+
   testWidgets('文字动作按下时压暗一档，抬起恢复', (tester) async {
     await tester.pumpWidget(
       _host(const PressFeedback.dim(child: Text('查看记录'))),

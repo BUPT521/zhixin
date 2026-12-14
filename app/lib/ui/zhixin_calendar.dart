@@ -606,16 +606,12 @@ class _MonthGrid extends StatelessWidget {
     final isDisabled = date.isBefore(firstDate) || date.isAfter(lastDate);
 
     final Color textColor;
-    final FontWeight fontWeight;
     if (isDisabled) {
       textColor = theme.colors.onSurfaceVariant.withValues(alpha: 0.30);
-      fontWeight = FontWeight.w400;
     } else if (isSelected || isToday) {
       textColor = theme.colors.primary;
-      fontWeight = FontWeight.w600;
     } else {
       textColor = theme.colors.onSurface;
-      fontWeight = FontWeight.w400;
     }
 
     return Semantics(
@@ -627,28 +623,26 @@ class _MonthGrid extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: isDisabled ? null : () => onDayTap(date),
         child: Center(
-          // 按下时数字下面铺一层圆底：日期格是要连点的，缩放会让整月网格跟着抖。
+          // 按下就换上选中那一层圆底：同一个颜色、同一层，松手落定时不会先从
+          // 灰色跳成主色。日期格要连点，缩放会让整月网格跟着抖。
           child: PressFeedback.tint(
             enabled: !isDisabled,
+            selected: isSelected,
             shape: BoxShape.circle,
-            color: theme.colors.pressed,
+            color: selectedFill,
             child: SizedBox(
               width: circleSize,
               height: circleSize,
-              child: DecoratedBox(
-                decoration: isSelected
-                    ? BoxDecoration(shape: BoxShape.circle, color: selectedFill)
-                    : const BoxDecoration(),
-                child: Center(
-                  child: Text(
-                    '$day',
-                    style: TextStyle(
-                      fontSize: 16,
-                      height: 1.2,
-                      fontWeight: fontWeight,
-                      color: textColor,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+              child: Center(
+                // 选中与今天只换颜色和圆底，不改字重：字重一变，系统字体会换一份
+                // 字面，数字的笔画与字宽都跟着跳。
+                child: Text(
+                  '$day',
+                  style: TextStyle(
+                    fontSize: 16,
+                    height: 1.2,
+                    color: textColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
@@ -737,7 +731,9 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
                     behavior: HitTestBehavior.opaque,
                     onTap: () => widget.onYearChanged(year),
                     child: PressFeedback.tint(
-                      color: theme.colors.pressed,
+                      // 这一层压在年份底色下面，未选中时看不见；让它与选中同色，
+                      // 换年落定时才不会从底色里透出一层灰。
+                      color: active ? Colors.transparent : widget.selectedFill,
                       borderRadius: theme.radius.control,
                       child: DecoratedBox(
                         decoration: ShapeDecoration(
@@ -752,9 +748,7 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
                           child: Text(
                             '$year年',
                             style: theme.text.labelLarge.copyWith(
-                              fontWeight: active
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
+                              fontWeight: FontWeight.w400,
                               color: active
                                   ? theme.colors.primary
                                   : theme.colors.onSurface,
@@ -821,9 +815,10 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? () => widget.onMonthSelected(month) : null,
+          // 按下先铺选中色，松手换成同一色的超椭圆，中间不经过灰色。
           child: PressFeedback.tint(
             enabled: enabled,
-            color: theme.colors.pressed,
+            color: active ? Colors.transparent : widget.selectedFill,
             borderRadius: theme.radius.control,
             child: DecoratedBox(
               decoration: active
@@ -838,7 +833,6 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
                 child: Text(
                   '$month月',
                   style: theme.text.bodyLarge.copyWith(
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                     color: textColor,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),

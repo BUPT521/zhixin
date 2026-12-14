@@ -782,11 +782,16 @@ class PressFeedback extends StatefulWidget {
        );
 
   /// 按下时在内容下面铺一层 [color]，形状由 [shape] 与 [borderRadius] 决定。
+  ///
+  /// [selected] 为真时这层底色常驻，用于选中与按下本来就用同一个圆底的控件，
+  /// 例如日历的日期格：手指落下就换上选中色，松手选中时不换层也不再叠一层，
+  /// 颜色不会在按下与选中之间跳一次。
   const PressFeedback.tint({
     Key? key,
     required Widget child,
     required Color color,
     bool enabled = true,
+    bool selected = false,
     BoxShape shape = BoxShape.rectangle,
     BorderRadius? borderRadius,
     bool suppressible = false,
@@ -795,6 +800,7 @@ class PressFeedback extends StatefulWidget {
          child: child,
          tint: color,
          enabled: enabled,
+         selected: selected,
          shape: shape,
          borderRadius: borderRadius,
          suppressible: suppressible,
@@ -819,6 +825,7 @@ class PressFeedback extends StatefulWidget {
     super.key,
     required this.child,
     this.enabled = true,
+    this.selected = false,
     this.suppressible = false,
     this.scale,
     this.tint,
@@ -831,6 +838,9 @@ class PressFeedback extends StatefulWidget {
 
   /// 为假时忽略按下，按下去不换状态。
   final bool enabled;
+
+  /// 为真时 [tint] 常驻：控件已经选中时也铺这一层，按下与选中共用同一层。
+  final bool selected;
 
   /// 为真时给子树提供 [RowHighlightScope]，行尾独立控件按下时不点亮本组件。
   final bool suppressible;
@@ -982,7 +992,7 @@ class _PressFeedbackState extends State<PressFeedback>
             ? Duration.zero
             : context.motionOf(motion.pressRelease),
         decoration: BoxDecoration(
-          color: _pressed ? widget.tint : Colors.transparent,
+          color: _pressed || widget.selected ? widget.tint : Colors.transparent,
           shape: widget.shape,
           borderRadius: widget.shape == BoxShape.rectangle
               ? widget.borderRadius

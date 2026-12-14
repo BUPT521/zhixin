@@ -233,6 +233,109 @@ void main() {
     await press.up();
     await tester.pumpAndSettle();
   });
+
+  testWidgets('选中与按下的日期格是同一个圆底，数字字重不随选中变化', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host((context) async {
+        await showZhixinDatePicker(
+          context: context,
+          initialDate: DateTime(2026, 11, 15),
+          firstDate: DateTime(2025, 1, 1),
+          lastDate: DateTime(2027, 12, 31),
+        );
+      }),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    Color? circleOf(String day) {
+      final cell = find
+          .ancestor(of: find.text(day), matching: find.byType(PressFeedback))
+          .first;
+      final container = tester.widget<AnimatedContainer>(
+        find.descendant(of: cell, matching: find.byType(AnimatedContainer)),
+      );
+      return (container.decoration as BoxDecoration?)?.color;
+    }
+
+    FontWeight? weightOf(String day) =>
+        tester.widget<Text>(find.text(day)).style?.fontWeight;
+
+    final selectedCircle = circleOf('15');
+    expect(selectedCircle, isNotNull);
+    expect(selectedCircle, isNot(Colors.transparent));
+
+    // 落指就铺选中那一档主色，不再先铺一层灰再换成主色。
+    final press = await tester.startGesture(tester.getCenter(find.text('20')));
+    await tester.pump();
+    expect(circleOf('20'), selectedCircle);
+    await press.up();
+    await tester.pumpAndSettle();
+
+    // 松手落定之后仍是同一档，旧的那一天回到没有底色。
+    expect(circleOf('20'), selectedCircle);
+    expect(circleOf('15'), Colors.transparent);
+
+    // 今天、选中与普通日期的数字字重相同。
+    expect(weightOf('20'), weightOf('21'));
+    expect(weightOf('15'), weightOf('21'));
+  });
+
+  testWidgets('年月选择的按下底色与选中底色相同，文字字重固定', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host((context) async {
+        await showZhixinDatePicker(
+          context: context,
+          initialDate: DateTime(2026, 11, 15),
+          firstDate: DateTime(2025, 1, 1),
+          lastDate: DateTime(2027, 12, 31),
+        );
+      }),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2026年11月'));
+    await tester.pumpAndSettle();
+
+    Color? pressedFillOf(String label) {
+      final cell = find
+          .ancestor(of: find.text(label), matching: find.byType(PressFeedback))
+          .first;
+      final container = tester.widget<AnimatedContainer>(
+        find.descendant(of: cell, matching: find.byType(AnimatedContainer)),
+      );
+      return (container.decoration as BoxDecoration?)?.color;
+    }
+
+    Color? selectedFillOf(String label) {
+      // 外层的 AnimatedContainer 内部也包了一层 DecoratedBox，取离文字最近的
+      // 那一层，才是这一格自己的底色。
+      final box = tester.widget<DecoratedBox>(
+        find
+            .ancestor(of: find.text(label), matching: find.byType(DecoratedBox))
+            .first,
+      );
+      return (box.decoration as ShapeDecoration).color;
+    }
+
+    final monthFill = selectedFillOf('11月');
+
+    // 年月两层文字都不因选中改字重。
+    FontWeight? weightOf(String label) =>
+        tester.widget<Text>(find.text(label)).style?.fontWeight;
+    expect(weightOf('4月'), weightOf('5月'));
+    expect(weightOf('2026年'), weightOf('2027年'));
+
+    final press = await tester.startGesture(tester.getCenter(find.text('5月')));
+    await tester.pump();
+    expect(pressedFillOf('5月'), monthFill);
+    await press.up();
+    await tester.pumpAndSettle();
+  });
 }
 
 Widget _host(
