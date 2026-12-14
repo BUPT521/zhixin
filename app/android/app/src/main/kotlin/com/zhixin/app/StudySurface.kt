@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
@@ -17,6 +19,12 @@ class StudySurface(private val activity: MainActivity) {
     private var channel: MethodChannel? = null
     private var pending: String? = null
     private var tracking: String? = null
+    private var phase = Answer.PREPARING
+    private var startedAt = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private val refresh = Runnable {
+        if (!visible() || !publish()) clear()
+    }
     private var permissionResult: MethodChannel.Result? = null
     private val permission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val result = permissionResult
@@ -64,10 +72,22 @@ class StudySurface(private val activity: MainActivity) {
                         } else false
                         result.success(opened)
                     }
+                    "phase" -> {
+                        val next = Answer.fromPhase(call.argument<String>("phase"))
+                        if (tracking != null && tracking == call.argument<String>("token") && phase != next) {
+                            phase = next
+                            // 等待权限时只保留最新阶段，用户划掉通知后不再发出。
+                            if (permissionResult == null && !handler.hasCallbacks(refresh)) {
+                                // 短时间内连续读资料和请求模型时，只显示最后一个阶段。
+                                handler.postDelayed(refresh, 350L)
+                            }
+                        }
+                        result.success(null)
+                    }
                     "finish" -> {
+                        handler.removeCallbacks(refresh)
                         // 用户已经划掉提示时，不再另外发送完成通知。
-                        val visible = runCatching { notifications.activeNotifications.any { it.id == ID } }.getOrDefault(false)
-                        val posted = visible && publish(if (call.arguments == true) Answer.COMPLETE else Answer.INCOMPLETE)
+                        val posted = visible() && publish(if (call.arguments == true) Answer.COMPLETE else Answer.INCOMPLETE)
                         if (!posted) clear()
                         result.success(posted)
                     }
@@ -77,7 +97,9 @@ class StudySurface(private val activity: MainActivity) {
                             return@setMethodCallHandler
                         }
                         clear()
-                        tracking = call.arguments as? String
+                        tracking = call.argument<String>("token")
+                        phase = Answer.fromPhase(call.argument<String>("phase"))
+                        startedAt = System.currentTimeMillis() - (call.argument<Number>("elapsedMs")?.toLong() ?: 0L)
                         if (Build.VERSION.SDK_INT >= 33 &&
                             activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                         ) {
@@ -111,14 +133,31 @@ class StudySurface(private val activity: MainActivity) {
         channel?.invokeMethod("ready", null)
     }
 
-    private enum class Answer(val icon: Int, val title: String, val hint: String) {
-        GENERATING(R.drawable.ic_study, "正在生成回答", "点按返回讨论"),
-        COMPLETE(R.drawable.ic_answer_complete, "回答已生成", "点按查看回答"),
-        INCOMPLETE(R.drawable.ic_answer_incomplete, "回答未完整生成", "点按查看讨论记录"),
+    private fun visible() =
+        runCatching { notifications.activeNotifications.any { it.id == ID } }.getOrDefault(false)
+
+    private enum class Answer(
+        val icon: Int, val title: String, val shortText: String? = null, val hint: String = "点按返回讨论",
+    ) {
+        PREPARING(R.drawable.ic_study, "正在准备回答", "准备中"),
+        THINKING(R.drawable.ic_study, "正在思考", "思考中"),
+        READING(R.drawable.ic_answer_reading, "正在查阅资料", "查阅中"),
+        WRITING(R.drawable.ic_answer_writing, "正在撰写回答", "撰写中"),
+        COMPLETE(R.drawable.ic_answer_complete, "回答已生成", hint = "点按查看回答"),
+        INCOMPLETE(R.drawable.ic_answer_incomplete, "回答未完整生成", hint = "点按查看讨论记录");
+
+        companion object {
+            fun fromPhase(value: String?) = when (value) {
+                "thinking" -> THINKING
+                "reading" -> READING
+                "writing" -> WRITING
+                else -> PREPARING
+            }
+        }
     }
 
     // 用户每次主动跟踪一项生成任务。系统决定是否提升为实时更新。
-    private fun publish(state: Answer = Answer.GENERATING): Boolean {
+    private fun publish(state: Answer = phase): Boolean {
         val token = tracking ?: return false
         return runCatching {
             val manager = notifications
@@ -129,28 +168,30 @@ class StudySurface(private val activity: MainActivity) {
             manager.createNotificationChannel(channel)
             val importance = manager.getNotificationChannel(CHANNEL).importance
             if (importance == NotificationManager.IMPORTANCE_NONE) return false
-            val ongoing = state == Answer.GENERATING
+            val ongoing = state.shortText != null
             val promote = ongoing && importance > NotificationManager.IMPORTANCE_MIN && Build.VERSION.SDK_INT >= 36 &&
                 runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
             val notification = NotificationCompat.Builder(activity, CHANNEL)
                 .setSmallIcon(state.icon)
                 .setColor(when (state) {
-                    Answer.GENERATING -> WidgetTheme.primaryColor(activity)
                     Answer.COMPLETE -> activity.getColor(R.color.widget_primary_moss)
                     Answer.INCOMPLETE -> activity.getColor(R.color.widget_primary_orange)
+                    else -> WidgetTheme.primaryColor(activity)
                 })
                 .setContentTitle(state.title)
                 .setContentText(state.hint)
                 .apply {
                     if (ongoing) {
-                        setShortCriticalText("生成中")
+                        setShortCriticalText(state.shortText)
+                        setWhen(startedAt)
+                        setUsesChronometer(true)
                         setProgress(0, 0, true)
                     }
                 }
                 .setContentIntent(StudyWidget.pending(activity, token))
                 .setOngoing(ongoing)
                 .setAutoCancel(!ongoing)
-                .setShowWhen(false)
+                .setShowWhen(ongoing)
                 .setOnlyAlertOnce(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setRequestPromotedOngoing(promote)
@@ -169,6 +210,7 @@ class StudySurface(private val activity: MainActivity) {
     }
 
     private fun clear() {
+        handler.removeCallbacks(refresh)
         tracking = null
         runCatching { notifications.cancel(ID) }
     }

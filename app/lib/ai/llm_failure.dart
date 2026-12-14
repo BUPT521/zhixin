@@ -111,8 +111,28 @@ class LlmException implements Exception {
   String toString() => 'LlmException($failure): $detail';
 }
 
+enum AnswerPhase { preparing, thinking, reading, writing }
+
+/// 每次回答独立计时，开启跟踪之前的阶段也要保留。
+class AnswerProgress {
+  final _clock = Stopwatch()..start();
+  Duration get elapsed => _clock.elapsed;
+  AnswerPhase _phase = AnswerPhase.preparing;
+  AnswerPhase get phase => _phase;
+  void Function(AnswerProgress)? onChanged;
+
+  void report(AnswerPhase next) {
+    if (_phase == next) return;
+    _phase = next;
+    onChanged?.call(this);
+  }
+}
+
 /// 一次流式请求的取消信号；完成时底层连接中止，已经收到的正文由调用方保留。
 class LlmCancelToken {
+  LlmCancelToken({this.progress});
+
+  final AnswerProgress? progress;
   final Completer<void> _cancelled = Completer<void>();
 
   Future<void> get whenCancelled => _cancelled.future;

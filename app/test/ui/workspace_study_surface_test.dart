@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/study_surface.dart';
@@ -91,7 +92,7 @@ void main() {
   testWidgets('拒绝通知后不再发布结果，仍保留应用内入口', (tester) async {
     allowed = false;
     await openApp(tester);
-    final request = Object();
+    final request = LlmCancelToken();
     await StudySurface.track(
       tester.element(find.byType(HomeShell)),
       'id',
@@ -109,7 +110,7 @@ void main() {
     await StudySurface.track(
       tester.element(find.byType(HomeShell)),
       'id',
-      Object(),
+      LlmCancelToken(),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -123,14 +124,16 @@ void main() {
     final id = await tester.runAsync(
       () => scope!.study.continueLast.conversations.create(title: '原讨论'),
     );
-    final request = Object();
+    final request = LlmCancelToken();
     await StudySurface.track(
       tester.element(find.byType(HomeShell)),
       id!,
       request,
     );
     final key =
-        calls.lastWhere((call) => call.method == 'track').arguments as String;
+        (calls.lastWhere((call) => call.method == 'track').arguments
+                as Map)['token']
+            as String;
     await deliver(tester, 'new');
     StudySurface.finish(request, complete: false);
     await tester.pump();
@@ -147,14 +150,16 @@ void main() {
 
   testWidgets('原讨论不存在时仍消费提示，后续完成事件不会重新发布', (tester) async {
     await openApp(tester);
-    final request = Object();
+    final request = LlmCancelToken();
     await StudySurface.track(
       tester.element(find.byType(HomeShell)),
       'missing',
       request,
     );
     final key =
-        calls.singleWhere((call) => call.method == 'track').arguments as String;
+        (calls.singleWhere((call) => call.method == 'track').arguments
+                as Map)['token']
+            as String;
     await deliver(tester, 'new');
     await deliver(tester, key);
     StudySurface.finish(request, complete: true);
@@ -167,20 +172,48 @@ void main() {
     );
   });
 
-  testWidgets('只向系统发送随机串，旧请求结束不撤掉新提示，换库时撤掉提示', (tester) async {
+  testWidgets('中途跟踪沿用当前阶段，连续正文只更新一次，关闭后不再更新', (tester) async {
+    await openApp(tester);
+    final progress = AnswerProgress()..report(AnswerPhase.reading);
+    final request = LlmCancelToken(progress: progress);
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      'private-id',
+      request,
+    );
+    final payload =
+        calls.singleWhere((c) => c.method == 'track').arguments as Map;
+    expect(payload.keys, unorderedEquals(['token', 'phase', 'elapsedMs']));
+    expect(payload['phase'], 'reading');
+    expect(payload['elapsedMs'], greaterThanOrEqualTo(0));
+    progress.report(AnswerPhase.writing);
+    progress.report(AnswerPhase.writing);
+    StudySurface.finish(request);
+    progress.report(AnswerPhase.thinking);
+    await tester.pump();
+    expect(calls.singleWhere((c) => c.method == 'phase').arguments, {
+      'token': payload['token'],
+      'phase': 'writing',
+    });
+    await clearToasts(tester);
+  });
+
+  testWidgets('旧请求不影响新提示，换库时撤掉提示', (tester) async {
     await openApp(tester);
     final context = tester.element(find.byType(HomeShell));
-    final first = Object();
-    final second = Object();
+    final first = LlmCancelToken(progress: AnswerProgress());
+    final second = LlmCancelToken(progress: AnswerProgress());
     await StudySurface.track(context, 'private-id', first);
     await StudySurface.track(context, 'another-private-id', second);
     final tokens = calls
         .where((call) => call.method == 'track')
-        .map((call) => call.arguments)
+        .map((call) => (call.arguments as Map)['token'])
         .toSet();
     expect(tokens, hasLength(2));
     expect(tokens, everyElement(matches(RegExp(r'^live-[0-9a-f]{32}$'))));
+    first.progress!.report(AnswerPhase.writing);
     StudySurface.finish(first);
+    expect(calls.where((call) => call.method == 'phase'), isEmpty);
     expect(calls.where((call) => call.method == 'clear'), isEmpty);
     scope!.dataVersion.value++;
     await settle(tester);

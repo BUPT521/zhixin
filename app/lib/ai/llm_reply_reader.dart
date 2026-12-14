@@ -24,6 +24,8 @@ class LlmReplyReader {
     List<LlmMessage> messages, {
     required bool allowToolCalls,
   }) async {
+    final progress = budget.cancelToken?.progress;
+    progress?.report(AnswerPhase.thinking);
     if (_streaming) {
       final draft = _ReplyDraft();
       try {
@@ -37,7 +39,10 @@ class LlmReplyReader {
         )) {
           budget.check();
           draft.add(delta);
-          if (delta.text.isNotEmpty) onTextDelta!(delta.text);
+          if (delta.text.isNotEmpty) {
+            progress?.report(AnswerPhase.writing);
+            onTextDelta!(delta.text);
+          }
         }
         return draft.finish();
       } on LlmException catch (error) {

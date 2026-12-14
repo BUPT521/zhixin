@@ -45,7 +45,7 @@ class DiscussionStream {
     required bool retrying,
     required String? afterMessageId,
   }) {
-    final cancel = LlmCancelToken();
+    final cancel = LlmCancelToken(progress: AnswerProgress());
     _cancelToken = cancel;
     _answeringAfterMessageId = afterMessageId;
     text.value = '';

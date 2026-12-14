@@ -100,6 +100,7 @@ class AgentTool {
   Future<AgentToolResult> _invoke(
     ToolArguments arguments,
     int resultTokens,
+    AnswerProgress? progress,
   ) async {
     // 模型按代码调用时，参数写在一段 JSON 文本里，形状记在 `zod` 里。
     final content = arguments['input'];
@@ -133,6 +134,7 @@ class AgentTool {
       }
       arguments = {...arguments, field: valid};
     }
+    if (continuesAfterText) progress?.report(AnswerPhase.reading);
     return await execute(arguments, resultTokens);
   }
 }
@@ -280,6 +282,7 @@ class AgentToolSet {
       final result = await _execute(
         entry,
         _reservedPayloadTokens + extraResultTokens,
+        budget.cancelToken?.progress,
       );
       final message = result.messageFor(entry.call.id);
       extraResultTokens +=
@@ -293,6 +296,7 @@ class AgentToolSet {
   Future<AgentToolResult> _execute(
     PreparedToolCall call,
     int resultTokens,
+    AnswerProgress? progress,
   ) async {
     if (call.conflict) {
       return const AgentToolResult.error(
@@ -309,7 +313,7 @@ class AgentToolSet {
       return const AgentToolResult.invalid('工具参数必须是 JSON 对象');
     }
     try {
-      return await tool._invoke(arguments, resultTokens);
+      return await tool._invoke(arguments, resultTokens, progress);
     } on Exception {
       return const AgentToolResult.error('execution_failed', '工具执行失败，请调整参数后重试');
     }

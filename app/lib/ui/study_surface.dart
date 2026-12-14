@@ -8,6 +8,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ai/llm_client.dart';
 import '../app_scope.dart';
 import '../application/continue_service.dart';
 import 'capture_entry.dart';
@@ -17,7 +18,7 @@ import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 import 'zhixin_toast.dart';
 
-/// 系统只收到一次性随机串。原讨论和路由留在发起请求的空间内。
+/// 通知只传一次性随机串、阶段和耗时。原讨论和路由留在发起请求的空间内。
 class StudySurface {
   StudySurface(this.context, this.scope, this.home);
 
@@ -71,7 +72,7 @@ class StudySurface {
   static Future<void> track(
     BuildContext context,
     String id,
-    Object request,
+    LlmCancelToken request,
   ) async {
     final surface = _active;
     if (surface == null || surface.scope != AppScope.of(context)) return;
@@ -96,7 +97,13 @@ class StudySurface {
       WeakReference(ModalRoute.of(context)!),
     );
     surface._tracking = tracking;
-    final posted = await _invoke<bool>('track', token);
+    final progress = request.progress;
+    if (progress != null) progress.onChanged = _updatePhase;
+    final posted = await _invoke<bool>('track', {
+      'token': token,
+      'phase': (progress?.phase ?? AnswerPhase.preparing).name,
+      'elapsedMs': progress?.elapsed.inMilliseconds ?? 0,
+    });
     if (surface._tracking != tracking) return;
     if (posted != true) {
       surface._tracking = null;
@@ -134,10 +141,26 @@ class StudySurface {
     }
   }
 
-  static void finish(Object request, {bool? complete}) {
+  static void _updatePhase(AnswerProgress progress) {
+    final target = _active?._tracking;
+    if (target == null ||
+        target.request.progress != progress ||
+        target.request.isCancelled) {
+      return;
+    }
+    unawaited(
+      _invoke<void>('phase', {
+        'token': target.token,
+        'phase': progress.phase.name,
+      }),
+    );
+  }
+
+  static void finish(LlmCancelToken request, {bool? complete}) {
     final surface = _active;
     if (surface == null || surface._tracking?.request != request) return;
     final target = surface._tracking!;
+    request.progress?.onChanged = null;
     final reading =
         target.route.target?.isCurrent == true &&
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -260,7 +283,7 @@ class _Tracking {
   _Tracking(this.token, this.id, this.request, this.epoch, this.route);
   final String token;
   final String id;
-  final Object request;
+  final LlmCancelToken request;
   final int epoch;
   final WeakReference<ModalRoute<dynamic>> route;
 }

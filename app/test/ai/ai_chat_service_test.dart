@@ -816,7 +816,9 @@ void main() {
         return http.StreamedResponse(const Stream.empty(), 200);
       }),
     );
-    final cancel = LlmCancelToken();
+    final phases = <AnswerPhase>[];
+    final progress = AnswerProgress()..onChanged = (p) => phases.add(p.phase);
+    final cancel = LlmCancelToken(progress: progress);
     final preview = <String>[];
     final pending = service.ask(
       context: withMaterial(),
@@ -832,6 +834,12 @@ void main() {
     expect(reply.stopped, isTrue);
     expect(reply.text, '我先核对原文。');
     expect(preview, ['我先核对原文。']);
+    expect(phases, [
+      AnswerPhase.thinking,
+      AnswerPhase.writing,
+      AnswerPhase.reading,
+      AnswerPhase.thinking,
+    ]);
     expect(reply.nextSteps, isEmpty);
     expect(requests, 2);
   });
