@@ -85,7 +85,7 @@ class ZhixinGlass {
 
   /// 模态卡片背后的模糊雾度：长按快捷菜单的整屏遮罩与对话框卡片共用这一档。
   ///
-  /// 卡片上压着 0.82 到 0.92 的卡片色纱，模糊只用于把背后的正文推开一层，不必
+  /// 卡片上压着 0.72 到 0.86 的卡片色纱，模糊只用于把背后的正文推开一层，不必
   /// 糊成一块色板；参考实现把遮罩放大到 16，实机看上去偏重，这里收到 12。改小了
   /// 也不会省下采样成本，滤镜本身仍是一个静态实例，不随进出场动画逐帧新建。
   static const double modalBackdropSigma = 12;
@@ -145,10 +145,13 @@ class ZhixinGlass {
 
   /// 玻璃面层的传递参数：面 = 自发光 + 透射率 × 亮度 + 色度增益 × (背景 − 亮度)。
   ///
-  /// 数取自参考实现的 iOS 27 拟合：浅色自发光 #FDFCFD 按 0.4032 叠上去、透射 0.5994、
-  /// 色度 1.169；深色自发光 #202020 全量、透射 0.52625、色度 1.005。参考实现还给亮度
-  /// 加了一条中间调抬升（浅 0.216、深 0.583），那是亮度的二次项，颜色矩阵做不到，这里
-  /// 按两端准确、中间调偏暗处理，差最多 8 阶。
+  /// 三项在参考实现的 iOS 27 拟合（浅色 #FDFCFD 0.4032／0.5994／1.169，深色 #202020
+  /// 1.0／0.52625／1.005）上统一往透明的方向挪了一档：浅色自发光按 0.30 叠上去、透射
+  /// 0.70、色度 1.20，深色自发光按 0.80 叠上去、透射 0.60、色度 1.04。浅色各项之和仍是
+  /// 1，纯白内容上到纯白，浅色画布上落在 #F3F3F4 附近，只比画布亮 3 阶；压在深色内容上
+  /// 时自发光从四成降到三成。深色纯黑底上的玻璃从 #202020 落到 #1A1A1A，亮处透上来的
+  /// 比例从 0.53 提到 0.60。参考实现还给亮度加了一条中间调抬升（浅 0.216、深 0.583），
+  /// 那是亮度的二次项，颜色矩阵做不到，这里按两端准确、中间调偏暗处理，差最多 8 阶。
   static ({
     Color emission,
     double alpha,
@@ -158,15 +161,15 @@ class ZhixinGlass {
   faceTransfer({required bool light}) => light
       ? (
           emission: const Color(0xFFFDFCFD),
-          alpha: 0.4032,
-          transmittance: 0.5994,
-          chromaGain: 1.169,
+          alpha: 0.30,
+          transmittance: 0.70,
+          chromaGain: 1.20,
         )
       : (
           emission: const Color(0xFF202020),
-          alpha: 1.0,
-          transmittance: 0.52625,
-          chromaGain: 1.005,
+          alpha: 0.80,
+          transmittance: 0.60,
+          chromaGain: 1.04,
         );
 
   /// 将背景亮度换算到玻璃面的亮度权重。
@@ -269,7 +272,7 @@ class ZhixinGlass {
 
   /// 面板层与遮罩层的滤镜：只模糊。
   ///
-  /// 面板底面上已经压了一层 0.82 到 0.92 的卡片色纱，面层换算只能透出剩下的一成左右，
+  /// 面板底面上已经压了一层 0.72 到 0.86 的卡片色纱，面层换算只能透出剩下的一到三成，
   /// 再付一次全块颜色矩阵没有收益；遮罩底同理，它下面本来就是全屏内容。
   static ImageFilter blurFor({double shortSide = 94}) {
     final bucket = (frostFor(shortSide) * 2).round();
@@ -321,6 +324,9 @@ class ZhixinGlass {
   }
 
   /// 置于深色模态遮罩之上的磨砂渐变底面（用于底部弹窗与快捷菜单卡片），保证文本对比度。
+  ///
+  /// 上缘到下缘的不透明度浅色 0.86／0.78、深色 0.80／0.72：背后滚动的正文透上来两成
+  /// 上下，面板在模糊背景上仍是一层读得清文字的色纱，边框交给描边与切面。
   static LinearGradient frostedGradient({
     required Color cardColor,
     required bool light,
@@ -328,10 +334,10 @@ class ZhixinGlass {
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: light
-        ? [cardColor.withValues(alpha: 0.92), cardColor.withValues(alpha: 0.86)]
+        ? [cardColor.withValues(alpha: 0.86), cardColor.withValues(alpha: 0.78)]
         : [
-            cardColor.withValues(alpha: 0.88),
-            cardColor.withValues(alpha: 0.82),
+            cardColor.withValues(alpha: 0.80),
+            cardColor.withValues(alpha: 0.72),
           ],
   );
 
@@ -1497,7 +1503,7 @@ class ZhixinGlassDecoration extends Decoration {
     required this.borderRadius,
     this.subtleShadow = false,
     this.frosted = false,
-    this.solidity = 0.86,
+    this.solidity = 0.80,
   });
 
   final Color cardColor;
@@ -1508,8 +1514,8 @@ class ZhixinGlassDecoration extends Decoration {
   final bool subtleShadow;
   final bool frosted;
 
-  /// 卡片色纱的实底不透明度；低于 0.7 时底色会明显透上来，内阴影按控制层的
-  /// 写法补回，免得面板的顶缘变成一条平白边。
+  /// 卡片色纱的实底不透明度，默认 0.80，与磨砂底面的上缘同一档；低于 0.7 时底色
+  /// 会明显透上来，内阴影按控制层的写法补回，免得面板的顶缘变成一条平白边。
   final double solidity;
 
   @override
@@ -1605,7 +1611,7 @@ class _ZhixinGlassBoxPainter extends BoxPainter {
 
     // 面层：没磨砂的浮层也压一层卡片色。菜单与下拉要比控制层更实，背后滚动的正文
     // 只能当底色透上来：面层换算保住边角的透光与明暗，卡片色保证行与行的对比度；
-    // 磨砂的（压在模态遮罩上的长按卡片）直接用不透明度更高的磨砂底面。
+    // 磨砂的（压在模态遮罩上的长按卡片）直接用同一份磨砂渐变底面。
     if (decoration.reduceTransparency) {
       canvas.save();
       canvas.clipRSuperellipse(rse);
