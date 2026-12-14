@@ -232,7 +232,8 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
             ),
           ),
         ),
-        // 四栏图标与标签：颜色随液态胶囊实时靠近与离开连续过渡。
+        // 四栏图标与标签：拖动时随胶囊实时过渡；点按或程序跨栏切换只过渡起止两栏，
+        // 中间经过的槽位保持未选中色与静息态。
         Row(
           children: [
             for (final (i, item) in widget.items.indexed)
@@ -242,6 +243,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                   item: item,
                   selected: i == widget.index,
                   position: _slider.position,
+                  focusOf: _slider.focusOf,
                   activeColor: theme.colors.primary,
                   inactiveColor: theme.colors.onSurfaceVariant,
                   onTap: () => _slider.handleTap(i),
@@ -442,6 +444,7 @@ class _BottomBarSlot extends StatefulWidget {
     required this.item,
     required this.selected,
     required this.position,
+    required this.focusOf,
     required this.activeColor,
     required this.inactiveColor,
     required this.onTap,
@@ -451,6 +454,7 @@ class _BottomBarSlot extends StatefulWidget {
   final ZhixinBottomBarItem item;
   final bool selected;
   final Animation<double> position;
+  final double Function(int index) focusOf;
   final Color activeColor;
   final Color inactiveColor;
   final VoidCallback onTap;
@@ -551,10 +555,7 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
               child: AnimatedBuilder(
                 animation: Listenable.merge([widget.position, _scale]),
                 builder: (context, _) {
-                  final distance = (widget.position.value - widget.index)
-                      .abs()
-                      .clamp(0.0, 1.0);
-                  final focus = 1.0 - Curves.easeOut.transform(distance);
+                  final focus = widget.focusOf(widget.index);
                   final color =
                       Color.lerp(
                         widget.inactiveColor,

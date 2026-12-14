@@ -597,7 +597,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
 /// 动画取所在这条路由的 [ModalRoute.animation]：首页的“新建”与继续入口、记录与
 /// 安排里的讨论都经由同一个路由打开，三处因此是同一种归位方式。系统开减少动态
 /// 效果时直接给终态。
-class DiscussionEnterTransition extends StatelessWidget {
+class DiscussionEnterTransition extends StatefulWidget {
   const DiscussionEnterTransition({
     super.key,
     required this.child,
@@ -614,21 +614,78 @@ class DiscussionEnterTransition extends StatelessWidget {
   final bool fade;
 
   @override
-  Widget build(BuildContext context) {
-    final animation = ModalRoute.of(context)?.animation;
-    if (animation == null || context.reduceMotion) return child;
-    final curve = CurvedAnimation(
-      parent: animation,
-      curve: const ZhixinMotion().enter,
-      reverseCurve: const ZhixinMotion().exit,
+  State<DiscussionEnterTransition> createState() =>
+      _DiscussionEnterTransitionState();
+}
+
+class _DiscussionEnterTransitionState extends State<DiscussionEnterTransition> {
+  Animation<double>? _routeAnimation;
+  CurvedAnimation? _fade;
+  CurvedAnimation? _move;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = ModalRoute.of(context)?.animation;
+    if (next == _routeAnimation) return;
+    _routeAnimation = next;
+    _rebind();
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscussionEnterTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fade != widget.fade) _rebind();
+  }
+
+  void _rebind() {
+    _disposeCurves();
+    final parent = _routeAnimation;
+    if (parent == null) return;
+    const motion = ZhixinMotion();
+    _move = CurvedAnimation(
+      parent: parent,
+      curve: motion.move,
+      reverseCurve: motion.exit,
     );
-    Widget content = child;
-    if (fade) content = FadeTransition(opacity: curve, child: content);
+    if (widget.fade) {
+      _fade = CurvedAnimation(
+        parent: parent,
+        curve: motion.enter,
+        reverseCurve: motion.exit,
+      );
+    }
+  }
+
+  void _disposeCurves() {
+    _fade?.dispose();
+    _move?.dispose();
+    _fade = null;
+    _move = null;
+  }
+
+  @override
+  void dispose() {
+    _disposeCurves();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final move = _move;
+    if (move == null || context.reduceMotion) return widget.child;
+    Widget content = RepaintBoundary(child: widget.child);
+    final fade = _fade;
+    if (widget.fade && fade != null) {
+      content = FadeTransition(opacity: fade, child: content);
+    }
     return AnimatedBuilder(
-      animation: curve,
+      animation: move,
       child: content,
-      builder: (context, child) =>
-          Transform.translate(offset: offset * (1 - curve.value), child: child),
+      builder: (context, child) => Transform.translate(
+        offset: widget.offset * (1 - move.value),
+        child: child,
+      ),
     );
   }
 }
@@ -659,19 +716,37 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       child: EmptyState(
         illustration: Builder(
           builder: (context) {
-            final colors = context.zhixin.colors;
+            final theme = context.zhixin;
+            final colors = theme.colors;
+            final light = context.isLight;
             return Padding(
               padding: const EdgeInsets.all(8),
               child: CompanionBadge(
                 child: Container(
                   width: 56,
                   height: 56,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    shape: BoxShape.circle,
+                  padding: const EdgeInsets.all(3),
+                  decoration: ShapeDecoration(
+                    color: colors.card,
+                    shape: const CircleBorder(),
+                    shadows: light
+                        ? [
+                            BoxShadow(
+                              color: colors.onSurface.withValues(alpha: 0.08),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
+                            ),
+                          ]
+                        : null,
                   ),
-                  child: ZhixinMark(size: 30, ink: colors.onPrimaryContainer),
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    child: ZhixinMark(size: 28, ink: colors.onPrimaryContainer),
+                  ),
                 ),
               ),
             );

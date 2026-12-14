@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/material.dart' show Citation;
 import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/markdown_text.dart';
 import 'package:zhixin/ui/theme.dart';
@@ -358,4 +359,90 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       );
     },
   );
+
+  testWidgets('流式回答从等待切到正文时淡入一次，直接显示正文时不嵌套淡入', (tester) async {
+    final text = ValueNotifier('');
+    addTearDown(text.dispose);
+
+    await tester.pumpWidget(
+      app(
+        ValueListenableBuilder<String>(
+          valueListenable: text,
+          builder: (context, value, _) => StreamingMessage(text: value),
+        ),
+      ),
+    );
+    expect(find.text('正在回答'), findsOneWidget);
+
+    text.value = '先看定义';
+    await tester.pump();
+    expect(find.text('正在回答'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(StreamingMessage),
+        matching: find.byType(FadeIn),
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    final fade = tester.widget<FadeTransition>(
+      find.descendant(
+        of: find.byType(FadeIn),
+        matching: find.byType(FadeTransition),
+      ),
+    );
+    expect(fade.opacity.value, lessThan(1));
+
+    text.value = '先看定义，再继续。';
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(fade.opacity.value, 1);
+
+    await tester.pumpWidget(
+      app(const StreamingMessage(key: ValueKey('direct'), text: '直接正文')),
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('direct')),
+        matching: find.byType(FadeIn),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('引用卡可在收起态直接点开材料原文', (tester) async {
+    Citation? opened;
+    await tester.pumpWidget(
+      app(
+        SingleChildScrollView(
+          child: DiscussionMessage(
+            message: ChatMessage(
+              id: 'msg-1',
+              conversationId: 'conv-1',
+              role: MessageRole.assistant,
+              content: '查看依据。',
+              payload: ChatMessagePayload.decode('''
+{
+  "citations": [
+    {"material_id": "mat-1", "material_title": "概率论", "page_no": 7,
+     "quote": "条件概率公式。", "verified": true}
+  ]
+}
+'''),
+            ),
+            imagePath: (path) => path,
+            onOpenCitation: (citation) => opened = citation,
+          ),
+        ),
+      ),
+    );
+
+    final openButton = find.text('打开材料原文');
+    expect(openButton, findsOneWidget);
+    await tester.tap(openButton);
+    await tester.pumpAndSettle();
+    expect(opened?.materialId, 'mat-1');
+    expect(opened?.pageNo, 7);
+    expect(tester.takeException(), isNull);
+  });
 }

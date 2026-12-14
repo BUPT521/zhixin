@@ -142,8 +142,8 @@ ThemeData _materialTheme(_Tokens tokens) {
           height: 1.35,
         ),
         h2: text.titleMedium.copyWith(fontSize: 17, height: 1.35),
-        h3: text.titleSmall.copyWith(fontSize: 15, height: 1.35),
-        h4: text.bodyMedium.copyWith(
+        h3: text.titleMedium.copyWith(fontSize: 16, height: 1.35),
+        h4: text.bodyLarge.copyWith(
           fontSize: 15,
           fontWeight: FontWeight.w600,
           height: 1.4,

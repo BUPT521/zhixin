@@ -124,21 +124,13 @@ class DiscussionContextBar extends StatelessWidget {
         : goals.where((item) => item.id == record.goalId).firstOrNull;
     final hasMaterial = record.hasMaterial;
 
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colors.outlineVariant.withValues(alpha: 0.65),
-            width: 0.5,
-          ),
-        ),
-      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(
           horizontal: theme.space.page,
-          vertical: theme.space.xs,
+          vertical: theme.space.xs + 2,
         ),
         child: Row(
           children: [
@@ -198,51 +190,67 @@ class _ContextPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final bg = active
-        ? colors.primaryContainer.withValues(alpha: 0.65)
-        : colors.surfaceContainerHigh.withValues(alpha: 0.72);
+    final light = context.isLight;
+    final bg = active ? colors.primarySoft : colors.card;
     final fg = active ? colors.primary : colors.onSurfaceVariant;
+    final borderColor = active
+        ? colors.primary.withValues(alpha: 0.28)
+        : colors.outlineVariant;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap == null
-            ? null
-            : () {
-                ZhixinHaptics.selection();
-                onTap!();
-              },
-        borderRadius: theme.radius.pill,
-        child: Ink(
-          padding: EdgeInsets.symmetric(
-            horizontal: theme.space.sm + 2,
-            vertical: 6,
-          ),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: theme.radius.pill,
-            border: active
-                ? Border.all(
-                    color: colors.primary.withValues(alpha: 0.25),
-                    width: 0.5,
-                  )
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: fg),
-              const SizedBox(width: 5),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.text.labelMedium.copyWith(color: fg),
-                ),
+    return PressFeedback.scale(
+      scale: 0.96,
+      enabled: onTap != null,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: Colors.transparent,
+          onTap: onTap == null
+              ? null
+              : () {
+                  ZhixinHaptics.selection();
+                  onTap!();
+                },
+          borderRadius: theme.radius.pill,
+          child: AnimatedContainer(
+            duration: context.motionOf(theme.motion.fast),
+            curve: theme.motion.move,
+            padding: EdgeInsets.symmetric(
+              horizontal: theme.space.sm + 3,
+              vertical: 6,
+            ),
+            decoration: ShapeDecoration(
+              color: bg,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: theme.radius.pill,
+                side: BorderSide(color: borderColor, width: 0.5),
               ),
-            ],
+              shadows: light && !context.reduceTransparency
+                  ? [
+                      BoxShadow(
+                        color: colors.onSurface.withValues(alpha: 0.03),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: fg),
+                const SizedBox(width: 5),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 160),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.labelMedium.copyWith(color: fg),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

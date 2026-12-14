@@ -412,6 +412,10 @@ class _NowPageState extends State<NowPage>
       NowBubble(
         key: const ValueKey('now-greeting'),
         highlight: true,
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.xl,
+          vertical: theme.space.md + 2,
+        ),
         child: context.reduceMotion
             ? greetingText
             : AnimatedSize(
@@ -422,6 +426,7 @@ class _NowPageState extends State<NowPage>
                   // 首读回来时第二句才拼得出来：整句淡入，不逐字打出来。
                   duration: theme.motion.standard,
                   switchInCurve: theme.motion.enter,
+                  switchOutCurve: theme.motion.exit,
                   child: greetingText,
                 ),
               ),
@@ -445,6 +450,7 @@ class _NowPageState extends State<NowPage>
         addCard(
           ExpandReveal(
             visible: pending != null,
+            animateOnInit: _revealPlayed && _reveal.value >= 1,
             child: _activityBubble(theme, displayed!.pending!),
           ),
         );
@@ -496,14 +502,21 @@ class _NowPageState extends State<NowPage>
 
   /// 首读骨架：与真卡同一种外框，引导语一根短灰条下面两行同高灰条。
   Widget _skeletonBubble(ZhixinTheme theme) {
-    Widget bar({required double width, required double height}) => Container(
+    Widget bar({
+      required double width,
+      required double height,
+      ShapeBorder? shape,
+    }) => Container(
       width: width,
       height: height,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colors.skeleton,
-        borderRadius: BorderRadius.circular(5),
+        shape:
+            shape ??
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       ),
     );
+    final rowShape = RoundedSuperellipseBorder(borderRadius: theme.radius.card);
     return NowBubble(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -513,9 +526,9 @@ class _NowPageState extends State<NowPage>
             child: bar(width: 72, height: 10),
           ),
           SizedBox(height: theme.space.md),
-          bar(width: double.infinity, height: 44),
+          bar(width: double.infinity, height: 44, shape: rowShape),
           SizedBox(height: theme.space.sm),
-          bar(width: double.infinity, height: 44),
+          bar(width: double.infinity, height: 44, shape: rowShape),
         ],
       ),
     );
@@ -523,31 +536,10 @@ class _NowPageState extends State<NowPage>
 
   /// 首读完成时各张卡依次淡入并上移 8 像素，相邻两张错开 40 毫秒。
   Widget _revealChild(int index, Widget child) {
-    if (!_revealPlayed || _reveal.value >= 1) return child;
-    return AnimatedBuilder(
-      animation: _reveal,
-      child: child,
-      builder: (context, child) {
-        final value = _revealValue(index);
-        return Opacity(
-          opacity: value,
-          child: Transform.translate(
-            offset: Offset(0, 8 * (1 - value)),
-            child: child,
-          ),
-        );
-      },
-    );
-  }
-
-  double _revealValue(int index) {
-    if (context.reduceMotion) return 1;
-    final start = (index * 40) / 300;
-    final end = (index * 40 + 220) / 300;
-    final raw = _reveal.value;
-    if (raw <= start) return 0;
-    if (raw >= end) return 1;
-    return const ZhixinMotion().enter.transform((raw - start) / (end - start));
+    if (!_revealPlayed || _reveal.value >= 1 || context.reduceMotion) {
+      return child;
+    }
+    return _NowRevealItem(animation: _reveal, index: index, child: child);
   }
 
   /// 气泡卡 A：接下来。只在有待办时出现，主色浅底的一行加一颗实心主色按钮。
@@ -788,5 +780,84 @@ class _NowPageState extends State<NowPage>
 
   Future<void> _openPlanItem(PlanItem item) async {
     await openPlanDetail(context, item.id);
+  }
+}
+
+/// 首页首读后的单张卡片入场：用重绘边界与合成透明度逐张错开淡入并上移 8 像素。
+class _NowRevealItem extends StatefulWidget {
+  const _NowRevealItem({
+    required this.animation,
+    required this.index,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final int index;
+  final Widget child;
+
+  @override
+  State<_NowRevealItem> createState() => _NowRevealItemState();
+}
+
+class _NowRevealItemState extends State<_NowRevealItem> {
+  CurvedAnimation? _fade;
+  CurvedAnimation? _move;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NowRevealItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation ||
+        oldWidget.index != widget.index) {
+      _disposeCurves();
+      _bind();
+    }
+  }
+
+  void _bind() {
+    const motion = ZhixinMotion();
+    final start = (widget.index * 40 / 300).clamp(0.0, 0.7);
+    final end = ((widget.index * 40 + 220) / 300).clamp(start + 0.1, 1.0);
+    _fade = CurvedAnimation(
+      parent: widget.animation,
+      curve: Interval(start, end, curve: motion.enter),
+    );
+    _move = CurvedAnimation(
+      parent: widget.animation,
+      curve: Interval(start, end, curve: motion.move),
+    );
+  }
+
+  void _disposeCurves() {
+    _fade?.dispose();
+    _move?.dispose();
+    _fade = null;
+    _move = null;
+  }
+
+  @override
+  void dispose() {
+    _disposeCurves();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _move!,
+      child: FadeTransition(
+        opacity: _fade!,
+        child: RepaintBoundary(child: widget.child),
+      ),
+      builder: (context, child) => Transform.translate(
+        offset: Offset(0, 8 * (1 - _move!.value)),
+        child: child,
+      ),
+    );
   }
 }

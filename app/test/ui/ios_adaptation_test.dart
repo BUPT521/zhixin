@@ -1448,6 +1448,220 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
+  testWidgets('ZhixinHeaderAction 生效时在玻璃内衬出同心主色胶囊与前景色图标，切换不移动邻近图标', (
+    tester,
+  ) async {
+    Widget buildCapsule({
+      required bool active,
+      bool highContrast = false,
+      bool reduceMotion = false,
+      VoidCallback? onFilter,
+    }) => _wrap(
+      highContrast: highContrast,
+      reduceMotion: reduceMotion,
+      DetailScaffold(
+        header: ZhixinHeader(
+          title: const Text('记录'),
+          actions: [
+            ZhixinHeaderAction(
+              key: const ValueKey('test-search'),
+              icon: FLucideIcons.search,
+              tooltip: '搜索',
+              onPressed: () {},
+            ),
+            ZhixinHeaderAction(
+              key: const ValueKey('test-filter'),
+              icon: FLucideIcons.listFilter,
+              tooltip: '筛选',
+              active: active,
+              onPressed: onFilter,
+            ),
+          ],
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+
+    final lightColors = zhixinForuiTheme.extension<ZhixinTheme>().colors;
+
+    await tester.pumpWidget(buildCapsule(active: false, onFilter: () {}));
+    final capsuleFinder = find.descendant(
+      of: find.byType(ZhixinHeader),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    final capsuleRectBefore = tester.getRect(capsuleFinder);
+    final searchRectBefore = tester.getRect(
+      find.byKey(const ValueKey('test-search')),
+    );
+
+    Finder activePillFinder() => find.descendant(
+      of: find.byKey(const ValueKey('test-filter')),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is ShapeDecoration &&
+            (widget.decoration as ShapeDecoration).shape
+                is RoundedSuperellipseBorder,
+      ),
+    );
+
+    expect(activePillFinder(), findsNothing);
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const ValueKey('test-filter')),
+              matching: find.byType(Icon),
+            ),
+          )
+          .color,
+      isNull,
+    );
+
+    await tester.pumpWidget(buildCapsule(active: true, onFilter: () {}));
+    await tester.pumpAndSettle();
+
+    // 激活前后胶囊宽度与相邻图标位置不变。
+    expect(tester.getRect(capsuleFinder), capsuleRectBefore);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('test-search'))),
+      searchRectBefore,
+    );
+
+    final pillRect = tester.getRect(activePillFinder());
+    expect(pillRect.size, const Size(44, 36));
+    expect(pillRect.top - capsuleRectBefore.top, 4.0);
+    expect(capsuleRectBefore.bottom - pillRect.bottom, 4.0);
+    expect(capsuleRectBefore.right - pillRect.right, 4.0);
+
+    final pillDecoration =
+        tester.widget<DecoratedBox>(activePillFinder()).decoration
+            as ShapeDecoration;
+    expect(pillDecoration.color, lightColors.primary);
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const ValueKey('test-filter')),
+              matching: find.byType(Icon),
+            ),
+          )
+          .color,
+      lightColors.onPrimary,
+    );
+
+    // 减少动态效果时切换立即到位，不经过中间帧。
+    await tester.pumpWidget(
+      buildCapsule(active: false, reduceMotion: true, onFilter: () {}),
+    );
+    await tester.pumpWidget(
+      buildCapsule(active: true, reduceMotion: true, onFilter: () {}),
+    );
+    final reducedDecoration =
+        tester.widget<DecoratedBox>(activePillFinder()).decoration
+            as ShapeDecoration;
+    expect(reducedDecoration.color, lightColors.primary);
+
+    // 高对比度下退回实色底座，主色胶囊与前景色图标保持高对比度。
+    await tester.pumpWidget(
+      buildCapsule(active: true, highContrast: true, onFilter: () {}),
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(activePillFinder(), findsOneWidget);
+
+    // 禁用态仍能安全渲染并按禁用态调整色彩。
+    await tester.pumpWidget(buildCapsule(active: true, onFilter: null));
+    await tester.pumpAndSettle();
+    expect(activePillFinder(), findsOneWidget);
+
+    // 单枚筛选动作放在独立圆形玻璃底座内时，四边各缩 4px 形成 36x36 同心圆。
+    await tester.pumpWidget(
+      _wrap(
+        DetailScaffold(
+          header: ZhixinHeader(
+            title: const Text('查找记录'),
+            showBack: true,
+            actions: [
+              ZhixinHeaderAction(
+                key: const ValueKey('test-single-filter'),
+                icon: FLucideIcons.listFilter,
+                tooltip: '筛选',
+                active: true,
+                onPressed: () {},
+              ),
+            ],
+          ),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    final singleGlass = find.ancestor(
+      of: find.byKey(const ValueKey('test-single-filter')),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    final singleGlassRect = tester.getRect(singleGlass);
+    expect(singleGlassRect.size, const Size(44, 44));
+    final singlePillRect = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('test-single-filter')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox && widget.decoration is ShapeDecoration,
+        ),
+      ),
+    );
+    expect(singlePillRect.size, const Size(36, 36));
+    expect(singlePillRect.center, singleGlassRect.center);
+
+    // 深色外观使用深色主色与压在主色上的前景色。
+    final darkColors = zhixinDarkForuiTheme.extension<ZhixinTheme>().colors;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinDarkTheme,
+        builder: (context, home) =>
+            forui.FTheme(data: zhixinDarkForuiTheme, child: home!),
+        home: Scaffold(
+          body: DetailScaffold(
+            header: ZhixinHeader(
+              title: const Text('查找记录'),
+              actions: [
+                ZhixinHeaderAction(
+                  key: const ValueKey('test-dark-filter'),
+                  icon: FLucideIcons.listFilter,
+                  tooltip: '筛选',
+                  active: true,
+                  onPressed: () {},
+                ),
+              ],
+            ),
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+    final darkPill = tester.widget<DecoratedBox>(
+      find.descendant(
+        of: find.byKey(const ValueKey('test-dark-filter')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox && widget.decoration is ShapeDecoration,
+        ),
+      ),
+    );
+    expect((darkPill.decoration as ShapeDecoration).color, darkColors.primary);
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const ValueKey('test-dark-filter')),
+              matching: find.byType(Icon),
+            ),
+          )
+          .color,
+      darkColors.onPrimary,
+    );
+  });
+
   testWidgets('showToast 与 showActionToast 使用悬浮液态玻璃胶囊并保持 48 高，高对比度下退回实色', (
     tester,
   ) async {

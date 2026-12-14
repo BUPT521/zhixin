@@ -427,4 +427,177 @@ void main() {
     expect(clearance, greaterThan(ZhixinBottomBar.clearance));
     expect(barHeight - 34, lessThanOrEqualTo(clearance));
   });
+
+  testWidgets('跨栏切换时中间经过的 Tab 不变主题色，也不触发缩放反应', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    final colors = tester.element(find.byType(ZhixinBottomBar)).zhixin.colors;
+    final active = colors.primary;
+    final inactive = colors.onSurfaceVariant;
+
+    Color? iconColorOf(IconData icon) =>
+        tester.widget<Icon>(find.byIcon(icon)).color;
+    Color? labelColorOf(String label) =>
+        tester.widget<Text>(find.text(label)).style?.color;
+    double iconScaleOf(IconData icon) => tester
+        .widget<Transform>(
+          find
+              .ancestor(of: find.byIcon(icon), matching: find.byType(Transform))
+              .first,
+        )
+        .transform
+        .storage[0];
+
+    void expectRestingSlot(
+      IconData icon,
+      String label, {
+      required String reason,
+    }) {
+      expect(iconColorOf(icon), inactive, reason: reason);
+      expect(labelColorOf(label), inactive, reason: reason);
+      expect(iconScaleOf(icon), 1.0, reason: reason);
+    }
+
+    // 0 -> 3：中间经过“记录”(1) 与“安排”(2)，全程保持未选中色且不缩放。
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    for (var elapsed = 0; elapsed < 420; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expectRestingSlot(
+        FLucideIcons.history,
+        '记录',
+        reason: '第 ${elapsed + 16}ms 时中间栏“记录”不能变主题色或有缩放反应',
+      );
+      expectRestingSlot(
+        FLucideIcons.calendarClock,
+        '安排',
+        reason: '第 ${elapsed + 16}ms 时中间栏“安排”不能变主题色或有缩放反应',
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(iconColorOf(FLucideIcons.circleUserRound), active);
+    expect(iconColorOf(FLucideIcons.house), inactive);
+
+    // 3 -> 0：反向跨栏同样不点亮中间两栏。
+    await tester.tap(find.text('现在'));
+    await tester.pump();
+    for (var elapsed = 0; elapsed < 420; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expectRestingSlot(
+        FLucideIcons.history,
+        '记录',
+        reason: '反向切换第 ${elapsed + 16}ms 时“记录”应保持静息',
+      );
+      expectRestingSlot(
+        FLucideIcons.calendarClock,
+        '安排',
+        reason: '反向切换第 ${elapsed + 16}ms 时“安排”应保持静息',
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(iconColorOf(FLucideIcons.house), active);
+
+    // 外部直接改 index（如首页按钮跳到“安排”）：中间“记录”同样不变主题色。
+    index.value = 2;
+    await tester.pump();
+    for (var elapsed = 0; elapsed < 420; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expectRestingSlot(
+        FLucideIcons.history,
+        '记录',
+        reason: '程序切栏第 ${elapsed + 16}ms 时中间栏“记录”应保持静息',
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(iconColorOf(FLucideIcons.calendarClock), active);
+
+    // 途中改点更远的一栏：从 2 切 0 尚未抵达 0 时改点 3，未抵达的 0 不变主题色，中间经过的 1 保持静息。
+    await tester.tap(find.text('现在'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    for (var elapsed = 0; elapsed < 420; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        iconColorOf(FLucideIcons.house),
+        inactive,
+        reason: '途中改点“我的”后未抵达的“现在”不能变主题色',
+      );
+      expect(labelColorOf('现在'), inactive, reason: '途中改点“我的”后未抵达的“现在”文字不能变主题色');
+      expectRestingSlot(
+        FLucideIcons.history,
+        '记录',
+        reason: '途中改点“我的”后中间栏“记录”不能闪亮或缩放',
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(iconColorOf(FLucideIcons.circleUserRound), active);
+  });
+
+  testWidgets('拖动经过中间槽位时实时响应，松手未切换弹回时不点亮中间槽位', (tester) async {
+    final index = ValueNotifier<int>(0);
+    var acceptChange = true;
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ValueListenableBuilder<int>(
+                valueListenable: index,
+                builder: (context, current, _) => ZhixinBottomBar(
+                  index: current,
+                  items: items,
+                  onChange: (next) {
+                    if (acceptChange) index.value = next;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final colors = tester.element(find.byType(ZhixinBottomBar)).zhixin.colors;
+    final active = colors.primary;
+    final inactive = colors.onSurfaceVariant;
+
+    final nowCenter = tester.getCenter(find.text('现在'));
+    final recordsCenter = tester.getCenter(find.text('记录'));
+    final planCenter = tester.getCenter(find.text('安排'));
+
+    // 拖动悬停到“记录”上方时，“记录”随胶囊实时变成主题色提示可落位目标。
+    final gesture = await tester.startGesture(nowCenter);
+    await tester.pump();
+    await gesture.moveTo(recordsCenter);
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(
+      tester.widget<Icon>(find.byIcon(FLucideIcons.history)).color,
+      active,
+    );
+
+    // 拖到“安排”后调用方未接管切换，松手从第 2 栏弹回第 0 栏途中“记录”不再点亮。
+    acceptChange = false;
+    await gesture.moveTo(planCenter);
+    await tester.pump(const Duration(milliseconds: 32));
+    await gesture.up();
+    await tester.pump();
+    for (var elapsed = 0; elapsed < 420; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        tester.widget<Icon>(find.byIcon(FLucideIcons.history)).color,
+        inactive,
+        reason: '未切换弹回原栏时，中间“记录”不能被重新点亮',
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(index.value, 0);
+  });
 }

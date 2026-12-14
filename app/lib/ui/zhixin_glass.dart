@@ -1702,7 +1702,10 @@ class ZhixinSlotSliderController {
          reverseDuration: const Duration(milliseconds: 150),
          value: 0.0,
        ),
-       _lastHapticSlot = initialIndex;
+       _lastHapticSlot = initialIndex,
+       _targetSlot = initialIndex {
+    _position.addListener(_onPositionChanged);
+  }
 
   final int Function() countProvider;
   final int Function() indexProvider;
@@ -1722,6 +1725,9 @@ class ZhixinSlotSliderController {
   int _dragStartSlot = 0;
   double _grabOffset = 0.0;
   int _lastHapticSlot = 0;
+  int _targetSlot;
+  List<double> _lastFocus = const [];
+  List<double> _focusCaps = const [];
   double? _animatingTarget;
   bool _disposed = false;
 
@@ -1730,10 +1736,69 @@ class ZhixinSlotSliderController {
   double get stretch => _stretch;
   bool get dragging => _dragging;
 
+  static double _proximityFocus(int slot, double pos) {
+    final distance = (pos - slot).abs().clamp(0.0, 1.0);
+    return 1.0 - Curves.easeOut.transform(distance);
+  }
+
+  void _ensureSlotState(int count) {
+    if (_lastFocus.length == count) return;
+    final pos = _position.value;
+    _lastFocus = [for (var i = 0; i < count; i++) _proximityFocus(i, pos)];
+    _focusCaps = List<double>.of(_lastFocus);
+  }
+
+  void _onPositionChanged() {
+    final count = countProvider();
+    _ensureSlotState(count);
+    final pos = _position.value;
+    if (_dragging) {
+      for (var i = 0; i < count; i++) {
+        final focus = _proximityFocus(i, pos);
+        _lastFocus[i] = focus;
+        _focusCaps[i] = focus;
+      }
+      return;
+    }
+    for (var i = 0; i < count; i++) {
+      final raw = _proximityFocus(i, pos);
+      final focus = i == _targetSlot ? raw : math.min(raw, _focusCaps[i]);
+      _lastFocus[i] = focus;
+      if (i != _targetSlot) {
+        _focusCaps[i] = focus;
+      }
+    }
+  }
+
+  void _setTransitionTarget(int target) {
+    final count = countProvider();
+    _ensureSlotState(count);
+    _targetSlot = target;
+    for (var i = 0; i < count; i++) {
+      _focusCaps[i] = _lastFocus[i];
+    }
+  }
+
+  /// 当前槽位的高亮进度 `[0, 1]`。
+  ///
+  /// 拖动期间各槽位随胶囊实时插值；非拖动切栏时只让目标槽位随胶囊靠近渐亮，
+  /// 其余槽位至多从离开时已有的高亮渐暗，跨过中间槽位时不额外点亮。
+  double focusOf(int index) {
+    final count = countProvider();
+    _ensureSlotState(count);
+    if (index < 0 || index >= count) return 0.0;
+    final raw = _proximityFocus(index, _position.value);
+    if (_dragging || index == _targetSlot) return raw;
+    return math.min(raw, _focusCaps[index]);
+  }
+
   void syncIndex(int newIndex, int oldIndex) {
     final maxSlot = math.max(0, countProvider() - 1).toDouble();
     if (!_dragging && newIndex != oldIndex) {
       final target = newIndex.toDouble();
+      if (_targetSlot != newIndex) {
+        _setTransitionTarget(newIndex);
+      }
       if (!(_position.isAnimating && _animatingTarget == target)) {
         _animateToSlot(target);
       }
@@ -1755,6 +1820,7 @@ class ZhixinSlotSliderController {
       _position.value,
       target,
       velocitySlotsPerSecond.clamp(-14.0, 14.0),
+      snapToEnd: true,
     );
     _position.animateWith(simulation);
   }
@@ -1840,6 +1906,7 @@ class ZhixinSlotSliderController {
     _lastHapticSlot = _position.value.round().clamp(0, count - 1);
     _dragging = true;
     _stretch = 0.0;
+    _onPositionChanged();
     onDragStateChanged?.call();
     _setLift(true);
     if (_grabOffset == 0.0) {
@@ -1891,6 +1958,7 @@ class ZhixinSlotSliderController {
     _stretch = 0.0;
     onDragStateChanged?.call();
     _setLift(false);
+    _setTransitionTarget(target);
     _animateToSlot(target.toDouble(), velocitySlotsPerSecond: velocitySlots);
 
     if (target != currentIndex) {
@@ -1905,12 +1973,15 @@ class ZhixinSlotSliderController {
     _stretch = 0.0;
     onDragStateChanged?.call();
     _setLift(false);
-    _animateToSlot(indexProvider().toDouble());
+    final target = indexProvider();
+    _setTransitionTarget(target);
+    _animateToSlot(target.toDouble());
   }
 
   void handleTap(int index) {
     final current = indexProvider();
-    if (index != current) {
+    if (index != current || _targetSlot != index) {
+      _setTransitionTarget(index);
       _animateToSlot(index.toDouble());
     }
     onChange(index);
@@ -1925,6 +1996,7 @@ class ZhixinSlotSliderController {
       if (_disposed || _dragging) return;
       final actual = indexProvider();
       if (actual != target && _animatingTarget == target.toDouble()) {
+        _setTransitionTarget(actual);
         _animateToSlot(actual.toDouble());
       }
     });
@@ -1932,6 +2004,7 @@ class ZhixinSlotSliderController {
 
   void dispose() {
     _disposed = true;
+    _position.removeListener(_onPositionChanged);
     _position.dispose();
     _lift.dispose();
   }

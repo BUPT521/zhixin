@@ -18,7 +18,7 @@ import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 记录页的查找范围选择器：切换全部、目标与材料之后，结果随范围收窄，标题栏
-/// 图标着色并写出一行当前条件，不需要再按一次搜索。
+/// 筛选按钮亮起主色底与前景色图标并写出一行当前条件，不需要再按一次搜索。
 void main() {
   registerWorkspaceTests();
 
@@ -155,7 +155,7 @@ void main() {
         .isNotEmpty;
 
     /// 标题栏筛选入口是否显示为生效：查找页与记录列表用同一种表示，筛过之后
-    /// 只有这一枚图标换成主色，搜索框下方不再另写一行。
+    /// 该筛选按钮亮起主色胶囊底，搜索框下方不再另写一行。
     bool filterActive(WidgetTester tester) => tester
         .widget<ZhixinHeaderAction>(
           find.byKey(const ValueKey('records-search-filter-entry')),

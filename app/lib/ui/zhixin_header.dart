@@ -166,7 +166,7 @@ class ZhixinHeader extends StatelessWidget {
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: _HeaderFeather(
+                child: HeaderScrollFeather(
                   progress: scrollProgress,
                   surface: theme.colors.surface,
                   light: light,
@@ -198,7 +198,7 @@ class ZhixinHeader extends StatelessWidget {
       children: [
         Positioned.fill(
           child: IgnorePointer(
-            child: _HeaderFeather(
+            child: HeaderScrollFeather(
               progress: scrollProgress,
               surface: theme.colors.surface,
               light: light,
@@ -413,10 +413,12 @@ class _HeaderGlassCapsule extends StatelessWidget {
         ? 4.0
         : (items.first is ZhixinHeaderButton ? 4.0 : 0.0);
     final headerData = forui.FHeaderData.of(context);
+    // 多枚图标在玻璃胶囊里同样保持 44 宽的点击区域，激活时的主色胶囊垫在 4px 水平
+    // 外边距之内，能呈现横向舒展的胶囊比例而不是逼近正圆。
     final compactActionStyle = multiIcon
         ? headerData.actionStyle.copyWith(
             padding: const .value(
-              EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             ),
           )
         : headerData.actionStyle;
@@ -433,20 +435,23 @@ class _HeaderGlassCapsule extends StatelessWidget {
         subtleShadow: true,
         child: forui.FHeaderData(
           actionStyle: compactActionStyle,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPad),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < items.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 2),
-                  PressFeedback.scale(
-                    scale: 0.95,
-                    enabled: _enabledOf(items[i]),
-                    child: items[i],
-                  ),
+          child: _HeaderCapsuleScope(
+            hasHorizontalPad: horizontalPad > 0,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    PressFeedback.scale(
+                      scale: 0.95,
+                      enabled: _enabledOf(items[i]),
+                      child: items[i],
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -455,10 +460,34 @@ class _HeaderGlassCapsule extends StatelessWidget {
   }
 }
 
+/// 标记当前动作是否位于已有水平内边距的 [_HeaderGlassCapsule] 内。
+///
+/// 在成组玻璃胶囊里，外层已经给两侧留出 4px，激活项的内嵌主色胶囊只在上下各缩
+/// 4px；而在独立圆形玻璃按钮或无外框场景里，四边各缩 4px 以维持同心圆弧。
+class _HeaderCapsuleScope extends InheritedWidget {
+  const _HeaderCapsuleScope({
+    required this.hasHorizontalPad,
+    required super.child,
+  });
+
+  final bool hasHorizontalPad;
+
+  static bool hasOuterHorizontalPad(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_HeaderCapsuleScope>()
+          ?.hasHorizontalPad ??
+      false;
+
+  @override
+  bool updateShouldNotify(_HeaderCapsuleScope oldWidget) =>
+      hasHorizontalPad != oldWidget.hasHorizontalPad;
+}
+
 /// 顶栏滚动渐变羽化宿主：仅在跨越 `0.01` 阈值时增删画布节点，连续滚动时直接
 /// 通过 [CustomPainter] 的 `repaint` 通道重绘，不触发组件重建。
-class _HeaderFeather extends StatefulWidget {
-  const _HeaderFeather({
+class HeaderScrollFeather extends StatefulWidget {
+  const HeaderScrollFeather({
+    super.key,
     required this.progress,
     required this.surface,
     required this.light,
@@ -471,10 +500,10 @@ class _HeaderFeather extends StatefulWidget {
   final bool reduceTransparency;
 
   @override
-  State<_HeaderFeather> createState() => _HeaderFeatherState();
+  State<HeaderScrollFeather> createState() => _HeaderScrollFeatherState();
 }
 
-class _HeaderFeatherState extends State<_HeaderFeather> {
+class _HeaderScrollFeatherState extends State<HeaderScrollFeather> {
   late bool _visible = widget.progress.value > 0.01;
 
   @override
@@ -484,7 +513,7 @@ class _HeaderFeatherState extends State<_HeaderFeather> {
   }
 
   @override
-  void didUpdateWidget(covariant _HeaderFeather oldWidget) {
+  void didUpdateWidget(covariant HeaderScrollFeather oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.progress != widget.progress) {
       oldWidget.progress.removeListener(_onProgressChanged);
@@ -583,23 +612,83 @@ class ZhixinHeaderAction extends StatelessWidget {
     super.key,
   });
 
+  static const double _activePillInset = 4.0;
+
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
 
-  /// 这一项处于生效状态时图标改用主色，例如记录页已经应用了筛选。
+  /// 这一项处于生效状态时在玻璃胶囊内部垫出主色实心胶囊并把图标换成压在主色
+  /// 上的前景色，例如记录页、安排页与各查找页已经应用了筛选。
   ///
-  /// 只改图标的颜色，不加角标与底色：标题栏动作的大小、背景与按压态都留给
-  /// 玻璃胶囊统一处理。
+  /// 外框仍由玻璃胶囊与独立圆形底座统一承载；激活底色缩进外框 4px，形成同心
+  /// 胶囊或圆形，按下时随所在动作一起轻微收缩。
   final bool active;
 
   @override
   Widget build(BuildContext context) {
-    return forui.FHeaderAction(
-      icon: Icon(icon, color: active ? context.zhixin.colors.primary : null),
-      onPress: onPressed,
-      semanticsLabel: tooltip,
-      semanticsTooltip: tooltip,
+    final theme = context.zhixin;
+    final duration = context.motionOf(theme.motion.fast);
+    final target = active ? 1.0 : 0.0;
+    if (duration == Duration.zero) {
+      return _buildContent(context, target);
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: target),
+      duration: duration,
+      curve: theme.motion.move,
+      builder: (context, progress, _) => _buildContent(context, progress),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, double progress) {
+    final theme = context.zhixin;
+    final fColors = forui.FTheme.of(context).colors;
+    final inCapsule = _HeaderCapsuleScope.hasOuterHorizontalPad(context);
+    final pillInset = inCapsule
+        ? const EdgeInsets.symmetric(vertical: _activePillInset)
+        : const EdgeInsets.all(_activePillInset);
+    final disabled = onPressed == null;
+    final pillBase = disabled
+        ? fColors.disable(theme.colors.primary)
+        : theme.colors.primary;
+    final idleIconColor = disabled
+        ? fColors.disable(fColors.foreground)
+        : fColors.foreground;
+    final activeIconColor = disabled
+        ? fColors.disable(theme.colors.onPrimary)
+        : theme.colors.onPrimary;
+    final iconColor = progress <= 0.0
+        ? null
+        : Color.lerp(idleIconColor, activeIconColor, progress);
+
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        if (progress > 0.0)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Padding(
+                padding: pillInset,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: pillBase.withValues(alpha: pillBase.a * progress),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: theme.radius.pill,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        forui.FHeaderAction(
+          selected: active,
+          icon: Icon(icon, color: iconColor),
+          onPress: onPressed,
+          semanticsLabel: tooltip,
+          semanticsTooltip: tooltip,
+        ),
+      ],
     );
   }
 }

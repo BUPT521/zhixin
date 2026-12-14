@@ -125,6 +125,9 @@ void main() {
     expect(markdown.linkColor, zhixinTheme.colorScheme.primary);
     expect(markdown.h1!.fontSize, lessThanOrEqualTo(20));
     expect(markdown.h2!.fontSize!, lessThan(markdown.h1!.fontSize!));
+    expect(markdown.h3!.fontSize!, greaterThan(markdown.h4!.fontSize!));
+    expect(markdown.h3!.fontWeight, FontWeight.w600);
+    expect(markdown.h4!.fontWeight, FontWeight.w600);
     expect(markdown.h6!.fontSize!, lessThanOrEqualTo(markdown.h3!.fontSize!));
     // 表头用主色浅底，与主色容器同属蓝色一族。
     expect(

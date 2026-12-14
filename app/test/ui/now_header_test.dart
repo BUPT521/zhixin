@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/app.dart';
+import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/companion_badge.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
@@ -11,6 +13,7 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_glass.dart';
 
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 首页顶栏与背景：两枚入口、人格介绍，以及高对比度下的点阵背景。
@@ -193,6 +196,69 @@ void main() {
     await tester.pump();
     expect(dots(), findsOneWidget);
     expect(rings(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首页滚动后顶栏显示羽化层，回到顶部时收起', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(title: '完成今日练习', estMinutes: 20);
+      for (var i = 0; i < 4; i++) {
+        await scope!.testing.conversations.create(title: '讨论 $i');
+      }
+      scope!.dataVersion.value++;
+    });
+    await settle(tester);
+
+    Finder feather() => find.descendant(
+      of: find.byType(NowHeader),
+      matching: find.byKey(const ValueKey('zhixin-header-feather')),
+    );
+    expect(feather(), findsNothing);
+
+    await tester.drag(
+      find.byKey(const PageStorageKey('now-scroll')),
+      const Offset(0, -160),
+    );
+    await settle(tester);
+    expect(feather(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首页首读入场用 FadeTransition 与重绘边界，不用 Opacity', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const ZhixinApp());
+      scope = tester.state<AppScopeState>(find.byType(AppScope));
+      await scope!.ready;
+    });
+    for (var i = 0; i < 40 && find.text('也可以从一件小事开始').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 5),
+      );
+    }
+
+    final card = find.text('也可以从一件小事开始');
+    expect(card, findsOneWidget);
+    expect(
+      find.ancestor(of: card, matching: find.byType(FadeTransition)),
+      findsWidgets,
+    );
+    expect(
+      find.ancestor(of: card, matching: find.byType(RepaintBoundary)),
+      findsWidgets,
+    );
+    expect(
+      find.ancestor(of: card, matching: find.byType(Opacity)),
+      findsNothing,
+    );
+    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 }

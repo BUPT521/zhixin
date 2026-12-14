@@ -148,10 +148,16 @@ class _DiscussionScrollToBottomButtonState
     value: widget.visible ? 1.0 : 0.0,
   )..addStatusListener(_onStatus);
 
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: const ZhixinMotion().springSnappy,
+    reverseCurve: const ZhixinMotion().exit,
+  );
+
   late final Animation<double> _scale = Tween<double>(
-    begin: 0.85,
+    begin: 0.68,
     end: 1.0,
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+  ).animate(_curve);
 
   bool _mounted = false;
 
@@ -161,14 +167,17 @@ class _DiscussionScrollToBottomButtonState
     _mounted = widget.visible;
   }
 
+  void _syncDurations(BuildContext context) {
+    final motion = context.zhixin.motion;
+    _controller.duration = context.motionOf(motion.standard);
+    _controller.reverseDuration = context.motionOf(motion.fast);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final theme = context.zhixin;
-    final duration = context.motionOf(theme.motion.fast);
-    _controller.duration = duration;
-    _controller.reverseDuration = duration;
-    if (duration == Duration.zero) {
+    _syncDurations(context);
+    if (_controller.duration == Duration.zero) {
       _controller.value = widget.visible ? 1.0 : 0.0;
       _mounted = widget.visible;
     }
@@ -178,10 +187,10 @@ class _DiscussionScrollToBottomButtonState
   void didUpdateWidget(covariant DiscussionScrollToBottomButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible == widget.visible) return;
-    final theme = context.zhixin;
-    final duration = context.motionOf(theme.motion.fast);
-    _controller.duration = duration;
-    _controller.reverseDuration = duration;
+    _syncDurations(context);
+    final duration = widget.visible
+        ? _controller.duration
+        : _controller.reverseDuration;
     if (widget.visible) {
       if (!_mounted) setState(() => _mounted = true);
       if (duration == Duration.zero) {
@@ -206,6 +215,7 @@ class _DiscussionScrollToBottomButtonState
   @override
   void dispose() {
     _controller.removeStatusListener(_onStatus);
+    _curve.dispose();
     _controller.dispose();
     super.dispose();
   }

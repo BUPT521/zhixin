@@ -6,6 +6,7 @@ import 'companion_badge.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_glass.dart';
+import 'zhixin_header.dart';
 
 /// 首页的一张气泡卡：白底、大圆角与一层柔和投影，像一轮对话里的消息块。
 ///
@@ -37,9 +38,14 @@ class NowBubble extends StatelessWidget {
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
+                stops: const [0.0, 0.68, 1.0],
                 colors: [
                   Color.alphaBlend(
                     theme.colors.primary.withValues(alpha: light ? 0.12 : 0.18),
+                    theme.colors.card,
+                  ),
+                  Color.alphaBlend(
+                    theme.colors.primary.withValues(alpha: light ? 0.03 : 0.06),
                     theme.colors.card,
                   ),
                   theme.colors.card,
@@ -518,7 +524,8 @@ class NowHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return SafeArea(
+    final scrollProgress = ZhixinHeaderScrollScope.maybeOf(context);
+    final bar = SafeArea(
       bottom: false,
       child: PageWidth(
         child: Padding(
@@ -555,6 +562,22 @@ class NowHeader extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (scrollProgress == null) return bar;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: HeaderScrollFeather(
+              progress: scrollProgress,
+              surface: theme.colors.surface,
+              light: context.isLight,
+              reduceTransparency: context.reduceTransparency,
+            ),
+          ),
+        ),
+        bar,
+      ],
     );
   }
 }
@@ -646,6 +669,22 @@ class NowPersonaIntro extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     final light = context.isLight;
+    final glyphKey = ValueKey((
+      sprout,
+      icon,
+      label.isEmpty ? '知' : label.substring(0, 1),
+    ));
+    final glyph = sprout
+        ? ZhixinMark(key: glyphKey, size: 28, ink: colors.onPrimaryContainer)
+        : icon != null
+        ? Icon(icon, key: glyphKey, size: 26, color: colors.onPrimaryContainer)
+        : Text(
+            label.isEmpty ? '知' : label.substring(0, 1),
+            key: glyphKey,
+            style: theme.text.titleLarge.copyWith(
+              color: colors.onPrimaryContainer,
+            ),
+          );
     final avatar = Container(
       key: const ValueKey('now-persona-avatar'),
       width: NowHeader.avatarSize,
@@ -670,16 +709,19 @@ class NowPersonaIntro extends StatelessWidget {
           shape: const CircleBorder(),
         ),
         child: Center(
-          child: sprout
-              ? ZhixinMark(size: 28, ink: colors.onPrimaryContainer)
-              : icon != null
-              ? Icon(icon, size: 26, color: colors.onPrimaryContainer)
-              : Text(
-                  label.isEmpty ? '知' : label.substring(0, 1),
-                  style: theme.text.titleLarge.copyWith(
-                    color: colors.onPrimaryContainer,
-                  ),
-                ),
+          child: AnimatedSwitcher(
+            duration: context.motionOf(theme.motion.standard),
+            switchInCurve: theme.motion.enter,
+            switchOutCurve: theme.motion.exit,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.86, end: 1.0).animate(animation),
+                child: child,
+              ),
+            ),
+            child: glyph,
+          ),
         ),
       ),
     );
@@ -692,7 +734,7 @@ class NowPersonaIntro extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             CompanionBadge(child: avatar),
-            SizedBox(height: theme.space.xs),
+            SizedBox(height: theme.space.sm + 2),
             DecoratedBox(
               decoration: ShapeDecoration(
                 color: colors.card,
@@ -716,10 +758,9 @@ class NowPersonaIntro extends StatelessWidget {
                 ),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 160),
-                  child: Text(
+                  child: AnimatedLabel(
                     label,
                     maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: theme.text.bodyMedium.copyWith(
                       fontWeight: FontWeight.w600,
                     ),

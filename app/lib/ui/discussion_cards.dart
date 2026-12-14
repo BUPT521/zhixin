@@ -102,43 +102,52 @@ class MemoryCard extends StatelessWidget {
         SizedBox(height: theme.space.xs),
         Text(
           '${draft.kind.label} · $source · $valid',
-          style: theme.text.bodySmall,
+          style: theme.text.bodySmall.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
         ),
         SizedBox(height: theme.space.gap),
-        Wrap(
-          spacing: theme.space.sm,
-          children: [
-            if (pending) ...[
-              forui.FButton(
-                variant: action == MemoryCardAction.delete
-                    ? forui.FButtonVariant.destructive
-                    : forui.FButtonVariant.secondary,
-                mainAxisSize: MainAxisSize.min,
-                onPress: onAccept,
-                child: Text(switch (action) {
-                  MemoryCardAction.add => '记下',
-                  MemoryCardAction.update => '保存修改',
-                  MemoryCardAction.delete => '删除',
-                }),
-              ),
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: onDismiss,
-                child: Text(switch (action) {
-                  MemoryCardAction.add => '不记',
-                  MemoryCardAction.update => '不改',
-                  MemoryCardAction.delete => '保留',
-                }),
-              ),
-            ] else
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: item.commitId == null ? null : onUndo,
-                child: const Text('撤销'),
-              ),
-          ],
+        AnimatedSwitcher(
+          duration: context.motionOf(theme.motion.fast),
+          switchInCurve: theme.motion.enter,
+          switchOutCurve: theme.motion.exit,
+          layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+          child: Wrap(
+            key: ValueKey(pending),
+            spacing: theme.space.sm,
+            children: [
+              if (pending) ...[
+                forui.FButton(
+                  variant: action == MemoryCardAction.delete
+                      ? forui.FButtonVariant.destructive
+                      : forui.FButtonVariant.secondary,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onAccept,
+                  child: Text(switch (action) {
+                    MemoryCardAction.add => '记下',
+                    MemoryCardAction.update => '保存修改',
+                    MemoryCardAction.delete => '删除',
+                  }),
+                ),
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onDismiss,
+                  child: Text(switch (action) {
+                    MemoryCardAction.add => '不记',
+                    MemoryCardAction.update => '不改',
+                    MemoryCardAction.delete => '保留',
+                  }),
+                ),
+              ] else
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: item.commitId == null ? null : onUndo,
+                  child: const Text('撤销'),
+                ),
+            ],
+          ),
         ),
       ],
     );
@@ -171,11 +180,26 @@ class SuggestionCard extends StatelessWidget {
       title: '下一步建议',
       status: minutes != null && minutes > 0 ? '约 $minutes 分钟' : null,
       children: [
-        Text(draft.title, style: theme.text.titleSmall),
+        Text(
+          draft.title,
+          style: theme.text.bodyMedium.copyWith(fontWeight: FontWeight.w600),
+        ),
+        if (draft.action != null || draft.endCondition != null)
+          SizedBox(height: theme.space.xs),
         if (draft.action != null)
-          Text('要做的事：${draft.action}', style: theme.text.bodySmall),
+          Text(
+            '要做的事：${draft.action}',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
         if (draft.endCondition != null)
-          Text('结束条件：${draft.endCondition}', style: theme.text.bodySmall),
+          Text(
+            '结束条件：${draft.endCondition}',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
         SizedBox(height: theme.space.gap),
         Wrap(
           spacing: theme.space.sm,

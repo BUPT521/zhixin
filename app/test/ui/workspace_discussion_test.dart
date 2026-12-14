@@ -150,10 +150,18 @@ void main() {
     final bodyEnter = find.byWidgetPredicate(
       (widget) => widget is DiscussionEnterTransition && widget.fade,
     );
-    // 标题栏里有液态玻璃，只做位移，不套不透明度。
+    // 标题栏里有液态玻璃，只做位移，不套不透明度；两者都在重绘边界内。
     expect(
       find.descendant(of: headerEnter, matching: find.byType(FadeTransition)),
       findsNothing,
+    );
+    expect(
+      find.descendant(of: headerEnter, matching: find.byType(RepaintBoundary)),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: bodyEnter, matching: find.byType(RepaintBoundary)),
+      findsWidgets,
     );
     final bodyFade = find
         .descendant(of: bodyEnter, matching: find.byType(FadeTransition))
