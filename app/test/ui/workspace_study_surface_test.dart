@@ -10,6 +10,7 @@ void main() {
   registerWorkspaceTests();
   String? pending;
   var allowed = true;
+  var promoteAllowed = true;
   final calls = <MethodCall>[];
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -18,6 +19,7 @@ void main() {
     pending = null;
     calls.clear();
     allowed = true;
+    promoteAllowed = true;
     messenger.setMockMethodCallHandler(StudySurface.channel, (call) async {
       calls.add(call);
       if (call.method == 'take') {
@@ -26,6 +28,7 @@ void main() {
         return key;
       }
       if (call.method == 'track' || call.method == 'finish') return allowed;
+      if (call.method == 'canPromote') return promoteAllowed;
       return null;
     });
   });
@@ -98,6 +101,21 @@ void main() {
     await settle(tester);
     expect(calls.where((call) => call.method == 'finish'), isEmpty);
     expect(find.byType(HomeShell), findsOneWidget);
+  });
+
+  testWidgets('系统未允许实时更新时提示去开启', (tester) async {
+    promoteAllowed = false;
+    await openApp(tester);
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      'id',
+      Object(),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('流体云'), findsOneWidget);
+    expect(find.text('去开启'), findsOneWidget);
+    await clearToasts(tester);
   });
 
   testWidgets('后台回答中断时更新同一条提示，点击返回原讨论', (tester) async {

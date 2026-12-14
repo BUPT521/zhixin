@@ -113,7 +113,24 @@ class StudySurface {
         },
       );
     } else if (context.mounted) {
-      showTrackingNotice();
+      // 通知已经发出；系统没允许实时更新时说明去哪里打开，别让用户以为通知不生效。
+      final canPromote = await _invoke<bool>('canPromote');
+      if (!context.mounted || surface._tracking != tracking) return;
+      if (canPromote == true) {
+        showTrackingNotice();
+      } else {
+        showActionToast(
+          context,
+          '已开启进度通知；系统还没允许实时更新，状态栏与流体云不会出现',
+          label: '去开启',
+          onPressed: () async {
+            final opened = await _invoke<bool>('promotionSettings');
+            if (opened != true && context.mounted) {
+              showToast(context, '请在系统设置的通知页里打开“流体云显示实时活动”');
+            }
+          },
+        );
+      }
     }
   }
 

@@ -47,6 +47,23 @@ class StudySurface(private val activity: MainActivity) {
                             activity.startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
                         }.isSuccess)
                     }
+                    // 系统是否允许这个应用发实时更新（ColorOS 里是“流体云显示实时活动”）。
+                    "canPromote" -> result.success(
+                        if (Build.VERSION.SDK_INT >= 36) {
+                            runCatching { notifications.canPostPromotedNotifications() }.getOrDefault(false)
+                        } else false
+                    )
+                    "promotionSettings" -> {
+                        val opened = if (Build.VERSION.SDK_INT >= 36) {
+                            runCatching {
+                                activity.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                                )
+                            }.isSuccess
+                        } else false
+                        result.success(opened)
+                    }
                     "finish" -> {
                         // 用户已经划掉提示时，不再另外发送完成通知。
                         val visible = runCatching { notifications.activeNotifications.any { it.id == ID } }.getOrDefault(false)
