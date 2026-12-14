@@ -2,12 +2,62 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../app_scope.dart';
 import '../application/docx_import.dart';
 import '../domain/models/material.dart';
+import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'theme.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_select.dart';
+import 'zhixin_toast.dart';
+
+/// 导入材料前读取可选目标列表；失败时就地提示并返回空，避免材料页与分享导入各写一遍。
+Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(
+  BuildContext context, {
+  String kept = '材料没有改动',
+}) async {
+  try {
+    final goals = await AppScope.of(context).study.plan.goals();
+    return [
+      for (final goal in goals)
+        (id: goal.id, title: goal.title, active: goal.active),
+    ];
+  } catch (error, stack) {
+    if (!context.mounted) return null;
+    final message = describeFailure(
+      context,
+      error,
+      stack,
+      action: '读取目标列表',
+      kind: 'materials_goals',
+      kept: kept,
+      next: retryNext,
+    );
+    showToast(context, message);
+    return null;
+  }
+}
+
+/// 统一格式化 Word 导入解析与写入失败说明；[FormatException] 直接展示解析原因。
+String describeDocxImportFailure(
+  BuildContext context,
+  Object error,
+  StackTrace stack, {
+  String kept = '已有材料未受影响',
+  String next = '可以重新选择文件后再试',
+}) {
+  if (error is FormatException) return error.message;
+  return describeFailure(
+    context,
+    error,
+    stack,
+    action: '导入 Word 材料',
+    kind: 'docx_import',
+    kept: kept,
+    next: next,
+  );
+}
 
 /// 导入 .docx 前的确认：名称、归属目标与片段预览。
 ///

@@ -9,6 +9,7 @@ import '../application/active_report_service.dart';
 import '../application/prefetch_service.dart';
 import '../application/update_check_service.dart';
 import '../platform/share_intake_channel.dart';
+import '../plugins/share/share_intake_plugin.dart';
 import 'copy.dart';
 import 'haptics.dart';
 import 'mine_page.dart';
@@ -21,6 +22,7 @@ import 'telemetry_notice.dart';
 import 'theme.dart';
 import 'update_notice.dart';
 import 'zhixin_bottom_bar.dart';
+import 'zhixin_glass.dart';
 import 'zhixin_toast.dart';
 
 /// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
@@ -66,9 +68,14 @@ class _HomeShellState extends State<HomeShell> {
   Timer? _secondaryPrefetchTimer;
   int _secondaryPrefetchSequence = 0;
 
-  /// 系统分享通道：读取冷启动分享并在运行期接收新分享，弹窗不重叠。
+  /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
   bool _handlingShare = false;
+  String? _activeShareFingerprint;
+  Set<String> _activeSharePaths = const <String>{};
+  String? _lastAcceptedFingerprint;
+  DateTime? _lastAcceptedAt;
+  OverlayEntry? _dragOverlay;
 
   /// 各栏页面只建一次；跳转与数据版本都通过 notifier 传，不靠重建。
   List<Widget>? _pages;
@@ -108,6 +115,7 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     _index.addListener(_onIndexChanged);
     _shareChannel.pending.addListener(_onPendingShareChanged);
+    _shareChannel.dragActive.addListener(_onDragActiveChanged);
     unawaited(_shareChannel.attach());
   }
 
@@ -178,6 +186,8 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     _index.removeListener(_onIndexChanged);
     _shareChannel.pending.removeListener(_onPendingShareChanged);
+    _shareChannel.dragActive.removeListener(_onDragActiveChanged);
+    _removeDragOverlay();
     _shareChannel.dispose();
     _preloadTimer?.cancel();
     _secondaryPrefetchTimer?.cancel();
@@ -186,8 +196,96 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  void _onDragActiveChanged() {
+    if (!mounted) return;
+    if (_shareChannel.dragActive.value) {
+      if (_dragOverlay != null) return;
+      final overlay = Overlay.maybeOf(context);
+      if (overlay == null) return;
+      final pluginEnabled = AppScope.of(context).services.plugins.runtime
+          .isEnabled(shareIntakeManifest.id);
+      final entry = OverlayEntry(
+        builder: (overlayContext) {
+          final theme = overlayContext.zhixin;
+          return IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: pluginEnabled
+                      ? theme.colors.primary.withValues(alpha: 0.45)
+                      : theme.colors.outline,
+                  width: 3,
+                ),
+              ),
+              child: SafeArea(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: theme.space.xl),
+                    child: ZhixinLiquidGlass(
+                      subtleShadow: true,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: theme.space.lg,
+                          vertical: theme.space.sm,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              pluginEnabled
+                                  ? FLucideIcons.fileUp
+                                  : FLucideIcons.ban,
+                              size: 18,
+                              color: pluginEnabled
+                                  ? theme.colors.primary
+                                  : theme.colors.onSurfaceVariant,
+                            ),
+                            SizedBox(width: theme.space.xs),
+                            Text(
+                              pluginEnabled ? '松开以带入或导入知新' : '「分享到知新」插件已停用',
+                              style: theme.text.bodyMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+      _dragOverlay = entry;
+      overlay.insert(entry);
+    } else {
+      _removeDragOverlay();
+    }
+  }
+
+  void _removeDragOverlay() {
+    _dragOverlay?.remove();
+    _dragOverlay = null;
+  }
+
+  Set<String> _payloadPaths(SharePayload payload) => {
+    if (payload.file case final doc?) doc.path,
+    ...payload.imagePaths,
+  };
+
   void _onPendingShareChanged() {
-    if (!mounted || _handlingShare || _shareChannel.pending.value == null) {
+    final pending = _shareChannel.pending.value;
+    if (!mounted || pending == null) return;
+    if (_handlingShare) {
+      if (pending.contentFingerprint == _activeShareFingerprint) {
+        final dropped = _shareChannel.takePending();
+        if (dropped != null &&
+            _payloadPaths(dropped)
+                .every((path) => !_activeSharePaths.contains(path))) {
+          unawaited(cleanupSharePayloadFiles(dropped));
+        }
+      }
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -199,11 +297,28 @@ class _HomeShellState extends State<HomeShell> {
     if (!mounted || _handlingShare) return;
     final payload = _shareChannel.takePending();
     if (payload == null) return;
+    final fingerprint = payload.contentFingerprint;
+    final lastAt = _lastAcceptedAt;
+    if (!payload.hasError &&
+        lastAt != null &&
+        _lastAcceptedFingerprint == fingerprint &&
+        DateTime.now().difference(lastAt) < const Duration(seconds: 3)) {
+      await cleanupSharePayloadFiles(payload);
+      return;
+    }
     _handlingShare = true;
+    _activeShareFingerprint = fingerprint;
+    _activeSharePaths = _payloadPaths(payload);
     try {
-      await handleIncomingShare(context, payload);
+      final accepted = await handleIncomingShare(context, payload);
+      if (accepted) {
+        _lastAcceptedFingerprint = fingerprint;
+        _lastAcceptedAt = DateTime.now();
+      }
     } finally {
       _handlingShare = false;
+      _activeShareFingerprint = null;
+      _activeSharePaths = const <String>{};
       if (mounted && _shareChannel.pending.value != null) {
         _onPendingShareChanged();
       }

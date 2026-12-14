@@ -205,28 +205,8 @@ class MaterialListState extends State<MaterialList>
   void _clearNotice() => clearNotice(_notice, () => _notice = null);
 
   /// 打开导入对话框之前读一次目标列表；归属选项只在打开对话框时用得到。
-  Future<List<({String id, String title, bool active})>?> _loadGoals() async {
-    try {
-      final goals = await AppScope.of(context).study.plan.goals();
-      return [
-        for (final goal in goals)
-          (id: goal.id, title: goal.title, active: goal.active),
-      ];
-    } catch (error, stack) {
-      if (!mounted) return null;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取目标列表',
-        kind: 'materials_goals',
-        kept: '材料没有改动',
-        next: retryNext,
-      );
-      showToast(context, message);
-      return null;
-    }
-  }
+  Future<List<({String id, String title, bool active})>?> _loadGoals() =>
+      loadMaterialGoalChoices(context);
 
   /// 从节标题发起导入：按材料页自己的流程选择粘贴原文或 Word 文件，导入成功
   /// 之后打开新的一份。
@@ -317,18 +297,7 @@ class MaterialListState extends State<MaterialList>
       await _openImportedMaterial(id);
     } catch (error, stack) {
       if (!mounted) return;
-      final message = error is FormatException
-          ? error.message
-          : describeFailure(
-              context,
-              error,
-              stack,
-              action: '导入 Word 材料',
-              kind: 'docx_import',
-              kept: '已有材料未受影响',
-              next: '可以重新选择文件后再试',
-            );
-      showToast(context, message);
+      showToast(context, describeDocxImportFailure(context, error, stack));
     } finally {
       if (mounted) setState(() => _importingWord = false);
     }

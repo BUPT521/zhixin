@@ -178,12 +178,13 @@ class DiscussionController extends ChangeNotifier {
     if (!_disposed) _streamNotifier.value = next;
   }
 
-  /// 初始化一次会话：挂接查找控制器、首读订阅与首页带入的文字或图片。
+  /// 初始化一次会话：挂接查找控制器、首读订阅与带入的文字或图片。
   void initialize(
     BuildContext context, {
     required String? conversationId,
     required String initialText,
     required List<XFile> initialImages,
+    bool autoSend = true,
   }) {
     if (_initialized) return;
     _initialized = true;
@@ -220,9 +221,9 @@ class DiscussionController extends ChangeNotifier {
     readConfigured(context);
 
     if (initialImages.isNotEmpty) {
-      // 图片已经在首页取好并框过，这里只摆进输入区；文字与图片由用户确认后再发。
+      // 图片已经在首页或分享面板取好，这里只摆进输入区；文字与图片由用户确认后再发。
       attachments.adopt(initialImages);
-    } else if (initialText.trim().isNotEmpty) {
+    } else if (autoSend && initialText.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_disposed && context.mounted) send(context);
       });

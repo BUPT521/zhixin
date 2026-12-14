@@ -56,7 +56,7 @@ class LearningPage extends StatefulWidget {
 }
 
 class _LearningPageState extends State<LearningPage>
-    with FailureReporting<LearningPage> {
+    with FailureReporting<LearningPage>, WidgetsBindingObserver {
   /// 这道题的一屏订阅：原题、历次尝试、最近消息、判断与记忆建议都从它读
   /// （ADR-0014），保存、求助、接受记忆与提交之后的重读由数据层完成。
   Stream<QuestionView>? _stream;
@@ -80,6 +80,7 @@ class _LearningPageState extends State<LearningPage>
   bool _started = false;
   bool _leaving = false;
   bool _dirty = false;
+  bool _savingOnPause = false;
 
   /// 生成中的帮助只重建结果卡片，不带着整页题目与历次尝试一起重建。
   final ValueNotifier<String> _streamingHelp = ValueNotifier<String>('');
@@ -133,6 +134,7 @@ class _LearningPageState extends State<LearningPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _answerDraft.addListener(_onDraftChanged);
     _solutionDraft.addListener(_onDraftChanged);
     _feedbackDraft.addListener(_onDraftChanged);
@@ -141,6 +143,7 @@ class _LearningPageState extends State<LearningPage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _streamingHelp.dispose();
     _answerDraft
       ..removeListener(_onDraftChanged)
@@ -156,6 +159,30 @@ class _LearningPageState extends State<LearningPage>
       ..dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      unawaited(_saveDraftOnPause());
+    }
+  }
+
+  Future<void> _saveDraftOnPause() async {
+    if (!mounted ||
+        _view == null ||
+        _busy ||
+        _leaving ||
+        _savingOnPause ||
+        !_hasPendingDraft) {
+      return;
+    }
+    _savingOnPause = true;
+    try {
+      await _saveDraft(notify: false);
+    } finally {
+      _savingOnPause = false;
+    }
   }
 
   @override

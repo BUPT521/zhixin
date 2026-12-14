@@ -99,11 +99,12 @@ Future<void> openDiscussion(BuildContext context, String conversationId) =>
       (_) => DiscussionPage(conversationId: conversationId),
     );
 
-/// 从首页带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
+/// 从首页或外部入口带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
 Future<void> openNewDiscussion(
   BuildContext context, {
   String initialText = '',
   List<XFile> initialImages = const [],
+  bool autoSend = true,
   VoidCallback? onSubmitted,
 }) => _pushConversation(
   context,
@@ -111,6 +112,7 @@ Future<void> openNewDiscussion(
     startNew: true,
     initialText: initialText,
     initialImages: initialImages,
+    autoSend: autoSend,
     onSubmitted: onSubmitted,
   ),
 );

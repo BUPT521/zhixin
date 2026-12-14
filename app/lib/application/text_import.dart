@@ -28,16 +28,22 @@ final RegExp _unsafeName = RegExp(r'[/\\\x00-\x1f]');
 /// 这份文件名是不是纯文本；不区分大小写。
 bool isTextFile(String? name) {
   final lower = name?.trim().toLowerCase() ?? '';
-  return lower.endsWith('.txt') || lower.endsWith('.md');
+  return lower.endsWith('.txt') ||
+      lower.endsWith('.md') ||
+      lower.endsWith('.markdown');
 }
 
-bool _isMarkdown(String name) => name.trim().toLowerCase().endsWith('.md');
+bool _isMarkdown(String name) {
+  final lower = name.trim().toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.markdown');
+}
 
-/// 读好的文本文件：文件名与按页排好的片段。
+/// 读好的文本文件：文件名、规范化后的纯文本正文与按页排好的片段。
 class TextImport {
-  const TextImport._(this.fileName, this.pages);
+  const TextImport._(this.fileName, this.plainText, this.pages);
 
   final String fileName;
+  final String plainText;
   final List<MaterialPageDraft> pages;
 
   /// 读一个文本文件；扩展名不对、不是纯文本、空文件或超过上限时抛
@@ -92,7 +98,7 @@ TextImport _parseText(String fileName, Uint8List bytes) {
     throw const FormatException('这个文件里没有可读取的文字');
   }
   var pageNo = 0;
-  return TextImport._(fileName, [
+  return TextImport._(fileName, text, [
     for (final section in sections)
       (pageNo: ++pageNo, content: section.content, label: section.label),
   ]);

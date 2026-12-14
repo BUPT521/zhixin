@@ -14,15 +14,17 @@ class DiscussionPage extends StatelessWidget {
     this.startNew = false,
     this.initialText = '',
     this.initialImages = const [],
+    this.autoSend = true,
     this.onSubmitted,
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
   final bool startNew;
 
-  /// 首页带进来的文字与图片：进页面时先摆进输入区，由用户确认后发送。
+  /// 首页或外部入口带进来的文字与图片：进页面时先摆进输入区。
   final String initialText;
   final List<XFile> initialImages;
+  final bool autoSend;
 
   /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
@@ -34,6 +36,7 @@ class DiscussionPage extends StatelessWidget {
       startNew: startNew,
       initialText: initialText,
       initialImages: initialImages,
+      autoSend: autoSend,
       onSubmitted: onSubmitted,
     );
   }

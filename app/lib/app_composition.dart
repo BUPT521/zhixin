@@ -17,6 +17,7 @@ import 'application/context_service.dart';
 import 'application/continue_service.dart';
 import 'application/cross_session_service.dart';
 import 'application/discussion_service.dart';
+import 'application/docx_import.dart';
 import 'application/embedding_settings.dart';
 import 'application/evidence_service.dart';
 import 'application/feedback_service.dart';
@@ -67,6 +68,7 @@ import 'data/repository/settings_repository.dart';
 import 'data/repository/study_plan_repository.dart';
 import 'data/repository/study_repository.dart';
 import 'data/repository/task_repository.dart';
+import 'domain/models/material.dart' show MaterialPageDraft;
 import 'data/revisions/asset_store.dart';
 import 'data/revisions/revision_cursor.dart';
 import 'data/revisions/revision_engine.dart';
@@ -991,16 +993,46 @@ final class _MaterialPluginDraftBackend implements PluginDraftSubmitBackend {
       throw PluginArgumentError('不支持的插件草稿类型：$writeType');
     }
     final title = (draft['title'] as String? ?? '').trim();
-    final content = (draft['content'] as String? ?? '').trim();
-    final sourceRef = (draft['sourceRef'] as String?)?.trim();
-    final goalId = (draft['goalId'] as String?)?.trim();
     if (title.isEmpty) throw const PluginArgumentError('材料标题不能为空');
+    final goalId = (draft['goalId'] as String?)?.trim();
+    final cleanGoalId = goalId == null || goalId.isEmpty ? null : goalId;
+    final expectedEpoch = draft['expectedEpoch'] as int?;
+    final service = _material();
+
+    final docx = draft['docx'];
+    if (docx is DocxImport) {
+      return service.importDocx(
+        document: docx,
+        title: title,
+        goalId: cleanGoalId,
+        expectedEpoch: expectedEpoch ?? service.dataEpoch,
+      );
+    }
+
+    final sourceRef = (draft['sourceRef'] as String?)?.trim();
+    final cleanSourceRef = sourceRef == null || sourceRef.isEmpty
+        ? null
+        : sourceRef;
+    final rawPages = draft['pages'];
+    if (rawPages is List<MaterialPageDraft>) {
+      if (rawPages.isEmpty) throw const PluginArgumentError('材料正文不能为空');
+      return service.importMaterial(
+        title: title,
+        sourceRef: cleanSourceRef,
+        goalId: cleanGoalId,
+        pages: rawPages,
+        expectedEpoch: expectedEpoch,
+      );
+    }
+
+    final content = (draft['content'] as String? ?? '').trim();
     if (content.isEmpty) throw const PluginArgumentError('材料正文不能为空');
-    return _material().importMaterial(
+    return service.importMaterial(
       title: title,
-      sourceRef: sourceRef == null || sourceRef.isEmpty ? null : sourceRef,
-      goalId: goalId == null || goalId.isEmpty ? null : goalId,
+      sourceRef: cleanSourceRef,
+      goalId: cleanGoalId,
       pages: [(pageNo: 1, content: content, label: null)],
+      expectedEpoch: expectedEpoch,
     );
   }
 }

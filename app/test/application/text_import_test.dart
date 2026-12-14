@@ -102,4 +102,11 @@ void main() {
       formatError('4 MB'),
     );
   });
+
+  test('TextImport 保留规范化后的纯文本正文，并支持 .markdown 扩展名', () async {
+    final document = await readText('guide.markdown', '# 概念\r\n第一行\r\n\r\n第二行');
+    expect(document.plainText, '# 概念\n第一行\n\n第二行');
+    expect(document.pages.single.label, '概念');
+    expect(document.pages.single.content, '第一行\n\n第二行');
+  });
 }

@@ -662,4 +662,43 @@ void main() {
     expect(rows!.single.question.stem, '保留的题目');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('切到后台时自动保存学习页未提交草稿', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '切应用后继续的题目'),
+    ))!;
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => LearningPage(questionId: id)),
+    );
+    await settle(tester);
+
+    final fields = find.descendant(
+      of: find.byType(LearningPage),
+      matching: editableFields(),
+    );
+    await tester.enterText(fields.at(0), '还没提交的答案草稿');
+    await tester.enterText(fields.at(1), '还没提交的思路草稿');
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await settle(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+
+    final saved = await tester.runAsync(
+      () => scope!.testing.attempts.attemptsFor(id),
+    );
+    expect(saved!.single.userAnswer, '还没提交的答案草稿');
+    expect(saved.single.solution, '还没提交的思路草稿');
+    expect(saved.single.submitted, isFalse);
+    expect(tester.takeException(), isNull);
+  });
 }

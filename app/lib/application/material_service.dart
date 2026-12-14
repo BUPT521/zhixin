@@ -96,18 +96,21 @@ class MaterialService {
     MaterialKind kind = MaterialKind.text,
     String? sourceRef,
     String? goalId,
+    int? expectedEpoch,
   }) {
-    return transactions.run(
-      (txn) => materials.createWithPages(
+    return transactions.run((txn) {
+      if (expectedEpoch != null && runtime.dataEpoch != expectedEpoch) {
+        throw const UserFailure('数据版本已变更，请重新导入材料');
+      }
+      return materials.createWithPages(
         title: title,
         pages: pages,
         kind: kind,
         sourceRef: sourceRef,
         goalId: goalId,
         transaction: txn,
-      ),
-      label: '导入材料',
-    );
+      );
+    }, label: '导入材料');
   }
 
   Future<String> importDocx({

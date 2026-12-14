@@ -1,16 +1,25 @@
 package com.zhixin.app
 
+import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.view.DragAndDropPermissions
+import android.view.DragEvent
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -21,11 +30,51 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterFragmentActivity() {
     private data class PendingExport(val source: File, val result: MethodChannel.Result)
 
+    private data class UriMetadata(val displayName: String?, val sizeBytes: Long?)
+
+    private sealed class IncomingKind {
+        data object Image : IncomingKind()
+        data object Docx : IncomingKind()
+        data class TextDoc(val preferredExtension: String) : IncomingKind()
+        data object Unsupported : IncomingKind()
+    }
+
+    private sealed class CopyResult {
+        data class Success(val path: String) : CopyResult()
+        data class Failure(val code: String, val message: String) : CopyResult()
+    }
+
+    private class FileSizeExceededException : IOException()
+
     private var pendingExport: PendingExport? = null
     private var shareChannel: MethodChannel? = null
     private var pendingShare: Map<String, Any?>? = null
     private var extractingInitialShare = false
     private var pendingTakeResult: MethodChannel.Result? = null
+    private var dartIntakeAttached = false
+    private var currentIntentHandled = false
+    private var dragListenerTarget: View? = null
+    private var lastDropSignature: String? = null
+    private var lastDropUptimeMs: Long = 0L
+
+    companion object {
+        private const val SHARE_CHANNEL = "com.zhixin.app/share_intake"
+        private const val SHARE_CACHE_DIR = "share-intake"
+        private const val EXTRA_SHARE_HANDLED = "com.zhixin.app.SHARE_HANDLED"
+        private const val STATE_SHARE_HANDLED = "com.zhixin.app.STATE_SHARE_HANDLED"
+
+        private const val DOCX_MIME =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        private val TEXT_MIMES = setOf("text/plain", "text/markdown", "text/x-markdown")
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+
+        private const val MAX_SHARE_IMAGES = 2
+        private const val MAX_DOCX_BYTES = 16L * 1024L * 1024L
+        private const val MAX_TEXT_BYTES = 4L * 1024L * 1024L
+        private const val MAX_IMAGE_BYTES = 32L * 1024L * 1024L
+        private const val STALE_CACHE_MILLIS = 24L * 60L * 60L * 1000L
+        private const val DROP_DEDUP_WINDOW_MS = 800L
+    }
 
     // 保存位置选择器改用 Activity Result API：旧的 startActivityForResult
     // 从 API 30 起已弃用，只有 ComponentActivity 才能注册这个回调。
@@ -49,12 +98,31 @@ class MainActivity : FlutterFragmentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
-        handleShareIntent(intent, fromNewIntent = false)
+        pruneStaleShareCache()
+        attachDragListenerIfNeeded()
+        val restoredHandled = savedInstanceState?.getBoolean(STATE_SHARE_HANDLED, false) ?: false
+        if (!restoredHandled) {
+            handleShareIntent(intent, fromNewIntent = false)
+        } else {
+            currentIntentHandled = true
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_SHARE_HANDLED, currentIntentHandled)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         requestPreferredRefreshRate()
+        attachDragListenerIfNeeded()
+        window.decorView.post { attachDragListenerIfNeeded() }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        attachDragListenerIfNeeded()
     }
 
     // 请求同分辨率下的最高显示刷新率，避免部分高刷机型把 Flutter 窗口锁在 60Hz。
@@ -81,6 +149,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        currentIntentHandled = false
         handleShareIntent(intent, fromNewIntent = true)
     }
 
@@ -112,12 +181,13 @@ class MainActivity : FlutterFragmentActivity() {
             }
 
         shareChannel =
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/share_intake").apply {
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).apply {
                 setMethodCallHandler { call, result ->
                     if (call.method != "takeInitialShare") {
                         result.notImplemented()
                         return@setMethodCallHandler
                     }
+                    dartIntakeAttached = true
                     val ready = pendingShare
                     if (ready != null) {
                         pendingShare = null
@@ -132,16 +202,166 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 
+    private fun attachDragListenerIfNeeded() {
+        val content = findViewById<View>(android.R.id.content) ?: return
+        val target = findFlutterView(content) ?: content
+        if (dragListenerTarget === target) return
+        dragListenerTarget?.setOnDragListener(null)
+        dragListenerTarget = target
+        target.setOnDragListener { _, event -> handleDragEvent(event) }
+    }
+
+    private fun findFlutterView(root: View): FlutterView? {
+        if (root is FlutterView) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                val found = findFlutterView(root.getChildAt(index))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun notifyDragActive(active: Boolean) {
+        if (!dartIntakeAttached) return
+        shareChannel?.invokeMethod("onDragActive", active)
+    }
+
+    private fun handleDragEvent(event: DragEvent): Boolean {
+        return when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> {
+                if (event.localState != null) {
+                    false
+                } else {
+                    val desc = event.clipDescription
+                    desc != null && desc.mimeTypeCount > 0
+                }
+            }
+            DragEvent.ACTION_DRAG_ENTERED -> {
+                notifyDragActive(true)
+                true
+            }
+            DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                notifyDragActive(false)
+                true
+            }
+            DragEvent.ACTION_DROP -> {
+                notifyDragActive(false)
+                val clipData = event.clipData ?: return true
+                val (uris, text) = extractClipData(clipData)
+                if (uris.isEmpty() && text == null) return true
+
+                val signature = "${text.orEmpty()}|${uris.joinToString(",")}"
+                val now = SystemClock.uptimeMillis()
+                if (signature == lastDropSignature && now - lastDropUptimeMs < DROP_DEDUP_WINDOW_MS) {
+                    return true
+                }
+                lastDropSignature = signature
+                lastDropUptimeMs = now
+
+                if (uris.isEmpty()) {
+                    deliverSharePayload(
+                        mapOf(
+                            "deliveryId" to UUID.randomUUID().toString(),
+                            "source" to "drag",
+                            "text" to text,
+                            "imagePaths" to emptyList<String>(),
+                        ),
+                        fromNewIntent = true,
+                    )
+                    return true
+                }
+
+                // Android 临时读取授权只能在 ACTION_DROP 内同步申请，读取完立即释放。
+                val permissions: DragAndDropPermissions? = runCatching {
+                    requestDragAndDropPermissions(event)
+                }.getOrNull()
+                val resolver = applicationContext.contentResolver
+                val cacheRoot = File(cacheDir, SHARE_CACHE_DIR)
+                thread(name = "zhixin-drop-intake") {
+                    val payload =
+                        try {
+                            buildPayloadForUris(
+                                resolver = resolver,
+                                cacheRoot = cacheRoot,
+                                uris = uris,
+                                fallbackMime = clipData.description?.getMimeType(0),
+                                accompanyingText = text,
+                                source = "drag",
+                            )
+                        } finally {
+                            try {
+                                permissions?.release()
+                            } catch (_: Exception) {
+                            }
+                        }
+                    runOnUiThread {
+                        if (payload != null) {
+                            deliverSharePayload(payload, fromNewIntent = true)
+                        }
+                    }
+                }
+                true
+            }
+            else -> true
+        }
+    }
+
+    private fun extractClipData(clipData: ClipData): Pair<List<Uri>, String?> {
+        val uris = LinkedHashMap<String, Uri>()
+        val texts = mutableListOf<String>()
+        for (i in 0 until clipData.itemCount) {
+            val item = clipData.getItemAt(i)
+            val uri = item.uri
+            if (uri != null) {
+                uris.putIfAbsent(uri.toString(), uri)
+                continue
+            }
+            val rawText = item.text?.toString()?.trim()
+            if (!rawText.isNullOrEmpty()) {
+                texts.add(rawText)
+            } else if (!item.htmlText.isNullOrBlank()) {
+                val coerced = item.coerceToText(this)?.toString()?.trim()
+                if (!coerced.isNullOrEmpty()) {
+                    texts.add(coerced)
+                }
+            }
+        }
+        val combinedText = texts.joinToString("\n").trim().takeIf { it.isNotEmpty() }
+        return uris.values.toList() to combinedText
+    }
+
     private fun handleShareIntent(intent: Intent?, fromNewIntent: Boolean) {
         if (intent == null) return
         val action = intent.action ?: return
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        if (intent.getBooleanExtra(EXTRA_SHARE_HANDLED, false)) return
+        intent.putExtra(EXTRA_SHARE_HANDLED, true)
+        currentIntentHandled = true
+
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        val uris = collectSharedImageUris(intent, action)
-        if (text == null && uris.isEmpty()) return
+        val uris = collectSharedUris(intent, action)
+        if (text == null && uris.isEmpty()) {
+            val mime = intent.type?.lowercase().orEmpty()
+            if (mime.startsWith("image/") || mime == DOCX_MIME) {
+                deliverSharePayload(
+                    errorPayload("share", "read_failed", "没有收到可读取的文件内容"),
+                    fromNewIntent,
+                )
+            }
+            return
+        }
 
         if (uris.isEmpty()) {
-            deliverSharePayload(mapOf("text" to text, "imagePaths" to emptyList<String>()), fromNewIntent)
+            deliverSharePayload(
+                mapOf(
+                    "deliveryId" to UUID.randomUUID().toString(),
+                    "source" to "share",
+                    "text" to text,
+                    "imagePaths" to emptyList<String>(),
+                ),
+                fromNewIntent,
+            )
             return
         }
 
@@ -149,18 +369,20 @@ class MainActivity : FlutterFragmentActivity() {
             extractingInitialShare = true
         }
         val resolver = applicationContext.contentResolver
-        val cacheRoot = File(cacheDir, "share-intake")
+        val cacheRoot = File(cacheDir, SHARE_CACHE_DIR)
         thread(name = "zhixin-share-intake") {
-            val copied =
-                runCatching {
-                    if (!cacheRoot.exists()) cacheRoot.mkdirs()
-                    uris.take(2).mapNotNull { uri -> copySharedImage(resolver, cacheRoot, uri) }
-                }.getOrDefault(emptyList())
             val payload =
-                if (text == null && copied.isEmpty()) {
-                    null
-                } else {
-                    mapOf("text" to text, "imagePaths" to copied)
+                runCatching {
+                    buildPayloadForUris(
+                        resolver = resolver,
+                        cacheRoot = cacheRoot,
+                        uris = uris,
+                        fallbackMime = intent.type,
+                        accompanyingText = text,
+                        source = "share",
+                    )
+                }.getOrElse {
+                    errorPayload("share", "read_failed", "读取分享内容失败，请重试")
                 }
             runOnUiThread {
                 if (!fromNewIntent) {
@@ -178,6 +400,135 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun buildPayloadForUris(
+        resolver: ContentResolver,
+        cacheRoot: File,
+        uris: List<Uri>,
+        fallbackMime: String?,
+        accompanyingText: String?,
+        source: String,
+    ): Map<String, Any?>? {
+        if (uris.isEmpty()) return null
+        if (!cacheRoot.exists()) cacheRoot.mkdirs()
+
+        val entries =
+            uris.map { uri ->
+                val mime =
+                    runCatching { resolver.getType(uri) }.getOrNull()
+                        ?.ifBlank { null }
+                        ?: fallbackMime
+                val normalizedMime = mime?.lowercase()?.substringBefore(';')?.trim()
+                val meta = queryUriMetadata(resolver, uri)
+                val sanitizedName = sanitizeFileName(meta.displayName ?: uri.lastPathSegment)
+                val kind = classifyIncomingUri(sanitizedName, normalizedMime)
+                Triple(uri, sanitizedName to normalizedMime, kind to meta.sizeBytes)
+            }
+
+        if (entries.any { it.third.first is IncomingKind.Unsupported }) {
+            return errorPayload(
+                source,
+                "unsupported_format",
+                "暂不支持这种文件格式，目前支持 .docx、.txt、.md 文档和常见图片",
+            )
+        }
+
+        val hasDocument = entries.any { it.third.first is IncomingKind.Docx || it.third.first is IncomingKind.TextDoc }
+        if (hasDocument) {
+            if (entries.size > 1) {
+                return errorPayload(
+                    source,
+                    "too_many_files",
+                    "每次只能导入一份文档，请单独分享或拖入一个文件",
+                )
+            }
+            val (uri, nameAndMime, kindAndSize) = entries.single()
+            val rawName = nameAndMime.first
+            val mime = nameAndMime.second
+            val kind = kindAndSize.first
+            val sizeBytes = kindAndSize.second
+            val isDocx = kind is IncomingKind.Docx
+            val maxBytes = if (isDocx) MAX_DOCX_BYTES else MAX_TEXT_BYTES
+            val preferredExt =
+                when (kind) {
+                    is IncomingKind.Docx -> ".docx"
+                    is IncomingKind.TextDoc -> kind.preferredExtension
+                    else -> ""
+                }
+            val fileName = ensureExtension(rawName, preferredExt, isDocx = isDocx)
+            if (sizeBytes != null && sizeBytes > maxBytes) {
+                return errorPayload(
+                    source,
+                    "file_too_large",
+                    if (isDocx) "Word 文件超过 16 MB 上限" else "文本文件超过 4 MB 上限",
+                )
+            }
+            val targetExt =
+                when {
+                    fileName.lowercase().endsWith(".docx") -> ".docx"
+                    fileName.lowercase().endsWith(".md") -> ".md"
+                    fileName.lowercase().endsWith(".markdown") -> ".md"
+                    else -> ".txt"
+                }
+            return when (val copied = copyUriToCache(resolver, cacheRoot, uri, targetExt, maxBytes, isDocx = isDocx)) {
+                is CopyResult.Success ->
+                    mapOf(
+                        "deliveryId" to UUID.randomUUID().toString(),
+                        "source" to source,
+                        "imagePaths" to emptyList<String>(),
+                        "file" to
+                            mapOf(
+                                "path" to copied.path,
+                                "name" to fileName,
+                                "mimeType" to mime,
+                            ),
+                    )
+                is CopyResult.Failure -> errorPayload(source, copied.code, copied.message)
+            }
+        }
+
+        // 全是图片：保留最多 2 张，超过上限的张数传给界面提示。
+        val droppedImageCount = (entries.size - MAX_SHARE_IMAGES).coerceAtLeast(0)
+        val copiedImages = mutableListOf<String>()
+        var firstError: CopyResult.Failure? = null
+        for ((uri, nameAndMime, kindAndSize) in entries.take(MAX_SHARE_IMAGES)) {
+            val sizeBytes = kindAndSize.second
+            if (sizeBytes != null && sizeBytes > MAX_IMAGE_BYTES) {
+                firstError = firstError ?: CopyResult.Failure("file_too_large", "图片超过 32 MB 上限")
+                continue
+            }
+            val ext = imageExtensionFor(nameAndMime.first, nameAndMime.second)
+            when (val copied = copyUriToCache(resolver, cacheRoot, uri, ext, MAX_IMAGE_BYTES, isDocx = false)) {
+                is CopyResult.Success -> copiedImages.add(copied.path)
+                is CopyResult.Failure -> firstError = firstError ?: copied
+            }
+        }
+
+        if (accompanyingText == null && copiedImages.isEmpty()) {
+            val failure = firstError
+            return if (failure != null) {
+                errorPayload(source, failure.code, failure.message)
+            } else {
+                null
+            }
+        }
+
+        return mapOf(
+            "deliveryId" to UUID.randomUUID().toString(),
+            "source" to source,
+            "text" to accompanyingText,
+            "imagePaths" to copiedImages,
+            "droppedImageCount" to droppedImageCount,
+        )
+    }
+
+    private fun errorPayload(source: String, code: String, message: String): Map<String, Any?> =
+        mapOf(
+            "deliveryId" to UUID.randomUUID().toString(),
+            "source" to source,
+            "imagePaths" to emptyList<String>(),
+            "error" to mapOf("code" to code, "message" to message),
+        )
+
     private fun deliverSharePayload(payload: Map<String, Any?>, fromNewIntent: Boolean) {
         val waiting = pendingTakeResult
         if (waiting != null) {
@@ -185,43 +536,156 @@ class MainActivity : FlutterFragmentActivity() {
             waiting.success(payload)
             return
         }
-        if (fromNewIntent && shareChannel != null) {
+        if (fromNewIntent && dartIntakeAttached && shareChannel != null) {
             shareChannel?.invokeMethod("onShare", payload)
             return
         }
         pendingShare = payload
     }
 
-    private fun collectSharedImageUris(intent: Intent, action: String): List<Uri> {
-        val type = intent.type.orEmpty()
-        if (type.isNotEmpty() && !type.startsWith("image/")) return emptyList()
-        return when (action) {
-            Intent.ACTION_SEND -> listOfNotNull(extraParcelable(intent, Intent.EXTRA_STREAM, Uri::class.java))
-            Intent.ACTION_SEND_MULTIPLE -> extraParcelableArrayList(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            else -> emptyList()
+    private fun collectSharedUris(intent: Intent, action: String): List<Uri> {
+        val collected = LinkedHashMap<String, Uri>()
+        when (action) {
+            Intent.ACTION_SEND -> {
+                extraParcelable(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                    collected.putIfAbsent(it.toString(), it)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                extraParcelableArrayList(intent, Intent.EXTRA_STREAM, Uri::class.java).forEach {
+                    collected.putIfAbsent(it.toString(), it)
+                }
+            }
+        }
+        val clipData = intent.clipData
+        if (clipData != null) {
+            for (i in 0 until clipData.itemCount) {
+                val uri = clipData.getItemAt(i).uri ?: continue
+                collected.putIfAbsent(uri.toString(), uri)
+            }
+        }
+        return collected.values.toList()
+    }
+
+    private fun queryUriMetadata(resolver: ContentResolver, uri: Uri): UriMetadata {
+        return runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use UriMetadata(null, null)
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                val name = if (nameIndex >= 0 && !cursor.isNull(nameIndex)) cursor.getString(nameIndex) else null
+                val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else null
+                UriMetadata(name, size)
+            }
+        }.getOrNull() ?: UriMetadata(null, null)
+    }
+
+    private fun sanitizeFileName(raw: String?): String {
+        val segment = raw?.substringAfterLast('/')?.substringAfterLast('\\')?.trim().orEmpty()
+        val cleaned = segment.replace(Regex("[\\x00-\\x1f]"), "")
+        return cleaned
+    }
+
+    private fun classifyIncomingUri(fileName: String, mime: String?): IncomingKind {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (ext == "docx" || mime == DOCX_MIME) {
+            return IncomingKind.Docx
+        }
+        if (ext == "md" || ext == "markdown" || mime == "text/markdown" || mime == "text/x-markdown") {
+            return IncomingKind.TextDoc(".md")
+        }
+        if (ext == "txt" || mime == "text/plain") {
+            return IncomingKind.TextDoc(".txt")
+        }
+        if (mime?.startsWith("image/") == true || ext in IMAGE_EXTENSIONS) {
+            return IncomingKind.Image
+        }
+        return IncomingKind.Unsupported
+    }
+
+    private fun ensureExtension(fileName: String, preferredExtension: String, isDocx: Boolean): String {
+        val trimmed = fileName.trim()
+        val lower = trimmed.lowercase()
+        if (isDocx) {
+            if (lower.endsWith(".docx")) return trimmed
+            return if (trimmed.isEmpty()) "分享的文档.docx" else "$trimmed.docx"
+        }
+        if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".markdown")) {
+            return if (lower.endsWith(".markdown")) "${trimmed.dropLast(9)}.md" else trimmed
+        }
+        return if (trimmed.isEmpty()) "分享的文档$preferredExtension" else "$trimmed$preferredExtension"
+    }
+
+    private fun imageExtensionFor(fileName: String, mime: String?): String {
+        val lowerName = fileName.lowercase()
+        return when {
+            mime == "image/png" || lowerName.endsWith(".png") -> ".png"
+            mime == "image/webp" || lowerName.endsWith(".webp") -> ".webp"
+            mime == "image/gif" || lowerName.endsWith(".gif") -> ".gif"
+            else -> ".jpg"
         }
     }
 
-    private fun copySharedImage(
-        resolver: android.content.ContentResolver,
+    private fun copyUriToCache(
+        resolver: ContentResolver,
         cacheRoot: File,
         uri: Uri,
-    ): String? {
-        val ext =
-            when (resolver.getType(uri)?.lowercase()) {
-                "image/png" -> ".png"
-                "image/webp" -> ".webp"
-                else -> ".jpg"
-            }
+        ext: String,
+        maxBytes: Long,
+        isDocx: Boolean,
+    ): CopyResult {
         val target = File(cacheRoot, "share-${UUID.randomUUID()}$ext")
-        return runCatching {
-            resolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
-            target.absolutePath
-        }.onFailure {
+        return try {
+            val stream = resolver.openInputStream(uri)
+                ?: return CopyResult.Failure("read_denied", "没有读取该文件的权限，请改用其他方式导入")
+            stream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            throw FileSizeExceededException()
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            CopyResult.Success(target.absolutePath)
+        } catch (_: SecurityException) {
             target.delete()
-        }.getOrNull()
+            CopyResult.Failure("read_denied", "没有读取该文件的权限，可以改用分享或复制正文")
+        } catch (_: FileSizeExceededException) {
+            target.delete()
+            val message =
+                when {
+                    isDocx -> "Word 文件超过 16 MB 上限"
+                    ext == ".txt" || ext == ".md" -> "文本文件超过 4 MB 上限"
+                    else -> "图片超过 32 MB 上限"
+                }
+            CopyResult.Failure("file_too_large", message)
+        } catch (_: Exception) {
+            target.delete()
+            CopyResult.Failure("read_failed", "无法读取分享的文件，请确认文件完整后重试")
+        }
+    }
+
+    private fun pruneStaleShareCache() {
+        val cacheRoot = File(cacheDir, SHARE_CACHE_DIR)
+        if (!cacheRoot.exists()) return
+        val cutoff = System.currentTimeMillis() - STALE_CACHE_MILLIS
+        thread(name = "zhixin-share-prune") {
+            try {
+                cacheRoot.listFiles()?.forEach { file ->
+                    if (file.isFile && file.lastModified() < cutoff) {
+                        file.delete()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

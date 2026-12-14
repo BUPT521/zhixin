@@ -337,4 +337,28 @@ void main() {
       '更正后的第二页',
     );
   });
+
+  test('带入预期数据代次导入材料时，代次变化会拒绝写入', () async {
+    final rig = await openTestRigWithUndoRules();
+    addTearDown(rig.close);
+    var epoch = 1;
+    final runtime = testRuntime(dataEpoch: () => epoch);
+    final service = MaterialService(
+      materials: MaterialRepository(rig.db),
+      transactions: WriteTransactions(rig.db, revisions: rig.engine),
+      runtime: runtime,
+    );
+    final oldEpoch = service.dataEpoch;
+    epoch++;
+
+    await expectLater(
+      service.importMaterial(
+        title: '过期批次导入',
+        pages: const [(pageNo: 1, content: '正文', label: null)],
+        expectedEpoch: oldEpoch,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(await selectRows(rig.db, 'material'), isEmpty);
+  });
 }

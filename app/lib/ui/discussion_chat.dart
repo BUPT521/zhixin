@@ -39,6 +39,7 @@ class DiscussionChat extends StatefulWidget {
     this.startNew = false,
     this.initialText = '',
     this.initialImages = const [],
+    this.autoSend = true,
     this.onSubmitted,
     this.emptyHint = '提出问题或添加题目图片即可开始；目标为可选项。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
@@ -46,9 +47,12 @@ class DiscussionChat extends StatefulWidget {
   final String? conversationId;
   final bool startNew;
 
-  /// 首页已经取好的文字与图片：进页面时摆进输入区，等用户确认后再发送。
+  /// 首页或外部入口带进来的文字与图片：进页面时摆进输入区。
   final String initialText;
   final List<XFile> initialImages;
+
+  /// 仅有文字且从首页发送入口进入时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
+  final bool autoSend;
 
   /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
@@ -96,6 +100,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       conversationId: widget.conversationId,
       initialText: widget.initialText,
       initialImages: widget.initialImages,
+      autoSend: widget.autoSend,
     );
   }
 

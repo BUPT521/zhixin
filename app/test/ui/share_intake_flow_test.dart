@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -13,10 +14,13 @@ import 'package:zhixin/ui/capture_entry.dart' show CapturePhotoStrip;
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/materials_page.dart';
+import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/zhixin_dialog.dart';
 
 import '../support/app_settle.dart';
+import '../support/docx_fixture.dart';
 import 'workspace_support.dart';
 
 void main() {
@@ -229,6 +233,240 @@ void main() {
       );
     });
 
+    for (var round = 0; round < 10; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('分享到知新'), findsNothing);
+  });
+
+  Future<void> emitChannelCall(String method, Object? arguments) async {
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          ShareIntakeChannel.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall(method, arguments),
+          ),
+          (_) {},
+        );
+  }
+
+  testWidgets('纯文本分享带入新讨论时只预填编辑框，不自动发送', (tester) async {
+    initialShare = {'text': '带入讨论但不自动发出的题干'};
+    await pumpShell(tester);
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.ensureVisible(find.text('带入新讨论'));
+    await tester.tap(find.text('带入新讨论'));
+    await waitFor(tester, find.byType(DiscussionPage));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final editor = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byType(DiscussionPage),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(editor.controller.text, '带入讨论但不自动发出的题干');
+    final records = await tester.runAsync(
+      () => scope!.chat.discussion.records(),
+    );
+    expect(records, isEmpty, reason: '等待用户确认发送前不得写入讨论记录');
+  });
+
+  testWidgets('单份 Word 文档分享复用片段预览，确认后保存并清理临时文件', (tester) async {
+    final docxFile = File(
+      '${directory.path}${Platform.pathSeparator}shared-lecture.docx',
+    );
+    docxFile.writeAsBytesSync(docxFixture());
+    initialShare = {
+      'deliveryId': 'docx-share-1',
+      'source': 'share',
+      'file': {
+        'path': docxFile.path,
+        'name': '概率讲义.docx',
+        'mimeType': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      },
+    };
+    await pumpShell(tester);
+    await waitFor(tester, find.text('预览 Word 材料'));
+    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
+    expect(find.textContaining('条件概率的定义是'), findsOneWidget);
+    // 解析完成后即清除临时副本。
+    expect(docxFile.existsSync(), isFalse);
+
+    await tester.tap(find.text('保存材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage));
+
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials, hasLength(1));
+    expect(materials!.single.title, '概率讲义');
+    expect(materials.single.isDocx, isTrue);
+  });
+
+  testWidgets('取消拖入的 Word 文档预览时不写入材料并清除临时文件', (tester) async {
+    final docxFile = File(
+      '${directory.path}${Platform.pathSeparator}dropped-cancel.docx',
+    );
+    docxFile.writeAsBytesSync(docxFixture());
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'docx-drop-cancel',
+        'source': 'drag',
+        'file': {
+          'path': docxFile.path,
+          'name': '取消导入.docx',
+          'mimeType': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        },
+      }),
+    );
+    await waitFor(tester, find.text('预览 Word 材料'));
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+
+    expect(docxFile.existsSync(), isFalse);
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials, isEmpty);
+  });
+
+  testWidgets('Markdown 文件流拖拽先按纯文本预览并按章节保存为材料', (tester) async {
+    final mdFile = File(
+      '${directory.path}${Platform.pathSeparator}dropped-notes.md',
+    );
+    mdFile.writeAsBytesSync(utf8.encode('# 第一章\n微积分基本定理\n\n## 第二节\n牛顿-莱布尼茨公式'));
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'md-drop-1',
+        'source': 'drag',
+        'text': '不应当覆盖纯文本预览的额外文案',
+        'file': {
+          'path': mdFile.path,
+          'name': '高数讲义.md',
+          'mimeType': 'text/markdown',
+        },
+      }),
+    );
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('拖入文本文件'), findsOneWidget);
+    expect(find.text('高数讲义.md'), findsOneWidget);
+    expect(find.text('2 个片段'), findsOneWidget);
+    expect(find.textContaining('# 第一章\n微积分基本定理'), findsOneWidget);
+    expect(mdFile.existsSync(), isFalse);
+
+    await tester.ensureVisible(find.text('导入为材料'));
+    await tester.tap(find.text('导入为材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage));
+
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials!.single.title, '高数讲义');
+    expect(materials.single.pageCount, 2);
+  });
+
+  testWidgets('超限或格式错误时给出说明并保留首页未提交草稿，拖拽悬停提示可正常显示与收起', (tester) async {
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(NowPage));
+
+    final homeEditor = find.descendant(
+      of: find.byType(NowPage),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(homeEditor, '切到浏览器前还没发出的草稿');
+    await tester.pump();
+
+    await tester.runAsync(() => emitChannelCall('onDragActive', true));
+    await tester.pump();
+    expect(find.text('松开以带入或导入知新'), findsOneWidget);
+
+    await tester.runAsync(() => emitChannelCall('onDragActive', false));
+    await tester.pump();
+    expect(find.text('松开以带入或导入知新'), findsNothing);
+
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'drag-error-1',
+        'source': 'drag',
+        'error': {'code': 'file_too_large', 'message': 'Word 文件超过 16 MB 上限'},
+      }),
+    );
+    await waitFor(tester, find.text('Word 文件超过 16 MB 上限'));
+    expect(find.text('分享到知新'), findsNothing);
+    expect(
+      tester.widget<EditableText>(homeEditor).controller.text,
+      '切到浏览器前还没发出的草稿',
+    );
+  });
+
+  testWidgets('重复投递与插件停用期间拖拽均不重复导入', (tester) async {
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'dup-id-1',
+        'source': 'drag',
+        'text': '重复投递检查内容',
+      }),
+    );
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 打开面板期间收到相同内容或相同投递编号的重复广播：不得再弹第二次。
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'dup-id-1',
+        'source': 'drag',
+        'text': '重复投递检查内容',
+      }),
+    );
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'dup-id-2',
+        'source': 'drag',
+        'text': '重复投递检查内容',
+      }),
+    );
+
+    await tester.ensureVisible(find.text('导入为材料'));
+    await tester.tap(find.text('导入为材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage));
+    for (var round = 0; round < 6; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('分享到知新'), findsNothing);
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials, hasLength(1));
+
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+
+    await tester.runAsync(() async {
+      await scope!.services.plugins.runtime.setEnabled(
+        shareIntakeManifest.id,
+        false,
+      );
+    });
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'drag-disabled-1',
+        'source': 'drag',
+        'text': '停用期间的拖拽内容',
+      }),
+    );
     for (var round = 0; round < 10; round++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
