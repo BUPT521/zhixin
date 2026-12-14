@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -7,6 +8,10 @@ import 'theme.dart';
 import 'zhixin_glass.dart';
 
 /// 从底部滑出的 iOS 风格毛玻璃圆角面板，自带顶部精致拖拽条、安全区与轻触觉反馈。
+///
+/// 遮罩与对话框同一套：遮罩色取 Forui 主题的 `barrier`，背后整屏按
+/// [ZhixinGlass.modalBarrierBlur] 的档位模糊；面板与对话框的卡片都不再自行做
+/// 一次背景模糊。
 ///
 /// 高度交给 `isScrollControlled`：内容少时按内容高度停住，内容多时在面板里
 /// 滚动，不会被截到 9/16。顶部安全区由 `useSafeArea` 处理，底部安全区收在
@@ -37,39 +42,100 @@ Future<T?> showZhixinSheet<T>({
           curve: motion.springGentle,
           reverseCurve: motion.move.flipped,
         );
-  return showModalBottomSheet<T>(
-    context: context,
-    showDragHandle: false,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-    sheetAnimationStyle: animationStyle,
-    builder: (sheetContext) {
-      if (detents != null && detents.isNotEmpty) {
-        final sorted = [...detents]..sort();
-        final minSize = sorted.first.clamp(0.2, 0.95);
-        final maxSize = sorted.last.clamp(minSize, 0.98);
-        final initial = (initialDetent ?? sorted.first).clamp(minSize, maxSize);
-        return _DetentsSheetHost(
+  final navigator = Navigator.of(context);
+  final localizations = MaterialLocalizations.of(context);
+  return navigator.push(
+    _ZhixinSheetRoute<T>(
+      barrierColor: forui.FTheme.of(context).colors.barrier,
+      reduceTransparency: context.reduceTransparency,
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      barrierLabel: localizations.scrimLabel,
+      barrierOnTapHint: localizations.scrimOnTapHint(
+        localizations.bottomSheetLabel,
+      ),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      isScrollControlled: true,
+      useSafeArea: true,
+      sheetAnimationStyle: animationStyle,
+      builder: (sheetContext) {
+        if (detents != null && detents.isNotEmpty) {
+          final sorted = [...detents]..sort();
+          final minSize = sorted.first.clamp(0.2, 0.95);
+          final maxSize = sorted.last.clamp(minSize, 0.98);
+          final initial = (initialDetent ?? sorted.first).clamp(
+            minSize,
+            maxSize,
+          );
+          return _DetentsSheetHost(
+            title: title,
+            subtitle: subtitle,
+            trailing: trailing,
+            detents: sorted,
+            minSize: minSize,
+            maxSize: maxSize,
+            initialSize: initial,
+            builder: builder,
+          );
+        }
+        return ZhixinSheet(
           title: title,
           subtitle: subtitle,
           trailing: trailing,
-          detents: sorted,
-          minSize: minSize,
-          maxSize: maxSize,
-          initialSize: initial,
-          builder: builder,
+          child: builder(sheetContext),
         );
-      }
-      return ZhixinSheet(
-        title: title,
-        subtitle: subtitle,
-        trailing: trailing,
-        child: builder(sheetContext),
-      );
-    },
+      },
+    ),
   );
+}
+
+/// 面板的路由：在 Material 的遮罩下面补一层与对话框同档的背景模糊。
+///
+/// [ModalBottomSheetRoute] 的遮罩只把背后染暗，页面本身仍然清楚；对话框的遮罩
+/// 由 Forui 与 [ZhixinGlass.dialogBarrierFilter] 整屏模糊。这里在 Material 的
+/// 遮罩下面增加一层同样按动画分档的模糊（[ZhixinGlass.modalBarrierBlur]），染色
+/// 继续交给 [AnimatedModalBarrier]，打开与关闭时两处一起进退。系统开启“减少
+/// 透明度”时只染色，与对话框的处理一致。
+class _ZhixinSheetRoute<T> extends ModalBottomSheetRoute<T> {
+  _ZhixinSheetRoute({
+    required super.builder,
+    super.capturedThemes,
+    super.barrierLabel,
+    super.barrierOnTapHint,
+    super.backgroundColor,
+    super.elevation,
+    required super.isScrollControlled,
+    super.useSafeArea,
+    super.sheetAnimationStyle,
+    required this.barrierColor,
+    required this.reduceTransparency,
+  });
+
+  @override
+  final Color barrierColor;
+  final bool reduceTransparency;
+
+  @override
+  Widget buildModalBarrier() {
+    final barrier = super.buildModalBarrier();
+    if (reduceTransparency || offstage) return barrier;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedBuilder(
+          animation: animation!,
+          builder: (context, _) => BackdropFilter(
+            filter: ZhixinGlass.modalBarrierBlur(animation!.value),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        barrier,
+      ],
+    );
+  }
 }
 
 /// 承载多段吸附高度的面板容器：把顶部拖拽条与滚动区统一接到同一个
@@ -411,18 +477,8 @@ class ZhixinSheet extends StatelessWidget {
       child: sheetContent,
     );
 
-    return ClipRSuperellipse(
-      borderRadius: borderRadius,
-      child: reduceTransparency
-          ? sheet
-          : ZhixinGlass.backdropFilter(
-              context,
-              // 面板底板压了 0.72 到 0.86 的卡片色，模糊只透出两成上下，按常规尺寸
-              // 取 4.5 就够；按 150 的短边取 8 会把成本加在看不见的地方。
-              filter: ZhixinGlass.blurFor(),
-              child: sheet,
-            ),
-    );
+    // 背景已经由遮罩统一模糊，面板不再自行做：与对话框卡片一样只叠加色纱。
+    return ClipRSuperellipse(borderRadius: borderRadius, child: sheet);
   }
 }
 

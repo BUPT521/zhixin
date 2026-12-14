@@ -6,7 +6,7 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_sheet.dart';
 
-/// 底部面板由 Material 的 showModalBottomSheet 承担，底色与上圆角来自
+/// 底部面板由 Material 的 ModalBottomSheetRoute 承担，底色与上圆角来自
 /// [zhixinTheme] 的底部面板主题；标题与左右边距收在 [ZhixinSheet] 里。
 /// 这里用最小应用验证打开、关闭、标题与长内容滚动。
 void main() {
