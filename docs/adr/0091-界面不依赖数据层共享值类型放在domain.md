@@ -22,7 +22,7 @@
 
 页面需要的读写由应用服务提供入口。崩溃报告开关经 `SettingsService.setCrashReporting` 与 `CrashReportingSwitch` 端口，设置页不再直接写 `CrashLog.reportEnabled`；应用层的值类型与端口放在 `application`，平台实现留在 `platform`，应用层因此不引 `platform`、`package:flutter` 与 `dart:io`。
 
-`RevisionService` 与 `DataVersionService` 留在白名单里，这是长期状态：`DataServices` 把这两个数据层服务公开给页面，页面只调用方法，拿到的值都是 `domain` 里的类型，这两行按长期状态保留。为它们另写一层包装只让白名单少两行，不改变可见行为，不做。
+数据版本页直接使用 `DataServices` 提供的 `RevisionService` 与 `DataVersionService`。两个服务共用一个页面例外，具体文件以架构测试的白名单为准。
 
 这条决定由 `app/test/architecture_test.dart` 的两个用例守住。一个约束 domain、ai、data 与 application 的依赖单向；另一个要求界面依赖数据层的文件必须出现在 `_uiDataAllowlist` 里，并且白名单里的文件必须仍然依赖数据层，使清单只减不增。
 
@@ -42,8 +42,8 @@
 
 把这些值类型放进 `application`。`data` 会反向依赖 `application`，违反依赖单向，没有采纳。
 
-把 `RevisionService` 与 `DataVersionService` 迁进 `application`。这需要在数据层之上新写一层包装并调整 `DataServices` 的装配，收益只是白名单少两行，决定第 4 条因此保持现状，没有采纳。
+把 `RevisionService` 与 `DataVersionService` 迁进 `application`。这需要在数据层之上新写一层包装并调整 `DataServices` 的装配，收益仅限于缩减白名单，决定第 4 条因此保持现状，没有采纳。
 
 ## 影响
 
-用例与白名单见 [architecture_test.dart](../../app/test/architecture_test.dart)。整改批次与各项状态见[分层整改清单与提示词](../分层整改清单与提示词.md)。批 10 的范围与验收见[客户端实现审查与批次](../客户端实现审查与批次.md)。`AGENTS.md`、`CONTRIBUTING.md` 与 [03](../03-团队分工与协作.md) 的分层口径由批 11 统一核对。
+用例与白名单见 [architecture_test.dart](../../app/test/architecture_test.dart)。整改批次与各项状态见[分层与接口整改记录](../分层整改清单与提示词.md)。批 10 的范围与验收见[客户端实现审查与批次](../客户端实现审查与批次.md)。`AGENTS.md`、`CONTRIBUTING.md` 与 [03](../03-团队分工与协作.md) 的分层口径由批 11 统一核对。
