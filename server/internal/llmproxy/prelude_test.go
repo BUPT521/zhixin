@@ -2,6 +2,7 @@ package llmproxy
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -283,5 +284,77 @@ func TestStreamPreludeIsBoundedByBytes(t *testing.T) {
 	}
 	if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 		t.Fatalf("达到上限后应尝试备用来源，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
+	}
+}
+
+// TestStreamPreludeReasoningOverLimitContinuesWaiting 核对正文之前的思考增量超过
+// 1 MiB 暂存上限时不再按故障中断，而是清除思考暂存并保留开场事件继续等待首字。
+func TestStreamPreludeReasoningOverLimitContinuesWaiting(t *testing.T) {
+	chunk := sseEvent(`{"type":"response.reasoning_summary_text.delta","delta":"` + strings.Repeat("思", 400) + `"}`)
+	count := maxPreludeBytes/len(chunk) + 200
+	primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, sseEvent(`{"type":"response.created","id":"r1"}`))
+		flusher := w.(http.Flusher)
+		for range count {
+			fmt.Fprint(w, chunk)
+		}
+		flusher.Flush()
+		fmt.Fprint(w, sseEvent(`{"type":"response.output_text.delta","delta":"长思考回答"}`))
+		fmt.Fprint(w, sseEvent(`{"type":"response.completed","response":{"usage":{"total_tokens":8}}}`))
+	})
+	env, primaryHits, backupHits := newPreludeTestServer(t, 5*time.Second, primary, streamReply("备"))
+	token := signIn(t, env.authSvc, "long-reasoning@b.cn")
+
+	resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token,
+		bytes.NewReader(chatBody(true)), roundBudgetHeaders(10000))
+	body := testutil.ReadBody(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "长思考回答") || !strings.Contains(string(body), "response.created") {
+		t.Fatalf("超过 1 MiB 的思考流仍应交付原来源正文与开场事件，得到 %d %q", resp.StatusCode, body)
+	}
+	if primaryHits.Load() != 1 || backupHits.Load() != 0 {
+		t.Fatalf("思考增量超限不应触发换路，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
+	}
+	m, _ := env.proxy.router.current().model("m")
+	if got := env.proxy.router.health.modelViews(m)[0]; got.route.failures != 0 || got.source.failures != 0 {
+		t.Fatalf("正常完成的长思考不应累计失败，得到 %+v", got)
+	}
+}
+
+// TestStreamPreludeReasoningScanLimitLeavesRouteHealthy 核对思考流达到扫描上限而
+// 仍然没有首字时虽然换到备用来源，但只单独归类而不增加首条路由的失败计数。
+func TestStreamPreludeReasoningScanLimitLeavesRouteHealthy(t *testing.T) {
+	got := readPrelude(strings.NewReader(strings.Repeat(
+		sseEvent(`{"type":"response.reasoning_text.delta","delta":"`+strings.Repeat("a", 80)+`"}`), 12,
+	)), 256, 512)
+	if !errors.Is(got.err, errReasoningPreludeTooLarge) {
+		t.Fatalf("思考流超过扫描上限应返回专门错误，得到 %+v", got)
+	}
+
+	chunk := sseEvent(`{"type":"response.reasoning_text.delta","delta":"` + strings.Repeat("想", 400) + `"}`)
+	count := maxPreludeBytes/len(chunk) + 200
+	primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for range count {
+			fmt.Fprint(w, chunk)
+		}
+	})
+	env, primaryHits, backupHits := newPreludeTestServer(t, 5*time.Second, primary, streamReply("备用答案"))
+	env.proxy.scanLimit = maxPreludeBytes + 4096
+	token := signIn(t, env.authSvc, "reasoning-scan-cap@b.cn")
+
+	resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token,
+		bytes.NewReader(chatBody(true)), roundBudgetHeaders(5000))
+	body := testutil.ReadBody(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "备用答案") {
+		t.Fatalf("思考流触及扫描上限后应切换备用来源，得到 %d %q", resp.StatusCode, body)
+	}
+	if primaryHits.Load() != 1 || backupHits.Load() != 1 {
+		t.Fatalf("应依次尝试两条来源，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
+	}
+	m, _ := env.proxy.router.current().model("m")
+	views := env.proxy.router.health.modelViews(m)
+	if views[0].route.failures != 0 || views[0].source.failures != 0 {
+		t.Fatalf("思考流超限不应累计首条路由故障计数，得到 %+v", views[0])
 	}
 }
