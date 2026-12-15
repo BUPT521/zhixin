@@ -82,3 +82,73 @@ func TestPostgresReclaimOrphanRechecksState(t *testing.T) {
 		t.Fatal("超宽限期且未被引用的附件应删掉字节与索引行")
 	}
 }
+
+// TestPostgresReclaimKeepsQuestionImageReference 守住题干图片这一列：只有
+// question.image_hashes_json 引用的附件不能被当成孤儿回收，墓碑之后才允许删除。
+// docs/01 第 1 章把该列列为四列附件引用之一，旧实现误扫了没有附件列的 attempt。
+func TestPostgresReclaimKeepsQuestionImageReference(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u2", PasswordHash: "h"}, "question-image@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	sha := strings.Repeat("b", 64)
+	key := objectstore.AttachmentKey("u2", sha)
+	if err := st.objects.Put(ctx, key, bytes.NewReader([]byte("x")), objectstore.Info{Size: 1}); err != nil {
+		t.Fatalf("put object: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO sync_account (user_id, head) VALUES ($1, 1)`, "u2"); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO attachment (user_id, sha256, size, created_at) VALUES ($1, $2, 1, now() - interval '2 days')`,
+		"u2", sha); err != nil {
+		t.Fatalf("insert attachment: %v", err)
+	}
+	hashesJSON := `["` + sha + `"]`
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO sync_row (user_id, table_name, row_id, server_seq, updated_at, payload)
+		 VALUES ($1, 'question', 'q1', 1, now(), jsonb_build_object('id', 'q1', 'image_hashes_json', $2::text))`,
+		"u2", hashesJSON); err != nil {
+		t.Fatalf("insert question ref: %v", err)
+	}
+	objectExists := func() bool {
+		_, err := st.objects.Stat(ctx, key)
+		return err == nil
+	}
+	cutoff := time.Now().UTC().Add(-time.Hour)
+
+	orphans, err := st.UnreferencedAttachmentsBefore(ctx, cutoff, 10)
+	if err != nil {
+		t.Fatalf("list orphans: %v", err)
+	}
+	if len(orphans) != 0 {
+		t.Fatalf("题干图片仍被引用，不应出现在待回收列表: %+v", orphans)
+	}
+	if err := st.ReclaimUnreferencedAttachment(ctx, "u2", sha, cutoff); err != nil {
+		t.Fatalf("reclaim referenced: %v", err)
+	}
+	if !objectExists() {
+		t.Fatal("仍被 question.image_hashes_json 引用的附件不应被回收")
+	}
+
+	// 题目墓碑之后没有活跃行引用，超过宽限期可以回收。
+	if _, err := st.pool.Exec(ctx,
+		`UPDATE sync_row SET deleted_at = now(), payload = NULL
+		 WHERE user_id = $1 AND table_name = 'question' AND row_id = 'q1'`, "u2"); err != nil {
+		t.Fatalf("tombstone question: %v", err)
+	}
+	orphans, err = st.UnreferencedAttachmentsBefore(ctx, cutoff, 10)
+	if err != nil {
+		t.Fatalf("list orphans after tombstone: %v", err)
+	}
+	if len(orphans) != 1 || orphans[0].SHA256 != sha {
+		t.Fatalf("题目墓碑后应列出该附件: %+v", orphans)
+	}
+	if err := st.ReclaimUnreferencedAttachment(ctx, "u2", sha, cutoff); err != nil {
+		t.Fatalf("reclaim unreferenced: %v", err)
+	}
+	if objectExists() {
+		t.Fatal("题目墓碑且超过宽限期的附件应被回收")
+	}
+}

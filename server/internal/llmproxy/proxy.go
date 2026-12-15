@@ -77,6 +77,7 @@ type Proxy struct {
 
 	// pdfBlobs 与 pdfParser 用于 /v1/materials/pdf/parse 云端 PDF 解析与计费。
 	pdfBlobs  PdfBlobReader
+	pdfImages PdfImageSink
 	pdfParser PdfParser
 }
 

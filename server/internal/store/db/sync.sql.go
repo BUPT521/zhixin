@@ -11,19 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const clearAttachmentsOrphaned = `-- name: ClearAttachmentsOrphaned :exec
-
-UPDATE attachment
-SET orphaned_at = NULL
-WHERE user_id = $1
-`
-
-// ---- 未引用附件回收（不依赖 sync_asset_ref） ----
-func (q *Queries) ClearAttachmentsOrphaned(ctx context.Context, userID string) error {
-	_, err := q.db.Exec(ctx, clearAttachmentsOrphaned, userID)
-	return err
-}
-
 const deleteSyncDevices = `-- name: DeleteSyncDevices :exec
 DELETE FROM sync_device
 WHERE user_id = $1
@@ -213,7 +200,7 @@ WHERE a.user_id = $1
     WHERE r.user_id = a.user_id
       AND r.deleted_at IS NULL
       AND r.payload IS NOT NULL
-      AND r.table_name IN ('material', 'material_page', 'attempt', 'message')
+      AND r.table_name IN ('material', 'material_page', 'question', 'message')
       AND (
         r.payload->>'source_file_hash' = a.sha256
         OR r.payload->>'image_hash' = a.sha256
@@ -465,23 +452,21 @@ func (q *Queries) TouchSyncDevice(ctx context.Context, arg TouchSyncDeviceParams
 }
 
 const unreferencedAttachmentsBefore = `-- name: UnreferencedAttachmentsBefore :many
+
 SELECT a.user_id, a.sha256
 FROM attachment a
 WHERE a.created_at < $1
-  AND (
-    (a.orphaned_at IS NOT NULL AND a.orphaned_at < $1)
-    OR NOT EXISTS (
-      SELECT 1 FROM sync_row r
-      WHERE r.user_id = a.user_id
-        AND r.deleted_at IS NULL
-        AND r.payload IS NOT NULL
-        AND r.table_name IN ('material', 'material_page', 'attempt', 'message')
-        AND (
-          r.payload->>'source_file_hash' = a.sha256
-          OR r.payload->>'image_hash' = a.sha256
-          OR position(a.sha256 in COALESCE(r.payload->>'image_hashes_json', '')) > 0
-        )
-    )
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_row r
+    WHERE r.user_id = a.user_id
+      AND r.deleted_at IS NULL
+      AND r.payload IS NOT NULL
+      AND r.table_name IN ('material', 'material_page', 'question', 'message')
+      AND (
+        r.payload->>'source_file_hash' = a.sha256
+        OR r.payload->>'image_hash' = a.sha256
+        OR position(a.sha256 in COALESCE(r.payload->>'image_hashes_json', '')) > 0
+      )
   )
 ORDER BY a.created_at, a.user_id, a.sha256
 LIMIT $2
@@ -497,6 +482,7 @@ type UnreferencedAttachmentsBeforeRow struct {
 	Sha256 string
 }
 
+// ---- 未引用附件回收（不依赖 sync_asset_ref） ----
 // 创建时间早于 before 且未在任何活跃同步行里被引用的附件哈希，供定期回收扫描。
 func (q *Queries) UnreferencedAttachmentsBefore(ctx context.Context, arg UnreferencedAttachmentsBeforeParams) ([]UnreferencedAttachmentsBeforeRow, error) {
 	rows, err := q.db.Query(ctx, unreferencedAttachmentsBefore, arg.Before, arg.RowLimit)

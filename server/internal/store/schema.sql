@@ -2,10 +2,10 @@
 --
 -- 新库直接按本文件建表并写入 schema_migrations 与 server_install 标记；已有库通过
 -- internal/store/migrations/ 下的编号迁移脚本升级（ADR-0102、Z12）。
--- 服务端不解析学习内容：同步变更、摘要、分表摘要与命名版本按客户端提交原样保存。
--- 同步一侧的表是 sync_state（每账号一行：head、保留下界、字节计数、协议版本、重置代次与快照指针）、
--- sync_commit、sync_commit_seen、sync_device、sync_ref 与 sync_asset_ref；待回收的
--- 附件标记记在 attachment.orphaned_at 上，不单独建表。
+-- 服务端不解析学习内容：同步行 payload 按客户端提交原样保存。Sync v2 一侧的表是
+-- sync_account（每账号一行：head 与 generation）、sync_row（行级 LWW 结果与永久
+-- 轻量墓碑）与 sync_device（设备名册，只登记别名与同步位置）；未引用附件的回收
+-- 按活跃 sync_row 的四类附件引用列判断，不单独建表（ADR-0120、ADR-0125）。
 
 -- 服务端迁移记录（Z12、ADR-0102）：按编号记录已经执行过的 SQL 迁移文件。
 CREATE TABLE schema_migrations (
@@ -411,17 +411,14 @@ CREATE TABLE nowpay_balance (
 -- 重复上传因此不重复计入。主键的前缀 (user_id) 已能支持按账号求和，不再为回填与
 -- 排查单建 created_at 索引（审查 V6）。
 --
--- orphaned_at 记旧快照或不再被引用的业务附件待回收的时刻（ADR-0047、Z11）：
--- 快照指针让位或引用集合移除某个哈希时标记，同一哈希保留最早的 orphaned_at，
--- 重新被快照指针、引用集合或重新上传使用时置空。回收删除 orphaned_at 早于宽限期、
--- 不在 sync_asset_ref 且不是当前快照指针的行：先删对象字节，再删索引行。未删除的
--- 行计入账号附件配额，删除索引行即释放配额。
+-- 附件按当前活跃 sync_row 的四类附件引用列判定是否仍被使用；创建时间早于宽限期
+-- 且没有任何活跃行引用的行由定期回收删除：先删对象字节，再删索引行。未删除的行
+-- 计入账号附件配额，删除索引行即释放配额（ADR-0120、ADR-0125）。
 CREATE TABLE attachment (
   user_id      TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   sha256       TEXT NOT NULL,
   size         BIGINT NOT NULL CHECK (size >= 0),
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  orphaned_at  TIMESTAMPTZ,
   PRIMARY KEY (user_id, sha256)
 );
 
@@ -533,4 +530,3 @@ CREATE TABLE embedding_cache_usage (
   writes  BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (day, model)
 );
-

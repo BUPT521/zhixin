@@ -12,7 +12,8 @@ import (
 )
 
 // TestUnreferencedAttachmentsReclaimedAfterGrace 验证 Sync v2 未引用附件清理：
-// 仍在活跃 sync_row 引用的附件保留；未被任何活跃行（或已被墓碑覆盖）引用的附件在
+// 仍在活跃 sync_row 引用的附件保留（这里用题干图片 question.image_hashes_json，
+// 与 01 的四列附件引用一致）；未被任何活跃行（或已被墓碑覆盖）引用的附件在
 // 超过宽限期之后由定期回收删除并释放账号存储配额。
 func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 	h := newHarness(t, map[string]string{
@@ -50,10 +51,10 @@ func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 		"generation": 1,
 		"rows": []map[string]any{
 			{
-				"table_name": "material",
+				"table_name": "question",
 				"row_id":     "m1",
 				"updated_at": now,
-				"payload":    map[string]any{"id": "m1", "source_file_hash": shaLive},
+				"payload":    map[string]any{"id": "m1", "image_hashes_json": `["` + shaLive + `"]`},
 			},
 		},
 	}, &pushOut); code != http.StatusOK || pushOut.Head != 1 {

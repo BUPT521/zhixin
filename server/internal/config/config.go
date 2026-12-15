@@ -308,6 +308,9 @@ type LLMConfig struct {
 	// PDFParserPageMicroYuan 是每页云端 PDF 解析的默认预估与结算单价（微元），
 	// 默认 2000 微元/页（即 1 积分/页）。
 	PDFParserPageMicroYuan int64
+	// PDFParserTimeout 是一次云端 PDF 解析的总超时；上游卡住时按上游失败结算 0，
+	// 避免长期占用账号并发名额与在途积分预留。
+	PDFParserTimeout time.Duration
 }
 
 // Load builds a Config from getenv (normally os.Getenv).
@@ -500,6 +503,7 @@ func Load(getenv func(string) string) (Config, error) {
 			PDFParserURL:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_URL", "")),
 			PDFParserKey:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_KEY", "")),
 			PDFParserPageMicroYuan:    nonnegNum("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN", "2000"),
+			PDFParserTimeout:          dur("ZHIXIN_PDF_PARSER_TIMEOUT", "2m"),
 		},
 
 		AdminToken:         get("ZHIXIN_ADMIN_TOKEN", ""),
@@ -537,6 +541,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.LLM.PDFParserPageMicroYuan > 100_000_000 {
 		errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN 必须在 0 到 1 亿微元之间"))
+	}
+	if cfg.LLM.PDFParserTimeout < time.Second || cfg.LLM.PDFParserTimeout > time.Hour {
+		errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_TIMEOUT 必须在 1 秒到 1 小时之间"))
 	}
 	if u := cfg.LLM.PDFParserURL; u != "" {
 		parsed, parseErr := url.Parse(u)
@@ -678,6 +685,9 @@ func ParseRegisterEmailDomains(raw string) ([]string, error) {
 func ValidateEmailDomainList(domains []string) ([]string, error) {
 	if len(domains) == 0 {
 		return []string{}, nil
+	}
+	if len(domains) > 200 {
+		return nil, errors.New("注册邮箱域名清单最多 200 条")
 	}
 	if len(domains) == 1 && strings.TrimSpace(domains[0]) == "*" {
 		return []string{}, nil

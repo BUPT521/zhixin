@@ -3,12 +3,11 @@
 -- 字节在对象存储里，这里只记“这个账号有这份内容、占多少字节”。账号总量配额按
 -- 它求和。参数一律用 sqlc.arg(名字)，与 backup.sql 的约定相同。
 
--- 幂等写入：同一账号相同内容已经有一行时清除待回收标记，重新激活这一行。
+-- 幂等写入：同一账号相同内容已经有一行时保留原行与字节大小。
 -- name: InsertAttachment :execrows
 INSERT INTO attachment (user_id, sha256, size)
 VALUES (sqlc.arg(user_id), sqlc.arg(sha256), sqlc.arg(size))
-ON CONFLICT (user_id, sha256) DO UPDATE
-SET orphaned_at = NULL;
+ON CONFLICT (user_id, sha256) DO NOTHING;
 
 -- name: AttachmentSize :one
 SELECT size
@@ -56,4 +55,3 @@ LIMIT sqlc.arg(row_limit)::int;
 -- 预留配额前锁住账号行（复用 auth.sql 的 LockUser ... FOR NO KEY UPDATE）：同一账号的
 -- 两次上传因此排队，求和与写入不会同时读到旧的已用量。账号行不存在时返回零行，
 -- 存储层按账号不存在处理。
-

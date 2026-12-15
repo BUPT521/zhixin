@@ -32,11 +32,10 @@ type AppUser struct {
 }
 
 type Attachment struct {
-	UserID     string
-	Sha256     string
-	Size       int64
-	CreatedAt  pgtype.Timestamptz
-	OrphanedAt pgtype.Timestamptz
+	UserID    string
+	Sha256    string
+	Size      int64
+	CreatedAt pgtype.Timestamptz
 }
 
 type AuthCode struct {

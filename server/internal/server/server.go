@@ -357,7 +357,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	llmProxy := llmproxy.NewRoutedHandler(cfg.LLM, startup.router, st.Quota, st.Quota, cfg.Location, log)
 	llmProxy.SetUsageStore(st.Usage)
-	llmProxy.SetPDFParser(st.Blobs, nil)
+	llmProxy.SetPDFParser(st.Blobs, blobSvc, nil)
 	// 嵌入向量缓存是派生数据：按账号隔离，命中时省掉嵌入与计费；清除云端数据
 	// 期间不写，清除与删号时一并删除（ADR-0030）。
 	llmProxy.SetEmbeddingCache(st.Cache)

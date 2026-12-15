@@ -1248,9 +1248,12 @@ type ModelList struct {
 type PdfParsePage struct {
 	Content string `json:"content"`
 
-	// ImageHash 可选复杂公式或扫描页图像内容哈希
+	// ImageHash 可选复杂公式或扫描页图像内容哈希；只回传该账号已保存、可通过 GET /v1/blobs/{sha256} 下载的页图
 	ImageHash *string `json:"image_hash,omitempty"`
-	PageNo    int     `json:"page_no"`
+
+	// Label 可选页标签或章节标题
+	Label  *string `json:"label,omitempty"`
+	PageNo int     `json:"page_no"`
 }
 
 // PdfParseRequest defines model for PdfParseRequest.

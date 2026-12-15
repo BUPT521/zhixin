@@ -1123,7 +1123,8 @@ paths:
         抽取正文与目录大纲（复杂页可附关联图像哈希），并将实际成本通过统一积分链路计入每日
         免费额度与已购买积分余额（ADR-0125）。未确认邮箱返回 403 `contact_unverified`；
         PDF 附件尚未上传返回 404 `not_found`；积分不足返回 429 `quota_exceeded`；实例未配
-        置解析后端返回 503 `unavailable`（不扣减积分）。
+        置解析后端返回 503 `unavailable`（不扣减积分）；解析后端超时返回 502
+        `upstream_failed`，同样按失败结算 0。
       requestBody:
         required: true
         content:
@@ -2478,7 +2479,8 @@ components:
       properties:
         page_no: { type: integer, minimum: 1 }
         content: { type: string }
-        image_hash: { type: string, pattern: "^[0-9a-f]{64}$", description: 可选复杂公式或扫描页图像内容哈希 }
+        label: { type: string, description: 可选页标签或章节标题 }
+        image_hash: { type: string, pattern: "^[0-9a-f]{64}$", description: '可选复杂公式或扫描页图像内容哈希；只回传该账号已保存、可通过 GET /v1/blobs/{sha256} 下载的页图' }
     PdfParseResult:
       type: object
       required: [title, outline_json, page_count, pages, cost_points]

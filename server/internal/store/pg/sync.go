@@ -385,9 +385,6 @@ func (s *Store) Reset(ctx context.Context, userID string) error {
 	if err := q.DeleteSyncDevices(ctx, userID); err != nil {
 		return err
 	}
-	if err := q.ClearAttachmentsOrphaned(ctx, userID); err != nil {
-		return err
-	}
 	if _, err := q.RebaselineSyncAccount(ctx, db.RebaselineSyncAccountParams{
 		UserID: userID,
 		Head:   0,

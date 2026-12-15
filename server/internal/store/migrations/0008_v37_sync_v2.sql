@@ -5,6 +5,8 @@
 --    sync_commit、sync_state；sync_device 删除 snapshot_capable 列。
 -- 3. 新增动态配置表 app_setting，保存无需重启即可生效的管理端设置。
 -- 4. 扩展 llm_usage、llm_settlement_failure 与 llm_route_usage 的用途约束支持 pdf。
+-- 5. 删除旧快照模型留下的 attachment.orphaned_at；附件回收只按活跃 sync_row 的
+--    四类引用列判断。
 
 CREATE TABLE IF NOT EXISTS sync_account (
   user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
@@ -56,3 +58,6 @@ ALTER TABLE llm_settlement_failure
 ALTER TABLE llm_route_usage DROP CONSTRAINT IF EXISTS llm_route_usage_kind_check;
 ALTER TABLE llm_route_usage
   ADD CONSTRAINT llm_route_usage_kind_check CHECK (kind IN ('chat', 'embedding', 'pdf'));
+
+ALTER TABLE attachment
+  DROP COLUMN IF EXISTS orphaned_at;

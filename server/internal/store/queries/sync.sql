@@ -108,30 +108,22 @@ SELECT EXISTS (
 
 -- ---- 未引用附件回收（不依赖 sync_asset_ref） ----
 
--- name: ClearAttachmentsOrphaned :exec
-UPDATE attachment
-SET orphaned_at = NULL
-WHERE user_id = sqlc.arg(user_id);
-
 -- 创建时间早于 before 且未在任何活跃同步行里被引用的附件哈希，供定期回收扫描。
 -- name: UnreferencedAttachmentsBefore :many
 SELECT a.user_id, a.sha256
 FROM attachment a
 WHERE a.created_at < sqlc.arg(before)
-  AND (
-    (a.orphaned_at IS NOT NULL AND a.orphaned_at < sqlc.arg(before))
-    OR NOT EXISTS (
-      SELECT 1 FROM sync_row r
-      WHERE r.user_id = a.user_id
-        AND r.deleted_at IS NULL
-        AND r.payload IS NOT NULL
-        AND r.table_name IN ('material', 'material_page', 'attempt', 'message')
-        AND (
-          r.payload->>'source_file_hash' = a.sha256
-          OR r.payload->>'image_hash' = a.sha256
-          OR position(a.sha256 in COALESCE(r.payload->>'image_hashes_json', '')) > 0
-        )
-    )
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_row r
+    WHERE r.user_id = a.user_id
+      AND r.deleted_at IS NULL
+      AND r.payload IS NOT NULL
+      AND r.table_name IN ('material', 'material_page', 'question', 'message')
+      AND (
+        r.payload->>'source_file_hash' = a.sha256
+        OR r.payload->>'image_hash' = a.sha256
+        OR position(a.sha256 in COALESCE(r.payload->>'image_hashes_json', '')) > 0
+      )
   )
 ORDER BY a.created_at, a.user_id, a.sha256
 LIMIT sqlc.arg(row_limit);
@@ -149,7 +141,7 @@ WHERE a.user_id = sqlc.arg(user_id)
     WHERE r.user_id = a.user_id
       AND r.deleted_at IS NULL
       AND r.payload IS NOT NULL
-      AND r.table_name IN ('material', 'material_page', 'attempt', 'message')
+      AND r.table_name IN ('material', 'material_page', 'question', 'message')
       AND (
         r.payload->>'source_file_hash' = a.sha256
         OR r.payload->>'image_hash' = a.sha256

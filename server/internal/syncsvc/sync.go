@@ -594,7 +594,7 @@ func ReferencedHashesFromRows(rows map[RowKey]Row) map[string]bool {
 			continue
 		}
 		switch row.TableName {
-		case api.Material, api.MaterialPage, api.Attempt, api.Message:
+		case api.Material, api.MaterialPage, api.Question, api.Message:
 			var obj map[string]any
 			if err := json.Unmarshal(row.Payload, &obj); err != nil {
 				continue
