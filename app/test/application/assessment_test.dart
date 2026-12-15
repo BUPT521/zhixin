@@ -1135,6 +1135,29 @@ void main() {
     expect(attempts.first.feedback, long);
   });
 
+  test('图片题直接建草稿，重复录入不能替换事项的原题', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final item = await h.tasks.createItem(title: '看图作答');
+    final id = await h.service.capture(
+      stem: '',
+      imagePaths: ['photo.jpg'],
+      planItemId: item,
+    );
+    final view = await h.service.view(id);
+    expect(view.question.displayStem, '图片题目');
+    expect(view.question.imagePaths, ['photo.jpg']);
+    expect(view.openAttempt, isNotNull);
+    expect(view.recentMessages, hasLength(1));
+    await expectLater(
+      h.service.capture(stem: '另一题', planItemId: item),
+      throwsA(isA<UserFailure>()),
+    );
+    expect((await h.tasks.byId(item))!.conversationId, id);
+    expect(await h.conversations.list(), hasLength(1));
+  });
+
   test('从学习事项开始时，场次写入所属目标', () async {
     final h = _Harness();
     await h.open();

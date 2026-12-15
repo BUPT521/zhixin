@@ -560,6 +560,12 @@ void main() {
     );
     expect(find.text('同一条记录里的讨论'), findsOneWidget);
     expect(find.textContaining('你：讨论里的条件概率'), findsOneWidget);
+    // 标题进入视口时，惰性列表可能还没有构建最后一条消息。
+    await tester.scrollUntilVisible(
+      find.textContaining('搭子：'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.textContaining('搭子：'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

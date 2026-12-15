@@ -98,6 +98,40 @@ void main() {
     });
   });
 
+  testWidgets('本机录入图片题，清空图片缓存后从数据包恢复原图与草稿', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      final state = scope!;
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final hash = AssetStore.hashBytes(bytes);
+      final images = await Directory(state.paths.imagesDir)
+          .create(recursive: true);
+      final original = await File('${images.path}/capture.jpg')
+          .writeAsBytes(bytes);
+      final id = await state.chat.learning.capture(
+        stem: '',
+        imagePaths: ['capture.jpg'],
+      );
+      final view = await state.chat.learning.view(id);
+      expect(view.question.imagePaths, [hash]);
+      final exported = File('${directory.path}/capture.zip');
+      await state.data.versions.exportCurrentData(exported.path);
+      await original.delete();
+      final cached = File('${images.path}/$hash');
+      await cached.delete();
+      await state.chat.discussion.clear(id);
+      final imported = await state.data.versions.importCurrentData(
+        await exported.readAsBytes(),
+        expectedHead: await state.data.versions.currentHead(),
+      );
+      expect(imported.isSuccess, isTrue);
+      final restored = await state.chat.learning.view(id);
+      expect(restored.openAttempt!.id, view.openAttempt!.id);
+      expect(restored.question.imagePaths, [hash]);
+      expect(await cached.readAsBytes(), bytes);
+    });
+  });
+
   testWidgets('当前数据已导入时，图片缓存写入失败仍会刷新数据', (tester) async {
     await openApp(tester);
 

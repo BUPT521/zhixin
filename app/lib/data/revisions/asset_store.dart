@@ -492,6 +492,36 @@ class AttachmentCache {
 
   String pathFor(String hash) => p.join(directory(), hash);
 
+  /// 事务外读图片、算哈希并补界面缓存；事务内只写附件对象与业务行。
+  Future<IngestedAttachments> ingest(List<String> paths) async {
+    if (paths.isEmpty) return const IngestedAttachments([], []);
+    final refs = <String>{};
+    final pending = <String, Uint8List>{};
+    for (final path in paths) {
+      try {
+        // 界面传进来的是图片目录里的文件名，按文件名在缓存目录里取；
+        // 哈希引用本来就在缓存目录，绝对路径按原路径读取。
+        final source = AssetStore.isHash(path) || !p.isAbsolute(path)
+            ? pathFor(path)
+            : path;
+        final bytes = await File(source).readAsBytes();
+        final hash = AssetStore.hashBytes(bytes);
+        if (!pending.containsKey(hash)) {
+          await write(hash, bytes);
+          pending[hash] = bytes;
+        }
+        refs.add(hash);
+      } catch (_) {
+        // 读不到的文件仍保留原引用，界面会提示本机没有这张原图。
+        refs.add(path);
+      }
+    }
+    return IngestedAttachments(refs.toList(growable: false), [
+      for (final entry in pending.entries)
+        (hash: entry.key, bytes: entry.value),
+    ]);
+  }
+
   File get _pendingFile => File(p.join(filesDir(), pendingFileName));
 
   bool get pendingRebuild => _pendingFile.existsSync();
@@ -566,4 +596,11 @@ class AttachmentCache {
       await write(hash, bytes);
     }
   }
+}
+
+class IngestedAttachments {
+  const IngestedAttachments(this.refs, this.pending);
+
+  final List<String> refs;
+  final List<({String hash, Uint8List bytes})> pending;
 }

@@ -178,6 +178,7 @@ class PlanService {
   /// 在对话框里保存一次是一次新动作，各起一个提交身份；同一份草稿保存两次是
   /// 两条独立的提交，不再按参数合并。
   Future<WriteResult> addItem({
+    String? conversationId,
     required String title,
     String? goalId,
     String? note,
@@ -187,6 +188,7 @@ class PlanService {
     return transactions.run(
       (txn) async {
         await tasks.createItem(
+          conversationId: conversationId,
           title: title,
           goalId: goalId,
           note: note,

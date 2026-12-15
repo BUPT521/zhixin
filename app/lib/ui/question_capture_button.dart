@@ -13,13 +13,13 @@ import 'voice_input_button.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_toast.dart';
 
-/// 录入一道题：填写题目文字与出处，保存之后打开学习页或讨论页。
+/// 录入一道题：填写题目文字与出处，保存之后打开学习页。
 ///
-/// 记录页节标题上的“贴一道题”调用它，题目表单与写入只有这一份流程。
+/// 记录页和事项详情共用这个入口，题目表单与写入只有这一份流程。
 Future<void> captureQuestion(
   BuildContext context, {
   required Future<void> Function(String questionId) onOpenLearning,
-  required Future<void> Function(String conversationId) onOpenDiscussion,
+  String? planItemId,
 }) async {
   final scope = AppScope.of(context);
   final draft = await showZhixinDialog<_CaptureDraft>(
@@ -31,7 +31,7 @@ Future<void> captureQuestion(
   final paths = await persistCaptureImages(draft.photos, scope.paths.imagesDir);
   // 图片已经复制进应用目录，缓存里的那张不用再留。
   await deleteTemporaryCaptures(draft.photos);
-  // 图片没存进去时，帖子本身仍可以只靠题目文字保存；回执要等文字写入
+  // 图片没存进去时，题目仍可以只靠题目文字保存；回执要等文字写入
   // 成功之后再给，不能先一步说已经保存。
   final imagesFailed = draft.photos.isNotEmpty && paths.isEmpty;
   if (imagesFailed && draft.stem.isEmpty) {
@@ -40,23 +40,15 @@ Future<void> captureQuestion(
     return;
   }
 
+  final String id;
   try {
-    if (draft.stem.isEmpty) {
-      // 没有文字时先开一条讨论：图片就是原文，可以直接在讨论里开始作答。
-      final result = await scope.chat.discussion.reply(imagePaths: paths);
-      if (!context.mounted) return;
-      await onOpenDiscussion(result.userMessage.conversationId);
-      return;
-    }
-    final id = await scope.chat.learning.capture(
+    id = await scope.chat.learning.capture(
+      planItemId: planItemId,
       stem: draft.stem,
       sourceRef: draft.sourceRef,
       contextText: draft.contextText,
       imagePaths: paths,
     );
-    if (!context.mounted) return;
-    if (imagesFailed) showToast(context, '图片没有存进去，题目文字已经保存');
-    await onOpenLearning(id);
   } catch (error, stack) {
     await discardCapturedImages(scope, paths);
     if (!context.mounted) return;
@@ -70,7 +62,13 @@ Future<void> captureQuestion(
       next: retryNext,
     );
     showToast(context, message);
+    return;
   }
+  // 已写入附件库的图片不再需要取图时的副本，仍有引用的文件由清理服务保留。
+  await discardCapturedImages(scope, paths);
+  if (!context.mounted) return;
+  if (imagesFailed) showToast(context, '图片没有存进去，题目文字已经保存');
+  await onOpenLearning(id);
 }
 
 class _CaptureDraft {
@@ -215,16 +213,12 @@ class _CaptureSheetState extends State<_CaptureSheet> {
           if (!_hasText && _photos.isNotEmpty)
             Padding(
               padding: EdgeInsets.only(top: theme.space.sm),
-              child: Text(
-                '上传图片会先存成一条讨论，在讨论里可以直接开始作答；'
-                '写下文字后还可以填写出处和材料摘录。',
-                style: theme.text.bodySmall,
-              ),
+              child: Text('保存后可以直接看图作答。', style: theme.text.bodySmall),
             ),
-          // 输入第一个字之后才出现的出处与摘录：补上间距，按高度展开，不再
+          // 填写文字或添加图片之后才出现的出处与摘录：补上间距，按高度展开，不再
           // 让一块表单突然顶出来。
           ExpandReveal(
-            visible: _hasText,
+            visible: _hasText || _photos.isNotEmpty,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

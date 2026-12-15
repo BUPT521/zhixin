@@ -178,7 +178,7 @@ void main() {
     await preview(tester, 'study-plan');
   });
 
-  testWidgets('贴一道题只发图片时可以先存讨论，文字才带出处', (tester) async {
+  testWidgets('贴一道题校验空内容，输入文字后可补充出处', (tester) async {
     await openApp(tester, size: const Size(363, 792));
     await tester.tap(find.text('记录').last);
     await settle(tester);

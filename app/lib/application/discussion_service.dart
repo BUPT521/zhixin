@@ -1,8 +1,3 @@
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:path/path.dart' as p;
-
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
@@ -430,7 +425,7 @@ class DiscussionService {
     final needsReopen = !record.open;
 
     final before = await _promptHistory(conversationId);
-    final ingested = await _ingest(paths);
+    final ingested = await cache.ingest(paths);
     final userMessage = await transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       if (needsReopen) {
@@ -1232,43 +1227,6 @@ class DiscussionService {
       if (path.trim().isNotEmpty) path.trim(),
   }.toList(growable: false);
 
-  /// 事务外读图片、算哈希并补界面缓存；事务内只写附件对象与业务行。
-  Future<_IngestedAttachments> _ingest(List<String> paths) async {
-    if (paths.isEmpty) return const _IngestedAttachments([], []);
-    final refs = <String>{};
-    final pending = <String, Uint8List>{};
-    for (final path in paths) {
-      try {
-        // 界面传进来的是图片目录里的文件名，按文件名在缓存目录里取；
-        // 哈希引用本来就在缓存目录，绝对路径按原路径读取。
-        final source = AssetStore.isHash(path) || !p.isAbsolute(path)
-            ? cache.pathFor(path)
-            : path;
-        final bytes = await File(source).readAsBytes();
-        final hash = AssetStore.hashBytes(bytes);
-        if (!pending.containsKey(hash)) {
-          await cache.write(hash, bytes);
-          pending[hash] = bytes;
-        }
-        refs.add(hash);
-      } catch (_) {
-        // 读不到的文件仍保留原引用，界面会提示本机没有这张原图。
-        refs.add(path);
-      }
-    }
-    return _IngestedAttachments(refs.toList(growable: false), [
-      for (final entry in pending.entries)
-        (hash: entry.key, bytes: entry.value),
-    ]);
-  }
-
   static String _normalize(String text) =>
       text.replaceAll(RegExp(r'\s+'), '').trim();
-}
-
-class _IngestedAttachments {
-  const _IngestedAttachments(this.refs, this.pending);
-
-  final List<String> refs;
-  final List<({String hash, Uint8List bytes})> pending;
 }

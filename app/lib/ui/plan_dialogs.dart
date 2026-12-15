@@ -36,12 +36,18 @@ class ItemDraft {
 
 /// 新建或修改一项学习事项；[initial] 非空时按它预填，保存后由调用方整份写入。
 class ItemDialog extends StatefulWidget {
-  const ItemDialog({super.key, required this.goals, this.initial});
+  const ItemDialog({
+    super.key,
+    required this.goals,
+    this.initial,
+    this.suggestedTitle,
+  });
 
   final List<LearningGoal> goals;
 
   /// 要修改的事项；为空表示新建。
   final PlanItem? initial;
+  final String? suggestedTitle;
 
   @override
   State<ItemDialog> createState() => _ItemDialogState();
@@ -61,8 +67,8 @@ class _ItemDialogState extends State<ItemDialog> {
   void initState() {
     super.initState();
     final initial = widget.initial;
+    _title.text = initial?.title ?? widget.suggestedTitle ?? '';
     if (initial == null) return;
-    _title.text = initial.title;
     _note.text = initial.note ?? '';
     _minutes.text = initial.estMinutes?.toString() ?? '';
     _goal = GoalChoice(initial.goalId);

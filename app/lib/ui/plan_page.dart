@@ -21,6 +21,7 @@ import 'plan_actions.dart';
 import 'plan_filter_sheet.dart';
 import 'plan_goals_tab.dart';
 import 'plan_items_tab.dart';
+import 'question_capture_button.dart';
 import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
@@ -246,6 +247,11 @@ class _PlanPageState extends State<PlanPage>
     week: week,
     goalName: (goalId) => _goalName(week, goalId),
     openStudy: openPlanItem,
+    captureForItem: (context, item) => captureQuestion(
+      context,
+      planItemId: item.id,
+      onOpenLearning: (id) => openLearning(context, id),
+    ),
     openDiscussion: openDiscussion,
     openStudyPlan: openStudyPlan,
   );

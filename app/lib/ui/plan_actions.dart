@@ -44,6 +44,7 @@ typedef PlanOpenStudyPlan = Future<void> Function(
 /// 命令时编译器会检查分派是否补齐，字符串拼错不会静默变成“什么都不做”。
 enum _ItemCommand {
   study,
+  capture,
   source,
   plan,
   start,
@@ -62,6 +63,7 @@ class PlanActions {
     required this.week,
     required this.goalName,
     required this.openStudy,
+    required this.captureForItem,
     required this.openDiscussion,
     required this.openStudyPlan,
   });
@@ -77,25 +79,41 @@ class PlanActions {
 
   /// 打开学习页、来源讨论与学习计划；导航入口由页面注入。
   final PlanOpenStudy openStudy;
+  final PlanOpenStudy captureForItem;
   final PlanOpenDiscussion openDiscussion;
   final PlanOpenStudyPlan openStudyPlan;
 
   /// 新建事项；对话框里没有选择目标时写入无归属的事项。归属选项只列进行中的
   /// 目标，已暂停与已结束的目标不再接受新事项。
-  Future<void> addItem() async {
-    final draft = await showZhixinDialog<ItemDraft>(
-      context: context,
-      builder: (_) => ItemDialog(goals: _goalOptionsFor(null)),
-    );
-    if (draft == null || !context.mounted) return;
+  Future<void> addItem() => createItem(context, goals: _goalOptionsFor(null));
+
+  static Future<void> createItem(
+    BuildContext context, {
+    List<LearningGoal>? goals,
+    String? conversationId,
+    String? suggestedTitle,
+  }) async {
     try {
-      await AppScope.of(context).study.plan.addItem(
+      final plan = AppScope.of(context).study.plan;
+      final options = goals ?? await plan.activeGoals();
+      if (!context.mounted) return;
+      final draft = await showZhixinDialog<ItemDraft>(
+        context: context,
+        builder: (_) =>
+            ItemDialog(goals: options, suggestedTitle: suggestedTitle),
+      );
+      if (draft == null || !context.mounted) return;
+      await plan.addItem(
+        conversationId: conversationId,
         title: draft.title,
         goalId: draft.goalId,
         note: draft.note,
         dueAt: draft.dueAt,
         minutes: draft.minutes,
       );
+      if (conversationId != null && context.mounted) {
+        showToast(context, '已保存到安排，可从事项回到原题');
+      }
     } catch (error, stack) {
       if (!context.mounted) return;
       showFailureToast(
@@ -457,6 +475,12 @@ class PlanActions {
         );
         // 动作分三层：打开学习内容是主按钮，单独一行；跳转到来源与计划在其后，状态操作最后显示。
         final navigation = <Widget>[
+          if (!canOpen && item.open)
+            forui.FButton(
+              onPress: () => Navigator.pop(sheetContext, _ItemCommand.capture),
+              prefix: const Icon(FLucideIcons.imagePlus),
+              child: const Text('贴一道题'),
+            ),
           if (item.conversationId != null)
             forui.FButton(
               variant: forui.FButtonVariant.outline,
@@ -603,6 +627,8 @@ class PlanActions {
     if (!context.mounted || action == null) return;
     // 从学习页或讨论页返回之后不再重读，订阅已经带回写入的结果。
     switch (action) {
+      case _ItemCommand.capture:
+        await captureForItem(context, item);
       case _ItemCommand.study:
         await openStudy(context, item);
       case _ItemCommand.source:

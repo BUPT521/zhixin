@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/study_plan.dart';
@@ -45,6 +47,48 @@ void main() {
     await tester.tap(find.text('事项'));
     await settle(tester);
   }
+
+  testWidgets('普通事项录题、提交并安排复习，复习仍打开原题', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    await tester.runAsync(() => scope!.study.plan.addItem(title: '练习加法'));
+    await settle(tester);
+    await openPlanItems(tester);
+    Future<void> tap(String label) async {
+      final target = find.text(label).first;
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await settle(tester);
+    }
+
+    await tap('练习加法');
+    await tap('贴一道题');
+    await tester.enterText(editableFields().first, '一加一等于几');
+    await tap('保存');
+    final page = find.byType(LearningPage);
+    final id = tester.widget<LearningPage>(page).questionId;
+    await tester.enterText(
+      find.descendant(of: page, matching: editableFields()).first,
+      '二',
+    );
+    await tap('提交作答');
+    await tap('安排复习');
+    await tap('保存');
+    final items = await tester.runAsync(() => scope!.testing.tasks.items());
+    expect(items, hasLength(2));
+    for (final item in items!) {
+      expect(item.conversationId, id);
+      expect(item.status, PlanItemStatus.todo);
+    }
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tap('复习：一加一等于几');
+    await tap('回到原题');
+    expect(tester.widget<LearningPage>(page).questionId, id);
+    final view = await tester.runAsync(() => scope!.chat.learning.view(id));
+    expect(view!.attempts.single.userAnswer, '二');
+    expect(view.attempts.single.submitted, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('事项面板从这里打开它所属的学习计划', (tester) async {
     await openApp(tester);

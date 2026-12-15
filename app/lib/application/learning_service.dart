@@ -3,6 +3,7 @@ import '../ai/llm_client.dart';
 import '../ai/buddy_prompts.dart';
 import '../data/db/write_transactions.dart';
 import '../domain/rules/revision_actions.dart';
+import '../data/revisions/asset_store.dart';
 import '../data/revisions/revision_engine.dart';
 import '../data/revisions/revision_service.dart';
 import '../data/repository/attempt_repository.dart';
@@ -188,8 +189,13 @@ class LearningService {
     required this.memoryScope,
     required this.runtime,
     required this.transactions,
-  });
+    AssetStore? assets,
+    AttachmentCache? cache,
+  }) : _assets = assets ?? AssetStore(),
+       _cache = cache ?? AttachmentCache(filesDir: () => runtime.filesDir);
 
+  final AssetStore _assets;
+  final AttachmentCache _cache;
   final AttemptRepository attempts;
   final ConversationRepository conversations;
   final StudyRepository study;
@@ -320,12 +326,22 @@ class LearningService {
         .toList(growable: false);
     final text = stem.trim();
     if (text.isEmpty && images.isEmpty) throw UserFailure('题目不能为空');
+    final requestEpoch = runtime.dataEpoch;
+    final ingested = await _cache.ingest(images);
     // 记录、原题消息、场次与草稿属于同一次“带入题目”，整组写入或整组回滚；
     // 同时到达的两次带入只会留下一条未提交草稿。
     return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, requestEpoch);
       final item = planItemId == null
           ? null
           : await tasks.byId(planItemId, transaction: txn);
+      if (planItemId != null &&
+          (item == null ||
+              !item.open ||
+              item.isStudyStep ||
+              item.conversationId != null)) {
+        throw UserFailure('事项已变更，请重新打开事项查看');
+      }
       final conversationId = await conversations.create(
         goalId: item?.goalId,
         sourceRef: sourceRef,
@@ -335,11 +351,14 @@ class LearningService {
       if (item != null) {
         await tasks.bindConversation(item.id, conversationId, transaction: txn);
       }
+      for (final image in ingested.pending) {
+        await _assets.putBytes(txn.executor, image.hash, image.bytes);
+      }
       await conversations.append(
         conversationId,
         role: MessageRole.user,
         content: text,
-        imagePaths: images,
+        imagePaths: ingested.refs,
         transaction: txn,
       );
       final message = await conversations.lastUserMessage(conversationId);

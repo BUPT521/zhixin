@@ -501,11 +501,8 @@ class _RecordsPageState extends State<RecordsPage>
             action: SectionLink(
               label: '贴一道题',
               icon: FLucideIcons.imagePlus,
-              onPressed: () => captureQuestion(
-                context,
-                onOpenLearning: _openLearning,
-                onOpenDiscussion: _openDiscussion,
-              ),
+              onPressed: () =>
+                  captureQuestion(context, onOpenLearning: _openLearning),
             ),
           ),
         ),

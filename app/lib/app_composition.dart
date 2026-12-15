@@ -501,6 +501,8 @@ class AppComposition {
   );
 
   late final LearningService _learning = LearningService(
+    assets: _engine.assets,
+    cache: _attachmentCache,
     attempts: _attempts,
     conversations: _conversations,
     study: _studyRecords,

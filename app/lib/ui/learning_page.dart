@@ -30,6 +30,7 @@ import 'format.dart';
 import 'haptics.dart';
 import 'live_view.dart';
 import 'navigation.dart';
+import 'plan_actions.dart';
 import 'streaming_reply.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
@@ -720,6 +721,21 @@ class _LearningPageState extends State<LearningPage>
       for (final entry in timeline)
         (_) => BuddyTimelineEntryView(adapter: _timelineAdapter, entry: entry),
       (_) => _submitSection(theme),
+      (_) => Align(
+        alignment: Alignment.centerRight,
+        child: SectionLink(
+          label: '安排复习',
+          icon: FLucideIcons.calendarPlus,
+          onPressed: _busy
+              ? null
+              : () => PlanActions.createItem(
+                  context,
+                  conversationId: view.question.id,
+                  suggestedTitle:
+                      '复习：${plainSummary(view.question.displayStem, max: 32)}',
+                ),
+        ),
+      ),
       if (!_independentRedo) ...[
         (_) => SectionHeading(
           title: '历次尝试',
