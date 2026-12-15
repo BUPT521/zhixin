@@ -1482,4 +1482,145 @@ void main() {
     expect(calls, 1);
     expect(deltas.single.text, '半截');
   });
+
+  test('传输层存活超时在没有心跳或事件时提前结束尝试并可重试', () async {
+    var calls = 0;
+    final aborted = Completer<void>();
+    final client = HttpLlmClient(
+      config: const LlmConfig(endpoint: _testEndpoint, apiKey: 'test-key'),
+      budget: LlmRequestBudget(
+        firstOutputTimeout: const Duration(milliseconds: 300),
+        livenessTimeout: const Duration(milliseconds: 50),
+      ),
+      retryDelay: Duration.zero,
+      httpClient: MockClient.streaming((request, body) async {
+        calls++;
+        if (calls == 1) {
+          final stream = StreamController<List<int>>();
+          unawaited(
+            (request as http.AbortableRequest).abortTrigger!.then((_) {
+              if (!aborted.isCompleted) aborted.complete();
+              unawaited(stream.close());
+            }),
+          );
+          return http.StreamedResponse(
+            stream.stream,
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        }
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('${textDelta('重试成功')}${completed()}')),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      }),
+    );
+    final result = await client.stream(system: 's', messages: _hi).toList();
+    await aborted.future;
+    expect(calls, 2);
+    expect(result.map((delta) => delta.text).join(), '重试成功');
+  });
+
+  test('心跳与思考增量只延长传输存活不放宽首字期限', () async {
+    final client = HttpLlmClient(
+      config: const LlmConfig(endpoint: _testEndpoint, apiKey: 'test-key'),
+      budget: LlmRequestBudget(
+        firstOutputTimeout: const Duration(milliseconds: 260),
+        livenessTimeout: const Duration(milliseconds: 50),
+      ),
+      retryDelay: Duration.zero,
+      httpClient: MockClient.streaming((request, body) async {
+        final stream = StreamController<List<int>>();
+        var tick = 0;
+        final timer = Timer.periodic(const Duration(milliseconds: 25), (t) {
+          tick++;
+          if (tick == 1 || tick == 3) {
+            stream.add(utf8.encode(': keepalive\n\n'));
+          } else if (tick == 2 || tick == 4) {
+            stream.add(
+              utf8.encode(
+                event('response.reasoning_summary_text.delta', {
+                  'type': 'response.reasoning_summary_text.delta',
+                  'delta': '思考中',
+                }),
+              ),
+            );
+          } else {
+            t.cancel();
+            stream.add(utf8.encode('${textDelta('思考完成')}${completed()}'));
+            unawaited(stream.close());
+          }
+        });
+        unawaited(
+          (request as http.AbortableRequest).abortTrigger!.then((_) {
+            timer.cancel();
+            unawaited(stream.close());
+          }),
+        );
+        return http.StreamedResponse(
+          stream.stream,
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      }),
+    );
+    final result = await client.stream(system: 's', messages: _hi).toList();
+    expect(result.map((delta) => delta.text).join(), '思考完成');
+  });
+
+  test('正文之后收到思考增量延长存活但不延长有效输出空闲期限', () async {
+    var calls = 0;
+    final aborted = Completer<void>();
+    final client = HttpLlmClient(
+      config: const LlmConfig(endpoint: _testEndpoint, apiKey: 'test-key'),
+      budget: LlmRequestBudget(
+        idleTimeout: const Duration(milliseconds: 120),
+        livenessTimeout: const Duration(milliseconds: 45),
+      ),
+      retryDelay: Duration.zero,
+      httpClient: MockClient.streaming((request, body) async {
+        calls++;
+        final stream = StreamController<List<int>>();
+        stream.add(utf8.encode(textDelta('先说一句')));
+        final timer = Timer.periodic(const Duration(milliseconds: 20), (_) {
+          stream.add(
+            utf8.encode(
+              event('response.reasoning_summary_text.delta', {
+                'type': 'response.reasoning_summary_text.delta',
+                'delta': '想',
+              }),
+            ),
+          );
+        });
+        unawaited(
+          (request as http.AbortableRequest).abortTrigger!.then((_) {
+            timer.cancel();
+            if (!aborted.isCompleted) aborted.complete();
+            unawaited(stream.close());
+          }),
+        );
+        return http.StreamedResponse(
+          stream.stream,
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      }),
+    );
+    final deltas = <LlmDelta>[];
+    await expectLater(
+      client.stream(system: 's', messages: _hi).map((delta) {
+        deltas.add(delta);
+        return delta;
+      }).drain<void>(),
+      throwsA(
+        isA<LlmException>()
+            .having((error) => error.failure, 'failure', LlmFailure.timeout)
+            .having((error) => error.detail, 'detail', contains('有效事件之间')),
+      ),
+    );
+    await aborted.future;
+    expect(calls, 1);
+    expect(deltas.single.text, '先说一句');
+  });
 }

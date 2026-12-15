@@ -326,11 +326,16 @@ class HttpLlmClient implements LlmClient {
       bytes.transform(utf8.decoder).transform(const LineSplitter()),
     );
     var finished = false;
+    attempt.startLiveness();
     try {
       while (await attempt.run(iterator.moveNext)) {
-        final event = reader.add(iterator.current);
+        final read = reader.add(iterator.current);
+        if (read.alive) attempt.noteAlive();
+        final event = read.event;
         if (event == null) continue;
-        for (final delta in decoder.accept(event.name, event.data)) {
+        final produced = decoder.accept(event.name, event.data);
+        attempt.noteAlive();
+        for (final delta in produced) {
           yield delta;
         }
         if (decoder.done) break;
@@ -353,7 +358,7 @@ class HttpLlmClient implements LlmClient {
     }
 
     if (decoder.truncated) {
-      // 没有正文时截断等于没有结果，仍按失败退回本地兜底；有正文则交给调用方
+      // 没有正文时截断等于没有结果，仍按失败说明并给出重试；有正文则交给调用方
       // 保留正文、丢掉不完整的工具调用。
       if (!decoder.sawText) {
         throw const LlmException(LlmFailure.truncated, '达到输出上限');
@@ -450,14 +455,18 @@ class HttpLlmClient implements LlmClient {
 }
 
 /// 每次流式尝试独立计时和中止，整轮截止时间与用户取消仍由回答共用。
+///
+/// 收到响应头之后，传输层存活计时与有效输出进度计时分开维护：注释心跳或非输出
+/// 的合法事件只延长存活时限，首个有效输出期限、有效输出空闲期限与整轮预算不变。
 class _StreamAttempt {
   _StreamAttempt({required this.lifecycle})
-    : _deadline = lifecycle.firstOutputTimeout;
+    : _progressDeadline = lifecycle.firstOutputTimeout;
 
   final LlmRequestBudget lifecycle;
   final _clock = Stopwatch()..start();
   final _aborted = Completer<void>();
-  Duration _deadline;
+  Duration _progressDeadline;
+  Duration? _livenessDeadline;
   bool hasOutput = false;
 
   late final Future<void> abortTrigger = Future.any([
@@ -467,9 +476,20 @@ class _StreamAttempt {
 
   void checkLifecycle() => lifecycle.check();
 
+  void startLiveness() {
+    _livenessDeadline = _clock.elapsed + lifecycle.livenessTimeout;
+  }
+
+  void noteAlive() {
+    if (_livenessDeadline != null) {
+      _livenessDeadline = _clock.elapsed + lifecycle.livenessTimeout;
+    }
+  }
+
   void noteOutput() {
     hasOutput = true;
-    _deadline = _clock.elapsed + lifecycle.idleTimeout;
+    _progressDeadline = _clock.elapsed + lifecycle.idleTimeout;
+    noteAlive();
   }
 
   void abort() {
@@ -477,13 +497,28 @@ class _StreamAttempt {
   }
 
   Future<T> run<T>(Future<T> Function() operation) => lifecycle.run(() {
-    final remaining = _deadline - _clock.elapsed;
-    if (remaining <= Duration.zero) throw _timeout();
-    return operation().timeout(remaining, onTimeout: () => throw _timeout());
+    final now = _clock.elapsed;
+    var deadline = _progressDeadline;
+    var livenessTimedOut = false;
+    if (_livenessDeadline case final liveness? when liveness < deadline) {
+      deadline = liveness;
+      livenessTimedOut = true;
+    }
+    final remaining = deadline - now;
+    if (remaining <= Duration.zero) {
+      throw _timeout(liveness: livenessTimedOut);
+    }
+    return operation().timeout(
+      remaining,
+      onTimeout: () => throw _timeout(liveness: livenessTimedOut),
+    );
   });
 
-  LlmException _timeout() {
+  LlmException _timeout({required bool liveness}) {
     abort();
+    if (liveness) {
+      return const LlmException(LlmFailure.timeout, '流式响应传输存活超时');
+    }
     return LlmException(
       LlmFailure.timeout,
       hasOutput ? '流式响应在有效事件之间超时' : '流式响应等待首个有效事件超时',
@@ -600,18 +635,25 @@ class _SseEvent {
 }
 
 /// 按 SSE 规范把行拼成事件：`data:` 可以连续多行，空行才是一个事件的结束，
-/// 注释行（心跳）与 `id:`／`retry:` 跳过，`event:` 记下事件名。
+/// 注释行（心跳）提示传输层仍然存活，`id:`／`retry:` 跳过，`event:` 记下事件名。
+class _SseRead {
+  const _SseRead({this.event, this.alive = false});
+
+  final _SseEvent? event;
+  final bool alive;
+}
+
 class _SseReader {
   final StringBuffer _data = StringBuffer();
   var _hasData = false;
   String? _name;
 
-  /// 收下一行；凑满一个事件时返回它，否则返回 null。
-  _SseEvent? add(String line) {
+  /// 收下一行；凑满一个事件时返回它，读到注释行时标记传输层存活。
+  _SseRead add(String line) {
     // 有的网关会在流的最前面带 UTF-8 BOM，它不属于字段名。
     if (line.startsWith('\uFEFF')) line = line.substring(1);
-    if (line.isEmpty) return _take();
-    if (line.startsWith(':')) return null;
+    if (line.isEmpty) return _SseRead(event: _take());
+    if (line.startsWith(':')) return const _SseRead(alive: true);
     final separator = line.indexOf(':');
     final field = separator < 0 ? line : line.substring(0, separator);
     var value = separator < 0 ? '' : line.substring(separator + 1);
@@ -626,7 +668,7 @@ class _SseReader {
       default:
         break;
     }
-    return null;
+    return const _SseRead();
   }
 
   /// 流在最后一个空行之前结束：最后一条事件照样要处理。

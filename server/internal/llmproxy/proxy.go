@@ -1809,6 +1809,25 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 		}
 		<-readerDone
 	}
+	writeLines := func(lines [][]byte) error {
+		if timeout := p.streamWriteTimeout(now, deadline); timeout > 0 {
+			if err := rc.SetWriteDeadline(now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return err
+			}
+			defer func() {
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
+		}
+		for _, line := range lines {
+			if _, err := w.Write(line); err != nil {
+				return err
+			}
+		}
+		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		return nil
+	}
 	writeEvent := func(ev streamQueuedEvent) (writeErr error, canceled bool) {
 		if ev.textRunes > 0 {
 			if !pacer.waitContext(ctx, ev.textRunes) {
@@ -1818,24 +1837,29 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 		if err := ctx.Err(); err != nil {
 			return err, true
 		}
-		if timeout := p.streamWriteTimeout(now, deadline); timeout > 0 {
-			if err := rc.SetWriteDeadline(now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-				return err, false
-			}
-			defer func() {
-				_ = rc.SetWriteDeadline(time.Time{})
-			}()
-		}
-		for _, line := range ev.lines {
-			if _, err := w.Write(line); err != nil {
-				return err, false
-			}
-		}
-		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return err, false
-		}
-		return nil, false
+		return writeLines(ev.lines), false
 	}
+	heartbeatInterval := p.cfg.StreamHeartbeatInterval
+	var hbTimer *time.Timer
+	var hbCh <-chan time.Time
+	if heartbeatInterval > 0 {
+		hbTimer = time.NewTimer(heartbeatInterval)
+		defer hbTimer.Stop()
+		hbCh = hbTimer.C
+	}
+	resetHeartbeat := func() {
+		if hbTimer == nil {
+			return
+		}
+		if !hbTimer.Stop() {
+			select {
+			case <-hbTimer.C:
+			default:
+			}
+		}
+		hbTimer.Reset(heartbeatInterval)
+	}
+	heartbeatLine := [][]byte{[]byte(": keepalive\n\n")}
 	for {
 		if err := ctx.Err(); err != nil {
 			stopReader()
@@ -1860,6 +1884,7 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 				stopReader()
 				return result, end, nil, true
 			}
+			resetHeartbeat()
 			end = max(end, ev.completion)
 			result.outputEstimate += ev.outputEstimate
 			if ev.usage.Total() > 0 {
@@ -1881,6 +1906,15 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 		select {
 		case <-ctx.Done():
 		case <-q.wakeW:
+		case <-hbCh:
+			if ctx.Err() != nil {
+				continue
+			}
+			if writeErr := writeLines(heartbeatLine); writeErr != nil {
+				stopReader()
+				return result, end, nil, true
+			}
+			resetHeartbeat()
 		}
 	}
 }

@@ -162,13 +162,15 @@ class LlmCancelToken {
 /// 回退与重试等待。
 ///
 /// 超时只在预算里定义一处：整轮回答的 [timeout]、流式响应等待首个有效事件的
-/// [firstOutputTimeout]、首个事件之后相邻事件之间的 [idleTimeout]。传输层
-/// 不再另设时限，按这一份期限执行。
+/// [firstOutputTimeout]、首个事件之后相邻有效事件之间的 [idleTimeout]，以及收到
+/// 响应头后流式传输层没有心跳或合法事件的存活上限 [livenessTimeout]。传输层不再
+/// 另设时限，按这一份期限执行。
 class LlmRequestBudget {
   LlmRequestBudget({
     this.timeout = defaultTimeout,
     this.firstOutputTimeout = defaultFirstOutputTimeout,
     this.idleTimeout = defaultIdleTimeout,
+    this.livenessTimeout = defaultLivenessTimeout,
     this.cancelToken,
     this.sessionId,
   });
@@ -194,10 +196,12 @@ class LlmRequestBudget {
   static const Duration defaultTimeout = Duration(seconds: 30);
   static const Duration defaultFirstOutputTimeout = Duration(seconds: 30);
   static const Duration defaultIdleTimeout = Duration(seconds: 20);
+  static const Duration defaultLivenessTimeout = Duration(seconds: 15);
 
   final Duration timeout;
   final Duration firstOutputTimeout;
   final Duration idleTimeout;
+  final Duration livenessTimeout;
   final LlmCancelToken? cancelToken;
 
   /// 讨论或同一次批量调用的路由标识，随模型请求发给服务端。
@@ -216,6 +220,7 @@ class LlmRequestBudget {
     timeout: timeout,
     firstOutputTimeout: firstOutputTimeout,
     idleTimeout: idleTimeout,
+    livenessTimeout: livenessTimeout,
     cancelToken: cancelToken,
     sessionId: sessionId,
   );

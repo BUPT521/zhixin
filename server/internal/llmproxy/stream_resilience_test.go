@@ -251,3 +251,56 @@ func (w *slowBlockWriter) Header() http.Header         { return w.header }
 func (w *slowBlockWriter) WriteHeader(int)             {}
 func (w *slowBlockWriter) Flush()                      {}
 func (w *slowBlockWriter) Write(p []byte) (int, error) { time.Sleep(w.delay); return w.body.Write(p) }
+
+func TestStreamHeartbeatSendsKeepaliveBetweenEvents(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		fmt.Fprint(w, sseEvent(`{"type":"response.output_text.delta","delta":"前"}`))
+		flusher.Flush()
+		time.Sleep(85 * time.Millisecond)
+		fmt.Fprint(w, sseEvent(`{"type":"response.output_text.delta","delta":"后"}`))
+		fmt.Fprint(w, sseEvent(`{"type":"response.completed","response":{"usage":{"total_tokens":11}}}`))
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	cfg := baseConfig()
+	cfg.StreamHeartbeatInterval = 30 * time.Millisecond
+	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+		putProvider(t, c, box, "p", upstream.URL, "k")
+		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
+			{ProviderID: "p", UpstreamModel: "a"},
+		}})
+	})
+	usage := NewMemoryUsage()
+	env.proxy.SetUsageStore(usage)
+
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "heartbeat-user"})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
+		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
+	rec := httptest.NewRecorder()
+	env.proxy.Responses(rec, req, RequestOptions{})
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("期望 200，得到 %d %q", rec.Code, rec.Body.String())
+	}
+	want := sseEvent(`{"type":"response.output_text.delta","delta":"前"}`)
+	body := rec.Body.String()
+	afterFirst, ok := strings.CutPrefix(body, want)
+	if !ok {
+		t.Fatalf("首个事件内容被改动：%q", body)
+	}
+	if !strings.Contains(afterFirst, ": keepalive\n\n") {
+		t.Fatalf("等待期间应在事件之间补发注释心跳，得到 %q", body)
+	}
+	if !strings.Contains(body, sseEvent(`{"type":"response.output_text.delta","delta":"后"}`)) ||
+		!strings.Contains(body, `"total_tokens":11`) {
+		t.Fatalf("心跳不应影响后续事件与结束事件，得到 %q", body)
+	}
+	day := env.proxy.day()
+	rows, err := usage.RouteUsage(t.Context(), day, day)
+	if err != nil || len(rows) != 1 || rows[0].Successes != 1 || rows[0].Tokens != 11 {
+		t.Fatalf("心跳不应影响用量结算，得到 %+v, %v", rows, err)
+	}
+}
