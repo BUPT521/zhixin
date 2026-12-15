@@ -1,9 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_scope_service.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
-import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/conversation.dart';
 
 import '../support/test_db.dart';
 
@@ -28,10 +27,7 @@ void main() {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final conversations = _CountingConversations(rig.db);
-    final service = MemoryScopeService(
-      conversations: conversations,
-      attempts: AttemptRepository(rig.db),
-    );
+    final service = MemoryScopeService(conversations: conversations);
 
     final resolved = await service.resolve(
       'conv-42',
@@ -43,7 +39,7 @@ void main() {
     );
 
     expect(resolved.goalId, 'goal-7');
-    expect(resolved.scope, memoryGoalScope('goal-7'));
+    expect(resolved.materialId, 'mat-3');
     expect(conversations.reads, 0);
   });
 
@@ -52,10 +48,7 @@ void main() {
     addTearDown(rig.close);
     final conversations = _CountingConversations(rig.db);
     final id = await conversations.create(title: '讨论');
-    final service = MemoryScopeService(
-      conversations: conversations,
-      attempts: AttemptRepository(rig.db),
-    );
+    final service = MemoryScopeService(conversations: conversations);
 
     conversations.reads = 0;
     await service.resolve(id);

@@ -3,7 +3,6 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/failure_notice.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/application/user_failure.dart';
-import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/domain/models/backup_error.dart';
 
 void main() {
@@ -56,43 +55,21 @@ void main() {
     expect(text, '数据包版本与当前应用不一致，当前库没有改动。');
   });
 
-  test('同步的快照重建与历史压缩说明直接给用户看，不退化成通用失败', () {
-    final reclone = failureNotice(
-      const SyncSnapshotProblem.reclone(localCommits: 3, snapshotSeq: 40),
+  test('同步协议与世代变更说明直接给用户看，不退化成通用失败', () {
+    final mismatch = failureNotice(
+      const SyncSchemaMismatch(server: 3, client: 2),
       action: '同步',
       kept: '本机数据没有改动',
     );
-    expect(reclone, contains('云端历史已经压缩，这台设备要从云端快照重新克隆'));
-    expect(reclone, contains('本机还没有推送的 3 条改动'));
-    expect(reclone, isNot(contains('同步没有完成')));
+    expect(mismatch, contains('服务端接受同步协议 v3'));
+    expect(mismatch, isNot(contains('同步没有完成')));
 
-    final unavailable = failureNotice(
-      const SyncSnapshotProblem.unavailable(),
+    final genChanged = failureNotice(
+      const SyncGenerationChanged(),
       action: '同步',
       kept: '本机数据没有改动',
     );
-    expect(unavailable, contains('缺少可用快照'));
-    expect(unavailable, contains('清除全部数据后重新开始'));
-
-    final compacted = failureNotice(
-      const SyncHistoryCompacted(
-        earliestSeq: 30,
-        head: 40,
-        snapshot: ServerSnapshot(
-          seq: 30,
-          sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-          digest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-        ),
-      ),
-      action: '同步',
-    );
-    expect(compacted, contains('要从云端快照重新克隆'));
-
-    final invalid = failureNotice(
-      const SyncSnapshotProblem.invalid('摘要对不上'),
-      action: '同步',
-      kept: '本机数据没有改动',
-    );
-    expect(invalid, contains('云端快照校验失败'));
+    expect(genChanged, contains('云端已重建'));
+    expect(genChanged, contains('本机数据没有改动'));
   });
 }

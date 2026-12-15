@@ -6,8 +6,11 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/material.dart';
 
@@ -74,13 +77,14 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
   final attempts = AttemptRepository(db);
 
   final goalA = await tasks.createGoal(title: '概率论期末');
   final goalB = await tasks.createGoal(title: '线性代数作业');
   final materialA = await materials.create(
     title: '概率论讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
     goalId: goalA,
   );
   for (var pageNo = 1; pageNo <= 20; pageNo++) {
@@ -92,7 +96,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   }
   final materialB = await materials.create(
     title: '线性代数讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
     goalId: goalB,
   );
   await materials.addPage(
@@ -110,12 +114,16 @@ Future<_Corpus> _seed(RawDatabase db) async {
       content: '熵增与时间箭头 $index',
     );
   }
-  final attempt = await attempts.ensureOpenAttempt(conversationA);
+  final questionA = await questions.create(
+    goalId: goalA,
+    conversationId: conversationA,
+    stem: '关于熵的条件概率推导是什么？',
+  );
+  final attempt = await attempts.ensureOpen(questionA);
   await attempts.submit(
     attempt.id,
-    answer: '先求 P(A|B)=P(AB)/P(B)，熵的结论是 0.4。',
+    answerText: '先求 P(A|B)=P(AB)/P(B)，熵的结论是 0.4。',
     isCorrect: true,
-    independent: true,
   );
 
   final conversationB = await conversations.create(title: '矩阵与熵');

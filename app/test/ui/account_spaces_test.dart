@@ -14,7 +14,6 @@ import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';
-import '../support/sync_rig.dart';
 import '../support/telemetry.dart';
 
 void main() {
@@ -60,10 +59,12 @@ void main() {
     await tester.runAsync(() async {
       await local.themeMode.select(ThemeMode.dark);
       await File('${local.paths.filesDir}/本机.jpg').writeAsString('local');
-      await local.accountServices.account.setServerBaseUrl(syncTestServerUrl);
+      await local.accountServices.account.setServerBaseUrl(
+        'http://server.test',
+      );
       await local.accountServices.account.register(
         identifier: 'a@example.com',
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
     });
@@ -85,7 +86,7 @@ void main() {
       );
       await secondLocal.accountServices.account.register(
         identifier: 'b@example.com',
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
     });
@@ -101,7 +102,7 @@ void main() {
       await File('${thirdLocal.paths.filesDir}/未登录.jpg').writeAsString('guest');
       await thirdLocal.accountServices.account.login(
         identifier: 'a@example.com',
-        password: syncTestPassword,
+        password: 'password123',
       );
     });
     final reopened = await ready();
@@ -118,11 +119,11 @@ void main() {
       );
       fake.cloudClearConflicts = 1;
       await expectLater(
-        reopened.clearAllData(password: syncTestPassword),
+        reopened.clearAllData(password: 'password123'),
         throwsA(isA<ServerProblem>()),
       );
       expect(await reopened.accountServices.account.autoSync(), isFalse);
-      await reopened.clearAllData(password: syncTestPassword);
+      await reopened.clearAllData(password: 'password123');
     });
     final cleared = await ready();
     expect(cleared.spaceId, first.spaceId);
@@ -134,7 +135,7 @@ void main() {
       );
       expect(await File('${cleared.paths.filesDir}/本机.jpg').exists(), isFalse);
       await cleared.accountServices.account.deleteAccount(
-        password: syncTestPassword,
+        password: 'password123',
       );
     });
     final returned = await ready();
@@ -188,10 +189,12 @@ void main() {
     scope = await ready();
 
     await tester.runAsync(() async {
-      await scope!.accountServices.account.setServerBaseUrl(syncTestServerUrl);
+      await scope!.accountServices.account.setServerBaseUrl(
+        'http://server.test',
+      );
       await scope!.accountServices.account.register(
         identifier: 'reopen@example.com',
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
     });
@@ -211,7 +214,7 @@ void main() {
     await tester.runAsync(
       () => backLocal.accountServices.account.login(
         identifier: 'reopen@example.com',
-        password: syncTestPassword,
+        password: 'password123',
       ),
     );
     scope = await ready();

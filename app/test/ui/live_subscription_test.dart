@@ -22,7 +22,7 @@ void main() {
     final subscription = rig.db
         .watch(
           tables: const {'plan_item'},
-          read: () async => (await tasks.items(openOnly: true)).length,
+          read: () async => (await tasks.items()).length,
         )
         .listen(values.add);
     addTearDown(subscription.cancel);
@@ -44,10 +44,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
     }
-    expect(
-      (await tester.runAsync(() => tasks.items(openOnly: true)))!.length,
-      3,
-    );
+    expect((await tester.runAsync(() => tasks.items()))!.length, 3);
     expect(values.isNotEmpty, isTrue);
   });
 }

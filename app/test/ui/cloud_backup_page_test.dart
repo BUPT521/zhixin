@@ -17,7 +17,6 @@ import 'package:zhixin/ui/zhixin_icon_button.dart';
 
 import '../support/app_settle.dart';
 import '../support/fake_server.dart';
-import '../support/sync_rig.dart';
 import 'workspace_support.dart';
 
 void main() {
@@ -134,10 +133,10 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
       final account = scope!.accountServices.account;
-      await account.setServerBaseUrl(syncTestServerUrl);
+      await account.setServerBaseUrl('http://server.test');
       await account.register(
         identifier: email,
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
     });

@@ -1,10 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/application/material_search.dart';
+import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/application/paged_result.dart';
+import 'package:zhixin/application/search_service.dart';
+import 'package:zhixin/data/repository/evidence_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 
 import '../support/test_db.dart';
+
+SearchService _materialSearch(TestRig rig) => SearchService(
+  evidence: EvidenceService(repository: EvidenceRepository(rig.db)),
+  materials: MaterialRepository(rig.db),
+);
 
 /// 材料查找的本地规则：命中原因、近似写法与分页顺序。
 ///
@@ -18,7 +25,7 @@ void main() {
     final titleId = await repository.create(title: '概率论讲义');
     final sourceId = await repository.create(
       title: '线性代数讲义',
-      sourceRef: '教材第 8 章',
+      sourceRef: '教材第8章.pdf',
     );
     final labelId = await repository.create(title: '程序设计讲义');
     await repository.addPage(
@@ -33,22 +40,22 @@ void main() {
       pageNo: 3,
       content: '二叉树的中序遍历按左根右访问。',
     );
-    final service = MaterialSearchService(materials: repository);
+    final service = _materialSearch(rig);
 
-    final title = await service.searchPage('概率论');
+    final title = await service.searchMaterialsPage('概率论');
     expect(title.items.single.material.id, titleId);
     expect(title.items.single.reason, '标题命中');
 
-    final source = await service.searchPage('第 8 章');
+    final source = await service.searchMaterialsPage('第8章');
     expect(source.items.single.material.id, sourceId);
     expect(source.items.single.reason, '来源命中');
 
-    final label = await service.searchPage('循环结构');
+    final label = await service.searchMaterialsPage('循环结构');
     expect(label.items.single.material.id, labelId);
     expect(label.items.single.reason, '第 2 页的标签命中');
     expect(label.items.single.pageNo, 2);
 
-    final content = await service.searchPage('中序遍历');
+    final content = await service.searchMaterialsPage('中序遍历');
     expect(content.items.single.material.id, contentId);
     expect(content.items.single.reason, '第 3 页的正文命中');
     expect(content.items.single.snippet, contains('中序遍历'));
@@ -63,15 +70,15 @@ void main() {
     final underscore = await repository.create(title: '累加变量 a_b');
     await repository.create(title: '累加变量 a_bc');
     final formula = await repository.create(title: 'f(x) 返回输入的平方');
-    final service = MaterialSearchService(materials: repository);
+    final service = _materialSearch(rig);
 
-    final numbered = await service.searchPage('例 3-2');
+    final numbered = await service.searchMaterialsPage('例 3-2');
     expect(numbered.items.map((match) => match.material.id), [exact]);
 
-    final underscored = await service.searchPage('a_b');
+    final underscored = await service.searchMaterialsPage('a_b');
     expect(underscored.items.map((match) => match.material.id), [underscore]);
 
-    final formulaHits = await service.searchPage('f(x)');
+    final formulaHits = await service.searchMaterialsPage('f(x)');
     expect(formulaHits.items.map((match) => match.material.id), [formula]);
   });
 
@@ -89,19 +96,25 @@ void main() {
         ),
       );
     }
-    final service = MaterialSearchService(materials: repository);
+    final service = _materialSearch(rig);
 
-    final first = await service.searchPage('验收材料');
+    final first = await service.searchMaterialsPage('验收材料');
     expect(first.items, hasLength(kSearchPageSize));
     expect(first.hasMore, isTrue);
     // 最近修改的在前，与材料列表的顺序一致。
     expect(first.items.first.material.id, ids.last);
 
-    final second = await service.searchPage('验收材料', offset: first.nextOffset);
+    final second = await service.searchMaterialsPage(
+      '验收材料',
+      offset: first.nextOffset,
+    );
     expect(second.items, hasLength(kSearchPageSize));
     expect(second.hasMore, isTrue);
 
-    final third = await service.searchPage('验收材料', offset: second.nextOffset);
+    final third = await service.searchMaterialsPage(
+      '验收材料',
+      offset: second.nextOffset,
+    );
     expect(third.items, hasLength(5));
     expect(third.hasMore, isFalse);
     // 最早创建的一条在最后一页的最后一行。
@@ -127,9 +140,9 @@ void main() {
       title: '复习讲义',
       goalId: programmingGoal,
     );
-    final service = MaterialSearchService(materials: repository);
+    final service = _materialSearch(rig);
 
-    final results = await service.searchPage('复习讲义');
+    final results = await service.searchMaterialsPage('复习讲义');
     expect(results.items.map((match) => match.material.id).toSet(), {
       algebra,
       programming,
@@ -141,9 +154,9 @@ void main() {
     addTearDown(rig.close);
     final repository = MaterialRepository(rig.db);
     await repository.create(title: '概率论讲义');
-    final service = MaterialSearchService(materials: repository);
+    final service = _materialSearch(rig);
 
-    expect((await service.searchPage('   ')).isEmpty, isTrue);
-    expect((await service.searchPage('   ')).hasMore, isFalse);
+    expect((await service.searchMaterialsPage('   ')).isEmpty, isTrue);
+    expect((await service.searchMaterialsPage('   ')).hasMore, isFalse);
   });
 }

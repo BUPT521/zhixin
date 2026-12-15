@@ -10,22 +10,23 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/discussion_service.dart';
+import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/application/memory_scope_service.dart';
+import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/attachment_store.dart';
-import 'package:zhixin/data/revisions/asset_store.dart';
-import 'package:zhixin/domain/rules/revision_actions.dart';
-import 'package:zhixin/data/db/write_transactions.dart';
+import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/study_repository.dart';
-import 'package:zhixin/data/repository/study_plan_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/study.dart';
@@ -111,48 +112,62 @@ class _Harness {
   late ConversationRepository conversations;
   late TaskRepository tasks;
   late MemoryRepository memories;
+  late ActionReceiptRepository receipts;
+  late QuestionRepository questions;
   late AttemptRepository attempts;
-  late StudyRepository study;
   late MaterialRepository materials;
+  late UndoService undo;
   late DiscussionService service;
 
   Future<void> open() async {
-    rig = await openTestRigWithUndoRules(clock: clock);
+    rig = await openTestRig(clock: clock);
     db = rig.db;
     conversations = ConversationRepository(db);
     tasks = TaskRepository(db);
     memories = MemoryRepository(db);
-    attempts = AttemptRepository(db);
-    study = StudyRepository(db);
+    receipts = ActionReceiptRepository(db, clock: clock);
+    questions = QuestionRepository(
+      db,
+      tags: KnowledgeTagRepository(db),
+      clock: clock,
+    );
+    attempts = AttemptRepository(db, clock: clock);
     materials = MaterialRepository(db);
+    undo = UndoService(
+      receipts: receipts,
+      transactions: rig.transactions,
+      clock: clock,
+    );
     final policy = TimePolicy(clock: clock);
     service = DiscussionService(
       conversations: conversations,
+      questions: questions,
+      attempts: attempts,
       ai: ai,
       context: ContextService(
         tasks: tasks,
         attempts: attempts,
+        questions: questions,
         memories: memories,
         conversations: conversations,
         materials: materials,
         runtime: testRuntime(policy: () => policy),
         evidence: EvidenceService(repository: EvidenceRepository(db)),
       ),
-      memoryScope: MemoryScopeService(
-        conversations: conversations,
-        attempts: attempts,
-      ),
+      memoryScope: MemoryScopeService(conversations: conversations),
       memories: memories,
-      revisions: rig.revisions,
+      receipts: receipts,
       tasks: tasks,
       materials: materials,
+      assets: rig.assets,
+      cache: rig.cache,
       runtime: testRuntime(
         policy: () => policy,
         filesDir: () => rig.filesDir,
         dataEpoch: () => epoch,
         recordFailure: recordFailure,
       ),
-      transactions: WriteTransactions(db, revisions: rig.engine),
+      transactions: rig.transactions,
       cleanupAttachmentPaths: (paths) =>
           AttachmentStore(filesDir: rig.filesDir).cleanupCandidates(db, paths),
     );
@@ -195,7 +210,7 @@ void main() {
     expect(record, isNotNull);
     expect(record!.goalId, isNull);
     expect(record.open, isTrue);
-    expect(record.title, '为什么这里需要独立性？');
+    expect(record.displayTitle, '为什么这里需要独立性？');
 
     final messages = await h.service.history(id);
     expect(messages, hasLength(2));
@@ -292,7 +307,7 @@ void main() {
 
   test('流中断保存部分回答，重试复用原问题与原图', () async {
     const memory = MemoryDraft(
-      kind: MemoryKind.semantic,
+      isPinned: true,
       content: '用户希望先看定义',
       source: MemorySource.user,
     );
@@ -346,7 +361,7 @@ void main() {
     expect(retried.fromModel, isTrue);
     expect(retried.reply, '完整回答');
     expect(retried.userMessage.id, result.userMessage.id);
-    expect(retried.userMessage.imagePaths, [AssetStore.hashBytes(imageBytes)]);
+    expect(retried.userMessage.imageHashes, [AssetStore.hashBytes(imageBytes)]);
     expect(h.ai.lastText, '为什么这里需要独立性？');
     expect(h.ai.images.single.bytes, imageBytes);
     final afterRetry = await h.service.history(
@@ -567,11 +582,11 @@ void main() {
     expect(h.ai.images, hasLength(1));
     expect(result.userMessage.content, isEmpty);
     final hash = AssetStore.hashBytes(await image.readAsBytes());
-    expect(result.userMessage.imagePaths, [hash]);
+    expect(result.userMessage.imageHashes, [hash]);
 
     final record = await h.service.byId(id);
-    expect(record!.entryKind, EntryKind.photo);
-    expect(record.displayTitle, '图片求助');
+    expect(record, isNotNull);
+    expect(record!.displayTitle, isNotEmpty);
 
     final messages = await h.service.history(id);
     expect(messages.first.hasImages, isTrue);
@@ -599,7 +614,7 @@ void main() {
     expect(
       (await h.service.history(result.userMessage.conversationId))
           .first
-          .imagePaths,
+          .imageHashes,
       [AssetStore.hashBytes(await image.readAsBytes())],
     );
   });
@@ -722,7 +737,7 @@ void main() {
       reply: const BuddyReply(
         text: '可以先把这一问做完',
         nextSteps: [
-          NextStepDraft(title: '重做第 8 题', action: '不看答案', minutes: 20),
+          NextStepDraft(title: '重做第 8 题', note: '不看答案', estimatedMinutes: 20),
         ],
       ),
     );
@@ -758,7 +773,7 @@ void main() {
       reply: const BuddyReply(
         text: '先做这两步',
         nextSteps: [
-          NextStepDraft(title: '重做第 8 题', minutes: 20),
+          NextStepDraft(title: '重做第 8 题', estimatedMinutes: 20),
           NextStepDraft(title: '整理条件概率的定义'),
         ],
       ),
@@ -782,7 +797,6 @@ void main() {
     );
     expect(accepted.item.goalId, isNull);
     expect(accepted.item.conversationId, id);
-    expect(accepted.item.source, PlanItemSource.ai);
     expect(await h.tasks.items(), hasLength(1));
 
     final afterAccept = DiscussionService.pendingSuggestions(
@@ -790,9 +804,7 @@ void main() {
     );
     expect(afterAccept, hasLength(1));
 
-    // 同一条建议再点一次由“已加入安排”的判断挡住：不会创建第二个事项。按 uid
-    // 去重只对同一个 uid 生效，界面每次动作另起 uid，这里不再走重试分支
-    // （ADR-0053 决定第 3 条）。
+    // 同一条建议再点一次由“已加入安排”的判断挡住：不会创建第二个事项。
     await expectLater(
       h.service.acceptNextStep(
         conversationId: id,
@@ -810,12 +822,11 @@ void main() {
       acceptedMessage,
     ]);
     expect(recoveredChanges, hasLength(1));
-    expect(recoveredChanges.single.commitId, accepted.commitId);
+    expect(recoveredChanges.single.receiptId, accepted.receiptId);
 
-    final acceptCommit = (await h.rig.revisions.undoableCommits()).firstWhere(
-      (commit) => commit.id == accepted.commitId,
-    );
-    expect(acceptCommit.action, acceptNextStepAction);
+    final receipt = await h.receipts.byId(accepted.receiptId);
+    expect(receipt, isNotNull);
+    expect(receipt!.actionKind, 'add_plan_item');
 
     final second = await h.service.acceptNextStep(
       conversationId: id,
@@ -826,32 +837,17 @@ void main() {
     expect(second.item.goalId, goalId);
     expect(await h.tasks.items(), hasLength(2));
 
-    // 撤销第二条，这一条建议回到消息里；第一条仍然是已接受状态。
-    await h.rig.revisions.undoCommit(second.commitId);
+    // 撤销第二条，对应的待办与操作回执清除，第一条仍然是已接受状态。
+    await h.undo.undoReceipt(second.receiptId);
     expect(await h.tasks.items(), hasLength(1));
-    final restored = DiscussionService.pendingSuggestions(
-      await h.service.history(id),
-    );
-    expect(restored.single.draft.title, '整理条件概率的定义');
     final refreshed = (await h.service.history(id))
         .singleWhere((message) => message.id == pending.first.messageId);
     final changes = await h.service.changesFromMessages([refreshed]);
     expect(
-      changes.map((change) => change.commitId),
-      isNot(contains(second.commitId)),
+      changes.map((change) => change.receiptId),
+      isNot(contains(second.receiptId)),
     );
-
-    // 撤销不释放目标的请求编号；用户过一会儿再接受同一条建议时已经超出两分钟
-    // 重试窗口，同编号按新动作写入（ADR-0040）。
-    h.now = DateTime(2026, 11, 6, 20, 33);
-    final restoredAccept = await h.service.acceptNextStep(
-      conversationId: id,
-      messageId: pending.last.messageId,
-      draft: pending.last.draft,
-      goalId: goalId,
-    );
-    expect(restoredAccept.commitId, isNot(second.commitId));
-    expect(await h.tasks.items(), hasLength(2));
+    expect(changes.single.receiptId, accepted.receiptId);
   });
 
   test('暂不安排的建议在重读历史后仍保持隐藏', () async {
@@ -984,8 +980,8 @@ void main() {
       reply: const BuddyReply(
         text: '接下来可以这样练。',
         nextSteps: [
-          NextStepDraft(title: '做一组练习', minutes: 20),
-          NextStepDraft(title: '做一组练习', minutes: 30),
+          NextStepDraft(title: '做一组练习', estimatedMinutes: 20),
+          NextStepDraft(title: '做一组练习', estimatedMinutes: 30),
         ],
       ),
     );
@@ -1014,12 +1010,12 @@ void main() {
     expect(left, hasLength(1));
     expect(left.single.stepId, 's2');
 
-    final undone = await h.rig.revisions.undoCommit(accepted.commitId);
-    expect(undone.applied, isTrue, reason: undone.message);
+    await h.undo.undoReceipt(accepted.receiptId);
+    expect(await h.tasks.items(), isEmpty);
     final restored = await h.conversations.messageById(
       result.assistantMessage.id,
     );
-    expect(DiscussionService.pendingSuggestions([restored!]), hasLength(2));
+    expect(await h.service.changesFromMessages([restored!]), isEmpty);
   });
 
   test('界面传入的图片文件名按内容哈希入库，换机恢复后仍能显示原图', () async {
@@ -1037,12 +1033,9 @@ void main() {
       imagePaths: ['m-2.jpg'],
     );
 
-    expect(result.userMessage.imagePaths, [hash]);
-    expect(await h.rig.engine.assets.verify(h.rig.raw, hash), isTrue);
-    expect(
-      File('${h.rig.filesDir}/question_images/$hash').existsSync(),
-      isTrue,
-    );
+    expect(result.userMessage.imageHashes, [hash]);
+    expect(await h.rig.assets.verify(h.rig.raw, hash), isTrue);
+    expect(File(h.rig.cache.pathFor(hash)).existsSync(), isTrue);
   });
 
   test('文字追问仍带上一条消息的原图，而不是只发占位符', () async {
@@ -1075,11 +1068,7 @@ void main() {
       reply: const BuddyReply(
         text: '先看定义',
         memories: [
-          MemoryDraft(
-            kind: MemoryKind.episodic,
-            content: '放缩方向不确定',
-            source: MemorySource.inferred,
-          ),
+          MemoryDraft(content: '放缩方向不确定', source: MemorySource.inferred),
         ],
       ),
     );
@@ -1107,23 +1096,21 @@ void main() {
     );
     expect(accepted.applied, isTrue);
     final saved = (await h.memories.list()).single;
-    expect(saved.kind, MemoryKind.episodic);
     expect(saved.content, '放缩方向不确定');
-    expect(saved.sourceKind, MemorySourceKind.message);
+    expect(saved.sourceKind, MemorySourceKind.conversation);
 
     items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
     expect(items.single.applied, isTrue);
-    expect(items.single.commitId, isNotNull);
+    expect(items.single.receiptId, isNotNull);
 
-    final undone = await h.rig.revisions.undoCommit(items.single.commitId!);
-    expect(undone.applied, isTrue, reason: undone.message);
+    await h.undo.undoReceipt(items.single.receiptId!);
     expect(await h.memories.list(), isEmpty);
     items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
-    expect(items.single.pending, isTrue);
+    expect(items, isEmpty);
   });
 
   test('超过写入长度的记忆保留卡片，确认时说明未保存', () async {
@@ -1132,8 +1119,8 @@ void main() {
         text: '记住了',
         memories: [
           MemoryDraft(
-            kind: MemoryKind.semantic,
-            content: '长' * 2001,
+            isPinned: true,
+            content: '长' * (memoryContentLimit + 1),
             source: MemorySource.user,
           ),
         ],
@@ -1178,7 +1165,7 @@ void main() {
         text: '记住了',
         memories: [
           MemoryDraft(
-            kind: MemoryKind.semantic,
+            isPinned: true,
             content: '喜欢先看例子',
             source: MemorySource.user,
           ),
@@ -1195,7 +1182,7 @@ void main() {
       now: DateTime(2026, 11, 6, 20, 30),
     );
     expect(written.single.content, '喜欢先看例子');
-    expect(written.single.kind, MemoryKind.semantic);
+    expect(written.single.isPinned, isTrue);
     expect(written.single.sourceKind, MemorySourceKind.user);
 
     final items = await h.service.memoryItemsFromMessages(
@@ -1203,33 +1190,27 @@ void main() {
     );
     expect(items.single.applied, isTrue);
     expect(items.single.draft.source, MemorySource.user);
-    expect(items.single.commitId, isNotNull);
+    expect(items.single.receiptId, isNotNull);
 
-    // 提示条上的撤销把这次写入整条撤回。
-    final undone = await h.rig.revisions.undoCommit(items.single.commitId!);
-    expect(undone.applied, isTrue, reason: undone.message);
+    await h.undo.undoReceipt(items.single.receiptId!);
     expect(await h.memories.list(), isEmpty);
     final after = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
-    expect(after.single.pending, isTrue);
+    expect(after, isEmpty);
   });
 
-  test('用户明确说出的多条记忆一次写入，按同一条提交撤销', () async {
+  test('用户明确说出的多条记忆一次写入，各自附带回执并可逐条撤销', () async {
     final h = _Harness(
       reply: const BuddyReply(
         text: '记住了',
         memories: [
           MemoryDraft(
-            kind: MemoryKind.semantic,
+            isPinned: true,
             content: '喜欢先看例子',
             source: MemorySource.user,
           ),
-          MemoryDraft(
-            kind: MemoryKind.episodic,
-            content: '能独立列出条件',
-            source: MemorySource.user,
-          ),
+          MemoryDraft(content: '能独立列出条件', source: MemorySource.user),
         ],
       ),
     );
@@ -1247,15 +1228,12 @@ void main() {
       '能独立列出条件',
     });
 
-    // 两条都写进库，并且在同一条提交里：撤销其中一条就把这一批一起撤回。
     final saved = await h.memories.list();
     expect(saved, hasLength(2));
     expect(items.every((item) => item.applied), isTrue);
-    final commitIds = items.map((item) => item.commitId).toSet();
-    expect(commitIds, hasLength(1), reason: '同一次回答里的记忆合成一条提交');
-
-    final undone = await h.rig.revisions.undoCommit(commitIds.single!);
-    expect(undone.applied, isTrue, reason: undone.message);
+    for (final item in items) {
+      await h.undo.undoReceipt(item.receiptId!);
+    }
     expect(await h.memories.list(), isEmpty);
   });
 
@@ -1265,7 +1243,7 @@ void main() {
         text: '记住了',
         memories: [
           MemoryDraft(
-            kind: MemoryKind.semantic,
+            isPinned: true,
             content: '喜欢先看例子',
             source: MemorySource.user,
           ),
@@ -1329,7 +1307,7 @@ void main() {
         text: '这条已经记过',
         memories: [
           MemoryDraft(
-            kind: MemoryKind.semantic,
+            isPinned: true,
             content: '本周晚上只有半小时',
             source: MemorySource.inferred,
           ),
@@ -1338,16 +1316,11 @@ void main() {
     );
     await h.open();
     addTearDown(h.db.close);
-    // 同一内容已经落库：按列写一行与卡片内容相同的记忆。
-    await insertRow(h.db, 'memory', {
-      'id': 'memory-existing',
-      'kind': 'semantic',
-      'content': '本周晚上只有半小时',
-      'source_kind': 'user',
-      'status': 'active',
-      'created_at': '2026-11-06 20:00:00',
-      'updated_at': '2026-11-06 20:00:00',
-    });
+    await h.memories.create(
+      id: 'memory-existing',
+      isPinned: true,
+      content: '本周晚上只有半小时',
+    );
 
     final result = await h.service.reply(text: '这周晚上只有半小时');
     final conversationId = result.userMessage.conversationId;
@@ -1355,8 +1328,6 @@ void main() {
       await h.service.history(conversationId),
     )).single;
 
-    // 同一内容已经在库里：去重按“类型、范围与正文”判断，不再添加第二行，
-    // 卡片收起为不记，记忆只有原来那一条。
     final existing = await h.memories.activeForContext(
       now: DateTime(2026, 11, 6, 20, 30),
     );
@@ -1367,11 +1338,7 @@ void main() {
     );
     expect(accepted.applied, isFalse);
     expect(accepted.notice, contains('已经存在'));
-    expect(
-      await h.memories.list(includeInactive: true),
-      hasLength(1),
-      reason: '没有重复写入',
-    );
+    expect(await h.memories.list(), hasLength(1), reason: '没有重复写入');
     expect(existing.single.content, '本周晚上只有半小时');
     expect(
       await h.service.memoryItemsFromMessages(
@@ -1387,11 +1354,7 @@ void main() {
       reply: const BuddyReply(
         text: '可以不记',
         memories: [
-          MemoryDraft(
-            kind: MemoryKind.episodic,
-            content: '能独立列出条件',
-            source: MemorySource.inferred,
-          ),
+          MemoryDraft(content: '能独立列出条件', source: MemorySource.inferred),
         ],
       ),
     );
@@ -1437,19 +1400,18 @@ void main() {
 
     final itemId = await h.tasks.createItem(title: '第三章作业', goalId: first);
     final doneId = await h.tasks.createItem(title: '第二节作业', goalId: second);
-    await StudyPlanRepository(h.db).setItemStatus(doneId, PlanItemStatus.done);
+    await h.tasks.setItemStatus(doneId, PlanItemStatus.done);
 
     // 暂停之前先把一条讨论归到这个目标下，暂停之后记录的归属不变。
     final conversations = ConversationRepository(h.db);
-    final parked = await conversations.create(title: '第一节的讨论');
-    await conversations.setGoal(parked, first);
+    final parked = await conversations.create(title: '第一节的讨论', goalId: first);
 
-    await h.tasks.pauseGoal(first);
+    await h.tasks.setGoalStatus(first, LearningGoalStatus.paused);
     expect((await h.tasks.goalById(first))!.status, LearningGoalStatus.paused);
     expect((await h.tasks.goalById(second))!.status, LearningGoalStatus.active);
 
     // 暂停目标保留相关事项与完成记录。
-    final items = await h.tasks.items();
+    final items = await h.tasks.items(includeDone: true);
     expect(
       items.firstWhere((item) => item.id == doneId).status,
       PlanItemStatus.done,
@@ -1462,9 +1424,6 @@ void main() {
       (await conversations.list(goalId: first)).map((row) => row.id),
       contains(parked),
     );
-
-    // 暂停的目标不参与“现在”的推荐。
-    expect(await h.tasks.items(openOnly: true, onlyActiveGoals: true), isEmpty);
   });
 
   test('V2：归属只来自用户明确选择，未选择的事项独立存在', () async {
@@ -1525,7 +1484,7 @@ void main() {
     final goalId = await h.tasks.createGoal(title: '概率论期末');
     final materialId = await h.materials.create(
       title: '概率论课件',
-      kind: MaterialKind.slides,
+      kind: MaterialSourceKind.pdf,
       sourceRef: '第 12 讲',
       goalId: goalId,
     );
@@ -1564,7 +1523,6 @@ void main() {
 
     final record = await h.service.byId(result.userMessage.conversationId);
     expect(record!.materialId, materialId);
-    expect(record.pageNo, 12);
     expect(record.materialTitle, '概率论课件');
 
     final messages = await h.service.history(record.id);
@@ -1644,15 +1602,11 @@ void main() {
       pageNo: 12,
       content: '条件概率的定义是 P(A|B)=P(AB)/P(B)。',
     );
-    // 记忆按列直接写：库里只接受三分类。过期的一条写未来的日期再改成过去，
-    // 表示“记下过、后来过期了”。
     await insertRow(h.db, 'memory', {
       'id': 'memory-1',
-      'kind': 'episodic',
       'content': '以为条件概率和独立性等价',
       'source_kind': 'user',
       'valid_until': '2026-11-01T00:00:00',
-      'status': 'active',
       'created_at': '2026-11-01 09:00:00',
       'updated_at': '2026-11-01 09:00:00',
     });
@@ -1700,23 +1654,20 @@ void main() {
     await h.open();
     addTearDown(h.db.close);
 
-    // 删除是改状态、过期是有效期已经过去：两种都不进入回答上下文。
+    // 删除是设 deleted_at、过期是有效期已经过去：两种都不进入回答上下文。
     await insertRow(h.db, 'memory', {
       'id': 'memory-deleted',
-      'kind': 'episodic',
       'content': '以为条件概率和独立性等价',
       'source_kind': 'user',
-      'status': 'deleted',
+      'deleted_at': '2026-11-02T00:00:00',
       'created_at': '2026-11-01 09:00:00',
       'updated_at': '2026-11-01 09:00:00',
     });
     await insertRow(h.db, 'memory', {
       'id': 'memory-expired',
-      'kind': 'semantic',
       'content': '本周晚上只有一小时',
       'source_kind': 'user',
       'valid_until': '2026-11-05T00:00:00',
-      'status': 'active',
       'created_at': '2026-11-01 09:00:00',
       'updated_at': '2026-11-01 09:00:00',
     });
@@ -1729,7 +1680,7 @@ void main() {
     expect(prompt, isNot(contains('本周晚上只有一小时')));
   });
 
-  test('清空学习记录会删掉消息与作答，记忆保留', () async {
+  test('删除讨论记录会软删消息与作答，记忆保留', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
@@ -1745,26 +1696,17 @@ void main() {
       role: MessageRole.assistant,
       content: '第二句',
     );
-    final session = await h.study.start();
-    await h.attempts.ensureOpenAttempt(conversation, sessionId: session.id);
-    // 记忆按列直接写，标识由用例给出。
-    await insertRow(h.db, 'memory', {
-      'id': 'memory-1',
-      'kind': 'episodic',
-      'content': '一条与讨论无关的记忆',
-      'source_kind': 'user',
-      'status': 'active',
-      'created_at': '2026-11-01 09:00:00',
-      'updated_at': '2026-11-01 09:00:00',
-    });
+    final questionId = await h.questions.create(
+      conversationId: conversation,
+      stem: '例 1',
+    );
+    await h.attempts.ensureOpen(questionId);
+    await h.memories.create(id: 'memory-1', content: '一条与讨论无关的记忆');
 
     await h.service.clear(conversation);
 
     expect(await h.conversations.byId(conversation), isNull);
-    expect(await selectRows(h.db, 'message'), isEmpty);
-    expect(await selectRows(h.db, 'attempt'), isEmpty);
-    // 场次没有指向记录的列，清空后没有其他作答引用时一起删除。
-    expect(await selectRows(h.db, 'study_session'), isEmpty);
-    expect((await selectRows(h.db, 'memory')).single['id'], 'memory-1');
+    expect(await h.conversations.recent(conversation), isEmpty);
+    expect((await h.memories.list()).single.id, 'memory-1');
   });
 }

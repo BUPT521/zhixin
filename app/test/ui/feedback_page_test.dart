@@ -3,6 +3,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/feedback_service.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/platform/app_info.dart';
 import 'package:zhixin/ui/feedback_page.dart';
 
@@ -91,7 +92,10 @@ void main() {
     await waitFor(tester, find.text('反馈已提交'), rounds: 100);
 
     expect(find.text('回执编号：feedback-9'), findsOneWidget);
-    expect(find.text('提交时间：2026-11-18 10:30:00'), findsOneWidget);
+    expect(
+      find.text('提交时间：${formatDateTime(DateTime(2026, 11, 18, 10, 30))}'),
+      findsOneWidget,
+    );
     expect(submitted, isNotNull);
     expect(submitted!.content, '在记录页按“下一步”没有反应');
     expect(submitted!.contact, 'me@example.com');

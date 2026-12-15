@@ -7,7 +7,6 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
-import 'package:zhixin/ui/persona_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
@@ -38,14 +37,14 @@ void main() {
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.text('顶栏草稿'), findsOneWidget);
 
-    // 内容区顶部的人格介绍：没有人格时写“知新”，进人格页换一个，回来跟着换名。
+    // 内容区顶部的人格介绍：没有人格时写“知新”，打开风格面板换一个，回来跟着换名。
     expect(find.text('知新'), findsOneWidget);
     await tester.tap(find.text('知新'));
     await settle(tester);
-    expect(find.byType(PersonaPage), findsOneWidget);
+    expect(find.text('对话与学习风格'), findsOneWidget);
     await tester.tap(find.text('简短直接'));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await tester.tapAt(const Offset(20, 100));
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.text('简短直接'), findsOneWidget);
@@ -58,10 +57,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('人格插件停用之后介绍写回知新', (tester) async {
+  testWidgets('风格取消选择之后介绍写回知新', (tester) async {
     await openApp(tester);
     await tester.runAsync(
-      () => scope!.services.plugins.runtime.setActivePersona('brief-coach'),
+      () => scope!.settings.personas.setActive('brief-coach'),
     );
     await tester.tap(find.text('记录').last);
     await settle(tester);
@@ -69,9 +68,7 @@ void main() {
     await settle(tester);
     expect(find.text('简短直接'), findsOneWidget);
 
-    await tester.runAsync(
-      () => scope!.services.plugins.runtime.setEnabled('persona', false),
-    );
+    await tester.runAsync(() => scope!.settings.personas.setActive(null));
     await tester.tap(find.text('记录').last);
     await settle(tester);
     await tester.tap(find.text('现在').last);
@@ -218,7 +215,10 @@ void main() {
   testWidgets('首页滚动后顶栏显示羽化层，回到顶部时收起', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      await scope!.testing.tasks.createItem(title: '完成今日练习', estMinutes: 20);
+      await scope!.testing.tasks.createItem(
+        title: '完成今日练习',
+        estimatedMinutes: 20,
+      );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '讨论 $i');
       }

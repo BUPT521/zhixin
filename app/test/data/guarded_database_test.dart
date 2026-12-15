@@ -21,7 +21,7 @@ void main() {
     expect(batches.single, contains('learning_goal'));
 
     // 没有净变化的命令不形成提交，也不回调。
-    await rig.db.command((txn) async {}, label: '空写入');
+    await rig.db.runWrite((txn, _) async {});
     expect(batches, hasLength(1));
   });
 }

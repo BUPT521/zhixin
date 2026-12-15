@@ -1,13 +1,10 @@
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import 'workspace_support.dart';
 
@@ -136,23 +133,22 @@ void main() {
     final data = await tester.runAsync(() async {
       final material = await scope!.library.material.create(
         title: '微积分讲义',
-        kind: MaterialKind.text,
+        kind: MaterialSourceKind.text,
       );
       await scope!.library.material.addPage(
         materialId: material,
-        pageNo: 3,
+        pageNo: 1,
         content: '导数描述函数在一点附近的变化率。',
       );
       final conversation = await scope!.chat.discussion.createConversation(
         title: '理解变化率',
         materialId: material,
-        pageNo: 3,
       );
       final item = await scope!.testing.tasks.createItem(
         title: '练习导数定义',
         conversationId: conversation,
-        note: '阅读第 3 页后独立写出定义，解释差商与极限的关系',
-        estMinutes: 20,
+        note: '阅读第 1 页后独立写出定义，解释差商与极限的关系',
+        estimatedMinutes: 20,
       );
       await scope!.testing.tasks.createItem(title: '另一项任务');
       return (conversation: conversation, item: item);
@@ -165,7 +161,7 @@ void main() {
     await tester.tap(find.text('练习导数定义'));
     await settle(tester);
     await preview(tester, 'item-detail');
-    await tester.tap(find.text('返回来源讨论'));
+    await tester.tap(find.text('打开来源讨论'));
     await settle(tester);
     expect(
       tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
@@ -309,75 +305,6 @@ void main() {
     await settle(tester);
     expect(find.text('已完成事项 0'), findsNothing);
     expect(find.text('已完成事项 1').hitTestable(), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('系统学习设置框在真机宽度下不溢出', (tester) async {
-    await openApp(tester, size: const Size(363, 792));
-    await tester.runAsync(() async {
-      final material = await scope!.library.material.create(
-        title: '概率论讲义',
-        kind: MaterialKind.text,
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 1,
-        content: '条件概率的定义。',
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 2,
-        content: '全概率公式。',
-      );
-    });
-    await tester.tap(find.text('记录').last);
-    await settle(tester);
-    await tester.tap(
-      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
-    );
-    await settle(tester);
-    await tester.tap(find.text('概率论讲义'));
-    await settle(tester);
-    await tester.tap(find.byIcon(FLucideIcons.route));
-    await settle(tester);
-    expect(find.textContaining('系统学习《概率论讲义》'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('系统学习未登录时说明原因并给登录入口', (tester) async {
-    await openApp(tester, size: const Size(390, 844));
-    await tester.runAsync(() async {
-      final material = await scope!.library.material.create(
-        title: '概率论讲义',
-        kind: MaterialKind.text,
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 1,
-        content: '条件概率的定义。',
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 2,
-        content: '全概率公式。',
-      );
-    });
-    await tester.tap(find.text('记录').last);
-    await settle(tester);
-    await tester.tap(
-      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
-    );
-    await settle(tester);
-    await tester.tap(find.text('概率论讲义'));
-    await settle(tester);
-    await tester.tap(find.byIcon(FLucideIcons.route));
-    await settle(tester);
-    await tester.tap(find.text('生成顺序'));
-    await settle(tester);
-    expect(find.textContaining('还没有登录知新服务'), findsOneWidget);
-    expect(find.textContaining('这次没有生成学习顺序'), findsOneWidget);
-    expect(find.text('登录后使用模型'), findsOneWidget);
-    expect(find.textContaining('来源：'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

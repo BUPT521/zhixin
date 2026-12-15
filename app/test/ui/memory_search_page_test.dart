@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/db/sql.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/memory_page.dart';
 import 'package:zhixin/ui/memory_search_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
@@ -36,30 +35,32 @@ void main() {
     return result as T;
   }
 
-  /// 直接写一行记忆：页面只读不写，标识与三分类取值由用例给出。
+  /// 直接写一行记忆。
   Future<void> insertMemory(
     WidgetTester tester, {
     required String id,
-    required String kind,
     required String content,
-    String? memoryScope,
+    bool isPinned = false,
+    String? goalId,
+    String? materialId,
     String? validUntil,
     String sourceKind = 'user',
     String? sourceId,
-    String status = 'active',
+    String? deletedAt,
   }) async {
     await seed(tester, () async {
       await insertRow(scope!.testing.db, 'memory', {
         'id': id,
-        'kind': kind,
+        'goal_id': goalId,
+        'material_id': materialId,
         'content': content,
-        'scope': memoryScope,
+        'is_pinned': isPinned ? 1 : 0,
+        'valid_until': validUntil,
         'source_kind': sourceKind,
         'source_id': sourceId,
-        'valid_until': validUntil,
-        'status': status,
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
+        'deleted_at': deletedAt,
       });
     });
   }
@@ -135,32 +136,29 @@ void main() {
     await insertMemory(
       tester,
       id: 'memory-1',
-      kind: 'semantic',
+      isPinned: true,
       content: '先给提示，再看完整解答',
       validUntil: '2030-01-01T00:00:00',
     );
     await insertMemory(
       tester,
       id: 'memory-2',
-      kind: 'episodic',
       content: '容易漏加主对角元素',
-      memoryScope: memoryGoalScope(goalId),
+      goalId: goalId,
       sourceKind: 'attempt',
       sourceId: 'attempt-0001',
     );
     await insertMemory(
       tester,
       id: 'memory-3',
-      kind: 'procedural',
       content: '第 8 题独立完成',
-      memoryScope: memoryMaterialScope(materialId),
-      sourceKind: 'session',
-      sourceId: 'session-0001',
+      materialId: materialId,
+      sourceKind: 'conversation',
+      sourceId: 'conv-0001',
     );
     await insertMemory(
       tester,
       id: 'memory-4',
-      kind: 'episodic',
       content: '过期的困难记忆',
       validUntil: '2020-01-01T00:00:00',
     );
@@ -172,20 +170,10 @@ void main() {
     expect(find.text('先给提示，再看完整解答'), findsOneWidget);
     expect(find.text('过期的困难记忆'), findsOneWidget);
 
-    // 类别、来源与来源对象、有效期与状态都写在结果里；类别就是库里的三分类。
-    expect(find.text('类别未知'), findsNothing);
-    expect(find.text('语义'), findsWidgets);
-    expect(find.text('情景'), findsWidgets);
-    expect(find.text('程序'), findsWidgets);
-    expect(find.text('来源：你说的'), findsWidgets);
-    expect(
-      find.textContaining('来源：来自一次作答 · 作答记录 attempt-0001'),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('来源：来自一次学习 · 学习场次 session-0001'),
-      findsOneWidget,
-    );
+    expect(find.text('置顶'), findsWidgets);
+    expect(find.text('你说的'), findsWidgets);
+    expect(find.textContaining('来自作答'), findsOneWidget);
+    expect(find.textContaining('来自讨论'), findsOneWidget);
     expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
     expect(find.textContaining('目标：概率论期末'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
@@ -226,29 +214,26 @@ void main() {
     await insertMemory(
       tester,
       id: 'memory-global',
-      kind: 'semantic',
+      isPinned: true,
       content: '全局偏好：先看例题',
     );
     await insertMemory(
       tester,
       id: 'memory-goal',
-      kind: 'semantic',
       content: '目标困难：漏主对角',
-      memoryScope: memoryGoalScope(goalId),
+      goalId: goalId,
     );
     await insertMemory(
       tester,
       id: 'memory-procedural',
-      kind: 'procedural',
       content: '材料进展：独立完成第 8 题',
-      memoryScope: memoryMaterialScope(materialId),
+      materialId: materialId,
     );
     await insertMemory(
       tester,
       id: 'memory-material',
-      kind: 'episodic',
       content: '材料困难：把秩算错',
-      memoryScope: memoryMaterialScope(materialId),
+      materialId: materialId,
     );
 
     await openSearch(tester);
@@ -263,17 +248,17 @@ void main() {
     await tester.enterText(searchField(), '');
     await settle(tester);
 
-    // 类别筛选：面板列三类，选中“语义”之后只剩语义条目。
+    // 置顶筛选：选中“仅置顶常驻”之后只剩置顶条目。
     expect(
       find.byKey(const ValueKey('memory-search-filter-entry')),
       findsOneWidget,
     );
-    await selectOption(tester, '语义');
+    await selectOption(tester, '仅置顶常驻');
     expect(find.text('全局偏好：先看例题'), findsOneWidget);
-    expect(find.text('目标困难：漏主对角'), findsOneWidget);
+    expect(find.text('目标困难：漏主对角'), findsNothing);
     expect(find.text('材料进展：独立完成第 8 题'), findsNothing);
     expect(find.text('材料困难：把秩算错'), findsNothing);
-    await selectOption(tester, '全部类别');
+    await selectOption(tester, '全部记忆');
 
     // 适用范围叠加：目标范围只保留这一范围的条目。
     await selectOption(tester, '目标：概率论期末');
@@ -286,7 +271,7 @@ void main() {
     expect(find.text('材料困难：把秩算错'), findsOneWidget);
     expect(find.text('目标困难：漏主对角'), findsNothing);
 
-    // 清除范围之后回到默认结果：三条记忆都在，全局那条也回来。
+    // 清除范围之后回到默认结果：全部记忆都回来。
     await selectOption(tester, '全部范围');
     expect(find.text('材料进展：独立完成第 8 题'), findsOneWidget);
     expect(find.text('材料困难：把秩算错'), findsOneWidget);
@@ -295,37 +280,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('筛到已删除只给提示，追溯入口指向数据版本且没有恢复', (tester) async {
+  testWidgets('筛到已删除可查看并直接恢复记忆', (tester) async {
     await openApp(tester);
 
-    await insertMemory(
-      tester,
-      id: 'memory-active',
-      kind: 'semantic',
-      content: '仍在使用的记忆',
-    );
+    await insertMemory(tester, id: 'memory-active', content: '仍在使用的记忆');
     await insertMemory(
       tester,
       id: 'memory-deleted',
-      kind: 'semantic',
       content: '已经删掉的记忆',
-      status: 'deleted',
+      deletedAt: '2026-11-11 09:00:00',
     );
 
     await openSearch(tester);
     await selectOption(tester, '已删除');
 
-    expect(find.text('已删除的记忆不在这里重新列出'), findsOneWidget);
-    expect(find.textContaining('数据版本'), findsWidgets);
-    expect(find.text('打开数据版本'), findsOneWidget);
-    expect(find.text('已经删掉的记忆'), findsNothing);
-    expect(find.text('恢复（延长有效期）'), findsNothing);
+    expect(find.text('已经删掉的记忆'), findsOneWidget);
+    expect(find.text('仍在使用的记忆'), findsNothing);
 
-    // 改回有效与已过期之后回到默认结果。
-    await tester.tap(find.text('改回有效与已过期'));
-    await settle(tester);
-    expect(find.textContaining('没有输入关键词，先列出有效与已过期的记忆'), findsOneWidget);
+    await selectOption(tester, '有效与已过期');
     expect(find.text('仍在使用的记忆'), findsOneWidget);
+    expect(find.text('已经删掉的记忆'), findsNothing);
 
     expect(tester.takeException(), isNull);
   });
@@ -337,10 +311,8 @@ void main() {
       for (var index = 1; index <= 45; index++) {
         await insertRow(scope!.testing.db, 'memory', {
           'id': 'memory-page-$index',
-          'kind': 'semantic',
           'content': '翻页记忆 ${index.toString().padLeft(2, '0')}',
           'source_kind': 'user',
-          'status': 'active',
           'created_at': '2026-11-10 09:00:00',
           'updated_at': '2026-11-10 09:00:00',
         });
@@ -385,18 +357,8 @@ void main() {
   testWidgets('快速改条件时只显示最后一次查询的结果', (tester) async {
     await openApp(tester);
 
-    await insertMemory(
-      tester,
-      id: 'memory-old',
-      kind: 'semantic',
-      content: '旧条件命中的记忆',
-    );
-    await insertMemory(
-      tester,
-      id: 'memory-new',
-      kind: 'semantic',
-      content: '新条件命中的记忆',
-    );
+    await insertMemory(tester, id: 'memory-old', content: '旧条件命中的记忆');
+    await insertMemory(tester, id: 'memory-new', content: '新条件命中的记忆');
 
     await openSearch(tester);
 
@@ -414,18 +376,8 @@ void main() {
   testWidgets('进入页面后自动聚焦，点清除按钮立即恢复默认列表', (tester) async {
     await openApp(tester);
 
-    await insertMemory(
-      tester,
-      id: 'memory-a',
-      kind: 'semantic',
-      content: '全局偏好：先看例题',
-    );
-    await insertMemory(
-      tester,
-      id: 'memory-b',
-      kind: 'episodic',
-      content: '目标困难：漏主对角',
-    );
+    await insertMemory(tester, id: 'memory-a', content: '全局偏好：先看例题');
+    await insertMemory(tester, id: 'memory-b', content: '目标困难：漏主对角');
 
     await openSearch(tester);
     final fieldWrapper = find.byKey(const ValueKey('memory-search-field'));

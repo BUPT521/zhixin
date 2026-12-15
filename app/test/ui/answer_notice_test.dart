@@ -6,7 +6,6 @@ import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 import 'package:zhixin/ui/answer_notice.dart';
 
@@ -227,10 +226,7 @@ void main() {
   });
 
   test('超长记忆的跳过说明接在回答收尾后面', () {
-    const draft = MemoryDraft(
-      kind: MemoryKind.semantic,
-      content: '讲解概率时先用具体例子。',
-    );
+    const draft = MemoryDraft(isPinned: true, content: '讲解概率时先用具体例子。');
     const skip = MemorySkip(
       reason: MemorySkipReason.tooLong,
       draft: draft,

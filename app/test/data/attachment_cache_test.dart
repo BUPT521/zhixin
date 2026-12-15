@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/data/revisions/asset_store.dart' show AttachmentCache;
+import 'package:zhixin/data/asset_store.dart' show AttachmentCache;
 
 void main() {
   late Directory filesDir;

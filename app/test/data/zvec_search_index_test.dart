@@ -258,7 +258,9 @@ void main() {
     );
     expect(msgHits.usable, isTrue);
     expect(
-      msgHits.hits.map((hit) => hit.identity).where((id) => id.startsWith('message:')),
+      msgHits.hits
+          .map((hit) => hit.identity)
+          .where((id) => id.startsWith('message:')),
       isNotEmpty,
     );
 
@@ -268,7 +270,10 @@ void main() {
       limit: 6,
     );
     expect(semHits.usable, isTrue);
-    expect(semHits.hits.map((hit) => hit.identity), contains(corpus.entropyPage));
+    expect(
+      semHits.hits.map((hit) => hit.identity),
+      contains(corpus.entropyPage),
+    );
   });
 
   test('长页切成多段之后只占一个命中名额，摘要落在命中段附近', () async {

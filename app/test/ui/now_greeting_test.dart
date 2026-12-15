@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/continue_service.dart';
 import 'package:zhixin/domain/models/conversation.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/now_greeting.dart';
 
@@ -10,15 +11,13 @@ void main() {
   final evening = DateTime(2026, 12, 12, 20);
 
   ContinueEntry conversationEntry({
-    String? title,
+    String title = '',
     String? lastUserMessage,
-    bool hasDraft = false,
   }) => ContinueEntry.conversation(
     ConversationRecord(
       id: 'conversation-1',
       title: title,
       lastUserMessage: lastUserMessage,
-      hasDraft: hasDraft,
     ),
   );
 
@@ -72,11 +71,29 @@ void main() {
     expect(nowGreeting(home_, evening), '晚上好。今天还有一件事等你开始，做完再接着看《概率论讲义》吧。');
   });
 
-  test('第一条继续入口是未提交草稿时催草稿', () {
-    final home_ = home(
-      entries: [conversationEntry(title: '条件概率', hasDraft: true)],
+  test('有待复习题目时优先提示今日待复习', () {
+    final home_ = NowHome(
+      continueEntries: [
+        const ContinueEntry.reviewQuestion(Question(id: 'q-1', stem: '条件概率')),
+      ],
+      activity: const NowActivity(
+        dueQuestions: [
+          Question(id: 'q-1'),
+          Question(id: 'q-2'),
+        ],
+        pending: pendingItem,
+      ),
     );
-    expect(nowGreeting(home_, evening), '晚上好。《条件概率》还有一份草稿没交，接着写完吧。');
+    expect(nowGreeting(home_, evening), '晚上好。今天有 2 道题等你复习。');
+  });
+
+  test('第一条继续入口是题目时接题目题干', () {
+    final home_ = home(
+      entries: [
+        const ContinueEntry.reviewQuestion(Question(id: 'q-1', stem: '条件概率')),
+      ],
+    );
+    expect(nowGreeting(home_, evening), '晚上好。上次停在《条件概率》，想接着来，还是问点新的？');
   });
 
   test('有继续入口时接上一条', () {

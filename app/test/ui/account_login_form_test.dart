@@ -14,7 +14,6 @@ import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/fake_server.dart';
-import '../support/sync_rig.dart';
 import 'workspace_support.dart';
 
 /// 表单读 `context.zhixin` 与 Forui 的控件，宿主与真实界面用同一份主题。
@@ -349,7 +348,7 @@ void main() {
         );
         await other.register(
           identifier: email,
-          password: syncTestPassword,
+          password: 'password123',
           code: '123456',
         );
         other.dispose();

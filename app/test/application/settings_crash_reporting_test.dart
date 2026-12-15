@@ -9,14 +9,9 @@ import 'package:zhixin/application/service_runtime.dart';
 import 'package:zhixin/application/settings_service.dart';
 import 'package:zhixin/application/time_policy_controller.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
-import 'package:zhixin/data/backup/data_version_service.dart';
-import 'package:zhixin/data/backup/restore_point_store.dart';
 import 'package:zhixin/data/db/app_database.dart';
-import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/diagnostics/crash_log.dart';
 import 'package:zhixin/data/repository/settings_repository.dart';
-import 'package:zhixin/data/revisions/asset_store.dart';
-import 'package:zhixin/data/revisions/revision_package.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/platform/diagnostics_store.dart';
@@ -43,7 +38,7 @@ SettingsService _settingsService(TestRig rig) {
   final llmStore = LlmConfigStore(_MemorySecrets());
   return SettingsService(
     settings: settings,
-    transactions: WriteTransactions(rig.db, revisions: rig.engine),
+    transactions: rig.transactions,
     llmStore: llmStore,
     ai: AiChatService(store: llmStore),
     runtime: ServiceRuntime(
@@ -57,31 +52,11 @@ SettingsService _settingsService(TestRig rig) {
       onChanged: () {},
     ),
     diagnostics: DiagnosticsStore(rig.filesDir),
-    dataVersions: DataVersionService(
-      gate: rig.db.gate,
-      revisions: rig.revisions,
-      revisionPackages: RevisionPackageService(
-        engine: rig.engine,
-        assets: rig.engine.assets,
-        schemaVersion: zhixinSchemaVersion,
-        appVersion: 'test',
-      ),
-      dataPackages: DataPackageService(
-        filesDir: rig.filesDir,
-        dbPath: p.join(rig.filesDir, zhixinDbFileName),
-        appVersion: 'test',
-        schemaVersion: zhixinSchemaVersion,
-      ),
-      restorePointStore: RestorePointStore(filesDir: rig.filesDir),
-      engine: rig.engine,
-      cache: AttachmentCache(filesDir: () => rig.filesDir),
-      connection: () => rig.raw,
-      database: () => rig.db,
-      reopen: () async => rig.raw,
-      resetStudyData: () async {},
-      markPendingWorkInvalidated: () {},
-      notifyDataChanged: () {},
-      recordFailure: (error, stack, {required kind}) {},
+    packages: DataPackageService(
+      filesDir: rig.filesDir,
+      dbPath: p.join(rig.filesDir, zhixinDbFileName),
+      appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
     ),
   );
 }

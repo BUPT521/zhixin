@@ -8,8 +8,8 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/platform/share_intake_channel.dart';
-import 'package:zhixin/plugins/share/share_intake_plugin.dart';
 import 'package:zhixin/ui/capture_entry.dart' show CapturePhotoStrip;
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/home_shell.dart';
@@ -211,36 +211,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('插件停用后收到分享不再弹出确认面板', (tester) async {
-    await pumpShell(tester);
-    await waitFor(tester, find.byType(HomeShell));
-
-    await tester.runAsync(() async {
-      await scope!.services.plugins.runtime.setEnabled(
-        shareIntakeManifest.id,
-        false,
-      );
-    });
-
-    await tester.runAsync(() async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final codec = const StandardMethodCodec();
-      await messenger.handlePlatformMessage(
-        ShareIntakeChannel.channelName,
-        codec.encodeMethodCall(
-          const MethodCall('onShare', {'text': '停用期间的分享'}),
-        ),
-        (_) {},
-      );
-    });
-
-    for (var round = 0; round < 10; round++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    expect(find.text('分享到知新'), findsNothing);
-  });
-
   Future<void> emitChannelCall(String method, Object? arguments) async {
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(
@@ -377,7 +347,7 @@ void main() {
     );
     expect(materials, hasLength(1));
     expect(materials!.single.title, '概率讲义');
-    expect(materials.single.isDocx, isTrue);
+    expect(materials.single.sourceKind, MaterialSourceKind.docx);
   });
 
   testWidgets('取消拖入的 Word 文档预览时不写入材料并清除临时文件', (tester) async {
@@ -524,26 +494,5 @@ void main() {
       () => scope!.library.material.list(),
     );
     expect(materials, hasLength(1));
-
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-
-    await tester.runAsync(() async {
-      await scope!.services.plugins.runtime.setEnabled(
-        shareIntakeManifest.id,
-        false,
-      );
-    });
-    await tester.runAsync(
-      () => emitChannelCall('onShare', {
-        'deliveryId': 'drag-disabled-1',
-        'source': 'drag',
-        'text': '停用期间的拖拽内容',
-      }),
-    );
-    for (var round = 0; round < 10; round++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    expect(find.text('分享到知新'), findsNothing);
   });
 }

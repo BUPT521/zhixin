@@ -546,9 +546,15 @@ void runVectorIndexContract(
         contains(_pageA.sourceKey),
       );
 
-      // 向量 collection 不存正文，也没有全文索引，关键词一路对它没有结果。
-      expect(index.searchText('矩阵', k: 10), isEmpty);
-      expect(index.searchText('线性代数', k: 10), isEmpty);
+      // 单一混合集合在写入向量时一并写入原文与全文索引，关键词一路也能召回。
+      expect(
+        index.searchText('矩阵', k: 10).map((match) => match.sourceKey),
+        contains(_pageA.sourceKey),
+      );
+      expect(
+        index.searchText('线性代数', k: 10).map((match) => match.sourceKey),
+        contains(_message.sourceKey),
+      );
 
       // 预过滤在向量一路同样生效。
       final filtered = index.search(

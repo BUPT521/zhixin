@@ -5,10 +5,13 @@ import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -21,6 +24,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final materials = MaterialRepository(db);
@@ -30,6 +34,7 @@ void main() {
     final service = ContextService(
       tasks: tasks,
       attempts: attempts,
+      questions: questions,
       memories: MemoryRepository(db),
       conversations: conversations,
       materials: materials,
@@ -38,7 +43,8 @@ void main() {
     );
     final goal = await tasks.createGoal(title: '矩阵');
 
-    for (var index = 0; index < 6; index++) {
+    final questionId = await questions.create(goalId: goal, stem: '求矩阵的秩');
+    for (var index = 0; index < 4; index++) {
       final conversation = await conversations.create(
         title: '矩阵讨论 $index',
         goalId: goal,
@@ -48,14 +54,14 @@ void main() {
         role: MessageRole.user,
         content: '矩阵的第 $index 个问题',
       );
-      final attempt = await attempts.ensureOpenAttempt(conversation);
+      final attempt = await attempts.ensureOpen(questionId);
       await attempts.submit(
         attempt.id,
-        answer: '第 $index 次作答',
+        answerText: '第 $index 次作答',
         isCorrect: true,
-        independent: true,
       );
     }
+    final question = (await questions.byId(questionId))!;
     final material = await materials.create(title: '矩阵讲义', goalId: goal);
     for (var page = 1; page <= 6; page++) {
       await materials.addPage(
@@ -66,10 +72,10 @@ void main() {
     }
 
     final context = await service.load(
-      ContextRequest(goalId: goal, query: '矩阵'),
+      ContextRequest(question: question, goalId: goal, query: '矩阵'),
     );
 
-    expect(context.recentAttempts, hasLength(6));
+    expect(context.recentAttempts, hasLength(4));
     expect(
       context.materialHits.length +
           context.relatedRecords.length +
@@ -123,10 +129,11 @@ void main() {
     expect(context.materialHits.single.content, '第 2 页原文');
   });
 
-  test('同一道题答过多次时，每次尝试都进入当前讨论的最近作答', () async {
+  test('同一道题答过多次时，每次尝试都进入当前题目的最近作答', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final now = DateTime(2026, 11, 7, 20);
@@ -134,44 +141,56 @@ void main() {
     final service = ContextService(
       tasks: tasks,
       attempts: attempts,
+      questions: questions,
       memories: MemoryRepository(db),
       conversations: conversations,
       materials: MaterialRepository(db),
       runtime: testRuntime(policy: () => policy),
     );
 
-    final id = await conversations.create(title: '同一道题');
-    await conversations.append(id, role: MessageRole.user, content: '求条件概率');
+    final convId = await conversations.create(title: '同一道题');
+    await conversations.append(
+      convId,
+      role: MessageRole.user,
+      content: '求条件概率',
+    );
+    final questionId = await questions.create(
+      conversationId: convId,
+      stem: '求条件概率',
+    );
     for (var index = 0; index < 2; index++) {
-      final attempt = await attempts.ensureOpenAttempt(id);
+      final attempt = await attempts.ensureOpen(questionId);
       await attempts.submit(
         attempt.id,
-        answer: '第 ${index + 1} 次',
+        answerText: '第 ${index + 1} 次',
         isCorrect: index == 1,
-        independent: index == 1,
-        delayed: index == 1,
       );
     }
+    final question = (await questions.byId(questionId))!;
 
     final context = await service.load(
-      ContextRequest(mode: BuddyMode.chat, conversationId: id),
+      ContextRequest(
+        mode: BuddyMode.chat,
+        conversationId: convId,
+        question: question,
+      ),
     );
 
-    // 同一道题不按记录去重：独立性、帮助次数与延迟都记在各次尝试上。
     expect(context.recentAttempts, hasLength(2));
     expect(context.recentAttempts.map((entry) => entry.question.id).toSet(), {
-      id,
+      questionId,
     });
-    expect(context.recentAttempts.map((entry) => entry.attempt.userAnswer), [
+    expect(context.recentAttempts.map((entry) => entry.attempt.answerText), [
       '第 2 次',
       '第 1 次',
     ]);
   });
 
-  test('最近作答按本次目标范围读取，其他目标的不进入上下文', () async {
+  test('相关检索按本次目标范围读取，其他目标的不进入上下文', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final now = DateTime(2026, 11, 7, 20);
@@ -179,35 +198,32 @@ void main() {
     final service = ContextService(
       tasks: tasks,
       attempts: attempts,
+      questions: questions,
       memories: MemoryRepository(db),
       conversations: conversations,
       materials: MaterialRepository(db),
       runtime: testRuntime(policy: () => policy),
+      evidence: EvidenceService(repository: EvidenceRepository(db)),
     );
 
     final goalA = await tasks.createGoal(title: '概率论');
     final goalB = await tasks.createGoal(title: '线性代数');
-    Future<String> submit(String? goalId, String text) async {
+    Future<String> createRecord(String? goalId, String text) async {
       final id = await conversations.create(title: text, goalId: goalId);
       await conversations.append(id, role: MessageRole.user, content: text);
-      final attempt = await attempts.ensureOpenAttempt(id);
-      await attempts.submit(
-        attempt.id,
-        answer: '作答',
-        isCorrect: true,
-        independent: true,
-      );
       return id;
     }
 
-    final inGoal = await submit(goalA, '条件概率的题');
-    final otherGoal = await submit(goalB, '矩阵相似的题');
-    final unassigned = await submit(null, '独立的一道题');
+    final inGoal = await createRecord(goalA, '概率题记录');
+    final otherGoal = await createRecord(goalB, '概率无关的线代记录');
+    final unassigned = await createRecord(null, '概率独立记录');
 
     final context = await service.load(
-      ContextRequest(mode: BuddyMode.chat, goalId: goalA),
+      ContextRequest(mode: BuddyMode.chat, goalId: goalA, query: '概率'),
     );
-    final ids = {for (final entry in context.recentAttempts) entry.question.id};
+    final ids = {
+      for (final record in context.relatedRecords) record.conversationId,
+    };
     expect(ids, containsAll([inGoal, unassigned]));
     expect(ids, isNot(contains(otherGoal)));
   });
@@ -216,6 +232,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final materials = MaterialRepository(db);
@@ -224,6 +241,7 @@ void main() {
     final service = ContextService(
       tasks: tasks,
       attempts: attempts,
+      questions: questions,
       memories: MemoryRepository(db),
       conversations: conversations,
       materials: materials,
@@ -237,13 +255,6 @@ void main() {
         id,
         role: MessageRole.user,
         content: '条件概率和独立性有什么区别',
-      );
-      final attempt = await attempts.ensureOpenAttempt(id);
-      await attempts.submit(
-        attempt.id,
-        answer: '条件概率是给定条件下的概率。',
-        isCorrect: true,
-        independent: true,
       );
       return id;
     }
@@ -273,11 +284,6 @@ void main() {
     );
     // 当前讨论本身通过历史消息带入，不重复列进“较早的相关记录”。
     expect(onlyCurrent.relatedRecords, isEmpty);
-    expect(
-      onlyCurrent.recentAttempts.map((entry) => entry.question.id).toSet(),
-      {current},
-      reason: '无归属求助只读当前记录与带入来源',
-    );
     expect(onlyCurrent.materialHits, isEmpty);
 
     // 问题本身不命中带入的来源，这两条仍要进入上下文：用户点“加入本次回答”
@@ -372,11 +378,11 @@ void main() {
       materials: MaterialRepository(db),
       runtime: testRuntime(policy: () => policy),
     );
-    await tasks.createItem(title: '整理笔记', estMinutes: 25);
+    await tasks.createItem(title: '整理笔记', estimatedMinutes: 25);
 
     final activity = await service.loadActivity();
 
     expect(activity.pending!.title, '整理笔记');
-    expect(activity.pending!.estMinutes, 25);
+    expect(activity.pending!.estimatedMinutes, 25);
   });
 }

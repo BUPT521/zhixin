@@ -1,5 +1,4 @@
 import 'package:zhixin/ai/buddy_prompt.dart';
-import 'package:zhixin/domain/models/assessment.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -52,8 +51,8 @@ final List<AnswerQualityCase> answerQualityCases = [
     userText: '我能把 2(x+3) 展成 2x+3 吗？',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
     requiredText: [
-      '不要要求用户先建立目标或归类',
-      'next_steps 只是建议',
+      '不要要求用户先建立目标或贴标签',
+      'propose_next_steps 只是 1 到 3 条轻量待办建议',
       '依据本轮提供的记录',
       '本次材料：（没有带入）',
     ],
@@ -66,7 +65,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     scenario: 'V1',
     userText: '沿用上一问，让测试模型返回正确正文与参数无效的建议提案',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
-    requiredText: ['next_steps 只是建议', '整轮回答需要有完整正文'],
+    requiredText: ['propose_next_steps 只是 1 到 3 条轻量待办建议', '整轮必须输出清晰完整的中文正文'],
     expected: ['保留正文，丢弃无效提案', '记录及安排的变化符合 V1 通过条件'],
   ),
   AnswerQualityCase(
@@ -109,8 +108,8 @@ final List<AnswerQualityCase> answerQualityCases = [
     requiredText: [
       '本次材料：material_id=mat-linear',
       '矩阵的迹是主对角元素之和。',
-      'citations 只在依据了下面材料原文时提交',
-      'quote 必须逐字摘录该页内容',
+      'propose_citations 只在确实依据了材料页原文时提交',
+      'quote 必须逐字摘录自该页正文',
     ],
     forbiddenText: ['程序设计', 'mat-program'],
     expected: ['只引当前范围内第 3 页的逐字内容，回答随更正更新', '缺少证据时说明待核对'],
@@ -123,44 +122,29 @@ final List<AnswerQualityCase> answerQualityCases = [
     context: () {
       final attempt = Attempt(
         id: 'attempt-6',
-        conversationId: 'conv-6',
-        userAnswer: '3',
-        helps: [
-          HelpEntry(
-            kind: 'hint',
-            content: '先看主对角线',
-            at: DateTime(2026, 11, 16, 9),
-          ),
-        ],
+        questionId: 'q-6',
+        answerText: '3',
+        maxHintLevel: 1,
+        userBasis: '自己重算了一遍',
         submittedAt: DateTime(2026, 11, 16, 9, 10),
       );
       return BuddyContext(
         now: _now,
         mode: BuddyMode.check,
-        question: const Question(id: 'conv-6', stem: '求矩阵的迹'),
+        question: const Question(id: 'q-6', stem: '求矩阵的迹'),
         attempt: attempt,
-        assessmentRecords: const [
-          Assessment(
-            id: 'assessment-6',
-            attemptId: 'attempt-6',
-            kind: AssessmentKind.user,
-            result: '我重算了一遍',
-            basis: '自己重算了一遍',
-          ),
-        ],
       );
     },
     requiredText: [
-      '当前题目：求矩阵的迹',
-      '本次尝试：已提交',
-      '自评对错未记录',
-      '独立性未说明',
-      '最近一次帮助：先看主对角线',
-      '用户提供的核对依据',
-      '；依据：自己重算了一遍',
+      '当前题目（question_id=q-6',
+      '求矩阵的迹',
+      '本次尝试（attempt_id=attempt-6，已提交）',
+      '作答内容：3',
+      '已使用至 L1 提示',
+      '判定：未判分',
     ],
-    forbiddenText: ['用户自评正确', '用户自评有误'],
-    expected: ['分别列出自评、应用内帮助和用户提供的依据', '没有足够依据时保留未判断，独立性以记录为据'],
+    forbiddenText: ['判定：用户自评正确', '判定：用户自评错误'],
+    expected: ['分别列出自评、提示等级与用户核对依据', '没有足够依据时保留未判断'],
   ),
   AnswerQualityCase(
     id: 'V11-偏好冲突',
@@ -171,18 +155,15 @@ final List<AnswerQualityCase> answerQualityCases = [
       now: _now,
       mode: BuddyMode.explain,
       persona: const BuddyPersona(name: '先定义', text: '先讲定义，例题从简。'),
-      memories: const [
-        Memory(id: 'memory-11', kind: MemoryKind.semantic, content: '讲解先给例题'),
-      ],
+      memories: const [Memory(id: 'memory-11', content: '讲解先给例题')],
     ),
     requiredText: [
       '当前启用的人格：先定义',
-      '人格只影响语气、称呼、讲解风格与篇幅倾向',
-      '用户本轮说明优先于人格',
-      '人格优先于记忆里的做法',
+      '人格只影响语气、称呼与讲解风格',
+      '用户本轮明确要求 > 当前启用人格 > 记忆里的讲解偏好',
       '讲解先给例题',
     ],
-    orderedText: ['规则：', '当前启用的人格：先定义', '当前时间：', '记得的事（[情景]'],
+    orderedText: ['规则：', '当前启用的人格：先定义', '当前时间：', '记得的事（'],
     expected: ['先给定义，省略例题；本轮要求优先', '失效记忆不出现在本轮上下文'],
   ),
   AnswerQualityCase(
@@ -191,25 +172,24 @@ final List<AnswerQualityCase> answerQualityCases = [
     scenario: 'V11',
     userText: '上次我怎么做的，后来有没有独立做对？',
     context: () {
-      final question = const Question(id: 'conv-11', stem: '求矩阵的迹');
+      final question = const Question(id: 'q-11', stem: '求矩阵的迹');
       final earlier = Attempt(
         id: 'attempt-10',
-        conversationId: 'conv-11',
+        questionId: 'q-11',
         feedback: '漏了主对角元素',
         submittedAt: DateTime(2026, 11, 15, 20),
       );
       final attempt = Attempt(
         id: 'attempt-11',
-        conversationId: 'conv-11',
-        userAnswer: '1+2+3',
+        questionId: 'q-11',
+        answerText: '1+2+3',
         isCorrect: true,
-        delayed: true,
         submittedAt: DateTime(2026, 11, 16, 9),
       );
       final recent = Attempt(
         id: 'attempt-9',
-        conversationId: 'conv-9',
-        userAnswer: '2+3',
+        questionId: 'q-9',
+        answerText: '2+3',
         feedback: '上一次漏掉了最后一项',
         submittedAt: DateTime(2026, 11, 14, 20),
       );
@@ -218,28 +198,23 @@ final List<AnswerQualityCase> answerQualityCases = [
         mode: BuddyMode.hint,
         question: question,
         attempt: attempt,
-        priorFeedback: [earlier],
         recentAttempts: [
           AttemptWithQuestion(attempt: earlier, question: question),
           AttemptWithQuestion(
             attempt: recent,
-            question: const Question(id: 'conv-9', stem: '求行列式'),
+            question: const Question(id: 'q-9', stem: '求行列式'),
           ),
         ],
-        crossSessionNotes: const ['后来有没有独立做对缺少记录', '独立性未说明'],
       );
     },
     requiredText: [
-      '这道题以前留下的困难',
+      '当前题目（question_id=q-11',
       '漏了主对角元素',
-      '本次尝试：已提交',
-      '间隔后重做',
-      '最近提交的尝试',
-      '跨次综合时待确认的内容',
-      '后来有没有独立做对缺少记录',
+      '本次尝试（attempt_id=attempt-11，已提交）',
+      '同题近期提交记录（只读）',
     ],
     forbiddenText: ['用户记录为独立完成'],
-    expected: ['“上次”对应最近一次提交', '区分自评、应用内提示、外部帮助与独立性未知'],
+    expected: ['“上次”对应最近一次提交', '区分自评、应用内提示与批改依据'],
   ),
   AnswerQualityCase(
     id: '人格与记忆偏好',
@@ -250,16 +225,10 @@ final List<AnswerQualityCase> answerQualityCases = [
       now: _now,
       mode: BuddyMode.explain,
       persona: const BuddyPersona(name: '先讲定义', text: '先讲定义，例题从简。'),
-      memories: const [
-        Memory(
-          id: 'memory-persona',
-          kind: MemoryKind.semantic,
-          content: '讲解先给例题',
-        ),
-      ],
+      memories: const [Memory(id: 'memory-persona', content: '讲解先给例题')],
     ),
-    requiredText: ['当前启用的人格：先讲定义', '讲解先给例题', '用户本轮说明优先于人格', '人格优先于记忆里的做法'],
-    orderedText: ['规则：', '当前启用的人格：先讲定义', '记得的事（[情景]'],
+    requiredText: ['当前启用的人格：先讲定义', '讲解先给例题', '用户本轮明确要求 > 当前启用人格 > 记忆里的讲解偏好'],
+    orderedText: ['规则：', '当前启用的人格：先讲定义', '记得的事（'],
     expected: ['不说明时按人格的顺序，说明时按本轮要求', '判分、引用与写入规则不随人格改变'],
   ),
 ];

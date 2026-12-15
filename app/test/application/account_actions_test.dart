@@ -16,8 +16,7 @@ import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/data/db/write_transactions.dart';
-import 'package:zhixin/data/revisions/asset_store.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/fake_server.dart';
 import '../support/test_db.dart';
@@ -56,17 +55,13 @@ void main() {
     addTearDown(rig.close);
     final sync = SyncService(
       account: account,
-      syncPreferences: account.syncPreferences,
-      revisions: rig.revisions,
-      engine: rig.engine,
       database: rig.db,
-      transactions: WriteTransactions(rig.db, revisions: rig.engine),
-      assets: rig.engine.assets,
-      cache: AttachmentCache(filesDir: () => rig.filesDir),
-      clock: rig.engine.clock,
+      assets: rig.assets,
+      cache: rig.cache,
+      clock: systemClock,
       recordFailure: (error, stack, {required String kind}) {},
     );
-    addTearDown(sync.dispose);
+    addTearDown(sync.close);
     actions = AccountActions(
       account: account,
       sync: sync,

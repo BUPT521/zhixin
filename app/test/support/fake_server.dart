@@ -6,11 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
-import 'package:zhixin/data/db/drift/tables.dart' show revisionKinds;
 
-/// 契约里提交类型的合法取值：与客户端 `RevisionKind` 的取值一致，没有
-/// `remote`（审查 S23、V18）。
-final Set<String> _commitKinds = {...revisionKinds};
+/// 契约里提交类型的合法取值。
+const Set<String> _commitKinds = {
+  'edit',
+  'restore',
+  'undo',
+  'system',
+  'migrate',
+};
 
 /// 测试使用的内存 SecretStore：不碰平台通道。
 class MemorySecretStore implements SecretStore {
@@ -140,6 +144,12 @@ class FakeServer {
   /// 每个账号提交序列使用的同步协议版本与重置代次（ADR-0102）。
   final Map<String, int> logProtocolVersions = {};
   final Map<String, int> logGenerations = {};
+  final Map<String, int> v2Generations = {};
+  final Map<String, int> v2Heads = {};
+  final Map<String, Map<String, Map<String, Object?>>> v2Rows = {};
+
+  int v2GenOf(String userId) => v2Generations[userId] ?? 1;
+  int v2HeadOf(String userId) => v2Heads[userId] ?? 0;
 
   /// 每个账号最新上报的业务附件哈希清单（Z11）。
   final Map<String, Set<String>> assetManifests = {};
@@ -429,6 +439,9 @@ class FakeServer {
       snapshots.remove(userId);
       devices.remove(userId);
       refs.remove(userId);
+      v2Rows.remove(userId);
+      v2Heads.remove(userId);
+      v2Generations.remove(userId);
       return http.Response('', 204);
     }
     if (method == 'DELETE' && path == '/v1/backups') {
@@ -452,7 +465,151 @@ class FakeServer {
       logProtocolVersions.remove(userId);
       logGenerations.remove(userId);
       assetManifests.remove(userId);
+      v2Rows.remove(userId);
+      v2Heads.remove(userId);
+      v2Generations[userId] = v2GenOf(userId) + 1;
       return http.Response('', 204);
+    }
+    if (method == 'GET' && path == '/v2/sync/state') {
+      _touchDevice(userId, request);
+      await onHead?.call();
+      return _json(200, {
+        'head': v2HeadOf(userId),
+        'generation': v2GenOf(userId),
+        'schema_version': backupSchemaVersion,
+        'sync_protocol_version': schemaVersion,
+      });
+    }
+    if (method == 'POST' && path == '/v2/sync/push') {
+      if (onPush != null) await onPush!();
+      _touchDevice(userId, request);
+      if (pushFailures > 0) {
+        pushFailures--;
+        return _problem(503, 'unavailable');
+      }
+      final gen = (body['generation'] as num?)?.toInt() ?? 0;
+      final currentGen = v2GenOf(userId);
+      if (gen != currentGen) {
+        return _problem(
+          409,
+          'conflict',
+          extra: {
+            'reason': 'generation_mismatch',
+            'generation': currentGen,
+            'head': v2HeadOf(userId),
+            'resource': 'sync',
+          },
+        );
+      }
+      final store = v2Rows.putIfAbsent(userId, () => {});
+      final results = <Map<String, Object?>>[];
+      for (final item in (body['rows'] as List? ?? const [])) {
+        final row = (item as Map).cast<String, Object?>();
+        final table = row['table_name'] as String? ?? '';
+        final rowId = row['row_id'] as String? ?? '';
+        final updatedAt = row['updated_at'] as String? ?? '';
+        final key = '$table|$rowId';
+        final existing = store[key];
+        if (existing != null &&
+            (existing['updated_at'] as String).compareTo(updatedAt) > 0) {
+          results.add({
+            'table_name': table,
+            'row_id': rowId,
+            'applied': false,
+            'server_seq': existing['server_seq'],
+          });
+          continue;
+        }
+        final nextSeq = v2HeadOf(userId) + 1;
+        v2Heads[userId] = nextSeq;
+        store[key] = {
+          'table_name': table,
+          'row_id': rowId,
+          'server_seq': nextSeq,
+          'updated_at': updatedAt,
+          if (row['deleted_at'] != null) 'deleted_at': row['deleted_at'],
+          if (row['payload'] != null) 'payload': row['payload'],
+        };
+        results.add({
+          'table_name': table,
+          'row_id': rowId,
+          'applied': true,
+          'server_seq': nextSeq,
+        });
+      }
+      return _json(200, {
+        'head': v2HeadOf(userId),
+        'generation': currentGen,
+        'results': results,
+      });
+    }
+    if (method == 'GET' && path == '/v2/sync/pull') {
+      _touchDevice(userId, request);
+      await onPull?.call();
+      final after =
+          int.tryParse(request.url.queryParameters['after_seq'] ?? '0') ?? 0;
+      final gen =
+          int.tryParse(request.url.queryParameters['generation'] ?? '0') ?? 0;
+      final limit =
+          int.tryParse(request.url.queryParameters['limit'] ?? '200') ?? 200;
+      final currentGen = v2GenOf(userId);
+      if (gen != 0 && gen != currentGen) {
+        return _problem(
+          409,
+          'conflict',
+          extra: {
+            'reason': 'generation_mismatch',
+            'generation': currentGen,
+            'head': v2HeadOf(userId),
+            'resource': 'sync',
+          },
+        );
+      }
+      final rows =
+          (v2Rows[userId]?.values ?? const <Map<String, Object?>>[])
+              .where((row) => (row['server_seq']! as int) > after)
+              .toList()
+            ..sort(
+              (a, b) =>
+                  (a['server_seq']! as int).compareTo(b['server_seq']! as int),
+            );
+      final effectiveLimit = pullPageSize != null && pullPageSize! < limit
+          ? pullPageSize!
+          : limit;
+      final slice = rows.take(effectiveLimit).toList();
+      final head = v2HeadOf(userId);
+      return _json(200, {
+        'head': head,
+        'generation': currentGen,
+        'reset_required': false,
+        'has_more':
+            slice.isNotEmpty && (slice.last['server_seq']! as int) < head,
+        'rows': slice,
+      });
+    }
+    if (method == 'POST' && path == '/v2/sync/rebaseline') {
+      _touchDevice(userId, request);
+      final nextGen = v2GenOf(userId) + 1;
+      v2Generations[userId] = nextGen;
+      final store = <String, Map<String, Object?>>{};
+      var seq = 0;
+      for (final item in (body['rows'] as List? ?? const [])) {
+        final row = (item as Map).cast<String, Object?>();
+        final table = row['table_name'] as String? ?? '';
+        final rowId = row['row_id'] as String? ?? '';
+        seq++;
+        store['$table|$rowId'] = {
+          'table_name': table,
+          'row_id': rowId,
+          'server_seq': seq,
+          'updated_at': row['updated_at'] as String? ?? '',
+          if (row['deleted_at'] != null) 'deleted_at': row['deleted_at'],
+          if (row['payload'] != null) 'payload': row['payload'],
+        };
+      }
+      v2Rows[userId] = store;
+      v2Heads[userId] = seq;
+      return _json(200, {'head': seq, 'generation': nextGen});
     }
     if (method == 'DELETE' && path == '/v1/sync/commits') {
       commits[userId] = [];

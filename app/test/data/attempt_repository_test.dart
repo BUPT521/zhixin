@@ -1,215 +1,153 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/study_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/question.dart';
 
 import '../support/test_db.dart';
 
-Future<String> _record(
-  ConversationRepository conversations,
+Future<String> _createQuestion(
+  QuestionRepository questions,
   AttemptRepository attempts, {
   String stem = '',
-  List<String> images = const [],
-  String? sourceRef,
+  List<String> imageHashes = const [],
+  String? goalId,
 }) async {
-  final id = await conversations.create(sourceRef: sourceRef);
-  await conversations.append(
-    id,
-    role: MessageRole.user,
-    content: stem,
-    imagePaths: images,
+  final id = await questions.create(
+    stem: stem,
+    imageHashes: imageHashes,
+    goalId: goalId,
   );
-  await attempts.ensureOpenAttempt(id);
+  await attempts.ensureOpen(id);
   return id;
 }
 
 void main() {
-  test('记录的状态由最近一次已提交尝试派生', () async {
+  test('作答记录按题目聚合：区分未提交草稿与最近一次已提交结果', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
-    final id = await _record(
-      conversations,
+    final questionId = await _createQuestion(
+      questions,
       attempts,
       stem: '证明数列极限',
-      sourceRef: '教材第 82 页第 8 题',
     );
 
-    var rows = await conversations.questionRows();
-    expect(rows.single.question.id, id);
-    expect(rows.single.question.stem, '证明数列极限');
-    expect(rows.single.question.sourceRef, '教材第 82 页第 8 题');
-    expect(rows.single.status, 'open');
+    final first = await attempts.ensureOpen(questionId);
+    expect(first.submitted, isFalse);
+    expect((await attempts.openFor(questionId))?.id, first.id);
+    expect(await attempts.latestSubmitted(questionId), isNull);
 
-    final first = await attempts.ensureOpenAttempt(id);
-    await attempts.appendHelp(
-      first.id,
-      HelpEntry(
-        kind: 'hint',
-        content: '先看上下界',
-        at: DateTime.now(),
-        quotaReason: 'instance',
-      ),
-    );
-    var stored = await attempts.attemptsFor(id);
-    expect(stored.single.helps, hasLength(1));
-    expect(stored.single.helps.single.quotaReason, 'instance');
-    expect(stored.single.submitted, isFalse);
+    await attempts.raiseHintLevel(first.id, 2);
+    var stored = await attempts.forQuestion(questionId);
+    expect(stored.single.maxHintLevel, 2);
 
     await attempts.submit(
       first.id,
-      answer: '用夹逼准则',
+      answerText: '用夹逼准则',
       isCorrect: true,
-      independent: false,
+      userBasis: '两端极限相等',
     );
-    rows = await conversations.questionRows();
-    expect(rows.single.status, 'correct');
-    expect(rows.single.lastAttempt!.hintUsed, isTrue);
-    expect(rows.single.lastAttempt!.independent, isFalse);
+    expect(await attempts.openFor(questionId), isNull);
+    final latestFirst = (await attempts.latestSubmitted(questionId))!;
+    expect(latestFirst.id, first.id);
+    expect(latestFirst.submitted, isTrue);
+    expect(latestFirst.isCorrect, isTrue);
+    expect(latestFirst.answerText, '用夹逼准则');
 
-    final second = await attempts.ensureOpenAttempt(id);
+    final second = await attempts.ensureOpen(
+      questionId,
+      redoOfAttemptId: first.id,
+    );
     expect(second.id, isNot(first.id));
-    await attempts.submit(
-      second.id,
-      answer: '写不出步骤',
-      isCorrect: false,
-      independent: true,
-    );
+    expect(second.redoOfAttemptId, first.id);
+    await attempts.submit(second.id, answerText: '写不出步骤', isCorrect: false);
 
-    stored = await attempts.attemptsFor(id);
+    stored = await attempts.forQuestion(questionId);
     expect(stored, hasLength(2));
-    rows = await conversations.questionRows();
-    expect(rows.single.status, 'wrong');
-    expect(rows.single.lastAttempt!.isCorrect, isFalse);
+    expect((await attempts.latestSubmitted(questionId))!.isCorrect, isFalse);
   });
 
-  test('最近一次学习场次的目标由一次联表取出', () async {
+  test('模型批改与用户自评分别写入各自字段', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
-    final study = StudyRepository(db);
-    final tasks = TaskRepository(db);
+    final questionId = await _createQuestion(questions, attempts, stem: '求导数');
+    final attempt = await attempts.ensureOpen(questionId);
 
-    final id = await conversations.create();
-    await conversations.append(id, role: MessageRole.user, content: '再做一次');
-    final goalA = await tasks.createGoal(title: '目标 A');
-    final goalB = await tasks.createGoal(title: '目标 B');
-    final firstSession = await study.start(goalId: goalA);
-    final first = await attempts.ensureOpenAttempt(
-      id,
-      sessionId: firstSession.id,
+    await attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      modelBasis: '链式法则少乘了内层导数',
+      feedback: '链式求导漏项',
     );
-    await attempts.submit(
-      first.id,
-      answer: '先写一步',
+    var current = (await attempts.byId(attempt.id))!;
+    expect(current.modelResult, AttemptModelResult.partial);
+    expect(current.modelBasis, '链式法则少乘了内层导数');
+    expect(current.isCorrect, isNull, reason: '未指定 isCorrect 时不覆盖用户判断');
+
+    await attempts.setUserJudgment(
+      attempt.id,
       isCorrect: false,
-      independent: true,
+      userBasis: '自己核对确实漏掉常数项导数',
+      feedback: '重做一遍复合函数求导',
     );
-    final secondSession = await study.start(goalId: goalB);
-    await attempts.ensureOpenAttempt(id, sessionId: secondSession.id);
-
-    expect(await attempts.recentSessionGoal(id), goalB);
-
-    final plain = await conversations.create();
-    expect(await attempts.recentSessionGoal(plain), isNull);
+    current = (await attempts.byId(attempt.id))!;
+    expect(current.isCorrect, isFalse);
+    expect(current.userBasis, '自己核对确实漏掉常数项导数');
+    expect(current.feedback, '重做一遍复合函数求导');
   });
 
-  test('保存草稿一起留下自评与依据，清空时写回空值', () async {
+  test('保存草稿写入内容并可清空', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
-    final id = await _record(conversations, attempts, stem: '写出推导');
-    final attempt = await attempts.ensureOpenAttempt(id);
+    final questionId = await _createQuestion(questions, attempts, stem: '写出推导');
+    final attempt = await attempts.ensureOpen(questionId);
 
     await attempts.saveDraft(
       attempt.id,
-      answer: '先写两步',
-      isCorrect: false,
-      independent: false,
-      delayed: true,
-      feedback: '卡在放缩',
+      draftText: '先写两步',
+      solutionNote: '注意放缩方向',
     );
 
-    var stored = (await attempts.attemptById(attempt.id))!;
+    var stored = (await attempts.byId(attempt.id))!;
     expect(stored.submitted, isFalse);
-    expect(stored.userAnswer, '先写两步');
-    expect(stored.isCorrect, isFalse);
-    expect(stored.hintUsed, isTrue);
-    expect(stored.independent, isFalse);
-    expect(stored.delayed, isTrue);
-    expect(stored.feedback, '卡在放缩');
+    expect(stored.draftText, '先写两步');
+    expect(stored.solutionNote, '注意放缩方向');
 
-    await attempts.saveDraft(attempt.id, answer: '');
-    stored = (await attempts.attemptById(attempt.id))!;
-    expect(stored.userAnswer, isNull);
-    expect(stored.isCorrect, isNull);
-    expect(stored.hintUsed, isFalse);
-    expect(stored.independent, isNull);
-    expect(stored.delayed, isFalse);
-    expect(stored.feedback, isNull);
+    await attempts.saveDraft(attempt.id, draftText: '');
+    stored = (await attempts.byId(attempt.id))!;
+    expect(stored.draftText, isEmpty);
+    expect(stored.solutionNote, isEmpty);
     expect(stored.submitted, isFalse);
   });
 
-  test('题目视图就是首条用户消息与图片', () async {
+  test('题干与图片哈希按题读取，并发开始作答只留下一条草稿', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final questions = AttemptRepository(db);
-    final conversations = ConversationRepository(db);
-
-    final textId = await _record(conversations, questions, stem: '第 8 题怎么做');
-    final photoId = await _record(
-      conversations,
-      questions,
-      images: ['m-1.jpg'],
-    );
-
-    final text = (await conversations.question(textId))!;
-    expect(text.stem, '第 8 题怎么做');
-    expect(text.id, textId);
-
-    final photo = (await conversations.question(photoId))!;
-    expect(photo.stem, isEmpty);
-    expect(photo.displayStem, '图片题目');
-    expect(photo.imagePaths, ['m-1.jpg']);
-
-    expect(await conversations.question('conv-missing'), isNull);
-  });
-
-  test('同时开始作答只留下一条未提交草稿', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final conversations = ConversationRepository(db);
+    final tasks = TaskRepository(db);
+    final goalId = await tasks.createGoal(title: '数学分析');
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
-    final id = await conversations.create();
-    await conversations.append(id, role: MessageRole.user, content: '同时开始作答');
+
+    final hash = 'b' * 64;
+    final photoId = await questions.create(goalId: goalId, imageHashes: [hash]);
+    final photo = (await questions.byId(photoId))!;
+    expect(photo.stem, isEmpty);
+    expect(photo.imageHashes, [hash]);
+    expect(photo.goalId, goalId);
 
     final started = await Future.wait([
-      attempts.ensureOpenAttempt(id),
-      attempts.ensureOpenAttempt(id),
-      attempts.ensureOpenAttempt(id),
+      attempts.ensureOpen(photoId),
+      attempts.ensureOpen(photoId),
+      attempts.ensureOpen(photoId),
     ]);
-
     expect(started.map((attempt) => attempt.id).toSet(), hasLength(1));
-    expect(await attempts.attemptsFor(id), hasLength(1));
-  });
-
-  test('没有作答过的讨论不出现在题目列表', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final conversations = ConversationRepository(db);
-    final attempts = AttemptRepository(db);
-
-    final plain = await conversations.create();
-    await conversations.append(plain, role: MessageRole.user, content: '只是讨论');
-    expect(await conversations.questionRows(), isEmpty);
-
-    await attempts.ensureOpenAttempt(plain);
-    final rows = await conversations.questionRows();
-    expect(rows.single.question.id, plain);
+    expect(await attempts.forQuestion(photoId), hasLength(1));
   });
 }

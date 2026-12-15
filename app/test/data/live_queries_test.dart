@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
-import 'package:zhixin/domain/models/study.dart';
 
 import '../support/test_db.dart';
 
@@ -16,7 +14,8 @@ void main() {
         .watch(
           tables: const {'plan_item'},
           read: () async => [
-            for (final item in await tasks.items(openOnly: true)) item.title,
+            for (final item in await tasks.items(includeDone: false))
+              item.title,
           ],
         )
         .listen(values.add);
@@ -52,7 +51,7 @@ void main() {
     final subscription = rig.db
         .watch(
           tables: const {'plan_item'},
-          read: () async => (await tasks.items(openOnly: true)).length,
+          read: () async => (await tasks.items(includeDone: false)).length,
         )
         .listen(values.add);
     addTearDown(subscription.cancel);
@@ -60,11 +59,8 @@ void main() {
     expect(values, [1]);
 
     await expectLater(
-      rig.db.command(label: '回滚的写入', (txn) async {
-        await tasks.createItem(
-          title: '回滚的事项',
-          transaction: WriteTransaction(txn, revisions: rig.engine),
-        );
+      rig.transactions.run((txn) async {
+        await tasks.createItem(title: '回滚的事项', transaction: txn);
         throw StateError('回滚这次写入');
       }),
       throwsA(isA<StateError>()),
@@ -72,16 +68,11 @@ void main() {
     await _settle(rig);
     expect(values, [1], reason: '回滚的写入没有形成提交，不通知');
 
-    // 写成与现值相同的状态：采集到了行，但没有净变化，不形成提交。
-    await rig.db.command(
-      label: '写入相同值',
-      (txn) => txn.execute('UPDATE plan_item SET status = ? WHERE id = ?', [
-        PlanItemStatus.todo.value,
-        item,
-      ]),
-    );
+    // 空事务没有触动任何业务表，也不发送通知。
+    expect(item, isNotEmpty);
+    await rig.db.runWrite((txn, touched) async {});
     await _settle(rig);
-    expect(values, [1], reason: '没有净变化时不通知');
+    expect(values, [1], reason: '没有写入时不通知');
   });
 
   test('换库之后按全部表补发一次，订阅中的页面在新库上重读', () async {
@@ -118,13 +109,13 @@ void main() {
     final one = rig.db
         .watch(
           tables: const {'plan_item'},
-          read: () async => (await tasks.items(openOnly: true)).length,
+          read: () async => (await tasks.items(includeDone: false)).length,
         )
         .listen(first.add);
     final two = rig.db
         .watch(
           tables: const {'plan_item'},
-          read: () async => (await tasks.items(openOnly: true)).length,
+          read: () async => (await tasks.items(includeDone: false)).length,
         )
         .listen(second.add);
     addTearDown(one.cancel);

@@ -8,7 +8,6 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/drift/tables.dart';
-import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/schema.dart';
 import 'package:zhixin/data/db/schema_objects.dart';
 import 'package:zhixin/data/db/schema_upgrade.dart';

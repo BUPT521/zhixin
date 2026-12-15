@@ -9,11 +9,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/domain/models/revision_models.dart';
 import 'package:zhixin/ui/account_page.dart';
-import 'package:zhixin/ui/data_version_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
@@ -41,26 +38,6 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
     }
-  }
-
-  Finder pageScrollable(Type page) => find
-      .descendant(of: find.byType(page), matching: find.byType(Scrollable))
-      .first;
-
-  /// 等页面打开时发起的名册读取完成：真实文件与假服务端的往返在测试的假异步区
-  /// 里要分几轮才走完，固定次数的 pump 不够。
-  Future<void> waitForDevices(WidgetTester tester) async {
-    for (var round = 0; round < 100; round++) {
-      if (scope!.accountServices.sync.devices.isNotEmpty) {
-        await settle(tester);
-        return;
-      }
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-    }
-    fail('等待设备名册超时');
   }
 
   /// 装应用根、登录、按用例准备好名册，再推入 [page]；页面首读走同一份服务。
@@ -176,93 +153,4 @@ void main() {
     expect(find.textContaining('已把设备名改为'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets('数据版本页的提交来源优先显示别名', (tester) async {
-    await openPage(
-      tester,
-      page: const DataVersionPage(),
-      prepare: (appScope, userId) async {
-        server.putDevice(
-          userId,
-          deviceId: 'device-other-12345678',
-          alias: '小明的手机',
-          lastSeen: '2026-11-22T10:00:00Z',
-        );
-        await applyRemoteCommit(appScope, deviceId: 'device-other-12345678');
-      },
-    );
-
-    final source = find.textContaining('来自另一台设备 小明的手机');
-    await waitForDevices(tester);
-    await tester.scrollUntilVisible(
-      source,
-      300,
-      scrollable: pageScrollable(DataVersionPage),
-    );
-    await waitFor(tester, source, rounds: 100);
-    expect(source, findsOneWidget);
-    expect(
-      find.textContaining('device-other-12345678'),
-      findsNothing,
-      reason: '有别名时不再显示标识',
-    );
-    expect(find.textContaining('来自另一台设备 device-o'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('数据版本页没有别名时仍然显示标识前 8 位', (tester) async {
-    await openPage(
-      tester,
-      page: const DataVersionPage(),
-      prepare: (appScope, userId) async {
-        await applyRemoteCommit(appScope, deviceId: 'device-unknown-abcdef');
-      },
-    );
-
-    final source = find.textContaining('来自另一台设备 device-u');
-    await waitForDevices(tester);
-    await tester.scrollUntilVisible(
-      source,
-      300,
-      scrollable: pageScrollable(DataVersionPage),
-    );
-    await waitFor(tester, source, rounds: 100);
-    expect(source, findsOneWidget);
-    expect(
-      find.textContaining('device-unknown-abcdef'),
-      findsNothing,
-      reason: '没有别名时只显示前 8 位，整串标识不上界面',
-    );
-    expect(tester.takeException(), isNull);
-  });
-}
-
-/// 在应用根上追加一条远端提交：来源设备用来核对别名显示。
-Future<void> applyRemoteCommit(
-  AppScopeState appScope, {
-  required String deviceId,
-}) {
-  return appScope.data.revisions.applyRemoteCommit(
-    uid: 'remote-$deviceId',
-    action: '其他设备新增讨论',
-    actor: 'system',
-    kind: RevisionKind.write,
-    originDevice: deviceId,
-    authoredAt: DateTime(2026, 11, 20, 9, 30),
-    changes: [
-      RevisionChange(
-        commitId: 0,
-        seq: 0,
-        table: 'conversation',
-        rowKey: 'conv-$deviceId',
-        op: ChangeOp.insert,
-        after: typedRow({
-          'id': 'conv-$deviceId',
-          'title': '其他设备追加的讨论',
-          'created_at': '2026-11-20 09:00:00',
-          'updated_at': '2026-11-20 09:00:00',
-        }),
-      ),
-    ],
-  );
 }

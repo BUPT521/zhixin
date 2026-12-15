@@ -6,46 +6,43 @@ import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/discussion_cards.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
 MemoryItemView memory({
   String content = '讲解概率时先用具体例子。',
-  MemoryKind kind = MemoryKind.semantic,
+  bool isPinned = false,
   MemorySource source = MemorySource.inferred,
   DateTime? validUntil,
   MemoryCardStatus status = MemoryCardStatus.pending,
-  int? commitId,
+  String? receiptId,
 }) {
   return MemoryItemView.message(
     messageId: 'msg-1',
     draft: MemoryDraft(
       id: 'memory-1',
-      kind: kind,
+      isPinned: isPinned,
       content: content,
       source: source,
       validUntil: validUntil,
       status: status,
-      commitId: commitId,
+      receiptId: receiptId,
     ),
   );
 }
 
 PendingSuggestion suggestion({
   String title = '用抽球问题练习条件概率',
-  String? action = '分别写出已知条件与要求的事件。',
-  String? endCondition = '能独立写对两题。',
-  int? minutes,
+  String? note = '分别写出已知条件与要求的事件。',
+  int? estimatedMinutes,
 }) {
   return PendingSuggestion(
     messageId: 'msg-1',
     stepId: 's1',
     draft: NextStepDraft(
       title: title,
-      action: action,
-      endCondition: endCondition,
-      minutes: minutes,
+      note: note,
+      estimatedMinutes: estimatedMinutes,
     ),
   );
 }
@@ -78,7 +75,7 @@ void main() {
     expect(find.text('记忆建议'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
-    expect(find.text('语义 · 推断 · 有效至 2026-12-31'), findsOneWidget);
+    expect(find.text('来自讨论 · 有效至 2026-12-31'), findsOneWidget);
     expect(find.text('撤销'), findsNothing);
 
     await tester.tap(find.text('记下'));
@@ -97,9 +94,10 @@ void main() {
       wrap(
         MemoryCard(
           item: memory(
+            isPinned: true,
             source: MemorySource.user,
             status: MemoryCardStatus.accepted,
-            commitId: 9,
+            receiptId: 'r9',
           ),
           onAccept: () {},
           onDismiss: () {},
@@ -110,7 +108,7 @@ void main() {
 
     expect(find.text('已记下'), findsOneWidget);
     expect(find.text('待确认'), findsNothing);
-    expect(find.text('语义 · 你说的 · 长期有效'), findsOneWidget);
+    expect(find.text('常驻 · 你说的 · 长期有效'), findsOneWidget);
     expect(find.text('记下'), findsNothing);
     expect(find.text('不记'), findsNothing);
 
@@ -144,7 +142,7 @@ void main() {
     await tester.pumpWidget(
       wrap(
         SuggestionCard(
-          suggestion: suggestion(minutes: 10),
+          suggestion: suggestion(estimatedMinutes: 10),
           onAccept: () => accepted++,
           onStart: () => started++,
           onDismiss: () => dismissed++,
@@ -155,8 +153,7 @@ void main() {
     expect(find.text('下一步建议'), findsOneWidget);
     expect(find.text('约 10 分钟'), findsOneWidget);
     expect(find.text('用抽球问题练习条件概率'), findsOneWidget);
-    expect(find.text('要做的事：分别写出已知条件与要求的事件。'), findsOneWidget);
-    expect(find.text('结束条件：能独立写对两题。'), findsOneWidget);
+    expect(find.text('分别写出已知条件与要求的事件。'), findsOneWidget);
 
     await tester.tap(find.text('保存为学习事项'));
     expect(accepted, 1);
@@ -171,7 +168,7 @@ void main() {
     await tester.pumpWidget(
       wrap(
         SuggestionCard(
-          suggestion: suggestion(action: null, endCondition: null),
+          suggestion: suggestion(note: null),
           onAccept: () {},
           onStart: () {},
           onDismiss: () {},
@@ -188,8 +185,8 @@ void main() {
   testWidgets('回执按条列出改动，撤销带出对应那一条', (tester) async {
     final undone = <AppliedChange>[];
     const changes = [
-      AppliedChange(commitId: 3, text: '已添加记忆：语义 · 讲解先用例子'),
-      AppliedChange(commitId: 4, text: '已创建学习事项：练习条件概率'),
+      AppliedChange(receiptId: 'r-3', text: '已添加记忆：语义 · 讲解先用例子'),
+      AppliedChange(receiptId: 'r-4', text: '已创建学习事项：练习条件概率'),
     ];
     await tester.pumpWidget(
       wrap(ChangeReceiptCard(changes: changes, onUndo: undone.add)),
@@ -240,7 +237,6 @@ void main() {
         MemoryCard(
           item: memory(
             content: '讲解概率时先用具体例子，再回到公式，最后才做需要两步推理的题目。',
-            kind: MemoryKind.episodic,
             validUntil: DateTime(2026, 12, 31),
           ),
           onAccept: () {},

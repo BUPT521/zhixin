@@ -98,11 +98,10 @@ void main() {
     final matches = await store.search([0.99, 0.05, 0, 0], k: 3);
     expect(matches, hasLength(1));
     expect(matches.single.sourceKey, _locator.sourceKey);
-    // 向量集合不存正文，摘要由服务层按当前记录重新计算。
-    expect(matches.single.content, isEmpty);
+    // 单一混合集合在写入向量时同时写入原文与全文索引，向量与关键词均可召回。
     expect(matches.single.locator?.sourceKey, 'message:msg-1');
     expect(matches.single.distance, lessThan(0.1));
-    expect((await store.searchText('熵', k: 3)).hits, isEmpty);
+    expect((await store.searchText('熵', k: 3)).hits, hasLength(1));
 
     await store.close();
     expect(Directory(indexPath()).existsSync(), isTrue);
@@ -201,6 +200,7 @@ void main() {
         sourceVersion: 'v2',
         previousChunks: 3,
         createdAt: _builtAt,
+        chunks: const ['甲-新'],
         hashes: [embeddingTextHash('甲-新')],
         vectors: [
           normalizeVectorF32(const [1, 0, 0, 0]),

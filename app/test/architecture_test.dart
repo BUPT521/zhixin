@@ -193,12 +193,7 @@ void main() {
 /// 界面不直接依赖数据层：页面需要的值类型放在 `domain/models`，行为经应用服务取用，
 /// 目标与进度见 `docs/分层整改清单与提示词.md`。这份清单记录搬家还没做完的部分，
 /// 不是允许继续新增依赖的许可；每去掉一处引用，就把文件名删掉，用例会强制清单只减不增。
-const _uiDataAllowlist = <String>{
-  // 这个文件直接用数据层的 `DataVersionService` 取一整屏的 `DataVersionOverview`：
-  // `DataServices` 仍把数据版本服务公开给页面，是否把它迁到 `application`
-  // 待定，见 `docs/分层整改清单与提示词.md` 第一部分。作出决定之前留在白名单里。
-  'data_version_page.dart',
-};
+const _uiDataAllowlist = <String>{};
 
 /// 曾经公开在 [AppScopeState] 上的仓库与连接字段；现在只在测试入口里露出。
 const _repositoryMembers = [

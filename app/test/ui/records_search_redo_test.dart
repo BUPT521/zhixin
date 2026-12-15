@@ -20,25 +20,40 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
 
-  EvidenceHit hit(EvidenceKind kind, String id, String title, String snippet) {
+  EvidenceHit hit(
+    EvidenceKind kind,
+    String conversationId,
+    String questionId,
+    String title,
+    String snippet,
+  ) {
     return EvidenceHit(
       kind: kind,
-      identity: '${kind.name}:$id',
+      identity: '${kind.name}:$questionId',
       title: title,
       snippet: snippet,
       matchedText: snippet,
       literal: true,
       score: Score.clamp(0.5),
-      location: EvidenceLocation(conversationId: id),
+      location: EvidenceLocation(
+        conversationId: conversationId,
+        questionId: questionId,
+      ),
     );
   }
 
-  SearchEntry entry(String conversationId) {
+  SearchEntry entry(String conversationId, String questionId) {
     return SearchEntry(
-      key: 'conversation:$conversationId',
+      key: 'question:$questionId',
       hits: [
-        hit(EvidenceKind.question, conversationId, '二次根式', '化简二次根式'),
-        hit(EvidenceKind.answer, conversationId, '二次根式', '已经作答过一次'),
+        hit(
+          EvidenceKind.question,
+          conversationId,
+          questionId,
+          '二次根式',
+          '化简二次根式',
+        ),
+        hit(EvidenceKind.answer, conversationId, questionId, '二次根式', '已经作答过一次'),
       ],
       localRank: 1,
     );
@@ -47,26 +62,48 @@ void main() {
   /// 查找读法：固定返回这一条记录，不读本机检索。
   ///
   /// 记录编号在页面挂上之后才建出来，因此这里取一个闭包，等第一次查找时再取。
-  RecordsSearchRunner searchFor(String Function() conversationId) {
+  RecordsSearchRunner searchFor(
+    ({String conversationId, String questionId}) Function() ids,
+  ) {
     return (
       String query, {
       required EvidenceScope scope,
       required int offset,
       required int pageSize,
       required List<EvidenceHit> semanticHits,
-    }) async => PagedResult(items: [entry(conversationId())], nextOffset: 1);
+    }) async {
+      final pair = ids();
+      return PagedResult(
+        items: [entry(pair.conversationId, pair.questionId)],
+        nextOffset: 1,
+      );
+    };
   }
 
-  /// 建好一条真实记录，供复查点按之后读取它的草稿状态。
-  Future<String?> createRecord(WidgetTester tester) async {
+  /// 建好一条真实记录与题目，供复查点按之后读取它的草稿状态。
+  Future<({String conversationId, String questionId})?> createRecord(
+    WidgetTester tester,
+  ) async {
     return tester.runAsync(() async {
-      final id = await scope!.chat.discussion.createConversation(title: '二次根式');
+      final conversationId = await scope!.chat.discussion.createConversation(
+        title: '二次根式',
+      );
       await scope!.testing.conversations.append(
-        id,
+        conversationId,
         role: MessageRole.user,
         content: '化简二次根式',
       );
-      return id;
+      final questionId = await scope!.chat.learning.capture(
+        stem: '化简二次根式',
+        conversationId: conversationId,
+      );
+      final attempt = await scope!.chat.learning.openAttempt(questionId);
+      await scope!.chat.learning.submit(
+        attemptId: attempt.id,
+        answerText: '已经作答过一次',
+        isCorrect: true,
+      );
+      return (conversationId: conversationId, questionId: questionId);
     });
   }
 
@@ -133,14 +170,14 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    late String conversationId;
+    late ({String conversationId, String questionId}) ids;
     var opened = '';
     await openPage(
       tester,
-      search: searchFor(() => conversationId),
+      search: searchFor(() => ids),
       onOpenLearningRedo: (questionId) async => opened = questionId,
     );
-    conversationId = (await createRecord(tester))!;
+    ids = (await createRecord(tester))!;
     await search(tester);
 
     await tester.longPress(find.text('二次根式'));
@@ -153,7 +190,7 @@ void main() {
       );
       await tester.pump();
     }
-    expect(opened, conversationId);
+    expect(opened, ids.questionId);
     expect(tester.takeException(), isNull);
   });
 
@@ -163,9 +200,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    late String conversationId;
-    await openPage(tester, search: searchFor(() => conversationId));
-    conversationId = (await createRecord(tester))!;
+    late ({String conversationId, String questionId}) ids;
+    await openPage(tester, search: searchFor(() => ids));
+    ids = (await createRecord(tester))!;
     await search(tester);
 
     await tester.longPress(find.text('二次根式'));

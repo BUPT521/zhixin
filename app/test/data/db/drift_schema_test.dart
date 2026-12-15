@@ -51,14 +51,14 @@ void main() {
     );
     expect(material.read<String>('on_delete'), 'CASCADE');
 
-    final changePk = await db
-        .customSelect('PRAGMA table_info("revision_change")')
+    final outboxPk = await db
+        .customSelect('PRAGMA table_info("sync_outbox")')
         .get();
-    final primary = changePk
+    final primary = outboxPk
         .where((row) => row.read<int>('pk') > 0)
         .map((row) => row.read<String>('name'))
         .toList();
-    expect(primary, ['commit_id', 'seq']);
+    expect(primary, ['table_name', 'row_id']);
 
     final assetObjectPk = await db
         .customSelect('PRAGMA table_info("asset_object")')
