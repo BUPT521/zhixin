@@ -101,24 +101,12 @@ class AiChatService implements BuddyAi {
   http.Client? _httpClient;
   final bool _ownsHttpClient;
 
-  /// 最近一次成功读到的配置；Keystore 偶尔读不出来时沿用它，避免把一次
-  /// 读取失败当成未配置而退回本地。
-  LlmConfig? _lastConfig;
-
-  /// 当前运行时沿用的配置快照；读取失败时回答路径用它兜底。
-  LlmConfig? get configSnapshot => _lastConfig;
-
-  /// 用户明确保存或删除配置后，同步更新运行时配置快照。
-  void setConfigSnapshot(LlmConfig? value) => _lastConfig = value;
-
   @override
   Future<Result<LlmConfig?>> config() async {
     final source = configSource;
-    final read = source == null
+    return source == null
         ? await store.read()
         : await _readConfigSource(source);
-    _lastConfig = read.fallback(_lastConfig);
-    return read;
   }
 
   /// 读一次配置来源；来源读不出来时给出失败原因，由调用方决定沿用还是说明。
@@ -146,8 +134,10 @@ class AiChatService implements BuddyAi {
     LlmCancelToken? cancelToken,
     LlmConfigSnapshot? configSnapshot,
   }) async {
+    // 配置读取失败就按未配置处理：这一次不发出请求，由界面说明原因并给出重试；
+    // 不再沿用上一次读到的配置，避免拿过期令牌把问题拖到上游 401。
     final current = configSnapshot == null
-        ? (await config()).fallback(_lastConfig)
+        ? (await config()).valueOrNull
         : configSnapshot.value;
     if (current == null || !current.isConfigured) {
       throw const LlmException(LlmFailure.notConfigured, '还没有登录知新服务');
@@ -210,7 +200,8 @@ class AiChatService implements BuddyAi {
       );
       final body = plain.text.trim();
       if (body.isEmpty) rethrow;
-      return BuddyReply(text: body);
+      // 这一次只拿到正文：引用、下一步建议与记忆都没有，界面要说明。
+      return BuddyReply(text: body, toolsSkipped: true);
     } finally {
       client.dispose();
     }

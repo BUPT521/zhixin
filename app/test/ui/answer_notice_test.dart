@@ -184,6 +184,15 @@ void main() {
     expect(text, '超过两张的图片未发送；超过 4 MB 的图片未发送。');
   });
 
+  test('模型拒绝工具调用时说明这次回答没有引用与记忆', () {
+    expect(
+      answerNoticeText(
+        outcome(notices: const [Notice.toolsUnavailable], fromModel: true),
+      ),
+      '这次回答只含正文：服务端没有接受工具调用，引用、下一步建议与记忆因此都没有。',
+    );
+  });
+
   test('停止、截断与中断各自说明保留了哪些正文', () {
     expect(
       answerNoticeText(outcome(notices: const [Notice.userStopped])),

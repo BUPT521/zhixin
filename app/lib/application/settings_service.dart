@@ -78,12 +78,10 @@ class SettingsService {
   Future<void> saveConfig(LlmConfig config) async {
     await (authorizeConfig?.call(config) ?? Future.value(config));
     await llmStore.save(config);
-    ai.setConfigSnapshot(config);
   }
 
   Future<void> clearConfig() async {
     await llmStore.clear();
-    ai.setConfigSnapshot(null);
   }
 
   /// 连接测试：先把地址与令牌补成一次真实请求要用的样子。
