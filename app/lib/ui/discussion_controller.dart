@@ -588,13 +588,16 @@ class DiscussionController extends ChangeNotifier {
     return paths;
   }
 
-  Future<void> startAnswering(BuildContext context) async {
+  Future<void> startAnswering(
+    BuildContext context, {
+    String? planItemId,
+  }) async {
     final id = _conversationId;
     if (id == null) return;
     _failure = null;
     _result = null;
     _notify();
-    await cards.startAnswering(context, id);
+    await cards.startAnswering(context, id, planItemId: planItemId);
   }
 
   Future<void> chooseGoal(BuildContext context) async {

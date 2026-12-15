@@ -314,6 +314,20 @@ class LearningService {
     );
   }
 
+  Future<WriteResult> linkRecord(String itemId, String conversationId) {
+    return transactions.run((txn) async {
+      final item = await tasks.byId(itemId, transaction: txn);
+      if (item == null || !item.canLinkRecord) {
+        throw UserFailure('事项已变更，请重新选择事项');
+      }
+      if (await conversations.byId(conversationId, transaction: txn) == null) {
+        throw UserFailure('学习记录已删除，请重新选择记录');
+      }
+      await tasks.bindConversation(itemId, conversationId, transaction: txn);
+      return txn.result();
+    }, label: '关联学习记录');
+  }
+
   Future<String> capture({
     required String stem,
     String? sourceRef,
@@ -335,11 +349,7 @@ class LearningService {
       final item = planItemId == null
           ? null
           : await tasks.byId(planItemId, transaction: txn);
-      if (planItemId != null &&
-          (item == null ||
-              !item.open ||
-              item.isStudyStep ||
-              item.conversationId != null)) {
+      if (planItemId != null && (item == null || !item.canLinkRecord)) {
         throw UserFailure('事项已变更，请重新打开事项查看');
       }
       final conversationId = await conversations.create(
@@ -380,7 +390,10 @@ class LearningService {
 
   /// 从一条已有讨论开始作答：题干与图片就是那时最后一条用户消息，
   /// 作答直接挂在这条记录上，不再复制题目或帮助。
-  Future<String> startAnswering({required String conversationId}) async {
+  Future<String> startAnswering({
+    required String conversationId,
+    String? planItemId,
+  }) async {
     final requestEpoch = runtime.dataEpoch;
     final record = await conversations.byId(conversationId);
     if (record == null) throw UserFailure('未找到这条讨论');
@@ -394,6 +407,7 @@ class LearningService {
       ensureAnswerEpoch(runtime, requestEpoch);
       final session = await _ensureSession(
         conversationId: conversationId,
+        planItemId: planItemId,
         goalId: record.goalId,
         transaction: txn,
       );
@@ -413,6 +427,7 @@ class LearningService {
     Set<String> broughtIdentities = const {},
     void Function(String text)? onText,
     LlmCancelToken? cancelToken,
+    String? planItemId,
     bool independentRedo = false,
   }) async {
     final requestEpoch = runtime.dataEpoch;
@@ -428,6 +443,7 @@ class LearningService {
       ensureAnswerEpoch(runtime, requestEpoch);
       final session = await _ensureSession(
         conversationId: questionId,
+        planItemId: planItemId,
         goalId: goalId,
         transaction: txn,
       );
@@ -890,6 +906,7 @@ class LearningService {
   /// 尝试保存，重新打开页面仍能回到“先不看上次”的模式。
   Future<Attempt> openAttempt(
     String conversationId, {
+    String? planItemId,
     bool independentRedo = false,
   }) async {
     final requestEpoch = runtime.dataEpoch;
@@ -906,6 +923,7 @@ class LearningService {
       ensureAnswerEpoch(runtime, requestEpoch);
       final session = await _ensureSession(
         conversationId: conversationId,
+        planItemId: planItemId,
         goalId: conversation?.goalId,
         transaction: txn,
       );
@@ -1015,7 +1033,12 @@ class LearningService {
     final item = planItemId == null
         ? await tasks.byConversation(conversationId)
         : await tasks.byId(planItemId, transaction: transaction);
-    final resolvedPlanItemId = planItemId ?? item?.id;
+    if (planItemId != null &&
+        item != null &&
+        item.conversationId != conversationId) {
+      throw UserFailure('事项关联的记录已变更，请重新打开事项');
+    }
+    final resolvedPlanItemId = item?.id;
     final resolvedGoalId = goalId ?? item?.goalId;
     var open = await study.openFor(
       conversationId: conversationId,

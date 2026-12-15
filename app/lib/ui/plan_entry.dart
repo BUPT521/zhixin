@@ -20,9 +20,9 @@ Future<void> openPlanItem(BuildContext context, PlanItem item) async {
     if (!context.mounted) return;
     switch (entry) {
       case PlanItemEntryQuestion(:final conversationId):
-        await openLearning(context, conversationId);
+        await openLearning(context, conversationId, planItemId: item.id);
       case PlanItemEntryDiscussion(:final conversationId):
-        await openDiscussion(context, conversationId);
+        await openDiscussion(context, conversationId, planItemId: item.id);
       case PlanItemEntryMaterial(
         :final materialId,
         :final pageFrom,

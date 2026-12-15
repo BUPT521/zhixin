@@ -11,6 +11,8 @@ import '../domain/rules/plan_due.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'goal_dialog.dart';
+import 'goal_picker.dart';
+import 'zhixin_sheet_options.dart';
 import 'haptics.dart';
 import 'plan_dialogs.dart';
 import 'undo_feedback.dart';
@@ -29,8 +31,9 @@ typedef PlanOpenStudy = Future<void> Function(
 /// 打开一条已有讨论。
 typedef PlanOpenDiscussion = Future<void> Function(
   BuildContext context,
-  String conversationId,
-);
+  String conversationId, {
+  String? planItemId,
+});
 
 /// 打开系统学习计划。
 typedef PlanOpenStudyPlan = Future<void> Function(
@@ -44,6 +47,7 @@ typedef PlanOpenStudyPlan = Future<void> Function(
 /// 命令时编译器会检查分派是否补齐，字符串拼错不会静默变成“什么都不做”。
 enum _ItemCommand {
   study,
+  redo,
   capture,
   source,
   plan,
@@ -63,6 +67,7 @@ class PlanActions {
     required this.week,
     required this.goalName,
     required this.openStudy,
+    required this.redo,
     required this.captureForItem,
     required this.openDiscussion,
     required this.openStudyPlan,
@@ -79,6 +84,7 @@ class PlanActions {
 
   /// 打开学习页、来源讨论与学习计划；导航入口由页面注入。
   final PlanOpenStudy openStudy;
+  final PlanOpenStudy redo;
   final PlanOpenStudy captureForItem;
   final PlanOpenDiscussion openDiscussion;
   final PlanOpenStudyPlan openStudyPlan;
@@ -86,6 +92,67 @@ class PlanActions {
   /// 新建事项；对话框里没有选择目标时写入无归属的事项。归属选项只列进行中的
   /// 目标，已暂停与已结束的目标不再接受新事项。
   Future<void> addItem() => createItem(context, goals: _goalOptionsFor(null));
+
+  static Future<void> linkRecord(BuildContext context, String id) async {
+    try {
+      final scope = AppScope.of(context);
+      final data = await scope.study.plan.loadOverview();
+      if (!context.mounted) return;
+      final items = data.items.where((item) => item.canLinkRecord);
+      if (items.isEmpty) {
+        showToast(context, '没有可关联的事项，请先在安排中新建普通事项');
+        return;
+      }
+      final selected = await showZhixinSheet<PlanItem>(
+        context: context,
+        title: '关联已有事项',
+        subtitle: '选择尚未关联内容的待办或进行中事项。记录和事项各自的目标保持不变。',
+        detents: const [0.6, 0.9],
+        builder: (sheet) => ZhixinSheetList(
+          children: [
+            GroupCard(
+              children: [
+                for (final item in items)
+                  ZhixinSheetOption(
+                    title: item.title,
+                    subtitle: [
+                      goalNameOf(data.goals, item.goalId),
+                      item.status.label,
+                      if (item.dueAt case final due?) '截止 ${dateText(due)}',
+                      ?item.note,
+                    ].join(' · '),
+                    onPress: () => Navigator.pop(sheet, item),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted || selected == null) return;
+      final result = await scope.chat.learning.linkRecord(selected.id, id);
+      if (!context.mounted) return;
+      final commit = result.commitId;
+      if (commit != null) {
+        showActionToast(
+          context,
+          '已关联“${selected.title}”',
+          label: '撤销',
+          onPressed: () => undoCommitWithFeedback(context, commit),
+        );
+      }
+    } catch (error, stack) {
+      if (context.mounted) {
+        showFailureToast(
+          context,
+          error,
+          stack,
+          action: '关联已有事项',
+          kind: 'plan_link_record',
+          kept: '原有记录和事项保留',
+        );
+      }
+    }
+  }
 
   static Future<void> createItem(
     BuildContext context, {
@@ -457,7 +524,27 @@ class PlanActions {
 
   /// 打开事项的操作面板，按用户选择跳转或改状态。
   Future<void> openItem(PlanItem item) async {
-    final canOpen = item.isStudyStep || item.conversationId != null;
+    var canOpen = item.isStudyStep;
+    var canRedo = false;
+    if (!item.isStudyStep && !item.done && item.conversationId != null) {
+      try {
+        final record = await AppScope.of(context).chat.discussion
+            .byId(item.conversationId!);
+        canOpen = record?.hasAttempts ?? false;
+        canRedo = item.open && canOpen && !record!.hasDraft;
+      } catch (error, stack) {
+        if (context.mounted) {
+          showFailureToast(
+            context,
+            error,
+            stack,
+            action: '读取复查状态',
+            kind: 'plan_redo_read',
+          );
+        }
+      }
+      if (!context.mounted) return;
+    }
     final action = await showZhixinSheet<_ItemCommand>(
       context: context,
       builder: (sheetContext) {
@@ -475,7 +562,13 @@ class PlanActions {
         );
         // 动作分三层：打开学习内容是主按钮，单独一行；跳转到来源与计划在其后，状态操作最后显示。
         final navigation = <Widget>[
-          if (!canOpen && item.open)
+          if (canRedo)
+            forui.FButton(
+              onPress: () => Navigator.pop(sheetContext, _ItemCommand.redo),
+              prefix: const Icon(FLucideIcons.rotateCcw),
+              child: const Text('复查（先不看上次）'),
+            ),
+          if (item.canLinkRecord)
             forui.FButton(
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.capture),
               prefix: const Icon(FLucideIcons.imagePlus),
@@ -629,10 +722,16 @@ class PlanActions {
     switch (action) {
       case _ItemCommand.capture:
         await captureForItem(context, item);
+      case _ItemCommand.redo:
+        await redo(context, item);
       case _ItemCommand.study:
         await openStudy(context, item);
       case _ItemCommand.source:
-        await openDiscussion(context, item.conversationId!);
+        await openDiscussion(
+          context,
+          item.conversationId!,
+          planItemId: item.id,
+        );
       case _ItemCommand.plan:
         await openStudyPlan(context, item.studyPlanId!);
       case _ItemCommand.start:

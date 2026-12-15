@@ -35,16 +35,20 @@ class DiscussionCardActions {
   /// 从这条讨论开始作答：以当时最后一条用户消息为原题，作答挂在这条记录上。
   Future<void> startAnswering(
     BuildContext context,
-    String conversationId,
-  ) async {
+    String conversationId, {
+    String? planItemId,
+  }) async {
     if (stream.answering) return;
     stream.answering = true;
     onChanged();
     try {
       final questionId = await AppScope.of(context).chat.learning
-          .startAnswering(conversationId: conversationId);
+          .startAnswering(
+            conversationId: conversationId,
+            planItemId: planItemId,
+          );
       if (!context.mounted) return;
-      await openLearning(context, questionId);
+      await openLearning(context, questionId, planItemId: planItemId);
     } catch (error, stack) {
       if (!context.mounted) return;
       showNotice(

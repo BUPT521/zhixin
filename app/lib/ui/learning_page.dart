@@ -46,9 +46,11 @@ class LearningPage extends StatefulWidget {
     super.key,
     required this.questionId,
     this.startRedo = false,
+    this.planItemId,
   });
 
   final String questionId;
+  final String? planItemId;
 
   /// 从记录页的复查入口进入时直接进入独立重做，不再让用户先点一次。
   final bool startRedo;
@@ -120,6 +122,7 @@ class _LearningPageState extends State<LearningPage>
 
   /// 从记录页复查入口进入时，第一次读取之后自动进入独立重做。
   bool _autoRedoStarted = false;
+  bool _autoRedoPending = false;
 
   /// 时间线只向页面取当前帮助、记忆与回执，排列与失败说明由共用组件负责。
   late final BuddyTimelineAdapter _timelineAdapter = _LearningTimeline(this);
@@ -221,13 +224,17 @@ class _LearningPageState extends State<LearningPage>
     // 独立重做只在存在未提交尝试时由它决定；提交之后尝试结束，页面自己复位。
     if (open != null) _independentRedo = open.redoOfAttemptId != null;
     _applyDraft(open);
+    if (widget.startRedo && open != null) _autoRedoStarted = true;
     if (widget.startRedo &&
         !_autoRedoStarted &&
         open == null &&
         view.attempts.any((attempt) => attempt.submitted)) {
       _autoRedoStarted = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _startRedo();
+      _autoRedoPending = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await _startRedo();
+        if (mounted) setState(() => _autoRedoPending = false);
       });
     }
   }
@@ -336,7 +343,10 @@ class _LearningPageState extends State<LearningPage>
     }
     final service = AppScope.of(context).chat.learning;
     try {
-      final attempt = await service.openAttempt(widget.questionId);
+      final attempt = await service.openAttempt(
+        widget.questionId,
+        planItemId: widget.planItemId,
+      );
       await service.saveDraft(
         attemptId: attempt.id,
         answer: _answerDraft.text,
@@ -407,6 +417,7 @@ class _LearningPageState extends State<LearningPage>
         questionId: widget.questionId,
         mode: mode,
         broughtIdentities: brought,
+        planItemId: widget.planItemId,
         independentRedo: _independentRedo,
         cancelToken: cancel,
         onText: (text) {
@@ -512,7 +523,11 @@ class _LearningPageState extends State<LearningPage>
       _hint = null;
     });
     try {
-      await service.openAttempt(widget.questionId, independentRedo: true);
+      await service.openAttempt(
+        widget.questionId,
+        planItemId: widget.planItemId,
+        independentRedo: true,
+      );
       if (!mounted) return;
       setState(() {
         _independentRedo = true;
@@ -562,7 +577,10 @@ class _LearningPageState extends State<LearningPage>
       _hint = null;
     });
     try {
-      final attempt = await scope.chat.learning.openAttempt(widget.questionId);
+      final attempt = await scope.chat.learning.openAttempt(
+        widget.questionId,
+        planItemId: widget.planItemId,
+      );
       await scope.chat.learning.submit(
         attemptId: attempt.id,
         answer: answer,
@@ -610,7 +628,11 @@ class _LearningPageState extends State<LearningPage>
     final saved = await _saveDraft(notify: false);
     if (mounted) setState(() => _busy = false);
     if (!saved || !mounted) return;
-    await openDiscussion(context, conversationId);
+    await openDiscussion(
+      context,
+      conversationId,
+      planItemId: widget.planItemId,
+    );
   }
 
   /// 返回时先落下草稿，落不下就留在页面；保存成功才结束场次并退出。
@@ -736,7 +758,7 @@ class _LearningPageState extends State<LearningPage>
                 ),
         ),
       ),
-      if (!_independentRedo) ...[
+      if (!_independentRedo && !_autoRedoPending) ...[
         (_) => SectionHeading(
           title: '历次尝试',
           action: attempts.isNotEmpty && _view?.openAttempt == null
@@ -758,7 +780,9 @@ class _LearningPageState extends State<LearningPage>
             style: theme.text.bodySmall,
           ),
         ),
-      if (!_independentRedo && _recentMessages.isNotEmpty) ...[
+      if (!_independentRedo &&
+          !_autoRedoPending &&
+          _recentMessages.isNotEmpty) ...[
         (_) => SectionHeading(
           title: '同一条记录里的讨论',
           action: SectionLink(

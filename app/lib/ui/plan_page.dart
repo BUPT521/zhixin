@@ -247,10 +247,16 @@ class _PlanPageState extends State<PlanPage>
     week: week,
     goalName: (goalId) => _goalName(week, goalId),
     openStudy: openPlanItem,
+    redo: (context, item) => openLearning(
+      context,
+      item.conversationId!,
+      planItemId: item.id,
+      startRedo: true,
+    ),
     captureForItem: (context, item) => captureQuestion(
       context,
       planItemId: item.id,
-      onOpenLearning: (id) => openLearning(context, id),
+      onOpenLearning: (id) => openLearning(context, id, planItemId: item.id),
     ),
     openDiscussion: openDiscussion,
     openStudyPlan: openStudyPlan,

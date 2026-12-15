@@ -82,8 +82,19 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
 }
 
 /// 打开学习页：原题、历次尝试与这一次的提示。
-Future<void> openLearning(BuildContext context, String questionId) =>
-    _push<void>(context, (_) => LearningPage(questionId: questionId));
+Future<void> openLearning(
+  BuildContext context,
+  String questionId, {
+  String? planItemId,
+  bool startRedo = false,
+}) => _push<void>(
+  context,
+  (_) => LearningPage(
+    questionId: questionId,
+    planItemId: planItemId,
+    startRedo: startRedo,
+  ),
+);
 
 /// 打开学习页并直接进入独立重做（先不看上次答案）。
 Future<void> openLearningRedo(BuildContext context, String questionId) =>
@@ -93,11 +104,14 @@ Future<void> openLearningRedo(BuildContext context, String questionId) =>
     );
 
 /// 打开一条已有讨论。
-Future<void> openDiscussion(BuildContext context, String conversationId) =>
-    _pushConversation(
-      context,
-      (_) => DiscussionPage(conversationId: conversationId),
-    );
+Future<void> openDiscussion(
+  BuildContext context,
+  String conversationId, {
+  String? planItemId,
+}) => _pushConversation(
+  context,
+  (_) => DiscussionPage(conversationId: conversationId, planItemId: planItemId),
+);
 
 /// 从首页或外部入口带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
 Future<void> openNewDiscussion(

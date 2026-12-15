@@ -1158,6 +1158,33 @@ void main() {
     expect(await h.conversations.list(), hasLength(1));
   });
 
+  test('关联已有事项时校验记录和事项，不能覆盖原有绑定或串用场次', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final item = await h.tasks.createItem(title: '复查');
+    final first = await h.service.capture(stem: '甲题');
+    final second = await h.service.capture(stem: '乙题');
+    await expectLater(
+      h.service.linkRecord(item, 'missing'),
+      throwsA(isA<UserFailure>()),
+    );
+    final link = await h.service.linkRecord(item, first);
+    await h.revisions.undoCommit(link.commitId!);
+    expect((await h.tasks.byId(item))!.conversationId, isNull);
+    await h.service.linkRecord(item, first);
+    await expectLater(
+      h.service.linkRecord(item, second),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      h.service.openAttempt(second, planItemId: item),
+      throwsA(isA<UserFailure>()),
+    );
+    expect((await h.tasks.byId(item))!.conversationId, first);
+    expect((await h.service.view(first)).attempts, hasLength(1));
+  });
+
   test('从学习事项开始时，场次写入所属目标', () async {
     final h = _Harness();
     await h.open();

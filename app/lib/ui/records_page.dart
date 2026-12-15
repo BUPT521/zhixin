@@ -26,6 +26,7 @@ import 'live_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import 'paged_list.dart';
+import 'plan_actions.dart';
 import 'record_actions.dart';
 import 'question_capture_button.dart';
 import 'records_filter_sheet.dart';
@@ -765,6 +766,11 @@ class _RecordsPageState extends State<RecordsPage>
           onSelected: () => _openDiscussion(record.id),
         ),
         ZhixinContextAction(
+          label: '关联已有事项',
+          icon: FLucideIcons.calendarPlus,
+          onSelected: () => PlanActions.linkRecord(context, record.id),
+        ),
+        ZhixinContextAction(
           label: '改归属',
           icon: FLucideIcons.folderInput,
           onSelected: () => _changeGoal(record),
@@ -897,6 +903,10 @@ class _RecordsPageState extends State<RecordsPage>
                 label: '打开讨论',
                 onSelected: () => _openDiscussion(record.id),
               ),
+            ZhixinMenuItem(
+              label: '关联已有事项',
+              onSelected: () => PlanActions.linkRecord(context, record.id),
+            ),
             ZhixinMenuItem(label: '改归属', onSelected: () => _changeGoal(record)),
             ZhixinMenuItem(label: '清空记录', onSelected: () => _clear(record)),
           ],

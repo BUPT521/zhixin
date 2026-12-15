@@ -37,6 +37,7 @@ class DiscussionChat extends StatefulWidget {
   const DiscussionChat({
     super.key,
     this.conversationId,
+    this.planItemId,
     this.startNew = false,
     this.initialText = '',
     this.initialImages = const [],
@@ -46,6 +47,7 @@ class DiscussionChat extends StatefulWidget {
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
+  final String? planItemId;
   final bool startNew;
 
   /// 首页或外部入口带进来的文字与图片：进页面时摆进输入区。
@@ -408,7 +410,10 @@ class _DiscussionChatState extends State<DiscussionChat> {
                     sending: _controller.reply.sending,
                     answering: _controller.reply.answering,
                     onTrack: _controller.trackingAction(context),
-                    onStartAnswering: () => _controller.startAnswering(context),
+                    onStartAnswering: () => _controller.startAnswering(
+                      context,
+                      planItemId: widget.planItemId,
+                    ),
                     onShowSource: () {
                       final record = _controller.record;
                       if (record != null) {

@@ -147,6 +147,7 @@ class PlanItem {
   bool get open => status.open;
   bool get done => status == PlanItemStatus.done;
   bool get isStudyStep => studyPlanId != null;
+  bool get canLinkRecord => open && !isStudyStep && conversationId == null;
 
   String get pageLabel =>
       materialPosition(pageFrom, to: pageTo, isDocx: materialIsDocx);

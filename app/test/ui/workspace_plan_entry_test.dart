@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/domain/models/material.dart';
@@ -90,6 +91,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('记录关联已有待办，从较早的事项独立复查并保留场次归属', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final id = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final question = await learning.capture(stem: '计算平方');
+      final attempt = await learning.openAttempt(question);
+      await learning.submit(
+        attemptId: attempt.id,
+        answer: '旧答案',
+        isCorrect: true,
+        independent: true,
+      );
+      await learning.closeForQuestion(question);
+      await scope!.study.plan.addItem(title: '周一复习');
+      await scope!.study.plan.addItem(title: '周二复习', conversationId: question);
+      return question;
+    }))!;
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label).first);
+      await settle(tester);
+    }
+
+    await tap('记录');
+    await tester.tap(find.byIcon(FLucideIcons.ellipsis).first);
+    await settle(tester);
+    await tap('关联已有事项');
+    expect(find.text('周二复习'), findsNothing);
+    await tap('周一复习');
+    final items = await tester.runAsync(() => scope!.testing.tasks.items());
+    final monday = items!.singleWhere((item) => item.title == '周一复习');
+    expect(monday.conversationId, id);
+    await openPlanItems(tester);
+    await tap('周一复习');
+    await tap('复查（先不看上次）');
+    expect(find.textContaining('旧答案'), findsNothing);
+    expect(find.textContaining('独立重做：'), findsOneWidget);
+    final page = find.byType(LearningPage);
+    await tester.enterText(
+      find.descendant(of: page, matching: editableFields()).first,
+      '新答案',
+    );
+    await tap('提交作答');
+    await tester.runAsync(() async {
+      final view = await scope!.chat.learning.view(id);
+      expect(view.attempts, hasLength(2));
+      final redo = view.attempts.singleWhere((a) => a.userAnswer == '新答案');
+      expect(redo.redoOfAttemptId, isNotNull);
+      final session = await scope!.testing.studyRecords.byId(redo.sessionId!);
+      expect(session!.planItemId, monday.id);
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('事项面板从这里打开它所属的学习计划', (tester) async {
     await openApp(tester);
     await addStudyPlan(tester);
@@ -150,13 +204,13 @@ void main() {
   testWidgets('没有作答的事项从面板回到它的来源讨论', (tester) async {
     await openApp(tester);
     final conversationId = await tester.runAsync(() async {
-      final id = await scope!.chat.discussion.createConversation(
-        title: '为什么导数是变化率',
-      );
+      final reply = await scope!.chat.discussion.reply(text: '为什么导数是变化率');
+      final id = reply.userMessage.conversationId;
       await scope!.testing.tasks.createItem(
         title: '回顾导数讨论',
         conversationId: id,
       );
+      await scope!.testing.tasks.createItem(title: '另一次讨论', conversationId: id);
       return id;
     });
     await settle(tester);
@@ -164,13 +218,28 @@ void main() {
 
     await tester.tap(find.text('回顾导数讨论'));
     await settle(tester);
-    await tester.tap(find.text('回到原题'));
+    expect(find.text('回到原题'), findsNothing);
+    await tester.tap(find.text('返回来源讨论'));
     await settle(tester);
 
     expect(
       tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
       conversationId,
     );
+    await tester.tap(find.text('开始作答'));
+    await settle(tester);
+    final page = tester.widget<LearningPage>(find.byType(LearningPage));
+    await tester.runAsync(() async {
+      final items = await scope!.testing.tasks.items();
+      final source = items.singleWhere((item) => item.title == '回顾导数讨论');
+      expect(page.planItemId, source.id);
+      final attempt = (await scope!.chat.learning.view(conversationId!))
+          .openAttempt!;
+      final session = await scope!.testing.studyRecords.byId(
+        attempt.sessionId!,
+      );
+      expect(session!.planItemId, source.id);
+    });
     expect(tester.takeException(), isNull);
   });
 }
