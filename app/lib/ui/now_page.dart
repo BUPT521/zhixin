@@ -479,7 +479,7 @@ class _NowPageState extends State<NowPage>
           builder: (context, composerHeight, child) => SliverPadding(
             // 底部让出底栏与悬浮输入条的高度；左右留白统一取版心，气泡卡与
             // 顶栏、输入条的边界对齐。顶部不从顶栏下方起算：头像要压进顶栏
-            // 这一带，头像上方留出光环的位置，中心与两侧按钮对齐。
+            // 这一带，中心与两侧按钮对齐。
             padding: theme.space.scrollInsets(
               context,
               top: MediaQuery.viewPaddingOf(context).top + NowHeader.avatarTop,

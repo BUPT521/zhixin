@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// 首页头像和新讨论图标共用的光环。只缩放装饰，中心图标和点击范围保持不变。
+/// 新讨论空状态图标的光环。只缩放装饰，中心图标和点击范围保持不变。
 class CompanionBadge extends StatelessWidget {
   const CompanionBadge({super.key, required this.child});
 

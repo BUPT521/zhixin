@@ -2,7 +2,6 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'companion_badge.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_glass.dart';
@@ -506,7 +505,7 @@ class NowPendingTile extends StatelessWidget {
 
 /// 首页顶栏：左边新建、右边搜索，两枚入口都是 44 见的圆形液态玻璃按钮。
 ///
-/// 顶栏的两枚入口与人格头像共用一条水平中线，头像上方留出光环的位置。
+/// 顶栏的两枚入口与人格头像共用一条水平中线。
 class NowHeader extends StatelessWidget {
   const NowHeader({super.key, required this.onNew, required this.onSearch});
 
@@ -641,7 +640,7 @@ class _NowCircleAction extends StatelessWidget {
   }
 }
 
-/// 首页的人格介绍：一枚带头像的大圆与下面的名字胶囊，点开人格页。
+/// 首页的人格介绍：一枚圆形头像与下面的名字胶囊，点开人格页。
 ///
 /// 没有启用人格、人格插件停用或清单读不出来时，名字写“知新”、头像用启动图的
 /// 幼苗，幼苗与内置人格的图标同取 `onPrimaryContainer`；自定义人格取名字第一个字。
@@ -733,7 +732,7 @@ class NowPersonaIntro extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CompanionBadge(child: avatar),
+            avatar,
             SizedBox(height: theme.space.sm + 2),
             DecoratedBox(
               decoration: ShapeDecoration(

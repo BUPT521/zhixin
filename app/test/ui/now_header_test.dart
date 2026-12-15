@@ -139,6 +139,16 @@ void main() {
     );
     await openApp(tester);
 
+    // 首页人格头像不再画光环。
+    expect(find.byType(CompanionBadge), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-persona-avatar')),
+        matching: find.byType(ZhixinMark),
+      ),
+      findsOneWidget,
+    );
+
     void expectStaticBadge() {
       final badge = find.byType(CompanionBadge);
       expect(
@@ -154,7 +164,6 @@ void main() {
       );
     }
 
-    expectStaticBadge();
     await tester.tap(find.byKey(const ValueKey('now-new-discussion')));
     await settle(tester);
     expect(find.text('从一个问题开始'), findsOneWidget);
@@ -163,7 +172,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('高对比度下不画点阵背景和头像光环', (tester) async {
+  testWidgets('高对比度下不画点阵背景和新讨论头像光环', (tester) async {
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(highContrast: true);
     addTearDown(
@@ -177,11 +186,7 @@ void main() {
     );
     expect(find.byType(DotPaperBackground), findsOneWidget);
     expect(dots(), findsNothing);
-    Finder rings() => find.descendant(
-      of: find.byType(CompanionBadge),
-      matching: find.byType(TweenAnimationBuilder<double>),
-    );
-    expect(rings(), findsNothing);
+    expect(find.byType(CompanionBadge), findsNothing);
     // 玻璃退回实色：顶栏两枚入口在“高对比度”下不采样背景。
     expect(
       find.descendant(
@@ -190,6 +195,17 @@ void main() {
       ),
       findsNothing,
     );
+
+    await tester.tap(find.byKey(const ValueKey('now-new-discussion')));
+    await settle(tester);
+    expect(find.text('从一个问题开始'), findsOneWidget);
+    final badge = find.byType(CompanionBadge);
+    expect(badge, findsOneWidget);
+    Finder rings() => find.descendant(
+      of: badge,
+      matching: find.byType(TweenAnimationBuilder<double>),
+    );
+    expect(rings(), findsNothing);
 
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures();
