@@ -69,16 +69,19 @@ extension _SearchIndexRefresh on SearchIndexService {
         final chunks = semanticChunks(source.content);
         final key = source.locator.sourceKey;
         final existing = existingMap[key];
-        final sendable = embedding != null && (sendAllowed?.call(source) ?? true);
+        final sendable =
+            embedding != null && (sendAllowed?.call(source) ?? true);
         final textStale =
             existing == null ||
             existing.sourceVersion != source.sourceVersion ||
             existing.chunks != chunks.length ||
             force;
-        final needsVector =
-            sendable && (textStale || !existing.hasVector);
+        final needsVector = sendable && (textStale || !existing.hasVector);
         final dropVector =
-            embedding != null && !sendable && existing != null && existing.hasVector;
+            embedding != null &&
+            !sendable &&
+            existing != null &&
+            existing.hasVector;
         pending.add(
           _PendingSource(
             locator: source.locator,
@@ -339,7 +342,10 @@ extension _SearchIndexRefresh on SearchIndexService {
               createdAt: formatDateTime(now),
               chunks: [for (final chunk in item.chunks) chunk.text],
               hashes: hasVectors
-                  ? [for (final chunk in item.chunks) embeddingTextHash(chunk.text)]
+                  ? [
+                      for (final chunk in item.chunks)
+                        embeddingTextHash(chunk.text),
+                    ]
                   : const [],
               vectors: hasVectors
                   ? [
@@ -420,7 +426,9 @@ extension _SearchIndexRefresh on SearchIndexService {
         }
         final failedKeys = {
           for (final item in pending)
-            if (item.failed && !existingMap.containsKey(item.locator.sourceKey) && !item.written)
+            if (item.failed &&
+                !existingMap.containsKey(item.locator.sourceKey) &&
+                !item.written)
               item.locator.sourceKey,
         };
         final liveCount = keep.difference(failedKeys).length;

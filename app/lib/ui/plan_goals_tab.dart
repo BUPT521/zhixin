@@ -82,7 +82,7 @@ class PlanGoalsTab extends StatelessWidget {
 
   Widget _goalRow(ZhixinTheme theme, LearningGoal goal) {
     final paused = goal.status == LearningGoalStatus.paused;
-    final scope = goal.scopeText?.trim();
+    final scope = goal.description.trim();
     // 长按菜单与行尾菜单用同一份动作：条件与文案只写一次，增删一条动作时两处
     // 不会分叉。
     final commands =
@@ -127,7 +127,7 @@ class PlanGoalsTab extends StatelessWidget {
       previewTitle: goal.title,
       previewSubtitle: [
         goal.status.label,
-        if (goal.dueDate != null) '截止 ${goal.dueDate}',
+        if (goal.targetDate != null) '截止 ${goal.targetDate}',
       ].join(' · '),
       leadingSwipe: goal.active
           ? ZhixinSwipeAction(
@@ -185,11 +185,14 @@ class PlanGoalsTab extends StatelessWidget {
                       ? TagTone.attention
                       : TagTone.muted,
                 ),
-                if (goal.dueDate != null)
-                  StatusTag('截止 ${goal.dueDate}', icon: FLucideIcons.calendar),
+                if (goal.targetDate != null)
+                  StatusTag(
+                    '截止 ${goal.targetDate}',
+                    icon: FLucideIcons.calendar,
+                  ),
               ],
             ),
-            if (scope != null && scope.isNotEmpty)
+            if (scope.isNotEmpty)
               Padding(
                 padding: EdgeInsets.only(top: theme.space.xs),
                 child: Text(

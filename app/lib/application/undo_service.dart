@@ -1,22 +1,97 @@
-import '../domain/models/revision_models.dart';
-import '../data/revisions/revision_service.dart';
-import 'time_policy_controller.dart';
+import 'dart:convert';
 
-/// 撤销的应用层入口：数据层只回放改动，撤销成功之后在这里刷新时间口径。
+import '../data/db/write_transactions.dart';
+import '../data/repository/action_receipt_repository.dart';
+import '../domain/rules/time_policy.dart';
+import 'user_failure.dart';
+
+/// 一次操作回执撤销的结果。
+class UndoResult {
+  const UndoResult({required this.receiptId, required this.message});
+
+  final String receiptId;
+  final String message;
+}
+
+/// 轻量操作回执的一键撤销入口（ADR-0120 第 5 条）。
 ///
-/// 撤销“修改每日截止小时”会写回旧的截止小时；不重新读取的话，设置页与归属日
-/// 继续使用缓存值。数据层不依赖 application，刷新因此放在调用方这一层，提交
-/// 服务不再接收 `onUndoApplied` 回调。
+/// 按 `action_receipt` 记录的逆向恢复载荷回写对应表行与待同步队列，并把回执
+/// 标为已撤销；过期或已撤销的回执不重复执行。
 class UndoService {
-  UndoService({required this.revisions, required this.timePolicy});
+  UndoService({
+    required this.receipts,
+    required this.transactions,
+    this.clock = systemClock,
+  });
 
-  final RevisionService revisions;
-  final TimePolicyController timePolicy;
+  final ActionReceiptRepository receipts;
+  final WriteTransactions transactions;
+  final Clock clock;
 
-  /// 撤销一条提交；真正写回数据之后才刷新截止小时，失败时不刷新。
-  Future<RevisionUndoResult> undoCommit(int commitId) async {
-    final result = await revisions.undoCommit(commitId);
-    if (result.applied) await timePolicy.refresh();
-    return result;
+  Future<UndoResult> undoReceipt(String receiptId) async {
+    final receipt = await receipts.byId(receiptId);
+    if (receipt == null) {
+      throw const UserFailure('这条操作的撤销记录已清理');
+    }
+    if (receipt.reverted) {
+      return UndoResult(receiptId: receiptId, message: '这次操作已经撤销过了');
+    }
+    if (receipt.isExpiredAt(clock())) {
+      throw const UserFailure('超过撤销保留时间，请到对应列表或回收站恢复');
+    }
+
+    final decoded = jsonDecode(receipt.undoPayloadJson);
+    if (decoded is! Map) {
+      throw const UserFailure('撤销记录格式无法识别');
+    }
+    final payload = {
+      for (final entry in decoded.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    };
+
+    await transactions.run((txn) async {
+      await _applyPayload(txn, payload);
+      await receipts.markReverted(receiptId, transaction: txn);
+    });
+
+    return UndoResult(receiptId: receiptId, message: '已撤销：${receipt.summary}');
+  }
+
+  Future<void> _applyPayload(
+    WriteTransaction txn,
+    Map<String, Object?> payload,
+  ) async {
+    final table = payload['table'] as String?;
+    final rowId = payload['row_id'] as String?;
+    if (table == null || rowId == null || table.isEmpty || rowId.isEmpty) {
+      throw const UserFailure('撤销记录缺少目标定位');
+    }
+    final op = payload['op'] as String?;
+    switch (op) {
+      case 'undo_create':
+        await txn.softDeleteValues(table, rowId);
+      case 'soft_delete':
+        await txn.restoreValues(table, rowId);
+      case 'restore_values':
+        final rawValues = payload['values'];
+        if (rawValues is! Map) {
+          throw const UserFailure('撤销记录缺少恢复内容');
+        }
+        final values = {
+          for (final entry in rawValues.entries)
+            if (entry.key is String) entry.key as String: entry.value,
+        };
+        await txn.updateValues(table, rowId, values);
+      default:
+        // 兼容直接平铺的 material_page 更正旧载荷。
+        if (table == 'material_page' && payload.containsKey('content')) {
+          await txn.updateValues(table, rowId, {
+            'content': payload['content'],
+            'label': payload['label'],
+          });
+        } else {
+          throw const UserFailure('不支持撤销这种操作');
+        }
+    }
   }
 }

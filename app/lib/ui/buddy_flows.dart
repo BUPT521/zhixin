@@ -132,13 +132,13 @@ Future<void> dismissMemoryCard({
 /// 用户点“撤销”：按提交撤回写入，再重读页面；两页的记忆卡片共用这一条。
 Future<void> undoMemoryCard({
   required BuildContext context,
-  required int commitId,
+  required String receiptId,
   Future<void> Function()? reload,
   required String scope,
   required void Function(String notice) showNotice,
 }) async {
   try {
-    final result = await AppScope.of(context).data.undo.undoCommit(commitId);
+    final result = await AppScope.of(context).data.undo.undoReceipt(receiptId);
     if (!context.mounted) return;
     if (reload != null) await reload();
     if (!context.mounted) return;

@@ -157,7 +157,7 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
                     forui.FAccordionItem(
                       initiallyExpanded: true,
                       title: Text(
-                        '${materialPosition(section.pageNo, isDocx: true)}'
+                        '${materialPosition(section.pageNo)}'
                         '${section.label == null ? '' : ' · ${section.label}'}',
                       ),
                       child: SelectableText(

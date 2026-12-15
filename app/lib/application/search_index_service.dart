@@ -141,7 +141,7 @@ class SearchIndexService {
   final Clock clock;
   final Duration queryTimeout;
   final Future<VectorStore> Function(EmbeddingModelSpec spec)?
-      _openStoreOverride;
+  _openStoreOverride;
   final Future<bool> Function()? cacheWrites;
   final String Function()? shareSignature;
 
@@ -204,13 +204,11 @@ class SearchIndexService {
     }
   }
 
-  Future<T> _useStore<T>(
-    int generation,
-    Future<T> Function() use,
-  ) => _storeHandle.run(() {
-    _requireCurrent(generation);
-    return use();
-  });
+  Future<T> _useStore<T>(int generation, Future<T> Function() use) =>
+      _storeHandle.run(() {
+        _requireCurrent(generation);
+        return use();
+      });
 
   Future<VectorStore> _requireStore(
     int generation,

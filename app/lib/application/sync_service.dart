@@ -12,6 +12,10 @@ import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
 
+/// 账号与服务实例共同决定本机隔离空间标识。
+String syncScopeFor(String userId, String origin) =>
+    sha256.convert(utf8.encode('$userId|$origin')).toString().substring(0, 32);
+
 class SyncSchemaMismatch implements Exception {
   const SyncSchemaMismatch({required this.server, required this.client});
 

@@ -7,13 +7,11 @@ import 'package:material_ui/material_ui.dart' hide Material;
 import 'theme.dart';
 
 import '../app_scope.dart';
+import '../application/learning_service.dart';
 import '../application/paged_result.dart';
-import '../application/prefetch_results.dart';
-import '../application/prefetch_service.dart';
 import '../application/search_service.dart';
 import '../application/search_index_service.dart';
 import '../domain/models/evidence.dart';
-import '../domain/models/conversation.dart';
 import '../domain/models/search.dart';
 import '../domain/models/study.dart';
 import '../domain/models/material.dart';
@@ -182,13 +180,8 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   Future<void> _loadScopeOptions() async {
     try {
       final scope = AppScope.of(context);
-      // 进入“记录”时已经在后台读过范围选项，直接用这一份。
-      final prewarm = scope.prefetch.peek<RecordsSearchOptionsPrewarm>(
-        PrefetchKey.recordsSearchOptions,
-      );
-      final goals = prewarm?.goals ?? await scope.study.plan.activeGoals();
-      final materials =
-          prewarm?.materials ?? await scope.library.material.list();
+      final goals = await scope.study.plan.activeGoals();
+      final materials = await scope.library.material.list();
       if (!mounted) return;
       // 结果回来时若还在推入动画里，等动画结束再填，免得滑入途中整页重建。
       await context.afterTransition();
@@ -392,12 +385,12 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   /// 出现在命中里，直接进复查会让人以为上次已经完成。因此点按之后读一次记录，
   /// 有草稿就接着作答，与记录列表“有草稿时不出现复查”的规则一致。
   Future<void> _openRedo(SearchEntry entry) async {
-    final conversationId = _conversationIdOf(entry);
+    final questionId = _questionIdOf(entry);
     final redo = widget.onOpenLearningRedo;
-    if (conversationId == null || redo == null) return;
-    final ConversationRecord? record;
+    if (questionId == null || redo == null) return;
+    final QuestionView view;
     try {
-      record = await AppScope.of(context).chat.discussion.byId(conversationId);
+      view = await AppScope.of(context).chat.learning.loadQuestion(questionId);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -414,12 +407,12 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       );
       return;
     }
-    if (!mounted || record == null) return;
-    if (record.hasDraft) {
-      await widget.onOpenLearning(conversationId);
+    if (!mounted) return;
+    if (view.openAttempt != null) {
+      await widget.onOpenLearning(questionId);
       return;
     }
-    await redo(conversationId);
+    await redo(questionId);
   }
 
   String get _scopeLabel {
@@ -738,6 +731,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   /// 与记录列表一致：右滑去作答或打开讨论，左滑清空，长按可改归属。
   Widget _recordTile(ZhixinTheme theme, SearchEntry entry) {
     final conversationId = _conversationIdOf(entry);
+    final questionId = _questionIdOf(entry);
     final question = entry.hits
         .where((hit) => hit.kind == EvidenceKind.question)
         .firstOrNull;
@@ -759,10 +753,10 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     ];
     // 整行去向与记录页一致：有题目回学习页，只有讨论内容回讨论页。
     void Function()? open;
-    if (conversationId != null) {
-      open = question != null
-          ? () => widget.onOpenLearning(conversationId)
-          : () => widget.onOpenDiscussion(conversationId);
+    if (question != null && questionId != null) {
+      open = () => widget.onOpenLearning(questionId);
+    } else if (conversationId != null) {
+      open = () => widget.onOpenDiscussion(conversationId);
     }
     final titleText = Text(title, maxLines: 2, overflow: TextOverflow.ellipsis);
     final leading = question == null
@@ -773,12 +767,12 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
       previewTitle: title,
       previewSubtitle: details.isEmpty ? null : details,
       clipRadius: BorderRadius.zero,
-      leadingSwipe: conversationId == null
+      leadingSwipe: open == null
           ? null
           : ZhixinSwipeAction(
               label: question != null ? '去作答' : '打开讨论',
               icon: leading,
-              onTriggered: open!,
+              onTriggered: open,
             ),
       trailingSwipe: conversationId == null
           ? null
@@ -789,13 +783,13 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
               onTriggered: () => _clearEntry(entry),
             ),
       contextActions: [
-        if (conversationId != null && question != null)
+        if (questionId != null && question != null)
           ZhixinContextAction(
             label: '继续作答',
             icon: FLucideIcons.notebookPen,
-            onSelected: () => widget.onOpenLearning(conversationId),
+            onSelected: () => widget.onOpenLearning(questionId),
           ),
-        if (conversationId != null &&
+        if (questionId != null &&
             question != null &&
             answers.isNotEmpty &&
             widget.onOpenLearningRedo != null)
@@ -873,6 +867,11 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
 
   static String? _conversationIdOf(SearchEntry entry) => entry.hits
       .map((hit) => hit.location.conversationId)
+      .whereType<String>()
+      .firstOrNull;
+
+  static String? _questionIdOf(SearchEntry entry) => entry.hits
+      .map((hit) => hit.location.questionId)
       .whereType<String>()
       .firstOrNull;
 

@@ -5,8 +5,6 @@
 /// 为准。
 library;
 
-import '../plugins/runtime/plugin_manifest.dart';
-
 /// 角色名。00 产品定义把产品写成“一个懂你的学习搭子”，界面不再用“AI”称呼
 /// 这个角色。
 const buddyName = '搭子';
@@ -81,31 +79,5 @@ const personaBoundaryNotice =
     '人格只影响语气、称呼、讲解风格与篇幅倾向，不改判分、引用与写入；'
     '用户本轮的说明优先于人格，人格优先于记忆里的讲解偏好。';
 
-/// 人格插件在插件页被停用时的说明。
-const personaPluginDisabled = '人格插件已在插件页停用，启用之后人格设定才会进入提示词。';
-
 /// 人格页没有启用项时的状态行。
 const personaDefaultTone = '当前未启用人格，搭子使用默认语气。';
-
-/// 插件不需要任何权限时的说法。
-const noPluginPermissions = '不需要权限';
-
-/// 插件类型的显示名。
-String pluginKindLabel(PluginKind kind) => switch (kind) {
-  PluginKind.capability => '能力插件',
-  PluginKind.persona => '人格插件',
-};
-
-/// 把清单声明的四项权限写成一句中文说明；全空时写“不需要权限”。
-String pluginPermissionSummary(PluginPermissions permissions) {
-  if (permissions.isEmpty) return noPluginPermissions;
-  return [
-    if (permissions.networkDomains.isNotEmpty)
-      '网络访问：${permissions.networkDomains.join('、')}',
-    if (permissions.readDataScopes.isNotEmpty)
-      '读取数据：${permissions.readDataScopes.join('、')}',
-    if (permissions.writeTypes.isNotEmpty)
-      '提交草稿：${permissions.writeTypes.join('、')}',
-    if (permissions.callModel) '调用模型',
-  ].join('；');
-}

@@ -47,7 +47,7 @@ class MemoryCard extends StatelessWidget {
     final source =
         (draft.source == MemorySource.user
                 ? MemorySourceKind.user
-                : MemorySourceKind.message)
+                : MemorySourceKind.conversation)
             .label;
     final valid = draft.validLabel;
     final title = pending
@@ -101,7 +101,7 @@ class MemoryCard extends StatelessWidget {
         ],
         SizedBox(height: theme.space.xs),
         Text(
-          '${draft.kind.label} · $source · $valid',
+          '${draft.isPinned ? '常驻 · ' : ''}$source · $valid',
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),
@@ -143,7 +143,7 @@ class MemoryCard extends StatelessWidget {
                 forui.FButton(
                   variant: forui.FButtonVariant.ghost,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: item.commitId == null ? null : onUndo,
+                  onPress: item.receiptId == null ? null : onUndo,
                   child: const Text('撤销'),
                 ),
             ],
@@ -173,7 +173,7 @@ class SuggestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final draft = suggestion.draft;
-    final minutes = draft.minutes;
+    final minutes = draft.estimatedMinutes;
     return DiscussionCard(
       margin: discussionCardMargin(theme),
       icon: FLucideIcons.calendarClock,
@@ -184,22 +184,15 @@ class SuggestionCard extends StatelessWidget {
           draft.title,
           style: theme.text.bodyMedium.copyWith(fontWeight: FontWeight.w600),
         ),
-        if (draft.action != null || draft.endCondition != null)
+        if (draft.note != null && draft.note!.isNotEmpty) ...[
           SizedBox(height: theme.space.xs),
-        if (draft.action != null)
           Text(
-            '要做的事：${draft.action}',
+            draft.note!,
             style: theme.text.bodySmall.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),
           ),
-        if (draft.endCondition != null)
-          Text(
-            '结束条件：${draft.endCondition}',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
+        ],
         SizedBox(height: theme.space.gap),
         Wrap(
           spacing: theme.space.sm,

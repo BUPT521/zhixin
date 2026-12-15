@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/models/question.dart';
 import '../domain/models/study.dart';
-import 'format.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
 import 'zhixin_sheet_options.dart';
@@ -9,30 +9,36 @@ import 'zhixin_sheet_options.dart';
 /// 一次目标归属筛选的选择；与安排面板共用同一种写法。
 typedef RecordsGoalFilter = GoalFilterChoice;
 
-/// 作答状态筛选项的顺序：“全部记录”之后依次是待处理、未判断、做对过与未作答。
-const recordsAnswerFilters = ['wrong', 'unjudged', 'correct', 'open'];
+const _masteryFilters = [
+  QuestionMastery.unmastered,
+  QuestionMastery.vague,
+  QuestionMastery.basic,
+  QuestionMastery.mastered,
+];
 
-/// 记录页的筛选面板：作答状态与目标归属各一组单选，选中一项就生效并收起。
-///
-/// 两个条件放在同一张面板里，用户不必先判断该去哪一枚筛选按钮；标题栏上的筛选
-/// 按钮由调用方按“是否生效”着色，面板里则用行尾对勾与淡主色底画出现在选中的
-/// 那一项。选中即关闭，与原来的筛选菜单一样，改一个条件不需要再点一次“完成”；
-/// 已经筛过时，面板标题右侧给出“清除”。
+/// 记录页的筛选面板：掌握度、知识点标签与目标归属。
 Future<void> showRecordsFilterSheet(
   BuildContext context, {
   required List<LearningGoal> goals,
-  required String? answerFilter,
+  required List<KnowledgeTag> tags,
+  required QuestionMastery? masteryFilter,
+  required String? tagIdFilter,
   required String? goalId,
   required bool unassignedOnly,
-  required ValueChanged<String?> onAnswerSelected,
+  required ValueChanged<QuestionMastery?> onMasterySelected,
+  required ValueChanged<String?> onTagSelected,
   required ValueChanged<RecordsGoalFilter> onGoalSelected,
   required VoidCallback onCleared,
 }) async {
-  final filtered = answerFilter != null || goalId != null || unassignedOnly;
+  final filtered =
+      masteryFilter != null ||
+      tagIdFilter != null ||
+      goalId != null ||
+      unassignedOnly;
   await showZhixinSheet<void>(
     context: context,
     title: '筛选学习记录',
-    subtitle: '按作答状态与目标归属筛选；讨论没有作答状态。',
+    subtitle: '按题目掌握度、知识点标签与目标归属筛选。',
     trailing: filtered
         ? ZhixinSheetClearButton(
             key: const ValueKey('records-filter-clear'),
@@ -44,30 +50,56 @@ Future<void> showRecordsFilterSheet(
       void close() => Navigator.of(sheetContext).pop();
       return ZhixinSheetList(
         children: [
-          const ZhixinSheetSection(first: true, title: '作答状态'),
+          const ZhixinSheetSection(first: true, title: '题目掌握度'),
           GroupCard(
             children: [
               ZhixinSheetOption(
-                key: const ValueKey('records-filter-answer-all'),
+                key: const ValueKey('records-filter-mastery-all'),
                 title: '全部记录',
-                selected: answerFilter == null,
+                selected: masteryFilter == null,
                 onPress: () {
                   close();
-                  onAnswerSelected(null);
+                  onMasterySelected(null);
                 },
               ),
-              for (final status in recordsAnswerFilters)
+              for (final mastery in _masteryFilters)
                 ZhixinSheetOption(
-                  key: ValueKey('records-filter-answer-$status'),
-                  title: statusLabel(status),
-                  selected: answerFilter == status,
+                  key: ValueKey('records-filter-mastery-${mastery.value}'),
+                  title: mastery.label,
+                  selected: masteryFilter == mastery,
                   onPress: () {
                     close();
-                    onAnswerSelected(status);
+                    onMasterySelected(mastery);
                   },
                 ),
             ],
           ),
+          if (tags.isNotEmpty) ...[
+            const ZhixinSheetSection(title: '知识点标签'),
+            GroupCard(
+              children: [
+                ZhixinSheetOption(
+                  key: const ValueKey('records-filter-tag-all'),
+                  title: '全部知识点',
+                  selected: tagIdFilter == null,
+                  onPress: () {
+                    close();
+                    onTagSelected(null);
+                  },
+                ),
+                for (final tag in tags)
+                  ZhixinSheetOption(
+                    key: ValueKey('records-filter-tag-${tag.id}'),
+                    title: tag.name,
+                    selected: tagIdFilter == tag.id,
+                    onPress: () {
+                      close();
+                      onTagSelected(tag.id);
+                    },
+                  ),
+              ],
+            ),
+          ],
           const ZhixinSheetSection(title: '目标归属'),
           ZhixinSheetGoalGroup(
             goals: goals,

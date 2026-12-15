@@ -41,11 +41,14 @@ Future<void> captureQuestion(
 
   final String id;
   try {
+    String? goalId;
+    if (planItemId != null) {
+      goalId = (await scope.study.plan.itemById(planItemId))?.goalId;
+    }
     id = await scope.chat.learning.capture(
-      planItemId: planItemId,
       stem: draft.stem,
-      sourceRef: draft.sourceRef,
-      contextText: draft.contextText,
+      goalId: goalId,
+      referenceSolution: draft.contextText ?? '',
       imagePaths: paths,
     );
   } catch (error, stack) {
@@ -63,8 +66,6 @@ Future<void> captureQuestion(
     showToast(context, message);
     return;
   }
-  // 已写入附件库的图片不再需要取图时的副本，仍有引用的文件由清理服务保留。
-  await discardCapturedImages(scope, paths);
   if (!context.mounted) return;
   if (imagesFailed) showToast(context, '图片没有存进去，题目文字已经保存');
   await onOpenLearning(id);

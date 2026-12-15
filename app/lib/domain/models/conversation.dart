@@ -42,6 +42,12 @@ class ConversationRecord {
 
   bool get open => endedAt == null;
   bool get deleted => deletedAt != null;
+  bool get hasMaterial => materialId != null;
+
+  /// 材料标签：优先显示材料标题，未命名时显示“已带入材料”。
+  String get materialLabel => materialTitle?.trim().isNotEmpty == true
+      ? materialTitle!.trim()
+      : '已带入材料';
 
   /// 对话在列表中展示的标题；空标题时回落到第一句或最后一句消息摘要。
   String get displayTitle {

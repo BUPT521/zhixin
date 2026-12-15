@@ -15,8 +15,7 @@ const readMaterialPageTool = 'read_material_page';
 /// 补读的材料页来自首轮检索或本轮补搜；补搜还没有返回材料页时也登记读取
 /// 工具，模型看到补搜结果后可以继续分段读取原文。
 bool canReadMaterial(BuddyContext context) =>
-    context.mode != BuddyMode.plan &&
-    (context.additionalMaterialHits.isNotEmpty || canSearchSources(context));
+    context.additionalMaterialHits.isNotEmpty || canSearchSources(context);
 
 AgentTool materialPageReader(
   Map<(String, int), MaterialHit> pages, {
@@ -113,7 +112,6 @@ class _MaterialReader {
         'material_id': materialId,
         'page_no': pageNo,
         'title': hit.materialTitle,
-        if (hit.isDocx) 'position': hit.position,
         'offset': offset,
         'end_offset': end,
         'content_id': id,

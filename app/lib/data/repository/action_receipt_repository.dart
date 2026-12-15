@@ -84,28 +84,21 @@ class ActionReceiptRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
-  Future<void> markReverted(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.markActionReceiptReverted(txn.stamp, id),
-      );
-      txn.touchTable('action_receipt');
-    },
-  );
+  Future<void> markReverted(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.markActionReceiptReverted(txn.stamp, id),
+        );
+        txn.touchTable('action_receipt');
+      });
 
   /// 清理过期与已撤销的回执；由后台维护任务周期调用。
   Future<void> prune() async {
-    await _tx.run(
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.pruneExpiredActionReceipts(txn.stamp),
-        );
-        txn.touchTable('action_receipt');
-      },
-    );
+    await _tx.run((txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.pruneExpiredActionReceipts(txn.stamp),
+      );
+      txn.touchTable('action_receipt');
+    });
   }
 }

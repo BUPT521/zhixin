@@ -5,7 +5,6 @@ import 'dart:isolate';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../../domain/rules/schema_version.dart';

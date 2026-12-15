@@ -64,27 +64,24 @@ class StudyLogRepository {
   }) async {
     if (durationSeconds <= 0) throw ArgumentError('学习时长必须大于零');
     final id = newUuidV7();
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.insertStudyLog(
-            id,
-            goalId,
-            materialId,
-            conversationId,
-            questionId,
-            mode.value,
-            formatDateTime(startedAt),
-            formatDateTime(endedAt),
-            durationSeconds,
-            note.trim(),
-            txn.stamp,
-          ),
-        );
-        await txn.enqueueOutbox('study_log', id);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.insertStudyLog(
+          id,
+          goalId,
+          materialId,
+          conversationId,
+          questionId,
+          mode.value,
+          formatDateTime(startedAt),
+          formatDateTime(endedAt),
+          durationSeconds,
+          note.trim(),
+          txn.stamp,
+        ),
+      );
+      await txn.enqueueOutbox('study_log', id);
+    });
     return id;
   }
 
@@ -122,29 +119,19 @@ class StudyLogRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
-  Future<void> delete(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteStudyLog(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('study_log', id);
-    },
-  );
+  Future<void> delete(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.softDeleteStudyLog(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('study_log', id);
+      });
 
-  Future<void> restore(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.restoreStudyLog(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('study_log', id);
-    },
-  );
+  Future<void> restore(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.restoreStudyLog(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('study_log', id);
+      });
 }

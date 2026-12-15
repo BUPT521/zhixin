@@ -42,31 +42,6 @@ class ConversationRepository {
     deletedAt: optionalDateTime(row.deletedAt),
   );
 
-  static ConversationRecord _recordOf(
-    ConversationRow row, {
-    String? materialTitle,
-    int messageCount = 0,
-    int questionCount = 0,
-    String? preview,
-    String? lastUserMessage,
-    DateTime? lastMessageAt,
-  }) => ConversationRecord(
-    id: row.id,
-    goalId: row.goalId,
-    materialId: row.materialId,
-    title: row.title,
-    endedAt: optionalDateTime(row.endedAt),
-    createdAt: optionalDateTime(row.createdAt),
-    updatedAt: optionalDateTime(row.updatedAt),
-    deletedAt: optionalDateTime(row.deletedAt),
-    materialTitle: materialTitle,
-    messageCount: messageCount,
-    questionCount: questionCount,
-    preview: preview,
-    lastUserMessage: lastUserMessage,
-    lastMessageAt: lastMessageAt,
-  );
-
   Future<ConversationRecord?> byId(
     String id, {
     WriteTransaction? transaction,
@@ -169,21 +144,18 @@ class ConversationRepository {
     WriteTransaction? transaction,
   }) async {
     final id = newUuidV7();
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.insertConversationRecord(
-            id,
-            goalId,
-            materialId,
-            title?.trim() ?? '',
-            txn.stamp,
-          ),
-        );
-        await txn.enqueueOutbox('conversation', id);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.insertConversationRecord(
+          id,
+          goalId,
+          materialId,
+          title?.trim() ?? '',
+          txn.stamp,
+        ),
+      );
+      await txn.enqueueOutbox('conversation', id);
+    });
     return id;
   }
 
@@ -191,82 +163,58 @@ class ConversationRepository {
     String id,
     String title, {
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.updateConversationTitle(title.trim(), txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.updateConversationTitle(title.trim(), txn.stamp, id),
+    );
+    await txn.enqueueOutbox('conversation', id);
+  });
 
   Future<void> setGoal(
     String id,
     String? goalId, {
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.setConversationGoal(goalId, txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.setConversationGoal(goalId, txn.stamp, id),
+    );
+    await txn.enqueueOutbox('conversation', id);
+  });
 
   Future<void> setMaterial(
     String id, {
     required String? materialId,
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.setConversationMaterial(materialId, txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.setConversationMaterial(materialId, txn.stamp, id),
+    );
+    await txn.enqueueOutbox('conversation', id);
+  });
 
-  Future<void> touch(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.recordLastMessageTime(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  Future<void> touch(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.recordLastMessageTime(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('conversation', id);
+      });
 
-  Future<void> end(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.endConversation(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  Future<void> end(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.endConversation(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('conversation', id);
+      });
 
-  Future<void> reopen(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.reopenConversation(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  Future<void> reopen(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.reopenConversation(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('conversation', id);
+      });
 
   /// 软删除一条讨论：讨论与它的消息都置删除时间，题目本身保留在题库里。
   ///
@@ -280,7 +228,8 @@ class ConversationRepository {
         (db) => db.messagesOfConversation(id).get(),
       );
       final hashes = <String>{
-        for (final row in rows) ...ChatMessage.decodeHashes(row.imageHashesJson),
+        for (final row in rows)
+          ...ChatMessage.decodeHashes(row.imageHashesJson),
       };
       final messages = await txn.executor.rawQuery(
         'SELECT id FROM message WHERE conversation_id = ? AND deleted_at IS NULL',
@@ -303,18 +252,13 @@ class ConversationRepository {
     });
   }
 
-  Future<void> restore(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.restoreConversation(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-    },
-  );
+  Future<void> restore(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.restoreConversation(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('conversation', id);
+      });
 
   /// 一条讨论的全部有效消息，按时间从旧到新。
   Future<List<ChatMessage>> messages(
@@ -484,7 +428,8 @@ class ConversationRepository {
       if (current == null) return null;
       final next = change(current.payload ?? const ChatMessagePayload());
       await txn.executor.writeGenerated(
-        (db) => db.setMessageStructuredState(next.encode(), txn.stamp, messageId),
+        (db) =>
+            db.setMessageStructuredState(next.encode(), txn.stamp, messageId),
       );
       await txn.enqueueOutbox('message', messageId);
       return current.copyWith(payload: next);
@@ -494,13 +439,10 @@ class ConversationRepository {
   Future<void> deleteMessage(
     String messageId, {
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteMessage(txn.stamp, messageId),
-      );
-      await txn.enqueueOutbox('message', messageId);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.softDeleteMessage(txn.stamp, messageId),
+    );
+    await txn.enqueueOutbox('message', messageId);
+  });
 }

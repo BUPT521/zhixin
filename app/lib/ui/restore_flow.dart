@@ -1,29 +1,36 @@
-import 'package:forui/forui.dart' as forui;
-
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-
 import '../app_scope.dart';
-import '../application/data_version_flows.dart';
+import '../domain/models/restore_inspection.dart';
 import 'failure_feedback.dart';
+import 'theme.dart';
 import 'zhixin_dialog.dart';
 
-/// 恢复确认框：本机版本恢复与数据包恢复共用同一套来源、影响与回退说明。
-///
-/// 两个入口的包内容不同，确认之前都要先通过预检；框里的回退一律指向数据版本页，
-/// 用户不必分辨这次恢复留下的是提交还是恢复点。本机版本恢复在目标提交还能折叠
-/// 出净变化时只改有差异的行，数据包与恢复点恢复是整库替换；确认之后都会改动当前
-/// 数据，按钮因此沿用危险样式。
+/// 恢复确认说明：展示备份包来源、主要内容行数与整库替换说明。
+class RestorePrompt {
+  const RestorePrompt({
+    required this.title,
+    required this.sourceLines,
+    required this.impactLines,
+    required this.rollbackLine,
+  });
+
+  final String title;
+  final List<String> sourceLines;
+  final List<String> impactLines;
+  final String rollbackLine;
+}
+
 Future<bool> showRestoreConfirmDialog(
   BuildContext context, {
   required RestorePrompt prompt,
 }) async {
   final theme = context.zhixin;
-  final confirmed = await confirmZhixin(
+  return confirmZhixin(
     context: context,
     title: prompt.title,
     content: Column(
@@ -48,89 +55,95 @@ Future<bool> showRestoreConfirmDialog(
     confirmLabel: '恢复',
     destructive: true,
   );
-  return confirmed;
 }
 
-/// 数据包恢复的界面入口：选包、确认、拒绝后的重选与进度交给页面。
-///
-/// 选包之后的预检、当前库摘要、确认说明、整库替换与结果文案都由
-/// [DataVersionFlows.restorePackage] 给出；这里只把文件选择器、两个弹框与
-/// 本机诊断记录接上。恢复前的状态由数据层保存为恢复点，恢复成功后仍保留。
-/// 包被拒时用户可以直接在主按钮上重新选择，不必退出这一页重来；预检期间与
-/// 恢复期间的进度交给 [onStatus] 就地显示，只有最终结果由调用方提示。
-/// 返回结果提示；用户取消或预检不通过时返回 null。
+/// 从 `.zhixin.zip` 数据包或云端整库备份恢复：预检、确认、覆盖当前空间与重基线。
 Future<String?> runPackageRestore(
   BuildContext context, {
   Uint8List? preset,
   String? origin,
   void Function(String message)? onStatus,
-}) {
-  final flows = AppScope.of(context).dataVersionFlows();
-  return flows.restorePackage(
-    preset: preset,
-    origin: origin,
-    host: RestoreHost(
-      isActive: () => context.mounted,
-      pickFile: () async {
-        if (!context.mounted) return null;
-        final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
-        if (picked == null) return null;
-        return RestorePackageFile(
-          name: picked.name,
-          size: await picked.length(),
-          read: picked.readAsBytes,
-        );
-      },
-      confirm: (prompt) async {
-        if (!context.mounted) return false;
-        return showRestoreConfirmDialog(context, prompt: prompt);
-      },
-      reject: (message, {required allowReselect}) async {
-        if (!context.mounted) return false;
-        return _showRejectedPackage(
-          context,
-          message,
-          allowReselect: allowReselect,
-        );
-      },
-      // 校验、恢复与预检的失败说明仍由页面写进本机诊断记录；页面已经离开时
-      // 不再读应用作用域，直接用流程给的兜底说明。
-      describeUnexpected:
-          (
-            error,
-            stack, {
-            required action,
-            required kind,
-            required kept,
-            required next,
-            required fallback,
-          }) => context.mounted
-          ? describeFailure(
-              context,
-              error,
-              stack,
-              action: action,
-              kind: kind,
-              kept: kept,
-              next: next,
-            )
-          : fallback,
-      describeReason: (reason, {required kind, required kept, required next}) =>
-          context.mounted
-          ? describeFailureReason(
-              context,
-              reason,
-              kind: kind,
-              kept: kept,
-              next: next,
-            )
-          : reason.message,
-      onStatus: onStatus,
-    ),
-  );
+}) async {
+  final scope = AppScope.of(context);
+  var candidateBytes = preset;
+  var sourceLabel = origin ?? '本地备份包';
+
+  while (true) {
+    if (candidateBytes == null) {
+      if (!context.mounted) return null;
+      final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
+      if (picked == null) return null;
+      sourceLabel = picked.name;
+      onStatus?.call('正在读取数据包…');
+      candidateBytes = await picked.readAsBytes();
+    }
+
+    onStatus?.call('正在校验数据包…');
+    final RestoreInspection inspection;
+    try {
+      inspection = await scope.data.packages.inspectPackage(candidateBytes);
+    } catch (error, stack) {
+      final allowReselect = preset == null;
+      if (!context.mounted) return null;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '校验备份包',
+        kind: 'backup_inspect',
+        kept: '本机当前学习数据未改动',
+        next: allowReselect ? '请选择有效的 .zhixin.zip 备份包' : retryNext,
+      );
+      final retry = await _showRejectedPackage(
+        context,
+        message,
+        allowReselect: allowReselect,
+      );
+      if (allowReselect && retry) {
+        candidateBytes = null;
+        continue;
+      }
+      return null;
+    }
+
+    if (!context.mounted) return null;
+    final confirmed = await showRestoreConfirmDialog(
+      context,
+      prompt: RestorePrompt(
+        title: '确认整库恢复？',
+        sourceLines: [
+          '来源：$sourceLabel',
+          '版本：v${inspection.appVersion}（Schema ${inspection.schemaVersion}）',
+          '导出时间：${inspection.exportedAt}',
+        ],
+        impactLines: [
+          '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
+          '恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。',
+        ],
+        rollbackLine: '若已登录账号，恢复完成后将自动重建云端基线。',
+      ),
+    );
+    if (!confirmed) return null;
+
+    onStatus?.call('正在恢复到本机…');
+    try {
+      await scope.data.restorePackage(inspection);
+      return '已恢复：${inspection.rowCount} 条记录，${inspection.assets.length} 个附件';
+    } catch (error, stack) {
+      if (!context.mounted) return null;
+      return describeFailure(
+        context,
+        error,
+        stack,
+        action: '恢复备份包',
+        kind: 'backup_restore',
+        kept: '已自动保留或退回原来的数据',
+        next: retryNext,
+      );
+    }
+  }
 }
 
-/// 包不能恢复时就地说明原因；还能重新选包时主按钮直接回到选择。
 Future<bool> _showRejectedPackage(
   BuildContext context,
   String message, {

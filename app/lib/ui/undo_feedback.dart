@@ -16,13 +16,13 @@ import 'zhixin_toast.dart';
 /// 关掉仍开着的更正面板。
 Future<void> undoCommitWithFeedback(
   BuildContext context,
-  int commitId, {
+  String receiptId, {
   Future<void> Function()? reload,
   VoidCallback? onUndone,
 }) async {
   final undo = AppScope.of(context).data.undo;
   try {
-    final result = await undo.undoCommit(commitId);
+    final result = await undo.undoReceipt(receiptId);
     ZhixinHaptics.light();
     onUndone?.call();
     if (context.mounted) showToast(context, result.message);

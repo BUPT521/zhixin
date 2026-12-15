@@ -340,7 +340,11 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
   }
 
   Widget _itemRow(ZhixinTheme theme, PlanItem item) {
-    final note = item.note?.trim();
+    final note = item.note.trim();
+    final hasTarget =
+        item.questionId != null ||
+        item.conversationId != null ||
+        item.materialId != null;
     final overdue =
         item.open &&
         planItemOverdue(item.dueAt, AppScope.of(context).timePolicy.now);
@@ -348,41 +352,27 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
       rowKey: ValueKey('plan-item-row-${item.id}'),
       clipRadius: BorderRadius.zero,
       previewTitle: item.title,
-      previewSubtitle: note != null && note.isNotEmpty
+      previewSubtitle: note.isNotEmpty
           ? note
-          : (item.isStudyStep
-                ? '系统学习第 ${item.seq ?? 1} 步'
-                : widget.actions.goalName(item.goalId)),
+          : widget.actions.goalName(item.goalId),
       leadingSwipe: ZhixinSwipeAction(
-        label: item.done ? '恢复待办' : (item.isStudyStep ? '完成这一步' : '完成'),
+        label: item.done ? '恢复待办' : '完成',
         icon: item.done ? FLucideIcons.rotateCcw : FLucideIcons.circleCheck,
         onTriggered: () => widget.actions.setStatus(
           item,
           item.done ? PlanItemStatus.todo : PlanItemStatus.done,
         ),
       ),
-      trailingSwipe: item.isStudyStep
-          ? ZhixinSwipeAction(
-              label: item.status == PlanItemStatus.deferred ? '恢复待办' : '暂缓',
-              icon: FLucideIcons.clock,
-              backgroundColor: theme.colors.onSurfaceVariant,
-              onTriggered: () => widget.actions.setStatus(
-                item,
-                item.status == PlanItemStatus.deferred
-                    ? PlanItemStatus.todo
-                    : PlanItemStatus.deferred,
-              ),
-            )
-          : ZhixinSwipeAction(
-              label: '删除',
-              icon: FLucideIcons.trash2,
-              destructive: true,
-              onTriggered: () => widget.actions.deleteItem(item),
-            ),
+      trailingSwipe: ZhixinSwipeAction(
+        label: '删除',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        onTriggered: () => widget.actions.deleteItem(item),
+      ),
       contextActions: [
         if (!item.done)
           ZhixinContextAction(
-            label: item.isStudyStep ? '完成这一步' : '完成事项',
+            label: '完成事项',
             icon: FLucideIcons.circleCheck,
             onSelected: () =>
                 widget.actions.setStatus(item, PlanItemStatus.done),
@@ -401,25 +391,23 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
             onSelected: () =>
                 widget.actions.setStatus(item, PlanItemStatus.deferred),
           ),
-        if (!item.isStudyStep)
-          ZhixinContextAction(
-            label: '编辑事项',
-            icon: FLucideIcons.pencil,
-            onSelected: () => widget.actions.editItem(item),
-          ),
-        if (!item.isStudyStep)
-          ZhixinContextAction(
-            label: '删除事项',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onSelected: () => widget.actions.deleteItem(item),
-          ),
+        ZhixinContextAction(
+          label: '编辑事项',
+          icon: FLucideIcons.pencil,
+          onSelected: () => widget.actions.editItem(item),
+        ),
+        ZhixinContextAction(
+          label: '删除事项',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onSelected: () => widget.actions.deleteItem(item),
+        ),
       ],
       child: GroupRow(
         leading: LeadingIcon(
           item.done
               ? FLucideIcons.circleCheck
-              : item.isStudyStep
+              : hasTarget
               ? FLucideIcons.route
               : FLucideIcons.circlePlay,
           tone: item.done || item.status == PlanItemStatus.deferred
@@ -449,22 +437,23 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                     icon: FLucideIcons.calendar,
                     tone: overdue ? TagTone.attention : TagTone.neutral,
                   ),
-                if (item.estMinutes != null)
-                  StatusTag('约 ${item.estMinutes} 分钟', tone: TagTone.muted),
+                if (item.estimatedMinutes != null)
+                  StatusTag(
+                    '约 ${item.estimatedMinutes} 分钟',
+                    tone: TagTone.muted,
+                  ),
               ],
             ),
             SizedBox(height: theme.space.xs),
             Text(
               [
-                item.isStudyStep
-                    ? '系统学习第 ${item.seq ?? 1} 步'
-                    : widget.actions.goalName(item.goalId),
-                if (item.pageLabel.isNotEmpty) item.pageLabel,
+                ?widget.actions.goalName(item.goalId),
+                if (item.pageNo != null) '第 ${item.pageNo} 页',
               ].join('，'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            if (note != null && note.isNotEmpty)
+            if (note.isNotEmpty)
               Text(
                 note,
                 maxLines: 2,
@@ -480,7 +469,7 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
           itemsBuilder: () => [
             if (!item.done)
               ZhixinMenuItem(
-                label: item.isStudyStep ? '完成这一步' : '完成事项',
+                label: '完成事项',
                 onSelected: () =>
                     widget.actions.setStatus(item, PlanItemStatus.done),
               ),
@@ -511,16 +500,14 @@ class _PlanItemsTabState extends State<PlanItemsTab> {
                 label: '取消优先',
                 onSelected: () => widget.actions.setPriority(item, 0),
               ),
-            if (!item.isStudyStep)
-              ZhixinMenuItem(
-                label: '编辑事项',
-                onSelected: () => widget.actions.editItem(item),
-              ),
-            if (!item.isStudyStep)
-              ZhixinMenuItem(
-                label: '删除事项',
-                onSelected: () => widget.actions.deleteItem(item),
-              ),
+            ZhixinMenuItem(
+              label: '编辑事项',
+              onSelected: () => widget.actions.editItem(item),
+            ),
+            ZhixinMenuItem(
+              label: '删除事项',
+              onSelected: () => widget.actions.deleteItem(item),
+            ),
           ],
         ),
       ),

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../app_scope.dart';
+import '../domain/rules/attachments.dart';
 import 'navigation.dart';
 import 'question_crop_page.dart' show shrinkCaptureImage;
 import 'theme.dart';
@@ -110,10 +111,16 @@ Future<void> discardCapturedImages(
   Iterable<String> storedNames,
 ) async {
   if (storedNames.isEmpty) return;
-  try {
-    await scope.data.versions.cleanupAttachmentPaths(storedNames.toList());
-  } catch (_) {
-    // 清理失败只多占一点空间，发送或保存的错误说明照常给出。
+  final filesDir = scope.paths.filesDir;
+  for (final name in storedNames) {
+    final path = resolveAttachment(filesDir, name);
+    if (path.isEmpty) continue;
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // 清理失败只多占一点空间，发送或保存的错误说明照常给出。
+    }
   }
 }
 

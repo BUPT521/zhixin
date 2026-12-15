@@ -67,21 +67,13 @@ class KnowledgeTagRepository {
     if (trimmed.isEmpty) throw ArgumentError('知识点标签不能为空');
     final normalized = normalizeKnowledgeTagName(trimmed);
     final id = knowledgeTagId(goalId: goalId, normalizedName: normalized);
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.upsertKnowledgeTag(
-            id,
-            goalId,
-            trimmed,
-            normalized,
-            txn.stamp,
-          ),
-        );
-        await txn.enqueueOutbox('knowledge_tag', id);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) =>
+            db.upsertKnowledgeTag(id, goalId, trimmed, normalized, txn.stamp),
+      );
+      await txn.enqueueOutbox('knowledge_tag', id);
+    });
     return id;
   }
 
@@ -92,15 +84,12 @@ class KnowledgeTagRepository {
     WriteTransaction? transaction,
   }) async {
     final id = questionTagId(questionId: questionId, tagId: tagId);
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.attachQuestionTag(id, questionId, tagId, txn.stamp),
-        );
-        await txn.enqueueOutbox('question_tag', id);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.attachQuestionTag(id, questionId, tagId, txn.stamp),
+      );
+      await txn.enqueueOutbox('question_tag', id);
+    });
   }
 
   /// 摘掉一道题上的标签；软删除同样要同步。
@@ -110,15 +99,12 @@ class KnowledgeTagRepository {
     WriteTransaction? transaction,
   }) async {
     final id = questionTagId(questionId: questionId, tagId: tagId);
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.detachQuestionTag(questionId, tagId, txn.stamp),
-        );
-        await txn.enqueueOutbox('question_tag', id);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.detachQuestionTag(questionId, tagId, txn.stamp),
+      );
+      await txn.enqueueOutbox('question_tag', id);
+    });
   }
 
   /// 一次写入一组标签名：先落标签行，再按题目关联；不传标签时清空关联。
@@ -134,63 +120,50 @@ class KnowledgeTagRepository {
       if (trimmed.isEmpty) continue;
       wanted.add(trimmed);
     }
-    await _scope(
-      transaction,
-      (txn) async {
-        final current = await txn.executor.selectGenerated(
-          (db) => db.tagsForQuestion(questionId).get(),
+    await _scope(transaction, (txn) async {
+      final current = await txn.executor.selectGenerated(
+        (db) => db.tagsForQuestion(questionId).get(),
+      );
+      final currentIds = {for (final row in current) row.id};
+      final wantedIds = <String>{};
+      for (final name in wanted) {
+        final id = knowledgeTagId(
+          goalId: goalId,
+          normalizedName: normalizeKnowledgeTagName(name),
         );
-        final currentIds = {for (final row in current) row.id};
-        final wantedIds = <String>{};
-        for (final name in wanted) {
-          final id = knowledgeTagId(
-            goalId: goalId,
-            normalizedName: normalizeKnowledgeTagName(name),
-          );
-          wantedIds.add(id);
-          await txn.executor.writeGenerated(
-            (db) => db.upsertKnowledgeTag(
-              id,
-              goalId,
-              name,
-              normalizeKnowledgeTagName(name),
-              txn.stamp,
-            ),
-          );
-          await txn.enqueueOutbox('knowledge_tag', id);
-          final linkId = questionTagId(questionId: questionId, tagId: id);
-          await txn.executor.writeGenerated(
-            (db) => db.attachQuestionTag(
-              linkId,
-              questionId,
-              id,
-              txn.stamp,
-            ),
-          );
-          await txn.enqueueOutbox('question_tag', linkId);
-        }
-        for (final id in currentIds.difference(wantedIds)) {
-          final linkId = questionTagId(questionId: questionId, tagId: id);
-          await txn.executor.writeGenerated(
-            (db) => db.detachQuestionTag(questionId, id, txn.stamp),
-          );
-          await txn.enqueueOutbox('question_tag', linkId);
-        }
-      },
-    );
+        wantedIds.add(id);
+        await txn.executor.writeGenerated(
+          (db) => db.upsertKnowledgeTag(
+            id,
+            goalId,
+            name,
+            normalizeKnowledgeTagName(name),
+            txn.stamp,
+          ),
+        );
+        await txn.enqueueOutbox('knowledge_tag', id);
+        final linkId = questionTagId(questionId: questionId, tagId: id);
+        await txn.executor.writeGenerated(
+          (db) => db.attachQuestionTag(linkId, questionId, id, txn.stamp),
+        );
+        await txn.enqueueOutbox('question_tag', linkId);
+      }
+      for (final id in currentIds.difference(wantedIds)) {
+        final linkId = questionTagId(questionId: questionId, tagId: id);
+        await txn.executor.writeGenerated(
+          (db) => db.detachQuestionTag(questionId, id, txn.stamp),
+        );
+        await txn.enqueueOutbox('question_tag', linkId);
+      }
+    });
   }
 
   /// 标签软删除；题目关联由外键级联之外的软删除单独处理。
-  Future<void> delete(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteKnowledgeTag(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('knowledge_tag', id);
-    },
-  );
+  Future<void> delete(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.softDeleteKnowledgeTag(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('knowledge_tag', id);
+      });
 }

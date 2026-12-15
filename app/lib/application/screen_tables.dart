@@ -1,84 +1,70 @@
 /// 各界面首屏订阅的数据表：写入这些表之后，对应的一屏整份重读一次（ADR-0014）。
-///
-/// 表名与 `data/db/drift/tables.dart` 的表类一致。清单集中在这里，新增界面或
-/// 调整订阅范围时只改一处，不在各个应用服务里各留一份集合（A31）。
 abstract final class ScreenTables {
-  /// 首页摘要：计划行、步骤、材料、目标、讨论、消息、作答与待办。
-  ///
-  /// 一次提交常同时改到其中几张表，整屏读法只重跑一次，回填的也一定是同一
-  /// 时刻的数据。
+  /// 首页摘要：今日待复习、进行中讨论、待办、材料、目标与今日投入时长。
   static const Set<String> home = {
-    'study_plan',
+    'question',
+    'attempt',
     'plan_item',
     'material',
     'learning_goal',
     'conversation',
     'message',
-    'attempt',
+    'study_log',
   };
 
-  /// 讨论页：记录行自身还会补出材料标题、是否有作答与是否有草稿，因此
-  /// `attempt` 与 `material` 也在其中；目标选择读 `learning_goal`。
+  /// 单流对话工作区：主题、消息、题目、作答、材料、目标、知识点与撤销回执。
   static const Set<String> conversation = {
     'conversation',
     'message',
+    'question',
     'attempt',
     'material',
     'learning_goal',
+    'question_tag',
+    'knowledge_tag',
+    'action_receipt',
   };
 
-  /// 学习页：题目视图里的出处与材料标题来自 `material`，材料改名之后也要重读；
-  /// 判断与记忆建议都挂在 `attempt` 上，接受记忆卡片时写入的 `memory` 一并
-  /// 列上，避免漏掉只写记忆的那一次提交。
+  /// 题目详情与复习视图：题干、尝试、最近消息、材料出处、知识点、记忆与回执。
   static const Set<String> question = {
+    'question',
+    'attempt',
     'conversation',
     'message',
-    'attempt',
     'material',
+    'question_tag',
+    'knowledge_tag',
     'memory',
+    'action_receipt',
   };
 
-  /// 记录页：目标、这一页记录，以及每题最近一次尝试的判断。
-  ///
-  /// 分页仍按屏幕上的“继续读取”逐页追加，订阅只负责在这几张表被写入时整屏
-  /// 重读。
+  /// 讨论与学习记录页。
   static const Set<String> records = {
     'conversation',
     'message',
+    'question',
     'attempt',
     'learning_goal',
     'material',
-    'study_session',
-  };
-
-  /// 记忆建议页：有作答的记录连同题干、最近一次作答与记忆。
-  ///
-  /// 记忆也列在这里，因为哪些来源已经处理过由记忆表判断：接受建议或撤销之后
-  /// 重读一次，页面与“已经处理过”的判断保持同一时刻。
-  static const Set<String> memoryProposal = {
-    'conversation',
-    'message',
-    'attempt',
-    'material',
-    'memory',
+    'study_log',
+    'question_tag',
+    'knowledge_tag',
   };
 
   /// 材料列表：材料行、页码与所属目标。
-  ///
-  /// 任一表被写入之后整份重读一次，材料列表与材料详情因此跟随其它入口的导入、
-  /// 更正与归属调整。
   static const Set<String> materialList = {
     'material',
     'material_page',
     'learning_goal',
   };
 
-  /// 材料详情与单页原文：材料行的时间与页码计数随页码一起变化。
+  /// 材料详情与单页原文。
   static const Set<String> materialPages = {'material', 'material_page'};
 
-  /// 记忆页：记忆条目、目标与材料标题，材料列表还读页码数量。
+  /// 记忆页：记忆条目、本机使用统计、目标与材料标题。
   static const Set<String> memoryPage = {
     'memory',
+    'memory_usage',
     'learning_goal',
     'material',
     'material_page',
@@ -86,14 +72,6 @@ abstract final class ScreenTables {
 
   /// 设置页：截止小时与拍照方式都在 `app_meta` 里。
   static const Set<String> settings = {'app_meta'};
-
-  /// 系统学习页：计划、步骤、材料与场次。
-  static const Set<String> studyPlan = {
-    'study_plan',
-    'plan_item',
-    'material',
-    'study_session',
-  };
 
   /// 安排页的目标选项。
   static const Set<String> goals = {'learning_goal'};
@@ -103,4 +81,11 @@ abstract final class ScreenTables {
 
   /// 已完成事项的分页。
   static const Set<String> planItems = {'plan_item'};
+
+  /// 学习投入与专注统计。
+  static const Set<String> studyStats = {
+    'study_log',
+    'learning_goal',
+    'app_meta',
+  };
 }

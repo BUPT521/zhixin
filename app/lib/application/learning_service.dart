@@ -1,124 +1,119 @@
+import 'dart:convert';
+
 import '../ai/ai_chat_service.dart';
-import '../ai/llm_client.dart';
+import '../ai/buddy_prompt.dart';
 import '../ai/buddy_prompts.dart';
+import '../ai/llm_client.dart';
+import '../data/asset_store.dart';
 import '../data/db/write_transactions.dart';
-import '../domain/rules/revision_actions.dart';
-import '../data/revisions/asset_store.dart';
-import '../data/revisions/revision_engine.dart';
-import '../data/revisions/revision_service.dart';
+import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
 import '../data/repository/conversation_repository.dart';
+import '../data/repository/knowledge_tag_repository.dart';
 import '../data/repository/memory_repository.dart';
-import '../data/repository/study_repository.dart';
+import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
-import '../domain/models/assessment.dart';
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
-import '../domain/models/memory.dart';
+import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/mastery_rules.dart';
 import '../domain/rules/notices.dart';
-import 'buddy_answer.dart';
-import 'buddy_actions.dart';
-import '../../domain/rules/uuid_v7.dart';
-import 'context_request.dart';
-import 'context_service.dart';
-import 'memory_scope_service.dart';
-import 'memory_view.dart';
+import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
+import 'buddy_actions.dart';
+import 'context_request.dart';
+import 'context_service.dart';
+import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
-import 'used_pages.dart';
 
-/// 一道题的当前状态：原题、尝试、一条未提交尝试，以及学习页要显示的判断与
-/// 记忆建议。
+/// 一道题的当前视图：原题（复习屏蔽态下隐去参考解法）、历史尝试、当前草稿与近期消息。
 class QuestionView {
   const QuestionView({
     required this.question,
     required this.attempts,
     this.openAttempt,
     this.recentMessages = const [],
-    this.assessments = const {},
     this.memoryItems = const [],
+    this.hideSpoilers = false,
   });
 
   final Question question;
   final List<Attempt> attempts;
   final Attempt? openAttempt;
-
-  /// 这道题最近几条讨论消息；学习页在题目下方显示刚才的对话。
   final List<ChatMessage> recentMessages;
-
-  /// 每次尝试的判断，按尝试编号分组；学习页在历次尝试里逐条显示。
-  final Map<String, List<Assessment>> assessments;
-
-  /// 当前未提交尝试上的记忆建议；已经写入的只保留仍可撤销的那几条。
   final List<MemoryItemView> memoryItems;
+
+  /// 为真时表明正处于防剧透复习状态，界面不得展示历史回答或参考解法。
+  final bool hideSpoilers;
 }
 
 class HelpResult {
   const HelpResult({
     required this.outcome,
     required this.attempt,
+    this.deliveredHintLevel,
+    this.gradeResult,
     this.skipped = const [],
   });
 
-  /// 这次讲解的正文、来源与中断情况。
   final AnswerOutcome outcome;
   final Attempt attempt;
-
-  /// 这次帮助里没有保存的记忆与原因；超长的卡片仍随帮助保留。
+  final int? deliveredHintLevel;
+  final GradeAttemptDraft? gradeResult;
   final List<MemorySkip> skipped;
 
-  /// 正文；停止或中断时是已经生成的部分。
   String get text => outcome.text;
   bool get fromModel => outcome.fromModel;
   bool get stopped => outcome.stopped;
   bool get interrupted => outcome.interrupted;
-
-  /// 这次帮助需要界面区分的情况；提示与恢复入口都按它决定。
   List<Notice> get notices => outcome.notices;
 }
 
-/// 记录页的筛选：目标归属与作答状态。
-///
-/// 与安排页的 `PlanFilter` 同一种写法：条件收成一个不可变值对象，页面只保存一份，
-/// 读取、筛选面板与空态都从它取；两个条件同时变化时也只触发一次重读。
 class RecordsFilter {
   const RecordsFilter({
     this.goalId,
     this.unassignedOnly = false,
-    this.answerStatus,
+    this.mastery,
+    this.tagId,
   });
 
-  /// 没有筛选。
   static const none = RecordsFilter();
 
-  /// 目标筛选；为空表示全部目标，[unassignedOnly] 为真时表示无归属。
   final String? goalId;
   final bool unassignedOnly;
+  final QuestionMastery? mastery;
+  final String? tagId;
 
-  /// 作答状态筛选：`wrong`、`unjudged`、`correct`、`open`；为空表示全部记录。
-  final String? answerStatus;
+  bool get isActive =>
+      goalId != null || unassignedOnly || mastery != null || tagId != null;
 
-  bool get isActive => goalId != null || unassignedOnly || answerStatus != null;
-
-  /// 换目标归属，其余条件不变。
   RecordsFilter withGoal({String? goalId, bool unassigned = false}) =>
       RecordsFilter(
         goalId: unassigned ? null : goalId,
         unassignedOnly: unassigned,
-        answerStatus: answerStatus,
+        mastery: mastery,
+        tagId: tagId,
       );
 
-  /// 换作答状态，其余条件不变。
-  RecordsFilter withAnswer(String? status) => RecordsFilter(
+  RecordsFilter withMastery(QuestionMastery? mastery) => RecordsFilter(
     goalId: goalId,
     unassignedOnly: unassignedOnly,
-    answerStatus: status,
+    mastery: mastery,
+    tagId: tagId,
+  );
+
+  RecordsFilter withTag(String? tagId) => RecordsFilter(
+    goalId: goalId,
+    unassignedOnly: unassignedOnly,
+    mastery: mastery,
+    tagId: tagId,
   );
 
   @override
@@ -126,67 +121,39 @@ class RecordsFilter {
       other is RecordsFilter &&
       other.goalId == goalId &&
       other.unassignedOnly == unassignedOnly &&
-      other.answerStatus == answerStatus;
+      other.mastery == mastery &&
+      other.tagId == tagId;
 
   @override
-  int get hashCode => Object.hash(goalId, unassignedOnly, answerStatus);
+  int get hashCode => Object.hash(goalId, unassignedOnly, mastery, tagId);
 }
 
-/// 记录页的一屏：目标、这一页记录与每题最近一次尝试的判断。
 class RecordsView {
   const RecordsView({
     required this.goals,
     required this.records,
     required this.questions,
-    required this.assessments,
+    this.tags = const [],
   });
 
   final List<LearningGoal> goals;
   final List<ConversationRecord> records;
-  final Map<String, QuestionRow> questions;
-  final Map<String, List<Assessment>> assessments;
+  final List<Question> questions;
+  final List<KnowledgeTag> tags;
 }
 
-/// 按本次最新的有判断的已提交尝试推出场次结果；没有提交或都没判断时留空。
-///
-/// 最新的答对为完成；最新的答错但本次有答对为部分完成；都有判断且都没答对
-/// 为没做成。暂不判断的作答不参与推出，也不当成答错。
-SessionOutcome? deriveSessionOutcome(Iterable<Attempt> attempts) {
-  final submitted =
-      attempts
-          .where((attempt) => attempt.submitted && attempt.isCorrect != null)
-          .toList()
-        ..sort((a, b) => b.id.compareTo(a.id));
-  if (submitted.isEmpty) return null;
-  if (submitted.first.isCorrect == true) return SessionOutcome.done;
-  return submitted.any((attempt) => attempt.isCorrect == true)
-      ? SessionOutcome.partial
-      : SessionOutcome.notDone;
-}
-
-/// 取本次最新写下的困难，作为场次摘要。
-String? deriveSessionSummary(Iterable<Attempt> attempts) {
-  final submitted = attempts.where((attempt) => attempt.submitted).toList()
-    ..sort((a, b) => b.id.compareTo(a.id));
-  for (final attempt in submitted) {
-    final text = attempt.feedback?.trim();
-    if (text != null && text.isNotEmpty) return text;
-  }
-  return null;
-}
-
-/// 题目与尝试的主流程：带入、求助、提交与结束场次。
+/// 题目、作答、分级提示、批改与间隔复习主服务（ADR-0121 / ADR-0123）。
 class LearningService {
   LearningService({
+    required this.questions,
     required this.attempts,
     required this.conversations,
-    required this.study,
+    required this.tags,
     required this.memories,
-    required this.revisions,
+    required this.receipts,
     required this.tasks,
     required this.ai,
     required this.context,
-    required this.memoryScope,
     required this.runtime,
     required this.transactions,
     AssetStore? assets,
@@ -196,77 +163,89 @@ class LearningService {
 
   final AssetStore _assets;
   final AttachmentCache _cache;
+  final QuestionRepository questions;
   final AttemptRepository attempts;
   final ConversationRepository conversations;
-  final StudyRepository study;
+  final KnowledgeTagRepository tags;
   final MemoryRepository memories;
-
-  /// 记忆建议写入后是否仍可撤销，由提交历史判断。
-  final RevisionService revisions;
+  final ActionReceiptRepository receipts;
   final TaskRepository tasks;
   final BuddyAi ai;
   final ContextService context;
-
-  /// 作答求助的记忆范围：记录归属优先，没有时沿用最近一次学习的目标。
-  final MemoryScopeService memoryScope;
   final ServiceRuntime runtime;
   final WriteTransactions transactions;
 
-  Future<QuestionView> view(String conversationId) async {
-    final (question, recordAttempts, recent) = await (
-      conversations.question(conversationId),
-      attempts.attemptsFor(conversationId),
-      conversations.recent(conversationId, limit: _recentMessageCount),
-    ).wait;
-    if (question == null) throw UserFailure('未找到这道题');
+  static const int _recentMessageCount = 10;
+
+  Future<QuestionView> loadQuestion(
+    String questionId, {
+    bool reviewMode = false,
+    bool revealHistory = false,
+  }) async {
+    final loaded = await questions.load(questionId);
+    if (loaded == null) throw const UserFailure('未找到这道题');
+    final recordAttempts = await attempts.forQuestion(questionId);
     final open = recordAttempts.where((attempt) => attempt.isOpen).firstOrNull;
+    final hideSpoilers =
+        reviewMode && !revealHistory && (open == null || !open.submitted);
+
+    if (hideSpoilers) {
+      return QuestionView(
+        question: loaded.copyWith(referenceSolution: ''),
+        attempts: const [],
+        openAttempt: open,
+        recentMessages: const [],
+        memoryItems: const [],
+        hideSpoilers: true,
+      );
+    }
+
+    final recent = await conversations.messagesForQuestion(questionId);
+    final visibleRecent = recent.length <= _recentMessageCount
+        ? recent
+        : recent.sublist(recent.length - _recentMessageCount);
+    final memoryItems = await _memoryItemsFromMessages(visibleRecent);
     return QuestionView(
-      question: question,
+      question: loaded,
       attempts: recordAttempts,
       openAttempt: open,
-      recentMessages: recent,
-    );
-  }
-
-  /// 学习页在题目下方显示的消息条数。
-  static const int _recentMessageCount = 6;
-
-  /// 跟随写入更新的学习页一屏：原题、历次尝试、最近消息、判断与记忆建议。
-  Stream<QuestionView> watchQuestion(String conversationId) => runtime.watch(
-    tables: ScreenTables.question,
-    read: () => loadQuestion(conversationId),
-  );
-
-  /// 读一次学习页一屏：题目、尝试与最近消息取 [view]，再补判断与记忆建议。
-  Future<QuestionView> loadQuestion(String conversationId) async {
-    final data = await view(conversationId);
-    final open = data.openAttempt;
-    final (assessments, memoryItems) = await (
-      assessmentsFor(data.attempts),
-      open == null
-          ? Future<List<MemoryItemView>>.value(const <MemoryItemView>[])
-          : memoryItemsFor(open),
-    ).wait;
-    return QuestionView(
-      question: data.question,
-      attempts: data.attempts,
-      openAttempt: open,
-      recentMessages: data.recentMessages,
-      assessments: assessments,
+      recentMessages: visibleRecent,
       memoryItems: memoryItems,
+      hideSpoilers: false,
     );
   }
 
-  /// 有作答的记录，附带每条最近一次作答；记录页与记忆建议页共用这一份读取。
-  Future<List<QuestionRow>> questionRows({
-    int? limit,
-    Iterable<String>? conversationIds,
-  }) => conversations.questionRows(
-    limit: limit,
-    conversationIds: conversationIds,
+  Stream<QuestionView> watchQuestion(
+    String questionId, {
+    bool reviewMode = false,
+    bool revealHistory = false,
+  }) => runtime.watch(
+    tables: ScreenTables.question,
+    read: () => loadQuestion(
+      questionId,
+      reviewMode: reviewMode,
+      revealHistory: revealHistory,
+    ),
   );
 
-  /// 跟随写入更新的记录一屏；筛选与分页条件都进读取闭包。
+  Future<List<Question>> dueQuestions() => questions.due(runtime.policy.now);
+
+  Future<int> dueQuestionCount() => questions.dueCount(runtime.policy.now);
+
+  Future<List<Question>> listQuestions({
+    String? goalId,
+    String? materialId,
+    QuestionMastery? mastery,
+    String? tagId,
+    int? limit,
+  }) => questions.list(
+    goalId: goalId,
+    materialId: materialId,
+    mastery: mastery,
+    tagId: tagId,
+    limit: limit,
+  );
+
   Stream<RecordsView> watchRecords({
     RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
@@ -275,245 +254,183 @@ class LearningService {
     read: () => recordsView(filter: filter, limit: limit),
   );
 
-  /// 读一屏记录：目标列表与这一页记录同时发出，再补每题的判断。
-  ///
-  /// [after] 是上一页最后一条记录的 `(updated_at, id)`，按游标继续读，写入与
-  /// 翻页并发时不会跳行。
   Future<RecordsView> recordsView({
     RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
     ({String updatedAt, String id})? after,
   }) async {
-    final (goals, records) = await (
+    final goalFilter = filter.unassignedOnly ? null : filter.goalId;
+    final (goals, rawRecords, rawQuestions, availableTags) = await (
       tasks.goals(),
-      conversations.list(
-        goalId: filter.unassignedOnly ? null : filter.goalId,
-        unassignedOnly: filter.unassignedOnly,
-        answerStatus: filter.answerStatus,
+      conversations.list(goalId: goalFilter, limit: limit, after: after),
+      questions.list(
+        goalId: goalFilter,
+        mastery: filter.mastery,
+        tagId: filter.tagId,
         limit: limit,
-        after: after,
       ),
+      tags.list(goalId: goalFilter),
     ).wait;
-    final questions = records.isEmpty
-        ? const <QuestionRow>[]
-        : await questionRows(
-            conversationIds: records.map((record) => record.id),
-          );
-    final lastAttempts = [
-      for (final row in questions)
-        if (row.lastAttempt != null) row.lastAttempt!,
-    ];
-    final assessments = lastAttempts.isEmpty
-        ? const <String, List<Assessment>>{}
-        : await assessmentsFor(lastAttempts);
+
+    final filteredRecords = filter.unassignedOnly
+        ? rawRecords.where((r) => r.goalId == null).toList(growable: false)
+        : rawRecords;
+    final filteredQuestions = filter.unassignedOnly
+        ? rawQuestions.where((q) => q.goalId == null).toList(growable: false)
+        : rawQuestions;
+
     return RecordsView(
       goals: goals,
-      records: records,
-      questions: {for (final row in questions) row.question.id: row},
-      assessments: assessments,
+      records: filteredRecords,
+      questions: filteredQuestions,
+      tags: availableTags,
     );
   }
 
-  Future<WriteResult> linkRecord(String itemId, String conversationId) {
-    return transactions.run((txn) async {
-      final item = await tasks.byId(itemId, transaction: txn);
-      if (item == null || !item.canLinkRecord) {
-        throw UserFailure('事项已变更，请重新选择事项');
-      }
-      if (await conversations.byId(conversationId, transaction: txn) == null) {
-        throw UserFailure('学习记录已删除，请重新选择记录');
-      }
-      await tasks.bindConversation(itemId, conversationId, transaction: txn);
-      return txn.result();
-    }, label: '关联学习记录');
-  }
-
+  /// 录入一道独立题目，并自动建立初始草稿作答。
   Future<String> capture({
     required String stem,
-    String? sourceRef,
-    String? contextText,
+    String? goalId,
+    String? conversationId,
+    String? materialId,
+    int? pageNo,
+    String referenceSolution = '',
+    List<String> tagNames = const [],
     List<String> imagePaths = const [],
-    String? planItemId,
   }) async {
     final images = imagePaths
         .where((path) => path.trim().isNotEmpty)
         .toList(growable: false);
     final text = stem.trim();
-    if (text.isEmpty && images.isEmpty) throw UserFailure('题目不能为空');
+    if (text.isEmpty && images.isEmpty) throw const UserFailure('题目不能为空');
     final requestEpoch = runtime.dataEpoch;
     final ingested = await _cache.ingest(images);
-    // 记录、原题消息、场次与草稿属于同一次“带入题目”，整组写入或整组回滚；
-    // 同时到达的两次带入只会留下一条未提交草稿。
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
-      final item = planItemId == null
-          ? null
-          : await tasks.byId(planItemId, transaction: txn);
-      if (planItemId != null && (item == null || !item.canLinkRecord)) {
-        throw UserFailure('事项已变更，请重新打开事项查看');
-      }
-      final conversationId = await conversations.create(
-        goalId: item?.goalId,
-        sourceRef: sourceRef,
-        contextText: contextText,
-        transaction: txn,
-      );
-      if (item != null) {
-        await tasks.bindConversation(item.id, conversationId, transaction: txn);
-      }
       for (final image in ingested.pending) {
         await _assets.putBytes(txn.executor, image.hash, image.bytes);
       }
-      await conversations.append(
-        conversationId,
-        role: MessageRole.user,
-        content: text,
-        imagePaths: ingested.refs,
-        transaction: txn,
-      );
-      final message = await conversations.lastUserMessage(conversationId);
-      if (message == null) throw UserFailure('题目消息没有写入');
-      final session = await _ensureSession(
+      final questionId = await questions.create(
+        goalId: goalId,
         conversationId: conversationId,
-        planItemId: planItemId,
+        materialId: materialId,
+        pageNo: pageNo,
+        stem: text,
+        imageHashes: ingested.refs,
+        referenceSolution: referenceSolution,
         transaction: txn,
       );
-      await attempts.ensureOpenAttempt(
-        conversationId,
-        questionMessageId: message.id,
-        sessionId: session.id,
-        transaction: txn,
-      );
-      return conversationId;
-    }, label: '带入题目');
+      if (tagNames.isNotEmpty) {
+        await questions.setTags(
+          questionId,
+          tagNames,
+          goalId: goalId,
+          transaction: txn,
+        );
+      }
+      await attempts.ensureOpen(questionId, transaction: txn);
+      return questionId;
+    });
   }
 
-  /// 从一条已有讨论开始作答：题干与图片就是那时最后一条用户消息，
-  /// 作答直接挂在这条记录上，不再复制题目或帮助。
-  Future<String> startAnswering({
-    required String conversationId,
-    String? planItemId,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    final record = await conversations.byId(conversationId);
-    if (record == null) throw UserFailure('未找到这条讨论');
-    final message = await conversations.lastUserMessage(conversationId);
-    final question = await conversations.question(conversationId);
-    if (question == null ||
-        (question.stem.trim().isEmpty && question.imagePaths.isEmpty)) {
-      throw UserFailure('这条讨论还没有可以作答的题目内容');
-    }
-    await transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      final session = await _ensureSession(
-        conversationId: conversationId,
-        planItemId: planItemId,
-        goalId: record.goalId,
-        transaction: txn,
-      );
-      await attempts.ensureOpenAttempt(
-        conversationId,
-        questionMessageId: message?.id,
-        sessionId: session.id,
-        transaction: txn,
-      );
-    }, label: '开始作答');
-    return conversationId;
-  }
-
-  Future<HelpResult> help({
-    required String questionId,
-    required BuddyMode mode,
-    Set<String> broughtIdentities = const {},
-    void Function(String text)? onText,
-    LlmCancelToken? cancelToken,
-    String? planItemId,
+  Future<Attempt> openAttempt(
+    String questionId, {
     bool independentRedo = false,
   }) async {
     final requestEpoch = runtime.dataEpoch;
-    final question = await conversations.question(questionId);
-    if (question == null) throw UserFailure('未找到这道题');
-    final conversation = await conversations.byId(questionId);
-    final resolved = await memoryScope.resolve(
-      questionId,
-      record: conversation,
-    );
-    final goalId = resolved.goalId;
+    final previous = independentRedo
+        ? await attempts.latestSubmitted(questionId)
+        : null;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, requestEpoch);
+      return attempts.ensureOpen(
+        questionId,
+        redoOfAttemptId: previous?.id,
+        transaction: txn,
+      );
+    });
+  }
+
+  Future<void> saveDraft({
+    required String attemptId,
+    required String draftText,
+    String solutionNote = '',
+  }) async {
+    final requestEpoch = runtime.dataEpoch;
+    await transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, requestEpoch);
+      final before = await attempts.byId(attemptId, transaction: txn);
+      if (before == null) throw const UserFailure('未找到这次作答');
+      if (before.submitted) {
+        throw const UserFailure('这次作答已经提交，草稿不能再修改');
+      }
+      await attempts.saveDraft(
+        attemptId,
+        draftText: draftText,
+        solutionNote: solutionNote,
+        transaction: txn,
+      );
+    });
+  }
+
+  /// 对一道题发起分级提示（L1–L5）、分步讲解、过程检查或正式批改（ADR-0123）。
+  ///
+  /// 只有当分级提示实际向界面交付非空有效正文后，才推进 `attempt.maxHintLevel` 与
+  /// `question.hintLevel`；断网、取消或空返回均不推进等级。
+  Future<HelpResult> help({
+    required String questionId,
+    required BuddyMode mode,
+    int? hintLevel,
+    bool reviewMode = false,
+    bool revealHistoryInReview = false,
+    String draftInput = '',
+    Set<String> broughtIdentities = const {},
+    void Function(String text)? onText,
+    LlmCancelToken? cancelToken,
+  }) async {
+    final requestEpoch = runtime.dataEpoch;
+    final loaded = await questions.load(questionId);
+    if (loaded == null) throw const UserFailure('未找到这道题');
+
     final storedAttempt = await transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
-      final session = await _ensureSession(
-        conversationId: questionId,
-        planItemId: planItemId,
-        goalId: goalId,
-        transaction: txn,
-      );
-      return attempts.ensureOpenAttempt(
-        questionId,
-        sessionId: session.id,
-        transaction: txn,
-      );
-    }, label: '准备这次求助');
-    // 讨论里已经给过的回答直接作为这次求助的帮助带入，不复制进作答记录；
-    // 用户选择先不看上次独立重做时，讨论回答与以前的困难都不进入这次上下文。
-    final helps = <HelpEntry>[...storedAttempt.helps];
-    final known = {for (final help in helps) help.content};
-    if (!independentRedo) {
-      final messages = await conversations.recent(questionId, limit: null);
-      for (final message in messages) {
-        if (message.role != MessageRole.assistant) continue;
-        final text = message.content.trim();
-        if (text.isEmpty || !known.add(text)) continue;
-        helps.add(
-          HelpEntry(
-            kind: 'discuss',
-            content: text,
-            at: message.createdAt ?? runtime.policy.now,
-          ),
-        );
-      }
-    }
-    final attempt = helps.length == storedAttempt.helps.length
-        ? storedAttempt
-        : Attempt(
-            id: storedAttempt.id,
-            conversationId: storedAttempt.conversationId,
-            sessionId: storedAttempt.sessionId,
-            redoOfAttemptId: storedAttempt.redoOfAttemptId,
-            userAnswer: storedAttempt.userAnswer,
-            solution: storedAttempt.solution,
-            isCorrect: storedAttempt.isCorrect,
-            independent: storedAttempt.independent,
-            helps: helps,
-            feedback: storedAttempt.feedback,
-            delayed: storedAttempt.delayed,
-            submittedAt: storedAttempt.submittedAt,
-            createdAt: storedAttempt.createdAt,
-          );
+      return attempts.ensureOpen(questionId, transaction: txn);
+    });
+    final effectiveDraft = draftInput.trim().isNotEmpty
+        ? draftInput.trim()
+        : storedAttempt.draftText;
+    final activeAttempt = storedAttempt.copyWith(draftText: effectiveDraft);
+
+    final nextLevel = mode == BuddyMode.hint
+        ? (hintLevel ??
+                  (storedAttempt.maxHintLevel < maxHintLevelLimit
+                      ? storedAttempt.maxHintLevel + 1
+                      : maxHintLevelLimit))
+              .clamp(1, maxHintLevelLimit)
+        : null;
+
     final facts = await context.load(
       ContextRequest(
-        question: question,
-        attempt: attempt,
-        assessmentRecords: _assessmentsOf(storedAttempt),
+        question: loaded,
+        attempt: activeAttempt,
         mode: mode,
-        goalId: goalId,
-        materialId: conversation?.materialId,
-        pageNo: conversation?.pageNo,
-        conversationId: questionId,
-        query: question.stem,
+        hintLevel: nextLevel,
+        reviewMode: reviewMode,
+        revealHistoryInReview: revealHistoryInReview,
+        goalId: loaded.goalId,
+        materialId: loaded.materialId,
+        pageNo: loaded.pageNo,
+        conversationId: loaded.conversationId,
+        query: loaded.displayStem,
         broughtIdentities: broughtIdentities,
-        // 上一次求助读到的材料页按当前位置接续：重试这次求助不必重新补搜。
-        reusedPageKeys: reusedPageKeysOf(
-          storedAttempt.helps.isEmpty
-              ? const <ChatUsedPage>[]
-              : storedAttempt.helps.last.usedPages,
-        ),
-        includeEarlier: !independentRedo,
       ),
     );
-    final prompt = modePrompt(mode);
 
-    // 调用模型、核对代次与收尾状态都在共用的回答流水线里；这里只管求助特有的
-    // 帮助落库。
+    final prompt = modePrompt(
+      mode,
+      hintLevel: nextLevel,
+      reviewMode: facts.hideSpoilers,
+    );
     final run = await runAnswer(
       ai: ai,
       filesDir: () => runtime.filesDir,
@@ -522,544 +439,282 @@ class LearningService {
       context: facts,
       history: const [],
       prompt: prompt,
-      text: question.stem,
-      imagePaths: question.imagePaths,
+      text: prompt,
+      imagePaths: loaded.imageHashes,
       onPartial: onText,
       cancelToken: cancelToken,
     );
+
     var outcome = run.outcome;
-    // 没有正文就停下时不记一条空的帮助；提示条已经说明已停止。
     if (outcome.stopped && !outcome.fromModel) {
       outcome = outcome.copyWith(text: '');
     }
 
+    int? deliveredHintLevel;
+    final gradeResult = run.usable ? run.answer?.gradeResult : null;
     final skipped = <MemorySkip>[];
-    // 模型失败时没有正文，也要留下这次帮助的收尾状态：重新打开学习页时按它
-    // 恢复失败说明与重试入口；界面对空正文不画帮助卡，只显示下方那条说明。
-    if (outcome.text.trim().isNotEmpty || outcome.modelFailed) {
-      // 记住的意思要用户点“记下”才落库；建议随帮助保存，离开页面再回来仍在。
-      // 卡片统一按写入长度标记超长：卡片照常保留，确认入口给出“未保存”。
-      final cards = memoryCards(
-        run.usable ? run.answer!.memories : const <MemoryDraft>[],
-      );
-      final suggestions = cards.cards;
-      skipped.addAll(cards.skipped);
+    final cards = memoryCards(
+      run.usable ? run.answer!.memories : const <MemoryDraft>[],
+    );
+    skipped.addAll(cards.skipped);
+
+    final deliveredText = outcome.text.trim();
+    final effectiveDelivery =
+        !outcome.modelFailed && outcome.fromModel && deliveredText.isNotEmpty;
+
+    if (effectiveDelivery || outcome.modelFailed) {
       await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
-        await attempts.appendHelp(
-          storedAttempt.id,
-          HelpEntry(
-            kind: mode.value,
+        if (mode == BuddyMode.hint && nextLevel != null && effectiveDelivery) {
+          final updatedHint = advanceDeliveredHintLevel(
+            currentMaxHintLevel: storedAttempt.maxHintLevel,
+            deliveredLevel: nextLevel,
+            deliveredContent: deliveredText,
+          );
+          if (updatedHint > storedAttempt.maxHintLevel) {
+            deliveredHintLevel = updatedHint;
+            await attempts.raiseHintLevel(
+              storedAttempt.id,
+              updatedHint,
+              transaction: txn,
+            );
+          }
+          if (updatedHint > loaded.hintLevel) {
+            await questions.raiseHintLevel(
+              questionId,
+              updatedHint,
+              transaction: txn,
+            );
+          }
+        }
+        if (mode == BuddyMode.grade && gradeResult != null) {
+          await attempts.setModelAssessment(
+            storedAttempt.id,
+            result: gradeResult.modelResult,
+            modelBasis: gradeResult.modelBasis,
+            feedback: gradeResult.feedback,
+            isCorrect: switch (gradeResult.modelResult) {
+              AttemptModelResult.correct => true,
+              AttemptModelResult.wrong => false,
+              AttemptModelResult.partial ||
+              AttemptModelResult.uncertain ||
+              AttemptModelResult.unknown => null,
+            },
+            transaction: txn,
+          );
+        }
+        final convId = loaded.conversationId;
+        if (convId != null) {
+          await conversations.append(
+            convId,
+            role: MessageRole.assistant,
+            questionId: questionId,
+            attemptId: storedAttempt.id,
+            helpKind: switch (mode) {
+              BuddyMode.hint => MessageHelpKind.hint,
+              BuddyMode.explain => MessageHelpKind.explain,
+              BuddyMode.check => MessageHelpKind.check,
+              BuddyMode.grade => MessageHelpKind.grade,
+              BuddyMode.chat => null,
+            },
             content: outcome.text,
-            at: runtime.policy.now,
-            memories: suggestions,
-            fromModel: outcome.fromModel,
-            notices: outcome.notices,
-            failureName: run.run.failure?.name,
-            quotaReason: run.run.quotaReason?.name,
-            usedPages: run.usedPages,
-          ),
-          transaction: txn,
-        );
-      }, label: '保存讲解');
+            payload: ChatMessagePayload(
+              helpKind: mode.value,
+              hintLevel: deliveredHintLevel,
+              fromModel: outcome.fromModel,
+              stopped: outcome.stopped,
+              interrupted: outcome.interrupted,
+              modelFailed: outcome.modelFailed,
+              failureName: outcome.modelFailed ? outcome.failure?.name : null,
+              quotaReason: outcome.modelFailed
+                  ? outcome.quotaReason?.name
+                  : null,
+              notices: outcome.notices,
+              memoryItems: cards.cards,
+              usedPages: run.usedPages,
+            ),
+            transaction: txn,
+          );
+        }
+      });
     }
-    final updated = await attempts.attemptById(attempt.id);
+
+    final refreshed = await attempts.byId(storedAttempt.id);
     return HelpResult(
       outcome: outcome,
-      attempt: updated ?? attempt,
+      attempt: refreshed ?? storedAttempt,
+      deliveredHintLevel: deliveredHintLevel,
+      gradeResult: gradeResult,
       skipped: skipped,
     );
   }
 
-  /// 一条未提交尝试上的记忆建议：已写入的只保留仍可撤销的那几条。
-  Future<List<MemoryItemView>> memoryItemsFor(Attempt attempt) async {
-    final stored = <({int helpIndex, MemoryDraft item})>[];
-    for (var index = 0; index < attempt.helps.length; index++) {
-      for (final item in attempt.helps[index].memories) {
-        if (item.status == MemoryCardStatus.dismissed) continue;
-        stored.add((helpIndex: index, item: item));
-      }
-    }
-    if (stored.isEmpty) return const [];
-    final commitIds = <int>{
-      for (final entry in stored)
-        if (entry.item.status == MemoryCardStatus.accepted &&
-            entry.item.commitId != null)
-          entry.item.commitId!,
-    };
-    final active = commitIds.isEmpty
-        ? const <int>{}
-        : await revisions.activeCommits(commitIds);
-    return [
-      for (final entry in stored)
-        if (entry.item.status != MemoryCardStatus.accepted ||
-            (entry.item.commitId != null &&
-                active.contains(entry.item.commitId)))
-          MemoryItemView.help(helpIndex: entry.helpIndex, draft: entry.item),
-    ];
-  }
-
-  /// 用户点“记下”后才写入帮助里的记忆建议；重复或过长时不写，卡片随之收起。
-  Future<AcceptedMemory> acceptMemory({
-    required String attemptId,
-    required int helpIndex,
-    required String itemId,
-    String? uid,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    final attempt = await attempts.attemptById(attemptId);
-    if (attempt == null) throw UserFailure('未找到这次作答');
-    final item = _helpMemory(attempt, helpIndex, itemId);
-    if (item == null) throw UserFailure('未找到这条记忆');
-    if (item.status == MemoryCardStatus.accepted) {
-      // 同一张卡连点两次：上一次已经写入，按重试返回，不再形成提交。
-      return const AcceptedMemory(applied: true, notice: '这条记忆已经处理。');
-    }
-    if (item.status != MemoryCardStatus.pending) {
-      throw UserFailure('这条记忆已经处理');
-    }
-    final scope = (await memoryScope.resolve(attempt.conversationId)).scope;
-    try {
-      return await transactions.run(
-        (txn) async {
-          ensureAnswerEpoch(runtime, requestEpoch);
-          return confirmMemoryDraft(
-            transaction: txn,
-            transactions: transactions,
-            memories: memories,
-            draft: item,
-            sourceKind: MemorySourceKind.attempt,
-            sourceId: attemptId,
-            scope: scope,
-            clock: runtime.policy.clock,
-            recordStatus: (status, commitId) => _setHelpMemoryStatus(
-              attemptId,
-              helpIndex,
-              itemId,
-              status: status,
-              commitId: commitId,
-              transaction: txn,
-            ),
-          );
-        },
-        label: confirmAttemptMemoryAction,
-        uid: uid ?? newUuidV7(),
-      );
-    } on RevisionDuplicateRequest {
-      // 同一次确认已经写入；重试按库里的状态返回，不再重复写记忆。
-      final refreshed = await attempts.attemptById(attemptId);
-      final current = refreshed == null
-          ? null
-          : _helpMemory(refreshed, helpIndex, itemId);
-      return AcceptedMemory(
-        applied: current?.status == MemoryCardStatus.accepted,
-        notice: '这条记忆已经处理。',
-      );
-    }
-  }
-
-  /// 用户点“不记”后收起建议；没有写入记忆，不需要撤销。
-  Future<void> dismissMemory({
-    required String attemptId,
-    required int helpIndex,
-    required String itemId,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    final attempt = await attempts.attemptById(attemptId);
-    if (attempt == null) throw UserFailure('未找到这次作答');
-    final item = _helpMemory(attempt, helpIndex, itemId);
-    if (item == null) throw UserFailure('未找到这条记忆');
-    if (item.status != MemoryCardStatus.pending) {
-      throw UserFailure('这条记忆已经处理');
-    }
-    await transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      await _setHelpMemoryStatus(
-        attemptId,
-        helpIndex,
-        itemId,
-        status: MemoryCardStatus.dismissed,
-        transaction: txn,
-      );
-    }, label: '收起作答记忆');
-  }
-
-  static MemoryDraft? _helpMemory(
-    Attempt attempt,
-    int helpIndex,
-    String itemId,
-  ) {
-    if (helpIndex < 0 || helpIndex >= attempt.helps.length) return null;
-    for (final item in attempt.helps[helpIndex].memories) {
-      if (item.id == itemId) return item;
-    }
-    return null;
-  }
-
-  Future<void> _setHelpMemoryStatus(
-    String attemptId,
-    int helpIndex,
-    String itemId, {
-    required MemoryCardStatus status,
-    int? commitId,
-    WriteTransaction? transaction,
-  }) async {
-    await attempts.updateHelp(
-      attemptId,
-      helpIndex,
-      (help) => help.withMemories([
-        for (final memory in help.memories)
-          if (memory.id == itemId)
-            memory.copyWith(
-              status: status,
-              commitId: commitId,
-              clearCommitId: commitId == null,
-            )
-          else
-            memory,
-      ]),
-      transaction: transaction,
-    );
-  }
-
-  /// 提交一次作答；对错与独立性都可以留空，表示暂不判断或未说明。
-  ///
-  /// 自评不再单独写一条判断，作答记录里的帮助次数、独立与延迟情况已经足够
-  /// 推出结果；用户填写的核对依据单独保存，只表示用户提供了一个依据。
+  /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0123）。
   Future<WriteResult> submit({
     required String attemptId,
-    required String answer,
-    String? solution,
+    required String answerText,
+    String solutionNote = '',
     required bool? isCorrect,
-    required bool? independent,
-    bool delayed = false,
-    String? feedback,
-    String? checkable,
-    String? uid,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    return transactions.run(
-      (txn) async {
-        ensureAnswerEpoch(runtime, requestEpoch);
-        final before = await attempts.attemptById(attemptId, transaction: txn);
-        if (before == null) throw UserFailure('未找到这次作答');
-        if (before.submitted) {
-          throw UserFailure('这次作答已经提交，请新建一次作答');
-        }
-        await attempts.setUserBasis(attemptId, checkable, transaction: txn);
-        final changed = await attempts.submit(
-          attemptId,
-          answer: answer,
-          solution: solution,
-          isCorrect: isCorrect,
-          independent: independent,
-          delayed: delayed,
-          feedback: feedback,
-          transaction: txn,
-        );
-        if (changed != 1) throw UserFailure('这次作答已提交，请新建一次作答');
-        return txn.result();
-      },
-      label: '提交作答',
-      uid: uid,
-      onDuplicate: (commit) => WriteResult.committed(commit.id),
-    );
-  }
-
-  Future<Map<String, List<Assessment>>> assessmentsFor(
-    List<Attempt> attempts,
-  ) async => {
-    for (final attempt in attempts)
-      if (_assessmentsOf(attempt).isNotEmpty)
-        attempt.id: _assessmentsOf(attempt),
-  };
-
-  /// 判断挂在作答上：一次作答最多一条当前模型判断与一份用户依据。
-  static List<Assessment> _assessmentsOf(Attempt attempt) => [
-    if (attempt.modelResult != null)
-      Assessment(
-        id: '${attempt.id}:model',
-        attemptId: attempt.id,
-        kind: AssessmentKind.model,
-        result: attempt.modelResult!,
-        basis: attempt.modelBasis,
-      ),
-    if (attempt.userBasis != null)
-      Assessment(
-        id: '${attempt.id}:user',
-        attemptId: attempt.id,
-        kind: AssessmentKind.user,
-        result: attempt.userBasis!,
-      ),
-  ];
-
-  /// 让模型检查这次作答的依据；判断只保存来源、结论与依据，不标记是否核对。
-  ///
-  /// 走统一的回答流水线：配置读取、图片准备、失败归类与诊断记录都在
-  /// [askBuddyModel] 里完成，这里只把结果换成用户能照做的说明并保存判断。
-  Future<Assessment> assessWithModel({
-    required String questionId,
-    required String attemptId,
-    Set<String> broughtIdentities = const {},
-    String? uid,
-    LlmCancelToken? cancelToken,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    final question = await conversations.question(questionId);
-    if (question == null) throw UserFailure('未找到这道题');
-    final conversation = await conversations.byId(questionId);
-    final attempt = await attempts.attemptById(attemptId);
-    if (attempt == null) throw UserFailure('未找到这次作答');
-    if (attempt.conversationId != questionId) {
-      throw UserFailure('这次作答不属于当前题目');
-    }
-    final goalId = conversation?.goalId;
-    final facts = await context.load(
-      ContextRequest(
-        question: question,
-        attempt: attempt,
-        assessmentRecords: _assessmentsOf(attempt),
-        mode: BuddyMode.check,
-        goalId: goalId,
-        materialId: conversation?.materialId,
-        pageNo: conversation?.pageNo,
-        conversationId: questionId,
-        query: question.stem,
-        broughtIdentities: broughtIdentities,
-      ),
-    );
-    const text =
-        '检查这次作答的依据：先逐项复述作答记录里的自评、独立性、'
-        '延迟情况、应用内帮助、应用外帮助与用户提供的核对依据，再判断证据是否支持；'
-        '没有实际证据的部分必须标为待核实，不得补造。';
-    final run = await askBuddyModel(
-      ai: ai,
-      filesDir: () => runtime.filesDir,
-      context: facts,
-      history: const [],
-      prompt: text,
-      text: text,
-      imagePaths: question.imagePaths,
-      cancelToken: cancelToken,
-      recordFailure: runtime.recordFailure,
-      // 题干为空时题目内容只有图片：一张图都发不出去就没有可检查的作答依据。
-      requiresImages: question.stem.trim().isEmpty,
-    );
-    // 等待模型期间可能发生了整库恢复或版本恢复；迟到的判断不再写回新数据。
-    ensureAnswerEpoch(runtime, requestEpoch);
-    if (run.cancelled) throw UserFailure('已停止生成，这次没有保存模型判断。');
-    if (run.notSent) {
-      throw UserFailure(
-        run.omittedImages.isEmpty
-            ? '没有可发送的题目图片，无法进行模型判断。'
-            : '题目图片都没有发送'
-                  '（${run.omittedImages.map((reason) => reason.label).join('、')}），'
-                  '无法进行模型判断。',
-      );
-    }
-    final answer = run.answer;
-    if (answer == null) {
-      final reason = run.failure;
-      throw UserFailure(
-        '模型判断没有完成${reason == null ? '' : '（${shortTextOf(reason)}）'}，'
-        '这次没有保存判断。',
-      );
-    }
-    final draft = answer.assessment;
-    if (draft == null) {
-      throw UserFailure('模型未提供可用判断');
-    }
-    try {
-      await transactions.run(
-        (txn) async {
-          ensureAnswerEpoch(runtime, requestEpoch);
-          await attempts.setModelAssessment(
-            attemptId,
-            result: draft.result,
-            basis: draft.basis ?? '模型未提供具体依据',
-            transaction: txn,
-          );
-        },
-        label: '保存模型判断',
-        uid: uid,
-      );
-    } on RevisionDuplicateRequest {
-      // 同一次判断已经写入；下面读回已有结果即可。
-    }
-    final storedAttempt = await attempts.attemptById(attemptId);
-    final result = storedAttempt?.modelResult;
-    if (result == null) {
-      throw UserFailure('模型判断没有保存');
-    }
-    return Assessment(
-      id: '$attemptId:model',
-      attemptId: attemptId,
-      kind: AssessmentKind.model,
-      result: result,
-      basis: storedAttempt?.modelBasis,
-    );
-  }
-
-  /// 取一条新的未提交尝试，用于同一条记录的再次作答。
-  ///
-  /// [independentRedo] 为真时把新尝试关联到最近一次已提交作答，重做状态随
-  /// 尝试保存，重新打开页面仍能回到“先不看上次”的模式。
-  Future<Attempt> openAttempt(
-    String conversationId, {
-    String? planItemId,
-    bool independentRedo = false,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    final conversation = await conversations.byId(conversationId);
-    final previous = independentRedo
-        ? await attempts.latestSubmitted(conversationId)
-        : null;
-    final redoOf = previous?.id;
-    final delayed =
-        previous?.submittedAt != null &&
-        runtime.policy.now.difference(previous!.submittedAt!) >=
-            const Duration(hours: 12);
-    return transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      final session = await _ensureSession(
-        conversationId: conversationId,
-        planItemId: planItemId,
-        goalId: conversation?.goalId,
-        transaction: txn,
-      );
-      return attempts.ensureOpenAttempt(
-        conversationId,
-        sessionId: session.id,
-        redoOfAttemptId: redoOf,
-        delayed: delayed,
-        transaction: txn,
-      );
-    }, label: '开始作答');
-  }
-
-  /// 保存整份作答草稿：答案、自评、依据与核对依据一起留下。
-  ///
-  /// 未提交时点检查、保存草稿或离开学习页都走这里；核对依据写到判断表，
-  /// 提交时沿用同一条，不再重复新增。
-  Future<void> saveDraft({
-    required String attemptId,
-    required String answer,
-    String? solution,
-    bool? isCorrect,
-    bool? independent,
-    bool delayed = false,
-    String? feedback,
-    String? checkable,
-    String? uid,
-  }) async {
-    final requestEpoch = runtime.dataEpoch;
-    await transactions.run(
-      (txn) async {
-        ensureAnswerEpoch(runtime, requestEpoch);
-        final before = await attempts.attemptById(attemptId, transaction: txn);
-        if (before == null) throw UserFailure('未找到这次作答');
-        if (before.submitted) {
-          throw UserFailure('这次作答已经提交，草稿不能再修改');
-        }
-        await attempts.saveDraft(
-          attemptId,
-          answer: answer,
-          solution: solution,
-          isCorrect: isCorrect,
-          independent: independent,
-          delayed: delayed,
-          feedback: feedback,
-          transaction: txn,
-        );
-        await attempts.setUserBasis(attemptId, checkable, transaction: txn);
-      },
-      label: '保存作答草稿',
-      uid: uid,
-      onDuplicate: (_) {},
-    );
-  }
-
-  /// 离开学习页时结束本次场次，结果由本次已提交的尝试推出。
-  ///
-  /// 场次只作为后台记录：最近一次答对记为完成，答错但本次有答对记为部分完成，
-  /// 其余记为没做成；没有提交过时结果留空。困难留在这条记录与作答记录里，
-  /// 不另写记忆：场次摘要与作答都还在，模型可以在讨论里用新增写一条情景记忆
-  /// 并指向场次编号（ADR-0051 决定第 4 条）。
-  Future<void> closeForQuestion(String conversationId) async {
-    final recordAttempts = await attempts.attemptsFor(conversationId);
-    final sessionId = recordAttempts.firstOrNull?.sessionId;
-    if (sessionId == null) return;
-    final session = await study.byId(sessionId);
-    if (session == null || session.endedAt != null) return;
-    final scoped = recordAttempts
-        .where((attempt) => attempt.sessionId == session.id)
-        .toList(growable: false);
-    await end(
-      session: session,
-      outcome: deriveSessionOutcome(scoped),
-      summary: deriveSessionSummary(scoped),
-    );
-  }
-
-  /// 结束一次场次：写结果与一句困难；事项状态由事项自己的完成操作维护。
-  ///
-  /// 困难留在作答记录与场次摘要里，不再按“同一困难反复出现”自动写成记忆：
-  /// 那条规则是推断且不出确认卡片，用户删掉的困难也会被同样的摘要写回，
-  /// 所以随 ADR-0051 决定第 4 条删除。
-  Future<WriteResult> end({
-    required StudySession session,
-    SessionOutcome? outcome,
-    String? summary,
-  }) async {
+    String? userBasis,
+    String feedback = '',
+    List<String>? tagNames,
+  }) {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
-      await study.end(
-        session.id,
-        outcome: outcome,
-        summary: summary,
+      final before = await attempts.byId(attemptId, transaction: txn);
+      if (before == null) throw const UserFailure('未找到这次作答');
+      if (before.submitted) {
+        throw const UserFailure('这次作答已经提交，请新建一次作答');
+      }
+      final question = await questions.byId(
+        before.questionId,
+        transaction: txn,
+      );
+      if (question == null) throw const UserFailure('未找到对应的题目');
+
+      final now = runtime.policy.now;
+      final transition = nextMasteryTransition(
+        currentMastery: question.mastery,
+        currentIntervalDays: question.intervalDays,
+        currentReviewCount: question.reviewCount,
+        isCorrect: isCorrect,
+        maxHintLevel: before.maxHintLevel,
+        now: now,
+      );
+
+      await attempts.submit(
+        attemptId,
+        answerText: answerText,
+        solutionNote: solutionNote,
+        isCorrect: isCorrect,
+        userBasis: userBasis,
+        feedback: feedback,
+        transaction: txn,
+      );
+      await questions.applySchedule(
+        question.id,
+        transition,
+        hintLevel: before.maxHintLevel > question.hintLevel
+            ? before.maxHintLevel
+            : question.hintLevel,
+        lastAttemptedAt: now,
+        transaction: txn,
+      );
+      if (tagNames != null) {
+        await questions.setTags(
+          question.id,
+          tagNames,
+          goalId: question.goalId,
+          transaction: txn,
+        );
+      }
+      await receipts.create(
+        actionKind: 'submit_attempt',
+        summary: '提交作答（${transition.mastery.label}）',
+        undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
+          'table': 'question',
+          'row_id': question.id,
+          'values': {
+            'mastery': question.mastery.value,
+            'hint_level': question.hintLevel,
+            'interval_days': question.intervalDays,
+            'review_count': question.reviewCount,
+            'next_review_at': question.nextReviewAt == null
+                ? null
+                : formatDateTime(question.nextReviewAt!),
+            'last_attempted_at': question.lastAttemptedAt == null
+                ? null
+                : formatDateTime(question.lastAttemptedAt!),
+          },
+        }),
+        conversationId: question.conversationId,
         transaction: txn,
       );
       return txn.result();
-    }, label: '结束学习');
+    });
   }
 
-  Future<StudySession> _ensureSession({
-    required String conversationId,
-    String? planItemId,
-    String? goalId,
-    WriteTransaction? transaction,
-  }) async {
-    final item = planItemId == null
-        ? await tasks.byConversation(conversationId)
-        : await tasks.byId(planItemId, transaction: transaction);
-    if (planItemId != null &&
-        item != null &&
-        item.conversationId != conversationId) {
-      throw UserFailure('事项关联的记录已变更，请重新打开事项');
+  /// 用户手动标定题目掌握度；达到 `mastered` 时清空 `nextReviewAt` 退出每日队列。
+  Future<WriteResult> setMastery(String questionId, QuestionMastery mastery) {
+    return transactions.run((txn) async {
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      final now = runtime.policy.now;
+      final transition = manualMasteryOverride(
+        targetMastery: mastery,
+        currentIntervalDays: question.intervalDays,
+        currentReviewCount: question.reviewCount,
+        now: now,
+      );
+      await questions.applySchedule(questionId, transition, transaction: txn);
+      await receipts.create(
+        actionKind: 'set_question_mastery',
+        summary: '掌握度改为 ${transition.mastery.label}',
+        undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
+          'table': 'question',
+          'row_id': questionId,
+          'values': {
+            'mastery': question.mastery.value,
+            'interval_days': question.intervalDays,
+            'review_count': question.reviewCount,
+            'next_review_at': question.nextReviewAt == null
+                ? null
+                : formatDateTime(question.nextReviewAt!),
+          },
+        }),
+        conversationId: question.conversationId,
+        transaction: txn,
+      );
+      return txn.result();
+    });
+  }
+
+  /// 复习队列中点击跳过：推迟到次日，掌握度与原间隔保持不变。
+  Future<WriteResult> skipReview(String questionId) =>
+      transactions.run((txn) async {
+        await questions.skipReview(
+          questionId,
+          runtime.policy.now,
+          transaction: txn,
+        );
+        return txn.result();
+      });
+
+  Future<void> setQuestionTags(
+    String questionId,
+    Iterable<String> names,
+  ) async {
+    final question = await questions.byId(questionId);
+    if (question == null) throw const UserFailure('未找到这道题');
+    await questions.setTags(questionId, names, goalId: question.goalId);
+  }
+
+  Future<List<MemoryItemView>> _memoryItemsFromMessages(
+    List<ChatMessage> messages,
+  ) async {
+    final stored = <({String messageId, MemoryDraft draft})>[];
+    for (final message in messages) {
+      if (message.role != MessageRole.assistant) continue;
+      for (final item
+          in message.payload?.memoryItems ?? const <MemoryDraft>[]) {
+        if (item.status == MemoryCardStatus.dismissed) continue;
+        stored.add((messageId: message.id, draft: item));
+      }
     }
-    final resolvedPlanItemId = item?.id;
-    final resolvedGoalId = goalId ?? item?.goalId;
-    var open = await study.openFor(
-      conversationId: conversationId,
-      planItemId: resolvedPlanItemId,
-      goalId: resolvedGoalId,
-      transaction: transaction,
-    );
-    // 同一条记录换了目标或步骤：先结束上一段，再从这次改动开始新建场次，
-    // 不能让旧场次的目标继续带进新的作答。
-    if (open != null &&
-        (open.goalId != resolvedGoalId ||
-            open.planItemId != resolvedPlanItemId)) {
-      await study.end(open.id, transaction: transaction);
-      open = null;
-    }
-    if (open != null) return open;
-    return study.start(
-      conversationId: conversationId,
-      planItemId: resolvedPlanItemId,
-      goalId: resolvedGoalId,
-      transaction: transaction,
-    );
+    if (stored.isEmpty) return const [];
+    final activeIds = {for (final r in await receipts.active()) r.id};
+    return [
+      for (final entry in stored)
+        if (entry.draft.status != MemoryCardStatus.accepted ||
+            (entry.draft.receiptId != null &&
+                activeIds.contains(entry.draft.receiptId)))
+          MemoryItemView.message(
+            messageId: entry.messageId,
+            draft: entry.draft,
+          ),
+    ];
   }
 }

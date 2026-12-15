@@ -107,7 +107,7 @@ class BuddyChangesEntry extends BuddyTimelineEntry {
 
   @override
   Object get identity =>
-      'changes:${changes.map((change) => change.commitId).join(',')}';
+      'changes:${changes.map((change) => change.receiptId).join(',')}';
 }
 
 /// 一段说明：这一轮没有完成什么、已经保留了什么，以及可以怎么继续。
@@ -616,7 +616,6 @@ class ChatMessagePreview extends StatelessWidget {
   String _roleLabel(MessageRole role) => switch (role) {
     MessageRole.user => '你',
     MessageRole.assistant => buddyName,
-    MessageRole.system => '系统',
     MessageRole.unknown => '系统',
   };
 }

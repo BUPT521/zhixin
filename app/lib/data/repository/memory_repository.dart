@@ -1,5 +1,4 @@
 import '../../domain/models/memory_draft.dart' show memoryContentLimit;
-import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
@@ -120,12 +119,7 @@ class MemoryRepository {
   }) async {
     final rows = await _db.selectGenerated(
       (db) => db
-          .memoriesForContext(
-            formatDateTime(now),
-            goalId,
-            materialId,
-            limit,
-          )
+          .memoriesForContext(formatDateTime(now), goalId, materialId, limit)
           .get(),
     );
     return [
@@ -166,25 +160,22 @@ class MemoryRepository {
       throw ArgumentError('记忆内容不能超过 $memoryContentLimit 个字');
     }
     final memoryId = id ?? newUuidV7();
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.insertMemory(
-            memoryId,
-            goalId,
-            materialId,
-            text,
-            isPinned,
-            validUntil == null ? null : formatDateTime(validUntil),
-            sourceKind.value,
-            sourceId,
-            txn.stamp,
-          ),
-        );
-        await txn.enqueueOutbox('memory', memoryId);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.insertMemory(
+          memoryId,
+          goalId,
+          materialId,
+          text,
+          isPinned,
+          validUntil == null ? null : formatDateTime(validUntil),
+          sourceKind.value,
+          sourceId,
+          txn.stamp,
+        ),
+      );
+      await txn.enqueueOutbox('memory', memoryId);
+    });
     return memoryId;
   }
 
@@ -214,52 +205,40 @@ class MemoryRepository {
     );
   }
 
-  Future<void> delete(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteMemory(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('memory', id);
-    },
-  );
+  Future<void> delete(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.softDeleteMemory(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('memory', id);
+      });
 
-  Future<void> restore(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated((db) => db.restoreMemory(txn.stamp, id));
-      await txn.enqueueOutbox('memory', id);
-    },
-  );
+  Future<void> restore(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.restoreMemory(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('memory', id);
+      });
 
   /// 记一次召回：条目正文被带入本轮上下文。
   Future<void> recordRecall(String memoryId) async {
-    await _tx.run(
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.recordMemoryRecall(memoryId, txn.stamp),
-        );
-        txn.touchTable('memory_usage');
-      },
-    );
+    await _tx.run((txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.recordMemoryRecall(memoryId, txn.stamp),
+      );
+      txn.touchTable('memory_usage');
+    });
   }
 
   /// 记一次主动搜索命中。
   Future<void> recordSearch(String memoryId) async {
-    await _tx.run(
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.recordMemorySearch(memoryId, txn.stamp),
-        );
-        txn.touchTable('memory_usage');
-      },
-    );
+    await _tx.run((txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.recordMemorySearch(memoryId, txn.stamp),
+      );
+      txn.touchTable('memory_usage');
+    });
   }
 
   Future<MemoryUsage?> usageOf(String memoryId) async {

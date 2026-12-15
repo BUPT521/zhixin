@@ -19,6 +19,9 @@ String nowGreeting(NowHome? home, DateTime now, {bool failed = false}) {
   if (failed) return '$time首页没读出来，下面可以重试；输入框照常能用。';
   if (home == null) return time;
 
+  if (home.activity.dueQuestionCount > 0) {
+    return '$time今天有 ${home.activity.dueQuestionCount} 道题等你复习。';
+  }
   final pending = home.activity.pending;
   final entries = home.continueEntries;
   if (pending != null && entries.isNotEmpty) {
@@ -30,20 +33,14 @@ String nowGreeting(NowHome? home, DateTime now, {bool failed = false}) {
 
   final first = entries.first;
   final title = _clip(nowEntryTitle(first));
-  if (first.hasDraft) return '$time《$title》还有一份草稿没交，接着写完吧。';
   return '$time上次停在《$title》，想接着来，还是问点新的？';
 }
 
-/// 继续入口的标题：计划用计划标题，讨论依次取标题、最近一次提问的第一行与类型名。
-///
-/// 问候与“上次停在这几处”的气泡卡都从这里取标题，两处的回退规则因此一致；问候
-/// 另外截到 14 个字，卡片交给单行省略。
 String nowEntryTitle(ContinueEntry entry) {
-  final plan = entry.plan;
-  if (plan != null) return plan.title.trim();
+  if (entry.question case final question?) return question.displayStem;
   final record = entry.record!;
-  final title = record.title?.trim();
-  if (title != null && title.isNotEmpty) return title;
+  final title = record.title.trim();
+  if (title.isNotEmpty) return title;
   final line = record.lastUserMessage?.split('\n').first.trim();
   if (line != null && line.isNotEmpty) return line;
   return record.displayTitle;

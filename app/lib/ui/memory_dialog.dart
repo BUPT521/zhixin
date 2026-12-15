@@ -12,7 +12,7 @@ import 'date_time_dialogs.dart';
 import 'format.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_form.dart';
-import 'zhixin_select.dart';
+import 'zhixin_switch.dart';
 
 /// 记忆弹窗的结果：保存这一条，或改为编辑一条已有的相似记忆。
 class MemoryDialogResult {
@@ -44,8 +44,7 @@ class MemoryDialog extends StatefulWidget {
 }
 
 class _MemoryDialogState extends State<MemoryDialog> {
-  /// 新建时默认语义：用户手写的偏好与限制按内容归语义（ADR-0051 第 1 条）。
-  late MemoryKind _kind = widget.memory?.kind ?? MemoryKind.semantic;
+  late bool _isPinned = widget.memory?.isPinned ?? false;
   late final TextEditingController _content = TextEditingController(
     text: widget.memory?.content ?? '',
   );
@@ -119,9 +118,11 @@ class _MemoryDialogState extends State<MemoryDialog> {
     Navigator.of(context).pop(
       MemoryDialogResult.confirm(
         MemoryDraft(
-          kind: _kind,
           content: content,
+          isPinned: _isPinned,
           validUntil: _until,
+          goalId: widget.memory?.goalId,
+          materialId: widget.memory?.materialId,
           source: MemorySource.user,
         ),
       ),
@@ -137,18 +138,6 @@ class _MemoryDialogState extends State<MemoryDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ZhixinSelect<MemoryKind>(
-            value: _kind,
-            label: '类型',
-            options: {
-              for (final kind in MemoryKind.values)
-                if (kind != MemoryKind.unknown) kind: kind.label,
-            },
-            onChange: (value) {
-              if (value != null) setState(() => _kind = value);
-            },
-          ),
-          SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(
               controller: _content,
@@ -161,6 +150,13 @@ class _MemoryDialogState extends State<MemoryDialog> {
             maxLines: 4,
             label: const Text('内容'),
             error: _contentError == null ? null : Text(_contentError!),
+          ),
+          SizedBox(height: theme.space.gap),
+          ZhixinSwitch(
+            label: const Text('置顶为常驻记忆'),
+            description: const Text('每轮提问与引导都优先带入；不置顶时按相关性检索。'),
+            value: _isPinned,
+            onChange: (value) => setState(() => _isPinned = value),
           ),
           if (_similar.isNotEmpty) ...[
             SizedBox(height: theme.space.sm),

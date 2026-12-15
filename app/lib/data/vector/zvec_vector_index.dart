@@ -564,8 +564,7 @@ class ZvecVectorIndex implements VectorIndex {
     final textOnly = _isTextOnly(spec);
     final count = chunks.length;
     final hasVectors = !textOnly && vectors.isNotEmpty;
-    if (hasVectors &&
-        (hashes.length != count || vectors.length != count)) {
+    if (hasVectors && (hashes.length != count || vectors.length != count)) {
       throw ArgumentError('片段数与向量数不一致');
     }
     final sourceKey = locator.sourceKey;

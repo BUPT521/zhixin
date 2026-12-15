@@ -81,9 +81,8 @@ class ChatMessagePayload {
     return null;
   }
 
-  ChatMessagePayload withNotice(Notice notice) => notices.contains(notice)
-      ? this
-      : _copyWith(notices: [...notices, notice]);
+  ChatMessagePayload withNotice(Notice notice) =>
+      notices.contains(notice) ? this : copyWith(notices: [...notices, notice]);
 
   ChatMessagePayload acceptedStep(
     String title, {
@@ -97,7 +96,7 @@ class ChatMessagePayload {
               if (receipt.receiptId != receiptId) receipt,
             ChatOperationReceipt(receiptId: receiptId, text: '已添加事项：$title'),
           ];
-    return _copyWith(
+    return copyWith(
       operations: receipts,
       acceptedTitles: {...acceptedTitles, title},
       acceptedStepIds: stepId == null
@@ -106,7 +105,7 @@ class ChatMessagePayload {
     );
   }
 
-  ChatMessagePayload dismissedStep(String title, {String? stepId}) => _copyWith(
+  ChatMessagePayload dismissedStep(String title, {String? stepId}) => copyWith(
     dismissedTitles: {...dismissedTitles, title},
     dismissedStepIds: stepId == null
         ? dismissedStepIds
@@ -135,7 +134,7 @@ class ChatMessagePayload {
       );
     }
     if (!found) return null;
-    return _copyWith(memoryItems: items);
+    return copyWith(memoryItems: items);
   }
 
   ChatMessagePayload? withoutReceipt(
@@ -172,7 +171,7 @@ class ChatMessagePayload {
         : acceptedStepIds.difference(unacceptedStepIds);
     if (ids.length != acceptedStepIds.length) changed = true;
     if (!changed) return null;
-    return _copyWith(
+    return copyWith(
       memoryItems: items,
       operations: receipts,
       acceptedTitles: titles,
@@ -180,7 +179,7 @@ class ChatMessagePayload {
     );
   }
 
-  ChatMessagePayload _copyWith({
+  ChatMessagePayload copyWith({
     List<Notice>? notices,
     List<MemoryDraft>? memoryItems,
     List<ChatQuestionProposal>? questionProposals,

@@ -1,30 +1,20 @@
-import '../data/repository/attempt_repository.dart';
 import '../data/repository/conversation_repository.dart';
-import '../domain/models/memory.dart';
+import '../domain/models/conversation.dart';
 
-/// 一条讨论或一次作答的记忆适用范围。
+/// 一条讨论或一次作答的记忆适用范围（`goalId` 与 `materialId`）。
 ///
-/// 只认记录上明确写下的目标与材料，两者都没有时不沿用历史场次：清空归属后
-/// 新的作答与求助属于独立内容，不能再借到旧场次的目标。
+/// 只认记录上明确写下的目标与材料，两者都没有时不沿用历史场次。
 class MemoryScopeService {
-  MemoryScopeService({required this.conversations, required this.attempts});
+  MemoryScopeService({required this.conversations});
 
   final ConversationRepository conversations;
-  final AttemptRepository attempts;
 
-  /// 本次回答的归属与记忆范围；两者一起返回，避免调用方再读一次记录。
-  ///
-  /// [record] 是调用方已经读到的记录：讨论发送与作答求助在进入这里之前都要
-  /// 先读记录，传进来就不再按编号读一次；传空时按 [conversationId] 读取。
-  Future<({String? goalId, String? scope})> resolve(
+  /// 本次回答的归属与记忆适用范围；传入已读到的 [record] 时不再重查。
+  Future<({String? goalId, String? materialId})> resolve(
     String conversationId, {
     ConversationRecord? record,
   }) async {
     final current = record ?? await conversations.byId(conversationId);
-    final goalId = current?.goalId;
-    return (
-      goalId: goalId,
-      scope: memoryScopeFor(goalId: goalId, materialId: current?.materialId),
-    );
+    return (goalId: current?.goalId, materialId: current?.materialId);
   }
 }

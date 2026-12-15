@@ -50,8 +50,10 @@ class _GoalDialogState extends State<_GoalDialog> {
     final initial = widget.initial;
     if (initial == null) return;
     _title.text = initial.title;
-    _scope.text = initial.scopeText ?? '';
-    _due = initial.dueDate == null ? null : DateTime.tryParse(initial.dueDate!);
+    _scope.text = initial.description;
+    _due = initial.targetDate == null
+        ? null
+        : DateTime.tryParse(initial.targetDate!);
   }
 
   @override

@@ -161,7 +161,7 @@ class AiChatService implements BuddyAi {
     // 也不重新计时。
     final budget = LlmRequestBudget.answer(
       cancelToken: cancelToken,
-      sessionId: context.sessionId,
+      sessionId: context.conversationId,
     );
     try {
       final turn = await AgentLoop(client).run(
@@ -271,22 +271,9 @@ class AiChatService implements BuddyAi {
             parameters: {
               'type': 'object',
               'properties': {
-                'input': {
-                  'type': 'array',
-                  'items': {
-                    'type': 'object',
-                    'properties': {
-                      'type': {
-                        'type': 'string',
-                        'enum': ['input_text'],
-                      },
-                      'text': {'type': 'string'},
-                    },
-                    'required': ['type', 'text'],
-                  },
-                },
+                'ok': {'type': 'boolean'},
               },
-              'required': ['input'],
+              'required': ['ok'],
               'additionalProperties': false,
             },
           ),

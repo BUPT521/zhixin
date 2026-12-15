@@ -16,11 +16,8 @@ import 'knowledge_tag_repository.dart';
 /// 写入一律经 [WriteTransactions]：业务行与 `sync_outbox` 同一次提交，推送阶段
 /// 按表依赖顺序把脏行发到服务端（ADR-0125）。
 class QuestionRepository {
-  QuestionRepository(
-    this._db, {
-    required this.tags,
-    Clock clock = systemClock,
-  }) : _clock = clock;
+  QuestionRepository(this._db, {required this.tags, Clock clock = systemClock})
+    : _clock = clock;
 
   final RawDatabase _db;
   final KnowledgeTagRepository tags;
@@ -62,8 +59,9 @@ class QuestionRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
-  Future<int> dueCount(DateTime now) =>
-      _db.selectGenerated((db) => db.dueQuestionCount(formatDateTime(now)).getSingle());
+  Future<int> dueCount(DateTime now) => _db.selectGenerated(
+    (db) => db.dueQuestionCount(formatDateTime(now)).getSingle(),
+  );
 
   /// 题库列表：按目标、材料、掌握度或知识点筛选，按最近练习时间倒序。
   Future<List<Question>> list({
@@ -134,32 +132,29 @@ class QuestionRepository {
       for (final hash in imageHashes)
         if (hash.trim().isNotEmpty) hash.trim(),
     ];
-    await _scope(
-      transaction,
-      (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.insertQuestion(
-            questionId,
-            goalId,
-            conversationId,
-            originMessageId,
-            materialId,
-            pageNo,
-            stem.trim(),
-            images.isEmpty ? '[]' : _encodeHashes(images),
-            referenceSolution,
-            mastery.value,
-            hintLevel.clamp(minHintLevel, maxHintLevelLimit),
-            intervalDays,
-            reviewCount,
-            nextReviewAt == null ? null : formatDateTime(nextReviewAt),
-            lastAttemptedAt == null ? null : formatDateTime(lastAttemptedAt),
-            txn.stamp,
-          ),
-        );
-        await txn.enqueueOutbox('question', questionId);
-      },
-    );
+    await _scope(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.insertQuestion(
+          questionId,
+          goalId,
+          conversationId,
+          originMessageId,
+          materialId,
+          pageNo,
+          stem.trim(),
+          images.isEmpty ? '[]' : _encodeHashes(images),
+          referenceSolution,
+          mastery.value,
+          hintLevel.clamp(minHintLevel, maxHintLevelLimit),
+          intervalDays,
+          reviewCount,
+          nextReviewAt == null ? null : formatDateTime(nextReviewAt),
+          lastAttemptedAt == null ? null : formatDateTime(lastAttemptedAt),
+          txn.stamp,
+        ),
+      );
+      await txn.enqueueOutbox('question', questionId);
+    });
     return questionId;
   }
 
@@ -200,19 +195,16 @@ class QuestionRepository {
     String id,
     int level, {
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.updateQuestionHintLevel(
-          level.clamp(minHintLevel, maxHintLevelLimit),
-          txn.stamp,
-          id,
-        ),
-      );
-      await txn.enqueueOutbox('question', id);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.updateQuestionHintLevel(
+        level.clamp(minHintLevel, maxHintLevelLimit),
+        txn.stamp,
+        id,
+      ),
+    );
+    await txn.enqueueOutbox('question', id);
+  });
 
   /// 一次提交结算之后的掌握度、间隔与到期时间；[MasteryTransition] 已保证
   /// 已掌握时到期时间为空。
@@ -279,36 +271,28 @@ class QuestionRepository {
       tags.forQuestion(questionId);
 
   /// 软删除题目；题目与标签的关联一并软删除，历史作答保留在回收站期内。
-  Future<void> delete(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteQuestion(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('question', id);
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteQuestionTagsForQuestion(txn.stamp, id),
-      );
-      final links = await txn.executor.selectGenerated(
-        (db) => db.tagsForQuestion(id).get(),
-      );
-      for (final link in links) {
-        await txn.enqueueOutbox('question_tag', link.id);
-      }
-    },
-  );
+  Future<void> delete(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.softDeleteQuestion(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('question', id);
+        await txn.executor.writeGenerated(
+          (db) => db.softDeleteQuestionTagsForQuestion(txn.stamp, id),
+        );
+        final links = await txn.executor.selectGenerated(
+          (db) => db.tagsForQuestion(id).get(),
+        );
+        for (final link in links) {
+          await txn.enqueueOutbox('question_tag', link.id);
+        }
+      });
 
-  Future<void> restore(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated((db) => db.restoreQuestion(txn.stamp, id));
-      await txn.enqueueOutbox('question', id);
-    },
-  );
+  Future<void> restore(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.restoreQuestion(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('question', id);
+      });
 }

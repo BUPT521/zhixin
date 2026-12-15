@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -6,18 +8,18 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/account_service.dart';
 import '../application/account_summary.dart';
-import '../application/prefetch_results.dart';
-import '../application/prefetch_service.dart';
-import '../application/sync_flow.dart';
 import '../application/sync_service.dart';
 import '../domain/models/server_models.dart' show ServerQuota;
 import '../platform/app_info.dart';
+import '../platform/data_package_export.dart';
 import 'copy.dart';
 import 'cloud_sync_prompts.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'haptics.dart';
 import 'navigation.dart';
+import 'persona_dialog.dart';
+import 'restore_flow.dart';
 import 'tab_aware_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -61,6 +63,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   int _loadSequence = 0;
   bool _loaded = false;
   bool _syncing = false;
+  bool _exportingBackup = false;
 
   /// 账号卡下方失败说明；成功的同步结果走短提示，不留在页面上。
   String? _notice;
@@ -129,11 +132,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
         _quotaLoading = summary.signedIn;
       });
       if (!summary.signedIn) {
-        // 账号页读的是同一份数据，留给它之后打开直接用。
-        scope.prefetch.put<AccountPagePrewarm>(
-          PrefetchKey.accountPage,
-          summary,
-        );
         return;
       }
       final remaining = await reader.readQuota();
@@ -142,10 +140,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
         _quota = remaining;
         _quotaLoading = false;
       });
-      scope.prefetch.put<AccountPagePrewarm>(
-        PrefetchKey.accountPage,
-        summary.copyWith(quota: remaining),
-      );
     } catch (error, stack) {
       if (!mounted || sequence != _loadSequence) return;
       if (keepNotice) {
@@ -174,7 +168,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     await _load();
   }
 
-  /// 立即同步：确认顺序与执行在 [SyncFlow] 里，页面只提供确认框与结论文案。
   Future<void> _syncNow() async {
     if (_syncing) return;
     final services = AppScope.of(context).accountServices;
@@ -183,9 +176,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       _notice = null;
     });
     try {
-      final flow = await services.sync.flow.run(
-        confirm: (confirmation) => confirmSyncStep(context, confirmation),
-      );
+      final flow = await runCloudSync(context, services.sync);
       ZhixinHaptics.medium();
       if (!mounted) return;
       // 同步结果是这一次动作的回执，给一条短提示；页面上只留失败说明。
@@ -207,6 +198,45 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       if (mounted) setState(() => _syncing = false);
     }
     if (mounted) await _load(keepNotice: true);
+  }
+
+  Future<void> _exportBackup() async {
+    if (_exportingBackup) return;
+    setState(() => _exportingBackup = true);
+    try {
+      final scope = AppScope.of(context);
+      final saved = await saveDataPackage(
+        fileName: 'zhixin-backup.zhixin.zip',
+        writePackage: (path) async {
+          final bytes = await scope.data.exportPackage();
+          await File(path).writeAsBytes(bytes, flush: true);
+        },
+      );
+      if (!mounted) return;
+      if (saved != null) showToast(context, '已导出本地备份包');
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '导出本地备份包',
+          kind: 'mine_backup_export',
+          kept: '本机学习数据没有改动',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exportingBackup = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    final message = await runPackageRestore(context);
+    if (!mounted || message == null) return;
+    showToast(context, message);
   }
 
   @override
@@ -252,7 +282,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
               GroupCard(
                 children: [
                   // 登录状态是读回来的：这一行按登录状态展开收起，不整行插进去，
-                  // 下面的“数据版本”不会在读完账号之后跳一下。
+                  // 下面的备份入口不会在读完账号之后跳一下。
                   GroupReveal(
                     visible: signedIn,
                     child: GroupRow(
@@ -262,9 +292,17 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                     ),
                   ),
                   GroupRow(
-                    icon: FLucideIcons.history,
-                    title: '数据版本',
-                    onPress: () => openDataVersion(context),
+                    icon: FLucideIcons.download,
+                    title: '导出本地备份',
+                    suffix: _exportingBackup
+                        ? const forui.FCircularProgress(size: .sm)
+                        : null,
+                    onPress: _exportingBackup ? null : _exportBackup,
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.upload,
+                    title: '从本地备份恢复',
+                    onPress: _restoreBackup,
                   ),
                 ],
               ),
@@ -278,13 +316,8 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                   ),
                   GroupRow(
                     icon: FLucideIcons.sparkles,
-                    title: personaPageTitle,
-                    onPress: () => openPersona(context),
-                  ),
-                  GroupRow(
-                    icon: FLucideIcons.package,
-                    title: pluginsPageTitle,
-                    onPress: () => openPlugins(context),
+                    title: '对话与学习风格',
+                    onPress: () => showPersonaStyleSheet(context),
                   ),
                 ],
               ),

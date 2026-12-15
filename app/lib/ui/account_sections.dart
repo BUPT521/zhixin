@@ -501,7 +501,7 @@ extension _AccountSections on _AccountPageState {
       ),
       SectionHeading(
         title: '同步',
-        subtitle: '服务端保存同一条提交序列的另一份；两台设备同时修改同一字段时后到达的覆盖先到达的。',
+        subtitle: '服务端保存同一条记录序列的另一份；两台设备同时修改同一字段时后到达的覆盖先到达的。',
         action: StatusTag(
           sync?.syncing == true
               ? '同步中'
@@ -542,7 +542,7 @@ extension _AccountSections on _AccountPageState {
               if (sync?.baselineNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '首次同步需要确认：会把本机现有的 ${sync!.localHead} 条提交上传到'
+                  '首次同步需要确认：会把本机现有的 ${sync!.localHead} 条记录上传到'
                   '这个账号；点“立即同步”之后确认。',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
@@ -838,8 +838,8 @@ extension _AccountSections on _AccountPageState {
     final serverHead = sync.serverHead;
     final pending = sync.restoreNeedsConfirmation
         ? '恢复后待对齐'
-        : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条提交');
-    return '$lastText · 本机 HEAD ${sync.localHead}'
+        : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条记录');
+    return '$lastText · 本机游标 ${sync.localHead}'
         '${serverHead == null ? '' : ' · 服务端位置 $serverHead'}'
         ' · 待同步 $pending';
   }

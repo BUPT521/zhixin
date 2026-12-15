@@ -10,14 +10,12 @@ import 'theme.dart';
 
 import '../app_scope.dart';
 import '../application/learning_service.dart';
-import '../domain/models/assessment.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/time_format.dart';
 import 'discussion_activity.dart';
 import 'copy.dart';
-import 'data_version_watcher.dart';
 import 'failure_feedback.dart';
 import 'filter_condition_line.dart';
 import 'format.dart';
@@ -90,12 +88,10 @@ class RecordsPage extends StatefulWidget {
 }
 
 class _RecordsPageState extends State<RecordsPage>
-    with
-        DataVersionWatcher<RecordsPage>,
-        TabAwareState<RecordsPage>,
-        FailureReporting<RecordsPage> {
+    with TabAwareState<RecordsPage>, FailureReporting<RecordsPage> {
   final GlobalKey<MaterialListState> _materialsKey =
       GlobalKey<MaterialListState>();
+  ValueListenable<int>? _dataVersion;
 
   /// 两个页签各用一条滚动控制器：页面里同时挂着两栏的列表，状态栏点击回顶
   /// 只应作用于当前页签，不能把另一栏也一起滚回开头。
@@ -132,9 +128,13 @@ class _RecordsPageState extends State<RecordsPage>
         },
       );
 
-  /// 续读页带回来的题目与判断；第一页的那一份在 [_view] 里。
-  Map<String, QuestionRow> _olderQuestions = const {};
-  Map<String, List<Assessment>> _olderAssessments = const {};
+  /// 屏幕上正在显示的记录：第一页在前，继续读取的页去重之后接在后面。
+  List<ConversationRecord> get _records => _paged.items;
+
+  List<Question> get _questions => _view?.questions ?? const <Question>[];
+  List<KnowledgeTag> get _tags => _view?.tags ?? const <KnowledgeTag>[];
+
+  List<LearningGoal> get _goals => _view?.goals ?? const <LearningGoal>[];
 
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
   String? _notice;
@@ -147,21 +147,6 @@ class _RecordsPageState extends State<RecordsPage>
 
   @override
   ValueListenable<bool>? get tabPreloadListenable => widget.preload;
-
-  /// 屏幕上正在显示的记录：第一页在前，继续读取的页去重之后接在后面。
-  List<ConversationRecord> get _records => _paged.items;
-
-  Map<String, QuestionRow> get _questions => {
-    ...?_view?.questions,
-    ..._olderQuestions,
-  };
-
-  Map<String, List<Assessment>> get _assessments => {
-    ...?_view?.assessments,
-    ..._olderAssessments,
-  };
-
-  List<LearningGoal> get _goals => _view?.goals ?? const <LearningGoal>[];
 
   @override
   void initState() {
@@ -176,7 +161,11 @@ class _RecordsPageState extends State<RecordsPage>
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
     // 截止小时改变与整库恢复都会推进数据版本；页面常驻，分组要跟着重画。
-    watchDataVersion(AppScope.of(context).dataVersion);
+    final nextVersion = AppScope.of(context).dataVersion;
+    if (_dataVersion != nextVersion) {
+      _dataVersion?.removeListener(_onDataVersionChanged);
+      _dataVersion = nextVersion..addListener(_onDataVersionChanged);
+    }
     // 未显示的页面等底栏放行预读再订阅，不和首页的首读抢；切到记录时
     // 还没放行的，当场开始。材料页签同时建好，切过去直接是内容。
     if (shouldReadTab) _ensurePreloaded(notify: false);
@@ -195,6 +184,7 @@ class _RecordsPageState extends State<RecordsPage>
   void dispose() {
     widget.request.removeListener(_onRequestChanged);
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
+    _dataVersion?.removeListener(_onDataVersionChanged);
     _learningScroll.dispose();
     _materialsScroll.dispose();
     super.dispose();
@@ -211,17 +201,11 @@ class _RecordsPageState extends State<RecordsPage>
     _paged.reset(notify: false);
     setState(() {
       _notice = null;
-      _olderQuestions = const {};
-      _olderAssessments = const {};
       _stream = _createStream();
     });
   }
 
   /// 第一页回来了：换掉屏幕上的一屏，上一次的失败说明随之收起。
-  ///
-  /// 已经翻过页时，续读页也要跟着重读：第一页之外的边界随新数据移动，旧页里
-  /// 的行还可能被修改或删除，只换第一页会让已经不在库里的记录留在屏幕上，下一次
-  /// 继续读取的起点也会错开。
   void _onRecords(RecordsView view) {
     _view = view;
     _notice = null;
@@ -235,8 +219,6 @@ class _RecordsPageState extends State<RecordsPage>
       final after = anchor == null ? null : _cursorAfter(anchor);
       final page = await AppScope.of(context).chat.learning
           .recordsView(filter: _filter, limit: limit, after: after);
-      _olderQuestions = page.questions;
-      _olderAssessments = page.assessments;
       return page.records;
     });
   }
@@ -259,12 +241,9 @@ class _RecordsPageState extends State<RecordsPage>
     setState(() {});
   }
 
-  @override
-  bool get dataVersionActive => isTabActive;
-
-  /// 截止小时变化与撤销之后换掉分组口径；列表数据由订阅重读，这里只重画分组。
-  @override
-  void onDataVersionChanged() => setState(() {});
+  void _onDataVersionChanged() {
+    if (isTabActive && mounted) setState(() {});
+  }
 
   /// 底栏放行预读：还没订阅的话现在在后台订阅第一页，材料页签一并建好，
   /// 两个页签第一次切过去都是内容。
@@ -344,8 +323,6 @@ class _RecordsPageState extends State<RecordsPage>
       final after = anchor == null ? null : _cursorAfter(anchor);
       final page = await AppScope.of(context).chat.learning
           .recordsView(filter: _filter, limit: limit, after: after);
-      _olderQuestions = {..._olderQuestions, ...page.questions};
-      _olderAssessments = {..._olderAssessments, ...page.assessments};
       return page.records;
     });
     if (!mounted || !_paged.loadMoreFailed) return;
@@ -439,9 +416,11 @@ class _RecordsPageState extends State<RecordsPage>
 
   bool get _filtered => _filter.isActive;
 
-  /// 当前筛选的一句话：作答状态与目标归属按固定次序拼起来。
+  /// 当前筛选的一句话：掌握度、知识点标签与目标归属按固定次序拼起来。
   String get _filterSummary => [
-    if (_filter.answerStatus case final status?) '状态：${statusLabel(status)}',
+    if (_filter.mastery case final mastery?) '掌握度：${mastery.label}',
+    if (_filter.tagId case final tagId?)
+      '标签：${_tags.where((tag) => tag.id == tagId).map((tag) => tag.name).firstOrNull ?? tagId}',
     if (_filter.unassignedOnly)
       goalUnassigned
     else if (_filter.goalId != null)
@@ -455,15 +434,19 @@ class _RecordsPageState extends State<RecordsPage>
     _reload();
   }
 
-  /// 打开记录筛选面板：作答状态与目标归属都在这一张面板里改。
+  /// 打开记录筛选面板：掌握度、标签与目标归属都在这一张面板里改。
   Future<void> _openFilterSheet() {
     return showRecordsFilterSheet(
       context,
       goals: _goals,
-      answerFilter: _filter.answerStatus,
+      tags: _tags,
+      masteryFilter: _filter.mastery,
+      tagIdFilter: _filter.tagId,
       goalId: _filter.goalId,
       unassignedOnly: _filter.unassignedOnly,
-      onAnswerSelected: (status) => _applyFilter(_filter.withAnswer(status)),
+      onMasterySelected: (mastery) =>
+          _applyFilter(_filter.withMastery(mastery)),
+      onTagSelected: (tagId) => _applyFilter(_filter.withTag(tagId)),
       onGoalSelected: (choice) => _applyFilter(
         _filter.withGoal(goalId: choice.goalId, unassigned: choice.unassigned),
       ),
@@ -542,7 +525,9 @@ class _RecordsPageState extends State<RecordsPage>
                                 ),
                               ),
                             )
-                          : records.isEmpty
+                          : (_filter.mastery != null || _filter.tagId != null
+                                ? _questions.isEmpty
+                                : records.isEmpty && _questions.isEmpty)
                           ? SingleChildScrollView(
                               padding: theme.space.pageInsets(
                                 top: theme.space.xs,
@@ -582,37 +567,86 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   Widget _recordList(ZhixinTheme theme, Iterable<ConversationRecord> records) {
-    final groups = <String, List<ConversationRecord>>{};
-    final policy = AppScope.of(context).timePolicy;
-    // 分组按学习记录的归属日算，凌晨的记录按每日截止小时归到前一天。
-    final today = policy.attributionDate(policy.now);
-    for (final record in records) {
-      final date = record.updatedAt ?? record.createdAt;
-      final key = date == null
-          ? '更早'
-          : relativeDayHeading(policy.attributionDate(date), now: today);
-      groups.putIfAbsent(key, () => []).add(record);
+    final questionsOnly = _filter.mastery != null || _filter.tagId != null;
+    if (questionsOnly) {
+      return _questionOnlyList(theme, _questions);
     }
-    // 小分组（<= 6 条）整组走一张 GroupCard 只付一次投影，大分组按视口切片懒加载。
+    final questionByConversation = <String, Question>{};
+    final standaloneQuestions = <Question>[];
+    for (final question in _questions) {
+      final conversationId = question.conversationId;
+      if (conversationId == null) {
+        standaloneQuestions.add(question);
+      } else {
+        questionByConversation.putIfAbsent(conversationId, () => question);
+      }
+    }
+    final items =
+        <({DateTime date, ConversationRecord? record, Question? question})>[
+          for (final record in records)
+            (
+              date:
+                  record.lastMessageAt ??
+                  record.updatedAt ??
+                  record.createdAt ??
+                  DateTime(1970),
+              record: record,
+              question: null,
+            ),
+          for (final question in standaloneQuestions)
+            (
+              date:
+                  question.lastAttemptedAt ??
+                  question.updatedAt ??
+                  question.createdAt ??
+                  DateTime(1970),
+              record: null,
+              question: question,
+            ),
+        ]..sort((a, b) => b.date.compareTo(a.date));
+
+    final groups =
+        <String, List<({ConversationRecord? record, Question? question})>>{};
+    final policy = AppScope.of(context).timePolicy;
+    final today = policy.attributionDate(policy.now);
+    for (final entry in items) {
+      final key = entry.date.year <= 1970
+          ? '更早'
+          : relativeDayHeading(policy.attributionDate(entry.date), now: today);
+      groups.putIfAbsent(key, () => []).add((
+        record: entry.record,
+        question: entry.question,
+      ));
+    }
+
     const sliceThreshold = 6;
     final dividerIndent = LeadingIcon.indentOf(context);
     final rows =
         <
           ({
             String? heading,
-            List<ConversationRecord>? group,
+            List<({ConversationRecord? record, Question? question})>? group,
             ConversationRecord? record,
+            Question? question,
             int index,
             int count,
           })
         >[
           for (final entry in groups.entries) ...[
-            (heading: entry.key, group: null, record: null, index: 0, count: 0),
+            (
+              heading: entry.key,
+              group: null,
+              record: null,
+              question: null,
+              index: 0,
+              count: 0,
+            ),
             if (entry.value.length <= sliceThreshold)
               (
                 heading: null,
                 group: entry.value,
                 record: null,
+                question: null,
                 index: 0,
                 count: entry.value.length,
               )
@@ -621,12 +655,18 @@ class _RecordsPageState extends State<RecordsPage>
                 (
                   heading: null,
                   group: null,
-                  record: entry.value[i],
+                  record: entry.value[i].record,
+                  question: entry.value[i].question,
                   index: i,
                   count: entry.value.length,
                 ),
           ],
         ];
+    Widget buildEntry(ConversationRecord? record, Question? question) =>
+        record != null
+        ? _recordTile(theme, record, questionByConversation[record.id])
+        : _standaloneQuestionTile(theme, question!);
+
     return AutoLoadMore(
       enabled: _paged.hasMore && !_paged.loadingMore,
       onLoadMore: _loadMore,
@@ -641,7 +681,6 @@ class _RecordsPageState extends State<RecordsPage>
         itemCount: rows.length + (_paged.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index == rows.length) {
-            // 自动读下一页由 AutoLoadMore 负责，这里保留按钮作为失败后的兜底。
             return LoadMoreFooter(
               label: '读取更早的记录',
               loading: _paged.loadingMore,
@@ -668,7 +707,8 @@ class _RecordsPageState extends State<RecordsPage>
             return GroupCard(
               dividerIndent: dividerIndent,
               children: [
-                for (final record in item.group!) _recordTile(theme, record),
+                for (final entry in item.group!)
+                  buildEntry(entry.record, entry.question),
               ],
             );
           }
@@ -676,9 +716,171 @@ class _RecordsPageState extends State<RecordsPage>
             index: item.index,
             count: item.count,
             dividerIndent: dividerIndent,
-            child: _recordTile(theme, item.record!),
+            child: buildEntry(item.record, item.question),
           );
         },
+      ),
+    );
+  }
+
+  Widget _questionOnlyList(ZhixinTheme theme, List<Question> questions) {
+    final groups = <String, List<Question>>{};
+    final policy = AppScope.of(context).timePolicy;
+    final today = policy.attributionDate(policy.now);
+    for (final question in questions) {
+      final date =
+          question.lastAttemptedAt ?? question.updatedAt ?? question.createdAt;
+      final key = date == null
+          ? '更早'
+          : relativeDayHeading(policy.attributionDate(date), now: today);
+      groups.putIfAbsent(key, () => []).add(question);
+    }
+    final entries = groups.entries.toList(growable: false);
+    return ListView.builder(
+      controller: _learningScroll,
+      padding: EdgeInsets.fromLTRB(
+        theme.space.page,
+        theme.space.xs,
+        theme.space.page,
+        theme.space.xl + MediaQuery.paddingOf(context).bottom,
+      ),
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final group = entries[index];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(
+                top: theme.space.md,
+                bottom: theme.space.xs,
+                left: 2,
+              ),
+              child: Text(
+                group.key,
+                style: theme.text.labelLarge.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            GroupCard(
+              dividerIndent: LeadingIcon.indentOf(context),
+              children: [
+                for (final question in group.value)
+                  _standaloneQuestionTile(theme, question),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _standaloneQuestionTile(ZhixinTheme theme, Question question) {
+    final attempt = question.lastAttempt;
+    final openDraft = question.openDraft;
+    final hasDraft = openDraft != null;
+    final answer = attempt?.answerText.trim() ?? '';
+    final muted = theme.text.bodySmall.copyWith(
+      color: theme.colors.onSurfaceVariant,
+    );
+    final submittedAt = attempt?.submittedAt;
+    final footer = [
+      _goalLabel(question.goalId),
+      if (submittedAt != null) '作答于 ${shortTime(submittedAt)}',
+    ].join('，');
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('question-row-${question.id}'),
+      previewTitle: question.displayStem,
+      previewSubtitle: footer,
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: ZhixinSwipeAction(
+        label: hasDraft ? '继续作答' : '去作答',
+        icon: FLucideIcons.notebookPen,
+        onTriggered: () => _openLearning(question.id),
+      ),
+      contextActions: [
+        ZhixinContextAction(
+          label: hasDraft ? '继续作答' : '去作答',
+          icon: FLucideIcons.notebookPen,
+          onSelected: () => _openLearning(question.id),
+        ),
+        if (!hasDraft && attempt?.submitted == true)
+          ZhixinContextAction(
+            label: '复查（先不看上次）',
+            icon: FLucideIcons.rotateCcw,
+            onSelected: () => _openLearningRedo(question.id),
+          ),
+        if (question.conversationId case final convId?)
+          ZhixinContextAction(
+            label: '打开讨论',
+            icon: FLucideIcons.messageCircle,
+            onSelected: () => _openDiscussion(convId),
+          ),
+      ],
+      child: GroupRow(
+        leading: LeadingIcon(
+          FLucideIcons.notebookPen,
+          tone: hasDraft ? TagTone.attention : TagTone.accent,
+        ),
+        title: question.displayStem,
+        titleWidget: Text(
+          question.displayStem,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitleWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TagRow(
+              children: [
+                StatusTag(
+                  question.mastery.label,
+                  tone: question.mastery == QuestionMastery.mastered
+                      ? TagTone.muted
+                      : TagTone.accent,
+                ),
+                if (hasDraft) const StatusTag('未提交草稿', tone: TagTone.attention),
+                for (final tag in question.tags.take(3)) StatusTag(tag.name),
+              ],
+            ),
+            if (answer.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.xs),
+                child: Text(
+                  '作答：${plainSummary(answer)}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurface,
+                  ),
+                ),
+              ),
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.xs),
+              child: Text(footer, maxLines: 1, style: muted),
+            ),
+          ],
+        ),
+        suffix: moreMenu(
+          itemsBuilder: () => [
+            ZhixinMenuItem(
+              label: hasDraft ? '继续作答' : '去作答',
+              onSelected: () => _openLearning(question.id),
+            ),
+            if (!hasDraft && attempt?.submitted == true)
+              ZhixinMenuItem(
+                label: '复查（先不看上次）',
+                onSelected: () => _openLearningRedo(question.id),
+              ),
+            if (question.conversationId case final convId?)
+              ZhixinMenuItem(
+                label: '打开讨论',
+                onSelected: () => _openDiscussion(convId),
+              ),
+          ],
+        ),
+        onPress: () => _openLearning(question.id),
       ),
     );
   }
@@ -687,10 +889,10 @@ class _RecordsPageState extends State<RecordsPage>
     await RecordActions(context: context, goals: _goals).changeGoal(record.id);
   }
 
-  String _recordTitle(ConversationRecord record) =>
-      record.title ??
-      _questions[record.id]?.question.displayStem ??
-      record.displayTitle;
+  String _recordTitle(ConversationRecord record, [Question? question]) =>
+      record.title.trim().isNotEmpty
+      ? record.title.trim()
+      : (question?.displayStem ?? record.displayTitle);
 
   /// 清空一条学习记录；消息与作答一起删除。
   Future<void> _clear(ConversationRecord record) async {
@@ -700,27 +902,23 @@ class _RecordsPageState extends State<RecordsPage>
     ).clear(conversationId: record.id, title: _recordTitle(record));
   }
 
-  /// 一条学习记录：标题下先列类型与状态标签，再给最近一次提问或作答，最后
-  /// 一行写消息数、归属与时间。原来这些用间隔号连成两行灰字，状态和时间
-  /// 常被截断；拆开之后，有草稿的记录在列表里一眼能认出来。
-  Widget _recordTile(ZhixinTheme theme, ConversationRecord record) {
-    final question = _questions[record.id];
-    final title = _recordTitle(record);
+  /// 一条学习记录：标题下先列类型与状态标签，再给最近一次提问或作答，最后一行写消息数、归属与时间。
+  Widget _recordTile(
+    ZhixinTheme theme,
+    ConversationRecord record,
+    Question? question,
+  ) {
+    final title = _recordTitle(record, question);
     final preview = (record.preview ?? '').trim();
-    final hasDraft = record.hasDraft;
+    final hasDraft = question?.hasOpenDraft ?? false;
     final attempt = question?.lastAttempt;
-    final answer = attempt?.userAnswer?.trim();
-    Assessment? modelAssessment;
-    for (final assessment
-        in _assessments[attempt?.id] ?? const <Assessment>[]) {
-      if (assessment.kind == AssessmentKind.model) modelAssessment = assessment;
-    }
+    final answer = attempt?.answerText.trim();
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
     final submittedAt = question == null || hasDraft
         ? null
-        : question.lastAttempt?.submittedAt;
+        : attempt?.submittedAt;
     final footer = [
       '${record.messageCount} 条消息',
       _goalLabel(record.goalId),
@@ -738,7 +936,7 @@ class _RecordsPageState extends State<RecordsPage>
             ? FLucideIcons.notebookPen
             : FLucideIcons.messageCircle,
         onTriggered: () => question != null
-            ? _openLearning(record.id)
+            ? _openLearning(question.id)
             : _openDiscussion(record.id),
       ),
       trailingSwipe: ZhixinSwipeAction(
@@ -752,13 +950,13 @@ class _RecordsPageState extends State<RecordsPage>
           ZhixinContextAction(
             label: hasDraft ? '继续作答' : '去作答',
             icon: FLucideIcons.notebookPen,
-            onSelected: () => _openLearning(record.id),
+            onSelected: () => _openLearning(question.id),
           ),
         if (question != null && !hasDraft && attempt?.submitted == true)
           ZhixinContextAction(
             label: '复查（先不看上次）',
             icon: FLucideIcons.rotateCcw,
-            onSelected: () => _openLearningRedo(record.id),
+            onSelected: () => _openLearningRedo(question.id),
           ),
         ZhixinContextAction(
           label: '打开讨论',
@@ -768,7 +966,11 @@ class _RecordsPageState extends State<RecordsPage>
         ZhixinContextAction(
           label: '关联已有事项',
           icon: FLucideIcons.calendarPlus,
-          onSelected: () => PlanActions.linkRecord(context, record.id),
+          onSelected: () => PlanActions.linkRecord(
+            context,
+            record.id,
+            questionId: question?.id,
+          ),
         ),
         ZhixinContextAction(
           label: '改归属',
@@ -808,8 +1010,8 @@ class _RecordsPageState extends State<RecordsPage>
                   hasDraft
                       ? const StatusTag('未提交草稿', tone: TagTone.attention)
                       : StatusTag(
-                          statusLabel(question.status),
-                          tone: question.status == 'correct'
+                          question.mastery.label,
+                          tone: question.mastery == QuestionMastery.mastered
                               ? TagTone.muted
                               : TagTone.accent,
                         ),
@@ -822,9 +1024,7 @@ class _RecordsPageState extends State<RecordsPage>
                 ],
                 if (DiscussionActivity.isGenerating(record.id))
                   const StatusTag('正在生成回答', tone: TagTone.accent),
-                if (question?.question.sourceRef case final source?)
-                  StatusTag(source, icon: FLucideIcons.bookmark),
-                if (question == null && record.hasMaterial)
+                if (record.hasMaterial)
                   StatusTag(record.materialLabel, icon: FLucideIcons.bookOpen),
               ],
             ),
@@ -852,12 +1052,15 @@ class _RecordsPageState extends State<RecordsPage>
                   ),
                 ),
               ),
-            if (attempt != null && attempt.submitted)
+            if (attempt != null &&
+                attempt.submitted &&
+                attempt.modelResult != null &&
+                attempt.modelResult != AttemptModelResult.unknown)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
-                  '自评：${attempt.selfResult}'
-                  '${modelAssessment == null ? '' : '，判断：${plainSummary(modelAssessment.result)}'}',
+                  '批改：${attempt.modelResult!.label}'
+                  '${attempt.judgmentLabel.isEmpty ? '' : '（${attempt.judgmentLabel}）'}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: muted,
@@ -879,7 +1082,7 @@ class _RecordsPageState extends State<RecordsPage>
                   variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => _openLearning(record.id),
+                  onPress: () => _openLearning(question!.id),
                   prefix: const Icon(FLucideIcons.notebookPen),
                   child: const Text('继续作答'),
                 ),
@@ -891,12 +1094,12 @@ class _RecordsPageState extends State<RecordsPage>
             if (question != null && !hasDraft)
               ZhixinMenuItem(
                 label: '去作答',
-                onSelected: () => _openLearning(record.id),
+                onSelected: () => _openLearning(question.id),
               ),
             if (question != null && !hasDraft && attempt?.submitted == true)
               ZhixinMenuItem(
                 label: '复查（先不看上次）',
-                onSelected: () => _openLearningRedo(record.id),
+                onSelected: () => _openLearningRedo(question.id),
               ),
             if (hasDraft)
               ZhixinMenuItem(
@@ -905,14 +1108,18 @@ class _RecordsPageState extends State<RecordsPage>
               ),
             ZhixinMenuItem(
               label: '关联已有事项',
-              onSelected: () => PlanActions.linkRecord(context, record.id),
+              onSelected: () => PlanActions.linkRecord(
+                context,
+                record.id,
+                questionId: question?.id,
+              ),
             ),
             ZhixinMenuItem(label: '改归属', onSelected: () => _changeGoal(record)),
             ZhixinMenuItem(label: '清空记录', onSelected: () => _clear(record)),
           ],
         ),
         onPress: () => question != null
-            ? _openLearning(record.id)
+            ? _openLearning(question.id)
             : _openDiscussion(record.id),
       ),
     );

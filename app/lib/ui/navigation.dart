@@ -20,7 +20,6 @@ import 'about_page.dart';
 import 'account_page.dart';
 import 'camera_capture_page.dart';
 import 'cloud_backup_page.dart';
-import 'data_version_page.dart';
 import 'developer_page.dart';
 import 'discussion_page.dart';
 import 'embedding_settings_page.dart';
@@ -29,18 +28,13 @@ import 'learning_page.dart';
 import 'legal_document.dart';
 import 'materials_page.dart';
 import 'memory_page.dart';
-import 'memory_proposal_page.dart';
 import 'memory_search_page.dart';
 import 'model_api_keys_page.dart';
-import 'persona_page.dart';
 import 'plan_page.dart';
 import 'plan_search_page.dart';
-import 'plugins_page.dart';
 import 'question_crop_page.dart';
 import 'records_search_page.dart';
 import 'settings_page.dart';
-import 'study_plan_page.dart';
-import 'study_plan_list_page.dart';
 import 'theme.dart';
 
 export 'plan_entry.dart' show openPlanItem;
@@ -86,12 +80,14 @@ Future<void> openLearning(
   BuildContext context,
   String questionId, {
   String? planItemId,
+  bool reviewMode = false,
   bool startRedo = false,
 }) => _push<void>(
   context,
   (_) => LearningPage(
     questionId: questionId,
     planItemId: planItemId,
+    reviewMode: reviewMode,
     startRedo: startRedo,
   ),
 );
@@ -100,7 +96,11 @@ Future<void> openLearning(
 Future<void> openLearningRedo(BuildContext context, String questionId) =>
     _push<void>(
       context,
-      (_) => LearningPage(questionId: questionId, startRedo: true),
+      (_) => LearningPage(
+        questionId: questionId,
+        reviewMode: true,
+        startRedo: true,
+      ),
     );
 
 /// 打开一条已有讨论。
@@ -131,23 +131,22 @@ Future<void> openNewDiscussion(
   ),
 );
 
-/// 打开一份材料的详情；从学习步骤进入时可以只显示这一步的页码。
+/// 打开一份材料的详情；可按页码或片段范围定位。
 Future<void> openMaterial(
   BuildContext context,
   String materialId, {
+  int? pageNo,
   int? pageFrom,
   int? pageTo,
   String? stepTitle,
-  String? studyPlanId,
   String? planItemId,
 }) => _push<void>(
   context,
   (_) => MaterialDetailPage(
     materialId: materialId,
-    pageFrom: pageFrom,
-    pageTo: pageTo,
+    pageFrom: pageFrom ?? pageNo,
+    pageTo: pageTo ?? pageNo,
     stepTitle: stepTitle,
-    studyPlanId: studyPlanId,
     planItemId: planItemId,
   ),
 );
@@ -155,18 +154,6 @@ Future<void> openMaterial(
 /// 打开一条学习事项的详情；安排页本身仍是底栏页，详情走这个入口。
 Future<void> openPlanDetail(BuildContext context, String itemId) =>
     _push<void>(context, (_) => PlanPage.detail(itemId: itemId));
-
-/// 打开一份系统学习计划。
-Future<void> openStudyPlanList(
-  BuildContext context, {
-  required VoidCallback onOpenMaterials,
-}) => _push<void>(
-  context,
-  (_) => StudyPlanListPage(onOpenMaterials: onOpenMaterials),
-);
-
-Future<void> openStudyPlan(BuildContext context, String planId) =>
-    _push<void>(context, (_) => StudyPlanPage(planId: planId));
 
 /// 打开安排查找：按标题、目标、状态与截止日期查事项和计划步骤。
 ///
@@ -193,25 +180,9 @@ Future<void> openModelApiKeys(BuildContext context) =>
 Future<void> openMemory(BuildContext context) =>
     _push<void>(context, (_) => const MemoryPage());
 
-/// 打开记忆查找页：按正文、类别、适用范围与状态查找。
+/// 打开记忆查找页：按正文、适用范围与状态查找。
 Future<void> openMemorySearch(BuildContext context) =>
     _push<void>(context, (_) => const MemorySearchPage());
-
-/// 打开插件设置页：启停随应用编译的第一方插件。
-Future<void> openPlugins(BuildContext context) =>
-    _push<void>(context, (_) => const PluginsPage());
-
-/// 打开人格页：切换当前启用的内置人格。
-Future<void> openPersona(BuildContext context) =>
-    _push<void>(context, (_) => const PersonaPage());
-
-/// 打开“从作答整理记忆”页。
-Future<void> openMemoryProposal(BuildContext context) =>
-    _push<void>(context, (_) => const MemoryProposalPage());
-
-/// 打开数据版本页。
-Future<void> openDataVersion(BuildContext context) =>
-    _push<void>(context, (_) => const DataVersionPage());
 
 /// 打开关于与许可页。
 Future<void> openAbout(BuildContext context) =>

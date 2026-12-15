@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../data/db/app_database.dart' show zhixinDbFileName, zhixinDbSideFiles;
-import '../data/vector/vector_index.dart' show memoryIndexDirectoryName;
 import '../domain/rules/attachments.dart' show questionImagesDirName;
 import 'app_paths.dart' show AppPaths;
 
@@ -17,7 +16,7 @@ import 'app_paths.dart' show AppPaths;
 const List<String> legacyLayoutDirectories = [
   questionImagesDirName,
   AppPaths.vectorIndexDirName,
-  memoryIndexDirectoryName,
+  'memory_index',
   AppPaths.restorePointsDirName,
   AppPaths.dataVersionsDirName,
 ];

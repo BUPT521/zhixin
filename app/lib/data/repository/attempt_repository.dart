@@ -82,7 +82,8 @@ class AttemptRepository {
 
   Future<Attempt?> latestSubmitted(String questionId) async {
     final row = await _db.selectGenerated(
-      (db) => db.latestSubmittedAttemptForQuestion(questionId).getSingleOrNull(),
+      (db) =>
+          db.latestSubmittedAttemptForQuestion(questionId).getSingleOrNull(),
     );
     return row == null ? null : fromRow(row);
   }
@@ -130,20 +131,17 @@ class AttemptRepository {
     required String draftText,
     String solutionNote = '',
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.saveOpenAttemptDraft(
-          draftText.trim(),
-          solutionNote.trim(),
-          txn.stamp,
-          attemptId,
-        ),
-      );
-      await txn.enqueueOutbox('attempt', attemptId);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.saveOpenAttemptDraft(
+        draftText.trim(),
+        solutionNote.trim(),
+        txn.stamp,
+        attemptId,
+      ),
+    );
+    await txn.enqueueOutbox('attempt', attemptId);
+  });
 
   /// 模型批改结论；不改变题目的掌握度，掌握度由提交路径统一结算。
   Future<void> setModelAssessment(
@@ -153,22 +151,19 @@ class AttemptRepository {
     String feedback = '',
     bool? isCorrect,
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.setAttemptModelAssessment(
-          result.value,
-          modelBasis?.trim().isEmpty ?? true ? null : modelBasis!.trim(),
-          feedback.trim(),
-          isCorrect,
-          txn.stamp,
-          attemptId,
-        ),
-      );
-      await txn.enqueueOutbox('attempt', attemptId);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.setAttemptModelAssessment(
+        result.value,
+        modelBasis?.trim().isEmpty ?? true ? null : modelBasis!.trim(),
+        feedback.trim(),
+        isCorrect,
+        txn.stamp,
+        attemptId,
+      ),
+    );
+    await txn.enqueueOutbox('attempt', attemptId);
+  });
 
   /// 用户自己改对错判断与依据；与模型结论分开保存，界面以用户判断为准。
   Future<void> setUserJudgment(
@@ -177,21 +172,18 @@ class AttemptRepository {
     String? userBasis,
     String feedback = '',
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.setAttemptUserJudgment(
-          isCorrect,
-          userBasis?.trim().isEmpty ?? true ? null : userBasis!.trim(),
-          feedback.trim(),
-          txn.stamp,
-          attemptId,
-        ),
-      );
-      await txn.enqueueOutbox('attempt', attemptId);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.setAttemptUserJudgment(
+        isCorrect,
+        userBasis?.trim().isEmpty ?? true ? null : userBasis!.trim(),
+        feedback.trim(),
+        txn.stamp,
+        attemptId,
+      ),
+    );
+    await txn.enqueueOutbox('attempt', attemptId);
+  });
 
   /// 提交这次作答：写答案、参考解法、对错、依据与提交时刻，草稿清空。
   Future<void> submit(
@@ -202,64 +194,50 @@ class AttemptRepository {
     String? userBasis,
     String feedback = '',
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.submitAttempt(
-          answerText.trim(),
-          solutionNote.trim(),
-          isCorrect,
-          feedback.trim(),
-          userBasis?.trim().isEmpty ?? true ? null : userBasis!.trim(),
-          txn.stamp,
-          attemptId,
-        ),
-      );
-      await txn.enqueueOutbox('attempt', attemptId);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.submitAttempt(
+        answerText.trim(),
+        solutionNote.trim(),
+        isCorrect,
+        feedback.trim(),
+        userBasis?.trim().isEmpty ?? true ? null : userBasis!.trim(),
+        txn.stamp,
+        attemptId,
+      ),
+    );
+    await txn.enqueueOutbox('attempt', attemptId);
+  });
 
   /// 本次实际交付的有效提示层级。
   Future<void> raiseHintLevel(
     String attemptId,
     int level, {
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.setAttemptMaxHintLevel(
-          level.clamp(minHintLevel, maxHintLevelLimit),
-          txn.stamp,
-          attemptId,
-        ),
-      );
-      await txn.enqueueOutbox('attempt', attemptId);
-    },
-  );
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.setAttemptMaxHintLevel(
+        level.clamp(minHintLevel, maxHintLevelLimit),
+        txn.stamp,
+        attemptId,
+      ),
+    );
+    await txn.enqueueOutbox('attempt', attemptId);
+  });
 
-  Future<void> delete(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteAttempt(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('attempt', id);
-    },
-  );
+  Future<void> delete(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.softDeleteAttempt(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('attempt', id);
+      });
 
-  Future<void> restore(
-    String id, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) async {
-      await txn.executor.writeGenerated((db) => db.restoreAttempt(txn.stamp, id));
-      await txn.enqueueOutbox('attempt', id);
-    },
-  );
+  Future<void> restore(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.restoreAttempt(txn.stamp, id),
+        );
+        await txn.enqueueOutbox('attempt', id);
+      });
 }

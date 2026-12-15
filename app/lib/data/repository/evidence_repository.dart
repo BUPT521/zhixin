@@ -381,9 +381,8 @@ class EvidenceRepository {
     final questions = <String, QuestionRow>{};
     if (questionIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
-        (db) => db
-            .evidenceQuestionsCurrent(jsonEncode(questionIds.toList()))
-            .get(),
+        (db) =>
+            db.evidenceQuestionsCurrent(jsonEncode(questionIds.toList())).get(),
       );
       for (final row in rows) {
         questions[EvidenceId.question(row.id).value] = row;
@@ -811,9 +810,8 @@ class EvidenceRepository {
     }
     if (questionIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
-        (db) => db
-            .evidenceQuestionsCurrent(jsonEncode(questionIds.toList()))
-            .get(),
+        (db) =>
+            db.evidenceQuestionsCurrent(jsonEncode(questionIds.toList())).get(),
       );
       for (final row in rows) {
         final content = questionText(row.stem, row.referenceSolution);

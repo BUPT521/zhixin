@@ -13,7 +13,6 @@ import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v5.dart';
-import '../../domain/rules/uuid_v7.dart';
 import '../asset_store.dart';
 import 'app_database.dart' show zhixinDbSideFiles;
 import 'drift/app_database.dart';

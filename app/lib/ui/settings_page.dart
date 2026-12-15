@@ -6,8 +6,6 @@ import 'theme.dart';
 import 'zhixin_switch.dart';
 
 import '../app_scope.dart';
-import '../application/prefetch_results.dart';
-import '../application/prefetch_service.dart';
 import '../application/settings_service.dart';
 import '../application/update_check_service.dart';
 import '../domain/rules/time_policy.dart';
@@ -17,6 +15,7 @@ import 'copy.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
 import 'live_view.dart';
+import 'persona_dialog.dart';
 import 'settings_notices.dart';
 import 'update_notice.dart';
 import 'zhixin_dialog.dart';
@@ -55,6 +54,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   bool _reportCrashes = true;
   bool _reportUsage = true;
+  String? _activeStyleLabel;
 
   /// 手动检查更新进行中：按钮禁用，副标题改成读取状态。
   bool _checkingUpdates = false;
@@ -79,17 +79,6 @@ class _SettingsPageState extends State<SettingsPage> {
     final scope = AppScope.of(context);
     _themeMode = scope.themeMode.value;
     _themeAccent = scope.themeAccent.value;
-    // 从“我的”打开时，一级界面切进来之后已经在后台读过这一页的首屏；
-    // 先填上，再让下面这一次完整读取刷新。
-    final prewarm = scope.prefetch.take<SettingsPagePrewarm>(
-      PrefetchKey.settings,
-    );
-    if (prewarm != null) {
-      _reportCrashes = prewarm.reportCrashes;
-      _reportUsage = prewarm.reportUsage;
-      _loading = false;
-      _prewarmed = true;
-    }
     _stream = scope.settings.edit.watchSettings();
     _loadLocal(scope);
   }
@@ -207,6 +196,8 @@ class _SettingsPageState extends State<SettingsPage> {
       final reportCrashes = await scope.settings.edit.crashReporting();
       final reportUsage = await scope.accountServices.activeReport.enabled();
       final developerMode = await scope.accountServices.account.developerMode();
+      await scope.settings.personas.load();
+      final activeStyleLabel = scope.settings.personas.active?.name;
       if (!mounted) return;
       // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
       if (!_prewarmed) await context.afterTransition();
@@ -215,6 +206,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _developerMode = developerMode;
         _reportCrashes = reportCrashes;
         _reportUsage = reportUsage;
+        _activeStyleLabel = activeStyleLabel;
         _loading = false;
       });
     } catch (error, stack) {
@@ -250,6 +242,14 @@ class _SettingsPageState extends State<SettingsPage> {
     await openDeveloperSettings(context);
     if (!mounted) return;
     await _loadLocal(scope);
+  }
+
+  /// 选择或自定义搭子的对话与学习风格，关闭面板后刷新展示标签。
+  Future<void> _editStyle() async {
+    final personas = AppScope.of(context).settings.personas;
+    await showPersonaStyleSheet(context);
+    if (!mounted) return;
+    setState(() => _activeStyleLabel = personas.active?.name);
   }
 
   /// 手动检查更新：与启动检查走同一套流程，结果就地说明；有更新时另弹提示。
@@ -383,7 +383,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ZhixinSelect<int>(
                 value: cutoff,
                 label: '每天的截止时间',
-                description: '截止时刻前的凌晨记录计入前一天；保存后立即生效，可在数据版本页撤销。',
+                description: '截止时刻前的凌晨记录计入前一天；保存后立即生效。',
                 options: {
                   for (var hour = 0; hour <= 6; hour++) hour: '$hour 点',
                 },
@@ -452,6 +452,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   // 保存成功之后换一条新流，开关随读到的新值更新。
                   _reloadSettings();
                 },
+              ),
+              const CardDivider(),
+              GroupRow(
+                icon: FLucideIcons.sparkles,
+                title: '对话与学习风格',
+                subtitle: '决定搭子提问、引导与回应语气；不改动题目与事实判断。',
+                trailingText: _activeStyleLabel ?? '默认语气',
+                onPress: _editStyle,
               ),
             ],
           ),

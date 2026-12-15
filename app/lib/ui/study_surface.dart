@@ -242,8 +242,8 @@ class StudySurface {
                 children: [
                   for (final entry in entries)
                     GroupRow(
-                      icon: entry.isPlan
-                          ? FLucideIcons.route
+                      icon: entry.isReviewQuestion
+                          ? FLucideIcons.bookCheck
                           : FLucideIcons.messageCircle,
                       title: nowEntryTitle(entry),
                       onPress: () => Navigator.of(sheet).pop(entry),
@@ -256,7 +256,7 @@ class StudySurface {
             final match = fresh
                 .where(
                   (e) =>
-                      e.plan?.id == choice.plan?.id &&
+                      e.question?.id == choice.question?.id &&
                       e.record?.id == choice.record?.id,
                 )
                 .firstOrNull;
@@ -265,11 +265,11 @@ class StudySurface {
             }
             target = match;
           }
-          if (target.plan != null) {
-            unawaited(openStudyPlan(context, target.plan!.id));
-          } else if (target.hasDraft) {
-            unawaited(openLearning(context, target.record!.id));
-          } else {
+          if (target.question != null) {
+            unawaited(
+              openLearning(context, target.question!.id, reviewMode: true),
+            );
+          } else if (target.record != null) {
             unawaited(openDiscussion(context, target.record!.id));
           }
       }
