@@ -172,6 +172,56 @@ void main() {
     expect(await commitIds(rig.raw), [2, 3]);
   });
 
+  test('阻塞清理时只统计本机未推送提交，不把远端提交算进待同步条数', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+
+    // 写入一条本机提交并标记已推送到它。
+    await addMemory(rig, '已推送的本机记忆');
+    final pushedHead = await rig.engine.headId(rig.raw);
+    await RevisionCursors(rig.raw)
+        .set(RevisionCursor.syncPushed, pushedHead, blocking: true);
+
+    // 拉入一条远端提交：它来自其他设备，不需要再推送到云端。
+    await rig.revisions.applyRemoteCommit(
+      uid: 'remote-uid-1',
+      originDevice: 'other-device',
+      actor: 'user',
+      action: '远端写入记忆',
+      kind: RevisionKind.write,
+      changes: [
+        RevisionChange(
+          commitId: 0,
+          seq: 1,
+          table: 'memory',
+          rowKey: 'remote-mem-1',
+          op: ChangeOp.insert,
+          after: {
+            'id': RevisionValue.of('remote-mem-1'),
+            'kind': RevisionValue.of('semantic'),
+            'content': RevisionValue.of('来自另一台设备'),
+            'scope': RevisionValue.of(null),
+            'source_kind': RevisionValue.of('user'),
+            'source_id': RevisionValue.of(null),
+            'valid_until': RevisionValue.of(null),
+            'search_terms': RevisionValue.of(''),
+            'reviewed_at': RevisionValue.of(null),
+            'status': RevisionValue.of('active'),
+            'created_at': RevisionValue.of('2026-11-20 09:00:00'),
+            'updated_at': RevisionValue.of('2026-11-20 09:00:00'),
+          },
+        ),
+      ],
+    );
+    expect(await rig.revisions.historyBlockers(clearing: true), isEmpty);
+
+    // 再新增一条本机提交：总共有两条提交落在游标之后，但只有这一条未同步。
+    await addMemory(rig, '未推送的本机记忆');
+    final reasons = await rig.revisions.historyBlockers(clearing: true);
+    expect(reasons, hasLength(1));
+    expect(reasons.single, '还有 1 条修改没有同步到云端，先同步再清理');
+  });
+
   test('清理历史不回退提交编号', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

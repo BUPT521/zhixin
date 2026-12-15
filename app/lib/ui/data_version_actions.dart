@@ -144,13 +144,14 @@ extension _DataVersionActions on _DataVersionPageState {
   Future<void> _showDetails(RevisionDetails details) {
     final commit = details.commit;
     final theme = context.zhixin;
+    final pruned = details.changes.isEmpty && commit.byteLength > 0;
     return _detailSheet(
       title: commit.action,
       summary:
           '${_timeText(commit.createdAt)} · ${_actorLabel(commit.actor)} · '
           '${commit.changeCount} 处变化',
       empty: details.changes.isEmpty,
-      emptyText: '这次提交没有明细。',
+      emptyText: pruned ? '这条提交的变更明细已经被历史裁剪清理，只保留提交记录与状态摘要。' : '这次提交没有明细。',
       children: [
         for (final change in details.changes) _changeTile(theme, change),
       ],

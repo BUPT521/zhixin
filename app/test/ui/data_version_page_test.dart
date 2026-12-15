@@ -621,6 +621,39 @@ void main() {
     expect(find.textContaining('已替换'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('明细已被历史裁剪的命名提交不显示“这次提交没有明细”', (tester) async {
+    final appScope = (await openPage(tester)).scope;
+    late int namedId;
+    await tester.runAsync(() async {
+      await appScope.study.plan.addGoal(title: '将被裁剪明细的目标');
+      namedId = await appScope.testing.db
+          .rawQuery(
+            'SELECT head_commit_id AS id FROM revision_state WHERE id = 1',
+          )
+          .then((rows) => rows.single['id']! as int);
+      await appScope.data.revisions.name(namedId, label: '保留标签');
+      await appScope.chat.discussion.createConversation(title: '保留的后续讨论');
+      await appScope.testing.db.execute(
+        "UPDATE revision_commit SET created_at = '2020-01-01 00:00:00' WHERE id = ?",
+        [namedId],
+      );
+      await appScope.data.revisions.prune(retentionDays: 0, maxBytes: 1);
+    });
+    await settle(tester);
+
+    final row = find.byKey(ValueKey('commit-row-$namedId'));
+    await scrollTo(tester, row);
+    await tester.tap(
+      find.descendant(of: row, matching: find.byIcon(FLucideIcons.ellipsis)),
+    );
+    await settle(tester);
+    await tester.tap(find.text('查看明细'));
+    await settle(tester);
+    expect(find.text('这条提交的变更明细已经被历史裁剪清理，只保留提交记录与状态摘要。'), findsOneWidget);
+    expect(find.text('这次提交没有明细。'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Widget _host(

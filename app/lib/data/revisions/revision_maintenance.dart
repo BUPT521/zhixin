@@ -131,10 +131,18 @@ mixin RevisionMaintenanceMixin {
     for (final row in rows) {
       final name = row['name']! as String;
       final position = row['position']! as int;
-      final pending = head - position;
       if (name == RevisionCursor.syncPushed) {
-        reasons.add('还有 $pending 条修改没有同步到云端，先同步再清理');
+        final pending = await _countRows(
+          executor,
+          'revision_commit',
+          where: 'id > ? AND origin_device IS NULL',
+          whereArgs: [position],
+        );
+        if (pending > 0) {
+          reasons.add('还有 $pending 条修改没有同步到云端，先同步再清理');
+        }
       } else {
+        final pending = head - position;
         reasons.add('读取位置 $name 停在 $position，还有 $pending 条修改没有处理，先处理再清理');
       }
     }
