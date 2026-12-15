@@ -259,7 +259,6 @@ Future<void> applyRemoteCommit(
         after: typedRow({
           'id': 'conv-$deviceId',
           'title': '其他设备追加的讨论',
-          'entry_kind': 'text',
           'created_at': '2026-11-20 09:00:00',
           'updated_at': '2026-11-20 09:00:00',
         }),

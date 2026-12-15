@@ -18,7 +18,7 @@ import '../support/test_db.dart';
 import 'package:zhixin/data/db/sql.dart';
 
 void main() {
-  test('新库是当前 schema，12 张业务表与版本元数据就位', () async {
+  test('新库是当前 schema，11 张业务表与版本元数据就位', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
@@ -40,13 +40,13 @@ void main() {
     );
     expect(
       versionedTableNames,
-      hasLength(12),
-      reason: '采集表 12 张：记忆使用统计 memory_usage 参与采集，local_memory_use 是本机缓冲',
+      hasLength(11),
+      reason: '采集表 11 张：记忆使用统计 memory_usage 参与采集，local_memory_use 是本机缓冲',
     );
     expect(
       schemaTableNames(),
-      hasLength(25),
-      reason: 'schema 35 删除 asset_chunk，共 25 张表',
+      hasLength(24),
+      reason: 'schema 36 删除 assessment，共 24 张表',
     );
     final classified = {
       ...versionedTableNames,
@@ -126,7 +126,6 @@ void main() {
         'source_ref',
         'context_text',
         'goal_id',
-        'question_message_id',
       ]),
     );
     // 讨论是否结束由 ended_at 推出，status 恒等于 ended_at IS NOT NULL（审查 S20）。
@@ -156,8 +155,6 @@ void main() {
         'note',
       ]),
     );
-    expect(await columns('assessment'), contains('kind'));
-    expect(await columns('assessment'), isNot(contains('verified')));
     // 完整性只认整库摘要一个原语：提交没有哈希链与现存的条数列，冲突条数与
     // 变更条数读取时现数（ADR-0054 与审查 S1）。
     expect(
@@ -264,16 +261,7 @@ void main() {
             )).first['sql']!
             as String;
     expect(commitSql.toUpperCase(), isNot(contains('AUTOINCREMENT')));
-    expect(await columns('assessment'), isNot(contains('source_json')));
     expect(await columns('memory'), isNot(contains('valid_from')));
-    final assessmentSql =
-        (await selectRows(
-              db,
-              'sqlite_master',
-              where: "type = 'table' AND name = 'assessment'",
-            )).first['sql']!
-            as String;
-    expect(assessmentSql, isNot(contains("'self'")));
     await expectLater(
       insertRow(db, 'attempt', {
         'created_at': '2026-11-07 09:00:00',
@@ -366,7 +354,7 @@ void main() {
     expect(await selectRows(rebuilt, 'conversation'), isEmpty);
     final info = await rebuilt.rawQuery('PRAGMA table_info(conversation)');
     final columns = {for (final row in info) row['name']! as String};
-    expect(columns, containsAll(['material_id', 'page_no', 'entry_kind']));
+    expect(columns, containsAll(['material_id', 'page_no']));
     final materialInfo = await rebuilt.rawQuery('PRAGMA table_info(material)');
     expect({
       for (final row in materialInfo) row['name']! as String,
@@ -691,7 +679,6 @@ void main() {
     await insertRow(v34Raw, 'conversation', {
       'id': 'conv-1',
       'title': '带图讨论',
-      'entry_kind': 'photo',
       'created_at': '2026-11-10 09:00:00',
       'updated_at': '2026-11-10 09:00:00',
     });
@@ -858,7 +845,6 @@ void main() {
     await insertRow(db, 'conversation', {
       'id': 'conv-keep',
       'title': '不能丢',
-      'entry_kind': 'photo',
       'created_at': '2026-11-10 09:00:00',
       'updated_at': '2026-11-10 09:00:00',
     });

@@ -74,7 +74,6 @@ void main() {
       'title': '讨论',
       'goal_id': goal,
       'material_id': material,
-      'entry_kind': 'text',
       'created_at': '2026-11-10T09:00:00',
       'updated_at': '2026-11-10T09:00:00',
     });
@@ -133,15 +132,6 @@ void main() {
       'updated_at': '2026-11-10T10:00:00',
     });
     expect(await lastTables(), {'attempt'});
-    await insertRow(rig.db, 'assessment', {
-      'id': 'assessment-1',
-      'attempt_id': attempt,
-      'kind': 'model',
-      'result': '对',
-      'created_at': '2026-11-10T10:00:00',
-      'updated_at': '2026-11-10T10:00:00',
-    });
-    expect(await lastTables(), {'assessment'});
     await insertRow(rig.db, 'memory', {
       'id': 'memory-1',
       'kind': 'semantic',
@@ -161,7 +151,7 @@ void main() {
     );
     expect(
       await lastTables(),
-      containsAll({'conversation', 'message', 'attempt', 'assessment'}),
+      containsAll({'conversation', 'message', 'attempt'}),
     );
   });
 
@@ -170,7 +160,6 @@ void main() {
     await insertRow(rig.db, 'conversation', {
       'id': conversation,
       'title': '图片',
-      'entry_kind': 'photo',
       'created_at': '2026-11-10T09:00:00',
       'updated_at': '2026-11-10T09:00:00',
     });

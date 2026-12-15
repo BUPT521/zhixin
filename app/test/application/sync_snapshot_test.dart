@@ -445,7 +445,6 @@ void main() {
       await insertRow(txn, 'conversation', {
         'id': 'c1',
         'title': '没有推上去的讨论',
-        'entry_kind': 'text',
         'created_at': '2026-11-30 10:00:00',
         'updated_at': '2026-11-30 10:00:00',
       });

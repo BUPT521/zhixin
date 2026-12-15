@@ -14,12 +14,7 @@ Future<String> _record(
   List<String> images = const [],
   String? sourceRef,
 }) async {
-  final id = await conversations.create(
-    entryKind: stem.isEmpty
-        ? EntryKind.photo
-        : (images.isEmpty ? EntryKind.text : EntryKind.textPhoto),
-    sourceRef: sourceRef,
-  );
+  final id = await conversations.create(sourceRef: sourceRef);
   await conversations.append(
     id,
     role: MessageRole.user,
@@ -99,7 +94,7 @@ void main() {
     final study = StudyRepository(db);
     final tasks = TaskRepository(db);
 
-    final id = await conversations.create(entryKind: EntryKind.text);
+    final id = await conversations.create();
     await conversations.append(id, role: MessageRole.user, content: '再做一次');
     final goalA = await tasks.createGoal(title: '目标 A');
     final goalB = await tasks.createGoal(title: '目标 B');
@@ -119,7 +114,7 @@ void main() {
 
     expect(await attempts.recentSessionGoal(id), goalB);
 
-    final plain = await conversations.create(entryKind: EntryKind.text);
+    final plain = await conversations.create();
     expect(await attempts.recentSessionGoal(plain), isNull);
   });
 
@@ -190,7 +185,7 @@ void main() {
     addTearDown(db.close);
     final conversations = ConversationRepository(db);
     final attempts = AttemptRepository(db);
-    final id = await conversations.create(entryKind: EntryKind.text);
+    final id = await conversations.create();
     await conversations.append(id, role: MessageRole.user, content: '同时开始作答');
 
     final started = await Future.wait([
@@ -209,7 +204,7 @@ void main() {
     final conversations = ConversationRepository(db);
     final attempts = AttemptRepository(db);
 
-    final plain = await conversations.create(entryKind: EntryKind.text);
+    final plain = await conversations.create();
     await conversations.append(plain, role: MessageRole.user, content: '只是讨论');
     expect(await conversations.questionRows(), isEmpty);
 

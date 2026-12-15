@@ -147,7 +147,6 @@ void main() {
       'title': '条件概率讨论',
       'material_id': materialId,
       'page_no': 3,
-      'entry_kind': 'text_photo',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:05:00',
     });

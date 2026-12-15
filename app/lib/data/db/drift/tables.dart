@@ -284,6 +284,7 @@ class Conversations extends Table {
   @override
   String get tableName => 'conversation';
   TextColumn get id => text()();
+
   /// 系统创建的学习记录可以带一个标签；用户讨论留空，标题由第一条消息派生。
   TextColumn get title => text().nullable()();
   TextColumn get goalId => text().nullable().references(
@@ -485,6 +486,7 @@ class Attempts extends Table {
   TextColumn get id => text()();
   TextColumn get conversationId =>
       text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+
   /// 这次作答的原题消息；题目由消息派生，不再挂在记录上。
   TextColumn get questionMessageId => text().nullable()();
   TextColumn get sessionId => text().nullable().references(
@@ -502,6 +504,7 @@ class Attempts extends Table {
   BoolColumn get isCorrect => boolean().nullable()();
   BoolColumn get independent => boolean().nullable()();
   BoolColumn get delayed => boolean().withDefault(const Constant(false))();
+
   /// 提取自哪条用户消息；手工开始的作答为空。
   TextColumn get sourceMessageId => text().nullable()();
   TextColumn get feedback => text().nullable()();

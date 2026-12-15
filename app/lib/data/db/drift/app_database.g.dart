@@ -14580,7 +14580,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int? rowLimit,
   ) {
     return customSelect(
-      'SELECT c.id, c.source_ref, c.context_text, c.page_no, c.created_at, c.updated_at, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' AND m.id = (COALESCE((SELECT a2.question_message_id FROM attempt AS a2 WHERE a2.conversation_id = c.id ORDER BY a2.id DESC LIMIT 1), (SELECT m2.id FROM message AS m2 WHERE m2.conversation_id = c.id AND m2.role = \'user\' ORDER BY m2.id LIMIT 1))) LIMIT 1) AS stem, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' AND m.id = (COALESCE((SELECT a2.question_message_id FROM attempt AS a2 WHERE a2.conversation_id = c.id ORDER BY a2.id DESC LIMIT 1), (SELECT m2.id FROM message AS m2 WHERE m2.conversation_id = c.id AND m2.role = \'user\' ORDER BY m2.id LIMIT 1))) LIMIT 1) AS image_hashes_json, a.id AS last_attempt_id, a.session_id AS last_attempt_session_id, a.user_answer AS last_attempt_user_answer, a.solution AS last_attempt_solution, a.is_correct AS last_attempt_is_correct, a.independent AS last_attempt_independent, a.feedback AS last_attempt_feedback, a.delayed AS last_attempt_delayed, a.submitted_at AS last_attempt_submitted_at, a.created_at AS last_attempt_created_at, EXISTS (SELECT 1 AS _c0 FROM attempt AS a3 WHERE a3.conversation_id = c.id AND a3.submitted_at IS NULL) AS has_draft FROM conversation AS c LEFT JOIN attempt AS a ON a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) WHERE EXISTS (SELECT 1 AS _c1 FROM attempt AS a3 WHERE a3.conversation_id = c.id) AND (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1))) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?2, -1)',
+      'SELECT c.id, c.source_ref, c.context_text, c.page_no, c.created_at, c.updated_at, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' AND m.id = (COALESCE((SELECT a2.question_message_id FROM attempt AS a2 WHERE a2.conversation_id = c.id ORDER BY a2.id DESC LIMIT 1), (SELECT m2.id FROM message AS m2 WHERE m2.conversation_id = c.id AND m2.role = \'user\' ORDER BY m2.id LIMIT 1))) LIMIT 1) AS stem, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' AND m.id = (COALESCE((SELECT a2.question_message_id FROM attempt AS a2 WHERE a2.conversation_id = c.id ORDER BY a2.id DESC LIMIT 1), (SELECT m2.id FROM message AS m2 WHERE m2.conversation_id = c.id AND m2.role = \'user\' ORDER BY m2.id LIMIT 1))) LIMIT 1) AS image_hashes_json, a.id AS last_attempt_id, a.session_id AS last_attempt_session_id, a.user_answer AS last_attempt_user_answer, a.solution AS last_attempt_solution, a.is_correct AS last_attempt_is_correct, a.independent AS last_attempt_independent, a.feedback AS last_attempt_feedback, a.question_message_id AS last_attempt_question_message_id, a.model_result AS last_attempt_model_result, a.model_basis AS last_attempt_model_basis, a.model_at AS last_attempt_model_at, a.user_basis AS last_attempt_user_basis, a.delayed AS last_attempt_delayed, a.submitted_at AS last_attempt_submitted_at, a.created_at AS last_attempt_created_at, EXISTS (SELECT 1 AS _c0 FROM attempt AS a3 WHERE a3.conversation_id = c.id AND a3.submitted_at IS NULL) AS has_draft FROM conversation AS c LEFT JOIN attempt AS a ON a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) WHERE EXISTS (SELECT 1 AS _c1 FROM attempt AS a3 WHERE a3.conversation_id = c.id) AND (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1))) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?2, -1)',
       variables: [Variable<String>(conversationIds), Variable<int>(rowLimit)],
       readsFrom: {
         this.conversations,
@@ -14613,6 +14613,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
           'last_attempt_independent',
         ),
         lastAttemptFeedback: row.readNullable<String>('last_attempt_feedback'),
+        lastAttemptQuestionMessageId: row.readNullable<String>(
+          'last_attempt_question_message_id',
+        ),
+        lastAttemptModelResult: row.readNullable<String>(
+          'last_attempt_model_result',
+        ),
+        lastAttemptModelBasis: row.readNullable<String>(
+          'last_attempt_model_basis',
+        ),
+        lastAttemptModelAt: row.readNullable<String>('last_attempt_model_at'),
+        lastAttemptUserBasis: row.readNullable<String>(
+          'last_attempt_user_basis',
+        ),
         lastAttemptDelayed: row.readNullable<bool>('last_attempt_delayed'),
         lastAttemptSubmittedAt: row.readNullable<String>(
           'last_attempt_submitted_at',
@@ -16315,6 +16328,11 @@ class QuestionRowsResult {
   final bool? lastAttemptIsCorrect;
   final bool? lastAttemptIndependent;
   final String? lastAttemptFeedback;
+  final String? lastAttemptQuestionMessageId;
+  final String? lastAttemptModelResult;
+  final String? lastAttemptModelBasis;
+  final String? lastAttemptModelAt;
+  final String? lastAttemptUserBasis;
   final bool? lastAttemptDelayed;
   final String? lastAttemptSubmittedAt;
   final String? lastAttemptCreatedAt;
@@ -16337,6 +16355,11 @@ class QuestionRowsResult {
     this.lastAttemptIsCorrect,
     this.lastAttemptIndependent,
     this.lastAttemptFeedback,
+    this.lastAttemptQuestionMessageId,
+    this.lastAttemptModelResult,
+    this.lastAttemptModelBasis,
+    this.lastAttemptModelAt,
+    this.lastAttemptUserBasis,
     this.lastAttemptDelayed,
     this.lastAttemptSubmittedAt,
     this.lastAttemptCreatedAt,

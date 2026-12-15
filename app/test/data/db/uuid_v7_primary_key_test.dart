@@ -4,20 +4,18 @@ import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/revisions/revision_engine.dart'
     show versionedTableNames;
 import 'package:zhixin/domain/models/revision_models.dart' show ChangeOp;
-import 'package:zhixin/data/repository/assessment_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/study_plan_repository.dart';
 import 'package:zhixin/data/repository/study_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
-import 'package:zhixin/domain/models/assessment.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/rules/uuid_v7.dart';
 
 import '../../support/test_db.dart';
 
-/// UUIDv7 主键（ADR-0018）：参与版本采集的 12 张业务表用文本主键，插入前由写入方生成，
+/// UUIDv7 主键（ADR-0018）：参与版本采集的 11 张业务表用文本主键，插入前由写入方生成，
 /// 时间有序且带版本位与变体位；增量同步让两台设备按同一文本定位同一行，
 /// 因此一次提交里的父行与子行引用必须能在这条提交的变更明细里对上。
 ///
@@ -101,7 +99,7 @@ void main() {
     addTearDown(db.close);
 
     final uuidTables = _uuidPrimaryKeyTables();
-    expect(uuidTables, hasLength(12), reason: '参与版本采集的 12 张业务表都用文本主键');
+    expect(uuidTables, hasLength(11), reason: '参与版本采集的 11 张业务表都用文本主键');
 
     final columnTypes = <String, Map<String, String>>{};
     for (final table in uuidTables) {
@@ -169,7 +167,6 @@ void main() {
     final study = StudyRepository(rig.db, clock: _fixedClock);
     final conversations = ConversationRepository(rig.db, clock: _fixedClock);
     final attempts = AttemptRepository(rig.db, clock: _fixedClock);
-    final assessments = AssessmentRepository(rig.db, clock: _fixedClock);
     final materials = MaterialRepository(rig.db, clock: _fixedClock);
     final studyPlans = StudyPlanRepository(rig.db, clock: _fixedClock);
 
@@ -192,11 +189,6 @@ void main() {
     final attempt = await attempts.ensureOpenAttempt(
       conversationId,
       sessionId: session.id,
-    );
-    final assessmentId = await assessments.add(
-      attemptId: attempt.id,
-      kind: AssessmentKind.user,
-      result: '先看提示再独立做一遍',
     );
     final materialId = await materials.create(
       title: '概率论讲义',
@@ -246,7 +238,6 @@ void main() {
       'conversation': conversationId,
       'message': message.id,
       'attempt': attempt.id,
-      'assessment': assessmentId,
       'material': materialId,
       'material_page': pageId,
       'study_plan': planId,
@@ -275,7 +266,6 @@ void main() {
     expect(await foreignKey('message', 'conversation_id'), conversationId);
     expect(await foreignKey('attempt', 'conversation_id'), conversationId);
     expect(await foreignKey('attempt', 'session_id'), session.id);
-    expect(await foreignKey('assessment', 'attempt_id'), attempt.id);
     expect(await foreignKey('material_page', 'material_id'), materialId);
     expect(await foreignKey('study_plan', 'material_id'), materialId);
   });
@@ -288,7 +278,6 @@ void main() {
     final study = StudyRepository(rig.db, clock: _fixedClock);
     final conversations = ConversationRepository(rig.db, clock: _fixedClock);
     final attempts = AttemptRepository(rig.db, clock: _fixedClock);
-    final assessments = AssessmentRepository(rig.db, clock: _fixedClock);
 
     // 目标、事项、场次、记录、消息、草稿与判断落在同一条提交里：
     // 同步到另一台设备时先应用父行的文本主键，子行的外键才对得上。
@@ -319,12 +308,6 @@ void main() {
         sessionId: session.id,
         transaction: txn,
       );
-      final assessmentId = await assessments.add(
-        attemptId: attempt.id,
-        kind: AssessmentKind.user,
-        result: '先看提示再独立做一遍',
-        transaction: txn,
-      );
       return (
         goalId: goalId,
         itemId: itemId,
@@ -332,7 +315,6 @@ void main() {
         conversationId: conversationId,
         messageId: message.id,
         attemptId: attempt.id,
-        assessmentId: assessmentId,
       );
     }, label: '一次写入');
 
@@ -342,7 +324,7 @@ void main() {
     final changes = await rig.engine.changesFor(rig.raw, head);
     expect(changes.map((change) => change.op).toSet(), {
       ChangeOp.insert,
-    }, reason: '一次提交里的八行都是新增');
+    }, reason: '一次提交里的六行都是新增');
 
     final rowKeys = <String, Set<String>>{};
     for (final change in changes) {
@@ -358,7 +340,6 @@ void main() {
       'conversation': written.conversationId,
       'message': written.messageId,
       'attempt': written.attemptId,
-      'assessment': written.assessmentId,
     };
     expect(rowKeys.keys.toSet(), expected.keys.toSet());
     for (final entry in expected.entries) {
@@ -382,7 +363,6 @@ void main() {
       ('message', 'conversation_id', written.conversationId),
       ('attempt', 'conversation_id', written.conversationId),
       ('attempt', 'session_id', written.sessionId),
-      ('assessment', 'attempt_id', written.attemptId),
     ];
     final parents = {
       written.goalId: 'learning_goal',

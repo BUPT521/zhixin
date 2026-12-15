@@ -10,7 +10,6 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/domain/models/assessment.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/result.dart';
@@ -450,11 +449,10 @@ void main() {
     expect(draft.hintUsed, isTrue);
     expect(draft.feedback, '卡在定义');
     expect(draft.submitted, isFalse);
-    final checkables = await tester.runAsync(
-      () => scope!.testing.assessments.forAttempt(draft.id),
+    final checkable = await tester.runAsync(
+      () => scope!.testing.attempts.attemptById(draft.id),
     );
-    expect(checkables, hasLength(1));
-    expect(checkables!.single.result, '与标准答案一致');
+    expect(checkable?.userBasis, '与标准答案一致');
 
     // 提交直接使用页面上的草稿，不再经过提交弹窗；提交后编辑区清空。
     await tester.ensureVisible(find.text('提交作答'));
@@ -525,9 +523,8 @@ void main() {
         isCorrect: true,
         independent: true,
       );
-      await scope!.testing.assessments.add(
-        attemptId: attempt.id,
-        kind: AssessmentKind.model,
+      await scope!.testing.attempts.setModelAssessment(
+        attempt.id,
         result: '步骤完整，结论正确',
         basis: '对照材料第 2 页',
       );

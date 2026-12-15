@@ -12,6 +12,8 @@ import 'literal_match.dart';
 import '../../domain/models/evidence.dart';
 import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
+import '../../domain/models/chat_message.dart';
+import '../../domain/models/chat_message_payload.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/score.dart';
 import '../../domain/rules/embedding.dart';
@@ -624,38 +626,63 @@ class EvidenceRepository {
     );
     // 查询按提交时间倒序取最近的若干次，这里反转成时间正序；截断仍发生在
     // 时间正序之前，调用方拿到的“上次”是本次之前最近的一次。
-    return rows.reversed
-        .map(
-          (row) => ThreadAttempt(
-            attempt: attemptFromFields(
+    final result = <ThreadAttempt>[];
+    for (final row in rows.reversed) {
+      final attempt = attemptFromFields(
+        id: row.id,
+        conversationId: row.conversationId,
+        questionMessageId: row.questionMessageId,
+        sessionId: row.sessionId,
+        redoOfAttemptId: row.redoOfAttemptId,
+        userAnswer: row.userAnswer,
+        solution: row.solution,
+        sourceMessageId: row.sourceMessageId,
+        isCorrect: row.isCorrect,
+        independent: row.independent,
+        feedback: row.feedback,
+        modelResult: row.modelResult,
+        modelBasis: row.modelBasis,
+        modelAt: row.modelAt,
+        userBasis: row.userBasis,
+        delayed: row.delayed,
+        submittedAt: row.submittedAt,
+        createdAt: row.createdAt,
+      );
+      result.add(
+        ThreadAttempt(
+          attempt: attempt.copyWith(helps: await _helpsOf(attempt.id)),
+          conversationId: row.conversationId,
+          stem: row.threadStem,
+          sourceRef: row.threadSourceRef,
+          materialId: row.threadMaterialId,
+          pageNo: row.threadPageNo,
+          goalId: row.threadGoalId,
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// 一次作答的帮助消息，还原成视图；跨次回看要按它区分帮助次数与自评。
+  Future<List<HelpEntry>> _helpsOf(String attemptId) async {
+    final rows = await _db.selectGenerated(
+      (db) => db.messagesForAttempt(attemptId).get(),
+    );
+    return [
+      for (final row in rows)
+        if (row.role == MessageRole.assistant.value)
+          HelpEntry.fromMessage(
+            ChatMessage(
               id: row.id,
               conversationId: row.conversationId,
-              questionMessageId: row.questionMessageId,
-              sessionId: row.sessionId,
-              redoOfAttemptId: row.redoOfAttemptId,
-              userAnswer: row.userAnswer,
-              solution: row.solution,
-              sourceMessageId: row.sourceMessageId,
-              isCorrect: row.isCorrect,
-              independent: row.independent,
-              feedback: row.feedback,
-              modelResult: row.modelResult,
-              modelBasis: row.modelBasis,
-              modelAt: row.modelAt,
-              userBasis: row.userBasis,
-              delayed: row.delayed,
-              submittedAt: row.submittedAt,
-              createdAt: row.createdAt,
+              role: MessageRole.fromValue(row.role),
+              content: row.content,
+              attemptId: row.attemptId,
+              createdAt: optionalDateTime(row.createdAt),
+              payload: ChatMessagePayload.decode(row.structuredJson),
             ),
-            conversationId: row.conversationId,
-            stem: row.threadStem,
-            sourceRef: row.threadSourceRef,
-            materialId: row.threadMaterialId,
-            pageNo: row.threadPageNo,
-            goalId: row.threadGoalId,
           ),
-        )
-        .toList(growable: false);
+    ];
   }
 
   /// 语义索引可用的全部来源：材料页、讨论消息与已提交作答。
@@ -1391,9 +1418,11 @@ class EvidenceRepository {
     return labelFound >= 0 ? labelFound + 1 : 0;
   }
 
-  /// 题目视图的题目消息：优先取记录上记下的编号，没有时取第一条用户消息。
+  /// 题目视图的题目消息：优先取最近一次尝试记下的原题，没有时取第一条用户消息。
   static const String _questionMessageId =
-      'COALESCE(c.question_message_id, (SELECT m.id FROM message m '
+      'COALESCE((SELECT a.question_message_id FROM attempt a '
+      'WHERE a.conversation_id = c.id ORDER BY a.id DESC LIMIT 1), '
+      '(SELECT m.id FROM message m '
       "WHERE m.conversation_id = c.id AND m.role = 'user' "
       'ORDER BY m.id LIMIT 1))';
 

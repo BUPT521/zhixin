@@ -109,7 +109,6 @@ void main() {
         await insertRow(txn, 'conversation', {
           'id': 'conv-1',
           'title': '带图的学习记录',
-          'entry_kind': 'photo',
           'created_at': '2026-11-10T10:00:00',
           'updated_at': '2026-11-10T10:00:00',
         });
@@ -262,7 +261,6 @@ void main() {
           await insertRow(txn, 'conversation', {
             'id': 'conv-restore-$index',
             'title': '恢复前的讨论 $index',
-            'entry_kind': 'text',
             'created_at': '2026-11-10 09:00:00',
             'updated_at': '2026-11-10 09:00:00',
           });
@@ -307,7 +305,6 @@ void main() {
       () => insertRow(scope!.testing.db, 'conversation', {
         'id': 'conv-1',
         'title': '不能撤销的讨论',
-        'entry_kind': 'text',
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
       }),

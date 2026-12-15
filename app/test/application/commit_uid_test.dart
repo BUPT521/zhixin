@@ -8,7 +8,6 @@ import 'package:zhixin/application/learning_service.dart';
 import 'package:zhixin/application/memory_scope_service.dart';
 import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
-import 'package:zhixin/data/repository/assessment_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
@@ -62,7 +61,7 @@ void main() {
     final conversations = ConversationRepository(rig.db);
     final study = StudyRepository(rig.db);
     final memories = MemoryRepository(rig.db);
-    final assessments = AssessmentRepository(rig.db);
+
     final tasks = TaskRepository(rig.db);
     final materials = MaterialRepository(rig.db);
     final policy = TimePolicy(clock: () => DateTime(2026, 11, 11, 20));
@@ -73,7 +72,7 @@ void main() {
       memories: memories,
       revisions: rig.revisions,
       tasks: tasks,
-      assessments: assessments,
+
       ai: _SilentAi(
         reply: const BuddyReply(
           text: '检查结果',
@@ -113,7 +112,9 @@ void main() {
     );
     expect(again.id, first.id);
     expect(await rig.engine.headId(rig.raw), head);
-    expect(await assessments.forAttempt(attempt.id), hasLength(1));
+    final stored = await attempts.attemptById(attempt.id);
+    expect(stored?.modelResult, '步骤完整');
+    expect(stored?.modelBasis, '对照材料');
   });
 
   test('同一个 uid 的草稿与提交只写一次', () async {
@@ -123,7 +124,7 @@ void main() {
     final conversations = ConversationRepository(rig.db);
     final study = StudyRepository(rig.db);
     final memories = MemoryRepository(rig.db);
-    final assessments = AssessmentRepository(rig.db);
+
     final tasks = TaskRepository(rig.db);
     final materials = MaterialRepository(rig.db);
     final policy = TimePolicy(clock: () => DateTime(2026, 11, 11, 20));
@@ -134,7 +135,7 @@ void main() {
       memories: memories,
       revisions: rig.revisions,
       tasks: tasks,
-      assessments: assessments,
+
       ai: _SilentAi(),
       context: ContextService(
         tasks: tasks,

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
@@ -11,6 +9,7 @@ import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 
 import '../support/memory_vector_index.dart';
@@ -170,6 +169,13 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     independent: false,
     feedback: '看过提示之后才写对。',
   );
+  await conversations.append(
+    conversationQuestion,
+    role: MessageRole.assistant,
+    content: '先想 P(AB) 与 P(B) 的关系。',
+    attemptId: helped.id,
+    payload: const ChatMessagePayload(helpKind: 'hint'),
+  );
   await updateRow(
     db,
     'attempt',
@@ -177,13 +183,6 @@ Future<CorpusIds> _seed(RawDatabase db) async {
       'submitted_at': '2026-10-01 09:20:00',
       'created_at': '2026-10-01 09:05:00',
       'updated_at': '2026-10-01 09:20:00',
-      'help_json': jsonEncode([
-        {
-          'kind': 'hint',
-          'content': '先想 P(AB) 与 P(B) 的关系。',
-          'at': '2026-10-01 09:10:00',
-        },
-      ]),
     },
     where: 'id = ?',
     whereArgs: [helped.id],

@@ -541,7 +541,13 @@ void main() {
     await tester.enterText(editableFields(), '条件概率');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await settle(tester);
-    expect(find.widgetWithText(GroupRow, '第 8 题求条件概率'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.textContaining('第 8 题求条件概率'),
+        matching: find.byType(GroupRow),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

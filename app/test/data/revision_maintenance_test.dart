@@ -35,7 +35,6 @@ void main() {
     await insertRow(rig.db, 'conversation', {
       'id': id,
       'title': '图片',
-      'entry_kind': 'photo',
       'created_at': '2026-11-10T09:00:00',
       'updated_at': '2026-11-10T09:00:00',
     });

@@ -133,7 +133,6 @@ void main() {
       'goal_id': goalId,
       'material_id': materialId,
       'page_no': 12,
-      'entry_kind': 'text',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:05:00',
     });
@@ -718,7 +717,6 @@ void main() {
       await insertRow(txn, 'conversation', {
         'id': 'conv-asset',
         'title': '含附件备份',
-        'entry_kind': 'photo',
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
       });

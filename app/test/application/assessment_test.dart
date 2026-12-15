@@ -15,7 +15,6 @@ import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/application/memory_scope_service.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/revisions/revision_service.dart';
-import 'package:zhixin/data/repository/assessment_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
@@ -82,7 +81,7 @@ class _Harness {
   late RawDatabase db;
   late TestRig rig;
   late AttemptRepository attempts;
-  late AssessmentRepository assessments;
+
   late ConversationRepository conversations;
   late StudyRepository study;
   late TaskRepository tasks;
@@ -94,7 +93,7 @@ class _Harness {
     rig = await openTestRigWithUndoRules(clock: clock);
     db = rig.db;
     attempts = AttemptRepository(db);
-    assessments = AssessmentRepository(db);
+
     conversations = ConversationRepository(db);
     study = StudyRepository(db);
     tasks = TaskRepository(db);
@@ -109,7 +108,7 @@ class _Harness {
       memories: memories,
       revisions: rig.revisions,
       tasks: TaskRepository(db),
-      assessments: assessments,
+
       ai: ai,
       context: ContextService(
         tasks: TaskRepository(db),
@@ -130,6 +129,29 @@ class _Harness {
       ),
       transactions: WriteTransactions(db, revisions: rig.engine),
     );
+  }
+
+  /// 判断现在挂在作答行上，测试按与界面相同的口径还原。
+  Future<List<Assessment>> assessmentsOf(String attemptId) async {
+    final attempt = await attempts.attemptById(attemptId);
+    if (attempt == null) return const [];
+    return [
+      if (attempt.modelResult != null)
+        Assessment(
+          id: '$attemptId:model',
+          attemptId: attemptId,
+          kind: AssessmentKind.model,
+          result: attempt.modelResult!,
+          basis: attempt.modelBasis,
+        ),
+      if (attempt.userBasis != null)
+        Assessment(
+          id: '$attemptId:user',
+          attemptId: attemptId,
+          kind: AssessmentKind.user,
+          result: attempt.userBasis!,
+        ),
+    ];
   }
 }
 
@@ -152,7 +174,7 @@ void main() {
       checkable: '标准答案一致',
     );
 
-    final list = await h.assessments.forAttempt(attempt.id);
+    final list = await h.assessmentsOf(attempt.id);
     expect(list, hasLength(1));
     final stored = (await h.attempts.attemptById(attempt.id))!;
     expect(stored.selfResult, '辅助完成（应用内帮助）');
@@ -176,7 +198,7 @@ void main() {
       (await h.attempts.attemptById(attempt.id))!.userAnswer,
       'P(A|B)=P(AB)/P(B)',
     );
-    expect(await h.assessments.forAttempt(attempt.id), hasLength(1));
+    expect(await h.assessmentsOf(attempt.id), hasLength(1));
   });
 
   test('草稿里的依据与核对结果一起保存，提交时沿用同一条判断', () async {
@@ -200,7 +222,7 @@ void main() {
     expect(stored.userAnswer, '写到第二步');
     expect(stored.isCorrect, isTrue);
     expect(stored.feedback, '卡在定义');
-    var list = await h.assessments.forAttempt(attempt.id);
+    var list = await h.assessmentsOf(attempt.id);
     expect(list, hasLength(1));
     expect(list.single.kind, AssessmentKind.user);
     expect(list.single.result, '与标准答案一致');
@@ -213,7 +235,7 @@ void main() {
       feedback: '卡在定义',
       checkable: '与标准答案一致',
     );
-    list = await h.assessments.forAttempt(attempt.id);
+    list = await h.assessmentsOf(attempt.id);
     expect(list, hasLength(1));
     expect(list.single.result, '与标准答案一致');
     stored = (await h.attempts.attemptById(attempt.id))!;
@@ -232,14 +254,14 @@ void main() {
       answer: '写到一半',
       checkable: '与标准答案一致',
     );
-    expect(await h.assessments.forAttempt(attempt.id), hasLength(1));
+    expect(await h.assessmentsOf(attempt.id), hasLength(1));
 
     await h.service.saveDraft(
       attemptId: attempt.id,
       answer: '写到一半',
       checkable: '',
     );
-    expect(await h.assessments.forAttempt(attempt.id), isEmpty);
+    expect(await h.assessmentsOf(attempt.id), isEmpty);
   });
 
   // 这一条要逐条写入两百多条消息，整个测试套件并行跑时会顶到默认的 30 秒
@@ -661,7 +683,7 @@ void main() {
       ),
     );
     expect(h.failures, contains('model_call'));
-    expect(await h.assessments.forAttempt(attempt.id), isEmpty);
+    expect(await h.assessmentsOf(attempt.id), isEmpty);
   });
 
   test('只有图片的检查在没有发出去的图片时按原因说明，不显示枚举名', () async {
@@ -699,10 +721,7 @@ void main() {
     await h.open();
     addTearDown(h.db.close);
 
-    final conversationId = await h.conversations.create(
-      title: '第 8 题',
-      entryKind: EntryKind.textPhoto,
-    );
+    final conversationId = await h.conversations.create(title: '第 8 题');
     await h.conversations.append(
       conversationId,
       role: MessageRole.user,
@@ -761,7 +780,6 @@ void main() {
     );
     final conversationId = await h.conversations.create(
       title: '图片求助',
-      entryKind: EntryKind.photo,
       materialId: materialId,
       pageNo: 3,
     );
@@ -988,7 +1006,7 @@ void main() {
     );
 
     expect((await h.attempts.attemptById(attempt.id))!.userAnswer, '提交时的答案');
-    final assessments = await h.assessments.forAttempt(attempt.id);
+    final assessments = await h.assessmentsOf(attempt.id);
     expect(assessments.single.result, '提交时的依据');
   });
 
@@ -1187,7 +1205,7 @@ void main() {
     h.ai.resume!.complete();
 
     await expectLater(pending, throwsA(isA<UserFailure>()));
-    expect(await h.assessments.forAttempt(attempt.id), isEmpty);
+    expect(await h.assessmentsOf(attempt.id), isEmpty);
   });
 
   test('独立重做不带入上次困难与讨论回答', () async {

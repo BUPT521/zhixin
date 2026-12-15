@@ -163,7 +163,6 @@ void main() {
       await insertRow(txn, 'conversation', {
         'id': 'c1',
         'title': '本机先有的讨论',
-        'entry_kind': 'text',
         'created_at': '2026-11-30 10:00:00',
         'updated_at': '2026-11-30 10:00:00',
       });

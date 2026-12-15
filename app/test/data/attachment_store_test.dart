@@ -28,7 +28,6 @@ void main() {
     const conversationId = 'conv-1';
     await insertRow(db, 'conversation', {
       'id': conversationId,
-      'entry_kind': 'photo',
       'created_at': '2026-11-08 09:00:00',
       'updated_at': '2026-11-08 09:00:00',
     });
@@ -57,7 +56,6 @@ void main() {
     const conversationId = 'conv-1';
     await insertRow(db, 'conversation', {
       'id': conversationId,
-      'entry_kind': 'photo',
       'created_at': '2026-11-08 09:00:00',
       'updated_at': '2026-11-08 09:00:00',
     });

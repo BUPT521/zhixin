@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/tables.dart'
     show checkValueSets, memoryKinds, memoryStatuses, memoryUseKinds;
-import 'package:zhixin/domain/models/assessment.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/study_plan.dart';
@@ -73,10 +72,6 @@ void main() {
       ),
       'study_session.outcome': _enumValues<SessionOutcome>(
         SessionOutcome.values,
-        (value) => value.value,
-      ),
-      'assessment.kind': _enumValues<AssessmentKind>(
-        AssessmentKind.values,
         (value) => value.value,
       ),
       'memory.kind': _enumValues<MemoryKind>(

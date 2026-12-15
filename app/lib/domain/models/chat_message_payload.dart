@@ -349,9 +349,7 @@ class ChatMessagePayload {
     final rawCitations = map['citations'];
     final rawSteps = map['next_steps'];
     return ChatMessagePayload(
-      helpKind: map['help_kind'] is String
-          ? map['help_kind'] as String
-          : null,
+      helpKind: map['help_kind'] is String ? map['help_kind'] as String : null,
       fromModel: map['model'] is bool ? map['model'] as bool : null,
       stopped: map['stopped'] == true,
       interrupted: map['interrupted'] == true,

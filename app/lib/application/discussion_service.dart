@@ -39,7 +39,6 @@ import 'service_runtime.dart';
 import 'user_failure.dart';
 import 'used_pages.dart';
 
-
 /// 一次求助的结果：两条消息、引用与要展示的下一步建议。
 ///
 /// 记忆写入后的卡片状态与可撤销回执都从消息里读，不在结果里另带一份。

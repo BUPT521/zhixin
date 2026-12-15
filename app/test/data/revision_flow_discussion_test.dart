@@ -230,7 +230,6 @@ void main() {
         await insertRow(txn, 'conversation', {
           'id': conversation,
           'title': '中断',
-          'entry_kind': 'photo',
           'created_at': '2026-11-10T10:00:00',
           'updated_at': '2026-11-10T10:00:00',
         });

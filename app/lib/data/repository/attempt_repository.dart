@@ -72,8 +72,7 @@ class AttemptRepository {
     return [
       for (final row in rows)
         if (row.role == MessageRole.assistant.value &&
-            (row.content.trim().isNotEmpty ||
-                row.structuredJson != null))
+            (row.content.trim().isNotEmpty || row.structuredJson != null))
           HelpEntry.fromMessage(_messageOf(row)),
     ];
   }
@@ -274,10 +273,8 @@ class AttemptRepository {
     if (messageId == null) throw StateError('这条帮助没有对应的消息');
     final updated = change(helps[helpIndex]);
     await writeExecutor(transaction, _db).writeGenerated(
-      (db) => db.setMessageStructuredState(
-        _payloadOf(updated).encode(),
-        messageId,
-      ),
+      (db) =>
+          db.setMessageStructuredState(_payloadOf(updated).encode(), messageId),
     );
     return updated;
   }
@@ -341,7 +338,7 @@ class AttemptRepository {
   static ChatMessagePayload _payloadOf(HelpEntry help) => ChatMessagePayload(
     helpKind: help.kind == 'discuss' ? null : help.kind,
     fromModel: help.fromModel,
-    modelFailed: help.failureName != null,
+    modelFailed: help.failureName != null || help.quotaReason != null,
     failureName: help.failureName,
     quotaReason: help.quotaReason,
     notices: help.notices,

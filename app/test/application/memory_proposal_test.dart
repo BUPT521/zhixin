@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_proposal_service.dart';
 import 'package:zhixin/application/memory_service.dart';
@@ -9,6 +7,7 @@ import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/memory.dart';
 
 import '../support/service_runtime.dart';
@@ -60,19 +59,17 @@ _seed(TestRig rig) async {
     independent: false,
     feedback: '看过提示才写对。',
   );
+  await conversations.append(
+    conversation,
+    role: MessageRole.assistant,
+    content: '先想 P(AB) 与 P(B) 的关系。',
+    attemptId: helped.id,
+    payload: const ChatMessagePayload(helpKind: 'hint'),
+  );
   await updateRow(
     rig.db,
     'attempt',
-    {
-      'help_json': jsonEncode([
-        {
-          'kind': 'hint',
-          'content': '先想 P(AB) 与 P(B) 的关系。',
-          'at': '2026-10-01 09:10:00',
-        },
-      ]),
-      'submitted_at': '2026-10-01 09:20:00',
-    },
+    {'submitted_at': '2026-10-01 09:20:00'},
     where: 'id = ?',
     whereArgs: [helped.id],
   );
@@ -85,15 +82,17 @@ _seed(TestRig rig) async {
     independent: false,
     feedback: '把分子分母记反了。',
   );
+  await conversations.append(
+    conversation,
+    role: MessageRole.assistant,
+    content: '条件概率的定义。',
+    attemptId: wrong.id,
+    payload: const ChatMessagePayload(helpKind: 'explain'),
+  );
   await updateRow(
     rig.db,
     'attempt',
-    {
-      'help_json': jsonEncode([
-        {'kind': 'explain', 'content': '条件概率的定义。', 'at': '2026-10-02 21:10:00'},
-      ]),
-      'submitted_at': '2026-10-02 21:20:00',
-    },
+    {'submitted_at': '2026-10-02 21:20:00'},
     where: 'id = ?',
     whereArgs: [wrong.id],
   );
@@ -350,14 +349,17 @@ void main() {
         independent: false,
         feedback: '总是漏乘概率。',
       );
+      await conversations.append(
+        conversation,
+        role: MessageRole.assistant,
+        content: '先列分布',
+        attemptId: attempt.id,
+        payload: const ChatMessagePayload(helpKind: 'hint'),
+      );
       await updateRow(
         rig.db,
         'attempt',
-        {
-          'submitted_at': '2026-10-0${index + 1} 20:00:00',
-          'help_json':
-              '[{"kind":"hint","content":"先列分布","at":"2026-10-01 20:00:00"}]',
-        },
+        {'submitted_at': '2026-10-0${index + 1} 20:00:00'},
         where: 'id = ?',
         whereArgs: [attempt.id],
       );

@@ -46,7 +46,6 @@ void main() {
     await insertRow(db, 'conversation', {
       'id': conversation,
       'title': '带图',
-      'entry_kind': 'photo',
       'created_at': '2026-11-10T10:00:00',
       'updated_at': '2026-11-10T10:00:00',
     });
@@ -123,7 +122,6 @@ void main() {
     await insertRow(db, 'conversation', {
       'id': conversation,
       'title': '缺图',
-      'entry_kind': 'photo',
       'created_at': '2026-11-10T10:00:00',
       'updated_at': '2026-11-10T10:00:00',
     });
@@ -385,7 +383,6 @@ void main() {
     await insertRow(db, 'conversation', {
       'id': conversation,
       'title': '预算检查前',
-      'entry_kind': 'text',
       'created_at': '2026-11-10T10:00:00',
       'updated_at': '2026-11-10T10:00:00',
     });
