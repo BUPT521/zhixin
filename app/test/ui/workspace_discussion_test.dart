@@ -350,6 +350,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('问题发出后输入框立即清空', (tester) async {
+    final ai = DelayedHelpAi();
+    await openApp(tester, ai: ai);
+    await tester.enterText(
+      find
+          .byWidgetPredicate(
+            (widget) => widget is EditableText && !widget.readOnly,
+          )
+          .first,
+      '发出之后清空的问题',
+    );
+    await tester.tap(find.bySemanticsLabel('发送'));
+    for (var i = 0; i < 80 && !ai.entered.isCompleted; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+    }
+    expect(ai.entered.isCompleted, isTrue);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.text('发出之后清空的问题'), findsWidgets);
+    final editing = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byType(DiscussionPage),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is EditableText && !widget.readOnly,
+        ),
+      ),
+    );
+    expect(editing.controller.text, isEmpty, reason: '消息写入记录之后输入框就清空');
+    ai.resume.complete();
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('结束讨论只改记录状态，发消息重新打开', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(() async {
