@@ -11,6 +11,7 @@ enum Notice implements CodedEnum {
   modelCallFailed('model_call_failed', '模型调用失败'),
   noSendableContent('no_sendable_content', '没有可发送的内容'),
   imagesUnavailable('images_unavailable', '图片不可用'),
+  toolsUnavailable('tools_unavailable', '这次回答没有带引用与记忆'),
   answerTruncated('answer_truncated', '回答被截断'),
   userStopped('user_stopped', '用户停止生成'),
   generationInterrupted('generation_interrupted', '生成中断'),

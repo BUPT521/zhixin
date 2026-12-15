@@ -1500,6 +1500,8 @@ void main() {
     );
 
     expect(reply.text, '依据本轮摘录回答条件概率。');
+    // 这次只剩正文：引用、建议与记忆都没有，界面要说明。
+    expect(reply.toolsSkipped, isTrue);
     // 400 不在重试范围里，整轮工具请求失败一次之后才走普通请求。
     expect(plainRequests, 1);
     // 兜底请求与整轮回答共用同一份 90 秒预算，不再退回 30 秒的默认预算。

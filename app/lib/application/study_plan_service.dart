@@ -30,6 +30,21 @@ class StudyPlanCancelled implements Exception {
   const StudyPlanCancelled();
 }
 
+/// 没有可用的模型来源：这次不生成学习顺序，界面据此给登录与重试入口。
+class StudyPlanModelUnavailable implements Exception {
+  const StudyPlanModelUnavailable({this.configReadFailed = false});
+
+  /// 配置读取失败而不是没有登录：界面只说明读取失败，不给登录入口。
+  final bool configReadFailed;
+}
+
+/// 模型没有给出可用的学习顺序：这次不保存计划，界面说明原因并让用户重试。
+class StudyPlanGenerationFailed implements Exception {
+  const StudyPlanGenerationFailed(this.reason);
+
+  final String reason;
+}
+
 /// 一份学习计划与它的步骤。
 class StudyPlanView {
   const StudyPlanView({required this.plan, required this.steps});
@@ -75,20 +90,11 @@ class StudyStepResume {
   final int? pageTo;
 }
 
-/// 一次学习顺序的来源，确认界面据此说明结果是模型给出还是按页补齐。
+/// 一次学习顺序的来源：现在只有模型生成，生成不了的批次不再按页补齐。
 enum StudyPlanSource {
-  model,
-  local,
-  mixed;
+  model;
 
-  String label({required bool isDocx}) {
-    final unit = isDocx ? '片段' : '页';
-    return switch (this) {
-      model => '模型生成',
-      local => '按$unit顺序',
-      mixed => '部分模型、部分按$unit顺序',
-    };
-  }
+  String get label => '模型生成';
 }
 
 /// 一次学习顺序提议：步骤、来源与本次覆盖的材料页数。
@@ -98,16 +104,21 @@ class StudyPlanProposal {
     required this.source,
     required this.pageCount,
     this.notice,
+    this.complete = true,
   });
 
   final List<StudyStepDraft> steps;
   final StudyPlanSource source;
   final int pageCount;
   final String? notice;
+
+  /// 是否覆盖了所选范围的全部批次；为假时只生成了一部分，不能直接保存。
+  final bool complete;
 }
 
-/// 这一批模型顺序不可用：由调用方按页码补齐，不当作程序错误，也不是给用户
-/// 看的失败。原先用 FormatException 兼作这条控制流，格式错误的含义被借走了。
+/// 这一批模型顺序不可用：由调用方保留前面已经通过核对的批次并停止，不当作
+/// 程序错误，也不是给用户看的失败。原先用 FormatException 兼作这条控制流，
+/// 格式错误的含义被借走了。
 final class _StepsUnusable implements Exception {
   const _StepsUnusable(this.reason);
 
@@ -167,9 +178,9 @@ final class PlanItemEntryNone extends PlanItemEntry {
 /// 系统学习：按材料范围提出顺序、保存进度，并提供临时讨论入口。
 ///
 /// 模型可用时按批提出学习步骤，并核对每个所选页码恰好被覆盖一次；某批
-/// 没有通过核对或调用失败时只为这一批按页补齐，不丢弃已经生成的批次。
-/// 模型不可用时整份按页顺序给出，并把来源带回确认界面。临时求助只创建
-/// 一条讨论，不改变计划位置。
+/// 没有通过核对或调用失败时保留前面已经生成的批次并停止，说明缺了哪一段，
+/// 不再按页补齐。模型不可用时直接说明原因，由确认界面给登录与重试入口。
+/// 临时求助只创建一条讨论，不改变计划位置。
 class StudyPlanService {
   StudyPlanService({
     required this.plans,
@@ -333,11 +344,12 @@ class StudyPlanService {
     }, label: '开始步骤讨论');
   }
 
-  /// 按材料范围提出学习顺序；模型失败时只为失败批次退回按页顺序。
+  /// 按材料范围提出学习顺序；模型不可用或某批没有可用步骤时不编一份计划。
   ///
   /// 每批模型结果都要经过 [studyStepsProblem] 的页码覆盖核对；某批失败时保留
-  /// 前面已经通过核对的步骤，只给这一批按页补齐，并在 [StudyPlanProposal]
-  /// 里标明整份结果的来源。
+  /// 前面已经通过核对的步骤，整份结果标记为不完整并由界面说明缺了哪一段，
+  /// 不再用页顺序补齐失败批次。没有可用的模型来源时直接抛出
+  /// [StudyPlanModelUnavailable]，由界面给登录与重试入口。
   ///
   /// [cancelToken] 与讨论、作答共用同一套取消：用户离开页面或停止时，正在等待
   /// 的批次立即结束；等待期间整库恢复或清空时，本次结果不再返回。
@@ -366,22 +378,16 @@ class StudyPlanService {
     );
     final config = read.config;
     if (config == null || !config.isConfigured) {
-      final unit = isDocx ? '片段' : '页码';
-      return StudyPlanProposal(
-        steps: _localSteps(inRange, focus: conversationFocus, isDocx: isDocx),
-        source: StudyPlanSource.local,
-        pageCount: inRange.length,
-        notice: read.notices.contains(Notice.modelConfigReadFailed)
-            ? '模型配置读取失败，暂按$unit顺序生成。'
-            : '模型未配置，暂按$unit顺序生成。',
+      throw StudyPlanModelUnavailable(
+        configReadFailed: read.notices.contains(Notice.modelConfigReadFailed),
       );
     }
 
     const pagesPerRequest = 6;
     final routingSessionId = newUuidV7();
     final proposed = <StudyStepDraft>[];
-    var modelBatches = 0;
-    var localBatches = 0;
+    String? failure;
+    (int, int)? failedRange;
     for (var offset = 0; offset < inRange.length; offset += pagesPerRequest) {
       // 上一批之后用户已经停止：不再为后面的批次发请求，也不补本地步骤。
       if (cancelToken?.isCancelled ?? false) throw const StudyPlanCancelled();
@@ -407,37 +413,30 @@ class StudyPlanService {
         );
         if (problem != null) throw _StepsUnusable(problem);
         proposed.addAll(batchSteps);
-        modelBatches++;
-      } on _StepsUnusable {
-        // 这一批模型没有给出可用步骤：按页码顺序补上，来源记为部分模型。
-        proposed.addAll(
-          _localSteps(
-            batch,
-            isDocx: isDocx,
-            focus: proposed.isEmpty ? conversationFocus : null,
-          ),
-        );
-        localBatches++;
+      } on _StepsUnusable catch (error) {
+        // 这一批没有可用步骤：不再按页补齐，保留前面通过核对的批次，由界面
+        // 说明缺了哪一段；后面的批次也不再发请求。
+        failure = error.reason;
+        failedRange = (batchFrom, batchTo);
+        break;
       }
     }
     ensureAnswerEpoch(runtime, requestEpoch);
 
-    final source = localBatches == 0
-        ? StudyPlanSource.model
-        : modelBatches == 0
-        ? StudyPlanSource.local
-        : StudyPlanSource.mixed;
-    final order = isDocx ? '片段' : '页';
-    final position = isDocx ? '片段编号' : '页码';
+    if (proposed.isEmpty) {
+      throw StudyPlanGenerationFailed(failure ?? '模型没有返回可用的学习步骤');
+    }
+    final missing = failedRange;
     return StudyPlanProposal(
       steps: proposed,
-      source: source,
+      source: StudyPlanSource.model,
       pageCount: inRange.length,
-      notice: switch (source) {
-        StudyPlanSource.model => null,
-        StudyPlanSource.local => '模型顺序未能完整生成，已按$order顺序生成。',
-        StudyPlanSource.mixed => '部分批次没有通过$position核对或调用失败，已按$order顺序补上。',
-      },
+      complete: failure == null,
+      notice: failure == null
+          ? null
+          : '${materialPosition(missing!.$1, to: missing.$2, isDocx: isDocx)}'
+                '没有生成（$failure）；后面没有继续生成，可以重试，'
+                '或把页码范围缩小到已经生成的这一段。',
     );
   }
 
@@ -488,8 +487,10 @@ class StudyPlanService {
     if (run.cancelled) throw const StudyPlanCancelled();
     final reply = run.answer;
     if (reply == null) {
-      // 配置读取失败、调用失败或没有可发送内容：这一批退回本地顺序。
-      throw const _StepsUnusable('模型没有给出这一批的步骤');
+      // 调用失败或没有可发送内容：这一批没有可用步骤，原因交给调用方说明。
+      throw _StepsUnusable(
+        run.failure == null ? '模型没有给出这一批的步骤' : shortTextOf(run.failure!),
+      );
     }
     if (reply.studySteps.isEmpty) {
       throw const _StepsUnusable('模型没有返回学习步骤');
@@ -651,40 +652,4 @@ class StudyPlanService {
 
   Future<String> startTemporary(String planId) =>
       startAtCurrent(planId, temporary: true);
-
-  List<StudyStepDraft> _localSteps(
-    List<MaterialPage> pages, {
-    String? focus,
-    required bool isDocx,
-  }) {
-    const maxSteps = 6;
-    final chunk = (pages.length / maxSteps).ceil();
-    final steps = <StudyStepDraft>[];
-    var index = 0;
-    var seq = 0;
-    while (index < pages.length) {
-      final group = pages.skip(index).take(chunk).toList(growable: false);
-      index += group.length;
-      seq++;
-      final from = group.first.pageNo;
-      final to = group.last.pageNo;
-      final label = group
-          .map((page) => page.label)
-          .whereType<String>()
-          .where((value) => value.trim().isNotEmpty)
-          .firstOrNull;
-      steps.add(
-        StudyStepDraft(
-          title:
-              label ?? '阅读${materialPosition(from, to: to, isDocx: isDocx)}材料',
-          pageFrom: from,
-          pageTo: to,
-          note: seq == 1 && focus != null
-              ? '继续“$focus”讨论'
-              : '按${isDocx ? '片段' : '页码'}顺序阅读，并用一句话记录要点。',
-        ),
-      );
-    }
-    return steps;
-  }
 }

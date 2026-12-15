@@ -64,6 +64,14 @@ void main() {
     expect(truncated.notices, [Notice.answerTruncated]);
   });
 
+  test('模型拒绝工具声明时记下这次没有引用与记忆', () {
+    final outcome = interpretModelAnswer(
+      const BuddyReply(text: '依据本轮摘录回答。', toolsSkipped: true),
+    );
+    expect(outcome.notices, [Notice.toolsUnavailable]);
+    expect(outcome.usable, isTrue);
+  });
+
   test('可用性判断统一：只有来自模型、未停止、未中断、未截断才算完整', () {
     bool usable(BuddyReply reply) => interpretModelAnswer(reply).usable;
 

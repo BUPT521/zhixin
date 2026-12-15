@@ -118,6 +118,9 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
   String? _notice;
   bool _started = false;
 
+  /// 这次失败是因为还没有登录：提示下方给登录入口。
+  bool _loginRequired = false;
+
   /// 页码与片段在文件名与提示里的说法不同，统一从这里取。
   String get _unit => widget.material.isDocx ? '片段' : '页';
 
@@ -232,6 +235,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
       _notice = null;
       _proposal = null;
       _proposedRange = null;
+      _loginRequired = false;
     });
     final cancel = LlmCancelToken();
     _cancelToken = cancel;
@@ -249,6 +253,27 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
         _proposal = proposal;
         _proposedRange = (from: from, to: to);
         _loading = false;
+      });
+    } on StudyPlanModelUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _proposal = null;
+        _loginRequired = !error.configReadFailed;
+        _notice = error.configReadFailed
+            ? '读取模型配置失败，这次没有生成学习顺序；计划与已有步骤没有改动。'
+                  '可以重新生成，或重新打开这一页再试。'
+            : '还没有登录知新服务，这次没有生成学习顺序；计划与已有步骤没有改动。'
+                  '登录之后可以重新生成。';
+      });
+    } on StudyPlanGenerationFailed catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _proposal = null;
+        _notice =
+            '模型没有给出这次的学习顺序（${error.reason}）；'
+            '计划与已有步骤没有改动，可以重新生成。';
       });
     } on StudyPlanCancelled {
       if (!mounted) return;
@@ -281,6 +306,16 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
   /// 停止生成：结束正在等待的批次，剩下的批次不再发请求。
   void _stopPropose() => _cancelToken?.cancel();
 
+  /// 从失败提示进入账号页；登录完成回来直接重新生成。
+  Future<void> _openAccount() async {
+    await openAccount(context);
+    if (!mounted) return;
+    final ready = await AppScope.of(context).modelReady();
+    if (!mounted || !ready) return;
+    setState(() => _loginRequired = false);
+    await _propose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -293,6 +328,7 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
     final canSave =
         ready &&
         !_loading &&
+        (proposal?.complete ?? false) &&
         steps.isNotEmpty &&
         _proposedRange?.from == int.tryParse(_from.text.trim()) &&
         _proposedRange?.to == int.tryParse(_to.text.trim());
@@ -373,6 +409,16 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
                 padding: EdgeInsets.only(top: theme.space.sm),
                 child: InlineNotice(message: _notice!),
               ),
+            if (_loginRequired)
+              Padding(
+                padding: EdgeInsets.only(top: theme.space.sm),
+                child: forui.FButton(
+                  variant: forui.FButtonVariant.outline,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _loading ? null : _openAccount,
+                  child: const Text('登录后使用模型'),
+                ),
+              ),
             if (_loading)
               BusyLine(padding: EdgeInsets.symmetric(vertical: theme.space.lg)),
             if (steps.isNotEmpty) ...[
@@ -380,9 +426,8 @@ class _PlanSetupDialogState extends State<_PlanSetupDialog> {
               Text('确认后保存学习顺序', style: theme.text.labelMedium),
               if (proposal != null)
                 Text(
-                  '来源：${proposal.source.label(isDocx: widget.material.isDocx)}'
-                  ' · 覆盖本次所选 ${proposal.pageCount} '
-                  '${widget.material.isDocx ? '个片段' : '页'}',
+                  '来源：${proposal.source.label}'
+                  ' · ${proposal.complete ? '覆盖本次所选 ${proposal.pageCount} ${widget.material.isDocx ? '个片段' : '页'}' : '只生成了前面一部分，不能保存'}',
                   style: theme.text.bodySmall,
                 ),
               if (notice != null)

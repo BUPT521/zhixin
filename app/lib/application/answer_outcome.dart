@@ -84,6 +84,8 @@ AnswerOutcome interpretModelAnswer(
   LlmFailure? failure,
   QuotaExhaustedReason? quotaReason,
 }) {
+  // 服务端不接受工具声明时只补了正文，引用、建议与记忆都不在，界面要说明。
+  final base = [...notices, if (answer.toolsSkipped) Notice.toolsUnavailable];
   if (answer.stopped) {
     final partial = answer.text.trim();
     return AnswerOutcome(
@@ -92,7 +94,7 @@ AnswerOutcome interpretModelAnswer(
       stopped: true,
       interrupted: false,
       modelFailed: false,
-      notices: [...notices, Notice.userStopped],
+      notices: [...base, Notice.userStopped],
       omittedImages: omittedImages,
       failure: failure,
       quotaReason: quotaReason,
@@ -107,7 +109,7 @@ AnswerOutcome interpretModelAnswer(
         stopped: false,
         interrupted: false,
         modelFailed: true,
-        notices: [...notices, Notice.modelCallFailed],
+        notices: [...base, Notice.modelCallFailed],
         omittedImages: omittedImages,
         failure: failure,
         quotaReason: quotaReason,
@@ -119,7 +121,7 @@ AnswerOutcome interpretModelAnswer(
       stopped: false,
       interrupted: true,
       modelFailed: false,
-      notices: [...notices, Notice.generationInterrupted],
+      notices: [...base, Notice.generationInterrupted],
       detail: answer.interruptedReason,
       omittedImages: omittedImages,
       failure: failure,
@@ -132,7 +134,7 @@ AnswerOutcome interpretModelAnswer(
     stopped: false,
     interrupted: false,
     modelFailed: false,
-    notices: answer.truncated ? [...notices, Notice.answerTruncated] : notices,
+    notices: answer.truncated ? [...base, Notice.answerTruncated] : base,
     omittedImages: omittedImages,
     failure: failure,
     quotaReason: quotaReason,

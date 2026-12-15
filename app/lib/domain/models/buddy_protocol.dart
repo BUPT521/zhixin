@@ -168,6 +168,7 @@ class BuddyReply {
     this.interrupted = false,
     this.interruptedReason,
     this.truncated = false,
+    this.toolsSkipped = false,
   });
 
   final String text;
@@ -183,6 +184,9 @@ class BuddyReply {
 
   /// 模型因输出上限结束；[text] 是已经生成的部分，工具调用已经丢弃。
   final bool truncated;
+
+  /// 服务端没有接受工具声明：这次只补了一条正文，引用、建议与记忆都不在。
+  final bool toolsSkipped;
   final List<MemoryDraft> memories;
   final List<NextStepDraft> nextSteps;
   final List<CitationDraft> citations;

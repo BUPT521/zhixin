@@ -344,7 +344,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('系统学习确认前标明顺序来源', (tester) async {
+  testWidgets('系统学习未登录时说明原因并给登录入口', (tester) async {
     await openApp(tester, size: const Size(390, 844));
     await tester.runAsync(() async {
       final material = await scope!.library.material.create(
@@ -374,8 +374,10 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('生成顺序'));
     await settle(tester);
-    expect(find.textContaining('来源：按页顺序'), findsOneWidget);
-    expect(find.textContaining('覆盖本次所选 2 页'), findsOneWidget);
+    expect(find.textContaining('还没有登录知新服务'), findsOneWidget);
+    expect(find.textContaining('这次没有生成学习顺序'), findsOneWidget);
+    expect(find.text('登录后使用模型'), findsOneWidget);
+    expect(find.textContaining('来源：'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

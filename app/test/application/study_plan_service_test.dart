@@ -158,9 +158,18 @@ class _Harness {
   }
 }
 
+/// 模型给出指定步骤的装配：计划相关用例不再依赖按页补齐。
+_Harness _modelPlan(List<StudyStepDraft> steps) => _Harness(
+  config: const LlmConfig(apiKey: 'test'),
+  reply: BuddyReply(text: '学习顺序', studySteps: steps),
+);
+
 void main() {
   test('Word 片段生成学习步骤，开始讨论时保留材料位置', () async {
-    final h = _Harness();
+    final h = _modelPlan(const [
+      StudyStepDraft(title: '条件概率', pageFrom: 1, pageTo: 1),
+      StudyStepDraft(title: '独立事件', pageFrom: 2, pageTo: 2),
+    ]);
     await h.open();
     addTearDown(h.db.close);
     final document = await DocxImport.read(
@@ -198,22 +207,40 @@ void main() {
     );
   });
 
-  test('V4：模型不可用时按页生成顺序，保存后可查看进度', () async {
+  test('V4：模型不可用时不为这次生成按页顺序', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
     final materialId = await h.materialWithPages([1, 2, 3]);
 
+    await expectLater(
+      h.service.propose(materialId: materialId, pageFrom: 1, pageTo: 3),
+      throwsA(isA<StudyPlanModelUnavailable>()),
+    );
+    expect(await selectRows(h.db, 'study_plan'), isEmpty);
+  });
+
+  test('V4：模型给出顺序后保存，计划进度可查看', () async {
+    final h = _Harness(
+      config: const LlmConfig(apiKey: 'test'),
+      reply: const BuddyReply(
+        text: '顺序',
+        studySteps: [
+          StudyStepDraft(title: '第 1–2 页', pageFrom: 1, pageTo: 2),
+          StudyStepDraft(title: '第 3 页', pageFrom: 3, pageTo: 3),
+        ],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final materialId = await h.materialWithPages([1, 2, 3]);
     final proposal = await h.service.propose(
       materialId: materialId,
       pageFrom: 1,
       pageTo: 3,
     );
-    expect(proposal.steps, hasLength(3));
-    expect(proposal.steps.first.pageFrom, 1);
-    expect(proposal.source, StudyPlanSource.local);
-    expect(proposal.pageCount, 3);
-
+    expect(proposal.steps, hasLength(2));
+    expect(proposal.complete, isTrue);
     final view = await h.service.createPlan(
       materialId: materialId,
       pageFrom: 1,
@@ -223,10 +250,10 @@ void main() {
     expect(view.plan.title, contains('概率论讲义'));
     expect(view.plan.currentPage, 1);
     expect(view.plan.status, StudyPlanStatus.active);
-    expect(view.steps, hasLength(3));
+    expect(view.steps, hasLength(2));
     expect(view.steps.first.seq, 1);
     expect(view.plan.stepsDone, 0);
-    expect(view.plan.stepsTotal, 3);
+    expect(view.plan.stepsTotal, 2);
   });
 
   test('计划及步骤原子创建，读取计划不修改更新时间', () async {
@@ -327,7 +354,7 @@ void main() {
     expect(view.steps.last.pageLabel, '第 2–3 页');
   });
 
-  test('V4：模型漏页或重复覆盖时只为这一批按页补齐', () async {
+  test('V4：模型漏页时这一批按没有生成处理', () async {
     final h = _Harness(
       config: const LlmConfig(apiKey: 'test'),
       reply: const BuddyReply(
@@ -339,18 +366,19 @@ void main() {
     addTearDown(h.db.close);
     final materialId = await h.materialWithPages([1, 2, 3]);
 
-    final proposal = await h.service.propose(
-      materialId: materialId,
-      pageFrom: 1,
-      pageTo: 3,
+    await expectLater(
+      h.service.propose(materialId: materialId, pageFrom: 1, pageTo: 3),
+      throwsA(
+        isA<StudyPlanGenerationFailed>().having(
+          (error) => error.reason,
+          'reason',
+          contains('没有覆盖'),
+        ),
+      ),
     );
-    expect(proposal.source, StudyPlanSource.local);
-    expect(proposal.steps, hasLength(3));
-    expect(proposal.steps.map((step) => step.pageFrom), [1, 2, 3]);
-    expect(proposal.notice, isNotNull);
   });
 
-  test('V4：模型重复覆盖页码时这一批按页顺序补齐', () async {
+  test('V4：模型重复覆盖页码时这一批按没有生成处理', () async {
     final h = _Harness(
       config: const LlmConfig(apiKey: 'test'),
       reply: const BuddyReply(
@@ -365,16 +393,13 @@ void main() {
     addTearDown(h.db.close);
     final materialId = await h.materialWithPages([1, 2, 3]);
 
-    final proposal = await h.service.propose(
-      materialId: materialId,
-      pageFrom: 1,
-      pageTo: 3,
+    await expectLater(
+      h.service.propose(materialId: materialId, pageFrom: 1, pageTo: 3),
+      throwsA(isA<StudyPlanGenerationFailed>()),
     );
-    expect(proposal.source, StudyPlanSource.local);
-    expect(proposal.steps.map((step) => step.pageFrom), [1, 2, 3]);
   });
 
-  test('V4：后一批调用失败时保留前一批模型步骤', () async {
+  test('V4：后一批调用失败时保留前一批模型步骤并说明缺页', () async {
     final h = _Harness(
       config: const LlmConfig(apiKey: 'test'),
       replies: const [
@@ -396,10 +421,12 @@ void main() {
       pageFrom: 1,
       pageTo: 7,
     );
-    expect(proposal.source, StudyPlanSource.mixed);
+    expect(proposal.source, StudyPlanSource.model);
+    expect(proposal.complete, isFalse);
     expect(proposal.steps.first.title, '模型覆盖第 1–6 页');
-    expect(proposal.steps.where((step) => step.pageFrom == 7), hasLength(1));
-    expect(proposal.notice, contains('补上'));
+    expect(proposal.steps.where((step) => step.pageFrom == 7), isEmpty);
+    expect(proposal.notice, contains('第 7 页没有生成'));
+    expect(proposal.notice, contains('可以重试'));
   });
 
   test('V4：后一批生成时带上前面批次已经给出的步骤', () async {
@@ -621,7 +648,10 @@ void main() {
   });
 
   test('V4：完成一步后继续位置前移，临时求助不改变计划位置', () async {
-    final h = _Harness();
+    final h = _modelPlan(const [
+      StudyStepDraft(title: '阅读第 1 页', pageFrom: 1, pageTo: 1),
+      StudyStepDraft(title: '阅读第 2 页', pageFrom: 2, pageTo: 2),
+    ]);
     await h.open();
     addTearDown(h.db.close);
     final materialId = await h.materialWithPages([1, 2]);
@@ -684,7 +714,9 @@ void main() {
   });
 
   test('V4：从已有讨论开始系统学习时保留来源', () async {
-    final h = _Harness();
+    final h = _modelPlan(const [
+      StudyStepDraft(title: '阅读第 1–2 页', pageFrom: 1, pageTo: 2),
+    ]);
     await h.open();
     addTearDown(h.db.close);
     final materialId = await h.materialWithPages([1, 2]);
@@ -711,7 +743,10 @@ void main() {
   });
 
   test('V4：学习步骤就是学习事项，共用完成状态', () async {
-    final h = _Harness();
+    final h = _modelPlan(const [
+      StudyStepDraft(title: '阅读第 1 页', pageFrom: 1, pageTo: 1),
+      StudyStepDraft(title: '阅读第 2 页', pageFrom: 2, pageTo: 2),
+    ]);
     await h.open();
     addTearDown(h.db.close);
     final materialId = await h.materialWithPages([1, 2]);

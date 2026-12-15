@@ -99,6 +99,8 @@ String? _sentenceOf(Notice notice, _NoticeContext context) {
                 '可以换一张可读取的图片，或补充文字后再试。';
     case Notice.imagesUnavailable:
       return _omittedImagesText(context.omittedImages);
+    case Notice.toolsUnavailable:
+      return '这次回答只含正文：服务端没有接受工具调用，引用、下一步建议与记忆因此都没有。';
     case Notice.modelCallFailed:
       return '模型调用失败${_failureSuffix(context.failure)}，这次没有生成回答；'
           '问题与附件已经保存在本机。'

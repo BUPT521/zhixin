@@ -118,7 +118,7 @@ void main() {
     expect(empty.valueOrNull, isNull);
   });
 
-  test('一次读取失败沿用上一次读到的配置，删掉后仍返回空', () async {
+  test('一次读取失败就按失败交回，不沿用上一次读到的配置', () async {
     final secrets = _MemorySecrets();
     final service = AiChatService(store: LlmConfigStore(secrets));
     const config = LlmConfig(model: 'zhixin-chat');
@@ -129,9 +129,8 @@ void main() {
     secrets.failRead = true;
     final failed = await service.config();
     expect(failed, isA<Failure<LlmConfig?>>());
-    // 失败的那一次不再交出配置，回答路径用失败前的快照兜底。
+    // 失败的那一次不再交出配置，回答路径按配置读取失败说明并给出重试。
     expect(failed.valueOrNull, isNull);
-    expect(service.configSnapshot!.model, 'zhixin-chat');
 
     secrets.failRead = false;
     await service.store.clear();
