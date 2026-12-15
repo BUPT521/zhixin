@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -18,6 +19,130 @@ import '../support/test_db.dart';
 import 'package:zhixin/data/db/sql.dart';
 
 void main() {
+  test('v35 本地库升级到 v36：帮助展开为消息，判断写进尝试', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_v36_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final raw = await openZhixinDatabase(path: dbPath);
+    await insertRow(raw, 'conversation', {
+      'id': 'conv-36',
+      'title': '带帮助的讨论',
+      'created_at': '2026-12-01 09:00:00',
+      'updated_at': '2026-12-01 09:20:00',
+    });
+    await insertRow(raw, 'message', {
+      'id': 'msg-q',
+      'conversation_id': 'conv-36',
+      'role': 'user',
+      'content': '求条件概率',
+      'created_at': '2026-12-01 09:00:00',
+    });
+    await insertRow(raw, 'attempt', {
+      'id': 'att-36',
+      'conversation_id': 'conv-36',
+      'created_at': '2026-12-01 09:01:00',
+      'updated_at': '2026-12-01 09:20:00',
+    });
+    await raw.close();
+
+    final legacy = sqlite3.sqlite3.open(dbPath);
+    try {
+      legacy.execute('ALTER TABLE attempt ADD COLUMN help_json TEXT');
+      legacy.execute(
+        'ALTER TABLE conversation ADD COLUMN question_message_id TEXT',
+      );
+      legacy.execute(
+        'ALTER TABLE conversation ADD COLUMN entry_kind TEXT NOT NULL '
+        "DEFAULT 'text'",
+      );
+      legacy.execute(
+        'CREATE TABLE assessment ('
+        'id TEXT NOT NULL PRIMARY KEY, '
+        'attempt_id TEXT NOT NULL REFERENCES attempt (id) ON DELETE CASCADE, '
+        "kind TEXT NOT NULL CHECK(kind IN ('model', 'user')), "
+        'result TEXT NOT NULL, basis TEXT NULL, '
+        'created_at TEXT NOT NULL, updated_at TEXT NOT NULL)',
+      );
+      legacy.execute(
+        "UPDATE conversation SET question_message_id = 'msg-q', "
+        "entry_kind = 'text' WHERE id = 'conv-36'",
+      );
+      legacy.execute('UPDATE attempt SET help_json = ? WHERE id = ?', [
+        jsonEncode([
+          {
+            'kind': 'hint',
+            'content': '先想 P(AB) 与 P(B) 的关系。',
+            'at': '2026-12-01 09:10:00',
+            'from_model': true,
+          },
+        ]),
+        'att-36',
+      ]);
+      legacy.execute(
+        'INSERT INTO assessment '
+        '(id, attempt_id, kind, result, basis, created_at, updated_at) '
+        "VALUES ('as-model', 'att-36', 'model', '步骤完整', '对照材料', "
+        "'2026-12-01 09:15:00', '2026-12-01 09:15:00')",
+      );
+      legacy.execute(
+        'INSERT INTO assessment '
+        '(id, attempt_id, kind, result, basis, created_at, updated_at) '
+        "VALUES ('as-user', 'att-36', 'user', '与标准答案一致', NULL, "
+        "'2026-12-01 09:16:00', '2026-12-01 09:16:00')",
+      );
+      legacy.execute(
+        "UPDATE app_meta SET value = '35' WHERE key = 'schema_version'",
+      );
+      legacy.execute(
+        "UPDATE app_meta SET value = '35' "
+        "WHERE key = 'sync_protocol_version'",
+      );
+      legacy.execute('PRAGMA user_version = 35');
+    } finally {
+      legacy.close();
+    }
+
+    final upgraded = await openZhixinDatabase(path: dbPath);
+    addTearDown(upgraded.close);
+    expect(
+      (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
+      zhixinSchemaVersion,
+    );
+    final help = await upgraded.rawQuery(
+      'SELECT content, attempt_id, structured_json FROM message '
+      'WHERE attempt_id = ?',
+      ['att-36'],
+    );
+    expect(help, hasLength(1));
+    expect(help.single['content'], '先想 P(AB) 与 P(B) 的关系。');
+    final payload =
+        jsonDecode(help.single['structured_json']! as String) as Map;
+    expect(payload['help_kind'], 'hint');
+    expect(payload['model'], isTrue);
+    final attempt = await upgraded.rawQuery(
+      'SELECT question_message_id, model_result, model_basis, user_basis '
+      'FROM attempt WHERE id = ?',
+      ['att-36'],
+    );
+    expect(attempt.single['question_message_id'], 'msg-q');
+    expect(attempt.single['model_result'], '步骤完整');
+    expect(attempt.single['model_basis'], '对照材料');
+    expect(attempt.single['user_basis'], '与标准答案一致');
+    final conversationColumns = {
+      for (final row in await upgraded.rawQuery(
+        'PRAGMA table_info(conversation)',
+      ))
+        row['name'],
+    };
+    expect(conversationColumns, isNot(contains('question_message_id')));
+    expect(conversationColumns, isNot(contains('entry_kind')));
+    final assessmentTable = await upgraded.rawQuery(
+      "SELECT name FROM sqlite_master "
+      "WHERE type = 'table' AND name = 'assessment'",
+    );
+    expect(assessmentTable, isEmpty);
+  });
+
   test('新库是当前 schema，11 张业务表与版本元数据就位', () async {
     final db = await openTestDb();
     addTearDown(db.close);

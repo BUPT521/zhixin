@@ -128,9 +128,10 @@ conversationRecords(
   REQUIRED :rowLimit AS INT OR NULL
 ):
 SELECT c.*,
-  (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id)
+  (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL)
     AS message_count,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
+    AND m.attempt_id IS NULL
     ORDER BY m.id DESC LIMIT 1) AS preview,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
@@ -202,9 +203,10 @@ WITH candidates AS (
   )
 )
 SELECT c.*,
-  (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id)
+  (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL)
     AS message_count,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
+    AND m.attempt_id IS NULL
     ORDER BY m.id DESC LIMIT 1) AS preview,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,

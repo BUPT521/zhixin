@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -120,6 +122,7 @@ Future<void> _upgradeDatabase({
     fromVersion: fromVersion,
     targetVersion: zhixinSchemaVersion,
     source: snapshot.projection,
+    assessments: snapshot.assessments,
   );
   final requiredHashes = AssetStore.hashesInProjection(transformed);
   for (final hash in requiredHashes) {
@@ -203,6 +206,7 @@ Future<void> _upgradeDatabase({
 class _LegacySnapshot {
   const _LegacySnapshot({
     required this.projection,
+    required this.assessments,
     required this.metaRows,
     required this.assetLengths,
     required this.localMemoryUses,
@@ -213,6 +217,9 @@ class _LegacySnapshot {
   });
 
   final Projection projection;
+
+  /// 旧库的判断行；v36 把它们折进尝试，判断表本身不再进入投影。
+  final List<Map<String, Object?>> assessments;
   final List<Map<String, Object?>> metaRows;
 
   /// 旧库 `asset_object` 里的附件：哈希到字节数。字节在读取时就写进了 `assets/`
@@ -246,6 +253,10 @@ Future<_LegacySnapshot> _readLegacySnapshot(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     );
     final tables = {for (final r in tableRows) r['name']! as String};
+
+    final assessmentRows = tables.contains('assessment')
+        ? await selectRows(oldRaw, 'assessment')
+        : const <Map<String, Object?>>[];
 
     final projection = <String, Map<String, TypedRow>>{};
     for (final table in versionedTableNames) {
@@ -360,6 +371,7 @@ Future<_LegacySnapshot> _readLegacySnapshot(
 
     return _LegacySnapshot(
       projection: projection,
+      assessments: assessmentRows,
       metaRows: metaRows,
       assetLengths: assetLengths,
       localMemoryUses: localMemoryUses,
@@ -378,6 +390,7 @@ Projection _transformProjection({
   required int fromVersion,
   required int targetVersion,
   required Projection source,
+  required List<Map<String, Object?>> assessments,
 }) {
   var current = source;
   for (var next = fromVersion + 1; next <= targetVersion; next++) {
@@ -385,10 +398,194 @@ Projection _transformProjection({
       // 33 -> 34 只调整服务端嵌入缓存，客户端业务表不变。
       // 34 -> 35 只把附件正文从 asset_chunk 移出 SQLite，客户端业务表不变。
       34 || 35 => current,
+      36 => _upgradeV36(current, assessments),
       _ => throw ClientSchemaUpgradeFailed('缺少从 v${next - 1} 到 v$next 的数据转换规则'),
     };
   }
   return current;
+}
+
+/// 35 -> 36：把作答帮助展开成消息，判断折进尝试，题目指针移出记录。
+///
+/// 旧库的 `help_json` 每一条落成一行消息，编号由尝试与序号哈希得到，两台设备
+/// 迁移同一条帮助得到同一个标识；模型判断与用户依据各取最新一条写进尝试；
+/// 记录的题目指针回填到它的每次尝试，找不到时取这条记录里早于尝试的最后一条
+/// 用户消息。记录上的入口类型不再落库，标题保留系统标签。
+Projection _upgradeV36(
+  Projection source,
+  List<Map<String, Object?>> assessments,
+) {
+  final conversations = source['conversation'] ?? const <String, TypedRow>{};
+  final attempts = source['attempt'] ?? const <String, TypedRow>{};
+  final oldMessages = source['message'] ?? const <String, TypedRow>{};
+
+  final messageConversation = <String, String>{};
+  final userMessages = <String, List<String>>{};
+  for (final entry in oldMessages.entries) {
+    final row = entry.value;
+    final conversationId = row['conversation_id']?.value;
+    if (conversationId is! String) continue;
+    messageConversation[entry.key] = conversationId;
+    if (row['role']?.value == 'user') {
+      (userMessages[conversationId] ??= <String>[]).add(entry.key);
+    }
+  }
+  for (final list in userMessages.values) {
+    list.sort();
+  }
+
+  String? questionFor(String attemptId, String conversationId) {
+    final fixed = conversations[conversationId]?['question_message_id']?.value;
+    if (fixed is String &&
+        fixed.isNotEmpty &&
+        messageConversation[fixed] == conversationId) {
+      return fixed;
+    }
+    final candidates = userMessages[conversationId] ?? const <String>[];
+    String? earlier;
+    for (final id in candidates) {
+      if (id.compareTo(attemptId) < 0) earlier = id;
+    }
+    if (earlier != null) return earlier;
+    return candidates.isEmpty ? null : candidates.last;
+  }
+
+  final modelByAttempt = <String, Map<String, Object?>>{};
+  final userByAttempt = <String, Map<String, Object?>>{};
+  for (final assessment in assessments) {
+    final attemptId = assessment['attempt_id'];
+    if (attemptId is! String) continue;
+    final target = switch (assessment['kind']) {
+      'model' => modelByAttempt,
+      'user' => userByAttempt,
+      _ => null,
+    };
+    if (target == null) continue;
+    final current = target[attemptId];
+    if (current == null ||
+        '${assessment['id']}'.compareTo('${current['id']}') > 0) {
+      target[attemptId] = assessment;
+    }
+  }
+
+  final newMessages = <String, TypedRow>{
+    for (final entry in oldMessages.entries)
+      entry.key: {...entry.value, 'attempt_id': RevisionValue.of(null)},
+  };
+  final newAttempts = <String, TypedRow>{};
+  var helpSeq = 0;
+
+  for (final entry in attempts.entries) {
+    final attemptId = entry.key;
+    final old = entry.value;
+    final conversationId = old['conversation_id']?.value as String? ?? '';
+    final model = modelByAttempt[attemptId];
+    final user = userByAttempt[attemptId];
+    final fallbackTime =
+        old['updated_at']?.value ?? old['created_at']?.value ?? '';
+    final helps = _decodeHelpEntries(old['help_json']?.value);
+
+    newAttempts[attemptId] = {
+      for (final field in old.entries)
+        if (field.key != 'help_json') field.key: field.value,
+      'question_message_id': RevisionValue.of(
+        questionFor(attemptId, conversationId),
+      ),
+      'source_message_id': RevisionValue.of(null),
+      'model_result': RevisionValue.of(model?['result']),
+      'model_basis': RevisionValue.of(model?['basis']),
+      'model_at': RevisionValue.of(
+        model?['updated_at'] ?? model?['created_at'],
+      ),
+      'user_basis': RevisionValue.of(user?['result']),
+    };
+
+    for (final help in helps) {
+      final content = help['content'];
+      if (content is! String || content.trim().isEmpty) continue;
+      final id = _v36HelpMessageId(attemptId, helpSeq++);
+      final at = help['at'];
+      newMessages[id] = typedRow({
+        'id': id,
+        'conversation_id': conversationId,
+        'role': 'assistant',
+        'content': content,
+        'attempt_id': attemptId,
+        'image_hashes_json': null,
+        'structured_json': _v36HelpPayload(help),
+        'created_at': at is String && at.isNotEmpty ? at : fallbackTime,
+      });
+    }
+  }
+
+  return {
+    for (final entry in source.entries)
+      if (!const {'conversation', 'attempt', 'message'}.contains(entry.key))
+        entry.key: entry.value,
+    'conversation': {
+      for (final entry in conversations.entries)
+        entry.key: {
+          for (final field in entry.value.entries)
+            if (field.key != 'question_message_id' && field.key != 'entry_kind')
+              field.key: field.value,
+        },
+    },
+    'attempt': newAttempts,
+    'message': newMessages,
+  };
+}
+
+List<Map<String, Object?>> _decodeHelpEntries(Object? raw) {
+  if (raw is! String || raw.trim().isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return [
+      for (final item in decoded)
+        if (item is Map) item.cast<String, Object?>(),
+    ];
+  } on FormatException {
+    return const [];
+  }
+}
+
+String? _v36HelpPayload(Map<String, Object?> help) {
+  final payload = <String, Object?>{};
+  final kind = help['kind'];
+  if (kind is String && kind.isNotEmpty && kind != 'discuss') {
+    payload['help_kind'] = kind;
+  }
+  if (help['from_model'] is bool) payload['model'] = help['from_model'];
+  final failure = help['model_failure'];
+  final quota = help['model_quota_reason'];
+  if (failure is String || quota is String) {
+    payload['model_failed'] = true;
+    if (failure is String) payload['model_failure'] = failure;
+    if (quota is String) payload['model_quota_reason'] = quota;
+  }
+  final memories = help['memories'];
+  if (memories is List && memories.isNotEmpty) {
+    payload['memory_items'] = memories;
+  }
+  final notices = help['notices'];
+  if (notices is List && notices.isNotEmpty) payload['notices'] = notices;
+  final pages = help['used_pages'];
+  if (pages is List && pages.isNotEmpty) payload['used_pages'] = pages;
+  return payload.isEmpty ? null : jsonEncode(payload);
+}
+
+/// 迁移生成的消息编号：由尝试与序号哈希得到，格式与 UUIDv7 相同但不带时间。
+String _v36HelpMessageId(String attemptId, int index) {
+  final digest = sha256.convert(utf8.encode('zhixin-help:$attemptId:$index'));
+  final bytes = Uint8List.fromList(digest.bytes.sublist(0, 16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final buffer = StringBuffer();
+  for (var i = 0; i < bytes.length; i++) {
+    if (i == 4 || i == 6 || i == 8 || i == 10) buffer.write('-');
+    buffer.write(bytes[i].toRadixString(16).padLeft(2, '0'));
+  }
+  return buffer.toString();
 }
 
 Future<void> _populateUpgradedDatabase(

@@ -13702,7 +13702,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MessageRow> recentMessages(String conversationId, int? rowLimit) {
     return customSelect(
-      'SELECT * FROM message WHERE conversation_id = ?1 ORDER BY id DESC LIMIT COALESCE(?2, -1)',
+      'SELECT * FROM message WHERE conversation_id = ?1 AND attempt_id IS NULL ORDER BY id DESC LIMIT COALESCE(?2, -1)',
       variables: [Variable<String>(conversationId), Variable<int>(rowLimit)],
       readsFrom: {this.messages},
     ).asyncMap(this.messages.mapFromRow);
@@ -13714,7 +13714,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int rowLimit,
   ) {
     return customSelect(
-      'SELECT * FROM message WHERE conversation_id = ?1 AND (?2 IS NULL OR id < ?2) ORDER BY id DESC LIMIT ?3',
+      'SELECT * FROM message WHERE conversation_id = ?1 AND attempt_id IS NULL AND (?2 IS NULL OR id < ?2) ORDER BY id DESC LIMIT ?3',
       variables: [
         Variable<String>(conversationId),
         Variable<String>(beforeId),
@@ -13787,7 +13787,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MessageRow> messagesForAttempt(String? attemptId) {
     return customSelect(
-      'SELECT * FROM message WHERE attempt_id = ?1 ORDER BY id',
+      'SELECT * FROM message WHERE attempt_id = ?1 ORDER BY created_at, id',
       variables: [Variable<String>(attemptId)],
       readsFrom: {this.messages},
     ).asyncMap(this.messages.mapFromRow);
@@ -13838,9 +13838,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<EvidenceMessageSourcesResult> evidenceMessageSources() {
     return customSelect(
-      'SELECT m.id, m.conversation_id, m.content, m.created_at, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.role IN (\'user\', \'assistant\') AND m.content != \'\' AND (m.attempt_id IS NULL OR EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.id = m.attempt_id AND a.submitted_at IS NOT NULL)) ORDER BY m.id DESC',
+      'SELECT m.id, m.conversation_id, m.content, m.created_at, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.role IN (\'user\', \'assistant\') AND m.content != \'\' AND m.attempt_id IS NULL ORDER BY m.id DESC',
       variables: [],
-      readsFrom: {this.messages, this.conversations, this.attempts},
+      readsFrom: {this.messages, this.conversations},
     ).map(
       (QueryRow row) => EvidenceMessageSourcesResult(
         id: row.read<String>('id'),
@@ -13871,9 +13871,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String messageId,
   ) {
     return customSelect(
-      'SELECT m.content, m.created_at, m.conversation_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 AND m.role IN (\'user\', \'assistant\') AND (m.attempt_id IS NULL OR EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.id = m.attempt_id AND a.submitted_at IS NOT NULL)) LIMIT 1',
+      'SELECT m.content, m.created_at, m.conversation_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 AND m.role IN (\'user\', \'assistant\') AND m.attempt_id IS NULL LIMIT 1',
       variables: [Variable<String>(messageId)],
-      readsFrom: {this.messages, this.conversations, this.attempts},
+      readsFrom: {this.messages, this.conversations},
     ).map(
       (QueryRow row) => EvidenceMessageSourceByIdResult(
         content: row.read<String>('content'),
@@ -14647,7 +14647,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int? rowLimit,
   ) {
     return customSelect(
-      'SELECT c.*, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id) AS message_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id DESC LIMIT 1) AS last_user_message, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_message, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_images, (SELECT a.user_answer FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer, (SELECT a.updated_at FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_updated_at, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.conversation_id = c.id) AS has_attempts, EXISTS (SELECT 1 AS _c1 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL) AS has_draft FROM conversation AS c WHERE (?1 IS NULL OR c.goal_id = ?1) AND (?2 = 0 OR c.goal_id IS NULL) AND (?3 IS NULL OR (?3 = \'open\' AND EXISTS (SELECT 1 AS _c2 FROM attempt AS a WHERE a.conversation_id = c.id) AND NOT EXISTS (SELECT 1 AS _c3 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NOT NULL)) OR (?3 = \'correct\' AND EXISTS (SELECT 1 AS _c4 FROM attempt AS a WHERE a.conversation_id = c.id AND a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) AND a.is_correct = 1)) OR (?3 = \'wrong\' AND EXISTS (SELECT 1 AS _c5 FROM attempt AS a WHERE a.conversation_id = c.id AND a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) AND a.is_correct = 0)) OR (?3 = \'unjudged\' AND EXISTS (SELECT 1 AS _c6 FROM attempt AS a WHERE a.conversation_id = c.id AND a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) AND a.is_correct IS NULL))) AND (?4 IS NULL OR c.updated_at < ?4 OR (c.updated_at = ?4 AND c.id < ?5)) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?6, -1)',
+      'SELECT c.*, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL) AS message_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL ORDER BY m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id DESC LIMIT 1) AS last_user_message, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_message, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_images, (SELECT a.user_answer FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer, (SELECT a.updated_at FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_updated_at, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.conversation_id = c.id) AS has_attempts, EXISTS (SELECT 1 AS _c1 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL) AS has_draft FROM conversation AS c WHERE (?1 IS NULL OR c.goal_id = ?1) AND (?2 = 0 OR c.goal_id IS NULL) AND (?3 IS NULL OR (?3 = \'open\' AND EXISTS (SELECT 1 AS _c2 FROM attempt AS a WHERE a.conversation_id = c.id) AND NOT EXISTS (SELECT 1 AS _c3 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NOT NULL)) OR (?3 = \'correct\' AND EXISTS (SELECT 1 AS _c4 FROM attempt AS a WHERE a.conversation_id = c.id AND a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) AND a.is_correct = 1)) OR (?3 = \'wrong\' AND EXISTS (SELECT 1 AS _c5 FROM attempt AS a WHERE a.conversation_id = c.id AND a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) AND a.is_correct = 0)) OR (?3 = \'unjudged\' AND EXISTS (SELECT 1 AS _c6 FROM attempt AS a WHERE a.conversation_id = c.id AND a.id = (SELECT a2.id FROM attempt AS a2 WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1) AND a.is_correct IS NULL))) AND (?4 IS NULL OR c.updated_at < ?4 OR (c.updated_at = ?4 AND c.id < ?5)) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?6, -1)',
       variables: [
         Variable<String>(goalId),
         Variable<int>(unassignedOnly),
@@ -14691,7 +14691,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<RecentlyActiveRecordsResult> recentlyActiveRecords(int? limit) {
     return customSelect(
-      'WITH candidates AS (SELECT id FROM (SELECT c.id AS id FROM conversation AS c ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?1, -1)) UNION SELECT conversation_id FROM (SELECT a.conversation_id AS conversation_id FROM attempt AS a WHERE a.submitted_at IS NULL ORDER BY a.updated_at DESC, a.id DESC LIMIT COALESCE(?1, -1))) SELECT c.*, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id) AS message_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id DESC LIMIT 1) AS last_user_message, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_message, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_images, (SELECT a.user_answer FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer, (SELECT a.updated_at FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_updated_at, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.conversation_id = c.id) AS has_attempts, EXISTS (SELECT 1 AS _c1 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL) AS has_draft FROM conversation AS c JOIN candidates ON candidates.id = c.id ORDER BY max(c.updated_at, coalesce((SELECT a.updated_at FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1), c.updated_at)) DESC, c.id DESC LIMIT COALESCE(?1, -1)',
+      'WITH candidates AS (SELECT id FROM (SELECT c.id AS id FROM conversation AS c ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?1, -1)) UNION SELECT conversation_id FROM (SELECT a.conversation_id AS conversation_id FROM attempt AS a WHERE a.submitted_at IS NULL ORDER BY a.updated_at DESC, a.id DESC LIMIT COALESCE(?1, -1))) SELECT c.*, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL) AS message_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL ORDER BY m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id DESC LIMIT 1) AS last_user_message, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_message, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_images, (SELECT a.user_answer FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer, (SELECT a.updated_at FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_updated_at, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.conversation_id = c.id) AS has_attempts, EXISTS (SELECT 1 AS _c1 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL) AS has_draft FROM conversation AS c JOIN candidates ON candidates.id = c.id ORDER BY max(c.updated_at, coalesce((SELECT a.updated_at FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1), c.updated_at)) DESC, c.id DESC LIMIT COALESCE(?1, -1)',
       variables: [Variable<int>(limit)],
       readsFrom: {
         this.conversations,
