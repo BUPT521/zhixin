@@ -7,14 +7,11 @@ import 'dart:io';
 import 'theme.dart';
 
 import '../app_scope.dart';
-import '../application/prefetch_service.dart';
-import '../application/repository_integrity.dart';
 import '../domain/models/server_models.dart';
 import '../domain/rules/package_budget.dart';
 import 'account_dialogs.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
-import 'integrity_check.dart';
 import 'navigation.dart';
 import 'restore_flow.dart';
 import 'zhixin_dialog.dart';
@@ -67,14 +64,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    // 进入“我的”时已经在后台读过一次列表；先用这一份，读完再刷新。
-    final prewarm = AppScope.of(context).prefetch
-        .take<List<ServerBackup>>(PrefetchKey.cloudBackups);
-    if (prewarm != null) {
-      _backups = prewarm;
-      _signedIn = true;
-      _loading = false;
-    }
     _load();
   }
 
@@ -162,19 +151,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final revisions = AppScope.of(context).data.revisions;
-      final integrity = await checkRepositoryIntegrity(revisions);
-      if (!mounted) return;
-      final confirmed = await confirmExportAfterIntegrityCheck(
-        context,
-        integrity,
-        action: '上传云端备份',
-      );
-      if (!confirmed || !mounted) {
-        if (mounted) _report('已取消上传');
-        return;
-      }
-      _setProgress('正在生成并上传版本库备份…');
+      _setProgress('正在生成并上传整库备份…');
       final backup = await AppScope.of(context).accountServices.backups
           .upload();
       _report(

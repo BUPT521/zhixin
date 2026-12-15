@@ -103,14 +103,11 @@ void main() {
       final attempt = await scope!.chat.learning.openAttempt(questionId);
       await scope!.chat.learning.submit(
         attemptId: attempt.id,
-        answer: '外部写下的答案',
+        answerText: '外部写下的答案',
         isCorrect: true,
-        independent: true,
       );
     });
-    await pumpUntil(tester, find.text('自评做对'));
-    // 自评与模型判断改成状态标签，独立性在标签里也标出来。
-    expect(find.text('独立完成'), findsWidgets);
+    await pumpUntil(tester, find.text('独立做对'));
     expect(find.textContaining('作答：外部写下的答案'), findsOneWidget);
     expect(find.text('未提交草稿'), findsNothing);
     expect(tester.takeException(), isNull);

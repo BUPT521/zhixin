@@ -7,9 +7,11 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 
 import '../support/memory_vector_index.dart';
@@ -55,6 +57,7 @@ class CorpusIds {
     required this.materialProbability,
     required this.materialLinear,
     required this.conversationQuestion,
+    required this.questionProbability,
     required this.conversationEntropy,
     required this.conversationLinear,
     required this.conversationUnassigned,
@@ -68,6 +71,7 @@ class CorpusIds {
   final String materialProbability;
   final String materialLinear;
   final String conversationQuestion;
+  final String questionProbability;
   final String conversationEntropy;
   final String conversationLinear;
   final String conversationUnassigned;
@@ -85,6 +89,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
   final attempts = AttemptRepository(db);
 
   final goalProbability = await tasks.createGoal(title: '概率论期末');
@@ -92,7 +97,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
 
   final materialProbability = await materials.create(
     title: '概率论讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
     goalId: goalProbability,
   );
   await materials.addPage(
@@ -139,7 +144,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   }
   final materialLinear = await materials.create(
     title: '线性代数讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
     goalId: goalLinear,
   );
   await materials.addPage(
@@ -148,33 +153,40 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     content: '矩阵 A 的第 b 列记作 a_b，这是列向量的写法。',
   );
 
-  final conversationQuestion = await conversations.create(sourceRef: '例 3-2');
-  await conversations.setGoal(conversationQuestion, goalProbability);
-  await conversations.setMaterial(
-    conversationQuestion,
+  final conversationQuestion = await conversations.create(
+    title: '例 3-2',
+    goalId: goalProbability,
     materialId: materialProbability,
-    pageNo: 7,
   );
-  await conversations.append(
+  final questionMsg = await conversations.append(
     conversationQuestion,
     role: MessageRole.user,
     content: '例 3-2 求条件概率 P(A|B)',
   );
+  final questionProbability = await questions.create(
+    goalId: goalProbability,
+    conversationId: conversationQuestion,
+    originMessageId: questionMsg.id,
+    materialId: materialProbability,
+    pageNo: 7,
+    stem: '例 3-2 求条件概率 P(A|B)',
+  );
 
-  final helped = await attempts.ensureOpenAttempt(conversationQuestion);
+  final helped = await attempts.ensureOpen(
+    questionProbability,
+    sourceMessageId: questionMsg.id,
+  );
+  await attempts.raiseHintLevel(helped.id, 1);
   await attempts.submit(
     helped.id,
-    answer: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
+    answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
     isCorrect: true,
-    independent: false,
     feedback: '看过提示之后才写对。',
   );
   await conversations.append(
     conversationQuestion,
     role: MessageRole.assistant,
     content: '先想 P(AB) 与 P(B) 的关系。',
-    attemptId: helped.id,
-    payload: const ChatMessagePayload(helpKind: 'hint'),
   );
   await updateRow(
     db,
@@ -195,12 +207,11 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     whereArgs: [conversationQuestion],
   );
 
-  final wrong = await attempts.ensureOpenAttempt(conversationQuestion);
+  final wrong = await attempts.ensureOpen(questionProbability);
   await attempts.submit(
     wrong.id,
-    answer: 'P(AB)/P(B) 记反了，写成 P(B)/P(AB)。',
+    answerText: 'P(AB)/P(B) 记反了，写成 P(B)/P(AB)。',
     isCorrect: false,
-    independent: null,
   );
   await updateRow(
     db,
@@ -214,16 +225,14 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     whereArgs: [wrong.id],
   );
 
-  final independent = await attempts.ensureOpenAttempt(
-    conversationQuestion,
+  final independent = await attempts.ensureOpen(
+    questionProbability,
     redoOfAttemptId: helped.id,
-    delayed: true,
   );
   await attempts.submit(
     independent.id,
-    answer: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
+    answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
     isCorrect: true,
-    independent: true,
   );
   await updateRow(
     db,
@@ -237,12 +246,10 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     whereArgs: [independent.id],
   );
 
-  final conversationEntropy = await conversations.create(title: '熵与能量');
-  await conversations.setGoal(conversationEntropy, goalProbability);
-  await conversations.setMaterial(
-    conversationEntropy,
+  final conversationEntropy = await conversations.create(
+    title: '熵与能量',
+    goalId: goalProbability,
     materialId: materialProbability,
-    pageNo: 12,
   );
   await conversations.append(
     conversationEntropy,
@@ -257,12 +264,10 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     whereArgs: [conversationEntropy],
   );
 
-  final conversationLinear = await conversations.create(sourceRef: '第 2 章');
-  await conversations.setGoal(conversationLinear, goalLinear);
-  await conversations.setMaterial(
-    conversationLinear,
+  final conversationLinear = await conversations.create(
+    title: '第 2 章',
+    goalId: goalLinear,
     materialId: materialLinear,
-    pageNo: 2,
   );
   await conversations.append(
     conversationLinear,
@@ -309,6 +314,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     materialProbability: materialProbability,
     materialLinear: materialLinear,
     conversationQuestion: conversationQuestion,
+    questionProbability: questionProbability,
     conversationEntropy: conversationEntropy,
     conversationLinear: conversationLinear,
     conversationUnassigned: conversationUnassigned,
@@ -331,7 +337,7 @@ final List<LongMemCase> _cases = [
     scope: (ids) => EvidenceScope.answer(goalId: ids.goalProbability),
     requiredEvidence: (ids) => [
       ids.page(ids.materialProbability, 7),
-      ids.question(ids.conversationQuestion),
+      ids.question(ids.questionProbability),
     ],
     expectedHelp: '打开原题与例 3-2 的材料页',
   ),
@@ -623,7 +629,7 @@ void main() {
     final index = SearchIndexService(
       repository: repository,
       indexPath: '',
-      textStoreOpener: () async =>
+      storeOpener: (_) async =>
           DirectVectorStore(MemoryVectorIndex(textOnlyModelSpec)),
     );
     addTearDown(index.close);

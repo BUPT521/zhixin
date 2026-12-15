@@ -10,8 +10,7 @@ import '../domain/rules/text.dart';
 
 const searchSourcesTool = 'search_sources';
 
-bool canSearchSources(BuddyContext context) =>
-    context.sourceSearch != null && context.mode != BuddyMode.plan;
+bool canSearchSources(BuddyContext context) => context.sourceSearch != null;
 
 AgentTool searchSourcesReader(
   SourceSearch search, {

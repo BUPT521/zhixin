@@ -21,18 +21,13 @@ import 'package:zhixin/application/settings_service.dart';
 import 'package:zhixin/platform/diagnostics_store.dart';
 import 'package:zhixin/application/time_policy_controller.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
-import 'package:zhixin/data/backup/data_version_service.dart';
-import 'package:zhixin/data/backup/restore_point_store.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/domain/models/account_models.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/server_models.dart';
-import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/settings_repository.dart';
-import 'package:zhixin/data/revisions/asset_store.dart';
-import 'package:zhixin/data/revisions/revision_package.dart';
 import 'package:zhixin/domain/models/quota_purchase.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
@@ -42,34 +37,6 @@ import '../support/test_db.dart';
 
 /// 保存模型配置的用例用固定时刻：提交时间与截止小时口径都落在这里。
 DateTime _fixedClock() => DateTime(2026, 11, 7, 20);
-
-/// 只挂库的数据版本服务：保存模型配置不碰恢复与清空，这两个入口不会被调用。
-DataVersionService _settingsDataVersions(TestRig rig) => DataVersionService(
-  gate: rig.db.gate,
-  revisions: rig.revisions,
-  revisionPackages: RevisionPackageService(
-    engine: rig.engine,
-    assets: rig.engine.assets,
-    schemaVersion: zhixinSchemaVersion,
-    appVersion: 'test',
-  ),
-  dataPackages: DataPackageService(
-    filesDir: rig.filesDir,
-    dbPath: p.join(rig.filesDir, zhixinDbFileName),
-    appVersion: 'test',
-    schemaVersion: zhixinSchemaVersion,
-  ),
-  restorePointStore: RestorePointStore(filesDir: rig.filesDir),
-  engine: rig.engine,
-  cache: AttachmentCache(filesDir: () => rig.filesDir),
-  connection: () => rig.raw,
-  database: () => rig.db,
-  reopen: () async => rig.raw,
-  resetStudyData: () async {},
-  markPendingWorkInvalidated: () {},
-  notifyDataChanged: () {},
-  recordFailure: (error, stack, {required kind}) {},
-);
 
 void main() {
   late FakeServer server;
@@ -353,7 +320,7 @@ void main() {
     addTearDown(ai.dispose);
     final service = SettingsService(
       settings: settings,
-      transactions: WriteTransactions(rig.db, revisions: rig.engine),
+      transactions: rig.transactions,
       llmStore: store,
       ai: ai,
       runtime: ServiceRuntime(
@@ -365,7 +332,12 @@ void main() {
         clock: _fixedClock,
         onChanged: () {},
       ),
-      dataVersions: _settingsDataVersions(rig),
+      packages: DataPackageService(
+        filesDir: rig.filesDir,
+        dbPath: p.join(rig.filesDir, zhixinDbFileName),
+        appVersion: 'test',
+        schemaVersion: zhixinSchemaVersion,
+      ),
       diagnostics: DiagnosticsStore(rig.filesDir),
       authorizeConfig: account.prepareModelConfig,
     );

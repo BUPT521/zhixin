@@ -157,7 +157,7 @@ Future<String> _importText({
   }
   return material.importMaterial(
     title: title,
-    kind: MaterialKind.text,
+    kind: MaterialSourceKind.text,
     sourceRef: document.fileName,
     pages: document.pages,
   );

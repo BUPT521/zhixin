@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:drift/drift.dart' show DatabaseConnectionUser;
 import 'package:drift/isolate.dart' show DriftRemoteException;
 
@@ -60,39 +58,9 @@ SqlStatementKind sqlStatementKind(String sql) {
   return SqlStatementKind.other;
 }
 
-/// 后台数据库 isolate 提供的整库只读与打包能力：投影读取、JSON/gzip 编码、
-/// 逐行摘要与完整性重放都在数据库 isolate 内完成，主 isolate 只收最终结果，
-/// 不把整份投影跨 isolate 复制。内存库与测试替身没有这项能力时返回空。
+/// 后台数据库 isolate 提供的整库只读能力。
 abstract interface class DatabaseIsolateWorker {
-  Future<({String stateDigest, Map<String, String> tableDigests})>
-  currentDigests();
-
-  Future<
-    ({
-      Uint8List payload,
-      int rawBytes,
-      String stateDigest,
-      Map<String, String> tableDigests,
-      List<String> assetHashes,
-    })
-  >
-  buildCheckpoint();
-
   Future<Set<String>> currentAssetHashes();
-
-  Future<({Uint8List bytes, String hash, String digest})?> buildSnapshot({
-    required String? headCommitDigest,
-  });
-
-  Future<({int commitId, int checkedCommits, List<String> problems})>
-  verifyIntegrity();
-
-  Future<void> exportCurrent({
-    required String outputPath,
-    required int schemaVersion,
-    required String appVersion,
-    required String exportedAtIso,
-  });
 }
 
 abstract interface class IsolateWorkerProvider {

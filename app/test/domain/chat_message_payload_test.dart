@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/memory_draft.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 
@@ -14,21 +13,20 @@ ChatMessagePayload sample() => ChatMessagePayload(
   memoryItems: const [
     MemoryDraft(
       id: 'm0',
-      kind: MemoryKind.semantic,
       content: '讲解概率时先用具体例子。',
+      isPinned: true,
       validUntil: null,
       source: MemorySource.user,
       status: MemoryCardStatus.accepted,
-      commitId: 12,
+      receiptId: 'receipt-12',
     ),
   ],
   nextSteps: const [
     ChatNextStep(
       id: 's1',
       title: '用抽球问题练习条件概率',
-      action: '分别写出已知条件与要求的事件。',
-      endCondition: '能独立写对两题。',
-      minutes: 10,
+      note: '分别写出已知条件与要求的事件，能独立写对两题。',
+      estimatedMinutes: 10,
     ),
   ],
   citations: const [
@@ -43,7 +41,7 @@ ChatMessagePayload sample() => ChatMessagePayload(
   acceptedTitles: const {'用抽球问题练习条件概率'},
   acceptedStepIds: const {'s1'},
   operations: const [
-    ChatOperationReceipt(commitId: 12, text: '已添加安排：用抽球问题练习条件概率'),
+    ChatOperationReceipt(receiptId: 'receipt-12', text: '已添加安排：用抽球问题练习条件概率'),
   ],
   usedPages: const [
     ChatUsedPage(materialId: 'mat-1', pageNo: 7),
@@ -59,14 +57,14 @@ void main() {
     expect(restored.notices, [Notice.answerTruncated]);
     final item = restored.memoryItems.single;
     expect(item.id, 'm0');
-    expect(item.kind, MemoryKind.semantic);
+    expect(item.isPinned, isTrue);
     expect(item.source, MemorySource.user);
     expect(item.status, MemoryCardStatus.accepted);
-    expect(item.commitId, 12);
+    expect(item.receiptId, 'receipt-12');
     final step = restored.nextSteps.single;
     expect(step.id, 's1');
-    expect(step.endCondition, '能独立写对两题。');
-    expect(step.minutes, 10);
+    expect(step.note, '分别写出已知条件与要求的事件，能独立写对两题。');
+    expect(step.estimatedMinutes, 10);
     expect(restored.citations.single.materialTitle, '概率论讲义');
     expect(restored.isStepHandled('s1', '用抽球问题练习条件概率'), isTrue);
     expect(restored.operations.single.text, '已添加安排：用抽球问题练习条件概率');
@@ -93,7 +91,7 @@ void main() {
     // 建议状态与回执清理都复制整条补充，额度原因不能在这一步丢掉。
     expect(payload.acceptedStep('复习错题', stepId: 's1').quotaReason, 'points');
     expect(payload.dismissedStep('复习错题').quotaReason, 'points');
-    expect(payload.withoutReceipts(99), isNull);
+    expect(payload.withoutReceipt('missing-receipt'), isNull);
 
     // 旧消息没有这一项；空值也不写进 JSON。
     final noReason = ChatMessagePayload.decode(
@@ -131,6 +129,7 @@ void main() {
     )!;
     expect(payload.fromModel, isFalse);
     expect(payload.nextSteps.single.id, 's2');
+    expect(payload.nextSteps.single.estimatedMinutes, 5);
     expect(payload.isStepHandled('s2', '复习错题'), isTrue);
 
     final byId = ChatMessagePayload.decode(
@@ -151,17 +150,17 @@ void main() {
       MemoryCardStatus.dismissed,
     )!;
     expect(dismissed.memoryItems.single.status, MemoryCardStatus.dismissed);
-    expect(dismissed.memoryItems.single.commitId, isNull);
+    expect(dismissed.memoryItems.single.receiptId, isNull);
     expect(
       payload.memoryItemStatus('missing', MemoryCardStatus.dismissed),
       isNull,
     );
   });
 
-  test('撤销清理去掉本次提交的回执并放回卡片，没有可清理项时返回空', () {
+  test('撤销清理去掉本次回执并放回卡片，没有可清理项时返回空', () {
     final payload = sample();
-    final cleaned = payload.withoutReceipts(
-      12,
+    final cleaned = payload.withoutReceipt(
+      'receipt-12',
       unacceptedTitles: const {'用抽球问题练习条件概率'},
       unacceptedStepIds: const {'s1'},
     )!;
@@ -169,55 +168,33 @@ void main() {
     expect(cleaned.acceptedTitles, isEmpty);
     expect(cleaned.acceptedStepIds, isEmpty);
     expect(cleaned.memoryItems.single.status, MemoryCardStatus.pending);
-    expect(cleaned.memoryItems.single.commitId, isNull);
-    expect(payload.withoutReceipts(99), isNull);
-  });
-
-  test('回执清理只保留仍能撤销的提交，记忆卡片状态不变', () {
-    final payload = sample();
-    expect(payload.withoutDeadReceipts({12}), isNull);
-    final cleaned = payload.withoutDeadReceipts(const {})!;
-    expect(cleaned.operations, isEmpty);
-    expect(cleaned.memoryItems.single.status, MemoryCardStatus.accepted);
-    expect(cleaned.memoryItems.single.commitId, isNull);
+    expect(cleaned.memoryItems.single.receiptId, isNull);
+    expect(payload.withoutReceipt('receipt-99'), isNull);
   });
 
   test('记忆草案序列化一套，超过上限不写', () {
     const draft = MemoryDraft(
       id: 'm3',
-      kind: MemoryKind.semantic,
       content: '本周晚上只有半小时。',
+      isPinned: true,
       source: MemorySource.inferred,
-      searchTerms: '晚上 时间',
     );
     final restored = MemoryDraft.fromJson(draft.toJson())!;
     expect(restored.id, 'm3');
     expect(restored.content, '本周晚上只有半小时。');
-    expect(restored.searchTerms, '晚上 时间');
+    expect(restored.isPinned, isTrue);
     expect(restored.toJson(), draft.toJson());
     expect(draft.tooLong, isFalse);
     expect(
-      MemoryDraft(
-        kind: MemoryKind.semantic,
-        content: '长' * (memoryContentLimit + 1),
-      ).tooLong,
+      MemoryDraft(content: '长' * (memoryContentLimit + 1)).tooLong,
       isTrue,
     );
 
     // 字数与表的 CHECK 一样按码位算：表情在 UTF-16 里占两个码元，按码元数会
     // 把一条 2000 字的记忆误判成超长。
+    expect(MemoryDraft(content: '😀' * memoryContentLimit).tooLong, isFalse);
     expect(
-      MemoryDraft(
-        kind: MemoryKind.semantic,
-        content: '😀' * memoryContentLimit,
-      ).tooLong,
-      isFalse,
-    );
-    expect(
-      MemoryDraft(
-        kind: MemoryKind.semantic,
-        content: '😀' * (memoryContentLimit + 1),
-      ).tooLong,
+      MemoryDraft(content: '😀' * (memoryContentLimit + 1)).tooLong,
       isTrue,
     );
 
@@ -226,7 +203,6 @@ void main() {
       action: MemoryCardAction.update,
       targetId: 'memory-1',
       previousContent: '原来的一条',
-      kind: MemoryKind.semantic,
       content: '改后的一条',
     );
     final reread = MemoryDraft.fromJson(edited.toJson())!;
@@ -237,7 +213,6 @@ void main() {
     const removed = MemoryDraft(
       action: MemoryCardAction.delete,
       targetId: 'memory-1',
-      kind: MemoryKind.semantic,
       content: '原来的一条',
     );
     final removedAgain = MemoryDraft.fromJson(removed.toJson())!;

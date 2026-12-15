@@ -8,10 +8,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/application/plan_search.dart';
-import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/models/study_plan.dart';
-import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/plan_search_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
@@ -160,35 +157,6 @@ void main() {
     await pumpUntil(tester, find.text('矩阵求迹练习'));
     await tester.tap(find.text('矩阵求迹练习'));
     await pumpUntil(tester, find.text('完成事项'));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('计划步骤按继续位置规则打开这一步的学习内容', (tester) async {
-    await openApp(tester);
-    await tester.runAsync(() async {
-      final material = await scope!.library.material.create(
-        title: '微积分讲义',
-        kind: MaterialKind.text,
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 1,
-        content: '导数描述函数在一点附近的变化率。',
-      );
-      await scope!.testing.studyPlans.createWithDrafts(
-        title: '导数计划',
-        materialId: material,
-        pageFrom: 1,
-        pageTo: 1,
-        drafts: const [StudyStepDraft(title: '阅读导数定义', pageFrom: 1, pageTo: 1)],
-      );
-    });
-
-    await openPlanSearch(tester);
-    await searchKeyword(tester, '导数定义');
-    await pumpUntil(tester, find.text('阅读导数定义'));
-    await tester.tap(find.text('阅读导数定义'));
-    await pumpUntil(tester, find.byType(MaterialDetailPage));
     expect(tester.takeException(), isNull);
   });
 

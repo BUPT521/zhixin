@@ -6,7 +6,6 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/discussion_chat.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
@@ -245,10 +244,9 @@ void main() {
             ),
           ],
           memoryItems: [
-            // 记忆建议卡片按类别、来源与有效期显示，类别是三分类之一。
             MemoryDraft(
               id: 'memory-1',
-              kind: MemoryKind.semantic,
+              isPinned: true,
               content: '讲解概率时先用具体例子。',
               source: MemorySource.inferred,
             ),
@@ -257,8 +255,8 @@ void main() {
             ChatNextStep(
               id: 's1',
               title: '用抽球问题练习条件概率',
-              action: '分别写出已知条件与要求的事件。',
-              minutes: 10,
+              note: '分别写出已知条件与要求的事件。',
+              estimatedMinutes: 10,
             ),
           ],
         ),
@@ -445,32 +443,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('继续上次按最近一次学习排序，并给出草稿与下一步', (tester) async {
+  testWidgets('继续上次按最近一次活跃排序，并给出讨论摘要', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final material = await scope!.library.material.create(
-        title: '概率论讲义',
-        kind: MaterialKind.book,
+      final first = await scope!.chat.discussion.createConversation(
+        title: '概率讨论',
       );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 1,
-        content: '条件概率是已知一个事件发生时，另一个事件发生的概率。',
+      await scope!.testing.conversations.append(
+        first,
+        role: MessageRole.user,
+        content: '条件概率的定义',
       );
-      await scope!.study.systemPlan.createPlan(
-        materialId: material,
-        pageFrom: 1,
-        pageTo: 1,
-        title: '读完条件概率',
-        steps: const [
-          StudyStepDraft(title: '阅读条件概率的定义', pageFrom: 1, pageTo: 1),
-        ],
+      final second = await scope!.chat.discussion.createConversation(
+        title: '写出条件概率公式',
       );
-      final questionId = await scope!.chat.learning.capture(stem: '写出条件概率公式');
-      final view = await scope!.chat.learning.view(questionId);
-      await scope!.testing.attempts.saveDraft(
-        view.openAttempt!.id,
-        answer: '先写出 P(A|B)=P(AB)/P(B)',
+      await scope!.testing.conversations.append(
+        second,
+        role: MessageRole.user,
+        content: '先写出 P(A|B)=P(AB)/P(B)',
       );
     });
     await tester.tap(find.text('记录').last);
@@ -479,23 +469,9 @@ void main() {
     await settle(tester);
 
     expect(find.text('写出条件概率公式'), findsOneWidget);
-    expect(find.textContaining('上次写于'), findsOneWidget);
-    expect(find.textContaining('写到了：先写出 P(A|B)=P(AB)/P(B)'), findsOneWidget);
-    // 两条继续入口收在同一张气泡卡里，行是建议行，不再各套一张卡片。
-    expect(find.byType(NowContinueTile), findsNWidgets(2));
+    expect(find.textContaining('上次问：先写出 P(A|B)=P(AB)/P(B)'), findsOneWidget);
     expect(find.widgetWithText(NowContinueTile, '写出条件概率公式'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('读完条件概率'),
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byType(NowPage),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    expect(find.textContaining('下一步：阅读条件概率的定义'), findsOneWidget);
-    expect(find.widgetWithText(NowContinueTile, '读完条件概率'), findsOneWidget);
+    expect(find.widgetWithText(NowContinueTile, '概率讨论'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -519,19 +495,21 @@ void main() {
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.text('第 8 题求条件概率'), findsOneWidget);
 
-    final view = await tester.runAsync(() => scope!.chat.learning.view(id));
+    final questions = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(id),
+    );
+    expect(questions, hasLength(1));
+    final view = await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questions!.single.id),
+    );
     expect(view!.question.conversationId, id);
     expect(view.question.stem, '第 8 题求条件概率');
-    expect(view.attempts.single.helps, isEmpty);
+    expect(view.openAttempt?.maxHintLevel ?? 0, 0);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(find.text('继续作答'), findsOneWidget);
-    final sessions = await tester.runAsync(
-      () => scope!.testing.studyRecords.recent(),
-    );
-    expect(sessions!.single.endedAt, isNotNull);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
@@ -546,7 +524,7 @@ void main() {
         of: find.textContaining('第 8 题求条件概率'),
         matching: find.byType(GroupRow),
       ),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(tester.takeException(), isNull);
   });

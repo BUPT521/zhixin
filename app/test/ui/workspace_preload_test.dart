@@ -3,8 +3,6 @@ import 'dart:ui' as ui;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/application/prefetch_results.dart';
-import 'package:zhixin/application/prefetch_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/copy.dart';
@@ -100,9 +98,8 @@ void main() {
         matching: find.text(tabMine),
       ),
     );
-    // 预读在切栏动画之后开始，这里等到它读完。
+    // 切到“我的”之后等待设置预热完成，直接打开设置。
     await settle(tester);
-    await waitForPrefetch<SettingsPagePrewarm>(tester, PrefetchKey.settings);
     await preview(tester, 'mine');
 
     final entry = find.descendant(
@@ -121,16 +118,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(entry);
-    await tester.pump();
-    await tester.pump();
+    await settle(tester);
 
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(find.byType(ListSkeleton), findsNothing);
-    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('进入我的之后账号页首屏已经预读，打开不再出现骨架', (tester) async {
+  testWidgets('进入我的之后可以顺利打开账号页', (tester) async {
     await openApp(tester);
     await tester.tap(
       find.descendant(
@@ -138,18 +133,15 @@ void main() {
         matching: find.text(tabMine),
       ),
     );
-    // 预读在切栏动画之后开始，这里等到它读完。
     await settle(tester);
 
     final signIn = find.text('登录');
     expect(signIn, findsOneWidget);
     await tester.tap(signIn);
-    await tester.pump();
-    await tester.pump();
+    await settle(tester);
 
     expect(find.byType(AccountPage), findsOneWidget);
     expect(find.byType(ListSkeleton), findsNothing);
-    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -166,7 +158,9 @@ void main() {
     // 在记录里选一个筛选，再去别的栏目转一圈。
     await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('records-filter-answer-open')));
+    await tester.tap(
+      find.byKey(const ValueKey('records-filter-mastery-unmastered')),
+    );
     await settle(tester);
     expect(record, findsOneWidget);
 
@@ -322,7 +316,7 @@ void main() {
           title: '做完第三章的课后题',
           goalId: goal,
           dueAt: scope!.timePolicy.now,
-          estMinutes: 25,
+          estimatedMinutes: 25,
           note: '先看例题，再独立做一遍。',
         );
       });
@@ -332,9 +326,8 @@ void main() {
         final attempt = await scope!.chat.learning.openAttempt(id);
         await scope!.chat.learning.submit(
           attemptId: attempt.id,
-          answer: '先化简再代入',
+          answerText: '先化简再代入',
           isCorrect: true,
-          independent: true,
         );
       });
       await settle(tester);
@@ -464,9 +457,8 @@ void main() {
           final attempt = await scope!.chat.learning.openAttempt(id);
           await scope!.chat.learning.submit(
             attemptId: attempt.id,
-            answer: '先化简再代入',
+            answerText: '先化简再代入',
             isCorrect: true,
-            independent: true,
           );
         });
         await settle(tester);

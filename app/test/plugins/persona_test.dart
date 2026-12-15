@@ -1,16 +1,25 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/data/repository/plugin_metadata_store.dart';
+import 'package:zhixin/application/settings_persona_store.dart';
 import 'package:zhixin/data/repository/settings_repository.dart';
 import 'package:zhixin/plugins/persona/builtin_personas.dart';
 import 'package:zhixin/plugins/persona/persona.dart';
 import 'package:zhixin/plugins/persona/persona_catalog.dart';
-import 'package:zhixin/plugins/persona/persona_plugin.dart';
-import 'package:zhixin/plugins/runtime/plugin_runtime.dart';
 
-import '../support/plugin_memory_store.dart';
 import '../support/test_db.dart';
+
+class _MemoryPersonaStore implements PersonaStore {
+  final Map<String, String> values = {};
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    values[key] = value;
+  }
+}
 
 void main() {
   test('人格文本按码位计数，超过 800 字时说明超出的字数', () {
@@ -58,7 +67,7 @@ void main() {
   });
 
   test('人格清单写入 app_meta，切换启用项之后重新读取仍然生效', () async {
-    final store = MemoryPluginMetadataStore();
+    final store = _MemoryPersonaStore();
     final catalog = PersonaCatalog(store: store);
     // 读取只读：第一次运行也不在读取路径写库。
     await catalog.load();
@@ -93,7 +102,7 @@ void main() {
   });
 
   test('人格清单读不出来时保留上一次读到的人格并说明原因', () async {
-    final store = MemoryPluginMetadataStore();
+    final store = _MemoryPersonaStore();
     final catalog = PersonaCatalog(store: store);
     await catalog.ensureInitialized();
     expect(catalog.problem, isNull);
@@ -114,7 +123,7 @@ void main() {
   });
 
   test('保存超长人格被拒绝，合法的保存可以往返', () async {
-    final store = MemoryPluginMetadataStore();
+    final store = _MemoryPersonaStore();
     final catalog = PersonaCatalog(store: store);
     await catalog.load();
 
@@ -224,26 +233,22 @@ void main() {
     );
   });
 
-  test('app_meta 往返：恢复或清空之后重读，运行时的当前人格立即变化', () async {
+  test('app_meta 往返：恢复或清空之后重读，目录的当前风格立即变化', () async {
     final raw = await openTestDb();
     addTearDown(raw.close);
     final settings = SettingsRepository(raw);
     final clock = DateTime(2026, 11, 16, 10);
-    final store = SettingsPluginMetadataStore(settings, () => clock);
-    final catalog = PersonaCatalog(store: store);
-    final runtime = PluginRuntime(
-      store: store,
-      personas: catalog,
-      plugins: [PersonaPlugin(catalog)],
+    final catalog = PersonaCatalog(
+      store: SettingsPersonaStore(settings, () => clock),
     );
 
-    await runtime.load();
+    await catalog.ensureInitialized();
     expect(await settings.metadata(personaItemsKey), isNotNull);
     expect(await settings.metadata(personaActiveKey), isNull);
 
-    await runtime.setActivePersona('calm-teacher');
+    await catalog.setActive('calm-teacher');
     expect(await settings.metadata(personaActiveKey), 'calm-teacher');
-    expect(runtime.activePersonaPrompt!.name, '温和讲题');
+    expect(catalog.active!.name, '温和讲题');
 
     // 模拟整库恢复：app_meta 换成另一份内容，再按恢复后的流程重读。
     await settings.setMetadata(
@@ -265,12 +270,12 @@ void main() {
       DateTime(2026, 11, 16, 11),
     );
 
-    await runtime.reload();
-    expect(runtime.activePersonaPrompt, isNotNull);
-    expect(runtime.activePersonaPrompt!.name, '恢复后的人格');
-    expect(runtime.activePersonaPrompt!.text, '恢复之后用这个语气。');
+    await catalog.load();
+    expect(catalog.active, isNotNull);
+    expect(catalog.active!.name, '恢复后的人格');
+    expect(catalog.active!.text, '恢复之后用这个语气。');
 
-    // 提示词入口每轮重读设置：不经过页面或 reload，恢复后下一轮回答就用新人格。
+    // 提示词入口每轮重读设置：不经过页面或重启，恢复后下一轮回答就用新风格。
     await settings.setMetadata(
       personaItemsKey,
       jsonEncode([
@@ -296,8 +301,9 @@ void main() {
       'calm-teacher',
       DateTime(2026, 11, 16, 12),
     );
-    final promptPersona = await runtime.loadActivePersonaForPrompt();
-    expect(promptPersona!.name, '温和讲题');
+    final activeText = await catalog.loadActiveText();
+    expect(activeText, '语气平和。');
+    expect(catalog.active!.name, '温和讲题');
 
     // 清空之后 app_meta 没有这两项，重新读取退回内置人格且没有启用项。
     await settings.setMetadata(personaItemsKey, '', DateTime(2026, 11, 16, 12));
@@ -307,16 +313,16 @@ void main() {
       DateTime(2026, 11, 16, 12),
     );
     // 回答前的读取只读：清空之后下一轮回答退回内置人格，但不补写 app_meta。
-    expect(await runtime.loadActivePersonaForPrompt(), isNull);
+    expect(await catalog.loadActiveText(), isNull);
     expect(await settings.metadata(personaItemsKey), '');
-    await runtime.reload();
-    expect(runtime.personas.items.map((persona) => persona.id), [
+    await catalog.ensureInitialized();
+    expect(catalog.items.map((persona) => persona.id), [
       'calm-teacher',
       'brief-coach',
       'socratic-guide',
       'outline-reviewer',
     ]);
-    expect(runtime.activePersonaPrompt, isNull);
+    expect(catalog.active, isNull);
     expect(
       await settings.metadata(personaItemsKey),
       isNotNull,

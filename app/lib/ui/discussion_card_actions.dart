@@ -42,11 +42,19 @@ class DiscussionCardActions {
     stream.answering = true;
     onChanged();
     try {
-      final questionId = await AppScope.of(context).chat.learning
-          .startAnswering(
-            conversationId: conversationId,
-            planItemId: planItemId,
-          );
+      final scope = AppScope.of(context);
+      final record = await scope.chat.discussion.byId(conversationId);
+      if (record == null) {
+        if (context.mounted) showNotice('未找到这条讨论');
+        return;
+      }
+      final stem = record.lastUserMessage ?? record.displayTitle;
+      final questionId = await scope.chat.learning.capture(
+        stem: stem,
+        goalId: record.goalId,
+        conversationId: conversationId,
+        materialId: record.materialId,
+      );
       if (!context.mounted) return;
       await openLearning(context, questionId, planItemId: planItemId);
     } catch (error, stack) {
@@ -139,7 +147,7 @@ class DiscussionCardActions {
 
   /// 撤销一次写入；回执里的每条改动都走这里。
   Future<void> undoChange(BuildContext context, AppliedChange change) =>
-      undoCommitWithFeedback(context, change.commitId);
+      undoCommitWithFeedback(context, change.receiptId);
 
   /// 记忆卡片与撤销之后由订阅更新页面，公共流程里的这次重读不再发起。
   Future<void> acceptMemory(
@@ -184,11 +192,11 @@ class DiscussionCardActions {
     BuildContext context, {
     required MemoryItemView item,
   }) async {
-    final commitId = item.commitId;
-    if (commitId == null) return;
+    final receiptId = item.receiptId;
+    if (receiptId == null) return;
     await undoMemoryCard(
       context: context,
-      commitId: commitId,
+      receiptId: receiptId,
       scope: 'discussion',
       showNotice: showNotice,
     );

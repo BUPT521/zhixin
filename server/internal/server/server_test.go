@@ -499,41 +499,32 @@ func blobSHA(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// commitRequest 造一条能通过契约校验的提交，用于端到端的推送与清空。
-func commitRequest(requestID string) map[string]any {
+// syncRowInput 造一条 Sync v2 测试行，用于端到端推送与清除。
+func syncRowInput(rowID, title string, ts time.Time) map[string]any {
 	return map[string]any{
-		"uid":            requestID,
-		"kind":           "write",
-		"device_id":      "device-a",
-		"schema_version": ClientSchemaVersion,
-		"actor":          "user",
-		"action":         "create_plan_item",
-		"created_at":     "2026-11-14 09:00:00",
-		"changes": []map[string]any{{
-			"table": "plan_item", "row_key": "01JD", "op": "insert",
-			"after": map[string]any{"title": "复习第三章"},
-		}},
+		"table_name": "plan_item",
+		"row_id":     rowID,
+		"updated_at": ts.UTC().Format(time.RFC3339Nano),
+		"payload":    map[string]any{"id": rowID, "title": title},
 	}
 }
 
-// TestClearCloudDataKeepsAccount 是设置页“清除云端数据（保留账号）”的端到端用例：
-// 上传备份并推送提交之后调用两个 DELETE，本账号的备份列表为空、head 为 0，
-// 账号仍然可用且序列从 0 重新开始，另一个账号的数据不受影响，未带令牌返回 401。
 func TestClearCloudDataKeepsAccount(t *testing.T) {
 	h := newHarness(t, nil)
 	owner := h.signUp("clear@b.cn")
 	other := h.signUp("keep@b.cn")
 
-	push := func(token, requestID string) {
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	push := func(token, rowID string, gen int64) {
 		t.Helper()
 		var result struct {
 			Head int64 `json:"head"`
 		}
-		if code := h.json("POST", "/v1/sync/commits", token, map[string]any{
-			"base_seq": 0,
-			"commits":  []any{commitRequest(requestID)},
+		if code := h.json("POST", "/v2/sync/push", token, map[string]any{
+			"generation": gen,
+			"rows":       []any{syncRowInput(rowID, "复习第三章", now)},
 		}, &result); code != http.StatusOK || result.Head != 1 {
-			t.Fatalf("push %s: %d %+v", requestID, code, result)
+			t.Fatalf("push %s: %d %+v", rowID, code, result)
 		}
 	}
 	if resp := upload(h, owner, []byte("zip-owner"), ClientSchemaVersion); resp.StatusCode != http.StatusCreated {
@@ -542,14 +533,11 @@ func TestClearCloudDataKeepsAccount(t *testing.T) {
 	if resp := upload(h, other, []byte("zip-other"), ClientSchemaVersion); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("other upload: %d", resp.StatusCode)
 	}
-	push(owner, "r-owner")
-	push(other, "r-other")
+	push(owner, "r-owner", 1)
+	push(other, "r-other", 1)
 
-	if code := h.json("DELETE", "/v1/backups", owner, map[string]string{"password": "password1"}, nil); code != http.StatusNoContent {
-		t.Fatalf("clear backups: %d", code)
-	}
-	if code := h.json("DELETE", "/v1/sync/commits", owner, map[string]string{"password": "password1"}, nil); code != http.StatusNoContent {
-		t.Fatalf("clear commits: %d", code)
+	if code := h.json("DELETE", "/v1/cloud", owner, map[string]string{"password": "password1"}, nil); code != http.StatusNoContent {
+		t.Fatalf("clear cloud: %d", code)
 	}
 
 	var list struct {
@@ -566,35 +554,33 @@ func TestClearCloudDataKeepsAccount(t *testing.T) {
 		t.Fatalf("other account backups changed: %+v", list)
 	}
 
-	var head struct {
-		Head int64 `json:"head"`
+	var st struct {
+		Head       int64 `json:"head"`
+		Generation int64 `json:"generation"`
 	}
-	h.json("GET", "/v1/sync/head", owner, nil, &head)
-	if head.Head != 0 {
-		t.Fatalf("owner head after clear: %+v", head)
+	h.json("GET", "/v2/sync/state", owner, nil, &st)
+	if st.Head != 0 || st.Generation != 2 {
+		t.Fatalf("owner state after clear: %+v", st)
 	}
-	h.json("GET", "/v1/sync/head", other, nil, &head)
-	if head.Head != 1 {
-		t.Fatalf("other account head changed: %+v", head)
+	h.json("GET", "/v2/sync/state", other, nil, &st)
+	if st.Head != 1 || st.Generation != 1 {
+		t.Fatalf("other account state changed: %+v", st)
 	}
 
-	// 账号本身保留，清空之后可以继续使用：再次上传备份、从 0 重新推送。
+	// 账号本身保留，清空之后可以继续使用：再次上传备份、按新世代重新推送。
 	if code := h.json("GET", "/v1/me", owner, nil, nil); code != http.StatusOK {
 		t.Fatalf("account disappeared: %d", code)
 	}
 	if resp := upload(h, owner, []byte("zip-again"), ClientSchemaVersion); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("upload after clear: %d", resp.StatusCode)
 	}
-	push(owner, "r-again")
+	push(owner, "r-again", 2)
 	if code := h.json("DELETE", "/v1/backups", owner, map[string]string{"password": "password1"}, nil); code != http.StatusNoContent {
-		t.Fatalf("second clear backups: %d", code)
-	}
-	if code := h.json("DELETE", "/v1/sync/commits", owner, map[string]string{"password": "password1"}, nil); code != http.StatusNoContent {
-		t.Fatalf("second clear commits: %d", code)
+		t.Fatalf("clear backups: %d", code)
 	}
 
-	// 两个接口都要求鉴权，缺令牌时由中间件返回 401 problem。
-	for _, path := range []string{"/v1/backups", "/v1/sync/commits"} {
+	// 两个删除接口都要求鉴权，缺令牌时由中间件返回 401 problem。
+	for _, path := range []string{"/v1/backups", "/v1/cloud"} {
 		resp := h.do("DELETE", path, "", nil, nil)
 		var p problem
 		if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
@@ -668,7 +654,7 @@ func TestPurgeKeepsRosterReadOnly(t *testing.T) {
 
 	done := h.purge(token)
 	awaitPurgeStart(t, done, gate.reset)
-	for _, path := range []string{"/v1/sync/head", "/v1/sync/commits?after=0", "/v1/sync/devices"} {
+	for _, path := range []string{"/v2/sync/state", "/v2/sync/pull?after_seq=0", "/v1/sync/devices"} {
 		resp := h.do(http.MethodGet, path, token, nil, map[string]string{"X-Device-Id": "device-late"})
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("清除进行中读 %s: %d", path, resp.StatusCode)
@@ -912,12 +898,12 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
 
 	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
-	req := httptest.NewRequest(http.MethodGet, "/v1/sync/commits?since="+marker+"&limit=7", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v2/sync/pull?since="+marker+"&limit=7", nil)
 	req.Header.Set("Authorization", "Bearer "+marker)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("commits without token: %d", rec.Code)
+		t.Fatalf("pull without token: %d", rec.Code)
 	}
 
 	// 带正文的公开写入请求：正文里放同一个标记。
@@ -931,7 +917,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	if strings.Contains(line, marker) {
 		t.Fatalf("访问日志记录了查询串、请求头或请求体：%s", line)
 	}
-	for _, want := range []string{`route="GET /v1/sync/commits"`, `route="POST /v1/feedback"`} {
+	for _, want := range []string{`route="GET /v2/sync/pull"`, `route="POST /v1/feedback"`} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("访问日志缺少 %s：%s", want, line)
 		}
@@ -979,35 +965,23 @@ func (failingSyncStore) State(context.Context, string) (syncsvc.State, error) {
 	return syncsvc.State{}, errors.New("database is down")
 }
 
-func (failingSyncStore) Append(context.Context, string, int64, []syncsvc.Commit, syncsvc.CompactPolicy, syncsvc.DeviceRoster) (syncsvc.AppendResult, error) {
-	return syncsvc.AppendResult{}, errors.New("database is down")
+func (failingSyncStore) Push(context.Context, string, int64, []syncsvc.RowInput, string) (syncsvc.PushResult, error) {
+	return syncsvc.PushResult{}, errors.New("database is down")
 }
 
-func (failingSyncStore) After(context.Context, string, int64, int) ([]syncsvc.Commit, error) {
-	return nil, errors.New("database is down")
+func (failingSyncStore) PullPage(context.Context, string, int64, int64, int, int64) (syncsvc.PullPage, error) {
+	return syncsvc.PullPage{}, errors.New("database is down")
 }
 
-func (failingSyncStore) PullPage(context.Context, string, int64, int, int64) (syncsvc.State, []syncsvc.Commit, error) {
-	return syncsvc.State{}, nil, errors.New("database is down")
-}
-
-func (failingSyncStore) RegisterSnapshot(context.Context, string, syncsvc.Snapshot, syncsvc.CompactPolicy) (syncsvc.State, error) {
-	return syncsvc.State{}, errors.New("database is down")
+func (failingSyncStore) Rebaseline(context.Context, string, []syncsvc.RowInput, string) (syncsvc.RebaselineResult, error) {
+	return syncsvc.RebaselineResult{}, errors.New("database is down")
 }
 
 func (failingSyncStore) Reset(context.Context, string) error {
 	return errors.New("database is down")
 }
 
-func (failingSyncStore) OrphanedAttachmentsBefore(context.Context, string, time.Time) ([]string, error) {
-	return nil, errors.New("database is down")
-}
-
-func (failingSyncStore) ReclaimOrphan(context.Context, string, string) error {
-	return errors.New("database is down")
-}
-
-func (failingSyncStore) TouchDevice(context.Context, string, string, bool, int64) error {
+func (failingSyncStore) TouchDevice(context.Context, string, string, int64) error {
 	return errors.New("database is down")
 }
 
@@ -1019,24 +993,16 @@ func (failingSyncStore) RenameDevice(context.Context, string, string, string) (s
 	return syncsvc.Device{}, errors.New("database is down")
 }
 
-func (failingSyncStore) Refs(context.Context, string) ([]syncsvc.Ref, error) {
+func (failingSyncStore) UnreferencedAttachmentsBefore(context.Context, time.Time, int) ([]syncsvc.OrphanedAttachment, error) {
 	return nil, errors.New("database is down")
 }
 
-func (failingSyncStore) PutRef(context.Context, string, syncsvc.Ref) (syncsvc.Ref, error) {
-	return syncsvc.Ref{}, errors.New("database is down")
+func (failingSyncStore) ReclaimUnreferencedAttachment(context.Context, string, string, time.Time) error {
+	return errors.New("database is down")
 }
 
-func (failingSyncStore) SyncAssets(context.Context, string, int64, []string) (syncsvc.State, error) {
-	return syncsvc.State{}, errors.New("database is down")
-}
-
-func (failingSyncStore) OrphanedAttachmentsAllBefore(context.Context, time.Time, int) ([]syncsvc.OrphanedAttachment, error) {
-	return nil, errors.New("database is down")
-}
-
-func (failingSyncStore) PruneSeenCommitsBefore(context.Context, time.Time) (int64, error) {
-	return 0, errors.New("database is down")
+func (failingSyncStore) DeleteUser(context.Context, string) error {
+	return errors.New("database is down")
 }
 
 func TestInternalErrorsAreProblems(t *testing.T) {
@@ -1090,7 +1056,7 @@ func TestInternalErrorsAreProblems(t *testing.T) {
 		t.Fatalf("decode tokens: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/sync/head", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v2/sync/state", nil)
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1126,8 +1092,8 @@ func TestBindingErrorsAreProblems(t *testing.T) {
 			"X-Content-SHA256": strings.Repeat("a", 64),
 			"X-Schema-Version": "abc",
 		}},
-		{http.MethodGet, "/v1/sync/commits?after=abc", nil, nil},
-		{http.MethodGet, "/v1/sync/commits?limit=0", nil, nil},
+		{http.MethodGet, "/v2/sync/pull?after_seq=abc", nil, nil},
+		{http.MethodGet, "/v2/sync/pull?limit=0", nil, nil},
 	}
 	for _, tc := range cases {
 		resp := h.do(tc.method, tc.path, token, tc.body, tc.header)

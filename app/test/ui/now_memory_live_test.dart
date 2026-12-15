@@ -3,13 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/memory.dart';
-import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/models/study_plan.dart';
 import 'package:zhixin/ui/memory_page.dart';
-import 'package:zhixin/ui/memory_proposal_page.dart';
-import 'package:zhixin/ui/study_plan_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -91,113 +85,20 @@ void main() {
     expect(find.text('还没有学习记忆'), findsOneWidget);
     expect(find.textContaining('搭子会在使用中逐步记住'), findsOneWidget);
 
-    // 新增写进库，页面跟随订阅重读：空状态换成这条记忆，分组标题是“语义”。
+    // 新增写进库，页面跟随订阅重读：空状态换成这条记忆，常驻标记出现。
     final result = await seed(
       tester,
-      () => scope!.memory.edit.add(
-        kind: MemoryKind.semantic,
-        content: '先给提示，再看完整解答',
-      ),
+      () => scope!.memory.edit.add(isPinned: true, content: '先给提示，再看完整解答'),
     );
     expect(result.changed, isTrue);
     expect(find.text('先给提示，再看完整解答'), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsNothing);
-    expect(find.text('语义'), findsWidgets);
+    expect(find.text('置顶'), findsWidgets);
     expect(tester.takeException(), isNull);
 
     // 撤销之后页面回到空状态。
-    final undone = await seed(
-      tester,
-      () => scope!.data.revisions.undoCommit(result.commitId!),
-    );
-    expect(undone.applied, isTrue, reason: undone.message);
+    await seed(tester, () => scope!.data.undo.undoReceipt(result.receiptId!));
     expect(find.text('先给提示，再看完整解答'), findsNothing);
     expect(find.text('还没有学习记忆'), findsOneWidget);
-  });
-
-  testWidgets('记忆建议页的记录列表跟随写入更新', (tester) async {
-    await openApp(tester);
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    navigator.push(
-      MaterialPageRoute<void>(builder: (_) => const MemoryProposalPage()),
-    );
-    await settle(tester);
-    expect(find.text('还没有可以整理的作答'), findsOneWidget);
-
-    final conversationId = await seed(
-      tester,
-      () => scope!.chat.learning.capture(stem: '写出条件概率公式'),
-    );
-    expect(find.text('最近有作答的记录'), findsOneWidget);
-    expect(find.text('写出条件概率公式'), findsOneWidget);
-
-    // 提交一次作答：列表随作答与记忆相关的表重读，判断跟着更新。
-    await seed(tester, () async {
-      final view = await scope!.chat.learning.view(conversationId);
-      await scope!.chat.learning.submit(
-        attemptId: view.openAttempt!.id,
-        answer: 'P(A|B)=P(AB)/P(B)',
-        isCorrect: true,
-        independent: false,
-      );
-    });
-    expect(find.text('写出条件概率公式'), findsOneWidget);
-    expect(find.text('未判断'), findsNothing);
-
-    // 点一条记录，整理结果就在这条记录下方展开，不再追加到整页最下面。
-    await tester.tap(find.text('写出条件概率公式'));
-    await settle(tester);
-    expect(find.textContaining('不记为独立表现'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('系统学习页在推进步骤之后跟随订阅更新', (tester) async {
-    await openApp(tester);
-    final created = await seed(tester, () async {
-      final materialId = await scope!.library.material.create(
-        title: '概率论讲义',
-        kind: MaterialKind.book,
-      );
-      await scope!.library.material.addPage(
-        materialId: materialId,
-        pageNo: 1,
-        content: '条件概率是已知一个事件发生时另一个事件发生的概率。',
-      );
-      return scope!.study.systemPlan.createPlan(
-        materialId: materialId,
-        pageFrom: 1,
-        pageTo: 1,
-        steps: const [
-          StudyStepDraft(title: '阅读条件概率的定义', pageFrom: 1, pageTo: 1),
-        ],
-      );
-    });
-
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => StudyPlanPage(planId: created.plan.id),
-      ),
-    );
-    await settle(tester);
-    // 步骤标题与状态在系统学习页重排过，这里只核对这一条步骤与它的状态标签。
-    expect(find.textContaining('阅读条件概率的定义'), findsWidgets);
-    expect(find.text('待学'), findsOneWidget);
-
-    await seed(
-      tester,
-      () => scope!.study.systemPlan.setStepStatus(
-        created.plan.id,
-        created.steps.single.id,
-        PlanItemStatus.done,
-      ),
-    );
-    expect(find.text('已完成'), findsWidgets);
-    expect(find.text('待学'), findsNothing);
-    expect(tester.takeException(), isNull);
   });
 }

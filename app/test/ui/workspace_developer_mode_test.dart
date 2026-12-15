@@ -53,6 +53,16 @@ void main() {
       tester
           .state<NavigatorState>(find.byType(Navigator).first)
           .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+      await _waitUntil(
+        tester,
+        () => find
+            .descendant(
+              of: find.byType(SettingsPage),
+              matching: find.byType(Scrollable),
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
       await settle(tester);
     }
 
@@ -198,6 +208,11 @@ void main() {
     await tester.tap(close);
     await settle(tester);
     await tester.tap(find.widgetWithText(forui.FButton, '关闭'));
+    await _waitUntil(
+      tester,
+      () => find.byType(SettingsPage).evaluate().length == 1,
+      rounds: 600,
+    );
     await settle(tester);
     expect(find.byType(SettingsPage), findsOneWidget);
     // 回到设置页之后还要重读一次解锁状态，读完入口才收起。

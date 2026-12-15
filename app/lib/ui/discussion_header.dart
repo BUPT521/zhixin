@@ -41,7 +41,7 @@ class DiscussionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final recordTitle = record?.title?.trim();
+    final recordTitle = record?.title.trim();
     final label = (recordTitle != null && recordTitle.isNotEmpty)
         ? recordTitle
         : (startNew ? '新讨论' : '继续讨论');
@@ -59,7 +59,7 @@ class DiscussionHeader extends StatelessWidget {
           ZhixinHeaderButton(label: '跟踪进度', onPressed: onTrack)
         else if (hasMessages)
           ZhixinHeaderButton(
-            label: record?.hasAttempts == true ? '继续作答' : '开始作答',
+            label: (record?.questionCount ?? 0) > 0 ? '继续作答' : '开始作答',
             onPressed: sending || answering ? null : onStartAnswering,
             prefix: answering
                 ? const forui.FCircularProgress(

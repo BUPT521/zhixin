@@ -8,7 +8,6 @@ import 'theme.dart';
 import '../app_scope.dart';
 import '../application/paged_result.dart';
 import '../application/plan_search.dart';
-import '../application/prefetch_service.dart';
 import '../domain/models/study.dart';
 import 'failure_feedback.dart';
 import 'filter_condition_line.dart';
@@ -115,12 +114,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   Future<void> _loadGoals() async {
     try {
       final scope = AppScope.of(context);
-      // 进入“安排”时已经在后台读过目标选项，直接用这一份。
-      final goals =
-          scope.prefetch.peek<List<LearningGoal>>(
-            PrefetchKey.planSearchGoals,
-          ) ??
-          await scope.study.plan.goals();
+      final goals = await scope.study.plan.goals();
       if (!mounted) return;
       setState(() => _goals = goals);
     } catch (_) {
@@ -249,7 +243,11 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   Future<void> _openHit(PlanSearchHit hit) async {
     try {
       final item = hit.item;
-      if (item.isStudyStep) {
+      final hasTarget =
+          item.questionId != null ||
+          item.conversationId != null ||
+          item.materialId != null;
+      if (hasTarget) {
         await openPlanItem(context, item);
       } else {
         await openPlanDetail(context, item.id);
@@ -373,10 +371,14 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   /// 整行与安排列表一样支持长按预览与左右滑：这一步能打开哪一层就滑向哪一层，
   /// 学习步骤打开这一步的学习内容，其余事项打开事项详情。
   Widget _hitRow(ZhixinTheme theme, PlanSearchHit hit) {
-    final isStep = hit.item.isStudyStep;
-    final leading = isStep ? FLucideIcons.route : FLucideIcons.listChecks;
+    final item = hit.item;
+    final hasTarget =
+        item.questionId != null ||
+        item.conversationId != null ||
+        item.materialId != null;
+    final leading = hasTarget ? FLucideIcons.route : FLucideIcons.listChecks;
     final tags = <Widget>[
-      StatusTag(isStep ? '计划步骤' : '学习事项', icon: leading),
+      StatusTag(hasTarget ? '关联学习' : '学习事项', icon: leading),
       StatusTag(
         hit.status.label,
         tone: hit.status.open ? TagTone.accent : TagTone.muted,
@@ -384,7 +386,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     ];
     final at = hit.at;
     final time = at == null ? '无截止日期' : '截止 ${dateText(at)}';
-    final openLabel = isStep ? '打开学习内容' : '打开事项';
+    final openLabel = hasTarget ? '打开关联内容' : '打开事项';
     return ZhixinInteractiveRow(
       rowKey: ValueKey('plan-search-row-${hit.id}'),
       clipRadius: BorderRadius.zero,

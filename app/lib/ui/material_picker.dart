@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 import 'theme.dart';
 
 import '../app_scope.dart';
-import '../application/material_search.dart';
 import '../application/paged_result.dart';
+import '../application/search_service.dart';
 import '../domain/models/material.dart';
 import 'failure_feedback.dart';
 import 'search_state.dart';
@@ -83,12 +83,16 @@ Future<MaterialSelection?> showMaterialPicker(
   final pages = await _readPages(context, material);
   if (pages == null || !context.mounted) return null;
   if (pages.isEmpty) {
-    showToast(context, '这份材料还没有${material.isDocx ? '片段' : '页面'}');
+    showToast(
+      context,
+      '这份材料还没有${material.sourceKind == MaterialSourceKind.docx ? '片段' : '页面'}',
+    );
     return null;
   }
   final page = await showZhixinSheet<MaterialPage>(
     context: context,
-    title: '《${material.title}》的${material.isDocx ? '哪一个片段' : '哪一页'}',
+    title:
+        '《${material.title}》的${material.sourceKind == MaterialSourceKind.docx ? '哪一个片段' : '哪一页'}',
     subtitle: '选中之后打开这一处；材料本身不改动。',
     detents: const [0.6, 0.9],
     builder: (context) => ZhixinSheetList(
@@ -99,7 +103,7 @@ Future<MaterialSelection?> showMaterialPicker(
               ZhixinSheetOption(
                 title:
                     '${material.position(page.pageNo)}'
-                    '${page.label == null ? '' : ' · ${page.label}'}',
+                    '${page.label.isEmpty ? '' : ' · ${page.label}'}',
                 subtitle: page.preview,
                 selected: page.pageNo == initialPageNo,
                 onPress: () => Navigator.of(context).pop(page),
@@ -215,8 +219,11 @@ class _MaterialPickerState extends State<MaterialPicker> {
     return (offset) async {
       final loadingMore = _matches.loadingMore;
       try {
-        return await AppScope.of(context).library.materialSearch
-            .searchPage(query, offset: offset, pageSize: kSearchPageSize);
+        return await AppScope.of(context).library.search.searchMaterialsPage(
+          query,
+          offset: offset,
+          pageSize: kSearchPageSize,
+        );
       } catch (error, stack) {
         if (mounted && query == _appliedQuery) {
           _notice = describeFailure(
@@ -359,10 +366,10 @@ class _MaterialPickerState extends State<MaterialPicker> {
     required bool selected,
   }) {
     final snippet = match?.snippet;
+    final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
     final summary =
-        '${material.kindLabel} · ${material.pageCount} '
-        '${material.isDocx ? '个片段' : '页'}'
-        '${material.sourceRef == null ? '' : ' · ${material.sourceRef}'}';
+        '${material.kindLabel} · ${material.pageCount} $unit'
+        '${material.sourceFileName == null ? '' : ' · ${material.sourceFileName}'}';
     final title = Text(material.title);
     return GroupRow(
       icon: selected ? FLucideIcons.circleDot : FLucideIcons.bookOpen,

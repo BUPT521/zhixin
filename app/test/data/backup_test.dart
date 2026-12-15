@@ -6,56 +6,49 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/domain/rules/attachments.dart';
+import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/backup/backup_manifest.dart';
-import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
-import 'package:zhixin/domain/models/restore_inspection.dart';
 import 'package:zhixin/data/backup/restore_journal.dart';
 import 'package:zhixin/data/db/app_database.dart';
-import 'package:zhixin/data/revisions/asset_store.dart';
-import 'package:zhixin/data/revisions/revision_engine.dart';
-import 'package:zhixin/data/revisions/revision_package.dart';
-import 'package:zhixin/domain/rules/schema_version.dart';
-import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/task_repository.dart';
-import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/rules/package_budget.dart';
-
+import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/data/repository/attempt_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/restore_inspection.dart';
+import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/domain/rules/attachments.dart';
+import 'package:zhixin/domain/rules/package_budget.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 
 /// 造一条有作答的学习记录，用作导出与恢复的数据标记。
-Future<String> _captureRecord(
-  RawDatabase db,
-  String stem, {
-  String? sourceRef,
-}) async {
-  final conversations = ConversationRepository(db);
-  final id = await conversations.create(sourceRef: sourceRef);
-  await conversations.append(id, role: MessageRole.user, content: stem);
-  await AttemptRepository(db).ensureOpenAttempt(id);
+Future<String> _captureRecord(RawDatabase db, String stem) async {
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final id = await questions.create(stem: stem);
+  await AttemptRepository(db).ensureOpen(id);
   return id;
 }
 
 Future<String?> _recordStem(RawDatabase db, String id) async =>
-    (await ConversationRepository(db).question(id))?.stem;
+    (await QuestionRepository(db, tags: KnowledgeTagRepository(db)).byId(id))
+        ?.stem;
 
-/// 按旧格式造一份数据包：清单、库文件与被引用的图片。
-Future<Uint8List> _packageBytes(
-  String dbPath,
-  Map<String, List<int>> images,
-) async {
+/// 按当前格式造一份数据包：清单、库文件与分片附件。
+Future<Uint8List> _packageBytes(String dbPath, List<List<int>> assets) async {
+  final entries = <String, List<int>>{
+    for (final bytes in assets)
+      assetZipPath(sha256.convert(bytes).toString(), sharded: true): bytes,
+  };
   final manifest = BackupManifest(
     schemaVersion: zhixinSchemaVersion,
     appVersion: 'test',
     exportedAt: DateTime.utc(2026, 11, 6).toIso8601String(),
-    imageCount: images.length,
-    images: {
-      for (final entry in images.entries)
-        '$questionImagesDirName/${entry.key}': sha256
-            .convert(entry.value)
-            .toString(),
+    assetCount: entries.length,
+    assets: {
+      for (final entry in entries.entries)
+        entry.key: sha256.convert(entry.value).toString(),
     },
   );
   final archive = Archive()
@@ -66,12 +59,9 @@ Future<Uint8List> _packageBytes(
       ),
     )
     ..addFile(ArchiveFile.bytes(dbEntryName, await File(dbPath).readAsBytes()));
-  for (final entry in images.entries) {
+  for (final entry in entries.entries) {
     archive.addFile(
-      ArchiveFile.bytes(
-        '$questionImagesDirName/${entry.key}',
-        Uint8List.fromList(entry.value),
-      ),
+      ArchiveFile.bytes(entry.key, Uint8List.fromList(entry.value)),
     );
   }
   return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
@@ -79,7 +69,6 @@ Future<Uint8List> _packageBytes(
 
 /// 一份只用于失败路径的预检产物：库字节打不开，行数为空。
 RestoreInspection _brokenInspection() => RestoreInspection(
-  kind: RestorePackageKind.currentData,
   schemaVersion: zhixinSchemaVersion,
   appVersion: 'test',
   exportedAt: DateTime.utc(2026, 11, 7).toIso8601String(),
@@ -88,17 +77,22 @@ RestoreInspection _brokenInspection() => RestoreInspection(
 );
 
 void main() {
-  test('旧格式数据包能在新目录恢复，讨论与归属一起带回', () async {
+  test('导出数据包能在新目录恢复，题目、讨论与归属一起带回', () async {
     final dir1 = await Directory.systemTemp.createTemp('zhixin_export_');
     final dir2 = await Directory.systemTemp.createTemp('zhixin_restore_');
     addTearDown(() async {
-      await dir1.delete(recursive: true);
-      await dir2.delete(recursive: true);
+      for (final dir in [dir1, dir2]) {
+        try {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        } on FileSystemException {
+          // Windows 临时句柄稍后释放时忽略清理报错。
+        }
+      }
     });
 
     final path1 = '${dir1.path}/zhixin.db';
     final db1 = await openZhixinDatabase(path: path1);
-    final recordId = await _captureRecord(db1, '导出前的题目', sourceRef: '第 1 页');
+    final recordId = await _captureRecord(db1, '导出前的题目');
     final goalId = 'goal-1';
     await insertRow(db1, 'learning_goal', {
       'id': goalId,
@@ -111,8 +105,7 @@ void main() {
     await insertRow(db1, 'material', {
       'id': materialId,
       'title': '概率论课件',
-      'kind': 'slides',
-      'source_ref': '第 12 讲',
+      'source_kind': 'pdf',
       'goal_id': goalId,
       'created_at': '2026-11-06 08:00:00',
       'updated_at': '2026-11-06 08:00:00',
@@ -126,13 +119,15 @@ void main() {
       'created_at': '2026-11-06 08:00:00',
       'updated_at': '2026-11-06 08:00:00',
     });
+    final imageBytes = Uint8List.fromList([4, 5, 6]);
+    final imageHash = AssetStore.hashBytes(imageBytes);
+    await AssetStore(filesDir: dir1.path).putBytes(db1, imageHash, imageBytes);
     final conversationId = 'conv-1';
     await insertRow(db1, 'conversation', {
       'id': conversationId,
       'title': '为什么这里需要独立性',
       'goal_id': goalId,
       'material_id': materialId,
-      'page_no': 12,
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:05:00',
     });
@@ -141,8 +136,9 @@ void main() {
       'conversation_id': conversationId,
       'role': 'user',
       'content': '为什么这里需要独立性',
-      'image_hashes_json': '["m-1.jpg"]',
+      'image_hashes_json': '["$imageHash"]',
       'created_at': '2026-11-06 09:00:00',
+      'updated_at': '2026-11-06 09:00:00',
     });
     await insertRow(db1, 'plan_item', {
       'id': 'item-1',
@@ -150,14 +146,9 @@ void main() {
       'conversation_id': conversationId,
       'title': '重做第 8 题',
       'status': 'todo',
-      'source': 'ai',
       'created_at': '2026-11-06 09:06:00',
       'updated_at': '2026-11-06 09:06:00',
     });
-    final images = Directory('${dir1.path}/question_images');
-    await images.create(recursive: true);
-    await File('${images.path}/m-1.jpg').writeAsBytes([4, 5, 6]);
-    await File('${images.path}/orphan.jpg').writeAsBytes([9, 9, 9]);
 
     final service1 = DataPackageService(
       filesDir: dir1.path,
@@ -166,9 +157,7 @@ void main() {
       schemaVersion: zhixinSchemaVersion,
     );
     await db1.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-    final bytes = await _packageBytes(path1, {
-      'm-1.jpg': [4, 5, 6],
-    });
+    final bytes = await service1.exportPackage();
     final inspection = await service1.inspectPackage(bytes);
     expect(inspection.schemaVersion, zhixinSchemaVersion);
     expect(inspection.exportedAt, isNotEmpty);
@@ -190,35 +179,28 @@ void main() {
     );
     addTearDown(restored.close);
 
-    final record = await ConversationRepository(restored).question(recordId);
-    expect(record!.stem, '导出前的题目');
-    expect(record.sourceRef, '第 1 页');
+    expect(await _recordStem(restored, recordId), '导出前的题目');
 
     final conversations = await selectRows(restored, 'conversation');
-    expect(conversations, hasLength(2));
-    final discussion = conversations.firstWhere(
-      (row) => row['id'] == conversationId,
-    );
+    expect(conversations, hasLength(1));
+    final discussion = conversations.single;
     expect(discussion['title'], '为什么这里需要独立性');
     expect(discussion['goal_id'], goalId);
     expect(discussion['material_id'], materialId);
-    expect(discussion['page_no'], 12);
 
     final pages = await selectRows(restored, 'material_page');
     expect(pages, hasLength(1));
     expect(pages.first['content'], '条件概率的定义与乘法公式。');
 
     final messages = await selectRows(restored, 'message');
-    expect(messages, hasLength(2));
-    final imageMessage = messages.firstWhere(
-      (row) => row['conversation_id'] == conversationId,
-    );
+    expect(messages, hasLength(1));
+    final imageMessage = messages.single;
 
-    // 附件随包恢复，数据库里仍只存文件名。
-    final restoredImage = File('${dir2.path}/question_images/m-1.jpg');
-    expect(await restoredImage.exists(), isTrue);
-    expect(await restoredImage.readAsBytes(), [4, 5, 6]);
-    expect(imageMessage['image_hashes_json'], '["m-1.jpg"]');
+    // 附件随包恢复，数据库里仍只存内容哈希。
+    final targetAssets = AssetStore(filesDir: dir2.path);
+    expect(await targetAssets.verify(restored, imageHash), isTrue);
+    expect(await targetAssets.readBytes(restored, imageHash), imageBytes);
+    expect(imageMessage['image_hashes_json'], '["$imageHash"]');
 
     final tasks = TaskRepository(restored);
     expect((await tasks.goalById(goalId))?.status, LearningGoalStatus.active);
@@ -556,8 +538,8 @@ void main() {
         schemaVersion: oldVersion,
         appVersion: 'old',
         exportedAt: DateTime.now().toUtc().toIso8601String(),
-        imageCount: 0,
-        images: const {},
+        assetCount: 0,
+        assets: const {},
       );
       final archive = Archive()
         ..addFile(
@@ -590,9 +572,9 @@ void main() {
     addTearDown(db.close);
     final recordId = await _captureRecord(db, '预算检查前的题目');
     await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-    final bytes = await _packageBytes(path, {
-      'm-1.jpg': [4, 5, 6],
-    });
+    final bytes = await _packageBytes(path, [
+      [4, 5, 6],
+    ]);
 
     Future<void> expectRejected(PackageBudget budget, String item) async {
       final service = DataPackageService(
@@ -615,23 +597,20 @@ void main() {
       expect(await File('${dir.path}/.restore-journal.json').exists(), isFalse);
     }
 
-    // 包里有 manifest、zhixin.db 与一张图片，共 3 个条目。
+    // 包里有 manifest、zhixin.db 与一个附件，共 3 个条目。
     await expectRejected(const PackageBudget(maxEntries: 2), '条目');
     await expectRejected(
       const PackageBudget(maxUncompressedBytes: 1024),
       '累计解压',
     );
 
-    expect(
-      (await ConversationRepository(db).question(recordId))?.stem,
-      '预算检查前的题目',
-    );
-    expect(await selectRows(db, 'conversation'), hasLength(1));
+    expect(await _recordStem(db, recordId), '预算检查前的题目');
+    expect(await selectRows(db, 'question'), hasLength(1));
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
   });
 
-  test('数据包预检拒绝版本不一致与图片校验失败的包', () async {
+  test('数据包预检拒绝版本不一致与附件校验失败的包', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_inspect_');
     addTearDown(() async {
       if (await dir.exists()) await dir.delete(recursive: true);
@@ -642,14 +621,16 @@ void main() {
       appVersion: 'test',
       schemaVersion: zhixinSchemaVersion,
     );
+    final fakeHash = List.filled(64, 'a').join();
+    final zipPath = assetZipPath(fakeHash, sharded: true);
 
     Uint8List packageOf(int schemaVersion) {
       final manifest = BackupManifest(
         schemaVersion: schemaVersion,
         appVersion: 'test',
         exportedAt: DateTime.now().toUtc().toIso8601String(),
-        imageCount: 1,
-        images: {'question_images/a.jpg': List.filled(64, '0').join()},
+        assetCount: 1,
+        assets: {zipPath: fakeHash},
       );
       final archive = Archive()
         ..addFile(
@@ -659,12 +640,7 @@ void main() {
           ),
         )
         ..addFile(ArchiveFile.bytes(dbEntryName, Uint8List.fromList([1, 2, 3])))
-        ..addFile(
-          ArchiveFile.bytes(
-            'question_images/a.jpg',
-            Uint8List.fromList([1, 2, 3]),
-          ),
-        );
+        ..addFile(ArchiveFile.bytes(zipPath, Uint8List.fromList([1, 2, 3])));
       return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
     }
 
@@ -684,13 +660,13 @@ void main() {
         isA<BackupException>().having(
           (error) => error.message,
           'message',
-          contains('图片校验失败'),
+          contains('附件校验失败'),
         ),
       ),
     );
   });
 
-  test('版本库备份打包 assets 目录下的附件，整库恢复后库与磁盘文件一起还原', () async {
+  test('导出包打包 assets 目录下的附件，整库恢复后库与磁盘文件一起还原', () async {
     final sourceDir = await Directory.systemTemp.createTemp(
       'zhixin_repobak_src_',
     );
@@ -706,14 +682,12 @@ void main() {
     final sourceRaw = await openZhixinDatabase(path: sourceDbPath);
     addTearDown(sourceRaw.close);
     final sourceAssets = AssetStore(filesDir: sourceDir.path);
-    final sourceEngine = RevisionEngine(assets: sourceAssets);
     final imageBytes = Uint8List.fromList(
       List<int>.generate(4096, (i) => (i * 13 + 7) % 256),
     );
     final imageHash = AssetStore.hashBytes(imageBytes);
 
     await sourceRaw.transaction((txn) async {
-      await sourceEngine.beginCommand(txn);
       await insertRow(txn, 'conversation', {
         'id': 'conv-asset',
         'title': '含附件备份',
@@ -728,25 +702,21 @@ void main() {
         'content': '',
         'image_hashes_json': '["$imageHash"]',
         'created_at': '2026-11-10 09:00:00',
+        'updated_at': '2026-11-10 09:00:00',
       });
-      await sourceEngine.finishCommand(txn, action: '写入带图讨论');
     });
 
-    final packages = RevisionPackageService(
-      engine: sourceEngine,
-      assets: sourceAssets,
-      schemaVersion: zhixinSchemaVersion,
+    final sourcePackages = DataPackageService(
+      filesDir: sourceDir.path,
+      dbPath: sourceDbPath,
       appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
     );
-    final backupPath = p.join(sourceDir.path, 'repo.zip');
-    await packages.backupRepository(sourceRaw, backupPath);
-
-    final inspection = await packages.inspectRepository(
-      await File(backupPath).readAsBytes(),
-    );
-    expect(inspection, isNotNull);
+    await sourceRaw.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    final bytes = await sourcePackages.exportPackage();
+    final inspection = await sourcePackages.inspectPackage(bytes);
     expect(
-      inspection!.assets.keys,
+      inspection.assets.keys,
       contains(assetZipPath(imageHash, sharded: true)),
     );
 

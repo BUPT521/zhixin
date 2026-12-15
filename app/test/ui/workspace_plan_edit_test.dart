@@ -38,7 +38,7 @@ void main() {
       await scope!.testing.tasks.createItem(
         title: '原来的名称',
         note: '原来的说明',
-        estMinutes: 30,
+        estimatedMinutes: 30,
       );
     });
     await tester.tap(find.text('安排').last);
@@ -307,11 +307,13 @@ void main() {
     await settle(tester);
     expect(find.text('改好的目标'), findsNothing);
 
-    // 事项保留下来，归属变为无归属。
+    // 事项保留下来，目标已被软删除，界面不再显示原目标名称。
     await tester.tap(find.text('事项'));
     await settle(tester);
     expect(find.text('目标下的事项'), findsOneWidget);
-    expect(find.text('无归属'), findsWidgets);
+    expect(find.text('改好的目标'), findsNothing);
+    final goals = await tester.runAsync(() => scope!.testing.tasks.goals());
+    expect(goals, isEmpty);
     expect(tester.takeException(), isNull);
   });
 }

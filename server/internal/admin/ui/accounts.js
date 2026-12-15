@@ -226,8 +226,12 @@ async function openQuota(account) {
         identity.verified ? '已验证' : '未验证'))));
     const chatMicro = detail.usage?.chat_micro_yuan || 0;
     const embMicro = detail.usage?.embedding_micro_yuan || 0;
+    const pdfMicro = detail.usage?.pdf_micro_yuan || 0;
     $('#quota-chat-used').textContent = `${number.format(chatMicro)} 微元（${formatCostYuan(chatMicro)}）`;
     $('#quota-embedding-used').textContent = `${number.format(embMicro)} 微元（${formatCostYuan(embMicro)}）`;
+    if ($('#quota-pdf-used')) {
+      $('#quota-pdf-used').textContent = `${number.format(pdfMicro)} 微元（${formatCostYuan(pdfMicro)}）`;
+    }
     $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_points);
     $('#quota-updated').textContent = detail.quota.updated_at ? '最近保存 ' + moment(detail.quota.updated_at) : '';
     updateQuotaPreview();

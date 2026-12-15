@@ -24,7 +24,7 @@ void main() {
     await insertRow(db, 'material', {
       'id': 'mat-1',
       'title': '当前材料',
-      'kind': 'book',
+      'source_kind': 'pdf',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:00:00',
     });
@@ -33,8 +33,8 @@ void main() {
       schemaVersion: zhixinSchemaVersion,
       appVersion: 'test',
       exportedAt: DateTime.now().toUtc().toIso8601String(),
-      imageCount: 0,
-      images: const {},
+      assetCount: 0,
+      assets: const {},
     );
     final archive = Archive()
       ..addFile(
@@ -69,7 +69,7 @@ void main() {
     await insertRow(before, 'material', {
       'id': 'mat-1',
       'title': '恢复前',
-      'kind': 'book',
+      'source_kind': 'pdf',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:00:00',
     });
@@ -86,7 +86,7 @@ void main() {
     await insertRow(replaced, 'material', {
       'id': 'mat-1',
       'title': '恢复后',
-      'kind': 'book',
+      'source_kind': 'pdf',
       'created_at': '2026-11-06 10:00:00',
       'updated_at': '2026-11-06 10:00:00',
     });
@@ -128,7 +128,7 @@ void main() {
     await insertRow(first, 'material', {
       'id': materialId,
       'title': '概率论讲义',
-      'kind': 'book',
+      'source_kind': 'pdf',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:00:00',
     });
@@ -146,7 +146,6 @@ void main() {
       'id': conversationId,
       'title': '条件概率讨论',
       'material_id': materialId,
-      'page_no': 3,
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:05:00',
     });
@@ -157,6 +156,7 @@ void main() {
       'content': '',
       'image_hashes_json': '["m-1.jpg"]',
       'created_at': '2026-11-06 09:05:00',
+      'updated_at': '2026-11-06 09:05:00',
     });
     await first.close();
 

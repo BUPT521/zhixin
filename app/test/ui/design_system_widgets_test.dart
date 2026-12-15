@@ -415,11 +415,9 @@ void main() {
       expect(frameRect.height, closeTo(ZhixinSpace.fieldHeight, 0.5));
 
       final imageCenter = tester.getCenter(find.byIcon(FLucideIcons.imagePlus));
-      final micCenter = tester.getCenter(find.byIcon(FLucideIcons.mic));
       final sendCenter = tester.getCenter(find.byIcon(FLucideIcons.arrowUp));
       final textCenter = tester.getCenter(find.byType(EditableText));
       expect(imageCenter.dy, closeTo(frameRect.center.dy, 1.0));
-      expect(micCenter.dy, closeTo(frameRect.center.dy, 1.0));
       expect(sendCenter.dy, closeTo(frameRect.center.dy, 1.0));
       expect(textCenter.dy, closeTo(frameRect.center.dy, 1.5));
 

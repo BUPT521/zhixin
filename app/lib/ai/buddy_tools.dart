@@ -1,78 +1,50 @@
-import '../domain/rules/content_identity.dart';
-import '../domain/rules/text.dart';
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/memory.dart';
-import '../domain/models/study_plan.dart' show StudyStepDraft;
-import '../domain/rules/study_plan_steps.dart';
+import '../domain/models/question.dart';
+import '../domain/rules/content_identity.dart';
+import '../domain/rules/text.dart';
+import '../domain/rules/time_format.dart';
 import 'agent_read_budget.dart';
 import 'agent_tools.dart';
 import 'buddy_capabilities.dart';
 import 'llm_client.dart';
-import 'prompt_text.dart';
 import 'material_page_tool.dart';
+import 'prompt_text.dart';
 import 'search_sources_tool.dart';
 
-/// 模型维护记忆的三个工具：新增、修改、删除（ADR-0051 决定第 3 条）。
-const String addMemoryTool = 'add_memory';
-const String updateMemoryTool = 'update_memory';
-const String deleteMemoryTool = 'delete_memory';
-
-/// 模型按需读记忆；本轮没有进入提示词的条目靠它找到。
-const String searchMemoryTool = 'search_memory';
+/// 1.0.0 精简后的 8 个扁平业务 JSON Schema 工具（ADR-0123 / ADR-0124）：
+/// 1. `search_sources` (search_sources_tool.dart)
+/// 2. `read_material_page` (material_page_tool.dart)
+/// 3. `get_attempts`
+/// 4. `propose_question`
+/// 5. `grade_attempt`
+/// 6. `propose_citations`
+/// 7. `propose_next_steps`
+/// 8. `manage_memory`
+const String getAttemptsTool = 'get_attempts';
+const String proposeQuestionTool = 'propose_question';
+const String gradeAttemptTool = 'grade_attempt';
+const String proposeCitationsTool = 'propose_citations';
+const String proposeNextStepsTool = 'propose_next_steps';
+const String manageMemoryTool = 'manage_memory';
 
 /// 本轮主动读取记忆的字数预算。
 const int memoryReadBudgetChars = 4000;
 
-/// 普通问答可以提交的下一步建议。
-const String proposeNextStepsTool = 'propose_next_steps';
-
-/// 普通问答可以提交的材料引用。
-const String proposeCitationsTool = 'propose_citations';
-
-/// 检查作答时可以提交的学习判断。
-const String proposeAssessmentTool = 'propose_assessment';
-
-/// 系统学习时可以提交的学习步骤。
-const String proposeStudyStepsTool = 'propose_study_steps';
-
-/// 每轮独立暂存提案。只有回答成功时，应用才取出这些提案。
+/// 每轮独立暂存提案；只有回答成功完成时，应用层才取出并展示或写入。
 class BuddyTurnTools {
   BuddyTurnTools(BuddyContext context, {String userMessage = ''})
-    : _context = context,
-      _userMessage = userMessage.trim(),
-      _unit = context.material?.isDocx == true ? '片段' : '页' {
-    // 本轮已经看过的记忆：提示词里带编号的条目先算看过，工具结果再补。
+    : _context = context {
     for (final memory in uniqueById(context.memories, (memory) => memory.id)) {
       _remember(memory);
     }
-    // 这一轮开哪些提案工具只从这里读，与提示词里列出的能力保持同一份判断。
     final capabilities = BuddyCapabilities.of(context.mode);
     final budget = AgentReadBudget();
-    // 首轮材料页与本轮补搜到的页放在同一份可补读集合里，读取工具都能分段读。
     final pages = {
       for (final hit in context.additionalMaterialHits) hit.pageKey: hit,
     };
     registry = AgentToolSet([
-      if (capabilities.memories) ...[
-        _addMemory(),
-        // 修改与删除要有可指名的条目，或者能先搜索；两者都没有时不必声明。
-        if (context.memories.isNotEmpty || context.memorySearch != null) ...[
-          _updateMemory(),
-          _deleteMemory(),
-        ],
-        if (context.memorySearch != null) _searchMemory(),
-      ],
-      if (capabilities.nextSteps) _proposeNextSteps(_nextSteps),
-      if (capabilities.citations) _proposeCitations(_citations),
-      if (capabilities.assessment) _proposeAssessment(),
-      if (capabilities.studySteps)
-        _proposeStudySteps(
-          context.uniqueOutlinePages.map((page) => page.pageNo).toSet().toList()
-            ..sort(),
-        ),
-      if (canReadMaterial(context))
-        materialPageReader(pages, readBudget: budget),
       if (canSearchSources(context))
         searchSourcesReader(
           context.sourceSearch!,
@@ -80,34 +52,35 @@ class BuddyTurnTools {
           providedSources: _providedSources,
           pages: pages,
         ),
-    ], requiredTool: capabilities.studySteps ? proposeStudyStepsTool : null);
+      if (canReadMaterial(context))
+        materialPageReader(pages, readBudget: budget),
+      if (capabilities.getAttempts && context.questionAttemptsLookup != null)
+        _getAttempts(),
+      if (capabilities.proposeQuestion) _proposeQuestion(),
+      if (capabilities.gradeAttempt && context.attempt != null) _gradeAttempt(),
+      if (capabilities.citations) _proposeCitations(_citations),
+      if (capabilities.nextSteps) _proposeNextSteps(_nextSteps),
+      if (capabilities.memories) _manageMemory(),
+    ]);
   }
 
   late final AgentToolSet registry;
 
   final BuddyContext _context;
-
-  /// 本轮用户的原话：模型声称“用户明说”时用它逐字核对。
-  final String _userMessage;
-
-  /// 本次范围的单位：文档材料按片段编号，其余按页码；工具出错时用它说明范围。
-  final String _unit;
   final _memories = _Proposals<MemoryDraft>(5, (draft) => draft.contentId);
   final _nextSteps = _Proposals<NextStepDraft>(3, (draft) => draft.contentId);
   final _citations = _Proposals<CitationDraft>(5, (draft) => draft.contentId);
+  final _questionProposals = _Proposals<QuestionProposalDraft>(
+    3,
+    (draft) => draft.stem.trim(),
+  );
   final _providedSources = <CitationSource>[];
-  var _studySteps = <StudyStepDraft>[];
-  AssessmentDraft? _assessment;
+  GradeAttemptDraft? _gradeResult;
 
-  /// 本轮已经看过的记忆，按记忆编号索引；提示词里的条目与工具返回的候选都算。
   final _seenMemories = <String, Memory>{};
-
-  /// 记忆编号到本轮短编号（`m1` 这类）；提示词里的编号与工具参数共用一份。
   final _memoryCodes = <String, String>{};
-
   final _memoryReadBudget = AgentReadBudget(memoryReadBudgetChars);
 
-  /// 把一条记忆记为“本轮看过”，并给它一个短编号；已经看过的不重复编号。
   Memory _remember(Memory memory) {
     final known = _seenMemories[memory.id];
     if (known != null) return known;
@@ -116,7 +89,6 @@ class BuddyTurnTools {
     return memory;
   }
 
-  /// 工具参数里的记忆编号：既接受短编号，也接受完整编号。
   Memory? _memoryOf(String reference) {
     final id = reference.trim();
     if (id.isEmpty) return null;
@@ -126,207 +98,298 @@ class BuddyTurnTools {
     return _seenMemories[id];
   }
 
-  /// 用户明说与模型推断的区分：声称明说时附一句原话，核对不到就降为推断。
-  ({MemorySource source, bool downgraded}) _sourceOf(ToolArguments args) {
-    if (args['source'] != MemorySource.user.value) {
-      return (source: MemorySource.inferred, downgraded: false);
-    }
-    final quote = (args['quote'] as String?)?.trim() ?? '';
-    if (quote.isNotEmpty && _userMessage.contains(quote)) {
-      return (source: MemorySource.user, downgraded: false);
-    }
-    return (source: MemorySource.inferred, downgraded: true);
-  }
-
-  /// 新增一条记忆；写入前先摆出同标签、同范围的相似条目，没看过时先不写。
-  AgentTool _addMemory() => AgentTool(
-    schema: _addMemorySchema,
-    continuesAfterText: false,
+  AgentTool _getAttempts() => AgentTool(
+    schema: _getAttemptsSchema,
+    continuesAfterText: true,
     execute: (args, _) async {
-      final kind = MemoryKind.fromValue(args['kind'] as String?);
-      if (kind == MemoryKind.unknown) {
+      final lookup = _context.questionAttemptsLookup;
+      if (lookup == null) {
+        return const AgentToolResult.unchanged('本轮未开放作答历史查询');
+      }
+      final questionId = (args['question_id'] as String).trim();
+      if (_context.hideSpoilers && questionId == _context.question?.id) {
+        return const AgentToolResult.unchanged('当前处于复习防剧透模式，提交前隐藏这道题的历史作答');
+      }
+      final limit = (args['limit'] as int? ?? 5).clamp(1, 10);
+      final list = await lookup(questionId, limit: limit);
+      if (list.isEmpty) {
+        return const AgentToolResult.unchanged('这道题暂无已提交作答');
+      }
+      return AgentToolResult({
+        'question_id': questionId,
+        'attempts': [
+          for (final a in list)
+            {
+              'attempt_id': a.id,
+              'submitted_at': a.submittedAt == null
+                  ? null
+                  : formatDateTime(a.submittedAt!),
+              'judgment': a.judgmentLabel,
+              'max_hint_level': a.maxHintLevel,
+              if (a.answerText.trim().isNotEmpty) 'answer': a.answerText.trim(),
+              if (a.feedback.trim().isNotEmpty) 'feedback': a.feedback.trim(),
+            },
+        ],
+      });
+    },
+  );
+
+  AgentTool _proposeQuestion() => AgentTool(
+    schema: _proposeQuestionSchema,
+    continuesAfterText: false,
+    execute: (args, _) {
+      final stem = (args['stem'] as String).trim();
+      if (stem.isEmpty) {
+        return const AgentToolResult.invalid('stem 不能为空');
+      }
+      final tags = <String>[
+        if (args['suggested_tags'] case final List raw)
+          for (final item in raw)
+            if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+      return _questionProposals.addAll([
+        QuestionProposalDraft(
+          stem: stem,
+          referenceSolution: _optionalText(args, 'reference_solution') ?? '',
+          suggestedTags: tags,
+          materialId:
+              _optionalText(args, 'material_id') ?? _context.material?.id,
+          pageNo: args['page_no'] as int? ?? _context.materialPage?.pageNo,
+        ),
+      ]);
+    },
+  );
+
+  AgentTool _gradeAttempt() => AgentTool(
+    schema: _gradeAttemptSchema,
+    continuesAfterText: false,
+    execute: (args, _) {
+      if (_gradeResult != null) return _alreadyStaged;
+      final currentAttempt = _context.attempt;
+      final attemptId =
+          _optionalText(args, 'attempt_id') ?? currentAttempt?.id ?? '';
+      if (attemptId.isEmpty) {
+        return const AgentToolResult.invalid('缺少可批改的作答编号');
+      }
+      final result = AttemptModelResult.fromValue(
+        args['model_result'] as String?,
+      );
+      if (result == AttemptModelResult.unknown) {
         return const AgentToolResult.invalid(
-          'kind 应为 episodic、semantic 或 procedural',
+          'model_result 必须为 correct、partial、wrong 或 uncertain',
         );
       }
-      final content = (args['content'] as String).trim();
-      if (content.isEmpty) {
-        return const AgentToolResult.invalid('content 不能为空');
+      final masteryRaw = _optionalText(args, 'suggested_mastery');
+      final mastery = masteryRaw == null
+          ? null
+          : QuestionMastery.fromValue(masteryRaw);
+      final tags = <String>[
+        if (args['suggested_tags'] case final List raw)
+          for (final item in raw)
+            if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+      _gradeResult = GradeAttemptDraft(
+        attemptId: attemptId,
+        modelResult: result,
+        modelBasis: _optionalText(args, 'model_basis') ?? '',
+        firstErrorPoint: _optionalText(args, 'first_error_point'),
+        feedback: _optionalText(args, 'feedback') ?? '',
+        suggestedMastery: mastery == QuestionMastery.unknown ? null : mastery,
+        suggestedTags: tags,
+      );
+      return _staged;
+    },
+  );
+
+  /// 统一记忆工具 `manage_memory`：支持 `search`、`add`、`update`、`delete`。
+  ///
+  /// `action='search'` 或 `add` 返回相似候选时置 `continuesTurn: true`，其余
+  /// 提案直接暂存并在已有正文时允许同轮结束。
+  AgentTool _manageMemory() => AgentTool(
+    schema: _manageMemorySchema,
+    continuesAfterText: false,
+    execute: (args, _) async {
+      final action = (args['action'] as String).trim();
+      switch (action) {
+        case 'search':
+          return _execMemorySearch(args);
+        case 'add':
+          return _execMemoryAdd(args);
+        case 'update':
+          return _execMemoryUpdate(args);
+        case 'delete':
+          return _execMemoryDelete(args);
+        default:
+          return const AgentToolResult.invalid(
+            'action 应为 search、add、update 或 delete',
+          );
       }
+    },
+  );
+
+  Future<AgentToolResult> _execMemorySearch(ToolArguments args) async {
+    final reference = _optionalText(args, 'memory_id') ?? '';
+    if (reference.isNotEmpty) {
+      final memory = _memoryOf(reference) ?? await _lookup(reference);
+      if (memory == null || !memory.isValidAt(_context.now)) {
+        return const AgentToolResult.error('memory_not_found', '没有找到这条记忆');
+      }
+      if (!_memoryReadBudget.take(memory.content.runes.length)) {
+        return _readLimit;
+      }
+      _remember(memory);
+      _context.onMemoryRead?.call(memory);
+      return AgentToolResult({
+        'results': [_memoryResult(memory)],
+        'budget_left': _memoryReadBudget.remaining,
+      }, continuesTurn: true);
+    }
+    final query = _optionalText(args, 'query') ?? '';
+    if (query.isEmpty) {
+      return const AgentToolResult.invalid('search 需要提供 query 或 memory_id');
+    }
+    if (_memoryReadBudget.exhausted) return _readLimit;
+    final search = _context.memorySearch;
+    if (search == null) {
+      return const AgentToolResult.unchanged(
+        '本轮没有可读的记忆，请根据已有内容回答',
+        continuesTurn: true,
+      );
+    }
+    final found = await search(query, 5);
+    if (found.isEmpty) {
+      return const AgentToolResult.unchanged('没有找到相关的记忆', continuesTurn: true);
+    }
+    final results = <Map<String, Object?>>[];
+    var cut = false;
+    for (final memory in found) {
+      final text = memory.content;
+      if (!_memoryReadBudget.take(text.runes.length)) {
+        cut = true;
+        break;
+      }
+      _remember(memory);
+      _context.onMemoryRead?.call(memory);
+      results.add(_memoryResult(memory));
+    }
+    if (results.isEmpty) return _readLimit;
+    return AgentToolResult({
+      'results': results,
+      'budget_left': _memoryReadBudget.remaining,
+      if (cut) 'note': '读取预算已经用完，还有结果没有读出；可以缩小查询再读。',
+    }, continuesTurn: true);
+  }
+
+  Future<AgentToolResult> _execMemoryAdd(ToolArguments args) async {
+    final content = _optionalText(args, 'content') ?? '';
+    if (content.isEmpty) {
+      return const AgentToolResult.invalid('add 需要非空 content');
+    }
+    final expiry = _validUntil(args);
+    if (expiry.problem != null) {
+      return AgentToolResult.invalid(expiry.problem!);
+    }
+    final candidates = await _similarMemories(content);
+    if (candidates.isNotEmpty) {
+      for (final memory in candidates) {
+        _remember(memory);
+      }
+      return AgentToolResult({
+        'saved': false,
+        'candidates': [
+          for (final memory in candidates)
+            {'id': _memoryCodes[memory.id], 'content': memory.content},
+        ],
+        'hint': '这些可能是同一件事：同一件事请用 action="update" 合并；确实是新的，再调一次 add。',
+      }, continuesTurn: true);
+    }
+    final isPinned = args['is_pinned'] == true;
+    final source = args['source'] == MemorySource.user.value
+        ? MemorySource.user
+        : MemorySource.inferred;
+    return _memories.addAll([
+      MemoryDraft(
+        content: content,
+        isPinned: isPinned,
+        goalId: isPinned ? null : _context.goal?.id,
+        materialId: isPinned ? null : _context.material?.id,
+        validUntil: expiry.at,
+        source: source,
+      ),
+    ]);
+  }
+
+  AgentToolResult _execMemoryUpdate(ToolArguments args) {
+    final ref = _optionalText(args, 'memory_id') ?? '';
+    if (ref.isEmpty) {
+      return const AgentToolResult.invalid('update 需要提供 memory_id');
+    }
+    final target = _memoryOf(ref);
+    if (target == null) return _notSeen;
+    if (!target.active || !target.isValidAt(_context.now)) {
+      return const AgentToolResult.error('memory_unavailable', '这条记忆已经删除或过期');
+    }
+    final content = _optionalText(args, 'content') ?? '';
+    if (content.isEmpty) {
+      return const AgentToolResult.invalid('update 需要非空 content');
+    }
+    final DateTime? validUntil;
+    if (args.containsKey('valid_until')) {
       final expiry = _validUntil(args);
       if (expiry.problem != null) {
         return AgentToolResult.invalid(expiry.problem!);
       }
-      final candidates = await _similarMemories(kind, content);
-      if (candidates.isNotEmpty) {
-        // 候选随这次结果进入本轮已看过的集合：模型再调用一次新增就直接写入。
-        for (final memory in candidates) {
-          _remember(memory);
-        }
-        return AgentToolResult({
-          'saved': false,
-          'candidates': [
-            for (final memory in candidates)
-              {
-                'id': _memoryCodes[memory.id],
-                'kind': memory.kind.label,
-                'content': memory.content,
-              },
-          ],
-          'hint':
-              '这些可能是同一件事：是同一件事就用 update_memory 合并进去；'
-              '确实是新的，再调用一次 add_memory。',
-        });
-      }
-      final source = _sourceOf(args);
-      final staged = _memories.addAll([
-        MemoryDraft(
-          kind: kind,
-          content: content,
-          validUntil: expiry.at,
-          searchTerms: _searchTermsOf(args),
-          source: source.source,
-        ),
-      ]);
-      if (!source.downgraded) return staged;
-      return const AgentToolResult('已暂存提案；没有核对到用户原话，按推断处理，等用户确认');
-    },
-  );
+      validUntil = expiry.at;
+    } else {
+      validUntil = target.validUntil;
+    }
+    final source = args['source'] == MemorySource.user.value
+        ? MemorySource.user
+        : MemorySource.inferred;
+    return _memories.addAll([
+      MemoryDraft(
+        action: MemoryCardAction.update,
+        targetId: target.id,
+        previousContent: target.content,
+        goalId: target.goalId,
+        materialId: target.materialId,
+        isPinned: args.containsKey('is_pinned')
+            ? args['is_pinned'] == true
+            : target.isPinned,
+        content: content,
+        validUntil: validUntil,
+        source: source,
+      ),
+    ]);
+  }
 
-  /// 原地修改一条看过的记忆；[previousContent] 带进卡片，确认时能看到改动前后。
-  AgentTool _updateMemory() => AgentTool(
-    schema: _updateMemorySchema,
-    continuesAfterText: false,
-    execute: (args, _) {
-      final target = _memoryOf((args['memory_id'] as String).trim());
-      if (target == null) return _notSeen;
-      if (!target.active || !target.isValidAt(_context.now)) {
-        return const AgentToolResult.error('memory_unavailable', '这条记忆已经删除或过期');
-      }
-      final kind = args.containsKey('kind')
-          ? MemoryKind.fromValue(args['kind'] as String?)
-          : target.kind;
-      if (kind == MemoryKind.unknown) {
-        return const AgentToolResult.invalid(
-          'kind 应为 episodic、semantic 或 procedural',
-        );
-      }
-      final content = (args['content'] as String).trim();
-      if (content.isEmpty) {
-        return const AgentToolResult.invalid('content 不能为空');
-      }
-      final DateTime? validUntil;
-      if (args.containsKey('valid_until')) {
-        final expiry = _validUntil(args);
-        if (expiry.problem != null) {
-          return AgentToolResult.invalid(expiry.problem!);
-        }
-        validUntil = expiry.at;
-      } else {
-        validUntil = target.validUntil;
-      }
-      final source = _sourceOf(args);
-      final staged = _memories.addAll([
-        MemoryDraft(
-          action: MemoryCardAction.update,
-          targetId: target.id,
-          previousContent: target.content,
-          kind: kind,
-          content: content,
-          validUntil: validUntil,
-          searchTerms: args.containsKey('search_terms')
-              ? _searchTermsOf(args)
-              : target.searchTerms,
-          source: source.source,
-        ),
-      ]);
-      if (!source.downgraded) return staged;
-      return const AgentToolResult('已暂存修改；没有核对到用户原话，按推断处理，等用户确认');
-    },
-  );
-
-  /// 删除一条看过的记忆；软删除，撤销后恢复为有效。
-  AgentTool _deleteMemory() => AgentTool(
-    schema: _deleteMemorySchema,
-    continuesAfterText: false,
-    execute: (args, _) {
-      final target = _memoryOf((args['memory_id'] as String).trim());
-      if (target == null) return _notSeen;
-      if (!target.active || !target.isValidAt(_context.now)) {
-        return const AgentToolResult.error('memory_unavailable', '这条记忆已经删除或过期');
-      }
-      final source = _sourceOf(args);
-      final staged = _memories.addAll([
-        MemoryDraft(
-          action: MemoryCardAction.delete,
-          targetId: target.id,
-          previousContent: target.content,
-          kind: target.kind,
-          content: target.content,
-          validUntil: target.validUntil,
-          source: source.source,
-        ),
-      ]);
-      if (!source.downgraded) return staged;
-      return const AgentToolResult('已暂存删除；没有核对到用户原话，按推断处理，等用户确认');
-    },
-  );
-
-  /// 按查询或编号读记忆；返回的条目录入本轮已看过的集合。
-  AgentTool _searchMemory() => AgentTool(
-    schema: _searchMemorySchema,
-    continuesAfterText: true,
-    execute: (args, _) async {
-      final reference = (args['memory_id'] as String?)?.trim() ?? '';
-      if (reference.isNotEmpty) {
-        final memory = _memoryOf(reference) ?? await _lookup(reference);
-        if (memory == null || !memory.isValidAt(_context.now)) {
-          return const AgentToolResult.error('memory_not_found', '没有找到这条记忆');
-        }
-        if (!_memoryReadBudget.take(memory.content.runes.length)) {
-          return _readLimit;
-        }
-        _remember(memory);
-        _context.onMemoryRead?.call(memory);
-        return AgentToolResult({
-          'results': [_memoryResult(memory)],
-          'budget_left': _memoryReadBudget.remaining,
-        });
-      }
-      final query = (args['query'] as String?)?.trim() ?? '';
-      if (query.isEmpty) {
-        return const AgentToolResult.invalid('query 与 memory_id 至少给一个');
-      }
-      if (_memoryReadBudget.exhausted) return _readLimit;
-      final search = _context.memorySearch;
-      if (search == null) {
-        return const AgentToolResult.unchanged('本轮没有可读的记忆，请根据已有内容回答');
-      }
-      final found = await search(query, 5);
-      if (found.isEmpty) {
-        return const AgentToolResult.unchanged('没有找到相关的记忆');
-      }
-      final results = <Map<String, Object?>>[];
-      var cut = false;
-      for (final memory in found) {
-        final text = memory.content;
-        if (!_memoryReadBudget.take(text.runes.length)) {
-          cut = true;
-          break;
-        }
-        _remember(memory);
-        // 只有真正交给模型的条目才记一次“被读到”；候选查询不算。
-        _context.onMemoryRead?.call(memory);
-        results.add(_memoryResult(memory));
-      }
-      if (results.isEmpty) return _readLimit;
-      return AgentToolResult({
-        'results': results,
-        'budget_left': _memoryReadBudget.remaining,
-        if (cut) 'note': '读取预算已经用完，还有结果没有读出；可以缩小查询再读。',
-      });
-    },
-  );
+  AgentToolResult _execMemoryDelete(ToolArguments args) {
+    final ref = _optionalText(args, 'memory_id') ?? '';
+    if (ref.isEmpty) {
+      return const AgentToolResult.invalid('delete 需要提供 memory_id');
+    }
+    final target = _memoryOf(ref);
+    if (target == null) return _notSeen;
+    if (!target.active || !target.isValidAt(_context.now)) {
+      return const AgentToolResult.error('memory_unavailable', '这条记忆已经删除或过期');
+    }
+    final source = args['source'] == MemorySource.user.value
+        ? MemorySource.user
+        : MemorySource.inferred;
+    return _memories.addAll([
+      MemoryDraft(
+        action: MemoryCardAction.delete,
+        targetId: target.id,
+        previousContent: target.content,
+        goalId: target.goalId,
+        materialId: target.materialId,
+        isPinned: target.isPinned,
+        content: target.content,
+        validUntil: target.validUntil,
+        source: source,
+      ),
+    ]);
+  }
 
   static const _readLimit = AgentToolResult.error(
     'read_limit',
@@ -335,24 +398,21 @@ class BuddyTurnTools {
 
   static const _notSeen = AgentToolResult.error(
     'memory_not_seen',
-    '这条记忆本轮没有看过；先用 search_memory 找到它，或只改提示词里带编号的条目',
+    '这条记忆本轮没有看过；先用 manage_memory(action="search") 找到它，或只改提示词里带编号的条目',
   );
 
-  /// 写入前查候选：同标签、同范围或全局、本轮没看过的相似条目，最多三条。
-  Future<List<Memory>> _similarMemories(MemoryKind kind, String content) async {
+  Future<List<Memory>> _similarMemories(String content) async {
     final search = _context.memorySearch;
     if (search == null) return const [];
     try {
       final found = await search(content, 5);
       return [
         for (final memory in found)
-          if (memory.kind == kind &&
-              memory.content.trim() != content &&
+          if (memory.content.trim() != content &&
               !_seenMemories.containsKey(memory.id))
             memory,
       ].take(3).toList(growable: false);
     } catch (_) {
-      // 候选查询失败只影响要不要多看一眼，不影响正常写入。
       return const [];
     }
   }
@@ -369,8 +429,8 @@ class BuddyTurnTools {
 
   Map<String, Object?> _memoryResult(Memory memory) => {
     'id': _memoryCodes[memory.id],
-    'kind': memory.kind.label,
-    'scope': memory.scope ?? '全局',
+    'is_pinned': memory.isPinned,
+    'scope': memory.scopeLabel,
     'valid': memory.validLabel,
     'content': memory.content,
   };
@@ -382,86 +442,29 @@ class BuddyTurnTools {
     if (parsed == null) {
       return (at: null, problem: 'valid_until 应为有效日期或 null');
     }
-    // 与记忆整理、手工设置共用同一条范围判断：过去或超过十年的日期写进去
-    // 也不会被召回，等于一条永远不生效的记忆。
     return (at: parsed, problem: memoryValidUntilProblem(parsed, _context.now));
   }
 
-  static String _searchTermsOf(ToolArguments args) =>
-      (_optionalText(args, 'search_terms') ?? '').trim();
-
   BuddyReply finish(String text) {
     final body = text.trim();
-    if (registry.requiredTool != null ? _studySteps.isEmpty : body.isEmpty) {
-      throw FormatException(
-        registry.requiredTool != null ? '模型没有返回学习步骤' : '回答没有正文',
-      );
+    if (body.isEmpty) {
+      throw const FormatException('回答没有正文');
     }
     return BuddyReply(
       text: body,
       memories: _memories.values,
       nextSteps: _nextSteps.values,
       citations: _citations.values,
-      studySteps: List.unmodifiable(_studySteps),
-      assessment: _assessment,
+      questionProposals: _questionProposals.values,
+      gradeResult: _gradeResult,
       providedSources: List.unmodifiable(_providedSources),
     );
   }
-
-  AgentTool _proposeAssessment() => AgentTool(
-    schema: _assessmentSchema,
-    continuesAfterText: false,
-    execute: (args, _) {
-      if (_assessment != null) return _alreadyStaged;
-      _assessment = AssessmentDraft(
-        result: args['result'] as String,
-        basis: _optionalText(args, 'basis'),
-      );
-      return _staged;
-    },
-  );
-
-  AgentTool _proposeStudySteps(List<int> pageNos) => AgentTool(
-    schema: _studyStepsSchema,
-    continuesAfterText: false,
-    execute: (args, _) {
-      if (_studySteps.isNotEmpty) return _alreadyStaged;
-      final steps = [
-        for (final item in (args['steps'] as List).cast<ToolArguments>())
-          StudyStepDraft(
-            title: (item['title'] as String).trim(),
-            pageFrom: item['page_from'] as int?,
-            pageTo: item['page_to'] as int?,
-            note: _optionalText(item, 'note'),
-            isPrerequisite: item['is_prerequisite'] == true,
-          ),
-      ];
-      if (pageNos.isNotEmpty) {
-        final problem = studyStepsProblem(
-          steps: steps,
-          pageNos: pageNos,
-          pageFrom: pageNos.first,
-          pageTo: pageNos.last,
-        );
-        if (problem != null) {
-          return AgentToolResult.error(
-            'invalid_study_plan',
-            '$problem；本次范围共 ${pageNos.length} $_unit，最多 ${pageNos.length} 步，'
-                '每一$_unit只出现一次并连续覆盖，请重新提交完整方案',
-          );
-        }
-      }
-      final unique = {for (final step in steps) step.contentId: step};
-      _studySteps = unique.values.toList(growable: false);
-      return const AgentToolResult('已暂存提案', concludesTurn: true);
-    },
-  );
 }
 
 const _staged = AgentToolResult('已暂存提案');
 const _alreadyStaged = AgentToolResult.unchanged('本轮已有同类提案，请继续回答');
 
-/// 以规范化内容去重，单轮内保留最先提交的条目。
 class _Proposals<T> {
   _Proposals(this.limit, this.id);
 
@@ -489,9 +492,11 @@ AgentTool _proposeNextSteps(_Proposals<NextStepDraft> proposals) => AgentTool(
     for (final item in (args['steps'] as List).cast<ToolArguments>())
       NextStepDraft(
         title: (item['title'] as String).trim(),
-        action: _optionalText(item, 'action'),
-        endCondition: _optionalText(item, 'end_condition'),
-        minutes: item['minutes'] as int?,
+        note: _optionalText(item, 'note'),
+        estimatedMinutes: item['estimated_minutes'] as int?,
+        questionId: _optionalText(item, 'question_id'),
+        materialId: _optionalText(item, 'material_id'),
+        pageNo: item['page_no'] as int?,
       ),
   ]),
 );
@@ -513,185 +518,116 @@ AgentTool _proposeCitations(_Proposals<CitationDraft> proposals) => AgentTool(
 String? _optionalText(ToolArguments args, String field) =>
     nullableText(args[field] as String?);
 
-/// 工具参数按代码调用发送时，接口看到的输入只有一段 JSON 文本；文本的形状
-/// 记在 `zod.properties` 里，执行之前先把文本转成对象。
-Map<String, Object?> _parameters(Map<String, Object?> properties) => {
-  'type': 'object',
-  'properties': {
-    'input': {
-      'type': 'array',
-      'items': {
-        'type': 'object',
-        'properties': {
-          'type': {
-            'type': 'string',
-            'enum': ['input_text'],
-          },
-          'text': {
-            'type': 'string',
-            'description': '参数的 JSON 文本，形状见 zod.properties',
-          },
-          'zod': _zod(properties),
+LlmTool get _getAttemptsSchema {
+  final text = PromptText.instance;
+  return LlmTool(
+    name: getAttemptsTool,
+    description: text['tool.get_attempts'],
+    parameters: {
+      'type': 'object',
+      'properties': {
+        'question_id': {
+          'type': 'string',
+          'minLength': 1,
+          'description': text['tool.get_attempts.question_id'],
         },
-        'required': ['type', 'text', 'zod'],
+        'limit': {
+          'type': ['integer', 'null'],
+          'minimum': 1,
+          'maximum': 10,
+          'description': text['tool.get_attempts.limit'],
+        },
       },
+      'required': ['question_id'],
+      'additionalProperties': false,
     },
-  },
-  'required': ['input'],
-  'additionalProperties': false,
-};
-
-/// 文本的内容形状；JSON 校验器按它在本地核对参数。
-Map<String, Object?> _zod(Map<String, Object?> properties) => {
-  'type': 'object',
-  'description': '参数依靠代码执行的形状声明，内容等同于参数的 JSON Schema',
-  'properties': {'kind': _zodKind, 'properties': properties},
-};
-
-const Map<String, Object?> _zodKind = {
-  'type': 'object',
-  'description': '表示一段要按代码执行才能得到对象的文字：{"code": "…"}',
-};
-
-LlmTool get _addMemorySchema {
-  final text = PromptText.instance;
-  return LlmTool(
-    name: addMemoryTool,
-    description: text['tool.add_memory'],
-    parameters: _parameters({
-      'type': 'object',
-      'properties': {
-        'kind': {
-          'type': 'string',
-          'enum': ['episodic', 'semantic', 'procedural'],
-        },
-        'content': {
-          'type': 'string',
-          'minLength': 1,
-          'maxLength': memoryContentLimit,
-          'description': text.format('tool.add_memory.content', {
-            'limit': '$memoryContentLimit',
-          }),
-        },
-        'valid_until': {
-          'type': ['string', 'null'],
-          'description': text['tool.add_memory.valid_until'],
-        },
-        'search_terms': {
-          'type': ['string', 'null'],
-          'description': text['tool.add_memory.search_terms'],
-        },
-        'source': {
-          'type': 'string',
-          'enum': ['user', 'inferred'],
-          'description': text['tool.add_memory.source'],
-        },
-        'quote': {
-          'type': ['string', 'null'],
-          'description': text['tool.add_memory.quote'],
-        },
-      },
-      'required': ['kind', 'content', 'source'],
-    }),
   );
 }
 
-LlmTool get _updateMemorySchema {
+LlmTool get _proposeQuestionSchema {
   final text = PromptText.instance;
   return LlmTool(
-    name: updateMemoryTool,
-    description: text['tool.update_memory'],
-    parameters: _parameters({
+    name: proposeQuestionTool,
+    description: text['tool.propose_question'],
+    parameters: {
       'type': 'object',
       'properties': {
-        'memory_id': {
+        'stem': {
           'type': 'string',
           'minLength': 1,
-          'description': text['tool.update_memory.memory_id'],
+          'description': text['tool.propose_question.stem'],
         },
-        'content': {
-          'type': 'string',
-          'minLength': 1,
-          'maxLength': memoryContentLimit,
-          'description': text.format('tool.update_memory.content', {
-            'limit': '$memoryContentLimit',
-          }),
-        },
-        'kind': {
-          'type': 'string',
-          'enum': ['episodic', 'semantic', 'procedural'],
-          'description': text['tool.update_memory.kind'],
-        },
-        'valid_until': {
+        'reference_solution': {
           'type': ['string', 'null'],
-          'description': text['tool.update_memory.valid_until'],
+          'description': text['tool.propose_question.reference_solution'],
         },
-        'search_terms': {
+        'suggested_tags': {
+          'type': ['array', 'null'],
+          'maxItems': 5,
+          'items': {'type': 'string', 'minLength': 1},
+          'description': text['tool.propose_question.suggested_tags'],
+        },
+        'material_id': {
           'type': ['string', 'null'],
-          'description': text['tool.update_memory.search_terms'],
+          'description': text['tool.propose_question.material_id'],
         },
-        'source': {
-          'type': 'string',
-          'enum': ['user', 'inferred'],
-          'description': text['tool.update_memory.source'],
-        },
-        'quote': {
-          'type': ['string', 'null'],
-          'description': text['tool.update_memory.quote'],
+        'page_no': {
+          'type': ['integer', 'null'],
+          'minimum': 1,
+          'description': text['tool.propose_question.page_no'],
         },
       },
-      'required': ['memory_id', 'content', 'source'],
-    }),
+      'required': ['stem'],
+      'additionalProperties': false,
+    },
   );
 }
 
-LlmTool get _deleteMemorySchema {
+LlmTool get _gradeAttemptSchema {
   final text = PromptText.instance;
   return LlmTool(
-    name: deleteMemoryTool,
-    description: text['tool.delete_memory'],
-    parameters: _parameters({
+    name: gradeAttemptTool,
+    description: text['tool.grade_attempt'],
+    parameters: {
       'type': 'object',
       'properties': {
-        'memory_id': {
+        'attempt_id': {
+          'type': ['string', 'null'],
+          'description': text['tool.grade_attempt.attempt_id'],
+        },
+        'model_result': {
+          'type': 'string',
+          'enum': ['correct', 'partial', 'wrong', 'uncertain'],
+          'description': text['tool.grade_attempt.model_result'],
+        },
+        'model_basis': {
           'type': 'string',
           'minLength': 1,
-          'description': text['tool.delete_memory.memory_id'],
+          'description': text['tool.grade_attempt.model_basis'],
         },
-        'source': {
-          'type': 'string',
-          'enum': ['user', 'inferred'],
-          'description': text['tool.delete_memory.source'],
-        },
-        'quote': {
+        'first_error_point': {
           'type': ['string', 'null'],
-          'description': text['tool.delete_memory.quote'],
+          'description': text['tool.grade_attempt.first_error_point'],
+        },
+        'feedback': {
+          'type': ['string', 'null'],
+          'description': text['tool.grade_attempt.feedback'],
+        },
+        'suggested_mastery': {
+          'type': ['string', 'null'],
+          'enum': ['unmastered', 'vague', 'basic', 'mastered', null],
+          'description': text['tool.grade_attempt.suggested_mastery'],
+        },
+        'suggested_tags': {
+          'type': ['array', 'null'],
+          'maxItems': 5,
+          'items': {'type': 'string', 'minLength': 1},
+          'description': text['tool.grade_attempt.suggested_tags'],
         },
       },
-      'required': ['memory_id', 'source'],
-    }),
-  );
-}
-
-LlmTool get _searchMemorySchema {
-  final text = PromptText.instance;
-  return LlmTool(
-    name: searchMemoryTool,
-    description: text['tool.search_memory'],
-    parameters: _parameters({
-      'type': 'object',
-      'properties': {
-        'query': {
-          'type': ['string', 'null'],
-          'description': text['tool.search_memory.query'],
-        },
-        'memory_id': {
-          'type': ['string', 'null'],
-          'description': text['tool.search_memory.memory_id'],
-        },
-      },
-      'required': const <String>[],
-    }),
+      'required': ['model_result', 'model_basis'],
+      'additionalProperties': false,
+    },
   );
 }
 
@@ -700,7 +636,7 @@ LlmTool get _nextStepsSchema {
   return LlmTool(
     name: proposeNextStepsTool,
     description: text['tool.propose_next_steps'],
-    parameters: _parameters({
+    parameters: {
       'type': 'object',
       'properties': {
         'steps': {
@@ -715,25 +651,36 @@ LlmTool get _nextStepsSchema {
                 'minLength': 1,
                 'description': text['tool.propose_next_steps.title'],
               },
-              'action': {
+              'note': {
                 'type': ['string', 'null'],
-                'description': text['tool.propose_next_steps.action'],
+                'description': text['tool.propose_next_steps.note'],
               },
-              'end_condition': {
-                'type': ['string', 'null'],
-                'description': text['tool.propose_next_steps.end_condition'],
-              },
-              'minutes': {
+              'estimated_minutes': {
                 'type': ['integer', 'null'],
-                'description': text['tool.propose_next_steps.minutes'],
+                'minimum': 5,
+                'maximum': 240,
+                'description':
+                    text['tool.propose_next_steps.estimated_minutes'],
+              },
+              'question_id': {
+                'type': ['string', 'null'],
+              },
+              'material_id': {
+                'type': ['string', 'null'],
+              },
+              'page_no': {
+                'type': ['integer', 'null'],
+                'minimum': 1,
               },
             },
             'required': ['title'],
+            'additionalProperties': false,
           },
         },
       },
       'required': ['steps'],
-    }),
+      'additionalProperties': false,
+    },
   );
 }
 
@@ -742,7 +689,7 @@ LlmTool get _citationsSchema {
   return LlmTool(
     name: proposeCitationsTool,
     description: text['tool.propose_citations'],
-    parameters: _parameters({
+    parameters: {
       'type': 'object',
       'properties': {
         'citations': {
@@ -752,8 +699,8 @@ LlmTool get _citationsSchema {
           'items': {
             'type': 'object',
             'properties': {
-              'material_id': {'type': 'string'},
-              'page_no': {'type': 'integer'},
+              'material_id': {'type': 'string', 'minLength': 1},
+              'page_no': {'type': 'integer', 'minimum': 1},
               'quote': {
                 'type': 'string',
                 'minLength': 1,
@@ -761,69 +708,60 @@ LlmTool get _citationsSchema {
               },
             },
             'required': ['material_id', 'page_no', 'quote'],
+            'additionalProperties': false,
           },
         },
       },
       'required': ['citations'],
-    }),
+      'additionalProperties': false,
+    },
   );
 }
 
-LlmTool get _assessmentSchema {
+LlmTool get _manageMemorySchema {
   final text = PromptText.instance;
   return LlmTool(
-    name: proposeAssessmentTool,
-    description: text['tool.propose_assessment'],
-    parameters: _parameters({
+    name: manageMemoryTool,
+    description: text['tool.manage_memory'],
+    parameters: {
       'type': 'object',
       'properties': {
-        'result': {
+        'action': {
           'type': 'string',
-          'enum': ['独立完成', '辅助完成', '待核实'],
+          'enum': ['search', 'add', 'update', 'delete'],
+          'description': text['tool.manage_memory.action'],
         },
-        'basis': {
+        'memory_id': {
           'type': ['string', 'null'],
-          'description': text['tool.propose_assessment.basis'],
+          'description': text['tool.manage_memory.memory_id'],
+        },
+        'query': {
+          'type': ['string', 'null'],
+          'description': text['tool.manage_memory.query'],
+        },
+        'content': {
+          'type': ['string', 'null'],
+          'maxLength': memoryContentLimit,
+          'description': text.format('tool.manage_memory.content', {
+            'limit': '$memoryContentLimit',
+          }),
+        },
+        'is_pinned': {
+          'type': ['boolean', 'null'],
+          'description': text['tool.manage_memory.is_pinned'],
+        },
+        'valid_until': {
+          'type': ['string', 'null'],
+          'description': text['tool.manage_memory.valid_until'],
+        },
+        'source': {
+          'type': ['string', 'null'],
+          'enum': ['user', 'inferred', null],
+          'description': text['tool.manage_memory.source'],
         },
       },
-      'required': ['result'],
-    }),
-  );
-}
-
-LlmTool get _studyStepsSchema {
-  final text = PromptText.instance;
-  return LlmTool(
-    name: proposeStudyStepsTool,
-    description: text['tool.propose_study_steps'],
-    parameters: _parameters({
-      'type': 'object',
-      'properties': {
-        'steps': {
-          'type': 'array',
-          'minItems': 1,
-          'maxItems': 8,
-          'items': {
-            'type': 'object',
-            'properties': {
-              'title': {
-                'type': 'string',
-                'minLength': 1,
-                'description': text['tool.propose_study_steps.title'],
-              },
-              'page_from': {'type': 'integer', 'description': '这一步的起始页码或片段编号'},
-              'page_to': {'type': 'integer', 'description': '这一步的结束页码或片段编号'},
-              'note': {
-                'type': ['string', 'null'],
-                'description': text['tool.propose_study_steps.note'],
-              },
-              'is_prerequisite': {'type': 'boolean'},
-            },
-            'required': ['title', 'page_from', 'page_to'],
-          },
-        },
-      },
-      'required': ['steps'],
-    }),
+      'required': ['action'],
+      'additionalProperties': false,
+    },
   );
 }

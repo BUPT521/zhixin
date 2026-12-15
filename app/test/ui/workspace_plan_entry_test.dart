@@ -1,46 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/learning_page.dart';
-import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/models/study_plan.dart';
 import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/materials_page.dart';
-import 'package:zhixin/ui/study_plan_page.dart';
+import 'package:zhixin/ui/learning_page.dart';
 
 import 'workspace_support.dart';
 
 /// 安排页事项面板上的每个命令：状态命令真正落库，跳转命令真正打开目标页面。
-///
-/// 导航层与事项操作的改动之前先把现状写成用例，重构只换表达方式，行为按这里
-/// 核对（docs/客户端实现审查与批次.md A33）。
 void main() {
   registerWorkspaceTests();
-
-  /// 建一份只有一步的系统学习计划，返回计划编号；这一步同时是安排页的一条事项。
-  Future<String> addStudyPlan(WidgetTester tester) async {
-    final id = await tester.runAsync(() async {
-      final material = await scope!.library.material.create(
-        title: '导数讲义',
-        kind: MaterialKind.text,
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 1,
-        content: '导数描述函数在一点附近的变化率。',
-      );
-      final plan = await scope!.study.systemPlan.createPlan(
-        materialId: material,
-        pageFrom: 1,
-        pageTo: 1,
-        steps: const [StudyStepDraft(title: '阅读导数定义', pageFrom: 1, pageTo: 1)],
-      );
-      return plan.plan.id;
-    });
-    await settle(tester);
-    return id!;
-  }
 
   Future<void> openPlanItems(WidgetTester tester) async {
     await tester.tap(find.text('安排').last);
@@ -77,7 +46,7 @@ void main() {
     final items = await tester.runAsync(() => scope!.testing.tasks.items());
     expect(items, hasLength(2));
     for (final item in items!) {
-      expect(item.conversationId, id);
+      expect(item.questionId, id);
       expect(item.status, PlanItemStatus.todo);
     }
     await tester.binding.handlePopRoute();
@@ -85,13 +54,15 @@ void main() {
     await tap('复习：一加一等于几');
     await tap('回到原题');
     expect(tester.widget<LearningPage>(page).questionId, id);
-    final view = await tester.runAsync(() => scope!.chat.learning.view(id));
-    expect(view!.attempts.single.userAnswer, '二');
+    final view = await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(id),
+    );
+    expect(view!.attempts.single.answerText, '二');
     expect(view.attempts.single.submitted, isTrue);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('记录关联已有待办，从较早的事项独立复查并保留场次归属', (tester) async {
+  testWidgets('记录关联已有待办，从较早的事项独立复查', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final id = (await tester.runAsync(() async {
       final learning = scope!.chat.learning;
@@ -99,13 +70,11 @@ void main() {
       final attempt = await learning.openAttempt(question);
       await learning.submit(
         attemptId: attempt.id,
-        answer: '旧答案',
+        answerText: '旧答案',
         isCorrect: true,
-        independent: true,
       );
-      await learning.closeForQuestion(question);
       await scope!.study.plan.addItem(title: '周一复习');
-      await scope!.study.plan.addItem(title: '周二复习', conversationId: question);
+      await scope!.study.plan.addItem(title: '周二复习', questionId: question);
       return question;
     }))!;
     Future<void> tap(String label) async {
@@ -121,11 +90,27 @@ void main() {
     await tap('周一复习');
     final items = await tester.runAsync(() => scope!.testing.tasks.items());
     final monday = items!.singleWhere((item) => item.title == '周一复习');
-    expect(monday.conversationId, id);
+    expect(monday.questionId, id);
     await openPlanItems(tester);
     await tap('周一复习');
     await tap('复查（先不看上次）');
+    final learningScroll = find.descendant(
+      of: find.byType(LearningPage),
+      matching: find.byType(Scrollable),
+    );
+    for (var i = 0; i < 60 && learningScroll.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await settle(tester);
     expect(find.textContaining('旧答案'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.textContaining('独立重做：'),
+      300,
+      scrollable: learningScroll.first,
+    );
     expect(find.textContaining('独立重做：'), findsOneWidget);
     final page = find.byType(LearningPage);
     await tester.enterText(
@@ -134,45 +119,11 @@ void main() {
     );
     await tap('提交作答');
     await tester.runAsync(() async {
-      final view = await scope!.chat.learning.view(id);
+      final view = await scope!.chat.learning.loadQuestion(id);
       expect(view.attempts, hasLength(2));
-      final redo = view.attempts.singleWhere((a) => a.userAnswer == '新答案');
+      final redo = view.attempts.singleWhere((a) => a.answerText == '新答案');
       expect(redo.redoOfAttemptId, isNotNull);
-      final session = await scope!.testing.studyRecords.byId(redo.sessionId!);
-      expect(session!.planItemId, monday.id);
     });
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('事项面板从这里打开它所属的学习计划', (tester) async {
-    await openApp(tester);
-    await addStudyPlan(tester);
-    await openPlanItems(tester);
-
-    await tester.tap(find.text('阅读导数定义'));
-    await settle(tester);
-    await tester.tap(find.text('打开学习计划'));
-    await settle(tester);
-
-    expect(find.byType(StudyPlanPage), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('学这一步按继续位置打开材料，并把步骤推进到进行中', (tester) async {
-    await openApp(tester);
-    final planId = await addStudyPlan(tester);
-    await openPlanItems(tester);
-
-    await tester.tap(find.text('阅读导数定义'));
-    await settle(tester);
-    await tester.tap(find.text('学这一步'));
-    await settle(tester);
-
-    expect(find.byType(MaterialDetailPage), findsOneWidget);
-    final view = await tester.runAsync(
-      () => scope!.study.systemPlan.view(planId),
-    );
-    expect(view!.steps.single.status, PlanItemStatus.doing);
     expect(tester.takeException(), isNull);
   });
 
@@ -195,7 +146,9 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('完成事项'));
     await settle(tester);
-    stored = await tester.runAsync(() => scope!.testing.tasks.items());
+    stored = await tester.runAsync(
+      () => scope!.testing.tasks.items(includeDone: true),
+    );
     expect(stored!.single.status, PlanItemStatus.done);
     expect(tester.takeException(), isNull);
     expect(itemId, isNotEmpty);
@@ -219,7 +172,7 @@ void main() {
     await tester.tap(find.text('回顾导数讨论'));
     await settle(tester);
     expect(find.text('回到原题'), findsNothing);
-    await tester.tap(find.text('返回来源讨论'));
+    await tester.tap(find.text('打开来源讨论'));
     await settle(tester);
 
     expect(
@@ -233,12 +186,6 @@ void main() {
       final items = await scope!.testing.tasks.items();
       final source = items.singleWhere((item) => item.title == '回顾导数讨论');
       expect(page.planItemId, source.id);
-      final attempt = (await scope!.chat.learning.view(conversationId!))
-          .openAttempt!;
-      final session = await scope!.testing.studyRecords.byId(
-        attempt.sessionId!,
-      );
-      expect(session!.planItemId, source.id);
     });
     expect(tester.takeException(), isNull);
   });

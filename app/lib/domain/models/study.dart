@@ -1,8 +1,10 @@
-/// 目标、学习事项、一次学习（01 第 4 章）。
+/// 近期目标、知识点标签、待办事项、学习时长记录与专注计时状态（01 第 4 章）。
 library;
 
+import 'dart:convert';
+
 import '../rules/coded_enum.dart';
-import 'material.dart';
+import '../rules/time_format.dart';
 
 enum LearningGoalStatus implements CodedEnum {
   active('active', '进行中'),
@@ -20,6 +22,74 @@ enum LearningGoalStatus implements CodedEnum {
 
   static LearningGoalStatus fromValue(String? value) =>
       codedValueOr(LearningGoalStatus.values, value, unknown: unknown);
+}
+
+/// 近期目标（01 `learning_goal`）。
+class LearningGoal {
+  const LearningGoal({
+    required this.id,
+    required this.title,
+    this.description = '',
+    this.status = LearningGoalStatus.active,
+    this.targetDate,
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
+  });
+
+  final String id;
+  final String title;
+  final String description;
+  final LearningGoalStatus status;
+  final String? targetDate;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? deletedAt;
+
+  bool get active => deletedAt == null && status == LearningGoalStatus.active;
+  bool get deleted => deletedAt != null;
+}
+
+/// 知识点标签（01 `knowledge_tag`），采用确定性 UUIDv5 主键防重名碎片。
+class KnowledgeTag {
+  const KnowledgeTag({
+    required this.id,
+    this.goalId,
+    required this.name,
+    required this.normalizedName,
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
+  });
+
+  final String id;
+  final String? goalId;
+  final String name;
+  final String normalizedName;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? deletedAt;
+
+  bool get deleted => deletedAt != null;
+}
+
+/// 题目与知识点多对多关联（01 `question_tag`）。
+class QuestionTag {
+  const QuestionTag({
+    required this.id,
+    required this.questionId,
+    required this.tagId,
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
+  });
+
+  final String id;
+  final String questionId;
+  final String tagId;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? deletedAt;
 }
 
 enum PlanItemStatus implements CodedEnum {
@@ -43,163 +113,177 @@ enum PlanItemStatus implements CodedEnum {
       codedValueOr(PlanItemStatus.values, value, unknown: unknown);
 }
 
-/// 近期目标（01 `learning_goal`）。
-class LearningGoal {
-  const LearningGoal({
-    required this.id,
-    required this.title,
-    this.scopeText,
-    this.dueDate,
-    this.status = LearningGoalStatus.active,
-    this.createdAt,
-    this.updatedAt,
-  });
-
-  final String id;
-  final String title;
-  final String? scopeText;
-  final String? dueDate;
-
-  final LearningGoalStatus status;
-  final DateTime? createdAt;
-  final DateTime? updatedAt;
-
-  bool get active => status == LearningGoalStatus.active;
-}
-
-/// 学习事项的来源（01 `plan_item.source`）：用户自己建还是搭子建议。
-enum PlanItemSource implements CodedEnum {
-  user('user', '你'),
-  ai('ai', '搭子'),
-  unknown('', '来源未知');
-
-  const PlanItemSource(this.value, this.label);
-
-  @override
-  final String value;
-
-  @override
-  final String label;
-
-  static PlanItemSource fromValue(String? value) =>
-      codedValueOr(PlanItemSource.values, value, unknown: unknown);
-}
-
-/// 有材料、动作与结束条件的一次学习活动（01 `plan_item`）。
-///
-/// 系统学习的步骤也是学习事项：`studyPlanId` 非空时，`seq` 是它在计划中的
-/// 顺序，`pageFrom`、`pageTo` 是这一步覆盖的材料页码，`note` 是补充说明。
-/// 排程、学习场次与完成状态因此只有一套。
+/// 轻量待办与复习行动事项（01 `plan_item`）。
 class PlanItem {
   const PlanItem({
     required this.id,
-    required this.title,
     this.goalId,
     this.conversationId,
-    this.studyPlanId,
-    this.seq,
-    this.note,
-    this.pageFrom,
-    this.pageTo,
-    this.materialIsDocx = false,
-    this.dueAt,
-    this.estMinutes,
-    this.priority = 0,
+    this.questionId,
+    this.materialId,
+    this.pageNo,
+    required this.title,
+    this.note = '',
     this.status = PlanItemStatus.todo,
-    this.source = PlanItemSource.user,
+    this.priority = 0,
+    this.estimatedMinutes,
+    this.dueAt,
     this.completedAt,
     this.createdAt,
     this.updatedAt,
+    this.deletedAt,
   });
 
   final String id;
   final String? goalId;
-
-  /// 由哪条讨论接受而来；为空表示不是从讨论里保存的。
   final String? conversationId;
-
-  /// 所属系统学习计划；为空表示是独立的学习事项。
-  final String? studyPlanId;
-
-  /// 在系统学习计划中的顺序；独立事项为空。
-  final int? seq;
+  final String? questionId;
+  final String? materialId;
+  final int? pageNo;
   final String title;
-
-  /// 一段说明：要做什么、做到什么程度算完成。
-  final String? note;
-  final int? pageFrom;
-  final int? pageTo;
-  final bool materialIsDocx;
-  final DateTime? dueAt;
-  final int? estMinutes;
-
-  /// 0 普通、1 优先、2 最高；安排列表与“接下来”按它排序。
-  final int priority;
-
+  final String note;
   final PlanItemStatus status;
-
-  /// 这条事项由谁建立；读库时认不出的值回落到 [PlanItemSource.unknown]。
-  final PlanItemSource source;
+  final int priority;
+  final int? estimatedMinutes;
+  final DateTime? dueAt;
   final DateTime? completedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final DateTime? deletedAt;
 
-  bool get open => status.open;
+  bool get open => deletedAt == null && status.open;
   bool get done => status == PlanItemStatus.done;
-  bool get isStudyStep => studyPlanId != null;
-  bool get canLinkRecord => open && !isStudyStep && conversationId == null;
-
-  String get pageLabel =>
-      materialPosition(pageFrom, to: pageTo, isDocx: materialIsDocx);
+  bool get deleted => deletedAt != null;
 }
 
-/// 一次学习（01 `study_session`）；同一次学习里的多次尝试共用它。
-class StudySession {
-  const StudySession({
+/// 学习时长记录轨迹（01 `study_log.mode`）。
+enum StudyLogMode implements CodedEnum {
+  active('active', '学习活跃'),
+  focus('focus', '专注计时'),
+  manual('manual', '手动补录'),
+  unknown('', '未知');
+
+  const StudyLogMode(this.value, this.label);
+
+  @override
+  final String value;
+
+  @override
+  final String label;
+
+  static StudyLogMode fromValue(String? value) =>
+      codedValueOr(StudyLogMode.values, value, unknown: unknown);
+}
+
+/// 真实学习投入时长记录（01 `study_log`）。
+class StudyLog {
+  const StudyLog({
     required this.id,
     this.goalId,
-    this.planItemId,
+    this.materialId,
     this.conversationId,
-    this.summary,
-    this.outcome,
+    this.questionId,
+    required this.mode,
     required this.startedAt,
-    this.endedAt,
+    required this.endedAt,
+    required this.durationSeconds,
+    this.note = '',
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
   });
 
   final String id;
   final String? goalId;
-  final String? planItemId;
-
-  /// 这次学习属于哪一条学习记录；链路入口不同也按记录区分场次。
+  final String? materialId;
   final String? conversationId;
-  final String? summary;
-
-  /// 场次结果；未结束时为空。
-  final SessionOutcome? outcome;
+  final String? questionId;
+  final StudyLogMode mode;
   final DateTime startedAt;
-  final DateTime? endedAt;
-
-  bool get open => endedAt == null;
-
-  /// 场次结果的界面说法；没有提交或都没有判断时为空。
-  String? get outcomeLabel => outcome?.label;
+  final DateTime endedAt;
+  final int durationSeconds;
+  final String note;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? deletedAt;
 }
 
-enum SessionOutcome {
-  done('done', '完成'),
-  partial('partial', '部分完成'),
-  notDone('not_done', '没做成');
+enum FocusTimerStatus { idle, running, paused }
 
-  const SessionOutcome(this.value, this.label);
+/// 持久化于 `app_meta['focus_timer_state_json']` 的专注计时器壁钟状态（01 §3.2）。
+class FocusTimerState {
+  const FocusTimerState({
+    this.status = FocusTimerStatus.idle,
+    this.startedAtUtc,
+    this.accumulatedMillis = 0,
+    this.goalId,
+    this.materialId,
+    this.conversationId,
+    this.questionId,
+    this.note = '',
+  });
 
-  final String value;
-  final String label;
+  static const String metaKey = 'focus_timer_state_json';
 
-  /// 未知或空值按没有结果处理，不把坏数据当成完成。
-  static SessionOutcome? fromValue(String? value) {
-    for (final outcome in values) {
-      if (outcome.value == value) return outcome;
+  final FocusTimerStatus status;
+  final DateTime? startedAtUtc;
+  final int accumulatedMillis;
+  final String? goalId;
+  final String? materialId;
+  final String? conversationId;
+  final String? questionId;
+  final String note;
+
+  bool get isRunning => status == FocusTimerStatus.running;
+  bool get isPaused => status == FocusTimerStatus.paused;
+  bool get isActive => status != FocusTimerStatus.idle;
+
+  int elapsedMillisAt(DateTime now) {
+    var total = accumulatedMillis;
+    if (status == FocusTimerStatus.running && startedAtUtc != null) {
+      final delta = now.toUtc().difference(startedAtUtc!).inMilliseconds;
+      if (delta > 0) total += delta;
     }
-    return null;
+    return total < 0 ? 0 : total;
+  }
+
+  Map<String, Object?> toJson() => {
+    'status': status.name,
+    if (startedAtUtc != null) 'started_at_utc': formatDateTime(startedAtUtc!),
+    'accumulated_millis': accumulatedMillis,
+    if (goalId != null) 'goal_id': goalId,
+    if (materialId != null) 'material_id': materialId,
+    if (conversationId != null) 'conversation_id': conversationId,
+    if (questionId != null) 'question_id': questionId,
+    if (note.isNotEmpty) 'note': note,
+  };
+
+  String encode() => jsonEncode(toJson());
+
+  static FocusTimerState decode(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const FocusTimerState();
+    try {
+      final map = jsonDecode(raw);
+      if (map is! Map) return const FocusTimerState();
+      final status = switch (map['status']) {
+        'running' => FocusTimerStatus.running,
+        'paused' => FocusTimerStatus.paused,
+        _ => FocusTimerStatus.idle,
+      };
+      return FocusTimerState(
+        status: status,
+        startedAtUtc: map['started_at_utc'] is String
+            ? optionalDateTime(map['started_at_utc'] as String)
+            : null,
+        accumulatedMillis: (map['accumulated_millis'] as num?)?.toInt() ?? 0,
+        goalId: map['goal_id'] as String?,
+        materialId: map['material_id'] as String?,
+        conversationId: map['conversation_id'] as String?,
+        questionId: map['question_id'] as String?,
+        note: map['note'] as String? ?? '',
+      );
+    } catch (_) {
+      return const FocusTimerState();
+    }
   }
 }

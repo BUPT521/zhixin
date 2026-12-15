@@ -12,9 +12,9 @@ import '../app_scope.dart';
 import '../application/docx_import.dart';
 import '../application/text_import.dart';
 import '../application/user_failure.dart';
-import '../domain/models/material.dart' show isDocxFile;
+import '../domain/models/material.dart' show MaterialSourceKind;
 import '../domain/rules/text.dart';
-import '../plugins/share/share_intake_plugin.dart';
+import '../platform/share_intake_channel.dart';
 import 'capture_entry.dart' show kCaptureLimit;
 import 'docx_review_dialog.dart';
 import 'failure_feedback.dart';
@@ -66,18 +66,6 @@ Future<bool> handleIncomingShare(
 ) async {
   if (payload.isEmpty || !context.mounted) return false;
   final scope = AppScope.of(context);
-  final runtime = scope.services.plugins.runtime;
-  if (!runtime.isEnabled(shareIntakeManifest.id)) {
-    await cleanupSharePayloadFiles(payload);
-    if (!context.mounted) return false;
-    showToast(
-      context,
-      payload.isDrag
-          ? '「分享到知新」插件已停用，可以在“我的 → 插件”中启用后再接收拖拽内容'
-          : '「分享到知新」插件已停用，可以在“我的 → 插件”中启用后再接收系统分享',
-    );
-    return false;
-  }
 
   if (payload.error case final err?) {
     await cleanupSharePayloadFiles(payload);
@@ -159,17 +147,12 @@ Future<bool> _handleDocxShare(
       goals: goals,
     );
     if (selection == null || !context.mounted) return false;
-    if (!scope.services.plugins.runtime.isEnabled(shareIntakeManifest.id)) {
-      showToast(context, '「分享到知新」插件已停用，本次未保存材料');
-      return false;
-    }
-    final materialId = await scope.services.plugins.shareIntake
-        .importDocxAsMaterial(
-          title: selection.title,
-          document: document,
-          goalId: selection.goalId,
-          expectedEpoch: expectedEpoch,
-        );
+    final materialId = await materialService.importDocx(
+      title: selection.title,
+      document: document,
+      goalId: selection.goalId,
+      expectedEpoch: expectedEpoch,
+    );
     if (!context.mounted) return true;
     showToast(context, '已保存为材料');
     await openMaterial(context, materialId);
@@ -352,20 +335,36 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
       _error = null;
     });
     try {
-      final shareIntake = AppScope.of(context).services.plugins.shareIntake;
+      final materialService = AppScope.of(context).library.material;
       final textDoc = widget.textDocument;
+      final isMarkdown =
+          textDoc != null &&
+          (textDoc.fileName.toLowerCase().endsWith('.md') ||
+              textDoc.fileName.toLowerCase().endsWith('.markdown'));
       final id = textDoc != null
-          ? await shareIntake.importPagesAsMaterial(
+          ? await materialService.importMaterial(
               title: title,
               pages: textDoc.pages,
+              kind: isMarkdown
+                  ? MaterialSourceKind.markdown
+                  : MaterialSourceKind.text,
               sourceRef: textDoc.fileName,
               goalId: _goal.goalId,
               expectedEpoch: widget.expectedEpoch,
             )
-          : await shareIntake.importAsMaterial(
+          : await materialService.importMaterial(
               title: title,
-              content: widget.payload.trimmedText,
+              pages: [
+                (
+                  pageNo: 1,
+                  content: widget.payload.trimmedText,
+                  label: null,
+                  imageHash: null,
+                ),
+              ],
+              kind: MaterialSourceKind.text,
               sourceRef: widget.payload.isDrag ? '分屏拖拽' : '系统分享',
+              goalId: _goal.goalId,
               expectedEpoch: widget.expectedEpoch,
             );
       if (!mounted) return;

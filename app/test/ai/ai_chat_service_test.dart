@@ -14,6 +14,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/score.dart';
 
 /// 测试用的假地址：请求打到这个地址，客户端只用配置里的完整接口地址。
@@ -400,7 +401,10 @@ void main() {
                   {'title': '编号冲突的建议'},
                 ],
               }),
-              _callItem('denied', proposeStudyStepsTool, {'steps': []}),
+              _callItem('denied', gradeAttemptTool, {
+                'model_result': 'correct',
+                'model_basis': '依据',
+              }),
               _callItem('', readMaterialPageTool, {
                 'material_id': 'mat-2',
                 'page_no': 7,
@@ -527,13 +531,13 @@ void main() {
               for (var index = 0; index < 9; index++)
                 _callItem('proposal_$index', proposeNextStepsTool, {
                   'steps': [
-                    {'title': '核对定义', 'action': '读原文'},
+                    {'title': '核对定义', 'note': '读原文'},
                   ],
                 }),
             if (step == 1)
               _callItem('another_proposal', proposeNextStepsTool, {
                 'steps': [
-                  {'title': '核对定义', 'action': '检验公式'},
+                  {'title': '核对定义', 'note': '检验公式'},
                 ],
               }),
             _callItem('read_$step', readMaterialPageTool, {
@@ -564,73 +568,27 @@ void main() {
     );
     expect(requests, 7);
     expect(reply.text, '已根据材料回答。');
-    expect(reply.nextSteps.map((step) => step.action), ['读原文', '检验公式']);
+    expect(reply.nextSteps.map((step) => step.note), ['读原文', '检验公式']);
   });
 
-  test('学习步骤参数错误时可根据工具结果修正，成功后不再请求正文', () async {
+  test('批改工具参数错误时可修正后再成功提交', () async {
     var requests = 0;
     final service = await serviceWith(
       MockClient((request) async {
         requests++;
         final body =
             jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, Object?>;
-        expect(body['tool_choice'], {
-          'type': 'function',
-          'name': proposeStudyStepsTool,
-        });
         if (requests == 2) {
           final error = resultOf(outputsIn(body).last);
           expect(error['code'], 'invalid_args');
-          expect(error['error'], contains('steps'));
         }
         return _chatReply(
+          text: requests == 1 ? '' : '结论：基本正确，步骤二可更严谨。',
           calls: [
-            _callItem('plan_$requests', proposeStudyStepsTool, {
-              'steps': [
-                if (requests == 2)
-                  {'title': '读定义', 'page_from': 7, 'page_to': 7},
-              ],
-            }),
-          ],
-        );
-      }),
-    );
-    final reply = await service.ask(
-      context: BuddyContext(now: DateTime(2026, 11, 7), mode: BuddyMode.plan),
-      history: const [],
-      text: '生成步骤',
-    );
-    expect(reply.text, isEmpty);
-    expect(reply.studySteps.single.title, '读定义');
-    expect(requests, 2);
-  });
-
-  test('学习步骤遗漏已选页面时回传页码并接受完整修正', () async {
-    var requests = 0;
-    final service = await serviceWith(
-      MockClient((request) async {
-        final body = jsonDecode(utf8.decode(request.bodyBytes)) as Map;
-        if (++requests == 2) {
-          final output = outputsIn(body.cast<String, Object?>()).last;
-          expect(output['call_id'], 'plan_1');
-          final error = resultOf(output);
-          expect(error['code'], 'invalid_study_plan');
-          expect(
-            error['error'],
-            '学习步骤没有覆盖第 8–9 页；本次范围共 3 页，最多 3 步，'
-            '每一页只出现一次并连续覆盖，请重新提交完整方案',
-          );
-        }
-        return _chatReply(
-          calls: [
-            _callItem('plan_$requests', proposeStudyStepsTool, {
-              'steps': [
-                {
-                  'title': requests == 1 ? '漏页的方案' : '完整方案',
-                  'page_from': 7,
-                  'page_to': requests == 1 ? 7 : 9,
-                },
-              ],
+            _callItem('grade_$requests', gradeAttemptTool, {
+              if (requests == 2) 'model_result': 'partial',
+              'model_basis': '第二步漏掉边界检查',
+              'suggested_mastery': 'basic',
             }),
           ],
         );
@@ -639,23 +597,14 @@ void main() {
     final reply = await service.ask(
       context: BuddyContext(
         now: DateTime(2026, 11, 7),
-        mode: BuddyMode.plan,
-        outlinePages: [
-          for (final page in [7, 8, 9])
-            MaterialPage(
-              id: 'page-$page',
-              materialId: 'mat-2',
-              pageNo: page,
-              content: '讲义',
-            ),
-        ],
+        mode: BuddyMode.grade,
+        attempt: const Attempt(id: 'a-1', questionId: 'q-1', answerText: '1'),
       ),
       history: const [],
-      text: '生成步骤',
+      text: '帮我批改这次作答',
     );
+    expect(reply.gradeResult?.suggestedMastery?.value, 'basic');
     expect(requests, 2);
-    expect(reply.studySteps.single.title, '完整方案');
-    expect(reply.studySteps.single.pageTo, 9);
   });
 
   test('按整份请求限制材料结果，并保留配对记录供最终回答', () async {
@@ -1480,7 +1429,7 @@ void main() {
     final reply = await service.ask(
       context: BuddyContext(
         now: DateTime(2026, 11, 7, 20),
-        sessionId: 'discussion-7',
+        conversationId: 'discussion-7',
         evidence: [
           EvidenceHit(
             kind: EvidenceKind.materialPage,

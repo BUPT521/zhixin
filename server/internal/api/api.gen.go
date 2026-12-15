@@ -109,78 +109,6 @@ func (e AdminRouteState) Valid() bool {
 	}
 }
 
-// Defines values for ChangeOp.
-const (
-	Delete ChangeOp = "delete"
-	Insert ChangeOp = "insert"
-	Update ChangeOp = "update"
-)
-
-// Valid indicates whether the value is a known member of the ChangeOp enum.
-func (e ChangeOp) Valid() bool {
-	switch e {
-	case Delete:
-		return true
-	case Insert:
-		return true
-	case Update:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for CommitActor.
-const (
-	Ai     CommitActor = "ai"
-	System CommitActor = "system"
-	User   CommitActor = "user"
-)
-
-// Valid indicates whether the value is a known member of the CommitActor enum.
-func (e CommitActor) Valid() bool {
-	switch e {
-	case Ai:
-		return true
-	case System:
-		return true
-	case User:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for CommitKind.
-const (
-	Baseline    CommitKind = "baseline"
-	Import      CommitKind = "import"
-	Maintenance CommitKind = "maintenance"
-	Restore     CommitKind = "restore"
-	Undo        CommitKind = "undo"
-	Write       CommitKind = "write"
-)
-
-// Valid indicates whether the value is a known member of the CommitKind enum.
-func (e CommitKind) Valid() bool {
-	switch e {
-	case Baseline:
-		return true
-	case Import:
-		return true
-	case Maintenance:
-		return true
-	case Restore:
-		return true
-	case Undo:
-		return true
-	case Write:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for HealthStatus.
 const (
 	HealthStatusOk HealthStatus = "ok"
@@ -240,7 +168,6 @@ const (
 	ProblemCodeConflict              ProblemCode = "conflict"
 	ProblemCodeContactUnverified     ProblemCode = "contact_unverified"
 	ProblemCodeEmailDomainNotAllowed ProblemCode = "email_domain_not_allowed"
-	ProblemCodeHistoryCompacted      ProblemCode = "history_compacted"
 	ProblemCodeIdentifierTaken       ProblemCode = "identifier_taken"
 	ProblemCodeInternal              ProblemCode = "internal"
 	ProblemCodeInvalidCode           ProblemCode = "invalid_code"
@@ -267,8 +194,6 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeContactUnverified:
 		return true
 	case ProblemCodeEmailDomainNotAllowed:
-		return true
-	case ProblemCodeHistoryCompacted:
 		return true
 	case ProblemCodeIdentifierTaken:
 		return true
@@ -394,6 +319,54 @@ func (e ReadyStatus) Valid() bool {
 	}
 }
 
+// Defines values for SyncTable.
+const (
+	Attempt      SyncTable = "attempt"
+	Conversation SyncTable = "conversation"
+	KnowledgeTag SyncTable = "knowledge_tag"
+	LearningGoal SyncTable = "learning_goal"
+	Material     SyncTable = "material"
+	MaterialPage SyncTable = "material_page"
+	Memory       SyncTable = "memory"
+	Message      SyncTable = "message"
+	PlanItem     SyncTable = "plan_item"
+	Question     SyncTable = "question"
+	QuestionTag  SyncTable = "question_tag"
+	StudyLog     SyncTable = "study_log"
+)
+
+// Valid indicates whether the value is a known member of the SyncTable enum.
+func (e SyncTable) Valid() bool {
+	switch e {
+	case Attempt:
+		return true
+	case Conversation:
+		return true
+	case KnowledgeTag:
+		return true
+	case LearningGoal:
+		return true
+	case Material:
+		return true
+	case MaterialPage:
+		return true
+	case Memory:
+		return true
+	case Message:
+		return true
+	case PlanItem:
+		return true
+	case Question:
+		return true
+	case QuestionTag:
+		return true
+	case StudyLog:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TokensTokenType.
 const (
 	Bearer TokensTokenType = "Bearer"
@@ -507,6 +480,9 @@ type AdminAccountUsage struct {
 
 	// EmbeddingMicroYuan 嵌入当天已结算的成本微元
 	EmbeddingMicroYuan int64 `json:"embedding_micro_yuan"`
+
+	// PdfMicroYuan 云端 PDF 解析当天已结算的成本微元
+	PdfMicroYuan int64 `json:"pdf_micro_yuan"`
 }
 
 // AdminFeedback 后台列表里的一条反馈；诊断摘要不在列表里返回
@@ -888,6 +864,17 @@ type AdminRouteInput struct {
 	Weight        *int   `json:"weight,omitempty"`
 }
 
+// AdminSettings defines model for AdminSettings.
+type AdminSettings struct {
+	// RegisterEmailDomains 允许注册的邮箱域名清单，空数组表示不限制后缀
+	RegisterEmailDomains []string `json:"register_email_domains"`
+}
+
+// AdminSettingsInput defines model for AdminSettingsInput.
+type AdminSettingsInput struct {
+	RegisterEmailDomains []string `json:"register_email_domains"`
+}
+
 // AdminUsageCache defines model for AdminUsageCache.
 type AdminUsageCache struct {
 	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
@@ -1060,73 +1047,6 @@ type BlobExistsResult struct {
 	Existing []string `json:"existing"`
 }
 
-// Change 对应客户端 revision_change 的一行（docs/01 第 7 章）
-type Change struct {
-	// After insert 与 update 必填
-	After *json.RawMessage `json:"after,omitempty"`
-
-	// Before update 与 delete 必填
-	Before *json.RawMessage `json:"before,omitempty"`
-	Op     ChangeOp         `json:"op"`
-	RowKey string           `json:"row_key"`
-	Table  string           `json:"table"`
-}
-
-// ChangeOp defines model for Change.Op.
-type ChangeOp string
-
-// Commit defines model for Commit.
-type Commit struct {
-	Action  string      `json:"action"`
-	Actor   CommitActor `json:"actor"`
-	Changes []Change    `json:"changes"`
-
-	// CreatedAt 客户端时间，YYYY-MM-DD HH:MM:SS
-	CreatedAt string `json:"created_at"`
-	DeviceId  string `json:"device_id"`
-
-	// Kind 这条提交做了什么，取值与客户端的 revisionKinds 一致；来源只看 device_id
-	// 一类字段，不设 remote 取值（审查 S23、V18）。推送时必须给出，缺字段或
-	// 未知取值返回 400 `invalid_request`。
-	Kind          CommitKind `json:"kind"`
-	ReceivedAt    *time.Time `json:"received_at,omitempty"`
-	SchemaVersion int        `json:"schema_version"`
-	Seq           *int64     `json:"seq,omitempty"`
-
-	// StateDigest 客户端按改进方案 3.5 算出的整库摘要（SHA-256 多重集哈希的十六进制）；
-	// 只有推送完成、本机没有待推送提交时最后一条提交才带这个字段。
-	StateDigest *string `json:"state_digest,omitempty"`
-
-	// TableDigests 按表拆开的同一份摘要，表名到 64 位十六进制值的映射，各值之和等于这条提交的
-	// state_digest。服务端原样保存与回传，不解析；没有带的提交在响应里不出现这个键
-	// （ADR-0054）。
-	TableDigests *map[string]string `json:"table_digests,omitempty"`
-
-	// Uid 客户端在用户动作发生时生成的提交身份，同一动作重试时沿用；服务端按它永久去重
-	Uid string `json:"uid"`
-}
-
-// CommitActor defines model for Commit.Actor.
-type CommitActor string
-
-// CommitKind 这条提交做了什么，取值与客户端的 revisionKinds 一致；来源只看 device_id
-// 一类字段，不设 remote 取值（审查 S23、V18）。推送时必须给出，缺字段或
-// 未知取值返回 400 `invalid_request`。
-type CommitKind string
-
-// CommitPage defines model for CommitPage.
-type CommitPage struct {
-	Commits []Commit `json:"commits"`
-
-	// EarliestSeq 保留下界，第一条仍然可以拉取的序号；没有删除过提交时为 1
-	EarliestSeq int64 `json:"earliest_seq"`
-	HasMore     bool  `json:"has_more"`
-	Head        int64 `json:"head"`
-
-	// Snapshot 当前快照指针，没有登记时省略
-	Snapshot *SyncSnapshot `json:"snapshot,omitempty"`
-}
-
 // Credentials defines model for Credentials.
 type Credentials struct {
 	DeviceName *string `json:"device_name,omitempty"`
@@ -1254,7 +1174,7 @@ type Identity struct {
 // IdentityKind 登录方式的种类；表结构的 check 约束与这里一致
 type IdentityKind string
 
-// LLMQuota 账号当天的模型额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
+// LLMQuota 账号当天的模型与在线解析额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
 type LLMQuota struct {
 	// ChargedPoints 当天已经核销成功的积分；没有开通收款时为 null。开通收款之后即使余额副本
 	// 还没有建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
@@ -1267,15 +1187,18 @@ type LLMQuota struct {
 	// EmbeddingUsedPoints 嵌入当天已结算用量折成的积分，保留一位小数
 	EmbeddingUsedPoints float64 `json:"embedding_used_points"`
 
-	// FreePoints 聊天和嵌入共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
+	// FreePoints 聊天、嵌入和云端 PDF 解析共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
 	FreePoints int64 `json:"free_points"`
+
+	// PdfUsedPoints 云端 PDF 解析当天已结算用量折成的积分，保留一位小数
+	PdfUsedPoints float64 `json:"pdf_used_points"`
 
 	// RemainingPoints 余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
 	// 预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
 	// 或还没有余额副本时为 null，见 ADR-0073。
 	RemainingPoints *int64 `json:"remaining_points,omitempty"`
 
-	// UsedPoints 聊天和嵌入当天已结算用量的合计折成积分，向上取整；不含在途预留
+	// UsedPoints 聊天、嵌入和云端 PDF 解析当天已结算用量的合计折成积分，向上取整；不含在途预留
 	UsedPoints int64 `json:"used_points"`
 }
 
@@ -1321,6 +1244,39 @@ type ModelList struct {
 	Object string `json:"object"`
 }
 
+// PdfParsePage defines model for PdfParsePage.
+type PdfParsePage struct {
+	Content string `json:"content"`
+
+	// ImageHash 可选复杂公式或扫描页图像内容哈希；只回传该账号已保存、可通过 GET /v1/blobs/{sha256} 下载的页图
+	ImageHash *string `json:"image_hash,omitempty"`
+
+	// Label 可选页标签或章节标题
+	Label  *string `json:"label,omitempty"`
+	PageNo int     `json:"page_no"`
+}
+
+// PdfParseRequest defines model for PdfParseRequest.
+type PdfParseRequest struct {
+	// EstimatedPages 可选估算页数，用于预留积分上限校验
+	EstimatedPages *int `json:"estimated_pages,omitempty"`
+
+	// Sha256 已上传至 `/v1/blobs/{sha256}` 的 PDF 文件 SHA-256
+	Sha256 string `json:"sha256"`
+
+	// Title 可选默认材料标题
+	Title *string `json:"title,omitempty"`
+}
+
+// PdfParseResult defines model for PdfParseResult.
+type PdfParseResult struct {
+	CostPoints  float64        `json:"cost_points"`
+	OutlineJson string         `json:"outline_json"`
+	PageCount   int            `json:"page_count"`
+	Pages       []PdfParsePage `json:"pages"`
+	Title       string         `json:"title"`
+}
+
 // Problem defines model for Problem.
 type Problem struct {
 	Code ProblemCode `json:"code"`
@@ -1338,15 +1294,6 @@ type Problem struct {
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
-
-// PushResult defines model for PushResult.
-type PushResult struct {
-	Head int64 `json:"head"`
-
-	// Seqs 与请求里的 commits 按条数与顺序一一对应；新提交是服务端分配的序号，被当作
-	// 重复跳过的提交回它在服务端记下的原序号（ADR-0054）。
-	Seqs []int64 `json:"seqs"`
-}
 
 // QuotaBalance defines model for QuotaBalance.
 type QuotaBalance struct {
@@ -1413,14 +1360,14 @@ type QuotaPurchaseProductQuotaUnit string
 
 // Ready defines model for Ready.
 type Ready struct {
-	// BackupSchemaVersion 服务端当前接受的整库备份客户端库版本（ADR-0102）
+	// BackupSchemaVersion 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125）
 	//
-	// Examples: 35
+	// Examples: 37
 	BackupSchemaVersion *int `json:"backup_schema_version,omitempty"`
 
-	// SchemaVersion 服务端当前接受的同步协议版本（ADR-0102）
+	// SchemaVersion 服务端当前接受的同步协议版本（ADR-0102、ADR-0125）
 	//
-	// Examples: 35
+	// Examples: 2
 	SchemaVersion int         `json:"schema_version"`
 	Status        ReadyStatus `json:"status"`
 }
@@ -1476,30 +1423,7 @@ type ReleaseList struct {
 	Releases []Release `json:"releases"`
 }
 
-// SnapshotRegistration 登记一份快照（ADR-0043）
-type SnapshotRegistration struct {
-	// AssetHashes 可选；随快照一并上报的当前仍在引用的附件哈希并集（Z11）
-	AssetHashes *[]string `json:"asset_hashes,omitempty"`
-
-	// Digest 客户端按改进方案 3.5 算出的整库摘要
-	Digest string `json:"digest"`
-
-	// Seq 快照覆盖到的服务端序列位置；不能超过当前 head
-	Seq int64 `json:"seq"`
-
-	// Sha256 已经上传到这个账号的快照附件哈希
-	Sha256 string `json:"sha256"`
-}
-
-// SyncAssetsManifest 客户端上报的当前仍被引用的附件哈希清单（Z11）
-type SyncAssetsManifest struct {
-	Hashes []string `json:"hashes"`
-
-	// Seq 上报时客户端已同步到的服务端序列位置；须等于当前 head
-	Seq int64 `json:"seq"`
-}
-
-// SyncDevice 账号设备名册里的一台设备（ADR-0048、ADR-0054）
+// SyncDevice 账号设备名册里的一台设备（ADR-0048）
 type SyncDevice struct {
 	// Alias 用户设置的别名，空串表示未命名
 	Alias    string `json:"alias"`
@@ -1508,10 +1432,7 @@ type SyncDevice struct {
 	// LastSeen 最近一次同步请求的服务端时间
 	LastSeen time.Time `json:"last_seen"`
 
-	// SnapshotCapable 这一台设备是否声明了 snapshot 能力；现在是唯一的一种能力，请求头含 snapshot 时置为 true
-	SnapshotCapable bool `json:"snapshot_capable"`
-
-	// SyncedSeq 这台设备已经应用到的服务端序号，不超过当前 head；常规压缩不越过活跃窗口内设备的最小值
+	// SyncedSeq 这台设备已经应用到的服务端游标序号，不超过当前 head
 	SyncedSeq int64 `json:"synced_seq"`
 }
 
@@ -1527,78 +1448,91 @@ type SyncDeviceRename struct {
 	DeviceId string `json:"device_id"`
 }
 
-// SyncHead defines model for SyncHead.
-type SyncHead struct {
-	// Compact 服务端有没有打开快照压缩（`ZHIXIN_SYNC_COMPACT`）；为假时客户端不上传整库快照，服务端登记只写指针
-	Compact bool `json:"compact"`
+// SyncPullPage defines model for SyncPullPage.
+type SyncPullPage struct {
+	Generation int64 `json:"generation"`
+	HasMore    bool  `json:"has_more"`
+	Head       int64 `json:"head"`
 
-	// EarliestSeq 保留下界，第一条仍然可以拉取的序号；没有删除过提交时为 1
-	EarliestSeq int64 `json:"earliest_seq"`
-
-	// Generation 云端提交序列的重置代次；每次清空重建加一（ADR-0102）
-	Generation *int64 `json:"generation,omitempty"`
-	Head       int64  `json:"head"`
-
-	// LogSchemaVersion 云端当前提交序列使用的同步协议版本；序列为空时为 0（ADR-0102）
-	LogSchemaVersion *int `json:"log_schema_version,omitempty"`
-	SchemaVersion    int  `json:"schema_version"`
-
-	// Snapshot 当前快照指针，没有登记时省略
-	Snapshot *SyncSnapshot `json:"snapshot,omitempty"`
+	// ResetRequired 为真表示服务端经历重基线且客户端世代落后，须先清理重对齐
+	ResetRequired bool      `json:"reset_required"`
+	Rows          []SyncRow `json:"rows"`
 }
 
-// SyncRef 账号级命名版本的一行（ADR-0054）
-type SyncRef struct {
-	// CommitUid 这个名字指向的提交身份；服务端不核对它是否存在
-	CommitUid string `json:"commit_uid"`
+// SyncPushRequest defines model for SyncPushRequest.
+type SyncPushRequest struct {
+	Generation int64          `json:"generation"`
+	Rows       []SyncRowInput `json:"rows"`
+}
 
-	// DeletedAt 删除时间；非空表示这个名字是墓碑，没有这个键表示名字仍然有效
-	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+// SyncPushResult defines model for SyncPushResult.
+type SyncPushResult struct {
+	Generation int64               `json:"generation"`
+	Head       int64               `json:"head"`
+	Results    []SyncRowPushResult `json:"results"`
+}
 
-	// Name NFC 规范化之后的名字，最长 30 个字符
-	Name string `json:"name"`
+// SyncRebaselineRequest defines model for SyncRebaselineRequest.
+type SyncRebaselineRequest struct {
+	Rows []SyncRowInput `json:"rows"`
+}
 
-	// Note 用户写的备注，服务端原样保存
-	Note      string    `json:"note"`
+// SyncRebaselineResult defines model for SyncRebaselineResult.
+type SyncRebaselineResult struct {
+	Generation int64 `json:"generation"`
+	Head       int64 `json:"head"`
+}
+
+// SyncRow 服务端存储与下发的 Sync v2 行记录
+type SyncRow struct {
+	DeletedAt *time.Time       `json:"deleted_at,omitempty"`
+	Payload   *json.RawMessage `json:"payload,omitempty"`
+	RowId     string           `json:"row_id"`
+	ServerSeq int64            `json:"server_seq"`
+
+	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	TableName SyncTable `json:"table_name"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// SyncRefList defines model for SyncRefList.
-type SyncRefList struct {
-	Refs []SyncRef `json:"refs"`
+// SyncRowInput 客户端推送或重基线提交的一条业务行或永久轻量墓碑
+type SyncRowInput struct {
+	// DeletedAt 非空表示为软删除墓碑
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+
+	// Payload 业务行完整 JSON 对象；软删除墓碑省略或置 null
+	Payload *json.RawMessage `json:"payload,omitempty"`
+	RowId   string           `json:"row_id"`
+
+	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	TableName SyncTable `json:"table_name"`
+
+	// UpdatedAt UTC 毫秒 ISO-8601
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// SyncRefWrite 写入或删除一个命名版本，两种形状二选一（ADR-0054）
-type SyncRefWrite struct {
-	// CommitUid 写入时必填，删除时忽略
-	CommitUid *string `json:"commit_uid,omitempty"`
+// SyncRowPushResult defines model for SyncRowPushResult.
+type SyncRowPushResult struct {
+	// Applied 为真表示本次写入胜出并分配新游标，为假表示服务端已有更新时间戳
+	Applied   bool   `json:"applied"`
+	RowId     string `json:"row_id"`
+	ServerSeq int64  `json:"server_seq"`
 
-	// Delete 为真表示删除这个名字，此时不需要 commit_uid
-	Delete *bool `json:"delete,omitempty"`
-
-	// Name 名字，服务端按 NFC 规范化之后计长度，最长 30 个字符
-	Name string `json:"name"`
-
-	// Note 写入时的备注，删除时忽略
-	Note *string `json:"note,omitempty"`
-
-	// SourceUpdatedAt 本机编辑时间，写入与删除都可以带；服务端用它与墓碑记录的时间比较，早于墓碑的写入不复活，晚到的旧删除不覆盖较新的名字
-	SourceUpdatedAt *time.Time `json:"source_updated_at,omitempty"`
+	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	TableName SyncTable `json:"table_name"`
 }
 
-// SyncSnapshot 账号当前快照的指针（ADR-0043）
-type SyncSnapshot struct {
-	CreatedAt time.Time `json:"created_at"`
-
-	// Digest 客户端按改进方案 3.5 算出的整库摘要，服务端原样保存
-	Digest string `json:"digest"`
-
-	// Seq 快照覆盖到的服务端序列位置；从它继续增量拉取
-	Seq int64 `json:"seq"`
-
-	// Sha256 快照附件的哈希，按它走 GET /v1/blobs/{sha256} 下载
-	Sha256 string `json:"sha256"`
+// SyncState defines model for SyncState.
+type SyncState struct {
+	Generation          int64      `json:"generation"`
+	Head                int64      `json:"head"`
+	SchemaVersion       int        `json:"schema_version"`
+	SyncProtocolVersion int        `json:"sync_protocol_version"`
+	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
+
+// SyncTable 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+type SyncTable string
 
 // TelemetryPing defines model for TelemetryPing.
 type TelemetryPing struct {
@@ -1815,72 +1749,38 @@ type PostV1MeModelQuotaPurchasesJSONBody struct {
 	SkuId *string `json:"sku_id,omitempty"`
 }
 
-// PutV1SyncAssetsParams defines parameters for PutV1SyncAssets.
-type PutV1SyncAssetsParams struct {
-	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-	XDeviceId *string `json:"X-Device-Id,omitempty"`
-
-	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
-}
-
-// DeleteV1SyncCommitsJSONBody defines body for DeleteV1SyncCommits for application/json ContentType.
-type DeleteV1SyncCommitsJSONBody struct {
-	Password string `json:"password"`
-}
-
-// GetV1SyncCommitsParams defines parameters for GetV1SyncCommits.
-type GetV1SyncCommitsParams struct {
-	After *int64 `form:"after,omitempty" json:"after,omitempty"`
-	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
-
-	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-	XDeviceId *string `json:"X-Device-Id,omitempty"`
-
-	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
-}
-
-// PostV1SyncCommitsJSONBody defines body for PostV1SyncCommits for application/json ContentType.
-type PostV1SyncCommitsJSONBody struct {
-	BaseSeq int64    `json:"base_seq"`
-	Commits []Commit `json:"commits"`
-}
-
-// PostV1SyncCommitsParams defines parameters for PostV1SyncCommits.
-type PostV1SyncCommitsParams struct {
-	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-	XDeviceId *string `json:"X-Device-Id,omitempty"`
-
-	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
-}
-
 // GetV1SyncDevicesParams defines parameters for GetV1SyncDevices.
 type GetV1SyncDevicesParams struct {
-	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
-
-	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
 }
 
-// GetV1SyncHeadParams defines parameters for GetV1SyncHead.
-type GetV1SyncHeadParams struct {
-	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-	XDeviceId *string `json:"X-Device-Id,omitempty"`
+// GetV2SyncPullParams defines parameters for GetV2SyncPull.
+type GetV2SyncPullParams struct {
+	AfterSeq   *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
+	Generation *int64 `form:"generation,omitempty" json:"generation,omitempty"`
+	Limit      *int   `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
+	// XDeviceId 设备标识，不超过 64 字符
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
 }
 
-// PutV1SyncSnapshotParams defines parameters for PutV1SyncSnapshot.
-type PutV1SyncSnapshotParams struct {
-	// XDeviceId 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+// PostV2SyncPushParams defines parameters for PostV2SyncPush.
+type PostV2SyncPushParams struct {
+	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
+}
 
-	// XSyncCapabilities 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-	XSyncCapabilities *string `json:"X-Sync-Capabilities,omitempty"`
+// PostV2SyncRebaselineParams defines parameters for PostV2SyncRebaseline.
+type PostV2SyncRebaselineParams struct {
+	// XDeviceId 设备标识，不超过 64 字符
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
+}
+
+// GetV2SyncStateParams defines parameters for GetV2SyncState.
+type GetV2SyncStateParams struct {
+	// XDeviceId 设备标识，不超过 64 字符
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
 }
 
 // DeleteAdminV1AccountsIdJSONRequestBody defines body for DeleteAdminV1AccountsId for application/json ContentType.
@@ -1900,6 +1800,9 @@ type PostAdminV1ProvidersJSONRequestBody = AdminProviderInput
 
 // PutAdminV1ProvidersIdJSONRequestBody defines body for PutAdminV1ProvidersId for application/json ContentType.
 type PutAdminV1ProvidersIdJSONRequestBody = AdminProviderInput
+
+// PutAdminV1SettingsJSONRequestBody defines body for PutAdminV1Settings for application/json ContentType.
+type PutAdminV1SettingsJSONRequestBody = AdminSettingsInput
 
 // PostV1AuthLoginJSONRequestBody defines body for PostV1AuthLogin for application/json ContentType.
 type PostV1AuthLoginJSONRequestBody = Credentials
@@ -1946,6 +1849,9 @@ type PostV1LlmEmbeddingsLookupJSONRequestBody = EmbeddingLookupRequest
 // PostV1LlmResponsesJSONRequestBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONRequestBody PostV1LlmResponsesJSONBody
 
+// PostV1MaterialsPdfParseJSONRequestBody defines body for PostV1MaterialsPdfParse for application/json ContentType.
+type PostV1MaterialsPdfParseJSONRequestBody = PdfParseRequest
+
 // DeleteV1MeJSONRequestBody defines body for DeleteV1Me for application/json ContentType.
 type DeleteV1MeJSONRequestBody DeleteV1MeJSONBody
 
@@ -1958,26 +1864,17 @@ type PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody PostV1MeIdentitiesId
 // PostV1MeModelQuotaPurchasesJSONRequestBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONRequestBody PostV1MeModelQuotaPurchasesJSONBody
 
-// PutV1SyncAssetsJSONRequestBody defines body for PutV1SyncAssets for application/json ContentType.
-type PutV1SyncAssetsJSONRequestBody = SyncAssetsManifest
-
-// DeleteV1SyncCommitsJSONRequestBody defines body for DeleteV1SyncCommits for application/json ContentType.
-type DeleteV1SyncCommitsJSONRequestBody DeleteV1SyncCommitsJSONBody
-
-// PostV1SyncCommitsJSONRequestBody defines body for PostV1SyncCommits for application/json ContentType.
-type PostV1SyncCommitsJSONRequestBody PostV1SyncCommitsJSONBody
-
 // PutV1SyncDevicesJSONRequestBody defines body for PutV1SyncDevices for application/json ContentType.
 type PutV1SyncDevicesJSONRequestBody = SyncDeviceRename
 
-// PutV1SyncRefsJSONRequestBody defines body for PutV1SyncRefs for application/json ContentType.
-type PutV1SyncRefsJSONRequestBody = SyncRefWrite
-
-// PutV1SyncSnapshotJSONRequestBody defines body for PutV1SyncSnapshot for application/json ContentType.
-type PutV1SyncSnapshotJSONRequestBody = SnapshotRegistration
-
 // PostV1TelemetryActiveJSONRequestBody defines body for PostV1TelemetryActive for application/json ContentType.
 type PostV1TelemetryActiveJSONRequestBody = TelemetryPing
+
+// PostV2SyncPushJSONRequestBody defines body for PostV2SyncPush for application/json ContentType.
+type PostV2SyncPushJSONRequestBody = SyncPushRequest
+
+// PostV2SyncRebaselineJSONRequestBody defines body for PostV2SyncRebaseline for application/json ContentType.
+type PostV2SyncRebaselineJSONRequestBody = SyncRebaselineRequest
 
 // Getter for additional properties for EmbeddingRequest. Returns the specified
 // element and whether it was found
@@ -2247,6 +2144,12 @@ type ServerInterface interface {
 	// GetAdminV1Retention 留存统计的每日活跃与一周、四周留存
 	// (GET /admin/v1/retention)
 	GetAdminV1Retention(w http.ResponseWriter, r *http.Request, params GetAdminV1RetentionParams)
+	// GetAdminV1Settings 读取可动态调整的实例运行配置
+	// (GET /admin/v1/settings)
+	GetAdminV1Settings(w http.ResponseWriter, r *http.Request)
+	// PutAdminV1Settings 更新可动态调整的实例运行配置
+	// (PUT /admin/v1/settings)
+	PutAdminV1Settings(w http.ResponseWriter, r *http.Request)
 	// GetAdminV1Usage 托管模型的每日用量与路由汇总
 	// (GET /admin/v1/usage)
 	GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params GetAdminV1UsageParams)
@@ -2334,6 +2237,9 @@ type ServerInterface interface {
 	// PostV1LlmResponses OpenAI Responses 代理
 	// (POST /v1/llm/responses)
 	PostV1LlmResponses(w http.ResponseWriter, r *http.Request, params PostV1LlmResponsesParams)
+	// PostV1MaterialsPdfParse 云端解析已上传的 PDF 材料并计入共享积分
+	// (POST /v1/materials/pdf/parse)
+	PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request)
 	// DeleteV1Me 删除账号，连同同步序列、附件、备份与用量一并删除
 	// (DELETE /v1/me)
 	DeleteV1Me(w http.ResponseWriter, r *http.Request)
@@ -2367,42 +2273,27 @@ type ServerInterface interface {
 	// GetV1MeModelQuotaPurchasesQuota 查询本账号在即刻收一侧的积分余额
 	// (GET /v1/me/model-quota-purchases/quota)
 	GetV1MeModelQuotaPurchasesQuota(w http.ResponseWriter, r *http.Request)
-	// PutV1SyncAssets 更新账号当前仍在引用的附件哈希集合
-	// (PUT /v1/sync/assets)
-	PutV1SyncAssets(w http.ResponseWriter, r *http.Request, params PutV1SyncAssetsParams)
-	// DeleteV1SyncCommits 清空该账号的提交序列，服务端 head 重置为 0
-	// (DELETE /v1/sync/commits)
-	DeleteV1SyncCommits(w http.ResponseWriter, r *http.Request)
-	// GetV1SyncCommits 拉取 seq 大于 after 的提交
-	// (GET /v1/sync/commits)
-	GetV1SyncCommits(w http.ResponseWriter, r *http.Request, params GetV1SyncCommitsParams)
-	// PostV1SyncCommits 推送本机提交
-	// (POST /v1/sync/commits)
-	PostV1SyncCommits(w http.ResponseWriter, r *http.Request, params PostV1SyncCommitsParams)
 	// GetV1SyncDevices 账号的设备名册
 	// (GET /v1/sync/devices)
 	GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params GetV1SyncDevicesParams)
 	// PutV1SyncDevices 修改一台已知设备的别名
 	// (PUT /v1/sync/devices)
 	PutV1SyncDevices(w http.ResponseWriter, r *http.Request)
-	// GetV1SyncHead 服务端序列的最新位置、保留下界与当前快照
-	// (GET /v1/sync/head)
-	GetV1SyncHead(w http.ResponseWriter, r *http.Request, params GetV1SyncHeadParams)
-	// GetV1SyncRefs 账号的命名版本
-	// (GET /v1/sync/refs)
-	GetV1SyncRefs(w http.ResponseWriter, r *http.Request)
-	// PutV1SyncRefs 写入或删除一个命名版本
-	// (PUT /v1/sync/refs)
-	PutV1SyncRefs(w http.ResponseWriter, r *http.Request)
-	// GetV1SyncSnapshot 当前快照指针
-	// (GET /v1/sync/snapshot)
-	GetV1SyncSnapshot(w http.ResponseWriter, r *http.Request)
-	// PutV1SyncSnapshot 登记当前序列位置上的快照
-	// (PUT /v1/sync/snapshot)
-	PutV1SyncSnapshot(w http.ResponseWriter, r *http.Request, params PutV1SyncSnapshotParams)
 	// PostV1TelemetryActive 匿名上报一次活跃
 	// (POST /v1/telemetry/active)
 	PostV1TelemetryActive(w http.ResponseWriter, r *http.Request)
+	// GetV2SyncPull 按全局单调游标增量拉取最新同步行
+	// (GET /v2/sync/pull)
+	GetV2SyncPull(w http.ResponseWriter, r *http.Request, params GetV2SyncPullParams)
+	// PostV2SyncPush 按表依赖序行级 LWW 推送脏行变更
+	// (POST /v2/sync/push)
+	PostV2SyncPush(w http.ResponseWriter, r *http.Request, params PostV2SyncPushParams)
+	// PostV2SyncRebaseline 整库恢复后以当前全量业务行重建云端基线
+	// (POST /v2/sync/rebaseline)
+	PostV2SyncRebaseline(w http.ResponseWriter, r *http.Request, params PostV2SyncRebaselineParams)
+	// GetV2SyncState 服务端 Sync v2 账号同步状态、游标上限与重基线世代
+	// (GET /v2/sync/state)
+	GetV2SyncState(w http.ResponseWriter, r *http.Request, params GetV2SyncStateParams)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -3025,6 +2916,34 @@ func (siw *ServerInterfaceWrapper) GetAdminV1Retention(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAdminV1Retention(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1Settings operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1Settings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1Settings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAdminV1Settings operation middleware
+func (siw *ServerInterfaceWrapper) PutAdminV1Settings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAdminV1Settings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3711,6 +3630,20 @@ func (siw *ServerInterfaceWrapper) PostV1LlmResponses(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// PostV1MaterialsPdfParse operation middleware
+func (siw *ServerInterfaceWrapper) PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1MaterialsPdfParse(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteV1Me operation middleware
 func (siw *ServerInterfaceWrapper) DeleteV1Me(w http.ResponseWriter, r *http.Request) {
 
@@ -3901,14 +3834,14 @@ func (siw *ServerInterfaceWrapper) GetV1MeModelQuotaPurchasesQuota(w http.Respon
 	handler.ServeHTTP(w, r)
 }
 
-// PutV1SyncAssets operation middleware
-func (siw *ServerInterfaceWrapper) PutV1SyncAssets(w http.ResponseWriter, r *http.Request) {
+// GetV1SyncDevices operation middleware
+func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params PutV1SyncAssetsParams
+	var params GetV1SyncDevicesParams
 
 	headers := r.Header
 
@@ -3931,27 +3864,8 @@ func (siw *ServerInterfaceWrapper) PutV1SyncAssets(w http.ResponseWriter, r *htt
 
 	}
 
-	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
-		var XSyncCapabilities string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
-			return
-		}
-
-		params.XSyncCapabilities = &XSyncCapabilities
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutV1SyncAssets(w, r, params)
+		siw.Handler.GetV1SyncDevices(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3961,11 +3875,11 @@ func (siw *ServerInterfaceWrapper) PutV1SyncAssets(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
-// DeleteV1SyncCommits operation middleware
-func (siw *ServerInterfaceWrapper) DeleteV1SyncCommits(w http.ResponseWriter, r *http.Request) {
+// PutV1SyncDevices operation middleware
+func (siw *ServerInterfaceWrapper) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteV1SyncCommits(w, r)
+		siw.Handler.PutV1SyncDevices(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3975,24 +3889,51 @@ func (siw *ServerInterfaceWrapper) DeleteV1SyncCommits(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
-// GetV1SyncCommits operation middleware
-func (siw *ServerInterfaceWrapper) GetV1SyncCommits(w http.ResponseWriter, r *http.Request) {
+// PostV1TelemetryActive operation middleware
+func (siw *ServerInterfaceWrapper) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1TelemetryActive(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV2SyncPull operation middleware
+func (siw *ServerInterfaceWrapper) GetV2SyncPull(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params GetV1SyncCommitsParams
+	var params GetV2SyncPullParams
 
-	// ------------- Optional query parameter "after" -------------
+	// ------------- Optional query parameter "after_seq" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after_seq", r.URL.Query(), &params.AfterSeq, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after_seq"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after_seq", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "generation" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "generation", r.URL.Query(), &params.Generation, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "generation"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation", Err: err})
 		}
 		return
 	}
@@ -4031,27 +3972,8 @@ func (siw *ServerInterfaceWrapper) GetV1SyncCommits(w http.ResponseWriter, r *ht
 
 	}
 
-	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
-		var XSyncCapabilities string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
-			return
-		}
-
-		params.XSyncCapabilities = &XSyncCapabilities
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1SyncCommits(w, r, params)
+		siw.Handler.GetV2SyncPull(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4061,14 +3983,14 @@ func (siw *ServerInterfaceWrapper) GetV1SyncCommits(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// PostV1SyncCommits operation middleware
-func (siw *ServerInterfaceWrapper) PostV1SyncCommits(w http.ResponseWriter, r *http.Request) {
+// PostV2SyncPush operation middleware
+func (siw *ServerInterfaceWrapper) PostV2SyncPush(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params PostV1SyncCommitsParams
+	var params PostV2SyncPushParams
 
 	headers := r.Header
 
@@ -4091,27 +4013,8 @@ func (siw *ServerInterfaceWrapper) PostV1SyncCommits(w http.ResponseWriter, r *h
 
 	}
 
-	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
-		var XSyncCapabilities string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
-			return
-		}
-
-		params.XSyncCapabilities = &XSyncCapabilities
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1SyncCommits(w, r, params)
+		siw.Handler.PostV2SyncPush(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4121,14 +4024,14 @@ func (siw *ServerInterfaceWrapper) PostV1SyncCommits(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
-// GetV1SyncDevices operation middleware
-func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *http.Request) {
+// PostV2SyncRebaseline operation middleware
+func (siw *ServerInterfaceWrapper) PostV2SyncRebaseline(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params GetV1SyncDevicesParams
+	var params PostV2SyncRebaselineParams
 
 	headers := r.Header
 
@@ -4151,27 +4054,8 @@ func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *ht
 
 	}
 
-	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
-		var XSyncCapabilities string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
-			return
-		}
-
-		params.XSyncCapabilities = &XSyncCapabilities
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1SyncDevices(w, r, params)
+		siw.Handler.PostV2SyncRebaseline(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4181,28 +4065,14 @@ func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// PutV1SyncDevices operation middleware
-func (siw *ServerInterfaceWrapper) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutV1SyncDevices(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetV1SyncHead operation middleware
-func (siw *ServerInterfaceWrapper) GetV1SyncHead(w http.ResponseWriter, r *http.Request) {
+// GetV2SyncState operation middleware
+func (siw *ServerInterfaceWrapper) GetV2SyncState(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params GetV1SyncHeadParams
+	var params GetV2SyncStateParams
 
 	headers := r.Header
 
@@ -4225,143 +4095,8 @@ func (siw *ServerInterfaceWrapper) GetV1SyncHead(w http.ResponseWriter, r *http.
 
 	}
 
-	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
-		var XSyncCapabilities string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
-			return
-		}
-
-		params.XSyncCapabilities = &XSyncCapabilities
-
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1SyncHead(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetV1SyncRefs operation middleware
-func (siw *ServerInterfaceWrapper) GetV1SyncRefs(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1SyncRefs(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PutV1SyncRefs operation middleware
-func (siw *ServerInterfaceWrapper) PutV1SyncRefs(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutV1SyncRefs(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetV1SyncSnapshot operation middleware
-func (siw *ServerInterfaceWrapper) GetV1SyncSnapshot(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1SyncSnapshot(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PutV1SyncSnapshot operation middleware
-func (siw *ServerInterfaceWrapper) PutV1SyncSnapshot(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PutV1SyncSnapshotParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Device-Id" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Device-Id")]; found {
-		var XDeviceId string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Device-Id", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Device-Id", valueList[0], &XDeviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Device-Id", Err: err})
-			return
-		}
-
-		params.XDeviceId = &XDeviceId
-
-	}
-
-	// ------------- Optional header parameter "X-Sync-Capabilities" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Sync-Capabilities")]; found {
-		var XSyncCapabilities string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Sync-Capabilities", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Sync-Capabilities", valueList[0], &XSyncCapabilities, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Sync-Capabilities", Err: err})
-			return
-		}
-
-		params.XSyncCapabilities = &XSyncCapabilities
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutV1SyncSnapshot(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PostV1TelemetryActive operation middleware
-func (siw *ServerInterfaceWrapper) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1TelemetryActive(w, r)
+		siw.Handler.GetV2SyncState(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4511,17 +4246,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/api-keys", wrapper.PostV1MeApiKeys)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/api-keys/{id}", wrapper.DeleteV1MeApiKeysId)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/cloud", wrapper.DeleteV1Cloud)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/head", wrapper.GetV1SyncHead)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/snapshot", wrapper.GetV1SyncSnapshot)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/snapshot", wrapper.PutV1SyncSnapshot)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/assets", wrapper.PutV1SyncAssets)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/sync/state", wrapper.GetV2SyncState)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/push", wrapper.PostV2SyncPush)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/sync/pull", wrapper.GetV2SyncPull)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/rebaseline", wrapper.PostV2SyncRebaseline)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/devices", wrapper.GetV1SyncDevices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/devices", wrapper.PutV1SyncDevices)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/refs", wrapper.GetV1SyncRefs)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/refs", wrapper.PutV1SyncRefs)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sync/commits", wrapper.DeleteV1SyncCommits)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/commits", wrapper.GetV1SyncCommits)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sync/commits", wrapper.PostV1SyncCommits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/exists", wrapper.PostV1BlobsExists)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.GetV1BlobsSha256)
 	m.HandleFunc(http.MethodHead+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.HeadV1BlobsSha256)
@@ -4539,6 +4269,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/responses", wrapper.PostV1LlmResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings", wrapper.PostV1LlmEmbeddings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings/lookup", wrapper.PostV1LlmEmbeddingsLookup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/feedback", wrapper.PostV1Feedback)
@@ -4564,6 +4295,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/models/{name}", wrapper.DeleteAdminV1ModelsName)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/models/{name}", wrapper.PutAdminV1ModelsName)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/models/{name}/test", wrapper.PostAdminV1ModelsNameTest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/settings", wrapper.GetAdminV1Settings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/settings", wrapper.PutAdminV1Settings)
 
 	return m
 }

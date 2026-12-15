@@ -11,6 +11,7 @@ import '../domain/rules/content_identity.dart';
 const docxMimeType =
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const maxDocxBytes = 16 * 1024 * 1024;
+bool isDocxFile(String name) => name.trim().toLowerCase().endsWith('.docx');
 const _maxXmlBytes = 4 * 1024 * 1024;
 const _sectionSize = 1800;
 const _mathNamespaces = {
@@ -226,6 +227,7 @@ List<MaterialPageDraft> _sections(
       pageNo: result.length + 1,
       content: buffer.toString(),
       label: heading,
+      imageHash: null,
     ));
     buffer.clear();
   }

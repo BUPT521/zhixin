@@ -5,9 +5,12 @@ import 'package:zhixin/data/db/drift/queries/evidence_scope.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/data/vector/vector_index.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/score.dart';
@@ -178,6 +181,7 @@ Future<_Fixture> _seedFixture(RawDatabase raw, Random random) async {
   final tasks = TaskRepository(raw);
   final materials = MaterialRepository(raw);
   final conversations = ConversationRepository(raw);
+  final questions = QuestionRepository(raw, tags: KnowledgeTagRepository(raw));
   final attempts = AttemptRepository(raw);
 
   final goals = [
@@ -228,7 +232,6 @@ Future<_Fixture> _seedFixture(RawDatabase raw, Random random) async {
       title: '讨论 $index',
       goalId: goalId,
       materialId: materialId,
-      pageNo: materialId == null ? null : 1 + random.nextInt(2),
     );
     conversationGoals[conversationId] = goalId;
     final messageCount = 1 + random.nextInt(3);
@@ -247,13 +250,17 @@ Future<_Fixture> _seedFixture(RawDatabase raw, Random random) async {
       );
     }
     if (random.nextBool()) {
-      final attempt = await attempts.ensureOpenAttempt(conversationId);
+      final questionId = await questions.create(
+        goalId: goalId,
+        conversationId: conversationId,
+        stem: '题目 $index',
+      );
+      final attempt = await attempts.ensureOpen(questionId);
       final content = '作答 $index';
       await attempts.submit(
         attempt.id,
-        answer: content,
+        answerText: content,
         isCorrect: random.nextBool(),
-        independent: true,
       );
       attemptSeeds.add(
         AttemptSeed(

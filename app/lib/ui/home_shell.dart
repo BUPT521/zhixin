@@ -6,10 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../application/active_report_service.dart';
-import '../application/prefetch_service.dart';
 import '../application/update_check_service.dart';
 import '../platform/share_intake_channel.dart';
-import '../plugins/share/share_intake_plugin.dart';
 import 'copy.dart';
 import 'haptics.dart';
 import 'mine_page.dart';
@@ -65,10 +63,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final BackdropKey _backdropKey = BackdropKey();
   Timer? _preloadTimer;
 
-  /// 二级界面的预读；每次切栏排一次，切走时取消还没到点的那一次。
-  Timer? _secondaryPrefetchTimer;
-  int _secondaryPrefetchSequence = 0;
-
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
   StudySurface? _surface;
@@ -116,7 +110,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _index.addListener(_onIndexChanged);
     _shareChannel.pending.addListener(_onPendingShareChanged);
     _shareChannel.dragActive.addListener(_onDragActiveChanged);
     unawaited(_shareChannel.attach());
@@ -189,14 +182,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _index.removeListener(_onIndexChanged);
     _shareChannel.pending.removeListener(_onPendingShareChanged);
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
     _removeDragOverlay();
     _surface?.dispose();
     _shareChannel.dispose();
     _preloadTimer?.cancel();
-    _secondaryPrefetchTimer?.cancel();
     // 这些 notifier 由各栏共享，页面卸载时还会移除自己的监听，所以不在这里
     // 销毁：跟着 HomeShell 一起被回收即可。
     super.dispose();
@@ -217,8 +208,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (_dragOverlay != null) return;
       final overlay = Overlay.maybeOf(context);
       if (overlay == null) return;
-      final pluginEnabled = AppScope.of(context).services.plugins.runtime
-          .isEnabled(shareIntakeManifest.id);
       final entry = OverlayEntry(
         builder: (overlayContext) {
           final theme = overlayContext.zhixin;
@@ -226,9 +215,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 border: Border.all(
-                  color: pluginEnabled
-                      ? theme.colors.primary.withValues(alpha: 0.45)
-                      : theme.colors.outline,
+                  color: theme.colors.primary.withValues(alpha: 0.45),
                   width: 3,
                 ),
               ),
@@ -248,19 +235,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              pluginEnabled
-                                  ? FLucideIcons.fileUp
-                                  : FLucideIcons.ban,
+                              FLucideIcons.fileUp,
                               size: 18,
-                              color: pluginEnabled
-                                  ? theme.colors.primary
-                                  : theme.colors.onSurfaceVariant,
+                              color: theme.colors.primary,
                             ),
                             SizedBox(width: theme.space.xs),
-                            Text(
-                              pluginEnabled ? '松开以带入或导入知新' : '「分享到知新」插件已停用',
-                              style: theme.text.bodyMedium,
-                            ),
+                            Text('松开以带入或导入知新', style: theme.text.bodyMedium),
                           ],
                         ),
                       ),
@@ -344,9 +324,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  /// 切栏（包括首次切到某一栏）之后预读这一栏的二级界面。
-  void _onIndexChanged() => _scheduleSecondaryPrefetch(_areaOf(_index.value));
-
   /// 首页首读完成（或到 [preloadDelay]）时放行其余三栏预读，只放行一次。
   void _releasePreload() {
     if (!mounted || _preload.value) return;
@@ -354,23 +331,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _preloadTimer = null;
     _preload.value = true;
   }
-
-  /// 预读排在切栏动画之后；连续切栏时只保留最后一次，不为中间一闪而过的栏读数据。
-  void _scheduleSecondaryPrefetch(PrefetchArea area) {
-    final sequence = ++_secondaryPrefetchSequence;
-    _secondaryPrefetchTimer?.cancel();
-    _secondaryPrefetchTimer = Timer(secondaryPrefetchDelay, () {
-      if (!mounted || sequence != _secondaryPrefetchSequence) return;
-      AppScope.of(context).prefetch.enter(area);
-    });
-  }
-
-  static PrefetchArea _areaOf(int index) => switch (index) {
-    0 => PrefetchArea.now,
-    1 => PrefetchArea.records,
-    2 => PrefetchArea.plan,
-    _ => PrefetchArea.mine,
-  };
 
   /// 首次说明与更新检查都放在启动后的空闲时机。
   ///

@@ -21,7 +21,6 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/cloudpurge"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/feedback"
-	"github.com/BUPT521/zhixin/server/internal/feedbackadmin"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
@@ -30,19 +29,17 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/release"
 	"github.com/BUPT521/zhixin/server/internal/retention"
-	"github.com/BUPT521/zhixin/server/internal/retentionadmin"
 	"github.com/BUPT521/zhixin/server/internal/routepolicy"
 	"github.com/BUPT521/zhixin/server/internal/store/pg"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
-// SyncProtocolVersion 是同步提交与拉取接口接受的同步协议版本（ADR-0102）。
-// 只在同步业务表字段或同步载荷格式变化时递增，客户端本地建库/索引改动与服务端内部
-// 迁移都不再联动改它。
-const SyncProtocolVersion = 36
-
-// ClientSchemaVersion 是客户端本地 SQLite 库结构及整库备份接受的版本（ADR-0102）。
-const ClientSchemaVersion = 36
+const (
+	// SyncProtocolVersion 是服务端 Sync v2 同步协议版本（ADR-0125）。
+	SyncProtocolVersion = 2
+	// ClientSchemaVersion 是本版服务端接受与期望的客户端库结构版本（ADR-0102、docs/01）。
+	ClientSchemaVersion = 37
+)
 
 // attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。
 // 这类行只在一次上传中断时留下一两条，六小时一轮足够，也让对象存储指错桶时
@@ -73,6 +70,7 @@ type Stores struct {
 	Cache     llmproxy.EmbeddingCache
 	Feedback  feedback.Repository
 	Retention RetentionStore
+	Settings  admin.SettingStore
 	// Objects 与备份、附件共用同一份对象存储，清除云端数据时按账号前缀兜底
 	// 清理遗留对象。
 	Objects objectstore.Store
@@ -108,6 +106,7 @@ func MemoryStores(cfg config.Config, log *slog.Logger) Stores {
 		Cache:     cacheStore,
 		Feedback:  feedback.NewMemoryStore(),
 		Retention: retention.NewMemoryStore(),
+		Settings:  admin.NewMemorySettingStore(),
 		Objects:   objects,
 		DeleteAccount: DeleteAccountData(
 			syncStore.DeleteUser,
@@ -157,6 +156,7 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 		Cache:         cacheStore,
 		Feedback:      db,
 		Retention:     db,
+		Settings:      db,
 		Objects:       objects,
 		DeleteAccount: DeleteAccountData(db.DeleteUserObjects, blobStore.DeleteUser, cacheStore.DeleteUser),
 		Ready: func(ctx context.Context) error {
@@ -242,10 +242,22 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	authSvc.SetUnverifiedKeep(cfg.UnverifiedKeepDays)
 	// 内测期间注册只接受配置的邮箱后缀（ADR-0085）；空清单表示不限制，装配处
 	// 不再额外判断，服务层按清单精确匹配。
-	authSvc.SetRegisterEmailDomains(cfg.RegisterEmailDomains)
-	if len(cfg.RegisterEmailDomains) > 0 {
+	domains := cfg.RegisterEmailDomains
+	if st.Settings != nil {
+		if raw, ok, err := st.Settings.GetSetting(ctx, admin.SettingRegisterEmailDomains); err != nil {
+			log.Warn("load register_email_domains from settings", slog.String("error", err.Error()))
+		} else if ok {
+			if parsed, parseErr := config.ParseRegisterEmailDomains(raw); parseErr != nil {
+				log.Warn("invalid register_email_domains in settings; keeping env fallback", slog.String("error", parseErr.Error()))
+			} else {
+				domains = parsed
+			}
+		}
+	}
+	authSvc.SetRegisterEmailDomains(domains)
+	if len(domains) > 0 {
 		log.Info("registration is limited to email domains",
-			slog.String("domains", strings.Join(cfg.RegisterEmailDomains, ",")))
+			slog.String("domains", strings.Join(domains, ",")))
 	}
 	authSvc.SetSecurityLog(log)
 
@@ -298,14 +310,10 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	// 快照登记要核对“这个哈希是这个账号的附件”，查询由附件存储提供：构造时
 	// 必填，不静默接受一个查不到归属的哈希（ADR-0043）。同步只认 SyncProtocolVersion。
-	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, syncAttachments{store: st.Blobs}).
+	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, ClientSchemaVersion).
 		SetMaxPullBytes(cfg.SyncPullMaxBytes).
-		SetCompactKeep(cfg.SyncCompactKeep).
-		SetCompact(cfg.SyncCompact).
-		SetSnapshotGrace(cfg.SyncSnapshotGrace).
-		SetDeviceActive(cfg.SyncDeviceActive).
-		SetLogger(log).
-		SetSnapshotBytes(cfg.MaxAttachmentBytes)
+		SetAttachmentGrace(cfg.AttachmentOrphanGrace).
+		SetLogger(log)
 	// 同步写接口的请求体上限用按语义命名的常量，不再用 16*MaxJSONBytes 另写一个
 	// 表达式：后者默认恰好等于 16 MiB，调整 MaxJSONBytes 之后请求体上限与推送上限
 	// 会给出不同结论（S27）。
@@ -349,6 +357,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	llmProxy := llmproxy.NewRoutedHandler(cfg.LLM, startup.router, st.Quota, st.Quota, cfg.Location, log)
 	llmProxy.SetUsageStore(st.Usage)
+	llmProxy.SetPDFParser(st.Blobs, blobSvc, nil)
 	// 嵌入向量缓存是派生数据：按账号隔离，命中时省掉嵌入与计费；清除云端数据
 	// 期间不写，清除与删号时一并删除（ADR-0030）。
 	llmProxy.SetEmbeddingCache(st.Cache)
@@ -379,10 +388,11 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
 		feedback:            feedbackHandler,
-		feedbackAdmin:       feedbackadmin.New(st.Feedback, log),
+		feedbackAdmin:       admin.NewFeedbackAdmin(st.Feedback, log),
 		release:             release.NewHandler(cfg.Releases),
 		retention:           retentionHandler,
-		retentionAdmin:      retentionadmin.New(retentionReporter, log),
+		retentionAdmin:      admin.NewRetentionAdmin(retentionReporter, log),
+		settingsAdmin:       admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
 		cloud:               cloudpurge.NewHandler(purgeSvc, log).Purge,
 		schemaVersion:       SyncProtocolVersion,
 		backupSchemaVersion: ClientSchemaVersion,
@@ -502,19 +512,4 @@ func cachePublic(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// syncAttachments 把附件存储的查询适配成登记快照需要的“这个账号有没有这份
-// 内容”：附件不存在不是错误，存储故障才向上返回（ADR-0043）。
-type syncAttachments struct{ store blobs.Store }
-
-func (a syncAttachments) Stat(ctx context.Context, userID, sha string) (int64, bool, error) {
-	size, err := a.store.Stat(ctx, userID, sha)
-	if errors.Is(err, blobs.ErrNotFound) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return size, true, nil
 }

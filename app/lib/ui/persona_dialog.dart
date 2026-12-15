@@ -1,12 +1,200 @@
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../app_scope.dart';
 import '../domain/rules/text.dart';
 import '../plugins/persona/builtin_personas.dart';
 import '../plugins/persona/persona.dart';
+import '../plugins/persona/persona_catalog.dart';
+import 'copy.dart';
+import 'failure_feedback.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_sheet.dart';
+import 'zhixin_sheet_options.dart';
+import 'zhixin_toast.dart';
+
+/// 在“设置 / 现在”里选择、停用或自定义对话与学习风格（ADR-0124）。
+Future<void> showPersonaStyleSheet(BuildContext context) async {
+  final catalog = AppScope.of(context).settings.personas;
+  try {
+    await catalog.ensureInitialized();
+  } catch (error, stack) {
+    if (!context.mounted) return;
+    showToast(
+      context,
+      describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取对话风格',
+        kind: 'persona_load',
+        kept: '当前对话风格没有改动',
+        next: retryNext,
+      ),
+    );
+    return;
+  }
+  if (!context.mounted) return;
+  await showZhixinSheet<void>(
+    context: context,
+    title: '对话与学习风格',
+    subtitle: '只影响搭子提问、引导与回应语气；不改动题目与事实判断。',
+    detents: const [0.62, 0.90],
+    builder: (sheetContext) => _PersonaStyleSheet(catalog: catalog),
+  );
+}
+
+class _PersonaStyleSheet extends StatefulWidget {
+  const _PersonaStyleSheet({required this.catalog});
+
+  final PersonaCatalog catalog;
+
+  @override
+  State<_PersonaStyleSheet> createState() => _PersonaStyleSheetState();
+}
+
+class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
+  Future<void> _select(String? id) async {
+    try {
+      await widget.catalog.setActive(id);
+      if (mounted) setState(() {});
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '切换对话风格',
+          kind: 'persona_switch',
+          kept: '当前对话风格没有改动',
+          next: retryNext,
+        ),
+      );
+    }
+  }
+
+  Future<void> _addOrEdit([Persona? editing]) async {
+    final saved = await showPersonaDialog(
+      context,
+      editing: editing,
+      existing: widget.catalog.items,
+    );
+    if (saved == null || !mounted) return;
+    try {
+      await widget.catalog.save(saved);
+      await widget.catalog.setActive(saved.id);
+      if (mounted) setState(() {});
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '保存自定义风格',
+          kind: 'persona_save',
+          kept: '原有风格配置没有改动',
+          next: retryNext,
+        ),
+      );
+    }
+  }
+
+  Future<void> _delete(Persona item) async {
+    try {
+      await widget.catalog.delete(item.id);
+      if (mounted) setState(() {});
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '删除自定义风格',
+          kind: 'persona_delete',
+          kept: '当前风格配置没有改动',
+          next: retryNext,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final catalog = widget.catalog;
+    final items = catalog.items;
+    final activeId = catalog.activeId;
+    return ZhixinSheetList(
+      children: [
+        if (catalog.problem case final problem?) ...[
+          InlineNotice(message: problem),
+          SizedBox(height: theme.space.sm),
+        ],
+        GroupCard(
+          children: [
+            ZhixinSheetOption(
+              title: '默认语气',
+              subtitle: personaDefaultTone,
+              selected: activeId == null,
+              onPress: () => _select(null),
+            ),
+            for (final item in items)
+              isBuiltinPersonaId(item.id)
+                  ? ZhixinSheetOption(
+                      title: item.name,
+                      subtitle: item.description,
+                      selected: item.id == activeId,
+                      onPress: () => _select(item.id),
+                    )
+                  : GroupRow(
+                      title: item.name,
+                      subtitle: item.description,
+                      suffix: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (item.id == activeId)
+                            Icon(
+                              FLucideIcons.check,
+                              size: 16,
+                              color: theme.colors.primary,
+                            ),
+                          IconButton(
+                            tooltip: '编辑',
+                            icon: const Icon(FLucideIcons.pencil, size: 16),
+                            onPressed: () => _addOrEdit(item),
+                          ),
+                          IconButton(
+                            tooltip: '删除',
+                            icon: const Icon(FLucideIcons.trash2, size: 16),
+                            onPressed: () => _delete(item),
+                          ),
+                        ],
+                      ),
+                      onPress: () => _select(item.id),
+                    ),
+          ],
+        ),
+        SizedBox(height: theme.space.md),
+        forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          mainAxisSize: MainAxisSize.max,
+          onPress: () => _addOrEdit(),
+          prefix: const Icon(FLucideIcons.plus),
+          child: const Text('新增或导入自定义风格'),
+        ),
+      ],
+    );
+  }
+}
 
 /// 弹出导入、新建或编辑人格对话框。
 ///

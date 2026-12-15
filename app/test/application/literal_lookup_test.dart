@@ -6,7 +6,10 @@ import 'package:zhixin/application/search_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/evidence.dart';
@@ -41,6 +44,7 @@ class _Corpus {
 
 Future<_Corpus> _seed(RawDatabase db) async {
   final conversations = ConversationRepository(db);
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
   final attempts = AttemptRepository(db);
   final materials = MaterialRepository(db);
   final tasks = TaskRepository(db);
@@ -50,7 +54,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
 
   final probabilityMaterial = await materials.create(
     title: '概率论讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
     goalId: probability,
   );
   await materials.addPage(
@@ -81,7 +85,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
 
   final linearMaterial = await materials.create(
     title: '线性代数讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
     goalId: linear,
   );
   await materials.addPage(
@@ -103,19 +107,25 @@ Future<_Corpus> _seed(RawDatabase db) async {
     content: '熵是状态函数，可逆过程才保持不变。',
   );
 
-  final question = await conversations.create(sourceRef: '例 3-2');
-  await conversations.setGoal(question, probability);
+  final question = await conversations.create(
+    title: '例 3-2',
+    goalId: probability,
+  );
   await conversations.append(
     question,
     role: MessageRole.user,
     content: '例 3-2 的解法是什么',
   );
-  final attemptId = await attempts.ensureOpenAttempt(question);
+  final questionId = await questions.create(
+    goalId: probability,
+    conversationId: question,
+    stem: '例 3-2 的解法是什么',
+  );
+  final attemptId = await attempts.ensureOpen(questionId);
   await attempts.submit(
     attemptId.id,
-    answer: '先求 P(A|B)=P(AB)/P(B)，答案是 0.4。',
+    answerText: '先求 P(A|B)=P(AB)/P(B)，答案是 0.4。',
     isCorrect: true,
-    independent: true,
   );
 
   // 没有归属的记录：普通问句里出现近似字符，用于确认字面查找不会误命中。
@@ -125,24 +135,34 @@ Future<_Corpus> _seed(RawDatabase db) async {
     role: MessageRole.user,
     content: 'fx 与 f x 是两种写法，axb 也不是 a_b。',
   );
-  final noiseAttempt = await attempts.ensureOpenAttempt(noise);
+  final noiseQuestionId = await questions.create(
+    conversationId: noise,
+    stem: 'fx 与 f x 区分',
+  );
+  final noiseAttempt = await attempts.ensureOpen(noiseQuestionId);
   await attempts.submit(
     noiseAttempt.id,
-    answer: 'axb 和 a b 都写过，但不影响结论。',
+    answerText: 'axb 和 a b 都写过，但不影响结论。',
     isCorrect: false,
-    independent: null,
   );
 
   // 未提交草稿：作答查找只认已提交的作答。
-  final draftConversation = await conversations.create(title: '草稿');
-  await conversations.setGoal(draftConversation, probability);
+  final draftConversation = await conversations.create(
+    title: '草稿',
+    goalId: probability,
+  );
   await conversations.append(
     draftConversation,
     role: MessageRole.user,
     content: '先写一半',
   );
-  final draft = await attempts.ensureOpenAttempt(draftConversation);
-  await attempts.saveDraft(draft.id, answer: '熵，还没写完');
+  final draftQuestionId = await questions.create(
+    goalId: probability,
+    conversationId: draftConversation,
+    stem: '草稿题目',
+  );
+  final draft = await attempts.ensureOpen(draftQuestionId);
+  await attempts.saveDraft(draft.id, draftText: '熵，还没写完');
 
   return _Corpus(
     goalProbability: probability,

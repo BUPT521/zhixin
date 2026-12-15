@@ -1,239 +1,145 @@
--- 作答与草稿的读写查询：一张表一个文件。
+-- 作答与草稿读写查询（Schema 37、ADR-0123）。
 
 import '../tables.dart';
 
--- 这次作答的提交时间；没有这一行表示作答不存在，提交时间为空表示还没提交。
--- 取整行而不是只取 submitted_at，否则「有草稿未提交」与「没有这一行」区分不开。
-attemptSubmission:
-SELECT id, submitted_at FROM attempt WHERE id = :attemptId LIMIT 1;
-
--- 一条学习记录的全部作答，按编号倒序。
-attemptsForConversation:
-SELECT * FROM attempt
-WHERE conversation_id = :conversationId
-ORDER BY id DESC;
-
--- 同一道题以前写下的困难：已提交且有非空反馈，最多取若干条。
-priorFeedback:
-SELECT * FROM attempt
-WHERE conversation_id = :conversationId
-  AND submitted_at IS NOT NULL
-  AND feedback IS NOT NULL AND TRIM(feedback) <> ''
-ORDER BY submitted_at DESC, id DESC
-LIMIT :rowLimit;
-
--- 最近一次已提交的作答。
-latestSubmittedAttempt:
-SELECT * FROM attempt
-WHERE conversation_id = :conversationId AND submitted_at IS NOT NULL
-ORDER BY submitted_at DESC, id DESC
-LIMIT 1;
-
--- 按编号取一条作答。
 attemptById:
-SELECT * FROM attempt WHERE id = :id LIMIT 1;
+SELECT * FROM attempt WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
--- 这条记录里未提交的尝试，没有就建一条时用来查已有草稿。
-openAttempt:
+attemptsForQuestion:
 SELECT * FROM attempt
-WHERE conversation_id = :conversationId AND submitted_at IS NULL
-ORDER BY id DESC
-LIMIT 1;
+WHERE question_id = :questionId AND deleted_at IS NULL
+ORDER BY COALESCE(submitted_at, created_at) DESC, id DESC;
 
--- 这条讨论最近一次作答所属场次的目标；目标为空表示没有归属。
-sessionGoalOfConversation:
-SELECT s.goal_id FROM attempt a
-JOIN study_session s ON s.id = a.session_id
-WHERE a.conversation_id = :conversationId AND s.goal_id IS NOT NULL
-ORDER BY a.id DESC
-LIMIT 1;
-
--- 这次讨论还没提交的草稿存在时不再新建，避免连点建立两份。
-insertOpenAttempt:
-INSERT INTO attempt
-  (id, conversation_id, question_message_id, session_id, redo_of_attempt_id,
-   delayed, created_at, updated_at)
-SELECT :id, :conversationId, :questionMessageId, :sessionId, :redoOfAttemptId,
-  :delayed, :createdAt, :updatedAt
-WHERE NOT EXISTS (
-  SELECT 1 FROM attempt
-  WHERE conversation_id = :conversationId AND submitted_at IS NULL
-);
-
-updateOpenAttemptContext(
-  REQUIRED :sessionId AS TEXT OR NULL,
-  REQUIRED :redoOfAttemptId AS TEXT OR NULL,
-  REQUIRED :delayed AS BOOL OR NULL
-):
-UPDATE attempt SET session_id = COALESCE(:sessionId, session_id),
-  redo_of_attempt_id = COALESCE(:redoOfAttemptId, redo_of_attempt_id),
-  delayed = COALESCE(:delayed, delayed),
-  updated_at = :stamp
-WHERE id = :attemptId AND submitted_at IS NULL;
-
-saveOpenAttemptDraft:
-UPDATE attempt SET user_answer = :answer,
-  solution = :solution,
-  is_correct = :isCorrect,
-  independent = :independent,
-  delayed = :delayed,
-  feedback = :feedback,
-  updated_at = :stamp
-WHERE id = :attemptId AND submitted_at IS NULL;
-
-setAttemptQuestion:
-UPDATE attempt SET question_message_id = :messageId,
-  updated_at = :stamp
-WHERE id = :attemptId;
-
-setAttemptModelAssessment:
-UPDATE attempt SET model_result = :result,
-  model_basis = :basis,
-  model_at = :stamp,
-  updated_at = :stamp
-WHERE id = :attemptId;
-
-setAttemptUserBasis:
-UPDATE attempt SET user_basis = :basis,
-  updated_at = :stamp
-WHERE id = :attemptId AND submitted_at IS NULL;
-
-submitOpenAttempt:
-UPDATE attempt SET user_answer = :answer,
-  solution = :solution,
-  is_correct = :isCorrect,
-  independent = :independent,
-  delayed = :delayed,
-  feedback = :feedback,
-  submitted_at = :stamp,
-  updated_at = :stamp
-WHERE id = :attemptId AND submitted_at IS NULL;
-
--- 这条记录里出现过的场次编号，清空记录时逐个核对是否还被别的记录引用。
-sessionIdsOfConversation:
-SELECT DISTINCT session_id FROM attempt
-WHERE conversation_id = :conversationId AND session_id IS NOT NULL;
-
--- 这个场次里还剩下几条作答，清空记录时决定要不要一起删场次。
-attemptsInSession:
-SELECT id FROM attempt WHERE session_id = :sessionId LIMIT 1;
-
--- 最近提交的作答，带上所属记录；目标、材料与讨论三个条件传空表示不限。
-recentSubmitted(
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :materialId AS TEXT OR NULL,
-  REQUIRED :conversationId AS TEXT OR NULL,
-  REQUIRED :broughtIds AS TEXT,
+submittedAttemptsForQuestion(
+  REQUIRED :questionId AS TEXT,
   REQUIRED :rowLimit AS INT OR NULL
 ):
-SELECT
-  a.id AS attempt_id,
-  a.conversation_id AS attempt_conversation_id,
-  a.session_id AS attempt_session_id,
-  a.user_answer AS attempt_user_answer,
-  a.solution AS attempt_solution,
-  a.is_correct AS attempt_is_correct,
-  a.independent AS attempt_independent,
-  a.feedback AS attempt_feedback,
-  a.delayed AS attempt_delayed,
-  a.submitted_at AS attempt_submitted_at,
-  a.created_at AS attempt_created_at,
-  a.question_message_id AS attempt_question_message_id,
-  c.id AS question_id,
-  c.source_ref AS question_source_ref,
-  c.context_text AS question_context_text,
-  c.page_no AS question_page_no,
-  c.created_at AS question_created_at,
-  c.updated_at AS question_updated_at,
-  (SELECT title FROM material WHERE id = c.material_id)
-    AS question_material_title,
-  (SELECT source_file_name FROM material WHERE id = c.material_id)
-    AS source_file_name,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' AND m.id = (
-      COALESCE(a.question_message_id, (SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1))
-    ) LIMIT 1) AS question_stem,
-  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' AND m.id = (
-      COALESCE(a.question_message_id, (SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1))
-    ) LIMIT 1) AS question_image_hashes_json
-FROM attempt a
-JOIN conversation c ON c.id = a.conversation_id
-WHERE a.submitted_at IS NOT NULL
-  AND (
-    (:goalId IS NOT NULL AND c.goal_id = :goalId)
-    OR (:materialId IS NOT NULL AND c.material_id = :materialId)
-    OR (
-      c.goal_id IS NULL AND c.material_id IS NULL
-      AND (
-        :goalId IS NOT NULL
-        OR :materialId IS NOT NULL
-        OR (:conversationId IS NOT NULL AND c.id = :conversationId)
-        OR a.id IN (SELECT value FROM json_each(:broughtIds))
-      )
-    )
-    OR (
-      (:goalId IS NOT NULL OR :materialId IS NOT NULL)
-      AND a.id IN (SELECT value FROM json_each(:broughtIds))
-    )
-  )
-ORDER BY a.submitted_at DESC, a.id DESC
+SELECT * FROM attempt
+WHERE question_id = :questionId
+  AND deleted_at IS NULL
+  AND submitted_at IS NOT NULL
+ORDER BY submitted_at DESC, id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
--- 检索核对：一批已提交作答命中的当前内容与所属讨论。
---
--- 逐条读回会让查询次数随候选条数增长，这里按作答编号一次读回一批；参数是
--- JSON 数组文本。未提交的草稿不算来源，仍按 `submitted_at` 排除。
-evidenceAnswersCurrent:
-SELECT a.id, a.conversation_id, a.user_answer, a.solution, a.feedback,
-  a.submitted_at, c.source_ref
-FROM attempt a
-JOIN conversation c ON c.id = a.conversation_id
-WHERE a.id IN (SELECT value FROM json_each(:attemptIds))
-  AND a.submitted_at IS NOT NULL;
+openAttemptForQuestion:
+SELECT * FROM attempt
+WHERE question_id = :questionId
+  AND deleted_at IS NULL
+  AND submitted_at IS NULL
+ORDER BY updated_at DESC, id DESC
+LIMIT 1;
 
--- 语义索引可用的全部已提交作答：按提交时间倒序，后台分批重建索引。
+latestSubmittedAttemptForQuestion:
+SELECT * FROM attempt
+WHERE question_id = :questionId
+  AND deleted_at IS NULL
+  AND submitted_at IS NOT NULL
+ORDER BY submitted_at DESC, id DESC
+LIMIT 1;
+
+insertOpenAttempt:
+INSERT INTO attempt
+  (id, question_id, source_message_id, answer_text, draft_text, solution_note,
+   is_correct, max_hint_level, feedback, model_result, model_basis, user_basis,
+   redo_of_attempt_id, submitted_at, created_at, updated_at, deleted_at)
+SELECT :id, :questionId, :sourceMessageId, '', :draftText, :solutionNote,
+  NULL, 0, '', NULL, NULL, NULL,
+  :redoOfAttemptId, NULL, :stamp, :stamp, NULL
+WHERE NOT EXISTS (
+  SELECT 1 FROM attempt
+  WHERE question_id = :questionId AND deleted_at IS NULL AND submitted_at IS NULL
+);
+
+saveOpenAttemptDraft:
+UPDATE attempt SET
+  draft_text = :draftText,
+  solution_note = :solutionNote,
+  updated_at = :stamp
+WHERE id = :attemptId AND deleted_at IS NULL AND submitted_at IS NULL;
+
+setAttemptMaxHintLevel:
+UPDATE attempt SET
+  max_hint_level = MAX(max_hint_level, :hintLevel),
+  updated_at = :stamp
+WHERE id = :attemptId AND deleted_at IS NULL;
+
+setAttemptModelAssessment(REQUIRED :isCorrect AS BOOL OR NULL):
+UPDATE attempt SET
+  model_result = :modelResult,
+  model_basis = :modelBasis,
+  feedback = :feedback,
+  is_correct = COALESCE(:isCorrect, is_correct),
+  updated_at = :stamp
+WHERE id = :attemptId AND deleted_at IS NULL;
+
+setAttemptUserJudgment:
+UPDATE attempt SET
+  is_correct = :isCorrect,
+  user_basis = :userBasis,
+  feedback = :feedback,
+  updated_at = :stamp
+WHERE id = :attemptId AND deleted_at IS NULL;
+
+submitAttempt:
+UPDATE attempt SET
+  answer_text = :answerText,
+  draft_text = '',
+  solution_note = :solutionNote,
+  is_correct = :isCorrect,
+  feedback = :feedback,
+  user_basis = :userBasis,
+  submitted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :attemptId AND deleted_at IS NULL;
+
+softDeleteAttempt:
+UPDATE attempt SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :attemptId AND deleted_at IS NULL;
+
+restoreAttempt:
+UPDATE attempt SET deleted_at = NULL,
+  updated_at = :stamp
+WHERE id = :attemptId;
+
+-- 检索索引与来源核对：只收已提交且未软删的作答。
 evidenceAnswerSources:
-SELECT a.id, a.conversation_id, a.user_answer, a.solution, a.feedback,
-  a.submitted_at, c.material_id
+SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback,
+  a.submitted_at, q.conversation_id, q.material_id
 FROM attempt a
-JOIN conversation c ON c.id = a.conversation_id
-WHERE a.submitted_at IS NOT NULL
+JOIN question q ON q.id = a.question_id
+WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
 ORDER BY a.submitted_at DESC, a.id DESC;
 
--- 一次已提交作答的当前内容与更新时间；嵌入很慢，写回索引前要重新读一次。
 evidenceAnswerSource:
-SELECT user_answer, solution, feedback, submitted_at
-FROM attempt
-WHERE id = :attemptId AND submitted_at IS NOT NULL
-LIMIT 1;
-
--- 增量刷新：按编号读一次已提交作答的当前内容与所属讨论，用来还原来源键。
---
--- 未提交的草稿不算来源，与全量读取的口径一致；作答被删除或还没有提交时查不到
--- 结果，调用方按删除处理。
-evidenceAttemptSourceById:
-SELECT a.user_answer, a.solution, a.feedback, a.submitted_at,
-  a.conversation_id, c.material_id
+SELECT a.answer_text, a.solution_note, a.feedback, a.submitted_at
 FROM attempt a
-JOIN conversation c ON c.id = a.conversation_id
-WHERE a.id = :attemptId AND a.submitted_at IS NOT NULL
+JOIN question q ON q.id = a.question_id
+WHERE a.id = :attemptId AND a.deleted_at IS NULL AND q.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
 LIMIT 1;
 
--- 沿同一道题、同一份材料页或用户选定的目标找最近的已提交作答。
---
--- 四条线索都传空表示不限；`from`、`to` 是显式时间条件。先按提交时间倒序取
--- 最近的若干次，调用方再反转成时间正序，截断因此发生在时间正序之前，“上次”
--- 是本轮之前最近的一次，不会退回到最早几次。
---
--- `includeUnassigned` 传 1 表示同时放行没有目标归属的记录，只在给了目标时
--- 有意义；传 0 表示只取同目标的记录，与 `conversation_records` 的筛选开关
--- 同一写法。
+evidenceAttemptSourceById:
+SELECT a.answer_text, a.solution_note, a.feedback, a.submitted_at,
+  a.question_id, q.conversation_id, q.material_id
+FROM attempt a
+JOIN question q ON q.id = a.question_id
+WHERE a.id = :attemptId AND a.deleted_at IS NULL AND q.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
+LIMIT 1;
+
+evidenceAnswersCurrent:
+SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback,
+  a.submitted_at, q.conversation_id, q.material_id, q.page_no, q.stem
+FROM attempt a
+JOIN question q ON q.id = a.question_id
+WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
+  AND a.id IN (SELECT value FROM json_each(:attemptIds));
+
 evidenceThreadAttempts(
+  REQUIRED :questionId AS TEXT OR NULL,
   REQUIRED :conversationId AS TEXT OR NULL,
   REQUIRED :stem AS TEXT OR NULL,
   REQUIRED :materialId AS TEXT OR NULL,
@@ -245,32 +151,23 @@ evidenceThreadAttempts(
   REQUIRED :rowLimit AS INT
 ):
 SELECT a.*,
-  c.source_ref AS thread_source_ref,
-  c.material_id AS thread_material_id,
-  c.page_no AS thread_page_no,
-  c.goal_id AS thread_goal_id,
-  COALESCE((SELECT m.content FROM message m
-    WHERE m.conversation_id = c.id AND m.role = 'user'
-      AND m.id = COALESCE(a.question_message_id, (
-        SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1
-      )) LIMIT 1), '') AS thread_stem
+  q.conversation_id AS thread_conversation_id,
+  q.material_id AS thread_material_id,
+  q.page_no AS thread_page_no,
+  q.goal_id AS thread_goal_id,
+  q.stem AS thread_stem
 FROM attempt a
-JOIN conversation c ON c.id = a.conversation_id
-WHERE a.submitted_at IS NOT NULL
-  AND (:conversationId IS NULL OR c.id = :conversationId)
-  AND (:stem IS NULL OR (SELECT m.content FROM message m
-    WHERE m.conversation_id = c.id AND m.role = 'user'
-      AND m.id = COALESCE(a.question_message_id, (
-        SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1
-      )) LIMIT 1) = :stem)
-  AND (:materialId IS NULL OR (c.material_id = :materialId
-    AND (:pageNo IS NULL OR c.page_no = :pageNo)))
-  AND (:goalId IS NULL OR c.goal_id = :goalId
-    OR (:includeUnassigned = 1 AND c.goal_id IS NULL))
+JOIN question q ON q.id = a.question_id
+WHERE a.deleted_at IS NULL
+  AND q.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
+  AND (:questionId IS NULL OR q.id = :questionId)
+  AND (:conversationId IS NULL OR q.conversation_id = :conversationId)
+  AND (:stem IS NULL OR q.stem = :stem)
+  AND (:materialId IS NULL OR (q.material_id = :materialId
+    AND (:pageNo IS NULL OR q.page_no = :pageNo)))
+  AND (:goalId IS NULL OR q.goal_id = :goalId
+    OR (:includeUnassigned = 1 AND q.goal_id IS NULL))
   AND (:from IS NULL OR a.submitted_at >= :from)
   AND (:to IS NULL OR a.submitted_at < :to)
 ORDER BY a.submitted_at DESC, a.id DESC

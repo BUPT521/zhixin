@@ -5,24 +5,23 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/buddy_timeline.dart';
 import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/theme.dart';
 
 MemoryItemView memory({
   MemoryCardStatus status = MemoryCardStatus.pending,
-  int? commitId,
+  String? receiptId,
 }) {
   return MemoryItemView.message(
     messageId: 'msg-1',
     draft: MemoryDraft(
       id: 'memory-1',
-      kind: MemoryKind.semantic,
+      isPinned: true,
       content: '讲解概率时先用具体例子。',
       source: MemorySource.inferred,
       status: status,
-      commitId: commitId,
+      receiptId: receiptId,
     ),
   );
 }
@@ -118,7 +117,9 @@ void main() {
 
   testWidgets('已记下的记忆卡片可以撤销', (tester) async {
     final timeline = FakeTimeline([
-      BuddyMemoryEntry(memory(status: MemoryCardStatus.accepted, commitId: 9)),
+      BuddyMemoryEntry(
+        memory(status: MemoryCardStatus.accepted, receiptId: 'r9'),
+      ),
     ]);
     await tester.pumpWidget(wrap(BuddyTimeline(adapter: timeline)));
 

@@ -4,8 +4,11 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/rules/time_condition.dart';
@@ -42,28 +45,34 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
   final attempts = AttemptRepository(db);
   final goal = await tasks.createGoal(title: '概率论期末');
   final material = await materials.create(title: '概率论讲义', goalId: goal);
   await materials.addPage(materialId: material, pageNo: 7, content: '例 3-2。');
   await materials.addPage(materialId: material, pageNo: 1, content: '条件概率。');
 
-  Future<String> conversation({required String stem, int pageNo = 7}) async {
-    final id = await conversations.create();
-    await conversations.setGoal(id, goal);
-    await conversations.setMaterial(id, materialId: material, pageNo: pageNo);
+  Future<({String conversationId, String questionId})> thread({
+    required String stem,
+    int pageNo = 7,
+  }) async {
+    final id = await conversations.create(goalId: goal, materialId: material);
     await conversations.append(id, role: MessageRole.user, content: stem);
-    return id;
+    final qId = await questions.create(
+      goalId: goal,
+      conversationId: id,
+      materialId: material,
+      pageNo: pageNo,
+      stem: stem,
+    );
+    return (conversationId: id, questionId: qId);
   }
 
-  final conversationA = await conversation(stem: '例 3-2 求条件概率');
-  final helped = await attempts.ensureOpenAttempt(conversationA);
-  await attempts.submit(
-    helped.id,
-    answer: '看过提示才写对。',
-    isCorrect: true,
-    independent: false,
-  );
+  final threadA = await thread(stem: '例 3-2 求条件概率');
+  final conversationA = threadA.conversationId;
+  final helped = await attempts.ensureOpen(threadA.questionId);
+  await attempts.raiseHintLevel(helped.id, 1);
+  await attempts.submit(helped.id, answerText: '看过提示才写对。', isCorrect: true);
   await conversations.append(
     conversationA,
     role: MessageRole.assistant,
@@ -82,17 +91,14 @@ Future<_Corpus> _seed(RawDatabase db) async {
     where: 'id = ?',
     whereArgs: [helped.id],
   );
-  final independent = await attempts.ensureOpenAttempt(
-    conversationA,
+  final independent = await attempts.ensureOpen(
+    threadA.questionId,
     redoOfAttemptId: helped.id,
-    delayed: true,
   );
   await attempts.submit(
     independent.id,
-    answer: 'P(A|B)=P(AB)/P(B)',
+    answerText: 'P(A|B)=P(AB)/P(B)',
     isCorrect: true,
-    independent: true,
-    delayed: true,
   );
   await updateRow(
     db,
@@ -103,14 +109,10 @@ Future<_Corpus> _seed(RawDatabase db) async {
   );
 
   // 同一目标下无关的记录，范围里不应被带进来。
-  final conversationB = await conversation(stem: '熵与能量');
-  final other = await attempts.ensureOpenAttempt(conversationB);
-  await attempts.submit(
-    other.id,
-    answer: '熵不等于能量。',
-    isCorrect: false,
-    independent: null,
-  );
+  final threadB = await thread(stem: '熵与能量');
+  final conversationB = threadB.conversationId;
+  final other = await attempts.ensureOpen(threadB.questionId);
+  await attempts.submit(other.id, answerText: '熵不等于能量。', isCorrect: false);
   await updateRow(
     db,
     'attempt',
@@ -119,14 +121,13 @@ Future<_Corpus> _seed(RawDatabase db) async {
     whereArgs: [other.id],
   );
 
-  final conversationC = await conversation(stem: '同一道题的另一个讨论');
-  final sameQuestionAttempt = await attempts.ensureOpenAttempt(conversationC);
+  final threadC = await thread(stem: '同一道题的另一个讨论');
+  final conversationC = threadC.conversationId;
+  final sameQuestionAttempt = await attempts.ensureOpen(threadC.questionId);
   await attempts.submit(
     sameQuestionAttempt.id,
-    answer: '后来自己算出来了。',
+    answerText: '后来自己算出来了。',
     isCorrect: true,
-    independent: true,
-    delayed: true,
   );
   await updateRow(
     db,
@@ -137,16 +138,10 @@ Future<_Corpus> _seed(RawDatabase db) async {
   );
 
   // 与 A 同题的另一条记录：该题只能沿“同一道题”扩到 A。
-  final conversationSameQuestion = await conversation(stem: '例 3-2 求条件概率');
-  final sameQuestion = await attempts.ensureOpenAttempt(
-    conversationSameQuestion,
-  );
-  await attempts.submit(
-    sameQuestion.id,
-    answer: '又做了一次。',
-    isCorrect: true,
-    independent: null,
-  );
+  final threadSameQuestion = await thread(stem: '例 3-2 求条件概率');
+  final conversationSameQuestion = threadSameQuestion.conversationId;
+  final sameQuestion = await attempts.ensureOpen(threadSameQuestion.questionId);
+  await attempts.submit(sameQuestion.id, answerText: '又做了一次。', isCorrect: true);
   await updateRow(
     db,
     'attempt',
@@ -156,13 +151,12 @@ Future<_Corpus> _seed(RawDatabase db) async {
   );
 
   // 另一页的作答，用来验证“这份材料页”只取当前页。
-  final pageOne = await conversation(stem: '条件概率定义', pageNo: 1);
-  final pageOneAttempt = await attempts.ensureOpenAttempt(pageOne);
+  final pageOne = await thread(stem: '条件概率定义', pageNo: 1);
+  final pageOneAttempt = await attempts.ensureOpen(pageOne.questionId);
   await attempts.submit(
     pageOneAttempt.id,
-    answer: 'P(A|B)=P(AB)/P(B)',
+    answerText: 'P(A|B)=P(AB)/P(B)',
     isCorrect: true,
-    independent: true,
   );
   await updateRow(
     db,
@@ -356,34 +350,40 @@ void main() {
     addTearDown(db.close);
     final tasks = TaskRepository(db);
     final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final goal = await tasks.createGoal(title: '概率论期末');
-    final conversation = await conversations.create(sourceRef: '例 3-2');
-    await conversations.setGoal(conversation, goal);
+    final conversation = await conversations.create(goalId: goal);
     await conversations.append(
       conversation,
       role: MessageRole.user,
       content: '例 3-2 求条件概率',
+    );
+    final questionId = await questions.create(
+      goalId: goal,
+      conversationId: conversation,
+      stem: '例 3-2 求条件概率',
     );
 
     Future<String> addAttempt({
       required String submittedAt,
       required String answer,
       required bool? isCorrect,
-      required bool? independent,
-      bool delayed = false,
+      int maxHintLevel = 0,
+      String? redoOfAttemptId,
       bool withHint = false,
     }) async {
-      final attempt = await attempts.ensureOpenAttempt(
-        conversation,
-        delayed: delayed,
+      final attempt = await attempts.ensureOpen(
+        questionId,
+        redoOfAttemptId: redoOfAttemptId,
       );
+      if (maxHintLevel > 0) {
+        await attempts.raiseHintLevel(attempt.id, maxHintLevel);
+      }
       await attempts.submit(
         attempt.id,
-        answer: answer,
+        answerText: answer,
         isCorrect: isCorrect,
-        independent: independent,
-        delayed: delayed,
       );
       if (withHint) {
         await conversations.append(
@@ -412,39 +412,34 @@ void main() {
       submittedAt: '2026-10-01 09:00:00',
       answer: '第一次写错',
       isCorrect: false,
-      independent: null,
     );
     await addAttempt(
       submittedAt: '2026-10-02 09:00:00',
       answer: '第二次写错',
       isCorrect: false,
-      independent: null,
     );
     final helped = await addAttempt(
       submittedAt: '2026-10-03 09:00:00',
       answer: '看过提示才写对',
       isCorrect: true,
-      independent: false,
+      maxHintLevel: 1,
       withHint: true,
     );
     await addAttempt(
       submittedAt: '2026-10-04 09:00:00',
       answer: '第四次写错',
       isCorrect: false,
-      independent: null,
     );
     await addAttempt(
       submittedAt: '2026-10-05 09:00:00',
       answer: '第五次写错',
       isCorrect: false,
-      independent: null,
     );
     final independent = await addAttempt(
       submittedAt: '2026-10-06 09:00:00',
       answer: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
       isCorrect: true,
-      independent: true,
-      delayed: true,
+      redoOfAttemptId: helped,
     );
 
     final service = CrossSessionService(repository: EvidenceRepository(db));
@@ -474,8 +469,8 @@ void main() {
     );
     final laterIds = [for (final entry in later.attempts) entry.attempt.id];
     expect(laterIds, containsAll([helped, independent]));
-    expect(later.narrative, contains('辅助完成（应用内帮助）'), reason: '当时一次要保留用了什么帮助');
-    expect(later.narrative, contains('延迟后独立完成'), reason: '之后一次要保留独立表现');
+    expect(later.narrative, contains('使用至 L1 提示'), reason: '当时一次要保留用了什么帮助');
+    expect(later.narrative, contains('独立做对'), reason: '之后一次要保留独立表现');
     final times = later.attempts
         .map((entry) => entry.attempt.submittedAt)
         .whereType<DateTime>()
@@ -489,26 +484,26 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
 
-    Future<String> record() async {
-      final id = await conversations.create(sourceRef: '例 3-2');
+    Future<({String conversationId, String questionId})> record() async {
+      final id = await conversations.create();
       await conversations.append(
         id,
         role: MessageRole.user,
         content: '例 3-2 求条件概率',
       );
-      return id;
+      final qId = await questions.create(
+        conversationId: id,
+        stem: '例 3-2 求条件概率',
+      );
+      return (conversationId: id, questionId: qId);
     }
 
-    Future<void> submit(String conversationId, String at) async {
-      final attempt = await attempts.ensureOpenAttempt(conversationId);
-      await attempts.submit(
-        attempt.id,
-        answer: '提交于 $at',
-        isCorrect: true,
-        independent: true,
-      );
+    Future<void> submit(String questionId, String at) async {
+      final attempt = await attempts.ensureOpen(questionId);
+      await attempts.submit(attempt.id, answerText: '提交于 $at', isCorrect: true);
       await updateRow(
         db,
         'attempt',
@@ -519,21 +514,23 @@ void main() {
     }
 
     final current = await record();
-    await submit(current, '2026-10-01 09:00:00');
-    await submit(current, '2026-10-02 09:00:00');
+    await submit(current.questionId, '2026-10-01 09:00:00');
+    await submit(current.questionId, '2026-10-02 09:00:00');
     final other = await record();
-    await submit(other, '2026-10-03 09:00:00');
+    await submit(other.questionId, '2026-10-03 09:00:00');
 
     final service = CrossSessionService(repository: EvidenceRepository(db));
     final summary = await service.resolve(
       query: '上次用了什么帮助',
-      scope: EvidenceScope.answer(conversationId: current),
+      scope: EvidenceScope.answer(conversationId: current.conversationId),
       now: DateTime(2026, 10, 12, 20),
       stem: '例 3-2 求条件概率',
     );
     expect(summary.attempts, isNotEmpty);
     expect(
-      summary.attempts.every((entry) => entry.conversationId == current),
+      summary.attempts.every(
+        (entry) => entry.conversationId == current.conversationId,
+      ),
       isTrue,
       reason: '无归属求助只沿当前讨论回看，同一道题的另一条无归属讨论不进入上下文',
     );
@@ -544,25 +541,25 @@ void main() {
     addTearDown(db.close);
     final tasks = TaskRepository(db);
     final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final goalA = await tasks.createGoal(title: '概率论期末');
     final goalB = await tasks.createGoal(title: '线性代数作业');
 
     Future<String> record(String? goalId, String at) async {
-      final id = await conversations.create(sourceRef: '例 3-2');
-      if (goalId != null) await conversations.setGoal(id, goalId);
+      final id = await conversations.create(goalId: goalId);
       await conversations.append(
         id,
         role: MessageRole.user,
         content: '例 3-2 求条件概率',
       );
-      final attempt = await attempts.ensureOpenAttempt(id);
-      await attempts.submit(
-        attempt.id,
-        answer: '提交于 $at',
-        isCorrect: true,
-        independent: true,
+      final qId = await questions.create(
+        goalId: goalId,
+        conversationId: id,
+        stem: '例 3-2 求条件概率',
       );
+      final attempt = await attempts.ensureOpen(qId);
+      await attempts.submit(attempt.id, answerText: '提交于 $at', isCorrect: true);
       await updateRow(
         db,
         'attempt',

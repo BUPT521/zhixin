@@ -30,16 +30,13 @@ class ServerProblem implements Exception {
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
 
-  /// 云端同步日志属于旧协议版本：需要以本机为新基线重建云端同步序列（ADR-0102）。
-  bool get isSchemaRebaselineRequired =>
-      isConflict && extra['reason'] == 'schema_rebaseline';
+  /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
+  bool get isGenerationMismatch =>
+      isConflict &&
+      (extra['reason'] == 'generation_mismatch' || code == 'conflict');
 
-  /// 服务端返回的旧同步序列协议版本；缺失时为 0。
-  int get rebaselineLogSchemaVersion =>
-      (extra['log_schema_version'] as num?)?.toInt() ?? 0;
-
-  /// 拉取位置落在已经压缩的区间：客户端要按快照重新克隆（ADR-0043）。
-  bool get isHistoryCompacted => status == 410 || code == 'history_compacted';
+  /// 服务端返回的云端最新同步世代；缺失时为 0。
+  int get serverGeneration => (extra['generation'] as num?)?.toInt() ?? 0;
 
   /// 给界面看的一句说明；未知错误保持笼统，不把 `detail` 带进界面。
   String get userMessage => switch (code) {
@@ -53,7 +50,6 @@ class ServerProblem implements Exception {
     'payload_too_large' =>
       extra['resource'] == 'sync' ? '单条同步提交超过服务端允许的大小' : '文件超过服务端允许的大小',
     'contact_unverified' => '请先在账号页验证一种登录方式',
-    'history_compacted' => '云端历史已经压缩，这台设备要用云端快照重新克隆',
     'storage_full' => _storageFullMessage,
     'conflict' => '云端数据已经变化，请先同步再试',
     'model_not_allowed' => '服务端不允许使用这个模型',
@@ -222,277 +218,224 @@ const bool _isReleaseBuild = bool.fromEnvironment('dart.vm.product');
 /// 正式构建强制 https；debug 构建与显式打开的联调开关允许 http。
 bool get serverRequiresHttps => _isReleaseBuild && !allowInsecureServer;
 
-/// 提交序列里的一条行级变化；`before`/`after` 是客户端版本值的原始 JSON。
-class ServerChange {
-  const ServerChange({
-    required this.table,
-    required this.rowKey,
-    required this.op,
-    this.before,
-    this.after,
-  });
-
-  factory ServerChange.fromJson(Map<String, Object?> json) => ServerChange(
-    table: json['table'] as String? ?? '',
-    rowKey: json['row_key'] as String? ?? '',
-    op: json['op'] as String? ?? '',
-    before: (json['before'] as Map?)?.cast<String, Object?>(),
-    after: (json['after'] as Map?)?.cast<String, Object?>(),
-  );
-
-  final String table;
-  final String rowKey;
-
-  /// `insert` / `update` / `delete`。
-  final String op;
-  final Map<String, Object?>? before;
-  final Map<String, Object?>? after;
-
-  Map<String, Object?> toJson() => {
-    'table': table,
-    'row_key': rowKey,
-    'op': op,
-    if (before != null) 'before': before,
-    if (after != null) 'after': after,
-  };
-}
-
-/// 服务端保存的一条提交；`seq` 由服务端分配，推送时忽略客户端给的值。
-///
-/// [stateDigest] 是可选的整库摘要：只有推送完成、本机没有待推送提交时，最后
-/// 一条提交才带它，服务端原样保存、不解析，拉取时原样带回。其他设备据此比较
-/// 本机摘要（同步方案 3.5）。[tableDigests] 是同一份摘要按表拆开的映射，与
-/// [stateDigest] 一起带，各表值之和恒等于它（ADR-0054 决定第 1 条）。
-class ServerCommit {
-  const ServerCommit({
-    required this.uid,
-    required this.deviceId,
-    required this.schemaVersion,
-    required this.kind,
-    required this.actor,
-    required this.action,
-    required this.changes,
-    this.seq,
-    this.createdAt,
-    this.receivedAt,
-    this.stateDigest,
-    this.tableDigests,
-  });
-
-  factory ServerCommit.fromJson(Map<String, Object?> json) => ServerCommit(
-    seq: (json['seq'] as num?)?.toInt(),
-    uid: json['uid'] as String? ?? '',
-    deviceId: json['device_id'] as String? ?? '',
-    schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 0,
-    kind: json['kind'] as String? ?? '',
-    actor: json['actor'] as String? ?? 'user',
-    action: json['action'] as String? ?? '',
-    createdAt: json['created_at'] as String?,
-    receivedAt: json['received_at'] as String?,
-    stateDigest: json['state_digest'] as String?,
-    tableDigests: _digestMapOf(json['table_digests']),
-    changes: [
-      for (final item in (json['changes'] as List? ?? const []))
-        if (item is Map) ServerChange.fromJson(item.cast<String, Object?>()),
-    ],
-  );
-
-  final int? seq;
-
-  /// 提交身份，由客户端在用户动作发生时生成（ADR-0053）。
-  final String uid;
-  final String deviceId;
-  final int schemaVersion;
-
-  /// 提交类型；远端提交沿用它在原来设备上的类型，来源只看 [deviceId]
-  /// （审查 S23、契约的 `kind`，必填）。
-  final String kind;
-  final String actor;
-  final String action;
-  final String? createdAt;
-  final String? receivedAt;
-  final String? stateDigest;
-
-  /// 分表摘要；没有带的提交为空。
-  final Map<String, String>? tableDigests;
-  final List<ServerChange> changes;
-
-  Map<String, Object?> toJson() => {
-    'uid': uid,
-    'device_id': deviceId,
-    'schema_version': schemaVersion,
-    'kind': kind,
-    'actor': actor,
-    'action': action,
-    'created_at': createdAt,
-    if (stateDigest != null) 'state_digest': stateDigest,
-    if (tableDigests != null) 'table_digests': tableDigests,
-    'changes': [for (final change in changes) change.toJson()],
-  };
-}
-
-/// 分表摘要映射；键表名、值 64 位十六进制，缺字段或形状不对时为空。
-Map<String, String>? _digestMapOf(Object? raw) {
-  if (raw is! Map) return null;
-  final result = <String, String>{};
-  for (final entry in raw.entries) {
-    final value = entry.value;
-    if (entry.key is String && value is String) {
-      result[entry.key as String] = value;
-    }
-  }
-  return result;
-}
-
-/// 账号当前快照的指针：覆盖到的服务端位置、附件哈希与整库摘要。
-///
-/// 快照由已经同步到某个位置的设备按检查点格式压缩之后当作附件上传，服务端只
-/// 保存字节与指针，不解析内容（ADR-0043）。客户端按 [sha256] 走附件下载接口
-/// 取字节，解出投影之后把本机数据换成快照内容，再从 [seq] 继续增量拉取。
-class ServerSnapshot {
-  const ServerSnapshot({
-    required this.seq,
-    required this.sha256,
-    required this.digest,
-    this.createdAt,
-  });
-
-  factory ServerSnapshot.fromJson(Map<String, Object?> json) => ServerSnapshot(
-    seq: (json['seq'] as num?)?.toInt() ?? 0,
-    sha256: json['sha256'] as String? ?? '',
-    digest: json['digest'] as String? ?? '',
-    createdAt: _parseTime(json['created_at']),
-  );
-
-  /// 快照覆盖到的服务端序列位置；快照之后的提交仍然按增量拉取。
-  final int seq;
-
-  /// 快照附件的 SHA-256，64 位小写十六进制；下载之后要按它核对字节。
-  final String sha256;
-
-  /// 客户端登记时给出的整库摘要（改进方案 3.5），服务端原样保存。
-  final String digest;
-  final DateTime? createdAt;
-}
-
-/// 拉取要的下一条提交已经被服务端压缩删掉：本机要按快照重新克隆。
-///
-/// 服务端返回 410 `history_compacted`，`extra` 里带保留下界、head 与当前快照
-/// 的序号、哈希和摘要（ADR-0043）。[snapshot] 为空表示服务端没有登记快照，
-/// 这种情况下客户端无法自动重建，只能给用户明确说明。
-class SyncHistoryCompacted implements Exception {
-  const SyncHistoryCompacted({
-    required this.earliestSeq,
-    required this.head,
-    this.after = 0,
-    this.snapshot,
-  });
-
-  /// 从 410 problem 的 `extra` 还原；缺字段时按“读不出”处理，交给调用方判断。
-  factory SyncHistoryCompacted.fromProblem(ServerProblem problem) {
-    final extra = problem.extra;
-    final seq = _intOf(extra['snapshot_seq']);
-    final sha256 = _stringOf(extra['snapshot_sha256']);
-    final digest = _stringOf(extra['snapshot_digest']);
-    return SyncHistoryCompacted(
-      earliestSeq: _intOf(extra['earliest_seq']) ?? 2,
-      head: _intOf(extra['head']) ?? 0,
-      after: _intOf(extra['after']) ?? 0,
-      snapshot: seq == null || sha256 == null
-          ? null
-          : ServerSnapshot(seq: seq, sha256: sha256, digest: digest ?? ''),
-    );
-  }
-
-  /// 保留下界：第一条仍然可以拉取的序号。
-  final int earliestSeq;
-
-  /// 服务端当前最新位置。
-  final int head;
-
-  /// 这次拉取请求的 `after`。
-  final int after;
-
-  /// 服务端登记的当前快照；没有登记时为空。
-  final ServerSnapshot? snapshot;
-
-  /// 给界面看的一句说明。
-  String get userMessage =>
-      snapshot == null ? '云端历史已经压缩，这台设备暂时不能自动重建' : '云端历史已经压缩，这台设备要从云端快照重新克隆';
-
-  @override
-  String toString() =>
-      'SyncHistoryCompacted(earliest=$earliestSeq, after=$after, '
-      'head=$head, snapshot=${snapshot?.seq})';
-}
-
-/// 一页远端提交与它到达的服务端位置。
-class ServerCommitPage {
-  const ServerCommitPage({
-    required this.commits,
-    required this.head,
-    required this.hasMore,
-    this.earliestSeq = 1,
-    this.snapshot,
-  });
-
-  factory ServerCommitPage.fromJson(Map<String, Object?> json) =>
-      ServerCommitPage(
-        commits: [
-          for (final item in (json['commits'] as List? ?? const []))
-            if (item is Map)
-              ServerCommit.fromJson(item.cast<String, Object?>()),
-        ],
-        head: (json['head'] as num?)?.toInt() ?? 0,
-        hasMore: json['has_more'] == true,
-        earliestSeq: (json['earliest_seq'] as num?)?.toInt() ?? 1,
-        snapshot: _snapshotOf(json['snapshot']),
-      );
-
-  final List<ServerCommit> commits;
-  final int head;
-  final bool hasMore;
-
-  /// 保留下界：第一条仍然可以拉取的序号，没有删除过提交时为 1。
-  final int earliestSeq;
-
-  /// 当前快照指针；没有登记时为空。
-  final ServerSnapshot? snapshot;
-}
-
-/// 一次推送的结果：推送之后的服务端位置，与请求逐条对应的服务端序号。
-class ServerPushResult {
-  const ServerPushResult({required this.head, this.seqs = const []});
-
-  final int head;
-  final List<int> seqs;
-}
-
-/// 账号级命名版本的一行；[deletedAt] 非空表示这个名字已被删除（墓碑）。
-class SyncRefRow {
-  const SyncRefRow({
-    required this.name,
-    required this.commitUid,
-    this.note = '',
-    this.updatedAt,
+/// Sync v2 一行远端状态（`GET /v2/sync/pull`）。
+class SyncRowData {
+  const SyncRowData({
+    required this.tableName,
+    required this.rowId,
+    required this.serverSeq,
+    required this.updatedAt,
     this.deletedAt,
+    this.payload,
   });
 
-  factory SyncRefRow.fromJson(Map<String, Object?> json) => SyncRefRow(
-    name: json['name'] as String? ?? '',
-    commitUid: json['commit_uid'] as String? ?? '',
-    note: json['note'] as String? ?? '',
-    updatedAt: _parseTime(json['updated_at']),
-    deletedAt: _parseTime(json['deleted_at']),
+  factory SyncRowData.fromJson(Map<String, Object?> json) => SyncRowData(
+    tableName: json['table_name'] as String? ?? '',
+    rowId: json['row_id'] as String? ?? '',
+    serverSeq: (json['server_seq'] as num?)?.toInt() ?? 0,
+    updatedAt: json['updated_at'] as String? ?? '',
+    deletedAt: json['deleted_at'] as String?,
+    payload: (json['payload'] as Map?)?.cast<String, Object?>(),
   );
 
-  final String name;
-  final String commitUid;
-  final String note;
-  final DateTime? updatedAt;
-  final DateTime? deletedAt;
+  final String tableName;
+  final String rowId;
+  final int serverSeq;
+  final String updatedAt;
+  final String? deletedAt;
+  final Map<String, Object?>? payload;
 
   bool get isDeleted => deletedAt != null;
+}
+
+/// Sync v2 推送或重基线提交的一行变更（`POST /v2/sync/push`、`POST /v2/sync/rebaseline`）。
+class SyncPushRowInput {
+  const SyncPushRowInput({
+    required this.tableName,
+    required this.rowId,
+    required this.updatedAt,
+    this.deletedAt,
+    this.payload,
+  });
+
+  final String tableName;
+  final String rowId;
+  final String updatedAt;
+  final String? deletedAt;
+  final Map<String, Object?>? payload;
+
+  Map<String, Object?> toJson() => {
+    'table_name': tableName,
+    'row_id': rowId,
+    'updated_at': updatedAt,
+    if (deletedAt != null) 'deleted_at': deletedAt,
+    if (payload != null) 'payload': payload,
+  };
+}
+
+/// 服务端游标与世代状态（`GET /v2/sync/state`）。
+class ServerSyncState {
+  const ServerSyncState({
+    required this.head,
+    required this.generation,
+    required this.schemaVersion,
+    required this.protocolVersion,
+  });
+
+  factory ServerSyncState.fromJson(Map<String, Object?> json) =>
+      ServerSyncState(
+        head: json['head'] as int,
+        generation: json['generation'] as int,
+        schemaVersion: json['schema_version'] as int,
+        protocolVersion: json['sync_protocol_version'] as int,
+      );
+
+  final int head;
+  final int generation;
+  final int schemaVersion;
+  final int protocolVersion;
+}
+
+/// 一次 `POST /v2/sync/push` 响应：推送后水位、世代与逐行服务端序号。
+class ServerSyncPushResult {
+  const ServerSyncPushResult({
+    required this.head,
+    required this.generation,
+    this.rows = const [],
+  });
+
+  factory ServerSyncPushResult.fromJson(Map<String, Object?> json) =>
+      ServerSyncPushResult(
+        head: json['head'] as int,
+        generation: json['generation'] as int,
+        rows: [
+          for (final item in (json['results'] as List))
+            SyncPushAckRow.fromJson((item as Map).cast<String, Object?>()),
+        ],
+      );
+
+  final int head;
+  final int generation;
+  final List<SyncPushAckRow> rows;
+}
+
+class SyncPushAckRow {
+  const SyncPushAckRow({
+    required this.tableName,
+    required this.rowId,
+    required this.serverSeq,
+    required this.accepted,
+  });
+
+  factory SyncPushAckRow.fromJson(Map<String, Object?> json) => SyncPushAckRow(
+    tableName: json['table_name'] as String? ?? '',
+    rowId: json['row_id'] as String? ?? '',
+    serverSeq: (json['server_seq'] as num?)?.toInt() ?? 0,
+    accepted: json['applied'] as bool,
+  );
+
+  final String tableName;
+  final String rowId;
+  final int serverSeq;
+  final bool accepted;
+}
+
+/// 一页 Sync v2 拉取结果（`GET /v2/sync/pull`）。
+class ServerSyncPullResult {
+  const ServerSyncPullResult({
+    required this.head,
+    required this.generation,
+    required this.hasMore,
+    required this.resetRequired,
+    this.rows = const [],
+  });
+
+  factory ServerSyncPullResult.fromJson(Map<String, Object?> json) =>
+      ServerSyncPullResult(
+        head: json['head'] as int,
+        generation: json['generation'] as int,
+        hasMore: json['has_more'] as bool,
+        resetRequired: json['reset_required'] as bool,
+        rows: [
+          for (final item in (json['rows'] as List))
+            SyncRowData.fromJson((item as Map).cast<String, Object?>()),
+        ],
+      );
+
+  final int head;
+  final int generation;
+  final bool hasMore;
+  final bool resetRequired;
+  final List<SyncRowData> rows;
+}
+
+/// 整库恢复后重基线结果（`POST /v2/sync/rebaseline`）。
+class ServerSyncRebaselineResult {
+  const ServerSyncRebaselineResult({
+    required this.head,
+    required this.generation,
+  });
+
+  factory ServerSyncRebaselineResult.fromJson(Map<String, Object?> json) =>
+      ServerSyncRebaselineResult(
+        head: json['head'] as int,
+        generation: json['generation'] as int,
+      );
+
+  final int head;
+  final int generation;
+}
+
+/// 云端 PDF 解析分页与扣分结果（`POST /v1/materials/pdf/parse`）。
+class ServerPdfParsePage {
+  const ServerPdfParsePage({
+    required this.pageNo,
+    this.label = '',
+    this.content = '',
+    this.imageHash,
+  });
+
+  factory ServerPdfParsePage.fromJson(Map<String, Object?> json) =>
+      ServerPdfParsePage(
+        pageNo: (json['page_no'] as num?)?.toInt() ?? 0,
+        label: json['label'] as String? ?? '',
+        content: json['content'] as String? ?? '',
+        imageHash: json['image_hash'] as String?,
+      );
+
+  final int pageNo;
+  final String label;
+  final String content;
+  final String? imageHash;
+}
+
+class ServerPdfParseResult {
+  const ServerPdfParseResult({
+    required this.title,
+    required this.outlineJson,
+    required this.pageCount,
+    required this.pages,
+    required this.costPoints,
+  });
+
+  factory ServerPdfParseResult.fromJson(Map<String, Object?> json) =>
+      ServerPdfParseResult(
+        title: json['title'] as String? ?? '',
+        outlineJson: json['outline_json'] as String? ?? '[]',
+        pageCount: (json['page_count'] as num?)?.toInt() ?? 0,
+        pages: [
+          for (final item in (json['pages'] as List? ?? const []))
+            if (item is Map)
+              ServerPdfParsePage.fromJson(item.cast<String, Object?>()),
+        ],
+        costPoints: (json['cost_points'] as num?)?.toDouble() ?? 0,
+      );
+
+  final String title;
+  final String outlineJson;
+  final int pageCount;
+  final List<ServerPdfParsePage> pages;
+  final double costPoints;
 }
 
 /// 服务端的就绪状态与它接受的客户端协议与结构版本。
@@ -511,67 +454,14 @@ class ServerReady {
 
   final bool ready;
   final int schemaVersion;
-
-  /// 服务端当前接受的整库备份客户端库版本（ADR-0102）；旧版服务端省略时为空。
   final int? backupSchemaVersion;
 }
 
-/// 服务端序列的最新位置、保留下界、压缩开关与当前快照。
-class ServerHead {
-  const ServerHead({
-    required this.head,
-    required this.schemaVersion,
-    this.logSchemaVersion = 0,
-    this.generation = 0,
-    this.earliestSeq = 1,
-    this.compact = false,
-    this.snapshot,
-  });
-
-  factory ServerHead.fromJson(Map<String, Object?> json) => ServerHead(
-    head: (json['head'] as num?)?.toInt() ?? 0,
-    schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 0,
-    logSchemaVersion: (json['log_schema_version'] as num?)?.toInt() ?? 0,
-    generation: (json['generation'] as num?)?.toInt() ?? 0,
-    earliestSeq: (json['earliest_seq'] as num?)?.toInt() ?? 1,
-    compact: json['compact'] == true,
-    snapshot: _snapshotOf(json['snapshot']),
-  );
-
-  final int head;
-  final int schemaVersion;
-
-  /// 云端当前提交序列使用的同步协议版本；序列为空时为 0（ADR-0102）。
-  final int logSchemaVersion;
-
-  /// 云端提交序列的重置代次；每次清空重建加一（ADR-0102）。
-  final int generation;
-
-  /// 保留下界：第一条仍然可以拉取的序号，没有删除过提交时为 1。
-  final int earliestSeq;
-
-  /// 服务端有没有打开快照压缩：关闭时登记只写指针、不删提交，客户端因此不上传
-  /// 整库快照，避免白占附件配额（ADR-0047）。旧版服务端没有这个字段时按关闭处理。
-  final bool compact;
-
-  /// 当前快照指针；没有登记时为空。
-  final ServerSnapshot? snapshot;
-
-  /// 拉取位置之后的提交是否已经被压缩删掉；为真时要从快照重建。
-  bool get historyCompacted => earliestSeq > 1;
-}
-
-/// 账号设备名册里的一台设备：设备标识、用户设置的别名、能力声明与最近出现时间。
-///
-/// 名册按最近出现时间倒序返回，最多 50 条；别名由用户设置，空串表示还没有别名，
-/// 界面此时退回显示设备标识的前 8 位（ADR-0048）。能力声明现在只有快照一种，
-/// 服务端存成布尔列；[syncedSeq] 是这台设备已经应用到的服务端序号，常规压缩
-/// 不越过活跃窗口内设备的最小值（ADR-0054 决定第 3 条）。
+/// 账号设备名册里的一台设备（已移除 `snapshot_capable`）。
 class ServerDevice {
   const ServerDevice({
     required this.deviceId,
     this.alias = '',
-    this.snapshotCapable = false,
     this.syncedSeq = 0,
     this.lastSeen,
   });
@@ -579,23 +469,13 @@ class ServerDevice {
   factory ServerDevice.fromJson(Map<String, Object?> json) => ServerDevice(
     deviceId: json['device_id'] as String? ?? '',
     alias: json['alias'] as String? ?? '',
-    snapshotCapable: json['snapshot_capable'] == true,
     syncedSeq: (json['synced_seq'] as num?)?.toInt() ?? 0,
     lastSeen: _parseTime(json['last_seen']),
   );
 
   final String deviceId;
-
-  /// 用户设置的别名；去掉首尾空白之后为空表示没有别名。
   final String alias;
-
-  /// 这台设备是否声明了 snapshot 能力。
-  final bool snapshotCapable;
-
-  /// 这台设备已经应用到的服务端序号。
   final int syncedSeq;
-
-  /// 服务端最后一次收到这台设备请求的时间。
   final DateTime? lastSeen;
 }
 
@@ -652,6 +532,7 @@ class ServerQuota {
     required this.freePoints,
     this.chatUsedPoints = 0,
     this.embeddingUsedPoints = 0,
+    this.pdfUsedPoints = 0,
     this.chargedPoints,
     this.remainingPoints,
   });
@@ -663,6 +544,7 @@ class ServerQuota {
     chatUsedPoints: (json['chat_used_points'] as num?)?.toDouble() ?? 0,
     embeddingUsedPoints:
         (json['embedding_used_points'] as num?)?.toDouble() ?? 0,
+    pdfUsedPoints: (json['pdf_used_points'] as num?)?.toDouble() ?? 0,
     // 没有开通收款时服务端不回这两项，界面不显示积分那一行。
     chargedPoints: _points(json['charged_points']),
     remainingPoints: _points(json['remaining_points']),
@@ -673,15 +555,16 @@ class ServerQuota {
 
   final String day;
 
-  /// 聊天与嵌入当天已结算用量的合计，向上取整到整积分；不含还在途的请求。
+  /// 聊天、嵌入与云端 PDF 解析当天已结算用量的合计，向上取整到整积分；不含还在途的请求。
   final int usedPoints;
 
-  /// 聊天与嵌入共用的每日免费积分；0 表示不限。
+  /// 聊天、嵌入与云端 PDF 解析共用的每日免费积分；0 表示不限。
   final int freePoints;
 
-  /// 两类用量各自折成的积分，保留一位小数，用来看出哪类请求占用了额度。
+  /// 三类用量各自折成的积分，保留一位小数，用来看出哪类请求占用了额度。
   final double chatUsedPoints;
   final double embeddingUsedPoints;
+  final double pdfUsedPoints;
 
   /// 当天已经核销成功的积分与余额副本里还可以使用的积分；没有开通收款时为 null。
   final int? chargedPoints;
@@ -790,19 +673,3 @@ DateTime? _parseTime(Object? value) {
   if (value is! String || value.isEmpty) return null;
   return DateTime.tryParse(value)?.toLocal();
 }
-
-/// problem 的 `extra` 里可能是数字，也可能是字符串形式的数字。
-int? _intOf(Object? value) => switch (value) {
-  num number => number.toInt(),
-  String text => int.tryParse(text.trim()),
-  _ => null,
-};
-
-String? _stringOf(Object? value) =>
-    value is String && value.trim().isNotEmpty ? value.trim() : null;
-
-/// 响应里的 `snapshot` 字段：对象时解析，缺失或为空时返回空。
-ServerSnapshot? _snapshotOf(Object? value) => switch (value) {
-  final Map map => ServerSnapshot.fromJson(map.cast<String, Object?>()),
-  _ => null,
-};

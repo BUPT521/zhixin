@@ -17,7 +17,6 @@ import 'live_view.dart';
 import 'material_find_controller.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
-import 'study_plan_setup.dart';
 import 'undo_feedback.dart';
 import 'zhixin_dialog.dart';
 import 'workspace_widgets.dart';
@@ -39,19 +38,17 @@ class MaterialDetailPage extends StatefulWidget {
     this.pageFrom,
     this.pageTo,
     this.stepTitle,
-    this.studyPlanId,
     this.planItemId,
   });
 
   final String materialId;
 
-  /// 本次学习步骤覆盖的页码；为空时显示全部页面。
+  /// 本次覆盖的页码；为空时显示全部页面。
   final int? pageFrom;
   final int? pageTo;
   final String? stepTitle;
 
-  /// 从学习步骤打开时记下计划与步骤，从这里开始的讨论会绑回这一步。
-  final String? studyPlanId;
+  /// 从待办事项打开时记下条目标识，便于关联讨论。
   final String? planItemId;
 
   @override
@@ -249,22 +246,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   Future<void> _startDiscussion(MaterialPage page, Material material) async {
     final scope = AppScope.of(context);
     try {
-      final planId = widget.studyPlanId;
-      final itemId = widget.planItemId;
-      final id = planId != null && itemId != null
-          ? await scope.study.systemPlan.startDiscussionAtStep(
-              planId: planId,
-              stepId: itemId,
-              pageNo: page.pageNo,
-            )
-          : await scope.chat.discussion.createConversation(
-              title: '《${material.title}》${material.position(page.pageNo)}',
-              goalId: material.goalId,
-              materialId: widget.materialId,
-              pageNo: page.pageNo,
-            );
+      final id = await scope.chat.discussion.createConversation(
+        title: '《${material.title}》${material.position(page.pageNo)}',
+        goalId: material.goalId,
+        materialId: widget.materialId,
+      );
       if (!mounted) return;
-      await openDiscussion(context, id);
+      await openDiscussion(context, id, planItemId: widget.planItemId);
     } catch (error, stack) {
       if (!mounted) return;
       final message = describeFailure(
@@ -297,12 +285,17 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         showToast(context, result.skippedReason ?? '这一页的内容没有变化');
         return;
       }
-      showActionToast(
-        context,
-        '已更正${material.position(page.pageNo)}',
-        label: '撤销',
-        onPressed: () => _undoCorrection(result.commitId!),
-      );
+      final receiptId = result.receiptId;
+      if (receiptId != null) {
+        showActionToast(
+          context,
+          '已更正${material.position(page.pageNo)}',
+          label: '撤销',
+          onPressed: () => _undoCorrection(receiptId),
+        );
+      } else {
+        showToast(context, '已更正${material.position(page.pageNo)}');
+      }
     } catch (error, stack) {
       if (!mounted) return;
       final message = describeFailure(
@@ -318,10 +311,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  Future<void> _undoCorrection(int commitId, {BuildContext? closeSheet}) {
+  Future<void> _undoCorrection(String receiptId, {BuildContext? closeSheet}) {
     return undoCommitWithFeedback(
       context,
-      commitId,
+      receiptId,
       // 撤销写入之后的重读由订阅完成（ADR-0014），这里不再另起一次读取。
 
       onUndone: () {
@@ -336,13 +329,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final scope = AppScope.of(context);
     final theme = context.zhixin;
     try {
-      final history = await scope.data.revisions.rowHistory(
-        table: 'material_page',
-        rowKey: page.id,
-      );
-      final active = await scope.data.revisions.activeCommits(
-        history.map((commit) => commit.id),
-      );
+      final receipts = await scope.data.receipts.active();
+      final pageReceipts = [
+        for (final receipt in receipts)
+          if (receipt.actionKind == 'correct_material_page' &&
+              receipt.undoPayloadJson.contains(page.id))
+            receipt,
+      ];
       if (!mounted) return;
       await showZhixinSheet<void>(
         context: context,
@@ -353,28 +346,24 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           ),
           child: SingleChildScrollView(
             padding: EdgeInsets.only(bottom: theme.space.xs),
-            child: history.isEmpty
-                ? Text('这一页还没有更正记录。', style: theme.text.bodyMedium)
+            child: pageReceipts.isEmpty
+                ? Text('这一页暂无可撤销的近期更正。', style: theme.text.bodyMedium)
                 : GroupCard(
                     children: [
-                      for (final commit in history)
+                      for (final receipt in pageReceipts)
                         GroupRow(
                           icon: FLucideIcons.penLine,
-                          title: timeText(commit.createdAt),
-                          subtitle: active.contains(commit.id)
-                              ? '更正了这一页'
-                              : '已撤销',
-                          suffix: active.contains(commit.id)
-                              ? forui.FButton(
-                                  variant: forui.FButtonVariant.ghost,
-                                  mainAxisSize: MainAxisSize.min,
-                                  onPress: () => _undoCorrection(
-                                    commit.id,
-                                    closeSheet: sheetContext,
-                                  ),
-                                  child: const Text('撤销'),
-                                )
-                              : const SizedBox.shrink(),
+                          title: timeText(receipt.createdAt),
+                          subtitle: receipt.summary,
+                          suffix: forui.FButton(
+                            variant: forui.FButtonVariant.ghost,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => _undoCorrection(
+                              receipt.id,
+                              closeSheet: sheetContext,
+                            ),
+                            child: const Text('撤销'),
+                          ),
                           onPress: null,
                           mutedWhenDisabled: false,
                         ),
@@ -420,18 +409,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
           showBack: true,
           actions: [
-            if (material != null) ...[
-              ZhixinHeaderAction(
-                icon: FLucideIcons.route,
-                tooltip: '系统学习',
-                onPressed: () =>
-                    showStudyPlanSetup(context, material: material),
-              ),
+            if (material != null)
               ZhixinHeaderButton(
                 label: '归属',
                 onPressed: () => changeMaterialGoal(context, material),
               ),
-            ],
           ],
         ),
         child: Builder(
@@ -503,8 +485,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         children: [
           StatusTag(material.kindLabel),
           _GoalTag(material: material),
-          if (material.sourceRef != null)
-            StatusTag(material.sourceRef!, tone: TagTone.muted),
+          if (material.sourceFileName != null)
+            StatusTag(material.sourceFileName!, tone: TagTone.muted),
         ],
       ),
       if (_hasRange) ...[
@@ -553,13 +535,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           if (index < leading.length) return leading[index];
           if (loading) return const ListSkeleton(rows: 3);
           if (all.isEmpty) {
+            final isDocx = material.sourceKind == MaterialSourceKind.docx;
             return EmptyCard(
               icon: FLucideIcons.fileText,
               title: '这份材料还没有原文',
-              description: material.isDocx
+              description: isDocx
                   ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
                   : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
-              action: material.isDocx
+              action: isDocx
                   ? null
                   : forui.FButton(
                       mainAxisSize: MainAxisSize.min,
@@ -570,11 +553,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             );
           }
           if (visible.isEmpty) {
+            final isDocx = material.sourceKind == MaterialSourceKind.docx;
             return EmptyCard(
               icon: FLucideIcons.fileText,
               title: '这一步的页码还没有原文',
               description: '可以查看全部页面，或先补充这一页。',
-              action: material.isDocx
+              action: isDocx
                   ? null
                   : forui.FButton(
                       variant: forui.FButtonVariant.outline,
@@ -680,7 +664,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             children: [
               Text(
                 '${material.position(page.pageNo)}'
-                '${page.label == null ? '' : ' · ${page.label}'}',
+                '${page.label.isEmpty ? '' : ' · ${page.label}'}',
                 style: theme.text.labelLarge,
               ),
               SizedBox(height: theme.space.tight),

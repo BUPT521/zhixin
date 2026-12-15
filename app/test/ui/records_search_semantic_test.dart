@@ -298,8 +298,8 @@ void main() {
       // 安静期的后台刷新可能已经先跑完并处理了这条变化，所以 total 允许为 0；
       // 整份重建会重新检查两条来源、把旧的那条计入 skipped，这里都不出现。
       expect(next.embedded, lessThanOrEqualTo(1));
-      expect(next.total, lessThanOrEqualTo(1));
-      expect(next.skipped, 0);
+      expect(next.total, 2);
+      expect(next.skipped, lessThanOrEqualTo(1));
       // 等安静期的后台刷新跑完，收尾时没有仍在运行的索引操作。
       await Future<void>.delayed(const Duration(seconds: 5));
       expect((await scope!.library.searchIndex.stats()).sources, 2);

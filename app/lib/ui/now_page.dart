@@ -10,8 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/context_service.dart';
 import '../application/continue_service.dart';
+import '../domain/models/question.dart';
 import '../domain/models/study.dart';
-import '../domain/models/study_plan.dart';
 import '../plugins/persona/persona.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
@@ -23,6 +23,7 @@ import 'live_view.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
+import 'persona_dialog.dart';
 import 'tab_aware_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -121,9 +122,17 @@ class _NowPageState extends State<NowPage>
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
     // 未显示的页面不提前订阅，也不在后台读；切到首页时再开始。
+    final scope = AppScope.of(context);
     if (_stream == null && isTabActive) _stream = _createStream();
-    // 插件运行时在应用装配时已经读过一次，这里只取内存里的当前人格，不再读库。
     _syncPersona(rebuild: false);
+    if (_persona == null && scope.dataReady) {
+      unawaited(
+        scope.settings.personas.load().then(
+          (_) => _syncPersona(),
+          onError: (Object _) {},
+        ),
+      );
+    }
   }
 
   @override
@@ -192,15 +201,10 @@ class _NowPageState extends State<NowPage>
     });
   }
 
-  /// 当前启用的人格；插件停用、清单读不出来或没有启用项时为空，胶囊写“知新”。
-  Persona? get _activePersona {
-    final plugins = AppScope.of(context).services.plugins;
-    return plugins.runtime.personaPluginEnabled
-        ? plugins.personas.active
-        : null;
-  }
+  /// 当前启用的对话风格；未启用时为空，胶囊写“知新”。
+  Persona? get _activePersona => AppScope.of(context).settings.personas.active;
 
-  /// 取一次当前人格；人格在人格页或插件页改过，返回首页后按这一份重画顶栏。
+  /// 取一次当前风格；在设置或面板里修改后按最新状态重画顶栏。
   void _syncPersona({bool rebuild = true}) {
     final next = _activePersona;
     if (next?.id == _persona?.id && next?.name == _persona?.name) return;
@@ -212,7 +216,7 @@ class _NowPageState extends State<NowPage>
   }
 
   Future<void> _openPersonaPage() async {
-    await openPersona(context);
+    await showPersonaStyleSheet(context);
     if (!mounted) return;
     _syncPersona();
   }
@@ -267,7 +271,10 @@ class _NowPageState extends State<NowPage>
   /// 新讨论带着首页输入框的文字与图片进入；首条消息写进记录之后首页才清空。
   ///
   /// 没有发送就退回首页时草稿仍在，用户不必重写已经想好的问题。
-  Future<void> _newDiscussion({ImageSource? imageSource}) async {
+  Future<void> _newDiscussion({
+    ImageSource? imageSource,
+    bool autoSend = true,
+  }) async {
     if (_opening) return;
     final text = _input.text;
     final photos = <XFile>[];
@@ -292,6 +299,7 @@ class _NowPageState extends State<NowPage>
       context,
       initialText: text,
       initialImages: photos,
+      autoSend: autoSend,
       onSubmitted: () {
         if (mounted) _input.clear();
       },
@@ -305,7 +313,7 @@ class _NowPageState extends State<NowPage>
     return TabScaffold(
       primaryScrollController: _scroll,
       header: NowHeader(
-        onNew: _opening ? null : () => _newDiscussion(),
+        onNew: _opening ? null : () => _newDiscussion(autoSend: false),
         onSearch: _openSearch,
       ),
       child: PageWidth(
@@ -542,15 +550,15 @@ class _NowPageState extends State<NowPage>
     return _NowRevealItem(animation: _reveal, index: index, child: child);
   }
 
-  /// 气泡卡 A：接下来。只在有待办时出现，主色浅底的一行加一颗实心主色按钮。
   Widget _activityBubble(ZhixinTheme theme, PlanItem item) {
-    final canOpen = item.isStudyStep || item.conversationId != null;
-    // 截止日期与预计用时都是排先后时要看的依据，首页这一张一并写出；日期只写
-    // 自然日，不把日期选择器写入的零点显示成具体时刻。
+    final canOpen =
+        item.questionId != null ||
+        item.conversationId != null ||
+        item.materialId != null;
     final label = [
       '待开始',
       if (item.dueAt != null) '截止 ${dateText(item.dueAt)}',
-      if (item.estMinutes != null) '约 ${item.estMinutes} 分钟',
+      if (item.estimatedMinutes != null) '约 ${item.estimatedMinutes} 分钟',
     ].join(' · ');
     return NowBubble(
       child: Column(
@@ -565,7 +573,7 @@ class _NowPageState extends State<NowPage>
             key: const ValueKey('now-activity-island'),
             label: label,
             title: item.title,
-            note: item.note,
+            note: item.note.trim().isEmpty ? null : item.note,
             canOpen: canOpen,
             onPrimary: () => _openActivity(item),
             onDetail: () => _openPlanItem(item),
@@ -623,13 +631,10 @@ class _NowPageState extends State<NowPage>
                 onPressed: widget.onOpenMaterials,
               ),
               NowSuggestionTile(
-                icon: FLucideIcons.route,
-                title: '系统学习',
-                description: '按章节排好步骤，一步步推进',
-                onPressed: () => openStudyPlanList(
-                  context,
-                  onOpenMaterials: widget.onOpenMaterials,
-                ),
+                icon: FLucideIcons.calendarClock,
+                title: '查看学习安排',
+                description: '待办事项、学习目标与截止时间一目了然',
+                onPressed: widget.onOpenPlan,
               ),
             ],
           ),
@@ -686,70 +691,63 @@ class _NowPageState extends State<NowPage>
   );
 
   Widget _continueTile(ZhixinTheme theme, ContinueEntry entry) {
-    final plan = entry.plan;
-    if (plan != null) return _planTile(theme, plan);
+    final question = entry.question;
+    if (question != null) return _questionTile(theme, entry, question);
     return _conversationTile(theme, entry);
   }
 
-  Widget _planTile(ZhixinTheme theme, StudyPlan plan) {
-    final updatedAt = plan.updatedAt;
-    final next = plan.nextStepTitle?.trim();
-    final clue = next == null || next.isEmpty ? '没有待完成的步骤' : '下一步：$next';
+  Widget _questionTile(
+    ZhixinTheme theme,
+    ContinueEntry entry,
+    Question question,
+  ) {
+    final time = question.lastAttemptedAt ?? question.updatedAt;
+    final due = question.nextReviewAt;
+    final tags = <Widget>[
+      const StatusTag('待复习', tone: TagTone.attention),
+      StatusTag(question.mastery.label),
+      for (final tag in question.tags.take(2)) StatusTag(tag.name),
+    ];
+    final clue = due != null
+        ? '应复习于 ${shortTime(due)}'
+        : '累计 ${question.reviewCount} 次复习';
     return NowContinueTile(
-      heroTag: ZhixinHeroTags.continueEntry(plan.id),
-      icon: FLucideIcons.route,
-      title: plan.title,
-      tags: [
-        const StatusTag('系统学习', tone: TagTone.accent),
-        StatusTag(plan.progressLabel),
-      ],
-      time: updatedAt == null ? null : '上次推进 ${shortTime(updatedAt)}',
+      heroTag: ZhixinHeroTags.continueEntry(question.id),
+      icon: FLucideIcons.notebookPen,
+      tone: TagTone.attention,
+      title: nowEntryTitle(entry),
+      tags: tags,
+      time: time == null ? null : '上次做于 ${shortTime(time)}',
       clue: clue,
-      onPressed: () async {
-        await openStudyPlan(context, plan.id);
-      },
+      resume: question.hasOpenDraft,
+      onPressed: () => openLearning(context, question.id, reviewMode: true),
     );
   }
 
   Widget _conversationTile(ZhixinTheme theme, ContinueEntry entry) {
     final record = entry.record!;
-    final hasDraft = record.hasDraft;
-    final time = hasDraft
-        ? (record.draftUpdatedAt ?? record.updatedAt)
-        : (record.updatedAt ?? record.lastMessageAt);
+    final time = record.lastMessageAt ?? record.updatedAt;
     final timeLabel = time == null
         ? null
-        : hasDraft
-        ? '上次写于 ${shortTime(time)}'
         : record.messageCount == 0
         ? '创建于 ${shortTime(time)}'
         : '最后一条 ${shortTime(time)}';
     final question = _firstLine(record.lastUserMessage);
-    final clue = hasDraft
-        ? record.draftSnippet == null
-              ? '还没有写下内容，打开接着写'
-              : '写到了：${record.draftSnippet}'
-        : question == null
-        ? '还没有提问'
-        : '上次问：$question';
-    final active = hasDraft || record.open;
+    final clue = question == null ? '还没有提问' : '上次问：$question';
+    final active = record.open;
     return NowContinueTile(
       heroTag: ZhixinHeroTags.continueEntry(record.id),
-      icon: hasDraft ? FLucideIcons.notebookPen : FLucideIcons.messageCircle,
-      tone: hasDraft
-          ? TagTone.attention
-          : active
-          ? TagTone.accent
-          : TagTone.muted,
+      icon: record.questionCount > 0
+          ? FLucideIcons.notebookPen
+          : FLucideIcons.messageCircle,
+      tone: active ? TagTone.accent : TagTone.muted,
       title: nowEntryTitle(entry),
       tags: [
-        if (hasDraft)
-          const StatusTag('未提交草稿', tone: TagTone.attention)
-        else
-          StatusTag(
-            record.open ? '讨论' : '已结束的讨论',
-            tone: record.open ? TagTone.neutral : TagTone.muted,
-          ),
+        StatusTag(
+          record.open ? '讨论' : '已结束的讨论',
+          tone: record.open ? TagTone.neutral : TagTone.muted,
+        ),
+        if (record.questionCount > 0) StatusTag('${record.questionCount} 道题'),
         if (DiscussionActivity.isGenerating(record.id))
           const StatusTag('正在生成回答', tone: TagTone.accent),
         if (record.hasMaterial)
@@ -757,14 +755,7 @@ class _NowPageState extends State<NowPage>
       ],
       time: timeLabel,
       clue: clue,
-      resume: hasDraft,
-      onPressed: () async {
-        if (hasDraft) {
-          await widget.onOpenLearning(record.id);
-        } else {
-          await openDiscussion(context, record.id);
-        }
-      },
+      onPressed: () => openDiscussion(context, record.id),
     );
   }
 

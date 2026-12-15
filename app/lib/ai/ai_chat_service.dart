@@ -48,13 +48,24 @@ List<ChatMessage> selectBuddyHistory(
   List<ChatMessage> history, {
   int charBudget = buddyHistoryCharBudget,
 }) {
+  bool usableMessage(ChatMessage message) {
+    if (message.role != MessageRole.user &&
+        message.role != MessageRole.assistant) {
+      return false;
+    }
+    if (message.role == MessageRole.assistant &&
+        (message.payload?.fromModel == false ||
+            message.stopped ||
+            message.interrupted ||
+            message.truncated)) {
+      return false;
+    }
+    return message.content.trim().isNotEmpty || message.hasImages;
+  }
+
   final usable = uniqueById([
     for (final message in history)
-      if ((message.role == MessageRole.user ||
-              message.role == MessageRole.assistant) &&
-          message.payload?.fromModel != false &&
-          (message.content.trim().isNotEmpty || message.hasImages))
-        message,
+      if (usableMessage(message)) message,
   ], (message) => message.identity).toList(growable: false);
   if (usable.isEmpty) return const [];
   var used = 0;
@@ -161,7 +172,7 @@ class AiChatService implements BuddyAi {
     // 也不重新计时。
     final budget = LlmRequestBudget.answer(
       cancelToken: cancelToken,
-      sessionId: context.sessionId,
+      sessionId: context.conversationId,
     );
     try {
       final turn = await AgentLoop(client).run(
@@ -271,22 +282,9 @@ class AiChatService implements BuddyAi {
             parameters: {
               'type': 'object',
               'properties': {
-                'input': {
-                  'type': 'array',
-                  'items': {
-                    'type': 'object',
-                    'properties': {
-                      'type': {
-                        'type': 'string',
-                        'enum': ['input_text'],
-                      },
-                      'text': {'type': 'string'},
-                    },
-                    'required': ['type', 'text'],
-                  },
-                },
+                'ok': {'type': 'boolean'},
               },
-              'required': ['input'],
+              'required': ['ok'],
               'additionalProperties': false,
             },
           ),

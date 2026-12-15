@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
 import '../app_scope.dart';
 import '../application/docx_import.dart';
+import '../application/user_failure.dart';
 import '../domain/models/material.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
@@ -14,7 +15,6 @@ import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
 import 'navigation.dart';
-import 'study_plan_setup.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_dialog.dart';
@@ -208,8 +208,60 @@ class MaterialListState extends State<MaterialList>
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
       loadMaterialGoalChoices(context);
 
-  /// 从节标题发起导入：按材料页自己的流程选择粘贴原文或 Word 文件，导入成功
-  /// 之后打开新的一份。
+  Future<void> _importPdf() async {
+    final scope = AppScope.of(context);
+    final service = scope.library.material;
+    try {
+      final picked = await FilePicker.pickFile(
+        dialogTitle: '选择 PDF 文件',
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+      );
+      if (picked == null || !mounted) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      final goals = await scope.study.plan.goals();
+      if (!mounted) return;
+      final choice = await showGoalChoice(
+        context,
+        goals: goals,
+        title: '这份 PDF 属于哪个目标',
+        note: '将上传至知新服务解析分页正文与页面图像。',
+      );
+      if (choice == null || !mounted) return;
+      setState(() => _importingWord = true);
+      final parsed = await service.importPdf(
+        fileName: picked.name,
+        bytes: bytes,
+        goalId: choice.goalId,
+        expectedEpoch: service.dataEpoch,
+      );
+      if (!mounted) return;
+      showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
+      await _openImportedMaterial(parsed.materialId);
+    } on UserFailure catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '导入 PDF 材料',
+          kind: 'materials_import_pdf',
+          kept: '已有的材料没有改动',
+          next: '请确认已登录且网络畅通后重试',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _importingWord = false);
+    }
+  }
+
+  /// 从节标题发起导入：支持粘贴原文、Word 或 PDF 文件，导入成功之后打开新的一份。
   Future<void> _importFromHeading({required bool word}) async {
     if (word) {
       await _importWord();
@@ -241,7 +293,12 @@ class MaterialListState extends State<MaterialList>
         goalId: first.goalId,
         pages: [
           for (final draft in drafts)
-            (pageNo: draft.pageNo, content: draft.content, label: draft.label),
+            (
+              pageNo: draft.pageNo,
+              content: draft.content,
+              label: draft.label,
+              imageHash: null,
+            ),
         ],
       );
       await _openImportedMaterial(id);
@@ -329,6 +386,7 @@ class MaterialListState extends State<MaterialList>
               label: '从 Word 导入',
               onSelected: () => _importFromHeading(word: true),
             ),
+            ZhixinMenuItem(label: '从 PDF 导入', onSelected: _importPdf),
           ],
           triggerBuilder: (context, controller) => SectionLink(
             label: '导入材料',
@@ -343,10 +401,12 @@ class MaterialListState extends State<MaterialList>
   /// 一条材料：左侧类型图标，标题下用标签写清类型、出处与页数，与学习记录、
   /// 事项的列表行同一套写法；行尾的菜单放低频的“添加一页”。
   Widget _materialTile(Material material) {
+    final isDocx = material.sourceKind == MaterialSourceKind.docx;
+    final unit = isDocx ? '个片段' : '页';
     final subtitle = [
       material.kindLabel,
-      ?material.sourceRef,
-      '${material.pageCount} ${material.isDocx ? '个片段' : '页'}',
+      ?material.sourceFileName,
+      '${material.pageCount} $unit',
     ].join(' · ');
     return ZhixinInteractiveRow(
       rowKey: ValueKey('material-row-${material.id}'),
@@ -354,9 +414,9 @@ class MaterialListState extends State<MaterialList>
       previewSubtitle: subtitle,
       clipRadius: BorderRadius.zero,
       leadingSwipe: ZhixinSwipeAction(
-        label: '系统学习',
-        icon: FLucideIcons.route,
-        onTriggered: () => showStudyPlanSetup(context, material: material),
+        label: '打开材料',
+        icon: FLucideIcons.bookOpen,
+        onTriggered: () => openMaterial(context, material.id),
       ),
       trailingSwipe: ZhixinSwipeAction(
         label: '改归属',
@@ -371,16 +431,11 @@ class MaterialListState extends State<MaterialList>
           onSelected: () => openMaterial(context, material.id),
         ),
         ZhixinContextAction(
-          label: '系统学习',
-          icon: FLucideIcons.route,
-          onSelected: () => showStudyPlanSetup(context, material: material),
-        ),
-        ZhixinContextAction(
           label: '改归属',
           icon: FLucideIcons.folderInput,
           onSelected: () => changeMaterialGoal(context, material),
         ),
-        if (!material.isDocx)
+        if (!isDocx)
           ZhixinContextAction(
             label: '添加一页',
             icon: FLucideIcons.filePlus,
@@ -401,12 +456,12 @@ class MaterialListState extends State<MaterialList>
         subtitleWidget: TagRow(
           children: [
             StatusTag(material.kindLabel),
-            if (material.sourceRef case final source?)
+            if (material.sourceFileName case final source?)
               StatusTag(source, icon: FLucideIcons.bookmark),
-            StatusTag('${material.pageCount} ${material.isDocx ? '个片段' : '页'}'),
+            StatusTag('${material.pageCount} $unit'),
           ],
         ),
-        suffix: material.isDocx
+        suffix: isDocx
             ? null
             : moreMenu(
                 items: [
@@ -509,7 +564,7 @@ class _MaterialDraft {
   });
 
   final String title;
-  final MaterialKind kind;
+  final MaterialSourceKind kind;
   final int pageNo;
   final String content;
   final String? sourceRef;
@@ -541,7 +596,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
   final _pageNo = TextEditingController(text: '1');
   final _label = TextEditingController();
   final _content = TextEditingController();
-  MaterialKind _kind = MaterialKind.slides;
+  MaterialSourceKind _kind = MaterialSourceKind.text;
   GoalChoice _goal = GoalChoice.unassigned;
   String? _titleError;
   String? _contentError;
@@ -598,15 +653,16 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             error: _titleError == null ? null : Text(_titleError!),
           ),
           SizedBox(height: theme.space.gap),
-          ZhixinSelect<MaterialKind>(
+          ZhixinSelect<MaterialSourceKind>(
             value: _kind,
             label: '类型',
-            options: {
-              for (final kind in MaterialKind.values)
-                if (kind != MaterialKind.unknown) kind: kind.label,
+            options: const {
+              MaterialSourceKind.text: '纯文本',
+              MaterialSourceKind.markdown: 'Markdown',
+              MaterialSourceKind.manual: '手动整理',
             },
             onChange: (value) =>
-                setState(() => _kind = value ?? MaterialKind.slides),
+                setState(() => _kind = value ?? MaterialSourceKind.text),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(

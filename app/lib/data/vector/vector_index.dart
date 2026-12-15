@@ -3,22 +3,10 @@ import 'dart:typed_data';
 
 import '../../domain/rules/embedding.dart';
 
-/// 记忆索引目录名；与语义索引目录同级，清空本机数据时一起删除。
-///
-/// 记忆按记忆表的有效性核对，与证据来源的核对规则不同，因此单独一个 collection。
-const String memoryIndexDirectoryName = 'memory_index';
-
-/// 语义索引拆成的两个 collection 的目录名；两者各有独立目录与状态文件。
-///
-/// 文本 collection 的 schema 固定，只存正文与全文索引；向量 collection 按嵌入
-/// 模型键分目录，只存向量、来源键与文本哈希。见 ADR-0030 决定第 4 条。
-const String textCollectionDirectoryName = 'text';
-const String vectorCollectionDirectoryName = 'vector';
+/// 单一文档混合 collection 的目录名（ADR-0124 决定第 1 条）。
+const String documentCollectionDirectoryName = 'documents';
 
 /// 名次融合的平滑常数：两路候选按 1/(常数 + 名次) 相加，名次越靠前贡献越大。
-///
-/// 文本 collection 的全文子查询与 `SearchIndexService` 的两路融合共用这个值，
-/// 拆分前后的顺序差异只来自“两路各自排序”而不是常数变化。
 const int vectorFusionRankConstant = 60;
 
 /// 索引里的一条命中：来源、片段正文与写入时的版本。
@@ -55,10 +43,15 @@ class StoredVector {
 
 /// 索引条目的当前状态：用于判断来源是否需要重写正文或重新嵌入。
 class IndexedSource {
-  const IndexedSource({required this.sourceVersion, required this.chunks});
+  const IndexedSource({
+    required this.sourceVersion,
+    required this.chunks,
+    this.hasVector = false,
+  });
 
   final String sourceVersion;
   final int chunks;
+  final bool hasVector;
 }
 
 /// 窗口批量写入里的一条来源。

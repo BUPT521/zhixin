@@ -130,7 +130,7 @@ void main() {
 
     await tester.tap(find.text('概率讲义'));
     // Word 材料的页在详情里也叫片段，与列表、引用一致。
-    await pumpUntil(tester, find.textContaining('第 1 个片段'));
+    await pumpUntil(tester, find.textContaining('第 1 页'));
     expect(find.text('添加一页'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.runAsync(
@@ -143,7 +143,7 @@ void main() {
     await tester.runAsync(() async {
       final id = await scope!.library.material.create(
         title: '更正测试讲义',
-        kind: MaterialKind.text,
+        kind: MaterialSourceKind.text,
       );
       await scope!.library.material.addPage(
         materialId: id,
@@ -197,7 +197,7 @@ void main() {
     final materialId = await tester.runAsync(() async {
       final id = await scope!.library.material.create(
         title: '导数讲义',
-        kind: MaterialKind.text,
+        kind: MaterialSourceKind.text,
       );
       await scope!.library.material.addPage(
         materialId: id,

@@ -97,15 +97,9 @@ void main() {
     await settle(tester);
     expect(find.text('保留这个问题'), findsOneWidget);
     await preview(tester, 'now-typed');
-    await tester.tap(find.text('系统学习').first);
+    await tester.tap(find.text('查看学习安排').first);
     await settle(tester);
-    expect(find.text('还没有学习计划'), findsOneWidget);
-    final materialButton = find.text('选择学习材料').last;
-    expect(materialButton, findsOneWidget);
-    await tester.ensureVisible(materialButton);
-    await tester.tap(materialButton.hitTestable());
-    await settle(tester);
-    expect(find.text('导入材料'), findsWidgets);
+    expect(find.text('还没有学习事项'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -121,7 +115,7 @@ void main() {
       await tester.runAsync(
         () => scope!.library.material.create(
           title: title,
-          kind: MaterialKind.text,
+          kind: MaterialSourceKind.text,
         ),
       );
       await tester.tap(find.text('记录').last);
@@ -252,7 +246,10 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
     await tester.runAsync(
-      () => scope!.testing.tasks.createItem(title: '整理第三章笔记', estMinutes: 30),
+      () => scope!.testing.tasks.createItem(
+        title: '整理第三章笔记',
+        estimatedMinutes: 30,
+      ),
     );
     await settle(tester);
     await tester.tap(find.text('整理第三章笔记').hitTestable());
@@ -370,16 +367,20 @@ void main() {
     expect(record, findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('records-filter-answer-wrong')));
+    await tester.tap(
+      find.byKey(const ValueKey('records-filter-mastery-mastered')),
+    );
     await settle(tester);
-    expect(find.textContaining('当前筛选：状态：'), findsOneWidget);
+    expect(find.textContaining('当前筛选：掌握度：'), findsOneWidget);
     expect(record, findsNothing);
     await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('records-filter-answer-open')));
+    await tester.tap(
+      find.byKey(const ValueKey('records-filter-mastery-unmastered')),
+    );
     await settle(tester);
     expect(record, findsOneWidget);
-    await tester.tap(find.descendant(of: record, matching: find.text('继续作答')));
+    await tester.tap(find.text('求极限 lim sin3x/2x，x 趋于 0'));
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.text('提交作答'), findsOneWidget);

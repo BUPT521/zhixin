@@ -3,20 +3,26 @@ library;
 
 import '../rules/coded_enum.dart';
 import '../rules/search_terms.dart';
-
 import '../rules/text.dart';
 
-typedef MaterialPageDraft = ({int pageNo, String content, String? label});
+typedef MaterialPageDraft = ({
+  int pageNo,
+  String content,
+  String? label,
+  String? imageHash,
+});
 
-/// 材料种类（01 `material.kind`）；界面按 [label] 显示。
-enum MaterialKind implements CodedEnum {
-  text('text', '文字材料'),
-  slides('slides', '课件'),
-  book('book', '教材'),
-  other('other', '其他'),
+/// 材料来源类型（01 `material.source_kind`）。
+enum MaterialSourceKind implements CodedEnum {
+  pdf('pdf', 'PDF 文档'),
+  docx('docx', 'Word 文档'),
+  markdown('markdown', 'Markdown'),
+  text('text', '纯文本'),
+  image('image', '图片'),
+  manual('manual', '手动整理'),
   unknown('', '种类未知');
 
-  const MaterialKind(this.value, this.label);
+  const MaterialSourceKind(this.value, this.label);
 
   @override
   final String value;
@@ -24,53 +30,77 @@ enum MaterialKind implements CodedEnum {
   @override
   final String label;
 
-  static MaterialKind fromValue(String? value) =>
-      codedValueOr(MaterialKind.values, value, unknown: unknown);
+  static MaterialSourceKind fromValue(String? value) =>
+      codedValueOr(MaterialSourceKind.values, value, unknown: unknown);
 }
 
-bool isDocxFile(String? name) => name?.toLowerCase().endsWith('.docx') ?? false;
+/// 材料解析状态（01 `material.parse_status`）。
+enum MaterialParseStatus implements CodedEnum {
+  pending('pending', '解析中'),
+  ready('ready', '已就绪'),
+  failed('failed', '解析失败'),
+  unknown('', '状态未知');
 
-String materialPosition(int? from, {int? to, bool isDocx = false}) {
+  const MaterialParseStatus(this.value, this.label);
+
+  @override
+  final String value;
+
+  @override
+  final String label;
+
+  static MaterialParseStatus fromValue(String? value) =>
+      codedValueOr(MaterialParseStatus.values, value, unknown: unknown);
+}
+
+/// 统一位置展示名称：全部按“第 N 页 / 第 M–N 页”表达（ADR-0121 决定第 4 条）。
+String materialPosition(int? from, {int? to}) {
   final first = from ?? to;
   if (first == null) return '';
   final position = to == null || to == first ? '$first' : '$first–$to';
-  return isDocx ? '第 $position 个片段' : '第 $position 页';
+  return '第 $position 页';
 }
 
-/// 一份可以按页引用的材料。
+/// 一份按页或按节组织的学习材料（01 `material`）。
 class Material {
   const Material({
     required this.id,
-    required this.title,
-    this.kind = MaterialKind.text,
-    this.sourceRef,
-    this.sourceFileName,
     this.goalId,
+    required this.title,
+    this.sourceKind = MaterialSourceKind.text,
+    this.sourceFileName,
+    this.sourceFileHash,
+    this.lastReadPage = 1,
+    this.totalPages = 0,
+    this.outlineJson,
+    this.parseStatus = MaterialParseStatus.ready,
     this.pageCount = 0,
     this.createdAt,
     this.updatedAt,
+    this.deletedAt,
   });
 
   final String id;
-  final String title;
-
-  /// 材料种类；读库时认不出的值回落到 [MaterialKind.unknown]。
-  final MaterialKind kind;
-  final String? sourceRef;
-  final String? sourceFileName;
   final String? goalId;
+  final String title;
+  final MaterialSourceKind sourceKind;
+  final String? sourceFileName;
+  final String? sourceFileHash;
+  final int lastReadPage;
+  final int totalPages;
+  final String? outlineJson;
+  final MaterialParseStatus parseStatus;
   final int pageCount;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final DateTime? deletedAt;
 
-  String get kindLabel => kind.label;
+  bool get deleted => deletedAt != null;
+  String get kindLabel => sourceKind.label;
+  String get label => title;
+  int get effectiveTotalPages => totalPages > 0 ? totalPages : pageCount;
 
-  String get label => sourceRef == null ? title : '$title · $sourceRef';
-
-  bool get isDocx => isDocxFile(sourceFileName);
-
-  String position(int? from, {int? to}) =>
-      materialPosition(from, to: to, isDocx: isDocx);
+  String position(int? from, {int? to}) => materialPosition(from, to: to);
 }
 
 /// 添加一页时页码已被占用；已有原文不覆盖，改动走更正入口。
@@ -83,21 +113,29 @@ class PageNumberTaken implements Exception {
   String toString() => '第 $pageNo 页已有原文';
 }
 
-/// 材料的一页；页码从 1 开始，作为引用的位置。
+/// 材料的一页；页码从 1 开始，作为引用位置（01 `material_page`）。
 class MaterialPage {
   const MaterialPage({
     required this.id,
     required this.materialId,
     required this.pageNo,
     required this.content,
-    this.label,
+    this.label = '',
+    this.imageHash,
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
   });
 
   final String id;
   final String materialId;
   final int pageNo;
-  final String? label;
+  final String label;
   final String content;
+  final String? imageHash;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? deletedAt;
 
   (String, int) get pageKey => (materialId, pageNo);
 
@@ -114,20 +152,18 @@ class MaterialHit {
     required this.materialTitle,
     required this.pageNo,
     required this.content,
-    this.label,
+    this.label = '',
     this.snippetText,
-    this.isDocx = false,
   });
 
   final String materialId;
   final String materialTitle;
   final int pageNo;
-  final String? label;
+  final String label;
   final String content;
   final String? snippetText;
-  final bool isDocx;
 
-  String get position => materialPosition(pageNo, isDocx: isDocx);
+  String get position => materialPosition(pageNo);
 
   (String, int) get pageKey => (materialId, pageNo);
 
@@ -135,7 +171,7 @@ class MaterialHit {
       snippetText ?? searchSnippet(content, const <String>[], limit: 80);
 }
 
-/// 一条引用；`verified` 表示 quote 能否在对应页里逐字找到。
+/// 一条引用；`verified` 表示 [quote] 能在对应页正文里逐字核对通过。
 class Citation {
   const Citation({
     required this.materialId,
@@ -143,7 +179,6 @@ class Citation {
     required this.quote,
     required this.verified,
     this.materialTitle,
-    this.isDocx = false,
   });
 
   factory Citation.fromJson(
@@ -166,7 +201,6 @@ class Citation {
       pageNo: pageNo is int ? pageNo : 0,
       quote: quote is String ? quote.trim() : '',
       verified: value['verified'] == true,
-      isDocx: value['is_docx'] == true,
       materialTitle:
           (value['material_title'] as String?) ??
           (materialId is String ? materialTitles[materialId] : null),
@@ -178,19 +212,17 @@ class Citation {
   final String quote;
   final bool verified;
   final String? materialTitle;
-  final bool isDocx;
 
   Map<String, Object?> toJson() => {
     'material_id': materialId,
     'page_no': pageNo,
     'quote': quote,
     'verified': verified,
-    if (isDocx) 'is_docx': true,
     if (materialTitle != null) 'material_title': materialTitle,
   };
 
   String get place {
     final title = materialTitle == null ? '材料' : '《${materialTitle!}》';
-    return '$title ${materialPosition(pageNo, isDocx: isDocx)}';
+    return '$title ${materialPosition(pageNo)}';
   }
 }

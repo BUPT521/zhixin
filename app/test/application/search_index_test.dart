@@ -15,11 +15,12 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
-import 'package:zhixin/data/repository/memory_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
-import 'package:zhixin/data/revisions/revision_cursor.dart';
 import 'package:zhixin/data/vector/embedding_codec.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 
 import '../support/memory_vector_index.dart';
@@ -30,7 +31,6 @@ import 'package:zhixin/data/vector/vector_store.dart';
 import '../support/direct_vector_store.dart';
 
 import 'package:zhixin/domain/models/evidence.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
 import '../support/test_db.dart';
@@ -54,6 +54,7 @@ Map<String, List<double>> _vectors() => {
   _messageLinear: [0.4, 0.4, 0.2, 0],
   _answerProbability: [0, 0, 0, 1],
   '例 3-2 的解法': [0, 0.2, 0.8, 0],
+  '例 3-2': [0, 0.2, 0.8, 0],
   // 同义改写：与“熵是系统混乱程度的度量”意思相同，措辞不同。
   '系统混乱程度怎么衡量': [0.98, 0.1, 0, 0],
 };
@@ -80,6 +81,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
   final attempts = AttemptRepository(db);
   final probability = await tasks.createGoal(title: '概率论期末');
   final linear = await tasks.createGoal(title: '线性代数作业');
@@ -107,12 +109,10 @@ Future<_Corpus> _seed(RawDatabase db) async {
     content: _pageLinear,
   );
 
-  final discussion = await conversations.create(title: '熵与时间');
-  await conversations.setGoal(discussion, probability);
-  await conversations.setMaterial(
-    discussion,
+  final discussion = await conversations.create(
+    title: '熵与时间',
+    goalId: probability,
     materialId: materialProbability,
-    pageNo: 1,
   );
   await conversations.append(
     discussion,
@@ -120,32 +120,33 @@ Future<_Corpus> _seed(RawDatabase db) async {
     content: _messageEntropy,
   );
 
-  final question = await conversations.create(sourceRef: '例 3-2');
-  await conversations.setGoal(question, probability);
-  await conversations.setMaterial(
-    question,
+  final qConv = await conversations.create(
+    goalId: probability,
     materialId: materialProbability,
-    pageNo: 2,
   );
   await conversations.append(
-    question,
+    qConv,
     role: MessageRole.user,
     content: '例 3-2 的解法',
   );
-  final attempt = await attempts.ensureOpenAttempt(question);
+  final qId = await questions.create(
+    goalId: probability,
+    conversationId: qConv,
+    materialId: materialProbability,
+    pageNo: 2,
+    stem: '例 3-2',
+  );
+  final attempt = await attempts.ensureOpen(qId);
   await attempts.submit(
     attempt.id,
-    answer: _answerProbability,
+    answerText: _answerProbability,
     isCorrect: true,
-    independent: true,
   );
 
-  final linearDiscussion = await conversations.create(title: '矩阵记号');
-  await conversations.setGoal(linearDiscussion, linear);
-  await conversations.setMaterial(
-    linearDiscussion,
+  final linearDiscussion = await conversations.create(
+    title: '矩阵记号',
+    goalId: linear,
     materialId: materialLinear,
-    pageNo: 1,
   );
   await conversations.append(
     linearDiscussion,
@@ -167,7 +168,6 @@ Future<
     RawDatabase db,
     EvidenceRepository repository,
     MemoryVectorIndex index,
-    MemoryVectorIndex textIndex,
     SearchIndexService service,
     _Corpus corpus,
   })
@@ -177,14 +177,11 @@ _rig({
   bool Function(SemanticSource source)? canSend,
   String Function()? epoch,
   Future<bool> Function()? cacheWrites,
-  Future<int> Function()? headCommit,
-  bool withCursors = false,
 }) async {
   final db = await openTestDb();
   final corpus = await _seed(db);
   final repository = EvidenceRepository(db);
   final index = MemoryVectorIndex(_spec);
-  final textIndex = MemoryVectorIndex(textOnlyModelSpec);
   final client =
       clientFor?.call(_spec) ??
       FixedEmbeddingClient(spec: _spec, vectors: _vectors());
@@ -193,12 +190,7 @@ _rig({
     initialClient: client,
     indexPath: '',
     epoch: () async => epoch?.call() ?? '0',
-    headCommit: headCommit,
-    // 读取位置写在库里的非阻塞位置；不打开时每次按全量扫描，与本轮迁移之前
-    // 的行为一致（方案 3.12）。
-    indexCursors: withCursors ? () => RevisionCursors(db) : null,
-    textStoreOpener: () async => DirectVectorStore(textIndex),
-    vectorStoreOpener: () async => DirectVectorStore(index),
+    storeOpener: (_) async => DirectVectorStore(index),
     initialShareFilter: canSend,
     queryTimeout: const Duration(seconds: 2),
     cacheWrites: cacheWrites,
@@ -207,7 +199,6 @@ _rig({
     db: db,
     repository: repository,
     index: index,
-    textIndex: textIndex,
     service: service,
     corpus: corpus,
   );
@@ -301,7 +292,7 @@ void main() {
 
     final refresh = await rig.service.refresh();
     expect(refresh.failure, IndexFailure.none);
-    expect(refresh.embedded, 7);
+    expect(refresh.embedded, 8);
 
     final result = await rig.service.search(
       '系统混乱程度怎么衡量',
@@ -311,7 +302,7 @@ void main() {
     expect(result.usable, isTrue);
     expect(result.timings.embedMs, greaterThanOrEqualTo(0));
     expect(result.timings.candidates, greaterThan(0));
-    expect(result.entries, 7);
+    expect(result.entries, 8);
     expect(result.hits, isNotEmpty);
     expect(
       result.hits.first.identity,
@@ -346,11 +337,11 @@ void main() {
     addTearDown(rig.index.close);
 
     final first = await rig.service.refresh();
-    expect(first.embedded, 7);
+    expect(first.embedded, 8);
 
     final second = await rig.service.refresh();
     expect(second.embedded, 0);
-    expect(second.skipped, 7);
+    expect(second.skipped, 8);
 
     await updateRow(
       rig.db,
@@ -371,18 +362,18 @@ void main() {
     );
     final third = await rig.service.refresh();
     expect(third.embedded, 1);
-    expect(third.skipped, 6);
+    expect(third.skipped, 7);
 
     final stats = await rig.service.stats();
-    expect(stats.entries, 7);
-    expect(stats.sources, 7);
+    expect(stats.entries, 8);
+    expect(stats.sources, 8);
   });
 
   test('强制重写部分失败时保留旧来源的计数，清空时重置统计', () async {
     final rig = await _rig();
     addTearDown(rig.db.close);
     addTearDown(rig.service.close);
-    expect((await rig.service.refresh()).embedded, 7);
+    expect((await rig.service.refresh()).embedded, 8);
 
     rig.service.configure(
       client: _MutatingClient(
@@ -396,10 +387,10 @@ void main() {
     );
     final refresh = await rig.service.refresh(force: true);
     expect(refresh.failed, 1);
-    expect(refresh.embedded, 6);
+    expect(refresh.embedded, 7);
     final retained = await rig.service.stats();
-    expect(retained.sources, 7);
-    expect(retained.entries, 7);
+    expect(retained.sources, 8);
+    expect(retained.entries, 8);
     expect(retained.builtAt, isNotNull);
 
     await rig.service.clear();
@@ -409,93 +400,69 @@ void main() {
     expect(cleared.builtAt, isNull);
   });
 
-  test('清空全部记录前释放两份索引句柄，之后按同一路径重新打开', () async {
+  test('清空全部记录前释放混合索引句柄，之后按同一路径重新打开', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
-    var textOpens = 0;
-    var textCloses = 0;
-    var vectorOpens = 0;
-    var vectorCloses = 0;
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
+    var opens = 0;
+    var closes = 0;
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async {
-        textOpens++;
-        return _TrackedStore(textIndex, () async => textCloses++);
-      },
-      vectorStoreOpener: () async {
-        vectorOpens++;
-        return _TrackedStore(
-          MemoryVectorIndex(_spec),
-          () async => vectorCloses++,
-        );
+      storeOpener: (spec) async {
+        opens++;
+        return _TrackedStore(MemoryVectorIndex(spec), () async => closes++);
       },
     );
     addTearDown(service.close);
 
-    expect((await service.refresh()).embedded, 7);
-    expect(textOpens, 1);
-    expect(vectorOpens, 1);
+    expect((await service.refresh()).embedded, 8);
+    expect(opens, 1);
     await service.release();
-    expect(textCloses, 1);
-    expect(vectorCloses, 1);
+    expect(closes, 1);
     expect(service.lastRefresh, isNull);
 
-    expect((await service.refresh()).embedded, 7);
-    expect(textOpens, 2);
-    expect(vectorOpens, 2);
+    expect((await service.refresh()).embedded, 8);
+    expect(opens, 2);
   });
 
   test('清空索引复用已经打开的句柄，不另开一份', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
-    var textOpens = 0;
-    var vectorOpens = 0;
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    final vectorIndex = MemoryVectorIndex(_spec);
+    var opens = 0;
+    final index = MemoryVectorIndex(_spec);
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async {
-        textOpens++;
-        return DirectVectorStore(textIndex);
-      },
-      vectorStoreOpener: () async {
-        vectorOpens++;
-        return DirectVectorStore(vectorIndex);
+      storeOpener: (_) async {
+        opens++;
+        return DirectVectorStore(index);
       },
     );
     addTearDown(service.close);
     await service.refresh();
-    expect(textOpens, 1);
-    expect(vectorOpens, 1);
+    expect(opens, 1);
 
-    // 清空复用这两个句柄：同一个 collection 同时只允许一个句柄，另开一份会
-    // 撞上“索引正被占用”，也会把旧句柄留在后台线程里。
     await service.clear();
-    expect(textOpens, 1);
-    expect(vectorOpens, 1);
-    expect(textIndex.entryCount, 0);
-    expect(vectorIndex.entryCount, 0);
+    expect(opens, 1);
+    expect(index.entryCount, 0);
   });
 
   test('限制更新来源数时保留批次以外已有的有效索引', () async {
     final rig = await _rig();
     addTearDown(rig.db.close);
     addTearDown(rig.service.close);
-    expect((await rig.service.refresh()).embedded, 7);
+    expect((await rig.service.refresh()).embedded, 8);
 
     final refresh = await rig.service.refresh(force: true, maxSources: 1);
     expect(refresh.embedded, 1);
     expect(refresh.removed, 0);
     final stats = await rig.service.stats();
-    expect(stats.sources, 7);
-    expect(stats.entries, 7);
+    expect(stats.sources, 8);
+    expect(stats.entries, 8);
   });
 
   test('清空时取消等待嵌入的刷新，之后可重新建索引', () async {
@@ -523,8 +490,8 @@ void main() {
     await clearing;
     expect((await pending).failure, IndexFailure.cancelled);
     expect((await rig.service.stats()).entries, 0);
-    expect((await rig.service.refresh()).embedded, 7);
-    expect((await rig.service.stats()).sources, 7);
+    expect((await rig.service.refresh()).embedded, 8);
+    expect((await rig.service.stats()).sources, 8);
   });
 
   test('模型 A→B→A 等候旧句柄关闭和过期的打开完成', () async {
@@ -536,15 +503,11 @@ void main() {
     final openingB = Completer<void>();
     final releaseB = Completer<void>();
     final transitions = <String>[];
-    var requestedSpec = _spec;
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: {}),
       indexPath: '',
-      textStoreOpener: () async =>
-          DirectVectorStore(MemoryVectorIndex(textOnlyModelSpec)),
-      vectorStoreOpener: () async {
-        final spec = requestedSpec;
+      storeOpener: (spec) async {
         transitions.add('open ${spec.id}');
         if (spec == specB) {
           openingB.complete();
@@ -565,11 +528,10 @@ void main() {
       await service.close();
     });
 
-    // 打开用一次刷新驱动：没有来源时不调用嵌入，只打开两份句柄。
+    // 打开用一次刷新驱动：没有来源时不调用嵌入，只打开单一句柄。
     expect((await service.refresh()).failure, IndexFailure.none);
     expect(transitions, ['open ${_spec.id}']);
 
-    requestedSpec = specB;
     service.configure(
       client: FixedEmbeddingClient(spec: specB, vectors: {}),
     );
@@ -579,7 +541,6 @@ void main() {
     releaseA.complete();
     await openingB.future;
 
-    requestedSpec = _spec;
     service.configure(
       client: FixedEmbeddingClient(spec: _spec, vectors: {}),
     );
@@ -620,11 +581,9 @@ void main() {
         },
       ),
       indexPath: '',
-      textStoreOpener: () async =>
-          DirectVectorStore(MemoryVectorIndex(textOnlyModelSpec)),
-      vectorStoreOpener: () async {
+      storeOpener: (spec) async {
         opened++;
-        return DirectVectorStore(MemoryVectorIndex(specB));
+        return DirectVectorStore(MemoryVectorIndex(spec));
       },
     );
     addTearDown(service.close);
@@ -639,7 +598,7 @@ void main() {
     );
     release.complete();
     expect((await search).failure, IndexFailure.cancelled);
-    expect(opened, 0);
+    expect(opened, 1);
     expect((await service.stats()).modelKey, specB.indexKey);
   });
 
@@ -649,8 +608,6 @@ void main() {
     final corpus = await _seed(db);
     final index = MemoryVectorIndex(_spec);
     addTearDown(index.close);
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    addTearDown(textIndex.close);
     final client = _MutatingClient(
       inner: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       onEmbed: (text) async {
@@ -668,16 +625,17 @@ void main() {
       repository: EvidenceRepository(db),
       initialClient: client,
       indexPath: '',
-      textStoreOpener: () async => DirectVectorStore(textIndex),
-      vectorStoreOpener: () async => DirectVectorStore(index),
+      storeOpener: (_) async => DirectVectorStore(index),
     );
+    addTearDown(service.close);
 
     final result = await service.refresh();
     expect(result.lateSkipped, greaterThanOrEqualTo(1));
-    // 正文在等待嵌入之前已经写好，因此文本集合仍有这一条；向量因为迟到放弃。
-    final stats = await service.stats();
-    expect(stats.sources, 7);
-    expect(index.sourceCount, 6);
+    expect(index.entryCount, 7);
+    expect(
+      index.indexedSources(['material_page:${corpus.materialProbability}:2']),
+      isEmpty,
+    );
   });
 
   test('更正后的来源版本与索引不一致时，语义候选不再进入回答', () async {
@@ -730,7 +688,7 @@ void main() {
     expect(timedOut.keywordOnly, isTrue);
     expect(timedOut.hits, isNotEmpty);
     expect(timedOut.hits.every((hit) => !hit.semantic), isTrue);
-    expect(timedOut.entries, 7);
+    expect(timedOut.entries, 8);
 
     final token = IndexCancelToken()..cancel();
     final cancelled = await rig.service.search(
@@ -765,10 +723,10 @@ void main() {
     expect(result.keywordOnly, isTrue);
     expect(result.hits, isNotEmpty);
     expect(result.hits.every((hit) => !hit.semantic), isTrue);
-    expect(result.entries, 7);
+    expect(result.entries, 8);
   });
 
-  test('没有配置嵌入来源时文本集合照常写入与检索，不标按意思', () async {
+  test('没有配置嵌入来源时仅全文模式照常写入与检索，不标按意思', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
@@ -777,14 +735,14 @@ void main() {
     final service = SearchIndexService(
       repository: repository,
       indexPath: '',
-      textStoreOpener: () async => DirectVectorStore(textIndex),
+      storeOpener: (_) async => DirectVectorStore(textIndex),
     );
     addTearDown(service.close);
     final refresh = await service.refresh();
     expect(refresh.failure, IndexFailure.none);
     expect(refresh.embedded, greaterThan(0));
     expect(refresh.textWritten, refresh.embedded);
-    expect(textIndex.entryCount, 7);
+    expect(textIndex.entryCount, 8);
     final result = await service.search(
       '熵',
       scope: const EvidenceScope.userAll(),
@@ -792,11 +750,11 @@ void main() {
     expect(result.usable, isTrue);
     expect(result.hits, isNotEmpty);
     expect(result.hits.every((hit) => !hit.semantic), isTrue);
-    expect(result.entries, 7);
+    expect(result.entries, 8);
     expect((await service.stats()).configured, isFalse);
   });
 
-  test('文本集合打不开时语义检索退回原文，刷新把异常交给调用方', () async {
+  test('混合集合打不开时语义检索退回原文，刷新把异常交给调用方', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
@@ -804,9 +762,7 @@ void main() {
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async => throw const VectorStoreFailure('测试里文本索引打不开'),
-      vectorStoreOpener: () async =>
-          DirectVectorStore(MemoryVectorIndex(_spec)),
+      storeOpener: (_) async => throw const VectorStoreFailure('测试里混合索引打不开'),
     );
     addTearDown(service.close);
 
@@ -820,67 +776,18 @@ void main() {
     await expectLater(service.refresh(), throwsA(isA<VectorStoreFailure>()));
   });
 
-  test('向量集合打不开时关键词仍然可用，刷新把异常交给调用方', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    await _seed(db);
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    final service = SearchIndexService(
-      repository: EvidenceRepository(db),
-      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
-      indexPath: '',
-      textStoreOpener: () async => DirectVectorStore(textIndex),
-      vectorStoreOpener: () async =>
-          throw const VectorStoreFailure('测试里向量索引打不开'),
-    );
-    addTearDown(service.close);
-
-    // 先写正文，再打开向量集合；向量打不开时刷新失败，正文已经是最新的。
-    await expectLater(service.refresh(), throwsA(isA<VectorStoreFailure>()));
-    expect(textIndex.entryCount, 7);
-
-    final result = await service.search(
-      '系统混乱程度怎么衡量',
-      scope: const EvidenceScope.userAll(),
-    );
-    expect(result.usable, isTrue);
-    expect(result.failure, IndexFailure.none);
-    expect(result.hits, isNotEmpty);
-    expect(result.hits.every((hit) => !hit.semantic), isTrue);
-  });
-
   test('数据代次变化后按当前数据重建索引', () async {
     var epoch = '1';
     final rig = await _rig(epoch: () => epoch);
     addTearDown(rig.db.close);
     addTearDown(rig.index.close);
     await rig.service.refresh();
-    expect(rig.index.entryCount, 7);
+    expect(rig.index.entryCount, 8);
 
     epoch = '2';
     final rebuilt = await rig.service.refresh();
-    expect(rebuilt.embedded, 7);
+    expect(rebuilt.embedded, 8);
     expect(rig.index.meta('epoch'), '2');
-  });
-
-  test('已处理到的提交编号记在 revision_cursor 的非阻塞位置，状态文件不再记它', () async {
-    final rig = await _rig(withCursors: true, headCommit: () async => 7);
-    addTearDown(rig.db.close);
-    addTearDown(rig.index.close);
-
-    final refreshed = await rig.service.refresh();
-    expect(refreshed.failed, 0);
-
-    final cursor = await RevisionCursors(rig.db).read(IndexCursorNames.search);
-    expect(cursor, isNotNull);
-    expect(cursor!.position, 7);
-    // 索引落后只会退回全量重建，所以它登记成非阻塞位置，裁剪与清理历史都
-    // 不受它影响（方案 3.12；位置不再带账号归属，ADR-0056）。
-    expect(cursor.blocking, isFalse);
-    expect(await RevisionCursors(rig.db).minimumBlockingPosition(), isNull);
-    // 状态文件只留模型键、维度与代次；提交编号不再写在那里。
-    expect(() => rig.textIndex.meta('commit_id'), throwsArgumentError);
-    expect(() => rig.index.meta('commit_id'), throwsArgumentError);
   });
 
   test('回答前检索把语义候选与原文命中按来源标识合并', () async {
@@ -919,8 +826,6 @@ void main() {
     final corpus = await _seed(db);
     final index = MemoryVectorIndex(_spec);
     addTearDown(index.close);
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    addTearDown(textIndex.close);
     final sent = <String>[];
     final selected = EmbeddingConfig(
       enabled: true,
@@ -943,8 +848,7 @@ void main() {
         sent: sent,
       ),
       indexPath: '',
-      textStoreOpener: () async => DirectVectorStore(textIndex),
-      vectorStoreOpener: () async => DirectVectorStore(index),
+      storeOpener: (_) async => DirectVectorStore(index),
       initialShareFilter: runtime.canSend,
     );
     addTearDown(service.close);
@@ -952,12 +856,10 @@ void main() {
     final refresh = await service.refresh();
     expect(refresh.failed, 0);
     expect(sent, isNotEmpty);
-    // 没有选中材料归属的记录不发送原文。
     expect(sent.any((text) => text.contains('矩阵的列向量')), isFalse);
-    // 正文不离开本机：文本集合收下全部来源，向量集合只收允许发送的来源。
-    expect(refresh.textWritten, 7);
-    expect(index.sourceCount, lessThan(6));
-    expect(refresh.embedded, index.sourceCount);
+    expect(refresh.textWritten, 8);
+    expect(refresh.embedded, lessThan(8));
+    expect(index.sourceCount, 8);
   });
 
   test('知新服务按 OpenAI 兼容格式发送，并拒绝维度不符的响应', () async {
@@ -1325,7 +1227,7 @@ void main() {
     final refresh = await rig.service.refresh();
     expect(refresh.failure, IndexFailure.error);
     expect(refresh.embedded, 0);
-    expect(refresh.failed, 7);
+    expect(refresh.failed, 8);
     expect(refresh.sourceProblem, '还没有登录');
     // 每个并发最多发一次请求就停下，不会对每一块再逐条重发。
     expect(down.calls, lessThanOrEqualTo(4));
@@ -1387,14 +1289,11 @@ void main() {
     };
     final index = MemoryVectorIndex(_spec);
     addTearDown(index.close);
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    addTearDown(textIndex.close);
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: vectors),
       indexPath: '',
-      textStoreOpener: () async => DirectVectorStore(textIndex),
-      vectorStoreOpener: () async => DirectVectorStore(index),
+      storeOpener: (_) async => DirectVectorStore(index),
     );
     addTearDown(service.close);
 
@@ -1431,8 +1330,6 @@ void main() {
     await _seed(db);
     final index = MemoryVectorIndex(_spec);
     addTearDown(index.close);
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    addTearDown(textIndex.close);
     final client = _CountingClient(
       FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
     );
@@ -1440,8 +1337,7 @@ void main() {
       repository: EvidenceRepository(db),
       initialClient: client,
       indexPath: '',
-      textStoreOpener: () async => DirectVectorStore(textIndex),
-      vectorStoreOpener: () async => DirectVectorStore(index),
+      storeOpener: (_) async => DirectVectorStore(index),
     );
     addTearDown(service.close);
 
@@ -1449,7 +1345,7 @@ void main() {
     final second = service.refresh();
     final results = await Future.wait([first, second]);
     expect(identical(results.first, results.last), isTrue);
-    expect(client.calls, 7);
+    expect(client.calls, 8);
   });
 
   test('一次刷新把多段正文合并成批量嵌入请求', () async {
@@ -1462,10 +1358,10 @@ void main() {
     addTearDown(rig.index.close);
 
     final refresh = await rig.service.refresh();
-    expect(refresh.embedded, 7);
+    expect(refresh.embedded, 8);
     final client = rig.service.client! as _BatchCountingClient;
     expect(client.batchCalls, 1);
-    expect(client.chunkCalls, 7);
+    expect(client.chunkCalls, 8);
   });
 
   test('查找命中的片段不再嵌入，未命中的照常补算', () async {
@@ -1483,12 +1379,12 @@ void main() {
     final client = rig.service.client! as _LookupClient;
     expect(refresh.cached, 2);
     expect(refresh.failed, 0);
-    expect(client.lookedUp, hasLength(7));
+    expect(client.lookedUp, hasLength(8));
     // 查找用的是片段正文的 SHA-256，与服务端的缓存键同一口径。
     expect(client.lookedUp, contains(embeddingTextHash(_pageEntropy)));
     expect(client.embedded, isNot(contains(_pageEntropy)));
     expect(client.embedded, isNot(contains(_messageEntropy)));
-    expect(client.embedded, hasLength(5));
+    expect(client.embedded, hasLength(6));
     // 命中的向量与重新嵌入的向量一样进索引。
     final result = await rig.service.search(
       '熵是系统混乱程度的度量。',
@@ -1550,9 +1446,9 @@ void main() {
     final refresh = await rig.service.refresh();
     final client = rig.service.client! as _LookupClient;
     expect(refresh.sourceProblem, '还没有登录');
-    expect(refresh.failed, 7);
+    expect(refresh.failed, 8);
     expect(client.embedded, isEmpty);
-    expect(rig.index.entryCount, 0);
+    expect(rig.index.entryCount, 8);
   });
 
   test('查找报其他错误时按全部未命中处理，刷新照常完成', () async {
@@ -1570,44 +1466,33 @@ void main() {
     final client = rig.service.client! as _LookupClient;
     expect(refresh.failed, 0);
     expect(refresh.sourceProblem, isNull);
-    expect(client.embedded, hasLength(7));
-    expect(rig.index.sourceCount, 7);
+    expect(client.embedded, hasLength(8));
+    expect(rig.index.sourceCount, 8);
   });
 
-  test('换模型只重建向量集合，文本集合的条目数不变', () async {
+  test('换模型重建混合集合，重新打开对应维度的索引', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
-    final textIndex = MemoryVectorIndex(textOnlyModelSpec);
-    var textOpens = 0;
-    var requestedSpec = _spec;
-    final vectorIndexes = <MemoryVectorIndex>[];
+    final indexes = <MemoryVectorIndex>[];
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async {
-        textOpens++;
-        return DirectVectorStore(textIndex);
-      },
-      vectorStoreOpener: () async {
-        final index = MemoryVectorIndex(requestedSpec);
-        vectorIndexes.add(index);
+      storeOpener: (spec) async {
+        final index = MemoryVectorIndex(spec);
+        indexes.add(index);
         return DirectVectorStore(index);
       },
     );
     addTearDown(service.close);
 
     final first = await service.refresh();
-    expect(first.embedded, 7);
-    expect(first.textWritten, 7);
-    expect(textIndex.entryCount, 7);
-    expect(vectorIndexes.single.entryCount, 7);
+    expect(first.embedded, 8);
+    expect(first.textWritten, 8);
+    expect(indexes.single.entryCount, 8);
 
-    // 换一个维度不同的模型：向量集合关闭后按新 spec 重建；正文没有变化，
-    // 文本集合只打开一次，也不重写。
     const specB = EmbeddingModelSpec(id: 'another-embed', dim: 8);
-    requestedSpec = specB;
     service.configure(
       client: FixedEmbeddingClient(
         spec: specB,
@@ -1618,13 +1503,10 @@ void main() {
       ),
     );
     final second = await service.refresh();
-    expect(second.embedded, 7);
-    expect(second.textWritten, 0);
-    expect(second.skipped, 0);
-    expect(textIndex.entryCount, 7);
-    expect(textOpens, 1);
-    expect(vectorIndexes, hasLength(2));
-    expect(vectorIndexes.last.entryCount, 7);
+    expect(second.embedded, 8);
+    expect(second.textWritten, 8);
+    expect(indexes, hasLength(2));
+    expect(indexes.last.entryCount, 8);
   });
 
   test('只有向量一路命中的记录标按意思，两路都命中的不标', () async {
@@ -1661,219 +1543,31 @@ void main() {
     );
   });
 
-  test('记忆索引按关键词相关性排序，改、删随之同步，不调用嵌入来源', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final memories = MemoryRepository(db);
-    final memoryIndex = MemoryVectorIndex(textOnlyModelSpec);
-    addTearDown(memoryIndex.close);
-    final service = SearchIndexService(
-      repository: EvidenceRepository(db),
-      indexPath: '',
-      clock: () => DateTime(2026, 11, 12, 10),
-      memoryStoreOpener: () async => DirectVectorStore(memoryIndex),
-    );
-    addTearDown(service.close);
-
-    // 记忆行按列写；索引只读正文与线索，改正文与删行也直接写。
-    Future<String> insertMemory(String id, String kind, String content) async {
-      await insertRow(db, 'memory', {
-        'id': id,
-        'kind': kind,
-        'content': content,
-        'source_kind': 'user',
-        'status': 'active',
-        'created_at': '2026-11-12 10:00:00',
-        'updated_at': '2026-11-12 10:00:00',
-      });
-      return id;
-    }
-
-    final root = await insertMemory('memory-root', 'episodic', '解分式方程时忘记检验增根');
-    final example = await insertMemory(
-      'memory-example',
-      'semantic',
-      '讲解时先给一个例子',
-    );
-    final timeLimit = await insertMemory(
-      'memory-time',
-      'semantic',
-      '这周晚上只有半小时',
-    );
-    final candidates = [root, example, timeLimit];
-
-    final ordered = await service.rankMemories(
-      query: '增根 检验',
-      memories: await memories.list(),
-      candidateIds: candidates,
-    );
-    expect(ordered, isNotNull);
-    expect(ordered!.first, root);
-    expect(memoryIndex.entryCount, 3);
-
-    // 改写之后旧正文不再命中，新正文进索引。
-    await updateRow(
-      db,
-      'memory',
-      {'content': '分式方程解完要把根代回原方程'},
-      where: 'id = ?',
-      whereArgs: [root],
-    );
-    final rewritten = await memories.list();
-    expect(
-      await service.rankMemories(
-        query: '增根 检验',
-        memories: rewritten,
-        candidateIds: candidates,
-      ),
-      isNot(contains(root)),
-    );
-    expect(
-      (await service.rankMemories(
-        query: '代回原方程',
-        memories: rewritten,
-        candidateIds: candidates,
-      ))!.first,
-      root,
-    );
-
-    // 删除的记忆不再留在索引里。
-    await deleteRows(db, 'memory', where: 'id = ?', whereArgs: [example]);
-    await service.rankMemories(
-      query: '例子',
-      memories: await memories.list(),
-      candidateIds: [root, timeLimit],
-    );
-    expect(memoryIndex.entryCount, 2);
-
-    // 索引只排候选：候选之外的相关记忆不参与本次排序。
-    expect(
-      await service.rankMemories(
-        query: '增根',
-        memories: await memories.list(),
-        candidateIds: [timeLimit],
-      ),
-      isEmpty,
-    );
-  });
-
-  test('记忆没变时不再逐条核对索引，改了一条就重新同步', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final memories = MemoryRepository(db);
-    final memoryIndex = MemoryVectorIndex(textOnlyModelSpec);
-    addTearDown(memoryIndex.close);
-    final store = _CountingVectorStore(memoryIndex);
-    final service = SearchIndexService(
-      repository: EvidenceRepository(db),
-      indexPath: '',
-      clock: () => DateTime(2026, 11, 12, 10),
-      memoryStoreOpener: () async => store,
-    );
-    addTearDown(service.close);
-    final root = await memories.create(
-      kind: MemoryKind.episodic,
-      content: '解分式方程时忘记检验增根',
-    );
-    final example = await memories.create(
-      kind: MemoryKind.semantic,
-      content: '讲解时先给一个例子',
-    );
-
-    Future<List<String>?> rank(String query) async => service.rankMemories(
-      query: query,
-      memories: await memories.list(),
-      candidateIds: [root, example],
-    );
-
-    expect((await rank('增根 检验'))!.first, root);
-    expect(store.lookups, 1);
-    expect(memoryIndex.entryCount, 2);
-    // 同一份记忆再查两次（召回与主动搜索各一次）：只查询，不再核对。
-    expect((await rank('增根 检验'))!.first, root);
-    expect(
-      await service.searchMemories(
-        query: '增根 检验',
-        memories: await memories.list(),
-        candidateIds: [root],
-        limit: 1,
-      ),
-      [root],
-    );
-    expect(store.lookups, 1);
-
-    // 改了一条正文：版本对不上，重新同步，新正文能查到、旧正文查不到。
-    await memories.updateContent(
-      root,
-      content: '分式方程解完要把根代回原方程',
-      kind: MemoryKind.episodic,
-    );
-    expect((await rank('代回原方程'))!.first, root);
-    expect(store.lookups, 2);
-    expect(await rank('增根 检验'), isNot(contains(root)));
-    expect(store.lookups, 2);
-  });
-
-  test('记忆索引打不开时返回空值，由调用方退回本机排序', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final service = SearchIndexService(
-      repository: EvidenceRepository(db),
-      indexPath: '',
-      memoryStoreOpener: () async => throw const VectorStoreFailure('没有本机向量库'),
-    );
-    addTearDown(service.close);
-    final memory = (
-      id: 'memory-1',
-      content: '解分式方程时忘记检验增根',
-      kind: MemoryKind.episodic,
-    );
-    final ordered = await service.rankMemories(
-      query: '增根',
-      memories: [
-        Memory(id: memory.id, kind: memory.kind, content: memory.content),
-      ],
-      candidateIds: [memory.id],
-    );
-    expect(ordered, isNull);
-  });
-
-  test('文本与向量两路并行：向量查询不等到文本回包才开始', () async {
+  test('单一混合集合上按顺序完成全文与向量召回并融合结果', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
-    final textGate = Completer<TextSearchResult>();
-    final vectorStarted = Completer<void>();
+    final events = <String>[];
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async => _GatedStore(
-        MemoryVectorIndex(textOnlyModelSpec),
-        onSearchText: () => textGate.future,
-      ),
-      vectorStoreOpener: () async => _GatedStore(
+      storeOpener: (_) async => _GatedStore(
         MemoryVectorIndex(_spec),
-        onSearch: () {
-          if (!vectorStarted.isCompleted) vectorStarted.complete();
-        },
+        onSearch: () => events.add('vector'),
       ),
       queryTimeout: const Duration(seconds: 5),
     );
     addTearDown(service.close);
     await service.refresh();
 
-    final pending = service.search(
+    final result = await service.search(
       _pageEntropy,
       scope: const EvidenceScope.userAll(),
       limit: 3,
     );
-    // 文本这一路还卡在闸门上，向量这一路却已经开始：两路是各自后台 isolate 上
-    // 的独立查询，彼此不排队的实现才能等到这个事件。
-    await vectorStarted.future.timeout(const Duration(seconds: 2));
-    textGate.complete(const TextSearchResult());
-    final result = await pending;
     expect(result.usable, isTrue);
+    expect(events, contains('vector'));
   });
 
   test('后台线程退出后丢弃死句柄重开，检索不必重启应用', () async {
@@ -1885,7 +1579,7 @@ void main() {
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       indexPath: '',
-      textStoreOpener: () async {
+      storeOpener: (_) async {
         opens++;
         return opens == 1
             ? closed
@@ -1897,8 +1591,6 @@ void main() {
     await service.refresh();
     expect(opens, 1);
 
-    // 后台索引线程退出：句柄自己报已关闭，这一份索引在这一进程里本该再也开不
-    // 回来。索引是派生数据，下一次检索丢掉死句柄、按同一路径重开即可。
     closed.markClosed();
     final again = await service.search(
       _pageEntropy,
@@ -1908,19 +1600,17 @@ void main() {
     expect(again.usable, isTrue);
   });
 
-  test('向量集合这一路失败时关键词照常返回，并把原因记进诊断', () async {
+  test('向量这一路失败时关键词照常返回，并把原因记进诊断', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
     final recorded = <String>[];
-    final vectorStore = _GatedStore(MemoryVectorIndex(_spec));
+    final store = _GatedStore(MemoryVectorIndex(_spec));
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async =>
-          _GatedStore(MemoryVectorIndex(textOnlyModelSpec)),
-      vectorStoreOpener: () async => vectorStore,
+      storeOpener: (_) async => store,
       recordFailure: (error, stack, {required String kind}) =>
           recorded.add('$kind:$error'),
       queryTimeout: const Duration(seconds: 5),
@@ -1928,12 +1618,11 @@ void main() {
     addTearDown(service.close);
     await service.refresh();
 
-    vectorStore.failSearch = true;
+    store.failSearch = true;
     final result = await service.search(
       _pageEntropy,
       scope: const EvidenceScope.userAll(),
     );
-    // 关键词一路照常给出结果，整次检索仍然可用；向量这一路的原因单独标出来。
     expect(result.usable, isTrue);
     expect(result.vectorFailure, IndexFailure.error);
     expect(result.keywordOnly, isTrue);
@@ -1942,7 +1631,7 @@ void main() {
     expect(recorded.single, contains('向量集合查询失败'));
   });
 
-  test('索引这一段有超时上界：文本集合不回包时检索按时返回', () async {
+  test('索引这一段有超时上界：集合不回包时检索按时返回', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
@@ -1950,7 +1639,7 @@ void main() {
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       indexPath: '',
-      textStoreOpener: () async => _GatedStore(
+      storeOpener: (_) async => _GatedStore(
         MemoryVectorIndex(textOnlyModelSpec),
         onSearchText: () => never.future,
       ),
@@ -1964,31 +1653,28 @@ void main() {
       _pageEntropy,
       scope: const EvidenceScope.userAll(),
     );
-    // 刷新收尾占着 collection 的串行队列时，等它做完没有尽头；检索按预算返回，
-    // 页面上的“正在检索…”因此有上界。
     expect(result.failure, IndexFailure.timeout);
     expect(started.elapsed, lessThan(const Duration(seconds: 2)));
   });
 
-  test('全量刷新把文本写入合并成批量提交', () async {
+  test('全量刷新把混合写入合并成批量提交', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
-    final textStore = _GatedStore(MemoryVectorIndex(textOnlyModelSpec));
+    final store = _GatedStore(MemoryVectorIndex(_spec));
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
       indexPath: '',
-      textStoreOpener: () async => textStore,
-      vectorStoreOpener: () async => _GatedStore(MemoryVectorIndex(_spec)),
+      storeOpener: (_) async => store,
     );
     addTearDown(service.close);
 
     final refresh = await service.refresh();
     expect(refresh.failed, 0);
     expect(refresh.textWritten, greaterThan(0));
-    expect(textStore.replaceSourceCalls, 0);
-    expect(textStore.writeSourcesCalls, 1);
+    expect(store.replaceSourceCalls, 0);
+    expect(store.writeSourcesCalls, 1);
   });
 }
 
@@ -2022,9 +1708,7 @@ _twoRouteRig() async {
       },
     ),
     indexPath: '',
-    textStoreOpener: () async =>
-        DirectVectorStore(MemoryVectorIndex(textOnlyModelSpec)),
-    vectorStoreOpener: () async => DirectVectorStore(MemoryVectorIndex(_spec)),
+    storeOpener: (_) async => DirectVectorStore(MemoryVectorIndex(_spec)),
   );
   addTearDown(service.close);
   final refresh = await service.refresh();
@@ -2202,19 +1886,6 @@ class _LookupClient extends EmbeddingClient {
 
   @override
   void dispose() {}
-}
-
-/// 记下逐条核对（`indexedSources`）次数的记忆索引替身：记忆没变时不该再核对。
-class _CountingVectorStore extends DirectVectorStore {
-  _CountingVectorStore(super.index);
-
-  int lookups = 0;
-
-  @override
-  Future<Map<String, IndexedSource>> indexedSources(List<String> keys) {
-    lookups++;
-    return super.indexedSources(keys);
-  }
 }
 
 /// 检索路径的替身：可以卡住关键词查询、记下向量查询的开始、按需报出“句柄

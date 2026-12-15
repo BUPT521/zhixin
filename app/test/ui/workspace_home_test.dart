@@ -3,18 +3,13 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/context_request.dart';
-import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/data/db/sql.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
-import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
-import 'package:zhixin/ui/study_plan_page.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_segmented.dart';
@@ -71,10 +66,7 @@ void main() {
     await openApp(tester);
     // 先用记忆页的新增写一条语义记忆，再把有效期改到昨天，使它成为过期条目。
     await tester.runAsync(() async {
-      await scope!.memory.edit.add(
-        kind: MemoryKind.semantic,
-        content: '本周只有半小时可用于复习',
-      );
+      await scope!.memory.edit.add(content: '本周只有半小时可用于复习');
       await updateRow(scope!.testing.db, 'memory', {
         'valid_until': DateTime.now()
             .subtract(const Duration(days: 1))
@@ -94,88 +86,6 @@ void main() {
       isFalse,
     );
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('首页可浏览系统学习，并恢复上次学习位置', (tester) async {
-    await openApp(tester);
-    final planId = await tester.runAsync(() async {
-      final goal = await scope!.testing.tasks.createGoal(title: '高等数学 · 导数与微分');
-      final material = await scope!.library.material.create(
-        title: '微积分学习讲义',
-        kind: MaterialKind.text,
-        goalId: goal,
-      );
-      await scope!.library.material.addPage(
-        materialId: material,
-        pageNo: 3,
-        content: '导数与变化率',
-      );
-      final conversation = await scope!.chat.discussion.createConversation(
-        title: '如何理解导数的几何意义',
-        materialId: material,
-        pageNo: 3,
-        goalId: goal,
-      );
-      final plan = await scope!.study.systemPlan.createPlan(
-        materialId: material,
-        pageFrom: 3,
-        pageTo: 3,
-        title: '理解导数的定义',
-        steps: const [
-          StudyStepDraft(title: '从变化率理解导数', pageFrom: 3, pageTo: 3),
-        ],
-      );
-      await scope!.testing.tasks.createItem(
-        title: '独立推导一次差商极限',
-        goalId: goal,
-        conversationId: conversation,
-        dueAt: scope!.timePolicy.now,
-      );
-      return plan.plan.id;
-    });
-    await tester.scrollUntilVisible(
-      find.text('系统学习').first,
-      120,
-      scrollable: find
-          .descendant(
-            of: find.byType(NowPage),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.tap(find.text('系统学习').first.hitTestable());
-    await settle(tester);
-    expect(find.text('理解导数的定义'), findsOneWidget);
-    expect(find.textContaining('下一步：从变化率理解导数'), findsOneWidget);
-    await tester.tap(find.text('理解导数的定义'));
-    await settle(tester);
-    expect(find.byType(StudyPlanPage), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    await preview(tester, 'now-populated');
-    await tester.scrollUntilVisible(
-      find.text('理解导数的定义'),
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byType(NowPage),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.ensureVisible(find.text('理解导数的定义'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('理解导数的定义').hitTestable());
-    await settle(tester);
-    expect(find.text('从变化率理解导数'), findsOneWidget);
-    final view = await tester.runAsync(
-      () => scope!.study.systemPlan.view(planId!),
-    );
-    expect(view!.plan.currentPage, 3);
-    expect(tester.takeException(), isNull);
-    await preview(tester, 'study-plan');
   });
 
   testWidgets('贴一道题校验空内容，输入文字后可补充出处', (tester) async {
@@ -231,8 +141,8 @@ void main() {
             ChatNextStep(
               id: 's1',
               title: '再独立做一遍第 8 题',
-              action: '合上笔记重新做一遍。',
-              minutes: 10,
+              note: '合上笔记重新做一遍。',
+              estimatedMinutes: 10,
             ),
           ],
         ),
@@ -267,7 +177,7 @@ void main() {
       await scope!.testing.tasks.createItem(
         title: '整理错题',
         dueAt: DateTime(2026, 11, 12),
-        estMinutes: 25,
+        estimatedMinutes: 25,
       );
       scope!.dataVersion.value++;
     });
@@ -278,21 +188,6 @@ void main() {
     expect(find.text('待开始 · 截止 2026-11-12 · 约 25 分钟'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
     expect(find.text('查看事项'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('首页按记录去重，有草稿的题目只出现一次并直达作答', (tester) async {
-    await openApp(tester);
-    await tester.runAsync(() async {
-      await scope!.chat.learning.capture(stem: '首页去重题目');
-      scope!.dataVersion.value++;
-    });
-    await settle(tester);
-
-    expect(find.text('首页去重题目'), findsOneWidget);
-    await tester.tap(find.text('首页去重题目'));
-    await settle(tester);
-    expect(find.byType(LearningPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -313,7 +208,7 @@ void main() {
       await scope!.testing.tasks.createItem(
         title: '完成今日复习',
         dueAt: DateTime(2026, 11, 12),
-        estMinutes: 20,
+        estimatedMinutes: 20,
       );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '历史讨论 $i');

@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/BUPT521/zhixin/server/internal/devicename"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
@@ -72,7 +72,7 @@ func (s *Service) Upload(
 	size int64,
 	data io.Reader,
 ) (Meta, error) {
-	device = devicename.Clean(device)
+	device = httpx.CleanDeviceName(device)
 	meta := Meta{
 		ID:            newID(),
 		SHA256:        sha,

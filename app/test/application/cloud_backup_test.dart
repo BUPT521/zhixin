@@ -15,12 +15,12 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/cloud_backup_service.dart';
 import 'package:zhixin/application/failure_notice.dart';
+import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
-import 'package:zhixin/data/backup/data_version_service.dart';
-import 'package:zhixin/data/backup/restore_point_store.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
@@ -29,29 +29,29 @@ import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/database_gate.dart';
 import 'package:zhixin/data/db/guarded_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
-import 'package:zhixin/data/db/sql.dart';
-import 'package:zhixin/data/revisions/asset_store.dart';
-import 'package:zhixin/data/revisions/revision_engine.dart';
-import 'package:zhixin/data/revisions/revision_package.dart';
-import 'package:zhixin/data/revisions/revision_service.dart';
+import 'package:zhixin/data/db/write_transactions.dart';
+import 'package:zhixin/data/repository/action_receipt_repository.dart';
+import 'package:zhixin/data/repository/memory_repository.dart';
+import 'package:zhixin/data/repository/sync_repository.dart';
+import 'package:zhixin/domain/models/backup_error.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
 import '../support/fake_server.dart';
 import '../support/restore_helpers.dart';
-import '../support/sync_rig.dart';
+import '../support/test_db.dart';
 
 /// 用例账号的设备名带中文，上传时走百分号编码，服务端记录里应当是原文。
 const String _deviceName = '备份测试机';
 
 void main() {
   late FakeServer server;
-  late TestClock clock;
+  late MutableTestClock clock;
   late _BackupFixture fixture;
 
   setUp(() async {
     server = FakeServer();
-    clock = TestClock();
+    clock = MutableTestClock();
     fixture = await _openFixture(server, clock);
   });
 
@@ -62,7 +62,6 @@ void main() {
   group('上传', () {
     test('上传成功时服务端记录与返回的元数据一致，临时包不留在本机', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
-      final headBefore = await fixture.dataVersions.currentHead();
 
       final uploaded = await fixture.backups.upload();
 
@@ -80,7 +79,7 @@ void main() {
         reason: '返回的创建时间取服务端记录',
       );
 
-      // 服务端保存的字节就是本机生成的版本库快照：哈希、字节数与清单都对得上。
+      // 服务端保存的字节就是本机生成的数据包：哈希、字节数与清单都对得上。
       final bytes = record.bytes;
       expect(sha256.convert(bytes).toString(), uploaded.sha256);
       expect(bytes.length, uploaded.size);
@@ -90,8 +89,8 @@ void main() {
               as List<int>,
         ),
       ) as Map<String, Object?>;
-      expect(manifest['kind'], 'repository');
       expect(manifest['schema_version'], zhixinSchemaVersion);
+      expect(manifest['asset_count'], isA<int>());
 
       // 列表读回来的字段与上传返回、服务端记录一致。
       final listed = await fixture.backups.list();
@@ -102,15 +101,13 @@ void main() {
       expect(listed.single.schemaVersion, uploaded.schemaVersion);
       expect(listed.single.deviceName, _deviceName);
 
-      // 备份只读本机库，不改动用例里的数据与提交历史，也不留下上传临时包。
+      // 备份只读本机库，不改动用例里的数据，也不留下上传临时包。
       expect(await fixture.memoryIds(), ['m1']);
-      expect(await fixture.dataVersions.currentHead(), headBefore);
       await _expectNoTemporaryFiles(fixture.filesDir);
     });
 
     test('上传遇到服务端错误时说明可行动、不留半截状态，重试可以成功', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
-      final headBefore = await fixture.dataVersions.currentHead();
       server.backupUploadFailures = 1;
 
       final error = await _expectUploadFailure(fixture);
@@ -135,7 +132,6 @@ void main() {
       );
       await _expectNoTemporaryFiles(fixture.filesDir);
       expect(await fixture.memoryIds(), ['m1'], reason: '上传失败不改动本机数据');
-      expect(await fixture.dataVersions.currentHead(), headBefore);
 
       // 失败之后重试：同一次会话里直接再上传一次应当成功。
       final uploaded = await fixture.backups.upload();
@@ -190,7 +186,6 @@ void main() {
     test('下载校验值不一致时拒绝恢复，当前库不变且服务端备份还在', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
       final uploaded = await fixture.backups.upload();
-      final headBefore = await fixture.dataVersions.currentHead();
       final record = server.backups[fixture.userId]!.single;
 
       // 服务端声明的哈希与保存的字节对不上：传输中被截断或被改写时就是这样。
@@ -219,11 +214,9 @@ void main() {
         '从云端备份恢复没有完成，当前数据保留。可以重新选择另一份备份。',
       );
 
-      // 失败路径不留下半个包，本机库与恢复点都没有动，服务端那份备份仍可再试。
+      // 失败路径不留下半个包，本机库没有动，服务端那份备份仍可再试。
       await _expectNoTemporaryFiles(fixture.filesDir);
       expect(await fixture.memoryIds(), ['m1']);
-      expect(await fixture.dataVersions.currentHead(), headBefore);
-      expect(await fixture.dataVersions.restorePoints(), isEmpty);
       expect(server.backups[fixture.userId], hasLength(1));
       expect(server.backups[fixture.userId]!.single.meta['id'], uploaded.id);
     });
@@ -232,7 +225,6 @@ void main() {
       await fixture.addMemory('m1', '喜欢先看例子');
       await fixture.backups.upload();
       await fixture.addMemory('m2', '备份之后才有的记忆');
-      final headBefore = await fixture.dataVersions.currentHead();
       final record = server.backups[fixture.userId]!.single;
 
       // 用当前版本应用签发的备份，把清单里的结构版本改成更新的一版：字节的
@@ -255,22 +247,23 @@ void main() {
       final package = await fixture.backups.download(
         tamperedRecord.meta['id']! as String,
       );
-      final inspected = await fixture.dataVersions.inspectRestorePackage(
-        await package.readAsBytes(),
-      );
+      final bytes = await package.readAsBytes();
       await package.delete();
 
-      expect(inspected.isSuccess, isFalse, reason: '结构版本不符的备份不能通过预检');
-      expect(
-        inspected.failureOrNull?.message,
-        contains('schema v${zhixinSchemaVersion + 1}'),
-        reason: '拒绝说明要指出包里的版本与当前只接受的版本',
+      await expectLater(
+        fixture.packages.inspectPackage(bytes),
+        throwsA(
+          isA<BackupException>().having(
+            (error) => error.message,
+            'message',
+            contains('schema v${zhixinSchemaVersion + 1}'),
+          ),
+        ),
+        reason: '结构版本不符的备份不能通过预检',
       );
 
-      // 预检拒绝之后恢复没有被调用：库、提交历史与恢复点都不变，服务端备份保留。
+      // 预检拒绝之后恢复没有被调用：库不变，服务端备份保留。
       expect(await fixture.memoryIds(), ['m1', 'm2']);
-      expect(await fixture.dataVersions.currentHead(), headBefore);
-      expect(await fixture.dataVersions.restorePoints(), isEmpty);
       expect(server.backups[fixture.userId], hasLength(1));
       expect(
         server.backups[fixture.userId]!.single.meta['id'],
@@ -279,30 +272,23 @@ void main() {
       await _expectNoTemporaryFiles(fixture.filesDir);
     });
 
-    test('下载校验通过后可以恢复，恢复点留下且服务端备份不被误删', () async {
+    test('下载校验通过后可以恢复，恢复后标为等待重建且服务端备份不被误删', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
       final uploaded = await fixture.backups.upload();
       await fixture.addMemory('m2', '备份之后才有的记忆');
-      final headBefore = await fixture.dataVersions.currentHead();
 
       final package = await fixture.backups.download(uploaded.id);
       final bytes = await package.readAsBytes();
       await package.delete();
 
-      final restored = await restoreFromBytes(fixture.dataVersions, bytes);
+      final restored = await restoreFromBytes(fixture.dataServices, bytes);
       expect(
         restored.isSuccess,
         isTrue,
         reason: '刚上传的备份应当能恢复：${restored.failureOrNull?.message}',
       );
       expect(await fixture.memoryIds(), ['m1'], reason: '恢复之后回到备份里的内容');
-      expect(
-        await fixture.dataVersions.currentHead(),
-        isNot(headBefore),
-        reason: '恢复会替换库文件，提交历史回到备份那一刻',
-      );
-      final points = await fixture.dataVersions.restorePoints();
-      expect(points, hasLength(1), reason: '恢复前应当自动保存一份本机恢复点');
+      expect(await fixture.needsRebaseline(), isTrue, reason: '整库恢复后等待确认重建云端');
       expect(server.backups[fixture.userId], hasLength(1));
       expect(
         server.backups[fixture.userId]!.single.meta['id'],
@@ -320,7 +306,6 @@ void main() {
       clock.advance(const Duration(minutes: 1));
       final second = await fixture.backups.upload();
       expect(first.id, isNot(second.id));
-      final headBefore = await fixture.dataVersions.currentHead();
 
       await fixture.backups.delete(first.id);
 
@@ -331,7 +316,6 @@ void main() {
       final listed = await fixture.backups.list();
       expect([for (final backup in listed) backup.id], [second.id]);
       expect(await fixture.memoryIds(), ['m1'], reason: '删除云端备份不改动本机数据');
-      expect(await fixture.dataVersions.currentHead(), headBefore);
       await _expectNoTemporaryFiles(fixture.filesDir);
 
       // 已经删掉的那份再下载会得到服务端的 not_found，而不是留下半个文件。
@@ -442,13 +426,12 @@ class _BackupFixture {
   final Directory home;
   final String filesDir;
   final String dbPath;
-  final TestClock clock;
+  final MutableTestClock clock;
   late RawDatabase raw;
-  late RevisionEngine engine;
   late GuardedDatabase db;
-  late RevisionService revisions;
   late AccountService account;
-  late DataVersionService dataVersions;
+  late DataPackageService packages;
+  late DataServices dataServices;
   late CloudBackupService backups;
   late String userId;
 
@@ -458,20 +441,11 @@ class _BackupFixture {
     return raw;
   }
 
-  Future<void> addMemory(String id, String content) => db.command((txn) async {
-    await insertRow(txn, 'memory', {
-      'id': id,
-      'kind': 'semantic',
-      'content': content,
-      'scope': null,
-      'source_kind': 'user',
-      'source_id': null,
-      'valid_until': null,
-      'status': 'active',
-      'created_at': '2026-11-17 10:00:00',
-      'updated_at': '2026-11-17 10:00:00',
-    });
-  }, label: '新增记忆');
+  Future<void> addMemory(String id, String content) =>
+      MemoryRepository(db, clock: clock.call).create(id: id, content: content);
+
+  Future<bool> needsRebaseline() =>
+      SyncRepository(db, clock: clock.call).needsRebaseline();
 
   Future<List<Object?>> memoryIds() async => [
     for (final row in await raw.rawQuery('SELECT id FROM memory ORDER BY id'))
@@ -485,7 +459,10 @@ class _BackupFixture {
   }
 }
 
-Future<_BackupFixture> _openFixture(FakeServer server, TestClock clock) async {
+Future<_BackupFixture> _openFixture(
+  FakeServer server,
+  MutableTestClock clock,
+) async {
   final home = await Directory.systemTemp.createTemp('zhixin_cloud_backup');
   final filesDir = p.join(home.path, 'files');
   await Directory(filesDir).create(recursive: true);
@@ -498,18 +475,9 @@ Future<_BackupFixture> _openFixture(FakeServer server, TestClock clock) async {
     clock: clock,
   );
   fixture.raw = await openZhixinDatabase(path: dbPath, clock: clock.call);
-  fixture.engine = RevisionEngine(clock: clock.call);
   fixture.db = GuardedDatabase(
     gate: DatabaseGate(),
     resolve: () => fixture.raw,
-    revisions: fixture.engine,
-  );
-  fixture.revisions = RevisionService(
-    db: fixture.db,
-    raw: () => fixture.raw,
-    engine: fixture.engine,
-    clock: clock.call,
-    cache: AttachmentCache(filesDir: () => filesDir),
   );
   fixture.account = AccountService(
     store: AccountStore(
@@ -522,44 +490,40 @@ Future<_BackupFixture> _openFixture(FakeServer server, TestClock clock) async {
     clientFactory: (baseUrl) =>
         ServerClient(baseUrl: baseUrl, httpClient: server.client),
   );
-  await fixture.account.setServerBaseUrl(syncTestServerUrl);
+  await fixture.account.setServerBaseUrl('http://server.test');
   await fixture.account.register(
     identifier: 'cloud-backup@example.com',
-    password: syncTestPassword,
+    password: 'password123',
     code: '123456',
   );
   fixture.userId = (await fixture.account.snapshot()).session!.userId;
-  fixture.dataVersions = DataVersionService(
-    gate: fixture.db.gate,
-    revisions: fixture.revisions,
-    revisionPackages: RevisionPackageService(
-      engine: fixture.engine,
-      assets: fixture.engine.assets,
-      schemaVersion: zhixinSchemaVersion,
-      appVersion: 'test',
+  fixture.packages = DataPackageService(
+    filesDir: filesDir,
+    dbPath: dbPath,
+    appVersion: 'test',
+    schemaVersion: zhixinSchemaVersion,
+    clock: clock.call,
+  );
+  final receipts = ActionReceiptRepository(fixture.db, clock: clock.call);
+  fixture.dataServices = DataServices(
+    packages: fixture.packages,
+    receipts: receipts,
+    undo: UndoService(
+      receipts: receipts,
+      transactions: WriteTransactions(fixture.db, clock: clock.call),
       clock: clock.call,
     ),
-    dataPackages: DataPackageService(
-      filesDir: filesDir,
-      dbPath: dbPath,
-      appVersion: 'test',
-      schemaVersion: zhixinSchemaVersion,
-      clock: clock.call,
-    ),
-    restorePointStore: RestorePointStore(filesDir: filesDir, clock: clock.call),
-    engine: fixture.engine,
-    cache: AttachmentCache(filesDir: () => filesDir),
-    connection: () => fixture.raw,
-    database: () => fixture.db,
-    reopen: fixture.reopen,
-    resetStudyData: () async {},
-    markPendingWorkInvalidated: () {},
-    notifyDataChanged: () {},
-    recordFailure: (error, stack, {required kind}) {},
+    restorePackage: (inspection) async {
+      fixture.raw = await fixture.packages.restorePackage(
+        inspection,
+        currentDb: fixture.raw,
+        openDb: fixture.reopen,
+      );
+    },
   );
   fixture.backups = CloudBackupService(
     account: fixture.account,
-    versions: fixture.dataVersions,
+    packages: fixture.packages,
     filesDir: filesDir,
     clock: clock.call,
   );

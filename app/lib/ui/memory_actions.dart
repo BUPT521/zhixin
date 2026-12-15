@@ -2,6 +2,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import '../application/memory_service.dart';
 import '../domain/models/memory.dart';
 import 'date_time_dialogs.dart';
 import 'failure_feedback.dart';
@@ -36,13 +37,20 @@ Future<bool> addMemory(
   final draft = result.draft;
   if (draft == null) return false;
   try {
-    final result = await AppScope.of(context).memory.edit.add(
-      kind: draft.kind,
+    final writeResult = await AppScope.of(context).memory.edit.add(
       content: draft.content,
+      isPinned: draft.isPinned,
       validUntil: draft.validUntil,
+      goalId: draft.goalId,
+      materialId: draft.materialId,
     );
-    if (!context.mounted || !result.changed) return false;
-    showMemoryReceipt(context, '已记下这条记忆', result.commitId!, reload: reload);
+    if (!context.mounted || !writeResult.changed) return false;
+    showMemoryReceipt(
+      context,
+      '已记下这条记忆',
+      writeResult.receiptId,
+      reload: reload,
+    );
     return true;
   } catch (error, stack) {
     if (!context.mounted) return false;
@@ -75,18 +83,23 @@ Future<bool> editMemory(
   final draft = result?.draft;
   if (draft == null || !context.mounted) return false;
   try {
-    final result = await AppScope.of(context).memory.edit.save(
+    final writeResult = await AppScope.of(context).memory.edit.save(
       memory,
-      kind: draft.kind,
       content: draft.content,
+      isPinned: draft.isPinned,
       validUntil: draft.validUntil,
     );
     if (!context.mounted) return false;
-    if (!result.changed) {
-      showToast(context, result.skippedReason ?? '这条记忆没有变化');
+    if (!writeResult.changed) {
+      showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
       return false;
     }
-    showMemoryReceipt(context, '已修改这条记忆', result.commitId!, reload: reload);
+    showMemoryReceipt(
+      context,
+      '已修改这条记忆',
+      writeResult.receiptId,
+      reload: reload,
+    );
     return true;
   } catch (error, stack) {
     if (!context.mounted) return false;
@@ -106,12 +119,45 @@ Future<bool> editMemory(
   }
 }
 
-/// 过期条目恢复：选一个新的有效期，写回之后重新参与检索。
+/// 过期或已删除条目恢复：已删除条目直接恢复，已过期条目选新的有效期。
 Future<bool> restoreMemory(
   BuildContext context,
   Memory memory, {
   Future<void> Function()? reload,
 }) async {
+  if (memory.deleted) {
+    try {
+      final writeResult = await AppScope.of(context).memory.edit
+          .restore(memory.id);
+      if (!context.mounted) return false;
+      if (!writeResult.changed) {
+        showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
+        return false;
+      }
+      showMemoryReceipt(
+        context,
+        '已恢复这条记忆',
+        writeResult.receiptId,
+        reload: reload,
+      );
+      return true;
+    } catch (error, stack) {
+      if (!context.mounted) return false;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '恢复这条记忆',
+          kind: 'memory_restore',
+          kept: '这条记忆仍是已删除状态',
+          next: retryNext,
+        ),
+      );
+      return false;
+    }
+  }
   final now = AppScope.of(context).timePolicy.now;
   final picked = await showZhixinDatePicker(
     context: context,
@@ -121,18 +167,19 @@ Future<bool> restoreMemory(
   );
   if (picked == null || !context.mounted) return false;
   try {
-    final result = await AppScope.of(context).memory.edit.save(
-      memory,
-      kind: memory.kind,
-      content: memory.content,
-      validUntil: picked,
-    );
+    final writeResult = await AppScope.of(context).memory.edit
+        .save(memory, content: memory.content, validUntil: picked);
     if (!context.mounted) return false;
-    if (!result.changed) {
-      showToast(context, result.skippedReason ?? '这条记忆没有变化');
+    if (!writeResult.changed) {
+      showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
       return false;
     }
-    showMemoryReceipt(context, '已恢复这条记忆', result.commitId!, reload: reload);
+    showMemoryReceipt(
+      context,
+      '已恢复这条记忆',
+      writeResult.receiptId,
+      reload: reload,
+    );
     return true;
   } catch (error, stack) {
     if (!context.mounted) return false;
@@ -172,7 +219,7 @@ Future<bool> deleteMemory(
   try {
     final result = await AppScope.of(context).memory.edit.delete(memory.id);
     if (!context.mounted || !result.changed) return false;
-    showMemoryReceipt(context, '已删除这条记忆', result.commitId!, reload: reload);
+    showMemoryReceipt(context, '已删除这条记忆', result.receiptId, reload: reload);
     return true;
   } catch (error, stack) {
     if (!context.mounted) return false;
@@ -194,45 +241,37 @@ Future<bool> deleteMemory(
 
 /// 删除前说明会影响哪些建议：按类型说清不再被参考的内容，按范围说清影响面。
 String memoryDeleteImpact(Memory memory, Map<String, String> scopeLabels) {
-  final scope = memory.scope;
-  final place = scope == null
-      ? '全部学习里'
-      : '「${memoryScopeLabel(scopeLabels, scope)}」下';
-  final effect = switch (memory.kind) {
-    MemoryKind.episodic => '讲解与安排不再参考这件事',
-    MemoryKind.semantic => '回答不再按这条事实与限制',
-    MemoryKind.procedural => '回答不再按这套做法',
-    MemoryKind.unknown => '后续回答不再使用这条记忆',
-  };
-  return '删除后，$place的$effect。';
+  final scope = memoryScopeOf(scopeLabels, memory);
+  final place = scope == null ? '全部学习里' : '「$scope」下';
+  return '删除后，$place不再参考这条记忆。';
 }
 
-/// 目标或材料被删除之后范围名字的写法：记忆页、记忆查找页与提案页共用这一处。
+/// 目标或材料被删除之后范围名字的写法：记忆页、记忆查找页共用这一处。
 const String memoryScopeDeleted = '范围已删除';
 
-/// 范围标识换成显示名；目标或材料已经被删除时统一写 [memoryScopeDeleted]。
-String memoryScopeLabel(Map<String, String>? scopeLabels, String scope) =>
-    scopeLabels?[scope] ?? memoryScopeDeleted;
-
 /// 范围标识换成显示名；不限定范围时返回空，由调用方决定要不要显示这一行。
-String? memoryScopeOf(Map<String, String>? scopeLabels, String? scope) =>
-    scope == null ? null : memoryScopeLabel(scopeLabels, scope);
+String? memoryScopeOf(Map<String, String>? scopeLabels, Memory memory) =>
+    MemoryPageView(
+      memories: const [],
+      scopeLabels: scopeLabels ?? const {},
+    ).labelFor(memory);
 
-/// 保存、删除与恢复的提示条指向各自提交；撤销按反向规则写回。
-///
-/// [reload] 给按次查询的页面使用：撤销成功之后重新取一次自己的结果；订阅中
-/// 的记忆页不需要它。
+/// 保存、删除与恢复的提示条指向各自撤销回执；撤销按反向规则写回。
 void showMemoryReceipt(
   BuildContext context,
   String message,
-  int commitId, {
+  String? receiptId, {
   Future<void> Function()? reload,
 }) {
+  if (receiptId == null || receiptId.isEmpty) {
+    showToast(context, message);
+    return;
+  }
   showActionToast(
     context,
     message,
     label: '撤销',
-    onPressed: () => undoCommitWithFeedback(context, commitId, reload: reload),
+    onPressed: () => undoCommitWithFeedback(context, receiptId, reload: reload),
   );
 }
 
@@ -253,8 +292,9 @@ Widget memoryRow(
   Future<void> Function()? reload,
 }) {
   final theme = context.zhixin;
-  final expired = !memory.isValidAt(AppScope.of(context).timePolicy.now);
-  final scope = memoryScopeOf(scopeLabels, memory.scope);
+  final now = AppScope.of(context).timePolicy.now;
+  final expired = memory.active && !memory.isValidAt(now);
+  final scope = memoryScopeOf(scopeLabels, memory);
   final label = title ?? memory.content;
   // 写入成功之后重读一次自己的结果；撤销也从提示条走同一次重读。
   Future<void> run(Future<bool> Function() action) async {
@@ -267,9 +307,12 @@ Widget memoryRow(
   void edit() => run(() => editMemory(context, memory, reload: reload));
   void remove() =>
       run(() => deleteMemory(context, memory, scopeLabels, reload: reload));
+  final canRestore = memory.deleted || expired;
   final sourceTag = StatusTag(
     memory.sourceLabel,
-    tone: memory.fromModel ? TagTone.attention : TagTone.neutral,
+    tone: memory.sourceKind == MemorySourceKind.user
+        ? TagTone.neutral
+        : TagTone.attention,
   );
   return ZhixinInteractiveRow(
     rowKey: ValueKey(
@@ -281,34 +324,38 @@ Widget memoryRow(
     previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
     clipRadius: BorderRadius.zero,
     leadingSwipe: ZhixinSwipeAction(
-      label: expired ? '恢复' : '修改',
-      icon: expired ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
-      onTriggered: expired ? restore : edit,
+      label: canRestore ? '恢复' : '修改',
+      icon: canRestore ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
+      onTriggered: canRestore ? restore : edit,
     ),
-    trailingSwipe: ZhixinSwipeAction(
-      label: '删除',
-      icon: FLucideIcons.trash2,
-      destructive: true,
-      onTriggered: remove,
-    ),
+    trailingSwipe: memory.deleted
+        ? null
+        : ZhixinSwipeAction(
+            label: '删除',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onTriggered: remove,
+          ),
     contextActions: [
-      if (expired)
+      if (canRestore)
         ZhixinContextAction(
-          label: '恢复（延长有效期）',
+          label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
           icon: FLucideIcons.rotateCcw,
           onSelected: restore,
         ),
-      ZhixinContextAction(
-        label: '修改',
-        icon: FLucideIcons.pencil,
-        onSelected: edit,
-      ),
-      ZhixinContextAction(
-        label: '删除',
-        icon: FLucideIcons.trash2,
-        destructive: true,
-        onSelected: remove,
-      ),
+      if (!memory.deleted)
+        ZhixinContextAction(
+          label: '修改',
+          icon: FLucideIcons.pencil,
+          onSelected: edit,
+        ),
+      if (!memory.deleted)
+        ZhixinContextAction(
+          label: '删除',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onSelected: remove,
+        ),
     ],
     child: GroupRow(
       icon: FLucideIcons.brain,
@@ -321,31 +368,15 @@ Widget memoryRow(
         children: [
           TagRow(
             children: [
-              StatusTag(memory.kind.label),
-              // 查找页按状态显示：过期的写「已过期」，其余写状态；记忆页按类型
-              // 分组列出，状态由分组标题与有效期的写法给出。
-              if (withSourceDetail)
-                StatusTag(
-                  expired ? '已过期' : memory.status.label,
-                  tone: expired ? TagTone.muted : TagTone.accent,
-                )
-              else
-                sourceTag,
-              if (!withSourceDetail && expired)
+              if (memory.isPinned) const StatusTag('置顶', tone: TagTone.accent),
+              sourceTag,
+              if (memory.deleted)
+                const StatusTag('已删除', tone: TagTone.muted)
+              else if (expired)
                 const StatusTag('已过期', tone: TagTone.muted),
-              if (withSourceDetail) sourceTag,
             ],
           ),
           SizedBox(height: theme.space.xs),
-          if (withSourceDetail)
-            Text(
-              '来源：${memory.sourceDetail}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
           Text(
             ['有效期：${memory.validLabel}', ?scope].join(' · '),
             style: theme.text.bodySmall.copyWith(
@@ -356,9 +387,15 @@ Widget memoryRow(
       ),
       suffix: moreMenu(
         items: [
-          if (expired) ZhixinMenuItem(label: '恢复（延长有效期）', onSelected: restore),
-          ZhixinMenuItem(label: '修改', onSelected: edit),
-          ZhixinMenuItem(label: '删除', onSelected: remove),
+          if (canRestore)
+            ZhixinMenuItem(
+              label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+              onSelected: restore,
+            ),
+          if (!memory.deleted) ...[
+            ZhixinMenuItem(label: '修改', onSelected: edit),
+            ZhixinMenuItem(label: '删除', onSelected: remove),
+          ],
         ],
       ),
       onPress: null,

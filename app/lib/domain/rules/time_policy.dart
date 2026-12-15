@@ -60,4 +60,36 @@ class TimePolicy {
   /// 学习记录归属日的当天零点：记录页按它分组，凌晨的记录按截止小时算到前一天。
   DateTime attributionDate(DateTime at) =>
       naturalDay(DateTime.parse(attributionDay(at)));
+
+  /// 学习记录归属日覆盖的真实区间：[归属日 cutoffHour 点, 次日 cutoffHour 点)。
+  ///
+  /// 与 [naturalDayRange] 分开：事项截止仍按自然日，学习时长的统计、首页
+  /// 今日累计与周汇总按每日截止小时归属（01 第 3.2 节）。
+  ({DateTime start, DateTime endExclusive}) attributionDayRange(DateTime at) {
+    final day = attributionDate(at);
+    return (
+      start: DateTime(day.year, day.month, day.day, cutoffHour),
+      endExclusive: DateTime(day.year, day.month, day.day + 1, cutoffHour),
+    );
+  }
+
+  /// 一段学习记录落在区间内的秒数：按时间交集裁剪，且不超过记录自身时长。
+  ///
+  /// 跨过截止小时或自然日的 `active`、`focus` 与 `manual` 记录因此只计入
+  /// 归属日落在区间内的部分，不会被两天各算一次。
+  int overlapSeconds({
+    required DateTime startedAt,
+    required DateTime endedAt,
+    required int durationSeconds,
+    required DateTime rangeStart,
+    required DateTime rangeEndExclusive,
+  }) {
+    final start = startedAt.isAfter(rangeStart) ? startedAt : rangeStart;
+    final end = endedAt.isBefore(rangeEndExclusive)
+        ? endedAt
+        : rangeEndExclusive;
+    final seconds = end.difference(start).inSeconds;
+    if (seconds <= 0) return 0;
+    return seconds > durationSeconds ? durationSeconds : seconds;
+  }
 }

@@ -14,9 +14,6 @@ import '../app_scope.dart';
 import '../application/account_actions.dart';
 import '../application/account_service.dart';
 import '../application/account_summary.dart';
-import '../application/prefetch_results.dart';
-import '../application/prefetch_service.dart';
-import '../application/sync_flow.dart';
 import '../application/sync_service.dart';
 import '../domain/models/account_models.dart' show AccountIdentity;
 import '../domain/models/server_models.dart' show ServerQuota;
@@ -126,17 +123,6 @@ class _AccountPageState extends State<AccountPage> {
       deleteLocalSpace: scope.deleteLocalSpace,
       onChanged: () => _update(() {}),
     );
-    // 进入“我的”时已经在后台读过账号、同步状态与额度；先用这一份，
-    // 这一次完整读取再把邮箱验证与额度刷新到最新。
-    final prewarm = scope.prefetch.take<AccountPagePrewarm>(
-      PrefetchKey.accountPage,
-    );
-    if (prewarm != null) {
-      _snapshot = prewarm.snapshot;
-      _sync = prewarm.sync;
-      _quota = prewarm.quota;
-      _loading = false;
-    }
     _load();
   }
 
@@ -345,26 +331,14 @@ class _AccountPageState extends State<AccountPage> {
     return result;
   });
 
-  /// 立即同步：确认顺序与执行在 [SyncFlow] 里，页面只提供确认框与结论文案。
   Future<void> _syncNow() => _run(AccountAction.sync, () async {
-    try {
-      final flow = await AppScope.of(context).accountServices.sync.flow.run(
-        confirm: (confirmation) => confirmSyncStep(context, confirmation),
-      );
-      ZhixinHaptics.medium();
-      if (!mounted) return null;
-      // 同步结束之后先就地更新“待修复”标记，再给结论：完整状态由随后的重读补齐，
-      // 提示与状态卡不会在几帧里互相矛盾（ADR-0045）。
-      if (flow.digestMismatch case final mismatch?) {
-        _update(() => _sync = _sync?.withDigestMismatch(mismatch));
-      }
-      return AccountActionResult.ok(syncResultNotice(flow), reload: true);
-    } on SyncLogRebaselineRequired {
-      // 云端序列属于旧协议：状态卡先标成待修复，页面上随即给出重建入口；
-      // 失败说明仍由外面统一的错误提示给出（ADR-0102 决定 4）。
-      _update(() => _sync = _sync?.withProtocolRebaseline(true));
-      rethrow;
-    }
+    final result = await runCloudSync(
+      context,
+      AppScope.of(context).accountServices.sync,
+    );
+    if (!mounted) return null;
+    ZhixinHaptics.medium();
+    return AccountActionResult.ok(syncResultNotice(result), reload: true);
   });
 
   /// 摘要不一致时的唯一修复入口：以本机为准重建云端。

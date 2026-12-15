@@ -62,7 +62,7 @@ class _Harness {
 
 BuddyContext contextWithMaterialHit() => BuddyContext(
   now: DateTime(2026, 11, 6, 20, 30),
-  sessionId: 'discussion-1',
+  conversationId: 'discussion-1',
   materialHits: const [
     MaterialHit(
       materialId: 'mat-1',

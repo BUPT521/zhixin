@@ -1,5 +1,7 @@
+import 'dart:convert';
+
 import '../data/db/write_transactions.dart';
-import '../domain/rules/revision_actions.dart';
+import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/material_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/task_repository.dart';
@@ -7,30 +9,36 @@ import '../domain/models/memory.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/search_terms.dart';
 import '../domain/rules/time_format.dart';
+import '../domain/rules/uuid_v7.dart';
 import 'paged_result.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
-import '../../domain/rules/uuid_v7.dart';
+
+/// 生成记忆页与筛选面板共用的范围键；与业务库外键保持一致。
+String memoryGoalScopeKey(String goalId) => 'goal:$goalId';
+String memoryMaterialScopeKey(String materialId) => 'material:$materialId';
 
 /// 记忆页的一屏：记忆条目与适用范围的名字。
-///
-/// 范围在记忆里只存标识，界面要显示目标或材料的标题；两份读法与记忆一起
-/// 读回，目标改名或材料删除之后整屏重读，标签不会停在旧名字上。
 class MemoryPageView {
   const MemoryPageView({required this.memories, required this.scopeLabels});
 
   final List<Memory> memories;
-
-  /// 范围标识到显示名的对应；目标与材料共用一张表，键是 `goal:<id>` 这类标识。
   final Map<String, String> scopeLabels;
+
+  String? labelFor(Memory memory) {
+    final parts = <String>[];
+    if (memory.goalId case final goalId?) {
+      parts.add(scopeLabels[memoryGoalScopeKey(goalId)] ?? '限定目标');
+    }
+    if (memory.materialId case final materialId?) {
+      parts.add(scopeLabels[memoryMaterialScopeKey(materialId)] ?? '限定材料');
+    }
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 }
 
-/// 记忆查找的适用范围条件：全部、只查不限定范围的条目，或某个目标/材料。
-///
-/// 记忆的 `scope` 用空值表示适用于全部学习，因此“全部范围”与“只查不限定
-/// 范围的条目”要分开表示；具体范围沿用记忆里 `goal:<id>` 与 `material:<id>`
-/// 的写法。
+/// 记忆查找的适用范围条件：全部、仅全局（无目标与材料限制），或某个目标/材料。
 class MemoryScopeFilter {
   const MemoryScopeFilter.all() : scope = null, onlyUnscoped = false;
 
@@ -38,14 +46,31 @@ class MemoryScopeFilter {
 
   const MemoryScopeFilter.scoped(String this.scope) : onlyUnscoped = false;
 
-  /// 目标或材料标识；为空时看 [onlyUnscoped]。
-  final String? scope;
+  MemoryScopeFilter.goal(String goalId)
+    : scope = memoryGoalScopeKey(goalId),
+      onlyUnscoped = false;
 
-  /// 只查没有写范围的条目。
+  MemoryScopeFilter.material(String materialId)
+    : scope = memoryMaterialScopeKey(materialId),
+      onlyUnscoped = false;
+
+  final String? scope;
   final bool onlyUnscoped;
 
-  /// 不按范围筛选。
   bool get isAll => scope == null && !onlyUnscoped;
+
+  bool matches(Memory memory) {
+    if (onlyUnscoped) return memory.goalId == null && memory.materialId == null;
+    final key = scope;
+    if (key == null) return true;
+    if (key.startsWith('goal:')) {
+      return memory.goalId == key.substring('goal:'.length);
+    }
+    if (key.startsWith('material:')) {
+      return memory.materialId == key.substring('material:'.length);
+    }
+    return false;
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -57,49 +82,36 @@ class MemoryScopeFilter {
   int get hashCode => Object.hash(scope, onlyUnscoped);
 }
 
-/// 记忆查找的条件：正文关键词、类别、适用范围与状态。
-///
-/// 默认与记忆页当前列出的范围一致：有效与已过期都属于 `active` 状态，过期
-/// 只由有效期判断，因此这里不把“过期”单列成状态；已删除的条目只提示追溯
-/// 入口，不在记忆页重新列出。
+/// 记忆查找条件（ADR-0124）：正文、范围、是否仅置顶常驻与是否已删除。
 class MemorySearchQuery {
   const MemorySearchQuery({
     this.text = '',
-    this.kind,
     this.scope = const MemoryScopeFilter.all(),
-    this.status = MemoryStatus.active,
+    this.onlyPinned = false,
+    this.onlyDeleted = false,
   });
 
   final String text;
-
-  /// 为空时不限类别。
-  final MemoryKind? kind;
   final MemoryScopeFilter scope;
-  final MemoryStatus status;
+  final bool onlyPinned;
+  final bool onlyDeleted;
 
-  /// 没有关键词、也没有改过任何筛选。
   bool get isDefault =>
-      text.trim().isEmpty &&
-      kind == null &&
-      scope.isAll &&
-      status == MemoryStatus.active;
+      text.trim().isEmpty && scope.isAll && !onlyPinned && !onlyDeleted;
 
   @override
   bool operator ==(Object other) =>
       other is MemorySearchQuery &&
       other.text == text &&
-      other.kind == kind &&
       other.scope == scope &&
-      other.status == status;
+      other.onlyPinned == onlyPinned &&
+      other.onlyDeleted == onlyDeleted;
 
   @override
-  int get hashCode => Object.hash(text, kind, scope, status);
+  int get hashCode => Object.hash(text, scope, onlyPinned, onlyDeleted);
 }
 
-/// 记忆页：列出、修改、删除；修改后只碰记忆表，回答读的是新内容。
-///
-/// 每次保存与删除都在一条提交里完成，并返回提交编号供提示条撤销；内容没有
-/// 变化时不形成提交，也不返回编号。
+/// 记忆页服务：列出、筛选、相似提醒、新增、编辑、软删除与恢复。
 class MemoryService {
   MemoryService(
     this.repository, {
@@ -107,21 +119,19 @@ class MemoryService {
     required this.materials,
     required this.transactions,
     required this.runtime,
+    this.receipts,
   });
 
   final MemoryRepository repository;
-
-  /// 记忆页显示范围名字要读目标与材料；两处都只读，不改任何数据。
   final TaskRepository tasks;
   final MaterialRepository materials;
   final WriteTransactions transactions;
   final ServiceRuntime runtime;
+  final ActionReceiptRepository? receipts;
 
-  /// 跟随写入更新的记忆页一屏；页面订阅之后不再在保存、删除与撤销之后重读。
   Stream<MemoryPageView> watchMemories() =>
       runtime.watch(tables: ScreenTables.memoryPage, read: loadPage);
 
-  /// 读一屏记忆：条目、目标与材料同时发出，范围名字在结果回来之后拼好。
   Future<MemoryPageView> loadPage() async {
     final (memories, goals, materialRows) = await (
       list(),
@@ -131,30 +141,25 @@ class MemoryService {
     return MemoryPageView(
       memories: memories,
       scopeLabels: {
-        for (final goal in goals) memoryGoalScope(goal.id): '目标：${goal.title}',
+        for (final goal in goals)
+          memoryGoalScopeKey(goal.id): '目标：${goal.title}',
         for (final material in materialRows)
-          memoryMaterialScope(material.id): '材料：${material.title}',
+          memoryMaterialScopeKey(material.id): '材料：${material.title}',
       },
     );
   }
 
-  Future<List<Memory>> list() => repository.list(includeInactive: true);
+  Future<List<Memory>> list({bool includeDeleted = false}) =>
+      repository.list(includeDeleted: includeDeleted);
 
-  /// 按正文、类别、适用范围与状态查找，全部在本机完成。
-  ///
-  /// 只读记忆表：范围名字由记忆页自己的 [loadPage] 取，查找结果不再带回；调用
-  /// 方换了查询或筛选之后用新的 [MemorySearchQuery] 重取第一页，并用
-  /// `RequestGate` 丢弃晚到的旧结果。分页在过滤之后执行，因此命中超过一页时
-  /// 也能翻到最早一条；[PagedResult.total] 是本次条件下的命中总数。
   Future<PagedResult<Memory>> search(
     MemorySearchQuery query, {
     int offset = 0,
     int pageSize = kSearchPageSize,
   }) async {
-    final memories = await list();
-    final now = runtime.policy.now;
+    final memories = await list(includeDeleted: query.onlyDeleted);
     final matched = memories
-        .where((memory) => _matches(memory, query, now))
+        .where((memory) => _matches(memory, query))
         .toList(growable: false);
     final page = matched.skip(offset).take(pageSize).toList(growable: false);
     return PagedResult(
@@ -165,21 +170,16 @@ class MemoryService {
     );
   }
 
-  bool _matches(Memory memory, MemorySearchQuery query, DateTime now) {
-    if (memory.status != query.status) return false;
-    if (query.kind != null && memory.kind != query.kind) return false;
-    if (query.scope.onlyUnscoped && memory.scope != null) return false;
-    final scope = query.scope.scope;
-    if (scope != null && memory.scope != scope) return false;
+  bool _matches(Memory memory, MemorySearchQuery query) {
+    if (query.onlyDeleted != memory.deleted) return false;
+    if (query.onlyPinned && !memory.isPinned) return false;
+    if (!query.scope.matches(memory)) return false;
     final text = query.text.trim().toLowerCase();
     if (text.isEmpty) return true;
     return memory.content.toLowerCase().contains(text);
   }
 
-  /// 用户手写一条记忆时，列出可能说的是同一件事的已有条目。
-  ///
-  /// 只在本机按二元组重合判断，不调用模型；结果给弹窗提示“可以改这一条”，
-  /// 不拦截保存（长期记忆整理方案第 3 节）。
+  /// 用户手写一条记忆时，列出可能重复的已有有效条目，不拦截保存。
   Future<List<Memory>> similar(String content, {int limit = 3}) async {
     final text = content.trim();
     if (text.runes.length < 2 || limit <= 0) return const [];
@@ -190,112 +190,132 @@ class MemoryService {
     final scored = <(int, Memory)>[];
     for (final memory in memories) {
       if (!memory.isValidAt(now)) continue;
-      final score = bigrams('${memory.content}\n${memory.searchTerms}')
-          .toSet()
-          .intersection(wanted)
-          .length;
+      final score = bigrams(memory.content).toSet().intersection(wanted).length;
       if (score >= 2) scored.add((score, memory));
     }
     scored.sort((left, right) => right.$1.compareTo(left.$1));
     return [for (final entry in scored.take(limit)) entry.$2];
   }
 
-  /// 用户改记忆时直接更新类型、内容、线索、范围与有效期；回答读的是改后的内容。
-  ///
-  /// 类型与内容在同一条提交里写入，撤销仍按提交整组回放。不传 [kind] 时只改
-  /// 内容与有效期，类型与范围保持原样；换成语义或程序时不再保留原来的目标或
-  /// 材料范围，因为这两类适用于全部学习，只有情景跟本次范围走（ADR-0051 决定
-  /// 第 5 条）。检索线索拿不到时写空串，旧线索不留在新正文后面。
   Future<WriteResult> save(
     Memory memory, {
-    MemoryKind? kind,
     required String content,
-    String searchTerms = '',
+    String? goalId,
+    String? materialId,
+    bool? isPinned,
     DateTime? validUntil,
+    bool clearScope = false,
   }) {
     final text = content.trim();
-    if (text.isEmpty) throw UserFailure('记忆内容不能为空');
-    final nextKind = kind;
-    final terms = searchTerms.trim();
+    if (text.isEmpty) throw const UserFailure('记忆内容不能为空');
+    final nextGoalId = clearScope ? null : (goalId ?? memory.goalId);
+    final nextMaterialId = clearScope
+        ? null
+        : (materialId ?? memory.materialId);
+    final nextPinned = isPinned ?? memory.isPinned;
     return transactions.run((txn) async {
-      final current = await repository.byId(memory.id);
-      if (current == null) throw UserFailure('这条记忆已不存在');
-      final kindChanged = nextKind != null && current.kind != nextKind;
-      if (!kindChanged &&
-          current.content == text &&
-          current.searchTerms == terms &&
+      final current = await repository.byId(memory.id, transaction: txn);
+      if (current == null) throw const UserFailure('这条记忆已不存在');
+      if (current.content == text &&
+          current.goalId == nextGoalId &&
+          current.materialId == nextMaterialId &&
+          current.isPinned == nextPinned &&
           _sameValidUntil(current.validUntil, validUntil)) {
         return const WriteResult.skipped('这条记忆没有变化');
       }
-      final savedKind = nextKind ?? current.kind;
       await repository.updateContent(
         memory.id,
         content: text,
-        kind: savedKind,
-        scope: savedKind.followsContext ? current.scope : null,
-        searchTerms: terms,
+        goalId: nextGoalId,
+        materialId: nextMaterialId,
+        isPinned: nextPinned,
         validUntil: validUntil,
         transaction: txn,
       );
+      await receipts?.create(
+        actionKind: 'edit_memory',
+        summary: '编辑记忆：$text',
+        undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
+          'table': 'memory',
+          'row_id': current.id,
+          'values': {
+            'content': current.content,
+            'goal_id': current.goalId,
+            'material_id': current.materialId,
+            'is_pinned': current.isPinned ? 1 : 0,
+            'valid_until': current.validUntil == null
+                ? null
+                : formatDateTime(current.validUntil!),
+          },
+        }),
+        transaction: txn,
+      );
       return txn.result();
-    }, label: editMemoryAction);
+    });
   }
 
-  /// 记一条新记忆；[searchTerms] 是写入时顺带给出的检索线索，拿不到时写空串。
-  ///
-  /// 用户手写不推断程序类，偏好与限制按内容归语义（ADR-0051 决定第 1 条）。
   Future<WriteResult> add({
-    required MemoryKind kind,
     required String content,
-    String searchTerms = '',
+    String? goalId,
+    String? materialId,
+    bool isPinned = false,
     DateTime? validUntil,
   }) {
-    return transactions.run(
-      (txn) async {
-        await repository.create(
-          kind: kind,
-          content: content,
-          searchTerms: searchTerms,
-          sourceKind: MemorySourceKind.user,
-          validUntil: validUntil,
-          transaction: txn,
-        );
-        return txn.result();
-      },
-      label: addMemoryAction,
-      uid: newUuidV7(),
-      onDuplicate: (commit) => WriteResult.committed(commit.id),
-    );
+    final text = content.trim();
+    if (text.isEmpty) throw const UserFailure('记忆内容不能为空');
+    return transactions.run((txn) async {
+      final memoryId = newUuidV7();
+      await repository.create(
+        id: memoryId,
+        goalId: goalId,
+        materialId: materialId,
+        content: text,
+        isPinned: isPinned,
+        validUntil: validUntil,
+        sourceKind: MemorySourceKind.user,
+        transaction: txn,
+      );
+      await receipts?.create(
+        actionKind: 'add_memory',
+        summary: '记下记忆：$text',
+        undoPayloadJson: jsonEncode({
+          'op': 'undo_create',
+          'table': 'memory',
+          'row_id': memoryId,
+        }),
+        transaction: txn,
+      );
+      return txn.result();
+    });
   }
 
-  /// 用户确认保留这条记忆：只写 `reviewed_at`，不更新 `updated_at`，也不触发
-  /// 索引重建（ADR-0051 决定第 9 条）。计时从最近使用、最近确认保留与创建
-  /// 三者里最晚的一个算起，“保留”因此把“很久没用到”的计时推到现在。
-  Future<WriteResult> keep(String id) {
-    return transactions.run(
-      (txn) async {
-        final current = await repository.byId(id);
-        if (current == null) throw UserFailure('这条记忆已不存在');
-        await repository.markReviewed(id, transaction: txn);
-        return txn.result();
-      },
-      label: keepMemoryAction,
-      uid: newUuidV7(),
-      onDuplicate: (commit) => WriteResult.committed(commit.id),
-    );
-  }
-
-  /// 删除是软删除；撤销时按反向规则把状态改回 active。
   Future<WriteResult> delete(String id) {
-    return transactions.run(
-      (txn) async {
-        await repository.delete(id, transaction: txn);
-        return txn.result();
-      },
-      label: deleteMemoryAction,
-      uid: newUuidV7(),
-      onDuplicate: (commit) => WriteResult.committed(commit.id),
-    );
+    return transactions.run((txn) async {
+      final current = await repository.byId(id, transaction: txn);
+      if (current == null || current.deleted) {
+        return const WriteResult.skipped('这条记忆已不存在');
+      }
+      await repository.delete(id, transaction: txn);
+      await receipts?.create(
+        actionKind: 'delete_memory',
+        summary: '删除记忆：${current.content}',
+        undoPayloadJson: jsonEncode({
+          'op': 'soft_delete',
+          'table': 'memory',
+          'row_id': id,
+        }),
+        transaction: txn,
+      );
+      return txn.result();
+    });
+  }
+
+  Future<WriteResult> restore(String id) {
+    return transactions.run((txn) async {
+      await repository.restore(id, transaction: txn);
+      return txn.result();
+    });
   }
 
   bool _sameValidUntil(DateTime? left, DateTime? right) {

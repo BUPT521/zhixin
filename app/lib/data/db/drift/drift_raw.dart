@@ -141,50 +141,8 @@ class _SerializedIsolateWorker implements DatabaseIsolateWorker {
       _unwrapRemote(() => _database.transaction(() => action(_inner)));
 
   @override
-  Future<({String stateDigest, Map<String, String> tableDigests})>
-  currentDigests() => _run((worker) => worker.currentDigests());
-
-  @override
-  Future<
-    ({
-      Uint8List payload,
-      int rawBytes,
-      String stateDigest,
-      Map<String, String> tableDigests,
-      List<String> assetHashes,
-    })
-  >
-  buildCheckpoint() => _run((worker) => worker.buildCheckpoint());
-
-  @override
   Future<Set<String>> currentAssetHashes() =>
       _run((worker) => worker.currentAssetHashes());
-
-  @override
-  Future<({Uint8List bytes, String hash, String digest})?> buildSnapshot({
-    required String? headCommitDigest,
-  }) => _run(
-    (worker) => worker.buildSnapshot(headCommitDigest: headCommitDigest),
-  );
-
-  @override
-  Future<({int commitId, int checkedCommits, List<String> problems})>
-  verifyIntegrity() => _run((worker) => worker.verifyIntegrity());
-
-  @override
-  Future<void> exportCurrent({
-    required String outputPath,
-    required int schemaVersion,
-    required String appVersion,
-    required String exportedAtIso,
-  }) => _run(
-    (worker) => worker.exportCurrent(
-      outputPath: outputPath,
-      schemaVersion: schemaVersion,
-      appVersion: appVersion,
-      exportedAtIso: exportedAtIso,
-    ),
-  );
 }
 
 Future<T> _unwrapRemote<T>(Future<T> Function() action) async {

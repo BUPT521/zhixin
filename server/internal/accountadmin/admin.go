@@ -18,11 +18,10 @@ import (
 
 	"github.com/oapi-codegen/runtime/types"
 
-	"github.com/BUPT521/zhixin/server/internal/adminlist"
+	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
-	"github.com/BUPT521/zhixin/server/internal/deref"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 )
@@ -86,18 +85,18 @@ func New(accounts AccountStore, quota llmproxy.Quota, quotaAdmin llmproxy.QuotaA
 // List 列出与搜索账号。分页参数越界按 invalid_request 拒绝，而不是悄悄截断：
 // 页面翻页时传错位置应当看得见。
 func (a *Admin) List(w http.ResponseWriter, r *http.Request, params api.GetAdminV1AccountsParams) {
-	limit, err := adminlist.Limit(params.Limit)
+	limit, err := admin.Limit(params.Limit)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	offset, err := adminlist.Offset(params.Offset)
+	offset, err := admin.Offset(params.Offset)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	query := strings.TrimSpace(deref.Value(params.Query, ""))
-	if err := adminlist.Query(query); err != nil {
+	query := strings.TrimSpace(httpx.Deref(params.Query, ""))
+	if err := admin.Query(query); err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
@@ -191,7 +190,7 @@ func (a *Admin) PutQuota(w http.ResponseWriter, r *http.Request, id string) {
 	if !httpx.DecodeJSON(w, r, a.maxJSON, &in) {
 		return
 	}
-	note := strings.TrimSpace(deref.Value(in.Note, ""))
+	note := strings.TrimSpace(httpx.Deref(in.Note, ""))
 	if utf8.RuneCountInString(note) > maxNote {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "note is too long")
 		return
@@ -302,8 +301,12 @@ func (a *Admin) usage(ctx context.Context, id string, now time.Time) (api.AdminA
 	if err != nil {
 		return api.AdminAccountUsage{}, err
 	}
+	pdf, err := a.quota.Used(ctx, id, day, llmproxy.KindPDF)
+	if err != nil {
+		return api.AdminAccountUsage{}, err
+	}
 	return api.AdminAccountUsage{
-		Day: types.Date{Time: now}, ChatMicroYuan: chat, EmbeddingMicroYuan: embedding,
+		Day: types.Date{Time: now}, ChatMicroYuan: chat, EmbeddingMicroYuan: embedding, PdfMicroYuan: pdf,
 	}, nil
 }
 

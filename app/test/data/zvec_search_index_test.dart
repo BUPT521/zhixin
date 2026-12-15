@@ -8,14 +8,13 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
-import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/vector_store.dart';
 import 'package:zhixin/data/vector/vector_store_isolate.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
 import '../support/fixed_embedding_client.dart';
@@ -81,7 +80,7 @@ Future<({String entropyPage, String derivativePage})> _seed(
   );
   final discussion = await conversations.create(title: '熵与时间');
   await conversations.setGoal(discussion, goal);
-  await conversations.setMaterial(discussion, materialId: material, pageNo: 1);
+  await conversations.setMaterial(discussion, materialId: material);
   await conversations.append(
     discussion,
     role: MessageRole.user,
@@ -93,19 +92,12 @@ Future<({String entropyPage, String derivativePage})> _seed(
   );
 }
 
-/// 一份指向临时目录的真实索引；文本与向量各一份 collection，与服务层生产
-/// 路径上的两个目录一致。
-({Future<VectorStore> Function() text, Future<VectorStore> Function() vector})
-_openers(String root) => (
-  text: () => IsolateVectorStore.open(
-    path: p.join(root, textCollectionDirectoryName),
-    spec: textOnlyModelSpec,
-  ),
-  vector: () => IsolateVectorStore.open(
-    path: p.join(root, vectorCollectionDirectoryName),
-    spec: _spec,
-  ),
-);
+/// 一份指向临时目录的真实单一混合索引。
+Future<VectorStore> Function(EmbeddingModelSpec spec) _opener(String root) =>
+    (spec) => IsolateVectorStore.open(
+      path: p.join(root, documentCollectionDirectoryName),
+      spec: spec,
+    );
 
 void main() {
   final reason = _skipReason();
@@ -127,13 +119,11 @@ void main() {
     addTearDown(db.close);
     final corpus = await _seed(db);
     final repository = EvidenceRepository(db);
-    final openers = _openers(root.path);
     final service = SearchIndexService(
       repository: repository,
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
       indexPath: root.path,
-      textStoreOpener: openers.text,
-      vectorStoreOpener: openers.vector,
+      storeOpener: _opener(root.path),
       queryTimeout: const Duration(seconds: 20),
     );
     addTearDown(service.close);
@@ -160,7 +150,7 @@ void main() {
           .map((hit) => hit.identity)
           .where((identity) => identity.startsWith('message:')),
       isNotEmpty,
-      reason: '消息正文也进文本集合',
+      reason: '消息正文也进单一混合集合',
     );
 
     // 语义一路：同义改写命中熵那一页，且同一来源只占一个名额。
@@ -196,15 +186,14 @@ void main() {
     addTearDown(db.close);
     final corpus = await _seed(db);
     final repository = EvidenceRepository(db);
-    final openers = _openers(root.path);
+    final opener = _opener(root.path);
     final client = FixedEmbeddingClient(spec: _spec, vectors: _vectors);
 
     final first = SearchIndexService(
       repository: repository,
       initialClient: client,
       indexPath: root.path,
-      textStoreOpener: openers.text,
-      vectorStoreOpener: openers.vector,
+      storeOpener: opener,
       queryTimeout: const Duration(seconds: 20),
     );
     await first.refresh();
@@ -214,8 +203,7 @@ void main() {
       repository: repository,
       initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
       indexPath: root.path,
-      textStoreOpener: openers.text,
-      vectorStoreOpener: openers.vector,
+      storeOpener: opener,
       queryTimeout: const Duration(seconds: 20),
     );
     addTearDown(second.close);
@@ -232,12 +220,12 @@ void main() {
     expect(keyword.entries, 3, reason: '重开之后片段条数仍在');
   });
 
-  test('记忆索引与检索索引共用文本 collection 的读取路径，两条都能命中', () async {
+  test('部分来源不外发嵌入时，同一集合内只写正文仍可全文检索', () async {
     if (reason != null) {
       markTestSkipped(reason);
       return;
     }
-    final root = await Directory.systemTemp.createTemp('zhixin-index-memory-');
+    final root = await Directory.systemTemp.createTemp('zhixin-index-partial-');
     addTearDown(() async {
       try {
         await root.delete(recursive: true);
@@ -247,40 +235,45 @@ void main() {
     });
     final db = await openTestDb();
     addTearDown(db.close);
-    final memories = MemoryRepository(db);
-    final rootId = await memories.create(
-      kind: MemoryKind.episodic,
-      content: '解分式方程时忘记检验增根',
-    );
-    final exampleId = await memories.create(
-      kind: MemoryKind.semantic,
-      content: '讲解时先给一个例子',
-    );
-    final openers = _openers(root.path);
-    final memoryPath = p.join(root.path, memoryIndexDirectoryName);
+    final corpus = await _seed(db);
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
+      initialShareFilter: (source) => source.locator.kind == 'material_page',
       indexPath: root.path,
-      memoryIndexPath: memoryPath,
-      textStoreOpener: openers.text,
-      vectorStoreOpener: openers.vector,
-      // 记忆索引只做全文索引，不配置嵌入来源也要能建立。
-      memoryStoreOpener: () =>
-          IsolateVectorStore.open(path: memoryPath, spec: textOnlyModelSpec),
+      storeOpener: _opener(root.path),
       queryTimeout: const Duration(seconds: 20),
     );
     addTearDown(service.close);
 
-    // 记忆的来源键是 `memory:<id>`，与证据标识不是同一种写法：文本 collection
-    // 的读取路径把它当成“认不出定位的命中”，不能因此丢掉。
-    final ordered = await service.rankMemories(
-      query: '增根怎么检验',
-      memories: await memories.list(),
-      candidateIds: [rootId, exampleId],
+    final refreshed = await service.refresh();
+    expect(refreshed.failure, IndexFailure.none);
+    expect(refreshed.textWritten, 3);
+    expect(refreshed.embedded, 2, reason: '仅两页材料外发嵌入，消息只写全文');
+
+    final msgHits = await service.search(
+      '时间箭头',
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
     );
-    expect(ordered, isNotNull);
-    expect(ordered, isNotEmpty);
-    expect(ordered!.first, rootId);
+    expect(msgHits.usable, isTrue);
+    expect(
+      msgHits.hits
+          .map((hit) => hit.identity)
+          .where((id) => id.startsWith('message:')),
+      isNotEmpty,
+    );
+
+    final semHits = await service.search(
+      _querySynonym,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(semHits.usable, isTrue);
+    expect(
+      semHits.hits.map((hit) => hit.identity),
+      contains(corpus.entropyPage),
+    );
   });
 
   test('长页切成多段之后只占一个命中名额，摘要落在命中段附近', () async {
@@ -317,13 +310,11 @@ void main() {
     expect(chunks.length, greaterThan(2), reason: '长页应当切成多段');
     const query = '最后一段讲的是什么';
 
-    final openers = _openers(root.path);
     final service = SearchIndexService(
       repository: EvidenceRepository(db),
       initialClient: _TailAwareClient(_spec, tail: tail, query: query),
       indexPath: root.path,
-      textStoreOpener: openers.text,
-      vectorStoreOpener: openers.vector,
+      storeOpener: _opener(root.path),
       queryTimeout: const Duration(seconds: 20),
     );
     addTearDown(service.close);

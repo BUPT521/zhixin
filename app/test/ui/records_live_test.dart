@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/app.dart';
@@ -199,18 +197,19 @@ void main() {
     await openRecords(tester);
 
     // 目标也是这一屏读出来的：新增之后筛选面板里多一个可选的归属。
-    await seed(tester, () => scope!.testing.tasks.createGoal(title: '线代复习'));
+    final created = await tester.runAsync(
+      () => scope!.study.plan.addGoal(title: '线代复习'),
+    );
+    await settle(tester);
     await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await pumpUntil(tester, find.text('线代复习'));
     await tester.tapAt(const Offset(20, 100));
     await settle(tester);
 
-    // 撤销这次提交：数据层回放改动之后按全部表补发一次，筛选面板回到当前数据。
-    final undone = await tester.runAsync(() async {
-      final head = await scope!.data.versions.currentHead();
-      return scope!.data.undo.undoCommit(head);
-    });
-    expect(undone!.applied, isTrue, reason: undone.message);
+    // 撤销这次新增：筛选面板回到当前数据。
+    await tester.runAsync(
+      () => scope!.data.undo.undoReceipt(created!.receiptId!),
+    );
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
     await settle(tester);
@@ -239,11 +238,7 @@ void main() {
     });
     await pumpUntil(tester, find.text('恢复前写下的讨论'));
 
-    final backup = File('${directory.path}/恢复前.zip');
-    await tester.runAsync(() async {
-      await scope!.data.versions.backupRepository(backup.path);
-    });
-    final bytes = (await tester.runAsync(backup.readAsBytes))!;
+    final bytes = (await tester.runAsync(() => scope!.data.exportPackage()))!;
 
     await seed(tester, () async {
       final id = await scope!.chat.discussion.createConversation(
@@ -259,7 +254,7 @@ void main() {
 
     // 整库恢复换掉连接：订阅跟着新连接重读，屏幕上的列表回到备份时的数据。
     final restored = await tester.runAsync(
-      () => restoreFromBytes(scope!.data.versions, bytes),
+      () => restoreFromBytes(scope!.data, bytes),
     );
     expect(
       restored!.isSuccess,

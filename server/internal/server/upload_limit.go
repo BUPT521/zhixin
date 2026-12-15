@@ -75,7 +75,7 @@ func syncConcurrency(maxConcurrent int64) api.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Pattern {
-			case "GET /v1/sync/commits", "POST /v1/sync/commits":
+			case "GET /v2/sync/pull", "POST /v2/sync/push", "POST /v2/sync/rebaseline":
 				if !slots.TryAcquire(1) {
 					httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "sync capacity is busy")
 					return

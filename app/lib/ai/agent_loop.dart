@@ -109,7 +109,7 @@ class AgentLoop {
           budget,
           extraResultTokens: extra,
         );
-        if (canFinishWithText ||
+        if ((canFinishWithText && !batch.continuesTurn) ||
             (requiredTool != null && batch.concludesWith(requiredTool))) {
           return AgentTurn.completed(text.committed);
         }

@@ -133,6 +133,7 @@ class IsolateVectorStore implements VectorStore {
         entry.key as String: IndexedSource(
           sourceVersion: (entry.value as Map)['sourceVersion'] as String,
           chunks: (entry.value as Map)['chunks'] as int,
+          hasVector: (entry.value as Map)['hasVector'] == true,
         ),
     };
   }
@@ -424,6 +425,7 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
           entry.key: {
             'sourceVersion': entry.value.sourceVersion,
             'chunks': entry.value.chunks,
+            'hasVector': entry.value.hasVector,
           },
       },
       MetaRequest(:final key) => index.meta(key),

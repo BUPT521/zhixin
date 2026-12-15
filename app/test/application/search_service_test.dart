@@ -7,7 +7,10 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 
 import '../support/memory_vector_index.dart';
 import '../support/direct_vector_store.dart';
@@ -44,7 +47,7 @@ SearchIndexService _textIndex(EvidenceRepository repository) =>
     SearchIndexService(
       repository: repository,
       indexPath: '',
-      textStoreOpener: () async =>
+      storeOpener: (_) async =>
           DirectVectorStore(MemoryVectorIndex(textOnlyModelSpec)),
     );
 
@@ -53,6 +56,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final conversations = ConversationRepository(db);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
     final attempts = AttemptRepository(db);
     final materials = MaterialRepository(db);
     final repository = EvidenceRepository(db);
@@ -80,17 +84,21 @@ void main() {
       content: '矩阵的秩怎么求',
     );
 
-    final question = await conversations.create(sourceRef: '第 3 章第 8 题');
+    final question = await conversations.create(title: '第 3 章第 8 题');
     await conversations.append(
       question,
       role: MessageRole.user,
       content: '条件概率习题：求 P(A|B)',
     );
-    await attempts.ensureOpenAttempt(question);
+    final questionId = await questions.create(
+      conversationId: question,
+      stem: '条件概率习题：求 P(A|B)',
+    );
+    await attempts.ensureOpen(questionId);
 
     final material = await materials.create(
       title: '线性代数讲义',
-      kind: MaterialKind.book,
+      kind: MaterialSourceKind.pdf,
       goalId: goalB,
     );
     await materials.addPage(

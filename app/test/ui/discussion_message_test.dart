@@ -253,7 +253,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
             conversationId: 'conv-1',
             role: MessageRole.user,
             content: '',
-            imagePaths: [file.path],
+            imageHashes: [file.path],
           ),
           imagePath: (path) => path,
         ),

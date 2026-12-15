@@ -1,7 +1,60 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../plugins/share/share_intake_plugin.dart';
+/// 外部内容进入应用的来源方式。
+enum ShareIntakeSource { share, drag }
+
+/// 外部投递进来的单个文件描述。
+class ShareDocument {
+  const ShareDocument({required this.path, required this.name, this.mimeType});
+
+  final String path;
+  final String name;
+  final String? mimeType;
+}
+
+/// 外部投递时宿主或平台层报出的错误。
+class ShareIntakeError {
+  const ShareIntakeError({required this.code, required this.message});
+
+  final String code;
+  final String message;
+}
+
+/// 一次系统分享或分屏拖拽带来的原始负载。
+class SharePayload {
+  const SharePayload({
+    this.text,
+    this.imagePaths = const <String>[],
+    this.file,
+    this.source = ShareIntakeSource.share,
+    this.deliveryId,
+    this.droppedImageCount = 0,
+    this.error,
+  });
+
+  final String? text;
+  final List<String> imagePaths;
+  final ShareDocument? file;
+  final ShareIntakeSource source;
+  final String? deliveryId;
+  final int droppedImageCount;
+  final ShareIntakeError? error;
+
+  String get trimmedText => text?.trim() ?? '';
+  bool get hasText => trimmedText.isNotEmpty;
+  bool get hasImages => imagePaths.isNotEmpty;
+  bool get hasError => error != null;
+  bool get isDrag => source == ShareIntakeSource.drag;
+  bool get isEmpty =>
+      trimmedText.isEmpty &&
+      imagePaths.isEmpty &&
+      file == null &&
+      error == null;
+
+  String get contentFingerprint =>
+      '${source.name}|${file?.path ?? ''}|$trimmedText|${imagePaths.join('\n')}|${error?.code ?? ''}';
+}
 
 /// 从宿主传来的参数里解析一次分享或拖拽负载；全部字段为空时返回 null。
 SharePayload? parseSharePayload(Object? raw) {

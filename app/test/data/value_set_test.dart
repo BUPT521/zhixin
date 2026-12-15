@@ -1,20 +1,25 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/tables.dart'
-    show checkValueSets, memoryKinds, memoryStatuses, memoryUseKinds;
+    show
+        attemptModelResults,
+        checkValueSets,
+        learningGoalStatuses,
+        materialParseStatuses,
+        materialSourceKinds,
+        memorySourceKinds,
+        messageHelpKinds,
+        messageRoles,
+        planItemStatuses,
+        questionMasteries,
+        studyLogModes;
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/models/study_plan.dart';
 
 /// 列取值集合只有一份：`tables.dart` 的 [checkValueSets]。
-///
-/// 表类的 CHECK 约束引用这份常量，建库结果与 01 文档由 `schema_doc_test` 比对。
-/// 这里核对建库结果里的字符串值集合与常量逐列相同，并保证没有第二份没有登记
-/// 的 CHECK 取值集合；新增或删除取值时三处一起改，测试不会替任何一处兜底。
-///
-/// 有对应枚举的列再与枚举值比对一次：枚举是领域侧的取值来源，常量是建库侧的
-/// 表示，两边顺序与内容都必须相同；`unknown` 的取值为空串，只用于读取回落，
-/// 不写进库，因此不参与比对。
 void main() {
   late Map<String, Map<String, List<String>>> actual;
 
@@ -62,28 +67,40 @@ void main() {
         LearningGoalStatus.values,
         (value) => value.value,
       ),
-      'study_plan.status': _enumValues<StudyPlanStatus>(
-        StudyPlanStatus.values,
+      'material.source_kind': _enumValues<MaterialSourceKind>(
+        MaterialSourceKind.values,
+        (value) => value.value,
+      ),
+      'material.parse_status': _enumValues<MaterialParseStatus>(
+        MaterialParseStatus.values,
+        (value) => value.value,
+      ),
+      'question.mastery': _enumValues<QuestionMastery>(
+        QuestionMastery.values,
+        (value) => value.value,
+      ),
+      'attempt.model_result': _enumValues<AttemptModelResult>(
+        AttemptModelResult.values,
+        (value) => value.value,
+      ),
+      'message.role': _enumValues<MessageRole>(
+        MessageRole.values,
+        (value) => value.value,
+      ),
+      'message.help_kind': _enumValues<MessageHelpKind>(
+        MessageHelpKind.values,
         (value) => value.value,
       ),
       'plan_item.status': _enumValues<PlanItemStatus>(
         PlanItemStatus.values,
         (value) => value.value,
       ),
-      'study_session.outcome': _enumValues<SessionOutcome>(
-        SessionOutcome.values,
-        (value) => value.value,
-      ),
-      'memory.kind': _enumValues<MemoryKind>(
-        MemoryKind.values,
+      'study_log.mode': _enumValues<StudyLogMode>(
+        StudyLogMode.values,
         (value) => value.value,
       ),
       'memory.source_kind': _enumValues<MemorySourceKind>(
         MemorySourceKind.values,
-        (value) => value.value,
-      ),
-      'memory.status': _enumValues<MemoryStatus>(
-        MemoryStatus.values,
         (value) => value.value,
       ),
     };
@@ -94,33 +111,37 @@ void main() {
         reason: '${entry.key} 的常量与枚举取值不一致，改枚举时同步改 tables.dart',
       );
     }
-  });
-
-  test('记忆的三分类取值与状态取值固定，旧四类与“已被取代”不再接受', () {
-    expect(memoryKinds, ['episodic', 'semantic', 'procedural']);
-    expect(memoryStatuses, ['active', 'deleted']);
-    for (final legacy in [
-      'preference',
-      'constraint',
-      'difficulty',
-      'progress',
-    ]) {
-      expect(memoryKinds, isNot(contains(legacy)), reason: '旧四类标签不再写进库里');
-    }
-    expect(memoryStatuses, isNot(contains('superseded')));
-    expect(memoryUseKinds, ['recall', 'search']);
+    expect(learningGoalStatuses, ['active', 'paused', 'done']);
+    expect(materialSourceKinds, [
+      'pdf',
+      'docx',
+      'markdown',
+      'text',
+      'image',
+      'manual',
+    ]);
+    expect(materialParseStatuses, ['pending', 'ready', 'failed']);
+    expect(questionMasteries, ['unmastered', 'vague', 'basic', 'mastered']);
+    expect(attemptModelResults, ['correct', 'partial', 'wrong', 'uncertain']);
+    expect(messageRoles, ['user', 'assistant']);
+    expect(messageHelpKinds, ['hint', 'explain', 'check', 'grade']);
+    expect(planItemStatuses, ['todo', 'doing', 'done', 'deferred']);
+    expect(studyLogModes, ['active', 'focus', 'manual']);
+    expect(memorySourceKinds, [
+      'user',
+      'conversation',
+      'question',
+      'attempt',
+      'manual',
+    ]);
   });
 }
 
-/// 枚举值集合，去掉只用于读取回落的空串。
 List<String> _enumValues<T>(Iterable<T> values, String Function(T) valueOf) => [
   for (final value in values)
     if (valueOf(value).isNotEmpty) valueOf(value),
 ];
 
-/// 从建表语句里读 `CHECK("列" IN ('值', ...))` 的字符串值集合。
-///
-/// 只收带引号的字符串值；布尔列的 `IN (0, 1)` 与范围、空值条件不属于值集合。
 Map<String, List<String>> _checkValueSets(String sql) {
   final pattern = RegExp(r'CHECK\("(\w+)" IN \(([^)]*)\)\)');
   final sets = <String, List<String>>{};

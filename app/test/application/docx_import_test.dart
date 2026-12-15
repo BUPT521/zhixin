@@ -2,24 +2,28 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:zhixin/application/docx_import.dart';
 import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/application/paged_result.dart';
+import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/application/search_service.dart';
-import 'package:zhixin/domain/rules/schema_version.dart';
+import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/backup/data_package_service.dart';
+import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
+import 'package:zhixin/data/repository/action_receipt_repository.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
-import 'package:zhixin/data/revisions/revision_package.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/search.dart';
 
 import '../support/docx_fixture.dart';
 import '../support/service_runtime.dart';
-import '../support/test_db.dart';
 
 void main() {
   test('读取自定义正文路径、继承的标题、中文和表格内文字', () async {
@@ -130,20 +134,32 @@ void main() {
   });
 
   test('导入后可按片段检索，更正可撤销，恢复数据包后保留原文件', () async {
-    final rig = await openTestRigWithUndoRules();
-    final target = await openTestRigWithUndoRules();
+    final sourceDir = await Directory.systemTemp.createTemp('zhixin_docx_src_');
+    final targetDir = await Directory.systemTemp.createTemp('zhixin_docx_dst_');
+    final sourceDbPath = p.join(sourceDir.path, zhixinDbFileName);
+    final targetDbPath = p.join(targetDir.path, zhixinDbFileName);
+    var sourceDb = await openZhixinDatabase(path: sourceDbPath);
+    var targetDb = await openZhixinDatabase(path: targetDbPath);
     addTearDown(() async {
-      for (final item in [rig, target]) {
-        await item.close();
-        await Directory(item.filesDir).delete(recursive: true);
-      }
+      await sourceDb.close();
+      await targetDb.close();
+      if (await sourceDir.exists()) await sourceDir.delete(recursive: true);
+      if (await targetDir.exists()) await targetDir.delete(recursive: true);
     });
     var epoch = 0;
-    final repository = MaterialRepository(rig.db);
+    final assets = AssetStore(filesDir: sourceDir.path);
+    final repository = MaterialRepository(sourceDb, assets: assets);
+    final receipts = ActionReceiptRepository(sourceDb);
+    final transactions = WriteTransactions(sourceDb);
     final service = MaterialService(
       materials: repository,
-      transactions: WriteTransactions(rig.db, revisions: rig.engine),
-      runtime: testRuntime(dataEpoch: () => epoch),
+      transactions: transactions,
+      runtime: testRuntime(
+        filesDir: () => sourceDir.path,
+        dataEpoch: () => epoch,
+      ),
+      receipts: receipts,
+      assets: assets,
     );
     final bytes = docxFixture();
     final document = await DocxImport.read('概率讲义.docx', Stream.value(bytes));
@@ -152,7 +168,7 @@ void main() {
       service.importDocx(document: document, title: '已过期', expectedEpoch: 0),
       throwsA(isA<UserFailure>()),
     );
-    expect(await rig.engine.assets.objectHashes(rig.raw), isEmpty);
+    expect(await AssetStore.currentHashes(sourceDb), isEmpty);
     await expectLater(
       service.importDocx(
         document: document,
@@ -162,7 +178,7 @@ void main() {
       ),
       throwsA(isA<SqliteException>()),
     );
-    expect(await rig.engine.assets.objectHashes(rig.raw), isEmpty);
+    expect(await AssetStore.currentHashes(sourceDb), isEmpty);
 
     final id = await service.importDocx(
       document: document,
@@ -170,14 +186,14 @@ void main() {
       expectedEpoch: epoch,
     );
     final search = SearchService(
-      evidence: EvidenceService(repository: EvidenceRepository(rig.db)),
+      evidence: EvidenceService(repository: EvidenceRepository(sourceDb)),
     );
     final hits = await _searchAll(
       search,
       '用乘法公式检验独立性',
       scope: EvidenceScope.userMaterial(id),
     );
-    expect(hits.items.single.hits.first.title, '《概率讲义》第 2 个片段');
+    expect(hits.items.single.hits.first.title, '《概率讲义》第 2 页');
     expect(hits.items.single.hits.first.location.pageNo, 2);
     final formulaHits = await _searchAll(
       search,
@@ -187,28 +203,41 @@ void main() {
     expect(formulaHits.items.single.hits.first.location.pageNo, 2);
     final second = (await service.page(id, 2))!;
     expect(second.content, contains('独立性判据 P(AB)=P(A)P(B)'));
-    final correction = (await service.correctPage(
+    final correction = await service.correctPage(
       page: second,
       corrected: '已校对的正文',
-    )).commitId!;
+    );
     expect((await service.page(id, 2))!.content, '已校对的正文');
-    await rig.revisions.undoCommit(correction);
+    await UndoService(
+      receipts: receipts,
+      transactions: transactions,
+    ).undoReceipt(correction.receiptId!);
     expect((await service.page(id, 2))!.content, second.content);
 
-    final packages = RevisionPackageService(
-      engine: rig.engine,
-      assets: rig.engine.assets,
-      schemaVersion: zhixinSchemaVersion,
+    final sourcePackages = DataPackageService(
+      filesDir: sourceDir.path,
+      dbPath: sourceDbPath,
       appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
     );
-    final path = '${rig.filesDir}/current.zip';
-    await packages.exportCurrent(rig.db, path);
-    await packages.importCurrent(
-      target.raw,
-      await File(path).readAsBytes(),
-      expectedHead: await target.engine.headId(target.raw),
+    await sourceDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    final zipBytes = await sourcePackages.exportPackage();
+    final targetPackages = DataPackageService(
+      filesDir: targetDir.path,
+      dbPath: targetDbPath,
+      appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
     );
-    final restored = MaterialRepository(target.db);
+    final inspection = await targetPackages.inspectPackage(zipBytes);
+    targetDb = await targetPackages.restorePackage(
+      inspection,
+      currentDb: targetDb,
+      openDb: () => openZhixinDatabase(path: targetDbPath),
+    );
+    final restored = MaterialRepository(
+      targetDb,
+      assets: AssetStore(filesDir: targetDir.path),
+    );
     expect((await restored.byId(id))!.sourceFileName, '概率讲义.docx');
     expect((await restored.page(id, 2))!.content, second.content);
     expect(await restored.sourceFileBytes(id), bytes);

@@ -100,7 +100,12 @@ TextImport _parseText(String fileName, Uint8List bytes) {
   var pageNo = 0;
   return TextImport._(fileName, text, [
     for (final section in sections)
-      (pageNo: ++pageNo, content: section.content, label: section.label),
+      (
+        pageNo: ++pageNo,
+        content: section.content,
+        label: section.label,
+        imageHash: null,
+      ),
   ]);
 }
 

@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
@@ -24,7 +23,7 @@ void main() {
   const email = 'sync-flow-ui@example.com';
 
   /// 取消首次同步之后两页都要给的说明；两页写的是同一句。
-  const cancelledBaselineNotice = '已取消首次同步，没有上传本机记录；自动同步已暂停';
+  const cancelledBaselineNotice = '已取消同步';
 
   late FakeServer server;
   late GlobalKey<NavigatorState> navigator;
@@ -53,20 +52,7 @@ void main() {
         code: '123456',
       );
       await scope!.accountServices.account.setAutoSync(false);
-      await scope!.testing.db.command((txn) async {
-        await insertRow(txn, 'memory', {
-          'id': 'm1',
-          'kind': 'semantic',
-          'content': '喜欢先看例子',
-          'scope': null,
-          'source_kind': 'user',
-          'source_id': null,
-          'valid_until': null,
-          'status': 'active',
-          'created_at': '2026-11-17 10:00:00',
-          'updated_at': '2026-11-17 10:00:00',
-        });
-      }, label: '新增记忆');
+      await scope!.memory.edit.add(content: '喜欢先看例子');
     });
   }
 
@@ -95,8 +81,8 @@ void main() {
     await waitFor(tester, find.text('同步'), rounds: 400);
     await tapSyncNow(tester);
     await waitFor(tester, find.byType(ZhixinDialogLayout), rounds: 400);
-    expect(find.text('首次同步会把本机记录合并到账号'), findsOneWidget);
-    expect(find.textContaining('本机现在有 1 条提交'), findsOneWidget);
+    expect(find.text('首次同步'), findsOneWidget);
+    expect(find.textContaining('本机有 1 条待上传记录'), findsOneWidget);
     await tester.tap(dialogAction('取消'));
     await waitFor(tester, find.text(cancelledBaselineNotice), rounds: 400);
     expect(
@@ -104,7 +90,7 @@ void main() {
       isFalse,
       reason: '取消首次同步会暂停自动同步',
     );
-    expect(server.commits[userId] ?? const [], isEmpty, reason: '取消之后没有上传提交');
+    expect(server.v2Rows[userId] ?? const {}, isEmpty, reason: '取消之后没有上传提交');
 
     // 回到“我的”，同一个前置状态下点立即同步：确认框与取消之后的副作用与账号页
     // 一致。结论说明由 syncResultNotice 统一给出，见 cloud_sync_prompts_test 的
@@ -119,12 +105,12 @@ void main() {
     await waitFor(tester, find.text('立即同步'), rounds: 400);
     await tapSyncNow(tester);
     await waitFor(tester, find.byType(ZhixinDialogLayout), rounds: 400);
-    expect(find.text('首次同步会把本机记录合并到账号'), findsOneWidget);
-    expect(find.textContaining('本机现在有 1 条提交'), findsOneWidget);
+    expect(find.text('首次同步'), findsOneWidget);
+    expect(find.textContaining('本机有 1 条待上传记录'), findsOneWidget);
     await tester.tap(dialogAction('取消'));
     await tester.pumpAndSettle();
     expect(find.byType(ZhixinDialogLayout), findsNothing);
-    expect(server.commits[userId] ?? const [], isEmpty, reason: '两个页面取消之后都不上传');
+    expect(server.v2Rows[userId] ?? const {}, isEmpty, reason: '两个页面取消之后都不上传');
     expect(tester.takeException(), isNull);
   });
 }

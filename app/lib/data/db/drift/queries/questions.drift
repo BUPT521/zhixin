@@ -1,0 +1,120 @@
+-- 独立题目与间隔复习队列查询（Schema 37、01 §3.1/§6）。
+
+import '../tables.dart';
+
+questionById:
+SELECT * FROM question WHERE id = :id AND deleted_at IS NULL LIMIT 1;
+
+questionByIdAny:
+SELECT * FROM question WHERE id = :id LIMIT 1;
+
+questionsOfConversation:
+SELECT * FROM question
+WHERE conversation_id = :conversationId AND deleted_at IS NULL
+ORDER BY created_at ASC, id ASC;
+
+-- 今日待复习到期队列（01 §6 典型查询 1）：
+-- 已掌握（mastery='mastered'）与 next_review_at=NULL 的题目自动排除。
+dueQuestionsQueue:
+SELECT q.* FROM question q
+WHERE q.deleted_at IS NULL
+  AND q.mastery != 'mastered'
+  AND q.next_review_at IS NOT NULL
+  AND q.next_review_at <= :nowUtcIso
+ORDER BY q.next_review_at ASC, q.updated_at DESC;
+
+dueQuestionCount:
+SELECT COUNT(*) AS count FROM question q
+WHERE q.deleted_at IS NULL
+  AND q.mastery != 'mastered'
+  AND q.next_review_at IS NOT NULL
+  AND q.next_review_at <= :nowUtcIso;
+
+questionsList(
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :materialId AS TEXT OR NULL,
+  REQUIRED :masteryFilter AS TEXT OR NULL,
+  REQUIRED :tagId AS TEXT OR NULL,
+  REQUIRED :rowLimit AS INT OR NULL
+):
+SELECT q.* FROM question q
+WHERE q.deleted_at IS NULL
+  AND (:goalId IS NULL OR q.goal_id = :goalId)
+  AND (:materialId IS NULL OR q.material_id = :materialId)
+  AND (:masteryFilter IS NULL OR q.mastery = :masteryFilter)
+  AND (:tagId IS NULL OR EXISTS (
+    SELECT 1 FROM question_tag qt
+    WHERE qt.question_id = q.id AND qt.tag_id = :tagId AND qt.deleted_at IS NULL
+  ))
+ORDER BY COALESCE(q.last_attempted_at, q.updated_at) DESC, q.id DESC
+LIMIT COALESCE(:rowLimit, -1);
+
+insertQuestion:
+INSERT INTO question
+  (id, goal_id, conversation_id, origin_message_id, material_id, page_no,
+   stem, image_hashes_json, reference_solution, mastery, hint_level,
+   interval_days, review_count, next_review_at, last_attempted_at,
+   created_at, updated_at, deleted_at)
+VALUES
+  (:id, :goalId, :conversationId, :originMessageId, :materialId, :pageNo,
+   :stem, :imageHashesJson, :referenceSolution, :mastery, :hintLevel,
+   :intervalDays, :reviewCount, :nextReviewAt, :lastAttemptedAt,
+   :stamp, :stamp, NULL);
+
+updateQuestionContent:
+UPDATE question SET
+  stem = :stem,
+  image_hashes_json = :imageHashesJson,
+  reference_solution = :referenceSolution,
+  goal_id = :goalId,
+  material_id = :materialId,
+  page_no = :pageNo,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+updateQuestionHintLevel:
+UPDATE question SET
+  hint_level = MAX(hint_level, :hintLevel),
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+updateQuestionSchedule:
+UPDATE question SET
+  mastery = :mastery,
+  hint_level = :hintLevel,
+  interval_days = :intervalDays,
+  review_count = :reviewCount,
+  next_review_at = :nextReviewAt,
+  last_attempted_at = :lastAttemptedAt,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+softDeleteQuestion:
+UPDATE question SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+restoreQuestion:
+UPDATE question SET deleted_at = NULL,
+  updated_at = :stamp
+WHERE id = :id;
+
+-- 统一索引与证据查询（zvec 单集合）：
+evidenceQuestionSources:
+SELECT q.id, q.goal_id, q.conversation_id, q.material_id, q.page_no,
+  q.stem, q.reference_solution, q.updated_at
+FROM question q
+WHERE q.deleted_at IS NULL
+ORDER BY q.updated_at DESC, q.id DESC;
+
+evidenceQuestionSourceById:
+SELECT q.id, q.goal_id, q.conversation_id, q.material_id, q.page_no,
+  q.stem, q.reference_solution, q.updated_at
+FROM question q
+WHERE q.id = :id AND q.deleted_at IS NULL
+LIMIT 1;
+
+evidenceQuestionsCurrent:
+SELECT q.* FROM question q
+WHERE q.deleted_at IS NULL
+  AND q.id IN (SELECT value FROM json_each(:questionIds));

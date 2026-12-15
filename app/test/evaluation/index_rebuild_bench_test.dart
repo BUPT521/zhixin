@@ -101,12 +101,12 @@ void main() {
       }
 
       final text = ZvecVectorIndex.open(
-        rootPath: p.join(root.path, textCollectionDirectoryName),
+        rootPath: p.join(root.path, 'text'),
         spec: textOnlyModelSpec,
       );
       addTearDown(text.close);
       final vector = ZvecVectorIndex.open(
-        rootPath: p.join(root.path, vectorCollectionDirectoryName),
+        rootPath: p.join(root.path, 'vector'),
         spec: spec,
       );
       addTearDown(vector.close);
@@ -236,14 +236,10 @@ void main() {
         'text_query_median_ms': median(textLatency) / 1000,
         'vector_query_median_ms': median(vectorLatency) / 1000,
         'text_index_mb':
-            _directoryBytes(
-              Directory(p.join(root.path, textCollectionDirectoryName)),
-            ) /
+            _directoryBytes(Directory(p.join(root.path, 'text'))) /
             (1024 * 1024),
         'vector_index_mb':
-            _directoryBytes(
-              Directory(p.join(root.path, vectorCollectionDirectoryName)),
-            ) /
+            _directoryBytes(Directory(p.join(root.path, 'vector'))) /
             (1024 * 1024),
         'rss_before_mb': rssBefore / (1024 * 1024),
         'rss_after_mb': ProcessInfo.currentRss / (1024 * 1024),

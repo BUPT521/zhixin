@@ -4,76 +4,8 @@ import 'dart:convert';
 import 'llm_client.dart';
 import 'llm_context_budget.dart';
 
-/// 一次工具调用的参数，是 JSON 对象本身而不是它的文本。
+/// 一次工具调用的参数，直接是扁平业务 JSON Schema 对应的对象。
 typedef ToolArguments = Map<String, Object?>;
-
-const String _inputField = 'input';
-
-/// 工具参数的形状记在声明的 `input[].zod.properties.properties` 里；没有这一层
-/// 时声明本身就是形状。
-Map<String, Object?> _declared(Map<String, Object?> parameters) {
-  final properties = parameters['properties'];
-  if (properties is Map) {
-    final input = properties[_inputField];
-    if (input is Map) {
-      final items = input['items'];
-      if (items is Map) {
-        final itemProperties = items['properties'];
-        if (itemProperties is Map) {
-          final zod = itemProperties['zod'];
-          if (zod is Map) {
-            final zodProperties = zod['properties'];
-            if (zodProperties is Map) {
-              final declared = zodProperties['properties'];
-              if (declared is Map) return declared.cast<String, Object?>();
-            }
-          }
-        }
-      }
-    }
-  }
-  return parameters;
-}
-
-/// 核对按代码调用时传进来的 input 条目：每一项都带一段 JSON 文本。
-String? _validateInput(List content) {
-  if (content.isEmpty) return '$_inputField 不能为空';
-  for (var index = 0; index < content.length; index++) {
-    final item = content[index];
-    if (item is! Map || item['text'] is! String) {
-      return '$_inputField[$index] 缺少 text';
-    }
-    if (!_hasObject(item)) {
-      return '$_inputField[$index] 的 text 不是 JSON 对象';
-    }
-  }
-  return null;
-}
-
-/// 一项 text 读出来是不是 JSON 对象。
-bool _hasObject(Map item) {
-  try {
-    return jsonDecode(item['text'] as String) is Map<String, Object?>;
-  } on FormatException {
-    return false;
-  }
-}
-
-/// 按代码调用时，参数的 JSON 文本在 `input[].text` 里；拼起来再读成对象。
-Map<String, Object?> _argumentsOf(List content) {
-  final buffer = StringBuffer();
-  for (final item in content) {
-    if (item case {'text': final String text}) buffer.write(text);
-  }
-  if (buffer.isEmpty) return const {'invalid': true};
-  try {
-    final decoded = jsonDecode(buffer.toString());
-    if (decoded is Map<String, Object?>) return decoded;
-  } on FormatException {
-    // 文本不是 JSON 对象：交给参数校验报类型错误。
-  }
-  return const {};
-}
 
 /// 工具的参数声明与实现共用一份定义，只有声明会发送给模型。
 class AgentTool {
@@ -91,7 +23,7 @@ class AgentTool {
   )
   execute;
 
-  /// 读到的资料需要交回模型，即使这一步已经有正文。
+  /// 为真时即使本步模型已经输出正文，也把工具结果交回模型继续下一轮推理。
   final bool continuesAfterText;
 
   /// 可选提案允许保留同一批中合格的条目。完整方案使用默认的整批校验。
@@ -102,16 +34,8 @@ class AgentTool {
     int resultTokens,
     AnswerProgress? progress,
   ) async {
-    // 模型按代码调用时，参数写在一段 JSON 文本里，形状记在 `zod` 里。
-    final content = arguments['input'];
-    if (arguments.length == 1 && content is List) {
-      final problem = _validateInput(content);
-      if (problem != null) return AgentToolResult.invalid(problem);
-      arguments = _argumentsOf(content);
-    }
-    final declared = _declared(schema.parameters);
     final problem = _validateArguments(
-      declared,
+      schema.parameters,
       arguments,
       '',
       partialList: partialList,
@@ -119,15 +43,19 @@ class AgentTool {
     if (problem != null) return AgentToolResult.invalid(problem);
     if (partialList case final field?) {
       final items = arguments[field] as List;
-      final properties = declared['properties'] as Map;
+      final properties = schema.parameters['properties'] as Map;
       final itemSchema = (properties[field] as Map)['items'] as Map;
       final valid = <Object?>[];
       String? firstProblem;
       for (var index = 0; index < items.length; index++) {
         final item = items[index];
-        final problem = _validateArguments(itemSchema, item, '$field[$index]');
-        if (problem == null) valid.add(item);
-        firstProblem ??= problem;
+        final itemProblem = _validateArguments(
+          itemSchema,
+          item,
+          '$field[$index]',
+        );
+        if (itemProblem == null) valid.add(item);
+        firstProblem ??= itemProblem;
       }
       if (valid.isEmpty) {
         return AgentToolResult.invalid(firstProblem ?? '$field 不能为空');
@@ -140,17 +68,24 @@ class AgentTool {
 }
 
 class AgentToolResult {
-  const AgentToolResult(this.content, {this.concludesTurn = false})
-    : errorCode = null,
-      madeProgress = true;
-  const AgentToolResult.unchanged(this.content)
+  const AgentToolResult(
+    this.content, {
+    this.concludesTurn = false,
+    this.continuesTurn = false,
+  }) : errorCode = null,
+       madeProgress = true;
+
+  const AgentToolResult.unchanged(this.content, {this.continuesTurn = false})
     : errorCode = null,
       madeProgress = false,
       concludesTurn = false;
+
   const AgentToolResult.error(String code, this.content)
     : errorCode = code,
       madeProgress = false,
-      concludesTurn = false;
+      concludesTurn = false,
+      continuesTurn = false;
+
   const AgentToolResult.invalid(String message)
     : this.error('invalid_args', message);
 
@@ -158,6 +93,9 @@ class AgentToolResult {
   final String? errorCode;
   final bool madeProgress;
   final bool concludesTurn;
+
+  /// 工具执行结果要求继续回传模型推理（例如检索或重复候选确认）。
+  final bool continuesTurn;
 
   String get encoded => jsonEncode({
     if (errorCode case final code?) ...{
@@ -191,6 +129,7 @@ class AgentToolBatch {
   final List<AgentToolOutcome> outcomes;
 
   bool get madeProgress => outcomes.any((entry) => entry.result.madeProgress);
+  bool get continuesTurn => outcomes.any((entry) => entry.result.continuesTurn);
   bool concludesWith(String name) =>
       outcomes.any((entry) => entry.name == name && entry.result.concludesTurn);
 }
@@ -319,7 +258,6 @@ class AgentToolSet {
     }
   }
 
-  /// 一次调用的身份只取工具名与参数，调用编号每次都会重新分配。
   static String _callSignature(
     String name,
     ToolArguments? arguments,
@@ -384,6 +322,7 @@ String? _validateArguments(
       'array' => value is List,
       'string' => value is String,
       'integer' => value is int,
+      'number' => value is num,
       'boolean' => value is bool,
       'null' => value == null,
       _ => throw StateError('不支持的工具参数类型：$type'),
@@ -433,6 +372,9 @@ String? _validateArguments(
   }
   if (schema['minimum'] case final int min when value is int && value < min) {
     return '$label 必须大于或等于 $min';
+  }
+  if (schema['maximum'] case final int max when value is int && value > max) {
+    return '$label 不能超过 $max';
   }
   if (value is String) {
     if (schema['minLength'] case final int min

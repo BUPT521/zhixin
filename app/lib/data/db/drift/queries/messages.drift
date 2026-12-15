@@ -1,112 +1,123 @@
--- 讨论消息的读写查询：一张表一个文件。
+-- 单流对话消息读写查询（Schema 37）。
 
 import '../tables.dart';
 
--- 最近的若干条消息，按编号倒序；`rowLimit` 传空表示不截断。
-recentMessages(REQUIRED :conversationId AS TEXT, REQUIRED :rowLimit AS INT OR NULL):
+messagesOfConversation:
 SELECT * FROM message
-WHERE conversation_id = :conversationId
-  AND attempt_id IS NULL
-ORDER BY id DESC
+WHERE conversation_id = :conversationId AND deleted_at IS NULL
+ORDER BY created_at ASC, id ASC;
+
+recentMessages(
+  REQUIRED :conversationId AS TEXT,
+  REQUIRED :rowLimit AS INT OR NULL
+):
+SELECT * FROM message
+WHERE conversation_id = :conversationId AND deleted_at IS NULL
+ORDER BY created_at DESC, id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
--- 讨论历史的一页：编号小于游标，按编号倒序多取一条判断是否还有更早的；
--- `beforeId` 传空表示从最新一条开始。
 messagesPage(
   REQUIRED :conversationId AS TEXT,
+  REQUIRED :beforeCreatedAt AS TEXT OR NULL,
   REQUIRED :beforeId AS TEXT OR NULL,
   REQUIRED :rowLimit AS INT
 ):
 SELECT * FROM message
-WHERE conversation_id = :conversationId
-  AND attempt_id IS NULL
-  AND (:beforeId IS NULL OR id < :beforeId)
-ORDER BY id DESC
+WHERE conversation_id = :conversationId AND deleted_at IS NULL
+  AND (:beforeCreatedAt IS NULL
+    OR created_at < :beforeCreatedAt
+    OR (created_at = :beforeCreatedAt AND id < :beforeId))
+ORDER BY created_at DESC, id DESC
 LIMIT :rowLimit;
 
--- 第一条或最后一条用户消息（带正文或图片）；`beforeId` 传空表示不限。
-firstUserMessage(
-  REQUIRED :conversationId AS TEXT,
-  REQUIRED :beforeId AS TEXT OR NULL
-):
+firstUserMessageOf:
 SELECT * FROM message
-WHERE conversation_id = :conversationId
-  AND role = 'user'
-  AND (TRIM(content) <> '' OR image_hashes_json IS NOT NULL)
-  AND (:beforeId IS NULL OR id < :beforeId)
-ORDER BY id
+WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
+ORDER BY created_at ASC, id ASC
 LIMIT 1;
 
-lastUserMessage:
+lastUserMessageOf:
 SELECT * FROM message
-WHERE conversation_id = :conversationId
-  AND role = 'user'
-  AND (TRIM(content) <> '' OR image_hashes_json IS NOT NULL)
-ORDER BY id DESC
+WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
+ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
--- 按编号取一条消息。
-messageById:
-SELECT * FROM message WHERE id = :id LIMIT 1;
+messagesForQuestion:
+SELECT * FROM message
+WHERE question_id = :questionId AND deleted_at IS NULL
+ORDER BY created_at ASC, id ASC;
 
--- 这条记录的消息里带过的图片哈希，清空记录时一并删除附件。
-imageHashesOfConversation:
-SELECT image_hashes_json FROM message
-WHERE conversation_id = :conversationId AND image_hashes_json IS NOT NULL;
-
-insertConversationMessage:
-INSERT INTO message (id, conversation_id, role, content, attempt_id, image_hashes_json, structured_json, created_at)
-VALUES (:id, :conversationId, :role, :content, :attemptId, :imageHashes, :structuredJson, :stamp);
-
--- 一次作答的帮助消息，按编号升序；讨论回答的 `attempt_id` 为空，不在这里。
 messagesForAttempt:
 SELECT * FROM message
-WHERE attempt_id = :attemptId
-ORDER BY created_at, id;
+WHERE attempt_id = :attemptId AND deleted_at IS NULL
+ORDER BY created_at ASC, id ASC;
 
-deleteConversationMessages:
-DELETE FROM message WHERE conversation_id = :conversationId;
+messageById:
+SELECT * FROM message WHERE id = :id AND deleted_at IS NULL LIMIT 1;
+
+insertConversationMessage:
+INSERT INTO message
+  (id, conversation_id, question_id, attempt_id, role, help_kind, content,
+   image_hashes_json, structured_json, created_at, updated_at, deleted_at)
+VALUES
+  (:id, :conversationId, :questionId, :attemptId, :role, :helpKind, :content,
+   :imageHashesJson, :structuredJson, :stamp, :stamp, NULL);
 
 setMessageStructuredState:
-UPDATE message SET structured_json = :structuredJson
-WHERE id = :messageId;
+UPDATE message SET structured_json = :structuredJson,
+  updated_at = :stamp
+WHERE id = :messageId AND deleted_at IS NULL;
 
--- 检索核对：一批消息命中的当前内容与所属讨论。
---
--- 逐条读回会让查询次数随候选条数增长，这里按消息编号一次读回一批；参数是
--- JSON 数组文本，与「另一条查询按同一批编号读取」的写法一致。
-evidenceMessagesCurrent:
-SELECT m.id, m.content, m.created_at, c.id AS conversation_id,
+setMessageContentAndStructured:
+UPDATE message SET content = :content,
+  structured_json = :structuredJson,
+  updated_at = :stamp
+WHERE id = :messageId AND deleted_at IS NULL;
+
+linkMessageQuestionAndAttempt:
+UPDATE message SET
+  question_id = COALESCE(:questionId, question_id),
+  attempt_id = COALESCE(:attemptId, attempt_id),
+  updated_at = :stamp
+WHERE id = :messageId AND deleted_at IS NULL;
+
+softDeleteMessage:
+UPDATE message SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :messageId AND deleted_at IS NULL;
+
+softDeleteMessagesForConversation:
+UPDATE message SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE conversation_id = :conversationId AND deleted_at IS NULL;
+
+evidenceMessageSources:
+SELECT m.id, m.conversation_id, m.question_id, m.content, m.created_at,
   c.goal_id, c.material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
-WHERE m.id IN (SELECT value FROM json_each(:messageIds));
+WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL
+  AND m.content <> ''
+ORDER BY m.created_at DESC, m.id DESC;
 
--- 语义索引可用的全部讨论消息：按编号倒序，后台分批重建索引。
-evidenceMessageSources:
-SELECT m.id, m.conversation_id, m.content, m.created_at, c.material_id
-FROM message m
-JOIN conversation c ON c.id = m.conversation_id
-WHERE m.role IN ('user', 'assistant') AND m.content != ''
-  AND m.attempt_id IS NULL
-ORDER BY m.id DESC;
-
--- 一条消息的当前内容与创建时间；嵌入很慢，写回索引前要重新读一次。
 evidenceMessageSource:
 SELECT content, created_at
 FROM message
-WHERE id = :messageId
+WHERE id = :messageId AND deleted_at IS NULL
 LIMIT 1;
 
--- 增量刷新：按编号读一条消息的当前内容与所属讨论，用来还原来源键。
---
--- 消息的来源键只有记录编号，材料归属来自所属讨论；角色与全量读取一样只算
--- 用户与助手，讨论被删除时消息随外键一起删除，这里查不到结果，调用方按删除
--- 处理。
 evidenceMessageSourceById:
-SELECT m.content, m.created_at, m.conversation_id, c.material_id
+SELECT m.id, m.conversation_id, m.question_id, m.content, m.created_at, m.updated_at,
+  c.goal_id, c.material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
-WHERE m.id = :messageId AND m.role IN ('user', 'assistant')
-  AND m.attempt_id IS NULL
+WHERE m.id = :messageId AND m.deleted_at IS NULL AND c.deleted_at IS NULL
 LIMIT 1;
+
+evidenceMessagesCurrent:
+SELECT m.id, m.content, m.created_at, m.question_id, c.id AS conversation_id,
+  c.goal_id, c.material_id
+FROM message m
+JOIN conversation c ON c.id = m.conversation_id
+WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL
+  AND m.id IN (SELECT value FROM json_each(:messageIds));

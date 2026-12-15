@@ -43,38 +43,72 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 	changes := json.RawMessage(`[{"table":"memory","row_key":"k1","op":"insert","after":{}}]`)
-	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO sync_state (user_id, head, trimmed_through) VALUES ('u-mig', 1, 0)`); err != nil {
-		t.Fatalf("seed sync_state: %v", err)
-	}
-	if _, err := st.pool.Exec(ctx,
+
+	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0008 全链路增量迁移。
+	for _, ddl := range []string{
+		`DROP TABLE IF EXISTS app_setting, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
+		`CREATE TABLE sync_state (
+			user_id TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
+			head BIGINT NOT NULL DEFAULT 0,
+			trimmed_through BIGINT NOT NULL DEFAULT 0,
+			snapshot_seq BIGINT,
+			snapshot_sha256 TEXT,
+			snapshot_digest TEXT,
+			snapshot_created_at TIMESTAMPTZ
+		)`,
+		`CREATE TABLE sync_commit (
+			user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+			seq BIGINT NOT NULL,
+			uid TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			device_id TEXT NOT NULL,
+			schema_version INTEGER NOT NULL,
+			actor TEXT NOT NULL,
+			action TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			changes JSONB NOT NULL,
+			state_digest TEXT,
+			table_digests JSONB,
+			PRIMARY KEY (user_id, seq)
+		)`,
+		`CREATE TABLE sync_commit_seen (
+			user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+			uid TEXT NOT NULL,
+			seq BIGINT NOT NULL,
+			PRIMARY KEY (user_id, uid)
+		)`,
+		`CREATE TABLE sync_ref (
+			user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			commit_uid TEXT NOT NULL,
+			note TEXT NOT NULL DEFAULT '',
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			deleted_at TIMESTAMPTZ,
+			PRIMARY KEY (user_id, name)
+		)`,
+		`ALTER TABLE sync_device ADD COLUMN IF NOT EXISTS snapshot_capable BOOLEAN NOT NULL DEFAULT false`,
+		`INSERT INTO sync_state (user_id, head, trimmed_through) VALUES ('u-mig', 1, 0)`,
 		`INSERT INTO sync_commit (user_id, seq, uid, kind, device_id, schema_version, actor, action, created_at, changes)
 		 VALUES ('u-mig', 1, 'uid-1', 'write', 'd1', 34, 'user', '记录', '2026-12-01 10:00:00', $1)`,
-		changes); err != nil {
-		t.Fatalf("seed commit: %v", err)
-	}
-	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO sync_commit_seen (user_id, uid, seq) VALUES ('u-mig', 'uid-1', 1)`); err != nil {
-		t.Fatalf("seed seen: %v", err)
-	}
-
-	// 回退到批 5 之前的 schema 34 形态。
-	for _, ddl := range []string{
-		`DROP TABLE IF EXISTS sync_asset_ref, server_install, schema_migrations`,
-		`DROP INDEX IF EXISTS sync_commit_seen_by_seen_at`,
-		`ALTER TABLE sync_commit_seen DROP COLUMN IF EXISTS seen_at`,
-		`ALTER TABLE sync_state DROP COLUMN IF EXISTS bytes_used, DROP COLUMN IF EXISTS protocol_version, DROP COLUMN IF EXISTS generation`,
+		`INSERT INTO sync_commit_seen (user_id, uid, seq) VALUES ('u-mig', 'uid-1', 1)`,
 		`ALTER TABLE llm_route DROP COLUMN IF EXISTS cached_input_price, DROP COLUMN IF EXISTS input_price, DROP COLUMN IF EXISTS output_price`,
-		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan`,
-		`ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_billed_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_reserved_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan, DROP COLUMN IF EXISTS reserved_micro_yuan`,
+		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan, DROP CONSTRAINT IF EXISTS llm_route_usage_kind_check, ADD CONSTRAINT llm_route_usage_kind_check CHECK (kind IN ('chat', 'embedding'))`,
+		`ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_billed_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_reserved_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP CONSTRAINT IF EXISTS llm_usage_kind_check, ADD CONSTRAINT llm_usage_kind_check CHECK (kind IN ('chat', 'embedding'))`,
 		`ALTER TABLE llm_instance_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan`,
-		`ALTER TABLE llm_settlement_failure ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens > 0), ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP COLUMN IF EXISTS cost_micro_yuan`,
+		`ALTER TABLE llm_settlement_failure ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens > 0), ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP COLUMN IF EXISTS cost_micro_yuan, DROP CONSTRAINT IF EXISTS llm_settlement_failure_kind_check, ADD CONSTRAINT llm_settlement_failure_kind_check CHECK (kind IN ('chat', 'embedding'))`,
 		`ALTER TABLE llm_charge_pending ADD COLUMN IF NOT EXISTS chargeable_tokens BIGINT NOT NULL CHECK (chargeable_tokens > 0), DROP COLUMN IF EXISTS chargeable_micro_yuan`,
 		`ALTER TABLE llm_quota ADD COLUMN IF NOT EXISTS daily_tokens BIGINT CHECK (daily_tokens > 0), DROP COLUMN IF EXISTS daily_micro_yuan, DROP COLUMN IF EXISTS daily_points`,
 		`ALTER TABLE nowpay_charge ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 1 CHECK (billed_tokens > 0), DROP COLUMN IF EXISTS cost_micro_yuan`,
 		`ALTER TABLE nowpay_charge DROP CONSTRAINT IF EXISTS nowpay_charge_status_check, ADD CONSTRAINT nowpay_charge_status_check CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'abandoned'))`,
 	} {
-		if _, err := st.pool.Exec(ctx, ddl); err != nil {
+		var err error
+		if strings.Contains(ddl, "$1") {
+			_, err = st.pool.Exec(ctx, ddl, changes)
+		} else {
+			_, err = st.pool.Exec(ctx, ddl)
+		}
+		if err != nil {
 			t.Fatalf("rollback DDL %q: %v", ddl, err)
 		}
 	}
@@ -83,8 +117,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 6 {
-		t.Fatalf("应应用 6 个新迁移（0002 至 0007），实际 %d", ran)
+	if ran != 7 {
+		t.Fatalf("应应用 7 个新迁移（0002 至 0008），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -93,15 +127,15 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("迁移之后应写入 server_install 标记: ok=%v err=%v", ok, err)
 	}
-	var bytesUsed int64
-	var proto int
+	var head int64
+	var gen int
 	if err := st.pool.QueryRow(ctx,
-		`SELECT bytes_used, protocol_version FROM sync_state WHERE user_id = 'u-mig'`,
-	).Scan(&bytesUsed, &proto); err != nil {
-		t.Fatalf("read sync_state: %v", err)
+		`SELECT head, generation FROM sync_account WHERE user_id = 'u-mig'`,
+	).Scan(&head, &gen); err != nil {
+		t.Fatalf("read sync_account: %v", err)
 	}
-	if bytesUsed <= 0 || proto != 34 {
-		t.Fatalf("回填失败: bytesUsed=%d proto=%d", bytesUsed, proto)
+	if head != 0 || gen < 1 {
+		t.Fatalf("Sync v2 迁移状态异常: head=%d gen=%d", head, gen)
 	}
 	// 第二次执行应幂等无操作。
 	if again, err := st.Migrate(ctx); err != nil || again != 0 {

@@ -1,4 +1,4 @@
-/// 人格清单与当前启用项：读写在 `app_meta`，不形成数据提交。
+/// 人格清单与当前启用项：读写通过 [PersonaStore] 完成，不依赖具体数据层或连接。
 ///
 /// `persona.items` 保存 JSON 列表，第一次运行时由 [PersonaCatalog.ensureInitialized]
 /// 写入四个内置人格；`persona.active` 保存当前启用的标识，空串表示没有启用。
@@ -9,9 +9,14 @@
 /// 留在 [PersonaCatalog.problem]，不再静默换成内置人格。
 library;
 
-import '../runtime/plugin_metadata_store.dart';
 import 'builtin_personas.dart';
 import 'persona.dart';
+
+/// 人格配置的读写口；生产环境由应用层适配器接入设置仓，测试可换成内存实现。
+abstract interface class PersonaStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+}
 
 /// 人格列表的设置键。
 const personaItemsKey = 'persona.items';
@@ -23,7 +28,7 @@ const personaActiveKey = 'persona.active';
 class PersonaCatalog {
   PersonaCatalog({required this.store});
 
-  final PluginMetadataStore store;
+  final PersonaStore store;
 
   List<Persona> _items = List.of(builtinPersonas);
   String? _activeId;
@@ -76,6 +81,12 @@ class PersonaCatalog {
     _activeId = _find(
       rawActive == null || rawActive.trim().isEmpty ? null : rawActive.trim(),
     )?.id;
+  }
+
+  /// 每次回答前只读刷新当前启用的人格正文；没有启用或损坏时返回空。
+  Future<String?> loadActiveText() async {
+    await load();
+    return active?.text;
   }
 
   /// 切换当前启用的人格；传空表示停用。

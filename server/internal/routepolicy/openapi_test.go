@@ -76,7 +76,7 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 		method, path, _ := strings.Cut(pattern, " ")
 		cloud := path == "/v1/backups" || strings.HasPrefix(path, "/v1/backups/") ||
 			(strings.HasPrefix(path, "/v1/blobs/") && pattern != "POST /v1/blobs/exists") ||
-			strings.HasPrefix(path, "/v1/sync/") ||
+			strings.HasPrefix(path, "/v1/sync/") || strings.HasPrefix(path, "/v2/sync/") ||
 			path == "/v1/cloud" || pattern == "DELETE /v1/me"
 		mutates := method == http.MethodPost || method == http.MethodPut ||
 			method == http.MethodPatch || method == http.MethodDelete
@@ -85,19 +85,18 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 		}
 	}
 	wantUpload := map[string]Spool{
-		"POST /v1/backups":       BackupSpool,
-		"PUT /v1/blobs/{sha256}": AttachmentSpool,
-		"POST /v1/sync/commits":  NoSpool,
+		"POST /v1/backups":         BackupSpool,
+		"PUT /v1/blobs/{sha256}":   AttachmentSpool,
+		"POST /v2/sync/push":       NoSpool,
+		"POST /v2/sync/rebaseline": NoSpool,
 	}
-	// 联系方式验证门槛覆盖全部云端写入，不只是按上传配额的前三条（S11）。
+	// 联系方式验证门槛覆盖全部云端写入，不只是按上传配额的前两条（S11）。
 	wantVerified := map[string]bool{
-		"POST /v1/backups":       true,
-		"PUT /v1/blobs/{sha256}": true,
-		"POST /v1/sync/commits":  true,
-		"PUT /v1/sync/snapshot":  true,
-		"PUT /v1/sync/assets":    true,
-		"PUT /v1/sync/refs":      true,
-		"PUT /v1/sync/devices":   true,
+		"POST /v1/backups":         true,
+		"PUT /v1/blobs/{sha256}":   true,
+		"POST /v2/sync/push":       true,
+		"POST /v2/sync/rebaseline": true,
+		"PUT /v1/sync/devices":     true,
 	}
 	for pattern, policy := range cloudWrites {
 		if !all[pattern] {
@@ -225,7 +224,7 @@ func TestKeyOperationsAreModelEndpointsOnly(t *testing.T) {
 		"GET /v1/me/api-keys",
 		"DELETE /v1/me/api-keys",
 		"DELETE /v1/me/api-keys/{id}",
-		"GET /v1/sync/head",
+		"GET /v2/sync/state",
 		"POST /v1/backups",
 		"DELETE /v1/cloud",
 	} {

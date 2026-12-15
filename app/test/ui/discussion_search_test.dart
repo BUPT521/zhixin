@@ -136,7 +136,7 @@ void main() {
         message('1', MessageRole.user, '这里的 Apple 很甜。'),
         message('2', MessageRole.assistant, '回答里也提到 apple。'),
         message('3', MessageRole.user, '没有关键词。'),
-        message('4', MessageRole.system, '系统行不参与查找。'),
+        message('4', MessageRole.unknown, '其他角色不参与查找。'),
       ];
 
       final hits = searchDiscussionMessages(messages, 'apple');

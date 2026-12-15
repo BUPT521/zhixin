@@ -1,16 +1,16 @@
--- 本地设置与内部状态的读写查询：一张表一个文件。
+-- 本地设置、同步队列、撤销回执读写查询（Schema 37）。
 
 import '../tables.dart';
 
--- 每日截止小时；与其他设置一样存在 app_meta 的
--- “day_cutoff_hour”键里，没有设置时由调用方用默认值。
 cutoffHour:
 SELECT CAST(a."value" AS INT) AS day_cutoff_hour FROM app_meta a
 WHERE a."key" = 'day_cutoff_hour' LIMIT 1;
 
--- 内部状态里的一项；没有记录时返回空。
 appMetaValue:
 SELECT a."value" AS meta_value FROM app_meta a WHERE a."key" = :metaKey LIMIT 1;
+
+allAppMeta:
+SELECT * FROM app_meta ORDER BY "key";
 
 setCutoffHour:
 INSERT INTO app_meta ("key", "value", updated_at)
@@ -21,4 +21,42 @@ ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value",
 saveAppMetadata:
 INSERT INTO app_meta ("key", "value", updated_at)
 VALUES (:metaKey, :metaValue, :stamp)
-ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value", updated_at = excluded.updated_at;
+ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value",
+  updated_at = excluded.updated_at;
+
+deleteAppMetadata:
+DELETE FROM app_meta WHERE "key" = :metaKey;
+
+listOutbox:
+SELECT * FROM sync_outbox ORDER BY queued_at ASC, table_name ASC, row_id ASC;
+
+enqueueOutbox:
+INSERT INTO sync_outbox (table_name, row_id, queued_at)
+VALUES (:targetTable, :rowId, :queuedAt)
+ON CONFLICT (table_name, row_id) DO UPDATE SET queued_at = excluded.queued_at;
+
+removeOutboxEntry:
+DELETE FROM sync_outbox WHERE table_name = :targetTable AND row_id = :rowId;
+
+clearOutbox:
+DELETE FROM sync_outbox;
+
+insertActionReceipt:
+INSERT INTO action_receipt
+  (id, action_kind, summary, undo_payload_json, conversation_id, reverted_at, created_at, expires_at)
+VALUES (:id, :actionKind, :summary, :undoPayloadJson, :conversationId, NULL, :createdAt, :expiresAt);
+
+actionReceiptById:
+SELECT * FROM action_receipt WHERE id = :id LIMIT 1;
+
+activeActionReceipts:
+SELECT * FROM action_receipt
+WHERE reverted_at IS NULL AND expires_at > :nowUtcIso
+ORDER BY created_at DESC, id DESC;
+
+markActionReceiptReverted:
+UPDATE action_receipt SET reverted_at = :stamp
+WHERE id = :id AND reverted_at IS NULL;
+
+pruneExpiredActionReceipts:
+DELETE FROM action_receipt WHERE expires_at <= :nowUtcIso OR reverted_at IS NOT NULL;

@@ -19,6 +19,12 @@ type ApiKey struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type AppSetting struct {
+	Key       string
+	Value     string
+	UpdatedAt pgtype.Timestamptz
+}
+
 type AppUser struct {
 	ID           string
 	PasswordHash string
@@ -26,11 +32,10 @@ type AppUser struct {
 }
 
 type Attachment struct {
-	UserID     string
-	Sha256     string
-	Size       int64
-	CreatedAt  pgtype.Timestamptz
-	OrphanedAt pgtype.Timestamptz
+	UserID    string
+	Sha256    string
+	Size      int64
+	CreatedAt pgtype.Timestamptz
 }
 
 type AuthCode struct {
@@ -270,66 +275,30 @@ type SessionRefreshUsed struct {
 	ReplacedRefreshHash string
 }
 
-type SyncAssetRef struct {
-	UserID    string
-	Sha256    string
-	UpdatedAt pgtype.Timestamptz
-}
-
-type SyncCommit struct {
-	UserID        string
-	Seq           int64
-	Uid           string
-	Kind          string
-	DeviceID      string
-	SchemaVersion int32
-	Actor         string
-	Action        string
-	CreatedAt     string
-	ReceivedAt    pgtype.Timestamptz
-	Changes       []byte
-	StateDigest   pgtype.Text
-	TableDigests  []byte
-}
-
-type SyncCommitSeen struct {
-	UserID string
-	Uid    string
-	Seq    int64
-	SeenAt pgtype.Timestamptz
+type SyncAccount struct {
+	UserID     string
+	Head       int64
+	Generation int32
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SyncDevice struct {
-	UserID          string
-	DeviceID        string
-	Alias           string
-	SnapshotCapable bool
-	SyncedSeq       int64
-	FirstSeen       pgtype.Timestamptz
-	LastSeen        pgtype.Timestamptz
+	UserID    string
+	DeviceID  string
+	Alias     string
+	SyncedSeq int64
+	FirstSeen pgtype.Timestamptz
+	LastSeen  pgtype.Timestamptz
 }
 
-type SyncRef struct {
-	UserID          string
-	Name            string
-	CommitUid       string
-	Note            string
-	UpdatedAt       pgtype.Timestamptz
-	SourceUpdatedAt pgtype.Timestamptz
-	DeletedAt       pgtype.Timestamptz
-}
-
-type SyncState struct {
-	UserID            string
-	Head              int64
-	TrimmedThrough    int64
-	BytesUsed         int64
-	ProtocolVersion   int32
-	Generation        int64
-	SnapshotSeq       pgtype.Int8
-	SnapshotSha256    pgtype.Text
-	SnapshotDigest    pgtype.Text
-	SnapshotCreatedAt pgtype.Timestamptz
+type SyncRow struct {
+	UserID    string
+	TableName string
+	RowID     string
+	ServerSeq int64
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+	Payload   []byte
 }
 
 type UserActive struct {

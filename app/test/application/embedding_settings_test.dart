@@ -27,7 +27,7 @@ void main() {
     final index = SearchIndexService(
       repository: EvidenceRepository(db),
       indexPath: '',
-      vectorStoreOpener: () async => DirectVectorStore(MemoryVectorIndex(spec)),
+      storeOpener: (_) async => DirectVectorStore(MemoryVectorIndex(spec)),
     );
     final service = EmbeddingSettingsService(
       store: EmbeddingConfigStore(_MemorySecrets()),

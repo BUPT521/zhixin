@@ -96,11 +96,11 @@ void main() {
         baseUrl: 'http://server.test',
         httpClient: MockClient((request) async {
           seen.add(request.url.toString());
-          if (request.url.path == '/v1/sync/head') {
+          if (request.url.path == '/v2/sync/state') {
             return http.Response(
               '',
               302,
-              headers: {'location': '/v1/sync/head2'},
+              headers: {'location': '/v2/sync/state2'},
             );
           }
           expect(
@@ -109,18 +109,23 @@ void main() {
             'Bearer token',
           );
           return http.Response(
-            jsonEncode({'head': 3, 'schema_version': 27}),
+            jsonEncode({
+              'head': 3,
+              'generation': 1,
+              'schema_version': zhixinSchemaVersion,
+              'sync_protocol_version': zhixinSyncProtocolVersion,
+            }),
             200,
             headers: {'content-type': 'application/json'},
           );
         }),
       );
 
-      final head = await client.head('token');
+      final head = await client.syncState('token');
       expect(head.head, 3);
       expect(seen, [
-        'http://server.test/v1/sync/head',
-        'http://server.test/v1/sync/head2',
+        'http://server.test/v2/sync/state',
+        'http://server.test/v2/sync/state2',
       ]);
     });
 
@@ -133,13 +138,13 @@ void main() {
           return http.Response(
             '',
             302,
-            headers: {'location': 'https://evil.test/v1/sync/head'},
+            headers: {'location': 'https://evil.test/v2/sync/state'},
           );
         }),
       );
 
       await expectLater(
-        client.head('token'),
+        client.syncState('token'),
         throwsA(
           isA<ServerProblem>()
               .having((error) => error.code, 'code', 'redirect_blocked')
@@ -206,7 +211,7 @@ void main() {
         ),
       );
       await expectLater(
-        client.head(refreshed.accessToken),
+        client.syncState(refreshed.accessToken),
         throwsA(
           isA<ServerProblem>().having((error) => error.status, 'status', 401),
         ),
@@ -355,7 +360,7 @@ void main() {
       httpClient: server.client,
     );
     await expectLater(
-      client.head('bad-token'),
+      client.syncState('bad-token'),
       throwsA(
         isA<ServerProblem>()
             .having((error) => error.isUnauthorized, 'unauthorized', true)
@@ -420,7 +425,7 @@ void main() {
     );
   });
 
-  test('推送在服务端位置变化时给出 conflict 与最新 head', () async {
+  test('推送在服务端世代变化时给出 conflict 与最新状态', () async {
     final server = FakeServer();
     final client = ServerClient(
       baseUrl: 'http://server.test',
@@ -431,55 +436,40 @@ void main() {
       password: 'password123',
       code: '123456',
     );
-    final commit = ServerCommit(
-      uid: 'r1',
-      deviceId: 'device-a',
-      schemaVersion: 27,
-      kind: 'write',
-      actor: 'user',
-      action: '新增记忆',
-      createdAt: '2026-11-17 10:00:00',
-      changes: const [
-        ServerChange(
-          table: 'memory',
-          rowKey: 'm1',
-          op: 'insert',
-          after: {
-            'id': {'t': 'text', 'v': 'm1'},
-          },
+    final pushed = await client.pushRows(
+      tokens.accessToken,
+      generation: 1,
+      rows: const [
+        SyncPushRowInput(
+          tableName: 'memory',
+          rowId: 'm1',
+          updatedAt: '2026-11-17T10:00:00.000Z',
+          payload: {'id': 'm1', 'content': '先看例子'},
         ),
       ],
     );
-    final pushed = await client.push(
-      tokens.accessToken,
-      baseSeq: 0,
-      commits: [commit],
-    );
     expect(pushed.head, 1);
-    expect(pushed.seqs, [1], reason: '逐条序号与请求按顺序对应');
+    expect(pushed.generation, 1);
+    expect(pushed.rows.single.serverSeq, 1);
+
+    await client.rebaseline(tokens.accessToken, rows: const []);
     await expectLater(
-      client.push(
+      client.pushRows(
         tokens.accessToken,
-        baseSeq: 0,
-        commits: [
-          ServerCommit(
-            uid: 'r2',
-            deviceId: 'device-a',
-            schemaVersion: 27,
-            kind: 'write',
-            actor: 'user',
-            action: '新增记忆',
-            createdAt: '2026-11-17 10:00:00',
-            changes: const [
-              ServerChange(table: 'memory', rowKey: 'm2', op: 'delete'),
-            ],
+        generation: 1,
+        rows: const [
+          SyncPushRowInput(
+            tableName: 'memory',
+            rowId: 'm2',
+            updatedAt: '2026-11-17T10:00:00.000Z',
+            deletedAt: '2026-11-17T10:00:00.000Z',
           ),
         ],
       ),
       throwsA(
         isA<ServerProblem>()
             .having((error) => error.isConflict, 'conflict', true)
-            .having((error) => error.extra['head'], 'head', 1),
+            .having((error) => error.extra['generation'], 'generation', 2),
       ),
     );
   });
@@ -776,7 +766,7 @@ void main() {
     );
   });
 
-  test('plumbing: DELETE 全量备份与同步序列返回 204', () async {
+  test('plumbing: DELETE 全量备份返回 204，清云后同步 head 为 0', () async {
     final server = FakeServer();
     final client = ServerClient(
       baseUrl: 'http://server.test',
@@ -788,8 +778,8 @@ void main() {
       code: '123456',
     );
     await client.deleteAllBackups(tokens.accessToken, password: 'password1');
-    await client.deleteSyncLog(tokens.accessToken, password: 'password1');
-    expect(await client.head(tokens.accessToken).then((h) => h.head), 0);
+    await client.deleteCloud(tokens.accessToken, password: 'password1');
+    expect(await client.syncState(tokens.accessToken).then((s) => s.head), 0);
   });
 
   test('一次清空云端数据走 DELETE /v1/cloud，清除未结束时返回 conflict', () async {
@@ -840,7 +830,7 @@ void main() {
       httpClient: MockClient((request) async => http.Response('oops', 502)),
     );
     await expectLater(
-      client.head('token'),
+      client.syncState('token'),
       throwsA(
         isA<ServerProblem>()
             .having((error) => error.status, 'status', 502)
@@ -1084,45 +1074,6 @@ void main() {
         contains('@bupt.cn、@example.com'),
       );
       expect(message({}), contains('学校邮箱'));
-    });
-  });
-
-  group('命名版本', () {
-    test('写入与删除都带上本机编辑时间', () async {
-      final bodies = <Map<String, Object?>>[];
-      final client = ServerClient(
-        baseUrl: 'http://server.test',
-        httpClient: MockClient((request) async {
-          bodies.add(jsonDecode(request.body) as Map<String, Object?>);
-          return http.Response(
-            jsonEncode({
-              'name': '期中复习',
-              'commit_uid': 'uid-1',
-              'note': '',
-              'updated_at': '2026-12-01T08:00:00Z',
-              'deleted_at': '2026-12-02T08:00:00Z',
-            }),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
-        }),
-      );
-
-      await client.putRef(
-        'token',
-        name: '期中复习',
-        commitUid: 'uid-1',
-        sourceUpdatedAt: DateTime.utc(2026, 12, 1, 8),
-      );
-      await client.deleteRef(
-        'token',
-        name: '期中复习',
-        sourceUpdatedAt: DateTime.utc(2026, 12, 2, 8),
-      );
-
-      expect(bodies[0]['source_updated_at'], '2026-12-01T08:00:00.000Z');
-      expect(bodies[1]['delete'], isTrue);
-      expect(bodies[1]['source_updated_at'], '2026-12-02T08:00:00.000Z');
     });
   });
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/backup"
 	"github.com/BUPT521/zhixin/server/internal/blobs"
@@ -26,7 +27,7 @@ import (
 
 // dropSchemaTables 是重建测试库之前要删掉的表，与 schema.sql 的表一一对应。
 // 漏一张会让残留的旧表挡住下一次建表，testSchemaTables 在无数据库时也会核对。
-const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_route_usage, llm_route, llm_model, llm_provider, attachment, session_refresh_used, api_key, llm_quota, install_active, user_active, feedback, llm_usage, backup, sync_asset_ref, sync_commit, sync_commit_seen, sync_ref, sync_device, sync_state, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
+const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_route_usage, llm_route, llm_model, llm_provider, attachment, session_refresh_used, api_key, llm_quota, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
 
 // newTestStore 连一个真实的 PostgreSQL 并整份建表。
 //
@@ -83,8 +84,8 @@ func TestDropListCoversSchema(t *testing.T) {
 	for _, name := range strings.Split(listed, ",") {
 		got = append(got, strings.TrimSpace(name))
 	}
-	if len(want) != 35 {
-		t.Fatalf("schema.sql 应有 35 张表，实际 %d: %v", len(want), want)
+	if len(want) != 33 {
+		t.Fatalf("schema.sql 应有 33 张表，实际 %d: %v", len(want), want)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("删表清单 %d 张，schema.sql %d 张: %v", len(got), len(want), got)
@@ -535,36 +536,34 @@ func TestPostgresClearAccountData(t *testing.T) {
 		t.Fatalf("另一个账号的备份应保留，得到 %+v, %v", list, err)
 	}
 
-	mk := func(id string) syncsvc.Commit {
-		after := json.RawMessage(`{}`)
-		return syncsvc.Commit{
-			Uid: id, Kind: "write", DeviceId: "d1", SchemaVersion: 27,
-			Actor: "user", Action: "write", CreatedAt: "2026-11-15 10:00:00",
-			Changes: []syncsvc.Change{{Table: "memory", RowKey: "1", Op: "insert", After: &after}},
-		}
+	if r, err := st.Push(ctx, "u1", 1, []syncsvc.RowInput{
+		{TableName: api.Memory, RowID: "m1", UpdatedAt: time.Now().UTC(), Payload: json.RawMessage(`{"content":"k1"}`)},
+		{TableName: api.Memory, RowID: "m2", UpdatedAt: time.Now().UTC(), Payload: json.RawMessage(`{"content":"k2"}`)},
+	}, "d1"); err != nil || r.Head != 2 {
+		t.Fatalf("push u1: %+v, err %v", r, err)
 	}
-	if r, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r1"), mk("r2")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 2 {
-		t.Fatalf("append u1: %+v, err %v", r, err)
-	}
-	if r, err := st.Append(ctx, "u2", 0, []syncsvc.Commit{mk("other")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 1 {
-		t.Fatalf("append u2: %+v, err %v", r, err)
+	if r, err := st.Push(ctx, "u2", 1, []syncsvc.RowInput{
+		{TableName: api.Memory, RowID: "other", UpdatedAt: time.Now().UTC(), Payload: json.RawMessage(`{"content":"o"}`)},
+	}, "d1"); err != nil || r.Head != 1 {
+		t.Fatalf("push u2: %+v, err %v", r, err)
 	}
 
 	if err := st.Reset(ctx, "u1"); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if state, err := st.State(ctx, "u1"); err != nil || state.Head != 0 {
-		t.Fatalf("head after reset = %d, %v", state.Head, err)
+	if state, err := st.State(ctx, "u1"); err != nil || state.Head != 0 || state.Generation != 2 {
+		t.Fatalf("state after reset = %+v, %v", state, err)
 	}
-	if commits, err := st.After(ctx, "u1", 0, 10); err != nil || len(commits) != 0 {
-		t.Fatalf("commits after reset = %+v, %v", commits, err)
+	if page, err := st.PullPage(ctx, "u1", 0, 2, 10, 0); err != nil || len(page.Rows) != 0 {
+		t.Fatalf("rows after reset = %+v, %v", page, err)
 	}
-	// 重置之后从 0 重新推送，序号重新从 1 开始。
-	if r, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 1 {
-		t.Fatalf("append after reset: %+v, err %v", r, err)
+	if r, err := st.Push(ctx, "u1", 2, []syncsvc.RowInput{
+		{TableName: api.Memory, RowID: "m3", UpdatedAt: time.Now().UTC(), Payload: json.RawMessage(`{"content":"k3"}`)},
+	}, "d1"); err != nil || r.Head != 1 {
+		t.Fatalf("push after reset: %+v, err %v", r, err)
 	}
-	if state, err := st.State(ctx, "u2"); err != nil || state.Head != 1 {
-		t.Fatalf("另一个账号的 head 应保留，得到 %d, %v", state.Head, err)
+	if state, err := st.State(ctx, "u2"); err != nil || state.Head != 1 || state.Generation != 1 {
+		t.Fatalf("另一个账号的状态应保留，得到 %+v, %v", state, err)
 	}
 
 	// 已经清空的账号重复清空也成功，失败重试不需要先判断有没有数据。
@@ -823,7 +822,7 @@ func TestPostgresBlobReserveIsSerialized(t *testing.T) {
 	}
 }
 
-func TestPostgresSyncSequence(t *testing.T) {
+func TestPostgresSyncV2SequenceLWWRebaselineAndOrphans(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "a@b.cn"); err != nil {
@@ -831,309 +830,101 @@ func TestPostgresSyncSequence(t *testing.T) {
 	}
 
 	state, err := st.State(ctx, "u1")
-	if err != nil || state.Head != 0 || state.EarliestSeq != 1 || state.Snapshot != nil {
-		t.Fatalf("空日志状态应为 head 0、保留下界 1、无快照，得到 %+v %v", state, err)
+	if err != nil || state.Head != 0 || state.Generation != 1 {
+		t.Fatalf("空状态应为 head=0 generation=1，得到 %+v %v", state, err)
 	}
 
-	mk := func(id string) syncsvc.Commit {
-		after := json.RawMessage(`{}`)
-		return syncsvc.Commit{
-			Uid: id, Kind: "write", DeviceId: "d1", SchemaVersion: 26,
-			Actor: "user", Action: "写入", CreatedAt: "2026-11-15 10:00:00",
-			Changes: []syncsvc.Change{{Table: "memory", RowKey: "1", Op: "insert", After: &after}},
-		}
-	}
-	result, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r1"), mk("r2")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{})
-	if err != nil || result.Head != 2 || len(result.Seqs) != 2 || result.Seqs[0] != 1 || result.Seqs[1] != 2 {
-		t.Fatalf("追加两条后 head 应为 2、逐条序号为 1、2，得到 %+v %v", result, err)
+	t1 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+	t0 := t1.Add(-time.Minute)
+
+	res, err := st.Push(ctx, "u1", 1, []syncsvc.RowInput{
+		{TableName: api.Memory, RowID: "m1", UpdatedAt: t1, Payload: json.RawMessage(`{"content":"v1"}`)},
+		{TableName: api.Memory, RowID: "m2", UpdatedAt: t1, Payload: json.RawMessage(`{"content":"v1b"}`)},
+	}, "d1")
+	if err != nil || res.Head != 2 || res.Generation != 1 || len(res.Results) != 2 || !res.Results[0].Applied || res.Results[0].ServerSeq != 1 || res.Results[1].ServerSeq != 2 {
+		t.Fatalf("首次推送失败: %+v %v", res, err)
 	}
 
-	// 完全重放：base 不对也算成功，因为客户端没收到上一次响应；重复的提交回它
-	// 原来的序号。
-	if result, err = st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r1")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || result.Head != 2 || result.Seqs[0] != 1 {
-		t.Fatalf("重放应成功并保持 head=2，得到 %+v %v", result, err)
-	}
-	if result, err = st.Append(ctx, "u1", 1, []syncsvc.Commit{mk("r3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != syncsvc.ErrHeadMoved || result.Head != 2 {
-		t.Fatalf("base 落后应返回 ErrHeadMoved，得到 %+v %v", result, err)
-	}
-
-	commits, err := st.After(ctx, "u1", 0, 10)
-	if err != nil || len(commits) != 2 {
-		t.Fatalf("拉取应有两条，得到 %d %v", len(commits), err)
-	}
-	if commits[0].Seq == nil || *commits[0].Seq != 1 || commits[0].Uid != "r1" || len(commits[0].Changes) != 1 {
-		t.Fatalf("第一条不符合预期: %+v", commits[0])
-	}
-	// 分页只按条数：条数上限之外不再按字节裁剪，字节预算由服务层做。
-	limited, err := st.After(ctx, "u1", 0, 1)
-	if err != nil || len(limited) != 1 || limited[0].Uid != "r1" {
-		t.Fatalf("按条数分页应保留连续前缀: %+v, %v", limited, err)
-	}
-}
-
-// TestPostgresSyncSnapshot 守住快照指针、保留期压缩与去重表：登记只保留最新
-// 位置，回退与未来位置都被拒绝；保留期之内的登记不删除提交，超过保留期的提交
-// 在登记时删除并推进保留下界；压缩删除旧提交之后，重放仍然被去重表跳过；清空
-// 云端数据把快照、保留下界与去重身份一起清掉（ADR-0043）。
-func TestPostgresSyncSnapshot(t *testing.T) {
-	st := newTestStore(t)
-	ctx := context.Background()
-	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "a@b.cn"); err != nil {
-		t.Fatalf("user: %v", err)
+	// 旧时间戳与重复时间戳写入不覆盖且不推进 head；仅更新的时间戳胜出。
+	res, err = st.Push(ctx, "u1", 1, []syncsvc.RowInput{
+		{TableName: api.Memory, RowID: "m1", UpdatedAt: t0, Payload: json.RawMessage(`{"content":"stale"}`)},
+		{TableName: api.Memory, RowID: "m1", UpdatedAt: t1, Payload: json.RawMessage(`{"content":"dup"}`)},
+		{TableName: api.Memory, RowID: "m2", UpdatedAt: t2, DeletedAt: &t2, Payload: nil},
+	}, "d2")
+	if err != nil || res.Head != 3 || res.Results[0].Applied || res.Results[1].Applied || !res.Results[2].Applied || res.Results[2].ServerSeq != 3 {
+		t.Fatalf("LWW 与轻量墓碑写入失败: %+v %v", res, err)
 	}
 
-	mk := func(id string) syncsvc.Commit {
-		after := json.RawMessage(`{}`)
-		return syncsvc.Commit{
-			Uid: id, Kind: "write", DeviceId: "d1", SchemaVersion: 26,
-			Actor: "user", Action: "写入", CreatedAt: "2026-11-15 10:00:00",
-			Changes: []syncsvc.Change{{Table: "memory", RowKey: "1", Op: "insert", After: &after}},
-		}
+	page, err := st.PullPage(ctx, "u1", 0, 1, 1, 4<<20)
+	if err != nil || !page.HasMore || len(page.Rows) != 1 || page.Rows[0].RowID != "m1" {
+		t.Fatalf("游标分页第一页异常: %+v %v", page, err)
 	}
-	snap := syncsvc.Snapshot{
-		Seq: 3, SHA256: strings.Repeat("a", 64), Digest: strings.Repeat("b", 64),
-	}
-	if r, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r1"), mk("r2"), mk("r3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 3 {
-		t.Fatalf("追加三条: %+v %v", r, err)
-	}
-	state, err := st.State(ctx, "u1")
-	if err != nil || state.Head != 3 || state.EarliestSeq != 1 || state.Snapshot != nil {
-		t.Fatalf("登记之前的状态: %+v %v", state, err)
+	page2, err := st.PullPage(ctx, "u1", page.Rows[0].ServerSeq, 1, 10, 4<<20)
+	if err != nil || page2.HasMore || len(page2.Rows) != 1 || page2.Rows[0].DeletedAt == nil || page2.Rows[0].Payload != nil {
+		t.Fatalf("游标分页第二页（轻量墓碑）异常: %+v %v", page2, err)
 	}
 
-	// 保留期为零表示不按时间删除，登记之后提交都还在。
-	state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{})
-	if err != nil || state.Snapshot == nil || state.Snapshot.Seq != 3 || state.EarliestSeq != 1 {
-		t.Fatalf("登记快照: %+v %v", state, err)
-	}
-	// 回退覆盖更新的快照被拒绝，状态里带着当前指针。
-	older := snap
-	older.Seq = 2
-	if state, err = st.RegisterSnapshot(ctx, "u1", older, syncsvc.CompactPolicy{}); err != syncsvc.ErrSnapshotStale {
-		t.Fatalf("回退登记应返回 ErrSnapshotStale，得到 %+v %v", state, err)
-	}
-	// 登记 head 之后的位置没有对应提交。
-	ahead := snap
-	ahead.Seq = 4
-	if _, err = st.RegisterSnapshot(ctx, "u1", ahead, syncsvc.CompactPolicy{}); err != syncsvc.ErrInvalid {
-		t.Fatalf("未来位置应返回 ErrInvalid，得到 %v", err)
-	}
-	// 保留窗口之内的提交不删除。
-	if state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{Keep: time.Hour, Enabled: true}); err != nil || state.EarliestSeq != 1 {
-		t.Fatalf("保留期之内: %+v %v", state, err)
+	// generation 不一致返回 ErrGenerationMismatch。
+	if _, err := st.Push(ctx, "u1", 0, []syncsvc.RowInput{
+		{TableName: api.Memory, RowID: "m3", UpdatedAt: t2, Payload: json.RawMessage(`{}`)},
+	}, "d1"); !errors.Is(err, syncsvc.ErrGenerationMismatch) {
+		t.Fatalf("旧世代推送应被拒绝，得到 %v", err)
 	}
 
-	// 保留窗口极短：三条提交都早于它，登记时删除，保留下界推进到 4。位置门槛为零
-	// 表示活跃窗口内没有设备，压缩不设上限。
-	if state, err = st.RegisterSnapshot(ctx, "u1", snap, syncsvc.CompactPolicy{Keep: time.Nanosecond, Enabled: true}); err != nil || state.EarliestSeq != 4 || state.Head != 3 {
-		t.Fatalf("压缩之后: %+v %v", state, err)
+	// 重基线清空旧行并递增 generation。
+	rebased, err := st.Rebaseline(ctx, "u1", []syncsvc.RowInput{
+		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t2, Payload: json.RawMessage(`{"title":"高数"}`)},
+	}, "d1")
+	if err != nil || rebased.Head != 1 || rebased.Generation != 2 {
+		t.Fatalf("重基线异常: %+v %v", rebased, err)
 	}
-	if commits, err := st.After(ctx, "u1", 0, 10); err != nil || len(commits) != 0 {
-		t.Fatalf("压缩之后不应再拉到提交: %+v %v", commits, err)
-	}
-	// 去重表保留了接收过的身份：重放旧提交被跳过，head 不变。
-	if r, err := st.Append(ctx, "u1", 3, []syncsvc.Commit{mk("r1")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 3 || r.Seqs[0] != 1 {
-		t.Fatalf("压缩之后的重放应回原序号: %+v %v", r, err)
-	}
-	// 新提交照常追加与拉取。
-	if r, err := st.Append(ctx, "u1", 3, []syncsvc.Commit{mk("r4")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 4 {
-		t.Fatalf("压缩之后的追加: %+v %v", r, err)
-	}
-	if commits, err := st.After(ctx, "u1", 3, 10); err != nil || len(commits) != 1 || commits[0].Uid != "r4" {
-		t.Fatalf("压缩之后的增量: %+v %v", commits, err)
+	fullPull, err := st.PullPage(ctx, "u1", 10, 1, 200, 4<<20)
+	if err != nil || !fullPull.ResetRequired || fullPull.Generation != 2 || len(fullPull.Rows) != 1 || fullPull.Rows[0].RowID != "g1" {
+		t.Fatalf("旧世代设备拉取应收到 reset_required 并重拉新基线: %+v %v", fullPull, err)
 	}
 
-	// 清空云端数据把快照、保留下界与去重身份一起清掉。
-	if err := st.Reset(ctx, "u1"); err != nil {
-		t.Fatalf("reset: %v", err)
+	// 设备名册更新与改名。
+	if err := st.TouchDevice(ctx, "u1", "d2", 1); err != nil {
+		t.Fatalf("touch device: %v", err)
 	}
-	if state, err = st.State(ctx, "u1"); err != nil || state.Head != 0 || state.EarliestSeq != 1 || state.Snapshot != nil {
-		t.Fatalf("清空之后的状态: %+v %v", state, err)
-	}
-	// 去重身份也清了：同一编号重新写入从 1 开始。
-	if r, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r1")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 1 || r.Seqs[0] != 1 {
-		t.Fatalf("清空之后重新写入: %+v %v", r, err)
-	}
-}
-
-// TestPostgresSnapshotOrphansAndDevices 守住待回收表与设备名册的落库：旧指针让位
-// 时写入待回收行、宽限期与当前指针两道条件都影响回收；回收先删字节、再删索引
-// 行与待回收行；名册按设备标识更新最近出现时间与能力、改名只改已有设备；清空
-// 云端数据把两张表一起清掉（ADR-0047、ADR-0048）。
-func TestPostgresSnapshotOrphansAndDevices(t *testing.T) {
-	st := newTestStore(t)
-	ctx := context.Background()
-	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "a@b.cn"); err != nil {
-		t.Fatalf("user: %v", err)
-	}
-	bs := NewBlobStore(st)
-
-	mk := func(id string) syncsvc.Commit {
-		after := json.RawMessage(`{}`)
-		return syncsvc.Commit{
-			Uid: id, Kind: "write", DeviceId: "d1", SchemaVersion: 26,
-			Actor: "user", Action: "写入", CreatedAt: "2026-11-15 10:00:00",
-			Changes: []syncsvc.Change{{Table: "memory", RowKey: "1", Op: "insert", After: &after}},
-		}
-	}
-	if r, err := st.Append(ctx, "u1", 0, []syncsvc.Commit{mk("r1"), mk("r2"), mk("r3")}, syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{}); err != nil || r.Head != 3 {
-		t.Fatalf("追加三条: %+v %v", r, err)
-	}
-
-	shaA := strings.Repeat("a", 64)
-	shaB := strings.Repeat("b", 64)
-	seed := func(sha string) {
-		t.Helper()
-		body := []byte("snapshot bytes")
-		if err := bs.Save(ctx, "u1", sha, int64(len(body)), bytes.NewReader(body)); err != nil {
-			t.Fatalf("写入附件字节: %v", err)
-		}
-		if _, err := bs.Reserve(ctx, "u1", sha, int64(len(body)), 0); err != nil {
-			t.Fatalf("写入附件索引: %v", err)
-		}
-	}
-	shaC := strings.Repeat("d", 64)
-	seed(shaA)
-	seed(shaB)
-
-	// 策略不允许删除时只写指针，提交原样保留。
-	state, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
-		Seq: 1, SHA256: shaA, Digest: strings.Repeat("c", 64),
-	}, syncsvc.CompactPolicy{Keep: time.Nanosecond})
-	if err != nil || state.EarliestSeq != 1 || state.Snapshot == nil || state.Snapshot.SHA256 != shaA {
-		t.Fatalf("不允许删除时登记: %+v %v", state, err)
-	}
-	if commits, err := st.After(ctx, "u1", 0, 10); err != nil || len(commits) != 3 {
-		t.Fatalf("不允许删除时提交应全部保留: %d %v", len(commits), err)
-	}
-
-	// 旧指针让位：A 进入待回收表。
-	if _, err := st.RegisterSnapshot(ctx, "u1", syncsvc.Snapshot{
-		Seq: 2, SHA256: shaB, Digest: strings.Repeat("c", 64),
-	}, syncsvc.CompactPolicy{}); err != nil {
-		t.Fatalf("登记 B: %v", err)
-	}
-
-	orphans, err := st.OrphanedAttachmentsBefore(ctx, "u1", time.Now().UTC().Add(365*24*time.Hour))
-	if err != nil || len(orphans) != 1 || orphans[0] != shaA {
-		t.Fatalf("A 应在待回收表: %v %v", orphans, err)
-	}
-	// 宽限期之内不回收。
-	if orphans, err = st.OrphanedAttachmentsBefore(ctx, "u1", time.Now().UTC().Add(-time.Hour)); err != nil || len(orphans) != 0 {
-		t.Fatalf("宽限期之内不该有可回收行: %v %v", orphans, err)
-	}
-	// 当前指针的哈希即使带着回收标记也排除。
-	if _, err := st.pool.Exec(ctx, `UPDATE attachment SET orphaned_at = now() - interval '2 days'
-		WHERE user_id = $1 AND sha256 = $2`, "u1", shaB); err != nil {
-		t.Fatalf("手动给当前指针写回收标记: %v", err)
-	}
-	if orphans, err = st.OrphanedAttachmentsBefore(ctx, "u1", time.Now().UTC().Add(time.Hour)); err != nil ||
-		len(orphans) != 1 || orphans[0] != shaA {
-		t.Fatalf("当前指针不应出现在回收列表: %v %v", orphans, err)
-	}
-
-	// 回收 A：字节、索引行与待回收行都删掉。
-	if err := st.ReclaimOrphan(ctx, "u1", shaA); err != nil {
-		t.Fatalf("回收 A: %v", err)
-	}
-	if _, err := st.objects.Stat(ctx, objectstore.AttachmentKey("u1", shaA)); !errors.Is(err, objectstore.ErrNotFound) {
-		t.Fatalf("回收之后字节应删除: %v", err)
-	}
-	var reclaimed int
-	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM attachment WHERE user_id = $1 AND sha256 = $2`,
-		"u1", shaA).Scan(&reclaimed); err != nil {
-		t.Fatalf("核对索引行: %v", err)
-	}
-	if reclaimed != 0 {
-		t.Fatalf("回收之后索引行应删除，仍有 %d 行", reclaimed)
-	}
-	if orphans, err = st.OrphanedAttachmentsBefore(ctx, "u1", time.Now().UTC().Add(time.Hour)); err != nil ||
-		len(orphans) != 0 {
-		t.Fatalf("回收之后待回收行应删除: %v %v", orphans, err)
-	}
-
-	// 设备名册：带标识的请求更新最近出现时间与能力，补行不动已有能力。补行走
-	// Append 事务里的 DeviceRoster.Ensure，名册与提交同一次写入。
-	if err := st.TouchDevice(ctx, "u1", "d1", true, 0); err != nil {
-		t.Fatalf("记录 d1: %v", err)
-	}
-	if _, err := st.Append(ctx, "u1", 3, []syncsvc.Commit{mk("r4")},
-		syncsvc.CompactPolicy{}, syncsvc.DeviceRoster{Ensure: []string{"d2"}}); err != nil {
-		t.Fatalf("补行 d2: %v", err)
-	}
-	devices, err := st.Devices(ctx, "u1", 50)
-	if err != nil || len(devices) != 2 {
-		t.Fatalf("名册: %+v %v", devices, err)
-	}
-	byID := map[string]syncsvc.Device{}
-	for _, device := range devices {
-		byID[device.DeviceID] = device
-	}
-	if got := byID["d1"]; !got.SnapshotCapable {
-		t.Fatalf("d1 应记为支持快照: %+v", got)
-	}
-	if got := byID["d2"]; got.SnapshotCapable || got.Alias != "" || got.SyncedSeq != 0 {
-		t.Fatalf("补行设备的别名、快照能力与位置都应为空: %+v", got)
-	}
-	// 有活跃设备没有声明 snapshot 时门槛应拦下压缩。
-	blocked, err := st.ActiveDeviceWithoutSnapshot(ctx, "u1", time.Now().UTC().Add(-time.Hour))
-	if err != nil || !blocked {
-		t.Fatalf("d2 缺能力时应拦下压缩: %v %v", blocked, err)
-	}
-	if err := st.TouchDevice(ctx, "u1", "d2", true, 0); err != nil {
-		t.Fatalf("更新 d2 能力: %v", err)
-	}
-	blocked, err = st.ActiveDeviceWithoutSnapshot(ctx, "u1", time.Now().UTC().Add(-time.Hour))
-	if err != nil || blocked {
-		t.Fatalf("设备都声明能力之后不应拦下压缩: %v %v", blocked, err)
-	}
-	// 旧版本客户端补行时留下的是 snapshot_capable = false 的设备，它也必须挡住
-	// 压缩。
-	if err := st.TouchDevice(ctx, "u1", "d3", false, 0); err != nil {
-		t.Fatalf("记录不支持快照的设备: %v", err)
-	}
-	var storedCapable bool
-	if err := st.pool.QueryRow(ctx, `SELECT snapshot_capable FROM sync_device WHERE user_id = $1 AND device_id = $2`, "u1", "d3").Scan(&storedCapable); err != nil || storedCapable {
-		t.Fatalf("不支持快照的设备在库里应为 false: %v %v", storedCapable, err)
-	}
-	blocked, err = st.ActiveDeviceWithoutSnapshot(ctx, "u1", time.Now().UTC().Add(-time.Hour))
-	if err != nil || !blocked {
-		t.Fatalf("不支持快照的设备应拦下压缩: %v %v", blocked, err)
-	}
-	// 活跃窗口之外没有设备，也不拦。
-	blocked, err = st.ActiveDeviceWithoutSnapshot(ctx, "u1", time.Now().UTC().Add(time.Hour))
-	if err != nil || blocked {
-		t.Fatalf("没有活跃设备时视为可以压缩: %v %v", blocked, err)
-	}
-
-	// 改名只改已有设备，未知设备返回 ErrDeviceNotFound。
-	renamed, err := st.RenameDevice(ctx, "u1", "d1", "我的手机")
-	if err != nil || renamed.Alias != "我的手机" || renamed.DeviceID != "d1" {
-		t.Fatalf("改名: %+v %v", renamed, err)
+	renamed, err := st.RenameDevice(ctx, "u1", "d1", "主力机")
+	if err != nil || renamed.Alias != "主力机" {
+		t.Fatalf("rename device: %+v %v", renamed, err)
 	}
 	if _, err := st.RenameDevice(ctx, "u1", "missing", "x"); !errors.Is(err, syncsvc.ErrDeviceNotFound) {
 		t.Fatalf("未知设备应返回 ErrDeviceNotFound，得到 %v", err)
 	}
 
-	// 清空云端数据把待回收标记与名册一起清掉。这里给一份既不是当前指针、也没被
-	// 回收过的附件写上标记，清空之前先确认它确实在可回收列表里，否则清空之后的
-	// 空列表说明不了标记被清掉。
-	seed(shaC)
-	if _, err := st.pool.Exec(ctx, `UPDATE attachment SET orphaned_at = now() WHERE user_id = $1 AND sha256 = $2`, "u1", shaC); err != nil {
-		t.Fatalf("写回收标记: %v", err)
+	// 未引用附件清理按活跃 sync_row 判断。
+	bs := NewBlobStore(st)
+	shaLive := strings.Repeat("a", 64)
+	shaDead := strings.Repeat("b", 64)
+	for _, sha := range []string{shaLive, shaDead} {
+		if err := bs.Save(ctx, "u1", sha, 1, bytes.NewReader([]byte("x"))); err != nil {
+			t.Fatalf("save blob: %v", err)
+		}
+		if _, err := bs.Reserve(ctx, "u1", sha, 1, 0); err != nil {
+			t.Fatalf("reserve blob: %v", err)
+		}
 	}
-	if orphans, err = st.OrphanedAttachmentsBefore(ctx, "u1", time.Now().UTC().Add(time.Hour)); err != nil ||
-		len(orphans) != 1 || orphans[0] != shaC {
-		t.Fatalf("清空之前应有一行可回收: %v %v", orphans, err)
+	if _, err := st.Push(ctx, "u1", 2, []syncsvc.RowInput{
+		{TableName: api.Material, RowID: "mat1", UpdatedAt: t2.Add(time.Minute), Payload: json.RawMessage(`{"source_file_hash":"` + shaLive + `"}`)},
+	}, "d1"); err != nil {
+		t.Fatalf("push material ref: %v", err)
 	}
-	if err := st.Reset(ctx, "u1"); err != nil {
-		t.Fatalf("reset: %v", err)
+	if _, err := st.pool.Exec(ctx, `UPDATE attachment SET created_at = now() - interval '2 days' WHERE user_id = 'u1'`); err != nil {
+		t.Fatalf("backdate attachments: %v", err)
 	}
-	if orphans, err = st.OrphanedAttachmentsBefore(ctx, "u1", time.Now().UTC().Add(24*time.Hour)); err != nil || len(orphans) != 0 {
-		t.Fatalf("清空之后待回收表应为空: %v %v", orphans, err)
+	orphans, err := st.UnreferencedAttachmentsBefore(ctx, time.Now().UTC().Add(-time.Hour), 10)
+	if err != nil || len(orphans) != 1 || orphans[0].SHA256 != shaDead {
+		t.Fatalf("应只列出未被引用的 shaDead: %+v %v", orphans, err)
 	}
-	if devices, err = st.Devices(ctx, "u1", 50); err != nil || len(devices) != 0 {
-		t.Fatalf("清空之后名册应为空: %+v %v", devices, err)
+	if err := st.ReclaimUnreferencedAttachment(ctx, "u1", shaDead, time.Now().UTC().Add(-time.Hour)); err != nil {
+		t.Fatalf("reclaim unreferenced: %v", err)
+	}
+	if _, err := st.objects.Stat(ctx, objectstore.AttachmentKey("u1", shaDead)); !errors.Is(err, objectstore.ErrNotFound) {
+		t.Fatalf("回收之后对象应删除: %v", err)
 	}
 }
 

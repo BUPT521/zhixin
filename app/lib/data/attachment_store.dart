@@ -14,13 +14,20 @@ class AttachmentStore {
 
   final String filesDir;
 
+  /// 题库与消息两处 `image_hashes_json` 共同决定 `question_images/` 里的缓存
+  /// 是否仍被引用；旧实现只扫描消息表，会误删只被题干引用的题目图片。
   Future<Set<String>> referencedPaths(RawExecutor executor) async {
-    final rows = await selectRows(
-      executor,
-      'message',
-      columns: ['image_hashes_json'],
-      where: 'image_hashes_json IS NOT NULL',
-    );
+    final rows = <Map<String, Object?>>[];
+    for (final table in const ['message', 'question']) {
+      rows.addAll(
+        await selectRows(
+          executor,
+          table,
+          columns: ['image_hashes_json'],
+          where: 'image_hashes_json IS NOT NULL',
+        ),
+      );
+    }
     final root = p.normalize(
       p.absolute(p.join(filesDir, questionImagesDirName)),
     );

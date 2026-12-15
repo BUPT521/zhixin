@@ -1,45 +1,31 @@
 # 知新提示词请求文本
 
-<!-- 与 buddy_system.md 一起由 app/lib/platform/prompt_assets.dart 读取；只改文案时不需要动 Dart 代码。 -->
+<!-- 与 buddy_system.md、buddy_tools.md 一起由 app/lib/platform/prompt_assets.dart 读取；只改文案时不需要动 Dart 代码。 -->
 
 ## request.chat
 
-看看这道题，告诉我现在最该做的一步。
+看看这道题或这个问题，帮我梳理思路并告诉我现在最该做的一步。
 
 ## request.hint
 
 给我一个提示，不直接给答案。
 
+## request.hint_level
+
+请提供 L{{level}} 级渐进提示（L1 指出关注条件，L2 提醒适用概念，L3 给出关键关系式，L4 展示部分推导，L5 给出完整讲解与检验）。不要跳级，也不要重复前面已经给过的同一句提示。
+
 ## request.explain
 
-完整讲这道题，讲清依据。
+完整讲清这道题的思路与依据，写明每一步依据和易错点。
 
 ## request.check
 
-检查我的做法，指出第一个需要改的地方。
+只检查我当前的作答草稿，指出第一个需要注意或可能出错的地方，不要直接给出完整答案或改写掌握度。
 
-## request.plan
+## request.grade
 
-按材料范围提出学习顺序。
+批改这次正式提交的作答：核对答案、找出第一处出错步骤、说明依据，并调用 grade_attempt 提交结论与掌握度建议。
 
-## request.study_steps
+## request.review_guard
 
-按本次提供的材料提出学习步骤，覆盖{{range}}，每一步给出起始{{unit}}与结束{{unit}}并写清结束条件，从本批次第一页起连续覆盖到最后一页；步数不超过本批次的页数。材料里没有展开但完成目标必需的内容，标为前置内容。不得引用本次范围之外的{{unit}}。
-
-## request.study_earlier
-
-前面批次已经给出的步骤：
-{{earlier}}
-不要重复这些步骤；本批次的内容如果依赖前面的步骤，在说明里写明依赖第几步。
-
-## request.previous_prefix
-
-前面共 {{count}} 步，以下只列最近 12 步。
-
-## request.previous_line
-
-{{index}}. {{title}}{{range}}
-
-## request.previous_range
-
-（{{range}}）
+当前处于防剧透复习模式：未到 L5 或未正式提交前，不得提前给出最终答案或完整解法。

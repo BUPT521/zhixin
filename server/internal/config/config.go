@@ -64,18 +64,9 @@ type Config struct {
 	// SyncPullMaxBytes 是一次拉取响应的字节上限：分页按它提前收尾，has_more
 	// 为真，客户端继续拉下一页。
 	SyncPullMaxBytes int64
-	// SyncCompactKeep 是快照位置之下仍然保留提交的时间窗口：登记快照时，早于它
-	// 的已覆盖提交删除，落后不多的设备因此不必重新克隆（ADR-0043）。
-	SyncCompactKeep time.Duration
-	// SyncCompact 打开快照压缩：关闭时登记只写指针、推送遇到预算压力也不按快照
-	// 删提交，仍超限就返回 storage_full（ADR-0047）。默认关闭。
-	SyncCompact bool
-	// SyncSnapshotGrace 是旧快照附件的回收宽限期：登记新快照之后，让位时间早于
-	// 它减去当前时间的旧字节才会删除（ADR-0047）。
-	SyncSnapshotGrace time.Duration
-	// SyncDeviceActive 是压缩门槛看设备是否活跃的时间窗口：最近这段时间内出现过
-	// 的设备只要有一台没有声明 snapshot，就不删提交（ADR-0047）。
-	SyncDeviceActive time.Duration
+	// AttachmentOrphanGrace 是未在活跃同步行中被引用的历史附件回收宽限期：
+	// 上传刚完成尚未推送时或设备刚删除引用的短窗口内保留字节，超过宽限期再回收（Z11）。
+	AttachmentOrphanGrace time.Duration
 	// BackupsKept is how many snapshots are retained per account.
 	BackupsKept int
 	// BackupReconcileInterval 是对象存储对账的周期：列出 backups/ 下的对象，
@@ -310,6 +301,16 @@ type LLMConfig struct {
 	// BackgroundInstancePercent 是实例在途字节预算中后台批次最多占用的百分比，
 	// 其余留给前台。0 与 100 都表示不单独限制后台，具体比例按并发走查确定。
 	BackgroundInstancePercent int
+	// PDFParserURL 与 PDFParserKey 是云端 PDF 解析上游地址与鉴权密钥；为空时
+	// `/v1/materials/pdf/parse` 返回 503，不扣减积分（ADR-0125）。
+	PDFParserURL string
+	PDFParserKey string
+	// PDFParserPageMicroYuan 是每页云端 PDF 解析的默认预估与结算单价（微元），
+	// 默认 2000 微元/页（即 1 积分/页）。
+	PDFParserPageMicroYuan int64
+	// PDFParserTimeout 是一次云端 PDF 解析的总超时；上游卡住时按上游失败结算 0，
+	// 避免长期占用账号并发名额与在途积分预留。
+	PDFParserTimeout time.Duration
 }
 
 // Load builds a Config from getenv (normally os.Getenv).
@@ -390,7 +391,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	// 内测期间注册只接受学校邮箱，默认 bupt.cn；公测开放注册时把这一项写成 *。
-	registerEmailDomains, err := parseRegisterEmailDomains(get("ZHIXIN_REGISTER_EMAIL_DOMAINS", "bupt.cn"))
+	registerEmailDomains, err := ParseRegisterEmailDomains(get("ZHIXIN_REGISTER_EMAIL_DOMAINS", "bupt.cn"))
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -409,10 +410,7 @@ func Load(getenv func(string) string) (Config, error) {
 		MaxAccountAttachmentBytes: num("ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES", "2147483648"),
 		SyncMaxConcurrent:         num("ZHIXIN_SYNC_MAX_CONCURRENT", "4"),
 		SyncPullMaxBytes:          num("ZHIXIN_SYNC_PULL_MAX_BYTES", "4194304"),
-		SyncCompactKeep:           dur("ZHIXIN_SYNC_COMPACT_KEEP", "168h"),
-		SyncCompact:               boolean("ZHIXIN_SYNC_COMPACT", "0"),
-		SyncSnapshotGrace:         dur("ZHIXIN_SYNC_SNAPSHOT_GRACE", "24h"),
-		SyncDeviceActive:          dur("ZHIXIN_SYNC_DEVICE_ACTIVE", "720h"),
+		AttachmentOrphanGrace:     dur("ZHIXIN_ATTACHMENT_ORPHAN_GRACE", "24h"),
 		BackupsKept:               int(num("ZHIXIN_BACKUPS_KEPT", "5")),
 		BackupReconcileInterval:   nonnegDur("ZHIXIN_BACKUP_RECONCILE_INTERVAL", "24h"),
 		ReconcileEnabled:          boolean("ZHIXIN_RECONCILE_ENABLED", "1"),
@@ -502,6 +500,10 @@ func Load(getenv func(string) string) (Config, error) {
 			RoundBudgetMax:            dur("ZHIXIN_LLM_ROUND_BUDGET_MAX", "5m"),
 			ForegroundReserved:        int(nonnegNum("ZHIXIN_LLM_FOREGROUND_RESERVED", "2")),
 			BackgroundInstancePercent: int(nonnegNum("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT", "60")),
+			PDFParserURL:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_URL", "")),
+			PDFParserKey:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_KEY", "")),
+			PDFParserPageMicroYuan:    nonnegNum("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN", "2000"),
+			PDFParserTimeout:          dur("ZHIXIN_PDF_PARSER_TIMEOUT", "2m"),
 		},
 
 		AdminToken:         get("ZHIXIN_ADMIN_TOKEN", ""),
@@ -536,6 +538,20 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.LLM.BackgroundInstancePercent > 100 {
 		errs = append(errs, errors.New("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT: want 0 to 100"))
+	}
+	if cfg.LLM.PDFParserPageMicroYuan > 100_000_000 {
+		errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN 必须在 0 到 1 亿微元之间"))
+	}
+	if cfg.LLM.PDFParserTimeout < time.Second || cfg.LLM.PDFParserTimeout > time.Hour {
+		errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_TIMEOUT 必须在 1 秒到 1 小时之间"))
+	}
+	if u := cfg.LLM.PDFParserURL; u != "" {
+		parsed, parseErr := url.Parse(u)
+		if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_URL 必须是合法的 http 或 https URL"))
+		} else if cfg.LLM.RestrictProviders && parsed.Scheme != "https" {
+			errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_URL 在生产数据库模式下必须使用 https"))
+		}
 	}
 	if raw := get("ZHIXIN_SECRET_KEY", ""); raw != "" {
 		key, err := secretbox.ParseKey(raw)
@@ -645,10 +661,10 @@ func Load(getenv func(string) string) (Config, error) {
 // 子域不会因为父域在清单里而放行。
 var emailDomainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
-// parseRegisterEmailDomains 解析注册允许的邮箱域名清单。值可以带前导 @，
+// ParseRegisterEmailDomains 解析注册允许的邮箱域名清单。值可以带前导 @，
 // 大小写不敏感；* 表示不限制。清单一律小写，便于与服务层规范化之后的邮箱
 // 比较。
-func parseRegisterEmailDomains(raw string) ([]string, error) {
+func ParseRegisterEmailDomains(raw string) ([]string, error) {
 	raw = strings.ToLower(strings.TrimSpace(raw))
 	if raw == "*" {
 		return nil, nil
@@ -660,6 +676,33 @@ func parseRegisterEmailDomains(raw string) ([]string, error) {
 			return nil, fmt.Errorf("ZHIXIN_REGISTER_EMAIL_DOMAINS: %q 不是邮箱域名，例如 bupt.cn；不限制时写 *", part)
 		}
 		out = append(out, domain)
+	}
+	return out, nil
+}
+
+// ValidateEmailDomainList 校验并规范化动态配置提交的注册邮箱域名数组；
+// 空数组或仅包含 `*` 时返回空切片表示不限制后缀。
+func ValidateEmailDomainList(domains []string) ([]string, error) {
+	if len(domains) == 0 {
+		return []string{}, nil
+	}
+	if len(domains) > 200 {
+		return nil, errors.New("注册邮箱域名清单最多 200 条")
+	}
+	if len(domains) == 1 && strings.TrimSpace(domains[0]) == "*" {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(domains))
+	seen := make(map[string]bool, len(domains))
+	for _, part := range domains {
+		domain := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(part), "@"))
+		if len(domain) > 253 || !emailDomainPattern.MatchString(domain) {
+			return nil, fmt.Errorf("%q 不是合法的邮箱域名，例如 bupt.cn；不限制时传空数组或 *", part)
+		}
+		if !seen[domain] {
+			seen[domain] = true
+			out = append(out, domain)
+		}
 	}
 	return out, nil
 }

@@ -69,8 +69,8 @@ class _ItemDialogState extends State<ItemDialog> {
     final initial = widget.initial;
     _title.text = initial?.title ?? widget.suggestedTitle ?? '';
     if (initial == null) return;
-    _note.text = initial.note ?? '';
-    _minutes.text = initial.estMinutes?.toString() ?? '';
+    _note.text = initial.note;
+    _minutes.text = initial.estimatedMinutes?.toString() ?? '';
     _goal = GoalChoice(initial.goalId);
     _due = initial.dueAt;
   }

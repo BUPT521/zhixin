@@ -1,36 +1,34 @@
 import '../data/repository/conversation_repository.dart';
-import '../data/repository/study_plan_repository.dart';
-import '../domain/models/study_plan.dart';
+import '../domain/models/conversation.dart';
+import '../domain/models/question.dart';
 import 'context_service.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 
-/// 首页“继续上次”的一条入口：一份进行中的计划或一条讨论。
-///
-/// 两类入口共用同一个时间键与同一个比较顺序，首页不再各排一套；有未提交
-/// 草稿的讨论取草稿的保存时间，所以刚写下的草稿不会排到较早的计划后面。
+/// 首页“继续上次”的一条入口：当前承载活跃学习讨论或待复习题目。
 class ContinueEntry {
-  const ContinueEntry.plan(StudyPlan this.plan) : record = null;
   const ContinueEntry.conversation(ConversationRecord this.record)
-    : plan = null;
+    : question = null;
 
-  final StudyPlan? plan;
+  const ContinueEntry.reviewQuestion(Question this.question) : record = null;
+
   final ConversationRecord? record;
+  final Question? question;
 
-  bool get isPlan => plan != null;
-  bool get hasDraft => record?.hasDraft ?? false;
+  bool get isConversation => record != null;
+  bool get isReviewQuestion => question != null;
 
-  /// 最近一次学习行为的时间；没有时间的入口排在有时间的入口之后。
-  DateTime? get lastActiveAt => plan?.updatedAt ?? record?.lastActiveAt;
+  DateTime? get lastActiveAt =>
+      record?.lastMessageAt ??
+      record?.updatedAt ??
+      question?.lastAttemptedAt ??
+      question?.updatedAt;
 
-  int get _kindOrder => hasDraft ? 0 : (isPlan ? 1 : 2);
-  String get _id => plan?.id ?? record!.id;
+  int get _kindOrder => isReviewQuestion ? 0 : 1;
+  String get _id => record?.id ?? question!.id;
 }
 
-/// 首页顶部的一屏摘要：当前活动与继续入口。
-///
-/// 两段读法由同一个服务一次读回，页面因此只有一个订阅：任一相关表被写入
-/// 之后整屏重读一次，首页不再在跳去学习、讨论之后自己重读（ADR-0014）。
+/// 首页顶部的一屏摘要：继续入口与今日学习/复习活动。
 class NowHome {
   const NowHome({required this.continueEntries, required this.activity});
 
@@ -38,35 +36,23 @@ class NowHome {
   final NowActivity activity;
 }
 
-/// 读取首页的继续入口与当前活动。
-///
-/// 进行中的系统学习计划与全部讨论一起按最近一次学习行为倒序排列，时间相同
-/// 时未提交草稿优先，其次计划，最后讨论；页面只显示前几条，不再把计划和
-/// 记录分成两段各自排序。当前活动由 [ContextService] 的读法给出，首页把
-/// 两段并成一次订阅，不在页面里各订阅一次。
+/// 读取首页的继续入口与当前活动（ADR-0121：废除 `study_plan` 入口）。
 class ContinueService {
   ContinueService({
     required this.conversations,
-    required this.plans,
     required this.activity,
     required this.runtime,
   });
 
   final ConversationRepository conversations;
-  final StudyPlanRepository plans;
-
-  /// 首页活动摘要的读法：最近到期的待办。
   final Future<NowActivity> Function() activity;
-
   final ServiceRuntime runtime;
 
-  /// 跟随写入更新的首页摘要；页面订阅之后不再在写入或跳转返回之后重读。
   Stream<NowHome> watchHome({int limit = 4}) => runtime.watch(
     tables: ScreenTables.home,
     read: () => loadHome(limit: limit),
   );
 
-  /// 读一次首页摘要：继续入口与当前活动互不依赖，同时发出。
   Future<NowHome> loadHome({int limit = 4}) async {
     final (entries, current) = await (load(limit: limit), activity()).wait;
     return NowHome(continueEntries: entries, activity: current);
@@ -74,16 +60,8 @@ class ContinueService {
 
   Future<List<ContinueEntry>> load({int limit = 4}) async {
     if (limit <= 0) return const [];
-    // 两类入口各自只读前 limit 条：全局前 limit 名一定在自己这一类的
-    // 前 limit 名里，所以结果与读全库再排序相同，读取量只跟显示条数有关。
-    // 两份读取互不依赖，同时发出，页面不必等前一份结束再发后一份。
-    final (openPlans, records) = await (
-      plans.listRecentlyAdvanced(limit: limit),
-      conversations.listRecentlyActive(limit: limit),
-    ).wait;
-    final entries = <ContinueEntry>[
-      // `listRecentlyAdvanced` 只返回进行中的计划，这里不必再按状态筛一次。
-      for (final plan in openPlans) ContinueEntry.plan(plan),
+    final records = await conversations.recentlyActive(limit: limit);
+    final entries = [
       for (final record in records) ContinueEntry.conversation(record),
     ];
     entries.sort(_byRecent);

@@ -1,143 +1,76 @@
 import '../data/repository/memory_repository.dart';
 import '../domain/models/memory.dart';
-import '../domain/rules/content_identity.dart';
-import '../domain/rules/embedding.dart';
 import '../domain/rules/search_terms.dart';
-import 'memory_usage_service.dart';
 
-/// 按三层取本次回答要带的记忆（ADR-0051 决定第 5、6 条）。
+/// 按常驻与相关两层取本次回答要带的扁平自由文本记忆（ADR-0124 决定第 2、3 条）。
 ///
-/// 读一次记忆表，筛掉过期的、已删除的、其他范围的条目，再在这里分层：常驻
-/// （语义或程序、范围是全局、没有有效期）排在最前，其余是当前范围内的相关层，
-/// 按记忆正文与本次问题的相关性排序，相关程度相同时很久没用到的靠后、再按
-/// 更新时间倒序。索引不可用时退回本机的二元组切分。待确认的记忆提案不在 `memory` 表里，确认之前不会成为
-/// 候选。
-///
-/// 相关层沿用现有“当前范围内的条目全带”的行为，得分下限留到定下来之后才用来
-/// 只带达到下限的条目；超过上限时截到上限。召回本身不在每次召回时写库，使用
-/// 记录交给 [MemoryUsageService] 在内存与本机缓冲。
+/// 在业务库筛除已删除、已过期及不匹配当前目标/材料范围的条目后，进程内直接按
+/// 字面与二元组重合度、使用热度及更新时间排序；常驻（全局、未过期、已置顶）优先
+/// 进入 [memoryResidentBudgetChars]，其余按相关性竞争剩余上下文预算。
 class MemoryRecallService {
-  MemoryRecallService(this.repository, {this.ranker});
+  MemoryRecallService(this.repository);
 
   final MemoryRepository repository;
-
-  /// 相关性排序用的索引；为空时只用本机的二元组切分。
-  final MemoryRelevanceRanker? ranker;
 
   /// 每次回答最多带入的记忆条数。
   static const int defaultLimit = 40;
 
   Future<MemoryRecallResult> recall({
     required DateTime now,
-    required MemoryRecallPurpose purpose,
-    String? scope,
+    String? goalId,
+    String? materialId,
     String query = '',
     int limit = defaultLimit,
-    Map<String, MemoryUsage> usage = const {},
-    DateTime? usageStartedAt,
   }) async {
-    final loaded = await _load(now, scope);
-    return rank(
-      candidates: loaded.candidates,
-      indexable: loaded.valid,
-      now: now,
-      query: query,
-      limit: limit,
-      usage: usage,
-      usageStartedAt: usageStartedAt,
+    final candidates = await _loadCandidates(
+      now,
+      goalId: goalId,
+      materialId: materialId,
     );
+    return rank(candidates: candidates, now: now, query: query, limit: limit);
   }
 
-  /// 主动读记忆：在当前有效、范围允许的条目里按查询排序，只取命中的前几条。
-  ///
-  /// 与召回走同一份检索：先进索引，索引不可用时按二元组切分；只有零星字重合
-  /// 的条目不返回，避免把“相似”说得比实际更宽。
+  /// 主动搜索记忆：在有效、范围允许的条目里按查询相关性与使用热度排序，取前 [limit] 条。
   Future<List<Memory>> search({
     required DateTime now,
-    String? scope,
+    String? goalId,
+    String? materialId,
     required String query,
     int limit = 5,
   }) async {
     final text = query.trim();
     if (text.isEmpty || limit <= 0) return const [];
-    final loaded = await _load(now, scope);
-    final candidates = loaded.candidates;
+    final candidates = await _loadCandidates(
+      now,
+      goalId: goalId,
+      materialId: materialId,
+    );
     if (candidates.isEmpty) return const [];
-    final indexed = await _indexedSearch(candidates, loaded.valid, text, limit);
-    if (indexed != null) return indexed;
-    return _bigramHits(candidates, text, limit);
-  }
-
-  /// 一次召回或搜索只读一次记忆表：当前有效的全部条目交给索引同步（范围之外
-  /// 的也留在索引里，换目标或材料时不必重写），本次范围允许的是候选。
-  ///
-  /// 有效与范围的判断与仓库的 `memoriesForContext` 同一口径；顺序沿用
-  /// [MemoryRepository.list] 的更新时间倒序，分层与排序由 [rank] 决定。
-  Future<({List<Memory> valid, List<Memory> candidates})> _load(
-    DateTime now,
-    String? scope,
-  ) async {
-    final active = await repository.list();
-    final valid = [
-      for (final memory in active)
-        if (memory.isValidAt(now)) memory,
-    ];
-    final candidates = [
-      for (final memory in valid)
-        if (memory.appliesTo(scope)) memory,
-    ];
-    return (valid: valid, candidates: candidates);
-  }
-
-  /// 在本次候选里按索引取命中的前 [limit] 条；索引不可用时返回空值。
-  ///
-  /// 检索只在候选里做：先在全部记忆里取前几条再筛范围，会让范围之外的命中
-  /// 占满名额，把范围之内本来能命中的条目挤掉。
-  Future<List<Memory>?> _indexedSearch(
-    List<Memory> candidates,
-    List<Memory> indexable,
-    String query,
-    int limit,
-  ) async {
-    final sorter = ranker;
-    if (sorter == null) return null;
-    try {
-      final order = await sorter.searchMemories(
-        query: query,
-        memories: indexable,
-        candidateIds: [for (final memory in candidates) memory.id],
-        limit: limit,
-      );
-      if (order == null) return null;
-      final byId = {for (final memory in candidates) memory.id: memory};
-      return [for (final id in order) ?byId[id]]
-          .take(limit)
-          .toList(growable: false);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// 索引不可用时的本机命中：按二元组重合数排序，短查询至少命中一个。
-  static List<Memory> _bigramHits(
-    List<Memory> memories,
-    String query,
-    int limit,
-  ) {
-    final wanted = bigrams(query).toSet();
-    if (wanted.isEmpty) return const [];
-    final floor = wanted.length <= 2 ? 1 : 2;
+    final wanted = bigrams(text).toSet();
+    final lowerQuery = text.toLowerCase();
+    final minBigrams = wanted.length <= 2 ? 1 : 2;
     final scored = <(int, Memory)>[];
-    for (final memory in memories) {
-      final score = bigrams('${memory.content}\n${memory.searchTerms}')
-          .toSet()
-          .intersection(wanted)
-          .length;
-      if (score >= floor) scored.add((score, memory));
+    for (final memory in candidates) {
+      var score = 0;
+      if (memory.content.toLowerCase().contains(lowerQuery)) {
+        score += 100;
+      }
+      if (wanted.isNotEmpty) {
+        final hits = bigrams(memory.content)
+            .toSet()
+            .intersection(wanted)
+            .length;
+        if (hits >= minBigrams) {
+          score += hits * 10;
+        }
+      }
+      if (score > 0) scored.add((score, memory));
     }
     scored.sort((left, right) {
       final byScore = right.$1.compareTo(left.$1);
       if (byScore != 0) return byScore;
+      final byUsage = _heat(right.$2).compareTo(_heat(left.$2));
+      if (byUsage != 0) return byUsage;
       final byTime = _byUpdatedDesc(left.$2, right.$2);
       if (byTime != 0) return byTime;
       return right.$2.id.compareTo(left.$2.id);
@@ -145,32 +78,35 @@ class MemoryRecallService {
     return [for (final entry in scored.take(limit)) entry.$2];
   }
 
-  /// 把候选分成常驻与相关两层并排出先后；调用方已经按有效性、范围筛过。
-  ///
-  /// 常驻按更新时间倒序放进 [memoryResidentBudgetChars]，放不下的跳过并退回
-  /// 相关层；相关层按检索相关性、再按是否很久没用到、再按更新时间倒序，与常驻
-  /// 一起不超过 [memoryPromptBudgetChars]，放不下的一条跳过、后面放得下的照带。
-  /// 超出预算的条目留在本机，由模型用 `search_memory` 按需读取。
-  ///
-  /// [indexable] 是交给索引同步的全部有效记忆；为空时在这里读一次记忆表。
+  Future<List<Memory>> _loadCandidates(
+    DateTime now, {
+    String? goalId,
+    String? materialId,
+  }) async {
+    final active = await repository.list();
+    return [
+      for (final memory in active)
+        if (memory.isValidAt(now) &&
+            memory.appliesTo(goalId: goalId, materialId: materialId))
+          memory,
+    ];
+  }
+
+  /// 把候选分成常驻与相关两层并排出先后；预算截断后放不下的一条跳过、保留后面更短条目。
   Future<MemoryRecallResult> rank({
     required List<Memory> candidates,
-    List<Memory>? indexable,
     required DateTime now,
     String query = '',
     int limit = defaultLimit,
-    Map<String, MemoryUsage> usage = const {},
-    DateTime? usageStartedAt,
   }) async {
-    if (candidates.isEmpty) {
-      return const MemoryRecallResult(resident: [], related: []);
+    if (candidates.isEmpty || limit <= 0) {
+      return const MemoryRecallResult.empty();
     }
     final residentCandidates = [
       for (final memory in candidates)
         if (memory.resident) memory,
     ]..sort(_byUpdatedDesc);
-    // 放不下的一条跳过、接着看后面的：一条长的不会让后面放得下的也被挡在外面；
-    // 跳过的常驻条目退回相关层，再按相关性争一次位置。
+
     final resident = <Memory>[];
     var residentChars = 0;
     for (final memory in residentCandidates) {
@@ -180,36 +116,25 @@ class MemoryRecallService {
       resident.add(memory);
       residentChars += length;
     }
+
     final residentIds = {for (final memory in resident) memory.id};
     final relatedCandidates = [
       for (final memory in candidates)
         if (!residentIds.contains(memory.id)) memory,
     ];
-    final ranks = await _relevanceRanks(
-      relatedCandidates,
-      query,
-      now,
-      indexable,
-    );
-    // 很久没被用到、又没有写有效期的旧条目排在同样相关的新鲜条目之后：降权
-    // 只改顺序与整理提示，不自动删除，也不压过相关性（ADR-0051 决定第 8 条）。
-    // 相关性因此要允许并列：索引没命中的、二元组得分相同的都算同一名次。
-    final stale = {
-      for (final memory in relatedCandidates)
-        if (_isStale(memory, usage, usageStartedAt, now)) memory.id,
-    };
+
+    final ranks = _relevanceRanks(relatedCandidates, query);
     final related = [...relatedCandidates]
       ..sort((left, right) {
         final byRelevance = (ranks[left.id] ?? 0) - (ranks[right.id] ?? 0);
         if (byRelevance != 0) return byRelevance;
-        final byStale =
-            (stale.contains(left.id) ? 1 : 0) -
-            (stale.contains(right.id) ? 1 : 0);
-        if (byStale != 0) return byStale;
+        final byUsage = _heat(right).compareTo(_heat(left));
+        if (byUsage != 0) return byUsage;
         final byTime = _byUpdatedDesc(left, right);
         if (byTime != 0) return byTime;
         return right.id.compareTo(left.id);
       });
+
     final room = limit - resident.length;
     final relatedBudget = memoryPromptBudgetChars - residentChars;
     final chosen = <Memory>[];
@@ -227,81 +152,22 @@ class MemoryRecallService {
     );
   }
 
-  /// 候选记忆的名次（记忆编号到名次，越小越相关，允许并列）：先问索引，索引
-  /// 不可用时按二元组切分。
-  ///
-  /// 没有查询或只有一个候选时不分名次，全部并列。
-  Future<Map<String, int>> _relevanceRanks(
-    List<Memory> memories,
-    String query,
-    DateTime now,
-    List<Memory>? indexable,
-  ) async {
-    if (memories.length < 2 || query.trim().isEmpty) return const {};
-    final indexed = await _indexedRanks(memories, query, now, indexable);
-    if (indexed != null) return indexed;
-    return _bigramRanks(memories, query);
-  }
-
-  /// 用检索索引给候选排序；索引不可用或同步失败时返回空值。
-  ///
-  /// 交给索引的是当前有效且未过期的全部记忆：范围之外的条目留在索引里，换
-  /// 目标或材料时不必重新写入；本次范围只决定哪些条目参与排序。
-  Future<Map<String, int>?> _indexedRanks(
-    List<Memory> memories,
-    String query,
-    DateTime now,
-    List<Memory>? indexable,
-  ) async {
-    final sorter = ranker;
-    if (sorter == null) return null;
-    try {
-      final valid =
-          indexable ??
-          [
-            for (final memory in await repository.list())
-              if (memory.isValidAt(now)) memory,
-          ];
-      final order = await sorter.rankMemories(
-        query: query,
-        memories: valid,
-        candidateIds: [for (final memory in memories) memory.id],
-      );
-      return order == null ? null : _ranksFromOrder(memories, order);
-    } catch (_) {
-      return null;
+  static Map<String, int> _relevanceRanks(List<Memory> memories, String query) {
+    final trimmed = query.trim();
+    if (memories.length < 2 || trimmed.isEmpty) return const {};
+    final wanted = bigrams(trimmed).toSet();
+    final lowerQuery = trimmed.toLowerCase();
+    final scores = <String, int>{};
+    for (final memory in memories) {
+      var score = 0;
+      if (memory.content.toLowerCase().contains(lowerQuery)) {
+        score += 100;
+      }
+      if (wanted.isNotEmpty) {
+        score += bigrams(memory.content).toSet().intersection(wanted).length;
+      }
+      scores[memory.id] = score;
     }
-  }
-
-  /// 命中条目的名次照索引给的先后；没命中的并列排在它们后面，再由降权与
-  /// 更新时间分先后。
-  static Map<String, int> _ranksFromOrder(
-    List<Memory> memories,
-    List<String> order,
-  ) {
-    final hits = <String, int>{};
-    for (var rank = 0; rank < order.length; rank++) {
-      hits.putIfAbsent(order[rank], () => rank);
-    }
-    final missed = hits.length;
-    return {
-      for (final memory in memories) memory.id: hits[memory.id] ?? missed,
-    };
-  }
-
-  /// 索引不可用时的本机排序：正文与检索线索一起切二元组，命中的越多越前，
-  /// 命中数相同的并列。线索与索引、主动搜索同样参与，三处口径一致。
-  static Map<String, int> _bigramRanks(List<Memory> memories, String query) {
-    final wanted = bigrams(query).toSet();
-    if (wanted.isEmpty) return const {};
-    final scores = {
-      for (final memory in memories)
-        memory.id: bigrams('${memory.content}\n${memory.searchTerms}')
-            .toSet()
-            .intersection(wanted)
-            .length,
-    };
-    // 名次取“比它得分高的有几种分数”，得分相同的并列。
     final distinct = scores.values.toSet().toList()
       ..sort((left, right) => right.compareTo(left));
     final rankOfScore = {
@@ -312,47 +178,16 @@ class MemoryRecallService {
     };
   }
 
-  /// 更新时间倒序；没有时间的一方排在后面。
+  static int _heat(Memory memory) => memory.recallCount + memory.searchCount;
+
   static int _byUpdatedDesc(Memory left, Memory right) {
     final leftTime = left.updatedAt?.millisecondsSinceEpoch ?? 0;
     final rightTime = right.updatedAt?.millisecondsSinceEpoch ?? 0;
     return rightTime.compareTo(leftTime);
   }
-
-  /// 是否“很久没用到”：常驻、保护期内、没有统计起点时都不算。
-  static bool _isStale(
-    Memory memory,
-    Map<String, MemoryUsage> usage,
-    DateTime? startedAt,
-    DateTime now,
-  ) {
-    if (memory.resident || startedAt == null) return false;
-    final created = memory.createdAt;
-    if (created != null &&
-        now.difference(created).inDays < memoryProtectionDays) {
-      return false;
-    }
-    final last = _latest([
-      usage[memory.id]?.lastUsedAt,
-      memory.reviewedAt,
-      created,
-      startedAt,
-    ]);
-    if (last == null) return false;
-    return now.difference(last).inDays >= memoryIdleDays;
-  }
-
-  static DateTime? _latest(List<DateTime?> times) {
-    DateTime? latest;
-    for (final time in times) {
-      if (time == null) continue;
-      if (latest == null || time.isAfter(latest)) latest = time;
-    }
-    return latest;
-  }
 }
 
-/// 一次召回的结果：常驻层与相关层分开，两层都按进入提示词的先后排好。
+/// 一次召回的结果：常驻层与相关层分开。
 class MemoryRecallResult {
   const MemoryRecallResult({required this.resident, required this.related});
 
@@ -361,53 +196,6 @@ class MemoryRecallResult {
   final List<Memory> resident;
   final List<Memory> related;
 
-  /// 进入本次提示词的全部记忆：常驻在前，相关层在后。
   List<Memory> get all => [...resident, ...related];
-
   bool get isEmpty => resident.isEmpty && related.isEmpty;
-}
-
-/// 记忆排序用的索引能力；运行时由 `SearchIndexService` 实现。
-///
-/// 索引只接收调用方读到的记忆条目与本次候选，不读业务库：有效性、范围与
-/// 版本仍由仓库层判断。
-abstract interface class MemoryRelevanceRanker {
-  /// 同步索引之后按 [query] 给出 [candidateIds] 的先后，最相关的在前；
-  /// 索引不可用时返回空值，调用方退回本机的二元组排序。
-  Future<List<String>?> rankMemories({
-    required String query,
-    required List<Memory> memories,
-    required List<String> candidateIds,
-  });
-
-  /// 同步 [memories] 之后，在 [candidateIds] 里按 [query] 取最相关的前
-  /// [limit] 条，只返回命中的编号；索引不可用时返回空值，调用方退回本机的
-  /// 二元组排序。
-  Future<List<String>?> searchMemories({
-    required String query,
-    required List<Memory> memories,
-    required List<String> candidateIds,
-    required int limit,
-  });
-}
-
-/// 记忆在索引里的来源键；与证据来源分开，清理与预过滤都按这个前缀。
-String memorySourceKey(String id) => 'memory:$id';
-
-/// 记忆在索引里的定位信息；记忆不属于任何材料或讨论。
-SemanticLocator memoryLocator(String id) =>
-    SemanticLocator(kind: 'memory', sourceKey: memorySourceKey(id));
-
-/// 记忆的来源版本：正文、更新时间与检索线索一起参与，编辑、纠正或恢复之后
-/// 重新写入。
-String memorySourceVersion(Memory memory) => contentHash(
-  '${memory.content}\n${memory.searchTerms}\n${memory.updatedAt ?? ''}'
-      .codeUnits,
-);
-
-/// 从来源键还原记忆编号；不是记忆来源时返回空。
-String? memoryIdOf(String sourceKey) {
-  const prefix = 'memory:';
-  if (!sourceKey.startsWith(prefix)) return null;
-  return sourceKey.substring(prefix.length);
 }

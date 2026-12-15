@@ -1,69 +1,84 @@
--- 记忆的读写查询：一张表一个文件，使用记录表另有一个文件。
+-- 扁平长期记忆读写查询（Schema 37、01 §6 典型查询 2）。
 
 import '../tables.dart';
 
--- 全部记忆；只看有效条目时传 1。
-listMemories:
-SELECT * FROM memory
-WHERE (:activeOnly = 0 OR status = 'active')
-ORDER BY status, updated_at DESC, id DESC;
-
--- 按编号取一条。
-memoryById:
-SELECT * FROM memory WHERE id = :id;
-
--- 当前有效记忆的类型、范围与正文，用于去重判断。
-activeMemoryIdentities:
-SELECT kind, scope, content FROM memory
-WHERE status = 'active'
-  AND (valid_until IS NULL OR valid_until >= :now);
-
--- 生成回答时取用的记忆：常驻（语义或程序、全局、长期有效）的排在前面，其余
--- 按更新时间（ADR-0051 决定第 5 条）。用途不再参与挑选类别，相关层的顺序由
--- 召回服务按检索相关性重排。
--- :scope 显式声明为必填文本：它同时与 '' 和可空的 scope 列比较，靠推断会在
--- 可空与非空之间摇摆，生成文件因此每次重建都可能不同。
-memoriesForContext(REQUIRED :scope AS TEXT, REQUIRED :rowLimit AS INT OR NULL):
-SELECT * FROM memory
-WHERE status = 'active'
-  AND (valid_until IS NULL OR valid_until >= :now)
-  AND (
-    (:scope = '' AND scope IS NULL)
-    OR (:scope <> '' AND (scope IS NULL OR scope = :scope))
-  )
+listMemories(
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :materialId AS TEXT OR NULL,
+  REQUIRED :includeDeleted AS INT
+):
+SELECT m.*,
+  COALESCE(u.recall_count, 0) AS recall_count,
+  COALESCE(u.search_count, 0) AS search_count,
+  u.last_used_at
+FROM memory m
+LEFT JOIN memory_usage u ON u.memory_id = m.id
+WHERE (:includeDeleted = 1 OR m.deleted_at IS NULL)
+  AND (:goalId IS NULL OR m.goal_id = :goalId)
+  AND (:materialId IS NULL OR m.material_id = :materialId)
 ORDER BY
-  CASE
-    WHEN scope IS NULL AND valid_until IS NULL AND kind IN ('semantic', 'procedural')
-    THEN 1 ELSE 0
-  END DESC,
-  updated_at DESC, id DESC
-LIMIT COALESCE(:rowLimit, -1);
+  CASE WHEN m.deleted_at IS NULL THEN 0 ELSE 1 END,
+  m.is_pinned DESC,
+  m.updated_at DESC,
+  m.id DESC;
 
--- 某条来源是否已经写进记忆。
-hasMemoryFromSource:
-SELECT id FROM memory
-WHERE source_kind = :sourceKind AND source_id = :sourceId
+memoryById:
+SELECT m.*,
+  COALESCE(u.recall_count, 0) AS recall_count,
+  COALESCE(u.search_count, 0) AS search_count,
+  u.last_used_at
+FROM memory m
+LEFT JOIN memory_usage u ON u.memory_id = m.id
+WHERE m.id = :id AND m.deleted_at IS NULL
 LIMIT 1;
 
+memoriesForContext(
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :materialId AS TEXT OR NULL,
+  REQUIRED :nowUtcIso AS TEXT,
+  REQUIRED :rowLimit AS INT OR NULL
+):
+SELECT m.*,
+  COALESCE(u.recall_count, 0) AS recall_count,
+  COALESCE(u.search_count, 0) AS search_count,
+  u.last_used_at
+FROM memory m
+LEFT JOIN memory_usage u ON u.memory_id = m.id
+WHERE m.deleted_at IS NULL
+  AND (m.valid_until IS NULL OR m.valid_until > :nowUtcIso)
+  AND (m.goal_id IS NULL OR (:goalId IS NOT NULL AND m.goal_id = :goalId))
+  AND (m.material_id IS NULL OR (:materialId IS NOT NULL AND m.material_id = :materialId))
+ORDER BY
+  CASE WHEN m.is_pinned = 1 AND m.goal_id IS NULL AND m.material_id IS NULL THEN 0 ELSE 1 END,
+  u.last_used_at DESC,
+  m.updated_at DESC,
+  m.id DESC
+LIMIT COALESCE(:rowLimit, -1);
+
 insertMemory:
-INSERT INTO memory (id, kind, content, scope, source_kind, source_id, valid_until, search_terms, status, created_at, updated_at)
-VALUES (:id, :kind, :content, :scope, :sourceKind, :sourceId, :validUntil, :searchTerms, 'active', :stamp, :stamp);
+INSERT INTO memory
+  (id, goal_id, material_id, content, is_pinned, valid_until,
+   source_kind, source_id, created_at, updated_at, deleted_at)
+VALUES
+  (:id, :goalId, :materialId, :content, :isPinned, :validUntil,
+   :sourceKind, :sourceId, :stamp, :stamp, NULL);
 
 updateMemoryContent:
-UPDATE memory SET content = :content,
+UPDATE memory SET
+  goal_id = :goalId,
+  material_id = :materialId,
+  content = :content,
+  is_pinned = :isPinned,
   valid_until = :validUntil,
-  kind = :kind,
-  scope = :scope,
-  search_terms = :searchTerms,
   updated_at = :stamp
-WHERE id = :memoryId;
+WHERE id = :memoryId AND deleted_at IS NULL;
 
--- 用户确认保留：只改 reviewed_at，不连带更新 updated_at（ADR-0051 决定第 9 条）。
-setMemoryReviewedAt:
-UPDATE memory SET reviewed_at = :stamp
-WHERE id = :memoryId;
+softDeleteMemory:
+UPDATE memory SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :memoryId AND deleted_at IS NULL;
 
-setMemoryStatus:
-UPDATE memory SET status = :status,
+restoreMemory:
+UPDATE memory SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :memoryId;

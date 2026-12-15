@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -14,7 +13,6 @@ import 'copy.dart';
 import 'filter_condition_line.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
-import 'navigation.dart';
 import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
@@ -42,9 +40,9 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   /// 本页的查找状态：请求序号、输入防抖、分页与结果都在这一份里。
   final SearchState<Memory> _matches = SearchState<Memory>();
 
-  MemoryKind? _kind;
+  bool _onlyPinned = false;
   MemoryScopeFilter _scope = const MemoryScopeFilter.all();
-  MemoryStatus _status = MemoryStatus.active;
+  bool _onlyDeleted = false;
 
   /// 范围标识到显示名的对应：打开页面时从记忆页的整屏读法取一次，用于筛选
   /// 选项与来源标签；查找结果不再带回这一份。
@@ -103,9 +101,9 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
 
   MemorySearchQuery get _queryCondition => MemorySearchQuery(
     text: _query.text,
-    kind: _kind,
     scope: _scope,
-    status: _status,
+    onlyPinned: _onlyPinned,
+    onlyDeleted: _onlyDeleted,
   );
 
   /// 按一组条件取一页：服务按共用分页结果返回，命中总数随页带回。
@@ -136,27 +134,21 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
 
   /// 立即按当前条件重取第一页；筛选变化、重试与写入之后都走这里。
   Future<void> _search() async {
-    await _matches.refresh(
-      active: _status != MemoryStatus.deleted,
-      fetch: _pageFetcher(_queryCondition),
-    );
+    await _matches.refresh(active: true, fetch: _pageFetcher(_queryCondition));
   }
 
   /// 输入变化：先按有条件的读取中显示，等输入停下来再查，只留最后一次。
   void _onTextChanged(String _) {
     final query = _queryCondition;
-    _matches.onQueryChanged(
-      active: query.status != MemoryStatus.deleted,
-      fetch: _pageFetcher(query),
-    );
+    _matches.onQueryChanged(active: true, fetch: _pageFetcher(query));
   }
 
   void _resetFilters() {
     _query.clear();
     setState(() {
-      _kind = null;
+      _onlyPinned = false;
       _scope = const MemoryScopeFilter.all();
-      _status = MemoryStatus.active;
+      _onlyDeleted = false;
     });
     unawaited(_search());
   }
@@ -165,21 +157,20 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   void _clearFilters() {
     if (!_filtersActive) return;
     setState(() {
-      _kind = null;
+      _onlyPinned = false;
       _scope = const MemoryScopeFilter.all();
-      _status = MemoryStatus.active;
+      _onlyDeleted = false;
     });
     unawaited(_search());
   }
 
   /// 三组条件里有没有不是默认值的一项。
-  bool get _filtersActive =>
-      _kind != null || !_scope.isAll || _status != MemoryStatus.active;
+  bool get _filtersActive => _onlyPinned || !_scope.isAll || _onlyDeleted;
 
-  /// 当前条件的一句话：类别、状态与适用范围按固定次序拼起来。
+  /// 当前条件的一句话：置顶、状态与适用范围按固定次序拼起来。
   String get _filterSummary => [
-    if (_kind != null) '类别：${_kind!.label}',
-    if (_status != MemoryStatus.active) '状态：${_status.label}',
+    if (_onlyPinned) '仅置顶常驻',
+    if (_onlyDeleted) '仅已删除',
     if (!_scope.isAll) '范围：${_scopeOptions[_scope] ?? '全部范围'}',
   ].join(' · ');
 
@@ -190,14 +181,14 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       MemoryScopeFilter.scoped(entry.key): entry.value,
   };
 
-  /// 打开标题栏的筛选面板：类别、状态与适用范围三组，选中一项就生效。
+  /// 打开标题栏的筛选面板：置顶、状态与适用范围三组，选中一项就生效。
   Future<void> _openFilterSheet() async {
     // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
     _searchFocus.unfocus();
     await showMemoryFilterSheet(
       context,
-      kind: _kind,
-      status: _status,
+      onlyPinned: _onlyPinned,
+      onlyDeleted: _onlyDeleted,
       scope: _scope,
       scopeOptions: _scopeOptions,
       onSelected: _selectFilter,
@@ -206,14 +197,14 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
 
   /// 面板选中一项之后落到页面上，再按新条件重取第一页。
   void _selectFilter(MemoryFilterChoice choice) {
-    if (_kind == choice.kind &&
-        _status == choice.status &&
+    if (_onlyPinned == choice.onlyPinned &&
+        _onlyDeleted == choice.onlyDeleted &&
         _scope == choice.scope) {
       return;
     }
     setState(() {
-      _kind = choice.kind;
-      _status = choice.status;
+      _onlyPinned = choice.onlyPinned;
+      _onlyDeleted = choice.onlyDeleted;
       _scope = choice.scope;
     });
     unawaited(_search());
@@ -254,35 +245,6 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   }
 
   Widget _resultsArea(ZhixinTheme theme) {
-    if (_status == MemoryStatus.deleted) {
-      return SingleChildScrollView(
-        padding: theme.space.pageInsets(top: theme.space.xs),
-        child: EmptyCard(
-          icon: FLucideIcons.trash2,
-          title: '已删除的记忆不在这里重新列出',
-          description: '需要追溯删除前的改动时，打开数据版本查看提交历史、字段变化与恢复入口。',
-          action: Wrap(
-            spacing: theme.space.sm,
-            runSpacing: theme.space.sm,
-            alignment: WrapAlignment.center,
-            children: [
-              forui.FButton(
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => openDataVersion(context),
-                child: const Text('打开数据版本'),
-              ),
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _resetFilters,
-                child: const Text('改回有效与已过期'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     final query = _queryCondition;
     final page = _matches.page;
     return SearchResultsView<Memory>(

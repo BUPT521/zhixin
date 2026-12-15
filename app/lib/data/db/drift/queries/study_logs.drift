@@ -1,0 +1,45 @@
+-- 学习投入时长三轨统计查询（Schema 37、01 §3.2）。
+
+import '../tables.dart';
+
+studyLogById:
+SELECT * FROM study_log WHERE id = :id AND deleted_at IS NULL LIMIT 1;
+
+studyLogsInRange(
+  REQUIRED :fromUtcIso AS TEXT OR NULL,
+  REQUIRED :toUtcIso AS TEXT OR NULL,
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :mode AS TEXT OR NULL
+):
+SELECT * FROM study_log
+WHERE deleted_at IS NULL
+  AND (:fromUtcIso IS NULL OR ended_at > :fromUtcIso)
+  AND (:toUtcIso IS NULL OR started_at < :toUtcIso)
+  AND (:goalId IS NULL OR goal_id = :goalId)
+  AND (:mode IS NULL OR mode = :mode)
+ORDER BY started_at DESC, id DESC;
+
+insertStudyLog:
+INSERT INTO study_log
+  (id, goal_id, material_id, conversation_id, question_id, mode,
+   started_at, ended_at, duration_seconds, note, created_at, updated_at, deleted_at)
+VALUES
+  (:id, :goalId, :materialId, :conversationId, :questionId, :mode,
+   :startedAt, :endedAt, :durationSeconds, :note, :stamp, :stamp, NULL);
+
+extendActiveStudyLog:
+UPDATE study_log SET
+  ended_at = :endedAt,
+  duration_seconds = :durationSeconds,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL AND mode = 'active';
+
+softDeleteStudyLog:
+UPDATE study_log SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+restoreStudyLog:
+UPDATE study_log SET deleted_at = NULL,
+  updated_at = :stamp
+WHERE id = :id;

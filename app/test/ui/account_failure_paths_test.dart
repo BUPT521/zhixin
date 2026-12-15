@@ -11,7 +11,6 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_page.dart';
 
 import '../support/fake_server.dart';
-import '../support/sync_rig.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
@@ -73,7 +72,7 @@ void main() {
       final account = scope!.accountServices.account;
       await account.register(
         identifier: email,
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
       final snapshot = await account.snapshot();
@@ -138,7 +137,7 @@ void main() {
       );
       await other.register(
         identifier: email,
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
       other.dispose();
@@ -174,7 +173,7 @@ void main() {
       );
       await other.register(
         identifier: email,
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       );
       other.dispose();
@@ -218,7 +217,7 @@ void main() {
     await tester.runAsync(
       () => scope!.accountServices.account.register(
         identifier: email,
-        password: syncTestPassword,
+        password: 'password123',
         code: '123456',
       ),
     );

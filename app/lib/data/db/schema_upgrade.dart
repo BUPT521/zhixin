@@ -8,23 +8,22 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
-import '../../domain/models/revision_models.dart';
 import '../../domain/rules/attachments.dart';
 import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
-import '../revisions/asset_store.dart';
-import '../revisions/revision_engine.dart';
+import '../../domain/rules/uuid_v5.dart';
+import '../asset_store.dart';
 import 'app_database.dart' show zhixinDbSideFiles;
 import 'drift/app_database.dart';
 import 'drift/drift_raw.dart';
+import 'drift/tables.dart' show syncedTableNames;
 import 'raw_executor.dart';
 import 'sql.dart';
 
-/// 从这一版起的本地库提供结构与数据转换升级；更早的开发库显式退回重建。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 37。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
-/// 旧库版本号高于当前客户端支持的 schema，拒绝降级打开。
 class ClientSchemaDowngradeUnsupported implements Exception {
   const ClientSchemaDowngradeUnsupported({
     required this.databaseVersion,
@@ -39,7 +38,6 @@ class ClientSchemaDowngradeUnsupported implements Exception {
       '数据库是 schema v$databaseVersion，当前应用只支持到 v$supportedVersion，无法降级打开。';
 }
 
-/// 支持升级的旧库在转换或校验阶段失败；原数据库文件未被替换。
 class ClientSchemaUpgradeFailed implements Exception {
   const ClientSchemaUpgradeFailed(this.message, [this.cause]);
 
@@ -50,13 +48,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并升级可转换的旧版本库（ADR-0102）。
-///
-/// 在后台短任务 isolate 中检查 `user_version`：已经是当前版本或全新空库时立刻
-/// 返回；早于 v33 的旧开发库不做无损迁移，退回 Drift 的显式兜底重建；v33 与
-/// v34 抽取业务表、设置、`asset_chunk` 附件与同步位点，经纯函数变换写入全新
-/// 的增量回收临时库，完整校验通过后再原子替换原文件。任何步骤失败都不会删改
-/// 原库。
+/// 打开本地库前检查并从 v33–v36 无损转换升级至 schema 37（01 §7.3）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -111,20 +103,17 @@ Future<void> _upgradeDatabase({
     );
   }
   if (fromVersion < zhixinMinUpgradableSchemaVersion) {
-    // v33 之前的历史开发表结构（例如旧的 profile/question/study_step）缺乏可
-    // 无损转换路径，留给 Drift `onUpgrade -> _rebuild` 显式重建。
     return;
   }
 
   await _deleteSideTempFiles(path);
   final snapshot = await _readLegacySnapshot(path, fromVersion, assetsDir);
-  final transformed = _transformProjection(
+  final v37Data = _transformLegacyToV37(
     fromVersion: fromVersion,
-    targetVersion: zhixinSchemaVersion,
-    source: snapshot.projection,
-    assessments: snapshot.assessments,
+    snapshot: snapshot,
+    now: now,
   );
-  final requiredHashes = AssetStore.hashesInProjection(transformed);
+  final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
   for (final hash in requiredHashes) {
     if (!snapshot.assetLengths.containsKey(hash)) {
       throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
@@ -138,6 +127,7 @@ Future<void> _upgradeDatabase({
     if (await f.exists()) await f.delete();
   }
 
+  final assets = AssetStore(assetsDir: assetsDir, clock: () => now);
   try {
     final app = AppDatabase(
       NativeDatabase(tempFile, setup: configureZhixinSqliteDatabase),
@@ -145,26 +135,19 @@ Future<void> _upgradeDatabase({
     final tempRaw = DriftRawDatabase(app);
     try {
       await tempRaw.rawQuery('PRAGMA user_version');
-      final engine = RevisionEngine(
-        clock: () => now,
-        assets: AssetStore(assetsDir: assetsDir, clock: () => now),
-      );
-      await installRevisionSchema(tempRaw, engine);
       await tempRaw.transaction((txn) async {
-        await _populateUpgradedDatabase(
+        await _populateUpgradedDatabaseV37(
           txn,
-          engine: engine,
           snapshot: snapshot,
-          transformed: transformed,
-          fromVersion: fromVersion,
+          v37Data: v37Data,
           now: now,
         );
       });
 
-      await _verifyUpgradedDatabase(
+      await _verifyUpgradedDatabaseV37(
         tempRaw,
-        engine: engine,
-        expectedProjection: transformed,
+        assets: assets,
+        expectedRows: v37Data.syncedRows,
         requiredAssets: requiredHashes,
       );
       await tempRaw.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -180,9 +163,6 @@ Future<void> _upgradeDatabase({
       if (await tmpSide.exists()) await tmpSide.delete();
     }
     await tempFile.rename(path);
-    // 升级之后旧结构的提交历史、命名版本与恢复点都不再保留（ADR-0102 决定第 3
-    // 条）。恢复点是旧 schema 的版本库备份，新版本只接受当前 schema，留在盘上只会
-    // 让数据版本页列出无法恢复的条目并占用空间，因此在换库成功之后一并清掉。
     await _deleteLegacyRestorePoints(path);
   } catch (error) {
     for (final suffix in const ['', ...zhixinDbSideFiles]) {
@@ -190,9 +170,7 @@ Future<void> _upgradeDatabase({
       if (await f.exists()) {
         try {
           await f.delete();
-        } catch (_) {
-          // 清理临时库失败不影响保留原库与向上报错。
-        }
+        } catch (_) {}
       }
     }
     if (error is ClientSchemaUpgradeFailed ||
@@ -205,33 +183,33 @@ Future<void> _upgradeDatabase({
 
 class _LegacySnapshot {
   const _LegacySnapshot({
-    required this.projection,
+    required this.legacyTables,
     required this.assessments,
     required this.metaRows,
     required this.assetLengths,
     required this.localMemoryUses,
-    required this.cursors,
-    required this.oldHead,
-    required this.oldGeneration,
-    required this.unpushedCommits,
   });
 
-  final Projection projection;
-
-  /// 旧库的判断行；v36 把它们折进尝试，判断表本身不再进入投影。
+  final Map<String, Map<String, Map<String, Object?>>> legacyTables;
   final List<Map<String, Object?>> assessments;
   final List<Map<String, Object?>> metaRows;
-
-  /// 旧库 `asset_object` 里的附件：哈希到字节数。字节在读取时就写进了 `assets/`
-  /// 目录，不在这里整份驻留，几十万行、几百 MB 图片的库升级时内存只按单个附件
-  /// 计算。
   final Map<String, int> assetLengths;
   final List<Map<String, Object?>> localMemoryUses;
-  final Map<String, Map<String, Object?>> cursors;
-  final int oldHead;
-  final int oldGeneration;
-  final int unpushedCommits;
 }
+
+const List<String> _legacyBusinessTables = [
+  'learning_goal',
+  'material',
+  'material_page',
+  'conversation',
+  'study_plan',
+  'plan_item',
+  'study_session',
+  'attempt',
+  'message',
+  'memory',
+  'memory_usage',
+];
 
 Future<_LegacySnapshot> _readLegacySnapshot(
   String path,
@@ -258,18 +236,13 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'assessment')
         : const <Map<String, Object?>>[];
 
-    final projection = <String, Map<String, TypedRow>>{};
-    for (final table in versionedTableNames) {
+    final legacyTables = <String, Map<String, Map<String, Object?>>>{};
+    for (final table in _legacyBusinessTables) {
       if (!tables.contains(table)) {
         throw ClientSchemaUpgradeFailed('旧数据库缺少业务表 $table');
       }
-      final pk = versionedPrimaryKeys[table]!;
       final rows = await selectRows(oldRaw, table);
-      final tableMap = <String, TypedRow>{};
-      for (final row in rows) {
-        tableMap['${row[pk]}'] = typedRow(row);
-      }
-      projection[table] = tableMap;
+      legacyTables[table] = {for (final row in rows) '${row['id']}': row};
     }
 
     final metaRows = tables.contains('app_meta')
@@ -280,49 +253,6 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'local_memory_use')
         : const <Map<String, Object?>>[];
 
-    final cursors = <String, Map<String, Object?>>{};
-    if (tables.contains('revision_cursor')) {
-      for (final row in await selectRows(oldRaw, 'revision_cursor')) {
-        cursors[row['name']! as String] = row;
-      }
-    }
-
-    var oldHead = 0;
-    var oldGeneration = 0;
-    if (tables.contains('revision_state')) {
-      final state = await selectRows(oldRaw, 'revision_state', limit: 1);
-      if (state.isNotEmpty) {
-        oldHead = state.first['head_commit_id'] as int? ?? 0;
-      }
-    }
-    if (tables.contains('revision_commit')) {
-      final headRow = await selectRows(
-        oldRaw,
-        'revision_commit',
-        columns: ['generation'],
-        where: 'id = ?',
-        whereArgs: [oldHead],
-        limit: 1,
-      );
-      if (headRow.isNotEmpty) {
-        oldGeneration = headRow.first['generation'] as int? ?? 0;
-      }
-    }
-
-    var unpushedCommits = 0;
-    final pushed = cursors[RevisionCursor.syncPushed];
-    if (pushed != null && tables.contains('revision_commit')) {
-      final pos = pushed['position'] as int? ?? 0;
-      final cnt = await oldRaw.rawQuery(
-        'SELECT COUNT(*) AS count FROM revision_commit WHERE id > ?',
-        [pos],
-      );
-      unpushedCommits = cnt.isEmpty ? 0 : (cnt.first['count'] as int? ?? 0);
-    }
-
-    // 附件逐个组装、逐个写进内容寻址目录，快照里只留哈希与字节数：旧版把整份
-    // `asset_chunk` 读进一个 Map，图片多的时候升级会把进程内存顶满（ADR-0102
-    // 的代价一节要求这种规模的库也能在后台完成升级）。
     final assetLengths = <String, int>{};
     if (tables.contains('asset_object')) {
       final objectRows = await selectRows(oldRaw, 'asset_object');
@@ -370,78 +300,73 @@ Future<_LegacySnapshot> _readLegacySnapshot(
     }
 
     return _LegacySnapshot(
-      projection: projection,
+      legacyTables: legacyTables,
       assessments: assessmentRows,
       metaRows: metaRows,
       assetLengths: assetLengths,
       localMemoryUses: localMemoryUses,
-      cursors: cursors,
-      oldHead: oldHead,
-      oldGeneration: oldGeneration,
-      unpushedCommits: unpushedCommits,
     );
   } finally {
     oldSqlite.close();
   }
 }
 
-/// 纯数据投影升级链：按版本号逐级显式转换 12 张业务表。
-Projection _transformProjection({
-  required int fromVersion,
-  required int targetVersion,
-  required Projection source,
-  required List<Map<String, Object?>> assessments,
-}) {
-  var current = source;
-  for (var next = fromVersion + 1; next <= targetVersion; next++) {
-    current = switch (next) {
-      // 33 -> 34 只调整服务端嵌入缓存，客户端业务表不变。
-      // 34 -> 35 只把附件正文从 asset_chunk 移出 SQLite，客户端业务表不变。
-      34 || 35 => current,
-      36 => _upgradeV36(current, assessments),
-      _ => throw ClientSchemaUpgradeFailed('缺少从 v${next - 1} 到 v$next 的数据转换规则'),
-    };
-  }
-  return current;
+class _V37UpgradeBundle {
+  const _V37UpgradeBundle({
+    required this.syncedRows,
+    required this.memoryUsages,
+  });
+
+  final Map<String, List<Map<String, Object?>>> syncedRows;
+  final List<Map<String, Object?>> memoryUsages;
 }
 
-/// 35 -> 36：把作答帮助展开成消息，判断折进尝试，题目指针移出记录。
-///
-/// 旧库的 `help_json` 每一条落成一行消息，编号由尝试与序号哈希得到，两台设备
-/// 迁移同一条帮助得到同一个标识；模型判断与用户依据各取最新一条写进尝试；
-/// 记录的题目指针回填到它的每次尝试，找不到时取这条记录里早于尝试的最后一条
-/// 用户消息。记录上的入口类型不再落库，标题保留系统标签。
-Projection _upgradeV36(
-  Projection source,
+_V37UpgradeBundle _transformLegacyToV37({
+  required int fromVersion,
+  required _LegacySnapshot snapshot,
+  required DateTime now,
+}) {
+  var tables = snapshot.legacyTables;
+  if (fromVersion < 36) {
+    tables = _upgradeLegacyToV36Shape(tables, snapshot.assessments);
+  }
+  return _projectV36ToV37(
+    tables,
+    localMemoryUses: snapshot.localMemoryUses,
+    now: now,
+  );
+}
+
+Map<String, Map<String, Map<String, Object?>>> _upgradeLegacyToV36Shape(
+  Map<String, Map<String, Map<String, Object?>>> source,
   List<Map<String, Object?>> assessments,
 ) {
-  final conversations = source['conversation'] ?? const <String, TypedRow>{};
-  final attempts = source['attempt'] ?? const <String, TypedRow>{};
-  final oldMessages = source['message'] ?? const <String, TypedRow>{};
+  final conversations = source['conversation'] ?? const {};
+  final attempts = source['attempt'] ?? const {};
+  final oldMessages = source['message'] ?? const {};
 
   final messageConversation = <String, String>{};
   final userMessages = <String, List<String>>{};
   for (final entry in oldMessages.entries) {
-    final row = entry.value;
-    final conversationId = row['conversation_id']?.value;
-    if (conversationId is! String) continue;
-    messageConversation[entry.key] = conversationId;
-    if (row['role']?.value == 'user') {
-      (userMessages[conversationId] ??= <String>[]).add(entry.key);
+    final cid = entry.value['conversation_id'];
+    if (cid is! String) continue;
+    messageConversation[entry.key] = cid;
+    if (entry.value['role'] == 'user') {
+      (userMessages[cid] ??= []).add(entry.key);
     }
   }
   for (final list in userMessages.values) {
     list.sort();
   }
 
-  String? questionFor(String attemptId, String conversationId) {
-    final fixed = conversations[conversationId]?['question_message_id']?.value;
+  String? questionFor(String attemptId, String cid) {
+    final fixed = conversations[cid]?['question_message_id'];
     if (fixed is String &&
         fixed.isNotEmpty &&
-        messageConversation[fixed] == conversationId) {
+        messageConversation[fixed] == cid) {
       return fixed;
     }
-    final candidates = userMessages[conversationId] ?? const <String>[];
+    final candidates = userMessages[cid] ?? const [];
     String? earlier;
     for (final id in candidates) {
       if (id.compareTo(attemptId) < 0) earlier = id;
@@ -453,86 +378,649 @@ Projection _upgradeV36(
   final modelByAttempt = <String, Map<String, Object?>>{};
   final userByAttempt = <String, Map<String, Object?>>{};
   for (final assessment in assessments) {
-    final attemptId = assessment['attempt_id'];
-    if (attemptId is! String) continue;
+    final aid = assessment['attempt_id'];
+    if (aid is! String) continue;
     final target = switch (assessment['kind']) {
       'model' => modelByAttempt,
       'user' => userByAttempt,
       _ => null,
     };
     if (target == null) continue;
-    final current = target[attemptId];
-    if (current == null ||
-        '${assessment['id']}'.compareTo('${current['id']}') > 0) {
-      target[attemptId] = assessment;
+    final cur = target[aid];
+    if (cur == null || '${assessment['id']}'.compareTo('${cur['id']}') > 0) {
+      target[aid] = assessment;
     }
   }
 
-  final newMessages = <String, TypedRow>{
+  final newMessages = <String, Map<String, Object?>>{
     for (final entry in oldMessages.entries)
-      entry.key: {...entry.value, 'attempt_id': RevisionValue.of(null)},
+      entry.key: {...entry.value, 'attempt_id': null},
   };
-  final newAttempts = <String, TypedRow>{};
+  final newAttempts = <String, Map<String, Object?>>{};
   var helpSeq = 0;
 
   for (final entry in attempts.entries) {
-    final attemptId = entry.key;
+    final aid = entry.key;
     final old = entry.value;
-    final conversationId = old['conversation_id']?.value as String? ?? '';
-    final model = modelByAttempt[attemptId];
-    final user = userByAttempt[attemptId];
-    final fallbackTime =
-        old['updated_at']?.value ?? old['created_at']?.value ?? '';
-    final helps = _decodeHelpEntries(old['help_json']?.value);
+    final cid = old['conversation_id'] as String? ?? '';
+    final model = modelByAttempt[aid];
+    final user = userByAttempt[aid];
+    final fallbackTime = old['updated_at'] ?? old['created_at'] ?? '';
+    final helps = _decodeHelpEntries(old['help_json']);
 
-    newAttempts[attemptId] = {
-      for (final field in old.entries)
-        if (field.key != 'help_json') field.key: field.value,
-      'question_message_id': RevisionValue.of(
-        questionFor(attemptId, conversationId),
-      ),
-      'source_message_id': RevisionValue.of(null),
-      'model_result': RevisionValue.of(model?['result']),
-      'model_basis': RevisionValue.of(model?['basis']),
-      'model_at': RevisionValue.of(
-        model?['updated_at'] ?? model?['created_at'],
-      ),
-      'user_basis': RevisionValue.of(user?['result']),
+    newAttempts[aid] = {
+      for (final f in old.entries)
+        if (f.key != 'help_json') f.key: f.value,
+      'question_message_id': questionFor(aid, cid),
+      'source_message_id': null,
+      'model_result': model?['result'],
+      'model_basis': model?['basis'],
+      'model_at': model?['updated_at'] ?? model?['created_at'],
+      'user_basis': user?['result'],
     };
 
     for (final help in helps) {
       final content = help['content'];
       if (content is! String || content.trim().isEmpty) continue;
-      final id = _v36HelpMessageId(attemptId, helpSeq++);
+      final id = _v36HelpMessageId(aid, helpSeq++);
       final at = help['at'];
-      newMessages[id] = typedRow({
+      newMessages[id] = {
         'id': id,
-        'conversation_id': conversationId,
+        'conversation_id': cid,
         'role': 'assistant',
         'content': content,
-        'attempt_id': attemptId,
+        'attempt_id': aid,
         'image_hashes_json': null,
         'structured_json': _v36HelpPayload(help),
         'created_at': at is String && at.isNotEmpty ? at : fallbackTime,
-      });
+      };
     }
   }
 
-  return {
-    for (final entry in source.entries)
-      if (!const {'conversation', 'attempt', 'message'}.contains(entry.key))
-        entry.key: entry.value,
-    'conversation': {
-      for (final entry in conversations.entries)
-        entry.key: {
-          for (final field in entry.value.entries)
-            if (field.key != 'question_message_id' && field.key != 'entry_kind')
-              field.key: field.value,
-        },
-    },
-    'attempt': newAttempts,
-    'message': newMessages,
+  return {...source, 'attempt': newAttempts, 'message': newMessages};
+}
+
+_V37UpgradeBundle _projectV36ToV37(
+  Map<String, Map<String, Map<String, Object?>>> v36, {
+  required List<Map<String, Object?>> localMemoryUses,
+  required DateTime now,
+}) {
+  final nowIso = formatDateTime(now);
+  final out = <String, List<Map<String, Object?>>>{
+    for (final name in syncedTableNames) name: [],
   };
+
+  // 1. learning_goal
+  final validGoalIds = <String>{};
+  for (final r in (v36['learning_goal'] ?? const {}).values) {
+    final id = r['id'] as String;
+    validGoalIds.add(id);
+    out['learning_goal']!.add({
+      'id': id,
+      'title': r['title'] ?? '',
+      'description': r['scope_text'] ?? '',
+      'status': _allowIn(r['status'], const {
+        'active',
+        'paused',
+        'done',
+      }, fallback: 'active'),
+      'target_date': r['due_date'],
+      'created_at': _utcIso(r['created_at'], nowIso),
+      'updated_at': _utcIso(r['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  // 2. material & material_page
+  final pagesByMaterial = <String, List<Map<String, Object?>>>{};
+  for (final pRow in (v36['material_page'] ?? const {}).values) {
+    final mid = pRow['material_id'] as String?;
+    if (mid == null) continue;
+    (pagesByMaterial[mid] ??= []).add(pRow);
+  }
+  final validMaterialIds = <String>{};
+  for (final r in (v36['material'] ?? const {}).values) {
+    final id = r['id'] as String;
+    validMaterialIds.add(id);
+    final gid = r['goal_id'] as String?;
+    final fileName = r['source_file_name'] as String?;
+    final pages = pagesByMaterial[id] ?? const [];
+    out['material']!.add({
+      'id': id,
+      'goal_id': gid != null && validGoalIds.contains(gid) ? gid : null,
+      'title': r['title'] ?? '',
+      'source_kind': _mapMaterialSourceKind(r['kind'] as String?, fileName),
+      'source_file_name': fileName,
+      'source_file_hash': r['source_file_hash'],
+      'last_read_page': 1,
+      'total_pages': pages.length,
+      'outline_json': null,
+      'parse_status': 'ready',
+      'created_at': _utcIso(r['created_at'], nowIso),
+      'updated_at': _utcIso(r['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+  for (final r in (v36['material_page'] ?? const {}).values) {
+    final mid = r['material_id'] as String?;
+    if (mid == null || !validMaterialIds.contains(mid)) continue;
+    out['material_page']!.add({
+      'id': r['id'],
+      'material_id': mid,
+      'page_no': r['page_no'],
+      'label': r['label'] ?? '',
+      'content': r['content'] ?? '',
+      'image_hash': null,
+      'created_at': _utcIso(r['created_at'], nowIso),
+      'updated_at': _utcIso(r['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  // 3. conversation
+  final convMap = v36['conversation'] ?? const {};
+  final validConvIds = <String>{};
+  for (final r in convMap.values) {
+    final id = r['id'] as String;
+    validConvIds.add(id);
+    final gid = r['goal_id'] as String?;
+    final mid = r['material_id'] as String?;
+    final ended = r['ended_at'];
+    out['conversation']!.add({
+      'id': id,
+      'goal_id': gid != null && validGoalIds.contains(gid) ? gid : null,
+      'material_id': mid != null && validMaterialIds.contains(mid) ? mid : null,
+      'title': r['title'] ?? '',
+      'ended_at': ended == null ? null : _utcIso(ended, nowIso),
+      'created_at': _utcIso(r['created_at'], nowIso),
+      'updated_at': _utcIso(r['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  // 4. question & attempt
+  final oldMsgMap = v36['message'] ?? const {};
+  final attemptsByConvQuestion = <String, List<Map<String, Object?>>>{};
+  for (final a in (v36['attempt'] ?? const {}).values) {
+    final cid = a['conversation_id'] as String?;
+    if (cid == null || !validConvIds.contains(cid)) continue;
+    final qMsgId = (a['question_message_id'] as String?) ?? '';
+    final groupKey = '$cid|$qMsgId';
+    (attemptsByConvQuestion[groupKey] ??= []).add(a);
+  }
+
+  final attemptQuestionId = <String, String>{};
+  final validQuestionIds = <String>{};
+  final validAttemptIds = <String>{};
+
+  for (final entry in attemptsByConvQuestion.entries) {
+    final groupAttempts = [...entry.value]
+      ..sort((a, b) => '${a['id']}'.compareTo('${b['id']}'));
+    final first = groupAttempts.first;
+    final cid = first['conversation_id'] as String;
+    final conv = convMap[cid]!;
+    final qMsgId = (first['question_message_id'] as String?) ?? '';
+    final qMsg = qMsgId.isNotEmpty ? oldMsgMap[qMsgId] : null;
+    final qId = uuidV5('v37_question:$cid:$qMsgId');
+    validQuestionIds.add(qId);
+
+    var latestSolution = '';
+    var reviewCount = 0;
+    String? lastAttempted;
+    bool? latestCorrect;
+    for (final a in groupAttempts) {
+      attemptQuestionId[a['id'] as String] = qId;
+      final sol = (a['solution'] as String?)?.trim() ?? '';
+      if (sol.isNotEmpty) latestSolution = sol;
+      final sub = a['submitted_at'];
+      if (sub != null) {
+        reviewCount++;
+        lastAttempted = _utcIso(sub, nowIso);
+        if (a['is_correct'] is int) {
+          latestCorrect = (a['is_correct'] as int) == 1;
+        }
+      }
+    }
+
+    final mastery = latestCorrect == null
+        ? 'unmastered'
+        : latestCorrect
+        ? 'basic'
+        : 'unmastered';
+    final intervalDays = latestCorrect == false
+        ? 1
+        : (latestCorrect == true ? 3 : 0);
+    final nextReview = latestCorrect == null
+        ? null
+        : formatDateTime(now.toUtc().add(Duration(days: intervalDays)));
+
+    final gid = conv['goal_id'] as String?;
+    final mid = conv['material_id'] as String?;
+    final rawPageNo = conv['page_no'] as int?;
+    out['question']!.add({
+      'id': qId,
+      'goal_id': gid != null && validGoalIds.contains(gid) ? gid : null,
+      'conversation_id': cid,
+      'origin_message_id': qMsgId.isEmpty ? null : qMsgId,
+      'material_id': mid != null && validMaterialIds.contains(mid) ? mid : null,
+      'page_no': rawPageNo != null && rawPageNo >= 1 ? rawPageNo : null,
+      'stem':
+          (qMsg?['content'] as String?) ??
+          (conv['source_ref'] as String? ?? ''),
+      'image_hashes_json': _normalizedHashesJson(qMsg?['image_hashes_json']),
+      'reference_solution': latestSolution,
+      'mastery': mastery,
+      'hint_level': 0,
+      'interval_days': intervalDays,
+      'review_count': reviewCount,
+      'next_review_at': nextReview,
+      'last_attempted_at': lastAttempted,
+      'created_at': _utcIso(qMsg?['created_at'] ?? conv['created_at'], nowIso),
+      'updated_at': _utcIso(conv['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  for (final a in (v36['attempt'] ?? const {}).values) {
+    final id = a['id'] as String;
+    final qId = attemptQuestionId[id];
+    if (qId == null) continue;
+    validAttemptIds.add(id);
+  }
+  for (final a in (v36['attempt'] ?? const {}).values) {
+    final id = a['id'] as String;
+    final qId = attemptQuestionId[id];
+    if (qId == null) continue;
+    final submitted = a['submitted_at'];
+    final userAnswer = (a['user_answer'] as String?) ?? '';
+    final redo = a['redo_of_attempt_id'] as String?;
+    out['attempt']!.add({
+      'id': id,
+      'question_id': qId,
+      'source_message_id': a['source_message_id'],
+      'answer_text': submitted != null ? userAnswer : '',
+      'draft_text': submitted == null ? userAnswer : '',
+      'solution_note': (a['solution'] as String?) ?? '',
+      'is_correct': a['is_correct'],
+      'max_hint_level': 0,
+      'feedback': (a['feedback'] as String?) ?? '',
+      'model_result': _mapLegacyModelResult(a['model_result'] as String?),
+      'model_basis': a['model_basis'],
+      'user_basis': a['user_basis'],
+      'redo_of_attempt_id': redo != null && validAttemptIds.contains(redo)
+          ? redo
+          : null,
+      'submitted_at': submitted == null ? null : _utcIso(submitted, nowIso),
+      'created_at': _utcIso(a['created_at'], nowIso),
+      'updated_at': _utcIso(a['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  // 5. message
+  for (final m in oldMsgMap.values) {
+    final cid = m['conversation_id'] as String?;
+    if (cid == null || !validConvIds.contains(cid)) continue;
+    final aid = m['attempt_id'] as String?;
+    final qId = aid != null ? attemptQuestionId[aid] : null;
+    final role = m['role'] == 'user' ? 'user' : 'assistant';
+    final helpKind = _extractHelpKind(m['structured_json']);
+    final created = _utcIso(m['created_at'], nowIso);
+    out['message']!.add({
+      'id': m['id'],
+      'conversation_id': cid,
+      'question_id': qId != null && validQuestionIds.contains(qId) ? qId : null,
+      'attempt_id': aid != null && validAttemptIds.contains(aid) ? aid : null,
+      'role': role,
+      'help_kind': helpKind,
+      'content': (m['content'] as String?) ?? '',
+      'image_hashes_json': _normalizedHashesJson(m['image_hashes_json']),
+      'structured_json': m['structured_json'],
+      'created_at': created,
+      'updated_at': _utcIso(m['updated_at'] ?? m['created_at'], created),
+      'deleted_at': null,
+    });
+  }
+
+  // 6. plan_item (resolving study_plan.material_id if present)
+  final studyPlans = v36['study_plan'] ?? const {};
+  for (final r in (v36['plan_item'] ?? const {}).values) {
+    final gid = r['goal_id'] as String?;
+    final cid = r['conversation_id'] as String?;
+    final spId = r['study_plan_id'] as String?;
+    final mid = spId != null
+        ? (studyPlans[spId]?['material_id'] as String?)
+        : null;
+    final pageFrom = r['page_from'] as int?;
+    final est = r['est_minutes'] as int?;
+    final due = r['due_at'];
+    final completed = r['completed_at'];
+    out['plan_item']!.add({
+      'id': r['id'],
+      'goal_id': gid != null && validGoalIds.contains(gid) ? gid : null,
+      'conversation_id': cid != null && validConvIds.contains(cid) ? cid : null,
+      'question_id': null,
+      'material_id': mid != null && validMaterialIds.contains(mid) ? mid : null,
+      'page_no': pageFrom != null && pageFrom >= 1 ? pageFrom : null,
+      'title': r['title'] ?? '',
+      'note': r['note'] ?? '',
+      'status': _allowIn(r['status'], const {
+        'todo',
+        'doing',
+        'done',
+        'deferred',
+      }, fallback: 'todo'),
+      'priority': r['priority'] ?? 0,
+      'estimated_minutes': est != null && est >= 5 && est <= 240 ? est : null,
+      'due_at': due == null ? null : _utcIso(due, nowIso),
+      'completed_at': completed == null ? null : _utcIso(completed, nowIso),
+      'created_at': _utcIso(r['created_at'], nowIso),
+      'updated_at': _utcIso(r['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  // 7. study_session -> study_log (only closed sessions with duration > 0s)
+  for (final s in (v36['study_session'] ?? const {}).values) {
+    final sAtRaw = s['started_at'] as String?;
+    final eAtRaw = s['ended_at'] as String?;
+    if (sAtRaw == null || eAtRaw == null) continue;
+    final sAt = DateTime.tryParse(sAtRaw)?.toUtc();
+    final eAt = DateTime.tryParse(eAtRaw)?.toUtc();
+    if (sAt == null || eAt == null) continue;
+    final secs = eAt.difference(sAt).inSeconds;
+    if (secs <= 0) continue;
+    final gid = s['goal_id'] as String?;
+    final cid = s['conversation_id'] as String?;
+    out['study_log']!.add({
+      'id': s['id'],
+      'goal_id': gid != null && validGoalIds.contains(gid) ? gid : null,
+      'material_id': null,
+      'conversation_id': cid != null && validConvIds.contains(cid) ? cid : null,
+      'question_id': null,
+      'mode': 'focus',
+      'started_at': formatDateTime(sAt),
+      'ended_at': formatDateTime(eAt),
+      'duration_seconds': secs,
+      'note': (s['summary'] as String?) ?? '',
+      'created_at': _utcIso(s['created_at'], nowIso),
+      'updated_at': _utcIso(s['updated_at'], nowIso),
+      'deleted_at': null,
+    });
+  }
+
+  // 8. memory & memory_usage (merge across devices + local_memory_use into single row per memory)
+  final validMemoryIds = <String>{};
+  for (final r in (v36['memory'] ?? const {}).values) {
+    final id = r['id'] as String;
+    validMemoryIds.add(id);
+    final scope = r['scope'] as String?;
+    String? gid;
+    String? mid;
+    if (scope != null && scope.startsWith('goal:')) {
+      final candidate = scope.substring(5);
+      if (validGoalIds.contains(candidate)) gid = candidate;
+    } else if (scope != null && scope.startsWith('material:')) {
+      final candidate = scope.substring(9);
+      if (validMaterialIds.contains(candidate)) mid = candidate;
+    }
+    final until = r['valid_until'];
+    final kind = r['kind'] as String?;
+    final pinned =
+        scope == null &&
+            until == null &&
+            (kind == 'semantic' || kind == 'procedural')
+        ? 1
+        : 0;
+    final updated = _utcIso(r['updated_at'], nowIso);
+    final isDeleted = r['status'] == 'deleted';
+    out['memory']!.add({
+      'id': id,
+      'goal_id': gid,
+      'material_id': mid,
+      'content': r['content'] ?? '',
+      'is_pinned': pinned,
+      'valid_until': until == null ? null : _utcIso(until, nowIso),
+      'source_kind': switch (r['source_kind']) {
+        'user' => 'user',
+        'message' => 'conversation',
+        'attempt' => 'attempt',
+        'session' => 'manual',
+        _ => 'user',
+      },
+      'source_id': r['source_id'],
+      'created_at': _utcIso(r['created_at'], nowIso),
+      'updated_at': updated,
+      'deleted_at': isDeleted ? updated : null,
+    });
+  }
+
+  final usageAgg = <String, ({int recall, int search, String? lastUsed})>{};
+  for (final u in (v36['memory_usage'] ?? const {}).values) {
+    final memId = u['memory_id'] as String?;
+    if (memId == null || !validMemoryIds.contains(memId)) continue;
+    final cur = usageAgg[memId] ?? (recall: 0, search: 0, lastUsed: null);
+    final rCount = (u['recall_count'] as int? ?? 0) + cur.recall;
+    final sCount = (u['search_count'] as int? ?? 0) + cur.search;
+    final latest = _maxIso(
+      cur.lastUsed,
+      _maxIso(
+        _optUtcIso(u['last_recalled_at']),
+        _optUtcIso(u['last_searched_at']),
+      ),
+    );
+    usageAgg[memId] = (recall: rCount, search: sCount, lastUsed: latest);
+  }
+  for (final l in localMemoryUses) {
+    final memId = l['memory_id'] as String?;
+    if (memId == null || !validMemoryIds.contains(memId)) continue;
+    final cur = usageAgg[memId] ?? (recall: 0, search: 0, lastUsed: null);
+    final isSearch = l['kind'] == 'search';
+    final used = _optUtcIso(l['used_at']);
+    usageAgg[memId] = (
+      recall: cur.recall + (isSearch ? 0 : 1),
+      search: cur.search + (isSearch ? 1 : 0),
+      lastUsed: _maxIso(cur.lastUsed, used),
+    );
+  }
+  final usages = [
+    for (final e in usageAgg.entries)
+      {
+        'memory_id': e.key,
+        'recall_count': e.value.recall,
+        'search_count': e.value.search,
+        'last_used_at': e.value.lastUsed,
+      },
+  ];
+
+  return _V37UpgradeBundle(syncedRows: out, memoryUsages: usages);
+}
+
+Future<void> _populateUpgradedDatabaseV37(
+  RawExecutor txn, {
+  required _LegacySnapshot snapshot,
+  required _V37UpgradeBundle v37Data,
+  required DateTime now,
+}) async {
+  final stamp = formatDateTime(now);
+  for (final row in snapshot.metaRows) {
+    final key = row['key']! as String;
+    if (key == syncProtocolVersionMetaKey ||
+        key == 'schema_version' ||
+        key == 'revision_auto_retention_from' ||
+        key == 'auto_retention_from' ||
+        key == 'memory_usage_started_at' ||
+        key.startsWith('plugin.enabled.') ||
+        key == 'sync_last_seq' ||
+        key == 'sync_generation') {
+      continue;
+    }
+    await insertRow(txn, 'app_meta', row, replace: true);
+  }
+  await insertRow(txn, 'app_meta', {
+    'key': 'schema_version',
+    'value': '$zhixinSchemaVersion',
+    'updated_at': stamp,
+  }, replace: true);
+  await insertRow(txn, 'app_meta', {
+    'key': syncProtocolVersionMetaKey,
+    'value': '$zhixinSyncProtocolVersion',
+    'updated_at': stamp,
+  }, replace: true);
+
+  for (final entry in snapshot.assetLengths.entries) {
+    await insertRow(txn, 'asset_object', {
+      'hash': entry.key,
+      'byte_length': entry.value,
+      'mime_type': 'application/octet-stream',
+      'created_at': stamp,
+    }, replace: true);
+  }
+
+  for (final table in syncedTableNames) {
+    final rows = v37Data.syncedRows[table] ?? const [];
+    for (final row in rows) {
+      await insertRow(txn, table, row);
+      await insertRow(txn, 'sync_outbox', {
+        'table_name': table,
+        'row_id': row['id'],
+        'queued_at': stamp,
+      }, replace: true);
+    }
+  }
+
+  for (final usage in v37Data.memoryUsages) {
+    await insertRow(txn, 'memory_usage', usage, replace: true);
+  }
+}
+
+Future<void> _verifyUpgradedDatabaseV37(
+  RawDatabase db, {
+  required AssetStore assets,
+  required Map<String, List<Map<String, Object?>>> expectedRows,
+  required Set<String> requiredAssets,
+}) async {
+  final autoVacuum = await db.rawQuery('PRAGMA auto_vacuum');
+  final avMode = autoVacuum.isEmpty
+      ? 0
+      : (autoVacuum.first.values.first as int? ?? 0);
+  if (avMode != 2) {
+    throw ClientSchemaUpgradeFailed('升级后的库未开启增量回收（auto_vacuum=$avMode）');
+  }
+  final userVersion = await db.rawQuery('PRAGMA user_version');
+  final version = userVersion.isEmpty
+      ? 0
+      : (userVersion.first.values.first as int? ?? 0);
+  if (version != zhixinSchemaVersion) {
+    throw ClientSchemaUpgradeFailed('升级后的库版本号为 v$version');
+  }
+  final integrity = await db.rawQuery('PRAGMA integrity_check');
+  final integrityOk = integrity.isEmpty ? null : integrity.first.values.first;
+  if (integrityOk != 'ok') {
+    throw ClientSchemaUpgradeFailed('升级后物理完整性检查未通过：$integrityOk');
+  }
+  final fk = await db.rawQuery('PRAGMA foreign_key_check');
+  if (fk.isNotEmpty) {
+    throw ClientSchemaUpgradeFailed('升级后外键约束检查未通过：${fk.first['table']}');
+  }
+  for (final table in syncedTableNames) {
+    final expected = expectedRows[table] ?? const [];
+    final actual = await selectRows(db, table, columns: ['id']);
+    if (actual.length != expected.length) {
+      throw ClientSchemaUpgradeFailed(
+        '升级后 $table 行数不一致（预期 ${expected.length}，实际 ${actual.length}）',
+      );
+    }
+  }
+  for (final hash in requiredAssets) {
+    if (!await assets.verify(db, hash)) {
+      throw ClientSchemaUpgradeFailed('升级后附件 $hash 缺失或校验失败');
+    }
+  }
+}
+
+Set<String> _collectReferencedAssetsV37(
+  Map<String, List<Map<String, Object?>>> rowsByTable,
+) {
+  final fakePayloadRefs = <String>{};
+  for (final entry in rowsByTable.entries) {
+    for (final row in entry.value) {
+      fakePayloadRefs.addAll(AssetStore.hashesInPayload(entry.key, row));
+    }
+  }
+  return fakePayloadRefs;
+}
+
+String _utcIso(Object? raw, String fallback) {
+  if (raw is String && raw.trim().isNotEmpty) {
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed != null) return formatDateTime(parsed);
+  }
+  return fallback;
+}
+
+String? _optUtcIso(Object? raw) {
+  if (raw is String && raw.trim().isNotEmpty) {
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed != null) return formatDateTime(parsed);
+  }
+  return null;
+}
+
+String? _maxIso(String? a, String? b) {
+  if (a == null) return b;
+  if (b == null) return a;
+  return a.compareTo(b) >= 0 ? a : b;
+}
+
+String _allowIn(
+  Object? value,
+  Set<String> allowed, {
+  required String fallback,
+}) {
+  if (value is String && allowed.contains(value)) return value;
+  return fallback;
+}
+
+String _mapMaterialSourceKind(String? legacyKind, String? fileName) {
+  final lower = (fileName ?? '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'pdf';
+  if (lower.endsWith('.docx')) return 'docx';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown';
+  if (legacyKind == 'text') return 'text';
+  if (legacyKind == 'slides' || legacyKind == 'book') return 'manual';
+  return 'text';
+}
+
+String? _mapLegacyModelResult(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  const valid = {'correct', 'partial', 'wrong', 'uncertain'};
+  if (valid.contains(raw)) return raw;
+  return 'uncertain';
+}
+
+String? _extractHelpKind(Object? structuredJson) {
+  if (structuredJson is! String || structuredJson.trim().isEmpty) return null;
+  try {
+    final decoded = jsonDecode(structuredJson);
+    if (decoded is Map) {
+      final hk = decoded['help_kind'];
+      if (hk is String &&
+          const {'hint', 'explain', 'check', 'grade'}.contains(hk)) {
+        return hk;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+String _normalizedHashesJson(Object? raw) {
+  if (raw is! String || raw.trim().isEmpty) return '[]';
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is List) return jsonEncode(decoded);
+  } catch (_) {}
+  return '[]';
 }
 
 List<Map<String, Object?>> _decodeHelpEntries(Object? raw) {
@@ -574,7 +1062,6 @@ String? _v36HelpPayload(Map<String, Object?> help) {
   return payload.isEmpty ? null : jsonEncode(payload);
 }
 
-/// 迁移生成的消息编号：由尝试与序号哈希得到，格式与 UUIDv7 相同但不带时间。
 String _v36HelpMessageId(String attemptId, int index) {
   final digest = sha256.convert(utf8.encode('zhixin-help:$attemptId:$index'));
   final bytes = Uint8List.fromList(digest.bytes.sublist(0, 16));
@@ -588,151 +1075,6 @@ String _v36HelpMessageId(String attemptId, int index) {
   return buffer.toString();
 }
 
-Future<void> _populateUpgradedDatabase(
-  RawExecutor txn, {
-  required RevisionEngine engine,
-  required _LegacySnapshot snapshot,
-  required Projection transformed,
-  required int fromVersion,
-  required DateTime now,
-}) async {
-  final stamp = formatDateTime(now);
-  String? oldProtocolMeta;
-  for (final row in snapshot.metaRows) {
-    final key = row['key']! as String;
-    if (key == syncProtocolVersionMetaKey) {
-      oldProtocolMeta = row['value'] as String?;
-      continue;
-    }
-    if (key == 'schema_version' || key == revisionAutoRetentionFromKey) {
-      continue;
-    }
-    await insertRow(txn, 'app_meta', row, replace: true);
-  }
-  await insertRow(txn, 'app_meta', {
-    'key': 'schema_version',
-    'value': '$zhixinSchemaVersion',
-    'updated_at': stamp,
-  }, replace: true);
-  await insertRow(txn, 'app_meta', {
-    'key': syncProtocolVersionMetaKey,
-    'value': '$zhixinSyncProtocolVersion',
-    'updated_at': stamp,
-  }, replace: true);
-
-  for (final entry in snapshot.assetLengths.entries) {
-    await insertRow(txn, 'asset_object', {
-      'hash': entry.key,
-      'byte_length': entry.value,
-      'created_at': stamp,
-    }, replace: true);
-  }
-
-  final hasBusinessData = transformed.values.any((rows) => rows.isNotEmpty);
-  final targetHead = hasBusinessData || snapshot.oldHead > 0 ? 1 : 0;
-  await engine.writeUpgradeBaseline(
-    txn,
-    transformed,
-    commitId: targetHead,
-    generation: snapshot.oldGeneration + 1,
-    action: '从 v$fromVersion 升级到 v$zhixinSchemaVersion',
-  );
-
-  for (final row in snapshot.localMemoryUses) {
-    await insertRow(txn, 'local_memory_use', {
-      for (final entry in row.entries)
-        if (entry.key != 'id') entry.key: entry.value,
-    });
-  }
-
-  // 命名版本与墓碑不随升级迁移（ADR-0102 决定第 3 条）：旧提交、检查点与命名
-  // 版本在这一步都已经换成新基线，名字指向的 uid 在本机不存在，复制进来只会让
-  // 数据版本页把它们显示成只剩标签，或者在下次同步时把旧的删除标记推到云端。
-  // 云端仍保留的名字在下一轮同步时照常拉回。
-
-  final oldProtocol = int.tryParse(oldProtocolMeta ?? '') ?? fromVersion;
-  final serverHeadCursor = snapshot.cursors[RevisionCursor.syncServerHead];
-  if (serverHeadCursor != null) {
-    if (snapshot.unpushedCommits == 0) {
-      await insertRow(txn, 'revision_cursor', {
-        'name': RevisionCursor.syncServerHead,
-        'position': serverHeadCursor['position'],
-        'blocking': 0,
-        'updated_at': stamp,
-      }, replace: true);
-      if (oldProtocol == zhixinSyncProtocolVersion || targetHead > 0) {
-        await insertRow(txn, 'revision_cursor', {
-          'name': RevisionCursor.syncPushed,
-          'position': targetHead,
-          'blocking': 1,
-          'updated_at': stamp,
-        }, replace: true);
-      }
-      final refMerge = snapshot.cursors[RevisionCursor.syncRefMerge];
-      if (refMerge != null && oldProtocol == zhixinSyncProtocolVersion) {
-        await insertRow(txn, 'revision_cursor', refMerge, replace: true);
-      }
-    }
-  }
-}
-
-Future<void> _verifyUpgradedDatabase(
-  RawDatabase db, {
-  required RevisionEngine engine,
-  required Projection expectedProjection,
-  required Set<String> requiredAssets,
-}) async {
-  final autoVacuum = await db.rawQuery('PRAGMA auto_vacuum');
-  final avMode = autoVacuum.isEmpty
-      ? 0
-      : (autoVacuum.first.values.first as int? ?? 0);
-  if (avMode != 2) {
-    throw ClientSchemaUpgradeFailed('升级后的库未开启增量回收（auto_vacuum=$avMode）');
-  }
-  final userVersion = await db.rawQuery('PRAGMA user_version');
-  final version = userVersion.isEmpty
-      ? 0
-      : (userVersion.first.values.first as int? ?? 0);
-  if (version != zhixinSchemaVersion) {
-    throw ClientSchemaUpgradeFailed('升级后的库版本号为 v$version');
-  }
-  final integrity = await db.rawQuery('PRAGMA integrity_check');
-  final integrityOk = integrity.isEmpty ? null : integrity.first.values.first;
-  if (integrityOk != 'ok') {
-    throw ClientSchemaUpgradeFailed('升级后物理完整性检查未通过：$integrityOk');
-  }
-  final fk = await db.rawQuery('PRAGMA foreign_key_check');
-  if (fk.isNotEmpty) {
-    throw ClientSchemaUpgradeFailed('升级后外键约束检查未通过：${fk.first['table']}');
-  }
-  for (final table in versionedTableNames) {
-    final expectedRows = expectedProjection[table] ?? const {};
-    final pk = versionedPrimaryKeys[table]!;
-    final actualRows = await selectRows(db, table, columns: [pk]);
-    if (actualRows.length != expectedRows.length) {
-      throw ClientSchemaUpgradeFailed(
-        '升级后 $table 行数不一致（预期 ${expectedRows.length}，实际 ${actualRows.length}）',
-      );
-    }
-    final actualKeys = {for (final r in actualRows) '${r[pk]}'};
-    if (actualKeys.length != expectedRows.length ||
-        !actualKeys.containsAll(expectedRows.keys)) {
-      throw ClientSchemaUpgradeFailed('升级后 $table 主键集合与旧库不一致');
-    }
-  }
-  final revReport = await engine.verifyIntegrity(db);
-  if (!revReport.isClean) {
-    throw ClientSchemaUpgradeFailed(
-      '升级后版本基线一致性检查未通过：${revReport.problems.join('；')}',
-    );
-  }
-  for (final hash in requiredAssets) {
-    if (!await engine.assets.verify(db, hash)) {
-      throw ClientSchemaUpgradeFailed('升级后附件 $hash 缺失或校验失败');
-    }
-  }
-}
-
 int _pragmaInt(sqlite.Database db, String sql) {
   final rows = db.select(sql);
   if (rows.isEmpty) return 0;
@@ -740,19 +1082,11 @@ int _pragmaInt(sqlite.Database db, String sql) {
   return value is int ? value : 0;
 }
 
-/// 升级成功之后清掉旧 schema 留下的恢复点。
-///
-/// 恢复点与库文件在同一个空间目录下（`restore_points/`），每份都是旧结构下的
-/// 版本库备份；新版本只接受当前 schema，这些包在恢复入口一定会被拒绝，留在盘上
-/// 只会让数据版本页列出无法恢复的条目。删不掉不影响升级结果，下一次打开时旧包
-/// 仍然会被恢复入口拒绝。
 Future<void> _deleteLegacyRestorePoints(String dbPath) async {
   try {
     final dir = Directory(p.join(p.dirname(dbPath), 'restore_points'));
     if (await dir.exists()) await dir.delete(recursive: true);
-  } catch (_) {
-    // 忽略清理失败：升级结果与当前数据不受影响。
-  }
+  } catch (_) {}
 }
 
 Future<void> _deleteSideTempFiles(String path) async {
@@ -766,9 +1100,7 @@ Future<void> _deleteSideTempFiles(String path) async {
     if (await f.exists()) {
       try {
         await f.delete();
-      } catch (_) {
-        // 清理失败不影响继续检查或报错。
-      }
+      } catch (_) {}
     }
   }
 }

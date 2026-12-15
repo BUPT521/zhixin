@@ -507,144 +507,131 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
-  /v1/sync/head:
+  /v2/sync/state:
     get:
       tags: [sync]
-      summary: 服务端序列的最新位置、保留下界与当前快照
+      summary: 服务端 Sync v2 账号同步状态、游标上限与重基线世代
       description: |
-        `head` 是最新位置，`earliest_seq` 是保留下界（第一条仍然可以拉取的序号，
-        没有删除过提交时为 1），`snapshot` 是账号当前快照的指针，没有登记时为
-        `null`，`compact` 是服务端有没有打开快照压缩。客户端在首次同步与判断是否
-        需要重新克隆时读这一份（ADR-0043）；`compact` 为假时客户端不上传整库快照，
-        因为服务端不会按它删除提交（ADR-0047）。
-        带 `X-Device-Id` 时更新设备名册的快照能力，能力或位置有变化时同时更新最近出现时间（ADR-0048）。
+        返回当前账号的全局行游标 `head`、重基线世代 `generation`、客户端数据结构版本
+        `schema_version` 与同步协议版本 `sync_protocol_version`。带 `X-Device-Id` 时记入
+        设备名册。
       parameters:
         - name: X-Device-Id
           in: header
-          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+          description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
-        - name: X-Sync-Capabilities
-          in: header
-          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 256 }
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SyncHead" }
-  /v1/sync/snapshot:
-    get:
-      tags: [sync]
-      summary: 当前快照指针
-      description: 与 `GET /v1/sync/head` 同形；没有登记过快照时 `snapshot` 为 `null`。
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SyncHead" }
-    put:
-      tags: [sync]
-      summary: 登记当前序列位置上的快照
-      description: |
-        一台已经同步到 `seq`、没有待推送提交的设备，把当前投影按检查点格式压缩之后
-        走 `PUT /v1/blobs/{sha256}` 上传，再把附件的哈希与本机算出的整库摘要登记到
-        这里。服务端只保存最新一份快照，不解析附件内容；`seq` 必须是本账号已经到达
-        的位置，不能登记未来的位置，也不能用更小的位置覆盖已经登记的更新的快照。
-        登记之后服务端可以删除快照位置及之前、超过保留期的提交，`earliest_seq` 跟着
-        推进（ADR-0043）；压缩关闭、或名册里有活跃设备没有声明 `snapshot` 时只写
-        指针（ADR-0047）。响应与 `GET /v1/sync/head` 相同。
-      parameters:
-        - name: X-Device-Id
-          in: header
-          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 64 }
-        - name: X-Sync-Capabilities
-          in: header
-          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 256 }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/SnapshotRegistration" }
-      responses:
-        "200":
-          description: 已登记
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SyncHead" }
-        "400": { $ref: "#/components/responses/Problem" }
+              schema: { $ref: "#/components/schemas/SyncState" }
         "401": { $ref: "#/components/responses/Problem" }
-        "404":
-          description: "`not_found`：快照附件不在这个账号名下；先完成 `PUT /v1/blobs/{sha256}` 再登记"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "409":
-          description: "`conflict`：`seq` 小于已经登记的位置（`extra.snapshot_seq` 给出当前位置），或账号正在清除云端数据"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "413": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-        "501": { $ref: "#/components/responses/Problem" }
-  /v1/sync/assets:
-    put:
+  /v2/sync/push:
+    post:
       tags: [sync]
-      summary: 更新账号当前仍在引用的附件哈希集合
+      summary: 按表依赖序行级 LWW 推送脏行变更
       description: |
-        完全同步且没有待推送提交的设备上报当前投影与保留提交历史引用到的全部附件哈希；
-        服务端整组替换 `sync_asset_ref`，为仍在集合中的附件清除回收标记。只有保留下界
-        `earliest_seq` 大于 1（日志已经压缩）时，才为不再被集合与快照指针引用的附件写入
-        `orphaned_at`，并在超过宽限期之后回收字节与索引行；日志还从第 1 条起保留时只
-        替换集合，否则从第 1 条回放的新设备会取不到旧提交引用的附件（Z11）。
+        客户端携带本地持有的 `generation` 与拓扑排序后的脏行清单发起推送。服务端校验
+        `generation` 必须等于云端 `sync_account.generation`（不一致返回 409 `conflict`，
+        `extra.reason = "generation_mismatch"` 提示先拉取对齐），并在同一事务内比较时间戳
+        `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`；带
+        `deleted_at` 的行保留永久轻量墓碑并清空 `payload`。单批 1 至 200 行。
       parameters:
         - name: X-Device-Id
           in: header
-          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+          description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
-        - name: X-Sync-Capabilities
-          in: header
-          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 256 }
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/SyncAssetsManifest" }
+            schema: { $ref: "#/components/schemas/SyncPushRequest" }
       responses:
         "200":
-          description: 已更新
+          description: 推送结果与逐行序号状态
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SyncHead" }
+              schema: { $ref: "#/components/schemas/SyncPushResult" }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v2/sync/pull:
+    get:
+      tags: [sync]
+      summary: 按全局单调游标增量拉取最新同步行
+      description: |
+        按 `(user_id, server_seq)` 游标索引返回 `server_seq > after_seq` 的有序行集合
+        （含永久轻量软删除墓碑）与当前 `(head, generation)`。当客户端携带的 `generation`
+        非 0 且落后于服务端时，服务端忽略旧游标并从 0 返回全量行且设置 `reset_required = true`
+        指示客户端按新世代全量重对齐。
+      parameters:
+        - { name: after_seq, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: generation, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+        - name: X-Device-Id
+          in: header
+          description: 设备标识，不超过 64 字符
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncPullPage" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v2/sync/rebaseline:
+    post:
+      tags: [sync]
+      summary: 整库恢复后以当前全量业务行重建云端基线
+      description: |
+        从 `.zhixin.zip` 或云端备份恢复本机库后，客户端先补全附件上传，再推送完整业务行清单。
+        服务端在单个事务内清空该账号既有 `sync_row`、写入新基线行、将 `generation` 加 1 并
+        重设 `server_seq`。生产实例要求至少一种登录方式已经验证，同时受云端互斥保护。
+      parameters:
+        - name: X-Device-Id
+          in: header
+          description: 设备标识，不超过 64 字符
+          schema: { type: string, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncRebaselineRequest" }
+      responses:
+        "200":
+          description: 重基线后的服务端头游标与世代编号
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncRebaselineResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/sync/devices:
     get:
       tags: [sync]
       summary: 账号的设备名册
       description: |
         按最近出现时间倒序返回名册，最多 50 条。每条带设备标识、用户设置的别名、
-        是否支持快照、已经应用到的服务端序号与最近出现时间；名册只记录发过同步请求
-        的设备。压缩门槛按它判断最近活跃的设备里有没有一台不支持快照，常规压缩还要
-        停在这些设备的最小位置之后（ADR-0047、ADR-0054）。带 `X-Device-Id` 时先更新
-        这台设备的名册记录再返回列表，刚登录、还没同步过的设备因此也能先出现在名册里。
+        已经应用到的服务端序号与最近出现时间；名册只记录发过同步请求的设备。带
+        `X-Device-Id` 时先更新这台设备的名册记录再返回列表。
       parameters:
         - name: X-Device-Id
           in: header
-          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
+          description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
-        - name: X-Sync-Capabilities
-          in: header
-          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 256 }
       responses:
         "200":
           description: OK
@@ -657,8 +644,7 @@ paths:
       summary: 修改一台已知设备的别名
       description: |
         别名去掉首尾空白之后不超过 64 个字符，空串表示清除。只能改本账号名册里已有
-        的设备，未知设备返回 404 `not_found`；改名不改写已经推送的提交，提交里的
-        设备标识保持不变（ADR-0048）。
+        的设备，未知设备返回 404 `not_found`。
       requestBody:
         required: true
         content:
@@ -679,152 +665,6 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
-  /v1/sync/refs:
-    get:
-      tags: [sync]
-      summary: 账号的命名版本
-      description: |
-        返回本账号全部命名版本，按名字排序，包括删除之后留下的墓碑（`deleted_at` 非空）。
-        服务端只保存与转发名字、指向的提交身份与备注，不解析内容；名字按 NFC 规范化之后
-        比较，历史本身不随名字同步，服务端压缩之后旧名字引用的提交可能已经不在
-        （ADR-0054）。
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SyncRefList" }
-        "401": { $ref: "#/components/responses/Problem" }
-    put:
-      tags: [sync]
-      summary: 写入或删除一个命名版本
-      description: |
-        请求体是两种形状之一：写入时带 `name`、`commit_uid` 与可选的 `note`，删除时带
-        `name` 与 `delete: true`。后写覆盖先写，不记冲突；名字已经是墓碑时，删除时间
-        之后的写入会复活它，更早的写入不复活、返回的仍是墓碑。名字先做 NFC 规范化，
-        规范化之后最长 30 个字符；未删除的名字每账号最多 200 个，超限返回 400
-        `invalid_request`。写入引用不到本账号的提交 `uid` 也可以，只是那台设备上显示为
-        只剩标签（ADR-0054）。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/SyncRefWrite" }
-      responses:
-        "200":
-          description: 已写入的命名版本；不复活时返回的是已存的墓碑
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SyncRef" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "409":
-          description: "`conflict`：账号正在清除云端数据"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-  /v1/sync/commits:
-    delete:
-      tags: [sync]
-      summary: 清空该账号的提交序列，服务端 head 重置为 0
-      description: |
-        删除这个账号在服务端保存的全部提交，把 head 重置为 0，并清掉快照指针、设备名册与
-        命名版本；账号与整库备份不受影响。操作不可撤销，调用前须重新确认当前密码。成功
-        返回 204，没有响应体。
-      requestBody: { $ref: "#/components/requestBodies/ConfirmPassword" }
-      responses:
-        "204": { description: 已清空 }
-        "401": { $ref: "#/components/responses/Problem" }
-        "409": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-    get:
-      tags: [sync]
-      summary: 拉取 seq 大于 after 的提交
-      description: |
-        按序号顺序返回一页提交，`has_more` 为真时用本页最后一个序号继续拉取。
-        `earliest_seq` 是保留下界，`snapshot` 是当前快照指针。客户端要的下一条已经
-        被压缩删除时（`after + 1 < earliest_seq`，包括保留下界大于 1 而 `after` 为 0
-        的首次同步）返回 410 `history_compacted`，`extra` 给出保留下界、head 与快照
-        的序号、哈希和摘要，客户端据此下载快照、把位置改成快照位置之后继续增量拉取
-        （ADR-0043）。`after` 恰好等于 `earliest_seq - 1` 时照常返回。带 `X-Device-Id`
-        时把 `after` 记为这台设备已经应用到的位置，供常规压缩判断能不能删到那里
-        （ADR-0054）。
-      parameters:
-        - { name: after, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
-        - name: X-Device-Id
-          in: header
-          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 64 }
-        - name: X-Sync-Capabilities
-          in: header
-          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 256 }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/CommitPage" }
-        "410":
-          description: "`history_compacted`：`after` 落在已经压缩的区间，客户端按快照重新克隆"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "413": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-    post:
-      tags: [sync]
-      summary: 推送本机提交
-      description: |
-        `base_seq` 必须等于服务端当前 head，否则返回 409，`extra.head` 给出最新位置；
-        客户端先拉取、在本机应用为新的提交，再重新推送。已经收到过的 `uid` 会被跳过，
-        因此丢失响应后原样重试是安全的。响应里的 `seqs` 与请求里的 `commits` 按条数
-        与顺序一一对应：新提交是服务端分配的序号，被当作重复跳过的提交回它原来的
-        序号，客户端据此判断整批重放（ADR-0054）。每次 1 到 200 条，单条最多 2 MiB，
-        请求最多 16 MiB。生产实例要求至少一种登录方式已经验证，账号同步日志预算为 256 MiB。
-        每条提交必须带 `kind`，取值是 `baseline`、`write`、`undo`、`restore`、`import`
-        或 `maintenance`，缺字段或未知取值返回 400 `invalid_request`；来源只看
-        `device_id` 一类字段，没有 `remote` 这种取值（审查 S23、V18）。服务端原样保存
-        这条提交的类型，拉取时原样带回。
-        没有 `X-Device-Id` 时按提交里的设备标识补进设备名册，快照能力与别名留空
-        （ADR-0048）。
-      parameters:
-        - name: X-Device-Id
-          in: header
-          description: 设备标识，不超过 64 字符；带上它同步请求会更新账号设备名册的快照能力与设备位置，能力或位置有变化时同时更新最近出现时间（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 64 }
-        - name: X-Sync-Capabilities
-          in: header
-          description: 逗号分隔的小写能力名，当前只有 `snapshot`；含 `snapshot` 时把这一台设备记为支持快照，其余取值忽略（ADR-0048、ADR-0054）。
-          schema: { type: string, maxLength: 256 }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [base_seq, commits]
-              properties:
-                base_seq: { type: integer, format: int64 }
-                commits:
-                  type: array
-                  minItems: 1
-                  maxItems: 200
-                  items: { $ref: "#/components/schemas/Commit" }
-      responses:
-        "200":
-          description: 已追加
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/PushResult" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "403": { $ref: "#/components/responses/Problem" }
-        "409": { $ref: "#/components/responses/Problem" }
-        "413": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/blobs/exists:
     post:
@@ -1274,6 +1114,35 @@ paths:
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/materials/pdf/parse:
+    post:
+      tags: [llm]
+      summary: 云端解析已上传的 PDF 材料并计入共享积分
+      description: |
+        读取客户端已通过 `PUT /v1/blobs/{sha256}` 上传的 PDF 文件，调用云端文档解析服务按页
+        抽取正文与目录大纲（复杂页可附关联图像哈希），并将实际成本通过统一积分链路计入每日
+        免费额度与已购买积分余额（ADR-0125）。未确认邮箱返回 403 `contact_unverified`；
+        PDF 附件尚未上传返回 404 `not_found`；积分不足返回 429 `quota_exceeded`；实例未配
+        置解析后端返回 503 `unavailable`（不扣减积分）；解析后端超时返回 502
+        `upstream_failed`，同样按失败结算 0。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PdfParseRequest" }
+      responses:
+        "200":
+          description: 分页解析结果与目录大纲
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PdfParseResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/app/releases:
     get:
       tags: [app]
@@ -1766,6 +1635,39 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /admin/v1/settings:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 读取可动态调整的实例运行配置
+      description: 返回当前生效的注册邮箱域名白名单等运行期设置；空数组表示不限制邮箱后缀。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSettings" }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 更新可动态调整的实例运行配置
+      description: |
+        更新注册邮箱域名白名单，无需重启服务立即生效并持久化保存（存在 `app_setting` 时
+        优先于启动环境变量）。传入 `[]` 或 `["*"]` 表示不限制注册邮箱后缀。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettingsInput" }
+      responses:
+        "200":
+          description: 保存后生效的配置
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
 
 components:
   requestBodies:
@@ -2175,11 +2077,12 @@ components:
     AdminAccountUsage:
       type: object
       description: 按服务端时区计算的今日已结算成本，不含在途预留
-      required: [day, chat_micro_yuan, embedding_micro_yuan]
+      required: [day, chat_micro_yuan, embedding_micro_yuan, pdf_micro_yuan]
       properties:
         day: { type: string, format: date, description: 统计自然日 }
         chat_micro_yuan: { type: integer, format: int64, description: 聊天当天已结算的成本微元 }
         embedding_micro_yuan: { type: integer, format: int64, description: 嵌入当天已结算的成本微元 }
+        pdf_micro_yuan: { type: integer, format: int64, description: 云端 PDF 解析当天已结算的成本微元 }
     AdminPointCharge:
       type: object
       description: 一笔积分核销流水；只读，后台不提供撤销或补扣
@@ -2383,7 +2286,6 @@ components:
             - conflict
             - payload_too_large
             - storage_full
-            - history_compacted
             - model_not_allowed
             - rate_limited
             - quota_exceeded
@@ -2447,64 +2349,166 @@ components:
         access_expires_at: { type: string, format: date-time }
         refresh_expires_at: { type: string, format: date-time }
         user_id: { type: string }
-    Change:
+    SyncTable:
+      type: string
+      description: 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+      enum:
+        - learning_goal
+        - material
+        - material_page
+        - knowledge_tag
+        - conversation
+        - question
+        - question_tag
+        - attempt
+        - message
+        - plan_item
+        - study_log
+        - memory
+    SyncRowInput:
       type: object
-      description: 对应客户端 revision_change 的一行（docs/01 第 7 章）
-      required: [table, row_key, op]
+      description: 客户端推送或重基线提交的一条业务行或永久轻量墓碑
+      required: [table_name, row_id, updated_at]
+      additionalProperties: false
       properties:
-        table: { type: string }
-        row_key: { type: string }
-        op: { type: string, enum: [insert, update, delete] }
-        # 行内容原样转发，服务端不解释。用 json.RawMessage 而不是 interface{}，
-        # 否则大整数会被解码成 float64 而改变数值。
-        before:
-          description: "update 与 delete 必填"
+        table_name: { $ref: "#/components/schemas/SyncTable" }
+        row_id: { type: string, minLength: 1, maxLength: 128 }
+        updated_at: { type: string, format: date-time, description: UTC 毫秒 ISO-8601 }
+        deleted_at: { type: string, format: date-time, nullable: true, description: 非空表示为软删除墓碑 }
+        payload:
+          description: 业务行完整 JSON 对象；软删除墓碑省略或置 null
+          nullable: true
           x-go-type: json.RawMessage
-        after:
-          description: "insert 与 update 必填"
-          x-go-type: json.RawMessage
-    Commit:
+    SyncRow:
       type: object
-      required: [uid, kind, device_id, schema_version, actor, action, created_at, changes]
+      description: 服务端存储与下发的 Sync v2 行记录
+      required: [table_name, row_id, server_seq, updated_at]
       properties:
-        seq: { type: integer, format: int64, readOnly: true }
-        uid:
-          type: string
-          maxLength: 64
-          description: 客户端在用户动作发生时生成的提交身份，同一动作重试时沿用；服务端按它永久去重
-        kind:
-          description: |
-            这条提交做了什么，取值与客户端的 revisionKinds 一致；来源只看 device_id
-            一类字段，不设 remote 取值（审查 S23、V18）。推送时必须给出，缺字段或
-            未知取值返回 400 `invalid_request`。
-          type: string
-          enum: [baseline, write, undo, restore, import, maintenance]
-        device_id: { type: string, maxLength: 64 }
+        table_name: { $ref: "#/components/schemas/SyncTable" }
+        row_id: { type: string }
+        server_seq: { type: integer, format: int64 }
+        updated_at: { type: string, format: date-time }
+        deleted_at: { type: string, format: date-time, nullable: true }
+        payload:
+          nullable: true
+          x-go-type: json.RawMessage
+    SyncState:
+      type: object
+      required: [head, generation, schema_version, sync_protocol_version]
+      properties:
+        head: { type: integer, format: int64 }
+        generation: { type: integer, format: int64 }
         schema_version: { type: integer }
-        actor: { type: string, enum: [user, ai, system] }
-        action: { type: string }
-        created_at: { type: string, description: "客户端时间，YYYY-MM-DD HH:MM:SS" }
-        received_at: { type: string, format: date-time, readOnly: true }
-        # 可选：客户端在“推送完成且本机没有待推送提交”时把当前整库摘要附在最后
-        # 一条提交上（改进方案 3.5）。服务端只保存与转发，不解析也不校验，拉取时
-        # 原样带回，其他设备据此比较本机摘要。
-        state_digest:
-          type: string
-          pattern: "^[0-9a-f]{64}$"
-          description: |
-            客户端按改进方案 3.5 算出的整库摘要（SHA-256 多重集哈希的十六进制）；
-            只有推送完成、本机没有待推送提交时最后一条提交才带这个字段。
-        table_digests:
-          type: object
-          additionalProperties: { type: string, pattern: "^[0-9a-f]{64}$" }
-          description: |
-            按表拆开的同一份摘要，表名到 64 位十六进制值的映射，各值之和等于这条提交的
-            state_digest。服务端原样保存与回传，不解析；没有带的提交在响应里不出现这个键
-            （ADR-0054）。
-        changes:
+        sync_protocol_version: { type: integer }
+        updated_at: { type: string, format: date-time }
+    SyncPushRequest:
+      type: object
+      required: [generation, rows]
+      additionalProperties: false
+      properties:
+        generation: { type: integer, format: int64, minimum: 0 }
+        rows:
           type: array
           minItems: 1
-          items: { $ref: "#/components/schemas/Change" }
+          maxItems: 200
+          items: { $ref: "#/components/schemas/SyncRowInput" }
+    SyncRowPushResult:
+      type: object
+      required: [table_name, row_id, applied, server_seq]
+      properties:
+        table_name: { $ref: "#/components/schemas/SyncTable" }
+        row_id: { type: string }
+        applied: { type: boolean, description: 为真表示本次写入胜出并分配新游标，为假表示服务端已有更新时间戳 }
+        server_seq: { type: integer, format: int64 }
+    SyncPushResult:
+      type: object
+      required: [head, generation, results]
+      properties:
+        head: { type: integer, format: int64 }
+        generation: { type: integer, format: int64 }
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/SyncRowPushResult" }
+    SyncPullPage:
+      type: object
+      required: [head, generation, reset_required, has_more, rows]
+      properties:
+        head: { type: integer, format: int64 }
+        generation: { type: integer, format: int64 }
+        reset_required: { type: boolean, description: 为真表示服务端经历重基线且客户端世代落后，须先清理重对齐 }
+        has_more: { type: boolean }
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/SyncRow" }
+    SyncRebaselineRequest:
+      type: object
+      required: [rows]
+      additionalProperties: false
+      properties:
+        rows:
+          type: array
+          maxItems: 50000
+          items: { $ref: "#/components/schemas/SyncRowInput" }
+    SyncRebaselineResult:
+      type: object
+      required: [head, generation]
+      properties:
+        head: { type: integer, format: int64 }
+        generation: { type: integer, format: int64 }
+    PdfParseRequest:
+      type: object
+      required: [sha256]
+      additionalProperties: false
+      properties:
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: 已上传至 `/v1/blobs/{sha256}` 的 PDF 文件 SHA-256
+        title:
+          type: string
+          maxLength: 200
+          description: 可选默认材料标题
+        estimated_pages:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          description: 可选估算页数，用于预留积分上限校验
+    PdfParsePage:
+      type: object
+      required: [page_no, content]
+      properties:
+        page_no: { type: integer, minimum: 1 }
+        content: { type: string }
+        label: { type: string, description: 可选页标签或章节标题 }
+        image_hash: { type: string, pattern: "^[0-9a-f]{64}$", description: '可选复杂公式或扫描页图像内容哈希；只回传该账号已保存、可通过 GET /v1/blobs/{sha256} 下载的页图' }
+    PdfParseResult:
+      type: object
+      required: [title, outline_json, page_count, pages, cost_points]
+      properties:
+        title: { type: string }
+        outline_json: { type: string }
+        page_count: { type: integer }
+        pages:
+          type: array
+          items: { $ref: "#/components/schemas/PdfParsePage" }
+        cost_points: { type: number, format: double }
+    AdminSettings:
+      type: object
+      required: [register_email_domains]
+      properties:
+        register_email_domains:
+          type: array
+          items: { type: string }
+          description: 允许注册的邮箱域名清单，空数组表示不限制后缀
+    AdminSettingsInput:
+      type: object
+      required: [register_email_domains]
+      additionalProperties: false
+      properties:
+        register_email_domains:
+          type: array
+          maxItems: 200
+          items: { type: string, maxLength: 255 }
     Backup:
       type: object
       properties:
@@ -2521,22 +2525,6 @@ components:
         backups:
           type: array
           items: { $ref: "#/components/schemas/Backup" }
-    CommitPage:
-      type: object
-      required: [commits, head, has_more, earliest_seq]
-      properties:
-        commits:
-          type: array
-          items: { $ref: "#/components/schemas/Commit" }
-        head: { type: integer, format: int64 }
-        has_more: { type: boolean }
-        earliest_seq:
-          type: integer
-          format: int64
-          description: 保留下界，第一条仍然可以拉取的序号；没有删除过提交时为 1
-        snapshot:
-          description: 当前快照指针，没有登记时省略
-          $ref: "#/components/schemas/SyncSnapshot"
     Feedback:
       type: object
       required: [content]
@@ -2578,18 +2566,18 @@ components:
     LLMQuota:
       type: object
       description: |
-        账号当天的模型额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
-      required: [day, used_points, free_points, chat_used_points, embedding_used_points]
+        账号当天的模型与在线解析额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
+      required: [day, used_points, free_points, chat_used_points, embedding_used_points, pdf_used_points]
       properties:
         day: { type: string, format: date }
         used_points:
           type: integer
           format: int64
-          description: 聊天和嵌入当天已结算用量的合计折成积分，向上取整；不含在途预留
+          description: 聊天、嵌入和云端 PDF 解析当天已结算用量的合计折成积分，向上取整；不含在途预留
         free_points:
           type: integer
           format: int64
-          description: 聊天和嵌入共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
+          description: 聊天、嵌入和云端 PDF 解析共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
         chat_used_points:
           type: number
           format: double
@@ -2598,6 +2586,10 @@ components:
           type: number
           format: double
           description: 嵌入当天已结算用量折成的积分，保留一位小数
+        pdf_used_points:
+          type: number
+          format: double
+          description: 云端 PDF 解析当天已结算用量折成的积分，保留一位小数
         charged_points:
           type: integer
           format: int64
@@ -2689,24 +2681,13 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Model" }
-    PushResult:
-      type: object
-      required: [head, seqs]
-      properties:
-        head: { type: integer, format: int64 }
-        seqs:
-          type: array
-          items: { type: integer, format: int64 }
-          description: |
-            与请求里的 commits 按条数与顺序一一对应；新提交是服务端分配的序号，被当作
-            重复跳过的提交回它在服务端记下的原序号（ADR-0054）。
     Ready:
       type: object
       required: [status, schema_version]
       properties:
         status: { type: string, const: ready }
-        schema_version: { type: integer, examples: [35], description: 服务端当前接受的同步协议版本（ADR-0102） }
-        backup_schema_version: { type: integer, examples: [35], description: 服务端当前接受的整库备份客户端库版本（ADR-0102） }
+        schema_version: { type: integer, examples: [2], description: 服务端当前接受的同步协议版本（ADR-0102、ADR-0125） }
+        backup_schema_version: { type: integer, examples: [37], description: 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125） }
     Release:
       type: object
       required: [platform, version, build, url, sha256, signature]
@@ -2732,100 +2713,18 @@ components:
         releases:
           type: array
           items: { $ref: "#/components/schemas/Release" }
-    SyncHead:
-      type: object
-      required: [head, schema_version, earliest_seq, compact]
-      properties:
-        head: { type: integer, format: int64 }
-        schema_version: { type: integer }
-        log_schema_version:
-          type: integer
-          description: 云端当前提交序列使用的同步协议版本；序列为空时为 0（ADR-0102）
-        generation:
-          type: integer
-          format: int64
-          description: 云端提交序列的重置代次；每次清空重建加一（ADR-0102）
-        earliest_seq:
-          type: integer
-          format: int64
-          description: 保留下界，第一条仍然可以拉取的序号；没有删除过提交时为 1
-        compact:
-          type: boolean
-          description: 服务端有没有打开快照压缩（`ZHIXIN_SYNC_COMPACT`）；为假时客户端不上传整库快照，服务端登记只写指针
-        snapshot:
-          description: 当前快照指针，没有登记时省略
-          $ref: "#/components/schemas/SyncSnapshot"
-    SyncSnapshot:
-      type: object
-      description: 账号当前快照的指针（ADR-0043）
-      required: [seq, sha256, digest, created_at]
-      properties:
-        seq:
-          type: integer
-          format: int64
-          description: 快照覆盖到的服务端序列位置；从它继续增量拉取
-        sha256:
-          type: string
-          pattern: "^[0-9a-f]{64}$"
-          description: 快照附件的哈希，按它走 GET /v1/blobs/{sha256} 下载
-        digest:
-          type: string
-          pattern: "^[0-9a-f]{64}$"
-          description: 客户端按改进方案 3.5 算出的整库摘要，服务端原样保存
-        created_at: { type: string, format: date-time }
     SyncDevice:
       type: object
-      description: 账号设备名册里的一台设备（ADR-0048、ADR-0054）
-      required: [device_id, alias, snapshot_capable, synced_seq, last_seen]
+      description: 账号设备名册里的一台设备（ADR-0048）
+      required: [device_id, alias, synced_seq, last_seen]
       properties:
         device_id: { type: string }
         alias: { type: string, description: 用户设置的别名，空串表示未命名 }
-        snapshot_capable:
-          type: boolean
-          description: 这一台设备是否声明了 snapshot 能力；现在是唯一的一种能力，请求头含 snapshot 时置为 true
         synced_seq:
           type: integer
           format: int64
-          description: 这台设备已经应用到的服务端序号，不超过当前 head；常规压缩不越过活跃窗口内设备的最小值
+          description: 这台设备已经应用到的服务端游标序号，不超过当前 head
         last_seen: { type: string, format: date-time, description: 最近一次同步请求的服务端时间 }
-    SyncRef:
-      type: object
-      description: 账号级命名版本的一行（ADR-0054）
-      required: [name, commit_uid, note, updated_at]
-      properties:
-        name: { type: string, description: NFC 规范化之后的名字，最长 30 个字符 }
-        commit_uid: { type: string, description: 这个名字指向的提交身份；服务端不核对它是否存在 }
-        note: { type: string, description: 用户写的备注，服务端原样保存 }
-        updated_at: { type: string, format: date-time }
-        deleted_at:
-          type: string
-          format: date-time
-          description: 删除时间；非空表示这个名字是墓碑，没有这个键表示名字仍然有效
-    SyncRefList:
-      type: object
-      required: [refs]
-      properties:
-        refs:
-          type: array
-          items: { $ref: "#/components/schemas/SyncRef" }
-    SyncRefWrite:
-      type: object
-      description: 写入或删除一个命名版本，两种形状二选一（ADR-0054）
-      required: [name]
-      additionalProperties: false
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 60
-          description: 名字，服务端按 NFC 规范化之后计长度，最长 30 个字符
-        commit_uid: { type: string, maxLength: 64, description: 写入时必填，删除时忽略 }
-        note: { type: string, maxLength: 200, description: 写入时的备注，删除时忽略 }
-        source_updated_at:
-          type: string
-          format: date-time
-          description: 本机编辑时间，写入与删除都可以带；服务端用它与墓碑记录的时间比较，早于墓碑的写入不复活，晚到的旧删除不覆盖较新的名字
-        delete: { type: boolean, description: 为真表示删除这个名字，此时不需要 commit_uid }
     SyncDeviceList:
       type: object
       required: [devices]
@@ -2842,49 +2741,6 @@ components:
           type: string
           maxLength: 64
           description: 去掉首尾空白之后 0–64 个字符，空串表示清除
-    SyncAssetsManifest:
-      type: object
-      description: 客户端上报的当前仍被引用的附件哈希清单（Z11）
-      required: [seq, hashes]
-      additionalProperties: false
-      properties:
-        seq:
-          type: integer
-          format: int64
-          minimum: 0
-          description: 上报时客户端已同步到的服务端序列位置；须等于当前 head
-        hashes:
-          type: array
-          maxItems: 50000
-          items:
-            type: string
-            pattern: "^[0-9a-f]{64}$"
-    SnapshotRegistration:
-      type: object
-      description: 登记一份快照（ADR-0043）
-      required: [seq, sha256, digest]
-      additionalProperties: false
-      properties:
-        seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: 快照覆盖到的服务端序列位置；不能超过当前 head
-        sha256:
-          type: string
-          pattern: "^[0-9a-f]{64}$"
-          description: 已经上传到这个账号的快照附件哈希
-        digest:
-          type: string
-          pattern: "^[0-9a-f]{64}$"
-          description: 客户端按改进方案 3.5 算出的整库摘要
-        asset_hashes:
-          type: array
-          maxItems: 50000
-          description: 可选；随快照一并上报的当前仍在引用的附件哈希并集（Z11）
-          items:
-            type: string
-            pattern: "^[0-9a-f]{64}$"
     TelemetryPing:
       type: object
       required: [install_id]

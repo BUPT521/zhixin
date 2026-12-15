@@ -3,7 +3,10 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/material.dart';
 
@@ -12,12 +15,13 @@ import '../support/test_db.dart';
 /// 四类来源各有命中、且时间精度只到秒的语料：字面查找要分页读完全部候选。
 Future<void> _seed(RawDatabase db) async {
   final conversations = ConversationRepository(db);
+  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
   final attempts = AttemptRepository(db);
   final materials = MaterialRepository(db);
 
   final firstMaterial = await materials.create(
     title: '热力学讲义',
-    kind: MaterialKind.book,
+    kind: MaterialSourceKind.pdf,
   );
   await materials.addPage(
     materialId: firstMaterial,
@@ -36,15 +40,18 @@ Future<void> _seed(RawDatabase db) async {
     content: '熵的统计解释与微观状态数有关。',
   );
 
-  // 三条记录：第一条一次作答，第二条一问一答，第三条两次作答。
+  // 三道题与两次讨论：第一题一次作答，第二题一问一答，第三题两次作答。
   final first = await conversations.create(title: '熵与时间');
   await conversations.append(first, role: MessageRole.user, content: '熵增与时间箭头');
-  final firstAttempt = await attempts.ensureOpenAttempt(first);
+  final firstQ = await questions.create(
+    conversationId: first,
+    stem: '熵的本质是什么？',
+  );
+  final firstAttempt = await attempts.ensureOpen(firstQ);
   await attempts.submit(
     firstAttempt.id,
-    answer: '熵是状态函数。',
+    answerText: '熵是状态函数。',
     isCorrect: true,
-    independent: true,
   );
 
   final second = await conversations.create(title: '熵的统计解释');
@@ -58,29 +65,34 @@ Future<void> _seed(RawDatabase db) async {
     role: MessageRole.assistant,
     content: '熵越大，微观状态数越多。',
   );
-  final secondAttempt = await attempts.ensureOpenAttempt(second);
+  final secondQ = await questions.create(
+    conversationId: second,
+    stem: '为什么自发过程不可逆与熵增有关？',
+  );
+  final secondAttempt = await attempts.ensureOpen(secondQ);
   await attempts.submit(
     secondAttempt.id,
-    answer: '因为熵增不可逆。',
+    answerText: '因为熵增不可逆。',
     isCorrect: false,
-    independent: false,
   );
 
   final third = await conversations.create(title: '再答一次熵');
   await conversations.append(third, role: MessageRole.user, content: '熵到底是什么');
-  final thirdAttempt = await attempts.ensureOpenAttempt(third);
+  final thirdQ = await questions.create(
+    conversationId: third,
+    stem: '再次解释熵增定理',
+  );
+  final thirdAttempt = await attempts.ensureOpen(thirdQ);
   await attempts.submit(
     thirdAttempt.id,
-    answer: '熵是混乱程度的度量。',
+    answerText: '熵是混乱程度的度量。',
     isCorrect: true,
-    independent: true,
   );
-  final thirdAgain = await attempts.ensureOpenAttempt(third);
+  final thirdAgain = await attempts.ensureOpen(thirdQ);
   await attempts.submit(
     thirdAgain.id,
-    answer: '熵也可以看成信息量。',
+    answerText: '熵也可以看成信息量。',
     isCorrect: true,
-    independent: false,
   );
 }
 

@@ -7,19 +7,19 @@ void main() {
     for (final key in [
       'system.intro',
       'system.rule.grounded',
-      'system.rule.study_steps',
+      'system.rule.next_steps',
       'system.memories',
       'mode.chat',
-      'mode.plan',
-      'request.hint',
-      'request.study_steps',
-      'request.previous_line',
-      'tool.add_memory',
-      'tool.update_memory',
-      'tool.delete_memory',
-      'tool.search_memory',
+      'mode.hint',
+      'mode.grade',
+      'tool.manage_memory',
+      'tool.propose_question',
+      'tool.grade_attempt',
+      'tool.get_attempts',
+      'tool.propose_next_steps',
+      'tool.propose_citations',
       'tool.read_material_page',
-      'tool.submit_probe',
+      'tool.search_sources',
     ]) {
       expect(text[key], isNotEmpty, reason: '缺少段落：$key');
     }
@@ -38,7 +38,7 @@ void main() {
     // 用户写下的目标名里带着 {{due}}，它不能被当成归属段落的截止日期占位符。
     expect(
       text.format('system.goal', {'title': '复习 {{due}} 的定义', 'due': ''}),
-      '本次讨论归属：复习 {{due}} 的定义',
+      '本次学习归属：复习 {{due}} 的定义',
     );
   });
 

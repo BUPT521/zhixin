@@ -19,8 +19,9 @@ int requireDayCutoffHour(int hour) {
 /// 把时刻折算成归属日，返回 `YYYY-MM-DD`。
 String dayKey(DateTime now, {int cutoffHour = 4}) {
   requireDayCutoffHour(cutoffHour);
-  final adjusted = now.hour < cutoffHour
-      ? now.subtract(const Duration(days: 1))
-      : now;
+  final local = now.toLocal();
+  final adjusted = local.hour < cutoffHour
+      ? local.subtract(const Duration(days: 1))
+      : local;
   return formatDate(adjusted);
 }

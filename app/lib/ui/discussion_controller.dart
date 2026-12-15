@@ -27,7 +27,6 @@ import 'goal_picker.dart';
 import 'haptics.dart';
 import 'material_picker.dart';
 import 'navigation.dart';
-import 'study_plan_setup.dart';
 import 'study_surface.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -114,6 +113,7 @@ class DiscussionController extends ChangeNotifier {
 
   bool _readFailed = false;
   bool _loadingOlder = false;
+  bool _reachedStart = false;
   bool _retryableNotice = false;
   bool _configured = false;
   bool _initialized = false;
@@ -142,7 +142,7 @@ class DiscussionController extends ChangeNotifier {
   bool get hasOlderMessages =>
       (_search?.open ?? false) && (_search?.ready ?? false)
       ? false
-      : (_view?.hasOlder ?? false);
+      : (!_reachedStart && (_view?.hasOlder ?? false));
 
   /// 查找命中的当前一条；查找关闭或没有命中时为空。
   String? get highlightedMessageId => _search?.highlightedId;
@@ -380,6 +380,7 @@ class DiscussionController extends ChangeNotifier {
           .historyPage(id, beforeMessageId: beforeId);
       if (_disposed || !context.mounted) return;
       _olderMessages = [...page.messages, ..._olderMessages];
+      _reachedStart = !page.hasOlder;
       _loadingOlder = false;
       _setStream(_createStream(context));
       _notify();
@@ -636,16 +637,11 @@ class DiscussionController extends ChangeNotifier {
     final selection = await showMaterialPicker(
       context,
       initialMaterialId: current.materialId,
-      initialPageNo: current.pageNo,
     );
     if (selection == null || _disposed || !context.mounted) return;
     final service = AppScope.of(context).chat.discussion;
     try {
-      await service.setMaterial(
-        current.id,
-        materialId: selection.materialId,
-        pageNo: selection.pageNo,
-      );
+      await service.setMaterial(current.id, materialId: selection.materialId);
       if (_disposed || !context.mounted) return;
       showToast(context, '已使用材料：${selection.label}');
     } catch (error, stack) {
@@ -665,22 +661,9 @@ class DiscussionController extends ChangeNotifier {
   }
 
   Future<void> startStudyPlan(BuildContext context) async {
-    final current = record;
-    final materialId = current?.materialId;
-    if (current == null || materialId == null) return;
-    final scope = AppScope.of(context);
-    final material = await scope.library.material.byId(materialId);
-    if (_disposed || !context.mounted) return;
-    if (material == null) {
-      showFailure('未找到这份材料');
-      return;
-    }
-    await showStudyPlanSetup(
-      context,
-      material: material,
-      conversationId: current.id,
-      initialPage: current.pageNo ?? 1,
-    );
+    final materialId = record?.materialId;
+    if (materialId == null) return;
+    await openMaterial(context, materialId);
   }
 
   Future<void> acceptSuggestion(
@@ -851,11 +834,10 @@ class DiscussionController extends ChangeNotifier {
     ConversationRecord current,
   ) async {
     try {
-      final pageNo = current.pageNo;
-      final page = pageNo == null
+      final materialId = current.materialId;
+      final page = materialId == null
           ? null
-          : await AppScope.of(context).library.material
-                .page(current.materialId!, pageNo);
+          : await AppScope.of(context).library.material.page(materialId, 1);
       if (_disposed || !context.mounted) return;
       await showZhixinSheet<void>(
         context: context,

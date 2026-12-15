@@ -114,9 +114,8 @@ void main() {
     expect(rig.db.driftConnection, isA<AppDatabase>());
     expect(rig.db.driftConnection, same(rig.raw.driftConnection));
 
-    final inside = await rig.db.command(
-      (txn) async => rig.db.driftConnection,
-      label: '读连接',
+    final inside = await rig.db.runWrite(
+      (txn, _) async => rig.db.driftConnection,
     );
     expect(inside, isA<AppDatabase>());
   });

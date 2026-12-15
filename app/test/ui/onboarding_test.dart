@@ -23,7 +23,6 @@ import 'package:zhixin/ui/zhixin_segmented.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
 
 import '../support/fake_server.dart';
-import '../support/sync_rig.dart';
 import '../support/telemetry.dart';
 import 'workspace_support.dart';
 
@@ -71,7 +70,7 @@ void main() {
   });
 
   UpdateCheckService countingUpdates() => UpdateCheckService(
-    serverBaseUrl: () async => syncTestServerUrl,
+    serverBaseUrl: () async => 'http://server.test',
     appVersion: '0.3.0+4',
     publicKeyPem: '内置公钥',
     fetchReleases: (_) async {
@@ -198,7 +197,7 @@ void main() {
   Future<void> enterCredentials(
     WidgetTester tester, {
     required String email,
-    String password = syncTestPassword,
+    String password = 'password123',
     bool register = false,
   }) async {
     if (register) {
@@ -278,11 +277,11 @@ void main() {
   /// 在假服务端先建好一个账号，用例用“登录”而不是“注册”走登录页。
   Future<void> seedAccountOnServer(String email) async {
     await server.client.post(
-      Uri.parse('$syncTestServerUrl/v1/auth/register'),
+      Uri.parse('http://server.test/v1/auth/register'),
       headers: const {'content-type': 'application/json'},
       body: jsonEncode({
         'identifier': email,
-        'password': syncTestPassword,
+        'password': 'password123',
         'code': '123456',
         'device_name': 'seed',
       }),

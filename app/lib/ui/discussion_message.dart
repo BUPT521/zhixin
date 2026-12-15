@@ -62,7 +62,7 @@ class DiscussionMessage extends StatelessWidget {
             spacing: theme.space.sm,
             runSpacing: theme.space.sm,
             children: [
-              for (final path in message.imagePaths)
+              for (final path in message.imageHashes)
                 Semantics(
                   button: true,
                   image: true,

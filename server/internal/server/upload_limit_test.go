@@ -18,7 +18,7 @@ func TestInstanceCapacityIsSharedAndReleased(t *testing.T) {
 		first, second string
 	}{
 		{"backup and attachment", temporaryUploadBudget(8, 6, 3), "POST /v1/backups", "PUT /v1/blobs/{sha256}"},
-		{"sync pull and push", syncConcurrency(1), "GET /v1/sync/commits", "POST /v1/sync/commits"},
+		{"sync pull and push", syncConcurrency(1), "GET /v2/sync/pull", "POST /v2/sync/push"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var handler http.Handler
