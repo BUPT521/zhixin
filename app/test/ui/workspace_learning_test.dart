@@ -428,25 +428,18 @@ void main() {
     // 点检查时先把整份草稿写进未提交尝试，回答再读这一份。
     await tester.ensureVisible(find.text('检查'));
     await tester.tap(find.text('检查').hitTestable());
-    // 等本地检查结果或配置提示；本地兜底会顺带弹一次配置引导。
+    // 没有登录时这次检查不会生成正文，等失败说明出现。
     for (var i = 0; i < 80; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
-      if (find.text('登录后使用学习帮助').evaluate().isNotEmpty) {
-        break;
-      }
-      final result = find.textContaining('本地检查', findRichText: true);
+      final result = find.textContaining('这次没有生成回答', findRichText: true);
       final busy = find.byType(forui.FProgress).evaluate().isNotEmpty;
       if (result.evaluate().isNotEmpty && !busy) break;
     }
-    // 没有登录时本地回答会提示登录，先留在本地继续。
-    if (find.text('登录后使用学习帮助').evaluate().isNotEmpty) {
-      await tester.tap(find.text('继续本地使用'));
-    }
     await settle(tester);
-    expect(find.textContaining('本地检查', findRichText: true), findsWidgets);
+    expect(find.textContaining('这次没有生成回答', findRichText: true), findsWidgets);
 
     final draft = (await tester.runAsync(
       () => scope!.chat.learning.view(questionId!),

@@ -517,7 +517,11 @@ void main() {
     // 调用失败按统一口径记为模型失败，界面据此给重试入口；不再写死为假。
     expect(result.outcome.modelFailed, isTrue);
     expect(result.outcome.usable, isFalse);
-    expect(result.attempt.helps.single.content, isNotEmpty);
+    // 失败的那一次帮助不写正文，只留下收尾状态，重新打开学习页时据此恢复说明。
+    final help = result.attempt.helps.single;
+    expect(help.content, isEmpty);
+    expect(help.fromModel, isFalse);
+    expect(help.notices, [Notice.modelCallFailed]);
   });
 
   test('应用内帮助自动记为用了提示，不需要在表单里再勾一次', () async {

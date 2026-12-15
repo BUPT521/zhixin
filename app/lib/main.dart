@@ -244,7 +244,7 @@ Future<T?> _readOrNull<T>(Future<T> Function() read) async {
 }
 
 /// 提示词资源缺失时不让应用起不来：本机记录、检索与导出都不依赖模型，
-/// 失败记进诊断记录，回答时按本地兜底处理。
+/// 失败记进诊断记录，回答按调用失败说明。
 Future<void> _loadPromptText(CrashLog? crashLog) async {
   try {
     await PromptAssets.load();

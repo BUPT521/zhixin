@@ -423,11 +423,6 @@ class _LearningPageState extends State<LearningPage>
           result.skipped,
         );
       });
-      if (!mounted) return;
-      if (!result.fromModel &&
-          result.notices.contains(Notice.modelNotConfigured)) {
-        await _showModelGuide();
-      }
     } catch (error, stack) {
       if (!mounted) return;
       if (identical(_cancelToken, cancel)) _cancelToken = null;
@@ -496,20 +491,6 @@ class _LearningPageState extends State<LearningPage>
       commitId: commitId,
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),
-    );
-  }
-
-  /// 模型不可用时的引导：说明现在能做什么，并把登录入口接回调用方。
-  Future<void> _showModelGuide() async {
-    await showModelSetupGuide(
-      context,
-      dialog: true,
-      title: '登录后使用学习帮助',
-      content:
-          '提示、讲解和检查经登录后的知新服务发出。登录之后，回答会结合当前题目与上次尝试；'
-          '现在可以先写已知条件、记录卡住的地方，题目、作答与帮助都会保存在本机。'
-          '登录完成回到这道题，点「用模型重新获取」，会接着回答同一个问题，不用重写题目。',
-      onConfigure: _openModelAccount,
     );
   }
 

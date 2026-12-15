@@ -85,13 +85,13 @@ class _NoticeContext {
 String? _sentenceOf(Notice notice, _NoticeContext context) {
   switch (notice) {
     case Notice.modelConfigReadFailed:
-      return '模型配置读取失败，这次先用本地规则回答；问题与本地回答会保存在本机。'
-          '可以重新打开这条记录再试。';
+      return '读取模型配置失败，这次没有生成回答；问题已经保存在本机。'
+          '可以点「重试这次回答」，或重新打开这条记录再试。';
     case Notice.modelNotConfigured:
       // 没有可发送内容时由下一句一并说明，不重复讲一遍模型未配置。
       if (context.has(Notice.noSendableContent)) return null;
-      return '还没有登录知新服务，这次先用本地规则回答；问题与本地回答会保存在本机。'
-          '登录之后回到这里重新回答。';
+      return '还没有登录知新服务，这次没有调用模型；问题与已写内容仍在本机。'
+          '登录之后可以重新回答。';
     case Notice.noSendableContent:
       return context.has(Notice.modelNotConfigured)
           ? '还没有登录知新服务，图片没有发送；题目与已写内容仍在本机。登录后可以重新回答。'
@@ -100,8 +100,8 @@ String? _sentenceOf(Notice notice, _NoticeContext context) {
     case Notice.imagesUnavailable:
       return _omittedImagesText(context.omittedImages);
     case Notice.modelCallFailed:
-      return '模型调用失败${_failureSuffix(context.failure)}，已切换为本地规则回答；'
-          '问题与本地回答会保存在本机。'
+      return '模型调用失败${_failureSuffix(context.failure)}，这次没有生成回答；'
+          '问题与附件已经保存在本机。'
           '${_modelNextStep(context.failure, context.quotaReason)}';
     case Notice.answerTruncated:
       return '回答被截断，已保留已经生成的部分。';
@@ -125,6 +125,7 @@ String _failureSuffix(LlmFailure? failure) =>
 /// 用完与余额副本同步中只能等恢复，因此这几种不给购买入口。
 String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
     switch (failure) {
+      LlmFailure.notConfigured => '登录知新服务之后可以点「重试这次回答」。',
       LlmFailure.auth => '请先登录并确认模型名在服务端允许的列表里，改好后再点「重试这次回答」。',
       LlmFailure.contactUnverified =>
         '先在账号页确认一种登录方式，确认后才能使用知新服务的托管额度，改好后再点「重试这次回答」。',

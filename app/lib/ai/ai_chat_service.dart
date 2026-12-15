@@ -13,7 +13,7 @@ import 'llm_context_budget.dart';
 /// 回答来源的接口；应用只依赖它，测试可以换成固定回答。
 abstract class BuddyAi {
   /// 当前的模型配置；没有配置时返回 [Success] 里的空值，读取失败返回
-  /// [Failure]。回答路径可以把失败当成“暂时没有可用配置”继续走本地兜底，
+  /// [Failure]。回答路径把失败当成“暂时没有可用配置”，说明原因并给出重试；
   /// 设置页则要把两种情况分开说明。
   Future<Result<LlmConfig?>> config();
 
@@ -41,9 +41,9 @@ const int buddyHistoryCharBudget = 12000;
 /// 从最近一条向前选取讨论历史，累计字数不超过 [buddyHistoryCharBudget]。
 ///
 /// 第一条用户消息是这次讨论的原问题，即使已不在预算内也保留在最前面。
-/// 本地规则写下的回答不进入模型历史：重答时那几句兜底话不是上一次的讲解，
-/// 带进去会让模型接着套话往下说。讨论页与系统学习共用这一份规则，避免两处
-/// 各写一个固定条数。
+/// 不是模型给出的回答不进入模型历史：失败的那一轮没有正文，停止与中断只留下
+/// 已经生成的部分，带进下一轮会让模型接着残句往下说。讨论页与系统学习共用
+/// 这一份规则，避免两处各写一个固定条数。
 List<ChatMessage> selectBuddyHistory(
   List<ChatMessage> history, {
   int charBudget = buddyHistoryCharBudget,

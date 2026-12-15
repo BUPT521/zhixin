@@ -38,7 +38,8 @@ class AnswerRun {
 /// 的计算也逐字重复。三条路径（讨论、作答、系统学习）现在只有历史、图片与
 /// 落库的差异，收尾状态一律从这里取。
 ///
-/// [localFallback] 在模型没有给出回答，或给出中断却没有任何正文时调用。
+/// 模型没有给出回答时不写正文：失败说明与恢复入口由界面按 [AnswerOutcome.failure]
+/// 与 `notices` 给出，重试沿用原问题。
 Future<AnswerRun> runAnswer({
   required BuddyAi ai,
   required String Function() filesDir,
@@ -53,7 +54,6 @@ Future<AnswerRun> runAnswer({
   LlmConfig? config,
   void Function(String text)? onPartial,
   LlmCancelToken? cancelToken,
-  required String Function() localFallback,
 }) async {
   final run = await askBuddyModel(
     ai: ai,
@@ -74,7 +74,7 @@ Future<AnswerRun> runAnswer({
   final answer = run.answer;
   final outcome = answer == null
       ? AnswerOutcome(
-          text: localFallback(),
+          text: '',
           fromModel: false,
           stopped: false,
           interrupted: false,
@@ -90,7 +90,6 @@ Future<AnswerRun> runAnswer({
           omittedImages: run.omittedImages,
           failure: run.failure,
           quotaReason: run.quotaReason,
-          localFallback: localFallback,
         );
   return AnswerRun(
     run: run,

@@ -46,7 +46,7 @@ class _Harness {
   int epoch = 0;
   late final _FakeAi ai = _FakeAi(reply);
 
-  Future<AnswerRun> run({String Function()? localFallback}) => runAnswer(
+  Future<AnswerRun> run() => runAnswer(
     ai: ai,
     filesDir: () => 'unused',
     runtime: testRuntime(dataEpoch: () => epoch),
@@ -57,7 +57,6 @@ class _Harness {
     text: '条件概率怎么算',
     imagePaths: const [],
     config: const LlmConfig(apiKey: 'test'),
-    localFallback: localFallback ?? () => '本地建议',
   );
 }
 
@@ -126,7 +125,7 @@ void main() {
     expect(truncated.outcome.notices, contains(Notice.answerTruncated));
   });
 
-  test('调用失败退回本地正文，并统一按模型失败记录', () async {
+  test('调用失败不写正文，按模型失败记录并留下重试状态', () async {
     final result = await runAnswer(
       ai: _FailingAi(),
       filesDir: () => 'unused',
@@ -138,13 +137,14 @@ void main() {
       text: '问题',
       imagePaths: const [],
       config: const LlmConfig(apiKey: 'test'),
-      localFallback: () => '本地建议',
     );
 
     expect(result.answer, isNull);
     expect(result.outcome.fromModel, isFalse);
     expect(result.outcome.modelFailed, isTrue);
-    expect(result.outcome.text, '本地建议');
+    expect(result.outcome.text, '');
+    expect(result.outcome.failure, LlmFailure.offline);
+    expect(result.outcome.notices, contains(Notice.modelCallFailed));
     expect(result.outcome.usable, isFalse);
     expect(result.usedPages, isEmpty);
   });
@@ -162,7 +162,6 @@ void main() {
       text: '问题',
       imagePaths: const [],
       config: const LlmConfig(apiKey: 'test'),
-      localFallback: () => '本地建议',
     );
 
     await expectLater(

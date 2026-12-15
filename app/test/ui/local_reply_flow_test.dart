@@ -12,7 +12,7 @@ import 'package:zhixin/ui/workspace_widgets.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
-/// 没有模型时的提问、配置与重答入口走同一条界面流程。
+/// 没有模型时的提问、配置与重试入口走同一条界面流程。
 ///
 /// 生成提示一直在动，等界面用 waitFor 轮询，不能依赖 pumpAndSettle 收尾。
 void main() {
@@ -23,39 +23,51 @@ void main() {
     secrets = useFakeSecureStorage();
   });
 
+  /// 一次性提示浮在页面底部，会挡住下方的恢复入口，先等它自己收掉。
   Future<void> clearToasts(WidgetTester tester) async {
     if (find.byType(forui.FToaster).evaluate().isEmpty) return;
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets('未登录时本地回答给出步骤与登录入口，登录之前不给重新回答', (tester) async {
+  Future<void> openDiscussion(WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-
     await tester.runAsync(() async {
       await tester.pumpWidget(const ZhixinApp());
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
     await waitFor(tester, find.text('输入问题…'), rounds: 80);
+  }
 
-    await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
+  Future<void> ask(WidgetTester tester, String text) async {
+    await tester.enterText(find.byType(EditableText).first, text);
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
     await waitFor(
       tester,
-      find.textContaining('本地规则回答', findRichText: true),
+      find.textContaining('这次没有生成回答', findRichText: true),
       rounds: 80,
     );
     await clearToasts(tester);
+  }
 
-    // 本地回答针对刚输入的问题给步骤；来源说明与登录入口在回答下方的一条
-    // 提示里，回答本身只留标签，不再在正文里另摆按钮。
-    expect(find.textContaining('已知量和要求的量', findRichText: true), findsWidgets);
+  testWidgets('未登录时不写本地回答，回答下方给登录与重试两个入口', (tester) async {
+    await openDiscussion(tester);
+    await ask(tester, '解方程 3x+2=8，求 x');
+
+    // 失败说明与恢复入口在问题下方的那一条提示里；不写出本地规则回答，也没有
+    // 回答正文。
+    expect(find.textContaining('已知量和要求的量', findRichText: true), findsNothing);
+    expect(
+      find.textContaining('还没有登录知新服务', findRichText: true),
+      findsOneWidget,
+    );
     expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '重试这次回答'), findsOneWidget);
     expect(
       find.ancestor(
         of: find.widgetWithText(forui.FButton, '登录后使用模型'),
@@ -64,65 +76,33 @@ void main() {
       findsOneWidget,
     );
 
-    // 从回答下方的提示进入账号页，登录后可以重答原问题。
-    await tester.tap(find.widgetWithText(forui.FButton, '登录后使用模型'));
+    // 从提示进入账号页；退出之后回到讨论，问题与失败说明都还在。
+    final signIn = find.widgetWithText(forui.FButton, '登录后使用模型');
+    await tester.ensureVisible(signIn);
+    await tester.pump();
+    await tester.tap(signIn);
     await waitFor(tester, find.text('还没有账号？注册'), rounds: 80);
     expect(secrets[LlmConfigStore.storageKey], isNull);
-
-    // 回到原来的讨论：仍然没有登录，恢复入口保持登录引导，不出现重新回答。
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await waitFor(tester, find.text('登录后使用模型'), rounds: 80);
     expect(find.textContaining('解方程 3x+2=8', findRichText: true), findsWidgets);
-    expect(find.widgetWithText(forui.FButton, '用模型重新回答'), findsNothing);
   });
 
-  testWidgets('模型未登录时保留问题并给登录入口', (tester) async {
-    tester.view.physicalSize = const Size(390, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('模型未登录时保留问题，只给失败说明与两个恢复入口', (tester) async {
     // 模型配置只记模型名；测试环境里没有登录，模型调用因此失败，走失败分支。
     secrets[LlmConfigStore.storageKey] = jsonEncode({
       'model': 'test-model',
       'allow_images': '1',
       'context_window_tokens': '65536',
     });
+    await openDiscussion(tester);
+    await ask(tester, '解方程 3x+2=8，求 x');
 
-    await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await waitFor(tester, find.text('输入问题…'), rounds: 80);
-
-    await tester.enterText(find.byType(EditableText).first, '解方程 3x+2=8，求 x');
-    await tester.pump();
-    await tester.tap(find.bySemanticsLabel('发送'));
-    await waitFor(
-      tester,
-      find.textContaining('本地规则回答', findRichText: true),
-      rounds: 80,
-    );
-
-    // 用户消息已经落库；没有登录时模型调用发不出去，恢复入口只有登录。
-    // 入口在回答下方的那一条提示里，按钮仍是 Forui 的按钮。
-    await waitFor(
-      tester,
-      find.widgetWithText(forui.FButton, '登录后使用模型'),
-      rounds: 80,
-    );
+    expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '重试这次回答'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '用模型重新回答'), findsNothing);
-    expect(find.widgetWithText(forui.FButton, '重试这次回答'), findsNothing);
 
-    // 未登录时点入口进入账号页；关掉之后回到讨论，回答与问题都没有变化。
-    await tester.tap(find.widgetWithText(forui.FButton, '登录后使用模型').first);
-    await waitFor(tester, find.text('还没有账号？注册'), rounds: 80);
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-    await waitFor(tester, find.text('登录后使用模型'), rounds: 80);
-    expect(find.textContaining('本地规则回答', findRichText: true), findsOneWidget);
-
-    // 首页的记录卡也会显示这个问题；讨论标题栏也会显示首条消息，这里只看
-    // 讨论页里有没有这条用户消息。
+    // 首页的记录卡也会显示这个问题；讨论页里保留用户消息本身。
     expect(
       find.descendant(
         of: find.byType(DiscussionChat),

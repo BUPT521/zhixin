@@ -915,7 +915,7 @@ class AppComposition {
   /// 读取模型配置；每次现拼知新服务的地址并换上当前账号的访问令牌。
   ///
   /// 令牌不进 Keystore，每次回答前从这里取；没有登录时返回 null，回答按未
-  /// 配置退回本地兜底，设置页另有说明。
+  /// 配置说明并给出登录与重试入口，设置页另有说明。
   Future<LlmConfig?> _configuredModelConfig() async {
     final read = await _llmStore.read();
     final stored = read.valueOrNull;

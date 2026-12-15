@@ -171,7 +171,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('本地回答不在正文上方标来源，来源写在下方说明里', (tester) async {
+  testWidgets('不是模型给出的回答不在正文上方标来源，说明写在下方', (tester) async {
     await tester.pumpWidget(
       app(
         DiscussionMessage(

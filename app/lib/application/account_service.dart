@@ -597,7 +597,7 @@ class AccountService {
   ///
   /// 保存的配置里只有模型名、上下文上限与图片开关，地址按
   /// [responsesEndpoint] 现拼，令牌不进 Keystore。没有登录或令牌取不到时返回
-  /// null，让回答按未配置退回本地兜底；界面在设置页说明要先登录。
+  /// null，让回答按未配置说明并给出登录入口；界面在设置页说明要先登录。
   Future<LlmConfig?> authorizeModelConfig(LlmConfig? stored) async {
     if (stored == null) return null;
     final target = await _hostedModelEndpoint();

@@ -5,12 +5,9 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 
 void main() {
-  String fallback() => '本地建议';
-
   test('停止生成保留已经显示的部分，并记为用户停止', () {
     final outcome = interpretModelAnswer(
       const BuddyReply(text: '先看定义', stopped: true),
-      localFallback: fallback,
     );
 
     expect(outcome.text, '先看定义');
@@ -23,7 +20,6 @@ void main() {
   test('还没有正文就停止时不把空回答当成模型结果', () {
     final outcome = interpretModelAnswer(
       const BuddyReply(text: '  ', stopped: true),
-      localFallback: fallback,
     );
 
     expect(outcome.text, '已停止生成。');
@@ -31,15 +27,14 @@ void main() {
     expect(outcome.notices, [Notice.userStopped]);
   });
 
-  test('中断且没有正文时退回本地，并保留之前的提示状态', () {
+  test('中断且没有正文时不写正文，按调用失败保留之前的提示状态', () {
     final outcome = interpretModelAnswer(
       const BuddyReply(text: '', interrupted: true),
       notices: const [Notice.imagesUnavailable],
       omittedImages: const [AttachmentOmissionReason.uploadDisabled],
-      localFallback: fallback,
     );
 
-    expect(outcome.text, '本地建议');
+    expect(outcome.text, '');
     expect(outcome.fromModel, isFalse);
     expect(outcome.interrupted, isFalse);
     expect(outcome.modelFailed, isTrue);
@@ -54,7 +49,6 @@ void main() {
         interrupted: true,
         interruptedReason: '连接中断',
       ),
-      localFallback: fallback,
     );
     expect(interrupted.text, '先看定义');
     expect(interrupted.fromModel, isTrue);
@@ -64,7 +58,6 @@ void main() {
 
     final truncated = interpretModelAnswer(
       const BuddyReply(text: '先看定义', truncated: true),
-      localFallback: fallback,
     );
     expect(truncated.text, '先看定义');
     expect(truncated.fromModel, isTrue);
@@ -72,14 +65,13 @@ void main() {
   });
 
   test('可用性判断统一：只有来自模型、未停止、未中断、未截断才算完整', () {
-    bool usable(BuddyReply reply) =>
-        interpretModelAnswer(reply, localFallback: fallback).usable;
+    bool usable(BuddyReply reply) => interpretModelAnswer(reply).usable;
 
     expect(usable(const BuddyReply(text: '完整回答')), isTrue);
     expect(usable(const BuddyReply(text: '先看定义', stopped: true)), isFalse);
     expect(usable(const BuddyReply(text: '先看定义', interrupted: true)), isFalse);
     expect(usable(const BuddyReply(text: '先看定义', truncated: true)), isFalse);
-    // 中断且没有正文时退回本地：正文不是模型给的，同样不可用。
+    // 中断且没有正文时没有可用的正文，同样不可用。
     expect(usable(const BuddyReply(text: '', interrupted: true)), isFalse);
   });
 
@@ -90,7 +82,6 @@ void main() {
         interrupted: true,
         interruptedReason: '连接中断',
       ),
-      localFallback: fallback,
     );
     expect(outcome.truncated, isFalse);
     final blanked = outcome.copyWith(text: '');

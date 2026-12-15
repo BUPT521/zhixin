@@ -23,7 +23,7 @@ Android 版已支持讨论与作答、材料导入、系统学习、记忆管理
 | 客户端 | Flutter 3.50.3、Dart 3.14.3、Forui、material_ui 和 Lucide，版本见 [CI](.github/workflows/ci.yml) 与 [pubspec.yaml](app/pubspec.yaml) |
 | Android | Android 11（API 30）及以上，arm64，构建使用 JDK 21 和 Android SDK 36 |
 | 本地数据 | Drift 与 SQLite 保存业务记录和版本历史，附件按内容哈希存为文件，见[数据模型](docs/01-ER数据模型.md) |
-| 模型 | 登录后使用[知新服务](docs/adr/0050-客户端统一为知新服务.md)，离线时提供本地建议 |
+| 模型 | 登录后使用[知新服务](docs/adr/0050-客户端统一为知新服务.md)，未登录、断网或调用失败时说明原因并给出重试入口 |
 | 服务端 | Go 1.27、PostgreSQL 和 S3 兼容对象存储，配置与本地运行见[服务端说明](server/README.md) |
 
 在 `app/` 依次执行 `flutter pub get` 和 `flutter run`。打包与签名见[应用说明](app/README.md)和[发版工作流](.github/workflows/release.yml)，服务端部署与回滚见[运维手册](server/运维手册.md#49-自动部署与回滚)。

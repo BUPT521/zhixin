@@ -604,7 +604,7 @@ void main() {
     );
   });
 
-  test('V1：模型不可用时本地兜底，记录照常保存', () async {
+  test('V1：模型不可用时按调用失败说明，记录照常保存', () async {
     final h = _Harness(
       error: const LlmException(LlmFailure.notConfigured, '还没有登录知新服务'),
     );
@@ -613,10 +613,11 @@ void main() {
 
     final result = await h.service.reply(text: '独立性是什么意思');
     expect(result.fromModel, isFalse);
-    // 没有配置模型不算调用失败，界面给的是配置入口而不是重试入口。
-    expect(result.modelFailed, isFalse);
-    expect(result.notices, [Notice.modelNotConfigured]);
-    expect(result.reply, isNotEmpty);
+    // 没有配置模型与调用失败走同一条路径：这次没有正文，界面给失败说明与
+    // 登录、重试入口。
+    expect(result.modelFailed, isTrue);
+    expect(result.notices, [Notice.modelCallFailed]);
+    expect(result.reply, isEmpty);
     expect(
       await h.service.history(result.userMessage.conversationId),
       hasLength(2),
@@ -634,9 +635,9 @@ void main() {
     final first = await h.service.reply(text: '为什么这里需要独立性？');
     final id = first.userMessage.conversationId;
     expect(first.fromModel, isFalse);
-    // 本地回答给出学习步骤，恢复入口由结构化状态决定。
-    expect(first.reply, contains('为什么这里需要独立性'));
-    expect(first.notices, contains(Notice.modelNotConfigured));
+    // 失败的那一轮不写正文，恢复入口由结构化状态决定。
+    expect(first.reply, isEmpty);
+    expect(first.notices, contains(Notice.modelCallFailed));
 
     h.ai
       ..error = null

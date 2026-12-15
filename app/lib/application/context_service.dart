@@ -79,7 +79,7 @@ class ContextService {
     final now = current.now;
     final goals = await tasks.activeGoals();
     final goal = goalId == null ? null : await tasks.goalById(goalId);
-    // 待办与最近尝试只服务普通问答的本地兜底和安排学习；
+    // 待办与最近尝试只服务普通问答的下一步建议和安排学习；
     // 提示、讲解与检查用不到它们，因此不读。
     final withPlanContext = mode == BuddyMode.chat || mode == BuddyMode.plan;
     final openItems = withPlanContext

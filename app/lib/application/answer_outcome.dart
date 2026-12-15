@@ -29,7 +29,7 @@ class AnswerOutcome {
   final bool stopped;
   final bool interrupted;
 
-  /// 模型回答不可用，已退回本地规则。
+  /// 模型回答不可用：这次没有生成正文，说明与恢复入口由界面给出。
   final bool modelFailed;
 
   /// 这次回答需要界面区分的情况。
@@ -75,15 +75,14 @@ class AnswerOutcome {
 /// 把停止、生成中断与长度截断统一成界面要显示的结果。
 ///
 /// 讨论与作答原先各写一份相同的判断与提示语，改其中一处时另一处仍按旧规则
-/// 处理；两条路径现在都走这里，只有退回本地的正文与之前的状态由调用方给出。
-/// [localFallback] 只在模型给出中断却没有任何正文时调用。
+/// 处理；两条路径现在都走这里，之前的状态由调用方给出。模型给出中断却没有
+/// 任何正文时，这次按调用失败处理：不写出正文，由界面说明失败原因并给出重试。
 AnswerOutcome interpretModelAnswer(
   BuddyReply answer, {
   List<Notice> notices = const [],
   List<AttachmentOmissionReason> omittedImages = const [],
   LlmFailure? failure,
   QuotaExhaustedReason? quotaReason,
-  required String Function() localFallback,
 }) {
   if (answer.stopped) {
     final partial = answer.text.trim();
@@ -103,7 +102,7 @@ AnswerOutcome interpretModelAnswer(
     final partial = answer.text.trim();
     if (partial.isEmpty) {
       return AnswerOutcome(
-        text: localFallback(),
+        text: '',
         fromModel: false,
         stopped: false,
         interrupted: false,

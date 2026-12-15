@@ -285,10 +285,10 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   /// 最后一条回答的收尾说明与恢复入口。
   ///
-  /// 回答本身不写角色名、不画来源图标，也不给本地规则回答加标签：失败、截断、
-  /// 停止与本地规则回答要说明的事都放在回答下方同一条提示里，和学习页的帮助卡
-  /// 一样，说明与入口都只有一处。重新打开讨论时按保存下来的状态写同一条说明，
-  /// 刷新前后看到的是同一处。
+  /// 回答本身不写角色名、不画来源图标，也不给失败的回答加标签：失败、截断与
+  /// 停止要说明的事都放在回答下方同一条提示里，和学习页的帮助卡一样，说明与
+  /// 入口都只有一处。重新打开讨论时按保存下来的状态写同一条说明，刷新前后
+  /// 看到的是同一处。
   BuddyNoticeEntry? _replyNotice() {
     if (_controller.reply.streaming) return null;
     final messages = _controller.messages;
@@ -354,8 +354,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
     );
   }
 
-  /// 本地规则回答与没写完的回答下方的恢复入口；按钮与失败类型都由保存的
-  /// 状态给出，重新打开讨论之后仍然有效。
+  /// 失败的回答与没写完的回答下方的恢复入口；按钮与失败类型都由保存的状态
+  /// 给出，重新打开讨论之后仍然有效。
   Widget _recoveryButtons({
     required String label,
     required SavedAnswerStatus saved,
@@ -742,7 +742,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
     final notice = _state._replyNotice();
     return [
       for (final message in _c.messages)
-        if (!hiddenAssistantIds.contains(message.id))
+        if (!hiddenAssistantIds.contains(message.id) && !_blankAnswer(message))
           BuddyMessageEntry(message: message),
       if (streaming)
         BuddyStreamingEntry(
@@ -761,6 +761,13 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       ?notice,
     ];
   }
+
+  /// 模型失败、这次没有正文的回答只保留收尾状态：正文为空，失败说明与重试由
+  /// 下方那条提示给出，时间线里不再画一条空白的回答。
+  bool _blankAnswer(ChatMessage message) =>
+      message.role == MessageRole.assistant &&
+      message.content.trim().isEmpty &&
+      (message.payload?.modelFailed ?? false);
 
   @override
   Widget? get emptyState => Center(

@@ -511,6 +511,10 @@ class ConversationRepository {
 
   /// 追加一条消息；只有图片时 `content` 可以为空。
   ///
+  /// 模型失败、这次没有生成正文时也允许正文为空：收尾状态（失败说明与重试
+  /// 入口）仍在结构化补充里，重新打开讨论时据此恢复，界面不画空白的回答。
+  /// 正文、图片与结构化补充都为空才视为一条空消息。
+  ///
   /// 角色只有用户、搭子与系统三种真实取值，未知值不写库，避免把坏数据留给
   /// 后面的读取与提示词拼装。
   Future<ChatMessage> append(
@@ -528,7 +532,7 @@ class ConversationRepository {
     final paths = imagePaths
         .where((path) => path.trim().isNotEmpty)
         .toList(growable: false);
-    if (text.isEmpty && paths.isEmpty) {
+    if (text.isEmpty && paths.isEmpty && (payload?.isEmpty ?? true)) {
       throw ArgumentError('消息不能为空');
     }
     final now = _clock();

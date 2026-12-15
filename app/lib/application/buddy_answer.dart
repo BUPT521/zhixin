@@ -43,8 +43,10 @@ class BuddyAnswerRun {
   /// 没有可发送的内容，本次没有调用模型。
   final bool notSent;
 
-  /// 模型已经配置、调用失败；界面据此给出重试入口。
-  bool get modelFailed => notices.contains(Notice.modelCallFailed);
+  /// 模型不可用：没有配置、配置读取失败或调用失败；界面据此给出重试入口。
+  bool get modelFailed =>
+      notices.contains(Notice.modelCallFailed) ||
+      notices.contains(Notice.modelConfigReadFailed);
 
   /// 这次调用被用户停止：不算失败，调用方应停止后续批次，不再补发请求。
   bool get cancelled => failure == LlmFailure.cancelled;
@@ -89,6 +91,7 @@ Future<BuddyAnswerRun> askBuddyModel({
     current = read.config;
     notices.addAll(read.notices);
   }
+  final configReadFailed = notices.contains(Notice.modelConfigReadFailed);
   final prepared = await AttachmentService(filesDir: filesDir)
       .prepare(imagePaths, enabled: current?.allowImages ?? false);
   if (prepared.omitted.isNotEmpty) notices.add(Notice.imagesUnavailable);
@@ -98,7 +101,7 @@ Future<BuddyAnswerRun> askBuddyModel({
   // 一段固定的检查说明，题目本身只有图片时，没有一张图片发出去就没有可检查
   // 的内容，[requiresImages] 因此要求至少有一张图片。
   if (prepared.images.isEmpty && (text.trim().isEmpty || requiresImages)) {
-    if (!modelReady && !notices.contains(Notice.modelConfigReadFailed)) {
+    if (!modelReady && !configReadFailed) {
       notices.add(Notice.modelNotConfigured);
     }
     notices.add(Notice.noSendableContent);
@@ -133,17 +136,17 @@ Future<BuddyAnswerRun> askBuddyModel({
     if (error.failure != LlmFailure.cancelled) {
       recordFailure?.call(error, stack, kind: 'model_call');
     }
-    if (error.failure != LlmFailure.notConfigured) {
+    // 失败一律按调用失败说明：这次没有正文，说明与重试都在界面同一处。配置
+    // 读取失败已经有自己的一条说明，不重复加；它的原因也不是“没有登录”。
+    if (!configReadFailed) {
       notices.add(Notice.modelCallFailed);
-    } else if (!notices.contains(Notice.modelConfigReadFailed)) {
-      notices.add(Notice.modelNotConfigured);
     }
     return BuddyAnswerRun(
       config: current,
       answer: null,
       notices: notices,
       omittedImages: prepared.omitted,
-      failure: error.failure,
+      failure: configReadFailed ? null : error.failure,
       quotaReason: error.quotaReason,
     );
   } catch (error, stack) {

@@ -472,9 +472,9 @@ class DiscussionService {
 
   /// 用当前配置的模型重新回答最后一条用户消息。
   ///
-  /// 本地兜底回答已经保存，配置好模型之后从同一条讨论接着回答同一个问题：
-  /// 不重复写用户消息，也不改写原来的回答，新回答追加在后面。问题、作答与
-  /// 材料位置都保留，用户可以对照两条回答。
+  /// 上一轮失败或已经登录之后，从同一条讨论接着回答同一个问题：不重复写用户
+  /// 消息，失败的那一轮没有正文，新回答追加在后面。问题、作答与材料位置都
+  /// 保留，用户可以对照两次结果。
   Future<ChatResult> _repeatLast({
     required String conversationId,
     required void Function(String text)? onPartial,
@@ -515,7 +515,7 @@ class DiscussionService {
     );
   }
 
-  /// 调用模型并写回回答；模型不可用时按同一入口写本地兜底。
+  /// 调用模型并写回回答；模型不可用时这次没有正文，收尾状态仍随消息落库。
   ///
   /// [record] 是调用方已经读到的记录，材料位置与记忆范围都从它取，不再按
   /// 编号读一次；[config] 同理，重答已经读过配置，传进来复用。
@@ -563,8 +563,6 @@ class DiscussionService {
               const <String>[]);
     final sentImages = imageRefs.isNotEmpty ? imageRefs : earlierImages;
     final hasLocalImages = hasImages || earlierImages.isNotEmpty;
-    String localFallback() =>
-        localBuddyReply(facts, text: text, hasImages: hasLocalImages);
     // 调用模型、核对代次与收尾状态都在共用的回答流水线里；这里只管讨论特有
     // 的图片占位、建议与引用，以及消息的落库。
     final run = await runAnswer(
@@ -581,7 +579,6 @@ class DiscussionService {
       config: config,
       onPartial: onPartial,
       cancelToken: cancelToken,
-      localFallback: localFallback,
     );
     var outcome = run.outcome;
     var skipped = <MemorySkip>[];
@@ -595,7 +592,7 @@ class DiscussionService {
       }
       nextSteps = localNextStep(facts, text: text, hasImages: hasLocalImages);
     } else if (run.answer == null) {
-      // 模型没配置或调用失败：本地回答已经写好，再补一条本地建议。
+      // 模型没配置或调用失败：这次没有正文，仍按本轮输入给一条下一步建议。
       nextSteps = localNextStep(facts, text: text, hasImages: hasLocalImages);
     } else if (run.usable) {
       nextSteps = uniqueById(

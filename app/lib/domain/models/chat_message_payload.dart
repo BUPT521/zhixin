@@ -29,7 +29,7 @@ class ChatMessagePayload {
     this.usedPages = const [],
   });
 
-  /// 正文来源：`true` 来自模型、`false` 来自本地规则、空表示没有记录。
+  /// 正文来源：`true` 来自模型、`false` 表示这次没有模型回答、空表示没有记录。
   final bool? fromModel;
 
   /// 用户在生成过程中点了停止。
@@ -38,7 +38,8 @@ class ChatMessagePayload {
   /// 正文已经显示之后生成中断。
   final bool interrupted;
 
-  /// 模型不可用，已退回本地规则。
+  /// 模型不可用，这次没有生成正文；失败说明与重试入口按 [notices] 与
+  /// [failureName] 恢复。
   final bool modelFailed;
 
   /// 模型失败的类型名（`LlmFailure.name`）；由应用层映射成枚举。

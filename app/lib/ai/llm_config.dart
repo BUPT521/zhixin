@@ -14,8 +14,8 @@ const int buddyMinOutputTokens = 16;
 ///
 /// 客户端只用“知新服务”：接口地址在运行时由账号服务按 `<服务地址>` 拼出，对话
 /// 走 `/v1/llm/responses`，嵌入走 `/v1/llm/embeddings`（ADR-0052）；访问令牌代替
-/// key 临时填进请求，两者都不写进本机配置。令牌过期、退出登录或没有登录时回答
-/// 退回本地兜底（ADR-0008、ADR-0009）。
+/// key 临时填进请求，两者都不写进本机配置。令牌过期、退出登录或没有登录时不发
+/// 模型请求，回答按调用失败说明并给出登录与重试入口（ADR-0008、ADR-0009）。
 class LlmConfig {
   const LlmConfig({
     this.model = defaultModel,

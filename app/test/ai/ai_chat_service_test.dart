@@ -1422,7 +1422,7 @@ void main() {
     );
   });
 
-  test('本地规则回答不进入模型历史，重答时只带用户说过的话', () {
+  test('不是模型给出的回答不进入模型历史，重答时只带用户说过的话', () {
     ChatMessage message(
       String id,
       MessageRole role,

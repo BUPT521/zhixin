@@ -24,7 +24,7 @@ import 'zhixin_toast.dart';
 ///
 /// 回答不写角色名，也不画来源图标：同一条讨论里只有用户与搭子两种发声，气泡与
 /// 直排正文已经把两者分开。需要说明的只有停止、中断与截断这些状态，用标签写在
-/// 正文上方；本地规则回答的来源与恢复入口在下方同一条提示里。
+/// 正文上方；失败说明与恢复入口在下方同一条提示里。
 class DiscussionMessage extends StatelessWidget {
   const DiscussionMessage({
     super.key,

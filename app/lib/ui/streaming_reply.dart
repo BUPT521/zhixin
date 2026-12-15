@@ -89,7 +89,7 @@ class StreamingReplyBuffer {
   }
 
   /// 请求收尾：若刚发出过流式正文且仍在淡入窗口内，最多等待 [_drainWindow]
-  /// 排空视觉尾段；本地兜底、主动停止或空正文则同步立即完成。窗口从最后一次
+  /// 排空视觉尾段；主动停止、调用失败或空正文则同步立即完成。窗口从最后一次
   /// 分片起算，收尾请求之后迟到的分片会重新计时，末尾不会被提前截断。
   void requestSettle({bool immediate = false, VoidCallback? onDone}) {
     if (_disposed || !_active) return;

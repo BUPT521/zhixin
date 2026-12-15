@@ -6,14 +6,14 @@ import '../app_scope.dart';
 import '../application/memory_view.dart';
 import 'failure_feedback.dart';
 import 'theme.dart';
-import 'zhixin_dialog.dart';
 import 'zhixin_toast.dart';
 
 /// 模型未配置或调用失败时，回答下方的恢复入口。
 ///
 /// 讨论与作答原先各写一遍这一组按钮，文案与图标已经对不上；现在两处共用，
 /// 只由调用方给主按钮的文字。模型只有知新服务一种来源（ADR-0050），恢复入口
-/// 因此不再是“配置模型”：没有登录时给登录入口，登录之后给重新回答。
+/// 因此不再是“配置模型”：没有登录时先给登录入口，重试与登录并排，登录之后
+/// 直接点重试；失败时不再写出本地规则回答，这一步只补一条回答。
 class ModelRecoveryButtons extends StatelessWidget {
   const ModelRecoveryButtons({
     super.key,
@@ -62,15 +62,18 @@ class ModelRecoveryButtons extends StatelessWidget {
             onPress: enabled ? onSignIn : null,
             prefix: const Icon(FLucideIcons.logIn),
             child: const Text('登录后使用模型'),
-          )
-        else
-          forui.FButton(
-            variant: forui.FButtonVariant.secondary,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onPrimary : null,
-            prefix: const Icon(FLucideIcons.refreshCw),
-            child: Text(primaryLabel),
           ),
+        // 未登录时登录是前置动作，重试仍留在同一行：登录完成回来直接点它，
+        // 不必重新找入口；两次动作都失败时说明还是同一条。
+        forui.FButton(
+          variant: showSignIn
+              ? forui.FButtonVariant.outline
+              : forui.FButtonVariant.secondary,
+          mainAxisSize: MainAxisSize.min,
+          onPress: enabled ? onPrimary : null,
+          prefix: const Icon(FLucideIcons.refreshCw),
+          child: Text(primaryLabel),
+        ),
         if (!showSignIn && onPurchasePoints != null)
           forui.FButton(
             variant: forui.FButtonVariant.ghost,
@@ -82,33 +85,6 @@ class ModelRecoveryButtons extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 模型还不能用时的引导：说明现在能做什么，并把登录入口接回调用方。
-///
-/// 讨论页用一条带操作的提示，学习页用说明对话框；文案由页面给，登录入口接回
-/// 调用方，两处不再各写一套。
-Future<void> showModelSetupGuide(
-  BuildContext context, {
-  required String title,
-  required String content,
-  required VoidCallback onConfigure,
-  bool dialog = false,
-}) async {
-  if (!dialog) {
-    showActionToast(context, content, label: '登录后使用模型', onPressed: onConfigure);
-    return;
-  }
-  final go = await showZhixinAlert<bool>(
-    context: context,
-    title: title,
-    content: Text(content),
-    actions: [
-      cancelZhixinButton(context, label: '继续本地使用'),
-      confirmZhixinButton(context, label: '去登录'),
-    ],
-  );
-  if (go == true && context.mounted) onConfigure();
 }
 
 /// 用户点“记下”：写入后重读页面并提示，失败只更新页面提示。

@@ -348,7 +348,7 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
   }
 
   // 普通讨论也要看得到最近作答；这些记录本来已经读进上下文，只列给规划提示
-  // 会让“上次卡在哪里”只能靠本地兜底回答。
+  // 会让“上次卡在哪里”只能靠用户自己翻记录。
   final recent = context.recentAttempts
       .where((entry) => attemptIds.add(entry.attempt.id))
       .toList();
@@ -411,7 +411,7 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
   );
 }
 
-/// 两段拼在一起的完整提示：本地兜底、提示词对照与既有用例仍按整段读。
+/// 两段拼在一起的完整提示：提示词对照与既有用例仍按整段读。
 String buildBuddySystemPrompt(BuddyContext context) =>
     buildBuddyPrompt(context).text;
 

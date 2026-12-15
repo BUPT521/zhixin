@@ -20,7 +20,6 @@ import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
 import 'buddy_answer.dart';
-import 'buddy_fallback.dart';
 import 'buddy_actions.dart';
 import '../../domain/rules/uuid_v7.dart';
 import 'context_request.dart';
@@ -494,8 +493,8 @@ class LearningService {
     );
     final prompt = modePrompt(mode);
 
-    // 调用模型、核对代次与收尾状态都在共用的回答流水线里；这里只管求助特有
-    // 的本地兜底与帮助落库。
+    // 调用模型、核对代次与收尾状态都在共用的回答流水线里；这里只管求助特有的
+    // 帮助落库。
     final run = await runAnswer(
       ai: ai,
       filesDir: () => runtime.filesDir,
@@ -508,8 +507,6 @@ class LearningService {
       imagePaths: question.imagePaths,
       onPartial: onText,
       cancelToken: cancelToken,
-      localFallback: () =>
-          localBuddyReply(facts, hasImages: question.hasImages),
     );
     var outcome = run.outcome;
     // 没有正文就停下时不记一条空的帮助；提示条已经说明已停止。
@@ -518,7 +515,9 @@ class LearningService {
     }
 
     final skipped = <MemorySkip>[];
-    if (outcome.text.trim().isNotEmpty) {
+    // 模型失败时没有正文，也要留下这次帮助的收尾状态：重新打开学习页时按它
+    // 恢复失败说明与重试入口；界面对空正文不画帮助卡，只显示下方那条说明。
+    if (outcome.text.trim().isNotEmpty || outcome.modelFailed) {
       // 记住的意思要用户点“记下”才落库；建议随帮助保存，离开页面再回来仍在。
       // 卡片统一按写入长度标记超长：卡片照常保留，确认入口给出“未保存”。
       final cards = memoryCards(

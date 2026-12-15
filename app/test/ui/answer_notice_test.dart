@@ -40,8 +40,8 @@ void main() {
     );
     expect(
       text,
-      '模型调用失败（登录已失效或没有访问权限），已切换为本地规则回答；'
-      '问题与本地回答会保存在本机。'
+      '模型调用失败（登录已失效或没有访问权限），这次没有生成回答；'
+      '问题与附件已经保存在本机。'
       '请先登录并确认模型名在服务端允许的列表里，改好后再点「重试这次回答」。',
     );
 
@@ -52,6 +52,24 @@ void main() {
       ),
     );
     expect(offline, contains('检查网络后可以点「重试这次回答」。'));
+  });
+
+  test('未配置与配置读取失败的下一步分别给出登录与重试', () {
+    final notConfigured = answerNoticeText(
+      outcome(
+        notices: const [Notice.modelCallFailed],
+        failure: LlmFailure.notConfigured,
+      ),
+    );
+    expect(notConfigured, contains('还没有登录知新服务'));
+    expect(notConfigured, contains('登录知新服务之后可以点「重试这次回答」。'));
+    expect(notConfigured, isNot(contains('本地规则')));
+
+    final readFailed = answerNoticeText(
+      outcome(notices: const [Notice.modelConfigReadFailed]),
+    );
+    expect(readFailed, contains('读取模型配置失败，这次没有生成回答'));
+    expect(readFailed, contains('可以点「重试这次回答」'));
   });
 
   test('额度用完按原因给出购买入口，实例预算用完只让稍后再试', () {
@@ -127,7 +145,7 @@ void main() {
     );
     expect(
       text,
-      '模型调用失败，已切换为本地规则回答；问题与本地回答会保存在本机。'
+      '模型调用失败，这次没有生成回答；问题与附件已经保存在本机。'
       '可以点「重试这次回答」。',
     );
   });
@@ -135,8 +153,8 @@ void main() {
   test('模型不可用时写明要先登录，没有可发送内容时只讲一遍', () {
     expect(
       answerNoticeText(outcome(notices: const [Notice.modelNotConfigured])),
-      '还没有登录知新服务，这次先用本地规则回答；问题与本地回答会保存在本机。'
-      '登录之后回到这里重新回答。',
+      '还没有登录知新服务，这次没有调用模型；问题与已写内容仍在本机。'
+      '登录之后可以重新回答。',
     );
     expect(
       answerNoticeText(
