@@ -1,6 +1,7 @@
 # Agent Loop 与学习辅导优化方案
 
 > 2026-12-15 提议，2026-12-15 按 1.0.0 重构架构（[ADR-0123](adr/0123-题目独立实体与单流复习提示状态机.md) 至 [0125](adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）对齐：单流工作区合并讨论与作答、废除 `study_plan` 逐页切片、工具收拢为 8 项扁平 JSON Schema 工具并删除关键词降级规则 `buddy_fallback.dart`、独立 `question` 实体承载掌握度与复习调度。第 2 节保留重构前基于 [`19493c84`](https://github.com/BUPT521/zhixin/commit/19493c842cebcafe5d134a76c1da9f6c9a9782be) 代码定位到的 P0 与 P1 风险清单；其余各节的预算与样本量均为实验初值。现行产品规则见 [00](00-产品定义.md)，交付安排见 [03](03-团队分工与协作.md)。
+> **S2 落地情况（2026-12-16）：** 8 项扁平工具、`buddy_fallback.dart` 删除、独立 `question`、`study_log` 与工作区 `reviewMode` 已随 S2 代码落地；第 2 节是重构前基线的记录，第 6.1 节的扁平参数声明已经取代 `input[].text` 包装，第 11 节标出已完成的部分。
 
 [风险与复验](#2-现有实现的风险与复验) · [回答循环](#3-每轮任务的执行与结束) · [上下文](#4-上下文预算与跨轮学习状态) · [检索与引用](#5-检索补读与引用) · [工具与记忆](#6-工具协议与记忆写入) · [连续辅导](#7-连续辅导与独立复查) · [长教材引导](#8-长教材学习引导已简化) · [模型选择](#9-模型选择等待时间与成本) · [效果评测](#10-效果评测) · [实施顺序](#11-实施顺序)
 
@@ -31,7 +32,7 @@
 | P0 | [部分回答](../app/lib/application/answer_outcome.dart#L89)可以标为来自模型，[历史筛选](../app/lib/ai/ai_chat_service.dart#L47)只检查来源和内容，未排除停止、中断与截断 | 分别在三种状态后追问，历史页保留原文与状态，普通追问不会将残句当成完整结论 |
 | P0 | [循环](../app/lib/ai/agent_loop.dart#L93)在执行工具前判断能否随正文结束，[新增记忆](../app/lib/ai/buddy_tools.dart#L141)可能只返回相似候选 | 同一步给出正文和新增请求，工具返回已有相似条目，本次尚未新增。应继续核对或展示待确认状态，只有实际写入后才显示“已记下” |
 | P0 | [模型判断](../app/lib/application/learning_service.dart#L808)按讨论读取题目，[题目查询](../app/lib/data/db/drift/queries/conversations.drift#L27)取最近一次尝试的原题 | 在同一讨论先后作答甲、乙两题，再检查甲。题干、图片与解法均来自甲对应的尝试，题目缺失时提示补充 |
-| P0 | [无工具重试](../app/lib/ai/ai_chat_service.dart#L190)可返回纯正文，[模型判断](../app/lib/application/learning_service.dart#L868)与[学习顺序](../app/lib/application/study_plan_service.dart#L495)仍要求结构化结果 | 模拟工具不可用。普通讲解可保留正文并说明缺项，正式判断和学习顺序不再请求无法交付的纯正文，也不生成成功记录 |
+| P0 | [无工具重试](../app/lib/ai/ai_chat_service.dart#L190)可返回纯正文，[模型判断](../app/lib/application/learning_service.dart#L868)与学习顺序（原 `app/lib/application/study_plan_service.dart`，已删除）仍要求结构化结果 | 模拟工具不可用。普通讲解可保留正文并说明缺项，正式判断和学习顺序不再请求无法交付的纯正文，也不生成成功记录 |
 
 ### 2.2 上下文与检索
 
@@ -164,20 +165,21 @@ flowchart TD
 
 ### 6.1 参数和批量执行
 
-[现有代码](../app/lib/ai/buddy_tools.dart#L516)曾要求模型在 `input[].text` 中包一层字符串并附带 `zod` 形状，S2 重构起全面改用直接扁平的业务 JSON Schema 声明，并将工具清单收敛为 8 项：`search_sources`、`read_material_page`、`get_attempts`、`propose_question`、`grade_attempt`、`propose_citations`、`propose_next_steps` 与 `manage_memory`（[ADR-0123](adr/0123-题目独立实体与单流复习提示状态机.md)）。以下为用户明确要求记住讲解偏好时的扁平参数示例：
+重构前的 [buddy_tools.dart](../app/lib/ai/buddy_tools.dart) 曾要求模型在 `input[].text` 中包一层字符串并附带 `zod` 形状，S2 已全面改用直接扁平的业务 JSON Schema 声明，工具清单收敛为 8 项：`search_sources`、`read_material_page`、`get_attempts`、`propose_question`、`grade_attempt`、`propose_citations`、`propose_next_steps` 与 `manage_memory`（[ADR-0123](adr/0123-题目独立实体与单流复习提示状态机.md)）。另有仅用于连接测试的 `submit_probe`，不计入这 8 项业务工具。以下为用户明确要求记住讲解偏好时的扁平参数示例：
 
 ```json
 {
   "action": "add",
   "content": "讲解时先给例子",
-  "scope": "global",
   "is_pinned": true
 }
 ```
 
-按[客户端估算公式](../app/lib/ai/llm_context_budget.dart#L53)，六个使用现有包装的工具同时声明时，仅外层结构约占 1174 个输入 Token。估算方法是从每份紧凑 JSON 中扣除内部业务参数定义，再对余下的六份文本合计计数。真实用量和缓存收益要按上游报告核对。先比较两种声明的参数有效率和任务完成率，确需兼容的格式留在协议适配层。
+`manage_memory` 的参数只有 `action`、`memory_id`、`query`、`content`、`is_pinned`、`valid_until` 与 `source`，模型不能直接指定 `scope`；新条目的范围由当前上下文自动决定，非置顶条目沿用当前目标或材料的归属，置顶条目强制全局常驻，用户可以在长期记忆页查看和筛选各条目的归属。
 
-[当前工具批次](../app/lib/ai/agent_tools.dart#L274)按调用顺序执行。建议只并行执行互不依赖的读取，例如同时查询作答和事项，或读取两份不同的材料。执行前为每项分配结果预算，结束后按原调用编号和顺序交回结果。先搜索再补读、同一目标的多次修改以及有先后依赖的操作仍按顺序执行。并行度要按真机存储开销和检索等待确定。
+重构前按[客户端估算公式](../app/lib/ai/llm_context_budget.dart#L53)测算，六个使用旧包装的工具同时声明时，仅外层结构约占 1174 个输入 Token。估算方法是从每份紧凑 JSON 中扣除内部业务参数定义，再对余下的六份文本合计计数。真实用量和缓存收益要按上游报告核对。先比较两种声明的参数有效率和任务完成率，确需兼容的格式留在协议适配层。
+
+[工具批次实现](../app/lib/ai/agent_tools.dart)当前按调用顺序逐个执行。建议只并行执行互不依赖的读取，例如同时查询作答和事项，或读取两份不同的材料。执行前为每项分配结果预算，结束后按原调用编号和顺序交回结果。先搜索再补读、同一目标的多次修改以及有先后依赖的操作仍按顺序执行。并行度要按真机存储开销和检索等待确定。
 
 ### 6.2 工具结果与后续动作
 
@@ -231,7 +233,7 @@ flowchart TD
 
 ## 8. 长教材学习引导（已简化）
 
-原 [study_plan_service.dart](../app/lib/application/study_plan_service.dart#L386) 每六页批生成互斥步骤的 `study_plan` 结构已依 [ADR-0121](adr/0121-统一单流对话工作区并补齐知识掌握度与复习时长机制.md) 废除，对应 `propose_study_steps` 工具同步退出 1.0.0 工具集合。对于多章节长教材的推进需要，改由材料 `last_read_page` 阅读进度与 `outline_json` 目录配合轻量的 `plan_item` 待办事项（通过 `propose_next_steps` 建议生成）承接。以下内容保留供未来 1.x 版本需要恢复长程章节规划研究时参考：
+原 `app/lib/application/study_plan_service.dart`（已删除）每六页批生成互斥步骤的 `study_plan` 结构已依 [ADR-0121](adr/0121-统一单流对话工作区并补齐知识掌握度与复习时长机制.md) 废除，对应 `propose_study_steps` 工具同步退出 1.0.0 工具集合。对于多章节长教材的推进需要，改由材料 `last_read_page` 阅读进度与 `outline_json` 目录配合轻量的 `plan_item` 待办事项（通过 `propose_next_steps` 建议生成）承接。以下内容保留供未来 1.x 版本需要恢复长程章节规划研究时参考：
 
 建议先区分完整阅读和针对性补习。用户选择通读某个范围时，仍需核对所选页面的完整覆盖。如果用户表示“十天后考试，前三章学过了，只补后面做题需要的内容”，先列出后续章节依赖的概念与建议复查的前置内容，由用户确定范围，再对选定内容检查完整性。
 
@@ -302,5 +304,7 @@ flowchart TD
 | 四 | 引入分级提示、错误诊断、计算验证和后续复查 | 能指出出错步骤，区分收到提示后改对与后来独立完成 |
 | 五 | 试验记忆异步整理、长教材分层规划和任务级模型选择 | 量化新增耗时、用量、恢复收益与误写风险 |
 | 六 | 按试用结果调整自动化范围与个性化策略 | 对照学习表现与用户纠正记录，保留有可重复收益的改动 |
+
+截至 2026-12-16，8 项扁平工具与 `buddy_fallback.dart` 删除、独立 `question`、`study_log` 与工作区 `reviewMode` 防剧透已随 S2 代码落地；真实模型基线、统一上下文选择与其余核对项按 [03 第 3 节](03-团队分工与协作.md#3-交付节奏) 在 S3 完成。
 
 建议先复用现有运行时，暂缓多 Agent 相互评审、每轮固定规划和重写、全量知识图谱、扩大上下文窗口、自动生成完整用户画像及整套框架迁移。这些做法会增加模型调用、数据维护或迁移成本。只有在同一批样例中能解决明确的剩余问题，且额外成本可以接受时，再分别试验。正式采纳跨模块取舍时，按 [ADR 规则](adr/README.md)记录理由与代价，并同步受影响的产品、数据和交互文档。

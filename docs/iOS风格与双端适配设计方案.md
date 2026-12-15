@@ -1,6 +1,6 @@
 # iOS 风格与双端适配设计方案
 
-> 状态：在办任务（第一、二批界面与交互已大体落地，第三批与部分 iOS 系统读取项待排期/待修）。
+> 状态：在办任务（第一、二批界面与交互已大体落地，第三批与部分 iOS 系统读取项待排期/待修）。1.0.0 架构重构已移除 `study_plan` 与 `speech_to_text`，本文涉及的旧页面（如 `study_plan_page.dart`）与语音输入权限说明不再适用，页面清单以 [02 第 2 章](02-产品与交互.md#2-页面与入口) 为准，视觉与动效部分继续适用。
 > 范围：`app/lib/ui` 视觉材质、底栏导航、动效曲线、触觉反馈、面板/确认框、滚动与键盘交互，以及 iOS 上架合规、原生通道与系统生态接入。
 > 原则：**视觉与流体质感全端向 iOS HIG 看齐，底层交互肌肉记忆按 iOS / Android 分流**；保持既有性能边界（重绘边界隔离、切栏不重建、减少动态效果直达终态）。
 
@@ -18,7 +18,7 @@
 | D1-6 | 第一批 | 讨论/学习列表交互式收起键盘与双端滚动物理 | 已做（待 iOS 真机实测状态栏回顶） | `buddy_timeline.dart`、`learning_page.dart`、`app.dart`、`motion.dart`、`workspace_widgets.dart`、`materials_page.dart`、`memory_search_page.dart`、`plan_search_page.dart`、`records_search_page.dart` |
 | D2-1 | 第二批 | 顶部导航栏滚动毛玻璃 + 四栏标题折叠 | 待修 | `zhixin_header.dart`、`workspace_widgets.dart`、`records_page.dart`、`plan_page.dart`（视觉与折叠已做，顶栏毛玻璃同样缺 iOS 系统“降低透明度”原生通道读取） |
 | D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 待修 | `zhixin_list_actions.dart`、`records_page.dart`、`materials_list.dart`、`plan_items_tab.dart`、`plan_goals_tab.dart`、`memory_page.dart`（菜单与滑动已做，预览背景模糊同样缺 iOS 系统“降低透明度”原生通道读取） |
-| D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat_sections.dart`、`learning_page.dart`、`study_plan_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
+| D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat_sections.dart`、`learning_page.dart`、`study_plan_page.dart`（已删除）、`camera_capture_page.dart`、`question_crop_page.dart` |
 | D2-4 | 第二批 | iOS 日期/时间选择器滚轮分流 | 已做 | `date_time_dialogs.dart` |
 | D2-5 | 第二批 | 多段高度 Sheet（Detents） | 已做（底层页面微缩已下线，见 [ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)） | `zhixin_sheet.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
 | D3-0 | 第三批 | iOS 上架合规（IAP 内购、备案资质、更新跳转、加密与隐私清单） | 待排期 | `quota_purchase_controller.dart`、`update_notice.dart`、`Info.plist`、`PrivacyInfo.xcprivacy`、[积分规则](积分规则.md)、[计量与计费审查](计量与计费审查.md) |
@@ -105,7 +105,7 @@
 1. **工程脚手架与 Keychain 生命周期**：补齐 `app/ios/` 工程与 `flutter_secure_storage` Keychain 访问组配置。由于 iOS 卸载应用后 Keychain 中的数据不会自动清除，重装后会出现本机 SQLite 数据库已不存在而旧令牌与设备标识仍滞留 Keychain 的状态，因此必须在首次启动时检测全新安装或本地库缺失并主动清空 Keychain；如果后续需要由小组件或后台任务读取这些凭证，还须预先配置合理的 Keychain 访问级别。
 2. **文件目录隔离与数据保护级别**：可从主库重建的 `zvec` 语义索引文件应当标记排除出 iCloud 备份，避免占用用户云空间；主数据库文件需设置合理的文件保护级别（如首次解锁后可访问），否则设备锁屏状态下后台任务读写数据库会失败。
 3. **国行 iPhone 首次启动无线数据授权重试**：国行设备首次冷启动时系统会弹出“允许使用无线数据”询问框，在用户点选允许之前发出的网络请求会直接失败，因此首次启动引导中的用户须知与登录请求需要支持自动重试或给出明确的重试提示。
-4. **Just-in-time 权限说明与 `Info.plist` 补全**：相机、麦克风、相册权限继续保持使用时就地引导，并在 `Info.plist` 写明清晰用途；同时因为应用使用 `speech_to_text` 提供语音输入，所以必须补齐 `NSSpeechRecognitionUsageDescription`（语音识别）权限说明。
+4. **Just-in-time 权限说明与 `Info.plist` 补全**：相机与相册权限继续保持使用时就地引导，并在 `Info.plist` 写明清晰用途；`speech_to_text` 与语音输入已随 1.0.0 移除，不再需要语音识别权限说明。
 5. **iPad 与 Mac 兼容策略前置定调**：提审前需明确是否支持 iPad 与 Apple Silicon Mac；如果不做 iPad 版面适配，应关闭 iPad 目标或锁定全屏运行，并且因为 Apple Silicon Mac 默认允许直接安装 iPhone 应用，所以在未经过 Mac 实机测试前建议在 App Store Connect 中关闭该选项。
 6. **补接第一、二批原生通道**：在 `app/ios/` 补充读取 `UIAccessibility.isReduceTransparencyEnabled` 的通道供 `motion.dart` 调用（修复 `D1-3`、`D1-4`、`D2-1` 与 `D2-2`），并将 `ZhixinHaptics.warning()` 在 iOS 端的实现替换为 `UINotificationFeedbackGenerator(.warning)`。
 

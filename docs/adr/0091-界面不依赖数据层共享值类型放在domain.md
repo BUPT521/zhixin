@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳。
+已采纳；S2 已删除 `data_version_page.dart`、`RevisionService` 与 `DataVersionService`，决定第 4 条中数据版本页直接使用两个服务的例外不再适用，界面层依赖白名单以现行 `app/test/architecture_test.dart` 为准，其余分层规则继续有效。
 
 ## 日期
 
