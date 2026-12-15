@@ -1,0 +1,184 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/ai_chat_service.dart';
+import 'package:zhixin/ai/buddy_prompt.dart';
+import 'package:zhixin/ai/llm_client.dart';
+import 'package:zhixin/ai/llm_config.dart';
+import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/result.dart';
+import 'package:zhixin/ui/learning_page.dart';
+
+import 'workspace_support.dart';
+
+/// 按顺序返回预设回答的模型替身；记下每次收到的上下文，用来核对防剧透。
+class _ScriptedAi implements BuddyAi {
+  _ScriptedAi();
+
+  List<BuddyReply> replies = const [];
+  final contexts = <BuddyContext>[];
+  int _index = 0;
+
+  @override
+  Future<Result<LlmConfig?>> config() async => const Success(LlmConfig());
+
+  @override
+  Future<BuddyReply> ask({
+    required BuddyContext context,
+    required List<ChatMessage> history,
+    required String text,
+    String? inputMessageId,
+    List<LlmImage> images = const [],
+    void Function(String text)? onText,
+    LlmCancelToken? cancelToken,
+    LlmConfigSnapshot? configSnapshot,
+  }) async {
+    contexts.add(context);
+    final reply = replies[_index.clamp(0, replies.length - 1)];
+    _index++;
+    return reply;
+  }
+}
+
+void main() {
+  registerWorkspaceTests();
+
+  testWidgets('截断、停止与中断的帮助不推进提示等级', (tester) async {
+    final ai = _ScriptedAi()
+      ..replies = const [
+        BuddyReply(text: '截断的半句提示', truncated: true),
+        BuddyReply(text: '停止前的半句提示', stopped: true),
+        BuddyReply(text: '中断前的半句提示', interrupted: true),
+        BuddyReply(text: '完整的提示'),
+      ];
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final levels = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '提示推进边界');
+      final result = <int>[];
+      for (var i = 0; i < 4; i++) {
+        await scope!.chat.learning.help(questionId: id, mode: BuddyMode.hint);
+        final view = await scope!.chat.learning.loadQuestion(id);
+        result.add(view.openAttempt!.maxHintLevel);
+      }
+      return result;
+    }))!;
+
+    expect(levels, [0, 0, 0, 1]);
+  });
+
+  testWidgets('正式批改落在已提交作答上，暂不判断不覆盖模型判分', (tester) async {
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final (questionId, attemptId) = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '批改对象');
+      final attempt = await scope!.chat.learning.openAttempt(id);
+      return (id, attempt.id);
+    }))!;
+    ai.replies = [
+      BuddyReply(
+        text: '这步符号写反了',
+        gradeResult: GradeAttemptDraft(
+          attemptId: attemptId,
+          modelResult: AttemptModelResult.wrong,
+          modelBasis: '移项之后符号应当相反',
+          feedback: '先改这一处再提交',
+          firstErrorPoint: '第二行移项',
+          suggestedMastery: QuestionMastery.unmastered,
+        ),
+      ),
+    ];
+
+    final checked = (await tester.runAsync(() async {
+      // 模型批改：写入判分与依据，不新建第二条作答。
+      await scope!.chat.learning.help(
+        questionId: questionId,
+        mode: BuddyMode.grade,
+      );
+      final graded = await scope!.chat.learning.loadQuestion(questionId);
+      expect(graded.attempts.length, 1);
+      // 用户选择“暂不判断”提交，模型判分应保留并参与掌握度推进。
+      await scope!.chat.learning.submit(
+        attemptId: graded.openAttempt!.id,
+        answerText: '作答内容',
+        isCorrect: null,
+      );
+      final submitted = await scope!.chat.learning.loadQuestion(questionId);
+      // 提交之后再次批改，仍然针对同一条已提交作答。
+      await scope!.chat.learning.help(
+        questionId: questionId,
+        mode: BuddyMode.grade,
+      );
+      final regraded = await scope!.chat.learning.loadQuestion(questionId);
+      final attemptRow = regraded.attempts.single;
+      return (
+        submitted.attempts.length,
+        regraded.attempts.length,
+        attemptRow.isCorrect,
+        attemptRow.modelResult,
+        submitted.question.mastery,
+      );
+    }))!;
+
+    expect(checked.$1, 1);
+    expect(checked.$2, 1);
+    expect(checked.$3, isFalse);
+    expect(checked.$4, AttemptModelResult.wrong);
+    expect(checked.$5, QuestionMastery.unmastered);
+  });
+
+  testWidgets('独立重做隐藏参考解法，模型上下文进入防剧透状态', (tester) async {
+    final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(
+        stem: '重做时要藏解法',
+        referenceSolution: '参考解法：先求导再代值',
+      );
+      final attempt = await scope!.chat.learning.openAttempt(id);
+      await scope!.chat.learning.submit(
+        attemptId: attempt.id,
+        answerText: '旧答案',
+        isCorrect: true,
+      );
+      return id;
+    }))!;
+
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => LearningPage(questionId: questionId),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('参考思路与解答'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('复查（先不看上次）'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('复查（先不看上次）'));
+    await settle(tester);
+    expect(find.text('参考思路与解答'), findsNothing);
+
+    final hint = find.textContaining('提示 L').hitTestable();
+    await tester.scrollUntilVisible(
+      hint.first,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(LearningPage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(hint.first);
+    await settle(tester);
+    expect(ai.contexts.last.hideSpoilers, isTrue);
+  });
+}

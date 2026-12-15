@@ -2,14 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/quota_text.dart';
 
 void main() {
-  test('分开显示两种模型的已结算积分', () {
+  test('分开显示聊天、嵌入与 PDF 解析的已结算积分', () {
     expect(
-      modelUsageText(chatPoints: 1.2, embeddingPoints: 0.7),
-      '聊天 1.2 分 · 嵌入 0.7 分',
+      modelUsageText(chatPoints: 1.2, embeddingPoints: 0.7, pdfPoints: 0.3),
+      '聊天 1.2 分 · 嵌入 0.7 分 · PDF 解析 0.3 分',
     );
     expect(
-      modelUsageText(chatPoints: 0, embeddingPoints: 12),
-      '聊天 0.0 分 · 嵌入 12.0 分',
+      modelUsageText(chatPoints: 0, embeddingPoints: 12, pdfPoints: 0),
+      '聊天 0.0 分 · 嵌入 12.0 分 · PDF 解析 0.0 分',
     );
   });
 

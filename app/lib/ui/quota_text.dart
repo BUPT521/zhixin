@@ -4,13 +4,14 @@ import 'format.dart';
 String freeQuotaText(int freePoints) =>
     freePoints > 0 ? '每日免费额度 ${groupDigits(freePoints)} 积分' : '每日免费额度不限';
 
-/// 分用途列出已结算用量。两类由服务端各自折成积分并保留一位小数，避免各自取整
+/// 分用途列出已结算用量。三类由服务端各自折成积分并保留一位小数，避免各自取整
 /// 之后与合计差一分。
 String modelUsageText({
   required double chatPoints,
   required double embeddingPoints,
+  required double pdfPoints,
 }) =>
-    '聊天 ${chatPoints.toStringAsFixed(1)} 分 · 嵌入 ${embeddingPoints.toStringAsFixed(1)} 分';
+    '聊天 ${chatPoints.toStringAsFixed(1)} 分 · 嵌入 ${embeddingPoints.toStringAsFixed(1)} 分 · PDF 解析 ${pdfPoints.toStringAsFixed(1)} 分';
 
 /// 购买积分的当日视图：今天已经从积分扣了多少、余额副本里还剩多少。
 ///

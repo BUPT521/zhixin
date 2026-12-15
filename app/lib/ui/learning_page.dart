@@ -410,7 +410,7 @@ class _LearningPageState extends State<LearningPage>
         questionId: widget.questionId,
         mode: mode,
         hintLevel: hintLevel,
-        reviewMode: widget.reviewMode,
+        reviewMode: widget.reviewMode || _independentRedo || _autoRedoPending,
         revealHistoryInReview: _revealHistoryInReview,
         draftInput: _answerDraft.text,
         broughtIdentities: brought,
@@ -585,7 +585,10 @@ class _LearningPageState extends State<LearningPage>
         _independentRedo = false;
         _lastHelpOutcome = null;
         _lastHelpMode = null;
+        // 复习模式下提交之后不再屏蔽：参考解法与历次作答随本次提交展开。
+        if (widget.reviewMode) _revealHistoryInReview = true;
       });
+      if (widget.reviewMode) _retryRead();
       showToast(context, '这次作答已经记下');
     } catch (error, stack) {
       await _saveDraft(notify: false);
@@ -944,6 +947,8 @@ class _LearningPageState extends State<LearningPage>
               Text('关联材料第 ${question.pageNo} 页', style: theme.text.bodySmall),
             ],
             if (!view.hideSpoilers &&
+                !_independentRedo &&
+                !_autoRedoPending &&
                 question.referenceSolution.trim().isNotEmpty) ...[
               SizedBox(height: theme.space.sm),
               forui.FAccordion(

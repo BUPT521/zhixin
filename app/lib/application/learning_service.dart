@@ -420,10 +420,18 @@ class LearningService {
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
 
-    final storedAttempt = await transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      return attempts.ensureOpen(questionId, transaction: txn);
-    });
+    // 正式批改针对已经提交的这一次作答；没有开放草稿时不再新建一条空白
+    // attempt，否则批改结论会落在一道从未作答过的记录上。
+    final gradeTarget = mode == BuddyMode.grade
+        ? (await attempts.openFor(questionId) ??
+              await attempts.latestSubmitted(questionId))
+        : null;
+    final Attempt storedAttempt =
+        gradeTarget ??
+        await transactions.run<Attempt>((txn) async {
+          ensureAnswerEpoch(runtime, requestEpoch);
+          return attempts.ensureOpen(questionId, transaction: txn);
+        });
     final effectiveDraft = draftInput.trim().isNotEmpty
         ? draftInput.trim()
         : storedAttempt.draftText;
@@ -492,10 +500,14 @@ class LearningService {
     skipped.addAll(cards.skipped);
 
     final deliveredText = outcome.text.trim();
-    final effectiveDelivery =
+    // 已经到达的正文仍然保存为消息，供界面恢复与重试；只有完整可用的回答才
+    // 算有效提示交付，停止、中断与截断的局部正文不推进提示等级（ADR-0123
+    // 决定 3）。
+    final delivered =
         !outcome.modelFailed && outcome.fromModel && deliveredText.isNotEmpty;
+    final effectiveDelivery = outcome.usable && deliveredText.isNotEmpty;
 
-    if (effectiveDelivery || outcome.modelFailed) {
+    if (delivered || outcome.modelFailed) {
       await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
         if (mode == BuddyMode.hint && nextLevel != null && effectiveDelivery) {
@@ -533,6 +545,23 @@ class LearningService {
               AttemptModelResult.uncertain ||
               AttemptModelResult.unknown => null,
             },
+            transaction: txn,
+          );
+          await receipts.create(
+            actionKind: 'grade_attempt',
+            summary: '写入模型批改意见',
+            undoPayloadJson: jsonEncode({
+              'op': 'restore_values',
+              'table': 'attempt',
+              'row_id': storedAttempt.id,
+              'values': {
+                'model_result': storedAttempt.modelResult?.value,
+                'model_basis': storedAttempt.modelBasis,
+                'feedback': storedAttempt.feedback,
+                'is_correct': storedAttempt.isCorrect,
+              },
+            }),
+            conversationId: loaded.conversationId,
             transaction: txn,
           );
         }
@@ -625,11 +654,14 @@ class LearningService {
       if (question == null) throw const UserFailure('未找到对应的题目');
 
       final now = runtime.policy.now;
+      // 用户选择“暂不判断”时沿用模型已经写入的判分，避免用空值覆盖批改结论
+      // 并让复习间隔照常推进。
+      final effectiveCorrect = isCorrect ?? before.isCorrect;
       final transition = nextMasteryTransition(
         currentMastery: question.mastery,
         currentIntervalDays: question.intervalDays,
         currentReviewCount: question.reviewCount,
-        isCorrect: isCorrect,
+        isCorrect: effectiveCorrect,
         maxHintLevel: before.maxHintLevel,
         now: now,
       );
@@ -638,7 +670,7 @@ class LearningService {
         attemptId,
         answerText: answerText,
         solutionNote: solutionNote,
-        isCorrect: isCorrect,
+        isCorrect: effectiveCorrect,
         userBasis: userBasis,
         feedback: feedback,
         transaction: txn,
