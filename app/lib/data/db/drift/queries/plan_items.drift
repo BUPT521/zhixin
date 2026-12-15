@@ -1,272 +1,72 @@
--- 事项与计划步骤的读写查询：一张表一个文件。
+-- 轻量待办与复习行动事项查询（Schema 37）。
 
 import '../tables.dart';
 
--- 从讨论里接受建议后按标题找回刚建立的事项，供重复请求返回原结果。
-itemByConversationAndTitle:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.conversation_id = :conversationId AND p.title = :title
-ORDER BY p.id DESC
-LIMIT 1;
-
--- 某个事项所属的计划编号。取整行而不是只取 study_plan_id：
--- 这一列本身可空，“没有这个事项”与“事项不属于任何计划”是两回事。
-itemPlan:
-SELECT id, study_plan_id FROM plan_item WHERE id = :itemId LIMIT 1;
-
--- 一份计划下的全部步骤，按次序。
-stepsOfPlan:
-SELECT * FROM plan_item
-WHERE study_plan_id = :planId
-ORDER BY seq, id;
-
-insertStudyPlanStep:
-INSERT INTO plan_item (id, goal_id, conversation_id, study_plan_id, seq, title, note, page_from, page_to, priority, status, source, created_at, updated_at)
-VALUES (:id, :goalId, NULL, :planId, :seq, :title, :note, :pageFrom, :pageTo, 0, :status, 'user', :stamp, :stamp);
-
-setStudyStepConversation:
-UPDATE plan_item SET conversation_id = :conversationId
-WHERE id = :stepId AND study_plan_id = :planId;
-
-setStudyStepStatus:
-UPDATE plan_item SET status = :status,
-  completed_at = :completedAt,
-  updated_at = :stamp
-WHERE id = :itemId;
-
-resetOtherActiveStudySteps:
-UPDATE plan_item SET status = :todoStatus,
-  updated_at = :stamp
-WHERE study_plan_id = :planId AND id != :itemId AND status = :doingStatus;
-
--- 一份计划的步骤，按顺序。
-planSteps:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.study_plan_id = :planId
-ORDER BY p.seq, p.id;
-
--- 多份计划的步骤，按计划与顺序。
-planStepsForPlans:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.study_plan_id IN (SELECT value FROM json_each(:planIds))
-ORDER BY p.study_plan_id, p.seq, p.id;
-
--- 事项列表：进行中的排在前面，同一状态内先按优先顺序，再按截止时间排。
---
--- `openOnly` 默认只读待办与进行中；安排页把 `includeDeferred` 打开，已暂缓的
--- 事项排在两类未完成事项之后，仍然看得见、可以恢复待办。首页推荐与提示词不带
--- 暂缓的事项，它们不该被当成下一件要做的事。
---
--- 目标归属、状态与截止日期是安排页的筛选条件，默认都不限：`goalId` 为空且
--- `unassignedOnly` 为 0 时不过滤归属，`statusFilter` 为空时不过滤状态，
--- `dueFrom` 与 `dueTo` 同时给出时才按自然日区间筛截止日期，截止时间为空的
--- 事项不进入带日期的结果。日期由应用层按每日截止小时换算成左闭右开区间。
---
--- 不带材料来源文件名，是因为事项列表页不显示它；需要的地方用下面的
--- 单条查询与批量查询。
-items(
-  REQUIRED :openOnly AS INTEGER,
-  REQUIRED :todoStatus AS TEXT,
-  REQUIRED :doingStatus AS TEXT,
-  REQUIRED :includeDeferred AS INTEGER,
-  REQUIRED :deferredStatus AS TEXT,
-  REQUIRED :onlyActiveGoals AS INTEGER,
-  REQUIRED :activeStatus AS TEXT,
-  REQUIRED :statusFirst AS INTEGER,
-  REQUIRED :doneStatus AS TEXT,
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :unassignedOnly AS INTEGER,
-  REQUIRED :statusFilter AS TEXT OR NULL,
-  REQUIRED :dueFrom AS TEXT OR NULL,
-  REQUIRED :dueTo AS TEXT OR NULL
-):
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-LEFT JOIN learning_goal g ON g.id = p.goal_id
-WHERE (:openOnly = 0 OR p.status IN (:todoStatus, :doingStatus)
-  OR (:includeDeferred = 1 AND p.status = :deferredStatus))
-  AND (:onlyActiveGoals = 0 OR p.goal_id IS NULL OR g.status = :activeStatus)
-  AND (:goalId IS NULL OR p.goal_id = :goalId)
-  AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
-  AND (:statusFilter IS NULL OR p.status = :statusFilter)
-  AND (:dueFrom IS NULL OR
-    (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo))
-ORDER BY
-  CASE WHEN :statusFirst = 0 THEN 0
-    WHEN p.status = :doingStatus THEN 0
-    WHEN p.status = :todoStatus THEN 1
-    WHEN p.status = :deferredStatus THEN 2
-    WHEN p.status = :doneStatus THEN 3
-    ELSE 4 END,
-  p.priority DESC,
-  p.due_at IS NULL, p.due_at, p.id DESC;
-
--- 单条事项，带材料来源文件名。
 itemById:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.id = :id;
+SELECT * FROM plan_item WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
--- 这条讨论绑定的事项；同一条讨论可能留下多条，取最新一条。
-itemByConversation:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.conversation_id = :conversationId
-ORDER BY p.id DESC
-LIMIT 1;
-
--- 这条讨论里同一个建议编号对应的事项；重复请求据此返回原结果。
-itemByConversationAndStep:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.conversation_id = :conversationId
-  AND json_extract(p.origin_json, '$.step_id') = :stepId
-ORDER BY p.id DESC
-LIMIT 1;
-
--- 已完成事项，按最近完成时间从新到旧逐页读；目标归属与截止日期同上面的事项
--- 列表共用一套筛选条件，默认都不限。
---
--- 翻页按 (完成时间, 编号) 游标继续，与记录列表同一种方式：翻页期间完成或恢复
--- 一项时，已经读到的边界不会移动，下一页不会跳行或重复。完成时间为空的行按
--- 空串参与排序与比较，落在最后的同一组里。
-doneItems(
-  REQUIRED :doneStatus AS TEXT,
+items(
   REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :unassignedOnly AS INTEGER,
-  REQUIRED :dueFrom AS TEXT OR NULL,
-  REQUIRED :dueTo AS TEXT OR NULL,
-  REQUIRED :beforeCompletedAt AS TEXT OR NULL,
-  REQUIRED :beforeId AS TEXT OR NULL,
-  REQUIRED :rowLimit AS INT
-):
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.status = :doneStatus
-  AND (:goalId IS NULL OR p.goal_id = :goalId)
-  AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
-  AND (:dueFrom IS NULL OR
-    (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo))
-  AND (:beforeCompletedAt IS NULL OR
-    (COALESCE(p.completed_at, '') < :beforeCompletedAt OR
-      (COALESCE(p.completed_at, '') = :beforeCompletedAt AND p.id < :beforeId)))
-ORDER BY COALESCE(p.completed_at, '') DESC, p.id DESC
-LIMIT :rowLimit;
-
--- 已完成事项总数；筛选时的总数按同一套条件算，分页与“显示已完成（N）”据此对得上。
-countDoneItems(
-  REQUIRED :doneStatus AS TEXT,
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :unassignedOnly AS INTEGER,
+  REQUIRED :statusFilter AS TEXT OR NULL,
+  REQUIRED :includeDone AS INT,
+  REQUIRED :includeDeferred AS INT,
   REQUIRED :dueFrom AS TEXT OR NULL,
   REQUIRED :dueTo AS TEXT OR NULL
 ):
-SELECT COUNT(*) AS n FROM plan_item p
-WHERE p.status = :doneStatus
-  AND (:goalId IS NULL OR p.goal_id = :goalId)
-  AND (:unassignedOnly = 0 OR p.goal_id IS NULL)
-  AND (:dueFrom IS NULL OR
-    (p.due_at IS NOT NULL AND p.due_at >= :dueFrom AND p.due_at < :dueTo));
-
--- 按编号批量取事项。
-itemsByIds:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE p.id IN (SELECT value FROM json_each(:itemIds));
-
--- 安排查找的事项：目标、状态与截止日期在库里筛，关键词由应用层筛。
---
--- 三个条件都传空串表示不限；日期条件是自然日区间 [dayStart, dayEnd)，
--- 截止时间为空的事项不进入带日期的结果。关键词的切词与大小写规则在应用层
--- 只留一份，不写进 SQL（docs/02 第 3.14 节）。
-searchPlanItems(
-  REQUIRED :goalId AS TEXT,
-  REQUIRED :status AS TEXT,
-  REQUIRED :dayStart AS TEXT,
-  REQUIRED :dayEnd AS TEXT
-):
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-WHERE (:goalId = '' OR p.goal_id = :goalId)
-  AND (:status = '' OR p.status = :status)
-  AND (:dayStart = '' OR
-    (p.due_at IS NOT NULL AND p.due_at >= :dayStart AND p.due_at < :dayEnd))
-ORDER BY p.due_at IS NULL, p.due_at DESC, p.id DESC;
-
--- 待办里接下来该做的一条：先看优先顺序，同一优先顺序再看截止最近；
--- 所属目标已暂停的事项不参与推荐。
-nextDueItem:
-SELECT p.*,
-  (SELECT m.source_file_name FROM study_plan sp
-    JOIN material m ON m.id = sp.material_id
-    WHERE sp.id = p.study_plan_id) AS source_file_name
-FROM plan_item p
-LEFT JOIN learning_goal g ON g.id = p.goal_id
-WHERE p.status IN (:todoStatus, :doingStatus)
-  AND (p.goal_id IS NULL OR g.status = :activeStatus)
-ORDER BY p.priority DESC, p.due_at IS NULL, p.due_at, p.id
-LIMIT 1;
-
-bindTaskConversation:
-UPDATE plan_item SET conversation_id = :conversationId,
-  updated_at = :stamp
-WHERE id = :itemId AND conversation_id IS NULL;
+SELECT * FROM plan_item
+WHERE deleted_at IS NULL
+  AND (:goalId IS NULL OR goal_id = :goalId)
+  AND (:statusFilter IS NULL OR status = :statusFilter)
+  AND (:includeDone = 1 OR status != 'done')
+  AND (:includeDeferred = 1 OR status != 'deferred')
+  AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
+  AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo))
+ORDER BY
+  CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'deferred' THEN 2 ELSE 3 END,
+  priority DESC,
+  due_at IS NULL, due_at ASC,
+  updated_at DESC, id DESC;
 
 insertPlanItem:
-INSERT INTO plan_item (id, goal_id, conversation_id, title, note, due_at, est_minutes, status, source, origin_json, created_at, updated_at)
-VALUES (:id, :goalId, :conversationId, :title, :note, :dueAt, :estMinutes, :status, :source, :origin, :stamp, :stamp);
+INSERT INTO plan_item
+  (id, goal_id, conversation_id, question_id, material_id, page_no,
+   title, note, status, priority, estimated_minutes, due_at, completed_at,
+   created_at, updated_at, deleted_at)
+VALUES
+  (:id, :goalId, :conversationId, :questionId, :materialId, :pageNo,
+   :title, :note, :status, :priority, :estimatedMinutes, :dueAt, :completedAt,
+   :stamp, :stamp, NULL);
 
--- 修改事项的标题、说明、归属、截止日期与预计用时。
---
--- 优先级走 setPlanItemPriority，状态走各状态入口，避免一次改动形成两条提交。
--- 归属传空表示不归属任何目标；说明、截止与预计用时传空表示清除。
 updatePlanItem:
-UPDATE plan_item SET title = :title,
-  note = :note,
+UPDATE plan_item SET
   goal_id = :goalId,
+  title = :title,
+  note = :note,
+  priority = :priority,
+  estimated_minutes = :estimatedMinutes,
   due_at = :dueAt,
-  est_minutes = :estMinutes,
   updated_at = :stamp
-WHERE id = :itemId;
+WHERE id = :id AND deleted_at IS NULL;
 
--- 删除一项事项；已开始的学习场次保留，场次里的事项归属由外键置空。
-deletePlanItem:
-DELETE FROM plan_item WHERE id = :itemId;
+setPlanItemStatus:
+UPDATE plan_item SET
+  status = :status,
+  completed_at = :completedAt,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
 
 setPlanItemPriority:
-UPDATE plan_item SET priority = :priority,
+UPDATE plan_item SET
+  priority = :priority,
   updated_at = :stamp
-WHERE id = :itemId;
+WHERE id = :id AND deleted_at IS NULL;
+
+softDeletePlanItem:
+UPDATE plan_item SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+restorePlanItem:
+UPDATE plan_item SET deleted_at = NULL,
+  updated_at = :stamp
+WHERE id = :id;

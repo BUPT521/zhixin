@@ -9,7 +9,6 @@ import 'package:image_picker/image_picker.dart';
 import '../app_scope.dart';
 import 'capture_entry.dart';
 import 'failure_feedback.dart';
-import 'voice_input_button.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_toast.dart';
 
@@ -205,10 +204,6 @@ class _CaptureSheetState extends State<_CaptureSheet> {
             label: const Text('题目内容（文字或图片）'),
             hint: '填写关键条件和问题',
             error: _stemError == null ? null : Text(_stemError!),
-            suffixBuilder: (_, style, _) => VoiceInputButton(
-              controller: _stem,
-              style: style.clearButtonStyle,
-            ),
           ),
           if (!_hasText && _photos.isNotEmpty)
             Padding(

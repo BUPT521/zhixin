@@ -2,9 +2,6 @@
     <!-- P2 的模型调用走 HTTPS；release 包默认不带 INTERNET，先声明，P1 不联网也不受影响。 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- 语音输入用于题目与困难的一句话输入，转成文字后仍可修改。 -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
     <!-- 题目图片改由应用内相机拍摄，按下快门直接进入框选；首次打开相机时申请。 -->
     <uses-permission android:name="android.permission.CAMERA" />
 

@@ -1,35 +1,72 @@
--- 材料的读写查询：一张表一个文件。
+-- 材料读写查询（Schema 37）。
 
 import '../tables.dart';
 
--- 材料原文件的哈希，用于取回附件字节。
 materialFileHash:
-SELECT source_file_hash FROM material WHERE id = :materialId LIMIT 1;
+SELECT source_file_hash FROM material
+WHERE id = :materialId AND deleted_at IS NULL
+LIMIT 1;
 
--- 单份材料，带页数。
 materialById:
 SELECT m.*,
-  (SELECT COUNT(*) FROM material_page p WHERE p.material_id = m.id) AS page_count
+  (SELECT COUNT(*) FROM material_page p
+   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
 FROM material m
-WHERE m.id = :id;
+WHERE m.id = :id AND m.deleted_at IS NULL
+LIMIT 1;
 
--- 材料列表；`goalId` 传空表示不限目标，非空时取该目标与没有归属的材料。
+materialByIdAny:
+SELECT m.*,
+  (SELECT COUNT(*) FROM material_page p
+   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
+FROM material m
+WHERE m.id = :id
+LIMIT 1;
+
 materialList(REQUIRED :goalId AS TEXT OR NULL):
 SELECT m.*,
-  (SELECT COUNT(*) FROM material_page p WHERE p.material_id = m.id) AS page_count
+  (SELECT COUNT(*) FROM material_page p
+   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
 FROM material m
-WHERE (:goalId IS NULL OR m.goal_id = :goalId OR m.goal_id IS NULL)
+WHERE m.deleted_at IS NULL
+  AND (:goalId IS NULL OR m.goal_id = :goalId OR m.goal_id IS NULL)
 ORDER BY m.updated_at DESC, m.id DESC;
 
 insertMaterial:
-INSERT INTO material (id, title, kind, source_ref, source_file_name, source_file_hash, goal_id, created_at, updated_at)
-VALUES (:id, :title, :kind, :sourceRef, :fileName, :fileHash, :goalId, :stamp, :stamp);
+INSERT INTO material
+  (id, goal_id, title, source_kind, source_file_name, source_file_hash,
+   last_read_page, total_pages, outline_json, parse_status, created_at, updated_at, deleted_at)
+VALUES
+  (:id, :goalId, :title, :sourceKind, :fileName, :fileHash,
+   :lastReadPage, :totalPages, :outlineJson, :parseStatus, :stamp, :stamp, NULL);
 
 setMaterialGoal:
 UPDATE material SET goal_id = :goalId,
   updated_at = :stamp
-WHERE id = :materialId;
+WHERE id = :materialId AND deleted_at IS NULL;
+
+updateMaterialReadPage:
+UPDATE material SET last_read_page = :lastReadPage,
+  updated_at = :stamp
+WHERE id = :materialId AND deleted_at IS NULL;
+
+updateMaterialParsed:
+UPDATE material SET total_pages = :totalPages,
+  outline_json = :outlineJson,
+  parse_status = :parseStatus,
+  updated_at = :stamp
+WHERE id = :materialId AND deleted_at IS NULL;
 
 touchMaterial:
 UPDATE material SET updated_at = :stamp
+WHERE id = :materialId AND deleted_at IS NULL;
+
+softDeleteMaterial:
+UPDATE material SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :materialId AND deleted_at IS NULL;
+
+restoreMaterial:
+UPDATE material SET deleted_at = NULL,
+  updated_at = :stamp
 WHERE id = :materialId;

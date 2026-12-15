@@ -3,7 +3,6 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
-import 'voice_input_button.dart';
 import 'zhixin_glass.dart';
 import 'zhixin_icon_button.dart';
 
@@ -168,16 +167,6 @@ class ComposerBar extends StatelessWidget {
                 EdgeInsets.symmetric(horizontal: 4, vertical: 10),
               ),
             ),
-          ),
-        ),
-        SizedBox(width: theme.space.xs),
-        Padding(
-          padding: const EdgeInsets.only(top: 2, bottom: 2),
-          child: VoiceInputButton(
-            controller: controller,
-            iconSize: 20,
-            iconColor: accessoryColor,
-            style: _circleIconStyle(40),
           ),
         ),
         SizedBox(width: theme.space.xs),

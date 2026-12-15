@@ -4,13 +4,12 @@
 /// 库转换到当前结构，仅对无法提供升级路径的更早版本执行显式兜底重建
 /// （ADR-0102）。本地与云端备份的格式兼容按这个版本判断，与同步协议版本分开
 /// 演进。
-const int zhixinSchemaVersion = 36;
+const int zhixinSchemaVersion = 37;
 
 /// 客户端与服务端之间的同步协议版本。
 ///
-/// 用于提交校验与 `/v1/sync/head` 互通判定（ADR-0102）。同步日志投影结构未变
-/// 时本地库可以独立升级而不必打断跨端同步，需要重基线时只推进协议版本。
-const int zhixinSyncProtocolVersion = 36;
+/// 用于 Sync v2 游标协议（`/v2/sync/*`）互通判定（ADR-0102、ADR-0125）。
+const int zhixinSyncProtocolVersion = 2;
 
 /// 本地库 `app_meta` 里记录建库或升级时同步协议版本的键。
 ///

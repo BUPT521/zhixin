@@ -1,26 +1,15 @@
 import 'raw_executor.dart';
-
-import '../revisions/revision_engine.dart';
 import 'schema.dart';
 
-/// 当前数据库允许出现的对象；恢复预检与版本库备份共用这一份清单。
+/// 当前数据库允许出现的对象（Schema 37 严格等于 17 张表与 33 个索引）。
 ///
-/// 版本库备份是整库快照，除了业务表和版本元数据，还会带上打开库时重建的采集
-/// 暂存表与触发器。允许随包进入的只有这份清单里的对象；名称不在其中的表、索引、
-/// 触发器或视图一律拒绝，避免包在恢复后的第一次写入时执行它带来的 SQL。关键词
-/// 与语义索引都在业务库之外（zvec，ADR-0024），不在这份清单里。
-Set<String> allowedDatabaseTableNames() => {
-  ...schemaTableNames(),
-  for (final table in versionedTableNames) 'rev_stage_$table',
-};
+/// S2 移除类 Git 版本引擎后，本地库不再动态创建 `rev_stage_*` 暂存表、
+/// `rev_capture_*` 触发器或任何视图，恢复预检拒绝一切计划外的数据库对象。
+Set<String> allowedDatabaseTableNames() => {...schemaTableNames()};
 
 Set<String> allowedDatabaseIndexNames() => {...schemaIndexNames()};
 
-Set<String> allowedDatabaseTriggerNames() => {
-  for (final table in versionedTableNames)
-    for (final operation in const ['insert', 'update', 'delete'])
-      'rev_capture_${table}_$operation',
-};
+Set<String> allowedDatabaseTriggerNames() => const {};
 
 /// 列出不在允许清单里的数据库对象；空表示结构与当前程序一致。
 Future<List<String>> unexpectedDatabaseObjects(RawExecutor db) async {
@@ -31,7 +20,6 @@ Future<List<String>> unexpectedDatabaseObjects(RawExecutor db) async {
   );
   final tables = allowedDatabaseTableNames();
   final indexes = allowedDatabaseIndexNames();
-  final triggers = allowedDatabaseTriggerNames();
   final unexpected = <String>[];
   for (final row in rows) {
     final type = row['type']?.toString();
@@ -40,8 +28,6 @@ Future<List<String>> unexpectedDatabaseObjects(RawExecutor db) async {
     final allowed = switch (type) {
       'table' => tables.contains(name),
       'index' => indexes.contains(name),
-      'trigger' => triggers.contains(name),
-      'view' => false,
       _ => false,
     };
     if (!allowed) {

@@ -1,90 +1,113 @@
-import '../revisions/revision_engine.dart';
-import '../../domain/models/revision_models.dart';
 import '../../domain/models/write_result.dart';
+import '../../domain/rules/time_format.dart';
+import 'drift/tables.dart' show syncedTableNames;
 import 'guarded_database.dart';
 import 'raw_executor.dart';
 
-/// 一次业务写入拿到的执行器；同一命令里的仓库共用它。
+/// 一次业务写入拿到的事务上下文；同一命令内的多张表写入共用它，并在提交前登记 `sync_outbox`。
 class WriteTransaction {
-  WriteTransaction(this.executor, {required this.revisions});
+  WriteTransaction(
+    this.executor, {
+    required Set<String> changedTables,
+    required DateTime Function() clock,
+  }) : _changedTables = changedTables,
+       _clock = clock;
 
-  /// 同一事务的执行器；仓库把它传给需要 SQL 执行器的查询。
   final RawExecutor executor;
+  final Set<String> _changedTables;
+  final DateTime Function() _clock;
+  String? _receiptId;
 
-  /// 这次写入所属的数据版本引擎；预留编号与读回执都经它完成。
-  final RevisionEngine revisions;
+  /// 记录本次事务触及的表名，供 [GuardedDatabase] 在提交后刷新订阅与向量索引。
+  void touchTable(String table) => _changedTables.add(table);
 
-  /// 本次命令已经预留的提交编号；还没有预留时为空。
-  Future<int?> commitId() => revisions.activeCommit(executor);
+  /// 登记单行待同步进 `sync_outbox`（仅对 syncedTableNames 生效）。
+  Future<void> enqueueOutbox(String tableName, String rowId) async {
+    if (!syncedTableNames.contains(tableName)) return;
+    _changedTables.add(tableName);
+    final nowIso = formatDateTime(_clock());
+    await executor.execute(
+      'INSERT INTO sync_outbox (table_name, row_id, queued_at) VALUES (?, ?, ?) '
+      'ON CONFLICT (table_name, row_id) DO UPDATE SET queued_at = excluded.queued_at',
+      [tableName, rowId, nowIso],
+    );
+  }
 
-  /// 为本次命令预留提交编号并写进上下文；已经预留过时返回原编号。
-  ///
-  /// 只有必须把编号存进同一事务里的行（回执、卡片状态）时才调用；只在命令
-  /// 结束之后才需要结果的路径用 [result]，不提前占号（R1）。
-  Future<int> requireCommitId() => revisions.reserveCommitId(executor);
+  /// 登记同一表下的多行待同步进 `sync_outbox`。
+  Future<void> enqueueOutboxBatch(
+    String tableName,
+    Iterable<String> rowIds,
+  ) async {
+    for (final rowId in rowIds) {
+      await enqueueOutbox(tableName, rowId);
+    }
+  }
 
-  /// 本次写入的结果：命令收尾后由 [WriteTransactions.run] 按是否形成提交换成
-  /// 提交结果或跳过。
-  ///
-  /// 这里不预留编号：没有净变化时序号不动。
+  /// 本次事务在 `action_receipt` 记下的撤销回执标识。
+  void recordReceipt(String receiptId) {
+    _receiptId = receiptId;
+  }
+
+  String? get receiptId => _receiptId;
+
+  /// 事务末尾返回写入结果：由 [WriteTransactions.run] 按表变更和回执定稿。
   Future<WriteResult> result({String? skippedReason}) async =>
       WriteResult.pending(skippedReason);
 }
 
 class WriteTransactions {
-  WriteTransactions(this._db, {required this.revisions});
+  WriteTransactions(this._db, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
 
   final RawDatabase _db;
+  final DateTime Function() _clock;
 
-  /// 数据版本引擎；命令的开始、收尾与编号分配都经它完成。
-  final RevisionEngine revisions;
-
-  /// 一次业务动作；[label] 写进数据变更历史，[uid] 是这次动作的提交身份，
-  /// [kind] 是提交类型（维护、写入等，见 `RevisionKind`）。
-  ///
-  /// 结果里的 [WriteResult] 在命令结束之后才定稿：没有形成提交时改成
-  /// [WriteResult.skipped]，形成提交时补上落库的提交编号（R1）。把结果包在
-  /// 记录里返回的调用方要在 [run] 之外组装，否则拿到的还是占位结果。
+  /// 执行一次事务性业务写入：收集涉及的表并在提交后广播变更通知。
   Future<T> run<T>(
-    Future<T> Function(WriteTransaction) action, {
-    String label = '数据写入',
-    String actor = 'user',
-    String? uid,
-    RevisionKind kind = RevisionKind.write,
-    T Function(RevisionCommit commit)? onDuplicate,
+    Future<T> Function(WriteTransaction txn) action, {
+    Iterable<String> tables = const [],
   }) async {
     final db = _db;
+    final touched = <String>{...tables};
+    late final T value;
+    String? receiptId;
     if (db is GuardedDatabase) {
-      final outcome = await db.commandOutcome(
-        (executor) => action(WriteTransaction(executor, revisions: revisions)),
-        label: label,
-        actor: actor,
-        uid: uid,
-        kind: kind,
-        onDuplicate: onDuplicate,
-      );
-      return _settle(outcome.value, outcome.commit);
+      value = await db.runWrite((executor, notifyTables) async {
+        final wt = WriteTransaction(
+          executor,
+          changedTables: touched,
+          clock: _clock,
+        );
+        final res = await action(wt);
+        receiptId = wt.receiptId;
+        notifyTables.addAll(touched);
+        return res;
+      });
+    } else {
+      value = await db.transaction((executor) async {
+        final wt = WriteTransaction(
+          executor,
+          changedTables: touched,
+          clock: _clock,
+        );
+        final res = await action(wt);
+        receiptId = wt.receiptId;
+        return res;
+      });
     }
-    // 没有命令入口的库（测试里的原始执行器）不会形成提交，占位结果按跳过处理。
-    final value = await db.transaction(
-      (executor) => action(WriteTransaction(executor, revisions: revisions)),
-    );
-    return _settle(value, null);
+    return _settle(value, changed: touched.isNotEmpty, receiptId: receiptId);
   }
 
-  /// 按这次命令是否形成提交换掉结果里的占位值。
-  ///
-  /// 请求重试时 [commit] 是原提交：保留调用方返回的已提交或跳过，不改成别的。
-  static T _settle<T>(T value, RevisionCommit? commit) {
+  static T _settle<T>(T value, {required bool changed, String? receiptId}) {
     if (value is! WriteResult) return value;
     final WriteResult result = value;
-    if (commit == null) {
-      return (result.changed || result.pending
-              ? WriteResult.skipped(result.skippedReason)
-              : result)
+    if (result.pending) {
+      return (changed
+              ? WriteResult.applied(receiptId: receiptId)
+              : WriteResult.skipped(result.skippedReason))
           as T;
     }
-    return (result.pending ? WriteResult.committed(commit.id) : result) as T;
+    return result as T;
   }
 }
 

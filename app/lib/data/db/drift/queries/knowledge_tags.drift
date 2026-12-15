@@ -1,0 +1,52 @@
+-- 知识点标签与题目关联读写查询（Schema 37）。
+
+import '../tables.dart';
+
+tagsList(REQUIRED :goalId AS TEXT OR NULL):
+SELECT * FROM knowledge_tag
+WHERE deleted_at IS NULL
+  AND (:goalId IS NULL OR goal_id = :goalId OR goal_id IS NULL)
+ORDER BY goal_id IS NOT NULL DESC, normalized_name, id;
+
+tagById:
+SELECT * FROM knowledge_tag WHERE id = :id AND deleted_at IS NULL LIMIT 1;
+
+upsertKnowledgeTag:
+INSERT INTO knowledge_tag
+  (id, goal_id, name, normalized_name, created_at, updated_at, deleted_at)
+VALUES (:id, :goalId, :name, :normalizedName, :stamp, :stamp, NULL)
+ON CONFLICT(id) DO UPDATE SET
+  name = excluded.name,
+  deleted_at = NULL,
+  updated_at = excluded.updated_at;
+
+softDeleteKnowledgeTag:
+UPDATE knowledge_tag SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+tagsForQuestion:
+SELECT t.* FROM knowledge_tag t
+JOIN question_tag qt ON qt.tag_id = t.id
+WHERE qt.question_id = :questionId
+  AND qt.deleted_at IS NULL
+  AND t.deleted_at IS NULL
+ORDER BY t.normalized_name, t.id;
+
+attachQuestionTag:
+INSERT INTO question_tag
+  (id, question_id, tag_id, created_at, updated_at, deleted_at)
+VALUES (:id, :questionId, :tagId, :stamp, :stamp, NULL)
+ON CONFLICT(question_id, tag_id) DO UPDATE SET
+  deleted_at = NULL,
+  updated_at = excluded.updated_at;
+
+detachQuestionTag:
+UPDATE question_tag SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE question_id = :questionId AND tag_id = :tagId AND deleted_at IS NULL;
+
+softDeleteQuestionTagsForQuestion:
+UPDATE question_tag SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE question_id = :questionId AND deleted_at IS NULL;

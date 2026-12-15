@@ -1,310 +1,113 @@
--- 讨论与题目的读写查询：一张表一个文件。
+-- 单流对话工作区读写查询（Schema 37）。
 
 import '../tables.dart';
 
--- 一条记录，带材料标题与是否有作答、是否有草稿。
 conversationById:
 SELECT c.*,
-  (SELECT title FROM material WHERE id = c.material_id) AS material_title,
-  (SELECT source_file_name FROM material WHERE id = c.material_id)
-    AS source_file_name,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_message,
-  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_images,
-  EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id)
-    AS has_attempts,
-  EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL) AS has_draft
+  (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL)
+    AS material_title,
+  (SELECT COUNT(*) FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
+  (SELECT COUNT(*) FROM question q
+   WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count,
+  (SELECT m.content FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = 'user'
+   ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message
 FROM conversation c
-WHERE c.id = :conversationId
+WHERE c.id = :conversationId AND c.deleted_at IS NULL
 LIMIT 1;
 
--- 一条记录对应的题目视图：题干与图片取开始作答时确定的用户消息。
---
--- 题目挂在尝试上：取最近一次尝试的原题，没有尝试时回落到第一条用户消息。
--- 同一条记录里的多次作答可以是不同的题目。
-conversationQuestion:
-SELECT c.id, c.source_ref, c.context_text, c.page_no,
-  c.created_at, c.updated_at,
-  (SELECT title FROM material WHERE id = c.material_id) AS material_title,
-  (SELECT source_file_name FROM material WHERE id = c.material_id)
-    AS source_file_name,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' AND m.id = (
-      COALESCE(
-        (SELECT a.question_message_id FROM attempt a
-          WHERE a.conversation_id = c.id
-          ORDER BY a.id DESC LIMIT 1),
-        (SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1))
-    ) LIMIT 1) AS stem,
-  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' AND m.id = (
-      COALESCE(
-        (SELECT a.question_message_id FROM attempt a
-          WHERE a.conversation_id = c.id
-          ORDER BY a.id DESC LIMIT 1),
-        (SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1))
-    ) LIMIT 1) AS image_hashes_json
-FROM conversation c
-WHERE c.id = :conversationId
-LIMIT 1;
-
--- 有作答记录的学习记录，带最近一次已提交作答；记录页按页读取时用
--- `conversationIds` 限制在当前这一页，传空表示不限制。
-questionRows(
-  REQUIRED :conversationIds AS TEXT OR NULL,
-  REQUIRED :rowLimit AS INT OR NULL
-):
-SELECT c.id, c.source_ref, c.context_text, c.page_no,
-  c.created_at, c.updated_at,
-  (SELECT title FROM material WHERE id = c.material_id) AS material_title,
-  (SELECT source_file_name FROM material WHERE id = c.material_id)
-    AS source_file_name,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' AND m.id = (
-      COALESCE(
-        (SELECT a2.question_message_id FROM attempt a2
-          WHERE a2.conversation_id = c.id
-          ORDER BY a2.id DESC LIMIT 1),
-        (SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1))
-    ) LIMIT 1) AS stem,
-  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' AND m.id = (
-      COALESCE(
-        (SELECT a2.question_message_id FROM attempt a2
-          WHERE a2.conversation_id = c.id
-          ORDER BY a2.id DESC LIMIT 1),
-        (SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1))
-    ) LIMIT 1) AS image_hashes_json,
-  a.id AS last_attempt_id,
-  a.session_id AS last_attempt_session_id,
-  a.user_answer AS last_attempt_user_answer,
-  a.solution AS last_attempt_solution,
-  a.is_correct AS last_attempt_is_correct,
-  a.independent AS last_attempt_independent,
-  a.feedback AS last_attempt_feedback,
-  a.question_message_id AS last_attempt_question_message_id,
-  a.model_result AS last_attempt_model_result,
-  a.model_basis AS last_attempt_model_basis,
-  a.model_at AS last_attempt_model_at,
-  a.user_basis AS last_attempt_user_basis,
-  a.delayed AS last_attempt_delayed,
-  a.submitted_at AS last_attempt_submitted_at,
-  a.created_at AS last_attempt_created_at,
-  EXISTS (SELECT 1 FROM attempt a3 WHERE a3.conversation_id = c.id
-    AND a3.submitted_at IS NULL) AS has_draft
-FROM conversation c
-LEFT JOIN attempt a ON a.id = (
-  SELECT a2.id FROM attempt a2
-  WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL
-  ORDER BY a2.submitted_at DESC, a2.id DESC
-  LIMIT 1
-)
-WHERE EXISTS (SELECT 1 FROM attempt a3 WHERE a3.conversation_id = c.id)
-  AND (:conversationIds IS NULL
-    OR c.id IN (SELECT value FROM json_each(:conversationIds)))
-ORDER BY c.updated_at DESC, c.id DESC
-LIMIT COALESCE(:rowLimit, -1);
-
--- 记录列表：按最近更新时间倒序，带消息条数、摘要、最后一条用户消息与草稿。
---
--- 目标、只看无归属与作答状态三种筛选用可空参数关掉，传空表示不筛选；作答状态
--- 的取值按最近一次已提交作答的判定过滤，口径与界面的作答状态一致。
 conversationRecords(
   REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :unassignedOnly AS INT,
-  REQUIRED :answerStatus AS TEXT OR NULL,
+  REQUIRED :materialId AS TEXT OR NULL,
+  REQUIRED :openOnly AS INT,
   REQUIRED :beforeUpdatedAt AS TEXT OR NULL,
   REQUIRED :beforeId AS TEXT OR NULL,
   REQUIRED :rowLimit AS INT OR NULL
 ):
 SELECT c.*,
-  (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL)
-    AS message_count,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.attempt_id IS NULL
-    ORDER BY m.id DESC LIMIT 1) AS preview,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_message,
-  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_images,
-  (SELECT a.user_answer FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer,
-  (SELECT a.updated_at FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_updated_at,
-  (SELECT title FROM material WHERE id = c.material_id) AS material_title,
-  (SELECT source_file_name FROM material WHERE id = c.material_id)
-    AS source_file_name,
-  EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id)
-    AS has_attempts,
-  EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL) AS has_draft
+  (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL)
+    AS material_title,
+  (SELECT COUNT(*) FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
+  (SELECT COUNT(*) FROM question q
+   WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count,
+  (SELECT m.content FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL
+   ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview,
+  (SELECT m.content FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = 'user'
+   ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message,
+  (SELECT m.created_at FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL
+   ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at
 FROM conversation c
-WHERE (:goalId IS NULL OR c.goal_id = :goalId)
-  AND (:unassignedOnly = 0 OR c.goal_id IS NULL)
-  AND (
-    :answerStatus IS NULL
-    OR (:answerStatus = 'open'
-      AND EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id)
-      AND NOT EXISTS (SELECT 1 FROM attempt a
-        WHERE a.conversation_id = c.id AND a.submitted_at IS NOT NULL))
-    OR (:answerStatus = 'correct'
-      AND EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
-        AND a.id = (SELECT a2.id FROM attempt a2
-          WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL
-          ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1)
-        AND a.is_correct = 1))
-    OR (:answerStatus = 'wrong'
-      AND EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
-        AND a.id = (SELECT a2.id FROM attempt a2
-          WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL
-          ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1)
-        AND a.is_correct = 0))
-    OR (:answerStatus = 'unjudged'
-      AND EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
-        AND a.id = (SELECT a2.id FROM attempt a2
-          WHERE a2.conversation_id = c.id AND a2.submitted_at IS NOT NULL
-          ORDER BY a2.submitted_at DESC, a2.id DESC LIMIT 1)
-        AND a.is_correct IS NULL))
-  )
+WHERE c.deleted_at IS NULL
+  AND (:goalId IS NULL OR c.goal_id = :goalId)
+  AND (:materialId IS NULL OR c.material_id = :materialId)
+  AND (:openOnly = 0 OR c.ended_at IS NULL)
   AND (:beforeUpdatedAt IS NULL
     OR c.updated_at < :beforeUpdatedAt
     OR (c.updated_at = :beforeUpdatedAt AND c.id < :beforeId))
 ORDER BY c.updated_at DESC, c.id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
--- “继续上次”的候选：按最近一次学习行为取前若干条。
---
--- 草稿的保存时间也算一次学习行为，写草稿不改 `conversation.updated_at`，只看
--- 后者会把刚写下的草稿排到后面。两类时间各自取前若干名再取并集，任何一条进入
--- 全局前几名时，它至少在某一类的前几名里，因此结果与读全库再排序相同。
 recentlyActiveRecords(REQUIRED :limit AS INT OR NULL):
-WITH candidates AS (
-  SELECT id FROM (
-    SELECT c.id AS id FROM conversation c
-    ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(:limit, -1)
-  )
-  UNION
-  SELECT conversation_id FROM (
-    SELECT a.conversation_id AS conversation_id FROM attempt a
-    WHERE a.submitted_at IS NULL
-    ORDER BY a.updated_at DESC, a.id DESC LIMIT COALESCE(:limit, -1)
-  )
-)
 SELECT c.*,
-  (SELECT COUNT(*) FROM message m WHERE m.conversation_id = c.id AND m.attempt_id IS NULL)
-    AS message_count,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.attempt_id IS NULL
-    ORDER BY m.id DESC LIMIT 1) AS preview,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
-  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_message,
-  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
-    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_images,
-  (SELECT a.user_answer FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer,
-  (SELECT a.updated_at FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_updated_at,
-  (SELECT title FROM material WHERE id = c.material_id) AS material_title,
-  (SELECT source_file_name FROM material WHERE id = c.material_id)
-    AS source_file_name,
-  EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id)
-    AS has_attempts,
-  EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
-    AND a.submitted_at IS NULL) AS has_draft
+  (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL)
+    AS material_title,
+  (SELECT COUNT(*) FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
+  (SELECT COUNT(*) FROM question q
+   WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count,
+  (SELECT m.content FROM message m
+   WHERE m.conversation_id = c.id AND m.deleted_at IS NULL
+   ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview
 FROM conversation c
-JOIN candidates ON candidates.id = c.id
-ORDER BY max(c.updated_at,
-  coalesce((SELECT a.updated_at FROM attempt a
-    WHERE a.conversation_id = c.id AND a.submitted_at IS NULL
-    ORDER BY a.id DESC LIMIT 1), c.updated_at)) DESC,
-  c.id DESC
+WHERE c.deleted_at IS NULL
+ORDER BY c.updated_at DESC, c.id DESC
 LIMIT COALESCE(:limit, -1);
 
 insertConversationRecord:
-INSERT INTO conversation (id, title, goal_id, material_id, page_no, source_ref, context_text, created_at, updated_at)
-VALUES (:id, :title, :goalId, :materialId, :pageNo, :sourceRef, :contextText, :stamp, :stamp);
+INSERT INTO conversation
+  (id, goal_id, material_id, title, ended_at, created_at, updated_at, deleted_at)
+VALUES (:id, :goalId, :materialId, :title, NULL, :stamp, :stamp, NULL);
+
+updateConversationTitle:
+UPDATE conversation SET title = :title,
+  updated_at = :stamp
+WHERE id = :conversationId AND deleted_at IS NULL;
 
 recordLastMessageTime:
 UPDATE conversation SET updated_at = :stamp
-WHERE id = :conversationId;
+WHERE id = :conversationId AND deleted_at IS NULL;
 
 setConversationGoal:
 UPDATE conversation SET goal_id = :goalId,
   updated_at = :stamp
-WHERE id = :conversationId;
+WHERE id = :conversationId AND deleted_at IS NULL;
 
 setConversationMaterial:
 UPDATE conversation SET material_id = :materialId,
-  page_no = :pageNo,
   updated_at = :stamp
-WHERE id = :conversationId;
+WHERE id = :conversationId AND deleted_at IS NULL;
 
 endConversation:
 UPDATE conversation SET ended_at = :stamp,
   updated_at = :stamp
-WHERE id = :conversationId;
-
-deleteConversationRecord:
-DELETE FROM conversation WHERE id = :conversationId;
+WHERE id = :conversationId AND deleted_at IS NULL;
 
 reopenConversation:
-UPDATE conversation SET
-  ended_at = NULL,
+UPDATE conversation SET ended_at = NULL,
+  updated_at = :stamp
+WHERE id = :conversationId AND deleted_at IS NULL;
+
+softDeleteConversation:
+UPDATE conversation SET deleted_at = :stamp,
+  updated_at = :stamp
+WHERE id = :conversationId AND deleted_at IS NULL;
+
+restoreConversation:
+UPDATE conversation SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :conversationId;
-
--- 检索核对：一批题目命中的题干与出处。
---
--- 题干取开始作答时确定的用户消息；出处缺省时按材料标题与页码补一条，与题目的
--- 展示口径一致。这里保留原查询的 SQL 兜底，不换成 `materialPosition`，docx 材料
--- 的旧命中仍按“第 N 页”核对。
---
--- 逐条读回会让查询次数随候选条数增长，这里按讨论编号一次读回一批；参数是
--- JSON 数组文本。出处可能为空：会话没有材料、也没有页码时，写法上 `CASE` 省略
--- `ELSE` 与写 `ELSE NULL` 等价。
-evidenceQuestionsCurrent:
-SELECT c.id,
-  COALESCE((
-    SELECT a.question_message_id FROM attempt a
-    WHERE a.conversation_id = c.id
-    ORDER BY a.id DESC LIMIT 1
-  ), (
-    SELECT m.id FROM message m
-    WHERE m.conversation_id = c.id AND m.role = 'user'
-    ORDER BY m.id LIMIT 1
-  )) AS question_message_id,
-  COALESCE(c.source_ref, (
-    CASE WHEN (SELECT title FROM material WHERE id = c.material_id) IS NOT NULL
-      AND c.page_no IS NOT NULL
-    THEN '《' || (SELECT title FROM material WHERE id = c.material_id)
-      || '》第 ' || c.page_no || ' 页'
-    ELSE NULL END
-  )) AS source_ref,
-  c.context_text, c.page_no, c.created_at, c.updated_at,
-  (SELECT m.content FROM message m
-    WHERE m.conversation_id = c.id AND m.role = 'user'
-      AND m.id = COALESCE((
-        SELECT a.question_message_id FROM attempt a
-        WHERE a.conversation_id = c.id
-        ORDER BY a.id DESC LIMIT 1
-      ), (
-        SELECT m2.id FROM message m2
-        WHERE m2.conversation_id = c.id AND m2.role = 'user'
-        ORDER BY m2.id LIMIT 1
-      )) LIMIT 1) AS stem
-FROM conversation c
-WHERE c.id IN (SELECT value FROM json_each(:conversationIds));

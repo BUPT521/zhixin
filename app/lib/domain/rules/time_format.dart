@@ -13,19 +13,22 @@ String formatDate(DateTime day) {
   return '${local.year.toString().padLeft(4, '0')}-$month-$date';
 }
 
-/// `YYYY-MM-DD HH:MM:SS`，按设备本地时区。
+/// `YYYY-MM-DDTHH:MM:SS.SSSZ`，UTC 毫秒 ISO-8601（01 D7、ADR-0125）。
 String formatDateTime(DateTime time) {
-  final local = time.toLocal();
+  final utc = time.toUtc();
   String two(int value) => value.toString().padLeft(2, '0');
-  return '${formatDate(local)} '
-      '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
+  String three(int value) => value.toString().padLeft(3, '0');
+  return '${utc.year.toString().padLeft(4, '0')}-'
+      '${two(utc.month)}-${two(utc.day)}'
+      'T${two(utc.hour)}:${two(utc.minute)}:${two(utc.second)}.'
+      '${three(utc.millisecond)}Z';
 }
 
 /// 解析数据库中的必需时刻；坏值必须暴露，不能伪装成当前时间。
 DateTime requiredDateTime(String value) {
   final parsed = DateTime.tryParse(value);
   if (parsed == null) throw FormatException('无效的时间值：$value');
-  return parsed;
+  return parsed.toUtc();
 }
 
 /// 还要等多久的短说明：一分钟以内写秒，一小时以内写分钟，再长写小时。
@@ -42,18 +45,22 @@ String waitText(int seconds) {
 ///
 /// 日期标题、短时间与提交明细里的日期都按这一句写；各处原先各写一遍
 /// `month月day日`，补零或换写法时容易漏掉一处。
-String monthDay(DateTime time) => '${time.month}月${time.day}日';
+String monthDay(DateTime time) {
+  final local = time.toLocal();
+  return '${local.month}月${local.day}日';
+}
 
 /// 界面上的短时间：今天显示时刻，其余显示日期。
 String shortTime(DateTime time, {DateTime? now}) {
-  final current = now ?? DateTime.now();
+  final local = time.toLocal();
+  final current = (now ?? DateTime.now()).toLocal();
   final sameDay =
-      time.year == current.year &&
-      time.month == current.month &&
-      time.day == current.day;
-  final clock = ClockTime(time.hour, time.minute).format();
+      local.year == current.year &&
+      local.month == current.month &&
+      local.day == current.day;
+  final clock = ClockTime(local.hour, local.minute).format();
   if (sameDay) return clock;
-  return '${monthDay(time)} $clock';
+  return '${monthDay(local)} $clock';
 }
 
 /// 可空时刻的说法：没有时间时写“时间未知”，否则按 [shortTime] 写。

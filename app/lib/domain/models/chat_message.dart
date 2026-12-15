@@ -8,7 +8,6 @@ import 'chat_message_payload.dart';
 enum MessageRole implements CodedEnum {
   user('user', '你'),
   assistant('assistant', '搭子'),
-  system('system', '系统'),
   unknown('', '角色未知');
 
   const MessageRole(this.value, this.label);
@@ -23,57 +22,86 @@ enum MessageRole implements CodedEnum {
       codedValueOr(MessageRole.values, value, unknown: unknown);
 }
 
-/// 一条讨论消息（01 `message`，开发期 schema 17）。
-///
-/// 只有图片时 `content` 是空字符串；原图路径放在 `imagePaths`。结构化补充
-/// 保存本次回答的来源、引用、下一步建议与记忆卡片，统一由 [ChatMessagePayload]
-/// 读写，界面与撤销不再直接解析 JSON。
+/// 一条协助或批改消息的帮助种类（01 `message.help_kind`）。
+enum MessageHelpKind implements CodedEnum {
+  hint('hint', '分级提示'),
+  explain('explain', '分步讲解'),
+  check('check', '过程检查'),
+  grade('grade', '正式批改'),
+  unknown('', '普通讨论');
+
+  const MessageHelpKind(this.value, this.label);
+
+  @override
+  final String value;
+
+  @override
+  final String label;
+
+  static MessageHelpKind? fromNullableValue(String? value) =>
+      codedValueOrNull(MessageHelpKind.values, value);
+}
+
+/// 单流对话消息（01 `message`）。
 class ChatMessage {
   const ChatMessage({
     required this.id,
     required this.conversationId,
-    required this.role,
-    required this.content,
+    this.questionId,
     this.attemptId,
-    this.imagePaths = const [],
-    this.createdAt,
+    required this.role,
+    this.helpKind,
+    required this.content,
+    this.imageHashes = const [],
     this.payload,
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
   });
 
   final String id;
   final String conversationId;
-
-  /// 这条回答属于哪次作答的帮助；为空表示讨论回答。
+  final String? questionId;
   final String? attemptId;
+  final MessageRole role;
+  final MessageHelpKind? helpKind;
+  final String content;
+  final List<String> imageHashes;
+  final ChatMessagePayload? payload;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? deletedAt;
 
   String get identity => 'message:$conversationId:$id';
-
-  /// 这条消息由谁写下；读库时认不出的值回落到 [MessageRole.unknown]。
-  final MessageRole role;
-  final String content;
-  final List<String> imagePaths;
-  final DateTime? createdAt;
-
-  /// 结构化补充；没有时为空。
-  final ChatMessagePayload? payload;
-
   bool get isUser => role == MessageRole.user;
-  bool get hasImages => imagePaths.isNotEmpty;
+  bool get hasImages => imageHashes.isNotEmpty;
+  bool get deleted => deletedAt != null;
 
-  /// 这条回答是否在生成中被停止；历史记录里仍要标出来。
   bool get stopped => payload?.stopped == true;
-
-  /// 这条回答是否在生成中断；历史记录里仍要标出来。
   bool get interrupted => payload?.interrupted == true;
-
   bool get truncated =>
       payload?.notices.contains(Notice.answerTruncated) == true;
 
-  static String? encodePaths(List<String> paths) {
-    final cleaned = paths
-        .where((path) => path.trim().isNotEmpty)
+  static String encodeHashes(List<String> hashes) {
+    final cleaned = hashes
+        .map((h) => h.trim())
+        .where((h) => h.isNotEmpty)
         .toSet()
         .toList(growable: false);
-    return cleaned.isEmpty ? null : jsonEncode(cleaned);
+    return jsonEncode(cleaned);
+  }
+
+  static List<String> decodeHashes(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final item in decoded)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 }

@@ -1,88 +1,75 @@
--- 材料页的读写查询：一张表一个文件。
+-- 材料页读写查询（Schema 37）。
 
 import '../tables.dart';
 
--- 一份材料的全部页码，按页序。
 pagesOfMaterial:
 SELECT * FROM material_page
-WHERE material_id = :materialId
+WHERE material_id = :materialId AND deleted_at IS NULL
 ORDER BY page_no;
 
--- 材料里选中的一段页；起止传空表示这一端不限。
 pagesInRange(
   REQUIRED :materialId AS TEXT,
   REQUIRED :pageFrom AS INT OR NULL,
   REQUIRED :pageTo AS INT OR NULL
 ):
 SELECT * FROM material_page
-WHERE material_id = :materialId
+WHERE material_id = :materialId AND deleted_at IS NULL
   AND (:pageFrom IS NULL OR page_no >= :pageFrom)
   AND (:pageTo IS NULL OR page_no <= :pageTo)
 ORDER BY page_no;
 
--- 按编号取一页。
 pageById:
-SELECT * FROM material_page WHERE id = :pageId LIMIT 1;
+SELECT * FROM material_page WHERE id = :pageId AND deleted_at IS NULL LIMIT 1;
 
--- 这一页属于哪份材料；删除后仍按它更新材料的修改时间。
 pageMaterialId:
 SELECT material_id FROM material_page WHERE id = :pageId LIMIT 1;
 
 insertMaterialPage:
-INSERT INTO material_page (id, material_id, page_no, label, content, created_at, updated_at)
-VALUES (:id, :materialId, :pageNo, :label, :content, :stamp, :stamp);
+INSERT INTO material_page
+  (id, material_id, page_no, label, content, image_hash, created_at, updated_at, deleted_at)
+VALUES (:id, :materialId, :pageNo, :label, :content, :imageHash, :stamp, :stamp, NULL);
 
 updateMaterialPage:
 UPDATE material_page SET content = :content,
   label = :label,
   updated_at = :stamp
-WHERE id = :pageId;
+WHERE id = :pageId AND deleted_at IS NULL;
 
--- 一份材料的页码范围；没有页时两列都是空。
 materialPageBounds:
 SELECT MIN(page_no) AS first_page, MAX(page_no) AS last_page
 FROM material_page
-WHERE material_id = :materialId;
+WHERE material_id = :materialId AND deleted_at IS NULL;
 
--- 一份材料的一页。
 materialPageByNumber:
 SELECT * FROM material_page
-WHERE material_id = :materialId AND page_no = :pageNo
+WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL
 LIMIT 1;
 
--- 检索核对：一批材料页命中的当前内容与材料标题。
---
--- 逐条读回会让查询次数随候选条数增长，这里一次读回一批。页标识是
--- `material_page:<材料编号>:<页码>`，与命中标识逐字相同；先按材料编号取这几份
--- 材料的页（材料编号与页码上有唯一索引），再按页标识筛出候选里的页。
 evidenceMaterialPagesCurrent:
 SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at,
   m.title, m.source_file_name
 FROM material_page mp
 JOIN material m ON m.id = mp.material_id
-WHERE mp.material_id IN (SELECT value FROM json_each(:materialIds))
+WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL
+  AND mp.material_id IN (SELECT value FROM json_each(:materialIds))
   AND ('material_page:' || mp.material_id || ':' || mp.page_no)
     IN (SELECT value FROM json_each(:pageKeys));
 
--- 语义索引可用的全部材料页：按最近更新倒序，后台分批重建索引。
 evidenceMaterialPageSources:
-SELECT mp.material_id, mp.page_no, mp.content, mp.updated_at
+SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.updated_at
 FROM material_page mp
+JOIN material m ON m.id = mp.material_id
+WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL
 ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no;
 
--- 一条材料页的当前内容与更新时间；嵌入很慢，写回索引前要重新读一次。
 evidenceMaterialPageSource:
 SELECT content, updated_at
 FROM material_page
-WHERE material_id = :materialId AND page_no = :pageNo
+WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL
 LIMIT 1;
 
--- 增量刷新：按页编号读一页的来源定位与当前内容。
---
--- 提交日志里材料页的主键是页编号，来源键却由材料编号与页码拼成，因此这里要
--- 把两者一起读回来；这一行已经被删除时没有结果，调用方按删除处理。
 evidenceMaterialPageSourceById:
 SELECT material_id, page_no, content, updated_at
 FROM material_page
-WHERE id = :pageId
+WHERE id = :pageId AND deleted_at IS NULL
 LIMIT 1;

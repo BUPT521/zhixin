@@ -142,6 +142,7 @@ class EvidenceScope {
 class EvidenceLocation {
   const EvidenceLocation({
     this.conversationId,
+    this.questionId,
     this.messageId,
     this.materialId,
     this.pageNo,
@@ -150,6 +151,7 @@ class EvidenceLocation {
   });
 
   final String? conversationId;
+  final String? questionId;
   final String? messageId;
   final String? materialId;
   final int? pageNo;
@@ -253,7 +255,6 @@ class CitationSource {
     required this.content,
     this.materialTitle,
     this.sourceVersion,
-    this.isDocx = false,
   });
 
   final String materialId;
@@ -261,7 +262,6 @@ class CitationSource {
   final String content;
   final String? materialTitle;
   final String? sourceVersion;
-  final bool isDocx;
 
   (String, int) get pageKey => (materialId, pageNo);
 }

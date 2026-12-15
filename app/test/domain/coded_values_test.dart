@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/domain/models/assessment.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/models/study_plan.dart';
 import 'package:zhixin/domain/rules/coded_enum.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 
@@ -27,7 +28,7 @@ void expectRoundTrip<T extends CodedEnum>({
 }
 
 void main() {
-  test('目标、事项与计划状态的未知值回落到状态未知', () {
+  test('目标、事项、题目掌握度与学习时长模式枚举未知值回落到未知', () {
     expectRoundTrip(
       values: LearningGoalStatus.values,
       unknown: LearningGoalStatus.unknown,
@@ -39,17 +40,37 @@ void main() {
       fromValue: PlanItemStatus.fromValue,
     );
     expectRoundTrip(
-      values: StudyPlanStatus.values,
-      unknown: StudyPlanStatus.unknown,
-      fromValue: StudyPlanStatus.fromValue,
+      values: QuestionMastery.values,
+      unknown: QuestionMastery.unknown,
+      fromValue: QuestionMastery.fromValue,
+    );
+    expectRoundTrip(
+      values: StudyLogMode.values,
+      unknown: StudyLogMode.unknown,
+      fromValue: StudyLogMode.fromValue,
     );
   });
 
-  test('记忆的类型、来源与状态各自回落到未知值，不再借别的值顶上', () {
+  test('材料、消息、作答结论与记忆来源枚举各自回落到未知值', () {
     expectRoundTrip(
-      values: MemoryKind.values,
-      unknown: MemoryKind.unknown,
-      fromValue: MemoryKind.fromValue,
+      values: MaterialSourceKind.values,
+      unknown: MaterialSourceKind.unknown,
+      fromValue: MaterialSourceKind.fromValue,
+    );
+    expectRoundTrip(
+      values: MaterialParseStatus.values,
+      unknown: MaterialParseStatus.unknown,
+      fromValue: MaterialParseStatus.fromValue,
+    );
+    expectRoundTrip(
+      values: MessageRole.values,
+      unknown: MessageRole.unknown,
+      fromValue: MessageRole.fromValue,
+    );
+    expectRoundTrip(
+      values: AttemptModelResult.values,
+      unknown: AttemptModelResult.unknown,
+      fromValue: AttemptModelResult.fromValue,
     );
     expectRoundTrip(
       values: MemorySourceKind.values,
@@ -57,26 +78,10 @@ void main() {
       fromValue: MemorySourceKind.fromValue,
     );
     expectRoundTrip(
-      values: MemoryStatus.values,
-      unknown: MemoryStatus.unknown,
-      fromValue: MemoryStatus.fromValue,
-    );
-    expect(MemoryKind.fromValue('not-a-value'), isNot(MemoryKind.episodic));
-    expect(EvidenceKind.fromValue('not-a-value'), isNot(EvidenceKind.message));
-  });
-
-  test('来源与判断的未知值回落到未知值，判断来源不再抛异常', () {
-    expectRoundTrip(
       values: EvidenceKind.values,
       unknown: EvidenceKind.unknown,
       fromValue: EvidenceKind.fromValue,
     );
-    expectRoundTrip(
-      values: AssessmentKind.values,
-      unknown: AssessmentKind.unknown,
-      fromValue: AssessmentKind.fromValue,
-    );
-    expect(() => AssessmentKind.fromValue('not-a-value'), returnsNormally);
   });
 
   test('提示状态按值往返，认不出的值返回空', () {
@@ -88,13 +93,10 @@ void main() {
     expect(noticeFromValue(null), isNull);
   });
 
-  test('状态本身仍然带着判断用的语义', () {
+  test('事项 open 语义保持一致', () {
     expect(PlanItemStatus.todo.open, isTrue);
     expect(PlanItemStatus.doing.open, isTrue);
     expect(PlanItemStatus.done.open, isFalse);
     expect(PlanItemStatus.unknown.open, isFalse);
-    expect(MemoryKind.episodic.followsContext, isTrue);
-    expect(MemoryKind.semantic.followsContext, isFalse);
-    expect(MemoryKind.unknown.followsContext, isFalse);
   });
 }

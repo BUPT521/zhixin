@@ -58,3 +58,17 @@ String _format(Uint8List bytes) {
   }
   return buffer.toString();
 }
+
+/// 规范化知识点标签名称：去掉首尾空白，连续空白折成单个空格并统一小写（01 §5.3）。
+String normalizeKnowledgeTagName(String raw) =>
+    raw.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+/// 由归属目标（全局为空）与规范名称生成确定性 UUIDv5 主键，避免多端离线生成同名碎片。
+String knowledgeTagId({String? goalId, required String normalizedName}) {
+  final scope = (goalId ?? '').trim();
+  return uuidV5('knowledge_tag:$scope:$normalizedName');
+}
+
+/// 由题目与知识点标签生成确定性 UUIDv5 关联主键，多端并发贴同一标签时收敛到同一行。
+String questionTagId({required String questionId, required String tagId}) =>
+    uuidV5('question_tag:$questionId:$tagId');
