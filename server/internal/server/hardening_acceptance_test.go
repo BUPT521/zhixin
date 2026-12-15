@@ -282,12 +282,13 @@ func TestCloudPurgeClearsAllCloudData(t *testing.T) {
 	if resp := upload(h, token, []byte("zip"), ClientSchemaVersion); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("backup upload: %d", resp.StatusCode)
 	}
-	if code := h.json("POST", "/v1/sync/commits", token, map[string]any{
-		"base_seq": 0,
-		"commits": []map[string]any{{
-			"uid": "r1", "kind": "write", "device_id": "d1", "schema_version": ClientSchemaVersion,
-			"actor": "user", "action": "test", "created_at": "2026-11-18 20:00:00",
-			"changes": []map[string]any{{"table": "t", "row_key": "k", "op": "insert", "after": map[string]any{"v": 1}}},
+	if code := h.json("POST", "/v2/sync/push", token, map[string]any{
+		"generation": 1,
+		"rows": []map[string]any{{
+			"table_name": "memory",
+			"row_id":     "k",
+			"updated_at": "2026-12-15T20:00:00Z",
+			"payload":    map[string]any{"v": 1},
 		}},
 	}, nil); code != http.StatusOK {
 		t.Fatalf("sync push: %d", code)
@@ -309,11 +310,12 @@ func TestCloudPurgeClearsAllCloudData(t *testing.T) {
 	if code := h.json("GET", "/v1/backups", token, nil, &list); code != http.StatusOK || len(list.Backups) != 0 {
 		t.Fatalf("清除后不应有备份：%d %+v", code, list)
 	}
-	var head struct {
-		Head int64 `json:"head"`
+	var st struct {
+		Head       int64 `json:"head"`
+		Generation int64 `json:"generation"`
 	}
-	if code := h.json("GET", "/v1/sync/head", token, nil, &head); code != http.StatusOK || head.Head != 0 {
-		t.Fatalf("清除后 head 应为 0：%d %+v", code, head)
+	if code := h.json("GET", "/v2/sync/state", token, nil, &st); code != http.StatusOK || st.Head != 0 || st.Generation != 3 {
+		t.Fatalf("两次清除后 head=0, generation=3：%d %+v", code, st)
 	}
 	if resp := h.do("HEAD", "/v1/blobs/"+hex.EncodeToString(sum[:]), token, nil, nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("清除后附件应不存在，得到 %d", resp.StatusCode)

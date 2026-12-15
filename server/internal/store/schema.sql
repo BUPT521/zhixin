@@ -115,110 +115,54 @@ CREATE TABLE api_key (
 -- 账号页按账号列出密钥，最近的在前；撤销按 (id, user_id) 定位，主键已经够用。
 CREATE INDEX api_key_by_user ON api_key(user_id, created_at DESC);
 
--- 每个账号的同步状态与提交序列（ADR-0043）。推送时在同一事务里
--- SELECT ... FOR UPDATE 锁住这一行，核对 base_seq = head 之后再追加，压缩也在
--- 同一次事务里推进保留下界（ADR-0057 之前是单独的 sync_head，已并入本表）。
---
--- head 是最后分配的序号；trimmed_through 是已经删除到哪个序号，保留下界
--- （第一条仍可拉取的序号）等于它加一；bytes_used 按插入与删除增量维护当前保留提交
--- 的估算字节，免去每次推送在行锁里全表求和（Z13）；protocol_version 记录当前序列
--- 使用的同步协议版本，generation 在每次清空重建时加一；快照指针的四个列同时可空：
--- 都为空表示还没有登记过快照；登记更新的位置时整行覆盖，字节是 attachments/<账号>/<sha256>。
-CREATE TABLE sync_state (
-  user_id              TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
-  head                 BIGINT NOT NULL DEFAULT 0,
-  trimmed_through      BIGINT NOT NULL DEFAULT 0,
-  bytes_used           BIGINT NOT NULL DEFAULT 0 CHECK (bytes_used >= 0),
-  protocol_version     INTEGER NOT NULL DEFAULT 0,
-  generation           BIGINT NOT NULL DEFAULT 0,
-  snapshot_seq         BIGINT,
-  snapshot_sha256      TEXT,
-  snapshot_digest      TEXT,
-  snapshot_created_at  TIMESTAMPTZ
+-- 每个账号的同步状态（Sync v2，ADR-0120、ADR-0125）：
+-- head 为当前账号内全局单调递增的行游标上限；generation 为全库重基线世代编号，
+-- 初值为 1，每次从整库备份恢复覆盖云端或清除重建时递增 1；updated_at 记录最后推进
+-- 时刻。推送与重基线在同一事务中以 FOR UPDATE 锁住本行串行推进序号。
+CREATE TABLE sync_account (
+  user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
+  head        BIGINT NOT NULL DEFAULT 0,
+  generation  INTEGER NOT NULL DEFAULT 1,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 提交是一条流水账：uid 是客户端在用户动作发生时生成的提交身份（UUID 字符串），
--- 去重只按 sync_commit_seen 的主键，本表不再单独为 uid 建唯一约束（审查 V17）。
--- state_digest 与 table_digests 是客户端算出的整库摘要与分表摘要，服务端原样保存、
--- 不解析，拉取时原样带回（改进方案 3.5、ADR-0054）；没有带的提交存 NULL，响应里
--- 不出现这个键。
---
--- kind 只表示这条提交做了什么，取值与客户端的 revisionKinds 一致；来源只看
--- origin_device 一类字段，不设 remote 取值（审查 S23、V18）。
-CREATE TABLE sync_commit (
-  user_id         TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  seq             BIGINT NOT NULL,
-  uid             TEXT NOT NULL,               -- 客户端提交身份，重试去重
-  kind            TEXT NOT NULL CHECK (kind IN ('baseline', 'write', 'undo', 'restore', 'import', 'maintenance')),
-  device_id       TEXT NOT NULL,
-  schema_version  INTEGER NOT NULL,
-  actor           TEXT NOT NULL CHECK (actor IN ('user', 'ai', 'system')),
-  action          TEXT NOT NULL,
-  created_at      TEXT NOT NULL,               -- 客户端时间，格式同 docs/01 D7
-  received_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  changes         JSONB NOT NULL,              -- [{table,row_key,op,before,after}]
-  state_digest    TEXT,                        -- 客户端整库摘要，可选，原样保存不解析
-  table_digests   JSONB,                       -- 表名到 64 位十六进制摘要的映射，可选，原样保存不解析
-  PRIMARY KEY (user_id, seq)
-);
-
--- 已经接收过的提交身份与它当时的序号。与 sync_commit 分开保存，压缩删掉旧提交
--- 之后仍然按它去重，整批重放时把重复提交原来的序号回给客户端（ADR-0040、
--- ADR-0054）；每行几十字节，不进入 256 MiB 的序列预算。seen_at 记接收时间，每日
--- 清理会删除已经进入 trimmed_through（seq < earliest_seq）且超过 30 天的行（Z14）。
-CREATE TABLE sync_commit_seen (
-  user_id  TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  uid      TEXT NOT NULL,
-  seq      BIGINT NOT NULL,
-  seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, uid)
-);
-CREATE INDEX sync_commit_seen_by_seen_at ON sync_commit_seen(seen_at);
-
--- 账号当前仍被引用的业务与历史附件哈希（Z11）：由完全同步的客户端按投影与保留历史
--- 中的引用并集整组替换，不再处于集合且不是当前快照指针的 attachment 行标上
--- orphaned_at，过了宽限期后一并回收对象字节与索引行。
-CREATE TABLE sync_asset_ref (
+-- 账号同步业务行与永久轻量软删除墓碑（Sync v2）：同一主键只保留最新一行或墓碑，
+-- 拉取按 (user_id, server_seq) 游标分页读取。当 deleted_at 非空时，payload 置为 NULL，
+-- 不保存业务正文。时间戳由客户端 UTC 毫秒 ISO-8601 解析为 TIMESTAMPTZ 比较胜出。
+CREATE TABLE sync_row (
   user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  sha256      TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
-  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, sha256)
+  table_name  TEXT NOT NULL,
+  row_id      TEXT NOT NULL,
+  server_seq  BIGINT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL,
+  deleted_at  TIMESTAMPTZ,
+  payload     JSONB,
+  PRIMARY KEY (user_id, table_name, row_id)
 );
+CREATE INDEX idx_sync_row_cursor ON sync_row (user_id, server_seq);
 
--- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、快照能力、已经应用到的
--- 服务端序号与首次、最近出现时间。snapshot_capable 现在只有这一种能力，压缩门槛
--- 与设备位置门槛都按最近出现时间判断设备是否活跃（ADR-0054）。synced_seq 由带
--- X-Device-Id 的拉取与推送更新，不超过当前 head。清空云端数据时整表清掉，删号按
--- 外键级联。
+-- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标
+-- 与首次、最近出现时间。Sync v2 不再维护快照压缩门槛列。清空云端数据时整表清掉，
+-- 删号按外键级联。
 CREATE TABLE sync_device (
-  user_id           TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  device_id         TEXT NOT NULL,
-  alias             TEXT NOT NULL DEFAULT '',
-  snapshot_capable  BOOLEAN NOT NULL DEFAULT false,
-  synced_seq        BIGINT NOT NULL DEFAULT 0,
-  first_seen        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_seen         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  device_id   TEXT NOT NULL,
+  alias       TEXT NOT NULL DEFAULT '',
+  synced_seq  BIGINT NOT NULL DEFAULT 0,
+  first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, device_id)
 );
--- 设备列表按最近出现时间倒序；压缩门槛按同一顺序找活跃设备。
+-- 设备列表按最近出现时间倒序。
 CREATE INDEX sync_device_by_user_seen ON sync_device(user_id, last_seen DESC);
 
--- 账号级命名版本（ADR-0054）：名字指向一条提交的 uid，服务端只保存与转发，不解析。
--- 主键按 NFC 规范化之后的名字比较，名字最长 30 个字符，每账号最多 200 个未删除
--- 的名字。deleted_at 非空表示墓碑：删除之后名字在所有设备上消失，比删除时间更早
--- 的写入不会让它复活；墓碑不计入条数上限，永久保留。清空云端数据时整表清掉，
--- 删号按外键级联。
-CREATE TABLE sync_ref (
-  user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  name        TEXT NOT NULL,
-  commit_uid  TEXT NOT NULL,                   -- 这个名字指向的提交身份
-  note        TEXT NOT NULL DEFAULT '',
-  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  source_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), -- 本机编辑时间，写入与墓碑用同一基准比较
-  deleted_at  TIMESTAMPTZ,
-  PRIMARY KEY (user_id, name)
+-- 实例运行时配置项：保存无需重启即可生效的管理端设置（如注册邮箱域名白名单
+-- register_email_domains）。未设置时由服务端回退到环境变量默认值。
+CREATE TABLE app_setting (
+  key         TEXT PRIMARY KEY,
+  value       TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- 主键的前导列已经能按账号列出全部名字，不再单建 (user_id) 索引（审查 V16）。
 
 -- 整库备份：字节在对象存储的 backups/<user_id>/<id>.zip。
 CREATE TABLE backup (
@@ -248,7 +192,7 @@ CREATE INDEX backup_user_created ON backup(user_id, created_at DESC);
 CREATE TABLE llm_usage (
   user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   day                 DATE NOT NULL,                  -- ZHIXIN_TIMEZONE 下的自然日
-  kind                TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding')),
+  kind                TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding', 'pdf')),
   api_key_id          TEXT NOT NULL DEFAULT '',
   cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,      -- 已结算成本，单位微元（1 元 = 1000000 微元）
   reserved_micro_yuan BIGINT NOT NULL DEFAULT 0,      -- 在途预留成本，单位微元
@@ -276,7 +220,7 @@ CREATE TABLE llm_settlement_failure (
   id                  TEXT PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', ''),
   user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   day                 DATE NOT NULL,                -- ZHIXIN_TIMEZONE 下的自然日
-  kind                TEXT NOT NULL CHECK (kind IN ('chat', 'embedding')),
+  kind                TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'pdf')),
   api_key_id          TEXT NOT NULL DEFAULT '',
   reserved_micro_yuan BIGINT NOT NULL CHECK (reserved_micro_yuan > 0),
   cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,    -- 这次没有记进已结算用量的成本微元
@@ -311,7 +255,7 @@ CREATE INDEX llm_charge_pending_created_idx ON llm_charge_pending (created_at);
 -- 上报覆盖率要分开算。
 CREATE TABLE llm_route_usage (
   day               DATE NOT NULL,
-  kind              TEXT NOT NULL CHECK (kind IN ('chat', 'embedding')),
+  kind              TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'pdf')),
   model             TEXT NOT NULL,
   provider_id       TEXT NOT NULL,
   upstream_model    TEXT NOT NULL,

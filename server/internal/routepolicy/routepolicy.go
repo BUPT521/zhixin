@@ -52,18 +52,15 @@ type CloudWrite struct {
 }
 
 var cloudWrites = map[string]CloudWrite{
-	"POST /v1/backups":        {Upload: true, RequireVerified: true, Spool: BackupSpool},
-	"PUT /v1/blobs/{sha256}":  {Upload: true, RequireVerified: true, Spool: AttachmentSpool},
-	"POST /v1/sync/commits":   {Upload: true, RequireVerified: true},
-	"PUT /v1/sync/snapshot":   {RequireVerified: true},
-	"PUT /v1/sync/assets":     {RequireVerified: true},
-	"PUT /v1/sync/refs":       {RequireVerified: true},
-	"PUT /v1/sync/devices":    {RequireVerified: true},
-	"DELETE /v1/backups/{id}": {},
-	"DELETE /v1/cloud":        {Exclusive: true},
-	"DELETE /v1/sync/commits": {Exclusive: true},
-	"DELETE /v1/backups":      {Exclusive: true},
-	"DELETE /v1/me":           {Exclusive: true},
+	"POST /v1/backups":         {Upload: true, RequireVerified: true, Spool: BackupSpool},
+	"PUT /v1/blobs/{sha256}":   {Upload: true, RequireVerified: true, Spool: AttachmentSpool},
+	"POST /v2/sync/push":       {Upload: true, RequireVerified: true},
+	"POST /v2/sync/rebaseline": {Upload: true, RequireVerified: true},
+	"PUT /v1/sync/devices":     {RequireVerified: true},
+	"DELETE /v1/backups/{id}":  {},
+	"DELETE /v1/cloud":         {Exclusive: true},
+	"DELETE /v1/backups":       {Exclusive: true},
+	"DELETE /v1/me":            {Exclusive: true},
 }
 
 // CloudWritePolicy reports whether a matched operation takes part in cloud
@@ -74,12 +71,12 @@ func CloudWritePolicy(pattern string) (CloudWrite, bool) {
 }
 
 // rosterWrites 是读取响应之外还会写设备名册的路由。名册是账号的云端数据，清除
-// 期间写入会落在提交序列清空之后，把已经删掉的行插回去；这三条读接口因此与写
+// 期间写入会落在重基线或清空之后，把已经删掉的行插回去；这三条读接口因此与写
 // 请求一样参与 cloudOperations 的互斥。与写请求不同的是，清除进行中它们照常
-// 返回读取结果，只是跳过名册更新（ADR-0048、ADR-0054）。
+// 返回读取结果，只是跳过名册更新（ADR-0048、ADR-0125）。
 var rosterWrites = map[string]bool{
-	"GET /v1/sync/head":    true,
-	"GET /v1/sync/commits": true,
+	"GET /v2/sync/state":   true,
+	"GET /v2/sync/pull":    true,
 	"GET /v1/sync/devices": true,
 }
 

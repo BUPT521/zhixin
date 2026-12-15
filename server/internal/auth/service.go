@@ -26,7 +26,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/BUPT521/zhixin/server/internal/devicename"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/periodic"
 	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
@@ -103,7 +103,8 @@ type Service struct {
 	unverifiedKeep time.Duration
 
 	// registerEmailDomains 是注册允许的邮箱域名，按 @ 之后的部分精确匹配；
-	// 为空表示不限制。默认值为空，由装配处按配置写入（ADR-0085）。
+	// 为空表示不限制。支持运行时通过管理端动态调整，由 domainsMu 保护。
+	domainsMu            sync.RWMutex
 	registerEmailDomains []string
 
 	// securityLog 记录刷新令牌重放这类安全事件；为 nil 时不记，事件内容只有
@@ -243,18 +244,24 @@ func (s *Service) SetUnverifiedKeep(days int) {
 // 传入空清单表示不限制。登录、找回密码与已有账号的验证不受影响，所以内测
 // 收紧注册之后，之前注册的其他邮箱仍然能用（ADR-0085）。
 func (s *Service) SetRegisterEmailDomains(domains []string) {
+	s.domainsMu.Lock()
+	defer s.domainsMu.Unlock()
 	s.registerEmailDomains = append([]string(nil), domains...)
 }
 
 // RegisterEmailDomains 返回当前允许注册的邮箱域名副本，供接口在拒绝时把清单
 // 写进 problem 的 extra；不限制时返回空清单。
 func (s *Service) RegisterEmailDomains() []string {
+	s.domainsMu.RLock()
+	defer s.domainsMu.RUnlock()
 	return append([]string(nil), s.registerEmailDomains...)
 }
 
 // emailDomainAllowed 判断规范化之后的邮箱是否落在注册允许的域名里。比较的是
 // @ 之后的完整域名，x@bupt.cn.example.com 不会因为以 bupt.cn 开头而通过。
 func (s *Service) emailDomainAllowed(identifier string) bool {
+	s.domainsMu.RLock()
+	defer s.domainsMu.RUnlock()
 	if len(s.registerEmailDomains) == 0 {
 		return true
 	}
@@ -396,7 +403,7 @@ func checkPassword(p string) error {
 // cleanDevice 清洗会话里记下的设备名，规则与备份入口共用：去首尾空白，超过
 // 64 个字符按字符截断，非法 UTF-8 按空串处理。
 func cleanDevice(name string) string {
-	return devicename.Clean(name)
+	return httpx.CleanDeviceName(name)
 }
 
 // RequestRegisterVerification 给还没有注册的邮箱发一枚注册验证码。注册的第一步：

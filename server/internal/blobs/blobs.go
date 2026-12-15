@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"sync"
 	"time"
 
@@ -88,19 +87,20 @@ type RowPruner interface {
 type ObjectStore struct {
 	objects objectstore.Store
 
-	// mu 保护 index 与 orphaned。键是账号，值是 sha256 到字节数 / 让位时刻；只记
-	// 配额与回收需要的索引，字节本身在 objects 里。
-	mu       sync.Mutex
-	index    map[string]map[string]int64
-	orphaned map[string]map[string]time.Time
+	// mu 保护 index 与 created：记每个账号已预留的附件大小与首次建立时刻。
+	mu      sync.Mutex
+	index   map[string]map[string]int64
+	created map[string]map[string]time.Time
+	now     func() time.Time
 }
 
 // NewStore 用给定的对象存储实现附件存储。
 func NewStore(objects objectstore.Store) *ObjectStore {
 	return &ObjectStore{
-		objects:  objects,
-		index:    map[string]map[string]int64{},
-		orphaned: map[string]map[string]time.Time{},
+		objects: objects,
+		index:   map[string]map[string]int64{},
+		created: map[string]map[string]time.Time{},
+		now:     time.Now,
 	}
 }
 
@@ -146,9 +146,6 @@ func (o *ObjectStore) Reserve(_ context.Context, userID, sha string, size, limit
 	defer o.mu.Unlock()
 	files := o.index[userID]
 	if _, ok := files[sha]; ok {
-		if marks := o.orphaned[userID]; marks != nil {
-			delete(marks, sha)
-		}
 		return sumSizes(files), nil
 	}
 	used := sumSizes(files)
@@ -160,6 +157,12 @@ func (o *ObjectStore) Reserve(_ context.Context, userID, sha string, size, limit
 		o.index[userID] = files
 	}
 	files[sha] = size
+	created := o.created[userID]
+	if created == nil {
+		created = map[string]time.Time{}
+		o.created[userID] = created
+	}
+	created[sha] = o.now().UTC()
 	return used + size, nil
 }
 
@@ -178,6 +181,12 @@ func (o *ObjectStore) Release(ctx context.Context, userID, sha string, _ int64) 
 		delete(files, sha)
 		if len(files) == 0 {
 			delete(o.index, userID)
+		}
+	}
+	if created := o.created[userID]; created != nil {
+		delete(created, sha)
+		if len(created) == 0 {
+			delete(o.created, userID)
 		}
 	}
 	return nil
@@ -206,85 +215,23 @@ func (o *ObjectStore) ListAllKeys(_ context.Context) ([]string, error) {
 func (o *ObjectStore) DeleteUser(ctx context.Context, userID string) error {
 	o.mu.Lock()
 	delete(o.index, userID)
-	delete(o.orphaned, userID)
+	delete(o.created, userID)
 	o.mu.Unlock()
 	return o.objects.RemovePrefix(ctx, objectstore.AttachmentPrefix(userID))
 }
 
-// ClearOrphaned 清除一个账号指定哈希（或当 hashes 为 nil 时全部哈希）上的待回收标记（Z11）。
-func (o *ObjectStore) ClearOrphaned(userID string, hashes []string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	marks := o.orphaned[userID]
-	if marks == nil {
-		return
-	}
-	if hashes == nil {
-		delete(o.orphaned, userID)
-		return
-	}
-	for _, h := range hashes {
-		delete(marks, h)
-	}
-}
+// ClearOrphaned 清除一个账号指定哈希上的状态；在 Sync v2 中由 Delete/Reset 触发兼容保留。
+func (o *ObjectStore) ClearOrphaned(string, []string) {}
 
-// ReconcileRefs 按仍被引用的集合（live）标记未被引用的附件并保留最早的 orphaned_at，
-// 仍在集合里的清除标记；reclaim 为假时只清除标记、不新增，因为服务端日志还没压缩，
-// 旧提交引用的附件仍然要能下载（Z11）。仅用于内存测试后端同步回收行为。
-func (o *ObjectStore) ReconcileRefs(userID string, live map[string]bool, now time.Time, reclaim bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	files := o.index[userID]
-	if len(files) == 0 {
-		return
-	}
-	marks := o.orphaned[userID]
-	if marks == nil {
-		marks = map[string]time.Time{}
-		o.orphaned[userID] = marks
-	}
-	for sha := range files {
-		if live[sha] {
-			delete(marks, sha)
-			continue
-		}
-		if !reclaim {
-			continue
-		}
-		if _, ok := marks[sha]; !ok {
-			marks[sha] = now
-		}
-	}
-}
-
-// OrphanedBefore 返回待回收时间早于 before 且不在 exclude 中的哈希列表（Z11）。
-func (o *ObjectStore) OrphanedBefore(userID string, before time.Time, exclude map[string]bool) []string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	marks := o.orphaned[userID]
-	if len(marks) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(marks))
-	for sha, at := range marks {
-		if !at.Before(before) || exclude[sha] {
-			continue
-		}
-		out = append(out, sha)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// AllOrphanedBefore 返回所有账号中待回收时间早于 before 的 (userID, sha256) 对，供定期回收（Z11）。
-func (o *ObjectStore) AllOrphanedBefore(before time.Time, excludeByUser map[string]map[string]bool, limit int) []struct{ UserID, SHA256 string } {
+// UnreferencedBefore 返回创建时间早于 before 且不在 referenced 集合中的附件条目，供定期回收。
+func (o *ObjectStore) UnreferencedBefore(before time.Time, referencedByUser map[string]map[string]bool, limit int) []struct{ UserID, SHA256 string } {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var out []struct{ UserID, SHA256 string }
-	for userID, marks := range o.orphaned {
-		excl := excludeByUser[userID]
-		for sha, at := range marks {
-			if !at.Before(before) || excl[sha] {
+	for userID, files := range o.created {
+		refs := referencedByUser[userID]
+		for sha, createdAt := range files {
+			if !createdAt.Before(before) || refs[sha] {
 				continue
 			}
 			out = append(out, struct{ UserID, SHA256 string }{UserID: userID, SHA256: sha})
@@ -296,15 +243,15 @@ func (o *ObjectStore) AllOrphanedBefore(before time.Time, excludeByUser map[stri
 	return out
 }
 
-// Reclaimable 报告这个哈希是否仍然待回收；回收前复核，避免删掉已经重新引用的附件。
-func (o *ObjectStore) Reclaimable(userID, sha string) bool {
+// Reclaimable reports whether sha exists older than before (used under recheck).
+func (o *ObjectStore) Reclaimable(userID, sha string, before time.Time) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	_, ok := o.orphaned[userID][sha]
-	return ok
+	at, ok := o.created[userID][sha]
+	return ok && at.Before(before)
 }
 
-// ReclaimObject 从内存对象存储与配额索引里删除指定附件，释放账号配额（Z11）。
+// ReclaimObject 从内存对象存储与配额索引里删除指定附件，释放账号配额。
 func (o *ObjectStore) ReclaimObject(ctx context.Context, userID, sha string) error {
 	if err := o.objects.Remove(ctx, objectstore.AttachmentKey(userID, sha)); err != nil {
 		return err
@@ -317,10 +264,10 @@ func (o *ObjectStore) ReclaimObject(ctx context.Context, userID, sha string) err
 			delete(o.index, userID)
 		}
 	}
-	if marks := o.orphaned[userID]; marks != nil {
-		delete(marks, sha)
-		if len(marks) == 0 {
-			delete(o.orphaned, userID)
+	if created := o.created[userID]; created != nil {
+		delete(created, sha)
+		if len(created) == 0 {
+			delete(o.created, userID)
 		}
 	}
 	return nil

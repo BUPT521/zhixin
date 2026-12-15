@@ -74,6 +74,10 @@ type Proxy struct {
 
 	// scanLimit 供测试覆盖首字前思考流的扫描上限；为 0 时使用默认上限。
 	scanLimit int64
+
+	// pdfBlobs 与 pdfParser 用于 /v1/materials/pdf/parse 云端 PDF 解析与计费。
+	pdfBlobs  PdfBlobReader
+	pdfParser PdfParser
 }
 
 // NewRoutedHandler 使用服务端从数据库读出的路由快照。quota 负责预留与结算，
@@ -214,17 +218,21 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 	perPoint := p.cfg.MicroYuanPerPoint
 	out := api.LLMQuota{Day: openapi_types.Date{Time: p.dayTime()}}
 	var used int64
-	for _, k := range []Kind{KindChat, KindEmbedding} {
+	for _, k := range []Kind{KindChat, KindEmbedding, KindPDF} {
 		kindUsed, err := p.quota.Used(r.Context(), pr.UserID, day, k)
 		if err != nil {
 			httpx.WriteInternal(w, r, p.log, err)
 			return
 		}
 		used += kindUsed
-		if k == KindEmbedding {
-			out.EmbeddingUsedPoints = MicroYuanToTenthPoints(kindUsed, perPoint)
-		} else {
-			out.ChatUsedPoints = MicroYuanToTenthPoints(kindUsed, perPoint)
+		pts := MicroYuanToTenthPoints(kindUsed, perPoint)
+		switch k {
+		case KindChat:
+			out.ChatUsedPoints = pts
+		case KindEmbedding:
+			out.EmbeddingUsedPoints = pts
+		case KindPDF:
+			out.PdfUsedPoints = pts
 		}
 	}
 	out.UsedPoints = MicroYuanToPoints(used, perPoint)

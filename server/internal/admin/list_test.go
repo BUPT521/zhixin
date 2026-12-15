@@ -1,4 +1,4 @@
-package adminlist
+package admin
 
 import (
 	"errors"
@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// TestLimitTakesTheDefaultAndRejectsOutOfRange 守住每页条数的口径：不传时用默认值，
-// 0 与超过上限都拒绝，不悄悄截断。
 func TestLimitTakesTheDefaultAndRejectsOutOfRange(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -33,8 +31,6 @@ func TestLimitTakesTheDefaultAndRejectsOutOfRange(t *testing.T) {
 	}
 }
 
-// TestOffsetTakesTheDefaultAndRejectsOutOfRange 守住偏移的口径：不传时为零，负数与
-// 超过上限都拒绝。
 func TestOffsetTakesTheDefaultAndRejectsOutOfRange(t *testing.T) {
 	if got, err := Offset(nil); err != nil || got != 0 {
 		t.Fatalf("不传偏移应为 0: %d, %v", got, err)
@@ -54,7 +50,6 @@ func TestOffsetTakesTheDefaultAndRejectsOutOfRange(t *testing.T) {
 	}
 }
 
-// TestQueryCountsRunesNotBytes 守住搜索词按字符数校验：254 个汉字合法，255 个拒绝。
 func TestQueryCountsRunesNotBytes(t *testing.T) {
 	if err := Query(strings.Repeat("知", MaxQuery)); err != nil {
 		t.Fatalf("%d 个汉字应当合法: %v", MaxQuery, err)

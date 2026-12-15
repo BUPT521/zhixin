@@ -112,7 +112,6 @@ func TestLoadRequiresAccessShorterThanRefresh(t *testing.T) {
 // 报错，而不是静默当成关闭。拼错验证门槛会直接关掉聊天与嵌入的 403（S16）。
 func TestLoadRejectsNonBooleanSwitch(t *testing.T) {
 	for _, key := range []string{
-		"ZHIXIN_SYNC_COMPACT",
 		"ZHIXIN_RECONCILE_ENABLED",
 		"ZHIXIN_APPLY_SCHEMA",
 		"ZHIXIN_S3_USE_SSL",
@@ -128,16 +127,16 @@ func TestLoadRejectsNonBooleanSwitch(t *testing.T) {
 	}
 	// 0 与 1 照常读入。
 	cfg, err := Load(env(map[string]string{
-		"ZHIXIN_SYNC_COMPACT":                 "1",
+		"ZHIXIN_RECONCILE_ENABLED":            "0",
 		"ZHIXIN_APPLY_SCHEMA":                 "0",
 		"ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT": "0",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.SyncCompact || cfg.ApplySchema || cfg.LLM.RequireVerifiedContact {
-		t.Fatalf("0 与 1 没有原样读入：compact=%v apply=%v verified=%v",
-			cfg.SyncCompact, cfg.ApplySchema, cfg.LLM.RequireVerifiedContact)
+	if cfg.ReconcileEnabled || cfg.ApplySchema || cfg.LLM.RequireVerifiedContact {
+		t.Fatalf("0 与 1 没有原样读入：reconcile=%v apply=%v verified=%v",
+			cfg.ReconcileEnabled, cfg.ApplySchema, cfg.LLM.RequireVerifiedContact)
 	}
 }
 
@@ -243,14 +242,11 @@ func TestLoadDefaultsForHardening(t *testing.T) {
 	if cfg.SyncPullMaxBytes != 4<<20 {
 		t.Fatalf("sync pull bytes = %d", cfg.SyncPullMaxBytes)
 	}
-	if cfg.SyncCompact {
-		t.Fatal("压缩默认应关闭")
+	if cfg.AttachmentOrphanGrace != 24*time.Hour {
+		t.Fatalf("未引用附件回收宽限期默认 24 小时，得到 %v", cfg.AttachmentOrphanGrace)
 	}
-	if cfg.SyncSnapshotGrace != 24*time.Hour {
-		t.Fatalf("快照回收宽限期默认 24 小时，得到 %v", cfg.SyncSnapshotGrace)
-	}
-	if cfg.SyncDeviceActive != 720*time.Hour {
-		t.Fatalf("设备活跃窗口默认 720 小时，得到 %v", cfg.SyncDeviceActive)
+	if cfg.LLM.PDFParserPageMicroYuan != 2000 {
+		t.Fatalf("PDF 每页默认单价应为 2000 微元，得到 %d", cfg.LLM.PDFParserPageMicroYuan)
 	}
 	if !cfg.LLM.RequireVerifiedContact || cfg.LLM.ConcurrentPerUser != 4 {
 		t.Fatalf("llm gates = %+v", cfg.LLM)
@@ -322,22 +318,23 @@ func TestLoadClosableValues(t *testing.T) {
 	}
 }
 
-func TestLoadSyncSnapshotOptions(t *testing.T) {
+func TestLoadAttachmentGraceAndPDFOptions(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"ZHIXIN_SYNC_COMPACT":        "1",
-		"ZHIXIN_SYNC_SNAPSHOT_GRACE": "48h",
-		"ZHIXIN_SYNC_DEVICE_ACTIVE":  "24h",
+		"ZHIXIN_ATTACHMENT_ORPHAN_GRACE":    "48h",
+		"ZHIXIN_PDF_PARSER_URL":             "http://pdf-worker.local/parse",
+		"ZHIXIN_PDF_PARSER_KEY":             "secret-pdf-key",
+		"ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN": "4000",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.SyncCompact || cfg.SyncSnapshotGrace != 48*time.Hour || cfg.SyncDeviceActive != 24*time.Hour {
-		t.Fatalf("快照回收与压缩门槛: compact=%v grace=%v active=%v", cfg.SyncCompact, cfg.SyncSnapshotGrace, cfg.SyncDeviceActive)
+	if cfg.AttachmentOrphanGrace != 48*time.Hour || cfg.LLM.PDFParserURL != "http://pdf-worker.local/parse" ||
+		cfg.LLM.PDFParserKey != "secret-pdf-key" || cfg.LLM.PDFParserPageMicroYuan != 4000 {
+		t.Fatalf("grace/pdf options: grace=%v llm=%+v", cfg.AttachmentOrphanGrace, cfg.LLM)
 	}
-	// 只写 0 或 1：其它写法记错误，而不是静默当成关闭（S16）。
-	if _, err := Load(env(map[string]string{"ZHIXIN_SYNC_COMPACT": "true"})); err == nil ||
-		!strings.Contains(err.Error(), "ZHIXIN_SYNC_COMPACT") {
-		t.Fatalf("ZHIXIN_SYNC_COMPACT=true 应当报错，得到 %v", err)
+	if _, err := Load(env(map[string]string{"ZHIXIN_PDF_PARSER_URL": "ftp://bad"})); err == nil ||
+		!strings.Contains(err.Error(), "ZHIXIN_PDF_PARSER_URL") {
+		t.Fatalf("invalid PDF URL should fail, got %v", err)
 	}
 }
 

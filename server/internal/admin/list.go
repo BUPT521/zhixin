@@ -1,7 +1,4 @@
-// Package adminlist 是管理后台列表接口共用的分页口径：默认条数、一页上限、偏移上限
-// 与搜索词长度只在这里定义，越界时返回的文案也由这里给出，账号与反馈两个后台引用
-// 同一份，改上限时不用再改另一处字面量。
-package adminlist
+package admin
 
 import (
 	"errors"
@@ -10,7 +7,7 @@ import (
 )
 
 const (
-	// DefaultLimit 是不传 limit 时返回的条数。
+	// DefaultLimit 是管理后台列表不传 limit 时返回的条数。
 	DefaultLimit = 20
 	// MaxLimit 是一页最多返回的条数。
 	MaxLimit = 100
@@ -20,7 +17,6 @@ const (
 	MaxQuery = 254
 )
 
-// 越界文案。上限变化时由上面的常量带出新的数字，调用方不再各写一份字面量。
 var (
 	ErrLimit  = fmt.Errorf("limit: 1 to %d", MaxLimit)
 	ErrOffset = fmt.Errorf("offset: 0 to %d", MaxOffset)

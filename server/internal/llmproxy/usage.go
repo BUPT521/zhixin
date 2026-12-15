@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
-	sharedderef "github.com/BUPT521/zhixin/server/internal/deref"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -212,7 +211,7 @@ func (s *MemoryUsage) EmbeddingCacheUsage(_ context.Context, from, to string) ([
 }
 
 func (a *Admin) Usage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1UsageParams) {
-	days := sharedderef.Value(params.Days, 7)
+	days := httpx.Deref(params.Days, 7)
 	if days < 1 || days > 30 {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "days: 1 to 30")
 		return
@@ -238,9 +237,10 @@ func (a *Admin) Usage(w http.ResponseWriter, r *http.Request, params api.GetAdmi
 	byRoute := make(map[RouteUsageKey]routeCounts)
 	for _, row := range rows {
 		day := byDay[row.Day]
-		if row.Kind == KindChat {
+		switch row.Kind {
+		case KindChat:
 			day.chat.add(row.UsageCounts)
-		} else {
+		case KindEmbedding:
 			day.embedding.add(row.UsageCounts)
 		}
 		byDay[row.Day] = day

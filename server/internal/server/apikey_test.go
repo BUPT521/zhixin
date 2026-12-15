@@ -69,7 +69,7 @@ func TestAPIKeyScopeRevocationAndSharedQuota(t *testing.T) {
 
 	// 数据接口不在作用域内，回 403 而不是 401：凭据本身有效，只是不允许这一步。
 	var scoped problem
-	if code := h.json("GET", "/v1/sync/head", created.Key, nil, &scoped); code != http.StatusForbidden {
+	if code := h.json("GET", "/v2/sync/state", created.Key, nil, &scoped); code != http.StatusForbidden {
 		t.Fatalf("sync with key: %d", code)
 	}
 	if scoped.Code != "key_scope_denied" {

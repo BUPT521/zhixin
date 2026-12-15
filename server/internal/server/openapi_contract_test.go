@@ -218,7 +218,7 @@ func TestOpenAPIContractValidationAndDefaults(t *testing.T) {
 
 	// 5. 同步拉取 limit 越界（0 或 1001）返回 400 problem+json
 	for _, limit := range []int{0, 1001} {
-		resp = h.do("GET", fmt.Sprintf("/v1/sync/commits?after=0&limit=%d", limit), token, nil, nil)
+		resp = h.do("GET", fmt.Sprintf("/v2/sync/pull?after_seq=0&limit=%d", limit), token, nil, nil)
 		assertProblemContract(t, resp, http.StatusBadRequest)
 	}
 }

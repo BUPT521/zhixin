@@ -69,9 +69,8 @@ func TestUnverifiedAccountCannotWriteCloudData(t *testing.T) {
 	}))
 	serve := newCloudOperationsServer(handler)
 	for _, route := range []struct{ method, path string }{
-		{http.MethodPost, "/v1/sync/commits"},
-		{http.MethodPut, "/v1/sync/snapshot"},
-		{http.MethodPut, "/v1/sync/refs"},
+		{http.MethodPost, "/v2/sync/push"},
+		{http.MethodPost, "/v2/sync/rebaseline"},
 		{http.MethodPut, "/v1/sync/devices"},
 	} {
 		if status := serve(route.method, route.path, "user", false); status != http.StatusForbidden {
@@ -102,12 +101,16 @@ func TestCloudOperationsBlockWritesDuringDeletion(t *testing.T) {
 
 	go func() { done <- serve(http.MethodDelete, "/v1/cloud", "user", true) }()
 	<-blocked
-	for _, path := range []string{"/v1/sync/snapshot", "/v1/sync/refs", "/v1/sync/devices"} {
-		if status := serve(http.MethodPut, path, "user", true); status != http.StatusConflict {
-			t.Fatalf("清除进行中写 %s: %d", path, status)
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/v2/sync/push"},
+		{http.MethodPost, "/v2/sync/rebaseline"},
+		{http.MethodPut, "/v1/sync/devices"},
+	} {
+		if status := serve(route.method, route.path, "user", true); status != http.StatusConflict {
+			t.Fatalf("清除进行中写 %s %s: %d", route.method, route.path, status)
 		}
 	}
-	if status := serve(http.MethodGet, "/v1/sync/head", "user", true); status != http.StatusNoContent {
+	if status := serve(http.MethodGet, "/v2/sync/state", "user", true); status != http.StatusNoContent {
 		t.Fatalf("清除进行中读: %d", status)
 	}
 	close(release)
@@ -115,26 +118,26 @@ func TestCloudOperationsBlockWritesDuringDeletion(t *testing.T) {
 		t.Fatalf("deletion: %d", status)
 	}
 
-	// 反过来：一个非上传写请求在途时，整库清除返回 409。
+	// 反过来：一个同步写请求在途时，整库清除返回 409。
 	writeStarted := make(chan struct{})
 	writeRelease := make(chan struct{})
 	writeDone := make(chan int, 1)
 	handler = cloudOperations(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut {
+		if r.Method == http.MethodPost {
 			close(writeStarted)
 			<-writeRelease
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	serve = newCloudOperationsServer(handler)
-	go func() { writeDone <- serve(http.MethodPut, "/v1/sync/refs", "user", true) }()
+	go func() { writeDone <- serve(http.MethodPost, "/v2/sync/rebaseline", "user", true) }()
 	<-writeStarted
 	if status := serve(http.MethodDelete, "/v1/cloud", "user", true); status != http.StatusConflict {
 		t.Fatalf("写请求在途时的清除: %d", status)
 	}
 	close(writeRelease)
 	if status := <-writeDone; status != http.StatusNoContent {
-		t.Fatalf("naming ref: %d", status)
+		t.Fatalf("rebaseline: %d", status)
 	}
 }
 
@@ -161,7 +164,7 @@ func TestCloudOperationsKeepRosterWritesOut(t *testing.T) {
 
 	go func() { done <- serve(http.MethodDelete, "/v1/cloud", "user", true) }()
 	<-deleting
-	for _, path := range []string{"/v1/sync/head", "/v1/sync/commits", "/v1/sync/devices", "/v1/me"} {
+	for _, path := range []string{"/v2/sync/state", "/v2/sync/pull", "/v1/sync/devices", "/v1/me"} {
 		if status := serve(http.MethodGet, path, "user", true); status != http.StatusNoContent {
 			t.Fatalf("清除进行中读 %s: %d", path, status)
 		}
@@ -173,7 +176,7 @@ func TestCloudOperationsKeepRosterWritesOut(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	for _, path := range []string{"/v1/sync/head", "/v1/sync/commits", "/v1/sync/devices"} {
+	for _, path := range []string{"/v2/sync/state", "/v2/sync/pull", "/v1/sync/devices"} {
 		if !suppressed["GET "+path] {
 			t.Errorf("清除进行中的 %s 应当跳过名册更新", path)
 		}
@@ -190,7 +193,7 @@ func TestRosterReadInFlightBlocksDeletion(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan int, 1)
 	handler := cloudOperations(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Pattern == "GET /v1/sync/head" {
+		if r.Pattern == "GET /v2/sync/state" {
 			close(reading)
 			<-release
 		}
@@ -198,7 +201,7 @@ func TestRosterReadInFlightBlocksDeletion(t *testing.T) {
 	}))
 	serve := newCloudOperationsServer(handler)
 
-	go func() { done <- serve(http.MethodGet, "/v1/sync/head", "user", true) }()
+	go func() { done <- serve(http.MethodGet, "/v2/sync/state", "user", true) }()
 	<-reading
 	if status := serve(http.MethodDelete, "/v1/cloud", "user", true); status != http.StatusConflict {
 		t.Fatalf("名册读取在途时的清除: %d", status)

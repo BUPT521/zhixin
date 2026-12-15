@@ -10,12 +10,13 @@ import (
 	"time"
 )
 
-// Kind 区分对外模型的用途：聊天走 /responses，嵌入走 /embeddings。
+// Kind 区分对外能力用途：聊天走 /responses，嵌入走 /embeddings，PDF 解析走 /v1/materials/pdf/parse。
 type Kind string
 
 const (
 	KindChat      Kind = "chat"
 	KindEmbedding Kind = "embedding"
+	KindPDF       Kind = "pdf"
 )
 
 var (

@@ -5,18 +5,17 @@ import (
 	"net/http"
 
 	"github.com/BUPT521/zhixin/server/internal/accountadmin"
+	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/backup"
 	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/feedback"
-	"github.com/BUPT521/zhixin/server/internal/feedbackadmin"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/release"
 	"github.com/BUPT521/zhixin/server/internal/retention"
-	"github.com/BUPT521/zhixin/server/internal/retentionadmin"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
@@ -35,11 +34,12 @@ type routes struct {
 	accounts *accountadmin.Admin
 	feedback *feedback.Handler
 	// feedbackAdmin 是后台的反馈查看与删除，与公开的提交接口分开。
-	feedbackAdmin *feedbackadmin.Admin
+	feedbackAdmin *admin.FeedbackAdmin
 	release       *release.Handler
 	retention     *retention.Handler
 	// retentionAdmin 是后台的留存视图，只读；与公开的上报接口分开。
-	retentionAdmin *retentionadmin.Admin
+	retentionAdmin *admin.RetentionAdmin
+	settingsAdmin  *admin.SettingsAdmin
 
 	// cloud 清空账号的云端数据；build 装配时必定注入，routes 不再为它保留
 	// “未装配”的降级分支。见 DeleteV1Cloud。
@@ -120,40 +120,23 @@ func (rt routes) DeleteV1Cloud(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (rt routes) GetV1SyncHead(w http.ResponseWriter, r *http.Request, params api.GetV1SyncHeadParams) {
-	rt.sync.Head(w, r, params)
+func (rt routes) GetV2SyncState(w http.ResponseWriter, r *http.Request, params api.GetV2SyncStateParams) {
+	rt.sync.State(w, r, params)
 }
-func (rt routes) GetV1SyncCommits(w http.ResponseWriter, r *http.Request, params api.GetV1SyncCommitsParams) {
-	rt.sync.Pull(w, r, params)
-}
-func (rt routes) PostV1SyncCommits(w http.ResponseWriter, r *http.Request, params api.PostV1SyncCommitsParams) {
+func (rt routes) PostV2SyncPush(w http.ResponseWriter, r *http.Request, params api.PostV2SyncPushParams) {
 	rt.sync.Push(w, r, params)
 }
-func (rt routes) DeleteV1SyncCommits(w http.ResponseWriter, r *http.Request) {
-	if rt.auth.ConfirmPassword(w, r) {
-		rt.sync.Reset(w, r)
-	}
+func (rt routes) GetV2SyncPull(w http.ResponseWriter, r *http.Request, params api.GetV2SyncPullParams) {
+	rt.sync.Pull(w, r, params)
 }
-func (rt routes) GetV1SyncSnapshot(w http.ResponseWriter, r *http.Request) {
-	rt.sync.Snapshot(w, r)
-}
-func (rt routes) PutV1SyncSnapshot(w http.ResponseWriter, r *http.Request, params api.PutV1SyncSnapshotParams) {
-	rt.sync.RegisterSnapshot(w, r, params)
-}
-func (rt routes) PutV1SyncAssets(w http.ResponseWriter, r *http.Request, params api.PutV1SyncAssetsParams) {
-	rt.sync.SyncAssets(w, r, params)
+func (rt routes) PostV2SyncRebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {
+	rt.sync.Rebaseline(w, r, params)
 }
 func (rt routes) GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	rt.sync.Devices(w, r, params)
 }
 func (rt routes) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 	rt.sync.RenameDevice(w, r)
-}
-func (rt routes) GetV1SyncRefs(w http.ResponseWriter, r *http.Request) {
-	rt.sync.Refs(w, r)
-}
-func (rt routes) PutV1SyncRefs(w http.ResponseWriter, r *http.Request) {
-	rt.sync.PutRef(w, r)
 }
 
 func (rt routes) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +192,9 @@ func (rt routes) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, par
 }
 func (rt routes) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsLookupParams) {
 	rt.llm.EmbeddingLookup(w, r, params)
+}
+func (rt routes) PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request) {
+	rt.llm.ParsePDF(w, r)
 }
 
 // 管理接口：管理令牌由 internal/admin.Middleware 校验，这里只转发。
@@ -280,6 +266,12 @@ func (rt routes) DeleteAdminV1ModelsName(w http.ResponseWriter, r *http.Request,
 }
 func (rt routes) PostAdminV1ModelsNameTest(w http.ResponseWriter, r *http.Request, name string, params api.PostAdminV1ModelsNameTestParams) {
 	rt.llmAdmin.TestModel(w, r, name, params)
+}
+func (rt routes) GetAdminV1Settings(w http.ResponseWriter, r *http.Request) {
+	rt.settingsAdmin.Get(w, r)
+}
+func (rt routes) PutAdminV1Settings(w http.ResponseWriter, r *http.Request) {
+	rt.settingsAdmin.Put(w, r)
 }
 
 func (rt routes) GetV1AppReleases(w http.ResponseWriter, r *http.Request) { rt.release.Releases(w, r) }
