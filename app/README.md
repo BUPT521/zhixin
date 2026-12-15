@@ -78,7 +78,7 @@ hook/build.dart                              ← 原生资产构建钩子：编�
 
 `ai/llm_client.dart` 是模型客户端的入口，只做导出：失败、取消与请求预算在 `ai/llm_failure.dart`，HTTP 收发与 SSE 读取在 `ai/llm_transport.dart`，Responses 的请求组装、流式事件解析与整段响应读取在 `ai/llm_protocol.dart`。`ai/ai_chat_service.dart` 按回答模式装配提示、工具和模型配置，`ai/llm_reply_reader.dart` 将增量或普通响应组装成单步结果，`ai/agent_loop.dart` 按调用顺序执行工具，并将助手消息和配对结果一起追加到续接上下文。工具规格与提案解析位于 `ai/buddy_tools.dart`，工具执行与批量调度位于 `ai/agent_tools.dart`，单步输出上限位于 `ai/llm_config.dart`，作答提问与学习步骤提示在 `ai/buddy_prompts.dart`。
 
-提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符，`ai/buddy_tools.dart`、`ai/material_page_tool.dart` 与 `ai/search_sources_tool.dart` 的工具说明和参数说明也从同一份资源读取，改文案不需要改 Dart 代码。测试在 `test/flutter_test_config.dart` 里先读取同一份文本，提示词输出与写在代码里时一致；回答质量的第一版评测样例在 `test/evaluation/answer_quality_cases.dart`，覆盖 V1、V3、V6、V11 的提示词条件，真实模型对照按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
+提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符，工具说明从同一份资源读取（将在 S2 随 `buddy_tools.dart` 一并切换为 8 项扁平工具）。回答质量评测样例在 `test/evaluation/answer_quality_cases.dart`，真实模型对照按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
 
 `application/service_runtime.dart` 是服务共用的运行环境：时间口径、数据代次、附件目录与模型调用失败的本机记录。应用根只装配一次，保存每日截止小时、整库恢复与清空之后，服务读到的是新值，不必给每个服务各传一个闭包；测试从 `test/support/service_runtime.dart` 取同一份装配。
 
@@ -96,6 +96,8 @@ hook/build.dart                              ← 原生资产构建钩子：编�
 [`architecture_test.dart`](test/architecture_test.dart) 核对事项与目标页签的依赖方向。独立 Dart package 会增加公开 API、代码生成与测试的维护成本，等某部分有第二个使用方或独立发布需求时再评估。首批的任务指令随首批完成已经删除，要求与结论以本节为准。
 
 ## 数据
+
+> **S1 至 S2 架构过渡说明**：代码层当前仍在 schema 36 基线上运行以便过渡内测（`0.6.0-beta`）；按 [ADR-0120](../docs/adr/0120-抛弃类Git本地版本引擎改用行级增量同步与单一备份.md) 至 [0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md) 定稿的 1.0.0 新架构（见 [01-ER数据模型](../docs/01-ER数据模型.md)，schema 37 与 Sync v2）将于 S2 切换代码实施，包括独立 `question` 表、防双算 `study_log`、`knowledge_tag`（UUIDv5）、扁平 `memory` 配不按设备聚类 `memory_usage`、移除 `data/revisions/`、单一 zvec 混合 collection 以及消除 `PrefetchService` 与冗余服务分组。下文保留当前代码结构的事实描述，S2 切表完成后同步简化。
 
 - 业务表主键是 UUIDv7 文本，由仓库在插入前用 `lib/domain/rules/uuid_v7.dart` 的 `newUuidV7()` 生成：前 48 位是毫秒时间戳，同一毫秒内的 12 位序号递增，按主键排序与按写入顺序一致，两台设备各自生成的标识也不会相撞；外键列、版本明细的 `row_key`、撤销与恢复的定位、检查点投影与两类数据包都按这个文本标识，`profile` 仍固定为 1，提交编号、检查点编号与恢复点编号仍是整数（[ADR-0018](../docs/adr/0018-业务表主键改用UUIDv7.md)）。
 - 数据库是应用私有目录里的一个 SQLite 文件，保存业务表、提交历史与附件元数据（`asset_object`），附件字节则按内容哈希存放在同级目录 `assets/<哈希前两位>/<完整哈希>` 中（[ADR-0103](../docs/adr/0103-附件改按内容哈希存文件.md)），表清单、字段与当前版本见 [01](../docs/01-ER数据模型.md)。主库在首次建表前设置 `PRAGMA auto_vacuum = INCREMENTAL` 以便后续渐进回收页空间；真机与本地文件测试通过 `openZhixinDatabase` 在独立的后台隔离区中打开文件并挂载 `DriftIsolate` 与 `NativeDatabase.opened`，打开前若检测到旧版本（schema 33 及以上）会自动在后台短任务隔离区完成无损升级并迁出附件。全库投影编码、摘要重算、检查点压缩、同步快照构建、完整性检查以及当前数据包导出均在该后台隔离区顺序执行，导入解码、版本库备份及暂存库预检则运行在 `Isolate.run` 短任务隔离区中，从而避免界面线程阻塞；SQLite 使用随包的 `sqlite3`，内存单元测试继续使用 `AppDatabase.memory()`；表结构在 `lib/data/db/drift/tables.dart`，生成文件入库，改表后要跑 `dart run build_runner build`。一条讨论就是一条学习记录，题目由首条用户消息与图片派生，作答直接挂在记录上；事项只保存一段说明，系统学习的步骤就是事项，计划只保存材料范围、顺序与继续位置。备份、恢复校验与版本包里的库副本同样用 `sqlite3` 打开，不再经过 sqflite（[ADR-0012](../docs/adr/0012-结束sqflite与drift并存.md)）。
@@ -199,9 +201,9 @@ hook/build.dart                              ← 原生资产构建钩子：编�
 
 不登录时的匿名活跃上报在 `lib/application/active_report_service.dart`，本机状态在 `lib/data/cloud/telemetry_store.dart`：安装标识首次启动时随机生成并保存在应用私有目录的 `telemetry.json`，不进入数据库、数据包与整库备份；应用根在首帧之后的空闲任务里调用一次，每天最多成功一次，失败静默重试一次并写本机诊断。登录之后再启动直接跳过，登录用户的活跃由服务端按请求日期统计。首次启动用一次说明讲清采集内容与用途，设置页“诊断与隐私”一张卡片里另有“匿名使用统计”开关，默认开启、可以关闭；关闭之后不再上报，已经上报的记录保留，口径见 [ADR-0019](../docs/adr/0019-留存统计用匿名上报.md)。
 
-## 插件
+## 对话人格与原生能力（原“插件”位置说明）
 
-插件随应用编译，运行时只加载第一方插件，不在运行时下载或执行第三方代码。目录与运行时第一版在 M1 建立，形态与权限的取舍见 [ADR-0010](../docs/adr/0010-客户端插件的两种形态与权限.md)，页面口径见 [02 第 3.15 节](../docs/02-产品与交互.md#315-插件与人格)，验收项见 [02 第 8.6 节](../docs/02-产品与交互.md#86-插件与人格验收)。
+1.0.0 架构已取消第一方插件运行时（`plugins/runtime/`、`PluginsPage` 与 `plugin.enabled.*`，见 [ADR-0124](../docs/adr/0124-单集合混合检索、记忆统计简化与能力原生化.md)）：人格设定收归“个性与设置”（见 [02 第 3.13 节](../docs/02-产品与交互.md#313-对话人格与系统分享) 与 [02 第 8.3 节](../docs/02-产品与交互.md#83-能力分享与人格验收)），系统分享与分屏拖拽直接由主工程原生接收通道处理。现存 `lib/plugins/` 目录与对应壳层将在 S2 代码重构中清理迁移。
 
 - 运行时基础设施在 `lib/plugins/runtime/`。`plugin_manifest.dart` 是不可变清单，字段为标识、名称、版本、说明、类型与四项权限，`validatePluginManifest` 返回可以直接显示的错误；人格插件声明任意一项权限都算不合格。`plugin.dart` 是 `FirstPartyPlugin` 接口，暴露 `manifest`，能力插件从 `start(PluginAccess)` 进入。`plugin_access.dart` 是网络、读数据、提交草稿与调用模型四个门面，未声明的权限在调用点抛 `PluginPermissionDenied`，不做静默降级；已经声明但本期没有接入的能力抛 `PluginCapabilityUnavailable`。`plugin_runtime.dart` 注册插件、读写启停状态、拒绝未知标识，并通过 `activePersonaPrompt` 给出当前人格段落。`plugin_metadata_store.dart` 是运行时依赖的设置读写窄接口，生产实现是 `lib/data/repository/plugin_metadata_store.dart` 里的 `SettingsPluginMetadataStore`。
 - 目录规则：运行时基础设施放 `lib/plugins/runtime/`，单个插件放 `lib/plugins/<插件标识>/`。插件目录不 import `data/` 与 `ui/`，不持有数据库连接，也不依赖 Flutter；`test/architecture_test.dart` 对这三个边界逐条检查。
