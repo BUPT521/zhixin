@@ -28,13 +28,12 @@ abstract final class ScreenTables {
   };
 
   /// 学习页：题目视图里的出处与材料标题来自 `material`，材料改名之后也要重读；
-  /// 判断与记忆建议分别来自 `assessment` 与 `attempt`，接受记忆卡片时写入的
-  /// `memory` 一并列上，避免漏掉只写记忆的那一次提交。
+  /// 判断与记忆建议都挂在 `attempt` 上，接受记忆卡片时写入的 `memory` 一并
+  /// 列上，避免漏掉只写记忆的那一次提交。
   static const Set<String> question = {
     'conversation',
     'message',
     'attempt',
-    'assessment',
     'material',
     'memory',
   };
@@ -47,7 +46,6 @@ abstract final class ScreenTables {
     'conversation',
     'message',
     'attempt',
-    'assessment',
     'learning_goal',
     'material',
     'study_session',
