@@ -528,7 +528,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if p.cfg.MaxResponseBytes > 0 {
 		body = &streamLimit{body: body, left: p.cfg.MaxResponseBytes}
 	}
-	result, end, streamErr, clientWriteFailed := p.copyStream(w, body)
+	result, end, streamErr, clientWriteFailed := p.copyStreamContext(reqCtx, w, body, reply.stream, deadline)
 	outcome := end.outcome()
 	outcome.sourceReached = true
 	switch {
@@ -1601,6 +1601,120 @@ func (l *streamLimit) Read(p []byte) (int, error) {
 	return n, err
 }
 
+const maxStreamQueueBytes = 256 << 10
+
+type streamQueuedEvent struct {
+	lines          [][]byte
+	bytes          int
+	textRunes      int
+	completion     responseCompletion
+	outputEstimate int64
+	usage          Usage
+}
+
+// streamEventQueue 用有界字节队列分开读取上游与写回客户端：读取侧只在队列
+// 装满时用背压暂停读取，单条大事件在队列为空时允许直接入队以免卡死。
+type streamEventQueue struct {
+	mu       sync.Mutex
+	items    []streamQueuedEvent
+	bytes    int
+	maxBytes int
+	closed   bool
+	err      error
+	wakeR    chan struct{}
+	wakeW    chan struct{}
+}
+
+func newStreamEventQueue(maxBytes int) *streamEventQueue {
+	return &streamEventQueue{
+		maxBytes: maxBytes,
+		wakeR:    make(chan struct{}, 1),
+		wakeW:    make(chan struct{}, 1),
+	}
+}
+
+func signalQueue(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (q *streamEventQueue) push(ctx context.Context, ev streamQueuedEvent) bool {
+	for {
+		q.mu.Lock()
+		if q.closed || ctx.Err() != nil {
+			q.mu.Unlock()
+			return false
+		}
+		if len(q.items) == 0 || q.bytes+ev.bytes <= q.maxBytes {
+			q.items = append(q.items, ev)
+			q.bytes += ev.bytes
+			q.mu.Unlock()
+			signalQueue(q.wakeW)
+			return true
+		}
+		q.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-q.wakeR:
+		}
+	}
+}
+
+func (q *streamEventQueue) pop() (ev streamQueuedEvent, ok, done bool, err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) > 0 {
+		ev = q.items[0]
+		q.items[0] = streamQueuedEvent{}
+		q.items = q.items[1:]
+		if len(q.items) == 0 {
+			q.items = nil
+		}
+		q.bytes -= ev.bytes
+		signalQueue(q.wakeR)
+		return ev, true, false, nil
+	}
+	if q.closed {
+		return streamQueuedEvent{}, false, true, q.err
+	}
+	return streamQueuedEvent{}, false, false, nil
+}
+
+func (q *streamEventQueue) finish(err error) {
+	q.mu.Lock()
+	q.closed = true
+	q.err = err
+	q.mu.Unlock()
+	signalQueue(q.wakeW)
+}
+
+func (q *streamEventQueue) abort() {
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	signalQueue(q.wakeR)
+}
+
+func (p *Proxy) streamWriteTimeout(now func() time.Time, deadline time.Time) time.Duration {
+	d := p.cfg.StreamWriteTimeout
+	if d <= 0 {
+		return 0
+	}
+	if !deadline.IsZero() {
+		left := deadline.Sub(now())
+		if left <= 0 {
+			return time.Millisecond
+		}
+		if left < d {
+			return left
+		}
+	}
+	return d
+}
+
 // copyStream forwards SSE event by event, flushing at each blank line, and picks
 // the last usage object it sees. Text deltas are paced (ADR-0116) so a source
 // that returns several increments at once still reaches the client at a steady
@@ -1610,64 +1724,163 @@ func (l *streamLimit) Read(p []byte) (int, error) {
 // stopped early from the proxy's own byte limit; a client write failure is
 // reported separately and comes with a nil error.
 func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
-	flusher, _ := w.(http.Flusher)
-	rd := bufio.NewReaderSize(body, 64*1024)
-	pacer := newStreamPacer(time.Now, time.Sleep)
-	// 一次只暂存一个事件：先读完这个事件的各行，确认要下发之后再按正文增量
-	// 的节奏等待、写出并刷新，客户端因此不会看到只写了一半的事件。
-	var event [][]byte
-	textRunes := 0
-	writeEvent := func() error {
-		if textRunes > 0 {
-			pacer.wait(textRunes)
+	closer, _ := body.(io.Closer)
+	return p.copyStreamContext(context.Background(), w, body, closer, time.Time{})
+}
+
+func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
+	now := p.now
+	if now == nil {
+		now = time.Now
+	}
+	rc := http.NewResponseController(w)
+	pacer := newStreamPacer(now, nil)
+	readCtx, readCancel := context.WithCancel(ctx)
+	defer readCancel()
+	q := newStreamEventQueue(maxStreamQueueBytes)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		rd := bufio.NewReaderSize(body, 64*1024)
+		// 一次只暂存一个事件：先读完这个事件的各行，确认完整后再放入队列，
+		// 写出协程因此不会把一个事件拆成半截写给客户端。
+		var lines [][]byte
+		var eventBytes int
+		var textRunes int
+		var completion responseCompletion
+		var outputEstimate int64
+		var usage Usage
+		flushEvent := func() bool {
+			ev := streamQueuedEvent{
+				lines:          lines,
+				bytes:          eventBytes,
+				textRunes:      textRunes,
+				completion:     completion,
+				outputEstimate: outputEstimate,
+				usage:          usage,
+			}
+			lines = nil
+			eventBytes = 0
 			textRunes = 0
+			completion = 0
+			outputEstimate = 0
+			usage = Usage{}
+			return q.push(readCtx, ev)
 		}
-		for _, line := range event {
-			if _, err := w.Write(line); err != nil {
-				return err
+		for {
+			line, err := rd.ReadBytes('\n')
+			if len(line) > 0 {
+				trimmed := bytes.TrimRight(line, "\r\n")
+				if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
+					data = bytes.TrimSpace(data)
+					textRunes += streamTextDeltaRunes(data)
+					c, used := streamData(data)
+					completion = max(completion, c)
+					// 没有 usage 时按已经转出的输出估算结算，所以逐条累计增量。
+					outputEstimate += streamOutputTokens(data)
+					if used.Total() > 0 {
+						usage = used
+					}
+				}
+				lines = append(lines, line)
+				eventBytes += len(line)
+				if len(trimmed) == 0 {
+					if !flushEvent() {
+						return
+					}
+				}
+			}
+			if err != nil {
+				if len(lines) > 0 {
+					if !flushEvent() {
+						return
+					}
+				}
+				q.finish(err)
+				return
 			}
 		}
-		event = event[:0]
-		if flusher != nil {
-			flusher.Flush()
+	}()
+	stopReader := func() {
+		q.abort()
+		readCancel()
+		if closer != nil {
+			_ = closer.Close()
 		}
-		return nil
+		<-readerDone
+	}
+	writeEvent := func(ev streamQueuedEvent) (writeErr error, canceled bool) {
+		if ev.textRunes > 0 {
+			if !pacer.waitContext(ctx, ev.textRunes) {
+				return ctx.Err(), true
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err, true
+		}
+		if timeout := p.streamWriteTimeout(now, deadline); timeout > 0 {
+			if err := rc.SetWriteDeadline(now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return err, false
+			}
+			defer func() {
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
+		}
+		for _, line := range ev.lines {
+			if _, err := w.Write(line); err != nil {
+				return err, false
+			}
+		}
+		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err, false
+		}
+		return nil, false
 	}
 	for {
-		line, err := rd.ReadBytes('\n')
-		if len(line) > 0 {
-			trimmed := bytes.TrimRight(line, "\r\n")
-			if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
-				data = bytes.TrimSpace(data)
-				textRunes += streamTextDeltaRunes(data)
-				completion, used := streamData(data)
-				end = max(end, completion)
-				// 没有 usage 时按已经转出的输出估算结算，所以逐条累计增量。
-				result.outputEstimate += streamOutputTokens(data)
-				if used.Total() > 0 {
-					result.usage = used
-				}
-			}
-			event = append(event, line)
-			if len(trimmed) == 0 {
-				if werr := writeEvent(); werr != nil {
-					return result, end, nil, true
-				}
-			}
-		}
-		if err != nil {
-			if len(event) > 0 {
-				if werr := writeEvent(); werr != nil {
-					return result, end, nil, true
-				}
-			} else if flusher != nil {
-				flusher.Flush()
-			}
-			if end == responseCompleted && !errors.Is(err, io.EOF) {
+		if err := ctx.Err(); err != nil {
+			stopReader()
+			if end == responseCompleted {
 				end = responseInterrupted
 			}
 			result.success = end == responseCompleted
 			return result, end, err, false
+		}
+		ev, ok, done, readErr := q.pop()
+		if ok {
+			writeErr, canceled := writeEvent(ev)
+			if canceled {
+				stopReader()
+				if end == responseCompleted {
+					end = responseInterrupted
+				}
+				result.success = end == responseCompleted
+				return result, end, writeErr, false
+			}
+			if writeErr != nil {
+				stopReader()
+				return result, end, nil, true
+			}
+			end = max(end, ev.completion)
+			result.outputEstimate += ev.outputEstimate
+			if ev.usage.Total() > 0 {
+				result.usage = ev.usage
+			}
+			continue
+		}
+		if done {
+			<-readerDone
+			if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return result, end, nil, true
+			}
+			if end == responseCompleted && !errors.Is(readErr, io.EOF) {
+				end = responseInterrupted
+			}
+			result.success = end == responseCompleted
+			return result, end, readErr, false
+		}
+		select {
+		case <-ctx.Done():
+		case <-q.wakeW:
 		}
 	}
 }

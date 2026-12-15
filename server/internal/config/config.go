@@ -278,6 +278,9 @@ type LLMConfig struct {
 	StreamIdleTimeout time.Duration
 	// StreamTotalTimeout 是一次流式响应的总时限。
 	StreamTotalTimeout time.Duration
+	// StreamWriteTimeout 是流式响应向客户端写出单个事件并刷新的最长等待；超时按
+	// 客户端断开处理，避免慢客户端或半开连接长期占住实例名额与上游连接。
+	StreamWriteTimeout time.Duration
 	// EmbeddingMaxInputs caps the number of inputs in one embeddings request.
 	EmbeddingMaxInputs int
 	// EmbeddingCacheBytes 是整个实例的嵌入池上限（ADR-0030 决定第 3 条）：池里的
@@ -486,6 +489,7 @@ func Load(getenv func(string) string) (Config, error) {
 			MaxResponseBytes:          num("ZHIXIN_LLM_MAX_RESPONSE_BYTES", "33554432"),
 			StreamIdleTimeout:         dur("ZHIXIN_LLM_STREAM_IDLE_TIMEOUT", "90s"),
 			StreamTotalTimeout:        dur("ZHIXIN_LLM_STREAM_TOTAL_TIMEOUT", "30m"),
+			StreamWriteTimeout:        dur("ZHIXIN_LLM_STREAM_WRITE_TIMEOUT", "15s"),
 			EmbeddingMaxInputs:        int(num("ZHIXIN_LLM_EMBEDDING_MAX_INPUTS", "256")),
 			EmbeddingCacheBytes:       num("ZHIXIN_LLM_EMBEDDING_CACHE_BYTES", "8589934592"),
 			MaxAttempts:               int(num("ZHIXIN_LLM_MAX_ATTEMPTS", "3")),

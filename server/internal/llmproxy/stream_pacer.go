@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 	"unicode/utf8"
@@ -21,10 +22,10 @@ const (
 // 文字不再一次跳出一段。它只决定下一次写出的最早时刻，不改事件的正文、顺序与
 // 数量，也不等待思考内容、工具参数与结束事件。
 type streamPacer struct {
-	rate   float64
-	budget time.Duration
-	now    func() time.Time
-	sleep  func(time.Duration)
+	rate         float64
+	budget       time.Duration
+	now          func() time.Time
+	sleepContext func(context.Context, time.Duration) bool
 
 	// next 是下一个正文增量最早可以写出的时刻；每次写出后按这个增量包含的字数
 	// 往后推。
@@ -37,11 +38,38 @@ type streamPacer struct {
 }
 
 func newStreamPacer(now func() time.Time, sleep func(time.Duration)) *streamPacer {
+	if now == nil {
+		now = time.Now
+	}
+	sleepContext := sleepWithContext
+	if sleep != nil {
+		sleepContext = func(ctx context.Context, d time.Duration) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			sleep(d)
+			return ctx.Err() == nil
+		}
+	}
 	return &streamPacer{
-		rate:   streamTextRate,
-		budget: streamTextDelayBudget,
-		now:    now,
-		sleep:  sleep,
+		rate:         streamTextRate,
+		budget:       streamTextDelayBudget,
+		now:          now,
+		sleepContext: sleepContext,
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -49,8 +77,17 @@ func newStreamPacer(now func() time.Time, sleep func(time.Duration)) *streamPace
 // 连续追赶期间的等待总时长超过 budget 时只等到上限，之后不再等待；来源自身
 // 间隔让节奏追上后额度恢复，下一次突发重新开始摊开。
 func (s *streamPacer) wait(runes int) {
+	s.waitContext(context.Background(), runes)
+}
+
+// waitContext 在等待节奏时响应取消与期限；等待期间上下文结束时立即返回 false，
+// 调用方不再写出尚未发送的事件。
+func (s *streamPacer) waitContext(ctx context.Context, runes int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	if runes <= 0 {
-		return
+		return true
 	}
 	now := s.now()
 	if !s.next.IsZero() && now.Before(s.next) {
@@ -60,7 +97,9 @@ func (s *streamPacer) wait(runes int) {
 				wait = left
 			}
 			if wait > 0 {
-				s.sleep(wait)
+				if !s.sleepContext(ctx, wait) {
+					return false
+				}
 				s.spent += wait
 				now = s.now()
 			}
@@ -73,6 +112,7 @@ func (s *streamPacer) wait(runes int) {
 		s.exhausted = false
 	}
 	s.next = now.Add(time.Duration(float64(time.Second) * float64(runes) / s.rate))
+	return true
 }
 
 // streamTextDeltaRunes 返回一条流事件里的正文字符数，不是正文增量时返回零。
