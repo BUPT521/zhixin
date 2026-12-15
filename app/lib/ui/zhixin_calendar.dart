@@ -623,28 +623,27 @@ class _MonthGrid extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: isDisabled ? null : () => onDayTap(date),
         child: Center(
-          // 按下就换上选中那一层圆底：同一个颜色、同一层，松手落定时不会先从
-          // 灰色跳成主色。日期格要连点，缩放会让整月网格跟着抖。
-          child: PressFeedback.tint(
-            enabled: !isDisabled,
-            selected: isSelected,
-            shape: BoxShape.circle,
-            color: selectedFill,
-            child: SizedBox(
-              width: circleSize,
-              height: circleSize,
-              child: Center(
-                // 选中与今天只换颜色和圆底，不改字重：字重一变，系统字体会换一份
-                // 字面，数字的笔画与字宽都跟着跳。
-                child: Text(
-                  '$day',
-                  style: TextStyle(
-                    fontSize: 16,
-                    height: 1.2,
-                    color: textColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+              fontSize: 16,
+              height: 1.2,
+              color: textColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            // 按下就换上选中那一层圆底与主色数字：底色与文字同在第 0 帧换上去，
+            // 松手落定时不会先出底色、后变数字。日期格要连点，缩放会让整月网格
+            // 跟着抖。选中与今天不改字重：字重一变，系统字体会换一份字面，数字
+            // 的笔画与字宽都跟着跳。
+            child: PressFeedback.tint(
+              enabled: !isDisabled,
+              selected: isSelected,
+              shape: BoxShape.circle,
+              color: selectedFill,
+              foreground: theme.colors.primary,
+              child: SizedBox(
+                width: circleSize,
+                height: circleSize,
+                child: Center(child: Text('$day')),
               ),
             ),
           ),
@@ -730,33 +729,32 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => widget.onYearChanged(year),
-                    child: PressFeedback.tint(
-                      // 这一层压在年份底色下面，未选中时看不见；让它与选中同色，
-                      // 换年落定时才不会从底色里透出一层灰。
-                      color: active ? Colors.transparent : widget.selectedFill,
-                      borderRadius: theme.radius.control,
-                      child: DecoratedBox(
-                        decoration: ShapeDecoration(
-                          color: active
-                              ? widget.selectedFill
-                              : theme.colors.field,
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: theme.radius.control,
-                          ),
-                        ),
-                        child: Center(
-                          child: Text(
-                            '$year年',
-                            style: theme.text.labelLarge.copyWith(
-                              fontWeight: FontWeight.w400,
-                              color: active
-                                  ? theme.colors.primary
-                                  : theme.colors.onSurface,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                    child: DefaultTextStyle.merge(
+                      style: theme.text.labelLarge.copyWith(
+                        fontWeight: FontWeight.w400,
+                        color: active
+                            ? theme.colors.primary
+                            : theme.colors.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                      child: PressFeedback.tint(
+                        // 这一层压在年份底色下面，未选中时看不见；让它与选中同色，
+                        // 换年落定时才不会从底色里透出一层灰。
+                        color: active
+                            ? Colors.transparent
+                            : widget.selectedFill,
+                        foreground: theme.colors.primary,
+                        borderRadius: theme.radius.control,
+                        child: DecoratedBox(
+                          decoration: ShapeDecoration(
+                            color: active
+                                ? widget.selectedFill
+                                : theme.colors.field,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: theme.radius.control,
                             ),
                           ),
+                          child: Center(child: Text('$year年')),
                         ),
                       ),
                     ),
@@ -816,27 +814,26 @@ class _MonthYearPickerState extends State<_MonthYearPicker> {
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? () => widget.onMonthSelected(month) : null,
           // 按下先铺选中色，松手换成同一色的超椭圆，中间不经过灰色。
-          child: PressFeedback.tint(
-            enabled: enabled,
-            color: active ? Colors.transparent : widget.selectedFill,
-            borderRadius: theme.radius.control,
-            child: DecoratedBox(
-              decoration: active
-                  ? ShapeDecoration(
-                      color: widget.selectedFill,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: theme.radius.control,
-                      ),
-                    )
-                  : const BoxDecoration(),
-              child: Center(
-                child: Text(
-                  '$month月',
-                  style: theme.text.bodyLarge.copyWith(
-                    color: textColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
+          child: DefaultTextStyle.merge(
+            style: theme.text.bodyLarge.copyWith(
+              color: textColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            child: PressFeedback.tint(
+              enabled: enabled,
+              color: active ? Colors.transparent : widget.selectedFill,
+              foreground: theme.colors.primary,
+              borderRadius: theme.radius.control,
+              child: DecoratedBox(
+                decoration: active
+                    ? ShapeDecoration(
+                        color: widget.selectedFill,
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: theme.radius.control,
+                        ),
+                      )
+                    : const BoxDecoration(),
+                child: Center(child: Text('$month月')),
               ),
             ),
           ),

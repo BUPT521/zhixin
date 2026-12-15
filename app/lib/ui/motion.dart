@@ -786,12 +786,17 @@ class PressFeedback extends StatefulWidget {
   /// [selected] 为真时这层底色常驻，用于选中与按下本来就用同一个圆底的控件，
   /// 例如日历的日期格：手指落下就换上选中色，松手选中时不换层也不再叠一层，
   /// 颜色不会在按下与选中之间跳一次。
+  ///
+  /// 传 [foreground] 时，按下或选中期间子树文字的默认颜色也换成它，与底色用
+  /// 同一套节奏：落指第 0 帧一起换上去，松手后一起退回，选中的底色与数字不会
+  /// 一前一后变色。
   const PressFeedback.tint({
     Key? key,
     required Widget child,
     required Color color,
     bool enabled = true,
     bool selected = false,
+    Color? foreground,
     BoxShape shape = BoxShape.rectangle,
     BorderRadius? borderRadius,
     bool suppressible = false,
@@ -801,6 +806,7 @@ class PressFeedback extends StatefulWidget {
          tint: color,
          enabled: enabled,
          selected: selected,
+         foreground: foreground,
          shape: shape,
          borderRadius: borderRadius,
          suppressible: suppressible,
@@ -830,6 +836,7 @@ class PressFeedback extends StatefulWidget {
     this.scale,
     this.tint,
     this.dim,
+    this.foreground,
     this.shape = BoxShape.rectangle,
     this.borderRadius,
   });
@@ -850,6 +857,9 @@ class PressFeedback extends StatefulWidget {
 
   /// 按下时铺在内容下面的底色；为空表示不铺底色。
   final Color? tint;
+
+  /// 按下或选中时子树文字的默认颜色；为空时文字颜色不变。
+  final Color? foreground;
 
   /// 按下时内容的透明度；为空表示不压暗。
   final double? dim;
@@ -987,10 +997,23 @@ class _PressFeedbackState extends State<PressFeedback>
       );
     }
     if (_tints) {
+      final release = _pressed
+          ? Duration.zero
+          : context.motionOf(motion.pressRelease);
+      Widget body = content;
+      final foreground = widget.foreground;
+      if (foreground != null) {
+        final base = DefaultTextStyle.of(context).style;
+        body = AnimatedDefaultTextStyle(
+          duration: release,
+          style: base.copyWith(
+            color: _pressed || widget.selected ? foreground : base.color,
+          ),
+          child: content,
+        );
+      }
       content = AnimatedContainer(
-        duration: _pressed
-            ? Duration.zero
-            : context.motionOf(motion.pressRelease),
+        duration: release,
         decoration: BoxDecoration(
           color: _pressed || widget.selected ? widget.tint : Colors.transparent,
           shape: widget.shape,
@@ -998,7 +1021,7 @@ class _PressFeedbackState extends State<PressFeedback>
               ? widget.borderRadius
               : null,
         ),
-        child: content,
+        child: body,
       );
     }
     if (_scales) content = ScaleTransition(scale: _scaleValue, child: content);
