@@ -1,4 +1,4 @@
-import { $, api, el, number, compactNumber, percent, kpiCard, renderBarChart } from './shared.js';
+import { $, api, el, number, compactNumber, percent, kpiCard, renderBarChart, setBanner, clearBanner } from './shared.js';
 
 const state = { retention: null };
 let retentionRequest;
@@ -19,18 +19,17 @@ async function loadRetention() {
   retentionRequest = current;
   state.retention = null;
   const status = $('#retention-status');
-  status.textContent = '正在读取留存数据…';
-  status.hidden = false;
+  setBanner(status, '正在读取留存数据…');
   $('#retention-report').hidden = true;
   try {
     const report = await api('GET', '/retention?days=' + $('#retention-days').value, null, current.signal);
     if (current.signal.aborted) return;
     state.retention = report;
     renderRetention();
-    status.hidden = true;
+    clearBanner(status);
     $('#retention-report').hidden = false;
   } catch (err) {
-    if (!current.signal.aborted) status.textContent = '读取留存失败：' + err.message;
+    if (!current.signal.aborted) setBanner(status, '读取留存失败：' + err.message, { tone: 'error' });
   }
 }
 

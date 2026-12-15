@@ -1,6 +1,6 @@
 import {
-  $, state, api, el, toast, copyChip, kindName, moment, clock, routeShare,
-  formatMicroYuanPerMillion, kpiCard, markClean, askConfirm, showError, clearError, runSave,
+  $, state, api, el, svgIcon, toast, copyChip, kindName, moment, clock, routeShare,
+  formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave,
 } from './shared.js';
 import { openRouteUsage } from './usage.js';
 
@@ -96,7 +96,7 @@ function renderProviders() {
     }
 
     body.append(el('tr', {},
-      el('td', { class: 'source-cell' },
+      el('td', { class: 'source-cell', 'data-label': '来源' },
         el('div', { class: 'source-name' }, title),
         el('div', { class: 'account-id-row' }, copyChip(p.id)),
         p.note ? el('div', { class: 'sub' }, p.note) : null,
@@ -111,7 +111,7 @@ function renderProviders() {
         el('span', { class: 'badge ' + tone }, badge),
         details.map((text) => el('div', { class: 'sub status-detail', title: health.last_error_at || '' }, text)),
       ),
-      el('td', { class: 'ops' }, el('div', { class: 'row-actions' },
+      el('td', { class: 'ops', 'data-label': '操作' }, el('div', { class: 'row-actions' },
         el('button', { type: 'button', class: 'link', 'aria-label': `测试来源 ${p.id}`, onclick: () => testProvider(p) }, '测试'),
         el('button', { type: 'button', class: 'link', 'aria-label': `编辑来源 ${p.id}`, onclick: () => editProvider(p) }, '编辑'),
         el('button', { type: 'button', class: 'danger', 'aria-label': `删除来源 ${p.id}`, onclick: () => deleteProvider(p) }, '删除'),
@@ -363,11 +363,19 @@ function renderModels() {
   const list = $('#models-list');
   list.replaceChildren();
   if (!state.models.length) {
-    list.append(el('div', { class: 'empty-card' }, '还没有对外模型。请先配置“上游来源”，再点击“新增模型”创建路由。'));
+    list.append(emptyCard({
+      icon: 'routes',
+      title: '还没有对外模型',
+      desc: '请先配置“上游来源”，再点击“新增模型”创建路由。',
+    }));
     return;
   }
   if (!shown.length) {
-    list.append(el('div', { class: 'empty-card' }, '没有符合当前筛选条件的模型。'));
+    list.append(emptyCard({
+      icon: 'search',
+      title: '没有符合当前筛选条件的模型',
+      desc: '可以清空搜索关键词或调整筛选条件。',
+    }));
     return;
   }
 
@@ -382,6 +390,7 @@ function renderModels() {
       el('header', { class: 'model-card-head' },
         el('div', { class: 'model-card-id' },
           el('div', { class: 'model-title-row' },
+            el('span', { class: 'leading-icon' + (attentionFlag ? ' warn' : ''), 'aria-hidden': 'true' }, svgIcon(m.kind === 'embedding' ? 'sparkles' : 'routes', 16)),
             el('span', { class: 'mono model-name' }, m.name),
             copyChip(m.name, '复制'),
             el('span', { class: 'tag' }, kindName[m.kind]),
@@ -757,7 +766,11 @@ function addRouteRow(route, group) {
       batchField,
     ),
     el('div', { class: 'route-footer-row' },
-      el('label', { class: 'check route-enabled' }, enabled, '启用路由'),
+      el('label', { class: 'switch route-enabled' },
+        enabled,
+        el('span', { class: 'switch-track', 'aria-hidden': 'true' }, el('span', { class: 'switch-thumb' })),
+        el('span', { class: 'switch-text' }, '启用路由'),
+      ),
       el('label', { class: 'check route-tools', title: '按实际调用核对过函数调用；关掉之后带 tools 的请求不会走这条路由' }, tools, '支持工具调用'),
       el('label', { class: 'check route-images', title: '按实际调用核对过图片输入；关掉之后带图片的请求不会走这条路由' }, images, '支持图片输入'),
       el('button', {
@@ -929,6 +942,7 @@ function editModel(m, { copy = false } = {}) {
   f.name.value = m && !copy ? m.name : '';
   f.name.readOnly = Boolean(editingModel);
   f.kind.value = m ? m.kind : 'chat';
+  syncSegmented(f.kind);
   f.dimensions.value = m && m.dimensions ? String(m.dimensions) : '';
   f.enabled.checked = m ? m.enabled : true;
   f.note.value = m ? m.note : '';
@@ -945,9 +959,10 @@ function editModel(m, { copy = false } = {}) {
   checkModelName();
   clearError('model-error');
   $('#model-dialog').showModal();
+  requestAnimationFrame(() => syncSegmented(f.kind));
   refresh();
   markClean(form);
-  (editingModel ? f.kind : f.name).focus();
+  (editingModel ? f.name : f.name).focus();
 }
 
 function checkModelName() {

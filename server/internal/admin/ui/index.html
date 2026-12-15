@@ -2,51 +2,85 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>知新 · 管理后台</title>
 <link rel="icon" href="/admin/mark.png" type="image/png">
 <link rel="stylesheet" href="/admin/app.css">
 </head>
 <body>
+<div class="dot-paper-bg" aria-hidden="true"></div>
+
 <header class="topbar">
+  <div class="header-feather" aria-hidden="true"></div>
   <div class="topbar-inner">
     <div class="brand">
-      <img src="/admin/mark.png" width="32" height="32" alt="">
+      <span class="brand-mark" data-mark="28" aria-hidden="true"></span>
       <div class="brand-text">
         <strong>知新</strong>
         <span class="brand-sub">管理后台</span>
       </div>
     </div>
     <div class="topbar-right">
-      <button id="header-health" class="health-pill" type="button" hidden></button>
-      <button id="theme-toggle" class="icon-pill" type="button" aria-label="切换外观主题" title="切换外观主题（自动 / 浅色 / 深色）"></button>
-      <div id="session" class="session" hidden>
-        <span class="badge ok">已连接</span>
-        <button id="logout" class="ghost sm" type="button">退出</button>
+      <button id="header-health" class="health-pill glass-pill" type="button" hidden></button>
+      <div class="appearance-wrap">
+        <button id="appearance-trigger" class="icon-pill glass-pill" type="button" aria-expanded="false" aria-controls="appearance-popover" aria-haspopup="dialog" aria-label="外观设置" title="外观主题与强调色"></button>
+        <div id="appearance-popover" class="appearance-popover glass-surface" role="dialog" aria-label="外观设置" hidden>
+          <div class="popover-section">
+            <span class="popover-title">外观模式</span>
+            <div id="theme-segmented" class="segmented is-full" role="radiogroup" aria-label="外观模式">
+              <span class="segmented-thumb" aria-hidden="true"></span>
+              <button type="button" role="radio" class="segmented-item" data-theme-value="auto" aria-checked="true">自动</button>
+              <button type="button" role="radio" class="segmented-item" data-theme-value="light" aria-checked="false">浅色</button>
+              <button type="button" role="radio" class="segmented-item" data-theme-value="dark" aria-checked="false">深色</button>
+            </div>
+          </div>
+          <div class="popover-section">
+            <div class="popover-head-row">
+              <span class="popover-title">强调色</span>
+              <span id="accent-name" class="popover-caption">品牌蓝</span>
+            </div>
+            <div id="accent-swatches" class="accent-picker" role="radiogroup" aria-label="强调色">
+              <button type="button" role="radio" class="accent-swatch swatch-blue" data-accent-value="blue" aria-label="品牌蓝" aria-checked="true" title="品牌蓝"></button>
+              <button type="button" role="radio" class="accent-swatch swatch-moss" data-accent-value="moss" aria-label="苔绿" aria-checked="false" title="苔绿"></button>
+              <button type="button" role="radio" class="accent-swatch swatch-violet" data-accent-value="violet" aria-label="暮紫" aria-checked="false" title="暮紫"></button>
+              <button type="button" role="radio" class="accent-swatch swatch-rose" data-accent-value="rose" aria-label="玫红" aria-checked="false" title="玫红"></button>
+              <button type="button" role="radio" class="accent-swatch swatch-orange" data-accent-value="orange" aria-label="琥珀橙" aria-checked="false" title="琥珀橙"></button>
+              <button type="button" role="radio" class="accent-swatch swatch-graphite" data-accent-value="graphite" aria-label="石墨黑" aria-checked="false" title="石墨黑"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="session" class="session glass-pill" hidden>
+        <span class="session-dot" aria-hidden="true"></span>
+        <span class="session-label">已连接</span>
+        <button id="logout" class="ghost xs" type="button">退出</button>
       </div>
     </div>
   </div>
 </header>
 
 <main id="sign-in" class="sign-in" aria-labelledby="login-title">
-  <form id="login" class="login-card" autocomplete="off">
+  <form id="login" class="login-card surface-card" autocomplete="off">
     <div class="login-brand">
-      <img src="/admin/mark.png" width="44" height="44" alt="">
-      <div>
+      <div class="login-emblem" aria-hidden="true">
+        <span class="brand-mark" data-mark="40"></span>
+      </div>
+      <div class="login-brand-copy">
         <h1 id="login-title">管理员登录</h1>
         <p class="hint">输入当前服务实例配置的 <span class="mono">ZHIXIN_ADMIN_TOKEN</span>。</p>
       </div>
     </div>
     <div class="login-field">
-      <label for="token">管理令牌</label>
-      <div class="input-with-action">
+      <label class="field-caption-label" for="token">管理令牌</label>
+      <div class="pill-input-wrap">
+        <span class="input-leading" data-icon="keyRound" aria-hidden="true"></span>
         <input id="token" type="password" placeholder="输入管理令牌" aria-describedby="login-error" autocomplete="off" required>
-        <button id="token-toggle" type="button" class="ghost sm" aria-label="显示或隐藏令牌">显示</button>
+        <button id="token-toggle" type="button" class="input-trailing-btn" aria-label="显示或隐藏令牌" title="显示令牌"></button>
       </div>
     </div>
-    <p class="form-error" id="login-error" role="alert" hidden></p>
-    <button id="login-submit" type="submit" class="primary lg">进入后台</button>
+    <p class="form-error inline-notice is-error" id="login-error" role="alert" hidden></p>
+    <button id="login-submit" type="submit" class="primary lg pill-btn">进入后台</button>
     <p class="login-footnote">令牌仅保留在当前浏览器标签页会话中，关闭标签页后自动失效。</p>
   </form>
 </main>
@@ -91,7 +125,7 @@
   </aside>
 
   <main class="main-stage">
-    <section id="probe" class="probe-card" hidden aria-live="polite">
+    <section id="probe" class="probe-card surface-card" hidden aria-live="polite">
       <div class="probe-head">
         <div class="probe-title-wrap">
           <span class="probe-eyebrow">实时探测</span>
@@ -115,11 +149,20 @@
       </div>
       <dl id="model-kpis" class="kpi-grid kpi-3" aria-live="polite"></dl>
       <div class="toolbar">
-        <input id="model-search" type="search" placeholder="搜索对外模型、备注、来源或来源侧模型…" aria-label="搜索模型" autocomplete="off" spellcheck="false">
-        <label class="inline-field">用途
-          <select id="model-kind"><option value="all">全部</option><option value="chat">聊天</option><option value="embedding">嵌入</option></select>
+        <div class="search-field">
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+          <input id="model-search" type="search" placeholder="搜索对外模型、备注、来源或来源侧模型…" aria-label="搜索模型" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
+        </div>
+        <div class="inline-field">
+          <span class="field-caption" id="model-kind-label">用途</span>
+          <select id="model-kind" aria-labelledby="model-kind-label" data-segmented><option value="all">全部</option><option value="chat">聊天</option><option value="embedding">嵌入</option></select>
+        </div>
+        <label class="switch toolbar-switch">
+          <input id="model-attention" type="checkbox">
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-text">只看需关注</span>
         </label>
-        <label class="check toolbar-check"><input id="model-attention" type="checkbox">只看需关注</label>
         <span id="model-filter-count" class="filter-count" aria-live="polite"></span>
       </div>
       <div id="models-list" class="model-cards"></div>
@@ -138,10 +181,12 @@
       </div>
       <dl id="provider-kpis" class="kpi-grid kpi-4" aria-live="polite"></dl>
       <div class="list-surface">
-        <table class="grid providers">
-          <thead><tr><th scope="col">来源</th><th scope="col">基础地址</th><th scope="col">密钥</th><th scope="col">健康状态</th><th scope="col" class="ops-head">操作</th></tr></thead>
-          <tbody id="providers"></tbody>
-        </table>
+        <div class="scroll">
+          <table class="grid providers">
+            <thead><tr><th scope="col">来源</th><th scope="col">基础地址</th><th scope="col">密钥</th><th scope="col">健康状态</th><th scope="col" class="ops-head">操作</th></tr></thead>
+            <tbody id="providers"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -152,19 +197,20 @@
           <p id="usage-period" class="hint">统计托管模型的路由调用、成本折算与共享嵌入池命中情况。</p>
         </div>
         <div class="panel-actions">
-          <label class="inline-field">范围
-            <select id="usage-days"><option value="1">今天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option></select>
-          </label>
+          <div class="inline-field">
+            <span class="field-caption" id="usage-days-label">范围</span>
+            <select id="usage-days" aria-labelledby="usage-days-label" data-segmented><option value="1">今天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option></select>
+          </div>
           <button id="refresh-usage" class="ghost" type="button">刷新</button>
         </div>
       </div>
-      <p id="usage-status" class="status-banner" role="status" hidden></p>
+      <p id="usage-status" class="status-banner inline-notice" role="status" hidden></p>
       <div id="usage-report" hidden>
         <div class="toolbar usage-filters">
-          <label>用途<select id="usage-kind"><option value="all">全部用途</option><option value="chat">聊天</option><option value="embedding">嵌入</option></select></label>
-          <label>对外模型<select id="usage-model"></select></label>
-          <label>来源<select id="usage-provider"></select></label>
-          <label id="usage-upstream-field" hidden>来源侧模型<select id="usage-upstream"></select></label>
+          <label class="inline-select">用途<select id="usage-kind"><option value="all">全部用途</option><option value="chat">聊天</option><option value="embedding">嵌入</option></select></label>
+          <label class="inline-select">对外模型<select id="usage-model"></select></label>
+          <label class="inline-select">来源<select id="usage-provider"></select></label>
+          <label class="inline-select" id="usage-upstream-field" hidden>来源侧模型<select id="usage-upstream"></select></label>
           <button id="clear-usage-filters" type="button" class="link" hidden>清除筛选</button>
         </div>
         <dl class="kpi-grid kpi-4">
@@ -206,13 +252,14 @@
               <span id="usage-table-scope" class="tag"></span>
               <button id="clear-usage-day" class="link" type="button" hidden>查看整个区间</button>
             </div>
-            <label class="inline-field">聚合方式
-              <select id="usage-group">
-                <option value="model">按对外模型</option>
+            <div class="inline-field">
+              <span class="field-caption" id="usage-group-label">聚合</span>
+              <select id="usage-group" aria-labelledby="usage-group-label" data-segmented>
+                <option value="model">按模型</option>
                 <option value="provider">按来源</option>
                 <option value="route">按路由</option>
               </select>
-            </label>
+            </div>
           </div>
           <div class="scroll table-frame" role="region" aria-labelledby="usage-breakdown" tabindex="0">
             <table class="grid usage-table">
@@ -248,15 +295,21 @@
         <div class="panel-actions"><button id="refresh-accounts" class="ghost" type="button">刷新</button></div>
       </div>
       <div class="toolbar">
-        <input id="account-search" type="search" placeholder="搜索邮箱或账号编号…" aria-label="搜索账号" autocomplete="off" spellcheck="false">
+        <div class="search-field">
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+          <input id="account-search" type="search" placeholder="搜索邮箱或账号编号…" aria-label="搜索账号" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
+        </div>
         <span id="account-filter-count" class="filter-count" aria-live="polite"></span>
       </div>
-      <p id="account-status" class="status-banner" role="status" hidden></p>
+      <p id="account-status" class="status-banner inline-notice" role="status" hidden></p>
       <div class="list-surface">
-        <table class="grid accounts">
-          <thead><tr><th scope="col">账号</th><th scope="col">验证状态</th><th scope="col">注册时间</th><th scope="col">每日免费积分</th><th scope="col" class="ops-head">操作</th></tr></thead>
-          <tbody id="accounts"></tbody>
-        </table>
+        <div class="scroll">
+          <table class="grid accounts">
+            <thead><tr><th scope="col">账号</th><th scope="col">验证状态</th><th scope="col">注册时间</th><th scope="col">每日免费积分</th><th scope="col" class="ops-head">操作</th></tr></thead>
+            <tbody id="accounts"></tbody>
+          </table>
+        </div>
       </div>
       <div class="pager">
         <span id="account-page" class="hint"></span>
@@ -274,18 +327,23 @@
           <p id="key-usage-period" class="hint">按接入密钥对账已结算成本微元、在途预留与折算积分。</p>
         </div>
         <div class="panel-actions">
-          <label class="inline-field">范围
-            <select id="key-usage-days"><option value="1">今天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option></select>
-          </label>
+          <div class="inline-field">
+            <span class="field-caption" id="key-usage-days-label">范围</span>
+            <select id="key-usage-days" aria-labelledby="key-usage-days-label" data-segmented><option value="1">今天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option></select>
+          </div>
           <button id="refresh-key-usage" class="ghost" type="button">刷新</button>
         </div>
       </div>
       <form id="key-usage-filter" class="toolbar" autocomplete="off">
-        <input id="key-usage-user" type="search" maxlength="128" placeholder="填写完整账号编号筛选…" aria-label="按账号编号筛选" spellcheck="false">
+        <div class="search-field">
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+          <input id="key-usage-user" type="search" maxlength="128" placeholder="填写完整账号编号筛选…" aria-label="按账号编号筛选" spellcheck="false">
+          <button type="button" class="search-clear" aria-label="清空输入" hidden></button>
+        </div>
         <button type="submit" class="ghost">筛选</button>
         <button id="clear-key-usage-user" type="button" class="link" hidden>清除筛选</button>
       </form>
-      <p id="key-usage-status" class="status-banner" role="status" hidden></p>
+      <p id="key-usage-status" class="status-banner inline-notice" role="status" hidden></p>
       <div id="key-usage-report" hidden>
         <dl class="kpi-grid kpi-3">
           <div class="kpi-card"><dt>聊天成本（微元）</dt><dd id="key-usage-chat" class="kpi-value"></dd><dd id="key-usage-ratio" class="kpi-sub"></dd></div>
@@ -329,13 +387,14 @@
           <p id="retention-period" class="hint">匿名安装每日活跃与队列留存，登录账号按日统计。</p>
         </div>
         <div class="panel-actions">
-          <label class="inline-field">范围
-            <select id="retention-days"><option value="7">最近 7 天</option><option value="30" selected>最近 30 天</option><option value="90">最近 90 天</option><option value="180">最近 180 天</option></select>
-          </label>
+          <div class="inline-field">
+            <span class="field-caption" id="retention-days-label">范围</span>
+            <select id="retention-days" aria-labelledby="retention-days-label" data-segmented><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option><option value="180">180 天</option></select>
+          </div>
           <button id="refresh-retention" class="ghost" type="button">刷新</button>
         </div>
       </div>
-      <p id="retention-status" class="status-banner" role="status" hidden></p>
+      <p id="retention-status" class="status-banner inline-notice" role="status" hidden></p>
       <div id="retention-report" hidden>
         <dl id="retention-kpis" class="kpi-grid kpi-4"></dl>
         <section class="surface-card" aria-labelledby="retention-chart-title">
@@ -395,15 +454,21 @@
         <div class="panel-actions"><button id="refresh-feedback" class="ghost" type="button">刷新</button></div>
       </div>
       <div class="toolbar">
-        <input id="feedback-search" type="search" placeholder="搜索编号、正文、联系邮箱、版本或平台…" aria-label="搜索反馈" autocomplete="off" spellcheck="false">
+        <div class="search-field">
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+          <input id="feedback-search" type="search" placeholder="搜索编号、正文、联系邮箱、版本或平台…" aria-label="搜索反馈" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
+        </div>
         <span id="feedback-filter-count" class="filter-count" aria-live="polite"></span>
       </div>
-      <p id="feedback-status" class="status-banner" role="status" hidden></p>
+      <p id="feedback-status" class="status-banner inline-notice" role="status" hidden></p>
       <div class="list-surface">
-        <table class="grid feedback">
-          <thead><tr><th scope="col">提交时间与环境</th><th scope="col">反馈正文</th><th scope="col">联系邮箱</th><th scope="col" class="ops-head">操作</th></tr></thead>
-          <tbody id="feedback-rows"></tbody>
-        </table>
+        <div class="scroll">
+          <table class="grid feedback">
+            <thead><tr><th scope="col">提交时间与环境</th><th scope="col">反馈正文</th><th scope="col">联系邮箱</th><th scope="col" class="ops-head">操作</th></tr></thead>
+            <tbody id="feedback-rows"></tbody>
+          </table>
+        </div>
       </div>
       <div class="pager">
         <span id="feedback-page" class="hint"></span>
@@ -414,9 +479,44 @@
       </div>
     </section>
   </main>
+
+  <div class="mobile-bar-wrap" id="mobile-bar-wrap">
+    <nav id="mobile-bottom-bar" class="mobile-bottom-bar glass-pill" aria-label="快捷导航">
+      <span class="bottom-bar-pill" aria-hidden="true"></span>
+      <button type="button" class="bottom-bar-btn is-active" data-mobile-tab="models">
+        <span class="bottom-bar-icon" data-icon="routes" aria-hidden="true"></span>
+        <span class="bottom-bar-label">调度</span>
+        <span id="mobile-models-dot" class="nav-dot" hidden aria-hidden="true"></span>
+      </button>
+      <button type="button" class="bottom-bar-btn" data-mobile-tab="usage">
+        <span class="bottom-bar-icon" data-icon="usage" aria-hidden="true"></span>
+        <span class="bottom-bar-label">统计</span>
+      </button>
+      <button type="button" class="bottom-bar-btn" data-mobile-tab="accounts">
+        <span class="bottom-bar-icon" data-icon="accounts" aria-hidden="true"></span>
+        <span class="bottom-bar-label">账号</span>
+      </button>
+      <button type="button" class="bottom-bar-btn" id="mobile-more-btn" data-mobile-more="true" aria-haspopup="dialog" aria-controls="mobile-nav-sheet">
+        <span class="bottom-bar-icon" data-icon="ellipsis" aria-hidden="true"></span>
+        <span class="bottom-bar-label">更多</span>
+        <span id="mobile-more-dot" class="nav-dot" hidden aria-hidden="true"></span>
+      </button>
+    </nav>
+  </div>
 </div>
 
-<div id="toast" class="toast" role="status" hidden></div>
+<div id="toast" class="toast glass-pill" role="status" aria-live="polite" hidden></div>
+
+<dialog id="mobile-nav-sheet" class="sheet" aria-labelledby="mobile-sheet-title">
+  <div class="sheet-card">
+    <div class="sheet-handle" aria-hidden="true"><span></span></div>
+    <header class="sheet-head">
+      <h2 id="mobile-sheet-title">全部功能</h2>
+      <button type="button" class="icon-button" data-close="mobile-nav-sheet" aria-label="关闭"></button>
+    </header>
+    <div class="sheet-body" id="mobile-sheet-list"></div>
+  </div>
+</dialog>
 
 <dialog id="provider-dialog" closedby="none" aria-labelledby="provider-title" aria-describedby="provider-desc">
   <form id="provider-form" method="dialog">
@@ -425,7 +525,7 @@
         <h2 id="provider-title">新增来源</h2>
         <p id="provider-desc" class="dialog-sub">密钥加密保存在服务端，保存之后只显示末四位。</p>
       </div>
-      <button type="button" class="icon-button" data-close="provider-dialog" aria-label="关闭">×</button>
+      <button type="button" class="icon-button" data-close="provider-dialog" aria-label="关闭"></button>
     </header>
     <div class="dialog-body">
       <section class="form-section">
@@ -451,8 +551,16 @@
           <input name="api_key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" placeholder="sk-…">
           <span class="field-hint" id="provider-key-hint">没有 key 时留空；保存后会加密，不再明文显示。</span>
         </label>
-        <label class="check" id="provider-clear-key-row" hidden><input name="clear_key" type="checkbox">清除已保存的 key（自建服务不需要 key 时）</label>
-        <label class="check"><input name="enabled" type="checkbox" checked>启用这个来源</label>
+        <label class="switch" id="provider-clear-key-row" hidden>
+          <input name="clear_key" type="checkbox">
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-text">清除已保存的 key（自建服务不需要 key 时）</span>
+        </label>
+        <label class="switch">
+          <input name="enabled" type="checkbox" checked>
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span class="switch-text">启用这个来源</span>
+        </label>
       </section>
       <section class="form-section">
         <label>备注
@@ -460,7 +568,7 @@
           <span class="field-hint">可选，例如用途、负责人或额度说明</span>
         </label>
       </section>
-      <p class="form-error" id="provider-error" role="alert" hidden></p>
+      <p class="form-error inline-notice is-error" id="provider-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
       <button type="button" class="ghost" data-close="provider-dialog">取消</button>
@@ -476,7 +584,7 @@
         <h2 id="model-title">新增模型</h2>
         <p id="model-desc" class="dialog-sub">对外模型是客户端请求时使用的名字，路由决定请求发到哪个来源。</p>
       </div>
-      <button type="button" class="icon-button" data-close="model-dialog" aria-label="关闭">×</button>
+      <button type="button" class="icon-button" data-close="model-dialog" aria-label="关闭"></button>
     </header>
     <div class="dialog-body">
       <section class="form-section">
@@ -486,10 +594,11 @@
             <input name="name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._:\-]{0,63}" placeholder="例如 zhixin-chat" autocomplete="off" spellcheck="false">
             <span class="field-hint" id="model-name-hint">客户端请求里的 model；可用字母、数字与 . _ : -</span>
           </label>
-          <label>种类
-            <select name="kind"><option value="chat">聊天</option><option value="embedding">嵌入</option></select>
+          <div class="field-col">
+            <span class="field-col-label" id="model-dialog-kind-label">种类</span>
+            <select name="kind" aria-labelledby="model-dialog-kind-label" data-segmented="full"><option value="chat">聊天</option><option value="embedding">嵌入</option></select>
             <span class="field-hint">聊天与嵌入分开计量</span>
-          </label>
+          </div>
           <label class="emb-only">向量维度
             <input name="dimensions" type="number" min="1" max="8192" inputmode="numeric" placeholder="例如 1024">
             <span class="field-hint">留空按来源返回值</span>
@@ -501,7 +610,11 @@
             <span class="field-hint">可选，例如使用场景</span>
           </label>
           <div class="switch-align">
-            <label class="check"><input name="enabled" type="checkbox" checked>启用这个模型</label>
+            <label class="switch">
+              <input name="enabled" type="checkbox" checked>
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span class="switch-text">启用这个模型</span>
+            </label>
           </div>
         </div>
       </section>
@@ -536,7 +649,7 @@
         <div id="route-preview-result" aria-live="polite"></div>
       </section>
 
-      <p class="form-error" id="model-error" role="alert" hidden></p>
+      <p class="form-error inline-notice is-error" id="model-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
       <span id="model-route-count" class="foot-note"></span>
@@ -553,7 +666,7 @@
         <h2 id="quota-title">账号详情</h2>
         <p id="quota-desc" class="dialog-sub">每日免费额度按积分计算，聊天与嵌入共用，保存后在下一次模型请求生效。</p>
       </div>
-      <button type="button" class="icon-button" data-close="quota-dialog" aria-label="关闭">×</button>
+      <button type="button" class="icon-button" data-close="quota-dialog" aria-label="关闭"></button>
     </header>
     <div class="dialog-body">
       <div class="detail-box">
@@ -610,7 +723,7 @@
           <span class="field-hint">可选，只在后台展示</span>
         </label>
       </section>
-      <p class="form-error" id="quota-error" role="alert" hidden></p>
+      <p class="form-error inline-notice is-error" id="quota-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
       <span id="quota-updated" class="foot-note"></span>
@@ -628,7 +741,7 @@
         <h2 id="account-delete-title">注销账号</h2>
         <p id="account-delete-desc" class="dialog-sub">删除账号与全部云端数据，无法恢复。</p>
       </div>
-      <button type="button" class="icon-button" data-close="account-delete-dialog" aria-label="关闭">×</button>
+      <button type="button" class="icon-button" data-close="account-delete-dialog" aria-label="关闭"></button>
     </header>
     <div class="dialog-body">
       <p id="account-delete-summary" class="confirm-message strong-text"></p>
@@ -637,7 +750,7 @@
         <input name="confirm" maxlength="254" autocomplete="off" spellcheck="false" required>
         <span class="field-hint" id="account-delete-hint"></span>
       </label>
-      <p class="form-error" id="account-delete-error" role="alert" hidden></p>
+      <p class="form-error inline-notice is-error" id="account-delete-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
       <button type="button" class="ghost" data-close="account-delete-dialog">取消</button>
@@ -652,7 +765,7 @@
       <h2 id="feedback-title">反馈详情</h2>
       <p id="feedback-desc" class="dialog-sub">正文与诊断摘要由客户端原样提交，服务端不解析内容。</p>
     </div>
-    <button type="button" class="icon-button" data-close="feedback-dialog" aria-label="关闭">×</button>
+    <button type="button" class="icon-button" data-close="feedback-dialog" aria-label="关闭"></button>
   </header>
   <div class="dialog-body">
     <dl class="feedback-facts">
@@ -676,7 +789,7 @@
       <pre id="feedback-diagnostics" class="diagnostics"></pre>
       <p id="feedback-no-diagnostics" class="hint" hidden>这条反馈没有附带诊断摘要。</p>
     </section>
-    <p class="form-error" id="feedback-error" role="alert" hidden></p>
+    <p class="form-error inline-notice is-error" id="feedback-error" role="alert" hidden></p>
   </div>
   <footer class="dialog-actions">
     <button type="button" id="feedback-delete" class="danger">删除这条反馈</button>

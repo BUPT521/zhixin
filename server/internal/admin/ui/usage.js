@@ -1,6 +1,6 @@
 import {
   $, state, api, el, number, compactNumber, percent, kindList, kindName,
-  routeShare, formatCostYuan, renderBarChart, openTab,
+  routeShare, formatCostYuan, renderBarChart, openTab, setBanner, clearBanner,
 } from './shared.js';
 
 // ---- 路由统计 ----
@@ -177,19 +177,18 @@ async function loadUsage() {
   usageRequest = current;
   report = null;
   const status = $('#usage-status');
-  status.textContent = '正在读取路由用量…';
-  status.hidden = false;
+  setBanner(status, '正在读取路由用量…');
   $('#usage-report').hidden = true;
   try {
     const result = await api('GET', '/usage?days=' + $('#usage-days').value, null, current.signal);
     if (current.signal.aborted) return;
     report = result;
     renderUsage();
-    status.hidden = true;
+    clearBanner(status);
     $('#usage-report').hidden = false;
   } catch (err) {
     if (!current.signal.aborted) {
-      status.textContent = '读取用量失败：' + err.message;
+      setBanner(status, '读取用量失败：' + err.message, { tone: 'error' });
     }
   }
 }

@@ -1,4 +1,4 @@
-import { $, api, el, svgEl, number, percent, moment, formatCostYuan, copyChip, openTab } from './shared.js';
+import { $, api, el, svgEl, number, percent, moment, formatCostYuan, copyChip, openTab, setBanner, clearBanner, syncSearchField } from './shared.js';
 
 let request;
 let userID = '';
@@ -9,6 +9,7 @@ let sortState = { key: 'chat', dir: -1 };
 function openKeyUsage(id) {
   userID = id;
   $('#key-usage-user').value = id;
+  syncSearchField($('#key-usage-user'));
   selectedDay = '';
   loadKeyUsage();
 }
@@ -19,6 +20,7 @@ function resetKeyUsage() {
   userID = '';
   selectedDay = '';
   $('#key-usage-user').value = '';
+  syncSearchField($('#key-usage-user'));
 }
 
 async function loadKeyUsage() {
@@ -27,8 +29,7 @@ async function loadKeyUsage() {
   request = current;
   report = null;
   const status = $('#key-usage-status');
-  status.textContent = '正在读取密钥用量…';
-  status.hidden = false;
+  setBanner(status, '正在读取密钥用量…');
   $('#key-usage-report').hidden = true;
   $('#clear-key-usage-user').hidden = !userID;
 
@@ -42,9 +43,9 @@ async function loadKeyUsage() {
     populateDates();
     renderKeyUsage();
     $('#key-usage-report').hidden = false;
-    status.hidden = true;
+    clearBanner(status);
   } catch (err) {
-    if (!current.signal.aborted) status.textContent = '读取密钥用量失败：' + err.message;
+    if (!current.signal.aborted) setBanner(status, '读取密钥用量失败：' + err.message, { tone: 'error' });
   }
 }
 
@@ -239,6 +240,7 @@ $('#key-usage-filter').addEventListener('submit', (event) => {
 $('#clear-key-usage-user').addEventListener('click', () => {
   userID = '';
   $('#key-usage-user').value = '';
+  syncSearchField($('#key-usage-user'));
   $('#key-usage-user').focus();
   loadKeyUsage();
 });

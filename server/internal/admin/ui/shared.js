@@ -1,4 +1,4 @@
-import { svgEl, svgIcon } from './icons.js';
+import { svgEl, svgIcon, zhixinMark } from './icons.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -36,7 +36,10 @@ function el(tag, attrs = {}, ...children) {
 
 function toast(msg, { error = false } = {}) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.replaceChildren(
+    el('span', { class: 'toast-icon', 'aria-hidden': 'true' }, svgIcon(error ? 'alertCircle' : 'checkCircle', 16)),
+    el('span', {}, msg),
+  );
   t.classList.toggle('is-error', error);
   t.hidden = false;
   clearTimeout(toast.timer);
@@ -146,6 +149,15 @@ function kpiCard({ label, value, subs = [], tone = '', onClick = null }) {
   );
 }
 
+function emptyCard({ icon = 'info', title, desc = '', action = null } = {}) {
+  return el('div', { class: 'empty-card' },
+    el('div', { class: 'leading-icon lg', 'aria-hidden': 'true' }, svgIcon(icon, 22)),
+    title ? el('strong', {}, title) : null,
+    desc ? el('p', { class: 'hint' }, desc) : null,
+    action || null,
+  );
+}
+
 // 共用 SVG 柱状图：支持堆叠（如聊天+嵌入）与并排分组（如匿名安装+登录账号），带网格线、
 // 悬停提示与点击选中日期。
 function renderBarChart(container, {
@@ -202,7 +214,7 @@ function renderBarChart(container, {
     const x0 = pad.left + idx * colW;
     const isPressed = selectedDay === d.day;
     const g = svgEl('g', {
-      class: 'chart-day-col',
+      class: 'chart-day-col' + (isPressed ? ' is-selected' : ''),
       'data-day': d.day,
       ...(onSelect ? { tabindex: '0', role: 'button', 'aria-pressed': String(isPressed), 'aria-label': tooltipText(d) } : {}),
     });
@@ -213,7 +225,7 @@ function renderBarChart(container, {
       y: pad.top,
       width: Math.max(4, colW - 2),
       height: plotH,
-      rx: 4,
+      rx: 6,
     }));
 
     if (stacked) {
@@ -231,7 +243,7 @@ function renderBarChart(container, {
           y: cursorY,
           width: barW,
           height: barH,
-          rx: 2,
+          rx: 4,
         }));
       }
     } else {
@@ -249,7 +261,7 @@ function renderBarChart(container, {
             y: pad.top + plotH - barH,
             width: barW,
             height: barH,
-            rx: 2,
+            rx: 4,
           }));
         }
         bx += barW + gap;
@@ -298,6 +310,120 @@ function renderBarChart(container, {
   });
 
   container.append(svg, tooltip);
+}
+
+// ---- ZhixinSegmented（与 select 双向同步的滑动胶囊） ----
+const segmentedMap = new WeakMap();
+
+function positionSegmentedThumb(group) {
+  const thumb = group?.querySelector('.segmented-thumb');
+  const active = group?.querySelector('.segmented-item[aria-checked="true"]');
+  if (!thumb || !active || !active.offsetWidth) {
+    if (thumb) thumb.hidden = true;
+    return;
+  }
+  thumb.hidden = false;
+  thumb.style.width = `${active.offsetWidth}px`;
+  thumb.style.transform = `translateX(${active.offsetLeft}px)`;
+}
+
+function syncSegmented(selectOrGroup) {
+  if (!selectOrGroup) return;
+  const select = selectOrGroup instanceof HTMLSelectElement ? selectOrGroup : null;
+  const group = select ? segmentedMap.get(select) : selectOrGroup;
+  if (!group) return;
+  const current = select ? select.value : null;
+  const items = [...group.querySelectorAll('.segmented-item')];
+  items.forEach((btn) => {
+    const val = btn.dataset.value ?? btn.dataset.themeValue;
+    const checked = current != null ? val === current : btn.getAttribute('aria-checked') === 'true';
+    if (current != null) {
+      btn.setAttribute('aria-checked', String(checked));
+      btn.tabIndex = checked ? 0 : -1;
+    }
+  });
+  positionSegmentedThumb(group);
+}
+
+const segmentedObserver = new ResizeObserver((entries) => {
+  for (const entry of entries) positionSegmentedThumb(entry.target);
+});
+
+function initSegmented() {
+  document.querySelectorAll('select[data-segmented]').forEach((select) => {
+    if (segmentedMap.has(select)) return;
+    const isFull = select.dataset.segmented === 'full';
+    const thumb = el('span', { class: 'segmented-thumb', 'aria-hidden': 'true' });
+    const group = el('div', {
+      class: 'segmented' + (isFull ? ' is-full' : ''),
+      role: 'radiogroup',
+    }, thumb);
+    const labelledBy = select.getAttribute('aria-labelledby');
+    if (labelledBy) group.setAttribute('aria-labelledby', labelledBy);
+
+    const options = [...select.options];
+    options.forEach((opt, idx) => {
+      const selected = opt.value === select.value;
+      const btn = el('button', {
+        type: 'button',
+        role: 'radio',
+        class: 'segmented-item',
+        'data-value': opt.value,
+        'aria-checked': String(selected),
+        tabindex: selected ? '0' : '-1',
+        onclick: () => {
+          if (select.value === opt.value) return;
+          select.value = opt.value;
+          syncSegmented(select);
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+        onkeydown: (e) => {
+          const prev = (idx + options.length - 1) % options.length;
+          const next = (idx + 1) % options.length;
+          const target = { ArrowLeft: prev, ArrowRight: next, Home: 0, End: options.length - 1 }[e.key];
+          if (target === undefined) return;
+          e.preventDefault();
+          const buttons = group.querySelectorAll('.segmented-item');
+          buttons[target]?.focus();
+          buttons[target]?.click();
+        },
+      }, opt.textContent);
+      group.append(btn);
+    });
+
+    select.classList.add('segmented-native');
+    select.tabIndex = -1;
+    select.insertAdjacentElement('afterend', group);
+    segmentedMap.set(select, group);
+    select.addEventListener('change', () => syncSegmented(select));
+    segmentedObserver.observe(group);
+    syncSegmented(select);
+  });
+}
+
+// ---- SearchField 清空交互 ----
+function syncSearchField(input) {
+  const wrap = input?.closest?.('.search-field');
+  const clearBtn = wrap?.querySelector('.search-clear');
+  if (!clearBtn) return;
+  clearBtn.hidden = !input.value;
+}
+
+function initSearchFields() {
+  document.querySelectorAll('.search-field').forEach((wrap) => {
+    const input = wrap.querySelector('input');
+    const clearBtn = wrap.querySelector('.search-clear');
+    if (!input || !clearBtn) return;
+    clearBtn.replaceChildren(svgIcon('x', 14));
+    syncSearchField(input);
+    input.addEventListener('input', () => syncSearchField(input));
+    clearBtn.addEventListener('click', () => {
+      input.value = '';
+      syncSearchField(input);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+  });
 }
 
 // ---- 弹窗与抽屉管理 ----
@@ -385,7 +511,11 @@ $('#confirm-dialog').addEventListener('click', (event) => {
 
 function showError(id, message, focus) {
   const box = document.getElementById(id);
-  box.textContent = message;
+  box.classList.add('inline-notice', 'is-error');
+  box.replaceChildren(
+    el('span', { class: 'notice-icon', 'aria-hidden': 'true' }, svgIcon('alertCircle', 16)),
+    el('span', {}, message),
+  );
   box.hidden = false;
   box.scrollIntoView({ block: 'nearest' });
   if (focus) focus.focus();
@@ -393,7 +523,28 @@ function showError(id, message, focus) {
 
 function clearError(id) {
   const box = document.getElementById(id);
-  box.textContent = '';
+  box.replaceChildren();
+  box.hidden = true;
+}
+
+function setBanner(id, message, { tone = 'info' } = {}) {
+  const box = typeof id === 'string' ? document.getElementById(id) : id;
+  if (!box) return;
+  const icon = tone === 'error' || tone === 'warn' ? 'alertCircle' : 'info';
+  box.classList.toggle('is-error', tone === 'error');
+  box.classList.toggle('is-warn', tone === 'warn');
+  box.replaceChildren(
+    el('span', { class: 'notice-icon', 'aria-hidden': 'true' }, svgIcon(icon, 16)),
+    el('span', {}, message),
+  );
+  box.hidden = false;
+}
+
+function clearBanner(id) {
+  const box = typeof id === 'string' ? document.getElementById(id) : id;
+  if (!box) return;
+  box.classList.remove('is-error', 'is-warn');
+  box.replaceChildren();
   box.hidden = true;
 }
 
@@ -414,8 +565,10 @@ async function runSave(button, action, errorID) {
 }
 
 export {
-  $, state, el, svgEl, svgIcon, api, toast, copyText, copyChip,
+  $, state, el, svgEl, svgIcon, zhixinMark, api, toast, copyText, copyChip,
   number, compactNumber, percent, kindName, kindList, moment, clock,
-  routeShare, formatMicroYuanPerMillion, formatCostYuan, kpiCard, renderBarChart,
-  openTab, markClean, requestClose, askConfirm, settleConfirm, showError, clearError, runSave,
+  routeShare, formatMicroYuanPerMillion, formatCostYuan, kpiCard, emptyCard, renderBarChart,
+  initSegmented, syncSegmented, positionSegmentedThumb, initSearchFields, syncSearchField,
+  openTab, markClean, requestClose, askConfirm, settleConfirm,
+  showError, clearError, setBanner, clearBanner, runSave,
 };

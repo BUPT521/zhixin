@@ -1,6 +1,6 @@
 import {
   $, el, api, toast, copyText, copyChip, number, moment, formatCostYuan,
-  openTab, askConfirm, markClean, requestClose, showError, clearError, runSave,
+  openTab, askConfirm, markClean, requestClose, showError, clearError, setBanner, clearBanner, syncSearchField, runSave,
 } from './shared.js';
 
 // ---- 账号管理 ----
@@ -100,8 +100,7 @@ async function loadAccounts() {
   $('#account-page').textContent = '';
   $('#account-prev').disabled = true;
   $('#account-next').disabled = true;
-  status.textContent = '正在读取账号…';
-  status.hidden = false;
+  setBanner(status, '正在读取账号…');
   const params = new URLSearchParams({
     limit: String(state.accountLimit),
     offset: String(state.accountOffset),
@@ -113,11 +112,10 @@ async function loadAccounts() {
     state.accounts = data.data || [];
     state.accountTotal = data.total || 0;
     renderAccounts();
-    status.hidden = true;
+    clearBanner(status);
   } catch (err) {
     if (controller.signal.aborted) return;
-    status.textContent = err.message;
-    status.hidden = false;
+    setBanner(status, err.message, { tone: 'error' });
   } finally {
     if (accountRequest === controller) accountRequest = null;
   }
@@ -359,6 +357,7 @@ function openAccountSearch(userID) {
   state.accountQuery = userID;
   state.accountOffset = 0;
   $('#account-search').value = userID;
+  syncSearchField($('#account-search'));
   loadAccounts();
 }
 
@@ -378,6 +377,7 @@ function resetAccounts() {
   state.accountOffset = 0;
   state.accountQuery = '';
   $('#account-search').value = '';
+  syncSearchField($('#account-search'));
   accountQuotaAccount = null;
   accountDeleteAccount = null;
 }

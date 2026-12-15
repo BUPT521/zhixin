@@ -1,4 +1,4 @@
-import { $, api, el, number, moment, toast, copyText, copyChip, askConfirm, showError, clearError } from './shared.js';
+import { $, api, el, number, moment, toast, copyText, copyChip, askConfirm, showError, clearError, setBanner, clearBanner, syncSearchField } from './shared.js';
 
 const state = { feedback: [], feedbackTotal: 0, feedbackLimit: 20, feedbackOffset: 0, feedbackQuery: '' };
 let feedbackRequest;
@@ -59,8 +59,7 @@ async function loadFeedback() {
   const controller = new AbortController();
   feedbackRequest = controller;
   const status = $('#feedback-status');
-  status.textContent = '正在读取反馈…';
-  status.hidden = false;
+  setBanner(status, '正在读取反馈…');
   const params = new URLSearchParams({
     limit: String(state.feedbackLimit),
     offset: String(state.feedbackOffset),
@@ -72,11 +71,10 @@ async function loadFeedback() {
     state.feedback = data.data || [];
     state.feedbackTotal = data.total || 0;
     renderFeedback();
-    status.hidden = true;
+    clearBanner(status);
   } catch (err) {
     if (err.name === 'AbortError') return;
-    status.textContent = err.message;
-    status.hidden = false;
+    setBanner(status, err.message, { tone: 'error' });
   } finally {
     if (feedbackRequest === controller) feedbackRequest = null;
   }
@@ -171,6 +169,7 @@ function resetFeedback() {
   state.feedbackOffset = 0;
   state.feedbackQuery = '';
   $('#feedback-search').value = '';
+  syncSearchField($('#feedback-search'));
   feedbackDetail = null;
 }
 

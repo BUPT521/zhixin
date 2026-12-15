@@ -43,12 +43,101 @@ const ICON_PATHS = {
     ['rect', { x: '3', y: '4', width: '18', height: '12', rx: '2' }],
     ['path', { d: 'M8 20h8M12 16v4' }],
   ],
+  palette: [
+    ['path', { d: 'M12 21a9 9 0 1 1 9-9c0 2.5-1.7 3.5-3.3 3.5h-1.8a1.5 1.5 0 0 0-1.5 1.5c0 1.4.8 1.9.8 2.6A1.4 1.4 0 0 1 12 21Z' }],
+    ['circle', { cx: '7.5', cy: '10.5', r: '1' }],
+    ['circle', { cx: '11.5', cy: '7.5', r: '1' }],
+    ['circle', { cx: '16.5', cy: '10', r: '1' }],
+  ],
   copy: [
     ['rect', { x: '9', y: '9', width: '11', height: '11', rx: '2' }],
     ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }],
   ],
   check: [
     ['path', { d: 'M5 13l4 4L19 7' }],
+  ],
+  search: [
+    ['circle', { cx: '11', cy: '11', r: '7.5' }],
+    ['path', { d: 'm20.5 20.5-4-4' }],
+  ],
+  x: [
+    ['path', { d: 'M18 6 6 18M6 6l12 12' }],
+  ],
+  plus: [
+    ['path', { d: 'M12 5v14M5 12h14' }],
+  ],
+  refresh: [
+    ['path', { d: 'M21 12a9 9 0 1 1-2.64-6.36' }],
+    ['path', { d: 'M21 3v5h-5' }],
+  ],
+  play: [
+    ['polygon', { points: '6 4 20 12 6 20 6 4' }],
+  ],
+  pencil: [
+    ['path', { d: 'M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z' }],
+  ],
+  trash: [
+    ['path', { d: 'M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }],
+    ['path', { d: 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6' }],
+  ],
+  logout: [
+    ['path', { d: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4' }],
+    ['path', { d: 'M16 17l5-5-5-5M21 12H9' }],
+  ],
+  eye: [
+    ['path', { d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z' }],
+    ['circle', { cx: '12', cy: '12', r: '3' }],
+  ],
+  eyeOff: [
+    ['path', { d: 'M9.88 9.88a3 3 0 1 0 4.24 4.24' }],
+    ['path', { d: 'M10.73 5.08A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68' }],
+    ['path', { d: 'M6.61 6.61A13.5 13.5 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.39-1.61' }],
+    ['path', { d: 'M2 2l20 20' }],
+  ],
+  keyRound: [
+    ['circle', { cx: '7.5', cy: '15.5', r: '4.5' }],
+    ['path', { d: 'm21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3' }],
+  ],
+  chevronLeft: [
+    ['path', { d: 'm15 18-6-6 6-6' }],
+  ],
+  chevronRight: [
+    ['path', { d: 'm9 18 6-6-6-6' }],
+  ],
+  chevronDown: [
+    ['path', { d: 'm6 9 6 6 6-6' }],
+  ],
+  ellipsis: [
+    ['circle', { cx: '5', cy: '12', r: '1.2' }],
+    ['circle', { cx: '12', cy: '12', r: '1.2' }],
+    ['circle', { cx: '19', cy: '12', r: '1.2' }],
+  ],
+  alertCircle: [
+    ['circle', { cx: '12', cy: '12', r: '9.5' }],
+    ['path', { d: 'M12 8v4.5M12 16h.01' }],
+  ],
+  info: [
+    ['circle', { cx: '12', cy: '12', r: '9.5' }],
+    ['path', { d: 'M12 16v-4.5M12 8h.01' }],
+  ],
+  checkCircle: [
+    ['circle', { cx: '12', cy: '12', r: '9.5' }],
+    ['path', { d: 'm8.5 12.2 2.5 2.5 4.5-5' }],
+  ],
+  sliders: [
+    ['path', { d: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3' }],
+    ['path', { d: 'M2 14h4M10 8h4M18 16h4' }],
+  ],
+  shieldCheck: [
+    ['path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z' }],
+    ['path', { d: 'm9 12 2 2 4-4' }],
+  ],
+  arrowRight: [
+    ['path', { d: 'M5 12h14M13 6l6 6-6 6' }],
+  ],
+  sparkles: [
+    ['path', { d: 'M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7Z' }],
+    ['path', { d: 'M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z' }],
   ],
 };
 
@@ -78,4 +167,63 @@ function svgIcon(name, size = 18) {
   }, specs.map(([tag, attrs]) => svgEl(tag, attrs)));
 }
 
-export { svgEl, svgIcon };
+let markCounter = 0;
+
+/**
+ * 与客户端 `ZhixinMark` 一致的矢量幼苗图标，按 108 坐标空间居中裁框绘制。
+ */
+function zhixinMark(size = 24) {
+  const id = ++markCounter;
+  const clipId = `zx-soil-clip-${id}`;
+  const sheenId = `zx-soil-sheen-${id}`;
+  const shadeId = `zx-soil-shade-${id}`;
+
+  return svgEl('svg', {
+    viewBox: '24 24 60 60',
+    width: size,
+    height: size,
+    class: 'zhixin-mark-svg',
+    'aria-hidden': 'true',
+  },
+  svgEl('defs', {},
+    svgEl('clipPath', { id: clipId },
+      svgEl('rect', { x: '33.75', y: '63', width: '40', height: '19', rx: '4.5' }),
+    ),
+    svgEl('linearGradient', { id: sheenId, x1: '0', y1: '0', x2: '0', y2: '1' },
+      svgEl('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '0.22' }),
+      svgEl('stop', { offset: '45%', 'stop-color': '#ffffff', 'stop-opacity': '0.03' }),
+      svgEl('stop', { offset: '100%', 'stop-color': '#ffffff', 'stop-opacity': '0' }),
+    ),
+    svgEl('linearGradient', { id: shadeId, x1: '0', y1: '0', x2: '0', y2: '1' },
+      svgEl('stop', { offset: '0%', 'stop-color': '#000000', 'stop-opacity': '0' }),
+      svgEl('stop', { offset: '55%', 'stop-color': '#000000', 'stop-opacity': '0.02' }),
+      svgEl('stop', { offset: '100%', 'stop-color': '#000000', 'stop-opacity': '0.08' }),
+    ),
+  ),
+  svgEl('path', {
+    d: 'M 53.75 45 C 43.75 45 36.75 39 35.75 30 C 45.75 30 52.75 36 53.75 45 Z',
+    class: 'zhixin-mark-ink',
+  }),
+  svgEl('path', {
+    d: 'M 53.75 44 C 64.75 44 72.75 37 74.25 26 C 62.75 26 54.75 33 53.75 44 Z',
+    class: 'zhixin-mark-ink',
+  }),
+  svgEl('path', {
+    d: 'M 51.75 63 V 45 A 2 2 0 0 1 55.75 45 V 63 Z',
+    class: 'zhixin-mark-ink',
+  }),
+  svgEl('rect', {
+    x: '33.75',
+    y: '63',
+    width: '40',
+    height: '19',
+    rx: '4.5',
+    class: 'zhixin-mark-soil',
+  }),
+  svgEl('g', { 'clip-path': `url(#${clipId})` },
+    svgEl('rect', { x: '33.75', y: '63', width: '40', height: '8', fill: `url(#${sheenId})` }),
+    svgEl('rect', { x: '33.75', y: '74', width: '40', height: '8', fill: `url(#${shadeId})` }),
+  ));
+}
+
+export { svgEl, svgIcon, zhixinMark };
