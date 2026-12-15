@@ -39,10 +39,10 @@ import (
 // SyncProtocolVersion 是同步提交与拉取接口接受的同步协议版本（ADR-0102）。
 // 只在同步业务表字段或同步载荷格式变化时递增，客户端本地建库/索引改动与服务端内部
 // 迁移都不再联动改它。
-const SyncProtocolVersion = 35
+const SyncProtocolVersion = 36
 
 // ClientSchemaVersion 是客户端本地 SQLite 库结构及整库备份接受的版本（ADR-0102）。
-const ClientSchemaVersion = 35
+const ClientSchemaVersion = 36
 
 // attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。
 // 这类行只在一次上传中断时留下一两条，六小时一轮足够，也让对象存储指错桶时
