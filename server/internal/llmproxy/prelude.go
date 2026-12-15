@@ -6,16 +6,23 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
 // maxPreludeBytes 是首个有效输出之前最多暂存的字节数。思考型模型在正文之前会
-// 持续输出 reasoning 增量，首次输出之前的等待最多 20 秒，按每秒十几 KB 的增量
-// 速率算不到 400 KB；64 KiB 的旧上限会在几秒内被填满，开启思考的第三方客户端
-// 因此每一条路由都按“首个有效输出前的流事件超过上限”失败。
+// 持续输出 reasoning 增量，超过 1 MiB 时只丢弃思考增量并继续等待首字，非思考
+// 开场事件仍然受这个上限约束。
 const maxPreludeBytes = 1 << 20
 
-var errPreludeTooLarge = errors.New("首个有效输出前的流事件超过上限")
+// defaultPreludeScanBytes 是思考增量不占暂存上限时允许扫描的总字节上限，
+// 防止无限重复思考流长期占住连接；配置了更大的 MaxResponseBytes 时以它为准。
+const defaultPreludeScanBytes = 32 << 20
+
+var (
+	errPreludeTooLarge          = errors.New("首个有效输出前的流事件超过上限")
+	errReasoningPreludeTooLarge = errors.New("首个有效输出前的思考流超过上限")
+)
 
 // prelude 是流式响应在首个有效输出之前读到的事件与读到的结果。
 type prelude struct {
@@ -31,69 +38,173 @@ type prelude struct {
 	timeout bool
 }
 
-// readPrelude 读到第一个可交付事件为止，把经过的字节原样存下来。一次读一块，
-// 已经读到的字节全部保留：读一块时可能顺带读到后面的事件，丢掉就会让客户端少
-// 事件。达到字节上限仍没有可交付事件时结束这次尝试。
-func readPrelude(body io.Reader, limit int) prelude {
-	// 先按常见的开头大小分配，随事件增长；上限只用于截断，不预留整块内存。
+type byteRange struct {
+	start, end int
+}
+
+// compactRanges 从 buf 中剔除指定区间的思考或注释事件，只保留开场等非思考事件。
+func compactRanges(buf []byte, drop []byteRange) []byte {
+	if len(drop) == 0 {
+		return buf
+	}
+	out := buf[:0]
+	cursor := 0
+	for _, r := range drop {
+		if r.start > cursor {
+			out = append(out, buf[cursor:r.start]...)
+		}
+		cursor = r.end
+	}
+	if cursor < len(buf) {
+		out = append(out, buf[cursor:]...)
+	}
+	return out
+}
+
+// readPrelude 读到第一个可交付事件为止，把经过的非思考开场事件原样存下来。
+// 思考增量在 limit 以内同样原样保留；超过 limit 时不再失败或绑定路由，而是
+// 清除已暂存的思考增量并把它当作存活事件继续等待，直至首字到达或超过 scanLimit。
+func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
+	if scanLimit < int64(limit) {
+		scanLimit = int64(limit)
+	}
 	buf := make([]byte, 0, min(limit, 64<<10))
+	pending := make([]byte, 0, 16<<10)
 	chunk := make([]byte, 16<<10)
-	scanned := 0
-	for len(buf) < limit {
-		n, err := body.Read(chunk[:min(len(chunk), limit-len(buf))])
-		if n > 0 {
-			buf = append(buf, chunk[:n]...)
-			var ready bool
-			var failure []byte
-			ready, failure, scanned = preludeReady(buf, scanned)
-			if ready {
-				return prelude{buf: buf, ready: true}
+	var evictable []byteRange
+	var droppedReasoning bool
+	var totalRead int64
+	var scanPos int
+	var eventHasData, eventHasNonReasoningData bool
+
+	compact := func() {
+		if len(evictable) > 0 {
+			buf = compactRanges(buf, evictable)
+			evictable = nil
+		}
+		droppedReasoning = true
+	}
+
+	for {
+		if totalRead >= scanLimit {
+			if droppedReasoning || len(evictable) > 0 {
+				return prelude{err: errReasoningPreludeTooLarge}
 			}
-			if failure != nil {
-				return prelude{failure: failure}
+			return prelude{err: errPreludeTooLarge}
+		}
+		n, err := body.Read(chunk[:min(int64(len(chunk)), scanLimit-totalRead)])
+		if n > 0 {
+			totalRead += int64(n)
+			pending = append(pending, chunk[:n]...)
+			for {
+				idx := bytes.IndexByte(pending[scanPos:], '\n')
+				if idx < 0 {
+					if len(pending) > limit {
+						return prelude{err: errPreludeTooLarge}
+					}
+					break
+				}
+				line := pending[scanPos : scanPos+idx]
+				scanPos += idx + 1
+				trimmed := bytes.TrimRight(line, "\r")
+				if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
+					data = bytes.TrimSpace(data)
+					ready, failed := firstOutputStreamEvent(data)
+					if ready {
+						if len(buf)+len(pending) > limit && len(evictable) > 0 {
+							compact()
+						}
+						buf = append(buf, pending...)
+						return prelude{buf: buf, ready: true}
+					}
+					if failed {
+						return prelude{failure: data}
+					}
+					if len(data) > 0 {
+						eventHasData = true
+						if !isReasoningPreludeEvent(data) {
+							eventHasNonReasoningData = true
+						}
+					}
+				}
+				if len(trimmed) == 0 {
+					block := pending[:scanPos]
+					isEvictable := !eventHasData || !eventHasNonReasoningData
+					eventHasData = false
+					eventHasNonReasoningData = false
+					if isEvictable {
+						if !droppedReasoning && len(buf)+len(block) <= limit {
+							start := len(buf)
+							buf = append(buf, block...)
+							evictable = append(evictable, byteRange{start, len(buf)})
+						} else if !droppedReasoning {
+							compact()
+						}
+					} else {
+						if len(buf)+len(block) > limit && len(evictable) > 0 {
+							compact()
+						}
+						if len(buf)+len(block) > limit {
+							return prelude{err: errPreludeTooLarge}
+						}
+						buf = append(buf, block...)
+					}
+					copy(pending, pending[scanPos:])
+					pending = pending[:len(pending)-scanPos]
+					scanPos = 0
+				}
 			}
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				buf = append(buf, pending...)
 				return prelude{buf: buf, err: io.ErrUnexpectedEOF}
 			}
 			return prelude{err: err}
 		}
 	}
-	return prelude{err: errPreludeTooLarge}
 }
 
-// preludeReady 从 scanned 处开始扫完整的事件行，报告是否出现可交付事件；返回值
-// scanned 是下次继续扫描的位置，末尾不完整的一行留给后续读取。
-func preludeReady(buf []byte, scanned int) (bool, []byte, int) {
-	for {
-		end := bytes.IndexByte(buf[scanned:], '\n')
-		if end < 0 {
-			return false, nil, scanned
-		}
-		end += scanned
-		line := buf[scanned:end]
-		scanned = end + 1
-		trimmed := bytes.TrimRight(line, "\r")
-		if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
-			data = bytes.TrimSpace(data)
-			ready, failed := firstOutputStreamEvent(data)
-			if ready {
-				return true, nil, scanned
-			}
-			if failed {
-				return false, data, scanned
-			}
-		}
+// isReasoningPreludeEvent 识别正文之前的思考增量与思考条目事件；它们只证明
+// 来源仍在推进思考，超过暂存上限时不必为了转发历史而中断首字等待。
+func isReasoningPreludeEvent(data []byte) bool {
+	if len(data) == 0 {
+		return false
 	}
+	var event struct {
+		Type string `json:"type"`
+		Item struct {
+			Type string `json:"type"`
+		} `json:"item"`
+		Part struct {
+			Type string `json:"type"`
+		} `json:"part"`
+	}
+	if json.Unmarshal(data, &event) != nil {
+		return false
+	}
+	if strings.HasPrefix(event.Type, "response.reasoning") {
+		return true
+	}
+	switch event.Type {
+	case "response.output_item.added", "response.output_item.done":
+		return event.Item.Type == "reasoning"
+	case "response.content_part.added", "response.content_part.done":
+		return event.Part.Type == "reasoning" || event.Part.Type == "reasoning_text"
+	}
+	return false
 }
 
 // gateFirstOutput 读到首个有效输出为止，返回暂存的字节与原因。wait 是这一次尝试
 // 剩余的首字时间，到点后关闭上游响应体，阻塞中的读取随即返回。这一阶段还没有向
 // 客户端写出任何字节，失败时可以换下一条候选。
 func (p *Proxy) gateFirstOutput(body io.ReadCloser, wait time.Duration) prelude {
+	scanLimit := p.scanLimit
+	if scanLimit <= 0 {
+		scanLimit = max(p.cfg.MaxResponseBytes, int64(defaultPreludeScanBytes))
+	}
 	done := make(chan prelude, 1)
-	go func() { done <- readPrelude(body, maxPreludeBytes) }()
+	go func() { done <- readPrelude(body, maxPreludeBytes, scanLimit) }()
 	if wait <= 0 {
 		_ = body.Close()
 		got := <-done

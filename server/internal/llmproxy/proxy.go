@@ -71,6 +71,9 @@ type Proxy struct {
 	// 账号，账号数量增加时实例总内存仍会跟着涨；请求体、非流式响应与嵌入批次都
 	// 从这一份预算里预留，占不到时在读写之前拒绝。
 	mem *byteBudget
+
+	// scanLimit 供测试覆盖首字前思考流的扫描上限；为 0 时使用默认上限。
+	scanLimit int64
 }
 
 // NewRoutedHandler 使用服务端从数据库读出的路由快照。quota 负责预留与结算，
@@ -1001,11 +1004,16 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 					return reply, ctx.Err()
 				}
 				reason := "首个有效输出之前中断"
+				scope := routeFailure
 				if errors.Is(gate.err, errPreludeTooLarge) {
 					reason = errPreludeTooLarge.Error()
+				} else if errors.Is(gate.err, errReasoningPreludeTooLarge) {
+					// 思考增量超过扫描上限不是来源故障，换下一条候选但不计入路由失败。
+					reason = errReasoningPreludeTooLarge.Error()
+					scope = noHealthFailure
 				}
 				p.finishAttemptFailed(plan, attempt, reply.status, Usage{}, 0,
-					healthOutcome{reason: reason, scope: routeFailure, sourceReached: true})
+					healthOutcome{reason: reason, scope: scope, sourceReached: true})
 				lastErr = gate.err
 				continue
 			}
