@@ -14,8 +14,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 讨论可以关联零到多道题。写入一律经 [WriteTransactions]，业务行与
 /// `sync_outbox` 同一次提交（ADR-0125）。
 class ConversationRepository {
-  ConversationRepository(this._db, {Clock clock = systemClock})
-    : _clock = clock;
+  ConversationRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;
@@ -132,6 +131,8 @@ class ConversationRepository {
           messageCount: row.messageCount,
           questionCount: row.questionCount,
           preview: row.preview,
+          lastUserMessage: row.lastUserMessage,
+          lastMessageAt: optionalDateTime(row.lastMessageAt),
         ),
     ];
   }
@@ -298,7 +299,9 @@ class ConversationRepository {
       (db) => db
           .messagesPage(
             conversationId,
-            before?.createdAt?.toIso8601String(),
+            before?.createdAt == null
+                ? null
+                : formatDateTime(before!.createdAt!),
             before?.id,
             limit + 1,
           )

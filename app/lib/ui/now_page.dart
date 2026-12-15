@@ -125,8 +125,13 @@ class _NowPageState extends State<NowPage>
     final scope = AppScope.of(context);
     if (_stream == null && isTabActive) _stream = _createStream();
     _syncPersona(rebuild: false);
-    if (_persona == null) {
-      unawaited(scope.settings.personas.load().then((_) => _syncPersona()));
+    if (_persona == null && scope.dataReady) {
+      unawaited(
+        scope.settings.personas.load().then(
+          (_) => _syncPersona(),
+          onError: (Object _) {},
+        ),
+      );
     }
   }
 
@@ -266,7 +271,10 @@ class _NowPageState extends State<NowPage>
   /// 新讨论带着首页输入框的文字与图片进入；首条消息写进记录之后首页才清空。
   ///
   /// 没有发送就退回首页时草稿仍在，用户不必重写已经想好的问题。
-  Future<void> _newDiscussion({ImageSource? imageSource}) async {
+  Future<void> _newDiscussion({
+    ImageSource? imageSource,
+    bool autoSend = true,
+  }) async {
     if (_opening) return;
     final text = _input.text;
     final photos = <XFile>[];
@@ -291,6 +299,7 @@ class _NowPageState extends State<NowPage>
       context,
       initialText: text,
       initialImages: photos,
+      autoSend: autoSend,
       onSubmitted: () {
         if (mounted) _input.clear();
       },
@@ -304,7 +313,7 @@ class _NowPageState extends State<NowPage>
     return TabScaffold(
       primaryScrollController: _scroll,
       header: NowHeader(
-        onNew: _opening ? null : () => _newDiscussion(),
+        onNew: _opening ? null : () => _newDiscussion(autoSend: false),
         onSearch: _openSearch,
       ),
       child: PageWidth(

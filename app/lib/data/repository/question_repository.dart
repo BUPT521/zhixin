@@ -5,7 +5,6 @@ import '../db/write_transactions.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/study.dart';
 import '../../domain/rules/attachments.dart';
-import '../../domain/rules/mastery_rules.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
@@ -16,8 +15,7 @@ import 'knowledge_tag_repository.dart';
 /// 写入一律经 [WriteTransactions]：业务行与 `sync_outbox` 同一次提交，推送阶段
 /// 按表依赖顺序把脏行发到服务端（ADR-0125）。
 class QuestionRepository {
-  QuestionRepository(this._db, {required this.tags, Clock clock = systemClock})
-    : _clock = clock;
+  QuestionRepository(this._db, {required this.tags, this._clock = systemClock});
 
   final RawDatabase _db;
   final KnowledgeTagRepository tags;
@@ -73,13 +71,7 @@ class QuestionRepository {
   }) async {
     final rows = await _db.selectGenerated(
       (db) => db
-          .questionsList(
-            goalId,
-            materialId,
-            mastery == null ? null : mastery.value,
-            tagId,
-            limit,
-          )
+          .questionsList(goalId, materialId, mastery?.value, tagId, limit)
           .get(),
     );
     return rows.map(fromRow).toList(growable: false);
@@ -270,22 +262,13 @@ class QuestionRepository {
   Future<List<KnowledgeTag>> tagsFor(String questionId) =>
       tags.forQuestion(questionId);
 
-  /// 软删除题目；题目与标签的关联一并软删除，历史作答保留在回收站期内。
+  /// 软删除题目；历史作答与标签关联保留，题目恢复后原来的标签关系仍在。
   Future<void> delete(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await txn.executor.writeGenerated(
           (db) => db.softDeleteQuestion(txn.stamp, id),
         );
         await txn.enqueueOutbox('question', id);
-        await txn.executor.writeGenerated(
-          (db) => db.softDeleteQuestionTagsForQuestion(txn.stamp, id),
-        );
-        final links = await txn.executor.selectGenerated(
-          (db) => db.tagsForQuestion(id).get(),
-        );
-        for (final link in links) {
-          await txn.enqueueOutbox('question_tag', link.id);
-        }
       });
 
   Future<void> restore(String id, {WriteTransaction? transaction}) =>

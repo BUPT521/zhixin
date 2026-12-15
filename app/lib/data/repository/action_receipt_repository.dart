@@ -13,8 +13,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 载荷，供界面在原位一键撤销；过期或已经撤销的回执由维护任务清理
 /// （ADR-0120 决定第 5 条）。
 class ActionReceiptRepository {
-  ActionReceiptRepository(this._db, {Clock clock = systemClock})
-    : _clock = clock;
+  ActionReceiptRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;

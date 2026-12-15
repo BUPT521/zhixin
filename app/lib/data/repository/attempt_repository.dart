@@ -3,7 +3,6 @@ import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
 import '../../domain/models/question.dart';
-import '../../domain/rules/mastery_rules.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
@@ -14,7 +13,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 写入 `answer_text`、对错判断、批改结论与 `submitted_at`；提示层级只记录本次
 /// 实际交付的最高等级。
 class AttemptRepository {
-  AttemptRepository(this._db, {Clock clock = systemClock}) : _clock = clock;
+  AttemptRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;

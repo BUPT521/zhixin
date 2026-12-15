@@ -878,6 +878,14 @@ class _RecordsPageState extends State<RecordsPage>
                 label: '打开讨论',
                 onSelected: () => _openDiscussion(convId),
               ),
+            ZhixinMenuItem(
+              label: '关联已有事项',
+              onSelected: () => PlanActions.linkRecord(
+                context,
+                question.conversationId,
+                questionId: question.id,
+              ),
+            ),
           ],
         ),
         onPress: () => _openLearning(question.id),

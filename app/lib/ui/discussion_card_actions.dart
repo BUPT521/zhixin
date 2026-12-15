@@ -42,21 +42,21 @@ class DiscussionCardActions {
     stream.answering = true;
     onChanged();
     try {
-      final record = await AppScope.of(context).chat.discussion
-          .byId(conversationId);
+      final scope = AppScope.of(context);
+      final record = await scope.chat.discussion.byId(conversationId);
       if (record == null) {
         if (context.mounted) showNotice('未找到这条讨论');
         return;
       }
       final stem = record.lastUserMessage ?? record.displayTitle;
-      final questionId = await AppScope.of(context).chat.learning.capture(
+      final questionId = await scope.chat.learning.capture(
         stem: stem,
         goalId: record.goalId,
         conversationId: conversationId,
         materialId: record.materialId,
       );
       if (!context.mounted) return;
-      await openLearning(context, questionId);
+      await openLearning(context, questionId, planItemId: planItemId);
     } catch (error, stack) {
       if (!context.mounted) return;
       showNotice(
@@ -91,6 +91,7 @@ class DiscussionCardActions {
         draft: suggestion.draft,
         stepId: suggestion.stepId,
         goalId: goalId,
+        start: start,
       );
       if (!context.mounted) return;
       showActionToast(

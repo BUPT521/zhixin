@@ -17,7 +17,7 @@ const String syncGenerationMetaKey = 'sync_generation';
 /// 客户端只保存待推送行的主键队列：推送时按表依赖顺序读出当前整行，与服务端
 /// `sync_row` 的行级 LWW 协议对齐；拉取时按 `(last_seq, generation)` 断点继续。
 class SyncRepository {
-  SyncRepository(this._db, {Clock clock = systemClock}) : _clock = clock;
+  SyncRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;
@@ -132,19 +132,22 @@ class SyncRepository {
     required int generation,
     required void Function() checkIdentity,
   }) => _tx.run((txn) async {
-    if (result.generation != generation || result.rows.length != sent.length)
+    if (result.generation != generation || result.rows.length != sent.length) {
       throw const FormatException('同步回执不完整');
+    }
     final position = await _cursor(txn.executor);
-    if (position.generation != 0 && position.generation != generation)
+    if (position.generation != 0 && position.generation != generation) {
       throw StateError('同步世代已变化');
+    }
     var seq = position.lastSeq;
     for (var i = 0; i < sent.length; i++) {
       final row = sent[i], ack = result.rows[i];
       if (ack.tableName != row.tableName ||
           ack.rowId != row.rowId ||
           ack.serverSeq <= 0 ||
-          ack.serverSeq > result.head)
+          ack.serverSeq > result.head) {
         throw const FormatException('同步回执行不匹配');
+      }
       // 服务端保留旧行时，即使它位于已读游标之前，也要重新拉取。
       if (!ack.accepted && ack.serverSeq <= seq) seq = ack.serverSeq - 1;
       await _removeUnchanged(txn, row);
@@ -157,24 +160,35 @@ class SyncRepository {
     WriteTransaction txn,
     SyncPushRowInput sent,
   ) async {
-    if (!syncedTableNames.contains(sent.tableName))
+    if (!syncedTableNames.contains(sent.tableName)) {
       throw const FormatException('未知同步表');
+    }
     final current = await selectRows(
       txn.executor,
       sent.tableName,
       where: 'id = ?',
       whereArgs: [sent.rowId],
     );
-    if (current.isEmpty) return;
+    if (current.isEmpty) {
+      // 行已经不在本机（例如关联关系已删除或被清空）：对应的待推记录也
+      // 不能留下，否则它会永远等待一个查不到的主键。
+      await txn.executor.writeGenerated(
+        (db) => db.removeOutboxEntry(sent.tableName, sent.rowId),
+      );
+      txn.touchTable('sync_outbox');
+      return;
+    }
     final row = current.single;
     if (row['updated_at'] != sent.updatedAt ||
-        row['deleted_at'] != sent.deletedAt)
+        row['deleted_at'] != sent.deletedAt) {
       return;
+    }
     final values = sent.payload;
     if (values != null &&
         (values.length != row.length ||
-            values.entries.any((e) => row[e.key] != e.value)))
+            values.entries.any((e) => row[e.key] != e.value))) {
       return;
+    }
     await txn.executor.writeGenerated(
       (db) => db.removeOutboxEntry(sent.tableName, sent.rowId),
     );
@@ -186,8 +200,9 @@ class SyncRepository {
     ServerSyncRebaselineResult result,
     void Function() checkIdentity,
   ) => _tx.run((txn) async {
-    if (result.head != sent.length || result.generation <= 0)
+    if (result.head != sent.length || result.generation <= 0) {
       throw const FormatException('无效的重建回执');
+    }
     for (final row in sent) {
       await _removeUnchanged(txn, row);
     }
@@ -209,16 +224,18 @@ class SyncRepository {
     if (current.lastSeq != after ||
         (current.generation != 0 && current.generation != generation) ||
         page.generation != generation ||
-        page.resetRequired)
+        page.resetRequired) {
       throw StateError('同步世代或游标已变化');
+    }
     var seq = after;
     for (final row in page.rows) {
       if (row.serverSeq <= seq ||
           row.serverSeq > page.head ||
           !syncedTableNames.contains(row.tableName) ||
           row.rowId.isEmpty ||
-          DateTime.tryParse(row.updatedAt) == null)
+          DateTime.tryParse(row.updatedAt) == null) {
         throw const FormatException('无效的同步行');
+      }
       final pending = await txn.executor.rawQuery(
         'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id = ?',
         [row.tableName, row.rowId],
@@ -227,8 +244,9 @@ class SyncRepository {
       await _apply(txn, row);
       seq = row.serverSeq;
     }
-    if (page.hasMore ? (seq == after || seq >= page.head) : seq != page.head)
+    if (page.hasMore ? (seq == after || seq >= page.head) : seq != page.head) {
       throw const FormatException('同步分页不完整');
+    }
     await _save(txn, seq, generation);
     checkIdentity();
     return seq;
@@ -247,8 +265,9 @@ class SyncRepository {
       if (data == null ||
           data['id'] != row.rowId ||
           data['created_at'] is! String ||
-          data['deleted_at'] != null)
+          data['deleted_at'] != null) {
         throw const FormatException('同步行缺少主键或创建时间');
+      }
       final fields = {...data, 'updated_at': row.updatedAt, 'deleted_at': null};
       final columns = fields.keys.map(quoteSqlName).toList();
       final updates = columns

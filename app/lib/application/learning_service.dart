@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_prompt.dart';
-import '../ai/buddy_prompts.dart';
 import '../ai/llm_client.dart';
 import '../data/asset_store.dart';
 import '../data/db/write_transactions.dart';
@@ -13,14 +12,12 @@ import '../data/repository/knowledge_tag_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
-import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/mastery_rules.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
@@ -31,6 +28,7 @@ import 'context_service.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'used_pages.dart';
 import 'user_failure.dart';
 
 /// 一道题的当前视图：原题（复习屏蔽态下隐去参考解法）、历史尝试、当前草稿与近期消息。
@@ -42,6 +40,7 @@ class QuestionView {
     this.recentMessages = const [],
     this.memoryItems = const [],
     this.hideSpoilers = false,
+    this._hasSubmittedAttempt,
   });
 
   final Question question;
@@ -52,6 +51,12 @@ class QuestionView {
 
   /// 为真时表明正处于防剧透复习状态，界面不得展示历史回答或参考解法。
   final bool hideSpoilers;
+
+  final bool? _hasSubmittedAttempt;
+
+  /// 是否至少已有一次已提交的作答（防剧透模式下 [attempts] 会被清空，因此单独保留）。
+  bool get hasSubmittedAttempt =>
+      _hasSubmittedAttempt ?? attempts.any((attempt) => attempt.submitted);
 }
 
 class HelpResult {
@@ -185,6 +190,7 @@ class LearningService {
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
     final recordAttempts = await attempts.forQuestion(questionId);
+    final hasSubmitted = recordAttempts.any((attempt) => attempt.submitted);
     final open = recordAttempts.where((attempt) => attempt.isOpen).firstOrNull;
     final hideSpoilers =
         reviewMode && !revealHistory && (open == null || !open.submitted);
@@ -197,10 +203,17 @@ class LearningService {
         recentMessages: const [],
         memoryItems: const [],
         hideSpoilers: true,
+        hasSubmittedAttempt: hasSubmitted,
       );
     }
 
-    final recent = await conversations.messagesForQuestion(questionId);
+    final byQuestion = await conversations.messagesForQuestion(questionId);
+    final recent = byQuestion.isNotEmpty || loaded.conversationId == null
+        ? byQuestion
+        : await conversations.recent(
+            loaded.conversationId!,
+            limit: _recentMessageCount,
+          );
     final visibleRecent = recent.length <= _recentMessageCount
         ? recent
         : recent.sublist(recent.length - _recentMessageCount);
@@ -212,6 +225,7 @@ class LearningService {
       recentMessages: visibleRecent,
       memoryItems: memoryItems,
       hideSpoilers: false,
+      hasSubmittedAttempt: hasSubmitted,
     );
   }
 
@@ -278,11 +292,25 @@ class LearningService {
     final filteredQuestions = filter.unassignedOnly
         ? rawQuestions.where((q) => q.goalId == null).toList(growable: false)
         : rawQuestions;
+    final hydratedQuestions = await Future.wait([
+      for (final question in filteredQuestions)
+        (
+          attempts.latestSubmitted(question.id),
+          attempts.openFor(question.id),
+          tags.forQuestion(question.id),
+        ).wait.then(
+          (res) => question.copyWith(
+            lastAttempt: res.$1,
+            openDraft: res.$2,
+            tags: res.$3,
+          ),
+        ),
+    ]);
 
     return RecordsView(
       goals: goals,
       records: filteredRecords,
-      questions: filteredQuestions,
+      questions: hydratedQuestions,
       tags: availableTags,
     );
   }
@@ -409,6 +437,10 @@ class LearningService {
               .clamp(1, maxHintLevelLimit)
         : null;
 
+    final reusedPages = await _usedPagesOfLatestHelp(
+      loaded.conversationId,
+      storedAttempt.id,
+    );
     final facts = await context.load(
       ContextRequest(
         question: loaded,
@@ -423,6 +455,7 @@ class LearningService {
         conversationId: loaded.conversationId,
         query: loaded.displayStem,
         broughtIdentities: broughtIdentities,
+        reusedPageKeys: reusedPages,
       ),
     );
 
@@ -547,6 +580,24 @@ class LearningService {
       gradeResult: gradeResult,
       skipped: skipped,
     );
+  }
+
+  Future<List<(String, int)>> _usedPagesOfLatestHelp(
+    String? conversationId,
+    String attemptId,
+  ) async {
+    if (conversationId == null) return const [];
+    final recent = await conversations.recent(conversationId, limit: 10);
+    for (final message in recent.reversed) {
+      if (message.role == MessageRole.assistant &&
+          message.attemptId == attemptId &&
+          message.helpKind != null) {
+        return reusedPageKeysOf(
+          message.payload?.usedPages ?? const <ChatUsedPage>[],
+        );
+      }
+    }
+    return const [];
   }
 
   /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0123）。

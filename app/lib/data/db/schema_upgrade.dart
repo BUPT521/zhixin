@@ -847,7 +847,10 @@ Future<void> _populateUpgradedDatabaseV37(
     final key = row['key']! as String;
     if (key == syncProtocolVersionMetaKey ||
         key == 'schema_version' ||
+        key == 'revision_auto_retention_from' ||
         key == 'auto_retention_from' ||
+        key == 'memory_usage_started_at' ||
+        key.startsWith('plugin.enabled.') ||
         key == 'sync_last_seq' ||
         key == 'sync_generation') {
       continue;

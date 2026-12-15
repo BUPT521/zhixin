@@ -12,7 +12,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 目标只承载标题、说明、状态与可选截止日期；事项可以关联目标、讨论、题目或
 /// 材料页，不再承载逐页切片序号与来源类型。
 class TaskRepository {
-  TaskRepository(this._db, {Clock clock = systemClock}) : _clock = clock;
+  TaskRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;

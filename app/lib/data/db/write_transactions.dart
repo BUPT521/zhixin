@@ -9,10 +9,9 @@ import 'sql.dart';
 class WriteTransaction {
   WriteTransaction(
     this.executor, {
-    required Set<String> changedTables,
-    required DateTime Function() clock,
-  }) : _changedTables = changedTables,
-       _clock = clock;
+    required this._changedTables,
+    required this._clock,
+  });
 
   final RawExecutor executor;
   final Set<String> _changedTables;

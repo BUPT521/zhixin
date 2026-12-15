@@ -48,13 +48,24 @@ List<ChatMessage> selectBuddyHistory(
   List<ChatMessage> history, {
   int charBudget = buddyHistoryCharBudget,
 }) {
+  bool usableMessage(ChatMessage message) {
+    if (message.role != MessageRole.user &&
+        message.role != MessageRole.assistant) {
+      return false;
+    }
+    if (message.role == MessageRole.assistant &&
+        (message.payload?.fromModel == false ||
+            message.stopped ||
+            message.interrupted ||
+            message.truncated)) {
+      return false;
+    }
+    return message.content.trim().isNotEmpty || message.hasImages;
+  }
+
   final usable = uniqueById([
     for (final message in history)
-      if ((message.role == MessageRole.user ||
-              message.role == MessageRole.assistant) &&
-          message.payload?.fromModel != false &&
-          (message.content.trim().isNotEmpty || message.hasImages))
-        message,
+      if (usableMessage(message)) message,
   ], (message) => message.identity).toList(growable: false);
   if (usable.isEmpty) return const [];
   var used = 0;

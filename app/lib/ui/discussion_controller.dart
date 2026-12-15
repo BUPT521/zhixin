@@ -113,6 +113,7 @@ class DiscussionController extends ChangeNotifier {
 
   bool _readFailed = false;
   bool _loadingOlder = false;
+  bool _reachedStart = false;
   bool _retryableNotice = false;
   bool _configured = false;
   bool _initialized = false;
@@ -141,7 +142,7 @@ class DiscussionController extends ChangeNotifier {
   bool get hasOlderMessages =>
       (_search?.open ?? false) && (_search?.ready ?? false)
       ? false
-      : (_view?.hasOlder ?? false);
+      : (!_reachedStart && (_view?.hasOlder ?? false));
 
   /// 查找命中的当前一条；查找关闭或没有命中时为空。
   String? get highlightedMessageId => _search?.highlightedId;
@@ -379,6 +380,7 @@ class DiscussionController extends ChangeNotifier {
           .historyPage(id, beforeMessageId: beforeId);
       if (_disposed || !context.mounted) return;
       _olderMessages = [...page.messages, ..._olderMessages];
+      _reachedStart = !page.hasOlder;
       _loadingOlder = false;
       _setStream(_createStream(context));
       _notify();

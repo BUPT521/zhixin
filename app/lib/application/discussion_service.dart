@@ -834,6 +834,7 @@ class DiscussionService {
     required NextStepDraft draft,
     String? stepId,
     String? goalId,
+    bool start = false,
   }) async {
     return transactions.run((txn) async {
       final record = await conversations.byId(conversationId, transaction: txn);
@@ -873,6 +874,7 @@ class DiscussionService {
         materialId: draft.materialId ?? record.materialId,
         pageNo: draft.pageNo,
         note: draft.note ?? '',
+        status: start ? PlanItemStatus.doing : PlanItemStatus.todo,
         estimatedMinutes: draft.estimatedMinutes,
         transaction: txn,
       );

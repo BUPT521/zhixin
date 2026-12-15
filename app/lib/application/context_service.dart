@@ -327,7 +327,7 @@ class ContextService {
   /// 给首页提供最近到期的待办、今日待复习题目与今日投入时长。
   Future<NowActivity> loadActivity() async {
     final now = runtime.policy.now;
-    final dayRange = runtime.policy.naturalDayRange(now);
+    final dayRange = runtime.policy.attributionDayRange(now);
     final pendingFuture = tasks.nextDue();
     final dueFuture = questions == null
         ? Future<List<Question>>.value(const <Question>[])
@@ -342,7 +342,13 @@ class ContextService {
     ).wait;
     var todaySeconds = 0;
     for (final log in logs) {
-      todaySeconds += log.durationSeconds;
+      todaySeconds += runtime.policy.overlapSeconds(
+        startedAt: log.startedAt,
+        endedAt: log.endedAt,
+        durationSeconds: log.durationSeconds,
+        rangeStart: dayRange.start,
+        rangeEndExclusive: dayRange.endExclusive,
+      );
     }
     return NowActivity(
       pending: pending,

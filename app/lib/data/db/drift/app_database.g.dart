@@ -12045,7 +12045,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<RecentlyActiveRecordsResult> recentlyActiveRecords(int? limit) {
     return customSelect(
-      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview FROM conversation AS c WHERE c.deleted_at IS NULL ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?1, -1)',
+      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?1, -1)',
       variables: [Variable<int>(limit)],
       readsFrom: {
         this.materials,
@@ -12067,6 +12067,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         messageCount: row.read<int>('message_count'),
         questionCount: row.read<int>('question_count'),
         preview: row.readNullable<String>('preview'),
+        lastUserMessage: row.readNullable<String>('last_user_message'),
+        lastMessageAt: row.readNullable<String>('last_message_at'),
       ),
     );
   }
@@ -13198,6 +13200,8 @@ class RecentlyActiveRecordsResult {
   final int messageCount;
   final int questionCount;
   final String? preview;
+  final String? lastUserMessage;
+  final String? lastMessageAt;
   RecentlyActiveRecordsResult({
     required this.id,
     this.goalId,
@@ -13211,6 +13215,8 @@ class RecentlyActiveRecordsResult {
     required this.messageCount,
     required this.questionCount,
     this.preview,
+    this.lastUserMessage,
+    this.lastMessageAt,
   });
 }
 

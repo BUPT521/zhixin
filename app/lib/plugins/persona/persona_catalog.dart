@@ -1,4 +1,4 @@
-/// 人格清单与当前启用项：读写在 `app_meta`，不形成数据提交。
+/// 人格清单与当前启用项：读写通过 [PersonaStore] 完成，不依赖具体数据层或连接。
 ///
 /// `persona.items` 保存 JSON 列表，第一次运行时由 [PersonaCatalog.ensureInitialized]
 /// 写入四个内置人格；`persona.active` 保存当前启用的标识，空串表示没有启用。
@@ -9,30 +9,13 @@
 /// 留在 [PersonaCatalog.problem]，不再静默换成内置人格。
 library;
 
-import '../../data/repository/settings_repository.dart';
-import '../../domain/rules/time_policy.dart';
 import 'builtin_personas.dart';
 import 'persona.dart';
 
-/// 人格配置的读写口；生产环境直连 [SettingsRepository]，测试可换成内存实现。
+/// 人格配置的读写口；生产环境由应用层适配器接入设置仓，测试可换成内存实现。
 abstract interface class PersonaStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
-}
-
-/// 基于 `app_meta` 的人格配置存储。
-final class SettingsPersonaStore implements PersonaStore {
-  const SettingsPersonaStore(this._settings, this._clock);
-
-  final SettingsRepository _settings;
-  final Clock _clock;
-
-  @override
-  Future<String?> read(String key) => _settings.metadata(key);
-
-  @override
-  Future<void> write(String key, String value) =>
-      _settings.setMetadata(key, value, _clock());
 }
 
 /// 人格列表的设置键。
@@ -44,10 +27,6 @@ const personaActiveKey = 'persona.active';
 /// 人格清单的运行时状态；同一时间只有一个启用项。
 class PersonaCatalog {
   PersonaCatalog({required this.store});
-
-  /// 构造直连本地设置仓的人格目录。
-  PersonaCatalog.settings(SettingsRepository settings, Clock clock)
-    : store = SettingsPersonaStore(settings, clock);
 
   final PersonaStore store;
 

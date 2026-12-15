@@ -51,6 +51,9 @@ Future<void> captureQuestion(
       referenceSolution: draft.contextText ?? '',
       imagePaths: paths,
     );
+    if (planItemId != null) {
+      await scope.study.plan.linkTarget(planItemId, questionId: id);
+    }
   } catch (error, stack) {
     await discardCapturedImages(scope, paths);
     if (!context.mounted) return;

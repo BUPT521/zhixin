@@ -87,7 +87,7 @@ class PlanActions {
 
   static Future<void> linkRecord(
     BuildContext context,
-    String conversationId, {
+    String? conversationId, {
     String? questionId,
   }) async {
     try {
@@ -163,6 +163,9 @@ class PlanActions {
     BuildContext context, {
     List<LearningGoal>? goals,
     String? conversationId,
+    String? questionId,
+    String? materialId,
+    int? pageNo,
     String? suggestedTitle,
   }) async {
     try {
@@ -177,13 +180,16 @@ class PlanActions {
       if (draft == null || !context.mounted) return;
       await plan.addItem(
         conversationId: conversationId,
+        questionId: questionId,
+        materialId: materialId,
+        pageNo: pageNo,
         title: draft.title,
         goalId: draft.goalId,
         note: draft.note,
         dueAt: draft.dueAt,
         minutes: draft.minutes,
       );
-      if (conversationId != null && context.mounted) {
+      if ((conversationId != null || questionId != null) && context.mounted) {
         showToast(context, '已保存到安排，可从事项回到原题');
       }
     } catch (error, stack) {

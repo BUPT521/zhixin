@@ -28,6 +28,7 @@ import 'application/plan_service.dart';
 import 'application/search_index_service.dart';
 import 'application/search_service.dart';
 import 'application/service_runtime.dart';
+import 'application/settings_persona_store.dart';
 import 'application/settings_service.dart';
 import 'application/study_log_service.dart';
 import 'application/sync_service.dart';
@@ -524,7 +525,7 @@ class AppComposition {
     );
     await _dataPackages.recoverInterruptedRestore();
     await _open();
-    _personas = PersonaCatalog.settings(_settings, clock);
+    _personas = PersonaCatalog(store: SettingsPersonaStore(_settings, clock));
     await _personas.ensureInitialized();
     _cloudBackups = CloudBackupService(
       account: account,
@@ -683,12 +684,14 @@ class AppComposition {
 
   void dispose() {
     if (managesSpaces) {
+      _cloudSync?.close();
       unawaited(close());
       return;
     }
     maintenance.dispose();
     _accountService?.dispose();
     _configuredAi?.dispose();
+    unawaited(_cloudSync?.close());
     final index = _searchIndexService;
     if (index != null) unawaited(index.close());
     _searchIndexService = null;

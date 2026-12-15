@@ -13,7 +13,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 不按设备聚类、不进入 Sync v2，只在 `.zhixin.zip` 迁移时随包带走
 /// （ADR-0124 决定第 2、3 条）。
 class MemoryRepository {
-  MemoryRepository(this._db, {Clock clock = systemClock}) : _clock = clock;
+  MemoryRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;

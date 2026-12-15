@@ -222,12 +222,12 @@ class StudyLogService {
     });
   }
 
-  /// 计算指定自然日（遵循每日截止小时）的分模式累计秒数。
+  /// 计算指定归属日（遵循每日截止小时）的分模式累计秒数。
   Future<
     ({int totalSeconds, int focusSeconds, int activeSeconds, int manualSeconds})
   >
   summaryForDay(DateTime day, {String? goalId}) async {
-    final range = runtime.policy.naturalDayRange(day);
+    final range = runtime.policy.attributionDayRange(day);
     final logs = await studyLogs.inRange(
       from: range.start,
       to: range.endExclusive,
@@ -237,15 +237,22 @@ class StudyLogService {
     var active = 0;
     var manual = 0;
     for (final log in logs) {
+      final seconds = runtime.policy.overlapSeconds(
+        startedAt: log.startedAt,
+        endedAt: log.endedAt,
+        durationSeconds: log.durationSeconds,
+        rangeStart: range.start,
+        rangeEndExclusive: range.endExclusive,
+      );
       switch (log.mode) {
         case StudyLogMode.focus:
-          focus += log.durationSeconds;
+          focus += seconds;
         case StudyLogMode.active:
-          active += log.durationSeconds;
+          active += seconds;
         case StudyLogMode.manual:
-          manual += log.durationSeconds;
+          manual += seconds;
         case StudyLogMode.unknown:
-          active += log.durationSeconds;
+          active += seconds;
       }
     }
     return (

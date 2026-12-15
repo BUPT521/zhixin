@@ -71,7 +71,9 @@ class AssetStore {
       if (await target.exists() && await target.length() == bytes.length) {
         try {
           if (hashBytes(await target.readAsBytes()) == hash) return;
-        } on FileSystemException {}
+        } on FileSystemException {
+          // 目标文件不可读时按失败路径向上抛出原异常。
+        }
       }
       rethrow;
     }
@@ -223,7 +225,9 @@ class AssetStore {
             if (await entity.list(followLinks: false).isEmpty) {
               await entity.delete();
             }
-          } on FileSystemException {}
+          } on FileSystemException {
+            // 空目录并发移除失败时跳过，留待下次清理。
+          }
           continue;
         }
         if (entity is! File) continue;
@@ -234,7 +238,9 @@ class AssetStore {
           if (modified.isAfter(cutoff)) continue;
           await entity.delete();
           deleted++;
-        } on FileSystemException {}
+        } on FileSystemException {
+          // 已被并发删掉或正在占用时跳过，留待下次清理。
+        }
       }
     }
 

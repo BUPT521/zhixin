@@ -13,8 +13,7 @@ import '../../domain/rules/uuid_v5.dart';
 /// 添加同名标签时收敛到同一行；题目与标签的关联同样按两者组合生成主键
 /// （ADR-0125 决定第 1 条）。
 class KnowledgeTagRepository {
-  KnowledgeTagRepository(this._db, {Clock clock = systemClock})
-    : _clock = clock;
+  KnowledgeTagRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;
@@ -100,10 +99,12 @@ class KnowledgeTagRepository {
   }) async {
     final id = questionTagId(questionId: questionId, tagId: tagId);
     await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
+      final affected = await txn.executor.writeGenerated(
         (db) => db.detachQuestionTag(questionId, tagId, txn.stamp),
       );
-      await txn.enqueueOutbox('question_tag', id);
+      // 关联本来就不存在或已删除时不留悬空的待推记录，否则这条主键永远
+      // 推不出去，待推送计数会一直大于零。
+      if (affected > 0) await txn.enqueueOutbox('question_tag', id);
     });
   }
 
@@ -150,10 +151,10 @@ class KnowledgeTagRepository {
       }
       for (final id in currentIds.difference(wantedIds)) {
         final linkId = questionTagId(questionId: questionId, tagId: id);
-        await txn.executor.writeGenerated(
+        final affected = await txn.executor.writeGenerated(
           (db) => db.detachQuestionTag(questionId, id, txn.stamp),
         );
-        await txn.enqueueOutbox('question_tag', linkId);
+        if (affected > 0) await txn.enqueueOutbox('question_tag', linkId);
       }
     });
   }

@@ -191,8 +191,9 @@ class SyncService {
     final epoch = account.identityEpoch;
     final id = await account.deviceId();
     final list = await account.call((c, t) => c.devices(t, deviceId: id));
-    if (epoch == account.identityEpoch)
+    if (epoch == account.identityEpoch) {
       devices = list.map(SyncRosterDevice.fromServer).toList();
+    }
   }
 
   Future<void> renameDevice(String id, String alias) async {
@@ -223,14 +224,16 @@ class SyncService {
   Future<void> schedule({Duration delay = const Duration(seconds: 5)}) async {
     _timer?.cancel();
     if (_closed || _paused > 0 || !await account.autoSync()) return;
+    if (_closed || _paused > 0) return;
     _timer = Timer(delay, () async {
       try {
         if (_closed || _paused > 0 || !await account.autoSync()) return;
         final info = await status();
         if (info.signedIn &&
             !info.restoreNeedsConfirmation &&
-            !info.baselineNeedsConfirmation)
+            !info.baselineNeedsConfirmation) {
           await syncNow();
+        }
       } catch (e, st) {
         recordFailure(e, st, kind: 'auto_sync');
       }
@@ -297,8 +300,9 @@ class SyncService {
   ) async {
     final epoch = account.identityEpoch;
     void check() {
-      if (_closed || account.identityEpoch != epoch)
+      if (_closed || account.identityEpoch != epoch) {
         throw const SyncIdentityChanged();
+      }
     }
 
     Future<T> request<T>(Future<T> Function(ServerClient, String) send) async {
@@ -314,23 +318,27 @@ class SyncService {
     try {
       final device = await account.deviceId();
       final state = await request((c, t) => c.syncState(t, deviceId: device));
-      if (state.protocolVersion != zhixinSyncProtocolVersion)
+      if (state.protocolVersion != zhixinSyncProtocolVersion) {
         throw SyncSchemaMismatch(
           server: state.protocolVersion,
           client: zhixinSyncProtocolVersion,
         );
-      if (state.schemaVersion != zhixinSchemaVersion)
+      }
+      if (state.schemaVersion != zhixinSchemaVersion) {
         throw SyncSchemaMismatch(
           server: state.schemaVersion,
           client: zhixinSchemaVersion,
         );
-      if (restore != await repo.needsRebaseline())
+      }
+      if (restore != await repo.needsRebaseline()) {
         throw StateError('恢复后请先确认重建云端');
+      }
       final rebuild = restore || password != null;
       final cursor = await repo.cursor();
       final generation = state.generation;
-      if (generation < 1 || state.head < 0)
+      if (generation < 1 || state.head < 0) {
         throw const FormatException('无效的同步状态');
+      }
       if (!rebuild &&
           cursor.generation != 0 &&
           (cursor.generation != generation || cursor.lastSeq > state.head)) {
@@ -339,8 +347,9 @@ class SyncService {
         throw const SyncGenerationChanged();
       }
       final rows = await repo.snapshot(all: rebuild);
-      if (!rebuild && cursor.generation == 0 && rows.isNotEmpty && !confirmed)
+      if (!rebuild && cursor.generation == 0 && rows.isNotEmpty && !confirmed) {
         throw StateError('请先确认首次同步');
+      }
       if (password != null) {
         final user = await account.snapshot();
         final identifier = user.profile?.identities.firstOrNull?.identifier;
@@ -351,8 +360,9 @@ class SyncService {
             password: password,
           );
           try {
-            if (auth.userId != user.session?.userId)
+            if (auth.userId != user.session?.userId) {
               throw const SyncIdentityChanged();
+            }
           } finally {
             await c.logout(auth.accessToken);
           }
@@ -364,8 +374,9 @@ class SyncService {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
         for (final hash in hashes.difference(existing)) {
           final bytes = await assets.readBytes(database, hash);
-          if (bytes == null || sha256.convert(bytes).toString() != hash)
+          if (bytes == null || sha256.convert(bytes).toString() != hash) {
             throw StateError('本机附件缺失或损坏');
+          }
           await request((c, t) => c.blobUpload(t, hash, bytes));
           uploaded++;
         }
@@ -429,8 +440,9 @@ class SyncService {
         for (final hash in await AssetStore.currentHashes(database)) {
           if (await assets.verify(database, hash)) continue;
           final bytes = await request((c, t) => c.blobDownload(t, hash));
-          if (sha256.convert(bytes).toString() != hash)
+          if (sha256.convert(bytes).toString() != hash) {
             throw const FormatException('附件校验失败');
+          }
           await database.transaction((txn) async {
             check();
             await assets.putBytes(txn, hash, bytes);

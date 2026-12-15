@@ -63,7 +63,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _started = false;
 
   /// 首屏已经从预读结果填过；设置项的订阅第一次回来之前不再摆骨架。
-  bool _prewarmed = false;
+  final bool _prewarmed = false;
 
   /// 本页正在显示的截止小时：点选之后先换它，库里的值读回来或者保存失败时清掉。
   int? _cutoffHour;

@@ -42,7 +42,9 @@ Future<void> deleteLocalStudyData({
   if (await vectorIndex.exists()) {
     try {
       await vectorIndex.delete(recursive: true);
-    } on FileSystemException {}
+    } on FileSystemException {
+      // 删除失败时不阻断其余目录清理。
+    }
   }
 
   // 一并清理历史 beta 版本可能残留的旧目录（memory_index、data_versions、restore_points）。
@@ -55,7 +57,9 @@ Future<void> deleteLocalStudyData({
     if (await legacyDir.exists()) {
       try {
         await legacyDir.delete(recursive: true);
-      } on FileSystemException {}
+      } on FileSystemException {
+        // 旧目录删除失败时不阻断其余目录清理。
+      }
     }
   }
   final parentMemoryIndex = Directory(
@@ -64,7 +68,9 @@ Future<void> deleteLocalStudyData({
   if (await parentMemoryIndex.exists()) {
     try {
       await parentMemoryIndex.delete(recursive: true);
-    } on FileSystemException {}
+    } on FileSystemException {
+      // 旧目录删除失败时不阻断其余目录清理。
+    }
   }
 
   await RestoreJournal(filesDir).clear();

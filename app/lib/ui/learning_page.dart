@@ -219,12 +219,40 @@ class _LearningPageState extends State<LearningPage>
     final open = view.openAttempt;
     // 独立重做只在存在未提交尝试时由它决定；提交之后尝试结束，页面自己复位。
     if (open != null) _independentRedo = open.redoOfAttemptId != null;
+    if (open != null && _lastHelpOutcome == null) {
+      for (final message in view.recentMessages.reversed) {
+        if (message.attemptId != open.id || message.helpKind == null) continue;
+        final payload = message.payload;
+        final notices = payload?.notices ?? const <Notice>[];
+        if (notices.contains(Notice.answerTruncated) ||
+            notices.contains(Notice.modelCallFailed) ||
+            notices.contains(Notice.generationInterrupted) ||
+            notices.contains(Notice.userStopped)) {
+          _lastHelpMode = switch (message.helpKind!) {
+            MessageHelpKind.hint => BuddyMode.hint,
+            MessageHelpKind.explain => BuddyMode.explain,
+            MessageHelpKind.check => BuddyMode.check,
+            MessageHelpKind.grade => BuddyMode.grade,
+            MessageHelpKind.unknown => BuddyMode.hint,
+          };
+          _lastHelpOutcome = AnswerOutcome(
+            text: message.content,
+            fromModel: payload?.fromModel ?? true,
+            stopped: payload?.stopped ?? false,
+            interrupted: payload?.interrupted ?? false,
+            modelFailed: payload?.modelFailed ?? false,
+            notices: notices,
+          );
+        }
+        break;
+      }
+    }
     _applyDraft(open);
     if (widget.startRedo && open != null) _autoRedoStarted = true;
     if (widget.startRedo &&
         !_autoRedoStarted &&
         open == null &&
-        view.attempts.any((attempt) => attempt.submitted)) {
+        view.hasSubmittedAttempt) {
       _autoRedoStarted = true;
       _autoRedoPending = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -801,12 +829,15 @@ class _LearningPageState extends State<LearningPage>
               : () => PlanActions.createItem(
                   context,
                   conversationId: view.question.conversationId,
+                  questionId: widget.questionId,
+                  materialId: view.question.materialId,
+                  pageNo: view.question.pageNo,
                   suggestedTitle:
                       '复习：${plainSummary(view.question.displayStem, max: 32)}',
                 ),
         ),
       ),
-      if (view.hideSpoilers) ...[
+      if (view.hideSpoilers && !_independentRedo && !_autoRedoPending) ...[
         (_) => Padding(
           padding: EdgeInsets.only(top: theme.space.md),
           child: forui.FCard(
@@ -1032,28 +1063,21 @@ class _LearningPageState extends State<LearningPage>
         forui.FButton(
           variant: forui.FButtonVariant.outline,
           size: forui.FButtonSizeVariant.sm,
-          mainAxisSize: MainAxisSize.max,
+          mainAxisSize: MainAxisSize.min,
           onPress: _busy ? null : () => _ask(mode, hintLevel: hintLevel),
           child: Text(label),
         );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          spacing: theme.space.xs,
+          runSpacing: theme.space.xs,
           children: [
-            Expanded(
-              child: button(
-                '提示 L$nextHint',
-                BuddyMode.hint,
-                hintLevel: nextHint,
-              ),
-            ),
-            SizedBox(width: theme.space.xs),
-            Expanded(child: button('讲解', BuddyMode.explain)),
-            SizedBox(width: theme.space.xs),
-            Expanded(child: button('检查', BuddyMode.check)),
-            SizedBox(width: theme.space.xs),
-            Expanded(child: button('批改', BuddyMode.grade)),
+            button('提示 L$nextHint', BuddyMode.hint, hintLevel: nextHint),
+            button('讲解', BuddyMode.explain),
+            button('检查', BuddyMode.check),
+            button('批改', BuddyMode.grade),
           ],
         ),
         ExpandReveal(

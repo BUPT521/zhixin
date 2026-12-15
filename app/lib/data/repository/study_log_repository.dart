@@ -13,7 +13,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 计时器结算，`manual` 由用户补录；专注计时运行期间不得再写活跃心跳，避免
 /// 同一段时间被算两次（ADR-0123 决定第 5 条）。
 class StudyLogRepository {
-  StudyLogRepository(this._db, {Clock clock = systemClock}) : _clock = clock;
+  StudyLogRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
   final Clock _clock;

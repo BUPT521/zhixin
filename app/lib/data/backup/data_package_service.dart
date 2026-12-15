@@ -83,8 +83,9 @@ class DataPackageService {
         }
         final snapshot = sqlite.sqlite3.open(copy);
         try {
-          if (snapshot.userVersion != schema)
+          if (snapshot.userVersion != schema) {
             throw const BackupException('数据库版本不匹配');
+          }
           snapshot.execute('PRAGMA secure_delete = ON');
           snapshot.execute('DELETE FROM sync_outbox');
           snapshot.execute('DELETE FROM action_receipt');
@@ -100,18 +101,21 @@ class DataPackageService {
         final read = openReadOnlyDatabase(copy);
         try {
           for (final hash in await AssetStore.currentHashes(read)) {
-            if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash))
+            if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
               throw const BackupException('附件哈希格式不正确');
+            }
             final name = assetZipPath(hash, sharded: true);
             final file = File(
               p.join(root, assetsEntryDir, assetRelativePath(hash)),
             );
             if (!await file.exists() ||
-                await file.length() > limits.maxAttachmentBytes)
+                await file.length() > limits.maxAttachmentBytes) {
               throw const BackupException('附件缺失或超过大小限制');
+            }
             final data = await file.readAsBytes();
-            if (sha256.convert(data).toString() != hash)
+            if (sha256.convert(data).toString() != hash) {
               throw const BackupException('附件校验失败');
+            }
             archive.addFile(ArchiveFile.bytes(name, data));
             digests[name] = hash;
           }
@@ -191,8 +195,9 @@ class DataPackageService {
       try {
         final hashes = await AssetStore.currentHashes(checked);
         if (hashes.length != assets.length ||
-            !hashes.containsAll(manifest.assets.values))
+            !hashes.containsAll(manifest.assets.values)) {
           throw const BackupException('附件清单与数据库引用不一致');
+        }
       } finally {
         await checked.close();
       }
@@ -491,21 +496,25 @@ class DataPackageService {
     for (final file in archive.files) {
       if (file.isDirectory ||
           file.name == manifestEntryName ||
-          file.name == dbEntryName)
+          file.name == dbEntryName) {
         continue;
+      }
       final hash = manifest.assets[file.name];
       if (hash == null ||
           !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
           assetZipPath(hash, sharded: true) != file.name ||
-          result.containsKey(file.name))
+          result.containsKey(file.name)) {
         throw const BackupException('附件路径或清单不合法');
+      }
       final bytes = file.readBytes();
-      if (bytes == null || sha256.convert(bytes).toString() != hash)
+      if (bytes == null || sha256.convert(bytes).toString() != hash) {
         throw const BackupException('附件校验失败');
+      }
       result[file.name] = bytes;
     }
-    if (result.length != manifest.assetCount)
+    if (result.length != manifest.assetCount) {
       throw const BackupException('备份缺少附件');
+    }
     return result;
   }
 
