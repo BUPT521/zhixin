@@ -51,10 +51,10 @@ LIMIT 1;
 -- 这次讨论还没提交的草稿存在时不再新建，避免连点建立两份。
 insertOpenAttempt:
 INSERT INTO attempt
-  (id, conversation_id, session_id, redo_of_attempt_id, delayed, created_at,
-   updated_at)
-SELECT :id, :conversationId, :sessionId, :redoOfAttemptId, :delayed, :createdAt,
-  :updatedAt
+  (id, conversation_id, question_message_id, session_id, redo_of_attempt_id,
+   delayed, created_at, updated_at)
+SELECT :id, :conversationId, :questionMessageId, :sessionId, :redoOfAttemptId,
+  :delayed, :createdAt, :updatedAt
 WHERE NOT EXISTS (
   SELECT 1 FROM attempt
   WHERE conversation_id = :conversationId AND submitted_at IS NULL
@@ -81,10 +81,22 @@ UPDATE attempt SET user_answer = :answer,
   updated_at = :stamp
 WHERE id = :attemptId AND submitted_at IS NULL;
 
-setAttemptHelp:
-UPDATE attempt SET help_json = :helpJson,
+setAttemptQuestion:
+UPDATE attempt SET question_message_id = :messageId,
   updated_at = :stamp
 WHERE id = :attemptId;
+
+setAttemptModelAssessment:
+UPDATE attempt SET model_result = :result,
+  model_basis = :basis,
+  model_at = :stamp,
+  updated_at = :stamp
+WHERE id = :attemptId;
+
+setAttemptUserBasis:
+UPDATE attempt SET user_basis = :basis,
+  updated_at = :stamp
+WHERE id = :attemptId AND submitted_at IS NULL;
 
 submitOpenAttempt:
 UPDATE attempt SET user_answer = :answer,
@@ -122,11 +134,11 @@ SELECT
   a.solution AS attempt_solution,
   a.is_correct AS attempt_is_correct,
   a.independent AS attempt_independent,
-  a.help_json AS attempt_help_json,
   a.feedback AS attempt_feedback,
   a.delayed AS attempt_delayed,
   a.submitted_at AS attempt_submitted_at,
   a.created_at AS attempt_created_at,
+  a.question_message_id AS attempt_question_message_id,
   c.id AS question_id,
   c.source_ref AS question_source_ref,
   c.context_text AS question_context_text,
@@ -139,13 +151,13 @@ SELECT
     AS source_file_name,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' AND m.id = (
-      COALESCE(c.question_message_id, (SELECT m2.id FROM message m2
+      COALESCE(a.question_message_id, (SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1))
     ) LIMIT 1) AS question_stem,
   (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' AND m.id = (
-      COALESCE(c.question_message_id, (SELECT m2.id FROM message m2
+      COALESCE(a.question_message_id, (SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1))
     ) LIMIT 1) AS question_image_hashes_json
@@ -239,7 +251,7 @@ SELECT a.*,
   c.goal_id AS thread_goal_id,
   COALESCE((SELECT m.content FROM message m
     WHERE m.conversation_id = c.id AND m.role = 'user'
-      AND m.id = COALESCE(c.question_message_id, (
+      AND m.id = COALESCE(a.question_message_id, (
         SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1
@@ -250,7 +262,7 @@ WHERE a.submitted_at IS NOT NULL
   AND (:conversationId IS NULL OR c.id = :conversationId)
   AND (:stem IS NULL OR (SELECT m.content FROM message m
     WHERE m.conversation_id = c.id AND m.role = 'user'
-      AND m.id = COALESCE(c.question_message_id, (
+      AND m.id = COALESCE(a.question_message_id, (
         SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1

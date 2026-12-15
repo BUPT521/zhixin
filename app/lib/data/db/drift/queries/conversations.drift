@@ -17,6 +17,9 @@ WHERE c.id = :conversationId
 LIMIT 1;
 
 -- 一条记录对应的题目视图：题干与图片取开始作答时确定的用户消息。
+--
+-- 题目挂在尝试上：取最近一次尝试的原题，没有尝试时回落到第一条用户消息。
+-- 同一条记录里的多次作答可以是不同的题目。
 conversationQuestion:
 SELECT c.id, c.source_ref, c.context_text, c.page_no,
   c.created_at, c.updated_at,
@@ -25,13 +28,21 @@ SELECT c.id, c.source_ref, c.context_text, c.page_no,
     AS source_file_name,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' AND m.id = (
-      COALESCE(c.question_message_id, (SELECT m2.id FROM message m2
+      COALESCE(
+        (SELECT a.question_message_id FROM attempt a
+          WHERE a.conversation_id = c.id
+          ORDER BY a.id DESC LIMIT 1),
+        (SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1))
     ) LIMIT 1) AS stem,
   (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' AND m.id = (
-      COALESCE(c.question_message_id, (SELECT m2.id FROM message m2
+      COALESCE(
+        (SELECT a.question_message_id FROM attempt a
+          WHERE a.conversation_id = c.id
+          ORDER BY a.id DESC LIMIT 1),
+        (SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1))
     ) LIMIT 1) AS image_hashes_json
@@ -52,13 +63,21 @@ SELECT c.id, c.source_ref, c.context_text, c.page_no,
     AS source_file_name,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' AND m.id = (
-      COALESCE(c.question_message_id, (SELECT m2.id FROM message m2
+      COALESCE(
+        (SELECT a2.question_message_id FROM attempt a2
+          WHERE a2.conversation_id = c.id
+          ORDER BY a2.id DESC LIMIT 1),
+        (SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1))
     ) LIMIT 1) AS stem,
   (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' AND m.id = (
-      COALESCE(c.question_message_id, (SELECT m2.id FROM message m2
+      COALESCE(
+        (SELECT a2.question_message_id FROM attempt a2
+          WHERE a2.conversation_id = c.id
+          ORDER BY a2.id DESC LIMIT 1),
+        (SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1))
     ) LIMIT 1) AS image_hashes_json,
@@ -68,7 +87,6 @@ SELECT c.id, c.source_ref, c.context_text, c.page_no,
   a.solution AS last_attempt_solution,
   a.is_correct AS last_attempt_is_correct,
   a.independent AS last_attempt_independent,
-  a.help_json AS last_attempt_help_json,
   a.feedback AS last_attempt_feedback,
   a.delayed AS last_attempt_delayed,
   a.submitted_at AS last_attempt_submitted_at,
@@ -107,6 +125,10 @@ SELECT c.*,
     ORDER BY m.id DESC LIMIT 1) AS preview,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
+  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
+    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_message,
+  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
+    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_images,
   (SELECT a.user_answer FROM attempt a WHERE a.conversation_id = c.id
     AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer,
   (SELECT a.updated_at FROM attempt a WHERE a.conversation_id = c.id
@@ -177,6 +199,10 @@ SELECT c.*,
     ORDER BY m.id DESC LIMIT 1) AS preview,
   (SELECT m.content FROM message m WHERE m.conversation_id = c.id
     AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
+  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
+    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_message,
+  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
+    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_images,
   (SELECT a.user_answer FROM attempt a WHERE a.conversation_id = c.id
     AND a.submitted_at IS NULL ORDER BY a.id DESC LIMIT 1) AS draft_answer,
   (SELECT a.updated_at FROM attempt a WHERE a.conversation_id = c.id
@@ -198,8 +224,8 @@ ORDER BY max(c.updated_at,
 LIMIT COALESCE(:limit, -1);
 
 insertConversationRecord:
-INSERT INTO conversation (id, title, goal_id, material_id, page_no, source_ref, context_text, entry_kind, created_at, updated_at)
-VALUES (:id, :title, :goalId, :materialId, :pageNo, :sourceRef, :contextText, :entryKind, :stamp, :stamp);
+INSERT INTO conversation (id, goal_id, material_id, page_no, source_ref, context_text, created_at, updated_at)
+VALUES (:id, :goalId, :materialId, :pageNo, :sourceRef, :contextText, :stamp, :stamp);
 
 recordLastMessageTime:
 UPDATE conversation SET updated_at = :stamp
@@ -214,10 +240,6 @@ setConversationMaterial:
 UPDATE conversation SET material_id = :materialId,
   page_no = :pageNo,
   updated_at = :stamp
-WHERE id = :conversationId;
-
-setQuestionMessage:
-UPDATE conversation SET question_message_id = :messageId
 WHERE id = :conversationId;
 
 endConversation:
@@ -245,7 +267,11 @@ WHERE id = :conversationId;
 -- `ELSE` 与写 `ELSE NULL` 等价。
 evidenceQuestionsCurrent:
 SELECT c.id,
-  COALESCE(c.question_message_id, (
+  COALESCE((
+    SELECT a.question_message_id FROM attempt a
+    WHERE a.conversation_id = c.id
+    ORDER BY a.id DESC LIMIT 1
+  ), (
     SELECT m.id FROM message m
     WHERE m.conversation_id = c.id AND m.role = 'user'
     ORDER BY m.id LIMIT 1
@@ -257,10 +283,14 @@ SELECT c.id,
       || '》第 ' || c.page_no || ' 页'
     ELSE NULL END
   )) AS source_ref,
-  c.title, c.context_text, c.page_no, c.created_at, c.updated_at,
+  c.context_text, c.page_no, c.created_at, c.updated_at,
   (SELECT m.content FROM message m
     WHERE m.conversation_id = c.id AND m.role = 'user'
-      AND m.id = COALESCE(c.question_message_id, (
+      AND m.id = COALESCE((
+        SELECT a.question_message_id FROM attempt a
+        WHERE a.conversation_id = c.id
+        ORDER BY a.id DESC LIMIT 1
+      ), (
         SELECT m2.id FROM message m2
         WHERE m2.conversation_id = c.id AND m2.role = 'user'
         ORDER BY m2.id LIMIT 1

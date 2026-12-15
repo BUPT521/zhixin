@@ -36,7 +36,6 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
 /// 表名、列名、参数与结果列的可空性在生成阶段检查（ADR-0011）。
 @DriftDatabase(
   include: {
-    'queries/assessments.drift',
     'queries/attempts.drift',
     'queries/conversations.drift',
     'queries/goals.drift',
@@ -64,7 +63,6 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
     PlanItems,
     StudySessions,
     Attempts,
-    Assessments,
     Memories,
     MemoryUsages,
     LocalMemoryUses,

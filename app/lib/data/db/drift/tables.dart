@@ -40,7 +40,6 @@ const Set<String> nonVersionedPersistentTableNames = {'app_meta'};
 /// 学习目标与系统学习计划的状态取值。
 const List<String> learningGoalStatuses = ['active', 'paused', 'done'];
 const List<String> materialKinds = ['text', 'slides', 'book', 'other'];
-const List<String> entryKinds = ['text', 'photo', 'text_photo'];
 const List<String> messageRoles = ['user', 'assistant', 'system'];
 const List<String> studyPlanStatuses = ['active', 'paused', 'done'];
 const List<String> planItemStatuses = ['todo', 'doing', 'done', 'deferred'];
@@ -48,7 +47,6 @@ const List<String> planItemStatuses = ['todo', 'doing', 'done', 'deferred'];
 /// 事项的来源取值。
 const List<String> sourceValues = ['user', 'ai'];
 const List<String> sessionOutcomes = ['done', 'partial', 'not_done'];
-const List<String> assessmentKinds = ['model', 'user'];
 const List<String> memoryKinds = ['episodic', 'semantic', 'procedural'];
 const List<String> memorySourceKinds = [
   'user',
@@ -105,13 +103,11 @@ const List<String> revisionConflictReasons = [
 const Map<String, List<String>> checkValueSets = {
   'learning_goal.status': learningGoalStatuses,
   'material.kind': materialKinds,
-  'conversation.entry_kind': entryKinds,
   'message.role': messageRoles,
   'study_plan.status': studyPlanStatuses,
   'plan_item.status': planItemStatuses,
   'plan_item.source': sourceValues,
   'study_session.outcome': sessionOutcomes,
-  'assessment.kind': assessmentKinds,
   'memory.kind': memoryKinds,
   'memory.source_kind': memorySourceKinds,
   'memory.status': memoryStatuses,
@@ -288,7 +284,6 @@ class Conversations extends Table {
   @override
   String get tableName => 'conversation';
   TextColumn get id => text()();
-  TextColumn get title => text().nullable()();
   TextColumn get goalId => text().nullable().references(
     LearningGoals,
     #id,
@@ -302,10 +297,6 @@ class Conversations extends Table {
   IntColumn get pageNo => integer().nullable()();
   TextColumn get sourceRef => text().nullable()();
   TextColumn get contextText => text().nullable()();
-  TextColumn get questionMessageId => text().nullable()();
-  TextColumn get entryKind => text()
-      .withDefault(const Constant('text'))
-      .check(entryKind.isIn(entryKinds))();
   TextColumn get endedAt => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
@@ -318,6 +309,7 @@ class Conversations extends Table {
   name: 'idx_message_conversation',
   columns: {#conversationId, #createdAt},
 )
+@TableIndex(name: 'idx_message_attempt', columns: {#attemptId})
 @DataClassName('MessageRow')
 class Messages extends Table {
   @override
@@ -327,6 +319,13 @@ class Messages extends Table {
       text().references(Conversations, #id, onDelete: KeyAction.cascade)();
   TextColumn get role => text().check(role.isIn(messageRoles))();
   TextColumn get content => text()();
+
+  /// 这条回答属于哪次作答的帮助；为空表示讨论回答。
+  TextColumn get attemptId => text().nullable().references(
+    Attempts,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
 
   /// 图片的附件哈希数组；列名写的是哈希，不是路径（审查 S17）。
   TextColumn get imageHashesJson => text().nullable()();
@@ -484,6 +483,8 @@ class Attempts extends Table {
   TextColumn get id => text()();
   TextColumn get conversationId =>
       text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  /// 这次作答的原题消息；题目由消息派生，不再挂在记录上。
+  TextColumn get questionMessageId => text().nullable()();
   TextColumn get sessionId => text().nullable().references(
     StudySessions,
     #id,
@@ -499,27 +500,18 @@ class Attempts extends Table {
   BoolColumn get isCorrect => boolean().nullable()();
   BoolColumn get independent => boolean().nullable()();
   BoolColumn get delayed => boolean().withDefault(const Constant(false))();
-  TextColumn get helpJson => text().nullable()();
+  /// 提取自哪条用户消息；手工开始的作答为空。
+  TextColumn get sourceMessageId => text().nullable()();
   TextColumn get feedback => text().nullable()();
+
+  /// 模型判断的结论、依据与时间；重新判断覆盖当前一条，历史由提交保存。
+  TextColumn get modelResult => text().nullable()();
+  TextColumn get modelBasis => text().nullable()();
+  TextColumn get modelAt => text().nullable()();
+
+  /// 用户提供的核对依据。
+  TextColumn get userBasis => text().nullable()();
   TextColumn get submittedAt => text().nullable()();
-  TextColumn get createdAt => text()();
-  TextColumn get updatedAt => text()();
-
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-@TableIndex(name: 'idx_assessment_attempt', columns: {#attemptId, #kind})
-@DataClassName('AssessmentRow')
-class Assessments extends Table {
-  @override
-  String get tableName => 'assessment';
-  TextColumn get id => text()();
-  TextColumn get attemptId =>
-      text().references(Attempts, #id, onDelete: KeyAction.cascade)();
-  TextColumn get kind => text().check(kind.isIn(assessmentKinds))();
-  TextColumn get result => text()();
-  TextColumn get basis => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
 
