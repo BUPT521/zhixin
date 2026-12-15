@@ -49,7 +49,7 @@ const Duration preloadDelay = Duration(milliseconds: 600);
 /// 切到某一栏之后等这么久再预读它的二级界面：先让切栏动画走完，再读下一层。
 const Duration secondaryPrefetchDelay = Duration(milliseconds: 320);
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 当前栏与跳转请求都走 notifier：切栏只换常驻栈的下标，各栏的构造参数
   /// 不变，切栏那一帧因此不必把各栏一起重建。
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
@@ -115,6 +115,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _index.addListener(_onIndexChanged);
     _shareChannel.pending.addListener(_onPendingShareChanged);
     _shareChannel.dragActive.addListener(_onDragActiveChanged);
@@ -187,6 +188,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _index.removeListener(_onIndexChanged);
     _shareChannel.pending.removeListener(_onPendingShareChanged);
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
@@ -198,6 +200,15 @@ class _HomeShellState extends State<HomeShell> {
     // 这些 notifier 由各栏共享，页面卸载时还会移除自己的监听，所以不在这里
     // 销毁：跟着 HomeShell 一起被回收即可。
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
+    // 上方，看起来就像没有收到分享；返回首页时又会被发现。
+    if (_shareChannel.pending.value == null) return;
+    _onPendingShareChanged();
   }
 
   void _onDragActiveChanged() {
@@ -299,6 +310,10 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _consumePendingShare() async {
     if (!mounted || _handlingShare) return;
+    // 从其他应用分享过来时，通道消息通常先于 onResume 到达。此时先把内容留在
+    // pending 里，回到前台再弹面板，面板才会盖在当前页上。
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
     final payload = _shareChannel.takePending();
     if (payload == null) return;
     final fingerprint = payload.contentFingerprint;

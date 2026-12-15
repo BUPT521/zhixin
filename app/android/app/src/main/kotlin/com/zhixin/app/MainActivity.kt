@@ -102,9 +102,11 @@ class MainActivity : FlutterFragmentActivity() {
         pruneStaleShareCache()
         attachDragListenerIfNeeded()
         val restoredHandled = savedInstanceState?.getBoolean(STATE_SHARE_HANDLED, false) ?: false
+        // 学习动作按一次性的 pending 消费，与分享是否已经处理过无关；恢复出来的
+        // 旧动作由 StudySurface 按“来自历史记录”标记挡掉。
+        studySurface.accept(intent, fromNewIntent = false)
+        if (intent?.action?.startsWith(StudyWidget.PREFIX) == true) currentIntentHandled = true
         if (!restoredHandled) {
-            studySurface.accept(intent)
-            if (intent?.action?.startsWith(StudyWidget.PREFIX) == true) currentIntentHandled = true
             handleShareIntent(intent, fromNewIntent = false)
         } else {
             currentIntentHandled = true
@@ -159,7 +161,10 @@ class MainActivity : FlutterFragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         currentIntentHandled = false
-        studySurface.accept(intent)
+        // 从桌面卡片启动时，系统可能先把已有任务按 MAIN/LAUNCHER 恢复，再把
+        // 卡片的 study 动作作为新意图送达。新意图即使带“来自历史记录”标记，
+        // 也是用户刚刚按下的动作；onCreate 时则不能重放旧动作。
+        studySurface.accept(intent, fromNewIntent = true)
         if (intent.action?.startsWith(StudyWidget.PREFIX) == true) currentIntentHandled = true
         handleShareIntent(intent, fromNewIntent = true)
     }

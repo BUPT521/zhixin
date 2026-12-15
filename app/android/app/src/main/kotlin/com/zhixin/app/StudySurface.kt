@@ -120,10 +120,10 @@ class StudySurface(private val activity: MainActivity) {
         }
     }
 
-    fun accept(intent: Intent?) {
+    fun accept(intent: Intent?, fromNewIntent: Boolean) {
         val action = intent?.action ?: return
         if (!action.startsWith(StudyWidget.PREFIX) ||
-            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            (!fromNewIntent && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
         ) return
         val key = action.removePrefix(StudyWidget.PREFIX)
         if (key !in setOf("resume", "new", "recent", "next", "camera") &&

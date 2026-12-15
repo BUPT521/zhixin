@@ -15,9 +15,11 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/now_page.dart';
+import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import '../support/app_settle.dart';
 import '../support/docx_fixture.dart';
@@ -249,6 +251,78 @@ void main() {
           (_) {},
         );
   }
+
+  Future<void> setLifecycle(
+    WidgetTester tester,
+    List<AppLifecycleState> states,
+  ) async {
+    for (final state in states) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+  }
+
+  testWidgets('在材料详情页收到分享时，回到前台再把面板盖在当前页上', (tester) async {
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+    await tester.runAsync(() async {
+      final id = await scope!.library.material.create(title: '概率论讲义');
+      await scope!.library.material.addPage(
+        materialId: id,
+        pageNo: 1,
+        content: '已经校对过的原文',
+      );
+    });
+
+    await tester.tap(find.text('记录').last);
+    await settle(tester);
+    await tester.tap(
+      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
+    );
+    await settle(tester);
+    await waitFor(tester, find.text('概率论讲义'));
+    await tester.tap(find.text('概率论讲义'));
+    await waitFor(tester, find.byType(MaterialDetailPage));
+
+    // 从其他应用分享过来时，通道消息先于回到前台到达。此时不建面板，避免它
+    // 落在详情页下面；回到前台之后再建，面板才会盖住当前页。
+    await setLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'detail-share-1',
+        'text': '详情页里收到的分享正文',
+      }),
+    );
+    await tester.pump();
+    expect(find.text('分享到知新'), findsNothing, reason: '后台不创建面板');
+    final detailWhilePaused = tester.element(
+      find.byType(MaterialDetailPage, skipOffstage: false),
+    );
+    expect(
+      ModalRoute.of(detailWhilePaused)?.isCurrent,
+      isTrue,
+      reason: '后台不推入面板路由，详情页仍是当前页',
+    );
+
+    await setLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('详情页里收到的分享正文'), findsWidgets);
+    expect(find.text('分享到知新').hitTestable(), findsOneWidget);
+    final detail = tester.element(
+      find.byType(MaterialDetailPage, skipOffstage: false),
+    );
+    expect(ModalRoute.of(detail)?.isCurrent, isFalse, reason: '面板应当位于详情页之上');
+  });
 
   testWidgets('纯文本分享带入新讨论时只预填编辑框，不自动发送', (tester) async {
     initialShare = {'text': '带入讨论但不自动发出的题干'};
