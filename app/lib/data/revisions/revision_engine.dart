@@ -26,6 +26,7 @@ import 'asset_store.dart';
 import 'revision_digest.dart';
 import '../../domain/models/revision_models.dart';
 import 'revision_shadow.dart';
+import 'semantic_change.dart';
 
 part 'revision_capture.dart';
 part 'revision_log.dart';

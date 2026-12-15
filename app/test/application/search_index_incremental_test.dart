@@ -15,7 +15,6 @@ import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/data/revisions/revision_cursor.dart';
 import 'package:zhixin/data/revisions/revision_engine.dart';
 import 'package:zhixin/data/revisions/semantic_change.dart';
-import 'package:zhixin/domain/models/revision_models.dart';
 
 import '../support/memory_vector_index.dart';
 import '../support/direct_vector_store.dart';
@@ -203,30 +202,9 @@ class _Rig {
   }
 }
 
-/// 读取某个提交之后的来源行变化；与 `app_scope` 的装配相同。
-Future<SemanticChangeWindow> _changesAfter(TestRig rig, int after) async {
-  if (await rig.engine.commitById(rig.raw, after) == null) {
-    return SemanticChangeWindow.unavailable;
-  }
-  final changes = await rig.engine.changesAfter(
-    rig.raw,
-    after,
-    tables: _sourceTables,
-  );
-  return SemanticChangeWindow(
-    changes: [
-      for (final change in changes)
-        SemanticRowChange(
-          table: change.table,
-          rowKey: change.rowKey,
-          removed: change.isDelete,
-          removedRow: change.isDelete && change.before != null
-              ? sqliteRow(change.before!)
-              : null,
-        ),
-    ],
-  );
-}
+/// 读取某个提交之后的来源行变化；与 `app_composition` 的装配相同。
+Future<SemanticChangeWindow> _changesAfter(TestRig rig, int after) =>
+    rig.engine.semanticChangesAfter(rig.raw, after, tables: _sourceTables);
 
 Future<_Rig> _buildRig({
   EmbeddingClient Function(EmbeddingModelSpec spec)? clientFor,
@@ -751,5 +729,56 @@ void main() {
     expect(pruned.removedCommits, greaterThan(0));
     // 位置行本身保留：它是下一次增量刷新的起点，不被裁剪清掉。
     expect(await _searchPosition(r.rig), indexedAt);
+  });
+
+  test('起点恰好是被裁剪保留下来的命名提交时，发现区间不完整并退回全量扫描', () async {
+    final clock = MutableTestClock(DateTime(2026, 1, 1, 9));
+    final r = await _buildRig(engine: RevisionEngine(clock: clock.call));
+    addTearDown(r.close);
+    await r.service.refresh();
+    final indexedAt = await _searchPosition(r.rig);
+    expect(indexedAt, greaterThan(0));
+    expect(r.repository.fullScans, 1);
+
+    await r.rig.revisions.name(indexedAt, label: '索引起点');
+
+    // 之后新增两次提交，再按 0 天、1 字节裁剪：命名提交 indexedAt 与最新提交
+    // 都会保留，但中间那次提交会被删掉。
+    clock.advance(const Duration(days: 30));
+    await r.materials.addPage(
+      materialId: r.corpus.materialA,
+      pageNo: 3,
+      content: _addedPage,
+    );
+    await r.materials.addPage(
+      materialId: r.corpus.materialB,
+      pageNo: 2,
+      content: _addedQuestion,
+    );
+    final head = await r.rig.engine.headId(r.rig.raw);
+
+    final pruned = await r.rig.engine.prune(
+      r.rig.raw,
+      retentionDays: 0,
+      maxBytes: 1,
+    );
+    expect(pruned.removedCommits, greaterThan(0));
+    expect(await r.rig.engine.commitById(r.rig.raw, indexedAt), isNotNull);
+
+    final refresh = await r.service.refresh();
+    expect(r.repository.fullScans, 2, reason: '命名起点之后的提交已经被裁剪，不能只看起点行还在就走增量');
+    expect(refresh.textWritten, 2);
+    expect(refresh.embedded, 2);
+    expect(
+      r.textIndex.indexedSources([
+        _pageKey(r.corpus.materialA, 3),
+        _pageKey(r.corpus.materialB, 2),
+      ]).keys,
+      unorderedEquals([
+        _pageKey(r.corpus.materialA, 3),
+        _pageKey(r.corpus.materialB, 2),
+      ]),
+    );
+    expect(await _searchPosition(r.rig), head);
   });
 }

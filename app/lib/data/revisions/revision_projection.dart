@@ -395,58 +395,9 @@ mixin RevisionProjectionMixin {
       throw const _FoldUnavailable('起点之前的提交已被裁掉');
     }
 
-    final commits = await selectRows(
-      executor,
-      'revision_commit',
-      columns: [
-        'id',
-        'parent_id',
-        'kind',
-        'action',
-        'origin_device',
-        'restored_commit_id',
-        'byte_length',
-      ],
-      where: 'id > ? AND id <= ?',
-      whereArgs: [from, to],
-      orderBy: 'id',
-    );
-    final detailRows = await executor.rawQuery(
-      'SELECT commit_id, COUNT(*) AS count FROM revision_change '
-      'WHERE commit_id > ? AND commit_id <= ? GROUP BY commit_id',
-      [from, to],
-    );
-    final detailCounts = {
-      for (final row in detailRows)
-        row['commit_id']! as int: row['count']! as int,
-    };
-    var expectedParent = from;
-    for (final row in commits) {
-      final id = row['id']! as int;
-      if (row['parent_id'] != expectedParent) {
-        throw _FoldUnavailable('提交 $id 之前有历史被裁掉');
-      }
-      if (RevisionKind.fromValue(row['kind']! as String) ==
-          RevisionKind.baseline) {
-        throw _FoldUnavailable('提交 $id 是一次历史清理留下的基线');
-      }
-      // 重新对齐提交的明细只在“恢复前 → 恢复后”的方向上成立，不能与相邻提交的
-      // 明细合并；范围包含它时退回两次重建，按检查点各自得到真实状态（ADR-0097）。
-      if (row['action'] == restoreRealignAction &&
-          row['origin_device'] == null &&
-          row['restored_commit_id'] == null) {
-        throw _FoldUnavailable('提交 $id 是整库恢复之后的重新对齐提交');
-      }
-      // 提交行记下了这条提交变更明细的字节数：没有明细时它是 0，正常提交的每条
-      // 变更至少写入主键，因此非 0 而没有明细说明历史不完整。零明细的提交是
-      // 合法的一种：远端应用撞上本机占着的唯一键时整条提交都没有写入，冲突挂在
-      // 提交行上（审查 S18）；导入与恢复的净变化为空时也这样落库。这类提交不
-      // 改变任何业务行，合并时跳过，不因此退回两次整库重建（审查 A10）。
-      if ((detailCounts[id] ?? 0) == 0 &&
-          (row['byte_length'] as int? ?? 0) > 0) {
-        throw _FoldUnavailable('提交 $id 的变更明细不完整');
-      }
-      expectedParent = id;
+    final chainProblem = await self.commitChainProblem(executor, from, to);
+    if (chainProblem != null) {
+      throw _FoldUnavailable(chainProblem);
     }
 
     final rows = await selectRows(

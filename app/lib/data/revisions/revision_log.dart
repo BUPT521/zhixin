@@ -296,6 +296,109 @@ mixin RevisionLogMixin {
     return rows.map(RevisionChange.fromRow).toList(growable: false);
   }
 
+  /// 检查 `(from, to]` 之间的提交链与变更明细是否完整连续；不可用时返回原因。
+  ///
+  /// 比较净变化与语义索引增量刷新共用这条检查：只要中间有提交被裁剪（即使起
+  /// 点是受命名版本保护而留在库里的提交）、存在历史清理或重新对齐基线，或非
+  /// 空提交缺少变更明细，就返回说明，调用方据此退回重建或全量扫描。
+  Future<String?> commitChainProblem(
+    RawExecutor executor,
+    int from,
+    int to,
+  ) async {
+    final commits = await selectRows(
+      executor,
+      'revision_commit',
+      columns: [
+        'id',
+        'parent_id',
+        'kind',
+        'action',
+        'origin_device',
+        'restored_commit_id',
+        'byte_length',
+      ],
+      where: 'id > ? AND id <= ?',
+      whereArgs: [from, to],
+      orderBy: 'id',
+    );
+    final detailRows = await executor.rawQuery(
+      'SELECT commit_id, COUNT(*) AS count FROM revision_change '
+      'WHERE commit_id > ? AND commit_id <= ? GROUP BY commit_id',
+      [from, to],
+    );
+    final detailCounts = {
+      for (final row in detailRows)
+        row['commit_id']! as int: row['count']! as int,
+    };
+    var expectedParent = from;
+    for (final row in commits) {
+      final id = row['id']! as int;
+      if (row['parent_id'] != expectedParent) {
+        return '提交 $id 之前有历史被裁掉';
+      }
+      if (RevisionKind.fromValue(row['kind']! as String) ==
+          RevisionKind.baseline) {
+        return '提交 $id 是一次历史清理留下的基线';
+      }
+      // 重新对齐提交的明细只在“恢复前 → 恢复后”的方向上成立，不能与相邻提交的
+      // 明细合并；范围包含它时退回重建或全量扫描（ADR-0097）。
+      if (row['action'] == restoreRealignAction &&
+          row['origin_device'] == null &&
+          row['restored_commit_id'] == null) {
+        return '提交 $id 是整库恢复之后的重新对齐提交';
+      }
+      // 提交行记下了这条提交变更明细的字节数：没有明细时它是 0，正常提交的每条
+      // 变更至少写入主键，因此非 0 而没有明细说明历史不完整。零明细的提交是
+      // 合法的一种：远端应用撞上本机占着的唯一键时整条提交都没有写入，冲突挂在
+      // 提交行上（审查 S18）；导入与恢复的净变化为空时也这样落库。这类提交不
+      // 改变任何业务行，合并时跳过（审查 A10）。
+      if ((detailCounts[id] ?? 0) == 0 &&
+          (row['byte_length'] as int? ?? 0) > 0) {
+        return '提交 $id 的变更明细不完整';
+      }
+      expectedParent = id;
+    }
+    if (expectedParent != to) {
+      return '目标提交 $to 不在连续历史内';
+    }
+    return null;
+  }
+
+  /// 读出 [after] 之后面向语义索引的来源行变化，并校验 `(after, HEAD]` 连续完整。
+  ///
+  /// 起点已被裁剪、或者起点恰好是被裁剪保留的命名提交而中间已有历史删掉时返回
+  /// [SemanticChangeWindow.unavailable]，让索引退回全量扫描。
+  Future<SemanticChangeWindow> semanticChangesAfter(
+    RawExecutor executor,
+    int after, {
+    Set<String>? tables,
+  }) async {
+    final head = await self.headId(executor);
+    if (after > head) return SemanticChangeWindow.unavailable;
+    if (after == head) return const SemanticChangeWindow();
+    if (await self.commitById(executor, after) == null) {
+      return SemanticChangeWindow.unavailable;
+    }
+    if (await commitChainProblem(executor, after, head) != null) {
+      return SemanticChangeWindow.unavailable;
+    }
+    final changes = await changesAfter(executor, after, tables: tables);
+    return SemanticChangeWindow(
+      changes: [
+        for (final change in changes)
+          SemanticRowChange(
+            table: change.table,
+            rowKey: change.rowKey,
+            removed: change.isDelete,
+            removedRow: change.isDelete && change.before != null
+                ? sqliteRow(change.before!)
+                : null,
+          ),
+      ],
+    );
+  }
+
   /// 某一行在提交历史里的修改，按提交编号倒序；只取当前代次。
   ///
   /// 材料详情用它列出每一页的更正记录。撤销提交本身不进入列表，已经撤销的

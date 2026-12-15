@@ -71,7 +71,6 @@ import 'domain/models/material.dart' show MaterialPageDraft;
 import 'data/revisions/asset_store.dart';
 import 'data/revisions/revision_cursor.dart';
 import 'data/revisions/revision_engine.dart';
-import 'domain/models/revision_models.dart';
 import 'data/revisions/revision_package.dart';
 import 'data/revisions/revision_service.dart';
 import 'data/revisions/semantic_change.dart';
@@ -346,29 +345,15 @@ class AppComposition {
   /// 起点提交已经被历史裁剪时返回 `usable: false`，索引退回全量扫描；删除行
   /// 把 `before` 还原成 SQLite 值交给索引，材料页因此能按材料编号与页码还原
   /// 来源键（ADR-0030 决定第 5 条）。
-  Future<SemanticChangeWindow> _semanticChangesAfter(int after) async {
+  Future<SemanticChangeWindow> _semanticChangesAfter(int after) {
     final connection = _connection;
-    if (connection == null) return SemanticChangeWindow.unavailable;
-    if (await _engine.commitById(connection, after) == null) {
-      return SemanticChangeWindow.unavailable;
+    if (connection == null) {
+      return Future.value(SemanticChangeWindow.unavailable);
     }
-    final changes = await _engine.changesAfter(
+    return _engine.semanticChangesAfter(
       connection,
       after,
       tables: searchIndexSourceTables,
-    );
-    return SemanticChangeWindow(
-      changes: [
-        for (final change in changes)
-          SemanticRowChange(
-            table: change.table,
-            rowKey: change.rowKey,
-            removed: change.isDelete,
-            removedRow: change.isDelete && change.before != null
-                ? sqliteRow(change.before!)
-                : null,
-          ),
-      ],
     );
   }
 
