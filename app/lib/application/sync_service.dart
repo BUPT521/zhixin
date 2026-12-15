@@ -1186,20 +1186,29 @@ class SyncService {
       for (var attempt = 0; ; attempt++) {
         _ensureIdentity();
         try {
+          final previousBase = baseSeq;
           final result = await account.call(
             (client, token) => client.push(
               token,
-              baseSeq: baseSeq,
+              baseSeq: previousBase,
               commits: batch,
               deviceId: deviceId,
             ),
           );
-          baseSeq = result.head;
           seqs = <({String uid, int seq})>[
             for (var index = 0; index < batch.length; index++)
               if (index < result.seqs.length)
                 (uid: batch[index].uid, seq: result.seqs[index]),
           ];
+          // 响应里的逐条序号都不大于本机带上去的 base 时，说明整批都是重放，
+          // 期间别的设备可能已经推送到 result.head；保持服务端位置在 base，
+          // 下一轮才能拉到那些新提交（ADR-0054 决定第 2 条）。
+          final allReplayed =
+              result.seqs.isNotEmpty &&
+              result.seqs.every((seq) => seq <= previousBase);
+          if (!allReplayed) {
+            baseSeq = result.head;
+          }
           break;
         } on ServerProblem catch (error) {
           if (error.isSchemaRebaselineRequired) {
@@ -1651,10 +1660,12 @@ class SyncService {
         }, deviceId: deviceId);
       } on ServerProblem catch (error) {
         if (!error.isConflict) rethrow;
-        final head = error.extra['head'];
-        currentHead = head is num ? head.toInt() : currentHead;
-        _ensureIdentity();
-        await _saveServerHead(currentHead);
+        if (!pullBefore) {
+          final head = error.extra['head'];
+          currentHead = head is num ? head.toInt() : currentHead;
+          _ensureIdentity();
+          await _saveServerHead(currentHead);
+        }
         continue;
       }
       uploaded(await _uploadAssets(assetHashes));

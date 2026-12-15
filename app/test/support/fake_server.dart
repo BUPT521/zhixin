@@ -98,6 +98,9 @@ class FakeServer {
   /// 收到 `GET /v1/sync/commits`（拉取）之前调用的回调。
   Future<void> Function()? onPull;
 
+  /// 收到 `POST /v1/sync/commits`（推送）之前调用的回调。
+  Future<void> Function()? onPush;
+
   /// 拉取单页最多返回多少条提交；为空时按请求 `limit` 返回。
   int? pullPageSize;
 
@@ -553,6 +556,7 @@ class FakeServer {
       return _json(200, adjustPullBody?.call(userId, after, body) ?? body);
     }
     if (method == 'POST' && path == '/v1/sync/commits') {
+      if (onPush != null) await onPush!();
       _touchDevice(userId, request);
       if (pushFailures > 0) {
         pushFailures--;

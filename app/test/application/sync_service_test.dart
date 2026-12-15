@@ -1304,4 +1304,78 @@ void main() {
     await expectLater(device.sync.schedule(), completes);
     expect(failures, ['sync_schedule'], reason: '读同步位置失败要留在本机诊断里');
   });
+
+  test('整批重放时响应序号不大于 base，服务端位置保持不变且下一轮拉到其他设备的提交', () async {
+    final a = await device(
+      'replay-pos@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await a.sync.syncNow();
+    final b = await device('replay-pos@example.com', deviceId: 'device-b');
+    await b.sync.syncNow();
+    final userId = server.userIdOf('replay-pos@example.com');
+
+    await _insertMemory(a.rig, 'm1', '设备 A 的记忆');
+    server.omitPushSeqs = 1;
+    await expectLater(
+      a.sync.syncNow(),
+      throwsA(
+        isA<ServerProblem>().having(
+          (error) => error.code,
+          'code',
+          'invalid_response',
+        ),
+      ),
+    );
+    expect(server.headOf(userId), 1);
+
+    // A 拉完自己的 m1 并准备重发之前，设备 B 并发推了 m2（seq 2）；
+    // 服务端对整批重放回 {head: 2, seqs: [1]}，A 看到 1 <= base(1) 不能跳到 2。
+    server.onPush = () async {
+      server.onPush = null;
+      await _insertMemory(b.rig, 'm2', '设备 B 的并发记忆');
+      await b.sync.syncNow();
+    };
+    await a.sync.syncNow();
+
+    expect(server.headOf(userId), 2);
+    expect(
+      (await a.sync.status()).serverHead,
+      1,
+      reason: '整批重放的序号不大于 base，服务端位置不能跳过设备 B 的提交',
+    );
+    expect((await _memories(a.rig)).map((row) => row['id']), ['m1']);
+
+    await a.sync.syncNow();
+    expect((await a.sync.status()).serverHead, 2);
+    expect((await _memories(a.rig)).map((row) => row['id']), ['m1', 'm2']);
+  });
+
+  test('推送遇 409 冲突时先拉取远端新提交再重试推送，不跳过远端变更', () async {
+    final a = await device(
+      'conflict-pull@example.com',
+      register: true,
+      deviceId: 'device-a',
+    );
+    await a.sync.syncNow();
+    final b = await device('conflict-pull@example.com', deviceId: 'device-b');
+    await b.sync.syncNow();
+    final userId = server.userIdOf('conflict-pull@example.com');
+
+    await _insertMemory(a.rig, 'm1', '设备 A 的新记忆');
+    server.onPush = () async {
+      server.onPush = null;
+      await _insertMemory(b.rig, 'm2', '设备 B 的新记忆');
+      await b.sync.syncNow();
+    };
+
+    await a.sync.syncNow();
+    expect(server.headOf(userId), 2);
+    expect((await a.sync.status()).serverHead, 2);
+    expect((await _memories(a.rig)).map((row) => row['id']), ['m1', 'm2']);
+
+    await b.sync.syncNow();
+    expect((await _memories(b.rig)).map((row) => row['id']), ['m1', 'm2']);
+  });
 }
