@@ -36,6 +36,7 @@ class MemoryVectorIndex implements VectorIndex {
       result[key] = IndexedSource(
         sourceVersion: source.version,
         chunks: source.count,
+        hasVector: !_textOnly && source.vectors.isNotEmpty,
       );
     }
     return result;
@@ -68,8 +69,10 @@ class MemoryVectorIndex implements VectorIndex {
     var deleted = 0;
     for (final write in writes) {
       final sourceKey = write.locator.sourceKey;
-      final count = _textOnly ? write.chunks.length : write.hashes.length;
-      if (!_textOnly && write.hashes.length != write.vectors.length) {
+      final count = write.chunks.length;
+      final hasVectors = !_textOnly && write.vectors.isNotEmpty;
+      if (hasVectors &&
+          (write.hashes.length != count || write.vectors.length != count)) {
         throw ArgumentError('片段数与向量数不一致');
       }
       final previous = _sources[sourceKey]?.count ?? 0;
@@ -82,8 +85,8 @@ class MemoryVectorIndex implements VectorIndex {
         locator: write.locator,
         version: write.sourceVersion,
         count: count,
-        chunks: _textOnly ? List.of(write.chunks) : const [],
-        vectors: _textOnly ? const [] : write.vectors,
+        chunks: List.of(write.chunks),
+        vectors: hasVectors ? write.vectors : const [],
       );
     }
     return deleted;
@@ -100,10 +103,9 @@ class MemoryVectorIndex implements VectorIndex {
     required String createdAt,
   }) {
     final sourceKey = locator.sourceKey;
-    // 文本 collection 按正文条数写，向量 collection 按向量条数写；另一组参数
-    // 在各自的实现里被忽略，与 zvec 实现的取舍一致。
-    final count = _textOnly ? chunks.length : hashes.length;
-    if (!_textOnly && hashes.length != vectors.length) {
+    final count = chunks.length;
+    final hasVectors = !_textOnly && vectors.isNotEmpty;
+    if (hasVectors && (hashes.length != count || vectors.length != count)) {
       throw ArgumentError('片段数与向量数不一致');
     }
     if (count == 0) {
@@ -114,10 +116,10 @@ class MemoryVectorIndex implements VectorIndex {
       locator: locator,
       version: sourceVersion,
       count: count,
-      chunks: _textOnly ? List.of(chunks) : const [],
-      vectors: _textOnly
-          ? const []
-          : [for (final vector in vectors) _prepareVector(vector)],
+      chunks: List.of(chunks),
+      vectors: hasVectors
+          ? [for (final vector in vectors) _prepareVector(vector)]
+          : const [],
     );
   }
 
@@ -169,7 +171,7 @@ class MemoryVectorIndex implements VectorIndex {
     VectorPrefilter? prefilter,
     bool includeContent = true,
   }) {
-    if (!_textOnly || k <= 0) return const [];
+    if (k <= 0) return const [];
     final terms = bigrams(text.trim()).toSet();
     if (terms.isEmpty) return const [];
     final matches = <StoredVector>[];

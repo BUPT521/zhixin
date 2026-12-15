@@ -10,25 +10,25 @@ class BackupManifest {
     required this.schemaVersion,
     required this.appVersion,
     required this.exportedAt,
-    required this.imageCount,
-    required this.images,
+    required this.assetCount,
+    required this.assets,
   });
 
   final int schemaVersion;
   final String appVersion;
   final String exportedAt;
 
-  final int imageCount;
+  final int assetCount;
 
-  /// 相对 `filesDir` 的图片路径 → sha256。
-  final Map<String, String> images;
+  /// 相对 `filesDir` 的附件路径 → sha256。
+  final Map<String, String> assets;
 
   Map<String, Object?> toJson() => {
     'schema_version': schemaVersion,
     'app_version': appVersion,
     'exported_at': exportedAt,
-    'image_count': imageCount,
-    'images': images,
+    'asset_count': assetCount,
+    'assets': assets,
   };
 
   factory BackupManifest.fromJson(Map<String, Object?> json) {
@@ -45,32 +45,32 @@ class BackupManifest {
       throw FormatException('manifest 缺少 exported_at');
     }
 
-    final imageCount = json['image_count'];
-    if (imageCount is! int) {
-      throw FormatException('manifest 缺少 image_count');
+    final assetCount = json['asset_count'];
+    if (assetCount is! int) {
+      throw FormatException('manifest 缺少 asset_count');
     }
-    final rawImages = json['images'];
+    final rawImages = json['assets'];
     if (rawImages is! Map) {
-      throw FormatException('manifest 缺少 images');
+      throw FormatException('manifest 缺少 assets');
     }
-    final images = <String, String>{};
+    final assets = <String, String>{};
     rawImages.forEach((key, value) {
       if (key is! String || value is! String) {
-        throw FormatException('manifest.images 格式不对');
+        throw FormatException('manifest.assets 格式不对');
       }
-      images[key] = value;
+      assets[key] = value;
     });
 
-    if (imageCount != images.length) {
-      throw FormatException('image_count 与 images 数量不一致');
+    if (assetCount != assets.length) {
+      throw FormatException('asset_count 与 assets 数量不一致');
     }
 
     return BackupManifest(
       schemaVersion: schemaVersion,
       appVersion: appVersion,
       exportedAt: exportedAt,
-      imageCount: imageCount,
-      images: images,
+      assetCount: assetCount,
+      assets: assets,
     );
   }
 

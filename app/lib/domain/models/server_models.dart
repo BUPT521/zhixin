@@ -279,18 +279,21 @@ class ServerSyncState {
     required this.head,
     required this.generation,
     required this.schemaVersion,
+    required this.protocolVersion,
   });
 
   factory ServerSyncState.fromJson(Map<String, Object?> json) =>
       ServerSyncState(
-        head: (json['head'] as num?)?.toInt() ?? 0,
-        generation: (json['generation'] as num?)?.toInt() ?? 1,
-        schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 0,
+        head: json['head'] as int,
+        generation: json['generation'] as int,
+        schemaVersion: json['schema_version'] as int,
+        protocolVersion: json['sync_protocol_version'] as int,
       );
 
   final int head;
   final int generation;
   final int schemaVersion;
+  final int protocolVersion;
 }
 
 /// 一次 `POST /v2/sync/push` 响应：推送后水位、世代与逐行服务端序号。
@@ -303,12 +306,11 @@ class ServerSyncPushResult {
 
   factory ServerSyncPushResult.fromJson(Map<String, Object?> json) =>
       ServerSyncPushResult(
-        head: (json['head'] as num?)?.toInt() ?? 0,
-        generation: (json['generation'] as num?)?.toInt() ?? 1,
+        head: json['head'] as int,
+        generation: json['generation'] as int,
         rows: [
-          for (final item in (json['rows'] as List? ?? const []))
-            if (item is Map)
-              SyncPushAckRow.fromJson(item.cast<String, Object?>()),
+          for (final item in (json['results'] as List))
+            SyncPushAckRow.fromJson((item as Map).cast<String, Object?>()),
         ],
       );
 
@@ -329,7 +331,7 @@ class SyncPushAckRow {
     tableName: json['table_name'] as String? ?? '',
     rowId: json['row_id'] as String? ?? '',
     serverSeq: (json['server_seq'] as num?)?.toInt() ?? 0,
-    accepted: json['accepted'] == true,
+    accepted: json['applied'] as bool,
   );
 
   final String tableName;
@@ -350,13 +352,13 @@ class ServerSyncPullResult {
 
   factory ServerSyncPullResult.fromJson(Map<String, Object?> json) =>
       ServerSyncPullResult(
-        head: (json['head'] as num?)?.toInt() ?? 0,
-        generation: (json['generation'] as num?)?.toInt() ?? 1,
-        hasMore: json['has_more'] == true,
-        resetRequired: json['reset_required'] == true,
+        head: json['head'] as int,
+        generation: json['generation'] as int,
+        hasMore: json['has_more'] as bool,
+        resetRequired: json['reset_required'] as bool,
         rows: [
-          for (final item in (json['rows'] as List? ?? const []))
-            if (item is Map) SyncRowData.fromJson(item.cast<String, Object?>()),
+          for (final item in (json['rows'] as List))
+            SyncRowData.fromJson((item as Map).cast<String, Object?>()),
         ],
       );
 
@@ -376,8 +378,8 @@ class ServerSyncRebaselineResult {
 
   factory ServerSyncRebaselineResult.fromJson(Map<String, Object?> json) =>
       ServerSyncRebaselineResult(
-        head: (json['head'] as num?)?.toInt() ?? 0,
-        generation: (json['generation'] as num?)?.toInt() ?? 1,
+        head: json['head'] as int,
+        generation: json['generation'] as int,
       );
 
   final int head;

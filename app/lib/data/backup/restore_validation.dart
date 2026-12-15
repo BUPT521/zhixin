@@ -2,7 +2,7 @@ import '../db/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/schema.dart';
 import '../db/schema_objects.dart';
-import '../revisions/revision_engine.dart' show versionedTableNames;
+import '../db/drift/tables.dart' show syncedTableNames;
 import 'backup_manifest.dart';
 
 /// 暂存库校验发现的第一处问题；[category] 用来说明是哪一类检查。
@@ -14,7 +14,7 @@ typedef StagedValidationProblem = ({String category, String detail});
 /// 行数变少就能发现。
 Future<Map<String, int>> versionedRowCounts(RawExecutor db) async {
   final counts = <String, int>{};
-  for (final table in versionedTableNames) {
+  for (final table in syncedTableNames) {
     final rows = await db.rawQuery('SELECT COUNT(*) AS n FROM $table');
     counts[table] = (rows.first['n'] as int?) ?? 0;
   }

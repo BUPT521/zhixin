@@ -201,7 +201,7 @@ SemanticLocator? locatorForSourceKey(String sourceKey) {
     'question' => SemanticLocator(
       kind: 'question',
       sourceKey: sourceKey,
-      conversationId: primary,
+      questionId: primary,
     ),
     _ => null,
   };
@@ -213,6 +213,7 @@ class SemanticLocator {
     required this.kind,
     required this.sourceKey,
     this.conversationId,
+    this.questionId,
     this.messageId,
     this.materialId,
     this.pageNo,
@@ -222,6 +223,7 @@ class SemanticLocator {
   final String kind;
   final String sourceKey;
   final String? conversationId;
+  final String? questionId;
   final String? messageId;
   final String? materialId;
   final int? pageNo;
@@ -231,6 +233,7 @@ class SemanticLocator {
     'kind': kind,
     'source_key': sourceKey,
     'conversation_id': conversationId,
+    'question_id': questionId,
     'message_id': messageId,
     'material_id': materialId,
     'page_no': pageNo,
@@ -248,6 +251,7 @@ class SemanticLocator {
         kind: kind,
         sourceKey: sourceKey,
         conversationId: value['conversation_id'] as String?,
+        questionId: value['question_id'] as String?,
         messageId: value['message_id'] as String?,
         materialId: value['material_id'] as String?,
         pageNo: value['page_no'] as int?,

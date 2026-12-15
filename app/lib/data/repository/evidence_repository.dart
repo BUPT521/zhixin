@@ -12,8 +12,6 @@ import 'literal_match.dart';
 import '../../domain/models/evidence.dart';
 import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
-import '../../domain/models/chat_message.dart';
-import '../../domain/models/chat_message_payload.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/score.dart';
 import '../../domain/rules/embedding.dart';
@@ -21,22 +19,22 @@ import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/score_weights.dart';
 
-/// 一条跨次作答：作答本身、所属记录与题目出处。
+/// 一条跨次作答：作答本身、所属题目、可选讨论与出处。
 class ThreadAttempt {
   const ThreadAttempt({
     required this.attempt,
-    required this.conversationId,
+    required this.questionId,
+    this.conversationId,
     required this.stem,
-    this.sourceRef,
     this.materialId,
     this.pageNo,
     this.goalId,
   });
 
   final Attempt attempt;
-  final String conversationId;
+  final String questionId;
+  final String? conversationId;
   final String stem;
-  final String? sourceRef;
   final String? materialId;
   final int? pageNo;
   final String? goalId;
@@ -337,7 +335,7 @@ class EvidenceRepository {
     final pageKeys = <String>[];
     final materialIds = <String>{};
     final messageIds = <String>{};
-    final conversationIds = <String>{};
+    final questionIds = <String>{};
     final attemptIds = <String>{};
     for (final candidate in candidates) {
       final parsed = EvidenceId.tryParse(candidate.identity);
@@ -351,7 +349,7 @@ class EvidenceRepository {
         case 'message':
           messageIds.add(primary);
         case 'question':
-          conversationIds.add(primary);
+          questionIds.add(primary);
         case 'attempt':
           attemptIds.add(primary);
       }
@@ -380,11 +378,11 @@ class EvidenceRepository {
         messages[EvidenceId.message(row.id).value] = row;
       }
     }
-    final questions = <String, EvidenceQuestionsCurrentResult>{};
-    if (conversationIds.isNotEmpty) {
+    final questions = <String, QuestionRow>{};
+    if (questionIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
         (db) => db
-            .evidenceQuestionsCurrent(jsonEncode(conversationIds.toList()))
+            .evidenceQuestionsCurrent(jsonEncode(questionIds.toList()))
             .get(),
       );
       for (final row in rows) {
@@ -443,8 +441,7 @@ class EvidenceRepository {
     return EvidenceHit(
       kind: EvidenceKind.materialPage,
       identity: hit.identity,
-      title:
-          '《${row.title}》${materialPosition(row.pageNo, isDocx: isDocxFile(row.sourceFileName))}',
+      title: '《${row.title}》${materialPosition(row.pageNo)}',
       snippet: hit.snippet,
       matchedText: hit.matchedText,
       literal: hit.literal,
@@ -488,42 +485,38 @@ class EvidenceRepository {
     );
   }
 
-  /// 一道题目的当前题干与出处。
-  static EvidenceHit _questionHit(
-    EvidenceHit hit,
-    EvidenceQuestionsCurrentResult row,
-  ) {
-    final content = row.stem ?? '';
+  /// 一道题目的当前题干、参考解法与出处。
+  static EvidenceHit _questionHit(EvidenceHit hit, QuestionRow row) {
+    final content = questionText(row.stem, row.referenceSolution);
     return EvidenceHit(
       kind: EvidenceKind.question,
       identity: hit.identity,
-      title: _conversationTitle(row.sourceRef, null),
+      title: _questionTitle(row.stem, row.imageHashesJson),
       snippet: hit.snippet,
       matchedText: hit.matchedText,
       literal: hit.literal,
       semantic: hit.semantic,
       score: hit.score,
       location: EvidenceLocation(
-        conversationId: row.id,
-        messageId: row.questionMessageId,
+        questionId: row.id,
+        conversationId: row.conversationId,
+        messageId: row.originMessageId,
+        materialId: row.materialId,
+        pageNo: row.pageNo,
         offset: hit.location.offset,
       ),
-      sourceVersion: evidenceSourceVersion(
-        '$content\n${row.sourceRef ?? ''}\n${row.contextText ?? ''}',
-        row.updatedAt,
-      ),
+      sourceVersion: evidenceSourceVersion(content, row.updatedAt),
       createdAt: optionalDateTime(row.createdAt),
-      sourceRef: row.sourceRef,
       text: content,
     );
   }
 
-  /// 一次已提交作答的当前正文与所属讨论。
+  /// 一次已提交作答的当前正文与所属题目/讨论。
   static EvidenceHit _answerHit(
     EvidenceHit hit,
     EvidenceAnswersCurrentResult row,
   ) {
-    final text = answerText(row.userAnswer, row.solution, row.feedback);
+    final text = answerText(row.answerText, row.solutionNote, row.feedback);
     return EvidenceHit(
       kind: EvidenceKind.answer,
       identity: hit.identity,
@@ -535,13 +528,15 @@ class EvidenceRepository {
       semantic: hit.semantic,
       score: hit.score,
       location: EvidenceLocation(
+        questionId: row.questionId,
         conversationId: row.conversationId,
+        materialId: row.materialId,
+        pageNo: row.pageNo,
         attemptId: row.id,
         offset: hit.location.offset,
       ),
       sourceVersion: evidenceSourceVersion(text, row.submittedAt),
       createdAt: optionalDateTime(row.submittedAt),
-      sourceRef: row.sourceRef,
     );
   }
 
@@ -567,7 +562,7 @@ class EvidenceRepository {
         pageNo: parsed.pageNo,
       ),
       EvidenceKind.message => EvidenceLocation(messageId: primary),
-      EvidenceKind.question => EvidenceLocation(conversationId: primary),
+      EvidenceKind.question => EvidenceLocation(questionId: primary),
       EvidenceKind.answer => EvidenceLocation(attemptId: primary),
       _ => null,
     };
@@ -598,6 +593,7 @@ class EvidenceRepository {
   /// 是否独立完成；同一道题超过 [limit] 次作答时，“上次”因此是本次之前最近
   /// 的一次，不会退回到最早几次。只读已提交的作答。
   Future<List<ThreadAttempt>> threadAttempts({
+    String? questionId,
     String? conversationId,
     String? stem,
     String? goalId,
@@ -612,6 +608,7 @@ class EvidenceRepository {
     final rows = await _db.selectGenerated(
       (db) => db
           .evidenceThreadAttempts(
+            questionId,
             conversationId,
             trimmed == null || trimmed.isEmpty ? null : trimmed,
             materialId,
@@ -626,66 +623,39 @@ class EvidenceRepository {
     );
     // 查询按提交时间倒序取最近的若干次，这里反转成时间正序；截断仍发生在
     // 时间正序之前，调用方拿到的“上次”是本次之前最近的一次。
-    final result = <ThreadAttempt>[];
-    for (final row in rows.reversed) {
-      final attempt = attemptFromFields(
-        id: row.id,
-        conversationId: row.conversationId,
-        questionMessageId: row.questionMessageId,
-        sessionId: row.sessionId,
-        redoOfAttemptId: row.redoOfAttemptId,
-        userAnswer: row.userAnswer,
-        solution: row.solution,
-        sourceMessageId: row.sourceMessageId,
-        isCorrect: row.isCorrect,
-        independent: row.independent,
-        feedback: row.feedback,
-        modelResult: row.modelResult,
-        modelBasis: row.modelBasis,
-        modelAt: row.modelAt,
-        userBasis: row.userBasis,
-        delayed: row.delayed,
-        submittedAt: row.submittedAt,
-        createdAt: row.createdAt,
-      );
-      result.add(
+    return [
+      for (final row in rows.reversed)
         ThreadAttempt(
-          attempt: attempt.copyWith(helps: await _helpsOf(attempt.id)),
-          conversationId: row.conversationId,
+          attempt: attemptFromFields(
+            id: row.id,
+            questionId: row.questionId,
+            sourceMessageId: row.sourceMessageId,
+            answerText: row.answerText,
+            draftText: row.draftText,
+            solutionNote: row.solutionNote,
+            isCorrect: row.isCorrect,
+            maxHintLevel: row.maxHintLevel,
+            feedback: row.feedback,
+            modelResult: row.modelResult,
+            modelBasis: row.modelBasis,
+            userBasis: row.userBasis,
+            redoOfAttemptId: row.redoOfAttemptId,
+            submittedAt: row.submittedAt,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            deletedAt: row.deletedAt,
+          ),
+          questionId: row.questionId,
+          conversationId: row.threadConversationId,
           stem: row.threadStem,
-          sourceRef: row.threadSourceRef,
           materialId: row.threadMaterialId,
           pageNo: row.threadPageNo,
           goalId: row.threadGoalId,
         ),
-      );
-    }
-    return result;
-  }
-
-  /// 一次作答的帮助消息，还原成视图；跨次回看要按它区分帮助次数与自评。
-  Future<List<HelpEntry>> _helpsOf(String attemptId) async {
-    final rows = await _db.selectGenerated(
-      (db) => db.messagesForAttempt(attemptId).get(),
-    );
-    return [
-      for (final row in rows)
-        if (row.role == MessageRole.assistant.value)
-          HelpEntry.fromMessage(
-            ChatMessage(
-              id: row.id,
-              conversationId: row.conversationId,
-              role: MessageRole.fromValue(row.role),
-              content: row.content,
-              attemptId: row.attemptId,
-              createdAt: optionalDateTime(row.createdAt),
-              payload: ChatMessagePayload.decode(row.structuredJson),
-            ),
-          ),
     ];
   }
 
-  /// 语义索引可用的全部来源：材料页、讨论消息与已提交作答。
+  /// 语义索引可用的全部来源：材料页、独立题目、讨论消息与已提交作答。
   ///
   /// 读取顺序按最近更新倒序，后台可以分批处理；索引只保存可重建的数据，
   /// 范围与有效性在查询时再按业务记录核对。
@@ -713,6 +683,28 @@ class EvidenceRepository {
         ),
       );
     }
+    final questions = await _db.selectGenerated(
+      (db) => db.evidenceQuestionSources().get(),
+    );
+    for (final row in questions) {
+      final content = questionText(row.stem, row.referenceSolution);
+      if (content.trim().isEmpty) continue;
+      result.add(
+        SemanticSource(
+          locator: SemanticLocator(
+            kind: EvidenceKind.question.value,
+            sourceKey: EvidenceId.question(row.id).value,
+            questionId: row.id,
+            conversationId: row.conversationId,
+            materialId: row.materialId,
+            pageNo: row.pageNo,
+          ),
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.updatedAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+        ),
+      );
+    }
     final messages = await _db.selectGenerated(
       (db) => db.evidenceMessageSources().get(),
     );
@@ -724,6 +716,7 @@ class EvidenceRepository {
             kind: EvidenceKind.message.value,
             sourceKey: EvidenceId.message(row.id).value,
             conversationId: row.conversationId,
+            questionId: row.questionId,
             materialId: row.materialId,
             messageId: row.id,
           ),
@@ -737,13 +730,18 @@ class EvidenceRepository {
       (db) => db.evidenceAnswerSources().get(),
     );
     for (final row in answers) {
-      final content = answerText(row.userAnswer, row.solution, row.feedback);
+      final content = answerText(
+        row.answerText,
+        row.solutionNote,
+        row.feedback,
+      );
       if (content.trim().isEmpty) continue;
       result.add(
         SemanticSource(
           locator: SemanticLocator(
             kind: EvidenceKind.answer.value,
             sourceKey: EvidenceId.attempt(row.id).value,
+            questionId: row.questionId,
             conversationId: row.conversationId,
             materialId: row.materialId,
             attemptId: row.id,
@@ -772,6 +770,7 @@ class EvidenceRepository {
     if (locators.isEmpty) return versions;
     final materialIds = <String>{};
     final pageKeys = <String>[];
+    final questionIds = <String>{};
     final messageIds = <String>{};
     final attemptIds = <String>{};
     for (final locator in locators) {
@@ -782,6 +781,10 @@ class EvidenceRepository {
           if (materialId == null || pageNo == null) continue;
           materialIds.add(materialId);
           pageKeys.add(locator.sourceKey);
+        case 'question':
+          final questionId = locator.questionId;
+          if (questionId == null) continue;
+          questionIds.add(questionId);
         case 'message':
           final messageId = locator.messageId;
           if (messageId == null) continue;
@@ -806,6 +809,20 @@ class EvidenceRepository {
             evidenceSourceVersion(row.content, row.updatedAt);
       }
     }
+    if (questionIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) => db
+            .evidenceQuestionsCurrent(jsonEncode(questionIds.toList()))
+            .get(),
+      );
+      for (final row in rows) {
+        final content = questionText(row.stem, row.referenceSolution);
+        versions[EvidenceId.question(row.id).value] = evidenceSourceVersion(
+          content,
+          row.updatedAt,
+        );
+      }
+    }
     if (messageIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
         (db) =>
@@ -824,7 +841,11 @@ class EvidenceRepository {
             db.evidenceAnswersCurrent(jsonEncode(attemptIds.toList())).get(),
       );
       for (final row in rows) {
-        final content = answerText(row.userAnswer, row.solution, row.feedback);
+        final content = answerText(
+          row.answerText,
+          row.solutionNote,
+          row.feedback,
+        );
         versions[EvidenceId.attempt(row.id).value] = evidenceSourceVersion(
           content,
           row.submittedAt,
@@ -856,6 +877,21 @@ class EvidenceRepository {
           sourceVersion: evidenceSourceVersion(row.content, row.updatedAt),
           updatedAt: optionalDateTime(row.updatedAt),
         );
+      case 'question':
+        final questionId = locator.questionId;
+        if (questionId == null) return null;
+        final row = await _db.selectGenerated(
+          (db) => db.evidenceQuestionSourceById(questionId).getSingleOrNull(),
+        );
+        if (row == null) return null;
+        final content = questionText(row.stem, row.referenceSolution);
+        if (content.trim().isEmpty) return null;
+        return SemanticSource(
+          locator: locator,
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.updatedAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+        );
       case 'message':
         final messageId = locator.messageId;
         if (messageId == null) return null;
@@ -876,7 +912,11 @@ class EvidenceRepository {
           (db) => db.evidenceAnswerSource(attemptId).getSingleOrNull(),
         );
         if (row == null) return null;
-        final content = answerText(row.userAnswer, row.solution, row.feedback);
+        final content = answerText(
+          row.answerText,
+          row.solutionNote,
+          row.feedback,
+        );
         return SemanticSource(
           locator: locator,
           content: content,
@@ -889,12 +929,6 @@ class EvidenceRepository {
   }
 
   /// 按主键读取一条来源的当前版本；这一行已经不是来源时返回空。
-  ///
-  /// 增量刷新从提交日志里拿到的是业务表的主键，要先按主键读回当前行才能判断
-  /// 它是否仍是来源，规则与 [semanticSources] 一致：材料页总在来源里（正文为空
-  /// 时切不出片段，由写入方按删除处理），消息要求角色是用户或助手且正文非空，
-  /// 作答要求已经提交且三段正文至少有一段非空。行被删除或改动之后不再是来源
-  /// 时返回空，调用方按删除处理。
   Future<SemanticSource?> semanticSourceOfRow(
     String table,
     String rowKey,
@@ -919,6 +953,26 @@ class EvidenceRepository {
           sourceVersion: evidenceSourceVersion(row.content, row.updatedAt),
           updatedAt: optionalDateTime(row.updatedAt),
         );
+      case 'question':
+        final row = await _db.selectGenerated(
+          (db) => db.evidenceQuestionSourceById(rowKey).getSingleOrNull(),
+        );
+        if (row == null) return null;
+        final content = questionText(row.stem, row.referenceSolution);
+        if (content.trim().isEmpty) return null;
+        return SemanticSource(
+          locator: SemanticLocator(
+            kind: EvidenceKind.question.value,
+            sourceKey: EvidenceId.question(rowKey).value,
+            questionId: rowKey,
+            conversationId: row.conversationId,
+            materialId: row.materialId,
+            pageNo: row.pageNo,
+          ),
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.updatedAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+        );
       case 'message':
         final row = await _db.selectGenerated(
           (db) => db.evidenceMessageSourceById(rowKey).getSingleOrNull(),
@@ -931,6 +985,7 @@ class EvidenceRepository {
             kind: EvidenceKind.message.value,
             sourceKey: EvidenceId.message(rowKey).value,
             conversationId: row.conversationId,
+            questionId: row.questionId,
             materialId: row.materialId,
             messageId: rowKey,
           ),
@@ -943,12 +998,17 @@ class EvidenceRepository {
           (db) => db.evidenceAttemptSourceById(rowKey).getSingleOrNull(),
         );
         if (row == null) return null;
-        final content = answerText(row.userAnswer, row.solution, row.feedback);
+        final content = answerText(
+          row.answerText,
+          row.solutionNote,
+          row.feedback,
+        );
         if (content.trim().isEmpty) return null;
         return SemanticSource(
           locator: SemanticLocator(
             kind: EvidenceKind.answer.value,
             sourceKey: EvidenceId.attempt(rowKey).value,
+            questionId: row.questionId,
             conversationId: row.conversationId,
             materialId: row.materialId,
             attemptId: rowKey,
@@ -963,10 +1023,6 @@ class EvidenceRepository {
   }
 
   /// 从删除前的整行还原来源定位；字段缺失时返回空。
-  ///
-  /// 删除行在提交日志里保留完整旧行，材料页的来源键由材料编号与页码拼成，不
-  /// 能只按主键还原；消息与作答的来源键就是记录编号，旧行里有编号即可。增量
-  /// 刷新拿到定位之后用空的片段调用 `replaceSource` 显式删除这一条来源。
   SemanticLocator? semanticLocatorOfRemovedRow(
     String table,
     Map<String, Object?> row,
@@ -984,11 +1040,20 @@ class EvidenceRepository {
           materialId: materialId,
           pageNo: pageNo,
         );
+      case 'question':
+        final id = row['id'];
+        if (id is! String || id.isEmpty) return null;
+        return SemanticLocator(
+          kind: EvidenceKind.question.value,
+          sourceKey: EvidenceId.question(id).value,
+          questionId: id,
+          conversationId: row['conversation_id'] as String?,
+          materialId: row['material_id'] as String?,
+          pageNo: row['page_no'] as int?,
+        );
       case 'message':
         final id = row['id'];
         if (id is! String || id.isEmpty) return null;
-        // 正文为空的消息从来没有进入过索引；旧行里带着正文时按这一条排除，
-        // 没有正文列（只按主键还原）时不排除，交给索引里的存在性判断。
         final content = row['content'];
         if (content is String && content.trim().isEmpty) return null;
         final conversationId = row['conversation_id'];
@@ -1001,12 +1066,12 @@ class EvidenceRepository {
       case 'attempt':
         final id = row['id'];
         if (id is! String || id.isEmpty) return null;
-        final conversationId = row['conversation_id'];
+        final questionId = row['question_id'];
         return SemanticLocator(
           kind: EvidenceKind.answer.value,
           sourceKey: EvidenceId.attempt(id).value,
           attemptId: id,
-          conversationId: conversationId is String ? conversationId : null,
+          questionId: questionId is String ? questionId : null,
         );
       default:
         return null;
@@ -1090,8 +1155,7 @@ class EvidenceRepository {
         EvidenceHit(
           kind: EvidenceKind.materialPage,
           identity: EvidenceId.materialPage(materialId, pageNo).value,
-          title:
-              '《$materialTitle》${materialPosition(pageNo, isDocx: isDocxFile(row.readNullable<String>('source_file_name')))}',
+          title: '《$materialTitle》${materialPosition(pageNo)}',
           snippet: searchSnippet(content, [text]),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -1138,8 +1202,7 @@ class EvidenceRepository {
       final messages = db.alias(db.messages, 'm');
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope)
-            .conversation(conversations, kind: 'message', messages: messages),
+        EvidenceScopeRule(scope).message(conversations, messages),
       );
       final where = [
         ...before,
@@ -1153,7 +1216,7 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT m.id, m.conversation_id, m.content, m.created_at, c.title '
+            'SELECT m.id, m.conversation_id, m.question_id, m.content, m.created_at, c.title '
             'FROM message m JOIN conversation c ON c.id = m.conversation_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_messageOrder LIMIT ?',
@@ -1170,6 +1233,7 @@ class EvidenceRepository {
       final content = row.read<String>('content');
       final messageId = row.read<String>('id');
       final conversationId = row.read<String>('conversation_id');
+      final questionId = row.readNullable<String>('question_id');
       final createdAt = row.readNullable<String>('created_at');
       final offset = _literalOffset(content, null, text);
       keys.add(messageId);
@@ -1185,6 +1249,7 @@ class EvidenceRepository {
           score: literalMatchScore(offset: offset, textLength: content.length),
           location: EvidenceLocation(
             conversationId: conversationId,
+            questionId: questionId,
             messageId: messageId,
             offset: offset,
           ),
@@ -1202,25 +1267,19 @@ class EvidenceRepository {
     required int limit,
     SearchCursor? after,
   }) async {
-    final before = <String>[
-      'EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id)',
-    ];
+    final before = <String>["(q.stem != '' OR q.reference_solution != '')"];
     final beforeArgs = <Object>[];
-    final questionAfter = _idAfter('c.id', after?.questionId);
+    final questionAfter = _idAfter('q.id', after?.questionId);
     if (questionAfter.sql.isNotEmpty) {
       before.add(questionAfter.sql);
       beforeArgs.addAll(questionAfter.values);
     }
-    final match = literalMatchAny([
-      "COALESCE($_firstUserContent, '')",
-      "COALESCE(c.source_ref, '')",
-      "COALESCE(c.context_text, '')",
-    ], text);
+    final match = literalMatchAny(['q.stem', 'q.reference_solution'], text);
     final rows = await _db.selectGenerated((db) async {
-      final conversations = db.alias(db.conversations, 'c');
+      final questions = db.alias(db.questions, 'q');
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope).conversation(conversations, kind: 'question'),
+        EvidenceScopeRule(scope).question(questions),
       );
       final where = [
         ...before,
@@ -1234,11 +1293,10 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT c.id AS conversation_id, '
-            '$_questionMessageId AS question_message_id, '
-            '$_firstUserContent AS stem, c.source_ref, c.context_text, c.title, '
-            'c.page_no, c.created_at, c.updated_at '
-            'FROM conversation c '
+            'SELECT q.id, q.conversation_id, q.origin_message_id, q.material_id, '
+            'q.page_no, q.stem, q.image_hashes_json, q.reference_solution, '
+            'q.created_at, q.updated_at '
+            'FROM question q '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_questionOrder LIMIT ?',
             variables: [
@@ -1251,25 +1309,18 @@ class EvidenceRepository {
     final hits = <EvidenceHit>[];
     final keys = <String>[];
     for (final row in rows) {
-      final sourceRef = row.readNullable<String>('source_ref');
-      final context = row.readNullable<String>('context_text') ?? '';
-      final stem = row.readNullable<String>('stem') ?? '';
-      final content = '$stem\n${sourceRef ?? ''}';
-      final offset = _literalOffset(
-        '$stem\n${sourceRef ?? ''}\n$context',
-        null,
-        text,
-      );
-      final conversationId = row.read<String>('conversation_id');
-      keys.add(conversationId);
+      final id = row.read<String>('id');
+      final stem = row.read<String>('stem');
+      final solution = row.read<String>('reference_solution');
+      final content = questionText(stem, solution);
+      final offset = _literalOffset(content, null, text);
+      final imageHashesJson = row.read<String>('image_hashes_json');
+      keys.add(id);
       hits.add(
         EvidenceHit(
           kind: EvidenceKind.question,
-          identity: EvidenceId.question(conversationId).value,
-          title: _conversationTitle(
-            sourceRef,
-            row.readNullable<String>('title'),
-          ),
+          identity: EvidenceId.question(id).value,
+          title: _questionTitle(stem, imageHashesJson),
           snippet: searchSnippet(content, [text]),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -1280,16 +1331,18 @@ class EvidenceRepository {
             kindPriority: 2,
           ),
           location: EvidenceLocation(
-            conversationId: conversationId,
-            messageId: row.readNullable<String>('question_message_id'),
+            questionId: id,
+            conversationId: row.readNullable<String>('conversation_id'),
+            messageId: row.readNullable<String>('origin_message_id'),
+            materialId: row.readNullable<String>('material_id'),
+            pageNo: row.readNullable<int>('page_no'),
             offset: offset,
           ),
           sourceVersion: evidenceSourceVersion(
-            '$stem\n${sourceRef ?? ''}\n$context',
-            row.readNullable<String>('updated_at'),
+            content,
+            row.read<String>('updated_at'),
           ),
-          createdAt: optionalDateTime(row.readNullable<String>('created_at')),
-          sourceRef: sourceRef,
+          createdAt: optionalDateTime(row.read<String>('created_at')),
         ),
       );
     }
@@ -1306,7 +1359,7 @@ class EvidenceRepository {
     final before = <String>['a.submitted_at IS NOT NULL'];
     final beforeArgs = <Object>[];
     if (excludeConversationId != null) {
-      before.add('a.conversation_id != ?');
+      before.add('(q.conversation_id IS NULL OR q.conversation_id != ?)');
       beforeArgs.add(excludeConversationId);
     }
     final submittedAfter = _answerAfter(after?.answer);
@@ -1315,17 +1368,16 @@ class EvidenceRepository {
       beforeArgs.addAll(submittedAfter.values);
     }
     final match = literalMatchAny([
-      "COALESCE(a.user_answer, '')",
-      "COALESCE(a.solution, '')",
-      "COALESCE(a.feedback, '')",
+      'a.answer_text',
+      'a.solution_note',
+      'a.feedback',
     ], text);
     final rows = await _db.selectGenerated((db) async {
-      final conversations = db.alias(db.conversations, 'c');
+      final questions = db.alias(db.questions, 'q');
       final attempts = db.alias(db.attempts, 'a');
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope)
-            .conversation(conversations, kind: 'answer', attempts: attempts),
+        EvidenceScopeRule(scope).answer(questions, attempts),
       );
       final where = [
         ...before,
@@ -1339,9 +1391,9 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT a.id, a.conversation_id, a.user_answer, a.solution, '
-            'a.feedback, a.submitted_at, c.title, c.source_ref '
-            'FROM attempt a JOIN conversation c ON c.id = a.conversation_id '
+            'SELECT a.id, a.question_id, a.answer_text, a.solution_note, '
+            'a.feedback, a.submitted_at, q.conversation_id, q.material_id, q.page_no '
+            'FROM attempt a JOIN question q ON q.id = a.question_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_answerOrder LIMIT ?',
             variables: [
@@ -1355,15 +1407,12 @@ class EvidenceRepository {
     final keys = <AnswerSortKey>[];
     for (final row in rows) {
       final content = answerText(
-        row.readNullable<String>('user_answer'),
-        row.readNullable<String>('solution'),
-        row.readNullable<String>('feedback'),
+        row.read<String>('answer_text'),
+        row.read<String>('solution_note'),
+        row.read<String>('feedback'),
       );
       final offset = _literalOffset(content, null, text);
       final attemptId = row.read<String>('id');
-      // 查询只读已提交的作答，`submitted_at` 一定有值；坏值照 requiredDateTime
-      // 暴露，不能伪装成一个时刻把翻页位置带错。来源版本仍用库里存的文本，
-      // 与按记录读回的那一份逐字一致。
       final submittedAtText = row.read<String>('submitted_at');
       final submittedAt = requiredDateTime(submittedAtText);
       keys.add((submittedAt: submittedAt, attemptId: attemptId));
@@ -1382,13 +1431,15 @@ class EvidenceRepository {
             kindPriority: 1,
           ),
           location: EvidenceLocation(
-            conversationId: row.read<String>('conversation_id'),
+            questionId: row.read<String>('question_id'),
+            conversationId: row.readNullable<String>('conversation_id'),
+            materialId: row.readNullable<String>('material_id'),
+            pageNo: row.readNullable<int>('page_no'),
             attemptId: attemptId,
             offset: offset,
           ),
           sourceVersion: evidenceSourceVersion(content, submittedAtText),
           createdAt: submittedAt,
-          sourceRef: row.readNullable<String>('source_ref'),
         ),
       );
     }
@@ -1397,9 +1448,10 @@ class EvidenceRepository {
 
   static String _answerTitle(String attemptId) => '一次已提交作答 · 第 $attemptId 条';
 
-  static String _conversationTitle(String? sourceRef, String? title) {
-    if (sourceRef != null && sourceRef.trim().isNotEmpty) return sourceRef;
-    return title ?? '一次讨论';
+  static String _questionTitle(String stem, String imageHashesJson) {
+    final trimmed = stem.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    return imageHashesJson.trim() != '[]' ? '图片题目' : '未命名题目';
   }
 
   static String _matchedText(String content, String text, int offset) {
@@ -1417,32 +1469,16 @@ class EvidenceRepository {
     final labelFound = labelText.indexOf(text.toLowerCase());
     return labelFound >= 0 ? labelFound + 1 : 0;
   }
-
-  /// 题目视图的题目消息：优先取最近一次尝试记下的原题，没有时取第一条用户消息。
-  static const String _questionMessageId =
-      'COALESCE((SELECT a.question_message_id FROM attempt a '
-      'WHERE a.conversation_id = c.id ORDER BY a.id DESC LIMIT 1), '
-      '(SELECT m.id FROM message m '
-      "WHERE m.conversation_id = c.id AND m.role = 'user' "
-      'ORDER BY m.id LIMIT 1))';
-
-  /// 题干：取题目消息的正文；没有题目消息时为空。
-  static const String _firstUserContent =
-      '(SELECT m.content FROM message m WHERE m.conversation_id = c.id '
-      "AND m.role = 'user' AND m.id = $_questionMessageId LIMIT 1)";
 }
 
 /// 材料页的排序键：`(material_id DESC, page_no ASC)`。
-///
-/// 排序与续读条件写在一起：翻页条件与 `ORDER BY` 用的是同一组列与方向，改一处
-/// 就同时改另一处，不会出现“按 A 排序、按 B 过滤”而漏行或重复。
 const String _materialPageOrder = 'mp.material_id DESC, mp.page_no';
 
 /// 消息的排序键：主键倒序。
 const String _messageOrder = 'm.id DESC';
 
 /// 题目的排序键：记录主键倒序。
-const String _questionOrder = 'c.id DESC';
+const String _questionOrder = 'q.id DESC';
 
 /// 已提交作答的排序键：`(submitted_at DESC, id DESC)`。
 const String _answerOrder = 'a.submitted_at DESC, a.id DESC';
@@ -1490,6 +1526,6 @@ class _CurrentRows {
 
   final Map<String, EvidenceMaterialPagesCurrentResult> pages;
   final Map<String, EvidenceMessagesCurrentResult> messages;
-  final Map<String, EvidenceQuestionsCurrentResult> questions;
+  final Map<String, QuestionRow> questions;
   final Map<String, EvidenceAnswersCurrentResult> answers;
 }

@@ -10,7 +10,7 @@ import '../../domain/rules/uuid_v7.dart';
 import '../db/write_transactions.dart';
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
-import '../revisions/asset_store.dart';
+import '../asset_store.dart';
 import 'literal_match.dart';
 
 /// 材料查找的一行：材料本身与命中的一页。
@@ -32,7 +32,11 @@ typedef MaterialColumns = ({
   String id,
   String title,
   String kind,
-  String? sourceRef,
+  String? sourceFileHash,
+  int lastReadPage,
+  int totalPages,
+  String? outlineJson,
+  String parseStatus,
   String? sourceFileName,
   String? goalId,
   int pageCount,
@@ -53,47 +57,70 @@ class MaterialRepository {
   final Clock _clock;
   final AssetStore _assets;
 
+  Future<T> _write<T>(
+    WriteTransaction? txn,
+    Future<T> Function(WriteTransaction) action,
+  ) => txn == null
+      ? WriteTransactions(_db, clock: _clock).run(action)
+      : action(txn);
+
   Future<String> create({
     required String title,
-    MaterialKind kind = MaterialKind.text,
+    MaterialSourceKind kind = MaterialSourceKind.text,
     String? sourceRef,
     String? goalId,
+    String? outlineJson,
+    int totalPages = 0,
+    MaterialParseStatus parseStatus = MaterialParseStatus.ready,
     WriteTransaction? transaction,
   }) {
-    return _create(
-      title: title,
-      kind: kind,
-      sourceRef: sourceRef,
-      goalId: goalId,
-      executor: writeExecutor(transaction, _db),
+    return _write(
+      transaction,
+      (txn) => _create(
+        title: title,
+        kind: kind,
+        sourceRef: sourceRef,
+        goalId: goalId,
+        outlineJson: outlineJson,
+        totalPages: totalPages,
+        parseStatus: parseStatus,
+        txn: txn,
+      ),
     );
   }
 
   Future<String> _create({
     required String title,
-    required MaterialKind kind,
+    required MaterialSourceKind kind,
     required String? sourceRef,
     required String? goalId,
-    required RawExecutor executor,
+    required WriteTransaction txn,
     String? sourceFileName,
     String? sourceFileHash,
+    String? outlineJson,
+    int totalPages = 0,
+    MaterialParseStatus parseStatus = MaterialParseStatus.ready,
   }) async {
     final text = title.trim();
     if (text.isEmpty) throw ArgumentError('材料标题不能为空');
     final now = formatDateTime(_clock());
     final id = newUuidV7();
-    await executor.writeGenerated(
+    await txn.executor.writeGenerated(
       (db) => db.insertMaterial(
         id,
+        goalId,
         text,
         kind.value,
-        nullableText(sourceRef),
-        sourceFileName,
+        sourceFileName ?? nullableText(sourceRef),
         sourceFileHash,
-        goalId,
+        1,
+        totalPages,
+        outlineJson,
+        parseStatus.value,
         now,
       ),
     );
+    await txn.enqueueOutbox("material", id);
     return id;
   }
 
@@ -104,14 +131,21 @@ class MaterialRepository {
     pageNo: row.pageNo,
     content: row.content,
     label: row.label,
+    imageHash: row.imageHash,
+    createdAt: requiredDateTime(row.createdAt),
+    updatedAt: requiredDateTime(row.updatedAt),
   );
 
   /// 材料的两条查询挑的列相同，按同一组字段还原成领域模型。
   static Material _material(MaterialColumns row) => Material(
     id: row.id,
     title: row.title,
-    kind: MaterialKind.fromValue(row.kind),
-    sourceRef: row.sourceRef,
+    sourceKind: MaterialSourceKind.fromValue(row.kind),
+    sourceFileHash: row.sourceFileHash,
+    lastReadPage: row.lastReadPage,
+    totalPages: row.totalPages,
+    outlineJson: row.outlineJson,
+    parseStatus: MaterialParseStatus.fromValue(row.parseStatus),
     sourceFileName: row.sourceFileName,
     goalId: row.goalId,
     pageCount: row.pageCount,
@@ -122,8 +156,12 @@ class MaterialRepository {
   static Material _materialOf(MaterialByIdResult r) => _material((
     id: r.id,
     title: r.title,
-    kind: r.kind,
-    sourceRef: r.sourceRef,
+    kind: r.sourceKind,
+    sourceFileHash: r.sourceFileHash,
+    lastReadPage: r.lastReadPage,
+    totalPages: r.totalPages,
+    outlineJson: r.outlineJson,
+    parseStatus: r.parseStatus,
     sourceFileName: r.sourceFileName,
     goalId: r.goalId,
     pageCount: r.pageCount,
@@ -134,8 +172,12 @@ class MaterialRepository {
   static Material _materialOfList(MaterialListResult r) => _material((
     id: r.id,
     title: r.title,
-    kind: r.kind,
-    sourceRef: r.sourceRef,
+    kind: r.sourceKind,
+    sourceFileHash: r.sourceFileHash,
+    lastReadPage: r.lastReadPage,
+    totalPages: r.totalPages,
+    outlineJson: r.outlineJson,
+    parseStatus: r.parseStatus,
     sourceFileName: r.sourceFileName,
     goalId: r.goalId,
     pageCount: r.pageCount,
@@ -171,7 +213,10 @@ class MaterialRepository {
     final text = query.trim();
     if (text.isEmpty || limit <= 0) return const [];
     final titleMatch = literalMatchSql('m.title', text);
-    final sourceMatch = literalMatchSql("COALESCE(m.source_ref, '')", text);
+    final sourceMatch = literalMatchSql(
+      "COALESCE(m.source_file_name, '')",
+      text,
+    );
     final labelMatch = literalMatchSql("COALESCE(p.label, '')", text);
     final contentMatch = literalMatchSql('p.content', text);
     // 绑定参数的顺序按 SQL 里占位符出现的先后：页内条件在 JOIN 里，标题与
@@ -186,20 +231,20 @@ class MaterialRepository {
       (db) => db
           .customSelect(
             '''
-SELECT m.id, m.title, m.kind, m.source_ref, m.source_file_name, m.goal_id,
+SELECT m.id, m.title, m.source_kind AS kind,m.source_file_hash,m.last_read_page,m.total_pages,m.outline_json,m.parse_status, m.source_file_name, m.goal_id,
   m.created_at, m.updated_at,
-  (SELECT COUNT(*) FROM material_page c WHERE c.material_id = m.id)
+  (SELECT COUNT(*) FROM material_page c WHERE c.material_id = m.id AND c.deleted_at IS NULL)
     AS page_count,
   hp.page_no AS hit_page_no, hp.label AS hit_label,
   hp.content AS hit_content
 FROM material m
 LEFT JOIN material_page hp
-  ON hp.material_id = m.id
+  ON hp.material_id = m.id AND hp.deleted_at IS NULL
   AND hp.page_no = (
     SELECT MIN(p.page_no) FROM material_page p
-    WHERE p.material_id = m.id AND (${labelMatch.sql} OR ${contentMatch.sql})
+    WHERE p.material_id = m.id AND p.deleted_at IS NULL AND (${labelMatch.sql} OR ${contentMatch.sql})
   )
-WHERE (${titleMatch.sql} OR ${sourceMatch.sql} OR hp.material_id IS NOT NULL)
+WHERE m.deleted_at IS NULL AND (${titleMatch.sql} OR ${sourceMatch.sql} OR hp.material_id IS NOT NULL)
 ORDER BY m.updated_at DESC, m.id DESC
 LIMIT ? OFFSET ?
 ''',
@@ -218,7 +263,11 @@ LIMIT ? OFFSET ?
             id: row.read<String>('id'),
             title: row.read<String>('title'),
             kind: row.read<String>('kind'),
-            sourceRef: row.readNullable<String>('source_ref'),
+            sourceFileHash: row.readNullable<String>('source_file_hash'),
+            lastReadPage: row.read<int>('last_read_page'),
+            totalPages: row.read<int>('total_pages'),
+            outlineJson: row.readNullable<String>('outline_json'),
+            parseStatus: row.read<String>('parse_status'),
             sourceFileName: row.readNullable<String>('source_file_name'),
             goalId: row.readNullable<String>('goal_id'),
             pageCount: row.read<int>('page_count'),
@@ -238,10 +287,12 @@ LIMIT ? OFFSET ?
     WriteTransaction? transaction,
   }) async {
     final stamp = formatDateTime(_clock());
-    await writeExecutor(
-      transaction,
-      _db,
-    ).writeGenerated((db) => db.setMaterialGoal(goalId, stamp, id));
+    await _write(transaction, (txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.setMaterialGoal(goalId, stamp, id),
+      );
+      await txn.enqueueOutbox('material', id);
+    });
   }
 
   Future<List<MaterialPage>> pages(String materialId) async {
@@ -298,14 +349,19 @@ LIMIT ? OFFSET ?
     required int pageNo,
     required String content,
     String? label,
+    String? imageHash,
     WriteTransaction? transaction,
   }) {
-    return _addPage(
-      materialId: materialId,
-      pageNo: pageNo,
-      content: content,
-      label: label,
-      executor: writeExecutor(transaction, _db),
+    return _write(
+      transaction,
+      (txn) => _addPage(
+        materialId: materialId,
+        pageNo: pageNo,
+        content: content,
+        label: label,
+        imageHash: imageHash,
+        txn: txn,
+      ),
     );
   }
 
@@ -314,28 +370,38 @@ LIMIT ? OFFSET ?
     required int pageNo,
     required String content,
     required String? label,
-    required RawExecutor executor,
+    String? imageHash,
+    required WriteTransaction txn,
   }) async {
     if (pageNo <= 0) throw ArgumentError('页码从 1 开始');
     final text = content.trim();
-    if (text.isEmpty) throw ArgumentError('这一页还没有内容');
-    final existing = await executor.selectGenerated(
+    if (text.isEmpty && (imageHash == null || imageHash.isEmpty)) {
+      throw ArgumentError('这一页还没有内容');
+    }
+    final existing = await txn.executor.selectGenerated(
       (db) => db.materialPageByNumber(materialId, pageNo).getSingleOrNull(),
     );
     if (existing != null) throw PageNumberTaken(pageNo);
     final now = formatDateTime(_clock());
     final id = newUuidV7();
-    await executor.writeGenerated(
+    await txn.executor.writeGenerated(
       (db) => db.insertMaterialPage(
         id,
         materialId,
         pageNo,
-        nullableText(label),
+        label?.trim() ?? "",
         text,
+        imageHash,
         now,
       ),
     );
-    await _touch(materialId, now, executor: executor);
+    await txn.enqueueOutbox('material_page', id);
+    await txn.executor.execute(
+      'UPDATE material SET total_pages = MAX(total_pages, ?), updated_at = ? WHERE id = ?',
+      [pageNo, now, materialId],
+    );
+    await txn.enqueueOutbox("material", materialId);
+
     return id;
   }
 
@@ -346,11 +412,14 @@ LIMIT ? OFFSET ?
     String? label,
     WriteTransaction? transaction,
   }) {
-    return _correctPage(
-      pageId: pageId,
-      content: content,
-      label: label,
-      executor: writeExecutor(transaction, _db),
+    return _write(
+      transaction,
+      (txn) => _correctPage(
+        pageId: pageId,
+        content: content,
+        label: label,
+        txn: txn,
+      ),
     );
   }
 
@@ -358,19 +427,20 @@ LIMIT ? OFFSET ?
     required String pageId,
     required String content,
     required String? label,
-    required RawExecutor executor,
+    required WriteTransaction txn,
   }) async {
     final text = content.trim();
     if (text.isEmpty) throw ArgumentError('这一页还没有内容');
-    final materialId = await executor.selectGenerated(
+    final materialId = await txn.executor.selectGenerated(
       (db) => db.pageMaterialId(pageId).getSingleOrNull(),
     );
     if (materialId == null) throw StateError('这一页已不存在');
     final now = formatDateTime(_clock());
-    await executor.writeGenerated(
-      (db) => db.updateMaterialPage(text, nullableText(label), now, pageId),
+    await txn.executor.writeGenerated(
+      (db) => db.updateMaterialPage(text, label?.trim() ?? "", now, pageId),
     );
-    await _touch(materialId, now, executor: executor);
+    await txn.enqueueOutbox('material_page', pageId);
+    await txn.updateValues("material", materialId, {"updated_at": now});
   }
 
   /// 创建材料与导入的全部页码；传入 [transaction] 时整批落在同一个提交里。
@@ -379,23 +449,29 @@ LIMIT ? OFFSET ?
   Future<String> createWithPages({
     required String title,
     required List<MaterialPageDraft> pages,
-    MaterialKind kind = MaterialKind.text,
+    MaterialSourceKind kind = MaterialSourceKind.text,
     String? sourceRef,
     String? goalId,
+    String? outlineJson,
+    int? totalPages,
+    MaterialParseStatus parseStatus = MaterialParseStatus.ready,
     ({String name, String hash, Uint8List bytes})? sourceFile,
     WriteTransaction? transaction,
   }) async {
     _checkImportedPages(pages);
-    Future<String> save(RawExecutor executor) async {
+    Future<String> save(WriteTransaction txn) async {
       if (sourceFile != null) {
-        await _assets.putBytes(executor, sourceFile.hash, sourceFile.bytes);
+        await _assets.putBytes(txn.executor, sourceFile.hash, sourceFile.bytes);
       }
       final materialId = await _create(
         title: title,
         kind: kind,
         sourceRef: sourceRef,
         goalId: goalId,
-        executor: executor,
+        outlineJson: outlineJson,
+        totalPages: totalPages ?? pages.length,
+        parseStatus: parseStatus,
+        txn: txn,
         sourceFileName: sourceFile?.name,
         sourceFileHash: sourceFile?.hash,
       );
@@ -405,13 +481,14 @@ LIMIT ? OFFSET ?
           pageNo: page.pageNo,
           content: page.content,
           label: page.label,
-          executor: executor,
+          imageHash: page.imageHash,
+          txn: txn,
         );
       }
       return materialId;
     }
 
-    return save(writeExecutor(transaction, _db));
+    return _write(transaction, save);
   }
 
   Future<Uint8List?> sourceFileBytes(String materialId) async {
@@ -426,19 +503,10 @@ LIMIT ? OFFSET ?
     for (final page in pages) {
       if (page.pageNo <= 0) throw ArgumentError('页码从 1 开始');
       if (!seen.add(page.pageNo)) throw ArgumentError('第 ${page.pageNo} 页重复');
-      if (page.content.trim().isEmpty) {
+      if (page.content.trim().isEmpty &&
+          (page.imageHash == null || page.imageHash!.isEmpty)) {
         throw ArgumentError('第 ${page.pageNo} 页还没有内容');
       }
     }
-  }
-
-  Future<void> _touch(
-    String materialId,
-    String stamp, {
-    RawExecutor? executor,
-  }) async {
-    await (executor ?? _db).writeGenerated(
-      (db) => db.touchMaterial(stamp, materialId),
-    );
   }
 }

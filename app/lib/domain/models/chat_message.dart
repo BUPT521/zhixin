@@ -104,4 +104,27 @@ class ChatMessage {
       return const [];
     }
   }
+
+  ChatMessage copyWith({
+    String? content,
+    List<String>? imageHashes,
+    ChatMessagePayload? payload,
+    MessageHelpKind? helpKind,
+    String? questionId,
+    String? attemptId,
+    DateTime? updatedAt,
+  }) => ChatMessage(
+    id: id,
+    conversationId: conversationId,
+    questionId: questionId ?? this.questionId,
+    attemptId: attemptId ?? this.attemptId,
+    role: role,
+    helpKind: helpKind ?? this.helpKind,
+    content: content ?? this.content,
+    imageHashes: imageHashes ?? this.imageHashes,
+    payload: payload ?? this.payload,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt,
+  );
 }

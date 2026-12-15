@@ -320,33 +320,65 @@ class ServerClient {
         body: {'password': password},
       );
 
-  /// 清空该账号的同步序列，服务端位置回到 0；账号与备份保留。
-  Future<void> deleteSyncLog(String accessToken, {required String password}) =>
-      _send(
-        'DELETE',
-        '/v1/sync/commits',
-        accessToken: accessToken,
-        body: {'password': password},
-      );
-
-  /// 服务端序列的最新位置、保留下界与当前快照。
-  ///
-  /// [deviceId] 是本机设备标识，随同步请求发在 `X-Device-Id` 里；服务端据此更新
-  /// 账号级设备名册，并按能力声明决定压缩门槛是否要等这台设备（ADR-0048）。
-  Future<ServerHead> head(String accessToken, {String deviceId = ''}) async {
-    final json = await _json(
+  Future<ServerSyncState> syncState(
+    String token, {
+    String deviceId = '',
+  }) async => ServerSyncState.fromJson(
+    await _json(
       'GET',
-      '/v1/sync/head',
-      accessToken: accessToken,
+      '/v2/sync/state',
+      accessToken: token,
       headers: _syncHeaders(deviceId),
-    );
-    return ServerHead.fromJson(json);
-  }
+    ),
+  );
 
-  /// 账号最近出现过的设备，按最近出现时间倒序。
-  ///
-  /// 设备接口同样接受设备标识与能力声明，带上本机的两个头可以把这台设备记进
-  /// 名册，因此还没有同步过的新设备也能在账号页看到（ADR-0048）。
+  Future<ServerSyncPullResult> pullRows(
+    String token, {
+    required int generation,
+    required int afterSeq,
+    String deviceId = '',
+  }) async => ServerSyncPullResult.fromJson(
+    await _json(
+      'GET',
+      '/v2/sync/pull',
+      accessToken: token,
+      headers: _syncHeaders(deviceId),
+      query: {'after_seq': '$afterSeq', 'generation': '$generation'},
+    ),
+  );
+
+  Future<ServerSyncPushResult> pushRows(
+    String token, {
+    required int generation,
+    required List<SyncPushRowInput> rows,
+    String deviceId = '',
+  }) async => ServerSyncPushResult.fromJson(
+    await _json(
+      'POST',
+      '/v2/sync/push',
+      accessToken: token,
+      headers: _syncHeaders(deviceId),
+      body: {
+        'generation': generation,
+        'rows': rows.map((r) => r.toJson()).toList(),
+      },
+    ),
+  );
+
+  Future<ServerSyncRebaselineResult> rebaseline(
+    String token, {
+    required List<SyncPushRowInput> rows,
+    String deviceId = '',
+  }) async => ServerSyncRebaselineResult.fromJson(
+    await _json(
+      'POST',
+      '/v2/sync/rebaseline',
+      accessToken: token,
+      headers: _syncHeaders(deviceId),
+      body: {'rows': rows.map((r) => r.toJson()).toList()},
+    ),
+  );
+
   Future<List<ServerDevice>> devices(
     String accessToken, {
     String deviceId = '',
@@ -379,177 +411,6 @@ class ServerClient {
       body: {'device_id': deviceId, 'alias': alias.trim()},
     );
     return ServerDevice.fromJson(json);
-  }
-
-  /// 读当前快照指针；与 [head] 同形，没有登记过快照时 [ServerHead.snapshot] 为空。
-  Future<ServerHead> snapshot(String accessToken) async {
-    final json = await _json(
-      'GET',
-      '/v1/sync/snapshot',
-      accessToken: accessToken,
-    );
-    return ServerHead.fromJson(json);
-  }
-
-  /// 登记当前序列位置上的快照：`seq` 是覆盖到的位置，`sha256` 是已经上传的
-  /// 快照附件，`digest` 是整库摘要；[assetHashes] 可选地同时上报本机当前仍然
-  /// 引用的业务附件哈希清单，供服务端更新引用集合（Z11）。
-  Future<ServerHead> registerSnapshot(
-    String accessToken, {
-    required int seq,
-    required String sha256,
-    required String digest,
-    List<String>? assetHashes,
-    String deviceId = '',
-  }) async {
-    final json = await _json(
-      'PUT',
-      '/v1/sync/snapshot',
-      accessToken: accessToken,
-      body: {
-        'seq': seq,
-        'sha256': sha256,
-        'digest': digest,
-        'asset_hashes': ?assetHashes,
-      },
-      headers: _syncHeaders(deviceId),
-    );
-    return ServerHead.fromJson(json);
-  }
-
-  /// 上报本机在序列位置 [seq] 时仍被引用的全部业务附件哈希清单，供服务端整组
-  /// 替换引用集合并回收不再被引用的附件（Z11）。
-  Future<ServerHead> syncAssets(
-    String accessToken, {
-    required int seq,
-    required List<String> hashes,
-    String deviceId = '',
-  }) async {
-    final json = await _json(
-      'PUT',
-      '/v1/sync/assets',
-      accessToken: accessToken,
-      body: {'seq': seq, 'hashes': hashes},
-      headers: _syncHeaders(deviceId),
-    );
-    return ServerHead.fromJson(json);
-  }
-
-  /// 拉取一页提交。`after` 落在已经压缩的区间时抛 [SyncHistoryCompacted]，
-  /// 调用方据此下载快照、把本机换成快照内容之后从快照位置继续拉取。
-  Future<ServerCommitPage> pull(
-    String accessToken, {
-    int after = 0,
-    int limit = 200,
-    String deviceId = '',
-  }) async {
-    try {
-      final json = await _json(
-        'GET',
-        '/v1/sync/commits',
-        accessToken: accessToken,
-        query: {'after': '$after', 'limit': '$limit'},
-        headers: _syncHeaders(deviceId),
-      );
-      return ServerCommitPage.fromJson(json);
-    } on ServerProblem catch (error) {
-      if (!error.isHistoryCompacted) rethrow;
-      throw SyncHistoryCompacted.fromProblem(error);
-    }
-  }
-
-  /// 基于 `baseSeq` 推送一批提交；服务端位置已经变化时抛出 `conflict`，
-  /// `extra['head']` 给出最新位置。
-  ///
-  /// 响应里的 `seqs` 与请求的提交按条数与顺序一一对应，被当作重复跳过的提交
-  /// 回它原来的序号；客户端据此记下每条本机提交的云端序号，并判断整批是不是
-  /// 重放（ADR-0054 决定第 2 条）。
-  Future<ServerPushResult> push(
-    String accessToken, {
-    required int baseSeq,
-    required List<ServerCommit> commits,
-    String deviceId = '',
-  }) async {
-    final json = await _json(
-      'POST',
-      '/v1/sync/commits',
-      accessToken: accessToken,
-      body: {
-        'base_seq': baseSeq,
-        'commits': [for (final commit in commits) commit.toJson()],
-      },
-      headers: _syncHeaders(deviceId),
-    );
-    // 契约要求 head 与逐条序号都在；缺一项就不能认为这批提交已经送达，否则
-    // 客户端会把没传上去的提交记成已推送（ADR-0054）。任何不符合契约的响应
-    // 都按失败处理，让同步保留推送位置并在下一轮原样重试。
-    final head = (json['head'] as num?)?.toInt();
-    final rawSeqs = json['seqs'];
-    final seqs = [
-      if (rawSeqs is List)
-        for (final item in rawSeqs)
-          if (item is num) item.toInt(),
-    ];
-    if (head == null || rawSeqs is! List || seqs.length != commits.length) {
-      throw const ServerProblem(
-        code: 'invalid_response',
-        status: 200,
-        detail: '推送响应缺少 head，或 seqs 与提交条数不一致',
-      );
-    }
-    return ServerPushResult(head: head, seqs: seqs);
-  }
-
-  /// 账号的全部命名版本，包括墓碑（ADR-0054 决定第 4 条）。
-  Future<List<SyncRefRow>> refs(String accessToken) async {
-    final json = await _json('GET', '/v1/sync/refs', accessToken: accessToken);
-    return [
-      for (final item in (json['refs'] as List? ?? const []))
-        if (item is Map) SyncRefRow.fromJson(item.cast<String, Object?>()),
-    ];
-  }
-
-  /// 写入一个命名版本；比已存删除时间更早的写入不复活名字，此时返回已存的墓碑。
-  Future<SyncRefRow> putRef(
-    String accessToken, {
-    required String name,
-    required String commitUid,
-    String note = '',
-    DateTime? sourceUpdatedAt,
-  }) async {
-    final json = await _json(
-      'PUT',
-      '/v1/sync/refs',
-      accessToken: accessToken,
-      body: {
-        'name': name,
-        'commit_uid': commitUid,
-        'note': note,
-        if (sourceUpdatedAt != null)
-          'source_updated_at': sourceUpdatedAt.toUtc().toIso8601String(),
-      },
-    );
-    return SyncRefRow.fromJson(json);
-  }
-
-  /// 删除一个命名版本，服务端留下墓碑；之后别的设备推回这个名字也不会复活。
-  Future<SyncRefRow> deleteRef(
-    String accessToken, {
-    required String name,
-    DateTime? sourceUpdatedAt,
-  }) async {
-    final json = await _json(
-      'PUT',
-      '/v1/sync/refs',
-      accessToken: accessToken,
-      body: {
-        'name': name,
-        'delete': true,
-        if (sourceUpdatedAt != null)
-          'source_updated_at': sourceUpdatedAt.toUtc().toIso8601String(),
-      },
-    );
-    return SyncRefRow.fromJson(json);
   }
 
   Future<List<ServerBackup>> backupList(String accessToken) async {
@@ -737,6 +598,27 @@ class ServerClient {
     return ServerQuota.fromJson(json);
   }
 
+  /// 云端解析已上传的 PDF 材料并计入共享积分（`POST /v1/materials/pdf/parse`）。
+  Future<ServerPdfParseResult> parsePdf(
+    String accessToken, {
+    required String sha256,
+    String? title,
+    int? estimatedPages,
+  }) async {
+    final json = await _json(
+      'POST',
+      '/v1/materials/pdf/parse',
+      accessToken: accessToken,
+      body: {
+        'sha256': sha256,
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+        if (estimatedPages != null && estimatedPages > 0)
+          'estimated_pages': estimatedPages,
+      },
+    );
+    return ServerPdfParseResult.fromJson(json);
+  }
+
   static const _quotaPurchasePath = '/v1/me/model-quota-purchases';
 
   Future<QuotaPurchaseOverview> quotaPurchases(String accessToken) async {
@@ -889,19 +771,9 @@ class ServerClient {
     if (_ownsHttpClient) _http.close();
   }
 
-  /// 当前客户端声明的同步能力，与契约里的能力名一致。
-  static const String syncCapabilitySnapshot = 'snapshot';
-
-  /// 同步与名册请求共用的两个头：本机设备标识与能力声明。
-  ///
-  /// 头值只能是 ASCII：设备标识是 UUID 文本，能力名是小写英文，因此不用像备份的
-  /// 设备名那样做百分号编码。服务端按它们把设备记进账号级名册（ADR-0048）。
   Map<String, String> _syncHeaders(String deviceId) {
     final id = deviceId.trim();
-    return {
-      if (id.isNotEmpty) 'X-Device-Id': id,
-      'X-Sync-Capabilities': syncCapabilitySnapshot,
-    };
+    return {if (id.isNotEmpty) 'X-Device-Id': id};
   }
 
   Uri _uri(String path, [Map<String, String>? query]) =>

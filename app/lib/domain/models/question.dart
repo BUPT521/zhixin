@@ -104,6 +104,49 @@ class Question {
     final due = nextReviewAt;
     return due != null && !due.toUtc().isAfter(now.toUtc());
   }
+
+  Question copyWith({
+    String? goalId,
+    String? conversationId,
+    String? materialId,
+    int? pageNo,
+    String? stem,
+    List<String>? imageHashes,
+    String? referenceSolution,
+    QuestionMastery? mastery,
+    int? hintLevel,
+    int? intervalDays,
+    int? reviewCount,
+    DateTime? nextReviewAt,
+    bool clearNextReview = false,
+    DateTime? lastAttemptedAt,
+    DateTime? updatedAt,
+    List<KnowledgeTag>? tags,
+    Attempt? lastAttempt,
+    Attempt? openDraft,
+  }) => Question(
+    id: id,
+    goalId: goalId ?? this.goalId,
+    conversationId: conversationId ?? this.conversationId,
+    originMessageId: originMessageId,
+    materialId: materialId ?? this.materialId,
+    pageNo: pageNo ?? this.pageNo,
+    stem: stem ?? this.stem,
+    imageHashes: imageHashes ?? this.imageHashes,
+    referenceSolution: referenceSolution ?? this.referenceSolution,
+    mastery: mastery ?? this.mastery,
+    hintLevel: hintLevel ?? this.hintLevel,
+    intervalDays: intervalDays ?? this.intervalDays,
+    reviewCount: reviewCount ?? this.reviewCount,
+    nextReviewAt: clearNextReview ? null : (nextReviewAt ?? this.nextReviewAt),
+    lastAttemptedAt: lastAttemptedAt ?? this.lastAttemptedAt,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt,
+    tags: tags ?? this.tags,
+    lastAttempt: lastAttempt ?? this.lastAttempt,
+    openDraft: openDraft ?? this.openDraft,
+  );
 }
 
 /// 一次围绕某道题目的作答、过程提示记录与批改结论（01 `attempt`）。
@@ -156,6 +199,38 @@ class Attempt {
     true => hintUsed ? '提示下做对（L$maxHintLevel）' : '独立做对',
     false => '有误',
   };
+
+  Attempt copyWith({
+    String? answerText,
+    String? draftText,
+    String? solutionNote,
+    bool? isCorrect,
+    int? maxHintLevel,
+    String? feedback,
+    AttemptModelResult? modelResult,
+    String? modelBasis,
+    String? userBasis,
+    DateTime? submittedAt,
+    DateTime? updatedAt,
+  }) => Attempt(
+    id: id,
+    questionId: questionId,
+    sourceMessageId: sourceMessageId,
+    answerText: answerText ?? this.answerText,
+    draftText: draftText ?? this.draftText,
+    solutionNote: solutionNote ?? this.solutionNote,
+    isCorrect: isCorrect ?? this.isCorrect,
+    maxHintLevel: maxHintLevel ?? this.maxHintLevel,
+    feedback: feedback ?? this.feedback,
+    modelResult: modelResult ?? this.modelResult,
+    modelBasis: modelBasis ?? this.modelBasis,
+    userBasis: userBasis ?? this.userBasis,
+    redoOfAttemptId: redoOfAttemptId,
+    submittedAt: submittedAt ?? this.submittedAt,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt,
+  );
 }
 
 /// 题目与最近作答组合，用于今日待复习、错题本与模型上下文。

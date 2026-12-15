@@ -10,7 +10,10 @@ SELECT * FROM attempt
 WHERE question_id = :questionId AND deleted_at IS NULL
 ORDER BY COALESCE(submitted_at, created_at) DESC, id DESC;
 
-submittedAttemptsForQuestion:
+submittedAttemptsForQuestion(
+  REQUIRED :questionId AS TEXT,
+  REQUIRED :rowLimit AS INT OR NULL
+):
 SELECT * FROM attempt
 WHERE question_id = :questionId
   AND deleted_at IS NULL
@@ -60,7 +63,7 @@ UPDATE attempt SET
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;
 
-setAttemptModelAssessment:
+setAttemptModelAssessment(REQUIRED :isCorrect AS BOOL OR NULL):
 UPDATE attempt SET
   model_result = :modelResult,
   model_basis = :modelBasis,
@@ -128,9 +131,44 @@ LIMIT 1;
 
 evidenceAnswersCurrent:
 SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback,
-  a.submitted_at, q.conversation_id, q.stem
+  a.submitted_at, q.conversation_id, q.material_id, q.page_no, q.stem
 FROM attempt a
 JOIN question q ON q.id = a.question_id
 WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL
   AND a.submitted_at IS NOT NULL
   AND a.id IN (SELECT value FROM json_each(:attemptIds));
+
+evidenceThreadAttempts(
+  REQUIRED :questionId AS TEXT OR NULL,
+  REQUIRED :conversationId AS TEXT OR NULL,
+  REQUIRED :stem AS TEXT OR NULL,
+  REQUIRED :materialId AS TEXT OR NULL,
+  REQUIRED :pageNo AS INT OR NULL,
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :includeUnassigned AS INT,
+  REQUIRED :from AS TEXT OR NULL,
+  REQUIRED :to AS TEXT OR NULL,
+  REQUIRED :rowLimit AS INT
+):
+SELECT a.*,
+  q.conversation_id AS thread_conversation_id,
+  q.material_id AS thread_material_id,
+  q.page_no AS thread_page_no,
+  q.goal_id AS thread_goal_id,
+  q.stem AS thread_stem
+FROM attempt a
+JOIN question q ON q.id = a.question_id
+WHERE a.deleted_at IS NULL
+  AND q.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
+  AND (:questionId IS NULL OR q.id = :questionId)
+  AND (:conversationId IS NULL OR q.conversation_id = :conversationId)
+  AND (:stem IS NULL OR q.stem = :stem)
+  AND (:materialId IS NULL OR (q.material_id = :materialId
+    AND (:pageNo IS NULL OR q.page_no = :pageNo)))
+  AND (:goalId IS NULL OR q.goal_id = :goalId
+    OR (:includeUnassigned = 1 AND q.goal_id IS NULL))
+  AND (:from IS NULL OR a.submitted_at >= :from)
+  AND (:to IS NULL OR a.submitted_at < :to)
+ORDER BY a.submitted_at DESC, a.id DESC
+LIMIT :rowLimit;

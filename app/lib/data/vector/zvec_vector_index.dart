@@ -38,6 +38,7 @@ class ZvecVectorIndex implements VectorIndex {
 
   static const String _embeddingField = 'embedding';
   static const String _contentField = 'content';
+  static const String _hasVectorField = 'has_vector';
 
   /// 向量 collection 保存的片段文本哈希；用来在重建时跳过没有变化的片段。
   static const String _textHashField = 'text_hash';
@@ -208,8 +209,9 @@ class ZvecVectorIndex implements VectorIndex {
   static bool _isTextOnly(EmbeddingModelSpec spec) =>
       spec.id == textOnlyModelSpec.id;
 
-  /// 两套 collection 的 schema 由此分开：文本 collection 存正文并建全文索引，
-  /// 向量 collection 存向量与文本哈希、不存正文，维度随嵌入来源变化。
+  /// 单一文档混合 collection 的 schema：总是包含标量预过滤字段与 `content`
+  /// 全文索引；配置嵌入模型时在同一 collection 中增加 `embedding`、`text_hash`
+  /// 与 `has_vector` 字段（ADR-0124 决定第 1 条）。
   static List<ZvecFieldSpec> _fieldSpecs(EmbeddingModelSpec spec) {
     final textOnly = _isTextOnly(spec);
     return <ZvecFieldSpec>[
@@ -220,6 +222,7 @@ class ZvecVectorIndex implements VectorIndex {
           dimension: spec.dim,
           indexKind: ZvecBridgeIndexKind.flat,
           metric: ZvecBridgeMetric.cosine,
+          nullable: true,
         ),
       const ZvecFieldSpec(
         name: 'source_key',
@@ -243,27 +246,29 @@ class ZvecVectorIndex implements VectorIndex {
         indexKind: ZvecBridgeIndexKind.invert,
         nullable: true,
       ),
-      if (textOnly)
-        const ZvecFieldSpec(
-          name: _contentField,
-          type: ZvecBridgeFieldType.string,
-          indexKind: ZvecBridgeIndexKind.fts,
-          tokenizer: 'jieba',
-          ftsFilters: _ftsFilters,
-        )
-      else
+      const ZvecFieldSpec(
+        name: _contentField,
+        type: ZvecBridgeFieldType.string,
+        indexKind: ZvecBridgeIndexKind.fts,
+        tokenizer: 'jieba',
+        ftsFilters: _ftsFilters,
+      ),
+      if (!textOnly) ...[
         const ZvecFieldSpec(
           name: _textHashField,
           type: ZvecBridgeFieldType.string,
+          nullable: true,
         ),
+        const ZvecFieldSpec(
+          name: _hasVectorField,
+          type: ZvecBridgeFieldType.int64,
+          indexKind: ZvecBridgeIndexKind.invert,
+        ),
+      ],
       const ZvecFieldSpec(
         name: 'source_version',
         type: ZvecBridgeFieldType.string,
       ),
-      // 定位串仍然写：旧 collection 的这一列是非空字段，写入时缺了它，引擎会
-      // 按“字段缺失”拒掉整条文档（见 zb_collection_upsert 的逐条失败）。检索
-      // 侧已经不读它，命中由来源键还原定位；留这一列换来的是不必抬升文本处理
-      // 版本、也不必让既有用户整库重新嵌入。
       const ZvecFieldSpec(
         name: 'locator_json',
         type: ZvecBridgeFieldType.string,
@@ -447,26 +452,24 @@ class ZvecVectorIndex implements VectorIndex {
     _ensureOpen();
     const batchSize = 500;
     final result = <String, IndexedSource>{};
+    final textOnly = _isTextOnly(spec);
     for (var start = 0; start < keys.length; start += batchSize) {
       final end = (start + batchSize).clamp(start, keys.length);
       final batch = [for (final key in keys.sublist(start, end)) '$key#0'];
       final List<ZvecBridgeHit> hits;
       try {
-        // 来源键与主键的关系是固定的：主键就是 `'$sourceKey#0'`，`docs_to_json`
-        // 必然带回 `pk`，因此不必再取一列 `source_key`。版本与片段数才是判断
-        // 要不要重写需要的。
         hits = _collection.fetch(
           batch,
-          outputFields: const ['source_version', 'chunk_count'],
+          outputFields: [
+            'source_version',
+            'chunk_count',
+            if (!textOnly) _hasVectorField,
+          ],
         );
       } on ZvecBridgeException catch (error) {
         throw VectorStoreFailure('读取索引来源失败：${error.message}');
       }
       for (final hit in hits) {
-        // 主键是唯一可靠的来源键来源：来源键已由 `_safeKey` 限制不含 `#`，
-        // 因此 `'$sourceKey#0'` 只有一种切法。主键不合形状说明索引已经损坏，
-        // 不能静默跳过：跳过的来源会被当成“没写过”，下一轮重复嵌入却永远写
-        // 不进去，这里按结构损坏报出去，由刷新流程整份重建。
         final pk = hit.pk;
         if (pk == null || !pk.endsWith('#0')) {
           throw VectorStoreFailure('索引来源的主键形状不正确：${pk ?? '空'}');
@@ -477,7 +480,12 @@ class ZvecVectorIndex implements VectorIndex {
         if (version is! String || chunks is! int) {
           throw VectorStoreFailure('索引来源字段缺失或类型不对：$pk');
         }
-        result[key] = IndexedSource(sourceVersion: version, chunks: chunks);
+        final hasVector = !textOnly && hit.fields[_hasVectorField] == 1;
+        result[key] = IndexedSource(
+          sourceVersion: version,
+          chunks: chunks,
+          hasVector: hasVector,
+        );
       }
     }
     return result;
@@ -554,16 +562,14 @@ class ZvecVectorIndex implements VectorIndex {
   }) {
     _ensureOpen();
     final textOnly = _isTextOnly(spec);
-    // 文本 collection 按正文条数写，向量 collection 按向量条数写；两者都必须
-    // 与各自的输入对齐，否则会在检索时读到错位的片段。
-    final count = textOnly ? chunks.length : hashes.length;
-    if (!textOnly && hashes.length != vectors.length) {
+    final count = chunks.length;
+    final hasVectors = !textOnly && vectors.isNotEmpty;
+    if (hasVectors &&
+        (hashes.length != count || vectors.length != count)) {
       throw ArgumentError('片段数与向量数不一致');
     }
     final sourceKey = locator.sourceKey;
     _validateKey(sourceKey);
-    // 知道旧片段数时只用它判断要不要删；不知道时按 0 号片段读一次当前片段数。
-    // 无论哪条路径，新来源与单片段来源都不再发一次没有作用的删除。
     final previous = previousChunks ?? _currentChunkCount(sourceKey);
     if (count == 0) {
       _deleteChunkKeys(sourceKey, 0, previous);
@@ -577,15 +583,15 @@ class ZvecVectorIndex implements VectorIndex {
           sourceVersion: sourceVersion,
           chunk: index,
           chunkCount: count,
-          content: textOnly ? chunks[index] : null,
-          textHash: textOnly ? null : hashes[index],
+          content: chunks[index],
+          textHash: hasVectors ? hashes[index] : null,
           createdAt: createdAt,
-          vector: textOnly ? null : normalizeVectorF32(vectors[index]),
+          vector: hasVectors ? normalizeVectorF32(vectors[index]) : null,
+          withVectorSchema: !textOnly,
         ),
       );
     }
     _writeBatch(tail);
-    // 旧版本多出来的片段按明确主键删除，再写 0 号片段作为这个来源的提交记录。
     _deleteChunkKeys(sourceKey, count, previous);
     _writeBatch([
       _makeDoc(
@@ -593,10 +599,11 @@ class ZvecVectorIndex implements VectorIndex {
         sourceVersion: sourceVersion,
         chunk: 0,
         chunkCount: count,
-        content: textOnly ? chunks[0] : null,
-        textHash: textOnly ? null : hashes[0],
+        content: chunks[0],
+        textHash: hasVectors ? hashes[0] : null,
         createdAt: createdAt,
-        vector: textOnly ? null : normalizeVectorF32(vectors[0]),
+        vector: hasVectors ? normalizeVectorF32(vectors[0]) : null,
+        withVectorSchema: !textOnly,
       ),
     ]);
   }
@@ -609,26 +616,26 @@ class ZvecVectorIndex implements VectorIndex {
     final tails = <ZvecDocument>[];
     final commits = <ZvecDocument>[];
     final deleteKeys = <String>[];
-    // 单位化按批次做：调用方已经算好时直接复用缓冲；没算好就在这里补一次，
-    // 批量接口不依赖“调用方一定已经单位化”这个约定。
     final vectorsByWrite = <int, List<Float32List>>{};
     for (var w = 0; w < writes.length; w++) {
-      final vectors = writes[w].vectors;
-      if (textOnly || vectors.isEmpty) continue;
-      vectorsByWrite[w] = writes[w].normalized
-          ? vectors
-          : [for (final vector in vectors) normalizeVectorF32(vector)];
+      final write = writes[w];
+      if (textOnly || write.vectors.isEmpty) continue;
+      if (write.hashes.length != write.chunks.length ||
+          write.vectors.length != write.chunks.length) {
+        throw ArgumentError('片段数与向量数不一致');
+      }
+      vectorsByWrite[w] = write.normalized
+          ? write.vectors
+          : [for (final vector in write.vectors) normalizeVectorF32(vector)];
     }
     for (var w = 0; w < writes.length; w++) {
       final write = writes[w];
       final locator = write.locator;
       final sourceKey = locator.sourceKey;
       _validateKey(sourceKey);
-      final count = textOnly ? write.chunks.length : write.hashes.length;
-      if (!textOnly && write.hashes.length != write.vectors.length) {
-        throw ArgumentError('片段数与向量数不一致');
-      }
+      final count = write.chunks.length;
       final vectors = vectorsByWrite[w];
+      final hasVectors = vectors != null && count > 0;
       for (var index = 1; index < count; index++) {
         tails.add(
           _makeDoc(
@@ -636,10 +643,11 @@ class ZvecVectorIndex implements VectorIndex {
             sourceVersion: write.sourceVersion,
             chunk: index,
             chunkCount: count,
-            content: textOnly ? write.chunks[index] : null,
-            textHash: textOnly ? null : write.hashes[index],
+            content: write.chunks[index],
+            textHash: hasVectors ? write.hashes[index] : null,
             createdAt: write.createdAt,
-            vector: textOnly ? null : vectors![index],
+            vector: hasVectors ? vectors[index] : null,
+            withVectorSchema: !textOnly,
           ),
         );
       }
@@ -655,10 +663,11 @@ class ZvecVectorIndex implements VectorIndex {
             sourceVersion: write.sourceVersion,
             chunk: 0,
             chunkCount: count,
-            content: textOnly ? write.chunks[0] : null,
-            textHash: textOnly ? null : write.hashes[0],
+            content: write.chunks[0],
+            textHash: hasVectors ? write.hashes[0] : null,
             createdAt: write.createdAt,
-            vector: textOnly ? null : vectors![0],
+            vector: hasVectors ? vectors[0] : null,
+            withVectorSchema: !textOnly,
           ),
         );
       }
@@ -674,13 +683,30 @@ class ZvecVectorIndex implements VectorIndex {
     required String sourceVersion,
     required int chunk,
     required int chunkCount,
-    required String? content,
+    required String content,
     required String? textHash,
     required String createdAt,
     required Float32List? vector,
+    required bool withVectorSchema,
   }) {
     final fields = <ZvecFieldValue>[
-      if (vector != null) ZvecFieldValue.vector(_embeddingField, vector),
+      if (withVectorSchema) ...[
+        if (vector != null)
+          ZvecFieldValue.vector(_embeddingField, vector)
+        else
+          ZvecFieldValue.nullField(
+            _embeddingField,
+            type: ZvecBridgeFieldType.vector,
+          ),
+        if (textHash != null)
+          ZvecFieldValue.string(_textHashField, textHash)
+        else
+          ZvecFieldValue.nullField(
+            _textHashField,
+            type: ZvecBridgeFieldType.string,
+          ),
+        ZvecFieldValue.int64(_hasVectorField, vector != null ? 1 : 0),
+      ],
       ZvecFieldValue.string('source_key', locator.sourceKey),
       ZvecFieldValue.string('kind', locator.kind),
       if (locator.materialId == null)
@@ -697,8 +723,7 @@ class ZvecVectorIndex implements VectorIndex {
         )
       else
         ZvecFieldValue.string('conversation_id', locator.conversationId!),
-      if (content != null) ZvecFieldValue.string(_contentField, content),
-      if (textHash != null) ZvecFieldValue.string(_textHashField, textHash),
+      ZvecFieldValue.string(_contentField, content),
       ZvecFieldValue.string('source_version', sourceVersion),
       ZvecFieldValue.string('locator_json', VectorIndex.jsonOf(locator)),
       ZvecFieldValue.string('created_at', createdAt),
@@ -794,11 +819,15 @@ class ZvecVectorIndex implements VectorIndex {
     if (k <= 0 || query.isEmpty) return const [];
     final List<ZvecBridgeHit> hits;
     try {
+      final baseFilter = _filterFor(prefilter);
+      final vectorFilter = baseFilter == null
+          ? '$_hasVectorField = 1'
+          : '$_hasVectorField = 1 and ($baseFilter)';
       hits = _collection.searchVector(
         field: _embeddingField,
         vector: normalizeVectorF32(query),
         topk: k,
-        filter: _filterFor(prefilter),
+        filter: vectorFilter,
         outputFields: const ['source_key', 'chunk', 'source_version'],
       );
     } on ZvecBridgeException catch (error) {
@@ -843,7 +872,6 @@ class ZvecVectorIndex implements VectorIndex {
     bool includeContent = true,
   }) {
     _ensureOpen();
-    if (!_isTextOnly(spec)) return const [];
     if (k <= 0) return const [];
     final queryText = text.trim();
     if (queryText.isEmpty) return const [];

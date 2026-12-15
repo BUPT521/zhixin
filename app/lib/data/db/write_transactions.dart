@@ -3,6 +3,7 @@ import '../../domain/rules/time_format.dart';
 import 'drift/tables.dart' show syncedTableNames;
 import 'guarded_database.dart';
 import 'raw_executor.dart';
+import 'sql.dart';
 
 /// 一次业务写入拿到的事务上下文；同一命令内的多张表写入共用它，并在提交前登记 `sync_outbox`。
 class WriteTransaction {
@@ -17,6 +18,12 @@ class WriteTransaction {
   final Set<String> _changedTables;
   final DateTime Function() _clock;
   String? _receiptId;
+
+  /// 本次事务的统一时刻，写库与回执共用。
+  DateTime get now => _clock();
+
+  /// 毫秒 UTC ISO-8601 文本（01 D7）。
+  String get stamp => formatDateTime(_clock());
 
   /// 记录本次事务触及的表名，供 [GuardedDatabase] 在提交后刷新订阅与向量索引。
   void touchTable(String table) => _changedTables.add(table);
@@ -41,6 +48,85 @@ class WriteTransaction {
     for (final rowId in rowIds) {
       await enqueueOutbox(tableName, rowId);
     }
+  }
+
+  /// 插入业务表的一行：`values` 里带主键，写入后登记到同步队列。
+  Future<void> insertValues(String table, Map<String, Object?> values) async {
+    if (!values.containsKey('updated_at')) {
+      values = {...values, 'updated_at': stamp};
+    }
+    if (!values.containsKey('created_at')) {
+      values = {...values, 'created_at': stamp};
+    }
+    await insertRow(executor, table, values);
+    touchTable(table);
+    final rowId = values['id'];
+    if (rowId is String) await enqueueOutbox(table, rowId);
+  }
+
+  /// 按主键改写业务表的一行，自动补 `updated_at` 并登记到同步队列。
+  Future<void> updateValues(
+    String table,
+    String rowId,
+    Map<String, Object?> values,
+  ) async {
+    if (values.isEmpty) return;
+    final payload = {...values};
+    payload['updated_at'] ??= stamp;
+    await updateRow(
+      executor,
+      table,
+      payload,
+      where: 'id = ?',
+      whereArgs: [rowId],
+    );
+    touchTable(table);
+    await enqueueOutbox(table, rowId);
+  }
+
+  /// 软删除一行：只写 `deleted_at` 与 `updated_at`，删除事实本身也要同步。
+  Future<void> softDeleteValues(String table, String rowId) async {
+    final nowIso = stamp;
+    await updateRow(
+      executor,
+      table,
+      {'deleted_at': nowIso, 'updated_at': nowIso},
+      where: 'id = ?',
+      whereArgs: [rowId],
+    );
+    touchTable(table);
+    await enqueueOutbox(table, rowId);
+  }
+
+  /// 撤销软删除。
+  Future<void> restoreValues(String table, String rowId) async {
+    await updateRow(
+      executor,
+      table,
+      {'deleted_at': null, 'updated_at': stamp},
+      where: 'id = ?',
+      whereArgs: [rowId],
+    );
+    touchTable(table);
+    await enqueueOutbox(table, rowId);
+  }
+
+  /// 写本机辅助表：只广播表变更，不登记同步队列。
+  Future<void> writeLocal(
+    String table,
+    Map<String, Object?> values, {
+    required String where,
+    List<Object?>? whereArgs,
+  }) async {
+    if (values.isEmpty) return;
+    await updateRow(
+      executor,
+      table,
+      {...values, 'updated_at': stamp},
+      where: where,
+      whereArgs: whereArgs,
+    );
+    touchTable(table);
   }
 
   /// 本次事务在 `action_receipt` 记下的撤销回执标识。

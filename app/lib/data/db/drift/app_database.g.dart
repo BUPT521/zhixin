@@ -10950,6 +10950,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.messages.mapFromRow);
   }
 
+  Selectable<MessageRow> firstUserMessageOf(String conversationId) {
+    return customSelect(
+      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at ASC, id ASC LIMIT 1',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.messages},
+    ).asyncMap(this.messages.mapFromRow);
+  }
+
+  Selectable<MessageRow> lastUserMessageOf(String conversationId) {
+    return customSelect(
+      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at DESC, id DESC LIMIT 1',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.messages},
+    ).asyncMap(this.messages.mapFromRow);
+  }
+
   Selectable<MessageRow> messagesForQuestion(String? questionId) {
     return customSelect(
       'SELECT * FROM message WHERE question_id = ?1 AND deleted_at IS NULL ORDER BY created_at ASC, id ASC',
@@ -11117,7 +11133,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String messageId,
   ) {
     return customSelect(
-      'SELECT m.id, m.conversation_id, m.question_id, m.content, m.updated_at, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL LIMIT 1',
+      'SELECT m.id, m.conversation_id, m.question_id, m.content, m.created_at, m.updated_at, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(messageId)],
       readsFrom: {this.messages, this.conversations},
     ).map(
@@ -11126,6 +11142,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         conversationId: row.read<String>('conversation_id'),
         questionId: row.readNullable<String>('question_id'),
         content: row.read<String>('content'),
+        createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         goalId: row.readNullable<String>('goal_id'),
         materialId: row.readNullable<String>('material_id'),
@@ -12188,11 +12205,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<AttemptRow> submittedAttemptsForQuestion(
     String questionId,
-    String rowLimit,
+    int? rowLimit,
   ) {
     return customSelect(
       'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL AND submitted_at IS NOT NULL ORDER BY submitted_at DESC, id DESC LIMIT COALESCE(?2, -1)',
-      variables: [Variable<String>(questionId), Variable<String>(rowLimit)],
+      variables: [Variable<String>(questionId), Variable<int>(rowLimit)],
       readsFrom: {this.attempts},
     ).asyncMap(this.attempts.mapFromRow);
   }
@@ -12277,7 +12294,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String? modelResult,
     String? modelBasis,
     String feedback,
-    String isCorrect,
+    bool? isCorrect,
     String stamp,
     String attemptId,
   ) {
@@ -12287,7 +12304,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(modelResult),
         Variable<String>(modelBasis),
         Variable<String>(feedback),
-        Variable<String>(isCorrect),
+        Variable<bool>(isCorrect),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -12420,7 +12437,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String attemptIds,
   ) {
     return customSelect(
-      'SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback, a.submitted_at, q.conversation_id, q.stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND a.id IN (SELECT value FROM json_each(?1))',
+      'SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback, a.submitted_at, q.conversation_id, q.material_id, q.page_no, q.stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND a.id IN (SELECT value FROM json_each(?1))',
       variables: [Variable<String>(attemptIds)],
       readsFrom: {this.attempts, this.questions},
     ).map(
@@ -12432,7 +12449,66 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         feedback: row.read<String>('feedback'),
         submittedAt: row.readNullable<String>('submitted_at'),
         conversationId: row.readNullable<String>('conversation_id'),
+        materialId: row.readNullable<String>('material_id'),
+        pageNo: row.readNullable<int>('page_no'),
         stem: row.read<String>('stem'),
+      ),
+    );
+  }
+
+  Selectable<EvidenceThreadAttemptsResult> evidenceThreadAttempts(
+    String? questionId,
+    String? conversationId,
+    String? stem,
+    String? materialId,
+    int? pageNo,
+    String? goalId,
+    int includeUnassigned,
+    String? from,
+    String? to,
+    int rowLimit,
+  ) {
+    return customSelect(
+      'SELECT a.*, q.conversation_id AS thread_conversation_id, q.material_id AS thread_material_id, q.page_no AS thread_page_no, q.goal_id AS thread_goal_id, q.stem AS thread_stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND (?1 IS NULL OR q.id = ?1) AND (?2 IS NULL OR q.conversation_id = ?2) AND (?3 IS NULL OR q.stem = ?3) AND (?4 IS NULL OR (q.material_id = ?4 AND (?5 IS NULL OR q.page_no = ?5))) AND (?6 IS NULL OR q.goal_id = ?6 OR (?7 = 1 AND q.goal_id IS NULL)) AND (?8 IS NULL OR a.submitted_at >= ?8) AND (?9 IS NULL OR a.submitted_at < ?9) ORDER BY a.submitted_at DESC, a.id DESC LIMIT ?10',
+      variables: [
+        Variable<String>(questionId),
+        Variable<String>(conversationId),
+        Variable<String>(stem),
+        Variable<String>(materialId),
+        Variable<int>(pageNo),
+        Variable<String>(goalId),
+        Variable<int>(includeUnassigned),
+        Variable<String>(from),
+        Variable<String>(to),
+        Variable<int>(rowLimit),
+      ],
+      readsFrom: {this.questions, this.attempts},
+    ).map(
+      (QueryRow row) => EvidenceThreadAttemptsResult(
+        id: row.read<String>('id'),
+        questionId: row.read<String>('question_id'),
+        sourceMessageId: row.readNullable<String>('source_message_id'),
+        answerText: row.read<String>('answer_text'),
+        draftText: row.read<String>('draft_text'),
+        solutionNote: row.read<String>('solution_note'),
+        isCorrect: row.readNullable<bool>('is_correct'),
+        maxHintLevel: row.read<int>('max_hint_level'),
+        feedback: row.read<String>('feedback'),
+        modelResult: row.readNullable<String>('model_result'),
+        modelBasis: row.readNullable<String>('model_basis'),
+        userBasis: row.readNullable<String>('user_basis'),
+        redoOfAttemptId: row.readNullable<String>('redo_of_attempt_id'),
+        submittedAt: row.readNullable<String>('submitted_at'),
+        createdAt: row.read<String>('created_at'),
+        updatedAt: row.read<String>('updated_at'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+        threadConversationId: row.readNullable<String>(
+          'thread_conversation_id',
+        ),
+        threadMaterialId: row.readNullable<String>('thread_material_id'),
+        threadPageNo: row.readNullable<int>('thread_page_no'),
+        threadGoalId: row.readNullable<String>('thread_goal_id'),
+        threadStem: row.read<String>('thread_stem'),
       ),
     );
   }
@@ -12752,6 +12828,7 @@ class EvidenceMessageSourceByIdResult {
   final String conversationId;
   final String? questionId;
   final String content;
+  final String createdAt;
   final String updatedAt;
   final String? goalId;
   final String? materialId;
@@ -12760,6 +12837,7 @@ class EvidenceMessageSourceByIdResult {
     required this.conversationId,
     this.questionId,
     required this.content,
+    required this.createdAt,
     required this.updatedAt,
     this.goalId,
     this.materialId,
@@ -13197,6 +13275,8 @@ class EvidenceAnswersCurrentResult {
   final String feedback;
   final String? submittedAt;
   final String? conversationId;
+  final String? materialId;
+  final int? pageNo;
   final String stem;
   EvidenceAnswersCurrentResult({
     required this.id,
@@ -13206,6 +13286,57 @@ class EvidenceAnswersCurrentResult {
     required this.feedback,
     this.submittedAt,
     this.conversationId,
+    this.materialId,
+    this.pageNo,
     required this.stem,
+  });
+}
+
+class EvidenceThreadAttemptsResult {
+  final String id;
+  final String questionId;
+  final String? sourceMessageId;
+  final String answerText;
+  final String draftText;
+  final String solutionNote;
+  final bool? isCorrect;
+  final int maxHintLevel;
+  final String feedback;
+  final String? modelResult;
+  final String? modelBasis;
+  final String? userBasis;
+  final String? redoOfAttemptId;
+  final String? submittedAt;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  final String? threadConversationId;
+  final String? threadMaterialId;
+  final int? threadPageNo;
+  final String? threadGoalId;
+  final String threadStem;
+  EvidenceThreadAttemptsResult({
+    required this.id,
+    required this.questionId,
+    this.sourceMessageId,
+    required this.answerText,
+    required this.draftText,
+    required this.solutionNote,
+    this.isCorrect,
+    required this.maxHintLevel,
+    required this.feedback,
+    this.modelResult,
+    this.modelBasis,
+    this.userBasis,
+    this.redoOfAttemptId,
+    this.submittedAt,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+    this.threadConversationId,
+    this.threadMaterialId,
+    this.threadPageNo,
+    this.threadGoalId,
+    required this.threadStem,
   });
 }

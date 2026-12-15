@@ -226,6 +226,7 @@ List<MaterialPageDraft> _sections(
       pageNo: result.length + 1,
       content: buffer.toString(),
       label: heading,
+      imageHash: null,
     ));
     buffer.clear();
   }

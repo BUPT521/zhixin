@@ -1,4 +1,10 @@
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:sqlite3/sqlite3.dart' as sqlite;
+
+import '../asset_store.dart';
+
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -7,6 +13,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../db/app_database.dart';
+import '../repository/sync_repository.dart';
 import '../../domain/rules/attachments.dart';
 import '../../domain/rules/package_budget.dart';
 import '../db/raw_executor.dart';
@@ -57,12 +64,85 @@ class DataPackageService {
   final PackageBudget budget;
   final Clock clock;
 
-  /// 预检旧格式的数据包：核对 manifest、schema、图片与暂存库，返回包内规模。
-  ///
-  /// 恢复入口先调用它，确认包能恢复再让用户确认覆盖；校验失败时不碰当前库。
-  /// 结果与版本库备份共用 [RestoreInspection]，`schemaVersion` 取 manifest 里
-  /// 已经核对过的值，不用当前常量顶替。解压、校验与只读统计在短任务 isolate
-  /// 内执行，不占界面线程。
+  Future<Uint8List> exportPackage() async {
+    final source = dbPath,
+        root = filesDir,
+        version = appVersion,
+        schema = schemaVersion;
+    final stamp = clock().toUtc().toIso8601String();
+    final limits = budget;
+    return Isolate.run(() async {
+      final temp = await Directory.systemTemp.createTemp('zhixin_export_');
+      try {
+        final copy = p.join(temp.path, dbEntryName);
+        final db = sqlite.sqlite3.open(source, mode: sqlite.OpenMode.readOnly);
+        try {
+          db.execute('VACUUM INTO ?', [copy]);
+        } finally {
+          db.close();
+        }
+        final snapshot = sqlite.sqlite3.open(copy);
+        try {
+          if (snapshot.userVersion != schema)
+            throw const BackupException('数据库版本不匹配');
+          snapshot.execute('PRAGMA secure_delete = ON');
+          snapshot.execute('DELETE FROM sync_outbox');
+          snapshot.execute('DELETE FROM action_receipt');
+          snapshot.execute(
+            "DELETE FROM app_meta WHERE key IN ('sync_generation','sync_last_seq','sync_restore_pending')",
+          );
+          snapshot.execute('VACUUM');
+        } finally {
+          snapshot.close();
+        }
+        final archive = Archive();
+        final digests = <String, String>{};
+        final read = openReadOnlyDatabase(copy);
+        try {
+          for (final hash in await AssetStore.currentHashes(read)) {
+            if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash))
+              throw const BackupException('附件哈希格式不正确');
+            final name = assetZipPath(hash, sharded: true);
+            final file = File(
+              p.join(root, assetsEntryDir, assetRelativePath(hash)),
+            );
+            if (!await file.exists() ||
+                await file.length() > limits.maxAttachmentBytes)
+              throw const BackupException('附件缺失或超过大小限制');
+            final data = await file.readAsBytes();
+            if (sha256.convert(data).toString() != hash)
+              throw const BackupException('附件校验失败');
+            archive.addFile(ArchiveFile.bytes(name, data));
+            digests[name] = hash;
+          }
+        } finally {
+          await read.close();
+        }
+        final manifest = BackupManifest(
+          schemaVersion: schema,
+          appVersion: version,
+          exportedAt: stamp,
+          assetCount: digests.length,
+          assets: digests,
+        );
+        archive.addFile(
+          ArchiveFile.bytes(
+            manifestEntryName,
+            utf8.encode(jsonEncode(manifest.toJson())),
+          ),
+        );
+        archive.addFile(
+          ArchiveFile.bytes(dbEntryName, await File(copy).readAsBytes()),
+        );
+        final bytes = Uint8List.fromList(ZipEncoder().encode(archive));
+        _decodeArchiveWith(bytes, limits);
+        return bytes;
+      } finally {
+        await temp.delete(recursive: true);
+      }
+    });
+  }
+
   Future<RestoreInspection> inspectPackage(Uint8List bytes) {
     final currentSchema = schemaVersion;
     final currentBudget = budget;
@@ -95,8 +175,7 @@ class DataPackageService {
     if (dbBytes == null || dbBytes.isEmpty) {
       throw const BackupException('数据包中没有可用的 zhixin.db');
     }
-    final images = _readArchiveImages(archive);
-    _verifyImages(manifest, images);
+    final assets = _readAssets(archive, manifest);
 
     final workDir = await Directory.systemTemp.createTemp(
       'zhixin_package_check_',
@@ -108,14 +187,22 @@ class DataPackageService {
         path: stagedDbPath,
         manifestSchemaVersion: manifest.schemaVersion,
       );
+      final checked = openReadOnlyDatabase(stagedDbPath);
+      try {
+        final hashes = await AssetStore.currentHashes(checked);
+        if (hashes.length != assets.length ||
+            !hashes.containsAll(manifest.assets.values))
+          throw const BackupException('附件清单与数据库引用不一致');
+      } finally {
+        await checked.close();
+      }
       final counts = await _countRows(stagedDbPath);
       return RestoreInspection(
-        kind: RestorePackageKind.currentData,
         schemaVersion: manifest.schemaVersion,
         appVersion: manifest.appVersion,
         exportedAt: manifest.exportedAt,
         databaseBytes: dbBytes,
-        images: images,
+        assets: assets,
         expectedRows: counts,
       );
     } catch (error) {
@@ -172,14 +259,12 @@ class DataPackageService {
       phase = _RestorePhase.replacing;
 
       final nextDatabaseBytes = inspection.databaseBytes;
-      final nextImages = inspection.images;
       final nextAssets = inspection.assets;
       await Isolate.run(
         () => _replaceDatabaseAndImages(
           dbPath: currentDbPath,
           filesDir: currentFilesDir,
           databaseBytes: nextDatabaseBytes,
-          images: nextImages,
           assets: nextAssets,
         ),
       );
@@ -202,6 +287,8 @@ class DataPackageService {
           throw BackupException('恢复后的数据不完整（${entry.key} 少了记录），已退回原来的数据');
         }
       }
+
+      await SyncRepository(opened, clock: clock).markRestored();
 
       // 先持久化数据已经提交，再清理回滚副本。进程若在清理期间退出，
       // 下次启动只清理残留文件，不会用旧快照覆盖已经验证的新数据。完成标记
@@ -396,48 +483,32 @@ class DataPackageService {
     }
   }
 
-  static Map<String, Uint8List> _readArchiveImages(Archive archive) {
-    final images = <String, Uint8List>{};
-    for (final file in archive.files) {
-      if (file.isDirectory) continue;
-      final name = p.posix.normalize(file.name);
-      if (!name.startsWith('$imagesEntryDir/')) continue;
-      if (p.posix.isAbsolute(name) || name.contains('..')) {
-        throw const BackupException('数据包包含非法图片路径');
-      }
-      final bytes = file.readBytes();
-      if (bytes == null) {
-        throw BackupException('图片无法读取：$name');
-      }
-      images[name] = bytes;
-    }
-    return images;
-  }
-
-  static void _verifyImages(
+  static Map<String, Uint8List> _readAssets(
+    Archive archive,
     BackupManifest manifest,
-    Map<String, Uint8List> images,
   ) {
-    if (manifest.imageCount != images.length) {
-      throw BackupException(
-        '图片数量不一致：manifest 记录 ${manifest.imageCount} 张，数据包内 ${images.length} 张',
-      );
+    final result = <String, Uint8List>{};
+    for (final file in archive.files) {
+      if (file.isDirectory ||
+          file.name == manifestEntryName ||
+          file.name == dbEntryName)
+        continue;
+      final hash = manifest.assets[file.name];
+      if (hash == null ||
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
+          assetZipPath(hash, sharded: true) != file.name ||
+          result.containsKey(file.name))
+        throw const BackupException('附件路径或清单不合法');
+      final bytes = file.readBytes();
+      if (bytes == null || sha256.convert(bytes).toString() != hash)
+        throw const BackupException('附件校验失败');
+      result[file.name] = bytes;
     }
-    for (final entry in manifest.images.entries) {
-      final bytes = images[entry.key];
-      if (bytes == null) {
-        throw BackupException('缺少图片：${entry.key}');
-      }
-      final hash = sha256.convert(bytes).toString();
-      if (hash != entry.value) {
-        throw BackupException('图片校验失败：${entry.key}');
-      }
-    }
+    if (result.length != manifest.assetCount)
+      throw const BackupException('备份缺少附件');
+    return result;
   }
 
-  /// 恢复时要核对的核心表；只比行数，不比内容。
-  ///
-  /// 取版本化业务表清单，与数据版本采集和撤销使用同一份表名，不再另抄一张。
   static Future<Map<String, int>> _countRows(String path) async {
     final db = openReadOnlyDatabase(path);
     try {
@@ -477,8 +548,7 @@ class DataPackageService {
     required String dbPath,
     required String filesDir,
     required Uint8List databaseBytes,
-    required Map<String, Uint8List> images,
-    Map<String, Uint8List> assets = const {},
+    required Map<String, Uint8List> assets,
   }) async {
     await _installDatabaseAt(
       dbPath,
@@ -486,11 +556,6 @@ class DataPackageService {
     );
     final imagesDir = Directory(p.join(filesDir, imagesEntryDir));
     if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
-    for (final entry in images.entries) {
-      final file = File(p.join(filesDir, entry.key));
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(entry.value, flush: true);
-    }
     final assetsDir = Directory(p.join(filesDir, assetsEntryDir));
     if (await assetsDir.exists()) await assetsDir.delete(recursive: true);
     for (final entry in assets.entries) {

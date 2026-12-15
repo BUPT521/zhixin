@@ -89,8 +89,9 @@ class MaterialSearchService {
     if (literalMatchIndex(material.title, query) >= 0) {
       return MaterialMatch(material: material, kind: MaterialMatchKind.title);
     }
-    final sourceRef = material.sourceRef;
-    if (sourceRef != null && literalMatchIndex(sourceRef, query) >= 0) {
+    final sourceFileName = material.sourceFileName;
+    if (sourceFileName != null &&
+        literalMatchIndex(sourceFileName, query) >= 0) {
       return MaterialMatch(material: material, kind: MaterialMatchKind.source);
     }
     final pageNo = row.pageNo;

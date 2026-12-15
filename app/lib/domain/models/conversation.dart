@@ -1,6 +1,7 @@
 /// 单流对话工作区（01 `conversation`）。
 library;
 
+import '../rules/search_terms.dart';
 import '../rules/text.dart';
 
 /// 一次连续学习主题工作区（01 `conversation`）。
@@ -52,4 +53,24 @@ class ConversationRecord {
     if (msg.isNotEmpty) return truncateCodePoints(msg, 40);
     return '未命名学习';
   }
+}
+
+/// 检索到的一条较早讨论或记录片段；只用于带入上下文，不改变原记录。
+class RelatedRecord {
+  const RelatedRecord({
+    required this.conversationId,
+    required this.content,
+    this.title,
+    this.createdAt,
+    this.snippetText,
+  });
+
+  final String conversationId;
+  final String content;
+  final String? title;
+  final DateTime? createdAt;
+  final String? snippetText;
+
+  String get snippet =>
+      snippetText ?? searchSnippet(content, const <String>[], limit: 80);
 }

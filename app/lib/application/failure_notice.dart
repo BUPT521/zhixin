@@ -1,7 +1,6 @@
 import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
 import '../domain/models/server_models.dart';
-import '../data/revisions/revision_engine.dart';
 import '../domain/models/backup_error.dart';
 import '../domain/models/material.dart';
 import 'account_service.dart';
@@ -72,23 +71,13 @@ String? _knownMessage(Object error) => switch (error) {
   UserFailure(:final message) => message,
   BackupException(:final message) => message,
   PageNumberTaken() => error.toString(),
-  RevisionStaleHead() => error.toString(),
   LlmException(:final shortText) => '模型调用失败（$shortText）',
   LlmConfigReadFailure() => '读取模型配置失败',
   ServerProblem(:final userMessage) => userMessage,
   AccountSignedOut(:final userMessage) => userMessage,
   AccountConfigException(:final message) => message,
   SyncSchemaMismatch() => error.toString(),
-  SyncLogRebaselineRequired() => error.toString(),
+  SyncGenerationChanged() => error.toString(),
   SyncIdentityChanged() => error.toString(),
-  // 同步侧这几类都带着已经写给人看的说明：快照重建要确认、历史压缩缺快照、
-  // 快照字节对不上、首次基线要确认；落到通用兜底会把“接下来能做什么”丢掉
-  // （ADR-0046）。
-  BaselineConfirmationRequired(:final message) => message,
-  SyncHistoryCompacted(:final userMessage) => userMessage,
-  SyncSnapshotProblem(:final message) => message,
-  // 回放预检发现云端序列里有一条提交本机落不下去：这不是网络问题，重试也
-  // 不会通过，必须按它自己的说明显示（Issue #24）。
-  SyncReplayProblem(:final message) => message,
   _ => null,
 };

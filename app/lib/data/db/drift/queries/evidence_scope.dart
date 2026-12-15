@@ -90,11 +90,11 @@ class EvidenceScopeRule {
   }
 
   Expression<bool>? _goalOrMaterialScope({
-    required GeneratedColumn<String> goalIdColumn,
-    required GeneratedColumn<String> materialIdColumn,
-    required GeneratedColumn<String> conversationIdColumn,
+    required TextColumn goalIdColumn,
+    required TextColumn materialIdColumn,
+    required TextColumn conversationIdColumn,
     required String kind,
-    required GeneratedColumn<String> itemIdColumn,
+    required TextColumn itemIdColumn,
   }) {
     switch (scope.origin) {
       case EvidenceOrigin.user:

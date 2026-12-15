@@ -1,0 +1,204 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:zhixin/data/db/app_database.dart';
+import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/backup/data_package_service.dart';
+
+import 'dart:convert';
+
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/data/db/drift/app_database.dart';
+import 'package:zhixin/data/db/drift/drift_raw.dart';
+import 'package:zhixin/data/db/write_transactions.dart';
+import 'package:zhixin/data/repository/sync_repository.dart';
+import 'package:zhixin/domain/models/server_models.dart';
+
+void main() {
+  late SyncRepository repo;
+  late WriteTransactions writes;
+  const time = '2026-12-15T00:00:00.000Z';
+  const table = 'learning_goal';
+  void check() {}
+  setUp(() {
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    repo = SyncRepository(db);
+    writes = WriteTransactions(db, clock: () => DateTime.parse(time));
+  });
+  SyncRowData row(int seq, {bool deleted = false, String id = 'a'}) =>
+      SyncRowData(
+        tableName: table,
+        rowId: id,
+        updatedAt: time,
+        serverSeq: seq,
+        deletedAt: deleted ? time : null,
+        payload: deleted
+            ? null
+            : {'id': id, 'title': 'remote', 'created_at': time},
+      );
+  Future<int> apply(int after, List<SyncRowData> rows) => repo.applyPage(
+    ServerSyncPullResult(
+      head: rows.last.serverSeq,
+      generation: 1,
+      hasMore: false,
+      resetRequired: false,
+      rows: rows,
+    ),
+    after: after,
+    generation: 1,
+    checkIdentity: check,
+  );
+  Future<void> insert() => writes.run(
+    (txn) => txn.insertValues(table, {'id': 'a', 'title': 'first'}),
+  );
+  test('拉取新增、删除和恢复不产生回传', () async {
+    await apply(0, [row(1)]);
+    expect((await repo.rowPayload(table, 'a'))!['created_at'], time);
+    await apply(1, [row(2, deleted: true)]);
+    expect((await repo.rowPayload(table, 'a'))!['deleted_at'], time);
+    await apply(2, [row(3)]);
+    expect((await repo.rowPayload(table, 'a'))!['deleted_at'], isNull);
+    expect(await repo.pendingCount(), 0);
+  });
+  test('页内序号重复时撤销整页及游标', () async {
+    await expectLater(
+      apply(0, [row(1), row(1, id: 'b')]),
+      throwsFormatException,
+    );
+    expect(await repo.rowPayload(table, 'a'), isNull);
+    expect((await repo.cursor()).lastSeq, 0);
+  });
+  test('推送期间同毫秒的再次编辑保留在队列', () async {
+    await insert();
+    final sent = await repo.snapshot();
+    final client = ServerClient(
+      baseUrl: 'https://example.org',
+      httpClient: MockClient((req) async {
+        expect(req.url.path, '/v2/sync/push');
+        expect(
+          jsonDecode(req.body)['rows'].single['payload']['title'],
+          'first',
+        );
+        await writes.run(
+          (txn) => txn.updateValues(table, 'a', {'title': 'next'}),
+        );
+        return http.Response(
+          jsonEncode({
+            'head': 1,
+            'generation': 1,
+            'results': [
+              {
+                'table_name': table,
+                'row_id': 'a',
+                'server_seq': 1,
+                'applied': true,
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    final ack = await client.pushRows('token', generation: 1, rows: sent);
+    expect(ack.rows.single.accepted, isTrue);
+    await repo.acknowledge(sent, ack, generation: 1, checkIdentity: check);
+    expect(await repo.pendingCount(), 1);
+    await expectLater(apply(0, [row(1)]), throwsStateError);
+    expect((await repo.rowPayload(table, 'a'))!['title'], 'next');
+  });
+  test('回执缺失保留待推送记录', () async {
+    await insert();
+    await expectLater(
+      repo.acknowledge(
+        await repo.snapshot(),
+        const ServerSyncPushResult(head: 1, generation: 1),
+        generation: 1,
+        checkIdentity: check,
+      ),
+      throwsFormatException,
+    );
+    expect(await repo.pendingCount(), 1);
+  });
+
+  test('整库恢复隔离本机队列，确认重建后更新世代', () async {
+    await insert();
+    await repo.markRestored();
+    expect(await repo.needsRebaseline(), isTrue);
+    expect(await repo.pendingCount(), 0);
+    final snapshot = await repo.snapshot(all: true);
+    expect(snapshot.single.rowId, 'a');
+    await repo.finishRebaseline(
+      snapshot,
+      const ServerSyncRebaselineResult(head: 1, generation: 2),
+      check,
+    );
+    expect(await repo.needsRebaseline(), isFalse);
+    expect(await repo.cursor(), (lastSeq: 1, generation: 2));
+  });
+  test('账号切换使整页事务回滚', () async {
+    await expectLater(
+      repo.applyPage(
+        ServerSyncPullResult(
+          head: 1,
+          generation: 1,
+          hasMore: false,
+          resetRequired: false,
+          rows: [row(1)],
+        ),
+        after: 0,
+        generation: 1,
+        checkIdentity: () => throw StateError('changed'),
+      ),
+      throwsStateError,
+    );
+    expect((await repo.cursor()).lastSeq, 0);
+    expect(await repo.rowPayload(table, 'a'), isNull);
+  });
+
+  test('备份包含按哈希分目录的附件，恢复后等待确认重建', () async {
+    final root = await Directory.systemTemp.createTemp('zhixin_v2_');
+    final path = '${root.path}/zhixin.db';
+    final service = DataPackageService(
+      filesDir: root.path,
+      dbPath: path,
+      appVersion: '1.0.0',
+      schemaVersion: 37,
+    );
+    final data = Uint8List.fromList([1, 2, 3]);
+    final hash = sha256.convert(data).toString();
+    final assets = AssetStore(filesDir: root.path);
+    open() => openZhixinDatabaseInCurrentIsolate(path: path);
+    var db = await open();
+    try {
+      await WriteTransactions(db).run((txn) async {
+        await assets.putBytes(txn.executor, hash, data);
+        await txn.insertValues('material', {
+          'id': 'm',
+          'title': 'sample',
+          'source_kind': 'pdf',
+          'source_file_hash': hash,
+        });
+      });
+      final zip = await service.exportPackage();
+      final inspection = await service.inspectPackage(zip);
+      expect(inspection.assets.values.single, data);
+      db = await service.restorePackage(
+        inspection,
+        currentDb: db,
+        openDb: open,
+      );
+      expect(await assets.readBytes(db, hash), data);
+      expect(await SyncRepository(db).needsRebaseline(), isTrue);
+      expect(await SyncRepository(db).pendingCount(), 0);
+    } finally {
+      await db.close();
+      await root.delete(recursive: true);
+    }
+  });
+}

@@ -1,4 +1,5 @@
 import '../rules/content_identity.dart' as identity;
+import 'conversation.dart';
 import 'evidence.dart';
 import 'material.dart';
 import 'memory.dart';
