@@ -1316,6 +1316,15 @@ class $ConversationsTable extends Conversations
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _goalIdMeta = const VerificationMeta('goalId');
   @override
   late final GeneratedColumn<String> goalId = GeneratedColumn<String>(
@@ -1409,6 +1418,7 @@ class $ConversationsTable extends Conversations
   @override
   List<GeneratedColumn> get $columns => [
     id,
+    title,
     goalId,
     materialId,
     pageNo,
@@ -1434,6 +1444,12 @@ class $ConversationsTable extends Conversations
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
     }
     if (data.containsKey('goal_id')) {
       context.handle(
@@ -1503,6 +1519,10 @@ class $ConversationsTable extends Conversations
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      ),
       goalId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}goal_id'],
@@ -1546,6 +1566,9 @@ class $ConversationsTable extends Conversations
 
 class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final String id;
+
+  /// 系统创建的学习记录可以带一个标签；用户讨论留空，标题由第一条消息派生。
+  final String? title;
   final String? goalId;
   final String? materialId;
   final int? pageNo;
@@ -1556,6 +1579,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final String updatedAt;
   const ConversationRow({
     required this.id,
+    this.title,
     this.goalId,
     this.materialId,
     this.pageNo,
@@ -1569,6 +1593,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
+    if (!nullToAbsent || title != null) {
+      map['title'] = Variable<String>(title);
+    }
     if (!nullToAbsent || goalId != null) {
       map['goal_id'] = Variable<String>(goalId);
     }
@@ -1595,6 +1622,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   ConversationsCompanion toCompanion(bool nullToAbsent) {
     return ConversationsCompanion(
       id: Value(id),
+      title: title == null && nullToAbsent
+          ? const Value.absent()
+          : Value(title),
       goalId: goalId == null && nullToAbsent
           ? const Value.absent()
           : Value(goalId),
@@ -1625,6 +1655,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return ConversationRow(
       id: serializer.fromJson<String>(json['id']),
+      title: serializer.fromJson<String?>(json['title']),
       goalId: serializer.fromJson<String?>(json['goalId']),
       materialId: serializer.fromJson<String?>(json['materialId']),
       pageNo: serializer.fromJson<int?>(json['pageNo']),
@@ -1640,6 +1671,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
+      'title': serializer.toJson<String?>(title),
       'goalId': serializer.toJson<String?>(goalId),
       'materialId': serializer.toJson<String?>(materialId),
       'pageNo': serializer.toJson<int?>(pageNo),
@@ -1653,6 +1685,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
 
   ConversationRow copyWith({
     String? id,
+    Value<String?> title = const Value.absent(),
     Value<String?> goalId = const Value.absent(),
     Value<String?> materialId = const Value.absent(),
     Value<int?> pageNo = const Value.absent(),
@@ -1663,6 +1696,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     String? updatedAt,
   }) => ConversationRow(
     id: id ?? this.id,
+    title: title.present ? title.value : this.title,
     goalId: goalId.present ? goalId.value : this.goalId,
     materialId: materialId.present ? materialId.value : this.materialId,
     pageNo: pageNo.present ? pageNo.value : this.pageNo,
@@ -1675,6 +1709,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   ConversationRow copyWithCompanion(ConversationsCompanion data) {
     return ConversationRow(
       id: data.id.present ? data.id.value : this.id,
+      title: data.title.present ? data.title.value : this.title,
       goalId: data.goalId.present ? data.goalId.value : this.goalId,
       materialId: data.materialId.present
           ? data.materialId.value
@@ -1694,6 +1729,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   String toString() {
     return (StringBuffer('ConversationRow(')
           ..write('id: $id, ')
+          ..write('title: $title, ')
           ..write('goalId: $goalId, ')
           ..write('materialId: $materialId, ')
           ..write('pageNo: $pageNo, ')
@@ -1709,6 +1745,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   @override
   int get hashCode => Object.hash(
     id,
+    title,
     goalId,
     materialId,
     pageNo,
@@ -1723,6 +1760,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       identical(this, other) ||
       (other is ConversationRow &&
           other.id == this.id &&
+          other.title == this.title &&
           other.goalId == this.goalId &&
           other.materialId == this.materialId &&
           other.pageNo == this.pageNo &&
@@ -1735,6 +1773,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
 
 class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String> id;
+  final Value<String?> title;
   final Value<String?> goalId;
   final Value<String?> materialId;
   final Value<int?> pageNo;
@@ -1746,6 +1785,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<int> rowid;
   const ConversationsCompanion({
     this.id = const Value.absent(),
+    this.title = const Value.absent(),
     this.goalId = const Value.absent(),
     this.materialId = const Value.absent(),
     this.pageNo = const Value.absent(),
@@ -1758,6 +1798,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   });
   ConversationsCompanion.insert({
     required String id,
+    this.title = const Value.absent(),
     this.goalId = const Value.absent(),
     this.materialId = const Value.absent(),
     this.pageNo = const Value.absent(),
@@ -1772,6 +1813,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
        updatedAt = Value(updatedAt);
   static Insertable<ConversationRow> custom({
     Expression<String>? id,
+    Expression<String>? title,
     Expression<String>? goalId,
     Expression<String>? materialId,
     Expression<int>? pageNo,
@@ -1784,6 +1826,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (title != null) 'title': title,
       if (goalId != null) 'goal_id': goalId,
       if (materialId != null) 'material_id': materialId,
       if (pageNo != null) 'page_no': pageNo,
@@ -1798,6 +1841,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
 
   ConversationsCompanion copyWith({
     Value<String>? id,
+    Value<String?>? title,
     Value<String?>? goalId,
     Value<String?>? materialId,
     Value<int?>? pageNo,
@@ -1810,6 +1854,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   }) {
     return ConversationsCompanion(
       id: id ?? this.id,
+      title: title ?? this.title,
       goalId: goalId ?? this.goalId,
       materialId: materialId ?? this.materialId,
       pageNo: pageNo ?? this.pageNo,
@@ -1827,6 +1872,9 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
     }
     if (goalId.present) {
       map['goal_id'] = Variable<String>(goalId.value);
@@ -1862,6 +1910,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   String toString() {
     return (StringBuffer('ConversationsCompanion(')
           ..write('id: $id, ')
+          ..write('title: $title, ')
           ..write('goalId: $goalId, ')
           ..write('materialId: $materialId, ')
           ..write('pageNo: $pageNo, ')
@@ -14479,6 +14528,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => ConversationByIdResult(
         id: row.read<String>('id'),
+        title: row.readNullable<String>('title'),
         goalId: row.readNullable<String>('goal_id'),
         materialId: row.readNullable<String>('material_id'),
         pageNo: row.readNullable<int>('page_no'),
@@ -14602,6 +14652,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => ConversationRecordsResult(
         id: row.read<String>('id'),
+        title: row.readNullable<String>('title'),
         goalId: row.readNullable<String>('goal_id'),
         materialId: row.readNullable<String>('material_id'),
         pageNo: row.readNullable<int>('page_no'),
@@ -14638,6 +14689,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => RecentlyActiveRecordsResult(
         id: row.read<String>('id'),
+        title: row.readNullable<String>('title'),
         goalId: row.readNullable<String>('goal_id'),
         materialId: row.readNullable<String>('material_id'),
         pageNo: row.readNullable<int>('page_no'),
@@ -14663,6 +14715,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> insertConversationRecord(
     String id,
+    String? title,
     String? goalId,
     String? materialId,
     int? pageNo,
@@ -14671,9 +14724,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO conversation (id, goal_id, material_id, page_no, source_ref, context_text, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)',
+      'INSERT INTO conversation (id, title, goal_id, material_id, page_no, source_ref, context_text, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)',
       variables: [
         Variable<String>(id),
+        Variable<String>(title),
         Variable<String>(goalId),
         Variable<String>(materialId),
         Variable<int>(pageNo),
@@ -16183,6 +16237,7 @@ class EvidenceMaterialPageSourceByIdResult {
 
 class ConversationByIdResult {
   final String id;
+  final String? title;
   final String? goalId;
   final String? materialId;
   final int? pageNo;
@@ -16199,6 +16254,7 @@ class ConversationByIdResult {
   final bool hasDraft;
   ConversationByIdResult({
     required this.id,
+    this.title,
     this.goalId,
     this.materialId,
     this.pageNo,
@@ -16290,6 +16346,7 @@ class QuestionRowsResult {
 
 class ConversationRecordsResult {
   final String id;
+  final String? title;
   final String? goalId;
   final String? materialId;
   final int? pageNo;
@@ -16311,6 +16368,7 @@ class ConversationRecordsResult {
   final bool hasDraft;
   ConversationRecordsResult({
     required this.id,
+    this.title,
     this.goalId,
     this.materialId,
     this.pageNo,
@@ -16335,6 +16393,7 @@ class ConversationRecordsResult {
 
 class RecentlyActiveRecordsResult {
   final String id;
+  final String? title;
   final String? goalId;
   final String? materialId;
   final int? pageNo;
@@ -16356,6 +16415,7 @@ class RecentlyActiveRecordsResult {
   final bool hasDraft;
   RecentlyActiveRecordsResult({
     required this.id,
+    this.title,
     this.goalId,
     this.materialId,
     this.pageNo,

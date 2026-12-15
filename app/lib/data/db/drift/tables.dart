@@ -284,6 +284,8 @@ class Conversations extends Table {
   @override
   String get tableName => 'conversation';
   TextColumn get id => text()();
+  /// 系统创建的学习记录可以带一个标签；用户讨论留空，标题由第一条消息派生。
+  TextColumn get title => text().nullable()();
   TextColumn get goalId => text().nullable().references(
     LearningGoals,
     #id,

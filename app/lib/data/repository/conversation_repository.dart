@@ -27,6 +27,7 @@ import '../db/write_transactions.dart';
 /// 位置参数写错顺序编译器看不出来；具名记录把每一列写清楚。
 typedef ConversationRecordColumns = ({
   String id,
+  String? title,
   String? goalId,
   String? materialId,
   int? pageNo,
@@ -129,12 +130,14 @@ class ConversationRepository {
   static ConversationRecord _record(ConversationRecordColumns row) =>
       ConversationRecord(
         id: row.id,
-        title: _titleOf(
-          row.firstUserMessage,
-          materialTitle: row.materialTitle,
-          pageNo: row.pageNo,
-          materialIsDocx: isDocxFile(row.sourceFileName),
-        ),
+        title:
+            nullableText(row.title) ??
+            _titleOf(
+              row.firstUserMessage,
+              materialTitle: row.materialTitle,
+              pageNo: row.pageNo,
+              materialIsDocx: isDocxFile(row.sourceFileName),
+            ),
         goalId: row.goalId,
         materialId: row.materialId,
         pageNo: row.pageNo,
@@ -156,6 +159,7 @@ class ConversationRepository {
   static ConversationRecord _recordOfList(ConversationRecordsResult r) =>
       _record((
         id: r.id,
+        title: r.title,
         goalId: r.goalId,
         materialId: r.materialId,
         pageNo: r.pageNo,
@@ -178,6 +182,7 @@ class ConversationRepository {
   static ConversationRecord _recordOfRecent(RecentlyActiveRecordsResult r) =>
       _record((
         id: r.id,
+        title: r.title,
         goalId: r.goalId,
         materialId: r.materialId,
         pageNo: r.pageNo,
@@ -201,12 +206,14 @@ class ConversationRepository {
   static ConversationRecord _recordOf(ConversationByIdResult r) =>
       ConversationRecord(
         id: r.id,
-        title: _titleOf(
-          r.firstUserMessage,
-          materialTitle: r.materialTitle,
-          pageNo: r.pageNo,
-          materialIsDocx: isDocxFile(r.sourceFileName),
-        ),
+        title:
+            nullableText(r.title) ??
+            _titleOf(
+              r.firstUserMessage,
+              materialTitle: r.materialTitle,
+              pageNo: r.pageNo,
+              materialIsDocx: isDocxFile(r.sourceFileName),
+            ),
         goalId: r.goalId,
         materialId: r.materialId,
         pageNo: r.pageNo,
@@ -325,6 +332,7 @@ class ConversationRepository {
 
   /// 新建一条讨论；标题与入口类型由随后写入的消息派生，不另存列。
   Future<String> create({
+    String? title,
     String? goalId,
     String? materialId,
     int? pageNo,
@@ -337,6 +345,7 @@ class ConversationRepository {
     await writeExecutor(transaction, _db).writeGenerated(
       (db) => db.insertConversationRecord(
         id,
+        nullableText(title),
         goalId,
         materialId,
         pageNo,

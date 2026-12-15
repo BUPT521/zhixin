@@ -307,11 +307,13 @@ class DiscussionService {
 
   /// 新建一条还没有消息的讨论，用于从材料页开始或从记录里手动开一条。
   Future<String> createConversation({
+    String? title,
     String? goalId,
     String? materialId,
     int? pageNo,
   }) {
     return conversations.create(
+      title: title,
       goalId: goalId,
       materialId: materialId,
       pageNo: pageNo,

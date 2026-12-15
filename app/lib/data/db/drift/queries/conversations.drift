@@ -228,8 +228,8 @@ ORDER BY max(c.updated_at,
 LIMIT COALESCE(:limit, -1);
 
 insertConversationRecord:
-INSERT INTO conversation (id, goal_id, material_id, page_no, source_ref, context_text, created_at, updated_at)
-VALUES (:id, :goalId, :materialId, :pageNo, :sourceRef, :contextText, :stamp, :stamp);
+INSERT INTO conversation (id, title, goal_id, material_id, page_no, source_ref, context_text, created_at, updated_at)
+VALUES (:id, :title, :goalId, :materialId, :pageNo, :sourceRef, :contextText, :stamp, :stamp);
 
 recordLastMessageTime:
 UPDATE conversation SET updated_at = :stamp
