@@ -1601,8 +1601,10 @@ func (l *streamLimit) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// copyStream forwards SSE line by line, flushing at each blank line (event
-// boundary), and picks the last usage object it sees. Failed or incomplete
+// copyStream forwards SSE event by event, flushing at each blank line, and picks
+// the last usage object it sees. Text deltas are paced (ADR-0116) so a source
+// that returns several increments at once still reaches the client at a steady
+// rate; the event content and order stay unchanged. Failed or incomplete
 // terminal events take precedence over a trailing [DONE] marker. The returned
 // error is the one that ended the read, so the caller can tell a source that
 // stopped early from the proxy's own byte limit; a client write failure is
@@ -1610,12 +1612,34 @@ func (l *streamLimit) Read(p []byte) (int, error) {
 func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
 	flusher, _ := w.(http.Flusher)
 	rd := bufio.NewReaderSize(body, 64*1024)
+	pacer := newStreamPacer(time.Now, time.Sleep)
+	// 一次只暂存一个事件：先读完这个事件的各行，确认要下发之后再按正文增量
+	// 的节奏等待、写出并刷新，客户端因此不会看到只写了一半的事件。
+	var event [][]byte
+	textRunes := 0
+	writeEvent := func() error {
+		if textRunes > 0 {
+			pacer.wait(textRunes)
+			textRunes = 0
+		}
+		for _, line := range event {
+			if _, err := w.Write(line); err != nil {
+				return err
+			}
+		}
+		event = event[:0]
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	}
 	for {
 		line, err := rd.ReadBytes('\n')
 		if len(line) > 0 {
 			trimmed := bytes.TrimRight(line, "\r\n")
 			if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
 				data = bytes.TrimSpace(data)
+				textRunes += streamTextDeltaRunes(data)
 				completion, used := streamData(data)
 				end = max(end, completion)
 				// 没有 usage 时按已经转出的输出估算结算，所以逐条累计增量。
@@ -1624,15 +1648,19 @@ func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemp
 					result.usage = used
 				}
 			}
-			if _, werr := w.Write(line); werr != nil {
-				return result, end, nil, true
-			}
-			if len(trimmed) == 0 && flusher != nil {
-				flusher.Flush()
+			event = append(event, line)
+			if len(trimmed) == 0 {
+				if werr := writeEvent(); werr != nil {
+					return result, end, nil, true
+				}
 			}
 		}
 		if err != nil {
-			if flusher != nil {
+			if len(event) > 0 {
+				if werr := writeEvent(); werr != nil {
+					return result, end, nil, true
+				}
+			} else if flusher != nil {
 				flusher.Flush()
 			}
 			if end == responseCompleted && !errors.Is(err, io.EOF) {

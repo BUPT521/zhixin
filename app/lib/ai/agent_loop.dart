@@ -175,12 +175,15 @@ class _AgentTranscript {
 /// 参数不做处理；没有给出编译函数时原样发送。
 
 /// 面向界面的正文预览，独立于发给模型的上下文。
+///
+/// 回调最多每帧一次，页面再按帧合并：服务端已经把正文增量摊到稳定节奏上
+/// （ADR-0116），这里再压到 40 毫秒会让每帧合进更多字，看起来仍是一段一段的。
 class _TurnText {
   _TurnText(this.onText);
 
   final void Function(String text)? onText;
   final _clock = Stopwatch()..start();
-  static const _interval = Duration(milliseconds: 40);
+  static const _interval = Duration(milliseconds: 16);
   String committed = '';
   final _pending = StringBuffer();
   String _visible = '';

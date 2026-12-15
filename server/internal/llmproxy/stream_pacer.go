@@ -1,0 +1,88 @@
+package llmproxy
+
+import (
+	"encoding/json"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	// streamTextRate 是流式正文的稳定下发速度，单位是每秒的字符数。按六十帧的
+	// 界面计算，每帧约四个字；来源的平均生成速度大多低于这个值，所以它通常只把
+	// 一次读回的多个增量摊开，不拖慢正常生成。
+	streamTextRate = 240.0
+	// streamTextDelayBudget 是一次响应里为摊开正文额外等待的总时长上限。来源很
+	// 快或者增量很密时，超过这个上限就不再等待，已经转出的正文照常交付。
+	streamTextDelayBudget = 200 * time.Millisecond
+)
+
+// streamPacer 把连续到达的正文增量按字符数摊到同一节奏上，使界面每次拿到的
+// 文字不再一次跳出一段。它只决定下一次写出的最早时刻，不改事件的正文、顺序与
+// 数量，也不等待思考内容、工具参数与结束事件。
+type streamPacer struct {
+	rate   float64
+	budget time.Duration
+	now    func() time.Time
+	sleep  func(time.Duration)
+
+	// next 是下一个正文增量最早可以写出的时刻；每次写出后按这个增量包含的字数
+	// 往后推。
+	next time.Time
+	// spent 是这一次响应已经为摊开正文等待的总时长。
+	spent time.Duration
+	// exhausted 表示等待总时长已经用完，之后不再等待。
+	exhausted bool
+}
+
+func newStreamPacer(now func() time.Time, sleep func(time.Duration)) *streamPacer {
+	return &streamPacer{
+		rate:   streamTextRate,
+		budget: streamTextDelayBudget,
+		now:    now,
+		sleep:  sleep,
+	}
+}
+
+// wait 在一个包含 runes 个字的正文增量写出之前调用；到了节奏允许的时刻才返回。
+// 等待总时长超过 budget 时只等到上限，之后不再等待。
+func (s *streamPacer) wait(runes int) {
+	if runes <= 0 || s.exhausted {
+		return
+	}
+	now := s.now()
+	if !s.next.IsZero() && now.Before(s.next) {
+		wait := s.next.Sub(now)
+		if left := s.budget - s.spent; wait > left {
+			wait = left
+		}
+		if wait > 0 {
+			s.sleep(wait)
+			s.spent += wait
+			now = s.now()
+		}
+		if s.spent >= s.budget {
+			s.exhausted = true
+		}
+	}
+	if s.exhausted {
+		s.next = time.Time{}
+		return
+	}
+	s.next = now.Add(time.Duration(float64(time.Second) * float64(runes) / s.rate))
+}
+
+// streamTextDeltaRunes 返回一条流事件里的正文字符数，不是正文增量时返回零。
+// 只认 response.output_text.delta，思考增量与工具参数增量不参与下发节奏。
+func streamTextDeltaRunes(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	var event struct {
+		Type  string `json:"type"`
+		Delta string `json:"delta"`
+	}
+	if json.Unmarshal(data, &event) != nil || event.Type != "response.output_text.delta" {
+		return 0
+	}
+	return utf8.RuneCountInString(event.Delta)
+}
