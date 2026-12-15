@@ -57,7 +57,6 @@ import 'data/db/raw_executor.dart';
 import 'data/db/root_zone.dart';
 import 'data/db/write_transactions.dart';
 import 'data/diagnostics/crash_log.dart';
-import 'data/repository/assessment_repository.dart';
 import 'data/repository/attempt_repository.dart';
 import 'data/repository/conversation_repository.dart';
 import 'data/repository/evidence_repository.dart';
@@ -203,7 +202,6 @@ class AppComposition {
   late TaskRepository _tasks;
   late MemoryRepository _memories;
   late StudyRepository _studyRecords;
-  late AssessmentRepository _assessments;
   late MaterialRepository _materials;
   late StudyPlanRepository _studyPlans;
 
@@ -284,7 +282,6 @@ class AppComposition {
   TaskRepository get tasks => _tasks;
   MemoryRepository get memories => _memories;
   StudyRepository get studyRecords => _studyRecords;
-  AssessmentRepository get assessments => _assessments;
   MaterialRepository get materials => _materials;
   StudyPlanRepository get studyPlans => _studyPlans;
 
@@ -525,7 +522,6 @@ class AppComposition {
     memories: _memories,
     revisions: _revisions,
     tasks: _tasks,
-    assessments: _assessments,
     ai: _ai,
     context: _context,
     memoryScope: _memoryScope,
@@ -867,7 +863,6 @@ class AppComposition {
     _tasks = TaskRepository(connection, clock: clock);
     _memories = MemoryRepository(connection, clock: clock);
     _studyRecords = StudyRepository(connection, clock: clock);
-    _assessments = AssessmentRepository(connection, clock: clock);
     _materials = MaterialRepository(
       connection,
       clock: clock,

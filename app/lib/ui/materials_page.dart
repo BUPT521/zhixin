@@ -258,7 +258,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               pageNo: page.pageNo,
             )
           : await scope.chat.discussion.createConversation(
-              title: '《${material.title}》${material.position(page.pageNo)}',
               goalId: material.goalId,
               materialId: widget.materialId,
               pageNo: page.pageNo,

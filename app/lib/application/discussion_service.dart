@@ -39,7 +39,6 @@ import 'service_runtime.dart';
 import 'user_failure.dart';
 import 'used_pages.dart';
 
-import '../domain/rules/text.dart';
 
 /// 一次求助的结果：两条消息、引用与要展示的下一步建议。
 ///
@@ -308,13 +307,11 @@ class DiscussionService {
 
   /// 新建一条还没有消息的讨论，用于从材料页开始或从记录里手动开一条。
   Future<String> createConversation({
-    String? title,
     String? goalId,
     String? materialId,
     int? pageNo,
   }) {
     return conversations.create(
-      title: title,
       goalId: goalId,
       materialId: materialId,
       pageNo: pageNo,
@@ -395,12 +392,7 @@ class DiscussionService {
     if (trimmed.isEmpty && paths.isEmpty) {
       throw UserFailure('请输入问题或添加图片');
     }
-    final entryKind = trimmed.isEmpty
-        ? EntryKind.photo
-        : (paths.isEmpty ? EntryKind.text : EntryKind.textPhoto);
     final id = await conversations.create(
-      title: _titleFor(trimmed),
-      entryKind: entryKind,
       goalId: goalId,
       materialId: materialId,
       pageNo: pageNo,
@@ -1232,12 +1224,6 @@ class DiscussionService {
         .where((value) => value.isNotEmpty)
         .toList(growable: false);
     return parts.isEmpty ? null : parts.join('；');
-  }
-
-  static String _titleFor(String text) {
-    final line = text.split('\n').first.trim();
-    if (line.isEmpty) return '图片求助';
-    return truncateCodePoints(line, 24);
   }
 
   static List<String> _cleanPaths(List<String> paths) => {

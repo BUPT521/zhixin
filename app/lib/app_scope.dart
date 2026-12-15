@@ -20,7 +20,6 @@ import 'data/cloud/server_client.dart' show ServerClient;
 import 'data/db/database_gate.dart';
 import 'data/db/guarded_database.dart';
 import 'data/diagnostics/crash_log.dart';
-import 'data/repository/assessment_repository.dart';
 import 'data/repository/attempt_repository.dart';
 import 'data/repository/conversation_repository.dart';
 import 'data/repository/material_repository.dart';
@@ -466,7 +465,6 @@ final class AppScopeTesting {
   TaskRepository get tasks => _state._composition.tasks;
   MemoryRepository get memories => _state._composition.memories;
   StudyRepository get studyRecords => _state._composition.studyRecords;
-  AssessmentRepository get assessments => _state._composition.assessments;
   MaterialRepository get materials => _state._composition.materials;
   StudyPlanRepository get studyPlans => _state._composition.studyPlans;
 

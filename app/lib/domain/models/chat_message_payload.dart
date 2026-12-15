@@ -11,6 +11,7 @@ import 'memory_draft.dart';
 /// 的处理稍有差别，现在只认这一个模型；JSON 键名保持原样，旧消息仍能读回。
 class ChatMessagePayload {
   const ChatMessagePayload({
+    this.helpKind,
     this.fromModel,
     this.stopped = false,
     this.interrupted = false,
@@ -28,6 +29,9 @@ class ChatMessagePayload {
     this.operations = const [],
     this.usedPages = const [],
   });
+
+  /// 这条回答作为作答帮助时的种类：`hint`、`explain` 或 `check`；讨论回答为空。
+  final String? helpKind;
 
   /// 正文来源：`true` 来自模型、`false` 表示这次没有模型回答、空表示没有记录。
   final bool? fromModel;
@@ -76,6 +80,7 @@ class ChatMessagePayload {
   final List<ChatUsedPage> usedPages;
 
   bool get isEmpty =>
+      helpKind == null &&
       fromModel == null &&
       !stopped &&
       !interrupted &&
@@ -125,6 +130,7 @@ class ChatMessagePayload {
             ChatOperationReceipt(commitId: commitId, text: '已添加事项：$title'),
           ];
     return ChatMessagePayload(
+      helpKind: helpKind,
       fromModel: fromModel,
       stopped: stopped,
       interrupted: interrupted,
@@ -149,6 +155,7 @@ class ChatMessagePayload {
   /// 记下一条建议暂不安排。
   ChatMessagePayload dismissedStep(String title, {String? stepId}) =>
       ChatMessagePayload(
+        helpKind: helpKind,
         fromModel: fromModel,
         stopped: stopped,
         interrupted: interrupted,
@@ -275,6 +282,7 @@ class ChatMessagePayload {
     Set<String>? acceptedTitles,
     Set<String>? acceptedStepIds,
   }) => ChatMessagePayload(
+    helpKind: helpKind,
     fromModel: fromModel,
     stopped: stopped,
     interrupted: interrupted,
@@ -294,6 +302,7 @@ class ChatMessagePayload {
   );
 
   Map<String, Object?> toJson() => {
+    if (helpKind != null) 'help_kind': helpKind,
     if (fromModel != null) 'model': fromModel,
     if (stopped) 'stopped': true,
     if (interrupted) 'interrupted': true,
@@ -340,6 +349,9 @@ class ChatMessagePayload {
     final rawCitations = map['citations'];
     final rawSteps = map['next_steps'];
     return ChatMessagePayload(
+      helpKind: map['help_kind'] is String
+          ? map['help_kind'] as String
+          : null,
       fromModel: map['model'] is bool ? map['model'] as bool : null,
       stopped: map['stopped'] == true,
       interrupted: map['interrupted'] == true,

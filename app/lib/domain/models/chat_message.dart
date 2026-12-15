@@ -34,6 +34,7 @@ class ChatMessage {
     required this.conversationId,
     required this.role,
     required this.content,
+    this.attemptId,
     this.imagePaths = const [],
     this.createdAt,
     this.payload,
@@ -41,6 +42,9 @@ class ChatMessage {
 
   final String id;
   final String conversationId;
+
+  /// 这条回答属于哪次作答的帮助；为空表示讨论回答。
+  final String? attemptId;
 
   String get identity => 'message:$conversationId:$id';
 

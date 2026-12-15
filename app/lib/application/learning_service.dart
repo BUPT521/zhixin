@@ -5,7 +5,6 @@ import '../data/db/write_transactions.dart';
 import '../domain/rules/revision_actions.dart';
 import '../data/revisions/revision_engine.dart';
 import '../data/revisions/revision_service.dart';
-import '../data/repository/assessment_repository.dart';
 import '../data/repository/attempt_repository.dart';
 import '../data/repository/conversation_repository.dart';
 import '../data/repository/memory_repository.dart';
@@ -184,7 +183,6 @@ class LearningService {
     required this.memories,
     required this.revisions,
     required this.tasks,
-    required this.assessments,
     required this.ai,
     required this.context,
     required this.memoryScope,
@@ -200,7 +198,6 @@ class LearningService {
   /// 记忆建议写入后是否仍可撤销，由提交历史判断。
   final RevisionService revisions;
   final TaskRepository tasks;
-  final AssessmentRepository assessments;
   final BuddyAi ai;
   final ContextService context;
 
@@ -330,9 +327,6 @@ class LearningService {
           ? null
           : await tasks.byId(planItemId, transaction: txn);
       final conversationId = await conversations.create(
-        entryKind: text.isEmpty
-            ? EntryKind.photo
-            : (images.isEmpty ? EntryKind.text : EntryKind.textPhoto),
         goalId: item?.goalId,
         sourceRef: sourceRef,
         contextText: contextText,
@@ -350,11 +344,6 @@ class LearningService {
       );
       final message = await conversations.lastUserMessage(conversationId);
       if (message == null) throw UserFailure('题目消息没有写入');
-      await conversations.setQuestionMessage(
-        conversationId,
-        message.id,
-        transaction: txn,
-      );
       final session = await _ensureSession(
         conversationId: conversationId,
         planItemId: planItemId,
@@ -362,6 +351,7 @@ class LearningService {
       );
       await attempts.ensureOpenAttempt(
         conversationId,
+        questionMessageId: message.id,
         sessionId: session.id,
         transaction: txn,
       );
@@ -383,13 +373,6 @@ class LearningService {
     }
     await transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
-      if (message != null) {
-        await conversations.setQuestionMessage(
-          conversationId,
-          message.id,
-          transaction: txn,
-        );
-      }
       final session = await _ensureSession(
         conversationId: conversationId,
         goalId: record.goalId,
@@ -397,6 +380,7 @@ class LearningService {
       );
       await attempts.ensureOpenAttempt(
         conversationId,
+        questionMessageId: message?.id,
         sessionId: session.id,
         transaction: txn,
       );
@@ -474,7 +458,7 @@ class LearningService {
       ContextRequest(
         question: question,
         attempt: attempt,
-        assessmentRecords: await assessments.forAttempt(storedAttempt.id),
+        assessmentRecords: _assessmentsOf(storedAttempt),
         mode: mode,
         goalId: goalId,
         materialId: conversation?.materialId,
@@ -727,11 +711,7 @@ class LearningService {
         if (before.submitted) {
           throw UserFailure('这次作答已经提交，请新建一次作答');
         }
-        await assessments.saveUserBasisDraft(
-          attemptId,
-          checkable,
-          transaction: txn,
-        );
+        await attempts.setUserBasis(attemptId, checkable, transaction: txn);
         final changed = await attempts.submit(
           attemptId,
           answer: answer,
@@ -751,11 +731,32 @@ class LearningService {
     );
   }
 
-  Future<Map<String, List<Assessment>>> assessmentsFor(List<Attempt> attempts) {
-    return assessments.forAttempts([
-      for (final attempt in attempts) attempt.id,
-    ]);
-  }
+  Future<Map<String, List<Assessment>>> assessmentsFor(
+    List<Attempt> attempts,
+  ) async => {
+    for (final attempt in attempts)
+      if (_assessmentsOf(attempt).isNotEmpty)
+        attempt.id: _assessmentsOf(attempt),
+  };
+
+  /// 判断挂在作答上：一次作答最多一条当前模型判断与一份用户依据。
+  static List<Assessment> _assessmentsOf(Attempt attempt) => [
+    if (attempt.modelResult != null)
+      Assessment(
+        id: '${attempt.id}:model',
+        attemptId: attempt.id,
+        kind: AssessmentKind.model,
+        result: attempt.modelResult!,
+        basis: attempt.modelBasis,
+      ),
+    if (attempt.userBasis != null)
+      Assessment(
+        id: '${attempt.id}:user',
+        attemptId: attempt.id,
+        kind: AssessmentKind.user,
+        result: attempt.userBasis!,
+      ),
+  ];
 
   /// 让模型检查这次作答的依据；判断只保存来源、结论与依据，不标记是否核对。
   ///
@@ -782,7 +783,7 @@ class LearningService {
       ContextRequest(
         question: question,
         attempt: attempt,
-        assessmentRecords: await assessments.forAttempt(attemptId),
+        assessmentRecords: _assessmentsOf(attempt),
         mode: BuddyMode.check,
         goalId: goalId,
         materialId: conversation?.materialId,
@@ -833,14 +834,12 @@ class LearningService {
     if (draft == null) {
       throw UserFailure('模型未提供可用判断');
     }
-    late final String id;
     try {
-      id = await transactions.run(
+      await transactions.run(
         (txn) async {
           ensureAnswerEpoch(runtime, requestEpoch);
-          return assessments.add(
-            attemptId: attemptId,
-            kind: AssessmentKind.model,
+          await attempts.setModelAssessment(
+            attemptId,
             result: draft.result,
             basis: draft.basis ?? '模型未提供具体依据',
             transaction: txn,
@@ -850,26 +849,20 @@ class LearningService {
         uid: uid,
       );
     } on RevisionDuplicateRequest {
-      // 同一次判断已经写入；重试读回原结果，不再新增一条。
-      final stored = await assessments.latestOfKind(
-        attemptId,
-        AssessmentKind.model,
-      );
-      if (stored != null) return stored;
-      rethrow;
+      // 同一次判断已经写入；下面读回已有结果即可。
     }
-    final stored = await assessments.latestOfKind(
-      attemptId,
-      AssessmentKind.model,
+    final storedAttempt = await attempts.attemptById(attemptId);
+    final result = storedAttempt?.modelResult;
+    if (result == null) {
+      throw UserFailure('模型判断没有保存');
+    }
+    return Assessment(
+      id: '$attemptId:model',
+      attemptId: attemptId,
+      kind: AssessmentKind.model,
+      result: result,
+      basis: storedAttempt?.modelBasis,
     );
-    return stored ??
-        Assessment(
-          id: id,
-          attemptId: attemptId,
-          kind: AssessmentKind.model,
-          result: draft.result,
-          basis: draft.basis,
-        );
   }
 
   /// 取一条新的未提交尝试，用于同一条记录的再次作答。
@@ -941,11 +934,7 @@ class LearningService {
           feedback: feedback,
           transaction: txn,
         );
-        await assessments.saveUserBasisDraft(
-          attemptId,
-          checkable,
-          transaction: txn,
-        );
+        await attempts.setUserBasis(attemptId, checkable, transaction: txn);
       },
       label: '保存作答草稿',
       uid: uid,

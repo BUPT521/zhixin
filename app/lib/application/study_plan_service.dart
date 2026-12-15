@@ -316,8 +316,6 @@ class StudyPlanService {
     if (materialId == null) throw UserFailure('这一步还没有关联材料');
     return transactions.run((txn) async {
       final conversationId = await conversations.create(
-        title:
-            '${step.title} · ${materialPosition(pageNo, isDocx: view.plan.materialIsDocx)}',
         goalId: view.plan.goalId,
         materialId: materialId,
         pageNo: pageNo,
@@ -598,10 +596,6 @@ class StudyPlanService {
     final plan = view.plan;
     final step = view.currentStep;
     final page = step?.pageFrom ?? plan.currentPage ?? plan.pageFrom;
-    final material = plan.materialId == null
-        ? null
-        : await materials.byId(plan.materialId!);
-    final pageLabel = materialPosition(page, isDocx: plan.materialIsDocx);
     if (!temporary && step != null && step.status == PlanItemStatus.todo) {
       await transactions.run(
         (txn) => plans.setStepStatus(
@@ -620,13 +614,9 @@ class StudyPlanService {
       final previous = await conversations.byId(step.conversationId!);
       if (previous != null) return previous.id;
     }
-    final title = temporary
-        ? '临时问题 · ${material?.title ?? '材料'}$pageLabel'
-        : '${step?.title ?? '系统学习'} · $pageLabel';
     if (!temporary && step != null) {
       return transactions.run((txn) async {
         final conversationId = await conversations.create(
-          title: title,
           goalId: plan.goalId,
           materialId: plan.materialId,
           pageNo: page,
@@ -642,7 +632,6 @@ class StudyPlanService {
       }, label: '开始系统学习');
     }
     return conversations.create(
-      title: title,
       goalId: plan.goalId,
       materialId: plan.materialId,
       pageNo: page,

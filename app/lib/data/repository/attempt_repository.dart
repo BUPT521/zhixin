@@ -1,6 +1,8 @@
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 
+import '../../domain/models/chat_message.dart';
+import '../../domain/models/chat_message_payload.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
@@ -12,7 +14,8 @@ import 'attempt_mapping.dart';
 /// 作答记录（01 `attempt`）：直接挂在一条学习记录上。
 ///
 /// 题目状态不落库：列表按最近一条已提交尝试判断，错题是派生的筛选结果。
-/// 一行未提交的尝试用来挂本次的提示、讲解与草稿，提交时才写答案与自评。
+/// 一行未提交的尝试用来挂本次的草稿，提交时才写答案与自评；提示、讲解与检查
+/// 存成带 `attempt_id` 的消息，不再写回尝试行。
 class AttemptRepository {
   AttemptRepository(this._db, {this._clock = systemClock});
 
@@ -23,25 +26,60 @@ class AttemptRepository {
     final rows = await _db.selectGenerated(
       (db) => db.attemptsForConversation(conversationId).get(),
     );
-    return rows.map(_attemptOf).toList(growable: false);
+    return Future.wait(rows.map((row) => _withHelps(_attemptOf(row))));
   }
 
   /// 表行直接还原成模型；字段映射与另外四处查询共用 [attemptFromFields]。
   static Attempt _attemptOf(AttemptRow row) => attemptFromFields(
     id: row.id,
     conversationId: row.conversationId,
+    questionMessageId: row.questionMessageId,
     sessionId: row.sessionId,
     redoOfAttemptId: row.redoOfAttemptId,
     userAnswer: row.userAnswer,
     solution: row.solution,
+    sourceMessageId: row.sourceMessageId,
     isCorrect: row.isCorrect,
     independent: row.independent,
-    helpJson: row.helpJson,
     feedback: row.feedback,
+    modelResult: row.modelResult,
+    modelBasis: row.modelBasis,
+    modelAt: row.modelAt,
+    userBasis: row.userBasis,
     delayed: row.delayed,
     submittedAt: row.submittedAt,
     createdAt: row.createdAt,
   );
+
+  static ChatMessage _messageOf(MessageRow row) => ChatMessage(
+    id: row.id,
+    conversationId: row.conversationId,
+    role: MessageRole.fromValue(row.role),
+    content: row.content,
+    createdAt: optionalDateTime(row.createdAt),
+    payload: ChatMessagePayload.decode(row.structuredJson),
+  );
+
+  /// 这次作答的帮助消息，按时间正序还原成视图。
+  Future<List<HelpEntry>> helpsOf(
+    String attemptId, {
+    WriteTransaction? transaction,
+  }) async {
+    final executor = writeExecutor(transaction, _db);
+    final rows = await executor.selectGenerated(
+      (db) => db.messagesForAttempt(attemptId).get(),
+    );
+    return [
+      for (final row in rows)
+        if (row.role == MessageRole.assistant.value &&
+            (row.content.trim().isNotEmpty ||
+                row.structuredJson != null))
+          HelpEntry.fromMessage(_messageOf(row)),
+    ];
+  }
+
+  Future<Attempt> _withHelps(Attempt attempt) async =>
+      attempt.copyWith(helps: await helpsOf(attempt.id));
 
   /// 这条记录最近一次学习场次的目标。
   ///
@@ -77,7 +115,7 @@ class AttemptRepository {
     final row = await _db.selectGenerated(
       (db) => db.latestSubmittedAttempt(conversationId).getSingleOrNull(),
     );
-    return row == null ? null : _attemptOf(row);
+    return row == null ? null : _withHelps(_attemptOf(row));
   }
 
   Future<Attempt?> attemptById(
@@ -88,7 +126,8 @@ class AttemptRepository {
     final row = await executor.selectGenerated(
       (db) => db.attemptById(id).getSingleOrNull(),
     );
-    return row == null ? null : _attemptOf(row);
+    if (row == null) return null;
+    return _withHelps(_attemptOf(row));
   }
 
   /// 取这条学习记录里未提交的尝试，没有就建一条。
@@ -98,6 +137,7 @@ class AttemptRepository {
   /// 调用方仍应把这段放进一次写入事务里，让场次与草稿属于同一条业务命令。
   Future<Attempt> ensureOpenAttempt(
     String conversationId, {
+    String? questionMessageId,
     String? sessionId,
     String? redoOfAttemptId,
     bool delayed = false,
@@ -108,7 +148,7 @@ class AttemptRepository {
       final row = await writer.selectGenerated(
         (db) => db.openAttempt(conversationId).getSingleOrNull(),
       );
-      return row == null ? null : _attemptOf(row);
+      return row == null ? null : _withHelps(_attemptOf(row));
     }
 
     var attempt = await find();
@@ -118,6 +158,7 @@ class AttemptRepository {
         (db) => db.insertOpenAttempt(
           newUuidV7(),
           conversationId,
+          questionMessageId,
           sessionId,
           redoOfAttemptId,
           delayed,
@@ -133,10 +174,23 @@ class AttemptRepository {
     final sessionChanged = sessionId != null && attempt.sessionId != sessionId;
     final redoChanged =
         redoOfAttemptId != null && attempt.redoOfAttemptId != redoOfAttemptId;
+    final questionChanged =
+        questionMessageId != null &&
+        attempt.questionMessageId != questionMessageId;
     final delayedChanged = delayed && !attempt.delayed;
-    if (!sessionChanged && !redoChanged && !delayedChanged) return attempt;
+    if (!sessionChanged &&
+        !redoChanged &&
+        !questionChanged &&
+        !delayedChanged) {
+      return attempt;
+    }
     final attemptId = attempt.id;
     final stamp = formatDateTime(_clock());
+    if (questionChanged) {
+      await writer.writeGenerated(
+        (db) => db.setAttemptQuestion(questionMessageId, stamp, attemptId),
+      );
+    }
     await writer.writeGenerated(
       (db) => db.updateOpenAttemptContext(
         sessionChanged ? sessionId : null,
@@ -152,7 +206,7 @@ class AttemptRepository {
   /// 把整份作答草稿留在未提交尝试里：答案、自评与依据一起保存。
   ///
   /// 草稿可以只有自评或依据而没有答案；空字段写回空值，下一次打开时不会
-  /// 留下上一次已经清掉的内容。核对依据不属于尝试本身，由调用方写入判断表。
+  /// 留下上一次已经清掉的内容。核对依据不属于尝试本身，另行写入。
   Future<void> saveDraft(
     String attemptId, {
     required String answer,
@@ -179,56 +233,85 @@ class AttemptRepository {
     );
   }
 
+  /// 把一条帮助写成消息；`attempt_id` 指向这次作答，讨论回答留空。
   Future<void> appendHelp(
     String attemptId,
     HelpEntry help, {
     WriteTransaction? transaction,
   }) async {
     final writer = writeExecutor(transaction, _db);
-    // 取整行而不是只取 help_json：这一列本身可空，空表示还没有帮助，
-    // 与“没有这次作答”是两回事。
     final row = await writer.selectGenerated(
       (db) => db.attemptById(attemptId).getSingleOrNull(),
     );
     if (row == null) return;
-    final helps = HelpEntry.decodeList(row.helpJson);
-    final updated = [...helps, help];
     final stamp = formatDateTime(_clock());
     await writer.writeGenerated(
-      (db) =>
-          db.setAttemptHelp(HelpEntry.encodeList(updated), stamp, attemptId),
+      (db) => db.insertConversationMessage(
+        newUuidV7(),
+        row.conversationId,
+        MessageRole.assistant.value,
+        help.content,
+        attemptId,
+        null,
+        _payloadOf(help).encode(),
+        stamp,
+      ),
     );
   }
 
-  /// 改写一条尝试上的帮助；确认或收起记忆建议时改动对应那条。
-  ///
-  /// 帮助列表本身只追加，这里按整份列表写回；没有找到这条尝试或这一条帮助时
-  /// 抛出，由调用方决定提示。
+  /// 改写一条帮助上的记忆建议；按消息编号更新，记忆列表整体写回。
   Future<HelpEntry> updateHelp(
     String attemptId,
     int helpIndex,
     HelpEntry Function(HelpEntry help) change, {
     WriteTransaction? transaction,
   }) async {
-    final writer = writeExecutor(transaction, _db);
-    final row = await writer.selectGenerated(
-      (db) => db.attemptById(attemptId).getSingleOrNull(),
-    );
-    if (row == null) throw StateError('未找到这次作答');
-    final helps = HelpEntry.decodeList(row.helpJson);
+    final helps = await helpsOf(attemptId, transaction: transaction);
     if (helpIndex < 0 || helpIndex >= helps.length) {
       throw StateError('未找到这条帮助');
     }
+    final messageId = helps[helpIndex].messageId;
+    if (messageId == null) throw StateError('这条帮助没有对应的消息');
     final updated = change(helps[helpIndex]);
-    final list = [...helps]..[helpIndex] = updated;
-    final stamp = formatDateTime(_clock());
-    await writer.writeGenerated(
-      (db) => db.setAttemptHelp(HelpEntry.encodeList(list), stamp, attemptId),
+    await writeExecutor(transaction, _db).writeGenerated(
+      (db) => db.setMessageStructuredState(
+        _payloadOf(updated).encode(),
+        messageId,
+      ),
     );
     return updated;
   }
 
   /// 提交一次作答；对错与独立性都可以留空，未提交尝试才补齐字段。
+  Future<void> setModelAssessment(
+    String attemptId, {
+    required String result,
+    String? basis,
+    WriteTransaction? transaction,
+  }) async {
+    final stamp = formatDateTime(_clock());
+    await writeExecutor(transaction, _db).writeGenerated(
+      (db) => db.setAttemptModelAssessment(
+        result,
+        nullableText(basis),
+        stamp,
+        attemptId,
+      ),
+    );
+  }
+
+  /// 用户提供的核对依据；提交之后不再改动。
+  Future<void> setUserBasis(
+    String attemptId,
+    String? basis, {
+    WriteTransaction? transaction,
+  }) async {
+    final stamp = formatDateTime(_clock());
+    await writeExecutor(transaction, _db).writeGenerated(
+      (db) => db.setAttemptUserBasis(nullableText(basis), stamp, attemptId),
+    );
+  }
+
   Future<int> submit(
     String attemptId, {
     required String answer,
@@ -253,4 +336,16 @@ class AttemptRepository {
       ),
     );
   }
+
+  /// 帮助视图写回消息时的结构化补充；讨论回答不带 `help_kind`。
+  static ChatMessagePayload _payloadOf(HelpEntry help) => ChatMessagePayload(
+    helpKind: help.kind == 'discuss' ? null : help.kind,
+    fromModel: help.fromModel,
+    modelFailed: help.failureName != null,
+    failureName: help.failureName,
+    quotaReason: help.quotaReason,
+    notices: help.notices,
+    memoryItems: help.memories,
+    usedPages: help.usedPages,
+  );
 }

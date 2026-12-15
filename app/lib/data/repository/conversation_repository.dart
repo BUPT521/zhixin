@@ -27,19 +27,19 @@ import '../db/write_transactions.dart';
 /// 位置参数写错顺序编译器看不出来；具名记录把每一列写清楚。
 typedef ConversationRecordColumns = ({
   String id,
-  String? title,
   String? goalId,
   String? materialId,
   int? pageNo,
   String? materialTitle,
   String? sourceFileName,
-  String entryKind,
   String? endedAt,
   String createdAt,
   String updatedAt,
   int messageCount,
   String? preview,
   String? lastUserMessage,
+  String? firstUserMessage,
+  String? firstUserImages,
   String? draftAnswer,
   String? draftUpdatedAt,
   bool hasAttempts,
@@ -64,6 +64,7 @@ class ConversationRepository {
     conversationId: row.conversationId,
     role: MessageRole.fromValue(row.role),
     content: row.content,
+    attemptId: row.attemptId,
     imagePaths: decodeStoredAttachmentPaths(row.imageHashesJson),
     createdAt: optionalDateTime(row.createdAt),
     payload: ChatMessagePayload.decode(row.structuredJson),
@@ -73,14 +74,19 @@ class ConversationRepository {
   static Attempt _attemptOf(AttemptRow row) => attemptFromFields(
     id: row.id,
     conversationId: row.conversationId,
+    questionMessageId: row.questionMessageId,
     sessionId: row.sessionId,
     redoOfAttemptId: row.redoOfAttemptId,
     userAnswer: row.userAnswer,
     solution: row.solution,
+    sourceMessageId: row.sourceMessageId,
     isCorrect: row.isCorrect,
     independent: row.independent,
-    helpJson: row.helpJson,
     feedback: row.feedback,
+    modelResult: row.modelResult,
+    modelBasis: row.modelBasis,
+    modelAt: row.modelAt,
+    userBasis: row.userBasis,
     delayed: row.delayed,
     submittedAt: row.submittedAt,
     createdAt: row.createdAt,
@@ -95,7 +101,6 @@ class ConversationRepository {
       solution: r.attemptSolution,
       isCorrect: r.attemptIsCorrect,
       independent: r.attemptIndependent,
-      helpJson: r.attemptHelpJson,
       feedback: r.attemptFeedback,
       delayed: r.attemptDelayed,
       submittedAt: r.attemptSubmittedAt,
@@ -124,13 +129,18 @@ class ConversationRepository {
   static ConversationRecord _record(ConversationRecordColumns row) =>
       ConversationRecord(
         id: row.id,
-        title: row.title,
+        title: _titleOf(
+          row.firstUserMessage,
+          materialTitle: row.materialTitle,
+          pageNo: row.pageNo,
+          materialIsDocx: isDocxFile(row.sourceFileName),
+        ),
         goalId: row.goalId,
         materialId: row.materialId,
         pageNo: row.pageNo,
         materialTitle: row.materialTitle,
         materialIsDocx: isDocxFile(row.sourceFileName),
-        entryKind: EntryKind.fromValue(row.entryKind),
+        entryKind: _entryKindOf(row.firstUserMessage, row.firstUserImages),
         endedAt: optionalDateTime(row.endedAt),
         createdAt: requiredDateTime(row.createdAt),
         updatedAt: requiredDateTime(row.updatedAt),
@@ -146,19 +156,19 @@ class ConversationRepository {
   static ConversationRecord _recordOfList(ConversationRecordsResult r) =>
       _record((
         id: r.id,
-        title: r.title,
         goalId: r.goalId,
         materialId: r.materialId,
         pageNo: r.pageNo,
         materialTitle: r.materialTitle,
         sourceFileName: r.sourceFileName,
-        entryKind: r.entryKind,
         endedAt: r.endedAt,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         messageCount: r.messageCount,
         preview: r.preview,
         lastUserMessage: r.lastUserMessage,
+        firstUserMessage: r.firstUserMessage,
+        firstUserImages: r.firstUserImages,
         draftAnswer: r.draftAnswer,
         draftUpdatedAt: r.draftUpdatedAt,
         hasAttempts: r.hasAttempts,
@@ -168,19 +178,19 @@ class ConversationRepository {
   static ConversationRecord _recordOfRecent(RecentlyActiveRecordsResult r) =>
       _record((
         id: r.id,
-        title: r.title,
         goalId: r.goalId,
         materialId: r.materialId,
         pageNo: r.pageNo,
         materialTitle: r.materialTitle,
         sourceFileName: r.sourceFileName,
-        entryKind: r.entryKind,
         endedAt: r.endedAt,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
         messageCount: r.messageCount,
         preview: r.preview,
         lastUserMessage: r.lastUserMessage,
+        firstUserMessage: r.firstUserMessage,
+        firstUserImages: r.firstUserImages,
         draftAnswer: r.draftAnswer,
         draftUpdatedAt: r.draftUpdatedAt,
         hasAttempts: r.hasAttempts,
@@ -191,13 +201,18 @@ class ConversationRepository {
   static ConversationRecord _recordOf(ConversationByIdResult r) =>
       ConversationRecord(
         id: r.id,
-        title: r.title,
+        title: _titleOf(
+          r.firstUserMessage,
+          materialTitle: r.materialTitle,
+          pageNo: r.pageNo,
+          materialIsDocx: isDocxFile(r.sourceFileName),
+        ),
         goalId: r.goalId,
         materialId: r.materialId,
         pageNo: r.pageNo,
         materialTitle: r.materialTitle,
         materialIsDocx: isDocxFile(r.sourceFileName),
-        entryKind: EntryKind.fromValue(r.entryKind),
+        entryKind: _entryKindOf(r.firstUserMessage, r.firstUserImages),
         endedAt: optionalDateTime(r.endedAt ?? ''),
         lastMessageAt: optionalDateTime(r.updatedAt),
         createdAt: requiredDateTime(r.createdAt),
@@ -246,7 +261,6 @@ class ConversationRepository {
               solution: r.lastAttemptSolution,
               isCorrect: r.lastAttemptIsCorrect,
               independent: r.lastAttemptIndependent,
-              helpJson: r.lastAttemptHelpJson,
               feedback: r.lastAttemptFeedback,
               // 左连接没有作答时这一列也是空，按未标记处理。
               delayed: r.lastAttemptDelayed ?? false,
@@ -286,10 +300,31 @@ class ConversationRepository {
     );
   }
 
-  /// 新建一条讨论；`entryKind` 记录这次求助来自文字、图片还是两者。
+  /// 记录标题由第一条用户消息的第一行派生，图片求助没有文字。
+  static String? _titleOf(
+    String? firstUserMessage, {
+    String? materialTitle,
+    int? pageNo,
+    bool materialIsDocx = false,
+  }) {
+    final line = (firstUserMessage ?? '').split('\n').first.trim();
+    if (line.isNotEmpty) return truncateCodePoints(line, 24);
+    if (materialTitle != null && pageNo != null) {
+      return '《$materialTitle》${materialPosition(pageNo, isDocx: materialIsDocx)}';
+    }
+    return null;
+  }
+
+  /// 入口类型同样由第一条用户消息推出：有没有文字、有没有图片。
+  static EntryKind _entryKindOf(String? firstUserMessage, String? images) {
+    final hasText = (firstUserMessage ?? '').trim().isNotEmpty;
+    final hasImages = (images ?? '').trim().isNotEmpty && images != '[]';
+    if (hasText) return hasImages ? EntryKind.textPhoto : EntryKind.text;
+    return hasImages ? EntryKind.photo : EntryKind.text;
+  }
+
+  /// 新建一条讨论；标题与入口类型由随后写入的消息派生，不另存列。
   Future<String> create({
-    String? title,
-    EntryKind entryKind = EntryKind.text,
     String? goalId,
     String? materialId,
     int? pageNo,
@@ -302,13 +337,11 @@ class ConversationRepository {
     await writeExecutor(transaction, _db).writeGenerated(
       (db) => db.insertConversationRecord(
         id,
-        nullableText(title),
         goalId,
         materialId,
         pageNo,
         nullableText(sourceRef),
         nullableText(contextText),
-        entryKind.value,
         now,
       ),
     );
@@ -521,6 +554,7 @@ class ConversationRepository {
     String conversationId, {
     required MessageRole role,
     String content = '',
+    String? attemptId,
     List<String> imagePaths = const [],
     ChatMessagePayload? payload,
     WriteTransaction? transaction,
@@ -546,6 +580,7 @@ class ConversationRepository {
         conversationId,
         role.value,
         text,
+        attemptId,
         ChatMessage.encodePaths(paths),
         structuredJson,
         stamp,
@@ -559,6 +594,7 @@ class ConversationRepository {
       conversationId: conversationId,
       role: role,
       content: text,
+      attemptId: attemptId,
       imagePaths: paths,
       createdAt: now,
       payload: payload,
@@ -588,21 +624,6 @@ class ConversationRepository {
         conversationId,
       ),
     );
-  }
-
-  /// 确定这条记录的原题消息。
-  ///
-  /// 用户在讨论里先问方法、后来才补完整题目时，开始作答要以当时的那条消息
-  /// 为原题，不能一直沿用它前面那条更早的求助；找到后不再随后的追问改动。
-  Future<void> setQuestionMessage(
-    String conversationId,
-    String messageId, {
-    WriteTransaction? transaction,
-  }) async {
-    await writeExecutor(
-      transaction,
-      _db,
-    ).writeGenerated((db) => db.setQuestionMessage(messageId, conversationId));
   }
 
   /// 结束一次求助；之后再发消息会重新打开同一条讨论。

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../rules/notices.dart';
 import '../rules/time_format.dart';
+import 'chat_message.dart';
 import 'chat_message_payload.dart';
 import 'memory_draft.dart';
 
@@ -72,14 +73,20 @@ class Attempt {
   const Attempt({
     required this.id,
     required this.conversationId,
+    this.questionMessageId,
     this.sessionId,
     this.redoOfAttemptId,
     this.userAnswer,
     this.solution,
+    this.sourceMessageId,
     this.isCorrect,
     this.independent,
     this.helps = const [],
     this.feedback,
+    this.modelResult,
+    this.modelBasis,
+    this.modelAt,
+    this.userBasis,
     this.delayed = false,
     this.submittedAt,
     this.createdAt,
@@ -89,6 +96,9 @@ class Attempt {
 
   /// 这次作答属于哪条学习记录。
   final String conversationId;
+
+  /// 这次作答的原题消息；题目挂在作答上，不再挂在记录上。
+  final String? questionMessageId;
   final String? sessionId;
 
   /// 独立重做时被复查的那次已提交作答；为空表示普通作答。
@@ -97,6 +107,9 @@ class Attempt {
 
   /// 单独保存的解法；不覆盖答案、帮助与困难。
   final String? solution;
+
+  /// 提取自哪条用户消息；手工开始的作答为空。
+  final String? sourceMessageId;
   final bool? isCorrect;
 
   /// 用过任何来源的帮助：应用内帮助有记录，应用外帮助由用户声明。
@@ -107,6 +120,14 @@ class Attempt {
   final List<HelpEntry> helps;
   final String? feedback;
 
+  /// 模型判断的结论、依据与时间；重新判断覆盖当前一条。
+  final String? modelResult;
+  final String? modelBasis;
+  final DateTime? modelAt;
+
+  /// 用户提供的核对依据。
+  final String? userBasis;
+
   /// 是否为隔一段时间后重做；用于区分当场完成与延迟后的独立表现。
   final bool delayed;
   final DateTime? submittedAt;
@@ -114,6 +135,28 @@ class Attempt {
 
   bool get submitted => submittedAt != null;
   bool get isOpen => submittedAt == null;
+
+  Attempt copyWith({List<HelpEntry>? helps}) => Attempt(
+    id: id,
+    conversationId: conversationId,
+    questionMessageId: questionMessageId,
+    sessionId: sessionId,
+    redoOfAttemptId: redoOfAttemptId,
+    userAnswer: userAnswer,
+    solution: solution,
+    sourceMessageId: sourceMessageId,
+    isCorrect: isCorrect,
+    independent: independent,
+    helps: helps ?? this.helps,
+    feedback: feedback,
+    modelResult: modelResult,
+    modelBasis: modelBasis,
+    modelAt: modelAt,
+    userBasis: userBasis,
+    delayed: delayed,
+    submittedAt: submittedAt,
+    createdAt: createdAt,
+  );
 
   /// 自评结果：由作答记录本身推出，不再单独保存一条判断。
   ///
@@ -162,6 +205,7 @@ class AttemptWithQuestion {
 /// 一次提示、讲解或检查；挂在尝试上，不单独算作答。
 class HelpEntry {
   const HelpEntry({
+    this.messageId,
     required this.kind,
     required this.content,
     required this.at,
@@ -172,6 +216,9 @@ class HelpEntry {
     this.quotaReason,
     this.usedPages = const [],
   });
+
+  /// 这条帮助对应的消息；讨论里带入的帮助按消息编号更新，临时拼出的没有。
+  final String? messageId;
 
   /// `hint` / `explain` / `check` / `discuss`。
   final String kind;
@@ -191,6 +238,7 @@ class HelpEntry {
   final List<ChatUsedPage> usedPages;
 
   HelpEntry withMemories(List<MemoryDraft> memories) => HelpEntry(
+    messageId: messageId,
     kind: kind,
     content: content,
     at: at,
@@ -201,6 +249,23 @@ class HelpEntry {
     quotaReason: quotaReason,
     usedPages: usedPages,
   );
+
+  /// 从一条消息还原帮助视图；`attempt_id` 与 `help_kind` 决定它是不是帮助。
+  static HelpEntry fromMessage(ChatMessage message) {
+    final payload = message.payload;
+    return HelpEntry(
+      messageId: message.id,
+      kind: payload?.helpKind ?? 'discuss',
+      content: message.content,
+      at: message.createdAt,
+      memories: payload?.memoryItems ?? const [],
+      fromModel: payload?.fromModel,
+      notices: payload?.notices ?? const [],
+      failureName: payload?.failureName,
+      quotaReason: payload?.quotaReason,
+      usedPages: payload?.usedPages ?? const [],
+    );
+  }
 
   Map<String, Object?> toJson() => {
     'kind': kind,

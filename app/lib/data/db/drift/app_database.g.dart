@@ -14468,9 +14468,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<ConversationByIdResult> conversationById(String conversationId) {
     return customSelect(
-      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.conversation_id = c.id) AS has_attempts, EXISTS (SELECT 1 AS _c1 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL) AS has_draft FROM conversation AS c WHERE c.id = ?1 LIMIT 1',
+      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id) AS material_title, (SELECT source_file_name FROM material WHERE id = c.material_id) AS source_file_name, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_message, (SELECT m.image_hashes_json FROM message AS m WHERE m.conversation_id = c.id AND m.role = \'user\' ORDER BY m.id LIMIT 1) AS first_user_images, EXISTS (SELECT 1 AS _c0 FROM attempt AS a WHERE a.conversation_id = c.id) AS has_attempts, EXISTS (SELECT 1 AS _c1 FROM attempt AS a WHERE a.conversation_id = c.id AND a.submitted_at IS NULL) AS has_draft FROM conversation AS c WHERE c.id = ?1 LIMIT 1',
       variables: [Variable<String>(conversationId)],
-      readsFrom: {this.materials, this.conversations, this.attempts},
+      readsFrom: {
+        this.materials,
+        this.conversations,
+        this.messages,
+        this.attempts,
+      },
     ).map(
       (QueryRow row) => ConversationByIdResult(
         id: row.read<String>('id'),
@@ -14484,6 +14489,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         updatedAt: row.read<String>('updated_at'),
         materialTitle: row.readNullable<String>('material_title'),
         sourceFileName: row.readNullable<String>('source_file_name'),
+        firstUserMessage: row.readNullable<String>('first_user_message'),
+        firstUserImages: row.readNullable<String>('first_user_images'),
         hasAttempts: row.read<bool>('has_attempts'),
         hasDraft: row.read<bool>('has_draft'),
       ),
@@ -16186,6 +16193,8 @@ class ConversationByIdResult {
   final String updatedAt;
   final String? materialTitle;
   final String? sourceFileName;
+  final String? firstUserMessage;
+  final String? firstUserImages;
   final bool hasAttempts;
   final bool hasDraft;
   ConversationByIdResult({
@@ -16200,6 +16209,8 @@ class ConversationByIdResult {
     required this.updatedAt,
     this.materialTitle,
     this.sourceFileName,
+    this.firstUserMessage,
+    this.firstUserImages,
     required this.hasAttempts,
     required this.hasDraft,
   });

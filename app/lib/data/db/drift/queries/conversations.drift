@@ -8,6 +8,10 @@ SELECT c.*,
   (SELECT title FROM material WHERE id = c.material_id) AS material_title,
   (SELECT source_file_name FROM material WHERE id = c.material_id)
     AS source_file_name,
+  (SELECT m.content FROM message m WHERE m.conversation_id = c.id
+    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_message,
+  (SELECT m.image_hashes_json FROM message m WHERE m.conversation_id = c.id
+    AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_user_images,
   EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id)
     AS has_attempts,
   EXISTS (SELECT 1 FROM attempt a WHERE a.conversation_id = c.id
