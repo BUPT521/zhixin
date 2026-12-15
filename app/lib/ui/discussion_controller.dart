@@ -43,6 +43,7 @@ class DiscussionController extends ChangeNotifier {
   DiscussionController({
     required this.onSubmitted,
     required this.isNearBottom,
+    required this.reduceMotion,
     required this.currentScrollOffset,
     required this.onJumpToEnd,
     required this.onJumpToBottomImmediate,
@@ -52,6 +53,7 @@ class DiscussionController extends ChangeNotifier {
 
   final VoidCallback? onSubmitted;
   final bool Function() isNearBottom;
+  final bool Function() reduceMotion;
   final double Function() currentScrollOffset;
   final VoidCallback onJumpToEnd;
   final VoidCallback onJumpToBottomImmediate;
@@ -59,7 +61,9 @@ class DiscussionController extends ChangeNotifier {
   final VoidCallback onRevealSearchHit;
 
   final TextEditingController input = TextEditingController();
-  final DiscussionStream reply = DiscussionStream();
+  late final DiscussionStream reply = DiscussionStream(
+    onSettled: _onReplySettled,
+  );
 
   late final DiscussionAttachments attachments = DiscussionAttachments(
     onChanged: _notifyComposer,
@@ -114,6 +118,7 @@ class DiscussionController extends ChangeNotifier {
   bool _configured = false;
   bool _initialized = false;
   bool _disposed = false;
+  bool _followOnSettle = false;
 
   String? _failure;
   String? _result;
@@ -301,11 +306,15 @@ class DiscussionController extends ChangeNotifier {
               message.id.compareTo(answeringAfter) > 0 &&
               message.role == MessageRole.assistant,
         )) {
-      reply.receivedAnswer();
+      _followOnSettle = _followOnSettle || isNearBottom();
+      reply.receivedAnswer(immediate: reduceMotion());
     }
     final latestId = view.messages.lastOrNull?.id;
     if ((firstResult && currentScrollOffset() > 0.5) ||
-        (!firstResult && latestId != previousLastId && isNearBottom())) {
+        (!firstResult &&
+            !reply.streaming &&
+            latestId != previousLastId &&
+            isNearBottom())) {
       onJumpToEnd();
     }
   }
@@ -400,22 +409,35 @@ class DiscussionController extends ChangeNotifier {
     onJumpToBottomImmediate();
   }
 
+  void _onReplySettled() {
+    if (_disposed) return;
+    _notify();
+    if (_followOnSettle && isNearBottom()) {
+      _followOnSettle = false;
+      onJumpToEnd();
+    }
+  }
+
   void _settleReply(
     List<ChatMessage> settledMessages,
     String? notice, {
     List<MemorySkip> skipped = const [],
   }) {
-    final followReply = isNearBottom();
-    reply.settle();
+    _followOnSettle = isNearBottom();
     _draftMessages = settledMessages;
     _failure = null;
     _result = mergeAnswerNotice(notice, skipped);
     _retryableNotice = false;
+    reply.settle(immediate: reduceMotion());
     _notify();
-    if (followReply) onJumpToEnd();
+    if (!reply.streaming && _followOnSettle) {
+      _followOnSettle = false;
+      onJumpToEnd();
+    }
   }
 
   LlmCancelToken _beginReply({required bool retrying}) {
+    _followOnSettle = false;
     final cancel = reply.begin(
       retrying: retrying,
       afterMessageId: messages.lastOrNull?.id ?? '',
@@ -479,6 +501,11 @@ class DiscussionController extends ChangeNotifier {
       _trackingRequest = cancel;
       DiscussionActivity.begin(generatingId!);
       _showUserMessage(message);
+      // 问题已经写进记录之后，输入区里的文字与图片随发送清空；回答还在生成时
+      // 用户可以先写下一条。这里按提交时的草稿判断，避免清掉等待期间新写的内容。
+      if (input.text == submittedDraft) input.clear();
+      attachments.clear();
+      _notifyComposer();
       onSubmitted?.call();
     }
 
@@ -504,9 +531,7 @@ class DiscussionController extends ChangeNotifier {
       scope.broughtSources.clear();
       final id = result.userMessage.conversationId;
       if (_disposed || !context.mounted) return;
-      if (input.text == submittedDraft) input.clear();
       _conversationId = id;
-      attachments.clear();
       if (_stream == null) _setStream(_createStream(context));
       _settleReply(
         [result.userMessage, result.assistantMessage],

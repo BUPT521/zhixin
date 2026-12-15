@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart' show Citation;
@@ -444,5 +445,78 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(opened?.materialId, 'mat-1');
     expect(opened?.pageNo, 7);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流式空正文按当前阶段展示思考或查阅资料提示', (tester) async {
+    await tester.pumpWidget(
+      app(const StreamingMessage(text: '', phase: AnswerPhase.thinking)),
+    );
+    expect(find.text('正在思考'), findsOneWidget);
+
+    await tester.pumpWidget(
+      app(const StreamingMessage(text: '', phase: AnswerPhase.reading)),
+    );
+    expect(find.text('正在查阅资料'), findsOneWidget);
+  });
+
+  testWidgets('刚从流式接管的正式回答只淡入引用与复制入口，不重播正文淡入', (tester) async {
+    await tester.pumpWidget(
+      app(
+        SingleChildScrollView(
+          child: DiscussionMessage(
+            justSettled: true,
+            message: ChatMessage(
+              id: 'msg-settled',
+              conversationId: 'conv-1',
+              role: MessageRole.assistant,
+              content: '整理好的正文结论。',
+              payload: ChatMessagePayload.decode('''
+{
+  "citations": [
+    {"material_id": "mat-1", "material_title": "概率论", "page_no": 2,
+     "quote": "定义如下。", "verified": true}
+  ]
+}
+'''),
+            ),
+            imagePath: (path) => path,
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.descendant(
+        of: find.byType(MarkdownText),
+        matching: find.byType(FadeIn),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(DiscussionMessage),
+        matching: find.byType(FadeIn),
+      ),
+      findsNWidgets(2),
+    );
+
+    await tester.pump(const Duration(milliseconds: 30));
+    final fades = tester
+        .widgetList<FadeTransition>(
+          find.descendant(
+            of: find.byType(FadeIn),
+            matching: find.byType(FadeTransition),
+          ),
+        )
+        .toList();
+    expect(fades, hasLength(2));
+    for (final fade in fades) {
+      expect(fade.opacity.value, lessThan(1));
+    }
+
+    await tester.pump(const Duration(milliseconds: 300));
+    for (final fade in fades) {
+      expect(fade.opacity.value, 1);
+    }
   });
 }

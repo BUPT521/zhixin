@@ -6,11 +6,13 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../ai/llm_client.dart';
 import '../application/discussion_service.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
 import 'haptics.dart';
 import 'markdown_text.dart';
+import 'streaming_reply.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_toast.dart';
@@ -31,6 +33,7 @@ class DiscussionMessage extends StatelessWidget {
     this.onOpenCitation,
     this.highlighted = false,
     this.searchActive = false,
+    this.justSettled = false,
   });
 
   final ChatMessage message;
@@ -42,6 +45,9 @@ class DiscussionMessage extends StatelessWidget {
 
   /// 讨论内查找开启期间允许平滑过渡高亮框，平时跳过 AnimatedContainer 与圆角边框分配。
   final bool searchActive;
+
+  /// 刚从流式生成气泡接管而来：正文保持稳定不重播淡入，只让下方附带动作轻柔出现。
+  final bool justSettled;
 
   @override
   Widget build(BuildContext context) {
@@ -140,15 +146,26 @@ class DiscussionMessage extends StatelessWidget {
             ? TagTone.attention
             : TagTone.neutral,
         copyText: message.content.trim().isEmpty ? null : message.content,
+        justSettled: justSettled,
         children: [
           content,
           if (citations.isNotEmpty) ...[
             SizedBox(height: theme.space.md),
-            _CitationsBlock(
-              messageId: message.id,
-              citations: citations,
-              onOpenCitation: onOpenCitation,
-            ),
+            if (justSettled)
+              FadeIn(
+                rise: false,
+                child: _CitationsBlock(
+                  messageId: message.id,
+                  citations: citations,
+                  onOpenCitation: onOpenCitation,
+                ),
+              )
+            else
+              _CitationsBlock(
+                messageId: message.id,
+                citations: citations,
+                onOpenCitation: onOpenCitation,
+              ),
           ],
         ],
       );
@@ -187,17 +204,25 @@ class _AssistantReply extends StatelessWidget {
     this.status,
     this.statusTone = TagTone.neutral,
     this.copyText,
+    this.justSettled = false,
     required this.children,
   });
 
   final String? status;
   final TagTone statusTone;
   final String? copyText;
+  final bool justSettled;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final copyButton = copyText == null
+        ? null
+        : Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _CopyReplyButton(text: copyText!),
+          );
     // 上方不再有可见的角色名与图标，读屏仍要听得出这一段是搭子的回答。
     return Semantics(
       label: '搭子的回答',
@@ -218,12 +243,12 @@ class _AssistantReply extends StatelessWidget {
               SizedBox(height: theme.space.sm),
             ],
             ...children,
-            if (copyText != null) ...[
+            if (copyButton != null) ...[
               SizedBox(height: theme.space.xs),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: _CopyReplyButton(text: copyText!),
-              ),
+              if (justSettled)
+                FadeIn(rise: false, child: copyButton)
+              else
+                copyButton,
             ],
           ],
         ),
@@ -515,9 +540,16 @@ class _CitationTileState extends State<_CitationTile> {
 
 /// 还没有写入记录的回答：边生成边显示，完成后由正式消息替换。
 class StreamingMessage extends StatefulWidget {
-  const StreamingMessage({super.key, required this.text});
+  const StreamingMessage({
+    super.key,
+    required this.text,
+    this.phase,
+    this.settling = false,
+  });
 
   final String text;
+  final AnswerPhase? phase;
+  final bool settling;
 
   @override
   State<StreamingMessage> createState() => _StreamingMessageState();
@@ -540,26 +572,21 @@ class _StreamingMessageState extends State<StreamingMessage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     final empty = widget.text.trim().isEmpty;
     Widget body;
     if (empty) {
-      body = Row(
-        children: [
-          const forui.FCircularProgress(size: .xs),
-          SizedBox(width: theme.space.sm),
-          Expanded(
-            child: Text(
-              '正在回答',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
+      final phase = widget.phase;
+      body = StreamingWaitingIndicator(
+        label: phase == null ? '正在回答' : answerPhaseLabel(phase),
       );
     } else {
-      final markdown = MarkdownText(widget.text, streaming: true, large: true);
+      final markdown = MarkdownText(
+        widget.text,
+        streaming: true,
+        large: true,
+        phase: widget.phase,
+        settling: widget.settling,
+      );
       body = _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
     }
     return _AssistantReply(children: [body]);

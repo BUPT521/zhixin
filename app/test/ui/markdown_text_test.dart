@@ -1,18 +1,61 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:gpt_markdown/gpt_markdown.dart' show GptMarkdownBlockEntrance;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/markdown_text.dart';
+import 'package:zhixin/ui/streaming_markdown.dart';
 import 'package:zhixin/ui/theme.dart';
 
-Widget app(String text, {bool streaming = false}) => MaterialApp(
-  theme: zhixinTheme,
-  // 正文的字号与颜色现在从 Forui 主题的应用扩展读取；Markdown 内部仍要
-  // Material 的 ThemeData 取 GptMarkdownThemeData，所以两层都装上。
-  home: forui.FTheme(
-    data: zhixinForuiTheme,
-    child: Scaffold(body: MarkdownText(text, streaming: streaming)),
+Widget app(
+  String text, {
+  bool streaming = false,
+  AnswerPhase? phase,
+  bool settling = false,
+  bool disableAnimations = false,
+}) => MediaQuery(
+  data: MediaQueryData(disableAnimations: disableAnimations),
+  child: MaterialApp(
+    theme: zhixinTheme,
+    // 正文的字号与颜色现在从 Forui 主题的应用扩展读取；Markdown 内部仍要
+    // Material 的 ThemeData 取 GptMarkdownThemeData，所以两层都装上。
+    home: forui.FTheme(
+      data: zhixinForuiTheme,
+      child: Scaffold(
+        body: MarkdownText(
+          text,
+          streaming: streaming,
+          phase: phase,
+          settling: settling,
+        ),
+      ),
+    ),
   ),
 );
+
+List<(String text, double alpha)> _collectSpanAlphas(
+  InlineSpan root, {
+  Color? inheritedColor,
+}) {
+  final result = <(String, double)>[];
+  void visit(InlineSpan span, Color? currentColor) {
+    if (span is! TextSpan) return;
+    final color = span.style?.color ?? currentColor;
+    final text = span.text;
+    if (text != null && text.isNotEmpty) {
+      result.add((text, color?.a ?? 1.0));
+    }
+    final children = span.children;
+    if (children != null) {
+      for (final child in children) {
+        visit(child, color);
+      }
+    }
+  }
+
+  visit(root, inheritedColor);
+  return result;
+}
 
 void main() {
   testWidgets('回答里的外链图片不构建网络图片，只留可点击的提示', (tester) async {
@@ -57,5 +100,87 @@ void main() {
     expect(find.byType(StreamingHint), findsNothing);
     expect(code, findsOneWidget);
     expect(listItem, findsOneWidget);
+  });
+
+  testWidgets('流式中文与混排正文逐字柔和渐显，标点不拆散、西文整词保留且已有正文不重闪', (tester) async {
+    await tester.pumpWidget(app('已读懂。', streaming: true));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.pumpWidget(app('已读懂。然后再仔细看 Flutter 接口。', streaming: true));
+    await tester.pump(const Duration(milliseconds: 80));
+
+    final rich = tester.widget<RichText>(
+      find.descendant(
+        of: find.byType(StreamingMarkdownBody),
+        matching: find.byType(RichText),
+      ),
+    );
+    final pieces = _collectSpanAlphas(rich.text);
+    final settledAlpha = pieces
+        .where((entry) => '已读懂。'.contains(entry.$1))
+        .map((entry) => entry.$2)
+        .reduce((a, b) => a < b ? a : b);
+    expect(settledAlpha, closeTo(1.0, 0.01));
+
+    // 中文按渐进批次推进，前置新字透明度高于末字，且句号等尾随标点与前字同组不独立折行。
+    final trailing = pieces
+        .where((entry) => !'已读懂。'.contains(entry.$1))
+        .toList();
+    expect(trailing.length, greaterThanOrEqualTo(3));
+    expect(trailing.first.$2, greaterThan(trailing.last.$2));
+    expect(trailing.any((entry) => entry.$1.startsWith('。')), isFalse);
+    expect(trailing.any((entry) => entry.$1.contains('Flutter')), isTrue);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    final settledRich = tester.widget<RichText>(
+      find.descendant(
+        of: find.byType(StreamingMarkdownBody),
+        matching: find.byType(RichText),
+      ),
+    );
+    final afterPieces = _collectSpanAlphas(settledRich.text);
+    expect(afterPieces.every((entry) => entry.$2 > 0.99), isTrue);
+  });
+
+  testWidgets('未闭合行内公式与代码围栏头先暂存，闭合后再渲染', (tester) async {
+    await tester.pumpWidget(app('先看', streaming: true));
+    await tester.pumpWidget(app(r'先看 $a_', streaming: true));
+    expect(find.textContaining(r'$a_', findRichText: true), findsNothing);
+
+    await tester.pumpWidget(app(r'先看 $a_1$ 的结果。', streaming: true));
+    expect(find.textContaining('的结果。', findRichText: true), findsOneWidget);
+
+    await tester.pumpWidget(app('前文\n\n```', streaming: true));
+    expect(find.textContaining('```', findRichText: true), findsNothing);
+
+    await tester.pumpWidget(
+      app('前文\n\n```dart\nfinal x = 1;\n```', streaming: true),
+    );
+    expect(find.byType(GptMarkdownBlockEntrance), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流式查阅资料展示阶段文案并在收尾淡出，减少动态效果直接落定', (tester) async {
+    await tester.pumpWidget(
+      app('先看第一段。', streaming: true, phase: AnswerPhase.reading),
+    );
+    expect(find.text('正在查阅资料'), findsOneWidget);
+
+    await tester.pumpWidget(
+      app(
+        '先看第一段。',
+        streaming: true,
+        phase: AnswerPhase.writing,
+        settling: true,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.text('正在查阅资料'), findsNothing);
+
+    await tester.pumpWidget(
+      app('先看第一段。', streaming: true, disableAnimations: true),
+    );
+    expect(find.byType(StreamingMarkdownBody), findsNothing);
+    expect(find.text('先看第一段。', findRichText: true), findsOneWidget);
   });
 }

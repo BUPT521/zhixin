@@ -30,6 +30,7 @@ import 'format.dart';
 import 'haptics.dart';
 import 'live_view.dart';
 import 'navigation.dart';
+import 'streaming_reply.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_segmented.dart';
@@ -83,8 +84,11 @@ class _LearningPageState extends State<LearningPage>
   bool _savingOnPause = false;
 
   /// 生成中的帮助只重建结果卡片，不带着整页题目与历次尝试一起重建。
-  final ValueNotifier<String> _streamingHelp = ValueNotifier<String>('');
-  bool _generating = false;
+  late final StreamingReplyBuffer _helpStream = StreamingReplyBuffer(
+    onSettled: () {
+      if (mounted) setState(() {});
+    },
+  );
   LlmCancelToken? _cancelToken;
 
   /// 已经展开全部帮助的尝试；默认只显示最近两条，更早的仍然可以查看。
@@ -144,7 +148,7 @@ class _LearningPageState extends State<LearningPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _streamingHelp.dispose();
+    _helpStream.dispose();
     _answerDraft
       ..removeListener(_onDraftChanged)
       ..dispose();
@@ -378,27 +382,24 @@ class _LearningPageState extends State<LearningPage>
     if (_busy) return;
     final app = AppScope.of(context);
     final service = app.chat.learning;
+    final progress = AnswerProgress();
+    final cancel = LlmCancelToken(progress: progress);
+    _cancelToken = cancel;
+    _helpStream.begin(progress);
     setState(() {
       _busy = true;
       _failure = null;
       _result = null;
       _hint = null;
-      _generating = true;
     });
     // 检查、提示与讲解都读已经保存的尝试，先把草稿落下再看题。
     final saved = await _saveDraft(notify: false);
-    if (!saved) {
-      if (mounted) {
-        setState(() {
-          _generating = false;
-          _busy = false;
-        });
-      }
+    if (!saved || cancel.isCancelled) {
+      if (identical(_cancelToken, cancel)) _cancelToken = null;
+      _helpStream.fail();
+      if (mounted) setState(() => _busy = false);
       return;
     }
-    final cancel = LlmCancelToken();
-    _cancelToken = cancel;
-    _streamingHelp.value = '';
     try {
       final brought = app.broughtSources.identities;
       final result = await service.help(
@@ -408,14 +409,15 @@ class _LearningPageState extends State<LearningPage>
         independentRedo: _independentRedo,
         cancelToken: cancel,
         onText: (text) {
-          if (!mounted || !_generating) return;
-          _streamingHelp.value = text;
+          if (!mounted || !_helpStream.active) return;
+          _helpStream.showPartial(text);
         },
       );
       app.broughtSources.clear();
       if (!mounted) return;
+      if (identical(_cancelToken, cancel)) _cancelToken = null;
+      _helpStream.requestSettle(immediate: context.reduceMotion);
       setState(() {
-        _generating = false;
         _result = mergeAnswerNotice(
           answerNoticeText(result.outcome),
           result.skipped,
@@ -428,8 +430,9 @@ class _LearningPageState extends State<LearningPage>
       }
     } catch (error, stack) {
       if (!mounted) return;
+      if (identical(_cancelToken, cancel)) _cancelToken = null;
+      _helpStream.fail();
       setState(() {
-        _generating = false;
         _failure = describeFailure(
           context,
           error,
@@ -448,6 +451,7 @@ class _LearningPageState extends State<LearningPage>
 
   /// 停止本次生成；已经显示的部分由服务保存为一次帮助。
   void _stopHelp() {
+    _helpStream.markStopped();
     _cancelToken?.cancel();
   }
 
@@ -913,7 +917,7 @@ class _LearningPageState extends State<LearningPage>
         // 生成中可以停止：这一行随生成开始与结束出现，按高度展开，三个求助
         // 按钮与下面的帮助卡不整块跳一档。
         ExpandReveal(
-          visible: _generating,
+          visible: _cancelToken != null,
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             child: Padding(
@@ -1339,8 +1343,9 @@ class _LearningTimeline extends BuddyTimelineAdapter {
   @override
   List<BuddyTimelineEntry> get entries {
     final state = _state;
+    final streamingActive = state._helpStream.active;
     final latest = state._view?.openAttempt?.helps.lastOrNull;
-    final help = state._generating || latest?.fromModel == null ? null : latest;
+    final help = streamingActive || latest?.fromModel == null ? null : latest;
     final mode = switch (help?.kind) {
       'hint' => BuddyMode.hint,
       'explain' => BuddyMode.explain,
@@ -1358,21 +1363,29 @@ class _LearningTimeline extends BuddyTimelineAdapter {
       failure: llmFailureFromName(help?.failureName),
       quotaReason: QuotaExhaustedReason.fromName(help?.quotaReason),
     );
-    // 失败、回答收尾与页面引导各自一格；回答收尾在没有本地提示时用保存的状态写。
+    // 失败、回答收尾与页面引导各自一格；回答收尾在没有本地提示时用保存的状态写，
+    // 正在收尾排空最后淡入时先留给帮助卡自己落定。
     final failure = state._failure;
-    final notice =
-        failure ??
-        state._result ??
-        state._hint ??
-        savedAnswerNoticeText(saved, keptPartial: help?.fromModel == true);
+    final notice = streamingActive
+        ? null
+        : (failure ??
+              state._result ??
+              state._hint ??
+              savedAnswerNoticeText(
+                saved,
+                keptPartial: help?.fromModel == true,
+              ));
     return [
-      if (help != null || state._generating)
+      if (help != null || streamingActive)
         BuddyHelpEntry(
           text: help?.content,
-          generating: state._generating,
-          streaming: state._streamingHelp,
+          generating: streamingActive,
+          streaming: state._helpStream.text,
+          phase: state._helpStream.phase,
+          settling: state._helpStream.settling,
         ),
-      for (final item in state._memoryItems) BuddyMemoryEntry(item),
+      if (!streamingActive)
+        for (final item in state._memoryItems) BuddyMemoryEntry(item),
       if (notice != null)
         BuddyNoticeEntry(
           message: notice,

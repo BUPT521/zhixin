@@ -1,11 +1,13 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/ui/buddy_timeline.dart';
+import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/theme.dart';
 
 MemoryItemView memory({
@@ -245,5 +247,79 @@ void main() {
       reason: '下一次求助开始生成时重新淡入',
     );
     await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  testWidgets('帮助卡在等待与生成中随阶段显示思考与查阅资料提示', (tester) async {
+    final streaming = ValueNotifier<String>('');
+    final phase = ValueNotifier<AnswerPhase>(AnswerPhase.thinking);
+    final settling = ValueNotifier<bool>(false);
+    addTearDown(streaming.dispose);
+    addTearDown(phase.dispose);
+    addTearDown(settling.dispose);
+    final adapter = FakeTimeline([]);
+
+    await tester.pumpWidget(
+      wrap(
+        BuddyTimelineEntryView(
+          adapter: adapter,
+          entry: BuddyHelpEntry(
+            generating: true,
+            streaming: streaming,
+            phase: phase,
+            settling: settling,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('正在思考'), findsOneWidget);
+
+    phase.value = AnswerPhase.reading;
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('正在查阅资料'), findsOneWidget);
+
+    streaming.value = '先理清条件概率的定义。';
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('先理清条件概率的定义。', findRichText: true), findsOneWidget);
+    expect(find.text('正在查阅资料'), findsOneWidget);
+
+    settling.value = true;
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('正在查阅资料'), findsNothing);
+  });
+
+  testWidgets('时间线从流式切换到正式消息时不重播整条进入并平滑显示附带动作', (tester) async {
+    final streaming = ValueNotifier<String>('整理好的回答正文。');
+    addTearDown(streaming.dispose);
+    final entries = <BuddyTimelineEntry>[
+      BuddyMessageEntry(message: message(content: '请问怎么做？')),
+      BuddyStreamingEntry(streaming),
+    ];
+    final timeline = FakeTimeline(entries, scrollable: true);
+    Widget host() => wrap(BuddyTimeline(adapter: timeline), scrollable: true);
+
+    await tester.pumpWidget(host());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    entries
+      ..removeLast()
+      ..add(BuddyMessageEntry(message: reply('msg-2', '整理好的回答正文。')));
+    await tester.pumpWidget(host());
+    await tester.pump(const Duration(milliseconds: 30));
+
+    final settledFinder = find.ancestor(
+      of: find.textContaining('整理好的回答正文。', findRichText: true),
+      matching: find.byType(DiscussionMessage),
+    );
+    final settledWidget = tester.widget<DiscussionMessage>(settledFinder);
+    expect(settledWidget.justSettled, isTrue);
+    expect(_opacityOf(tester, settledFinder), 1);
+
+    final copyFade = tester.widget<FadeTransition>(
+      find.descendant(of: settledFinder, matching: find.byType(FadeTransition)),
+    );
+    expect(copyFade.opacity.value, lessThan(1));
+
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copyFade.opacity.value, 1);
   });
 }

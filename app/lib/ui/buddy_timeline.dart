@@ -3,6 +3,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../ai/llm_client.dart';
 import '../application/buddy_actions.dart';
 import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
@@ -12,6 +13,7 @@ import 'copy.dart';
 import 'discussion_cards.dart';
 import 'discussion_message.dart';
 import 'markdown_text.dart';
+import 'streaming_reply.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
 
@@ -44,9 +46,11 @@ class BuddyMessageEntry extends BuddyTimelineEntry {
 
 /// 正在生成的讨论回答。
 class BuddyStreamingEntry extends BuddyTimelineEntry {
-  const BuddyStreamingEntry(this.text);
+  const BuddyStreamingEntry(this.text, {this.phase, this.settling});
 
   final ValueListenable<String> text;
+  final ValueListenable<AnswerPhase>? phase;
+  final ValueListenable<bool>? settling;
 
   /// 一次生成只有一条流式回答，正文逐字变化时不再算作新条目。
   @override
@@ -59,11 +63,15 @@ class BuddyHelpEntry extends BuddyTimelineEntry {
     this.text,
     this.generating = false,
     required this.streaming,
+    this.phase,
+    this.settling,
   });
 
   final String? text;
   final bool generating;
   final ValueListenable<String> streaming;
+  final ValueListenable<AnswerPhase>? phase;
+  final ValueListenable<bool>? settling;
 
   /// 学习页同时最多只有一条帮助，换一条求助是同一块内容换正文。
   @override
@@ -191,6 +199,7 @@ class BuddyTimeline extends StatefulWidget {
 class _BuddyTimelineState extends State<BuddyTimeline> {
   /// 已经出现过的条目身份；第一次拿到的整屏内容不算新条目。
   final Set<Object> _seen = {};
+  final Set<String> _settledFromStreaming = {};
   bool _hadContent = false;
   bool _hadStreaming = false;
 
@@ -213,6 +222,7 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
           if (_hadStreaming &&
               entry is BuddyMessageEntry &&
               entry.message.role == MessageRole.assistant) {
+            _settledFromStreaming.add(entry.message.id);
             continue;
           }
           fresh.add(identities[index]);
@@ -240,10 +250,17 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
 
   Widget _entryView(BuddyTimelineEntry entry, Set<Object> fresh) {
     final identity = entry.identity;
+    final justSettled =
+        entry is BuddyMessageEntry &&
+        _settledFromStreaming.contains(entry.message.id);
     return FadeIn(
       key: ValueKey<Object>(identity),
       playOnInit: fresh.contains(identity),
-      child: BuddyTimelineEntryView(adapter: widget.adapter, entry: entry),
+      child: BuddyTimelineEntryView(
+        adapter: widget.adapter,
+        entry: entry,
+        justSettled: justSettled,
+      ),
     );
   }
 
@@ -323,10 +340,12 @@ class BuddyTimelineEntryView extends StatelessWidget {
     super.key,
     required this.adapter,
     required this.entry,
+    this.justSettled = false,
   });
 
   final BuddyTimelineAdapter adapter;
   final BuddyTimelineEntry entry;
+  final bool justSettled;
 
   @override
   Widget build(BuildContext context) {
@@ -340,16 +359,22 @@ class BuddyTimelineEntryView extends StatelessWidget {
           imagePath: adapter.imagePath,
           highlighted: adapter.isHighlighted(message.id),
           searchActive: adapter.revealAll,
+          justSettled: justSettled,
           onOpenCitation: adapter.openCitation,
         ),
       ),
-      BuddyStreamingEntry(:final text) => Padding(
-        padding: EdgeInsets.symmetric(horizontal: space.page),
-        child: ValueListenableBuilder<String>(
-          valueListenable: text,
-          builder: (context, value, _) => StreamingMessage(text: value),
+      BuddyStreamingEntry(:final text, :final phase, :final settling) =>
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: space.page),
+          child: AnimatedBuilder(
+            animation: Listenable.merge([text, ?phase, ?settling]),
+            builder: (context, _) => StreamingMessage(
+              text: text.value,
+              phase: phase?.value,
+              settling: settling?.value ?? false,
+            ),
+          ),
         ),
-      ),
       BuddyHelpEntry help => _helpCard(context, help),
       BuddyMemoryEntry(:final item) => Padding(
         padding: EdgeInsets.only(top: adapter.scrollable ? 0 : space.sm),
@@ -489,23 +514,80 @@ Widget _helpCard(BuildContext context, BuddyHelpEntry entry) {
       status: entry.generating ? '正在生成' : null,
       children: [
         if (entry.generating)
-          ValueListenableBuilder<String>(
-            valueListenable: entry.streaming,
-            builder: (context, text, _) => text.trim().isEmpty
-                ? Row(
-                    children: [
-                      const forui.FCircularProgress(size: .xs),
-                      SizedBox(width: theme.space.sm),
-                      Text('正在生成', style: theme.text.bodySmall),
-                    ],
-                  )
-                : MarkdownText(text, streaming: true, large: true),
+          _HelpStreamingBody(
+            streaming: entry.streaming,
+            phase: entry.phase,
+            settling: entry.settling,
           )
         else
           MarkdownText(entry.text!, large: true),
       ],
     ),
   );
+}
+
+class _HelpStreamingBody extends StatefulWidget {
+  const _HelpStreamingBody({
+    required this.streaming,
+    this.phase,
+    this.settling,
+  });
+
+  final ValueListenable<String> streaming;
+  final ValueListenable<AnswerPhase>? phase;
+  final ValueListenable<bool>? settling;
+
+  @override
+  State<_HelpStreamingBody> createState() => _HelpStreamingBodyState();
+}
+
+class _HelpStreamingBodyState extends State<_HelpStreamingBody> {
+  bool _sawEmpty = false;
+  late Listenable _merged = _buildMerged();
+
+  Listenable _buildMerged() =>
+      Listenable.merge([widget.streaming, ?widget.phase, ?widget.settling]);
+
+  @override
+  void initState() {
+    super.initState();
+    _sawEmpty = widget.streaming.value.trim().isEmpty;
+  }
+
+  @override
+  void didUpdateWidget(covariant _HelpStreamingBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.streaming != widget.streaming ||
+        oldWidget.phase != widget.phase ||
+        oldWidget.settling != widget.settling) {
+      _merged = _buildMerged();
+    }
+    if (widget.streaming.value.trim().isEmpty) _sawEmpty = true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _merged,
+      builder: (context, _) {
+        final text = widget.streaming.value;
+        final phase = widget.phase?.value;
+        if (text.trim().isEmpty) {
+          return StreamingWaitingIndicator(
+            label: phase == null ? '正在生成' : answerPhaseLabel(phase),
+          );
+        }
+        final markdown = MarkdownText(
+          text,
+          streaming: true,
+          large: true,
+          phase: phase,
+          settling: widget.settling?.value ?? false,
+        );
+        return _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
+      },
+    );
+  }
 }
 
 /// 学习页底部的一条讨论摘要：只显示前两行，完整讨论另开。

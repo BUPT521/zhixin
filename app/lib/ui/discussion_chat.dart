@@ -73,6 +73,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   late final DiscussionController _controller = DiscussionController(
     onSubmitted: widget.onSubmitted,
     isNearBottom: () => _isNearBottom,
+    reduceMotion: () => mounted && context.reduceMotion,
     currentScrollOffset: () => _scroll.hasClients ? _scroll.position.pixels : 0,
     onJumpToEnd: _jumpToEnd,
     onJumpToBottomImmediate: _jumpToBottomImmediate,
@@ -85,6 +86,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   );
 
   bool _followScheduled = false;
+  bool _userDragging = false;
 
   @override
   void initState() {
@@ -236,11 +238,24 @@ class _DiscussionChatState extends State<DiscussionChat> {
     });
   }
 
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      _userDragging = notification.dragDetails != null;
+    } else if (notification is ScrollUpdateNotification) {
+      if (notification.dragDetails != null) _userDragging = true;
+    } else if (notification is ScrollEndNotification) {
+      _userDragging = false;
+    }
+    return false;
+  }
+
   void _onStreamingTextChanged() {
     if (!mounted ||
         !_controller.reply.streaming ||
         !_isNearBottom ||
-        _followScheduled) {
+        _followScheduled ||
+        _userDragging) {
       return;
     }
     _followScheduled = true;
@@ -249,10 +264,19 @@ class _DiscussionChatState extends State<DiscussionChat> {
       if (!mounted ||
           !_controller.reply.streaming ||
           !_scroll.hasClients ||
-          !_isNearBottom) {
+          !_isNearBottom ||
+          _userDragging) {
         return;
       }
-      _scroll.jumpTo(0);
+      final position = _scroll.position;
+      if (position.pixels <= 0.5) return;
+      final motion = context.zhixin.motion;
+      final duration = context.motionOf(motion.fast);
+      if (duration == Duration.zero) {
+        _scroll.jumpTo(0);
+      } else {
+        _scroll.animateTo(0, duration: duration, curve: motion.move);
+      }
     });
   }
 
@@ -266,6 +290,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   /// 一样，说明与入口都只有一处。重新打开讨论时按保存下来的状态写同一条说明，
   /// 刷新前后看到的是同一处。
   BuddyNoticeEntry? _replyNotice() {
+    if (_controller.reply.streaming) return null;
     final messages = _controller.messages;
     final last = messages.isEmpty ? null : messages.last;
     final assistant = last?.role == MessageRole.assistant ? last : null;
@@ -478,8 +503,14 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                     theme.space.page,
                                                   ),
                                                 )
-                                              : BuddyTimeline(
-                                                  adapter: _timelineAdapter,
+                                              : NotificationListener<
+                                                  ScrollNotification
+                                                >(
+                                                  onNotification:
+                                                      _onScrollNotification,
+                                                  child: BuddyTimeline(
+                                                    adapter: _timelineAdapter,
+                                                  ),
                                                 ),
                                         );
                                       },
@@ -699,13 +730,34 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   List<BuddyTimelineEntry> get entries {
+    final streaming = _c.reply.streaming;
+    final afterId = _c.reply.answeringAfterMessageId;
+    final hiddenAssistantIds = <String>{
+      if (streaming && afterId != null)
+        for (final message in _c.messages)
+          if (message.role == MessageRole.assistant &&
+              message.id.compareTo(afterId) > 0)
+            message.id,
+    };
     final notice = _state._replyNotice();
     return [
-      for (final message in _c.messages) BuddyMessageEntry(message: message),
-      if (_c.reply.streaming) BuddyStreamingEntry(_c.reply.text),
-      for (final item in _c.memoryItems) BuddyMemoryEntry(item),
-      for (final suggestion in _c.pending) BuddySuggestionEntry(suggestion),
-      if (_c.changes.isNotEmpty) BuddyChangesEntry(_c.changes),
+      for (final message in _c.messages)
+        if (!hiddenAssistantIds.contains(message.id))
+          BuddyMessageEntry(message: message),
+      if (streaming)
+        BuddyStreamingEntry(
+          _c.reply.text,
+          phase: _c.reply.phase,
+          settling: _c.reply.settling,
+        ),
+      for (final item in _c.memoryItems)
+        if (!hiddenAssistantIds.contains(item.messageId))
+          BuddyMemoryEntry(item),
+      for (final suggestion in _c.pending)
+        if (!hiddenAssistantIds.contains(suggestion.messageId))
+          BuddySuggestionEntry(suggestion),
+      if (_c.changes.isNotEmpty && hiddenAssistantIds.isEmpty)
+        BuddyChangesEntry(_c.changes),
       ?notice,
     ];
   }

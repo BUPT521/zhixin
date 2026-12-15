@@ -11,8 +11,9 @@ const (
 	// 界面计算，每帧约四个字；来源的平均生成速度大多低于这个值，所以它通常只把
 	// 一次读回的多个增量摊开，不拖慢正常生成。
 	streamTextRate = 240.0
-	// streamTextDelayBudget 是一次响应里为摊开正文额外等待的总时长上限。来源很
-	// 快或者增量很密时，超过这个上限就不再等待，已经转出的正文照常交付。
+	// streamTextDelayBudget 是连续追赶期间为摊开正文额外等待的总时长上限。来源
+	// 很快或者增量很密时，超过这个上限就不再等待，已经转出的正文照常交付；来源
+	// 停顿到节奏追上之后额度重新可用，长回答里反复出现的突发因此仍能摊开。
 	streamTextDelayBudget = 200 * time.Millisecond
 )
 
@@ -28,9 +29,10 @@ type streamPacer struct {
 	// next 是下一个正文增量最早可以写出的时刻；每次写出后按这个增量包含的字数
 	// 往后推。
 	next time.Time
-	// spent 是这一次响应已经为摊开正文等待的总时长。
+	// spent 是这一轮连续追赶里已经为摊开正文等待的总时长；来源的间隔让节奏追上
+	// 之后清零，下一次突发重新获得摊开额度。
 	spent time.Duration
-	// exhausted 表示等待总时长已经用完，之后不再等待。
+	// exhausted 表示这一轮连续追赶的等待额度已经用完，在节奏追上之前不再等待。
 	exhausted bool
 }
 
@@ -44,29 +46,31 @@ func newStreamPacer(now func() time.Time, sleep func(time.Duration)) *streamPace
 }
 
 // wait 在一个包含 runes 个字的正文增量写出之前调用；到了节奏允许的时刻才返回。
-// 等待总时长超过 budget 时只等到上限，之后不再等待。
+// 连续追赶期间的等待总时长超过 budget 时只等到上限，之后不再等待；来源自身
+// 间隔让节奏追上后额度恢复，下一次突发重新开始摊开。
 func (s *streamPacer) wait(runes int) {
-	if runes <= 0 || s.exhausted {
+	if runes <= 0 {
 		return
 	}
 	now := s.now()
 	if !s.next.IsZero() && now.Before(s.next) {
-		wait := s.next.Sub(now)
-		if left := s.budget - s.spent; wait > left {
-			wait = left
+		if !s.exhausted {
+			wait := s.next.Sub(now)
+			if left := s.budget - s.spent; wait > left {
+				wait = left
+			}
+			if wait > 0 {
+				s.sleep(wait)
+				s.spent += wait
+				now = s.now()
+			}
+			if s.spent >= s.budget {
+				s.exhausted = true
+			}
 		}
-		if wait > 0 {
-			s.sleep(wait)
-			s.spent += wait
-			now = s.now()
-		}
-		if s.spent >= s.budget {
-			s.exhausted = true
-		}
-	}
-	if s.exhausted {
-		s.next = time.Time{}
-		return
+	} else {
+		s.spent = 0
+		s.exhausted = false
 	}
 	s.next = now.Add(time.Duration(float64(time.Second) * float64(runes) / s.rate))
 }

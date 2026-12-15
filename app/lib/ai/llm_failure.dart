@@ -120,11 +120,25 @@ class AnswerProgress {
   AnswerPhase _phase = AnswerPhase.preparing;
   AnswerPhase get phase => _phase;
   void Function(AnswerProgress)? onChanged;
+  final List<void Function(AnswerProgress)> _listeners = [];
+
+  void addListener(void Function(AnswerProgress) listener) {
+    if (!_listeners.contains(listener)) _listeners.add(listener);
+  }
+
+  void removeListener(void Function(AnswerProgress) listener) {
+    _listeners.remove(listener);
+  }
 
   void report(AnswerPhase next) {
     if (_phase == next) return;
     _phase = next;
     onChanged?.call(this);
+    if (_listeners.isNotEmpty) {
+      for (final listener in List.of(_listeners)) {
+        listener(this);
+      }
+    }
   }
 }
 

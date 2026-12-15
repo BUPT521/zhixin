@@ -74,6 +74,59 @@ func TestStreamPacerStopsAtBudget(t *testing.T) {
 	}
 }
 
+func TestStreamPacerReplenishesAfterCatchUp(t *testing.T) {
+	pacer, clock, sleeps := newFakePacer()
+	pacer.budget = 10 * time.Millisecond
+
+	pacer.wait(4)
+	pacer.wait(4)
+	pacer.wait(4)
+	if !pacer.exhausted {
+		t.Fatal("连续追赶超过额度后应暂时停止等待")
+	}
+
+	// 来源停顿到节奏追上：之前用完的额度恢复，下一次增量重新按节奏等待。
+	*clock = clock.Add(time.Second)
+	pacer.budget = 10 * time.Millisecond
+	pacer.wait(4)
+	if pacer.exhausted || pacer.spent != 0 {
+		t.Fatalf("节奏追上后应恢复摊开额度：exhausted=%v spent=%v", pacer.exhausted, pacer.spent)
+	}
+	*clock = clock.Add(time.Millisecond)
+	pacer.wait(4)
+	if len(*sleeps) != 2 {
+		t.Fatalf("恢复额度后下一次追赶应继续等待，实际等待 %v", *sleeps)
+	}
+}
+
+func TestStreamPacerSpreadsRepeatedBursts(t *testing.T) {
+	pacer, clock, sleeps := newFakePacer()
+	const bursts = 6
+	const perBurst = 8
+	const gap = 150 * time.Millisecond
+	var total time.Duration
+	for burst := 0; burst < bursts; burst++ {
+		burstStart := *clock
+		for event := 0; event < perBurst; event++ {
+			pacer.wait(4)
+		}
+		// 来源按固定间隔送来下一批增量：两次突发之间没有新事件，节奏已追上。
+		*clock = burstStart.Add(gap)
+	}
+	if len(*sleeps) != bursts*(perBurst-1) {
+		t.Fatalf("每批增量应逐条摊开，实际等待 %d 次：%v", len(*sleeps), *sleeps)
+	}
+	for _, wait := range *sleeps {
+		total += wait
+	}
+	if total <= pacer.budget {
+		t.Fatalf("反复突发的摊开应超过单次额度，实际合计 %v", total)
+	}
+	if pacer.exhausted {
+		t.Fatal("突发之间节奏已经追上，不应停留在额度用完的状态")
+	}
+}
+
 func TestStreamPacerIgnoresEmptyDelta(t *testing.T) {
 	pacer, _, sleeps := newFakePacer()
 	pacer.wait(0)
