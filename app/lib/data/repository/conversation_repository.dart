@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart';
 import '../../domain/models/conversation.dart';
@@ -222,9 +224,14 @@ class ConversationRepository {
   /// 返回被这条讨论引用过的图片哈希，调用方据此决定是否回收附件。
   Future<List<String>> delete(
     String id, {
+    String? deletionId,
     WriteTransaction? transaction,
   }) async {
     return _scope(transaction, (txn) async {
+      if (await byId(id, transaction: txn) == null) {
+        throw StateError('讨论已删除或不存在');
+      }
+      final stamp = txn.stamp;
       final rows = await txn.executor.selectGenerated(
         (db) => db.messagesOfConversation(id).get(),
       );
@@ -232,34 +239,63 @@ class ConversationRepository {
         for (final row in rows)
           ...ChatMessage.decodeHashes(row.imageHashesJson),
       };
-      final messages = await txn.executor.rawQuery(
-        'SELECT id FROM message WHERE conversation_id = ? AND deleted_at IS NULL',
-        [id],
+      // 同一毫秒内也可能单独删除消息，恢复时只能使用本次实际隐藏的编号。
+      final ids = rows.map((row) => row.id).toList();
+      await txn.executor.execute(
+        'INSERT OR REPLACE INTO app_meta (key,value,updated_at) VALUES (?,?,?)',
+        [
+          'conversation_delete:$id',
+          jsonEncode({'id': deletionId ?? newUuidV7(), 'messages': ids}),
+          stamp,
+        ],
       );
+      txn.touchTable('app_meta');
       await txn.executor.writeGenerated(
-        (db) => db.softDeleteMessagesForConversation(txn.stamp, id),
+        (db) => db.softDeleteMessagesForConversation(stamp, id),
       );
-      for (final row in messages) {
-        final messageId = row['id'];
-        if (messageId is String) {
-          await txn.enqueueOutbox('message', messageId);
-        }
-      }
+      await txn.enqueueOutboxBatch('message', ids);
       await txn.executor.writeGenerated(
-        (db) => db.softDeleteConversation(txn.stamp, id),
+        (db) => db.softDeleteConversation(stamp, id),
       );
       await txn.enqueueOutbox('conversation', id);
       return hashes.toList(growable: false);
     });
   }
 
-  Future<void> restore(String id, {WriteTransaction? transaction}) =>
-      _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.restoreConversation(txn.stamp, id),
-        );
-        await txn.enqueueOutbox('conversation', id);
-      });
+  Future<bool> restore(String id, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) => restoreDeleted(txn, id));
+
+  static Future<bool> restoreDeleted(
+    WriteTransaction txn,
+    String id, {
+    String? deletionId,
+  }) async {
+    final key = 'conversation_delete:$id';
+    final record = (await txn.executor.rawQuery(
+      'SELECT a.value, a.updated_at FROM app_meta a JOIN conversation c ON c.deleted_at=a.updated_at WHERE a.key=? AND c.id=?',
+      [key, id],
+    )).singleOrNull;
+    if (record == null) return false;
+    final manifest = jsonDecode(record['value'] as String) as Map;
+    if (deletionId != null && deletionId != manifest['id']) return false;
+    final ids = (manifest['messages'] as List).cast<String>().toSet();
+    final rows = await txn.executor.rawQuery(
+      'SELECT id FROM message WHERE conversation_id=? AND deleted_at=?',
+      [id, record['updated_at']],
+    );
+    final matching = rows
+        .map((row) => row['id'] as String)
+        .where(ids.contains)
+        .toList();
+    if (matching.length != ids.length) return false;
+    await txn.restoreValues('conversation', id);
+    for (final messageId in matching) {
+      await txn.restoreValues('message', messageId);
+    }
+    await txn.executor.execute('DELETE FROM app_meta WHERE key=?', [key]);
+    txn.touchTable('app_meta');
+    return true;
+  }
 
   /// 一条讨论的全部有效消息，按时间从旧到新。
   Future<List<ChatMessage>> messages(

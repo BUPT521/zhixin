@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../data/db/question_undo.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
+import '../data/repository/conversation_repository.dart';
 import '../domain/rules/time_policy.dart';
 import 'user_failure.dart';
 
@@ -96,7 +97,19 @@ class UndoService {
       case 'undo_create':
         await txn.softDeleteValues(table, rowId);
       case 'soft_delete':
-        await txn.restoreValues(table, rowId);
+        if (table == 'conversation') {
+          final deletionId = payload['deletion_id'];
+          if (deletionId is! String ||
+              !await ConversationRepository.restoreDeleted(
+                txn,
+                rowId,
+                deletionId: deletionId,
+              )) {
+            throw const UserFailure('本机缺少本次删除的完整讨论记录，无法恢复');
+          }
+        } else {
+          await txn.restoreValues(table, rowId);
+        }
       case 'restore_values':
         final rawValues = payload['values'];
         if (rawValues is! Map) {

@@ -7,6 +7,33 @@ import 'package:zhixin/domain/rules/time_format.dart';
 import '../support/test_db.dart';
 
 void main() {
+  test('同一毫秒内单删的消息不随讨论恢复，其他端只有墓碑时不能恢复空讨论', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = ConversationRepository(db, clock: () => DateTime.utc(2026));
+    final id = await repo.create();
+    final removed = await repo.append(
+      id,
+      role: MessageRole.user,
+      content: '单删',
+    );
+    await repo.append(id, role: MessageRole.assistant, content: '保留');
+    await repo.deleteMessage(removed.id);
+    await repo.delete(id);
+    await db.execute('DELETE FROM sync_outbox');
+    expect(await repo.restore(id), isTrue);
+    expect((await repo.messages(id)).single.content, '保留');
+    expect(await db.rawQuery('SELECT * FROM sync_outbox'), hasLength(2));
+    await repo.delete(id);
+    await db.execute('DELETE FROM message WHERE conversation_id=?', [id]);
+    expect(await repo.restore(id), isFalse);
+    expect(await repo.byId(id), isNull);
+    await db.execute('DELETE FROM app_meta WHERE key=?', [
+      'conversation_delete:$id',
+    ]);
+    expect(await repo.restore(id), isFalse);
+    expect(await repo.byId(id), isNull);
+  });
   test('记录列表按页读取，翻页不重复也不漏行', () async {
     final db = await openTestDb();
     addTearDown(db.close);

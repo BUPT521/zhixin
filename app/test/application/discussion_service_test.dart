@@ -1814,12 +1814,18 @@ void main() {
     expect(prompt, isNot(contains('本周晚上只有一小时')));
   });
 
-  test('删除讨论记录会软删消息与作答，记忆保留', () async {
+  test('撤销删除讨论只恢复随讨论隐藏的消息，记忆保留', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
 
     final conversation = await h.conversations.create(title: '清空测试');
+    final removed = await h.conversations.append(
+      conversation,
+      role: MessageRole.user,
+      content: '已经单独删除',
+    );
+    await h.conversations.deleteMessage(removed.id);
     await h.conversations.append(
       conversation,
       role: MessageRole.user,
@@ -1837,10 +1843,25 @@ void main() {
     await h.attempts.ensureOpen(questionId);
     await h.memories.create(id: 'memory-1', content: '一条与讨论无关的记忆');
 
-    await h.service.clear(conversation);
+    final deletion = await h.service.clear(conversation);
 
     expect(await h.conversations.byId(conversation), isNull);
     expect(await h.conversations.recent(conversation), isEmpty);
     expect((await h.memories.list()).single.id, 'memory-1');
+    await h.undo.undoReceipt(deletion.receiptId!);
+    expect(
+      (await h.conversations.messages(conversation)).map((m) => m.content),
+      ['第一句', '第二句'],
+    );
+    expect(await h.conversations.messageById(removed.id), isNull);
+    final old = await h.service.clear(conversation);
+    expect(await h.conversations.restore(conversation), isTrue);
+    await h.service.clear(conversation);
+    await expectLater(
+      h.undo.undoReceipt(old.receiptId!),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(await h.conversations.byId(conversation), isNull);
+    expect((await h.receipts.byId(old.receiptId!))!.reverted, isFalse);
   });
 }

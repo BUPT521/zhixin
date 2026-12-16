@@ -747,13 +747,19 @@ class DiscussionService {
   Future<WriteResult> clear(String conversationId) async {
     var paths = const <String>[];
     final result = await transactions.run((txn) async {
-      paths = await conversations.delete(conversationId, transaction: txn);
+      final deletionId = newUuidV7();
+      paths = await conversations.delete(
+        conversationId,
+        deletionId: deletionId,
+        transaction: txn,
+      );
       await receipts.create(
         actionKind: 'delete_conversation',
         summary: '删除讨论记录',
         undoPayloadJson: jsonEncode({
           'op': 'soft_delete',
           'table': 'conversation',
+          'deletion_id': deletionId,
           'row_id': conversationId,
         }),
         conversationId: conversationId,
