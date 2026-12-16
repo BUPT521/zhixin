@@ -314,11 +314,15 @@ void main() {
     expect(first.total, 8);
     expect(first.textWritten, 8);
     expect(first.embedded, 8);
+    expect(first.scanned, 8);
+    expect(first.chunked, 8, reason: '第一次没有已有版本，每条来源都要分块');
     expect(r.repository.fullScans, 1);
 
     final second = await r.service.refresh();
     expect(second.textWritten, 0);
     expect(second.embedded, 0);
+    expect(second.chunked, 0, reason: '版本没变的来源不再分块');
+    expect(second.cleared, 0);
     expect(second.removed, 0);
     expect(r.index.entryCount, 8);
   });
@@ -482,7 +486,7 @@ void main() {
     expect(r.index.indexedSources([addedKey])[addedKey]!.hasVector, isTrue);
   });
 
-  test('可发送范围签名变化时清空集合重建：允许范围带向量，受限范围保留正文', () async {
+  test('可发送范围签名变化时不整库清空：允许范围保留向量，受限范围只去掉向量', () async {
     var signature = 'all';
     late final _Rig r;
     r = await _buildRig(shareSignature: () => signature);
@@ -492,15 +496,17 @@ void main() {
     expect(r.index.sourceCount, 8);
     expect(r.index.entryCount, 8);
 
-    // 可发送范围缩小到材料 A：混合集合整份重建，材料 B 保留正文检索但不带向量。
+    // 可发送范围缩小到材料 A：材料 B 的两条来源只去掉向量，其余条目不重写。
     signature = 'materials';
     r.service.configure(
       client: r.client,
       canSend: (source) => source.locator.materialId == r.corpus.materialA,
     );
     final second = await r.service.refresh();
-    expect(second.textWritten, 8);
-    expect(second.embedded, 6);
+    expect(second.textWritten, 2);
+    expect(second.embedded, 0);
+    expect(second.chunked, 2);
+    expect(second.cleared, 0);
     expect(r.index.entryCount, 8);
     expect(r.index.meta('share_signature'), 'materials');
     final bPage = _pageKey(r.corpus.materialB, 1);

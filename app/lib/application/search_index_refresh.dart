@@ -48,7 +48,7 @@ extension _SearchIndexRefresh on SearchIndexService {
       _requireCurrent(generation);
       final currentEpoch = await epoch?.call() ?? '0';
       final store = await _requireStore(generation, spec);
-      await _prepareStore(
+      final cleared = await _prepareStore(
         generation,
         store,
         currentEpoch,
@@ -66,24 +66,36 @@ extension _SearchIndexRefresh on SearchIndexService {
 
       final sendAllowed = embedding == null ? null : canSend;
       final pending = <_PendingSource>[];
+      var chunked = 0;
       for (final source in targets) {
         _requireCurrent(generation);
-        final chunks = semanticChunks(source.content);
         final key = source.locator.sourceKey;
         final existing = existingMap[key];
         final sendable =
             embedding != null && (sendAllowed?.call(source) ?? true);
-        final textStale =
+        final changed =
             existing == null ||
             existing.sourceVersion != source.sourceVersion ||
-            existing.chunks != chunks.length ||
             force;
-        final needsVector = sendable && (textStale || !existing.hasVector);
         final dropVector =
             embedding != null &&
             !sendable &&
             existing != null &&
             existing.hasVector;
+        // 版本未变且不需要补向量或去掉向量时不再分块；分块只对真正要写的
+        // 来源做，长材料每轮重建的首要开销就在这里。
+        final needsChunks =
+            changed || (sendable && !existing.hasVector) || dropVector;
+        final List<({int index, int start, String text})> chunks;
+        if (needsChunks) {
+          chunked++;
+          chunks = semanticChunks(source.content);
+        } else {
+          chunks = const [];
+        }
+        final textStale =
+            changed || (needsChunks && existing.chunks != chunks.length);
+        final needsVector = sendable && (textStale || !existing.hasVector);
         pending.add(
           _PendingSource(
             locator: source.locator,
@@ -477,6 +489,9 @@ extension _SearchIndexRefresh on SearchIndexService {
         embedMs: embedMs,
         writeMs: writeMs,
         cleanupMs: cleanupMs,
+        scanned: targetCount,
+        chunked: chunked,
+        cleared: cleared ? 1 : 0,
         sourceProblem: sourceDown?.message,
       );
       _lastRefresh = result;
@@ -511,18 +526,19 @@ extension _SearchIndexRefresh on SearchIndexService {
     final storedSignature = signature == null
         ? null
         : await _useStore(generation, () => store.meta('share_signature'));
-    final signatureChanged = signature != null && storedSignature != signature;
-    if (!epochMatches || signatureChanged) {
+    if (!epochMatches) {
       await _useStore(generation, () async {
         await store.clear();
-        if (!epochMatches) await store.setMeta('epoch', currentEpoch);
+        await store.setMeta('epoch', currentEpoch);
         if (signature != null) {
           await store.setMeta('share_signature', signature);
         }
       }, write: true);
       return true;
     }
-    if (signature != null && storedSignature == null) {
+    // 可发送范围变化不清集合：能继续发送的来源保留向量与正文，范围外的
+    // 来源在逐来源比对时只去掉向量、保留全文，范围从无到有再按需补向量。
+    if (signature != null && storedSignature != signature) {
       await _useStore(
         generation,
         () => store.setMeta('share_signature', signature),

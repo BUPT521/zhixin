@@ -69,6 +69,9 @@ class IndexRefreshResult {
     this.embedMs = 0,
     this.writeMs = 0,
     this.cleanupMs = 0,
+    this.scanned = 0,
+    this.chunked = 0,
+    this.cleared = 0,
     this.sourceProblem,
   });
 
@@ -84,6 +87,11 @@ class IndexRefreshResult {
   final int embedMs;
   final int writeMs;
   final int cleanupMs;
+
+  /// 本轮读到的来源数、实际做过分块的来源数与整库清空次数。
+  final int scanned;
+  final int chunked;
+  final int cleared;
   final String? sourceProblem;
 }
 
