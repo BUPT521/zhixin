@@ -35,6 +35,7 @@ import 'plan_search_page.dart';
 import 'question_crop_page.dart';
 import 'records_search_page.dart';
 import 'settings_page.dart';
+import 'space_switch_guard.dart';
 import 'theme.dart';
 
 export 'plan_entry.dart' show openPlanItem;
@@ -46,7 +47,7 @@ Future<T?> _push<T>(
   bool fullscreenDialog = false,
 }) => Navigator.of(context).push<T>(
   MaterialPageRoute<T>(
-    builder: (routeContext) => builder(routeContext),
+    builder: (routeContext) => SpaceSwitchGuard(child: builder(routeContext)),
     fullscreenDialog: fullscreenDialog,
   ),
 );
@@ -68,7 +69,8 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
       reverseTransitionDuration: reduceMotion
           ? Duration.zero
           : const Duration(milliseconds: 220),
-      pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+      pageBuilder: (context, animation, secondaryAnimation) =>
+          SpaceSwitchGuard(child: builder(context)),
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>
           child,
     ),

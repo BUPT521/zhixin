@@ -4,6 +4,9 @@
 /// 回执编号与时间，限流与网络失败保留已填写的内容并给重试。诊断摘要只提交
 /// 用户在页面上看过的几行（启动次数与最近几条错误的来源、时间与摘要），不自动
 /// 上传整份诊断记录（ADR-0025）。
+///
+/// 未同意当前版本的《用户须知》与《隐私政策》时页面不联网：提交按钮停用并说明
+/// 原因，可以打开用户须知；已经填写的内容留在页面上，同意之后可以继续提交。
 library;
 
 import 'package:forui/forui.dart' as forui;
@@ -18,6 +21,7 @@ import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
 import '../platform/app_info.dart';
 import 'failure_feedback.dart';
+import 'navigation.dart';
 import 'theme.dart';
 import 'zhixin_switch.dart';
 import 'workspace_widgets.dart';
@@ -113,6 +117,13 @@ class _FeedbackPageState extends State<FeedbackPage> {
 
   Future<void> _submit() async {
     if (_sending) return;
+    if (!NetworkAllowedScope.of(context)) {
+      setState(() {
+        _error = '同意《用户须知》与《隐私政策》之后才能提交反馈；已经填写的内容还在';
+        _retryable = false;
+      });
+      return;
+    }
     final invalid = _validate();
     if (invalid != null) {
       setState(() {
@@ -141,6 +152,12 @@ class _FeedbackPageState extends State<FeedbackPage> {
         // 提交成功之后清空输入，回执留在页面上；联系邮箱也清掉，避免带到下一条。
         _content.clear();
         _contact.clear();
+      });
+    } on FeedbackConsentRequired catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = '${error.userMessage}；已经填写的内容还在';
+        _retryable = false;
       });
     } on ServerProblem catch (error) {
       if (!mounted) return;
@@ -186,6 +203,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final networkAllowed = NetworkAllowedScope.of(context);
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('反馈'), showBack: true),
@@ -274,9 +292,26 @@ class _FeedbackPageState extends State<FeedbackPage> {
                         color: theme.colors.onSurfaceVariant,
                       ),
                     ),
+                    if (!networkAllowed) ...[
+                      SizedBox(height: theme.space.md),
+                      InlineNotice(
+                        message: '同意《用户须知》与《隐私政策》之后才能提交反馈；现在可以先写好内容，同意之后再回来提交。',
+                        tone: NoticeTone.info,
+                        margin: EdgeInsets.zero,
+                        actions: [
+                          forui.FButton(
+                            variant: forui.FButtonVariant.outline,
+                            size: forui.FButtonSizeVariant.sm,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => openUserTerms(context),
+                            child: const Text('查看用户须知'),
+                          ),
+                        ],
+                      ),
+                    ],
                     SizedBox(height: theme.space.md),
                     forui.FButton(
-                      onPress: _sending ? null : _submit,
+                      onPress: _sending || !networkAllowed ? null : _submit,
                       child: AnimatedLabel(_sending ? '正在提交' : '提交反馈'),
                     ),
                   ],

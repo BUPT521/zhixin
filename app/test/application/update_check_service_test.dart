@@ -39,11 +39,14 @@ void main() {
     String publicKeyPem = '内置公钥',
     List<String>? diagnostics,
     String appVersion = '0.1.1-dev+2',
+    bool Function()? networkAllowed,
+    void Function()? onFetch,
   }) => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
     appVersion: appVersion,
     publicKeyPem: publicKeyPem,
     fetchReleases: (_) async {
+      onFetch?.call();
       if (failFetch) throw const ServerProblem.offline('测试断网');
       return releases?.call() ?? <ServerRelease>[];
     },
@@ -55,6 +58,7 @@ void main() {
             required signatureBase64,
           }) async => signatureValid,
     recordFailure: (error, stack, {required kind}) => diagnostics?.add(kind),
+    networkAllowed: networkAllowed,
   );
 
   test('清单为空时不提示更新，并标明没有发布清单', () async {
@@ -227,5 +231,40 @@ void main() {
     ).check();
     expect(result.status, UpdateCheckStatus.updateAvailable);
     expect(result.release?.version, '0.3.0');
+  });
+
+  test('未同意用户须知时返回 consentRequired，不读清单也不写诊断', () async {
+    var fetches = 0;
+    final diagnostics = <String>[];
+    final result = await service(
+      releases: () => [release()],
+      diagnostics: diagnostics,
+      networkAllowed: () => false,
+      onFetch: () => fetches++,
+    ).check();
+    expect(result.status, UpdateCheckStatus.failed);
+    expect(result.failure, UpdateFailure.consentRequired);
+    expect(result.hasUpdate, isFalse);
+    expect(result.failureMessage, contains('用户须知'));
+    expect(fetches, 0);
+    expect(diagnostics, isEmpty);
+  });
+
+  test('同意用户须知之后恢复检查', () async {
+    var allowed = false;
+    var fetches = 0;
+    final updates = service(
+      releases: () => [release()],
+      networkAllowed: () => allowed,
+      onFetch: () => fetches++,
+    );
+    expect((await updates.check()).failure, UpdateFailure.consentRequired);
+    expect(fetches, 0);
+
+    allowed = true;
+    final result = await updates.check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.release?.version, '0.2.0');
+    expect(fetches, 1);
   });
 }

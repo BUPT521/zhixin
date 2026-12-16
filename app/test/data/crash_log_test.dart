@@ -8,6 +8,19 @@ import 'package:zhixin/data/diagnostics/crash_log.dart';
 import 'package:zhixin/platform/diagnostics_store.dart';
 
 void main() {
+  late bool previousReporting;
+  late bool previousConsent;
+
+  setUp(() {
+    previousReporting = CrashLog.reportEnabled;
+    previousConsent = CrashLog.consentAllowed;
+  });
+
+  tearDown(() {
+    CrashLog.reportEnabled = previousReporting;
+    CrashLog.consentAllowed = previousConsent;
+  });
+
   test('SQLite 异常在本机记录里只保留数字错误码', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_crash_');
     addTearDown(() => dir.delete(recursive: true));
@@ -175,5 +188,76 @@ void main() {
     expect(raw, isNot(contains('token-abcdef')));
     expect(raw, isNot(contains('plain-secret')));
     expect(raw, contains('[密钥已清除]'));
+  });
+
+  test('consentAllowed 默认允许上报', () {
+    expect(CrashLog.consentAllowed, isTrue);
+  });
+
+  test('未同意用户须知时 record 与 prepareCrashReport 都不上报，本机记录照常写盘', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_crash_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final reported = <String>[];
+    final log = CrashLog(
+      filesDir: dir.path,
+      clock: () => DateTime(2026, 12, 16, 10),
+      reportCapture: (error, stack, {required kind}) async {
+        reported.add(kind);
+      },
+    );
+    final event = SentryEvent(
+      exceptions: [SentryException(type: 'StateError', value: '学习内容')],
+    );
+    final hint = Hint.withAttachment(
+      SentryAttachment.fromUint8List(utf8.encode('学习内容'), 'answer.txt'),
+    );
+
+    CrashLog.reportEnabled = true;
+    CrashLog.consentAllowed = false;
+    expect(prepareCrashReport(event, hint), isNull);
+    log.record(StateError('未同意时的异常'), StackTrace.current, kind: 'platform');
+    await Future<void>.delayed(Duration.zero);
+    expect(reported, isEmpty, reason: '未同意须知时不把本机记录发给 Sentry');
+    expect(log.summary().crashes, hasLength(1), reason: '本机写盘不受同意状态影响');
+    expect(log.summary().crashes.single.kind, 'platform');
+    expect(jsonDecode(File(log.path).readAsStringSync()), isA<Map>());
+
+    // 同意之后恢复上报；显式 report: false 仍然只写本机。
+    CrashLog.consentAllowed = true;
+    expect(prepareCrashReport(event, hint), isNotNull);
+    log.record(StateError('同意后的异常'), StackTrace.current, kind: 'database');
+    await Future<void>.delayed(Duration.zero);
+    expect(reported, ['database']);
+    log.record(
+      StateError('只写本机的异常'),
+      StackTrace.current,
+      kind: 'read',
+      report: false,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(reported, ['database']);
+    expect(log.summary().crashes, hasLength(3));
+  });
+
+  test('关闭崩溃报告开关后即使已同意也不上报', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_crash_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final reported = <String>[];
+    final log = CrashLog(
+      filesDir: dir.path,
+      reportCapture: (error, stack, {required kind}) async {
+        reported.add(kind);
+      },
+    );
+    CrashLog.reportEnabled = false;
+    CrashLog.consentAllowed = true;
+    log.record(StateError('关闭上报时的异常'), StackTrace.current);
+    await Future<void>.delayed(Duration.zero);
+    expect(reported, isEmpty);
+    expect(log.summary().crashes, hasLength(1));
   });
 }

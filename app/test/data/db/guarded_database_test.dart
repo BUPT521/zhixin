@@ -371,4 +371,53 @@ void main() {
     expect(liveUpgradeError, isA<StateError>());
     expect(liveValues.last, 1);
   });
+
+  test('换库通知同样清除门权限，收尾回调与诊断回调抛错不影响已提交写入', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final gate = rig.db.gate;
+    final changeZones = <Zone>[];
+    final subscription = rig.db.live.changes.listen(
+      (change) => changeZones.add(change.zone),
+    );
+    addTearDown(subscription.cancel);
+
+    await gate.exclusive(() async {
+      rig.db.notifyTables(['learning_goal']);
+      rig.db.connectionReplaced();
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(changeZones, hasLength(2));
+    for (final zone in changeZones) {
+      zone.run(() {
+        expect(gate.holdsExclusive, isFalse);
+        expect(gate.holdsShared, isFalse);
+      });
+    }
+
+    var callbacks = 0;
+    final errors = <Object>[];
+    rig.db.onCommitted = (_) {
+      callbacks++;
+      throw StateError('维护回调失败');
+    };
+    rig.db.onCommitError = (error, _) {
+      errors.add(error);
+      throw StateError('诊断记录也失败');
+    };
+    await insertRow(rig.db, 'learning_goal', {
+      'id': 'goal-after-notify',
+      'title': '已提交的写入',
+      'status': 'active',
+      'created_at': '2026-12-01T10:00:00',
+      'updated_at': '2026-12-01T10:00:00',
+    });
+    expect(callbacks, 1);
+    expect(errors, hasLength(1));
+    final rows = await rig.db.rawQuery(
+      'SELECT COUNT(*) AS c FROM learning_goal WHERE id = ?',
+      ['goal-after-notify'],
+    );
+    expect((rows.single['c']! as num).toInt(), 1);
+  });
 }

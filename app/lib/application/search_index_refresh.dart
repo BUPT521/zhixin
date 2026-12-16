@@ -161,6 +161,7 @@ extension _SearchIndexRefresh on SearchIndexService {
             deletedEntries += await _useStore(
               generation,
               () => store.writeSources(writes),
+              write: true,
             );
           }
           for (final item in writeItems) {
@@ -371,6 +372,7 @@ extension _SearchIndexRefresh on SearchIndexService {
             deletedEntries += await _useStore(
               generation,
               () => store.writeSources(writes),
+              write: true,
             );
           }
           for (final item in writeItems) {
@@ -417,6 +419,7 @@ extension _SearchIndexRefresh on SearchIndexService {
           deletedEntries += await _useStore(
             generation,
             () => store.writeSources(fallbackWrites),
+            write: true,
           );
           textWritten += fallbackItems.length;
         } catch (_) {
@@ -446,7 +449,7 @@ extension _SearchIndexRefresh on SearchIndexService {
           writtenEntries: textWritten,
           removedEntries: deletedEntries + pruned,
         );
-      });
+      }, write: true);
       cleanupMs = DateTime.now().difference(cleanupStarted).inMilliseconds;
       _requireCurrent(generation);
 
@@ -516,13 +519,14 @@ extension _SearchIndexRefresh on SearchIndexService {
         if (signature != null) {
           await store.setMeta('share_signature', signature);
         }
-      });
+      }, write: true);
       return true;
     }
     if (signature != null && storedSignature == null) {
       await _useStore(
         generation,
         () => store.setMeta('share_signature', signature),
+        write: true,
       );
     }
     return false;

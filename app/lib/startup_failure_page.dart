@@ -25,6 +25,7 @@ class StartupFailurePage extends StatefulWidget {
     required this.retrying,
     required this.onRetry,
     required this.diagnostics,
+    required this.networkAllowed,
   });
 
   final Object error;
@@ -32,6 +33,10 @@ class StartupFailurePage extends StatefulWidget {
   final bool retrying;
   final Future<void> Function() onRetry;
   final String diagnostics;
+
+  /// 是否已经同意当前版本的《用户须知》与《隐私政策》；未同意时失败页不发送
+  /// 诊断反馈，避免绕过同意门禁发出常规网络请求。
+  final bool networkAllowed;
 
   @override
   State<StartupFailurePage> createState() => _StartupFailurePageState();
@@ -51,6 +56,7 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
     });
     final service = FeedbackService(
       serverBaseUrl: () async => defaultServerBaseUrl,
+      networkAllowed: () => widget.networkAllowed,
     );
     try {
       final receipt = await service.submit(
@@ -128,12 +134,13 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
                       onPress: widget.retrying ? null : widget.onRetry,
                       child: Text(widget.retrying ? '正在重试' : '重试打开'),
                     ),
-                    forui.FButton(
-                      variant: forui.FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: _sending ? null : _sendFeedback,
-                      child: Text(_sending ? '正在提交' : '发送诊断反馈'),
-                    ),
+                    if (widget.networkAllowed)
+                      forui.FButton(
+                        variant: forui.FButtonVariant.outline,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: _sending ? null : _sendFeedback,
+                        child: Text(_sending ? '正在提交' : '发送诊断反馈'),
+                      ),
                     forui.FButton(
                       variant: forui.FButtonVariant.ghost,
                       mainAxisSize: MainAxisSize.min,
@@ -142,6 +149,13 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
                     ),
                   ],
                 ),
+                if (!widget.networkAllowed) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    '同意《用户须知》与《隐私政策》之后才能发送诊断反馈；可以先复制诊断信息发给开发。',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
                 if (_status != null) ...[
                   const SizedBox(height: 16),
                   Text(

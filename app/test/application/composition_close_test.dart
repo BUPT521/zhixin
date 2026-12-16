@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/app_composition.dart';
+import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/platform/app_paths.dart';
@@ -207,5 +208,53 @@ void main() {
     await comp.initialize();
     expect(comp.initialized, isTrue);
     expect(comp.account.disposed, isFalse);
+  });
+
+  test('初始化进行中关闭时先等初始化收尾，旧装配不再打开库或启动维护', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_init_close_');
+    addTearDown(() => dir.delete(recursive: true));
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final openEntered = Completer<void>();
+    final releaseOpen = Completer<void>();
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final composition = AppComposition(
+      clock: systemClock,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+      databaseOpener: (path, clock) async {
+        if (!openEntered.isCompleted) openEntered.complete();
+        await releaseOpen.future;
+        return openZhixinDatabase(path: path, clock: clock);
+      },
+    );
+    addTearDown(composition.close);
+
+    final initializing = composition.initialize();
+    await openEntered.future;
+
+    var closed = false;
+    final closing = composition.close().then((_) => closed = true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(closed, isFalse, reason: '初始化结束前关闭不能先完成');
+
+    releaseOpen.complete();
+    await initializing;
+    await closing;
+    expect(closed, isTrue);
+    expect(composition.initialized, isFalse);
+    expect(composition.account.disposed, isTrue);
+    expect(composition.gate.closed, isTrue);
+    await expectLater(
+      composition.db.rawQuery('SELECT 1'),
+      throwsA(isA<StateError>()),
+    );
   });
 }

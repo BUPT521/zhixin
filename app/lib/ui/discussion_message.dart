@@ -12,6 +12,7 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
 import 'haptics.dart';
 import 'markdown_text.dart';
+import 'space_switch_guard.dart';
 import 'streaming_reply.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -759,13 +760,15 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
       barrierColor: Colors.transparent,
       transitionDuration: context.motionOf(motion.emphasized),
       reverseTransitionDuration: context.motionOf(motion.standard),
-      pageBuilder: (routeContext, _, _) => _ImagePreviewViewer(
-        file: file,
-        filePath: filePath,
-        maxWidth: size.width - 24,
-        maxHeight: size.height - 24,
-        decodeWidth: decodeWidth,
-        thumbWidth: thumbWidth,
+      pageBuilder: (routeContext, _, _) => SpaceSwitchGuard(
+        child: _ImagePreviewViewer(
+          file: file,
+          filePath: filePath,
+          maxWidth: size.width - 24,
+          maxHeight: size.height - 24,
+          decodeWidth: decodeWidth,
+          thumbWidth: thumbWidth,
+        ),
       ),
       transitionsBuilder: (routeContext, animation, _, child) {
         if (routeContext.reduceMotion) return child;

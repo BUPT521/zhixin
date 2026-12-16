@@ -190,7 +190,7 @@ class SearchIndexService {
     final existing = _storeHandle.store;
     if (existing != null && existing.spec.indexKey != nextModel) {
       _storeHandle.store = null;
-      unawaited(_storeHandle.run(existing.close));
+      unawaited(_storeHandle.run(existing.close, write: true));
     }
     if (previousModel != nextModel) _lastRefresh = null;
   }
@@ -214,11 +214,14 @@ class SearchIndexService {
     }
   }
 
-  Future<T> _useStore<T>(int generation, Future<T> Function() use) =>
-      _storeHandle.run(() {
-        _requireCurrent(generation);
-        return use();
-      });
+  Future<T> _useStore<T>(
+    int generation,
+    Future<T> Function() use, {
+    bool write = false,
+  }) => _storeHandle.run(() {
+    _requireCurrent(generation);
+    return use();
+  }, write: write);
 
   Future<VectorStore> _requireStore(
     int generation,
@@ -643,6 +646,7 @@ class SearchIndexService {
   Future<void> release() async {
     if (_closed) return;
     _invalidateOperations();
+    _catchUpPending = false;
     final store = _storeHandle.store;
     _lastRefresh = null;
     await _closeHandle(_storeHandle, store);
@@ -652,6 +656,10 @@ class SearchIndexService {
     final opening = handle.opening;
     handle.store = null;
     handle.opening = null;
+    // 先等已经开始的写入结束，避免写入还没落盘就关掉句柄；已经排队的旧代
+    // 操作会在 _requireCurrent 处失败，不再碰存储。读取不必阻塞关闭：检索
+    // 超时后底层查询可能还挂着，关闭要能继续完成，由存储自己收尾。
+    await handle.waitForWrites();
     var closing = store;
     if (opening != null) {
       VectorStore? opened;
@@ -670,6 +678,8 @@ class SearchIndexService {
         }
       }
     }
+    // 等待打开期间可能刚好有写入进入队列；再确认一次写入已经落盘。
+    await handle.waitForWrites();
     if (closing == null || closing.closed) return;
     try {
       await closing.close();
@@ -681,7 +691,7 @@ class SearchIndexService {
     _invalidateOperations();
     final generation = _generation;
     final store = await _requireStore(generation, _activeSpec);
-    await _useStore(generation, store.clear);
+    await _useStore(generation, store.clear, write: true);
     if (generation == _generation) _lastRefresh = null;
   }
 
@@ -703,11 +713,40 @@ class _StoreHandle {
   _PendingOpen? opening;
 
   Future<void> _operations = Zone.root.run(Future<void>.value);
+  int _activeWrites = 0;
+  final List<Completer<void>> _writeWaiters = [];
 
-  Future<T> run<T>(Future<T> Function() operation) {
-    final next = _operations.then((_) => operation());
+  Future<T> run<T>(Future<T> Function() operation, {bool write = false}) {
+    final next = _operations.then((_) async {
+      if (!write) return operation();
+      _activeWrites++;
+      try {
+        return await operation();
+      } finally {
+        _activeWrites--;
+        _completeWriteWaiters();
+      }
+    });
     _operations = next.then<void>((_) {}, onError: (Object _) {});
     return next;
+  }
+
+  /// 已经开始的写入没有结束时继续等待；已经排队的旧代写入会在入口处失败，
+  /// 不进入写入统计。
+  Future<void> waitForWrites() {
+    if (_activeWrites == 0) return Future<void>.value();
+    final waiter = Completer<void>();
+    _writeWaiters.add(waiter);
+    return waiter.future;
+  }
+
+  void _completeWriteWaiters() {
+    if (_activeWrites != 0 || _writeWaiters.isEmpty) return;
+    final waiters = List<Completer<void>>.of(_writeWaiters);
+    _writeWaiters.clear();
+    for (final waiter in waiters) {
+      waiter.complete();
+    }
   }
 }
 

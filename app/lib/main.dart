@@ -71,6 +71,10 @@ Future<void> main() async {
   final onboarding = onboardingStore == null
       ? null
       : await _readOrNull(onboardingStore.read) ?? const OnboardingRecord();
+  // 崩溃上报也属于需要同意的联网功能：未同意当前版本须知之前不初始化 Sentry、
+  // 也不把本机记录发出去；用户须知更新之后同样先重新取得同意。
+  final consentCurrent = onboarding?.consentCurrent ?? true;
+  CrashLog.consentAllowed = consentCurrent;
   final telemetry = paths == null
       ? null
       : await _readOrNull(() async {
@@ -94,6 +98,7 @@ Future<void> main() async {
       );
   final reporting =
       paths != null &&
+      consentCurrent &&
       await DiagnosticsStore(paths.filesDir).read(fallback: !kReleaseMode);
   CrashLog.reportEnabled = reporting;
 

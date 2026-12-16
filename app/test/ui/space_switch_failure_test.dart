@@ -9,6 +9,9 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/ui/home_shell.dart';
+import 'package:zhixin/ui/navigation.dart';
+import 'package:zhixin/ui/settings_page.dart';
+import 'package:zhixin/ui/space_switch_guard.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
 
 import '../support/app_scope_teardown.dart';
@@ -23,6 +26,10 @@ class _ControlledSpaces extends AppSpaces {
   Completer<void>? deleteEntered;
   bool failNextDelete = false;
   bool failNextOpen = false;
+
+  /// 为真时先让 super.open 完成改名与打开，再抛错：模拟 adoptLocal 已经把
+  /// 本机目录改名到账号空间之后，后续步骤失败。
+  bool failOpenAfterAdopt = false;
 
   @override
   Future<void> delete(String id) async {
@@ -47,6 +54,10 @@ class _ControlledSpaces extends AppSpaces {
       throw const FileSystemException('模拟打开目标空间失败');
     }
     await super.open(id, adoptLocal: adoptLocal, label: label);
+    if (failOpenAfterAdopt) {
+      failOpenAfterAdopt = false;
+      throw const FileSystemException('模拟 adoptLocal 改名后打开失败');
+    }
   }
 }
 
@@ -146,13 +157,21 @@ void main() {
     expect(deleteEntered.isCompleted, isTrue);
     await tester.pump();
 
-    // 切换进行中：点击旧弹窗按钮被挡住，系统返回键也不能弹出旧弹窗。
-    await tester.tap(find.text('旧弹窗确认'), warnIfMissed: false);
-    await tester.pump();
+    // 切换进行中：旧页面可能已被切换页替掉（旧弹窗随之撤掉），也可能仍被
+    // AbsorbPointer 挡着；两种情况都不能让旧弹窗的按钮提交，系统返回键也要被
+    // 应用根拦下，不能弹出页面。
+    final dialogStillThere = find.text('旧弹窗确认').evaluate().isNotEmpty;
+    if (dialogStillThere) {
+      await tester.tap(find.text('旧弹窗确认'), warnIfMissed: false);
+      await tester.pump();
+    }
     expect(dialogTappedDuringSwitch, isFalse, reason: '切换过程中应阻止旧弹窗交互');
     final popped = await tester.binding.handlePopRoute();
     expect(popped, isTrue, reason: '切换过程中应拦截返回手势与返回键');
-    expect(find.text('旧弹窗确认'), findsOneWidget);
+    expect(
+      find.text('旧弹窗确认'),
+      dialogStillThere ? findsOneWidget : findsNothing,
+    );
 
     // 1. 删除前失败：放行后应回到完整的原空间，数据完好，不丢失记录。
     deletePause.complete();
@@ -246,5 +265,213 @@ void main() {
     }
     expect(closed, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('adoptLocal 改名后失败进入目标空间恢复页，不在本机空间新建空库，重试后数据仍在目标空间', (
+    tester,
+  ) async {
+    final root = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('zhixin_space_adopt_fail_'),
+    ))!;
+    addTearDown(() => closeAppScope(null, root));
+    await tester.runAsync(() => disableTelemetryForTests(root.path));
+
+    final fake = FakeServer();
+    final spaces = _ControlledSpaces(AppPaths(root.path, cacheDir: root.path));
+    await tester.runAsync(() => spaces.open(AppSpaces.local));
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        ZhixinApp(
+          spaces: spaces,
+          spaceId: AppSpaces.local,
+          serverClientFactory: (base) =>
+              ServerClient(baseUrl: base, httpClient: fake.client),
+        ),
+      );
+      final initial = tester.state<AppScopeState>(find.byType(AppScope));
+      await initial.ready;
+    });
+    await tester.pump();
+    expect(find.byType(HomeShell), findsOneWidget);
+
+    var scope = tester.state<AppScopeState>(find.byType(AppScope));
+    await tester.runAsync(() => scope.study.plan.addGoal(title: '本机空间目标'));
+    await tester.pump();
+
+    final accountSpaceId = List.filled(32, 'a').join();
+    spaces.failOpenAfterAdopt = true;
+    Object? adoptErr;
+    var adoptDone = false;
+    scope
+        .widget
+        .changeSpace!(accountSpaceId, adoptLocal: true, deleteCurrent: false)
+        .then<void>(
+          (_) {
+            adoptDone = true;
+          },
+          onError: (Object error, StackTrace _) {
+            adoptErr = error;
+            adoptDone = true;
+          },
+        );
+    for (var round = 0; round < 600 && !adoptDone; round++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(adoptDone, isTrue);
+    expect(adoptErr, isA<FileSystemException>());
+    await pumpUntilFinder(tester, find.text('本机空间未能打开'));
+
+    // adoptLocal 已经把本机目录改名到账号空间：后续失败不能回到空的本机
+    // 空间冒充回滚，恢复页要指向目标空间，本机空间也不留下一个新建的空库。
+    expect(find.byType(AppScope), findsNothing);
+    expect(find.textContaining('已迁移'), findsWidgets);
+    expect(find.text('使用本机空间'), findsOneWidget);
+    final localDb = spaces.pathsFor(AppSpaces.local).dbPath;
+    final targetDb = spaces.pathsFor(accountSpaceId).dbPath;
+    expect(File(localDb).existsSync(), isFalse, reason: '本机空间不应新建空库');
+    expect(File(targetDb).existsSync(), isTrue, reason: '改名过去的库应在目标空间');
+
+    // 重试打开目标空间后，数据随目录一起迁移过去，首页读得到原来的目标。
+    await tester.tap(find.text('重试打开目标空间'));
+    await pumpUntilFinder(tester, find.byType(AppScope));
+    scope = await waitReady(
+      tester,
+      tester.state<AppScopeState>(find.byType(AppScope)),
+    );
+    expect(find.byType(HomeShell), findsOneWidget);
+    final migratedGoals = await tester.runAsync(
+      () => scope.testing.tasks.goals(),
+    );
+    expect(migratedGoals!.map((g) => g.title), contains('本机空间目标'));
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(() => scope.closeSpace());
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('设置页由 navigation 推入时返回拦截在路由子树里，空闲时交回路由', (tester) async {
+    final root = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('zhixin_space_switch_route_'),
+    ))!;
+    addTearDown(() => closeAppScope(null, root));
+    await tester.runAsync(() => disableTelemetryForTests(root.path));
+
+    final fake = FakeServer();
+    final spaces = _ControlledSpaces(AppPaths(root.path, cacheDir: root.path));
+    await tester.runAsync(() => spaces.open(AppSpaces.local));
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        ZhixinApp(
+          spaces: spaces,
+          spaceId: AppSpaces.local,
+          serverClientFactory: (base) =>
+              ServerClient(baseUrl: base, httpClient: fake.client),
+        ),
+      );
+      final initial = tester.state<AppScopeState>(find.byType(AppScope));
+      await initial.ready;
+    });
+    await tester.pump();
+    expect(find.byType(HomeShell), findsOneWidget);
+
+    final scope = tester.state<AppScopeState>(find.byType(AppScope));
+    unawaited(openSettings(tester.element(find.byType(HomeShell))));
+    await pumpUntilFinder(tester, find.byType(SettingsPage));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 设置页的推入路由在 navigation.dart 里包了门卫：PopScope 挂在页面自己的
+    // ModalRoute 下，而不是 MaterialApp.builder 的 Navigator 外层。
+    expect(
+      find.ancestor(
+        of: find.byType(SettingsPage),
+        matching: find.byType(SpaceSwitchGuard),
+      ),
+      findsOneWidget,
+    );
+    final settingsContext = tester.element(find.byType(SettingsPage));
+    final route = ModalRoute.of(settingsContext)!;
+    expect(route.popDisposition, RoutePopDisposition.pop);
+    // 空闲时门卫交回路由，直接按返回键能弹出设置页。
+    expect(await Navigator.of(settingsContext).maybePop(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(() => scope.closeSpace());
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('门卫按切换状态改写路由的 canPop，切换中拦下返回、结束后交回路由', (tester) async {
+    final switching = ValueNotifier(false);
+    addTearDown(switching.dispose);
+    late BuildContext routeContext;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => ValueListenableBuilder<bool>(
+          valueListenable: switching,
+          builder: (context, value, _) =>
+              SpaceSwitchScope(switching: value, child: child!),
+        ),
+        home: Scaffold(
+          body: SpaceSwitchGuard(
+            child: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => unawaited(
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (context) => Scaffold(
+                        body: SpaceSwitchGuard(
+                          child: Builder(
+                            builder: (context) {
+                              routeContext = context;
+                              return const Text('目标页面');
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('打开目标页面'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开目标页面'));
+    await tester.pumpAndSettle();
+    final route = ModalRoute.of(routeContext)!;
+    PopScope<dynamic> routePopScope() => tester.widget<PopScope<dynamic>>(
+      find.ancestor(
+        of: find.text('目标页面'),
+        matching: find.byWidgetPredicate((widget) => widget is PopScope),
+      ),
+    );
+
+    expect(routePopScope().canPop, isTrue);
+    expect(route.popDisposition, RoutePopDisposition.pop);
+
+    switching.value = true;
+    await tester.pump();
+    expect(routePopScope().canPop, isFalse);
+    // 预测性返回与系统返回读的都是路由的 popDisposition；切换中不得弹出页面。
+    expect(route.popDisposition, RoutePopDisposition.doNotPop);
+    expect(await Navigator.of(routeContext).maybePop(), isTrue);
+    await tester.pump();
+    expect(find.text('目标页面'), findsOneWidget);
+
+    switching.value = false;
+    await tester.pump();
+    expect(routePopScope().canPop, isTrue);
+    expect(route.popDisposition, RoutePopDisposition.pop);
+    expect(await Navigator.of(routeContext).maybePop(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('目标页面'), findsNothing);
   });
 }

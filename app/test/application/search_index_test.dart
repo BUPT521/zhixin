@@ -468,6 +468,53 @@ void main() {
     expect(opens, 2);
   });
 
+  test('释放排在已经开始的存储写入之后，关闭不与写入并发', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final writeEntered = Completer<void>();
+    final releaseWrite = Completer<void>();
+    final order = <String>[];
+    var closes = 0;
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      indexPath: '',
+      storeOpener: (spec) async => _WriteGatedStore(
+        MemoryVectorIndex(spec),
+        onWriteStart: () {
+          order.add('write-start');
+          if (!writeEntered.isCompleted) writeEntered.complete();
+        },
+        onWriteEnd: () => order.add('write-end'),
+        releaseWrite: releaseWrite,
+        onClose: () {
+          closes++;
+          order.add('close');
+        },
+      ),
+    );
+    addTearDown(() async {
+      if (!releaseWrite.isCompleted) releaseWrite.complete();
+      await service.close();
+    });
+
+    final pendingRefresh = service.refresh();
+    await writeEntered.future;
+
+    var released = false;
+    final releasing = service.release().then((_) => released = true);
+    await pumpEventQueue();
+    expect(released, isFalse, reason: '写入还没结束时释放不能先关闭句柄');
+    expect(closes, 0);
+
+    releaseWrite.complete();
+    await releasing;
+    expect(released, isTrue);
+    expect(closes, 1);
+    expect(order, ['write-start', 'write-end', 'close']);
+    expect((await pendingRefresh).failure, IndexFailure.cancelled);
+  });
+
   test('清空索引复用已经打开的句柄，不另开一份', () async {
     final db = await openTestDb();
     addTearDown(db.close);
@@ -1770,6 +1817,37 @@ class _TrackedStore extends DirectVectorStore {
   @override
   Future<void> close() async {
     await onClose();
+    await super.close();
+  }
+}
+
+/// 写入可以暂停的存储替身，用来核对释放不会越过已经开始的写入。
+class _WriteGatedStore extends DirectVectorStore {
+  _WriteGatedStore(
+    super.index, {
+    required this.onWriteStart,
+    required this.onWriteEnd,
+    required this.releaseWrite,
+    required this.onClose,
+  });
+
+  final void Function() onWriteStart;
+  final void Function() onWriteEnd;
+  final Completer<void> releaseWrite;
+  final void Function() onClose;
+
+  @override
+  Future<int> writeSources(List<VectorSourceWrite> writes) async {
+    onWriteStart();
+    await releaseWrite.future;
+    final deleted = await super.writeSources(writes);
+    onWriteEnd();
+    return deleted;
+  }
+
+  @override
+  Future<void> close() async {
+    onClose();
     await super.close();
   }
 }

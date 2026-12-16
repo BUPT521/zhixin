@@ -52,7 +52,9 @@ class AppMaintenance {
 
   void scheduleActiveReport() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_disposed || !_composition.networkAllowed) return;
+      if (_disposed || _composition.closing || !_composition.networkAllowed) {
+        return;
+      }
       unawaited(
         _composition.activeReport?.reportIfDue() ?? Future<void>.value(),
       );

@@ -2167,6 +2167,7 @@ void main() {
           retrying: false,
           onRetry: () async {},
           diagnostics: 'diag',
+          networkAllowed: true,
         ),
       ),
     );

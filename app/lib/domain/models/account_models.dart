@@ -13,20 +13,29 @@ class AccountSession {
     required this.refreshToken,
     required this.accessExpiresAt,
     required this.refreshExpiresAt,
+    this.refreshRequestId,
+    this.refreshStartedAt,
   });
 
-  factory AccountSession.fromJson(Map<String, Object?> json) => AccountSession(
-    userId: json['user_id'] as String? ?? '',
-    serverOrigin: json['server_origin'] as String? ?? '',
-    accessToken: json['access_token'] as String? ?? '',
-    refreshToken: json['refresh_token'] as String? ?? '',
-    accessExpiresAt:
-        DateTime.tryParse(json['access_expires_at'] as String? ?? '') ??
-        DateTime.fromMillisecondsSinceEpoch(0),
-    refreshExpiresAt:
-        DateTime.tryParse(json['refresh_expires_at'] as String? ?? '') ??
-        DateTime.fromMillisecondsSinceEpoch(0),
-  );
+  factory AccountSession.fromJson(Map<String, Object?> json) {
+    final requestId = (json['refresh_request_id'] as String? ?? '').trim();
+    return AccountSession(
+      userId: json['user_id'] as String? ?? '',
+      serverOrigin: json['server_origin'] as String? ?? '',
+      accessToken: json['access_token'] as String? ?? '',
+      refreshToken: json['refresh_token'] as String? ?? '',
+      accessExpiresAt:
+          DateTime.tryParse(json['access_expires_at'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      refreshExpiresAt:
+          DateTime.tryParse(json['refresh_expires_at'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      refreshRequestId: requestId.isEmpty ? null : requestId,
+      refreshStartedAt: DateTime.tryParse(
+        json['refresh_started_at'] as String? ?? '',
+      )?.toLocal(),
+    );
+  }
 
   final String userId;
 
@@ -39,13 +48,26 @@ class AccountSession {
   final DateTime accessExpiresAt;
   final DateTime refreshExpiresAt;
 
-  bool get isExpired => !DateTime.now().isBefore(refreshExpiresAt);
+  /// 本次逻辑刷新的标识与开始时间，两者同时有值或同时为空。
+  ///
+  /// 刷新请求发出前与旧令牌一起保存：响应在回来之前丢失或进程重启时，重启后
+  /// 只要还在客户端安全窗口内，就用同一个标识与旧刷新令牌重试，服务端才按同
+  /// 一次刷新的重试处理；换到新令牌后清空。标识本身不含令牌，也不进日志。
+  final String? refreshRequestId;
+  final DateTime? refreshStartedAt;
+
+  bool get isExpired => isExpiredAt(DateTime.now());
+
+  /// 按给定时间判断刷新令牌是否已经过期；账号服务使用注入的时钟调用它。
+  bool isExpiredAt(DateTime now) => !now.isBefore(refreshExpiresAt);
 
   AccountSession copyWith({
     String? accessToken,
     String? refreshToken,
     DateTime? accessExpiresAt,
     DateTime? refreshExpiresAt,
+    String? refreshRequestId,
+    DateTime? refreshStartedAt,
   }) {
     return AccountSession(
       userId: userId,
@@ -54,6 +76,8 @@ class AccountSession {
       refreshToken: refreshToken ?? this.refreshToken,
       accessExpiresAt: accessExpiresAt ?? this.accessExpiresAt,
       refreshExpiresAt: refreshExpiresAt ?? this.refreshExpiresAt,
+      refreshRequestId: refreshRequestId ?? this.refreshRequestId,
+      refreshStartedAt: refreshStartedAt ?? this.refreshStartedAt,
     );
   }
 
@@ -64,6 +88,9 @@ class AccountSession {
     'refresh_token': refreshToken,
     'access_expires_at': accessExpiresAt.toUtc().toIso8601String(),
     'refresh_expires_at': refreshExpiresAt.toUtc().toIso8601String(),
+    if (refreshRequestId != null) 'refresh_request_id': refreshRequestId,
+    if (refreshStartedAt != null)
+      'refresh_started_at': refreshStartedAt!.toUtc().toIso8601String(),
   };
 }
 

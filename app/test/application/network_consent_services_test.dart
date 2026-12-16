@@ -8,8 +8,10 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/application/embedding_client.dart';
+import 'package:zhixin/application/feedback_service.dart';
 import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/application/sync_service.dart';
+import 'package:zhixin/application/update_check_service.dart';
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
@@ -25,6 +27,7 @@ import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:drift/native.dart';
 
@@ -265,5 +268,91 @@ void main() {
     expect(resumed.embedded, 1);
     expect(lookupCalls, 1);
     expect(embedCalls, 1);
+  });
+
+  test('未同意须知时反馈、更新检查与开发者地址校验零请求，同意后恢复', () async {
+    var allowed = false;
+    final feedback = FeedbackService(
+      serverBaseUrl: () async => 'http://server.test',
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+      networkAllowed: () => allowed,
+    );
+    await expectLater(
+      feedback.submit(
+        const FeedbackDraft(content: '未同意时写的反馈', appVersion: '1.0.0+1'),
+      ),
+      throwsA(isA<FeedbackConsentRequired>()),
+    );
+    expect(recording.paths, isEmpty);
+
+    var fetches = 0;
+    final diagnostics = <String>[];
+    final updates = UpdateCheckService(
+      serverBaseUrl: () async => 'http://server.test',
+      appVersion: '9.9.9+1',
+      publicKeyPem: '内置公钥',
+      fetchReleases: (_) async {
+        fetches++;
+        return const [];
+      },
+      verifySignature: ({
+        required publicKeyPem,
+        required sha256Hex,
+        required signatureBase64,
+      }) async => true,
+      recordFailure: (_, _, {required kind}) => diagnostics.add(kind),
+      networkAllowed: () => allowed,
+    );
+    final blockedUpdate = await updates.check();
+    expect(blockedUpdate.status, UpdateCheckStatus.failed);
+    expect(blockedUpdate.failure, UpdateFailure.consentRequired);
+    expect(blockedUpdate.failureMessage, contains('用户须知'));
+    expect(fetches, 0, reason: '未同意须知时更新检查不应读发布清单');
+    expect(diagnostics, isEmpty, reason: '同意门禁不是检查失败，不写本机诊断');
+    expect(recording.paths, isEmpty);
+
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      networkAllowed: () => allowed,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setDeveloperMode(true);
+    final originalAddress = await account.serverBaseUrl();
+    await expectLater(
+      account.configureServerBaseUrl(
+        'http://server.test',
+        schemaVersion: zhixinSyncProtocolVersion,
+      ),
+      throwsA(isA<AccountConfigException>()),
+    );
+    expect(recording.paths, isEmpty, reason: '未同意须知时不核对目标实例');
+    expect(await account.serverBaseUrl(), originalAddress);
+
+    // 同意之后三项功能恢复：反馈提交、更新检查与地址校验各发出一次请求。
+    allowed = true;
+    final receipt = await feedback.submit(
+      const FeedbackDraft(content: '同意之后写的反馈', appVersion: '1.0.0+1'),
+    );
+    expect(receipt.id, isNotEmpty);
+    expect(recording.paths, ['POST /v1/feedback']);
+
+    recording.paths.clear();
+    final checkedUpdate = await updates.check();
+    expect(checkedUpdate.status, UpdateCheckStatus.upToDate);
+    expect(checkedUpdate.noRelease, isTrue);
+    expect(fetches, 1);
+    expect(diagnostics, isEmpty);
+
+    await account.configureServerBaseUrl(
+      'http://server.test',
+      schemaVersion: zhixinSyncProtocolVersion,
+    );
+    expect(recording.paths, ['GET /readyz']);
+    expect(await account.serverBaseUrl(), 'http://server.test');
   });
 }

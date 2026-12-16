@@ -18,6 +18,7 @@ import 'ui/home_shell.dart';
 import 'ui/onboarding_consent.dart';
 import 'ui/onboarding_controller.dart';
 import 'ui/onboarding_page.dart';
+import 'ui/space_switch_guard.dart';
 import 'ui/theme.dart';
 import 'ui/theme_preference_controller.dart';
 import 'ui/zhixin_toast.dart';
@@ -116,6 +117,9 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
     _onboardingStore = widget.onboardingStore;
     final store = _onboardingStore;
     if (store == null) {
+      // 没有引导装配时不写设备级同意状态，但静态值可能被上一个测试改过；
+      // 按默认允许处理，避免同进程内的用例互相影响。
+      CrashLog.consentAllowed = true;
       _networkAllowed = ValueNotifier(true);
       return;
     }
@@ -125,6 +129,9 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       existingUser: widget.existingUser,
     );
     _networkAllowed = ValueNotifier(record.consentCurrent);
+    // 崩溃上报与联网同一条同意口径：未同意当前版本须知之前不发；用户中途
+    // 同意后由下面的同步改写，应用根部的状态与这里的开关保持一致。
+    CrashLog.consentAllowed = record.consentCurrent;
     if (entry == OnboardingEntry.home) return;
     _onboarding = OnboardingController(
       store: store,
@@ -159,6 +166,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
     final wasAllowed = _networkAllowed.value;
     if (wasAllowed != controller.networkAllowed) {
       _networkAllowed.value = controller.networkAllowed;
+      CrashLog.consentAllowed = controller.networkAllowed;
       if (!wasAllowed && controller.networkAllowed) {
         _resumeSyncAfterConsent();
       }
@@ -224,6 +232,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       ),
     );
     _networkAllowed.value = true;
+    CrashLog.consentAllowed = true;
     if (!wasAllowed && mounted) {
       _resumeSyncAfterConsent(reportActive: true);
     }
@@ -264,11 +273,21 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       // 第一次登录把未登录空间改成账号空间，页面随整棵树重建。引导停在哪一步
       // 已经写进设备文件，新的页面按登录态把登录这一步补成已完成，这里不直接推。
     } catch (error) {
+      final previousDb = spaces.pathsFor(previousId).dbPath;
+      // adoptLocal 成功时本机目录已经改名到目标空间；后续步骤失败后本机库
+      // 不再存在，目标空间里已经有迁移过去的数据，不能回到空的本机空间冒充
+      // 回滚，否则用户会看到空库并以为数据丢了。
+      final adoptedLocal =
+          adoptLocal &&
+          id != previousId &&
+          id != AppSpaces.local &&
+          hadPreviousDb &&
+          !File(previousDb).existsSync() &&
+          File(spaces.pathsFor(id).dbPath).existsSync();
       final previousLost =
           deletedCurrent ||
-          (deleteCurrent &&
-              hadPreviousDb &&
-              !File(spaces.pathsFor(previousId).dbPath).existsSync());
+          (deleteCurrent && hadPreviousDb && !File(previousDb).existsSync()) ||
+          adoptedLocal;
       if (!previousLost) {
         // 删除未发生且原目录仍在时回到原空间，不在已删目录新建空库冒充回滚。
         await _showSpace(previousId);
@@ -376,8 +395,8 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
             builder: (context, child) => forui.FTheme(
               data: foruiThemes[Theme.of(context).brightness]!,
               child: ZhixinToaster(
-                child: PopScope(
-                  canPop: !_changingSpace,
+                child: SpaceSwitchScope(
+                  switching: _changingSpace,
                   child: Stack(
                     children: [
                       AbsorbPointer(absorbing: _changingSpace, child: child!),
@@ -388,18 +407,20 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            home: _SpaceRecoveryPage(
-              error: switchError,
-              targetSpaceId: _spaceSwitchTargetId ?? AppSpaces.local,
-              spaces: widget.spaces!,
-              busy: _changingSpace,
-              onRetryTarget: () => _recoverSpace(
-                _spaceSwitchTargetId ?? AppSpaces.local,
-                adoptLocal: _spaceSwitchAdoptLocal,
-                label: _spaceSwitchLabel,
+            home: SpaceSwitchGuard(
+              child: _SpaceRecoveryPage(
+                error: switchError,
+                targetSpaceId: _spaceSwitchTargetId ?? AppSpaces.local,
+                spaces: widget.spaces!,
+                busy: _changingSpace,
+                onRetryTarget: () => _recoverSpace(
+                  _spaceSwitchTargetId ?? AppSpaces.local,
+                  adoptLocal: _spaceSwitchAdoptLocal,
+                  label: _spaceSwitchLabel,
+                ),
+                onOpenLocal: () => _recoverSpace(AppSpaces.local),
+                onSelectSpace: (spaceId) => _recoverSpace(spaceId),
               ),
-              onOpenLocal: () => _recoverSpace(AppSpaces.local),
-              onSelectSpace: (spaceId) => _recoverSpace(spaceId),
             ),
           );
         }
@@ -458,8 +479,8 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
                 // 完整引导只需要本地状态：先不等开库，第一帧就能显示登录页；
                 // 在首页补同意时首页本身要等数据，照常等。
                 waitForData: !showingOnboarding,
-                child: PopScope(
-                  canPop: !_changingSpace,
+                child: SpaceSwitchScope(
+                  switching: _changingSpace,
                   child: Stack(
                     children: [
                       AbsorbPointer(absorbing: _changingSpace, child: child!),
@@ -471,7 +492,9 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
               ),
             ),
           ),
-          home: _AppHome(onboarding: _onboarding),
+          // 返回拦截放在具体路由的页面子树里；包在这里的是 home 路由里的
+          // 内容，才有 ModalRoute 祖先供 PopScope 注册。
+          home: SpaceSwitchGuard(child: _AppHome(onboarding: _onboarding)),
         );
       },
     );
@@ -566,7 +589,7 @@ class _SpaceRecoveryPageState extends State<_SpaceRecoveryPage> {
                   Text('本机空间未能打开', style: theme.text.titleLarge),
                   SizedBox(height: theme.space.sm),
                   Text(
-                    '原有空间已删除，打开目标空间时出现文件错误。已删除的目录不会重新建空库；可以重试打开目标空间，或改用设备上的其它可用空间。',
+                    '原有空间已删除，或本机空间已迁移到账号空间，打开目标空间时出现文件错误。已经删除或迁移的目录不会重新建空库；可以重试打开目标空间，或改用设备上的其它可用空间。',
                     style: theme.text.bodyMedium.copyWith(
                       color: theme.colors.onSurfaceVariant,
                     ),

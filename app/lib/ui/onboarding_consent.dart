@@ -58,26 +58,16 @@ Future<bool> ensureOnboardingConsent(
     telemetryEnabled: controller.telemetryEnabled,
   );
   if (choice == null) return false;
-  // 服务已就绪时先把匿名统计的说明状态写盘并挂起，再写同意文件，两份写入并行
-  // 完成，且首页收到联网恢复后读 `noticeSeen` 会等这次写入落地，不重复弹窗。
-  Future<void>? noticeWrite;
-  if (scope.dataReady) {
-    noticeWrite = scope.accountServices.activeReport.completeNotice(
+  // 先写同意文件，成功之后再写匿名统计的说明状态：同意写不进去时不能留下
+  // “已看过说明”的记录，免得下次启动把没同意的人当成已经看过匿名统计说明。
+  // 首页收到联网恢复后读 `noticeSeen` 会等这次写入落地，不重复弹窗。
+  await controller.acceptTerms(finish: finish);
+  try {
+    if (!scope.dataReady) await scope.ready;
+    await scope.accountServices.activeReport.completeNotice(
       enabled: choice.telemetryEnabled,
       report: false,
     );
-  }
-  await controller.acceptTerms(finish: finish);
-  try {
-    if (noticeWrite != null) {
-      await noticeWrite;
-    } else {
-      await scope.ready;
-      await scope.accountServices.activeReport.completeNotice(
-        enabled: choice.telemetryEnabled,
-        report: false,
-      );
-    }
     if (report && choice.telemetryEnabled) {
       unawaited(scope.accountServices.activeReport.reportIfDue());
     }

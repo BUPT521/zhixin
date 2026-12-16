@@ -255,18 +255,29 @@ class AppScopeState extends State<AppScope> {
       allowed: allowNetwork,
       child: widget.child,
     );
+    // 初始化进行中被关闭时，旧页面保持启动页占位，直到应用根换上新空间：
+    // 已经打开过的装配仍按原页面显示，由切换遮罩挡住操作与返回。
+    if (_composition.closing && !_composition.initialized) {
+      return const forui.FScaffold(childPad: false, child: StartupSplash());
+    }
     if (!widget.waitForData) {
       return _AppScopeData(state: this, child: child);
     }
     if (_initDone) {
-      if (_initError case final error?) return _failure(error, _initStack);
+      if (_initError case final error?) {
+        return _failure(error, _initStack, allowNetwork: allowNetwork);
+      }
       return _AppScopeData(state: this, child: child);
     }
     return FutureBuilder<void>(
       future: ready,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return _failure(snapshot.error!, snapshot.stackTrace);
+          return _failure(
+            snapshot.error!,
+            snapshot.stackTrace,
+            allowNetwork: allowNetwork,
+          );
         }
         if (snapshot.connectionState == ConnectionState.done) {
           return _AppScopeData(state: this, child: child);
@@ -276,12 +287,17 @@ class AppScopeState extends State<AppScope> {
     );
   }
 
-  Widget _failure(Object error, StackTrace? stack) => StartupFailurePage(
+  Widget _failure(
+    Object error,
+    StackTrace? stack, {
+    required bool allowNetwork,
+  }) => StartupFailurePage(
     error: error,
     stack: stack,
     retrying: _retryingStartup,
     onRetry: _retryStartup,
     diagnostics: startupDiagnostics(error, stack),
+    networkAllowed: allowNetwork,
   );
 }
 

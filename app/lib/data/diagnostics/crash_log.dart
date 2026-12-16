@@ -19,19 +19,36 @@ import '../db/raw_executor.dart';
 /// 本机文件不进数据包；文件写不进去时静默放弃，不能因为记录
 /// 崩溃而让应用起不来。清空全部学习数据时保留这个文件，用户可在设置里单独清。
 class CrashLog {
-  CrashLog({required this.filesDir, DateTime Function()? clock, this.keep = 20})
-    : _clock = clock ?? DateTime.now;
+  CrashLog({
+    required this.filesDir,
+    DateTime Function()? clock,
+    this.keep = 20,
+    this.reportCapture,
+  }) : _clock = clock ?? DateTime.now;
 
   static const String fileName = 'diagnostics.json';
 
   /// 是否把脱敏后的错误交给 Sentry；设置页可以关闭，下次启动仍生效。
   static bool reportEnabled = false;
 
+  /// 是否已经同意当前版本的《用户须知》与《隐私政策》；未同意时 [record] 与
+  /// [prepareCrashReport] 都不上报，本机写盘不变。启动时由组合根按同意状态设置，
+  /// 默认允许，单独使用 [CrashLog] 的测试不用先改它。
+  static bool consentAllowed = true;
+
   final String filesDir;
 
   /// 最多保留几条错误，超出后丢最旧的。
   final int keep;
   final DateTime Function() _clock;
+
+  /// 测试替换的上报出口；生产留空，走 Sentry。
+  final Future<void> Function(
+    Object error,
+    StackTrace? stack, {
+    required String kind,
+  })?
+  reportCapture;
 
   /// 一条错误里最多保留多少字符，避免调用栈把文件撑大。
   static const int maxMessageLength = 300;
@@ -83,7 +100,9 @@ class CrashLog {
         ? crashes.sublist(crashes.length - keep)
         : crashes;
     _write(data);
-    if (report && reportEnabled) unawaited(_report(error, stack, kind));
+    if (report && reportEnabled && consentAllowed) {
+      unawaited(_report(error, stack, kind));
+    }
   }
 
   /// 错误说明只取程序定义的类别和 SQLite 数字错误码。
@@ -95,6 +114,15 @@ class CrashLog {
 
   /// 错误说明只取程序定义的类别和 SQLite 数字错误码。
   Future<void> _report(Object error, StackTrace? stack, String kind) async {
+    final capture = reportCapture;
+    if (capture != null) {
+      try {
+        await capture(error, stack, kind: kind);
+      } catch (_) {
+        // 上报失败不能影响本机记录。
+      }
+      return;
+    }
     try {
       await Sentry.captureException(
         _DiagnosticError(kind, error.runtimeType.toString(), _errorCode(error)),
@@ -227,7 +255,10 @@ class _DiagnosticError implements Exception {
 /// 同时处理应用主动记录和 SDK 自动捕获的 Dart 异常。
 SentryEvent? prepareCrashReport(SentryEvent event, Hint hint) {
   final exceptions = event.exceptions;
-  if (!CrashLog.reportEnabled || exceptions == null || exceptions.isEmpty) {
+  if (!CrashLog.reportEnabled ||
+      !CrashLog.consentAllowed ||
+      exceptions == null ||
+      exceptions.isEmpty) {
     return null;
   }
   final error = event.throwable;

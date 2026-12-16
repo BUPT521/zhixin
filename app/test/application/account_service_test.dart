@@ -393,6 +393,259 @@ void main() {
     expect((await account.snapshot()).signedIn, isTrue);
   });
 
+  test('刷新响应丢失后重启，窗口内用同一 request_id 完成刷新', () async {
+    final secrets = MemorySecretStore();
+    final store = AccountStore(secrets);
+    var clock = DateTime.now();
+    final services = <AccountService>[];
+    AccountService build() {
+      final service = AccountService(
+        store: store,
+        devicePreferences: devicePreferences,
+        syncPreferences: preferences,
+        now: () => clock,
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: server.client),
+      );
+      services.add(service);
+      return service;
+    }
+
+    addTearDown(() {
+      for (final service in services) {
+        if (!service.disposed) service.dispose();
+      }
+    });
+
+    final first = build();
+    final signedIn = await first.register(
+      identifier: 'restart@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final oldAccessToken = signedIn.session!.accessToken;
+    final oldRefreshToken = signedIn.session!.refreshToken;
+
+    // 按注入时钟让访问令牌过期；这次刷新与它的重试都在响应返回前断开。
+    clock = clock.add(const Duration(hours: 2));
+    server.dropRefreshResponses = 2;
+    await expectLater(
+      first.quota(),
+      throwsA(
+        isA<ServerProblem>().having((error) => error.code, 'code', 'offline'),
+      ),
+    );
+    final pending = await store.read();
+    expect(pending, isNotNull);
+    expect(pending!.refreshRequestId, isNotNull);
+    expect(pending.refreshStartedAt, isNotNull);
+    expect(server.refreshRequests, hasLength(2));
+    final requestId = server.refreshRequests.first.requestId;
+    expect(
+      server.refreshRequests.every((entry) => entry.requestId == requestId),
+      isTrue,
+    );
+
+    // 进程重启：新实例读同一份会话；还在安全窗口内，因此沿用同一个标识与旧
+    // 刷新令牌，服务端按同一次刷新返回原来的响应。
+    first.dispose();
+    clock = clock.add(const Duration(seconds: 10));
+    final restarted = build();
+    final quota = await restarted.quota();
+    expect(quota.freePoints, 40);
+    expect(server.refreshRequests, hasLength(3));
+    final resumed = server.refreshRequests.last;
+    expect(resumed.requestId, requestId);
+    expect(resumed.refreshToken, oldRefreshToken);
+
+    final saved = await store.read();
+    expect(saved, isNotNull);
+    expect(saved!.refreshRequestId, isNull);
+    expect(saved.refreshStartedAt, isNull);
+    expect(saved.accessToken, isNot(oldAccessToken));
+  });
+
+  test('刷新标识超出客户端安全窗口时不再发送旧刷新令牌', () async {
+    final secrets = MemorySecretStore();
+    final store = AccountStore(secrets);
+    var clock = DateTime.now();
+    final services = <AccountService>[];
+    AccountService build() {
+      final service = AccountService(
+        store: store,
+        devicePreferences: devicePreferences,
+        syncPreferences: preferences,
+        now: () => clock,
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: server.client),
+      );
+      services.add(service);
+      return service;
+    }
+
+    addTearDown(() {
+      for (final service in services) {
+        if (!service.disposed) service.dispose();
+      }
+    });
+
+    final first = build();
+    await first.register(
+      identifier: 'window@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    clock = clock.add(const Duration(hours: 2));
+    server.dropRefreshResponses = 2;
+    await expectLater(
+      first.quota(),
+      throwsA(
+        isA<ServerProblem>().having((error) => error.code, 'code', 'offline'),
+      ),
+    );
+    expect(server.refreshRequests, hasLength(2));
+    expect((await store.read())!.refreshRequestId, isNotNull);
+
+    // 超过客户端安全窗口（45 秒），但服务端的同次重试宽限还没结束；客户端自己
+    // 不再发送旧刷新令牌，直接清掉会话要求重新登录。
+    first.dispose();
+    clock = clock.add(const Duration(seconds: 50));
+    final restarted = build();
+    await expectLater(restarted.quota(), throwsA(isA<AccountSignedOut>()));
+    expect(server.refreshRequests, hasLength(2));
+    expect(await store.read(), isNull);
+    expect(await secrets.read(AccountStore.sessionKey), isNull);
+    expect((await restarted.snapshot()).signedIn, isFalse);
+  });
+
+  test('同一身份的并发调用只发起一次逻辑刷新', () async {
+    final secrets = _StaleReadSecretStore();
+    final store = AccountStore(secrets);
+    var clock = DateTime.now();
+    final service = AccountService(
+      store: store,
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      now: () => clock,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
+    addTearDown(service.dispose);
+    final signedIn = await service.register(
+      identifier: 'single-flight@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final oldAccessToken = signedIn.session!.accessToken;
+    clock = clock.add(const Duration(hours: 2));
+
+    final gate = Completer<void>();
+    server.delayRefresh = gate.future;
+    final quotaCall = service.quota();
+    final modelsCall = service.models();
+    while (server.refreshRequests.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    // 让第二个调用走到等待刷新任务的位置；旧实现会在这里再读一次会话并另起
+    // 一次刷新。
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    gate.complete();
+    await _waitUntilSessionRotated(secrets, oldAccessToken);
+    secrets.staleReadRelease.complete();
+
+    expect((await quotaCall).freePoints, 40);
+    expect(
+      (await modelsCall).map((model) => model.id),
+      contains('zhixin-chat'),
+    );
+    expect(server.refreshRequests, hasLength(1));
+    // 从读会话开始共享：两次调用各读一次，刷新任务读一次，没有第四次读数。
+    expect(secrets.sessionReads, 3);
+  });
+
+  test('换账号与退出登录清除本次刷新标识', () async {
+    final secrets = MemorySecretStore();
+    final store = AccountStore(secrets);
+    var clock = DateTime.now();
+    final service = AccountService(
+      store: store,
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      now: () => clock,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
+    addTearDown(service.dispose);
+    final first = await service.register(
+      identifier: 'switch-a@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    clock = clock.add(const Duration(hours: 2));
+    server.dropRefreshResponses = 2;
+    await expectLater(
+      service.quota(),
+      throwsA(
+        isA<ServerProblem>().having((error) => error.code, 'code', 'offline'),
+      ),
+    );
+    final pending = (await store.read())!;
+    final abandonedRequestId = pending.refreshRequestId;
+    expect(abandonedRequestId, isNotNull);
+    expect(pending.refreshStartedAt, isNotNull);
+
+    // 退出登录连同本次刷新的标识一起清掉。
+    await service.logout();
+    expect(await store.read(), isNull);
+
+    // 换一个账号：新会话不带旧账号留下的刷新标识。
+    final second = await service.register(
+      identifier: 'switch-b@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    expect(second.session!.userId, isNot(first.session!.userId));
+    final adopted = (await store.read())!;
+    expect(adopted.refreshRequestId, isNull);
+    expect(adopted.refreshStartedAt, isNull);
+
+    // 新账号第一次刷新自己生成标识，不复用旧账号留下的那个。
+    clock = clock.add(const Duration(hours: 2));
+    await service.quota();
+    expect(server.refreshRequests.last.requestId, isNot(abandonedRequestId));
+  });
+
+  test('会话过期判断使用注入时钟', () async {
+    final secrets = MemorySecretStore();
+    final store = AccountStore(secrets);
+    await store.save(
+      AccountSession(
+        userId: 'user-clock',
+        serverOrigin: 'http://server.test',
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        accessExpiresAt: DateTime.now().add(const Duration(minutes: 30)),
+        refreshExpiresAt: DateTime.now().add(const Duration(days: 30)),
+      ),
+    );
+    final service = AccountService(
+      store: store,
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      now: () => DateTime.now().add(const Duration(days: 40)),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
+    addTearDown(service.dispose);
+
+    // 真实时钟还没到过期时间，注入时钟已经在 40 天之后：按会话过期处理，
+    // 不再发出请求。
+    await expectLater(service.quota(), throwsA(isA<AccountSignedOut>()));
+    expect(server.refreshRequests, isEmpty);
+    expect(await store.read(), isNull);
+    expect((await service.snapshot()).signedIn, isFalse);
+  });
+
   test('登录时密码错误返回 invalid_credentials', () async {
     await account.register(
       identifier: 'c@example.com',
@@ -1001,4 +1254,54 @@ void main() {
       ),
     );
   });
+}
+
+/// 会话读取可控的 Keystore：前三次读会话正常返回，第四次读会被挂起，释放时
+/// 返回刷新之前的旧值，用来模拟第二次刷新在读完会话时已经错过了第一次的结果。
+/// 旧实现从这里拿到旧令牌与已经清空的登记，会再发一次刷新；修复后从读会话开始
+/// 共享同一个刷新任务，第四次读根本不会发生。
+class _StaleReadSecretStore implements SecretStore {
+  final MemorySecretStore _inner = MemorySecretStore();
+  final Completer<void> staleReadRelease = Completer<void>();
+
+  @override
+  Future<String?> read(String key) async {
+    if (key != AccountStore.sessionKey) return _inner.read(key);
+    _sessionReads++;
+    if (_sessionReads <= 3) {
+      final value = await _inner.read(key);
+      _firstRead ??= value;
+      return value;
+    }
+    await staleReadRelease.future;
+    return _firstRead;
+  }
+
+  /// 直接读一次存储，不占读会话的次数，用例用它等刷新结果落盘。
+  Future<String?> peek(String key) => _inner.read(key);
+
+  int _sessionReads = 0;
+  String? _firstRead;
+
+  /// 用例核对刷新期间读了几次会话。
+  int get sessionReads => _sessionReads;
+
+  @override
+  Future<void> write(String key, String value) => _inner.write(key, value);
+
+  @override
+  Future<void> delete(String key) => _inner.delete(key);
+}
+
+/// 等刷新把新的访问令牌写回会话；超时说明刷新没有完成。
+Future<void> _waitUntilSessionRotated(
+  _StaleReadSecretStore secrets,
+  String oldAccessToken,
+) async {
+  for (var attempt = 0; attempt < 500; attempt++) {
+    final raw = await secrets.peek(AccountStore.sessionKey);
+    if (raw == null || !raw.contains(oldAccessToken)) return;
+    await Future<void>.delayed(Duration.zero);
+  }
+  fail('刷新结果没有写入会话');
 }

@@ -18,10 +18,15 @@ void main() {
     useFakeSecureStorage();
   });
 
-  Future<void> pumpPage(WidgetTester tester, FeedbackSubmitter submit) async {
+  Future<void> pumpPage(
+    WidgetTester tester,
+    FeedbackSubmitter submit, {
+    ValueNotifier<bool>? networkAllowed,
+  }) async {
     scope = await pumpAppScope(
       tester,
       size: const Size(390, 1600),
+      networkAllowed: networkAllowed,
       home: FeedbackPage(submit: submit),
     );
   }
@@ -170,5 +175,43 @@ void main() {
     await waitFor(tester, find.text('反馈已提交'), rounds: 100);
     expect(submitted!.diagnostics, contains('启动次数：'));
     expect(submitted!.diagnostics, isNot(contains('stack')));
+  });
+
+  testWidgets('未同意用户须知时禁用提交并提示，同意后恢复且保留已填内容', (tester) async {
+    final allowed = ValueNotifier(false);
+    addTearDown(allowed.dispose);
+    var attempts = 0;
+    await pumpPage(tester, (draft) async {
+      attempts++;
+      return ServerFeedbackReceipt(id: 'feedback-12');
+    }, networkAllowed: allowed);
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
+
+    expect(find.textContaining('同意《用户须知》与《隐私政策》之后才能提交反馈'), findsOneWidget);
+    expect(find.text('查看用户须知'), findsOneWidget);
+    final terms = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '查看用户须知'),
+    );
+    expect(terms.onPress, isNotNull, reason: '未同意时提供打开用户须知的入口');
+    final disabled = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '提交反馈'),
+    );
+    expect(disabled.onPress, isNull, reason: '未同意用户须知时提交按钮停用');
+
+    // 先把内容写好，再同意须知：已填内容保留，按钮恢复可提交。
+    await fill(tester, content: '同意之后再提交');
+    allowed.value = true;
+    await tester.pump();
+    expect(find.textContaining('同意《用户须知》与《隐私政策》之后才能提交反馈'), findsNothing);
+    expect(fieldText(tester, contentField()), '同意之后再提交');
+    final enabled = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '提交反馈'),
+    );
+    expect(enabled.onPress, isNotNull);
+
+    await tapSubmit(tester);
+    await waitFor(tester, find.text('反馈已提交'), rounds: 100);
+    expect(attempts, 1);
+    expect(find.text('回执编号：feedback-12'), findsOneWidget);
   });
 }

@@ -75,6 +75,12 @@ class FakeServer {
   /// 打开之后下一次刷新在服务端完成轮换、但响应在返回客户端之前断开。
   bool dropNextRefreshResponse = false;
 
+  /// 接下来几次刷新（含同一标识的重试）在服务端处理完、响应返回之前断开。
+  ///
+  /// 用例用它模拟第一次刷新与重试的响应全部丢失，进程重启后只剩会话里记着的
+  /// 请求标识与开始时间。
+  int dropRefreshResponses = 0;
+
   /// 刷新请求先等这个信号再处理；用例用它把刷新卡在途中，模拟切换身份。
   Future<void>? delayRefresh;
 
@@ -1322,7 +1328,7 @@ class FakeServer {
         _refreshReplays.remove(refresh);
         return _problem(401, 'unauthorized');
       }
-      return replay.response;
+      return _dropRefreshResponseIfNeeded(replay.response);
     }
     final session = _refresh.remove(refresh);
     if (session == null) return _problem(401, 'unauthorized');
@@ -1338,7 +1344,14 @@ class FakeServer {
       dropNextRefreshResponse = false;
       throw http.ClientException('连接在刷新响应返回之前断开');
     }
-    return response;
+    return _dropRefreshResponseIfNeeded(response);
+  }
+
+  /// 服务端已经处理完这次刷新，但响应在返回客户端之前断开。
+  http.Response _dropRefreshResponseIfNeeded(http.Response response) {
+    if (dropRefreshResponses <= 0) return response;
+    dropRefreshResponses--;
+    throw http.ClientException('连接在刷新响应返回之前断开');
   }
 
   void _revoke(String userId) {

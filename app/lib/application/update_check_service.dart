@@ -20,6 +20,9 @@ enum UpdateCheckStatus { upToDate, updateAvailable, failed }
 /// 检查没有通过或没有拿到更新时的原因，用于诊断与手动检查的说明。
 enum UpdateFailure {
   network,
+
+  /// 还没有同意当前版本的《用户须知》与《隐私政策》，这一项不联网也不写诊断。
+  consentRequired,
   invalidAppVersion,
   invalidReleaseVersion,
   invalidMinimumVersion,
@@ -71,6 +74,7 @@ class UpdateCheckResult {
   /// 失败时给手动检查用的一句说明；启动检查不显示它，只写本机诊断。
   String get failureMessage => switch (failure) {
     UpdateFailure.network => '无法连接服务端，检查更新失败',
+    UpdateFailure.consentRequired => '同意《用户须知》与《隐私政策》之后才能检查更新',
     UpdateFailure.invalidAppVersion => '当前版本号无法解析，检查更新失败',
     UpdateFailure.invalidReleaseVersion => '发布清单里的版本号无法解析',
     UpdateFailure.invalidMinimumVersion => '发布清单里的最低版本号无法解析',
@@ -103,9 +107,11 @@ class UpdateCheckService {
     ReleaseSignatureChecker? verifySignature,
     this.recordFailure,
     this.timeout = const Duration(seconds: 30),
+    bool Function()? networkAllowed,
   }) : _fetchReleases =
            fetchReleases ?? ((baseUrl) => _fetchReleasesFrom(baseUrl, timeout)),
-       _verifySignature = verifySignature ?? verifyReleaseSignature;
+       _verifySignature = verifySignature ?? verifyReleaseSignature,
+       _allowNetwork = networkAllowed;
 
   /// 当前知新服务地址；设备未保存实例地址时使用编译时默认值。
   final Future<String> Function() serverBaseUrl;
@@ -125,14 +131,25 @@ class UpdateCheckService {
 
   final Duration timeout;
 
+  final bool Function()? _allowNetwork;
+
   final ReleaseFetcher _fetchReleases;
   final ReleaseSignatureChecker _verifySignature;
+
+  /// 当前是否允许联网；测试与组合根通过它接上同意状态。
+  bool get networkAllowed => _allowNetwork?.call() ?? true;
 
   /// 走完版本、https、哈希格式与签名四步；任何一步不通过都返回不提示。
   ///
   /// 检查阶段只读发布清单，不对安装包地址发起请求；安装包由系统浏览器在用户
   /// 确认后下载一次，应用内不安装。
+  ///
+  /// 未同意当前版本的用户须知时直接返回 [UpdateFailure.consentRequired]，
+  /// 不发请求也不写本机诊断：启动检查据此静默跳过，手动检查据此说明原因。
   Future<UpdateCheckResult> check() async {
+    if (!networkAllowed) {
+      return const UpdateCheckResult.failed(UpdateFailure.consentRequired);
+    }
     try {
       return await _check();
     } catch (error, stack) {
@@ -151,7 +168,12 @@ class UpdateCheckService {
     }
     final List<ServerRelease> releases;
     try {
-      releases = await _fetchReleases(await serverBaseUrl());
+      final baseUrl = await serverBaseUrl();
+      // 等地址的间隙里可能撤销了同意，发请求之前再核对一次。
+      if (!networkAllowed) {
+        return const UpdateCheckResult.failed(UpdateFailure.consentRequired);
+      }
+      releases = await _fetchReleases(baseUrl);
     } catch (error, stack) {
       _record(error, stack);
       return const UpdateCheckResult.failed(UpdateFailure.network);

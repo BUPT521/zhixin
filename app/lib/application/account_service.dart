@@ -134,8 +134,17 @@ class AccountService {
   /// 账号时仍从原位置继续增量同步（同步方案 3.3）。
   final Future<void> Function()? onSyncStateCleared;
 
-  /// 多个请求同时发现令牌过期时只刷新一次，避免两次刷新互相作废。
-  Future<AccountSession>? _refreshing;
+  /// 旧刷新令牌按同一次重试发送的安全窗口。
+  ///
+  /// 服务端对同一次刷新的重试宽限 60 秒，客户端留出余量后只在这段时间内复用
+  /// 保存的刷新标识与旧刷新令牌；超过之后不再发送旧令牌，清掉会话要求重新登录。
+  static const Duration refreshRetryWindow = Duration(seconds: 45);
+
+  /// 进行中的刷新任务，按身份代次、服务实例与账号区分。
+  ///
+  /// 同一身份的并发调用共享同一个任务；旧任务结束时只清除自己的登记，不会
+  /// 误删新身份刚登记的任务。
+  final Map<String, _RefreshFlight> _refreshes = {};
   ServerClient? _client;
   bool _disposed = false;
   bool get disposed => _disposed;
@@ -191,7 +200,7 @@ class AccountService {
     final autoSync = await syncPreferences.autoSync();
     final usesDefault = await devicePreferences.usesDefaultServerBaseUrl();
     final profile = session == null ? null : await _readProfile(session);
-    if (session != null && session.isExpired) {
+    if (session != null && _sessionUnusable(session)) {
       await _expireSession(epoch);
       return AccountSnapshot(
         serverBaseUrl: baseUrl,
@@ -226,6 +235,9 @@ class AccountService {
   }) async {
     if (!await developerMode()) {
       throw const AccountConfigException('请先开启开发者模式');
+    }
+    if (!networkAllowed) {
+      throw const AccountConfigException('请先阅读并同意用户须知与隐私政策');
     }
     final epoch = _epoch;
     final address = ServerClient.normalizeBaseUrl(value);
@@ -408,12 +420,13 @@ class AccountService {
     final epoch = _epoch;
     final session = await _requireSession();
     final client = await _requireClient();
-    final token = (await _fresh(session)).accessToken;
+    final fresh = await _fresh(session);
+    final token = fresh.accessToken;
     try {
       await client.deleteMe(token, password: password);
     } on ServerProblem catch (error) {
       if (!error.isUnauthorized || error.code == 'invalid_credentials') rethrow;
-      final retry = await _refreshStale(token);
+      final retry = await _refreshStale(fresh);
       await client.deleteMe(retry.accessToken, password: password);
     }
     // 删除请求途中切了账号：不能清掉新会话，也不能当作旧账号已经删除。
@@ -535,12 +548,13 @@ class AccountService {
   ) async {
     final session = await _requireSession();
     final client = await _requireClient();
-    final token = (await _fresh(session)).accessToken;
+    final fresh = await _fresh(session);
+    final token = fresh.accessToken;
     try {
       return await action(client, token);
     } on ServerProblem catch (error) {
       if (!error.isUnauthorized || error.code == 'invalid_credentials') rethrow;
-      final retry = await _refreshStale(token);
+      final retry = await _refreshStale(fresh);
       return action(client, retry.accessToken);
     }
   }
@@ -646,7 +660,7 @@ class AccountService {
     if (!networkAllowed ||
         epoch != _epoch ||
         session == null ||
-        session.isExpired ||
+        _sessionUnusable(session) ||
         session.serverOrigin != origin) {
       return null;
     }
@@ -779,7 +793,9 @@ class AccountService {
       refreshExpiresAt: tokens.refreshExpiresAt,
     );
     _advanceEpoch();
-    await store.save(session);
+    final sessionEpoch = _epoch;
+    await _saveSessionForEpoch(sessionEpoch, session);
+    if (sessionEpoch != _epoch) throw const AccountSignedOut();
     if (profile != null) await store.saveProfile(profile);
     final signedIn = onSignedIn;
     if (signedIn != null) {
@@ -842,7 +858,7 @@ class AccountService {
     final epoch = _epoch;
     final session = await _readSession();
     if (session == null) throw const AccountSignedOut();
-    if (session.isExpired) {
+    if (_sessionUnusable(session)) {
       await _expireSession(epoch);
       throw const AccountSignedOut();
     }
@@ -853,36 +869,71 @@ class AccountService {
   Future<AccountSession> _fresh(AccountSession session) {
     final remaining = session.accessExpiresAt.difference(_now());
     if (remaining > const Duration(minutes: 1)) return Future.value(session);
-    return _refreshStale(session.accessToken);
+    return _refreshStale(session);
   }
 
-  Future<AccountSession> _refreshStale(String usedToken) async {
-    final current = await _readSession();
-    if (current == null) throw const AccountSignedOut();
-    // 别的请求已经换过令牌时直接用它，不再拿旧刷新令牌去换。
-    if (current.accessToken != usedToken &&
-        current.accessExpiresAt.difference(_now()) >
-            const Duration(minutes: 1)) {
-      return current;
+  /// 按注入时钟判断会话是否还能用。
+  ///
+  /// 刷新令牌过期，或上一次刷新留下了请求标识但已经超出可重试窗口时，都按失效
+  /// 处理：旧刷新令牌再发出去可能被服务端当成盗用，需要重新登录。
+  bool _sessionUnusable(AccountSession session) {
+    if (session.isExpiredAt(_now())) return true;
+    if (session.refreshRequestId == null && session.refreshStartedAt == null) {
+      return false;
     }
-    final pending = _refreshing;
-    if (pending != null) return pending;
-    final future = _refresh(current);
-    _refreshing = future;
+    final startedAt = session.refreshStartedAt;
+    return startedAt == null || !_withinRefreshRetryWindow(startedAt);
+  }
+
+  /// 开始时间是否落在客户端安全窗口内，允许极小的正向时钟偏差。
+  bool _withinRefreshRetryWindow(DateTime startedAt) {
+    final elapsed = _now().difference(startedAt);
+    return !elapsed.isNegative && elapsed <= refreshRetryWindow;
+  }
+
+  /// 共享同一身份的刷新任务。
+  ///
+  /// 从读会话开始就按身份代次、服务实例与账号登记：同一个身份的并发调用只发出
+  /// 一次逻辑刷新，晚到的调用直接等待已有任务，不会再读一次旧会话另起刷新。
+  Future<AccountSession> _refreshStale(AccountSession stale) {
+    final epoch = _epoch;
+    final key = '$epoch|${stale.serverOrigin}|${stale.userId}';
+    final pending = _refreshes[key];
+    if (pending != null) return pending.future!;
+    final flight = _RefreshFlight(key);
+    _refreshes[key] = flight;
+    final future = _refresh(stale, epoch, flight);
+    flight.future = future;
     return future;
   }
 
-  Future<AccountSession> _refresh(AccountSession current) async {
-    final epoch = _epoch;
+  Future<AccountSession> _refresh(
+    AccountSession stale,
+    int epoch,
+    _RefreshFlight flight,
+  ) async {
     try {
+      // 读会话也放在共享任务里：并发调用在第一次刷新结束之后才读到旧值，也不会
+      // 再发起第二次刷新。
+      final current = await _readSession();
+      if (current == null ||
+          current.serverOrigin != stale.serverOrigin ||
+          current.userId != stale.userId) {
+        throw const AccountSignedOut();
+      }
+      _ensureIdentityUnchanged(epoch);
+      // 别的请求已经换过令牌时直接用它，不再拿旧刷新令牌去换。
+      if (current.accessToken != stale.accessToken &&
+          current.accessExpiresAt.difference(_now()) >
+              const Duration(minutes: 1)) {
+        return current;
+      }
       final client = await _requireClient();
       _ensureIdentityUnchanged(epoch);
       if (ServerClient.originOf(client.baseUrl) != current.serverOrigin) {
         throw const AccountSignedOut();
       }
-      // 一次逻辑刷新只生成一个标识；两次请求都带上它，服务端才把第二次当作
-      // 同一次刷新的重试，而不是拿旧刷新令牌盗用。
-      final requestId = newUuidV7();
+      final requestId = await _prepareRefreshRequest(current, epoch);
       Future<ServerTokens> attempt() =>
           client.refresh(current.refreshToken, requestId: requestId);
       ServerTokens tokens;
@@ -895,14 +946,16 @@ class AccountService {
         tokens = await attempt();
       }
       // 刷新期间换了账号或实例：这次结果属于旧身份，不写回。
-      if (epoch != _epoch) throw const AccountSignedOut();
-      final next = current.copyWith(
+      _ensureIdentityUnchanged(epoch);
+      final next = AccountSession(
+        userId: current.userId,
+        serverOrigin: current.serverOrigin,
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         accessExpiresAt: tokens.accessExpiresAt,
         refreshExpiresAt: tokens.refreshExpiresAt,
       );
-      await store.save(next);
+      await _saveSessionForEpoch(epoch, next);
       return next;
     } on ServerProblem catch (error) {
       if (error.isUnauthorized && epoch == _epoch) {
@@ -911,8 +964,65 @@ class AccountService {
       }
       rethrow;
     } finally {
-      _refreshing = null;
+      // 只清除自己的登记：旧任务结束时新身份可能已经登记了新的刷新任务。
+      if (identical(_refreshes[flight.key], flight)) {
+        _refreshes.remove(flight.key);
+      }
     }
+  }
+
+  /// 取本次刷新要用的请求标识。
+  ///
+  /// 会话里已经记着上一次刷新的标识与开始时间时：还在窗口内就复用，服务端据此
+  /// 把重启后的重试当作同一次刷新；超出窗口或记录不完整就清掉会话要求重新登录。
+  /// 没有记录时生成新标识，并在发出请求之前与旧令牌一起落盘。
+  Future<String> _prepareRefreshRequest(
+    AccountSession current,
+    int epoch,
+  ) async {
+    final savedRequestId = current.refreshRequestId;
+    final startedAt = current.refreshStartedAt;
+    if (savedRequestId != null || startedAt != null) {
+      if (savedRequestId == null ||
+          startedAt == null ||
+          !_withinRefreshRetryWindow(startedAt)) {
+        await _expireSession(epoch);
+        throw const AccountSignedOut();
+      }
+      return savedRequestId;
+    }
+    final requestId = newUuidV7();
+    final pending = current.copyWith(
+      refreshRequestId: requestId,
+      refreshStartedAt: _now(),
+    );
+    await _saveSessionForEpoch(epoch, pending);
+    return requestId;
+  }
+
+  /// 保存会话并在保存前后核对身份代次。
+  ///
+  /// 保存期间换了账号或实例时，这次写入属于旧身份：如果落盘的仍是这份会话就清
+  /// 掉，避免退出登录或换账号之后旧令牌又被写回来，然后按未登录处理。
+  Future<void> _saveSessionForEpoch(int epoch, AccountSession session) async {
+    _ensureIdentityUnchanged(epoch);
+    await store.save(session);
+    if (epoch == _epoch) return;
+    if (!_disposed) {
+      try {
+        final stored = await store.read();
+        if (stored != null &&
+            stored.userId == session.userId &&
+            stored.serverOrigin == session.serverOrigin &&
+            stored.accessToken == session.accessToken &&
+            stored.refreshToken == session.refreshToken) {
+          await store.clear();
+        }
+      } catch (_) {
+        // 清理旧会话失败不改变这次结果已经作废。
+      }
+    }
+    throw const AccountSignedOut();
   }
 
   Future<void> _expireSession(int epoch) async {
@@ -940,4 +1050,12 @@ class AccountService {
     _client = created;
     return created;
   }
+}
+
+/// 一次进行中的逻辑刷新；登记在 [AccountService._refreshes] 里供同身份共享。
+class _RefreshFlight {
+  _RefreshFlight(this.key);
+
+  final String key;
+  Future<AccountSession>? future;
 }

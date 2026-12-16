@@ -77,14 +77,16 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     required Future<T> Function() read,
   }) => _live.watch(tables: tables, read: read);
 
-  void notifyTables(Iterable<String> tables) => _changes.publish(tables);
+  void notifyTables(Iterable<String> tables) =>
+      gate.runWithoutScope(() => _changes.publish(tables));
 
-  void notifyAllTables() => _changes.connectionReplaced();
+  void notifyAllTables() =>
+      gate.runWithoutScope(() => _changes.connectionReplaced());
 
   void connectionReplaced() {
     _closing = null;
     _live.muted = false;
-    _changes.connectionReplaced();
+    notifyAllTables();
   }
 
   /// 关库前立即停止实时查询发起新的重读。
@@ -156,8 +158,13 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
           )
           .then((result) {
             if (changed.isNotEmpty) {
-              gate.runWithoutScope(() => _changes.publish(changed));
               final batch = Set<String>.unmodifiable(changed);
+              try {
+                gate.runWithoutScope(() => _changes.publish(changed));
+              } catch (error, stack) {
+                // 表变更通知已经抛错也不能把已提交的事务回报为失败。
+                _reportCommitError(error, stack);
+              }
               gate.scheduleAfterExclusive(() => _notifyCommitted(batch));
             }
             return result;
@@ -171,12 +178,20 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     try {
       callback(tables);
     } catch (error, stack) {
-      final reporter = onCommitError;
-      if (reporter != null) {
+      _reportCommitError(error, stack);
+    }
+  }
+
+  void _reportCommitError(Object error, StackTrace stack) {
+    final reporter = onCommitError;
+    if (reporter != null) {
+      try {
         reporter(error, stack);
-      } else {
-        Zone.current.handleUncaughtError(error, stack);
+      } catch (_) {
+        // 诊断记录本身失败时不再让收尾流程抛错，已经提交的写入保持成功。
       }
+    } else {
+      Zone.current.handleUncaughtError(error, stack);
     }
   }
 

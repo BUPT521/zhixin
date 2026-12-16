@@ -87,6 +87,7 @@ class AppComposition {
     this.ai,
     this.updates,
     this.onAccountNotice,
+    this.databaseOpener,
   });
 
   final Clock clock;
@@ -107,6 +108,9 @@ class AppComposition {
   final UpdateCheckService? updates;
   final bool Function() networkAllowedSource;
 
+  /// 测试替换的开库入口，用来暂停初始化或注入失败；生产使用 [openZhixinDatabase]。
+  final Future<RawDatabase> Function(String path, Clock clock)? databaseOpener;
+
   bool get networkAllowed => networkAllowedSource();
   late final AppSpaceCoordinator spaceCoordinator = AppSpaceCoordinator(this);
   late final AppMaintenance maintenance = AppMaintenance(this);
@@ -120,6 +124,11 @@ class AppComposition {
 
   bool get initialized => _initialized;
   bool _initialized = false;
+
+  /// 正在进行的初始化；关闭时先等它按 [closing] 收尾，避免旧装配在关库后
+  /// 继续打开连接或启动维护。
+  Future<void>? _initializing;
+  bool _closeRequested = false;
 
   RawDatabase? _connection;
   late final GuardedDatabase _db = GuardedDatabase(
@@ -439,8 +448,26 @@ class AppComposition {
     Object? previousFailure,
     StackTrace? previousStack,
   }) async {
+    final future = _initialize(
+      previousFailure: previousFailure,
+      previousStack: previousStack,
+    );
+    _initializing = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_initializing, future)) _initializing = null;
+    }
+  }
+
+  Future<void> _initialize({
+    Object? previousFailure,
+    StackTrace? previousStack,
+  }) async {
+    if (closing) return;
     paths = spaces?.pathsFor(spaceId) ?? await AppPaths.resolve();
     await paths.ensureDirectories();
+    if (closing) return;
     _crashLog = crashLogOverride ?? CrashLog(filesDir: devicePaths.filesDir);
     crashLog.recordLaunch();
     if (previousFailure != null) {
@@ -511,6 +538,7 @@ class AppComposition {
             : null,
       );
       await _accountService!.serverOrigin();
+      if (closing) return;
       _activeReportService = ActiveReportService(
         store: TelemetryStore(filesDir: devicePaths.filesDir),
         signedIn: () async => (await account.snapshot()).session != null,
@@ -525,6 +553,7 @@ class AppComposition {
         clientFactory: serverClientFactory == null
             ? null
             : account.createClient,
+        networkAllowed: networkAllowedSource,
       );
       _updateCheckService =
           updates ??
@@ -534,6 +563,7 @@ class AppComposition {
             publicKeyPem: releasePublicKeyPem,
             recordFailure: (error, stack, {required kind}) =>
                 crashLog.record(error, stack, kind: kind, report: false),
+            networkAllowed: networkAllowedSource,
           );
       _configuredAi = AiChatService(
         store: _llmStore,
@@ -549,9 +579,12 @@ class AppComposition {
         clock: clock,
       );
       await _dataPackages.recoverInterruptedRestore();
+      if (closing) return;
       await _open();
+      if (closing) return;
       _personas = PersonaCatalog(store: SettingsPersonaStore(_settings, clock));
       await _personas.ensureInitialized();
+      if (closing) return;
       _cloudBackups = CloudBackupService(
         account: account,
         packages: _dataPackages,
@@ -569,6 +602,7 @@ class AppComposition {
         networkAllowed: networkAllowedSource,
       );
       final embeddingConfig = await _embeddingSettings.read();
+      if (closing) return;
       _embeddingSettings.apply(embeddingConfig);
       if (_embeddingSettings.configured ||
           Directory(_searchIndex.documentIndexDirectory).existsSync()) {
@@ -577,8 +611,10 @@ class AppComposition {
       maintenance.scheduleAttachmentMaintenance();
       if (networkAllowed) unawaited(_cloudSync!.schedule());
       maintenance.scheduleActiveReport();
+      if (closing) return;
       _initialized = true;
     } catch (_) {
+      if (closing) return;
       await discardPartialInitialization();
       rethrow;
     }
@@ -602,8 +638,11 @@ class AppComposition {
   /// 用整库 `.zhixin.zip` 预检包覆盖当前本机空间，并在恢复后重新加载人格与索引。
   Future<void> restorePackage(RestoreInspection inspection) async {
     maintenance.cancelIndexTimer();
-    await _searchIndexService?.release();
     await _gate.exclusive(() async {
+      // 释放索引也放在独占区内：换库期间不再打开或写入旧路径的向量存储，
+      // 释放返回后目录才可以被恢复流程替换。
+      _searchIndexService?.invalidatePending();
+      await _searchIndexService?.release();
       await _dataPackages.restorePackage(
         inspection,
         currentDb: _connection!,
@@ -624,8 +663,9 @@ class AppComposition {
   /// 清空当前本机学习数据并重建空库。
   Future<void> resetAllData() async {
     maintenance.cancelIndexTimer();
-    await _searchIndexService?.release();
     await _gate.exclusive(() async {
+      _searchIndexService?.invalidatePending();
+      await _searchIndexService?.release();
       await _resetStudyData();
       _operationEpoch++;
       _searchIndexService?.invalidatePending();
@@ -664,10 +704,10 @@ class AppComposition {
   Future<void> discardConnection() => discardPartialInitialization();
 
   Future<RawDatabase> _open() async {
-    final connection = await openZhixinDatabase(
-      path: paths.dbPath,
-      clock: clock,
-    );
+    final opener = databaseOpener;
+    final connection = await (opener != null
+        ? opener(paths.dbPath, clock)
+        : openZhixinDatabase(path: paths.dbPath, clock: clock));
     _connection = connection;
     _db.connectionReplaced();
     await _bind();
@@ -689,10 +729,12 @@ class AppComposition {
   }
 
   void _onTimePolicyChanged() {
+    if (_closeRequested) return;
     dataVersion.value++;
   }
 
   Future<void> _invalidatePendingWork() async {
+    if (_closeRequested) return;
     _operationEpoch++;
     dataVersion.value++;
     _db.notifyAllTables();
@@ -703,7 +745,6 @@ class AppComposition {
   Future<void> _resetStudyData() async {
     await _connection?.close();
     _connection = null;
-    await _searchIndexService?.release();
     await deleteLocalStudyData(
       filesDir: paths.filesDir,
       dbPath: paths.dbPath,
@@ -732,11 +773,24 @@ class AppComposition {
       );
 
   Future<void>? _closing;
-  bool get closing => _closing != null;
+  bool get closing => _closeRequested;
 
-  Future<void> close() => _closing ??= runWithRealAsync(_closeNow);
+  Future<void> close() {
+    final existing = _closing;
+    if (existing != null) return existing;
+    _closeRequested = true;
+    return _closing = runWithRealAsync(_closeNow);
+  }
 
   Future<void> _closeNow() async {
+    final initializing = _initializing;
+    if (initializing != null) {
+      try {
+        await initializing;
+      } catch (_) {
+        // 初始化失败或按关闭请求收尾的结果都交给下面的清理步骤处理。
+      }
+    }
     _operationEpoch++;
     maintenance.dispose();
     if (_dbWired) {

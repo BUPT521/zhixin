@@ -97,8 +97,12 @@ class ActiveReportService {
   Future<void> _send(ServerClient client, String installId) async {
     try {
       await _post(client, installId);
-    } catch (_) {
+    } catch (error, stack) {
       await Future<void>.delayed(retryDelay);
+      if (!_canUseNetwork) {
+        // 等待重试期间同意状态变了：这次上报不算成功，不能记成当天已经上报。
+        Error.throwWithStackTrace(error, stack);
+      }
       await _post(client, installId);
     }
   }
