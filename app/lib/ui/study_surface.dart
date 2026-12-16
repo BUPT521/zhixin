@@ -68,7 +68,7 @@ class StudySurface {
     try {
       final due = await scope.chat.learning.dueQuestionCount();
       if (!_current) return;
-      await _invoke<void>('widget', due);
+      await _invoke<void>('widget', {'due': due});
     } catch (_) {
       // 小组件不可用时不影响应用内流程。
     }
