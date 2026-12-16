@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/legal"
 )
 
 // legalCacheSeconds 是两个协议页面的缓存时长。正文随二进制发布，同一版本的
@@ -19,13 +18,13 @@ const legalCacheSeconds = 600
 // 中间件。这两个页面公开、没有账号数据，客户端首次启动与设置页会直接请求；
 // 路径之外（包括 /legal/ 下的未知路径与非 GET 请求）仍由兜底 404 处理。
 func registerLegal(mux *http.ServeMux) {
-	mux.HandleFunc("GET /legal/terms", serveLegal(legal.Terms))
-	mux.HandleFunc("GET /legal/privacy", serveLegal(legal.Privacy))
+	mux.HandleFunc("GET /legal/terms", serveLegal(Terms))
+	mux.HandleFunc("GET /legal/privacy", serveLegal(Privacy))
 }
 
 // serveLegal 按 Accept 返回同一条正文的两种格式：应用内带 text/markdown 取原文
 // 自己渲染，浏览器默认得到完整页面。
-func serveLegal(document func() legal.Document) http.HandlerFunc {
+func serveLegal(document func() Document) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		doc := document()
 		// 可缓存要在写响应头之前声明：SecurityHeaders 默认 no-store，只有明确
@@ -62,7 +61,7 @@ func acceptsMarkdown(r *http.Request) bool {
 // legalPage 把正文片段套进完整页面。样式内联、不引用外部资源与脚本：这两个
 // 页面会在浏览器里直接打开，也会被应用内的 WebView 加载，少一次请求就少一处
 // 打不开的地方。
-func legalPage(doc legal.Document) string {
+func legalPage(doc Document) string {
 	return legalPageHead + html.EscapeString(doc.Title) + legalPageStyle + doc.HTML() + legalPageTail
 }
 

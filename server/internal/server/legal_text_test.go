@@ -1,4 +1,4 @@
-package legal
+package server
 
 import (
 	"strings"
@@ -13,7 +13,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 		t.Fatalf("用户须知的标题 = %q", terms.Title)
 	}
 	if !strings.HasPrefix(terms.Markdown, "# 用户须知\n") {
-		t.Fatalf("用户须知的正文开头不是一级标题：%q", firstLine(terms.Markdown))
+		t.Fatalf("用户须知的正文开头不是一级标题：%q", legalFirstLine(terms.Markdown))
 	}
 	if strings.Contains(terms.Markdown, "'''") || strings.Contains(terms.Markdown, "$legalUpdatedAt") {
 		t.Fatal("用户须知里残留 Dart 的字符串包裹或变量")
@@ -30,7 +30,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 		t.Fatalf("隐私政策的标题 = %q", privacy.Title)
 	}
 	if !strings.HasPrefix(privacy.Markdown, "# 隐私政策\n") {
-		t.Fatalf("隐私政策的正文开头不是一级标题：%q", firstLine(privacy.Markdown))
+		t.Fatalf("隐私政策的正文开头不是一级标题：%q", legalFirstLine(privacy.Markdown))
 	}
 	if strings.Contains(privacy.Markdown, "'''") || strings.Contains(privacy.Markdown, "$legalUpdatedAt") {
 		t.Fatal("隐私政策里残留 Dart 的字符串包裹或变量")
@@ -53,7 +53,7 @@ func TestRenderedHTMLHasNoMarkdownLeftovers(t *testing.T) {
 			t.Fatalf("%s 渲染出空 HTML", doc.Title)
 		}
 		if !strings.HasPrefix(got, "<h1>"+doc.Title+"</h1>") {
-			t.Fatalf("%s 的 HTML 没有以一级标题开头：%q", doc.Title, firstLine(got))
+			t.Fatalf("%s 的 HTML 没有以一级标题开头：%q", doc.Title, legalFirstLine(got))
 		}
 		for number, line := range strings.Split(got, "\n") {
 			trimmed := strings.TrimSpace(line)
@@ -171,7 +171,7 @@ func TestMarkdownToHTMLEscapes(t *testing.T) {
 	}
 }
 
-func firstLine(text string) string {
+func legalFirstLine(text string) string {
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
 		return text[:i]
 	}
