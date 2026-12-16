@@ -68,10 +68,17 @@ class ActionReceiptRepository {
     return id;
   }
 
-  Future<ActionReceipt?> byId(String id) async {
-    final row = await _db.selectGenerated(
-      (db) => db.actionReceiptById(id).getSingleOrNull(),
-    );
+  Future<ActionReceipt?> byId(
+    String id, {
+    WriteTransaction? transaction,
+  }) async {
+    final row = transaction == null
+        ? await _db.selectGenerated(
+            (db) => db.actionReceiptById(id).getSingleOrNull(),
+          )
+        : await transaction.executor.selectGenerated(
+            (db) => db.actionReceiptById(id).getSingleOrNull(),
+          );
     return row == null ? null : fromRow(row);
   }
 

@@ -40,21 +40,34 @@ class UndoService {
       throw const UserFailure('超过撤销保留时间，请到对应列表或回收站恢复');
     }
 
-    final decoded = jsonDecode(receipt.undoPayloadJson);
-    if (decoded is! Map) {
-      throw const UserFailure('撤销记录格式无法识别');
-    }
-    final payload = {
-      for (final entry in decoded.entries)
-        if (entry.key is String) entry.key as String: entry.value,
-    };
-
+    var message = '已撤销：${receipt.summary}';
     await transactions.run((txn) async {
+      // 同一条回执可能被双击或两个入口同时撤销；事务内重新读取最新状态，
+      // 已经撤销或已过期的回执不再应用一次载荷。
+      final latest = await receipts.byId(receiptId, transaction: txn);
+      if (latest == null) {
+        throw const UserFailure('这条操作的撤销记录已清理');
+      }
+      if (latest.reverted) {
+        message = '这次操作已经撤销过了';
+        return;
+      }
+      if (latest.isExpiredAt(clock())) {
+        throw const UserFailure('超过撤销保留时间，请到对应列表或回收站恢复');
+      }
+      final decoded = jsonDecode(latest.undoPayloadJson);
+      if (decoded is! Map) {
+        throw const UserFailure('撤销记录格式无法识别');
+      }
+      final payload = {
+        for (final entry in decoded.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+      };
       await _applyPayload(txn, payload);
       await receipts.markReverted(receiptId, transaction: txn);
     });
 
-    return UndoResult(receiptId: receiptId, message: '已撤销：${receipt.summary}');
+    return UndoResult(receiptId: receiptId, message: message);
   }
 
   Future<void> _applyPayload(
