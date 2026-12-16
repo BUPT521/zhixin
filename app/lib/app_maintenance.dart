@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'app_composition.dart';
 import 'data/attachment_store.dart';
+import 'data/db/drift/tables.dart' show syncedTableNames;
 import 'data/db/root_zone.dart';
 
 /// 首帧之后的后台维护：附件整理、单集合混合索引刷新、同步调度与匿名上报。
@@ -74,7 +75,11 @@ class AppMaintenance {
   void onCommitted(Set<String> tables) {
     if (_disposed || _composition.closing) return;
     final sync = _composition.sync;
-    if (sync != null && _composition.networkAllowed) {
+    // 回执出队只会触及队列和游标，远端落库也不应再次调度同步。
+    if (tables.contains('sync_outbox') &&
+        tables.any(syncedTableNames.contains) &&
+        sync != null &&
+        _composition.networkAllowed) {
       unawaited(
         sync.schedule().then<void>(
           (_) {},

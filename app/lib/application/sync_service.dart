@@ -189,6 +189,14 @@ class SyncService {
   final SyncRepository repo;
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
   Timer? _timer;
+  int _scheduleEpoch = 0;
+
+  void _cancelSchedule() {
+    _scheduleEpoch++;
+    _timer?.cancel();
+    _timer = null;
+  }
+
   Future<SyncResult>? _running;
   bool _closed = false;
   int _paused = 0;
@@ -234,38 +242,49 @@ class SyncService {
   }
 
   Future<void> schedule({Duration delay = const Duration(seconds: 5)}) async {
-    _timer?.cancel();
-    if (_closed ||
-        _paused > 0 ||
-        !_canUseNetwork ||
-        !await account.autoSync()) {
-      return;
-    }
-    if (_closed || _paused > 0 || !_canUseNetwork) return;
+    _cancelSchedule();
+    final ticket = _scheduleEpoch;
+    final identity = account.identityEpoch;
+    bool valid() =>
+        ticket == _scheduleEpoch &&
+        identity == account.identityEpoch &&
+        !_closed &&
+        _paused == 0 &&
+        _canUseNetwork;
+    if (!valid() || !await account.autoSync() || !valid()) return;
     _timer = Timer(delay, () async {
       try {
-        if (_closed ||
-            _paused > 0 ||
-            !_canUseNetwork ||
-            !await account.autoSync()) {
+        while (valid()) {
+          final running = _running;
+          if (running != null) {
+            try {
+              await running;
+            } catch (_) {
+              // 本机再次编辑会使上一轮拉取中止，仍需复查待推记录。
+            }
+            if (!valid() || await repo.pendingCount() == 0) return;
+            continue;
+          }
+          if (!await account.autoSync() || !valid()) return;
+          final info = await status();
+          if (!valid()) return;
+          if (_running != null) continue;
+          if (info.signedIn &&
+              !info.restoreNeedsConfirmation &&
+              !info.baselineNeedsConfirmation) {
+            await syncNow();
+          }
           return;
         }
-        final info = await status();
-        if (!_canUseNetwork) return;
-        if (info.signedIn &&
-            !info.restoreNeedsConfirmation &&
-            !info.baselineNeedsConfirmation) {
-          await syncNow();
-        }
       } catch (e, st) {
-        if (e is SyncNetworkDisabled) return;
+        if (e is SyncNetworkDisabled || !valid()) return;
         recordFailure(e, st, kind: 'auto_sync');
       }
     });
   }
 
   Future<void> releaseSyncCursor() async {
-    _timer?.cancel();
+    _cancelSchedule();
     devices = const [];
     _head = null;
     _last = null;
@@ -279,7 +298,7 @@ class SyncService {
 
   Future<T> withSyncPaused<T>(Future<T> Function() action) async {
     _paused++;
-    _timer?.cancel();
+    _cancelSchedule();
     try {
       try {
         await _running;
@@ -292,7 +311,7 @@ class SyncService {
 
   Future<void> close() async {
     _closed = true;
-    _timer?.cancel();
+    _cancelSchedule();
     try {
       await _running;
     } catch (_) {}
@@ -320,6 +339,24 @@ class SyncService {
       password,
       restore,
     ).whenComplete(() => _running = null);
+  }
+
+  void _validateRebaseline(List<SyncPushRowInput> rows) {
+    if (rows.length > 50000) {
+      throw StateError('整库共 ${rows.length} 行，超过 50000 行限制');
+    }
+    var size = utf8.encode('{"rows":[]}').length;
+    for (final row in rows) {
+      final payloadSize = utf8.encode(jsonEncode(row.payload)).length;
+      if (payloadSize > 2 << 20) {
+        throw StateError('单行数据 $payloadSize 字节，超过 2 MiB 限制');
+      }
+      size += utf8.encode(jsonEncode(row.toJson())).length;
+    }
+    if (rows.isNotEmpty) size += rows.length - 1;
+    if (size > 32 << 20) {
+      throw StateError('整库请求 $size 字节，超过 32 MiB 限制');
+    }
   }
 
   Future<SyncResult> _run(
@@ -382,6 +419,7 @@ class SyncService {
       if (!rebuild && cursor.generation == 0 && rows.isNotEmpty && !confirmed) {
         throw StateError('请先确认首次同步');
       }
+      if (rebuild) _validateRebaseline(rows);
       if (password != null) {
         final user = await account.snapshot();
         final identifier = user.profile?.identities.firstOrNull?.identifier;
@@ -401,6 +439,23 @@ class SyncService {
         });
       }
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
+      Future<void> downloadMissing(Set<String> hashes) async {
+        for (final hash in hashes) {
+          if (await assets.verify(database, hash)) continue;
+          final bytes = await request((c, t) => c.blobDownload(t, hash));
+          if (sha256.convert(bytes).toString() != hash) {
+            throw const FormatException('附件校验失败');
+          }
+          await database.transaction((txn) async {
+            check();
+            await assets.putBytes(txn, hash, bytes);
+            check();
+          });
+          await cache.write(hash, bytes);
+          downloaded++;
+        }
+      }
+
       final hashes = await AssetStore.currentHashes(database);
       if (hashes.isNotEmpty) {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
@@ -414,6 +469,12 @@ class SyncService {
         }
       }
       if (rebuild) {
+        final latest = await request(
+          (c, t) => c.syncState(t, deviceId: device),
+        );
+        if (latest.generation != generation || latest.head != state.head) {
+          throw StateError('确认后云端数据已变化，请重新核对');
+        }
         final result = await request(
           (c, t) => c.rebaseline(t, rows: rows, deviceId: device),
         );
@@ -459,6 +520,17 @@ class SyncService {
               deviceId: device,
             ),
           );
+          if (page.resetRequired || page.generation != generation) {
+            check();
+            await account.setAutoSync(false);
+            throw const SyncGenerationChanged();
+          }
+          // 本页附件全部校验落盘后才能推进游标。
+          await downloadMissing({
+            for (final row in page.rows)
+              if (!row.isDeleted && row.payload != null)
+                ...AssetStore.hashesInPayload(row.tableName, row.payload!),
+          });
           after = await repo.applyPage(
             page,
             after: after,
@@ -469,20 +541,7 @@ class SyncService {
           _head = page.head;
           if (!page.hasMore) break;
         }
-        for (final hash in await AssetStore.currentHashes(database)) {
-          if (await assets.verify(database, hash)) continue;
-          final bytes = await request((c, t) => c.blobDownload(t, hash));
-          if (sha256.convert(bytes).toString() != hash) {
-            throw const FormatException('附件校验失败');
-          }
-          await database.transaction((txn) async {
-            check();
-            await assets.putBytes(txn, hash, bytes);
-            check();
-          });
-          await cache.write(hash, bytes);
-          downloaded++;
-        }
+        await downloadMissing(await AssetStore.currentHashes(database));
       }
       check();
       _last = clock();
@@ -493,6 +552,15 @@ class SyncService {
         uploadedAssets: uploaded,
         downloadedAssets: downloaded,
       );
+    } on ServerProblem catch (e) {
+      if (e.isConflict && e.extra['reason'] == 'generation_mismatch') {
+        check();
+        await account.setAutoSync(false);
+        _error = const SyncGenerationChanged().toString();
+        throw const SyncGenerationChanged();
+      }
+      _error = e.toString();
+      rethrow;
     } catch (e) {
       _error = e.toString();
       rethrow;

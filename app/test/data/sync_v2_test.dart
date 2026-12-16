@@ -40,7 +40,16 @@ void main() {
         deletedAt: deleted ? time : null,
         payload: deleted
             ? null
-            : {'id': id, 'title': 'remote', 'created_at': time},
+            : <String, Object?>{
+                'id': id,
+                'title': 'remote',
+                'created_at': time,
+                'updated_at': time,
+                'description': '',
+                'status': 'active',
+                'target_date': null,
+                'deleted_at': null,
+              },
       );
   Future<int> apply(int after, List<SyncRowData> rows) => repo.applyPage(
     ServerSyncPullResult(
@@ -66,6 +75,21 @@ void main() {
     expect((await repo.rowPayload(table, 'a'))!['deleted_at'], isNull);
     expect(await repo.pendingCount(), 0);
   });
+  test('未知列、缺列与错误类型均回滚整页和游标', () async {
+    for (final mutate in <void Function(Map<String, Object?>)>[
+      (data) => data['unknown'] = 'x',
+      (data) => data.remove('description'),
+      (data) => data['title'] = 123,
+      (data) => data['unknown'] = data.remove('target_date'),
+    ]) {
+      final invalid = row(2, id: 'b');
+      mutate(invalid.payload!);
+      await expectLater(apply(0, [row(1), invalid]), throwsFormatException);
+      expect(await repo.rowPayload(table, 'a'), isNull);
+      expect((await repo.cursor()).lastSeq, 0);
+    }
+  });
+
   test('页内序号重复时撤销整页及游标', () async {
     await expectLater(
       apply(0, [row(1), row(1, id: 'b')]),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -65,6 +66,77 @@ void main() {
   tearDown(() async {
     recording.close();
     if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  test('附件校验失败时保留游标和旧库，重试成功后才提交材料', () async {
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'assets@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final id = user.session!.userId;
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    final assets = AssetStore(filesDir: dir.path);
+    final sync = SyncService(
+      account: account,
+      database: db,
+      assets: assets,
+      cache: AttachmentCache(filesDir: () => dir.path),
+      clock: systemClock,
+      recordFailure: (_, _, {required kind}) {},
+    );
+    addTearDown(sync.close);
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final hash = AssetStore.hashBytes(bytes);
+    const stamp = '2026-12-15T00:00:00.000Z';
+    server.v2Heads[id] = 1;
+    server.v2Rows[id] = {
+      'material|doc': {
+        'table_name': 'material',
+        'row_id': 'doc',
+        'updated_at': stamp,
+        'server_seq': 1,
+        'payload': {
+          'id': 'doc',
+          'goal_id': null,
+          'title': '教材',
+          'source_kind': 'pdf',
+          'source_file_name': 'test.pdf',
+          'source_file_hash': hash,
+          'last_read_page': 1,
+          'total_pages': 1,
+          'outline_json': null,
+          'parse_status': 'ready',
+          'created_at': stamp,
+          'updated_at': stamp,
+          'deleted_at': null,
+        },
+      },
+    };
+    server.blobs[id] = {
+      hash: Uint8List.fromList([9]),
+    };
+    await expectLater(sync.syncNow(), throwsFormatException);
+    expect((await sync.repo.cursor()).lastSeq, 0);
+    expect(await sync.repo.rowPayload('material', 'doc'), isNull);
+    server.blobs[id]![hash] = bytes;
+    await sync.syncNow();
+    expect((await sync.repo.cursor()).lastSeq, 1);
+    expect(await assets.verify(db, hash), isTrue);
+    expect(
+      (await sync.repo.rowPayload('material', 'doc'))!['source_file_hash'],
+      hash,
+    );
   });
 
   test(

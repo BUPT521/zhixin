@@ -31,6 +31,7 @@ class WriteTransaction {
   Future<void> enqueueOutbox(String tableName, String rowId) async {
     if (!syncedTableNames.contains(tableName)) return;
     _changedTables.add(tableName);
+    _changedTables.add('sync_outbox');
     final nowIso = formatDateTime(_clock());
     await executor.execute(
       'INSERT INTO sync_outbox (table_name, row_id, queued_at) VALUES (?, ?, ?) '

@@ -227,6 +227,7 @@ class SyncRepository {
         page.resetRequired) {
       throw StateError('同步世代或游标已变化');
     }
+    final schemas = <String, List<Map<String, Object?>>>{};
     var seq = after;
     for (final row in page.rows) {
       if (row.serverSeq <= seq ||
@@ -241,6 +242,12 @@ class SyncRepository {
         [row.tableName, row.rowId],
       );
       if (pending.isNotEmpty) throw StateError('同步期间本机记录已变化，请重试');
+      if (!row.isDeleted) {
+        final columns = schemas[row.tableName] ??= await txn.executor.rawQuery(
+          'PRAGMA table_info(${quoteSqlName(row.tableName)})',
+        );
+        _validatePayload(row, columns);
+      }
       await _apply(txn, row);
       seq = row.serverSeq;
     }
@@ -251,6 +258,33 @@ class SyncRepository {
     checkIdentity();
     return seq;
   });
+
+  // 同步传输完整业务行，避免 SQLite 默认值或隐式类型转换掩盖版本差异。
+  void _validatePayload(SyncRowData row, List<Map<String, Object?>> columns) {
+    final data = row.payload;
+    if (data == null || data.length != columns.length) {
+      throw const FormatException('同步行列数不符，请核对两端版本');
+    }
+    for (final column in columns) {
+      final name = column['name'] as String;
+      final value = data[name];
+      final valid = value == null
+          ? column['notnull'] == 0
+          : switch (column['type']) {
+              'TEXT' => value is String,
+              'INTEGER' => value is int,
+              'REAL' => value is num && value.isFinite,
+              _ => false,
+            };
+      if (!data.containsKey(name) || !valid) {
+        throw FormatException('同步字段与本机版本不符：${row.tableName}.$name');
+      }
+    }
+    if (DateTime.tryParse(data['created_at'] as String) == null ||
+        DateTime.tryParse(data['updated_at'] as String) == null) {
+      throw const FormatException('同步行时间无效');
+    }
+  }
 
   Future<void> _apply(WriteTransaction txn, SyncRowData row) async {
     final table = quoteSqlName(row.tableName);
