@@ -257,4 +257,48 @@ void main() {
       throwsA(isA<StateError>()),
     );
   });
+
+  test('关闭等待在途附件清理结束，不提前关库', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_cleanup_close_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    await disableTelemetryForTests(dir.path);
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final composition = AppComposition(
+      clock: systemClock,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+    );
+    await composition.initialize();
+
+    // 占住一次写入，让附件清理的共享访问排在它后面，模拟关库时清理仍在跑。
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final holding = composition.db.runWrite((txn, _) async {
+      entered.complete();
+      await release.future;
+    });
+    await entered.future;
+    final cleanup = composition.maintenance.maintainAttachments();
+
+    var closed = false;
+    final closing = composition.close().then((_) => closed = true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(closed, isFalse, reason: '在途附件清理结束前不得关库');
+
+    release.complete();
+    await holding;
+    await cleanup;
+    await closing;
+    expect(closed, isTrue);
+    expect(composition.gate.closed, isTrue);
+  });
 }
