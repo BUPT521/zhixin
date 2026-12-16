@@ -47,6 +47,8 @@ class _LiveViewState<T> extends State<LiveView<T>> {
   StreamSubscription<T>? _subscription;
   T? _data;
   bool _received = false;
+  bool _streamReceived = false;
+  bool _failed = false;
 
   /// 结果序号：两次结果之间又来了新的，前一次就不再回填。
   int _latest = 0;
@@ -72,7 +74,13 @@ class _LiveViewState<T> extends State<LiveView<T>> {
     _subscription = null;
     if (previous != null) unawaited(previous.cancel());
     final stream = widget.stream;
-    if (stream == null) return;
+    _failed = false;
+    _streamReceived = false;
+    if (stream == null) {
+      _data = widget.initial;
+      _received = _data != null;
+      return;
+    }
     _subscription = stream.listen(
       (data) async {
         if (!mounted || generation != _generation) return;
@@ -81,6 +89,8 @@ class _LiveViewState<T> extends State<LiveView<T>> {
         await context.afterTransition();
         if (!mounted || generation != _generation || request != _latest) return;
         setState(() {
+          _failed = false;
+          _streamReceived = true;
           _data = data;
           _received = true;
         });
@@ -88,6 +98,9 @@ class _LiveViewState<T> extends State<LiveView<T>> {
       },
       onError: (Object error, StackTrace stack) {
         if (!mounted || generation != _generation) return;
+        _latest++;
+        // 换流之后新数据没到就失败，也要给出可重试状态，不能继续显示上一份。
+        if (!_streamReceived) setState(() => _failed = true);
         widget.onError?.call(error, stack);
       },
     );
@@ -104,6 +117,24 @@ class _LiveViewState<T> extends State<LiveView<T>> {
 
   @override
   Widget build(BuildContext context) {
-    return widget.builder(context, _data, !_received);
+    if (_failed) {
+      return Center(
+        child: Semantics(
+          button: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (!_failed) return;
+              setState(_subscribe);
+            },
+            child: const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('读取失败，点此重试'),
+            ),
+          ),
+        ),
+      );
+    }
+    return widget.builder(context, _data, !_received && widget.stream != null);
   }
 }
