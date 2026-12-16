@@ -583,6 +583,15 @@ void main() {
       expect(_opacityOf(tester, find.text('同步中')), 1);
     });
 
+    testWidgets('文字不变的状态标签不挂切换动画', (tester) async {
+      await tester.pumpWidget(
+        _host(const StatusTag('空闲', tone: TagTone.muted, animated: false)),
+      );
+      expect(find.byType(AnimatedSwitcher), findsNothing);
+      expect(find.byType(AnimatedSize), findsNothing);
+      expect(find.text('空闲'), findsOneWidget);
+    });
+
     testWidgets('局部空态只写一句说明，不套卡片', (tester) async {
       await tester.pumpWidget(
         _host(

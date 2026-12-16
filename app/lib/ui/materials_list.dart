@@ -455,9 +455,9 @@ class MaterialListState extends State<MaterialList>
         ),
         subtitleWidget: TagRow(
           children: [
-            StatusTag(material.kindLabel),
+            StatusTag(material.kindLabel, animated: false),
             if (material.sourceFileName case final source?)
-              StatusTag(source, icon: FLucideIcons.bookmark),
+              StatusTag(source, icon: FLucideIcons.bookmark, animated: false),
             StatusTag('${material.pageCount} $unit'),
           ],
         ),

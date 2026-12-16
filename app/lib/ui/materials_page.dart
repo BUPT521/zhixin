@@ -530,10 +530,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         InlineNotice(message: _pagesNotice!, onRetry: _reload),
       TagRow(
         children: [
-          StatusTag(material.kindLabel),
+          StatusTag(material.kindLabel, animated: false),
           _GoalTag(material: material),
           if (material.sourceFileName != null)
-            StatusTag(material.sourceFileName!, tone: TagTone.muted),
+            StatusTag(
+              material.sourceFileName!,
+              tone: TagTone.muted,
+              animated: false,
+            ),
         ],
       ),
       if (_hasRange) ...[
@@ -898,10 +902,14 @@ class _GoalTagState extends State<_GoalTag> {
       builder: (context, goals, loading) {
         final goalId = widget.material.goalId;
         if (goalId == null) {
-          return const StatusTag(goalUnassigned, tone: TagTone.muted);
+          return const StatusTag(
+            goalUnassigned,
+            tone: TagTone.muted,
+            animated: false,
+          );
         }
         // 第一次结果还没到：读不到与已经删掉是两件事，先不判成删除。
-        if (loading) return const StatusTag('目标');
+        if (loading) return const StatusTag('目标', animated: false);
         return StatusTag(goalTagLabel(goals ?? const <LearningGoal>[], goalId));
       },
     );

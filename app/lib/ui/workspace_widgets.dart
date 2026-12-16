@@ -714,10 +714,14 @@ class StatusTag extends StatelessWidget {
     super.key,
     this.tone = TagTone.neutral,
     this.icon,
+    this.animated = true,
   });
   final String label;
   final TagTone tone;
   final IconData? icon;
+
+  /// 标签文字会不会变化；不会变化时直接画文字，不挂切换动画的层。
+  final bool animated;
 
   @override
   Widget build(BuildContext context) {
@@ -755,11 +759,18 @@ class StatusTag extends StatelessWidget {
             Flexible(
               // 标签在同步状态、进度与作答状态之间换说法，宽度与文字一起过渡；
               // 同一段文字反复重建时不播动画。
-              child: AnimatedLabel(
-                label,
-                maxLines: 1,
-                style: theme.text.labelMedium.copyWith(color: foreground),
-              ),
+              child: animated
+                  ? AnimatedLabel(
+                      label,
+                      maxLines: 1,
+                      style: theme.text.labelMedium.copyWith(color: foreground),
+                    )
+                  : Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.labelMedium.copyWith(color: foreground),
+                    ),
             ),
           ],
         ),
