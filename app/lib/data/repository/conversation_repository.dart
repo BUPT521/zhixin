@@ -389,10 +389,14 @@ class ConversationRepository {
     return rows.map(messageFromRow).toList(growable: false);
   }
 
-  Future<List<ChatMessage>> messagesForAttempt(String attemptId) async {
-    final rows = await _db.selectGenerated(
-      (db) => db.messagesForAttempt(attemptId).get(),
-    );
+  Future<List<ChatMessage>> messagesForAttempt(
+    String attemptId, {
+    WriteTransaction? transaction,
+  }) async {
+    final rows = await writeExecutor(
+      transaction,
+      _db,
+    ).selectGenerated((db) => db.messagesForAttempt(attemptId).get());
     return rows.map(messageFromRow).toList(growable: false);
   }
 

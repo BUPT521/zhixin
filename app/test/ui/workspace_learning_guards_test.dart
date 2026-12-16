@@ -44,6 +44,76 @@ class _ScriptedAi implements BuddyAi {
 void main() {
   registerWorkspaceTests();
 
+  testWidgets('独立题保存回答、引文和记忆回执，复习只读本次提示', (tester) async {
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+    await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final material = await scope!.testing.materials.create(title: '练习讲义');
+      await scope!.testing.materials.addPage(
+        materialId: material,
+        pageNo: 1,
+        content: '先计算分母',
+      );
+      final id = await learning.capture(
+        stem: '条件概率',
+        materialId: material,
+        pageNo: 1,
+      );
+      ai.replies = [
+        BuddyReply(
+          text: '原题讲解',
+          citations: [
+            CitationDraft(materialId: material, pageNo: 1, quote: '计算分母'),
+            CitationDraft(materialId: material, pageNo: 2, quote: '未提供'),
+          ],
+          memories: const [
+            MemoryDraft(
+              content: '我想复习条件概率',
+              source: MemorySource.user,
+              isPinned: true,
+            ),
+          ],
+          nextSteps: const [NextStepDraft(title: '不应保存')],
+        ),
+        const BuddyReply(text: '复习提示'),
+      ];
+      await learning.help(questionId: id, mode: BuddyMode.explain);
+      final first = await learning.loadQuestion(id);
+      final original = first.question.conversationId;
+      expect(original, isNotNull);
+      final message = first.recentMessages.single;
+      expect(message.conversationId, original);
+      expect(message.content, '原题讲解');
+      expect(message.payload!.citations.single.verified, isTrue);
+      expect(message.payload!.nextSteps, isEmpty);
+      final receipt = first.memoryItems.single.receiptId!;
+      expect(await scope!.testing.receipts.byId(receipt), isNotNull);
+      final memory = (await scope!.testing.memories.list()).single;
+      for (var i = 0; i < 2; i++) {
+        await learning.help(
+          questionId: id,
+          mode: BuddyMode.hint,
+          reviewMode: true,
+        );
+      }
+      final review = await learning.loadQuestion(id, reviewMode: true);
+      expect(review.question.conversationId, original);
+      expect(review.recentMessages.map((m) => m.content), ['复习提示', '复习提示']);
+      expect(
+        review.recentMessages.map((m) => m.conversationId).toSet().single,
+        isNot(original),
+      );
+      expect(review.memoryItems, isEmpty);
+      expect(ai.contexts.last.memories, isEmpty);
+      expect(await ai.contexts.last.memoryLookup!(memory.id), isNull);
+      expect(await ai.contexts.last.memorySearch!('条件概率', 5), isEmpty);
+      await scope!.data.undo.undoReceipt(receipt);
+      expect(await scope!.testing.memories.list(), isEmpty);
+      expect((await learning.loadQuestion(id)).memoryItems, isEmpty);
+    });
+  });
+
   testWidgets('截断、停止与中断的帮助不推进提示等级', (tester) async {
     final ai = _ScriptedAi()
       ..replies = const [
@@ -80,6 +150,7 @@ void main() {
     ai.replies = [
       BuddyReply(
         text: '这步符号写反了',
+        nextSteps: const [NextStepDraft(title: '重新移项')],
         gradeResult: GradeAttemptDraft(
           attemptId: attemptId,
           modelResult: AttemptModelResult.wrong,
@@ -99,6 +170,12 @@ void main() {
       );
       final graded = await scope!.chat.learning.loadQuestion(questionId);
       expect(graded.attempts.length, 1);
+      final payload = graded.recentMessages.single.payload!;
+      expect(payload.nextSteps.single.title, '重新移项');
+      expect(
+        await scope!.testing.receipts.byId(payload.operations.single.receiptId),
+        isNotNull,
+      );
       // 用户选择“暂不判断”提交，模型判分应保留并参与掌握度推进。
       await scope!.chat.learning.submit(
         attemptId: graded.openAttempt!.id,

@@ -8,6 +8,7 @@ import 'memory_draft.dart';
 class ChatMessagePayload {
   const ChatMessagePayload({
     this.helpKind,
+    this.reviewHelp = false,
     this.hintLevel,
     this.fromModel,
     this.stopped = false,
@@ -29,6 +30,7 @@ class ChatMessagePayload {
   });
 
   final String? helpKind;
+  final bool reviewHelp;
   final int? hintLevel;
   final bool? fromModel;
   final bool stopped;
@@ -49,6 +51,7 @@ class ChatMessagePayload {
   final List<ChatUsedPage> usedPages;
 
   bool get isEmpty =>
+      !reviewHelp &&
       helpKind == null &&
       hintLevel == null &&
       fromModel == null &&
@@ -190,6 +193,7 @@ class ChatMessagePayload {
     Set<String>? dismissedStepIds,
   }) => ChatMessagePayload(
     helpKind: helpKind,
+    reviewHelp: reviewHelp,
     hintLevel: hintLevel,
     fromModel: fromModel,
     stopped: stopped,
@@ -212,6 +216,7 @@ class ChatMessagePayload {
 
   Map<String, Object?> toJson() => {
     if (helpKind != null) 'help_kind': helpKind,
+    if (reviewHelp) 'review_help': true,
     if (hintLevel != null) 'hint_level': hintLevel,
     if (fromModel != null) 'model': fromModel,
     if (stopped) 'stopped': true,
@@ -261,6 +266,7 @@ class ChatMessagePayload {
     final rawSteps = map['next_steps'];
     final rawQuestions = map['question_proposals'];
     return ChatMessagePayload(
+      reviewHelp: map['review_help'] == true,
       helpKind: map['help_kind'] is String ? map['help_kind'] as String : null,
       hintLevel: (map['hint_level'] as num?)?.toInt(),
       fromModel: map['model'] is bool ? map['model'] as bool : null,

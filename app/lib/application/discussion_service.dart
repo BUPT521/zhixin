@@ -17,7 +17,6 @@ import '../data/repository/task_repository.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
-import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
@@ -28,6 +27,7 @@ import '../domain/rules/notices.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
+import 'answer_storage.dart';
 import 'buddy_actions.dart';
 import 'buddy_answer.dart';
 import 'context_request.dart';
@@ -554,25 +554,13 @@ class DiscussionService {
         (draft) => draft.contentId,
       ).toList(growable: false);
       proposals = run.answer!.questionProposals;
-      citations = await _verifyCitations(
-        run.answer!.citations,
-        sources: _citationSources(facts, run.answer!.providedSources),
-      );
+      citations = await verifiedAnswerCitations(materials, facts, run.answer!);
     }
 
     final cards = memoryCards(
       run.usable ? run.answer!.memories : const <MemoryDraft>[],
     );
     skipped.addAll(cards.skipped);
-    final memoryItems = <MemoryDraft>[];
-    final userMemoryDrafts = <({String itemId, MemoryDraft draft})>[];
-    for (final card in cards.cards) {
-      memoryItems.add(card);
-      if (card.source == MemorySource.user && !card.tooLong) {
-        userMemoryDrafts.add((itemId: card.id, draft: card));
-      }
-    }
-
     var assistantMessage = await transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       return conversations.append(
@@ -589,19 +577,8 @@ class DiscussionService {
           failureName: outcome.modelFailed ? outcome.failure?.name : null,
           quotaReason: outcome.modelFailed ? outcome.quotaReason?.name : null,
           notices: outcome.notices,
-          memoryItems: memoryItems,
-          nextSteps: [
-            for (final (index, step) in nextSteps.indexed)
-              ChatNextStep(
-                id: 's${index + 1}',
-                title: step.title,
-                note: step.note,
-                estimatedMinutes: step.estimatedMinutes,
-                questionId: step.questionId,
-                materialId: step.materialId,
-                pageNo: step.pageNo,
-              ),
-          ],
+          memoryItems: cards.cards,
+          nextSteps: answerSteps(nextSteps),
           citations: citations,
           questionProposals: [
             for (final (index, q) in proposals.indexed)
@@ -621,66 +598,22 @@ class DiscussionService {
       );
     });
 
-    if (userMemoryDrafts.isNotEmpty) {
-      try {
-        final refreshed = await transactions.run((txn) async {
-          ensureAnswerEpoch(runtime, requestEpoch);
-          final applied = await applyMemoryDrafts(
-            transactions: transactions,
-            memories: memories,
-            receipts: receipts,
-            drafts: [for (final entry in userMemoryDrafts) entry.draft],
-            sourceKind: MemorySourceKind.user,
-            sourceId: assistantMessage.id,
-            goalId: resolved.goalId,
-            materialId: resolved.materialId,
-            conversationId: conversationId,
-            transaction: txn,
-            clock: runtime.policy.clock,
-          );
-          skipped.addAll(applied.skipped);
-          final byDraft = Map<MemoryDraft, AppliedChange>.identity();
-          for (final change in applied.changes) {
-            final draft = change.draft;
-            if (draft != null) byDraft[draft] = change;
-          }
-          for (final entry in userMemoryDrafts) {
-            final change = byDraft[entry.draft];
-            if (change == null) {
-              await _setMemoryCardStatus(
-                assistantMessage.id,
-                entry.itemId,
-                status: MemoryCardStatus.dismissed,
-                transaction: txn,
-              );
-              continue;
-            }
-            await _setMemoryCardStatus(
-              assistantMessage.id,
-              entry.itemId,
-              status: MemoryCardStatus.accepted,
-              receiptId: change.receiptId,
-              transaction: txn,
-            );
-          }
-          return conversations.messageById(
-            assistantMessage.id,
-            transaction: txn,
-          );
-        });
-        if (refreshed != null) assistantMessage = refreshed;
-      } catch (_) {
-        outcome = outcome.copyWith(
-          notices: [...outcome.notices, Notice.memorySaveFailed],
-        );
-        final persisted = await conversations.updatePayload(
-          assistantMessage.id,
-          (payload) => payload.withNotice(Notice.memorySaveFailed),
-        );
-        if (persisted != null) assistantMessage = persisted;
-      }
-    }
-
+    final saved = await saveUserMemories(
+      assistantMessage: assistantMessage,
+      outcome: outcome,
+      cards: cards.cards,
+      transactions: transactions,
+      memories: memories,
+      receipts: receipts,
+      conversations: conversations,
+      runtime: runtime,
+      requestEpoch: requestEpoch,
+      goalId: resolved.goalId,
+      materialId: resolved.materialId,
+      skipped: skipped,
+    );
+    assistantMessage = saved.message;
+    outcome = saved.outcome;
     return ChatResult(
       userMessage: userMessage,
       assistantMessage: assistantMessage,
@@ -1138,53 +1071,6 @@ class DiscussionService {
   static List<Citation> citationsOf(ChatMessage message) =>
       message.payload?.citations ?? const [];
 
-  static Map<(String, int), CitationSource> _citationSources(
-    BuddyContext facts,
-    List<CitationSource> provided,
-  ) {
-    final sources = <(String, int), CitationSource>{};
-    void add(
-      String materialId,
-      int pageNo,
-      String content, {
-      String? title,
-      String? version,
-    }) {
-      sources.putIfAbsent(
-        (materialId, pageNo),
-        () => CitationSource(
-          materialId: materialId,
-          pageNo: pageNo,
-          content: content,
-          materialTitle: title,
-          sourceVersion: version,
-        ),
-      );
-    }
-
-    if (facts.materialPage case final page?) {
-      add(
-        page.materialId,
-        page.pageNo,
-        page.content,
-        title: facts.material?.title,
-      );
-    }
-    for (final hit in facts.materialHits) {
-      add(hit.materialId, hit.pageNo, hit.content, title: hit.materialTitle);
-    }
-    for (final source in provided) {
-      add(
-        source.materialId,
-        source.pageNo,
-        source.content,
-        title: source.materialTitle,
-        version: source.sourceVersion,
-      );
-    }
-    return sources;
-  }
-
   Future<List<(String, int)>> _usedPagesOfLatestAnswer(
     String conversationId,
   ) async {
@@ -1197,44 +1083,8 @@ class DiscussionService {
     );
   }
 
-  Future<List<Citation>> _verifyCitations(
-    List<CitationDraft> drafts, {
-    required Map<(String, int), CitationSource> sources,
-  }) async {
-    final pages = <(String, int), MaterialPage?>{};
-    final result = <Citation>[];
-    for (final draft in uniqueById(drafts, (draft) => draft.contentId)) {
-      final key = (draft.materialId, draft.pageNo);
-      final source = sources[key];
-      if (source == null) continue;
-      if (!pages.containsKey(key)) {
-        pages[key] = await materials.page(draft.materialId, draft.pageNo);
-      }
-      final page = pages[key];
-      if (page == null ||
-          _normalize(page.content) != _normalize(source.content)) {
-        continue;
-      }
-      final verified = _normalize(page.content)
-          .contains(_normalize(draft.quote));
-      result.add(
-        Citation(
-          materialId: draft.materialId,
-          pageNo: draft.pageNo,
-          quote: draft.quote,
-          verified: verified,
-          materialTitle: source.materialTitle,
-        ),
-      );
-    }
-    return result;
-  }
-
   static List<String> _cleanPaths(List<String> paths) => {
     for (final path in paths)
       if (path.trim().isNotEmpty) path.trim(),
   }.toList(growable: false);
-
-  static String _normalize(String text) =>
-      text.replaceAll(RegExp(r'\s+'), '').trim();
 }

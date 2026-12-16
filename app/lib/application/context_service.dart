@@ -98,12 +98,14 @@ class ContextService {
     }
 
     final recallService = MemoryRecallService(memories);
-    final recalled = await recallService.recall(
-      now: now,
-      goalId: goalId,
-      materialId: materialId,
-      query: query,
-    );
+    final recalled = spoilerShielded
+        ? const MemoryRecallResult.empty()
+        : await recallService.recall(
+            now: now,
+            goalId: goalId,
+            materialId: materialId,
+            query: query,
+          );
     for (final memory in recalled.all) {
       _recordMemoryRecall(memory.id);
     }
@@ -275,14 +277,17 @@ class ContextService {
                   if (!_isSpoilerHit(hit, question, conversationId)) hit,
               ];
             },
-      memorySearch: (query, limit) => recallService.search(
-        now: now,
-        goalId: goalId,
-        materialId: materialId,
-        query: query,
-        limit: limit,
-      ),
+      memorySearch: spoilerShielded
+          ? (query, limit) async => const []
+          : (query, limit) => recallService.search(
+              now: now,
+              goalId: goalId,
+              materialId: materialId,
+              query: query,
+              limit: limit,
+            ),
       memoryLookup: (id) async {
+        if (spoilerShielded) return null;
         final memory = await memories.byId(id);
         if (memory == null || !memory.isValidAt(now)) return null;
         if (!memory.appliesTo(goalId: goalId, materialId: materialId)) {

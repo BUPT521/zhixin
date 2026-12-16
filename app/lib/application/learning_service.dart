@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../ai/ai_chat_service.dart';
+import '../ai/buddy_capabilities.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
 import '../data/asset_store.dart';
@@ -19,10 +20,12 @@ import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/content_identity.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
+import 'answer_storage.dart';
 import 'buddy_actions.dart';
 import 'context_request.dart';
 import 'context_service.dart';
@@ -194,15 +197,27 @@ class LearningService {
     final hasSubmitted = recordAttempts.any((attempt) => attempt.submitted);
     final open = recordAttempts.where((attempt) => attempt.isOpen).firstOrNull;
     final hideSpoilers =
-        reviewMode && !revealHistory && (open == null || !open.submitted);
+        (reviewMode || open?.redoOfAttemptId != null) &&
+        !revealHistory &&
+        (open == null || !open.submitted);
 
     if (hideSpoilers) {
+      final hints = open == null
+          ? const <ChatMessage>[]
+          : (await conversations.messagesForAttempt(open.id))
+                .where(
+                  (m) =>
+                      m.questionId == questionId &&
+                      m.payload?.reviewHelp == true &&
+                      m.helpKind == MessageHelpKind.hint,
+                )
+                .toList();
       return QuestionView(
         question: loaded.copyWith(referenceSolution: ''),
         attempts: const [],
         openAttempt: open,
-        recentMessages: const [],
-        memoryItems: const [],
+        recentMessages: hints,
+        memoryItems: await _memoryItemsFromMessages(hints),
         hideSpoilers: true,
         hasSubmittedAttempt: hasSubmitted,
       );
@@ -450,8 +465,9 @@ class LearningService {
               .clamp(1, maxHintLevelLimit)
         : null;
 
+    final reviewing = reviewMode || storedAttempt.redoOfAttemptId != null;
     final reusedPages = await _usedPagesOfLatestHelp(
-      loaded.conversationId,
+      reviewing,
       storedAttempt.id,
     );
     final facts = await context.load(
@@ -460,7 +476,7 @@ class LearningService {
         attempt: activeAttempt,
         mode: mode,
         hintLevel: nextLevel,
-        reviewMode: reviewMode,
+        reviewMode: reviewing,
         revealHistoryInReview: revealHistoryInReview,
         goalId: loaded.goalId,
         materialId: loaded.materialId,
@@ -513,23 +529,71 @@ class LearningService {
     final effectiveDelivery = outcome.usable && deliveredText.isNotEmpty;
 
     if (delivered || outcome.modelFailed) {
-      await transactions.run((txn) async {
+      final capabilities = BuddyCapabilities.of(mode);
+      final citations = effectiveDelivery && capabilities.citations
+          ? await verifiedAnswerCitations(context.materials, facts, run.answer!)
+          : null;
+      final steps = effectiveDelivery && capabilities.nextSteps
+          ? answerSteps(
+              uniqueById(
+                run.answer!.nextSteps,
+                (step) => step.contentId,
+              ).toList(),
+            )
+          : const <ChatNextStep>[];
+      final message = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
+        final current = await questions.byId(questionId, transaction: txn);
+        final target = await attempts.byId(storedAttempt.id, transaction: txn);
+        if (current == null ||
+            target == null ||
+            target.questionId != questionId) {
+          throw const UserFailure('题目或作答已删除，无法保存回答');
+        }
+        var convId = reviewing
+            ? (await conversations.messagesForAttempt(
+                    target.id,
+                    transaction: txn,
+                  ))
+                  .where(
+                    (m) =>
+                        m.payload?.reviewHelp == true &&
+                        m.questionId == questionId,
+                  )
+                  .lastOrNull
+                  ?.conversationId
+            : current.conversationId;
+        if (convId == null ||
+            await conversations.byId(convId, transaction: txn) == null) {
+          convId = await conversations.create(
+            title: current.displayStem,
+            goalId: current.goalId,
+            materialId: current.materialId,
+            transaction: txn,
+          );
+          if (!reviewing) {
+            await txn.updateValues('question', questionId, {
+              'conversation_id': convId,
+            });
+          }
+        }
+        String? gradeReceipt;
+
         if (mode == BuddyMode.hint && nextLevel != null && effectiveDelivery) {
           final updatedHint = advanceDeliveredHintLevel(
-            currentMaxHintLevel: storedAttempt.maxHintLevel,
+            currentMaxHintLevel: target.maxHintLevel,
             deliveredLevel: nextLevel,
             deliveredContent: deliveredText,
           );
-          if (updatedHint > storedAttempt.maxHintLevel) {
+          if (updatedHint > target.maxHintLevel) {
             deliveredHintLevel = updatedHint;
             await attempts.raiseHintLevel(
-              storedAttempt.id,
+              target.id,
               updatedHint,
               transaction: txn,
             );
           }
-          if (updatedHint > loaded.hintLevel) {
+          if (updatedHint > current.hintLevel) {
             await questions.raiseHintLevel(
               questionId,
               updatedHint,
@@ -539,7 +603,7 @@ class LearningService {
         }
         if (mode == BuddyMode.grade && gradeResult != null) {
           await attempts.setModelAssessment(
-            storedAttempt.id,
+            target.id,
             result: gradeResult.modelResult,
             modelBasis: gradeResult.modelBasis,
             feedback: gradeResult.feedback,
@@ -552,58 +616,75 @@ class LearningService {
             },
             transaction: txn,
           );
-          await receipts.create(
+          gradeReceipt = await receipts.create(
             actionKind: 'grade_attempt',
             summary: '写入模型批改意见',
             undoPayloadJson: jsonEncode({
               'op': 'restore_values',
               'table': 'attempt',
-              'row_id': storedAttempt.id,
+              'row_id': target.id,
               'values': {
-                'model_result': storedAttempt.modelResult?.value,
-                'model_basis': storedAttempt.modelBasis,
-                'feedback': storedAttempt.feedback,
-                'is_correct': storedAttempt.isCorrect,
+                'model_result': target.modelResult?.value,
+                'model_basis': target.modelBasis,
+                'feedback': target.feedback,
+                'is_correct': target.isCorrect,
               },
             }),
-            conversationId: loaded.conversationId,
+            conversationId: convId,
             transaction: txn,
           );
         }
-        final convId = loaded.conversationId;
-        if (convId != null) {
-          await conversations.append(
-            convId,
-            role: MessageRole.assistant,
-            questionId: questionId,
-            attemptId: storedAttempt.id,
-            helpKind: switch (mode) {
-              BuddyMode.hint => MessageHelpKind.hint,
-              BuddyMode.explain => MessageHelpKind.explain,
-              BuddyMode.check => MessageHelpKind.check,
-              BuddyMode.grade => MessageHelpKind.grade,
-              BuddyMode.chat => null,
-            },
-            content: outcome.text,
-            payload: ChatMessagePayload(
-              helpKind: mode.value,
-              hintLevel: deliveredHintLevel,
-              fromModel: outcome.fromModel,
-              stopped: outcome.stopped,
-              interrupted: outcome.interrupted,
-              modelFailed: outcome.modelFailed,
-              failureName: outcome.modelFailed ? outcome.failure?.name : null,
-              quotaReason: outcome.modelFailed
-                  ? outcome.quotaReason?.name
-                  : null,
-              notices: outcome.notices,
-              memoryItems: cards.cards,
-              usedPages: run.usedPages,
-            ),
-            transaction: txn,
-          );
-        }
+        return conversations.append(
+          convId,
+          role: MessageRole.assistant,
+          questionId: questionId,
+          attemptId: storedAttempt.id,
+          helpKind: switch (mode) {
+            BuddyMode.hint => MessageHelpKind.hint,
+            BuddyMode.explain => MessageHelpKind.explain,
+            BuddyMode.check => MessageHelpKind.check,
+            BuddyMode.grade => MessageHelpKind.grade,
+            BuddyMode.chat => null,
+          },
+          content: outcome.text,
+          payload: ChatMessagePayload(
+            helpKind: mode.value,
+            reviewHelp: reviewing,
+            hintLevel: deliveredHintLevel,
+            fromModel: outcome.fromModel,
+            stopped: outcome.stopped,
+            interrupted: outcome.interrupted,
+            modelFailed: outcome.modelFailed,
+            failureName: outcome.modelFailed ? outcome.failure?.name : null,
+            quotaReason: outcome.modelFailed ? outcome.quotaReason?.name : null,
+            notices: outcome.notices,
+            memoryItems: cards.cards,
+            citations: citations ?? const [],
+            nextSteps: steps,
+            operations: [
+              if (gradeReceipt != null)
+                ChatOperationReceipt(receiptId: gradeReceipt, text: '写入模型批改意见'),
+            ],
+            usedPages: run.usedPages,
+          ),
+          transaction: txn,
+        );
       });
+      final saved = await saveUserMemories(
+        assistantMessage: message,
+        outcome: outcome,
+        cards: cards.cards,
+        transactions: transactions,
+        memories: memories,
+        receipts: receipts,
+        conversations: conversations,
+        runtime: runtime,
+        requestEpoch: requestEpoch,
+        goalId: loaded.goalId,
+        materialId: loaded.materialId,
+        skipped: skipped,
+      );
+      outcome = saved.outcome;
     }
 
     final refreshed = await attempts.byId(storedAttempt.id);
@@ -617,14 +698,13 @@ class LearningService {
   }
 
   Future<List<(String, int)>> _usedPagesOfLatestHelp(
-    String? conversationId,
+    bool reviewMode,
     String attemptId,
   ) async {
-    if (conversationId == null) return const [];
-    final recent = await conversations.recent(conversationId, limit: 10);
+    final recent = await conversations.messagesForAttempt(attemptId);
     for (final message in recent.reversed) {
       if (message.role == MessageRole.assistant &&
-          message.attemptId == attemptId &&
+          (message.payload?.reviewHelp ?? false) == reviewMode &&
           message.helpKind != null) {
         return reusedPageKeysOf(
           message.payload?.usedPages ?? const <ChatUsedPage>[],

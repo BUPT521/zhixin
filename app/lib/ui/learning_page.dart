@@ -461,8 +461,11 @@ class _LearningPageState extends State<LearningPage>
 
   /// 帮助里的记忆建议要用户点“记下”才写入，与讨论的确认卡片一致。
   Future<void> _acceptMemory(MemoryItemView item) async {
-    final convId = _view?.question.conversationId;
     final messageId = item.messageId;
+    final convId = _recentMessages
+        .where((m) => m.id == messageId)
+        .firstOrNull
+        ?.conversationId;
     if (convId == null || messageId == null || messageId.isEmpty) return;
     await acceptMemoryCard(
       context: context,
@@ -477,8 +480,11 @@ class _LearningPageState extends State<LearningPage>
   }
 
   Future<void> _dismissMemory(MemoryItemView item) async {
-    final convId = _view?.question.conversationId;
     final messageId = item.messageId;
+    final convId = _recentMessages
+        .where((m) => m.id == messageId)
+        .firstOrNull
+        ?.conversationId;
     if (convId == null || messageId == null || messageId.isEmpty) return;
     await dismissMemoryCard(
       context: context,
@@ -759,7 +765,11 @@ class _LearningPageState extends State<LearningPage>
               showBack: true,
               onBack: view == null ? null : _leave,
               actions: [
-                if (view != null && view.question.conversationId != null)
+                if (view != null &&
+                    !view.hideSpoilers &&
+                    !_independentRedo &&
+                    !_autoRedoPending &&
+                    view.question.conversationId != null)
                   ZhixinHeaderButton(
                     label: '讨论',
                     onPressed: _busy ? null : _openDiscussion,
@@ -888,10 +898,10 @@ class _LearningPageState extends State<LearningPage>
           padding: EdgeInsets.only(top: theme.space.md),
           child: Text('独立重做：这次不显示以前的答案，提交后恢复显示。', style: theme.text.bodySmall),
         ),
-      if (!hidden && _recentMessages.isNotEmpty) ...[
+      if ((!hidden || view.hideSpoilers) && _recentMessages.isNotEmpty) ...[
         (_) => SectionHeading(
-          title: '关联讨论记录',
-          action: view.question.conversationId == null
+          title: hidden ? '本次提示' : '关联讨论记录',
+          action: hidden || view.question.conversationId == null
               ? null
               : SectionLink(
                   label: '打开完整讨论',
