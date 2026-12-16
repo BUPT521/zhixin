@@ -73,19 +73,34 @@ class LiveQueries {
     required Future<T> Function() read,
   }) {
     return Stream.multi((listener) {
-      var latest = 0;
       var closed = false;
+      var running = false;
+      var pending = false;
 
+      // 一次读取进行中再来的变更只记一次待刷新，等这次读完再补读一轮：
+      // 连续写入不会为每一批变更各发一次查询，回填的仍是最新一次结果。
       Future<void> refresh() async {
         if (muted || closed) return;
-        final request = ++latest;
+        if (running) {
+          pending = true;
+          return;
+        }
+        running = true;
         try {
-          final value = await run(read);
-          if (closed || request != latest) return;
-          listener.add(value);
-        } catch (error, stack) {
-          if (closed || request != latest) return;
-          listener.addError(error, stack);
+          do {
+            pending = false;
+            final T value;
+            try {
+              value = await run(read);
+            } catch (error, stack) {
+              if (!closed) listener.addError(error, stack);
+              return;
+            }
+            if (closed) return;
+            listener.add(value);
+          } while (pending && !muted && !closed);
+        } finally {
+          running = false;
         }
       }
 

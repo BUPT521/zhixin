@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/data/db/live_queries.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 
 import '../support/test_db.dart';
@@ -133,6 +136,64 @@ void main() {
     expect(first, [0, 1], reason: '退订之后的读取不再重跑');
     expect(second, [0, 1, 2]);
   });
+
+  test('重读进行中接连的变更只补读一次，不为每批变更各发一次查询', () async {
+    final changes = StreamController<TableChange>.broadcast();
+    addTearDown(changes.close);
+    final gates = <Completer<void>>[];
+    var reads = 0;
+    final values = <int>[];
+    final queries = LiveQueries(
+      changes: changes.stream,
+      run: <T>(Future<T> Function() read) => read(),
+    );
+    void publish() =>
+        changes.add(TableChange(const {'plan_item'}, Zone.current));
+    final subscription = queries
+        .watch<int>(
+          tables: const {'plan_item'},
+          read: () async {
+            final gate = Completer<void>();
+            gates.add(gate);
+            final current = ++reads;
+            await gate.future;
+            return current;
+          },
+        )
+        .listen(values.add);
+    addTearDown(subscription.cancel);
+
+    await _tick();
+    expect(reads, 1, reason: '订阅之后先读一次');
+    gates.single.complete();
+    await _tick();
+    expect(values, [1]);
+
+    publish();
+    await _tick();
+    expect(reads, 2, reason: '变更开始时这次读取还在进行');
+    // 读取还卡着的时候又来三批变更：只应记下一个待刷新。
+    publish();
+    await _tick();
+    publish();
+    await _tick();
+    publish();
+    await _tick();
+    expect(reads, 2, reason: '读不完期间不再发起新的查询');
+
+    gates[1].complete();
+    await _tick();
+    gates[2].complete();
+    await _tick();
+    expect(values, [1, 2, 3]);
+    expect(reads, 3, reason: '三次变更合并成一次补读');
+  });
+}
+
+/// 让通知、读取与回填各推进一轮：不依赖真实时间，只靠事件循环排队。
+Future<void> _tick() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
 }
 
 /// 等订阅的重读跑完：提交之后发出的表变更通知、跟随的读取与回填都排在应用
