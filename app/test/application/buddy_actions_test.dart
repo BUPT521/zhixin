@@ -246,6 +246,57 @@ void main() {
     expect(await selectRows(rig.db, 'memory'), isEmpty);
   });
 
+  test('记忆卡重载后能取消常驻并清除有效期，重复应用不新增回执，过时删除被拒绝', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final receipts = ActionReceiptRepository(rig.db);
+    final id = await _seedMemory(
+      rig,
+      id: 'old',
+      content: '原文',
+      isPinned: true,
+      validUntil: '2030-01-01T00:00:00.000Z',
+    );
+    Future<ApplyResult> apply(MemoryDraft draft) => applyMemoryDrafts(
+      transactions: rig.transactions,
+      memories: memories,
+      receipts: receipts,
+      drafts: [MemoryDraft.fromJson(draft.toJson())!],
+      sourceKind: MemorySourceKind.conversation,
+      sourceId: 'conv',
+    );
+    final update = MemoryDraft(
+      action: MemoryCardAction.update,
+      targetId: id,
+      previousContent: '原文',
+      content: '原文',
+      isPinned: false,
+    );
+    final changed = await apply(update);
+    final saved = (await memories.byId(id))!;
+    expect(saved.isPinned, isFalse);
+    expect(saved.validUntil, isNull);
+    expect((await apply(update)).changes, isEmpty);
+    final stale = await apply(
+      MemoryDraft(
+        action: MemoryCardAction.delete,
+        targetId: id,
+        previousContent: '较早版本',
+        content: '较早版本',
+      ),
+    );
+    expect(stale.changes, isEmpty);
+    expect(await selectRows(rig.db, 'action_receipt'), hasLength(1));
+    await UndoService(
+      receipts: receipts,
+      transactions: rig.transactions,
+    ).undoReceipt(changed.changes.single.receiptId);
+    final restored = (await memories.byId(id))!;
+    expect(restored.isPinned, isTrue);
+    expect(restored.validUntil, DateTime.utc(2030));
+  });
+
   test('修改是原地改写并可撤销，删除只改状态、撤销后恢复', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

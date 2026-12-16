@@ -186,7 +186,11 @@ Future<ApplyResult> applyMemoryDrafts({
           final target = targetId == null
               ? null
               : await memories.byId(targetId, transaction: txn);
-          if (target == null || !target.active || !touched.add(target.id)) {
+          if (target == null ||
+              !target.active ||
+              (draft.previousContent != null &&
+                  draft.previousContent!.trim() != target.content.trim()) ||
+              !touched.add(target.id)) {
             skipped.add(
               MemorySkip(
                 reason: MemorySkipReason.missingTarget,
@@ -196,9 +200,12 @@ Future<ApplyResult> applyMemoryDrafts({
             );
             continue;
           }
-          final nextGoalId = draft.goalId ?? target.goalId;
-          final nextMaterialId = draft.materialId ?? target.materialId;
-          final nextPinned = draft.isPinned || target.isPinned;
+          // 工具解析时已经补齐省略的字段，false 和 null 是用户要保存的最终值。
+          final nextPinned = draft.isPinned;
+          final nextGoalId = nextPinned ? null : draft.goalId ?? target.goalId;
+          final nextMaterialId = nextPinned
+              ? null
+              : draft.materialId ?? target.materialId;
           if (target.content == content &&
               target.goalId == nextGoalId &&
               target.materialId == nextMaterialId &&
@@ -219,7 +226,7 @@ Future<ApplyResult> applyMemoryDrafts({
             goalId: nextGoalId,
             materialId: nextMaterialId,
             isPinned: nextPinned,
-            validUntil: draft.validUntil ?? target.validUntil,
+            validUntil: draft.validUntil,
             transaction: txn,
           );
           final summary = '已修改记忆：$content';
@@ -257,7 +264,11 @@ Future<ApplyResult> applyMemoryDrafts({
           final target = targetId == null
               ? null
               : await memories.byId(targetId, transaction: txn);
-          if (target == null || !target.active || !touched.add(target.id)) {
+          if (target == null ||
+              !target.active ||
+              (draft.previousContent != null &&
+                  draft.previousContent!.trim() != target.content.trim()) ||
+              !touched.add(target.id)) {
             skipped.add(
               MemorySkip(
                 reason: MemorySkipReason.missingTarget,

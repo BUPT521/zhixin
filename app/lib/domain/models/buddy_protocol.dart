@@ -83,6 +83,19 @@ class BuddyContext {
   final List<PlanItem> openItems;
   final List<AttemptWithQuestion> recentAttempts;
   final List<Memory> memories;
+
+  /// 提示和工具共用同一份可见列表，未展示的记忆不能通过猜测编号修改。
+  Iterable<Memory> get promptMemories sync* {
+    var remaining = memoryPromptBudgetChars;
+    for (final memory in identity.uniqueById(memories, (memory) => memory.id)) {
+      final length = memory.content.trim().runes.length;
+      if (length == 0) continue;
+      if (length > remaining) break;
+      remaining -= length;
+      yield memory;
+    }
+  }
+
   final Question? question;
   final Attempt? attempt;
 

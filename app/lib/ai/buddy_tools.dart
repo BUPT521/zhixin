@@ -2,7 +2,6 @@ import '../domain/models/buddy_protocol.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
-import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
 import 'agent_read_budget.dart';
@@ -36,7 +35,7 @@ const int memoryReadBudgetChars = 4000;
 class BuddyTurnTools {
   BuddyTurnTools(BuddyContext context, {String userMessage = ''})
     : _context = context {
-    for (final memory in uniqueById(context.memories, (memory) => memory.id)) {
+    for (final memory in context.promptMemories) {
       _remember(memory);
     }
     final capabilities = BuddyCapabilities.of(context.mode);

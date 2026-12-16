@@ -412,7 +412,12 @@ void main() {
   });
 
   test('修改与删除只接受本轮看过的记忆编号', () async {
-    const memories = [Memory(id: 'memory-1', content: '原来的一条')];
+    final memories = [
+      const Memory(id: 'blank', content: '  '),
+      const Memory(id: 'memory-1', content: '原来的一条'),
+      const Memory(id: 'memory-1', content: '重复'),
+      Memory(id: 'hidden', content: '字' * memoryPromptBudgetChars),
+    ];
     final edited = await _runTools(
       text: '好。',
       mode: BuddyMode.chat,

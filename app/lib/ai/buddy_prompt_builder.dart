@@ -1,5 +1,4 @@
 import '../domain/models/buddy_protocol.dart';
-import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
@@ -293,17 +292,13 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
   }
 
   lines.add(text['system.memories']);
-  if (context.memories.isEmpty) {
+  final memories = context.promptMemories.toList();
+  if (memories.isEmpty) {
     lines.add(text['system.memory_none']);
   } else {
     var code = 0;
-    var remaining = memoryPromptBudgetChars;
-    for (final memory in uniqueById(context.memories, (memory) => memory.id)) {
+    for (final memory in memories) {
       final body = memory.content.trim();
-      if (body.isEmpty) continue;
-      final length = body.runes.length;
-      if (length > remaining) break;
-      remaining -= length;
       code += 1;
       final flags = [if (memory.isPinned) '常驻', memory.scopeLabel].join('·');
       lines.add(
