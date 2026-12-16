@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 )
 
@@ -23,7 +23,7 @@ func TestHandlerDoesNotBillSourceRejections(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -57,7 +57,7 @@ func TestHandlerBillsForwardedOutputWhenStreamBreaks(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -94,7 +94,7 @@ func TestHandlerDoesNotBillUnparseableSuccessBody(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -129,7 +129,7 @@ func TestHandlerBillsResponseEstimateWhenUsageMissing(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -246,7 +246,7 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 30000
 	cfg.MaxRequestBytes = 2 << 20
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m", SupportsImages: true},
@@ -348,7 +348,7 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := baseConfig()
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{
@@ -406,7 +406,7 @@ func TestHandlerRejectsUnpricedRoute(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		if err := c.PutModel(context.Background(), ModelRecord{UpdatedAt: time.Now(),
 			Name: "zhixin-chat", Kind: KindChat, Enabled: true,

@@ -4,7 +4,7 @@
 // 格式是 "v1:" 加 base64(nonce || ciphertext)，前缀留给以后换算法或换密钥。
 // 数据库与它的备份泄露时，没有这把密钥就读不出 key；密钥本身只在服务器的环境
 // 变量里，不进仓库、不进数据库。
-package secretbox
+package config
 
 import (
 	"crypto/aes"

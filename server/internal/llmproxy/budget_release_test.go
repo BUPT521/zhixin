@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
 
@@ -51,7 +51,7 @@ func TestHandlerHoldsResponseBudgetWhileWriting(t *testing.T) {
 	cfg.MaxRequestBytes = 1024
 	cfg.MaxResponseBytes = 4096
 	cfg.MaxInstanceBytes = 1 << 20
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})

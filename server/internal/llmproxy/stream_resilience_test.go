@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
 func TestCopyStreamCancelsDuringPacingWait(t *testing.T) {
@@ -113,7 +113,7 @@ func TestStreamWriteTimeoutReleasesConcurrencyAndDoesNotCoolRoute(t *testing.T) 
 	cfg := baseConfig()
 	cfg.ConcurrentPerUser = 1
 	cfg.StreamWriteTimeout = 40 * time.Millisecond
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
@@ -188,7 +188,7 @@ func TestStreamDecoupledReadResetsIdleDuringPacingWait(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.StreamIdleTimeout = 110 * time.Millisecond
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
@@ -267,7 +267,7 @@ func TestStreamHeartbeatSendsKeepaliveBetweenEvents(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.StreamHeartbeatInterval = 30 * time.Millisecond
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},

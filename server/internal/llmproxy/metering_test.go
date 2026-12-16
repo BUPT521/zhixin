@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
 // settleFailingQuota 让结算固定失败，用来核对 settle 不把错误就地吞掉。
@@ -27,7 +27,7 @@ func (q settleFailingQuota) Settle(context.Context, string, string, Kind, string
 // 日志，预留的补退与待补偿记录由额度实现负责（ADR-0086）。
 func TestSettleReturnsTheQuotaError(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := NewRouter(OpenTestStore(t), secretbox.Random(), log)
+	router := NewRouter(OpenTestStore(t), config.Random(), log)
 	if err := router.Reload(context.Background()); err != nil {
 		t.Fatalf("reload: %v", err)
 	}

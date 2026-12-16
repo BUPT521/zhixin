@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 )
 
@@ -85,7 +85,7 @@ func TestStreamAttemptSwitchesBeforeFirstOutput(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.FirstOutputTimeout = 100 * time.Millisecond
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "slow", slow.URL, "k1")
 		putProvider(t, c, box, "fast", fast.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -146,7 +146,7 @@ func TestRoundBudgetExpiryReturnsGatewayTimeout(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.FirstOutputTimeout = 2 * time.Second
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "slow", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "slow", UpstreamModel: "a"}}})
 	})
@@ -179,7 +179,7 @@ func TestNonStreamHonoursRoundBudget(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.StreamTotalTimeout = 30 * time.Second
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "a"}}})
 	})

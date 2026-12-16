@@ -23,7 +23,6 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/payment"
 	"github.com/BUPT521/zhixin/server/internal/release"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
 )
 
 // Config is the complete runtime configuration of zhixin-api.
@@ -553,7 +552,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	if raw := get("ZHIXIN_SECRET_KEY", ""); raw != "" {
-		key, err := secretbox.ParseKey(raw)
+		key, err := ParseKey(raw)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("ZHIXIN_SECRET_KEY: %w", err))
 		}

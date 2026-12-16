@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
 // sessionHeaders 是带讨论标识的对话请求头；会话标识与轮次预算一起送。
@@ -25,7 +25,7 @@ func sessionHeaders(session string) map[string]string {
 // TestSessionOrderIsStable 核对同一会话在同一组候选上每次得到同一个顺序，不同
 // 会话按各自的顺序分开，不会因为每次请求重新随机而换到别的来源。
 func TestSessionOrderIsStable(t *testing.T) {
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		for _, id := range []string{"a", "b", "c"} {
 			putProvider(t, c, box, id, "https://"+id+".example", "k")
 		}
@@ -61,7 +61,7 @@ func TestSessionOrderIsStable(t *testing.T) {
 // TestSessionOrderFollowsWeights 核对会话顺序仍按权重分配：权重 9:1 时约九成
 // 会话落到权重大的那条路由，其余会话落到另一条。
 func TestSessionOrderFollowsWeights(t *testing.T) {
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "a", "https://a.example", "k")
 		putProvider(t, c, box, "b", "https://b.example", "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -160,7 +160,7 @@ func TestSessionHeaderKeepsOneRoute(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 10_000_000
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "a", upstreamA.URL, "k1")
 		putProvider(t, c, box, "b", upstreamB.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -255,7 +255,7 @@ func TestSessionSticksToTakeoverRoute(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 10_000_000
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "a", sourceA.URL, "k1")
 		putProvider(t, c, box, "b", sourceB.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -308,7 +308,7 @@ func TestSessionSticksToTakeoverRoute(t *testing.T) {
 // TestStickyRoutesRespectHealthAndCapabilities 核对接手的路由不可用或缺少本次需要
 // 的能力时，粘滞不让它重新进入候选。
 func TestStickyRoutesRespectHealthAndCapabilities(t *testing.T) {
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "a", "https://a.example", "k")
 		putProvider(t, c, box, "b", "https://b.example", "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{

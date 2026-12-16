@@ -11,14 +11,13 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
 )
 
 type startupDependencies struct {
 	mailer          auth.Mailer
 	codeSecret      []byte
 	telemetrySecret []byte
-	box             *secretbox.Box
+	box             *config.Box
 	router          *llmproxy.Router
 }
 
@@ -64,9 +63,9 @@ func prepareStartup(ctx context.Context, cfg config.Config, catalog llmproxy.Cat
 	}
 
 	key := cfg.SecretKey
-	var box *secretbox.Box
+	var box *config.Box
 	if len(key) > 0 {
-		box, err = secretbox.New(key)
+		box, err = config.New(key)
 		if err != nil {
 			return startupDependencies{}, fmt.Errorf("ZHIXIN_SECRET_KEY is unusable: %w", err)
 		}

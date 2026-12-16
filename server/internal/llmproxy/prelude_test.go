@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 )
 
@@ -37,7 +37,7 @@ func newPreludeTestServer(t *testing.T, cfgFirstOutput time.Duration, primary, b
 
 	cfg := baseConfig()
 	cfg.FirstOutputTimeout = cfgFirstOutput
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "primary", primarySrv.URL, "k1")
 		putProvider(t, c, box, "backup", backupSrv.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{

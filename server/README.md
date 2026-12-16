@@ -128,7 +128,7 @@ server/
 ├── cmd/zhixin-api/             ← 入口：读配置、连接 PostgreSQL、装配对象存储、启动与优雅退出
 ├── 运维手册.md                  ← 资源清单、授权方式与配置
 ├── internal/
-│   ├── config/                 ← ZHIXIN_* 环境变量与发布清单文件
+│   ├── config/                 ← ZHIXIN_* 环境变量、发布清单文件与来源 key 的 AES-256-GCM 加密
 │   ├── httpx/                  ← problem+json、JSON 解码与大小上限、请求编号、访问日志、异常恢复、请求体落盘校验、429
 │   ├── admin/                  ← 管理令牌校验、后台页面（ui/ 编进可执行文件）、账号管理、反馈查看、留存视图、列表分页与设置
 │   ├── api/                    ← 生成的路由与类型（来自 api/openapi.yaml）
@@ -137,7 +137,6 @@ server/
 │   ├── blobs/                  ← 附件对象：按内容寻址的上传、下载与存在检查
 │   ├── cloudpurge/             ← 清除云端数据的步骤编排
 │   ├── feedback/               ← 应用内反馈：校验、限流、保存、保留期清理与存储接口
-│   ├── legal/                  ← 用户须知与隐私政策的正文与 Markdown 转换
 │   ├── llmproxy/               ← 模型来源与路由、聊天、嵌入与云端 PDF 解析代理、嵌入池、每日额度与积分、管理接口
 │   ├── nowpay/                 ← 即刻收的积分包购买、核销与余额副本
 │   ├── objectstore/            ← 字节存储：S3 兼容、本地目录与内存三种实现
@@ -147,7 +146,6 @@ server/
 │   ├── release/                ← 发布清单的读取、校验与更新检查接口
 │   ├── retention/              ← 留存统计：匿名活跃上报、登录活跃记录与保留期清理
 │   ├── routepolicy/            ← 公开操作表，与契约的 security: [] 对齐
-│   ├── secretbox/              ← 来源 key 的 AES-256-GCM 加密
 │   ├── server/                 ← 装配路由与中间件，端到端测试与两台设备的同步走查
 │   ├── store/                  ← 表结构（schema.sql，唯一真相）、编号迁移与 sqlc 查询
 │   ├── store/db/               ← sqlc 生成的查询代码

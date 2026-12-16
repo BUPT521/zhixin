@@ -15,8 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
 )
 
 // Admin 是管理后台的模型来源与路由接口。鉴权由 internal/admin 的中间件完成，
@@ -24,13 +24,13 @@ import (
 type Admin struct {
 	proxy   *Proxy
 	catalog Catalog
-	box     *secretbox.Box
+	box     *config.Box
 	maxJSON int64
 	now     func() time.Time
 }
 
 // NewAdmin 组装管理接口。box 为 nil 时不能保存带 key 的来源。
-func NewAdmin(proxy *Proxy, catalog Catalog, box *secretbox.Box, maxJSON int64) *Admin {
+func NewAdmin(proxy *Proxy, catalog Catalog, box *config.Box, maxJSON int64) *Admin {
 	return &Admin{proxy: proxy, catalog: catalog, box: box, maxJSON: maxJSON, now: time.Now}
 }
 

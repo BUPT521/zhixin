@@ -1,4 +1,4 @@
-package secretbox
+package config
 
 import (
 	"encoding/base64"

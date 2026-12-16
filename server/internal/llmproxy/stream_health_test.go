@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
 func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
@@ -41,7 +41,7 @@ func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			}))
 			defer upstream.Close()
-			env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+			env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 				putProvider(t, c, box, "p", upstream.URL, "test")
 				putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 					{ProviderID: "p", UpstreamModel: "a"},
@@ -115,7 +115,7 @@ func TestStreamExceedsResponseBytesStaysHealthy(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.MaxResponseBytes = limit
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "test")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
@@ -159,7 +159,7 @@ func TestStreamAtResponseBytesLimitCompletes(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.MaxResponseBytes = int64(len(payload))
-	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "test")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},

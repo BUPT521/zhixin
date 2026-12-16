@@ -19,8 +19,8 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
@@ -31,7 +31,7 @@ import (
 func newCacheTestServer(t *testing.T) (*testEnv, *TestCache, auth.Tokens) {
 	t.Helper()
 	src := newEmbedSource(t, 1, 4)
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "sf", src.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3", MaxBatch: 2},
@@ -307,7 +307,7 @@ func TestEmbeddingLookupDoesNotSpendQuota(t *testing.T) {
 // 响应取命中行的维度。
 func TestEmbeddingLookupUsesRowDimensionsWhenModelHasNone(t *testing.T) {
 	src := newEmbedSource(t, 1, 3)
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "sf", src.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "no-dim", Kind: KindEmbedding, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3"},
@@ -441,7 +441,7 @@ func TestEmbeddingCachePurgeDuringEmbeddingDropsWrite(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "sf", upstream.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3"},

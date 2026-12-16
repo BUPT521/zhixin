@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/BUPT521/zhixin/server/internal/secretbox"
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
 // liveProvider 是快照里的来源，key 已经解密。
@@ -71,7 +71,7 @@ func (s *snapshot) model(name string) (*liveModel, bool) {
 // Router 持有当前路由表与来源、路由的健康状态。
 type Router struct {
 	catalog Catalog
-	box     *secretbox.Box
+	box     *config.Box
 	log     *slog.Logger
 	health  *healthBook
 
@@ -108,7 +108,7 @@ type stickyRoute struct {
 
 // NewRouter 建立路由器，初始快照是空的；调用方随后执行一次 Reload 读入管理
 // 后台配置的来源与模型。box 为 nil 时无法解密任何保存的 key。
-func NewRouter(catalog Catalog, box *secretbox.Box, log *slog.Logger) *Router {
+func NewRouter(catalog Catalog, box *config.Box, log *slog.Logger) *Router {
 	r := &Router{
 		catalog: catalog,
 		box:     box,
