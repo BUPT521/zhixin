@@ -8,14 +8,13 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 func TestMiddlewareGuardsOnlyAdminPaths(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	h := Middleware(Options{
 		Token:      "t0123456789abcdef0123456789abcdef",
-		Limiter:    ratelimit.New(rate.Limit(0.001), 1, 0),
+		Limiter:    httpx.New(rate.Limit(0.001), 1, 0),
 		ClientHost: httpx.RemoteHost,
 	})(ok)
 	do := func(path, token string) int {

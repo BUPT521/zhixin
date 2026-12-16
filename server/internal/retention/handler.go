@@ -7,7 +7,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 // Handler 提供 POST /v1/telemetry/active。公开接口：没有账号的设备也要能上报，
@@ -22,7 +21,7 @@ func NewHandler(
 	svc *Service,
 	log *slog.Logger,
 	maxBytes int64,
-	limits *ratelimit.Limiter,
+	limits *httpx.Limiter,
 	clientHost func(*http.Request) string,
 ) *Handler {
 	return &Handler{
@@ -34,7 +33,7 @@ func NewHandler(
 
 // SetGlobalLimiter 设置整个实例的匿名上报写入上限。装配处按配置建一个限流器
 // 之后调用一次；不调用时只按来源地址限制，与之前的行为一致。传 nil 表示关闭。
-func (h *Handler) SetGlobalLimiter(l *ratelimit.Limiter) { h.write.SetGlobalLimiter(l) }
+func (h *Handler) SetGlobalLimiter(l *httpx.Limiter) { h.write.SetGlobalLimiter(l) }
 
 // Report 接收一次匿名活跃。成功与“今天已经记录过”都返回 204，客户端不需要
 // 区分；字段不合法返回 400，由客户端检查自己的安装标识生成逻辑。

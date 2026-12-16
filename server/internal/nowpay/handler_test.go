@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 // fakePurchases 是购买入口存储的内存实现：按幂等键存行，LockPurchase 用一把单独的
@@ -132,7 +132,7 @@ func newTestHandler(client *Client, purchases *fakePurchases) *Handler {
 
 func newTestHandlerWith(client *Client, purchases *fakePurchases, balances *fakeBalances) *Handler {
 	handler := NewHandler(client, purchases, balances, "", slog.New(slog.NewTextHandler(io.Discard, nil)), 8)
-	handler.limit, handler.global = ratelimit.Disabled(), ratelimit.Disabled()
+	handler.limit, handler.global = httpx.Disabled(), httpx.Disabled()
 	return handler
 }
 

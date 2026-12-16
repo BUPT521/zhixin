@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 	"golang.org/x/time/rate"
 )
@@ -26,7 +25,7 @@ type testAPI struct {
 
 func (a testAPI) PostV1Feedback(w http.ResponseWriter, r *http.Request) { a.h.Submit(w, r) }
 
-func newTestServer(t *testing.T, store Store, limits *ratelimit.Limiter) *testutil.Client {
+func newTestServer(t *testing.T, store Store, limits *httpx.Limiter) *testutil.Client {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	handler := NewHandler(NewService(store), log, 1<<20, limits, httpx.RemoteHost)
@@ -153,7 +152,7 @@ func TestSubmitAcceptsBoundaries(t *testing.T) {
 }
 
 func TestSubmitStopsAfterRateLimit(t *testing.T) {
-	limits := ratelimit.New(rate.Limit(0.001), 1, time.Minute)
+	limits := httpx.New(rate.Limit(0.001), 1, time.Minute)
 	c := newTestServer(t, OpenTestStore(t), limits)
 
 	if code, body := submit(t, c, map[string]any{"content": "第一条"}); code != http.StatusCreated {
@@ -167,7 +166,7 @@ func TestSubmitStopsAfterRateLimit(t *testing.T) {
 // 全局桶与按地址的桶同时生效：地址桶放行时，全局桶用完照样限流。
 func TestSubmitStopsAfterGlobalRateLimit(t *testing.T) {
 	c, handler := newTestServerWithHandler(t, OpenTestStore(t))
-	handler.SetGlobalLimiter(ratelimit.New(rate.Limit(0.001), 1, time.Minute))
+	handler.SetGlobalLimiter(httpx.New(rate.Limit(0.001), 1, time.Minute))
 
 	if code, body := submit(t, c, map[string]any{"content": "第一条"}); code != http.StatusCreated {
 		t.Fatalf("第一条应被接受，得到 %d：%s", code, body)

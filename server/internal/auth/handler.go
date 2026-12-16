@@ -11,7 +11,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 type ctxKey int
@@ -44,39 +43,39 @@ type Handler struct {
 	// byAddr 限制同一来源地址的注册与登录尝试，两个入口共用一个桶，换入口不能
 	// 多得额度；刷新令牌同时按账号与来源地址限制（ADR-0015 第 5 条）。为零值时
 	// 一律放行。
-	byAddr        *ratelimit.Limiter
-	refreshLimits *ratelimit.Limiter
+	byAddr        *httpx.Limiter
+	refreshLimits *httpx.Limiter
 	// registerGlobal 是整个实例的注册上限，只有一个键：注册在验证登录方式之前就做
 	// argon2 并写账号与会话，按来源地址的桶只挡同一个来源，换地址仍能把未验证
 	// 的账号灌满库，这个桶给实例一个总量（ADR-0037）。为零值时一律放行。
-	registerGlobal *ratelimit.Limiter
+	registerGlobal *httpx.Limiter
 	// codeLimits 限制发送验证码与重设密码的尝试：按登录方式、来源地址与联系方式
 	// 各记一个桶，防止同一账号被反复发信，也防止换账号刷同一个联系方式。
-	codeLimits *ratelimit.Limiter
+	codeLimits *httpx.Limiter
 	// clientHost 取来源地址；直接对端是反向代理时由装配处换成读
 	// X-Forwarded-For 的实现，见 httpx.NewClientHost。
 	clientHost func(*http.Request) string
 	// loginFails 是按账号的登录失败预算：登录前非消费地检查，只有密码错误才
 	// 扣一个令牌。会话之外还要重输一次密码的操作（删号、清空云端数据、签发
 	// 密钥）共用它，键为 reauthKey 加账号，与登录失败的桶互相不占额度。
-	loginFails *ratelimit.Limiter
+	loginFails *httpx.Limiter
 }
 
 func NewHandler(
 	svc *Service,
 	log *slog.Logger,
 	maxBytes int64,
-	byAddr, refreshLimits, codeLimits *ratelimit.Limiter,
+	byAddr, refreshLimits, codeLimits *httpx.Limiter,
 	clientHost func(*http.Request) string,
 ) *Handler {
 	if byAddr == nil {
-		byAddr = ratelimit.Disabled()
+		byAddr = httpx.Disabled()
 	}
 	if refreshLimits == nil {
-		refreshLimits = ratelimit.Disabled()
+		refreshLimits = httpx.Disabled()
 	}
 	if codeLimits == nil {
-		codeLimits = ratelimit.Disabled()
+		codeLimits = httpx.Disabled()
 	}
 	if clientHost == nil {
 		clientHost = httpx.RemoteHost
@@ -84,8 +83,8 @@ func NewHandler(
 	return &Handler{
 		svc: svc, log: log, maxBytes: maxBytes,
 		byAddr: byAddr, refreshLimits: refreshLimits, codeLimits: codeLimits,
-		clientHost: clientHost, loginFails: ratelimit.Disabled(),
-		registerGlobal: ratelimit.Disabled(),
+		clientHost: clientHost, loginFails: httpx.Disabled(),
+		registerGlobal: httpx.Disabled(),
 	}
 }
 
@@ -93,9 +92,9 @@ func NewHandler(
 // 计数键是规范化之后的登录方式值（邮箱小写、去两端空白）加 "login:" 前缀；二次
 // 确认密码的操作（删号、清空云端数据、签发密钥）用 reauthKey 加账号 id，共用同一
 // 个限流器，两种失败互相不占额度。
-func (h *Handler) SetLoginFailLimiter(l *ratelimit.Limiter) {
+func (h *Handler) SetLoginFailLimiter(l *httpx.Limiter) {
 	if l == nil {
-		l = ratelimit.Disabled()
+		l = httpx.Disabled()
 	}
 	h.loginFails = l
 }
@@ -104,9 +103,9 @@ func (h *Handler) SetLoginFailLimiter(l *ratelimit.Limiter) {
 // 传 nil 表示关闭。注册接口公开，在登录方式确认之前就要做一次 argon2 并写入账号
 // 与会话；按来源地址的桶只挡同一个来源，换地址仍能把未验证的账号灌满库，所以这
 // 里再给整个实例一个总量，超出时在解码请求体与哈希之前返回 429。
-func (h *Handler) SetRegisterGlobalLimiter(l *ratelimit.Limiter) {
+func (h *Handler) SetRegisterGlobalLimiter(l *httpx.Limiter) {
 	if l == nil {
-		l = ratelimit.Disabled()
+		l = httpx.Disabled()
 	}
 	h.registerGlobal = l
 }

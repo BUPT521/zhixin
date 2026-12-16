@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"golang.org/x/time/rate"
 )
 
@@ -32,7 +31,7 @@ func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) api.Problem {
 }
 
 func TestPublicWriteStopsAfterAddressLimit(t *testing.T) {
-	write := NewPublicWrite(1<<20, ratelimit.New(rate.Limit(0.001), 1, time.Minute), nil)
+	write := NewPublicWrite(1<<20, New(rate.Limit(0.001), 1, time.Minute), nil)
 
 	var dst map[string]string
 	first := httptest.NewRecorder()
@@ -57,7 +56,7 @@ func TestPublicWriteStopsAfterAddressLimit(t *testing.T) {
 
 // 按来源地址分桶：地址不同就各有一份名额，换地址不会被同一个桶挡住。
 func TestPublicWriteKeepsAddressesApart(t *testing.T) {
-	write := NewPublicWrite(1<<20, ratelimit.New(rate.Limit(0.001), 1, time.Minute), nil)
+	write := NewPublicWrite(1<<20, New(rate.Limit(0.001), 1, time.Minute), nil)
 	for _, addr := range []string{"203.0.113.9:1234", "198.51.100.1:1234"} {
 		rec := httptest.NewRecorder()
 		var dst map[string]string
@@ -70,7 +69,7 @@ func TestPublicWriteKeepsAddressesApart(t *testing.T) {
 // 全局桶与按地址的桶同时生效：地址桶放行时，全局桶用完照样限流，换地址也绕不过去。
 func TestPublicWriteStopsAfterGlobalLimit(t *testing.T) {
 	write := NewPublicWrite(1<<20, nil, nil)
-	write.SetGlobalLimiter(ratelimit.New(rate.Limit(0.001), 1, time.Minute))
+	write.SetGlobalLimiter(New(rate.Limit(0.001), 1, time.Minute))
 
 	var dst map[string]string
 	first := httptest.NewRecorder()

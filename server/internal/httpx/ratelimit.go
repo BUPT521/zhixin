@@ -2,7 +2,7 @@
 //
 // 登录与注册按来源地址限流，刷新令牌按账号与来源地址同时限流，防止同一账号被
 // 并发尝试。状态保存在进程内存里，单实例部署够用；多实例部署时是否共享另行决定。
-package ratelimit
+package httpx
 
 import (
 	"container/list"

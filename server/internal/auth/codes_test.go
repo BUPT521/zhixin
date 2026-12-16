@@ -3,14 +3,13 @@ package auth
 import (
 	"context"
 	"errors"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/time/rate"
-
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 // fakeMailer 记下发出的邮件，用例从正文里取出六位验证码。
@@ -333,7 +332,7 @@ func TestMailFailureDropsCode(t *testing.T) {
 func TestSendLimitKeyedByKindAndIdentifier(t *testing.T) {
 	ctx := context.Background()
 	s, c, _ := newCodeService(t)
-	s.SetSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
+	s.SetSendLimiter(httpx.New(rate.Limit(0), 1, 0))
 	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)
@@ -358,7 +357,7 @@ func TestSendLimitKeyedByKindAndIdentifier(t *testing.T) {
 func TestGlobalSendLimitStopsAcrossRecipients(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
-	s.SetGlobalSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
+	s.SetGlobalSendLimiter(httpx.New(rate.Limit(0), 1, 0))
 	tok, _ := s.signUpUnverified(ctx, "first@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	if err := s.RequestIdentityVerification(ctx, p, identityID(t, s, p)); err != nil {
@@ -413,8 +412,8 @@ func TestRegisterHashFailureKeepsCode(t *testing.T) {
 func TestMailFailureRefundsBothSendBudgets(t *testing.T) {
 	ctx := context.Background()
 	s, c, m := newCodeService(t)
-	s.SetSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
-	s.SetGlobalSendLimiter(ratelimit.New(rate.Limit(0), 1, 0))
+	s.SetSendLimiter(httpx.New(rate.Limit(0), 1, 0))
+	s.SetGlobalSendLimiter(httpx.New(rate.Limit(0), 1, 0))
 	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)

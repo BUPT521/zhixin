@@ -7,7 +7,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 // Handler 提供 POST /v1/feedback。字段校验在 Service，这里只做限流、解码与
@@ -22,7 +21,7 @@ func NewHandler(
 	svc *Service,
 	log *slog.Logger,
 	maxBytes int64,
-	limits *ratelimit.Limiter,
+	limits *httpx.Limiter,
 	clientHost func(*http.Request) string,
 ) *Handler {
 	return &Handler{
@@ -34,7 +33,7 @@ func NewHandler(
 
 // SetGlobalLimiter 设置整个实例的反馈写入上限。装配处按配置建一个限流器之后
 // 调用一次；不调用时只按来源地址限制，与之前的行为一致。传 nil 表示关闭。
-func (h *Handler) SetGlobalLimiter(l *ratelimit.Limiter) { h.write.SetGlobalLimiter(l) }
+func (h *Handler) SetGlobalLimiter(l *httpx.Limiter) { h.write.SetGlobalLimiter(l) }
 
 // Submit 接收一条反馈。登录与否都能提交，处理器不读 Authorization，也不把
 // 反馈绑定到账号。

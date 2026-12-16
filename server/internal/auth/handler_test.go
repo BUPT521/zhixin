@@ -13,7 +13,6 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 )
 
@@ -190,7 +189,7 @@ func newTestServerWithLoginLimit(t *testing.T, burst int) *testutil.Client {
 	svc.ConfigureCodes(NewSenders(resetHandlerMailer()), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)
-	h.SetLoginFailLimiter(ratelimit.New(rate.Limit(0), burst, 0))
+	h.SetLoginFailLimiter(httpx.New(rate.Limit(0), burst, 0))
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: h},
 		Middleware(svc, log),

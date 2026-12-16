@@ -25,7 +25,6 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/periodic"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/release"
 	"github.com/BUPT521/zhixin/server/internal/retention"
 	"github.com/BUPT521/zhixin/server/internal/routepolicy"
@@ -245,9 +244,9 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	// 请求返回 501（ADR-0038）。
 	authSvc.ConfigureCodes(auth.NewSenders(startup.mailer), startup.codeSecret, cfg.CodeTTL, cfg.CodeCooldown)
 	// 收信预算的键是 kind:identifier：同一地址每 24 小时补充 4 枚，最多积存 4 枚。
-	authSvc.SetSendLimiter(ratelimit.New(rate.Limit(4/(24*time.Hour).Seconds()), 4, 48*time.Hour, cfg.RateLimitKeys))
+	authSvc.SetSendLimiter(httpx.New(rate.Limit(4/(24*time.Hour).Seconds()), 4, 48*time.Hour, cfg.RateLimitKeys))
 	// 实例级的发信总量：换地址与换收件地址都绕不过去，给 SMTP 服务商的配额兜底。
-	authSvc.SetGlobalSendLimiter(ratelimit.NewGlobal(ratelimit.Limit{
+	authSvc.SetGlobalSendLimiter(httpx.NewGlobal(httpx.Limit{
 		PerSecond: cfg.MailGlobalRatePerSecond,
 		Burst:     cfg.MailGlobalBurst,
 	}))
@@ -454,11 +453,11 @@ const limiterIdleTimeout = 15 * time.Minute
 
 // newLimiter 按配置构造一个按键限流器，速率非正表示关闭并返回 nil。调用方沿用
 // 既有约定：nil 由中间件与处理器按“一律放行”处理。
-func newLimiter(ratePerSecond float64, burst, keys int) *ratelimit.Limiter {
+func newLimiter(ratePerSecond float64, burst, keys int) *httpx.Limiter {
 	if ratePerSecond <= 0 {
 		return nil
 	}
-	return ratelimit.New(rate.Limit(ratePerSecond), burst, limiterIdleTimeout, keys)
+	return httpx.New(rate.Limit(ratePerSecond), burst, limiterIdleTimeout, keys)
 }
 
 // cachePublic 给明确可缓存的公开响应覆盖默认的 no-store，目前只有发布清单。

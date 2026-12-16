@@ -17,7 +17,6 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 // 购买入口的状态。creating 表示已经占住幂等键、正在向即刻收创单，此时 purchase_url
@@ -72,8 +71,8 @@ type Handler struct {
 	balances  BalanceStore
 	callback  string
 	log       *slog.Logger
-	limit     *ratelimit.Limiter
-	global    *ratelimit.Limiter
+	limit     *httpx.Limiter
+	global    *httpx.Limiter
 
 	// capability 是商品收费能力的进程内缓存：概览页每次打开都查一次商品没有意义，
 	// 六十秒内复用上一次的结果；购买入口直接查实时状态，不读这份缓存。
@@ -95,8 +94,8 @@ func NewHandler(client *Client, purchases PurchaseStore, balances BalanceStore, 
 	}
 	return &Handler{
 		client: client, purchases: purchases, balances: balances, callback: callback, log: log,
-		limit:  ratelimit.New(0.5, 6, 15*time.Minute, rateKeys),
-		global: ratelimit.NewGlobal(ratelimit.Limit{PerSecond: 12, Burst: 24}),
+		limit:  httpx.New(0.5, 6, 15*time.Minute, rateKeys),
+		global: httpx.NewGlobal(httpx.Limit{PerSecond: 12, Burst: 24}),
 	}
 }
 

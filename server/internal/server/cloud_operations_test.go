@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/auth"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
@@ -218,7 +218,7 @@ func TestRosterReadInFlightBlocksDeletion(t *testing.T) {
 // TestUploadQuotaCoversRejectedWrites 守住限流在云端写入互斥之外：未验证账号的
 // 403 也消耗一次上传额度，紧接着的合法上传返回 429，而不是悄悄放行。
 func TestUploadQuotaCoversRejectedWrites(t *testing.T) {
-	limiter := ratelimit.New(rate.Limit(0.0001), 1, 15*time.Minute, 10)
+	limiter := httpx.New(rate.Limit(0.0001), 1, 15*time.Minute, 10)
 	handler := uploadLimit(limiter)(cloudOperations(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})))

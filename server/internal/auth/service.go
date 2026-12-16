@@ -28,7 +28,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/periodic"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 var (
@@ -123,9 +122,9 @@ type Service struct {
 	codeSecret   []byte
 	codeTTL      time.Duration
 	codeCooldown time.Duration
-	sendLimits   *ratelimit.Limiter
+	sendLimits   *httpx.Limiter
 	// globalSendLimits 是实例级的发信上限，防止换地址与换收件地址刷 SMTP 配额。
-	globalSendLimits *ratelimit.Limiter
+	globalSendLimits *httpx.Limiter
 }
 
 type sendRateError struct{ retryAfter int64 }
@@ -188,14 +187,14 @@ func (s *Service) ConfigureCodes(senders CodeSender, secret []byte, ttl, cooldow
 
 // SetSendLimiter 装上按登录方式的收信预算，键是 kind:identifier，两种用途共用
 // 同一个桶，确认登录方式与找回密码不会各自多拿一份额度。
-func (s *Service) SetSendLimiter(limiter *ratelimit.Limiter) { s.sendLimits = limiter }
+func (s *Service) SetSendLimiter(limiter *httpx.Limiter) { s.sendLimits = limiter }
 
 // SetGlobalSendLimiter 装上整个实例的发信上限，只有一个键：换大量没有注册过的
 // 邮箱地址就能绕开按地址与按收件地址的桶，这个桶给 SMTP 服务商的配额兜底。
 // 按预算扣在生成与写入验证码之前，超限时不留下记录。传 nil 表示关闭。
-func (s *Service) SetGlobalSendLimiter(limiter *ratelimit.Limiter) {
+func (s *Service) SetGlobalSendLimiter(limiter *httpx.Limiter) {
 	if limiter == nil {
-		limiter = ratelimit.Disabled()
+		limiter = httpx.Disabled()
 	}
 	s.globalSendLimits = limiter
 }

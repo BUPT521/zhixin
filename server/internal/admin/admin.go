@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 )
 
 //go:embed ui
@@ -27,7 +26,7 @@ type Options struct {
 	// Token 是管理令牌；为空时关闭后台。
 	Token string
 	// Limiter 限制令牌校验失败的次数，按来源地址计；nil 表示不限。
-	Limiter *ratelimit.Limiter
+	Limiter *httpx.Limiter
 	// ClientHost 取来源地址，与其余限流同一口径（ZHIXIN_TRUSTED_PROXIES）。
 	ClientHost func(*http.Request) string
 }

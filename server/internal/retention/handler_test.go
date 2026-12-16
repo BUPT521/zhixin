@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 	"golang.org/x/time/rate"
 )
@@ -25,7 +24,7 @@ type testAPI struct {
 
 func (a testAPI) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request) { a.h.Report(w, r) }
 
-func newTestServer(t *testing.T, store Store, limits *ratelimit.Limiter) *testutil.Client {
+func newTestServer(t *testing.T, store Store, limits *httpx.Limiter) *testutil.Client {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := NewService(store, []byte("test-secret"), time.UTC)
@@ -113,7 +112,7 @@ func TestReportRejectsInvalidInput(t *testing.T) {
 }
 
 func TestReportStopsAfterRateLimit(t *testing.T) {
-	limits := ratelimit.New(rate.Limit(0.001), 1, time.Minute)
+	limits := httpx.New(rate.Limit(0.001), 1, time.Minute)
 	c := newTestServer(t, OpenTestStore(t, "u1", "user-1"), limits)
 	if code, resp := report(t, c, map[string]any{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e"}); code != http.StatusNoContent {
 		t.Fatalf("第一条应被接受，得到 %d：%s", code, resp)
@@ -126,7 +125,7 @@ func TestReportStopsAfterRateLimit(t *testing.T) {
 // 全局桶与按地址的桶同时生效：地址桶放行时，全局桶用完照样限流。
 func TestReportStopsAfterGlobalRateLimit(t *testing.T) {
 	c, handler := newTestServerWithHandler(t, OpenTestStore(t, "u1", "user-1"))
-	handler.SetGlobalLimiter(ratelimit.New(rate.Limit(0.001), 1, time.Minute))
+	handler.SetGlobalLimiter(httpx.New(rate.Limit(0.001), 1, time.Minute))
 	if code, resp := report(t, c, map[string]any{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e"}); code != http.StatusNoContent {
 		t.Fatalf("第一条应被接受，得到 %d：%s", code, resp)
 	}
