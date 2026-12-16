@@ -333,19 +333,21 @@ class ContextService {
   Future<NowActivity> loadActivity() async {
     final now = runtime.policy.now;
     final dayRange = runtime.policy.attributionDayRange(now);
+    final weekRange = runtime.policy.naturalWeekRange(now);
     final pendingFuture = tasks.nextDue();
     final dueFuture = questions == null
         ? Future<List<Question>>.value(const <Question>[])
         : questions!.due(now);
     final logsFuture = studyLogs == null
         ? Future<List<StudyLog>>.value(const <StudyLog>[])
-        : studyLogs!.inRange(from: dayRange.start, to: dayRange.endExclusive);
+        : studyLogs!.inRange(from: weekRange.start, to: dayRange.endExclusive);
     final (pending, due, logs) = await (
       pendingFuture,
       dueFuture,
       logsFuture,
     ).wait;
     var todaySeconds = 0;
+    var weekSeconds = 0;
     for (final log in logs) {
       todaySeconds += runtime.policy.overlapSeconds(
         startedAt: log.startedAt,
@@ -354,26 +356,38 @@ class ContextService {
         rangeStart: dayRange.start,
         rangeEndExclusive: dayRange.endExclusive,
       );
+      // 本周从周一零点算起；今天按归属日整段计入，因此两者在跨截止小时时
+      // 口径一致，焦点记录不会被两个区间各算一次。
+      weekSeconds += runtime.policy.overlapSeconds(
+        startedAt: log.startedAt,
+        endedAt: log.endedAt,
+        durationSeconds: log.durationSeconds,
+        rangeStart: weekRange.start,
+        rangeEndExclusive: dayRange.endExclusive,
+      );
     }
     return NowActivity(
       pending: pending,
       dueQuestions: due,
       todayStudySeconds: todaySeconds,
+      weekStudySeconds: weekSeconds,
     );
   }
 }
 
-/// 首页“接下来”的待办、今日待复习与今日累计学习时长。
+/// 首页“接下来”的待办、今日待复习与今日、本周累计学习时长。
 class NowActivity {
   const NowActivity({
     this.pending,
     this.dueQuestions = const [],
     this.todayStudySeconds = 0,
+    this.weekStudySeconds = 0,
   });
 
   final PlanItem? pending;
   final List<Question> dueQuestions;
   final int todayStudySeconds;
+  final int weekStudySeconds;
 
   int get dueQuestionCount => dueQuestions.length;
   bool get isEmpty =>

@@ -3,15 +3,18 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import '../application/focus_timer.dart';
 import '../application/context_service.dart';
 import '../application/continue_service.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
+import '../domain/rules/time_format.dart';
 import '../plugins/persona/persona.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
@@ -19,6 +22,7 @@ import 'discussion_activity.dart';
 import 'dot_paper_background.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
+import 'focus_timer_sheet.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
@@ -455,6 +459,9 @@ class _NowPageState extends State<NowPage>
     if (loading && !failed) {
       addCard(_skeletonBubble(theme));
     } else {
+      if (displayed != null) {
+        addCard(_studyBubble(theme, displayed));
+      }
       if (displayed?.pending != null) {
         addCard(
           ExpandReveal(
@@ -507,6 +514,108 @@ class _NowPageState extends State<NowPage>
         ),
       ],
     );
+  }
+
+  /// 气泡卡：学习计时与统计。今日到期数与今日、本周累计时长写在卡里，专注
+  /// 与到期复习各给一个入口（02 第 2.1 节）。
+  Widget _studyBubble(ZhixinTheme theme, NowActivity activity) {
+    final due = activity.dueQuestionCount;
+    return NowBubble(
+      key: const ValueKey('now-study'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const NowBubbleHeading(text: '学习计时与统计'),
+          SizedBox(height: theme.space.sm),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _studyStat(
+                  theme,
+                  '今日累计',
+                  _studyDuration(activity.todayStudySeconds),
+                ),
+              ),
+              SizedBox(width: theme.space.md),
+              Expanded(
+                child: _studyStat(
+                  theme,
+                  '本周累计',
+                  _studyDuration(activity.weekStudySeconds),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: theme.space.sm),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  due > 0 ? '今日到期 $due 道题' : '今天没有到期题目',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.labelLarge,
+                ),
+              ),
+              if (due > 0)
+                forui.FButton(
+                  key: const ValueKey('now-review-entry'),
+                  variant: forui.FButtonVariant.secondary,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => openLearning(
+                    context,
+                    activity.dueQuestions.first.id,
+                    reviewMode: true,
+                  ),
+                  child: const Text('开始复习'),
+                )
+              else
+                NowBubbleLink(label: '去题库复习', onPressed: widget.onOpenRecords),
+            ],
+          ),
+          SizedBox(height: theme.space.xs),
+          const _FocusEntry(),
+        ],
+      ),
+    );
+  }
+
+  Widget _studyStat(ZhixinTheme theme, String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.text.labelMedium.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.only(top: theme.space.xs / 2),
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.titleMedium.copyWith(
+              fontWeight: FontWeight.w600,
+              fontFeatures: theme.text.figures.fontFeatures,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 投入时长的口语读法：不满一小时写分钟，超过写小时与剩余分钟。
+  static String _studyDuration(int seconds) {
+    if (seconds <= 0) return '还没有记录';
+    final minutes = (seconds / 60).ceil();
+    if (minutes < 60) return '$minutes 分钟';
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    return rest == 0 ? '$hours 小时' : '$hours 小时 $rest 分钟';
   }
 
   /// 首读骨架：与真卡同一种外框，引导语一根短灰条下面两行同高灰条。
@@ -850,6 +959,89 @@ class _NowRevealItemState extends State<_NowRevealItem> {
         offset: Offset(0, 8 * (1 - _move!.value)),
         child: child,
       ),
+    );
+  }
+}
+
+/// 首页的专注入口：没在计时时一键打开面板，计时中显示读数与“查看”。
+class _FocusEntry extends StatefulWidget {
+  const _FocusEntry();
+
+  @override
+  State<_FocusEntry> createState() => _FocusEntryState();
+}
+
+class _FocusEntryState extends State<_FocusEntry> {
+  FocusTimer? _timer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = AppScope.of(context).study.focus;
+    if (identical(next, _timer)) return;
+    _timer?.removeListener(_onTick);
+    _timer = next..addListener(_onTick);
+  }
+
+  void _onTick() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _timer?.removeListener(_onTick);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final timer = _timer!;
+    final active = timer.isActive;
+    final pending = timer.needsConfirmation;
+    final label = pending
+        ? '专注待确认'
+        : active
+        ? '专注中 ${clockDuration(timer.elapsed)}'
+        : '专注计时';
+    return Row(
+      children: [
+        Icon(
+          pending
+              ? FLucideIcons.triangleAlert
+              : active
+              ? FLucideIcons.timer
+              : FLucideIcons.timer,
+          size: 16,
+          color: active ? theme.colors.primary : theme.colors.onSurfaceVariant,
+        ),
+        SizedBox(width: theme.space.xs),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.labelLarge.copyWith(
+              color: active
+                  ? theme.colors.primary
+                  : theme.colors.onSurfaceVariant,
+              fontFeatures: theme.text.figures.fontFeatures,
+            ),
+          ),
+        ),
+        forui.FButton(
+          key: const ValueKey('now-focus-entry'),
+          variant: forui.FButtonVariant.ghost,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: () => showFocusTimerSheet(context),
+          prefix: Icon(
+            active ? FLucideIcons.timer : FLucideIcons.play,
+            size: 16,
+          ),
+          child: Text(active || pending ? '查看' : '开始专注'),
+        ),
+      ],
     );
   }
 }
