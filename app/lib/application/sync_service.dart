@@ -569,6 +569,40 @@ class SyncService {
     }
   }
 
+  /// 低频核对本机全部附件：只为缺失或损坏的哈希重新下载。
+  ///
+  /// 常规同步只校验并下载本次拉取行引用的附件，不再每轮把所有存量文件读一遍
+  /// 算哈希；存量核对交给后台维护定时调用这里，网络不可用或未登录时直接跳过。
+  Future<int> verifyAssets() async {
+    if (!_canUseNetwork || _closed) return 0;
+    final user = await account.snapshot();
+    if (user.session == null) return 0;
+    final epoch = account.identityEpoch;
+    final hashes = await AssetStore.currentHashes(database);
+    final fetched = <({String hash, Uint8List bytes})>[];
+    for (final hash in hashes) {
+      if (await assets.verify(database, hash)) continue;
+      final bytes = await account.call((c, t) => c.blobDownload(t, hash));
+      if (sha256.convert(bytes).toString() != hash) {
+        throw const FormatException('附件校验失败');
+      }
+      fetched.add((hash: hash, bytes: bytes));
+    }
+    if (fetched.isEmpty) return 0;
+    await database.transaction((txn) async {
+      if (_closed || account.identityEpoch != epoch) {
+        throw const SyncIdentityChanged();
+      }
+      for (final item in fetched) {
+        await assets.putBytes(txn, item.hash, item.bytes);
+      }
+    });
+    for (final item in fetched) {
+      await cache.write(item.hash, item.bytes);
+    }
+    return fetched.length;
+  }
+
   Future<SyncResult> _run(
     bool confirmed,
     String? password,
@@ -705,19 +739,6 @@ class SyncService {
         }
       }
 
-      Future<void> downloadMissing(Set<String> hashes) async {
-        final fetched = await fetchMissing(hashes);
-        if (fetched.isEmpty) return;
-        await database.transaction((txn) async {
-          check();
-          for (final item in fetched) {
-            await assets.putBytes(txn, item.hash, item.bytes);
-          }
-          check();
-        });
-        await cacheFetched(fetched);
-      }
-
       final hashes = await AssetStore.currentHashes(database);
       if (!pullOnly && hashes.isNotEmpty) {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
@@ -845,7 +866,6 @@ class SyncService {
           _head = page.head;
           if (!page.hasMore) break;
         }
-        await downloadMissing(await AssetStore.currentHashes(database));
       }
       check();
       _last = clock();

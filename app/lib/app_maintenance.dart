@@ -40,10 +40,31 @@ class AppMaintenance {
         return;
       }
       unawaited(maintainAttachments());
+      unawaited(maintainAssetPresence());
     });
   }
 
   Future<void>? _attachments;
+
+  Future<void>? _presence;
+
+  /// 后台低频核对存量附件；常规同步不再每轮全量校验，缺口在这里补上。
+  Future<void> maintainAssetPresence() {
+    if (_disposed || _composition.closing) return Future<void>.value();
+    return _presence ??= runWithRealAsync(
+      () => _maintainAssetPresence().whenComplete(() => _presence = null),
+    );
+  }
+
+  Future<void> _maintainAssetPresence() async {
+    final sync = _composition.sync;
+    if (sync == null || !_composition.networkAllowed) return;
+    try {
+      await sync.verifyAssets();
+    } catch (error, stack) {
+      _composition.crashLog.record(error, stack, kind: 'verify_assets');
+    }
+  }
 
   Future<void> maintainAttachments() {
     if (_disposed) return Future<void>.value();
