@@ -10,18 +10,35 @@ import 'data/db/root_zone.dart';
 
 /// 首帧之后的后台维护：附件整理、单集合混合索引刷新、同步调度与匿名上报。
 class AppMaintenance {
-  AppMaintenance(this._composition);
+  AppMaintenance(
+    this._composition, {
+    this.maintenanceInterval = defaultMaintenanceInterval,
+  });
 
   final AppComposition _composition;
+
+  /// 启动后首帧执行一次回收；长期不退出时按这个间隔补跑，跨天与同步完成
+  /// 之后的清理都靠这几次执行覆盖，不必等下次启动。
+  static const Duration defaultMaintenanceInterval = Duration(hours: 6);
+  final Duration maintenanceInterval;
 
   static const Duration searchIndexQuietPeriod = Duration(seconds: 3);
 
   Timer? _searchIndexRefreshTimer;
+  Timer? _maintenanceTimer;
   bool _disposed = false;
 
   void scheduleAttachmentMaintenance() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_disposed) return;
+      unawaited(maintainAttachments());
+    });
+    _maintenanceTimer ??= Timer.periodic(maintenanceInterval, (_) {
+      if (_disposed || _composition.closing) {
+        _maintenanceTimer?.cancel();
+        _maintenanceTimer = null;
+        return;
+      }
       unawaited(maintainAttachments());
     });
   }
@@ -165,6 +182,8 @@ class AppMaintenance {
   Future<void> dispose() async {
     _disposed = true;
     cancelIndexTimer();
+    _maintenanceTimer?.cancel();
+    _maintenanceTimer = null;
     await _attachments;
   }
 }

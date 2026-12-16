@@ -114,4 +114,63 @@ void main() {
     await composition.maintenance.maintainAttachments();
     expect(await expiredFile.exists(), isFalse);
   });
+
+  test('长期运行时按间隔补跑回收，不必重启应用', () async {
+    final now = DateTime.utc(2026, 12, 16, 12);
+    final dir = await Directory.systemTemp.createTemp(
+      'zhixin_periodic_maintenance_',
+    );
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final composition = AppComposition(
+      clock: () => now,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+      attachmentMaintenanceInterval: const Duration(milliseconds: 40),
+    );
+    addTearDown(composition.close);
+    await composition.initialize();
+
+    // 启动之后才出现的孤立原件：没有数据库引用，且已过宽限期。
+    final orphan = await composition.assets.fileFor(
+      composition.db,
+      AssetStore.hashBytes(Uint8List.fromList([7, 7])),
+    );
+    await orphan.parent.create(recursive: true);
+    await orphan.writeAsBytes([7, 7]);
+    await orphan.setLastModified(now.subtract(const Duration(hours: 25)));
+
+    var removed = false;
+    for (var round = 0; round < 300; round++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      if (!await orphan.exists()) {
+        removed = true;
+        break;
+      }
+    }
+    expect(removed, isTrue, reason: '周期维护应回收启动后才出现的孤立原件');
+
+    // 关闭之后周期任务停止，再放的孤立原件不再被回收。
+    await composition.close();
+    final late = await composition.assets.fileFor(
+      composition.db,
+      AssetStore.hashBytes(Uint8List.fromList([8, 8])),
+    );
+    await late.parent.create(recursive: true);
+    await late.writeAsBytes([8, 8]);
+    await late.setLastModified(now.subtract(const Duration(hours: 25)));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(await late.exists(), isTrue);
+  });
 }

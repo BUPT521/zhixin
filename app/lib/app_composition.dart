@@ -91,6 +91,8 @@ class AppComposition {
     this.updates,
     this.onAccountNotice,
     this.databaseOpener,
+    this.attachmentMaintenanceInterval =
+        AppMaintenance.defaultMaintenanceInterval,
   });
 
   final Clock clock;
@@ -111,12 +113,18 @@ class AppComposition {
   final UpdateCheckService? updates;
   final bool Function() networkAllowedSource;
 
+  /// 启动之后补跑附件与回执回收的间隔；测试用较短的间隔核对周期执行。
+  final Duration attachmentMaintenanceInterval;
+
   /// 测试替换的开库入口，用来暂停初始化或注入失败；生产使用 [openZhixinDatabase]。
   final Future<RawDatabase> Function(String path, Clock clock)? databaseOpener;
 
   bool get networkAllowed => networkAllowedSource();
   late final AppSpaceCoordinator spaceCoordinator = AppSpaceCoordinator(this);
-  late final AppMaintenance maintenance = AppMaintenance(this);
+  late final AppMaintenance maintenance = AppMaintenance(
+    this,
+    maintenanceInterval: attachmentMaintenanceInterval,
+  );
   bool get managesSpaces => changeSpace != null;
 
   late AppPaths paths;
