@@ -36,6 +36,7 @@ import 'question_crop_page.dart';
 import 'records_search_page.dart';
 import 'settings_page.dart';
 import 'space_switch_guard.dart';
+import 'study_stats_page.dart';
 import 'theme.dart';
 import 'trash_page.dart';
 
@@ -184,6 +185,10 @@ Future<void> openMemory(BuildContext context) =>
     _push<void>(context, (_) => const MemoryPage());
 
 /// 打开回收站页：保留期内可还原，过期或提前清理后本机不可恢复。
+/// 打开学习统计页：今日、本周与各模式时长，掌握度分布和手动补录。
+Future<void> openStudyStats(BuildContext context) =>
+    _push<void>(context, (_) => const StudyStatsPage());
+
 Future<void> openTrash(BuildContext context) =>
     _push<void>(context, (_) => const TrashPage());
 
