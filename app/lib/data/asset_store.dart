@@ -348,6 +348,31 @@ class AssetStore {
     return result;
   }
 
+  /// 保活范围内的附件哈希：四个引用列中未删除、回收站保留期内，或者仍在
+  /// `sync_outbox` 里等待确认的行所引用的对象（01 第 8.2 节）。
+  static Future<Set<String>> retainedHashes(
+    RawExecutor executor, {
+    required DateTime now,
+  }) async {
+    final result = <String>{};
+    for (final declared in attachmentReferenceColumns.entries) {
+      final (table, column) = _splitColumn(declared.key);
+      final (:sql, :args) = retainedAttachmentRowCondition(table, now);
+      final rows = await selectRows(
+        executor,
+        table,
+        columns: [column],
+        where: "$column IS NOT NULL AND $column != '' AND $sql",
+        whereArgs: args,
+      );
+      for (final row in rows) {
+        final raw = row[column];
+        if (raw is String) _collectHashFromText(result, raw, declared.value);
+      }
+    }
+    return result;
+  }
+
   static void _collectHashFromText(
     Set<String> result,
     String text,
@@ -373,9 +398,10 @@ class AssetStore {
 
 /// 界面读取图片用的临时文件缓存；内容始终可以从数据库与 `assets/` 重建。
 class AttachmentCache {
-  AttachmentCache({required this.filesDir});
+  AttachmentCache({required this.filesDir, this.clock = systemClock});
 
   final String Function() filesDir;
+  final Clock clock;
   static const String pendingFileName = 'attachment_cache.pending';
   final Map<String, int> _reserved = {};
 
@@ -466,7 +492,7 @@ class AttachmentCache {
 
   Future<void> rebuild(RawExecutor executor, AssetStore assets) async {
     final hashes = <String>{};
-    for (final ref in await attachmentImageReferences(executor)) {
+    for (final ref in await retainedImageReferences(executor, now: clock())) {
       if (AssetStore.isHash(ref)) hashes.add(ref);
     }
 

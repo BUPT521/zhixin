@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'app_composition.dart';
+import 'data/asset_store.dart';
 import 'data/attachment_store.dart';
 import 'data/db/drift/tables.dart' show syncedTableNames;
 import 'data/db/root_zone.dart';
@@ -42,11 +43,26 @@ class AppMaintenance {
         await AttachmentStore(
           filesDir: _composition.paths.filesDir,
           isProtected: _composition.attachmentCache.protects,
+          clock: _composition.clock,
         ).cleanupUnreferenced(_composition.db);
-        await _composition.assets.collectOrphanFiles(_composition.db);
       });
     } catch (error, stack) {
       _composition.crashLog.record(error, stack, kind: 'cleanup_attachments');
+    }
+    if (_disposed || _composition.closing) return;
+    try {
+      // 回收原件与过期回执都要删数据库行，必须占用独占写锁；保活集合在同一
+      // 段锁内重算，避免把刚刚提交引用的附件当成孤儿。
+      await _composition.gate.exclusive(() async {
+        final keep = await AssetStore.retainedHashes(
+          _composition.db,
+          now: _composition.clock(),
+        );
+        await _composition.assets.collectGarbage(_composition.db, keep: keep);
+        await _composition.receipts.prune();
+      });
+    } catch (error, stack) {
+      _composition.crashLog.record(error, stack, kind: 'cleanup_storage');
     }
     if (_disposed || _composition.closing) return;
     try {

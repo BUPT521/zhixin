@@ -70,7 +70,8 @@ class DataPackageService {
         root = filesDir,
         version = appVersion,
         schema = schemaVersion;
-    final stamp = clock().toUtc().toIso8601String();
+    final now = clock().toUtc();
+    final stamp = now.toIso8601String();
     final limits = budget;
     return Isolate.run(() async {
       final temp = await Directory.systemTemp.createTemp('zhixin_export_');
@@ -105,10 +106,9 @@ class DataPackageService {
         final digests = <String, String>{};
         final read = openReadOnlyDatabase(copy);
         try {
-          for (final hash in await AssetStore.currentHashes(
-            read,
-            includeDeleted: true,
-          )) {
+          // 回收站保留期内的图片仍要带上；过了保留期的原件可能已经被回收，
+          // 不再要求包内包含。
+          for (final hash in await AssetStore.retainedHashes(read, now: now)) {
             if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
               throw const BackupException('附件哈希格式不正确');
             }
@@ -158,11 +158,13 @@ class DataPackageService {
   Future<RestoreInspection> inspectPackage(Uint8List bytes) {
     final currentSchema = schemaVersion;
     final currentBudget = budget;
+    final now = clock().toUtc();
     return Isolate.run(
       () => _inspectPackageInIsolate(
         bytes: bytes,
         schemaVersion: currentSchema,
         budget: currentBudget,
+        now: now,
       ),
     );
   }
@@ -171,6 +173,7 @@ class DataPackageService {
     required Uint8List bytes,
     required int schemaVersion,
     required PackageBudget budget,
+    required DateTime now,
   }) async {
     final archive = _decodeArchiveWith(bytes, budget);
     final manifest = _readManifest(archive);
@@ -205,8 +208,10 @@ class DataPackageService {
           checked,
           includeDeleted: true,
         );
-        if (hashes.length != assets.length ||
-            !hashes.containsAll(manifest.assets.values)) {
+        final retained = await AssetStore.retainedHashes(checked, now: now);
+        final manifestHashes = manifest.assets.values.toSet();
+        if (!manifestHashes.containsAll(retained) ||
+            !hashes.containsAll(manifestHashes)) {
           throw const BackupException('附件清单与数据库引用不一致');
         }
       } finally {

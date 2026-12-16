@@ -767,6 +767,7 @@ void main() {
       dbPath: dbPath,
       appVersion: 'test',
       schemaVersion: zhixinSchemaVersion,
+      clock: () => DateTime.utc(2026, 12, 16, 12),
     );
     final bytes = await packages.exportPackage();
     final inspection = await packages.inspectPackage(bytes);

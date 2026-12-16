@@ -159,7 +159,10 @@ void main() {
     final shared = File('${images.path}/$image');
     await shared.writeAsBytes([1]);
 
-    final store = AttachmentStore(filesDir: root.path);
+    final store = AttachmentStore(
+      filesDir: root.path,
+      clock: () => DateTime.utc(2026, 12, 16, 12),
+    );
     await store.cleanupUnreferenced(db);
     expect(await shared.exists(), isTrue);
 
@@ -185,7 +188,10 @@ void main() {
   });
 
   test('缓存写入到事务提交前受保护，提交后才可清理', () async {
-    final cache = AttachmentCache(filesDir: () => root.path);
+    final cache = AttachmentCache(
+      filesDir: () => root.path,
+      clock: () => DateTime.utc(2026, 12, 16, 12),
+    );
     final bytes = Uint8List.fromList([7, 8, 9]);
     final source = File('${root.path}/来源图片.bin');
     await source.writeAsBytes(bytes);
@@ -229,7 +235,10 @@ void main() {
       'deleted_at': '2026-12-16 10:00:00',
     });
 
-    final cache = AttachmentCache(filesDir: () => root.path);
+    final cache = AttachmentCache(
+      filesDir: () => root.path,
+      clock: () => DateTime.utc(2026, 12, 16, 12),
+    );
     await cache.rebuild(db, assets);
 
     expect(await File(cache.pathFor(hash)).exists(), isTrue);

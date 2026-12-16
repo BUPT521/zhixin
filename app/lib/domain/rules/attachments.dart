@@ -8,6 +8,12 @@ const String questionImagesDirName = 'question_images';
 /// 按内容哈希分目录保存的附件对象目录名；与业务库放在同一个数据目录下。
 const String assetsDirName = 'assets';
 
+/// 回收站保留期，从 `deleted_at` 起算（01 第 8.2 节）。
+///
+/// 保留期内软删除行仍参与附件保活与缓存重建；过了保留期，行还在但原件可以
+/// 回收，导出与恢复校验也不再要求带着这些图片。
+const Duration trashRetention = Duration(days: 30);
+
 /// 附件在 `assets/` 目录下的两级相对路径：前两位十六进制哈希作分桶目录，
 /// 避免单目录文件过多时检索退化（ADR-0103）。
 String assetRelativePath(String hash) {

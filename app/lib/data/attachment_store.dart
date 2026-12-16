@@ -6,19 +6,42 @@ import 'db/raw_executor.dart';
 import 'db/sql.dart';
 
 import '../domain/rules/attachments.dart';
+import '../domain/rules/time_format.dart';
+import '../domain/rules/time_policy.dart';
 
-/// 图片缓存与原件共用的图片引用来源：消息、题目与材料页的图片列。
+/// 附件保活的行条件与参数（01 第 8.2 节）：未删除、软删除尚未过回收站保留期，
+/// 或者这一行仍在 `sync_outbox` 里等待同步确认。
 ///
-/// 不按 deleted_at 过滤，回收站中的行在保留期内仍需要本机图片；同步与原件
-/// 回收是否排除软删除行由各自调用方决定。
-Future<Set<String>> attachmentImageReferences(RawExecutor executor) async {
+/// 占位符依次是截止时间与表名。删除还没被回执确认时必须继续保留原件，否则
+/// 离线删除在恢复或撤销之前就把图片清掉了。
+({String sql, List<Object?> args}) retainedAttachmentRowCondition(
+  String table,
+  DateTime now,
+) {
+  final cutoff = formatDateTime(now.subtract(trashRetention));
+  return (
+    sql:
+        '(deleted_at IS NULL OR deleted_at >= ? '
+        'OR id IN (SELECT row_id FROM sync_outbox WHERE table_name = ?))',
+    args: [cutoff, table],
+  );
+}
+
+/// 图片缓存与原件共用的图片引用来源：消息、题目与材料页的图片列，只取保活
+/// 范围内的行；回收站里的行在保留期内仍需要本机图片。
+Future<Set<String>> retainedImageReferences(
+  RawExecutor executor, {
+  required DateTime now,
+}) async {
   final refs = <String>{};
   for (final table in const ['message', 'question']) {
+    final (:sql, :args) = retainedAttachmentRowCondition(table, now);
     final rows = await selectRows(
       executor,
       table,
       columns: ['image_hashes_json'],
-      where: 'image_hashes_json IS NOT NULL',
+      where: 'image_hashes_json IS NOT NULL AND $sql',
+      whereArgs: args,
     );
     for (final row in rows) {
       refs.addAll(
@@ -26,11 +49,13 @@ Future<Set<String>> attachmentImageReferences(RawExecutor executor) async {
       );
     }
   }
+  final (:sql, :args) = retainedAttachmentRowCondition('material_page', now);
   final pages = await selectRows(
     executor,
     'material_page',
     columns: ['image_hash'],
-    where: "image_hash IS NOT NULL AND image_hash != ''",
+    where: "image_hash IS NOT NULL AND image_hash != '' AND $sql",
+    whereArgs: args,
   );
   for (final row in pages) {
     final value = row['image_hash'];
@@ -41,10 +66,15 @@ Future<Set<String>> attachmentImageReferences(RawExecutor executor) async {
 
 /// 按数据库中的图片引用读取或回收附件文件。
 class AttachmentStore {
-  AttachmentStore({required this.filesDir, this.isProtected});
+  AttachmentStore({
+    required this.filesDir,
+    this.isProtected,
+    this.clock = systemClock,
+  });
 
   final String filesDir;
   final bool Function(String path)? isProtected;
+  final Clock clock;
 
   bool _protected(String path) => isProtected?.call(path) ?? false;
 
@@ -55,7 +85,7 @@ class AttachmentStore {
       p.absolute(p.join(filesDir, questionImagesDirName)),
     );
     final paths = <String>{};
-    for (final value in await attachmentImageReferences(executor)) {
+    for (final value in await retainedImageReferences(executor, now: clock())) {
       final path = p.normalize(p.absolute(resolveAttachment(filesDir, value)));
       if (p.isWithin(root, path)) paths.add(path);
     }
