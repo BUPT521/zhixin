@@ -15,6 +15,7 @@ import 'platform/first_frame.dart';
 import 'platform/onboarding_store.dart';
 import 'platform/theme_preference_store.dart';
 import 'ui/home_shell.dart';
+import 'ui/active_beat.dart';
 import 'ui/onboarding_consent.dart';
 import 'ui/onboarding_controller.dart';
 import 'ui/onboarding_page.dart';
@@ -514,12 +515,12 @@ class _AppHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = onboarding;
-    if (controller == null) return const HomeShell();
+    if (controller == null) return const ActiveBeat(child: HomeShell());
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
         if (controller.termsOnly) return _ConsentOnHome(controller: controller);
-        if (controller.finished) return const HomeShell();
+        if (controller.finished) return const ActiveBeat(child: HomeShell());
         return OnboardingPage(controller: controller);
       },
     );
@@ -682,7 +683,8 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
   }
 
   @override
-  Widget build(BuildContext context) => const HomeShell();
+  Widget build(BuildContext context) =>
+      const ActiveBeat(child: HomeShell());
 }
 
 /// 双端滚动行为：iOS / macOS 显式使用橡皮筋弹性回弹（BouncingScrollPhysics），
