@@ -44,12 +44,33 @@ DsmlRead readDsmlToolCalls(String text) {
   if (!text.contains(_markerBare)) {
     return DsmlRead(text: text, calls: const []);
   }
-  final calls = _callsIn(text);
+  return DsmlRead(text: _withoutTags(text), calls: _callsIn(text));
+}
+
+/// 增量可能在标记中间结束。未确定的后缀留在原始缓冲区，
+/// 下一段到达后仍可识别普通正文中的小于号。
+String dsmlPreview(String text) {
+  final start = text.lastIndexOf('<');
+  if (start >= 0 && text.length - start < _tagClose.length) {
+    final suffix = text.substring(start);
+    if (_tagOpen.startsWith(suffix) || _tagClose.startsWith(suffix)) {
+      text = text.substring(0, start);
+    }
+  }
+  return text.contains(_markerBare) ? _withoutTags(text) : text;
+}
+
+String _withoutTags(String text) {
   var cleaned = text;
   while (true) {
     final start = cleaned.indexOf(_tagOpen);
     if (start < 0) break;
-    final close = _wrapperClose.firstMatch(cleaned.substring(start));
+    final block = cleaned.substring(start);
+    final close =
+        (_invokeOpen.matchAsPrefix(block) == null
+                ? _wrapperClose
+                : _invokeClose)
+            .firstMatch(block);
     if (close == null) {
       // 没有闭合标记：这一块延伸到正文末尾，后面的内容都算标记内容。
       cleaned = cleaned.substring(0, start);
@@ -61,13 +82,14 @@ DsmlRead readDsmlToolCalls(String text) {
   }
   // 没有块结构的孤立标记与残留标签一并删掉。
   cleaned = cleaned.replaceAll(_anyTag, '').replaceAll(_markerBare, '');
-  return DsmlRead(text: cleaned.trim(), calls: calls);
+  return cleaned.trim();
 }
 
 final RegExp _wrapperClose = RegExp(
   '$_tagClose\\s*(?:tool_calls|function_calls|calls)\\s*>',
 );
 
+final RegExp _invokeClose = RegExp('$_tagClose\\s*invoke\\s*>');
 final RegExp _invokeOpen = RegExp('$_tagOpen\\s*invoke\\s+([^>]*)>');
 
 final RegExp _parameterOpen = RegExp(
@@ -100,7 +122,10 @@ List<LlmToolCall> _callsIn(String block) {
         ? openings[index + 1].start
         : block.length;
     final body = block.substring(opening.end, bodyEnd);
-    final arguments = _argumentsIn(body);
+    final close = _invokeClose.firstMatch(body);
+    final arguments = _argumentsIn(
+      close == null ? body : body.substring(0, close.start),
+    );
     if (arguments == null) continue;
     final encoded = jsonEncode(arguments);
     if (!seen.add((name, encoded))) continue;

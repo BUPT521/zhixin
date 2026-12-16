@@ -1403,6 +1403,86 @@ void main() {
     expect(legacy.map((item) => item.id), ['msg-1', 'msg-2']);
   });
 
+  test('普通请求续接失败时保留上一轮正文，不依赖预览回调', () async {
+    var requests = 0;
+    final service = await serviceWith(
+      MockClient((request) async {
+        if (++requests == 1) {
+          return _chatReply(
+            text: '先读原文。',
+            calls: [
+              _callItem('page', readMaterialPageTool, {
+                'material_id': 'mat-2',
+                'page_no': 7,
+              }),
+            ],
+          );
+        }
+        return http.Response('denied', 403);
+      }),
+    );
+    final reply = await service.ask(
+      context: withMaterial(),
+      history: const [],
+      text: '请看原文',
+    );
+    expect(reply.interrupted, isTrue);
+    expect(reply.text, '先读原文。');
+    expect(requests, 2);
+  });
+
+  test('流式中断保存正文，未闭合调用的参数不进入预览和历史', () async {
+    const marker =
+        '｜'
+        'DSML'
+        '｜';
+    final partials = <String>[];
+    final service = await serviceWith(
+      MockClient.streaming(
+        (request, body) async => _stream(
+          '${_textDelta('开头<$marker invoke name="read">内部参数')}'
+          'event: error\ndata: {"type":"error","error":{"message":"服务中断"}}\n\n',
+        ),
+      ),
+    );
+    final reply = await service.ask(
+      context: context(),
+      history: const [],
+      text: '你好',
+      onText: partials.add,
+    );
+    expect(reply.interrupted, isTrue);
+    expect(reply.text, '开头');
+    expect(partials, ['开头']);
+  });
+
+  test('工具不可用后的纯文本回答保留截断标记', () async {
+    final service = await serviceWith(
+      MockClient((request) async {
+        final tools = (jsonDecode(request.body) as Map)['tools'];
+        if (tools is List && tools.isNotEmpty) {
+          return http.Response(
+            jsonEncode({
+              'error': {'message': 'tools are not supported'},
+            }),
+            400,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return _jsonReply({...chatReply(text: '未完成'), 'status': 'incomplete'});
+      }),
+    );
+    final reply = await service.ask(
+      context: context(),
+      history: const [],
+      text: '你好',
+    );
+    expect(reply.text, '未完成');
+    expect(reply.truncated, isTrue);
+    expect(reply.toolsSkipped, isTrue);
+    expect(reply.nextSteps, isEmpty);
+  });
+
   test('模型拒绝工具声明时用首轮证据普通请求回答', () async {
     var plainRequests = 0;
     var plainBudgetMs = 0;

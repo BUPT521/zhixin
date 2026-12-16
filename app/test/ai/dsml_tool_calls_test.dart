@@ -14,6 +14,28 @@ String _open(String body) => '<$_m $body>';
 String _close(String body) => '</$_m $body>';
 
 void main() {
+  test('独立调用后继续显示正文，任意增量切点都不暴露标签或参数', () {
+    final call =
+        '${_open('invoke name="search_memory"')}'
+        '${_open('parameter name="query"')}内部参数${_close('parameter')}'
+        '${_close('invoke')}';
+    for (final block in [call, '${_open('calls')}$call${_close('calls')}']) {
+      for (var i = 0; i <= block.length; i++) {
+        expect(
+          dsmlPreview('前文${block.substring(0, i)}'),
+          '前文',
+          reason: '切点 $i',
+        );
+      }
+      final raw = '前文$block后文';
+      expect(dsmlPreview(raw), '前文后文');
+      final read = readDsmlToolCalls(raw);
+      expect(read.text, '前文后文');
+      expect(jsonDecode(read.calls.single.arguments), {'query': '内部参数'});
+    }
+    expect(dsmlPreview('x < 2'), 'x < 2');
+  });
+
   test('整段标记读成工具调用，正文为空', () {
     final raw =
         '${_open('tool_calls')}'

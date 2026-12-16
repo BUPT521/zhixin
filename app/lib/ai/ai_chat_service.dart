@@ -213,9 +213,15 @@ class AiChatService implements BuddyAi {
         budget: budget,
       );
       final body = plain.text.trim();
-      if (body.isEmpty) rethrow;
+      if (body.isEmpty) {
+        throw const LlmException(LlmFailure.badResponse, '普通请求没有返回正文');
+      }
       // 这一次只拿到正文：引用、下一步建议与记忆都没有，界面要说明。
-      return BuddyReply(text: body, toolsSkipped: true);
+      return BuddyReply(
+        text: body,
+        toolsSkipped: true,
+        truncated: plain.truncated,
+      );
     } finally {
       client.dispose();
     }

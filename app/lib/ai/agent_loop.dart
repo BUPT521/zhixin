@@ -1,5 +1,6 @@
 import '../domain/rules/content_identity.dart';
 import 'agent_tools.dart';
+import 'dsml_tool_calls.dart';
 import 'llm_client.dart';
 import 'llm_context_budget.dart';
 import 'llm_reply_reader.dart';
@@ -141,8 +142,9 @@ class AgentLoop {
         }
         rethrow;
       }
-      if (error.failure == LlmFailure.cancelled || text.hasVisibleText) {
-        return AgentTurn.interrupted(text.finishPreview(), error);
+      final partial = text.finishPreview();
+      if (error.failure == LlmFailure.cancelled || partial.isNotEmpty) {
+        return AgentTurn.interrupted(partial, error);
       }
       rethrow;
     }
@@ -172,8 +174,6 @@ class _AgentTranscript {
   }
 }
 
-/// 参数不做处理；没有给出编译函数时原样发送。
-
 /// 面向界面的正文预览，独立于发给模型的上下文。
 ///
 /// 回调最多每帧一次，页面再按帧合并：服务端已经把正文增量摊到稳定节奏上
@@ -194,7 +194,7 @@ class _TurnText {
   void addDelta(String delta) {
     _pending.write(delta);
     if (!hasVisibleText || _clock.elapsed - _lastEmit >= _interval) {
-      _emit(_join(committed, _pending.toString()));
+      _emit(_join(committed, dsmlPreview(_pending.toString())));
     }
   }
 
@@ -205,13 +205,12 @@ class _TurnText {
   }
 
   String finishPreview() {
-    if (!hasVisibleText) return '';
-    _emit(_join(committed, _pending.toString()));
+    _emit(_join(committed, dsmlPreview(_pending.toString())));
     return _visible;
   }
 
   void _emit(String text) {
-    if (text.isEmpty || text == _visible) return;
+    if (text == _visible) return;
     _visible = text;
     _lastEmit = _clock.elapsed;
     onText?.call(text);
