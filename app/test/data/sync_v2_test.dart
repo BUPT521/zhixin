@@ -51,6 +51,28 @@ void main() {
                 'deleted_at': null,
               },
       );
+  SyncRowData pageRow(
+    int seq, {
+    required String id,
+    String materialId = 'm',
+    int pageNo = 1,
+  }) => SyncRowData(
+    tableName: 'material_page',
+    rowId: id,
+    updatedAt: time,
+    serverSeq: seq,
+    payload: {
+      'id': id,
+      'material_id': materialId,
+      'page_no': pageNo,
+      'label': '第 $pageNo 页',
+      'content': '',
+      'image_hash': null,
+      'created_at': time,
+      'updated_at': time,
+      'deleted_at': null,
+    },
+  );
   Future<int> apply(int after, List<SyncRowData> rows) => repo.applyPage(
     ServerSyncPullResult(
       head: rows.last.serverSeq,
@@ -97,6 +119,31 @@ void main() {
     );
     expect(await repo.rowPayload(table, 'a'), isNull);
     expect((await repo.cursor()).lastSeq, 0);
+  });
+  test('唯一键冲突回滚整页并给出可理解的冲突说明', () async {
+    await writes.run(
+      (txn) => txn.insertValues('material', {
+        'id': 'm',
+        'title': 'doc',
+        'source_kind': 'pdf',
+        'created_at': time,
+        'updated_at': time,
+      }),
+    );
+    await apply(0, [pageRow(1, id: 'p1')]);
+    await expectLater(
+      apply(1, [pageRow(2, id: 'p2')]),
+      throwsA(
+        isA<SyncRowConflict>().having(
+          (error) => error.toString(),
+          'message',
+          contains('唯一键冲突'),
+        ),
+      ),
+    );
+    expect((await repo.cursor()).lastSeq, 1);
+    expect(await repo.rowPayload('material_page', 'p2'), isNull);
+    expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
   });
   test('推送期间同毫秒的再次编辑保留在队列', () async {
     await insert();

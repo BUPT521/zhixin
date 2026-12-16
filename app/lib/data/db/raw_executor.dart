@@ -46,6 +46,20 @@ bool isSqliteConstraintError(Object error) {
       cause.resultCode == sqlite.SqlError.SQLITE_CONSTRAINT;
 }
 
+/// 唯一键或主键冲突：同一业务键在本机已经有另一条记录。
+///
+/// 这类冲突说明两端对同一业务键各建了一行，需要人工核对；与列结构不符、
+/// 外键缺失等其它约束错误分开，界面据此给出可理解的说明。
+bool isUniqueConstraintError(Object error) {
+  final cause = unwrapDatabaseError(error);
+  return cause is sqlite.SqliteException &&
+      cause.resultCode == sqlite.SqlError.SQLITE_CONSTRAINT &&
+      (cause.extendedResultCode ==
+              sqlite.SqlExtendedError.SQLITE_CONSTRAINT_UNIQUE ||
+          cause.extendedResultCode ==
+              sqlite.SqlExtendedError.SQLITE_CONSTRAINT_PRIMARYKEY);
+}
+
 /// 按语句开头的关键字给原生语句分类；前导空白不影响判断。
 ///
 /// 两条实现（drift 连接与只读副本用的 `sqlite3`）都按这一个分类分派，

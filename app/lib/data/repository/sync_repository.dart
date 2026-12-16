@@ -16,6 +16,20 @@ const String syncGenerationMetaKey = 'sync_generation';
 /// 标记区分“其他设备已经写过云端”和“本机首推只完成了一部分”。
 const String syncBaselinePushMetaKey = 'sync_baseline_push_started';
 
+/// 拉取的行与本机已有记录在唯一键上冲突。
+///
+/// 整页事务已经回滚，游标不前进、本机不覆盖；消息提示用户核对两端数据，
+/// 避免把约束错误当成未知故障或悄悄跳过这一行。
+class SyncRowConflict implements Exception {
+  const SyncRowConflict(this.tableName, this.rowId);
+
+  final String tableName;
+  final String rowId;
+
+  @override
+  String toString() => '同步的 $tableName 记录（$rowId）与本机现有记录的唯一键冲突，请核对两端数据后再同步';
+}
+
 /// 待推送的行与本地游标（01 `sync_outbox`、`app_meta`）。
 ///
 /// 客户端只保存待推送行的主键队列：推送时按表依赖顺序读出当前整行，与服务端
@@ -305,7 +319,17 @@ class SyncRepository {
         );
         _validatePayload(row, columns);
       }
-      await _apply(txn, row);
+      try {
+        await _apply(txn, row);
+      } catch (error, stack) {
+        if (isUniqueConstraintError(error)) {
+          Error.throwWithStackTrace(
+            SyncRowConflict(row.tableName, row.rowId),
+            stack,
+          );
+        }
+        rethrow;
+      }
       seq = row.serverSeq;
     }
     if (page.hasMore ? (seq == after || seq >= page.head) : seq != page.head) {
