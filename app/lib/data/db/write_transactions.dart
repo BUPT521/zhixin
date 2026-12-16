@@ -16,13 +16,14 @@ class WriteTransaction {
   final RawExecutor executor;
   final Set<String> _changedTables;
   final DateTime Function() _clock;
+  late final DateTime _now = _clock();
   String? _receiptId;
 
   /// 本次事务的统一时刻，写库与回执共用。
-  DateTime get now => _clock();
+  DateTime get now => _now;
 
   /// 毫秒 UTC ISO-8601 文本（01 D7）。
-  String get stamp => formatDateTime(_clock());
+  String get stamp => formatDateTime(_now);
 
   /// 记录本次事务触及的表名，供 [GuardedDatabase] 在提交后刷新订阅与向量索引。
   void touchTable(String table) => _changedTables.add(table);
@@ -32,7 +33,7 @@ class WriteTransaction {
     if (!syncedTableNames.contains(tableName)) return;
     _changedTables.add(tableName);
     _changedTables.add('sync_outbox');
-    final nowIso = formatDateTime(_clock());
+    final nowIso = stamp;
     await executor.execute(
       'INSERT INTO sync_outbox (table_name, row_id, queued_at) VALUES (?, ?, ?) '
       'ON CONFLICT (table_name, row_id) DO UPDATE SET queued_at = excluded.queued_at',
