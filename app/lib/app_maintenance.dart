@@ -26,11 +26,14 @@ class AppMaintenance {
   Future<void> maintainAttachments() async {
     if (_composition.closing) return;
     try {
-      await AttachmentStore(filesDir: _composition.paths.filesDir)
-          .cleanupUnreferenced(_composition.db);
-      await _composition.gate.shared(
-        () => _composition.assets.collectOrphanFiles(_composition.db),
-      );
+      // 扫描与删除期间持有共享锁，空间切换与业务写入等独占操作等清理结束。
+      await _composition.gate.shared(() async {
+        await AttachmentStore(
+          filesDir: _composition.paths.filesDir,
+          isProtected: _composition.attachmentCache.protects,
+        ).cleanupUnreferenced(_composition.db);
+        await _composition.assets.collectOrphanFiles(_composition.db);
+      });
     } catch (error, stack) {
       _composition.crashLog.record(error, stack, kind: 'cleanup_attachments');
     }

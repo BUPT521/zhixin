@@ -380,24 +380,29 @@ class DiscussionService {
 
     final before = await _promptHistory(conversationId);
     final ingested = await cache.ingest(paths);
-    final userMessage = await transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      if (needsReopen) {
-        await conversations.reopen(conversationId, transaction: txn);
-      }
-      for (final item in ingested.pending) {
-        await assets.putBytes(txn.executor, item.hash, item.bytes);
-      }
-      return conversations.append(
-        conversationId,
-        role: MessageRole.user,
-        questionId: questionId,
-        attemptId: attemptId,
-        content: trimmed,
-        imageHashes: ingested.refs,
-        transaction: txn,
-      );
-    });
+    late final ChatMessage userMessage;
+    try {
+      userMessage = await transactions.run((txn) async {
+        ensureAnswerEpoch(runtime, requestEpoch);
+        if (needsReopen) {
+          await conversations.reopen(conversationId, transaction: txn);
+        }
+        for (final item in ingested.pending) {
+          await assets.putBytes(txn.executor, item.hash, item.bytes);
+        }
+        return conversations.append(
+          conversationId,
+          role: MessageRole.user,
+          questionId: questionId,
+          attemptId: attemptId,
+          content: trimmed,
+          imageHashes: ingested.refs,
+          transaction: txn,
+        );
+      });
+    } finally {
+      ingested.markSettled();
+    }
     onUserMessage?.call(userMessage);
     return _answer(
       conversationId: conversationId,

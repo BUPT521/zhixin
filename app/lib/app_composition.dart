@@ -429,9 +429,10 @@ class AppComposition {
   );
 
   Future<void> _cleanupAttachmentPaths(Iterable<String> paths) => _gate.shared(
-    () =>
-        AttachmentStore(filesDir: this.paths.filesDir)
-            .cleanupCandidates(_db, paths),
+    () => AttachmentStore(
+      filesDir: this.paths.filesDir,
+      isProtected: _attachmentCache.protects,
+    ).cleanupCandidates(_db, paths),
   );
 
   Future<void> initialize({

@@ -333,32 +333,36 @@ class LearningService {
     if (text.isEmpty && images.isEmpty) throw const UserFailure('题目不能为空');
     final requestEpoch = runtime.dataEpoch;
     final ingested = await _cache.ingest(images);
-    return transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      for (final image in ingested.pending) {
-        await _assets.putBytes(txn.executor, image.hash, image.bytes);
-      }
-      final questionId = await questions.create(
-        goalId: goalId,
-        conversationId: conversationId,
-        materialId: materialId,
-        pageNo: pageNo,
-        stem: text,
-        imageHashes: ingested.refs,
-        referenceSolution: referenceSolution,
-        transaction: txn,
-      );
-      if (tagNames.isNotEmpty) {
-        await questions.setTags(
-          questionId,
-          tagNames,
+    try {
+      return await transactions.run((txn) async {
+        ensureAnswerEpoch(runtime, requestEpoch);
+        for (final image in ingested.pending) {
+          await _assets.putBytes(txn.executor, image.hash, image.bytes);
+        }
+        final questionId = await questions.create(
           goalId: goalId,
+          conversationId: conversationId,
+          materialId: materialId,
+          pageNo: pageNo,
+          stem: text,
+          imageHashes: ingested.refs,
+          referenceSolution: referenceSolution,
           transaction: txn,
         );
-      }
-      await attempts.ensureOpen(questionId, transaction: txn);
-      return questionId;
-    });
+        if (tagNames.isNotEmpty) {
+          await questions.setTags(
+            questionId,
+            tagNames,
+            goalId: goalId,
+            transaction: txn,
+          );
+        }
+        await attempts.ensureOpen(questionId, transaction: txn);
+        return questionId;
+      });
+    } finally {
+      ingested.markSettled();
+    }
   }
 
   Future<Attempt> openAttempt(

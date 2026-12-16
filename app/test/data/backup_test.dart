@@ -741,4 +741,38 @@ void main() {
     final restoredFile = await targetAssets.fileFor(restoredDb, imageHash);
     expect(restoredFile.existsSync(), isTrue);
   });
+
+  test('导出包保留回收站中软删除行的图片', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_deleted_asset_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final db = await openZhixinDatabase(path: dbPath);
+    addTearDown(db.close);
+
+    final imageBytes = Uint8List.fromList([9, 8, 7]);
+    final imageHash = AssetStore.hashBytes(imageBytes);
+    final assets = AssetStore(filesDir: dir.path);
+    await assets.putBytes(db, imageHash, imageBytes);
+    await insertRow(db, 'question', {
+      'id': 'q-deleted',
+      'stem': '已删除的题目',
+      'image_hashes_json': jsonEncode([imageHash]),
+      'created_at': '2026-12-16 09:00:00',
+      'updated_at': '2026-12-16 09:00:00',
+      'deleted_at': '2026-12-16 10:00:00',
+    });
+
+    final packages = DataPackageService(
+      filesDir: dir.path,
+      dbPath: dbPath,
+      appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
+    );
+    final bytes = await packages.exportPackage();
+    final inspection = await packages.inspectPackage(bytes);
+    expect(
+      inspection.assets.keys,
+      contains(assetZipPath(imageHash, sharded: true)),
+    );
+  });
 }

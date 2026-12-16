@@ -105,7 +105,10 @@ class DataPackageService {
         final digests = <String, String>{};
         final read = openReadOnlyDatabase(copy);
         try {
-          for (final hash in await AssetStore.currentHashes(read)) {
+          for (final hash in await AssetStore.currentHashes(
+            read,
+            includeDeleted: true,
+          )) {
             if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
               throw const BackupException('附件哈希格式不正确');
             }
@@ -198,7 +201,10 @@ class DataPackageService {
       );
       final checked = openReadOnlyDatabase(stagedDbPath);
       try {
-        final hashes = await AssetStore.currentHashes(checked);
+        final hashes = await AssetStore.currentHashes(
+          checked,
+          includeDeleted: true,
+        );
         if (hashes.length != assets.length ||
             !hashes.containsAll(manifest.assets.values)) {
           throw const BackupException('附件清单与数据库引用不一致');

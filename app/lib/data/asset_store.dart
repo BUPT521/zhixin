@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import 'atomic_file.dart';
+import 'attachment_store.dart';
 import 'db/drift/app_database.dart' show registerDatabaseCloseHook;
 import 'db/drift/tables.dart'
     show AttachmentReferenceKind, attachmentReferenceColumns;
@@ -323,15 +324,21 @@ class AssetStore {
   }
 
   /// 当前仍未软删的业务表行所引用的全部有效附件哈希集合。
-  static Future<Set<String>> currentHashes(RawExecutor executor) async {
+  static Future<Set<String>> currentHashes(
+    RawExecutor executor, {
+    bool includeDeleted = false,
+  }) async {
     final result = <String>{};
     for (final declared in attachmentReferenceColumns.entries) {
       final (table, column) = _splitColumn(declared.key);
+      final where = includeDeleted
+          ? "$column IS NOT NULL AND $column != ''"
+          : "$column IS NOT NULL AND $column != '' AND deleted_at IS NULL";
       final rows = await selectRows(
         executor,
         table,
         columns: [column],
-        where: "$column IS NOT NULL AND $column != '' AND deleted_at IS NULL",
+        where: where,
       );
       for (final row in rows) {
         final raw = row[column];
@@ -370,6 +377,28 @@ class AttachmentCache {
 
   final String Function() filesDir;
   static const String pendingFileName = 'attachment_cache.pending';
+  final Map<String, int> _reserved = {};
+
+  static String _pathKey(String path) => p.normalize(p.absolute(path));
+
+  /// 缓存文件是否正在写入或已写入但尚未提交为业务引用。
+  bool protects(String path) => (_reserved[_pathKey(path)] ?? 0) > 0;
+
+  void _reserve(String key) {
+    _reserved[key] = (_reserved[key] ?? 0) + 1;
+  }
+
+  void _release(Iterable<String> keys) {
+    for (final key in keys) {
+      final count = _reserved[key];
+      if (count == null) continue;
+      if (count <= 1) {
+        _reserved.remove(key);
+      } else {
+        _reserved[key] = count - 1;
+      }
+    }
+  }
 
   String directory() => p.join(filesDir(), questionImagesDirName);
   String pathFor(String hash) => p.join(directory(), hash);
@@ -378,6 +407,7 @@ class AttachmentCache {
     if (paths.isEmpty) return const IngestedAttachments([], []);
     final refs = <String>{};
     final pending = <String, Uint8List>{};
+    final reserved = <String>[];
     for (final path in paths) {
       try {
         final source = AssetStore.isHash(path) || !p.isAbsolute(path)
@@ -386,6 +416,9 @@ class AttachmentCache {
         final bytes = await File(source).readAsBytes();
         final hash = AssetStore.hashBytes(bytes);
         if (!pending.containsKey(hash)) {
+          final key = _pathKey(pathFor(hash));
+          _reserve(key);
+          reserved.add(key);
           await write(hash, bytes);
           pending[hash] = bytes;
         }
@@ -397,7 +430,7 @@ class AttachmentCache {
     return IngestedAttachments(refs.toList(growable: false), [
       for (final entry in pending.entries)
         (hash: entry.key, bytes: entry.value),
-    ]);
+    ], onSettled: () => _release(reserved));
   }
 
   File get _pendingFile => File(p.join(filesDir(), pendingFileName));
@@ -433,39 +466,8 @@ class AttachmentCache {
 
   Future<void> rebuild(RawExecutor executor, AssetStore assets) async {
     final hashes = <String>{};
-    for (final declared in const [
-      'message.image_hashes_json',
-      'question.image_hashes_json',
-    ]) {
-      final sep = declared.indexOf('.');
-      final table = declared.substring(0, sep);
-      final col = declared.substring(sep + 1);
-      final rows = await selectRows(
-        executor,
-        table,
-        columns: [col],
-        where: "$col IS NOT NULL AND $col != '[]' AND deleted_at IS NULL",
-      );
-      for (final row in rows) {
-        final raw = row[col] as String?;
-        if (raw == null || raw.isEmpty) continue;
-        AssetStore._collectHashFromText(
-          hashes,
-          raw,
-          AttachmentReferenceKind.hashArray,
-        );
-      }
-    }
-    final pageRows = await selectRows(
-      executor,
-      'material_page',
-      columns: ['image_hash'],
-      where:
-          "image_hash IS NOT NULL AND image_hash != '' AND deleted_at IS NULL",
-    );
-    for (final row in pageRows) {
-      final hash = row['image_hash'] as String?;
-      if (hash != null && AssetStore.isHash(hash)) hashes.add(hash);
+    for (final ref in await attachmentImageReferences(executor)) {
+      if (AssetStore.isHash(ref)) hashes.add(ref);
     }
 
     for (final hash in hashes) {
@@ -482,8 +484,12 @@ class AttachmentCache {
 }
 
 class IngestedAttachments {
-  const IngestedAttachments(this.refs, this.pending);
+  const IngestedAttachments(this.refs, this.pending, {this.onSettled});
 
   final List<String> refs;
   final List<({String hash, Uint8List bytes})> pending;
+  final void Function()? onSettled;
+
+  /// 数据库事务提交或失败之后调用，解除本次写入的缓存文件保护。
+  void markSettled() => onSettled?.call();
 }
