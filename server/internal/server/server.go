@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/BUPT521/zhixin/server/internal/accountadmin"
 	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -344,7 +343,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		llm:      llmProxy,
 		payments: st.payments,
 		llmAdmin: llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
-		accounts: accountadmin.New(st.Auth, st.Quota, st.Quota, st.Quota,
+		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota,
 			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
 		feedback:            feedbackHandler,

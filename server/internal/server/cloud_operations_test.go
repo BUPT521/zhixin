@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/BUPT521/zhixin/server/internal/accountadmin"
+	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/ratelimit"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
@@ -247,7 +247,7 @@ func TestExclusiveAccountRefusesWhileAWritesInFlight(t *testing.T) {
 		return nil
 	})
 	err := deleteAccount(context.Background(), "user")
-	if !errors.Is(err, accountadmin.ErrAccountBusy) {
+	if !errors.Is(err, admin.ErrAccountBusy) {
 		t.Fatalf("有写在途时应返回 ErrAccountBusy，得到 %v", err)
 	}
 	if called {

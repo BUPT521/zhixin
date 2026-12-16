@@ -1,10 +1,10 @@
-// Package accountadmin 是管理后台的账号管理：列出与搜索账号、注销账号，以及
+// Package admin 是管理后台的账号管理：列出与搜索账号、注销账号，以及
 // 调整单个账号的每日模型额度。
 //
 // 账号与登录方式由 auth 存储提供，额度由 llmproxy 的额度存储提供，注销复用
 // auth.Service 的账号清理；这里只做管理接口的校验、分页与视图组装，不重新实现
 // 额度判定或账号删除。管理令牌由 internal/admin 的中间件校验。
-package accountadmin
+package admin
 
 import (
 	"context"
@@ -18,7 +18,6 @@ import (
 
 	"github.com/oapi-codegen/runtime/types"
 
-	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
@@ -38,7 +37,7 @@ const (
 
 // ErrAccountBusy 表示这个账号有云端写入在途，注销要等它们结束再试。装配处把
 // 云端写入互斥的独占入口接到注销上，处理器据此回 409 conflict。
-var ErrAccountBusy = errors.New("accountadmin: another cloud operation is in progress")
+var ErrAccountBusy = errors.New("admin: another cloud operation is in progress")
 
 // AccountStore 是账号管理需要的 auth 存储子集。账号列表与管理接口都不看密码，
 // 但复用 auth.Store 的实现，避免另一套账号索引。
@@ -49,7 +48,7 @@ type AccountStore interface {
 }
 
 // Admin 承载 /admin/v1/accounts 下的处理器。
-type Admin struct {
+type AccountAdmin struct {
 	accounts   AccountStore
 	quota      llmproxy.Quota
 	quotaAdmin llmproxy.QuotaAdmin
@@ -66,9 +65,9 @@ type Admin struct {
 // New 组装账号管理接口。quota、quotaAdmin 与 points 由 server.Build 分别注入，
 // 这里同时用到用量读取、额度覆盖与积分视图，三者的演进互不影响。del 由
 // server.Build 注入 auth.Service 的注销方法。
-func New(accounts AccountStore, quota llmproxy.Quota, quotaAdmin llmproxy.QuotaAdmin, points llmproxy.Points,
-	del func(context.Context, string) error, dailyDefault int64, loc *time.Location, log *slog.Logger, maxJSON int64) *Admin {
-	return &Admin{
+func NewAccountAdmin(accounts AccountStore, quota llmproxy.Quota, quotaAdmin llmproxy.QuotaAdmin, points llmproxy.Points,
+	del func(context.Context, string) error, dailyDefault int64, loc *time.Location, log *slog.Logger, maxJSON int64) *AccountAdmin {
+	return &AccountAdmin{
 		accounts:     accounts,
 		quota:        quota,
 		quotaAdmin:   quotaAdmin,
@@ -84,19 +83,19 @@ func New(accounts AccountStore, quota llmproxy.Quota, quotaAdmin llmproxy.QuotaA
 
 // List 列出与搜索账号。分页参数越界按 invalid_request 拒绝，而不是悄悄截断：
 // 页面翻页时传错位置应当看得见。
-func (a *Admin) List(w http.ResponseWriter, r *http.Request, params api.GetAdminV1AccountsParams) {
-	limit, err := admin.Limit(params.Limit)
+func (a *AccountAdmin) List(w http.ResponseWriter, r *http.Request, params api.GetAdminV1AccountsParams) {
+	limit, err := Limit(params.Limit)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	offset, err := admin.Offset(params.Offset)
+	offset, err := Offset(params.Offset)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
 	query := strings.TrimSpace(httpx.Deref(params.Query, ""))
-	if err := admin.Query(query); err != nil {
+	if err := Query(query); err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
@@ -125,7 +124,7 @@ func (a *Admin) List(w http.ResponseWriter, r *http.Request, params api.GetAdmin
 
 // Get 读取一个账号的登录方式、额度、今日已结算用量与积分视图。用量与积分只读，
 // 不推进任何计数，也不调用即刻收。
-func (a *Admin) Get(w http.ResponseWriter, r *http.Request, id string) {
+func (a *AccountAdmin) Get(w http.ResponseWriter, r *http.Request, id string) {
 	record, ok := a.load(w, r, id)
 	if !ok {
 		return
@@ -154,7 +153,7 @@ func (a *Admin) Get(w http.ResponseWriter, r *http.Request, id string) {
 
 // RefreshPoints 同步查一次这个账号的积分余额并覆盖本地副本，返回刷新后的积分视图。
 // 积分是钱：后台只提供查看与刷新，不提供补分、扣分或退款，核销流水也只读。
-func (a *Admin) RefreshPoints(w http.ResponseWriter, r *http.Request, id string) {
+func (a *AccountAdmin) RefreshPoints(w http.ResponseWriter, r *http.Request, id string) {
 	if _, ok := a.loadUser(w, r, id); !ok {
 		return
 	}
@@ -182,7 +181,7 @@ func (a *Admin) RefreshPoints(w http.ResponseWriter, r *http.Request, id string)
 
 // PutQuota 整体替换账号的共享额度覆盖值。额度与备注都为空时等同于清除，
 // 与数据库里不留一条空覆盖行的处理一致。
-func (a *Admin) PutQuota(w http.ResponseWriter, r *http.Request, id string) {
+func (a *AccountAdmin) PutQuota(w http.ResponseWriter, r *http.Request, id string) {
 	if _, ok := a.loadUser(w, r, id); !ok {
 		return
 	}
@@ -217,7 +216,7 @@ func (a *Admin) PutQuota(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 // DeleteQuota 清除覆盖行，账号回到实例默认额度；没有覆盖行时同样返回 204。
-func (a *Admin) DeleteQuota(w http.ResponseWriter, r *http.Request, id string) {
+func (a *AccountAdmin) DeleteQuota(w http.ResponseWriter, r *http.Request, id string) {
 	if _, ok := a.loadUser(w, r, id); !ok {
 		return
 	}
@@ -230,7 +229,7 @@ func (a *Admin) DeleteQuota(w http.ResponseWriter, r *http.Request, id string) {
 
 // DeleteAccount 注销账号。请求体里的 user_id 必须与路径一致：管理页与脚本都把
 // 编号再提交一次，编号看错时不会删掉另一个账号。清理与账号本人删号相同。
-func (a *Admin) DeleteAccount(w http.ResponseWriter, r *http.Request, id string) {
+func (a *AccountAdmin) DeleteAccount(w http.ResponseWriter, r *http.Request, id string) {
 	var in api.DeleteAdminV1AccountsIdJSONRequestBody
 	if !httpx.DecodeJSON(w, r, a.maxJSON, &in) {
 		return
@@ -255,7 +254,7 @@ func (a *Admin) DeleteAccount(w http.ResponseWriter, r *http.Request, id string)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *Admin) loadUser(w http.ResponseWriter, r *http.Request, id string) (auth.User, bool) {
+func (a *AccountAdmin) loadUser(w http.ResponseWriter, r *http.Request, id string) (auth.User, bool) {
 	user, err := a.accounts.UserByID(r.Context(), id)
 	if errors.Is(err, auth.ErrNotFound) {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
@@ -268,7 +267,7 @@ func (a *Admin) loadUser(w http.ResponseWriter, r *http.Request, id string) (aut
 	return user, true
 }
 
-func (a *Admin) load(w http.ResponseWriter, r *http.Request, id string) (auth.AccountRecord, bool) {
+func (a *AccountAdmin) load(w http.ResponseWriter, r *http.Request, id string) (auth.AccountRecord, bool) {
 	user, ok := a.loadUser(w, r, id)
 	if !ok {
 		return auth.AccountRecord{}, false
@@ -281,7 +280,7 @@ func (a *Admin) load(w http.ResponseWriter, r *http.Request, id string) (auth.Ac
 	return auth.AccountRecord{User: user, Identities: identities}, true
 }
 
-func (a *Admin) override(ctx context.Context, id string) (llmproxy.QuotaOverride, error) {
+func (a *AccountAdmin) override(ctx context.Context, id string) (llmproxy.QuotaOverride, error) {
 	overrides, err := a.quotaAdmin.QuotaOverrides(ctx, []string{id})
 	if err != nil {
 		return llmproxy.QuotaOverride{}, err
@@ -291,7 +290,7 @@ func (a *Admin) override(ctx context.Context, id string) (llmproxy.QuotaOverride
 
 // usage 按服务端时区取今天的已结算用量；在途预留不计入，页面据此判断今天的
 // 消耗而不是此刻的临时占用。
-func (a *Admin) usage(ctx context.Context, id string, now time.Time) (api.AdminAccountUsage, error) {
+func (a *AccountAdmin) usage(ctx context.Context, id string, now time.Time) (api.AdminAccountUsage, error) {
 	day := now.Format(time.DateOnly)
 	chat, err := a.quota.Used(ctx, id, day, llmproxy.KindChat)
 	if err != nil {
@@ -313,7 +312,7 @@ func (a *Admin) usage(ctx context.Context, id string, now time.Time) (api.AdminA
 // pointsView 组装积分视图：今天已核销、可用积分、副本快照时刻与最近几条流水。
 // 没有开通收款时三项都为空，页面据此说明这个实例不卖积分；开通了收款但账号还没有
 // 副本时只给已核销积分，可用积分等副本同步之后再显示，不把缺失写成零（ADR-0073）。
-func (a *Admin) pointsView(ctx context.Context, id, day string) (*api.AdminAccountPoints, error) {
+func (a *AccountAdmin) pointsView(ctx context.Context, id, day string) (*api.AdminAccountPoints, error) {
 	points, err := a.points.Points(ctx, id, day)
 	if err != nil {
 		return nil, err
@@ -349,7 +348,7 @@ func (a *Admin) pointsView(ctx context.Context, id, day string) (*api.AdminAccou
 
 // accountView 把账号、登录方式与覆盖行合成响应。生效额度优先取覆盖值，没有
 // 覆盖时用实例默认值；覆盖项本身只在有调整时返回。
-func (a *Admin) accountView(record auth.AccountRecord, override llmproxy.QuotaOverride) api.AdminAccount {
+func (a *AccountAdmin) accountView(record auth.AccountRecord, override llmproxy.QuotaOverride) api.AdminAccount {
 	identities := make([]api.AdminAccountIdentity, 0, len(record.Identities))
 	for _, identity := range record.Identities {
 		identities = append(identities, api.AdminAccountIdentity{

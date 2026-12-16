@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/BUPT521/zhixin/server/internal/accountadmin"
+	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
@@ -96,7 +96,7 @@ func (o *cloudOps) exclusiveAccount(fn func(context.Context, string) error) func
 	return func(ctx context.Context, userID string) error {
 		release, ok := o.enter(userID, true)
 		if !ok {
-			return accountadmin.ErrAccountBusy
+			return admin.ErrAccountBusy
 		}
 		defer release()
 		return fn(ctx, userID)

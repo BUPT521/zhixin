@@ -1,4 +1,4 @@
-package accountadmin
+package admin
 
 import (
 	"context"
@@ -25,7 +25,7 @@ func TestDeleteAccountReportsBusyAsConflict(t *testing.T) {
 		{"账号不存在", auth.ErrNotFound, http.StatusNotFound, "not_found"},
 	}
 	for _, tc := range cases {
-		a := &Admin{
+		a := &AccountAdmin{
 			delete:  func(context.Context, string) error { return tc.del },
 			maxJSON: 1024,
 			log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -46,7 +46,7 @@ func TestDeleteAccountReportsBusyAsConflict(t *testing.T) {
 // TestDeleteAccountRejectsMismatchedUserID 守住请求体里的编号必须与路径一致：
 // 编号看错时不会删掉另一个账号。
 func TestDeleteAccountRejectsMismatchedUserID(t *testing.T) {
-	a := &Admin{
+	a := &AccountAdmin{
 		delete:  func(context.Context, string) error { t.Fatal("编号不一致时不应执行注销"); return nil },
 		maxJSON: 1024,
 		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/BUPT521/zhixin/server/internal/accountadmin"
 	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -31,7 +30,7 @@ type routes struct {
 	llm      *llmproxy.Proxy
 	payments *nowpay.Handler
 	llmAdmin *llmproxy.Admin
-	accounts *accountadmin.Admin
+	accounts *admin.AccountAdmin
 	feedback *feedback.Handler
 	// feedbackAdmin 是后台的反馈查看与删除，与公开的提交接口分开。
 	feedbackAdmin *admin.FeedbackAdmin
