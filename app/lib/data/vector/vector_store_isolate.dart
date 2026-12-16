@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../db/root_zone.dart';
 import '../../domain/rules/embedding.dart';
 import 'vector_index.dart';
 import 'vector_protocol.dart';
@@ -18,7 +19,34 @@ import 'zvec_vector_index.dart';
 /// 跨线程的请求与回包格式见 [VectorRequest] 与 [VectorResponse]：一条语句一个
 /// 类，参数有名字，编解码只在那一个文件里；认不出的回包按失败交回等待方。
 class IsolateVectorStore implements VectorStore {
-  IsolateVectorStore._(this.spec, this._responses);
+  IsolateVectorStore._(this.spec, this._path);
+
+  final String _path;
+  static final _draining = <IsolateVectorStore>{};
+  bool _timedOut = false;
+
+  // 同一路径的另一位调用方可能已经开始关闭。正常关闭时共享退出通知，
+  // 只有超时且仍未退出的线程才会阻止再次打开或替换目录。
+  static Future<void> waitForRelease(String path) async {
+    final pending = _draining.where((store) => store._path == path).toList();
+    for (final store in pending) {
+      if (store._timedOut) {
+        throw TimeoutException('后台索引仍在关闭，请稍后重试');
+      }
+      await runWithRealAsync(
+        () => store._exited.future.timeout(store._closeTimeout),
+      );
+    }
+  }
+
+  /// 测试用，在真实端口上模拟无法返回的操作，返回恢复线程的回调。
+  void Function() pauseWorkerForTest(Duration timeout) {
+    _closeTimeout = timeout;
+    final capability = _isolate.pause();
+    return () => _isolate.resume(capability);
+  }
+
+  Duration _closeTimeout = const Duration(seconds: 5);
 
   @override
   final EmbeddingModelSpec spec;
@@ -27,9 +55,6 @@ class IsolateVectorStore implements VectorStore {
   @override
   bool get closed => _closed;
 
-  final ReceivePort _responses;
-  ReceivePort? _control;
-  StreamSubscription<Object?>? _controlSubscription;
   late final SendPort _commands;
   late final Isolate _isolate;
   final Map<int, Completer<Object?>> _pending = {};
@@ -50,10 +75,11 @@ class IsolateVectorStore implements VectorStore {
     required EmbeddingModelSpec spec,
     String? logDirectory,
     void Function(String reason)? onRebuild,
-  }) async {
+  }) => runWithRealAsync(() async {
+    await waitForRelease(path);
     final responses = ReceivePort();
     final control = ReceivePort();
-    final store = IsolateVectorStore._(spec, responses);
+    final store = IsolateVectorStore._(spec, path);
     final ready = Completer<void>();
     String? rebuiltReason;
 
@@ -85,6 +111,8 @@ class IsolateVectorStore implements VectorStore {
       }
       store._failPending(const VectorStoreFailure('后台索引线程已经退出'));
       store._closed = true;
+      if (message != null) return;
+      _draining.remove(store);
       if (!store._exited.isCompleted) store._exited.complete();
       control.close();
       responses.close();
@@ -105,8 +133,6 @@ class IsolateVectorStore implements VectorStore {
         debugName: 'zhixin-vector-index',
       );
       store._isolate = isolate;
-      store._control = control;
-      store._controlSubscription = controlSubscription;
       await ready.future;
       final rebuilt = rebuiltReason;
       if (rebuilt != null && rebuilt.isNotEmpty) onRebuild?.call(rebuilt);
@@ -119,7 +145,7 @@ class IsolateVectorStore implements VectorStore {
       isolate?.kill(priority: Isolate.beforeNextEvent);
       rethrow;
     }
-  }
+  });
 
   @override
   Future<int> entryCount() async => await _send(EntryCountRequest.new) as int;
@@ -266,34 +292,22 @@ class IsolateVectorStore implements VectorStore {
   }
 
   @override
-  Future<void> close() => _closing ??= _close();
+  Future<void> close() => _closing ??= runWithRealAsync(_close);
 
   Future<void> _close() async {
-    if (_closed) return;
+    if (_exited.isCompleted) return;
     _closed = true;
-    final completer = Completer<Object?>();
-    final id = _nextId++;
-    _pending[id] = completer;
-    var acknowledged = false;
+    _draining.add(this);
+    // 关闭回执与退出通知可能乱序，只以退出通知为准。原生调用不可抢占，
+    // 超时后保留关闭命令和退出监听，等查询返回后由原线程释放原生句柄。
+    _commands.send(CloseRequest(_nextId++).encode());
     try {
-      _commands.send(CloseRequest(id).encode());
-      // 等后台线程关闭数据库再释放端口；不设超时，避免在测试的假时钟里留下
-      // 悬空的 Timer。后台线程意外退出时由控制端口的退出消息结束等待。
-      await completer.future;
-      acknowledged = true;
-    } catch (_) {
-      // 后台线程已经退出、关闭命令发不出去时不必再报一次。
+      await _exited.future.timeout(_closeTimeout);
+    } on TimeoutException {
+      _timedOut = true;
+      _failPending(const VectorStoreClosedException());
+      rethrow;
     }
-    if (acknowledged) {
-      // 回执只说明原生句柄已经关闭；再等控制端口的退出消息，保证后台线程
-      // 已经结束之后再让调用方删除或重建同一路径。
-      await _exited.future;
-    }
-    await _controlSubscription?.cancel();
-    _control?.close();
-    _responses.close();
-    _isolate.kill(priority: Isolate.beforeNextEvent);
-    _failPending(const VectorStoreClosedException());
   }
 
   /// 发一条请求并等它对应的回包；请求编号在这里分配。

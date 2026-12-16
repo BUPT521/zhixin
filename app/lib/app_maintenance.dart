@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'app_composition.dart';
 import 'data/attachment_store.dart';
+import 'data/db/root_zone.dart';
 
 /// 首帧之后的后台维护：附件整理、单集合混合索引刷新、同步调度与匿名上报。
 class AppMaintenance {
@@ -23,7 +24,16 @@ class AppMaintenance {
     });
   }
 
-  Future<void> maintainAttachments() async {
+  Future<void>? _attachments;
+
+  Future<void> maintainAttachments() {
+    if (_disposed) return Future<void>.value();
+    return _attachments ??= runWithRealAsync(
+      () => _maintainAttachments().whenComplete(() => _attachments = null),
+    );
+  }
+
+  Future<void> _maintainAttachments() async {
     if (_composition.closing) return;
     try {
       // 扫描与删除期间持有共享锁，空间切换与业务写入等独占操作等清理结束。
@@ -126,8 +136,9 @@ class AppMaintenance {
     _searchIndexRefreshTimer = null;
   }
 
-  void dispose() {
+  Future<void> dispose() async {
     _disposed = true;
     cancelIndexTimer();
+    await _attachments;
   }
 }

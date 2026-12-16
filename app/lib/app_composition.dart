@@ -792,7 +792,7 @@ class AppComposition {
       }
     }
     _operationEpoch++;
-    maintenance.dispose();
+    final attachmentsDone = maintenance.dispose();
     if (_dbWired) {
       _db.stopLiveQueries();
       _gate.stopAccepting();
@@ -802,12 +802,16 @@ class AppComposition {
     await (_cloudSync?.close() ?? Future<void>.value());
     final index = _searchIndexService;
     _searchIndexService = null;
-    if (index != null) await index.close();
-    if (_connection != null) {
-      await _db.close(permanent: true);
-      _connection = null;
-    } else if (_dbWired) {
-      await _db.closeGate();
+    await attachmentsDone;
+    try {
+      if (index != null) await index.close();
+    } finally {
+      if (_connection != null) {
+        await _db.close(permanent: true);
+        _connection = null;
+      } else if (_dbWired) {
+        await _db.closeGate();
+      }
     }
   }
 

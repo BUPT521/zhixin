@@ -152,6 +152,7 @@ class SearchIndexService {
 
   final _StoreHandle _storeHandle = _StoreHandle();
   Future<void>? _closing;
+  Future<void>? _retiring;
   int _generation = 0;
   bool _closed = false;
   IndexRefreshResult? _lastRefresh;
@@ -190,7 +191,13 @@ class SearchIndexService {
     final existing = _storeHandle.store;
     if (existing != null && existing.spec.indexKey != nextModel) {
       _storeHandle.store = null;
-      unawaited(_storeHandle.run(existing.close, write: true));
+      // 旧查询可能永不返回，关闭不能再排到查询后面。新模型仍需等旧句柄释放。
+      _retiring = _storeHandle
+          .waitForWrites()
+          .then((_) => existing.close())
+          .catchError((Object error, StackTrace stack) {
+            _recordQueryFailure('关闭旧索引失败', error, stack);
+          });
     }
     if (previousModel != nextModel) _lastRefresh = null;
   }
@@ -228,6 +235,17 @@ class SearchIndexService {
     EmbeddingModelSpec spec,
   ) async {
     _requireCurrent(generation);
+    final current = _storeHandle.store;
+    if (current != null &&
+        !current.closed &&
+        current.spec.indexKey == spec.indexKey) {
+      return current;
+    }
+    final retiring = _retiring;
+    if (retiring != null) {
+      await retiring;
+      _requireCurrent(generation);
+    }
     final pending = _storeHandle.opening;
     if (pending != null &&
         pending.generation == generation &&
@@ -248,9 +266,7 @@ class SearchIndexService {
       }
       if (existing != null) {
         _storeHandle.store = null;
-        try {
-          await existing.close();
-        } catch (_) {}
+        await existing.close();
       }
       _cleanupLegacyDirectories();
       final opener = _openStoreOverride;
@@ -660,11 +676,14 @@ class SearchIndexService {
     // 操作会在 _requireCurrent 处失败，不再碰存储。读取不必阻塞关闭：检索
     // 超时后底层查询可能还挂着，关闭要能继续完成，由存储自己收尾。
     await handle.waitForWrites();
+    await _retiring;
     var closing = store;
     if (opening != null) {
       VectorStore? opened;
       try {
         opened = await opening.future;
+      } on TimeoutException {
+        rethrow;
       } catch (_) {
         opened = null;
       }
@@ -672,18 +691,14 @@ class SearchIndexService {
         if (closing == null) {
           closing = opened;
         } else if (!identical(opened, closing)) {
-          try {
-            await opened.close();
-          } catch (_) {}
+          await opened.close();
         }
       }
     }
     // 等待打开期间可能刚好有写入进入队列；再确认一次写入已经落盘。
     await handle.waitForWrites();
-    if (closing == null || closing.closed) return;
-    try {
-      await closing.close();
-    } catch (_) {}
+    if (closing != null) await closing.close();
+    await IsolateVectorStore.waitForRelease(documentIndexDirectory);
   }
 
   Future<void> clear() async {

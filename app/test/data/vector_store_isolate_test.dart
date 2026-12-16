@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +72,44 @@ void main() {
 
   /// 索引根目录：`filesDir/vector_index/` 这一层，不是 collection 本身。
   String indexPath() => '${directory.path}/vector_index';
+
+  test('在途查询不返回时关闭有时限，线程退出前不可复用目录', () async {
+    final store = await IsolateVectorStore.open(path: indexPath(), spec: _spec);
+    final resume = store.pauseWorkerForTest(const Duration(milliseconds: 100));
+    try {
+      final query = expectLater(
+        store.search([1, 0, 0, 0], k: 1),
+        throwsA(isA<VectorStoreClosedException>()),
+      );
+      await expectLater(
+        store.close().timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => throw StateError('关闭未返回'),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      await query;
+      await expectLater(
+        IsolateVectorStore.open(path: indexPath(), spec: _spec),
+        throwsA(isA<TimeoutException>()),
+      );
+    } finally {
+      resume();
+    }
+    for (var i = 0; i < 100; i++) {
+      try {
+        await IsolateVectorStore.waitForRelease(indexPath());
+        break;
+      } on TimeoutException {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+    final reopened = await IsolateVectorStore.open(
+      path: indexPath(),
+      spec: _spec,
+    );
+    await reopened.close();
+  }, skip: skip);
 
   test('后台 isolate 打开、写入与查询索引', () async {
     final store = await IsolateVectorStore.open(
