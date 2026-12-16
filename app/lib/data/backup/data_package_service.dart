@@ -242,6 +242,7 @@ class DataPackageService {
   Future<RawDatabase> restorePackage(
     RestoreInspection inspection, {
     required RawDatabase currentDb,
+    Future<void> Function(RawDatabase)? acceptCloud,
     required Future<RawDatabase> Function() openDb,
   }) async {
     final journal = RestoreJournal(filesDir);
@@ -304,7 +305,11 @@ class DataPackageService {
         }
       }
 
-      await SyncRepository(opened, clock: clock).markRestored();
+      if (acceptCloud == null) {
+        await SyncRepository(opened, clock: clock).markRestored();
+      } else {
+        await acceptCloud(opened);
+      }
 
       // 先持久化数据已经提交，再清理回滚副本。进程若在清理期间退出，
       // 下次启动只清理残留文件，不会用旧快照覆盖已经验证的新数据。完成标记

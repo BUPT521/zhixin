@@ -93,6 +93,77 @@ void main() {
     return comp;
   }
 
+  test('换代时备份取消保留待推，确认后隔离接收且不重放', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_clear_pause_');
+    addTearDown(() => dir.delete(recursive: true));
+    await disableTelemetryForTests(dir.path);
+
+    final fake = FakeServer();
+    final client = _ResponseLostHttpClient(fake.client);
+    addTearDown(client.close);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    await DevicePreferencesStore(filesDir: dir.path)
+        .setServerBaseUrl('http://server.test');
+    final dv1 = ValueNotifier(0);
+    addTearDown(dv1.dispose);
+
+    final seedClient = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: fake.client,
+    );
+    addTearDown(seedClient.dispose);
+    await seedClient.register(
+      identifier: 'clear@example.com',
+      password: 'password123',
+      code: '123456',
+      deviceName: 'seed',
+    );
+
+    final comp = await openSignedInComposition(
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+      httpClient: client,
+      dataVersion: dv1,
+    );
+    addTearDown(comp.close);
+    await comp.account.login(
+      identifier: 'clear@example.com',
+      password: 'password123',
+    );
+
+    await comp.account.setAutoSync(false);
+    final sync = comp.sync!;
+    final original = await comp.tasks.createGoal(title: '已同步');
+    await sync.syncNow(confirmBaseline: true);
+    final local = await comp.tasks.createGoal(title: '仅本机');
+    final id = (await comp.account.snapshot()).session!.userId;
+    fake.v2Generations[id] = 2;
+    final confirmation = await sync.prepareRebaseline();
+    final receive = sync.receiveCloud!;
+    expect(await receive(confirmation, (_) async => false), isNull);
+    expect(await sync.repo.pendingCount(), 1);
+    fake.onPull = () async {
+      throw const SocketException('中断');
+    };
+    await expectLater(
+      receive(confirmation, (_) async => true),
+      throwsA(isA<ServerProblem>()),
+    );
+    expect(await sync.repo.pendingCount(), 1);
+    fake.onPull = null;
+    await receive(confirmation, (bytes) async => bytes.isNotEmpty);
+    expect(await sync.repo.cursor(), (generation: 2, lastSeq: 1));
+    expect(await sync.repo.pendingCount(), 0);
+    expect(await sync.repo.needsRebaseline(), isFalse);
+    expect(await sync.repo.rowPayload('learning_goal', original), isNotNull);
+    expect(await sync.repo.rowPayload('learning_goal', local), isNull);
+    expect(client.paths.where((p) => p.endsWith('/push')), hasLength(1));
+  });
+
   test('清空云端明确未执行时恢复自动同步；云端已清空但响应丢失或 5xx 时保持暂停且重启后不自动重传旧待推数据', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_clear_pause_');
     addTearDown(() => dir.delete(recursive: true));

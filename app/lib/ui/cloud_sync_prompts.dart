@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../application/sync_service.dart';
+import '../platform/data_package_export.dart';
 import 'theme.dart';
 import 'zhixin_dialog.dart';
 
@@ -22,13 +26,70 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
     return sync.confirmRestore(confirmation);
   }
+  final cursor = await sync.repo.cursor();
+  if (!info.firstPushInterrupted &&
+      (info.baselineNeedsConfirmation || cursor.generation > 0)) {
+    final confirmation = await sync.prepareRebaseline();
+    if (!context.mounted) return null;
+    if (epoch != confirmation.epoch) throw const SyncIdentityChanged();
+    final state = confirmation.state;
+    if ((cursor.generation == 0 && state.head > 0) ||
+        (cursor.generation > 0 && state.generation > cursor.generation)) {
+      await sync.account.setAutoSync(false);
+      if (!context.mounted) return null;
+      final receive = sync.receiveCloud;
+      if (receive == null) throw const SyncGenerationChanged();
+      final confirmed = await confirmZhixin(
+        context: context,
+        title: '备份本机并接收云端记录',
+        content: Text(
+          '云端当前的同步序号为 ${state.head}。保存本机备份后，云端记录将替换本机学习数据。本机待上传记录不会自动合并，撤销记录将清除。取消后保留本机数据，自动同步保持暂停。',
+        ),
+        confirmLabel: '备份并接收',
+      );
+      if (!confirmed) return null;
+      final result = await receive(
+        confirmation,
+        (bytes) async =>
+            await saveDataPackage(
+              fileName: 'zhixin-before-sync.zhixin.zip',
+              writePackage: (path) async {
+                await File(path).writeAsBytes(bytes, flush: true);
+              },
+            ) !=
+            null,
+      );
+      // 接收是用户主动完成的对齐，原先开着的自动同步在成功之后恢复。
+      if (result != null && info.autoSync) {
+        await sync.account.setAutoSync(true);
+        unawaited(sync.schedule(delay: const Duration(seconds: 1)));
+      }
+      return result;
+    }
+  }
+  if (!context.mounted) return null;
   if (info.baselineNeedsConfirmation) {
+    final String content;
+    if (info.firstPushInterrupted) {
+      content =
+          '上次首次同步没有完成，本机还有记录没有上传。继续上传本机全部学习记录并'
+          '对齐云端；同一条记录以修改时间较晚的内容为准，其他登录此账号的设备也能'
+          '看到这些记录。取消后将暂停自动同步。';
+    } else if (info.pendingCommits > 0) {
+      content =
+          '本机有 ${info.pendingCommits} 条待上传记录。云端为空，将上传本机全部学习'
+          '记录。同步后，同一条记录以修改时间较晚的内容为准，其他登录此账号的设备'
+          '也能看到这些记录。取消后将暂停自动同步。';
+    } else {
+      content =
+          '本机已有学习记录，云端为空，将上传本机全部学习记录。同步后，同一条记录'
+          '以修改时间较晚的内容为准，其他登录此账号的设备也能看到这些记录。'
+          '取消后将暂停自动同步。';
+    }
     final confirmed = await confirmZhixin(
       context: context,
-      title: '首次同步',
-      content: Text(
-        '本机有 ${info.pendingCommits} 条待上传记录。同步后，同一条记录以修改时间较晚的内容为准，其他登录此账号的设备也能看到这些记录。取消后将暂停自动同步。',
-      ),
+      title: info.firstPushInterrupted ? '继续首次同步' : '首次同步',
+      content: Text(content),
       confirmLabel: '上传并同步',
     );
     if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
@@ -54,7 +115,7 @@ Future<bool> confirmEnableAutoSync(
     title: '开启自动同步',
     content: Text(
       '开启之后，本机写入会在后台推送到${accountLabel.isEmpty ? '当前账号' : ' $accountLabel 对应的账号'}；'
-      '这个账号第一次同步时会先拉取云端已有的记录，只补传云端还没有的记录，届时还会再确认一次。',
+      '首次同步时，如果本机已有记录，会先请你确认上传或备份后接收云端记录。',
     ),
     confirmLabel: '开启',
   );

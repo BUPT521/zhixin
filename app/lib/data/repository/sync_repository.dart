@@ -12,6 +12,10 @@ import '../../domain/rules/time_policy.dart';
 const String syncLastSeqMetaKey = 'sync_last_seq';
 const String syncGenerationMetaKey = 'sync_generation';
 
+/// 首次同步已经开始分批上传。首批成功但回执丢失时游标仍为 0，重启之后靠这个
+/// 标记区分“其他设备已经写过云端”和“本机首推只完成了一部分”。
+const String syncBaselinePushMetaKey = 'sync_baseline_push_started';
+
 /// 待推送的行与本地游标（01 `sync_outbox`、`app_meta`）。
 ///
 /// 客户端只保存待推送行的主键队列：推送时按表依赖顺序读出当前整行，与服务端
@@ -36,6 +40,42 @@ class SyncRepository {
         ),
     ];
   }
+
+  Future<bool> hasLocalRows() => _db.transaction((db) async {
+    for (final table in syncedTableNames) {
+      if ((await db.rawQuery('SELECT 1 FROM ${quoteSqlName(table)} LIMIT 1'))
+          .isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  // 分批首推前登记全部主键，第一批成功后即使进程退出，剩余行仍在队列中。
+  Future<void> queueBaseline(void Function() check) => _tx.run((txn) async {
+    check();
+    if ((await _cursor(txn.executor)).generation != 0) {
+      throw StateError('首次同步状态已变化');
+    }
+    for (final table in syncedTableNames) {
+      await txn.executor.execute(
+        'INSERT OR IGNORE INTO sync_outbox (table_name, row_id, queued_at) SELECT ?, id, ? FROM ${quoteSqlName(table)}',
+        [table, txn.stamp],
+      );
+    }
+    await txn.executor.writeGenerated(
+      (db) => db.saveAppMetadata(syncBaselinePushMetaKey, '1', txn.stamp),
+    );
+    txn.touchTable('sync_outbox');
+    txn.touchTable('app_meta');
+    check();
+  });
+
+  Future<bool> baselinePushStarted() async =>
+      await _db.selectGenerated(
+        (db) => db.appMetaValue(syncBaselinePushMetaKey).getSingleOrNull(),
+      ) ==
+      '1';
 
   Future<int> pendingCount() async => (await pending()).length;
 
@@ -77,6 +117,11 @@ class SyncRepository {
         (q) => q.saveAppMetadata(entry.key, entry.value.toString(), txn.stamp),
       );
     }
+    if (generation != 0) {
+      await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+        syncBaselinePushMetaKey,
+      ]);
+    }
     txn.touchTable('app_meta');
   }
 
@@ -86,9 +131,16 @@ class SyncRepository {
       ) ==
       '1';
 
+  Future<void> acceptCloud(int head, int generation) => _tx.run((txn) async {
+    await _save(txn, head, generation);
+  });
+
   Future<void> markRestored() => _tx.run((txn) async {
     await txn.executor.execute('DELETE FROM sync_outbox');
     await txn.executor.execute('DELETE FROM action_receipt');
+    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+      syncBaselinePushMetaKey,
+    ]);
     txn.touchTable('sync_outbox');
     txn.touchTable('action_receipt');
     await _save(txn, 0, 0);
@@ -97,7 +149,12 @@ class SyncRepository {
     );
   });
 
-  Future<void> resetCursor() => _tx.run((txn) => _save(txn, 0, 0));
+  Future<void> resetCursor() => _tx.run((txn) async {
+    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+      syncBaselinePushMetaKey,
+    ]);
+    await _save(txn, 0, 0);
+  });
 
   SyncPushRowInput _input(String table, Map<String, Object?> row) =>
       SyncPushRowInput(

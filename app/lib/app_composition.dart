@@ -44,6 +44,7 @@ import 'data/cloud/server_client.dart';
 import 'data/cloud/sync_preferences_store.dart';
 import 'data/cloud/telemetry_store.dart';
 import 'data/db/app_database.dart';
+import 'data/repository/sync_repository.dart';
 import 'data/db/database_gate.dart';
 import 'data/db/guarded_database.dart';
 import 'data/db/local_data_reset.dart';
@@ -592,6 +593,7 @@ class AppComposition {
         clock: clock,
       );
       _cloudSync = SyncService(
+        receiveCloud: _receiveCloud,
         account: account,
         database: _db,
         assets: _assets,
@@ -633,6 +635,124 @@ class AppComposition {
     if (_embeddingSettings.configured) {
       maintenance.refreshSearchIndexNow();
     }
+  }
+
+  Future<SyncResult?> _receiveCloud(
+    RebaselineConfirmation confirmation,
+    Future<bool> Function(List<int>) saveBackup,
+  ) async {
+    final sync = _cloudSync!;
+    final epoch = _operationEpoch;
+    void check() {
+      if (_closeRequested ||
+          !networkAllowed ||
+          sync.account.identityEpoch != confirmation.epoch ||
+          epoch != _operationEpoch) {
+        throw const SyncIdentityChanged();
+      }
+    }
+
+    return sync.withSyncPaused(() async {
+      check();
+      final result = await _gate.exclusive<SyncResult?>(() async {
+        check();
+        final backup = await _dataPackages.exportPackage();
+        await _dataPackages.inspectPackage(backup);
+        check();
+        if (!await saveBackup(backup)) return null;
+        check();
+        final temp = await Directory.systemTemp.createTemp('zhixin-sync-');
+        try {
+          final path = '${temp.path}/$zhixinDbFileName';
+          final staged = await openZhixinDatabase(path: path, clock: clock);
+          final receiver = SyncService(
+            account: sync.account,
+            database: staged,
+            pullOnly: true,
+            assets: AssetStore(filesDir: temp.path, clock: clock),
+            cache: AttachmentCache(filesDir: () => temp.path),
+            clock: clock,
+            networkAllowed: () {
+              check();
+              return true;
+            },
+            recordFailure: sync.recordFailure,
+          );
+          try {
+            var pulled = await receiver.syncNow();
+            while (true) {
+              final cursor = await receiver.repo.cursor();
+              if (cursor.generation != confirmation.state.generation ||
+                  cursor.lastSeq < confirmation.state.head) {
+                throw const SyncGenerationChanged();
+              }
+              final packages = DataPackageService(
+                filesDir: temp.path,
+                dbPath: path,
+                appVersion: appVersion,
+                schemaVersion: zhixinSchemaVersion,
+                clock: clock,
+              );
+              final inspection = await packages.inspectPackage(
+                await packages.exportPackage(),
+              );
+              check();
+              maintenance.cancelIndexTimer();
+              _searchIndexService?.invalidatePending();
+              await _searchIndexService?.release();
+              check();
+              final latest = await sync.prepareRebaseline();
+              check();
+              if (latest.state.generation != cursor.generation ||
+                  latest.state.head < cursor.lastSeq) {
+                throw const SyncGenerationChanged();
+              }
+              if (latest.state.head > cursor.lastSeq) {
+                final more = await receiver.syncNow();
+                pulled = SyncResult(
+                  pulledCommits: pulled.pulledCommits + more.pulledCommits,
+                  downloadedAssets:
+                      pulled.downloadedAssets + more.downloadedAssets,
+                );
+                continue;
+              }
+              await _dataPackages.restorePackage(
+                inspection,
+                currentDb: _connection!,
+                openDb: _open,
+                acceptCloud: (db) async {
+                  check();
+                  await SyncRepository(
+                    db,
+                    clock: clock,
+                  ).acceptCloud(cursor.lastSeq, cursor.generation);
+                  check();
+                },
+              );
+              _operationEpoch++;
+              await _attachmentCache.markPendingRebuild();
+              return pulled;
+            }
+          } finally {
+            await receiver.close();
+            await staged.close();
+          }
+        } finally {
+          try {
+            await temp.delete(recursive: true);
+          } catch (_) {
+            // 临时目录清理失败不影响已经完成的接收；残留文件由系统清理。
+          }
+        }
+      });
+      if (result != null) {
+        await sync.releaseSyncCursor();
+        await _personas.load();
+        await _invalidatePendingWork();
+        maintenance.scheduleAttachmentMaintenance();
+      }
+      return result;
+    });
   }
 
   /// 用整库 `.zhixin.zip` 预检包覆盖当前本机空间，并在恢复后重新加载人格与索引。

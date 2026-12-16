@@ -53,6 +53,7 @@ class SyncStatus {
     required this.serverHead,
     required this.needsBootstrap,
     this.baselineNeedsConfirmation = false,
+    this.firstPushInterrupted = false,
     this.restoreNeedsConfirmation = false,
     this.digestMismatch = false,
     this.differentTables = const [],
@@ -73,6 +74,10 @@ class SyncStatus {
 
   final bool baselineNeedsConfirmation;
 
+  /// 首次同步已经上传过一批记录，但本机没有留下同步世代：可能是进程中断或
+  /// 回执丢失。此后云端已有行不代表数据来自其他设备，仍应继续上传本机记录。
+  final bool firstPushInterrupted;
+
   final bool restoreNeedsConfirmation;
 
   final bool digestMismatch;
@@ -92,6 +97,7 @@ class SyncStatus {
     serverHead: serverHead,
     needsBootstrap: needsBootstrap,
     baselineNeedsConfirmation: baselineNeedsConfirmation,
+    firstPushInterrupted: firstPushInterrupted,
     restoreNeedsConfirmation: restoreNeedsConfirmation,
     digestMismatch: mismatch,
     differentTables: mismatch ? differentTables : const [],
@@ -110,6 +116,7 @@ class SyncStatus {
     serverHead: serverHead,
     needsBootstrap: needsBootstrap,
     baselineNeedsConfirmation: baselineNeedsConfirmation,
+    firstPushInterrupted: firstPushInterrupted,
     restoreNeedsConfirmation: restoreNeedsConfirmation,
     digestMismatch: digestMismatch,
     differentTables: differentTables,
@@ -178,6 +185,8 @@ class SyncService {
     required this.cache,
     required this.clock,
     required this.recordFailure,
+    this.receiveCloud,
+    this.pullOnly = false,
     bool Function()? networkAllowed,
   }) : _allowNetwork = networkAllowed,
        repo = SyncRepository(database, clock: clock);
@@ -188,6 +197,12 @@ class SyncService {
   final Clock clock;
   final void Function(Object, StackTrace, {required String kind}) recordFailure;
   final bool Function()? _allowNetwork;
+  final Future<SyncResult?> Function(
+    RebaselineConfirmation confirmation,
+    Future<bool> Function(List<int>) saveBackup,
+  )?
+  receiveCloud;
+  final bool pullOnly;
   final SyncRepository repo;
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
   Timer? _timer;
@@ -227,6 +242,8 @@ class SyncService {
     final user = await account.snapshot();
     final cursor = await repo.cursor();
     final count = await repo.pendingCount();
+    final firstPushInterrupted =
+        cursor.generation == 0 && await repo.baselinePushStarted();
     return SyncStatus(
       signedIn: user.signedIn,
       accountLabel: user.displayLabel,
@@ -237,7 +254,9 @@ class SyncService {
       serverHead: _head,
       needsBootstrap: cursor.generation == 0,
       restoreNeedsConfirmation: await repo.needsRebaseline(),
-      baselineNeedsConfirmation: cursor.generation == 0 && count > 0,
+      baselineNeedsConfirmation:
+          cursor.generation == 0 && (count > 0 || await repo.hasLocalRows()),
+      firstPushInterrupted: firstPushInterrupted,
       lastSyncedAt: _last,
       lastError: _error,
     );
@@ -254,7 +273,8 @@ class SyncService {
         _paused == 0 &&
         _canUseNetwork;
     if (!valid() || !await account.autoSync() || !valid()) return;
-    _timer = Timer(delay, () async {
+    var retries = 0;
+    Future<void> attempt() async {
       try {
         while (valid()) {
           final running = _running;
@@ -280,9 +300,17 @@ class SyncService {
         }
       } catch (e, st) {
         if (e is SyncNetworkDisabled || !valid()) return;
+        if (e is ServerProblem &&
+            (e.status == 0 || e.status >= 500) &&
+            retries < 3) {
+          _timer = Timer(Duration(seconds: 5 << retries++), attempt);
+          return;
+        }
         recordFailure(e, st, kind: 'auto_sync');
       }
-    });
+    }
+
+    _timer = Timer(delay, attempt);
   }
 
   Future<void> releaseSyncCursor() async {
@@ -358,6 +386,82 @@ class SyncService {
       restore,
       confirmation?.state,
     ).whenComplete(() => _running = null);
+  }
+
+  // 世代和行数相同也可能是另一台设备重建的，逐页核对提交时的快照。
+  Future<ServerSyncRebaselineResult> _verifyRebaseline(
+    ServerSyncState before,
+    List<SyncPushRowInput> sent,
+    Future<ServerSyncState> Function() state,
+    Future<ServerSyncPullResult> Function(int generation, int after) pull,
+  ) async {
+    final generation = before.generation + 1;
+    void require(bool matches) {
+      if (!matches) throw StateError('未能核实云端重建结果，请核对云端记录后再操作');
+    }
+
+    // 重建请求可能已经在服务端提交，只是回执在网络上丢失；服务端提交事务与
+    // 读取 state 之间有几个请求的间隔，先等世代推进再逐页核对。
+    Future<void> waitForGeneration() async {
+      for (var attempt = 0; ; attempt++) {
+        final current = await state();
+        if (current.generation == generation) return;
+        if (attempt >= 4) {
+          throw StateError('未能核实云端重建结果，请核对云端记录后再操作');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+    }
+
+    Future<void> verifyState() async {
+      final current = await state();
+      require(
+        current.generation == generation &&
+            current.head == sent.length &&
+            current.protocolVersion == before.protocolVersion &&
+            current.schemaVersion == before.schemaVersion,
+      );
+    }
+
+    // 同步载荷只含 SQLite 标量，JSON 对象的字段顺序不参与比较。
+    bool samePayload(Map<String, Object?>? a, Map<String, Object?>? b) {
+      if (a == null || b == null) return a == b;
+      return a.length == b.length &&
+          a.entries.every((e) => b.containsKey(e.key) && b[e.key] == e.value);
+    }
+
+    bool sameTime(String? a, String? b) =>
+        a == b ||
+        (a != null &&
+            b != null &&
+            DateTime.parse(a).isAtSameMomentAs(DateTime.parse(b)));
+    await waitForGeneration();
+    await verifyState();
+    var after = 0;
+    while (after < sent.length) {
+      final page = await pull(generation, after);
+      require(
+        !page.resetRequired &&
+            page.generation == generation &&
+            page.head == sent.length &&
+            page.rows.isNotEmpty &&
+            after + page.rows.length <= sent.length,
+      );
+      for (final row in page.rows) {
+        final input = sent[after++];
+        require(
+          row.serverSeq == after &&
+              row.tableName == input.tableName &&
+              row.rowId == input.rowId &&
+              sameTime(row.updatedAt, input.updatedAt) &&
+              sameTime(row.deletedAt, input.deletedAt) &&
+              samePayload(row.payload, input.payload),
+        );
+      }
+      require(page.hasMore == (after < sent.length));
+    }
+    await verifyState();
+    return ServerSyncRebaselineResult(head: after, generation: generation);
   }
 
   void _validateRebaseline(List<SyncPushRowInput> rows, ServerSyncState state) {
@@ -441,9 +545,28 @@ class SyncService {
         await account.setAutoSync(false);
         throw const SyncGenerationChanged();
       }
+      final baselinePushStarted =
+          cursor.generation == 0 && await repo.baselinePushStarted();
+      if (!rebuild && cursor.generation == 0 && await repo.hasLocalRows()) {
+        check();
+        // 云端有行且本机从未开始首推时，那些行来自其他设备，不能直接合并；
+        // 已经开始首推但游标没落下，说明上次首推中断，继续上传才是安全方向。
+        if (state.head > 0 && !baselinePushStarted) {
+          await account.setAutoSync(false);
+          throw const SyncGenerationChanged();
+        }
+        if (!confirmed) throw StateError('请先确认首次同步');
+        await repo.queueBaseline(check);
+      }
       final rows = await repo.snapshot(all: rebuild);
-      if (!rebuild && cursor.generation == 0 && rows.isNotEmpty && !confirmed) {
-        throw StateError('请先确认首次同步');
+      if (!rebuild &&
+          cursor.generation == 0 &&
+          rows.isNotEmpty &&
+          (!confirmed || (state.head > 0 && !baselinePushStarted))) {
+        throw StateError('本机记录已变化，请重新确认首次同步');
+      }
+      if (pullOnly && (rebuild || rows.isNotEmpty)) {
+        throw StateError('接收库不能上传数据');
       }
       if (rebuild) _validateRebaseline(rows, state);
       if (password != null) {
@@ -483,7 +606,7 @@ class SyncService {
       }
 
       final hashes = await AssetStore.currentHashes(database);
-      if (hashes.isNotEmpty) {
+      if (!pullOnly && hashes.isNotEmpty) {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
         for (final hash in hashes.difference(existing)) {
           final bytes = await assets.readBytes(database, hash);
@@ -501,10 +624,38 @@ class SyncService {
         if (latest.generation != generation || latest.head != state.head) {
           throw StateError('确认后云端数据已变化，请重新核对');
         }
-        final result = await request(
-          (c, t) =>
-              c.rebaseline(t, expected: state, rows: rows, deviceId: device),
-        );
+        ServerSyncRebaselineResult result;
+        try {
+          result = await request(
+            (c, t) =>
+                c.rebaseline(t, expected: state, rows: rows, deviceId: device),
+          );
+          if (result.generation != generation + 1 ||
+              result.head != rows.length) {
+            throw const FormatException('无效的重建回执');
+          }
+        } catch (error) {
+          check();
+          if (error is ServerProblem &&
+              error.status >= 400 &&
+              error.status < 500 &&
+              error.status != 408) {
+            rethrow;
+          }
+          result = await _verifyRebaseline(
+            state,
+            rows,
+            () => request((c, t) => c.syncState(t, deviceId: device)),
+            (gen, after) => request(
+              (c, t) => c.pullRows(
+                t,
+                generation: gen,
+                afterSeq: after,
+                deviceId: device,
+              ),
+            ),
+          );
+        }
         await repo.finishRebaseline(rows, result, check);
         pushed = rows.length;
         _head = result.head;

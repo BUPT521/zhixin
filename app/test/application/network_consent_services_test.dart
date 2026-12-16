@@ -101,6 +101,171 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
+  for (final changed in [false, true]) {
+    test('重建响应丢失时逐页核验且不重发，云端内容变化 $changed', () async {
+      final account = AccountService(
+        store: AccountStore(MemorySecretStore()),
+        devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+        syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: recording),
+      );
+      addTearDown(account.dispose);
+      await account.setServerBaseUrl('http://server.test');
+      final user = await account.register(
+        identifier: 'assets@example.com',
+        password: 'password123',
+        code: '123456',
+      );
+      final id = user.session!.userId;
+      final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+      addTearDown(db.close);
+      final assets = AssetStore(filesDir: dir.path);
+      final sync = SyncService(
+        account: account,
+        database: db,
+        assets: assets,
+        cache: AttachmentCache(filesDir: () => dir.path),
+        clock: systemClock,
+        recordFailure: (_, _, {required kind}) {},
+      );
+      addTearDown(sync.close);
+
+      await sync.repo.markRestored();
+      await WriteTransactions(db).run((txn) async {
+        for (final key in ['a', 'b']) {
+          await txn.insertValues('learning_goal', {'id': key, 'title': key});
+        }
+      });
+      recording.loseReceipt = true;
+      server.pullPageSize = 1;
+      if (changed) {
+        server.onPull = () async {
+          (server.v2Rows[id]!['learning_goal|b']!['payload'] as Map)['title'] =
+              'other';
+        };
+      }
+      final run = sync.confirmRestore(await sync.prepareRebaseline());
+      if (changed) {
+        await expectLater(run, throwsStateError);
+        expect((await sync.repo.cursor()).generation, 0);
+        expect(await sync.repo.pendingCount(), 2);
+      } else {
+        await run;
+        expect(await sync.repo.cursor(), (generation: 2, lastSeq: 2));
+        expect(await sync.repo.pendingCount(), 0);
+      }
+      expect(await sync.repo.needsRebaseline(), changed);
+      expect(
+        recording.paths.where((p) => p.endsWith('/rebaseline')),
+        hasLength(1),
+      );
+      expect(recording.paths.where((p) => p.endsWith('/pull')), hasLength(2));
+    });
+  }
+
+  test('旧库没有待推记录时仍要求首次确认，云端已有行时禁止重放', () async {
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'assets@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final id = user.session!.userId;
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    final assets = AssetStore(filesDir: dir.path);
+    final sync = SyncService(
+      account: account,
+      database: db,
+      assets: assets,
+      cache: AttachmentCache(filesDir: () => dir.path),
+      clock: systemClock,
+      recordFailure: (_, _, {required kind}) {},
+    );
+    addTearDown(sync.close);
+
+    await WriteTransactions(db).run(
+      (txn) => txn.insertValues('learning_goal', {'id': 'old', 'title': '存量'}),
+    );
+    await db.execute('DELETE FROM sync_outbox');
+    expect((await sync.status()).baselineNeedsConfirmation, isTrue);
+    await expectLater(sync.syncNow(), throwsStateError);
+    server.v2Heads[id] = 1;
+    await expectLater(
+      sync.syncNow(confirmBaseline: true),
+      throwsA(isA<SyncGenerationChanged>()),
+    );
+    expect(recording.paths.where((p) => p.endsWith('/push')), isEmpty);
+    server.v2Heads[id] = 0;
+    await sync.syncNow(confirmBaseline: true);
+    expect(server.v2Rows[id]!.keys, contains('learning_goal|old'));
+    expect(await sync.repo.pendingCount(), 0);
+  });
+
+  test('首次同步回执丢失后重启仍继续上传，不改方向接收云端', () async {
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'assets@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final id = user.session!.userId;
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    final assets = AssetStore(filesDir: dir.path);
+    SyncService openSync() => SyncService(
+      account: account,
+      database: db,
+      assets: assets,
+      cache: AttachmentCache(filesDir: () => dir.path),
+      clock: systemClock,
+      recordFailure: (_, _, {required kind}) {},
+    );
+    final sync = openSync();
+    addTearDown(sync.close);
+
+    await WriteTransactions(db).run((txn) async {
+      for (final key in ['a', 'b']) {
+        await txn.insertValues('learning_goal', {'id': key, 'title': key});
+      }
+    });
+    recording.losePush = true;
+    await expectLater(sync.syncNow(confirmBaseline: true), throwsA(anything));
+    expect(server.v2Heads[id], greaterThan(0));
+
+    final restarted = openSync();
+    addTearDown(restarted.close);
+    final status = await restarted.status();
+    expect(status.baselineNeedsConfirmation, isTrue);
+    expect(status.firstPushInterrupted, isTrue);
+
+    await restarted.syncNow(confirmBaseline: true);
+    final cursor = await restarted.repo.cursor();
+    expect(cursor.generation, 1);
+    expect(await restarted.repo.pendingCount(), 0);
+    expect(await restarted.repo.rowPayload('learning_goal', 'a'), isNotNull);
+    expect(await restarted.repo.rowPayload('learning_goal', 'b'), isNotNull);
+    expect(recording.paths.where((p) => p.endsWith('/rebaseline')), isEmpty);
+    expect((await restarted.status()).firstPushInterrupted, isFalse);
+  });
+
   test('PDF 第二页失败后只补缺页并沿用原扣费回执', () async {
     final account = AccountService(
       store: AccountStore(MemorySecretStore()),

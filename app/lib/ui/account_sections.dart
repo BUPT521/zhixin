@@ -568,8 +568,7 @@ extension _AccountSections on _AccountPageState {
               if (sync?.baselineNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '首次同步需要确认：会把本机现有的 ${sync!.localHead} 条记录上传到'
-                  '这个账号；点“立即同步”之后确认。',
+                  '本机已有学习记录，请点“立即同步”确认上传或备份后接收云端记录。',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
