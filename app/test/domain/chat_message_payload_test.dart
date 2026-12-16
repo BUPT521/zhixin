@@ -210,6 +210,26 @@ void main() {
     expect(reread.targetId, 'memory-1');
     expect(reread.previousContent, '原来的一条');
 
+    // 取消常驻、清除有效期与生成时的完整状态都要随消息存回。
+    final snapshot = MemoryDraftSnapshot(
+      content: '原来的一条',
+      isPinned: true,
+      validUntil: DateTime.utc(2030),
+    );
+    final rereadState = MemoryDraft.fromJson(
+      MemoryDraft(
+        action: MemoryCardAction.update,
+        targetId: 'memory-1',
+        content: '改后的一条',
+        isPinned: false,
+        previous: snapshot,
+      ).toJson(),
+    )!;
+    expect(rereadState.isPinned, isFalse);
+    expect(rereadState.validUntil, isNull);
+    expect(rereadState.previous!.isPinned, isTrue);
+    expect(rereadState.previous!.validUntil, DateTime.utc(2030));
+
     const removed = MemoryDraft(
       action: MemoryCardAction.delete,
       targetId: 'memory-1',

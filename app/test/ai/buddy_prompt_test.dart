@@ -533,4 +533,66 @@ void main() {
     expect(updated.memories.single.action, MemoryCardAction.update);
     expect(updated.memories.single.targetId, 'memory-0');
   });
+
+  test('相似候选占用读取预算，只为返回的条目编号', () async {
+    final candidates = [
+      for (var index = 0; index < 3; index++)
+        Memory(id: 'candidate-$index', content: '长' * 1500),
+    ];
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        memorySearch: (query, limit) async => candidates,
+      ),
+    );
+    final first = await _exec(
+      tools,
+      call(manageMemoryTool, {
+        'action': 'add',
+        'content': '新的做法',
+        'source': 'inferred',
+      }),
+    );
+    expect(first.errorCode, isNull);
+    final body = first.content as Map;
+    final listed = body['candidates'] as List;
+    expect(listed, hasLength(2), reason: '4000 字预算放不下三条 1500 字的候选');
+    expect(body['note'], isNotNull);
+    expect(body['budget_left'], 1000);
+    expect(
+      [for (final item in listed) (item as Map)['id']],
+      ['m1', 'm2'],
+      reason: '只为真正返回的候选编号',
+    );
+
+    final next = await _exec(
+      tools,
+      call(manageMemoryTool, {'action': 'search', 'query': '长'}),
+    );
+    expect(next.errorCode, 'read_limit');
+  });
+
+  test('读取预算恰好用完时条目仍返回，下一次读取被拒绝', () async {
+    final exact = Memory(id: 'exact', content: '字' * memoryReadBudgetChars);
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        memorySearch: (query, limit) async => [exact],
+      ),
+    );
+    final first = await _exec(
+      tools,
+      call(manageMemoryTool, {'action': 'search', 'query': '字'}),
+    );
+    expect(first.errorCode, isNull);
+    final body = first.content as Map;
+    expect(body['results'] as List, hasLength(1));
+    expect(body['budget_left'], 0);
+
+    final again = await _exec(
+      tools,
+      call(manageMemoryTool, {'action': 'search', 'query': '字'}),
+    );
+    expect(again.errorCode, 'read_limit');
+  });
 }

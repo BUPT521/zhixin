@@ -464,4 +464,106 @@ void main() {
     expect(unchanged.changes, isEmpty);
     expect(unchanged.skipped.single.reason, MemorySkipReason.noChange);
   });
+
+  test('修改草稿按最终状态写入，显式的 null 解除归属', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final receipts = ActionReceiptRepository(rig.db);
+    final goalId = await TaskRepository(rig.db).createGoal(title: '概率论');
+    await insertRow(rig.db, 'material', {
+      'id': 'material-1',
+      'title': '讲义',
+      'source_kind': 'text',
+      'created_at': '2026-11-10T09:00:00',
+      'updated_at': '2026-11-10T09:00:00',
+    });
+    final id = await _seedMemory(
+      rig,
+      id: 'memory-1',
+      content: '原来的一条',
+      isPinned: true,
+      goalId: goalId,
+      materialId: 'material-1',
+      validUntil: '2030-01-01T00:00:00.000Z',
+    );
+    final target = (await memories.byId(id))!;
+
+    final applied = await applyMemoryDrafts(
+      transactions: rig.transactions,
+      memories: memories,
+      receipts: receipts,
+      drafts: [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: id,
+          previous: MemoryDraftSnapshot.of(target),
+          content: '改成全局的一条',
+          isPinned: false,
+        ),
+      ],
+      sourceKind: MemorySourceKind.conversation,
+      sourceId: 'conv-1',
+    );
+    expect(applied.changes, hasLength(1));
+    final saved = (await memories.byId(id))!;
+    expect(saved.goalId, isNull);
+    expect(saved.materialId, isNull);
+    expect(saved.isPinned, isFalse);
+    expect(saved.validUntil, isNull);
+
+    await UndoService(
+      receipts: receipts,
+      transactions: rig.transactions,
+    ).undoReceipt(applied.changes.single.receiptId);
+    final restored = (await memories.byId(id))!;
+    expect(restored.goalId, goalId);
+    expect(restored.materialId, 'material-1');
+    expect(restored.isPinned, isTrue);
+    expect(restored.validUntil, DateTime.utc(2030));
+  });
+
+  test('建议生成后目标被改过时先提示冲突，不写库也不新增回执', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final receipts = ActionReceiptRepository(rig.db);
+    final id = await _seedMemory(
+      rig,
+      id: 'memory-1',
+      content: '原来的一条',
+      isPinned: false,
+    );
+    final snapshot = MemoryDraftSnapshot.of((await memories.byId(id))!);
+
+    // 建议生成之后用户把它设成常驻：归属、正文都没变，但状态已经不同。
+    await updateRow(
+      rig.db,
+      'memory',
+      {'is_pinned': 1, 'updated_at': '2026-11-10T10:00:00'},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+
+    final applied = await applyMemoryDrafts(
+      transactions: rig.transactions,
+      memories: memories,
+      receipts: receipts,
+      drafts: [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: id,
+          previous: snapshot,
+          content: '改后的一条',
+        ),
+      ],
+      sourceKind: MemorySourceKind.conversation,
+      sourceId: 'conv-1',
+    );
+    expect(applied.changes, isEmpty);
+    expect(applied.skipped.single.reason, MemorySkipReason.missingTarget);
+    expect(applied.skipped.single.message, contains('改过'));
+    expect((await memories.byId(id))!.content, '原来的一条');
+    expect(await selectRows(rig.db, 'action_receipt'), isEmpty);
+  });
 }

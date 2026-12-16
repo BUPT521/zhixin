@@ -74,6 +74,7 @@ class ApplyResult {
       action: draft.action,
       targetId: draft.targetId,
       previousContent: draft.previousContent?.trim(),
+      previous: draft.previous,
     );
     if (card.tooLong) {
       skipped.add(
@@ -188,8 +189,7 @@ Future<ApplyResult> applyMemoryDrafts({
               : await memories.byId(targetId, transaction: txn);
           if (target == null ||
               !target.active ||
-              (draft.previousContent != null &&
-                  draft.previousContent!.trim() != target.content.trim()) ||
+              !_targetMatchesDraft(draft, target) ||
               !touched.add(target.id)) {
             skipped.add(
               MemorySkip(
@@ -202,10 +202,9 @@ Future<ApplyResult> applyMemoryDrafts({
           }
           // 工具解析时已经补齐省略的字段，false 和 null 是用户要保存的最终值。
           final nextPinned = draft.isPinned;
-          final nextGoalId = nextPinned ? null : draft.goalId ?? target.goalId;
-          final nextMaterialId = nextPinned
-              ? null
-              : draft.materialId ?? target.materialId;
+          // 显式的 null 表示解除归属，不能再用旧值兜底。
+          final nextGoalId = nextPinned ? null : draft.goalId;
+          final nextMaterialId = nextPinned ? null : draft.materialId;
           if (target.content == content &&
               target.goalId == nextGoalId &&
               target.materialId == nextMaterialId &&
@@ -310,6 +309,16 @@ Future<ApplyResult> applyMemoryDrafts({
 bool _sameValidUntil(DateTime? left, DateTime? right) {
   if (left == null || right == null) return left == right;
   return left.toUtc() == right.toUtc();
+}
+
+/// 建议生成之后目标有没有被改过。
+///
+/// 新卡片带着完整快照；旧卡片只有正文，按正文核对，保持原来的行为。
+bool _targetMatchesDraft(MemoryDraft draft, Memory target) {
+  final previous = draft.previous;
+  if (previous != null) return previous.matches(target);
+  if (draft.previousContent == null) return true;
+  return draft.previousContent!.trim() == target.content.trim();
 }
 
 String _memoryKey({

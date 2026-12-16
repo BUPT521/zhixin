@@ -15,6 +15,7 @@ class MemoryDraft {
     this.action = MemoryCardAction.add,
     this.targetId,
     this.previousContent,
+    this.previous,
     this.id = '',
     this.status = MemoryCardStatus.pending,
     this.receiptId,
@@ -29,6 +30,10 @@ class MemoryDraft {
   final MemoryCardAction action;
   final String? targetId;
   final String? previousContent;
+
+  /// 建议生成时目标记忆的完整状态：生成之后任何一项被改过，都先提示冲突。
+  final MemoryDraftSnapshot? previous;
+
   final String id;
   final MemoryCardStatus status;
 
@@ -66,6 +71,7 @@ class MemoryDraft {
     action: action,
     targetId: targetId,
     previousContent: previousContent,
+    previous: previous,
     id: id,
     status: status ?? this.status,
     receiptId: clearReceiptId ? null : (receiptId ?? this.receiptId),
@@ -75,13 +81,14 @@ class MemoryDraft {
     'id': id,
     if (goalId != null) 'goal_id': goalId,
     if (materialId != null) 'material_id': materialId,
-    if (isPinned) 'is_pinned': true,
+    'is_pinned': isPinned,
     'content': content,
-    if (validUntil != null) 'valid_until': formatDateTime(validUntil!),
+    'valid_until': validUntil == null ? null : formatDateTime(validUntil!),
     'source': source.value,
     if (action != MemoryCardAction.add) 'action': action.value,
     if (targetId != null) 'target_id': targetId,
     if (previousContent != null) 'previous_content': previousContent,
+    if (previous != null) 'previous_state': previous!.toJson(),
     'status': status.value,
     if (receiptId != null) 'receipt_id': receiptId,
   };
@@ -97,6 +104,7 @@ class MemoryDraft {
     final action = value['action'];
     final targetId = value['target_id'];
     final previousContent = value['previous_content'];
+    final previous = MemoryDraftSnapshot.fromJson(value['previous_state']);
     final receiptId = value['receipt_id'];
     final goalId = value['goal_id'];
     final materialId = value['material_id'];
@@ -121,6 +129,7 @@ class MemoryDraft {
       action: MemoryCardAction.fromValue(action is String ? action : null),
       targetId: targetId is String && targetId.isNotEmpty ? targetId : null,
       previousContent: previousContent is String ? previousContent : null,
+      previous: previous,
       status: MemoryCardStatus.fromValue(status is String ? status : null),
       receiptId: receiptId is String && receiptId.isNotEmpty ? receiptId : null,
     );
@@ -130,6 +139,79 @@ class MemoryDraft {
     if (value is List)
       for (final item in value) ?fromJson(item),
   ];
+}
+
+/// 建议生成时目标记忆的状态。
+///
+/// 只要内容、归属、常驻或有效期有一项在生成之后被改过，就说明用户已经动过
+/// 这条记忆，应用建议之前要先提示冲突，不能按旧状态覆盖。
+class MemoryDraftSnapshot {
+  const MemoryDraftSnapshot({
+    required this.content,
+    this.goalId,
+    this.materialId,
+    this.isPinned = false,
+    this.validUntil,
+  });
+
+  factory MemoryDraftSnapshot.of(Memory memory) => MemoryDraftSnapshot(
+    content: memory.content,
+    goalId: memory.goalId,
+    materialId: memory.materialId,
+    isPinned: memory.isPinned,
+    validUntil: memory.validUntil,
+  );
+
+  final String content;
+  final String? goalId;
+  final String? materialId;
+  final bool isPinned;
+  final DateTime? validUntil;
+
+  bool matches(Memory memory) {
+    if (memory.content.trim() != content.trim()) return false;
+    if (memory.goalId != goalId || memory.materialId != materialId) {
+      return false;
+    }
+    if (memory.isPinned != isPinned) return false;
+    return _sameValidUntil(memory.validUntil, validUntil);
+  }
+
+  Map<String, Object?> toJson() => {
+    'content': content,
+    'goal_id': goalId,
+    'material_id': materialId,
+    'is_pinned': isPinned,
+    'valid_until': validUntil == null ? null : formatDateTime(validUntil!),
+  };
+
+  static MemoryDraftSnapshot? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final content = value['content'];
+    final validUntil = value['valid_until'];
+    final DateTime? parsedUntil;
+    try {
+      parsedUntil = validUntil is String ? optionalDateTime(validUntil) : null;
+    } on FormatException {
+      return null;
+    }
+    final goalId = value['goal_id'];
+    final materialId = value['material_id'];
+    return MemoryDraftSnapshot(
+      content: content is String ? content : '',
+      goalId: goalId is String && goalId.isNotEmpty ? goalId : null,
+      materialId: materialId is String && materialId.isNotEmpty
+          ? materialId
+          : null,
+      isPinned: value['is_pinned'] == true,
+      validUntil: parsedUntil,
+    );
+  }
+}
+
+bool _sameValidUntil(DateTime? left, DateTime? right) {
+  if (left == null || right == null) return left == right;
+  return left.toUtc() == right.toUtc();
 }
 
 enum MemorySource {

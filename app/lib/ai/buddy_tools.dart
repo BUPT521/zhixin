@@ -290,16 +290,26 @@ class BuddyTurnTools {
     }
     final candidates = await _similarMemories(content);
     if (candidates.isNotEmpty) {
+      // 候选正文同样交给模型，占用同一份读取预算；只为真正返回的条目编号，
+      // 避免预算截断之后编号跳号。
+      final shown = <Map<String, Object?>>[];
+      var cut = false;
       for (final memory in candidates) {
+        if (!_memoryReadBudget.take(memory.content.runes.length)) {
+          cut = true;
+          break;
+        }
         _remember(memory);
+        _context.onMemoryRead?.call(memory);
+        shown.add({'id': _memoryCodes[memory.id], 'content': memory.content});
       }
+      if (shown.isEmpty) return _readLimit;
       return AgentToolResult({
         'saved': false,
-        'candidates': [
-          for (final memory in candidates)
-            {'id': _memoryCodes[memory.id], 'content': memory.content},
-        ],
+        'candidates': shown,
         'hint': '这些可能是同一件事：同一件事请用 action="update" 合并；确实是新的，再调一次 add。',
+        'budget_left': _memoryReadBudget.remaining,
+        if (cut) 'note': '读取预算已经用完，还有候选没有读出；可以缩小范围再试。',
       }, continuesTurn: true);
     }
     final isPinned = args['is_pinned'] == true;
@@ -350,6 +360,7 @@ class BuddyTurnTools {
         action: MemoryCardAction.update,
         targetId: target.id,
         previousContent: target.content,
+        previous: MemoryDraftSnapshot.of(target),
         goalId: target.goalId,
         materialId: target.materialId,
         isPinned: args.containsKey('is_pinned')
