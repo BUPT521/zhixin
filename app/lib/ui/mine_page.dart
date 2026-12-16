@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -213,10 +211,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       final scope = AppScope.of(context);
       final saved = await saveDataPackage(
         fileName: 'zhixin-backup.zhixin.zip',
-        writePackage: (path) async {
-          final bytes = await scope.data.exportPackage();
-          await File(path).writeAsBytes(bytes, flush: true);
-        },
+        writePackage: scope.data.exportPackageTo,
       );
       if (!mounted) return;
       if (saved != null) showToast(context, '已导出本地备份包');

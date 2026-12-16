@@ -1,0 +1,131 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/backup/data_package_service.dart';
+import 'package:zhixin/data/db/app_database.dart';
+import 'package:zhixin/data/db/raw_executor.dart';
+import 'package:zhixin/data/repository/attempt_repository.dart';
+import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/backup_error.dart';
+import 'package:zhixin/domain/rules/attachments.dart';
+import 'package:zhixin/domain/rules/package_budget.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
+
+/// 导出改走文件流之后，落盘结果、附件校验与预算拒绝都要按包本身核对：
+/// S2 第 5 节要求保持解压预算、哈希验证与临时文件清理，这几条在这里固定。
+void main() {
+  late Directory dir;
+  late String dbPath;
+  late RawDatabase db;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('zhixin_export_to_');
+    dbPath = p.join(dir.path, 'zhixin.db');
+    db = await openZhixinDatabase(path: dbPath);
+  });
+
+  tearDown(() async {
+    try {
+      await db.close();
+    } catch (_) {
+      // 用例中途关过库时不再重复关闭。
+    }
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } on FileSystemException {
+      // Windows 上句柄稍后释放，清理报错不影响断言。
+    }
+  });
+
+  DataPackageService service({PackageBudget budget = const PackageBudget()}) =>
+      DataPackageService(
+        filesDir: dir.path,
+        dbPath: dbPath,
+        appVersion: 'test',
+        schemaVersion: zhixinSchemaVersion,
+        budget: budget,
+      );
+
+  Future<String> seedAsset(Uint8List bytes) async {
+    final hash = AssetStore.hashBytes(bytes);
+    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final id = await questions.create(stem: '导出前的题目', imageHashes: [hash]);
+    await AttemptRepository(db).ensureOpen(id);
+    await AssetStore(filesDir: dir.path).putBytes(db, hash, bytes);
+    return hash;
+  }
+
+  test('按路径导出只留下最终包，预检读回同一份附件与整库', () async {
+    final hash = await seedAsset(Uint8List.fromList([1, 2, 3, 4, 5]));
+    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    final out = Directory(p.join(dir.path, 'out'));
+    await out.create();
+    final target = File(p.join(out.path, 'package.zip'));
+
+    await service().exportPackageTo(target.path);
+
+    expect(await target.exists(), isTrue);
+    expect(await File('${target.path}.partial').exists(), isFalse);
+    expect(await out.list().map((entity) => p.basename(entity.path)).toList(), [
+      'package.zip',
+    ], reason: '写完只留最终包，半成品与临时目录都不留在导出目录');
+
+    final inspection = await service().inspectPackage(
+      await target.readAsBytes(),
+    );
+    expect(inspection.assets, hasLength(1));
+    expect(inspection.assets.keys.single, assetZipPath(hash, sharded: true));
+    expect(inspection.databaseBytes, isNotEmpty);
+    expect(inspection.rowCount, greaterThan(0));
+  });
+
+  test('附件内容与哈希不符时拒绝导出，不留下半成品', () async {
+    final bytes = Uint8List.fromList([1, 2, 3, 4, 5]);
+    final hash = await seedAsset(bytes);
+    // 直接改掉磁盘上的文件，模拟只坏了内容的附件。
+    final onDisk = File(
+      p.join(dir.path, assetsDirName, assetRelativePath(hash)),
+    );
+    await onDisk.writeAsBytes(Uint8List.fromList([9, 9, 9]), flush: true);
+    final out = Directory(p.join(dir.path, 'out'));
+    await out.create();
+    final target = File(p.join(out.path, 'package.zip'));
+
+    await expectLater(
+      service().exportPackageTo(target.path),
+      throwsA(
+        isA<BackupException>().having(
+          (error) => error.message,
+          'message',
+          contains('附件校验失败'),
+        ),
+      ),
+    );
+    expect(await target.exists(), isFalse);
+    expect(await File('${target.path}.partial').exists(), isFalse);
+  });
+
+  test('超过单附件上限时按小预算拒绝，当前库与目标目录都不动', () async {
+    await seedAsset(Uint8List.fromList([1, 2, 3, 4, 5]));
+    final out = Directory(p.join(dir.path, 'out'));
+    await out.create();
+    final target = File(p.join(out.path, 'package.zip'));
+
+    await expectLater(
+      service(budget: const PackageBudget(maxAttachmentBytes: 2))
+          .exportPackageTo(target.path),
+      throwsA(
+        isA<BackupException>().having(
+          (error) => error.message,
+          'message',
+          contains('附件缺失或超过大小限制'),
+        ),
+      ),
+    );
+    expect(await out.list().isEmpty, isTrue);
+  });
+}

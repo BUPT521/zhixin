@@ -65,16 +65,24 @@ class DataPackageService {
   final PackageBudget budget;
   final Clock clock;
 
-  Future<Uint8List> exportPackage() async {
+  /// 把当前空间导出的 `.zhixin.zip` 直接写到 [path]。
+  ///
+  /// 附件与库文件按文件流写入压缩包，压缩包本身也边压边落盘，内存里只留一个
+  /// 压缩缓冲区；因此导出 256 MiB 上限的包不再需要先把附件、档案与整包各留
+  /// 一份。哈希核对同样按文件流计算。写入先落在同目录的 `.partial` 上，预算
+  /// 通过后才改名，失败时只删半成品。
+  Future<void> exportPackageTo(String path) async {
     final source = dbPath,
         root = filesDir,
         version = appVersion,
-        schema = schemaVersion;
+        schema = schemaVersion,
+        target = path;
     final now = clock().toUtc();
     final stamp = now.toIso8601String();
     final limits = budget;
-    return Isolate.run(() async {
+    await Isolate.run(() async {
       final temp = await Directory.systemTemp.createTemp('zhixin_export_');
+      final partial = File('$target.partial');
       try {
         final copy = p.join(temp.path, dbEntryName);
         final db = sqlite.sqlite3.open(source, mode: sqlite.OpenMode.readOnly);
@@ -102,7 +110,7 @@ class DataPackageService {
         } finally {
           snapshot.close();
         }
-        final archive = Archive();
+        final assets = <({String name, File file, int size})>[];
         final digests = <String, String>{};
         final read = openReadOnlyDatabase(copy);
         try {
@@ -116,15 +124,17 @@ class DataPackageService {
             final file = File(
               p.join(root, assetsEntryDir, assetRelativePath(hash)),
             );
-            if (!await file.exists() ||
-                await file.length() > limits.maxAttachmentBytes) {
+            if (!await file.exists()) {
               throw const BackupException('附件缺失或超过大小限制');
             }
-            final data = await file.readAsBytes();
-            if (sha256.convert(data).toString() != hash) {
+            final size = await file.length();
+            if (size > limits.maxAttachmentBytes) {
+              throw const BackupException('附件缺失或超过大小限制');
+            }
+            if (await _sha256OfFile(file) != hash) {
               throw const BackupException('附件校验失败');
             }
-            archive.addFile(ArchiveFile.bytes(name, data));
+            assets.add((name: name, file: file, size: size));
             digests[name] = hash;
           }
         } finally {
@@ -137,22 +147,70 @@ class DataPackageService {
           assetCount: digests.length,
           assets: digests,
         );
-        archive.addFile(
-          ArchiveFile.bytes(
-            manifestEntryName,
-            utf8.encode(jsonEncode(manifest.toJson())),
-          ),
+        final manifestBytes = utf8.encode(jsonEncode(manifest.toJson()));
+        if (await partial.exists()) await partial.delete();
+        final encoder = ZipFileEncoder();
+        encoder.create(partial.path);
+        try {
+          encoder.addArchiveFile(
+            ArchiveFile.bytes(manifestEntryName, manifestBytes),
+          );
+          encoder.addFileSync(File(copy), dbEntryName);
+          for (final asset in assets) {
+            encoder.addFileSync(asset.file, asset.name);
+          }
+        } finally {
+          await encoder.close();
+        }
+        // 预算按实际写出的字节与已知条目大小核对：导出就不再解码一遍整包，
+        // 解压在恢复入口做一次即可。
+        final problem = limits.problem(
+          packageBytes: await partial.length(),
+          entries: [
+            PackageBudgetEntry(
+              name: manifestEntryName,
+              uncompressedBytes: manifestBytes.length,
+              isDirectory: false,
+            ),
+            PackageBudgetEntry(
+              name: dbEntryName,
+              uncompressedBytes: await File(copy).length(),
+              isDirectory: false,
+            ),
+            for (final asset in assets)
+              PackageBudgetEntry(
+                name: asset.name,
+                uncompressedBytes: asset.size,
+                isDirectory: false,
+              ),
+          ],
         );
-        archive.addFile(
-          ArchiveFile.bytes(dbEntryName, await File(copy).readAsBytes()),
-        );
-        final bytes = Uint8List.fromList(ZipEncoder().encode(archive));
-        _decodeArchiveWith(bytes, limits);
-        return bytes;
+        if (problem != null) throw BackupException(problem);
+        if (await File(target).exists()) await File(target).delete();
+        await partial.rename(target);
+      } catch (_) {
+        try {
+          if (await partial.exists()) await partial.delete();
+        } catch (_) {
+          // 半成品删不掉时留给下次导出覆盖，不影响本次失败结果。
+        }
+        rethrow;
       } finally {
         await temp.delete(recursive: true);
       }
     });
+  }
+
+  /// 整包字节的旧入口；预检与界面用例仍按字节取包，生产导出走 [exportPackageTo]。
+  Future<Uint8List> exportPackage() async {
+    final temp = await Directory.systemTemp.createTemp('zhixin_export_bytes_');
+    final target = File(p.join(temp.path, 'package.zip'));
+    try {
+      await exportPackageTo(target.path);
+      return await target.readAsBytes();
+    } finally {
+      await _deleteQuietly(temp);
+    }
   }
 
   Future<RestoreInspection> inspectPackage(Uint8List bytes) {
@@ -547,6 +605,10 @@ class DataPackageService {
       await db.close();
     }
   }
+
+  /// 按文件流算哈希：大附件不再整份读进内存再算。
+  static Future<String> _sha256OfFile(File file) async =>
+      (await sha256.bind(file.openRead()).first).toString();
 
   Future<Map<String, int>> _countRowsOf(RawExecutor db) =>
       versionedRowCounts(db);

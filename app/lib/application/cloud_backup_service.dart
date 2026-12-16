@@ -37,8 +37,7 @@ class CloudBackupService {
     await _sweepTemporaryFiles();
     final file = File(_temporaryPath('cloud_backup'));
     try {
-      final bytes = await packages.exportPackage();
-      await file.writeAsBytes(bytes, flush: true);
+      await packages.exportPackageTo(file.path);
       final sha = await _sha256OfFile(file);
       return await account.call(
         (client, token) => client.backupUpload(

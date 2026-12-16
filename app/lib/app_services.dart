@@ -134,6 +134,9 @@ class DataServices {
   final Future<void> Function(RestoreInspection inspection) restorePackage;
 
   Future<Uint8List> exportPackage() => packages.exportPackage();
+
+  /// 按路径导出整包：本机保存与云端备份共用，调用方只拿文件，不拿整包字节。
+  Future<void> exportPackageTo(String path) => packages.exportPackageTo(path);
 }
 
 /// 账号、云端备份与行级游标同步 v2。
