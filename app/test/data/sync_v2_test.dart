@@ -98,6 +98,25 @@ void main() {
     expect((await repo.rowPayload(table, 'a'))!['deleted_at'], isNull);
     expect(await repo.pendingCount(), 0);
   });
+  test('待推送条数按队列行数统计，与逐行读取的结果一致', () async {
+    await insert();
+    expect(await repo.pendingCount(), 1);
+    await writes.run(
+      (txn) => txn.insertValues(table, {'id': 'b', 'title': 'second'}),
+    );
+    await writes.run(
+      (txn) => txn.insertValues(table, {'id': 'c', 'title': 'third'}),
+    );
+    expect(await repo.pendingCount(), 3);
+    expect(await repo.pending(), hasLength(3));
+    await writes.run(
+      (txn) => txn.executor.execute(
+        'DELETE FROM sync_outbox WHERE row_id = ?',
+        ['b'],
+      ),
+    );
+    expect(await repo.pendingCount(), 2);
+  });
   test('未知列、缺列与错误类型均回滚整页和游标', () async {
     for (final mutate in <void Function(Map<String, Object?>)>[
       (data) => data['unknown'] = 'x',

@@ -37,6 +37,37 @@ WHERE question_id = :questionId
 ORDER BY submitted_at DESC, id DESC
 LIMIT 1;
 
+-- 记录列表按页批量取每道题的最近一次已提交作答：一条语句覆盖整页题目，
+-- 不再逐题查询（S2 第 5 节“记录列表与仓库”）。
+latestSubmittedAttemptsForQuestions:
+SELECT * FROM attempt a
+WHERE a.deleted_at IS NULL
+  AND a.submitted_at IS NOT NULL
+  AND a.question_id IN (SELECT value FROM json_each(:questionIds))
+  AND a.id = (
+    SELECT b.id FROM attempt b
+    WHERE b.question_id = a.question_id
+      AND b.deleted_at IS NULL
+      AND b.submitted_at IS NOT NULL
+    ORDER BY b.submitted_at DESC, b.id DESC
+    LIMIT 1
+  );
+
+-- 记录列表按页批量取每道题当前未提交的草稿；与上面的最近作答各一条语句。
+openAttemptsForQuestions:
+SELECT * FROM attempt a
+WHERE a.deleted_at IS NULL
+  AND a.submitted_at IS NULL
+  AND a.question_id IN (SELECT value FROM json_each(:questionIds))
+  AND a.id = (
+    SELECT b.id FROM attempt b
+    WHERE b.question_id = a.question_id
+      AND b.deleted_at IS NULL
+      AND b.submitted_at IS NULL
+    ORDER BY b.updated_at DESC, b.id DESC
+    LIMIT 1
+  );
+
 insertOpenAttempt:
 INSERT INTO attempt
   (id, question_id, source_message_id, answer_text, draft_text, solution_note,

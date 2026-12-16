@@ -91,7 +91,9 @@ class SyncRepository {
       ) ==
       '1';
 
-  Future<int> pendingCount() async => (await pending()).length;
+  /// 待推送条数：在库里数，读取队列只用于真正推送时取行。
+  Future<int> pendingCount() async =>
+      await _db.selectGenerated((db) => db.outboxPendingCount().getSingle());
 
   /// 读取一行业务数据；行已被物理删除或不存在时返回空。
   Future<Map<String, Object?>?> rowPayload(String table, String rowId) async {

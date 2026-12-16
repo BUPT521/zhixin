@@ -1,3 +1,5 @@
+import 'dart:convert' show jsonEncode;
+
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
@@ -85,6 +87,30 @@ class AttemptRepository {
           db.latestSubmittedAttemptForQuestion(questionId).getSingleOrNull(),
     );
     return row == null ? null : fromRow(row);
+  }
+
+  /// 整页题目的最近一次已提交作答，按题目主键索引；一条语句取完。
+  Future<Map<String, Attempt>> latestSubmittedByQuestion(
+    Iterable<String> questionIds,
+  ) async {
+    final ids = questionIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db.latestSubmittedAttemptsForQuestions(jsonEncode(ids)).get(),
+    );
+    return {for (final row in rows) row.questionId: fromRow(row)};
+  }
+
+  /// 整页题目当前未提交的草稿，按题目主键索引；一条语句取完。
+  Future<Map<String, Attempt>> openByQuestion(
+    Iterable<String> questionIds,
+  ) async {
+    final ids = questionIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db.openAttemptsForQuestions(jsonEncode(ids)).get(),
+    );
+    return {for (final row in rows) row.questionId: fromRow(row)};
   }
 
   /// 取这道题未提交的作答，没有就建一条；同题并发开始作答只会留下一条草稿。

@@ -30,6 +30,10 @@ DELETE FROM app_meta WHERE "key" = :metaKey;
 listOutbox:
 SELECT * FROM sync_outbox ORDER BY queued_at ASC, table_name ASC, row_id ASC;
 
+-- 待推送条数只用于判断“还有没有”，在 SQL 里数完，不把整张队列表读进内存。
+outboxPendingCount:
+SELECT COUNT(*) AS pending FROM sync_outbox;
+
 enqueueOutbox:
 INSERT INTO sync_outbox (table_name, row_id, queued_at)
 VALUES (:targetTable, :rowId, :queuedAt)

@@ -1,3 +1,5 @@
+import 'dart:convert' show jsonEncode;
+
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
@@ -54,6 +56,31 @@ class KnowledgeTagRepository {
       (db) => db.tagsForQuestion(questionId).get(),
     );
     return rows.map(fromRow).toList(growable: false);
+  }
+
+  /// 整页题目各自的标签，按题目主键索引；一条语句取完，标签顺序与单题查询一致。
+  Future<Map<String, List<KnowledgeTag>>> byQuestion(
+    Iterable<String> questionIds,
+  ) async {
+    final ids = questionIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db.tagsForQuestions(jsonEncode(ids)).get(),
+    );
+    final grouped = <String, List<KnowledgeTag>>{};
+    for (final row in rows) {
+      final tag = KnowledgeTag(
+        id: row.id,
+        goalId: row.goalId,
+        name: row.name,
+        normalizedName: row.normalizedName,
+        createdAt: optionalDateTime(row.createdAt),
+        updatedAt: optionalDateTime(row.updatedAt),
+        deletedAt: optionalDateTime(row.deletedAt),
+      );
+      grouped.putIfAbsent(row.taggedQuestionId, () => []).add(tag);
+    }
+    return grouped;
   }
 
   /// 写入或复活一个标签并返回主键；同一目标下的同名标签永远是同一行。

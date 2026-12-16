@@ -308,20 +308,22 @@ class LearningService {
     final filteredQuestions = filter.unassignedOnly
         ? rawQuestions.where((q) => q.goalId == null).toList(growable: false)
         : rawQuestions;
-    final hydratedQuestions = await Future.wait([
+    // 整页题目的作答与标签各用一条语句取回：逐题查询会把一页变成三倍的
+    // 语句数，页面越长越明显（S2 第 5 节“记录列表与仓库”）。
+    final questionIds = [for (final question in filteredQuestions) question.id];
+    final latestAttempts = await attempts.latestSubmittedByQuestion(
+      questionIds,
+    );
+    final openAttempts = await attempts.openByQuestion(questionIds);
+    final questionTags = await tags.byQuestion(questionIds);
+    final hydratedQuestions = [
       for (final question in filteredQuestions)
-        (
-          attempts.latestSubmitted(question.id),
-          attempts.openFor(question.id),
-          tags.forQuestion(question.id),
-        ).wait.then(
-          (res) => question.copyWith(
-            lastAttempt: res.$1,
-            openDraft: res.$2,
-            tags: res.$3,
-          ),
+        question.copyWith(
+          lastAttempt: latestAttempts[question.id],
+          openDraft: openAttempts[question.id],
+          tags: questionTags[question.id] ?? const [],
         ),
-    ]);
+    ];
 
     return RecordsView(
       goals: goals,

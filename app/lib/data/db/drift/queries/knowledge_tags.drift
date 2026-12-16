@@ -33,6 +33,18 @@ WHERE qt.question_id = :questionId
   AND t.deleted_at IS NULL
 ORDER BY t.normalized_name, t.id;
 
+-- 记录列表按页批量取每道题的标签：整页题目共用一条语句，结果带题目主键
+-- 供调用方按题分组（S2 第 5 节“记录列表与仓库”）。
+tagsForQuestions:
+SELECT t.id, t.goal_id, t.name, t.normalized_name, t.created_at, t.updated_at,
+  t.deleted_at, qt.question_id AS tagged_question_id
+FROM knowledge_tag t
+JOIN question_tag qt ON qt.tag_id = t.id
+WHERE qt.question_id IN (SELECT value FROM json_each(:questionIds))
+  AND qt.deleted_at IS NULL
+  AND t.deleted_at IS NULL
+ORDER BY qt.question_id, t.normalized_name, t.id;
+
 attachQuestionTag:
 INSERT INTO question_tag
   (id, question_id, tag_id, created_at, updated_at, deleted_at)

@@ -10448,6 +10448,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.syncOutbox.mapFromRow);
   }
 
+  Selectable<int> outboxPendingCount() {
+    return customSelect(
+      'SELECT COUNT(*) AS pending FROM sync_outbox',
+      variables: [],
+      readsFrom: {this.syncOutbox},
+    ).map((QueryRow row) => row.read<int>('pending'));
+  }
+
   Future<int> enqueueOutbox(String targetTable, String rowId, String queuedAt) {
     return customInsert(
       'INSERT INTO sync_outbox (table_name, row_id, queued_at) VALUES (?1, ?2, ?3) ON CONFLICT (table_name, row_id) DO UPDATE SET queued_at = excluded.queued_at',
@@ -11806,6 +11814,25 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.knowledgeTags.mapFromRow);
   }
 
+  Selectable<TagsForQuestionsResult> tagsForQuestions(String questionIds) {
+    return customSelect(
+      'SELECT t.id, t.goal_id, t.name, t.normalized_name, t.created_at, t.updated_at, t.deleted_at, qt.question_id AS tagged_question_id FROM knowledge_tag AS t JOIN question_tag AS qt ON qt.tag_id = t.id WHERE qt.question_id IN (SELECT value FROM json_each(?1)) AND qt.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY qt.question_id, t.normalized_name, t.id',
+      variables: [Variable<String>(questionIds)],
+      readsFrom: {this.knowledgeTags, this.questionTags},
+    ).map(
+      (QueryRow row) => TagsForQuestionsResult(
+        id: row.read<String>('id'),
+        goalId: row.readNullable<String>('goal_id'),
+        name: row.read<String>('name'),
+        normalizedName: row.read<String>('normalized_name'),
+        createdAt: row.read<String>('created_at'),
+        updatedAt: row.read<String>('updated_at'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+        taggedQuestionId: row.read<String>('tagged_question_id'),
+      ),
+    );
+  }
+
   Future<int> attachQuestionTag(
     String id,
     String questionId,
@@ -12228,6 +12255,24 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     return customSelect(
       'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL AND submitted_at IS NOT NULL ORDER BY submitted_at DESC, id DESC LIMIT 1',
       variables: [Variable<String>(questionId)],
+      readsFrom: {this.attempts},
+    ).asyncMap(this.attempts.mapFromRow);
+  }
+
+  Selectable<AttemptRow> latestSubmittedAttemptsForQuestions(
+    String questionIds,
+  ) {
+    return customSelect(
+      'SELECT * FROM attempt AS a WHERE a.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND a.question_id IN (SELECT value FROM json_each(?1)) AND a.id = (SELECT b.id FROM attempt AS b WHERE b.question_id = a.question_id AND b.deleted_at IS NULL AND b.submitted_at IS NOT NULL ORDER BY b.submitted_at DESC, b.id DESC LIMIT 1)',
+      variables: [Variable<String>(questionIds)],
+      readsFrom: {this.attempts},
+    ).asyncMap(this.attempts.mapFromRow);
+  }
+
+  Selectable<AttemptRow> openAttemptsForQuestions(String questionIds) {
+    return customSelect(
+      'SELECT * FROM attempt AS a WHERE a.deleted_at IS NULL AND a.submitted_at IS NULL AND a.question_id IN (SELECT value FROM json_each(?1)) AND a.id = (SELECT b.id FROM attempt AS b WHERE b.question_id = a.question_id AND b.deleted_at IS NULL AND b.submitted_at IS NULL ORDER BY b.updated_at DESC, b.id DESC LIMIT 1)',
+      variables: [Variable<String>(questionIds)],
       readsFrom: {this.attempts},
     ).asyncMap(this.attempts.mapFromRow);
   }
@@ -13122,6 +13167,27 @@ class EvidenceMaterialPageSourceByIdResult {
     required this.pageNo,
     required this.content,
     required this.updatedAt,
+  });
+}
+
+class TagsForQuestionsResult {
+  final String id;
+  final String? goalId;
+  final String name;
+  final String normalizedName;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  final String taggedQuestionId;
+  TagsForQuestionsResult({
+    required this.id,
+    this.goalId,
+    required this.name,
+    required this.normalizedName,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.taggedQuestionId,
   });
 }
 

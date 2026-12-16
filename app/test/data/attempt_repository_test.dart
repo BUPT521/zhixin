@@ -150,4 +150,52 @@ void main() {
     expect(started.map((attempt) => attempt.id).toSet(), hasLength(1));
     expect(await attempts.forQuestion(photoId), hasLength(1));
   });
+
+  test('整页题目的最近作答、草稿与标签按主键批量取回', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tags = KnowledgeTagRepository(db);
+    final questions = QuestionRepository(db, tags: tags);
+    final attempts = AttemptRepository(db);
+
+    final retried = await _createQuestion(questions, attempts, stem: '甲');
+    final drafting = await _createQuestion(questions, attempts, stem: '乙');
+    final untouched = await questions.create(stem: '丙');
+    final ids = [retried, drafting, untouched];
+
+    final first = await attempts.ensureOpen(retried);
+    await attempts.submit(first.id, answerText: '第一轮答案', isCorrect: false);
+    final second = await attempts.ensureOpen(
+      retried,
+      redoOfAttemptId: first.id,
+    );
+    await attempts.saveDraft(second.id, draftText: '第二轮草稿');
+    final draft = await attempts.ensureOpen(drafting);
+    await attempts.saveDraft(draft.id, draftText: '乙还没交');
+
+    await questions.setTags(retried, ['极限', '数列']);
+    await questions.setTags(drafting, ['导数']);
+
+    final latest = await attempts.latestSubmittedByQuestion(ids);
+    expect(latest.keys, [retried], reason: '没有已提交作答的题目不应出现在结果里');
+    expect(latest[retried]!.answerText, '第一轮答案');
+
+    final open = await attempts.openByQuestion(ids);
+    expect(open[retried]!.draftText, '第二轮草稿');
+    expect(open[drafting]!.draftText, '乙还没交');
+    expect(open.containsKey(untouched), isFalse);
+
+    final grouped = await tags.byQuestion(ids);
+    expect(grouped.keys.toSet(), {retried, drafting});
+    expect(
+      [for (final tag in grouped[retried]!) tag.id],
+      [for (final tag in await tags.forQuestion(retried)) tag.id],
+      reason: '批量读取的标签顺序要与单题查询一致',
+    );
+    expect(grouped[drafting]!.single.name, '导数');
+
+    expect(await attempts.latestSubmittedByQuestion(const []), isEmpty);
+    expect(await attempts.openByQuestion(const []), isEmpty);
+    expect(await tags.byQuestion(const []), isEmpty);
+  });
 }
