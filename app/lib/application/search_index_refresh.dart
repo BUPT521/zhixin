@@ -42,6 +42,10 @@ extension _SearchIndexRefresh on SearchIndexService {
     final now = clock();
     _catchUpPending = false;
     try {
+      // 先经数据库读锁拉取来源并在等待后复核代次，避免在恢复或清库换库期间
+      // 抢先打开向量存储并把上一代结果写进新库。
+      final sources = await repository.semanticSources();
+      _requireCurrent(generation);
       final currentEpoch = await epoch?.call() ?? '0';
       final store = await _requireStore(generation, spec);
       await _prepareStore(
@@ -50,8 +54,6 @@ extension _SearchIndexRefresh on SearchIndexService {
         currentEpoch,
         withEmbedding: embedding != null,
       );
-
-      final sources = await repository.semanticSources();
       _requireCurrent(generation);
       final keep = {for (final source in sources) source.locator.sourceKey};
       final existingMap = await _useStore(
@@ -185,6 +187,12 @@ extension _SearchIndexRefresh on SearchIndexService {
       ];
       for (final item in pending) {
         if (!item.needsVector && !item.needsTextOnly) item.releaseChunks();
+      }
+      if (embedding != null &&
+          embedding.usesNetwork &&
+          !_canUseNetwork &&
+          vectorPending.isNotEmpty) {
+        sourceDown = const EmbeddingSourceUnavailable('请先阅读并同意用户须知与隐私政策');
       }
 
       var start = 0;

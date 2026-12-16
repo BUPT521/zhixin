@@ -105,8 +105,16 @@ class OnboardingController extends ChangeNotifier {
   int get progressIndex => _stage.index;
 
   /// 同意：记下当前版本与同意，联网功能随这一条打开。
-  Future<void> acceptTerms() =>
-      _write(_record.copyWith(termsVersion: kTermsVersion, agreed: true));
+  ///
+  /// [finish] 为真时连同完成标记一起写入，用在首页补同意时，免得再多写一次文件。
+  Future<void> acceptTerms({bool finish = false}) => _write(
+    _record.copyWith(
+      termsVersion: kTermsVersion,
+      agreed: true,
+      completed: finish ? true : null,
+    ),
+    markFinished: finish,
+  );
 
   /// 记下“回答过当前版本、没有同意”，联网功能保持关闭。
   ///
@@ -173,9 +181,13 @@ class OnboardingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _write(OnboardingRecord next) async {
+  Future<void> _write(
+    OnboardingRecord next, {
+    bool markFinished = false,
+  }) async {
     await store.write(next);
     _record = next;
+    if (markFinished) _finished = true;
     notifyListeners();
   }
 }

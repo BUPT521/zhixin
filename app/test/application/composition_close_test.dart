@@ -1,0 +1,211 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/app_composition.dart';
+import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
+import 'package:zhixin/platform/app_paths.dart';
+
+import '../support/telemetry.dart';
+import '../support/ui_harness.dart';
+
+void main() {
+  setUp(useFakeSecureStorage);
+
+  test('close 同时遇到挂起读取、未提交写入、排队写入与两次关闭时停止接单、等活动写完、拒绝排队并关闭变更流', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_comp_close_');
+    addTearDown(() => dir.delete(recursive: true));
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final composition = AppComposition(
+      clock: systemClock,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+    );
+    await composition.initialize();
+
+    var changesDone = false;
+    final sub = composition.db.live.changes.listen(
+      (_) {},
+      onDone: () => changesDone = true,
+    );
+    addTearDown(sub.cancel);
+
+    // 1. 安排一个永久挂起的新读者，验证关闭不会卡死在挂起读者上。
+    final hungReadEntered = Completer<void>();
+    final hungReadNeverCompletes = Completer<void>();
+    unawaited(
+      composition.gate
+          .shared(() async {
+            hungReadEntered.complete();
+            await hungReadNeverCompletes.future;
+          })
+          .catchError((Object _, StackTrace _) {}),
+    );
+    await hungReadEntered.future;
+
+    // 让后续测试同时覆盖“挂起读者 + 排队写者”直接关库，再单独覆盖“未提交活动写入 + 排队写者 + 两次关闭”。
+    final firstQueuedWrite = composition.db.runWrite((txn, _) async {
+      await insertRow(txn, 'learning_goal', {
+        'id': 'queued-under-hung-read',
+        'title': '不应写入',
+        'status': 'active',
+        'created_at': '2026-12-01T10:00:00',
+        'updated_at': '2026-12-01T10:00:00',
+      });
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    final firstQueuedCheck = expectLater(
+      firstQueuedWrite,
+      throwsA(isA<StateError>()),
+    );
+    final closeA1 = composition.close();
+    final closeA2 = composition.close();
+    expect(identical(closeA1, closeA2), isTrue);
+    await firstQueuedCheck;
+    await Future.wait([closeA1, closeA2]);
+    expect(changesDone, isTrue);
+
+    // 2. 重新打开一个新组合，验证未提交活动写入、排队写入与两次关闭并行。
+    final dir2 = await Directory.systemTemp.createTemp('zhixin_comp_active_');
+    addTearDown(() async {
+      if (await dir2.exists()) await dir2.delete(recursive: true);
+    });
+    await disableTelemetryForTests(dir2.path);
+    final spaces2 = AppSpaces(
+      AppPaths(dir2.path, cacheDir: p.join(dir2.path, 'cache')),
+    );
+    await spaces2.open(AppSpaces.local);
+    final dv2 = ValueNotifier(0);
+    addTearDown(dv2.dispose);
+    final comp2 = AppComposition(
+      clock: systemClock,
+      dataVersion: dv2,
+      networkAllowedSource: () => false,
+      spaces: spaces2,
+      spaceId: AppSpaces.local,
+    );
+    addTearDown(comp2.close);
+    await comp2.initialize();
+
+    var changes2Done = false;
+    final sub2 = comp2.db.live.changes.listen(
+      (_) {},
+      onDone: () => changes2Done = true,
+    );
+    addTearDown(sub2.cancel);
+
+    final activeEntered = Completer<void>();
+    final releaseActive = Completer<void>();
+    var queuedTouchedDb = false;
+    final activeWrite = comp2.db.runWrite((txn, _) async {
+      await insertRow(txn, 'learning_goal', {
+        'id': 'goal-active-before-close',
+        'title': '活动事务应提交',
+        'status': 'active',
+        'created_at': '2026-12-01T10:00:00',
+        'updated_at': '2026-12-01T10:00:00',
+      });
+      activeEntered.complete();
+      await releaseActive.future;
+    });
+    await activeEntered.future;
+
+    final queuedWrite = comp2.db.runWrite((txn, _) async {
+      queuedTouchedDb = true;
+    });
+    final queuedRead = comp2.gate.shared(() async {
+      queuedTouchedDb = true;
+    });
+    final queuedWriteCheck = expectLater(
+      queuedWrite,
+      throwsA(isA<StateError>()),
+    );
+    final queuedReadCheck = expectLater(queuedRead, throwsA(isA<StateError>()));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    final close1 = comp2.close();
+    final close2 = comp2.close();
+    await queuedWriteCheck;
+    await queuedReadCheck;
+    expect(queuedTouchedDb, isFalse);
+
+    // 新请求直接被拒绝，活动写入仍需等它完成才能关库。
+    await expectLater(
+      comp2.gate.exclusive(() async {}),
+      throwsA(isA<StateError>()),
+    );
+
+    var closeFinished = false;
+    unawaited(close1.then((_) => closeFinished = true));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(closeFinished, isFalse, reason: '未提交的活动事务结束前不得提前关库');
+
+    releaseActive.complete();
+    await activeWrite;
+    await Future.wait([close1, close2]);
+    expect(changes2Done, isTrue);
+
+    // 重开验证活动事务明确落库，排队写者没有碰过库。
+    final dv3 = ValueNotifier(0);
+    addTearDown(dv3.dispose);
+    final verifyComp = AppComposition(
+      clock: systemClock,
+      dataVersion: dv3,
+      networkAllowedSource: () => false,
+      spaces: spaces2,
+      spaceId: AppSpaces.local,
+    );
+    await verifyComp.initialize();
+    addTearDown(verifyComp.close);
+    final goals = await verifyComp.tasks.goals();
+    expect(goals.map((g) => g.id), ['goal-active-before-close']);
+  });
+
+  test('初始化在创建账号与 AI 服务后失败时，重试前释放半途建好的服务并阻止旧回调执行', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_partial_init_');
+    addTearDown(() => dir.delete(recursive: true));
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dbPath = spaces.pathsFor(AppSpaces.local).dbPath;
+    await Directory(dbPath).create(recursive: true);
+
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final comp = AppComposition(
+      clock: systemClock,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+    );
+    addTearDown(comp.close);
+
+    // 第一次初始化：账号与 AI 服务已在开库前建出，开库因同名目录占住失败。
+    await expectLater(comp.initialize(), throwsA(anything));
+    expect(comp.initialized, isFalse);
+
+    // 清掉半途残留后移除占位目录，再次初始化可以干净成功。
+    await comp.discardPartialInitialization();
+    await Directory(dbPath).delete(recursive: true);
+    await comp.initialize();
+    expect(comp.initialized, isTrue);
+    expect(comp.account.disposed, isFalse);
+  });
+}

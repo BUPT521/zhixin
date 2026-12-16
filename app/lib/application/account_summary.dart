@@ -59,18 +59,20 @@ class AccountSummaryReader {
   Future<AccountSummary> read({
     bool refresh = false,
     bool withQuota = false,
+    bool allowNetwork = true,
   }) async {
-    final snapshot = refresh
+    final canNetwork = allowNetwork && account.networkAllowed;
+    final snapshot = canNetwork && refresh
         ? await account.refreshAccount()
         : await account.snapshot();
     final status = await sync.status();
     String? localDeviceId;
     ServerQuota? quota;
     if (snapshot.signedIn) {
-      if (withQuota) quota = await readQuota();
+      if (canNetwork && withQuota) quota = await readQuota();
       localDeviceId = await readDeviceId();
       // 设备一节读同步服务缓存的名册；读取失败只记诊断，不阻塞这一页。
-      await sync.refreshDevices();
+      if (canNetwork) await sync.refreshDevices();
     }
     return AccountSummary(
       snapshot: snapshot,
@@ -84,6 +86,7 @@ class AccountSummaryReader {
   ///
   /// 额度只用于显示，读不到时不影响同步与备份，所以这里不抛异常。
   Future<ServerQuota?> readQuota() async {
+    if (!account.networkAllowed) return null;
     try {
       return await account.quota();
     } catch (_) {

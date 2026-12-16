@@ -43,6 +43,9 @@ abstract class EmbeddingClient {
 
   EmbeddingModelSpec get spec;
 
+  /// 是否需要联网发送正文或查询向量；本地特征哈希返回 false。
+  bool get usesNetwork => true;
+
   /// 生成一段文本的向量。
   ///
   /// [writeCache] 为真时，知新服务会把这批向量写进这个账号的缓存；只有自动
@@ -82,6 +85,9 @@ class HashingEmbeddingClient extends EmbeddingClient {
   @override
   final EmbeddingModelSpec spec;
   final int dim;
+
+  @override
+  bool get usesNetwork => false;
 
   @override
   Future<List<double>> embed(String text, {bool writeCache = false}) async {

@@ -33,6 +33,13 @@ class SyncIdentityChanged implements Exception {
   String toString() => '账号或服务实例已经变化，这次同步没有完成';
 }
 
+class SyncNetworkDisabled implements Exception {
+  const SyncNetworkDisabled();
+
+  @override
+  String toString() => '请先阅读并同意用户须知与隐私政策后再同步';
+}
+
 class SyncStatus {
   const SyncStatus({
     required this.signedIn,
@@ -169,14 +176,18 @@ class SyncService {
     required this.cache,
     required this.clock,
     required this.recordFailure,
-  }) : repo = SyncRepository(database, clock: clock);
+    bool Function()? networkAllowed,
+  }) : _allowNetwork = networkAllowed,
+       repo = SyncRepository(database, clock: clock);
   final AccountService account;
   final RawDatabase database;
   final AssetStore assets;
   final AttachmentCache cache;
   final Clock clock;
   final void Function(Object, StackTrace, {required String kind}) recordFailure;
+  final bool Function()? _allowNetwork;
   final SyncRepository repo;
+  bool get _canUseNetwork => _allowNetwork?.call() ?? true;
   Timer? _timer;
   Future<SyncResult>? _running;
   bool _closed = false;
@@ -188,6 +199,7 @@ class SyncService {
   List<SyncRosterDevice> devices = const [];
 
   Future<void> refreshDevices() async {
+    if (!_canUseNetwork) return;
     final epoch = account.identityEpoch;
     final id = await account.deviceId();
     final list = await account.call((c, t) => c.devices(t, deviceId: id));
@@ -223,18 +235,30 @@ class SyncService {
 
   Future<void> schedule({Duration delay = const Duration(seconds: 5)}) async {
     _timer?.cancel();
-    if (_closed || _paused > 0 || !await account.autoSync()) return;
-    if (_closed || _paused > 0) return;
+    if (_closed ||
+        _paused > 0 ||
+        !_canUseNetwork ||
+        !await account.autoSync()) {
+      return;
+    }
+    if (_closed || _paused > 0 || !_canUseNetwork) return;
     _timer = Timer(delay, () async {
       try {
-        if (_closed || _paused > 0 || !await account.autoSync()) return;
+        if (_closed ||
+            _paused > 0 ||
+            !_canUseNetwork ||
+            !await account.autoSync()) {
+          return;
+        }
         final info = await status();
+        if (!_canUseNetwork) return;
         if (info.signedIn &&
             !info.restoreNeedsConfirmation &&
             !info.baselineNeedsConfirmation) {
           await syncNow();
         }
       } catch (e, st) {
+        if (e is SyncNetworkDisabled) return;
         recordFailure(e, st, kind: 'auto_sync');
       }
     });
@@ -284,8 +308,13 @@ class SyncService {
     String? password,
     bool restore = false,
   }) {
-    if (_paused > 0 || _closed) throw const SyncIdentityChanged();
-    if (_running != null) throw StateError('已有同步任务正在进行');
+    if (!_canUseNetwork) return Future.error(const SyncNetworkDisabled());
+    if (_paused > 0 || _closed) {
+      return Future.error(const SyncIdentityChanged());
+    }
+    if (_running != null) {
+      return Future.error(StateError('已有同步任务正在进行'));
+    }
     return _running = _run(
       confirmed,
       password,
@@ -300,6 +329,9 @@ class SyncService {
   ) async {
     final epoch = account.identityEpoch;
     void check() {
+      if (!_canUseNetwork) {
+        throw const SyncNetworkDisabled();
+      }
       if (_closed || account.identityEpoch != epoch) {
         throw const SyncIdentityChanged();
       }

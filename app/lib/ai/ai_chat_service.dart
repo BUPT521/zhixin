@@ -111,6 +111,9 @@ class AiChatService implements BuddyAi {
   /// 建一次连接反复用，省去每次求助重新握手；测试可以换成 MockClient。
   http.Client? _httpClient;
   final bool _ownsHttpClient;
+  bool _disposed = false;
+
+  bool get disposed => _disposed;
 
   @override
   Future<Result<LlmConfig?>> config() async {
@@ -314,6 +317,7 @@ class AiChatService implements BuddyAi {
   }
 
   void dispose() {
+    _disposed = true;
     if (_ownsHttpClient) {
       _httpClient?.close();
       _httpClient = null;

@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/data/diagnostics/crash_log.dart';
 import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/ui/home_shell.dart';
+import 'package:zhixin/ui/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/telemetry.dart';
@@ -121,6 +123,107 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 20));
     }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('启动失败连续重建不重复记崩溃日志，重试时每次失败只记一次', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final root = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('zhixin-startup-rebuild'),
+    ))!;
+    addTearDown(() => closeAppScope(null, root));
+    await tester.runAsync(() => disableTelemetryForTests(root.path));
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => root.path,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async {
+        switch (call.method) {
+          case 'readAll':
+            return <String, String>{};
+          case 'containsKey':
+            return false;
+        }
+        return null;
+      },
+    );
+
+    final spaces = AppSpaces(AppPaths(root.path, cacheDir: root.path));
+    final dbPath = spaces.pathsFor(AppSpaces.local).dbPath;
+    await tester.runAsync(() => Directory(dbPath).create(recursive: true));
+    final crashLog = CrashLog(filesDir: root.path);
+    final themeMode = ThemePreferenceController.mode();
+    addTearDown(themeMode.dispose);
+
+    Future<Object?> waitStartup(AppScopeState state) async {
+      var done = false;
+      Object? failure;
+      state.ready.then<void>(
+        (_) {
+          done = true;
+        },
+        onError: (Object error, StackTrace _) {
+          failure = error;
+          done = true;
+        },
+      );
+      for (var round = 0; round < 600 && !done; round++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(done, isTrue);
+      return failure;
+    }
+
+    AppScopeState? state;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        ZhixinApp(spaces: spaces, crashLog: crashLog, themeMode: themeMode),
+      );
+      state = tester.state<AppScopeState>(find.byType(AppScope));
+    });
+    expect(await waitStartup(state!), isNotNull);
+    await tester.pump();
+
+    int openFailures() => crashLog
+        .summary()
+        .crashes
+        .where((entry) => entry.kind == 'database_open')
+        .length;
+
+    expect(openFailures(), 1);
+    // 连续触发失败页重建，build 不得重复写入崩溃日志。
+    themeMode.value = ThemeMode.dark;
+    await tester.pump();
+    themeMode.value = ThemeMode.light;
+    await tester.pump();
+    themeMode.value = ThemeMode.system;
+    await tester.pump();
+    expect(openFailures(), 1);
+
+    // 再次重试并失败时，只记第 2 条失败日志。
+    await tester.tap(find.text('重试打开'));
+    await tester.pump();
+    expect(await waitStartup(state!), isNotNull);
+    await tester.pump();
+    expect(openFailures(), 2);
+
+    // 删除占位目录后重试成功，进首页并清理关闭。
+    await tester.runAsync(() => Directory(dbPath).delete(recursive: true));
+    await tester.tap(find.text('重试打开'));
+    await tester.pump();
+    expect(await waitStartup(state!), isNull);
+    await tester.pump();
+    expect(find.byType(HomeShell), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(() => state!.closeSpace());
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

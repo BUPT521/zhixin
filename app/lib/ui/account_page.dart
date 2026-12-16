@@ -96,6 +96,7 @@ class _AccountPageState extends State<AccountPage> {
   String? _localDeviceId;
 
   bool _started = false;
+  bool? _lastNetworkAllowed;
 
   void _update(VoidCallback fn) {
     if (mounted) setState(fn);
@@ -113,7 +114,14 @@ class _AccountPageState extends State<AccountPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_started) return;
+    final networkAllowed = NetworkAllowedScope.of(context);
+    final consentRestored =
+        _lastNetworkAllowed == false && networkAllowed && _started;
+    _lastNetworkAllowed = networkAllowed;
+    if (_started) {
+      if (consentRestored) unawaited(_load());
+      return;
+    }
     _started = true;
     final scope = AppScope.of(context);
     _actions = AccountActions(
@@ -149,8 +157,13 @@ class _AccountPageState extends State<AccountPage> {
   /// 之后，刚给出的结论比后台读取失败更该留在页面上。
   Future<void> _load({bool keepNotice = false}) async {
     final scope = AppScope.of(context);
+    final allowNetwork = scope.networkAllowed;
     try {
-      final summary = await _reader.read(refresh: true, withQuota: true);
+      final summary = await _reader.read(
+        refresh: allowNetwork,
+        withQuota: allowNetwork,
+        allowNetwork: allowNetwork,
+      );
       final spaces = await scope.spaces?.list() ?? const <LocalSpace>[];
       if (!mounted) return;
       _update(() {

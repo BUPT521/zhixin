@@ -2,28 +2,52 @@ import 'dart:async';
 
 import 'root_zone.dart';
 
+class _GateLease {
+  _GateLease(this.gate);
+
+  final DatabaseGate gate;
+  bool active = true;
+}
+
 /// 数据库访问协调：读共享、写独占，恢复与导出也独占（01 第 7 章）。
 ///
 /// 独占请求一旦排队，新的共享请求就等待，避免恢复期间还有页面在读旧库。
 ///
 /// 同一个调用链里重复获取同一档权限时直接执行，不再次排队：事务回调里再取
-/// 独占、独占区里再读一次都会走到这里，没有这层判断就会自己等自己。
+/// 独占、独占区里再读一次都会走到这里，没有这层判断就会自己等自己。凭据同时
+/// 绑定当前门实例与本次持有期，离开作用域或跨门调用时不再有效。
 class DatabaseGate {
-  static final Object _exclusiveScope = Object();
-  static final Object _sharedScope = Object();
+  final Object _exclusiveScope = Object();
+  final Object _sharedScope = Object();
 
   int _readers = 0;
+  int _readEpoch = 0;
   bool _writerActive = false;
   bool _writerWaiting = false;
-  final List<Completer<void>> _readWaiters = [];
+  bool _closed = false;
+  final List<Completer<int>> _readWaiters = [];
   final List<Completer<void>> _writeWaiters = [];
+  final List<Completer<void>> _activeWriteWaiters = [];
   final List<Completer<void>> _idleWaiters = [];
+  final List<void Function()> _postExclusiveActions = [];
 
   /// 已经排上队的访问累计次数；测试用它判断界面在我们等完之后有没有又发起读取。
   int _accessCount = 0;
 
-  /// 当前调用是否已经在独占区内。
-  bool get holdsExclusive => Zone.current[_exclusiveScope] == true;
+  /// 是否已经永久关闭并停止接单。
+  bool get closed => _closed;
+
+  /// 当前调用是否仍持有这一扇门的独占租约。
+  bool get holdsExclusive {
+    final lease = Zone.current[_exclusiveScope];
+    return lease is _GateLease && identical(lease.gate, this) && lease.active;
+  }
+
+  /// 当前调用是否仍持有这一扇门的共享租约。
+  bool get holdsShared {
+    final lease = Zone.current[_sharedScope];
+    return lease is _GateLease && identical(lease.gate, this) && lease.active;
+  }
 
   /// 现在没有读者在跑，也没有写者在执行或排队。
   ///
@@ -34,10 +58,33 @@ class DatabaseGate {
       !_writerActive &&
       !_writerWaiting &&
       _readWaiters.isEmpty &&
-      _writeWaiters.isEmpty;
+      _writeWaiters.isEmpty &&
+      _activeWriteWaiters.isEmpty;
 
   /// 排上队的访问累计次数；[idle] 成立时这一项不再变化才算真的静下来。
   int get accessCount => _accessCount;
+
+  /// 清除当前执行区继承的本门共享与独占权限后再运行 [action]。
+  T runWithoutScope<T>(T Function() action) {
+    if (Zone.current[_exclusiveScope] == null &&
+        Zone.current[_sharedScope] == null) {
+      return action();
+    }
+    return runZoned(
+      action,
+      zoneValues: {_exclusiveScope: null, _sharedScope: null},
+    );
+  }
+
+  /// 安排在最外层独占写锁释放后再执行的收尾动作，执行时不继承门权限。
+  void scheduleAfterExclusive(void Function() action) {
+    if (_closed) return;
+    if (holdsExclusive) {
+      _postExclusiveActions.add(action);
+      return;
+    }
+    runWithoutScope(action);
+  }
 
   /// 队列空下来时完成；已经空闲时立即完成。
   ///
@@ -64,19 +111,32 @@ class DatabaseGate {
   ///
   /// [newReader] 为真时即使已经处在独占区里也登记一个读者：提交收尾发出的
   /// 重读就是这种情况，它要在独占区结束前就排上，让后面的写入等它读完，
-  /// 读到的也一定是这次提交之后的数据。
+  /// 读到的也一定是这次提交之后的数据。重新登记的读者只继承本次共享读权，
+  /// 不继承外层独占权限。
   Future<T> shared<T>(Future<T> Function() action, {bool newReader = false}) {
-    if (!newReader && (holdsExclusive || Zone.current[_sharedScope] == true)) {
+    if (!newReader && (holdsExclusive || holdsShared)) {
       return action();
+    }
+    if (_closed) {
+      return Future<T>.error(StateError('数据库连接已关闭'));
     }
     // 后台数据库隔离区经跨 isolate 端口异步回传结果；通过真实调度执行区跑完
     // 读写，既避免测试 FakeAsync 与 tester.runAsync 互等，也保持调用方的错误区。
     return runWithRealAsync(() async {
-      await _acquireRead();
+      final epoch = await _acquireRead();
+      final lease = _GateLease(this);
       try {
-        return await runZoned(action, zoneValues: {_sharedScope: true});
+        return await runZoned(
+          action,
+          zoneValues: {
+            _sharedScope: lease,
+            // 取得新读权后只继承本次共享权限，清除可能携带的独占标记。
+            _exclusiveScope: null,
+          },
+        );
       } finally {
-        _releaseRead();
+        lease.active = false;
+        _releaseRead(epoch);
       }
     });
   }
@@ -85,34 +145,47 @@ class DatabaseGate {
     if (holdsExclusive) {
       return action();
     }
-    if (Zone.current[_sharedScope] == true) {
+    if (_closed) {
+      return Future<T>.error(StateError('数据库连接已关闭'));
+    }
+    if (holdsShared) {
       // 共享区内再要独占会互相等待，这里直接报错，避免界面无响应。
       return Future<T>.error(StateError('共享访问还没结束，不能发起独占访问'));
     }
     return runWithRealAsync(() async {
       await _acquireWrite();
+      final lease = _GateLease(this);
       try {
-        return await runZoned(action, zoneValues: {_exclusiveScope: true});
+        return await runZoned(action, zoneValues: {_exclusiveScope: lease});
       } finally {
+        lease.active = false;
         _releaseWrite();
       }
     });
   }
 
-  Future<void> _acquireRead() {
+  Future<int> _acquireRead() {
+    if (_closed) {
+      return Future<int>.error(StateError('数据库连接已关闭'));
+    }
     _accessCount++;
     if (_canRead()) {
       _readers++;
-      return Future.value();
+      return Future.value(_readEpoch);
     }
-    final waiter = Completer<void>();
+    final waiter = Completer<int>();
     _readWaiters.add(waiter);
     return waiter.future;
   }
 
-  bool _canRead() => !_writerActive && !_writerWaiting;
+  bool _canRead() =>
+      !_closed &&
+      !_writerActive &&
+      !_writerWaiting &&
+      _activeWriteWaiters.isEmpty;
 
-  void _releaseRead() {
+  void _releaseRead(int epoch) {
+    if (epoch != _readEpoch) return;
     if (_readers > 0) _readers--;
     if (_readers > 0) return;
     _drainWaiters();
@@ -120,6 +193,9 @@ class DatabaseGate {
   }
 
   Future<void> _acquireWrite() {
+    if (_closed) {
+      return Future<void>.error(StateError('数据库连接已关闭'));
+    }
     _accessCount++;
     if (!_writerActive && _readers == 0) {
       _writerActive = true;
@@ -131,40 +207,116 @@ class DatabaseGate {
     return waiter.future;
   }
 
-  /// 关库专用的独占访问：不再等还在进行的读，直接把库关掉。
-  ///
-  /// 关库发生在页面退出与测试清理时，读者可能停在一个再也不会推进的执行区里，
-  /// 等下去就是永久等待；库关掉之后这些读取会拿到错误，而它们的结果已经没人
-  /// 接收。读者计数在这里清零，之后迟到的释放不会再把它减成负数。已经处在
-  /// 外层独占区（例如整库恢复）里时直接执行，不能提前把写锁标记放掉。
-  Future<T> closeExclusive<T>(Future<T> Function() action) {
+  Future<void> _acquireCloseWrite() {
+    _accessCount++;
+    if (!_writerActive) {
+      _writerActive = true;
+      return Future.value();
+    }
+    final waiter = Completer<void>();
+    _activeWriteWaiters.add(waiter);
+    return waiter.future;
+  }
+
+  /// 立即停止接收新请求并拒绝已排队的读写，等待中的活动写者仍会正常收尾。
+  void stopAccepting() {
+    _closed = true;
+    _postExclusiveActions.clear();
+    _rejectWaiters();
+  }
+
+  /// 关库专用的独占访问：不再等挂起读者，但若已有活动写者正在执行，必须等
+  /// 当前活动写者结束再关库。[permanent] 为真时立即停止接收新请求并拒绝已排队
+  /// 的等待者，只让正在执行中的事务收尾完成。
+  Future<T> closeExclusive<T>(
+    Future<T> Function() action, {
+    bool permanent = false,
+  }) {
+    if (permanent) {
+      stopAccepting();
+    }
     if (holdsExclusive) {
+      _readEpoch++;
+      _readers = 0;
       return action();
     }
     return runWithRealAsync(() async {
-      _accessCount++;
-      _writerActive = true;
+      await _acquireCloseWrite();
+      final lease = _GateLease(this);
       try {
-        return await runZoned(action, zoneValues: {_exclusiveScope: true});
-      } finally {
-        _writerActive = false;
-        _writerWaiting = false;
+        _readEpoch++;
         _readers = 0;
-        _drainWaiters();
-        _completeIdleIfNeeded();
+        return await runZoned(action, zoneValues: {_exclusiveScope: lease});
+      } finally {
+        lease.active = false;
+        _readEpoch++;
+        _readers = 0;
+        _releaseWrite(runPostActions: !permanent && !_closed);
       }
     });
   }
 
-  void _releaseWrite() {
+  void _rejectWaiters() {
+    _writerWaiting = false;
+    if (_readWaiters.isNotEmpty) {
+      final waiters = List<Completer<int>>.of(_readWaiters);
+      _readWaiters.clear();
+      for (final waiter in waiters) {
+        waiter.completeError(StateError('数据库连接已关闭'));
+      }
+    }
+    if (_writeWaiters.isNotEmpty) {
+      final waiters = List<Completer<void>>.of(_writeWaiters);
+      _writeWaiters.clear();
+      for (final waiter in waiters) {
+        waiter.completeError(StateError('数据库连接已关闭'));
+      }
+    }
+  }
+
+  void _releaseWrite({bool runPostActions = true}) {
+    final actions =
+        runPostActions && !_closed && _postExclusiveActions.isNotEmpty
+        ? List<void Function()>.of(_postExclusiveActions)
+        : null;
+    _postExclusiveActions.clear();
+
+    if (_activeWriteWaiters.isNotEmpty) {
+      // 活动写者已经退场，直接把写权转交给等待关库的流程，不再放行普通排队者。
+      final nextClose = _activeWriteWaiters.removeAt(0);
+      _writerActive = true;
+      _writerWaiting = _writeWaiters.isNotEmpty;
+      nextClose.complete();
+      if (actions != null) _runPostActions(actions);
+      return;
+    }
+
     _writerActive = false;
     _writerWaiting = false;
-    _drainWaiters();
+    if (_closed) {
+      _rejectWaiters();
+    } else {
+      _drainWaiters();
+    }
+    if (actions != null) _runPostActions(actions);
     _completeIdleIfNeeded();
   }
 
+  void _runPostActions(List<void Function()> actions) {
+    runWithoutScope(() {
+      for (final action in actions) {
+        action();
+      }
+    });
+  }
+
   void _drainWaiters() {
-    if (_writerActive || _readers > 0) return;
+    if (_closed ||
+        _writerActive ||
+        _readers > 0 ||
+        _activeWriteWaiters.isNotEmpty) {
+      return;
+    }
     if (_writeWaiters.isNotEmpty) {
       final waiter = _writeWaiters.removeAt(0);
       _writerActive = true;
@@ -173,11 +325,12 @@ class DatabaseGate {
       return;
     }
     if (_readWaiters.isEmpty) return;
-    final waiters = List<Completer<void>>.of(_readWaiters);
+    final waiters = List<Completer<int>>.of(_readWaiters);
     _readWaiters.clear();
     _readers = waiters.length;
+    final epoch = _readEpoch;
     for (final waiter in waiters) {
-      waiter.complete();
+      waiter.complete(epoch);
     }
   }
 }

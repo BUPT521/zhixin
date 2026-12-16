@@ -114,18 +114,25 @@ class AppComposition {
 
   late AppPaths paths;
   AppPaths get devicePaths => spaces?.device ?? paths;
-  late CrashLog crashLog;
+  CrashLog? _crashLog;
+  CrashLog get crashLog => _crashLog ?? crashLogOverride!;
+  CrashLog? get crashLogOrNull => _crashLog ?? crashLogOverride;
 
   bool get initialized => _initialized;
   bool _initialized = false;
 
   RawDatabase? _connection;
-  late GuardedDatabase _db;
+  late final GuardedDatabase _db = GuardedDatabase(
+    gate: _gate,
+    resolve: () => _connection!,
+  );
+  bool _dbWired = false;
   GuardedDatabase get db => _db;
   final DatabaseGate _gate = DatabaseGate();
   DatabaseGate get gate => _gate;
 
   int _operationEpoch = 0;
+  int get operationEpoch => _operationEpoch;
 
   late ConversationRepository _conversations;
   late QuestionRepository _questions;
@@ -229,10 +236,12 @@ class AppComposition {
         clock: clock,
         recordFailure: crashLog.record,
         cacheWrites: () async {
+          if (!networkAllowed) return false;
           final snapshot = await account.snapshot();
           return snapshot.signedIn && snapshot.autoSync;
         },
         shareSignature: _embeddingShareSignature,
+        networkAllowed: networkAllowedSource,
       );
 
   String _embeddingShareSignature() {
@@ -431,127 +440,162 @@ class AppComposition {
   }) async {
     paths = spaces?.pathsFor(spaceId) ?? await AppPaths.resolve();
     await paths.ensureDirectories();
-    crashLog = crashLogOverride ?? CrashLog(filesDir: devicePaths.filesDir);
+    _crashLog = crashLogOverride ?? CrashLog(filesDir: devicePaths.filesDir);
     crashLog.recordLaunch();
     if (previousFailure != null) {
       crashLog.record(previousFailure, previousStack, kind: 'startup_previous');
     }
-    _db = GuardedDatabase(gate: _gate, resolve: () => _connection!);
     _db.onCommitted = maintenance.onCommitted;
-    _llmStore = LlmConfigStore(_modelSettings);
-    _devicePreferences = DevicePreferencesStore(filesDir: devicePaths.filesDir);
-    _syncPreferences = SyncPreferencesStore(filesDir: paths.filesDir);
-    _accountService = AccountService(
-      store: AccountStore(SecureSecretStore()),
-      devicePreferences: _devicePreferences,
-      syncPreferences: _syncPreferences,
-      deviceName: '知新 ${appVersion.split('+').first}',
-      clientFactory: serverClientFactory,
-      onSyncStateCleared: managesSpaces
-          ? null
-          : () => _cloudSync?.releaseSyncCursor() ?? Future<void>.value(),
-      acceptsSession: managesSpaces
-          ? (session) =>
-                syncScopeFor(session.userId, session.serverOrigin) == spaceId
-          : null,
-      onSignedIn: managesSpaces
-          ? (session, profile) async {
-              onAccountNotice?.call('signed_in:${profile?.displayLabel ?? ''}');
-              await spaceCoordinator.changeSpace(
-                syncScopeFor(session.userId, session.serverOrigin),
-                adoptLocal: spaceId == AppSpaces.local,
-                label: profile == null || profile.displayLabel.isEmpty
-                    ? null
-                    : '${profile.displayLabel} · ${Uri.parse(session.serverOrigin).authority}',
-              );
-            }
-          : null,
-      onSignedOut: managesSpaces
-          ? (deleteSpace) async {
-              onAccountNotice?.call('');
-              await spaceCoordinator.changeSpace(
-                AppSpaces.local,
-                deleteCurrent: deleteSpace,
-              );
-            }
-          : null,
-      onSessionExpired: managesSpaces
-          ? () {
-              unawaited(() async {
-                try {
-                  onAccountNotice?.call('session_expired');
-                  await spaceCoordinator.changeSpace(AppSpaces.local);
-                } catch (error, stack) {
-                  crashLog.record(error, stack, kind: 'account_space_expired');
-                }
-              }());
-            }
-          : null,
+    _db.onCommitError = (error, stack) =>
+        crashLog.record(error, stack, kind: 'post_commit');
+    _dbWired = true;
+    try {
+      _llmStore = LlmConfigStore(_modelSettings);
+      _devicePreferences = DevicePreferencesStore(
+        filesDir: devicePaths.filesDir,
+      );
+      _syncPreferences = SyncPreferencesStore(filesDir: paths.filesDir);
+      _accountService = AccountService(
+        store: AccountStore(SecureSecretStore()),
+        devicePreferences: _devicePreferences,
+        syncPreferences: _syncPreferences,
+        deviceName: '知新 ${appVersion.split('+').first}',
+        clientFactory: serverClientFactory,
+        networkAllowed: networkAllowedSource,
+        onSyncStateCleared: managesSpaces
+            ? null
+            : () => _cloudSync?.releaseSyncCursor() ?? Future<void>.value(),
+        acceptsSession: managesSpaces
+            ? (session) =>
+                  syncScopeFor(session.userId, session.serverOrigin) == spaceId
+            : null,
+        onSignedIn: managesSpaces
+            ? (session, profile) async {
+                onAccountNotice?.call(
+                  'signed_in:${profile?.displayLabel ?? ''}',
+                );
+                await spaceCoordinator.changeSpace(
+                  syncScopeFor(session.userId, session.serverOrigin),
+                  adoptLocal: spaceId == AppSpaces.local,
+                  label: profile == null || profile.displayLabel.isEmpty
+                      ? null
+                      : '${profile.displayLabel} · ${Uri.parse(session.serverOrigin).authority}',
+                );
+              }
+            : null,
+        onSignedOut: managesSpaces
+            ? (deleteSpace) async {
+                onAccountNotice?.call('');
+                await spaceCoordinator.changeSpace(
+                  AppSpaces.local,
+                  deleteCurrent: deleteSpace,
+                );
+              }
+            : null,
+        onSessionExpired: managesSpaces
+            ? () {
+                unawaited(() async {
+                  try {
+                    onAccountNotice?.call('session_expired');
+                    await spaceCoordinator.changeSpace(AppSpaces.local);
+                  } catch (error, stack) {
+                    crashLog.record(
+                      error,
+                      stack,
+                      kind: 'account_space_expired',
+                    );
+                  }
+                }());
+              }
+            : null,
+      );
+      await _accountService!.serverOrigin();
+      _activeReportService = ActiveReportService(
+        store: TelemetryStore(filesDir: devicePaths.filesDir),
+        signedIn: () async => (await account.snapshot()).session != null,
+        serverBaseUrl: account.serverBaseUrl,
+        crashLog: crashLog,
+        appVersion: appVersion,
+        clientFactory: account.createClient,
+        networkAllowed: networkAllowedSource,
+      );
+      _feedbackService = FeedbackService(
+        serverBaseUrl: account.serverBaseUrl,
+        clientFactory: serverClientFactory == null
+            ? null
+            : account.createClient,
+      );
+      _updateCheckService =
+          updates ??
+          UpdateCheckService(
+            serverBaseUrl: account.serverBaseUrl,
+            appVersion: appVersion,
+            publicKeyPem: releasePublicKeyPem,
+            recordFailure: (error, stack, {required kind}) =>
+                crashLog.record(error, stack, kind: kind, report: false),
+          );
+      _configuredAi = AiChatService(
+        store: _llmStore,
+        configSource: _configuredModelConfig,
+      );
+      _assets = AssetStore(filesDir: paths.filesDir, clock: clock);
+      _attachmentCache = AttachmentCache(filesDir: () => paths.filesDir);
+      _dataPackages = DataPackageService(
+        filesDir: paths.filesDir,
+        dbPath: paths.dbPath,
+        appVersion: appVersion,
+        schemaVersion: zhixinSchemaVersion,
+        clock: clock,
+      );
+      await _dataPackages.recoverInterruptedRestore();
+      await _open();
+      _personas = PersonaCatalog(store: SettingsPersonaStore(_settings, clock));
+      await _personas.ensureInitialized();
+      _cloudBackups = CloudBackupService(
+        account: account,
+        packages: _dataPackages,
+        filesDir: paths.filesDir,
+        clock: clock,
+      );
+      _cloudSync = SyncService(
+        account: account,
+        database: _db,
+        assets: _assets,
+        cache: _attachmentCache,
+        clock: clock,
+        recordFailure: (error, stack, {required kind}) =>
+            crashLog.record(error, stack, kind: kind),
+        networkAllowed: networkAllowedSource,
+      );
+      final embeddingConfig = await _embeddingSettings.read();
+      _embeddingSettings.apply(embeddingConfig);
+      if (_embeddingSettings.configured ||
+          Directory(_searchIndex.documentIndexDirectory).existsSync()) {
+        maintenance.refreshSearchIndexNow();
+      }
+      maintenance.scheduleAttachmentMaintenance();
+      if (networkAllowed) unawaited(_cloudSync!.schedule());
+      maintenance.scheduleActiveReport();
+      _initialized = true;
+    } catch (_) {
+      await discardPartialInitialization();
+      rethrow;
+    }
+  }
+
+  /// 用户补同意须知后恢复待同步队列、按期匿名上报与语义索引补算。
+  void resumeAfterConsent({bool reportActive = true}) {
+    if (!networkAllowed || !_initialized || closing) return;
+    unawaited(
+      _cloudSync?.schedule(delay: const Duration(seconds: 1)) ??
+          Future<void>.value(),
     );
-    await _accountService!.serverOrigin();
-    _activeReportService = ActiveReportService(
-      store: TelemetryStore(filesDir: devicePaths.filesDir),
-      signedIn: () async => (await account.snapshot()).session != null,
-      serverBaseUrl: account.serverBaseUrl,
-      crashLog: crashLog,
-      appVersion: appVersion,
-      clientFactory: account.createClient,
-    );
-    _feedbackService = FeedbackService(
-      serverBaseUrl: account.serverBaseUrl,
-      clientFactory: serverClientFactory == null ? null : account.createClient,
-    );
-    _updateCheckService =
-        updates ??
-        UpdateCheckService(
-          serverBaseUrl: account.serverBaseUrl,
-          appVersion: appVersion,
-          publicKeyPem: releasePublicKeyPem,
-          recordFailure: (error, stack, {required kind}) =>
-              crashLog.record(error, stack, kind: kind, report: false),
-        );
-    _configuredAi = AiChatService(
-      store: _llmStore,
-      configSource: _configuredModelConfig,
-    );
-    _assets = AssetStore(filesDir: paths.filesDir, clock: clock);
-    _attachmentCache = AttachmentCache(filesDir: () => paths.filesDir);
-    _dataPackages = DataPackageService(
-      filesDir: paths.filesDir,
-      dbPath: paths.dbPath,
-      appVersion: appVersion,
-      schemaVersion: zhixinSchemaVersion,
-      clock: clock,
-    );
-    await _dataPackages.recoverInterruptedRestore();
-    await _open();
-    _personas = PersonaCatalog(store: SettingsPersonaStore(_settings, clock));
-    await _personas.ensureInitialized();
-    _cloudBackups = CloudBackupService(
-      account: account,
-      packages: _dataPackages,
-      filesDir: paths.filesDir,
-      clock: clock,
-    );
-    _cloudSync = SyncService(
-      account: account,
-      database: _db,
-      assets: _assets,
-      cache: _attachmentCache,
-      clock: clock,
-      recordFailure: (error, stack, {required kind}) =>
-          crashLog.record(error, stack, kind: kind),
-    );
-    final embeddingConfig = await _embeddingSettings.read();
-    _embeddingSettings.apply(embeddingConfig);
-    if (_embeddingSettings.configured ||
-        Directory(_searchIndex.documentIndexDirectory).existsSync()) {
+    if (reportActive) {
+      unawaited(_activeReportService?.reportIfDue() ?? Future<void>.value());
+    }
+    if (_embeddingSettings.configured) {
       maintenance.refreshSearchIndexNow();
     }
-    maintenance.scheduleAttachmentMaintenance();
-    if (networkAllowed) unawaited(_cloudSync!.schedule());
-    maintenance.scheduleActiveReport();
-    _initialized = true;
   }
 
   /// 用整库 `.zhixin.zip` 预检包覆盖当前本机空间，并在恢复后重新加载人格与索引。
@@ -565,6 +609,8 @@ class AppComposition {
         openDb: _open,
       );
       await _attachmentCache.markPendingRebuild();
+      _operationEpoch++;
+      _searchIndexService?.invalidatePending();
     });
     await _personas.load();
     await _invalidatePendingWork();
@@ -580,19 +626,41 @@ class AppComposition {
     await _searchIndexService?.release();
     await _gate.exclusive(() async {
       await _resetStudyData();
+      _operationEpoch++;
+      _searchIndexService?.invalidatePending();
     });
     await _personas.ensureInitialized();
     await _invalidatePendingWork();
   }
 
-  Future<void> discardConnection() async {
+  /// 释放启动失败那一次半途建好的服务与连接，重试时重新初始化，但不永久关闭门或维护器。
+  Future<void> discardPartialInitialization() async {
+    _operationEpoch++;
+    _initialized = false;
+    maintenance.cancelIndexTimer();
+    _accountService?.dispose();
+    _accountService = null;
+    _activeReportService = null;
+    _feedbackService = null;
+    _updateCheckService = null;
+    _cloudBackups = null;
+    _configuredAi?.dispose();
+    _configuredAi = null;
+    await (_cloudSync?.close() ?? Future<void>.value());
+    _cloudSync = null;
+    final index = _searchIndexService;
+    _searchIndexService = null;
+    if (index != null) await index.close();
     final previous = _connection;
     _connection = null;
-    if (previous == null) return;
-    try {
-      await previous.close();
-    } catch (_) {}
+    if (previous != null) {
+      try {
+        await previous.close();
+      } catch (_) {}
+    }
   }
+
+  Future<void> discardConnection() => discardPartialInitialization();
 
   Future<RawDatabase> _open() async {
     final connection = await openZhixinDatabase(
@@ -669,32 +737,24 @@ class AppComposition {
 
   Future<void> _closeNow() async {
     _operationEpoch++;
-    maintenance.cancelIndexTimer();
+    maintenance.dispose();
+    if (_dbWired) {
+      _db.stopLiveQueries();
+      _gate.stopAccepting();
+    }
     _accountService?.dispose();
     _configuredAi?.dispose();
-    await _cloudSync?.close();
+    await (_cloudSync?.close() ?? Future<void>.value());
     final index = _searchIndexService;
-    if (index != null) await index.close();
     _searchIndexService = null;
+    if (index != null) await index.close();
     if (_connection != null) {
-      await _gate.exclusive(_db.close);
+      await _db.close(permanent: true);
       _connection = null;
+    } else if (_dbWired) {
+      await _db.closeGate();
     }
   }
 
-  void dispose() {
-    if (managesSpaces) {
-      _cloudSync?.close();
-      unawaited(close());
-      return;
-    }
-    maintenance.dispose();
-    _accountService?.dispose();
-    _configuredAi?.dispose();
-    unawaited(_cloudSync?.close());
-    final index = _searchIndexService;
-    if (index != null) unawaited(index.close());
-    _searchIndexService = null;
-    if (_connection != null) unawaited(_db.close());
-  }
+  void dispose() => unawaited(close());
 }

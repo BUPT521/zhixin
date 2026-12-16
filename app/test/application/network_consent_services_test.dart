@@ -1,0 +1,269 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:zhixin/ai/llm_config.dart';
+import 'package:zhixin/application/account_service.dart';
+import 'package:zhixin/application/active_report_service.dart';
+import 'package:zhixin/application/embedding_client.dart';
+import 'package:zhixin/application/search_index_service.dart';
+import 'package:zhixin/application/sync_service.dart';
+import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/cloud/account_store.dart';
+import 'package:zhixin/data/cloud/device_preferences_store.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/data/cloud/sync_preferences_store.dart';
+import 'package:zhixin/data/cloud/telemetry_store.dart';
+import 'package:zhixin/data/db/drift/drift_raw.dart';
+import 'package:zhixin/data/db/drift/app_database.dart';
+import 'package:zhixin/data/db/write_transactions.dart';
+import 'package:zhixin/data/diagnostics/crash_log.dart';
+import 'package:zhixin/data/repository/evidence_repository.dart';
+import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/rules/embedding.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
+import 'package:drift/native.dart';
+
+import '../support/direct_vector_store.dart';
+import '../support/fake_server.dart';
+import '../support/memory_vector_index.dart';
+
+class _RecordingClient extends http.BaseClient {
+  _RecordingClient(this._inner);
+
+  final http.Client _inner;
+  final List<String> paths = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    paths.add('${request.method} ${request.url.path}');
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+void main() {
+  late FakeServer server;
+  late _RecordingClient recording;
+  late Directory dir;
+
+  setUp(() async {
+    server = FakeServer();
+    recording = _RecordingClient(server.client);
+    dir = await Directory.systemTemp.createTemp('zhixin_consent_services_');
+  });
+
+  tearDown(() async {
+    recording.close();
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  test(
+    '未同意须知时 AccountService、SyncService 与 ActiveReportService 不发请求，同意后恢复一次',
+    () async {
+      var allowed = true;
+      final store = AccountStore(MemorySecretStore());
+      final devicePrefs = DevicePreferencesStore(filesDir: dir.path);
+      final syncPrefs = SyncPreferencesStore(filesDir: dir.path);
+      final account = AccountService(
+        store: store,
+        devicePreferences: devicePrefs,
+        syncPreferences: syncPrefs,
+        networkAllowed: () => allowed,
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: recording),
+      );
+      addTearDown(account.dispose);
+
+      await account.setServerBaseUrl('http://server.test');
+      await account.register(
+        identifier: 'consent-test@example.com',
+        password: 'password123',
+        code: '123456',
+      );
+      await account.setAutoSync(true);
+
+      final rawDb = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+      addTearDown(rawDb.close);
+      final assets = AssetStore(filesDir: dir.path);
+      final cache = AttachmentCache(filesDir: () => dir.path);
+      final sync = SyncService(
+        account: account,
+        database: rawDb,
+        assets: assets,
+        cache: cache,
+        clock: systemClock,
+        recordFailure: (_, _, {required kind}) {},
+        networkAllowed: () => allowed,
+      );
+      addTearDown(sync.close);
+
+      // 首次同步先建立云端基线（generation = 1），之后切回未同意状态。
+      await sync.syncNow(confirmBaseline: true);
+      recording.paths.clear();
+
+      allowed = false;
+
+      // 1. 离线写入并调度自动同步：定时到期也不应发任何同步请求。
+      final tx = WriteTransactions(rawDb);
+      await tx.run(
+        (t) => t.insertValues('learning_goal', {
+          'id': 'goal-offline-1',
+          'title': '未同意条款前写入的目标',
+        }),
+      );
+      await sync.schedule(delay: const Duration(milliseconds: 20));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(recording.paths, isEmpty, reason: '未同意条款时 schedule 不应触发任何请求');
+
+      // 2. 主动同步、刷新资料、额度查询与托管端点均被拦截且不发请求。
+      await expectLater(sync.syncNow(), throwsA(isA<SyncNetworkDisabled>()));
+      final refreshed = await account.refreshAccount();
+      expect(refreshed.signedIn, isTrue);
+      await expectLater(
+        account.quota(),
+        throwsA(isA<AccountConfigException>()),
+      );
+      expect(await account.authorizeModelConfig(const LlmConfig()), isNull);
+      await expectLater(
+        account.embeddingEndpoint(),
+        throwsA(isA<EmbeddingSourceUnavailable>()),
+      );
+      expect(recording.paths, isEmpty);
+
+      // 3. 匿名上报服务在未同意前同样零请求。
+      final telemetryStore = TelemetryStore(filesDir: dir.path);
+      final activeReport = ActiveReportService(
+        store: telemetryStore,
+        signedIn: () async => false,
+        serverBaseUrl: () async => 'http://server.test',
+        crashLog: CrashLog(filesDir: dir.path),
+        appVersion: '1.0.0+1',
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: recording),
+        retryDelay: Duration.zero,
+        networkAllowed: () => allowed,
+      );
+      await activeReport.completeNotice(enabled: true, report: true);
+      await activeReport.setEnabled(true);
+      expect(recording.paths, isEmpty);
+
+      // 4. 恢复同意后：只补推一次同步、并发调用匿名上报也只上报一次。
+      allowed = true;
+      await sync.schedule(delay: const Duration(milliseconds: 20));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        recording.paths.where((p) => p == 'POST /v2/sync/push'),
+        hasLength(1),
+      );
+
+      recording.paths.clear();
+      await Future.wait([
+        activeReport.reportIfDue(),
+        activeReport.reportIfDue(),
+      ]);
+      expect(recording.paths, ['POST /v1/telemetry/active']);
+    },
+  );
+
+  test('未同意须知时 SearchIndexService 不发远端嵌入请求且保留已有向量，同意后补齐', () async {
+    var allowed = true;
+    var lookupCalls = 0;
+    var embedCalls = 0;
+    final embedHttp = MockClient((request) async {
+      if (request.url.path.endsWith('/embeddings/lookup')) {
+        lookupCalls++;
+        return http.Response(jsonEncode({'vectors': []}), 200);
+      }
+      embedCalls++;
+      final decoded = jsonDecode(request.body) as Map;
+      final inputs = decoded['input'] as List;
+      return http.Response(
+        jsonEncode({
+          'data': [
+            for (var i = 0; i < inputs.length; i++)
+              {
+                'index': i,
+                'embedding': [1.0, 0.0, 0.0, 0.0],
+              },
+          ],
+        }),
+        200,
+      );
+    });
+    addTearDown(embedHttp.close);
+
+    final rawDb = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(rawDb.close);
+    final tasks = TaskRepository(rawDb);
+    final materials = MaterialRepository(rawDb);
+    final goalId = await tasks.createGoal(title: '数学');
+    final matId = await materials.create(title: '讲义', goalId: goalId);
+    await materials.addPage(materialId: matId, pageNo: 1, content: '第一页高斯消元法');
+
+    const spec = EmbeddingModelSpec(id: 'embed-v1', dim: 4, provider: 's');
+    final store = MemoryVectorIndex(spec);
+    final index = SearchIndexService(
+      repository: EvidenceRepository(rawDb),
+      indexPath: dir.path,
+      storeOpener: (_) async => DirectVectorStore(store),
+      networkAllowed: () => allowed,
+      initialClient: RemoteEmbeddingClient(
+        spec: spec,
+        credentials: () async =>
+            (endpoint: 'http://server.test/v1/llm', apiKey: 'tok'),
+        httpClient: embedHttp,
+      ),
+    );
+    addTearDown(index.close);
+
+    // 同意状态下先写入第一页向量。
+    final first = await index.refresh();
+    expect(first.embedded, 1);
+    expect(lookupCalls, 1);
+    expect(embedCalls, 1);
+
+    // 取消授权后新增第二页：不发任何嵌入/查找请求，第一页向量保留，全文检索可用。
+    allowed = false;
+    lookupCalls = 0;
+    embedCalls = 0;
+    await materials.addPage(
+      materialId: matId,
+      pageNo: 2,
+      content: '第二页特征值与特征向量',
+    );
+
+    final blocked = await index.refresh();
+    expect(lookupCalls, 0);
+    expect(embedCalls, 0);
+    expect(blocked.textWritten, 1);
+    expect(blocked.failed, 1);
+    final indexed = store.indexedSources([
+      'material_page:$matId:1',
+      'material_page:$matId:2',
+    ]);
+    expect(indexed['material_page:$matId:1']?.hasVector, isTrue);
+
+    final searchResult = await index.search(
+      '特征值',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(embedCalls, 0);
+    expect(searchResult.usable, isTrue);
+    expect(searchResult.keywordOnly, isTrue);
+    expect(searchResult.hits, isNotEmpty);
+
+    // 恢复同意后刷新：只补算第二页，不再重算已有向量的第一页。
+    allowed = true;
+    final resumed = await index.refresh();
+    expect(resumed.embedded, 1);
+    expect(lookupCalls, 1);
+    expect(embedCalls, 1);
+  });
+}

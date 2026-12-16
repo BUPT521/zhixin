@@ -21,7 +21,9 @@ class ActiveReportService {
     DateTime Function()? clock,
     this.clientFactory,
     this.retryDelay = const Duration(seconds: 3),
-  }) : _clock = clock ?? DateTime.now;
+    bool Function()? networkAllowed,
+  }) : _clock = clock ?? DateTime.now,
+       _allowNetwork = networkAllowed;
 
   final TelemetryStore store;
 
@@ -35,6 +37,11 @@ class ActiveReportService {
   final String appVersion;
   final DateTime Function() _clock;
   final ServerClientFactory? clientFactory;
+  final bool Function()? _allowNetwork;
+  Future<void>? _inFlight;
+  Future<void>? _pendingNotice;
+
+  bool get _canUseNetwork => _allowNetwork?.call() ?? true;
 
   /// 失败之后重试一次之前的等待；测试传零，避免真的等。
   final Duration retryDelay;
@@ -43,8 +50,29 @@ class ActiveReportService {
   ///
   /// 由启动流程在首帧之后的空闲任务里调用；所有失败都在这里收住，只写诊断，
   /// 不向界面抛错。
-  Future<void> reportIfDue() async {
+  Future<void> reportIfDue() {
+    if (!_canUseNetwork) return Future<void>.value();
+    final running = _inFlight;
+    if (running != null) return running;
+    final future = _reportIfDueNow().whenComplete(() => _inFlight = null);
+    _inFlight = future;
+    return future;
+  }
+
+  Future<void> _awaitPendingNotice() async {
+    final pending = _pendingNotice;
+    if (pending == null) return;
     try {
+      await pending;
+    } catch (_) {
+      // 落盘失败在写入调用方或下次读取时处理，这里只保证读到最新尝试之后的状态。
+    }
+  }
+
+  Future<void> _reportIfDueNow() async {
+    try {
+      if (!_canUseNetwork) return;
+      await _awaitPendingNotice();
       if (!await store.enabled()) return;
       // 首次使用的说明看过之前不采集，避免用户还没被告知就开始上报。
       if (!await store.noticeSeen()) return;
@@ -52,6 +80,7 @@ class ActiveReportService {
       final day = _dayOf(_clock());
       if (await store.lastReportDay() == day) return;
       final installId = await store.installId();
+      if (!_canUseNetwork) return;
       await withServerClient(
         await serverBaseUrl(),
         (client) => _send(client, installId),
@@ -87,9 +116,15 @@ class ActiveReportService {
     if (value) unawaited(reportIfDue());
   }
 
-  Future<bool> enabled() => store.enabled();
+  Future<bool> enabled() async {
+    await _awaitPendingNotice();
+    return store.enabled();
+  }
 
-  Future<bool> noticeSeen() => store.noticeSeen();
+  Future<bool> noticeSeen() async {
+    await _awaitPendingNotice();
+    return store.noticeSeen();
+  }
 
   /// 首次说明的选择结果：记住说明看过，并按用户的选择决定是否上报。
   ///
@@ -101,8 +136,13 @@ class ActiveReportService {
     required bool enabled,
     bool report = true,
   }) async {
-    await store.setEnabled(enabled);
-    await store.markNoticeSeen();
+    final save = store.saveNotice(enabled: enabled);
+    _pendingNotice = save;
+    try {
+      await save;
+    } finally {
+      if (identical(_pendingNotice, save)) _pendingNotice = null;
+    }
     if (enabled && report) await reportIfDue();
   }
 

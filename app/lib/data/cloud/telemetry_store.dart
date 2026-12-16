@@ -69,6 +69,12 @@ class TelemetryStore {
     data['notice_seen'] = true;
   });
 
+  /// 一次写回首次说明与匿名统计开关，避免连写两次文件。
+  Future<void> saveNotice({required bool enabled}) => _file.update((data) {
+    data['enabled'] = enabled;
+    data['notice_seen'] = true;
+  });
+
   static String _randomHex(int bytes) {
     final random = Random.secure();
     final buffer = StringBuffer();

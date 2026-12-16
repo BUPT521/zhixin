@@ -366,6 +366,7 @@ extension _AccountSections on _AccountPageState {
 
   List<Widget> _loggedIn(BuildContext context, AccountSnapshot snapshot) {
     final theme = context.zhixin;
+    final networkAllowed = NetworkAllowedScope.of(context);
     final sync = _sync;
     // 两种需要以本机重建云端的情况共用一段说明与一个入口：整库摘要对不上，
     // 或者云端提交序列属于更旧的同步协议（升级之后第一次同步会遇到）。
@@ -374,9 +375,34 @@ extension _AccountSections on _AccountPageState {
     // 确认登录方式的卡片用这一份：验证码只对“确认登录方式”那一次流程生效。
     final codeSent = _state.codeSentFor(AccountAction.sendIdentityCode);
     return [
+      if (!networkAllowed) ...[
+        if (_notice != null) SizedBox(height: theme.space.md),
+        forui.FCard(
+          child: Padding(
+            padding: EdgeInsets.all(theme.space.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '现在只在本机使用；同意《用户须知》与《隐私政策》之后恢复云同步、'
+                  '云端备份与模型额度。',
+                  style: theme.text.bodyMedium,
+                ),
+                SizedBox(height: theme.space.md),
+                forui.FButton(
+                  mainAxisSize: MainAxisSize.max,
+                  onPress: () => openUserTerms(context),
+                  child: const Text('查看并同意用户须知'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: theme.space.sm),
+      ],
       SectionHeading(
         title: '账号',
-        first: _notice == null,
+        first: _notice == null && networkAllowed,
         subtitle: '一个账号对应一个人的学习数据；退出登录不删除云端数据。',
         action: const StatusTag('已登录', tone: TagTone.accent),
       ),
@@ -427,7 +453,7 @@ extension _AccountSections on _AccountPageState {
                 label: const Text('自动同步'),
                 description: const Text('写入之后在后台推送；关闭后只在上面的“立即同步”里执行。'),
                 value: snapshot.autoSync,
-                onChange: _state.busy ? null : _setAutoSync,
+                onChange: _state.busy || !networkAllowed ? null : _setAutoSync,
               ),
             ],
           ),
@@ -436,8 +462,8 @@ extension _AccountSections on _AccountPageState {
       // 确认登录方式要等账号数据刷新回来才出现，插进列表时按高度展开，下面的
       // “同步”一节不会整块跳下去。
       ExpandReveal(
-        visible: _unverifiedIdentity != null,
-        child: _unverifiedIdentity == null
+        visible: networkAllowed && _unverifiedIdentity != null,
+        child: !networkAllowed || _unverifiedIdentity == null
             ? const SizedBox.shrink()
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -563,7 +589,8 @@ extension _AccountSections on _AccountPageState {
                 children: [
                   forui.FButton(
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _state.busy || sync?.syncing == true
+                    onPress:
+                        _state.busy || !networkAllowed || sync?.syncing == true
                         ? null
                         : _syncNow,
                     prefix: const Icon(FLucideIcons.refreshCw),
@@ -572,7 +599,7 @@ extension _AccountSections on _AccountPageState {
                   forui.FButton(
                     variant: forui.FButtonVariant.outline,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _state.busy
+                    onPress: _state.busy || !networkAllowed
                         ? null
                         : () => openCloudBackup(context),
                     child: const Text('云端备份'),
@@ -641,8 +668,8 @@ extension _AccountSections on _AccountPageState {
       // 购买积分面板要等账号确认过登录方式之后才有，插进列表时同样按高度展开，
       // 后面的“账号与数据管理”不会整块跳下去。
       ExpandReveal(
-        visible: _snapshot?.contactVerified == true,
-        child: _snapshot?.contactVerified != true
+        visible: networkAllowed && _snapshot?.contactVerified == true,
+        child: !networkAllowed || _snapshot?.contactVerified != true
             ? const SizedBox.shrink()
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -673,7 +700,7 @@ extension _AccountSections on _AccountPageState {
               size: 16,
               color: theme.colors.error,
             ),
-            onPress: _state.busy ? null : _clearAllData,
+            onPress: _state.busy || !networkAllowed ? null : _clearAllData,
           ),
           GroupRow(
             icon: FLucideIcons.userX,
@@ -685,7 +712,7 @@ extension _AccountSections on _AccountPageState {
               size: 16,
               color: theme.colors.error,
             ),
-            onPress: _state.busy ? null : _deleteAccount,
+            onPress: _state.busy || !networkAllowed ? null : _deleteAccount,
           ),
           GroupRow(
             icon: FLucideIcons.logOut,
@@ -707,6 +734,7 @@ extension _AccountSections on _AccountPageState {
   /// 说明按起因分开写（ADR-0045、ADR-0102）。
   Widget _rebuildCloudHint(BuildContext context, SyncStatus sync) {
     final theme = context.zhixin;
+    final networkAllowed = NetworkAllowedScope.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -737,7 +765,9 @@ extension _AccountSections on _AccountPageState {
         forui.FButton(
           variant: forui.FButtonVariant.outline,
           mainAxisSize: MainAxisSize.min,
-          onPress: _state.busy || sync.syncing ? null : _rebuildCloudFromLocal,
+          onPress: _state.busy || !networkAllowed || sync.syncing
+              ? null
+              : _rebuildCloudFromLocal,
           child: const Text('以本机为准重建云端'),
         ),
       ],
@@ -767,7 +797,12 @@ extension _AccountSections on _AccountPageState {
                 )
               else
                 for (final device in sync.devices)
-                  _deviceRow(theme, sync, device),
+                  _deviceRow(
+                    theme,
+                    sync,
+                    device,
+                    networkAllowed: NetworkAllowedScope.of(context),
+                  ),
             ],
           ),
         ),
@@ -779,8 +814,9 @@ extension _AccountSections on _AccountPageState {
   Widget _deviceRow(
     ZhixinTheme theme,
     SyncService sync,
-    SyncRosterDevice device,
-  ) {
+    SyncRosterDevice device, {
+    required bool networkAllowed,
+  }) {
     final name = device.trimmedAlias.isEmpty ? '未命名设备' : device.trimmedAlias;
     final local = _localDeviceId != null && device.deviceId == _localDeviceId;
     return Padding(
@@ -822,7 +858,9 @@ extension _AccountSections on _AccountPageState {
             variant: forui.FButtonVariant.outline,
             size: forui.FButtonSizeVariant.sm,
             mainAxisSize: MainAxisSize.min,
-            onPress: _state.busy ? null : () => _renameDevice(device),
+            onPress: _state.busy || !networkAllowed
+                ? null
+                : () => _renameDevice(device),
             child: const Text('改名'),
           ),
         ],

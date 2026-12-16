@@ -105,8 +105,10 @@ class AccountService {
     this.onSignedIn,
     this.onSignedOut,
     this.onSessionExpired,
+    bool Function()? networkAllowed,
   }) : _now = now ?? DateTime.now,
-       _deviceName = deviceName ?? '知新';
+       _deviceName = deviceName ?? '知新',
+       _allowNetwork = networkAllowed;
 
   /// 注册与登录时带给服务端的设备名，只用于在服务端列出会话，不含个人信息。
   String get deviceName => _deviceName;
@@ -116,6 +118,9 @@ class AccountService {
   final SyncPreferencesStore syncPreferences;
   final DateTime Function() _now;
   final String _deviceName;
+  final bool Function()? _allowNetwork;
+
+  bool get networkAllowed => _allowNetwork?.call() ?? true;
 
   /// 建服务端客户端的方式；测试注入进程内的假服务，生产留空。
   final ServerClientFactory? clientFactory;
@@ -133,6 +138,7 @@ class AccountService {
   Future<AccountSession>? _refreshing;
   ServerClient? _client;
   bool _disposed = false;
+  bool get disposed => _disposed;
 
   /// 身份代次：切换服务实例、登录、退出、删除账号与重设密码时加一。
   ///
@@ -631,12 +637,14 @@ class AccountService {
   /// 两类地址由 [responsesEndpoint] 与 [embeddingsEndpoint] 在调用处各自拼出，
   /// 不在这里拼成同一个前缀。
   Future<({String base, String token})?> _hostedModelEndpoint() async {
+    if (!networkAllowed) return null;
     final epoch = _epoch;
     final base = await serverBaseUrl();
-    if (base.isEmpty) return null;
+    if (base.isEmpty || !networkAllowed) return null;
     final origin = ServerClient.originOf(base);
     final session = await _readSession();
-    if (epoch != _epoch ||
+    if (!networkAllowed ||
+        epoch != _epoch ||
         session == null ||
         session.isExpired ||
         session.serverOrigin != origin) {
@@ -908,13 +916,16 @@ class AccountService {
   }
 
   Future<void> _expireSession(int epoch) async {
-    if (epoch != _epoch) return;
+    if (_disposed || epoch != _epoch) return;
     _advanceEpoch();
     await store.clear();
     onSessionExpired?.call();
   }
 
   Future<ServerClient> _requireClient() async {
+    if (!networkAllowed) {
+      throw const AccountConfigException('请先阅读并同意用户须知与隐私政策');
+    }
     final base = await serverBaseUrl();
     if (base.isEmpty) {
       throw const AccountConfigException('请在开发者模式页面中填写知新服务地址');

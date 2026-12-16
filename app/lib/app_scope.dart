@@ -151,6 +151,9 @@ class AppScopeState extends State<AppScope> {
     if (agree != null) await agree();
   }
 
+  void resumeAfterConsent({bool reportActive = true}) =>
+      _composition.resumeAfterConsent(reportActive: reportActive);
+
   Future<void> configureServerBaseUrl(String address) =>
       _composition.configureServerBaseUrl(address);
 
@@ -183,6 +186,13 @@ class AppScopeState extends State<AppScope> {
       _startupFailure = null;
       _startupStack = null;
     } catch (error, stack) {
+      try {
+        _composition.crashLogOrNull?.record(
+          error,
+          stack,
+          kind: 'database_open',
+        );
+      } catch (_) {}
       _startupFailure = error;
       _startupStack = stack;
       _initError = error;
@@ -196,7 +206,7 @@ class AppScopeState extends State<AppScope> {
   Future<void> _retryStartup() async {
     if (_retryingStartup) return;
     setState(() => _retryingStartup = true);
-    await _composition.discardConnection();
+    await _composition.discardPartialInitialization();
     final next = _initTracked();
     setState(() {
       ready = next;
@@ -266,18 +276,13 @@ class AppScopeState extends State<AppScope> {
     );
   }
 
-  Widget _failure(Object error, StackTrace? stack) {
-    try {
-      _composition.crashLog.record(error, stack, kind: 'database_open');
-    } catch (_) {}
-    return StartupFailurePage(
-      error: error,
-      stack: stack,
-      retrying: _retryingStartup,
-      onRetry: _retryStartup,
-      diagnostics: startupDiagnostics(error, stack),
-    );
-  }
+  Widget _failure(Object error, StackTrace? stack) => StartupFailurePage(
+    error: error,
+    stack: stack,
+    retrying: _retryingStartup,
+    onRetry: _retryStartup,
+    diagnostics: startupDiagnostics(error, stack),
+  );
 }
 
 class _AppScopeData extends InheritedWidget {

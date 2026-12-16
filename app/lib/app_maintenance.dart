@@ -57,19 +57,31 @@ class AppMaintenance {
   }
 
   void onCommitted(Set<String> tables) {
+    if (_disposed || _composition.closing) return;
     final sync = _composition.sync;
-    if (sync != null) unawaited(sync.schedule());
+    if (sync != null && _composition.networkAllowed) {
+      unawaited(
+        sync.schedule().then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stack) {
+            _composition.crashLog.record(error, stack, kind: 'sync_schedule');
+          },
+        ),
+      );
+    }
     if (!tables.any(AppComposition.searchIndexSourceTables.contains)) return;
     refreshSearchIndex();
   }
 
   void refreshSearchIndex() {
+    if (_disposed || _composition.closing) return;
     final index = _composition.currentSearchIndex;
     if (index == null || index.closed) return;
     cancelIndexTimer();
+    final scheduledEpoch = _composition.operationEpoch;
     _searchIndexRefreshTimer = Timer(searchIndexQuietPeriod, () {
       _searchIndexRefreshTimer = null;
-      refreshSearchIndexNow();
+      unawaited(refreshSearchIndexNowAndWait(expectedEpoch: scheduledEpoch));
     });
   }
 
@@ -77,7 +89,24 @@ class AppMaintenance {
     unawaited(refreshSearchIndexNowAndWait());
   }
 
-  Future<void> refreshSearchIndexNowAndWait() async {
+  Future<void> refreshSearchIndexNowAndWait({int? expectedEpoch}) async {
+    if (_disposed || _composition.closing) return;
+    if (expectedEpoch != null && expectedEpoch != _composition.operationEpoch) {
+      return;
+    }
+    if (expectedEpoch != null) {
+      try {
+        // 提交留下的定时器若撞上恢复或换库持锁，先经过共享访问等换库结束，再按代次丢弃旧任务。
+        await _composition.gate.shared(() => Future<void>.value());
+      } catch (_) {
+        return;
+      }
+      if (_disposed ||
+          _composition.closing ||
+          expectedEpoch != _composition.operationEpoch) {
+        return;
+      }
+    }
     final index = _composition.currentSearchIndex;
     if (index == null || index.closed) return;
     try {

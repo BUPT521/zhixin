@@ -18,8 +18,11 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
   final DatabaseGate gate;
   final RawDatabase Function() resolve;
 
-  /// 提交落库后在释放独占区前回调受影响的业务表，用于排入语义索引局部增量刷新。
+  /// 提交落库后、最外层写锁释放后回调受影响的业务表，用于排入同步与索引刷新。
   void Function(Set<String> tables)? onCommitted;
+
+  /// 提交收尾回调自身抛错时记录异常；不影响已经提交的写入结果。
+  void Function(Object error, StackTrace stack)? onCommitError;
 
   static final Object _txnScope = Object();
   static final Object _touchedScope = Object();
@@ -84,23 +87,57 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     _changes.connectionReplaced();
   }
 
-  @override
-  Future<void> close() => _closing ??= gate.holdsExclusive
-      ? _closeNow()
-      : runWithRealAsync(_closeNow);
-
-  Future<void> _closeNow() async {
+  /// 关库前立即停止实时查询发起新的重读。
+  void stopLiveQueries() {
     _live.muted = true;
-    await gate.closeExclusive(() => _db.close());
+  }
+
+  @override
+  Future<void> close({bool permanent = false}) {
+    if (permanent && !_permanentlyClosed) {
+      _permanentlyClosed = true;
+      final pending = _closing;
+      if (pending != null) {
+        return _closing = pending.then((_) => _closeGateOnly());
+      }
+      return _closing = gate.holdsExclusive
+          ? _closeNow(permanent: true)
+          : runWithRealAsync(() => _closeNow(permanent: true));
+    }
+    return _closing ??= gate.holdsExclusive
+        ? _closeNow(permanent: permanent)
+        : runWithRealAsync(() => _closeNow(permanent: permanent));
+  }
+
+  /// 尚未建出底层连接或已经丢弃连接时，永久关闭访问门并关掉表变更通知流。
+  Future<void> closeGate() {
+    if (_permanentlyClosed && _closing != null) return _closing!;
+    _permanentlyClosed = true;
+    _live.muted = true;
+    return _closing ??= _closeGateOnly();
+  }
+
+  Future<void> _closeGateOnly() => runWithRealAsync(
+    () => gate.closeExclusive(_changes.close, permanent: true),
+  );
+
+  Future<void> _closeNow({required bool permanent}) async {
+    _live.muted = true;
+    await gate.closeExclusive(() async {
+      await _db.close();
+      if (permanent) await _changes.close();
+    }, permanent: permanent);
   }
 
   Future<void>? _closing;
+  bool _permanentlyClosed = false;
 
   @override
   Future<T> transaction<T>(Future<T> Function(RawExecutor txn) action) =>
       runWrite((txn, _) => action(txn));
 
-  /// 在独占写锁保护下执行事务，并在提交后、释放写锁前通知订阅者与索引刷新钩子。
+  /// 在独占写锁保护下执行事务：提交后用清除门权限的执行区发布表变更，并把
+  /// 同步与索引等收尾任务排到最外层写锁释放后执行。
   Future<T> runWrite<T>(
     Future<T> Function(RawExecutor txn, Set<String> touchedTables) action,
   ) {
@@ -119,12 +156,28 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
           )
           .then((result) {
             if (changed.isNotEmpty) {
-              _changes.publish(changed);
-              onCommitted?.call(changed);
+              gate.runWithoutScope(() => _changes.publish(changed));
+              final batch = Set<String>.unmodifiable(changed);
+              gate.scheduleAfterExclusive(() => _notifyCommitted(batch));
             }
             return result;
           });
     });
+  }
+
+  void _notifyCommitted(Set<String> tables) {
+    final callback = onCommitted;
+    if (callback == null) return;
+    try {
+      callback(tables);
+    } catch (error, stack) {
+      final reporter = onCommitError;
+      if (reporter != null) {
+        reporter(error, stack);
+      } else {
+        Zone.current.handleUncaughtError(error, stack);
+      }
+    }
   }
 
   Future<T> _write<T>(Future<T> Function(RawExecutor executor) action) {

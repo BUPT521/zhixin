@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
@@ -37,7 +39,8 @@ Future<({bool telemetryEnabled})?> showOnboardingConsent(
 /// 记下这次的选择。返回值是这次能不能继续联网。
 ///
 /// [report] 为真时同意之后当场尝试一次匿名上报，用在首页上的补同意；引导里
-/// 第一次同意用假，等走完引导进入首页再发第一次上报（ADR-0077）。
+/// 第一次同意用假，等走完引导进入首页再发第一次上报（ADR-0077）。[finish]
+/// 为真时把引导完成标记随同意状态一起写入，首页补同意只需写一次文件。
 ///
 /// 用户在对话框里选“暂时退出”就结束应用，这里返回假，调用方不必再安排别的
 /// 去向。
@@ -45,6 +48,7 @@ Future<bool> ensureOnboardingConsent(
   BuildContext context, {
   required OnboardingController controller,
   bool report = false,
+  bool finish = false,
 }) async {
   if (controller.record.consentCurrent) return true;
   final scope = AppScope.of(context);
@@ -54,15 +58,29 @@ Future<bool> ensureOnboardingConsent(
     telemetryEnabled: controller.telemetryEnabled,
   );
   if (choice == null) return false;
-  await controller.acceptTerms();
-  // 匿名统计的首次说明与开关跟着这次选择写下去；数据库还没打开时等它就绪，
-  // 写不进去不影响同意本身。
-  try {
-    await scope.ready;
-    await scope.accountServices.activeReport.completeNotice(
+  // 服务已就绪时先把匿名统计的说明状态写盘并挂起，再写同意文件，两份写入并行
+  // 完成，且首页收到联网恢复后读 `noticeSeen` 会等这次写入落地，不重复弹窗。
+  Future<void>? noticeWrite;
+  if (scope.dataReady) {
+    noticeWrite = scope.accountServices.activeReport.completeNotice(
       enabled: choice.telemetryEnabled,
-      report: report,
+      report: false,
     );
+  }
+  await controller.acceptTerms(finish: finish);
+  try {
+    if (noticeWrite != null) {
+      await noticeWrite;
+    } else {
+      await scope.ready;
+      await scope.accountServices.activeReport.completeNotice(
+        enabled: choice.telemetryEnabled,
+        report: false,
+      );
+    }
+    if (report && choice.telemetryEnabled) {
+      unawaited(scope.accountServices.activeReport.reportIfDue());
+    }
   } catch (_) {
     // 引导本身不依赖数据库；这里失败不影响继续。
   }

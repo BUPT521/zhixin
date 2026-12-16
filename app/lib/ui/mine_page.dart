@@ -62,6 +62,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   /// 读取的序号：预读还没回来、切栏又发起了完整读取时，丢掉预读的结果。
   int _loadSequence = 0;
   bool _loaded = false;
+  bool? _lastNetworkAllowed;
   bool _syncing = false;
   bool _exportingBackup = false;
 
@@ -82,9 +83,13 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final networkAllowed = NetworkAllowedScope.of(context);
+    final consentRestored =
+        _lastNetworkAllowed == false && networkAllowed && _loaded;
+    _lastNetworkAllowed = networkAllowed;
     // 未显示的页面等底栏放行预读再读；切到“我的”时还没放行的，当场读。
     // 预读与切栏读同一份内容，额度也一起读好，切过来不再看到“正在读取”。
-    if (!_loaded && shouldReadTab) {
+    if ((!_loaded && shouldReadTab) || consentRestored) {
       _load();
     }
   }
@@ -115,6 +120,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   /// 一次操作之后，刚给出的结论比后台读取失败更该留在页面上。
   Future<void> _load({bool keepNotice = false}) async {
     final scope = AppScope.of(context);
+    final allowNetwork = scope.networkAllowed;
     final services = scope.accountServices;
     final reader = AccountSummaryReader(
       account: services.account,
@@ -122,16 +128,16 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     );
     final sequence = ++_loadSequence;
     try {
-      final summary = await reader.read();
+      final summary = await reader.read(allowNetwork: allowNetwork);
       if (!mounted || sequence != _loadSequence) return;
       setState(() {
         _account = summary.snapshot;
         _sync = summary.sync;
         _loaded = true;
         if (!summary.signedIn) _quota = null;
-        _quotaLoading = summary.signedIn;
+        _quotaLoading = summary.signedIn && allowNetwork;
       });
-      if (!summary.signedIn) {
+      if (!summary.signedIn || !allowNetwork) {
         return;
       }
       final remaining = await reader.readQuota();

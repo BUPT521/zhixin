@@ -116,9 +116,11 @@ class SearchIndexService {
     this.recordFailure,
     this.cacheWrites,
     this.shareSignature,
+    bool Function()? networkAllowed,
   }) : _client = initialClient,
        _canSend = initialShareFilter,
-       _openStoreOverride = storeOpener;
+       _openStoreOverride = storeOpener,
+       _allowNetwork = networkAllowed;
 
   static const int _refreshWindowChunks = 96;
   static const int _embedBatchMaxItems = 10;
@@ -144,6 +146,9 @@ class SearchIndexService {
   _openStoreOverride;
   final Future<bool> Function()? cacheWrites;
   final String Function()? shareSignature;
+  final bool Function()? _allowNetwork;
+
+  bool get _canUseNetwork => _allowNetwork?.call() ?? true;
 
   final _StoreHandle _storeHandle = _StoreHandle();
   Future<void>? _closing;
@@ -195,6 +200,13 @@ class SearchIndexService {
     _generation++;
     _storeHandle.opening = null;
     _refreshing = null;
+  }
+
+  /// 使在途刷新与检索结果失效，同时不破坏已打开或正在关闭的向量存储句柄。
+  void invalidatePending() {
+    _generation++;
+    _refreshing = null;
+    _catchUpPending = false;
   }
 
   void _requireCurrent(int generation) {
@@ -345,7 +357,9 @@ class SearchIndexService {
     var embedFailure = IndexFailure.none;
     Future<({List<StoredVector> hits, Object? error, StackTrace? stack})>?
     vectorResult;
-    if (embedding != null) {
+    if (embedding != null && embedding.usesNetwork && !_canUseNetwork) {
+      embedFailure = IndexFailure.error;
+    } else if (embedding != null) {
       try {
         vector = await embedding.embed(query).timeout(effectiveTimeout);
       } catch (error) {

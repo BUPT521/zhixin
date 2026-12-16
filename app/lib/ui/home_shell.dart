@@ -129,8 +129,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       });
     }
     // 引导里同意用户须知之后联网开关才打开；在本机模式下启动时这一段不执行，
-    // 在设置里同意之后 HomeShell 重建，从这里补上首次说明与更新检查。
-    if (scope.networkAllowed && !_networkChecksStarted) {
+    // 在设置里同意之后 NetworkAllowedScope 重建，从这里补上首次说明与更新检查。
+    final networkAllowed = NetworkAllowedScope.of(context);
+    if (networkAllowed && !_networkChecksStarted) {
       _networkChecksStarted = true;
       final report = scope.accountServices.activeReport;
       final updates = scope.accountServices.updates;

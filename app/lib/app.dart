@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -80,7 +81,7 @@ class ZhixinApp extends StatefulWidget {
   State<ZhixinApp> createState() => _ZhixinAppState();
 }
 
-class _ZhixinAppState extends State<ZhixinApp> {
+class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
   late ThemePreferenceController<ThemeMode> _themeMode =
       widget.themeMode ?? ThemePreferenceController.mode();
   late ThemePreferenceController<ZhixinAccent> _themeAccent =
@@ -88,6 +89,10 @@ class _ZhixinAppState extends State<ZhixinApp> {
   late String _spaceId = widget.spaceId;
   GlobalKey<AppScopeState> _scopeKey = GlobalKey<AppScopeState>();
   var _changingSpace = false;
+  Object? _spaceSwitchError;
+  String? _spaceSwitchTargetId;
+  var _spaceSwitchAdoptLocal = false;
+  String? _spaceSwitchLabel;
 
   /// 首次启动引导的状态；为空时直接显示首页。
   OnboardingController? _onboarding;
@@ -107,6 +112,7 @@ class _ZhixinAppState extends State<ZhixinApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _onboardingStore = widget.onboardingStore;
     final store = _onboardingStore;
     if (store == null) {
@@ -135,6 +141,7 @@ class _ZhixinAppState extends State<ZhixinApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _onboarding?.removeListener(_onOnboardingChanged);
     _onboarding?.dispose();
     _networkAllowed.dispose();
@@ -162,23 +169,21 @@ class _ZhixinAppState extends State<ZhixinApp> {
     }
   }
 
-  /// 同意用户须知之后补一次自动同步调度。
+  /// 同意用户须知之后补一次自动同步调度与索引补算。
   ///
   /// 应用启动时同意之前的自动同步被跳过；老用户升级到这一版时本机库已经登录
   /// 并可能积着待推送的提交，同意之后要接着推，不必等下一次启动。
-  void _resumeSyncAfterConsent() {
+  void _resumeSyncAfterConsent({bool reportActive = false}) {
     final scope = _scopeKey.currentState;
-    if (scope == null) return;
+    if (scope == null || !_networkAllowed.value) return;
     unawaited(
       scope.ready
-          .then((_) async {
+          .then((_) {
             if (!mounted || !_networkAllowed.value) return;
-            await scope.accountServices.sync.schedule(
-              delay: const Duration(seconds: 1),
-            );
+            scope.resumeAfterConsent(reportActive: reportActive);
           })
           .catchError((Object _) {
-            // 同步服务自己写诊断；这里只收住异步流程上的异常。
+            // 同步与索引维护自己写诊断；这里只收住异步流程上的异常。
           }),
     );
   }
@@ -202,10 +207,11 @@ class _ZhixinAppState extends State<ZhixinApp> {
     );
   }
 
-  /// 设置页与账号页的同意入口：写当前版本的同意状态，并立即打开联网功能。
+  /// 设置页与账号页的同意入口：写当前版本的同意状态，并立即恢复联网维护任务。
   Future<void> _agreeToTerms() async {
     final store = _onboardingStore;
     if (store == null) return;
+    final wasAllowed = _networkAllowed.value;
     final record =
         _onboarding?.record ??
         widget.onboardingRecord ??
@@ -218,7 +224,13 @@ class _ZhixinAppState extends State<ZhixinApp> {
       ),
     );
     _networkAllowed.value = true;
+    if (!wasAllowed && mounted) {
+      _resumeSyncAfterConsent(reportActive: true);
+    }
   }
+
+  @override
+  Future<bool> didPopRoute() async => _changingSpace;
 
   Future<void> _changeSpace(
     String id, {
@@ -226,23 +238,83 @@ class _ZhixinAppState extends State<ZhixinApp> {
     required bool deleteCurrent,
     String? label,
   }) async {
-    if (id == _spaceId && !deleteCurrent) return;
+    if (id == _spaceId && !deleteCurrent && _spaceSwitchError == null) return;
     if (_changingSpace) throw StateError('正在切换本机空间');
-    _changingSpace = true;
     final spaces = widget.spaces!;
+    final previousId = _spaceId;
+    final hadPreviousDb = File(spaces.pathsFor(previousId).dbPath).existsSync();
+    var deletedCurrent = false;
+    if (mounted) {
+      setState(() => _changingSpace = true);
+    } else {
+      _changingSpace = true;
+    }
     try {
       await _scopeKey.currentState?.closeSpace();
-      if (deleteCurrent) await spaces.delete(_spaceId);
+      if (deleteCurrent) {
+        await spaces.delete(previousId);
+        deletedCurrent = true;
+      }
       await spaces.open(id, adoptLocal: adoptLocal, label: label);
+      _spaceSwitchError = null;
+      _spaceSwitchTargetId = null;
+      _spaceSwitchAdoptLocal = false;
+      _spaceSwitchLabel = null;
       await _showSpace(id);
       // 第一次登录把未登录空间改成账号空间，页面随整棵树重建。引导停在哪一步
       // 已经写进设备文件，新的页面按登录态把登录这一步补成已完成，这里不直接推。
-    } catch (_) {
-      // 文件操作失败时重新打开原目录，页面可以重试。
-      await _showSpace(_spaceId);
+    } catch (error) {
+      final previousLost =
+          deletedCurrent ||
+          (deleteCurrent &&
+              hadPreviousDb &&
+              !File(spaces.pathsFor(previousId).dbPath).existsSync());
+      if (!previousLost) {
+        // 删除未发生且原目录仍在时回到原空间，不在已删目录新建空库冒充回滚。
+        await _showSpace(previousId);
+      } else if (mounted) {
+        setState(() {
+          _spaceSwitchError = error;
+          _spaceSwitchTargetId = id;
+          _spaceSwitchAdoptLocal = adoptLocal;
+          _spaceSwitchLabel = label;
+        });
+      }
       rethrow;
     } finally {
-      _changingSpace = false;
+      if (mounted) {
+        setState(() => _changingSpace = false);
+      } else {
+        _changingSpace = false;
+      }
+    }
+  }
+
+  Future<void> _recoverSpace(
+    String id, {
+    bool adoptLocal = false,
+    String? label,
+  }) async {
+    if (_changingSpace || widget.spaces == null) return;
+    setState(() => _changingSpace = true);
+    try {
+      await widget.spaces!.open(id, adoptLocal: adoptLocal, label: label);
+      _spaceSwitchError = null;
+      _spaceSwitchTargetId = null;
+      _spaceSwitchAdoptLocal = false;
+      _spaceSwitchLabel = null;
+      await _showSpace(id);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _spaceSwitchError = error;
+          _spaceSwitchTargetId = id;
+          _spaceSwitchAdoptLocal = adoptLocal;
+          _spaceSwitchLabel = label;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _changingSpace = false);
     }
   }
 
@@ -284,6 +356,53 @@ class _ZhixinAppState extends State<ZhixinApp> {
         final accent = _themeAccent.value;
         final material = materialThemesFor(accent);
         final foruiThemes = foruiThemesFor(accent);
+        final switchError = _spaceSwitchError;
+        if (switchError != null && widget.spaces != null) {
+          return MaterialApp(
+            key: const ValueKey('space-recovery'),
+            title: '知新',
+            debugShowCheckedModeBanner: false,
+            scrollBehavior: const _ZhixinScrollBehavior(),
+            theme: material[Brightness.light],
+            darkTheme: material[Brightness.dark],
+            themeMode: _themeMode.value,
+            themeAnimationDuration: Duration.zero,
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN')],
+            localizationsDelegates: const [
+              ...GlobalMaterialLocalizations.delegates,
+              forui.FLocalizations.delegate,
+            ],
+            builder: (context, child) => forui.FTheme(
+              data: foruiThemes[Theme.of(context).brightness]!,
+              child: ZhixinToaster(
+                child: PopScope(
+                  canPop: !_changingSpace,
+                  child: Stack(
+                    children: [
+                      AbsorbPointer(absorbing: _changingSpace, child: child!),
+                      if (_changingSpace)
+                        const ModalBarrier(dismissible: false),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            home: _SpaceRecoveryPage(
+              error: switchError,
+              targetSpaceId: _spaceSwitchTargetId ?? AppSpaces.local,
+              spaces: widget.spaces!,
+              busy: _changingSpace,
+              onRetryTarget: () => _recoverSpace(
+                _spaceSwitchTargetId ?? AppSpaces.local,
+                adoptLocal: _spaceSwitchAdoptLocal,
+                label: _spaceSwitchLabel,
+              ),
+              onOpenLocal: () => _recoverSpace(AppSpaces.local),
+              onSelectSpace: (spaceId) => _recoverSpace(spaceId),
+            ),
+          );
+        }
         return MaterialApp(
           key: ObjectKey(_scopeKey),
           title: '知新',
@@ -339,7 +458,16 @@ class _ZhixinAppState extends State<ZhixinApp> {
                 // 完整引导只需要本地状态：先不等开库，第一帧就能显示登录页；
                 // 在首页补同意时首页本身要等数据，照常等。
                 waitForData: !showingOnboarding,
-                child: child!,
+                child: PopScope(
+                  canPop: !_changingSpace,
+                  child: Stack(
+                    children: [
+                      AbsorbPointer(absorbing: _changingSpace, child: child!),
+                      if (_changingSpace)
+                        const ModalBarrier(dismissible: false),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -367,10 +495,122 @@ class _AppHome extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        if (controller.finished) return const HomeShell();
         if (controller.termsOnly) return _ConsentOnHome(controller: controller);
+        if (controller.finished) return const HomeShell();
         return OnboardingPage(controller: controller);
       },
+    );
+  }
+}
+
+/// 原空间已删除而新空间尚未打开时的恢复入口：不在已删目录新建空库，供用户重试或选别的空间。
+class _SpaceRecoveryPage extends StatefulWidget {
+  const _SpaceRecoveryPage({
+    required this.error,
+    required this.targetSpaceId,
+    required this.spaces,
+    required this.busy,
+    required this.onRetryTarget,
+    required this.onOpenLocal,
+    required this.onSelectSpace,
+  });
+
+  final Object error;
+  final String targetSpaceId;
+  final AppSpaces spaces;
+  final bool busy;
+  final Future<void> Function() onRetryTarget;
+  final Future<void> Function() onOpenLocal;
+  final Future<void> Function(String id) onSelectSpace;
+
+  @override
+  State<_SpaceRecoveryPage> createState() => _SpaceRecoveryPageState();
+}
+
+class _SpaceRecoveryPageState extends State<_SpaceRecoveryPage> {
+  List<LocalSpace> _available = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadAvailable());
+  }
+
+  Future<void> _loadAvailable() async {
+    try {
+      final list = await widget.spaces.list();
+      if (!mounted) return;
+      setState(() => _available = list);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final candidates = [
+      for (final space in _available)
+        if (space.id != widget.targetSpaceId && space.id != AppSpaces.local)
+          space,
+    ];
+    return forui.FScaffold(
+      childPad: false,
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: SingleChildScrollView(
+              padding: EdgeInsets.all(theme.space.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('本机空间未能打开', style: theme.text.titleLarge),
+                  SizedBox(height: theme.space.sm),
+                  Text(
+                    '原有空间已删除，打开目标空间时出现文件错误。已删除的目录不会重新建空库；可以重试打开目标空间，或改用设备上的其它可用空间。',
+                    style: theme.text.bodyMedium.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                  SizedBox(height: theme.space.md),
+                  forui.FCard(
+                    child: Text(
+                      '错误：${CrashLog.describe(widget.error)}',
+                      style: theme.text.bodySmall,
+                    ),
+                  ),
+                  SizedBox(height: theme.space.md),
+                  forui.FButton(
+                    onPress: widget.busy
+                        ? null
+                        : () => unawaited(widget.onRetryTarget()),
+                    child: Text(widget.busy ? '正在打开…' : '重试打开目标空间'),
+                  ),
+                  if (widget.targetSpaceId != AppSpaces.local) ...[
+                    SizedBox(height: theme.space.sm),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.outline,
+                      onPress: widget.busy
+                          ? null
+                          : () => unawaited(widget.onOpenLocal()),
+                      child: const Text('使用本机空间'),
+                    ),
+                  ],
+                  for (final space in candidates) ...[
+                    SizedBox(height: theme.space.sm),
+                    forui.FButton(
+                      variant: forui.FButtonVariant.outline,
+                      onPress: widget.busy
+                          ? null
+                          : () => unawaited(widget.onSelectSpace(space.id)),
+                      child: Text('打开「${space.label}」'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -406,10 +646,12 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
         context,
         controller: widget.controller,
         report: true,
+        finish: true,
       );
       // 回答过这次询问（同意或只在本机）就写完成标记：下次启动直接进首页，
       // 不再因为没走完引导把老用户带回登录页。
-      if (widget.controller.record.termsVersion >= kTermsVersion) {
+      if (!widget.controller.finished &&
+          widget.controller.record.termsVersion >= kTermsVersion) {
         await widget.controller.finish();
       }
     } catch (_) {

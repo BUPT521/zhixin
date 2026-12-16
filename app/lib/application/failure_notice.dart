@@ -79,5 +79,6 @@ String? _knownMessage(Object error) => switch (error) {
   SyncSchemaMismatch() => error.toString(),
   SyncGenerationChanged() => error.toString(),
   SyncIdentityChanged() => error.toString(),
+  SyncNetworkDisabled() => error.toString(),
   _ => null,
 };
