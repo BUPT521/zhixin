@@ -967,10 +967,15 @@ class _LearningPageState extends State<LearningPage>
                 ),
                 if (question.nextReviewAt case final due?)
                   StatusTag('下次复习 ${shortTime(due)}'),
-                for (final tag in question.tags) StatusTag(tag.name),
+                for (final tag in question.tags)
+                  StatusTag(tag.name, animated: false),
                 GestureDetector(
                   onTap: _busy ? null : () => _editTags(question),
-                  child: const StatusTag('+ 标签', tone: TagTone.neutral),
+                  child: const StatusTag(
+                    '+ 标签',
+                    tone: TagTone.neutral,
+                    animated: false,
+                  ),
                 ),
               ],
             ),
@@ -1299,7 +1304,11 @@ class _LearningPageState extends State<LearningPage>
                             },
                           )
                         else
-                          const StatusTag('未提交草稿', tone: TagTone.attention),
+                          const StatusTag(
+                            '未提交草稿',
+                            tone: TagTone.attention,
+                            animated: false,
+                          ),
                         if (attempt.modelResult != null &&
                             attempt.modelResult != AttemptModelResult.unknown)
                           StatusTag('批改：${attempt.modelResult!.label}'),

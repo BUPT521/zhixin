@@ -368,12 +368,13 @@ Widget memoryRow(
         children: [
           TagRow(
             children: [
-              if (memory.isPinned) const StatusTag('置顶', tone: TagTone.accent),
+              if (memory.isPinned)
+                const StatusTag('置顶', tone: TagTone.accent, animated: false),
               sourceTag,
               if (memory.deleted)
-                const StatusTag('已删除', tone: TagTone.muted)
+                const StatusTag('已删除', tone: TagTone.muted, animated: false)
               else if (expired)
-                const StatusTag('已过期', tone: TagTone.muted),
+                const StatusTag('已过期', tone: TagTone.muted, animated: false),
             ],
           ),
           SizedBox(height: theme.space.xs),
