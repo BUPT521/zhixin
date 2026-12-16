@@ -889,6 +889,12 @@ class _RecordsPageState extends State<RecordsPage>
             icon: FLucideIcons.messageCircle,
             onSelected: () => _openDiscussion(convId),
           ),
+        ZhixinContextAction(
+          label: '删除题目',
+          icon: FLucideIcons.trash2,
+          destructive: true,
+          onSelected: () => _deleteQuestion(question),
+        ),
       ],
       child: GroupRow(
         leading: LeadingIcon(
@@ -950,6 +956,10 @@ class _RecordsPageState extends State<RecordsPage>
                 label: '打开讨论',
                 onSelected: () => _openDiscussion(convId),
               ),
+            ZhixinMenuItem(
+              label: '删除题目',
+              onSelected: () => _deleteQuestion(question),
+            ),
             ZhixinMenuItem(
               label: '关联已有事项',
               onSelected: () => PlanActions.linkRecord(

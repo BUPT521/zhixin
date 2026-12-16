@@ -1,11 +1,28 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/ui/copy.dart';
 
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 void main() {
   registerWorkspaceTests();
+
+  Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
+    for (var round = 0; round < 240; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (finder.evaluate().isNotEmpty) return;
+    }
+    fail('等待界面出现超时：$finder');
+  }
 
   testWidgets('回收站还原删除的目标，待办清理需要两次确认', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
@@ -58,5 +75,64 @@ void main() {
     );
     expect(find.text('整理错题'), findsNothing);
     expect(find.text('回收站是空的'), findsOneWidget);
+  });
+
+  testWidgets('材料详情删除之后进入回收站', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    await tester.runAsync(() async {
+      final id = await scope!.library.material.create(
+        title: '待删讲义',
+        kind: MaterialSourceKind.text,
+      );
+      await scope!.library.material.addPage(
+        materialId: id,
+        pageNo: 1,
+        content: '一页原文。',
+      );
+    });
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(recordsTabMaterials).hitTestable());
+    await settle(tester);
+    await tester.tap(find.text('待删讲义'));
+    await pumpUntil(tester, find.byIcon(FLucideIcons.trash2));
+    await tester.tap(find.byIcon(FLucideIcons.trash2));
+    await settle(tester);
+    expect(find.text('删除「待删讲义」'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '删除'));
+    await settle(tester);
+    expect(find.text('待删讲义'), findsNothing);
+
+    await openMineEntry(tester, '回收站');
+    expect(find.text('待删讲义'), findsOneWidget);
+    final left = await tester.runAsync(() => scope!.data.trash.entries());
+    expect(left, hasLength(1));
+    expect(left!.single.detail, '1 页');
+  });
+
+  testWidgets('题目删除之后进入回收站，还原后回到题目页', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    await tester.runAsync(() => scope!.chat.learning.capture(stem: '待删例题'));
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(recordsTabQuestions));
+    await settle(tester);
+    await tester.tap(find.byIcon(FLucideIcons.ellipsis).first);
+    await settle(tester);
+    await tester.tap(find.text('删除题目'));
+    await settle(tester);
+    expect(find.text('删除「待删例题」'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '删除'));
+    await settle(tester);
+
+    await openMineEntry(tester, '回收站');
+    expect(find.text('待删例题'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '还原').first);
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await pumpUntil(tester, find.text('待删例题'));
   });
 }
