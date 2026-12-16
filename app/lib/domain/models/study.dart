@@ -214,8 +214,12 @@ enum FocusTimerStatus { idle, running, paused }
 class FocusTimerState {
   const FocusTimerState({
     this.status = FocusTimerStatus.idle,
+    this.instanceId,
     this.startedAtUtc,
     this.accumulatedMillis = 0,
+    this.needsConfirmation = false,
+    this.suggestedSeconds = 0,
+    this.countdownSeconds,
     this.goalId,
     this.materialId,
     this.conversationId,
@@ -225,9 +229,21 @@ class FocusTimerState {
 
   static const String metaKey = 'focus_timer_state_json';
 
+  /// 正计时累计有效时间上限；锁屏、进程重启与结算都按这一上限截断。
+  static const Duration maxDuration = Duration(minutes: 120);
+
+  /// [maxDuration] 的整数秒，确认界面与结算共用。
+  static const int maxSeconds = 7200;
+
   final FocusTimerStatus status;
+  final String? instanceId;
   final DateTime? startedAtUtc;
   final int accumulatedMillis;
+  final bool needsConfirmation;
+  final int suggestedSeconds;
+
+  /// 倒计时的目标秒数；为空表示正计时，结束按 120 分钟上限截断。
+  final int? countdownSeconds;
   final String? goalId;
   final String? materialId;
   final String? conversationId;
@@ -238,6 +254,11 @@ class FocusTimerState {
   bool get isPaused => status == FocusTimerStatus.paused;
   bool get isActive => status != FocusTimerStatus.idle;
 
+  bool get awaitingConfirmation => needsConfirmation && isActive;
+
+  int? get countdownMillis =>
+      countdownSeconds == null ? null : countdownSeconds! * 1000;
+
   int elapsedMillisAt(DateTime now) {
     var total = accumulatedMillis;
     if (status == FocusTimerStatus.running && startedAtUtc != null) {
@@ -247,10 +268,30 @@ class FocusTimerState {
     return total < 0 ? 0 : total;
   }
 
+  /// 按 120 分钟上限截断后的累计时间，结算与自动暂停都以它为准。
+  int cappedElapsedMillisAt(DateTime now) {
+    var total = elapsedMillisAt(now);
+    final target = countdownMillis;
+    if (target != null && total > target) total = target;
+    if (total > maxDuration.inMilliseconds) {
+      total = maxDuration.inMilliseconds;
+    }
+    return total;
+  }
+
+  /// 起点晚于当前时间超过一分钟，视为时钟倒退或异常跳变。
+  bool clockWentBackwardsAt(DateTime now) =>
+      startedAtUtc != null &&
+      now.toUtc().add(const Duration(minutes: 1)).isBefore(startedAtUtc!);
+
   Map<String, Object?> toJson() => {
     'status': status.name,
+    if (instanceId != null) 'instance_id': instanceId,
     if (startedAtUtc != null) 'started_at_utc': formatDateTime(startedAtUtc!),
     'accumulated_millis': accumulatedMillis,
+    if (needsConfirmation) 'needs_confirmation': needsConfirmation,
+    if (suggestedSeconds > 0) 'suggested_seconds': suggestedSeconds,
+    if (countdownSeconds != null) 'countdown_seconds': countdownSeconds,
     if (goalId != null) 'goal_id': goalId,
     if (materialId != null) 'material_id': materialId,
     if (conversationId != null) 'conversation_id': conversationId,
@@ -272,10 +313,14 @@ class FocusTimerState {
       };
       return FocusTimerState(
         status: status,
+        instanceId: map['instance_id'] as String?,
         startedAtUtc: map['started_at_utc'] is String
             ? optionalDateTime(map['started_at_utc'] as String)
             : null,
         accumulatedMillis: (map['accumulated_millis'] as num?)?.toInt() ?? 0,
+        needsConfirmation: map['needs_confirmation'] == true,
+        suggestedSeconds: (map['suggested_seconds'] as num?)?.toInt() ?? 0,
+        countdownSeconds: (map['countdown_seconds'] as num?)?.toInt(),
         goalId: map['goal_id'] as String?,
         materialId: map['material_id'] as String?,
         conversationId: map['conversation_id'] as String?,

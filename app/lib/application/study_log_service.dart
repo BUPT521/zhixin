@@ -6,6 +6,7 @@ import '../data/repository/settings_repository.dart';
 import '../data/repository/study_log_repository.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/uuid_v7.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
 
@@ -50,6 +51,52 @@ class StudyLogService {
     transaction: transaction,
   );
 
+  /// 读取计时状态，并把超过上限或时钟异常的记录落成本机状态。
+  ///
+  /// 事务内先截断再返回：正计时累计到 120 分钟自动暂停，起点晚于当前时间
+  /// 一分钟以上时保留待确认状态。两种处理都要在结算之前完成，否则结束操作
+  /// 会按错误时长写入学习记录。
+  Future<FocusTimerState> _readFocus(WriteTransaction txn, DateTime now) async {
+    final current = await focusState(transaction: txn);
+    if (!current.isActive || current.needsConfirmation) return current;
+    if (current.clockWentBackwardsAt(now)) {
+      final capped = current.cappedElapsedMillisAt(now);
+      final flagged = FocusTimerState(
+        status: FocusTimerStatus.paused,
+        instanceId: current.instanceId,
+        accumulatedMillis: capped,
+        needsConfirmation: true,
+        suggestedSeconds: (capped / 1000).floor(),
+        countdownSeconds: current.countdownSeconds,
+        goalId: current.goalId,
+        materialId: current.materialId,
+        conversationId: current.conversationId,
+        questionId: current.questionId,
+        note: current.note,
+      );
+      await _saveFocusState(flagged, transaction: txn);
+      return flagged;
+    }
+    final target =
+        current.countdownMillis ?? FocusTimerState.maxDuration.inMilliseconds;
+    if (current.isRunning && current.elapsedMillisAt(now) >= target) {
+      final paused = FocusTimerState(
+        status: FocusTimerStatus.paused,
+        instanceId: current.instanceId,
+        accumulatedMillis: target,
+        countdownSeconds: current.countdownSeconds,
+        goalId: current.goalId,
+        materialId: current.materialId,
+        conversationId: current.conversationId,
+        questionId: current.questionId,
+        note: current.note,
+      );
+      await _saveFocusState(paused, transaction: txn);
+      return paused;
+    }
+    return current;
+  }
+
   /// 启动或恢复专注计时器；壁钟起点写入 `app_meta`，切后台不丢时长。
   Future<FocusTimerState> startFocus({
     String? goalId,
@@ -57,14 +104,25 @@ class StudyLogService {
     String? conversationId,
     String? questionId,
     String note = '',
+    int? countdownSeconds,
   }) => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
-    final current = await focusState(transaction: txn);
-    if (current.isRunning) return current;
+    final current = await _readFocus(txn, now);
+    // 待确认的记录不能直接开始下一轮，先确认或舍弃。
+    if (current.isRunning || current.needsConfirmation) return current;
+    // 累计已经到上限的暂停记录先结算再开始新一轮，避免把上一轮的时长重复计入。
+    final reachedLimit =
+        current.isPaused &&
+        current.accumulatedMillis >=
+            (current.countdownMillis ??
+                FocusTimerState.maxDuration.inMilliseconds);
+    final carrying = current.isPaused && !reachedLimit;
     final next = FocusTimerState(
       status: FocusTimerStatus.running,
+      instanceId: carrying ? current.instanceId : newUuidV7(),
       startedAtUtc: now,
-      accumulatedMillis: current.isPaused ? current.accumulatedMillis : 0,
+      accumulatedMillis: carrying ? current.accumulatedMillis : 0,
+      countdownSeconds: carrying ? current.countdownSeconds : countdownSeconds,
       goalId: goalId ?? current.goalId,
       materialId: materialId ?? current.materialId,
       conversationId: conversationId ?? current.conversationId,
@@ -77,12 +135,14 @@ class StudyLogService {
 
   Future<FocusTimerState> pauseFocus() => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
-    final current = await focusState(transaction: txn);
+    final current = await _readFocus(txn, now);
     if (!current.isRunning) return current;
-    final elapsed = current.elapsedMillisAt(now);
+    final elapsed = current.cappedElapsedMillisAt(now);
     final next = FocusTimerState(
       status: FocusTimerStatus.paused,
+      instanceId: current.instanceId,
       accumulatedMillis: elapsed,
+      countdownSeconds: current.countdownSeconds,
       goalId: current.goalId,
       materialId: current.materialId,
       conversationId: current.conversationId,
@@ -94,13 +154,51 @@ class StudyLogService {
   });
 
   /// 结束专注计时：累计至少 1 秒时写入 `study_log(mode='focus')` 并清空状态。
-  Future<WriteResult> finishFocus() => transactions.run((txn) async {
+  ///
+  /// [instanceId] 是调用方读取计时状态时带回来的实例编号。旧页面拿旧编号来
+  /// 结束时不会误结算已经开始的新一轮；不传时只按当前状态结算一次。
+  Future<WriteResult> finishFocus({String? instanceId}) =>
+      transactions.run((txn) async {
+        final now = runtime.policy.now.toUtc();
+        final current = await _readFocus(txn, now);
+        if (!current.isActive) {
+          return const WriteResult.skipped('当前没有进行中的专注计时');
+        }
+        if (instanceId != null && current.instanceId != instanceId) {
+          return const WriteResult.skipped('这次专注计时已经结束或换成了新的一轮，本次没有写入学习时长');
+        }
+        if (current.needsConfirmation) {
+          return const WriteResult.skipped('专注计时的起止时间异常，确认时长后再计入学习时长');
+        }
+        return _settle(txn, current, now, current.cappedElapsedMillisAt(now));
+      });
+
+  /// 确认待核对的专注记录：按用户选定或建议的时长结算，最长 120 分钟。
+  Future<WriteResult> confirmFocus({
+    required int seconds,
+    String? instanceId,
+  }) => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
-    final current = await focusState(transaction: txn);
-    if (!current.isActive) {
-      return const WriteResult.skipped('当前没有进行中的专注计时');
+    final current = await _readFocus(txn, now);
+    if (!current.isActive || !current.needsConfirmation) {
+      return const WriteResult.skipped('没有等待确认的专注记录');
     }
-    final totalSeconds = (current.elapsedMillisAt(now) / 1000).floor();
+    if (instanceId != null && current.instanceId != instanceId) {
+      return const WriteResult.skipped('这次专注记录已经换成了新的一轮，没有写入学习时长');
+    }
+    if (seconds < 1 || seconds > FocusTimerState.maxSeconds) {
+      return const WriteResult.skipped('确认的专注时长要在 1 秒到 120 分钟之间');
+    }
+    return _settle(txn, current, now, seconds * 1000);
+  });
+
+  Future<WriteResult> _settle(
+    WriteTransaction txn,
+    FocusTimerState current,
+    DateTime now,
+    int elapsedMillis,
+  ) async {
+    final totalSeconds = (elapsedMillis / 1000).floor();
     await _saveFocusState(const FocusTimerState(), transaction: txn);
     if (totalSeconds <= 0) {
       return const WriteResult.skipped('本次专注不足 1 秒，未计入学习时长');
@@ -131,7 +229,7 @@ class StudyLogService {
       transaction: txn,
     );
     return txn.result();
-  });
+  }
 
   /// 取消当前专注计时，不计入学习时长。
   Future<void> discardFocus() => transactions.run(
@@ -149,7 +247,7 @@ class StudyLogService {
     String? questionId,
   }) => transactions.run((txn) async {
     if (incrementSeconds <= 0) return activeLogId;
-    final focus = await focusState(transaction: txn);
+    final focus = await _readFocus(txn, beatAt.toUtc());
     if (focus.isRunning) return activeLogId;
     final utcBeat = beatAt.toUtc();
     if (activeLogId != null) {
