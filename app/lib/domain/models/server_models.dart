@@ -412,6 +412,13 @@ class ServerPdfParsePage {
   final String label;
   final String content;
   final String? imageHash;
+
+  Map<String, Object?> toJson() => {
+    'page_no': pageNo,
+    'label': label,
+    'content': content,
+    'image_hash': imageHash,
+  };
 }
 
 class ServerPdfParseResult {
@@ -441,6 +448,14 @@ class ServerPdfParseResult {
   final int pageCount;
   final List<ServerPdfParsePage> pages;
   final double costPoints;
+
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'outline_json': outlineJson,
+    'page_count': pageCount,
+    'pages': [for (final page in pages) page.toJson()],
+    'cost_points': costPoints,
+  };
 }
 
 /// 服务端的就绪状态与它接受的客户端协议与结构版本。

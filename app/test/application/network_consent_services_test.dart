@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/account_service.dart';
+import 'package:zhixin/application/material_service.dart';
+import 'package:zhixin/application/service_runtime.dart';
 import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/application/feedback_service.dart';
@@ -40,12 +42,43 @@ class _RecordingClient extends http.BaseClient {
   _RecordingClient(this._inner);
 
   final http.Client _inner;
+  List<String> pageHashes = [];
+  bool loseReceipt = false;
+  bool losePush = false;
   final List<String> paths = [];
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     paths.add('${request.method} ${request.url.path}');
-    return _inner.send(request);
+    if (request.url.path.endsWith('/pdf/parse')) {
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'cost_points': 3,
+              'page_count': pageHashes.length,
+              'pages': [
+                for (var i = 0; i < pageHashes.length; i++)
+                  {'page_no': i + 1, 'image_hash': pageHashes[i]},
+              ],
+            }),
+          ),
+        ),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    final response = await _inner.send(request);
+    if (loseReceipt && request.url.path == '/v2/sync/rebaseline') {
+      await response.stream.drain<void>();
+      throw http.ClientException('lost response');
+    }
+    if (losePush && request.url.path == '/v2/sync/push') {
+      losePush = false;
+      await response.stream.drain<void>();
+      throw http.ClientException('lost response');
+    }
+    return response;
   }
 
   @override
@@ -66,6 +99,113 @@ void main() {
   tearDown(() async {
     recording.close();
     if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  test('PDF 第二页失败后只补缺页并沿用原扣费回执', () async {
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'assets@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final id = user.session!.userId;
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    final assets = AssetStore(filesDir: dir.path);
+
+    final service = MaterialService(
+      materials: MaterialRepository(db, assets: assets),
+      transactions: WriteTransactions(db),
+      assets: assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => dir.path,
+      ),
+    );
+    final first = Uint8List.fromList([1]), second = Uint8List.fromList([2]);
+    final a = AssetStore.hashBytes(first), b = AssetStore.hashBytes(second);
+    recording.pageHashes = [a, b];
+    server.blobs[id] = {a: first, b: first};
+    final source = Uint8List.fromList([3]);
+    await expectLater(
+      service.importPdf(fileName: 'doc.pdf', bytes: source),
+      throwsA(isA<Exception>()),
+    );
+    server.blobs[id]![b] = second;
+    final imported = await service.importPdf(
+      fileName: 'doc.pdf',
+      bytes: source,
+    );
+    expect(imported.costPoints, 3);
+    expect(
+      recording.paths.where((p) => p.endsWith('/pdf/parse')),
+      hasLength(1),
+    );
+    expect(recording.paths.where((p) => p.endsWith(a)), hasLength(1));
+    expect(recording.paths.where((p) => p.endsWith(b)), hasLength(2));
+  });
+
+  test('重启之后复用已计费的解析回执，不再次调用解析接口', () async {
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'assets@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final id = user.session!.userId;
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    final assets = AssetStore(filesDir: dir.path);
+    MaterialService openService() => MaterialService(
+      materials: MaterialRepository(db, assets: assets),
+      transactions: WriteTransactions(db),
+      assets: assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => dir.path,
+      ),
+    );
+
+    final page = Uint8List.fromList([1]);
+    final hash = AssetStore.hashBytes(page);
+    recording.pageHashes = [hash];
+    server.blobs[id] = {
+      hash: Uint8List.fromList([2]),
+    };
+    final source = Uint8List.fromList([3]);
+    await expectLater(
+      openService().importPdf(fileName: 'doc.pdf', bytes: source),
+      throwsA(isA<Exception>()),
+    );
+
+    server.blobs[id]![hash] = page;
+    final imported = await openService().importPdf(
+      fileName: 'doc.pdf',
+      bytes: source,
+    );
+    expect(imported.pageCount, 1);
+    expect(
+      recording.paths.where((p) => p.endsWith('/pdf/parse')),
+      hasLength(1),
+    );
   });
 
   test('附件校验失败时保留游标和旧库，重试成功后才提交材料', () async {
