@@ -39,6 +39,13 @@ class StudySurface(private val activity: MainActivity) {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "take" -> result.success(pending.also { pending = null })
+                    "widget" -> {
+                        val due = call.argument<Number>("due")?.toInt() ?: 0
+                        activity.getSharedPreferences(StudyWidget.PREFS, android.content.Context.MODE_PRIVATE)
+                            .edit().putInt(StudyWidget.KEY_DUE, due).apply()
+                        StudyWidget.refresh(activity)
+                        result.success(null)
+                    }
                     "clear" -> {
                         clear()
                         result.success(null)
@@ -126,7 +133,7 @@ class StudySurface(private val activity: MainActivity) {
             (!fromNewIntent && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
         ) return
         val key = action.removePrefix(StudyWidget.PREFIX)
-        if (key !in setOf("resume", "new", "recent", "next", "camera") &&
+        if (key !in setOf("resume", "new", "recent", "next", "camera", "review", "focus") &&
             !key.matches(Regex("live-[0-9a-f]{32}"))
         ) return
         pending = key

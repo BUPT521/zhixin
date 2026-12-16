@@ -12,6 +12,7 @@ import '../ai/llm_client.dart';
 import '../app_scope.dart';
 import '../application/continue_service.dart';
 import 'capture_entry.dart';
+import 'focus_timer_sheet.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import 'workspace_widgets.dart';
@@ -41,6 +42,7 @@ class StudySurface {
       if (call.method == 'ready') unawaited(_take());
     });
     unawaited(_take());
+    unawaited(_publishWidget());
   }
 
   void dispose() {
@@ -53,9 +55,22 @@ class StudySurface {
 
   void _invalidate() {
     _sequence++;
+    unawaited(_publishWidget());
     if (_tracking != null) {
       _tracking = null;
       unawaited(_invoke<void>('clear'));
+    }
+  }
+
+  /// 把当前空间的到期总数交给桌面小组件；小组件只显示数量，不缓存题目。
+  Future<void> _publishWidget() async {
+    if (!_current) return;
+    try {
+      final due = await scope.chat.learning.dueQuestionCount();
+      if (!_current) return;
+      await _invoke<void>('widget', due);
+    } catch (_) {
+      // 小组件不可用时不影响应用内流程。
     }
   }
 
@@ -213,6 +228,26 @@ class StudySurface {
       final data = await service.loadHome();
       if (!context.mounted || !valid()) return unavailable(expired);
       switch (key) {
+        case 'review':
+          final due = await scope.chat.learning.dueQuestions();
+          if (!context.mounted || !valid()) return unavailable(expired);
+          if (due.isEmpty) return unavailable('当前没有到期题目');
+          home();
+          unawaited(openReviewRound(context, [for (final q in due) q.id]));
+        case 'focus':
+          final timer = scope.study.focus;
+          await timer.load();
+          if (!context.mounted || !valid()) return unavailable(expired);
+          home();
+          if (timer.isActive) {
+            await showFocusTimerSheet(context);
+            return;
+          }
+          final seconds = await scope.study.studyLogs.focusCountdownSeconds();
+          if (!context.mounted || !valid()) return;
+          await timer.start(countdownSeconds: seconds);
+          if (!context.mounted || !valid()) return;
+          await showFocusTimerSheet(context);
         case 'new':
           unawaited(openNewDiscussion(context, autoSend: false));
         case 'camera':

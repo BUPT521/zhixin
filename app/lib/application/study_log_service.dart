@@ -33,6 +33,17 @@ class StudyLogService {
 
   static const Duration activeBeatGapLimit = Duration(minutes: 5);
 
+  /// 上一次手动选择的专注时长；`0` 表示正计时。桌面小组件的“开始专注”
+  /// 用它复用上次设置，不影响正在进行或暂停中的一轮。
+  static const String focusCountdownMetaKey = 'focus_countdown_seconds';
+
+  /// 上一次专注设置的倒计时秒数；没有记录或选择正计时时返回 null。
+  Future<int?> focusCountdownSeconds() async {
+    final raw = await settings.metadata(focusCountdownMetaKey);
+    final seconds = int.tryParse(raw ?? '');
+    return seconds == null || seconds <= 0 ? null : seconds;
+  }
+
   Future<FocusTimerState> focusState({WriteTransaction? transaction}) async {
     final raw = await settings.metadata(
       FocusTimerState.metaKey,
@@ -117,6 +128,15 @@ class StudyLogService {
             (current.countdownMillis ??
                 FocusTimerState.maxDuration.inMilliseconds);
     final carrying = current.isPaused && !reachedLimit;
+    // 新一轮开始时记下这次的选择，桌面小组件随后沿用；暂停后继续不改写。
+    if (!carrying) {
+      await settings.setMetadata(
+        focusCountdownMetaKey,
+        '${countdownSeconds ?? 0}',
+        now,
+        transaction: txn,
+      );
+    }
     final next = FocusTimerState(
       status: FocusTimerStatus.running,
       instanceId: carrying ? current.instanceId : newUuidV7(),

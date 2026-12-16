@@ -130,4 +130,26 @@ void main() {
       {'c': 0},
     ]);
   });
+
+  test('记下上一次专注设置，恢复暂停的一轮时不覆盖', () async {
+    final clock = MutableTestClock();
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final service = buildService(rig, clock);
+
+    // 没有选择记录时按正计时处理。
+    expect(await service.focusCountdownSeconds(), isNull);
+
+    final first = await service.startFocus(countdownSeconds: 25 * 60);
+    expect(await service.focusCountdownSeconds(), 25 * 60);
+    clock.advance(const Duration(minutes: 5));
+    await service.pauseFocus();
+    await service.startFocus();
+    expect(await service.focusCountdownSeconds(), 25 * 60);
+    await service.finishFocus(instanceId: first.instanceId);
+
+    // 新一轮选正计时时写成 0，读回仍是 null。
+    await service.startFocus();
+    expect(await service.focusCountdownSeconds(), isNull);
+  });
 }
