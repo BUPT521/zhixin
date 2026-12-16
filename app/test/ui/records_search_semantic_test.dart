@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/embedding_client.dart';
@@ -100,7 +101,7 @@ void main() {
       );
 
   Future<void> openSearch(WidgetTester tester) async {
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     // 切栏是整幅滑入，动画在换栏之后的下一帧才开始；先起一帧再把时间推过
     // 时长，记录栏才回到原位置，可以点它的搜索入口。
     await tester.pump();

@@ -53,9 +53,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 不变，切栏那一帧因此不必把各栏一起重建。
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
   final ValueNotifier<RecordsRequest> _recordsRequest =
-      ValueNotifier<RecordsRequest>(
-        const RecordsRequest(RecordsTab.learning, 0),
-      );
+      ValueNotifier<RecordsRequest>(const RecordsRequest(RecordsTab.all, 0));
   final ValueNotifier<int> _planRequest = ValueNotifier<int>(0);
 
   /// 其余三栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
@@ -152,7 +150,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         onOpenLearningRedo: _openLearningRedo,
         onOpenDiscussion: _openDiscussion,
         onOpenPlan: _openPlan,
-        onOpenRecords: () => _openRecords(RecordsTab.learning),
+        onOpenRecords: () => _openRecords(RecordsTab.all),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),
         onFirstRead: _releasePreload,
       ),
@@ -396,7 +394,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   static const List<ZhixinBottomBarItem> _items = [
     ZhixinBottomBarItem(icon: FLucideIcons.house, label: tabNow),
-    ZhixinBottomBarItem(icon: FLucideIcons.history, label: tabRecords),
+    ZhixinBottomBarItem(icon: FLucideIcons.history, label: tabLearning),
     ZhixinBottomBarItem(icon: FLucideIcons.calendarClock, label: tabPlan),
     ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
   ];

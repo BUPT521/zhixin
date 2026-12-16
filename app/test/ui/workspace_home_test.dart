@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/application/context_request.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -12,7 +13,7 @@ import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
+import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_toast.dart';
 
 import 'workspace_support.dart';
@@ -31,11 +32,9 @@ void main() {
       );
       return id;
     });
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    await tester.tap(
-      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
-    );
+    await tester.tap(find.text(recordsTabMaterials).hitTestable());
     await settle(tester);
     await tester.tap(find.byIcon(FLucideIcons.ellipsis));
     await settle(tester);
@@ -90,9 +89,12 @@ void main() {
 
   testWidgets('贴一道题校验空内容，输入文字后可补充出处', (tester) async {
     await openApp(tester, size: const Size(363, 792));
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    await tester.tap(find.text('贴一道题'));
+    // 贴一道题在“题目与掌握度”页签的节标题上。
+    await tester.tap(find.text(recordsTabQuestions));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(SectionLink, '贴一道题'));
     await settle(tester);
 
     final dialog = find.byType(forui.FDialog);
@@ -252,7 +254,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await settle(tester);
 
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     final recordsContext = tester.element(find.byType(RecordsPage));
     showToast(recordsContext, '记录页底部提示');

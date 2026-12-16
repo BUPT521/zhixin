@@ -5,6 +5,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
@@ -27,7 +28,7 @@ void main() {
   /// 换到记录栏并等滑入结束。切栏是整幅滑入，动画在换栏之后的下一帧才开始，
   /// 先起一帧再把时间推过时长，记录栏才回到原位置、可以点它的入口。
   Future<void> openRecords(WidgetTester tester) async {
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
   }

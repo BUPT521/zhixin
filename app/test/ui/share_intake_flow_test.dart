@@ -7,6 +7,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/platform/share_intake_channel.dart';
@@ -15,11 +16,9 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/now_page.dart';
-import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/theme.dart';
 import 'package:zhixin/ui/theme_preference_controller.dart';
 import 'package:zhixin/ui/zhixin_dialog.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import '../support/app_settle.dart';
 import '../support/docx_fixture.dart';
@@ -244,11 +243,9 @@ void main() {
       );
     });
 
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    await tester.tap(
-      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
-    );
+    await tester.tap(find.text(recordsTabMaterials).hitTestable());
     await settle(tester);
     await waitFor(tester, find.text('概率论讲义'));
     await tester.tap(find.text('概率论讲义'));

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/companion_badge.dart';
@@ -62,14 +63,14 @@ void main() {
     await tester.runAsync(
       () => scope!.settings.personas.setActive('brief-coach'),
     );
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await tester.tap(find.text('现在').last);
     await settle(tester);
     expect(find.text('简短直接'), findsOneWidget);
 
     await tester.runAsync(() => scope!.settings.personas.setActive(null));
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await tester.tap(find.text('现在').last);
     await settle(tester);

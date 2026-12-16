@@ -1,11 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -57,11 +56,9 @@ void main() {
 
   /// 进入记录页的材料页签；材料列表在第一次切到这一栏时建出来。
   Future<void> openMaterialsTab(WidgetTester tester) async {
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    await tester.tap(
-      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
-    );
+    await tester.tap(find.text(recordsTabMaterials).hitTestable());
     await settle(tester);
   }
 

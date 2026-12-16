@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/materials_list.dart';
@@ -13,7 +14,6 @@ import 'package:zhixin/ui/workspace_widgets.dart';
 import 'package:zhixin/ui/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/zhixin_composer.dart';
 import 'package:zhixin/ui/zhixin_header.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
 
 import 'workspace_support.dart';
 
@@ -22,7 +22,7 @@ void main() {
 
   testWidgets('记录与安排的搜索与筛选入口在标题栏，创建动作在节标题右侧', (tester) async {
     await openApp(tester);
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
 
     final recordsSearch = find.byKey(const ValueKey('records-search-entry'));
@@ -34,6 +34,9 @@ void main() {
     // 页签上方不再摆搜索框，搜索与筛选都收进标题栏的动作胶囊。
     expect(find.byType(forui.FTextField), findsNothing);
     expect(find.byKey(const ValueKey('records-filter-entry')), findsOneWidget);
+    // 贴一道题是“题目与掌握度”页签的创建动作。
+    await tester.tap(find.text(recordsTabQuestions));
+    await settle(tester);
     expect(find.widgetWithText(SectionLink, '贴一道题'), findsOneWidget);
 
     await tester.tap(find.text('安排').last);
@@ -59,11 +62,9 @@ void main() {
 
   testWidgets('材料从节标题导入，菜单里选粘贴原文打开导入框', (tester) async {
     await openApp(tester);
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    await tester.tap(
-      find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料').hitTestable(),
-    );
+    await tester.tap(find.text(recordsTabMaterials).hitTestable());
     await settle(tester);
 
     await tester.tap(find.widgetWithText(SectionLink, '导入材料'));
@@ -118,10 +119,10 @@ void main() {
           kind: MaterialSourceKind.text,
         ),
       );
-      await tester.tap(find.text('记录').last);
+      await tester.tap(find.text(tabLearning).last);
       await settle(tester);
 
-      final tab = find.widgetWithText(ZhixinSegmented<RecordsTab>, '材料');
+      final tab = find.text(recordsTabMaterials);
       final materials = find.byType(MaterialList);
       final skeleton = find.descendant(
         of: materials,
@@ -164,7 +165,7 @@ void main() {
       }
 
       final materialsState = tester.state<MaterialListState>(materials);
-      await tester.tap(find.text('学习记录'));
+      await tester.tap(find.text(recordsTabAll));
       await tester.pumpAndSettle();
       await tester.tap(tab.hitTestable());
       await tester.pumpAndSettle();
@@ -239,7 +240,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('安排').last);
@@ -361,7 +362,10 @@ void main() {
     await tester.runAsync(
       () => scope!.chat.learning.capture(stem: '求极限 lim sin3x/2x，x 趋于 0'),
     );
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    // 独立题目在“题目与掌握度”页签里。
+    await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
     final record = find.widgetWithText(GroupRow, '求极限 lim sin3x/2x，x 趋于 0');
     expect(record, findsOneWidget);
@@ -403,7 +407,7 @@ void main() {
       find.byType(ScrollToTopScope),
     );
 
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
 
     expect(

@@ -40,7 +40,7 @@ import 'zhixin_toast.dart';
 
 import '../domain/rules/text.dart';
 
-enum RecordsTab { learning, materials }
+enum RecordsTab { all, questions, materials }
 
 /// 从别的栏目跳到记录时的意图：切到哪个页签，以及这是第几次请求。
 ///
@@ -95,20 +95,21 @@ class _RecordsPageState extends State<RecordsPage>
       GlobalKey<MaterialListState>();
   ValueListenable<int>? _dataVersion;
 
-  /// 两个页签各用一条滚动控制器：页面里同时挂着两栏的列表，状态栏点击回顶
-  /// 只应作用于当前页签，不能把另一栏也一起滚回开头。
-  final ScrollController _learningScroll = ScrollController();
+  /// 三个页签各用一条滚动控制器：页面里同时挂着几栏的列表，状态栏点击回顶
+  /// 只应作用于当前页签，不能把其他栏也一起滚回开头。
+  final ScrollController _allScroll = ScrollController();
+  final ScrollController _questionsScroll = ScrollController();
   final ScrollController _materialsScroll = ScrollController();
 
   /// 一次读这么多条记录与对应的题目；再多由列表底部的入口继续读。
   static const _pageSize = 30;
 
-  /// 目标归属与作答状态；筛选面板与列表读的是同一份条件。
+  /// 目标归属、掌握度与知识点；筛选面板与列表读的是同一份条件。
   RecordsFilter _filter = RecordsFilter.none;
-  RecordsTab _tab = RecordsTab.learning;
+  RecordsTab _tab = RecordsTab.all;
 
   /// 进过的页签常驻：切回来不再重建，也不重新读取，滚动位置一并保住。
-  final Set<RecordsTab> _visited = {RecordsTab.learning};
+  final Set<RecordsTab> _visited = {RecordsTab.all};
 
   /// 已经处理到第几次跳转请求；用来忽略重复通知。
   int _seenRequest = 0;
@@ -187,7 +188,8 @@ class _RecordsPageState extends State<RecordsPage>
     widget.request.removeListener(_onRequestChanged);
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     _dataVersion?.removeListener(_onDataVersionChanged);
-    _learningScroll.dispose();
+    _allScroll.dispose();
+    _questionsScroll.dispose();
     _materialsScroll.dispose();
     super.dispose();
   }
@@ -342,23 +344,43 @@ class _RecordsPageState extends State<RecordsPage>
 
   String _goalLabel(String? goalId) => goalNameOf(_goals, goalId);
 
+  /// 下次复习日期按学习日口径写成“今天、明天或具体日期”。
+  String _reviewDay(DateTime next) {
+    final policy = AppScope.of(context).timePolicy;
+    final days = policy
+        .attributionDate(next)
+        .difference(policy.attributionDate(policy.now))
+        .inDays;
+    if (days <= 0) return '今天';
+    if (days == 1) return '明天';
+    return dayLabel(next);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final learning = _tab == RecordsTab.learning;
+    final index = switch (_tab) {
+      RecordsTab.all => 0,
+      RecordsTab.questions => 1,
+      RecordsTab.materials => 2,
+    };
     return TabScaffold(
       // 只把当前页签的控制器交给外层：状态栏点击回顶因此只滚当前页签的列表。
-      primaryScrollController: learning ? _learningScroll : _materialsScroll,
+      primaryScrollController: switch (_tab) {
+        RecordsTab.all => _allScroll,
+        RecordsTab.questions => _questionsScroll,
+        RecordsTab.materials => _materialsScroll,
+      },
       header: ZhixinHeader(
         nested: false,
-        // 标题固定为“记录”：两个页签共用同一条标题栏，材料的导入入口放在材料
+        // 标题固定为“学习”：三个页签共用同一条标题栏，材料的导入入口放在材料
         // 列表的节标题上，不再随页签换标题。搜索与筛选都收进右侧的动作胶囊。
-        title: const Text(tabRecords),
+        title: const Text(tabLearning),
         actions: [
           ZhixinHeaderAction(
             key: const ValueKey('records-search-entry'),
             icon: FLucideIcons.search,
-            tooltip: '搜索记录',
+            tooltip: '搜索学习记录',
             onPressed: _openSearch,
           ),
           ZhixinHeaderAction(
@@ -375,9 +397,14 @@ class _RecordsPageState extends State<RecordsPage>
           builder: (tabContext) => ZhixinSegmented<RecordsTab>(
             segments: const [
               ZhixinSegment(
-                value: RecordsTab.learning,
-                label: recordsTabLearning,
+                value: RecordsTab.all,
+                label: recordsTabAll,
                 icon: FLucideIcons.history,
+              ),
+              ZhixinSegment(
+                value: RecordsTab.questions,
+                label: recordsTabQuestions,
+                icon: FLucideIcons.notebookPen,
               ),
               ZhixinSegment(
                 value: RecordsTab.materials,
@@ -387,9 +414,11 @@ class _RecordsPageState extends State<RecordsPage>
             ],
             selected: _tab,
             onChanged: (tab) {
-              final target = tab == RecordsTab.learning
-                  ? _learningScroll
-                  : _materialsScroll;
+              final target = switch (tab) {
+                RecordsTab.all => _allScroll,
+                RecordsTab.questions => _questionsScroll,
+                RecordsTab.materials => _materialsScroll,
+              };
               final offset = target.hasClients ? target.offset : 0.0;
               ZhixinHeaderScrollScope.sync(tabContext, offset);
               setState(() {
@@ -399,13 +428,15 @@ class _RecordsPageState extends State<RecordsPage>
             },
           ),
         ),
-        // 两个页签常驻，切换只换显示：材料列表的滚动位置与已经读到的
-        // 数据都留住，切回来不再整棵重建、不再重读。首次进入某页签时
-        // 才把它建出来。换页签时新页签从切换方向滑入。
+        // 三个页签常驻，切换只换显示：各栏的滚动位置与已经读到的数据都留住，
+        // 切回来不再整棵重建、不再重读。首次进入某页签时才把它建出来。
         child: TabSlideStack(
-          index: learning ? 0 : 1,
+          index: index,
           children: [
-            _learningRecords(theme),
+            _allRecords(theme),
+            _visited.contains(RecordsTab.questions)
+                ? _questionsTab(theme)
+                : const SizedBox.shrink(),
             if (_visited.contains(RecordsTab.materials))
               MaterialList(key: _materialsKey, controller: _materialsScroll)
             else
@@ -433,6 +464,12 @@ class _RecordsPageState extends State<RecordsPage>
   void _applyFilter(RecordsFilter next) {
     if (next == _filter) return;
     _filter = next;
+    // 掌握度与知识点只筛题库；选了这两项就切到“题目与掌握度”，不再让
+    // 全部记录页显示一份被过滤掉的会话流。
+    if (next.mastery != null || next.tagId != null) {
+      _tab = RecordsTab.questions;
+      _visited.add(RecordsTab.questions);
+    }
     _reload();
   }
 
@@ -456,41 +493,56 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 学习记录页签：节标题右侧是录入入口，下面是按日期分组的记录。
-  Widget _learningRecords(ZhixinTheme theme) {
+  /// 筛选条件行：筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。
+  ///
+  /// 位置与查找页、安排页一致：都在内容区最上面，标题与列表排在它下面；条件行
+  /// 随筛选出现与消失，按高度展开，下面的标题不整块下移。
+  Widget _filterLine(ZhixinTheme theme) => ExpandReveal(
+    visible: _filtered,
+    animateOnInit: true,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        theme.space.page,
+        0,
+        theme.space.page,
+        theme.space.xs,
+      ),
+      child: FilterConditionLine(
+        text: '当前筛选：$_filterSummary',
+        onClear: () => _applyFilter(RecordsFilter.none),
+      ),
+    ),
+  );
+
+  /// 首读失败时的说明条：可重试，已经读出的内容不动。
+  Widget _noticeLine(ZhixinTheme theme) {
+    final notice = _notice;
+    if (notice == null) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(left: theme.space.page, right: theme.space.page),
+      child: InlineNotice(message: notice, onRetry: _reload),
+    );
+  }
+
+  /// 首读占位：与记录卡片同高的静态骨架，读完原位替换并淡入。
+  Widget _skeleton(ZhixinTheme theme) => SingleChildScrollView(
+    child: ListSkeleton(
+      rows: 3,
+      padding: theme.space.pageInsets(
+        top: theme.space.xs,
+        bottom: theme.space.xl + MediaQuery.paddingOf(context).bottom,
+      ),
+    ),
+  );
+
+  /// 全部记录页签：只列学习主题流，题目在“题目与掌握度”里单独成页。
+  Widget _allRecords(ZhixinTheme theme) {
     return Column(
       children: [
-        // 筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。位置与
-        // 查找页、安排页一致：都在内容区最上面，标题与列表排在它下面。条件行
-        // 随筛选出现与消失，按高度展开，下面的标题不整块下移。
-        ExpandReveal(
-          visible: _filtered,
-          animateOnInit: true,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              theme.space.page,
-              0,
-              theme.space.page,
-              theme.space.xs,
-            ),
-            child: FilterConditionLine(
-              text: '当前筛选：$_filterSummary',
-              onClear: () => _applyFilter(RecordsFilter.none),
-            ),
-          ),
-        ),
+        _filterLine(theme),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-          child: SectionHeading(
-            first: true,
-            title: recordsTabLearning,
-            action: SectionLink(
-              label: '贴一道题',
-              icon: FLucideIcons.imagePlus,
-              onPressed: () =>
-                  captureQuestion(context, onOpenLearning: _openLearning),
-            ),
-          ),
+          child: const SectionHeading(first: true, title: recordsTabAll),
         ),
         Expanded(
           child: LiveView<RecordsView>(
@@ -502,34 +554,14 @@ class _RecordsPageState extends State<RecordsPage>
               // 提示条与列表都不依赖筛选条的位置，首读时只换下面的内容。
               return Column(
                 children: [
-                  if (_notice != null)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        left: theme.space.page,
-                        right: theme.space.page,
-                      ),
-                      child: InlineNotice(message: _notice!, onRetry: _reload),
-                    ),
+                  _noticeLine(theme),
                   Expanded(
                     child: FadeIn(
                       trigger: (loading, _filter),
                       playOnInit: false,
                       child: loading
-                          // 首读用与记录卡片同高的静态骨架，读完原位替换并淡入。
-                          ? SingleChildScrollView(
-                              child: ListSkeleton(
-                                rows: 3,
-                                padding: theme.space.pageInsets(
-                                  top: theme.space.xs,
-                                  bottom:
-                                      theme.space.xl +
-                                      MediaQuery.paddingOf(context).bottom,
-                                ),
-                              ),
-                            )
-                          : (_filter.mastery != null || _filter.tagId != null
-                                ? _questions.isEmpty
-                                : records.isEmpty && _questions.isEmpty)
+                          ? _skeleton(theme)
+                          : records.isEmpty
                           ? SingleChildScrollView(
                               padding: theme.space.pageInsets(
                                 top: theme.space.xs,
@@ -547,7 +579,7 @@ class _RecordsPageState extends State<RecordsPage>
                                   : EmptyCard(
                                       icon: FLucideIcons.messageCircle,
                                       title: emptyRecords,
-                                      description: '讨论和题目的作答都会保存在这里。',
+                                      description: '讨论都会保存在这里，题目在“题目与掌握度”里。',
                                       action: forui.FButton(
                                         variant: forui.FButtonVariant.secondary,
                                         mainAxisSize: MainAxisSize.min,
@@ -568,57 +600,109 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
+  /// 题目与掌握度页签：题干摘要、最近作答结论与下次复习日期。
+  Widget _questionsTab(ZhixinTheme theme) {
+    return Column(
+      children: [
+        _filterLine(theme),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+          child: SectionHeading(
+            first: true,
+            title: recordsTabQuestions,
+            action: SectionLink(
+              label: '贴一道题',
+              icon: FLucideIcons.imagePlus,
+              onPressed: () =>
+                  captureQuestion(context, onOpenLearning: _openLearning),
+            ),
+          ),
+        ),
+        Expanded(
+          child: LiveView<RecordsView>(
+            stream: _stream,
+            onData: _onRecords,
+            onError: _onRecordsError,
+            builder: (context, view, loading) {
+              final questions = _questions;
+              return Column(
+                children: [
+                  _noticeLine(theme),
+                  Expanded(
+                    child: FadeIn(
+                      trigger: (loading, _filter),
+                      playOnInit: false,
+                      child: loading
+                          ? _skeleton(theme)
+                          : questions.isEmpty
+                          ? SingleChildScrollView(
+                              padding: theme.space.pageInsets(
+                                top: theme.space.xs,
+                                bottom:
+                                    theme.space.xl +
+                                    MediaQuery.paddingOf(context).bottom,
+                              ),
+                              child: _filtered
+                                  ? EmptyCard.filtered(
+                                      title: '没有符合筛选的题目',
+                                      description: '可以调整掌握度、知识点或目标归属。',
+                                      onClear: () =>
+                                          _applyFilter(RecordsFilter.none),
+                                    )
+                                  : EmptyCard(
+                                      icon: FLucideIcons.notebookPen,
+                                      title: '还没有题目',
+                                      description: '提问、拍题与贴一道题都会把题目和掌握度记在这里。',
+                                      action: forui.FButton(
+                                        variant: forui.FButtonVariant.secondary,
+                                        mainAxisSize: MainAxisSize.min,
+                                        onPress: () => captureQuestion(
+                                          context,
+                                          onOpenLearning: _openLearning,
+                                        ),
+                                        child: const Text('贴一道题'),
+                                      ),
+                                    ),
+                            )
+                          : _questionOnlyList(theme, questions),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _recordList(ZhixinTheme theme, Iterable<ConversationRecord> records) {
-    final questionsOnly = _filter.mastery != null || _filter.tagId != null;
-    if (questionsOnly) {
-      return _questionOnlyList(theme, _questions);
-    }
     final questionByConversation = <String, Question>{};
-    final standaloneQuestions = <Question>[];
     for (final question in _questions) {
       final conversationId = question.conversationId;
-      if (conversationId == null) {
-        standaloneQuestions.add(question);
-      } else {
-        questionByConversation.putIfAbsent(conversationId, () => question);
-      }
+      if (conversationId == null) continue;
+      questionByConversation.putIfAbsent(conversationId, () => question);
     }
-    final items =
-        <({DateTime date, ConversationRecord? record, Question? question})>[
-          for (final record in records)
-            (
-              date:
-                  record.lastMessageAt ??
-                  record.updatedAt ??
-                  record.createdAt ??
-                  DateTime(1970),
-              record: record,
-              question: null,
-            ),
-          for (final question in standaloneQuestions)
-            (
-              date:
-                  question.lastAttemptedAt ??
-                  question.updatedAt ??
-                  question.createdAt ??
-                  DateTime(1970),
-              record: null,
-              question: question,
-            ),
-        ]..sort((a, b) => b.date.compareTo(a.date));
+    final items = <({DateTime date, ConversationRecord record})>[
+      for (final record in records)
+        (
+          date:
+              record.lastMessageAt ??
+              record.updatedAt ??
+              record.createdAt ??
+              DateTime(1970),
+          record: record,
+        ),
+    ]..sort((a, b) => b.date.compareTo(a.date));
 
-    final groups =
-        <String, List<({ConversationRecord? record, Question? question})>>{};
+    final groups = <String, List<ConversationRecord>>{};
     final policy = AppScope.of(context).timePolicy;
     final today = policy.attributionDate(policy.now);
     for (final entry in items) {
       final key = entry.date.year <= 1970
           ? '更早'
           : relativeDayHeading(policy.attributionDate(entry.date), now: today);
-      groups.putIfAbsent(key, () => []).add((
-        record: entry.record,
-        question: entry.question,
-      ));
+      groups.putIfAbsent(key, () => []).add(entry.record);
     }
 
     const sliceThreshold = 6;
@@ -627,28 +711,19 @@ class _RecordsPageState extends State<RecordsPage>
         <
           ({
             String? heading,
-            List<({ConversationRecord? record, Question? question})>? group,
+            List<ConversationRecord>? group,
             ConversationRecord? record,
-            Question? question,
             int index,
             int count,
           })
         >[
           for (final entry in groups.entries) ...[
-            (
-              heading: entry.key,
-              group: null,
-              record: null,
-              question: null,
-              index: 0,
-              count: 0,
-            ),
+            (heading: entry.key, group: null, record: null, index: 0, count: 0),
             if (entry.value.length <= sliceThreshold)
               (
                 heading: null,
                 group: entry.value,
                 record: null,
-                question: null,
                 index: 0,
                 count: entry.value.length,
               )
@@ -657,23 +732,20 @@ class _RecordsPageState extends State<RecordsPage>
                 (
                   heading: null,
                   group: null,
-                  record: entry.value[i].record,
-                  question: entry.value[i].question,
+                  record: entry.value[i],
                   index: i,
                   count: entry.value.length,
                 ),
           ],
         ];
-    Widget buildEntry(ConversationRecord? record, Question? question) =>
-        record != null
-        ? _recordTile(theme, record, questionByConversation[record.id])
-        : _standaloneQuestionTile(theme, question!);
+    Widget buildEntry(ConversationRecord record) =>
+        _recordTile(theme, record, questionByConversation[record.id]);
 
     return AutoLoadMore(
       enabled: _paged.hasMore && !_paged.loadingMore,
       onLoadMore: _loadMore,
       child: ListView.builder(
-        controller: _learningScroll,
+        controller: _allScroll,
         padding: EdgeInsets.fromLTRB(
           theme.space.page,
           theme.space.xs,
@@ -708,17 +780,14 @@ class _RecordsPageState extends State<RecordsPage>
           if (item.group != null) {
             return GroupCard(
               dividerIndent: dividerIndent,
-              children: [
-                for (final entry in item.group!)
-                  buildEntry(entry.record, entry.question),
-              ],
+              children: [for (final entry in item.group!) buildEntry(entry)],
             );
           }
           return GroupCardSlice(
             index: item.index,
             count: item.count,
             dividerIndent: dividerIndent,
-            child: buildEntry(item.record, item.question),
+            child: buildEntry(item.record!),
           );
         },
       ),
@@ -739,7 +808,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
     final entries = groups.entries.toList(growable: false);
     return ListView.builder(
-      controller: _learningScroll,
+      controller: _questionsScroll,
       padding: EdgeInsets.fromLTRB(
         theme.space.page,
         theme.space.xs,
@@ -790,6 +859,7 @@ class _RecordsPageState extends State<RecordsPage>
     final footer = [
       _goalLabel(question.goalId),
       if (submittedAt != null) '作答于 ${shortTime(submittedAt)}',
+      if (question.nextReviewAt case final next?) '下次复习 ${_reviewDay(next)}',
     ].join('，');
     return ZhixinInteractiveRow(
       rowKey: ValueKey('question-row-${question.id}'),

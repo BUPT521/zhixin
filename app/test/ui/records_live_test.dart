@@ -85,7 +85,7 @@ void main() {
 
   /// 进入记录页；底栏“记录”与页头标题同名，取最后一个命中（底栏）。
   Future<void> openRecords(WidgetTester tester) async {
-    await tester.tap(find.text(tabRecords).last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     expect(find.text(emptyRecords), findsOneWidget);
   }
@@ -110,10 +110,13 @@ void main() {
     await pumpUntil(tester, find.text('条件概率为什么这么算'));
     expect(find.text(emptyRecords), findsNothing);
 
-    // 一道题：带入题目同样形成一条学习记录，标题是题干。
+    // 一道题：独立题目不进全部记录，写在“题目与掌握度”里。
     await seed(tester, () => scope!.chat.learning.capture(stem: '求条件概率'));
-    await pumpUntil(tester, find.text('求条件概率'));
     expect(find.text('条件概率为什么这么算'), findsOneWidget);
+    expect(find.text('求条件概率'), findsNothing);
+    await tester.tap(find.text(recordsTabQuestions));
+    await settle(tester);
+    await pumpUntil(tester, find.text('求条件概率'));
     expect(tester.takeException(), isNull);
   });
 
@@ -136,7 +139,7 @@ void main() {
       }
     });
 
-    await tester.tap(find.text(tabRecords).last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await pumpUntil(tester, find.text('记录 32'));
     final list = find.byType(ListView);
@@ -185,7 +188,7 @@ void main() {
     await settle(tester);
     await tester.runAsync(() => scope!.settings.edit.saveCutoffHour(0));
     await settle(tester);
-    await tester.tap(find.text(tabRecords).last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     expect(find.textContaining('今天 · 11月20日'), findsOneWidget);
     expect(find.textContaining('11月19日'), findsNothing);

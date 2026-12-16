@@ -3,6 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
@@ -424,7 +425,10 @@ void main() {
     final questionId = await tester.runAsync(
       () => scope!.chat.learning.capture(stem: '写出条件概率公式'),
     );
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    // 独立题目在“题目与掌握度”页签里。
+    await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
     await tester.tap(find.text('写出条件概率公式'));
     await settle(tester);
@@ -549,7 +553,9 @@ void main() {
         feedback: '步骤完整，结论正确',
       );
     });
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
     await preview(tester, 'records');
 
@@ -614,7 +620,9 @@ void main() {
         isCorrect: true,
       );
     });
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
     await tester.tap(find.text('记录复查题目').first);
     await settle(tester);
@@ -660,7 +668,7 @@ void main() {
         content: '这条记录会被清空',
       );
     });
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     expect(find.text('要清空的记录'), findsOneWidget);
 

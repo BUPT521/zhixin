@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
@@ -55,7 +56,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(ZhixinBottomBar),
-        matching: find.text('记录'),
+        matching: find.text(tabLearning),
       ),
     );
     await settle(tester);
@@ -464,7 +465,7 @@ void main() {
         content: '先写出 P(A|B)=P(AB)/P(B)',
       );
     });
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await tester.tap(find.text('现在').last);
     await settle(tester);
@@ -484,7 +485,7 @@ void main() {
     });
     final id = conversationId!;
 
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await tester.tap(find.text('第 8 题求条件概率').first);
     await settle(tester);

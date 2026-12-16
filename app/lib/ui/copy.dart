@@ -11,15 +11,17 @@ const buddyName = '搭子';
 
 /// 底栏四个入口；页面标题引用同一组常量，不另写一份。
 const tabNow = '现在';
-const tabRecords = '记录';
+const tabLearning = '学习';
 const tabPlan = '安排';
 const tabMine = '我的';
 
-/// 记录页的两个页签。
+/// 学习页的三个页签（02 第 2.1 节）。
 ///
-/// 02 文档用“记录”称呼整页，页内第一个页签写“学习记录”，与“材料”并列。
-const recordsTabLearning = '学习记录';
-const recordsTabMaterials = '材料';
+/// “全部记录”列学习主题流，“题目与掌握度”列题库与掌握度筛选，“材料库”列
+/// 已解析与手动录入的材料；三个页签共用页头的搜索与筛选。
+const recordsTabAll = '全部记录';
+const recordsTabQuestions = '题目与掌握度';
+const recordsTabMaterials = '材料库';
 
 /// 安排页的两个页签。
 const planTabItems = '事项';

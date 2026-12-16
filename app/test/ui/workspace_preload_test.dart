@@ -36,15 +36,15 @@ void main() {
   testWidgets('首页读完之后其余三栏已在后台预读，第一次切过去没有骨架', (tester) async {
     await openApp(tester);
     await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '预读之后直接看到的题目'),
+      () => scope!.chat.discussion.createConversation(title: '预读之后直接看到的主题'),
     );
     await settle(tester);
 
     // 切栏的第一帧就是内容：记录、安排与“我的”都不再在滑入时摆一段骨架。
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
-    expect(find.widgetWithText(GroupRow, '预读之后直接看到的题目'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '预读之后直接看到的主题'), findsOneWidget);
     await settle(tester);
 
     for (final tab in ['安排', '我的']) {
@@ -62,7 +62,7 @@ void main() {
     // 学习记录与材料两个页签在预读放行时一起建起来，材料列表已在后台订阅。
     expect(find.byType(MaterialList, skipOffstage: false), findsOneWidget);
 
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await tester.tap(find.text(recordsTabMaterials));
     await tester.pump();
@@ -150,7 +150,10 @@ void main() {
     await tester.runAsync(
       () => scope!.chat.learning.capture(stem: '切栏之后还要看到的题目'),
     );
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    // 独立题目在“题目与掌握度”页签里；先切过去再筛掌握度。
+    await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
     final record = find.widgetWithText(GroupRow, '切栏之后还要看到的题目');
     expect(record, findsOneWidget);
@@ -166,7 +169,7 @@ void main() {
 
     await tester.tap(find.text('现在').last);
     await settle(tester);
-    await tester.tap(find.text('记录').last);
+    await tester.tap(find.text(tabLearning).last);
     await tester.pump();
 
     // 切回来第一帧还是原来的记录与筛选：没有重新回到骨架，也没有丢检索条件。
@@ -349,7 +352,9 @@ void main() {
         closeTo(greeting.right - const ZhixinSpace().lg, 0.5),
       );
 
-      await tester.tap(find.text('记录').last);
+      await tester.tap(find.text(tabLearning).last);
+      await settle(tester);
+      await tester.tap(find.text(recordsTabQuestions));
       await settle(tester);
       await tester.tap(find.widgetWithText(GroupRow, '外观复核的题目'));
       await settle(tester);
