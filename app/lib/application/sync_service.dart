@@ -19,6 +19,12 @@ String syncScopeFor(String userId, String origin) =>
 
 typedef RebaselineConfirmation = ({int epoch, ServerSyncState state});
 
+/// 自动同步所用的延时定时器工厂；默认使用 [Timer]，用例注入可手动触发的实现。
+typedef SyncTimerFactory = Timer Function(
+  Duration delay,
+  void Function() callback,
+);
+
 class SyncSchemaMismatch implements Exception {
   const SyncSchemaMismatch({required this.server, required this.client});
 
@@ -218,7 +224,9 @@ class SyncService {
     this.receiveCloud,
     this.pullOnly = false,
     bool Function()? networkAllowed,
+    SyncTimerFactory? timerFactory,
   }) : _allowNetwork = networkAllowed,
+       _timerFactory = timerFactory ?? Timer.new,
        repo = SyncRepository(database, clock: clock);
   final AccountService account;
   final RawDatabase database;
@@ -227,6 +235,7 @@ class SyncService {
   final Clock clock;
   final void Function(Object, StackTrace, {required String kind}) recordFailure;
   final bool Function()? _allowNetwork;
+  final SyncTimerFactory _timerFactory;
   final Future<SyncResult?> Function(
     RebaselineConfirmation confirmation,
     Future<bool> Function(List<int>) saveBackup,
@@ -332,7 +341,11 @@ class SyncService {
           if (_running != null) continue;
           if (info.signedIn &&
               !info.restoreNeedsConfirmation &&
-              !info.baselineNeedsConfirmation) {
+              !info.baselineNeedsConfirmation &&
+              (info.pendingCommits > 0 || _last == null)) {
+            // 同步自己写下的游标与回执也会经过提交回调；本机没有新的待推
+            // 变更、上一轮又已完成时再拉一遍只会产生空同步，所以只要启动
+            // 或换由来之后的第一轮仍按计划拉取远端。
             await syncNow();
           }
           return;
@@ -340,14 +353,14 @@ class SyncService {
       } catch (e, st) {
         if (e is SyncNetworkDisabled || !valid()) return;
         if (isTransientFailure(e) && retries < 3) {
-          _timer = Timer(Duration(seconds: 5 << retries++), attempt);
+          _timer = _timerFactory(Duration(seconds: 5 << retries++), attempt);
           return;
         }
         recordFailure(e, st, kind: 'auto_sync');
       }
     }
 
-    _timer = Timer(delay, attempt);
+    _timer = _timerFactory(delay, attempt);
   }
 
   Future<void> releaseSyncCursor() async {
