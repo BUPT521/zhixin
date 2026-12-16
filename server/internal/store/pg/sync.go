@@ -269,7 +269,7 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 	}, nil
 }
 
-func (s *Store) Rebaseline(ctx context.Context, userID string, rows []syncsvc.RowInput, deviceID string) (syncsvc.RebaselineResult, error) {
+func (s *Store) Rebaseline(ctx context.Context, userID string, expected syncsvc.State, rows []syncsvc.RowInput, deviceID string) (syncsvc.RebaselineResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return syncsvc.RebaselineResult{}, err
@@ -280,8 +280,12 @@ func (s *Store) Rebaseline(ctx context.Context, userID string, rows []syncsvc.Ro
 	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
-	if _, err := q.LockSyncAccount(ctx, userID); err != nil {
+	locked, err := q.LockSyncAccount(ctx, userID)
+	if err != nil {
 		return syncsvc.RebaselineResult{}, err
+	}
+	if int64(locked.Generation) != expected.Generation || locked.Head != expected.Head {
+		return syncsvc.RebaselineResult{}, syncsvc.ErrBaselineChanged
 	}
 	payloads := make([][]byte, 0, len(rows))
 	var metaEst int64

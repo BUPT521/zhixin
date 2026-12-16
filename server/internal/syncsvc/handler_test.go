@@ -140,8 +140,22 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 	}
 
 	// 重基线递增 generation 并更新 head
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"rows":[],"expected_generation":1}`, 400},
+		{`{"rows":[],"expected_generation":1,"expected_head":0}`, 409},
+		{`{"expected_generation":1,"expected_head":1}`, 400},
+	} {
+		resp := c.Do(http.MethodPost, "/v2/sync/rebaseline", tok, strings.NewReader(tc.body), map[string]string{"Content-Type": "application/json"})
+		if problem := testutil.ReadProblem(t, resp); problem.Status != tc.status {
+			t.Fatalf("%s: %+v", tc.body, problem)
+		}
+	}
 	var rbOut api.SyncRebaselineResult
 	if code := c.JSON(http.MethodPost, "/v2/sync/rebaseline", tok, map[string]any{
+		"expected_generation": 1, "expected_head": pushOut.Head,
 		"rows": []map[string]any{{
 			"table_name": "learning_goal",
 			"row_id":     "g9",

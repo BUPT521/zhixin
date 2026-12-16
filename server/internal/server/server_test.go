@@ -977,7 +977,7 @@ func (failingSyncStore) PullPage(context.Context, string, int64, int64, int, int
 	return syncsvc.PullPage{}, errors.New("database is down")
 }
 
-func (failingSyncStore) Rebaseline(context.Context, string, []syncsvc.RowInput, string) (syncsvc.RebaselineResult, error) {
+func (failingSyncStore) Rebaseline(context.Context, string, syncsvc.State, []syncsvc.RowInput, string) (syncsvc.RebaselineResult, error) {
 	return syncsvc.RebaselineResult{}, errors.New("database is down")
 }
 

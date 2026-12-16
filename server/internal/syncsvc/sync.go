@@ -44,6 +44,7 @@ const (
 
 var (
 	ErrInvalid            = errors.New("sync: invalid request")
+	ErrBaselineChanged    = errors.New("sync: baseline changed")
 	ErrGenerationMismatch = errors.New("sync: cloud generation mismatch")
 	ErrPushTooLarge       = errors.New("sync: push exceeds size limit")
 	ErrPullTooLarge       = errors.New("sync: next row exceeds pull page budget")
@@ -122,7 +123,7 @@ type Store interface {
 	State(ctx context.Context, userID string) (State, error)
 	Push(ctx context.Context, userID string, clientGen int64, rows []RowInput, deviceID string) (PushResult, error)
 	PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (PullPage, error)
-	Rebaseline(ctx context.Context, userID string, rows []RowInput, deviceID string) (RebaselineResult, error)
+	Rebaseline(ctx context.Context, userID string, expected State, rows []RowInput, deviceID string) (RebaselineResult, error)
 	Reset(ctx context.Context, userID string) error
 	TouchDevice(ctx context.Context, userID, deviceID string, position int64) error
 	Devices(ctx context.Context, userID string, limit int) ([]Device, error)

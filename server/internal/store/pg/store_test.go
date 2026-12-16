@@ -873,7 +873,7 @@ func TestPostgresSyncV2SequenceLWWRebaselineAndOrphans(t *testing.T) {
 	}
 
 	// 重基线清空旧行并递增 generation。
-	rebased, err := st.Rebaseline(ctx, "u1", []syncsvc.RowInput{
+	rebased, err := st.Rebaseline(ctx, "u1", syncsvc.State{Generation: 1, Head: page.Head}, []syncsvc.RowInput{
 		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t2, Payload: json.RawMessage(`{"title":"高数"}`)},
 	}, "d1")
 	if err != nil || rebased.Head != 1 || rebased.Generation != 2 {

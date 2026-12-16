@@ -595,6 +595,10 @@ class FakeServer {
     }
     if (method == 'POST' && path == '/v2/sync/rebaseline') {
       _touchDevice(userId, request);
+      if (body['expected_head'] != v2HeadOf(userId) ||
+          body['expected_generation'] != v2GenOf(userId)) {
+        return _problem(409, 'conflict', extra: {'reason': 'baseline_changed'});
+      }
       final nextGen = v2GenOf(userId) + 1;
       v2Generations[userId] = nextGen;
       final store = <String, Map<String, Object?>>{};

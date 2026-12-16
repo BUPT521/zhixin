@@ -101,6 +101,7 @@ func TestSyncV2RebaselineGenerationMismatch(t *testing.T) {
 
 	var rb api.SyncRebaselineResult
 	if code := h.json(http.MethodPost, "/v2/sync/rebaseline", token, map[string]any{
+		"expected_generation": 1, "expected_head": pushOut.Head,
 		"rows": []map[string]any{{
 			"table_name": "memory",
 			"row_id":     "m2",

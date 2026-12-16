@@ -10,6 +10,8 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
   final info = await sync.status();
   if (!context.mounted) return null;
   if (info.restoreNeedsConfirmation) {
+    final confirmation = await sync.prepareRebaseline();
+    if (!context.mounted) return null;
     final confirmed = await confirmZhixin(
       context: context,
       title: '以恢复后的数据重建云端',
@@ -18,7 +20,7 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     );
     if (!confirmed) return null;
     if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
-    return sync.confirmRestore();
+    return sync.confirmRestore(confirmation);
   }
   if (info.baselineNeedsConfirmation) {
     final confirmed = await confirmZhixin(

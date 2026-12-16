@@ -290,6 +290,11 @@ class ServerSyncState {
         protocolVersion: json['sync_protocol_version'] as int,
       );
 
+  Map<String, Object?> rebaselineBody(List<SyncPushRowInput> rows) => {
+    'expected_generation': generation,
+    'expected_head': head,
+    'rows': rows.map((r) => r.toJson()).toList(),
+  };
   final int head;
   final int generation;
   final int schemaVersion;

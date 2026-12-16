@@ -367,6 +367,7 @@ class ServerClient {
 
   Future<ServerSyncRebaselineResult> rebaseline(
     String token, {
+    required ServerSyncState expected,
     required List<SyncPushRowInput> rows,
     String deviceId = '',
   }) async => ServerSyncRebaselineResult.fromJson(
@@ -375,7 +376,7 @@ class ServerClient {
       '/v2/sync/rebaseline',
       accessToken: token,
       headers: _syncHeaders(deviceId),
-      body: {'rows': rows.map((r) => r.toJson()).toList()},
+      body: expected.rebaselineBody(rows),
     ),
   );
 

@@ -436,6 +436,7 @@ void main() {
       password: 'password123',
       code: '123456',
     );
+    final beforePush = await client.syncState(tokens.accessToken);
     final pushed = await client.pushRows(
       tokens.accessToken,
       generation: 1,
@@ -452,7 +453,19 @@ void main() {
     expect(pushed.generation, 1);
     expect(pushed.rows.single.serverSeq, 1);
 
-    await client.rebaseline(tokens.accessToken, rows: const []);
+    await expectLater(
+      client.rebaseline(
+        tokens.accessToken,
+        expected: beforePush,
+        rows: const [],
+      ),
+      throwsA(isA<ServerProblem>()),
+    );
+    await client.rebaseline(
+      tokens.accessToken,
+      expected: await client.syncState(tokens.accessToken),
+      rows: const [],
+    );
     await expectLater(
       client.pushRows(
         tokens.accessToken,

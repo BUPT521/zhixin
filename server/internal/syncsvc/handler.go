@@ -146,7 +146,11 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 		return
 	}
 	deviceID, _ := ValidateDeviceID(params.XDeviceId)
-	res, err := h.svc.Rebaseline(r.Context(), p.UserID, in.Rows, deviceID)
+	if in.ExpectedHead == nil {
+		h.writeSyncProblem(w, r, ErrInvalid, "expected_head is required", nil)
+		return
+	}
+	res, err := h.svc.Rebaseline(r.Context(), p.UserID, State{Generation: in.ExpectedGeneration, Head: *in.ExpectedHead}, in.Rows, deviceID)
 	if err != nil {
 		if h.writeSyncProblem(w, r, err, "rebaseline failed validation", nil) {
 			return
@@ -239,6 +243,9 @@ func (h *Handler) writeSyncProblem(w http.ResponseWriter, r *http.Request, err e
 	switch {
 	case errors.Is(err, ErrInvalid):
 		status, code, detail = http.StatusBadRequest, httpx.CodeInvalidRequest, invalidDetail
+	case errors.Is(err, ErrBaselineChanged):
+		status, code, detail = http.StatusConflict, httpx.CodeConflict, "cloud state changed; confirm replacement again"
+		extra = map[string]any{"reason": "baseline_changed"}
 	case errors.Is(err, ErrGenerationMismatch):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict,
 			"cloud sync generation mismatch; pull latest state first"

@@ -594,7 +594,7 @@ paths:
       summary: 整库恢复后以当前全量业务行重建云端基线
       description: |
         从 `.zhixin.zip` 或云端备份恢复本机库后，客户端先补全附件上传，再推送完整业务行清单。
-        服务端在单个事务内清空该账号既有 `sync_row`、写入新基线行、将 `generation` 加 1 并
+        服务端在事务内锁定账号，核对确认时的世代与头游标，任一变化即返回 409。核对通过后清空该账号既有 `sync_row`、写入新基线行、将 `generation` 加 1 并
         重设 `server_seq`。生产实例要求至少一种登录方式已经验证，同时受云端互斥保护。
       parameters:
         - name: X-Device-Id
@@ -2442,9 +2442,11 @@ components:
           items: { $ref: "#/components/schemas/SyncRow" }
     SyncRebaselineRequest:
       type: object
-      required: [rows]
+      required: [expected_generation, expected_head, rows]
       additionalProperties: false
       properties:
+        expected_generation: { type: integer, format: int64, minimum: 1 }
+        expected_head: { type: integer, format: int64, minimum: 0, x-go-type: "*int64" }
         rows:
           type: array
           maxItems: 50000

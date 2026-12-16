@@ -1474,7 +1474,9 @@ type SyncPushResult struct {
 
 // SyncRebaselineRequest defines model for SyncRebaselineRequest.
 type SyncRebaselineRequest struct {
-	Rows []SyncRowInput `json:"rows"`
+	ExpectedGeneration int64          `json:"expected_generation"`
+	ExpectedHead       *int64         `json:"expected_head"`
+	Rows               []SyncRowInput `json:"rows"`
 }
 
 // SyncRebaselineResult defines model for SyncRebaselineResult.

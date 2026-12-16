@@ -356,26 +356,26 @@ class _AccountPageState extends State<AccountPage> {
 
   /// 摘要不一致时的唯一修复入口：以本机为准重建云端。
   ///
-  /// 清空账号的提交序列之后从 0 开始整份上传，不需要先分辨哪边多、哪边少，也不
-  /// 会留下删不掉的行（过度设计审查 3.4）。确认框同时要求输入当前密码；失败时
-  /// 云端与本机都不清空，已经上传的部分保留。
-  Future<void> _rebuildCloudFromLocal() async {
-    if (_state.busy) return;
-    final password = await askDestructiveActionPassword(
-      context,
-      title: '以本机为准重建云端',
-      message:
-          '会清空这个账号在服务端的提交序列、快照、设备名册与命名版本，再把本机'
-          '当前的记录整份上传为新的基线。云端备份与附件不受影响；其他设备下一次'
-          '同步时会按首次同步重新上传它们本机的内容。操作不可撤销，需要输入当前密码。',
-      confirmLabel: '重建云端',
-    );
-    if (password == null || !mounted) return;
-    await _run(
-      AccountAction.rebuildCloud,
-      () => _actions.rebuildCloud(password: password),
-    );
-  }
+  /// 弹窗前读取云端状态，确认后只替换用户核对过的世代和头游标。
+  Future<void> _rebuildCloudFromLocal() =>
+      _run(AccountAction.rebuildCloud, () async {
+        final confirmation = await AppScope.of(context).accountServices.sync
+            .prepareRebaseline();
+        if (!mounted) return null;
+        final password = await askDestructiveActionPassword(
+          context,
+          title: '以本机为准重建云端',
+          message:
+              '本机学习记录将替换这个账号的全部云端学习记录。云端备份与附件不受影响，'
+              '其他设备会暂停同步，确认后才能接收新记录。操作不可撤销，需要输入当前密码。',
+          confirmLabel: '重建云端',
+        );
+        if (password == null || !mounted) return null;
+        return _actions.rebuildCloud(
+          password: password,
+          confirmation: confirmation,
+        );
+      });
 
   Future<void> _logout() async {
     if (_state.busy) return;

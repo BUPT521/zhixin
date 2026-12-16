@@ -84,8 +84,8 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
   AccountAction.rebuildCloud => const AccountActionCopy(
     action: '重建云端',
     kind: 'account_sync_rebuild',
-    kept: '本机记录没有删除；云端可能已经清空，再试一次会按首次同步重新对齐',
-    next: '可以检查网络后再试',
+    kept: '本机学习记录仍然保留',
+    next: '请先核对云端记录，再决定是否重新确认替换',
   ),
   AccountAction.logout => const AccountActionCopy(
     action: '退出登录',
@@ -390,14 +390,20 @@ class AccountActions {
     );
   }
 
-  /// 以本机为准重建云端：清空服务端的提交序列，再把本机当前投影整份上传。
+  /// 以本机为准重建云端：服务端核对确认时的状态后，在同一事务内替换全部记录。
   ///
   /// 密码错误与并发冲突给各自的下一步，其余失败由页面按 [AccountAction.rebuildCloud]
   /// 的影响说明提示（A30）。
-  Future<AccountActionResult> rebuildCloud({required String password}) async {
+  Future<AccountActionResult> rebuildCloud({
+    required String password,
+    required RebaselineConfirmation confirmation,
+  }) async {
     final SyncResult result;
     try {
-      result = await sync.rebuildCloudFromLocal(password: password);
+      result = await sync.rebuildCloudFromLocal(
+        password: password,
+        confirmation: confirmation,
+      );
     } on ServerProblem catch (error) {
       if (error.isConflict) {
         return const AccountActionResult.notice('该账号还有云端操作在进行，请稍后重试');
@@ -409,9 +415,8 @@ class AccountActions {
     }
     return AccountActionResult.ok(
       result.pushedCommits > 0
-          ? '已按本机重建云端：上传 ${result.pushedCommits} 条提交、'
-                '${result.uploadedAssets} 个附件；其他设备下次同步会重新上传'
-                '它们本机的内容'
+          ? '已按本机重建云端：上传 ${result.pushedCommits} 条记录、'
+                '${result.uploadedAssets} 个附件。其他设备确认后才能接收新记录'
           : '云端已经按本机当前内容重建，没有需要上传的改动',
       reload: true,
       clearDigestMismatch: true,

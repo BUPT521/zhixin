@@ -16,6 +16,8 @@ import 'account_service.dart';
 String syncScopeFor(String userId, String origin) =>
     sha256.convert(utf8.encode('$userId|$origin')).toString().substring(0, 32);
 
+typedef RebaselineConfirmation = ({int epoch, ServerSyncState state});
+
 class SyncSchemaMismatch implements Exception {
   const SyncSchemaMismatch({required this.server, required this.client});
 
@@ -317,18 +319,34 @@ class SyncService {
     } catch (_) {}
   }
 
-  Future<SyncResult> rebuildCloudFromLocal({required String password}) =>
-      _start(password: password);
+  Future<RebaselineConfirmation> prepareRebaseline() async {
+    if (!_canUseNetwork) throw const SyncNetworkDisabled();
+    final epoch = account.identityEpoch;
+    final state = await account.call((c, t) => c.syncState(t));
+    if (epoch != account.identityEpoch || _closed) {
+      throw const SyncIdentityChanged();
+    }
+    return (epoch: epoch, state: state);
+  }
+
+  Future<SyncResult> rebuildCloudFromLocal({
+    required String password,
+    required RebaselineConfirmation confirmation,
+  }) => _start(password: password, confirmation: confirmation);
   Future<SyncResult> syncNow({bool confirmBaseline = false}) =>
       _start(confirmed: confirmBaseline);
-  Future<SyncResult> confirmRestore() => _start(restore: true);
+  Future<SyncResult> confirmRestore(RebaselineConfirmation confirmation) =>
+      _start(restore: true, confirmation: confirmation);
   Future<SyncResult> _start({
     bool confirmed = false,
     String? password,
     bool restore = false,
+    RebaselineConfirmation? confirmation,
   }) {
     if (!_canUseNetwork) return Future.error(const SyncNetworkDisabled());
-    if (_paused > 0 || _closed) {
+    if (_paused > 0 ||
+        _closed ||
+        (confirmation != null && confirmation.epoch != account.identityEpoch)) {
       return Future.error(const SyncIdentityChanged());
     }
     if (_running != null) {
@@ -338,14 +356,15 @@ class SyncService {
       confirmed,
       password,
       restore,
+      confirmation?.state,
     ).whenComplete(() => _running = null);
   }
 
-  void _validateRebaseline(List<SyncPushRowInput> rows) {
+  void _validateRebaseline(List<SyncPushRowInput> rows, ServerSyncState state) {
     if (rows.length > 50000) {
       throw StateError('整库共 ${rows.length} 行，超过 50000 行限制');
     }
-    var size = utf8.encode('{"rows":[]}').length;
+    var size = utf8.encode(jsonEncode(state.rebaselineBody(const []))).length;
     for (final row in rows) {
       final payloadSize = utf8.encode(jsonEncode(row.payload)).length;
       if (payloadSize > 2 << 20) {
@@ -363,6 +382,7 @@ class SyncService {
     bool confirmed,
     String? password,
     bool restore,
+    ServerSyncState? expected,
   ) async {
     final epoch = account.identityEpoch;
     void check() {
@@ -403,6 +423,12 @@ class SyncService {
         throw StateError('恢复后请先确认重建云端');
       }
       final rebuild = restore || password != null;
+      if (rebuild &&
+          (expected == null ||
+              expected.head != state.head ||
+              expected.generation != state.generation)) {
+        throw StateError('确认后云端数据已变化，请重新核对');
+      }
       final cursor = await repo.cursor();
       final generation = state.generation;
       if (generation < 1 || state.head < 0) {
@@ -419,7 +445,7 @@ class SyncService {
       if (!rebuild && cursor.generation == 0 && rows.isNotEmpty && !confirmed) {
         throw StateError('请先确认首次同步');
       }
-      if (rebuild) _validateRebaseline(rows);
+      if (rebuild) _validateRebaseline(rows, state);
       if (password != null) {
         final user = await account.snapshot();
         final identifier = user.profile?.identities.firstOrNull?.identifier;
@@ -476,7 +502,8 @@ class SyncService {
           throw StateError('确认后云端数据已变化，请重新核对');
         }
         final result = await request(
-          (c, t) => c.rebaseline(t, rows: rows, deviceId: device),
+          (c, t) =>
+              c.rebaseline(t, expected: state, rows: rows, deviceId: device),
         );
         await repo.finishRebaseline(rows, result, check);
         pushed = rows.length;
@@ -553,6 +580,10 @@ class SyncService {
         downloadedAssets: downloaded,
       );
     } on ServerProblem catch (e) {
+      if (e.isConflict && e.extra['reason'] == 'baseline_changed') {
+        _error = '确认后云端数据已变化，请重新核对';
+        throw StateError(_error!);
+      }
       if (e.isConflict && e.extra['reason'] == 'generation_mismatch') {
         check();
         await account.setAutoSync(false);

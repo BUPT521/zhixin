@@ -64,6 +64,25 @@ func TestServicePushLWWAndPullCursor(t *testing.T) {
 	}
 }
 
+func TestConcurrentRebaselineConsumesConfirmationOnce(t *testing.T) {
+	svc := NewService(OpenTestStore(t, "u1"), 2, 37)
+	expected := State{Generation: 1, Head: 0}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, device := range []string{"dev-a", "dev-b"} {
+		go func() {
+			<-start
+			_, err := svc.Rebaseline(t.Context(), "u1", expected, []api.SyncRowInput{}, device)
+			results <- err
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if !((a == nil && errors.Is(b, ErrBaselineChanged)) || (b == nil && errors.Is(a, ErrBaselineChanged))) {
+		t.Fatalf("same confirmation must succeed exactly once: %v, %v", a, b)
+	}
+}
+
 func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 	store := OpenTestStore(t, "u1")
 	svc := NewService(store, 2, 37)
@@ -77,7 +96,12 @@ func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 	}, "dev-1"); err != nil {
 		t.Fatalf("push: %v", err)
 	}
-	rebased, err := svc.Rebaseline(ctx, "u1", []api.SyncRowInput{
+	for _, stale := range []State{{Generation: 1, Head: 0}, {Generation: 2, Head: 1}} {
+		if _, err := svc.Rebaseline(ctx, "u1", stale, []api.SyncRowInput{}, "dev-2"); !errors.Is(err, ErrBaselineChanged) {
+			t.Fatalf("stale confirmation %+v: %v", stale, err)
+		}
+	}
+	rebased, err := svc.Rebaseline(ctx, "u1", State{Generation: 1, Head: 1}, []api.SyncRowInput{
 		{TableName: api.LearningGoal, RowId: "g2", UpdatedAt: now.Add(time.Minute), Payload: &rawNew},
 	}, "dev-1")
 	if err != nil || rebased.Head != 1 || rebased.Generation != 2 {

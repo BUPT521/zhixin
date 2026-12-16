@@ -99,15 +99,15 @@ func (s *Service) Pull(ctx context.Context, userID string, afterSeq, clientGen *
 	return s.store.PullPage(ctx, userID, pos, gen, pageSize, s.maxPullBytes)
 }
 
-func (s *Service) Rebaseline(ctx context.Context, userID string, rawRows []api.SyncRowInput, deviceID string) (RebaselineResult, error) {
-	if len(rawRows) > MaxRebaselineRows {
+func (s *Service) Rebaseline(ctx context.Context, userID string, expected State, rawRows []api.SyncRowInput, deviceID string) (RebaselineResult, error) {
+	if expected.Generation < 1 || expected.Head < 0 || rawRows == nil || len(rawRows) > MaxRebaselineRows {
 		return RebaselineResult{}, ErrInvalid
 	}
 	rows, err := validateBatch(rawRows, MaxRebaselineBytes)
 	if err != nil {
 		return RebaselineResult{}, err
 	}
-	return s.store.Rebaseline(ctx, userID, rows, deviceID)
+	return s.store.Rebaseline(ctx, userID, expected, rows, deviceID)
 }
 
 func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64) ([]RowInput, error) {
