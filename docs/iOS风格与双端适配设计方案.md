@@ -1,6 +1,6 @@
 # iOS 风格与双端适配设计方案
 
-> 状态：在办任务（第一、二批界面与交互已大体落地，第三批与部分 iOS 系统读取项待排期/待修）。1.0.0 架构重构已移除 `study_plan` 与 `speech_to_text`，本文涉及的旧页面（如 `study_plan_page.dart`）与语音输入权限说明不再适用，页面清单以 [02 第 2 章](02-产品与交互.md#2-页面与入口) 为准，视觉与动效部分继续适用。
+> 状态：阶段性实施记录（第一、二批界面与交互已大体落地，第三批与部分 iOS 系统读取项待排期/待修；1.0.0 只面向 Android 发布，iOS 工程脚手架、上架合规与真机适配延后到 1.0.0 之后评估）。1.0.0 架构重构已移除 `study_plan` 与 `speech_to_text`，本文涉及的旧页面（如 `study_plan_page.dart`）与语音输入权限说明不再适用，页面清单以 [02 第 2 章](02-产品与交互.md#2-页面与入口) 为准，底栏与页签名以“现在、学习、安排、我的”为准，视觉与动效部分继续适用。
 > 范围：`app/lib/ui` 视觉材质、底栏导航、动效曲线、触觉反馈、面板/确认框、滚动与键盘交互，以及 iOS 上架合规、原生通道与系统生态接入。
 > 原则：**视觉与流体质感全端向 iOS HIG 看齐，底层交互肌肉记忆按 iOS / Android 分流**；保持既有性能边界（重绘边界隔离、切栏不重建、减少动态效果直达终态）。
 
@@ -18,7 +18,7 @@
 | D1-6 | 第一批 | 讨论/学习列表交互式收起键盘与双端滚动物理 | 已做（待 iOS 真机实测状态栏回顶） | `buddy_timeline.dart`、`learning_page.dart`、`app.dart`、`motion.dart`、`workspace_widgets.dart`、`materials_page.dart`、`memory_search_page.dart`、`plan_search_page.dart`、`records_search_page.dart` |
 | D2-1 | 第二批 | 顶部导航栏滚动毛玻璃 + 四栏标题折叠 | 待修 | `zhixin_header.dart`、`workspace_widgets.dart`、`records_page.dart`、`plan_page.dart`（视觉与折叠已做，顶栏毛玻璃同样缺 iOS 系统“降低透明度”原生通道读取） |
 | D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 待修 | `zhixin_list_actions.dart`、`records_page.dart`、`materials_list.dart`、`plan_items_tab.dart`、`plan_goals_tab.dart`、`memory_page.dart`（菜单与滑动已做，预览背景模糊同样缺 iOS 系统“降低透明度”原生通道读取） |
-| D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat_sections.dart`、`learning_page.dart`、`study_plan_page.dart`（已删除）、`camera_capture_page.dart`、`question_crop_page.dart` |
+| D2-3 | 第二批 | 共享元素转场（拍题缩略图、继续上次卡片、材料详情） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat.dart`、`learning_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
 | D2-4 | 第二批 | iOS 日期/时间选择器滚轮分流 | 已做 | `date_time_dialogs.dart` |
 | D2-5 | 第二批 | 多段高度 Sheet（Detents） | 已做（底层页面微缩已下线，见 [ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)） | `zhixin_sheet.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
 | D3-0 | 第三批 | iOS 上架合规（IAP 内购、备案资质、更新跳转、加密与隐私清单） | 待排期 | `quota_purchase_controller.dart`、`update_notice.dart`、`Info.plist`、`PrivacyInfo.xcprivacy`、[积分规则](积分规则.md)、[计量与计费审查](计量与计费审查.md) |
@@ -83,8 +83,8 @@
 
 ## 3. 第二批：视觉纵深与高频手势效率（后续迭代）
 
-1. **毛玻璃顶栏与主 Tab 标题折叠**：四个主 Tab（现在、记录、安排、我的）采用自定义折叠顶栏，标题与二级页同一档（`20pt` 半粗 `w600`、`0` 字距），靠左呈现，随列表从顶栏下方穿底滚动时顶栏收成紧凑高度、标题移到居中并浮现毛玻璃紧凑标题栏；顶栏毛玻璃通过 `context.reduceTransparency` 决定是否退回实色，真实读取 iOS 系统“降低透明度”待 `D3-1` 补齐原生通道（当前状态记为待修）。
-2. **Context Menu 与 Swipe Actions**：为记录、材料、事项、目标列表行增加长按预览菜单（卡片微放大 + 背景模糊）及行内左右滑快捷动作（右滑继续作答/完成，左滑归属/删除）；长按预览的背景模糊同样依赖 `context.reduceTransparency`（当前状态记为待修，待 `D3-1` 补齐原生通道）。
+1. **毛玻璃顶栏与主 Tab 标题折叠**：四个主 Tab（现在、学习、安排、我的）采用自定义折叠顶栏，标题与二级页同一档（`20pt` 半粗 `w600`、`0` 字距），靠左呈现，随列表从顶栏下方穿底滚动时顶栏收成紧凑高度、标题移到居中并浮现毛玻璃紧凑标题栏；顶栏毛玻璃通过 `context.reduceTransparency` 决定是否退回实色，真实读取 iOS 系统“降低透明度”待 `D3-1` 补齐原生通道（当前状态记为待修）。
+2. **Context Menu 与 Swipe Actions**：为学习（全部记录、题目与掌握度、材料库）与安排（目标、事项）的列表行增加长按预览菜单（卡片微放大 + 背景模糊）及行内左右滑快捷动作（右滑继续作答/完成，左滑归属/删除）；长按预览的背景模糊同样依赖 `context.reduceTransparency`（当前状态记为待修，待 `D3-1` 补齐原生通道）。
 3. **共享元素转场**：拍题缩略图 → 裁剪/看图页、首页“继续上次”卡片 → 讨论/学习页、`材料标题` → 材料详情页；`ZhixinHero` 显式启用 `transitionOnUserGestures: true`，保证 iOS 边缘右滑返回时共享元素随手势连续还原而不是松手后瞬移回原位。
 4. **iOS 原生日期/时间选择器与紧凑日历**：`date_time_dialogs.dart` 在 iOS 端分流使用滚轮面板（`CupertinoDatePicker`），面板内的“取消 / 确定”操作改用无水波纹的 `CupertinoButton`；Android 与桌面端的日期选择则通过 `zhixin_calendar.dart` 的 `ZhixinDatePickerDialog` 提供与知新设计系统统一的紧凑日历对话框。
 5. **多段高度 Sheet（Detents）**：支持半屏/全屏两段吸附与跟手拖拽切换；打开面板时底层页面保持原尺寸，不跟随面板缩放（[ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)）。
@@ -127,5 +127,5 @@
 
 ### 4.6 Android 原生通道与依赖的 iOS 对应实现（D3-6）
 1. **导出数据包实现补齐**：`app/lib/platform/data_package_export.dart` 当前依赖 `app/android/app/src/main/kotlin/com/zhixin/app/MainActivity.kt` 中注册的 `save` 方法，iOS 端缺少对应实现会在导出时直接抛出 `MissingPluginException`；iOS 端需补充系统文件存储界面或分享面板实现，或者统一改由 `file_picker` 等跨端保存能力承接。
-2. **SQLite 随包版本与 FTS5 保障**：`app/pubspec.yaml` 当前在 `hooks.user_defines.sqlite3` 中仅配置 Android 使用 `sqlite3` 自带库，其余平台（含 iOS）均回退到系统自带 SQLite；由于客户端 SQL 查询依赖 `RETURNING` 与 `UPSERT`（要求 SQLite 3.35 以上），旧有检索表也依赖 FTS5 支持，而系统 SQLite 版本会随 iOS 大版本变动，因此建议 iOS 端同样配置随包打包 `sqlite3` 自带库，或者在工程与文档中锁定最低支持的 iOS 系统版本并核对 FTS5 能力。
+2. **SQLite 随包版本保障**：`app/pubspec.yaml` 当前在 `hooks.user_defines.sqlite3` 中仅配置 Android 使用 `sqlite3` 自带库，其余平台（含 iOS）均回退到系统自带 SQLite；由于客户端 SQL 查询依赖 `RETURNING` 与 `UPSERT`（要求 SQLite 3.35 以上），而系统 SQLite 版本会随 iOS 大版本变动，因此建议 iOS 端同样配置随包打包 `sqlite3` 自带库，或者在工程与文档中锁定最低支持的 iOS 系统版本并核对所需 SQL 能力。
 3. **`zvec` iOS 原生库构建缓存**：iOS 的 zvec 原生库在首次构建时会从 GitHub Releases 下载，与此前 `sqlite3` 在 CI 中遇到的偶发 504 属于同一类构建风险，CI 流水线需要提前配置依赖缓存或镜像。下载与校验已由 [fetch_zvec.dart](../app/tool/fetch_zvec.dart) 按 [zvec_sdk.json](../app/tool/zvec_sdk.json) 统一，iOS 还差把 XCFramework 放进 Runner 的 podspec 与签名流程（[ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)）。

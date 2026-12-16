@@ -106,6 +106,18 @@
 
 预计投入分钟数（5 到 240，可省略）
 
+## tool.propose_next_steps.question_id
+
+可选，关联的题目编号
+
+## tool.propose_next_steps.material_id
+
+可选，关联的材料编号
+
+## tool.propose_next_steps.page_no
+
+可选，关联的材料页码（从 1 开始）
+
 ## tool.manage_memory
 
 统一管理长期记忆：action 为 search（按关键词或编号查找不在提示词里的记忆）、add（新增扁平记忆）、update（按本轮编号修改）、delete（按本轮编号删除）。用户明确交代的事项或偏好用 source="user"，你的归纳建议用 source="inferred"。
@@ -132,7 +144,7 @@
 
 ## tool.manage_memory.valid_until
 
-明确有效期截止时间（YYYY-MM-DD HH:MM:SS），长期有效填 null
+明确有效期截止时间，使用带 Z 的 UTC ISO-8601（例如 2027-01-01T00:00:00Z，与提示词里的当前时间同一格式），长期有效填 null
 
 ## tool.manage_memory.source
 

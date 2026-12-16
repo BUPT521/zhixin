@@ -1,12 +1,17 @@
 // 真机界面性能采样：连 Flutter VM service，读 timeline 里引擎的帧事件
 // 帧耗时用 Dart 线程 "Frame" 区间（UI/build）与 raster 线程 "PipelineItem" 区间（光栅）
-// 用法：node perf.mjs probe | tabs | homescroll | settings | report <timeline.json>
+// 用法：node perf.mjs probe | <场景名> [秒数] | where <文字> | report <timeline.json>
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const VM = process.env.VM || 'http://127.0.0.1:53028/wglgisP-WQs=/';
 const WS = VM.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
-const ADB = ['-s', process.env.ADB_SERIAL || '3B164M00XU700000'];
+const ADB_SERIAL = process.env.ADB_SERIAL || process.env.ANDROID_SERIAL;
+const ADB = ADB_SERIAL ? ['-s', ADB_SERIAL] : [];
+const HERE = dirname(fileURLToPath(import.meta.url));
+mkdirSync('.tmp', { recursive: true });
 const BUDGET = 8.33;
 
 let ws;
@@ -202,11 +207,6 @@ function analyze(trace) {
   };
 }
 
-const HOME = [182, 2560];
-const REC = [486, 2560];
-const PLAN = [789, 2560];
-const MINE = [1087, 2560];
-
 async function uiDump() {
   adb(['shell', 'uiautomator', 'dump', '/sdcard/ui.xml']);
   try {
@@ -220,7 +220,7 @@ function findText(label) {
   for (let attempt = 0; attempt < 2; attempt++) {
     uiDump();
     try {
-      const out = execFileSync('python', ['.tmp/find_text.py', label, '.tmp/ui-live.xml'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      const out = execFileSync('python', [join(HERE, 'find_text.py'), label, '.tmp/ui-live.xml'], { stdio: ['ignore', 'pipe', 'ignore'] })
         .toString().trim();
       if (!out || out === 'none') continue;
       const [x, y] = out.split(/\s+/).map(Number);
@@ -453,7 +453,7 @@ const scenarios = {
   filter: {
     prepare: openRecords,
     run: async () => {
-      await tapText('作答状态'); await sleep(1300);
+      await tapText('筛选学习记录'); await sleep(1300);
       adb(['shell', 'input', 'keyevent', '4']); await sleep(900);
     },
   },
@@ -487,41 +487,34 @@ const scenarios = {
   // 二级页面打开：登录页
   login: {
     prepare: openMine,
-    run: async () => { await tapText('登录或注册'); await sleep(1600); },
-  },
-  // 二级页面打开：数据版本
-  dataversion: {
-    prepare: openMine,
-    run: async () => { await tapText('数据版本'); await sleep(1800); },
+    run: async () => { await tapText('登录'); await sleep(1600); },
   },
   // 二级页面打开：关于
   about: {
     prepare: openMineScrolled,
     run: async () => { await tapText('关于'); await sleep(1300); },
   },
-  // 二级页面打开：人格
+  // 二级页面打开：对话与学习风格面板
   persona: {
     prepare: openMine,
-    run: async () => { await tapText('人格'); await sleep(1400); },
-  },
-  // 二级页面打开：插件
-  plugins: {
-    prepare: openMine,
-    run: async () => { await tapText('插件'); await sleep(1400); },
+    run: async () => { await tapText('对话与学习风格'); await sleep(1400); },
   },
   // 二级页面打开：反馈
   feedback: {
     prepare: openMine,
     run: async () => { await tapText('反馈'); await sleep(1400); },
   },
-  // 二级页面打开：语义索引设置
+  // 二级页面打开：语义索引设置（先进入开发者模式）
   embedding: {
-    prepare: openSettings,
+    prepare: async () => {
+      await openSettingsBottom();
+      await tapText('开发者模式'); await sleep(1400);
+    },
     run: async () => { await tapText('语义索引'); await sleep(1500); },
   },
   // 二级页面打开：开发者模式（模型与密钥）
   devmode: {
-    prepare: openSettings,
+    prepare: openSettingsBottom,
     run: async () => { await tapText('开发者模式'); await sleep(1600); },
   },
   // 二级页面打开：用户须知（长文档）

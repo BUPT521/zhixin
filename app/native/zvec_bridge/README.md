@@ -7,7 +7,8 @@
 - zvec 的 Dart 包停在 0.8.0，而上游已经到 0.9.0，性能、内存与中文全文检索的
   修复都在 0.9.0 里；直接用 C API 就不必等包更新。
 - Dart 包装层暴露不了的接口（文档迭代器、单路全文、请求级参数）在 C API 里
-  都能用，以后要收掉 `pruneSources` 的 `not_in` 拼接时不必再等上游。
+  都能用；`pruneSources` 已经改用文档迭代器逐条读取与删除，不再拼接
+  `not_in` 过滤表达式。
 - 换 SDK 只换动态库与 `app/tool/zvec_sdk.json` 里的版本号，Dart 侧只在
   0.9.x 的接口边界变化时改动。
 
@@ -43,9 +44,15 @@ third_party/zvec/c_api.h  取自 zvec v0.9.0 的 C API 头文件（Apache-2.0）
 - `zb_*` 函数返回 `int32_t` 状态码：0 成功、2 表示 collection 被占用（调用方
   退避重试）、3 参数不合法、4 尚未加载、5 版本不兼容、6 资源不足（内存或文件
   句柄）、7 权限不足、8 引擎暂不可用、9 操作不受支持，其余是普通错误；错误文本
-  用 `zb_last_error` 取，内容是当前线程最近一次失败。6 到 9 表示运行环境不行而
-  不是索引内容损坏：调用方保留磁盘上的索引、把失败按可重试处理，只有其余错误
-  才按结构损坏改名重建。
+  用 `zb_last_error` 取，内容是当前线程最近一次失败。4 与 6 到 9 表示运行环境
+  不行而不是索引内容损坏：调用方保留磁盘上的索引、把失败按可重试处理，只有其余
+  错误才按结构损坏改名重建。
+- 桥接层与 Dart 绑定的 ABI 版本为 `ZB_ABI_VERSION = 2`，由 `zb_abi_version`
+  返回；Dart 侧启动时核对一次。2 版为 `zb_collection_prune_sources` 增加了错误
+  消息出参，参数个数与旧绑定不同，版本不一致时直接失败，不按旧布局读内存。
+- `zb_collection_create` 与 `zb_collection_open` 接受可选的
+  `zb_collection_options`：`enable_mmap` 与 `max_buffer_size` 为负时沿用引擎
+  默认值，选项创建或设置失败时直接返回错误，不退回默认值继续建表或打开。
 - 查询结果是 JSON 数组，每条含 `pk`、`score` 与 `fields`；字段类型在打开
   collection 时从 schema 读一次，取值函数按类型选，字符串按 UTF-8 原样转义。
   `score` 不是有限值时写成 0：JSON 没有 NaN 与 Inf，原样写出会让 Dart 侧整份

@@ -19,10 +19,10 @@
 | 项 | 选择 |
 |---|---|
 | 客户端 | Flutter 3.50.3、Dart 3.14.3、Forui、material_ui 与 Lucide，版本与检查门禁见 [CI](.github/workflows/ci.yml) 与 [pubspec.yaml](app/pubspec.yaml) |
-| Android | Android 11（API 30）及以上，arm64，使用 JDK 21 与 Android SDK 36 构建 |
+| Android | Android 11（API 30）及以上，arm64，使用 JDK 21、Android SDK 36 与 Android NDK 28.2.13676358 构建 |
 | 本地存储与检索 | Drift 与 SQLite 保存业务数据、本机辅助状态与撤销回执，附件按内容哈希存入 `assets/` 目录；本地集成 zvec 0.9.0 单一文档混合 collection 提供全文与语义检索，详见 [数据模型](docs/01-ER数据模型.md) |
 | 模型与在线服务 | 登录后通过 [知新服务](docs/adr/0050-客户端统一为知新服务.md) 统一调用对话模型、嵌入服务与云端 PDF 解析服务，断网、未登录或异常时保留草稿与说明且不伪造本地规则回答 |
-| 服务端 | Go 1.27、PostgreSQL 与 S3 兼容对象存储，接口、配置与运行说明见 [服务端说明](server/README.md) |
+| 服务端 | Go 1.27、PostgreSQL 17 与 S3 兼容对象存储，接口、配置与运行说明见 [服务端说明](server/README.md) |
 
 在 `app/` 下依次执行 `flutter pub get` 与 `flutter run` 即可启动客户端开发版。打包签名见 [应用说明](app/README.md) 与 [发版工作流](.github/workflows/release.yml)，服务端部署与运维检查见 [运维手册](server/运维手册.md)。
 
@@ -41,6 +41,8 @@
 - [S2 后客户端实现审查](docs/S2后客户端实现审查.md) 记录 1.0.0 冻结前需要复验的数据一致性、联网授权与 AI 写入风险，以及大库性能和分层整改建议。
 - [Agent Loop 与学习辅导优化方案](docs/AgentLoop与学习辅导优化方案.md)：单流任务编排、8 项扁平工具协议、P0/P1 修复清单与可选的合成场景评测框架
 - [模型调度与回答恢复实施方案](docs/模型调度与回答恢复实施方案.md)：上游故障隔离、跨端超时预算、流式恢复、缓存命中采集与前台并发预留
+- [iOS 风格与双端适配设计方案](docs/iOS风格与双端适配设计方案.md)：双端视觉与交互规范、已落地的视觉批次与延后到 1.0.0 之后的 iOS 工程和上架项
+- [动画流畅性优化方案](docs/动画流畅性优化方案.md)：第 5 节的动效与加载约束继续生效，其余章节保留 0.x 界面的改造与采样记录
 - [用户须知与隐私政策草稿](docs/用户须知与隐私政策草稿.md)：面向 1.0.0 修订的协议、隐私清单（含云端 PDF 解析与 Sync v2 口径）及积分说明，待 S3 冻结前同步合入 [用户须知](server/internal/legal/terms.md) 与 [隐私政策](server/internal/legal/privacy.md)
 
 ### 工程、协作与历史归档

@@ -4,19 +4,21 @@
 
 ## 前置
 
-- 手机用 USB 连上并打开 USB 调试，`adb devices` 能看到序列号；手机保持解锁亮屏，锁屏时应用不产生帧，采到的结果为空。
+- 手机用 USB 连上并打开 USB 调试，`adb devices` 能看到序列号；手机保持解锁亮屏，锁屏时应用不产生帧，采到的结果为空。多台设备时设置 `ADB_SERIAL`（`perf.mjs` 与 `sample-repeat.ps1` 都读取它，`ANDROID_SERIAL` 也兼容）；没有设置时使用 adb 默认设备，脚本不再硬编码序列号。
 - 手机里已经装好要测的 profile 包（`flutter run --profile` 或 `flutter build apk --profile` 之后安装）；profile 进程启动时会在 logcat 里打印 VM service 地址，脚本据此建立端口转发，不要求 flutter run 一直连着。
-- 本机有 Node 22 以上与 Python 3；脚本从仓库根目录运行，临时文件写在 `.tmp/`。
+- 本机有 Node 22 以上与 Python 3；脚本从仓库根目录运行，临时文件写在 `.tmp/`，目录不存在时会自动创建。
+- 开发者模式与语义索引相关场景（`devmode`、`embedding`）需要先在“关于”页连点版本号七次解锁开发者模式；没有解锁时这两项会在设置页找不到入口。
 
 ## 采样
 
 ```bash
 # 用当前启动的 VM service 地址；也可以用环境变量覆盖
 export VM='http://127.0.0.1:53028/wglgisP-WQs=/'
+export ADB_SERIAL='<设备序列号>'   # 只接一台设备时可省略
 node app/tool/perf/perf.mjs tabs 8
 ```
 
-场景名见 `perf.mjs` 里的 `scenarios`：`tabs`、`home`、`records`、`discussion`、`materials`、`materialdetail`、`plan`、`settings`、`memory`、`segment`、`pushdetail`、`pushonly`、`poponly`、`longpress`、`menuopen`、`filter`、`login`、`dataversion`、`about`、`persona`、`plugins`、`feedback`、`embedding`、`devmode`、`legal`、`study`。每个场景自带导航准备，按控件文字定位，不依赖固定坐标；第二个参数是采样窗口的秒数。
+场景名见 `perf.mjs` 里的 `scenarios`：`tabs`、`home`、`records`、`discussion`、`materials`、`materialdetail`、`plan`、`settings`、`memory`、`segment`、`pushdetail`、`pushonly`、`poponly`、`longpress`、`menuopen`、`filter`、`login`、`about`、`persona`、`feedback`、`embedding`、`devmode`、`legal`、`study`。每个场景自带导航准备，按控件文字定位，不依赖固定坐标；第二个参数是采样窗口的秒数。
 
 输出是一段 JSON（帧数、UI 与光栅的 p50/p95/p99/max、超预算帧数、掉帧率、热点事件），同时把原始 timeline 写到 `.tmp/timeline-<场景>.json`。已经采过的结果可以用 `report` 重新统计：
 
@@ -45,17 +47,11 @@ node app/tool/perf/medians.mjs app/tool/perf/results/2026-12-08/baseline-ab app/
 
 ## 对比
 
-`compare.mjs` 直接比较两份单次结果，表格里写改动后的值与差值：
-
-```bash
-node app/tool/perf/compare.mjs app/tool/perf/results/2026-12-08/before app/tool/perf/results/2026-12-08/after pushdetail longpress login persona
-```
-
-场景帧数相差较大时，看光栅 P95 与超预算帧的绝对数，不要看掉帧率：短过渡的总帧数本来就少，同样两帧超预算在 18 帧和 23 帧里的比例不一样。
+`compare.mjs` 直接比较两份单次结果，表格里写改动后的值与差值。场景帧数相差较大时，看光栅 P95 与超预算帧的绝对数，不要看掉帧率：短过渡的总帧数本来就少，同样两帧超预算在 18 帧和 23 帧里的比例不一样。
 
 ## 测试数据
 
-`seed/zhixin-seed.db` 是 2026-12-07 采样用的数据副本，直接推到设备上即可复现：18 条讨论（90 条消息）、12 份材料（109 页，其中一份 64 页）、28 个事项、24 条记忆、4 个目标。
+`seed/zhixin-seed.db` 是 schema 37 的采样数据副本，直接推到设备上即可复现：4 个目标、12 份材料（109 页，其中一份 64 页）、18 条讨论与 90 条消息、18 道题与 18 条作答、28 个学习事项、24 条记忆。
 
 ```bash
 adb shell am force-stop com.zhixin.app
@@ -64,7 +60,7 @@ adb shell run-as com.zhixin.app cp /data/local/tmp/zhixin-seed.db files/spaces/l
 adb shell run-as com.zhixin.app rm -f files/spaces/local/zhixin.db-wal files/spaces/local/zhixin.db-shm
 ```
 
-推完重新启动应用即可。`seed.py` 是生成这份数据时用的脚本，对着一份刚建库的空库跑一次即可复现同样的行数与分布；库里已有数据时不要重复执行，主键会冲突。
+推完重新启动应用即可。`seed.py` 是生成这份数据时用的脚本：把一份 schema 37 空库（应用首次启动后复制出的库，业务表没有数据）写到本机文件，执行 `python app/tool/perf/seed.py <库文件路径>`，默认库文件是 `zx-local.db`。脚本只接受空的 schema 37 库，库里已有业务数据时会直接退出，避免主键冲突；它会写入 `app_meta.schema_version = 37` 与 `sync_protocol_version = 2`。
 
 ## 结果目录
 
@@ -77,7 +73,7 @@ adb shell run-as com.zhixin.app rm -f files/spaces/local/zhixin.db-wal files/spa
 | `baseline-ab/` | `bb049a1` | 第五轮对照基线，每个样本重启应用，关键场景 3 次、页面打开场景 1 次 |
 | `after-ab/` | `63b40b0` | 第五轮对照，场景与次数同上 |
 
-单次全量与重复采样是两套口径：前者场景之间互相影响、样本少，适合看整体位置；后者每个样本独立，适合判断一次改动到底有没有用。
+上表是 2026-12-08 的采样记录，当时的界面仍是 0.x；1.0.0 的底栏、页面与场景名已经变化（例如 `dataversion` 与 `plugins` 已移除，`filter` 改按“筛选学习记录”入口），这些结果只作历史对照，不直接与当前界面比较。单次全量与重复采样是两套口径：前者场景之间互相影响、样本少，适合看整体位置；后者每个样本独立，适合判断一次改动到底有没有用。
 
 ## 口径
 
@@ -85,4 +81,3 @@ adb shell run-as com.zhixin.app rm -f files/spaces/local/zhixin.db-wal files/spa
 - 采样窗口里包含 adb 注入手势的间隔，`fps` 会被等待时间拉低，判断卡顿看 p95/p99 与超预算帧数，不看 fps。
 - 页面打开类场景只采“推入 + 首屏”，不按返回，避免在底栏根页按返回把应用退到后台。
 - 页面打开与路由过渡的总帧数随过渡时长变化，比较不同版本时以每次操作里超预算帧的绝对数为准。
-

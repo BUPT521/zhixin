@@ -18,7 +18,7 @@ pwsh app/tool/perf/sample-repeat.ps1 -Tag before -Scenarios pushonly,poponly,lon
 pwsh app/tool/perf/sample-repeat.ps1 -Tag after -Scenarios login,persona,study -Repeat 1
 ```
 
-参数：`-Tag` 是结果目录名（例如 `before`、`after`），`-Scenarios` 是 `perf.mjs` 里的场景名，`-Repeat` 是每个场景采几次，`-Date` 默认当天，`-Serial` 默认采样机的序列号。
+参数：`-Tag` 是结果目录名（例如 `before`、`after`），`-Scenarios` 是 `perf.mjs` 里的场景名，`-Repeat` 是每个场景采几次，`-Date` 默认当天，`-Serial` 指定设备序列号，省略时取 `ADB_SERIAL` 环境变量；都没有设置时使用 adb 的默认设备，本机只接一台设备即可。`perf.mjs` 同样读取 `ADB_SERIAL`（兼容 `ANDROID_SERIAL`），没有设置时不传 `-s`，也不再硬编码某台设备的序列号。
 
 ## 采样过程
 

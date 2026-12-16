@@ -3,15 +3,20 @@ param(
   [Parameter(Mandatory = $true)][string[]]$Scenarios,
   [int]$Repeat = 1,
   [string]$Date = (Get-Date -Format 'yyyy-MM-dd'),
-  [string]$Serial = '3B164M00XU700000'
+  [string]$Serial = $env:ADB_SERIAL
 )
 
 # 每个样本前重启一次应用，等空闲预热走完再开始采样，用来压掉跨场景残留与首开准备的影响。
 # 用法见同目录的 sample-repeat.md。
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Location $root
-$env:ANDROID_SERIAL = $Serial
-$env:ADB_SERIAL = $Serial
+if ($Serial) {
+  $env:ANDROID_SERIAL = $Serial
+  $env:ADB_SERIAL = $Serial
+} else {
+  Remove-Item Env:ANDROID_SERIAL -ErrorAction SilentlyContinue
+  Remove-Item Env:ADB_SERIAL -ErrorAction SilentlyContinue
+}
 
 foreach ($s in $Scenarios) {
   New-Item -ItemType Directory -Force "app/tool/perf/results/$Date/$Tag" | Out-Null
