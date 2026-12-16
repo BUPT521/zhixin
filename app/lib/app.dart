@@ -683,8 +683,7 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      const ActiveBeat(child: HomeShell());
+  Widget build(BuildContext context) => const ActiveBeat(child: HomeShell());
 }
 
 /// 双端滚动行为：iOS / macOS 显式使用橡皮筋弹性回弹（BouncingScrollPhysics），

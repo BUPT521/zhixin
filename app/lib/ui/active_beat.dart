@@ -15,8 +15,7 @@ class ActiveBeat extends StatefulWidget {
   State<ActiveBeat> createState() => _ActiveBeatState();
 }
 
-class _ActiveBeatState extends State<ActiveBeat>
-    with WidgetsBindingObserver {
+class _ActiveBeatState extends State<ActiveBeat> with WidgetsBindingObserver {
   Timer? _timer;
   String? _activeLogId;
   bool _foreground = true;
