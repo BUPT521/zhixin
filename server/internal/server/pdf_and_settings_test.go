@@ -189,6 +189,15 @@ func TestAdminSettingsDynamicEmailDomains(t *testing.T) {
 		t.Fatalf("invalid domain should return 400, got %d %+v", code, p)
 	}
 
+	for _, body := range []map[string]any{{}, {"register_email_domains": nil}} {
+		if code := h.json("PUT", "/admin/v1/settings", testAdminToken, body, &p); code != http.StatusBadRequest || p.Code != "invalid_request" {
+			t.Fatalf("missing or null list should be rejected: %d %+v", code, p)
+		}
+	}
+	if code := h.json("GET", "/admin/v1/settings", testAdminToken, nil, &got); code != http.StatusOK || len(got.RegisterEmailDomains) != 2 {
+		t.Fatalf("invalid updates changed settings: %d %+v", code, got)
+	}
+
 	// 传入 * 清空限制。
 	if code := h.json("PUT", "/admin/v1/settings", testAdminToken, map[string]any{
 		"register_email_domains": []string{"*"},

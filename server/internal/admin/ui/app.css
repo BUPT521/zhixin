@@ -787,6 +787,16 @@ button, input, select, textarea {
 
 /* ---- 表单控件与胶囊输入 ---- */
 input[type="search"],
+#register-domains {
+  height: auto;
+  width: 100%;
+  padding: 12px 14px;
+  resize: vertical;
+  line-height: 1.6;
+  outline-color: var(--accent);
+}
+
+textarea,
 input[type="text"],
 input[type="password"],
 input[type="number"],

@@ -121,7 +121,7 @@ func RegisterUI(mux *http.ServeMux, guard func(http.Handler) http.Handler) {
 	mux.Handle("GET /admin/{$}", guard(serve("index.html", "text/html; charset=utf-8")))
 	for _, name := range []string{
 		"app.js", "icons.js", "shared.js", "catalog.js", "usage.js", "key-usage.js",
-		"accounts.js", "retention.js", "feedback.js",
+		"accounts.js", "retention.js", "feedback.js", "settings.js",
 	} {
 		mux.Handle("GET /admin/"+name, guard(serve(name, "text/javascript; charset=utf-8")))
 	}

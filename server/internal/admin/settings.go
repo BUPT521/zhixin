@@ -85,6 +85,11 @@ func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, s.maxJSON, &in) {
 		return
 	}
+	// 只有显式空数组或 ["*"] 才能开放注册。
+	if in.RegisterEmailDomains == nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "register_email_domains 必须是数组")
+		return
+	}
 	cleaned, err := config.ValidateEmailDomainList(in.RegisterEmailDomains)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())

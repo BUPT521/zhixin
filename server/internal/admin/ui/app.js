@@ -8,6 +8,7 @@ import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
 import { loadRetention, resetRetention } from './retention.js';
 import { loadFeedback, resetFeedback } from './feedback.js';
+import { loadSettings, resetSettings } from './settings.js';
 
 // ---- 静态矢量图标与品牌标识注入 ----
 document.querySelectorAll('.brand-mark[data-mark]').forEach((node) => {
@@ -209,6 +210,7 @@ function logout(msg) {
   resetRetention();
   resetAccounts();
   resetFeedback();
+  resetSettings();
   state.providers = [];
   state.models = [];
   state.upstreamNames.clear();
@@ -297,6 +299,7 @@ const loaders = {
   accounts: (userID) => (userID ? openAccountSearch(userID) : loadAccounts()),
   retention: loadRetention,
   feedback: loadFeedback,
+  settings: loadSettings,
 };
 
 const mobileBar = $('#mobile-bottom-bar');
@@ -323,6 +326,7 @@ const SHEET_GROUPS = [
       { id: 'key-usage', label: '密钥用量', icon: 'keys' },
       { id: 'retention', label: '留存', icon: 'retention' },
       { id: 'feedback', label: '应用反馈', icon: 'feedback' },
+      { id: 'settings', label: '注册域名', icon: 'shieldCheck' },
     ],
   },
 ];

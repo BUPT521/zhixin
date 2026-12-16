@@ -91,6 +91,7 @@ func TestRegisterUIServesAllAssets(t *testing.T) {
 		"/admin/accounts.js":  "text/javascript; charset=utf-8",
 		"/admin/retention.js": "text/javascript; charset=utf-8",
 		"/admin/feedback.js":  "text/javascript; charset=utf-8",
+		"/admin/settings.js":  "text/javascript; charset=utf-8",
 	}
 	for path, wantType := range assets {
 		r := httptest.NewRecorder()
