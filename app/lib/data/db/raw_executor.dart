@@ -60,6 +60,19 @@ bool isUniqueConstraintError(Object error) {
               sqlite.SqlExtendedError.SQLITE_CONSTRAINT_PRIMARYKEY);
 }
 
+/// 约束失败的具体原因（例如哪一条 CHECK 不满足）；不是约束错误时为 null。
+///
+/// 同步与导入用它把“这一行不符合本机表定义”写成可读说明，而不是把原生
+/// SQLite 的错误文本直接交给界面。
+String? sqliteConstraintDetail(Object error) {
+  final cause = unwrapDatabaseError(error);
+  if (cause is! sqlite.SqliteException ||
+      cause.resultCode != sqlite.SqlError.SQLITE_CONSTRAINT) {
+    return null;
+  }
+  return cause.message;
+}
+
 /// 按语句开头的关键字给原生语句分类；前导空白不影响判断。
 ///
 /// 两条实现（drift 连接与只读副本用的 `sqlite3`）都按这一个分类分派，

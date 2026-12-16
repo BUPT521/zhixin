@@ -146,6 +146,17 @@ class SyncRepository {
       '1';
 
   Future<void> acceptCloud(int head, int generation) => _tx.run((txn) async {
+    if (generation < 1 || head < 0) {
+      throw const FormatException('无效的同步游标');
+    }
+    // 接收库应当是云端整库的落地结果；还留着待推记录说明调用路径错了，
+    // 直接报错，别让新游标盖过尚未同步的本机修改。
+    final pending = await txn.executor.rawQuery(
+      'SELECT 1 FROM sync_outbox LIMIT 1',
+    );
+    if (pending.isNotEmpty) {
+      throw StateError('接收库还有待推记录，不能登记云端游标');
+    }
     await _save(txn, head, generation);
   });
 
@@ -325,6 +336,13 @@ class SyncRepository {
         if (isUniqueConstraintError(error)) {
           Error.throwWithStackTrace(
             SyncRowConflict(row.tableName, row.rowId),
+            stack,
+          );
+        }
+        final detail = sqliteConstraintDetail(error);
+        if (detail != null) {
+          Error.throwWithStackTrace(
+            FormatException('同步行不符合本机约束：${row.tableName}（$detail）'),
             stack,
           );
         }

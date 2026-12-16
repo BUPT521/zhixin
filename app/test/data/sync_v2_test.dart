@@ -145,6 +145,55 @@ void main() {
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
   });
+  test('CHECK 约束不满足时回滚整页并把约束原因写进说明', () async {
+    await writes.run(
+      (txn) => txn.insertValues('material', {
+        'id': 'm',
+        'title': 'doc',
+        'source_kind': 'pdf',
+        'created_at': time,
+        'updated_at': time,
+      }),
+    );
+    await apply(0, [pageRow(1, id: 'p1')]);
+
+    await expectLater(
+      apply(1, [pageRow(2, id: 'p2', pageNo: 0)]),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('约束'), contains('material_page')),
+        ),
+      ),
+    );
+    expect((await repo.cursor()).lastSeq, 1);
+    expect(await repo.rowPayload('material_page', 'p2'), isNull);
+    expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
+
+    final invalid = row(2, id: 'b');
+    invalid.payload!['status'] = 'unknown';
+    await expectLater(
+      apply(1, [invalid]),
+      throwsA(isA<FormatException>()),
+      reason: '枚举取值不在本机 CHECK 约束里时整页拒绝',
+    );
+    expect((await repo.cursor()).lastSeq, 1);
+  });
+
+  test('接收云端时本机还有待推记录就拒绝登记游标', () async {
+    await insert();
+    await repo.queueBaseline(check);
+    expect(await repo.pendingCount(), 1);
+
+    await expectLater(repo.acceptCloud(0, 1), throwsStateError);
+    expect(await repo.cursor(), (lastSeq: 0, generation: 0));
+    expect(await repo.pendingCount(), 1);
+
+    await writes.run((txn) => txn.executor.execute('DELETE FROM sync_outbox'));
+    await repo.acceptCloud(0, 1);
+    expect(await repo.cursor(), (lastSeq: 0, generation: 1));
+  });
   test('推送期间同毫秒的再次编辑保留在队列', () async {
     await insert();
     final sent = await repo.snapshot();

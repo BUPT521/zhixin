@@ -262,6 +262,15 @@ class SyncService {
     );
   }
 
+  /// 自动同步是否值得在后台重试：断网、超时、限流与服务端 5xx 属于瞬时失败；
+  /// 认证、参数与世代变化要等用户处理，不在后台反复重试。
+  static bool isTransientFailure(Object error) =>
+      error is ServerProblem &&
+      (error.status == 0 ||
+          error.status == 408 ||
+          error.status == 429 ||
+          error.status >= 500);
+
   Future<void> schedule({Duration delay = const Duration(seconds: 5)}) async {
     _cancelSchedule();
     final ticket = _scheduleEpoch;
@@ -300,9 +309,7 @@ class SyncService {
         }
       } catch (e, st) {
         if (e is SyncNetworkDisabled || !valid()) return;
-        if (e is ServerProblem &&
-            (e.status == 0 || e.status >= 500) &&
-            retries < 3) {
+        if (isTransientFailure(e) && retries < 3) {
           _timer = Timer(Duration(seconds: 5 << retries++), attempt);
           return;
         }
@@ -336,6 +343,18 @@ class SyncService {
       return await action();
     } finally {
       _paused--;
+      if (_paused == 0) unawaited(_scheduleIfPending());
+    }
+  }
+
+  /// 暂停期间被取消的重试不会自己回来；恢复后还有待推记录时补排一轮。
+  Future<void> _scheduleIfPending() async {
+    if (_closed || !_canUseNetwork) return;
+    try {
+      if (await repo.pendingCount() == 0) return;
+      await schedule();
+    } catch (_) {
+      // 补排失败留到下一次提交或启动，不覆盖调用方已经拿到的结果。
     }
   }
 
