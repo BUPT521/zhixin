@@ -19,15 +19,18 @@ class _GateLease {
 class DatabaseGate {
   final Object _exclusiveScope = Object();
   final Object _sharedScope = Object();
+  final Object _barrierScope = Object();
 
   int _readers = 0;
   int _readEpoch = 0;
   bool _writerActive = false;
   bool _writerWaiting = false;
+  bool _barrierActive = false;
   bool _closed = false;
   final List<Completer<int>> _commitReaders = [];
   final List<Completer<int>> _readWaiters = [];
   final List<Completer<void>> _writeWaiters = [];
+  final List<Completer<void>> _barrierWaiters = [];
   final List<Completer<void>> _activeWriteWaiters = [];
   final List<Completer<void>> _idleWaiters = [];
   final List<void Function()> _postExclusiveActions = [];
@@ -50,6 +53,12 @@ class DatabaseGate {
     return lease is _GateLease && identical(lease.gate, this) && lease.active;
   }
 
+  /// 当前调用是否仍持有这一扇门的停写租约。
+  bool get holdsWriteBarrier {
+    final lease = Zone.current[_barrierScope];
+    return lease is _GateLease && identical(lease.gate, this) && lease.active;
+  }
+
   /// 现在没有读者在跑，也没有写者在执行或排队。
   ///
   /// 页面测试靠这一项等应用自己把排队的读写放完，不再按固定时长反复推进：
@@ -58,6 +67,8 @@ class DatabaseGate {
       _readers == 0 &&
       !_writerActive &&
       !_writerWaiting &&
+      !_barrierActive &&
+      _barrierWaiters.isEmpty &&
       _commitReaders.isEmpty &&
       _readWaiters.isEmpty &&
       _writeWaiters.isEmpty &&
@@ -69,12 +80,17 @@ class DatabaseGate {
   /// 清除当前执行区继承的本门共享与独占权限后再运行 [action]。
   T runWithoutScope<T>(T Function() action) {
     if (Zone.current[_exclusiveScope] == null &&
-        Zone.current[_sharedScope] == null) {
+        Zone.current[_sharedScope] == null &&
+        Zone.current[_barrierScope] == null) {
       return action();
     }
     return runZoned(
       action,
-      zoneValues: {_exclusiveScope: null, _sharedScope: null},
+      zoneValues: {
+        _exclusiveScope: null,
+        _sharedScope: null,
+        _barrierScope: null,
+      },
     );
   }
 
@@ -116,7 +132,7 @@ class DatabaseGate {
   /// 读到的也一定是这次提交之后的数据。重新登记的读者只继承本次共享读权，
   /// 不继承外层独占权限。
   Future<T> shared<T>(Future<T> Function() action, {bool newReader = false}) {
-    if (!newReader && (holdsExclusive || holdsShared)) {
+    if (!newReader && (holdsExclusive || holdsWriteBarrier || holdsShared)) {
       return action();
     }
     if (_closed) {
@@ -147,6 +163,10 @@ class DatabaseGate {
     if (holdsExclusive) {
       return action();
     }
+    if (holdsWriteBarrier) {
+      // 停写区里再要独占会等自己结束，这里直接报错，避免界面无响应。
+      return Future<T>.error(StateError('停写区还没结束，不能发起独占访问'));
+    }
     if (_closed) {
       return Future<T>.error(StateError('数据库连接已关闭'));
     }
@@ -164,6 +184,60 @@ class DatabaseGate {
         _releaseWrite();
       }
     });
+  }
+
+  /// 停写不停读：等待在途写者结束，期间新的写入与关库排队，读取继续放行。
+  ///
+  /// 导出这类只读长任务用它取得一致视图，不再用 [exclusive] 把界面读取一起
+  /// 挡住；区间内不能再发起独占访问，需要写入的动作放到区间之外。
+  Future<T> writeBarrier<T>(Future<T> Function() action) {
+    if (holdsExclusive || holdsWriteBarrier) {
+      return action();
+    }
+    if (holdsShared) {
+      return Future<T>.error(StateError('共享访问还没结束，不能发起停写'));
+    }
+    if (_closed) {
+      return Future<T>.error(StateError('数据库连接已关闭'));
+    }
+    return runWithRealAsync(() async {
+      await _acquireBarrier();
+      final lease = _GateLease(this);
+      try {
+        return await runZoned(action, zoneValues: {_barrierScope: lease});
+      } finally {
+        lease.active = false;
+        _releaseBarrier();
+      }
+    });
+  }
+
+  Future<void> _acquireBarrier() {
+    _accessCount++;
+    if (!_writerActive) {
+      _barrierActive = true;
+      // 先前排队的写者不再拦着新的读者，读者继续按共享访问执行。
+      _writerWaiting = false;
+      _drainWaiters();
+      return Future.value();
+    }
+    final waiter = Completer<void>();
+    _barrierWaiters.add(waiter);
+    return waiter.future;
+  }
+
+  void _releaseBarrier() {
+    _barrierActive = false;
+    if (_activeWriteWaiters.isNotEmpty) {
+      final nextClose = _activeWriteWaiters.removeAt(0);
+      _writerActive = true;
+      _writerWaiting = _writeWaiters.isNotEmpty;
+      nextClose.complete();
+      _completeIdleIfNeeded();
+      return;
+    }
+    _drainWaiters();
+    _completeIdleIfNeeded();
   }
 
   Future<int> _acquireRead(bool newReader) {
@@ -184,7 +258,7 @@ class DatabaseGate {
   bool _canRead() =>
       !_closed &&
       !_writerActive &&
-      !_writerWaiting &&
+      !(_writerWaiting && !_barrierActive) &&
       _activeWriteWaiters.isEmpty;
 
   void _releaseRead(int epoch) {
@@ -200,11 +274,12 @@ class DatabaseGate {
       return Future<void>.error(StateError('数据库连接已关闭'));
     }
     _accessCount++;
-    if (!_writerActive && _readers == 0) {
+    if (!_writerActive && !_barrierActive && _readers == 0) {
       _writerActive = true;
       return Future.value();
     }
-    _writerWaiting = true;
+    // 停写期间排队的写者不拦截新的读者，读取继续执行。
+    _writerWaiting = !_barrierActive;
     final waiter = Completer<void>();
     _writeWaiters.add(waiter);
     return waiter.future;
@@ -212,7 +287,7 @@ class DatabaseGate {
 
   Future<void> _acquireCloseWrite() {
     _accessCount++;
-    if (!_writerActive) {
+    if (!_writerActive && !_barrierActive) {
       _writerActive = true;
       return Future.value();
     }
@@ -277,6 +352,13 @@ class DatabaseGate {
         waiter.completeError(StateError('数据库连接已关闭'));
       }
     }
+    if (_barrierWaiters.isNotEmpty) {
+      final waiters = List<Completer<void>>.of(_barrierWaiters);
+      _barrierWaiters.clear();
+      for (final waiter in waiters) {
+        waiter.completeError(StateError('数据库连接已关闭'));
+      }
+    }
   }
 
   void _releaseWrite({bool runPostActions = true}) {
@@ -300,6 +382,13 @@ class DatabaseGate {
     _writerWaiting = false;
     if (_closed) {
       _rejectWaiters();
+    } else if (_barrierWaiters.isNotEmpty) {
+      // 在途写者结束后先把停写区交出去，再放行等待中的读者。
+      final next = _barrierWaiters.removeAt(0);
+      _barrierActive = true;
+      _writerWaiting = false;
+      next.complete();
+      _drainWaiters();
     } else {
       _drainWaiters();
     }
@@ -320,6 +409,11 @@ class DatabaseGate {
         _writerActive ||
         _readers > 0 ||
         _activeWriteWaiters.isNotEmpty) {
+      return;
+    }
+    if (_barrierActive) {
+      // 停写期间只放行读者，排队的写者留到停写区结束。
+      _grantReads(_readWaiters);
       return;
     }
     if (_commitReaders.isNotEmpty) {

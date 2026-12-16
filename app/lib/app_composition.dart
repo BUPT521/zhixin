@@ -47,6 +47,7 @@ import 'data/cloud/telemetry_store.dart';
 import 'data/db/app_database.dart';
 import 'data/repository/sync_repository.dart';
 import 'data/db/database_gate.dart';
+import 'data/db/drift/tables.dart' show syncedTableNames;
 import 'data/db/guarded_database.dart';
 import 'data/db/local_data_reset.dart';
 import 'data/db/raw_executor.dart';
@@ -144,6 +145,10 @@ class AppComposition {
 
   int _operationEpoch = 0;
   int get operationEpoch => _operationEpoch;
+
+  /// 已提交的本机业务行修改计数，接收云端期间据此判断旧库在拉取期间是否被改过。
+  int _localDataChanges = 0;
+  int get localDataChanges => _localDataChanges;
 
   late ConversationRepository _conversations;
   late QuestionRepository _questions;
@@ -480,7 +485,10 @@ class AppComposition {
     if (previousFailure != null) {
       crashLog.record(previousFailure, previousStack, kind: 'startup_previous');
     }
-    _db.onCommitted = maintenance.onCommitted;
+    _db.onCommitted = (tables) {
+      if (tables.any(syncedTableNames.contains)) _localDataChanges++;
+      maintenance.onCommitted(tables);
+    };
     _db.onCommitError = (error, stack) =>
         crashLog.record(error, stack, kind: 'post_commit');
     _dbWired = true;
@@ -660,68 +668,84 @@ class AppComposition {
 
     return sync.withSyncPaused(() async {
       check();
-      final result = await _gate.exclusive<SyncResult?>(() async {
+      // 第一段停写不停读：导出与保存备份期间界面仍可读取旧库。备份基于
+      // 这一段的同一个一致视图，之后拉取放在锁外，主库继续可读可写。
+      final prepared = await _gate.writeBarrier<({int changes})?>(() async {
         check();
         final backup = await _dataPackages.exportPackage();
         await _dataPackages.inspectPackage(backup);
         check();
         if (!await saveBackup(backup)) return null;
         check();
-        final temp = await Directory.systemTemp.createTemp('zhixin-sync-');
+        return (changes: _localDataChanges);
+      });
+      if (prepared == null) return null;
+      check();
+
+      // 第二段：候选库拉取只写临时目录，不占用主库的读写队列。
+      SyncResult? result;
+      final temp = await Directory.systemTemp.createTemp('zhixin-sync-');
+      try {
+        final path = '${temp.path}/$zhixinDbFileName';
+        final staged = await openZhixinDatabase(path: path, clock: clock);
+        final receiver = SyncService(
+          account: sync.account,
+          database: staged,
+          pullOnly: true,
+          assets: AssetStore(filesDir: temp.path, clock: clock),
+          cache: AttachmentCache(filesDir: () => temp.path),
+          clock: clock,
+          networkAllowed: () {
+            check();
+            return true;
+          },
+          recordFailure: sync.recordFailure,
+        );
         try {
-          final path = '${temp.path}/$zhixinDbFileName';
-          final staged = await openZhixinDatabase(path: path, clock: clock);
-          final receiver = SyncService(
-            account: sync.account,
-            database: staged,
-            pullOnly: true,
-            assets: AssetStore(filesDir: temp.path, clock: clock),
-            cache: AttachmentCache(filesDir: () => temp.path),
-            clock: clock,
-            networkAllowed: () {
+          var pulled = await receiver.syncNow();
+          while (true) {
+            final cursor = await receiver.repo.cursor();
+            if (cursor.generation != confirmation.state.generation ||
+                cursor.lastSeq < confirmation.state.head) {
+              throw const SyncGenerationChanged();
+            }
+            final packages = DataPackageService(
+              filesDir: temp.path,
+              dbPath: path,
+              appVersion: appVersion,
+              schemaVersion: zhixinSchemaVersion,
+              clock: clock,
+            );
+            final inspection = await packages.inspectPackage(
+              await packages.exportPackage(),
+            );
+            check();
+            final latest = await sync.prepareRebaseline();
+            check();
+            if (latest.state.generation != cursor.generation ||
+                latest.state.head < cursor.lastSeq) {
+              throw const SyncGenerationChanged();
+            }
+            if (latest.state.head > cursor.lastSeq) {
+              final more = await receiver.syncNow();
+              pulled = SyncResult(
+                pulledCommits: pulled.pulledCommits + more.pulledCommits,
+                downloadedAssets:
+                    pulled.downloadedAssets + more.downloadedAssets,
+              );
+              continue;
+            }
+            // 第三段独占换库：拉取期间允许用户写入，换库前复核旧库的
+            // 业务行没有被改过，改过就放弃这次接收并保留本机修改。
+            await _gate.exclusive<void>(() async {
               check();
-              return true;
-            },
-            recordFailure: sync.recordFailure,
-          );
-          try {
-            var pulled = await receiver.syncNow();
-            while (true) {
-              final cursor = await receiver.repo.cursor();
-              if (cursor.generation != confirmation.state.generation ||
-                  cursor.lastSeq < confirmation.state.head) {
-                throw const SyncGenerationChanged();
+              if (_localDataChanges != prepared.changes) {
+                throw StateError('接收期间本机数据有修改，这次没有替换本机数据；请核对后重新接收云端记录');
               }
-              final packages = DataPackageService(
-                filesDir: temp.path,
-                dbPath: path,
-                appVersion: appVersion,
-                schemaVersion: zhixinSchemaVersion,
-                clock: clock,
-              );
-              final inspection = await packages.inspectPackage(
-                await packages.exportPackage(),
-              );
-              check();
               maintenance.cancelIndexTimer();
               _searchIndexService?.invalidatePending();
               await _searchIndexService?.release();
               check();
-              final latest = await sync.prepareRebaseline();
-              check();
-              if (latest.state.generation != cursor.generation ||
-                  latest.state.head < cursor.lastSeq) {
-                throw const SyncGenerationChanged();
-              }
-              if (latest.state.head > cursor.lastSeq) {
-                final more = await receiver.syncNow();
-                pulled = SyncResult(
-                  pulledCommits: pulled.pulledCommits + more.pulledCommits,
-                  downloadedAssets:
-                      pulled.downloadedAssets + more.downloadedAssets,
-                );
-                continue;
-              }
               await _dataPackages.restorePackage(
                 inspection,
                 currentDb: _connection!,
@@ -737,26 +761,25 @@ class AppComposition {
               );
               _operationEpoch++;
               await _attachmentCache.markPendingRebuild();
-              return pulled;
-            }
-          } finally {
-            await receiver.close();
-            await staged.close();
+            });
+            result = pulled;
+            break;
           }
         } finally {
-          try {
-            await temp.delete(recursive: true);
-          } catch (_) {
-            // 临时目录清理失败不影响已经完成的接收；残留文件由系统清理。
-          }
+          await receiver.close();
+          await staged.close();
         }
-      });
-      if (result != null) {
-        await sync.releaseSyncCursor();
-        await _personas.load();
-        await _invalidatePendingWork();
-        maintenance.scheduleAttachmentMaintenance();
+      } finally {
+        try {
+          await temp.delete(recursive: true);
+        } catch (_) {
+          // 临时目录清理失败不影响已经完成的接收；残留文件由系统清理。
+        }
       }
+      await sync.releaseSyncCursor();
+      await _personas.load();
+      await _invalidatePendingWork();
+      maintenance.scheduleAttachmentMaintenance();
       return result;
     });
   }

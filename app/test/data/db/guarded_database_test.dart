@@ -444,4 +444,92 @@ void main() {
     );
     expect((rows.single['c']! as num).toInt(), 1);
   });
+
+  test('停写期间读取继续，写入排队到停写结束之后', () async {
+    final gate = DatabaseGate();
+    final order = <String>[];
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final barrier = gate.writeBarrier(() async {
+      order.add('barrier-start');
+      entered.complete();
+      await release.future;
+      order.add('barrier-end');
+    });
+    await entered.future;
+
+    final read = gate.shared(() async {
+      order.add('read');
+      return 42;
+    });
+    final write = gate.exclusive(() async => order.add('write'));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(order, ['barrier-start', 'read'], reason: '停写不拦读取，写入要等到停写结束');
+    expect(gate.idle, isFalse);
+
+    release.complete();
+    await barrier;
+    expect(await read, 42);
+    await write;
+    expect(order, ['barrier-start', 'read', 'barrier-end', 'write']);
+    expect(gate.idle, isTrue);
+  });
+
+  test('停写区里再读直接执行，独占访问被拒绝', () async {
+    final gate = DatabaseGate();
+    await gate.writeBarrier(() async {
+      expect(gate.holdsWriteBarrier, isTrue);
+      expect(gate.holdsExclusive, isFalse);
+      expect(gate.holdsShared, isFalse);
+      expect(await gate.shared(() async => 1), 1);
+      await expectLater(
+        gate.exclusive(() async => 2),
+        throwsA(isA<StateError>()),
+      );
+    });
+    expect(gate.idle, isTrue);
+  });
+
+  test('在途写者结束后才进入停写区，关库等停写结束', () async {
+    final gate = DatabaseGate();
+    final writerEntered = Completer<void>();
+    final releaseWriter = Completer<void>();
+    final writer = gate.exclusive(() async {
+      writerEntered.complete();
+      await releaseWriter.future;
+    });
+    await writerEntered.future;
+
+    var barrierStarted = false;
+    final barrier = gate.writeBarrier(() async {
+      barrierStarted = true;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(barrierStarted, isFalse, reason: '停写区要等在途写者结束');
+
+    releaseWriter.complete();
+    await writer;
+    await barrier;
+    expect(barrierStarted, isTrue);
+
+    // 停写期间请求关库：等停写区结束才真正关闭。
+    final enterAgain = Completer<void>();
+    final releaseAgain = Completer<void>();
+    final second = gate.writeBarrier(() async {
+      enterAgain.complete();
+      await releaseAgain.future;
+    });
+    await enterAgain.future;
+    var closed = false;
+    final closing = gate.closeExclusive(() async {
+      closed = true;
+    }, permanent: true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(closed, isFalse, reason: '关库要等停写区结束');
+
+    releaseAgain.complete();
+    await second;
+    await closing;
+    expect(closed, isTrue);
+  });
 }
