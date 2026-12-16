@@ -50,6 +50,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
 
   /// 结果序号：两次结果之间又来了新的，前一次就不再回填。
   int _latest = 0;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -66,6 +67,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
   }
 
   void _subscribe() {
+    final generation = ++_generation;
     final previous = _subscription;
     _subscription = null;
     if (previous != null) unawaited(previous.cancel());
@@ -73,11 +75,11 @@ class _LiveViewState<T> extends State<LiveView<T>> {
     if (stream == null) return;
     _subscription = stream.listen(
       (data) async {
-        if (!mounted) return;
+        if (!mounted || generation != _generation) return;
         final request = ++_latest;
         // 读取可以立刻发起，回填要等切栏、返回与推入动画结束（ADR-0007）。
         await context.afterTransition();
-        if (!mounted || request != _latest) return;
+        if (!mounted || generation != _generation || request != _latest) return;
         setState(() {
           _data = data;
           _received = true;
@@ -85,7 +87,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
         widget.onData?.call(data);
       },
       onError: (Object error, StackTrace stack) {
-        if (!mounted) return;
+        if (!mounted || generation != _generation) return;
         widget.onError?.call(error, stack);
       },
     );
@@ -93,6 +95,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
 
   @override
   void dispose() {
+    _generation++;
     final subscription = _subscription;
     _subscription = null;
     if (subscription != null) unawaited(subscription.cancel());

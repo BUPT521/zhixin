@@ -85,6 +85,30 @@ class _FakeDatabase implements RawDatabase {
 }
 
 void main() {
+  test('提交时登记的独立读先于已排队的写者，普通读仍排在写者之后', () async {
+    final gate = DatabaseGate();
+    final order = <String>[];
+    final started = Completer<void>();
+    final proceed = Completer<void>();
+    late Future<void> read;
+    final first = gate.exclusive(() async {
+      started.complete();
+      await proceed.future;
+      read = gate.shared(() async {
+        await Future<void>.delayed(Duration.zero);
+        order.add('commit');
+      }, newReader: true);
+    });
+    await started.future;
+    final writer = gate.exclusive(() async => order.add('writer'));
+    final other = gate.shared(() async => order.add('other'));
+    proceed.complete();
+    await first;
+    await Future.wait([writer, read, other]);
+    expect(order, ['commit', 'writer', 'other']);
+    expect(gate.idle, isTrue);
+  });
+
   test('事务内的 rawQuery 使用当前事务执行器', () async {
     final fake = _FakeDatabase();
     final db = GuardedDatabase(gate: DatabaseGate(), resolve: () => fake);

@@ -25,6 +25,7 @@ class DatabaseGate {
   bool _writerActive = false;
   bool _writerWaiting = false;
   bool _closed = false;
+  final List<Completer<int>> _commitReaders = [];
   final List<Completer<int>> _readWaiters = [];
   final List<Completer<void>> _writeWaiters = [];
   final List<Completer<void>> _activeWriteWaiters = [];
@@ -57,6 +58,7 @@ class DatabaseGate {
       _readers == 0 &&
       !_writerActive &&
       !_writerWaiting &&
+      _commitReaders.isEmpty &&
       _readWaiters.isEmpty &&
       _writeWaiters.isEmpty &&
       _activeWriteWaiters.isEmpty;
@@ -123,7 +125,7 @@ class DatabaseGate {
     // 后台数据库隔离区经跨 isolate 端口异步回传结果；通过真实调度执行区跑完
     // 读写，既避免测试 FakeAsync 与 tester.runAsync 互等，也保持调用方的错误区。
     return runWithRealAsync(() async {
-      final epoch = await _acquireRead();
+      final epoch = await _acquireRead(newReader);
       final lease = _GateLease(this);
       try {
         return await runZoned(
@@ -164,7 +166,7 @@ class DatabaseGate {
     });
   }
 
-  Future<int> _acquireRead() {
+  Future<int> _acquireRead(bool newReader) {
     if (_closed) {
       return Future<int>.error(StateError('数据库连接已关闭'));
     }
@@ -174,7 +176,8 @@ class DatabaseGate {
       return Future.value(_readEpoch);
     }
     final waiter = Completer<int>();
-    _readWaiters.add(waiter);
+    // 变更流在清除租约后同步通知订阅者，因此不能依赖 holdsExclusive。
+    (newReader && _writerActive ? _commitReaders : _readWaiters).add(waiter);
     return waiter.future;
   }
 
@@ -258,6 +261,8 @@ class DatabaseGate {
 
   void _rejectWaiters() {
     _writerWaiting = false;
+    _readWaiters.addAll(_commitReaders);
+    _commitReaders.clear();
     if (_readWaiters.isNotEmpty) {
       final waiters = List<Completer<int>>.of(_readWaiters);
       _readWaiters.clear();
@@ -317,6 +322,11 @@ class DatabaseGate {
         _activeWriteWaiters.isNotEmpty) {
       return;
     }
+    if (_commitReaders.isNotEmpty) {
+      _writerWaiting = _writeWaiters.isNotEmpty;
+      _grantReads(_commitReaders);
+      return;
+    }
     if (_writeWaiters.isNotEmpty) {
       final waiter = _writeWaiters.removeAt(0);
       _writerActive = true;
@@ -324,9 +334,12 @@ class DatabaseGate {
       waiter.complete();
       return;
     }
-    if (_readWaiters.isEmpty) return;
-    final waiters = List<Completer<int>>.of(_readWaiters);
-    _readWaiters.clear();
+    _grantReads(_readWaiters);
+  }
+
+  void _grantReads(List<Completer<int>> queue) {
+    final waiters = List<Completer<int>>.of(queue);
+    queue.clear();
     _readers = waiters.length;
     final epoch = _readEpoch;
     for (final waiter in waiters) {
