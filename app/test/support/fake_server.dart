@@ -111,6 +111,11 @@ class FakeServer {
   /// 收到 `POST /v1/sync/commits`（推送）之前调用的回调。
   Future<void> Function()? onPush;
 
+  /// 收到 `POST /v2/sync/rebaseline`（整库重建）处理之前调用的回调。
+  ///
+  /// 用例用它模拟确认之后、服务端事务之前另一端又写入了一次。
+  Future<void> Function()? onRebaseline;
+
   /// 拉取单页最多返回多少条提交；为空时按请求 `limit` 返回。
   int? pullPageSize;
 
@@ -595,6 +600,7 @@ class FakeServer {
     }
     if (method == 'POST' && path == '/v2/sync/rebaseline') {
       _touchDevice(userId, request);
+      await onRebaseline?.call();
       if (body['expected_head'] != v2HeadOf(userId) ||
           body['expected_generation'] != v2GenOf(userId)) {
         return _problem(409, 'conflict', extra: {'reason': 'baseline_changed'});
