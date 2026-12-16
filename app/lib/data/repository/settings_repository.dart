@@ -28,8 +28,11 @@ class SettingsRepository {
     transaction?.touchTable('app_meta');
   }
 
-  Future<String?> metadata(String key) async {
-    return _db.selectGenerated((db) => db.appMetaValue(key).getSingleOrNull());
+  Future<String?> metadata(String key, {WriteTransaction? transaction}) async {
+    return writeExecutor(
+      transaction,
+      _db,
+    ).selectGenerated((db) => db.appMetaValue(key).getSingleOrNull());
   }
 
   Future<void> setMetadata(

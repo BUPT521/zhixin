@@ -32,8 +32,11 @@ class StudyLogService {
 
   static const Duration activeBeatGapLimit = Duration(minutes: 5);
 
-  Future<FocusTimerState> focusState() async {
-    final raw = await settings.metadata(FocusTimerState.metaKey);
+  Future<FocusTimerState> focusState({WriteTransaction? transaction}) async {
+    final raw = await settings.metadata(
+      FocusTimerState.metaKey,
+      transaction: transaction,
+    );
     return FocusTimerState.decode(raw);
   }
 
@@ -54,9 +57,9 @@ class StudyLogService {
     String? conversationId,
     String? questionId,
     String note = '',
-  }) async {
+  }) => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
-    final current = await focusState();
+    final current = await focusState(transaction: txn);
     if (current.isRunning) return current;
     final next = FocusTimerState(
       status: FocusTimerStatus.running,
@@ -68,13 +71,13 @@ class StudyLogService {
       questionId: questionId ?? current.questionId,
       note: note.trim().isNotEmpty ? note.trim() : current.note,
     );
-    await _saveFocusState(next);
+    await _saveFocusState(next, transaction: txn);
     return next;
-  }
+  });
 
-  Future<FocusTimerState> pauseFocus() async {
+  Future<FocusTimerState> pauseFocus() => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
-    final current = await focusState();
+    final current = await focusState(transaction: txn);
     if (!current.isRunning) return current;
     final elapsed = current.elapsedMillisAt(now);
     final next = FocusTimerState(
@@ -86,54 +89,54 @@ class StudyLogService {
       questionId: current.questionId,
       note: current.note,
     );
-    await _saveFocusState(next);
+    await _saveFocusState(next, transaction: txn);
     return next;
-  }
+  });
 
   /// 结束专注计时：累计至少 1 秒时写入 `study_log(mode='focus')` 并清空状态。
-  Future<WriteResult> finishFocus() async {
+  Future<WriteResult> finishFocus() => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
-    final current = await focusState();
+    final current = await focusState(transaction: txn);
     if (!current.isActive) {
       return const WriteResult.skipped('当前没有进行中的专注计时');
     }
     final totalSeconds = (current.elapsedMillisAt(now) / 1000).floor();
-    return transactions.run((txn) async {
-      await _saveFocusState(const FocusTimerState(), transaction: txn);
-      if (totalSeconds <= 0) {
-        return const WriteResult.skipped('本次专注不足 1 秒，未计入学习时长');
-      }
-      final endedAt = now;
-      final startedAt = endedAt.subtract(Duration(seconds: totalSeconds));
-      final id = await studyLogs.insert(
-        goalId: current.goalId,
-        materialId: current.materialId,
-        conversationId: current.conversationId,
-        questionId: current.questionId,
-        mode: StudyLogMode.focus,
-        startedAt: startedAt,
-        endedAt: endedAt,
-        durationSeconds: totalSeconds,
-        note: current.note,
-        transaction: txn,
-      );
-      await receipts?.create(
-        actionKind: 'add_focus_study_log',
-        summary: '记录专注学习 ${(totalSeconds / 60).ceil()} 分钟',
-        undoPayloadJson: jsonEncode({
-          'op': 'undo_create',
-          'table': 'study_log',
-          'row_id': id,
-        }),
-        conversationId: current.conversationId,
-        transaction: txn,
-      );
-      return txn.result();
-    });
-  }
+    await _saveFocusState(const FocusTimerState(), transaction: txn);
+    if (totalSeconds <= 0) {
+      return const WriteResult.skipped('本次专注不足 1 秒，未计入学习时长');
+    }
+    final endedAt = now;
+    final startedAt = endedAt.subtract(Duration(seconds: totalSeconds));
+    final id = await studyLogs.insert(
+      goalId: current.goalId,
+      materialId: current.materialId,
+      conversationId: current.conversationId,
+      questionId: current.questionId,
+      mode: StudyLogMode.focus,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      durationSeconds: totalSeconds,
+      note: current.note,
+      transaction: txn,
+    );
+    await receipts?.create(
+      actionKind: 'add_focus_study_log',
+      summary: '记录专注学习 ${(totalSeconds / 60).ceil()} 分钟',
+      undoPayloadJson: jsonEncode({
+        'op': 'undo_create',
+        'table': 'study_log',
+        'row_id': id,
+      }),
+      conversationId: current.conversationId,
+      transaction: txn,
+    );
+    return txn.result();
+  });
 
   /// 取消当前专注计时，不计入学习时长。
-  Future<void> discardFocus() => _saveFocusState(const FocusTimerState());
+  Future<void> discardFocus() => transactions.run(
+    (txn) => _saveFocusState(const FocusTimerState(), transaction: txn),
+  );
 
   /// 记录一次前台活跃心跳；若专注计时器正运行则按防双算原则直接跳过。
   Future<String?> recordActiveBeat({
@@ -144,13 +147,13 @@ class StudyLogService {
     String? materialId,
     String? conversationId,
     String? questionId,
-  }) async {
+  }) => transactions.run((txn) async {
     if (incrementSeconds <= 0) return activeLogId;
-    final focus = await focusState();
+    final focus = await focusState(transaction: txn);
     if (focus.isRunning) return activeLogId;
     final utcBeat = beatAt.toUtc();
     if (activeLogId != null) {
-      final existing = await studyLogs.byId(activeLogId);
+      final existing = await studyLogs.byId(activeLogId, transaction: txn);
       if (existing != null &&
           existing.mode == StudyLogMode.active &&
           existing.goalId == goalId &&
@@ -160,6 +163,7 @@ class StudyLogService {
           utcBeat.difference(existing.endedAt) <= activeBeatGapLimit) {
         await studyLogs.extendActive(
           existing.id,
+          transaction: txn,
           endedAt: utcBeat,
           durationSeconds: existing.durationSeconds + incrementSeconds,
         );
@@ -172,11 +176,12 @@ class StudyLogService {
       conversationId: conversationId,
       questionId: questionId,
       mode: StudyLogMode.active,
+      transaction: txn,
       startedAt: utcBeat.subtract(Duration(seconds: incrementSeconds)),
       endedAt: utcBeat,
       durationSeconds: incrementSeconds,
     );
-  }
+  });
 
   /// 手动补录学习时长（至少 1 分钟，至多 12 小时）。
   Future<WriteResult> addManualLog({
