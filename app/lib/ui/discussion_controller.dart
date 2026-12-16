@@ -539,7 +539,6 @@ class DiscussionController extends ChangeNotifier {
         _visibleAnswerNotice(result.outcome),
         skipped: result.skipped,
       );
-      await deleteTemporaryCaptures(picks);
     } catch (error, stack) {
       if (!sent && scope != null && paths.isNotEmpty) {
         await discardCapturedImages(scope, paths);
@@ -562,6 +561,9 @@ class DiscussionController extends ChangeNotifier {
         retryable: saved,
       );
     } finally {
+      // 临时副本只服务这一次发送：发出之后即使页面已经退出，也要删掉缓存里的
+      // 取图副本；失败时保留它们，用户还能在原页面重试。
+      if (sent) await deleteTemporaryCaptures(picks);
       _endReply(
         cancel,
         outcome: outcome,
