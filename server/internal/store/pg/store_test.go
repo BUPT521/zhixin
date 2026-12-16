@@ -66,7 +66,7 @@ func newTestStoreWith(t *testing.T, objects objectstore.Store) *Store {
 // 多一张是无害的，少一张会让重建后的库里留下旧表，下一次建表在 CI 上失败；这条
 // 用例不需要数据库，改动 schema.sql 时立刻能发现两边漂移。
 func TestDropListCoversSchema(t *testing.T) {
-	schema, err := os.ReadFile("../schema.sql")
+	schema, err := os.ReadFile("schema.sql")
 	if err != nil {
 		t.Fatalf("读 schema.sql: %v", err)
 	}

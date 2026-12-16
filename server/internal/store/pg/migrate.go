@@ -9,15 +9,13 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/BUPT521/zhixin/server/internal/store"
 )
 
 const migrationAdvisoryLockKey = "zhixin_schema_migrations"
 
 // ApplySchema 在空库上按 schema.sql 建表，并写入建库标记与基线迁移记录。
 func (s *Store) ApplySchema(ctx context.Context) error {
-	if _, err := s.pool.Exec(ctx, store.Schema); err != nil {
+	if _, err := s.pool.Exec(ctx, Schema); err != nil {
 		return fmt.Errorf("pg: 建表失败: %w", err)
 	}
 	if err := s.seedInstallAndMigrations(ctx); err != nil {
@@ -37,7 +35,7 @@ func (s *Store) seedInstallAndMigrations(ctx context.Context) error {
 	); err != nil {
 		return fmt.Errorf("pg: 写入建库标记失败: %w", err)
 	}
-	migrations, err := store.Migrations()
+	migrations, err := Migrations()
 	if err != nil {
 		return err
 	}
@@ -59,7 +57,7 @@ func (s *Store) seedInstallAndMigrations(ctx context.Context) error {
 // ApplySchema（或手工执行 schema.sql）完成建库。对尚未建 schema_migrations 但已有
 // app_user 的 schema 34 存量库，先登记基线版本 1，再在事务里顺序执行后续迁移。
 func (s *Store) Migrate(ctx context.Context) (int, error) {
-	migrations, err := store.Migrations()
+	migrations, err := Migrations()
 	if err != nil {
 		return 0, err
 	}

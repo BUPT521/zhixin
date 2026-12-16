@@ -7,8 +7,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/BUPT521/zhixin/server/internal/store"
 )
 
 type schemaSpec struct {
@@ -247,7 +245,7 @@ type liveConstraint struct {
 // CheckSchema 在启动与迁移之后把当前库的表、列类型、可空性、默认值、索引与
 // 约束（主键、唯一、外键、CHECK）同 schema.sql 核对一遍（Z12、ADR-0096、ADR-0102）。
 func (s *Store) CheckSchema(ctx context.Context) error {
-	spec, err := parseSchema(store.Schema)
+	spec, err := parseSchema(Schema)
 	if err != nil {
 		return fmt.Errorf("pg: 读 schema.sql 失败: %w", err)
 	}

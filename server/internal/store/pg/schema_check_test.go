@@ -4,15 +4,13 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/BUPT521/zhixin/server/internal/store"
 )
 
 // TestParseSchemaReadsEveryTable 核对启动核对能读懂 schema.sql：表数、列类型、空性、
 // 默认值、索引与约束（主键、唯一、外键、CHECK）都不误读。它不需要数据库，改
 // schema.sql 时立刻能发现解析失败。
 func TestParseSchemaReadsEveryTable(t *testing.T) {
-	spec, err := parseSchema(store.Schema)
+	spec, err := parseSchema(Schema)
 	if err != nil {
 		t.Fatalf("parseSchema: %v", err)
 	}

@@ -1,5 +1,5 @@
-// Package store 保存服务端的表结构、编号迁移与连接入口。
-package store
+// schema.sql、迁移脚本与 store.go 原先单独成包，服务端只剩 pg 这一处使用方，\n// 表结构与迁移入口随 pg 一起收拢。
+package pg
 
 import (
 	"embed"
