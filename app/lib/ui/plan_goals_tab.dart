@@ -87,6 +87,12 @@ class PlanGoalsTab extends StatelessWidget {
     // 不会分叉。
     final commands =
         <({String label, IconData icon, bool destructive, VoidCallback run})>[
+          (
+            label: '主动复习',
+            icon: FLucideIcons.listChecks,
+            destructive: false,
+            run: () => actions.startReview(goal),
+          ),
           if (goal.active)
             (
               label: '暂停目标',

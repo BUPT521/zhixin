@@ -26,6 +26,7 @@ import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_segmented.dart';
+import 'zhixin_toast.dart';
 
 /// 安排页的学习事项与目标。
 class PlanPage extends StatefulWidget {
@@ -264,6 +265,16 @@ class _PlanPageState extends State<PlanPage>
       onOpenLearning: (id) => openLearning(context, id, planItemId: item.id),
     ),
     openDiscussion: openDiscussion,
+    startReview: (goal) async {
+      final ids = await AppScope.of(context).chat.learning
+          .activeReviewIds(goalId: goal.id);
+      if (!mounted) return;
+      if (ids.isEmpty) {
+        showToast(context, '这个目标下还没有可复习的题目。');
+        return;
+      }
+      await openReviewRound(context, ids);
+    },
   );
 
   String _goalName(PlanOverview? week, String? id) =>

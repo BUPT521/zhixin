@@ -18,7 +18,7 @@ void main() {
     expect(find.text('本周累计'), findsOneWidget);
     expect(find.text('还没有记录'), findsNWidgets(2));
     expect(find.text('今天没有到期题目'), findsOneWidget);
-    expect(find.text('去题库复习'), findsOneWidget);
+    expect(find.text('开始主动复习'), findsOneWidget);
 
     // 补录一条今日的纸笔学习：首页订阅带回了重读，不需要手动刷新。
     await tester.runAsync(

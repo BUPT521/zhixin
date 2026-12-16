@@ -64,6 +64,7 @@ class PlanActions {
     required this.redo,
     required this.captureForItem,
     required this.openDiscussion,
+    required this.startReview,
   });
 
   /// 页面传进来的上下文；每次重建都换一份，对话框与提示都从这里取主题。
@@ -80,6 +81,9 @@ class PlanActions {
   final PlanOpenStudy redo;
   final PlanOpenStudy captureForItem;
   final PlanOpenDiscussion openDiscussion;
+
+  /// 按目标开始一轮主动复习；题目在进入第一题前固定。
+  final Future<void> Function(LearningGoal goal) startReview;
 
   /// 新建事项；对话框里没有选择目标时写入无归属的事项。归属选项只列进行中的
   /// 目标，已暂停与已结束的目标不再接受新事项。

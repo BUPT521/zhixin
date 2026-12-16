@@ -518,6 +518,17 @@ class _NowPageState extends State<NowPage>
 
   /// 气泡卡：学习计时与统计。今日到期数与今日、本周累计时长写在卡里，专注
   /// 与到期复习各给一个入口（02 第 2.1 节）。
+  /// 到期数为零时的主动复习：按目标与标签交集筛选，包含已掌握题。
+  Future<void> _startActiveReview() async {
+    final ids = await AppScope.of(context).chat.learning.activeReviewIds();
+    if (!mounted) return;
+    if (ids.isEmpty) {
+      showToast(context, '还没有可复习的题目，先去题库加几道题。');
+      return;
+    }
+    await openReviewRound(context, ids);
+  }
+
   Widget _studyBubble(ZhixinTheme theme, NowActivity activity) {
     final due = activity.dueQuestionCount;
     return NowBubble(
@@ -572,7 +583,7 @@ class _NowPageState extends State<NowPage>
                   child: const Text('开始复习'),
                 )
               else
-                NowBubbleLink(label: '去题库复习', onPressed: widget.onOpenRecords),
+                NowBubbleLink(label: '开始主动复习', onPressed: _startActiveReview),
             ],
           ),
           SizedBox(height: theme.space.xs),
