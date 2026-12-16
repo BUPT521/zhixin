@@ -75,9 +75,7 @@ class AppMaintenance {
   void onCommitted(Set<String> tables) {
     if (_disposed || _composition.closing) return;
     final sync = _composition.sync;
-    // 回执出队只会触及队列和游标，远端落库也不应再次调度同步。
-    if (tables.contains('sync_outbox') &&
-        tables.any(syncedTableNames.contains) &&
+    if (shouldScheduleSync(tables) &&
         sync != null &&
         _composition.networkAllowed) {
       unawaited(
@@ -92,6 +90,13 @@ class AppMaintenance {
     if (!tables.any(AppComposition.searchIndexSourceTables.contains)) return;
     refreshSearchIndex();
   }
+
+  /// 提交之后是否要调度同步。
+  ///
+  /// 回执出队只会触及队列和游标，远端落库也不应再次调度同步；只有业务行与
+  /// 待推队列同时变化时才安排一轮，避免空同步反复调度。
+  static bool shouldScheduleSync(Set<String> tables) =>
+      tables.contains('sync_outbox') && tables.any(syncedTableNames.contains);
 
   void refreshSearchIndex() {
     if (_disposed || _composition.closing) return;
