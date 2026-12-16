@@ -1,0 +1,173 @@
+// 连续瞬时失败后的退避要跨暂停保留（B3）。
+//
+// 暂停（换空间、接收云端、清空数据）会取消自动同步的定时器；恢复时若从
+// 五秒重新起算，连续失败后的等待会被重置。用例注入可手动触发的定时器，
+// 按排期时长核对暂停再恢复沿用原来的退避档位。
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:zhixin/application/account_service.dart';
+import 'package:zhixin/application/sync_service.dart';
+import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/cloud/account_store.dart';
+import 'package:zhixin/data/cloud/device_preferences_store.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/data/cloud/sync_preferences_store.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
+
+import '../support/fake_server.dart';
+import '../support/test_db.dart';
+
+class _ManualTimer implements Timer {
+  _ManualTimer(this.delay, this.callback);
+
+  final Duration delay;
+  final void Function() callback;
+  bool _active = true;
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => 0;
+
+  @override
+  void cancel() => _active = false;
+
+  void fire() {
+    if (!_active) return;
+    _active = false;
+    callback();
+  }
+}
+
+List<_ManualTimer> _activeTimers(List<_ManualTimer> timers) =>
+    timers.where((timer) => timer.isActive).toList();
+
+Future<_ManualTimer> _waitActive(
+  List<_ManualTimer> timers,
+  Duration delay, {
+  required String reason,
+}) async {
+  for (var round = 0; round < 400; round++) {
+    final active = _activeTimers(timers);
+    if (active.length == 1 && active.single.delay == delay) {
+      return active.single;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  fail('等待 $delay 的重试定时器超时：$reason');
+}
+
+void main() {
+  test('连续瞬时失败后暂停再恢复，不会把退避重置回五秒', () async {
+    final server = FakeServer();
+    final counting = _CountingClient(server.client);
+    final dir = await Directory.systemTemp.createTemp('zhixin_backoff_');
+    addTearDown(() async {
+      counting.close();
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: counting),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    await account.register(
+      identifier: 'backoff@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    await account.setAutoSync(true);
+
+    final timers = <_ManualTimer>[];
+    Timer timerFactory(Duration delay, void Function() callback) {
+      final timer = _ManualTimer(delay, callback);
+      timers.add(timer);
+      return timer;
+    }
+
+    final failures = <Object>[];
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final sync = SyncService(
+      account: account,
+      database: rig.db,
+      assets: rig.assets,
+      cache: AttachmentCache(filesDir: () => dir.path),
+      clock: systemClock,
+      recordFailure: (error, _, {required kind}) => failures.add(error),
+      timerFactory: timerFactory,
+    );
+    addTearDown(sync.close);
+
+    // 先完成首次同步，留下一个可以反复推送失败的待推记录。
+    await rig.transactions.run(
+      (txn) => txn.insertValues('learning_goal', {'id': 'seed', 'title': '种'}),
+    );
+    await sync.syncNow(confirmBaseline: true);
+    await rig.transactions.run(
+      (txn) =>
+          txn.insertValues('learning_goal', {'id': 'retry', 'title': '重试'}),
+    );
+    server.pushFailures = 20;
+
+    // 第一次失败之后按五秒重试，第二次按十秒。
+    await sync.schedule();
+    expect(_activeTimers(timers).single.delay, const Duration(seconds: 5));
+    _activeTimers(timers).single.fire();
+    await _waitActive(timers, const Duration(seconds: 5), reason: '第一次重试');
+    _activeTimers(timers).single.fire();
+    final pending = await _waitActive(
+      timers,
+      const Duration(seconds: 10),
+      reason: '第二次重试',
+    );
+
+    // 暂停取消的是这个十秒定时器；恢复后应按十秒补排，而不是回到五秒。
+    await sync.withSyncPaused(() async {
+      expect(pending.isActive, isFalse, reason: '暂停应取消待执行的重试');
+    });
+    final resumed = await _waitActive(
+      timers,
+      const Duration(seconds: 10),
+      reason: '暂停恢复后的补排',
+    );
+    expect(resumed.delay, isNot(const Duration(seconds: 5)));
+
+    // 接着失败时继续往后一档，用完后交给失败记录，不再排期。
+    resumed.fire();
+    final last = await _waitActive(
+      timers,
+      const Duration(seconds: 20),
+      reason: '第三次重试',
+    );
+    last.fire();
+    for (var round = 0; round < 200 && failures.isEmpty; round++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(failures, isNotEmpty);
+    expect(_activeTimers(timers), isEmpty, reason: '三次重试后不再排期');
+  });
+}
+
+class _CountingClient extends http.BaseClient {
+  _CountingClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _inner.send(request);
+
+  @override
+  void close() => _inner.close();
+}

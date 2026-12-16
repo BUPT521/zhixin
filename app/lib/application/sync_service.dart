@@ -247,6 +247,12 @@ class SyncService {
   Timer? _timer;
   int _scheduleEpoch = 0;
 
+  /// 连续瞬时失败已经重试的次数；暂停取消定时器时保留，恢复后接着退避。
+  int _retryCount = 0;
+
+  /// 下一次重试的等待时长；暂停取消的正是这个定时器，恢复时原样补排。
+  Duration? _nextRetryDelay;
+
   void _cancelSchedule() {
     _scheduleEpoch++;
     _timer?.cancel();
@@ -310,8 +316,19 @@ class SyncService {
           error.status == 429 ||
           error.status >= 500);
 
-  Future<void> schedule({Duration delay = const Duration(seconds: 5)}) async {
+  /// 安排一轮自动同步。
+  ///
+  /// [keepBackoff] 为真时沿用当前的重试档位：暂停结束补排不能把连续瞬时
+  /// 失败后的退避间隔重置回五秒，新提交触发的排期则从五秒重新开始。
+  Future<void> schedule({
+    Duration delay = const Duration(seconds: 5),
+    bool keepBackoff = false,
+  }) async {
     _cancelSchedule();
+    if (!keepBackoff) {
+      _retryCount = 0;
+      _nextRetryDelay = null;
+    }
     final ticket = _scheduleEpoch;
     final identity = account.identityEpoch;
     bool valid() =>
@@ -321,7 +338,6 @@ class SyncService {
         _paused == 0 &&
         _canUseNetwork;
     if (!valid() || !await account.autoSync() || !valid()) return;
-    var retries = 0;
     Future<void> attempt() async {
       try {
         while (valid()) {
@@ -352,8 +368,11 @@ class SyncService {
         }
       } catch (e, st) {
         if (e is SyncNetworkDisabled || !valid()) return;
-        if (isTransientFailure(e) && retries < 3) {
-          _timer = _timerFactory(Duration(seconds: 5 << retries++), attempt);
+        if (isTransientFailure(e) && _retryCount < 3) {
+          final wait = Duration(seconds: 5 << _retryCount);
+          _retryCount++;
+          _nextRetryDelay = wait;
+          _timer = _timerFactory(wait, attempt);
           return;
         }
         recordFailure(e, st, kind: 'auto_sync');
@@ -365,6 +384,8 @@ class SyncService {
 
   Future<void> releaseSyncCursor() async {
     _cancelSchedule();
+    _retryCount = 0;
+    _nextRetryDelay = null;
     devices = const [];
     _head = null;
     _last = null;
@@ -395,7 +416,11 @@ class SyncService {
     if (_closed || !_canUseNetwork) return;
     try {
       if (await repo.pendingCount() == 0) return;
-      await schedule();
+      // 暂停取消的是定时器，不是退避档位：恢复后按当前档位补排。
+      await schedule(
+        delay: _nextRetryDelay ?? const Duration(seconds: 5),
+        keepBackoff: true,
+      );
     } catch (_) {
       // 补排失败留到下一次提交或启动，不覆盖调用方已经拿到的结果。
     }
@@ -825,6 +850,8 @@ class SyncService {
       check();
       _last = clock();
       _error = null;
+      _retryCount = 0;
+      _nextRetryDelay = null;
       return SyncResult(
         pulledCommits: pulled,
         pushedCommits: pushed,
