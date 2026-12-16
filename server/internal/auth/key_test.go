@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-// newKeyTestService 建一个带内存存储与一个已注册账号的服务，返回服务、账号
+// newKeyTestService 建一个带一个已注册账号的服务，返回服务、账号
 // 编号与存储。
-func newKeyTestService(t *testing.T) (*Service, string, *MemoryStore) {
+func newKeyTestService(t *testing.T) (*Service, string, Store) {
 	t.Helper()
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	svc := NewService(store, time.Hour, 24*time.Hour)
 	tok, err := svc.signUpUnverified(context.Background(), "tool@b.cn", "password1", "")
 	if err != nil {
@@ -281,22 +281,22 @@ func TestAPIKeyShapeDerivedFromConstants(t *testing.T) {
 	}
 }
 
-// countingTouchStore 在内存存储外面数 TouchKey 的调用次数，用于核对进程内节流。
+// countingTouchStore 在存储接口外面数 TouchKey 的调用次数，用于核对进程内节流。
 type countingTouchStore struct {
-	*MemoryStore
+	Store
 	touches atomic.Int64
 }
 
 func (s *countingTouchStore) TouchKey(ctx context.Context, id string) error {
 	s.touches.Add(1)
-	return s.MemoryStore.TouchKey(ctx, id)
+	return s.Store.TouchKey(ctx, id)
 }
 
 // TestAuthenticateAPIKeyThrottlesTouch 核对最近使用时间在进程内按十分钟节流：
 // 十分钟内重复使用同一把密钥只尝试写一次数据库，超过之后再写一次（ADR-0063）。
 func TestAuthenticateAPIKeyThrottlesTouch(t *testing.T) {
 	c := &clock{t: time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)}
-	store := &countingTouchStore{MemoryStore: NewMemoryStore()}
+	store := &countingTouchStore{Store: OpenTestStore(t)}
 	svc := NewService(store, time.Hour, 24*time.Hour)
 	svc.now = c.now
 	ctx := context.Background()
@@ -359,19 +359,24 @@ func TestRevokeAllAPIKeys(t *testing.T) {
 func TestPruneLoopDeletesStaleRevokedKeys(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, c := newTestService()
-	st := s.store.(*MemoryStore)
-	user := createEmailAccount(t, st, User{ID: "u-key", PasswordHash: "h", CreatedAt: c.t}, "keys@b.cn")
+	s, c := newTestService(t)
+	st := s.store
+	identity := createEmailAccount(t, st, User{ID: "u-key", PasswordHash: "h", CreatedAt: c.t}, "keys@b.cn")
 	keys := []APIKey{
-		{ID: "old", UserID: user.ID, Name: "旧", Prefix: "zx_Old00000", Revoked: true,
+		{ID: "old", UserID: identity.UserID, Name: "旧", Prefix: "zx_Old00000", Revoked: true,
 			RevokedAt: c.t.Add(-revokedKeyKeep - time.Hour), CreatedAt: c.t.Add(-60 * 24 * time.Hour)},
-		{ID: "fresh", UserID: user.ID, Name: "新", Prefix: "zx_New00000", Revoked: true,
+		{ID: "fresh", UserID: identity.UserID, Name: "新", Prefix: "zx_New00000", Revoked: true,
 			RevokedAt: c.t.Add(-time.Hour), CreatedAt: c.t.Add(-2 * time.Hour)},
-		{ID: "active", UserID: user.ID, Name: "在用", Prefix: "zx_Active000", CreatedAt: c.t},
+		{ID: "active", UserID: identity.UserID, Name: "在用", Prefix: "zx_Active000", CreatedAt: c.t},
 	}
 	for _, key := range keys {
 		if err := st.CreateKey(ctx, key, "hash-"+key.ID, maxKeysPerUser); err != nil {
 			t.Fatalf("create key %s: %v", key.ID, err)
+		}
+		if key.Revoked {
+			if _, err := st.(*TestStore).SQL.Exec(ctx, "UPDATE api_key SET revoked_at=$1 WHERE id=$2", key.RevokedAt, key.ID); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
@@ -382,7 +387,7 @@ func TestPruneLoopDeletesStaleRevokedKeys(t *testing.T) {
 	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if listed, err := s.APIKeys(ctx, Principal{UserID: user.ID}); err == nil && len(listed) == 2 {
+		if listed, err := s.APIKeys(ctx, Principal{UserID: identity.UserID}); err == nil && len(listed) == 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -394,7 +399,7 @@ func TestPruneLoopDeletesStaleRevokedKeys(t *testing.T) {
 		t.Fatal("ctx 结束之后 PruneLoop 应当退出")
 	}
 
-	listed, err := s.APIKeys(ctx, Principal{UserID: user.ID})
+	listed, err := s.APIKeys(t.Context(), Principal{UserID: identity.UserID})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

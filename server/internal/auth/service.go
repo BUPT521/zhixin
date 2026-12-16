@@ -509,8 +509,7 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 	tokens, err := s.issue(ctx, u.ID, device, u.PasswordHash)
 	if errors.Is(err, ErrNotFound) {
 		// 核对密码与写会话之间账号被删掉（另一台设备删号或管理后台注销）：这一次
-		// 已经没有可依附的账号行，按凭据错误结束，与内存实现“查不到账号”的答案
-		// 一致，不能把存储层的 ErrNotFound 冒成服务端故障。
+		// 已经没有可依附的账号行，按凭据错误结束，避免将 ErrNotFound 误报为服务端故障。
 		return Tokens{}, ErrInvalidCredentials
 	}
 	return tokens, err

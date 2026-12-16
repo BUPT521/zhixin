@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
+
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -32,7 +34,7 @@ func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {
 // newTestServerWith 与 newTestServer 相同，只是允许用例传入会失败的步骤实现。
 func newTestServerWith(t *testing.T, backups Backups, syncLog SyncLog, blobs Attachments, embeddings Embeddings) (*testutil.Client, *auth.Service) {
 	t.Helper()
-	authSvc := auth.NewService(auth.NewMemoryStore(), time.Hour, 24*time.Hour)
+	authSvc := auth.NewService(pgtest.New(t).DB, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := New(backups, syncLog, blobs, embeddings, objectstore.NewMemory())
 	handler := NewHandler(svc, log)

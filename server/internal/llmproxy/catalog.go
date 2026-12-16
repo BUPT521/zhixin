@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"slices"
-	"sort"
-	"sync"
 	"time"
 )
 
@@ -107,113 +104,12 @@ func ValidProviderID(id string) bool {
 // 的路径里；来源侧的模型名（例如 BAAI/bge-m3）不受这个限制。
 func ValidModelName(name string) bool { return modelNamePattern.MatchString(name) }
 
-// MemoryCatalog 是进程内的 Catalog，用于本地联调与测试。
-type MemoryCatalog struct {
-	mu        sync.Mutex
-	providers map[string]ProviderRecord
-	models    map[string]ModelRecord
-}
-
-func NewMemoryCatalog() *MemoryCatalog {
-	return &MemoryCatalog{providers: map[string]ProviderRecord{}, models: map[string]ModelRecord{}}
-}
-
-func (m *MemoryCatalog) Providers(context.Context) ([]ProviderRecord, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]ProviderRecord, 0, len(m.providers))
-	for _, p := range m.providers {
-		out = append(out, p)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
-}
-
-func (m *MemoryCatalog) Provider(_ context.Context, id string) (ProviderRecord, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, ok := m.providers[id]
-	if !ok {
-		return ProviderRecord{}, ErrNotFound
-	}
-	return p, nil
-}
-
-func (m *MemoryCatalog) PutProvider(_ context.Context, p ProviderRecord) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.providers[p.ID] = p
-	return nil
-}
-
-func (m *MemoryCatalog) DeleteProvider(_ context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.providers[id]; !ok {
-		return ErrNotFound
-	}
-	for _, model := range m.models {
-		for _, r := range model.Routes {
-			if r.ProviderID == id {
-				return ErrProviderInUse
-			}
-		}
-	}
-	delete(m.providers, id)
-	return nil
-}
-
 func cloneInt64(p *int64) *int64 {
 	if p == nil {
 		return nil
 	}
 	v := *p
 	return &v
-}
-
-func cloneRoutes(routes []Route) []Route {
-	out := slices.Clone(routes)
-	for i := range out {
-		out[i].CachedInputPrice = cloneInt64(out[i].CachedInputPrice)
-		out[i].InputPrice = cloneInt64(out[i].InputPrice)
-		out[i].OutputPrice = cloneInt64(out[i].OutputPrice)
-	}
-	return out
-}
-
-func (m *MemoryCatalog) Models(context.Context) ([]ModelRecord, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]ModelRecord, 0, len(m.models))
-	for _, model := range m.models {
-		model.Routes = cloneRoutes(model.Routes)
-		out = append(out, model)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-func (m *MemoryCatalog) PutModel(_ context.Context, model ModelRecord) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, r := range model.Routes {
-		if _, ok := m.providers[r.ProviderID]; !ok {
-			return ErrUnknownProvider
-		}
-	}
-	model.Routes = cloneRoutes(model.Routes)
-	m.models[model.Name] = model
-	return nil
-}
-
-func (m *MemoryCatalog) DeleteModel(_ context.Context, name string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.models[name]; !ok {
-		return ErrNotFound
-	}
-	delete(m.models, name)
-	return nil
 }
 
 // ModelsUsingProvider 列出路由指向某个来源的模型名，供删除被拒时提示。

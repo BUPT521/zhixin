@@ -14,7 +14,7 @@ import (
 // 处理器在 HTTP 入口核对，这里原样写进元数据，设备名清洗后落库。
 func TestServiceUploadStoresMetadata(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewMemoryStore(), objectstore.NewMemory(), fakeAttachmentKeys{}, 8, 2, 27)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objectstore.NewMemory(), fakeAttachmentKeys{}, 8, 2, 27)
 
 	meta, err := svc.Upload(ctx, "u1", "sha", 27, "  phone  ", 4, strings.NewReader("zip1"))
 	if err != nil {
@@ -31,7 +31,7 @@ func TestServiceUploadStoresMetadata(t *testing.T) {
 
 func TestServiceKeepsNewestSnapshots(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewMemoryStore(), objectstore.NewMemory(), fakeAttachmentKeys{}, 8, 2, 27)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objectstore.NewMemory(), fakeAttachmentKeys{}, 8, 2, 27)
 	for _, body := range []string{"a", "b", "c"} {
 		if _, err := svc.Upload(ctx, "u1", "sha-"+body, 27, "", 1, strings.NewReader(body)); err != nil {
 			t.Fatalf("upload %s: %v", body, err)
@@ -51,7 +51,7 @@ func TestServiceKeepsNewestSnapshots(t *testing.T) {
 // 正常删除，重复删除停在 ErrNotFound。
 func TestServiceDeleteScopesToAccountAndRejectsBadIDs(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewMemoryStore(), objectstore.NewMemory(), fakeAttachmentKeys{}, 64, 2, 27)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objectstore.NewMemory(), fakeAttachmentKeys{}, 64, 2, 27)
 
 	mine, err := svc.Upload(ctx, "u1", "sha-1", 27, "", 1, strings.NewReader("a"))
 	if err != nil {
@@ -107,7 +107,7 @@ func TestServiceDeleteScopesToAccountAndRejectsBadIDs(t *testing.T) {
 // 元数据与字节一起消失；另一个账号的备份仍可列出与打开；空账号再清一次不算错误。
 func TestServiceDeleteAllClearsOnlyThatAccount(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewMemoryStore(), objectstore.NewMemory(), fakeAttachmentKeys{}, 8, 2, 27)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objectstore.NewMemory(), fakeAttachmentKeys{}, 8, 2, 27)
 
 	gone, err := svc.Upload(ctx, "u1", "sha-1", 27, "", 1, strings.NewReader("a"))
 	if err != nil {
@@ -143,11 +143,11 @@ func TestServiceDeleteAllClearsOnlyThatAccount(t *testing.T) {
 	}
 }
 
-// TestMemoryStoreRejectsInvalidKeep 守住保留份数的存储边界：keep 小于 1 时两种
-// 实现都返回 ErrKeep 并保持原数据，不把 0 解释成清空、负数解释成不裁剪。
-func TestMemoryStoreRejectsInvalidKeep(t *testing.T) {
+// TestPostgresStoreRejectsInvalidKeep 守住保留份数的存储边界：keep 小于 1 时
+// 返回 ErrKeep 并保持原数据，不把 0 解释成清空、负数解释成不裁剪。
+func TestPostgresStoreRejectsInvalidKeep(t *testing.T) {
 	ctx := context.Background()
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "u2")
 	meta := Meta{ID: newID(), CreatedAt: time.Now().UTC()}
 	if err := store.Put(ctx, "u1", meta, strings.NewReader("x"), 0); !errors.Is(err, ErrKeep) {
 		t.Fatalf("keep=0: want ErrKeep, got %v", err)

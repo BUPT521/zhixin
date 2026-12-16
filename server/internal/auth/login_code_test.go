@@ -182,13 +182,13 @@ func TestLoginWithCodeExpired(t *testing.T) {
 // consumeBetweenReadAndCount 模拟另一个请求在“读到验证码”与“记一次输错”之间把
 // 这一枚消费掉：Code 照常返回，下一次 IncrementCodeAttempts 先删掉那一枚再计数，
 // 于是计数那一步拿到 ErrNotFound。真实的并发提交会在两步之间出现同样的中间状态。
-type consumeBetweenReadAndCount struct{ *MemoryStore }
+type consumeBetweenReadAndCount struct{ Store }
 
 func (s consumeBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error) {
-	if err := s.MemoryStore.DeleteCode(ctx, purpose, kind, identifier); err != nil {
+	if err := s.Store.DeleteCode(ctx, purpose, kind, identifier); err != nil {
 		return 0, err
 	}
-	return s.MemoryStore.IncrementCodeAttempts(ctx, purpose, kind, identifier)
+	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier)
 }
 
 // TestLoginWithCodeConsumedBetweenReadAndCount 守住读验证码与记输错之间被并发
@@ -197,7 +197,7 @@ func (s consumeBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, p
 func TestLoginWithCodeConsumedBetweenReadAndCount(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{t: time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)}
-	s := NewService(consumeBetweenReadAndCount{NewMemoryStore()}, time.Hour, 30*24*time.Hour)
+	s := NewService(consumeBetweenReadAndCount{OpenTestStore(t)}, time.Hour, 30*24*time.Hour)
 	s.now = c.now
 	m := &fakeMailer{}
 	s.ConfigureCodes(NewSenders(m), []byte("test-secret"), 10*time.Minute, time.Minute)

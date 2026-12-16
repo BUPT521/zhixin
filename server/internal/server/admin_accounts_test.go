@@ -76,7 +76,7 @@ func TestAdminAccountManagement(t *testing.T) {
 		detail.Usage.EmbeddingMicroYuan != 0 || detail.Usage.Day.Time.IsZero() {
 		t.Fatalf("account detail: %+v", detail)
 	}
-	// 内存存储没有即刻收：积分一节照常返回，但只说明这个实例没有开通收款，账号
+	// 测试实例未启用即刻收：积分一节照常返回，但只说明这个实例没有开通收款，账号
 	// 还没有积分余额；列表里不带这一节，避免一页账号逐行查询。
 	if detail.Points == nil || detail.Points.Enabled || detail.Points.ChargedToday != 0 ||
 		detail.Points.Remaining != nil || detail.Points.SyncedAt != nil || len(detail.Points.Charges) != 0 {

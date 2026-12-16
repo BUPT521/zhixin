@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
 
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
@@ -29,14 +32,14 @@ func TestBuildRejectsInvalidStartupConfiguration(t *testing.T) {
 			c.AdminToken, c.DatabaseURL = "", "postgresql://test"
 		}, "no usable model"},
 		{"disabled model", func(t *testing.T, _ *config.Config, catalog llmproxy.Catalog) {
-			if err := catalog.PutModel(t.Context(), llmproxy.ModelRecord{Name: "disabled", Enabled: false}); err != nil {
+			if err := catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: time.Now(), Name: "disabled", Kind: llmproxy.KindChat, Enabled: false}); err != nil {
 				t.Fatal(err)
 			}
 		}, "no usable model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := startupTestConfig(t)
-			stores := MemoryStores(cfg, slog.Default())
+			stores := testStores(t, cfg, slog.Default())
 			tc.change(t, &cfg, stores.Catalog)
 			handler, err := Build(t.Context(), cfg, stores, slog.Default())
 			if handler != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -51,7 +54,7 @@ func TestStartupRejectsPartialRandomVerificationSecret(t *testing.T) {
 	random := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(entropyErr))
 	cfg := startupTestConfig(t)
 	cfg.CodeSecret = ""
-	_, err := prepareStartup(t.Context(), cfg, llmproxy.NewMemoryCatalog(), slog.Default(), random, false)
+	_, err := prepareStartup(t.Context(), cfg, pgtest.New(t).DB, slog.Default(), random, false)
 	if !errors.Is(err, entropyErr) || !strings.Contains(err.Error(), "verification code secret") {
 		t.Fatalf("prepareStartup() error=%v", err)
 	}
@@ -60,7 +63,7 @@ func TestStartupRejectsPartialRandomVerificationSecret(t *testing.T) {
 func TestModelSetupRepairsCatalogBeforeServing(t *testing.T) {
 	cfg := startupTestConfig(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	stores := MemoryStores(cfg, log)
+	stores := testStores(t, cfg, log)
 	setup, err := BuildModelSetup(t.Context(), cfg, stores, log)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +91,7 @@ func TestModelSetupRepairsCatalogBeforeServing(t *testing.T) {
 
 	mustBuild(t, cfg, stores, log)
 	// An unusable source must fail startup even if another route still works.
-	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{ID: "broken", APIKeySealed: "invalid-ciphertext"}); err != nil {
+	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{UpdatedAt: time.Now(), ID: "broken", APIKeySealed: "invalid-ciphertext"}); err != nil {
 		t.Fatal(err)
 	}
 	if handler, err := Build(t.Context(), cfg, stores, log); handler != nil || err == nil || !strings.Contains(err.Error(), `source "broken" key cannot be decrypted`) {
@@ -105,15 +108,15 @@ func TestModelSetupRepairsCatalogBeforeServing(t *testing.T) {
 func TestStartupRejectsEnabledRouteMissingPrices(t *testing.T) {
 	cfg := startupTestConfig(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	stores := MemoryStores(cfg, log)
-	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{
+	stores := testStores(t, cfg, log)
+	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{UpdatedAt: time.Now(),
 		ID: "up", BaseURL: "https://model.example.test/v1", Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{
+	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: time.Now(),
 		Name: "chat", Kind: llmproxy.KindChat, Enabled: true,
-		Routes: []llmproxy.Route{{ProviderID: "up", UpstreamModel: "m", Enabled: true}},
+		Routes: []llmproxy.Route{{ProviderID: "up", UpstreamModel: "m", Weight: 1, Enabled: true}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -122,10 +125,10 @@ func TestStartupRejectsEnabledRouteMissingPrices(t *testing.T) {
 	}
 
 	p200, p4, p800 := int64(200_000), int64(4_000), int64(800_000)
-	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{
+	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: time.Now(),
 		Name: "chat", Kind: llmproxy.KindChat, Enabled: true,
 		Routes: []llmproxy.Route{{
-			ProviderID: "up", UpstreamModel: "m", Enabled: true,
+			ProviderID: "up", UpstreamModel: "m", Weight: 1, Enabled: true,
 			InputPrice: &p200, CachedInputPrice: &p4, OutputPrice: &p800,
 		}},
 	}); err != nil {

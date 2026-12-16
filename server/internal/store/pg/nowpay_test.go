@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -1424,5 +1425,25 @@ func TestPostgresRefusesToStartWithoutTheAbandonedStatus(t *testing.T) {
 	}
 	if err := st.CheckNowPaySchema(ctx); err == nil {
 		t.Fatal("状态约束不含 abandoned 时启动应失败")
+	}
+}
+
+func TestCheckNowPaySchemaIgnoresOtherSchemas(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	schema := "other_" + strings.ToLower(rand.Text())
+	if _, err := st.pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := st.pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := st.pool.Exec(ctx, "CREATE TABLE "+schema+".nowpay_purchase (state text); CREATE TABLE "+schema+".nowpay_charge (attempts int)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CheckNowPaySchema(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

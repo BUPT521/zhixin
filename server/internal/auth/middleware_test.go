@@ -17,7 +17,7 @@ import (
 )
 
 // failingStore 让会话查询失败，用来区分“令牌无效”与“存储不可用”。
-type failingStore struct{ *MemoryStore }
+type failingStore struct{ Store }
 
 func (failingStore) SessionByAccessHash(context.Context, string) (Session, error) {
 	return Session{}, errors.New("database is down")
@@ -85,7 +85,7 @@ func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) problem {
 }
 
 func TestMiddlewareAcceptsValidToken(t *testing.T) {
-	h, svc := newAuthedHandler(t, NewMemoryStore())
+	h, svc := newAuthedHandler(t, OpenTestStore(t))
 	tok, err := svc.signUp(context.Background(), "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestMiddlewareAcceptsValidToken(t *testing.T) {
 }
 
 func TestMiddlewareRejectsInvalidToken(t *testing.T) {
-	h, svc := newAuthedHandler(t, NewMemoryStore())
+	h, svc := newAuthedHandler(t, OpenTestStore(t))
 	tok, err := svc.signUp(context.Background(), "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func (f *fakeActivity) RecordUserActive(_ context.Context, userID string) error 
 // TestMiddlewareRecordsActivityAfterAuth 核对登录用户的活跃只统计鉴权成功的请求：
 // 未带令牌的请求不记录，记录失败也不影响这次请求。
 func TestMiddlewareRecordsActivityAfterAuth(t *testing.T) {
-	h, svc := newAuthedHandler(t, NewMemoryStore())
+	h, svc := newAuthedHandler(t, OpenTestStore(t))
 	activity := &fakeActivity{}
 	svc.SetActivityRecorder(activity)
 	tok, err := svc.signUp(context.Background(), "a@b.cn", "password1", "")
@@ -201,7 +201,7 @@ func TestMiddlewareRecordsActivityAfterAuth(t *testing.T) {
 // TestMiddlewareReportsStoreFailureAs500 守住 401 与 500 的分界：令牌本身没问题，
 // 存储查不动时必须回 500，而不是让客户端以为登录过期、白白清掉本地令牌。
 func TestMiddlewareReportsStoreFailureAs500(t *testing.T) {
-	h, _ := newAuthedHandler(t, failingStore{NewMemoryStore()})
+	h, _ := newAuthedHandler(t, failingStore{OpenTestStore(t)})
 
 	rec := serve(t, h, http.MethodGet, "/v1/me", "Bearer some-access-token")
 	if rec.Code != http.StatusInternalServerError {
@@ -222,7 +222,7 @@ func TestMiddlewareReportsStoreFailureAs500(t *testing.T) {
 // TestMiddlewareTreatsHeadAsGet 守住 HEAD 不绕过鉴权：标准库的 GET 路由也接
 // HEAD，以前 HEAD /v1/llm/quota 会跳过令牌校验，落进处理器后 panic 成 500。
 func TestMiddlewareTreatsHeadAsGet(t *testing.T) {
-	h, _ := newAuthedHandler(t, NewMemoryStore())
+	h, _ := newAuthedHandler(t, OpenTestStore(t))
 	for _, path := range []string{"/v1/llm/quota", "/v1/me", "/v1/backups", "/v1/blobs/abc"} {
 		if rec := serve(t, h, http.MethodHead, path, ""); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("HEAD %s 应当要求令牌，得到 %d", path, rec.Code)
@@ -239,7 +239,7 @@ func TestMiddlewareTreatsHeadAsGet(t *testing.T) {
 // 密钥并带上 KeyID，账号与数据路由回 403 key_scope_denied；撤销之后立即回到
 // 401，与访问令牌的失效同一口径（ADR-0063）。
 func TestMiddlewareKeyIsScopedToModels(t *testing.T) {
-	h, svc := newAuthedHandler(t, NewMemoryStore())
+	h, svc := newAuthedHandler(t, OpenTestStore(t))
 	ctx := context.Background()
 	tok, err := svc.signUp(ctx, "key@b.cn", "password1", "")
 	if err != nil {
@@ -292,7 +292,7 @@ func (c *countingActivity) RecordUserActive(context.Context, string) error {
 // TestMiddlewareKeyRequestsSkipActivity 核对日活口径：密钥请求不计入账号活跃，
 // 访问令牌请求照常记录（ADR-0063）。
 func TestMiddlewareKeyRequestsSkipActivity(t *testing.T) {
-	h, svc := newAuthedHandler(t, NewMemoryStore())
+	h, svc := newAuthedHandler(t, OpenTestStore(t))
 	activity := &countingActivity{}
 	svc.SetActivityRecorder(activity)
 	ctx := context.Background()

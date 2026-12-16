@@ -6,12 +6,12 @@ import (
 	"testing"
 )
 
-// TestMemoryQuotaReserveSettle 核对内存额度的预留、结算与覆盖额度：预留要么拿满、
+// TestPostgresQuotaReserveSettle 核对额度的预留、结算与覆盖额度：预留要么拿满、
 // 要么返回带原因的错误，不再截断；额度判定看已结算与在途预留之和，展示只看已
 // 结算量（ADR-0071）。
-func TestMemoryQuotaReserveSettle(t *testing.T) {
+func TestPostgresQuotaReserveSettle(t *testing.T) {
 	ctx := context.Background()
-	q := NewMemoryQuota()
+	q := OpenTestStore(t, "u1", "u2", "u3")
 	// 实例预算为 0 表示不限制，先只验账号额度。
 	q.SetQuotaLimits(100, 0, 1)
 	const day = "2026-11-18"
@@ -50,7 +50,7 @@ func TestMemoryQuotaReserveSettle(t *testing.T) {
 	}
 
 	// 覆盖额度优先于配置的默认值。
-	q.SetDailyLimit("u2", 500)
+	q.setDailyLimit(t, "u2", 500)
 	if got, err := q.Reserve(ctx, "u2", day, KindChat, "", 300); err != nil || got != 300 {
 		t.Fatalf("覆盖额度应允许预留 300，得到 %d %v", got, err)
 	}
@@ -72,11 +72,11 @@ func TestMemoryQuotaReserveSettle(t *testing.T) {
 	}
 }
 
-// TestMemoryQuotaInstanceLedgerSurvivesDelete 核对实例账本与账号用量分开：删号
+// TestPostgresQuotaInstanceLedgerSurvivesDelete 核对实例账本与账号用量分开：删号
 // 清掉账号当天的用量，实例当天的预算不因此重新腾出来（ADR-0036）。
-func TestMemoryQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
+func TestPostgresQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 	ctx := context.Background()
-	q := NewMemoryQuota()
+	q := OpenTestStore(t, "u1", "u2")
 	q.SetQuotaLimits(1000, 300, 1)
 	const day = "2026-11-18"
 
@@ -97,11 +97,11 @@ func TestMemoryQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 	}
 }
 
-// TestMemoryQuotaInstanceBudget 核对实例预算：所有账号的合计达到上限之后，
+// TestPostgresQuotaInstanceBudget 核对实例预算：所有账号的合计达到上限之后，
 // 任何账号都预留不到，结算退回的部分重新变成可用预算。
-func TestMemoryQuotaInstanceBudget(t *testing.T) {
+func TestPostgresQuotaInstanceBudget(t *testing.T) {
 	ctx := context.Background()
-	q := NewMemoryQuota()
+	q := OpenTestStore(t, "u1", "u2")
 	q.SetQuotaLimits(1000, 250, 1)
 	const day = "2026-11-18"
 
@@ -142,11 +142,11 @@ func TestMemoryQuotaInstanceBudget(t *testing.T) {
 	}
 }
 
-// TestMemoryQuotaAttributesUsageToKey 核对用量按模型代理密钥分开记、额度仍按账号
+// TestPostgresQuotaAttributesUsageToKey 核对用量按模型代理密钥分开记、额度仍按账号
 // 合计：两把密钥各占一行，用访问令牌的调用记在空编号那一行（ADR-0063）。
-func TestMemoryQuotaAttributesUsageToKey(t *testing.T) {
+func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	ctx := context.Background()
-	q := NewMemoryQuota()
+	q := OpenTestStore(t, "u1", "u2")
 	q.SetQuotaLimits(1000, 0, 1)
 	const day = "2026-11-18"
 	for _, call := range []struct {

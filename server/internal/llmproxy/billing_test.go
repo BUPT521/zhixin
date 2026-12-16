@@ -23,7 +23,7 @@ func TestHandlerDoesNotBillSourceRejections(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -57,7 +57,7 @@ func TestHandlerBillsForwardedOutputWhenStreamBreaks(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -94,7 +94,7 @@ func TestHandlerDoesNotBillUnparseableSuccessBody(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -129,7 +129,7 @@ func TestHandlerBillsResponseEstimateWhenUsageMissing(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m"},
@@ -246,7 +246,7 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 30000
 	cfg.MaxRequestBytes = 2 << 20
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{ProviderID: "only", UpstreamModel: "m", SupportsImages: true},
@@ -275,11 +275,11 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 	}
 }
 
-// TestMemoryQuotaInstanceCountsFreePortionOnly 核对实例账本只累计免费额度内的
+// TestPostgresQuotaInstanceCountsFreePortionOnly 核对实例账本只累计免费额度内的
 // 部分：结算超出免费额度的用量由积分承担，不再占用实例预算。
-func TestMemoryQuotaInstanceCountsFreePortionOnly(t *testing.T) {
+func TestPostgresQuotaInstanceCountsFreePortionOnly(t *testing.T) {
 	ctx := context.Background()
-	q := NewMemoryQuota()
+	q := OpenTestStore(t, "u1", "u2")
 	q.SetQuotaLimits(100, 1000, 1)
 	const day = "2026-11-18"
 
@@ -348,7 +348,7 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := baseConfig()
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
 			{
@@ -360,7 +360,7 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 			{ProviderID: "only", UpstreamModel: "m-embed", InputPrice: ptr64(500_000)},
 		}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "cost-step2@b.cn")
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{
@@ -406,9 +406,9 @@ func TestHandlerRejectsUnpricedRoute(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")
-		if err := c.PutModel(context.Background(), ModelRecord{
+		if err := c.PutModel(context.Background(), ModelRecord{UpdatedAt: time.Now(),
 			Name: "zhixin-chat", Kind: KindChat, Enabled: true,
 			Routes: []Route{{ProviderID: "only", UpstreamModel: "m", Enabled: true, Weight: 1}},
 		}); err != nil {

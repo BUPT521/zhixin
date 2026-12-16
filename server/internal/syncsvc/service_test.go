@@ -12,7 +12,7 @@ import (
 )
 
 func TestServicePushLWWAndPullCursor(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1")
 	svc := NewService(store, 2, 37)
 	ctx := context.Background()
 
@@ -65,7 +65,7 @@ func TestServicePushLWWAndPullCursor(t *testing.T) {
 }
 
 func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1")
 	svc := NewService(store, 2, 37)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -99,7 +99,7 @@ func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 }
 
 func TestServicePullPageRespectsByteBudget(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1")
 	svc := NewService(store, 2, 37).SetMaxPullBytes(MaxRowBytes)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 15, 13, 0, 0, 0, time.UTC)

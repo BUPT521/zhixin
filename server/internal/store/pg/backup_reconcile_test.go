@@ -11,7 +11,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
-// TestPostgresPutRejectsInvalidKeep 守住与内存实现相同的保留份数边界：keep 小于 1
+// TestPostgresPutRejectsInvalidKeep 核对保留份数边界：keep 小于 1
 // 时返回 ErrKeep，不把它解释成“不裁剪”。
 func TestPostgresPutRejectsInvalidKeep(t *testing.T) {
 	st := newTestStore(t)

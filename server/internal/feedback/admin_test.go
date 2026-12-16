@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// TestMemoryAdminListSearchesAndPages 核对后台读取的内存实现：按提交时间倒序、
+// TestPostgresAdminListSearchesAndPages 核对后台读取反馈的顺序：按提交时间倒序、
 // 关键字覆盖编号、正文、联系邮箱、版本与平台，列表只标出有没有诊断摘要，分页
 // 位置越界时返回空页但总数不变。
-func TestMemoryAdminListSearchesAndPages(t *testing.T) {
+func TestPostgresAdminListSearchesAndPages(t *testing.T) {
 	ctx := context.Background()
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	items := []Item{
 		{ID: "a1", Content: "记录页点击没有反应", Contact: "first@example.test",
 			AppVersion: "0.2.0-dev+3", Platform: "android",

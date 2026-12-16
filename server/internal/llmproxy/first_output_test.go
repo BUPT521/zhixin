@@ -62,7 +62,7 @@ func TestEmbeddingsHeaderTimeoutUsesRouteFailure(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.HeaderTimeout = 30 * time.Millisecond
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Routes: []Route{{ProviderID: "up", UpstreamModel: "zhixin-embed"}}})
 	})

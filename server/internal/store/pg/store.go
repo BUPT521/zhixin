@@ -189,7 +189,7 @@ func (s *Store) UserByIdentifier(ctx context.Context, kind, identifier string) (
 	}, nil
 }
 
-// ListAccounts 按创建时间倒序分页列出账号，匹配规则与内存实现一致：查询词
+// ListAccounts 按创建时间倒序分页列出账号，查询词
 // 先去掉首尾空白并转小写，再匹配账号编号或登录方式标识的子串。这一页的登录
 // 方式一次读回，按账号分组，避免逐账号查询。
 func (s *Store) ListAccounts(ctx context.Context, query string, limit, offset int) ([]auth.AccountRecord, int, error) {
@@ -735,7 +735,7 @@ func (s *Store) DeleteBefore(ctx context.Context, before time.Time) (int64, erro
 }
 
 // ListFeedback 按提交时间倒序返回一页反馈，并给出匹配的总条数。关键字统一转
-// 小写之后交给查询，口径与内存实现相同；列表不带诊断摘要。
+// 小写之后交给查询；列表不带诊断摘要。
 func (s *Store) ListFeedback(ctx context.Context, query string, limit, offset int) ([]feedback.ListItem, int, error) {
 	query = strings.ToLower(strings.TrimSpace(query))
 	total, err := s.q.CountFeedback(ctx, query)

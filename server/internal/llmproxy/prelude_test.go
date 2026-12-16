@@ -37,7 +37,7 @@ func newPreludeTestServer(t *testing.T, cfgFirstOutput time.Duration, primary, b
 
 	cfg := baseConfig()
 	cfg.FirstOutputTimeout = cfgFirstOutput
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", primarySrv.URL, "k1")
 		putProvider(t, c, box, "backup", backupSrv.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -129,7 +129,7 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 				fmt.Fprint(w, sseEvent(`{"type":"response.created"}`), tc.ending)
 			})
 			env, primaryHits, backupHits := newPreludeTestServer(t, time.Second, primary, streamReply("备用正文"))
-			usage := NewMemoryUsage()
+			usage := env.quota
 			env.proxy.SetUsageStore(usage)
 			token := signIn(t, env.authSvc, "complete-output@b.cn")
 			resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token,

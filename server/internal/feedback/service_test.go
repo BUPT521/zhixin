@@ -16,7 +16,7 @@ func newPruneService(store Store) *Service {
 	return svc
 }
 
-func seedFeedback(t *testing.T, store *MemoryStore) {
+func seedFeedback(t *testing.T, store *TestStore) {
 	t.Helper()
 	ctx := context.Background()
 	items := []Item{
@@ -32,7 +32,7 @@ func seedFeedback(t *testing.T, store *MemoryStore) {
 }
 
 func TestPruneDeletesOnlyRowsOutsideKeepWindow(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	svc := newPruneService(store)
 	svc.SetKeepDays(365)
 	seedFeedback(t, store)
@@ -44,7 +44,7 @@ func TestPruneDeletesOnlyRowsOutsideKeepWindow(t *testing.T) {
 	if deleted != 1 {
 		t.Fatalf("应删除 1 行，得到 %d", deleted)
 	}
-	items := store.snapshot()
+	items := store.snapshot(t)
 	if len(items) != 2 {
 		t.Fatalf("应保留 2 行，得到 %d", len(items))
 	}
@@ -64,7 +64,7 @@ func TestPruneDeletesOnlyRowsOutsideKeepWindow(t *testing.T) {
 }
 
 func TestPruneSkipsWhenKeepDaysIsZero(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	svc := newPruneService(store)
 	svc.SetKeepDays(0)
 	seedFeedback(t, store)
@@ -76,7 +76,7 @@ func TestPruneSkipsWhenKeepDaysIsZero(t *testing.T) {
 	if deleted != 0 {
 		t.Fatalf("保留天数设为 0 时不清理，得到删除 %d 行", deleted)
 	}
-	if got := len(store.snapshot()); got != 3 {
+	if got := len(store.snapshot(t)); got != 3 {
 		t.Fatalf("应保留全部 3 行，得到 %d", got)
 	}
 }
@@ -84,7 +84,7 @@ func TestPruneSkipsWhenKeepDaysIsZero(t *testing.T) {
 // 保留天数只由配置层给出，业务层不再写一份与配置默认值相同的兜底：没有调用
 // SetKeepDays 时不清理，装配处漏了这一步会立刻暴露，而不是悄悄沿用 365 天。
 func TestPruneSkipsWithoutConfiguredKeepDays(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	svc := newPruneService(store)
 	seedFeedback(t, store)
 
@@ -95,24 +95,35 @@ func TestPruneSkipsWithoutConfiguredKeepDays(t *testing.T) {
 	if deleted != 0 {
 		t.Fatalf("未设置保留天数时不清理，得到删除 %d 行", deleted)
 	}
-	if got := len(store.snapshot()); got != 3 {
+	if got := len(store.snapshot(t)); got != 3 {
 		t.Fatalf("应保留全部 3 行，得到 %d", got)
 	}
 }
 
 func TestPruneLoopPrunesAtStartup(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	svc := newPruneService(store)
 	svc.SetKeepDays(365)
 	seedFeedback(t, store)
 
-	// ctx 已结束：PruneLoop 先清一次，再在第一个 select 返回，不进入每日循环。
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); svc.PruneLoop(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		_, total, err := store.ListFeedback(t.Context(), "", 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if total == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	cancel()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc.PruneLoop(ctx, log)
+	<-done
 
-	items := store.snapshot()
+	items := store.snapshot(t)
 	if len(items) != 2 {
 		t.Fatalf("启动时应清掉保留期之外的一行，留下 2 行，得到 %d", len(items))
 	}

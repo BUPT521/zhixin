@@ -75,7 +75,7 @@ func TestRequiredCapabilities(t *testing.T) {
 // TestCandidatesFilterByCapability 核对需要工具或图片时，只留下标了对应能力的
 // 路由；没有要求时候选不受影响。
 func TestCandidatesFilterByCapability(t *testing.T) {
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "text", "https://text.example", "k1")
 		putProvider(t, c, box, "vision", "https://vision.example", "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -113,7 +113,7 @@ func TestChatRequestSkipsIncapableRoutes(t *testing.T) {
 	vision := httptest.NewServer(reply(&visionHits))
 	defer vision.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "text", text.URL, "k1")
 		putProvider(t, c, box, "vision", vision.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{

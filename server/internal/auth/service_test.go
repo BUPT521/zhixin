@@ -12,9 +12,9 @@ type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
 
-func newTestService() (*Service, *clock) {
+func newTestService(t *testing.T) (*Service, *clock) {
 	c := &clock{t: time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)}
-	s := NewService(NewMemoryStore(), time.Hour, 30*24*time.Hour)
+	s := NewService(OpenTestStore(t), time.Hour, 30*24*time.Hour)
 	s.now = c.now
 	return s, c
 }
@@ -119,7 +119,7 @@ func TestRequestRegisterVerificationValidates(t *testing.T) {
 }
 
 func TestRegisterValidates(t *testing.T) {
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	for _, tc := range []struct{ identifier, pw string }{
 		{"not-an-email", "password1"},
 		{"Name <a@b.c>", "password1"},
@@ -153,7 +153,7 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 	registerWithCode(t, s, m, " Student@BUPT.cn ", "password1", "")
 
 	// 限制只作用于注册：在收紧之前登记的其他邮箱仍然可以登录。
-	old, _ := newTestService()
+	old, _ := newTestService(t)
 	if _, err := old.signUp(ctx, "old@example.com", "password1", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 
 func TestAccessTokenExpires(t *testing.T) {
 	ctx := context.Background()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	tok, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(time.Hour)
 	if _, err := s.Authenticate(ctx, tok.AccessToken); !errors.Is(err, ErrInvalidToken) {
@@ -175,7 +175,7 @@ func TestAccessTokenExpires(t *testing.T) {
 
 func TestRefreshRotates(t *testing.T) {
 	ctx := context.Background()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	first, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	c.t = c.t.Add(2 * time.Hour)
 
@@ -206,7 +206,7 @@ func TestRefreshRotates(t *testing.T) {
 
 func TestDeleteAccountRunsCleanupFirst(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	tok, _ := s.signUp(ctx, "a@b.cn", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 

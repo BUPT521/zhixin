@@ -11,16 +11,20 @@ import (
 	"time"
 )
 
-// sessionCount 读内存存储里的会话数；调用处都没有并发写，不额外加锁。
-func sessionCount(s *Service) int {
-	return len(s.store.(*MemoryStore).sessions)
+func sessionCount(t *testing.T, s *Service) int {
+	t.Helper()
+	var n int
+	if err := s.store.(*TestStore).SQL.QueryRow(t.Context(), "SELECT count(*) FROM session").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestSessionLimitDropsOldest 核对登录超过上限时删掉最旧的一台：注册的那台
 // 最早，第 4 次建会话之后它的令牌应当失效。
 func TestSessionLimitDropsOldest(t *testing.T) {
 	ctx := context.Background()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	s.SetMaxSessions(3)
 	first, err := s.signUp(ctx, "a@b.cn", "password1", "first")
 	if err != nil {
@@ -32,7 +36,7 @@ func TestSessionLimitDropsOldest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := sessionCount(s); got != 3 {
+	if got := sessionCount(t, s); got != 3 {
 		t.Fatalf("上限 3 时应保留 3 条会话，得到 %d", got)
 	}
 	if _, err := s.Authenticate(ctx, first.AccessToken); !errors.Is(err, ErrInvalidToken) {
@@ -44,7 +48,7 @@ func TestSessionLimitDropsOldest(t *testing.T) {
 // 再登录同样多次，最后只剩兜底值那么多条会话，注册那一台被删掉。
 func TestDefaultSessionLimit(t *testing.T) {
 	ctx := context.Background()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	first, err := s.signUp(ctx, "a@b.cn", "password1", "first")
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +59,7 @@ func TestDefaultSessionLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := sessionCount(s); got != maxSessionsFallback {
+	if got := sessionCount(t, s); got != maxSessionsFallback {
 		t.Fatalf("兜底上限应保留 %d 条会话，得到 %d", maxSessionsFallback, got)
 	}
 	if _, err := s.Authenticate(ctx, first.AccessToken); !errors.Is(err, ErrInvalidToken) {
@@ -67,7 +71,7 @@ func TestDefaultSessionLimit(t *testing.T) {
 // 上限在存储的锁里执行，不是先数后插。
 func TestSessionLimitHoldsUnderConcurrentLogin(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	s.SetMaxSessions(2)
 	if _, err := s.signUp(ctx, "a@b.cn", "password1", ""); err != nil {
 		t.Fatal(err)
@@ -83,7 +87,7 @@ func TestSessionLimitHoldsUnderConcurrentLogin(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if got := sessionCount(s); got > 2 {
+	if got := sessionCount(t, s); got > 2 {
 		t.Fatalf("并发登录后会话数应不超过上限 2，得到 %d", got)
 	}
 }
@@ -91,11 +95,12 @@ func TestSessionLimitHoldsUnderConcurrentLogin(t *testing.T) {
 // TestPruneExpiredRows 核对过期会话与过期验证码会被清掉，没过期的不动。
 func TestPruneExpiredRows(t *testing.T) {
 	ctx := context.Background()
-	s, c := newTestService()
-	st := s.store.(*MemoryStore)
+	s, c := newTestService(t)
+	st := s.store
+	createEmailAccount(t, st, User{ID: "u1", PasswordHash: "h", CreatedAt: c.t}, "session@b.cn")
 	now := c.t
 	expired := Session{
-		ID: "old", UserID: "u1", RefreshHash: "old-refresh",
+		ID: "old", UserID: "u1", AccessHash: "old-access", RefreshHash: "old-refresh",
 		AccessExpires: now.Add(-time.Minute), RefreshExpires: now.Add(-time.Minute),
 		CreatedAt: now.Add(-2 * time.Hour),
 	}
@@ -143,10 +148,11 @@ func TestPruneExpiredRows(t *testing.T) {
 func TestPruneLoopCleansAtStartup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, c := newTestService()
-	st := s.store.(*MemoryStore)
+	s, c := newTestService(t)
+	st := s.store
+	createEmailAccount(t, st, User{ID: "u1", PasswordHash: "h", CreatedAt: c.t}, "session@b.cn")
 	if err := st.CreateSession(ctx, Session{
-		ID: "old", UserID: "u1", RefreshHash: "old-refresh",
+		ID: "old", UserID: "u1", AccessHash: "old-access", RefreshHash: "old-refresh",
 		AccessExpires: c.t.Add(-time.Minute), RefreshExpires: c.t.Add(-time.Minute),
 		CreatedAt: c.t.Add(-2 * time.Hour),
 	}, 20, ""); err != nil {
@@ -171,7 +177,7 @@ func TestPruneLoopCleansAtStartup(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("ctx 结束之后 PruneLoop 应当退出")
 	}
-	if _, err := st.SessionByRefreshHash(ctx, "old-refresh"); !errors.Is(err, ErrNotFound) {
+	if _, err := st.SessionByRefreshHash(t.Context(), "old-refresh"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("启动清理应当删掉过期会话，得到 %v", err)
 	}
 }

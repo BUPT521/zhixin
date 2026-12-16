@@ -113,13 +113,13 @@ func TestStreamWriteTimeoutReleasesConcurrencyAndDoesNotCoolRoute(t *testing.T) 
 	cfg := baseConfig()
 	cfg.ConcurrentPerUser = 1
 	cfg.StreamWriteTimeout = 40 * time.Millisecond
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 
 	writer := &deadlineWriter{
@@ -131,7 +131,7 @@ func TestStreamWriteTimeoutReleasesConcurrencyAndDoesNotCoolRoute(t *testing.T) 
 		writer.blockOnWrite.Store(true)
 	}()
 
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "slow-client"})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "slow-client")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
 	start := time.Now()
@@ -188,13 +188,13 @@ func TestStreamDecoupledReadResetsIdleDuringPacingWait(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.StreamIdleTimeout = 110 * time.Millisecond
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "decoupled-idle"})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "decoupled-idle")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
 	rec := httptest.NewRecorder()
@@ -267,16 +267,16 @@ func TestStreamHeartbeatSendsKeepaliveBetweenEvents(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.StreamHeartbeatInterval = 30 * time.Millisecond
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "k")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "heartbeat-user"})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "heartbeat-user")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
 	rec := httptest.NewRecorder()

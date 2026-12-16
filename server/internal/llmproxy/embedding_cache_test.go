@@ -28,10 +28,10 @@ import (
 // newCacheTestServer 装配一个带嵌入模型的测试服务、一份进程内缓存与一个已
 // 登录的账号。嵌入来源按输入编号返回向量，第 0 个分量是固定值 1，第 1 个
 // 分量是输入的编号。
-func newCacheTestServer(t *testing.T) (*testEnv, *MemoryEmbeddingCache, auth.Tokens) {
+func newCacheTestServer(t *testing.T) (*testEnv, *TestCache, auth.Tokens) {
 	t.Helper()
 	src := newEmbedSource(t, 1, 4)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "sf", src.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3", MaxBatch: 2},
@@ -40,7 +40,7 @@ func newCacheTestServer(t *testing.T) (*testEnv, *MemoryEmbeddingCache, auth.Tok
 			{ProviderID: "sf", UpstreamModel: "deepseek-flash"},
 		}})
 	})
-	cache := NewMemoryEmbeddingCache()
+	cache := env.quota.Cache
 	env.proxy.SetEmbeddingCache(cache)
 	tokens := authtest.SignUp(t, env.authSvc, "cache@b.cn")
 	return env, cache, tokens
@@ -76,7 +76,7 @@ func decodeLookup(t *testing.T, p *lookupPayload) map[string][]float32 {
 
 // putCache 按账号当前的代次写入向量，等价于一次请求在读到代次之后才写回缓存。
 // 用例里没有清除时代次是 0，读取一次让调用点不必重复写这个值。
-func putCache(t *testing.T, cache *MemoryEmbeddingCache, userID, model string, items []CachedVector) {
+func putCache(t *testing.T, cache *TestCache, userID, model string, items []CachedVector) {
 	t.Helper()
 	ctx := context.Background()
 	generation, err := cache.Generation(ctx, userID)
@@ -180,7 +180,7 @@ func TestEmbeddingCacheDuplicateWriteKeepsFirstVector(t *testing.T) {
 // 模型记进后台的路由统计，不含文本与哈希。
 func TestEmbeddingCacheSharedAcrossAccounts(t *testing.T) {
 	env, cache, tokens := newCacheTestServer(t)
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	other := authtest.SignUp(t, env.authSvc, "other@b.cn")
 	texts := inputs(1)
@@ -196,7 +196,7 @@ func TestEmbeddingCacheSharedAcrossAccounts(t *testing.T) {
 	if len(out.Vectors) != 1 {
 		t.Fatalf("共享池应当命中别的账号存过的文本：%+v", out.Vectors)
 	}
-	if text, ok := cache.Texts("zhixin-embed", h); !ok || text != texts[0] {
+	if text, ok := cache.text(t, h); !ok || text != texts[0] {
 		t.Fatalf("原文应与向量一起进池：%q %v", text, ok)
 	}
 	// 写入 1 条、查找命中 1 条，按模型记进用量存储。
@@ -210,7 +210,7 @@ func TestEmbeddingCacheSharedAcrossAccounts(t *testing.T) {
 // 条：查找命中与写入按模型汇总进后台的路由统计，不含文本与哈希。
 func TestAdminUsageReportIncludesEmbeddingCache(t *testing.T) {
 	env, _, tokens := newCacheTestServer(t)
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	texts := inputs(2)
 	if code := postEmbeddings(t, env, tokens.AccessToken, texts, true); code != http.StatusOK {
@@ -287,7 +287,7 @@ func TestEmbeddingLookupDoesNotSpendQuota(t *testing.T) {
 		{Hash: h, Text: "text-0", Dim: 4, Vector: encodeVector([]float32{1, 0, 0, 0})},
 	})
 	// 把嵌入额度调到 0：额度用完是 429，但查找不走额度。
-	env.quota.SetDailyLimit(tokens.UserID, 1)
+	env.quota.setDailyLimit(t, tokens.UserID, 1)
 	var out lookupPayload
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings/lookup", tokens.AccessToken,
 		map[string]any{"model": "zhixin-embed", "hashes": []string{h}}, &out); code != http.StatusOK || len(out.Vectors) != 1 {
@@ -307,13 +307,13 @@ func TestEmbeddingLookupDoesNotSpendQuota(t *testing.T) {
 // 响应取命中行的维度。
 func TestEmbeddingLookupUsesRowDimensionsWhenModelHasNone(t *testing.T) {
 	src := newEmbedSource(t, 1, 3)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "sf", src.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "no-dim", Kind: KindEmbedding, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3"},
 		}})
 	})
-	cache := NewMemoryEmbeddingCache()
+	cache := env.quota.Cache
 	env.proxy.SetEmbeddingCache(cache)
 	tokens := authtest.SignUp(t, env.authSvc, "nodim@b.cn")
 	h := textHash("text-0")
@@ -327,10 +327,10 @@ func TestEmbeddingLookupUsesRowDimensionsWhenModelHasNone(t *testing.T) {
 	}
 }
 
-// TestMemoryEmbeddingCacheEvictsLeastRecentlyUsed 守住上限淘汰：超过字节上限时
+// TestPostgresEmbeddingCacheEvictsLeastRecentlyUsed 守住上限淘汰：超过字节上限时
 // 删最久未用的行，刚命中的行留下。
-func TestMemoryEmbeddingCacheEvictsLeastRecentlyUsed(t *testing.T) {
-	cache := NewMemoryEmbeddingCache()
+func TestPostgresEmbeddingCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	cache := OpenTestStore(t, "u1", "u2").Cache
 	cache.SetEmbeddingCacheLimit(12) // 三行 4 字节
 	ctx := context.Background()
 	row := func(tag byte) CachedVector {
@@ -339,15 +339,21 @@ func TestMemoryEmbeddingCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	for _, tag := range []byte{'1', '2', '3'} {
 		putCache(t, cache, "u1", "m", []CachedVector{row(tag)})
 	}
-	if got := cache.Bytes(); got != 12 {
+	if got := cache.bytes(t); got != 12 {
 		t.Fatalf("bytes = %d, want 12", got)
+	}
+	// PostgreSQL 每天至多刷新一次命中时间，先模拟前几天写入的条目。
+	for i, tag := range []string{"1", "2", "3"} {
+		if _, err := cache.SQL.Exec(ctx, "UPDATE embedding_vector SET last_used_at=now()-$1::int*interval '1 day' WHERE text_hash=$2", 5-i, textHash(tag)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h1 := textHash("1")
 	if rows, _ := cache.Lookup(ctx, "m", []string{h1}); len(rows) != 1 {
 		t.Fatal("第一行应在缓存里")
 	}
 	putCache(t, cache, "u1", "m", []CachedVector{row('4')})
-	if got := cache.Bytes(); got > 12 {
+	if got := cache.bytes(t); got > 12 {
 		t.Fatalf("淘汰之后 bytes = %d，超过上限", got)
 	}
 	// 第二行最久没用（第一行刚查过），应被删掉；其余三行还在。
@@ -360,15 +366,15 @@ func TestMemoryEmbeddingCacheEvictsLeastRecentlyUsed(t *testing.T) {
 		t.Fatal("最久未用的第二行应被淘汰")
 	}
 	// 删号与删模型都要清干净。
-	if err := cache.DeleteUser(ctx, "u1"); err != nil || cache.Bytes() != 0 {
-		t.Fatalf("delete user: bytes=%d err=%v", cache.Bytes(), err)
+	if err := cache.DeleteUser(ctx, "u1"); err != nil || cache.bytes(t) != 0 {
+		t.Fatalf("delete user: bytes=%d err=%v", cache.bytes(t), err)
 	}
 }
 
-// TestMemoryEmbeddingCachePurgeDropsStaleWrite 守住代次的内存实现语义：清除把
+// TestPostgresEmbeddingCachePurgeDropsStaleWrite 核对清除前后的代次：清除把
 // 代次加一并删行，清除之前读到的代次写不进去，按新代次写入正常。
-func TestMemoryEmbeddingCachePurgeDropsStaleWrite(t *testing.T) {
-	cache := NewMemoryEmbeddingCache()
+func TestPostgresEmbeddingCachePurgeDropsStaleWrite(t *testing.T) {
+	cache := OpenTestStore(t, "u1", "u2").Cache
 	ctx := context.Background()
 	h := textHash("stale")
 	row := CachedVector{Hash: h, Dim: 2, Vector: []byte{1, 2, 3, 4}}
@@ -435,13 +441,13 @@ func TestEmbeddingCachePurgeDuringEmbeddingDropsWrite(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "sf", upstream.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3"},
 		}})
 	})
-	cache := NewMemoryEmbeddingCache()
+	cache := env.quota.Cache
 	env.proxy.SetEmbeddingCache(cache)
 	tokens := authtest.SignUp(t, env.authSvc, "race@b.cn")
 	texts := inputs(2)
@@ -472,7 +478,7 @@ func TestEmbeddingCachePurgeDuringEmbeddingDropsWrite(t *testing.T) {
 }
 
 // failingGenerationCache 让代次读取失败，用来覆盖“读不到代次就不写缓存”的取舍。
-type failingGenerationCache struct{ *MemoryEmbeddingCache }
+type failingGenerationCache struct{ *TestCache }
 
 func (failingGenerationCache) Generation(context.Context, string) (int64, error) {
 	return 0, errors.New("代次读取失败")

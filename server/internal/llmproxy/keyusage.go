@@ -12,7 +12,6 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
-	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
@@ -174,59 +173,4 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 		)
 	})
 	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-// SetKeyLookup connects the development quota store to its in-memory account store.
-func (m *MemoryQuota) SetKeyLookup(keysByUser func(context.Context, string) ([]auth.APIKey, error)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.keysByUser = keysByUser
-}
-
-// KeyUsage 读取内存账本中的已结算量、预留、上报量与尝试次数。
-func (m *MemoryQuota) KeyUsage(ctx context.Context, from, to, userID string) ([]KeyUsage, error) {
-	m.mu.Lock()
-	var out []KeyUsage
-	for key, row := range m.usage {
-		if key.day < from || key.day > to || (userID != "" && key.userID != userID) {
-			continue
-		}
-		out = append(out, KeyUsage{
-			Day: key.day, UserID: key.userID, KeyID: key.keyID, Kind: key.kind, KeyUsageCounts: row.KeyUsageCounts,
-		})
-	}
-	readKeys := m.keysByUser
-	m.mu.Unlock()
-
-	if readKeys != nil {
-		keysByAccount := make(map[string]map[string]auth.APIKey)
-		for i := range out {
-			row := &out[i]
-			if row.KeyID == "" {
-				continue
-			}
-			keys, loaded := keysByAccount[row.UserID]
-			if !loaded {
-				records, err := readKeys(ctx, row.UserID)
-				if err != nil {
-					return nil, err
-				}
-				keys = make(map[string]auth.APIKey, len(records))
-				for _, record := range records {
-					keys[record.ID] = record
-				}
-				keysByAccount[row.UserID] = keys
-			}
-			if key, present := keys[row.KeyID]; present {
-				row.Name, row.Prefix = key.Name, key.Prefix
-				row.KeyPresent, row.Revoked = true, !key.RevokedAt.IsZero()
-				row.LastUsedAt = key.LastUsedAt
-			}
-		}
-	}
-	slices.SortFunc(out, func(a, b KeyUsage) int {
-		return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.UserID, b.UserID),
-			cmp.Compare(a.KeyID, b.KeyID), cmp.Compare(a.Kind, b.Kind))
-	})
-	return out, nil
 }

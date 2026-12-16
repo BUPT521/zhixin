@@ -12,7 +12,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
-// FeedbackStore 是反馈管理需要的存储子集，由 feedback.MemoryStore 与 PostgreSQL
+// FeedbackStore 是反馈管理需要的存储子集，由 PostgreSQL
 // 实现提供；公开提交与保留期清理仍走 feedback.Store。
 type FeedbackStore interface {
 	ListFeedback(ctx context.Context, query string, limit, offset int) ([]feedback.ListItem, int, error)

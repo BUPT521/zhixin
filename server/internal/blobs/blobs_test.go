@@ -15,7 +15,7 @@ const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func TestStoreRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	s := NewStore(objectstore.NewMemory())
+	s := OpenTestStore(t, "u1", "u2")
 	body := []byte("attachment")
 
 	if err := s.Save(ctx, "u1", shaA, int64(len(body)), bytes.NewReader(body)); err != nil {
@@ -45,7 +45,7 @@ func TestStoreRoundTrip(t *testing.T) {
 }
 
 func TestStoreSaveChecksSize(t *testing.T) {
-	s := NewStore(objectstore.NewMemory())
+	s := OpenTestStore(t, "u1", "u2")
 	if err := s.Save(context.Background(), "u1", shaA, 1, bytes.NewReader([]byte("too long"))); err == nil {
 		t.Fatal("保存长度与声明不符时应当失败")
 	}
@@ -53,7 +53,7 @@ func TestStoreSaveChecksSize(t *testing.T) {
 
 func TestStoreDeleteUser(t *testing.T) {
 	ctx := context.Background()
-	s := NewStore(objectstore.NewMemory())
+	s := OpenTestStore(t, "u1", "u2")
 	for _, u := range []string{"u1", "u2"} {
 		if err := s.Save(ctx, u, shaA, 1, bytes.NewReader([]byte("x"))); err != nil {
 			t.Fatalf("Save %s: %v", u, err)
@@ -74,7 +74,7 @@ func TestStoreDeleteUser(t *testing.T) {
 // 两个账号的两份内容都在，没有索引的遗留字节不会从索引凭空出现。
 func TestStoreListAllKeys(t *testing.T) {
 	ctx := context.Background()
-	s := NewStore(objectstore.NewMemory())
+	s := OpenTestStore(t, "u1", "u2")
 	shaB := strings.Repeat("b", 64)
 	if _, err := s.Reserve(ctx, "u1", shaA, 1, 0); err != nil {
 		t.Fatalf("reserve u1: %v", err)
@@ -108,7 +108,7 @@ func TestStoreListAllKeys(t *testing.T) {
 // 已用量与上限且不改状态、保存失败回滚、字节已存在时不撤销索引、删账号清空。
 func TestStoreQuotaReserveRelease(t *testing.T) {
 	ctx := context.Background()
-	s := NewStore(objectstore.NewMemory())
+	s := OpenTestStore(t, "u1", "u2")
 	shaB := strings.Repeat("b", 64)
 
 	// 同一 sha 重复预留只算一次。

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
@@ -131,84 +130,8 @@ type CacheUsageStore interface {
 	EmbeddingCacheUsage(ctx context.Context, from, to string) ([]CacheUsage, error)
 }
 
-type MemoryUsage struct {
-	mu    sync.Mutex
-	days  map[string]map[RouteUsageKey]UsageCounts
-	cache map[string]map[string]CacheUsage
-}
-
-func NewMemoryUsage() *MemoryUsage {
-	return &MemoryUsage{
-		days:  make(map[string]map[RouteUsageKey]UsageCounts),
-		cache: make(map[string]map[string]CacheUsage),
-	}
-}
-
-func (s *MemoryUsage) AddRouteUsage(_ context.Context, row RouteUsage) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	routes := s.days[row.Day]
-	if routes == nil {
-		routes = make(map[RouteUsageKey]UsageCounts)
-		s.days[row.Day] = routes
-	}
-	counts := routes[row.RouteUsageKey]
-	counts.add(row.UsageCounts)
-	routes[row.RouteUsageKey] = counts
-	return nil
-}
-
-func (s *MemoryUsage) RouteUsage(_ context.Context, from, to string) ([]RouteUsage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var rows []RouteUsage
-	for day, routes := range s.days {
-		if day < from || day > to {
-			continue
-		}
-		for key, counts := range routes {
-			rows = append(rows, RouteUsage{Day: day, RouteUsageKey: key, UsageCounts: counts})
-		}
-	}
-	return rows, nil
-}
-
 // SetUsageStore is called during server assembly, before serving requests.
 func (p *Proxy) SetUsageStore(store UsageStore) { p.usage = store }
-
-// AddEmbeddingCacheUsage 把一次查找命中或写入累加进当天这个模型的计数。
-func (s *MemoryUsage) AddEmbeddingCacheUsage(_ context.Context, usage CacheUsage) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	models := s.cache[usage.Day]
-	if models == nil {
-		models = make(map[string]CacheUsage)
-		s.cache[usage.Day] = models
-	}
-	row := models[usage.Model]
-	row.Day, row.Model = usage.Day, usage.Model
-	row.Hits += usage.Hits
-	row.Writes += usage.Writes
-	models[usage.Model] = row
-	return nil
-}
-
-// EmbeddingCacheUsage 返回区间内按模型汇总的嵌入池计数。
-func (s *MemoryUsage) EmbeddingCacheUsage(_ context.Context, from, to string) ([]CacheUsage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []CacheUsage
-	for day, models := range s.cache {
-		if day < from || day > to {
-			continue
-		}
-		for _, row := range models {
-			out = append(out, row)
-		}
-	}
-	slices.SortFunc(out, func(a, b CacheUsage) int { return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.Model, b.Model)) })
-	return out, nil
-}
 
 func (a *Admin) Usage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1UsageParams) {
 	days := httpx.Deref(params.Days, 7)

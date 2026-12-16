@@ -47,14 +47,13 @@ const (
 const attachmentRowPruneInterval = 6 * time.Hour
 
 // RetentionStore 既写入活跃数据（公开上报与鉴权中间件），也读取管理后台的
-// 留存视图。PostgreSQL 与内存两种实现都满足，装配处因此不用做类型断言。
+// 留存视图。
 type RetentionStore interface {
 	retention.Store
 	retention.Reader
 }
 
-// Stores groups every persistence dependency so main can swap the in-memory
-// implementations for PostgreSQL and object storage in one place.
+// Stores groups the PostgreSQL and object storage dependencies.
 type Stores struct {
 	Auth     auth.Store
 	Sync     syncsvc.Store
@@ -79,44 +78,6 @@ type Stores struct {
 	DeleteAccount auth.AccountDeleter
 	// Ready reports whether external dependencies are reachable.
 	Ready func(ctx context.Context) error
-}
-
-// MemoryStores returns in-process stores for development and tests.
-func MemoryStores(cfg config.Config, log *slog.Logger) Stores {
-	authStore := auth.NewMemoryStore()
-	syncStore := syncsvc.NewMemoryStore()
-	backupStore := backup.NewMemoryStore()
-	// 附件字节、附件配额索引与云清除兜底共用同一份内存对象存储；分两次
-	// NewMemory 会让清除看不到附件对象。
-	objects := objectstore.NewMemory()
-	blobStore := blobs.NewStore(objects)
-	syncStore.SetBlobTracker(blobStore)
-	quotaStore := llmproxy.NewMemoryQuota()
-	quotaStore.SetKeyLookup(authStore.KeysByUser)
-	cacheStore := llmproxy.NewMemoryEmbeddingCache()
-	return Stores{
-		Auth:      authStore,
-		Sync:      syncStore,
-		Backups:   backupStore,
-		Blobs:     blobStore,
-		Quota:     quotaStore,
-		Usage:     llmproxy.NewMemoryUsage(),
-		payments:  nowpay.NewDisabledHandler(log, cfg.RateLimitKeys),
-		Catalog:   llmproxy.NewMemoryCatalog(),
-		Cache:     cacheStore,
-		Feedback:  feedback.NewMemoryStore(),
-		Retention: retention.NewMemoryStore(),
-		Settings:  admin.NewMemorySettingStore(),
-		Objects:   objects,
-		DeleteAccount: DeleteAccountData(
-			syncStore.DeleteUser,
-			backupStore.DeleteUser,
-			blobStore.DeleteUser,
-			quotaStore.DeleteUser,
-			cacheStore.DeleteUser,
-		),
-		Ready: func(context.Context) error { return nil },
-	}
 }
 
 // ProductionStores assembles PostgreSQL, shared object storage and the payment
@@ -169,8 +130,7 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 }
 
 // DeleteAccountData 把各存储的账号清理合成一次操作：auth.Service 在删除账号行
-// 之前调用它，任何一步失败都返回错误，整体可以重试。内存装配与 PostgreSQL
-// 装配都从这里生成，扇出只登记一次。
+// 之前调用它，任何一步失败都返回错误，整体可以重试。
 func DeleteAccountData(deleters ...func(ctx context.Context, userID string) error) auth.AccountDeleter {
 	return func(ctx context.Context, userID string) error {
 		errs := make([]error, len(deleters))

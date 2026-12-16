@@ -51,7 +51,7 @@ func TestHandlerHoldsResponseBudgetWhileWriting(t *testing.T) {
 	cfg.MaxRequestBytes = 1024
 	cfg.MaxResponseBytes = 4096
 	cfg.MaxInstanceBytes = 1 << 20
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})

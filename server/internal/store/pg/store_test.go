@@ -1000,7 +1000,7 @@ func TestPostgresFeedback(t *testing.T) {
 
 // TestPostgresFeedbackAdmin 核对后台反馈查询的 SQL 口径：按提交时间倒序、
 // 关键字覆盖编号与其余五个字段、列表不带诊断摘要、读取单条带全文、删除按编号
-// 生效。这些查询与内存实现的用例成对，线上走的是这里。
+// 生效。
 func TestPostgresFeedbackAdmin(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

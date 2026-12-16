@@ -41,13 +41,13 @@ func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			}))
 			defer upstream.Close()
-			env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+			env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 				putProvider(t, c, box, "p", upstream.URL, "test")
 				putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 					{ProviderID: "p", UpstreamModel: "a"},
 				}})
 			})
-			usage := NewMemoryUsage()
+			usage := env.quota
 			env.proxy.SetUsageStore(usage)
 			m, _ := env.proxy.router.current().model("m")
 			h := env.proxy.router.health
@@ -64,7 +64,7 @@ func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ctx = auth.WithPrincipal(ctx, auth.Principal{UserID: "test"})
+			ctx = auth.WithPrincipal(ctx, auth.Principal{UserID: env.quota.seedAccount(t, "test")})
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 				strings.NewReader(`{"model":"m","input":[],"stream":true}`))
 			rec := httptest.NewRecorder()
@@ -115,13 +115,13 @@ func TestStreamExceedsResponseBytesStaysHealthy(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.MaxResponseBytes = limit
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "test")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "test"})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "test")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
 	rec := httptest.NewRecorder()
@@ -159,15 +159,15 @@ func TestStreamAtResponseBytesLimitCompletes(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.MaxResponseBytes = int64(len(payload))
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", upstream.URL, "test")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "test"})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "test")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
 	rec := httptest.NewRecorder()

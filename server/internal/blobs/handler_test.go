@@ -15,7 +15,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 	"github.com/BUPT521/zhixin/server/internal/testutil/authtest"
 )
@@ -46,9 +45,9 @@ func (a testAPI) PutV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha st
 // 账号服务。maxBytes 是单个附件上限，accountBytes 是账号总量上限。
 func newTestServer(t *testing.T, maxBytes, accountBytes int64) (*testutil.Client, *auth.Service) {
 	t.Helper()
-	authSvc := auth.NewService(auth.NewMemoryStore(), time.Hour, 24*time.Hour)
+	store := OpenTestStore(t)
+	authSvc := auth.NewService(store.Auth, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := NewStore(objectstore.NewMemory())
 	svc := NewService(store, maxBytes).SetAccountBytes(accountBytes)
 	handler := NewHandler(store, svc, log)
 	return testutil.NewClient(t, testutil.NewServer(

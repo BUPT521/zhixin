@@ -3,10 +3,7 @@ package llmproxy
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
-
-	"github.com/BUPT521/zhixin/server/internal/auth"
 )
 
 // Quota tracks tokens used per account, model kind, and local day. The day key is a
@@ -56,7 +53,7 @@ type QuotaAdmin interface {
 }
 
 // Points 是积分与余额的只读查询接口，供账号页与管理后台使用。它与 Quota 分开：
-// 只有开通即刻收的实例才有积分，内存实现因此可以明确地报告没有这项能力。
+// 只有开通即刻收的实例才有积分。
 type Points interface {
 	// Points 返回账号当天核销成功的积分和余额中尚未占用的整积分。两个数各自有一个“已知”
 	// 标记：没有开通收款时都给不出，余额副本还没建好或账号还没有副本时只给已核销
@@ -70,7 +67,7 @@ type Points interface {
 	RefreshPoints(ctx context.Context, userID string) (bool, error)
 }
 
-// QuotaStore 是两种存储实现共同满足的完整额度接口，用于装配与类型断言；
+// QuotaStore 是完整的额度接口，用于装配与类型断言；
 // 消费方只接收自己用到的那个窄接口。
 type QuotaStore interface {
 	Quota
@@ -164,8 +161,7 @@ func (e *QuotaExceededError) Error() string {
 func (e *QuotaExceededError) Is(target error) bool { return target == ErrQuotaExceeded }
 
 // quotaLimits 是配额实现接收上限的约定：默认每日额度与实例预算只有配置一处
-// 来源，NewHandler 装配时注入给实现，Reserve 用它做原子比较。内存与 PostgreSQL
-// 两种实现都实现了这个方法。
+// 来源，NewHandler 装配时注入给实现，Reserve 用它做原子比较。
 //
 // microYuanPerPoint 是积分面值：按账号调整的额度以积分保存，实现读出之后乘它折成
 // 成本微元再参与判定（docs/积分规则.md 第 2 条）。
@@ -173,170 +169,8 @@ type quotaLimits interface {
 	SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint int64)
 }
 
-// memoryUsageKey matches the dimensions of an llm_usage row.
-type memoryUsageKey struct {
-	userID, day string
-	kind        Kind
-	keyID       string
-}
-
-type memoryUsageRow struct {
-	KeyUsageCounts
-}
-
-// MemoryQuota is a Quota kept in process memory.
-type MemoryQuota struct {
-	mu         sync.Mutex
-	usage      map[memoryUsageKey]memoryUsageRow
-	keysByUser func(context.Context, string) ([]auth.APIKey, error)
-	// limits 是管理后台调整过的免费积分覆盖值；quotaNotes 与 quotaUpdated 跟着覆盖行
-	// 一起保存，供后台列表显示备注与保存时间。
-	limits       map[string]int64
-	quotaNotes   map[string]string
-	quotaUpdated map[string]time.Time
-	// instance 按自然日保存实例用量，删号之后保留（ADR-0036）。
-	instance map[string]int64
-
-	// dailyMicroYuan 与 instanceMicroYuan 是配置里的默认额度与实例预算（微元），
-	// 由 NewHandler 装配时注入；小于等于 0 表示不限。
-	dailyMicroYuan    int64
-	instanceMicroYuan int64
-	// microYuanPerPoint 是积分面值，用来把积分覆盖值折成微元；没有注入时按 1。
-	microYuanPerPoint int64
-}
-
-var _ QuotaStore = (*MemoryQuota)(nil)
-
-func NewMemoryQuota() *MemoryQuota {
-	return &MemoryQuota{
-		usage:        make(map[memoryUsageKey]memoryUsageRow),
-		limits:       map[string]int64{},
-		quotaNotes:   map[string]string{},
-		quotaUpdated: map[string]time.Time{},
-		instance:     map[string]int64{},
-	}
-}
-
-// SetQuotaLimits 注入配置里的默认每日额度与实例预算（微元）以及积分面值；由
-// NewHandler 在装配时调用。
-func (m *MemoryQuota) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint int64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.dailyMicroYuan = dailyMicroYuan
-	m.instanceMicroYuan = instanceDailyMicroYuan
-	m.microYuanPerPoint = microYuanPerPoint
-}
-
-// pointsToMicroYuanLocked 把按积分保存的覆盖值折成成本微元。调用方必须持有 m.mu。
-func (m *MemoryQuota) pointsToMicroYuanLocked(points int64) int64 {
-	return PointsToMicroYuan(points, m.microYuanPerPoint)
-}
-
-// Used 返回已经结算的成本微元，不包含在途预留：展示与核销用这一份。
-func (m *MemoryQuota) Used(_ context.Context, userID, day string, kind Kind) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.accountUsageLocked(userID, day, kind).CostMicroYuan, nil
-}
-
-func (m *MemoryQuota) accountUsageLocked(userID, day string, kind Kind) KeyUsageCounts {
-	var counts KeyUsageCounts
-	for key, row := range m.usage {
-		if key.userID == userID && key.day == day && (kind == "" || key.kind == kind) {
-			counts.add(row.KeyUsageCounts)
-		}
-	}
-	return counts
-}
-
-// Reserve 在锁里完成比较与扣减，同一账号或同一天的并发请求不会各自读到旧值。
-// 比较用账号合计，记在这一次调用的密钥那一行；不足以覆盖 want 时返回带原因的
-// 错误，不再截断（ADR-0071、ADR-0072）。
-func (m *MemoryQuota) Reserve(_ context.Context, userID, day string, kind Kind, keyID string, want int64) (int64, error) {
-	if want < 0 {
-		return 0, &QuotaExceededError{Reason: QuotaReasonAccount}
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := memoryUsageKey{userID, day, kind, keyID}
-	limit, limited := m.accountLimitLocked(userID)
-	free := int64(0)
-	if limited {
-		counts := m.accountUsageLocked(userID, day, "")
-		free = FreeRemaining(limit, counts.CostMicroYuan+counts.ReservedMicroYuan)
-	}
-	if limited && (want > free || (want == 0 && free <= 0)) {
-		return 0, &QuotaExceededError{Reason: QuotaReasonAccount}
-	}
-	// 实例账本只累计免费额度内的部分：超出免费额度、由积分承担的量已经有收入
-	// 覆盖，不再占用给免费额度兜底的实例预算（ADR-0070）。
-	instance := InstancePortion(want, free, limited)
-	if m.instanceMicroYuan > 0 && instance > max(0, m.instanceMicroYuan-m.instance[day]) {
-		return 0, &QuotaExceededError{Reason: QuotaReasonInstance}
-	}
-	if want > 0 {
-		row := m.usage[key]
-		row.ReservedMicroYuan += want
-		m.usage[key] = row
-		m.instance[day] += instance
-	}
-	return want, nil
-}
-
-func (m *MemoryQuota) Settle(_ context.Context, userID, day string, kind Kind, keyID string, reserved, actual int64, usage Usage, attempt SettleAttempt) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := memoryUsageKey{userID, day, kind, keyID}
-	row := m.usage[key]
-	row.InputTokens += usage.Input
-	row.CachedTokens += usage.Cached
-	row.Attempts += max(0, attempt.Attempts)
-	row.Failures += max(0, attempt.Failures)
-
-	// 实例账本只加减免费额度内的部分。
-	instance := InstanceDelta(reserved, actual, 0, false)
-	if limit, limited := m.accountLimitLocked(userID); limited {
-		counts := m.accountUsageLocked(userID, day, "")
-		before := max(0, counts.CostMicroYuan+counts.ReservedMicroYuan-reserved)
-		free := FreeRemaining(limit, before)
-		instance = InstanceDelta(reserved, actual, free, true)
-	}
-	row.ReservedMicroYuan = max(0, row.ReservedMicroYuan-reserved)
-	row.CostMicroYuan = max(0, row.CostMicroYuan+actual)
-	if row.KeyUsageCounts == (KeyUsageCounts{}) {
-		delete(m.usage, key)
-	} else {
-		m.usage[key] = row
-	}
-	m.instance[day] = max(0, m.instance[day]+instance)
-	return nil
-}
-
-func (m *MemoryQuota) InstanceUsed(_ context.Context, day string) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.instance[day], nil
-}
-
-// Points 在内存实现里没有积分：本地联调不配即刻收，返回未知，接口不回这两个数。
-func (m *MemoryQuota) Points(context.Context, string, string) (PointsView, error) {
-	return PointsView{}, nil
-}
-
-// PointCharges 在内存实现里没有积分流水：本地联调不配即刻收，后台的积分一节只显示
-// 没有开通收款。
-func (m *MemoryQuota) PointCharges(context.Context, string, int) ([]PointCharge, error) {
-	return nil, nil
-}
-
-// RefreshPoints 在内存实现里没有余额可查，报告没有开通收款。
-func (m *MemoryQuota) RefreshPoints(context.Context, string) (bool, error) {
-	return false, nil
-}
-
 // InstancePortion 返回一次预留里应当记进实例账本的成本微元：只有免费额度内的
-// 部分占用实例预算，超出免费额度、由积分承担的量不占（ADR-0070）。内存与
-// PostgreSQL 两种实现都调用它，免费额度的口径只维护这一处。
+// 部分占用实例预算，超出免费额度、由积分承担的量不占（ADR-0070）。
 func InstancePortion(reserved, freeRemaining int64, limited bool) int64 {
 	if !limited {
 		return reserved
@@ -345,7 +179,7 @@ func InstancePortion(reserved, freeRemaining int64, limited bool) int64 {
 }
 
 // FreeRemaining 返回免费额度在已经占用量之后还剩多少。used 是这次请求开始之前
-// 已经结算与在途预留的合计；两种存储都从这里取剩余量，额度口径只维护一处。
+// 已经结算与在途预留的合计。
 func FreeRemaining(limit, used int64) int64 {
 	return max(0, limit-used)
 }
@@ -360,113 +194,4 @@ func InstanceDelta(reserved, actual, freeRemaining int64, limited bool) int64 {
 	}
 	free := max(0, freeRemaining)
 	return min(actual, free) - min(reserved, free)
-}
-
-// accountLimitLocked 返回账号当天的额度：覆盖值优先，其次配置的默认值；都没有
-// 时 ok 为 false，表示不限额度。调用方必须持有 m.mu。
-func (m *MemoryQuota) accountLimitLocked(userID string) (int64, bool) {
-	if points, ok := m.limits[userID]; ok {
-		return m.pointsToMicroYuanLocked(points), true
-	}
-	limit := m.dailyMicroYuan
-	return limit, limit > 0
-}
-
-// SetDailyLimit 调整一个账号的每日免费积分，供本地联调与测试使用；生产上改
-// llm_quota 表。它只写额度值，不走管理后台的保存流程，所以在这里补上
-// quotaUpdated：QuotaOverride 用 UpdatedAt 的零值表示没有这一行，有额度覆盖却
-// 没有保存时间会让后台把这一行当成不存在。
-func (m *MemoryQuota) SetDailyLimit(userID string, points int64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.limits[userID] = points
-	m.quotaUpdated[userID] = time.Now().UTC()
-}
-
-func (m *MemoryQuota) DailyLimit(_ context.Context, userID string) (int64, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	points, ok := m.limits[userID]
-	if !ok {
-		return 0, false, nil
-	}
-	return m.pointsToMicroYuanLocked(points), true, nil
-}
-
-// QuotaOverrides 汇总这一批账号里调整过的额度；没有覆盖的账号不出现在结果里。
-func (m *MemoryQuota) QuotaOverrides(_ context.Context, userIDs []string) (map[string]QuotaOverride, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make(map[string]QuotaOverride, len(userIDs))
-	for _, userID := range userIDs {
-		override := QuotaOverride{}
-		found := false
-		if limit, ok := m.limits[userID]; ok {
-			value := limit
-			override.DailyPoints = &value
-			found = true
-		}
-		if note, ok := m.quotaNotes[userID]; ok {
-			override.Note = note
-			found = true
-		}
-		if updated, ok := m.quotaUpdated[userID]; ok {
-			override.UpdatedAt = updated
-			found = true
-		}
-		if found {
-			out[userID] = override
-		}
-	}
-	return out, nil
-}
-
-// SetQuotaOverride 整体替换一个账号的覆盖值；额度与备注都为空时删除覆盖，
-// 与 PostgreSQL 的 upsert 分支保持同一语义。
-func (m *MemoryQuota) SetQuotaOverride(_ context.Context, userID string, daily *int64, note string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if daily == nil && note == "" {
-		m.clearQuotaOverrideLocked(userID)
-		return nil
-	}
-	m.setLimitLocked(userID, daily)
-	m.quotaNotes[userID] = note
-	m.quotaUpdated[userID] = time.Now().UTC()
-	return nil
-}
-
-func (m *MemoryQuota) ClearQuotaOverride(_ context.Context, userID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.clearQuotaOverrideLocked(userID)
-	return nil
-}
-
-func (m *MemoryQuota) setLimitLocked(userID string, limit *int64) {
-	if limit == nil {
-		delete(m.limits, userID)
-		return
-	}
-	m.limits[userID] = *limit
-}
-
-func (m *MemoryQuota) clearQuotaOverrideLocked(userID string) {
-	delete(m.limits, userID)
-	delete(m.quotaNotes, userID)
-	delete(m.quotaUpdated, userID)
-}
-
-// DeleteUser 清掉账号自己的用量与额度覆盖值。实例账本不在这里清：它记录的是
-// 提供方已经计费的用量，删号不会让那笔费用消失（ADR-0036）。
-func (m *MemoryQuota) DeleteUser(_ context.Context, userID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for key := range m.usage {
-		if key.userID == userID {
-			delete(m.usage, key)
-		}
-	}
-	m.clearQuotaOverrideLocked(userID)
-	return nil
 }

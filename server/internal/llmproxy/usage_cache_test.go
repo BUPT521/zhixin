@@ -119,13 +119,13 @@ func TestRouteUsageRecordsCachedTokens(t *testing.T) {
 	}))
 	defer stream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "plain", nonStream.URL, "k1")
 		putProvider(t, c, box, "stream", stream.URL, "k2")
 		putModel(t, c, ModelRecord{Name: "plain", Kind: KindChat, Routes: []Route{{ProviderID: "plain", UpstreamModel: "a"}}})
 		putModel(t, c, ModelRecord{Name: "stream", Kind: KindChat, Routes: []Route{{ProviderID: "stream", UpstreamModel: "b"}}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "cache@b.cn")
 
@@ -176,11 +176,11 @@ func TestRouteUsageSeparatesUnreportedCache(t *testing.T) {
 	}))
 	defer quiet.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "quiet", quiet.URL, "k3")
 		putModel(t, c, ModelRecord{Name: "quiet", Kind: KindChat, Routes: []Route{{ProviderID: "quiet", UpstreamModel: "c"}}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "quiet@b.cn")
 
@@ -220,7 +220,7 @@ func TestRouteUsageSplitsCacheByAttemptOrder(t *testing.T) {
 	}))
 	defer up.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "down", down.URL, "k4")
 		putProvider(t, c, box, "up", up.URL, "k5")
 		putModel(t, c, ModelRecord{Name: "chat", Kind: KindChat, Routes: []Route{
@@ -228,7 +228,7 @@ func TestRouteUsageSplitsCacheByAttemptOrder(t *testing.T) {
 			{ProviderID: "up", UpstreamModel: "b", Priority: 1},
 		}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "failover-cache@b.cn")
 

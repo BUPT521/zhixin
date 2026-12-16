@@ -12,7 +12,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
-// TestSyncStoreContract 针对真实 PostgreSQL 运行 Sync v2 契约用例，验证其行为与内存实现一致。
+// TestSyncStoreContract 针对真实 PostgreSQL 运行 Sync v2 契约用例。
 func TestSyncStoreContract(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

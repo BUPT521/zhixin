@@ -51,15 +51,12 @@ func (h *harness) register(email string) (token, userID string) {
 	return tokens.AccessToken, me.UserID
 }
 
-// seedAccount 直接在内存存储里写入一个账号并登录，返回访问令牌与账号编号；
+// seedAccount 直接在测试库里写入一个账号并登录，返回访问令牌与账号编号；
 // verified 决定邮箱登录方式是否已确认。注册需要邮箱验证码，涉及旧账号仍未确认的
 // 用例用这个入口直接造出账号，不必经过注册。
 func (h *harness) seedAccount(email string, verified bool) (token, userID string) {
 	h.t.Helper()
-	store, ok := h.stores.Auth.(*auth.MemoryStore)
-	if !ok {
-		h.t.Fatalf("memory harness expected, got %T", h.stores.Auth)
-	}
+	store := h.stores.Auth
 	hash, err := auth.HashPassword("password1")
 	if err != nil {
 		h.t.Fatalf("hash: %v", err)
@@ -91,10 +88,7 @@ func (h *harness) seedAccount(email string, verified bool) (token, userID string
 // 并确认过；用例用它越过验证步骤去核对托管额度与云端写入的门槛。
 func (h *harness) markContactVerified(userID string) {
 	h.t.Helper()
-	store, ok := h.stores.Auth.(*auth.MemoryStore)
-	if !ok {
-		h.t.Fatalf("memory harness expected, got %T", h.stores.Auth)
-	}
+	store := h.stores.Auth
 	ctx := context.Background()
 	identities, err := store.Identities(ctx, userID)
 	if err != nil || len(identities) == 0 {

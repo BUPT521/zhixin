@@ -12,7 +12,7 @@ import (
 // 写会话之间账号被删掉（另一台设备删号或管理后台注销）的时序。refuse 打开之前
 // 照常写会话，用例可以先用 signUp 建好账号。
 type sessionRefused struct {
-	*MemoryStore
+	Store
 	refuse atomic.Bool
 }
 
@@ -20,7 +20,7 @@ func (s *sessionRefused) CreateSession(ctx context.Context, sess Session, maxPer
 	if s.refuse.Load() {
 		return ErrNotFound
 	}
-	return s.MemoryStore.CreateSession(ctx, sess, maxPerUser, expectedPasswordHash)
+	return s.Store.CreateSession(ctx, sess, maxPerUser, expectedPasswordHash)
 }
 
 // TestLoginWhenAccountDeletedBeforeSession 核对账号在核对密码之后、写会话之前被
@@ -28,7 +28,7 @@ func (s *sessionRefused) CreateSession(ctx context.Context, sess Session, maxPer
 // 上抛会让登录接口回 500，客户端看到的是服务端故障而不是“邮箱或密码不正确”。
 func TestLoginWhenAccountDeletedBeforeSession(t *testing.T) {
 	ctx := context.Background()
-	st := &sessionRefused{MemoryStore: NewMemoryStore()}
+	st := &sessionRefused{Store: OpenTestStore(t)}
 	s := NewService(st, time.Hour, 24*time.Hour)
 	if _, err := s.signUp(ctx, "student@example.com", "password1", ""); err != nil {
 		t.Fatal(err)
@@ -40,10 +40,10 @@ func TestLoginWhenAccountDeletedBeforeSession(t *testing.T) {
 }
 
 // TestLoginWithCodeWhenAccountDeletedBeforeSession 同一条时序在验证码登录上按
-// 验证码无效结束，与内存实现“查不到账号”的答案一致。
+// 验证码无效结束。
 func TestLoginWithCodeWhenAccountDeletedBeforeSession(t *testing.T) {
 	ctx := context.Background()
-	st := &sessionRefused{MemoryStore: NewMemoryStore()}
+	st := &sessionRefused{Store: OpenTestStore(t)}
 	s := NewService(st, time.Hour, 24*time.Hour)
 	m := &fakeMailer{}
 	s.ConfigureCodes(NewSenders(m), []byte("test-secret"), 10*time.Minute, time.Minute)
@@ -63,7 +63,7 @@ func TestLoginWithCodeWhenAccountDeletedBeforeSession(t *testing.T) {
 // 据此清掉本地令牌重新登录，而不是显示服务端故障。
 func TestAccountAfterAccountDeleted(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	tok, err := s.signUp(ctx, "student@example.com", "password1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -80,11 +80,9 @@ func TestAccountAfterAccountDeleted(t *testing.T) {
 	}
 }
 
-// TestMemoryIdentitiesForMissingAccount 守住两种存储的同一个答案：账号不存在时
-// 登录方式列表为空。PostgreSQL 实现一直是空切片，内存实现原先回 ErrNotFound，
-// 同一段调用在两个存储上给出不同结果。
-func TestMemoryIdentitiesForMissingAccount(t *testing.T) {
-	identities, err := NewMemoryStore().Identities(context.Background(), "nobody")
+// TestPostgresIdentitiesForMissingAccount 核对账号不存在时返回空的登录方式列表。
+func TestPostgresIdentitiesForMissingAccount(t *testing.T) {
+	identities, err := OpenTestStore(t).Identities(context.Background(), "nobody")
 	if err != nil {
 		t.Fatalf("账号不存在时应返回空列表，得到 %v", err)
 	}
@@ -98,7 +96,7 @@ func TestMemoryIdentitiesForMissingAccount(t *testing.T) {
 // 这个账号的身份读写云端数据。
 func TestDeleteAccountByIDEndsSessionsAndKeysBeforeCleanup(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	tok, err := s.signUp(ctx, "student@example.com", "password1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -133,15 +131,15 @@ func TestDeleteAccountByIDEndsSessionsAndKeysBeforeCleanup(t *testing.T) {
 // 模拟“确认登录方式”与“重新发码”并发。真实时序里两个请求各走一遍读写，
 // 中间状态与这里的替换相同。
 type resendBetweenReadAndCount struct {
-	*MemoryStore
+	Store
 	replacement Code
 }
 
 func (s *resendBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error) {
-	if err := s.MemoryStore.PutCode(ctx, s.replacement); err != nil {
+	if err := s.Store.PutCode(ctx, s.replacement); err != nil {
 		return 0, err
 	}
-	return s.MemoryStore.IncrementCodeAttempts(ctx, purpose, kind, identifier)
+	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier)
 }
 
 // TestConfirmIdentityVerificationUsesConditionalConsume 核对确认登录方式先条件
@@ -149,7 +147,7 @@ func (s *resendBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, p
 // 删掉用户刚收到的新那一枚。
 func TestConfirmIdentityVerificationUsesConditionalConsume(t *testing.T) {
 	ctx := context.Background()
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	s := NewService(st, time.Hour, 24*time.Hour)
 	m := &fakeMailer{}
 	s.ConfigureCodes(NewSenders(m), []byte("test-secret"), 10*time.Minute, time.Minute)
@@ -163,7 +161,7 @@ func TestConfirmIdentityVerificationUsesConditionalConsume(t *testing.T) {
 	}
 	oldCode := m.lastCode(t)
 
-	wrapped := &resendBetweenReadAndCount{MemoryStore: st}
+	wrapped := &resendBetweenReadAndCount{Store: st}
 	now := s.now()
 	wrapped.replacement = Code{
 		Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "old@example.com",

@@ -47,15 +47,15 @@ func (m *fakeMailer) lastCode(t *testing.T) string {
 
 func newCodeService(t *testing.T) (*Service, *clock, *fakeMailer) {
 	t.Helper()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	m := &fakeMailer{}
 	s.ConfigureCodes(NewSenders(m), []byte("test-secret"), 10*time.Minute, time.Minute)
 	return s, c, m
 }
 
-// createEmailAccount 在内存存储里写入账号与一条邮箱登录方式，返回这条登录方式。
+// createEmailAccount 在测试库里写入账号与一条邮箱登录方式，返回这条登录方式。
 // 用例都用邮箱，与“代码现在只写 email”一致。
-func createEmailAccount(t *testing.T, st *MemoryStore, u User, email string) Identity {
+func createEmailAccount(t *testing.T, st Store, u User, email string) Identity {
 	t.Helper()
 	ident := Identity{
 		ID:         u.ID + "-email",
@@ -66,6 +66,12 @@ func createEmailAccount(t *testing.T, st *MemoryStore, u User, email string) Ide
 	}
 	if err := st.CreateAccount(context.Background(), u, ident); err != nil {
 		t.Fatalf("create account %s: %v", u.ID, err)
+	}
+	// PostgreSQL 按入库时间创建账号，清理测试需要按模拟时钟设置创建时间。
+	if !u.CreatedAt.IsZero() {
+		if _, err := st.(*TestStore).SQL.Exec(t.Context(), "UPDATE app_user SET created_at=$1 WHERE id=$2", u.CreatedAt, u.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return ident
 }
@@ -293,7 +299,7 @@ func TestUnsupportedIdentityKind(t *testing.T) {
 
 func TestCodesNeedMailer(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	tok, _ := s.signUpUnverified(ctx, "student@example.com", "password1", "")
 	p, _ := s.Authenticate(ctx, tok.AccessToken)
 	id := identityID(t, s, p)

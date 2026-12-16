@@ -27,12 +27,12 @@ func (q settleFailingQuota) Settle(context.Context, string, string, Kind, string
 // 日志，预留的补退与待补偿记录由额度实现负责（ADR-0086）。
 func TestSettleReturnsTheQuotaError(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := NewRouter(NewMemoryCatalog(), secretbox.Random(), log)
+	router := NewRouter(OpenTestStore(t), secretbox.Random(), log)
 	if err := router.Reload(context.Background()); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
 	want := errors.New("结算超时")
-	quota := settleFailingQuota{QuotaStore: NewMemoryQuota(), err: want}
+	quota := settleFailingQuota{QuotaStore: OpenTestStore(t, "u1", "u2"), err: want}
 	p := NewRoutedHandler(baseConfig(), router, quota, quota, time.UTC, log)
 	r := httptest.NewRequest(http.MethodPost, "/v1/llm/responses", nil)
 	if err := p.settle(r, "u1", "2026-11-18", KindChat, "", 100, 50, Usage{}, attemptOf(false)); !errors.Is(err, want) {

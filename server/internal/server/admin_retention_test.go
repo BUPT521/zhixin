@@ -76,9 +76,9 @@ func TestAdminRetentionRejectsBadInput(t *testing.T) {
 	}
 }
 
-// TestAdminRetentionEmptyInMemoryMode 核对内存模式下不报错：没有活跃数据时每天
+// TestAdminRetentionEmpty 核对空库的留存统计：没有活跃数据时每天
 // 都补零，队列为空，页面显示“暂无数据”而不是读取失败。
-func TestAdminRetentionEmptyInMemoryMode(t *testing.T) {
+func TestAdminRetentionEmpty(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
 	var report api.AdminRetentionReport
 	if code := h.json("GET", "/admin/v1/retention", testAdminToken, nil, &report); code != http.StatusOK {

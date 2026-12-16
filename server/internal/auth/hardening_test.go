@@ -21,7 +21,7 @@ import (
 func TestRotateSessionAndRecordIsAtomic(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	createEmailAccount(t, st, User{ID: "u1", PasswordHash: "h", CreatedAt: now}, "atomic@b.cn")
 	if err := st.CreateSession(ctx, Session{
 		ID: "s1", UserID: "u1", AccessHash: "ah1", RefreshHash: "rh1",
@@ -71,7 +71,7 @@ func TestRotateSessionAndRecordIsAtomic(t *testing.T) {
 func TestRotateSessionAndRecordRetryWritesBothHashes(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	createEmailAccount(t, st, User{ID: "u1", PasswordHash: "h", CreatedAt: now}, "retry@b.cn")
 	if err := st.CreateSession(ctx, Session{
 		ID: "s1", UserID: "u1", AccessHash: "ah2", RefreshHash: "rh2",
@@ -102,7 +102,7 @@ func TestRotateSessionAndRecordRetryWritesBothHashes(t *testing.T) {
 // TestHandlerRegisterGlobalBudget 核对注册的实例级上限：按来源地址的桶放行之后，
 // 全局桶用尽时在解码请求体与哈希之前返回 429，被挡下的注册不会写账号。
 func TestHandlerRegisterGlobalBudget(t *testing.T) {
-	svc := NewService(NewMemoryStore(), time.Hour, 24*time.Hour)
+	svc := NewService(OpenTestStore(t), time.Hour, 24*time.Hour)
 	mail := resetHandlerMailer()
 	svc.ConfigureCodes(NewSenders(mail), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -131,13 +131,13 @@ func TestHandlerRegisterGlobalBudget(t *testing.T) {
 	}
 }
 
-// TestMemoryPruneUnverified 核对内存实现只删“创建早于截止时间且没有任何一种
+// TestPostgresPruneUnverified 核对数据库只删“创建早于截止时间且没有任何一种
 // 已验证登录方式”的账号，账号的会话、验证码与重放记录一起消失；已确认的账号与
 // 保留期内的账号不受影响。
-func TestMemoryPruneUnverified(t *testing.T) {
+func TestPostgresPruneUnverified(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	createEmailAccount(t, st, User{ID: "old-unverified", PasswordHash: "h", CreatedAt: now.Add(-8 * 24 * time.Hour)}, "old@b.cn")
 	createEmailAccount(t, st, User{ID: "recent-unverified", PasswordHash: "h", CreatedAt: now.Add(-6 * 24 * time.Hour)}, "recent@b.cn")
 	verifiedIdentity := createEmailAccount(t, st, User{ID: "old-verified", PasswordHash: "h", CreatedAt: now.Add(-30 * 24 * time.Hour)}, "verified@b.cn")
@@ -197,9 +197,9 @@ func TestMemoryPruneUnverified(t *testing.T) {
 func TestPruneLoopDeletesUnverifiedUsers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	s.SetUnverifiedKeep(1)
-	st := s.store.(*MemoryStore)
+	st := s.store
 	createEmailAccount(t, st, User{ID: "expired", PasswordHash: "h", CreatedAt: c.t.Add(-48 * time.Hour)}, "expired@b.cn")
 	createEmailAccount(t, st, User{ID: "fresh", PasswordHash: "h", CreatedAt: c.t.Add(-12 * time.Hour)}, "fresh@b.cn")
 	verifiedIdentity := createEmailAccount(t, st, User{ID: "verified", PasswordHash: "h", CreatedAt: c.t.Add(-48 * time.Hour)}, "verified@b.cn")
@@ -226,15 +226,15 @@ func TestPruneLoopDeletesUnverifiedUsers(t *testing.T) {
 		t.Fatal("ctx 结束之后 PruneLoop 应当退出")
 	}
 
-	if _, err := st.UserByID(ctx, "expired"); !errors.Is(err, ErrNotFound) {
+	if _, err := st.UserByID(t.Context(), "expired"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("超过保留期的未确认账号应被清理，得到 %v", err)
 	}
 	for _, id := range []string{"fresh", "verified"} {
-		if _, err := st.UserByID(ctx, id); err != nil {
+		if _, err := st.UserByID(t.Context(), id); err != nil {
 			t.Fatalf("%s 应保留: %v", id, err)
 		}
 	}
-	if got := NewService(NewMemoryStore(), time.Hour, 24*time.Hour).unverifiedKeep; got != unverifiedKeepFallback {
+	if got := NewService(OpenTestStore(t), time.Hour, 24*time.Hour).unverifiedKeep; got != unverifiedKeepFallback {
 		t.Fatalf("未装配时应使用测试兜底保留期 %v，得到 %v", unverifiedKeepFallback, got)
 	}
 }

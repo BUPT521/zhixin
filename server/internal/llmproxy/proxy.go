@@ -51,8 +51,7 @@ type Proxy struct {
 	log          *slog.Logger
 
 	// verifyContact 判断账号是否至少有一种登录方式已经确认；由 server.New 注入
-	// 鉴权得到的 Principal。没有注入时按已认证处理，现有内存装配与测试因此不需要
-	// 真实账号也能走通。
+	// 鉴权得到的 Principal。没有注入时按已认证处理。
 	verifyContact func(ctx context.Context, userID string) (bool, error)
 
 	// cache 保存按账号隔离的嵌入向量缓存（ADR-0030），由 server 装配时经
@@ -126,8 +125,7 @@ func (p *Proxy) dayTime() time.Time { return p.now().In(p.loc) }
 func (p *Proxy) day() string { return p.dayTime().Format("2006-01-02") }
 
 // SetContactVerifier 注入“至少一种登录方式已确认”的检查，由 server.New 从鉴权
-// 结果里取值：ContactVerified 为真即已确认。没有注入时按已认证处理，保持现有测试
-// 与内存装配不需要账号库也能使用托管额度。
+// 结果里取值：ContactVerified 为真即已确认。没有注入时按已认证处理。
 func (p *Proxy) SetContactVerifier(fn func(ctx context.Context, userID string) (bool, error)) {
 	p.verifyContact = fn
 }

@@ -28,24 +28,25 @@ func (f fakeAttachmentKeys) ListAllKeys(context.Context) ([]string, error) {
 // 避免删掉一次正在进行中的上传。
 func TestReconcileRemovesOnlyStaleOrphans(t *testing.T) {
 	ctx := context.Background()
-	objects := objectstore.NewMemory()
-	store := NewMemoryStore()
+	users := make([]string, 20)
+	for i := range users {
+		users[i] = fmt.Sprintf("u-%02d", i)
+	}
+	store := OpenTestStore(t, users...)
+	objects := store.Objects
 	svc := NewService(store, objects, fakeAttachmentKeys{}, 1<<20, 20, 27)
 	fixed := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return fixed }
 
 	// 写入 20 份有效备份，使 1 个孤儿对象落在 5% 比例上限之内。
 	var liveKey string
-	for i := range 20 {
-		userID := fmt.Sprintf("u-%02d", i)
+	for i, userID := range users {
 		meta, err := svc.Upload(ctx, userID, fmt.Sprintf("sha-%02d", i), 27, "", 4, strings.NewReader("zip1"))
 		if err != nil {
 			t.Fatalf("upload %d: %v", i, err)
 		}
 		key := objectstore.BackupKey(userID, meta.ID)
-		if err := objects.Put(ctx, key, strings.NewReader("zip1"), objectstore.Info{Size: 4}); err != nil {
-			t.Fatalf("put live object %d: %v", i, err)
-		}
+
 		if i == 0 {
 			liveKey = key
 		}
@@ -101,7 +102,7 @@ func TestReconcileAttachments(t *testing.T) {
 	}
 	staleKey := objectstore.AttachmentKey("u1", strings.Repeat("b", 64))
 	freshKey := objectstore.AttachmentKey("u2", strings.Repeat("c", 64))
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{keys: liveKeys}, 1<<20, 2, 27)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{keys: liveKeys}, 1<<20, 2, 27)
 	fixed := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return fixed }
 
@@ -151,7 +152,7 @@ func TestReconcileAttachments(t *testing.T) {
 func TestReconcileStopsOnAttachmentIndexError(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{err: errors.New("附件索引不可用")}, 1<<20, 2, 27)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{err: errors.New("附件索引不可用")}, 1<<20, 2, 27)
 	fixed := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return fixed }
 
@@ -168,13 +169,13 @@ func TestReconcileStopsOnAttachmentIndexError(t *testing.T) {
 	}
 }
 
-// TestMemoryStoreListAllKeys 核对内存实现把每条元数据都拼成与对象存储一致的键，
+// TestPostgresStoreListAllKeys 核对每条元数据能生成与对象存储一致的键，
 // 对账拿它求差集。
-func TestMemoryStoreListAllKeys(t *testing.T) {
+func TestPostgresStoreListAllKeys(t *testing.T) {
 	ctx := context.Background()
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "u2")
 	for _, item := range []struct{ userID, id string }{{"u1", "b1"}, {"u2", "b2"}} {
-		meta := Meta{ID: item.id, CreatedAt: time.Now().UTC()}
+		meta := Meta{ID: item.id, Size: 3, CreatedAt: time.Now().UTC()}
 		if err := store.Put(ctx, item.userID, meta, bytes.NewReader([]byte("zip")), 2); err != nil {
 			t.Fatalf("put %s/%s: %v", item.userID, item.id, err)
 		}
@@ -204,7 +205,7 @@ func TestReconcileSkipsEmptyDatabase(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return false, nil })
 
@@ -229,7 +230,7 @@ func TestReconcileStopsWhenExceedingCapOrPercent(t *testing.T) {
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	var logs bytes.Buffer
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	svc.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -242,10 +243,10 @@ func TestReconcileStopsWhenExceedingCapOrPercent(t *testing.T) {
 		}
 	}
 	liveKeys := make([]string, 0, 8)
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "u2")
 	for i := range 8 {
 		id := fmt.Sprintf("%032x", i+10)
-		if err := store.Put(ctx, "u1", Meta{ID: id, CreatedAt: fixed}, strings.NewReader("zip"), 10); err != nil {
+		if err := store.Put(ctx, "u1", Meta{ID: id, Size: 3, CreatedAt: fixed}, strings.NewReader("zip"), 10); err != nil {
 			t.Fatalf("seed meta: %v", err)
 		}
 		key := objectstore.BackupKey("u1", id)
@@ -275,7 +276,7 @@ func TestReconcilePurgesExpiredQuarantineAfterSevenDays(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
 	day0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 
 	qKey := objectstore.QuarantineKey("2026-12-01", objectstore.BackupKey("u1", strings.Repeat("a", 32)))
@@ -310,7 +311,7 @@ func TestReconcileDisabledSkipsStartupAndManualRun(t *testing.T) {
 	defer cancel()
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{}, 1<<20, 2, 34)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	svc.SetReconcileEnabled(false)
@@ -335,7 +336,7 @@ func TestReconcileRequiresInstallMarker(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(NewMemoryStore(), objects, fakeAttachmentKeys{}, 1<<20, 2, 35)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, fakeAttachmentKeys{}, 1<<20, 2, 35)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	svc.SetInstallMarkerChecker(func(context.Context) (bool, error) { return false, nil })

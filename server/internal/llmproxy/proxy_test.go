@@ -47,8 +47,8 @@ func (a testAPI) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Reques
 type testEnv struct {
 	c       *testutil.Client
 	authSvc *auth.Service
-	quota   *MemoryQuota
-	catalog *MemoryCatalog
+	quota   *TestStore
+	catalog Catalog
 	box     *secretbox.Box
 	proxy   *Proxy
 }
@@ -67,13 +67,13 @@ func baseConfig() config.LLMConfig {
 }
 
 // newTestServer 装配本包处理器与鉴权中间件。cfg 里的 BaseURL 与 APIKey 构成
-// 环境变量来源；setup 可以在第一次读路由之前往内存 Catalog 里写来源与模型。
-func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(*MemoryCatalog, *secretbox.Box)) *testEnv {
+// 环境变量来源；setup 可以在第一次读路由之前往测试库 里写来源与模型。
+func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *secretbox.Box)) *testEnv {
 	t.Helper()
-	authSvc := auth.NewService(auth.NewMemoryStore(), time.Hour, 24*time.Hour)
+	quota := OpenTestStore(t)
+	authSvc := auth.NewService(quota, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	quota := NewMemoryQuota()
-	catalog := NewMemoryCatalog()
+	catalog := quota
 	box := secretbox.Random()
 	if setup != nil {
 		setup(catalog, box)
@@ -98,7 +98,7 @@ func signIn(t *testing.T, svc *auth.Service, email string) string {
 	return authtest.SignUp(t, svc, email).AccessToken
 }
 
-func putProvider(t *testing.T, c *MemoryCatalog, box *secretbox.Box, id, url, key string) {
+func putProvider(t *testing.T, c Catalog, box *secretbox.Box, id, url, key string) {
 	t.Helper()
 	sealed, err := box.Seal(key, KeyAAD(id, url))
 	if err != nil {
@@ -111,7 +111,7 @@ func putProvider(t *testing.T, c *MemoryCatalog, box *secretbox.Box, id, url, ke
 	}
 }
 
-func putModel(t *testing.T, c *MemoryCatalog, m ModelRecord) {
+func putModel(t *testing.T, c Catalog, m ModelRecord) {
 	t.Helper()
 	m.Enabled = true
 	m.UpdatedAt = time.Now()
@@ -157,7 +157,7 @@ func TestHandlerLLMProxy(t *testing.T) {
 	// 一次请求按请求字节加默认输出上限预留，额度 8400 够第一次。
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 65536
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
@@ -196,7 +196,7 @@ func TestHandlerLLMProxy(t *testing.T) {
 		t.Fatalf("额度内应通过，得到 %d", code)
 	}
 	// 额度调到不足一次预留之后，下一次请求按额度用完拒绝。
-	env.quota.SetDailyLimit(tokens.UserID, 100)
+	env.quota.setDailyLimit(t, tokens.UserID, 100)
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, req, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeQuotaExceeded) {
 		t.Fatalf("quota: %d %+v", code, p)
 	}
@@ -215,14 +215,14 @@ func TestHandlerResponsesForcesStoreOff(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
 	tokens := authtest.SignUp(t, env.authSvc, "store@b.cn")
 	token := tokens.AccessToken
 	// 三次请求都要真正到达上游：额度放宽到不会在中途拒绝。
-	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
+	env.quota.setDailyLimit(t, tokens.UserID, 1_000_000)
 
 	for _, tc := range []struct {
 		name string
@@ -267,12 +267,12 @@ func TestHandlerResponsesDropsClientHints(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
 	tokens := authtest.SignUp(t, env.authSvc, "hints@b.cn")
-	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
+	env.quota.setDailyLimit(t, tokens.UserID, 1_000_000)
 
 	req, err := json.Marshal(map[string]any{
 		"model": "deepseek-flash", "input": []any{},
@@ -313,12 +313,12 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
 	tokens := authtest.SignUp(t, env.authSvc, "lenient@b.cn")
-	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
+	env.quota.setDailyLimit(t, tokens.UserID, 1_000_000)
 	principal, err := env.authSvc.Authenticate(context.Background(), tokens.AccessToken)
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +421,7 @@ type testRoundTripper func(*http.Request) (*http.Response, error)
 func (f testRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		for id, endpoint := range map[string]string{
 			"opencode": "https://opencode.ai/inference/go/v1",
 			"command":  "https://api.commandcode.ai/provider/v1",
@@ -547,7 +547,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 65536
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
@@ -565,13 +565,13 @@ func TestHandlerQuotaOverride(t *testing.T) {
 		t.Fatalf("第一次请求应通过，得到 %d", code)
 	}
 	var p testutil.Problem
-	quota.SetDailyLimit(tokens.UserID, 100)
+	quota.setDailyLimit(t, tokens.UserID, 100)
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeQuotaExceeded) {
 		t.Fatalf("额度不足一次预留时应被拒：%d %+v", code, p)
 	}
 
 	// 调高这个账号之后，同样的用量不再被拒。
-	quota.SetDailyLimit(tokens.UserID, 20000)
+	quota.setDailyLimit(t, tokens.UserID, 20000)
 	var q struct {
 		Used       int64 `json:"used_points"`
 		FreePoints int64 `json:"free_points"`
@@ -584,7 +584,7 @@ func TestHandlerQuotaOverride(t *testing.T) {
 	}
 
 	// 调低之后立即生效，被拒时 extra 里带的是调整后的额度。
-	quota.SetDailyLimit(tokens.UserID, 100)
+	quota.setDailyLimit(t, tokens.UserID, 100)
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests {
 		t.Fatalf("调低之后应被拒，得到 %d", code)
 	}
@@ -652,7 +652,7 @@ func TestChatFailsOverToNextSource(t *testing.T) {
 	backup := newFakeSource(t, "backup")
 	primary.status.Store(http.StatusServiceUnavailable)
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", primary.URL, "sk-primary")
 		putProvider(t, c, box, "backup", backup.URL, "sk-backup")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
@@ -663,7 +663,7 @@ func TestChatFailsOverToNextSource(t *testing.T) {
 	tokens := authtest.SignUp(t, env.authSvc, "f@b.cn")
 	token := tokens.AccessToken
 	// 四次请求都按默认输出上限预留，额度要够整轮失败重试。
-	env.quota.SetDailyLimit(tokens.UserID, 200000)
+	env.quota.setDailyLimit(t, tokens.UserID, 200000)
 	chat := map[string]any{"model": "zhixin-chat", "input": []any{}}
 
 	for i := range 3 {
@@ -705,7 +705,7 @@ func TestChatPassesThroughClientErrorsWithoutFailover(t *testing.T) {
 	backup := newFakeSource(t, "backup")
 	primary.status.Store(http.StatusBadRequest)
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", primary.URL, "sk-primary")
 		putProvider(t, c, box, "backup", backup.URL, "sk-backup")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
@@ -739,7 +739,7 @@ func TestChatPaymentRequiredSkipsSourceRoutes(t *testing.T) {
 	backup := newFakeSource(t, "backup")
 	source.status.Store(http.StatusPaymentRequired)
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", source.URL, "sk-primary")
 		putProvider(t, c, box, "backup", backup.URL, "sk-backup")
 		putModel(t, c, ModelRecord{Name: "zhixin-chat", Kind: KindChat, Routes: []Route{
@@ -779,7 +779,7 @@ func TestHTTPFailureScopes(t *testing.T) {
 }
 
 func TestChatUnreachableSourcesGive502(t *testing.T) {
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "dead", "http://127.0.0.1:1", "sk-dead")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "dead", UpstreamModel: "x"}}})
 	})
@@ -794,7 +794,7 @@ func TestChatConnectionFailureSkipsSiblingRoutes(t *testing.T) {
 	backup := newFakeSource(t, "backup")
 	dead := httptest.NewServer(http.NotFoundHandler())
 	dead.Close()
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", dead.URL, "sk-primary")
 		putProvider(t, c, box, "backup", backup.URL, "sk-backup")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
@@ -825,7 +825,7 @@ func TestChatUpstreamRateLimitPassesRetryAfter(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer limited.Close()
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "limited", limited.URL, "sk-limited")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "limited", UpstreamModel: "a"},
@@ -903,7 +903,7 @@ func TestWeightedShuffleFavoursHeavierRoutes(t *testing.T) {
 
 func TestBrokenKeyMakesModelUnavailable(t *testing.T) {
 	src := newFakeSource(t, "x")
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, _ *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, _ *secretbox.Box) {
 		// 用另一把密钥加密：当前密钥解不开。
 		putProvider(t, c, secretbox.Random(), "p", src.URL, "sk-other")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "p", UpstreamModel: "x"}}})
@@ -989,7 +989,7 @@ func inputs(n int) []string {
 
 func TestEmbeddingsSplitAndMerge(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "sf", src.URL, "sk-sf")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
 			{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3", MaxBatch: 2},
@@ -1058,7 +1058,7 @@ func TestEmbeddingsFailoverRedoesWholeRequest(t *testing.T) {
 	first := newEmbedSource(t, 1, 4)
 	first.failOn = 2 // 第二批失败
 	second := newEmbedSource(t, 2, 4)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "one", first.URL, "sk-1")
 		putProvider(t, c, box, "two", second.URL, "sk-2")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{
@@ -1091,7 +1091,7 @@ func TestEmbeddingsSharedCredentialFailureLeavesAttemptForBackup(t *testing.T) {
 	backup := newEmbedSource(t, 2, 4)
 	cfg := baseConfig()
 	cfg.MaxAttempts = 2
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", primary.URL, "sk-1")
 		putProvider(t, c, box, "backup", backup.URL, "sk-2")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
@@ -1113,7 +1113,7 @@ func TestEmbeddingsSharedCredentialFailureLeavesAttemptForBackup(t *testing.T) {
 func TestEmbeddingsDimensionMismatchTriesNextSource(t *testing.T) {
 	wrong := newEmbedSource(t, 1, 3)
 	right := newEmbedSource(t, 2, 4)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "wrong", wrong.URL, "sk-1")
 		putProvider(t, c, box, "right", right.URL, "sk-2")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{
@@ -1132,7 +1132,7 @@ func TestEmbeddingsDimensionMismatchTriesNextSource(t *testing.T) {
 
 func TestEmbeddingsInputValidation(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 	})
@@ -1158,11 +1158,11 @@ func TestEmbeddingsInputValidation(t *testing.T) {
 func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
 	src.noUsage = true
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 	})
-	usage := NewMemoryUsage()
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "no-usage@b.cn")
 
@@ -1222,11 +1222,11 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+			env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 				putProvider(t, c, box, "p", tc.url, "sk")
 				putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 			})
-			usage := NewMemoryUsage()
+			usage := env.quota
 			env.proxy.SetUsageStore(usage)
 			token := signIn(t, env.authSvc, tc.name+"@b.cn")
 
@@ -1259,7 +1259,7 @@ func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
 	cfg := baseConfig()
 	cfg.DailyMicroYuan = 13
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{
 			{ProviderID: "p", UpstreamModel: "m", InputPrice: ptr64(250_000)},
@@ -1283,7 +1283,7 @@ func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, body, &p); code != http.StatusTooManyRequests || p.Extra["kind"] != "embedding" {
 		t.Fatalf("共享额度用完应 429：%d %+v", code, p)
 	}
-	env.quota.SetDailyLimit(tokens.UserID, 1000)
+	env.quota.setDailyLimit(t, tokens.UserID, 1000)
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, body, nil); code != http.StatusOK {
 		t.Fatalf("调高共享额度后应通过：%d", code)
 	}
@@ -1316,7 +1316,7 @@ func TestStreamEstimatesWithoutUsage(t *testing.T) {
 	}))
 	defer upstream.Close()
 	cfg := baseConfig()
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "m"}}})
 	})
@@ -1335,7 +1335,7 @@ func TestStreamEstimatesWithoutUsage(t *testing.T) {
 func TestRejectedServerKeyIsNotPassedThrough(t *testing.T) {
 	src := newFakeSource(t, "org-secret")
 	src.status.Store(http.StatusUnauthorized)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "p", UpstreamModel: "x"}}})
 	})
@@ -1349,7 +1349,7 @@ func TestRejectedServerKeyIsNotPassedThrough(t *testing.T) {
 
 func TestEmbeddingsRejectConflictingDimensions(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Dimensions: 4, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 	})
@@ -1384,14 +1384,14 @@ func TestParseEmbedChunkIndexRules(t *testing.T) {
 	}
 }
 
-func newHardeningTestServer(t *testing.T, cfg config.LLMConfig, upstreamURL string) (*testutil.Client, *auth.Service, *MemoryQuota, *Proxy) {
+func newHardeningTestServer(t *testing.T, cfg config.LLMConfig, upstreamURL string) (*testutil.Client, *auth.Service, *TestStore, *Proxy) {
 	t.Helper()
-	authSvc := auth.NewService(auth.NewMemoryStore(), time.Hour, 24*time.Hour)
+	quota := OpenTestStore(t)
+	authSvc := auth.NewService(quota, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	quota := NewMemoryQuota()
-	catalog := NewMemoryCatalog()
+	catalog := quota
 	ctx := context.Background()
-	if err := catalog.PutProvider(ctx, ProviderRecord{ID: "up", Name: "up", BaseURL: upstreamURL, Enabled: true}); err != nil {
+	if err := catalog.PutProvider(ctx, ProviderRecord{UpdatedAt: time.Now(), ID: "up", Name: "up", BaseURL: upstreamURL, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	putModel(t, catalog, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
@@ -1521,8 +1521,7 @@ func TestHandlerInstanceMemoryBudget(t *testing.T) {
 
 // TestHandlerRequiresVerifiedContact 核对没有任何一种已验证登录方式的账号在读取
 // 请求体之前被挡下：契约里的 403 contact_unverified 不转发上游，确认之后同一个
-// 账号可以继续使用。没有注入检查时按已认证处理，内存装配与现有测试因此不依赖
-// 真实账号库。
+// 账号可以继续使用。没有注入检查时按已认证处理。
 func TestHandlerRequiresVerifiedContact(t *testing.T) {
 	var forwarded atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1566,7 +1565,7 @@ func TestHandlerRequiresVerifiedContact(t *testing.T) {
 		t.Fatalf("确认登录方式之后应转发一次，上游收到 %d 次", forwarded.Load())
 	}
 
-	// 没有注入检查时按已认证处理：内存装配与本地开发不接账号库也能用托管额度。
+	// 没有注入检查时按已认证处理。
 	proxy.SetContactVerifier(nil)
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, req, nil); code != http.StatusOK {
 		t.Fatalf("未注入检查时应按已认证处理，得到 %d", code)

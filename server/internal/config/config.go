@@ -30,8 +30,7 @@ import (
 type Config struct {
 	// Addr is the listen address, e.g. ":8080".
 	Addr string
-	// DatabaseURL is the PostgreSQL DSN. Empty means the in-memory store,
-	// which is only for local development and tests.
+	// DatabaseURL is the PostgreSQL DSN required by all server commands.
 	DatabaseURL string
 	// Alipay 是即刻收复用的支付宝应用凭证；为空表示这个实例没有配置收款。
 	Alipay *payment.Gateway

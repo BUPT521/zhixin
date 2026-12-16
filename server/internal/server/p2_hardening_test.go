@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
+
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 )
@@ -67,11 +69,12 @@ func TestStartupPrunesOldUnverifiedAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	stores := MemoryStores(cfg, log)
-	store, ok := stores.Auth.(*auth.MemoryStore)
-	if !ok {
-		t.Fatalf("内存装配应使用 MemoryStore，得到 %T", stores.Auth)
+	fixture := pgtest.New(t)
+	stores, err := ProductionStores(t.Context(), cfg, fixture.DB, fixture.Objects, nil, log)
+	if err != nil {
+		t.Fatal(err)
 	}
+	store := stores.Auth
 	now := time.Now()
 	ctx := context.Background()
 	seed := []struct {
@@ -94,6 +97,9 @@ func TestStartupPrunesOldUnverifiedAccounts(t *testing.T) {
 		}
 		if err := store.CreateAccount(ctx, u, ident); err != nil {
 			t.Fatalf("seed %s: %v", account.id, err)
+		}
+		if _, err := fixture.SQL.Exec(ctx, "UPDATE app_user SET created_at=$1 WHERE id=$2", account.created, account.id); err != nil {
+			t.Fatal(err)
 		}
 	}
 	runCtx, cancel := context.WithCancel(ctx)

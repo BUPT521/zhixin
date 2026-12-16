@@ -6,7 +6,7 @@
 
 > **S2 现状摘要（2026-12-16）**：1.0.0 架构已定案（[ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md) 至 [ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)），S2 代码已经落地。服务端表结构到 schema 37、迁移到 `0008_v37_sync_v2.sql`，现行 [schema.sql](internal/store/schema.sql) 共 33 张表；`SyncProtocolVersion` 为 2、`ClientSchemaVersion` 为 37。同步协议是 Sync v2：`GET /v2/sync/state`、`POST /v2/sync/push`、`GET /v2/sync/pull` 与 `POST /v2/sync/rebaseline`，设备名册走 `GET/PUT /v1/sync/devices`；云端 PDF 解析走 `POST /v1/materials/pdf/parse`，与聊天、嵌入共用每日免费积分与购买积分；注册邮箱域名由 `GET/PUT /admin/v1/settings` 热更新。以下段落按 2026-12-16 的代码与 `schema.sql` 说明现行实现；S2 之前删除的旧同步结构与快照机制在各小节的“历史记录”里保留，只作留档。
 
-路由由 `api/openapi.yaml` 经 `oapi-codegen` 生成到 `internal/api/`，`internal/server/routes.go` 只把生成的路由转发给各业务包的处理器；契约改了而转发没跟上时编译失败。账号、登录方式验证与找回密码、Sync v2 的同步状态、行级推送、拉取与重基线（`/v2/sync/state`、`/v2/sync/push`、`/v2/sync/pull` 与 `/v2/sync/rebaseline`，[ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）与设备名册（`/v1/sync/devices`）、整库备份的上传下载与保留份数、附件的上传下载与存在检查、模型代理的转发、额度与云端 PDF 解析（`/v1/materials/pdf/parse`）都已经按契约实现。应用内的更新检查与反馈接口也已经在 2026-11-18 实现：`GET /v1/app/releases` 公开返回发布清单，`POST /v1/feedback` 公开接收反馈并写入 `feedback` 表，两者都不需要登录，取舍见 [ADR-0025](../docs/adr/0025-应用内更新检查与反馈的接口口径.md)。留存统计的服务端部分同日完成：登录账号按服务端收到的请求日期记活跃，未登录设备通过 `POST /v1/telemetry/active` 匿名上报，安装标识只保存 HMAC-SHA256，匿名数据按 180 天滚动删除；模型额度也支持按账号单独调整（`llm_quota` 表），调整不用重启服务（[留存统计](#留存统计)、[模型代理](#模型代理)）。账号管理于 2026-11-26 补上后台入口：管理员可以按邮箱或账号编号搜索账号、调整每日免费积分与注销账号，注销复用账号本人的清理流程，取舍见 [ADR-0078](../docs/adr/0078-管理后台的账号注销与额度管理.md)。同日后台补上反馈查看：管理员可以按关键字分页查看反馈、读取诊断摘要与删除单条，公开接口仍然只写不读，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。留存统计的后台读取也在 2026-11-26 补上：后台增加“留存”页签，`GET /admin/v1/retention` 只读返回每日活跃与按首次出现日分组的 7 日、28 日留存，公开的上报接口仍然只写不读，取舍见 [ADR-0080](../docs/adr/0080-管理后台的留存视图.md)。存储分两种：不设 `ZHIXIN_DATABASE_URL` 时全部在内存里，进程退出后数据丢失，只能用于本地开发与联调；设置之后账号、会话、同步行与设备名册、备份元数据、反馈、活跃数据与用量入库（`internal/store/pg`，查询由 `sqlc` 从 `internal/store/queries` 生成），字节放对象存储（`internal/objectstore`）：设了 `ZHIXIN_S3_ENDPOINT` 用 S3 兼容存储，没设时落到 `ZHIXIN_BLOB_DIR` 指定的本地目录，进程重启都不丢。空库首次配置模型时可以设 `ZHIXIN_APPLY_SCHEMA=1` 运行 `configure-models`，服务会按 `internal/store/schema.sql` 建表，完成后将该变量改回 `0`。附件按内容寻址，服务端核对 SHA-256 之后保存，单个上限见配置表的 `ZHIXIN_MAX_ATTACHMENT_BYTES`，一个账号的全部附件另有总量上限 `ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES`，超限时上传返回 413 `storage_full`。
+路由由 `api/openapi.yaml` 经 `oapi-codegen` 生成到 `internal/api/`，`internal/server/routes.go` 只把生成的路由转发给各业务包的处理器；契约改了而转发没跟上时编译失败。账号、登录方式验证与找回密码、Sync v2 的同步状态、行级推送、拉取与重基线（`/v2/sync/state`、`/v2/sync/push`、`/v2/sync/pull` 与 `/v2/sync/rebaseline`，[ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）与设备名册（`/v1/sync/devices`）、整库备份的上传下载与保留份数、附件的上传下载与存在检查、模型代理的转发、额度与云端 PDF 解析（`/v1/materials/pdf/parse`）都已经按契约实现。应用内的更新检查与反馈接口也已经在 2026-11-18 实现：`GET /v1/app/releases` 公开返回发布清单，`POST /v1/feedback` 公开接收反馈并写入 `feedback` 表，两者都不需要登录，取舍见 [ADR-0025](../docs/adr/0025-应用内更新检查与反馈的接口口径.md)。留存统计的服务端部分同日完成：登录账号按服务端收到的请求日期记活跃，未登录设备通过 `POST /v1/telemetry/active` 匿名上报，安装标识只保存 HMAC-SHA256，匿名数据按 180 天滚动删除；模型额度也支持按账号单独调整（`llm_quota` 表），调整不用重启服务（[留存统计](#留存统计)、[模型代理](#模型代理)）。账号管理于 2026-11-26 补上后台入口：管理员可以按邮箱或账号编号搜索账号、调整每日免费积分与注销账号，注销复用账号本人的清理流程，取舍见 [ADR-0078](../docs/adr/0078-管理后台的账号注销与额度管理.md)。同日后台补上反馈查看：管理员可以按关键字分页查看反馈、读取诊断摘要与删除单条，公开接口仍然只写不读，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。留存统计的后台读取也在 2026-11-26 补上：后台增加“留存”页签，`GET /admin/v1/retention` 只读返回每日活跃与按首次出现日分组的 7 日、28 日留存，公开的上报接口仍然只写不读，取舍见 [ADR-0080](../docs/adr/0080-管理后台的留存视图.md)。服务端通过 `ZHIXIN_DATABASE_URL` 连接 PostgreSQL，账号、会话、同步行与设备名册、备份元数据、反馈、活跃数据与用量入库（`internal/store/pg`，查询由 `sqlc` 从 `internal/store/queries` 生成），字节放对象存储（`internal/objectstore`）：设了 `ZHIXIN_S3_ENDPOINT` 用 S3 兼容存储，没设时落到 `ZHIXIN_BLOB_DIR` 指定的本地目录，进程重启都不丢。空库首次配置模型时可以设 `ZHIXIN_APPLY_SCHEMA=1` 运行 `configure-models`，服务会按 `internal/store/schema.sql` 建表，完成后将该变量改回 `0`。附件按内容寻址，服务端核对 SHA-256 之后保存，单个上限见配置表的 `ZHIXIN_MAX_ATTACHMENT_BYTES`，一个账号的全部附件另有总量上限 `ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES`，超限时上传返回 413 `storage_full`。
 
 2026-11-18 的加固轮次把服务端的默认行为收紧：启动时自检生产配置（配置了数据库时验证码不能写进日志、验证码与匿名统计的 HMAC 密钥必须固定、带凭据的上游地址必须走 https），公开写入接口在按地址的桶之外增加全局上限，反馈按保留期每日清理，登录失败按规范化的登录方式计预算，密码哈希受 Argon2 内存预算约束，每个账号的会话数有上限并在每天清理过期会话，刷新令牌轮换后只保留固定 60 秒的重试宽限，附件增加账号总量配额，清除云端数据统一为 `DELETE /v1/cloud`，模型代理增加未验证登录方式拒绝、账号并发上限、响应体上限、额度预留与实例总预算，发布清单要求 HTTPS、SHA-256 和 Ed25519 签名。配置项见下表，跨模块取舍与代价见 [ADR-0028](../docs/adr/0028-服务端加固的默认拒绝与预算.md) 和 [ADR-0031](../docs/adr/0031-云端写入与托管模型的资源预算.md)。
 
@@ -157,7 +157,7 @@ server/
 └── Dockerfile
 ```
 
-每个业务包自己定义存储接口，开发与测试用的 `Memory*` 实现仍然保留（`auth`、`backup`、`feedback`、`retention`、`syncsvc` 与 `llmproxy` 的目录、缓存、额度、用量等），`server.Stores` 把它们收在一起，`main` 只在一处决定用内存还是 PostgreSQL、对象存储还是本地目录。所以不设数据库时服务仍能完成全部业务；[ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md) 决定的分批下线尚未实施，记为 1.0.0 待办，下线之后在本地运行全量业务测试需要先准备 PostgreSQL 测试库。业务包之间只通过 `auth.MustPrincipal` 取得当前账号，不互相引用存储；鉴权由 `auth.Middleware` 在路由层统一安装，令牌无效返回 401，读取令牌时存储故障走统一的 500 problem，两者都带 `request_id`。删除账号时 `server.DeleteAccountData` 把各存储的清理合成一次操作，任何一步失败都保留账号，以便重试。每个业务包都带处理器测试，共用 `internal/testutil` 的进程内客户端；`server_test.go` 只留装配、中间件顺序、鉴权、限流与 404 这类横切用例。
+每个业务包定义自己的存储接口，`server.ProductionStores` 在服务启动和集成测试中使用同一套 PostgreSQL 实现。按 [ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)，业务测试需要专用的 PostgreSQL 17 测试库，备份、附件与向量的字节可由测试用的内存对象存储保存。业务包之间只通过 `auth.MustPrincipal` 取得当前账号，不互相引用存储；鉴权由 `auth.Middleware` 在路由层统一安装，令牌无效返回 401，读取令牌时存储故障走统一的 500 problem，两者都带 `request_id`。删除账号时 `server.DeleteAccountData` 把各存储的清理合成一次操作，任何一步失败都保留账号，以便重试。每个业务包都带处理器测试，共用 `internal/testutil` 的进程内客户端；`server_test.go` 只留装配、中间件顺序、鉴权、限流与 404 这类横切用例。
 
 ## 约定
 
@@ -202,7 +202,7 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 未引用附件的回收由服务端每天扫描一次（[ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）：创建时间早于 `ZHIXIN_ATTACHMENT_ORPHAN_GRACE`（默认 24 小时）且没有被任何活跃 `sync_row` 引用的附件，连同索引行与对象存储字节一起删除，账号总量配额随之释放。引用只按四列判断，即 `material.source_file_hash`、`material_page.image_hash`，以及 `question` 与 `message` 的 `image_hashes_json`；墓碑行与空 `payload` 不算引用。扫描按创建时间取一批最多 500 条，回收之前在同一行锁内复核引用与宽限期，避免与并发推送互相干扰。
 
-设置了 `ZHIXIN_S3_ENDPOINT` 时用 S3 兼容存储，没设时写到 `ZHIXIN_BLOB_DIR`，不设数据库时用内存实现。第一套实例与桶在同一个地域，生产配置用内网端点 `oss-cn-beijing-internal.aliyuncs.com`，服务端到对象存储的流量不占公网带宽、也不产生外网流出费用；本机联调与跨地域的实例用公网端点，取舍与实测见[运维手册](运维手册.md#417-对象存储走内网端点)。上传的请求体先落到系统临时目录再入库，单份备份与附件的默认上限分别为 256 MiB 和 32 MiB，两个上传入口在读取请求体之前按单次上限预留临时空间，单个服务进程合计最多预留 1 GiB，用尽时返回 429。启用 PostgreSQL 的实例要求至少一种登录方式已经确认之后才接受同步、备份和附件写入，没有任何已验证方式时返回 403 `contact_unverified`。字节目前仍经 `zhixin-api` 转发；2026-12-01 定为上传经服务端、下载直连对象存储，形态与实测见 [ADR-0016](../docs/adr/0016-对象存储与附件接口.md)。设置了 `ZHIXIN_S3_REFERER` 时每个发往对象存储的请求都带上这个 Referer，bucket 的防盗链白名单因此只需要放站点域名；SDK 调用带 `Authorization` 本来就不受 Referer 校验，统一带上是为了换成预签名、STS 这类不带 `Authorization` 的路径时行为不变。
+设置了 `ZHIXIN_S3_ENDPOINT` 时用 S3 兼容存储，没设时写到 `ZHIXIN_BLOB_DIR`。第一套实例与桶在同一个地域，生产配置用内网端点 `oss-cn-beijing-internal.aliyuncs.com`，服务端到对象存储的流量不占公网带宽、也不产生外网流出费用；本机联调与跨地域的实例用公网端点，取舍与实测见[运维手册](运维手册.md#417-对象存储走内网端点)。上传的请求体先落到系统临时目录再入库，单份备份与附件的默认上限分别为 256 MiB 和 32 MiB，两个上传入口在读取请求体之前按单次上限预留临时空间，单个服务进程合计最多预留 1 GiB，用尽时返回 429。启用 PostgreSQL 的实例要求至少一种登录方式已经确认之后才接受同步、备份和附件写入，没有任何已验证方式时返回 403 `contact_unverified`。字节目前仍经 `zhixin-api` 转发；2026-12-01 定为上传经服务端、下载直连对象存储，形态与实测见 [ADR-0016](../docs/adr/0016-对象存储与附件接口.md)。设置了 `ZHIXIN_S3_REFERER` 时每个发往对象存储的请求都带上这个 Referer，bucket 的防盗链白名单因此只需要放站点域名；SDK 调用带 `Authorization` 本来就不受 Referer 校验，统一带上是为了换成预签名、STS 这类不带 `Authorization` 的路径时行为不变。
 
 附件另有账号总量配额。每写入一个新对象之前，服务端按 `attachment` 表核对这个账号已用的字节数加上本次大小是否超过 `ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES`（默认 2 GiB），超过时返回 413 `storage_full`，`extra` 里带 `used_bytes` 与 `limit_bytes`，客户端提示用户清理附件或换一个账号；同一账号重复上传相同内容命中同一个对象与同一行索引，不重复计入总量。配额与用量读的是 `attachment` 索引，每次上传成功时同时写索引行；历史上只按对象前缀写入过字节、没有索引行的实例已随 schema 32 重建库清空，回填命令与 `ListAttachments` 查询一并删除（[数据库结构过度设计审查](../docs/数据库结构过度设计审查.md) 的 V6）。
 
@@ -226,7 +226,7 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 `POST /v1/auth/password/forgot` 向账号登记的登录方式发送重设验证码，尚未确认的联系方式也可找回账号。`POST /v1/auth/password/reset` 在同一事务中消费验证码、确认收到验证码的那种登录方式、更新密码并撤销全部旧会话与全部模型代理密钥（[ADR-0063](../docs/adr/0063-模型代理接入密钥.md)）。发信按登录方式分发：现在只有邮箱走 SMTP，没有对应发送方的 kind 返回 501 `not_implemented`，发送通道没有配置时返回 503。两种验证码共用按 `kind:identifier` 的令牌桶，每 24 小时补充 4 枚，最多积存 4 枚。
 
-验证码默认十分钟过期，同一种登录方式同一用途一分钟内只能发一次，输错超过五次就作废；库里只保存 HMAC-SHA256，密钥来自 `ZHIXIN_CODE_SECRET`，不保存六位数字本身。发信走 `ZHIXIN_SMTP_*` 配置，启用后台、数据库或收款的实例必须配置 SMTP 才能正常启动，普通内存联调未配置发信时这两个接口返回 503。`ZHIXIN_MAIL_LOG=1` 只用于本机联调，会把邮件正文写进日志，生产不能打开。确认登录方式、找回密码与重设密码的接口另按登录方式、来源地址与联系方式限流，参数见下表的 `ZHIXIN_CODE_*`；`POST /v1/auth/register/verification` 与 `POST /v1/auth/login/verification` 这两个公开入口只受 `ZHIXIN_AUTH_*` 的按来源地址桶、收件地址预算与实例发信总量约束，不经过 `ZHIXIN_CODE_*` 的那两个桶。
+验证码默认十分钟过期，同一种登录方式同一用途一分钟内只能发一次，输错超过五次就作废；库里只保存 HMAC-SHA256，密钥来自 `ZHIXIN_CODE_SECRET`，不保存六位数字本身。发信走 `ZHIXIN_SMTP_*` 配置，正常启动服务时必须配置 SMTP，并保持 `ZHIXIN_MAIL_LOG=0`，避免验证码写入日志。确认登录方式、找回密码与重设密码的接口另按登录方式、来源地址与联系方式限流，参数见下表的 `ZHIXIN_CODE_*`；`POST /v1/auth/register/verification` 与 `POST /v1/auth/login/verification` 这两个公开入口只受 `ZHIXIN_AUTH_*` 的按来源地址桶、收件地址预算与实例发信总量约束，不经过 `ZHIXIN_CODE_*` 的那两个桶。
 
 发信总量按实例控制：除了按地址与按收件地址的桶，所有发信再共用一个桶（`ZHIXIN_MAIL_GLOBAL_RATE` 与 `ZHIXIN_MAIL_GLOBAL_BURST`），换大量没有注册过的邮箱地址也绕不过去，超限返回 429 并带 `Retry-After`。桶的默认值按 SMTP 服务商免费额的保守值定，部署时按实际通道调整。每次发信同时占用的 SMTP 连接数不超过 `ZHIXIN_SMTP_MAX_CONCURRENT`，超出的请求排队而不是拒绝。连接失败、超时、4xx 这类临时失败按 `ZHIXIN_SMTP_MAX_ATTEMPTS` 重试，间隔为 1 秒与 3 秒，服务商在响应文本里给出 `Retry-After` 时取较大者，等待超过 `ZHIXIN_SMTP_MAX_RETRY_AFTER`（默认 30 秒）就直接放弃这次发送并把验证码作废，不把请求挂住。连续三次临时失败之后整体暂停发信，暂停从 30 秒起翻倍、最长 5 分钟，暂停期间请求返回 429 而不是 503，发信恢复之后计数归零；请求取消不计入临时失败，用户关掉页面不会触发暂停。
 
@@ -344,7 +344,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 实例设置只有注册邮箱域名白名单一项：`ZHIXIN_REGISTER_EMAIL_DOMAINS` 是启动时的初始值，`PUT /admin/v1/settings` 保存之后写入 `app_setting` 并让 `auth` 服务在内存里立即换用新清单，无需重启，下一次发码与注册就按新清单判断；启动或重启时先读 `app_setting`，只有这里没有值或者存量值无法解析时才回退环境变量。改错之后可以用 `PUT` 提交正确的清单恢复，环境变量里的初始值不会被自动改写。这一项取舍见 [ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)。
 
-来源的 key 用 `ZHIXIN_SECRET_KEY`（32 字节的 base64，`openssl rand -base64 32`）加密入库，附加数据是来源编号与完整地址，后台修改地址的任一部分时都必须重新填写 key。生产后台的来源必须使用公网 HTTPS，连接前解析域名并核对实际连接的地址。打开后台并使用数据库时这个密钥必须配置，否则启动失败；内存存储时缺省用一把随进程消失的随机密钥。启用后台、数据库或收款的实例在启动时读取模型目录，只要有一个已保存的来源密钥无法解密，或者没有任何一个启用的模型连到可用来源，服务就会退出。空库首次配置或更换加密密钥后，先按[运维手册](运维手册.md#3-配置)用 `zhixin-api configure-models` 从本机打开后台，录入模型和路由，或重新填写显示为 `key_error` 的来源密钥，再正常启动。服务运行期间，模型与来源的修改仍然在后台保存后立即生效。
+来源的 key 用 `ZHIXIN_SECRET_KEY`（32 字节的 base64，`openssl rand -base64 32`）加密入库，附加数据是来源编号与完整地址，后台修改地址的任一部分时都必须重新填写 key。生产后台的来源必须使用公网 HTTPS，连接前解析域名并核对实际连接的地址。启用后台必须配置该密钥，重新启动时仍需使用同一把密钥解密已保存的来源。服务在启动时读取模型目录，只要有一个已保存的来源密钥无法解密，或者没有任何一个启用的模型连到可用来源，服务就会退出。空库首次配置或更换加密密钥后，先按[运维手册](运维手册.md#3-配置)用 `zhixin-api configure-models` 从本机打开后台，录入模型和路由，或重新填写显示为 `key_error` 的来源密钥，再正常启动。服务运行期间，模型与来源的修改仍然在后台保存后立即生效。
 
 “模型调度”页可以在模型名、备注、来源与来源侧模型名里搜索，按用途筛选，并只显示需要处理的模型：模型停用、没有可用路由，或者有冷却、试探、密钥异常、来源停用、来源缺失的路由。每条路由可以直接停用或启用，模型也可以不打开弹窗就整体停用；这两种改动按模型整体保存，与弹窗里保存调用同一个接口。列表按主用组与各备用组显示同组配置比例、当前健康权重占比及备用组的接手条件，并分别列出来源与路由的连续失败次数及冷却时间。点“复制”把这个模型的路由填进新增表单，填一个新的名称即可得到一套相同的路由。新增来源或模型时，编号或名称已经存在会被拒绝并提示去编辑，原有配置不会被覆盖；修改接口只更新已有条目，目标不存在时返回 404。
 
@@ -393,7 +393,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 `POST /v1/feedback` 公开接收一条反馈，登录与否都能提交，服务端不读 `Authorization`，也不把反馈绑定到账号。正文 `content` 必填，去掉两端空白后 1 至 4000 字；`contact` 可选，必须是普通邮箱地址，用于回复；`app_version`、`platform` 与 `diagnostics` 可选，上限分别是 64 字、32 字与 64 KiB。诊断摘要由客户端先在本地说明会提交哪些内容，再截取用户看过的片段，不自动上传整份诊断记录。提交按来源地址限流，参数见下表的 `ZHIXIN_FEEDBACK_*`；来源地址通过之后再消耗实例额度，参数见 `ZHIXIN_FEEDBACK_GLOBAL_*`。实例最多保留 10,000 条反馈，满时返回 429，按保留期清理后可继续接收。
 
-反馈写入 PostgreSQL 的 `feedback` 表，内存存储时只在进程里保留，重启即丢。公开接口只写不读；后台的“反馈”页与 `/admin/v1/feedback` 下的三个接口负责查看、读取单条与删除，读的是同一张表，也不把反馈绑定到账号，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。保留期由 `ZHIXIN_FEEDBACK_KEEP_DAYS` 控制，默认 365 天，`feedback.PruneLoop` 在启动时清一次、之后每天清一次，平时不需要手工删除；后台不可用或要立刻清理时才执行下面的语句。
+反馈写入 PostgreSQL 的 `feedback` 表。公开接口只写不读；后台的“反馈”页与 `/admin/v1/feedback` 下的三个接口负责查看、读取单条与删除，读的是同一张表，也不把反馈绑定到账号，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。保留期由 `ZHIXIN_FEEDBACK_KEEP_DAYS` 控制，默认 365 天，`feedback.PruneLoop` 在启动时清一次、之后每天清一次，平时不需要手工删除；后台不可用或要立刻清理时才执行下面的语句。
 
 ```sql
 SELECT id, created_at, app_version, platform, contact, content, diagnostics
@@ -456,7 +456,7 @@ ORDER BY f.first_day;
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `ZHIXIN_ADDR` | `:8080` | 监听地址 |
-| `ZHIXIN_DATABASE_URL` | 空 | 空表示内存存储；设置之后用 PostgreSQL |
+| `ZHIXIN_DATABASE_URL` | 空 | 必填，服务、模型配置和迁移命令共用的 PostgreSQL 连接串 |
 | `ZHIXIN_BLOB_DIR` | `data/blobs` | 没配置对象存储时，备份与附件字节的落盘目录；只在设置了数据库时读取 |
 | `ZHIXIN_S3_ENDPOINT` | 空 | S3 兼容存储的 `host[:port]`，不带协议；设置之后备份与附件都走对象存储 |
 | `ZHIXIN_S3_BUCKET` | `zhixin` | 对象存储的 bucket，启动时不在就报错 |
@@ -481,7 +481,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_REFRESH_BURST` | `30` | 刷新令牌的桶容量 |
 | `ZHIXIN_UPLOAD_RATE` | `0.5` | 备份、附件与同步推送、重基线按账号的补充速率，设 `0` 关闭 |
 | `ZHIXIN_UPLOAD_BURST` | `5` | 备份、附件与同步推送、重基线的桶容量，这几类写请求共用一个桶 |
-| `ZHIXIN_SMTP_ADDR` | 空 | 发信服务器，格式为 `host:port`，端口为数字。启用后台、数据库或收款时必填 |
+| `ZHIXIN_SMTP_ADDR` | 空 | 发信服务器，格式为 `host:port`，端口为数字。正常启动服务时必填 |
 | `ZHIXIN_SMTP_FROM` | 空 | 发件人地址；设置了 `ZHIXIN_SMTP_ADDR` 时必填 |
 | `ZHIXIN_SMTP_USERNAME` | 空 | SMTP 用户名，留空表示不鉴权 |
 | `ZHIXIN_SMTP_PASSWORD` | 空 | SMTP 口令；有用户名时必填 |
@@ -491,8 +491,8 @@ ORDER BY f.first_day;
 | `ZHIXIN_SMTP_MAX_RETRY_AFTER` | `30s` | 一次发信愿意等待服务商限速的上限；超过就直接放弃并把验证码作废 |
 | `ZHIXIN_MAIL_GLOBAL_RATE` | `0.05` | 整个实例的发信补充速率（封/秒），设 `0` 关闭，见下文“发信总量” |
 | `ZHIXIN_MAIL_GLOBAL_BURST` | `20` | 实例级发信桶的容量 |
-| `ZHIXIN_MAIL_LOG` | `0` | 设为 `1` 时把邮件写进日志；只用于本机联调，配置了数据库时启动会拒绝 |
-| `ZHIXIN_CODE_SECRET` | 空 | 验证码 HMAC 的密钥；为空时每次启动随机生成，重启后旧验证码失效，配置了数据库时必填 |
+| `ZHIXIN_MAIL_LOG` | `0` | 必须为 `0`，启用邮件日志会导致启动失败 |
+| `ZHIXIN_CODE_SECRET` | 空 | 验证码 HMAC 的密钥，必填，重启后需保持一致 |
 | `ZHIXIN_CODE_TTL` | `10m` | 验证码有效期 |
 | `ZHIXIN_CODE_COOLDOWN` | `60s` | 同一账号两次发送验证码的最小间隔 |
 | `ZHIXIN_CODE_RATE` | `0.02` | 确认登录方式、找回密码与重设密码按账号或地址的补充速率（个/秒），设 `0` 关闭；注册发码与登录发码两个公开入口不受这两项约束，见上文“登录方式验证与找回密码” |
@@ -502,7 +502,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_FEEDBACK_GLOBAL_RATE` | `2` | 整个实例的反馈写入补充速率（个/秒），与按地址的桶同时生效 |
 | `ZHIXIN_FEEDBACK_GLOBAL_BURST` | `30` | 全局反馈桶容量 |
 | `ZHIXIN_FEEDBACK_KEEP_DAYS` | `365` | 反馈保留天数，更早的行由每日清理删除；设 `0` 关闭每日清理 |
-| `ZHIXIN_TELEMETRY_SECRET` | 空 | 匿名安装标识的 HMAC 密钥；为空时每次启动随机生成，重启后留存数字偏高，配置了数据库时必填 |
+| `ZHIXIN_TELEMETRY_SECRET` | 空 | 匿名安装标识的 HMAC 密钥，必填，重启后需保持一致 |
 | `ZHIXIN_TELEMETRY_RATE` | `0.2` | 匿名活跃上报按来源地址的补充速率（个/秒），设 `0` 关闭 |
 | `ZHIXIN_TELEMETRY_BURST` | `20` | 匿名活跃上报的桶容量；同一出口地址后面可能有多台设备，容量留得比反馈大 |
 | `ZHIXIN_TELEMETRY_GLOBAL_RATE` | `5` | 整个实例的匿名上报写入补充速率（个/秒） |
@@ -537,7 +537,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_ADMIN_TOKEN` | 空 | 管理后台的令牌，至少 32 个字符；为空时 `/admin` 一律 404 |
 | `ZHIXIN_ADMIN_RATE` | `0.05` | 管理令牌校验失败按来源地址的补充速率（个/秒），设 `0` 关闭 |
 | `ZHIXIN_ADMIN_BURST` | `5` | 管理令牌校验失败的桶容量 |
-| `ZHIXIN_SECRET_KEY` | 空 | 加密来源 key 的 32 字节密钥（base64）；打开后台并使用数据库时必填 |
+| `ZHIXIN_SECRET_KEY` | 空 | 加密来源 key 的 32 字节密钥（base64）；启用后台时必填 |
 | `ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN` | `6400000` | 整个实例一天的成本微元总预算（约 6.4 元）；只累计免费额度内的用量，超出部分由积分承担、不占这个预算，聊天、嵌入与云端 PDF 解析共用，用尽之后免费额度内的托管请求返回 429 |
 | `ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT` | `1` | 设为 `1` 时没有任何已验证登录方式的账号不能使用托管额度，聊天、嵌入与云端 PDF 解析入口均返回 403 `contact_unverified` |
 | `ZHIXIN_LLM_CONCURRENT_PER_USER` | `4` | 同一账号同时进行的托管请求上限，聊天、嵌入与云端 PDF 解析共用 |
@@ -567,9 +567,18 @@ ORDER BY f.first_day;
 
 需要 Go 1.27.5，以 [go.mod](go.mod) 的 `go` 指令为准。
 
+启动服务前，开发者需要准备一个本地 PostgreSQL 数据库，并按配置表设置 `ZHIXIN_DATABASE_URL`、`ZHIXIN_CODE_SECRET`、`ZHIXIN_TELEMETRY_SECRET`、`ZHIXIN_ADMIN_TOKEN` 和 `ZHIXIN_SECRET_KEY`。这些值应保存在仓库外，重启后继续使用原值。只有首次连接空库时才设置 `ZHIXIN_APPLY_SCHEMA=1`，已有数据库按运维手册执行迁移。
+
 ```bash
 cd server
-go run ./cmd/zhixin-api              # 内存存储，监听 :8080
+ZHIXIN_APPLY_SCHEMA=1 go run ./cmd/zhixin-api configure-models
+```
+
+管理模式只监听回环地址。管理员在 `http://localhost:8080/admin/` 录入来源、模型、路由与单价，启用至少一条可用路由并完成自测后，停止管理模式。正常启动前还要配置 `ZHIXIN_SMTP_ADDR`、`ZHIXIN_SMTP_FROM` 和邮件服务所需的认证信息，并确认 `ZHIXIN_APPLY_SCHEMA` 为 `0`。
+
+```bash
+go run ./cmd/zhixin-api
+# 在另一个终端检查服务。
 curl localhost:8080/healthz
 curl localhost:8080/v1/app/releases  # 没有配置发布清单时是空数组
 curl -X POST localhost:8080/v1/feedback \
@@ -580,26 +589,11 @@ curl -X POST localhost:8080/v1/telemetry/active \
   -d '{"install_id":"0f8fad5b-d9cb-469f-a165-70867728950e"}'
 ```
 
-本地可以用管理模式录入来源和模型，并从后台执行模型自测，因为内存目录随进程退出而清空，需要经客户端联调模型时应使用 PostgreSQL 保存目录，再正常启动服务。
-
-```bash
-export ZHIXIN_ADMIN_TOKEN=$(openssl rand -base64 32)
-go run ./cmd/zhixin-api configure-models
-# 在另一个终端将 TOKEN 设为上一步生成的令牌，再执行以下命令。
-curl -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/admin/v1/providers \
-  -H 'Content-Type: application/json' \
-  -d '{"id":"deepseek","base_url":"https://api.deepseek.com/v1","api_key":"sk-..."}'
-curl -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/admin/v1/models \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"zhixin-chat","kind":"chat","routes":[{"provider_id":"deepseek","upstream_model":"deepseek-chat"}]}'
-curl -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/admin/v1/models/zhixin-chat/test
-```
-
-设置 `ZHIXIN_DATABASE_URL` 之后启动就用 PostgreSQL，备份与附件默认写到 `ZHIXIN_BLOB_DIR`。要连 MinIO 时设置 `ZHIXIN_S3_ENDPOINT`、`ZHIXIN_S3_BUCKET`、`ZHIXIN_S3_ACCESS_KEY` 与 `ZHIXIN_S3_SECRET_KEY`，bucket 要先建好，`/readyz` 会检查它是否存在。本地联调云端 PDF 解析时设置 `ZHIXIN_PDF_PARSER_URL` 指向按[云端 PDF 解析](#云端-pdf-解析)约定接收 PDF 的后端，需要鉴权时同时设置 `ZHIXIN_PDF_PARSER_KEY`，不配置时只有解析接口返回 503、其余功能照常；注册邮箱域名可以在启动后通过 `PUT /admin/v1/settings` 热改，不需要重启。
+备份与附件默认写到 `ZHIXIN_BLOB_DIR`。要连 MinIO 时设置 `ZHIXIN_S3_ENDPOINT`、`ZHIXIN_S3_BUCKET`、`ZHIXIN_S3_ACCESS_KEY` 与 `ZHIXIN_S3_SECRET_KEY`，bucket 要先建好，`/readyz` 会检查它是否存在。本地联调云端 PDF 解析时设置 `ZHIXIN_PDF_PARSER_URL` 指向按[云端 PDF 解析](#云端-pdf-解析)约定接收 PDF 的后端，需要鉴权时同时设置 `ZHIXIN_PDF_PARSER_KEY`，不配置时只有解析接口返回 503、其余功能照常；注册邮箱域名可以在启动后通过 `PUT /admin/v1/settings` 热改，不需要重启。
 
 2026 年 11 月 15 日用 PostgreSQL 17 与从 `RELEASE.2025-10-15T17-29-55Z` 构建的 MinIO 本地联调，服务端为 `9bf7474`。附件校验哈希，重复上传只保留一个对象，另一账号无法读取。约 18 MiB 的备份可上传并逐字节下载，保留两份时最旧对象会清理。删除备份和删除账号后直接列出 bucket，确认相应对象已清除。
 
-提交前执行与 CI 相同的检查，步骤见 [server-verify.yml](../.github/workflows/server-verify.yml)：`gofmt`、`go mod tidy -diff`、`go vet ./...`、重新生成 `sqlc` 与 `oapi-codegen` 后核对提交的生成代码没有差异，最后在临时 PostgreSQL 17 上跑 `go test -race ./...`。
+提交前先设置指向可重建表的专用测试库的 `ZHIXIN_TEST_DATABASE_URL`，再执行与 CI 相同的检查，步骤见 [server-verify.yml](../.github/workflows/server-verify.yml)：`gofmt`、`go mod tidy -diff`、`go vet ./...`、重新生成 `sqlc` 与 `oapi-codegen` 后核对提交的生成代码没有差异，最后在临时 PostgreSQL 17 上跑 `go test -race ./...`。
 
 ```bash
 gofmt -l .                 # 应当没有输出
@@ -612,10 +606,10 @@ git diff --exit-code -- internal/api
 go test ./...
 ```
 
-CI 的测试库由工作流启动的 PostgreSQL 17 容器提供，连接串通过 `ZHIXIN_TEST_DATABASE_URL` 传给 `go test -race ./...`。本机没设这个变量时 `internal/store/pg` 的用例整体跳过，本地 `go test ./...` 通过因此不代表数据库路径已经核对；改动 `schema.sql`、迁移、查询或存储实现时，要在本地 PostgreSQL 17 上把它设成允许重建表的专用测试库，再跑一次 `go test ./internal/store/pg` 或 `go test -race ./...`。生成代码与源文件一起提交，本地漏了重新生成时编译与测试仍可能通过，推上去却会在生成核对上失败。
+CI 使用临时 PostgreSQL 17 容器。开发者运行全量测试前需要将 `ZHIXIN_TEST_DATABASE_URL` 设为独立测试库的 PostgreSQL URL，测试账号须有建表和创建 schema 的权限。业务测试在独立的 schema 中建表，用例结束后自动清理。`internal/store/pg` 的结构与迁移测试会删除并重建当前 schema 的业务表，测试连接严禁指向开发库或生产库。未设置测试连接时，依赖 PostgreSQL 的用例会跳过，单元测试通过不能说明业务集成测试通过。生成代码与源文件一起提交，本地漏了重新生成时编译与测试仍可能通过，推上去却会在生成核对上失败。
 
 端到端测试在 [server_test.go](internal/server/server_test.go)，用 `httptest` 起完整的处理链，覆盖注册登录、令牌作废、没有配置发信时的登录方式验证行为、备份的哈希校验与保留份数、附件的上传下载与哈希校验、账号之间的隔离、附件大小上限与账号总量配额、删除账号时清理数据、`DELETE /v1/cloud` 的清除与清除期间的 409，以及模型代理的转发、key 替换、用量记录、未验证登录方式的 403、账号并发上限、额度拒绝与按账号调整，访问日志只记录路由、状态、字节数与耗时，查询串、请求头与请求体都不进日志（`TestAccessLogOmitsQueryHeadersAndBody`）；更新检查与反馈也在这里核对公开访问、清单内容与限流，匿名活跃上报核对公开访问与幂等。两台设备的同步走查在 [sync_walkthrough_test.go](internal/server/sync_walkthrough_test.go)，按[同步协议](#同步协议)的顺序走完基线推送、时间戳 LWW 冲突收敛、永久墓碑同步、附件哈希共享与云端重基线，`go test ./internal/server -run TestTwoDeviceSyncWalkthrough -v` 会打印每一步的结果；[batch5_test.go](internal/server/batch5_test.go) 覆盖未引用附件在宽限期后的回收与重基线的世代错配。Sync v2 的服务与处理器用例在 [service_test.go](internal/syncsvc/service_test.go)、[handler_test.go](internal/syncsvc/handler_test.go) 与 [attachments_test.go](internal/syncsvc/attachments_test.go)，PostgreSQL 侧的 LWW、游标分页、重基线与附件回收在 [store/pg](internal/store/pg/sync_contract_test.go) 的契约用例与 [reclaim_test.go](internal/store/pg/reclaim_test.go)、[migrate_test.go](internal/store/pg/migrate_test.go)。云端 PDF 解析的计费与失败结算、`/admin/v1/settings` 的热更新在 [pdf_and_settings_test.go](internal/server/pdf_and_settings_test.go)，契约与版本护栏在 [openapi_contract_test.go](internal/server/openapi_contract_test.go) 与 [schema_version_test.go](internal/server/schema_version_test.go)。验证码与找回密码的流程在 [codes_test.go](internal/auth/codes_test.go) 用进程内发信实现覆盖，[feedback](internal/feedback/handler_test.go) 包覆盖反馈的字段边界、限流、全局写入上限、保留期清理与存储故障，[release](internal/release/release_test.go) 包覆盖清单的读取、强制 https 与 sha256、签名格式与不合法输入，[retention](internal/retention/service_test.go) 包覆盖安装标识校验、哈希与密钥、按天去重、全局写入上限与保留期清理，[report_test.go](internal/retention/report_test.go) 另核对后台留存视图的日期补零、队列分组与越界天数；PostgreSQL 存储用例覆盖验证码、登录方式与已验证时间、`feedback` 表、两张活跃表、额度覆盖行与附件索引的读写。[objectstore](internal/objectstore/objectstore_test.go) 与 [blobs](internal/blobs/blobs_test.go) 另有单元测试，覆盖本地目录与内存两种实现的对象读写、前缀清理与长度校验；S3 另按本节的本地联调记录验证。P2 加固的用例跟着改动分布在各自包里：缓存代次在 [llmproxy](internal/llmproxy/embedding_cache_test.go) 与 [cloudpurge](internal/cloudpurge/cloudpurge_test.go)，遗留对象对账在 [backup](internal/backup/reconcile_test.go) 与 [objectstore](internal/objectstore/objectstore_test.go)，刷新事务与未验证账号保留期在 [auth](internal/auth/hardening_test.go) 与 [store/pg](internal/store/pg/refresh_atomic_test.go)；接入层的注册上限与启动清理在 [p2_hardening_test.go](internal/server/p2_hardening_test.go)。
 
 模型路由测试覆盖来源优先级、权重与冷却、失败后换来源、嵌入拆批及合并和按用途计量。PostgreSQL 存储用例另覆盖来源、模型与路由的配置读写。
 
-本机没有设置 `ZHIXIN_TEST_DATABASE_URL` 时，`internal/store/pg` 的用例会整体跳过，`go test ./...` 因此在没有数据库的机器上也能通过；改动 `schema.sql`、查询或这张用例自己的删表清单时，要在有 PostgreSQL 的环境（CI 或服务器上的临时库）再跑一次 `go test ./internal/store/pg`，否则生成的表结构对不上只会在 CI 或线上暴露。2026-11-20 新增 `user_identity` 时就漏改过删表清单，本地全绿、CI 失败。
+改动 `schema.sql`、查询或这张用例自己的删表清单时，要在有 PostgreSQL 的环境（CI 或服务器上的临时库）再跑一次 `go test ./internal/store/pg`，否则生成的表结构对不上只会在 CI 或线上暴露。2026-11-20 新增 `user_identity` 时就漏改过删表清单，本地全绿、CI 失败。

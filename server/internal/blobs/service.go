@@ -35,7 +35,7 @@ type Service struct {
 	maxBytes     int64
 	accountBytes int64
 	// hasInstallMarker 核对库里的建库标记，避免在错连的库上删行；没有注入时
-	// 不做这项核对（内存实现）。
+	// 不做这项核对。
 	hasInstallMarker func(context.Context) (bool, error)
 }
 

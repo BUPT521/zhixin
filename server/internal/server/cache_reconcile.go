@@ -15,8 +15,7 @@ const (
 	embeddingCacheFullReconcileInterval = 7 * 24 * time.Hour
 )
 
-// embeddingCacheReconciler 是共享嵌入池自带的对账能力，由 PostgreSQL 实现提供；
-// 进程内的内存实现不满足，装配处据此跳过。
+// embeddingCacheReconciler 是共享嵌入池自带的对账能力，由 PostgreSQL 实现提供。
 type embeddingCacheReconciler interface {
 	Reconcile(ctx context.Context, since time.Time) (int, error)
 	ReconcileFull(ctx context.Context) (int, error)

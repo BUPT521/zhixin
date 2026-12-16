@@ -57,8 +57,7 @@ func New(key []byte) (*Box, error) {
 	return &Box{aead: aead}, nil
 }
 
-// Random 生成一把只在本进程有效的密钥，供内存存储使用：数据随进程消失，密钥
-// 也不需要保留。
+// Random 生成一把只在本进程有效的密钥，供测试使用。
 func Random() *Box {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {

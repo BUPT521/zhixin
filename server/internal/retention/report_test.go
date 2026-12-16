@@ -17,7 +17,7 @@ func newTestReporter(store Reader, loc *time.Location, now time.Time) *Reporter 
 // 的日期补零、首次当天不算回访、首次出现日早于区间的安装只计入每日活跃而不进
 // 队列留存。
 func TestReporterFillsDaysAndGroupsCohorts(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	ctx := context.Background()
 	for _, row := range []struct {
 		hash, day string
@@ -79,7 +79,7 @@ func TestReporterFillsDaysAndGroupsCohorts(t *testing.T) {
 // TestReporterRejectsOutOfRangeDays 核对天数越界时返回可判定的错误，处理器据此
 // 返回 400 而不是 500。
 func TestReporterRejectsOutOfRangeDays(t *testing.T) {
-	reporter := newTestReporter(NewMemoryStore(), time.UTC, time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
+	reporter := newTestReporter(OpenTestStore(t, "u1", "user-1"), time.UTC, time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
 	for _, days := range []int{0, -1, ReportMaxDays + 1} {
 		if _, err := reporter.Report(context.Background(), days); !errors.Is(err, ErrInvalidRange) {
 			t.Fatalf("days=%d 应返回 ErrInvalidRange，得到 %v", days, err)
@@ -94,7 +94,7 @@ func TestReporterUsesServerDayBoundary(t *testing.T) {
 	if err != nil {
 		t.Skipf("缺少时区数据: %v", err)
 	}
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	if err := store.MarkInstallActive(context.Background(), "install-a", "2026-12-01"); err != nil {
 		t.Fatalf("mark install: %v", err)
 	}

@@ -14,7 +14,7 @@ import (
 // TestAdminFeedbackManagement 在完整装配下核对后台的反馈查看：按提交时间倒序
 // 列出、关键字覆盖正文与联系邮箱、诊断摘要只在单条里返回、删除之后列表与单条
 // 一起消失，以及分页参数越界与账号令牌都不能绕过管理入口。提交时间直接写进
-// 内存存储，避免同一毫秒内的两次提交让顺序依赖编号。
+// 测试库，避免同一毫秒内的两次提交让顺序依赖编号。
 func TestAdminFeedbackManagement(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
 	admin := func(method, path string, out any, want int) {

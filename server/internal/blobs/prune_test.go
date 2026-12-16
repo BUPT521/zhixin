@@ -8,14 +8,12 @@ import (
 	"log/slog"
 	"testing"
 	"time"
-
-	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
 // pruneStore 是 PruneMissingRows 的测试替身：在内存附件存储之上覆盖行列举与
 // Stat，模拟“索引行在、对象没有字节”、对象存储暂时不可用两种情形。
 type pruneStore struct {
-	*ObjectStore
+	Store
 	rows    []AttachmentRow
 	missing map[string]bool
 	statErr error
@@ -71,7 +69,7 @@ func pruneLogger() *slog.Logger {
 // 之内时，只删对象确实不存在的那几行，其余行不动。
 func TestPruneMissingRowsDropsOnlyMissingOnes(t *testing.T) {
 	rows, absent := sampleRows(60, 3, 51)
-	store := &pruneStore{ObjectStore: NewStore(objectstore.NewMemory()), rows: rows, missing: absent}
+	store := &pruneStore{rows: rows, missing: absent}
 	svc := NewService(store, 1<<20)
 
 	dropped, err := svc.PruneMissingRows(context.Background(), pruneLogger())
@@ -90,7 +88,7 @@ func TestPruneMissingRowsDropsOnlyMissingOnes(t *testing.T) {
 // 一行都不删，说明对象存储多半指错了桶或者库连错了。
 func TestPruneMissingRowsSkipsWhenTooManyMissing(t *testing.T) {
 	rows, absent := sampleRows(60, 1, 2, 3, 4, 5, 6, 7)
-	store := &pruneStore{ObjectStore: NewStore(objectstore.NewMemory()), rows: rows, missing: absent}
+	store := &pruneStore{rows: rows, missing: absent}
 	svc := NewService(store, 1<<20)
 
 	dropped, err := svc.PruneMissingRows(context.Background(), pruneLogger())
@@ -106,7 +104,7 @@ func TestPruneMissingRowsSkipsWhenTooManyMissing(t *testing.T) {
 // 失真，只记日志不删。
 func TestPruneMissingRowsSkipsSmallSamples(t *testing.T) {
 	rows, absent := sampleRows(10, 0)
-	store := &pruneStore{ObjectStore: NewStore(objectstore.NewMemory()), rows: rows, missing: absent}
+	store := &pruneStore{rows: rows, missing: absent}
 	svc := NewService(store, 1<<20)
 
 	dropped, err := svc.PruneMissingRows(context.Background(), pruneLogger())
@@ -123,7 +121,7 @@ func TestPruneMissingRowsSkipsSmallSamples(t *testing.T) {
 func TestPruneMissingRowsKeepsRowsOnStoreError(t *testing.T) {
 	rows, absent := sampleRows(60, 0)
 	store := &pruneStore{
-		ObjectStore: NewStore(objectstore.NewMemory()), rows: rows, missing: absent,
+		rows: rows, missing: absent,
 		statErr: errors.New("object storage timeout"),
 	}
 	svc := NewService(store, 1<<20)
@@ -137,7 +135,7 @@ func TestPruneMissingRowsKeepsRowsOnStoreError(t *testing.T) {
 // TestPruneMissingRowsNeedsInstallMarker 守住错库保护：库里没有建库标记时不删行。
 func TestPruneMissingRowsNeedsInstallMarker(t *testing.T) {
 	rows, absent := sampleRows(60, 0)
-	store := &pruneStore{ObjectStore: NewStore(objectstore.NewMemory()), rows: rows, missing: absent}
+	store := &pruneStore{rows: rows, missing: absent}
 	svc := NewService(store, 1<<20).SetInstallMarkerChecker(func(context.Context) (bool, error) {
 		return false, nil
 	})
@@ -153,7 +151,7 @@ func TestPruneMissingRowsNeedsInstallMarker(t *testing.T) {
 func TestPruneMissingRowsContinuesOnDropFailure(t *testing.T) {
 	rows, absent := sampleRows(60, 1, 2)
 	store := &pruneStore{
-		ObjectStore: NewStore(objectstore.NewMemory()), rows: rows, missing: absent,
+		rows: rows, missing: absent,
 		dropErr: errors.New("delete failed"),
 	}
 	svc := NewService(store, 1<<20)

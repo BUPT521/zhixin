@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 )
 
@@ -388,7 +389,7 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 		}
 	}
 	// 按密钥的对账视图把同一个账号的对话与嵌入分开列出。这两次调用都用访问令牌，
-	// api_key_id 因此是空字符串；内存实现没有密钥名字，页面显示“访问令牌”。
+	// api_key_id 因此是空字符串，页面显示“访问令牌”。
 	admin("GET", "/admin/v1/key-usage?days=1", nil, &keyReport, http.StatusOK)
 	if len(keyReport.Keys) != 1 || keyReport.MicroYuanPerPoint != 2000 {
 		t.Fatalf("key usage: %+v", keyReport)
@@ -694,6 +695,9 @@ func TestAdminKeyUsageFiltersByExactAccount(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
 	today := time.Now().In(h.cfg.Location).Format(time.DateOnly)
 	for _, id := range []string{"account", "account-other"} {
+		if err := h.stores.Auth.CreateAccount(t.Context(), auth.User{ID: id, PasswordHash: "test"}, auth.Identity{ID: id + "-mail", UserID: id, Kind: auth.KindEmail, Identifier: id + "@example.test"}); err != nil {
+			t.Fatal(err)
+		}
 		if err := h.stores.Quota.Settle(t.Context(), id, today, llmproxy.KindChat, "", 0, 42, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 			t.Fatal(err)
 		}

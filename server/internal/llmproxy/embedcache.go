@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sync"
 )
 
 // EmbeddingCache 是共享的嵌入池（ADR-0030 决定第 3 条）。检索索引由客户端维护，
@@ -62,7 +61,7 @@ type CachedVector struct {
 }
 
 // cacheLimits 是缓存实现接收实例级字节上限的约定：上限只有配置一处来源，装配
-// 时由 Proxy 注入。内存与 PostgreSQL 两种实现都实现这个方法。
+// 时由 Proxy 注入。
 type cacheLimits interface {
 	SetEmbeddingCacheLimit(bytes int64)
 }
@@ -72,12 +71,6 @@ type cacheLimits interface {
 func textHash(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
-}
-
-// cacheEntryBytes 是一条条目在池里占用的字节：原文对象与向量对象合计。上限按
-// 这个数求和，与元数据表的 bytes 列同一个口径。
-func cacheEntryBytes(text string, vector []byte) int64 {
-	return int64(len(text)) + int64(len(vector))
 }
 
 // encodeVector 把浮点数组转成小端序 FP16。缓存与查找接口都用这个格式，客户端
@@ -166,210 +159,3 @@ func parseEmbedding(raw json.RawMessage) ([]float32, error) {
 	}
 	return out, nil
 }
-
-// MemoryEmbeddingCache 是进程内的 EmbeddingCache，用于本地联调与测试。条目按
-// 模型与哈希保存，账号维度只留链接表；上限按全部条目的字节合计淘汰最久未用的
-// 条目；代次与链接共用同一把锁，清除与写入因此在本进程内是串行的。
-type MemoryEmbeddingCache struct {
-	mu    sync.Mutex
-	limit int64
-	seq   uint64
-	used  int64
-	rows  map[memoryVectorKey]*memoryVectorRow
-	// links 是账号到它存过的条目的映射，删除账号与清除云端数据时按它回收只被
-	// 这个账号用过的条目。
-	links map[string]map[memoryVectorKey]bool
-	// gens 是每个账号的缓存代次，清除云端数据时加一。账号 id 不复用，删号清理
-	// 不回收这里的键。
-	gens map[string]int64
-}
-
-type memoryVectorKey struct{ model, hash string }
-
-type memoryVectorRow struct {
-	text   string
-	dim    int
-	vector []byte
-	usedAt uint64
-}
-
-// NewMemoryEmbeddingCache 建一份空的进程内缓存；上限由装配时的
-// SetEmbeddingCacheLimit 注入，0 表示不限制。
-func NewMemoryEmbeddingCache() *MemoryEmbeddingCache {
-	return &MemoryEmbeddingCache{
-		rows:  map[memoryVectorKey]*memoryVectorRow{},
-		links: map[string]map[memoryVectorKey]bool{},
-		gens:  map[string]int64{},
-	}
-}
-
-// SetEmbeddingCacheLimit 注入实例级的字节上限；由 Proxy 装配时调用。改为更小的
-// 上限时下一次写入才淘汰，读路径不因为改配置而变慢。
-func (m *MemoryEmbeddingCache) SetEmbeddingCacheLimit(bytes int64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.limit = bytes
-}
-
-func (m *MemoryEmbeddingCache) Lookup(_ context.Context, model string, hashes []string) ([]CachedVector, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]CachedVector, 0, len(hashes))
-	seen := make(map[string]bool, len(hashes))
-	for _, h := range hashes {
-		if seen[h] {
-			continue
-		}
-		seen[h] = true
-		row, ok := m.rows[memoryVectorKey{model, h}]
-		if !ok {
-			continue
-		}
-		m.seq++
-		row.usedAt = m.seq
-		out = append(out, CachedVector{Hash: h, Dim: row.dim, Vector: row.vector})
-	}
-	return out, nil
-}
-
-func (m *MemoryEmbeddingCache) Put(_ context.Context, userID, model string, items []CachedVector, expectedGeneration int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// 代次对不上说明请求开始之后清空过一次，这次算出的向量属于清除之前的数据，
-	// 丢掉而不是写回池里。
-	if m.gens[userID] != expectedGeneration {
-		return nil
-	}
-	for _, item := range items {
-		key := memoryVectorKey{model, item.Hash}
-		if _, ok := m.rows[key]; !ok {
-			m.seq++
-			m.rows[key] = &memoryVectorRow{
-				text: item.Text, dim: item.Dim, vector: item.Vector, usedAt: m.seq,
-			}
-			m.used += cacheEntryBytes(item.Text, item.Vector)
-		}
-		links := m.links[userID]
-		if links == nil {
-			links = map[memoryVectorKey]bool{}
-			m.links[userID] = links
-		}
-		links[key] = true
-	}
-	m.trimLocked()
-	return nil
-}
-
-// trimLocked 按 last_used_at 淘汰池里最久的条目，直到回到上限之内；条目被淘汰
-// 时它的链接一并删掉。调用方必须持有 m.mu。
-func (m *MemoryEmbeddingCache) trimLocked() {
-	if m.limit <= 0 {
-		return
-	}
-	for m.used > m.limit {
-		var oldestKey memoryVectorKey
-		var oldest *memoryVectorRow
-		for key, row := range m.rows {
-			if oldest == nil || row.usedAt < oldest.usedAt {
-				oldestKey, oldest = key, row
-			}
-		}
-		if oldest == nil {
-			return
-		}
-		m.removeLocked(oldestKey)
-	}
-}
-
-// removeLocked 删掉一条条目、它的字节合计与全部指向它的链接。调用方必须持有
-// m.mu。
-func (m *MemoryEmbeddingCache) removeLocked(key memoryVectorKey) {
-	row, ok := m.rows[key]
-	if !ok {
-		return
-	}
-	delete(m.rows, key)
-	m.used -= cacheEntryBytes(row.text, row.vector)
-	for _, links := range m.links {
-		delete(links, key)
-	}
-}
-
-// DeleteModel 删除一个模型的条目与指向它们的链接。
-func (m *MemoryEmbeddingCache) DeleteModel(_ context.Context, model string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for key := range m.rows {
-		if key.model == model {
-			m.removeLocked(key)
-		}
-	}
-	return nil
-}
-
-// DeleteUser 删除一个账号的链接，并回收只被它用过的条目。
-func (m *MemoryEmbeddingCache) DeleteUser(_ context.Context, userID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.removeLinksLocked(userID)
-	return nil
-}
-
-// Generation 返回账号当前的缓存代次；还没有清空过时是 0。
-func (m *MemoryEmbeddingCache) Generation(_ context.Context, userID string) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.gens[userID], nil
-}
-
-// PurgeUser 删除账号的链接并把代次加一；两步在同一把锁内完成，写入方在别处读到
-// 的代次与这里加一之间的顺序因此是确定的。没有链接的条目同时回收。
-func (m *MemoryEmbeddingCache) PurgeUser(_ context.Context, userID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.gens[userID]++
-	m.removeLinksLocked(userID)
-	return nil
-}
-
-// removeLinksLocked 删掉一个账号的全部链接，并回收没有链接的条目。调用方必须
-// 持有 m.mu。
-func (m *MemoryEmbeddingCache) removeLinksLocked(userID string) {
-	links := m.links[userID]
-	delete(m.links, userID)
-	for key := range links {
-		still := false
-		for _, other := range m.links {
-			if other[key] {
-				still = true
-				break
-			}
-		}
-		if !still {
-			m.removeLocked(key)
-		}
-	}
-}
-
-// Bytes 返回池里全部条目的字节合计，供测试核对上限淘汰。
-func (m *MemoryEmbeddingCache) Bytes() int64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.used
-}
-
-// Texts 返回一条条目保存的原文，供测试核对原文与向量一起进池。
-func (m *MemoryEmbeddingCache) Texts(model, hash string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.rows[memoryVectorKey{model, hash}]
-	if !ok {
-		return "", false
-	}
-	return row.text, true
-}
-
-var (
-	_ EmbeddingCache = (*MemoryEmbeddingCache)(nil)
-	_ cacheLimits    = (*MemoryEmbeddingCache)(nil)
-)

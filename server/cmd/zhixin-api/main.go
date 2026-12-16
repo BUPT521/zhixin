@@ -42,10 +42,10 @@ func run(log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("ZHIXIN_DATABASE_URL is required")
+	}
 	if migrateOnly {
-		if cfg.DatabaseURL == "" {
-			return errors.New("ZHIXIN_DATABASE_URL is required for migrate")
-		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
@@ -85,11 +85,9 @@ func run(log *slog.Logger, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var stores server.Stores
 	// meter 是即刻收的积分核销执行器；没有配置商品时保持为空，结算之后不产生核销。
 	var meter *nowpay.Meter
-	// settlementFailures 是结算失败之后的补退入口，只有 PostgreSQL 实现；内存实现
-	// 的结算不会失败，保持为空，补查循环直接返回（ADR-0086）。
+	// settlementFailures 是结算失败之后的补退入口（ADR-0086）。
 	var settlementFailures llmproxy.SettlementFailureStore
 	// nowpayClient 是购买接口的调用入口，与 meter 共用同一个客户端。
 	var nowpayClient *nowpay.Client
@@ -97,68 +95,63 @@ func run(log *slog.Logger, args []string) error {
 	var nowpayMaintenance nowpay.MaintenanceStore
 	// chargePending 是结算之后还没有申请核销的用量，配置了即刻收商品时才有值。
 	var chargePending nowpay.PendingChargeStore
-	if cfg.DatabaseURL == "" {
-		log.Warn("ZHIXIN_DATABASE_URL is empty: using in-memory stores, all data is lost on exit")
-		stores = server.MemoryStores(cfg, log)
-	} else {
-		objects, err := openObjects(cfg, log)
-		if err != nil {
-			return err
-		}
-		pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
-			Objects: objects, Log: log,
-		})
-		if err != nil {
-			return err
-		}
-		defer pgStore.Close()
-		if cfg.ApplySchema {
-			if err := pgStore.ApplySchema(ctx); err != nil {
-				return err
-			}
-		}
-		// Z12：启动时先在 PostgreSQL 咨询锁下按顺序执行未应用的 SQL 迁移，再把库里的
-		// 表、列类型、可空性、默认值、索引与约束同 schema.sql 核对一遍；迁移或核对
-		// 失败时拒绝启动，由部署流程换回上一份可执行文件（ADR-0096、ADR-0102）。
-		if !setup {
-			migrateCtx, migrateCancel := context.WithTimeout(ctx, 30*time.Second)
-			if _, err := pgStore.Migrate(migrateCtx); err != nil {
-				migrateCancel()
-				return err
-			}
-			migrateCancel()
-			checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
-			err = pgStore.CheckSchema(checkCtx)
-			if err == nil {
-				err = pgStore.CheckQuotaSchema(checkCtx)
-			}
-			checkCancel()
-			if err != nil {
-				return err
-			}
-			settlementFailures = pgStore
-		}
-		if cfg.NowPay != nil {
-			nowpayClient, err = nowpay.NewClient(cfg.Alipay, cfg.NowPay.ProductID)
-			if err != nil {
-				return err
-			}
-		}
-		stores, err = server.ProductionStores(ctx, cfg, pgStore, objects, nowpayClient, log)
-		if err != nil {
-			return err
-		}
-		if nowpayClient != nil {
-			meter, err = nowpay.NewMeter(nowpayClient, pgStore, cfg.LLM.MicroYuanPerPoint, log)
-			if err != nil {
-				return err
-			}
-			pgStore.SetNowPay(meter)
-			nowpayMaintenance = pgStore
-			chargePending = pgStore
-		}
-		log.Info("using PostgreSQL stores")
+	objects, err := openObjects(cfg, log)
+	if err != nil {
+		return err
 	}
+	pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
+		Objects: objects, Log: log,
+	})
+	if err != nil {
+		return err
+	}
+	defer pgStore.Close()
+	if cfg.ApplySchema {
+		if err := pgStore.ApplySchema(ctx); err != nil {
+			return err
+		}
+	}
+	// Z12：启动时先在 PostgreSQL 咨询锁下按顺序执行未应用的 SQL 迁移，再把库里的
+	// 表、列类型、可空性、默认值、索引与约束同 schema.sql 核对一遍；迁移或核对
+	// 失败时拒绝启动，由部署流程换回上一份可执行文件（ADR-0096、ADR-0102）。
+	if !setup {
+		migrateCtx, migrateCancel := context.WithTimeout(ctx, 30*time.Second)
+		if _, err := pgStore.Migrate(migrateCtx); err != nil {
+			migrateCancel()
+			return err
+		}
+		migrateCancel()
+		checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
+		err = pgStore.CheckSchema(checkCtx)
+		if err == nil {
+			err = pgStore.CheckQuotaSchema(checkCtx)
+		}
+		checkCancel()
+		if err != nil {
+			return err
+		}
+		settlementFailures = pgStore
+	}
+	if cfg.NowPay != nil {
+		nowpayClient, err = nowpay.NewClient(cfg.Alipay, cfg.NowPay.ProductID)
+		if err != nil {
+			return err
+		}
+	}
+	stores, err := server.ProductionStores(ctx, cfg, pgStore, objects, nowpayClient, log)
+	if err != nil {
+		return err
+	}
+	if nowpayClient != nil {
+		meter, err = nowpay.NewMeter(nowpayClient, pgStore, cfg.LLM.MicroYuanPerPoint, log)
+		if err != nil {
+			return err
+		}
+		pgStore.SetNowPay(meter)
+		nowpayMaintenance = pgStore
+		chargePending = pgStore
+	}
+	log.Info("using PostgreSQL stores")
 	if cfg.AdminToken == "" {
 		log.Info("ZHIXIN_ADMIN_TOKEN is empty: the admin page and /admin/v1 answer 404")
 	}

@@ -50,7 +50,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestSubmitStoresFeedback(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t)
 	c := newTestServer(t, store, nil)
 
 	code, body := submit(t, c, map[string]any{
@@ -80,7 +80,7 @@ func TestSubmitStoresFeedback(t *testing.T) {
 		t.Fatalf("回执时间不对：%v", receipt.CreatedAt)
 	}
 
-	items := store.snapshot()
+	items := store.snapshot(t)
 	if len(items) != 1 {
 		t.Fatalf("应保存 1 条反馈，得到 %d", len(items))
 	}
@@ -118,7 +118,7 @@ func TestSubmitRejectsInvalidFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := newTestServer(t, NewMemoryStore(), nil)
+			c := newTestServer(t, OpenTestStore(t), nil)
 			code, body := submit(t, c, tc.body)
 			if code != http.StatusBadRequest {
 				t.Fatalf("应返回 400，得到 %d：%s", code, body)
@@ -141,12 +141,12 @@ func TestSubmitAcceptsBoundaries(t *testing.T) {
 		{"content": "x", "app_version": strings.Repeat("v", MaxAppVersionRunes), "platform": strings.Repeat("p", MaxPlatformRunes)},
 	}
 	for i, body := range cases {
-		store := NewMemoryStore()
+		store := OpenTestStore(t)
 		c := newTestServer(t, store, nil)
 		if code, resp := submit(t, c, body); code != http.StatusCreated {
 			t.Fatalf("第 %d 组边界值应被接受，得到 %d：%s", i+1, code, resp)
 		}
-		if len(store.snapshot()) != 1 {
+		if len(store.snapshot(t)) != 1 {
 			t.Fatalf("第 %d 组边界值没有保存", i+1)
 		}
 	}
@@ -154,7 +154,7 @@ func TestSubmitAcceptsBoundaries(t *testing.T) {
 
 func TestSubmitStopsAfterRateLimit(t *testing.T) {
 	limits := ratelimit.New(rate.Limit(0.001), 1, time.Minute)
-	c := newTestServer(t, NewMemoryStore(), limits)
+	c := newTestServer(t, OpenTestStore(t), limits)
 
 	if code, body := submit(t, c, map[string]any{"content": "第一条"}); code != http.StatusCreated {
 		t.Fatalf("第一条应被接受，得到 %d：%s", code, body)
@@ -166,7 +166,7 @@ func TestSubmitStopsAfterRateLimit(t *testing.T) {
 
 // 全局桶与按地址的桶同时生效：地址桶放行时，全局桶用完照样限流。
 func TestSubmitStopsAfterGlobalRateLimit(t *testing.T) {
-	c, handler := newTestServerWithHandler(t, NewMemoryStore())
+	c, handler := newTestServerWithHandler(t, OpenTestStore(t))
 	handler.SetGlobalLimiter(ratelimit.New(rate.Limit(0.001), 1, time.Minute))
 
 	if code, body := submit(t, c, map[string]any{"content": "第一条"}); code != http.StatusCreated {

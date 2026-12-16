@@ -15,7 +15,7 @@ func newTestService(store Store, secret string) *Service {
 }
 
 func TestHashInstallIsStableAndSecretBound(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	first := newTestService(store, "a")
 	second := newTestService(store, "b")
 
@@ -38,7 +38,7 @@ func TestHashInstallIsStableAndSecretBound(t *testing.T) {
 }
 
 func TestHashInstallRejectsUnsafeCharacters(t *testing.T) {
-	svc := newTestService(NewMemoryStore(), "a")
+	svc := newTestService(OpenTestStore(t, "u1", "user-1"), "a")
 	for _, id := range []string{
 		"short",
 		strings.Repeat("a", maxInstallRunes+1),
@@ -53,19 +53,19 @@ func TestHashInstallRejectsUnsafeCharacters(t *testing.T) {
 }
 
 func TestRecordInstallUsesServerDay(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")
 	ping := Ping{InstallID: "0f8fad5b-d9cb-469f-a165-70867728950e"}
 	if err := svc.RecordInstall(context.Background(), ping); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	// 日期由服务端的 now 与配置时区决定，客户端不带日期。
-	if got := store.installCount(); got != 1 {
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
 		t.Fatalf("应只保存一行，得到 %d", got)
 	}
 	var key [2]string
-	for k := range store.installs {
-		key = k
+	if err := store.SQL.QueryRow(t.Context(), "SELECT install_hash,day::text FROM install_active").Scan(&key[0], &key[1]); err != nil {
+		t.Fatal(err)
 	}
 	if key[1] != "2026-11-18" {
 		t.Fatalf("应记在服务端自然日 2026-11-18，得到 %q", key[1])
@@ -76,7 +76,7 @@ func TestRecordInstallUsesServerDay(t *testing.T) {
 }
 
 func TestPruneRemovesOnlyRowsOutsideKeepWindow(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")
 	ctx := context.Background()
 	if err := store.MarkInstallActive(ctx, "old", "2026-05-01"); err != nil {
@@ -92,20 +92,20 @@ func TestPruneRemovesOnlyRowsOutsideKeepWindow(t *testing.T) {
 	if err := svc.Prune(ctx); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
-	if got := store.installCount(); got != 2 {
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 2 {
 		t.Fatalf("保留期外的一行应被删除，留下 2 行，得到 %d", got)
 	}
-	if _, ok := store.installs[[2]string{"old", "2026-05-01"}]; ok {
+	if store.hasDay(t, "installs", "old", "2026-05-01") {
 		t.Fatal("2026-05-01 应被删除")
 	}
 	// 2026-11-18 往前 180 天是 2026-05-22，等于起点的那一天保留。
-	if _, ok := store.installs[[2]string{"edge", "2026-05-22"}]; !ok {
+	if !store.hasDay(t, "installs", "edge", "2026-05-22") {
 		t.Fatal("保留期起点当天不应被删除")
 	}
 }
 
 func TestPruneRemovesUserActiveAfterKeepWindow(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")
 	ctx := context.Background()
 	// 2026-11-18 往前 400 天是 2025-10-14。
@@ -122,19 +122,19 @@ func TestPruneRemovesUserActiveAfterKeepWindow(t *testing.T) {
 	if err := svc.Prune(ctx); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
-	if got := store.userDayCount(); got != 2 {
+	if got := store.count(t, "SELECT count(*) FROM user_active"); got != 2 {
 		t.Fatalf("保留期外的一行应被删除，留下 2 行，得到 %d", got)
 	}
-	if _, ok := store.users[[2]string{"u1", "2025-10-13"}]; ok {
+	if store.hasDay(t, "users", "u1", "2025-10-13") {
 		t.Fatal("2025-10-13 应被删除")
 	}
-	if _, ok := store.users[[2]string{"u1", "2025-10-14"}]; !ok {
+	if !store.hasDay(t, "users", "u1", "2025-10-14") {
 		t.Fatal("保留期起点当天不应被删除")
 	}
 }
 
 func TestRecordUserActiveWritesOncePerDay(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")
 	ctx := context.Background()
 
@@ -143,7 +143,7 @@ func TestRecordUserActiveWritesOncePerDay(t *testing.T) {
 			t.Fatalf("record: %v", err)
 		}
 	}
-	if got := store.userDayCount(); got != 1 {
+	if got := store.count(t, "SELECT count(*) FROM user_active"); got != 1 {
 		t.Fatalf("同一天应只写一行，得到 %d", got)
 	}
 
@@ -151,13 +151,13 @@ func TestRecordUserActiveWritesOncePerDay(t *testing.T) {
 	if err := svc.RecordUserActive(ctx, "u1"); err != nil {
 		t.Fatalf("record next day: %v", err)
 	}
-	if got := store.userDayCount(); got != 2 {
+	if got := store.count(t, "SELECT count(*) FROM user_active"); got != 2 {
 		t.Fatalf("第二天应再写一行，得到 %d", got)
 	}
 }
 
 func TestRecordUserActiveRetriesAfterStoreFailure(t *testing.T) {
-	store := &sometimesFailingStore{MemoryStore: NewMemoryStore()}
+	store := &sometimesFailingStore{TestStore: OpenTestStore(t, "u1", "user-1")}
 	svc := NewService(store, []byte("a"), time.UTC)
 	ctx := context.Background()
 	if err := svc.RecordUserActive(ctx, "u1"); err == nil {
@@ -171,7 +171,7 @@ func TestRecordUserActiveRetriesAfterStoreFailure(t *testing.T) {
 
 // sometimesFailingStore 第一次写用户活跃时失败，之后成功。
 type sometimesFailingStore struct {
-	*MemoryStore
+	*TestStore
 	failed bool
 }
 
@@ -180,5 +180,5 @@ func (s *sometimesFailingStore) MarkUserActive(ctx context.Context, userID, day 
 		s.failed = true
 		return errors.New("db down")
 	}
-	return s.MemoryStore.MarkUserActive(ctx, userID, day)
+	return s.TestStore.MarkUserActive(ctx, userID, day)
 }

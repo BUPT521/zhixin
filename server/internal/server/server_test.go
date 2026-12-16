@@ -20,10 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
+
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
-	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/store/pg"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
@@ -117,7 +118,10 @@ func newHarnessBuild(t *testing.T, env map[string]string, wrap func(*Stores), wi
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	stores := MemoryStores(cfg, log)
+	if cfg.AdminToken != "" && len(cfg.SecretKey) == 0 {
+		cfg.SecretKey = bytes.Repeat([]byte{7}, 32)
+	}
+	stores := testStores(t, cfg, log)
 	if wrap != nil {
 		wrap(&stores)
 	}
@@ -777,7 +781,7 @@ func TestRefreshRateLimitFollowsAccountAcrossDevices(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mail := &harnessMailer{}
-	handler := buildAndQuietWithMailer(t, cfg, MemoryStores(cfg, log), log, mail)
+	handler := buildAndQuietWithMailer(t, cfg, testStores(t, cfg, log), log, mail)
 	post := func(path, address string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(mustJSON(t, body)))
@@ -829,7 +833,7 @@ func TestAccessLogRecordsRouteAndRequestID(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
+	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -862,7 +866,7 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
+	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
 	req := httptest.NewRequest(http.MethodDelete, "/v1/backups/abc", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -895,7 +899,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
+	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
 
 	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
 	req := httptest.NewRequest(http.MethodGet, "/v2/sync/pull?since="+marker+"&limit=7", nil)
@@ -933,7 +937,7 @@ func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, MemoryStores(cfg, log), log)
+	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
 	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -1018,16 +1022,13 @@ func TestInternalErrorsAreProblems(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	stores := MemoryStores(cfg, log)
+	stores := testStores(t, cfg, log)
 	stores.Sync = failingSyncStore{}
 	handler := mustBuild(t, cfg, stores, log)
 
 	// 注册需要邮箱验证码，这里直接写入一个已验证的账号再登录，把注意力留在 500 的
 	// 响应形状上。
-	store, ok := stores.Auth.(*auth.MemoryStore)
-	if !ok {
-		t.Fatalf("memory store expected, got %T", stores.Auth)
-	}
+	store := stores.Auth
 	hash, err := auth.HashPassword("password1")
 	if err != nil {
 		t.Fatalf("hash: %v", err)
@@ -1252,14 +1253,17 @@ func TestTelemetryIsPublicAndIdempotent(t *testing.T) {
 // 调整后的数字，另一个账号仍用配置的默认值，删号时覆盖行一并清掉。
 func TestQuotaOverrideIsPerAccount(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_LLM_DAILY_FREE_POINTS": "3"})
-	quota := h.stores.Quota.(*llmproxy.MemoryQuota)
+	quota := h.stores.Quota
 
 	first := h.signUp("quota-a@b.cn")
 	var me struct {
 		UserID string `json:"user_id"`
 	}
 	h.json("GET", "/v1/me", first, nil, &me)
-	quota.SetDailyLimit(me.UserID, 5)
+	limitPoints := int64(5)
+	if err := quota.SetQuotaOverride(t.Context(), me.UserID, &limitPoints, ""); err != nil {
+		t.Fatal(err)
+	}
 
 	var status struct {
 		FreePoints int64 `json:"free_points"`
@@ -1293,7 +1297,7 @@ func TestBuildRespectsReconcileDisabled(t *testing.T) {
 		t.Fatalf("config: %v", err)
 	}
 	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
-	stores := MemoryStores(cfg, log)
+	stores := testStores(t, cfg, log)
 	mem := stores.Objects.(*objectstore.Memory)
 	staleKey := objectstore.BackupKey("u1", strings.Repeat("a", 32))
 	if err := mem.PutAt(context.Background(), staleKey, strings.NewReader("old"),
@@ -1314,4 +1318,14 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatalf("marshal: %v", err)
 	}
 	return b
+}
+
+func testStores(t *testing.T, cfg config.Config, log *slog.Logger) Stores {
+	t.Helper()
+	f := pgtest.New(t)
+	stores, err := ProductionStores(t.Context(), cfg, f.DB, f.Objects, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stores
 }

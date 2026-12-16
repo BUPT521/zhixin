@@ -35,12 +35,12 @@ func (s *Store) CheckNowPaySchema(ctx context.Context) error {
 		to_regclass('nowpay_charge') IS NOT NULL AND to_regclass('nowpay_purchase') IS NOT NULL,
 		to_regclass('nowpay_balance') IS NOT NULL,
 		(SELECT count(*) FROM information_schema.columns
-		  WHERE table_name = 'nowpay_purchase'
+		  WHERE table_schema = current_schema() AND table_name = 'nowpay_purchase'
 		    AND column_name IN ('client_request_no', 'state', 'updated_at')) = 3,
 		to_regclass('nowpay_purchase_client_request_idx') IS NOT NULL,
 		to_regclass('llm_charge_pending') IS NOT NULL,
 		(SELECT count(*) FROM information_schema.columns
-		  WHERE table_name = 'nowpay_charge'
+		  WHERE table_schema = current_schema() AND table_name = 'nowpay_charge'
 		    AND column_name IN ('claimed_at', 'attempts', 'last_attempt_at')) = 3,
 		(SELECT count(*) FROM pg_constraint
 		  WHERE conrelid = to_regclass('nowpay_charge') AND contype = 'c'

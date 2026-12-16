@@ -77,7 +77,7 @@ func TestRecoveryWithRepresentativeRequests(t *testing.T) {
 					cfg := baseConfig()
 					cfg.FirstOutputTimeout = time.Second
 					cfg.DailyMicroYuan = 400_000
-					env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+					env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 						putProvider(t, c, box, "primary", primary.URL, "test-primary")
 						putProvider(t, c, box, "backup", backup.URL, "test-backup")
 						putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{

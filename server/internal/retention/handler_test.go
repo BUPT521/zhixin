@@ -51,7 +51,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestReportStoresOneRowPerInstallPerDay(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	c := newTestServer(t, store, nil)
 
 	body := map[string]any{
@@ -62,13 +62,13 @@ func TestReportStoresOneRowPerInstallPerDay(t *testing.T) {
 			t.Fatalf("第 %d 次上报应返回 204，得到 %d：%s", i+1, code, resp)
 		}
 	}
-	if got := store.installCount(); got != 1 {
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
 		t.Fatalf("同一标识同一天应只留一行，得到 %d", got)
 	}
 }
 
 func TestReportKeepsDistinctInstallsApart(t *testing.T) {
-	store := NewMemoryStore()
+	store := OpenTestStore(t, "u1", "user-1")
 	c := newTestServer(t, store, nil)
 	for _, id := range []string{
 		"0f8fad5b-d9cb-469f-a165-70867728950e",
@@ -78,7 +78,7 @@ func TestReportKeepsDistinctInstallsApart(t *testing.T) {
 			t.Fatalf("上报 %s 应返回 204，得到 %d：%s", id, code, resp)
 		}
 	}
-	if got := store.installCount(); got != 2 {
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 2 {
 		t.Fatalf("两个标识应各留一行，得到 %d", got)
 	}
 }
@@ -96,7 +96,7 @@ func TestReportRejectsInvalidInput(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := newTestServer(t, NewMemoryStore(), nil)
+			c := newTestServer(t, OpenTestStore(t, "u1", "user-1"), nil)
 			code, body := report(t, c, tc.body)
 			if code != http.StatusBadRequest {
 				t.Fatalf("应返回 400，得到 %d：%s", code, body)
@@ -114,7 +114,7 @@ func TestReportRejectsInvalidInput(t *testing.T) {
 
 func TestReportStopsAfterRateLimit(t *testing.T) {
 	limits := ratelimit.New(rate.Limit(0.001), 1, time.Minute)
-	c := newTestServer(t, NewMemoryStore(), limits)
+	c := newTestServer(t, OpenTestStore(t, "u1", "user-1"), limits)
 	if code, resp := report(t, c, map[string]any{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e"}); code != http.StatusNoContent {
 		t.Fatalf("第一条应被接受，得到 %d：%s", code, resp)
 	}
@@ -125,7 +125,7 @@ func TestReportStopsAfterRateLimit(t *testing.T) {
 
 // 全局桶与按地址的桶同时生效：地址桶放行时，全局桶用完照样限流。
 func TestReportStopsAfterGlobalRateLimit(t *testing.T) {
-	c, handler := newTestServerWithHandler(t, NewMemoryStore())
+	c, handler := newTestServerWithHandler(t, OpenTestStore(t, "u1", "user-1"))
 	handler.SetGlobalLimiter(ratelimit.New(rate.Limit(0.001), 1, time.Minute))
 	if code, resp := report(t, c, map[string]any{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e"}); code != http.StatusNoContent {
 		t.Fatalf("第一条应被接受，得到 %d：%s", code, resp)

@@ -600,7 +600,7 @@ type AdminKeyUsageCounts struct {
 	// Failures attempts 中失败、按 0 结算的次数
 	Failures int64 `json:"failures"`
 
-	// InputTokens 上游报告的输入量；内存存储下不累计，保持 0
+	// InputTokens 上游报告的输入量
 	InputTokens int64 `json:"input_tokens"`
 
 	// ReservedMicroYuan 尚未结算的在途预留成本微元

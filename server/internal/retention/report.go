@@ -64,8 +64,6 @@ type Reader interface {
 	InstallRetentionCohorts(ctx context.Context, since string) ([]Cohort, error)
 }
 
-var _ Reader = (*MemoryStore)(nil)
-
 // Reporter 把读取层的行整理成固定天数的报告，缺的日期补零。时区取自
 // ZHIXIN_TIMEZONE，与写入时决定自然日的时区一致，否则跨零点的上报会落到另一天。
 type Reporter struct {

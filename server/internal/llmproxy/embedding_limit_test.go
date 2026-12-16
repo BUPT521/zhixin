@@ -33,7 +33,7 @@ func TestEmbeddingsResponseTooLargeDoesNotFailOver(t *testing.T) {
 
 	cfg := baseConfig()
 	cfg.MaxResponseBytes = 500
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "primary", primary.URL, "sk-primary")
 		putProvider(t, c, box, "backup", backup.URL, "sk-backup")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Routes: []Route{
@@ -84,7 +84,7 @@ func TestEmbeddingsMergedResponseTooLargeDoesNotFailOver(t *testing.T) {
 	cfg := baseConfig()
 	// 批正文正好读得进来，合并后的正文加上 model 字段之后才超过这个数。
 	cfg.MaxResponseBytes = int64(len(chunkBody) + 10)
-	env := newTestServer(t, cfg, func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, cfg, func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "zhixin-embed", Kind: KindEmbedding, Routes: []Route{
 			{ProviderID: "up", UpstreamModel: "zhixin-embed"},

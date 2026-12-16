@@ -45,7 +45,7 @@ func TestVerifyPasswordRejectsDangerousParams(t *testing.T) {
 // 参数越界的哈希时，登录按凭据错误回 401，而不是 500，也不是真的去计算。
 func TestLoginRejectsDangerousStoredHash(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	u := User{ID: "u1", PasswordHash: dangerousHash(), CreatedAt: s.now()}
 	if err := s.store.CreateAccount(ctx, u, Identity{
 		ID: "u1-email", UserID: u.ID, Kind: KindEmail, Identifier: "a@b.cn", CreatedAt: s.now(),
@@ -91,7 +91,7 @@ func TestPasswordBudgetBlocksWhenFull(t *testing.T) {
 // 容量为 1 时串行执行不会死锁，也不会漏还名额。
 func TestServiceUsesPasswordBudget(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	s.SetPasswordBudget(19)
 	if _, err := s.signUp(ctx, "a@b.cn", "password1", ""); err != nil {
 		t.Fatal(err)

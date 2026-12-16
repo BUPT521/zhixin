@@ -7,15 +7,13 @@ import (
 	"io"
 	"sync"
 	"testing"
-
-	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
 // TestServicePutStoresBytes 守住服务层的写入与读取：大小已由处理器在 HTTP
 // 入口核对，这里只预留配额、写字节并读回。
 func TestServicePutStoresBytes(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewStore(objectstore.NewMemory()), 4).SetAccountBytes(1024)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), 4).SetAccountBytes(1024)
 
 	if err := svc.Put(ctx, "u1", "sha", 4, bytes.NewReader([]byte("1234"))); err != nil {
 		t.Fatalf("put: %v", err)
@@ -43,7 +41,7 @@ func TestServicePutStoresBytes(t *testing.T) {
 // StorageFullError；已用量停在 6，不会因为同时通过检查而写超。
 func TestServicePutQuotaIsAtomic(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewStore(objectstore.NewMemory()), 1<<20).SetAccountBytes(10)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), 1<<20).SetAccountBytes(10)
 	shaA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	shaB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
@@ -87,7 +85,7 @@ func TestServicePutQuotaIsAtomic(t *testing.T) {
 // 上传两次只占一份配额；账号之间互不影响，一个账号满了另一个还能写。
 func TestServicePutDuplicateSHADoesNotDoubleCount(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(NewStore(objectstore.NewMemory()), 1<<20).SetAccountBytes(10)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), 1<<20).SetAccountBytes(10)
 	data := bytes.Repeat([]byte("x"), 6)
 
 	for range 2 {
@@ -107,7 +105,7 @@ func TestServicePutDuplicateSHADoesNotDoubleCount(t *testing.T) {
 }
 
 type cancelSaveStore struct {
-	*ObjectStore
+	Store
 	cancel          context.CancelFunc
 	releaseCtxErr   error
 	releaseDeadline bool
@@ -123,15 +121,15 @@ func (s *cancelSaveStore) Release(ctx context.Context, userID, sha string, size 
 	s.released = true
 	s.releaseCtxErr = ctx.Err()
 	_, s.releaseDeadline = ctx.Deadline()
-	return s.ObjectStore.Release(ctx, userID, sha, size)
+	return s.Store.Release(ctx, userID, sha, size)
 }
 
 // TestServicePutReleasesQuotaWhenRequestCanceled 守住 Z14 第一项：请求上下文被取消
 // 导致 Save 失败时，Release 仍收到未取消且带超时的上下文并删掉预留索引，配额归零。
 func TestServicePutReleasesQuotaWhenRequestCanceled(t *testing.T) {
 	reqCtx, cancel := context.WithCancel(context.Background())
-	base := NewStore(objectstore.NewMemory())
-	store := &cancelSaveStore{ObjectStore: base, cancel: cancel}
+	base := OpenTestStore(t, "u1", "u2")
+	store := &cancelSaveStore{Store: base, cancel: cancel}
 	svc := NewService(store, 1<<20).SetAccountBytes(1024)
 
 	err := svc.Put(reqCtx, "u1", shaA, 6, bytes.NewReader(bytes.Repeat([]byte("a"), 6)))

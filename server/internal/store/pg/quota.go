@@ -213,7 +213,7 @@ func (s *Store) QuotaOverrides(ctx context.Context, userIDs []string) (map[strin
 }
 
 // SetQuotaOverride 整体替换一个账号的额度覆盖值；额度与备注都为空时删除
-// 覆盖行，与内存实现保持同一语义。账号不存在时外键会拒绝写入，调用方先用
+// 覆盖行。账号不存在时外键会拒绝写入，调用方先用
 // UserByID 核对。
 func (s *Store) SetQuotaOverride(ctx context.Context, userID string, daily *int64, note string) error {
 	if daily == nil && note == "" {

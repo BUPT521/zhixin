@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-// TestMemoryResetPasswordIsAtomic 核对内存实现的四步一起生效：摘要对不上时
+// TestPostgresResetPasswordIsAtomic 核对事务中的四步一起生效：摘要对不上时
 // 验证码不被用掉，密码、登录方式与会话都不动；对得上时验证码消失、密码换掉、
 // 那种登录方式标为已确认、会话清空。
-func TestMemoryResetPasswordIsAtomic(t *testing.T) {
+func TestPostgresResetPasswordIsAtomic(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	ident := createEmailAccount(t, st, User{ID: "u1", PasswordHash: "old-hash", CreatedAt: now}, "a@b.cn")
 	if err := st.CreateSession(ctx, Session{
 		ID: "s1", UserID: "u1", AccessHash: "ah", RefreshHash: "rh",
@@ -92,12 +92,12 @@ func TestMemoryResetPasswordIsAtomic(t *testing.T) {
 	}
 }
 
-// TestMemoryCodesKeyedByIdentity 核对验证码按 (用途, 登录方式, 联系方式) 保存：
+// TestPostgresCodesKeyedByIdentity 核对验证码按 (用途, 登录方式, 联系方式) 保存：
 // 不同用途互不覆盖，重新发送只覆盖同一用途的那一枚。
-func TestMemoryCodesKeyedByIdentity(t *testing.T) {
+func TestPostgresCodesKeyedByIdentity(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	verify := Code{
 		Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "a@b.cn",
 		CodeHash: "v1", ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now,
@@ -126,12 +126,12 @@ func TestMemoryCodesKeyedByIdentity(t *testing.T) {
 	}
 }
 
-// TestMemoryConsumeCodeIsConditional 核对条件消费验证码：摘要对不上、已过期或
+// TestPostgresConsumeCodeIsConditional 核对条件消费验证码：摘要对不上、已过期或
 // 没有这一枚时返回 false 且不删除；摘要匹配且未过期时才删除并返回 true。
-func TestMemoryConsumeCodeIsConditional(t *testing.T) {
+func TestPostgresConsumeCodeIsConditional(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
-	st := NewMemoryStore()
+	st := OpenTestStore(t)
 	if err := st.PutCode(ctx, Code{
 		Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn", CodeHash: "good",
 		ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now,

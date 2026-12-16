@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/config"
@@ -18,30 +17,6 @@ const SettingRegisterEmailDomains = "register_email_domains"
 type SettingStore interface {
 	GetSetting(ctx context.Context, key string) (string, bool, error)
 	SetSetting(ctx context.Context, key, value string) error
-}
-
-// MemorySettingStore 是用于测试与无数据库模式的内存配置存储。
-type MemorySettingStore struct {
-	mu     sync.RWMutex
-	values map[string]string
-}
-
-func NewMemorySettingStore() *MemorySettingStore {
-	return &MemorySettingStore{values: map[string]string{}}
-}
-
-func (m *MemorySettingStore) GetSetting(_ context.Context, key string) (string, bool, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	v, ok := m.values[key]
-	return v, ok, nil
-}
-
-func (m *MemorySettingStore) SetSetting(_ context.Context, key, value string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.values[key] = value
-	return nil
 }
 
 // EmailDomainApplier 由 auth.Service 满足，在配置更新时热生效。

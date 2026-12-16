@@ -10,7 +10,7 @@ info:
     所有错误都是 application/problem+json，客户端按 `code` 分支，不解析 `detail`。
 servers:
   - url: http://localhost:8080
-    description: 本地开发（内存存储）
+    description: 本地开发（PostgreSQL）
 
 security:
   - bearer: []
@@ -1988,7 +1988,7 @@ components:
       properties:
         cost_micro_yuan: { type: integer, format: int64, description: 已结算成本微元 }
         reserved_micro_yuan: { type: integer, format: int64, description: 尚未结算的在途预留成本微元 }
-        input_tokens: { type: integer, format: int64, description: 上游报告的输入量；内存存储下不累计，保持 0 }
+        input_tokens: { type: integer, format: int64, description: 上游报告的输入量 }
         cached_tokens: { type: integer, format: int64, description: input_tokens 中命中上游缓存的部分 }
         attempts: { type: integer, format: int64, description: 尝试次数，含失败；失败按 0 结算，只有它有记录才看得出调用发生过 }
         failures: { type: integer, format: int64, description: attempts 中失败、按 0 结算的次数 }

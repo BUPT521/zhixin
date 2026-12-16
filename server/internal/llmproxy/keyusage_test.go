@@ -30,12 +30,12 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	env := newTestServer(t, baseConfig(), func(c *MemoryCatalog, box *secretbox.Box) {
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *secretbox.Box) {
 		putProvider(t, c, box, "up", upstream.URL, "sk-server")
 		putModel(t, c, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
 	})
 	tokens := authtest.SignUp(t, env.authSvc, "fail@b.cn")
-	env.quota.SetDailyLimit(tokens.UserID, 1<<30)
+	env.quota.setDailyLimit(t, tokens.UserID, 1_000_000)
 	principal, err := env.authSvc.Authenticate(context.Background(), tokens.AccessToken)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 			t.Fatalf("上游拒绝时应把 400 交给调用方，得到 %d", code)
 		}
 	}
-	rows, err := env.quota.KeyUsage(context.Background(), "0000-01-01", "9999-12-31", "")
+	rows, err := env.quota.KeyUsage(context.Background(), "0001-01-01", "9999-12-31", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, body, nil); code != http.StatusOK {
 		t.Fatalf("恢复之后应转发成功，得到 %d", code)
 	}
-	rows, err = env.quota.KeyUsage(context.Background(), "0000-01-01", "9999-12-31", "")
+	rows, err = env.quota.KeyUsage(context.Background(), "0001-01-01", "9999-12-31", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,8 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 
 func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	env := newTestServer(t, baseConfig(), nil)
-	usage := NewMemoryUsage()
+	env.quota.seedAccount(t, "account")
+	usage := env.quota
 	env.proxy.SetUsageStore(usage)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -116,8 +117,8 @@ func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	}
 }
 
-func TestMemoryKeyUsageAccumulatesCacheAndClearsWithAccount(t *testing.T) {
-	quota := NewMemoryQuota()
+func TestPostgresKeyUsageAccumulatesCacheAndClearsWithAccount(t *testing.T) {
+	quota := OpenTestStore(t, "account")
 	const day = "2026-11-27"
 	ctx := t.Context()
 	for range 2 {

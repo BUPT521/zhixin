@@ -34,7 +34,7 @@ func (b *syncBuffer) String() string {
 // newRefreshService 返回带安全日志缓冲的服务，用例从缓冲里核对安全事件。
 func newRefreshService(t *testing.T) (*Service, *clock, *syncBuffer) {
 	t.Helper()
-	s, c := newTestService()
+	s, c := newTestService(t)
 	buf := &syncBuffer{}
 	s.SetSecurityLog(slog.New(slog.NewTextHandler(buf, nil)))
 	return s, c, buf
@@ -49,7 +49,7 @@ func TestRefreshKeepsSessionAndRotates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := s.store.(*MemoryStore)
+	st := s.store
 	before, err := st.SessionByAccessHash(ctx, hashToken(first.AccessToken))
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestRefreshReplayWithoutRequestIDRevokes(t *testing.T) {
 	if _, err := s.Authenticate(ctx, second.AccessToken); !errors.Is(err, ErrInvalidToken) {
 		t.Fatal("重放之后该账号的会话应全部撤销")
 	}
-	if got := sessionCount(s); got != 0 {
+	if got := sessionCount(t, s); got != 0 {
 		t.Fatalf("重放之后应没有会话，得到 %d", got)
 	}
 	if got := buf.String(); !strings.Contains(got, "refresh token reuse") || !strings.Contains(got, "user_id") {
@@ -195,7 +195,7 @@ func TestRefreshReplayDifferentRequestIDRevokes(t *testing.T) {
 	if _, err := s.refresh(ctx, first.RefreshToken, "req-2", nil); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("request_id 不同的重放应返回无效令牌，得到 %v", err)
 	}
-	if got := sessionCount(s); got != 0 {
+	if got := sessionCount(t, s); got != 0 {
 		t.Fatalf("按盗用处理之后应没有会话，得到 %d", got)
 	}
 }
@@ -225,7 +225,7 @@ func TestRefreshRetryDoesNotExtendGrace(t *testing.T) {
 // 断言一成一败，不断言会话仍然存在。
 func TestConcurrentRefreshOneWins(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	reg, err := s.signUp(ctx, "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -262,12 +262,12 @@ func TestConcurrentRefreshOneWins(t *testing.T) {
 // 会话只有一个成功，其余返回 ErrInvalidToken。
 func TestRotateSessionAndRecordCASAllowsOneWinner(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newTestService()
+	s, _ := newTestService(t)
 	reg, err := s.signUp(ctx, "a@b.cn", "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := s.store.(*MemoryStore)
+	st := s.store
 	sess, err := st.SessionByAccessHash(ctx, hashToken(reg.AccessToken))
 	if err != nil {
 		t.Fatal(err)

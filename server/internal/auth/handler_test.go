@@ -80,7 +80,7 @@ func resetHandlerMailer() *fakeMailer {
 
 func newTestServerWithMail(t *testing.T) (*testutil.Client, *fakeMailer, *Service) {
 	t.Helper()
-	svc := NewService(NewMemoryStore(), time.Hour, 24*time.Hour)
+	svc := NewService(OpenTestStore(t), time.Hour, 24*time.Hour)
 	mail := resetHandlerMailer()
 	svc.ConfigureCodes(NewSenders(mail), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -186,7 +186,7 @@ func TestHandlerAuthFlow(t *testing.T) {
 // 限流照常关闭；令牌不补充，用例不依赖真实时钟。
 func newTestServerWithLoginLimit(t *testing.T, burst int) *testutil.Client {
 	t.Helper()
-	svc := NewService(NewMemoryStore(), time.Hour, 24*time.Hour)
+	svc := NewService(OpenTestStore(t), time.Hour, 24*time.Hour)
 	svc.ConfigureCodes(NewSenders(resetHandlerMailer()), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)

@@ -41,11 +41,12 @@ func (a syncAPI) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 	a.sync.RenameDevice(w, r)
 }
 
-func newTestSyncServer(t *testing.T) (*testutil.Client, *auth.Service, *MemoryStore) {
+func newTestSyncServer(t *testing.T) (*testutil.Client, *auth.Service, Store) {
 	t.Helper()
-	authStore := auth.NewMemoryStore()
+	syncStore := OpenTestStore(t)
+	authStore := syncStore.Auth
 	authSvc := auth.NewService(authStore, time.Hour, 24*time.Hour)
-	syncStore := NewMemoryStore()
+
 	svc := NewService(syncStore, 2, 37)
 	h := NewHandler(svc, slog.Default(), MaxRequestBytes)
 
