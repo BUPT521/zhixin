@@ -11,6 +11,7 @@ import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/undo_service.dart';
+import 'package:zhixin/application/learning_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/application/memory_scope_service.dart';
@@ -175,6 +176,139 @@ class _Harness {
 }
 
 void main() {
+  test('同名提案按编号读取原消息，重复接受只建一题，撤销恢复卡片、草稿与标签', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final material = await h.materials.create(title: '习题', totalPages: 2);
+    final hash = 'a' * 64;
+    final prior = await h.questions.create(stem: '已有题');
+    await h.questions.setTags(prior, ['共用']);
+    h.ai.reply = BuddyReply(
+      text: '两页各有一道题',
+      questionProposals: [
+        QuestionProposalDraft(stem: '求解', materialId: material, pageNo: 1),
+        QuestionProposalDraft(
+          stem: '求解',
+          materialId: material,
+          pageNo: 2,
+          suggestedTags: const ['共用', '新标签'],
+          imageHashes: [hash],
+        ),
+      ],
+      nextSteps: [
+        NextStepDraft(
+          title: '重做',
+          questionId: prior,
+          materialId: material,
+          pageNo: 2,
+        ),
+      ],
+    );
+    final result = await h.service.reply(text: '整理题目');
+    final message = result.assistantMessage;
+    final id = message.conversationId;
+    final pending = DiscussionService.pendingSuggestions(
+      await h.service.history(id),
+    ).single.draft;
+    expect(
+      (pending.questionId, pending.materialId, pending.pageNo),
+      (prior, material, 2),
+    );
+    Future<String> accept(String? key, {String? conversation}) =>
+        h.service.acceptQuestionProposal(
+          conversationId: conversation ?? id,
+          messageId: message.id,
+          proposal: const QuestionProposalDraft(stem: '求解', pageNo: 99),
+          proposalId: key,
+        );
+    await expectLater(accept(null), throwsA(isA<UserFailure>()));
+    await expectLater(
+      accept('q2', conversation: await h.service.createConversation()),
+      throwsA(isA<UserFailure>()),
+    );
+    final results = await Future.wait([
+      for (var i = 0; i < 2; i++)
+        accept('q2').then<Object>((v) => v, onError: (Object e) => e),
+    ]);
+    expect(results.whereType<UserFailure>(), hasLength(1));
+    final qid = results.whereType<String>().single;
+    final question = (await h.questions.byId(qid))!;
+    expect((question.materialId, question.pageNo), (material, 2));
+    expect(question.imageHashes, [hash]);
+    final stored = (await h.conversations.messageById(message.id))!.payload!;
+    expect(stored.questionProposals.first.acceptedQuestionId, isNull);
+    expect(stored.questionProposals.last.acceptedQuestionId, qid);
+    expect(stored.questionProposals.last.imageHashes, [hash]);
+    expect(await h.attempts.openFor(qid), isNotNull);
+    expect(await h.receipts.active(), hasLength(1));
+    await h.undo.undoReceipt(stored.operations.single.receiptId);
+    expect(await h.questions.byId(qid), isNull);
+    expect(await h.attempts.openFor(qid), isNull);
+    expect((await KnowledgeTagRepository(h.db).list()).single.name, '共用');
+    final restored = (await h.conversations.messageById(message.id))!.payload!;
+    expect(restored.operations, isEmpty);
+    expect(restored.questionProposals.last.acceptedQuestionId, isNull);
+  });
+
+  for (final scenario in ['正常恢复', '后续作答', '标签复用', '后续编辑']) {
+    test('提交作答与调度、标签整组撤销：$scenario', () async {
+      final h = _Harness();
+      await h.open();
+      addTearDown(h.db.close);
+      final learning = LearningService(
+        questions: h.questions,
+        attempts: h.attempts,
+        conversations: h.conversations,
+        tags: KnowledgeTagRepository(h.db),
+        memories: h.memories,
+        receipts: h.receipts,
+        tasks: h.tasks,
+        ai: h.ai,
+        context: h.service.context,
+        runtime: h.service.runtime,
+        transactions: h.rig.transactions,
+      );
+      final qid = await h.questions.create(stem: '例题');
+      await h.questions.setTags(qid, ['原标签']);
+      final draft = await h.attempts.ensureOpen(qid, draftText: '草稿');
+      final result = await learning.submit(
+        attemptId: draft.id,
+        answerText: '答案',
+        isCorrect: false,
+        tagNames: ['新标签'],
+      );
+      final rid = result.receiptId!;
+      expect((await h.attempts.byId(draft.id))!.submitted, isTrue);
+      switch (scenario) {
+        case '后续作答':
+          await h.attempts.ensureOpen(qid);
+        case '标签复用':
+          await h.questions.setTags(await h.questions.create(stem: '另一题'), [
+            '新标签',
+          ]);
+        case '后续编辑':
+          await h.attempts.raiseHintLevel(draft.id, 3);
+      }
+      if (scenario == '正常恢复') {
+        await h.undo.undoReceipt(rid);
+        final restored = (await h.attempts.openFor(qid))!;
+        expect(restored.id, draft.id);
+        expect(restored.draftText, '草稿');
+        expect(restored.answerText, isEmpty);
+        expect((await h.questions.byId(qid))!.nextReviewAt, isNull);
+        expect((await h.questions.tagsFor(qid)).single.name, '原标签');
+        expect((await h.receipts.byId(rid))!.reverted, isTrue);
+      } else {
+        await expectLater(h.undo.undoReceipt(rid), throwsA(isA<UserFailure>()));
+        expect((await h.receipts.byId(rid))!.reverted, isFalse);
+        expect((await h.attempts.byId(draft.id))!.submitted, isTrue);
+        expect((await h.questions.tagsFor(qid)).single.name, '新标签');
+        expect((await h.questions.byId(qid))!.nextReviewAt, isNotNull);
+      }
+    });
+  }
+
   test('恢复期间结束的模型请求不会写入新库', () async {
     final h = _Harness(reply: const BuddyReply(text: '延迟回答'));
     await h.open();

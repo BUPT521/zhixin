@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../data/db/question_undo.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../domain/rules/time_policy.dart';
@@ -74,6 +75,17 @@ class UndoService {
     WriteTransaction txn,
     Map<String, Object?> payload,
   ) async {
+    if (payload['version'] == 2) {
+      try {
+        final conflicts = await QuestionUndo(txn).restore(payload['changes']);
+        if (conflicts.isNotEmpty) {
+          throw UserFailure('以下记录已修改或被引用，无法撤销：${conflicts.join('、')}');
+        }
+      } on FormatException {
+        throw const UserFailure('撤销记录格式无法识别');
+      }
+      return;
+    }
     final table = payload['table'] as String?;
     final rowId = payload['row_id'] as String?;
     if (table == null || rowId == null || table.isEmpty || rowId.isEmpty) {

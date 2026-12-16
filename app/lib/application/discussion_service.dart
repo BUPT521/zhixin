@@ -5,6 +5,7 @@ import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
 import '../data/asset_store.dart';
+import '../data/db/question_undo.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
@@ -24,6 +25,7 @@ import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/notices.dart';
+import '../domain/rules/uuid_v7.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'buddy_actions.dart';
@@ -595,6 +597,9 @@ class DiscussionService {
                 title: step.title,
                 note: step.note,
                 estimatedMinutes: step.estimatedMinutes,
+                questionId: step.questionId,
+                materialId: step.materialId,
+                pageNo: step.pageNo,
               ),
           ],
           citations: citations,
@@ -605,6 +610,9 @@ class DiscussionService {
                 stem: q.stem,
                 referenceSolution: q.referenceSolution,
                 suggestedTags: q.suggestedTags,
+                materialId: q.materialId,
+                pageNo: q.pageNo,
+                imageHashes: q.imageHashes,
               ),
           ],
           usedPages: run.usedPages,
@@ -766,47 +774,84 @@ class DiscussionService {
   }) async {
     final qRepo = questions;
     if (qRepo == null) throw const UserFailure('题库服务未启用');
-    final record = await conversations.byId(conversationId);
-    if (record == null) throw const UserFailure('未找到这条讨论');
-    final goalId = record.goalId;
-
+    final epoch = runtime.dataEpoch;
     return transactions.run((txn) async {
-      final questionId = await qRepo.create(
-        goalId: goalId,
-        conversationId: conversationId,
-        originMessageId: messageId,
-        materialId: proposal.materialId ?? record.materialId,
-        pageNo: proposal.pageNo,
-        stem: proposal.stem,
-        imageHashes: proposal.imageHashes,
-        referenceSolution: proposal.referenceSolution,
+      ensureAnswerEpoch(runtime, epoch);
+      final record = await conversations.byId(conversationId, transaction: txn);
+      if (record == null) throw const UserFailure('未找到这条讨论');
+      final message = await conversations.messageById(
+        messageId,
         transaction: txn,
       );
-      if (proposal.suggestedTags.isNotEmpty) {
+      if (message == null ||
+          message.conversationId != conversationId ||
+          message.role != MessageRole.assistant) {
+        throw const UserFailure('未找到这条题目提案');
+      }
+      final items =
+          message.payload?.questionProposals ?? const <ChatQuestionProposal>[];
+      final matches = items.where(
+        (item) => proposalId == null
+            ? item.stem == proposal.stem.trim()
+            : proposalId.isNotEmpty && item.id == proposalId,
+      );
+      final saved = matches.singleOrNull;
+      if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
+      if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+      final questionId = newUuidV7();
+      final undo = QuestionUndo(txn);
+      await undo.capture(
+        questionId: questionId,
+        messageId: messageId,
+        goalId: record.goalId,
+        tagNames: saved.suggestedTags,
+      );
+      await qRepo.create(
+        id: questionId,
+        goalId: record.goalId,
+        conversationId: conversationId,
+        originMessageId: messageId,
+        materialId: saved.materialId ?? record.materialId,
+        pageNo: saved.pageNo,
+        stem: saved.stem,
+        imageHashes: saved.imageHashes,
+        referenceSolution: saved.referenceSolution,
+        transaction: txn,
+      );
+      if (saved.suggestedTags.isNotEmpty) {
         await qRepo.setTags(
           questionId,
-          proposal.suggestedTags,
-          goalId: goalId,
+          saved.suggestedTags,
+          goalId: record.goalId,
           transaction: txn,
         );
       }
       if (attempts != null) {
-        await attempts!.ensureOpen(
+        final attempt = await attempts!.ensureOpen(
           questionId,
           sourceMessageId: messageId,
           transaction: txn,
         );
+        undo.createdAttempt(attempt.id);
       }
+      final receiptId = newUuidV7();
+      final summary = '收入题目：${saved.stem}';
       await conversations.updatePayload(
         messageId,
         (payload) => payload.copyWith(
+          operations: [
+            ...payload.operations,
+            ChatOperationReceipt(receiptId: receiptId, text: summary),
+          ],
           questionProposals: [
-            for (final item in payload.questionProposals)
-              if ((proposalId != null && item.id == proposalId) ||
-                  (proposalId == null && item.stem == proposal.stem))
+            for (final item in items)
+              if (identical(item, saved))
                 ChatQuestionProposal(
                   id: item.id,
                   stem: item.stem,
+                  materialId: item.materialId,
+                  pageNo: item.pageNo,
+                  imageHashes: item.imageHashes,
                   referenceSolution: item.referenceSolution,
                   suggestedTags: item.suggestedTags,
                   acceptedQuestionId: questionId,
@@ -818,13 +863,10 @@ class DiscussionService {
         transaction: txn,
       );
       await receipts.create(
+        receiptId: receiptId,
         actionKind: 'add_question',
-        summary: '收入题目：${proposal.stem}',
-        undoPayloadJson: jsonEncode({
-          'op': 'undo_create',
-          'table': 'question',
-          'row_id': questionId,
-        }),
+        summary: summary,
+        undoPayloadJson: await undo.encode(),
         conversationId: conversationId,
         transaction: txn,
       );
@@ -858,34 +900,38 @@ class DiscussionService {
         throw const UserFailure('未找到这条建议');
       }
       final payload = message.payload ?? const ChatMessagePayload();
-      final accepted = stepId != null
-          ? payload.acceptedStepIds.contains(stepId)
-          : payload.acceptedTitles.contains(draft.title);
-      if (accepted) {
-        throw const UserFailure('这条建议已保存为事项');
+      final saved = payload.nextSteps
+          .where(
+            (item) =>
+                stepId == null ? item.title == draft.title : item.id == stepId,
+          )
+          .singleOrNull;
+      if (saved == null || message.role != MessageRole.assistant) {
+        throw const UserFailure('未找到唯一的下一步建议，请重新选择');
       }
-      final dismissed = stepId != null
-          ? payload.dismissedStepIds.contains(stepId)
-          : payload.dismissedTitles.contains(draft.title);
-      if (dismissed) {
-        throw const UserFailure('这条建议已暂缓');
+      if (payload.isStepHandled(saved.id, saved.title)) {
+        final accepted =
+            payload.acceptedStepIds.contains(saved.id) ||
+            (payload.acceptedStepIds.isEmpty &&
+                payload.acceptedTitles.contains(saved.title));
+        throw UserFailure(accepted ? '这条建议已保存为事项' : '这条建议已暂缓');
       }
 
       final id = await tasks.createItem(
-        title: draft.title,
+        title: saved.title,
         goalId: goalId,
         conversationId: conversationId,
-        questionId: draft.questionId,
-        materialId: draft.materialId ?? record.materialId,
-        pageNo: draft.pageNo,
-        note: draft.note ?? '',
+        questionId: saved.questionId,
+        materialId: saved.materialId ?? record.materialId,
+        pageNo: saved.pageNo,
+        note: saved.note ?? '',
         status: start ? PlanItemStatus.doing : PlanItemStatus.todo,
-        estimatedMinutes: draft.estimatedMinutes,
+        estimatedMinutes: saved.estimatedMinutes,
         transaction: txn,
       );
       final receiptId = await receipts.create(
         actionKind: 'add_plan_item',
-        summary: '已添加事项：${draft.title}',
+        summary: '已添加事项：${saved.title}',
         undoPayloadJson: jsonEncode({
           'op': 'undo_create',
           'table': 'plan_item',
@@ -897,8 +943,8 @@ class DiscussionService {
       await conversations.updatePayload(
         messageId,
         (current) => current.acceptedStep(
-          draft.title,
-          stepId: stepId,
+          saved.title,
+          stepId: saved.id,
           receiptId: receiptId,
         ),
         transaction: txn,
@@ -927,6 +973,9 @@ class DiscussionService {
               title: step.title,
               note: step.note,
               estimatedMinutes: step.estimatedMinutes,
+              questionId: step.questionId,
+              materialId: step.materialId,
+              pageNo: step.pageNo,
             ),
           ),
         );

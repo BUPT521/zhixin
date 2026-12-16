@@ -325,6 +325,9 @@ class ChatMessagePayload {
 class ChatQuestionProposal {
   const ChatQuestionProposal({
     required this.id,
+    this.imageHashes = const [],
+    this.pageNo,
+    this.materialId,
     required this.stem,
     this.referenceSolution = '',
     this.suggestedTags = const [],
@@ -332,6 +335,9 @@ class ChatQuestionProposal {
   });
 
   final String id;
+  final List<String> imageHashes;
+  final int? pageNo;
+  final String? materialId;
   final String stem;
   final String referenceSolution;
   final List<String> suggestedTags;
@@ -339,6 +345,9 @@ class ChatQuestionProposal {
 
   Map<String, Object?> toJson() => {
     'id': id,
+    if (imageHashes.isNotEmpty) 'image_hashes': imageHashes,
+    if (pageNo != null) 'page_no': pageNo,
+    if (materialId != null) 'material_id': materialId,
     'stem': stem,
     if (referenceSolution.isNotEmpty) 'reference_solution': referenceSolution,
     if (suggestedTags.isNotEmpty) 'suggested_tags': suggestedTags,
@@ -356,6 +365,13 @@ class ChatQuestionProposal {
       }
     }
     return ChatQuestionProposal(
+      imageHashes: value['image_hashes'] is List
+          ? (value['image_hashes'] as List).whereType<String>().toList()
+          : const [],
+      pageNo: value['page_no'] is int ? value['page_no'] as int? : null,
+      materialId: value['material_id'] is String
+          ? value['material_id'] as String?
+          : null,
       id: value['id'] as String? ?? '',
       stem: stem.trim(),
       referenceSolution: (value['reference_solution'] as String? ?? '').trim(),
@@ -368,12 +384,18 @@ class ChatQuestionProposal {
 class ChatNextStep {
   const ChatNextStep({
     required this.id,
+    this.pageNo,
+    this.materialId,
+    this.questionId,
     required this.title,
     this.note,
     this.estimatedMinutes,
   });
 
   final String id;
+  final int? pageNo;
+  final String? materialId;
+  final String? questionId;
   final String title;
   final String? note;
   final int? estimatedMinutes;
@@ -386,6 +408,13 @@ class ChatNextStep {
     final note = value['note'];
     final minutes = value['estimated_minutes'] ?? value['minutes'];
     return ChatNextStep(
+      pageNo: value['page_no'] is int ? value['page_no'] as int? : null,
+      materialId: value['material_id'] is String
+          ? value['material_id'] as String?
+          : null,
+      questionId: value['question_id'] is String
+          ? value['question_id'] as String?
+          : null,
       id: id is String && id.isNotEmpty ? id : 's${index + 1}',
       title: title.trim(),
       note: note is String ? note.trim() : null,
@@ -395,6 +424,9 @@ class ChatNextStep {
 
   Map<String, Object?> toJson() => {
     'id': id,
+    if (pageNo != null) 'page_no': pageNo,
+    if (materialId != null) 'material_id': materialId,
+    if (questionId != null) 'question_id': questionId,
     'title': title,
     if (note != null) 'note': note,
     if (estimatedMinutes != null) 'estimated_minutes': estimatedMinutes,

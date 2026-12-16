@@ -155,6 +155,12 @@ class QuestionProposalDraft {
   final String? materialId;
   final int? pageNo;
   final List<String> imageHashes;
+  String get contentId => identity.contentId('question-proposal', [
+    stem.trim(),
+    materialId,
+    pageNo,
+    imageHashes,
+  ]);
 }
 
 /// 由 `grade_attempt` 给出的批改结论与掌握度建议。

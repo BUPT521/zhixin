@@ -40,6 +40,7 @@ class ActionReceiptRepository {
 
   /// 在写入事务里登记一条回执，并把它记成本次写入的结果。
   Future<String> create({
+    String? receiptId,
     required String actionKind,
     required String summary,
     required String undoPayloadJson,
@@ -47,7 +48,7 @@ class ActionReceiptRepository {
     DateTime? expiresAt,
     WriteTransaction? transaction,
   }) async {
-    final id = newUuidV7();
+    final id = receiptId ?? newUuidV7();
     final created = _clock();
     final expiry = expiresAt ?? created.add(retention);
     await _scope(transaction, (txn) async {

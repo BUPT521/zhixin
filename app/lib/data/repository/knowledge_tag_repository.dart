@@ -100,7 +100,7 @@ class KnowledgeTagRepository {
     final id = questionTagId(questionId: questionId, tagId: tagId);
     await _scope(transaction, (txn) async {
       final affected = await txn.executor.writeGenerated(
-        (db) => db.detachQuestionTag(questionId, tagId, txn.stamp),
+        (db) => db.detachQuestionTag(txn.stamp, questionId, tagId),
       );
       // 关联本来就不存在或已删除时不留悬空的待推记录，否则这条主键永远
       // 推不出去，待推送计数会一直大于零。
@@ -152,7 +152,7 @@ class KnowledgeTagRepository {
       for (final id in currentIds.difference(wantedIds)) {
         final linkId = questionTagId(questionId: questionId, tagId: id);
         final affected = await txn.executor.writeGenerated(
-          (db) => db.detachQuestionTag(questionId, id, txn.stamp),
+          (db) => db.detachQuestionTag(txn.stamp, questionId, id),
         );
         if (affected > 0) await txn.enqueueOutbox('question_tag', linkId);
       }

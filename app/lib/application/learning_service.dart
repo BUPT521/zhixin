@@ -4,6 +4,7 @@ import '../ai/ai_chat_service.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
 import '../data/asset_store.dart';
+import '../data/db/question_undo.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
@@ -670,6 +671,13 @@ class LearningService {
         now: now,
       );
 
+      final undo = QuestionUndo(txn);
+      await undo.capture(
+        questionId: question.id,
+        attemptId: attemptId,
+        goalId: question.goalId,
+        tagNames: tagNames,
+      );
       await attempts.submit(
         attemptId,
         answerText: answerText,
@@ -699,23 +707,7 @@ class LearningService {
       await receipts.create(
         actionKind: 'submit_attempt',
         summary: '提交作答（${transition.mastery.label}）',
-        undoPayloadJson: jsonEncode({
-          'op': 'restore_values',
-          'table': 'question',
-          'row_id': question.id,
-          'values': {
-            'mastery': question.mastery.value,
-            'hint_level': question.hintLevel,
-            'interval_days': question.intervalDays,
-            'review_count': question.reviewCount,
-            'next_review_at': question.nextReviewAt == null
-                ? null
-                : formatDateTime(question.nextReviewAt!),
-            'last_attempted_at': question.lastAttemptedAt == null
-                ? null
-                : formatDateTime(question.lastAttemptedAt!),
-          },
-        }),
+        undoPayloadJson: await undo.encode(),
         conversationId: question.conversationId,
         transaction: txn,
       );

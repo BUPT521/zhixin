@@ -71,7 +71,7 @@ class BuddyTurnTools {
   final _citations = _Proposals<CitationDraft>(5, (draft) => draft.contentId);
   final _questionProposals = _Proposals<QuestionProposalDraft>(
     3,
-    (draft) => draft.stem.trim(),
+    (draft) => draft.contentId,
   );
   final _providedSources = <CitationSource>[];
   GradeAttemptDraft? _gradeResult;
