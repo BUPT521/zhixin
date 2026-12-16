@@ -129,6 +129,7 @@ class DiscussionController extends ChangeNotifier {
   ConversationRecord? get record => _view?.record;
   List<LearningGoal> get goals => _view?.goals ?? const [];
   List<PendingSuggestion> get pending => _view?.pending ?? const [];
+  List<PendingQuestionProposal> get proposals => _view?.proposals ?? const [];
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
   List<AppliedChange> get changes => _view?.changes ?? const [];
   bool get readFailed => _readFailed;
@@ -702,6 +703,19 @@ class DiscussionController extends ChangeNotifier {
       context,
       conversationId: id,
       suggestion: suggestion,
+    );
+  }
+
+  Future<void> acceptProposal(
+    BuildContext context,
+    PendingQuestionProposal proposal,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.acceptQuestionProposal(
+      context,
+      conversationId: id,
+      proposal: proposal,
     );
   }
 

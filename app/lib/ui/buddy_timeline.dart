@@ -99,6 +99,18 @@ class BuddySuggestionEntry extends BuddyTimelineEntry {
       'suggestion:${suggestion.messageId}:${suggestion.stepId}';
 }
 
+/// 一条还没有收入题库的题目提案；只有讨论里会出现。
+class BuddyProposalEntry extends BuddyTimelineEntry {
+  const BuddyProposalEntry(this.proposal);
+
+  final PendingQuestionProposal proposal;
+
+  @override
+  Object get identity =>
+      'proposal:${proposal.messageId}:${proposal.proposalId}:'
+      '${proposal.draft.contentId}';
+}
+
 /// 本次回答实际写入的改动，每条都可以单独撤销。
 class BuddyChangesEntry extends BuddyTimelineEntry {
   const BuddyChangesEntry(this.changes);
@@ -174,6 +186,7 @@ abstract class BuddyTimelineAdapter {
   /// 下一步建议与回执只有讨论页会出现；学习页不需要实现。
   void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) {}
   void dismissSuggestion(PendingSuggestion suggestion) {}
+  void acceptProposal(PendingQuestionProposal proposal) {}
   void undoChange(AppliedChange change) {}
 }
 
@@ -390,6 +403,10 @@ class BuddyTimelineEntryView extends StatelessWidget {
         onAccept: () => adapter.acceptSuggestion(suggestion),
         onStart: () => adapter.acceptSuggestion(suggestion, start: true),
         onDismiss: () => adapter.dismissSuggestion(suggestion),
+      ),
+      BuddyProposalEntry(:final proposal) => QuestionProposalCard(
+        proposal: proposal,
+        onAccept: () => adapter.acceptProposal(proposal),
       ),
       BuddyChangesEntry(:final changes) => ChangeReceiptCard(
         changes: changes,

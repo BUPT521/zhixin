@@ -79,6 +79,22 @@ class PendingSuggestion {
   final NextStepDraft draft;
 }
 
+/// 一条还没有收入题库的题目提案。
+///
+/// 提案按消息里的编号定位：同一条消息可以有两道题干相同、页码不同的题，
+/// 只按题干收取时无法判断指哪一道，所以界面与用例层都带上 [proposalId]。
+class PendingQuestionProposal {
+  const PendingQuestionProposal({
+    required this.messageId,
+    required this.proposalId,
+    required this.draft,
+  });
+
+  final String messageId;
+  final String proposalId;
+  final QuestionProposalDraft draft;
+}
+
 class AcceptedSuggestion {
   const AcceptedSuggestion({required this.item, required this.receiptId});
 
@@ -95,6 +111,7 @@ class ConversationView {
     required this.hasOlder,
     this.questions = const [],
     this.pending = const [],
+    this.proposals = const [],
     this.memoryItems = const [],
     this.changes = const [],
   });
@@ -105,6 +122,7 @@ class ConversationView {
   final bool hasOlder;
   final List<Question> questions;
   final List<PendingSuggestion> pending;
+  final List<PendingQuestionProposal> proposals;
   final List<MemoryItemView> memoryItems;
   final List<AppliedChange> changes;
 }
@@ -195,9 +213,43 @@ class DiscussionService {
       hasOlder: page.hasOlder,
       questions: linkedQuestions,
       pending: pendingSuggestions(messages),
+      proposals: pendingQuestionProposals(messages),
       memoryItems: memoryItems,
       changes: changes,
     );
+  }
+
+  /// 把消息里还没有接受的题目提案摊平成时间线条目。
+  ///
+  /// 已收入题库的提案带 [ChatQuestionProposal.acceptedQuestionId]，不再出现在
+  /// 待确认位置；卡片是否显示只看持久化记录，重开讨论或重启应用后结论一致。
+  static List<PendingQuestionProposal> pendingQuestionProposals(
+    List<ChatMessage> messages,
+  ) {
+    final result = <PendingQuestionProposal>[];
+    for (final message in messages) {
+      if (message.role != MessageRole.assistant) continue;
+      final payload = message.payload;
+      if (payload == null) continue;
+      for (final proposal in payload.questionProposals) {
+        if (proposal.acceptedQuestionId != null) continue;
+        result.add(
+          PendingQuestionProposal(
+            messageId: message.id,
+            proposalId: proposal.id,
+            draft: QuestionProposalDraft(
+              stem: proposal.stem,
+              referenceSolution: proposal.referenceSolution,
+              suggestedTags: proposal.suggestedTags,
+              materialId: proposal.materialId,
+              pageNo: proposal.pageNo,
+              imageHashes: proposal.imageHashes,
+            ),
+          ),
+        );
+      }
+    }
+    return result;
   }
 
   static List<ChatMessage> mergeOlderMessages(

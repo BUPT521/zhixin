@@ -32,6 +32,9 @@ class DiscussionCardActions {
   /// 失败说明交给页面的提示位。
   final void Function(String notice) showNotice;
 
+  /// 正在提交的题目提案：连点同一张卡片时只发出一次写入。
+  final Set<String> _acceptingProposals = {};
+
   /// 从这条讨论开始作答：以当时最后一条用户消息为原题，作答挂在这条记录上。
   Future<void> startAnswering(
     BuildContext context,
@@ -142,6 +145,50 @@ class DiscussionCardActions {
           next: retryNext,
         ),
       );
+    }
+  }
+
+  /// 把一条题目提案收入题库：提案编号、材料、页码与题图都按记录里的字段写入。
+  Future<void> acceptQuestionProposal(
+    BuildContext context, {
+    required String conversationId,
+    required PendingQuestionProposal proposal,
+  }) async {
+    final key = '${proposal.messageId}:${proposal.proposalId}';
+    if (!_acceptingProposals.add(key)) return;
+    try {
+      final questionId = await AppScope.of(context).chat.discussion
+          .acceptQuestionProposal(
+            conversationId: conversationId,
+            messageId: proposal.messageId,
+            proposal: proposal.draft,
+            // 没有编号的旧提案只能按题干匹配；同题干多页时用例层会拒绝歧义。
+            proposalId: proposal.proposalId.isEmpty
+                ? null
+                : proposal.proposalId,
+          );
+      if (!context.mounted) return;
+      showActionToast(
+        context,
+        '已收入题库',
+        label: '查看题目',
+        onPressed: () => openLearning(context, questionId),
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      showNotice(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '收入这道题',
+          kind: 'discussion_accept_question',
+          kept: '提案还在讨论里',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      _acceptingProposals.remove(key);
     }
   }
 

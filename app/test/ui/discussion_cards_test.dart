@@ -203,6 +203,61 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
   });
 
+  testWidgets('题目提案写明题干、页码、题图、知识点与参考解法，收入题库回调一次', (tester) async {
+    var accepted = 0;
+    await tester.pumpWidget(
+      wrap(
+        QuestionProposalCard(
+          proposal: PendingQuestionProposal(
+            messageId: 'msg-1',
+            proposalId: 'q2',
+            draft: const QuestionProposalDraft(
+              stem: '已知数列极限，证明收敛',
+              referenceSolution: '先判断单调有界，再取极限。',
+              suggestedTags: ['数列极限', '单调有界'],
+              materialId: 'material-1',
+              pageNo: 12,
+              imageHashes: ['a', 'b'],
+            ),
+          ),
+          onAccept: () => accepted++,
+        ),
+      ),
+    );
+
+    expect(find.text('题目提案'), findsOneWidget);
+    expect(find.text('待确认'), findsOneWidget);
+    expect(find.text('已知数列极限，证明收敛'), findsOneWidget);
+    expect(find.text('第 12 页 · 含 2 张题图'), findsOneWidget);
+    expect(find.text('知识点：数列极限、单调有界'), findsOneWidget);
+    expect(find.text('参考解法：先判断单调有界，再取极限。'), findsOneWidget);
+
+    await tester.tap(find.text('收入题库'));
+    expect(accepted, 1);
+    await tester.pump(const Duration(milliseconds: 150));
+  });
+
+  testWidgets('没有页码、题图与标签的提案不显示空的出处行', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        QuestionProposalCard(
+          proposal: const PendingQuestionProposal(
+            messageId: 'msg-1',
+            proposalId: 'q1',
+            draft: QuestionProposalDraft(stem: '补全证明'),
+          ),
+          onAccept: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('补全证明'), findsOneWidget);
+    expect(find.textContaining('第 '), findsNothing);
+    expect(find.textContaining('知识点'), findsNothing);
+    expect(find.textContaining('参考解法'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('超过写入长度的记忆写明未保存，卡片仍可记下或忽略', (tester) async {
     await tester.pumpWidget(
       wrap(

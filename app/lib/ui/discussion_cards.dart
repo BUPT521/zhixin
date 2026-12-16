@@ -223,6 +223,85 @@ class SuggestionCard extends StatelessWidget {
   }
 }
 
+/// 一条还没有收入题库的题目提案：题干、出处与建议标签一起给用户确认。
+///
+/// 卡片只把已持久化的提案摆出来，材料、页码与题图都按记录里的字段说明；
+/// 收入题库之后提案在记录里标记已接受，卡片随之消失，改动回执单独列出。
+class QuestionProposalCard extends StatelessWidget {
+  const QuestionProposalCard({
+    super.key,
+    required this.proposal,
+    required this.onAccept,
+  });
+
+  final PendingQuestionProposal proposal;
+  final VoidCallback onAccept;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final draft = proposal.draft;
+    final origin = [
+      if (draft.pageNo != null) '第 ${draft.pageNo} 页',
+      if (draft.imageHashes.isNotEmpty) '含 ${draft.imageHashes.length} 张题图',
+    ].join(' · ');
+    return DiscussionCard(
+      margin: discussionCardMargin(theme),
+      icon: FLucideIcons.squarePlus,
+      title: '题目提案',
+      status: '待确认',
+      statusTone: TagTone.attention,
+      children: [
+        Text(
+          draft.stem,
+          key: const ValueKey('question-proposal-stem'),
+          style: theme.text.bodyMedium.copyWith(fontWeight: FontWeight.w600),
+        ),
+        if (origin.isNotEmpty) ...[
+          SizedBox(height: theme.space.xs),
+          Text(
+            // 材料名称由讨论页另行显示；这里只说明这道题在第几页、带几张图。
+            origin,
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+        if (draft.suggestedTags.isNotEmpty) ...[
+          SizedBox(height: theme.space.xs),
+          Text(
+            '知识点：${draft.suggestedTags.join('、')}',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+        if (draft.referenceSolution.isNotEmpty) ...[
+          SizedBox(height: theme.space.xs),
+          Text(
+            '参考解法：${draft.referenceSolution}',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+        SizedBox(height: theme.space.gap),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: forui.FButton(
+            variant: forui.FButtonVariant.secondary,
+            mainAxisSize: MainAxisSize.min,
+            onPress: onAccept,
+            child: const Text('收入题库'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 本次回答实际写入的改动，每条都可以单独撤销。
 class ChangeReceiptCard extends StatelessWidget {
   const ChangeReceiptCard({

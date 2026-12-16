@@ -761,6 +761,9 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       for (final suggestion in _c.pending)
         if (!hiddenAssistantIds.contains(suggestion.messageId))
           BuddySuggestionEntry(suggestion),
+      for (final proposal in _c.proposals)
+        if (!hiddenAssistantIds.contains(proposal.messageId))
+          BuddyProposalEntry(proposal),
       if (_c.changes.isNotEmpty && hiddenAssistantIds.isEmpty)
         BuddyChangesEntry(_c.changes),
       ?notice,
@@ -883,6 +886,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void dismissSuggestion(PendingSuggestion suggestion) =>
       _c.dismissSuggestion(_state.context, suggestion);
+
+  @override
+  void acceptProposal(PendingQuestionProposal proposal) =>
+      _c.acceptProposal(_state.context, proposal);
 
   @override
   void undoChange(AppliedChange change) =>

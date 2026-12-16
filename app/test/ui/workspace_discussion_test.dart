@@ -6,6 +6,7 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/ui/discussion_cards.dart';
 import 'package:zhixin/ui/discussion_chat.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/dot_paper_background.dart';
@@ -527,5 +528,113 @@ void main() {
       findsWidgets,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('同名不同页的两条提案按编号收入题库，重进讨论后双击只生成一道题', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    const imageHash =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    late String conversationId;
+    late String messageId;
+    late String materialId;
+    await tester.runAsync(() async {
+      materialId = await scope!.testing.materials.create(
+        title: '习题集',
+        totalPages: 2,
+      );
+      conversationId = await scope!.chat.discussion.createConversation(
+        title: '整理题目',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '这两页各有一道题，确认后收入题库。',
+        payload: ChatMessagePayload(
+          questionProposals: [
+            ChatQuestionProposal(
+              id: 'q1',
+              stem: '求极限',
+              materialId: materialId,
+              pageNo: 1,
+            ),
+            ChatQuestionProposal(
+              id: 'q2',
+              stem: '求极限',
+              materialId: materialId,
+              pageNo: 2,
+              imageHashes: const [imageHash],
+            ),
+          ],
+        ),
+      );
+      messageId = message.id;
+    });
+
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    Future<void> reopen() async {
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => DiscussionPage(conversationId: conversationId),
+        ),
+      );
+      await settle(tester);
+    }
+
+    Finder cardOn(String origin) => find.ancestor(
+      of: find.text(origin),
+      matching: find.byType(QuestionProposalCard),
+    );
+
+    Finder acceptOn(String origin) => find.descendant(
+      of: cardOn(origin),
+      matching: find.widgetWithText(forui.FButton, '收入题库'),
+    );
+
+    await reopen();
+    expect(find.byType(QuestionProposalCard), findsNWidgets(2));
+
+    // 双击同一张卡片：界面只承认一次提交，记录里也只多一道题。
+    await tester.tap(acceptOn('第 1 页'));
+    await tester.tap(acceptOn('第 1 页'));
+    await settle(tester);
+    final first = await tester.runAsync(() async {
+      final questions = await scope!.testing.questions.ofConversation(
+        conversationId,
+      );
+      return (questions.length, questions.single.pageNo);
+    });
+    expect(first, (1, 1));
+    final stored = await tester.runAsync(
+      () => scope!.testing.conversations.messageById(messageId),
+    );
+    final proposals = stored!.payload!.questionProposals;
+    expect(proposals.first.acceptedQuestionId, isNotNull);
+    expect(proposals.last.acceptedQuestionId, isNull);
+    expect(proposals.last.pageNo, 2);
+    expect(proposals.last.imageHashes, [imageHash]);
+
+    // 重进讨论：已收入的那条不再出现，另一条仍在原位等待确认。
+    navigator.pop();
+    await settle(tester);
+    await reopen();
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+    expect(find.text('第 1 页'), findsNothing);
+
+    await tester.tap(acceptOn('第 2 页 · 含 1 张题图'));
+    await tester.tap(acceptOn('第 2 页 · 含 1 张题图'));
+    await settle(tester);
+    final questions = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(conversationId),
+    );
+    expect(questions, hasLength(2));
+    final second = questions!.singleWhere((question) => question.pageNo == 2);
+    expect(second.materialId, materialId);
+    expect(second.imageHashes, [imageHash]);
+    final receipts = await tester.runAsync(
+      () => scope!.testing.receipts.active(),
+    );
+    expect(receipts, hasLength(2));
   });
 }
