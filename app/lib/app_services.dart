@@ -19,6 +19,7 @@ import '../application/search_service.dart';
 import '../application/settings_service.dart';
 import '../application/study_log_service.dart';
 import '../application/sync_service.dart';
+import '../application/trash_service.dart';
 import '../application/undo_service.dart';
 import '../application/update_check_service.dart';
 import '../data/backup/data_package_service.dart';
@@ -123,11 +124,13 @@ class DataServices {
     required this.receipts,
     required this.undo,
     required this.restorePackage,
+    required this.trash,
   });
 
   final DataPackageService packages;
   final ActionReceiptRepository receipts;
   final UndoService undo;
+  final TrashService trash;
   final Future<void> Function(RestoreInspection inspection) restorePackage;
 
   Future<Uint8List> exportPackage() => packages.exportPackage();

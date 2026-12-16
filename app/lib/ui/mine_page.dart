@@ -321,6 +321,11 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                     onPress: () => openMemory(context),
                   ),
                   GroupRow(
+                    icon: FLucideIcons.trash2,
+                    title: '回收站',
+                    onPress: () => openTrash(context),
+                  ),
+                  GroupRow(
                     icon: FLucideIcons.sparkles,
                     title: '对话与学习风格',
                     onPress: () => showPersonaStyleSheet(context),

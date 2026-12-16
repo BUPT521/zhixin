@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
@@ -108,4 +110,35 @@ class ActionReceiptRepository {
       txn.touchTable('action_receipt');
     });
   }
+
+  /// 永久清理一行正文前删除指向它的回执，避免撤销入口指向已经不存在的对象。
+  ///
+  /// 回执载荷是一份很小的 JSON，先按行编号粗筛再解析确认表名，不把模糊匹配
+  /// 当成最终判据。
+  Future<int> deleteForTarget(
+    String table,
+    String rowId, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    final rows = await txn.executor.rawQuery(
+      'SELECT id, undo_payload_json FROM action_receipt '
+      'WHERE undo_payload_json LIKE ?',
+      ['%$rowId%'],
+    );
+    final ids = <String>[];
+    for (final row in rows) {
+      final decoded = jsonDecode(row['undo_payload_json'] as String);
+      if (decoded is! Map || decoded['table'] != table) continue;
+      if (decoded['row_id'] != rowId) continue;
+      final id = row['id'];
+      if (id is String) ids.add(id);
+    }
+    for (final id in ids) {
+      await txn.executor.execute('DELETE FROM action_receipt WHERE id = ?', [
+        id,
+      ]);
+    }
+    if (ids.isNotEmpty) txn.touchTable('action_receipt');
+    return ids.length;
+  });
 }

@@ -10,6 +10,7 @@ import '../data/repository/material_repository.dart';
 import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
 import 'pdf_parse_cache.dart';
@@ -69,6 +70,33 @@ class MaterialService {
   );
 
   Future<Material?> byId(String id) => materials.byId(id);
+
+  /// 删除一份材料：材料与它的页一起进入回收站，回执可按原页清单撤销。
+  Future<WriteResult> delete(String materialId) async {
+    final current = await materials.byId(materialId);
+    if (current == null) return const WriteResult.skipped('这份材料已经不在');
+    return transactions.run((txn) async {
+      final deletionId = newUuidV7();
+      final applied = await materials.delete(
+        materialId,
+        deletionId: deletionId,
+        transaction: txn,
+      );
+      if (applied == null) return const WriteResult.skipped('这份材料已经不在');
+      await receipts?.create(
+        actionKind: 'delete_material',
+        summary: '删除材料：${current.title}',
+        undoPayloadJson: jsonEncode({
+          'op': 'soft_delete',
+          'table': 'material',
+          'row_id': materialId,
+          'deletion_id': deletionId,
+        }),
+        transaction: txn,
+      );
+      return txn.result();
+    });
+  }
 
   Future<({int? first, int? last})> pageBounds(String materialId) =>
       materials.pageBounds(materialId);

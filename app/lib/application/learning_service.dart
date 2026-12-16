@@ -831,6 +831,31 @@ class LearningService {
     });
   }
 
+  /// 删除一道题：题目进入回收站，历史作答与标签关联保留在库里。
+  Future<WriteResult> deleteQuestion(String questionId) {
+    return transactions.run((txn) async {
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) return const WriteResult.skipped('这道题已经不在');
+      final stem = question.stem.trim();
+      final label = stem.isEmpty
+          ? '图片题'
+          : (stem.length > 20 ? '${stem.substring(0, 20)}…' : stem);
+      await questions.delete(questionId, transaction: txn);
+      await receipts.create(
+        actionKind: 'delete_question',
+        summary: '删除题目：$label',
+        undoPayloadJson: jsonEncode({
+          'op': 'soft_delete',
+          'table': 'question',
+          'row_id': questionId,
+        }),
+        conversationId: question.conversationId,
+        transaction: txn,
+      );
+      return txn.result();
+    });
+  }
+
   /// 复习队列中点击跳过：推迟到次日，掌握度与原间隔保持不变。
   Future<WriteResult> skipReview(String questionId) =>
       transactions.run((txn) async {

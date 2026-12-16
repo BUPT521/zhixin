@@ -392,6 +392,45 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   String _rangeLabel(Material material) =>
       material.position(widget.pageFrom, to: widget.pageTo);
 
+  /// 删除材料：材料与页码一起进入回收站，提示条提供撤销。
+  Future<void> _delete(Material material) async {
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除「${material.title}」',
+      content: const Text('材料与它的页码会移入回收站，保留 30 天，可以在“我的 → 回收站”还原。'),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      final result = await AppScope.of(context).library.material
+          .delete(material.id);
+      if (!mounted) return;
+      final receiptId = result.receiptId;
+      if (receiptId != null) {
+        showActionToast(
+          context,
+          '已把材料移入回收站',
+          label: '撤销',
+          onPressed: () => undoCommitWithFeedback(context, receiptId),
+        );
+      } else {
+        showToast(context, result.skippedReason ?? '这份材料已经删除');
+      }
+      Navigator.maybePop(context);
+    } catch (error, stack) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '删除这份材料',
+        kind: 'material_delete',
+        kept: '这份材料还在',
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -415,6 +454,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ZhixinHeaderButton(
                 label: '归属',
                 onPressed: () => changeMaterialGoal(context, material),
+              ),
+            if (material != null)
+              ZhixinHeaderAction(
+                icon: FLucideIcons.trash2,
+                tooltip: '删除材料',
+                onPressed: () => _delete(material),
               ),
           ],
         ),

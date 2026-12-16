@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Variable;
@@ -10,6 +11,7 @@ import '../../domain/rules/uuid_v7.dart';
 import '../db/write_transactions.dart';
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
+import '../db/sql.dart';
 import '../asset_store.dart';
 import 'literal_match.dart';
 
@@ -293,6 +295,113 @@ LIMIT ? OFFSET ?
       );
       await txn.enqueueOutbox('material', id);
     });
+  }
+
+  /// 软删除一份材料，并把本次连带隐藏的页一起置删除时间。
+  ///
+  /// 页编号清单记在 `app_meta`：恢复时只还原这一次实际隐藏的页，材料删除
+  /// 之前就单独删除的页保持删除（01 第 8.2 节）。
+  Future<String?> delete(
+    String id, {
+    String? deletionId,
+    WriteTransaction? transaction,
+  }) async {
+    return _write(transaction, (txn) async {
+      final material = await txn.executor.selectGenerated(
+        (db) => db.materialByIdAny(id).getSingleOrNull(),
+      );
+      if (material == null || material.deletedAt != null) return null;
+      final pages = await txn.executor.selectGenerated(
+        (db) => db.pagesOfMaterial(id).get(),
+      );
+      final pageIds = [for (final page in pages) page.id];
+      final deletion = deletionId ?? newUuidV7();
+      await txn.executor.execute(
+        'INSERT OR REPLACE INTO app_meta (key,value,updated_at) VALUES (?,?,?)',
+        [
+          'material_delete:$id',
+          jsonEncode({'id': deletion, 'pages': pageIds}),
+          txn.stamp,
+        ],
+      );
+      txn.touchTable('app_meta');
+      for (final pageId in pageIds) {
+        await updateRow(
+          txn.executor,
+          'material_page',
+          {'deleted_at': txn.stamp, 'updated_at': txn.stamp},
+          where: 'id = ?',
+          whereArgs: [pageId],
+        );
+      }
+      txn.touchTable('material_page');
+      await txn.enqueueOutboxBatch('material_page', pageIds);
+      await txn.executor.writeGenerated(
+        (db) => db.softDeleteMaterial(txn.stamp, id),
+      );
+      await txn.enqueueOutbox('material', id);
+      return deletion;
+    });
+  }
+
+  /// 还原一次材料删除；缺少这次删除的页清单或页记录不一致时拒绝。
+  Future<bool> restore(
+    String id, {
+    String? deletionId,
+    WriteTransaction? transaction,
+  }) => _write(
+    transaction,
+    (txn) => restoreDeleted(txn, id, deletionId: deletionId),
+  );
+
+  static Future<bool> restoreDeleted(
+    WriteTransaction txn,
+    String id, {
+    String? deletionId,
+  }) async {
+    final record = (await txn.executor.rawQuery(
+      'SELECT a.value, a.updated_at FROM app_meta a '
+      'JOIN material m ON m.deleted_at = a.updated_at '
+      'WHERE a.key = ? AND m.id = ?',
+      ['material_delete:$id', id],
+    )).singleOrNull;
+    if (record == null) return false;
+    final decoded = jsonDecode(record['value'] as String);
+    if (decoded is! Map) return false;
+    if (deletionId != null && decoded['id'] != deletionId) return false;
+    final ids = ((decoded['pages'] as List?) ?? const [])
+        .whereType<String>()
+        .toSet();
+    if (ids.isEmpty) return false;
+    final rows = await txn.executor.rawQuery(
+      'SELECT id FROM material_page WHERE material_id = ? AND deleted_at = ?',
+      [id, record['updated_at']],
+    );
+    final matching = rows
+        .map((row) => row['id'] as String)
+        .where(ids.contains)
+        .toList();
+    if (matching.length != ids.length) return false;
+    await txn.executor.writeGenerated(
+      (db) => db.restoreMaterial(txn.stamp, id),
+    );
+    await txn.enqueueOutbox('material', id);
+    for (final pageId in matching) {
+      await updateRow(
+        txn.executor,
+        'material_page',
+        {'deleted_at': null, 'updated_at': txn.stamp},
+        where: 'id = ?',
+        whereArgs: [pageId],
+      );
+    }
+    txn.touchTable('material_page');
+    await txn.enqueueOutboxBatch('material_page', matching);
+    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+      'material_delete:$id',
+    ]);
+    txn.touchTable('app_meta');
+    return true;
   }
 
   Future<List<MaterialPage>> pages(String materialId) async {

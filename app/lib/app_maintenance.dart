@@ -68,6 +68,14 @@ class AppMaintenance {
     }
     if (_disposed || _composition.closing) return;
     try {
+      // 过了保留期的软删除行先清理正文与回执；待推删除未确认时这一条留到
+      // 下一轮，附件回收会在之后的执行里跟上（01 第 8.2 节）。
+      await _composition.trash.purgeExpired();
+    } catch (error, stack) {
+      _composition.crashLog.record(error, stack, kind: 'cleanup_trash');
+    }
+    if (_disposed || _composition.closing) return;
+    try {
       // 回收原件与过期回执都要删数据库行，必须占用独占写锁；保活集合在同一
       // 段锁内重算，避免把刚刚提交引用的附件当成孤儿。
       await _composition.gate.exclusive(() async {

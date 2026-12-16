@@ -34,6 +34,7 @@ import 'application/settings_service.dart';
 import 'application/study_log_service.dart';
 import 'application/sync_service.dart';
 import 'application/time_policy_controller.dart';
+import 'application/trash_service.dart';
 import 'application/undo_service.dart';
 import 'application/update_check_service.dart';
 import 'data/asset_store.dart';
@@ -313,6 +314,7 @@ class AppComposition {
       packages: _dataPackages,
       receipts: _receipts,
       undo: _undo,
+      trash: _trash,
       restorePackage: restorePackage,
     ),
     account: AccountServices(
@@ -456,6 +458,22 @@ class AppComposition {
     transactions: _transactions,
     clock: clock,
   );
+
+  late final TrashService _trash = TrashService(
+    _db,
+    _transactions,
+    _receipts,
+    _assets,
+    () async => (await account.snapshot()).signedIn,
+    clock: clock,
+    tasks: _tasks,
+    materials: _materials,
+    questions: _questions,
+    memories: _memories,
+    conversations: _conversations,
+  );
+
+  TrashService get trash => _trash;
 
   Future<void> _cleanupAttachmentPaths(Iterable<String> paths) => _gate.shared(
     () => AttachmentStore(

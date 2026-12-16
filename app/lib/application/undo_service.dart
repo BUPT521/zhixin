@@ -4,6 +4,7 @@ import '../data/db/question_undo.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/conversation_repository.dart';
+import '../data/repository/material_repository.dart';
 import '../domain/rules/time_policy.dart';
 import 'user_failure.dart';
 
@@ -106,6 +107,16 @@ class UndoService {
                 deletionId: deletionId,
               )) {
             throw const UserFailure('本机缺少本次删除的完整讨论记录，无法恢复');
+          }
+        } else if (table == 'material') {
+          final deletionId = payload['deletion_id'];
+          if (deletionId is! String ||
+              !await MaterialRepository.restoreDeleted(
+                txn,
+                rowId,
+                deletionId: deletionId,
+              )) {
+            throw const UserFailure('本机缺少本次删除的完整材料页码，无法恢复');
           }
         } else {
           await txn.restoreValues(table, rowId);

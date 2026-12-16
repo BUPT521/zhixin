@@ -19,7 +19,9 @@ import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/cloud_backup_service.dart';
 import 'package:zhixin/application/failure_notice.dart';
+import 'package:zhixin/application/trash_service.dart';
 import 'package:zhixin/application/undo_service.dart';
+import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
@@ -512,6 +514,13 @@ Future<_BackupFixture> _openFixture(
       receipts: receipts,
       transactions: WriteTransactions(fixture.db, clock: clock.call),
       clock: clock.call,
+    ),
+    trash: TrashService(
+      fixture.db,
+      WriteTransactions(fixture.db, clock: clock.call),
+      receipts,
+      AssetStore(),
+      () async => false,
     ),
     restorePackage: (inspection) async {
       fixture.raw = await fixture.packages.restorePackage(

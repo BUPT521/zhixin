@@ -37,6 +37,7 @@ import 'records_search_page.dart';
 import 'settings_page.dart';
 import 'space_switch_guard.dart';
 import 'theme.dart';
+import 'trash_page.dart';
 
 export 'plan_entry.dart' show openPlanItem;
 
@@ -181,6 +182,10 @@ Future<void> openModelApiKeys(BuildContext context) =>
 /// 打开记忆页。
 Future<void> openMemory(BuildContext context) =>
     _push<void>(context, (_) => const MemoryPage());
+
+/// 打开回收站页：保留期内可还原，过期或提前清理后本机不可恢复。
+Future<void> openTrash(BuildContext context) =>
+    _push<void>(context, (_) => const TrashPage());
 
 /// 打开记忆查找页：按正文、适用范围与状态查找。
 Future<void> openMemorySearch(BuildContext context) =>

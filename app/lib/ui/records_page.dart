@@ -29,7 +29,9 @@ import 'record_actions.dart';
 import 'question_capture_button.dart';
 import 'records_filter_sheet.dart';
 import 'tab_aware_state.dart';
+import 'undo_feedback.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_dialog.dart';
 import 'zhixin_header.dart';
 import 'zhixin_list_actions.dart';
 import 'zhixin_menu.dart';
@@ -910,6 +912,48 @@ class _RecordsPageState extends State<RecordsPage>
     ).clear(conversationId: record.id, title: _recordTitle(record));
   }
 
+  /// 删除题目：题目移入回收站，历史作答与标签关联保留在库里。
+  Future<void> _deleteQuestion(Question question) async {
+    final stem = question.stem.trim();
+    final title = stem.isEmpty
+        ? '这道题'
+        : (stem.length > 20 ? '${stem.substring(0, 20)}…' : stem);
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除「$title」',
+      content: const Text('题目会移入回收站并保留 30 天，可以在“我的 → 回收站”还原。'),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      final result = await AppScope.of(context).chat.learning
+          .deleteQuestion(question.id);
+      if (!mounted) return;
+      final receiptId = result.receiptId;
+      if (receiptId != null) {
+        showActionToast(
+          context,
+          '已把题目移入回收站',
+          label: '撤销',
+          onPressed: () => undoCommitWithFeedback(context, receiptId),
+        );
+      } else {
+        showToast(context, result.skippedReason ?? '这道题已经删除');
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '删除这道题',
+        kind: 'question_delete',
+        kept: '这道题还在题库里',
+      );
+    }
+  }
+
   /// 一条学习记录：标题下先列类型与状态标签，再给最近一次提问或作答，最后一行写消息数、归属与时间。
   Widget _recordTile(
     ZhixinTheme theme,
@@ -985,6 +1029,13 @@ class _RecordsPageState extends State<RecordsPage>
           icon: FLucideIcons.folderInput,
           onSelected: () => _changeGoal(record),
         ),
+        if (question != null)
+          ZhixinContextAction(
+            label: '删除题目',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onSelected: () => _deleteQuestion(question),
+          ),
         ZhixinContextAction(
           label: '清空记录',
           icon: FLucideIcons.trash2,
