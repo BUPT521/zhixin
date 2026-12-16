@@ -27,6 +27,48 @@ ORDER BY
   due_at IS NULL, due_at ASC,
   updated_at DESC, id DESC;
 
+-- 已完成事项按完成时间倒序分页：排序、游标与条数都留在库里，读一页只取一页
+-- 的行（S2 第 5 节“记录列表与仓库”）。
+donePlanItems(
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :unassignedOnly AS INT,
+  REQUIRED :dueFrom AS TEXT OR NULL,
+  REQUIRED :dueTo AS TEXT OR NULL,
+  REQUIRED :beforeCompletedAt AS TEXT OR NULL,
+  REQUIRED :beforeId AS TEXT OR NULL,
+  REQUIRED :rowLimit AS INT
+):
+SELECT * FROM plan_item
+WHERE deleted_at IS NULL
+  AND status = 'done'
+  AND (
+    (:unassignedOnly = 1 AND goal_id IS NULL)
+    OR (:unassignedOnly = 0 AND (:goalId IS NULL OR goal_id = :goalId))
+  )
+  AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
+  AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo))
+  AND (:beforeCompletedAt IS NULL
+    OR COALESCE(completed_at, '') < :beforeCompletedAt
+    OR (COALESCE(completed_at, '') = :beforeCompletedAt AND id < :beforeId))
+ORDER BY COALESCE(completed_at, '') DESC, id DESC
+LIMIT :rowLimit;
+
+donePlanItemCount(
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :unassignedOnly AS INT,
+  REQUIRED :dueFrom AS TEXT OR NULL,
+  REQUIRED :dueTo AS TEXT OR NULL
+):
+SELECT COUNT(*) AS total FROM plan_item
+WHERE deleted_at IS NULL
+  AND status = 'done'
+  AND (
+    (:unassignedOnly = 1 AND goal_id IS NULL)
+    OR (:unassignedOnly = 0 AND (:goalId IS NULL OR goal_id = :goalId))
+  )
+  AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
+  AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo));
+
 insertPlanItem:
 INSERT INTO plan_item
   (id, goal_id, conversation_id, question_id, material_id, page_no,

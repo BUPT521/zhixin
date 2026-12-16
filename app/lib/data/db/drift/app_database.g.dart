@@ -10809,6 +10809,48 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.planItems.mapFromRow);
   }
 
+  Selectable<PlanItemRow> donePlanItems(
+    int unassignedOnly,
+    String? goalId,
+    String? dueFrom,
+    String? dueTo,
+    String? beforeCompletedAt,
+    String? beforeId,
+    int rowLimit,
+  ) {
+    return customSelect(
+      'SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = \'done\' AND ((?1 = 1 AND goal_id IS NULL) OR (?1 = 0 AND (?2 IS NULL OR goal_id = ?2))) AND (?3 IS NULL OR (due_at IS NOT NULL AND due_at >= ?3)) AND (?4 IS NULL OR (due_at IS NOT NULL AND due_at < ?4)) AND (?5 IS NULL OR COALESCE(completed_at, \'\') < ?5 OR (COALESCE(completed_at, \'\') = ?5 AND id < ?6)) ORDER BY COALESCE(completed_at, \'\') DESC, id DESC LIMIT ?7',
+      variables: [
+        Variable<int>(unassignedOnly),
+        Variable<String>(goalId),
+        Variable<String>(dueFrom),
+        Variable<String>(dueTo),
+        Variable<String>(beforeCompletedAt),
+        Variable<String>(beforeId),
+        Variable<int>(rowLimit),
+      ],
+      readsFrom: {this.planItems},
+    ).asyncMap(this.planItems.mapFromRow);
+  }
+
+  Selectable<int> donePlanItemCount(
+    int unassignedOnly,
+    String? goalId,
+    String? dueFrom,
+    String? dueTo,
+  ) {
+    return customSelect(
+      'SELECT COUNT(*) AS total FROM plan_item WHERE deleted_at IS NULL AND status = \'done\' AND ((?1 = 1 AND goal_id IS NULL) OR (?1 = 0 AND (?2 IS NULL OR goal_id = ?2))) AND (?3 IS NULL OR (due_at IS NOT NULL AND due_at >= ?3)) AND (?4 IS NULL OR (due_at IS NOT NULL AND due_at < ?4))',
+      variables: [
+        Variable<int>(unassignedOnly),
+        Variable<String>(goalId),
+        Variable<String>(dueFrom),
+        Variable<String>(dueTo),
+      ],
+      readsFrom: {this.planItems},
+    ).map((QueryRow row) => row.read<int>('total'));
+  }
+
   Future<int> insertPlanItem(
     String id,
     String? goalId,

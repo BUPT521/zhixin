@@ -314,18 +314,11 @@ class TaskRepository {
     bool unassignedOnly = false,
     String? dueFrom,
     String? dueTo,
-  }) async {
-    final done = await items(
-      goalId: unassignedOnly ? null : goalId,
-      status: PlanItemStatus.done,
-      includeDone: true,
-      includeDeferred: true,
-      dueFrom: dueFrom,
-      dueTo: dueTo,
-    );
-    if (!unassignedOnly) return done.length;
-    return done.where((item) => item.goalId == null).length;
-  }
+  }) async => await _db.selectGenerated(
+    (db) => db
+        .donePlanItemCount(unassignedOnly ? 1 : 0, goalId, dueFrom, dueTo)
+        .getSingle(),
+  );
 
   Future<List<PlanItem>> doneItems({
     int limit = 30,
@@ -335,42 +328,20 @@ class TaskRepository {
     String? dueFrom,
     String? dueTo,
   }) async {
-    final rows = await items(
-      goalId: unassignedOnly ? null : goalId,
-      status: PlanItemStatus.done,
-      includeDone: true,
-      includeDeferred: true,
-      dueFrom: dueFrom,
-      dueTo: dueTo,
+    final rows = await _db.selectGenerated(
+      (db) => db
+          .donePlanItems(
+            unassignedOnly ? 1 : 0,
+            goalId,
+            dueFrom,
+            dueTo,
+            after?.completedAt,
+            after?.id,
+            limit,
+          )
+          .get(),
     );
-    final filtered = unassignedOnly
-        ? rows.where((item) => item.goalId == null).toList(growable: false)
-        : rows;
-    final sorted = [...filtered]
-      ..sort((left, right) {
-        final leftAt = left.completedAt == null
-            ? ''
-            : formatDateTime(left.completedAt!);
-        final rightAt = right.completedAt == null
-            ? ''
-            : formatDateTime(right.completedAt!);
-        final byTime = rightAt.compareTo(leftAt);
-        if (byTime != 0) return byTime;
-        return right.id.compareTo(left.id);
-      });
-    final afterCursor = after;
-    final page = afterCursor == null
-        ? sorted
-        : sorted.where((item) {
-            final stamp = item.completedAt == null
-                ? ''
-                : formatDateTime(item.completedAt!);
-            final cmp = stamp.compareTo(afterCursor.completedAt);
-            if (cmp < 0) return true;
-            if (cmp > 0) return false;
-            return item.id.compareTo(afterCursor.id) < 0;
-          });
-    return page.take(limit).toList(growable: false);
+    return rows.map(itemFromRow).toList(growable: false);
   }
 
   Future<List<PlanItem>> searchItems({
