@@ -24,12 +24,11 @@ import 'workspace_widgets.dart';
 import 'zhixin_header.dart';
 import 'zhixin_toast.dart';
 
-/// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按数据、学习、通用分组列出
-/// 次级入口。
+/// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按学习数据、备份与同步、
+/// 个性与设置、关于四组列出次级入口。
 ///
 /// 账号卡只放最常用的三件事：看登录与同步状态、立即同步、进账号页；登录、
-/// 找回密码、删除账号这些完整操作仍在账号页。设置页只管偏好配置，记忆、人格、
-/// 插件、数据版本与关于从这里进入。
+/// 找回密码、删除账号这些完整操作仍在账号页。设置页只管偏好配置，学习数据、备份与同步与关于从这里进入。
 class MinePage extends StatefulWidget {
   const MinePage({
     super.key,
@@ -279,7 +278,22 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                   padding: EdgeInsets.only(top: theme.space.sm),
                   child: InlineNotice(message: notice),
                 ),
-              const SectionHeading(title: '数据'),
+              const SectionHeading(title: '学习数据'),
+              GroupCard(
+                children: [
+                  GroupRow(
+                    icon: FLucideIcons.brain,
+                    title: '学习记忆',
+                    onPress: () => openMemory(context),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.trash2,
+                    title: '回收站',
+                    onPress: () => openTrash(context),
+                  ),
+                ],
+              ),
+              const SectionHeading(title: '备份与同步'),
               GroupCard(
                 children: [
                   // 登录状态是读回来的：这一行按登录状态展开收起，不整行插进去，
@@ -305,35 +319,20 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                     title: '从本地备份恢复',
                     onPress: _restoreBackup,
                   ),
+                  GroupRow(
+                    icon: FLucideIcons.userRound,
+                    title: '账号与同步管理',
+                    onPress: () => _push(openAccount),
+                  ),
                 ],
               ),
-              const SectionHeading(title: '学习'),
+              const SectionHeading(title: '个性与设置'),
               GroupCard(
                 children: [
-                  GroupRow(
-                    icon: FLucideIcons.brain,
-                    title: '学习记忆',
-                    onPress: () => openMemory(context),
-                  ),
-                  GroupRow(
-                    icon: FLucideIcons.trash2,
-                    title: '回收站',
-                    onPress: () => openTrash(context),
-                  ),
                   GroupRow(
                     icon: FLucideIcons.sparkles,
                     title: '对话与学习风格',
                     onPress: () => showPersonaStyleSheet(context),
-                  ),
-                ],
-              ),
-              const SectionHeading(title: '通用'),
-              GroupCard(
-                children: [
-                  GroupRow(
-                    icon: FLucideIcons.messageCircle,
-                    title: '反馈',
-                    onPress: () => _push(openFeedback),
                   ),
                   GroupRow(
                     icon: FLucideIcons.settings,
@@ -341,11 +340,21 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                     // 设置页可能改了模型来源；回来之后账号卡不受影响，不必重读。
                     onPress: () => openSettings(context),
                   ),
+                ],
+              ),
+              const SectionHeading(title: '关于'),
+              GroupCard(
+                children: [
                   GroupRow(
                     icon: FLucideIcons.info,
                     title: '关于',
                     trailingText: appVersionLabel,
                     onPress: () => openAbout(context),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.messageCircle,
+                    title: '反馈',
+                    onPress: () => _push(openFeedback),
                   ),
                 ],
               ),
