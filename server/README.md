@@ -18,7 +18,7 @@
 
 服务端按 [ADR-0030](../docs/adr/0030-服务端不建检索索引.md) 实现了嵌入向量缓存与查找接口：检索索引仍由客户端维护，服务端只承担“模型与文本到向量”这一层，换机、索引重建与切换模型时先查池、只补算未命中的片段。`POST /v1/llm/embeddings/lookup` 按对外模型返回池里已有的向量，`POST /v1/llm/embeddings` 带 `X-Zhixin-Embedding-Cache: 1` 时写入池；池按文本哈希共享，账号维度只留链接，同一段文本只存一份原文与一份向量，查找不按账号过滤，上限是整个实例的字节数，清除云端数据与删除账号时先删链接、再回收只被它用过的条目。客户端已于同日接入：索引刷新先按 SHA-256 归并相同片段，再调查找接口取回命中的向量，只嵌入未命中的部分；写缓存标记只在登录且自动同步开启时带上。旧版客户端不调用查找接口，行为不变。
 
-CI 使用临时 PostgreSQL 17 实例执行服务端存储测试；在开发机上可以设置 `ZHIXIN_TEST_DATABASE_URL` 执行同一组用例，连接串须指向允许重建表的专用测试库。
+CI 使用临时 PostgreSQL 17 实例执行服务端存储测试；开发机上的业务测试需要设置 `ZHIXIN_TEST_DATABASE_URL` 指向允许重建表的专用测试库，未设置时依赖 PostgreSQL 的用例会跳过。
 
 账号保留时可以单独清空云端数据：`DELETE /v1/cloud` 依次删除该账号的全部备份、同步行与设备名册、附件索引与对象存储里的字节、嵌入池里这个账号的链接与独占条目，以及对象存储里遗留的字节，成功返回 204，可重复调用，中途失败时重试从剩下的部分继续；清除期间这个账号的写入请求返回 409 `conflict`，客户端退避之后重试，会写设备名册的读请求照常返回、只是不更新名册，账号、会话与本机数据都不受影响。清除之后 `sync_account` 的 `head` 归零、`generation` 加 1，客户端按新世代从零对齐。原来的 `DELETE /v1/backups` 仍然保留，只清空备份；旧的提交序列删除接口已随旧同步协议一并移除。客户端设置页的“清除云端数据”调用 `DELETE /v1/cloud`，并在完成后显示状态、询问是否恢复自动同步。
 
@@ -125,7 +125,7 @@ S2 落地的迁移 `0008_v37_sync_v2.sql` 新建 `sync_account`、`sync_row` 与
 ```
 server/
 ├── api/openapi.yaml            ← 接口契约，唯一真相
-├── cmd/zhixin-api/             ← 入口：读配置、选存储、启动与优雅退出
+├── cmd/zhixin-api/             ← 入口：读配置、连接 PostgreSQL、装配对象存储、启动与优雅退出
 ├── 运维手册.md                  ← 资源清单、授权方式与配置
 ├── internal/
 │   ├── config/                 ← ZHIXIN_* 环境变量与发布清单文件
@@ -150,10 +150,14 @@ server/
 │   ├── routepolicy/            ← 公开操作表，与契约的 security: [] 对齐
 │   ├── secretbox/              ← 来源 key 的 AES-256-GCM 加密
 │   ├── server/                 ← 装配路由与中间件，端到端测试与两台设备的同步走查
-│   ├── store/                  ← 表结构（schema.sql，唯一真相）与 sqlc 查询
+│   ├── store/                  ← 表结构（schema.sql，唯一真相）、编号迁移与 sqlc 查询
+│   ├── store/db/               ← sqlc 生成的查询代码
+│   ├── store/migrations/       ← 编号迁移脚本
 │   ├── store/pg/               ← PostgreSQL 实现：账号、会话、同步行与设备名册、动态配置、备份、附件索引、用量、反馈、活跃数据、嵌入池
 │   ├── syncsvc/                ← Sync v2 行级游标同步、重基线、设备名册与未引用附件回收
-│   └── testutil/               ← 各包处理器测试共用的进程内客户端与 problem 解码
+│   └── testutil/               ← 各包处理器测试共用的辅助工具
+│       ├── authtest/           ← 注册与确认登录方式的测试辅助
+│       └── pgtest/             ← 为业务测试提供独立 PostgreSQL schema 的辅助
 └── Dockerfile
 ```
 
@@ -593,9 +597,10 @@ curl -X POST localhost:8080/v1/telemetry/active \
 
 2026 年 11 月 15 日用 PostgreSQL 17 与从 `RELEASE.2025-10-15T17-29-55Z` 构建的 MinIO 本地联调，服务端为 `9bf7474`。附件校验哈希，重复上传只保留一个对象，另一账号无法读取。约 18 MiB 的备份可上传并逐字节下载，保留两份时最旧对象会清理。删除备份和删除账号后直接列出 bucket，确认相应对象已清除。
 
-提交前先设置指向可重建表的专用测试库的 `ZHIXIN_TEST_DATABASE_URL`，再执行与 CI 相同的检查，步骤见 [server-verify.yml](../.github/workflows/server-verify.yml)：`gofmt`、`go mod tidy -diff`、`go vet ./...`、重新生成 `sqlc` 与 `oapi-codegen` 后核对提交的生成代码没有差异，最后在临时 PostgreSQL 17 上跑 `go test -race ./...`。
+提交前先设置指向可重建表的专用测试库的 `ZHIXIN_TEST_DATABASE_URL`，再执行与 CI 相同的检查，步骤见 [server-verify.yml](../.github/workflows/server-verify.yml)：`gofmt`、`go mod tidy -diff`、`go vet ./...`、重新生成 `sqlc` 与 `oapi-codegen` 后核对提交的生成代码没有差异，最后跑 `go test -race ./...`。
 
 ```bash
+export ZHIXIN_TEST_DATABASE_URL='postgres://user:password@127.0.0.1:5432/zhixin_test?sslmode=disable'  # 指向专用测试库
 gofmt -l .                 # 应当没有输出
 go mod tidy -diff
 go vet ./...
@@ -603,7 +608,7 @@ go tool sqlc generate
 git diff --exit-code -- internal/store/db
 go tool oapi-codegen -config api/cfg.yaml api/openapi.yaml
 git diff --exit-code -- internal/api
-go test ./...
+go test -race ./...
 ```
 
 CI 使用临时 PostgreSQL 17 容器。开发者运行全量测试前需要将 `ZHIXIN_TEST_DATABASE_URL` 设为独立测试库的 PostgreSQL URL，测试账号须有建表和创建 schema 的权限。业务测试在独立的 schema 中建表，用例结束后自动清理。`internal/store/pg` 的结构与迁移测试会删除并重建当前 schema 的业务表，测试连接严禁指向开发库或生产库。未设置测试连接时，依赖 PostgreSQL 的用例会跳过，单元测试通过不能说明业务集成测试通过。生成代码与源文件一起提交，本地漏了重新生成时编译与测试仍可能通过，推上去却会在生成核对上失败。
