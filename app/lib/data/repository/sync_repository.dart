@@ -296,11 +296,15 @@ class SyncRepository {
   });
 
   /// 同一事务写入远端页和游标，遇到本机待推送行时保留原游标。
+  ///
+  /// [prepare] 在同一事务里先落本页附件等前置数据：页内任何一行失败时，
+  /// 附件登记随整页一起回滚，游标停在原处。
   Future<int> applyPage(
     ServerSyncPullResult page, {
     required int after,
     required int generation,
     required void Function() checkIdentity,
+    Future<void> Function(RawExecutor txn)? prepare,
   }) => _tx.run((txn) async {
     final current = await _cursor(txn.executor);
     if (current.lastSeq != after ||
@@ -310,6 +314,7 @@ class SyncRepository {
       throw StateError('同步世代或游标已变化');
     }
     final schemas = <String, List<Map<String, Object?>>>{};
+    if (prepare != null) await prepare(txn.executor);
     var seq = after;
     for (final row in page.rows) {
       if (row.serverSeq <= seq ||

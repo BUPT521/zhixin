@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
@@ -171,10 +172,39 @@ class SyncRosterDevice {
   String get trimmedAlias => alias.trim();
 }
 
+/// 同步为什么不能再按原游标继续。
+enum SyncGenerationCause {
+  /// 页内 `reset_required`：云端已经重建，旧游标整体失效。
+  resetRequired,
+
+  /// 云端世代与服务端确认的世代不同，或 409 返回 `generation_mismatch`。
+  generationMismatch,
+
+  /// 同一世代下本机游标超过了云端 head，说明本机位置不可信。
+  cursorBeyondHead,
+
+  /// 云端已有行，而本机从未开始首推，两边都有数据，不能自动合并。
+  cloudRowsOnFreshInstall,
+}
+
 class SyncGenerationChanged implements Exception {
-  const SyncGenerationChanged();
+  const SyncGenerationChanged([
+    this.cause = SyncGenerationCause.generationMismatch,
+  ]);
+
+  final SyncGenerationCause cause;
+
   @override
-  String toString() => '云端已重建，已暂停同步并保留本机记录。请先备份本机数据，再核对云端内容。';
+  String toString() => switch (cause) {
+    SyncGenerationCause.resetRequired =>
+      '云端已重建，旧同步位置失效。已暂停同步并保留本机记录，请先备份本机数据，再核对云端内容。',
+    SyncGenerationCause.generationMismatch =>
+      '云端世代已变化，已暂停同步并保留本机记录。请先备份本机数据，再核对云端内容。',
+    SyncGenerationCause.cursorBeyondHead =>
+      '本机同步位置超过云端记录，已暂停同步。请核对本机与云端数据后再继续。',
+    SyncGenerationCause.cloudRowsOnFreshInstall =>
+      '本机与云端都有数据，不能自动合并。已暂停同步，请先备份本机数据，再核对云端内容。',
+  };
 }
 
 class SyncService {
@@ -562,7 +592,11 @@ class SyncService {
           (cursor.generation != generation || cursor.lastSeq > state.head)) {
         check();
         await account.setAutoSync(false);
-        throw const SyncGenerationChanged();
+        throw SyncGenerationChanged(
+          cursor.generation == generation
+              ? SyncGenerationCause.cursorBeyondHead
+              : SyncGenerationCause.generationMismatch,
+        );
       }
       final baselinePushStarted =
           cursor.generation == 0 && await repo.baselinePushStarted();
@@ -572,7 +606,9 @@ class SyncService {
         // 已经开始首推但游标没落下，说明上次首推中断，继续上传才是安全方向。
         if (state.head > 0 && !baselinePushStarted) {
           await account.setAutoSync(false);
-          throw const SyncGenerationChanged();
+          throw const SyncGenerationChanged(
+            SyncGenerationCause.cloudRowsOnFreshInstall,
+          );
         }
         if (!confirmed) throw StateError('请先确认首次同步');
         await repo.queueBaseline(check);
@@ -607,21 +643,41 @@ class SyncService {
         });
       }
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
-      Future<void> downloadMissing(Set<String> hashes) async {
+      Future<List<({String hash, Uint8List bytes})>> fetchMissing(
+        Set<String> hashes,
+      ) async {
+        final fetched = <({String hash, Uint8List bytes})>[];
         for (final hash in hashes) {
           if (await assets.verify(database, hash)) continue;
           final bytes = await request((c, t) => c.blobDownload(t, hash));
           if (sha256.convert(bytes).toString() != hash) {
             throw const FormatException('附件校验失败');
           }
-          await database.transaction((txn) async {
-            check();
-            await assets.putBytes(txn, hash, bytes);
-            check();
-          });
-          await cache.write(hash, bytes);
+          fetched.add((hash: hash, bytes: bytes));
+        }
+        return fetched;
+      }
+
+      Future<void> cacheFetched(
+        Iterable<({String hash, Uint8List bytes})> fetched,
+      ) async {
+        for (final item in fetched) {
+          await cache.write(item.hash, item.bytes);
           downloaded++;
         }
+      }
+
+      Future<void> downloadMissing(Set<String> hashes) async {
+        final fetched = await fetchMissing(hashes);
+        if (fetched.isEmpty) return;
+        await database.transaction((txn) async {
+          check();
+          for (final item in fetched) {
+            await assets.putBytes(txn, item.hash, item.bytes);
+          }
+          check();
+        });
+        await cacheFetched(fetched);
       }
 
       final hashes = await AssetStore.currentHashes(database);
@@ -720,10 +776,15 @@ class SyncService {
           if (page.resetRequired || page.generation != generation) {
             check();
             await account.setAutoSync(false);
-            throw const SyncGenerationChanged();
+            throw SyncGenerationChanged(
+              page.resetRequired
+                  ? SyncGenerationCause.resetRequired
+                  : SyncGenerationCause.generationMismatch,
+            );
           }
-          // 本页附件全部校验落盘后才能推进游标。
-          await downloadMissing({
+          // 本页附件先下载校验，再和页内行、游标写进同一事务；行失败时附件
+          // 登记一起回滚，游标不动。
+          final pageAssets = await fetchMissing({
             for (final row in page.rows)
               if (!row.isDeleted && row.payload != null)
                 ...AssetStore.hashesInPayload(row.tableName, row.payload!),
@@ -733,7 +794,15 @@ class SyncService {
             after: after,
             generation: generation,
             checkIdentity: check,
+            prepare: pageAssets.isEmpty
+                ? null
+                : (txn) async {
+                    for (final item in pageAssets) {
+                      await assets.putBytes(txn, item.hash, item.bytes);
+                    }
+                  },
           );
+          await cacheFetched(pageAssets);
           pulled += page.rows.length;
           _head = page.head;
           if (!page.hasMore) break;
@@ -757,8 +826,12 @@ class SyncService {
       if (e.isConflict && e.extra['reason'] == 'generation_mismatch') {
         check();
         await account.setAutoSync(false);
-        _error = const SyncGenerationChanged().toString();
-        throw const SyncGenerationChanged();
+        _error = const SyncGenerationChanged(
+          SyncGenerationCause.generationMismatch,
+        ).toString();
+        throw const SyncGenerationChanged(
+          SyncGenerationCause.generationMismatch,
+        );
       }
       _error = e.toString();
       rethrow;

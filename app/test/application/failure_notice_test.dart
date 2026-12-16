@@ -69,7 +69,14 @@ void main() {
       action: '同步',
       kept: '本机数据没有改动',
     );
-    expect(genChanged, contains('云端已重建'));
+    expect(genChanged, contains('云端世代已变化'));
     expect(genChanged, contains('本机数据没有改动'));
+
+    final reset = failureNotice(
+      const SyncGenerationChanged(SyncGenerationCause.resetRequired),
+      action: '同步',
+      kept: '本机数据没有改动',
+    );
+    expect(reset, contains('云端已重建'));
   });
 }

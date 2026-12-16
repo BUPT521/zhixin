@@ -22,14 +22,15 @@ import 'package:zhixin/domain/models/server_models.dart';
 void main() {
   late SyncRepository repo;
   late WriteTransactions writes;
+  late DriftRawDatabase raw;
   const time = '2026-12-15T00:00:00.000Z';
   const table = 'learning_goal';
   void check() {}
   setUp(() {
-    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
-    addTearDown(db.close);
-    repo = SyncRepository(db);
-    writes = WriteTransactions(db, clock: () => DateTime.parse(time));
+    raw = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(raw.close);
+    repo = SyncRepository(raw);
+    writes = WriteTransactions(raw, clock: () => DateTime.parse(time));
   });
   SyncRowData row(int seq, {bool deleted = false, String id = 'a'}) =>
       SyncRowData(
@@ -179,6 +180,44 @@ void main() {
       reason: '枚举取值不在本机 CHECK 约束里时整页拒绝',
     );
     expect((await repo.cursor()).lastSeq, 1);
+  });
+
+  test('附件与本页行同事务落盘，页内约束失败时附件登记一起回滚', () async {
+    await writes.run(
+      (txn) => txn.insertValues('material', {
+        'id': 'm',
+        'title': 'doc',
+        'source_kind': 'pdf',
+        'created_at': time,
+        'updated_at': time,
+      }),
+    );
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final hash = AssetStore.hashBytes(bytes);
+    final assets = AssetStore();
+    Future<int> applyWithAsset(SyncRowData row) => repo.applyPage(
+      ServerSyncPullResult(
+        head: row.serverSeq,
+        generation: 1,
+        hasMore: false,
+        resetRequired: false,
+        rows: [row],
+      ),
+      after: 0,
+      generation: 1,
+      checkIdentity: check,
+      prepare: (txn) => assets.putBytes(txn, hash, bytes),
+    );
+
+    await expectLater(
+      applyWithAsset(pageRow(1, id: 'p1', pageNo: 0)),
+      throwsA(isA<FormatException>()),
+    );
+    expect(await assets.objectHashes(raw), isEmpty, reason: '本页失败时附件登记不能先落下');
+    expect((await repo.cursor()).lastSeq, 0);
+
+    expect(await applyWithAsset(pageRow(1, id: 'p1')), 1);
+    expect(await assets.objectHashes(raw), {hash});
   });
 
   test('接收云端时本机还有待推记录就拒绝登记游标', () async {

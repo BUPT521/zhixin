@@ -28,4 +28,23 @@ void main() {
       isFalse,
     );
   });
+
+  test('世代变化按原因给出不同说明', () {
+    final messages = {
+      for (final cause in SyncGenerationCause.values)
+        cause: SyncGenerationChanged(cause).toString(),
+    };
+    expect(
+      messages.values.toSet(),
+      hasLength(SyncGenerationCause.values.length),
+      reason: '四种原因不能共用同一句提示',
+    );
+    expect(messages[SyncGenerationCause.resetRequired], contains('云端已重建'));
+    expect(messages[SyncGenerationCause.generationMismatch], contains('世代已变化'));
+    expect(messages[SyncGenerationCause.cursorBeyondHead], contains('超过云端记录'));
+    expect(
+      messages[SyncGenerationCause.cloudRowsOnFreshInstall],
+      contains('都有数据'),
+    );
+  });
 }
