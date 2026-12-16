@@ -206,9 +206,10 @@ class _NowPageState extends State<NowPage>
 
   /// 取一次当前风格；在设置或面板里修改后按最新状态重画顶栏。
   void _syncPersona({bool rebuild = true}) {
+    if (!mounted) return;
     final next = _activePersona;
     if (next?.id == _persona?.id && next?.name == _persona?.name) return;
-    if (rebuild && mounted) {
+    if (rebuild) {
       setState(() => _persona = next);
     } else {
       _persona = next;
