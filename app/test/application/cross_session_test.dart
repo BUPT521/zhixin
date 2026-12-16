@@ -12,10 +12,20 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/rules/time_condition.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 
 import '../support/test_db.dart';
 
 import 'package:zhixin/data/db/sql.dart';
+
+String _stamp(
+  int year,
+  int month,
+  int day,
+  int hour, [
+  int minute = 0,
+  int second = 0,
+]) => formatDateTime(DateTime(year, month, day, hour, minute, second));
 
 class _Corpus {
   _Corpus({
@@ -84,9 +94,9 @@ Future<_Corpus> _seed(RawDatabase db) async {
     db,
     'attempt',
     {
-      'submitted_at': '2026-10-01 09:20:00',
-      'created_at': '2026-10-01 09:05:00',
-      'updated_at': '2026-10-01 09:20:00',
+      'submitted_at': _stamp(2026, 10, 1, 9, 20, 0),
+      'created_at': _stamp(2026, 10, 1, 9, 5, 0),
+      'updated_at': _stamp(2026, 10, 1, 9, 20, 0),
     },
     where: 'id = ?',
     whereArgs: [helped.id],
@@ -103,7 +113,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'attempt',
-    {'submitted_at': '2026-10-03 20:00:00'},
+    {'submitted_at': _stamp(2026, 10, 3, 20, 0, 0)},
     where: 'id = ?',
     whereArgs: [independent.id],
   );
@@ -116,7 +126,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'attempt',
-    {'submitted_at': '2026-10-05 19:00:00'},
+    {'submitted_at': _stamp(2026, 10, 5, 19, 0, 0)},
     where: 'id = ?',
     whereArgs: [other.id],
   );
@@ -132,7 +142,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'attempt',
-    {'submitted_at': '2026-10-10 20:00:00'},
+    {'submitted_at': _stamp(2026, 10, 10, 20, 0, 0)},
     where: 'id = ?',
     whereArgs: [sameQuestionAttempt.id],
   );
@@ -145,7 +155,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'attempt',
-    {'submitted_at': '2026-10-08 20:00:00'},
+    {'submitted_at': _stamp(2026, 10, 8, 20, 0, 0)},
     where: 'id = ?',
     whereArgs: [sameQuestion.id],
   );
@@ -161,7 +171,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'attempt',
-    {'submitted_at': '2026-10-02 10:00:00'},
+    {'submitted_at': _stamp(2026, 10, 2, 10, 0, 0)},
     where: 'id = ?',
     whereArgs: [pageOneAttempt.id],
   );
@@ -409,34 +419,34 @@ void main() {
     }
 
     final first = await addAttempt(
-      submittedAt: '2026-10-01 09:00:00',
+      submittedAt: _stamp(2026, 10, 1, 9, 0, 0),
       answer: '第一次写错',
       isCorrect: false,
     );
     await addAttempt(
-      submittedAt: '2026-10-02 09:00:00',
+      submittedAt: _stamp(2026, 10, 2, 9, 0, 0),
       answer: '第二次写错',
       isCorrect: false,
     );
     final helped = await addAttempt(
-      submittedAt: '2026-10-03 09:00:00',
+      submittedAt: _stamp(2026, 10, 3, 9, 0, 0),
       answer: '看过提示才写对',
       isCorrect: true,
       maxHintLevel: 1,
       withHint: true,
     );
     await addAttempt(
-      submittedAt: '2026-10-04 09:00:00',
+      submittedAt: _stamp(2026, 10, 4, 9, 0, 0),
       answer: '第四次写错',
       isCorrect: false,
     );
     await addAttempt(
-      submittedAt: '2026-10-05 09:00:00',
+      submittedAt: _stamp(2026, 10, 5, 9, 0, 0),
       answer: '第五次写错',
       isCorrect: false,
     );
     final independent = await addAttempt(
-      submittedAt: '2026-10-06 09:00:00',
+      submittedAt: _stamp(2026, 10, 6, 9, 0, 0),
       answer: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
       isCorrect: true,
       redoOfAttemptId: helped,
@@ -514,10 +524,10 @@ void main() {
     }
 
     final current = await record();
-    await submit(current.questionId, '2026-10-01 09:00:00');
-    await submit(current.questionId, '2026-10-02 09:00:00');
+    await submit(current.questionId, _stamp(2026, 10, 1, 9, 0, 0));
+    await submit(current.questionId, _stamp(2026, 10, 2, 9, 0, 0));
     final other = await record();
-    await submit(other.questionId, '2026-10-03 09:00:00');
+    await submit(other.questionId, _stamp(2026, 10, 3, 9, 0, 0));
 
     final service = CrossSessionService(repository: EvidenceRepository(db));
     final summary = await service.resolve(
@@ -570,9 +580,9 @@ void main() {
       return id;
     }
 
-    final inGoal = await record(goalA, '2026-10-01 09:00:00');
-    final otherGoal = await record(goalB, '2026-10-02 09:00:00');
-    final unassigned = await record(null, '2026-10-03 09:00:00');
+    final inGoal = await record(goalA, _stamp(2026, 10, 1, 9, 0, 0));
+    final otherGoal = await record(goalB, _stamp(2026, 10, 2, 9, 0, 0));
+    final unassigned = await record(null, _stamp(2026, 10, 3, 9, 0, 0));
 
     final summary =
         await CrossSessionService(repository: EvidenceRepository(db)).resolve(

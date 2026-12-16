@@ -20,10 +20,20 @@ import '../support/direct_vector_store.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 
 import '../support/test_db.dart';
 
 import 'package:zhixin/data/db/sql.dart';
+
+String _stamp(
+  int year,
+  int month,
+  int day,
+  int hour, [
+  int minute = 0,
+  int second = 0,
+]) => formatDateTime(DateTime(year, month, day, hour, minute, second));
 
 /// 固定的合成历史；时间、作答条件与更正都写死在用例里，重跑得到同一组结果。
 class LongMemCase {
@@ -122,7 +132,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'material_page',
-    {'updated_at': '2026-10-01 09:00:00'},
+    {'updated_at': _stamp(2026, 10, 1, 9, 0, 0)},
     where: 'material_id = ? AND page_no = ?',
     whereArgs: [materialProbability, 7],
   );
@@ -137,7 +147,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     await updateRow(
       db,
       'material_page',
-      {'updated_at': '2026-10-08 0${page - 19}:00:00'},
+      {'updated_at': _stamp(2026, 10, 8, page - 19)},
       where: 'material_id = ? AND page_no = ?',
       whereArgs: [materialProbability, page],
     );
@@ -192,9 +202,9 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     db,
     'attempt',
     {
-      'submitted_at': '2026-10-01 09:20:00',
-      'created_at': '2026-10-01 09:05:00',
-      'updated_at': '2026-10-01 09:20:00',
+      'submitted_at': _stamp(2026, 10, 1, 9, 20, 0),
+      'created_at': _stamp(2026, 10, 1, 9, 5, 0),
+      'updated_at': _stamp(2026, 10, 1, 9, 20, 0),
     },
     where: 'id = ?',
     whereArgs: [helped.id],
@@ -202,7 +212,10 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'conversation',
-    {'created_at': '2026-10-01 09:00:00', 'updated_at': '2026-10-01 09:20:00'},
+    {
+      'created_at': _stamp(2026, 10, 1, 9, 0, 0),
+      'updated_at': _stamp(2026, 10, 1, 9, 20, 0),
+    },
     where: 'id = ?',
     whereArgs: [conversationQuestion],
   );
@@ -217,9 +230,9 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     db,
     'attempt',
     {
-      'submitted_at': '2026-10-02 21:00:00',
-      'created_at': '2026-10-02 20:50:00',
-      'updated_at': '2026-10-02 21:00:00',
+      'submitted_at': _stamp(2026, 10, 2, 21, 0, 0),
+      'created_at': _stamp(2026, 10, 2, 20, 50, 0),
+      'updated_at': _stamp(2026, 10, 2, 21, 0, 0),
     },
     where: 'id = ?',
     whereArgs: [wrong.id],
@@ -238,9 +251,9 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     db,
     'attempt',
     {
-      'submitted_at': '2026-10-03 20:00:00',
-      'created_at': '2026-10-03 19:55:00',
-      'updated_at': '2026-10-03 20:00:00',
+      'submitted_at': _stamp(2026, 10, 3, 20, 0, 0),
+      'created_at': _stamp(2026, 10, 3, 19, 55, 0),
+      'updated_at': _stamp(2026, 10, 3, 20, 0, 0),
     },
     where: 'id = ?',
     whereArgs: [independent.id],
@@ -259,7 +272,10 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'conversation',
-    {'created_at': '2026-10-05 19:00:00', 'updated_at': '2026-10-05 19:00:00'},
+    {
+      'created_at': _stamp(2026, 10, 5, 19, 0, 0),
+      'updated_at': _stamp(2026, 10, 5, 19, 0, 0),
+    },
     where: 'id = ?',
     whereArgs: [conversationEntropy],
   );
@@ -277,7 +293,10 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'conversation',
-    {'created_at': '2026-10-06 10:00:00', 'updated_at': '2026-10-06 10:00:00'},
+    {
+      'created_at': _stamp(2026, 10, 6, 10, 0, 0),
+      'updated_at': _stamp(2026, 10, 6, 10, 0, 0),
+    },
     where: 'id = ?',
     whereArgs: [conversationLinear],
   );
@@ -291,7 +310,10 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   await updateRow(
     db,
     'conversation',
-    {'created_at': '2026-10-07 08:00:00', 'updated_at': '2026-10-07 08:00:00'},
+    {
+      'created_at': _stamp(2026, 10, 7, 8, 0, 0),
+      'updated_at': _stamp(2026, 10, 7, 8, 0, 0),
+    },
     where: 'id = ?',
     whereArgs: [conversationUnassigned],
   );
@@ -302,7 +324,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     'material_page',
     {
       'content': '熵衡量系统的混乱程度，不等于能量，也不能直接换算成能量。',
-      'updated_at': '2026-10-11 09:00:00',
+      'updated_at': _stamp(2026, 10, 11, 9, 0, 0),
     },
     where: 'material_id = ? AND page_no = ?',
     whereArgs: [materialProbability, 12],
