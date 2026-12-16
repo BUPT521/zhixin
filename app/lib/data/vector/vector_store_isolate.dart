@@ -36,6 +36,7 @@ class IsolateVectorStore implements VectorStore {
   int _nextId = 1;
   bool _closed = false;
   Future<void>? _closing;
+  final Completer<void> _exited = Completer<void>();
 
   /// 打开索引；引擎初始化、打开 collection 与建表都在后台线程完成。
   ///
@@ -84,6 +85,7 @@ class IsolateVectorStore implements VectorStore {
       }
       store._failPending(const VectorStoreFailure('后台索引线程已经退出'));
       store._closed = true;
+      if (!store._exited.isCompleted) store._exited.complete();
       control.close();
       responses.close();
     });
@@ -272,13 +274,20 @@ class IsolateVectorStore implements VectorStore {
     final completer = Completer<Object?>();
     final id = _nextId++;
     _pending[id] = completer;
+    var acknowledged = false;
     try {
       _commands.send(CloseRequest(id).encode());
       // 等后台线程关闭数据库再释放端口；不设超时，避免在测试的假时钟里留下
       // 悬空的 Timer。后台线程意外退出时由控制端口的退出消息结束等待。
       await completer.future;
+      acknowledged = true;
     } catch (_) {
       // 后台线程已经退出、关闭命令发不出去时不必再报一次。
+    }
+    if (acknowledged) {
+      // 回执只说明原生句柄已经关闭；再等控制端口的退出消息，保证后台线程
+      // 已经结束之后再让调用方删除或重建同一路径。
+      await _exited.future;
     }
     await _controlSubscription?.cancel();
     _control?.close();

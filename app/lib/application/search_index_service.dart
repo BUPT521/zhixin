@@ -190,7 +190,6 @@ class SearchIndexService {
     final existing = _storeHandle.store;
     if (existing != null && existing.spec.indexKey != nextModel) {
       _storeHandle.store = null;
-      _storeHandle.opening = null;
       unawaited(_storeHandle.run(existing.close));
     }
     if (previousModel != nextModel) _lastRefresh = null;
@@ -198,7 +197,6 @@ class SearchIndexService {
 
   void _invalidateOperations() {
     _generation++;
-    _storeHandle.opening = null;
     _refreshing = null;
   }
 
@@ -227,9 +225,11 @@ class SearchIndexService {
     EmbeddingModelSpec spec,
   ) async {
     _requireCurrent(generation);
-    final opening = _storeHandle.opening;
-    if (opening != null) {
-      final store = await opening;
+    final pending = _storeHandle.opening;
+    if (pending != null &&
+        pending.generation == generation &&
+        pending.specKey == spec.indexKey) {
+      final store = await pending.future;
       _requireCurrent(generation);
       if (store.spec.indexKey == spec.indexKey && !store.closed) {
         return store;
@@ -266,13 +266,16 @@ class SearchIndexService {
       _storeHandle.store = store;
       return store;
     });
-    _storeHandle.opening = future;
+    final opening = _PendingOpen(generation, spec.indexKey, future);
+    _storeHandle.opening = opening;
     try {
       final store = await future;
       _requireCurrent(generation);
       return store;
     } finally {
-      if (identical(_storeHandle.opening, future)) _storeHandle.opening = null;
+      if (identical(_storeHandle.opening, opening)) {
+        _storeHandle.opening = null;
+      }
     }
   }
 
@@ -649,16 +652,27 @@ class SearchIndexService {
     final opening = handle.opening;
     handle.store = null;
     handle.opening = null;
-    if (store == null && opening != null) {
+    var closing = store;
+    if (opening != null) {
+      VectorStore? opened;
       try {
-        store = await opening;
+        opened = await opening.future;
       } catch (_) {
-        store = null;
+        opened = null;
+      }
+      if (opened != null) {
+        if (closing == null) {
+          closing = opened;
+        } else if (!identical(opened, closing)) {
+          try {
+            await opened.close();
+          } catch (_) {}
+        }
       }
     }
-    if (store == null) return;
+    if (closing == null || closing.closed) return;
     try {
-      await store.close();
+      await closing.close();
     } catch (_) {}
   }
 
@@ -686,7 +700,7 @@ class SearchIndexService {
 
 class _StoreHandle {
   VectorStore? store;
-  Future<VectorStore>? opening;
+  _PendingOpen? opening;
 
   Future<void> _operations = Zone.root.run(Future<void>.value);
 
@@ -695,6 +709,16 @@ class _StoreHandle {
     _operations = next.then<void>((_) {}, onError: (Object _) {});
     return next;
   }
+}
+
+/// 一次正在进行的打开；记录发起时的代次与模型，迟到的打开仍由打开流程
+/// 自己判断是否过期并关闭，关闭入口只需等待最新的打开任务完成。
+class _PendingOpen {
+  const _PendingOpen(this.generation, this.specKey, this.future);
+
+  final int generation;
+  final String specKey;
+  final Future<VectorStore> future;
 }
 
 /// 索引规模与状态；界面只显示这些信息，不读取向量内容。

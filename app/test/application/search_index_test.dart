@@ -427,6 +427,47 @@ void main() {
     expect(opens, 2);
   });
 
+  test('释放等待正在进行的打开，旧任务自行关闭后不再重复关闭', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final opening = Completer<void>();
+    final releaseOpen = Completer<void>();
+    var opens = 0;
+    var closes = 0;
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      storeOpener: (spec) async {
+        opens++;
+        if (!opening.isCompleted) opening.complete();
+        await releaseOpen.future;
+        return _TrackedStore(MemoryVectorIndex(spec), () async => closes++);
+      },
+    );
+    addTearDown(() async {
+      if (!releaseOpen.isCompleted) releaseOpen.complete();
+      await service.close();
+    });
+
+    final pendingRefresh = service.refresh();
+    await opening.future;
+    var released = false;
+    final releasing = service.release().then((_) => released = true);
+    await pumpEventQueue();
+    expect(released, isFalse, reason: '打开还没结束时释放不能先返回');
+
+    releaseOpen.complete();
+    await releasing;
+    expect(released, isTrue);
+    expect(closes, 1);
+    expect((await pendingRefresh).failure, IndexFailure.cancelled);
+
+    expect((await service.refresh()).failure, IndexFailure.none);
+    expect(opens, 2);
+  });
+
   test('清空索引复用已经打开的句柄，不另开一份', () async {
     final db = await openTestDb();
     addTearDown(db.close);

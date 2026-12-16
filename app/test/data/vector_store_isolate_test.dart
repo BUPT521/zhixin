@@ -257,4 +257,28 @@ void main() {
     );
     expect(occupied.existsSync(), isTrue);
   }, skip: skip);
+
+  test('关闭等待后台线程退出，随后可立即删除并重建同一路径', () async {
+    final store = await IsolateVectorStore.open(path: indexPath(), spec: _spec);
+    await _replace(
+      store,
+      chunks: const ['熵是系统混乱程度的度量。'],
+      vectors: const [
+        [1, 0, 0, 0],
+      ],
+    );
+    expect(await store.entryCount(), 1);
+
+    await store.close();
+    await store.close();
+    expect(Directory(indexPath()).existsSync(), isTrue);
+
+    directory.deleteSync(recursive: true);
+    final reopened = await IsolateVectorStore.open(
+      path: indexPath(),
+      spec: _spec,
+    );
+    addTearDown(reopened.close);
+    expect(await reopened.entryCount(), 0);
+  }, skip: skip);
 }
