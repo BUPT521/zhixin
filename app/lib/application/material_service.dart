@@ -158,15 +158,30 @@ class MaterialService {
     if (bytes.length > maxPdfBytes) {
       throw const UserFailure('PDF 文件超过 32 MB 限制');
     }
+    final identity = accountService.identityEpoch;
+    final epoch = expectedEpoch ?? runtime.dataEpoch;
+    void checkCurrent() {
+      if (runtime.dataEpoch != epoch ||
+          accountService.identityEpoch != identity ||
+          accountService.disposed ||
+          !accountService.networkAllowed) {
+        throw const UserFailure('数据、账号或联网授权已变更，请重新导入 PDF');
+      }
+    }
+
+    checkCurrent();
     final hash = sha256.convert(bytes).toString();
     final defaultTitle = title?.trim().isNotEmpty == true
         ? title!.trim()
         : fileName.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
     final parsed = await accountService.call((client, token) async {
+      checkCurrent();
       final existing = await client.blobsExist(token, [hash]);
       if (!existing.contains(hash)) {
+        checkCurrent();
         await client.blobUpload(token, hash, bytes);
       }
+      checkCurrent();
       return client.parsePdf(
         token,
         sha256: hash,
@@ -184,6 +199,7 @@ class MaterialService {
     if (imageHashes.isNotEmpty) {
       await accountService.call((client, token) async {
         for (final imgHash in imageHashes) {
+          checkCurrent();
           final imgBytes = await client.blobDownload(token, imgHash);
           if (sha256.convert(imgBytes).toString() != imgHash) {
             throw const UserFailure('解析页图校验失败，请重试导入');
@@ -194,9 +210,7 @@ class MaterialService {
     }
 
     final materialId = await transactions.run((txn) async {
-      if (expectedEpoch != null && runtime.dataEpoch != expectedEpoch) {
-        throw const UserFailure('数据版本已变更，请重新导入 PDF');
-      }
+      checkCurrent();
       final store = assets;
       if (store != null) {
         for (final entry in pageImages.entries) {
@@ -215,7 +229,7 @@ class MaterialService {
             imageHash: page.imageHash,
           ),
       ];
-      return materials.createWithPages(
+      final id = await materials.createWithPages(
         title: resolvedTitle,
         kind: MaterialSourceKind.pdf,
         sourceRef: fileName,
@@ -227,6 +241,8 @@ class MaterialService {
         sourceFile: (name: fileName, hash: hash, bytes: bytes),
         transaction: txn,
       );
+      checkCurrent();
+      return id;
     });
     return (
       materialId: materialId,

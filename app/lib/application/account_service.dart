@@ -299,7 +299,7 @@ class AccountService {
     _client = null;
     if (previousOrigin == nextOrigin) return;
     _advanceEpoch();
-    await store.clear();
+    await _serializeIdentityWrite(store.clear);
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(false);
@@ -408,7 +408,7 @@ class AccountService {
     // 退出途中换了账号或实例：不能清掉新的登录状态。
     if (epoch != _epoch) return;
     _advanceEpoch();
-    await store.clear();
+    await _serializeIdentityWrite(store.clear);
     await onSignedOut?.call(deleteSpace);
   }
 
@@ -422,6 +422,7 @@ class AccountService {
     final client = await _requireClient();
     final fresh = await _fresh(session);
     final token = fresh.accessToken;
+    _requireNetwork();
     try {
       await client.deleteMe(token, password: password);
     } on ServerProblem catch (error) {
@@ -432,7 +433,7 @@ class AccountService {
     // 删除请求途中切了账号：不能清掉新会话，也不能当作旧账号已经删除。
     _ensureIdentityUnchanged(epoch);
     _advanceEpoch();
-    await store.clear();
+    await _serializeIdentityWrite(store.clear);
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(true);
@@ -475,7 +476,8 @@ class AccountService {
         remote,
         serverOrigin: session.serverOrigin,
       );
-      await store.saveProfile(profile);
+      await _serializeIdentityWrite(() => store.saveProfile(profile));
+      _ensureIdentityUnchanged(epoch);
       return AccountSnapshot(
         serverBaseUrl: await serverBaseUrl(),
         session: session,
@@ -529,7 +531,7 @@ class AccountService {
     );
     _ensureIdentityUnchanged(epoch);
     _advanceEpoch();
-    await store.clear();
+    await _serializeIdentityWrite(store.clear);
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(false);
@@ -550,11 +552,13 @@ class AccountService {
     final client = await _requireClient();
     final fresh = await _fresh(session);
     final token = fresh.accessToken;
+    _requireNetwork();
     try {
       return await action(client, token);
     } on ServerProblem catch (error) {
       if (!error.isUnauthorized || error.code == 'invalid_credentials') rethrow;
       final retry = await _refreshStale(fresh);
+      _requireNetwork();
       return action(client, retry.accessToken);
     }
   }
@@ -796,7 +800,10 @@ class AccountService {
     final sessionEpoch = _epoch;
     await _saveSessionForEpoch(sessionEpoch, session);
     if (sessionEpoch != _epoch) throw const AccountSignedOut();
-    if (profile != null) await store.saveProfile(profile);
+    if (profile != null) {
+      await _serializeIdentityWrite(() => store.saveProfile(profile));
+    }
+    _ensureIdentityUnchanged(sessionEpoch);
     final signedIn = onSignedIn;
     if (signedIn != null) {
       final result = AccountSnapshot(
@@ -934,8 +941,12 @@ class AccountService {
         throw const AccountSignedOut();
       }
       final requestId = await _prepareRefreshRequest(current, epoch);
-      Future<ServerTokens> attempt() =>
-          client.refresh(current.refreshToken, requestId: requestId);
+      Future<ServerTokens> attempt() {
+        _ensureIdentityUnchanged(epoch);
+        _requireNetwork();
+        return client.refresh(current.refreshToken, requestId: requestId);
+      }
+
       ServerTokens tokens;
       try {
         tokens = await attempt();
@@ -1000,43 +1011,68 @@ class AccountService {
     return requestId;
   }
 
+  // 各空间共用安全存储。旧服务销毁后已经发出的写入也必须先结束。
+  static Completer<void>? _identityWrites;
+
+  static Future<void> _serializeIdentityWrite(
+    Future<void> Function() action,
+  ) async {
+    final previous = _identityWrites;
+    final done = _identityWrites = Completer<void>();
+    try {
+      if (previous != null) await previous.future;
+      await action();
+    } finally {
+      if (identical(_identityWrites, done)) _identityWrites = null;
+      done.complete();
+    }
+  }
+
   /// 保存会话并在保存前后核对身份代次。
   ///
   /// 保存期间换了账号或实例时，这次写入属于旧身份：如果落盘的仍是这份会话就清
   /// 掉，避免退出登录或换账号之后旧令牌又被写回来，然后按未登录处理。
-  Future<void> _saveSessionForEpoch(int epoch, AccountSession session) async {
-    _ensureIdentityUnchanged(epoch);
-    await store.save(session);
-    if (epoch == _epoch) return;
-    if (!_disposed) {
-      try {
-        final stored = await store.read();
-        if (stored != null &&
-            stored.userId == session.userId &&
-            stored.serverOrigin == session.serverOrigin &&
-            stored.accessToken == session.accessToken &&
-            stored.refreshToken == session.refreshToken) {
-          await store.clear();
+  Future<void> _saveSessionForEpoch(int epoch, AccountSession session) =>
+      _serializeIdentityWrite(() async {
+        _ensureIdentityUnchanged(epoch);
+        await store.save(session);
+        if (epoch == _epoch) return;
+        if (!_disposed) {
+          try {
+            final stored = await store.read();
+            if (stored != null &&
+                stored.userId == session.userId &&
+                stored.serverOrigin == session.serverOrigin &&
+                stored.accessToken == session.accessToken &&
+                stored.refreshToken == session.refreshToken) {
+              await store.clear();
+            }
+          } catch (_) {
+            // 清理旧会话失败不改变这次结果已经作废。
+          }
         }
-      } catch (_) {
-        // 清理旧会话失败不改变这次结果已经作废。
-      }
-    }
-    throw const AccountSignedOut();
-  }
+        throw const AccountSignedOut();
+      });
 
   Future<void> _expireSession(int epoch) async {
     if (_disposed || epoch != _epoch) return;
     _advanceEpoch();
-    await store.clear();
+    await _serializeIdentityWrite(store.clear);
     onSessionExpired?.call();
   }
 
-  Future<ServerClient> _requireClient() async {
-    if (!networkAllowed) {
+  void _requireNetwork() {
+    if (_disposed || !networkAllowed) {
       throw const AccountConfigException('请先阅读并同意用户须知与隐私政策');
     }
+  }
+
+  Future<ServerClient> _requireClient() async {
+    _requireNetwork();
+    final epoch = _epoch;
     final base = await serverBaseUrl();
+    _ensureIdentityUnchanged(epoch);
+    _requireNetwork();
     if (base.isEmpty) {
       throw const AccountConfigException('请在开发者模式页面中填写知新服务地址');
     }

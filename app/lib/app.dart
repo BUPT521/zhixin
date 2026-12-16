@@ -641,7 +641,7 @@ class _SpaceRecoveryPageState extends State<_SpaceRecoveryPage> {
 /// 首页上的补同意：首页照常显示，首帧之后再弹同意对话框。
 ///
 /// 老用户与须知改版走这一条，首页在同意之前不联网（`networkAllowed` 为假），
-/// 关掉对话框就留在纯本机模式，之后可以在设置页的同意入口补上。
+/// 用户可以选择“同意并继续”或“暂时退出”。
 class _ConsentOnHome extends StatefulWidget {
   const _ConsentOnHome({required this.controller});
 
@@ -671,8 +671,7 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
         report: true,
         finish: true,
       );
-      // 回答过这次询问（同意或只在本机）就写完成标记：下次启动直接进首页，
-      // 不再因为没走完引导把老用户带回登录页。
+      // 同意后补记引导完成状态，避免下次启动再次进入登录页。
       if (!widget.controller.finished &&
           widget.controller.record.termsVersion >= kTermsVersion) {
         await widget.controller.finish();

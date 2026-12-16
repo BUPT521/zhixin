@@ -81,8 +81,10 @@ class ActiveReportService {
       if (await store.lastReportDay() == day) return;
       final installId = await store.installId();
       if (!_canUseNetwork) return;
+      final base = await serverBaseUrl();
+      if (!await store.enabled() || await signedIn() || !_canUseNetwork) return;
       await withServerClient(
-        await serverBaseUrl(),
+        base,
         (client) => _send(client, installId),
         clientFactory: clientFactory,
         disposeProvided: true,
@@ -99,7 +101,7 @@ class ActiveReportService {
       await _post(client, installId);
     } catch (error, stack) {
       await Future<void>.delayed(retryDelay);
-      if (!_canUseNetwork) {
+      if (!await store.enabled() || await signedIn() || !_canUseNetwork) {
         // 等待重试期间同意状态变了：这次上报不算成功，不能记成当天已经上报。
         Error.throwWithStackTrace(error, stack);
       }

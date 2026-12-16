@@ -43,6 +43,30 @@ void main() {
     retryDelay: Duration.zero,
   );
 
+  test('读取地址时撤回同意，不创建上报客户端或登记成功', () async {
+    await store.markNoticeSeen();
+    var allowed = true;
+    var created = false;
+    await ActiveReportService(
+      store: store,
+      signedIn: () async => false,
+      networkAllowed: () => allowed,
+      serverBaseUrl: () async {
+        allowed = false;
+        return 'http://server.test';
+      },
+      crashLog: crashLog,
+      appVersion: 'test',
+      clientFactory: (_) {
+        created = true;
+        throw StateError('unexpected client');
+      },
+    ).reportIfDue();
+    expect(allowed, isFalse);
+    expect(created, isFalse);
+    expect(await store.lastReportDay(), isNull);
+  });
+
   test('不登录时每天上报一次，内容只有标识、版本与平台', () async {
     var requests = 0;
     var body = <String, Object?>{};

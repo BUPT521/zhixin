@@ -65,6 +65,26 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
+  test('等待账号服务地址时撤回同意，不创建客户端', () async {
+    var allowed = true;
+    var created = false;
+    final service = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      networkAllowed: () => allowed,
+      clientFactory: (_) {
+        created = true;
+        throw StateError('unexpected client');
+      },
+    );
+    addTearDown(service.dispose);
+    final request = service.requestRegisterVerification('test@example.com');
+    allowed = false;
+    await expectLater(request, throwsA(isA<AccountConfigException>()));
+    expect(created, isFalse);
+  });
+
   test('知新 API Key 使用账号令牌，输错当前密码时不刷新会话', () async {
     final operations = <String>[];
     final backend = server.client;
@@ -561,6 +581,48 @@ void main() {
     expect(server.refreshRequests, hasLength(1));
     // 从读会话开始共享：两次调用各读一次，刷新任务读一次，没有第四次读数。
     expect(secrets.sessionReads, 3);
+  });
+
+  test('旧刷新写入阻塞期间登录新账号，最终只保留新会话', () async {
+    final secrets = _BlockedSessionStore();
+    final store = AccountStore(secrets);
+    var clock = DateTime.now();
+    final service = AccountService(
+      store: store,
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      now: () => clock,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
+    addTearDown(service.dispose);
+    Future<AccountSnapshot> register(String id) => service.register(
+      identifier: '$id@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    await register('first');
+    final epoch = service.identityEpoch;
+    clock = clock.add(const Duration(hours: 2));
+    secrets.blockNext = true;
+    final refresh = expectLater(
+      service.quota(),
+      throwsA(isA<AccountSignedOut>()),
+    );
+    await secrets.blocked.future;
+    final login = register('second');
+    try {
+      for (var i = 0; i < 200 && service.identityEpoch == epoch; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(service.identityEpoch, greaterThan(epoch));
+      expect(secrets.overlap, isFalse);
+    } finally {
+      secrets.release.complete();
+    }
+    await refresh;
+    final signedIn = await login;
+    expect((await store.read())?.accessToken, signedIn.session!.accessToken);
   });
 
   test('换账号与退出登录清除本次刷新标识', () async {
@@ -1304,4 +1366,25 @@ Future<void> _waitUntilSessionRotated(
     await Future<void>.delayed(Duration.zero);
   }
   fail('刷新结果没有写入会话');
+}
+
+class _BlockedSessionStore extends MemorySecretStore {
+  final blocked = Completer<void>();
+  final release = Completer<void>();
+  bool blockNext = false;
+  bool overlap = false;
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (key == AccountStore.sessionKey) {
+      if (blockNext) {
+        blockNext = false;
+        blocked.complete();
+        await release.future;
+      } else if (blocked.isCompleted && !release.isCompleted) {
+        overlap = true;
+      }
+    }
+    await super.write(key, value);
+  }
 }
