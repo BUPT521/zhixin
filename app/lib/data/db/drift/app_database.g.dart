@@ -10584,6 +10584,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<int>('count'));
   }
 
+  Selectable<QuestionRow> reviewQuestions(
+    String? goalId,
+    String tagIds,
+    String nowUtcIso,
+  ) {
+    return customSelect(
+      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND (?1 IS NULL OR q.goal_id = ?1) AND (json_array_length(?2) = 0 OR (SELECT COUNT(DISTINCT qt.tag_id) FROM question_tag AS qt WHERE qt.question_id = q.id AND qt.deleted_at IS NULL AND qt.tag_id IN (SELECT value FROM json_each(?2))) = json_array_length(?2)) ORDER BY CASE WHEN q.next_review_at IS NOT NULL AND q.next_review_at <= ?3 THEN 0 ELSE 1 END, q.last_attempted_at ASC, q.id ASC',
+      variables: [
+        Variable<String>(goalId),
+        Variable<String>(tagIds),
+        Variable<String>(nowUtcIso),
+      ],
+      readsFrom: {this.questions, this.questionTags},
+    ).asyncMap(this.questions.mapFromRow);
+  }
+
   Selectable<QuestionRow> questionsList(
     String? goalId,
     String? materialId,

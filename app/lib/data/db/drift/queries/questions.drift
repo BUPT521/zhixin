@@ -30,6 +30,32 @@ WHERE q.deleted_at IS NULL
   AND q.next_review_at IS NOT NULL
   AND q.next_review_at <= :nowUtcIso;
 
+-- 主动复习队列（02 第 4 章）：按目标与标签交集筛选，包含已掌握题；先列到期题，
+-- 组内按最久未练排序，没练过的排最前，同一时刻按题目 ID 升序。
+reviewQuestions(
+  REQUIRED :goalId AS TEXT OR NULL,
+  REQUIRED :tagIds AS TEXT,
+  REQUIRED :nowUtcIso AS TEXT
+):
+SELECT q.* FROM question q
+WHERE q.deleted_at IS NULL
+  AND (:goalId IS NULL OR q.goal_id = :goalId)
+  AND (
+    json_array_length(:tagIds) = 0
+    OR (
+      SELECT COUNT(DISTINCT qt.tag_id) FROM question_tag qt
+      WHERE qt.question_id = q.id
+        AND qt.deleted_at IS NULL
+        AND qt.tag_id IN (SELECT value FROM json_each(:tagIds))
+    ) = json_array_length(:tagIds)
+  )
+ORDER BY
+  CASE
+    WHEN q.next_review_at IS NOT NULL AND q.next_review_at <= :nowUtcIso
+    THEN 0 ELSE 1 END,
+  q.last_attempted_at ASC,
+  q.id ASC;
+
 questionsList(
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :materialId AS TEXT OR NULL,

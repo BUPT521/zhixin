@@ -44,6 +44,7 @@ class LearningPage extends StatefulWidget {
     this.reviewMode = false,
     this.startRedo = false,
     this.planItemId,
+    this.reviewQueue,
   });
 
   final String questionId;
@@ -52,6 +53,9 @@ class LearningPage extends StatefulWidget {
 
   /// 从记录页的复查入口进入时直接进入独立重做，不再让用户先点一次。
   final bool startRedo;
+
+  /// 主动复习这一轮的题号，第一项就是当前题；为空或只有一题时不显示下一题。
+  final List<String>? reviewQueue;
 
   @override
   State<LearningPage> createState() => _LearningPageState();
@@ -738,6 +742,19 @@ class _LearningPageState extends State<LearningPage>
     if (mounted) Navigator.of(context).pop();
   }
 
+  /// 主动复习的下一题：先落下草稿，再替换当前页；本轮题号沿用开始时固定的那组。
+  Future<void> _nextReviewQuestion() async {
+    final queue = widget.reviewQueue;
+    if (_leaving || _busy || queue == null || queue.length < 2) return;
+    _leaving = true;
+    final saved = await _saveDraft(notify: false);
+    if (!saved || !mounted) {
+      _leaving = false;
+      return;
+    }
+    await replaceReviewQuestion(context, queue.sublist(1));
+  }
+
   @override
   Widget build(BuildContext context) {
     return LiveView<QuestionView>(
@@ -773,6 +790,13 @@ class _LearningPageState extends State<LearningPage>
                   ZhixinHeaderButton(
                     label: '讨论',
                     onPressed: _busy ? null : _openDiscussion,
+                  ),
+                if ((widget.reviewQueue?.length ?? 0) > 1)
+                  ZhixinHeaderButton(
+                    label: '下一题',
+                    onPressed: view == null || _busy
+                        ? null
+                        : _nextReviewQuestion,
                   ),
                 if (view != null)
                   moreMenu(

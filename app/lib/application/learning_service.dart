@@ -262,6 +262,20 @@ class LearningService {
 
   Future<int> dueQuestionCount() => questions.dueCount(runtime.policy.now);
 
+  /// 主动复习一轮的题号：按目标与标签交集筛选，包含已掌握题。开始时固定
+  /// 这组题号，之后每题的调度变化不再影响本轮。
+  Future<List<String>> activeReviewIds({
+    String? goalId,
+    List<String> tagIds = const [],
+  }) async {
+    final queue = await questions.reviewQueue(
+      goalId: goalId,
+      tagIds: tagIds,
+      now: runtime.policy.now,
+    );
+    return [for (final question in queue) question.id];
+  }
+
   Future<List<Question>> listQuestions({
     String? goalId,
     String? materialId,

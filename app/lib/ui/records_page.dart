@@ -390,6 +390,13 @@ class _RecordsPageState extends State<RecordsPage>
             active: _filtered,
             onPressed: _openFilterSheet,
           ),
+          if (_tab == RecordsTab.questions)
+            ZhixinHeaderAction(
+              key: const ValueKey('records-review-entry'),
+              icon: FLucideIcons.refreshCw,
+              tooltip: '开始主动复习',
+              onPressed: _startActiveReview,
+            ),
         ],
       ),
       child: TabbedPageFrame(
@@ -445,6 +452,20 @@ class _RecordsPageState extends State<RecordsPage>
         ),
       ),
     );
+  }
+
+  /// 按当前筛选里的目标与标签开始一轮主动复习；掌握度不参与，已掌握题也能进。
+  Future<void> _startActiveReview() async {
+    final ids = await AppScope.of(context).chat.learning.activeReviewIds(
+      goalId: _filter.goalId,
+      tagIds: [?_filter.tagId],
+    );
+    if (!mounted) return;
+    if (ids.isEmpty) {
+      showToast(context, '没有符合条件的题目，先放宽目标或标签再试。');
+      return;
+    }
+    await openReviewRound(context, ids);
   }
 
   bool get _filtered => _filter.isActive;

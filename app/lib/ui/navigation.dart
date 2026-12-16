@@ -107,6 +107,35 @@ Future<void> openLearningRedo(BuildContext context, String questionId) =>
       ),
     );
 
+/// 开始一轮主动复习：本轮题号在进入第一题前固定，逐题替换当前页。
+Future<void> openReviewRound(BuildContext context, List<String> questionIds) {
+  if (questionIds.isEmpty) return Future.value();
+  return _push<void>(
+    context,
+    (_) => LearningPage(
+      questionId: questionIds.first,
+      reviewMode: true,
+      reviewQueue: questionIds,
+    ),
+  );
+}
+
+/// 主动复习换到下一题：保留同一组题号，替换当前页，退出直接回到入口。
+Future<void> replaceReviewQuestion(
+  BuildContext context,
+  List<String> questionIds,
+) => Navigator.of(context).pushReplacement<void, void>(
+  MaterialPageRoute<void>(
+    builder: (routeContext) => SpaceSwitchGuard(
+      child: LearningPage(
+        questionId: questionIds.first,
+        reviewMode: true,
+        reviewQueue: questionIds,
+      ),
+    ),
+  ),
+);
+
 /// 打开一条已有讨论。
 Future<void> openDiscussion(
   BuildContext context,

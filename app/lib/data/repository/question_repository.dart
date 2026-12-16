@@ -1,3 +1,5 @@
+import 'dart:convert' show jsonEncode;
+
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
@@ -60,6 +62,21 @@ class QuestionRepository {
   Future<int> dueCount(DateTime now) => _db.selectGenerated(
     (db) => db.dueQuestionCount(formatDateTime(now)).getSingle(),
   );
+
+  /// 主动复习队列：按目标与标签交集筛选，包含已掌握题；先列到期题，组内按
+  /// 最久未练排序，没练过的排最前，同一时刻按题目 ID 升序。
+  Future<List<Question>> reviewQueue({
+    String? goalId,
+    List<String> tagIds = const [],
+    required DateTime now,
+  }) async {
+    final rows = await _db.selectGenerated(
+      (db) => db
+          .reviewQuestions(goalId, jsonEncode(tagIds), formatDateTime(now))
+          .get(),
+    );
+    return rows.map(fromRow).toList(growable: false);
+  }
 
   /// 题库列表：按目标、材料、掌握度或知识点筛选，按最近练习时间倒序。
   Future<List<Question>> list({
