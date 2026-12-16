@@ -17,6 +17,7 @@ import '../repository/sync_repository.dart';
 import '../../domain/rules/attachments.dart';
 import '../../domain/rules/package_budget.dart';
 import '../db/raw_executor.dart';
+import '../db/sqlite_settings.dart';
 import '../../domain/rules/time_policy.dart';
 import 'backup_manifest.dart';
 import '../../domain/models/restore_inspection.dart';
@@ -76,12 +77,16 @@ class DataPackageService {
       try {
         final copy = p.join(temp.path, dbEntryName);
         final db = sqlite.sqlite3.open(source, mode: sqlite.OpenMode.readOnly);
+        db.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
         try {
           db.execute('VACUUM INTO ?', [copy]);
         } finally {
           db.close();
         }
         final snapshot = sqlite.sqlite3.open(copy);
+        snapshot.execute(
+          'PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis',
+        );
         try {
           if (snapshot.userVersion != schema) {
             throw const BackupException('数据库版本不匹配');

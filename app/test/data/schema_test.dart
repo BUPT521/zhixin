@@ -3,15 +3,19 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/app_database.dart';
+import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/tables.dart';
 import 'package:zhixin/data/db/schema.dart';
 import 'package:zhixin/data/db/schema_objects.dart';
 import 'package:zhixin/data/db/schema_upgrade.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/data/db/raw_executor.dart' show openReadOnlyDatabase;
+import 'package:zhixin/data/db/sqlite_settings.dart';
 import 'package:zhixin/domain/rules/attachments.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
@@ -353,5 +357,196 @@ void main() {
       openZhixinDatabase(path: dbPath),
       throwsA(isA<ClientSchemaDowngradeUnsupported>()),
     );
+  });
+
+  test('低于可升级版本的旧库保留原文件并说明处理方式', () async {
+    for (final version in const [0, 32]) {
+      final dir = await Directory.systemTemp.createTemp(
+        'zhixin_unsupported_v${version}_',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final dbPath = p.join(dir.path, 'zhixin.db');
+      final db = sqlite3.sqlite3.open(dbPath);
+      try {
+        db.execute(
+          'CREATE TABLE legacy_tbl (id TEXT PRIMARY KEY, value TEXT NOT NULL)',
+        );
+        db.execute("INSERT INTO legacy_tbl VALUES ('k1', '保留的记录')");
+        db.execute('PRAGMA user_version = $version');
+      } finally {
+        db.close();
+      }
+      final before = await File(dbPath).readAsBytes();
+
+      await expectLater(
+        openZhixinDatabase(path: dbPath),
+        throwsA(
+          isA<ClientSchemaUpgradeFailed>().having(
+            (error) => error.message,
+            'message',
+            contains('原数据库与附件已保留'),
+          ),
+        ),
+      );
+
+      expect(await File(dbPath).readAsBytes(), before);
+      expect(await File('$dbPath.upgrade.tmp').exists(), isFalse);
+      expect(await File('$dbPath.upgrade.snapshot').exists(), isFalse);
+      final check = sqlite3.sqlite3.open(dbPath);
+      try {
+        expect(
+          check.select('SELECT value FROM legacy_tbl').single['value'],
+          '保留的记录',
+        );
+        expect(
+          check.select('PRAGMA user_version').single.values.first,
+          version,
+        );
+      } finally {
+        check.close();
+      }
+    }
+  });
+
+  test('含未合并 WAL 记录的旧库在升级后保留最新数据且不留下临时文件', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_wal_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = p.join(dir.path, 'zhixin.db');
+    final source = sqlite3.sqlite3.open(p.join(dir.path, 'source.db'));
+    try {
+      source.execute('PRAGMA journal_mode = WAL');
+      source.execute('PRAGMA wal_autocheckpoint = 0');
+      source.execute('PRAGMA user_version = 36');
+      source.execute(
+        'CREATE TABLE learning_goal (id TEXT PRIMARY KEY, title TEXT NOT NULL, '
+        'scope_text TEXT, due_date TEXT, status TEXT NOT NULL, '
+        'created_at TEXT NOT NULL, updated_at TEXT NOT NULL)',
+      );
+      for (final table in const [
+        'material',
+        'material_page',
+        'conversation',
+        'study_plan',
+        'plan_item',
+        'study_session',
+        'attempt',
+        'message',
+        'memory',
+        'memory_usage',
+      ]) {
+        source.execute('CREATE TABLE $table (id TEXT PRIMARY KEY)');
+      }
+      source.execute(
+        "INSERT INTO learning_goal VALUES ('g-wal', 'WAL 中的目标', '', NULL, "
+        "'active', '2026-12-01 09:00:00', '2026-12-01 09:00:00')",
+      );
+      final wal = File(p.join(dir.path, 'source.db-wal'));
+      expect(wal.existsSync(), isTrue);
+      expect(wal.lengthSync(), greaterThan(0));
+      await File(p.join(dir.path, 'source.db')).copy(target);
+      await wal.copy('$target-wal');
+    } finally {
+      source.close();
+    }
+
+    final upgraded = await openZhixinDatabase(path: target);
+    addTearDown(upgraded.close);
+    expect(
+      (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
+      37,
+    );
+    final goals = await selectRows(upgraded, 'learning_goal');
+    expect(goals.single['title'], 'WAL 中的目标');
+    expect(await File('$target.upgrade.snapshot').exists(), isFalse);
+    expect(await File('$target.upgrade.tmp').exists(), isFalse);
+  });
+
+  test('升级中断留下的临时文件在下次打开时清除，原库保持不变', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_retry_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final app = AppDatabase(NativeDatabase(File(dbPath)));
+    await app.customSelect('PRAGMA user_version').get();
+    await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    await app.close();
+    final snapshot = File('$dbPath.upgrade.snapshot');
+    final temp = File('$dbPath.upgrade.tmp');
+    await snapshot.writeAsString('stale snapshot');
+    await temp.writeAsString('stale temp');
+
+    final reopened = await openZhixinDatabase(path: dbPath);
+    addTearDown(reopened.close);
+    expect(
+      (await reopened.rawQuery('PRAGMA user_version')).first.values.first,
+      37,
+    );
+    expect(await snapshot.exists(), isFalse);
+    expect(await temp.exists(), isFalse);
+  });
+
+  test('绕过升级入口的旧结构库不会被删表重建', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_no_rebuild_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final raw = sqlite3.sqlite3.open(dbPath);
+    try {
+      raw.execute('CREATE TABLE keep_me (id TEXT PRIMARY KEY)');
+      raw.execute("INSERT INTO keep_me VALUES ('keep')");
+      raw.execute('PRAGMA user_version = 36');
+    } finally {
+      raw.close();
+    }
+
+    final app = AppDatabase(NativeDatabase(File(dbPath)));
+    await expectLater(
+      app.customSelect('PRAGMA user_version').get(),
+      throwsA(isA<StateError>()),
+    );
+    await app.close();
+
+    final check = sqlite3.sqlite3.open(dbPath);
+    try {
+      expect(
+        check.select(
+          "SELECT name FROM sqlite_master WHERE type = 'table' "
+          "AND name = 'keep_me'",
+        ),
+        isNotEmpty,
+      );
+      expect(check.select('SELECT id FROM keep_me').single['id'], 'keep');
+      expect(check.select('PRAGMA user_version').single.values.first, 36);
+    } finally {
+      check.close();
+    }
+  });
+
+  test('业务连接、只读连接与升级后的库都设置有限等待时间', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_busy_timeout_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final app = AppDatabase(
+      NativeDatabase(File(dbPath), setup: configureZhixinSqliteDatabase),
+    );
+    try {
+      await app.customSelect('PRAGMA user_version').get();
+      await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      expect(
+        (await app
+            .customSelect('PRAGMA busy_timeout')
+            .getSingle()
+            .then((row) => row.data.values.first)),
+        zhixinSqliteBusyTimeoutMillis,
+      );
+    } finally {
+      await app.close();
+    }
+
+    final readonly = openReadOnlyDatabase(dbPath);
+    try {
+      final rows = await readonly.rawQuery('PRAGMA busy_timeout');
+      expect(rows.first.values.first, zhixinSqliteBusyTimeoutMillis);
+    } finally {
+      await readonly.close();
+    }
   });
 }

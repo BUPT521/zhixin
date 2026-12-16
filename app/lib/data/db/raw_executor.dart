@@ -5,6 +5,8 @@ import 'drift/app_database.dart';
 
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import 'sqlite_settings.dart';
+
 /// 版本引擎、备份与撤销使用的最小 SQL 执行器。
 ///
 /// 只保留执行语句、读回行与开事务三件事；按表名读写由 [sql.dart] 的辅助函数
@@ -117,9 +119,11 @@ abstract class RawDatabase implements RawExecutor {
 /// 只读打开一份库副本：备份、恢复校验与版本包都只读，不需要写入权限。
 ///
 /// 只读打开不会为文件建回滚日志，临时目录里的副本因此可以直接删除。
-RawDatabase openReadOnlyDatabase(String path) => SqliteRawDatabase(
-  sqlite.sqlite3.open(path, mode: sqlite.OpenMode.readOnly),
-);
+RawDatabase openReadOnlyDatabase(String path) {
+  final db = sqlite.sqlite3.open(path, mode: sqlite.OpenMode.readOnly);
+  db.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
+  return SqliteRawDatabase(db);
+}
 
 /// 把 `package:sqlite3` 的连接接到 [RawDatabase] 上。
 ///

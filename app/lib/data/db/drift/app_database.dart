@@ -1,23 +1,11 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
-import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../../../domain/rules/schema_version.dart';
+import '../sqlite_settings.dart';
 import 'tables.dart';
 
 part 'app_database.g.dart';
-
-/// 在尚未建表的全新库上开启增量空闲页回收，之后随 `PRAGMA incremental_vacuum`
-/// 在线归还页空间而不必整库重建（ADR-0019 / 批 5 Z4）。
-void configureZhixinSqliteDatabase(sqlite.Database db) {
-  final hasTables = db.select(
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-    "AND name NOT LIKE 'sqlite_%' LIMIT 1",
-  );
-  if (hasTables.isEmpty) {
-    db.execute('PRAGMA auto_vacuum = INCREMENTAL');
-  }
-}
 
 final Map<Object, void Function()> _databaseCloseHooks = {};
 
@@ -91,25 +79,16 @@ class AppDatabase extends _$AppDatabase {
     onCreate: (m) async {
       await m.createAll();
     },
-    onUpgrade: (m, from, to) => _rebuild(m),
+    onUpgrade: (m, from, to) async {
+      // 旧库必须先在 upgradeClientDatabaseIfNeeded 里完成投影升级并保留
+      // 原库；走到这里说明有调用绕过了升级入口，不能改走删表重建。
+      throw StateError('本地数据库结构 v$from 没有经过无损升级入口，已停止打开并保留原库');
+    },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
     },
   );
-
-  Future<void> _rebuild(Migrator m) async {
-    await customStatement('PRAGMA defer_foreign_keys = ON');
-    final rows = await customSelect(
-      "SELECT name FROM sqlite_master "
-      "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-    ).get();
-    for (final row in rows.reversed) {
-      final name = row.data['name']! as String;
-      await customStatement('DROP TABLE IF EXISTS "$name"');
-    }
-    await m.createAll();
-  }
 }
 
 class SchemaMetadata extends AppDatabase {

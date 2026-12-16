@@ -16,6 +16,7 @@ import 'drift/drift_raw.dart';
 import 'raw_executor.dart';
 import 'root_zone.dart';
 import 'schema_upgrade.dart';
+import 'sqlite_settings.dart';
 import 'sql.dart';
 
 /// 本地 SQLite 库文件名。

@@ -20,6 +20,7 @@ import 'drift/drift_raw.dart';
 import 'drift/tables.dart' show syncedTableNames;
 import 'raw_executor.dart';
 import 'sql.dart';
+import 'sqlite_settings.dart';
 
 /// 从这一版起的本地库提供无损数据转换升级至 schema 37。
 const int zhixinMinUpgradableSchemaVersion = 33;
@@ -68,6 +69,21 @@ Future<void> upgradeClientDatabaseIfNeeded({
   );
 }
 
+const String _upgradeTempSuffix = '.upgrade.tmp';
+const String _upgradeSnapshotSuffix = '.upgrade.snapshot';
+
+/// 升级过程留下的临时文件与快照；旧库本体及其附属文件不在此列。
+const List<String> _upgradeArtifactSuffixes = [
+  _upgradeTempSuffix,
+  '$_upgradeTempSuffix-wal',
+  '$_upgradeTempSuffix-shm',
+  '$_upgradeTempSuffix-journal',
+  _upgradeSnapshotSuffix,
+  '$_upgradeSnapshotSuffix-wal',
+  '$_upgradeSnapshotSuffix-shm',
+  '$_upgradeSnapshotSuffix-journal',
+];
+
 Future<void> _upgradeDatabase({
   required String path,
   required String assetsDir,
@@ -75,60 +91,58 @@ Future<void> _upgradeDatabase({
 }) async {
   final dbFile = File(path);
   if (!await dbFile.exists() || await dbFile.length() == 0) return;
-  final inspectDb = sqlite.sqlite3.open(path);
-  final int fromVersion;
-  final bool hasUserTables;
-  try {
-    inspectDb.execute('PRAGMA query_only = ON');
-    fromVersion = _pragmaInt(inspectDb, 'PRAGMA user_version');
-    hasUserTables = inspectDb
-        .select(
-          "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-          "AND name NOT LIKE 'sqlite_%' LIMIT 1",
-        )
-        .isNotEmpty;
-  } finally {
-    inspectDb.close();
-  }
+  final (fromVersion, hasUserTables) = await _inspectLegacyDatabase(path);
 
   if (fromVersion == zhixinSchemaVersion) {
-    await _deleteSideTempFiles(path);
+    await _deleteUpgradeArtifacts(path);
     return;
   }
-  if (fromVersion == 0 && !hasUserTables) return;
+  if (fromVersion == 0 && !hasUserTables) {
+    await _deleteUpgradeArtifacts(path);
+    return;
+  }
   if (fromVersion > zhixinSchemaVersion) {
     throw ClientSchemaDowngradeUnsupported(
       databaseVersion: fromVersion,
       supportedVersion: zhixinSchemaVersion,
     );
   }
-  if (fromVersion < zhixinMinUpgradableSchemaVersion) {
-    return;
+  if (fromVersion < zhixinMinUpgradableSchemaVersion || !hasUserTables) {
+    // 低于最低可升级版本的非空旧库不能删表重建：保留原库与附件，交给
+    // 启动失败页说明，由用户先用匹配版本导出或导入当前格式的备份。
+    throw ClientSchemaUpgradeFailed(
+      '本地数据库结构为 v$fromVersion，低于可自动升级的最低版本 '
+      'v$zhixinMinUpgradableSchemaVersion；原数据库与附件已保留，没有自动重建。'
+      '请先用匹配的旧版本导出数据，再安装当前版本并导入 .zhixin.zip 备份。',
+    );
   }
 
-  await _deleteSideTempFiles(path);
-  final snapshot = await _readLegacySnapshot(path, fromVersion, assetsDir);
-  final v37Data = _transformLegacyToV37(
-    fromVersion: fromVersion,
-    snapshot: snapshot,
-    now: now,
-  );
-  final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
-  for (final hash in requiredHashes) {
-    if (!snapshot.assetLengths.containsKey(hash)) {
-      throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
-    }
-  }
-
-  final tempDbPath = '$path.upgrade.tmp';
-  final tempFile = File(tempDbPath);
-  for (final suffix in const ['', ...zhixinDbSideFiles]) {
-    final f = File('$tempDbPath$suffix');
-    if (await f.exists()) await f.delete();
-  }
-
-  final assets = AssetStore(assetsDir: assetsDir, clock: () => now);
+  await _deleteUpgradeArtifacts(path);
+  final snapshotPath = '$path$_upgradeSnapshotSuffix';
+  final tempDbPath = '$path$_upgradeTempSuffix';
   try {
+    // 先把旧库的 WAL 合入主文件并导出一份一致快照；之后删除旧库旁文件、
+    // 替换主文件中断时，下一次启动仍能从主文件得到同样的最新记录。
+    await _createLegacySnapshot(path, snapshotPath);
+    final snapshot = await _readLegacySnapshot(
+      snapshotPath,
+      fromVersion,
+      assetsDir,
+    );
+    final v37Data = _transformLegacyToV37(
+      fromVersion: fromVersion,
+      snapshot: snapshot,
+      now: now,
+    );
+    final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
+    for (final hash in requiredHashes) {
+      if (!snapshot.assetLengths.containsKey(hash)) {
+        throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
+      }
+    }
+
+    final tempFile = File(tempDbPath);
+    final assets = AssetStore(assetsDir: assetsDir, clock: () => now);
     final app = AppDatabase(
       NativeDatabase(tempFile, setup: configureZhixinSqliteDatabase),
     );
@@ -156,29 +170,74 @@ Future<void> _upgradeDatabase({
       await tempRaw.close();
     }
 
-    for (final suffix in zhixinDbSideFiles) {
-      final oldSide = File('$path$suffix');
-      if (await oldSide.exists()) await oldSide.delete();
-      final tmpSide = File('$tempDbPath$suffix');
-      if (await tmpSide.exists()) await tmpSide.delete();
-    }
-    await tempFile.rename(path);
+    await _replaceWithUpgradedDatabase(path, tempDbPath);
+    await _deleteUpgradeArtifacts(path);
     await _deleteLegacyRestorePoints(path);
   } catch (error) {
-    for (final suffix in const ['', ...zhixinDbSideFiles]) {
-      final f = File('$tempDbPath$suffix');
-      if (await f.exists()) {
-        try {
-          await f.delete();
-        } catch (_) {}
-      }
-    }
+    await _deleteUpgradeArtifacts(path);
     if (error is ClientSchemaUpgradeFailed ||
         error is ClientSchemaDowngradeUnsupported) {
       rethrow;
     }
     throw ClientSchemaUpgradeFailed('本地数据库从 v$fromVersion 升级失败，已保留原库', error);
   }
+}
+
+Future<(int, bool)> _inspectLegacyDatabase(String path) async {
+  final db = sqlite.sqlite3.open(path);
+  try {
+    db.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
+    db.execute('PRAGMA query_only = ON');
+    final version = _pragmaInt(db, 'PRAGMA user_version');
+    final hasUserTables = db
+        .select(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+          "AND name NOT LIKE 'sqlite_%' LIMIT 1",
+        )
+        .isNotEmpty;
+    return (version, hasUserTables);
+  } finally {
+    db.close();
+  }
+}
+
+/// 在临时快照文件里保存旧库的一致副本；原库保持可读，校验与变换只读快照。
+Future<void> _createLegacySnapshot(String path, String snapshotPath) async {
+  final snapshot = File(snapshotPath);
+  if (await snapshot.exists()) await snapshot.delete();
+  final db = sqlite.sqlite3.open(path);
+  try {
+    db.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
+    final checkpoint = db.select('PRAGMA wal_checkpoint(TRUNCATE)');
+    final busy = checkpoint.isEmpty
+        ? 0
+        : (checkpoint.first.values.first as int? ?? 0);
+    if (busy != 0) {
+      throw const ClientSchemaUpgradeFailed(
+        '旧数据库正被其他进程占用，未能建立升级快照；已保留原库，请关闭其他窗口后重试',
+      );
+    }
+    db.execute('VACUUM INTO ?', [snapshotPath]);
+  } finally {
+    db.close();
+  }
+}
+
+/// 只在临时库校验通过后替换主文件；旧库旁文件先删除，此时主文件已包含
+/// 全部最新记录，删除或改名任意一步中断都能在下次启动继续升级。
+Future<void> _replaceWithUpgradedDatabase(
+  String path,
+  String tempDbPath,
+) async {
+  for (final suffix in zhixinDbSideFiles) {
+    final tempSide = File('$tempDbPath$suffix');
+    if (await tempSide.exists()) await tempSide.delete();
+  }
+  for (final suffix in zhixinDbSideFiles) {
+    final oldSide = File('$path$suffix');
+    if (await oldSide.exists()) await oldSide.delete();
+  }
+  await File(tempDbPath).rename(path);
 }
 
 class _LegacySnapshot {
@@ -218,6 +277,7 @@ Future<_LegacySnapshot> _readLegacySnapshot(
 ) async {
   final oldSqlite = sqlite.sqlite3.open(path);
   try {
+    oldSqlite.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
     oldSqlite.execute('PRAGMA query_only = ON');
     final oldRaw = SqliteRawDatabase(oldSqlite);
 
@@ -1089,18 +1149,11 @@ Future<void> _deleteLegacyRestorePoints(String dbPath) async {
   } catch (_) {}
 }
 
-Future<void> _deleteSideTempFiles(String path) async {
-  for (final suffix in const [
-    '.upgrade.tmp',
-    '.upgrade.tmp-wal',
-    '.upgrade.tmp-shm',
-    '.upgrade.tmp-journal',
-  ]) {
+Future<void> _deleteUpgradeArtifacts(String path) async {
+  for (final suffix in _upgradeArtifactSuffixes) {
     final f = File('$path$suffix');
-    if (await f.exists()) {
-      try {
-        await f.delete();
-      } catch (_) {}
-    }
+    try {
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
   }
 }
