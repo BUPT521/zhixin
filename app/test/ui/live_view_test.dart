@@ -86,4 +86,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('7'), findsOneWidget);
   });
+
+  testWidgets('页面给了 onError 时失败不替换骨架与页头，也不重复提示', (tester) async {
+    final errors = <Object>[];
+    final stream = Stream<int>.multi((s) => s.addError('失败'));
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(
+          children: [
+            const Text('页面头部'),
+            Expanded(
+              child: LiveView<int>(
+                stream: stream,
+                onError: (error, _) => errors.add(error),
+                builder: (_, data, loading) =>
+                    Text(loading ? '等待读取' : '${data ?? 0}'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('页面头部'), findsOneWidget, reason: '页头仍然在');
+    expect(find.text('等待读取'), findsOneWidget, reason: '首读失败的骨架保留');
+    expect(find.text('读取失败，点此重试'), findsNothing, reason: '提示交给页面自己给一次');
+    expect(errors, hasLength(1));
+  });
 }
