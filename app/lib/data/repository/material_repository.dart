@@ -204,7 +204,7 @@ class MaterialRepository {
   /// 一份材料最多一行，页内命中取页码最小的一页；翻页按这一份顺序执行，较早
   /// 的命中也能翻到。边界规则与记录检索共用 `literal_match.dart` 的条件生成器，
   /// 与 `domain/rules/search_terms.dart` 的 `literalMatchIndex` 是同一条规则，
-  /// “例 3-2”不会命中“例 3-20”。
+  /// “例 3-2”不会命中“例 3-20”，首处被近似写法挡住时继续找后续位置。
   Future<List<MaterialSearchRow>> search(
     String query, {
     required int limit,

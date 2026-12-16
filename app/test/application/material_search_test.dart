@@ -82,6 +82,22 @@ void main() {
     expect(formulaHits.items.map((match) => match.material.id), [formula]);
   });
 
+  test('首处是近似写法时，后续位置仍按字面命中', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final repository = MaterialRepository(rig.db);
+    final later = await repository.create(title: '复习范围：例 3-20，见例 3-2');
+    await repository.create(title: '例 3-20：求矩阵的迹');
+    final underline = await repository.create(title: '下划线写法：a_bc 和 a_b');
+    final service = _materialSearch(rig);
+
+    final numbered = await service.searchMaterialsPage('例 3-2');
+    expect(numbered.items.map((match) => match.material.id), [later]);
+
+    final underscored = await service.searchMaterialsPage('a_b');
+    expect(underscored.items.map((match) => match.material.id), [underline]);
+  });
+
   test('同类命中超过 40 条时按材料顺序分页，能翻到最早一条', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

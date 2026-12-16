@@ -155,22 +155,28 @@ String searchSnippet(
 }
 
 /// 字面命中：查询原文出现在 [text] 中，且命中之后不紧接数字、字母或下划线，
-/// 没有命中时返回 -1，命中时返回第一个位置。
+/// 没有命中时返回 -1，命中时返回第一个满足边界的位置。
 ///
 /// 边界规则与检索 SQL 里的字面命中表达式一致，“例 3-2”因此不会命中
-/// “例 3-20”，“a_b”不会命中“a_bc”。材料列表与材料选择器用它决定一条命中
-/// 是否成立、写哪一种原因，记录检索在 SQL 里用同一条规则。
+/// “例 3-20”，“a_b”不会命中“a_bc”。第一次出现的位置紧接这些字符时继续往
+/// 后找，因此“例 3-20，见例 3-2”仍能命中“例 3-2”。材料列表与材料选择器用
+/// 它决定一条命中是否成立、写哪一种原因，记录检索在 SQL 里用同一条规则。
 int literalMatchIndex(String text, String query) {
   final needle = query.trim().toLowerCase();
   if (needle.isEmpty) return -1;
   final haystack = text.toLowerCase();
-  final index = haystack.indexOf(needle);
-  if (index < 0) return -1;
-  final after = index + needle.length;
-  if (after < haystack.length && _isWordCodeUnit(haystack.codeUnitAt(after))) {
-    return -1;
+  var from = 0;
+  while (from <= haystack.length - needle.length) {
+    final index = haystack.indexOf(needle, from);
+    if (index < 0) return -1;
+    final after = index + needle.length;
+    if (after >= haystack.length ||
+        !_isWordCodeUnit(haystack.codeUnitAt(after))) {
+      return index;
+    }
+    from = index + 1;
   }
-  return index;
+  return -1;
 }
 
 /// 一段正文里与查询逐字相同的全部位置，按先后排列，用于在材料内定位与高亮。

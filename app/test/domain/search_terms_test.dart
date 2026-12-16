@@ -51,6 +51,29 @@ void main() {
     });
   });
 
+  group('字面命中边界', () {
+    test('首处命中紧接单词字符时继续找后面出现的位置', () {
+      // 文档 §6 的两组样本：只有后半段才是真正的命中。
+      expect(literalMatchIndex('例 3-20，见例 3-2', '例 3-2'), 8);
+      expect(literalMatchIndex('a_bc 和 a_b', 'a_b'), 7);
+      // 只有近似写法时不算命中。
+      expect(literalMatchIndex('例 3-20', '例 3-2'), -1);
+      expect(literalMatchIndex('a_bc', 'a_b'), -1);
+      // 中间几处都被挡住时继续往后，命中落在最后一个。
+      expect(literalMatchIndex('a_bc a_b1 a_b_ a_b', 'a_b'), 15);
+    });
+
+    test('命中在文本末尾同样成立', () {
+      expect(literalMatchIndex('见例 3-2', '例 3-2'), 1);
+      expect(literalMatchIndex('例 3-2', '例 3-2'), 0);
+    });
+
+    test('大小写按同一条规则忽略，空白查询不命中', () {
+      expect(literalMatchIndex('值 A_B', 'a_b'), 2);
+      expect(literalMatchIndex('a_b', '  '), -1);
+    });
+  });
+
   group('切块', () {
     test('短文本只有一块', () {
       final chunks = semanticChunks('熵是系统混乱程度的度量。');
