@@ -677,7 +677,7 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
         await widget.controller.finish();
       }
     } catch (_) {
-      // 同意状态写不进去时留在纯本机模式，设置页的同意入口可以再试一次。
+      // 同意状态写不进去时保持未联网，设置页的同意入口可以再试一次。
     }
   }
 
