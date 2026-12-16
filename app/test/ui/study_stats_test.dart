@@ -30,6 +30,16 @@ void main() {
         durationMinutes: 30,
       ),
     );
+    await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final question = await learning.capture(stem: '统计页用的题目');
+      final attempt = await learning.openAttempt(question);
+      await learning.submit(
+        attemptId: attempt.id,
+        answerText: '答案',
+        isCorrect: true,
+      );
+    });
     await settle(tester);
 
     await openMineEntry(tester, '学习统计');
@@ -49,6 +59,24 @@ void main() {
     expect(find.text('专注计时'), findsOneWidget);
     expect(find.text('活跃学习'), findsOneWidget);
     expect(find.text('手动补录'), findsWidgets);
+
+    await scrollStatsTo(tester, find.text('今日做题'));
+    final answeredRow = find.ancestor(
+      of: find.text('已提交'),
+      matching: find.byType(GroupRow),
+    );
+    expect(
+      find.descendant(of: answeredRow, matching: find.text('1 道')),
+      findsOneWidget,
+    );
+    final accuracyRow = find.ancestor(
+      of: find.text('正确率'),
+      matching: find.byType(GroupRow),
+    );
+    expect(
+      find.descendant(of: accuracyRow, matching: find.text('100%')),
+      findsOneWidget,
+    );
 
     await scrollStatsTo(tester, find.text('题目掌握度'));
     expect(find.text('题目掌握度'), findsOneWidget);

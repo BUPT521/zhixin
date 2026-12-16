@@ -31,6 +31,8 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
   int _manualSeconds = 0;
   int _weekSeconds = 0;
   Map<QuestionMastery, int> _mastery = const {};
+  int _answeredToday = 0;
+  int _correctToday = 0;
 
   @override
   void didChangeDependencies() {
@@ -53,6 +55,12 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
       final today = await scope.study.studyLogs.summaryForDay(now);
       final activity = await scope.chat.context.loadActivity();
       final questions = await scope.chat.learning.listQuestions();
+      final learning = scope.chat.learning;
+      final range = learning.runtime.policy.attributionDayRange(now);
+      final attempts = await learning.attempts.submittedBetween(
+        range.start,
+        range.endExclusive,
+      );
       final counts = <QuestionMastery, int>{};
       for (final question in questions) {
         counts[question.mastery] = (counts[question.mastery] ?? 0) + 1;
@@ -67,6 +75,8 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
         _manualSeconds = today.manualSeconds;
         _weekSeconds = activity.weekStudySeconds;
         _mastery = counts;
+        _answeredToday = attempts.length;
+        _correctToday = attempts.where((it) => it.isCorrect == true).length;
       });
     } catch (_) {
       if (!mounted) return;
@@ -197,6 +207,27 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
                 GroupRow(
                   title: '手动补录',
                   trailingText: _duration(_manualSeconds),
+                  onPress: null,
+                  chevron: false,
+                ),
+              ],
+            ),
+            const SectionHeading(title: '今日做题'),
+            GroupCard(
+              children: [
+                GroupRow(
+                  title: '已提交',
+                  trailingText: _answeredToday == 0
+                      ? '还没有提交'
+                      : '$_answeredToday 道',
+                  onPress: null,
+                  chevron: false,
+                ),
+                GroupRow(
+                  title: '正确率',
+                  trailingText: _answeredToday == 0
+                      ? '还没有提交'
+                      : '${(_correctToday * 100 / _answeredToday).round()}%',
                   onPress: null,
                   chevron: false,
                 ),

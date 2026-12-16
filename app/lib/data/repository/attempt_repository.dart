@@ -66,6 +66,22 @@ class AttemptRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
+  /// 一段归属时间内已经提交的作答；统计页按它算做题数量与正确率。
+  Future<List<Attempt>> submittedBetween(
+    DateTime start,
+    DateTime endExclusive,
+  ) async {
+    final rows = await _db.selectGenerated(
+      (db) => db
+          .submittedAttemptsInRange(
+            formatDateTime(start),
+            formatDateTime(endExclusive),
+          )
+          .get(),
+    );
+    return rows.map(fromRow).toList(growable: false);
+  }
+
   Future<Attempt?> byId(String id, {WriteTransaction? transaction}) async {
     final executor = writeExecutor(transaction, _db);
     final row = await executor.selectGenerated(

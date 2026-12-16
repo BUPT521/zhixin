@@ -12285,6 +12285,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.attempts.mapFromRow);
   }
 
+  Selectable<AttemptRow> submittedAttemptsInRange(String? from, String? to) {
+    return customSelect(
+      'SELECT * FROM attempt WHERE deleted_at IS NULL AND submitted_at IS NOT NULL AND submitted_at >= ?1 AND submitted_at < ?2',
+      variables: [Variable<String>(from), Variable<String>(to)],
+      readsFrom: {this.attempts},
+    ).asyncMap(this.attempts.mapFromRow);
+  }
+
   Selectable<AttemptRow> openAttemptForQuestion(String questionId) {
     return customSelect(
       'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL AND submitted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1',

@@ -18,8 +18,16 @@ SELECT * FROM attempt
 WHERE question_id = :questionId
   AND deleted_at IS NULL
   AND submitted_at IS NOT NULL
-ORDER BY submitted_at DESC, id DESC
-LIMIT COALESCE(:rowLimit, -1);
+  ORDER BY submitted_at DESC, id DESC
+  LIMIT COALESCE(:rowLimit, -1);
+
+-- 一段归属时间内已提交的作答：统计页按日算做题数量与正确率。
+submittedAttemptsInRange:
+SELECT * FROM attempt
+WHERE deleted_at IS NULL
+  AND submitted_at IS NOT NULL
+  AND submitted_at >= :from
+  AND submitted_at < :to;
 
 openAttemptForQuestion:
 SELECT * FROM attempt
