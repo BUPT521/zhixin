@@ -20,6 +20,7 @@ import 'application/discussion_service.dart';
 import 'application/embedding_settings.dart';
 import 'application/evidence_service.dart';
 import 'application/feedback_service.dart';
+import 'application/focus_timer.dart';
 import 'application/learning_service.dart';
 import 'application/material_service.dart';
 import 'application/memory_scope_service.dart';
@@ -280,6 +281,7 @@ class AppComposition {
     study: StudyServices(
       plan: _plan,
       studyLogs: _studyLogService,
+      focus: focus,
       continueLast: _continueLast,
     ),
     library: LibraryServices(
@@ -408,6 +410,10 @@ class AppComposition {
     runtime: _runtime,
     receipts: _receipts,
   );
+
+  /// 专注计时读数在应用根上只建一份：讨论页、材料页与提示都读同一份状态。
+  FocusTimer? _focusTimer;
+  FocusTimer get focus => _focusTimer ??= FocusTimer(logs: _studyLogService);
 
   late final MemoryService _memoryEdit = MemoryService(
     _memories,
@@ -912,6 +918,8 @@ class AppComposition {
       }
     }
     _operationEpoch++;
+    _focusTimer?.dispose();
+    _focusTimer = null;
     final attachmentsDone = maintenance.dispose();
     if (_dbWired) {
       _db.stopLiveQueries();

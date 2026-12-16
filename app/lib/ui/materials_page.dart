@@ -11,6 +11,7 @@ import '../domain/models/material.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/search_terms.dart';
 import 'failure_feedback.dart';
+import 'focus_timer_sheet.dart';
 import 'format.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
@@ -409,6 +410,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
           showBack: true,
           actions: [
+            const FocusTimerHeaderButton(),
             if (material != null)
               ZhixinHeaderButton(
                 label: '归属',

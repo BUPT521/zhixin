@@ -29,6 +29,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : FlutterFragmentActivity() {
     private val studySurface = StudySurface(this)
+    private val focusSurface = FocusSurface(this)
     private data class PendingExport(val source: File, val result: MethodChannel.Result)
 
     private data class UriMetadata(val displayName: String?, val sizeBytes: Long?)
@@ -172,6 +173,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         studySurface.attach(flutterEngine.dartExecutor.binaryMessenger)
+        focusSurface.attach(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/data_package")
             .setMethodCallHandler { call, result ->
                 if (call.method != "save") {

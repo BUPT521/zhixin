@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
+import 'focus_timer_sheet.dart';
 import 'haptics.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -134,6 +135,10 @@ class DiscussionContextBar extends StatelessWidget {
         ),
         child: Row(
           children: [
+            // 专注胶囊放在最前：单行横向滚动时它始终在屏幕内，运行中的读数不会被
+            // 目标与材料名称挤出可见区域。
+            const FocusTimerCapsule(),
+            SizedBox(width: theme.space.xs),
             _ContextPill(
               icon: FLucideIcons.flag,
               label: goal?.title ?? '选择目标',

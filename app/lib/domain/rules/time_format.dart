@@ -50,6 +50,20 @@ String monthDay(DateTime time) {
   return '${local.month}月${local.day}日';
 }
 
+/// 计时读数：一小时以内写 `MM:SS`，超过一小时写 `H:MM:SS`。
+///
+/// 专注计时胶囊、计时面板与通知文案共用同一句，避免各处自己补零。
+String clockDuration(Duration elapsed) {
+  final total = elapsed.inSeconds < 0 ? 0 : elapsed.inSeconds;
+  String two(int value) => value.toString().padLeft(2, '0');
+  final hours = total ~/ 3600;
+  final minutes = (total % 3600) ~/ 60;
+  final seconds = total % 60;
+  return hours > 0
+      ? '$hours:${two(minutes)}:${two(seconds)}'
+      : '${two(minutes)}:${two(seconds)}';
+}
+
 /// 界面上的短时间：今天显示时刻，其余显示日期。
 String shortTime(DateTime time, {DateTime? now}) {
   final local = time.toLocal();

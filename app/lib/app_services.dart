@@ -9,6 +9,7 @@ import '../application/context_service.dart';
 import '../application/discussion_service.dart';
 import '../application/embedding_settings.dart';
 import '../application/feedback_service.dart';
+import '../application/focus_timer.dart';
 import '../application/learning_service.dart';
 import '../application/material_service.dart';
 import '../application/memory_service.dart';
@@ -64,11 +65,15 @@ class StudyServices {
   const StudyServices({
     required this.plan,
     required this.studyLogs,
+    required this.focus,
     required this.continueLast,
   });
 
   final PlanService plan;
   final StudyLogService studyLogs;
+
+  /// 专注计时的跨页读数；工作区与材料页的顶栏共用同一份状态。
+  final FocusTimer focus;
   final ContinueService continueLast;
 }
 
