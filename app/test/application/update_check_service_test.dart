@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/update_check_service.dart';
 import 'package:zhixin/data/cloud/release_verification.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/platform/release_signing_key.dart' as release_keys;
 
 /// 更新检查的拒绝与接受：版本、https、哈希格式与签名四步，任一不通过都不提示。
 ///
@@ -20,6 +22,7 @@ void main() {
     String signature = 'c2lnbmF0dXJl',
     String minVersion = '0.1.0',
     String platform = 'android',
+    String keyId = '',
   }) => ServerRelease(
     platform: platform,
     version: version,
@@ -29,6 +32,7 @@ void main() {
     signature: signature,
     minVersion: minVersion,
     notes: '登录、云端备份与同步',
+    keyId: keyId,
   );
 
   UpdateCheckService service({
@@ -37,14 +41,17 @@ void main() {
     bool signatureValid = true,
     bool useRealSignatureCheck = false,
     String publicKeyPem = '内置公钥',
+    String trustJson = '',
     List<String>? diagnostics,
     String appVersion = '0.1.1-dev+2',
     bool Function()? networkAllowed,
     void Function()? onFetch,
+    void Function(String trustJson)? onVerify,
   }) => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
     appVersion: appVersion,
     publicKeyPem: publicKeyPem,
+    releaseTrustJson: trustJson,
     fetchReleases: (_) async {
       onFetch?.call();
       if (failFetch) throw const ServerProblem.offline('测试断网');
@@ -52,7 +59,14 @@ void main() {
     },
     verifySignature: useRealSignatureCheck
         ? verifySignedRelease
-        : ({required publicKeyPem, required release}) async => signatureValid,
+        : ({
+            required publicKeyPem,
+            required releaseTrustJson,
+            required release,
+          }) async {
+            onVerify?.call(releaseTrustJson);
+            return signatureValid;
+          },
     recordFailure: (error, stack, {required kind}) => diagnostics?.add(kind),
     networkAllowed: networkAllowed,
   );
@@ -262,5 +276,85 @@ void main() {
     expect(result.status, UpdateCheckStatus.updateAvailable);
     expect(result.release?.version, '0.2.0');
     expect(fetches, 1);
+  });
+
+  test('检查时把可信密钥 JSON 交给验签函数', () async {
+    String? seen;
+    final result = await service(
+      releases: () => [release()],
+      trustJson: '{"keys":[]}',
+      onVerify: (value) => seen = value,
+    ).check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(seen, '{"keys":[]}');
+  });
+
+  test('没有配置可信密钥清单时验签函数拿到平台默认值', () async {
+    String? seen;
+    await service(
+      releases: () => [release()],
+      onVerify: (value) => seen = value,
+    ).check();
+    expect(seen, release_keys.releaseTrustJson);
+  });
+
+  test('可信密钥清单通过时验签通过，内置公钥为空也提示更新', () async {
+    final fixture = jsonDecode(
+      File('test/data/cloud/mldsa_vector.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final entry = (fixture['releases'] as List).single as Map<String, dynamic>;
+    final signed = ServerRelease.fromJson({...entry, 'key_id': 'release-test'});
+    final result = await service(
+      releases: () => [signed],
+      publicKeyPem: '',
+      trustJson: _trustJsonFromFixture(fixture),
+      useRealSignatureCheck: true,
+      appVersion: '0.1.0+1',
+    ).check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.release?.keyId, 'release-test');
+  });
+
+  test('清单的 key_id 不在可信密钥清单里时按签名不通过处理', () async {
+    final fixture = jsonDecode(
+      File('test/data/cloud/mldsa_vector.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final entry = (fixture['releases'] as List).single as Map<String, dynamic>;
+    final signed = ServerRelease.fromJson({
+      ...entry,
+      'key_id': 'release-other',
+    });
+    final result = await service(
+      releases: () => [signed],
+      publicKeyPem: '',
+      trustJson: _trustJsonFromFixture(fixture),
+      useRealSignatureCheck: true,
+      appVersion: '0.1.0+1',
+    ).check();
+    expect(result.status, UpdateCheckStatus.failed);
+    expect(result.failure, UpdateFailure.signatureMismatch);
+  });
+}
+
+/// 用 Go 生成的测试向量拼一份可信密钥清单，格式与服务端信任文件一致。
+String _trustJsonFromFixture(Map<String, dynamic> fixture) {
+  final pem = fixture['ed'] as String;
+  final body = pem
+      .replaceAll('-----BEGIN PUBLIC KEY-----', '')
+      .replaceAll('-----END PUBLIC KEY-----', '')
+      .replaceAll(RegExp(r'\s'), '');
+  final der = base64.decode(body);
+  // SPKI 前缀 12 字节之后是 32 字节 raw Ed25519 公钥。
+  final ed25519 = base64.encode(der.sublist(der.length - 32));
+  return jsonEncode({
+    'keys': [
+      {
+        'id': 'release-test',
+        'ed25519_public_key': ed25519,
+        'ml_dsa_public_key': fixture['public'],
+        'not_before': '2020-01-01T00:00:00Z',
+        'not_after': '2099-01-01T00:00:00Z',
+      },
+    ],
   });
 }
