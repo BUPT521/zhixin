@@ -558,7 +558,7 @@ class ZvecVectorIndex implements VectorIndex {
   }
 
   @override
-  void finishRefresh({
+  RefreshMaintenance finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
@@ -570,11 +570,27 @@ class ZvecVectorIndex implements VectorIndex {
     // 脏标记，不依赖调用方传进来的条数：以后新增不经这里统计的写入路径，也
     // 不会因为提前返回而漏掉落盘。
     final changed = writtenEntries + removedEntries;
-    if (changed > 0 || _pendingWrites) {
+    final flushNeeded = changed > 0 || _pendingWrites;
+    // 小批量更新不每次都合并段，累计到阈值再整理；计数随状态文件保存，
+    // 多次刷新与重开进程后仍能接着累计。
+    final pendingChanges = _state.pendingChanges + changed;
+    var flushMs = 0;
+    var optimizeMs = 0;
+    var optimized = false;
+    if (flushNeeded || pendingChanges > _optimizeThreshold) {
       try {
-        _collection.flush();
-        _pendingWrites = false;
-        if (changed > _optimizeThreshold) _collection.optimize();
+        if (flushNeeded) {
+          final flushStarted = Stopwatch()..start();
+          _collection.flush();
+          flushMs = flushStarted.elapsedMilliseconds;
+          _pendingWrites = false;
+        }
+        if (pendingChanges > _optimizeThreshold) {
+          final optimizeStarted = Stopwatch()..start();
+          _collection.optimize();
+          optimizeMs = optimizeStarted.elapsedMilliseconds;
+          optimized = true;
+        }
       } on ZvecBridgeException catch (error) {
         throw VectorStoreFailure('收尾整理向量索引失败：${error.message}');
       }
@@ -584,8 +600,14 @@ class ZvecVectorIndex implements VectorIndex {
     // 刷新会把一份没有落盘的旧内容当成最新状态，跳过本该重做的写入。
     _state
       ..builtAt = builtAt
-      ..sourceCount = '$sourceCount';
+      ..sourceCount = '$sourceCount'
+      ..pendingChanges = optimized ? 0 : pendingChanges;
     _writeState();
+    return RefreshMaintenance(
+      flushMs: flushMs,
+      optimizeMs: optimizeMs,
+      optimized: optimized,
+    );
   }
 
   @override
@@ -1155,6 +1177,7 @@ class _IndexState {
     required this.sourceCount,
     this.shareSignature,
     this.sourceStamps = const {},
+    this.pendingChanges = 0,
   });
 
   factory _IndexState.fresh(EmbeddingModelSpec spec) => _IndexState(
@@ -1177,6 +1200,7 @@ class _IndexState {
       }
       final builtAt = value['built_at'];
       final shareSignature = value['share_signature'];
+      final rawPending = value['pending_changes'];
       final rawStamps = value['source_stamps'];
       final sourceStamps = <String, String>{};
       if (rawStamps is Map) {
@@ -1195,6 +1219,7 @@ class _IndexState {
         sourceCount: '${value['source_count'] ?? '0'}',
         shareSignature: shareSignature is String ? shareSignature : null,
         sourceStamps: sourceStamps,
+        pendingChanges: rawPending is int && rawPending > 0 ? rawPending : 0,
       );
     } catch (_) {
       return null;
@@ -1214,6 +1239,9 @@ class _IndexState {
   /// 来源的轻量版本戳表；只由索引刷新维护，辅助判断哪些来源不用再读正文。
   Map<String, String> sourceStamps;
 
+  /// 距上一次合并段累计的写入与删除片段数；只由 [finishRefresh] 更新。
+  int pendingChanges;
+
   Map<String, Object?> toJson() => {
     'model_key': modelKey,
     'dim': dim,
@@ -1223,5 +1251,6 @@ class _IndexState {
     'source_count': sourceCount,
     'share_signature': shareSignature,
     if (sourceStamps.isNotEmpty) 'source_stamps': sourceStamps,
+    if (pendingChanges > 0) 'pending_changes': pendingChanges,
   };
 }

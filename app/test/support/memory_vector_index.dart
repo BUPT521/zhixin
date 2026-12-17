@@ -63,13 +63,14 @@ class MemoryVectorIndex implements VectorIndex {
   }
 
   @override
-  void finishRefresh({
+  RefreshMaintenance finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
     int removedEntries = 0,
   }) {
     _metadata.addAll({'built_at': builtAt, 'source_count': '$sourceCount'});
+    return RefreshMaintenance.none;
   }
 
   @override

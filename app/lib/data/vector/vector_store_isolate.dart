@@ -179,13 +179,13 @@ class IsolateVectorStore implements VectorStore {
   }
 
   @override
-  Future<void> finishRefresh({
+  Future<RefreshMaintenance> finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
     int removedEntries = 0,
   }) async {
-    await _send(
+    final value = await _send(
       (id) => FinishRefreshRequest(
         id,
         builtAt,
@@ -193,6 +193,12 @@ class IsolateVectorStore implements VectorStore {
         writtenEntries,
         removedEntries: removedEntries,
       ),
+    );
+    if (value is! Map) return RefreshMaintenance.none;
+    return RefreshMaintenance(
+      flushMs: value['flushMs'] as int? ?? 0,
+      optimizeMs: value['optimizeMs'] as int? ?? 0,
+      optimized: value['optimized'] == true,
     );
   }
 
@@ -494,13 +500,17 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
         :final removedEntries,
       ) =>
         () {
-          index.finishRefresh(
+          final maintenance = index.finishRefresh(
             builtAt: builtAt,
             sourceCount: sourceCount,
             writtenEntries: writtenEntries,
             removedEntries: removedEntries,
           );
-          return null;
+          return {
+            'flushMs': maintenance.flushMs,
+            'optimizeMs': maintenance.optimizeMs,
+            'optimized': maintenance.optimized,
+          };
         }(),
       ReplaceSourceRequest(
         :final locatorJson,

@@ -98,6 +98,21 @@ sealed class VectorPrefilter {
   bool allows(SemanticLocator locator);
 }
 
+/// 一次刷新收尾实际花在刷盘与合并段上的时间，以及这次是否执行了整理。
+class RefreshMaintenance {
+  const RefreshMaintenance({
+    this.flushMs = 0,
+    this.optimizeMs = 0,
+    this.optimized = false,
+  });
+
+  static const none = RefreshMaintenance();
+
+  final int flushMs;
+  final int optimizeMs;
+  final bool optimized;
+}
+
 /// 保留指定材料的页面和所有讨论级来源。
 final class MaterialVectorPrefilter extends VectorPrefilter {
   const MaterialVectorPrefilter(this.materialId);
@@ -155,9 +170,9 @@ abstract interface class VectorIndex {
   /// 结算同一次刷新产生的统计，供实现按写入量处理持久化。
   ///
   /// [removedEntries] 是这一次刷新删除的片段条数（清理过期来源、删掉缩减之后
-  /// 多出来的旧片段）。实现按“写入 + 删除”的总量决定要不要合并段；两者都是零
-  /// 时只更新状态文件，不再重复刷盘。
-  void finishRefresh({
+  /// 多出来的旧片段）。实现按“写入 + 删除”的累计量决定要不要合并段；两者都是
+  /// 零时只更新状态文件，不再重复刷盘。返回值给出这一次刷盘与整理各自的耗时。
+  RefreshMaintenance finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,

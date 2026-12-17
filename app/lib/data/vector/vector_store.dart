@@ -25,8 +25,8 @@ abstract interface class VectorStore {
   Future<void> setMeta(String key, String value);
 
   /// 结算同一次刷新的统计；[removedEntries] 是这一次删除的片段条数，实现按
-  /// “写入 + 删除”的总量决定要不要合并段。
-  Future<void> finishRefresh({
+  /// “写入 + 删除”的累计量决定要不要合并段；返回值带回收尾耗时。
+  Future<RefreshMaintenance> finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,

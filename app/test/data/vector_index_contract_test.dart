@@ -1184,6 +1184,40 @@ void _runZvecOnlyTests(String? skip) {
       expect(rewritten['epoch'], '3');
     }, skip: skip);
 
+    test('小批量刷新累计到阈值才整理，刷盘与整理耗时分开返回', () {
+      final index = openZvec();
+      _replace(
+        index,
+        _pageA,
+        version: 'v1',
+        chunks: const ['甲-0'],
+        vectors: const [
+          [1, 0, 0, 0],
+        ],
+      );
+      final first = index.finishRefresh(
+        builtAt: _builtAt,
+        sourceCount: 1,
+        writtenEntries: 60,
+      );
+      expect(first.optimized, isFalse);
+      expect(first.optimizeMs, 0);
+      expect(first.flushMs, greaterThanOrEqualTo(0));
+      index.close();
+
+      // 待整理片段数随状态文件保存；重开之后累加 150 条才越过阈值。
+      final reopened = openZvec();
+      addTearDown(reopened.close);
+      final second = reopened.finishRefresh(
+        builtAt: _builtAt,
+        sourceCount: 1,
+        writtenEntries: 150,
+      );
+      expect(second.optimized, isTrue);
+      expect(second.optimizeMs, greaterThanOrEqualTo(0));
+      expect(second.flushMs, greaterThanOrEqualTo(0));
+    }, skip: skip);
+
     test('分词管道与期望不一致时按结构损坏重建', () {
       // 打开时要核对 FTS 的分词器与词元过滤器：换了管道之后旧索引里的词元与
       // 新的查询对不上，继续用那份索引会让关键词一路悄悄漏召回。

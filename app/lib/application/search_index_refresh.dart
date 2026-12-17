@@ -134,6 +134,9 @@ extension _SearchIndexRefresh on SearchIndexService {
       var embedMs = 0;
       var writeMs = 0;
       var cleanupMs = 0;
+      var flushMs = 0;
+      var optimizeMs = 0;
+      var optimized = false;
       var contentRead = 0;
       var chunked = 0;
       var writtenEntries = 0;
@@ -595,12 +598,15 @@ extension _SearchIndexRefresh on SearchIndexService {
           pruned = await store.pruneSources(keep);
         }
         final liveCount = keep.length - failedNewKeys.length;
-        await store.finishRefresh(
+        final maintenance = await store.finishRefresh(
           builtAt: formatDateTime(now),
           sourceCount: liveCount,
           writtenEntries: writtenEntries,
           removedEntries: deletedEntries + pruned,
         );
+        flushMs = maintenance.flushMs;
+        optimizeMs = maintenance.optimizeMs;
+        optimized = maintenance.optimized;
       }, write: true);
       cleanupMs = DateTime.now().difference(cleanupStarted).inMilliseconds;
       _requireCurrent(generation);
@@ -643,6 +649,9 @@ extension _SearchIndexRefresh on SearchIndexService {
         embedMs: embedMs,
         writeMs: writeMs,
         cleanupMs: cleanupMs,
+        flushMs: flushMs,
+        optimizeMs: optimizeMs,
+        optimized: optimized,
         scanned: targetCount,
         contentRead: contentRead,
         chunked: chunked,
@@ -730,6 +739,9 @@ extension _SearchIndexRefresh on SearchIndexService {
       var embedMs = 0;
       var writeMs = 0;
       var cleanupMs = 0;
+      var flushMs = 0;
+      var optimizeMs = 0;
+      var optimized = false;
       var contentRead = 0;
       var chunked = 0;
       var writtenEntries = 0;
@@ -1161,12 +1173,15 @@ extension _SearchIndexRefresh on SearchIndexService {
         previousSources + newWrittenKeys.length - removedSources,
       );
       await _useStore(generation, () async {
-        await store.finishRefresh(
+        final maintenance = await store.finishRefresh(
           builtAt: formatDateTime(now),
           sourceCount: sourceCount,
           writtenEntries: writtenEntries,
           removedEntries: deletedEntries,
         );
+        flushMs = maintenance.flushMs;
+        optimizeMs = maintenance.optimizeMs;
+        optimized = maintenance.optimized;
       }, write: true);
       cleanupMs = DateTime.now().difference(cleanupStarted).inMilliseconds;
       _requireCurrent(generation);
@@ -1184,6 +1199,9 @@ extension _SearchIndexRefresh on SearchIndexService {
         embedMs: embedMs,
         writeMs: writeMs,
         cleanupMs: cleanupMs,
+        flushMs: flushMs,
+        optimizeMs: optimizeMs,
+        optimized: optimized,
         scanned: locators.length,
         contentRead: contentRead,
         chunked: chunked,

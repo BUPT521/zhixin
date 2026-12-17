@@ -35,7 +35,7 @@ class DirectVectorStore implements VectorStore {
       index.setMeta(key, value);
 
   @override
-  Future<void> finishRefresh({
+  Future<RefreshMaintenance> finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,

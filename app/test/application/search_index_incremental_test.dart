@@ -11,6 +11,7 @@ import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/vector_store.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
@@ -204,7 +205,7 @@ class _RecordingFinishStore extends DirectVectorStore {
   int? lastRemovedEntries;
 
   @override
-  Future<void> finishRefresh({
+  Future<RefreshMaintenance> finishRefresh({
     required String builtAt,
     required int sourceCount,
     required int writtenEntries,
