@@ -14,6 +14,7 @@ import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/score.dart';
+import '../../domain/rules/content_identity.dart';
 import '../../domain/rules/embedding.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
@@ -54,6 +55,29 @@ class SemanticSource {
   final String sourceVersion;
   final DateTime? updatedAt;
 }
+
+/// 一条来源的轻量版本戳：定位与只由时间字段、正文长度算出的戳，不含正文。
+class SemanticSourceStamp {
+  const SemanticSourceStamp({required this.locator, required this.stamp});
+
+  final SemanticLocator locator;
+  final String stamp;
+}
+
+/// 来源的轻量版本戳：只由行的时间字段与正文长度算出，不读取正文。
+///
+/// 索引刷新先用它判断哪些来源需要读正文：时间字段或任一正文列的长度变了，
+/// 戳就随之改变。它只用于跳过未变化的来源，不替代 [evidenceSourceVersion]，
+/// 索引里保存的来源版本与回库核对仍按内容哈希比较。戳取哈希的前 24 位十六
+/// 进制，让状态文件里的戳表保持紧凑；正文改写既没有改变长度、也没有更新任何
+/// 时间字段时戳不变，这是轻量判断接受的代价。
+String evidenceSourceStamp({
+  required List<Object?> times,
+  required List<int> lengths,
+}) => contentHash(
+  'evidence-source-stamp-v1\n${times.join('|')}\n${lengths.join(',')}'
+      .codeUnits,
+).substring(0, 24);
 
 /// 材料页的排序键：`(material_id DESC, page_no ASC)`，续读用同一组键。
 typedef MaterialPageSortKey = ({String materialId, int pageNo});
@@ -753,6 +777,283 @@ class EvidenceRepository {
     }
     if (limit != null && result.length > limit) {
       return result.take(limit).toList(growable: false);
+    }
+    return result;
+  }
+
+  /// 语义索引来源的轻量扫描：只取定位、时间字段与正文长度，不读取正文。
+  ///
+  /// 返回顺序与 [semanticSources] 一致，刷新先拿它逐条判断哪些来源需要读正文，
+  /// 再对需要的来源调用 [semanticSourcesFor]。四段查询的行筛选与 [semanticSources]
+  /// 背后的 `evidence*Sources` 查询一致：材料页要求页与材料都未删除，题目、消息
+  /// 与作答同时排除已删除行，作答只收已提交的记录，消息只收有正文的记录；题目
+  /// 与作答的空正文在这里按 ASCII 空白排除，随后读正文时再按 Dart 的 trim 口径
+  /// 复核。戳由 [evidenceSourceStamp] 计算，不读取正文。
+  Future<List<SemanticSourceStamp>> semanticSourceStamps() async {
+    final result = <SemanticSourceStamp>[];
+    final pages = await _db.rawQuery(
+      'SELECT mp.material_id, mp.page_no, mp.updated_at, '
+      'length(mp.content) AS content_length '
+      'FROM material_page mp JOIN material m ON m.id = mp.material_id '
+      'WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL '
+      'ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
+    );
+    for (final row in pages) {
+      final materialId = row['material_id'] as String;
+      final pageNo = row['page_no'] as int;
+      final updatedAt = row['updated_at'] as String?;
+      result.add(
+        SemanticSourceStamp(
+          locator: SemanticLocator(
+            kind: EvidenceKind.materialPage.value,
+            sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
+            materialId: materialId,
+            pageNo: pageNo,
+          ),
+          stamp: evidenceSourceStamp(
+            times: [updatedAt],
+            lengths: [row['content_length'] as int? ?? 0],
+          ),
+        ),
+      );
+    }
+    final questions = await _db.rawQuery(
+      "SELECT q.id, q.conversation_id, q.material_id, q.page_no, q.updated_at, "
+      'length(q.stem) AS stem_length, '
+      'length(q.reference_solution) AS solution_length '
+      'FROM question q '
+      'WHERE q.deleted_at IS NULL '
+      "AND (trim(coalesce(q.stem, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
+      "OR trim(coalesce(q.reference_solution, ''), char(9, 10, 11, 12, 13, 32)) <> '') "
+      'ORDER BY q.updated_at DESC, q.id DESC',
+    );
+    for (final row in questions) {
+      final id = row['id'] as String;
+      result.add(
+        SemanticSourceStamp(
+          locator: SemanticLocator(
+            kind: EvidenceKind.question.value,
+            sourceKey: EvidenceId.question(id).value,
+            questionId: id,
+            conversationId: row['conversation_id'] as String?,
+            materialId: row['material_id'] as String?,
+            pageNo: row['page_no'] as int?,
+          ),
+          stamp: evidenceSourceStamp(
+            times: [row['updated_at']],
+            lengths: [
+              row['stem_length'] as int? ?? 0,
+              row['solution_length'] as int? ?? 0,
+            ],
+          ),
+        ),
+      );
+    }
+    final messages = await _db.rawQuery(
+      'SELECT m.id, m.conversation_id, m.question_id, c.material_id, '
+      'm.created_at, m.updated_at, length(m.content) AS content_length '
+      'FROM message m JOIN conversation c ON c.id = m.conversation_id '
+      "WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> '' "
+      'ORDER BY m.created_at DESC, m.id DESC',
+    );
+    for (final row in messages) {
+      final id = row['id'] as String;
+      result.add(
+        SemanticSourceStamp(
+          locator: SemanticLocator(
+            kind: EvidenceKind.message.value,
+            sourceKey: EvidenceId.message(id).value,
+            conversationId: row['conversation_id'] as String,
+            questionId: row['question_id'] as String?,
+            materialId: row['material_id'] as String?,
+            messageId: id,
+          ),
+          stamp: evidenceSourceStamp(
+            times: [row['created_at'], row['updated_at']],
+            lengths: [row['content_length'] as int? ?? 0],
+          ),
+        ),
+      );
+    }
+    final answers = await _db.rawQuery(
+      'SELECT a.id, a.question_id, q.conversation_id, q.material_id, '
+      'a.submitted_at, a.updated_at, '
+      'length(a.answer_text) AS answer_length, '
+      'length(a.solution_note) AS solution_length, '
+      'length(a.feedback) AS feedback_length '
+      'FROM attempt a JOIN question q ON q.id = a.question_id '
+      'WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL '
+      'AND a.submitted_at IS NOT NULL '
+      "AND (trim(coalesce(a.answer_text, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
+      "OR trim(coalesce(a.solution_note, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
+      "OR trim(coalesce(a.feedback, ''), char(9, 10, 11, 12, 13, 32)) <> '') "
+      'ORDER BY a.submitted_at DESC, a.id DESC',
+    );
+    for (final row in answers) {
+      final id = row['id'] as String;
+      result.add(
+        SemanticSourceStamp(
+          locator: SemanticLocator(
+            kind: EvidenceKind.answer.value,
+            sourceKey: EvidenceId.attempt(id).value,
+            questionId: row['question_id'] as String,
+            conversationId: row['conversation_id'] as String?,
+            materialId: row['material_id'] as String?,
+            attemptId: id,
+          ),
+          stamp: evidenceSourceStamp(
+            times: [row['submitted_at'], row['updated_at']],
+            lengths: [
+              row['answer_length'] as int? ?? 0,
+              row['solution_length'] as int? ?? 0,
+              row['feedback_length'] as int? ?? 0,
+            ],
+          ),
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// 按定位成批读取来源正文与内容版本；已经不是来源的定位不出现在结果里。
+  ///
+  /// 索引刷新只对版本戳变化、索引里缺失、需要补向量或需要去掉向量的来源调用
+  /// 这里，读回内容、版本与 [SemanticSource] 的其他字段；结果以来源键索引，
+  /// 调用方按自己的来源顺序取用。四类来源各发一条批量查询，查询次数不随来源
+  /// 条数增长。材料页与题目、消息、作答的当前行筛选与 [semanticSources] 一致：
+  /// 已删除行与失效的父行不返回，空正文的题目、消息与作答按空结果处理。
+  Future<Map<String, SemanticSource>> semanticSourcesFor(
+    List<SemanticLocator> locators,
+  ) async {
+    final result = <String, SemanticSource>{};
+    if (locators.isEmpty) return result;
+    final materialIds = <String>{};
+    final pageKeys = <String>[];
+    final questionIds = <String>{};
+    final messageIds = <String>{};
+    final attemptIds = <String>{};
+    for (final locator in locators) {
+      switch (locator.kind) {
+        case 'material_page':
+          final materialId = locator.materialId;
+          final pageNo = locator.pageNo;
+          if (materialId == null || pageNo == null) continue;
+          materialIds.add(materialId);
+          pageKeys.add(locator.sourceKey);
+        case 'question':
+          final questionId = locator.questionId;
+          if (questionId == null) continue;
+          questionIds.add(questionId);
+        case 'message':
+          final messageId = locator.messageId;
+          if (messageId == null) continue;
+          messageIds.add(messageId);
+        case 'answer':
+          final attemptId = locator.attemptId;
+          if (attemptId == null) continue;
+          attemptIds.add(attemptId);
+      }
+    }
+    if (pageKeys.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) => db
+            .evidenceMaterialPagesCurrent(
+              jsonEncode(materialIds.toList()),
+              jsonEncode(pageKeys),
+            )
+            .get(),
+      );
+      for (final row in rows) {
+        final content = row.content;
+        final locator = SemanticLocator(
+          kind: EvidenceKind.materialPage.value,
+          sourceKey: EvidenceId.materialPage(row.materialId, row.pageNo).value,
+          materialId: row.materialId,
+          pageNo: row.pageNo,
+        );
+        result[locator.sourceKey] = SemanticSource(
+          locator: locator,
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.updatedAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+        );
+      }
+    }
+    if (questionIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceQuestionsCurrent(jsonEncode(questionIds.toList())).get(),
+      );
+      for (final row in rows) {
+        final content = questionText(row.stem, row.referenceSolution);
+        if (content.trim().isEmpty) continue;
+        final locator = SemanticLocator(
+          kind: EvidenceKind.question.value,
+          sourceKey: EvidenceId.question(row.id).value,
+          questionId: row.id,
+          conversationId: row.conversationId,
+          materialId: row.materialId,
+          pageNo: row.pageNo,
+        );
+        result[locator.sourceKey] = SemanticSource(
+          locator: locator,
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.updatedAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+        );
+      }
+    }
+    if (messageIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceMessagesCurrent(jsonEncode(messageIds.toList())).get(),
+      );
+      for (final row in rows) {
+        final content = row.content;
+        if (content.isEmpty) continue;
+        final locator = SemanticLocator(
+          kind: EvidenceKind.message.value,
+          sourceKey: EvidenceId.message(row.id).value,
+          conversationId: row.conversationId,
+          questionId: row.questionId,
+          materialId: row.materialId,
+          messageId: row.id,
+        );
+        result[locator.sourceKey] = SemanticSource(
+          locator: locator,
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.createdAt),
+          updatedAt: optionalDateTime(row.createdAt),
+        );
+      }
+    }
+    if (attemptIds.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) =>
+            db.evidenceAnswersCurrent(jsonEncode(attemptIds.toList())).get(),
+      );
+      for (final row in rows) {
+        final content = answerText(
+          row.answerText,
+          row.solutionNote,
+          row.feedback,
+        );
+        if (content.trim().isEmpty) continue;
+        final locator = SemanticLocator(
+          kind: EvidenceKind.answer.value,
+          sourceKey: EvidenceId.attempt(row.id).value,
+          questionId: row.questionId,
+          conversationId: row.conversationId,
+          materialId: row.materialId,
+          attemptId: row.id,
+        );
+        result[locator.sourceKey] = SemanticSource(
+          locator: locator,
+          content: content,
+          sourceVersion: evidenceSourceVersion(content, row.submittedAt),
+          updatedAt: optionalDateTime(row.submittedAt),
+        );
+      }
     }
     return result;
   }

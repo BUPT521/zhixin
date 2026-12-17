@@ -678,11 +678,17 @@ void runVectorIndexContract(
       index.setMeta('epoch', '7');
       expect(index.meta('epoch'), '7');
 
+      // 来源戳表也是普通元数据：写入后能读回，清空索引时一并清掉。
+      expect(index.meta('source_stamps'), isNull);
+      index.setMeta('source_stamps', '{"message:msg-1":"stamp-1"}');
+      expect(index.meta('source_stamps'), '{"message:msg-1":"stamp-1"}');
+
       index.clear();
       expect(index.entryCount, 0);
       expect(index.sourceCount, 0);
       expect(index.meta('built_at'), isNull);
       expect(index.meta('source_count'), '0');
+      expect(index.meta('source_stamps'), isNull);
       expect(index.search(_unitVector, k: 10), isEmpty);
     }, skip: skip);
 
@@ -758,6 +764,19 @@ void _runZvecOnlyTests(String? skip) {
         '${_pageA.sourceKey}#0',
         '${_pageA.sourceKey}#1',
       });
+    }, skip: skip);
+
+    test('来源戳表随状态文件保存，重开仍在，清空后移除', () {
+      final index = openZvec();
+      index.setMeta('source_stamps', '{"message:msg-1":"stamp-1"}');
+      index.close();
+
+      final reopened = openZvec();
+      addTearDown(reopened.close);
+      expect(reopened.meta('source_stamps'), '{"message:msg-1":"stamp-1"}');
+
+      reopened.clear();
+      expect(reopened.meta('source_stamps'), isNull);
     }, skip: skip);
 
     test('来源超过两万个时清理按遍历完成，不依赖关系表达式的列表上限', () {

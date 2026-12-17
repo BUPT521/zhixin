@@ -499,6 +499,8 @@ class ZvecVectorIndex implements VectorIndex {
       'built_at' => _state.builtAt,
       'source_count' => _state.sourceCount,
       'share_signature' => _state.shareSignature,
+      'source_stamps' =>
+        _state.sourceStamps.isEmpty ? null : jsonEncode(_state.sourceStamps),
       _ => null,
     };
   }
@@ -515,8 +517,29 @@ class ZvecVectorIndex implements VectorIndex {
         _state.sourceCount = value;
       case 'share_signature':
         _state.shareSignature = value;
+      case 'source_stamps':
+        _state.sourceStamps = _decodeSourceStamps(value);
     }
     _writeState();
+  }
+
+  /// 解出来源戳表：空串表示清空，其余按来源键到戳的 JSON 对象解析。
+  ///
+  /// 戳表只是刷新时的加速信息，解析不了的内容按清空处理，不让一份损坏的加速
+  /// 表挡住索引使用；下一次刷新会重新读正文并把表写回来。
+  static Map<String, String> _decodeSourceStamps(String raw) {
+    if (raw.isEmpty) return <String, String>{};
+    try {
+      final value = jsonDecode(raw);
+      if (value is! Map) return <String, String>{};
+      return {
+        for (final entry in value.entries)
+          if (entry.key is String && entry.value is String)
+            entry.key as String: entry.value as String,
+      };
+    } on FormatException {
+      return <String, String>{};
+    }
   }
 
   @override
@@ -1054,6 +1077,7 @@ class _IndexState {
     this.builtAt,
     required this.sourceCount,
     this.shareSignature,
+    this.sourceStamps = const {},
   });
 
   factory _IndexState.fresh(EmbeddingModelSpec spec) => _IndexState(
@@ -1076,6 +1100,15 @@ class _IndexState {
       }
       final builtAt = value['built_at'];
       final shareSignature = value['share_signature'];
+      final rawStamps = value['source_stamps'];
+      final sourceStamps = <String, String>{};
+      if (rawStamps is Map) {
+        for (final entry in rawStamps.entries) {
+          if (entry.key is String && entry.value is String) {
+            sourceStamps[entry.key as String] = entry.value as String;
+          }
+        }
+      }
       return _IndexState(
         modelKey: modelKey,
         dim: dim,
@@ -1084,6 +1117,7 @@ class _IndexState {
         builtAt: builtAt is String ? builtAt : null,
         sourceCount: '${value['source_count'] ?? '0'}',
         shareSignature: shareSignature is String ? shareSignature : null,
+        sourceStamps: sourceStamps,
       );
     } catch (_) {
       return null;
@@ -1100,6 +1134,9 @@ class _IndexState {
   /// 可发送范围签名：分享范围与选定的材料列表拼成，变化时向量集合整份重建。
   String? shareSignature;
 
+  /// 来源的轻量版本戳表；只由索引刷新维护，辅助判断哪些来源不用再读正文。
+  Map<String, String> sourceStamps;
+
   Map<String, Object?> toJson() => {
     'model_key': modelKey,
     'dim': dim,
@@ -1108,5 +1145,6 @@ class _IndexState {
     'built_at': builtAt,
     'source_count': sourceCount,
     'share_signature': shareSignature,
+    if (sourceStamps.isNotEmpty) 'source_stamps': sourceStamps,
   };
 }

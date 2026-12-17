@@ -164,6 +164,7 @@ void main() {
     expect(await first.entryCount(), 2);
     expect(await first.sourceCount(), 1);
     expect(await first.meta('built_at'), _builtAt);
+    await first.setMeta('source_stamps', '{"message:msg-1":"stamp-1"}');
     await first.close();
 
     final reopened = await IsolateVectorStore.open(
@@ -174,6 +175,7 @@ void main() {
     expect(await reopened.entryCount(), 2);
     expect(await reopened.sourceCount(), 1);
     expect(await reopened.meta('built_at'), _builtAt);
+    expect(await reopened.meta('source_stamps'), '{"message:msg-1":"stamp-1"}');
     expect(
       (await reopened.indexedSources([
         _locator.sourceKey,
@@ -186,6 +188,7 @@ void main() {
     expect(await reopened.entryCount(), 0);
     expect(await reopened.sourceCount(), 0);
     expect(await reopened.meta('built_at'), isNull);
+    expect(await reopened.meta('source_stamps'), isNull);
   }, skip: skip);
 
   test('两个 isolate 先后打开、关闭之后，引擎仍可再用', () async {

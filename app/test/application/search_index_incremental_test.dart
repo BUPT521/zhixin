@@ -11,6 +11,7 @@ import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/data/vector/vector_store.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
@@ -157,12 +158,39 @@ class _CountingRepository extends EvidenceRepository {
   _CountingRepository(super._db);
 
   int fullScans = 0;
+  int stampScans = 0;
+  int bodySources = 0;
 
   @override
   Future<List<SemanticSource>> semanticSources({int? limit}) {
     fullScans++;
     return super.semanticSources(limit: limit);
   }
+
+  @override
+  Future<List<SemanticSourceStamp>> semanticSourceStamps() {
+    stampScans++;
+    return super.semanticSourceStamps();
+  }
+
+  @override
+  Future<Map<String, SemanticSource>> semanticSourcesFor(
+    List<SemanticLocator> locators,
+  ) {
+    bodySources += locators.length;
+    return super.semanticSourcesFor(locators);
+  }
+}
+
+/// 模拟升级前留下的索引：条目与版本都在，状态里还没有来源戳表。
+class _StampHidingStore extends DirectVectorStore {
+  _StampHidingStore(super.index);
+
+  bool hideStamps = false;
+
+  @override
+  Future<String?> meta(String key) async =>
+      hideStamps && key == 'source_stamps' ? null : super.meta(key);
 }
 
 class _Rig {
@@ -201,6 +229,7 @@ Future<_Rig> _buildRig({
   bool Function(SemanticSource source)? canSend,
   String Function()? shareSignature,
   Future<String> Function()? epoch,
+  VectorStore Function(MemoryVectorIndex index)? storeFor,
 }) async {
   final rig = await openTestRig();
   final corpus = await _seed(rig);
@@ -216,7 +245,7 @@ Future<_Rig> _buildRig({
     epoch: epoch,
     shareSignature: shareSignature,
     initialShareFilter: canSend,
-    storeOpener: (_) async => DirectVectorStore(index),
+    storeOpener: (_) async => storeFor?.call(index) ?? DirectVectorStore(index),
   );
   return _Rig(
     rig: rig,
@@ -315,15 +344,25 @@ void main() {
     expect(first.textWritten, 8);
     expect(first.embedded, 8);
     expect(first.scanned, 8);
-    expect(first.chunked, 8, reason: '第一次没有已有版本，每条来源都要分块');
-    expect(r.repository.fullScans, 1);
+    expect(first.contentRead, 8);
+    expect(first.chunked, 8, reason: '第一次没有已有版本，每条来源都要读正文并分块');
+    expect(r.repository.fullScans, 0, reason: '刷新不再整批读取全部来源正文');
+    expect(r.repository.stampScans, 1);
+    expect(r.repository.bodySources, 8);
+    expect(r.index.meta('source_stamps'), isNotNull);
 
     final second = await r.service.refresh();
     expect(second.textWritten, 0);
     expect(second.embedded, 0);
+    expect(second.contentRead, 0, reason: '版本戳没变的来源不读取正文');
     expect(second.chunked, 0, reason: '版本没变的来源不再分块');
+    expect(second.scanned, 8);
+    expect(second.skipped, 8);
     expect(second.cleared, 0);
     expect(second.removed, 0);
+    expect(r.repository.stampScans, 2);
+    expect(r.repository.bodySources, 8, reason: '第二次刷新没有读取任何来源正文');
+    expect(r.repository.fullScans, 0);
     expect(r.index.entryCount, 8);
   });
 
@@ -340,6 +379,9 @@ void main() {
 
     expect(refresh.textWritten, 1);
     expect(refresh.embedded, 1);
+    expect(refresh.contentRead, 1, reason: '只读取被改动那一页的正文');
+    expect(refresh.chunked, 1);
+    expect(r.repository.bodySources, 9);
     final key = _pageKey(r.corpus.materialA, 1);
     final source = await r.repository.semanticSourceOfRow(
       'material_page',
@@ -368,8 +410,12 @@ void main() {
     expect(refresh.removed, 1);
     expect(refresh.textWritten, 0);
     expect(refresh.embedded, 0);
+    expect(refresh.contentRead, 0, reason: '删除不触发任何来源正文读取');
+    expect(refresh.chunked, 0);
+    expect(r.repository.bodySources, 8);
     expect(r.index.indexedSources([key]), isEmpty);
     expect(r.index.entryCount, 7);
+    expect(r.index.meta('source_stamps'), isNot(contains(key)));
   });
 
   test('嵌入失败时先保留最新正文以便关键词检索，下一次刷新只补算向量', () async {
@@ -390,6 +436,8 @@ void main() {
     expect(refresh.failed, 1);
     expect(refresh.textWritten, 1, reason: '正文已过期时先写回正文保证关键词可用');
     expect(refresh.embedded, 0);
+    expect(refresh.contentRead, 1);
+    expect(r.repository.bodySources, 9);
     final key = _pageKey(r.corpus.materialA, 1);
     final source = await r.repository.semanticSourceOfRow(
       'material_page',
@@ -403,6 +451,8 @@ void main() {
     final retry = await r.service.refresh();
     expect(retry.embedded, 1);
     expect(retry.failed, 0);
+    expect(retry.contentRead, 1, reason: '正文未变，只因为缺向量才再读一次');
+    expect(r.repository.bodySources, 10);
     expect(r.index.indexedSources([key])[key]!.hasVector, isTrue);
   });
 
@@ -431,9 +481,13 @@ void main() {
     final refresh = await r.service.refresh();
     expect(edited, isTrue);
     expect(refresh.lateSkipped, 1);
+    expect(refresh.contentRead, 1);
+    expect(r.repository.bodySources, 9);
 
     final catchUp = await r.service.refresh();
     expect(catchUp.failed, 0);
+    expect(catchUp.contentRead, 1);
+    expect(r.repository.bodySources, 10);
     final key = _pageKey(r.corpus.materialA, 1);
     final latest = await r.repository.semanticSourceOfRow(
       'material_page',
@@ -484,6 +538,7 @@ void main() {
     final addedKey = _pageKey(r.corpus.materialA, 3);
     expect(r.index.indexedSources([addedKey]), isNotEmpty);
     expect(r.index.indexedSources([addedKey])[addedKey]!.hasVector, isTrue);
+    expect(r.repository.bodySources, 10, reason: '只读取被改的页与补跑新增的页');
   });
 
   test('可发送范围签名变化时不整库清空：允许范围保留向量，受限范围只去掉向量', () async {
@@ -505,13 +560,28 @@ void main() {
     final second = await r.service.refresh();
     expect(second.textWritten, 2);
     expect(second.embedded, 0);
+    expect(second.contentRead, 2, reason: '只为去掉向量的两条来源读取正文');
     expect(second.chunked, 2);
     expect(second.cleared, 0);
+    expect(r.repository.bodySources, 10);
     expect(r.index.entryCount, 8);
     expect(r.index.meta('share_signature'), 'materials');
     final bPage = _pageKey(r.corpus.materialB, 1);
     final aPage = _pageKey(r.corpus.materialA, 1);
     expect(r.index.indexedSources([bPage])[bPage]!.hasVector, isFalse);
+    expect(r.index.indexedSources([aPage])[aPage]!.hasVector, isTrue);
+
+    // 可发送范围重新放开：只为刚才去掉向量的两条来源读正文、补回向量。
+    signature = 'all';
+    r.service.configure(client: r.client, canSend: (_) => true);
+    final third = await r.service.refresh();
+    expect(third.textWritten, 2);
+    expect(third.embedded, 2);
+    expect(third.contentRead, 2, reason: '只为补回向量的两条来源读取正文');
+    expect(third.chunked, 2);
+    expect(third.cleared, 0);
+    expect(r.repository.bodySources, 12);
+    expect(r.index.indexedSources([bPage])[bPage]!.hasVector, isTrue);
     expect(r.index.indexedSources([aPage])[aPage]!.hasVector, isTrue);
   });
 
@@ -551,8 +621,12 @@ void main() {
 
     final refresh = await r.service.refresh();
     expect(refresh.failed, 0);
+    expect(refresh.scanned, 13);
+    expect(refresh.contentRead, 5);
+    expect(refresh.chunked, 5);
     expect(refresh.textWritten, 5);
     expect(refresh.embedded, 5);
+    expect(r.repository.bodySources, 13);
     final materialPage = await r.repository.semanticSourceOfRow(
       'material_page',
       addedPage,
@@ -585,6 +659,8 @@ void main() {
     expect(epochRebuild.failed, 0);
     expect(epochRebuild.textWritten, 8);
     expect(epochRebuild.embedded, 8);
+    expect(epochRebuild.contentRead, 8, reason: '代次变化清空戳表，全部重新读正文');
+    expect(r.repository.bodySources, 16);
     expect(r.index.meta('epoch'), '1');
 
     // 模拟底层损坏重建成空集合：下一次刷新必须重新写满。
@@ -595,7 +671,152 @@ void main() {
     expect(emptyRebuild.failed, 0);
     expect(emptyRebuild.textWritten, 8);
     expect(emptyRebuild.embedded, 8);
+    expect(emptyRebuild.contentRead, 8, reason: '集合被清空后戳表也没了，全部重新读正文');
+    expect(r.repository.bodySources, 24);
     expect(r.index.entryCount, 8);
     expect(r.index.sourceCount, 8);
+  });
+
+  test('轻量扫描只读时间与长度，按定位读回时正文与版本和全量来源一致', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+
+    final stamps = await r.repository.semanticSourceStamps();
+    expect(stamps, hasLength(8));
+    expect(r.repository.fullScans, 0);
+    expect(r.repository.bodySources, 0);
+    expect(r.repository.stampScans, 1);
+    final again = await r.repository.semanticSourceStamps();
+    expect(
+      again.map((stamp) => '${stamp.locator.sourceKey}=${stamp.stamp}'),
+      orderedEquals(
+        stamps.map((stamp) => '${stamp.locator.sourceKey}=${stamp.stamp}'),
+      ),
+    );
+
+    // 顺序与完整来源列表一致：刷新按它决定批次，清理也按它保留。
+    final all = await r.repository.semanticSources();
+    expect(
+      stamps.map((stamp) => stamp.locator.sourceKey),
+      orderedEquals(all.map((source) => source.locator.sourceKey)),
+    );
+
+    final pageKey = _pageKey(r.corpus.materialA, 1);
+    final pageStamp = stamps.firstWhere(
+      (stamp) => stamp.locator.sourceKey == pageKey,
+    );
+    final original = all.firstWhere(
+      (source) => source.locator.sourceKey == pageKey,
+    );
+    final byLocator = await r.repository.semanticSourcesFor([
+      pageStamp.locator,
+    ]);
+    expect(byLocator.keys, [pageKey]);
+    expect(r.repository.bodySources, 1);
+    expect(byLocator[pageKey]!.content, original.content);
+    expect(byLocator[pageKey]!.sourceVersion, original.sourceVersion);
+
+    // 只改时间字段：正文没变，戳也要变，下一次刷新会重新读正文并得到新版本。
+    await updateRow(
+      r.rig.db,
+      'material_page',
+      {'updated_at': '2026-12-01 00:00:00'},
+      where: 'id = ?',
+      whereArgs: [r.corpus.pageA1],
+    );
+    final changed = await r.repository.semanticSourceStamps();
+    final before = {
+      for (final stamp in stamps) stamp.locator.sourceKey: stamp.stamp,
+    };
+    final after = {
+      for (final stamp in changed) stamp.locator.sourceKey: stamp.stamp,
+    };
+    expect(after[pageKey], isNot(before[pageKey]));
+    expect(
+      Map.of(after)..remove(pageKey),
+      equals(Map.of(before)..remove(pageKey)),
+      reason: '其他来源的戳不变',
+    );
+    final updated = await r.repository.semanticSourcesFor([pageStamp.locator]);
+    expect(updated[pageKey]!.content, original.content);
+    expect(updated[pageKey]!.sourceVersion, isNot(original.sourceVersion));
+  });
+
+  test('未提交的草稿不进入索引，提交之后才作为作答来源写入', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    await r.service.refresh();
+    expect(r.repository.bodySources, 8);
+
+    final questionId = await r.questions.create(stem: _addedQuestion);
+    final draft = await r.attempts.ensureOpen(questionId);
+    await r.attempts.saveDraft(
+      draft.id,
+      draftText: '还没提交的草稿',
+      solutionNote: '草稿里的思路',
+    );
+    final open = await r.attempts.openFor(questionId);
+    expect(open, isNotNull);
+    expect(open!.draftText, '还没提交的草稿');
+    expect(open.solutionNote, '草稿里的思路');
+    expect(open.submittedAt, isNull);
+
+    final draftKey = 'attempt:${draft.id}';
+    final draftRefresh = await r.service.refresh();
+    expect(draftRefresh.failed, 0);
+    expect(draftRefresh.scanned, 9, reason: '新增题目一条，草稿作答不进入来源');
+    expect(draftRefresh.contentRead, 1, reason: '只读取新增题目的正文');
+    expect(r.index.indexedSources([draftKey]), isEmpty);
+    expect(
+      (await r.repository.semanticSourceStamps()).map(
+        (stamp) => stamp.locator.sourceKey,
+      ),
+      isNot(contains(draftKey)),
+    );
+
+    await r.attempts.submit(
+      draft.id,
+      answerText: _addedAnswer,
+      isCorrect: true,
+    );
+    final submittedRefresh = await r.service.refresh();
+    expect(submittedRefresh.failed, 0);
+    expect(submittedRefresh.scanned, 10);
+    expect(submittedRefresh.contentRead, 1, reason: '只读取新提交的作答正文');
+    expect(submittedRefresh.embedded, 1);
+    final source = await r.repository.semanticSourceOfRow('attempt', draft.id);
+    final indexed = r.index.indexedSources([draftKey])[draftKey]!;
+    expect(indexed.sourceVersion, source!.sourceVersion);
+    expect(indexed.hasVector, isTrue);
+  });
+
+  test('状态里没有来源戳表时读一次正文补表，版本没变不重写也不分块', () async {
+    late _StampHidingStore store;
+    final r = await _buildRig(
+      storeFor: (index) => store = _StampHidingStore(index),
+    );
+    addTearDown(r.close);
+
+    final first = await r.service.refresh();
+    expect(first.embedded, 8);
+    expect(r.repository.bodySources, 8);
+
+    // 模拟升级前的索引：条目与版本都在，状态里没有来源戳表。
+    store.hideStamps = true;
+    final upgraded = await r.service.refresh();
+    expect(upgraded.failed, 0);
+    expect(upgraded.contentRead, 8, reason: '没有戳表时读一次正文确认版本');
+    expect(upgraded.chunked, 0, reason: '版本一致，不需要重建片段');
+    expect(upgraded.textWritten, 0);
+    expect(upgraded.embedded, 0);
+    expect(upgraded.skipped, 8);
+    expect(r.repository.bodySources, 16);
+    expect(r.index.entryCount, 8);
+
+    store.hideStamps = false;
+    final next = await r.service.refresh();
+    expect(next.contentRead, 0);
+    expect(next.chunked, 0);
+    expect(r.repository.bodySources, 16, reason: '戳表补回之后又只做轻量扫描');
   });
 }

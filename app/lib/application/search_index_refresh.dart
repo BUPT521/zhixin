@@ -42,9 +42,10 @@ extension _SearchIndexRefresh on SearchIndexService {
     final now = clock();
     _catchUpPending = false;
     try {
-      // 先经数据库读锁拉取来源并在等待后复核代次，避免在恢复或清库换库期间
-      // 抢先打开向量存储并把上一代结果写进新库。
-      final sources = await repository.semanticSources();
+      // 先经数据库读锁做轻量扫描：只取定位、时间字段与正文长度，不读取正文；
+      // 扫描之后复核代次，避免在恢复或清库换库期间抢先打开向量存储并把上一代
+      // 结果写进新库。
+      final stamps = await repository.semanticSourceStamps();
       _requireCurrent(generation);
       final currentEpoch = await epoch?.call() ?? '0';
       final store = await _requireStore(generation, spec);
@@ -55,62 +56,130 @@ extension _SearchIndexRefresh on SearchIndexService {
         withEmbedding: embedding != null,
       );
       _requireCurrent(generation);
-      final keep = {for (final source in sources) source.locator.sourceKey};
+      final keep = {for (final stamp in stamps) stamp.locator.sourceKey};
       final existingMap = await _useStore(
         generation,
         () => store.indexedSources(keep.toList(growable: false)),
       );
+      final stored = await _readSourceStamps(generation, store);
       final targets = maxSources == null
-          ? sources
-          : sources.take(maxSources).toList(growable: false);
+          ? stamps
+          : stamps.take(maxSources).toList(growable: false);
 
       final sendAllowed = embedding == null ? null : canSend;
-      final pending = <_PendingSource>[];
-      var chunked = 0;
-      for (final source in targets) {
+      final planned = <_PlannedSource>[];
+      final bodyLocators = <SemanticLocator>[];
+      for (final target in targets) {
         _requireCurrent(generation);
-        final key = source.locator.sourceKey;
-        final existing = existingMap[key];
+        final existing = existingMap[target.locator.sourceKey];
         final sendable =
-            embedding != null && (sendAllowed?.call(source) ?? true);
-        final changed =
-            existing == null ||
-            existing.sourceVersion != source.sourceVersion ||
-            force;
+            embedding != null &&
+            (sendAllowed?.call(
+                  SemanticSource(
+                    locator: target.locator,
+                    // 未变化的来源不再读正文，范围过滤只依据定位判断。
+                    content: '',
+                    sourceVersion: existing?.sourceVersion ?? '',
+                  ),
+                ) ??
+                true);
+        final stampMatched =
+            !force &&
+            existing != null &&
+            stored[target.locator.sourceKey] == target.stamp;
         final dropVector =
             embedding != null &&
             !sendable &&
             existing != null &&
             existing.hasVector;
-        // 版本未变且不需要补向量或去掉向量时不再分块；分块只对真正要写的
-        // 来源做，长材料每轮重建的首要开销就在这里。
+        // 版本戳没变、也不需要补向量或去掉向量时，不读正文也不分块。
+        final needsBody =
+            !stampMatched || dropVector || (sendable && !existing.hasVector);
+        planned.add(
+          _PlannedSource(
+            locator: target.locator,
+            stamp: target.stamp,
+            existing: existing,
+            sendable: sendable,
+            stampMatched: stampMatched,
+            needsBody: needsBody,
+          ),
+        );
+        if (needsBody) bodyLocators.add(target.locator);
+      }
+
+      // 只为需要重写、补向量或去掉向量的来源读取正文；其余来源只经过上方扫描。
+      final bodies = bodyLocators.isEmpty
+          ? <String, SemanticSource>{}
+          : await repository.semanticSourcesFor(bodyLocators);
+      if (bodyLocators.isNotEmpty) _requireCurrent(generation);
+
+      final pending = <_PendingSource>[];
+      var chunked = 0;
+      var contentRead = 0;
+      for (final plannedSource in planned) {
+        _requireCurrent(generation);
+        final key = plannedSource.locator.sourceKey;
+        final existing = plannedSource.existing;
+        final body = plannedSource.needsBody ? bodies[key] : null;
+        if (plannedSource.needsBody && body == null) {
+          // 扫描之后被删除或正文已清空：它不再是来源，从保留集合里去掉，
+          // 让收尾清理删掉索引里的旧条目。
+          keep.remove(key);
+          continue;
+        }
+        if (body != null) contentRead++;
+        final changed = plannedSource.stampMatched
+            ? false
+            : (existing == null ||
+                  existing.sourceVersion != body!.sourceVersion ||
+                  force);
+        final sendable = plannedSource.sendable;
+        final dropVector =
+            embedding != null &&
+            !sendable &&
+            existing != null &&
+            existing.hasVector;
         final needsChunks =
-            changed || (sendable && !existing.hasVector) || dropVector;
+            changed ||
+            (sendable && existing != null && !existing.hasVector) ||
+            dropVector;
         final List<({int index, int start, String text})> chunks;
         if (needsChunks) {
           chunked++;
-          chunks = semanticChunks(source.content);
+          chunks = semanticChunks(body!.content);
         } else {
           chunks = const [];
         }
         final textStale =
-            changed || (needsChunks && existing.chunks != chunks.length);
-        final needsVector = sendable && (textStale || !existing.hasVector);
-        pending.add(
-          _PendingSource(
-            locator: source.locator,
-            sourceVersion: source.sourceVersion,
-            sendable: sendable,
-            chunks: chunks,
-            needsTextOnly: (textStale || dropVector) && !needsVector,
-            needsVector: needsVector,
-            textStale: textStale,
-            previousChunks: existing?.chunks ?? 0,
-          ),
+            changed ||
+            (needsChunks &&
+                existing != null &&
+                existing.chunks != chunks.length);
+        final needsVector =
+            sendable &&
+            (textStale || (existing != null && !existing.hasVector));
+        final source = _PendingSource(
+          locator: plannedSource.locator,
+          sourceVersion: body?.sourceVersion ?? existing!.sourceVersion,
+          sendable: sendable,
+          chunks: chunks,
+          needsTextOnly: (textStale || dropVector) && !needsVector,
+          needsVector: needsVector,
+          textStale: textStale,
+          previousChunks: existing?.chunks ?? 0,
+          stamp: plannedSource.stamp,
         );
+        // 无需重写的来源，索引里的版本已经与当前记录一致，这一轮就确认它的戳。
+        if (!source.needsTextOnly && !source.needsVector) {
+          source.stampConfirmed = true;
+        }
+        pending.add(source);
       }
       final targetCount = targets.length;
-      sources.clear();
+      stamps.clear();
+      bodies.clear();
+      planned.clear();
 
       var textWritten = 0;
       var embedded = 0;
@@ -179,6 +248,7 @@ extension _SearchIndexRefresh on SearchIndexService {
           for (final item in writeItems) {
             textWritten++;
             item.written = true;
+            item.stampConfirmed = true;
           }
         } catch (_) {
           if (_closed || generation != _generation) rethrow;
@@ -390,6 +460,7 @@ extension _SearchIndexRefresh on SearchIndexService {
           for (final item in writeItems) {
             textWritten++;
             item.written = true;
+            item.stampConfirmed = true;
             if (!item.failed) embedded++;
           }
         } catch (_) {
@@ -434,6 +505,9 @@ extension _SearchIndexRefresh on SearchIndexService {
             write: true,
           );
           textWritten += fallbackItems.length;
+          for (final item in fallbackItems) {
+            item.stampConfirmed = true;
+          }
         } catch (_) {
           if (_closed || generation != _generation) rethrow;
         } finally {
@@ -465,6 +539,33 @@ extension _SearchIndexRefresh on SearchIndexService {
       cleanupMs = DateTime.now().difference(cleanupStarted).inMilliseconds;
       _requireCurrent(generation);
 
+      // 来源戳表与这一轮的索引状态一起收尾：只有索引里确实已是对应版本的来源
+      // 才更新戳；失败、迟到跳过或本轮还没轮到的来源保留旧戳，下一次刷新按旧戳
+      // 重新读正文。戳写不进状态文件时只是下一轮多读一次正文，不影响索引内容。
+      final nextStamps = <String, String>{
+        for (final entry in stored.entries)
+          if (keep.contains(entry.key)) entry.key: entry.value,
+      };
+      for (final item in pending) {
+        if (item.stampConfirmed) {
+          nextStamps[item.locator.sourceKey] = item.stamp;
+        }
+      }
+      if (!_sameSourceStamps(stored, nextStamps)) {
+        try {
+          await _useStore(
+            generation,
+            () => store.setMeta(
+              'source_stamps',
+              nextStamps.isEmpty ? '' : jsonEncode(nextStamps),
+            ),
+            write: true,
+          );
+        } on Object {
+          if (_closed || generation != _generation) rethrow;
+        }
+      }
+
       var skipped = 0;
       var failed = 0;
       for (final item in pending) {
@@ -490,6 +591,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         writeMs: writeMs,
         cleanupMs: cleanupMs,
         scanned: targetCount,
+        contentRead: contentRead,
         chunked: chunked,
         cleared: cleared ? 1 : 0,
         sourceProblem: sourceDown?.message,
@@ -502,6 +604,34 @@ extension _SearchIndexRefresh on SearchIndexService {
       }
       rethrow;
     }
+  }
+
+  /// 读回上次刷新保存的来源戳表；旧状态、空串或损坏内容都按没有戳处理。
+  Future<Map<String, String>> _readSourceStamps(
+    int generation,
+    VectorStore store,
+  ) async {
+    final raw = await _useStore(generation, () => store.meta('source_stamps'));
+    if (raw == null || raw.isEmpty) return <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, String>{};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String && entry.value is String)
+            entry.key as String: entry.value as String,
+      };
+    } on FormatException {
+      return <String, String>{};
+    }
+  }
+
+  bool _sameSourceStamps(Map<String, String> left, Map<String, String> right) {
+    if (left.length != right.length) return false;
+    for (final entry in left.entries) {
+      if (right[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   String? _readShareSignature() {
@@ -579,6 +709,25 @@ extension _SearchIndexRefresh on SearchIndexService {
   }
 }
 
+/// 逐来源判定之后、读正文之前的一条来源：记录定位、轻量戳与是否需要读正文。
+class _PlannedSource {
+  _PlannedSource({
+    required this.locator,
+    required this.stamp,
+    required this.existing,
+    required this.sendable,
+    required this.stampMatched,
+    required this.needsBody,
+  });
+
+  final SemanticLocator locator;
+  final String stamp;
+  final IndexedSource? existing;
+  final bool sendable;
+  final bool stampMatched;
+  final bool needsBody;
+}
+
 class _PendingSource {
   _PendingSource({
     required this.locator,
@@ -589,6 +738,7 @@ class _PendingSource {
     required this.needsVector,
     required this.textStale,
     required this.previousChunks,
+    required this.stamp,
   }) : _chunks = chunks,
        chunkCount = chunks.length,
        vectors = List<List<double>?>.filled(chunks.length, null);
@@ -602,6 +752,7 @@ class _PendingSource {
   final bool textStale;
   final int previousChunks;
   final List<List<double>?> vectors;
+  final String stamp;
 
   List<({int index, int start, String text})>? _chunks;
   List<({int index, int start, String text})> get chunks => _chunks ?? const [];
@@ -611,6 +762,9 @@ class _PendingSource {
   bool abandoned = false;
   bool embedFailed = false;
   bool failed = false;
+
+  /// 这一轮结束时索引里这条来源已确认是对应 [stamp] 的版本，可以记下新戳。
+  bool stampConfirmed = false;
 
   bool get complete => vectors.every((vector) => vector != null);
 }

@@ -51,6 +51,11 @@ class MemoryVectorIndex implements VectorIndex {
   @override
   void setMeta(String key, String value) {
     VectorIndex.validateMetaKey(key);
+    // 来源戳表与 zvec 实现保持同一口径：空串表示清空这一项。
+    if (key == 'source_stamps' && value.isEmpty) {
+      _metadata.remove(key);
+      return;
+    }
     _metadata[key] = value;
   }
 
@@ -233,6 +238,7 @@ class MemoryVectorIndex implements VectorIndex {
   void clear() {
     _sources.clear();
     _metadata.remove('built_at');
+    _metadata.remove('source_stamps');
     _metadata['source_count'] = '0';
     // 已处理到的提交编号不在状态里：它记在 `revision_cursor` 的非阻塞位置，
     // 清空时由检索索引服务把那个位置归零，下一次按全量扫描重建（方案 3.12）。

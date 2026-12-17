@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -70,6 +71,7 @@ class IndexRefreshResult {
     this.writeMs = 0,
     this.cleanupMs = 0,
     this.scanned = 0,
+    this.contentRead = 0,
     this.chunked = 0,
     this.cleared = 0,
     this.sourceProblem,
@@ -90,6 +92,9 @@ class IndexRefreshResult {
 
   /// 本轮读到的来源数、实际做过分块的来源数与整库清空次数。
   final int scanned;
+
+  /// 本轮实际读取了正文的来源数；轻量版本戳没有变化的来源不计入。
+  final int contentRead;
   final int chunked;
   final int cleared;
   final String? sourceProblem;
@@ -111,6 +116,8 @@ class IndexCancelToken {
 /// 全文与向量两路召回并在应用层融合，再经 [EvidenceRepository.verify] 回库核对
 /// 范围与版本。
 class SearchIndexService {
+  /// [initialShareFilter] 只按来源定位判断是否外发；内容未变的来源刷新时不再
+  /// 读取正文，回调收到的 [SemanticSource.content] 为空串，不能依赖正文判断。
   SearchIndexService({
     required this.repository,
     EmbeddingClient? initialClient,
@@ -139,6 +146,9 @@ class SearchIndexService {
   final EvidenceRepository repository;
 
   EmbeddingClient? _client;
+
+  /// 可发送范围过滤：只应依据来源定位判断；刷新跳过正文读取时传入的来源正文
+  /// 为空串，版本可能取自索引里的已有记录。
   bool Function(SemanticSource source)? _canSend;
   final String indexPath;
   final String? indexLogPath;
