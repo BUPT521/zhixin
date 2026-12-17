@@ -9,7 +9,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 /// 页面文字统一用的字族；测试里加载的中文字体注册在这个名字下。
 const previewFontFamily = 'ZhixinPreview';

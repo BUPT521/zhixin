@@ -2,8 +2,8 @@ import 'package:flutter/rendering.dart' show RenderBackdropFilter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_sheet.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_sheet.dart';
 
 /// 半屏面板的遮罩与对话框同一套：遮罩色取 Forui 的 barrier，背后整屏模糊，
 /// 面板自己不再补一层，减少透明度时只染色。

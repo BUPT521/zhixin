@@ -4,8 +4,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-import 'zhixin_switch.dart';
+import 'design/theme.dart';
+import 'design/zhixin_switch.dart';
 
 import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
@@ -18,10 +18,10 @@ import 'navigation.dart';
 import 'settings_model_form.dart';
 import 'settings_notices.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_header.dart';
-import 'zhixin_select.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_select.dart';
+import 'design/zhixin_toast.dart';
 
 /// 开发者模式：知新服务地址、模型代理密钥、聊天模型与语义索引。
 ///

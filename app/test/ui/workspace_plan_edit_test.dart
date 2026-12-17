@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/goal_picker.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

@@ -16,9 +16,9 @@ import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/materials_page.dart';
 import 'package:zhixin/ui/now_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/app_settle.dart';
 import '../support/docx_fixture.dart';

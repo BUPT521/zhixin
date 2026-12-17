@@ -15,13 +15,13 @@ import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
 import 'navigation.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_select.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_menu.dart';
+import 'design/zhixin_select.dart';
+import 'design/zhixin_toast.dart';
 
 /// 给一份材料补一页：先读已有页码，再打开加页对话框，保存之后由订阅重读。
 ///

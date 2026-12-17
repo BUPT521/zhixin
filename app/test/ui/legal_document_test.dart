@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/ui/legal_document.dart';
 import 'package:zhixin/ui/markdown_text.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 import '../support/ui_harness.dart';
 

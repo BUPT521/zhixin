@@ -10,9 +10,9 @@ import '../application/account_service.dart';
 import '../application/quota_purchase_controller.dart';
 import '../domain/models/quota_purchase.dart';
 import 'format.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 /// “模型额度”一节：展示即刻收的积分余额与档位，按托管购买页完成付款。
 ///

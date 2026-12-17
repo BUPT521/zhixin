@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/mine_page.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/fake_server.dart';
 import '../support/ui_harness.dart';

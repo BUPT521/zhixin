@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/ui/format.dart';
 import 'package:zhixin/ui/search_state.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';

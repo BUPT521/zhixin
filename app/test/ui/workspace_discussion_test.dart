@@ -10,14 +10,14 @@ import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/discussion_cards.dart';
 import 'package:zhixin/ui/discussion_chat.dart';
 import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/dot_paper_background.dart';
+import 'package:zhixin/ui/design/dot_paper_background.dart';
 import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/records_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/zhixin_header.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 
 import 'workspace_support.dart';
 

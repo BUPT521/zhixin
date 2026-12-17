@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/plan_search.dart';
@@ -12,7 +12,7 @@ import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
-import 'filter_condition_line.dart';
+import 'design/filter_condition_line.dart';
 import 'format.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
@@ -24,9 +24,9 @@ import 'plan_items_tab.dart';
 import 'question_capture_button.dart';
 import 'tab_aware_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_segmented.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_segmented.dart';
+import 'design/zhixin_toast.dart';
 
 /// 安排页的学习事项与目标。
 class PlanPage extends StatefulWidget {

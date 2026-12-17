@@ -15,11 +15,11 @@ import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/onboarding_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_glass.dart';
-import 'package:zhixin/ui/zhixin_toast.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
+import 'package:zhixin/ui/design/zhixin_toast.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
 
 import '../support/fake_server.dart';

@@ -2,10 +2,10 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import '../domain/models/study.dart';
-import 'goal_picker.dart';
+import '../../domain/models/study.dart';
+import '../goal_picker.dart';
 import 'theme.dart';
-import 'workspace_widgets.dart';
+import '../workspace_widgets.dart';
 
 /// 一次目标归属的选择：编号为空且没有选中“无归属”时表示全部。
 typedef GoalFilterChoice = ({String? goalId, bool unassigned});

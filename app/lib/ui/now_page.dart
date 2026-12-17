@@ -18,7 +18,7 @@ import '../domain/rules/time_format.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
 import 'discussion_activity.dart';
-import 'dot_paper_background.dart';
+import 'design/dot_paper_background.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'focus_timer_sheet.dart';
@@ -28,10 +28,10 @@ import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'persona_dialog.dart';
 import 'tab_aware_state.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_composer.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_composer.dart';
+import 'design/zhixin_toast.dart';
 
 /// 首页“现在”：顶栏是当前人格，下面一句按时间和进度生成的问候，再下面一张或
 /// 几张气泡卡，输入条固定悬浮在底栏上方。

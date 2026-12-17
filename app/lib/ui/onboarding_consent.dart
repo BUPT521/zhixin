@@ -9,10 +9,10 @@ import 'copy.dart';
 import 'legal_links.dart';
 import 'navigation.dart';
 import 'onboarding_controller.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_switch.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_switch.dart';
 
 /// 弹出用户须知与隐私政策的同意对话框。
 ///

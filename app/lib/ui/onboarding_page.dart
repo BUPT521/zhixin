@@ -7,15 +7,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import 'account_login_form.dart';
-import 'accent_picker.dart';
+import 'design/accent_picker.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
 import 'onboarding_consent.dart';
 import 'onboarding_controller.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_glass.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_glass.dart';
+import 'design/zhixin_toast.dart';
 
 /// 首次启动引导：登录、选择外观两步。
 ///

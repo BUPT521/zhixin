@@ -2,9 +2,9 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_icon_button.dart';
+import 'design/zhixin_icon_button.dart';
 
 /// 讨论页顶部的查找条：输入关键词，下面一行看命中数与提示，跳到上一处或下一处。
 ///

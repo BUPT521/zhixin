@@ -5,11 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
 import 'focus_timer_sheet.dart';
-import 'haptics.dart';
-import 'theme.dart';
+import 'design/haptics.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_menu.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_menu.dart';
 
 /// 讨论页精简顶栏：标题居中，右侧收纳「开始作答 / 继续作答」与更多操作菜单。
 class DiscussionHeader extends StatelessWidget {

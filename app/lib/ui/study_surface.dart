@@ -16,8 +16,8 @@ import 'focus_timer_sheet.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 /// 通知只传一次性随机串、阶段和耗时。原讨论和路由留在发起请求的空间内。
 class StudySurface {

@@ -14,15 +14,15 @@ import 'copy.dart';
 import 'cloud_sync_prompts.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
-import 'haptics.dart';
+import 'design/haptics.dart';
 import 'navigation.dart';
 import 'persona_dialog.dart';
 import 'restore_flow.dart';
 import 'tab_aware_state.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_toast.dart';
 
 /// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按学习数据、备份与同步、
 /// 个性与设置、关于四组列出次级入口。

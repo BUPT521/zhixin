@@ -11,10 +11,10 @@ import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/records_page.dart';
-import 'package:zhixin/ui/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/zhixin_composer.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_toast.dart';
+import 'package:zhixin/ui/design/zhixin_toast.dart';
 
 import 'workspace_support.dart';
 

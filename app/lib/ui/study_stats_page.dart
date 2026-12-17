@@ -6,10 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/user_failure.dart';
 import '../domain/models/question.dart' show QuestionMastery;
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_toast.dart';
 
 class StudyStatsPage extends StatefulWidget {
   const StudyStatsPage({super.key});

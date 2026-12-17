@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../domain/models/restore_inspection.dart';
 import 'failure_feedback.dart';
-import 'theme.dart';
-import 'zhixin_dialog.dart';
+import 'design/theme.dart';
+import 'design/zhixin_dialog.dart';
 
 /// 恢复确认说明：展示备份包来源、主要内容行数与整库替换说明。
 class RestorePrompt {

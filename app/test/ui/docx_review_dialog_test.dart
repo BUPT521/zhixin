@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/docx_import.dart';
 import 'package:zhixin/ui/docx_review_dialog.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/docx_fixture.dart';
 

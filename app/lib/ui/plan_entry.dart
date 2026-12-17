@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/study.dart';
 import 'navigation.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 /// 从待办事项直接进入关联的题目、讨论或材料位置（ADR-0121：废除 `study_plan` 入口）。
 Future<void> openPlanItem(BuildContext context, PlanItem item) async {

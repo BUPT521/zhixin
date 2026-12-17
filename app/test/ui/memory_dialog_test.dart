@@ -2,8 +2,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/memory_dialog.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 /// 记忆编辑框的写入上限与表一致，都是 2000 字（ADR-0051）。
 void main() {

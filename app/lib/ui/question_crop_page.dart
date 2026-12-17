@@ -13,11 +13,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'failure_feedback.dart';
-import 'haptics.dart';
-import 'theme.dart';
+import 'design/haptics.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_toast.dart';
 
 /// 取图之后让用户框住一道题，只保存框内的区域。
 ///

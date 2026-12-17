@@ -6,8 +6,8 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'space_switch_guard.dart';
-import 'theme.dart';
-import 'zhixin_toast.dart';
+import 'design/theme.dart';
+import 'design/zhixin_toast.dart';
 
 /// 本机图片缩略图：按显示尺寸解码，读不到文件时换成同尺寸的统一占位。
 ///

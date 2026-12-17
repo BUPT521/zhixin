@@ -13,7 +13,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/embedding_settings_page.dart';
 import 'package:zhixin/ui/records_search_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_header.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

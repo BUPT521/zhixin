@@ -5,8 +5,8 @@ import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
 import 'failure_feedback.dart';
 import 'goal_picker.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_toast.dart';
 
 /// 记录页与记录查找页共用的写入动作：改归属与清空。
 ///

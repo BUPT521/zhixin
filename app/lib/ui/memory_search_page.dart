@@ -3,21 +3,21 @@ import 'dart:async';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/memory_service.dart';
 import '../application/paged_result.dart';
 import '../domain/models/memory.dart';
 import 'copy.dart';
-import 'filter_condition_line.dart';
+import 'design/filter_condition_line.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
 import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
+import 'design/zhixin_header.dart';
 
 /// 记忆查找：按正文、类别、适用范围与状态筛选，只查本机。
 ///

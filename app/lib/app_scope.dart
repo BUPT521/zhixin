@@ -30,8 +30,8 @@ import 'domain/rules/time_policy.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
 import 'startup_failure_page.dart';
-import 'ui/theme.dart';
-import 'ui/theme_preference_controller.dart';
+import 'ui/design/theme.dart';
+import 'ui/design/theme_preference_controller.dart';
 import 'ui/workspace_widgets.dart';
 
 /// 打开一次库，把仓库与服务挂在这里；页面不从各自开库。

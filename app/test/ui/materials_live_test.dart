@@ -6,7 +6,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/docx_import.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 import '../support/app_settle.dart';
 

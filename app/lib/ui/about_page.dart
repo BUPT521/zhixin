@@ -3,16 +3,16 @@ import 'dart:async';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_scope.dart';
 import '../platform/app_info.dart';
-import 'haptics.dart';
+import 'design/haptics.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_toast.dart';
 
 /// “我的”的关于入口：应用名、版本、项目主页与开源许可。
 ///

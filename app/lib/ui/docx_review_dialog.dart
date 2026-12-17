@@ -7,10 +7,10 @@ import '../application/docx_import.dart';
 import '../domain/models/material.dart';
 import 'failure_feedback.dart';
 import 'goal_picker.dart';
-import 'theme.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_select.dart';
-import 'zhixin_toast.dart';
+import 'design/theme.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_select.dart';
+import 'design/zhixin_toast.dart';
 
 /// 导入材料前读取可选目标列表；失败时就地提示并返回空，避免材料页与分享导入各写一遍。
 Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(

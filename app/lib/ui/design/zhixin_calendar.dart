@@ -1,10 +1,10 @@
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import '../domain/rules/weekdays.dart' show weekdayNames;
+import '../../domain/rules/weekdays.dart' show weekdayNames;
 import 'haptics.dart';
 import 'theme.dart';
-import 'workspace_widgets.dart';
+import '../workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 
 /// 一周七天的列标签：周日在第 0 列。

@@ -13,8 +13,8 @@ import '../domain/models/material.dart';
 import '../domain/rules/text.dart';
 import 'failure_feedback.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 /// 抽屉里可以添加的内容来源：图片走原来的取图与框选，文件先存成材料。
 sealed class AttachmentChoice {

@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_sheet_options.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_sheet_options.dart';
 
 import '../domain/models/study.dart';
 

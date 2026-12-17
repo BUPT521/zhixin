@@ -37,7 +37,7 @@ import 'records_search_page.dart';
 import 'settings_page.dart';
 import 'space_switch_guard.dart';
 import 'study_stats_page.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'trash_page.dart';
 
 export 'plan_entry.dart' show openPlanItem;

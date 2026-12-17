@@ -11,9 +11,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../application/update_check_service.dart';
 import '../domain/models/server_models.dart' show ServerRelease;
 import '../platform/app_info.dart';
-import 'theme.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_toast.dart';
+import 'design/theme.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_toast.dart';
 
 /// 启动时的自动检查：有更新才提示，其它结果一律静默。
 ///

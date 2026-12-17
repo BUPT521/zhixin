@@ -21,8 +21,8 @@ import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ui/mine_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 import 'package:zhixin/domain/models/result.dart';
 

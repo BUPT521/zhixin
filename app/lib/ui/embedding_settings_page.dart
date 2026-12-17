@@ -4,9 +4,9 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
-import 'theme.dart';
-import 'zhixin_checkbox.dart';
-import 'zhixin_switch.dart';
+import 'design/theme.dart';
+import 'design/zhixin_checkbox.dart';
+import 'design/zhixin_switch.dart';
 
 import '../app_scope.dart';
 import '../application/search_index_service.dart';
@@ -16,9 +16,9 @@ import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import 'failure_feedback.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_header.dart';
-import 'zhixin_select.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_select.dart';
 
 /// 语义索引设置：索引状态、嵌入来源与可发送范围三段。
 ///

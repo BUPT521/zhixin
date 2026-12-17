@@ -9,12 +9,12 @@ import '../domain/rules/builtin_personas.dart';
 import '../domain/rules/text.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_sheet_options.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_sheet_options.dart';
+import 'design/zhixin_toast.dart';
 
 /// 在“设置 / 现在”里选择、停用或自定义对话与学习风格（ADR-0124）。
 Future<void> showPersonaStyleSheet(BuildContext context) async {

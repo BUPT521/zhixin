@@ -14,7 +14,7 @@ import 'discussion_cards.dart';
 import 'discussion_message.dart';
 import 'markdown_text.dart';
 import 'streaming_reply.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
 
 import '../domain/rules/text.dart';

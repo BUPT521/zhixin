@@ -12,10 +12,10 @@ import 'failure_feedback.dart';
 import 'legal_links.dart';
 import 'markdown_text.dart';
 import 'navigation.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_toast.dart';
 
 /// 应用内的用户须知或隐私政策正文。
 ///

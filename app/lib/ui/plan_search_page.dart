@@ -3,14 +3,14 @@ import 'dart:async';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/paged_result.dart';
 import '../application/plan_search.dart';
 import '../domain/models/study.dart';
 import 'failure_feedback.dart';
-import 'filter_condition_line.dart';
+import 'design/filter_condition_line.dart';
 import 'format.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
@@ -19,9 +19,9 @@ import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_toast.dart';
 
 /// 安排里的查找：在安排页当前的目标、状态与截止日期之内，按标题与说明查事项。
 ///

@@ -10,9 +10,9 @@ import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/application/plan_search.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/plan_search_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
-import 'package:zhixin/ui/zhixin_header.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

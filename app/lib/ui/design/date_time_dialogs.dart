@@ -4,10 +4,10 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
-import '../app_scope.dart';
+import '../../app_scope.dart';
 import 'haptics.dart';
 import 'theme.dart';
-import 'workspace_widgets.dart';
+import '../workspace_widgets.dart';
 import 'zhixin_calendar.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_sheet.dart';

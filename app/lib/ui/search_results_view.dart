@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../application/paged_result.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
 

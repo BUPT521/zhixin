@@ -7,14 +7,14 @@ import '../app_scope.dart';
 import '../application/account_service.dart';
 import '../domain/models/model_api_key.dart';
 import 'format.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_form.dart';
-import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_form.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_icon_button.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_toast.dart';
 
 class ModelApiKeysPage extends StatefulWidget {
   const ModelApiKeysPage({super.key});

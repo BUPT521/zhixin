@@ -2,9 +2,9 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_sheet.dart';
+import 'package:zhixin/ui/design/zhixin_sheet.dart';
 
 /// 底部面板由 Material 的 ModalBottomSheetRoute 承担，底色与上圆角来自
 /// [zhixinTheme] 的底部面板主题；标题与左右边距收在 [ZhixinSheet] 里。

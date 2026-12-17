@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import 'motion.dart';
+import 'design/motion.dart';
 
 /// 订阅跟随写入更新的读取（ADR-0014）。
 ///

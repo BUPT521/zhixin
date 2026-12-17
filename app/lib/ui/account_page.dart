@@ -5,9 +5,9 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-import 'zhixin_switch.dart';
-import 'zhixin_dialog.dart';
+import 'design/theme.dart';
+import 'design/zhixin_switch.dart';
+import 'design/zhixin_dialog.dart';
 import '../platform/app_paths.dart' show LocalSpace;
 
 import '../app_scope.dart';
@@ -25,11 +25,11 @@ import 'quota_text.dart';
 import 'cloud_sync_prompts.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
-import 'haptics.dart';
-import 'zhixin_header.dart';
+import 'design/haptics.dart';
+import 'design/zhixin_header.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_form.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_form.dart';
+import 'design/zhixin_toast.dart';
 
 part 'account_sections.dart';
 

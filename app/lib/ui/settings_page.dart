@@ -2,8 +2,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
-import 'zhixin_switch.dart';
+import 'design/theme.dart';
+import 'design/zhixin_switch.dart';
 
 import '../app_scope.dart';
 import '../application/persona_catalog.dart';
@@ -11,7 +11,7 @@ import '../application/settings_service.dart';
 import '../application/update_check_service.dart';
 import '../domain/rules/time_policy.dart';
 import '../platform/app_info.dart';
-import 'accent_picker.dart';
+import 'design/accent_picker.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
@@ -19,10 +19,10 @@ import 'live_view.dart';
 import 'persona_dialog.dart';
 import 'settings_notices.dart';
 import 'update_notice.dart';
-import 'zhixin_dialog.dart';
+import 'design/zhixin_dialog.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_select.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_select.dart';
 
 /// 设置：学习、外观、诊断与危险操作。
 ///

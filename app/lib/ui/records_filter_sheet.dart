@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_sheet_options.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_sheet_options.dart';
 
 /// 一次目标归属筛选的选择；与安排面板共用同一种写法。
 typedef RecordsGoalFilter = GoalFilterChoice;

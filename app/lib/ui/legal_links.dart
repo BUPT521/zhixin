@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 /// 正文里《用户须知》与《隐私政策》的入口：一句话里夹两个可以点的书名号，
 /// 不用一张卡片把两份文件单独列出来。

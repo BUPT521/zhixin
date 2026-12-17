@@ -4,7 +4,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../domain/models/material.dart';
@@ -19,13 +19,13 @@ import 'material_find_controller.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import 'undo_feedback.dart';
-import 'zhixin_dialog.dart';
+import 'design/zhixin_dialog.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_icon_button.dart';
+import 'design/zhixin_menu.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 /// 一份材料的详情：逐页查看、补充、纠正，并从某一页开始讨论。
 ///

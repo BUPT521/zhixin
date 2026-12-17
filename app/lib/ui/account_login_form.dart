@@ -12,9 +12,9 @@ import '../domain/models/server_models.dart';
 import '../domain/rules/time_format.dart' show waitText;
 import 'failure_feedback.dart';
 import 'legal_links.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_form.dart';
+import 'design/zhixin_form.dart';
 
 /// 登录与注册表单：账号页与首次启动引导共用这一份。
 ///

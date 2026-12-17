@@ -4,7 +4,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/learning_service.dart';
@@ -16,7 +16,7 @@ import '../domain/models/search.dart';
 import '../domain/models/study.dart';
 import '../domain/models/material.dart';
 import 'failure_feedback.dart';
-import 'filter_condition_line.dart';
+import 'design/filter_condition_line.dart';
 import 'goal_picker.dart';
 import 'navigation.dart';
 import 'record_actions.dart';
@@ -25,10 +25,10 @@ import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'search_results_view.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_icon_button.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_toast.dart';
 
 /// 记录查找的读法：页面默认走应用根里的检索服务，测试可以换一份来控制完成
 /// 顺序；与安排查找的入口保持同一种注入方式。

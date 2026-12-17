@@ -9,7 +9,7 @@ import 'discussion_stream.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
 import 'undo_feedback.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 /// 讨论页的卡片操作：开始作答、下一步建议、记忆卡片与改动回执。
 ///

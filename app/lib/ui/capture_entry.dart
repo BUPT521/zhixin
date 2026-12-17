@@ -12,8 +12,8 @@ import '../domain/rules/attachments.dart';
 import 'image_preview.dart';
 import 'navigation.dart';
 import 'question_crop_page.dart' show shrinkCaptureImage;
-import 'theme.dart';
-import 'zhixin_toast.dart';
+import 'design/theme.dart';
+import 'design/zhixin_toast.dart';
 
 /// 一次最多添加几张题目图片；讨论、首页提问与“贴一道题”共用这一个上限。
 const int kCaptureLimit = 2;

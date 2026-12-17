@@ -4,16 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/memory_service.dart';
 import '../domain/models/memory.dart';
-import 'date_time_dialogs.dart';
+import 'design/date_time_dialogs.dart';
 import 'failure_feedback.dart';
 import 'memory_dialog.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'undo_feedback.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_menu.dart';
+import 'design/zhixin_toast.dart';
 
 /// 记忆页与记忆查找页共用的写入入口：新增、修改、恢复、删除与撤销回执。
 ///

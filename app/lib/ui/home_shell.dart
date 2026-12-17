@@ -10,7 +10,7 @@ import '../application/update_check_service.dart';
 import '../platform/share_intake_channel.dart';
 import 'copy.dart';
 import 'focus_surface.dart';
-import 'haptics.dart';
+import 'design/haptics.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
@@ -19,11 +19,11 @@ import 'records_page.dart';
 import 'share_intake_sheet.dart';
 import 'study_surface.dart';
 import 'telemetry_notice.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'update_notice.dart';
-import 'zhixin_bottom_bar.dart';
-import 'zhixin_glass.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_bottom_bar.dart';
+import 'design/zhixin_glass.dart';
+import 'design/zhixin_toast.dart';
 
 /// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
 /// 入口都收在“我的”里。

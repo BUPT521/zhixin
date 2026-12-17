@@ -20,9 +20,9 @@ import 'ui/onboarding_consent.dart';
 import 'ui/onboarding_controller.dart';
 import 'ui/onboarding_page.dart';
 import 'ui/space_switch_guard.dart';
-import 'ui/theme.dart';
-import 'ui/theme_preference_controller.dart';
-import 'ui/zhixin_toast.dart';
+import 'ui/design/theme.dart';
+import 'ui/design/theme_preference_controller.dart';
+import 'ui/design/zhixin_toast.dart';
 
 class ZhixinApp extends StatefulWidget {
   const ZhixinApp({

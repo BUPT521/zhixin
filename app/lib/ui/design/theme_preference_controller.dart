@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../platform/theme_preference_store.dart';
+import '../../platform/theme_preference_store.dart';
 import 'theme.dart';
 
 /// 当前外观或主题色与保存动作；MaterialApp 监听它，设置页与引导页通过

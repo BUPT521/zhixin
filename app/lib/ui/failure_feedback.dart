@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../app_scope.dart';
 import '../application/failure_notice.dart';
 import '../domain/models/result.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 // 失败之后“可以再试一次”“可以点重试再读一次”这几句只从
 // application/failure_notice.dart 取；页面已经通过这里的 [describeFailure]

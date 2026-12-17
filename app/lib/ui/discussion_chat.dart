@@ -14,18 +14,18 @@ import '../domain/models/material.dart' show Citation;
 import 'answer_notice.dart';
 import 'buddy_flows.dart';
 import 'buddy_timeline.dart';
-import 'companion_badge.dart';
+import 'design/companion_badge.dart';
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
 import 'discussion_source.dart';
-import 'dot_paper_background.dart';
+import 'design/dot_paper_background.dart';
 import 'live_view.dart';
 import 'navigation.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 /// 同一条讨论的聊天页：文字或图片发起、继续、接受下一步、选择归属。
 ///

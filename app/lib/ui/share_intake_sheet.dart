@@ -21,11 +21,11 @@ import 'failure_feedback.dart';
 import 'goal_picker.dart';
 import 'image_preview.dart';
 import 'navigation.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_select.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_select.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 const int _maxTextPreviewRunes = 20000;
 

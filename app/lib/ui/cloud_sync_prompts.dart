@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../application/sync_service.dart';
 import '../platform/data_package_export.dart';
-import 'theme.dart';
-import 'zhixin_dialog.dart';
+import 'design/theme.dart';
+import 'design/zhixin_dialog.dart';
 
 Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
   final epoch = sync.account.identityEpoch;

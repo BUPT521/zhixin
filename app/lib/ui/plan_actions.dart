@@ -2,7 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/plan_service.dart';
@@ -13,14 +13,14 @@ import 'failure_feedback.dart';
 import 'format.dart';
 import 'goal_dialog.dart';
 import 'goal_picker.dart';
-import 'zhixin_sheet_options.dart';
-import 'haptics.dart';
+import 'design/zhixin_sheet_options.dart';
+import 'design/haptics.dart';
 import 'plan_dialogs.dart';
 import 'undo_feedback.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 /// 从事项打开学习页；页面把导航入口传进来，动作层不依赖 navigation.dart，
 /// 也就不会经由导航模块反向依赖页面。

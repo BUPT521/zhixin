@@ -2,15 +2,15 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import 'package:image_picker/image_picker.dart';
 
 import '../app_scope.dart';
 import 'capture_entry.dart';
 import 'failure_feedback.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_toast.dart';
 
 /// 录入一道题：填写题目文字与出处，保存之后打开学习页。
 ///

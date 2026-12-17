@@ -9,10 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'capture_entry.dart' show captureErrorText, pickCaptureImage;
-import 'haptics.dart';
-import 'theme.dart';
-import 'zhixin_icon_button.dart';
-import 'zhixin_toast.dart';
+import 'design/haptics.dart';
+import 'design/theme.dart';
+import 'design/zhixin_icon_button.dart';
+import 'design/zhixin_toast.dart';
 import 'workspace_widgets.dart';
 
 /// 应用内拍照：按下快门直接回到框选页，不再经过系统相机的确认界面。

@@ -7,8 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../ai/llm_client.dart';
 import 'streaming_markdown.dart';
 import 'streaming_reply.dart';
-import 'theme.dart';
-import 'zhixin_toast.dart';
+import 'design/theme.dart';
+import 'design/zhixin_toast.dart';
 
 /// 回答正文的 Markdown 渲染，流式与完成态共用同一套解析与样式配置。
 ///

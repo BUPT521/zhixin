@@ -9,14 +9,14 @@ import '../domain/models/study.dart';
 import '../domain/rules/time_format.dart';
 import 'failure_feedback.dart';
 import 'focus_surface.dart';
-import 'haptics.dart';
-import 'theme.dart';
+import 'design/haptics.dart';
+import 'design/theme.dart';
 import 'undo_feedback.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_header.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 /// 顶栏上的专注计时胶囊：运行中显示读数，点开是开始、暂停、结束的同一处面板。
 ///

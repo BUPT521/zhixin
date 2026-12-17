@@ -3,11 +3,11 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'after_transition_build.dart';
-import 'theme.dart';
-import 'zhixin_header.dart';
-import 'zhixin_icon_button.dart';
+import 'design/theme.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_icon_button.dart';
 
-export 'zhixin_header.dart' show PageWidth;
+export 'design/zhixin_header.dart' show PageWidth;
 
 part 'workspace_scaffold.dart';
 part 'workspace_search.dart';

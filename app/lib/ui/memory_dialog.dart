@@ -3,16 +3,16 @@ import 'dart:async';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/memory_draft.dart';
-import 'date_time_dialogs.dart';
+import 'design/date_time_dialogs.dart';
 import 'format.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_form.dart';
-import 'zhixin_switch.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_form.dart';
+import 'design/zhixin_switch.dart';
 
 /// 记忆弹窗的结果：保存这一条，或改为编辑一条已有的相似记忆。
 class MemoryDialogResult {

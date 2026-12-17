@@ -4,9 +4,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'capture_entry.dart';
-import 'theme.dart';
-import 'zhixin_composer.dart';
-import 'zhixin_glass.dart';
+import 'design/theme.dart';
+import 'design/zhixin_composer.dart';
+import 'design/zhixin_glass.dart';
 
 /// 讨论页底部悬浮输入条：实色白胶囊承载输入框，来源说明与待发图片在输入行
 /// 上方展开。首页与讨论页共用同一种输入条表面，打开讨论时输入区不换材质。

@@ -4,7 +4,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/paged_result.dart';
@@ -14,9 +14,9 @@ import 'failure_feedback.dart';
 import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_sheet_options.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_sheet_options.dart';
+import 'design/zhixin_toast.dart';
 
 /// 一次材料页码选择。
 class MaterialSelection {

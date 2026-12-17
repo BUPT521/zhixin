@@ -5,7 +5,7 @@ import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../ai/llm_client.dart';
 import '../app_scope.dart';
@@ -22,18 +22,18 @@ import 'buddy_flows.dart';
 import 'buddy_timeline.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
-import 'haptics.dart';
+import 'design/haptics.dart';
 import 'image_preview.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
 import 'streaming_reply.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_header.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_segmented.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_menu.dart';
+import 'design/zhixin_segmented.dart';
+import 'design/zhixin_toast.dart';
 
 /// 学习中：原题、历次尝试、提示与讲解，以及这次的结果。
 class LearningPage extends StatefulWidget {

@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../application/memory_service.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_sheet_options.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_sheet_options.dart';
 
 /// 记忆查找的一次筛选选择：置顶筛选、状态与适用范围三组。
 typedef MemoryFilterChoice = ({

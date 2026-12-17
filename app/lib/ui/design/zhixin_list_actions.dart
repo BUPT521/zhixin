@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
-import 'workspace_widgets.dart';
+import '../workspace_widgets.dart';
 import 'zhixin_glass.dart';
 
 /// 长按预览菜单中的单个动作项。

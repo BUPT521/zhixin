@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../application/memory_view.dart';
 import 'failure_feedback.dart';
-import 'theme.dart';
-import 'zhixin_toast.dart';
+import 'design/theme.dart';
+import 'design/zhixin_toast.dart';
 
 /// 模型未配置或调用失败时，回答下方的恢复入口。
 ///

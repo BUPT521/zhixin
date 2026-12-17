@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
-import 'theme.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_form.dart';
+import 'design/theme.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_form.dart';
 
 /// 新建或修改目标的一次输入。
 class GoalDraft {

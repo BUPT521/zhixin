@@ -10,7 +10,7 @@ import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
 import 'package:zhixin/ui/now_page.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';

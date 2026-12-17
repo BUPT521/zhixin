@@ -6,7 +6,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/learning_service.dart';
@@ -17,7 +17,7 @@ import '../domain/rules/time_format.dart';
 import 'discussion_activity.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
-import 'filter_condition_line.dart';
+import 'design/filter_condition_line.dart';
 import 'format.dart';
 import 'goal_picker.dart';
 import 'live_view.dart';
@@ -31,12 +31,12 @@ import 'records_filter_sheet.dart';
 import 'tab_aware_state.dart';
 import 'undo_feedback.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_header.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_segmented.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_menu.dart';
+import 'design/zhixin_segmented.dart';
+import 'design/zhixin_toast.dart';
 
 import '../domain/rules/text.dart';
 

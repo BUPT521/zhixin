@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/markdown_text.dart';
 import 'package:zhixin/ui/streaming_markdown.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 Widget app(
   String text, {

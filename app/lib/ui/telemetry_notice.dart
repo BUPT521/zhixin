@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../application/active_report_service.dart';
 import 'copy.dart';
-import 'zhixin_dialog.dart';
+import 'design/zhixin_dialog.dart';
 
 /// 首次启动时说明匿名使用统计（ADR-0019），只出现一次。
 ///

@@ -4,10 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
 import 'goal_picker.dart';
-import 'theme.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_form.dart';
-import 'zhixin_select.dart';
+import 'design/theme.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_form.dart';
+import 'design/zhixin_select.dart';
 
 /// 预计用时的下限与上限（分钟），与 `plan_item.est_minutes` 的 CHECK 一致。
 ///

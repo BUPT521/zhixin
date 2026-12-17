@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dart:io';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../domain/models/server_models.dart';
@@ -14,11 +14,11 @@ import 'failure_feedback.dart';
 import 'format.dart';
 import 'navigation.dart';
 import 'restore_flow.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_header.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_header.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_menu.dart';
+import 'design/zhixin_toast.dart';
 import 'workspace_widgets.dart';
 
 /// 云端备份：列出这个账号在服务端保存的整库备份，上传当前版本库，下载后恢复到本机。

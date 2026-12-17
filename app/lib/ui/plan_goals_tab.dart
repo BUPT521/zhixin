@@ -1,14 +1,14 @@
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'plan_actions.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_menu.dart';
 
 /// 安排页的目标页签：进行中、已暂停与已结束的目标。
 ///

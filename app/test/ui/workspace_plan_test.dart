@@ -4,7 +4,7 @@ import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/discussion_page.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_header.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 
 import 'workspace_support.dart';
 

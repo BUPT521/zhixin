@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/date_time_dialogs.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_calendar.dart';
+import 'package:zhixin/ui/design/date_time_dialogs.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_calendar.dart';
 
 /// 日期与时间选择：Android 与桌面端日期走自研 iOS 风格紧凑日历，时间仍由
 /// Material 选择器承担；这里验证范围钳制、翻月与年月切换、确认与取消。

@@ -7,7 +7,7 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/buddy_timeline.dart';
 import 'package:zhixin/ui/discussion_message.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 MemoryItemView memory({
   MemoryCardStatus status = MemoryCardStatus.pending,

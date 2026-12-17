@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'motion.dart';
+import 'design/motion.dart';
 
 /// 页面推入过渡落定之后再构建正文。
 ///

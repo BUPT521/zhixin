@@ -21,11 +21,11 @@ import 'discussion_search_controller.dart';
 import 'discussion_stream.dart';
 import 'failure_feedback.dart';
 import 'goal_picker.dart';
-import 'haptics.dart';
+import 'design/haptics.dart';
 import 'material_picker.dart';
 import 'navigation.dart';
 import 'study_surface.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 /// 讨论页的统一状态与业务操作控制器。
 ///

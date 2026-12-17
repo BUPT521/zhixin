@@ -13,7 +13,7 @@ import 'package:zhixin/domain/models/material.dart' show Citation;
 import 'package:zhixin/ui/discussion_message.dart';
 import 'package:zhixin/ui/image_preview.dart';
 import 'package:zhixin/ui/markdown_text.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
 
 void main() {

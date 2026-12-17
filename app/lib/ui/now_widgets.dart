@@ -2,10 +2,10 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_glass.dart';
-import 'zhixin_header.dart';
+import 'design/zhixin_glass.dart';
+import 'design/zhixin_header.dart';
 
 /// 首页的一张气泡卡：白底、大圆角与一层柔和投影，像一轮对话里的消息块。
 ///

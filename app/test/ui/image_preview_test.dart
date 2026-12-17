@@ -7,7 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/ui/image_preview.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 Widget _host(Widget child, {bool toast = false}) => forui.FTheme(
   data: zhixinForuiTheme,

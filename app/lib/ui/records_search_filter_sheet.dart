@@ -4,8 +4,8 @@ import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/models/study.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_sheet_options.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_sheet_options.dart';
 
 /// 记录查找的筛选面板：查找范围按“本机全部记录、一个目标、一份材料”三组列出。
 ///

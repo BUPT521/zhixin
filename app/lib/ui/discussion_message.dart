@@ -7,13 +7,13 @@ import '../ai/llm_client.dart';
 import '../application/discussion_service.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
-import 'haptics.dart';
+import 'design/haptics.dart';
 import 'image_preview.dart';
 import 'markdown_text.dart';
 import 'streaming_reply.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_toast.dart';
 
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；

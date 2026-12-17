@@ -6,10 +6,10 @@ import '../app_scope.dart';
 import '../domain/models/conversation.dart';
 import 'failure_feedback.dart';
 import 'navigation.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
-import 'zhixin_toast.dart';
+import 'design/zhixin_sheet.dart';
+import 'design/zhixin_toast.dart';
 
 /// 讨论页“查看原文”的来源弹窗：读出关联材料的第一页原文。
 ///

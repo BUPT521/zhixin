@@ -4,7 +4,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/plan_search.dart';
@@ -18,8 +18,8 @@ import 'live_view.dart';
 import 'paged_list.dart';
 import 'plan_actions.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_list_actions.dart';
-import 'zhixin_menu.dart';
+import 'design/zhixin_list_actions.dart';
+import 'design/zhixin_menu.dart';
 
 /// 骨架卡的四周留白取 space.md。
 const _skeletonPadding = 12.0;

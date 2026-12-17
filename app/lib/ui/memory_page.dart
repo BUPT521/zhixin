@@ -2,7 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'design/theme.dart';
 
 import '../app_scope.dart';
 import '../application/memory_service.dart';
@@ -13,7 +13,7 @@ import 'live_view.dart';
 import 'memory_actions.dart';
 import 'navigation.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_header.dart';
+import 'design/zhixin_header.dart';
 
 /// 记忆：搭子记得什么，可改、可删、可补一条。
 ///

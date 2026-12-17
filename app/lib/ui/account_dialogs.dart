@@ -3,10 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../application/account_service.dart';
 import 'format.dart';
-import 'theme.dart';
+import 'design/theme.dart';
 import 'workspace_widgets.dart';
-import 'zhixin_dialog.dart';
-import 'zhixin_form.dart';
+import 'design/zhixin_dialog.dart';
+import 'design/zhixin_form.dart';
 
 Future<bool?> editZhixinServerAddress(
   BuildContext context, {
