@@ -1,0 +1,34 @@
+# 知新每日备份单元。仓库里的文件名是 backup-db.service，install-ops.sh 把它装成
+# /etc/systemd/system/zhixin-backup.service，沿用既有的单元名；timer 通过
+# Unit=zhixin-backup.service 触发它。备份失败时单元进入 failed，部署工作流与管理员
+# 都能从 systemctl status 看到，口径见 server/运维手册.md §4.3。
+[Unit]
+Description=知新每日 PostgreSQL 备份、加密与离站上传
+Documentation=file:///opt/zhixin/ops/backup-db.sh
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/opt/zhixin/ops/backup-db.sh
+TimeoutStartSec=1h
+# 备份目录、/run 下的锁文件与 /var/lib/systemd 之外全部只读；临时文件写在备份目录里，
+# 由脚本的 EXIT trap 清理。不设 NoNewPrivileges：脚本用 runuser 切换到 postgres 执行
+# pg_dump，需要正常的用户切换。
+ProtectSystem=strict
+ReadWritePaths=/opt/zhixin/backup /run
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
