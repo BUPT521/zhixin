@@ -161,6 +161,7 @@ class _CountingRepository extends EvidenceRepository {
   int fullScans = 0;
   int stampScans = 0;
   int bodySources = 0;
+  final List<int> bodyBatchSizes = [];
 
   @override
   Future<List<SemanticSource>> semanticSources({int? limit}) {
@@ -178,6 +179,7 @@ class _CountingRepository extends EvidenceRepository {
   Future<Map<String, SemanticSource>> semanticSourcesFor(
     List<SemanticLocator> locators,
   ) {
+    bodyBatchSizes.add(locators.length);
     bodySources += locators.length;
     return super.semanticSourcesFor(locators);
   }
@@ -192,6 +194,31 @@ class _StampHidingStore extends DirectVectorStore {
   @override
   Future<String?> meta(String key) async =>
       hideStamps && key == 'source_stamps' ? null : super.meta(key);
+}
+
+/// 记下刷新收尾时传给索引的写入与删除片段数。
+class _RecordingFinishStore extends DirectVectorStore {
+  _RecordingFinishStore(super.index);
+
+  int? lastWrittenEntries;
+  int? lastRemovedEntries;
+
+  @override
+  Future<void> finishRefresh({
+    required String builtAt,
+    required int sourceCount,
+    required int writtenEntries,
+    int removedEntries = 0,
+  }) {
+    lastWrittenEntries = writtenEntries;
+    lastRemovedEntries = removedEntries;
+    return super.finishRefresh(
+      builtAt: builtAt,
+      sourceCount: sourceCount,
+      writtenEntries: writtenEntries,
+      removedEntries: removedEntries,
+    );
+  }
 }
 
 class _Rig {
@@ -298,6 +325,21 @@ class _FailableClient extends EmbeddingClient {
     embedded.addAll([for (final text in texts) text.trim()]);
     return [for (final text in texts) await inner.embed(text)];
   }
+
+  @override
+  void dispose() {}
+}
+
+/// 任意正文都返回一个合法向量；用来在不依赖固定向量表的情况下验证窗口划分。
+class _AnyTextClient extends EmbeddingClient {
+  _AnyTextClient(this.spec);
+
+  @override
+  final EmbeddingModelSpec spec;
+
+  @override
+  Future<List<double>> embed(String text, {bool writeCache = false}) async =>
+      const [1, 0, 0, 0];
 
   @override
   void dispose() {}
@@ -915,5 +957,101 @@ void main() {
       isTrue,
       reason: '去掉向量之后仍能按全文找回讨论',
     );
+  });
+
+  test('来源较多时按来源窗口读取正文与分块，不一次读完整库', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    await r.service.refresh();
+    r.repository.bodyBatchSizes.clear();
+
+    for (var page = 2; page <= 41; page++) {
+      await r.materials.addPage(
+        materialId: r.corpus.materialB,
+        pageNo: page,
+        content: _pageEntropy,
+      );
+    }
+    final refresh = await r.service.refresh();
+    expect(refresh.failed, 0);
+    expect(refresh.contentRead, 40);
+    expect(refresh.chunked, 40);
+    expect(refresh.textWritten, 40);
+    expect(refresh.embedded, 40);
+    expect(
+      r.repository.bodyBatchSizes.length,
+      greaterThanOrEqualTo(2),
+      reason: '新增 40 条来源超过单个来源窗口的 32 条上限',
+    );
+    expect(
+      r.repository.bodyBatchSizes.every((size) => size <= 32),
+      isTrue,
+      reason: '每个窗口最多读取 32 条来源的正文',
+    );
+    expect(
+      r.repository.bodyBatchSizes.fold<int>(0, (sum, size) => sum + size),
+      40,
+    );
+  });
+
+  test('长页按正文总字节数限制窗口，不让多篇长页同时进入同一批', () async {
+    final r = await _buildRig(clientFor: (_) => _AnyTextClient(_spec));
+    addTearDown(r.close);
+    await r.service.refresh();
+    r.repository.bodyBatchSizes.clear();
+
+    // 每页约 53 万 UTF-8 字节，两页合计超过 1 MiB 的窗口预算。
+    final longPage = '熵' * 176000;
+    for (var page = 2; page <= 3; page++) {
+      await r.materials.addPage(
+        materialId: r.corpus.materialB,
+        pageNo: page,
+        content: '$longPage$page',
+      );
+    }
+    final refresh = await r.service.refresh();
+    expect(refresh.failed, 0);
+    expect(refresh.contentRead, 2);
+    expect(refresh.chunked, 2);
+    expect(refresh.textWritten, 2);
+    expect(refresh.embedded, 2);
+    expect(r.repository.bodyBatchSizes, [
+      1,
+      1,
+    ], reason: '每篇长页单独占一个来源窗口，下一批不会同时读入另一篇');
+  });
+
+  test('收尾统计按实际写入与删除的片段数结算，不用来源条数代替', () async {
+    late _RecordingFinishStore store;
+    final r = await _buildRig(
+      clientFor: (_) => _AnyTextClient(_spec),
+      storeFor: (index) => store = _RecordingFinishStore(index),
+    );
+    addTearDown(r.close);
+    final longText = '熵' * 1200;
+    final longChunks = semanticChunks(longText).length;
+    expect(longChunks, greaterThan(1));
+    final pageId = await r.materials.addPage(
+      materialId: r.corpus.materialB,
+      pageNo: 2,
+      content: longText,
+    );
+
+    final first = await r.service.refresh();
+    expect(first.failed, 0);
+    expect(first.textWritten, 9, reason: '原来 8 条来源加 1 篇长页');
+    expect(
+      store.lastWrittenEntries,
+      8 + longChunks,
+      reason: '8 条单片段来源加长页的 $longChunks 个片段',
+    );
+    expect(store.lastRemovedEntries, 0);
+
+    await r.materials.correctPage(pageId: pageId, content: '熵');
+    final second = await r.service.refresh();
+    expect(second.textWritten, 1);
+    expect(store.lastWrittenEntries, 1);
+    expect(store.lastRemovedEntries, longChunks - 1);
+    expect(second.removed, longChunks - 1);
   });
 }

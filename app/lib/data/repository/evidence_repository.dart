@@ -58,10 +58,17 @@ class SemanticSource {
 
 /// 一条来源的轻量版本戳：定位与只由时间字段、正文长度算出的戳，不含正文。
 class SemanticSourceStamp {
-  const SemanticSourceStamp({required this.locator, required this.stamp});
+  const SemanticSourceStamp({
+    required this.locator,
+    required this.stamp,
+    this.contentBytes = 0,
+  });
 
   final SemanticLocator locator;
   final String stamp;
+
+  /// 正文的 UTF-8 字节数；刷新按它安排正文读取与分块的窗口大小。
+  final int contentBytes;
 }
 
 /// 来源的轻量版本戳：只由行的时间字段与正文长度算出，不读取正文。
@@ -793,7 +800,8 @@ class EvidenceRepository {
     final result = <SemanticSourceStamp>[];
     final pages = await _db.rawQuery(
       'SELECT mp.material_id, mp.page_no, mp.updated_at, '
-      'length(mp.content) AS content_length '
+      'length(mp.content) AS content_length, '
+      'length(CAST(mp.content AS BLOB)) AS content_bytes '
       'FROM material_page mp JOIN material m ON m.id = mp.material_id '
       'WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL '
       'ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
@@ -814,13 +822,16 @@ class EvidenceRepository {
             times: [updatedAt],
             lengths: [row['content_length'] as int? ?? 0],
           ),
+          contentBytes: row['content_bytes'] as int? ?? 0,
         ),
       );
     }
     final questions = await _db.rawQuery(
       "SELECT q.id, q.conversation_id, q.material_id, q.page_no, q.updated_at, "
       'length(q.stem) AS stem_length, '
-      'length(q.reference_solution) AS solution_length '
+      'length(q.reference_solution) AS solution_length, '
+      'length(CAST(q.stem AS BLOB)) AS stem_bytes, '
+      'length(CAST(q.reference_solution AS BLOB)) AS solution_bytes '
       'FROM question q '
       'WHERE q.deleted_at IS NULL '
       "AND (trim(coalesce(q.stem, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
@@ -846,12 +857,16 @@ class EvidenceRepository {
               row['solution_length'] as int? ?? 0,
             ],
           ),
+          contentBytes:
+              (row['stem_bytes'] as int? ?? 0) +
+              (row['solution_bytes'] as int? ?? 0),
         ),
       );
     }
     final messages = await _db.rawQuery(
       'SELECT m.id, m.conversation_id, m.question_id, c.material_id, '
-      'm.created_at, m.updated_at, length(m.content) AS content_length '
+      'm.created_at, m.updated_at, length(m.content) AS content_length, '
+      'length(CAST(m.content AS BLOB)) AS content_bytes '
       'FROM message m JOIN conversation c ON c.id = m.conversation_id '
       "WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> '' "
       'ORDER BY m.created_at DESC, m.id DESC',
@@ -872,6 +887,7 @@ class EvidenceRepository {
             times: [row['created_at'], row['updated_at']],
             lengths: [row['content_length'] as int? ?? 0],
           ),
+          contentBytes: row['content_bytes'] as int? ?? 0,
         ),
       );
     }
@@ -880,7 +896,10 @@ class EvidenceRepository {
       'a.submitted_at, a.updated_at, '
       'length(a.answer_text) AS answer_length, '
       'length(a.solution_note) AS solution_length, '
-      'length(a.feedback) AS feedback_length '
+      'length(a.feedback) AS feedback_length, '
+      'length(CAST(a.answer_text AS BLOB)) AS answer_bytes, '
+      'length(CAST(a.solution_note AS BLOB)) AS solution_bytes, '
+      'length(CAST(a.feedback AS BLOB)) AS feedback_bytes '
       'FROM attempt a JOIN question q ON q.id = a.question_id '
       'WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL '
       'AND a.submitted_at IS NOT NULL '
@@ -909,6 +928,10 @@ class EvidenceRepository {
               row['feedback_length'] as int? ?? 0,
             ],
           ),
+          contentBytes:
+              (row['answer_bytes'] as int? ?? 0) +
+              (row['solution_bytes'] as int? ?? 0) +
+              (row['feedback_bytes'] as int? ?? 0),
         ),
       );
     }

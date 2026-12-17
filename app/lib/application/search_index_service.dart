@@ -146,6 +146,9 @@ class SearchIndexService {
        _allowNetwork = networkAllowed;
 
   static const int _refreshWindowChunks = 96;
+  static const int _refreshWindowSources = 32;
+  static const int _refreshWindowBytes = 1024 * 1024;
+  static const int _refreshWindowVectorBytes = 4 * 1024 * 1024;
   static const int _embedBatchMaxItems = 10;
   static const int _embedBatchMaxChars = 4000;
   static const int _embedConcurrency = 4;

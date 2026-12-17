@@ -44,7 +44,8 @@ extension _SearchIndexRefresh on SearchIndexService {
     try {
       // 先经数据库读锁做轻量扫描：只取定位、时间字段与正文长度，不读取正文；
       // 扫描之后复核代次，避免在恢复或清库换库期间抢先打开向量存储并把上一代
-      // 结果写进新库。
+      // 结果写进新库。正文、切片与嵌入结果只在各自的窗口里持有，窗口之间的
+      // 数据在写入并确认后释放。
       final stamps = await repository.semanticSourceStamps();
       _requireCurrent(generation);
       final currentEpoch = await epoch?.call() ?? '0';
@@ -68,7 +69,6 @@ extension _SearchIndexRefresh on SearchIndexService {
 
       final sendAllowed = embedding == null ? null : canSend;
       final planned = <_PlannedSource>[];
-      final bodyLocators = <SemanticLocator>[];
       for (final target in targets) {
         _requireCurrent(generation);
         final existing = existingMap[target.locator.sourceKey];
@@ -101,40 +101,74 @@ extension _SearchIndexRefresh on SearchIndexService {
           _PlannedSource(
             locator: target.locator,
             stamp: target.stamp,
+            contentBytes: target.contentBytes,
             existing: existing,
             sendable: sendable,
             stampMatched: stampMatched,
             needsBody: needsBody,
           ),
         );
-        if (needsBody) bodyLocators.add(target.locator);
+      }
+      final targetCount = targets.length;
+      stamps.clear();
+
+      final textPlanned = <_PlannedSource>[];
+      final vectorPlanned = <_PlannedSource>[];
+      var skipped = 0;
+      for (final item in planned) {
+        if (!item.needsBody) {
+          skipped++;
+        } else if (item.sendable) {
+          vectorPlanned.add(item);
+        } else {
+          textPlanned.add(item);
+        }
+      }
+      planned.clear();
+
+      var textWritten = 0;
+      var embedded = 0;
+      var lateSkipped = 0;
+      var deletedEntries = 0;
+      var cached = 0;
+      var embedMs = 0;
+      var writeMs = 0;
+      var cleanupMs = 0;
+      var contentRead = 0;
+      var chunked = 0;
+      var writtenEntries = 0;
+      var failed = 0;
+      final confirmedStamps = <String, String>{};
+      final failedNewKeys = <String>{};
+      EmbeddingSourceUnavailable? sourceDown;
+      final vectorChunkLimit = _refreshVectorWindowChunks(spec);
+
+      void markFailed(_PendingSource item) {
+        if (item.failed) return;
+        item.failed = true;
+        failed++;
+        if (!existingMap.containsKey(item.locator.sourceKey)) {
+          failedNewKeys.add(item.locator.sourceKey);
+        }
       }
 
-      // 只为需要重写、补向量或去掉向量的来源读取正文；其余来源只经过上方扫描。
-      final bodies = bodyLocators.isEmpty
-          ? <String, SemanticSource>{}
-          : await repository.semanticSourcesFor(bodyLocators);
-      if (bodyLocators.isNotEmpty) _requireCurrent(generation);
+      void markWritten(_PendingSource item) {
+        item.written = true;
+        item.stampConfirmed = true;
+        confirmedStamps[item.locator.sourceKey] = item.stamp;
+        failedNewKeys.remove(item.locator.sourceKey);
+      }
 
-      final pending = <_PendingSource>[];
-      var chunked = 0;
-      var contentRead = 0;
-      for (final plannedSource in planned) {
-        _requireCurrent(generation);
-        final key = plannedSource.locator.sourceKey;
+      _PendingSource buildPending(
+        _PlannedSource plannedSource,
+        SemanticSource body,
+      ) {
+        contentRead++;
         final existing = plannedSource.existing;
-        final body = plannedSource.needsBody ? bodies[key] : null;
-        if (plannedSource.needsBody && body == null) {
-          // 扫描之后被删除或正文已清空：它不再是来源，从保留集合里去掉，
-          // 让收尾清理删掉索引里的旧条目。
-          keep.remove(key);
-          continue;
-        }
-        if (body != null) contentRead++;
         final changed = plannedSource.stampMatched
             ? false
             : (existing == null ||
-                  existing.sourceVersion != body!.sourceVersion ||
+                  existing.sourceVersion != body.sourceVersion ||
                   force);
         final sendable = plannedSource.sendable;
         final dropVector =
@@ -149,7 +183,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         final List<({int index, int start, String text})> chunks;
         if (needsChunks) {
           chunked++;
-          chunks = semanticChunks(body!.content);
+          chunks = semanticChunks(body.content);
         } else {
           chunks = const [];
         }
@@ -163,7 +197,7 @@ extension _SearchIndexRefresh on SearchIndexService {
             (textStale || (existing != null && !existing.hasVector));
         final source = _PendingSource(
           locator: plannedSource.locator,
-          sourceVersion: body?.sourceVersion ?? existing!.sourceVersion,
+          sourceVersion: body.sourceVersion,
           sendable: sendable,
           chunks: chunks,
           needsTextOnly: (textStale || dropVector) && !needsVector,
@@ -172,350 +206,387 @@ extension _SearchIndexRefresh on SearchIndexService {
           previousChunks: existing?.chunks ?? 0,
           stamp: plannedSource.stamp,
         );
-        // 无需重写的来源，索引里的版本已经与当前记录一致，这一轮就确认它的戳。
+        // 正文版本与索引一致且不需要改向量时，这一轮就确认它的戳。
         if (!source.needsTextOnly && !source.needsVector) {
           source.stampConfirmed = true;
         }
-        pending.add(source);
+        return source;
       }
-      final targetCount = targets.length;
-      stamps.clear();
-      bodies.clear();
-      planned.clear();
 
-      var textWritten = 0;
-      var embedded = 0;
-      var lateSkipped = 0;
-      var deletedEntries = 0;
-      var cached = 0;
-      var embedMs = 0;
-      var writeMs = 0;
-      var cleanupMs = 0;
-      EmbeddingSourceUnavailable? sourceDown;
-
-      // 1. 先写入无需嵌入或不在发送范围内的来源（只写正文与标量字段）。
-      final textOnlyPending = [
-        for (final item in pending)
-          if (item.needsTextOnly) item,
-      ];
-      var textStart = 0;
-      while (textStart < textOnlyPending.length) {
-        _requireCurrent(generation);
-        var textEnd = textStart;
-        var windowChunks = 0;
-        while (textEnd < textOnlyPending.length) {
-          final size = textOnlyPending[textEnd].chunkCount;
-          if (textEnd > textStart &&
-              windowChunks + size > SearchIndexService._refreshWindowChunks) {
-            break;
-          }
-          windowChunks += size;
-          textEnd++;
-        }
-        final window = textOnlyPending.sublist(textStart, textEnd);
-        textStart = textEnd;
-        final writeStarted = DateTime.now();
-        final currentVersions = await repository.semanticSourceVersions([
-          for (final item in window) item.locator,
-        ]);
-        final writes = <VectorSourceWrite>[];
-        final writeItems = <_PendingSource>[];
-        for (final item in window) {
+      /// 只写正文的窗口，包括嵌入来源不可用时退回正文的窗口。
+      Future<void> writeTextOnly(List<_PendingSource> items) async {
+        if (items.isEmpty) return;
+        var start = 0;
+        while (start < items.length) {
           _requireCurrent(generation);
-          if (currentVersions[item.locator.sourceKey] != item.sourceVersion) {
-            lateSkipped++;
-            item.abandoned = true;
-            item.releaseChunks();
-            continue;
-          }
-          writes.add(
-            VectorSourceWrite(
-              locator: item.locator,
-              sourceVersion: item.sourceVersion,
-              previousChunks: item.previousChunks,
-              createdAt: formatDateTime(now),
-              chunks: [for (final chunk in item.chunks) chunk.text],
-            ),
+          final end = _refreshChunkWindowEnd(
+            items,
+            start,
+            SearchIndexService._refreshWindowChunks,
           );
-          writeItems.add(item);
-        }
-        try {
-          if (writes.isNotEmpty) {
-            deletedEntries += await _useStore(
-              generation,
-              () => store.writeSources(writes),
-              write: true,
-            );
-          }
-          for (final item in writeItems) {
-            textWritten++;
-            item.written = true;
-            item.stampConfirmed = true;
-          }
-        } catch (_) {
-          if (_closed || generation != _generation) rethrow;
-          for (final item in writeItems) {
-            item.failed = true;
-          }
-        } finally {
-          writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
-          for (final item in writeItems) {
-            item.releaseChunks();
-          }
-        }
-      }
-
-      // 2. 再为需要嵌入的来源请求向量并连同正文一并写入同一混合集合。
-      final vectorPending = [
-        for (final item in pending)
-          if (item.needsVector) item,
-      ];
-      for (final item in pending) {
-        if (!item.needsVector && !item.needsTextOnly) item.releaseChunks();
-      }
-      if (embedding != null &&
-          embedding.usesNetwork &&
-          !_canUseNetwork &&
-          vectorPending.isNotEmpty) {
-        sourceDown = const EmbeddingSourceUnavailable('请先阅读并同意用户须知与隐私政策');
-      }
-
-      var start = 0;
-      while (start < vectorPending.length && sourceDown == null) {
-        _requireCurrent(generation);
-        var end = start;
-        var windowChunks = 0;
-        while (end < vectorPending.length) {
-          final size = vectorPending[end].chunkCount;
-          if (end > start &&
-              windowChunks + size > SearchIndexService._refreshWindowChunks) {
-            break;
-          }
-          windowChunks += size;
-          end++;
-        }
-        final window = vectorPending.sublist(start, end);
-        final byHash = <String, List<_ChunkJob>>{};
-        for (var index = 0; index < window.length; index++) {
-          for (var chunk = 0; chunk < window[index].chunks.length; chunk++) {
-            final text = window[index].chunks[chunk].text;
-            (byHash[embeddingTextHash(text)] ??= <_ChunkJob>[]).add(
-              _ChunkJob(index, chunk, text),
-            );
-          }
-        }
-        final hashes = byHash.keys.toList(growable: false);
-        final vectors = <String, List<double>>{};
-        final embedStarted = Stopwatch()..start();
-        final embedder = embedding!;
-        final writeCache = await _shouldWriteCache();
-        if (hashes.isNotEmpty) {
-          try {
-            vectors.addAll(await embedder.lookupVectors(hashes));
-          } on EmbeddingSourceUnavailable catch (error) {
-            if (_closed || generation != _generation) rethrow;
-            sourceDown ??= error;
-          } on Object {
-            if (_closed || generation != _generation) rethrow;
-          }
-        }
-        for (final entry in byHash.entries) {
-          if (vectors.containsKey(entry.key)) cached += entry.value.length;
-        }
-        final missing = [
-          for (final hash in hashes)
-            if (!vectors.containsKey(hash))
-              (hash: hash, text: byHash[hash]!.first.text),
-        ];
-        final batches = _embedBatches(missing, (job) => job.text);
-        var nextBatch = 0;
-        Future<void> worker() async {
-          while (sourceDown == null) {
-            final index = nextBatch++;
-            if (index >= batches.length) return;
+          final window = items.sublist(start, end);
+          start = end;
+          final writeStarted = DateTime.now();
+          final currentVersions = await repository.semanticSourceVersions([
+            for (final item in window) item.locator,
+          ]);
+          final writes = <VectorSourceWrite>[];
+          final writeItems = <_PendingSource>[];
+          var entriesToWrite = 0;
+          for (final item in window) {
             _requireCurrent(generation);
-            final batch = batches[index];
-            final texts = [for (final job in batch) job.text];
-            var got = const <List<double>>[];
-            var ok = false;
-            for (
-              var attempt = 0;
-              attempt < SearchIndexService._embedBatchAttempts;
-              attempt++
-            ) {
-              try {
-                got = await embedder.embedBatch(texts, writeCache: writeCache);
-                ok = got.length == texts.length;
-              } on EmbeddingSourceUnavailable catch (error) {
-                if (_closed || generation != _generation) rethrow;
-                sourceDown ??= error;
-                return;
-              } catch (_) {
-                if (_closed || generation != _generation) rethrow;
-                ok = false;
-              }
-              if (ok) break;
-            }
-            if (ok) {
-              for (var i = 0; i < batch.length; i++) {
-                vectors[batch[i].hash] = got[i];
-              }
-              continue;
-            }
-            for (final job in batch) {
-              _requireCurrent(generation);
-              try {
-                vectors[job.hash] = await embedder.embed(
-                  job.text,
-                  writeCache: writeCache,
-                );
-              } on EmbeddingSourceUnavailable catch (error) {
-                if (_closed || generation != _generation) rethrow;
-                sourceDown ??= error;
-                return;
-              } catch (_) {
-                if (_closed || generation != _generation) rethrow;
-              }
-            }
-          }
-        }
-
-        await Future.wait([
-          for (
-            var index = 0;
-            index <
-                math.min(SearchIndexService._embedConcurrency, batches.length);
-            index++
-          )
-            worker(),
-        ]);
-        embedMs += embedStarted.elapsedMilliseconds;
-
-        for (final entry in byHash.entries) {
-          final vector = vectors[entry.key];
-          if (vector == null) {
-            for (final job in entry.value) {
-              window[job.source].embedFailed = true;
-            }
-            continue;
-          }
-          for (final job in entry.value) {
-            window[job.source].vectors[job.chunk] = vector;
-          }
-        }
-
-        final writeStarted = DateTime.now();
-        final currentVersions = await repository.semanticSourceVersions([
-          for (final item in window) item.locator,
-        ]);
-        final writes = <VectorSourceWrite>[];
-        final writeItems = <_PendingSource>[];
-        for (final item in window) {
-          _requireCurrent(generation);
-          if (currentVersions[item.locator.sourceKey] != item.sourceVersion) {
-            lateSkipped++;
-            item.abandoned = true;
-            item.releaseChunks();
-            continue;
-          }
-          final hasVectors = !item.embedFailed && item.complete;
-          if (!hasVectors) {
-            item.failed = true;
-            // 嵌入未拿到时如果正文已过期，仍然先写正文保证关键词检索可用。
-            if (!item.textStale) {
+            if (currentVersions[item.locator.sourceKey] != item.sourceVersion) {
+              lateSkipped++;
+              item.abandoned = true;
               item.releaseChunks();
               continue;
             }
-          }
-          writes.add(
-            VectorSourceWrite(
-              locator: item.locator,
-              sourceVersion: item.sourceVersion,
-              previousChunks: item.previousChunks,
-              createdAt: formatDateTime(now),
-              chunks: [for (final chunk in item.chunks) chunk.text],
-              hashes: hasVectors
-                  ? [
-                      for (final chunk in item.chunks)
-                        embeddingTextHash(chunk.text),
-                    ]
-                  : const [],
-              vectors: hasVectors
-                  ? [
-                      for (final vector in item.vectors)
-                        normalizeVectorF32(vector!),
-                    ]
-                  : const [],
-              normalized: hasVectors,
-            ),
-          );
-          writeItems.add(item);
-        }
-        try {
-          if (writes.isNotEmpty) {
-            deletedEntries += await _useStore(
-              generation,
-              () => store.writeSources(writes),
-              write: true,
+            writes.add(
+              VectorSourceWrite(
+                locator: item.locator,
+                sourceVersion: item.sourceVersion,
+                previousChunks: item.previousChunks,
+                createdAt: formatDateTime(now),
+                chunks: [for (final chunk in item.chunks) chunk.text],
+              ),
             );
+            writeItems.add(item);
+            entriesToWrite += item.chunkCount;
           }
-          for (final item in writeItems) {
-            textWritten++;
-            item.written = true;
-            item.stampConfirmed = true;
-            if (!item.failed) embedded++;
+          try {
+            if (writes.isNotEmpty) {
+              deletedEntries += await _useStore(
+                generation,
+                () => store.writeSources(writes),
+                write: true,
+              );
+              writtenEntries += entriesToWrite;
+              for (final item in writeItems) {
+                textWritten++;
+                markWritten(item);
+              }
+            }
+          } catch (_) {
+            if (_closed || generation != _generation) rethrow;
+            for (final item in writeItems) {
+              markFailed(item);
+            }
+          } finally {
+            writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
+            for (final item in window) {
+              item.releaseChunks();
+            }
           }
-        } catch (_) {
-          if (_closed || generation != _generation) rethrow;
-          for (final item in writeItems) {
-            item.failed = true;
-          }
-        } finally {
-          writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
-          for (final item in writeItems) {
+        }
+      }
+
+      /// 向量来源整体不可用时，把本窗口仍有变化的正文补写进去，保证关键词检索
+      /// 可用，同时把这些来源记为失败，等下一次刷新只补算向量。
+      Future<void> writeFallback(List<_PendingSource> items) async {
+        if (items.isEmpty) return;
+        final pending = <_PendingSource>[];
+        for (final item in items) {
+          markFailed(item);
+          if (item.textStale && item.chunks.isNotEmpty) {
+            pending.add(item);
+          } else {
             item.releaseChunks();
           }
         }
-        start = end;
+        await writeTextOnly(pending);
+        for (final item in items) {
+          item.releaseChunks();
+        }
       }
 
-      // 嵌入来源整体不可用而未处理的条目：如正文过期则补写正文，同时记失败。
-      final fallbackWrites = <VectorSourceWrite>[];
-      final fallbackItems = <_PendingSource>[];
-      for (final item in vectorPending.skip(start)) {
-        item.failed = true;
-        if (item.textStale && item.chunks.isNotEmpty) {
-          fallbackWrites.add(
-            VectorSourceWrite(
-              locator: item.locator,
-              sourceVersion: item.sourceVersion,
-              previousChunks: item.previousChunks,
-              createdAt: formatDateTime(now),
-              chunks: [for (final chunk in item.chunks) chunk.text],
-            ),
-          );
-          fallbackItems.add(item);
-        }
-        item.releaseChunks();
-      }
-      if (fallbackWrites.isNotEmpty) {
-        final writeStarted = DateTime.now();
-        try {
-          deletedEntries += await _useStore(
-            generation,
-            () => store.writeSources(fallbackWrites),
-            write: true,
-          );
-          textWritten += fallbackItems.length;
-          for (final item in fallbackItems) {
-            item.stampConfirmed = true;
+      // 1. 先按来源窗口处理无需嵌入或不在发送范围内的来源，只写正文与标量字段。
+      var textStart = 0;
+      while (textStart < textPlanned.length) {
+        _requireCurrent(generation);
+        final end = _refreshSourceWindowEnd(
+          textPlanned,
+          textStart,
+          (item) => item.contentBytes,
+        );
+        final plannedWindow = textPlanned.sublist(textStart, end);
+        textStart = end;
+        final bodies = await repository.semanticSourcesFor([
+          for (final item in plannedWindow) item.locator,
+        ]);
+        final pendingWindow = <_PendingSource>[];
+        for (final plannedSource in plannedWindow) {
+          _requireCurrent(generation);
+          final body = bodies[plannedSource.locator.sourceKey];
+          if (body == null) {
+            // 扫描之后被删除或正文已清空：它不再是来源，从保留集合里去掉，
+            // 让收尾清理删掉索引里的旧条目。
+            keep.remove(plannedSource.locator.sourceKey);
+            continue;
           }
-        } catch (_) {
-          if (_closed || generation != _generation) rethrow;
-        } finally {
-          writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
+          final item = buildPending(plannedSource, body);
+          if (item.stampConfirmed) {
+            skipped++;
+            confirmedStamps[item.locator.sourceKey] = item.stamp;
+            continue;
+          }
+          pendingWindow.add(item);
+        }
+        bodies.clear();
+        await writeTextOnly(pendingWindow);
+      }
+      textPlanned.clear();
+
+      // 2. 再按来源窗口处理需要嵌入的来源：读正文、分块、嵌入、写入都在同一个
+      // 窗口里完成，窗口结束后原文与切片即释放。
+      var vectorStart = 0;
+      while (vectorStart < vectorPlanned.length) {
+        _requireCurrent(generation);
+        final end = _refreshSourceWindowEnd(
+          vectorPlanned,
+          vectorStart,
+          (item) => item.contentBytes,
+        );
+        final plannedWindow = vectorPlanned.sublist(vectorStart, end);
+        vectorStart = end;
+        final bodies = await repository.semanticSourcesFor([
+          for (final item in plannedWindow) item.locator,
+        ]);
+        final pendingWindow = <_PendingSource>[];
+        for (final plannedSource in plannedWindow) {
+          _requireCurrent(generation);
+          final body = bodies[plannedSource.locator.sourceKey];
+          if (body == null) {
+            keep.remove(plannedSource.locator.sourceKey);
+            continue;
+          }
+          final item = buildPending(plannedSource, body);
+          if (item.stampConfirmed) {
+            skipped++;
+            confirmedStamps[item.locator.sourceKey] = item.stamp;
+            continue;
+          }
+          pendingWindow.add(item);
+        }
+        bodies.clear();
+
+        if (sourceDown == null &&
+            embedding != null &&
+            embedding.usesNetwork &&
+            !_canUseNetwork &&
+            pendingWindow.isNotEmpty) {
+          sourceDown = const EmbeddingSourceUnavailable('请先阅读并同意用户须知与隐私政策');
+        }
+        if (sourceDown != null) {
+          await writeFallback(pendingWindow);
+          continue;
+        }
+
+        var start = 0;
+        while (start < pendingWindow.length) {
+          if (sourceDown != null) {
+            await writeFallback(pendingWindow.sublist(start));
+            break;
+          }
+          _requireCurrent(generation);
+          final windowEnd = _refreshChunkWindowEnd(
+            pendingWindow,
+            start,
+            vectorChunkLimit,
+          );
+          final window = pendingWindow.sublist(start, windowEnd);
+          start = windowEnd;
+          final byHash = <String, List<_ChunkJob>>{};
+          for (var index = 0; index < window.length; index++) {
+            for (var chunk = 0; chunk < window[index].chunks.length; chunk++) {
+              final text = window[index].chunks[chunk].text;
+              (byHash[embeddingTextHash(text)] ??= <_ChunkJob>[]).add(
+                _ChunkJob(index, chunk, text),
+              );
+            }
+          }
+          final hashes = byHash.keys.toList(growable: false);
+          final vectors = <String, List<double>>{};
+          final embedStarted = Stopwatch()..start();
+          final embedder = embedding!;
+          final writeCache = await _shouldWriteCache();
+          if (hashes.isNotEmpty) {
+            try {
+              vectors.addAll(await embedder.lookupVectors(hashes));
+            } on EmbeddingSourceUnavailable catch (error) {
+              if (_closed || generation != _generation) rethrow;
+              sourceDown ??= error;
+            } on Object {
+              if (_closed || generation != _generation) rethrow;
+            }
+          }
+          for (final entry in byHash.entries) {
+            if (vectors.containsKey(entry.key)) cached += entry.value.length;
+          }
+          final missing = [
+            for (final hash in hashes)
+              if (!vectors.containsKey(hash))
+                (hash: hash, text: byHash[hash]!.first.text),
+          ];
+          final batches = _embedBatches(missing, (job) => job.text);
+          var nextBatch = 0;
+          Future<void> worker() async {
+            while (sourceDown == null) {
+              final index = nextBatch++;
+              if (index >= batches.length) return;
+              _requireCurrent(generation);
+              final batch = batches[index];
+              final texts = [for (final job in batch) job.text];
+              var got = const <List<double>>[];
+              var ok = false;
+              for (
+                var attempt = 0;
+                attempt < SearchIndexService._embedBatchAttempts;
+                attempt++
+              ) {
+                try {
+                  got = await embedder.embedBatch(
+                    texts,
+                    writeCache: writeCache,
+                  );
+                  ok = got.length == texts.length;
+                } on EmbeddingSourceUnavailable catch (error) {
+                  if (_closed || generation != _generation) rethrow;
+                  sourceDown ??= error;
+                  return;
+                } catch (_) {
+                  if (_closed || generation != _generation) rethrow;
+                  ok = false;
+                }
+                if (ok) break;
+              }
+              if (ok) {
+                for (var i = 0; i < batch.length; i++) {
+                  vectors[batch[i].hash] = got[i];
+                }
+                continue;
+              }
+              for (final job in batch) {
+                _requireCurrent(generation);
+                try {
+                  vectors[job.hash] = await embedder.embed(
+                    job.text,
+                    writeCache: writeCache,
+                  );
+                } on EmbeddingSourceUnavailable catch (error) {
+                  if (_closed || generation != _generation) rethrow;
+                  sourceDown ??= error;
+                  return;
+                } catch (_) {
+                  if (_closed || generation != _generation) rethrow;
+                }
+              }
+            }
+          }
+
+          await Future.wait([
+            for (
+              var index = 0;
+              index <
+                  math.min(
+                    SearchIndexService._embedConcurrency,
+                    batches.length,
+                  );
+              index++
+            )
+              worker(),
+          ]);
+          embedMs += embedStarted.elapsedMilliseconds;
+
+          for (final entry in byHash.entries) {
+            final vector = vectors[entry.key];
+            if (vector == null) {
+              for (final job in entry.value) {
+                window[job.source].embedFailed = true;
+              }
+              continue;
+            }
+            for (final job in entry.value) {
+              window[job.source].vectors[job.chunk] = vector;
+            }
+          }
+
+          final writeStarted = DateTime.now();
+          final currentVersions = await repository.semanticSourceVersions([
+            for (final item in window) item.locator,
+          ]);
+          final writes = <VectorSourceWrite>[];
+          final writeItems = <_PendingSource>[];
+          var entriesToWrite = 0;
+          for (final item in window) {
+            _requireCurrent(generation);
+            if (currentVersions[item.locator.sourceKey] != item.sourceVersion) {
+              lateSkipped++;
+              item.abandoned = true;
+              item.releaseChunks();
+              continue;
+            }
+            final hasVectors = !item.embedFailed && item.complete;
+            if (!hasVectors) {
+              markFailed(item);
+              // 嵌入未拿到时如果正文已过期，仍然先写正文保证关键词检索可用。
+              if (!item.textStale) {
+                item.releaseChunks();
+                continue;
+              }
+            }
+            writes.add(
+              VectorSourceWrite(
+                locator: item.locator,
+                sourceVersion: item.sourceVersion,
+                previousChunks: item.previousChunks,
+                createdAt: formatDateTime(now),
+                chunks: [for (final chunk in item.chunks) chunk.text],
+                hashes: hasVectors
+                    ? [
+                        for (final chunk in item.chunks)
+                          embeddingTextHash(chunk.text),
+                      ]
+                    : const [],
+                vectors: hasVectors
+                    ? [
+                        for (final vector in item.vectors)
+                          normalizeVectorF32(vector!),
+                      ]
+                    : const [],
+                normalized: hasVectors,
+              ),
+            );
+            writeItems.add(item);
+            entriesToWrite += item.chunkCount;
+          }
+          try {
+            if (writes.isNotEmpty) {
+              deletedEntries += await _useStore(
+                generation,
+                () => store.writeSources(writes),
+                write: true,
+              );
+              writtenEntries += entriesToWrite;
+              for (final item in writeItems) {
+                textWritten++;
+                markWritten(item);
+                if (!item.failed) embedded++;
+              }
+            }
+          } catch (_) {
+            if (_closed || generation != _generation) rethrow;
+            for (final item in writeItems) {
+              markFailed(item);
+            }
+          } finally {
+            writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
+            for (final item in window) {
+              item.releaseChunks();
+            }
+          }
         }
       }
+      vectorPlanned.clear();
 
       final cleanupStarted = DateTime.now();
       var pruned = 0;
@@ -523,18 +594,11 @@ extension _SearchIndexRefresh on SearchIndexService {
         if (maxSources == null) {
           pruned = await store.pruneSources(keep);
         }
-        final failedKeys = {
-          for (final item in pending)
-            if (item.failed &&
-                !existingMap.containsKey(item.locator.sourceKey) &&
-                !item.written)
-              item.locator.sourceKey,
-        };
-        final liveCount = keep.difference(failedKeys).length;
+        final liveCount = keep.length - failedNewKeys.length;
         await store.finishRefresh(
           builtAt: formatDateTime(now),
           sourceCount: liveCount,
-          writtenEntries: textWritten,
+          writtenEntries: writtenEntries,
           removedEntries: deletedEntries + pruned,
         );
       }, write: true);
@@ -548,10 +612,8 @@ extension _SearchIndexRefresh on SearchIndexService {
         for (final entry in stored.entries)
           if (keep.contains(entry.key)) entry.key: entry.value,
       };
-      for (final item in pending) {
-        if (item.stampConfirmed) {
-          nextStamps[item.locator.sourceKey] = item.stamp;
-        }
+      for (final entry in confirmedStamps.entries) {
+        if (keep.contains(entry.key)) nextStamps[entry.key] = entry.value;
       }
       if (!_sameSourceStamps(stored, nextStamps)) {
         try {
@@ -566,17 +628,6 @@ extension _SearchIndexRefresh on SearchIndexService {
         } on Object {
           if (_closed || generation != _generation) rethrow;
         }
-      }
-
-      var skipped = 0;
-      var failed = 0;
-      for (final item in pending) {
-        if (item.failed) {
-          failed++;
-          continue;
-        }
-        if (item.abandoned) continue;
-        if (!item.written) skipped++;
       }
 
       final result = IndexRefreshResult(
@@ -716,6 +767,7 @@ class _PlannedSource {
   _PlannedSource({
     required this.locator,
     required this.stamp,
+    required this.contentBytes,
     required this.existing,
     required this.sendable,
     required this.stampMatched,
@@ -724,6 +776,7 @@ class _PlannedSource {
 
   final SemanticLocator locator;
   final String stamp;
+  final int contentBytes;
   final IndexedSource? existing;
   final bool sendable;
   final bool stampMatched;
@@ -777,4 +830,49 @@ class _ChunkJob {
   final int source;
   final int chunk;
   final String text;
+}
+
+/// 单次刷新窗口可放多少来源与正文；窗口结束即释放原文与切片。
+int _refreshSourceWindowEnd<T>(
+  List<T> items,
+  int start,
+  int Function(T item) bytesOf,
+) {
+  var end = start;
+  var bytes = 0;
+  while (end < items.length) {
+    final size = bytesOf(items[end]);
+    if (end > start &&
+        (end - start >= SearchIndexService._refreshWindowSources ||
+            bytes + size > SearchIndexService._refreshWindowBytes)) {
+      break;
+    }
+    bytes += size;
+    end++;
+  }
+  return end;
+}
+
+/// 单个写入窗口最多包含多少片段；第一条来源超过上限时仍然由它单独成窗。
+int _refreshChunkWindowEnd(List<_PendingSource> items, int start, int limit) {
+  var end = start;
+  var chunks = 0;
+  while (end < items.length) {
+    final size = items[end].chunkCount;
+    if (end > start && chunks + size > limit) break;
+    chunks += size;
+    end++;
+  }
+  return end;
+}
+
+/// 按向量维度折算一个窗口的片段上限，避免高维模型下向量与切片同时放大。
+int _refreshVectorWindowChunks(EmbeddingModelSpec spec) {
+  final perChunkBytes = math.max(1, spec.dim) * 12;
+  final byBudget =
+      SearchIndexService._refreshWindowVectorBytes ~/ perChunkBytes;
+  return math.max(
+    16,
+    math.min(SearchIndexService._refreshWindowChunks, byBudget),
+  );
 }
