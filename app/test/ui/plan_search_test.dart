@@ -222,6 +222,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('plan-search-entry')));
     await pumpUntil(tester, find.textContaining('当前筛选：目标：概率论期末'));
     expect(tester.takeException(), isNull);
+    // 前面切换筛选时发出的查找可能还在等索引的查询超时；把这段异步收尾，
+    // 避免假异步区在用例结束时仍留着 4 秒定时器。
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
   });
 
   testWidgets('日期筛选按事项截止时间', (tester) async {
