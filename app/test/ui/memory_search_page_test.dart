@@ -5,7 +5,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
-import 'package:zhixin/ui/features/memory_search_page.dart';
+import 'package:zhixin/ui/features/memory_search_panel.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/app_settle.dart';
@@ -90,7 +90,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byIcon(FLucideIcons.search));
     await settle(tester);
-    expect(find.byType(MemorySearchPage), findsOneWidget);
+    expect(find.byType(MemorySearchPanel), findsOneWidget);
   }
 
   Finder searchField() => find.descendant(
@@ -328,7 +328,7 @@ void main() {
 
     final scrollable = find
         .descendant(
-          of: find.byType(MemorySearchPage),
+          of: find.byType(MemorySearchPanel),
           matching: find.byType(Scrollable),
         )
         .last;

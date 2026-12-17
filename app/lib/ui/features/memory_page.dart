@@ -11,6 +11,7 @@ import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/live_view.dart';
 import 'memory_actions.dart';
+import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
@@ -89,7 +90,7 @@ class _MemoryPageState extends State<MemoryPage>
           ZhixinHeaderAction(
             icon: FLucideIcons.search,
             tooltip: '查找记忆',
-            onPressed: () => openMemorySearch(context),
+            onPressed: () => openSearchPage(context, range: SearchRange.memory),
           ),
           ZhixinHeaderAction(
             icon: FLucideIcons.plus,

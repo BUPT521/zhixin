@@ -28,12 +28,11 @@ import 'learning_page.dart';
 import 'legal_document.dart';
 import 'materials_page.dart';
 import 'memory_page.dart';
-import 'memory_search_page.dart';
+import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
 import 'plan_page.dart';
-import 'plan_search_page.dart';
+import 'search_page.dart';
 import 'question_crop_page.dart';
-import 'records_search_page.dart';
 import 'settings_page.dart';
 import '../shared/space_switch_guard.dart';
 import 'study_stats_page.dart';
@@ -188,16 +187,6 @@ Future<void> openMaterial(
 Future<void> openPlanDetail(BuildContext context, String itemId) =>
     _push<void>(context, (_) => PlanPage.detail(itemId: itemId));
 
-/// 打开安排查找：按标题、目标、状态与截止日期查事项和计划步骤。
-///
-/// 页面里的结果点开仍走本文件的 [openPlanDetail] 与 [openPlanItem]，查找入口
-/// 不另造导航逻辑。
-/// 打开安排查找：带上安排页那一份筛选，两页改的是同一个条件。
-Future<void> openPlanSearch(
-  BuildContext context, {
-  ValueNotifier<PlanFilter>? filter,
-}) => _push<void>(context, (_) => PlanSearchPage(filter: filter));
-
 /// 打开设置页。
 Future<void> openSettings(BuildContext context) =>
     _push<void>(context, (_) => const SettingsPage());
@@ -220,10 +209,6 @@ Future<void> openStudyStats(BuildContext context) =>
 
 Future<void> openTrash(BuildContext context) =>
     _push<void>(context, (_) => const TrashPage());
-
-/// 打开记忆查找页：按正文、适用范围与状态查找。
-Future<void> openMemorySearch(BuildContext context) =>
-    _push<void>(context, (_) => const MemorySearchPage());
 
 /// 打开关于与许可页。
 Future<void> openAbout(BuildContext context) =>
@@ -268,18 +253,23 @@ Future<void> openEmbeddingSettings(BuildContext context) =>
 Future<void> openFeedback(BuildContext context) =>
     _push<void>(context, (_) => const FeedbackPage());
 
-/// 打开记录搜索；结果里打开学习页或讨论仍交回记录页的入口。
-Future<void> openRecordsSearch(
+/// 各入口只指定初始范围和已有的页面操作。
+Future<void> openSearchPage(
   BuildContext context, {
-  required Future<void> Function(String questionId) onOpenLearning,
-  required Future<void> Function(String conversationId) onOpenDiscussion,
-  Future<void> Function(String questionId)? onOpenLearningRedo,
+  SearchRange range = SearchRange.all,
+  ValueNotifier<PlanFilter>? planFilter,
+  Future<void> Function(String)? onOpenLearning,
+  Future<void> Function(String)? onOpenDiscussion,
+  Future<void> Function(String)? onOpenLearningRedo,
 }) => _push<void>(
   context,
-  (_) => RecordsSearchPage(
-    onOpenLearning: onOpenLearning,
-    onOpenDiscussion: onOpenDiscussion,
-    onOpenLearningRedo: onOpenLearningRedo,
+  (route) => SearchPage(
+    initialRange: range,
+    planFilter: planFilter,
+    onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
+    onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
+    onOpenLearningRedo:
+        onOpenLearningRedo ?? (id) => openLearningRedo(route, id),
   ),
 );
 

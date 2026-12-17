@@ -11,7 +11,7 @@ import '../support/fixed_embedding_client.dart';
 
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
-import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_panel.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -97,7 +97,7 @@ void main() {
   Future<void> pumpUntilInSearchPage(WidgetTester tester, Finder finder) =>
       pumpUntil(
         tester,
-        find.descendant(of: find.byType(RecordsSearchPage), matching: finder),
+        find.descendant(of: find.byType(RecordsSearchPanel), matching: finder),
       );
 
   Future<void> openSearch(WidgetTester tester) async {
@@ -107,12 +107,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('查找记录'));
+    await pumpUntil(tester, find.text('搜索'));
   }
 
   Future<void> search(WidgetTester tester, String query) async {
     final field = find.descendant(
-      of: find.byType(RecordsSearchPage),
+      of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
     await tester.enterText(field, query);

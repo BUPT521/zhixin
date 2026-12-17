@@ -8,7 +8,7 @@ import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/design/dot_paper_background.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
-import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/features/search_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_glass.dart';
@@ -19,6 +19,40 @@ import 'workspace_support.dart';
 /// 首页顶栏与背景：两枚入口、人格介绍，以及高对比度下的点阵背景。
 void main() {
   registerWorkspaceTests();
+
+  testWidgets('全局搜索按范围分组，切换范围保留关键词，清空后不恢复旧查询', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 4; i++) {
+        await scope!.testing.tasks.createItem(title: '矩阵练习$i');
+      }
+    });
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    Finder field(String range) => find.descendant(
+      of: find.byKey(ValueKey('$range-search-field')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field('all'), '矩阵');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await settle(tester);
+    expect(find.textContaining('矩阵练习'), findsNWidgets(3));
+    await tester.tap(find.text('查看全部'));
+    await settle(tester);
+    expect(tester.widget<EditableText>(field('plan')).controller.text, '矩阵');
+    expect(find.textContaining('矩阵练习'), findsNWidgets(4));
+    await tester.tap(find.text('记忆').first);
+    await settle(tester);
+    expect(tester.widget<EditableText>(field('memory')).controller.text, '矩阵');
+    await tester.tap(find.text('记录').first);
+    await settle(tester);
+    expect(tester.widget<EditableText>(field('records')).controller.text, '矩阵');
+    await tester.enterText(field('records'), '');
+    await tester.tap(find.text('全部').first);
+    await settle(tester);
+    expect(tester.widget<EditableText>(field('all')).controller.text, isEmpty);
+    expect(find.textContaining('矩阵练习'), findsNothing);
+  });
 
   testWidgets('顶栏两枚入口与人格介绍分别打开新讨论、搜索与人格页', (tester) async {
     await openApp(tester);
@@ -51,10 +85,11 @@ void main() {
     expect(find.text('简短直接'), findsOneWidget);
     expect(find.text('知新'), findsNothing);
 
-    // 右侧的搜索打开记录查找。
+    // 右侧的搜索默认查找全部范围。
     await tester.tap(find.byKey(const ValueKey('now-search')));
     await settle(tester);
-    expect(find.byType(RecordsSearchPage), findsOneWidget);
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('all-search-field')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -7,7 +7,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/score.dart';
 import 'package:zhixin/domain/models/search.dart';
-import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 
@@ -140,7 +140,7 @@ void main() {
               ),
             ),
           ),
-          home: RecordsSearchPage(
+          home: RecordsSearchPanel(
             onOpenLearning: onOpenLearning ?? (_) async {},
             onOpenDiscussion: (_) async {},
             onOpenLearningRedo: onOpenLearningRedo,
@@ -156,7 +156,7 @@ void main() {
 
   Future<void> search(WidgetTester tester) async {
     final field = find.descendant(
-      of: find.byType(RecordsSearchPage),
+      of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
     await tester.enterText(field, '根式');

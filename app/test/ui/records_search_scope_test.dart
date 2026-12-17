@@ -11,7 +11,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/embedding_settings_page.dart';
-import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 
@@ -133,10 +133,10 @@ void main() {
 
     await openRecords(tester);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('查找记录'));
+    await pumpUntil(tester, find.text('搜索'));
 
     final searchField = find.descendant(
-      of: find.byType(RecordsSearchPage),
+      of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
     await tester.enterText(searchField, '方法');
@@ -177,7 +177,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsNothing);
-    expect(find.text('查找记录'), findsOneWidget);
+    expect(find.text('搜索'), findsOneWidget);
     expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
@@ -257,10 +257,10 @@ void main() {
 
     await openRecords(tester);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('查找记录'));
+    await pumpUntil(tester, find.text('搜索'));
 
     final searchField = find.descendant(
-      of: find.byType(RecordsSearchPage),
+      of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
     await tester.enterText(searchField, '分页关键词');
@@ -310,7 +310,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
     final searchField = find.descendant(
-      of: find.byType(RecordsSearchPage),
+      of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
     expect(searchField, findsOneWidget);
@@ -351,7 +351,7 @@ void main() {
     expect(tester.testTextInput.isVisible, isFalse);
     final field = tester.widget<EditableText>(
       find.descendant(
-        of: find.byType(RecordsSearchPage),
+        of: find.byType(RecordsSearchPanel),
         matching: find.byType(EditableText),
       ),
     );
@@ -423,7 +423,7 @@ void main() {
 
     await openRecords(tester);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('查找记录'));
+    await pumpUntil(tester, find.text('搜索'));
 
     final fieldWrapper = find.byKey(const ValueKey('records-search-field'));
     final clearButton = find.descendant(

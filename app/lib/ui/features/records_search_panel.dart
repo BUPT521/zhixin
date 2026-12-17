@@ -50,9 +50,11 @@ typedef RecordsSearchRunner = Future<PagedResult<SearchEntry>> Function(
 ///
 /// 第一页、翻页、请求序号与空态都由共用的 [SearchState] 负责，页面只给取页函数
 /// 与行渲染；条件留在页面上，换条件或换范围时发起一次新的查找。
-class RecordsSearchPage extends StatefulWidget {
-  const RecordsSearchPage({
+class RecordsSearchPanel extends StatefulWidget {
+  const RecordsSearchPanel({
     super.key,
+    this.input,
+    this.preview,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
     this.onOpenLearningRedo,
@@ -68,21 +70,25 @@ class RecordsSearchPage extends StatefulWidget {
   /// 查找读法；为空时走应用根里的检索服务，测试可以换一份。
   final RecordsSearchRunner? search;
 
+  final SearchInput? input;
+  final SearchPreview? preview;
+
   @override
-  State<RecordsSearchPage> createState() => _RecordsSearchPageState();
+  State<RecordsSearchPanel> createState() => _RecordsSearchPanelState();
 }
 
-class _RecordsSearchPageState extends State<RecordsSearchPage> {
+class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 一次“按意思找”最多取多少条语义候选；融合后仍按页面大小切片。
   static const int _semanticLimit = 40;
 
-  final TextEditingController _query = TextEditingController();
-  final FocusNode _searchFocus = FocusNode();
+  late final _input = widget.input ?? SearchInput(text: widget.preview?.query);
+  TextEditingController get _query => _input.controller;
+  FocusNode get _searchFocus => _input.focus;
   final ScrollController _scroll = ScrollController();
 
   /// 查找的共用状态：请求序号、结果、翻页与空态都由它保存。
   late final SearchState<SearchEntry> _searchState = SearchState<SearchEntry>(
-    pageSize: kSearchPageSize,
+    pageSize: widget.preview == null ? kSearchPageSize : searchPreviewSize,
     key: (entry) => entry.key,
   );
 
@@ -121,12 +127,12 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
 
   /// 语义检索入口只对打开开发者模式的设备显示；普通用户只看到原文与关键词查找。
   bool _developerMode = false;
-  bool _developerModeRequested = false;
 
   @override
   void initState() {
     super.initState();
     _searchState.addListener(_onSearchStateChanged);
+    if (widget.preview != null) return;
     // 输入框在页面推入的过渡结束后再取焦点。过渡期间用户先点了标题栏的筛选，
     // 面板已经打开，这时再弹键盘会盖住面板，所以跳过这一次聚焦。
     WidgetsBinding.instance.addPostFrameCallback(
@@ -146,13 +152,11 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_developerModeRequested) {
-      _developerModeRequested = true;
-      unawaited(_readDeveloperMode());
-    }
-    // 范围选项要读应用根上的仓库，放在 initState 里会依赖尚未就绪的上下文。
     if (_scopeOptionsRequested) return;
     _scopeOptionsRequested = true;
+    if (_query.text.trim().isNotEmpty) unawaited(_search(_query.text));
+    if (widget.preview != null) return;
+    unawaited(_readDeveloperMode());
     _loadScopeOptions();
   }
 
@@ -171,8 +175,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   void dispose() {
     _searchState.dispose();
     _semanticToken?.cancel();
-    _query.dispose();
-    _searchFocus.dispose();
+    if (widget.input == null) _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -484,8 +487,9 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final state = _searchState;
+    if (widget.preview != null) return _resultsArea(theme);
     return SearchPageFrame(
-      title: '查找记录',
+      range: SearchRange.records,
       // 每页只有一枚筛选入口，放标题栏右侧：扳开的选项与安排、记忆两页同一种写法。
       actions: [
         ZhixinHeaderAction(
@@ -497,8 +501,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
         ),
       ],
       searchFieldKey: const ValueKey('records-search-field'),
-      controller: _query,
-      focusNode: _searchFocus,
+      input: _input,
       hint: '搜索讨论、题目、作答或材料原文',
       onChanged: _onQueryChanged,
       onSubmitted: _search,
@@ -606,6 +609,7 @@ class _RecordsSearchPageState extends State<RecordsSearchPage> {
     }
     return SearchResultsView<SearchEntry>(
       state: state,
+      preview: widget.preview,
       controller: _scroll,
       notice: _notice,
       dividerIndent: LeadingIcon.indentOf(context),

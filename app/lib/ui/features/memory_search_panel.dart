@@ -25,20 +25,26 @@ import '../design/zhixin_header.dart';
 /// 恢复走同一套弹窗与提交回执；默认只列有效与已过期的记忆，已删除的条目不在
 /// 这里重新列出，追溯删除前的改动去数据版本页。查找不调用模型，也不改变回答
 /// 时使用的记忆范围。
-class MemorySearchPage extends StatefulWidget {
-  const MemorySearchPage({super.key});
+class MemorySearchPanel extends StatefulWidget {
+  const MemorySearchPanel({super.key, this.input, this.preview});
+
+  final SearchInput? input;
+  final SearchPreview? preview;
 
   @override
-  State<MemorySearchPage> createState() => _MemorySearchPageState();
+  State<MemorySearchPanel> createState() => _MemorySearchPanelState();
 }
 
-class _MemorySearchPageState extends State<MemorySearchPage> {
-  final TextEditingController _query = TextEditingController();
-  final FocusNode _searchFocus = FocusNode();
+class _MemorySearchPanelState extends State<MemorySearchPanel> {
+  late final _input = widget.input ?? SearchInput(text: widget.preview?.query);
+  TextEditingController get _query => _input.controller;
+  FocusNode get _searchFocus => _input.focus;
   final ScrollController _scroll = ScrollController();
 
   /// 本页的查找状态：请求序号、输入防抖、分页与结果都在这一份里。
-  final SearchState<Memory> _matches = SearchState<Memory>();
+  late final SearchState<Memory> _matches = SearchState<Memory>(
+    pageSize: widget.preview == null ? kSearchPageSize : searchPreviewSize,
+  );
 
   bool _onlyPinned = false;
   MemoryScopeFilter _scope = const MemoryScopeFilter.all();
@@ -56,6 +62,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   void initState() {
     super.initState();
     _matches.addListener(_onSearchChanged);
+    if (widget.preview != null) return;
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => focusSearchAfterTransition(context, _searchFocus),
     );
@@ -76,8 +83,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   void dispose() {
     _matches.removeListener(_onSearchChanged);
     _matches.dispose();
-    _query.dispose();
-    _searchFocus.dispose();
+    if (widget.input == null) _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -114,7 +120,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
       final loadingMore = _matches.loadingMore;
       try {
         return await AppScope.of(context).memory.edit
-            .search(query, offset: offset, pageSize: kSearchPageSize);
+            .search(query, offset: offset, pageSize: _matches.pageSize);
       } catch (error, stack) {
         if (mounted && query == _queryCondition) {
           _notice = describeSearchFailure(
@@ -213,8 +219,9 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    if (widget.preview != null) return _resultsArea(theme);
     return SearchPageFrame(
-      title: '查找记忆',
+      range: SearchRange.memory,
       // 三组条件收进标题栏右侧的一枚筛选入口，与记录、安排两页同一种写法。
       actions: [
         ZhixinHeaderAction(
@@ -226,8 +233,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
         ),
       ],
       searchFieldKey: const ValueKey('memory-search-field'),
-      controller: _query,
-      focusNode: _searchFocus,
+      input: _input,
       hint: '搜索记忆正文',
       onChanged: _onTextChanged,
       onSubmitted: (_) => _search(),
@@ -249,6 +255,7 @@ class _MemorySearchPageState extends State<MemorySearchPage> {
     final page = _matches.page;
     return SearchResultsView<Memory>(
       state: _matches,
+      preview: widget.preview,
       controller: _scroll,
       notice: _notice,
       onRetry: _search,

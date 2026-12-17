@@ -8,7 +8,7 @@ import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/score.dart';
 import 'package:zhixin/domain/models/search.dart';
-import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 
@@ -85,7 +85,7 @@ void main() {
               ),
             ),
           ),
-          home: RecordsSearchPage(
+          home: RecordsSearchPanel(
             onOpenLearning: (_) async {},
             onOpenDiscussion: (_) async {},
             search: fakeSearch,
@@ -98,7 +98,7 @@ void main() {
     await tester.pump();
 
     final field = find.descendant(
-      of: find.byType(RecordsSearchPage),
+      of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
     await tester.enterText(field, '甲');

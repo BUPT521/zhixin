@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_panel.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -73,7 +73,7 @@ void main() {
     // 材料列表里不再有自己的搜索框，页签上方那条与学习记录共用。
     expect(find.byKey(const ValueKey('materials-search-entry')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.byType(RecordsSearchPage));
+    await pumpUntil(tester, find.byType(RecordsSearchPanel));
     expect(tester.takeException(), isNull);
   });
 

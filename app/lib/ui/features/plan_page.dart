@@ -16,6 +16,7 @@ import '../design/filter_condition_line.dart';
 import '../shared/format.dart';
 import '../shared/goal_picker.dart';
 import '../shared/live_view.dart';
+import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
 import 'plan_filter_sheet.dart';
@@ -296,7 +297,11 @@ class _PlanPageState extends State<PlanPage>
                   key: const ValueKey('plan-search-entry'),
                   icon: FLucideIcons.search,
                   tooltip: '搜索安排',
-                  onPressed: () => openPlanSearch(context, filter: _filter),
+                  onPressed: () => openSearchPage(
+                    context,
+                    range: SearchRange.plan,
+                    planFilter: _filter,
+                  ),
                 ),
                 ZhixinHeaderAction(
                   key: const ValueKey('plan-filter-entry'),

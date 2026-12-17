@@ -2,26 +2,44 @@ import 'package:flutter/widgets.dart';
 
 import 'failure_feedback.dart';
 import '../design/theme.dart';
+import '../design/zhixin_segmented.dart';
 import 'workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 
-/// 三个整页查找共用的页框：标题栏、搜索框、附加控件、读取状态与结果区。
-///
-/// 记录、安排与记忆查找原先各写一遍同一份骨架：带返回按钮的标题栏、同一份
-/// 上下留白的搜索框、搜索框下面一块可选控件、已经有一页结果时换条件才出现的
-/// 进度线，以及占满剩余高度的结果区。这份次序收在这里，三页只给标题、搜索框
-/// 读法与控件；结果由 `SearchResultsView` 与各页自己的行负责，因此行内容、
-/// 入口提示、空态与翻页说明仍留在页面上。
-///
-/// 搜索框读法与查找条件由页面持有，`SearchState` 保存请求序号、分页与结果；
-/// 这里只排版面，不读服务，也不改变任何一页的查找规则。
+enum SearchRange {
+  all('全部'),
+  records('记录'),
+  plan('安排'),
+  memory('记忆');
+
+  const SearchRange(this.label);
+  final String label;
+}
+
+/// 同一路由内切换范围时保留输入、光标和键盘状态。
+class SearchInput {
+  SearchInput({String? text, this.select})
+    : controller = TextEditingController(text: text);
+  final ValueChanged<SearchRange>? select;
+  final TextEditingController controller;
+  final focus = FocusNode();
+  final fieldKey = GlobalKey();
+
+  void dispose() {
+    controller.dispose();
+    focus.dispose();
+  }
+}
+
+typedef SearchPreview = ({String query, SearchRange range, VoidCallback open});
+const searchPreviewSize = 3;
+
 class SearchPageFrame extends StatelessWidget {
   const SearchPageFrame({
     super.key,
-    required this.title,
+    required this.range,
     required this.searchFieldKey,
-    required this.controller,
-    required this.focusNode,
+    required this.input,
     required this.hint,
     required this.onChanged,
     required this.onSubmitted,
@@ -34,8 +52,7 @@ class SearchPageFrame extends StatelessWidget {
     this.banner,
   });
 
-  /// 标题栏文字，例如“查找记录”。
-  final String title;
+  final SearchRange range;
 
   /// 标题栏右侧的动作，例如安排查找的筛选入口。
   final List<Widget> actions;
@@ -43,8 +60,7 @@ class SearchPageFrame extends StatelessWidget {
   /// 搜索框的标识；用例按它定位输入框，三页各自保留原来的键。
   final Key searchFieldKey;
 
-  final TextEditingController controller;
-  final FocusNode focusNode;
+  final SearchInput input;
 
   /// 输入框里的提示：各页说明自己找得到什么。
   final String hint;
@@ -74,7 +90,7 @@ class SearchPageFrame extends StatelessWidget {
     return DetailScaffold(
       primaryScrollController: scroll,
       header: ZhixinHeader(
-        title: Text(title),
+        title: const Text('搜索'),
         showBack: true,
         actions: actions,
       ),
@@ -90,16 +106,31 @@ class SearchPageFrame extends StatelessWidget {
                 top: theme.space.sm,
                 bottom: theme.space.xs,
               ),
-              child: ZhixinSearchField(
+              child: KeyedSubtree(
                 key: searchFieldKey,
-                controller: controller,
-                focusNode: focusNode,
-                hint: hint,
-                onChanged: onChanged,
-                onSubmitted: onSubmitted,
-                onCleared: onCleared,
+                child: ZhixinSearchField(
+                  key: input.fieldKey,
+                  controller: input.controller,
+                  focusNode: input.focus,
+                  hint: hint,
+                  onChanged: onChanged,
+                  onSubmitted: onSubmitted,
+                  onCleared: onCleared,
+                ),
               ),
             ),
+            if (input.select case final select?)
+              Padding(
+                padding: theme.space.pageInsets(bottom: theme.space.xs),
+                child: ZhixinSegmented<SearchRange>(
+                  segments: [
+                    for (final range in SearchRange.values)
+                      ZhixinSegment(value: range, label: range.label),
+                  ],
+                  selected: range,
+                  onChanged: select,
+                ),
+              ),
             // 条件行与“按意思找”的状态行随筛选出现，按高度展开，结果区不整块下沉。
             ExpandReveal(
               visible: controls != null,

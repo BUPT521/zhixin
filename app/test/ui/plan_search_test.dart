@@ -9,7 +9,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/application/plan_search.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/features/plan_search_page.dart';
+import 'package:zhixin/ui/features/plan_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
@@ -65,13 +65,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('plan-search-entry')));
-    await pumpUntil(tester, find.byType(PlanSearchPage));
+    await pumpUntil(tester, find.byType(PlanSearchPanel));
     await tester.pump(const Duration(milliseconds: 400));
   }
 
   Finder keywordField() => find
       .descendant(
-        of: find.byType(PlanSearchPage),
+        of: find.byType(PlanSearchPanel),
         matching: find.byType(EditableText),
       )
       .first;
@@ -172,6 +172,7 @@ void main() {
         goalId: goalB,
       );
       await scope!.study.plan.setStatus(done, PlanItemStatus.done);
+      await scope!.testing.tasks.createItem(title: '矩阵求逆练习', goalId: goalB);
       return (goalA: goalA, goalB: goalB);
     });
 
@@ -183,7 +184,7 @@ void main() {
       ValueKey('plan-filter-goal-${goals!.goalA}'),
     );
     await tester.tap(find.byKey(const ValueKey('plan-search-entry')));
-    await pumpUntil(tester, find.byType(PlanSearchPage));
+    await pumpUntil(tester, find.byType(PlanSearchPanel));
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.textContaining('当前筛选：目标：概率论期末'), findsOneWidget);
@@ -208,6 +209,18 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     await pumpUntil(tester, find.textContaining('没有找到符合条件的内容'));
+
+    // 从全部结果展开安排时应能看到所有目标，返回安排页仍保留原筛选。
+    await tester.tap(find.text('全部').first);
+    await pumpUntil(tester, find.text('查看全部'));
+    await tester.tap(find.text('查看全部'));
+    await pumpUntil(tester, find.text('矩阵求逆练习'));
+    expect(find.text('矩阵练习'), findsOneWidget);
+    expect(find.text('矩阵转置练习'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('plan-search-entry')));
+    await pumpUntil(tester, find.textContaining('当前筛选：目标：概率论期末'));
     expect(tester.takeException(), isNull);
   });
 
@@ -302,7 +315,7 @@ void main() {
               ),
             ),
           ),
-          home: PlanSearchPage(search: fakeSearch),
+          home: PlanSearchPanel(search: fakeSearch),
         ),
       );
       scope = tester.state<AppScopeState>(find.byType(AppScope));

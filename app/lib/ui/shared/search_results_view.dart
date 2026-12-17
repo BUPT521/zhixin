@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../../application/paged_result.dart';
 import '../design/theme.dart';
 import 'search_state.dart';
+import 'search_page_frame.dart';
 import 'workspace_widgets.dart';
 
 /// 查找结果区：把共用的 [SearchState] 画成骨架、失败说明、入口提示、空态与分页列表。
@@ -22,6 +23,7 @@ class SearchResultsView<T> extends StatelessWidget {
     required this.entry,
     required this.empty,
     required this.itemBuilder,
+    this.preview,
     this.notice,
     this.onRetry,
     this.loadingPadding,
@@ -34,6 +36,7 @@ class SearchResultsView<T> extends StatelessWidget {
 
   /// 查找的共用状态：结果、读取中、失败与分页都由它给出。
   final SearchState<T> state;
+  final SearchPreview? preview;
 
   final ScrollController controller;
 
@@ -78,6 +81,43 @@ class SearchResultsView<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    if (preview case final group?) {
+      final count = state.items.length.clamp(0, searchPreviewSize);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeading(
+            first: group.range == SearchRange.records,
+            title: group.range.label,
+            action: state.hasMore
+                ? SectionLink(label: '查看全部', onPressed: group.open)
+                : null,
+          ),
+          if (state.isFailed)
+            InlineNotice(
+              message: notice ?? '搜索失败',
+              onRetry: onRetry ?? group.open,
+            )
+          else if (state.page == null)
+            const ListSkeleton(rows: 1)
+          else if (count == 0)
+            Text(
+              '没有匹配的${group.range.label}',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            )
+          else
+            for (var i = 0; i < count; i++)
+              GroupCardSlice(
+                index: i,
+                count: count,
+                dividerIndent: dividerIndent,
+                child: itemBuilder(context, state.items[i], i),
+              ),
+        ],
+      );
+    }
     return Column(
       children: [
         // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进结果区，

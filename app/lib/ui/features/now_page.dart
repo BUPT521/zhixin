@@ -225,7 +225,7 @@ class _NowPageState extends State<NowPage>
     _syncPersona();
   }
 
-  Future<void> _openSearch() => openRecordsSearch(
+  Future<void> _openSearch() => openSearchPage(
     context,
     onOpenLearning: widget.onOpenLearning,
     onOpenLearningRedo: widget.onOpenLearningRedo,

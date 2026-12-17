@@ -22,6 +22,7 @@ import '../shared/format.dart';
 import '../shared/goal_picker.dart';
 import '../shared/live_view.dart';
 import 'materials_list.dart';
+import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import '../shared/paged_list.dart';
 import 'plan_actions.dart';
@@ -305,8 +306,9 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 打开学习记录的搜索页。
   Future<void> _openSearch() {
-    return openRecordsSearch(
+    return openSearchPage(
       context,
+      range: SearchRange.records,
       onOpenLearning: _openLearning,
       onOpenDiscussion: _openDiscussion,
       onOpenLearningRedo: _openLearningRedo,

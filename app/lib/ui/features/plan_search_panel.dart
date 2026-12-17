@@ -31,8 +31,14 @@ import '../design/zhixin_toast.dart';
 /// 结果按时间从晚到早排，分页继续加载，超过四十条时也能翻到最早一条；查询
 /// 全部在本机完成，断网或没有配置模型时同样可用。第一页、翻页与请求序号由共用的
 /// [SearchState] 负责，查询条件留在页面上，换条件时发起一次新的查找。
-class PlanSearchPage extends StatefulWidget {
-  const PlanSearchPage({super.key, this.search, this.filter});
+class PlanSearchPanel extends StatefulWidget {
+  const PlanSearchPanel({
+    super.key,
+    this.input,
+    this.preview,
+    this.search,
+    this.filter,
+  });
 
   /// 查找读法；为空时走应用根里的安排服务，测试可以换一份。
   final PlanSearchRunner? search;
@@ -40,19 +46,23 @@ class PlanSearchPage extends StatefulWidget {
   /// 与安排页共用的筛选；为空时按不筛选处理，测试可以不传。
   final ValueNotifier<PlanFilter>? filter;
 
+  final SearchInput? input;
+  final SearchPreview? preview;
+
   @override
-  State<PlanSearchPage> createState() => _PlanSearchPageState();
+  State<PlanSearchPanel> createState() => _PlanSearchPanelState();
 }
 
-class _PlanSearchPageState extends State<PlanSearchPage> {
-  final TextEditingController _keyword = TextEditingController();
-  final FocusNode _searchFocus = FocusNode();
+class _PlanSearchPanelState extends State<PlanSearchPanel> {
+  late final _input = widget.input ?? SearchInput(text: widget.preview?.query);
+  TextEditingController get _keyword => _input.controller;
+  FocusNode get _searchFocus => _input.focus;
   final ScrollController _scroll = ScrollController();
 
   /// 查找的共用状态：请求序号、结果、翻页与空态都由它保存。
   late final SearchState<PlanSearchHit> _searchState =
       SearchState<PlanSearchHit>(
-        pageSize: kSearchPageSize,
+        pageSize: widget.preview == null ? kSearchPageSize : searchPreviewSize,
         key: (hit) => hit.id,
       );
 
@@ -72,9 +82,12 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
     _searchState.addListener(_onSearchStateChanged);
     widget.filter?.addListener(_onFilterChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      focusSearchAfterTransition(context, _searchFocus);
+      if (!mounted) return;
+      if (widget.preview == null) {
+        focusSearchAfterTransition(context, _searchFocus);
+      }
       // 带着筛选进来时直接给出这一组结果，与在安排页选完一项筛选的效果一致。
-      if (mounted && _currentFilter.isActive) await _search();
+      if (!_currentQuery.isEmpty) await _search();
     });
   }
 
@@ -87,13 +100,13 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 目标选项要读应用根上的仓库，放在 initState 里会依赖尚未就绪的上下文。
-    if (_optionsRequested) return;
+    if (_optionsRequested || widget.preview != null) return;
     _optionsRequested = true;
     _loadGoals();
   }
 
   @override
-  void didUpdateWidget(covariant PlanSearchPage oldWidget) {
+  void didUpdateWidget(covariant PlanSearchPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filter != widget.filter) {
       oldWidget.filter?.removeListener(_onFilterChanged);
@@ -105,8 +118,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   void dispose() {
     widget.filter?.removeListener(_onFilterChanged);
     _searchState.dispose();
-    _keyword.dispose();
-    _searchFocus.dispose();
+    if (widget.input == null) _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -271,8 +283,9 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final state = _searchState;
+    if (widget.preview != null) return _resultsArea(theme);
     return SearchPageFrame(
-      title: '查找安排',
+      range: SearchRange.plan,
       // 筛选与安排页共用一份条件，这里放同一枚按钮，不必退回列表再改。
       actions: widget.filter == null
           ? const []
@@ -286,8 +299,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
               ),
             ],
       searchFieldKey: const ValueKey('plan-search-field'),
-      controller: _keyword,
-      focusNode: _searchFocus,
+      input: _input,
       hint: '搜索事项标题或说明',
       onChanged: _onKeywordChanged,
       onSubmitted: (_) => _search(),
@@ -345,6 +357,7 @@ class _PlanSearchPageState extends State<PlanSearchPage> {
   Widget _resultsArea(ZhixinTheme theme) {
     return SearchResultsView<PlanSearchHit>(
       state: _searchState,
+      preview: widget.preview,
       controller: _scroll,
       notice: _notice,
       dividerIndent: LeadingIcon.indentOf(context),
