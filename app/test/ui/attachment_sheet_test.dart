@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/attachment_entry.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/features/attachment_entry.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 /// “添加内容”抽屉：三种来源与各自交出的选择值。
 void main() {

@@ -2,11 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_composer.dart';
-import 'package:zhixin/ui/zhixin_form.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/design/zhixin_composer.dart';
+import 'package:zhixin/ui/design/zhixin_form.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 /// 统一后的公共控件：自动分页、筛选菜单与表单字段。
 Widget _host(Widget child) => forui.FTheme(

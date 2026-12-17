@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/live_view.dart';
+import 'package:zhixin/ui/shared/live_view.dart';
 
 void main() {
   testWidgets('首次读取失败可重新订阅，切到空流清除旧内容', (tester) async {

@@ -17,12 +17,12 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
-import 'package:zhixin/ui/copy.dart';
-import 'package:zhixin/ui/mine_page.dart';
-import 'package:zhixin/ui/settings_page.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+import 'package:zhixin/ui/features/mine_page.dart';
+import 'package:zhixin/ui/features/settings_page.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 import 'package:zhixin/domain/models/result.dart';
 

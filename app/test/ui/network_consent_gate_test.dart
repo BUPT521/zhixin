@@ -16,10 +16,10 @@ import 'package:zhixin/data/cloud/telemetry_store.dart';
 import 'package:zhixin/domain/models/account_models.dart';
 import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/platform/secure_secret_store.dart';
-import 'package:zhixin/ui/account_page.dart';
-import 'package:zhixin/ui/copy.dart';
-import 'package:zhixin/ui/home_shell.dart';
-import 'package:zhixin/ui/legal_document.dart';
+import 'package:zhixin/ui/features/account_page.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/legal_document.dart';
 
 import '../support/fake_server.dart';
 import '../support/telemetry.dart';

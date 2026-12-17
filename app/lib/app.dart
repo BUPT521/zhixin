@@ -14,15 +14,15 @@ import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
 import 'platform/onboarding_store.dart';
 import 'platform/theme_preference_store.dart';
-import 'ui/home_shell.dart';
-import 'ui/active_beat.dart';
-import 'ui/onboarding_consent.dart';
-import 'ui/onboarding_controller.dart';
-import 'ui/onboarding_page.dart';
-import 'ui/space_switch_guard.dart';
-import 'ui/theme.dart';
-import 'ui/theme_preference_controller.dart';
-import 'ui/zhixin_toast.dart';
+import 'ui/features/home_shell.dart';
+import 'ui/features/active_beat.dart';
+import 'ui/features/onboarding_consent.dart';
+import 'ui/features/onboarding_controller.dart';
+import 'ui/features/onboarding_page.dart';
+import 'ui/shared/space_switch_guard.dart';
+import 'ui/design/theme.dart';
+import 'ui/design/theme_preference_controller.dart';
+import 'ui/design/zhixin_toast.dart';
 
 class ZhixinApp extends StatefulWidget {
   const ZhixinApp({

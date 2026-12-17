@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/llm_client.dart';
-import 'package:zhixin/ui/discussion_stream.dart';
+import 'package:zhixin/ui/features/discussion_stream.dart';
 
 void main() {
   testWidgets('页面释放之后的流式正文不再写已经销毁的通知器', (tester) async {

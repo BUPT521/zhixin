@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/goal_picker.dart';
+import 'package:zhixin/ui/shared/goal_picker.dart';
 
 /// 归属名称与标签只从 `goal_picker.dart` 取，各处对同一个目标的写法一致。
 void main() {

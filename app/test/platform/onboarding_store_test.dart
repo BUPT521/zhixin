@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/platform/onboarding_store.dart';
-import 'package:zhixin/ui/onboarding_controller.dart';
+import 'package:zhixin/ui/features/onboarding_controller.dart';
 
 /// 首次启动引导的设备级状态：读写、文件缺失、内容损坏、须知版本升级与步骤续接。
 void main() {

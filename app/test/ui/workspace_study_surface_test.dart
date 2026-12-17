@@ -1,9 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/llm_client.dart';
-import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/home_shell.dart';
-import 'package:zhixin/ui/study_surface.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/study_surface.dart';
 
 import 'workspace_support.dart';
 

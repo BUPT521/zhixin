@@ -3,8 +3,8 @@ import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
-import 'package:zhixin/ui/copy.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

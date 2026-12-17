@@ -5,8 +5,8 @@ import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/ui/discussion_source.dart';
-import 'package:zhixin/ui/home_shell.dart';
+import 'package:zhixin/ui/features/discussion_source.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
 
 import 'workspace_support.dart';
 

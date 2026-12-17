@@ -9,7 +9,7 @@ import 'data/cloud/device_preferences_store.dart' show defaultServerBaseUrl;
 import 'domain/models/server_models.dart' show ServerProblem;
 import 'data/diagnostics/crash_log.dart';
 import 'platform/app_info.dart';
-import 'ui/zhixin_header.dart' show PageWidth;
+import 'ui/design/zhixin_header.dart' show PageWidth;
 
 /// 启动装配失败时的页面：说明本机数据没有改动，并给出重试、发送诊断反馈与
 /// 复制诊断信息三个入口。

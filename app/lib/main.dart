@@ -25,10 +25,10 @@ import 'platform/prompt_assets.dart';
 import 'platform/secure_secret_store.dart';
 import 'platform/theme_preference_store.dart';
 import 'platform/zvec_license.dart';
-import 'ui/interface_warmup.dart';
-import 'ui/theme.dart';
-import 'ui/theme_preference_controller.dart';
-import 'ui/zhixin_glass.dart';
+import 'ui/design/interface_warmup.dart';
+import 'ui/design/theme.dart';
+import 'ui/design/theme_preference_controller.dart';
+import 'ui/design/zhixin_glass.dart';
 
 /// 压住第一帧的上限：超过这个时间就露出加载页，不让用户停在一张不会动的
 /// 启动图上等下去。

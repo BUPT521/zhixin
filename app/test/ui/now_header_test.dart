@@ -1,17 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/ui/companion_badge.dart';
-import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/dot_paper_background.dart';
-import 'package:zhixin/ui/now_page.dart';
-import 'package:zhixin/ui/now_widgets.dart';
-import 'package:zhixin/ui/records_search_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_glass.dart';
+import 'package:zhixin/ui/design/companion_badge.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/design/dot_paper_background.dart';
+import 'package:zhixin/ui/features/now_page.dart';
+import 'package:zhixin/ui/features/now_widgets.dart';
+import 'package:zhixin/ui/features/records_search_page.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

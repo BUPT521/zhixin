@@ -1,9 +1,9 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/goal_dialog.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/features/goal_dialog.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 /// 新建学习目标：名称是必填字段，校验问题写在字段旁，保存按钮保持可点；
 /// 截止日期用统一的日期字段，没选时显示占位。

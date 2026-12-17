@@ -6,8 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_header.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 
 /// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色底是微灰画布、
 /// 深色底是纯黑，底色与表面不带色相，默认主题色是蓝色。

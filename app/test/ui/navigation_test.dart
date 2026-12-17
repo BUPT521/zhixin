@@ -10,8 +10,9 @@ import 'package:path/path.dart' as p;
 /// 拼装。
 void main() {
   final ui = Directory('lib/ui').absolute;
-  final pages = _pageFiles(ui);
-  final navigation = p.join(ui.path, 'navigation.dart');
+  final features = Directory(p.join(ui.path, 'features')).absolute;
+  final pages = _pageFiles(features);
+  final navigation = p.join(features.path, 'navigation.dart');
   final pagePaths = {for (final page in pages) page.path};
 
   test('页面互相之间只 import navigation.dart', () {
@@ -19,7 +20,7 @@ void main() {
     for (final page in pages) {
       final name = p.basename(page.path);
       final allowed = name == 'home_shell.dart'
-          ? {navigation, ..._tabPages(ui)}
+          ? {navigation, ..._tabPages(features)}
           : {navigation};
       for (final import in _localImports(page)) {
         if (!pagePaths.contains(import)) continue;
@@ -34,8 +35,7 @@ void main() {
   });
 
   test('推入页面的路由只在 navigation.dart 里构造', () {
-    for (final file in ui.listSync().whereType<File>()) {
-      if (!file.path.endsWith('.dart')) continue;
+    for (final file in _dartFiles(ui)) {
       if (p.equals(file.path, navigation)) continue;
       expect(
         file.readAsStringSync().contains('MaterialPageRoute'),
@@ -47,7 +47,7 @@ void main() {
 
   test('除底栏页外，每个页面都有导航入口', () {
     final source = File(navigation).readAsStringSync();
-    final tabs = _tabPages(ui);
+    final tabs = _tabPages(features);
     for (final page in pages) {
       if (_rootPages.contains(p.basename(page.path))) continue;
       if (tabs.contains(page.path)) continue;
@@ -79,6 +79,12 @@ List<File> _pageFiles(Directory ui) => ui
           file.path.endsWith('_page.dart') ||
           _rootPages.contains(p.basename(file.path)),
     )
+    .toList(growable: false);
+
+List<File> _dartFiles(Directory dir) => dir
+    .listSync(recursive: true)
+    .whereType<File>()
+    .where((file) => file.path.endsWith('.dart'))
     .toList(growable: false);
 
 /// 底栏四栏的页面：由 [HomeShell] 常驻拼装，不走推入入口。

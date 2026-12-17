@@ -12,7 +12,7 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/result.dart';
-import 'package:zhixin/ui/discussion_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
 
 import '../support/app_settle.dart';
 import '../support/ui_harness.dart';

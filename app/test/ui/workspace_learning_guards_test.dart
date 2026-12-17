@@ -8,7 +8,7 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
-import 'package:zhixin/ui/learning_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
 

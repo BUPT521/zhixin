@@ -5,7 +5,7 @@ import 'package:zhixin/application/feedback_service.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/platform/app_info.dart';
-import 'package:zhixin/ui/feedback_page.dart';
+import 'package:zhixin/ui/features/feedback_page.dart';
 
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';

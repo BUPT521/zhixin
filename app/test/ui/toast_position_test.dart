@@ -6,10 +6,10 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/ui/question_crop_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/zhixin_toast.dart';
+import 'package:zhixin/ui/features/question_crop_page.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_toast.dart';
 
 /// 短提示的位置与停留时间：Forui 默认把触屏设备的提示放在顶部、统一停 5 秒，
 /// 应用改成落在下方，并随底栏、输入胶囊或软键盘自动调整避让高度。

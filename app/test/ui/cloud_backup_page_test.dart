@@ -10,10 +10,10 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/ui/cloud_backup_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
-import 'package:zhixin/ui/zhixin_icon_button.dart';
+import 'package:zhixin/ui/features/cloud_backup_page.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
 import '../support/app_settle.dart';
 import '../support/fake_server.dart';

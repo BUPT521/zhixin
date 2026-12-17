@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/zhixin_glass.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
 
 /// 切面着色器：加载、绘制与逐像素结果。
 ///

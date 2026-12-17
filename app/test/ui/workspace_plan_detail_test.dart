@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/plan_page.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/features/plan_page.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import 'workspace_support.dart';
 

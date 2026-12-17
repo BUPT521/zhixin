@@ -2,9 +2,9 @@ import 'package:flutter/rendering.dart' show RenderBackdropFilter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
-import 'package:zhixin/ui/zhixin_glass.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
 
 /// 对话框的遮罩与卡片底面：遮罩整屏模糊，卡片不再自己补一层模糊。
 ///

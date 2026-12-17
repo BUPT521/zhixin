@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 void main() {
   testWidgets('整页等待的圈按 36 显示，颜色取主色', (tester) async {

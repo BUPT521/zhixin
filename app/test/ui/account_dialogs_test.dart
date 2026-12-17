@@ -2,9 +2,9 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/account_dialogs.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/features/account_dialogs.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 /// 删除账号前的重新认证：对话框要求输入当前密码，取消返回空值，密码留空时
 /// 留在对话框里提示而不是直接提交；删除之前读过积分余额时提示余额无法使用。

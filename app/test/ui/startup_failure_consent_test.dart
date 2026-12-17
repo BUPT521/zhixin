@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/startup_failure_page.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 Widget _host({required bool networkAllowed}) => MaterialApp(
   theme: zhixinTheme,

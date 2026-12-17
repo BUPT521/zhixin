@@ -7,18 +7,18 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/platform/share_intake_channel.dart';
-import 'package:zhixin/ui/capture_entry.dart' show CapturePhotoStrip;
-import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/home_shell.dart';
-import 'package:zhixin/ui/materials_page.dart';
-import 'package:zhixin/ui/now_page.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/features/capture_entry.dart' show CapturePhotoStrip;
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
+import 'package:zhixin/ui/features/now_page.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/app_settle.dart';
 import '../support/docx_fixture.dart';
@@ -450,7 +450,7 @@ void main() {
     );
   });
 
-  testWidgets('重复投递与插件停用期间拖拽均不重复导入', (tester) async {
+  testWidgets('重复投递与再次拖拽均不重复导入', (tester) async {
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));
 

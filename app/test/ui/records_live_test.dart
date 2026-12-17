@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/copy.dart';
-import 'package:zhixin/ui/zhixin_header.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 
 import '../support/restore_helpers.dart';
 import '../support/app_settle.dart';

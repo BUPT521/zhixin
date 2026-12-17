@@ -8,8 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/vector/embedding_config_store.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
-import 'package:zhixin/ui/embedding_settings_page.dart';
-import 'package:zhixin/ui/zhixin_switch.dart';
+import 'package:zhixin/ui/features/embedding_settings_page.dart';
+import 'package:zhixin/ui/design/zhixin_switch.dart';
 
 import '../support/fake_server.dart';
 import '../support/ui_harness.dart';

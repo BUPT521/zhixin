@@ -8,11 +8,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/platform/app_info.dart';
-import 'package:zhixin/ui/developer_page.dart';
-import 'package:zhixin/ui/model_api_keys_page.dart';
-import 'package:zhixin/ui/settings_page.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
-import 'package:zhixin/ui/zhixin_select.dart';
+import 'package:zhixin/ui/features/developer_page.dart';
+import 'package:zhixin/ui/features/model_api_keys_page.dart';
+import 'package:zhixin/ui/features/settings_page.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/design/zhixin_select.dart';
 
 import '../support/fake_server.dart';
 import 'workspace_support.dart';

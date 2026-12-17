@@ -8,11 +8,11 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/platform/app_paths.dart';
-import 'package:zhixin/ui/home_shell.dart';
-import 'package:zhixin/ui/navigation.dart';
-import 'package:zhixin/ui/settings_page.dart';
-import 'package:zhixin/ui/space_switch_guard.dart';
-import 'package:zhixin/ui/zhixin_dialog.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/navigation.dart';
+import 'package:zhixin/ui/features/settings_page.dart';
+import 'package:zhixin/ui/shared/space_switch_guard.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/app_scope_teardown.dart';
 import '../support/fake_server.dart';

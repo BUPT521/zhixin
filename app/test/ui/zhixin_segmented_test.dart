@@ -3,10 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/zhixin_glass.dart';
-import 'package:zhixin/ui/zhixin_segmented.dart';
-import 'package:zhixin/ui/zhixin_select.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
+import 'package:zhixin/ui/design/zhixin_segmented.dart';
+import 'package:zhixin/ui/design/zhixin_select.dart';
 
 /// 这一项当前画到的放大倍数。
 double _scaleOf(WidgetTester tester, Finder finder) => tester

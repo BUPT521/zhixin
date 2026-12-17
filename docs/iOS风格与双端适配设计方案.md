@@ -10,11 +10,11 @@
 
 | 编号 | 阶段 | 条目 | 状态 | 对应落点 |
 |---|---|---|---|---|
-| D1-1 | 第一批 | 统一触觉反馈语言 `ZhixinHaptics` | 已做（iOS 警示震动待 D3-1 改接通知反馈） | `app/lib/ui/haptics.dart` 及高频交互点 |
-| D1-2 | 第一批 | 弹簧物理动效工具（高阻尼微润曲线） | 已做 | `app/lib/ui/motion.dart`、`zhixin_segmented.dart` |
-| D1-3 | 第一批 | iOS 风格半透明毛玻璃底栏与手势分流 | 待修 | `app/lib/ui/home_shell.dart`、`app/lib/ui/motion.dart`（缺 iOS 系统“降低透明度”原生通道读取） |
-| D1-4 | 第一批 | iOS 风格毛玻璃卡片 Sheet 与精致拖拽条 | 待修 | `app/lib/ui/zhixin_sheet.dart`、`app/lib/ui/motion.dart`（缺 iOS 系统“降低透明度”原生通道读取） |
-| D1-5 | 第一批 | iOS 破坏性确认底部 Action Sheet 分流 | 已做 | `app/lib/ui/zhixin_dialog.dart` |
+| D1-1 | 第一批 | 统一触觉反馈语言 `ZhixinHaptics` | 已做（iOS 警示震动待 D3-1 改接通知反馈） | `app/lib/ui/design/haptics.dart` 及高频交互点 |
+| D1-2 | 第一批 | 弹簧物理动效工具（高阻尼微润曲线） | 已做 | `app/lib/ui/design/motion.dart`、`zhixin_segmented.dart` |
+| D1-3 | 第一批 | iOS 风格半透明毛玻璃底栏与手势分流 | 待修 | `app/lib/ui/features/home_shell.dart`、`app/lib/ui/design/motion.dart`（缺 iOS 系统“降低透明度”原生通道读取） |
+| D1-4 | 第一批 | iOS 风格毛玻璃卡片 Sheet 与精致拖拽条 | 待修 | `app/lib/ui/design/zhixin_sheet.dart`、`app/lib/ui/design/motion.dart`（缺 iOS 系统“降低透明度”原生通道读取） |
+| D1-5 | 第一批 | iOS 破坏性确认底部 Action Sheet 分流 | 已做 | `app/lib/ui/design/zhixin_dialog.dart` |
 | D1-6 | 第一批 | 讨论/学习列表交互式收起键盘与双端滚动物理 | 已做（待 iOS 真机实测状态栏回顶） | `buddy_timeline.dart`、`learning_page.dart`、`app.dart`、`motion.dart`、`workspace_widgets.dart`、`materials_page.dart`、`memory_search_page.dart`、`plan_search_page.dart`、`records_search_page.dart` |
 | D2-1 | 第二批 | 顶部导航栏滚动毛玻璃 + 四栏标题折叠 | 待修 | `zhixin_header.dart`、`workspace_widgets.dart`、`records_page.dart`、`plan_page.dart`（视觉与折叠已做，顶栏毛玻璃同样缺 iOS 系统“降低透明度”原生通道读取） |
 | D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 待修 | `zhixin_list_actions.dart`、`records_page.dart`、`materials_list.dart`、`plan_items_tab.dart`、`plan_goals_tab.dart`、`memory_page.dart`（菜单与滑动已做，预览背景模糊同样缺 iOS 系统“降低透明度”原生通道读取） |
@@ -36,7 +36,7 @@
 知新现有视觉体系已经与 iOS HIG 高度契合：
 - 中性灰阶底色（浅色 `#F0F1F2` / 纯白卡片 `#FFFFFF`；深色纯黑 `#000000` / 抬升灰阶 `#1A1A1A`、`#1E1E20`、`#2F2F2F`）；
 - `44×44pt` 最小触控热区、二级页标题居中；
-- `pageTransitionsTheme` 已按平台区分 Android 预测性返回与 iOS `CupertinoPageTransitionsBuilder`，`app/lib/ui/zhixin_switch.dart` 也按平台在 iOS 端分流使用 `CupertinoSwitch` 并在其余端保留 Material 3 `Switch`。
+- `pageTransitionsTheme` 已按平台区分 Android 预测性返回与 iOS `CupertinoPageTransitionsBuilder`，`app/lib/ui/design/zhixin_switch.dart` 也按平台在 iOS 端分流使用 `CupertinoSwitch` 并在其余端保留 Material 3 `Switch`。
 
 本次升级在保留全部既有性能与测试契约的前提下，分三批补齐 iOS 级体验、双端原生适配与 iOS 上架合规：
 
@@ -45,39 +45,39 @@
 ## 2. 第一批：高性价比核心质感与双端基础（立即实施）
 
 ### 2.1 统一触觉反馈语言（`ZhixinHaptics`）
-新增 `app/lib/ui/haptics.dart`，将全应用触觉反馈收口为语义化方法，只在触屏移动平台（iOS / Android）生效，避免桌面/测试环境报错：
+新增 `app/lib/ui/design/haptics.dart`，将全应用触觉反馈收口为语义化方法，只在触屏移动平台（iOS / Android）生效，避免桌面/测试环境报错：
 - `selection()`：轻微“咔哒”感（`HapticFeedback.selectionClick`），用于底栏切栏、分段控件切换（`ZhixinSegmented`）、开关切换（`ZhixinSwitch`）。
 - `light()`：轻碰撞（`HapticFeedback.lightImpact`），用于 Sheet 弹出、撤销回执成功、拍题/框选确认。
 - `medium()`：中等碰撞（`HapticFeedback.mediumImpact`），用于完成打卡、提交作答、云同步完成。
 - `warning()`：当前暂用 `HapticFeedback.heavyImpact`（重击震动），用于危险/破坏性确认操作（清空记录、删除记忆）；因为 iOS 原生的警示反馈属于 `UINotificationFeedbackGenerator(.warning)` 通知类震动且触感不同，所以需在 D3-1 接入 `app/ios/` 工程时一并改为平台通道实现。
 
 ### 2.2 轻量弹簧物理动效（`ZhixinMotion` 扩展）
-在不破坏 `motion_test` 既有约束（克制、不花哨、减少动态效果直达终态）的前提下，在 `app/lib/ui/motion.dart` 中引入基于 `SpringSimulation` 的物理曲线 `ZhixinSpringCurve`：
+在不破坏 `motion_test` 既有约束（克制、不花哨、减少动态效果直达终态）的前提下，在 `app/lib/ui/design/motion.dart` 中引入基于 `SpringSimulation` 的物理曲线 `ZhixinSpringCurve`：
 - 提供三档克制的高阻尼弹簧：`flex`（阻尼比约 0.78，用于按下、底栏与分段选中的回弹，末尾过冲约 2%）、`springSnappy`（零过冲，用于菜单与弹层落位）与 `springGentle`（临界阻尼，用于面板与展开过渡，停下不过冲但速度衰减比贝塞尔更自然）。
 - 仅用于绘制/平移类轻量控件，保持 `RepaintBoundary` 隔离，不引发整页重绘。
 
 ### 2.3 iOS 风格半透明毛玻璃底栏与手势分流
-改造 `app/lib/ui/home_shell.dart` 的 `_BottomBar`：
-- **视觉材质**：采用 iOS 经典半透明毛玻璃（`ClipRect` + `BackdropFilter(sigmaX: 20, sigmaY: 20)` + 高透底色：浅色约 `0.82` 不透明度，深色约 `0.78` 不透明度），顶部配 `0.5pt` 发丝分隔线。当 `context.reduceTransparency` 为真时自动退回实色，兼顾性能与可读性；不过 Flutter 未暴露 iOS 系统的“降低透明度”开关，所以 `app/lib/ui/motion.dart` 当前仅以“减少动态效果或高对比度（`MediaQuery.highContrastOf`）”作为兜底判断，真实读取 `UIAccessibility.isReduceTransparencyEnabled` 标记为待修，留待 D3-1 补齐 iOS 平台通道。
+改造 `app/lib/ui/features/home_shell.dart` 的 `_BottomBar`：
+- **视觉材质**：采用 iOS 经典半透明毛玻璃（`ClipRect` + `BackdropFilter(sigmaX: 20, sigmaY: 20)` + 高透底色：浅色约 `0.82` 不透明度，深色约 `0.78` 不透明度），顶部配 `0.5pt` 发丝分隔线。当 `context.reduceTransparency` 为真时自动退回实色，兼顾性能与可读性；不过 Flutter 未暴露 iOS 系统的“降低透明度”开关，所以 `app/lib/ui/design/motion.dart` 当前仅以“减少动态效果或高对比度（`MediaQuery.highContrastOf`）”作为兜底判断，真实读取 `UIAccessibility.isReduceTransparencyEnabled` 标记为待修，留待 D3-1 补齐 iOS 平台通道。
 - **底部安全区**：正确吃进 `MediaQuery.paddingOf(context).bottom`，贴合 iPhone Home Indicator 与 Android 手势导航条。
 - **选中动效与触觉**：图标切换带轻微弹簧微弹（`0.92 → 1.0`）与色彩平滑过渡，切换触发 `ZhixinHaptics.selection()`。
 - **双端手势分流**：底栏四栏按底栏的点按与拖动切换，主页面的 `TabSlideStack` 不传 `onSwipe`，页面区域的横拖留给内容与列表行自己的左右滑快捷动作；iOS 左边缘右滑返回照旧，两端口径一致。整个应用里仍接这一层横滑的只有首次启动引导的两步。
 
 ### 2.4 iOS 风格毛玻璃卡片 Sheet
-升级 `app/lib/ui/zhixin_sheet.dart`：
+升级 `app/lib/ui/design/zhixin_sheet.dart`：
 - 顶部 `20pt` 大圆角 + 毛玻璃半透明容器 + `0.5pt` 顶部高光描边，并在 `context.reduceTransparency` 为真时退回实色（同样依赖 D3-1 补齐 iOS“降低透明度”原生读取，当前状态记为待修）；
 - 顶部居中的 iOS 风格精致拖拽条（`36×4.5pt` 圆角胶囊）；
 - 弹出时触发 `ZhixinHaptics.light()`，统一安全区与边距规范。
 
 ### 2.5 危险操作确认的双端分流
-升级 `app/lib/ui/zhixin_dialog.dart` 的 `confirmZhixin`：
+升级 `app/lib/ui/design/zhixin_dialog.dart` 的 `confirmZhixin`：
 - 当 `destructive == true` 且运行在 iOS 平台时，自动呈现 iOS 原生风格的底部 **Action Sheet**（`CupertinoActionSheet`：标题、说明正文、红色破坏性确认项 + 底部独立“取消”块），同时触发 `ZhixinHaptics.warning()`；
 - Android 与桌面端继续使用现有的 `FDialog` 居中确认框；普通非破坏性确认两端保持一致。
 
 ### 2.6 滚动物理与交互式收起键盘
-- 在 `app/lib/ui/buddy_timeline.dart` 和 `app/lib/ui/learning_page.dart` 的消息/学习列表开启 `keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag`，手指轻滑聊天区即可跟手收起键盘；同时 `app/lib/ui/learning_page.dart` 仅在存在未保存输入草稿时通过 `PopScope` 拦截退出，草稿干净时保留 iOS 左边缘右滑返回手势。
+- 在 `app/lib/ui/features/buddy_timeline.dart` 和 `app/lib/ui/features/learning_page.dart` 的消息/学习列表开启 `keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag`，手指轻滑聊天区即可跟手收起键盘；同时 `app/lib/ui/features/learning_page.dart` 仅在存在未保存输入草稿时通过 `PopScope` 拦截退出，草稿干净时保留 iOS 左边缘右滑返回手势。
 - 在 `app/lib/app.dart` 显式配置 `_ZhixinScrollBehavior`，确保 iOS / macOS 端保留橡皮筋弹性回弹（`BouncingScrollPhysics`），Android 端保留 Material 3 拉伸越界效果。
-- 点击状态栏一键回顶由 `app/lib/ui/motion.dart` 中的 `PrimaryScrollScope` 与 `app/lib/ui/workspace_widgets.dart` 中的 `_ScrollTrackedScaffold` 共同承担。因为页面骨架使用 `forui.FScaffold` 而非自带状态栏回顶的 Material `Scaffold`，且 `TabSlideStack` 会让多个主栏与二级页签同时驻留在树上，所以由 `PrimaryScrollScope` 为每个页签隔离独立的 `PrimaryScrollController` 并监听 `WidgetsBindingObserver.handleStatusBarTap()`，仅当页签处于当前激活态、所属路由处于栈顶且仅绑定单一垂直滚动视图时才执行平滑回顶；自建列表滚动控制器的详情页（`materials_page.dart`、`memory_search_page.dart`、`plan_search_page.dart`、`records_search_page.dart`）则通过 `DetailScaffold.primaryScrollController` 接入（`discussion_chat.dart` 为倒序消息流，不按顶部回顶处理）。该逻辑已补齐自动化测试，待 `app/ios/` 就位后在 iOS 真机上实测确认。
+- 点击状态栏一键回顶由 `app/lib/ui/design/motion.dart` 中的 `PrimaryScrollScope` 与 `app/lib/ui/shared/workspace_widgets.dart` 中的 `_ScrollTrackedScaffold` 共同承担。因为页面骨架使用 `forui.FScaffold` 而非自带状态栏回顶的 Material `Scaffold`，且 `TabSlideStack` 会让多个主栏与二级页签同时驻留在树上，所以由 `PrimaryScrollScope` 为每个页签隔离独立的 `PrimaryScrollController` 并监听 `WidgetsBindingObserver.handleStatusBarTap()`，仅当页签处于当前激活态、所属路由处于栈顶且仅绑定单一垂直滚动视图时才执行平滑回顶；自建列表滚动控制器的详情页（`materials_page.dart`、`memory_search_page.dart`、`plan_search_page.dart`、`records_search_page.dart`）则通过 `DetailScaffold.primaryScrollController` 接入（`discussion_chat.dart` 为倒序消息流，不按顶部回顶处理）。该逻辑已补齐自动化测试，待 `app/ios/` 就位后在 iOS 真机上实测确认。
 
 ---
 
@@ -96,7 +96,7 @@
 ### 4.0 上架合规（D3-0）
 1. **积分购买改为 Apple 应用内购买（IAP）**：`app/lib/application/quota_purchase_controller.dart` 当前通过拉起支付宝完成付款，而模型积分属于应用内消费的数字内容，依据 App Store 审核指南 3.1.1 在 iOS 端必须走 Apple 应用内购买（IAP），且中国区无法取得外部支付链接豁免。因为该项牵连客户端购买流程、服务端收据核验与退款通知处理、积分商品价格对齐 Apple 价格档位，以及 30% / 15% 平台分成对[积分规则](积分规则.md)与[计量与计费审查](计量与计费审查.md)口径的影响，所以必须独立成项并优先排期。
 2. **中国区上架合规材料**：中国区 App Store 要求在提审前填写应用 ICP 备案号，并为带生成式 AI 功能的应用提供大模型备案或登记证明；两项材料审批周期较长，需在发版排期前尽早启动办理。
-3. **应用内更新提示改造**：`app/lib/ui/update_notice.dart` 当前主按钮为“打开下载地址”，点击后会把外部安装包链接交给系统浏览器；在 iOS 上架包中必须改为跳转 App Store 应用页面，或者在 iOS 端直接不显示该弹窗。
+3. **应用内更新提示改造**：`app/lib/ui/features/update_notice.dart` 当前主按钮为“打开下载地址”，点击后会把外部安装包链接交给系统浏览器；在 iOS 上架包中必须改为跳转 App Store 应用页面，或者在 iOS 端直接不显示该弹窗。
 4. **加密出口合规**：应用引入 `cryptography` 且全站使用 HTTPS，提审时需要在 `Info.plist` 中声明 `ITSAppUsesNonExemptEncryption` 并按实际加密算法用途完成出口合规申报。
 5. **隐私清单与隐私标签**：在 iOS 工程中补齐 `PrivacyInfo.xcprivacy`，按 Apple 规范声明 `sentry_flutter`、文件时间戳、UserDefaults 等必需原因 API（Required Reason API）的用途理由，并在 App Store Connect 如实填写隐私标签。
 6. **登录方式与账号注销核对（当前合规）**：应用当前仅提供邮箱登录，因此暂不强制提供“通过 Apple 登录”，但后续一旦新增微信等第三方登录方式，就必须同步提供“通过 Apple 登录”；应用内已经实现账号注销功能，符合 App Store 审核要求。

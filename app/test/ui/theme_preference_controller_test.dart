@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
-import 'package:zhixin/ui/theme.dart';
-import 'package:zhixin/ui/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/theme_preference_controller.dart';
 
 void main() {
   late Directory directory;

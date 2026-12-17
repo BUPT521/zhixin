@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/quota_text.dart';
+import 'package:zhixin/ui/shared/quota_text.dart';
 
 void main() {
   test('分开显示聊天、嵌入与 PDF 解析的已结算积分', () {

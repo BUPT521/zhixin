@@ -4,7 +4,7 @@ import 'package:zhixin/application/continue_service.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/now_greeting.dart';
+import 'package:zhixin/ui/features/now_greeting.dart';
 
 /// 首页问候的纯函数：时段边界与六种第二句各一条，不起 widget 测试。
 void main() {

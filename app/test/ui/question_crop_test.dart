@@ -7,8 +7,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/ui/question_crop_page.dart';
-import 'package:zhixin/ui/theme.dart';
+import 'package:zhixin/ui/features/question_crop_page.dart';
+import 'package:zhixin/ui/design/theme.dart';
 
 void main() {
   test('相机原图压到取图上限，没超过时保持原尺寸', () async {
