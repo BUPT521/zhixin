@@ -38,8 +38,9 @@ func HashPassword(password string) (string, error) {
 
 var errBadHash = errors.New("auth: malformed password hash")
 
-// 仅接受项目实际写入的两套参数，校验占用不得超过预算中的单次上限。
-const legacyParams = "m=19456,t=2,p=1"
+// LegacyPasswordParams 是旧密码摘要使用的 Argon2id 参数串。项目只接受新参数与
+// 这一套旧参数，校验占用不得超过预算中的单次上限。
+const LegacyPasswordParams = "m=19456,t=2,p=1"
 
 // hashParams 是从 PHC 字符串解析并校验过的参数。
 type hashParams struct {
@@ -62,7 +63,7 @@ func parsePasswordHash(encoded string) (hashParams, error) {
 	}
 	mem, iter, threads := uint32(argonMemoryKiB), uint32(argonTime), uint8(argonThreads)
 	switch parts[3] {
-	case legacyParams:
+	case LegacyPasswordParams:
 		mem, iter, threads = 19456, 2, 1
 	case fmt.Sprintf("m=%d,t=%d,p=%d", mem, iter, threads):
 	default:
@@ -77,6 +78,16 @@ func parsePasswordHash(encoded string) (hashParams, error) {
 		return hashParams{}, errBadHash
 	}
 	return hashParams{memory: mem, time: iter, threads: threads, salt: salt, key: key}, nil
+}
+
+// IsLegacyPasswordHash 报告摘要是否按旧的 Argon2id 参数（m=19456,t=2,p=1）计算。
+// 格式不合法的摘要不算旧摘要：登录校验会把它当作凭据错误，不会进入升级流程。
+func IsLegacyPasswordHash(encoded string) bool {
+	p, err := parsePasswordHash(encoded)
+	if err != nil {
+		return false
+	}
+	return p.memory == 19456 && p.time == 2 && p.threads == 1
 }
 
 // VerifyPassword reports whether password matches the encoded hash.

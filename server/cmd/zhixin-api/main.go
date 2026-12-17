@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,25 +27,58 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// legacy-report 与 reencrypt-provider-keys 把 JSON 统计写到标准输出，日志改
+	// 写标准错误，脚本读到的结果里不会混进日志行。
+	logOut := io.Writer(os.Stdout)
+	if len(os.Args) > 1 && isMigrationCommand(os.Args[1]) {
+		logOut = os.Stderr
+	}
+	log := slog.New(slog.NewJSONHandler(logOut, nil))
 	if err := run(log, os.Args[1:]); err != nil {
 		log.Error("exit", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 }
 
+// isMigrationCommand 报告子命令是否是输出 JSON 统计的存量统计命令。
+func isMigrationCommand(name string) bool {
+	return name == "legacy-report"
+}
+
 func run(log *slog.Logger, args []string) error {
-	setup := len(args) == 1 && args[0] == "configure-models"
-	migrateOnly := len(args) == 1 && args[0] == "migrate"
-	if len(args) != 0 && !setup && !migrateOnly {
-		return errors.New("usage: zhixin-api [configure-models|migrate]")
+	const usage = "usage: zhixin-api [configure-models|migrate|legacy-report]"
+	var command string
+	if len(args) == 1 {
+		switch args[0] {
+		case "configure-models", "migrate", "legacy-report":
+			command = args[0]
+		default:
+			return errors.New(usage)
+		}
+	} else if len(args) != 0 {
+		return errors.New(usage)
 	}
+	setup := command == "configure-models"
+	migrateOnly := command == "migrate"
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
 	}
 	if cfg.DatabaseURL == "" {
 		return errors.New("ZHIXIN_DATABASE_URL is required")
+	}
+	// 存量统计命令只读库，不跑迁移核对，也不启动服务。
+	if isMigrationCommand(command) {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
+			Objects: objectstore.NewMemory(), Log: log,
+		})
+		if err != nil {
+			return err
+		}
+		defer pgStore.Close()
+		return reportLegacy(ctx, pgStore, cfg, os.Stdout)
 	}
 	if migrateOnly {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -223,6 +258,62 @@ func run(log *slog.Logger, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// legacyReport 是 legacy-report 输出的 JSON 统计。密码摘要按旧参数与当前参数
+// 分开计数，来源密钥按密文版本分开计数；deadline 为空表示没有配置升级截止。
+type legacyReport struct {
+	PasswordHashes         passwordHashReport `json:"password_hashes"`
+	ProviderKeys           providerKeyReport  `json:"provider_keys"`
+	LegacyPasswordDeadline *string            `json:"legacy_password_deadline"`
+}
+
+type passwordHashReport struct {
+	Legacy  int64 `json:"legacy"`
+	Current int64 `json:"current"`
+	Total   int64 `json:"total"`
+}
+
+type providerKeyReport struct {
+	V1    int64 `json:"v1"`
+	V2    int64 `json:"v2"`
+	Other int64 `json:"other"`
+	Empty int64 `json:"empty"`
+	Total int64 `json:"total"`
+}
+
+// reportLegacy 统计存量密码摘要与来源密钥版本，结果以一行 JSON 写到标准输出。
+// 它不要求配置 ZHIXIN_SECRET_KEY，也不解密任何密文。
+func reportLegacy(ctx context.Context, store *pg.Store, cfg config.Config, out io.Writer) error {
+	hashes, err := store.CountPasswordHashes(ctx)
+	if err != nil {
+		return fmt.Errorf("count password hashes: %w", err)
+	}
+	keys, err := store.CountProviderKeyVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("count provider keys: %w", err)
+	}
+	report := legacyReport{
+		PasswordHashes: passwordHashReport{
+			Legacy: hashes.Legacy, Current: hashes.Current, Total: hashes.Legacy + hashes.Current,
+		},
+		ProviderKeys: providerKeyReport{
+			V1: keys.V1, V2: keys.V2, Other: keys.Other, Empty: keys.Empty,
+			Total: keys.V1 + keys.V2 + keys.Other + keys.Empty,
+		},
+	}
+	if !cfg.LegacyPasswordDeadline.IsZero() {
+		deadline := cfg.LegacyPasswordDeadline.UTC().Format(time.RFC3339)
+		report.LegacyPasswordDeadline = &deadline
+	}
+	return writeReport(out, report)
+}
+
+// writeReport 把统计写成一行 JSON，供脚本或人工核对。
+func writeReport(out io.Writer, v any) error {
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }
 
 // openObjects 选择字节的存放位置：配置了 S3 兼容存储就用它，否则用

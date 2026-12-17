@@ -195,6 +195,9 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	// 与 request_id，不含令牌。
 	authSvc.SetPasswordBudget(cfg.Argon2MemoryBudgetMiB)
 	authSvc.SetMaxSessions(cfg.MaxSessionsPerUser)
+	// 旧 Argon2id 摘要过了配置的升级截止时间之后不再发放密码登录会话，装配处把
+	// 配置里的截止时间注入服务层；零值表示不设截止。
+	authSvc.SetLegacyPasswordDeadline(cfg.LegacyPasswordDeadline)
 	// 没有任何一种已验证登录方式的账号按保留期删除，由 PruneLoop 的每日清理执行
 	// （ADR-0037）；必须在 PruneLoop 之前设置，因为它在启动时就会先清一次。
 	authSvc.SetUnverifiedKeep(cfg.UnverifiedKeepDays)

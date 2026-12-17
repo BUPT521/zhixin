@@ -490,6 +490,31 @@ func TestLoadAdminAndSecretKey(t *testing.T) {
 	}
 }
 
+// 旧密码摘要的升级截止时间来自环境变量，只接受 RFC3339；空值表示不设截止，
+// 写错时拒绝启动。
+func TestLoadLegacyPasswordDeadline(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ZHIXIN_LEGACY_PASSWORD_DEADLINE": "2027-01-01T00:00:00Z"}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC); !cfg.LegacyPasswordDeadline.Equal(want) {
+		t.Fatalf("截止时间应为 %v，得到 %v", want, cfg.LegacyPasswordDeadline)
+	}
+	cfg, err = Load(env(nil))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.LegacyPasswordDeadline.IsZero() {
+		t.Fatalf("未配置时不应设截止：%v", cfg.LegacyPasswordDeadline)
+	}
+	for _, raw := range []string{"2027-01-01", "2027-13-01T00:00:00Z", "tomorrow"} {
+		if _, err := Load(env(map[string]string{"ZHIXIN_LEGACY_PASSWORD_DEADLINE": raw})); err == nil ||
+			!strings.Contains(err.Error(), "ZHIXIN_LEGACY_PASSWORD_DEADLINE") {
+			t.Fatalf("%q: want ZHIXIN_LEGACY_PASSWORD_DEADLINE error, got %v", raw, err)
+		}
+	}
+}
+
 // 即刻收的商品 ID 从「即刻收」小程序复制，形态固定；回调地址写错时启动就该拒绝，
 // 而不是等到第一次购买才报错。
 func TestParseNowPay(t *testing.T) {

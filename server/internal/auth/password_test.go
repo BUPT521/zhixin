@@ -138,3 +138,30 @@ func TestLoginUpgradesLegacyPassword(t *testing.T) {
 		}
 	}
 }
+
+// TestIsLegacyPasswordHash 核对旧参数判断：只认 m=19456,t=2,p=1 的合法摘要，
+// 现行参数、改过参数的摘要与格式不合法的字符串都不算旧摘要。
+func TestIsLegacyPasswordHash(t *testing.T) {
+	salt := make([]byte, 16)
+	legacy := "$argon2id$v=19$m=19456,t=2,p=1$" + b64.EncodeToString(salt) + "$" + b64.EncodeToString(make([]byte, 32))
+	current, err := HashPassword("password1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsLegacyPasswordHash(legacy) {
+		t.Fatal("旧参数摘要应被识别")
+	}
+	if IsLegacyPasswordHash(current) {
+		t.Fatal("现行参数摘要不应算旧摘要")
+	}
+	for _, bad := range []string{
+		"",
+		"plain",
+		"$argon2id$v=19$m=19456,t=2,p=1$" + b64.EncodeToString(salt) + "$short",
+		"$argon2id$v=19$m=19457,t=2,p=1$" + b64.EncodeToString(salt) + "$" + b64.EncodeToString(make([]byte, 32)),
+	} {
+		if IsLegacyPasswordHash(bad) {
+			t.Fatalf("不合法的摘要不应算旧摘要：%q", bad)
+		}
+	}
+}
