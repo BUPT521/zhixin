@@ -4,6 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/app_services.dart';
+import 'package:zhixin/application/material_service.dart';
+import 'package:zhixin/application/paged_result.dart';
+import 'package:zhixin/application/search_service.dart';
+import 'package:zhixin/domain/models/material.dart' as domain;
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/material_picker.dart';
 import 'package:zhixin/ui/workspace_widgets.dart';
@@ -183,7 +188,7 @@ void main() {
       matching: find.byType(EditableText),
     );
     // 首查失败：说明上方已经写明原因，结果区不再留一句永远不结束的读取中。
-    scope!.testing.failNextMaterialSearch();
+    _replaceLibrary(search: _FailingSearchService(scope!.library.search));
     await tester.enterText(pickerField, '概率');
     await tester.pump(const Duration(milliseconds: 300));
     await pumpUntil(tester, find.textContaining('查找材料没有完成'));
@@ -223,7 +228,7 @@ void main() {
     expect(find.text('概率论讲义'), findsOneWidget);
 
     // 选好材料之后再读页码：注入一次失败，提示要出现，异常不留给框架。
-    scope!.testing.failNextMaterialPagesRead();
+    _replaceLibrary(material: _FailingMaterialService(scope!.library.material));
     await tester.tap(find.text('概率论讲义'));
     await pumpUntil(tester, find.textContaining('读取这份材料的页码没有完成'));
     await tester.runAsync(
@@ -232,4 +237,55 @@ void main() {
     expect(selection, isNull);
     expect(tester.takeException(), isNull);
   });
+}
+
+/// 只替换页面经 AppScope 取到的材料与查找服务，其余服务保持原样。
+void _replaceLibrary({MaterialService? material, SearchService? search}) {
+  final current = scope!.services;
+  final library = current.library;
+  scope!.testing.replaceServices(
+    AppServices(
+      chat: current.chat,
+      study: current.study,
+      library: LibraryServices(
+        material: material ?? library.material,
+        search: search ?? library.search,
+        searchIndexFactory: library.searchIndexFactory,
+      ),
+      memory: current.memory,
+      settings: current.settings,
+      data: current.data,
+      account: current.account,
+    ),
+  );
+}
+
+/// 材料查找服务替身：查找接口抛出失败，其余访问照常转发。
+class _FailingSearchService extends SearchService {
+  _FailingSearchService(SearchService inner)
+    : super(evidence: inner.evidence, materials: inner.materials);
+
+  @override
+  Future<PagedResult<MaterialMatch>> searchMaterialsPage(
+    String query, {
+    int offset = 0,
+    int pageSize = kSearchPageSize,
+  }) async => throw StateError('测试注入：材料查找失败');
+}
+
+/// 材料服务替身：读取页码抛出失败，其余访问照常转发。
+class _FailingMaterialService extends MaterialService {
+  _FailingMaterialService(MaterialService inner)
+    : super(
+        materials: inner.materials,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+        receipts: inner.receipts,
+        account: inner.account,
+        assets: inner.assets,
+      );
+
+  @override
+  Future<List<domain.MaterialPage>> pages(String materialId) async =>
+      throw StateError('测试注入：材料页码读取失败');
 }

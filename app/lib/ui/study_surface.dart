@@ -30,7 +30,7 @@ class StudySurface {
   static StudySurface? _active;
   static bool get supported => defaultTargetPlatform == TargetPlatform.android;
   bool get _current => context.mounted && identical(this, _active);
-  int get _epoch => scope.study.continueLast.runtime.dataEpoch;
+  int get _epoch => scope.study.continueLast.dataEpoch;
   int _sequence = 0;
   _Tracking? _tracking;
 
@@ -215,7 +215,7 @@ class StudySurface {
         }
         // 先消费匹配的提示，避免查询期间生成结束或记录已删除时留下旧通知。
         finish(target.request);
-        final record = await service.conversations.byId(target.id);
+        final record = await service.conversation(target.id);
         if (!context.mounted || !valid() || record == null) {
           return unavailable(expired);
         }

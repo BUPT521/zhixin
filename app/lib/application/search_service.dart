@@ -45,9 +45,6 @@ class SearchService {
   /// 带索引命中时字面候选的固定窗口；超过这个条数的更早记录不进入本次融合。
   static const int fusionWindow = 2000;
 
-  /// 测试入口注入的一次性材料查找失败：下一次 [searchMaterialsPage] 抛出后复位。
-  Object? nextMaterialSearchFailure;
-
   /// 记录页与全库检索：取去重后的第 [offset] 条学习记录起的一页。
   Future<PagedResult<SearchEntry>> searchPage(
     String query, {
@@ -105,11 +102,6 @@ class SearchService {
     final text = query.trim();
     if (text.isEmpty || pageSize <= 0) {
       return const PagedResult<MaterialMatch>();
-    }
-    final failure = nextMaterialSearchFailure;
-    if (failure != null) {
-      nextMaterialSearchFailure = null;
-      throw failure;
     }
     final rows = await repo.search(text, limit: pageSize + 1, offset: offset);
     final hasMore = rows.length > pageSize;

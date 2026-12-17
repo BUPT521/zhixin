@@ -25,6 +25,7 @@ import '../application/undo_service.dart';
 import '../application/update_check_service.dart';
 import '../data/backup/data_package_service.dart';
 import '../data/repository/action_receipt_repository.dart';
+import '../domain/models/action_receipt.dart';
 import '../domain/models/restore_inspection.dart';
 
 /// 应用根持有的全部服务，按职责精简收口（ADR-0124 决定第 4、5 条）。
@@ -137,6 +138,24 @@ class DataServices {
 
   /// 按路径导出整包：本机保存与云端备份共用，调用方只拿文件，不拿整包字节。
   Future<void> exportPackageTo(String path) => packages.exportPackageTo(path);
+
+  /// 仍然可以撤销、且撤销载荷指向 [table] 中 [rowId] 那一行的回执。
+  ///
+  /// [actionKind] 给出时只返回这一种操作；回执载荷由服务解析核对，界面不再
+  /// 自己匹配原始 JSON。
+  Future<List<ActionReceipt>> activeReceiptsFor({
+    required String table,
+    required String rowId,
+    String? actionKind,
+  }) => receipts.activeForTarget(
+    table: table,
+    rowId: rowId,
+    actionKind: actionKind,
+  );
+
+  /// 恢复整库前的预检：解包、核对版本与结构并列出内容，不改动当前数据。
+  Future<RestoreInspection> inspectRestorePackage(Uint8List bytes) =>
+      packages.inspectPackage(bytes);
 }
 
 /// 账号、云端备份与行级游标同步 v2。

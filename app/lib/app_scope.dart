@@ -124,14 +124,18 @@ class AppScopeState extends State<AppScope> {
   Clock get clock => _composition.clock;
   TimePolicy get timePolicy => _composition.timePolicy;
 
-  AppServices get services => _composition.services;
-  ChatServices get chat => _composition.services.chat;
-  StudyServices get study => _composition.services.study;
-  LibraryServices get library => _composition.services.library;
-  MemoryServices get memory => _composition.services.memory;
-  SettingsServices get settings => _composition.services.settings;
-  DataServices get data => _composition.services.data;
-  AccountServices get accountServices => _composition.services.account;
+  AppServices? _servicesOverride;
+
+  /// 页面经这里取到的服务集合；测试可用 [AppScopeTesting.replaceServices]
+  /// 换成替身，生产运行始终是装配出来的那一份。
+  AppServices get services => _servicesOverride ?? _composition.services;
+  ChatServices get chat => services.chat;
+  StudyServices get study => services.study;
+  LibraryServices get library => services.library;
+  MemoryServices get memory => services.memory;
+  SettingsServices get settings => services.settings;
+  DataServices get data => services.data;
+  AccountServices get accountServices => services.account;
 
   Future<String> serverBaseUrl() async {
     final spaces = widget.spaces;
@@ -350,13 +354,11 @@ final class AppScopeTesting {
   StudyLogRepository get studyLogs => _state._composition.studyLogs;
   ActionReceiptRepository get receipts => _state._composition.receipts;
 
-  @visibleForTesting
-  void failNextMaterialPagesRead() {
-    _state.library.material.nextPagesFailure = StateError('测试注入：材料页码读取失败');
-  }
-
-  @visibleForTesting
-  void failNextMaterialSearch() {
-    _state.library.search.nextMaterialSearchFailure = StateError('测试注入：材料查找失败');
+  /// 用替身替换本次测试经 [AppScopeState] 取到的服务集合。
+  ///
+  /// 只改页面看到的服务，不改装配出来的数据库与后台任务；测试可以用它把
+  /// 材料或查找服务换成会失败的替身，生产服务本身不再保留故障注入字段。
+  void replaceServices(AppServices services) {
+    _state._servicesOverride = services;
   }
 }

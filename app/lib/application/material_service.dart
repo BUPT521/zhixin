@@ -101,16 +101,8 @@ class MaterialService {
   Future<({int? first, int? last})> pageBounds(String materialId) =>
       materials.pageBounds(materialId);
 
-  Object? nextPagesFailure;
-
-  Future<List<MaterialPage>> pages(String materialId) async {
-    final failure = nextPagesFailure;
-    if (failure != null) {
-      nextPagesFailure = null;
-      throw failure;
-    }
-    return materials.pages(materialId);
-  }
+  Future<List<MaterialPage>> pages(String materialId) =>
+      materials.pages(materialId);
 
   Future<MaterialPage?> page(String materialId, int pageNo) =>
       materials.page(materialId, pageNo);

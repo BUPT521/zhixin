@@ -48,6 +48,12 @@ class ContinueService {
   final Future<NowActivity> Function() activity;
   final ServiceRuntime runtime;
 
+  /// 按编号读取当前讨论；记录不存在或已永久删除时返回空。
+  Future<ConversationRecord?> conversation(String id) => conversations.byId(id);
+
+  /// 当前数据代次：换库、恢复之后随之变化，页面据此判断读到的旧结果是否还可用。
+  int get dataEpoch => runtime.dataEpoch;
+
   Stream<NowHome> watchHome({int limit = 4}) => runtime.watch(
     tables: ScreenTables.home,
     read: () => loadHome(limit: limit),

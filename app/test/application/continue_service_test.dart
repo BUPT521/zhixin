@@ -3,6 +3,7 @@ import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/continue_service.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -113,6 +114,25 @@ void main() {
     await _settle(rig);
     expect(homes, hasLength(2), reason: '讨论写入之后重读一次');
     expect(homes.last.continueEntries.single.record!.title, '一条讨论');
+  });
+
+  test('按编号读取讨论与读取数据代次经继续服务转发', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final conversations = ConversationRepository(db);
+    final service = ContinueService(
+      conversations: conversations,
+      activity: _noActivity,
+      runtime: testRuntime(dataEpoch: () => 7),
+    );
+
+    final id = await conversations.create(title: '按编号读取的讨论');
+    final ConversationRecord? record = await service.conversation(id);
+    expect(record, isNotNull);
+    expect(record!.id, id);
+    expect(record.title, '按编号读取的讨论');
+    expect(await service.conversation('missing'), isNull);
+    expect(service.dataEpoch, 7);
   });
 }
 

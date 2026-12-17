@@ -81,7 +81,7 @@ Future<String?> runPackageRestore(
     onStatus?.call('正在校验数据包…');
     final RestoreInspection inspection;
     try {
-      inspection = await scope.data.packages.inspectPackage(candidateBytes);
+      inspection = await scope.data.inspectRestorePackage(candidateBytes);
     } catch (error, stack) {
       final allowReselect = preset == null;
       if (!context.mounted) return null;

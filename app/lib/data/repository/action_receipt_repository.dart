@@ -93,6 +93,28 @@ class ActionReceiptRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
+  /// 仍然可以撤销、且撤销载荷指向 [table] 中 [rowId] 那一行的回执，按写入时间倒序。
+  ///
+  /// [actionKind] 给出时只返回这一种操作。载荷先解析成 JSON 再核对 `table` 与
+  /// `row_id`，不按行编号是否出现在载荷文本里判断，因此正文里恰好带着同一串
+  /// 字符、或者别的表的记录，都不会被当成这个对象的回执。
+  Future<List<ActionReceipt>> activeForTarget({
+    required String table,
+    required String rowId,
+    String? actionKind,
+  }) async {
+    final rows = await _db.selectGenerated(
+      (db) => db.activeActionReceipts(formatDateTime(_clock())).get(),
+    );
+    final result = <ActionReceipt>[];
+    for (final row in rows) {
+      if (actionKind != null && row.actionKind != actionKind) continue;
+      if (!_targetsRow(row.undoPayloadJson, table, rowId)) continue;
+      result.add(fromRow(row));
+    }
+    return result;
+  }
+
   Future<void> markReverted(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await txn.executor.writeGenerated(
@@ -127,9 +149,8 @@ class ActionReceiptRepository {
     );
     final ids = <String>[];
     for (final row in rows) {
-      final decoded = jsonDecode(row['undo_payload_json'] as String);
-      if (decoded is! Map || decoded['table'] != table) continue;
-      if (decoded['row_id'] != rowId) continue;
+      final payload = row['undo_payload_json'];
+      if (payload is! String || !_targetsRow(payload, table, rowId)) continue;
       final id = row['id'];
       if (id is String) ids.add(id);
     }
@@ -141,4 +162,16 @@ class ActionReceiptRepository {
     if (ids.isNotEmpty) txn.touchTable('action_receipt');
     return ids.length;
   });
+
+  /// 撤销载荷是否指向 [table] 里编号为 [rowId] 的一行；损坏的载荷不算命中。
+  static bool _targetsRow(String payload, String table, String rowId) {
+    try {
+      final decoded = jsonDecode(payload);
+      return decoded is Map &&
+          decoded['table'] == table &&
+          decoded['row_id'] == rowId;
+    } on FormatException {
+      return false;
+    }
+  }
 }

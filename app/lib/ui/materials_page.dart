@@ -330,13 +330,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final scope = AppScope.of(context);
     final theme = context.zhixin;
     try {
-      final receipts = await scope.data.receipts.active();
-      final pageReceipts = [
-        for (final receipt in receipts)
-          if (receipt.actionKind == 'correct_material_page' &&
-              receipt.undoPayloadJson.contains(page.id))
-            receipt,
-      ];
+      final pageReceipts = await scope.data.activeReceiptsFor(
+        table: 'material_page',
+        rowId: page.id,
+        actionKind: 'correct_material_page',
+      );
       if (!mounted) return;
       await showZhixinSheet<void>(
         context: context,
