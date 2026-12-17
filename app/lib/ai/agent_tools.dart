@@ -68,22 +68,17 @@ class AgentTool {
 }
 
 class AgentToolResult {
-  const AgentToolResult(
-    this.content, {
-    this.concludesTurn = false,
-    this.continuesTurn = false,
-  }) : errorCode = null,
-       madeProgress = true;
+  const AgentToolResult(this.content, {this.continuesTurn = false})
+    : errorCode = null,
+      madeProgress = true;
 
   const AgentToolResult.unchanged(this.content, {this.continuesTurn = false})
     : errorCode = null,
-      madeProgress = false,
-      concludesTurn = false;
+      madeProgress = false;
 
   const AgentToolResult.error(String code, this.content)
     : errorCode = code,
       madeProgress = false,
-      concludesTurn = false,
       continuesTurn = false;
 
   const AgentToolResult.invalid(String message)
@@ -92,7 +87,6 @@ class AgentToolResult {
   final Object content;
   final String? errorCode;
   final bool madeProgress;
-  final bool concludesTurn;
 
   /// 工具执行结果要求继续回传模型推理（例如检索或重复候选确认）。
   final bool continuesTurn;
@@ -117,11 +111,7 @@ typedef PreparedToolCall = ({
   String signature,
 });
 
-typedef AgentToolOutcome = ({
-  String name,
-  AgentToolResult result,
-  LlmMessage message,
-});
+typedef AgentToolOutcome = ({AgentToolResult result, LlmMessage message});
 
 class AgentToolBatch {
   const AgentToolBatch(this.outcomes);
@@ -130,29 +120,18 @@ class AgentToolBatch {
 
   bool get madeProgress => outcomes.any((entry) => entry.result.madeProgress);
   bool get continuesTurn => outcomes.any((entry) => entry.result.continuesTurn);
-  bool concludesWith(String name) =>
-      outcomes.any((entry) => entry.name == name && entry.result.concludesTurn);
 }
 
 /// 一轮回答可用的工具。声明与执行使用同一份注册表，批次按模型顺序完成。
 class AgentToolSet {
-  AgentToolSet(Iterable<AgentTool> tools, {this.requiredTool})
-    : _tools = _index(tools) {
-    if (requiredTool != null && !_tools.containsKey(requiredTool)) {
-      throw ArgumentError.value(requiredTool, 'requiredTool', '未注册此工具');
-    }
-  }
+  AgentToolSet(Iterable<AgentTool> tools) : _tools = _index(tools);
 
   final Map<String, AgentTool> _tools;
-  final String? requiredTool;
   final _usedIds = <String>{};
   var _generatedId = 0;
   static const _reservedPayloadTokens = 96;
 
-  List<LlmTool> get schemas => [
-    for (final tool in _tools.values)
-      if (requiredTool == null || tool.schema.name == requiredTool) tool.schema,
-  ];
+  List<LlmTool> get schemas => [for (final tool in _tools.values) tool.schema];
 
   void reserveHistory(Iterable<LlmMessage> messages) {
     for (final message in messages) {
@@ -183,9 +162,7 @@ class AgentToolSet {
           name: _toolName.hasMatch(call.name) ? call.name : 'invalid_tool',
           arguments: arguments == null ? '{}' : call.arguments,
         ),
-        tool: requiredTool == null || call.name == requiredTool
-            ? _tools[call.name]
-            : null,
+        tool: _tools[call.name],
         arguments: arguments,
         conflict: conflict,
         signature: _callSignature(call.name, arguments, call.arguments),
@@ -226,7 +203,7 @@ class AgentToolSet {
       final message = result.messageFor(entry.call.id);
       extraResultTokens +=
           _reservedPayloadTokens - estimateLlmTextTokens(message.content);
-      outcomes.add((name: entry.call.name, result: result, message: message));
+      outcomes.add((result: result, message: message));
     }
     budget.check();
     return AgentToolBatch(outcomes);

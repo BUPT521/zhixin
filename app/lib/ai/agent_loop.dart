@@ -40,13 +40,11 @@ class AgentLoop {
     final transcript = _AgentTranscript(messages);
     tools.reserveHistory(transcript.messages);
     final text = _TurnText(onText);
-    final requiredTool = tools.requiredTool;
     final schemas = tools.schemas;
     final model = LlmReplyReader(
       client: client,
       system: system,
       tools: schemas,
-      forceTool: requiredTool,
       budget: budget,
       onTextDelta: onText == null ? null : text.addDelta,
     );
@@ -64,11 +62,7 @@ class AgentLoop {
         budget.check();
         if (remaining < 0) throw _contextLimit;
         final stalled = stalledSteps >= _maxStalledSteps;
-        if (stalled && requiredTool != null) {
-          throw const LlmException(LlmFailure.toolStalled, '强制工具未提交所需内容');
-        }
-        closingForContext |=
-            requiredTool == null && remaining <= contextBudget.toolHeadroom;
+        closingForContext |= remaining <= contextBudget.toolHeadroom;
         final allowTools = !stalled && !closingForContext;
         final reply = await model.read(
           List<LlmMessage>.unmodifiable(transcript.messages),
@@ -81,7 +75,7 @@ class AgentLoop {
         }
 
         if (!allowTools || reply.toolCalls.isEmpty) {
-          if (requiredTool == null && reply.text.trim().isNotEmpty) {
+          if (reply.text.trim().isNotEmpty) {
             return AgentTurn.completed(text.committed);
           }
           if (closingForContext) throw _contextLimit;
@@ -92,14 +86,13 @@ class AgentLoop {
 
         final calls = tools.prepare(reply.toolCalls, budget);
         final canFinishWithText =
-            requiredTool == null &&
             reply.text.trim().isNotEmpty &&
             !calls.any((entry) => entry.tool?.continuesAfterText ?? false);
         final assistant = transcript.assistantFor(reply, calls);
         var nextRemaining = remaining - contextBudget.messageTokens(assistant);
         final extra =
             nextRemaining - tools.reservedResultTokens(calls, contextBudget);
-        if (extra < 0 && requiredTool == null && !canFinishWithText) {
+        if (extra < 0 && !canFinishWithText) {
           // 本步无法带回完整结果时，沿用已提交的上下文完成正文。
           closingForContext = true;
           continue;
@@ -110,8 +103,7 @@ class AgentLoop {
           budget,
           extraResultTokens: extra,
         );
-        if ((canFinishWithText && !batch.continuesTurn) ||
-            (requiredTool != null && batch.concludesWith(requiredTool))) {
+        if (canFinishWithText && !batch.continuesTurn) {
           return AgentTurn.completed(text.committed);
         }
 
@@ -137,7 +129,7 @@ class AgentLoop {
       }
     } on LlmException catch (error) {
       if (error.failure == LlmFailure.truncated) {
-        if (requiredTool == null && text.committed.isNotEmpty) {
+        if (text.committed.isNotEmpty) {
           return AgentTurn.truncated(text.committed);
         }
         rethrow;

@@ -1200,26 +1200,25 @@ void main() {
     },
   );
 
-  test('讨论历史里的工具结果原样发送', () {
+  test('不是 JSON 的工具结果包成 result 说明发送', () {
     final body = responsesBody(
       config: const LlmConfig(endpoint: _testEndpoint),
       system: 's',
       messages: const [
-        LlmMessage.toolResult(
-          callId: 'c',
-          content: 'Binary(12) \\x01',
-          compileArgs: false,
-        ),
+        LlmMessage.toolResult(callId: 'c', content: 'Binary(12) \\x01'),
       ],
       tools: const [],
       forceTool: null,
       allowToolCalls: false,
       stream: false,
     );
-    expect((body['input'] as List).single, {
-      'type': 'function_call_output',
-      'call_id': 'c',
-      'output': 'Binary(12) \\x01',
+    final item = (body['input'] as List).single as Map<String, Object?>;
+    expect(item['type'], 'function_call_output');
+    expect(item['call_id'], 'c');
+    // 工具结果统一按结果的 JSON 文本发送；非 JSON 内容包进 result 字段，
+    // 估算输入与请求体读的是同一段文字。
+    expect(jsonDecode(item['output'] as String), {
+      'result': 'Binary(12) \\x01',
     });
   });
 

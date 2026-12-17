@@ -72,7 +72,7 @@ void main() {
       ('mat-1', 7),
       ('mat-2', 3),
     ]);
-    // 再编码一次与第一次相同，回执清理不会改变无关字段。
+    // 再编码一次与第一次相同，复制路径不会改变无关字段。
     expect(restored.encode(), payload.encode());
   });
 
@@ -88,10 +88,9 @@ void main() {
     expect(payload.quotaReason, 'points');
     expect(ChatMessagePayload.decode(payload.encode())?.quotaReason, 'points');
 
-    // 建议状态与回执清理都复制整条补充，额度原因不能在这一步丢掉。
+    // 建议状态复制整条补充，额度原因不能在这一步丢掉。
     expect(payload.acceptedStep('复习错题', stepId: 's1').quotaReason, 'points');
     expect(payload.dismissedStep('复习错题').quotaReason, 'points');
-    expect(payload.withoutReceipt('missing-receipt'), isNull);
 
     // 旧消息没有这一项；空值也不写进 JSON。
     final noReason = ChatMessagePayload.decode(
@@ -155,21 +154,6 @@ void main() {
       payload.memoryItemStatus('missing', MemoryCardStatus.dismissed),
       isNull,
     );
-  });
-
-  test('撤销清理去掉本次回执并放回卡片，没有可清理项时返回空', () {
-    final payload = sample();
-    final cleaned = payload.withoutReceipt(
-      'receipt-12',
-      unacceptedTitles: const {'用抽球问题练习条件概率'},
-      unacceptedStepIds: const {'s1'},
-    )!;
-    expect(cleaned.operations, isEmpty);
-    expect(cleaned.acceptedTitles, isEmpty);
-    expect(cleaned.acceptedStepIds, isEmpty);
-    expect(cleaned.memoryItems.single.status, MemoryCardStatus.pending);
-    expect(cleaned.memoryItems.single.receiptId, isNull);
-    expect(payload.withoutReceipt('receipt-99'), isNull);
   });
 
   test('记忆草案序列化一套，超过上限不写', () {

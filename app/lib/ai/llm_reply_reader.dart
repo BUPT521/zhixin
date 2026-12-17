@@ -8,7 +8,6 @@ class LlmReplyReader {
     required this.system,
     required this.tools,
     required this.budget,
-    this.forceTool,
     this.onTextDelta,
   }) : _streaming = onTextDelta != null;
 
@@ -16,7 +15,6 @@ class LlmReplyReader {
   final String system;
   final List<LlmTool> tools;
   final LlmRequestBudget budget;
-  final String? forceTool;
   final void Function(String delta)? onTextDelta;
   bool _streaming;
 
@@ -33,7 +31,6 @@ class LlmReplyReader {
           system: system,
           messages: messages,
           tools: tools,
-          forceTool: forceTool,
           allowToolCalls: allowToolCalls,
           budget: budget,
         )) {
@@ -55,7 +52,6 @@ class LlmReplyReader {
       system: system,
       messages: messages,
       tools: tools,
-      forceTool: forceTool,
       allowToolCalls: allowToolCalls,
       budget: budget,
     );

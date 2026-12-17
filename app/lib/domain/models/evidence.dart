@@ -294,7 +294,6 @@ class EvidenceBundle {
     this.dropped = 0,
     this.indexFailed = false,
     this.timings,
-    this.crossSessionNotes = const [],
   });
 
   final String query;
@@ -308,9 +307,6 @@ class EvidenceBundle {
   /// 语义检索的耗时；没有调用语义检索时为空。
   final EvidenceTimings? timings;
 
-  /// 跨次综合时缺少的证据或未说明的独立性；回答需要说明这些内容待确认。
-  final List<String> crossSessionNotes;
-
   bool get isEmpty => hits.isEmpty;
 
   /// 按来源标识合并：同一个业务记录只保留一条，字面命中优先。
@@ -322,7 +318,6 @@ class EvidenceBundle {
     int dropped = 0,
     bool indexFailed = false,
     EvidenceTimings? timings,
-    List<String> crossSessionNotes = const [],
   }) {
     final merged = <String, EvidenceHit>{};
     for (final hit in candidates) {
@@ -340,7 +335,6 @@ class EvidenceBundle {
       dropped: dropped + (sorted.length - chosen.length),
       indexFailed: indexFailed,
       timings: timings,
-      crossSessionNotes: crossSessionNotes,
     );
   }
 

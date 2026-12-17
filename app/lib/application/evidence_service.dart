@@ -111,7 +111,6 @@ class EvidenceService {
       dropped: bundle.dropped + (hits.length - kept.length),
       indexFailed: bundle.indexFailed,
       timings: bundle.timings,
-      crossSessionNotes: bundle.crossSessionNotes,
     );
   }
 
@@ -183,9 +182,8 @@ class EvidenceService {
       }
     }
 
-    // 跨次综合：只在查询带有显式时间或回看意图时沿同题补齐各次作答；缺少的
-    // 证据写成待确认说明，不替用户补造独立性。
-    var crossNotes = const <String>[];
+    // 跨次综合：只在查询带有显式时间或回看意图时沿同题补齐各次作答，找到的
+    // 作答作为证据候选参与合并。
     final crossService = crossSession;
     var crossHits = const <EvidenceHit>[];
     if (crossService != null && scope.isAnswerContext && now != null) {
@@ -197,7 +195,6 @@ class EvidenceService {
         excludeAttemptId: excludeAttemptId,
       );
       crossHits = summary.evidence;
-      crossNotes = summary.pendingNotes;
     }
 
     return EvidenceBundle.merge(
@@ -207,7 +204,6 @@ class EvidenceService {
       limit: limit,
       indexFailed: indexFailed,
       timings: timings,
-      crossSessionNotes: crossNotes,
     );
   }
 

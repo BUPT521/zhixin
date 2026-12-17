@@ -30,18 +30,14 @@ class LlmMessage {
     required this.content,
     this.images = const [],
     this.toolCalls = const [],
-  }) : toolCallId = null,
-       compileArgs = true;
+  }) : toolCallId = null;
 
-  const LlmMessage.toolResult({
-    required String callId,
-    required this.content,
-    this.compileArgs = true,
-  }) : role = 'tool',
-       id = _toolResultIdPrefix + callId,
-       toolCallId = callId,
-       images = const [],
-       toolCalls = const [];
+  const LlmMessage.toolResult({required String callId, required this.content})
+    : role = 'tool',
+      id = _toolResultIdPrefix + callId,
+      toolCallId = callId,
+      images = const [],
+      toolCalls = const [];
 
   /// 本轮内的消息标识，用于合并历史。
   final String? id;
@@ -56,10 +52,6 @@ class LlmMessage {
 
   /// 工具调用编号；只有工具结果消息有。
   final String? toolCallId;
-
-  /// 工具结果的文字是否按结果发送。当场执行的工具给出 JSON 文本，按结果发送；
-  /// 讨论历史里保存的原文可能不是 JSON，原样发送。
-  final bool compileArgs;
 }
 
 /// 工具结果消息在轮内合并历史上的标识前缀。
@@ -175,18 +167,17 @@ Map<String, Object?> responsesBody({
   };
 }
 
-/// 工具结果在请求里的 `output` 文本：当场执行的工具按结果编码成 JSON，讨论历史里
-/// 保存的原文原样发送。估算输入时也用这一份，客户端与服务端读到的才是同一段文字。
-String toolResultWireText(LlmMessage message) => message.compileArgs
-    ? jsonEncode(_toolOutput(message.content))
-    : message.content;
+/// 工具结果在请求里的 `output` 文本：按结果编码成 JSON；内容不是 JSON 对象时包成
+/// 一段说明，模型仍然看得见。估算输入时也用这一份，客户端与服务端读到的才是同一
+/// 段文字。
+String toolResultWireText(LlmMessage message) =>
+    jsonEncode(_toolOutput(message.content));
 
 /// 一条消息展开成请求里的条目：工具结果单独成条，其余按角色生成 `message`，
 /// 助手消息发起的工具调用跟在正文之后。
 ///
-/// 条目里的 `arguments` 是 JSON 文本：当场执行的调用由客户端自己编码，历史
-/// 记录里按代码写下的文字原样发出。工具结果的 `output` 是结果的 JSON 文本，
-/// 历史记录里保存的原文原样发出。
+/// 条目里的 `arguments` 是 JSON 文本：当场执行的调用由客户端自己编码。工具结果
+/// 的 `output` 是结果的 JSON 文本；不是 JSON 的内容包成一段说明。
 List<Map<String, Object?>> _items(LlmMessage message) {
   if (message.toolCallId case final id?) {
     return [

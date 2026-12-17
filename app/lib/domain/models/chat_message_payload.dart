@@ -140,48 +140,6 @@ class ChatMessagePayload {
     return copyWith(memoryItems: items);
   }
 
-  ChatMessagePayload? withoutReceipt(
-    String receiptId, {
-    Set<String> unacceptedTitles = const <String>{},
-    Set<String> unacceptedStepIds = const <String>{},
-  }) {
-    var changed = false;
-    final receipts = <ChatOperationReceipt>[];
-    for (final receipt in operations) {
-      if (receipt.receiptId == receiptId) {
-        changed = true;
-      } else {
-        receipts.add(receipt);
-      }
-    }
-    final items = <MemoryDraft>[];
-    for (final item in memoryItems) {
-      if (item.receiptId != receiptId) {
-        items.add(item);
-        continue;
-      }
-      changed = true;
-      items.add(
-        item.copyWith(status: MemoryCardStatus.pending, clearReceiptId: true),
-      );
-    }
-    final titles = unacceptedTitles.isEmpty
-        ? acceptedTitles
-        : acceptedTitles.difference(unacceptedTitles);
-    if (titles.length != acceptedTitles.length) changed = true;
-    final ids = unacceptedStepIds.isEmpty
-        ? acceptedStepIds
-        : acceptedStepIds.difference(unacceptedStepIds);
-    if (ids.length != acceptedStepIds.length) changed = true;
-    if (!changed) return null;
-    return copyWith(
-      memoryItems: items,
-      operations: receipts,
-      acceptedTitles: titles,
-      acceptedStepIds: ids,
-    );
-  }
-
   ChatMessagePayload copyWith({
     List<Notice>? notices,
     List<MemoryDraft>? memoryItems,
