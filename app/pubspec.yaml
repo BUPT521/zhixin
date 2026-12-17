@@ -76,6 +76,7 @@ dependencies:
   hooks: ^2.2.0
   code_assets: ^2.2.0
   native_toolchain_c: ^0.19.6
+  purepq: 1.3.0
 
 dev_dependencies:
   flutter_test:

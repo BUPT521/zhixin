@@ -66,14 +66,16 @@ type Code struct {
 
 // Session is one signed-in device. Only token hashes are stored.
 type Session struct {
-	ID             string
-	UserID         string
-	DeviceName     string
-	AccessHash     string
-	RefreshHash    string
-	AccessExpires  time.Time
-	RefreshExpires time.Time
-	CreatedAt      time.Time
+	// PasswordUpgrade 仅在创建会话的事务中用于升级已核对的旧密码摘要，不写入会话表。
+	PasswordUpgrade string `json:"-"`
+	ID              string
+	UserID          string
+	DeviceName      string
+	AccessHash      string
+	RefreshHash     string
+	AccessExpires   time.Time
+	RefreshExpires  time.Time
+	CreatedAt       time.Time
 	// ContactVerified 表示这个账号至少有一种登录方式已经确认；按访问令牌查询
 	// 会话时从 user_identity 算出。
 	ContactVerified bool

@@ -190,3 +190,15 @@ func TestNewGatewayRejectsMismatchedKeys(t *testing.T) {
 		t.Fatal("应用编号必须是数字标识")
 	}
 }
+
+func TestRejectNonstandardPlatformExponent(t *testing.T) {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.PublicKey.E = 3
+	der := x509.MarshalPKCS1PublicKey(&k.PublicKey)
+	if _, err := parsePublicKey(base64.StdEncoding.EncodeToString(der)); err == nil {
+		t.Fatal("accepted nonstandard exponent")
+	}
+}

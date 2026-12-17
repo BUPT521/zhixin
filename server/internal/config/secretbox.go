@@ -1,7 +1,7 @@
-// Package secretbox 加密保存在数据库里的少量机密，目前只有模型来源的 key。
+// Package config 加密保存在数据库里的少量机密，目前只有模型来源的 key。
 //
 // 算法是 AES-256-GCM，密钥来自 ZHIXIN_SECRET_KEY（32 字节的 base64）。密文的
-// 格式是 "v1:" 加 base64(nonce || ciphertext)，前缀留给以后换算法或换密钥。
+// v2 使用 HKDF 派生独立的模型密钥，随机 nonce 与认证标签随密文保存。
 // 数据库与它的备份泄露时，没有这把密钥就读不出 key；密钥本身只在服务器的环境
 // 变量里，不进仓库、不进数据库。
 package config
@@ -9,21 +9,24 @@ package config
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
 )
 
-const prefix = "v1:"
+const prefix = "v2:"
 
 // ErrUndecryptable 表示密文损坏或者不是用当前密钥加密的。
 var ErrUndecryptable = errors.New("secretbox: cannot decrypt with the current key")
 
 // Box 用一把固定密钥加解密。零值不可用，用 New 或 Random 创建。
 type Box struct {
-	aead cipher.AEAD
+	aead   cipher.AEAD
+	legacy cipher.AEAD
 }
 
 // ParseKey 解析 ZHIXIN_SECRET_KEY：标准或 URL 安全的 base64，带不带填充都可以，
@@ -54,7 +57,19 @@ func New(key []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Box{aead: aead}, nil
+	derived, err := hkdf.Key(sha256.New, key, nil, "zhixin/provider-key/v2", 32)
+	if err != nil {
+		return nil, err
+	}
+	v2, err := aes.NewCipher(derived)
+	if err != nil {
+		return nil, err
+	}
+	current, err := cipher.NewGCMWithRandomNonce(v2)
+	if err != nil {
+		return nil, err
+	}
+	return &Box{aead: current, legacy: aead}, nil
 }
 
 // Random 生成一把只在本进程有效的密钥，供测试使用。
@@ -74,11 +89,7 @@ func (b *Box) Seal(plaintext, aad string) (string, error) {
 	if plaintext == "" {
 		return "", nil
 	}
-	nonce := make([]byte, b.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	out := b.aead.Seal(nonce, nonce, []byte(plaintext), []byte(aad))
+	out := b.aead.Seal(nil, nil, []byte(plaintext), []byte(aad))
 	return prefix + base64.StdEncoding.EncodeToString(out), nil
 }
 
@@ -87,16 +98,21 @@ func (b *Box) Open(sealed, aad string) (string, error) {
 	if sealed == "" {
 		return "", nil
 	}
+	aead := b.aead
 	body, ok := strings.CutPrefix(sealed, prefix)
+	if !ok {
+		body, ok = strings.CutPrefix(sealed, "v1:")
+		aead = b.legacy
+	}
 	if !ok {
 		return "", ErrUndecryptable
 	}
-	raw, err := base64.StdEncoding.DecodeString(body)
-	if err != nil || len(raw) < b.aead.NonceSize() {
+	raw, err := base64.StdEncoding.Strict().DecodeString(body)
+	if err != nil || len(raw) < aead.NonceSize()+aead.Overhead() || base64.StdEncoding.EncodeToString(raw) != body {
 		return "", ErrUndecryptable
 	}
-	n := b.aead.NonceSize()
-	plain, err := b.aead.Open(nil, raw[:n], raw[n:], []byte(aad))
+	n := aead.NonceSize()
+	plain, err := aead.Open(nil, raw[:n], raw[n:], []byte(aad))
 	if err != nil {
 		return "", ErrUndecryptable
 	}

@@ -68,11 +68,7 @@ void main() {
       updateChecks++;
       return const [];
     },
-    verifySignature: ({
-      required publicKeyPem,
-      required sha256Hex,
-      required signatureBase64,
-    }) async => true,
+    verifySignature: ({required publicKeyPem, required release}) async => true,
   );
 
   Future<void> seedSignedInAutoSync() async {

@@ -162,8 +162,11 @@ func (g *Gateway) sign(method string, parameters map[string]any, now time.Time) 
 }
 
 func (g *Gateway) verify(content []byte, signature string) bool {
-	decoded, err := base64.StdEncoding.DecodeString(signature)
-	if err != nil || len(content) == 0 {
+	if len(signature) != base64.StdEncoding.EncodedLen(g.publicKey.Size()) {
+		return false
+	}
+	decoded, err := base64.StdEncoding.Strict().DecodeString(signature)
+	if err != nil || len(decoded) != g.publicKey.Size() || len(content) == 0 {
 		return false
 	}
 	digest := sha256.Sum256(content)
@@ -208,8 +211,8 @@ func parsePrivateKey(raw string) (*rsa.PrivateKey, error) {
 		}
 		key, _ = parsed.(*rsa.PrivateKey)
 	}
-	if key == nil || key.N.BitLen() != 2048 {
-		return nil, errors.New("expected 2048-bit RSA private key")
+	if key == nil || key.N.BitLen() != 2048 || key.E != 65537 || key.N.Bit(0) == 0 {
+		return nil, errors.New("expected 2048-bit RSA (e=65537) private key")
 	}
 	return key, key.Validate()
 }
@@ -227,8 +230,8 @@ func parsePublicKey(raw string) (*rsa.PublicKey, error) {
 		}
 		key, _ = parsed.(*rsa.PublicKey)
 	}
-	if key == nil || key.N.BitLen() != 2048 {
-		return nil, errors.New("expected 2048-bit RSA public key")
+	if key == nil || key.N.BitLen() != 2048 || key.E != 65537 || key.N.Bit(0) == 0 {
+		return nil, errors.New("expected 2048-bit RSA (e=65537) public key")
 	}
 	return key, nil
 }

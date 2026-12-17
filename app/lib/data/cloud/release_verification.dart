@@ -9,6 +9,9 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
+import 'package:purepq/purepq.dart' show MlDsa;
+
+import '../../domain/models/server_models.dart';
 
 /// 安装包字节的 SHA-256 小写十六进制，与清单里的 `sha256` 使用同一表示。
 String releaseSha256Hex(List<int> bytes) =>
@@ -88,4 +91,52 @@ List<int>? _base64Bytes(String value) {
   } catch (_) {
     return null;
   }
+}
+
+/// 与 server/cmd/signrelease 保持一致。每项单独编码，避免字段分隔符歧义。
+bool verifyManifestSignature(ServerRelease entry, String publicKey) {
+  if (publicKey.length != 2604 || entry.mlDsaSignature.length != 4412) {
+    return false;
+  }
+  final fields = [
+    entry.platform,
+    entry.version,
+    entry.build.toString(),
+    entry.publishedAt,
+    entry.url,
+    entry.sha256,
+    entry.signature,
+    entry.size.toString(),
+    entry.minVersion,
+    entry.notes,
+  ];
+  final payload = fields
+      .map((value) => base64.encode(utf8.encode(value)))
+      .join('.');
+  try {
+    return MlDsa.mlDsa65.verify(
+      base64.decode(publicKey),
+      utf8.encode('zhixin.release.v2.$payload'),
+      base64.decode(entry.mlDsaSignature),
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<bool> verifySignedRelease({
+  required String publicKeyPem,
+  required ServerRelease release,
+  String mlDsaPublicKey = const String.fromEnvironment(
+    'RELEASE_MLDSA_PUBLIC_KEY',
+  ),
+}) async {
+  if (!await verifyReleaseSignature(
+    publicKeyPem: publicKeyPem,
+    sha256Hex: release.sha256,
+    signatureBase64: release.signature,
+  )) {
+    return false;
+  }
+  return verifyManifestSignature(release, mlDsaPublicKey);
 }

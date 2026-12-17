@@ -673,11 +673,8 @@ void main() {
         fetches++;
         return const [];
       },
-      verifySignature: ({
-        required publicKeyPem,
-        required sha256Hex,
-        required signatureBase64,
-      }) async => true,
+      verifySignature: ({required publicKeyPem, required release}) async =>
+          true,
       recordFailure: (_, _, {required kind}) => diagnostics.add(kind),
       networkAllowed: () => allowed,
     );

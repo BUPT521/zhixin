@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"errors"
+	"golang.org/x/crypto/argon2"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,9 +61,9 @@ func TestLoginRejectsDangerousStoredHash(t *testing.T) {
 
 func TestPasswordBudgetCapacity(t *testing.T) {
 	for _, tc := range []struct{ mib, want int }{
-		{256, 13}, // 256 / 19 向下取整
-		{19, 1},
-		{18, 1}, // 比一次哈希还小时仍保留 1，否则永远排队
+		{256, 4},
+		{64, 1},
+		{63, 1}, // 比一次哈希还小时仍保留 1，否则永远排队
 		{0, 1},
 	} {
 		if got := NewPasswordBudget(tc.mib).Capacity(); got != tc.want {
@@ -71,7 +73,7 @@ func TestPasswordBudgetCapacity(t *testing.T) {
 }
 
 func TestPasswordBudgetBlocksWhenFull(t *testing.T) {
-	b := NewPasswordBudget(19) // 容量 1
+	b := NewPasswordBudget(64) // 容量 1
 	if err := b.Acquire(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,7 @@ func TestPasswordBudgetBlocksWhenFull(t *testing.T) {
 func TestServiceUsesPasswordBudget(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestService(t)
-	s.SetPasswordBudget(19)
+	s.SetPasswordBudget(64)
 	if _, err := s.signUp(ctx, "a@b.cn", "password1", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -104,5 +106,35 @@ func TestServiceUsesPasswordBudget(t *testing.T) {
 	}
 	if _, err := s.Login(ctx, "nobody@b.cn", "password1", ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("未知账号应返回凭据错误，得到 %v", err)
+	}
+}
+
+func TestLoginUpgradesLegacyPassword(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestService(t)
+	salt := make([]byte, 16)
+	old := "$argon2id$v=19$m=19456,t=2,p=1$" + b64.EncodeToString(salt) + "$" + b64.EncodeToString(argon2.IDKey([]byte("password1"), salt, 2, 19456, 1, 32))
+	u := User{ID: "u1", PasswordHash: old, CreatedAt: s.now()}
+	if err := s.store.CreateAccount(ctx, u, Identity{ID: "i1", UserID: u.ID, Kind: KindEmail, Identifier: "a@b.cn", CreatedAt: s.now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pwd := range []string{"incorrect", "password1"} {
+		_, err := s.Login(ctx, "a@b.cn", pwd, "")
+		if pwd == "incorrect" && !errors.Is(err, ErrInvalidCredentials) || pwd == "password1" && err != nil {
+			t.Fatal("unexpected login result", err)
+		}
+		got, err := s.store.UserByIdentifier(ctx, KindEmail, "a@b.cn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pwd == "incorrect" && got.PasswordHash != old {
+			t.Fatal("failed login changed hash")
+		}
+		if pwd == "password1" && !strings.HasPrefix(got.PasswordHash, "$argon2id$v=19$m=65536,t=3,p=4$") {
+			t.Fatal("not upgraded")
+		}
+		if ok, err := VerifyPassword(got.PasswordHash, "password1"); err != nil || !ok {
+			t.Fatal("password lost")
+		}
 	}
 }

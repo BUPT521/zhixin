@@ -145,7 +145,6 @@ func TestLoadS3(t *testing.T) {
 		"ZHIXIN_S3_ENDPOINT":   "minio:9000",
 		"ZHIXIN_S3_ACCESS_KEY": "ak",
 		"ZHIXIN_S3_SECRET_KEY": "sk",
-		"ZHIXIN_S3_USE_SSL":    "1",
 		"ZHIXIN_S3_REFERER":    "https://zhixin.chensiyuan.work",
 	}))
 	if err != nil {
@@ -423,7 +422,7 @@ func TestLoadProductionSelfCheck(t *testing.T) {
 
 func TestLoadReadsReleaseManifest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "releases.json")
-	body := `{"releases":[{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/a.apk","sha256":"0000000000000000000000000000000000000000000000000000000000000000","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}]}`
+	body := `{"releases":[{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/a.apk","sha256":"0000000000000000000000000000000000000000000000000000000000000000","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","ml_dsa_signature":"` + strings.Repeat("A", 4412) + `"}]}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -588,5 +587,28 @@ func TestLoadRejectsInvalidUploadAndBodyLimits(t *testing.T) {
 				t.Fatalf("want error for %s, got %v", tc.key, err)
 			}
 		})
+	}
+}
+
+func TestRemoteStorageAndMailRequireTLS(t *testing.T) {
+	for key, values := range map[string]map[string]string{
+		"ZHIXIN_S3_USE_SSL": {"ZHIXIN_S3_ENDPOINT": "minio:9000", "ZHIXIN_S3_USE_SSL": "0", "ZHIXIN_S3_ACCESS_KEY": "ak", "ZHIXIN_S3_SECRET_KEY": "sk"},
+		"ZHIXIN_SMTP_TLS":   {"ZHIXIN_SMTP_ADDR": "mail.example.test:25", "ZHIXIN_SMTP_TLS": "none", "ZHIXIN_SMTP_FROM": "sender@example.test"},
+	} {
+		if _, err := Load(env(values)); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("%s: %v", key, err)
+		}
+	}
+}
+
+func TestUnsignedReleaseDoesNotBlockStartupOrReachClients(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "releases.json")
+	body := `{"releases":[{"platform":"android","version":"0.5.0","build":2,"url":"https://example.test/app.apk","sha256":"` + strings.Repeat("0", 64) + `","signature":"` + strings.Repeat("A", 86) + `=="}]}`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(env(map[string]string{"ZHIXIN_RELEASE_FILE": path}))
+	if err != nil || len(cfg.Releases) != 0 {
+		t.Fatalf("unexpected unsigned release: %v", err)
 	}
 }

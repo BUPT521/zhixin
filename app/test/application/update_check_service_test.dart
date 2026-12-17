@@ -51,12 +51,8 @@ void main() {
       return releases?.call() ?? <ServerRelease>[];
     },
     verifySignature: useRealSignatureCheck
-        ? verifyReleaseSignature
-        : ({
-            required publicKeyPem,
-            required sha256Hex,
-            required signatureBase64,
-          }) async => signatureValid,
+        ? verifySignedRelease
+        : ({required publicKeyPem, required release}) async => signatureValid,
     recordFailure: (error, stack, {required kind}) => diagnostics?.add(kind),
     networkAllowed: networkAllowed,
   );

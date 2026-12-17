@@ -2692,7 +2692,7 @@ components:
         backup_schema_version: { type: integer, examples: [37], description: 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125） }
     Release:
       type: object
-      required: [platform, version, build, url, sha256, signature]
+      required: [platform, version, build, url, sha256, signature, ml_dsa_signature]
       properties:
         platform: { type: string, examples: [android] }
         version: { type: string, examples: ["0.2.0"] }
@@ -2705,6 +2705,9 @@ components:
           description: |
             安装包 SHA-256 的 Ed25519 签名（base64）。应用使用内置公钥验证签名，
             验签通过之后才下载安装包。
+        ml_dsa_signature:
+          type: string
+          description: 整条发布记录的 ML-DSA-65 签名（base64）。
         size: { type: integer, format: int64 }
         min_version: { type: string, description: 低于它的客户端在提示里加上建议尽快更新的说明，不阻断使用 }
         notes: { type: string, description: 这一版的更新说明 }

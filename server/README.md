@@ -166,11 +166,11 @@ server/
 - 中间件顺序固定为 request_id、访问日志、安全响应头、异常恢复、记录路由、鉴权、上传限流、云端写入互斥、临时文件预算、同步并发槽、可缓存标记、业务；401 与 429 都带 `request_id` 并进访问日志。上传限流在鉴权之后、云端写入互斥之外，按账号计数，备份、附件与同步推送、重基线共用一个桶；未验证账号的 403 与清除期间的 409 同样消耗一次额度，不能拿这两条路径反复请求，未认证的 401 不占用账号额度。
 - 鉴权默认要求 Bearer：中间件按路由模式 `r.Pattern` 判断，只有契约里标了 `security: []` 的操作公开，即存活与就绪检查、注册、登录、刷新令牌、找回密码与重设密码、发布清单、反馈与匿名活跃上报，其余一律要求访问令牌。Bearer 的凭据以 `zx_` 开头、共 39 个字符且末尾校验码对得上时按模型代理密钥校验，只接受 `/v1/llm` 下的模型接口，访问其余受保护路由回 403 `key_scope_denied`（[ADR-0063](../docs/adr/0063-模型代理接入密钥.md)）。公开操作表集中在一处（`internal/routepolicy`），内容与契约的 `security: []` 对齐；增删接口时要改契约，并在同一个 push 里同步这张表。令牌无效返回 401，读取令牌时存储故障走统一的 500 problem，两者都带 `request_id`。
 - 来源地址只信配置的反向代理网段：`ZHIXIN_TRUSTED_PROXIES` 写逗号分隔的 IP 或 CIDR，只有直接对端落在其中时才取 `X-Forwarded-For` 的最后一项作为客户端地址，前面的项由客户端自己写，不可信；没有配置时只看直接对端，客户端自己写这个头也换不到另一个限流桶。IPv6 地址按 /64 归并成同一个桶，因为一台机器可以用同一个 /64 内的不同地址绕过按地址的限流。
-- 登录失败按规范化的登录方式计预算，默认每秒补 0.017 个令牌、最多攒 10 个，超出时短暂返回 429，登录与删号的密码确认共用一个口径；argon2id 密码哈希同时占用的内存受 `ZHIXIN_ARGON2_MEMORY_BUDGET_MIB` 约束，并发哈希数由预算除以单次约 19 MiB 得出，超出时排队而不是继续申请内存。
+- 登录失败按规范化的登录方式计预算，默认每秒补 0.017 个令牌、最多攒 10 个，超出时短暂返回 429，登录与删号的密码确认共用一个口径；argon2id 密码哈希同时占用的内存受 `ZHIXIN_ARGON2_MEMORY_BUDGET_MIB` 约束，并发哈希数由预算除以单次约 64 MiB 得出，超出时排队而不是继续申请内存。
 - 每个账号最多保留 `ZHIXIN_MAX_SESSIONS_PER_USER` 个会话，新登录超过上限时删最旧的，过期会话每天清理一次。刷新令牌轮换之后，旧刷新令牌只在固定的 60 秒宽限内、且客户端带同一个 `request_id` 重试时才被接受；其他重放按盗用处理，撤销这个账号的全部会话与模型代理密钥并记录安全事件，因此客户端每次刷新都要带 `request_id`。
 - 删除账号、清除云端数据与清空备份都要重新提交当前密码：`DELETE /v1/me`、`DELETE /v1/cloud` 与 `DELETE /v1/backups` 的请求体都是 `{"password":"..."}`，密码错误返回 401 `invalid_credentials`，应用只提示密码错误并保留当前登录。清除云端数据统一走 `DELETE /v1/cloud`，清除期间这个账号的写入返回 409 `conflict`，见[同步协议](#同步协议)。
 - 聊天、嵌入与云端 PDF 解析在账号没有任何一种已验证登录方式时都返回 403 `contact_unverified`；每个账号同时最多 `ZHIXIN_LLM_CONCURRENT_PER_USER` 个托管请求，整个实例的在途字节受 `ZHIXIN_LLM_MAX_INSTANCE_BYTES` 约束，非流式响应不超过 `ZHIXIN_LLM_MAX_RESPONSE_BYTES`，流式响应有空闲与总时限；额度在请求开始时预留、按实际用量结算，账号用途额度与实例当日总预算任一用完都返回 429 `quota_exceeded`。
-- 附件的单个上限、账号总量上限与 `storage_full` 见[附件与备份的字节](#附件与备份的字节)；发布清单的地址必须是 https、`sha256` 与 `signature` 均必填，见[更新检查](#更新检查)。
+- 附件的单个上限、账号总量上限与 `storage_full` 见[附件与备份的字节](#附件与备份的字节)；发布清单的地址必须是 https、`sha256`、`signature` 与 `ml_dsa_signature` 均必填，见[更新检查](#更新检查)。
 - `/admin/v1/` 下的管理操作按匹配到的路由校验独立的管理令牌，配置方式见[管理后台](#管理后台)。
 - 契约绑定的参数由生成的路由解析后传入处理器，缺 header 或参数不是整数由统一的错误处理函数返回 problem+json，处理器不再自己解析一遍；存储查询的参数统一用 `sqlc.arg`，日期与时间解析失败直接报错。
 - 访问日志只记录路由模式、状态码、字节数与耗时，不记录请求体、查询串与请求头；模型代理不保存请求与回答正文，只记 token 数。
@@ -365,7 +365,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 ## 更新检查
 
-`GET /v1/app/releases` 公开返回发布清单，登录之前也能调用。清单是一份 JSON 文件，路径由 `ZHIXIN_RELEASE_FILE` 给出，启动时读入并校验：字段是否齐全、平台名是否只含小写字母、数字与连字符、版本名与最低版本名是否为 `x.y.z`（可以带 `-dev` 或 `+构建号` 后缀）、`build` 是否大于 0、地址是否为绝对的 https 地址、`sha256` 是否必填且为 64 位小写十六进制、`signature` 是否是必填的 64 字节 Ed25519 签名 base64、平台是否重复。这些校验只检查客户端能不能解析，用来在启动时挡住写错的清单；哪个版本更新、是否低于最低版本仍由客户端判断，服务端不比较版本（ADR-0025）。路径为空时接口返回空数组。配置的文件不存在或内容不合法时，服务拒绝启动。发版流程使用 `RELEASE_SIGNING_KEY_BASE64` 中的 Ed25519 私钥对安装包 SHA-256 的小写十六进制字符串签名，应用使用随包提供的公钥验签。应用的更新检查入口见 [02 第 3.14 节](../docs/02-产品与交互.md#314-账号与云同步)。
+`GET /v1/app/releases` 公开返回发布清单，登录之前也能调用。清单是一份 JSON 文件，路径由 `ZHIXIN_RELEASE_FILE` 给出，启动时读入并校验：字段是否齐全、平台名是否只含小写字母、数字与连字符、版本名与最低版本名是否为 `x.y.z`（可以带 `-dev` 或 `+构建号` 后缀）、`build` 是否大于 0、地址是否为绝对的 https 地址、`sha256` 是否必填且为 64 位小写十六进制、`signature` 是否是必填的 64 字节 Ed25519 签名 base64、`ml_dsa_signature` 是否为 3309 字节签名的 base64、平台是否重复。这些校验只检查客户端能不能解析，用来在启动时挡住写错的清单；哪个版本更新、是否低于最低版本仍由客户端判断，服务端不比较版本（ADR-0025）。路径为空时接口返回空数组。配置的文件不存在时，服务拒绝启动。发版流程使用 `RELEASE_SIGNING_KEY_BASE64` 中的 Ed25519 私钥对安装包 SHA-256 的小写十六进制字符串签名，新版应用还要求整条记录的 `ml_dsa_signature`，两项签名都通过才提示更新。服务端遇到缺少 ML-DSA-65 签名的清单时记录警告并返回空列表，其他清单错误仍会阻止启动，见[发版步骤](../app/README.md#发布清单签名)。应用的更新检查入口见 [02 第 3.14 节](../docs/02-产品与交互.md#314-账号与云同步)。
 
 ```json
 {
@@ -378,6 +378,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
       "url": "https://zhixin.chensiyuan.work/downloads/zhixin-0.3.0.apk",
       "sha256": "…64 位小写十六进制…",
       "signature": "…64 字节 Ed25519 签名的 base64…",
+      "ml_dsa_signature": "…3309 字节 ML-DSA-65 签名的 base64…",
       "size": 74529199,
       "min_version": "0.3.0",
       "notes": "升级会清空本机数据，服务端账号需要重新注册"
@@ -462,7 +463,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_S3_ACCESS_KEY` | 空 | 对象存储的 access key，设置了 endpoint 时必填 |
 | `ZHIXIN_S3_SECRET_KEY` | 空 | 对象存储的 secret key，设置了 endpoint 时必填 |
 | `ZHIXIN_S3_REGION` | 空 | 对象存储的 region，MinIO 一般留空 |
-| `ZHIXIN_S3_USE_SSL` | `0` | 设为 `1` 时用 https 访问对象存储 |
+| `ZHIXIN_S3_USE_SSL` | `1` | 只有回环地址允许设为 `0` |
 | `ZHIXIN_S3_REFERER` | 空 | 发往对象存储的每个请求都带这个 Referer；bucket 的防盗链白名单只放站点域名时填它 |
 | `ZHIXIN_APPLY_SCHEMA` | `0` | 设为 `1` 时启动按 `schema.sql` 建表，用于空库 |
 | `ZHIXIN_TIMEZONE` | `Asia/Shanghai` | 额度按这个时区的自然日计 |
@@ -473,7 +474,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_REGISTER_EMAIL_DOMAINS` | `bupt.cn` | 注册允许的邮箱域名的初始值，逗号分隔，按 `@` 之后的完整域名精确匹配；`*` 表示不限制。运行期间以 `app_setting` 里由 `PUT /admin/v1/settings` 保存的值为准，保存后热生效、无需重启；这里只在 `app_setting` 没有值或值非法时作为回退（[ADR-0085](../docs/adr/0085-内测注册限定学校邮箱.md)、[ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)） |
 | `ZHIXIN_LOGIN_FAIL_RATE` | `0.017` | 登录失败按规范化登录方式的补充速率（个/秒），约每分钟一次；注册、登录与删号共用这个预算 |
 | `ZHIXIN_LOGIN_FAIL_BURST` | `10` | 登录失败的桶容量，连续失败十次之后开始返回 429 |
-| `ZHIXIN_ARGON2_MEMORY_BUDGET_MIB` | `256` | 密码哈希同时占用的内存预算（MiB），并发哈希数由它除以单次约 19 MiB 得出 |
+| `ZHIXIN_ARGON2_MEMORY_BUDGET_MIB` | `256` | 密码哈希同时占用的内存预算（MiB），并发哈希数由它除以单次约 64 MiB 得出 |
 | `ZHIXIN_MAX_SESSIONS_PER_USER` | `20` | 每个账号保留的会话数上限，新登录超过时删最旧的 |
 | `ZHIXIN_RATE_LIMIT_KEYS` | `100000` | 每个进程内限流器保留的最大桶数，超出时清理空闲桶或淘汰最久未用的键 |
 | `ZHIXIN_REFRESH_RATE` | `1` | 刷新令牌按账号与来源地址的补充速率，设 `0` 关闭 |
@@ -566,7 +567,7 @@ ORDER BY f.first_day;
 
 需要 Go 1.27.5，以 [go.mod](go.mod) 的 `go` 指令为准。
 
-启动服务前，开发者需要准备一个本地 PostgreSQL 数据库，并按配置表设置 `ZHIXIN_DATABASE_URL`、`ZHIXIN_CODE_SECRET`、`ZHIXIN_TELEMETRY_SECRET`、`ZHIXIN_ADMIN_TOKEN` 和 `ZHIXIN_SECRET_KEY`。这些值应保存在仓库外，重启后继续使用原值。只有首次连接空库时才设置 `ZHIXIN_APPLY_SCHEMA=1`，已有数据库按运维手册执行迁移。
+启动服务前，开发者需要准备一个本地 PostgreSQL 数据库，并按配置表设置 `ZHIXIN_DATABASE_URL`、`ZHIXIN_CODE_SECRET`、`ZHIXIN_TELEMETRY_SECRET`、`ZHIXIN_ADMIN_TOKEN` 和 `ZHIXIN_SECRET_KEY`。这些值应保存在仓库外，重启后继续使用原值。模型密钥写入时使用 v2，旧密文在重新录入密钥前仍按 v1 读取。旧密码摘要在密码登录成功时升级，默认 256 MiB 预算允许四次并发计算，详见 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md)。只有首次连接空库时才设置 `ZHIXIN_APPLY_SCHEMA=1`，已有数据库按运维手册执行迁移。
 
 ```bash
 cd server

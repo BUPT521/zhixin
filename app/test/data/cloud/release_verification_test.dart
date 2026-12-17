@@ -1,13 +1,65 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/cloud/release_verification.dart';
+import 'package:zhixin/domain/models/server_models.dart';
 
 /// 发布清单的哈希与签名核对：哈希表示、PEM 解析与 Ed25519 验签。
 void main() {
+  test('Go 生成的 ML-DSA-65 签名覆盖清单全部字段，缺签或替换字段均拒绝', () async {
+    final fixture = jsonDecode(
+      File('test/data/cloud/mldsa_vector.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final entry = (fixture['releases'] as List).single as Map<String, dynamic>;
+    final key = fixture['public'] as String;
+    final release = ServerRelease.fromJson(entry);
+    final pem = fixture['ed'] as String;
+    expect(
+      await verifySignedRelease(
+        release: release,
+        publicKeyPem: pem,
+        mlDsaPublicKey: key,
+      ),
+      isTrue,
+    );
+    expect(
+      await verifySignedRelease(
+        release: release,
+        publicKeyPem: pem,
+        mlDsaPublicKey: '',
+      ),
+      isFalse,
+    );
+    expect(
+      await verifySignedRelease(
+        release: release,
+        publicKeyPem: '',
+        mlDsaPublicKey: key,
+      ),
+      isFalse,
+    );
+    expect(verifyManifestSignature(ServerRelease.fromJson(entry), key), isTrue);
+    expect(verifyManifestSignature(ServerRelease.fromJson(entry), ''), isFalse);
+    for (final name in entry.keys) {
+      final value = entry[name];
+      final changed = {...entry, name: value is int ? value + 1 : '${value}x'};
+      expect(
+        verifyManifestSignature(ServerRelease.fromJson(changed), key),
+        isFalse,
+        reason: name,
+      );
+    }
+    entry.remove('ml_dsa_signature');
+    expect(
+      verifyManifestSignature(ServerRelease.fromJson(entry), key),
+      isFalse,
+    );
+  });
+
   test('SHA-256 是小写十六进制的 64 位字符串', () {
     final hash = releaseSha256Hex(utf8.encode('知新'));
     expect(hash, hasLength(64));

@@ -505,7 +505,14 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 	if !ok {
 		return Tokens{}, ErrInvalidCredentials
 	}
-	tokens, err := s.issue(ctx, u.ID, device, u.PasswordHash)
+	var upgrade string
+	if strings.Contains(u.PasswordHash, "$"+legacyParams+"$") {
+		upgrade, err = s.hashPassword(ctx, password)
+		if err != nil {
+			return Tokens{}, err
+		}
+	}
+	tokens, err := s.issueWithUpgrade(ctx, u.ID, device, u.PasswordHash, upgrade)
 	if errors.Is(err, ErrNotFound) {
 		// 核对密码与写会话之间账号被删掉（另一台设备删号或管理后台注销）：这一次
 		// 已经没有可依附的账号行，按凭据错误结束，避免将 ErrNotFound 误报为服务端故障。
@@ -1098,17 +1105,22 @@ func (s *Service) deleteAccountStorage(ctx context.Context, userID string) error
 // 密码摘要，存储层在写会话的同一个事务或锁里再核对一次，登录核对密码与写会话
 // 之间如果重设了密码，这次登录不会留下会话。
 func (s *Service) issue(ctx context.Context, userID, device, expectedPasswordHash string) (Tokens, error) {
+	return s.issueWithUpgrade(ctx, userID, device, expectedPasswordHash, "")
+}
+
+func (s *Service) issueWithUpgrade(ctx context.Context, userID, device, expectedPasswordHash, upgrade string) (Tokens, error) {
 	now := s.now()
 	access, refresh := newToken(), newToken()
 	sess := Session{
-		ID:             newID(),
-		UserID:         userID,
-		DeviceName:     cleanDevice(device),
-		AccessHash:     hashToken(access),
-		RefreshHash:    hashToken(refresh),
-		AccessExpires:  now.Add(s.accessTTL),
-		RefreshExpires: now.Add(s.refreshTTL),
-		CreatedAt:      now,
+		PasswordUpgrade: upgrade,
+		ID:              newID(),
+		UserID:          userID,
+		DeviceName:      cleanDevice(device),
+		AccessHash:      hashToken(access),
+		RefreshHash:     hashToken(refresh),
+		AccessExpires:   now.Add(s.accessTTL),
+		RefreshExpires:  now.Add(s.refreshTTL),
+		CreatedAt:       now,
 	}
 	if err := s.store.CreateSession(ctx, sess, s.maxSessions, expectedPasswordHash); err != nil {
 		return Tokens{}, err

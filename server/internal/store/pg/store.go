@@ -341,6 +341,14 @@ func (s *Store) CreateSession(ctx context.Context, sess auth.Session, maxPerUser
 	if expectedPasswordHash != "" && currentHash != expectedPasswordHash {
 		return auth.ErrInvalidCredentials
 	}
+	if sess.PasswordUpgrade != "" {
+		if expectedPasswordHash == "" {
+			return auth.ErrInvalidCredentials
+		}
+		if err := q.UpdatePassword(ctx, db.UpdatePasswordParams{ID: sess.UserID, PasswordHash: sess.PasswordUpgrade}); err != nil {
+			return err
+		}
+	}
 	if err := q.DeleteOldestSessions(ctx, db.DeleteOldestSessionsParams{
 		UserID: sess.UserID,
 		Keep:   int32(maxPerUser - 1),

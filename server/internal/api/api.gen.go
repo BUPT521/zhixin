@@ -1394,6 +1394,9 @@ type Release struct {
 	// MinVersion 低于它的客户端在提示里加上建议尽快更新的说明，不阻断使用
 	MinVersion *string `json:"min_version,omitempty"`
 
+	// MlDsaSignature 整条发布记录的 ML-DSA-65 签名（base64）。
+	MlDsaSignature string `json:"ml_dsa_signature"`
+
 	// Notes 这一版的更新说明
 	Notes *string `json:"notes,omitempty"`
 

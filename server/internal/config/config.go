@@ -10,6 +10,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"net/mail"
@@ -106,7 +107,7 @@ type Config struct {
 	// 确认的账号由每日清理删除，释放邮箱与账号行（ADR-0037）。
 	UnverifiedKeepDays int
 	// Argon2MemoryBudgetMiB 是密码哈希同时占用的内存预算；并发上限由它除以
-	// 单次哈希的 19 MiB 算出，注册、登录、重设密码与删号共用这个上限。
+	// 单次哈希的 64 MiB 算出，注册、登录、重设密码与删号共用这个上限。
 	Argon2MemoryBudgetMiB int
 	// MaxSessionsPerUser 是每个账号保留的会话数上限，新登录超过时删最旧的。
 	MaxSessionsPerUser int
@@ -420,7 +421,7 @@ func Load(getenv func(string) string) (Config, error) {
 			AccessKey: get("ZHIXIN_S3_ACCESS_KEY", ""),
 			SecretKey: get("ZHIXIN_S3_SECRET_KEY", ""),
 			Region:    get("ZHIXIN_S3_REGION", ""),
-			UseSSL:    boolean("ZHIXIN_S3_USE_SSL", "0"),
+			UseSSL:    boolean("ZHIXIN_S3_USE_SSL", "1"),
 			Referer:   get("ZHIXIN_S3_REFERER", ""),
 		},
 
@@ -563,6 +564,9 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("ZHIXIN_SECRET_KEY is required when ZHIXIN_ADMIN_TOKEN and ZHIXIN_DATABASE_URL are set"))
 	}
 	if cfg.S3.Configured() {
+		if !cfg.S3.UseSSL && !isLoopbackHost(endpointHost(cfg.S3.Endpoint)) {
+			errs = append(errs, errors.New("ZHIXIN_S3_USE_SSL: 非回环对象存储必须使用 HTTPS"))
+		}
 		if cfg.S3.AccessKey == "" || cfg.S3.SecretKey == "" {
 			errs = append(errs, errors.New("ZHIXIN_S3_ACCESS_KEY and ZHIXIN_S3_SECRET_KEY are required when ZHIXIN_S3_ENDPOINT is set"))
 		}
@@ -592,11 +596,11 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("ZHIXIN_SMTP_PASSWORD is required when ZHIXIN_SMTP_USERNAME is set"))
 		}
 	}
-	// 带认证的信连接如果跨出本机又不加密，口令与验证码会以明文经过网络；
+	// 邮件连接如果跨出本机又不加密，验证码会以明文经过网络；
 	// 只允许回环地址在 none 模式下联调。
-	if cfg.SMTPAddr != "" && cfg.SMTPUsername != "" && cfg.SMTPTLS == "none" {
-		if host := smtpHost(cfg.SMTPAddr); !isLoopbackHost(host) {
-			errs = append(errs, fmt.Errorf("ZHIXIN_SMTP_TLS: 带认证的非回环 SMTP 连接必须使用 starttls 或 implicit，不能是 none（%s）", host))
+	if cfg.SMTPAddr != "" && cfg.SMTPTLS == "none" {
+		if host := endpointHost(cfg.SMTPAddr); !isLoopbackHost(host) {
+			errs = append(errs, fmt.Errorf("ZHIXIN_SMTP_TLS: 非回环 SMTP 连接必须使用 starttls 或 implicit，不能是 none（%s）", host))
 		}
 	}
 	// 生产配置自检：配置了数据库说明这是长期运行的实例，验证码邮件写日志、
@@ -644,10 +648,11 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.AccessTTL >= cfg.RefreshTTL {
 		errs = append(errs, errors.New("ZHIXIN_ACCESS_TTL must be shorter than ZHIXIN_REFRESH_TTL"))
 	}
-	// 发布清单不合法时启动直接失败：更新检查是公测前必须可用的功能，清单写错
-	// 却照常启动，客户端只会一直拿到空清单。
+	// 单签名清单不得下发。更新入口停用期间，登录与同步仍需可用。
 	releases, err := release.Load(cfg.ReleaseFile)
-	if err != nil {
+	if errors.Is(err, release.ErrUnsignedManifest) {
+		slog.Warn("发布清单缺少 ML-DSA-65 签名，暂停提供更新，直至部署双签名清单")
+	} else if err != nil {
 		errs = append(errs, err)
 	}
 	cfg.Releases = releases
@@ -738,8 +743,8 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// smtpHost 从 host:port 取主机名；解析不了时原样返回，交给回环判断处理。
-func smtpHost(addr string) string {
+// endpointHost 从 host:port 取主机名；解析不了时原样返回，交给回环判断处理。
+func endpointHost(addr string) string {
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return host
 	}

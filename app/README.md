@@ -208,15 +208,12 @@ S2 二级页包括讨论与单流工作区（`discussion_page.dart` 与 `discuss
 
 keystore 与口令由发版人保管，仓库与本机工程目录都不放：CI 把还原出来的 keystore 写到 runner 的临时目录，
 `key.properties` 里用绝对路径引用它，发版结束随 runner 一起销毁。发版任务在构建之后用 `apksigner` 核对证书
-不是 debug 证书，并核对 APK 里 arm64 目录下的 zvec C 库与桥接层动态依赖，随后对包体记录版本、提交与 SHA-256，再用 Ed25519 私钥产出发布清单的哈希与签名材料。发版任务还把仓库 Secret
+与已发布的 0.5.0 安装包的证书 SHA-256 指纹一致，并核对 APK 里 arm64 目录下的 zvec C 库与桥接层动态依赖，随后对包体记录版本、提交与 SHA-256，再用 Ed25519 与 ML-DSA-65 私钥签发清单。发版任务还把仓库 Secret
 `SENTRY_DSN` 通过 `--dart-define` 传给 `flutter build apk`（[release.yml](../.github/workflows/release.yml) 第 114 行）；它只用于启用崩溃上报，不参与签名与清单，变量为空或用户在设置里关闭崩溃上报时，应用不初始化 Sentry，也不发出任何上报请求。发版任务先复用 [app-verify.yml](../.github/workflows/app-verify.yml) 的静态检查与单元测试，通过之后再构建。
 
 ### 发布清单签名
 
-发布清单里的每一版安装包另有一把 Ed25519 签名密钥，签名对象是安装包 SHA-256 的小写十六进制字符串，应用据此确认安装包没有被替换；清单里的下载地址、版本号与更新说明不在签名范围内，由 HTTPS 保护。安装包本身由系统安装器在覆盖安装前核对签名。私钥的 PKCS8
-编码以 base64 放在仓库 Secret `RELEASE_SIGNING_KEY_BASE64` 里，CI 在发版任务的“签名与清单”一步用它签名；
-这一项与 keystore 的四项一样，缺失时发版任务直接失败，不会产出一份没有签名的清单片段。密钥的生成与保管
-由发版人完成，命令如下：
+新版客户端同时验证 Ed25519 和 ML-DSA-65 签名。发版人需要在仓库外分别生成两把独立的密钥，原有 Ed25519 密钥继续使用，首次配置时才执行下面的 Ed25519 命令。发版人应在安全的密钥管理系统中保存两把私钥的备份。
 
 ```bash
 openssl genpkey -algorithm Ed25519 -out release-signing.pem
@@ -224,14 +221,9 @@ openssl pkey -in release-signing.pem -pubout -out release-signing.pub.pem
 base64 -w0 release-signing.pem   # 结果填入仓库 Secret RELEASE_SIGNING_KEY_BASE64
 ```
 
-签名对象是安装包 SHA-256 的小写十六进制字符串本身，共 64 个 ASCII 字节，不加换行，也不签文件内容；
-CI 用 `openssl pkeyutl -sign -rawin` 对这段字符串生成 64 字节签名，再转成 base64 写进 `app-release.apk.sig`，
-同时产出 `app-release.apk.sha256`，两个文件与安装包一起上传为构件，并在 step summary 里给出可以直接填进
-发布清单的 JSON 片段。公钥以常量形式内置在应用里：把 `release-signing.pub.pem` 的内容原样填进
-`lib/platform/release_signing_key.dart` 的常量，或者构建时用
-`--dart-define=RELEASE_PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----…"` 传入，两种方式取其一。更新检查核对 HTTPS 地址和 SHA-256 格式，并使用随包公钥对哈希字符串验签；检查阶段不下载安装包，验签通过即提示更新，用户确认后由系统浏览器下载一次，系统安装器核对签名后覆盖安装。签名、公钥或哈希缺失时，应用不提示更新。官方发版任务核对签名私钥是否与仓库内置公钥配对。启动后的自动检查与设置页的“检查更新”走同一套流程，本次启动只自动
-检查一次。私钥与 keystore 一样只由发版人保管，不进仓库与本机工程目录；换密钥意味着旧版本应用无法验证
-新清单，发版说明要写明这一点，并在应用内置公钥的下一次发版里同步更新。
+Ed25519 公钥保存在 `lib/platform/release_signing_key.dart`，CI 核对公私钥配对后，对安装包 SHA-256 的 64 个小写十六进制 ASCII 字节签名，末尾不加换行。发版人另需在安全终端用 `openssl rand -base64 32` 生成独立的随机种子，将结果存入仓库 Secret `RELEASE_MLDSA_SEED`。在本地通过同名环境变量提供种子，在仓库的 `server/` 目录执行 `go run ./cmd/signrelease public`，将输出的公钥存入仓库变量 `RELEASE_MLDSA_PUBLIC_KEY`。CI 通过同名 Dart 构建参数固定公钥，缺少配置或密钥不配对时发版失败。本地构建若没有提供该参数，客户端不会提示更新。
+
+发版人启动工作流时填写最终 HTTPS 地址、建议的最低版本与更新说明，工作流生成 `releases.json` 并与哈希和签名文件一同上传。部署前应先升级服务端，使其能读取新增字段，再原样部署清单与对应的安装包。修改清单中的任何一项都需要重新签名。服务端停止下发单签名清单，客户端拒绝缺少任一签名的记录。浏览器负责下载，系统安装器负责核对 APK 签名，客户端没有核对浏览器下载的文件字节。详见 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md)。
 
 
 正式包在 Actions 里手动运行 [release.yml](../.github/workflows/release.yml)（“发版”），用仓库 Secrets 里的签名配置生成；本机不出正式包。版本号按 [03 第 3 节](../docs/03-团队分工与协作.md#3-交付节奏)递增，取值以本目录 `pubspec.yaml` 的 `version` 一行为准，只由发版人（见 [03 第 2 节](../docs/03-团队分工与协作.md#2-角色)）在发包前修改；开发包的版本名带 `-dev` 且按 `com.zhixin.app.dev` 另装一个应用，“我的”页的“关于”显示构建时写入的构建名与构建号，不另存版本常量；许可页同时列出知新自身的 MIT 许可与第三方组件许可，知新自身的许可从 `platform/app_license.dart` 读取，测试会核对它与仓库根目录的 `LICENSE` 同文。

@@ -33,11 +33,8 @@ void main() {
       if (failFetch) throw const ServerProblem.offline('测试断网');
       return releases;
     },
-    verifySignature: ({
-      required publicKeyPem,
-      required sha256Hex,
-      required signatureBase64,
-    }) async => signatureValid,
+    verifySignature: ({required publicKeyPem, required release}) async =>
+        signatureValid,
   );
 
   ServerRelease release({
@@ -114,11 +111,8 @@ void main() {
         fetches++;
         return [release()];
       },
-      verifySignature: ({
-        required publicKeyPem,
-        required sha256Hex,
-        required signatureBase64,
-      }) async => true,
+      verifySignature: ({required publicKeyPem, required release}) async =>
+          true,
     );
     await pumpSettings(tester, updates, networkAllowed: ValueNotifier(false));
     expect(find.text('同意用户须知之后才能检查更新'), findsOneWidget);

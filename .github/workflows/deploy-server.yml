@@ -88,7 +88,10 @@ jobs:
           set -euo pipefail
           SHA=${GIT_SHA:0:12}
           NAME=zhixin-api.new-$SHA-$RUN_ID
-          SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+          # 服务器支持这两类混合交换，Runner 必须至少支持其中一种。
+          KEX=$(ssh -Q kex | grep -Ex 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | sort | paste -sd,)
+          test -n "$KEX"
+          SSH_OPTS=(-o "KexAlgorithms=$KEX" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
           scp -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
             server/zhixin-api.gz "$DEPLOY_USER@$DEPLOY_HOST:/opt/zhixin/bin/$NAME.gz"
           ssh -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \

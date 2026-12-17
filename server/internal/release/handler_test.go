@@ -37,7 +37,7 @@ func TestReleasesReturnsRequiredFieldsAndOptionalOnesOnlyWhenPresent(t *testing.
 	c := newClient(t, []Entry{
 		{
 			Platform: "android", Version: "0.2.0", Build: 2,
-			URL: "https://example.test/a.apk", SHA256: zeroSHA, Signature: testSignature, Notes: "说明",
+			URL: "https://example.test/a.apk", SHA256: zeroSHA, Signature: testSignature, MLDSASignature: "signed", Notes: "说明",
 		},
 		{
 			Platform: "android-tablet", Version: "0.1.0", Build: 1,
@@ -65,7 +65,7 @@ func TestReleasesReturnsRequiredFieldsAndOptionalOnesOnlyWhenPresent(t *testing.
 	if _, ok := first["size"]; ok {
 		t.Fatalf("没写大小时不应出现 size：%v", first)
 	}
-	if first["signature"] != testSignature {
+	if first["ml_dsa_signature"] != "signed" || first["signature"] != testSignature {
 		t.Fatalf("响应必须带签名：%v", first)
 	}
 	if first["notes"] != "说明" || first["version"] != "0.2.0" || first["build"] != float64(2) {

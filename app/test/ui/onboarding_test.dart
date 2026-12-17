@@ -77,11 +77,7 @@ void main() {
       updateChecks++;
       return const [];
     },
-    verifySignature: ({
-      required publicKeyPem,
-      required sha256Hex,
-      required signatureBase64,
-    }) async => true,
+    verifySignature: ({required publicKeyPem, required release}) async => true,
   );
 
   /// 等界面出现某个东西：真实等待让文件与网络完成，假时间让界面重建。

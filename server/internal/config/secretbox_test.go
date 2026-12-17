@@ -13,7 +13,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(sealed, "v1:") || strings.Contains(sealed, "sk-secret") {
+	if !strings.HasPrefix(sealed, "v2:") || strings.Contains(sealed, "sk-secret") {
 		t.Fatalf("密文格式不对或泄露了明文：%q", sealed)
 	}
 	again, _ := b.Seal("sk-secret-1234", "p1")
@@ -60,5 +60,20 @@ func TestParseKey(t *testing.T) {
 	}
 	if _, err := ParseKey("@@@"); err == nil {
 		t.Fatal("非 base64 应被拒绝")
+	}
+}
+
+func TestLegacyCiphertextAndVersionBinding(t *testing.T) {
+	b := Random()
+	nonce := make([]byte, b.legacy.NonceSize())
+	v1 := "v1:" + base64.StdEncoding.EncodeToString(b.legacy.Seal(nonce, nonce, []byte("key"), []byte("provider")))
+	if plain, err := b.Open(v1, "provider"); err != nil || plain != "key" {
+		t.Fatal(err)
+	}
+	v2, _ := b.Seal("key", "provider")
+	for _, bad := range []string{"v2:" + v1[3:], "v1:" + v2[3:], "v3:" + v2[3:], v2[:12]} {
+		if _, err := b.Open(bad, "provider"); !errors.Is(err, ErrUndecryptable) {
+			t.Fatal("bad envelope accepted")
+		}
 	}
 }

@@ -7,7 +7,8 @@ import (
 	"testing"
 )
 
-const manifestBody = `{
+var testMLDSA = strings.Repeat("A", 4412)
+var manifestBody = `{
   "releases": [
     {
       "platform": "android",
@@ -17,6 +18,7 @@ const manifestBody = `{
       "url": "https://example.test/zhixin-0.2.0.apk",
       "sha256": "` + zeroSHA + `",
       "signature": "` + testSignature + `",
+      "ml_dsa_signature": "` + testMLDSA + `",
       "size": 48200000,
       "min_version": "0.1.0",
       "notes": "登录、云端备份与同步"
@@ -61,7 +63,7 @@ func TestLoadReadsManifest(t *testing.T) {
 }
 
 func TestLoadTrimsAndAllowsEmptyList(t *testing.T) {
-	path := writeManifest(t, `{"releases":[{"platform":" android ","version":" 0.2.0 ","build":1,"url":"https://example.test/a.apk","sha256":"`+zeroSHA+`","signature":"`+testSignature+`"}]}`)
+	path := writeManifest(t, `{"releases":[{"platform":" android ","version":" 0.2.0 ","build":1,"url":"https://example.test/a.apk","sha256":"`+zeroSHA+`","signature":"`+testSignature+`","ml_dsa_signature":"`+testMLDSA+`"}]}`)
 	entries, err := Load(path)
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -119,8 +121,8 @@ func TestLoadRejectsBadManifest(t *testing.T) {
 		{"哈希格式不对", `{"releases":[{"platform":"android","version":"0.2.0","build":1,"url":"https://example.test/a.apk","sha256":"abc"}]}`},
 		{"签名格式不对", `{"releases":[{"platform":"android","version":"0.2.0","build":1,"url":"https://example.test/a.apk","sha256":"` + zeroSHA + `","signature":"not-base64"}]}`},
 		{"平台重复", `{"releases":[
-			{"platform":"android","version":"0.1.0","build":1,"url":"https://example.test/a.apk","sha256":"` + zeroSHA + `","signature":"` + testSignature + `"},
-			{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/b.apk","sha256":"` + zeroSHA + `","signature":"` + testSignature + `"}
+			{"platform":"android","version":"0.1.0","build":1,"url":"https://example.test/a.apk","sha256":"` + zeroSHA + `","signature":"` + testSignature + `","ml_dsa_signature":"` + testMLDSA + `"},
+			{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/b.apk","sha256":"` + zeroSHA + `","signature":"` + testSignature + `","ml_dsa_signature":"` + testMLDSA + `"}
 		]}`},
 	}
 	for _, tc := range cases {
@@ -139,5 +141,13 @@ func TestLoadErrorMessageNamesThePlatform(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "android") {
 		t.Fatalf("错误信息应指出是哪一条：%v", err)
+	}
+}
+
+func TestRejectUnsignedOrMalformedMLDSA(t *testing.T) {
+	for _, sig := range []string{"", "abcd", testMLDSA[:4408], "!" + testMLDSA[1:]} {
+		if _, err := Load(writeManifest(t, strings.Replace(manifestBody, testMLDSA, sig, 1))); err == nil {
+			t.Fatal("accepted invalid ML-DSA signature")
+		}
 	}
 }

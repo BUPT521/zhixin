@@ -641,6 +641,7 @@ class ServerRelease {
     this.publishedAt = '',
     this.sha256 = '',
     this.signature = '',
+    this.mlDsaSignature = '',
     this.size = 0,
     this.minVersion = '',
     this.notes = '',
@@ -654,6 +655,7 @@ class ServerRelease {
     publishedAt: json['published_at'] as String? ?? '',
     sha256: json['sha256'] as String? ?? '',
     signature: json['signature'] as String? ?? '',
+    mlDsaSignature: json['ml_dsa_signature'] as String? ?? '',
     size: (json['size'] as num?)?.toInt() ?? 0,
     minVersion: json['min_version'] as String? ?? '',
     notes: json['notes'] as String? ?? '',
@@ -670,6 +672,7 @@ class ServerRelease {
 
   /// 对 [sha256] 十六进制字符串的 Ed25519 签名（base64）。
   final String signature;
+  final String mlDsaSignature;
   final int size;
   final String minVersion;
   final String notes;

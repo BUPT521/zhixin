@@ -37,6 +37,7 @@ func entryJSON(e Entry) api.Release {
 		Sha256:    e.SHA256,
 		Signature: e.Signature,
 	}
+	out.MlDsaSignature = e.MLDSASignature
 	if e.PublishedAt != "" {
 		v := e.PublishedAt
 		out.PublishedAt = &v

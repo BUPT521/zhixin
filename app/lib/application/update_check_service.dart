@@ -1,7 +1,7 @@
 /// 应用内更新检查：读公开发布清单，按平台取一项，比较版本，核对 https 与
 /// SHA-256 格式，再用内置公钥核对清单签名。
 ///
-/// 检查阶段不下载安装包：清单签名对象是安装包 SHA-256 字符串，验签通过即可
+/// 检查阶段不下载安装包：安装包哈希与整条清单记录分别验签，两项都通过才可
 /// 判定有更新；安装包由系统浏览器在用户确认后下载一次，系统安装器在覆盖安装前
 /// 核对安装包签名。网络读取与验签都拆成可注入的函数，单元测试不需要真的联网；
 /// 生产路径只用 [ServerClient] 读清单。检查本身不提示、不改界面：调用方按
@@ -92,8 +92,7 @@ typedef ReleaseFetcher = Future<List<ServerRelease>> Function(String baseUrl);
 /// 用内置公钥核对清单签名；失败返回 false。
 typedef ReleaseSignatureChecker = Future<bool> Function({
   required String publicKeyPem,
-  required String sha256Hex,
-  required String signatureBase64,
+  required ServerRelease release,
 });
 
 /// 应用内更新检查；一个实例可以重复使用，本次启动只检查一次由调用方控制。
@@ -110,7 +109,7 @@ class UpdateCheckService {
     bool Function()? networkAllowed,
   }) : _fetchReleases =
            fetchReleases ?? ((baseUrl) => _fetchReleasesFrom(baseUrl, timeout)),
-       _verifySignature = verifySignature ?? verifyReleaseSignature,
+       _verifySignature = verifySignature ?? verifySignedRelease,
        _allowNetwork = networkAllowed;
 
   /// 当前知新服务地址；设备未保存实例地址时使用编译时默认值。
@@ -225,8 +224,7 @@ class UpdateCheckService {
       if (signature.isNotEmpty && publicKeyPem.trim().isNotEmpty) {
         valid = await _verifySignature(
           publicKeyPem: publicKeyPem,
-          sha256Hex: expected,
-          signatureBase64: signature,
+          release: release,
         );
       }
     } catch (error, stack) {

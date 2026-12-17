@@ -13,13 +13,12 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// argon2id parameters follow the OWASP minimum (19 MiB, t=2, p=1). They are
-// encoded into every hash, so raising them later only affects new hashes.
+// RFC 9106 §4 的第二组推荐参数。
 // argonMemoryKiB 是单次哈希占用的内存，密码预算用的 MiB 数由它换算（budget.go）。
 const (
-	argonMemoryKiB = 19 * 1024
-	argonTime      = 2
-	argonThreads   = 1
+	argonMemoryKiB = 64 * 1024
+	argonTime      = 3
+	argonThreads   = 4
 	argonKeyLen    = 32
 	argonSaltLen   = 16
 )
@@ -39,18 +38,8 @@ func HashPassword(password string) (string, error) {
 
 var errBadHash = errors.New("auth: malformed password hash")
 
-// 校验库里哈希时的参数上限。哈希由服务端按 argonMemoryKiB 那组参数写入，正常
-// 不会越界；一旦库里出现几百 MiB 或几万次迭代的哈希（改库、导入旧数据、被写入
-// 异常值），一次登录就能占满内存与 CPU，所以在计算之前先按这些上限拒绝。
-const (
-	argonMaxMemoryKiB = 512 * 1024
-	argonMaxTime      = 10
-	argonMaxThreads   = 16
-	argonMinSaltLen   = 8
-	argonMaxSaltLen   = 64
-	argonMinKeyLen    = 16
-	argonMaxKeyLen    = 64
-)
+// 仅接受项目实际写入的两套参数，校验占用不得超过预算中的单次上限。
+const legacyParams = "m=19456,t=2,p=1"
 
 // hashParams 是从 PHC 字符串解析并校验过的参数。
 type hashParams struct {
@@ -64,31 +53,27 @@ type hashParams struct {
 // parsePasswordHash 解析 PHC 格式并校验参数范围，任何不合法都返回 errBadHash，
 // 调用方据此把它当作凭据错误，不再继续计算。
 func parsePasswordHash(encoded string) (hashParams, error) {
+	if len(encoded) > 128 {
+		return hashParams{}, errBadHash
+	}
 	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" {
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
 		return hashParams{}, errBadHash
 	}
-	var version int
-	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
+	mem, iter, threads := uint32(argonMemoryKiB), uint32(argonTime), uint8(argonThreads)
+	switch parts[3] {
+	case legacyParams:
+		mem, iter, threads = 19456, 2, 1
+	case fmt.Sprintf("m=%d,t=%d,p=%d", mem, iter, threads):
+	default:
 		return hashParams{}, errBadHash
 	}
-	var mem, iter uint32
-	var threads uint8
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &mem, &iter, &threads); err != nil {
+	salt, err := b64.Strict().DecodeString(parts[4])
+	if err != nil || len(salt) != argonSaltLen || b64.EncodeToString(salt) != parts[4] {
 		return hashParams{}, errBadHash
 	}
-	// 迭代数与并行度为 0 时 argon2 会 panic，上限则挡住故意放大的参数。
-	if mem == 0 || mem > argonMaxMemoryKiB ||
-		iter < 1 || iter > argonMaxTime ||
-		threads < 1 || threads > argonMaxThreads {
-		return hashParams{}, errBadHash
-	}
-	salt, err := b64.DecodeString(parts[4])
-	if err != nil || len(salt) < argonMinSaltLen || len(salt) > argonMaxSaltLen {
-		return hashParams{}, errBadHash
-	}
-	key, err := b64.DecodeString(parts[5])
-	if err != nil || len(key) < argonMinKeyLen || len(key) > argonMaxKeyLen {
+	key, err := b64.Strict().DecodeString(parts[5])
+	if err != nil || len(key) != argonKeyLen || b64.EncodeToString(key) != parts[5] {
 		return hashParams{}, errBadHash
 	}
 	return hashParams{memory: mem, time: iter, threads: threads, salt: salt, key: key}, nil

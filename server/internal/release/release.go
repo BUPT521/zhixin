@@ -11,6 +11,7 @@ package release
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,8 @@ var (
 	platformPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
+var ErrUnsignedManifest = errors.New("release: missing ML-DSA-65 signature")
+
 // Entry 是发布清单里一个平台的一条记录。
 type Entry struct {
 	// Platform 是平台名，例如 android。
@@ -48,7 +51,8 @@ type Entry struct {
 	// 被替换的包，因此不再允许省略。
 	SHA256 string `json:"sha256"`
 	// Signature 是安装包 SHA-256 的 Ed25519 签名（base64），由应用使用内置公钥验证。
-	Signature string `json:"signature"`
+	Signature      string `json:"signature"`
+	MLDSASignature string `json:"ml_dsa_signature"`
 	// Size 是安装包的字节数，可选。
 	Size int64 `json:"size"`
 	// MinVersion 是建议客户端保持的最低版本；低于它的客户端在提示里用建议尽快
@@ -128,6 +132,13 @@ func Load(path string) ([]Entry, error) {
 		sig, err := base64.StdEncoding.DecodeString(e.Signature)
 		if err != nil || len(sig) != ed25519.SignatureSize {
 			return nil, fmt.Errorf("release: %s 的 signature 必须是 %d 字节 Ed25519 签名的 base64", e.Platform, ed25519.SignatureSize)
+		}
+		if e.MLDSASignature == "" {
+			return nil, ErrUnsignedManifest
+		}
+		raw, err := base64.StdEncoding.Strict().DecodeString(e.MLDSASignature)
+		if err != nil || len(raw) != mldsa.MLDSA65().SignatureSize() || base64.StdEncoding.EncodeToString(raw) != e.MLDSASignature {
+			return nil, fmt.Errorf("release: %s 的 ML-DSA-65 签名格式错误", e.Platform)
 		}
 	}
 	return m.Releases, nil
