@@ -20,13 +20,17 @@ import (
 
 const prefix = "v2:"
 
-// ErrUndecryptable 表示密文损坏或者不是用当前密钥加密的。
+// ErrUndecryptable 表示密文损坏，或者不是用当前密钥与上一把密钥加密的。
 var ErrUndecryptable = errors.New("secretbox: cannot decrypt with the current key")
 
-// Box 用一把固定密钥加解密。零值不可用，用 New 或 Random 创建。
+// Box 用一把固定密钥加解密。零值不可用，用 New、NewWithPrevious 或 Random
+// 创建。配置了上一把主密钥时，Open 在当前密钥解不开之后再用上一把试一次，Seal
+// 始终只写当前密钥的 v2 密文。
 type Box struct {
-	aead   cipher.AEAD
-	legacy cipher.AEAD
+	aead       cipher.AEAD
+	legacy     cipher.AEAD
+	prevAEAD   cipher.AEAD
+	prevLegacy cipher.AEAD
 }
 
 // ParseKey 解析 ZHIXIN_SECRET_KEY：标准或 URL 安全的 base64，带不带填充都可以，
@@ -44,8 +48,33 @@ func ParseKey(s string) ([]byte, error) {
 	return nil, errors.New("not valid base64; generate one with `openssl rand -base64 32`")
 }
 
-// New 用 32 字节密钥创建 Box。
+// New 用 32 字节密钥创建 Box，不配置上一把密钥。
 func New(key []byte) (*Box, error) {
+	return NewWithPrevious(key, nil)
+}
+
+// NewWithPrevious 用当前密钥与上一把主密钥创建 Box：Seal 只写当前密钥的 v2
+// 密文，Open 先试当前密钥，解不开再试上一把，供主密钥轮换之后读取旧密文。上一把
+// 为空表示没有配置；非空时同样必须是 32 字节。
+func NewWithPrevious(current, previous []byte) (*Box, error) {
+	b, err := newCiphers(current)
+	if err != nil {
+		return nil, err
+	}
+	if len(previous) == 0 {
+		return b, nil
+	}
+	prev, err := newCiphers(previous)
+	if err != nil {
+		return nil, err
+	}
+	b.prevAEAD, b.prevLegacy = prev.aead, prev.legacy
+	return b, nil
+}
+
+// newCiphers 由一把 32 字节主密钥构造两个 AEAD：aead 是 v2 的 HKDF 派生密钥加
+// 随机 nonce，legacy 是 v1 直接使用主密钥的显式 nonce 形式。
+func newCiphers(key []byte) (*Box, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("secretbox: want a 32-byte key, got %d", len(key))
 	}
@@ -53,7 +82,7 @@ func New(key []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := cipher.NewGCM(block)
+	legacy, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, err
 	}
@@ -65,11 +94,11 @@ func New(key []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	current, err := cipher.NewGCMWithRandomNonce(v2)
+	aead, err := cipher.NewGCMWithRandomNonce(v2)
 	if err != nil {
 		return nil, err
 	}
-	return &Box{aead: current, legacy: aead}, nil
+	return &Box{aead: aead, legacy: legacy}, nil
 }
 
 // Random 生成一把只在本进程有效的密钥，供测试使用。
@@ -98,11 +127,11 @@ func (b *Box) Open(sealed, aad string) (string, error) {
 	if sealed == "" {
 		return "", nil
 	}
-	aead := b.aead
+	aead, previous := b.aead, b.prevAEAD
 	body, ok := strings.CutPrefix(sealed, prefix)
 	if !ok {
 		body, ok = strings.CutPrefix(sealed, "v1:")
-		aead = b.legacy
+		aead, previous = b.legacy, b.prevLegacy
 	}
 	if !ok {
 		return "", ErrUndecryptable
@@ -114,7 +143,15 @@ func (b *Box) Open(sealed, aad string) (string, error) {
 	n := aead.NonceSize()
 	plain, err := aead.Open(nil, raw[:n], raw[n:], []byte(aad))
 	if err != nil {
-		return "", ErrUndecryptable
+		// 当前密钥解不开时再试上一把；上一把为空或同样解不开都按不可解密处理，
+		// 不把“是哪一把密钥”泄露给调用方。
+		if previous == nil {
+			return "", ErrUndecryptable
+		}
+		plain, err = previous.Open(nil, raw[:n], raw[n:], []byte(aad))
+		if err != nil {
+			return "", ErrUndecryptable
+		}
 	}
 	return string(plain), nil
 }

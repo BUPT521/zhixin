@@ -269,6 +269,12 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "")
+	case errors.Is(err, ErrPasswordUpgradeRequired):
+		// 密码本身正确，但摘要仍是旧参数且已过升级截止：这次不发会话，退掉登录
+		// 失败预算的一枚令牌，客户端据此引导用户用邮箱验证码登录并重设密码。
+		refund()
+		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired,
+			"the stored password hash predates the legacy password deadline; sign in with an email code and reset the password")
 	case err != nil:
 		refund()
 		httpx.WriteInternal(w, r, h.log, err)

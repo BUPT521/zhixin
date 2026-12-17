@@ -44,6 +44,10 @@ var (
 	// ErrEmailDomainNotAllowed 表示注册用的邮箱后缀不在内测范围内。登录与找回
 	// 密码不受这条限制，已经有账号的其他邮箱仍然可以继续使用。
 	ErrEmailDomainNotAllowed = errors.New("auth: email domain is not allowed")
+	// ErrPasswordUpgradeRequired 表示账号的密码摘要仍是旧 Argon2id 参数，并且已经
+	// 过了配置的升级截止时间；密码本身校验通过，但这次登录不再发放会话，客户端
+	// 需要改走邮箱验证码登录并重设密码。
+	ErrPasswordUpgradeRequired = errors.New("auth: legacy password hash requires an upgrade before sign-in")
 )
 
 // Tokens is what the client stores after sign-in.
@@ -100,6 +104,10 @@ type Service struct {
 	// 时间仍未确认的账号由每日清理删除。生产由装配处用配置值调用
 	// SetUnverifiedKeep 覆盖；未装配时的兜底只服务测试。
 	unverifiedKeep time.Duration
+
+	// legacyPasswordDeadline 是旧 Argon2id 摘要的最后升级期限；零值表示不设
+	// 截止，旧摘要的密码登录成功后照常升级并发放会话。
+	legacyPasswordDeadline time.Time
 
 	// registerEmailDomains 是注册允许的邮箱域名，按 @ 之后的部分精确匹配；
 	// 为空表示不限制。支持运行时通过管理端动态调整，由 domainsMu 保护。
@@ -237,6 +245,13 @@ func (s *Service) SetUnverifiedKeep(days int) {
 	if days > 0 {
 		s.unverifiedKeep = time.Duration(days) * 24 * time.Hour
 	}
+}
+
+// SetLegacyPasswordDeadline 设定旧 Argon2id 摘要的最后升级期限，零值表示不设
+// 截止。装配处用配置值调用；到点之后，仍用旧参数摘要的账号在密码校验通过后由
+// Login 返回 ErrPasswordUpgradeRequired，处理器回 403。
+func (s *Service) SetLegacyPasswordDeadline(deadline time.Time) {
+	s.legacyPasswordDeadline = deadline
 }
 
 // SetRegisterEmailDomains 限定注册允许的邮箱域名，按 @ 之后的部分精确匹配；
@@ -505,8 +520,14 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 	if !ok {
 		return Tokens{}, ErrInvalidCredentials
 	}
+	legacy := IsLegacyPasswordHash(u.PasswordHash)
+	// 密码已经核对通过，但摘要仍是旧参数且已过截止时间：不再升级摘要，也不发放
+	// 会话，返回专门的错误让客户端改走邮箱验证码登录并重设密码。
+	if legacy && !s.legacyPasswordDeadline.IsZero() && !s.now().Before(s.legacyPasswordDeadline) {
+		return Tokens{}, ErrPasswordUpgradeRequired
+	}
 	var upgrade string
-	if strings.Contains(u.PasswordHash, "$"+legacyParams+"$") {
+	if legacy {
 		upgrade, err = s.hashPassword(ctx, password)
 		if err != nil {
 			return Tokens{}, err

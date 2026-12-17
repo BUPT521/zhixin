@@ -65,7 +65,9 @@ func prepareStartup(ctx context.Context, cfg config.Config, catalog llmproxy.Cat
 	key := cfg.SecretKey
 	var box *config.Box
 	if len(key) > 0 {
-		box, err = config.New(key)
+		// 主密钥轮换期间配置了上一把密钥时，读取旧密文仍能解开；新写入的密文
+		// 始终用当前密钥，实际重加密交给 zhixin-api reencrypt-provider-keys。
+		box, err = config.NewWithPrevious(key, cfg.SecretKeyPrevious)
 		if err != nil {
 			return startupDependencies{}, fmt.Errorf("ZHIXIN_SECRET_KEY is unusable: %w", err)
 		}

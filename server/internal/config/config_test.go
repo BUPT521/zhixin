@@ -605,6 +605,31 @@ func TestLoadAdminAndSecretKey(t *testing.T) {
 	}
 }
 
+// 旧密码摘要的升级截止时间来自环境变量，只接受 RFC3339；空值表示不设截止，
+// 写错时拒绝启动。
+func TestLoadLegacyPasswordDeadline(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ZHIXIN_LEGACY_PASSWORD_DEADLINE": "2027-01-01T00:00:00Z"}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC); !cfg.LegacyPasswordDeadline.Equal(want) {
+		t.Fatalf("截止时间应为 %v，得到 %v", want, cfg.LegacyPasswordDeadline)
+	}
+	cfg, err = Load(env(nil))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.LegacyPasswordDeadline.IsZero() {
+		t.Fatalf("未配置时不应设截止：%v", cfg.LegacyPasswordDeadline)
+	}
+	for _, raw := range []string{"2027-01-01", "2027-13-01T00:00:00Z", "tomorrow"} {
+		if _, err := Load(env(map[string]string{"ZHIXIN_LEGACY_PASSWORD_DEADLINE": raw})); err == nil ||
+			!strings.Contains(err.Error(), "ZHIXIN_LEGACY_PASSWORD_DEADLINE") {
+			t.Fatalf("%q: want ZHIXIN_LEGACY_PASSWORD_DEADLINE error, got %v", raw, err)
+		}
+	}
+}
+
 // 即刻收的商品 ID 从「即刻收」小程序复制，形态固定；回调地址写错时启动就该拒绝，
 // 而不是等到第一次购买才报错。
 func TestParseNowPay(t *testing.T) {
@@ -840,4 +865,32 @@ func (k *releaseTestKeys) writeManifest(t *testing.T, opts manifestOptions) stri
 		t.Fatalf("write manifest: %v", err)
 	}
 	return path
+}
+
+// 主密钥轮换的上一把密钥按 32 字节 base64 解析，空值表示没有配置，格式不对时
+// 拒绝启动。
+func TestLoadPreviousSecretKey(t *testing.T) {
+	key := "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="   // 32 字节
+	other := "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU=" // 另 32 字节
+	cfg, err := Load(env(map[string]string{
+		"ZHIXIN_SECRET_KEY":          key,
+		"ZHIXIN_SECRET_KEY_PREVIOUS": other,
+	}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.SecretKey) != 32 || len(cfg.SecretKeyPrevious) != 32 || string(cfg.SecretKey) == string(cfg.SecretKeyPrevious) {
+		t.Fatalf("两把密钥应分别解析：%d %d", len(cfg.SecretKey), len(cfg.SecretKeyPrevious))
+	}
+	cfg, err = Load(env(map[string]string{"ZHIXIN_SECRET_KEY": key}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SecretKeyPrevious != nil {
+		t.Fatalf("未配置上一把密钥时应为空：%v", cfg.SecretKeyPrevious)
+	}
+	if _, err := Load(env(map[string]string{"ZHIXIN_SECRET_KEY_PREVIOUS": "c2hvcnQ="})); err == nil ||
+		!strings.Contains(err.Error(), "ZHIXIN_SECRET_KEY_PREVIOUS") {
+		t.Fatalf("坏密钥应报 ZHIXIN_SECRET_KEY_PREVIOUS，得到 %v", err)
+	}
 }

@@ -43,6 +43,7 @@ class ServerProblem implements Exception {
     'offline' => '无法连接服务端，请检查网络与服务地址',
     'unauthorized' => '登录状态已失效，请重新登录',
     'invalid_credentials' => '邮箱或密码不正确',
+    'password_upgrade_required' => '当前密码需要升级，请用邮箱验证码登录后重设密码',
     'invalid_code' => '验证码不正确或已经过期，可以重新获取',
     'identifier_taken' => '这个邮箱已经注册过，可以直接登录',
     'email_domain_not_allowed' => _emailDomainMessage,

@@ -20,4 +20,12 @@ void main() {
     );
     expect(problem.userMessage, '云端附件空间已满：已用 2 KB，上限 5 B');
   });
+
+  test('旧密码摘要过了升级截止时说明改用验证码登录后重设', () {
+    const problem = ServerProblem(
+      code: 'password_upgrade_required',
+      status: 403,
+    );
+    expect(problem.userMessage, '当前密码需要升级，请用邮箱验证码登录后重设密码');
+  });
 }
