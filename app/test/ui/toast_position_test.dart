@@ -172,6 +172,100 @@ void main() {
     );
   });
 
+  testWidgets('键盘 viewInsets 变化只重排短提示，不重建页面与 FToaster', (tester) async {
+    const screenHeight = 844.0;
+    tester.view.physicalSize = const Size(390, screenHeight);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+
+    var pageBuilds = 0;
+    var rootBuilds = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: const [
+          ...GlobalMaterialLocalizations.delegates,
+          forui.FLocalizations.delegate,
+        ],
+        builder: (context, child) => forui.FTheme(
+          data: zhixinForuiTheme,
+          child: ZhixinToaster(
+            child: _BuildCounter(onBuild: () => rootBuilds++, child: child!),
+          ),
+        ),
+        home: _BuildCounter(
+          onBuild: () => pageBuilds++,
+          child: Center(
+            child: Builder(
+              builder: (context) => forui.FButton(
+                onPress: () => showToast(context, '键盘上方的短提示'),
+                child: const Text('顺延'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('顺延'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('键盘上方的短提示'), findsOneWidget);
+
+    final restingToast = tester.getRect(find.byType(forui.FToast));
+    expect(restingToast.bottom, closeTo(screenHeight - 16, 0.5));
+    final pageBuildsAtRest = pageBuilds;
+    final rootBuildsAtRest = rootBuilds;
+
+    // 键盘分 10 步抬起，每步只换 viewInsets，如同系统键盘的动画帧。根部提示的
+    // 避让走 `FToaster` 内部的 `SafeArea`，提示层只重排，`ZhixinToaster` 与
+    // `FToaster` 都不该重建。
+    final rebuiltToasters = <Element>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is ZhixinToaster || element.widget is forui.FToaster) {
+        rebuiltToasters.add(element);
+      }
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (var step = 1; step <= 10; step++) {
+      final keyboard = 26.0 * step;
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pump();
+      expect(
+        tester.getRect(find.byType(forui.FToast)).bottom,
+        closeTo(screenHeight - keyboard - 16, 0.5),
+        reason: '第 $step 步键盘高度变化后提示仍按原公式上移',
+      );
+    }
+
+    // 提示底边按原公式贴在键盘上方：屏幕底 - 键盘高 - 基础间距 16。
+    final raisedToast = tester.getRect(find.byType(forui.FToast));
+    expect(raisedToast.bottom, closeTo(screenHeight - 260 - 16, 0.5));
+    expect(raisedToast.bottom, lessThan(restingToast.bottom));
+
+    // 页面仍然拿到根部数据：键盘高度照常可见，提示避让用的底部内边距不下传。
+    final pageContext = tester.element(find.text('顺延'));
+    expect(MediaQuery.paddingOf(pageContext).bottom, 0);
+    expect(MediaQuery.viewInsetsOf(pageContext).bottom, 260);
+    expect(
+      rebuiltToasters,
+      isEmpty,
+      reason: '键盘高度变化只让提示层重排，不重建 ZhixinToaster 与 FToaster',
+    );
+    expect(pageBuilds, pageBuildsAtRest, reason: '键盘高度变化只让短提示自身重新定位，页面子树不重建');
+    expect(
+      rootBuilds,
+      rootBuildsAtRest,
+      reason: '键盘高度变化不连带重建 ZhixinToaster 的根子节点',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('带操作的短提示与纯文字的一样高', (tester) async {
     await pumpToast(tester);
     final text = tester.getRect(find.byType(forui.FToast));
@@ -300,4 +394,18 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+/// 构建计数：包在要被观察的子树外面，每重建一次就记一次。
+class _BuildCounter extends StatelessWidget {
+  const _BuildCounter({required this.onBuild, required this.child});
+
+  final VoidCallback onBuild;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    onBuild();
+    return child;
+  }
 }

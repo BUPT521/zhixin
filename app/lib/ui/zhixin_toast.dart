@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:forui/forui.dart' as forui;
@@ -17,9 +18,36 @@ class _ToastClearanceEntry {
   double clearanceAboveSafe = 0.0;
 }
 
+/// 当前生效的底部控制层：是否随键盘一起上移、在安全区之上占用的净高度。
+///
+/// 宿主不重建 `FToaster`，只把这份数据换算成它内部 `SafeArea` 的底部内边距；
+/// 这里的相等判断用来避免高度没变时通知提示层。
+class _ToastClearance {
+  const _ToastClearance({
+    required this.ridesAboveKeyboard,
+    required this.clearanceAboveSafe,
+  });
+
+  final bool ridesAboveKeyboard;
+  final double clearanceAboveSafe;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ToastClearance &&
+      other.ridesAboveKeyboard == ridesAboveKeyboard &&
+      other.clearanceAboveSafe == clearanceAboveSafe;
+
+  @override
+  int get hashCode => Object.hash(ridesAboveKeyboard, clearanceAboveSafe);
+}
+
 /// 场景感知的短提示宿主：根据当前可见路由是否带悬浮底栏或悬浮输入条、以及
-/// 软键盘高度动态调整 `FToaster` 底部边距，避免二级页悬空、被键盘遮挡或压在
+/// 软键盘高度，把根部短提示抬到它们上方，避免二级页悬空、被键盘遮挡或压在
 /// 讨论输入胶囊之上。
+///
+/// `FToaster` 的样式固定为基础间距，避让高度都换算成它内部 `SafeArea` 的底部
+/// 内边距；键盘与底部控制层变化时 `FToaster` 本身不重建，其 `Overlay.wrap`
+/// 不会触发 `_entry.markNeedsBuild()`，页面子树因此不跟着重建。
 class ZhixinToaster extends StatefulWidget {
   const ZhixinToaster({required this.child, super.key});
 
@@ -34,6 +62,7 @@ class ZhixinToaster extends StatefulWidget {
 
 class _ZhixinToasterState extends State<ZhixinToaster> {
   final List<_ToastClearanceEntry> _entries = [];
+  final ValueNotifier<_ToastClearance?> _clearance = ValueNotifier(null);
   int _nextOrder = 0;
   bool _refreshScheduled = false;
 
@@ -72,18 +101,32 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
     if (!mounted) return;
     final scheduler = SchedulerBinding.instance;
     if (scheduler.schedulerPhase == SchedulerPhase.postFrameCallbacks) {
-      setState(() {});
+      _publishClearance();
       return;
     }
     if (_refreshScheduled) return;
     _refreshScheduled = true;
     scheduler.addPostFrameCallback((_) {
       _refreshScheduled = false;
-      if (mounted) setState(() {});
+      if (mounted) _publishClearance();
     });
     if (scheduler.schedulerPhase == SchedulerPhase.idle) {
       scheduler.ensureVisualUpdate();
     }
+  }
+
+  /// 把当前生效的控制层发布给提示层。控制层在构建期登记时这里只排到帧后，
+  /// 避免在构建过程中触发监听方重建；帧后回调期间直接发布，不再多等一帧。
+  void _publishClearance() {
+    final active = _activeEntry;
+    final next = active == null
+        ? null
+        : _ToastClearance(
+            ridesAboveKeyboard: active.ridesAboveKeyboard,
+            clearanceAboveSafe: active.clearanceAboveSafe,
+          );
+    if (next == _clearance.value) return;
+    _clearance.value = next;
   }
 
   _ToastClearanceEntry? get _activeEntry {
@@ -101,38 +144,100 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
   }
 
   @override
+  Widget build(BuildContext context) => _ToastHostScope(
+    clearance: _clearance,
+    child: forui.FToaster(
+      style: zhixinToasterStyle,
+      child: _ToastAppMedia(child: widget.child),
+    ),
+  );
+
+  @override
+  void dispose() {
+    _clearance.dispose();
+    super.dispose();
+  }
+}
+
+/// 根部 `FToaster` 的固定底边距：与 [zhixinToasterStyle] 的底部留白同取
+/// `ZhixinSpace.lg`；键盘与底部控制层的避让都加在 `SafeArea` 的底部内边距上。
+double get _toastBaseGap => const ZhixinSpace().lg;
+
+/// 提示底边到屏幕底需要让出的总高度。与原先按动态间距算出的位置逐项相同，
+/// 只是减掉固定底边距后交给 `FToaster` 内部的 `SafeArea` 去消耗。
+double _toasterBottomInset(MediaQueryData media, _ToastClearance? active) {
+  final safeBottom = media.padding.bottom;
+  final keyboardAboveSafe = math.max(0.0, media.viewInsets.bottom - safeBottom);
+  final baseGap = _toastBaseGap;
+  final bottomPadding = switch (active) {
+    null => keyboardAboveSafe + baseGap,
+    final entry when entry.ridesAboveKeyboard =>
+      keyboardAboveSafe + math.max(baseGap, entry.clearanceAboveSafe),
+    final entry => math.max(
+      entry.clearanceAboveSafe,
+      keyboardAboveSafe + baseGap,
+    ),
+  };
+  return safeBottom + bottomPadding - baseGap;
+}
+
+/// 键盘与底部控制层的变化只改这一层：`FToaster` 的样式保持固定，避让高度写进
+/// 它内部 `SafeArea` 读取的底部内边距，提示层只重新布局；`FToaster` 仍是同一个
+/// widget 实例，`Overlay.wrap` 不会把根部子节点标成需要重建。
+class _ToastHostScope extends StatelessWidget {
+  const _ToastHostScope({required this.clearance, required this.child});
+
+  final ValueListenable<_ToastClearance?> clearance;
+  final Widget child;
+
+  @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final safeBottom = media.padding.bottom;
-    final keyboardAboveSafe = math.max(
-      0.0,
-      media.viewInsets.bottom - safeBottom,
-    );
-    final active = _activeEntry;
-    final baseGap = context.zhixin.space.lg;
-    final bottomPadding = switch (active) {
-      null => keyboardAboveSafe + baseGap,
-      final entry when entry.ridesAboveKeyboard =>
-        keyboardAboveSafe + math.max(baseGap, entry.clearanceAboveSafe),
-      final entry => math.max(
-        entry.clearanceAboveSafe,
-        keyboardAboveSafe + baseGap,
-      ),
-    };
-    return forui.FToaster(
-      style: forui.FToasterStyleDelta.delta(
-        toastAlignment: forui.FToastAlignment.bottomCenter,
-        padding: forui.EdgeInsetsGeometryDelta.value(
-          EdgeInsets.fromLTRB(
-            ZhixinSpace.pageInset,
-            15,
-            ZhixinSpace.pageInset,
-            bottomPadding,
+    final media = MediaQuery.maybeOf(context);
+    if (media == null) return child;
+    return ValueListenableBuilder<_ToastClearance?>(
+      valueListenable: clearance,
+      child: child,
+      builder: (context, active, child) => _ToastRootMedia(
+        media: media,
+        child: MediaQuery(
+          data: media.copyWith(
+            padding: media.padding.copyWith(
+              bottom: _toasterBottomInset(media, active),
+            ),
           ),
+          child: child!,
         ),
       ),
-      child: widget.child,
     );
+  }
+}
+
+/// 根部原本的 `MediaQuery`：页面子树在避让用的 `MediaQuery` 下面，靠这一层把
+/// 键盘与安全区数据原样还回去，页面看到的内边距不因提示避让而改变。
+class _ToastRootMedia extends InheritedWidget {
+  const _ToastRootMedia({required this.media, required super.child});
+
+  final MediaQueryData media;
+
+  static MediaQueryData? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ToastRootMedia>()?.media;
+
+  @override
+  bool updateShouldNotify(_ToastRootMedia oldWidget) =>
+      media != oldWidget.media;
+}
+
+/// `FToaster` 的子节点就是导航树与页面；把根部原始 `MediaQuery` 还给它们，
+/// 提示避让用的底部内边距只作用于 `FToaster` 的提示层。
+class _ToastAppMedia extends StatelessWidget {
+  const _ToastAppMedia({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = _ToastRootMedia.maybeOf(context);
+    return media == null ? child : MediaQuery(data: media, child: child);
   }
 }
 

@@ -30,11 +30,12 @@ final forui.FThemeData zhixinDarkForuiTheme = _cachedForui(
   Brightness.dark,
 );
 
-/// 页面短提示的宿主默认样式：默认在底部居中并按常规留白贴近底边。
+/// 页面短提示的宿主基础样式：在底部居中，底边距取 `ZhixinSpace.lg`。
 ///
-/// 实际运行在 [ZhixinToaster] 下时，会按当前页面是否有悬浮底栏、讨论输入条以及
-/// 软键盘高度动态抬升底部边距；单独在测试中直接挂载 `FToaster` 且不带底栏时
-/// 也保持常规底边距，不再悬在半空。
+/// 实际运行在 [ZhixinToaster] 下时，样式保持这一份不变，当前页面是否有悬浮底栏、
+/// 讨论输入条以及软键盘高度的避让由宿主加在 `FToaster` 内部 `SafeArea` 的底部
+/// 内边距上，键盘变化因此只重排提示层而不重建 `FToaster`；单独在测试中直接挂载
+/// `FToaster` 且不带底栏时也保持这一档常规底边距，不再悬在半空。
 final forui.FToasterStyleDelta zhixinToasterStyle =
     forui.FToasterStyleDelta.delta(
       toastAlignment: forui.FToastAlignment.bottomCenter,
