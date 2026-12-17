@@ -27,7 +27,7 @@ import '../design/zhixin_select.dart';
 /// 设置：学习、外观、诊断与危险操作。
 ///
 /// 只放用户日常会改的偏好；服务地址、模型代理密钥、模型与语义索引在开发者
-/// 模式里，入口默认隐藏，解锁之后才在页底出现一行。账号、记忆、人格、插件、
+/// 模式里，入口默认隐藏，解锁之后才在页底出现一行。账号、记忆、人格、
 /// 数据版本与关于从底栏“我的”进入。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.updates});

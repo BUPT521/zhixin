@@ -180,8 +180,8 @@ class DetailScaffold extends StatelessWidget {
 /// 读完之后正文淡入，骨架与正文的替换不在同一帧里整块换掉。
 ///
 /// 设置、开发者、账号与云端备份四页原先各写一份同样的 `Builder`、`FadeIn`
-/// 与骨架列表，只有底部留白不同；插件与人格两页还把骨架列表与
-/// [AfterTransitionBuild] 各写了一遍。现在只留这一处，各页的过渡与骨架高度
+/// 与骨架列表，只有底部留白不同；人格页也把骨架列表与
+/// [AfterTransitionBuild] 写了一遍。现在只留这一处，各页的过渡与骨架高度
 /// 由同一条规则决定。
 class DetailLoadingView extends StatelessWidget {
   const DetailLoadingView({
@@ -211,7 +211,7 @@ class DetailLoadingView extends StatelessWidget {
 
   /// 首读之后等路由推入过渡落定再建正文；没有可等的过渡时只延后一帧。
   ///
-  /// 插件与人格两页的首帧建树偏重，过渡期间先摆骨架；其余详情页不打开这一项，
+  /// 人格页的首帧建树偏重，过渡期间先摆骨架；其余详情页不打开这一项，
   /// 读完立刻显示正文。
   final bool waitForTransition;
 

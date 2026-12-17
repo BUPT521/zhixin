@@ -450,7 +450,7 @@ void main() {
     );
   });
 
-  testWidgets('重复投递与插件停用期间拖拽均不重复导入', (tester) async {
+  testWidgets('重复投递与再次拖拽均不重复导入', (tester) async {
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));
 

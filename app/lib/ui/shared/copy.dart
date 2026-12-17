@@ -48,10 +48,6 @@ const telemetryCollected = '随机安装标识、应用版本与平台，不含�
 /// 登录之后的统计口径：服务端按请求日期统计，不再单独上报。
 const telemetrySignedIn = '登录之后由服务端按请求日期统计，不再单独上报';
 
-/// “我的”页的插件与人格入口，以及这两页的标题。
-const pluginsPageTitle = '插件';
-const personaPageTitle = '人格';
-
 /// 人格页的边界说明：人格只改风格，不改判分、引用与写入，冲突按用户本轮说明、
 /// 人格、记忆里的讲解偏好依次优先。
 const personaBoundaryNotice =

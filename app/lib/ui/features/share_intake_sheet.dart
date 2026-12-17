@@ -58,7 +58,7 @@ Future<void> _deleteTempFile(String path) async {
 
 /// 接收一次系统分享或分屏拖拽内容并在主界面展示确认面板。
 ///
-/// Word 文档复用材料页的解析、片段预览与确认后经 `PluginAccess.submitDraft` 写入；
+/// Word 文档复用材料页的解析、片段预览与确认后经 `MaterialService.importDocx` 写入；
 /// TXT 与 Markdown 先按纯文本预览并区分文件流与分享正文。返回值为是否真正发起了
 /// 讨论带入或材料导入，供调用方防止重复投递。
 Future<bool> handleIncomingShare(
