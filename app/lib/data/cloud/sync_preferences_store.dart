@@ -2,85 +2,31 @@ import 'package:path/path.dart' as p;
 
 import '../atomic_file.dart';
 
-/// 增量同步的账号标识：这个账号在这个服务实例上已经初始化过同步，下次同步
-/// 按增量走，不再上传首次基线。
+/// 同步状态所属的账号与服务实例；换账号或换实例时据此清掉不属于当前身份的旧状态。
 ///
-/// 同步位置随库保存在当前空间的 `revision_cursor` 表里。[serverOrigin] 与
-/// [userId] 用于核对偏好文件的同步状态属于当前账号和实例（ADR-0056）。
+/// 同步位置与世代随库保存在当前空间的 `revision_cursor` 表里，这里只记录状态
+/// 属于哪个账号与实例（ADR-0056）。旧版本写下的同步时间、摘要比对与旧协议标记
+/// 已经不再保留，读回时忽略。
 class SyncState {
-  const SyncState({
-    required this.userId,
-    required this.serverOrigin,
-    this.syncedAt,
-    this.digestMismatch = false,
-    this.differentTables = const [],
-    this.protocolRebaseline = false,
-    this.logGeneration,
-  });
+  const SyncState({required this.userId, required this.serverOrigin});
 
   factory SyncState.fromJson(Map<String, Object?> json) => SyncState(
     userId: json['user_id'] as String? ?? '',
     serverOrigin: json['server_origin'] as String? ?? '',
-    syncedAt: DateTime.tryParse(json['synced_at'] as String? ?? ''),
-    digestMismatch: json['digest_mismatch'] == true,
-    differentTables: (json['different_tables'] as List? ?? const [])
-        .whereType<String>()
-        .toList(),
-    protocolRebaseline: json['protocol_rebaseline'] == true,
-    logGeneration: (json['log_generation'] as num?)?.toInt(),
   );
 
   final String userId;
 
   /// 游标所属服务实例的来源（协议、主机与端口）。
   final String serverOrigin;
-  final DateTime? syncedAt;
-
-  /// 上次同步比较摘要时发现本机与云端不一致（同步方案 3.5）。
-  ///
-  /// 只有两件事会改它：拉取到带摘要的最后一条提交、且本机没有待推送提交时
-  /// 重新比较；两个修复入口成功之后清掉。它只说明“两边内容不同”，不是一个
-  /// 错误状态，所以同步照常继续，账号页据此显示修复入口。
-  final bool digestMismatch;
-  final List<String> differentTables;
-
-  /// 云端提交序列属于更旧的同步协议：升级之后要先以本机为准重建云端，
-  /// 账号页据此显示重建入口（ADR-0102 决定 4）。
-  ///
-  /// 与 [digestMismatch] 分开记：两者的起因和说明不同，修复入口是同一个。
-  final bool protocolRebaseline;
-
-  /// 最近一轮同步已知的云端提交序列代次；服务端清空重建后代次前进（ADR-0102）。
-  final int? logGeneration;
-
-  SyncState copyWith({
-    DateTime? syncedAt,
-    bool? digestMismatch,
-    List<String>? differentTables,
-    bool? protocolRebaseline,
-    int? logGeneration,
-  }) => SyncState(
-    userId: userId,
-    serverOrigin: serverOrigin,
-    syncedAt: syncedAt ?? this.syncedAt,
-    digestMismatch: digestMismatch ?? this.digestMismatch,
-    differentTables: differentTables ?? this.differentTables,
-    protocolRebaseline: protocolRebaseline ?? this.protocolRebaseline,
-    logGeneration: logGeneration ?? this.logGeneration,
-  );
 
   Map<String, Object?> toJson() => {
     'user_id': userId,
     'server_origin': serverOrigin,
-    'synced_at': syncedAt?.toUtc().toIso8601String(),
-    'digest_mismatch': digestMismatch,
-    if (differentTables.isNotEmpty) 'different_tables': differentTables,
-    'protocol_rebaseline': protocolRebaseline,
-    if (logGeneration != null) 'log_generation': logGeneration,
   };
 }
 
-/// 账号同步偏好：自动同步开关、上次登录身份、同步状态与记忆统计的冲刷时刻。
+/// 账号同步偏好：自动同步开关、上次登录身份与同步状态。
 ///
 /// 这几项跟着本机空间走：换账号空间之后读的是另一份，文件放在空间目录里，
 /// 与设备级的服务地址偏好 [DevicePreferencesStore] 用两个不同的文件名。写成
@@ -140,20 +86,5 @@ class SyncPreferencesStore {
 
   Future<void> clearSyncState() => _mutate((raw) {
     raw.remove('sync_state');
-  });
-
-  /// 上次冲刷记忆使用统计的时刻；没有记录过时为空。
-  ///
-  /// 冲刷间隔是“一天”，跨进程也要算数，所以记在本机偏好文件里，与同步状态
-  /// 同一份文件、同一套排队写（ADR-0051 决定第 8 条）。
-  Future<DateTime?> memoryUsageFlushedAt() async {
-    final raw = await _read();
-    final value = raw['memory_usage_flushed_at'];
-    if (value is! String) return null;
-    return DateTime.tryParse(value);
-  }
-
-  Future<void> setMemoryUsageFlushedAt(DateTime at) => _mutate((raw) {
-    raw['memory_usage_flushed_at'] = at.toUtc().toIso8601String();
   });
 }

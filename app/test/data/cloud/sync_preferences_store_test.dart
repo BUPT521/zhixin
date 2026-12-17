@@ -25,7 +25,6 @@ void main() {
     expect(await store.autoSync(), isTrue);
     expect(await store.lastIdentity(), isEmpty);
     expect(await store.syncState(), isNull);
-    expect(await store.memoryUsageFlushedAt(), isNull);
   });
 
   test('开关与上次登录身份保存之后读得出', () async {
@@ -35,24 +34,42 @@ void main() {
     expect(await store.lastIdentity(), 'https://example.com#user-1');
   });
 
-  test('同步状态带比对标记保存，清除之后为空', () async {
-    final syncedAt = DateTime.utc(2026, 11, 21, 8, 30);
+  test('同步状态只保存账号与实例来源，清除之后为空', () async {
     await store.saveSyncState(
-      SyncState(
-        userId: 'user-1',
-        serverOrigin: 'https://example.com',
-        syncedAt: syncedAt,
-        digestMismatch: true,
-      ),
+      const SyncState(userId: 'user-1', serverOrigin: 'https://example.com'),
     );
     final state = await store.syncState();
     expect(state?.userId, 'user-1');
     expect(state?.serverOrigin, 'https://example.com');
-    expect(state?.syncedAt, syncedAt);
-    expect(state?.digestMismatch, isTrue);
+    final raw = (jsonDecode(await File(store.path).readAsString()) as Map)
+        .cast<String, Object?>();
+    expect(raw['sync_state'], {
+      'user_id': 'user-1',
+      'server_origin': 'https://example.com',
+    });
 
     await store.clearSyncState();
     expect(await store.syncState(), isNull);
+  });
+
+  test('旧版本写下的同步时间、摘要与旧协议标记读回时忽略', () async {
+    await File(store.path).parent.create(recursive: true);
+    await File(store.path).writeAsString(
+      jsonEncode({
+        'sync_state': {
+          'user_id': 'user-1',
+          'server_origin': 'https://example.com',
+          'synced_at': '2026-11-21T08:30:00.000Z',
+          'digest_mismatch': true,
+          'different_tables': ['memory'],
+          'protocol_rebaseline': true,
+          'log_generation': 7,
+        },
+      }),
+    );
+    final state = await store.syncState();
+    expect(state?.userId, 'user-1');
+    expect(state?.serverOrigin, 'https://example.com');
   });
 
   test('缺少账号或实例来源的同步状态按没有状态处理', () async {

@@ -62,9 +62,6 @@ class SyncStatus {
     this.baselineNeedsConfirmation = false,
     this.firstPushInterrupted = false,
     this.restoreNeedsConfirmation = false,
-    this.digestMismatch = false,
-    this.differentTables = const [],
-    this.protocolRebaseline = false,
     this.lastSyncedAt,
     this.lastError,
   });
@@ -87,50 +84,8 @@ class SyncStatus {
 
   final bool restoreNeedsConfirmation;
 
-  final bool digestMismatch;
-  final List<String> differentTables;
-
-  final bool protocolRebaseline;
   final DateTime? lastSyncedAt;
   final String? lastError;
-
-  SyncStatus withDigestMismatch(bool mismatch) => SyncStatus(
-    signedIn: signedIn,
-    accountLabel: accountLabel,
-    autoSync: autoSync,
-    syncing: syncing,
-    pendingCommits: pendingCommits,
-    localHead: localHead,
-    serverHead: serverHead,
-    needsBootstrap: needsBootstrap,
-    baselineNeedsConfirmation: baselineNeedsConfirmation,
-    firstPushInterrupted: firstPushInterrupted,
-    restoreNeedsConfirmation: restoreNeedsConfirmation,
-    digestMismatch: mismatch,
-    differentTables: mismatch ? differentTables : const [],
-    protocolRebaseline: protocolRebaseline,
-    lastSyncedAt: lastSyncedAt,
-    lastError: lastError,
-  );
-
-  SyncStatus withProtocolRebaseline(bool required) => SyncStatus(
-    signedIn: signedIn,
-    accountLabel: accountLabel,
-    autoSync: autoSync,
-    syncing: syncing,
-    pendingCommits: pendingCommits,
-    localHead: localHead,
-    serverHead: serverHead,
-    needsBootstrap: needsBootstrap,
-    baselineNeedsConfirmation: baselineNeedsConfirmation,
-    firstPushInterrupted: firstPushInterrupted,
-    restoreNeedsConfirmation: restoreNeedsConfirmation,
-    digestMismatch: digestMismatch,
-    differentTables: differentTables,
-    protocolRebaseline: required,
-    lastSyncedAt: lastSyncedAt,
-    lastError: lastError,
-  );
 }
 
 class SyncResult {
@@ -444,17 +399,12 @@ class SyncService {
     return (epoch: epoch, state: state);
   }
 
-  Future<SyncResult> rebuildCloudFromLocal({
-    required String password,
-    required RebaselineConfirmation confirmation,
-  }) => _start(password: password, confirmation: confirmation);
   Future<SyncResult> syncNow({bool confirmBaseline = false}) =>
       _start(confirmed: confirmBaseline);
   Future<SyncResult> confirmRestore(RebaselineConfirmation confirmation) =>
       _start(restore: true, confirmation: confirmation);
   Future<SyncResult> _start({
     bool confirmed = false,
-    String? password,
     bool restore = false,
     RebaselineConfirmation? confirmation,
   }) {
@@ -469,7 +419,6 @@ class SyncService {
     }
     return _running = _run(
       confirmed,
-      password,
       restore,
       confirmation?.state,
     ).whenComplete(() => _running = null);
@@ -605,7 +554,6 @@ class SyncService {
 
   Future<SyncResult> _run(
     bool confirmed,
-    String? password,
     bool restore,
     ServerSyncState? expected,
   ) async {
@@ -647,7 +595,7 @@ class SyncService {
       if (restore != await repo.needsRebaseline()) {
         throw StateError('恢复后请先确认重建云端');
       }
-      final rebuild = restore || password != null;
+      final rebuild = restore;
       if (rebuild &&
           (expected == null ||
               expected.head != state.head ||
@@ -696,24 +644,6 @@ class SyncService {
         throw StateError('接收库不能上传数据');
       }
       if (rebuild) _validateRebaseline(rows, state);
-      if (password != null) {
-        final user = await account.snapshot();
-        final identifier = user.profile?.identities.firstOrNull?.identifier;
-        if (identifier == null) throw const AccountSignedOut();
-        await request((c, t) async {
-          final auth = await c.login(
-            identifier: identifier,
-            password: password,
-          );
-          try {
-            if (auth.userId != user.session?.userId) {
-              throw const SyncIdentityChanged();
-            }
-          } finally {
-            await c.logout(auth.accessToken);
-          }
-        });
-      }
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
       Future<List<({String hash, Uint8List bytes})>> fetchMissing(
         Set<String> hashes,

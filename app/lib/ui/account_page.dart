@@ -23,7 +23,6 @@ import 'navigation.dart';
 import 'quota_purchase_panel.dart';
 import 'quota_text.dart';
 import 'cloud_sync_prompts.dart';
-import 'copy.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'haptics.dart';
@@ -259,13 +258,6 @@ class _AccountPageState extends State<AccountPage> {
         failed: result.failed,
         retry: result.failed ? retry : null,
       );
-      if (result.clearDigestMismatch) {
-        _update(
-          () => _sync = _sync
-              ?.withDigestMismatch(false)
-              .withProtocolRebaseline(false),
-        );
-      }
       if (result.reload) await _load(keepNotice: true);
     } catch (error, stack) {
       if (!mounted) return;
@@ -353,29 +345,6 @@ class _AccountPageState extends State<AccountPage> {
     ZhixinHaptics.medium();
     return AccountActionResult.ok(syncResultNotice(result), reload: true);
   });
-
-  /// 摘要不一致时的唯一修复入口：以本机为准重建云端。
-  ///
-  /// 弹窗前读取云端状态，确认后只替换用户核对过的世代和头游标。
-  Future<void> _rebuildCloudFromLocal() =>
-      _run(AccountAction.rebuildCloud, () async {
-        final confirmation = await AppScope.of(context).accountServices.sync
-            .prepareRebaseline();
-        if (!mounted) return null;
-        final password = await askDestructiveActionPassword(
-          context,
-          title: '以本机为准重建云端',
-          message:
-              '本机学习记录将替换这个账号的全部云端学习记录。云端备份与附件不受影响，'
-              '其他设备会暂停同步，确认后才能接收新记录。操作不可撤销，需要输入当前密码。',
-          confirmLabel: '重建云端',
-        );
-        if (password == null || !mounted) return null;
-        return _actions.rebuildCloud(
-          password: password,
-          confirmation: confirmation,
-        );
-      });
 
   Future<void> _logout() async {
     if (_state.busy) return;

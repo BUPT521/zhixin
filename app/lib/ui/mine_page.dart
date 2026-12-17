@@ -517,11 +517,6 @@ class _AccountCard extends StatelessWidget {
     if (sync.lastError != null) {
       return const StatusTag('同步失败', tone: TagTone.attention);
     }
-    if (sync.digestMismatch) {
-      // 两台设备的摘要对不上：账号页给两个修复入口，这里只提示需要处理，
-      // 不在“我的”页放修复按钮，避免同一件事有两个入口（ADR-0045）。
-      return const StatusTag('待修复', tone: TagTone.attention);
-    }
     if (sync.needsBootstrap) {
       return const StatusTag('待首次同步', tone: TagTone.neutral);
     }

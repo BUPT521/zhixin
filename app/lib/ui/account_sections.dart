@@ -368,10 +368,6 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     final networkAllowed = NetworkAllowedScope.of(context);
     final sync = _sync;
-    // 两种需要以本机重建云端的情况共用一段说明与一个入口：整库摘要对不上，
-    // 或者云端提交序列属于更旧的同步协议（升级之后第一次同步会遇到）。
-    final rebuildRequired =
-        sync?.digestMismatch == true || sync?.protocolRebaseline == true;
     // 确认登录方式的卡片用这一份：验证码只对“确认登录方式”那一次流程生效。
     final codeSent = _state.codeSentFor(AccountAction.sendIdentityCode);
     return [
@@ -531,12 +527,8 @@ extension _AccountSections on _AccountPageState {
         action: StatusTag(
           sync?.syncing == true
               ? '同步中'
-              : rebuildRequired
-              ? '待修复'
               : (sync?.lastError == null ? '空闲' : '上次失败'),
-          tone: sync?.lastError == null && !rebuildRequired
-              ? TagTone.muted
-              : TagTone.attention,
+          tone: sync?.lastError == null ? TagTone.muted : TagTone.attention,
         ),
       ),
       forui.FCard(
@@ -546,15 +538,6 @@ extension _AccountSections on _AccountPageState {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(_syncSummary(sync), style: theme.text.bodyMedium),
-              // 需要重建云端时，这一段说明与入口才出现，按高度展开，下面两段
-              // 待确认说明与同步按钮不被整块顶走。
-              ExpandReveal(
-                visible: rebuildRequired,
-                animateOnInit: true,
-                child: rebuildRequired
-                    ? _rebuildCloudHint(context, sync!)
-                    : const SizedBox.shrink(),
-              ),
               if (sync?.restoreNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
@@ -727,52 +710,6 @@ extension _AccountSections on _AccountPageState {
   /// 设备一节：名册里的每台设备一行，本机标“本机”，行尾提供改名（ADR-0048）。
   ///
   /// 名册只记录发过同步请求的设备；缓存为空时说明原因，不显示一张只有空白的卡片。
-  /// 需要以本机重建云端时的说明与入口。
-  ///
-  /// 整库摘要不一致与云端序列属于旧协议共用这个入口：起因不同，修复动作相同，
-  /// 说明按起因分开写（ADR-0045、ADR-0102）。
-  Widget _rebuildCloudHint(BuildContext context, SyncStatus sync) {
-    final theme = context.zhixin;
-    final networkAllowed = NetworkAllowedScope.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(height: theme.space.sm),
-        Text(
-          sync.digestMismatch ? '本机与云端不一致' : '云端同步序列属于旧协议',
-          style: theme.text.bodyMedium.copyWith(color: theme.colors.error),
-        ),
-        if (sync.digestMismatch && sync.differentTables.isNotEmpty)
-          Text('差异表 ${sync.differentTables.map(tableLabel).join('、')}'),
-        SizedBox(height: theme.space.xs),
-        Text(
-          sync.digestMismatch
-              ? '上次同步比较整库摘要时发现两边内容不同。修复只有一个入口：'
-                    '以本机为准重建云端，会清空这个账号在服务端的提交序列，再把本机'
-                    '当前的记录整份上传为新的基线；云端备份与附件保留，其他设备下次'
-                    '同步时会重新上传它们本机的内容。修复只改记录，不影响登录状态。'
-              : '这个账号在服务端的提交序列是旧协议版本建立的，升级之后要以本机'
-                    '为准重建一次：清空这个账号在服务端的提交序列、快照、设备名册与'
-                    '命名版本，再把本机当前的记录整份上传为新的基线；云端备份与附件'
-                    '保留，其他设备下一次同步会重新上传它们本机的内容。修复只改记录，'
-                    '不影响登录状态。',
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ),
-        SizedBox(height: theme.space.sm),
-        forui.FButton(
-          variant: forui.FButtonVariant.outline,
-          mainAxisSize: MainAxisSize.min,
-          onPress: _state.busy || !networkAllowed || sync.syncing
-              ? null
-              : _rebuildCloudFromLocal,
-          child: const Text('以本机为准重建云端'),
-        ),
-      ],
-    );
-  }
-
   List<Widget> _devicesSection(BuildContext context) {
     final theme = context.zhixin;
     final sync = AppScope.of(context).accountServices.sync;

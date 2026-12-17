@@ -16,7 +16,6 @@ enum AccountAction {
   sendResetCode,
   resetPassword,
   sync,
-  rebuildCloud,
   logout,
   clearAllData,
   deleteAccount,
@@ -80,12 +79,6 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
     kind: 'account_sync',
     kept: '本机记录没有改动，已经同步的部分保留',
     next: '可以检查网络后重试',
-  ),
-  AccountAction.rebuildCloud => const AccountActionCopy(
-    action: '重建云端',
-    kind: 'account_sync_rebuild',
-    kept: '本机学习记录仍然保留',
-    next: '请先核对云端记录，再决定是否重新确认替换',
   ),
   AccountAction.logout => const AccountActionCopy(
     action: '退出登录',
@@ -183,33 +176,25 @@ class AccountActionState {
 
 /// 一次账号操作的结果：成功时给页面一句说明，校验没过时给一句就地提示。
 class AccountActionResult {
-  const AccountActionResult.ok(
-    this.message, {
-    this.reload = false,
-    this.clearDigestMismatch = false,
-  }) : failed = false;
+  const AccountActionResult.ok(this.message, {this.reload = false})
+    : failed = false;
 
   /// 输入还没满足就停下：不改任何状态，只在页面上提示。
   const AccountActionResult.rejected(this.message)
     : failed = true,
-      reload = false,
-      clearDigestMismatch = false;
+      reload = false;
 
   /// 不算失败、但也不是一次成功操作的一句说明：并发冲突这类“稍后再试”用它，
   /// 与原来的就地一行小字一致。
   const AccountActionResult.notice(this.message)
     : failed = false,
-      reload = false,
-      clearDigestMismatch = false;
+      reload = false;
 
   final String message;
   final bool failed;
 
   /// 成功之后要重读账号摘要：确认登录方式、重设密码、退出、删号与清云都改账号状态。
   final bool reload;
-
-  /// 成功之后摘掉账号页状态卡上的“待修复”。
-  final bool clearDigestMismatch;
 }
 
 /// 账号页的操作顺序、影响说明与重发冷却；页面只留确认框与渲染。
@@ -387,39 +372,6 @@ class AccountActions {
     final trimmed = alias.trim();
     return AccountActionResult.ok(
       trimmed.isEmpty ? '已清除这台设备的别名' : '已把设备名改为“$trimmed”',
-    );
-  }
-
-  /// 以本机为准重建云端：服务端核对确认时的状态后，在同一事务内替换全部记录。
-  ///
-  /// 密码错误与并发冲突给各自的下一步，其余失败由页面按 [AccountAction.rebuildCloud]
-  /// 的影响说明提示（A30）。
-  Future<AccountActionResult> rebuildCloud({
-    required String password,
-    required RebaselineConfirmation confirmation,
-  }) async {
-    final SyncResult result;
-    try {
-      result = await sync.rebuildCloudFromLocal(
-        password: password,
-        confirmation: confirmation,
-      );
-    } on ServerProblem catch (error) {
-      if (error.isConflict) {
-        return const AccountActionResult.notice('该账号还有云端操作在进行，请稍后重试');
-      }
-      if (error.code == 'invalid_credentials') {
-        return const AccountActionResult.rejected('密码不正确；云端与本机数据都没有改动');
-      }
-      rethrow;
-    }
-    return AccountActionResult.ok(
-      result.pushedCommits > 0
-          ? '已按本机重建云端：上传 ${result.pushedCommits} 条记录、'
-                '${result.uploadedAssets} 个附件。其他设备确认后才能接收新记录'
-          : '云端已经按本机当前内容重建，没有需要上传的改动',
-      reload: true,
-      clearDigestMismatch: true,
     );
   }
 
