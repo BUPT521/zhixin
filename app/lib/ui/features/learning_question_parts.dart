@@ -190,6 +190,18 @@ class CorrectionForm {
   bool graded = false;
   bool grading = false;
 
+  /// 历次作答每一行的“当时掌握度”。
+  ///
+  /// 按现行规则从首次作答依次推导每次作答后的掌握度；推导结果与订正前的掌握度、
+  /// 间隔和复习次数完全一致时才逐行展示，对不上（手动改档、旧数据或规则变化）
+  /// 时统一退回 [masteryBefore]。
+  late final List<QuestionMastery> historyMasteries = deriveHistoryMasteries(
+    history: history,
+    masteryBefore: masteryBefore,
+    intervalBefore: intervalBefore,
+    reviewCountBefore: reviewCountBefore,
+  );
+
   List<String> get answerLines => answer.split(RegExp(r'\r?\n'));
 
   /// 首个错行下标（从 0 起）；批改没有指出可对应的行时为空。
@@ -249,6 +261,62 @@ class MasteryPlan {
 
   QuestionMastery get mastery => transition.mastery;
   DateTime? get nextReviewAt => transition.nextReviewAt;
+}
+
+/// 从首次作答按现行掌握度规则重放到本轮之前，得到每次作答之后的掌握度。
+///
+/// [history] 按时间从新到旧传入，结果按同一顺序返回。重放后的掌握度、间隔与
+/// 复习次数与订正前的题目状态完全一致，说明历史里没有被手动改档跳过或漏掉的
+/// 推进，可以按每次作答后的掌握度逐行展示；对不上（手动改档、旧数据或规则
+/// 变化）时统一退回 [masteryBefore]，不用推导值冒充历史快照。
+List<QuestionMastery> deriveHistoryMasteries({
+  required List<Attempt> history,
+  required QuestionMastery masteryBefore,
+  required int intervalBefore,
+  required int reviewCountBefore,
+}) {
+  if (history.isEmpty) return const [];
+  final ordered = [...history]
+    ..sort((left, right) {
+      final leftAt =
+          left.submittedAt ??
+          left.createdAt ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      final rightAt =
+          right.submittedAt ??
+          right.createdAt ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      return leftAt.compareTo(rightAt);
+    });
+  final byAttempt = <String, QuestionMastery>{};
+  var mastery = QuestionMastery.unmastered;
+  var intervalDays = 0;
+  var reviewCount = 0;
+  for (final attempt in ordered) {
+    final transition = nextMasteryTransition(
+      currentMastery: mastery,
+      currentIntervalDays: intervalDays,
+      currentReviewCount: reviewCount,
+      isCorrect: attempt.isCorrect,
+      maxHintLevel: attempt.maxHintLevel,
+      now:
+          attempt.submittedAt ??
+          attempt.createdAt ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    );
+    mastery = transition.mastery;
+    intervalDays = transition.intervalDays;
+    reviewCount = transition.reviewCount;
+    byAttempt[attempt.id] = mastery;
+  }
+  if (mastery != masteryBefore ||
+      intervalDays != intervalBefore ||
+      reviewCount != reviewCountBefore) {
+    return [for (final _ in history) masteryBefore];
+  }
+  return [
+    for (final attempt in history) byAttempt[attempt.id] ?? masteryBefore,
+  ];
 }
 
 /// 下次复习的说法：有日期时写“12月20日（3 天后）”，已掌握写退出每日复习。

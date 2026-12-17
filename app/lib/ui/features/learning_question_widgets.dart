@@ -925,10 +925,10 @@ class QuizCorrectionView extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final attempt in form.history)
+                for (final (index, attempt) in form.history.indexed)
                   _HistoryAttemptRow(
                     attempt: attempt,
-                    mastery: form.masteryBefore,
+                    mastery: form.historyMasteries[index],
                   ),
               ],
             ),
