@@ -170,7 +170,7 @@ server/
 - 每个账号最多保留 `ZHIXIN_MAX_SESSIONS_PER_USER` 个会话，新登录超过上限时删最旧的，过期会话每天清理一次。刷新令牌轮换之后，旧刷新令牌只在固定的 60 秒宽限内、且客户端带同一个 `request_id` 重试时才被接受；其他重放按盗用处理，撤销这个账号的全部会话与模型代理密钥并记录安全事件，因此客户端每次刷新都要带 `request_id`。
 - 删除账号、清除云端数据与清空备份都要重新提交当前密码：`DELETE /v1/me`、`DELETE /v1/cloud` 与 `DELETE /v1/backups` 的请求体都是 `{"password":"..."}`，密码错误返回 401 `invalid_credentials`，应用只提示密码错误并保留当前登录。清除云端数据统一走 `DELETE /v1/cloud`，清除期间这个账号的写入返回 409 `conflict`，见[同步协议](#同步协议)。
 - 聊天、嵌入与云端 PDF 解析在账号没有任何一种已验证登录方式时都返回 403 `contact_unverified`；每个账号同时最多 `ZHIXIN_LLM_CONCURRENT_PER_USER` 个托管请求，整个实例的在途字节受 `ZHIXIN_LLM_MAX_INSTANCE_BYTES` 约束，非流式响应不超过 `ZHIXIN_LLM_MAX_RESPONSE_BYTES`，流式响应有空闲与总时限；额度在请求开始时预留、按实际用量结算，账号用途额度与实例当日总预算任一用完都返回 429 `quota_exceeded`。
-- 附件的单个上限、账号总量上限与 `storage_full` 见[附件与备份的字节](#附件与备份的字节)；发布清单的地址必须是 https、`sha256`、`signature` 与 `ml_dsa_signature` 均必填，见[更新检查](#更新检查)。
+- 附件的单个上限、账号总量上限与 `storage_full` 见[附件与备份的字节](#附件与备份的字节)；发布清单的地址必须是 https，记录的两项签名与顶层 `manifest` 外层签名都必填，加载时用可信密钥文件验证并核对有效期、序号与历史状态，见[更新检查](#更新检查)。
 - `/admin/v1/` 下的管理操作按匹配到的路由校验独立的管理令牌，配置方式见[管理后台](#管理后台)。
 - 契约绑定的参数由生成的路由解析后传入处理器，缺 header 或参数不是整数由统一的错误处理函数返回 problem+json，处理器不再自己解析一遍；存储查询的参数统一用 `sqlc.arg`，日期与时间解析失败直接报错。
 - 访问日志只记录路由模式、状态码、字节数与耗时，不记录请求体、查询串与请求头；模型代理不保存请求与回答正文，只记 token 数。
@@ -365,29 +365,37 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 ## 更新检查
 
-`GET /v1/app/releases` 公开返回发布清单，登录之前也能调用。清单是一份 JSON 文件，路径由 `ZHIXIN_RELEASE_FILE` 给出，启动时读入并校验：字段是否齐全、平台名是否只含小写字母、数字与连字符、版本名与最低版本名是否为 `x.y.z`（可以带 `-dev` 或 `+构建号` 后缀）、`build` 是否大于 0、地址是否为绝对的 https 地址、`sha256` 是否必填且为 64 位小写十六进制、`signature` 是否是必填的 64 字节 Ed25519 签名 base64、`ml_dsa_signature` 是否为 3309 字节签名的 base64、平台是否重复。这些校验只检查客户端能不能解析，用来在启动时挡住写错的清单；哪个版本更新、是否低于最低版本仍由客户端判断，服务端不比较版本（ADR-0025）。路径为空时接口返回空数组。配置的文件不存在时，服务拒绝启动。发版流程使用 `RELEASE_SIGNING_KEY_BASE64` 中的 Ed25519 私钥对安装包 SHA-256 的小写十六进制字符串签名，新版应用还要求整条记录的 `ml_dsa_signature`，两项签名都通过才提示更新。服务端遇到缺少 ML-DSA-65 签名的清单时记录警告并返回空列表，其他清单错误仍会阻止启动，见[发版步骤](../app/README.md#发布清单签名)。应用的更新检查入口见 [02 第 3.14 节](../docs/02-产品与交互.md#314-账号与云同步)。
+`GET /v1/app/releases` 公开返回发布清单，登录之前也能调用。清单是一份 JSON 文件，路径由 `ZHIXIN_RELEASE_FILE` 给出，顶层 `manifest` 是对整份清单的外层签名，`releases` 里每个平台一条记录；响应里的 `manifest` 与记录的可选 `key_id` 原样给出，旧客户端忽略新字段。启动时读入并按下面的顺序校验：先做形状检查，包括字段是否齐全、平台名是否只含小写字母、数字与连字符、版本名与最低版本名是否为 `x.y.z`（可以带 `-dev` 或 `+构建号` 后缀）、`build` 是否大于 0、地址是否为绝对的 https 地址、`sha256` 是否必填且为 64 位小写十六进制、`signature` 是否是 64 字节 Ed25519 签名 base64、`ml_dsa_signature` 是否为 3309 字节签名的 base64、平台是否重复；有记录而没有 `manifest` 的旧版单层清单返回 `ErrUnsignedManifest`。随后用 `manifest.key_id` 在 `ZHIXIN_RELEASE_TRUST_FILE` 指向的可信密钥文件里找到对应密钥，核对密钥的 `not_before`、`not_after` 与可选的 `revoked_at`，再验证 `manifest` 的两项签名；每条记录按自己的 `key_id` 选密钥，留空时逐把尝试当前有效的密钥，Ed25519 覆盖 `sha256` 的 64 个小写十六进制字符，ML-DSA-65 覆盖 v2 签名输入 `zhixin.release.v2.` 加十个字段各自按 UTF-8 编码后转标准 base64、用英文句点连接，两项都通过才算可信。外层签名输入是 `zhixin.release.v3.` 加 `key_id`、十进制 `sequence`、归一成 UTC 秒级 RFC3339 的 `valid_until`，随后是每条记录的 v2 签名输入再分别取标准 base64，各项用英文句点连接。签名通过之后检查 `valid_until` 是否早于当前时间，再与 `ZHIXIN_RELEASE_STATE_FILE` 记录的历史状态比较：`sequence` 小于已接受值、同一 `sequence` 但内容哈希不同、某个平台的 `build` 小于已记录值、同一 `build` 但 `sha256` 不同，都按回放处理；通过后把新的序号、内容哈希与各平台最高构建号原子写回状态文件（权限 0600）。缺少外层签名、已过有效期或疑似回放的清单只记警告并停止下发，更新检查返回空数组，登录与同步不受影响；签名不可信、形状错误、可信密钥文件或状态文件损坏则拒绝启动。配置了 `ZHIXIN_RELEASE_FILE` 时必须同时配置 `ZHIXIN_RELEASE_TRUST_FILE` 与 `ZHIXIN_RELEASE_STATE_FILE`，否则启动报配置错误；没有发布清单时三个都可以为空。可信密钥文件是 `{"keys":[{"id":…,"ed25519_public_key":…,"ml_dsa_public_key":…,"not_before":…,"not_after":…,"revoked_at":…}]}`，编号唯一、公钥长度正确、`not_before` 早于 `not_after`，`revoked_at` 非空且当前时间到达即撤销。哪个版本更新、是否低于最低版本仍由客户端判断，服务端不比较版本（ADR-0025）。发版流程用 `RELEASE_SIGNING_KEY_BASE64` 中的 Ed25519 私钥与 `RELEASE_MLDSA_SEED` 还原的 ML-DSA-65 私钥签名，`RELEASE_KEY_ID`、`RELEASE_SEQUENCE` 与 `RELEASE_VALID_UNTIL` 决定外层签名，工具还核对传入的记录签名与 Ed25519 私钥配对，并可选地用 `RELEASE_TRUST_FILE` 自检；发版步骤见[发布清单签名](../app/README.md#发布清单签名)。应用的更新检查入口见 [02 第 3.14 节](../docs/02-产品与交互.md#314-账号与云同步)。
 
 ```json
 {
+  "manifest": {
+    "key_id": "release-2026-12",
+    "sequence": 12,
+    "valid_until": "2027-03-17T00:00:00Z",
+    "signature": "…整份清单的 64 字节 Ed25519 签名 base64…",
+    "ml_dsa_signature": "…整份清单的 3309 字节 ML-DSA-65 签名 base64…"
+  },
   "releases": [
     {
       "platform": "android",
-      "version": "0.3.0",
-      "build": 4,
-      "published_at": "2026-11-24",
-      "url": "https://zhixin.chensiyuan.work/downloads/zhixin-0.3.0.apk",
+      "version": "0.5.0",
+      "build": 6,
+      "published_at": "2026-12-17",
+      "url": "https://zhixin.chensiyuan.work/downloads/zhixin-0.5.0.apk",
       "sha256": "…64 位小写十六进制…",
       "signature": "…64 字节 Ed25519 签名的 base64…",
       "ml_dsa_signature": "…3309 字节 ML-DSA-65 签名的 base64…",
       "size": 74529199,
-      "min_version": "0.3.0",
-      "notes": "升级会清空本机数据，服务端账号需要重新注册"
+      "min_version": "0.5.0",
+      "notes": "更新说明",
+      "key_id": "release-2026-12"
     }
   ]
 }
 ```
 
-服务端只原样给出这些字段，不比较客户端版本，也不判断客户端是否低于建议的最低版本；客户端按平台取版本最高的一项，自己比较 `version` 与 `build`，低于 `min_version` 时用“建议尽快更新”的措辞提示，并说明云端同步与在线模型可能不可用，仍然提供“以后再说”，不阻断使用。发布新版本时把安装包放到清单里的地址，用发版流程给出的 sha256 与 signature 改清单，再重启服务；次版本与公测包还要在标签上建 GitHub Release，附件与下载站用同一个哈希（[03 第 3 节](../docs/03-团队分工与协作.md#3-交付节奏)）；清单、签名与安装包要在同一步更新，客户端核对清单里的哈希格式与签名，对不上时不提示更新。检查阶段不下载安装包，用户确认后由系统浏览器下载一次，系统安装器核对签名后覆盖安装。清单格式随后端一起演进，开发阶段不承诺兼容（[ADR-0001](../docs/adr/0001-开发阶段不向下兼容.md)），取舍见 [ADR-0025](../docs/adr/0025-应用内更新检查与反馈的接口口径.md)。
+服务端只原样给出这些字段，不比较客户端版本，也不判断客户端是否低于建议的最低版本；客户端按平台取版本最高的一项，自己比较 `version` 与 `build`，低于 `min_version` 时用“建议尽快更新”的措辞提示，并说明云端同步与在线模型可能不可用，仍然提供“以后再说”，不阻断使用。发布新版本时先升级服务端，再把安装包放到清单里的地址，用发版流程产出的 `releases.json` 替换清单并重启服务；次版本与公测包还要在标签上建 GitHub Release，附件与下载站用同一个哈希（[03 第 3 节](../docs/03-团队分工与协作.md#3-交付节奏)）。清单、签名与安装包要在同一步更新，客户端核对清单里的哈希格式与记录签名，对不上时不提示更新。检查阶段不下载安装包，用户确认后由系统浏览器下载一次，系统安装器核对签名后覆盖安装。清单格式随后端一起演进，开发阶段不承诺兼容（[ADR-0001](../docs/adr/0001-开发阶段不向下兼容.md)），取舍见 [ADR-0025](../docs/adr/0025-应用内更新检查与反馈的接口口径.md) 与 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md)。
 
 ## 应用内反馈
 
@@ -451,7 +459,7 @@ ORDER BY f.first_day;
 
 ## 配置
 
-配置主要来自环境变量，运行时有两处例外：发布清单的内容从 `ZHIXIN_RELEASE_FILE` 指向的文件读取；注册邮箱域名白名单在 `app_setting` 里有值时优先使用后台保存的值，`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只作初始默认值。仓库里不保存任何地址、口令与 key。取值为布尔的配置项只接受 `0` 与 `1`，写其他值（例如 `true`）时按配置错误处理并在启动时报错，不会静默关闭对应的开关。
+配置主要来自环境变量，运行时有三处例外：发布清单的内容从 `ZHIXIN_RELEASE_FILE` 指向的文件读取，可信发布密钥从 `ZHIXIN_RELEASE_TRUST_FILE` 读取，清单状态由 `ZHIXIN_RELEASE_STATE_FILE` 读写；注册邮箱域名白名单在 `app_setting` 里有值时优先使用后台保存的值，`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只作初始默认值。仓库里不保存任何地址、口令与 key。取值为布尔的配置项只接受 `0` 与 `1`，写其他值（例如 `true`）时按配置错误处理并在启动时报错，不会静默关闭对应的开关。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
@@ -508,7 +516,9 @@ ORDER BY f.first_day;
 | `ZHIXIN_TELEMETRY_GLOBAL_RATE` | `5` | 整个实例的匿名上报写入补充速率（个/秒） |
 | `ZHIXIN_TELEMETRY_GLOBAL_BURST` | `100` | 全局匿名上报桶容量 |
 | `ZHIXIN_TRUSTED_PROXIES` | 空 | 逗号分隔的反向代理 IP 或 CIDR；只有直接对端落在其中时才取 `X-Forwarded-For` 的末项，为空表示只看直接对端，见[约定](#约定) |
-| `ZHIXIN_RELEASE_FILE` | 空 | 发布清单文件路径；为空时更新检查返回空数组，见[更新检查](#更新检查) |
+| `ZHIXIN_RELEASE_FILE` | 空 | 发布清单文件路径；为空时更新检查返回空数组，配置后必须同时配置可信密钥文件与状态文件，见[更新检查](#更新检查) |
+| `ZHIXIN_RELEASE_TRUST_FILE` | 空 | 可信发布密钥文件路径，提供 `manifest.key_id` 对应的 Ed25519 与 ML-DSA-65 公钥、有效期与撤销时间；有清单时必填，加载失败拒绝启动 |
+| `ZHIXIN_RELEASE_STATE_FILE` | 空 | 发布清单状态文件路径，记录已接受的最大序号、内容哈希与每个平台的最高构建号；有清单时必填，通过验证的清单会原子写回，序号回退、内容变化或同构建号换哈希按回放停止下发 |
 | `ZHIXIN_MAX_JSON_BYTES` | `1048576` | 普通 JSON 请求体上限；同步接口的请求体上限由 `syncsvc` 的常量单独决定（推送 16 MiB、重基线 32 MiB），不跟随这个值 |
 | `ZHIXIN_BODY_IDLE_TIMEOUT` | `60s` | 读取请求体时两次读到数据之间的最长等待，超时中断本次请求 |
 | `ZHIXIN_BODY_TOTAL_TIMEOUT` | `30m` | 从请求进入读取中间件到请求体读完的最长时间，超时中断读取 |
@@ -609,7 +619,7 @@ go test -race ./...
 
 CI 使用临时 PostgreSQL 17 容器。开发者运行全量测试前需要将 `ZHIXIN_TEST_DATABASE_URL` 设为独立测试库的 PostgreSQL URL，测试账号须有建表和创建 schema 的权限。业务测试在独立的 schema 中建表，用例结束后自动清理。`internal/store/pg` 的结构与迁移测试会删除并重建当前 schema 的业务表，测试连接严禁指向开发库或生产库。未设置测试连接时，依赖 PostgreSQL 的用例会跳过，单元测试通过不能说明业务集成测试通过。生成代码与源文件一起提交，本地漏了重新生成时编译与测试仍可能通过，推上去却会在生成核对上失败。
 
-端到端测试在 [server_test.go](internal/server/server_test.go)，用 `httptest` 起完整的处理链，覆盖注册登录、令牌作废、没有配置发信时的登录方式验证行为、备份的哈希校验与保留份数、附件的上传下载与哈希校验、账号之间的隔离、附件大小上限与账号总量配额、删除账号时清理数据、`DELETE /v1/cloud` 的清除与清除期间的 409，以及模型代理的转发、key 替换、用量记录、未验证登录方式的 403、账号并发上限、额度拒绝与按账号调整，访问日志只记录路由、状态、字节数与耗时，查询串、请求头与请求体都不进日志（`TestAccessLogOmitsQueryHeadersAndBody`）；更新检查与反馈也在这里核对公开访问、清单内容与限流，匿名活跃上报核对公开访问与幂等。两台设备的同步走查在 [sync_walkthrough_test.go](internal/server/sync_walkthrough_test.go)，按[同步协议](#同步协议)的顺序走完基线推送、时间戳 LWW 冲突收敛、永久墓碑同步、附件哈希共享与云端重基线，`go test ./internal/server -run TestTwoDeviceSyncWalkthrough -v` 会打印每一步的结果；[batch5_test.go](internal/server/batch5_test.go) 覆盖未引用附件在宽限期后的回收与重基线的世代错配。Sync v2 的服务与处理器用例在 [service_test.go](internal/syncsvc/service_test.go)、[handler_test.go](internal/syncsvc/handler_test.go) 与 [attachments_test.go](internal/syncsvc/attachments_test.go)，PostgreSQL 侧的 LWW、游标分页、重基线与附件回收在 [store/pg](internal/store/pg/sync_contract_test.go) 的契约用例与 [reclaim_test.go](internal/store/pg/reclaim_test.go)、[migrate_test.go](internal/store/pg/migrate_test.go)。云端 PDF 解析的计费与失败结算、`/admin/v1/settings` 的热更新在 [pdf_and_settings_test.go](internal/server/pdf_and_settings_test.go)，契约与版本护栏在 [openapi_contract_test.go](internal/server/openapi_contract_test.go) 与 [schema_version_test.go](internal/server/schema_version_test.go)。验证码与找回密码的流程在 [codes_test.go](internal/auth/codes_test.go) 用进程内发信实现覆盖，[feedback](internal/feedback/handler_test.go) 包覆盖反馈的字段边界、限流、全局写入上限、保留期清理与存储故障，[release](internal/release/release_test.go) 包覆盖清单的读取、强制 https 与 sha256、签名格式与不合法输入，[retention](internal/retention/service_test.go) 包覆盖安装标识校验、哈希与密钥、按天去重、全局写入上限与保留期清理，[report_test.go](internal/retention/report_test.go) 另核对后台留存视图的日期补零、队列分组与越界天数；PostgreSQL 存储用例覆盖验证码、登录方式与已验证时间、`feedback` 表、两张活跃表、额度覆盖行与附件索引的读写。[objectstore](internal/objectstore/objectstore_test.go) 与 [blobs](internal/blobs/blobs_test.go) 另有单元测试，覆盖本地目录与内存两种实现的对象读写、前缀清理与长度校验；S3 另按本节的本地联调记录验证。P2 加固的用例跟着改动分布在各自包里：缓存代次在 [llmproxy](internal/llmproxy/embedding_cache_test.go) 与 [cloudpurge](internal/cloudpurge/cloudpurge_test.go)，遗留对象对账在 [backup](internal/backup/reconcile_test.go) 与 [objectstore](internal/objectstore/objectstore_test.go)，刷新事务与未验证账号保留期在 [auth](internal/auth/hardening_test.go) 与 [store/pg](internal/store/pg/refresh_atomic_test.go)；接入层的注册上限与启动清理在 [p2_hardening_test.go](internal/server/p2_hardening_test.go)。
+端到端测试在 [server_test.go](internal/server/server_test.go)，用 `httptest` 起完整的处理链，覆盖注册登录、令牌作废、没有配置发信时的登录方式验证行为、备份的哈希校验与保留份数、附件的上传下载与哈希校验、账号之间的隔离、附件大小上限与账号总量配额、删除账号时清理数据、`DELETE /v1/cloud` 的清除与清除期间的 409，以及模型代理的转发、key 替换、用量记录、未验证登录方式的 403、账号并发上限、额度拒绝与按账号调整，访问日志只记录路由、状态、字节数与耗时，查询串、请求头与请求体都不进日志（`TestAccessLogOmitsQueryHeadersAndBody`）；更新检查与反馈也在这里核对公开访问、清单内容与限流，匿名活跃上报核对公开访问与幂等。两台设备的同步走查在 [sync_walkthrough_test.go](internal/server/sync_walkthrough_test.go)，按[同步协议](#同步协议)的顺序走完基线推送、时间戳 LWW 冲突收敛、永久墓碑同步、附件哈希共享与云端重基线，`go test ./internal/server -run TestTwoDeviceSyncWalkthrough -v` 会打印每一步的结果；[batch5_test.go](internal/server/batch5_test.go) 覆盖未引用附件在宽限期后的回收与重基线的世代错配。Sync v2 的服务与处理器用例在 [service_test.go](internal/syncsvc/service_test.go)、[handler_test.go](internal/syncsvc/handler_test.go) 与 [attachments_test.go](internal/syncsvc/attachments_test.go)，PostgreSQL 侧的 LWW、游标分页、重基线与附件回收在 [store/pg](internal/store/pg/sync_contract_test.go) 的契约用例与 [reclaim_test.go](internal/store/pg/reclaim_test.go)、[migrate_test.go](internal/store/pg/migrate_test.go)。云端 PDF 解析的计费与失败结算、`/admin/v1/settings` 的热更新在 [pdf_and_settings_test.go](internal/server/pdf_and_settings_test.go)，契约与版本护栏在 [openapi_contract_test.go](internal/server/openapi_contract_test.go) 与 [schema_version_test.go](internal/server/schema_version_test.go)。验证码与找回密码的流程在 [codes_test.go](internal/auth/codes_test.go) 用进程内发信实现覆盖，[feedback](internal/feedback/handler_test.go) 包覆盖反馈的字段边界、限流、全局写入上限、保留期清理与存储故障，[release](internal/release/release_test.go) 包覆盖清单的读取、强制 https 与 sha256、用真实 Ed25519 与 ML-DSA-65 密钥生成的签名验证、可信密钥有效期与撤销、外层签名输入、序号与构建号的回放判断、状态文件写回以及不合法输入，[signrelease](cmd/signrelease/main_test.go) 包覆盖发版工具的签名、配对核对、篡改拒绝与序号、有效期错误，[retention](internal/retention/service_test.go) 包覆盖安装标识校验、哈希与密钥、按天去重、全局写入上限与保留期清理，[report_test.go](internal/retention/report_test.go) 另核对后台留存视图的日期补零、队列分组与越界天数；PostgreSQL 存储用例覆盖验证码、登录方式与已验证时间、`feedback` 表、两张活跃表、额度覆盖行与附件索引的读写。[objectstore](internal/objectstore/objectstore_test.go) 与 [blobs](internal/blobs/blobs_test.go) 另有单元测试，覆盖本地目录与内存两种实现的对象读写、前缀清理与长度校验；S3 另按本节的本地联调记录验证。P2 加固的用例跟着改动分布在各自包里：缓存代次在 [llmproxy](internal/llmproxy/embedding_cache_test.go) 与 [cloudpurge](internal/cloudpurge/cloudpurge_test.go)，遗留对象对账在 [backup](internal/backup/reconcile_test.go) 与 [objectstore](internal/objectstore/objectstore_test.go)，刷新事务与未验证账号保留期在 [auth](internal/auth/hardening_test.go) 与 [store/pg](internal/store/pg/refresh_atomic_test.go)；接入层的注册上限与启动清理在 [p2_hardening_test.go](internal/server/p2_hardening_test.go)。
 
 模型路由测试覆盖来源优先级、权重与冷却、失败后换来源、嵌入拆批及合并和按用途计量。PostgreSQL 存储用例另覆盖来源、模型与路由的配置读写。
 

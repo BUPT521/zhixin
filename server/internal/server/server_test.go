@@ -3,7 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,6 +30,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
+	"github.com/BUPT521/zhixin/server/internal/release"
 	"github.com/BUPT521/zhixin/server/internal/store/pg"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
@@ -1140,24 +1145,33 @@ func TestUploadRateLimitReturns429(t *testing.T) {
 // TestReleaseManifestIsPublic 核对更新检查在登录之前就能读：清单从
 // ZHIXIN_RELEASE_FILE 读入，接口不带令牌也返回同一个版本。
 func TestReleaseManifestIsPublic(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "releases.json")
-	manifest := `{"releases":[{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/a.apk","sha256":"` + strings.Repeat("0", 64) + `","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","ml_dsa_signature":"` + strings.Repeat("A", 4412) + `","notes":"内测"}]}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
-		t.Fatalf("write manifest: %v", err)
-	}
-	h := newHarness(t, map[string]string{"ZHIXIN_RELEASE_FILE": path})
+	manifestPath, trustPath, statePath := signedReleaseManifest(t)
+	h := newHarness(t, map[string]string{
+		"ZHIXIN_RELEASE_FILE":       manifestPath,
+		"ZHIXIN_RELEASE_TRUST_FILE": trustPath,
+		"ZHIXIN_RELEASE_STATE_FILE": statePath,
+	})
 
 	var out struct {
+		Manifest struct {
+			KeyID      string `json:"key_id"`
+			Sequence   int64  `json:"sequence"`
+			ValidUntil string `json:"valid_until"`
+		} `json:"manifest"`
 		Releases []struct {
 			Platform string `json:"platform"`
 			Version  string `json:"version"`
 			Build    int64  `json:"build"`
 			Url      string `json:"url"`
 			Notes    string `json:"notes"`
+			KeyID    string `json:"key_id"`
 		} `json:"releases"`
 	}
 	if code := h.json("GET", "/v1/app/releases", "", nil, &out); code != http.StatusOK {
 		t.Fatalf("未登录也应能读发布清单，得到 %d", code)
+	}
+	if out.Manifest.KeyID != "release-2026-12" || out.Manifest.Sequence != 12 || out.Manifest.ValidUntil == "" {
+		t.Fatalf("响应应带 manifest 外层签名信息：%+v", out.Manifest)
 	}
 	if len(out.Releases) != 1 {
 		t.Fatalf("应返回 1 条，得到 %+v", out.Releases)
@@ -1166,6 +1180,82 @@ func TestReleaseManifestIsPublic(t *testing.T) {
 	if got.Platform != "android" || got.Version != "0.2.0" || got.Build != 2 || got.Url != "https://example.test/a.apk" || got.Notes != "内测" {
 		t.Fatalf("清单内容不对：%+v", got)
 	}
+	if got.KeyID != "release-2026-12" {
+		t.Fatalf("条目应带 key_id：%+v", got)
+	}
+}
+
+// signedReleaseManifest 用真实的 Ed25519 与 ML-DSA-65 密钥签出一份发布清单、
+// 可信密钥文件与状态文件路径，供端到端用例装配发布清单。
+func signedReleaseManifest(t *testing.T) (manifestPath, trustPath, statePath string) {
+	t.Helper()
+	now := time.Now().UTC()
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate Ed25519 key: %v", err)
+	}
+	mldsaPriv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("generate ML-DSA-65 key: %v", err)
+	}
+	const keyID = "release-2026-12"
+	e := release.Entry{
+		Platform:    "android",
+		Version:     "0.2.0",
+		Build:       2,
+		PublishedAt: now.Format(time.DateOnly),
+		URL:         "https://example.test/a.apk",
+		SHA256:      strings.Repeat("0", 64),
+		Notes:       "内测",
+		KeyID:       keyID,
+	}
+	e.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(edPriv, []byte(e.SHA256)))
+	entrySig, err := mldsaPriv.Sign(rand.Reader, release.Payload(e), nil)
+	if err != nil {
+		t.Fatalf("sign entry: %v", err)
+	}
+	e.MLDSASignature = base64.StdEncoding.EncodeToString(entrySig)
+	m := release.Manifest{
+		KeyID:      keyID,
+		Sequence:   12,
+		ValidUntil: now.Add(90 * 24 * time.Hour).Format(time.RFC3339),
+	}
+	payload, err := release.ManifestPayload(m, []release.Entry{e})
+	if err != nil {
+		t.Fatalf("manifest payload: %v", err)
+	}
+	m.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(edPriv, payload))
+	manifestSig, err := mldsaPriv.Sign(rand.Reader, payload, nil)
+	if err != nil {
+		t.Fatalf("sign manifest: %v", err)
+	}
+	m.MLDSASignature = base64.StdEncoding.EncodeToString(manifestSig)
+
+	dir := t.TempDir()
+	manifestPath = filepath.Join(dir, "releases.json")
+	data, err := json.Marshal(release.Document{Manifest: &m, Releases: []release.Entry{e}})
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	trust := release.TrustFile{Keys: []release.TrustedKey{{
+		ID:               keyID,
+		Ed25519PublicKey: base64.StdEncoding.EncodeToString(edPriv.Public().(ed25519.PublicKey)),
+		MLDSAPublicKey:   base64.StdEncoding.EncodeToString(mldsaPriv.PublicKey().Bytes()),
+		NotBefore:        now.Add(-24 * time.Hour).Format(time.RFC3339),
+		NotAfter:         now.Add(2 * 365 * 24 * time.Hour).Format(time.RFC3339),
+	}}}
+	trustData, err := json.Marshal(trust)
+	if err != nil {
+		t.Fatalf("marshal trust: %v", err)
+	}
+	trustPath = filepath.Join(dir, "release-trust.json")
+	if err := os.WriteFile(trustPath, trustData, 0o600); err != nil {
+		t.Fatalf("write trust: %v", err)
+	}
+	return manifestPath, trustPath, filepath.Join(dir, "release-state.json")
 }
 
 // TestFeedbackIsPublicAndRateLimited 核对反馈不需要登录、保存后给回执，并且

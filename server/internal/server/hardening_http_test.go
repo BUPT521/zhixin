@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -146,13 +143,12 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 // TestReleaseManifestIsCacheable 核对默认 no-store 只被发布清单覆盖：公开清单
 // 可以短期缓存，其余响应保持 no-store。
 func TestReleaseManifestIsCacheable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "releases.json")
-	manifest := `{"releases":[{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/a.apk","sha256":"` +
-		strings.Repeat("0", 64) + `","signature":"` + strings.Repeat("A", 86) + `==","ml_dsa_signature":"` + strings.Repeat("A", 4412) + `","notes":"内测"}]}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
-		t.Fatalf("写清单：%v", err)
-	}
-	h := newHarness(t, map[string]string{"ZHIXIN_RELEASE_FILE": path})
+	manifestPath, trustPath, statePath := signedReleaseManifest(t)
+	h := newHarness(t, map[string]string{
+		"ZHIXIN_RELEASE_FILE":       manifestPath,
+		"ZHIXIN_RELEASE_TRUST_FILE": trustPath,
+		"ZHIXIN_RELEASE_STATE_FILE": statePath,
+	})
 
 	resp := h.do(http.MethodGet, "/v1/app/releases", "", nil, nil)
 	if resp.StatusCode != http.StatusOK {

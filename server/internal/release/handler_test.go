@@ -16,9 +16,9 @@ type testAPI struct {
 
 func (a testAPI) GetV1AppReleases(w http.ResponseWriter, r *http.Request) { a.h.Releases(w, r) }
 
-func newClient(t *testing.T, entries []Entry) *testutil.Client {
+func newClient(t *testing.T, doc *Document) *testutil.Client {
 	t.Helper()
-	return testutil.NewClient(t, testutil.NewServer(testAPI{h: NewHandler(entries)}))
+	return testutil.NewClient(t, testutil.NewServer(testAPI{h: NewHandler(doc)}))
 }
 
 func TestReleasesWithoutManifest(t *testing.T) {
@@ -33,45 +33,63 @@ func TestReleasesWithoutManifest(t *testing.T) {
 	}
 }
 
-func TestReleasesReturnsRequiredFieldsAndOptionalOnesOnlyWhenPresent(t *testing.T) {
-	c := newClient(t, []Entry{
-		{
-			Platform: "android", Version: "0.2.0", Build: 2,
-			URL: "https://example.test/a.apk", SHA256: zeroSHA, Signature: testSignature, MLDSASignature: "signed", Notes: "说明",
-		},
-		{
-			Platform: "android-tablet", Version: "0.1.0", Build: 1,
-			URL: "https://example.test/b.apk", SHA256: zeroSHA, Size: 10,
-			Signature: testSignature,
-		},
-	})
+func TestReleasesReturnsManifestAndOptionalFieldsOnlyWhenPresent(t *testing.T) {
+	key := newTestKey(t, "release-2026-12")
+	first := sampleEntry()
+	first.Size = 0
+	first = key.signEntry(t, first)
+	first.KeyID = key.id
+	second := Entry{
+		Platform: "android-tablet", Version: "0.1.0", Build: 1,
+		URL: "https://example.test/b.apk", SHA256: testSHA('b'), Size: 10,
+	}
+	second = key.signEntry(t, second)
+	doc := signManifest(t, key, Manifest{Sequence: 12}, []Entry{first, second})
+
+	c := newClient(t, doc)
 	resp := c.Do(http.MethodGet, "/v1/app/releases", "", nil, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("得到 %d", resp.StatusCode)
 	}
 	var out struct {
+		Manifest map[string]any   `json:"manifest"`
 		Releases []map[string]any `json:"releases"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
+	if out.Manifest == nil {
+		t.Fatal("响应应带顶层 manifest")
+	}
+	if out.Manifest["key_id"] != key.id || out.Manifest["sequence"] != float64(12) ||
+		out.Manifest["valid_until"] != defaultValidUntil() ||
+		out.Manifest["signature"] != doc.Manifest.Signature ||
+		out.Manifest["ml_dsa_signature"] != doc.Manifest.MLDSASignature {
+		t.Fatalf("manifest 字段不对：%v", out.Manifest)
+	}
 	if len(out.Releases) != 2 {
 		t.Fatalf("应有 2 条，得到 %d", len(out.Releases))
 	}
-	first, second := out.Releases[0], out.Releases[1]
-	if first["sha256"] != zeroSHA {
-		t.Fatalf("sha256 是必填字段，第一条应是零哈希：%v", first)
+	firstJSON, secondJSON := out.Releases[0], out.Releases[1]
+	if firstJSON["sha256"] != first.SHA256 {
+		t.Fatalf("sha256 是必填字段：%v", firstJSON)
 	}
-	if _, ok := first["size"]; ok {
-		t.Fatalf("没写大小时不应出现 size：%v", first)
+	if _, ok := firstJSON["size"]; ok {
+		t.Fatalf("没写大小时不应出现 size：%v", firstJSON)
 	}
-	if first["ml_dsa_signature"] != "signed" || first["signature"] != testSignature {
-		t.Fatalf("响应必须带签名：%v", first)
+	if firstJSON["ml_dsa_signature"] != first.MLDSASignature || firstJSON["signature"] != first.Signature {
+		t.Fatalf("响应必须带签名：%v", firstJSON)
 	}
-	if first["notes"] != "说明" || first["version"] != "0.2.0" || first["build"] != float64(2) {
-		t.Fatalf("第一条内容不对：%v", first)
+	if firstJSON["notes"] != "登录、云端备份与同步" || firstJSON["version"] != "0.2.0" || firstJSON["build"] != float64(2) {
+		t.Fatalf("第一条内容不对：%v", firstJSON)
 	}
-	if second["sha256"] != zeroSHA || second["size"] != float64(10) || second["signature"] != testSignature {
-		t.Fatalf("第二条的可选字段不对：%v", second)
+	if firstJSON["key_id"] != key.id {
+		t.Fatalf("写了 key_id 的记录应原样下发：%v", firstJSON)
+	}
+	if _, ok := secondJSON["key_id"]; ok {
+		t.Fatalf("没写 key_id 的记录不应出现 key_id：%v", secondJSON)
+	}
+	if secondJSON["sha256"] != second.SHA256 || secondJSON["size"] != float64(10) || secondJSON["signature"] != second.Signature {
+		t.Fatalf("第二条的可选字段不对：%v", secondJSON)
 	}
 }

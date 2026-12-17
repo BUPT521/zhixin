@@ -2711,10 +2711,30 @@ components:
         size: { type: integer, format: int64 }
         min_version: { type: string, description: 低于它的客户端在提示里加上建议尽快更新的说明，不阻断使用 }
         notes: { type: string, description: 这一版的更新说明 }
+        key_id:
+          type: string
+          description: |
+            签发这条记录的可信密钥编号。服务端已经用它核对过签名，下发时原样给出；
+            留空时客户端按内置可信密钥逐个尝试。
+    ReleaseManifest:
+      type: object
+      description: 清单外层签名，覆盖整份清单的内容（ADR-0127）；服务端在分发之前已经验证。
+      required: [key_id, sequence, valid_until, signature, ml_dsa_signature]
+      properties:
+        key_id: { type: string, description: 签发这份清单的可信密钥编号 }
+        sequence:
+          type: integer
+          format: int64
+          description: 清单序号，用来发现回放与回退；新清单不小于已接受的值
+        valid_until: { type: string, description: 清单有效期，RFC3339 秒级 UTC 文本 }
+        signature: { type: string, description: 整份清单的 Ed25519 签名（base64） }
+        ml_dsa_signature: { type: string, description: 整份清单的 ML-DSA-65 签名（base64） }
     ReleaseList:
       type: object
       required: [releases]
       properties:
+        manifest:
+          $ref: "#/components/schemas/ReleaseManifest"
         releases:
           type: array
           items: { $ref: "#/components/schemas/Release" }
