@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/platform/app_license.dart';
 import 'package:zhixin/platform/app_info.dart';
-import 'package:zhixin/ui/about_page.dart';
+import 'package:zhixin/ui/features/about_page.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';

@@ -8,7 +8,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/diagnostics/crash_log.dart';
 import 'package:zhixin/platform/app_paths.dart';
-import 'package:zhixin/ui/home_shell.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 
 import '../support/app_scope_teardown.dart';

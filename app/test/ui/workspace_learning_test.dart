@@ -14,8 +14,8 @@ import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/rules/notices.dart';
-import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/learning_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 
 import '../support/fake_server.dart';
 import 'workspace_support.dart';

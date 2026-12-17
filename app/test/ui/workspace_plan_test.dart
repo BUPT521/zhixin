@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/discussion_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 

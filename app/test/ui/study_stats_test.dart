@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/study_stats_page.dart';
+import 'package:zhixin/ui/features/study_stats_page.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import 'workspace_support.dart';

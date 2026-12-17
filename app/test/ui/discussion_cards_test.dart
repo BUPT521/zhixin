@@ -6,7 +6,7 @@ import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
-import 'package:zhixin/ui/discussion_cards.dart';
+import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 MemoryItemView memory({

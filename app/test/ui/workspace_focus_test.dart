@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/focus_surface.dart';
-import 'package:zhixin/ui/materials_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/focus_surface.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
 
 import '../support/test_db.dart';
 import 'workspace_support.dart';

@@ -9,7 +9,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/application/plan_search.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/plan_search_page.dart';
+import 'package:zhixin/ui/features/plan_search_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';

@@ -10,8 +10,8 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/embedding_settings_page.dart';
-import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/features/embedding_settings_page.dart';
+import 'package:zhixin/ui/features/records_search_page.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 

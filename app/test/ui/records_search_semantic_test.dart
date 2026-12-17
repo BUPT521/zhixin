@@ -11,7 +11,7 @@ import '../support/fixed_embedding_client.dart';
 
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
-import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

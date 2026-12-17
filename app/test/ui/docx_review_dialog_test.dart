@@ -2,7 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/docx_import.dart';
-import 'package:zhixin/ui/docx_review_dialog.dart';
+import 'package:zhixin/ui/features/docx_review_dialog.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 

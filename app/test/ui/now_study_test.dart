@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/now_page.dart';
+import 'package:zhixin/ui/features/now_page.dart';
 
 import 'workspace_support.dart';
 

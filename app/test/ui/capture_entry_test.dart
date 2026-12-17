@@ -7,7 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/ui/capture_entry.dart';
+import 'package:zhixin/ui/features/capture_entry.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
 void main() {

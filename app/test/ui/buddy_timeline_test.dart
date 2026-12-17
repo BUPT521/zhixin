@@ -5,8 +5,8 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/buddy_timeline.dart';
-import 'package:zhixin/ui/discussion_message.dart';
+import 'package:zhixin/ui/features/buddy_timeline.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
 MemoryItemView memory({

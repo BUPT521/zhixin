@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_config_store.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/ui/discussion_chat.dart';
+import 'package:zhixin/ui/features/discussion_chat.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';

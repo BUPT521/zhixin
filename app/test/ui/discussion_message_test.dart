@@ -10,7 +10,7 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart' show Citation;
-import 'package:zhixin/ui/discussion_message.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/shared/image_preview.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
 import 'package:zhixin/ui/design/theme.dart';

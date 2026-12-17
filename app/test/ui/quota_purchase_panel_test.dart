@@ -15,7 +15,7 @@ import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/domain/models/quota_purchase.dart';
-import 'package:zhixin/ui/quota_purchase_panel.dart';
+import 'package:zhixin/ui/features/quota_purchase_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
 import '../support/fake_server.dart';

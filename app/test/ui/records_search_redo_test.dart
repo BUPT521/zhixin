@@ -7,7 +7,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/score.dart';
 import 'package:zhixin/domain/models/search.dart';
-import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 

@@ -9,8 +9,8 @@ import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/application/search_service.dart';
 import 'package:zhixin/domain/models/material.dart' as domain;
-import 'package:zhixin/ui/home_shell.dart';
-import 'package:zhixin/ui/material_picker.dart';
+import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/material_picker.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/app_settle.dart';

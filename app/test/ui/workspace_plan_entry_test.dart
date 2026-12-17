@@ -3,8 +3,8 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/discussion_page.dart';
-import 'package:zhixin/ui/learning_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
 

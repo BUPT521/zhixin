@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/ui/records_search_page.dart';
+import 'package:zhixin/ui/features/records_search_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

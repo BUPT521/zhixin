@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/discussion_activity.dart';
+import 'package:zhixin/ui/features/discussion_activity.dart';
 
 void main() {
   tearDown(() {

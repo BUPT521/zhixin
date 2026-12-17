@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/memory_page.dart';
+import 'package:zhixin/ui/features/memory_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

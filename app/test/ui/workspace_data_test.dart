@@ -7,7 +7,7 @@ import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/platform/data_package_export.dart';
-import 'package:zhixin/ui/learning_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
 import '../support/restore_helpers.dart';

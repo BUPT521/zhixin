@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/ui/account_page.dart';
+import 'package:zhixin/ui/features/account_page.dart';
 
 import '../support/fake_server.dart';
 import '../support/ui_harness.dart';

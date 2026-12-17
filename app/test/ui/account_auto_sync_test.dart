@@ -7,8 +7,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
-import 'package:zhixin/ui/account_page.dart';
-import 'package:zhixin/ui/quota_purchase_panel.dart';
+import 'package:zhixin/ui/features/account_page.dart';
+import 'package:zhixin/ui/features/quota_purchase_panel.dart';
 import 'package:zhixin/ui/design/zhixin_switch.dart';
 
 import '../support/fake_server.dart';

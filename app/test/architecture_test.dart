@@ -78,9 +78,47 @@ void main() {
     }
   });
 
+  test('界面按设计、共用与功能目录分层', () {
+    final lib = Directory('lib').absolute;
+    final ui = Directory(p.join(lib.path, 'ui')).absolute;
+    final featuresPath = p.join(ui.path, 'features');
+    for (final layer in ['design', 'shared', 'features']) {
+      expect(
+        Directory(p.join(ui.path, layer)).existsSync(),
+        isTrue,
+        reason: '界面层应保留 ui/$layer 目录',
+      );
+    }
+    final loose = ui
+        .listSync()
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.dart'))
+        .toList(growable: false);
+    expect(
+      loose,
+      isEmpty,
+      reason: '界面文件应放进 ui/design、ui/shared 或 ui/features，不再平铺在 ui 根',
+    );
+
+    // 设计层与共用层只服务功能层，不能反向依赖页面与功能组件。
+    for (final layer in ['design', 'shared']) {
+      final directory = Directory(p.join(ui.path, layer));
+      for (final source in _dartFiles(directory)) {
+        for (final target in _reachableFiles(lib, source)) {
+          expect(
+            p.isWithin(featuresPath, target.absolute.path),
+            isFalse,
+            reason:
+                '${p.relative(source.path)} 不能依赖 ${p.relative(target.path)}',
+          );
+        }
+      }
+    }
+  });
+
   test('安排页的两个页签是独立组件，不依赖页面本身', () {
     final lib = Directory('lib').absolute;
-    final page = File(p.join(lib.path, 'ui', 'plan_page.dart'));
+    final page = File(p.join(lib.path, 'ui', 'features', 'plan_page.dart'));
     expect(page.existsSync(), isTrue, reason: '安排页应保留页面壳');
     final source = page.readAsStringSync();
     expect(
@@ -95,7 +133,7 @@ void main() {
     };
     final pagePath = p.normalize(page.absolute.path);
     for (final entry in tabs.entries) {
-      final tab = File(p.join(lib.path, 'ui', entry.key));
+      final tab = File(p.join(lib.path, 'ui', 'features', entry.key));
       expect(tab.existsSync(), isTrue, reason: '安排页应拆出 ${entry.key}');
       final directives = _directives(tab);
       expect(
