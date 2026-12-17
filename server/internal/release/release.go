@@ -250,8 +250,12 @@ func LoadAt(now time.Time, path, trustPath, statePath string) (*Document, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := writeState(statePath, next); err != nil {
-		return nil, err
+	// 同一份清单重复加载时状态没有变化，不再重写文件：服务重启、迁移子命令和
+	// 只读核对都不需要写盘，也少一次权限要求。
+	if !state.equal(next) {
+		if err := writeState(statePath, next); err != nil {
+			return nil, err
+		}
 	}
 	return doc, nil
 }
@@ -605,6 +609,20 @@ type stateFile struct {
 type stateBuild struct {
 	Build  int64  `json:"build"`
 	SHA256 string `json:"sha256"`
+}
+
+// equal 比较两份状态是否完全一致；Builds 是 map，不能直接用 == 比较结构体。
+func (s stateFile) equal(other stateFile) bool {
+	if s.Sequence != other.Sequence || s.ContentSHA256 != other.ContentSHA256 ||
+		len(s.Builds) != len(other.Builds) {
+		return false
+	}
+	for platform, build := range s.Builds {
+		if other.Builds[platform] != build {
+			return false
+		}
+	}
+	return true
 }
 
 // readState 读取状态文件。文件不存在表示还没有接受过清单，返回零值。

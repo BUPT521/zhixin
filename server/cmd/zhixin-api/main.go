@@ -61,7 +61,19 @@ func run(log *slog.Logger, args []string) error {
 	}
 	setup := command == "configure-models"
 	migrateOnly := command == "migrate"
-	cfg, err := config.Load(os.Getenv)
+	// 子命令不对外提供更新检查：迁移、后台装配与存量迁移不需要发布清单，也不该
+	// 因为部署账号没有可信密钥文件或状态文件的读写权限而失败。主服务仍按环境变量
+	// 完整加载并校验清单。
+	getenv := os.Getenv
+	if command != "" {
+		getenv = func(key string) string {
+			if strings.HasPrefix(key, "ZHIXIN_RELEASE_") {
+				return ""
+			}
+			return os.Getenv(key)
+		}
+	}
+	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
 	}
