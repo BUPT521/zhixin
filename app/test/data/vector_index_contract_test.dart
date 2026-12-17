@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/application/search_index_fusion.dart';
 import 'package:zhixin/data/vector/embedding_codec.dart';
 
 import '../support/memory_vector_index.dart';
@@ -111,6 +112,26 @@ void _replace(
 Set<String> _identities(List<StoredVector> matches) => {
   for (final match in matches) '${match.sourceKey}#${match.chunk}',
 };
+
+/// 有序的命中标识；融合顺序本身就是要核对的结果，不能按集合比较。
+List<String> _orderedIdentities(List<StoredVector> matches) => [
+  for (final match in matches) '${match.sourceKey}#${match.chunk}',
+];
+
+/// 在同一个索引上分别发起全文与向量查询，再用应用层的 `fuseCandidates`
+/// 融合。混合检索的候选集合、顺序与分数都应当与它一致；某一路没有载荷时
+/// 不调用对应查询，避免空向量触发维度校验。
+List<StoredVector> _fusedRoutes(
+  VectorIndex index,
+  String text,
+  List<double> query, {
+  required int k,
+  VectorPrefilter? prefilter,
+}) => fuseCandidates([
+  if (text.trim().isNotEmpty)
+    index.searchText(text, k: k, prefilter: prefilter, includeContent: false),
+  if (query.isNotEmpty) index.search(query, k: k, prefilter: prefilter),
+]);
 
 String _shortHash(EmbeddingModelSpec spec) =>
     sha256.convert(utf8.encode(spec.indexKey)).toString().substring(0, 16);
@@ -567,6 +588,295 @@ void runVectorIndexContract(
       expect(filteredKeys, contains(_pageB.sourceKey));
     }, skip: skip);
 
+    test('searchHybrid 按 RRF 融合全文与向量两路', () {
+      final index = openIndex();
+      _replace(
+        index,
+        _pageA,
+        version: 'v1',
+        chunks: const ['矩阵 矩阵 矩阵 的秩'],
+        vectors: const [
+          [0, 1, 0, 0],
+        ],
+      );
+      _replace(
+        index,
+        _pageB,
+        version: 'v1',
+        chunks: const ['矩阵 的线性变换'],
+        vectors: const [
+          [1, 0, 0, 0],
+        ],
+      );
+      _replace(
+        index,
+        _message,
+        version: 'v1',
+        chunks: const ['天气与出行安排'],
+        vectors: const [
+          [0.8, 0.2, 0, 0],
+        ],
+      );
+
+      // 两路名次故意不同：全文一路 A 在 B 前，向量一路 B、C 在 A 前。
+      // 融合后 B 在全文第 2、向量第 1；A 在全文第 1、向量第 3；C 只有向量
+      // 第 2。这个顺序与任何一路单独排都不同，能看出确实做了名次融合。
+      final textRoute = index.searchText('矩阵', k: 3, includeContent: false);
+      final vectorRoute = index.search(const [1, 0, 0, 0], k: 3);
+      expect(_orderedIdentities(textRoute), [
+        '${_pageA.sourceKey}#0',
+        '${_pageB.sourceKey}#0',
+      ]);
+      expect(_orderedIdentities(vectorRoute), [
+        '${_pageB.sourceKey}#0',
+        '${_message.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+      ]);
+
+      final expected = fuseCandidates([textRoute, vectorRoute]);
+      final hits = index.searchHybrid('矩阵', const [1, 0, 0, 0], k: 3);
+
+      expect(_orderedIdentities(hits), [
+        '${_pageB.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+        '${_message.sourceKey}#0',
+      ]);
+      expect(
+        _orderedIdentities(hits),
+        _orderedIdentities(expected).take(3).toList(),
+      );
+      expect(hits.map((hit) => hit.sourceVersion), everyElement('v1'));
+      // 分数逐条等于 1/(60+名次) 的和：B 全文第 2 + 向量第 1，A 全文第 1 +
+      // 向量第 3，C 向量第 2。zvec 用 float 存融合分，容差 1e-6 足够。
+      final expectedScores = {
+        '${_pageA.sourceKey}#0': 1 / 61 + 1 / 63,
+        '${_pageB.sourceKey}#0': 1 / 62 + 1 / 61,
+        '${_message.sourceKey}#0': 1 / 62,
+      };
+      for (final hit in hits) {
+        final key = '${hit.sourceKey}#${hit.chunk}';
+        expect(hit.score, closeTo(expectedScores[key]!, 1e-6), reason: key);
+        expect(hit.distance, 0);
+        expect(hit.content, isEmpty);
+        expect(hit.locator?.sourceKey, hit.sourceKey);
+      }
+      // 同一来源同一片段只留一条。
+      expect(
+        hits.map((hit) => '${hit.sourceKey}#${hit.chunk}').toSet(),
+        hasLength(hits.length),
+      );
+      // k 同时是每路子查询的候选数与融合后的条数：两路各取 2 条时向量第 2
+      // 的 C 与全文第 2 的 B 仍进融合，但 C 的名次分数排在 A 之后被截掉。
+      final shorter = index.searchHybrid('矩阵', const [1, 0, 0, 0], k: 2);
+      final shorterExpected = _fusedRoutes(index, '矩阵', const [
+        1,
+        0,
+        0,
+        0,
+      ], k: 2);
+      expect(_orderedIdentities(shorter), [
+        '${_pageB.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+      ]);
+      expect(
+        _orderedIdentities(shorter),
+        _orderedIdentities(shorterExpected).take(2).toList(),
+      );
+    }, skip: skip);
+
+    test('searchHybrid 的预过滤同时作用于两路', () {
+      final index = openIndex();
+      _replace(
+        index,
+        _pageA,
+        version: 'v1',
+        chunks: const ['矩阵 矩阵 矩阵 的秩'],
+        vectors: const [
+          [0, 1, 0, 0],
+        ],
+      );
+      _replace(
+        index,
+        _pageB,
+        version: 'v1',
+        chunks: const ['矩阵 的线性变换'],
+        vectors: const [
+          [1, 0, 0, 0],
+        ],
+      );
+      _replace(
+        index,
+        _message,
+        version: 'v1',
+        chunks: const ['天气与出行安排'],
+        vectors: const [
+          [0.8, 0.2, 0, 0],
+        ],
+      );
+
+      // 只放行 A 与 C：B 在两路里都要被过滤掉。全文一路只剩 A，向量一路
+      // 是 C 在 A 前；融合后 A 靠全文第 1 与向量第 2 排第一，C 只有向量第 1。
+      final allowed = SourceKeysVectorPrefilter([
+        _pageA.sourceKey,
+        _message.sourceKey,
+      ]);
+      final textRoute = index.searchText(
+        '矩阵',
+        k: 3,
+        prefilter: allowed,
+        includeContent: false,
+      );
+      final vectorRoute = index.search(
+        const [1, 0, 0, 0],
+        k: 3,
+        prefilter: allowed,
+      );
+      expect(_orderedIdentities(textRoute), ['${_pageA.sourceKey}#0']);
+      expect(_orderedIdentities(vectorRoute), [
+        '${_message.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+      ]);
+
+      final expected = fuseCandidates([textRoute, vectorRoute]);
+      final hits = index.searchHybrid(
+        '矩阵',
+        const [1, 0, 0, 0],
+        k: 3,
+        prefilter: allowed,
+      );
+      expect(_orderedIdentities(hits), [
+        '${_pageA.sourceKey}#0',
+        '${_message.sourceKey}#0',
+      ]);
+      expect(
+        _orderedIdentities(hits),
+        _orderedIdentities(expected).take(3).toList(),
+      );
+      expect(hits.first.score, closeTo(1 / 61 + 1 / 62, 1e-6));
+      expect(hits.last.score, closeTo(1 / 61, 1e-6));
+      expect(
+        hits.map((hit) => hit.sourceKey),
+        isNot(contains(_pageB.sourceKey)),
+      );
+
+      // 空候选集一条也不放行：两路都被过滤掉。
+      expect(
+        index.searchHybrid(
+          '矩阵',
+          const [1, 0, 0, 0],
+          k: 3,
+          prefilter: SourceKeysVectorPrefilter(const []),
+        ),
+        isEmpty,
+      );
+
+      // 材料范围：只排除其他材料的材料页，消息放行。
+      final material = index.searchHybrid(
+        '矩阵',
+        const [1, 0, 0, 0],
+        k: 3,
+        prefilter: const MaterialVectorPrefilter('mat-a'),
+      );
+      expect(_identities(material), {
+        '${_pageA.sourceKey}#0',
+        '${_message.sourceKey}#0',
+      });
+      expect(
+        material.map((hit) => hit.sourceKey),
+        isNot(contains(_pageB.sourceKey)),
+      );
+    }, skip: skip);
+
+    test('searchHybrid 的空文本、空向量与无向量来源', () {
+      final index = openIndex();
+      _replace(
+        index,
+        _pageA,
+        version: 'v1',
+        chunks: const ['矩阵 矩阵 矩阵 的秩'],
+        vectors: const [
+          [0, 1, 0, 0],
+        ],
+      );
+      _replace(
+        index,
+        _pageB,
+        version: 'v1',
+        chunks: const ['矩阵 的线性变换'],
+        vectors: const [
+          [1, 0, 0, 0],
+        ],
+      );
+      // 只写正文、没有向量的来源：全文一路能召回，向量一路没有它。
+      _replace(
+        index,
+        _attempt,
+        version: 'v1',
+        chunks: const ['矩阵 矩阵 的应用'],
+        vectors: const [],
+      );
+
+      final textRoute = index.searchText('矩阵', k: 10, includeContent: false);
+      final vectorRoute = index.search(const [1, 0, 0, 0], k: 10);
+      expect(_orderedIdentities(textRoute), [
+        '${_pageA.sourceKey}#0',
+        '${_attempt.sourceKey}#0',
+        '${_pageB.sourceKey}#0',
+      ]);
+      expect(_orderedIdentities(vectorRoute), [
+        '${_pageB.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+      ]);
+
+      // 空文本：只看向量一路，名次与分数仍是 RRF 口径。
+      final vectorOnly = index.searchHybrid('', const [1, 0, 0, 0], k: 10);
+      expect(_orderedIdentities(vectorOnly), [
+        '${_pageB.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+      ]);
+      expect(vectorOnly.map((hit) => hit.score), [
+        closeTo(1 / 61, 1e-6),
+        closeTo(1 / 62, 1e-6),
+      ]);
+
+      // 空向量：只看全文一路；没有向量的来源照常从这里回来。
+      final textOnly = index.searchHybrid('矩阵', const [], k: 10);
+      expect(_orderedIdentities(textOnly), [
+        '${_pageA.sourceKey}#0',
+        '${_attempt.sourceKey}#0',
+        '${_pageB.sourceKey}#0',
+      ]);
+      expect(textOnly.map((hit) => hit.score), [
+        closeTo(1 / 61, 1e-6),
+        closeTo(1 / 62, 1e-6),
+        closeTo(1 / 63, 1e-6),
+      ]);
+
+      // 两路一起：全文第 1 的 A 与向量第 2 的 A 相加排第一；没有向量的
+      // attempt 只在全文一路出现，仍然进入结果。
+      final both = index.searchHybrid('矩阵', const [1, 0, 0, 0], k: 10);
+      expect(_orderedIdentities(both), [
+        '${_pageA.sourceKey}#0',
+        '${_pageB.sourceKey}#0',
+        '${_attempt.sourceKey}#0',
+      ]);
+      expect(
+        _orderedIdentities(both),
+        _orderedIdentities(fuseCandidates([textRoute, vectorRoute])),
+      );
+      // 全文有查询串但一路零命中：只剩向量一路，不报错也不丢候选。
+      final noTextMatch = index.searchHybrid('拓扑', const [1, 0, 0, 0], k: 10);
+      expect(_orderedIdentities(noTextMatch), [
+        '${_pageB.sourceKey}#0',
+        '${_pageA.sourceKey}#0',
+      ]);
+      expect(noTextMatch.first.score, closeTo(1 / 61, 1e-6));
+
+      // 两路都为空（包括只有空白的文本）：空列表。
+      expect(index.searchHybrid('', const [], k: 10), isEmpty);
+      expect(index.searchHybrid('   ', const [], k: 10), isEmpty);
+    }, skip: skip);
+
     if (openTextOnly != null) {
       test('searchText 只走关键词一路，向量集合对它是空的', () {
         final textIndex = openTextOnly(root);
@@ -610,6 +920,54 @@ void runVectorIndexContract(
           ),
           isEmpty,
         );
+      }, skip: skip);
+
+      test('文本 collection 的混合检索只看全文一路', () {
+        final textIndex = openTextOnly(root);
+        addTearDown(textIndex.close);
+        _replace(
+          textIndex,
+          _pageA,
+          version: 'v1',
+          chunks: const ['矩阵 矩阵 矩阵 的秩'],
+          vectors: const [],
+        );
+        _replace(
+          textIndex,
+          _pageB,
+          version: 'v1',
+          chunks: const ['矩阵 的线性变换'],
+          vectors: const [],
+        );
+        _replace(
+          textIndex,
+          _message,
+          version: 'v1',
+          chunks: const ['天气与出行安排'],
+          vectors: const [],
+        );
+
+        // 文本 collection 没有向量字段，混合检索只按全文一路融合；分数仍是
+        // 1/(60+名次) 的 RRF 口径，与 fuseCandidates 的结果一致。
+        final hits = textIndex.searchHybrid('矩阵', const [1, 0, 0, 0], k: 10);
+        expect(_orderedIdentities(hits), [
+          '${_pageA.sourceKey}#0',
+          '${_pageB.sourceKey}#0',
+        ]);
+        expect(hits.first.score, closeTo(1 / 61, 1e-6));
+        expect(hits.last.score, closeTo(1 / 62, 1e-6));
+        final expected = _fusedRoutes(textIndex, '矩阵', const [
+          1,
+          0,
+          0,
+          0,
+        ], k: 10);
+        expect(
+          _orderedIdentities(hits),
+          _orderedIdentities(expected).take(10).toList(),
+        );
+        // 没有全文候选时，空文本与空向量一样返回空列表。
+        expect(textIndex.searchHybrid('', const [1, 0, 0, 0], k: 10), isEmpty);
       }, skip: skip);
     }
 

@@ -215,6 +215,60 @@ class MemoryVectorIndex implements VectorIndex {
     return matches.take(k).toList();
   }
 
+  /// 混合检索：与 `fuseCandidates([searchText, search])` 同一口径——两路各取
+  /// 前 [k] 条，按名次倒数 1/(常数 + 名次) 相加，同来源同片段只保留一条，
+  /// 再取前 [k] 条。分数、距离与正文的填法和 zvec 实现一致：融合分写进
+  /// [StoredVector.score]，距离固定为 0，正文为空串。
+  @override
+  List<StoredVector> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  }) {
+    if (k <= 0) return const [];
+    final textMatches = searchText(
+      text,
+      k: k,
+      prefilter: prefilter,
+      includeContent: false,
+    );
+    // 空查询向量不进 search：向量一路缺席时不该触发维度校验；文本 collection
+    // 本身也没有向量一路。
+    final vectorMatches = _textOnly || query.isEmpty
+        ? const <StoredVector>[]
+        : search(query, k: k, prefilter: prefilter);
+    final scores = <String, double>{};
+    final rows = <String, StoredVector>{};
+    for (final route in [textMatches, vectorMatches]) {
+      for (var index = 0; index < route.length; index++) {
+        final row = route[index];
+        final key = _entryKey(row);
+        scores[key] =
+            (scores[key] ?? 0) + 1 / (vectorFusionRankConstant + index + 1);
+        rows.putIfAbsent(key, () => row);
+      }
+    }
+    final keys = rows.keys.toList(growable: false);
+    keys.sort((left, right) {
+      final byScore = scores[right]!.compareTo(scores[left]!);
+      if (byScore != 0) return byScore;
+      return left.compareTo(right);
+    });
+    return [
+      for (final key in keys.take(k))
+        StoredVector(
+          sourceKey: rows[key]!.sourceKey,
+          chunk: rows[key]!.chunk,
+          content: '',
+          sourceVersion: rows[key]!.sourceVersion,
+          locator: locatorForSourceKey(rows[key]!.sourceKey),
+          distance: 0,
+          score: scores[key]!,
+        ),
+    ];
+  }
+
   static String _entryKey(StoredVector match) =>
       '${match.sourceKey}#${match.chunk}';
 

@@ -958,6 +958,68 @@ class ZvecVectorIndex implements VectorIndex {
     return result;
   }
 
+  /// 混合检索：全文与向量两路走一次原生 MultiQuery，由引擎按 RRF 融合。
+  ///
+  /// 每路子查询取前 [k] 条候选，融合后同样截到 [k] 条，与原先两路分别取 k 条
+  /// 再按 [vectorFusionRankConstant] 融合的窗口相同。文本 collection 没有
+  /// 向量一路，只按全文融合；[text] 为空时只看向量一路，[query] 为空时只看
+  /// 全文一路。混合检索不取正文，摘要由应用层按当前记录重算。
+  @override
+  List<StoredVector> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  }) {
+    _ensureOpen();
+    if (k <= 0) return const [];
+    final queryText = text.trim();
+    final useVector = !_isTextOnly(spec) && query.isNotEmpty;
+    if (queryText.isEmpty && !useVector) return const [];
+    final Float32List vector = useVector
+        ? normalizeVectorF32(query)
+        : Float32List(0);
+    final List<ZvecBridgeHit> hits;
+    try {
+      hits = _collection.searchHybrid(
+        textField: _contentField,
+        matchString: queryText,
+        vectorField: _embeddingField,
+        vector: vector,
+        topk: k,
+        rankConstant: vectorFusionRankConstant,
+        filter: _filterFor(prefilter),
+        outputFields: const ['source_key', 'chunk', 'source_version'],
+      );
+    } on ZvecBridgeException catch (error) {
+      throw VectorStoreFailure('混合检索失败：${error.message}');
+    }
+    final result = <StoredVector>[];
+    for (final hit in hits) {
+      final sourceKey = hit.fields['source_key'];
+      final chunk = hit.fields['chunk'];
+      final sourceVersion = hit.fields['source_version'];
+      if (sourceKey is! String || chunk is! int || sourceVersion is! String) {
+        continue;
+      }
+      result.add(
+        StoredVector(
+          sourceKey: sourceKey,
+          chunk: chunk,
+          // 混合检索不带正文，摘要由应用层按当前记录重新计算。
+          content: '',
+          sourceVersion: sourceVersion,
+          // 与 searchText 同口径：认不出来源的命中保留，用到定位的一路自己
+          // 跳过；混合检索不能因为定位缺失丢掉全文一路的候选。
+          locator: locatorForSourceKey(sourceKey),
+          distance: 0,
+          score: hit.score,
+        ),
+      );
+    }
+    return result;
+  }
+
   /// 把值类型预过滤渲染成 zvec 的过滤表达式；只使用写入后不变的属性。
   String? _filterFor(VectorPrefilter? prefilter) {
     if (prefilter == null) return null;

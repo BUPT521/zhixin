@@ -16,6 +16,7 @@ void main() {
     ZvecBridge.load();
     expect(ZvecBridge.isAvailable, isTrue);
     expect(ZvecBridge.abiVersion, zvecBridgeAbiVersion);
+    expect(zvecBridgeAbiVersion, 3);
     expect(ZvecBridge.version, contains('0.9'));
     ZvecBridge.initialize(memoryLimitBytes: 512 * 1024 * 1024);
     expect(ZvecBridge.isInitialized, isTrue);
@@ -298,6 +299,181 @@ void main() {
       ],
     );
     reopened.close();
+  });
+
+  test('混合查询通过原生 MultiQuery 按 RRF 融合全文与向量两路', () {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    ZvecBridge.load();
+    expect(ZvecBridge.abiVersion, zvecBridgeAbiVersion);
+    ZvecBridge.initialize(memoryLimitBytes: 512 * 1024 * 1024);
+    final root = Directory.systemTemp.createTempSync('zhixin-bridge-hybrid-');
+    addTearDown(() {
+      try {
+        root.deleteSync(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+
+    final mixed = ZvecBridge.createCollection(
+      '${root.path}/mixed',
+      fields: const [
+        ZvecFieldSpec(
+          name: 'embedding',
+          type: ZvecBridgeFieldType.vector,
+          dimension: 4,
+          indexKind: ZvecBridgeIndexKind.flat,
+          metric: ZvecBridgeMetric.cosine,
+          nullable: true,
+        ),
+        ZvecFieldSpec(
+          name: 'source_key',
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.invert,
+        ),
+        ZvecFieldSpec(
+          name: 'content',
+          type: ZvecBridgeFieldType.string,
+          indexKind: ZvecBridgeIndexKind.fts,
+          tokenizer: 'jieba',
+          ftsFilters: 'lowercase,ascii_folding',
+        ),
+        ZvecFieldSpec(name: 'source_version', type: ZvecBridgeFieldType.string),
+        ZvecFieldSpec(name: 'chunk', type: ZvecBridgeFieldType.int64),
+      ],
+    );
+    addTearDown(mixed.close);
+
+    ZvecDocument doc(
+      String pk,
+      String sourceKey,
+      String content, {
+      List<double>? vector,
+    }) => ZvecDocument(
+      pk: pk,
+      fields: [
+        if (vector == null)
+          ZvecFieldValue.nullField(
+            'embedding',
+            type: ZvecBridgeFieldType.vector,
+          )
+        else
+          ZvecFieldValue.vector('embedding', Float32List.fromList(vector)),
+        ZvecFieldValue.string('source_key', sourceKey),
+        ZvecFieldValue.string('content', content),
+        ZvecFieldValue.string('source_version', 'v1'),
+        ZvecFieldValue.int64('chunk', 0),
+      ],
+    );
+
+    expect(
+      mixed.upsert([
+        // 全文一路：a（矩阵 3 次）在 d（2 次）与 b（1 次）前；
+        // 向量一路：b 最近，a 最远；d 只写正文、没有向量。
+        doc('a#0', 'a', '矩阵 矩阵 矩阵 的秩', vector: const [0, 1, 0, 0]),
+        doc('b#0', 'b', '矩阵 的线性变换', vector: const [1, 0, 0, 0]),
+        doc('d#0', 'd', '矩阵 矩阵 的应用'),
+      ]),
+      0,
+    );
+
+    const fields = ['source_key', 'chunk', 'source_version'];
+    List<ZvecBridgeHit> hybrid({
+      required String text,
+      required List<double> vector,
+      int topk = 10,
+      int rankConstant = 60,
+      String? filter,
+    }) => mixed.searchHybrid(
+      textField: 'content',
+      matchString: text,
+      vectorField: 'embedding',
+      vector: Float32List.fromList(vector),
+      topk: topk,
+      rankConstant: rankConstant,
+      filter: filter,
+      outputFields: fields,
+    );
+    List<String> keys(List<ZvecBridgeHit> hits) => [
+      for (final hit in hits) hit.fields['source_key'] as String,
+    ];
+
+    // 两路一起：a 全文第 1 + 向量第 2，b 全文第 3 + 向量第 1，d 只有全文
+    // 第 2。没有向量的 d 照常进入结果，分数仍按两路名次求和。
+    final both = hybrid(text: '矩阵', vector: const [1, 0, 0, 0]);
+    expect(keys(both), ['a', 'b', 'd']);
+    expect(both[0].score, closeTo(1 / 61 + 1 / 62, 1e-6));
+    expect(both[1].score, closeTo(1 / 63 + 1 / 61, 1e-6));
+    expect(both[2].score, closeTo(1 / 62, 1e-6));
+    expect(both[0].pk, 'a#0');
+    expect(both[0].fields['chunk'], 0);
+    expect(both[0].fields['source_version'], 'v1');
+
+    // 空文本只走向量一路：分数 1/(60+名次+1)。
+    final vectorOnly = hybrid(text: '', vector: const [1, 0, 0, 0]);
+    expect(keys(vectorOnly), ['b', 'a']);
+    expect(vectorOnly[0].score, closeTo(1 / 61, 1e-6));
+    expect(vectorOnly[1].score, closeTo(1 / 62, 1e-6));
+
+    // 空向量只走全文一路：没有向量的 d 仍在 b 前。
+    final textOnly = hybrid(text: '矩阵', vector: const []);
+    expect(keys(textOnly), ['a', 'd', 'b']);
+    expect(textOnly[0].score, closeTo(1 / 61, 1e-6));
+    expect(textOnly[2].score, closeTo(1 / 63, 1e-6));
+
+    // 两路都为空：空数组。
+    expect(hybrid(text: '', vector: const []), isEmpty);
+
+    // 全文有查询串但一路零命中：只剩向量一路，不报错。
+    final noText = hybrid(text: '拓扑', vector: const [1, 0, 0, 0]);
+    expect(keys(noText), ['b', 'a']);
+    expect(noText[0].score, closeTo(1 / 61, 1e-6));
+
+    // 预过滤接在 MultiQuery 上，两路都生效：b 被过滤掉，d 仍由全文一路回来。
+    final filtered = hybrid(
+      text: '矩阵',
+      vector: const [1, 0, 0, 0],
+      filter: "source_key in ('a', 'd')",
+    );
+    expect(keys(filtered), ['a', 'd']);
+    expect(filtered[0].score, closeTo(1 / 61 + 1 / 61, 1e-6));
+    expect(filtered[1].score, closeTo(1 / 62, 1e-6));
+
+    // RRF 常数从参数透传：同一组候选换成 10 之后按 1/(10+名次+1) 算。
+    final custom = hybrid(
+      text: '矩阵',
+      vector: const [1, 0, 0, 0],
+      rankConstant: 10,
+    );
+    expect(keys(custom), ['a', 'b', 'd']);
+    expect(custom[0].score, closeTo(1 / 11 + 1 / 12, 1e-5));
+    expect(custom[1].score, closeTo(1 / 13 + 1 / 11, 1e-5));
+    expect(custom[2].score, closeTo(1 / 12, 1e-5));
+
+    // 参数不合法与引擎报错都要交回带状态码的异常，而不是静默给空结果。
+    expect(
+      () => hybrid(text: '矩阵', vector: const [1, 0, 0, 0], topk: 0),
+      throwsA(isA<ZvecBridgeException>()),
+    );
+    expect(
+      () => hybrid(text: '矩阵', vector: const [1, 0, 0, 0], rankConstant: -1),
+      throwsA(isA<ZvecBridgeException>()),
+    );
+    expect(
+      () => hybrid(
+        text: '矩阵',
+        vector: const [1, 0, 0, 0],
+        filter: 'source_key = ',
+      ),
+      throwsA(isA<ZvecBridgeException>()),
+    );
+    expect(
+      () => hybrid(text: '矩阵', vector: const [1, 0, 0]),
+      throwsA(isA<ZvecBridgeException>()),
+    );
   });
 }
 

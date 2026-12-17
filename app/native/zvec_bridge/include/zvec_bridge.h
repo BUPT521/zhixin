@@ -30,7 +30,10 @@ extern "C" {
 // 桥接层与 Dart 绑定的版本号；两边不一致时宁可失败，也不按旧布局读内存。
 // 2：zb_collection_prune_sources 多一个错误消息出参，旧的 Dart 绑定调用它时
 // 参数个数不对，靠版本号在启动时挡住，而不是等到清理索引时写穿内存。
-#define ZB_ABI_VERSION 2
+// 3：新增 zb_collection_search_hybrid（全文 + 向量两路 MultiQuery、原生 RRF）。
+// 入口符号是新增的，旧绑定不会调用它；升级版本号是为了让两边对“当前这套
+// 混合查询语义”有同一个版本可核对，行为不符时在启动时直接失败。
+#define ZB_ABI_VERSION 3
 
 typedef enum zb_status {
   ZB_OK = 0,
@@ -252,6 +255,41 @@ ZB_EXPORT int32_t ZB_CALL zb_collection_search_text(
     const char* field,
     const char* match_string,
     int32_t topk,
+    const char* filter,
+    const char* const* output_fields,
+    size_t output_field_count,
+    char** out_json);
+
+// 混合检索：一次 MultiQuery 同时发起全文子查询与向量子查询，由引擎按 RRF
+// 融合两路候选后返回前 topk 条。结果是 JSON 数组，一条命中一个对象：
+// {"pk": "...", "score": 0.03, "fields": {"source_key": "..."}}，score 是
+// 融合分，口径与 RrfParams 一致：每一路按 0 起算的名次贡献
+// 1 / (rank_constant + rank + 1)，同一主键在多路出现时相加。
+//
+// 两路子查询各取前 topk 条候选（num_candidates = topk），融合后再截到 topk；
+// 这与调用方原先分别取 k 条全文与向量候选、在应用层按同一公式融合的窗口
+// 相同，两套实现因此可以逐条对照。全文子查询沿用 OR 的默认词元组合。
+//
+// 两路都可以缺席：match_string 为 NULL 或空串时全文一路不贡献候选，vector 为
+// NULL 或 dimension 为 0 时向量一路不贡献候选；此时结果与另一路单独排序后的
+// 前 topk 条同名次，分数仍是同一 RRF 口径。两路都缺席时返回空数组。vector 与
+// dimension 必须同时为空或同时给出，只给其中一个按参数不合法拒绝。
+//
+// text_field 与 vector_field 都要给出：zvec 0.9.0 的 MultiQuery 至少要有两路
+// 子查询，某一路没有载荷时原生侧补一条空白 match_string 的全文子查询占位
+// （分词后零词元，引擎按零命中处理）；因此向量一路缺席时 text_field 仍必须
+// 指向带 FTS 索引的字段。vector_field 只在向量一路启用时交给引擎校验。
+// rank_constant 必须非负，负数按参数不合法拒绝；include_vector 固定为 false，
+// 向量数据不会写进 JSON。output_fields 为空时按引擎默认返回全部标量字段。
+ZB_EXPORT int32_t ZB_CALL zb_collection_search_hybrid(
+    zb_index* index,
+    const char* text_field,
+    const char* match_string,
+    const char* vector_field,
+    const float* vector,
+    size_t dimension,
+    int32_t topk,
+    int32_t rank_constant,
     const char* filter,
     const char* const* output_fields,
     size_t output_field_count,

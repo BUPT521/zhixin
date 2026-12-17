@@ -74,6 +74,20 @@ abstract interface class VectorStore {
     bool includeContent = true,
   });
 
+  /// 混合检索：全文与向量两路候选在索引侧按 RRF（名次倒数）融合。
+  ///
+  /// 语义与 [VectorIndex.searchHybrid] 相同：每路取前 [k] 条，按
+  /// `1 / (vectorFusionRankConstant + 名次)` 相加，同来源同片段只保留一条，
+  /// 融合后取前 [k] 条；返回的 [StoredVector.score] 是融合分，[distance] 为 0，
+  /// [content] 为空串。[text] 为空时只看向量一路，[query] 为空时只看全文
+  /// 一路，两路都为空时返回空列表。
+  Future<List<StoredVector>> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  });
+
   Future<void> clear();
 
   Future<void> close();

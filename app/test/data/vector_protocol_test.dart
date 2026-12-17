@@ -30,6 +30,7 @@ void main() {
       const SearchTextRequest(10, '熵', 3, null),
       const ClearRequest(11),
       const CloseRequest(12),
+      SearchHybridRequest(13, '熵', Float32List.fromList([1.0, 0.0]), 3, null),
     ];
 
     for (final request in requests) {
@@ -93,6 +94,31 @@ void main() {
     expect(finish.removedEntries, 9);
   });
 
+  test('混合检索请求的文本、向量、k 与预过滤往返一致', () {
+    final request = SearchHybridRequest(
+      15,
+      '熵',
+      Float32List.fromList([1.0, 0.0]),
+      3,
+      SourceKeysVectorPrefilter(['message:m1']),
+    );
+    final decoded =
+        VectorRequest.decode(request.encode()) as SearchHybridRequest;
+    expect(decoded.text, '熵');
+    // 向量跨线程仍按 Float32List 收下，不退回 List<double>。
+    expect(decoded.query, isA<Float32List>());
+    expect(decoded.query, [1.0, 0.0]);
+    expect(decoded.k, 3);
+    expect(decoded.prefilter.toString(), request.prefilter.toString());
+
+    // 空向量表示没有向量一路，空预过滤也能往返。
+    final textOnly = VectorRequest.decode(
+      SearchHybridRequest(16, '熵', Float32List(0), 3, null).encode(),
+    ) as SearchHybridRequest;
+    expect(textOnly.query, isEmpty);
+    expect(textOnly.prefilter, isNull);
+  });
+
   test('未知操作、缺少编号与类型不对的字段都按格式错误拒绝', () {
     expect(
       () => VectorRequest.decode({'id': 1, 'op': '未知操作'}),
@@ -122,6 +148,16 @@ void main() {
         'query': [1.0],
         'k': 3,
         'prefilter': {'kind': 'material'},
+      }),
+      throwsFormatException,
+    );
+    expect(
+      () => VectorRequest.decode({
+        'id': 1,
+        'op': 'searchHybrid',
+        'text': '熵',
+        'query': ['x'],
+        'k': 3,
       }),
       throwsFormatException,
     );

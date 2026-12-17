@@ -287,6 +287,37 @@ class IsolateVectorStore implements VectorStore {
   }
 
   @override
+  Future<List<StoredVector>> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  }) async {
+    final value = await _send(
+      (id) => SearchHybridRequest(
+        id,
+        text,
+        Float32List.fromList(query),
+        k,
+        prefilter,
+      ),
+    ) as List;
+    return [
+      for (final row in value.cast<Map>())
+        StoredVector(
+          sourceKey: row['sourceKey'] as String,
+          chunk: row['chunk'] as int,
+          // 混合检索不带正文，摘要由应用层按当前记录重算。
+          content: '',
+          sourceVersion: row['sourceVersion'] as String,
+          locator: locatorForSourceKey(row['sourceKey'] as String),
+          distance: 0,
+          score: (row['score'] as num).toDouble(),
+        ),
+    ];
+  }
+
+  @override
   Future<void> clear() async {
     await _send(ClearRequest.new);
   }
@@ -534,6 +565,26 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
               },
           ],
         },
+      SearchHybridRequest(
+        :final text,
+        :final query,
+        :final k,
+        :final prefilter,
+      ) =>
+        [
+          for (final row in index.searchHybrid(
+            text,
+            query,
+            k: k,
+            prefilter: prefilter,
+          ))
+            {
+              'sourceKey': row.sourceKey,
+              'chunk': row.chunk,
+              'sourceVersion': row.sourceVersion,
+              'score': row.score,
+            },
+        ],
       ClearRequest() => () {
         index.clear();
         return null;

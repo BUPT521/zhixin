@@ -22,11 +22,12 @@ const _builtAt = '2026-11-16 10:00:00';
 /// 写入一个来源；向量集合取按正文算出的哈希与固定向量。
 Future<void> _replace(
   VectorStore store, {
+  SemanticLocator locator = _locator,
   required List<String> chunks,
   required List<List<double>> vectors,
   String version = 'v1',
 }) => store.replaceSource(
-  locator: _locator,
+  locator: locator,
   sourceVersion: version,
   chunks: chunks,
   hashes: [for (final chunk in chunks) embeddingTextHash(chunk)],
@@ -144,6 +145,97 @@ void main() {
 
     await store.close();
     expect(Directory(indexPath()).existsSync(), isTrue);
+  }, skip: skip);
+
+  test('混合检索在后台 isolate 里按 RRF 融合全文与向量两路', () async {
+    final store = await IsolateVectorStore.open(path: indexPath(), spec: _spec);
+    addTearDown(store.close);
+    const pageA = SemanticLocator(
+      kind: 'material_page',
+      sourceKey: 'material_page:mat-a:1',
+      materialId: 'mat-a',
+      pageNo: 1,
+    );
+    const pageB = SemanticLocator(
+      kind: 'material_page',
+      sourceKey: 'material_page:mat-b:1',
+      materialId: 'mat-b',
+      pageNo: 1,
+    );
+    // 全文一路 message 在 pageA 前，向量一路 pageA、pageB 在 message 前。
+    await _replace(
+      store,
+      chunks: const ['矩阵 矩阵 矩阵 的秩'],
+      vectors: const [
+        [0, 1, 0, 0],
+      ],
+    );
+    await _replace(
+      store,
+      locator: pageA,
+      chunks: const ['矩阵 的线性变换'],
+      vectors: const [
+        [1, 0, 0, 0],
+      ],
+    );
+    await _replace(
+      store,
+      locator: pageB,
+      chunks: const ['天气与出行安排'],
+      vectors: const [
+        [0.8, 0.2, 0, 0],
+      ],
+    );
+
+    // pageA 全文第 2 + 向量第 1 排第一；message 全文第 1 + 向量第 3 排第二；
+    // pageB 只有向量第 2。
+    final hits = await store.searchHybrid('矩阵', const [1, 0, 0, 0], k: 3);
+    expect(hits.map((hit) => '${hit.sourceKey}#${hit.chunk}').toList(), [
+      'material_page:mat-a:1#0',
+      'message:msg-1#0',
+      'material_page:mat-b:1#0',
+    ]);
+    expect(hits[0].score, closeTo(1 / 62 + 1 / 61, 1e-6));
+    expect(hits[1].score, closeTo(1 / 61 + 1 / 63, 1e-6));
+    expect(hits[2].score, closeTo(1 / 62, 1e-6));
+    expect(hits.every((hit) => hit.content.isEmpty), isTrue);
+    expect(hits.every((hit) => hit.distance == 0), isTrue);
+    expect(hits[0].locator?.sourceKey, 'material_page:mat-a:1');
+
+    // 空向量只走全文一路；空文本只走向量一路。
+    final textOnly = await store.searchHybrid('矩阵', const [], k: 3);
+    expect(textOnly.map((hit) => hit.sourceKey).toList(), [
+      'message:msg-1',
+      'material_page:mat-a:1',
+    ]);
+    expect(textOnly.first.score, closeTo(1 / 61, 1e-6));
+    final vectorOnly = await store.searchHybrid('', const [1, 0, 0, 0], k: 3);
+    expect(vectorOnly.map((hit) => hit.sourceKey).toList(), [
+      'material_page:mat-a:1',
+      'material_page:mat-b:1',
+      'message:msg-1',
+    ]);
+    expect(vectorOnly.first.score, closeTo(1 / 61, 1e-6));
+
+    // 预过滤同时作用于两路：message 仍在全文一路，pageB 仍在向量一路。
+    final filtered = await store.searchHybrid(
+      '矩阵',
+      const [1, 0, 0, 0],
+      k: 3,
+      prefilter: SourceKeysVectorPrefilter([
+        'message:msg-1',
+        'material_page:mat-b:1',
+      ]),
+    );
+    expect(filtered.map((hit) => hit.sourceKey).toList(), [
+      'message:msg-1',
+      'material_page:mat-b:1',
+    ]);
+    expect(filtered.first.score, closeTo(1 / 61 + 1 / 62, 1e-6));
+    expect(filtered.last.score, closeTo(1 / 61, 1e-6));
+
+    // 两路都为空时返回空列表。
+    expect(await store.searchHybrid('', const [], k: 3), isEmpty);
   }, skip: skip);
 
   test('刷新统计随索引持久化，重启后仍在，清理后归零', () async {

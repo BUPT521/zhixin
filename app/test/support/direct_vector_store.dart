@@ -99,6 +99,14 @@ class DirectVectorStore implements VectorStore {
   );
 
   @override
+  Future<List<StoredVector>> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  }) async => index.searchHybrid(text, query, k: k, prefilter: prefilter);
+
+  @override
   Future<void> clear() async => index.clear();
 
   @override

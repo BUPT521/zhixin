@@ -132,7 +132,7 @@ void main() {
     expect(refreshed.failure, IndexFailure.none);
     expect(refreshed.failed, 0, reason: '嵌入来源为每段正文都准备了向量');
     expect(refreshed.textWritten, 3);
-    expect(refreshed.embedded, 3);
+    expect(refreshed.embedded, 2, reason: '两页材料参与向量；讨论消息只写全文，不参与嵌入');
 
     // 关键词一路：中文词元由引擎的 jieba 分词给出。
     final keyword = await service.search(

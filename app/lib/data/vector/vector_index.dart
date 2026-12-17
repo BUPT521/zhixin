@@ -217,6 +217,26 @@ abstract interface class VectorIndex {
     bool includeContent = true,
   });
 
+  /// 混合检索：全文与向量两路候选按 RRF（名次倒数）融合。
+  ///
+  /// 全文一路取 [text]，向量一路取 [query]，各取前 [k] 条；两路名次按
+  /// `1 / (vectorFusionRankConstant + 名次)` 相加，名次从 1 起算，同来源同
+  /// 片段只保留一条，最后取前 [k] 条。口径与在应用层调用
+  /// `fuseCandidates([searchText(text, k: k), search(query, k: k)])` 相同，
+  /// 服务层以后切换时两套实现能直接对照。
+  ///
+  /// [text] 为空（或只有空白）时只看向量一路，[query] 为空时只看全文一路，
+  /// 两路都为空时返回空列表；缺一路时名次与分数仍按同一 RRF 口径计算。
+  /// 返回的 [StoredVector.score] 是融合分；融合结果不再属于某一路，[distance]
+  /// 固定为 0，混合检索不取正文，[content] 为空串。文本 collection 没有向量
+  /// 一路，忽略 [query] 按全文一路融合。
+  List<StoredVector> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  });
+
   void clear();
 
   void close();

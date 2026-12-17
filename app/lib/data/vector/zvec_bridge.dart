@@ -21,7 +21,9 @@ const String _assetId = 'package:zhixin/data/vector/zvec_bridge.dart';
 ///
 /// 2 对应 `zb_collection_prune_sources` 增加错误消息出参：清空索引时部分主键
 /// 删不掉，原生侧要能把原因交回 Dart，而不是只让返回条数偏小。
-const int zvecBridgeAbiVersion = 2;
+/// 3 对应新增 `zb_collection_search_hybrid`：全文与向量两路走一次原生
+/// MultiQuery，由引擎按 RRF 融合，预算、过滤与输出字段共用同一套语义。
+const int zvecBridgeAbiVersion = 3;
 
 // ---------------------------------------------------------------------------
 // C ABI
@@ -299,6 +301,37 @@ external int _zbCollectionSearchText(
   Pointer<Utf8> field,
   Pointer<Utf8> matchString,
   int topk,
+  Pointer<Utf8> filter,
+  Pointer<Pointer<Utf8>> outputFields,
+  int outputFieldCount,
+  Pointer<Pointer<Utf8>> outJson,
+);
+
+@Native<
+  Int32 Function(
+    Pointer<NativeType>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Float>,
+    Size,
+    Int32,
+    Int32,
+    Pointer<Utf8>,
+    Pointer<Pointer<Utf8>>,
+    Size,
+    Pointer<Pointer<Utf8>>,
+  )
+>(symbol: 'zb_collection_search_hybrid', assetId: _assetId)
+external int _zbCollectionSearchHybrid(
+  Pointer<NativeType> index,
+  Pointer<Utf8> textField,
+  Pointer<Utf8> matchString,
+  Pointer<Utf8> vectorField,
+  Pointer<Float> vector,
+  int dimension,
+  int topk,
+  int rankConstant,
   Pointer<Utf8> filter,
   Pointer<Pointer<Utf8>> outputFields,
   int outputFieldCount,
@@ -975,6 +1008,59 @@ class ZvecCollection {
       );
       if (status != ZvecBridgeStatus.ok) {
         ZvecBridge._throw(status, '关键词检索');
+      }
+      return _decodeHits(outJson.value);
+    });
+  }
+
+  /// 混合检索：全文与向量两路候选交给引擎的原生 MultiQuery，按 RRF 融合。
+  ///
+  /// [matchString] 为空时只看向量一路，[vector] 为空时只看全文一路，两路都
+  /// 为空时返回空列表。`topk` 同时是每一路子查询的候选数与融合后返回的条数，
+  /// [rankConstant] 是 RRF 平滑常数（应用层传 `vectorFusionRankConstant`）。
+  /// 每条命中的 `score` 是引擎给出的融合分；字段仍按 [outputFields] 取回。
+  List<ZvecBridgeHit> searchHybrid({
+    required String textField,
+    required String matchString,
+    required String vectorField,
+    required Float32List vector,
+    required int topk,
+    required int rankConstant,
+    String? filter,
+    List<String> outputFields = const [],
+  }) {
+    _ensureOpen();
+    return using((Arena arena) {
+      // 空向量传空指针与 dimension = 0，原生侧把它当作“向量一路缺席”；
+      // 非空时整块拷贝，避免按元素写原生指针。
+      final vectorPointer = vector.isEmpty
+          ? nullptr
+          : arena<Float>(vector.length);
+      if (vectorPointer != nullptr) {
+        vectorPointer.asTypedList(vector.length).setAll(0, vector);
+      }
+      final fields = _allocateStringPointer(
+        arena,
+        outputFields,
+        emptyWhenBlank: true,
+      );
+      final outJson = arena<Pointer<Utf8>>();
+      final status = _zbCollectionSearchHybrid(
+        _handle,
+        textField.toNativeUtf8(allocator: arena),
+        matchString.toNativeUtf8(allocator: arena),
+        vectorField.toNativeUtf8(allocator: arena),
+        vectorPointer,
+        vector.length,
+        topk,
+        rankConstant,
+        _nullableString(arena, filter),
+        fields,
+        outputFields.length,
+        outJson,
+      );
+      if (status != ZvecBridgeStatus.ok) {
+        ZvecBridge._throw(status, '混合检索');
       }
       return _decodeHits(outJson.value);
     });

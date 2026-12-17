@@ -71,6 +71,13 @@ sealed class VectorRequest {
         decodePrefilter(message['prefilter']),
         includeContent: message['includeContent'] != false,
       ),
+      'searchHybrid' => SearchHybridRequest(
+        id,
+        _string(message['text']),
+        _f32Vector(message['query']),
+        _int(message['k']),
+        decodePrefilter(message['prefilter']),
+      ),
       'clear' => ClearRequest(id),
       'close' => CloseRequest(id),
       final Object? op => throw FormatException('未知的向量索引操作：$op'),
@@ -274,6 +281,31 @@ final class SearchTextRequest extends VectorRequest {
     'k': k,
     'prefilter': encodePrefilter(prefilter),
     'includeContent': includeContent,
+  };
+}
+
+/// 混合检索：全文与向量两路候选由后台线程交给引擎按 RRF 融合。
+///
+/// 查询向量跨线程按 [Float32List] 传；空列表表示没有向量一路，[text] 为空
+/// 表示没有全文一路，两路都空时后台直接返回空列表。
+final class SearchHybridRequest extends VectorRequest {
+  SearchHybridRequest(super.id, this.text, this.query, this.k, this.prefilter);
+
+  final String text;
+  final Float32List query;
+
+  /// 每一路子查询取的候选数，也是融合后返回的条数。
+  final int k;
+  final VectorPrefilter? prefilter;
+
+  @override
+  Map<String, Object?> encode() => {
+    'id': id,
+    'op': 'searchHybrid',
+    'text': text,
+    'query': query,
+    'k': k,
+    'prefilter': encodePrefilter(prefilter),
   };
 }
 

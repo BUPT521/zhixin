@@ -47,9 +47,12 @@ third_party/zvec/c_api.h  取自 zvec v0.9.0 的 C API 头文件（Apache-2.0）
   用 `zb_last_error` 取，内容是当前线程最近一次失败。4 与 6 到 9 表示运行环境
   不行而不是索引内容损坏：调用方保留磁盘上的索引、把失败按可重试处理，只有其余
   错误才按结构损坏改名重建。
-- 桥接层与 Dart 绑定的 ABI 版本为 `ZB_ABI_VERSION = 2`，由 `zb_abi_version`
+- 桥接层与 Dart 绑定的 ABI 版本为 `ZB_ABI_VERSION = 3`，由 `zb_abi_version`
   返回；Dart 侧启动时核对一次。2 版为 `zb_collection_prune_sources` 增加了错误
   消息出参，参数个数与旧绑定不同，版本不一致时直接失败，不按旧布局读内存。
+  3 版新增 `zb_collection_search_hybrid`：全文子查询与向量子查询交给一次
+  `zvec_collection_multi_query`，由引擎按 RRF 融合，供服务层以后从两路查询
+  加应用层融合切换到原生混合查询。
 - `zb_collection_create` 与 `zb_collection_open` 接受可选的
   `zb_collection_options`：`enable_mmap` 与 `max_buffer_size` 为负时沿用引擎
   默认值，选项创建或设置失败时直接返回错误，不退回默认值继续建表或打开。
@@ -57,6 +60,14 @@ third_party/zvec/c_api.h  取自 zvec v0.9.0 的 C API 头文件（Apache-2.0）
   collection 时从 schema 读一次，取值函数按类型选，字符串按 UTF-8 原样转义。
   `score` 不是有限值时写成 0：JSON 没有 NaN 与 Inf，原样写出会让 Dart 侧整份
   `jsonDecode` 失败。
+- `zb_collection_search_hybrid` 一次发起全文与向量两路子查询，每路取前
+  `topk` 条候选（`num_candidates = topk`），在 MultiQuery 上设置 RRF 常数、
+  输出字段与 `include_vector = false`，融合后再截到 `topk`。两路都可以缺席：
+  空 `match_string` 或空向量时，缺的那一路由一条空白查询串的全文子查询占位
+  （分词后零词元，引擎按零命中处理，不贡献候选）；原因与代价是 zvec 0.9.0
+  要求 MultiQuery 至少两路，空串又不能直接作为全文查询。分数口径与 Dart 侧
+  `fuseCandidates` 相同：每路按名次贡献 `1 / (常数 + 名次)`，常数默认 60，
+  同一主键的两路贡献相加。
 - 字符串字段写入时 `str_len` 按不含结尾 NUL 的字节数给，缓冲区末尾仍然留一个
   NUL：Dart 侧显式写入这个 0，不依赖分配器清零。给多了会把结尾的 NUL 当成正文
   的一部分，给少了会截断最后一个多字节字符。
