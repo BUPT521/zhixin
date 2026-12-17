@@ -122,16 +122,16 @@ void main() {
   testWidgets('本地结果先出，语义完成后加“按意思”标签', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '矩阵讨论');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
-      final meaning = await scope!.testing.conversations.create(title: '线性无关');
-      await scope!.testing.conversations.append(
-        meaning,
-        role: MessageRole.user,
+      final meaning = await scope!.testing.materials.create(title: '线性无关');
+      await scope!.testing.materials.addPage(
+        materialId: meaning,
+        pageNo: 1,
         content: '线性无关的行向量个数',
       );
       scope!.library.searchIndex.configure(
@@ -230,16 +230,16 @@ void main() {
   testWidgets('只有语义命中时不显示空态', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '矩阵讨论');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
-      final meaning = await scope!.testing.conversations.create(title: '面积与缩放');
-      await scope!.testing.conversations.append(
-        meaning,
-        role: MessageRole.user,
+      final meaning = await scope!.testing.materials.create(title: '面积与缩放');
+      await scope!.testing.materials.addPage(
+        materialId: meaning,
+        pageNo: 1,
         content: 'det(A) 的几何意义是面积缩放',
       );
       scope!.library.searchIndex.configure(
@@ -272,10 +272,10 @@ void main() {
   testWidgets('普通写入之后下一次刷新只补新来源，不整份重建', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '矩阵讨论');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
       scope!.library.searchIndex.configure(
@@ -289,9 +289,9 @@ void main() {
       );
       expect((await scope!.library.searchIndex.refresh()).embedded, 1);
 
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 2,
         content: '线性无关的行向量个数',
       );
       final next = await scope!.library.searchIndex.refresh();
@@ -311,10 +311,10 @@ void main() {
   testWidgets('来源表写入之后按安静期补进索引', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '矩阵讨论');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
       scope!.library.searchIndex.configure(
@@ -328,9 +328,9 @@ void main() {
       );
       expect((await scope!.library.searchIndex.refresh()).embedded, 1);
 
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 2,
         content: '线性无关的行向量个数',
       );
       // 不手动刷新：等安静期之后的后台刷新把新来源写进索引。期间可能还排了
