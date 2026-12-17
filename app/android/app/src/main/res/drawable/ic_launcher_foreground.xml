@@ -7,8 +7,8 @@
     <group android:translateX="18" android:translateY="18"
         android:scaleX="2" android:scaleY="2">
         <path android:fillColor="@color/mark_leaf"
-            android:pathData="M6 12q12 0 12 12Q6 24 6 12" />
+            android:pathData="M5.5 13 C12.5 13 16 16.8 16 24 C9.2 24 5.5 20 5.5 13 Z" />
         <path android:fillColor="#FFFFFF"
-            android:pathData="M18 26Q15 9 30 7q-1 13-10 14v6h-2" />
+            android:pathData="M17.8 27.5 C17 16.5 19.2 9.5 29.2 8.5 C28.8 16 25.5 20.5 20.2 21.5 C20 23.5 20.1 25.5 20.3 27.3 C20.5 29 18 29.2 17.8 27.5 Z" />
     </group>
 </vector>

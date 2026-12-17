@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="mark_background">#245BE0</color>
-    <color name="mark_leaf">#9ED8FF</color>
+    <color name="mark_background">#2059D4</color>
+    <color name="mark_leaf">#8CEADA</color>
     <color name="splash_background">#F0F1F2</color>
 
     <!-- 桌面小组件与页面同一套底色与品牌蓝，深色见 values-night。 -->

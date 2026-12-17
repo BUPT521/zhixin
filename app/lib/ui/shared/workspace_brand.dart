@@ -1,6 +1,6 @@
 part of 'workspace_widgets.dart';
 
-/// 与研习本原型和 Android 启动图共用 36 × 36 的图形坐标。
+/// 与 Android 桌面图标和启动图共用 36 × 36 的图形坐标。
 class ZhixinMark extends StatelessWidget {
   const ZhixinMark({super.key, this.size = 36});
 
@@ -20,17 +20,17 @@ class _SproutPainter extends CustomPainter {
   );
 
   static final _left = Path()
-    ..moveTo(6, 12)
-    ..quadraticBezierTo(18, 12, 18, 24)
-    ..quadraticBezierTo(6, 24, 6, 12)
+    ..moveTo(5.5, 13)
+    ..cubicTo(12.5, 13, 16, 16.8, 16, 24)
+    ..cubicTo(9.2, 24, 5.5, 20, 5.5, 13)
     ..close();
 
   static final _right = Path()
-    ..moveTo(18, 26)
-    ..quadraticBezierTo(15, 9, 30, 7)
-    ..quadraticBezierTo(29, 20, 20, 21)
-    ..lineTo(20, 27)
-    ..lineTo(18, 27)
+    ..moveTo(17.8, 27.5)
+    ..cubicTo(17, 16.5, 19.2, 9.5, 29.2, 8.5)
+    ..cubicTo(28.8, 16, 25.5, 20.5, 20.2, 21.5)
+    ..cubicTo(20, 23.5, 20.1, 25.5, 20.3, 27.3)
+    ..cubicTo(20.5, 29, 18, 29.2, 17.8, 27.5)
     ..close();
 
   @override
@@ -38,8 +38,8 @@ class _SproutPainter extends CustomPainter {
     canvas.save();
     canvas.scale(size.width / 36, size.height / 36);
     final paint = Paint();
-    canvas.drawRRect(_background, paint..color = const Color(0xFF245BE0));
-    canvas.drawPath(_left, paint..color = const Color(0xFF9ED8FF));
+    canvas.drawRRect(_background, paint..color = const Color(0xFF2059D4));
+    canvas.drawPath(_left, paint..color = const Color(0xFF8CEADA));
     canvas.drawPath(_right, paint..color = const Color(0xFFFFFFFF));
     canvas.restore();
   }
