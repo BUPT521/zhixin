@@ -197,6 +197,10 @@ type Config struct {
 	// SecretKey 是加密数据库里模型来源 key 的 32 字节密钥（ZHIXIN_SECRET_KEY）。
 	// 为空时不能保存带 key 的来源，已保存的 key 也无法解密。
 	SecretKey []byte
+	// SecretKeyPrevious 是主密钥轮换期间的上一把密钥（ZHIXIN_SECRET_KEY_PREVIOUS），
+	// 格式与 SecretKey 相同；为空表示没有配置。它只用于读取旧密文，新写入的密文
+	// 一律用 SecretKey 加密。
+	SecretKeyPrevious []byte
 }
 
 // NowPayConfig 是即刻收直连的商品配置（ZHIXIN_NOWPAY_*），决定按积分包卖聊天
@@ -567,6 +571,13 @@ func Load(getenv func(string) string) (Config, error) {
 		// 后台打开、数据库也在用时，key 必须加密入库；没有密钥就等于后台只能
 		// 配置不带 key 的来源，这多半是漏配，直接报错比悄悄降级好。
 		errs = append(errs, errors.New("ZHIXIN_SECRET_KEY is required when ZHIXIN_ADMIN_TOKEN and ZHIXIN_DATABASE_URL are set"))
+	}
+	if raw := get("ZHIXIN_SECRET_KEY_PREVIOUS", ""); raw != "" {
+		key, err := ParseKey(raw)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("ZHIXIN_SECRET_KEY_PREVIOUS: %w", err))
+		}
+		cfg.SecretKeyPrevious = key
 	}
 	// 旧密码摘要的升级截止时间只接受 RFC3339；空表示不设截止，写错时拒绝启动，
 	// 避免把拼错的时间静默当成“没有截止”。

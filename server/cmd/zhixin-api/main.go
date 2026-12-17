@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the container image may not ship zoneinfo
@@ -40,17 +41,17 @@ func main() {
 	}
 }
 
-// isMigrationCommand 报告子命令是否是输出 JSON 统计的存量统计命令。
+// isMigrationCommand 报告子命令是否是输出 JSON 统计的存量迁移命令。
 func isMigrationCommand(name string) bool {
-	return name == "legacy-report"
+	return name == "legacy-report" || name == "reencrypt-provider-keys"
 }
 
 func run(log *slog.Logger, args []string) error {
-	const usage = "usage: zhixin-api [configure-models|migrate|legacy-report]"
+	const usage = "usage: zhixin-api [configure-models|migrate|legacy-report|reencrypt-provider-keys]"
 	var command string
 	if len(args) == 1 {
 		switch args[0] {
-		case "configure-models", "migrate", "legacy-report":
+		case "configure-models", "migrate", "legacy-report", "reencrypt-provider-keys":
 			command = args[0]
 		default:
 			return errors.New(usage)
@@ -67,7 +68,7 @@ func run(log *slog.Logger, args []string) error {
 	if cfg.DatabaseURL == "" {
 		return errors.New("ZHIXIN_DATABASE_URL is required")
 	}
-	// 存量统计命令只读库，不跑迁移核对，也不启动服务。
+	// 存量迁移命令只读库或按条件改写来源密钥，不跑迁移核对，也不启动服务。
 	if isMigrationCommand(command) {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -78,7 +79,10 @@ func run(log *slog.Logger, args []string) error {
 			return err
 		}
 		defer pgStore.Close()
-		return reportLegacy(ctx, pgStore, cfg, os.Stdout)
+		if command == "legacy-report" {
+			return reportLegacy(ctx, pgStore, cfg, os.Stdout)
+		}
+		return reencryptProviderKeys(ctx, pgStore, cfg, os.Stdout)
 	}
 	if migrateOnly {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -263,9 +267,10 @@ func run(log *slog.Logger, args []string) error {
 // legacyReport 是 legacy-report 输出的 JSON 统计。密码摘要按旧参数与当前参数
 // 分开计数，来源密钥按密文版本分开计数；deadline 为空表示没有配置升级截止。
 type legacyReport struct {
-	PasswordHashes         passwordHashReport `json:"password_hashes"`
-	ProviderKeys           providerKeyReport  `json:"provider_keys"`
-	LegacyPasswordDeadline *string            `json:"legacy_password_deadline"`
+	PasswordHashes              passwordHashReport `json:"password_hashes"`
+	ProviderKeys                providerKeyReport  `json:"provider_keys"`
+	LegacyPasswordDeadline      *string            `json:"legacy_password_deadline"`
+	PreviousSecretKeyConfigured bool               `json:"previous_secret_key_configured"`
 }
 
 type passwordHashReport struct {
@@ -301,12 +306,107 @@ func reportLegacy(ctx context.Context, store *pg.Store, cfg config.Config, out i
 			V1: keys.V1, V2: keys.V2, Other: keys.Other, Empty: keys.Empty,
 			Total: keys.V1 + keys.V2 + keys.Other + keys.Empty,
 		},
+		PreviousSecretKeyConfigured: len(cfg.SecretKeyPrevious) > 0,
 	}
 	if !cfg.LegacyPasswordDeadline.IsZero() {
 		deadline := cfg.LegacyPasswordDeadline.UTC().Format(time.RFC3339)
 		report.LegacyPasswordDeadline = &deadline
 	}
 	return writeReport(out, report)
+}
+
+// reencryptReport 是 reencrypt-provider-keys 输出的 JSON 统计。Failures 只列来源
+// 编号与原因，不含任何明文或密文。
+type reencryptReport struct {
+	Scanned        int      `json:"scanned"`
+	Reencrypted    int      `json:"reencrypted"`
+	AlreadyCurrent int      `json:"already_current"`
+	Empty          int      `json:"empty"`
+	Failed         int      `json:"failed"`
+	Failures       []string `json:"failures,omitempty"`
+}
+
+// reencryptProviderKeys 用当前主密钥逐个重加密来源密钥。当前密钥的 v2 密文保持
+// 不动；v1 密文与只能被上一把密钥解开的 v2 密文用当前密钥重新写一遍，并按 id
+// 与旧密文条件更新，写后从库里读回再用当前密钥解密核对。任何一条失败都继续处理
+// 其余来源，最后输出统计并以非零状态退出。
+func reencryptProviderKeys(ctx context.Context, store *pg.Store, cfg config.Config, out io.Writer) error {
+	if len(cfg.SecretKey) == 0 {
+		return errors.New("ZHIXIN_SECRET_KEY is required for reencrypt-provider-keys")
+	}
+	current, err := config.New(cfg.SecretKey)
+	if err != nil {
+		return fmt.Errorf("ZHIXIN_SECRET_KEY is unusable: %w", err)
+	}
+	box, err := config.NewWithPrevious(cfg.SecretKey, cfg.SecretKeyPrevious)
+	if err != nil {
+		return fmt.Errorf("configured secret keys are unusable: %w", err)
+	}
+	providers, err := store.Providers(ctx)
+	if err != nil {
+		return fmt.Errorf("list providers: %w", err)
+	}
+	report := reencryptReport{}
+	for _, p := range providers {
+		report.Scanned++
+		if p.APIKeySealed == "" {
+			report.Empty++
+			continue
+		}
+		aad := llmproxy.KeyAAD(p.ID, p.BaseURL)
+		// 只有当前密钥写出的 v2 密文可以原样保留；v1 即使当前密钥能解开，也要
+		// 转成 v2。
+		if strings.HasPrefix(p.APIKeySealed, "v2:") {
+			if _, err := current.Open(p.APIKeySealed, aad); err == nil {
+				report.AlreadyCurrent++
+				continue
+			}
+		}
+		plain, err := box.Open(p.APIKeySealed, aad)
+		if err != nil {
+			report.Failed++
+			report.Failures = append(report.Failures, p.ID+": cannot decrypt with current or previous key")
+			continue
+		}
+		sealed, err := current.Seal(plain, aad)
+		if err != nil {
+			report.Failed++
+			report.Failures = append(report.Failures, p.ID+": seal failed")
+			continue
+		}
+		updated, err := store.ReencryptProviderKey(ctx, p.ID, p.APIKeySealed, sealed)
+		if err != nil {
+			report.Failed++
+			report.Failures = append(report.Failures, p.ID+": update failed: "+err.Error())
+			continue
+		}
+		if !updated {
+			report.Failed++
+			report.Failures = append(report.Failures, p.ID+": ciphertext changed during reencryption; rerun the command")
+			continue
+		}
+		// 写后核对从库里读回新密文，用当前密钥解开必须得到同一份明文。
+		back, err := store.Provider(ctx, p.ID)
+		if err != nil {
+			report.Failed++
+			report.Failures = append(report.Failures, p.ID+": reread after update failed: "+err.Error())
+			continue
+		}
+		verified, err := current.Open(back.APIKeySealed, aad)
+		if err != nil || verified != plain {
+			report.Failed++
+			report.Failures = append(report.Failures, p.ID+": verification after update failed")
+			continue
+		}
+		report.Reencrypted++
+	}
+	if err := writeReport(out, report); err != nil {
+		return err
+	}
+	if report.Failed > 0 {
+		return fmt.Errorf("reencrypt-provider-keys: %d of %d providers failed", report.Failed, report.Scanned)
+	}
+	return nil
 }
 
 // writeReport 把统计写成一行 JSON，供脚本或人工核对。

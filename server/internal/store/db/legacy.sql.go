@@ -22,7 +22,8 @@ type CountPasswordHashKindsRow struct {
 	Current int64
 }
 
-// 存量密钥迁移的统计（ADR-0127）：密码摘要参数与来源密钥密文版本的数量。
+// 存量密钥迁移的统计与条件更新（ADR-0127）：密码摘要参数与来源密钥密文版本
+// 的统计，以及主密钥轮换时按旧密文条件更新来源密钥。
 //
 // 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次。
 // 存量迁移统计：按参数串把密码摘要分成旧参数与当前参数两类。旧参数串由
@@ -63,4 +64,26 @@ func (q *Queries) CountProviderKeyVersions(ctx context.Context) (CountProviderKe
 		&i.Empty,
 	)
 	return i, err
+}
+
+const reencryptProviderKey = `-- name: ReencryptProviderKey :execrows
+UPDATE llm_provider
+SET api_key_sealed = $1
+WHERE id = $2 AND api_key_sealed = $3
+`
+
+type ReencryptProviderKeyParams struct {
+	NewSealed string
+	ID        string
+	OldSealed string
+}
+
+// 主密钥轮换时逐个重加密来源密钥：只有旧密文仍然没被后台改过才替换，并发保存
+// 的新密文不会被这次重加密覆盖（0 行表示密文已经变了，调用方重新读取后再处理）。
+func (q *Queries) ReencryptProviderKey(ctx context.Context, arg ReencryptProviderKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reencryptProviderKey, arg.NewSealed, arg.ID, arg.OldSealed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

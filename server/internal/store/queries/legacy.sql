@@ -1,4 +1,5 @@
--- 存量密钥迁移的统计（ADR-0127）：密码摘要参数与来源密钥密文版本的数量。
+-- 存量密钥迁移的统计与条件更新（ADR-0127）：密码摘要参数与来源密钥密文版本
+-- 的统计，以及主密钥轮换时按旧密文条件更新来源密钥。
 --
 -- 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次。
 
@@ -20,3 +21,10 @@ SELECT
   count(*) FILTER (WHERE api_key_sealed <> '' AND api_key_sealed NOT LIKE 'v1:%' AND api_key_sealed NOT LIKE 'v2:%')::bigint AS other,
   count(*) FILTER (WHERE api_key_sealed = '')::bigint AS empty
 FROM llm_provider;
+
+-- 主密钥轮换时逐个重加密来源密钥：只有旧密文仍然没被后台改过才替换，并发保存
+-- 的新密文不会被这次重加密覆盖（0 行表示密文已经变了，调用方重新读取后再处理）。
+-- name: ReencryptProviderKey :execrows
+UPDATE llm_provider
+SET api_key_sealed = sqlc.arg(new_sealed)
+WHERE id = sqlc.arg(id) AND api_key_sealed = sqlc.arg(old_sealed);
