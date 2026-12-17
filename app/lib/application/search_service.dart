@@ -6,6 +6,7 @@ import '../domain/models/search.dart';
 import '../domain/rules/search_fusion.dart';
 import '../domain/rules/search_terms.dart';
 import 'paged_result.dart';
+import 'search_models.dart';
 
 /// 材料查找命中的原因；同一份材料同时命中时按这个次序取。
 enum MaterialMatchKind { title, source, pageLabel, pageContent }
@@ -91,6 +92,70 @@ class SearchService {
     }
   }
 
+  /// 按来源拆开的记录类查找：题目、材料与讨论各自一页，条数与翻页只算这一组。
+  ///
+  /// 字面、关键词与语义三路仍走 [searchPage] 使用的同一批候选与 [fuseSearch]
+  /// 排序，只在融合之后按 [kind] 过滤与合并：题目把同一道题的题目、作答命中
+  /// 合成一条，材料按材料页，讨论只取有消息命中的会话。因此切换范围不会换一套
+  /// 检索口径，只是把同一份命中拆到对应的范围里。
+  ///
+  /// [countAll] 为真时一直读到候选穷尽再给总数，供“全部”里的组名写条数；单范围
+  /// 翻页只在凑够这一页或候选到头时返回，命中很多时不提前读完整个窗口。
+  Future<PagedResult<SearchEntry>> searchGroupPage(
+    String query, {
+    required RecordSearchKind kind,
+    EvidenceScope scope = const EvidenceScope.userAll(),
+    int offset = 0,
+    int pageSize = kSearchPageSize,
+    List<EvidenceHit> semanticHits = const [],
+    bool countAll = false,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || pageSize <= 0) {
+      return const PagedResult<SearchEntry>();
+    }
+    if (semanticHits.isNotEmpty) {
+      final window = await evidence.userSearchWindow(
+        trimmed,
+        scope: scope,
+        maxHits: fusionWindow,
+        includeIndex: false,
+      );
+      final all = _groupEntries(
+        fuseSearch(_entries(window.hits), semanticHits),
+        kind,
+      );
+      final page = all.skip(offset).take(pageSize).toList(growable: false);
+      return PagedResult(
+        items: page,
+        hasMore: offset + page.length < all.length,
+        nextOffset: offset + page.length,
+        total: all.length,
+      );
+    }
+    var maxHits = 800;
+    while (true) {
+      final window = await evidence.userSearchWindow(
+        trimmed,
+        scope: scope,
+        maxHits: maxHits,
+      );
+      final all = _groupEntries(_entries(window.hits), kind);
+      final enough = all.length > offset + pageSize;
+      final exhausted = !window.more || maxHits >= 6400;
+      if (exhausted || (enough && !countAll)) {
+        final page = all.skip(offset).take(pageSize).toList(growable: false);
+        return PagedResult(
+          items: page,
+          hasMore: enough || window.more,
+          nextOffset: offset + page.length,
+          total: exhausted ? all.length : null,
+        );
+      }
+      maxHits *= 4;
+    }
+  }
+
   /// 材料列表与材料选择器共用的本机查找，按材料更新时间倒序分页。
   Future<PagedResult<MaterialMatch>> searchMaterialsPage(
     String query, {
@@ -169,5 +234,56 @@ class SearchService {
       entry.hits.add(hit);
     }
     return [for (final key in order) index[key]!];
+  }
+
+  /// 把融合后的记录列表按来源拆开；一组里各条仍保持融合后的先后。
+  static List<SearchEntry> _groupEntries(
+    List<SearchEntry> entries,
+    RecordSearchKind kind,
+  ) {
+    switch (kind) {
+      case RecordSearchKind.material:
+        return [
+          for (final entry in entries)
+            if (entry.hits.any((hit) => hit.kind == EvidenceKind.materialPage))
+              entry,
+        ];
+      case RecordSearchKind.discussion:
+        return [
+          for (final entry in entries)
+            if (entry.hits.any((hit) => hit.kind == EvidenceKind.message))
+              entry,
+        ];
+      case RecordSearchKind.question:
+        // 一条会话命中可能同时带题目、作答与消息；题目范围里每道题只占一行，
+        // 同一道题的作答并到那一行里，题目的题干命中排在作答前面。
+        final byQuestion = <String, List<EvidenceHit>>{};
+        for (final entry in entries) {
+          for (final hit in entry.hits) {
+            if (hit.kind != EvidenceKind.question &&
+                hit.kind != EvidenceKind.answer) {
+              continue;
+            }
+            final questionId = hit.location.questionId;
+            if (questionId == null) continue;
+            final hits = byQuestion.putIfAbsent(questionId, () => []);
+            if (hit.kind == EvidenceKind.question) {
+              if (!hits.any((item) => item.kind == EvidenceKind.question)) {
+                hits.insert(0, hit);
+              }
+            } else if (!hits.any((item) => item.identity == hit.identity)) {
+              hits.add(hit);
+            }
+          }
+        }
+        return [
+          for (final (index, item) in byQuestion.entries.indexed)
+            SearchEntry(
+              key: 'question:${item.key}',
+              hits: item.value,
+              localRank: index + 1,
+            ),
+        ];
+    }
   }
 }

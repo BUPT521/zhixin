@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
+import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
 
 import '../support/app_settle.dart';
@@ -38,13 +40,14 @@ void main() {
   Future<void> openApp(
     WidgetTester tester, {
     Size size = const Size(390, 844),
+    Clock? clock,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
+      await tester.pumpWidget(ZhixinApp(clock: clock));
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
@@ -53,7 +56,13 @@ void main() {
 
   testWidgets('首页摘要跟随写入更新，不需要手动重读', (tester) async {
     await openApp(tester, size: const Size(390, 2400));
-    expect(find.text('拍一道题问我'), findsOneWidget);
+    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('拍一道题'), findsOneWidget);
+    expect(find.text('今天的复习做完了'), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
+      contains('从一道题或一份讲义开始'),
+    );
 
     final conversationId = await seed(tester, () async {
       final id = await scope!.chat.discussion.createConversation(title: '条件概率');
@@ -65,12 +74,69 @@ void main() {
       return id;
     });
     expect(conversationId, isNotEmpty);
-    expect(find.text('条件概率'), findsOneWidget);
-    expect(find.textContaining('上次问：为什么条件概率'), findsOneWidget);
-    // 继续入口出现之后问候的第二句跟着换：空库时那句“拍一道题……”不再出现，
-    // 改成接着上一条讨论。
-    expect(find.textContaining('上次停在《条件概率》'), findsOneWidget);
-    expect(find.textContaining('拍一道题、导入一份材料'), findsNothing);
+    final now = find.byType(NowPage);
+    expect(
+      find.descendant(of: now, matching: find.text('条件概率')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: now, matching: find.text('0 道题')),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: now, matching: find.text('讨论')), findsOneWidget);
+    // 讨论不是草稿、计时或快到期事项，问候不再抢话；空库起步动作与完成态收起。
+    expect(find.text('先做一件事'), findsNothing);
+    expect(find.text('今天的复习做完了'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
+      isNot(contains('从一道题或一份讲义开始')),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('草稿写进作答之后出现在接着来，提交之后收起', (tester) async {
+    await openApp(
+      tester,
+      clock: () => DateTime(2026, 12, 17, 9),
+      size: const Size(390, 1600),
+    );
+    late String attemptId;
+    final questionId = await seed(tester, () async {
+      final id = await scope!.testing.questions.create(stem: '求 ∫₀¹ x·eˣ dx');
+      final attempt = await scope!.testing.attempts.ensureOpen(
+        id,
+        draftText: '先写到这里',
+      );
+      attemptId = attempt.id;
+      return id;
+    });
+
+    expect(
+      find.byKey(ValueKey('now-continue-draft-$questionId')),
+      findsOneWidget,
+    );
+    expect(find.text('求 ∫₀¹ x·eˣ dx'), findsOneWidget);
+    expect(find.text('草稿未提交'), findsOneWidget);
+    expect(find.text('刚刚'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
+      '早上好。还有一份草稿还没交。',
+    );
+
+    await seed(
+      tester,
+      () => scope!.testing.attempts.submit(attemptId, answerText: '答案'),
+    );
+    expect(
+      find.byKey(ValueKey('now-continue-draft-$questionId')),
+      findsNothing,
+    );
+    expect(find.text('草稿未提交'), findsNothing);
+    expect(find.text('接着来'), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
+      '早上好。',
+    );
     expect(tester.takeException(), isNull);
   });
 

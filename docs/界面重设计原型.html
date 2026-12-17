@@ -93,7 +93,7 @@ p,h1,h2,h3{margin:0}
 .ticks i.on{background:var(--brand)}
 .ticks.sm i{width:8px;height:5px}
 .ticks.round i{width:20px;height:8px;border-radius:2px}
-.ticks.hint i{width:30px;height:8px;border-radius:2px;background:var(--warn-soft)}
+.ticks.hint i{width:26px;height:8px;border-radius:2px;background:var(--warn-soft)}
 .ticks.hint i.on{background:var(--warn)}
 .ticks.big i{width:22px;height:8px;border-radius:2px;cursor:pointer}
 
@@ -104,7 +104,7 @@ p,h1,h2,h3{margin:0}
 .sec-h .meta{font-size:13px;color:var(--muted)}
 .sec-h button.meta{color:var(--brand-ink);font-weight:500}
 .hero{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
-.hero .big{font-size:76px;line-height:.92;font-weight:250;letter-spacing:-2px}
+.hero .big{font-size:72px;line-height:.92;font-weight:300;letter-spacing:-2px}
 .hero .big small{font:400 15px var(--sans);letter-spacing:0;color:var(--muted);margin-left:6px}
 .hero .right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding-bottom:6px}
 .hero .right span{font-size:13px;color:var(--muted)}
@@ -295,7 +295,7 @@ p,h1,h2,h3{margin:0}
 .starter b{display:block;font-size:15px;font-weight:600}
 .starter span{font-size:13px;color:var(--muted)}
 
-/* 待定项开关 */
+/* 对比项开关（方案第 8 节，已定稿） */
 .opts{display:flex;flex-direction:column;gap:10px}
 .opts label{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink);gap:8px}
 .opts .toggle button{padding:4px 10px;font-size:12px}
@@ -401,7 +401,7 @@ p,h1,h2,h3{margin:0}
     <div class="toggle" id="mode"><button class="on" data-m="light">浅色</button><button data-m="dark">深色</button></div>
   </div>
   <div>
-    <h2>待定项（方案第 8 节）</h2>
+    <h2>对比项（方案第 8 节，已定稿）</h2>
     <div class="opts">
       <label>底栏<span class="toggle" data-opt="tabs"><button class="on" data-v="3">三栏</button><button data-v="4">四栏</button></span></label>
       <label>讨论里打开题目<span class="toggle" data-opt="qopen"><button class="on" data-v="push">整页</button><button data-v="sheet">面板</button></span></label>
@@ -1080,7 +1080,7 @@ $('#saveQs').addEventListener('click',()=>{const n=$$('[data-check].on').length;
 $('#discUndo').addEventListener('click',()=>{$('#proposal').style.display='';$('#discRcpt').hidden=true;$('#qInline').style.display='none'});
 let dsec=18*60+42;setInterval(()=>{dsec++;$('#discTimer').textContent=Math.floor(dsec/60)+':'+String(dsec%60).padStart(2,'0')},1000);
 
-/* ---------- 主题与待定项 ---------- */
+/* ---------- 主题与对比项 ---------- */
 const THEMES=[['蓝','#2563EB','#5B9BFF'],['苔绿','#245C48','#6FCF97'],['紫','#7C3AED','#A78BFA'],['玫红','#BE185D','#F472B6'],['橙','#C2410C','#FB923C'],['石墨','#18181B','#E4E4E7']];
 let theme=0,dark=false;
 function applyTheme(){const [n,l,d]=THEMES[theme];const root=document.documentElement;

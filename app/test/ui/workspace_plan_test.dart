@@ -2,129 +2,109 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/goal_page.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+import 'package:zhixin/ui/shared/goal_picker.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
-import 'package:zhixin/ui/design/zhixin_header.dart';
 
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
+/// 全部事项与目标页的列表、分组与新建用例。
+///
+/// 旧“安排”底栏页的筛选与两个页签已经拆开：目标筛选进了学习库顶部的筛选条，
+/// 全部事项按截止日期分五组，目标详情单独成页。这里保留旧的来源定位、已完成
+/// 恢复与撤销、目标下新建事项等覆盖。
 void main() {
   registerWorkspaceTests();
 
-  /// 把面板里的一项滚进可见范围再点：目标可能有很多个，排在三组的最后。
-  Future<void> tapSheetOption(WidgetTester tester, Key option) async {
-    final finder = find.byKey(option);
-    final size = tester.view.physicalSize;
-    final ratio = tester.view.devicePixelRatio;
-    final height = size.height / ratio;
-    for (var round = 0; round < 6; round++) {
-      final rect = tester.getRect(finder);
-      if (rect.top > 80 && rect.bottom < height - 24) break;
-      await tester.dragFrom(
-        Offset(size.width / ratio / 2, height - 120),
-        const Offset(0, -220),
+  final fixedNow = DateTime(2026, 12, 17, 10);
+
+  Future<void> settle(WidgetTester tester) async {
+    await settleFrames(tester, scope);
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
+  }
+
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 480,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
       );
-      await tester.pumpAndSettle();
+      if (finder.evaluate().isNotEmpty) return;
     }
-    await tester.tap(finder);
-    await tester.pumpAndSettle();
+    fail('等待界面出现超时：$finder');
   }
 
-  /// 在安排页打开标题栏的筛选面板；面板与记录页同一套，选中一项即生效并收起。
-  Future<void> choosePlanFilter(WidgetTester tester, Key option) async {
-    await tester.tap(find.byKey(const ValueKey('plan-filter-entry')));
-    await tester.pumpAndSettle();
-    await tapSheetOption(tester, option);
+  /// 直接推入全部事项页；从今天页入口进入的路径在 workspace_shell_test 覆盖。
+  Future<void> pushAllItems(WidgetTester tester) async {
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const AllItemsPage()),
+    );
     await settle(tester);
+    await pumpUntil(tester, find.byType(AllItemsPage));
   }
 
-  /// 从面板标题右侧的“清除”清掉全部筛选。
-  Future<void> clearPlanFilter(WidgetTester tester) async {
-    await tester.tap(find.byKey(const ValueKey('plan-filter-entry')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('plan-filter-clear')));
-    await tester.pumpAndSettle();
-    await settle(tester);
-  }
-
-  testWidgets('安排页标题栏的筛选按状态、目标与截止日期收窄列表', (tester) async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day, 12);
-    await openApp(tester);
-    final goals = await tester.runAsync(() async {
-      final goalA = await scope!.testing.tasks.createGoal(title: '概率论期末');
-      final goalB = await scope!.testing.tasks.createGoal(title: '线性代数作业');
-      await scope!.testing.tasks.createItem(
-        title: '目标甲的练习',
-        goalId: goalA,
-        dueAt: today,
-      );
-      await scope!.testing.tasks.createItem(title: '目标乙的练习', goalId: goalB);
-      final done = await scope!.testing.tasks.createItem(
-        title: '已经做完的事项',
-        goalId: goalB,
-      );
-      await scope!.study.plan.setStatus(done, PlanItemStatus.done);
-      return (goalA: goalA, goalB: goalB);
+  testWidgets('全部事项只列最近 7 天完成的事项，已完成恢复待办后可撤销', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    final seeded = await tester.runAsync(() async {
+      final recent = await scope!.testing.tasks.createItem(title: '最近完成的事项');
+      await scope!.study.plan.setStatus(recent, PlanItemStatus.done);
+      final old = await scope!.testing.tasks.createItem(title: '较早完成的事项');
+      await scope!.chat.learning.transactions.run((txn) async {
+        await scope!.testing.tasks.setItemStatus(
+          old,
+          PlanItemStatus.done,
+          completedAt: fixedNow.subtract(const Duration(days: 9)),
+          transaction: txn,
+        );
+      });
+      return (recent: recent, old: old);
     });
-
-    await tester.tap(find.text('安排').last);
     await settle(tester);
-    await tester.tap(find.text('事项'));
-    await settle(tester);
-    expect(find.text('目标甲的练习'), findsOneWidget);
-    expect(find.text('目标乙的练习'), findsOneWidget);
-    expect(find.text('显示已完成（1）'), findsOneWidget);
+    await pushAllItems(tester);
 
-    // 目标归属：只留这个目标的事项，已完成按同一份条件算，所以入口随之消失。
-    await choosePlanFilter(
-      tester,
-      ValueKey('plan-filter-goal-${goals!.goalA}'),
+    expect(find.text('已完成'), findsOneWidget);
+    expect(find.text('最近完成的事项'), findsOneWidget);
+    expect(find.text('较早完成的事项'), findsNothing);
+
+    // 点行首圆圈恢复待办：回执带撤销，事项离开已完成组。
+    await tester.tap(
+      find.byKey(ValueKey('plan-item-toggle-${seeded!.recent}')),
     );
-    expect(find.text('目标甲的练习'), findsOneWidget);
-    expect(find.text('目标乙的练习'), findsNothing);
-    expect(find.text('已经做完的事项'), findsNothing);
-    expect(find.textContaining('显示已完成'), findsNothing);
+    await settle(tester);
+    await pumpUntil(tester, find.text('已恢复为待办'));
+    expect(find.text('已恢复为待办'), findsOneWidget);
     expect(
-      tester
-          .widget<ZhixinHeaderAction>(
-            find.byKey(const ValueKey('plan-filter-entry')),
-          )
-          .active,
-      isTrue,
+      (await tester.runAsync(() => scope!.testing.tasks.byId(seeded.recent)))!
+          .status,
+      PlanItemStatus.todo,
     );
-    expect(find.textContaining('当前筛选：目标：'), findsOneWidget);
 
-    // 再叠一个“已完成”：这个目标下一条都没有，空态给出清除出口。
-    await choosePlanFilter(tester, const ValueKey('plan-filter-status-done'));
-    expect(find.text('没有符合筛选的事项'), findsOneWidget);
-    await tester.tap(find.text('清除筛选'));
+    // 点回执条上的“撤销”：事项又回到已完成。
+    await tester.tap(find.text('撤销').last);
     await settle(tester);
-    expect(find.text('目标甲的练习'), findsOneWidget);
-    expect(find.text('目标乙的练习'), findsOneWidget);
-
-    // 状态筛到已完成时直接列出已完成，不再摆展开入口。
-    await choosePlanFilter(tester, const ValueKey('plan-filter-status-done'));
-    expect(find.text('已经做完的事项'), findsOneWidget);
-    expect(find.text('目标甲的练习'), findsNothing);
-    expect(find.text('目标乙的练习'), findsNothing);
-    expect(find.textContaining('显示已完成'), findsNothing);
-
-    // 面板标题右侧的“清除”把三组条件一起清掉；已完成已经展开过，保持展开。
-    await clearPlanFilter(tester);
-    expect(find.textContaining('当前筛选：'), findsNothing);
-    expect(find.text('目标甲的练习'), findsOneWidget);
-    expect(find.text('目标乙的练习'), findsOneWidget);
-    expect(find.text('已经做完的事项'), findsOneWidget);
-
-    // 截止日期：只有今天截止的那一条留下，换成明天就没有命中。
-    await choosePlanFilter(tester, const ValueKey('plan-filter-day-today'));
-    expect(find.text('目标甲的练习'), findsOneWidget);
-    expect(find.text('目标乙的练习'), findsNothing);
-    await choosePlanFilter(tester, const ValueKey('plan-filter-day-tomorrow'));
-    expect(find.text('没有符合筛选的事项'), findsOneWidget);
-    await clearPlanFilter(tester);
-    expect(find.text('目标乙的练习'), findsOneWidget);
+    expect(
+      (await tester.runAsync(() => scope!.testing.tasks.byId(seeded.recent)))!
+          .status,
+      PlanItemStatus.done,
+    );
+    await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -153,11 +133,10 @@ void main() {
       await scope!.testing.tasks.createItem(title: '另一项任务');
       return (conversation: conversation, item: item);
     });
-    await tester.tap(find.text('安排').last);
     await settle(tester);
-    await preview(tester, 'plan');
-    await tester.tap(find.text('事项'));
-    await settle(tester);
+    await pushAllItems(tester);
+    await preview(tester, 'all-items');
+
     await tester.tap(find.text('练习导数定义'));
     await settle(tester);
     await preview(tester, 'item-detail');
@@ -175,136 +154,111 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('切页签时旧页签整幅滑出，新页签从屏幕右边缘进来', (tester) async {
-    await openApp(tester);
-    await tester.tap(find.text('安排').last.hitTestable());
+  testWidgets('从目标页新建事项默认归属当前目标', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    final goal = await tester.runAsync(() async {
+      final id = await scope!.testing.tasks.createGoal(title: '高数复习');
+      await scope!.chat.learning.capture(stem: '一道题', goalId: id);
+      return id;
+    });
     await settle(tester);
-    await tester.tap(find.text('事项'));
+    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
+    await pumpUntil(tester, find.text('高数复习'));
 
-    Finder layer(int tab) =>
-        find.byKey(ValueKey('plan-tab-layer-$tab'), skipOffstage: false);
-    Finder inLayer(int tab, String text) => find.descendant(
-      of: layer(tab),
-      matching: find.text(text, skipOffstage: false),
-      skipOffstage: false,
-    );
+    await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goal')));
+    await settle(tester);
+    await pumpUntil(tester, find.byType(GoalPage));
+    await tester.tap(find.byKey(const ValueKey('goal-add-item')));
+    await settle(tester);
+    expect(find.text('新建学习事项'), findsOneWidget);
 
-    // 屏宽 390，页面边距 24：新页从屏幕右边缘之外开始，不是从版心右边界开始。
-    await tester.tap(find.text('目标'));
-    await tester.pump();
+    // 归属下拉框默认选中当前目标。
     expect(
-      tester.getTopLeft(inLayer(1, '学习目标')).dx,
-      moreOrLessEquals(390 + 24, epsilon: 0.5),
+      tester
+          .widget<EditableText>(selectField<GoalChoice>(goalSelectLabel))
+          .controller
+          .text,
+      '高数复习',
     );
+    await tester.enterText(editableFields().first, '目标下的新事项');
+    await settle(tester);
+    await tester.tap(find.text('保存'));
+    await settle(tester);
+    await pumpUntil(tester, find.text('目标下的新事项'));
+    expect(find.text('目标下的新事项'), findsOneWidget);
 
-    // 动画走完之前旧页已经整幅滑到屏幕左边缘之外，右端的“新建”不再停在边距里。
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(tester.getTopRight(inLayer(0, '新建')).dx, lessThanOrEqualTo(0));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(inLayer(1, '学习目标')).dx, moreOrLessEquals(24));
+    final items = await tester.runAsync(
+      () => scope!.testing.tasks.items(includeDone: true),
+    );
+    final created = items!.singleWhere((item) => item.title == '目标下的新事项');
+    expect(created.goalId, goal);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('最近 7 天完成的事项全部直接列出，不出现旧分页入口', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    await tester.runAsync(() async {
+      for (var index = 0; index < 32; index++) {
+        final id = await scope!.testing.tasks.createItem(title: '已完成事项 $index');
+        await scope!.study.plan.setStatus(id, PlanItemStatus.done);
+      }
+    });
+    await settle(tester);
+    await pushAllItems(tester);
+    expect(find.text('已完成'), findsOneWidget);
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(AllItemsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('已完成事项 0'),
+      320,
+      scrollable: scrollable,
+    );
+    await settle(tester);
+    expect(find.text('已完成事项 0').hitTestable(), findsOneWidget);
+    expect(find.byType(LoadMoreFooter), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('已完成事项滚动时自动续读，切回事项页签时保留滚动位置', (tester) async {
-    await openApp(tester);
-    await tester.runAsync(() async {
-      for (var i = 0; i < 32; i++) {
-        final id = await scope!.testing.tasks.createItem(title: '已完成事项 $i');
-        await scope!.study.plan.setStatus(id, PlanItemStatus.done);
-      }
-    });
-
-    await tester.tap(find.text('安排').last);
-    await settle(tester);
-    await tester.tap(find.text('事项'));
-    await tester.pumpAndSettle();
-    final scrollable = find
-        .descendant(
-          of: find.byKey(const PageStorageKey<String>('plan-tab-1')),
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    final toggle = find.text('显示已完成（32）');
-    await tester.tap(toggle);
-    await settle(tester);
-    expect(find.text('已完成事项 31'), findsOneWidget);
-    // 第一页是最近 30 项（31 到 2）；接着的一页还没读，1 与 0 不在列表里。
-    expect(find.text('已完成事项 1'), findsNothing);
-    expect(find.byType(LoadMoreFooter), findsNothing);
-
-    await tester.scrollUntilVisible(
-      find.text('已完成事项 2'),
-      350,
-      scrollable: scrollable,
+  testWidgets('全部事项里的事项行点按打开操作面板，暂缓后仍留在列表并可撤销', (tester) async {
+    await openApp(tester, size: const Size(390, 1400), clock: () => fixedNow);
+    final item = await tester.runAsync(
+      () => scope!.testing.tasks.createItem(title: '可以暂缓的一项'),
     );
     await settle(tester);
-    await tester.drag(scrollable, const Offset(0, -350));
-    await tester.pumpAndSettle();
-    expect(find.text('已完成事项 0').hitTestable(), findsOneWidget);
-    expect(find.text('已完成事项 1').hitTestable(), findsOneWidget);
-    expect(find.byType(LoadMoreFooter), findsNothing);
+    await pushAllItems(tester);
 
-    final offset = tester.state<ScrollableState>(scrollable).position.pixels;
-    expect(offset, greaterThan(0));
-    await tester.tap(find.text('目标'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('事项'));
-    await tester.pumpAndSettle();
-    expect(tester.state<ScrollableState>(scrollable).position.pixels, offset);
-    expect(find.text('已完成事项 0').hitTestable(), findsOneWidget);
-
-    final collapse = find.text('收起已完成');
-    await tester.scrollUntilVisible(collapse, -350, scrollable: scrollable);
-    await tester.tap(collapse);
-    await tester.pumpAndSettle();
-    expect(toggle, findsOneWidget);
-    expect(find.text('已完成事项 31'), findsNothing);
-  });
-
-  testWidgets('已完成事项翻过页之后恢复一项，旧页里的那一项随之消失', (tester) async {
-    await openApp(tester);
-    final ids = <String>[];
-    await tester.runAsync(() async {
-      for (var i = 0; i < 32; i++) {
-        final id = await scope!.testing.tasks.createItem(title: '已完成事项 $i');
-        await scope!.study.plan.setStatus(id, PlanItemStatus.done);
-        ids.add(id);
-      }
-    });
-
-    await tester.tap(find.text('安排').last);
+    await tester.tap(find.text('可以暂缓的一项'));
     await settle(tester);
-    await tester.tap(find.text('事项'));
-    await tester.pumpAndSettle();
-    final scrollable = find
-        .descendant(
-          of: find.byKey(const PageStorageKey<String>('plan-tab-1')),
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.tap(find.text('显示已完成（32）'));
+    await tester.tap(find.text('暂缓'));
     await settle(tester);
-
-    // 续读第二页，让最后两条都显示出来。
-    await tester.scrollUntilVisible(
-      find.text('已完成事项 2'),
-      350,
-      scrollable: scrollable,
+    await pumpUntil(tester, find.text('已暂缓事项'));
+    expect(find.text('已暂缓事项'), findsOneWidget);
+    expect(
+      (await tester.runAsync(() => scope!.testing.tasks.byId(item!)))!.status,
+      PlanItemStatus.deferred,
     );
-    await settle(tester);
-    await tester.drag(scrollable, const Offset(0, -350));
-    await tester.pumpAndSettle();
-    await settle(tester);
-    expect(find.text('已完成事项 0').hitTestable(), findsOneWidget);
+    // 暂缓不是删除也不是完成：事项仍在未完成分组里。
+    expect(find.text('可以暂缓的一项'), findsOneWidget);
+    await clearToasts(tester);
 
-    // 恢复一条只出现在第二页的事项：它已经不在已完成列表里，不能留在旧页中。
-    await tester.runAsync(
-      () => scope!.study.plan.setStatus(ids[0], PlanItemStatus.todo),
-    );
+    // 撤销：状态回到待办。
+    await tester.tap(find.text('可以暂缓的一项'));
     await settle(tester);
-    expect(find.text('已完成事项 0'), findsNothing);
-    expect(find.text('已完成事项 1').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('恢复待办'));
+    await settle(tester);
+    await pumpUntil(tester, find.text('已恢复为待办'));
+    expect(
+      (await tester.runAsync(() => scope!.testing.tasks.byId(item!)))!.status,
+      PlanItemStatus.todo,
+    );
+    await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -10,62 +10,34 @@ import '../../app_scope.dart';
 import '../../application/plan_search.dart';
 import '../../application/plan_service.dart';
 import '../../domain/models/study.dart';
-import '../shared/copy.dart';
+import '../../domain/rules/plan_due.dart';
 import '../shared/failure_feedback.dart';
-import '../design/filter_condition_line.dart';
-import '../shared/format.dart';
 import '../shared/goal_picker.dart';
 import '../shared/live_view.dart';
-import '../shared/search_page_frame.dart';
-import 'navigation.dart';
-import 'plan_actions.dart';
-import 'plan_filter_sheet.dart';
-import 'plan_goals_tab.dart';
-import 'plan_items_tab.dart';
-import 'question_capture_button.dart';
-import '../shared/tab_aware_state.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
-import '../design/zhixin_segmented.dart';
 import '../design/zhixin_toast.dart';
+import 'navigation.dart';
+import 'plan_actions.dart';
+import 'plan_rows.dart';
+import 'question_capture_button.dart';
 
-/// 安排页的学习事项与目标。
+/// 事项详情入口：按编号找到一条事项，立即打开它的操作面板。
+///
+/// 目标与事项已并入学习库与“全部事项”，这一页不再承担底栏栏目或列表；它只保留
+/// 从今天、讨论、查找与学习统计推入一条事项时的详情行为：先读当前概览，在已读
+/// 数据里找这条事项，找不到再按编号补读；查不到与读失败分开处理，后者就地说明
+/// 并给出重试。面板收起之后留在本页，可再次打开操作面板或返回。
 class PlanPage extends StatefulWidget {
-  const PlanPage({
-    super.key,
-    this.activeTab,
-    this.tabIndex = 2,
-    this.request,
-    this.watchOverview,
-    this.itemById,
-    this.preload,
-  }) : initialItemId = null;
-
-  /// 事项详情入口：推入一条事项并展开它的操作面板，不参与底栏切栏。
   const PlanPage.detail({
     super.key,
     required String itemId,
     this.watchOverview,
     this.itemById,
-  }) : initialItemId = itemId,
-       activeTab = null,
-       tabIndex = 2,
-       request = null,
-       preload = null;
+  }) : initialItemId = itemId;
 
-  /// 详情页要展开的事项；为空时按底栏页处理。
+  /// 详情页要展开的事项。
   final String? initialItemId;
-
-  /// 底栏当前栏的下标；为空时按常驻当前页处理，二级入口直接打开安排。
-  final ValueListenable<int>? activeTab;
-  final int tabIndex;
-
-  /// 底栏放行预读时为真：首页读完之后在后台先订阅事项与目标，第一次切过来直接
-  /// 是内容，不再在切栏动画里看一段骨架。
-  final ValueListenable<bool>? preload;
-
-  /// 从别的栏目跳到安排时带的请求；每次变化都把页签复位到事项。
-  final ValueListenable<int>? request;
 
   final Stream<PlanOverview> Function(PlanFilter filter)? watchOverview;
 
@@ -76,78 +48,33 @@ class PlanPage extends StatefulWidget {
   State<PlanPage> createState() => _PlanPageState();
 }
 
-class _PlanPageState extends State<PlanPage>
-    with TabAwareState<PlanPage>, FailureReporting<PlanPage> {
+class _PlanPageState extends State<PlanPage> with FailureReporting<PlanPage> {
   Stream<PlanOverview>? _stream;
   String? _error;
 
-  /// 目标归属、状态与截止日期：安排页的列表与查找页共用这一份条件，改动只从
-  /// 筛选面板来；查找页拿的是同一个通知对象，两边看到的是同一份筛选。
-  final ValueNotifier<PlanFilter> _filter = ValueNotifier(PlanFilter.none);
-
-  /// 筛选面板要列出的目标；随每次读回的一屏更新。
-  List<LearningGoal> _goals = const [];
-
-  /// 两个页签各用一个滚动控制器：状态栏点击回顶只作用于当前页签，另一个页签的
-  /// 位置留在原处。
-  final ScrollController _itemsScroll = ScrollController();
-  final ScrollController _goalsScroll = ScrollController();
+  /// 当前这条事项；查不到时为空，[_resolved] 为真表示已经找过。
+  PlanItem? _item;
+  bool _resolved = false;
 
   /// 详情入口补读事项失败时的说明；为空表示没有失败。
   String? _openFailure;
   bool _openedInitial = false;
-  int _tab = 0;
-
-  @override
-  ValueListenable<int>? get tabActiveListenable => widget.activeTab;
-
-  @override
-  int get tabIndex => widget.tabIndex;
-
-  @override
-  ValueListenable<bool>? get tabPreloadListenable => widget.preload;
-
-  @override
-  void initState() {
-    super.initState();
-    _filter.addListener(_onFilterChanged);
-    widget.request?.addListener(_onRequestChanged);
-  }
+  bool _refreshingItem = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (shouldReadTab) _stream ??= _watchOverview();
-  }
-
-  @override
-  void didUpdateWidget(covariant PlanPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.request != widget.request) {
-      oldWidget.request?.removeListener(_onRequestChanged);
-      widget.request?.addListener(_onRequestChanged);
-    }
-    if (shouldReadTab) _stream ??= _watchOverview();
-  }
-
-  @override
-  void dispose() {
-    _filter.removeListener(_onFilterChanged);
-    _filter.dispose();
-    widget.request?.removeListener(_onRequestChanged);
-    _itemsScroll.dispose();
-    _goalsScroll.dispose();
-    super.dispose();
+    _stream ??= _watchOverview();
   }
 
   Stream<PlanOverview> _watchOverview() {
-    final filter = _filter.value;
     final watch = widget.watchOverview;
-    if (watch != null) return watch(filter);
-    return AppScope.of(context).study.plan.watchOverview(filter: filter);
+    if (watch != null) return watch(PlanFilter.none);
+    return AppScope.of(context).study.plan
+        .watchOverview(filter: PlanFilter.none);
   }
 
-  /// 换一条订阅：筛选变化、首读失败后的重试都走这里。
+  /// 首读失败后的重试：换一条订阅，说明先收起。
   void _reload() {
     if (!mounted) return;
     setState(() {
@@ -156,33 +83,58 @@ class _PlanPageState extends State<PlanPage>
     });
   }
 
-  /// 一屏结果到达：清掉失败说明，再处理详情入口。界面由 `LiveView` 的 builder
-  /// 用传入的 `data` 重建，这里不再另外 setState，一次结果只重建一次。
-  ///
-  /// 这一屏的目标顺手留给筛选面板与归属说法用；它们只在打开面板时读，不参与
-  /// 列表的绘制。
   void _onOverview(PlanOverview overview) {
     _error = null;
-    _goals = overview.goals;
+    // 事项编辑之后概览会带来新的标题、截止与状态，这里跟着换掉。
+    final found = _itemIn(overview, widget.initialItemId);
+    if (found != null) {
+      _item = found;
+    } else if (_resolved && widget.initialItemId != null) {
+      // 完成、暂缓或删除之后事项可能离开未完成概览；按编号补读一次，
+      // 让详情显示新状态而不是继续停在旧对象上。
+      unawaited(_refreshItem(overview));
+    }
     unawaited(_openInitial(overview));
   }
 
-  /// 筛选变了：按新条件换一条订阅。条件来自筛选面板，安排页与查找页共用。
-  void _onFilterChanged() => _reload();
+  Future<void> _refreshItem(PlanOverview overview) async {
+    if (_refreshingItem) return;
+    _refreshingItem = true;
+    try {
+      final item = await _itemById(overview, widget.initialItemId!);
+      if (!mounted) return;
+      setState(() {
+        _item = item;
+        _resolved = true;
+      });
+    } catch (_) {
+      // 补读失败时保留已经显示的详情，下一次概览到达再试。
+    } finally {
+      _refreshingItem = false;
+    }
+  }
 
   void _onReadError(Object error, StackTrace stack) => reportFailure(
     error,
     stack,
-    action: '读取安排',
+    action: '读取事项',
     kind: 'plan_read',
     next: '可以在页面内重试',
     show: (message) => _error = message,
   );
 
+  PlanItem? _itemIn(PlanOverview overview, String? id) {
+    if (id == null) return null;
+    for (final item in overview.items) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
   /// 详情入口：先在这一份数据里找，找不到再补读一条。
   ///
   /// 查不到与读失败分开处理：查不到（例如已完成列表里的旧编号）保持现状、不打开
-  /// 任何页面；读失败时记下说明，在详情页里就地显示，不再静默。
+  /// 任何操作面板；读失败时记下说明，在详情页里就地显示，不再静默。
   Future<void> _openInitial(PlanOverview overview) async {
     final itemId = widget.initialItemId;
     if (itemId == null || _openedInitial) return;
@@ -198,13 +150,18 @@ class _PlanPageState extends State<PlanPage>
         stack,
         action: '读取事项详情',
         kind: 'plan_item_detail_read',
-        kept: '安排与学习记录没有改动',
+        kept: '事项与学习记录没有改动',
         next: retryNext,
       );
       setState(() => _openFailure = message);
       return;
     }
-    if (!mounted || item == null) return;
+    if (!mounted) return;
+    setState(() {
+      _item = item;
+      _resolved = true;
+    });
+    if (item == null) return;
     await _actions(overview).openItem(item);
   }
 
@@ -217,37 +174,20 @@ class _PlanPageState extends State<PlanPage>
     unawaited(_openInitial(overview));
   }
 
-  @override
-  void onTabBecameActive() => _ensureOverviewStream();
-
-  @override
-  void onTabPreloadReady() => _ensureOverviewStream();
-
-  void _ensureOverviewStream() {
-    if (!mounted || !shouldReadTab) return;
-    setState(() => _stream ??= _watchOverview());
-  }
-
-  void _onRequestChanged() {
-    setState(() => _tab = 0);
-    _ensureOverviewStream();
-  }
-
   /// 已完成列表里可能读到的事项目前不在这一份数据里：先查已读到的，再补读。
   ///
-  /// 补读的失败向上抛给 [openInitial]，由它转成说明；这里不把失败吞成“查不到”。
+  /// 补读的失败向上抛给 [_openInitial]，由它转成说明；这里不把失败吞成“查不到”。
   Future<PlanItem?> _itemById(PlanOverview overview, String id) async {
-    for (final item in overview.items) {
-      if (item.id == id) return item;
-    }
+    final found = _itemIn(overview, id);
+    if (found != null) return found;
     return (widget.itemById ?? AppScope.of(context).study.plan.itemById)(id);
   }
 
-  /// 页面的写入动作；每次重建换一份，页签按需调用。
-  PlanActions _actions(PlanOverview? week) => PlanActions(
+  /// 页面的写入动作；每次重建换一份，面板按需调用。
+  PlanActions _actions(PlanOverview overview) => PlanActions(
     context: context,
-    week: week,
-    goalName: (goalId) => _goalName(week, goalId),
+    week: overview,
+    goalName: (goalId) => goalNameOf(overview.goals, goalId),
     openStudy: openPlanItem,
     redo: (context, item) {
       final questionId = item.questionId;
@@ -271,215 +211,132 @@ class _PlanPageState extends State<PlanPage>
           .activeReviewIds(goalId: goal.id);
       if (!mounted) return;
       if (ids.isEmpty) {
-        showToast(context, '这个目标下还没有可复习的题目。');
+        showToast(context, '这个目标下还没有可抽查的题目。');
         return;
       }
       await openReviewRound(context, ids);
     },
   );
 
-  String _goalName(PlanOverview? week, String? id) =>
-      goalNameOf(week?.goals ?? const <LearningGoal>[], id);
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return TabScaffold(
-      header: ZhixinHeader(
-        nested: widget.initialItemId != null,
-        showBack: widget.initialItemId != null,
-        title: const Text(tabPlan),
-        // 搜索与筛选收进标题栏右侧的动作胶囊，与记录页放在同一处；从一条具体
-        // 事项推进来的详情页不摆这两个入口。
-        actions: widget.initialItemId == null
-            ? [
-                ZhixinHeaderAction(
-                  key: const ValueKey('plan-search-entry'),
-                  icon: FLucideIcons.search,
-                  tooltip: '搜索安排',
-                  onPressed: () => openSearchPage(
-                    context,
-                    range: SearchRange.plan,
-                    planFilter: _filter,
-                  ),
-                ),
-                ZhixinHeaderAction(
-                  key: const ValueKey('plan-filter-entry'),
-                  icon: FLucideIcons.listFilter,
-                  tooltip: '筛选安排',
-                  active: _filter.value.isActive,
-                  onPressed: _openFilterSheet,
-                ),
-              ]
-            : const [],
-      ),
-      primaryScrollController: _tab == 0 ? _itemsScroll : _goalsScroll,
-      child: TabbedPageFrame(
-        tabBar: _tabBar(),
-        child: _stream == null
-            ? _loadingOverview(theme)
-            : LiveView<PlanOverview>(
-                stream: _stream,
-                onData: _onOverview,
-                onError: _onReadError,
-                builder: (context, overview, loading) {
-                  // 只用订阅传进来的这一份数据，不再读页面上的影子字段。首读的
-                  // 骨架换成正文、换筛选或整库恢复后整屏换数据时淡入，与记录页、
-                  // 材料页同一种写法，灰条不会在同一帧里变成标题与按钮。
-                  return FadeIn(
-                    trigger: (loading, overview != null, _filter.value),
-                    playOnInit: false,
-                    rise: false,
-                    child: overview != null
-                        ? _loadedOverview(theme, overview)
-                        : _error == null && loading
-                        ? _loadingOverview(theme)
-                        : _errorNotice(theme),
-                  );
-                },
-              ),
-      ),
+    return DetailScaffold(
+      header: const ZhixinHeader(title: Text('事项'), showBack: true),
+      child: _stream == null
+          ? _loading(theme)
+          : LiveView<PlanOverview>(
+              stream: _stream,
+              onData: _onOverview,
+              onError: _onReadError,
+              builder: (context, overview, loading) {
+                return FadeIn(
+                  trigger: (loading, overview != null),
+                  playOnInit: false,
+                  rise: false,
+                  child: overview != null
+                      ? _loaded(context, theme, overview)
+                      : _error == null && loading
+                      ? _loading(theme)
+                      : _errorNotice(theme),
+                );
+              },
+            ),
     );
   }
 
-  /// 首读中的页面：页签先就位，读完只在下面换内容，页面不往下跳。骨架的左右
-  /// 边距与读完之后一样。
-  Widget _loadingOverview(ZhixinTheme theme) => SingleChildScrollView(
-    child: ListSkeleton(
-      rows: 3,
-      padding: theme.space.pageInsets(
-        top: theme.space.xs,
-        bottom: theme.space.section + MediaQuery.paddingOf(context).bottom,
-      ),
-    ),
+  Widget _loading(ZhixinTheme theme) => ListView(
+    padding: theme.space.scrollInsets(context, top: theme.space.xs),
+    children: const [ListSkeleton(rows: 3)],
   );
 
-  /// 首读失败时的一个出口：说明与重试留在同一处。
   Widget _errorNotice(ZhixinTheme theme) => ListView(
-    padding: theme.space.pageInsets(
-      top: theme.space.sm,
-      bottom: theme.space.section + MediaQuery.paddingOf(context).bottom,
-    ),
+    padding: theme.space.scrollInsets(context, top: theme.space.xs),
     children: [
-      InlineNotice(message: _error ?? '安排读取失败，请刷新本机数据后重试。', onRetry: _reload),
+      InlineNotice(message: _error ?? '事项读取失败，请刷新本机数据后重试。', onRetry: _reload),
     ],
   );
 
-  /// 打开筛选面板：目标归属、状态与截止日期都在这一张面板里改。
-  Future<void> _openFilterSheet() => showPlanFilterSheet(
-    context,
-    goals: _goals,
-    filter: _filter.value,
-    onSelected: (next) {
-      if (next == _filter.value) return;
-      _filter.value = next;
-    },
-  );
-
-  /// 当前筛选的一句话：目标归属、状态与截止日期按固定次序拼起来。
-  String get _filterSummary => [
-    if (_filter.value.unassignedOnly)
-      goalUnassigned
-    else if (_filter.value.goalId != null)
-      goalTagLabel(_goals, _filter.value.goalId),
-    if (_filter.value.status case final status?) '状态：${status.label}',
-    if (_filter.value.day case final day?) '日期：${dateText(day)}',
-  ].join(' · ');
-
-  Widget _loadedOverview(ZhixinTheme theme, PlanOverview overview) {
+  Widget _loaded(
+    BuildContext context,
+    ZhixinTheme theme,
+    PlanOverview overview,
+  ) {
     final actions = _actions(overview);
-    return Column(
+    final now = AppScope.of(context).timePolicy.now;
+    return ListView(
+      padding: theme.space.scrollInsets(
+        context,
+        top: theme.space.xs,
+        bottom: theme.space.section,
+      ),
       children: [
-        if (_openFailure case final message?)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              theme.space.page,
-              theme.space.xs,
-              theme.space.page,
-              0,
-            ),
-            child: InlineNotice(
-              message: message,
-              onRetry: () => _retryOpenInitial(overview),
-            ),
+        if (_openFailure case final message?) ...[
+          InlineNotice(
+            message: message,
+            onRetry: () => _retryOpenInitial(overview),
           ),
-        if (_error != null)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              theme.space.page,
-              theme.space.xs,
-              theme.space.page,
-              0,
-            ),
-            child: InlineNotice(message: _error!, onRetry: _reload),
-          ),
-        // 筛过之后把条件写成一行，标题栏那一枚按钮只表示“有没有筛”。条件只
-        // 作用于事项页签，切到目标时不显示；出现与收起按高度展开，列表不跳。
-        ExpandReveal(
-          visible: _tab == 0 && _filter.value.isActive,
-          animateOnInit: true,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              theme.space.page,
-              0,
-              theme.space.page,
-              theme.space.xs,
-            ),
-            child: FilterConditionLine(
-              text: '当前筛选：$_filterSummary',
-              onClear: () => _filter.value = PlanFilter.none,
-            ),
-          ),
-        ),
-        Expanded(
-          child: TabSlideStack(
-            index: _tab,
-            children: [
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-                key: const ValueKey('plan-tab-layer-0'),
-                child: PlanItemsTab(
-                  week: overview,
-                  actions: actions,
-                  visible: isTabActive && _tab == 0,
-                  controller: _itemsScroll,
-                  filter: _filter.value,
-                  onClearFilter: () => _filter.value = PlanFilter.none,
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-                key: const ValueKey('plan-tab-layer-1'),
-                child: PlanGoalsTab(
-                  week: overview,
-                  actions: actions,
-                  controller: _goalsScroll,
-                ),
-              ),
-            ],
-          ),
-        ),
+          SizedBox(height: theme.space.md),
+        ],
+        if (_error case final message?) ...[
+          InlineNotice(message: message, onRetry: _reload),
+          SizedBox(height: theme.space.md),
+        ],
+        if (_item case final item?)
+          _itemDetail(theme, item, actions, now)
+        else if (_resolved)
+          const EmptyCard(
+            icon: FLucideIcons.listChecks,
+            title: '没有找到这项事项',
+            description: '它可能已经被删除，返回上一页查看其他事项。',
+          )
+        else
+          const ListSkeleton(rows: 2),
       ],
     );
   }
 
-  Widget _tabBar() => Builder(
-    builder: (tabContext) => ZhixinSegmented<int>(
-      segments: const [
-        ZhixinSegment(
-          value: 0,
-          label: planTabItems,
-          icon: FLucideIcons.listChecks,
+  /// 事项摘要：标题、状态、目标、截止与说明；面板收起之后从这里再次打开。
+  Widget _itemDetail(
+    ZhixinTheme theme,
+    PlanItem item,
+    PlanActions actions,
+    DateTime now,
+  ) {
+    final overdue = item.open && planItemOverdue(item.dueAt, now);
+    final due = planDueText(item.dueAt, now);
+    final meta = [
+      item.status.label,
+      if (item.goalId != null) actions.goalName(item.goalId),
+      if (item.estimatedMinutes != null) '预计 ${item.estimatedMinutes} 分钟',
+      if (due.label.isNotEmpty) '截止 ${due.label}${overdue ? '（已过期）' : ''}',
+    ].join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          item.title,
+          style: theme.text.headlineSmall.copyWith(
+            fontSize: 22,
+            fontWeight: FontWeight.w600,
+          ),
         ),
-        ZhixinSegment(value: 1, label: planTabGoals, icon: FLucideIcons.flag),
+        const SizedBox(height: 8),
+        Text(meta, style: planMetaStyle(theme)),
+        if (item.note.trim().isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text(item.note.trim(), style: theme.text.bodyLarge),
+        ],
+        const SizedBox(height: 24),
+        forui.FButton(
+          key: const ValueKey('plan-detail-actions'),
+          variant: forui.FButtonVariant.secondary,
+          mainAxisSize: MainAxisSize.min,
+          onPress: () => actions.openItem(item),
+          prefix: const Icon(FLucideIcons.ellipsis),
+          child: const Text('更多操作'),
+        ),
       ],
-      selected: _tab,
-      onChanged: (tab) {
-        final target = tab == 0 ? _itemsScroll : _goalsScroll;
-        final offset = target.hasClients ? target.offset : 0.0;
-        ZhixinHeaderScrollScope.sync(tabContext, offset);
-        setState(() => _tab = tab);
-      },
-    ),
-  );
+    );
+  }
 }

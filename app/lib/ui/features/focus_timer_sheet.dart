@@ -428,7 +428,7 @@ class _FocusTimerSheetState extends State<_FocusTimerSheet> {
           builder: (context, posted, _) {
             if (posted != false) {
               return Text(
-                '结束之后会记入学习时长，可在首页与统计里查看。',
+                '结束之后会记入学习时长，可在今天页与学习统计里查看。',
                 style: theme.text.bodySmall.copyWith(
                   color: theme.colors.onSurfaceVariant,
                 ),

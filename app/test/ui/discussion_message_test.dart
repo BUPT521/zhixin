@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -122,7 +123,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('引用显示核对状态，展开后可以选中完整引文', (tester) async {
+  testWidgets('引用条写明文字核对状态，展开后可以选中完整引文', (tester) async {
     tester.view.physicalSize = const Size(320, 700);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.4;
@@ -156,13 +157,31 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       ),
     );
 
-    expect(find.text('已核对'), findsOneWidget);
-    expect(find.text('未能核对'), findsOneWidget);
+    expect(find.text('原文已核对'), findsOneWidget);
+    expect(find.text('待核实'), findsOneWidget);
+    expect(find.text('概率论'), findsOneWidget);
+    expect(find.text('第 7 页'), findsOneWidget);
+    expect(find.text('习题'), findsOneWidget);
+    expect(find.text('第 9 页'), findsOneWidget);
+    expect(find.byIcon(FLucideIcons.check), findsOneWidget);
+    expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
+    final colors = tester
+        .element(find.byType(CitationStrip).first)
+        .zhixin
+        .colors;
+    expect(
+      tester.widget<Text>(find.text('原文已核对')).style?.color,
+      colors.primary,
+    );
+    expect(
+      tester.widget<Text>(find.text('待核实')).style?.color,
+      colors.attention,
+    );
     final quote = find.text('概率只在所给事件中重新计算。');
     // 收起时不建引文正文，展开之后才放进树里。
     expect(quote, findsNothing);
 
-    await tester.tap(find.text('《概率论》 第 7 页'));
+    await tester.tap(find.bySemanticsLabel('展开引文').first);
     await tester.pumpAndSettle();
     expect(quote, findsOneWidget);
     expect(
@@ -412,7 +431,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     );
   });
 
-  testWidgets('引用卡可在收起态直接点开材料原文', (tester) async {
+  testWidgets('引用条点按直接打开材料原文，展开后保留打开入口', (tester) async {
     Citation? opened;
     await tester.pumpWidget(
       app(
@@ -439,12 +458,22 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       ),
     );
 
+    // 收起时点按整条引用直接定位到材料原文。
+    expect(find.text('打开材料原文'), findsNothing);
+    await tester.tap(find.text('概率论'));
+    await tester.pumpAndSettle();
+    expect(opened?.materialId, 'mat-1');
+    expect(opened?.pageNo, 7);
+
+    // 展开引文预览之后仍有“打开材料原文”的文字入口。
+    opened = null;
+    await tester.tap(find.bySemanticsLabel('展开引文'));
+    await tester.pumpAndSettle();
     final openButton = find.text('打开材料原文');
     expect(openButton, findsOneWidget);
     await tester.tap(openButton);
     await tester.pumpAndSettle();
     expect(opened?.materialId, 'mat-1');
-    expect(opened?.pageNo, 7);
     expect(tester.takeException(), isNull);
   });
 

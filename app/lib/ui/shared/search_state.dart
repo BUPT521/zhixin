@@ -62,6 +62,9 @@ class SearchState<T> extends ChangeNotifier {
   /// 已经显示的条目。
   List<T> get items => _page?.items ?? const [];
 
+  /// 本次条件命中的总数；服务不知道时为空。
+  int? get total => _page?.total;
+
   /// 最近一次失败的原始错误；失败说明由页面转换。
   Object? get error => _error;
 

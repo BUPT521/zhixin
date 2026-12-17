@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/application/embedding_client.dart';
@@ -12,6 +11,8 @@ import '../support/fixed_embedding_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
+import 'package:zhixin/ui/features/search_page.dart';
+import 'package:zhixin/ui/shared/search_page_frame.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -100,14 +101,27 @@ void main() {
         find.descendant(of: find.byType(RecordsSearchPanel), matching: finder),
       );
 
-  Future<void> openSearch(WidgetTester tester) async {
-    await tester.tap(find.text(tabLearning).last);
-    // 切栏是整幅滑入，动画在换栏之后的下一帧才开始；先起一帧再把时间推过
-    // 时长，记录栏才回到原位置，可以点它的搜索入口。
+  Future<void> openSearch(
+    WidgetTester tester, {
+    SearchRange initialRange = SearchRange.discussions,
+  }) async {
+    // 语义“按意思找”只出现在打开开发者模式后的单范围查找里；讨论范围承载
+    // 消息命中的语义结果。
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => SearchPage(
+              initialRange: initialRange,
+              onOpenLearning: (_) async {},
+              onOpenDiscussion: (_) async {},
+              onOpenLearningRedo: (_) async {},
+            ),
+          ),
+        );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await pumpUntil(tester, find.byType(RecordsSearchPanel));
   }
 
   Future<void> search(WidgetTester tester, String query) async {
@@ -119,19 +133,19 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
   }
 
-  testWidgets('本地结果先出，语义完成后加“按意思”标签', (tester) async {
+  testWidgets('普通查找带出语义命中并标“按意思”，按意思找仍保留两类结果', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '概率论讲义');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
-      final meaning = await scope!.testing.conversations.create(title: '线性无关');
-      await scope!.testing.conversations.append(
-        meaning,
-        role: MessageRole.user,
+      final meaning = await scope!.testing.materials.create(title: '线性代数讲义');
+      await scope!.testing.materials.addPage(
+        materialId: meaning,
+        pageNo: 1,
         content: '线性无关的行向量个数',
       );
       scope!.library.searchIndex.configure(
@@ -148,13 +162,18 @@ void main() {
       expect(refresh.failed, 0);
     });
 
-    await openSearch(tester);
+    await openSearch(tester, initialRange: SearchRange.materials);
     await search(tester, '矩阵');
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
+    // 索引接入普通查找：字面命中的材料页先出现，语义命中的那一页带“按意思”。
+    await pumpUntilInSearchPage(tester, find.text('按意思'));
+    await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
+    expect(find.textContaining('矩阵的秩怎么求'), findsOneWidget);
 
+    await settle(tester);
     await tester.tap(find.text('按意思找'));
-    await pumpUntil(tester, find.text('按意思'));
-    await pumpUntil(tester, find.textContaining('线性无关的行向量个数'));
+    await pumpUntilInSearchPage(tester, find.text('按意思'));
+    await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
     expect(find.textContaining('矩阵的秩怎么求'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);
@@ -186,6 +205,7 @@ void main() {
     await search(tester, '矩阵');
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
 
+    await settle(tester);
     await tester.tap(find.text('按意思找'));
     // 查询向量没有取到，文本集合照常按关键词给出候选：状态行说明本次只按
     // 关键词，记录仍然显示，界面不把这次查找判为失败。
@@ -215,10 +235,16 @@ void main() {
       );
     });
 
+    // 写入会安排三秒后的后台补齐；先取消它再清空索引，使“空索引”状态不
+    // 依赖本机速度与后台定时器是否已经触发。
+    scope!.testing.cancelIndexRefresh();
+    await tester.runAsync(() => scope!.library.searchIndex.clear());
+
     await openSearch(tester);
     await search(tester, '矩阵');
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
 
+    await settle(tester);
     await tester.tap(find.text('按意思找'));
     await pumpUntil(tester, find.text('检索索引还没有内容，暂时按原文与关键词查找'));
     expect(find.text('没有找到意思相近的记录'), findsNothing);
@@ -230,16 +256,16 @@ void main() {
   testWidgets('只有语义命中时不显示空态', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '概率论讲义');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
-      final meaning = await scope!.testing.conversations.create(title: '面积与缩放');
-      await scope!.testing.conversations.append(
-        meaning,
-        role: MessageRole.user,
+      final meaning = await scope!.testing.materials.create(title: '线性代数讲义');
+      await scope!.testing.materials.addPage(
+        materialId: meaning,
+        pageNo: 1,
         content: 'det(A) 的几何意义是面积缩放',
       );
       scope!.library.searchIndex.configure(
@@ -255,7 +281,7 @@ void main() {
       expect((await scope!.library.searchIndex.refresh()).failed, 0);
     });
 
-    await openSearch(tester);
+    await openSearch(tester, initialRange: SearchRange.materials);
     await search(tester, '行列式');
     // 索引接入普通查找之后，关键词没有字面命中的记录也会由语义一路返回，
     // 页面不显示空态；“按意思”标签照常标出这条候选来自语义。
@@ -272,10 +298,10 @@ void main() {
   testWidgets('普通写入之后下一次刷新只补新来源，不整份重建', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '矩阵讨论');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
       scope!.library.searchIndex.configure(
@@ -289,13 +315,13 @@ void main() {
       );
       expect((await scope!.library.searchIndex.refresh()).embedded, 1);
 
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 2,
         content: '线性无关的行向量个数',
       );
       final next = await scope!.library.searchIndex.refresh();
-      // 增量刷新只处理提交日志里变化涉及到的来源：这一次最多只有新消息一条。
+      // 增量刷新只处理提交日志里变化涉及到的来源：这一次最多只有新加的一页。
       // 安静期的后台刷新可能已经先跑完并处理了这条变化，所以 total 允许为 0；
       // 整份重建会重新检查两条来源、把旧的那条计入 skipped，这里都不出现。
       expect(next.embedded, lessThanOrEqualTo(1));
@@ -311,10 +337,10 @@ void main() {
   testWidgets('来源表写入之后按安静期补进索引', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
-      final local = await scope!.testing.conversations.create(title: '矩阵讨论');
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      final local = await scope!.testing.materials.create(title: '矩阵讨论');
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 1,
         content: '矩阵的秩怎么求',
       );
       scope!.library.searchIndex.configure(
@@ -328,9 +354,9 @@ void main() {
       );
       expect((await scope!.library.searchIndex.refresh()).embedded, 1);
 
-      await scope!.testing.conversations.append(
-        local,
-        role: MessageRole.user,
+      await scope!.testing.materials.addPage(
+        materialId: local,
+        pageNo: 2,
         content: '线性无关的行向量个数',
       );
       // 不手动刷新：等安静期之后的后台刷新把新来源写进索引。期间可能还排了

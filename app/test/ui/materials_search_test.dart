@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 
 import '../support/app_settle.dart';
@@ -103,6 +104,16 @@ void main() {
     await tester.tap(find.text('导数讲义'));
     await pumpUntil(tester, find.textContaining('导数的定义'));
 
+    // 页内查找收在顶栏的更多菜单里。
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+      ),
+    );
+    await pumpUntil(tester, find.text('页内查找'));
+    await tester.tap(find.text('页内查找'));
+    await pumpUntil(tester, find.byKey(const ValueKey('material-find-entry')));
+
     final findField = find.descendant(
       of: find.byKey(const ValueKey('material-find-entry')),
       matching: find.byType(EditableText),
@@ -132,7 +143,9 @@ void main() {
     await tester.tap(find.byIcon(FLucideIcons.chevronDown));
     await settle(tester);
     expect(find.text('第 4 处 / 共 4 处'), findsOneWidget);
-    // 第 4 处在第 3 页，跳页之后这一页的原文在屏幕内。
+    // 第 4 处在第 3 页，跳页之后这一页的原文显示在屏幕内，页码与进度同步。
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    expect(find.text('导数的几何意义是切线斜率。'), findsOneWidget);
     final pageThree = find.text('第 3 页');
     expect(pageThree, findsOneWidget);
     final top = tester.getTopLeft(pageThree).dy;
@@ -152,6 +165,7 @@ void main() {
     await tester.tap(find.text('清除查找'));
     await settle(tester);
     expect(find.textContaining('共 4 处'), findsNothing);
+    expect(find.byKey(const ValueKey('material-find-entry')), findsNothing);
     // 清除查找之后正文回到不带高亮的原样，选中交给列表外层的同一个选择区。
     expect(find.byType(SelectionArea), findsWidgets);
     final plain = tester

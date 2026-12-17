@@ -105,7 +105,7 @@ void main() {
     final timeline = FakeTimeline([BuddyMemoryEntry(memory())]);
     await tester.pumpWidget(wrap(BuddyTimeline(adapter: timeline)));
 
-    expect(find.text('记忆建议'), findsOneWidget);
+    expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
 
     await tester.tap(find.text('记下'));
@@ -123,7 +123,7 @@ void main() {
     ]);
     await tester.pumpWidget(wrap(BuddyTimeline(adapter: timeline)));
 
-    expect(find.text('已记下'), findsOneWidget);
+    expect(find.textContaining('已记下：'), findsOneWidget);
     await tester.tap(find.text('撤销'));
     expect(timeline.undone, 1);
     await tester.pump(const Duration(milliseconds: 150));

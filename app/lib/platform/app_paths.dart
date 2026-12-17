@@ -51,6 +51,10 @@ class AppPaths {
   /// 数据库里的图片名换成可读文件路径。
   String resolveImage(String stored) => resolveAttachment(filesDir, stored);
 
+  /// 内容寻址的附件对象换成可读文件路径；材料页图与导入原件都按哈希存放。
+  String resolveAsset(String hash) =>
+      p.join(assetsDir, assetRelativePath(hash));
+
   Future<void> ensureDirectories() async {
     await Directory(imagesDir).create(recursive: true);
     await Directory(assetsDir).create(recursive: true);

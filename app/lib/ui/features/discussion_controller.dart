@@ -10,6 +10,7 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/conversation.dart';
+import '../../domain/models/question.dart' show Question;
 import '../../domain/models/study.dart';
 import '../../domain/rules/notices.dart';
 import '../shared/answer_notice.dart';
@@ -91,6 +92,14 @@ class DiscussionController extends ChangeNotifier {
   String? _trackingId;
   LlmCancelToken? _trackingRequest;
 
+  /// 这次讨论关联的材料与当前页：从材料页进入时带着页码，之后每次继续提问
+  /// 都把当前页传给回答，引用才落在正在看的那一页。已有讨论从记录恢复时只有
+  /// 材料、没有页码，输入条上方写“关于《材料名》”。
+  String? _materialId;
+  String? _materialTitle;
+  int? _pageNo;
+  BuildContext? _context;
+
   VoidCallback? trackingAction(BuildContext context) {
     final id = _trackingId;
     final request = _trackingRequest;
@@ -121,10 +130,20 @@ class DiscussionController extends ChangeNotifier {
   Stream<ConversationView>? get stream => _stream;
   ConversationView? get view => _view;
   ConversationRecord? get record => _view?.record;
+
+  /// 输入条上方的材料上下文：“关于《材料名》第 N 页”；不知道页码时只写材料名。
+  String? get composerContextLabel {
+    final title = _materialTitle?.trim();
+    if (title == null || title.isEmpty) return null;
+    final pageNo = _pageNo;
+    return pageNo == null ? '关于《$title》' : '关于《$title》第 $pageNo 页';
+  }
+
   List<LearningGoal> get goals => _view?.goals ?? const [];
   List<PendingSuggestion> get pending => _view?.pending ?? const [];
   List<PendingQuestionProposal> get proposals => _view?.proposals ?? const [];
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
+  List<Question> get questions => _view?.questions ?? const [];
   List<AppliedChange> get changes => _view?.changes ?? const [];
   bool get readFailed => _readFailed;
   bool get loadingOlder => _loadingOlder;
@@ -198,10 +217,15 @@ class DiscussionController extends ChangeNotifier {
     required String initialText,
     required List<XFile> initialImages,
     bool autoSend = true,
+    String? initialMaterialId,
+    int? initialPageNo,
   }) {
     if (_initialized) return;
     _initialized = true;
+    _context = context;
     _conversationId = conversationId;
+    _materialId = initialMaterialId ?? _materialId;
+    _pageNo = initialPageNo ?? _pageNo;
     input.text = initialText;
 
     _search = DiscussionSearch(
@@ -231,6 +255,11 @@ class DiscussionController extends ChangeNotifier {
     if (_conversationId != null) {
       _setStream(_createStream(context));
     }
+    if (_materialId != null) {
+      // 新讨论还没有记录可读，先把材料名读出来，输入条上方的上下文在发送前
+      // 就能写清“关于《…》第 N 页”。
+      _resolveMaterialTitle();
+    }
     readConfigured(context);
 
     if (initialImages.isNotEmpty) {
@@ -248,6 +277,23 @@ class DiscussionController extends ChangeNotifier {
     if (id == null) throw StateError('还没有打开任何讨论');
     return AppScope.of(context).chat.discussion
         .watchConversation(id, olderMessages: _olderMessages);
+  }
+
+  /// 读一次当前材料的标题；读不到时输入条不显示上下文行，不打断讨论。
+  Future<void> _resolveMaterialTitle() async {
+    final id = _materialId;
+    final context = _context;
+    if (id == null || context == null || !context.mounted) return;
+    try {
+      final material = await AppScope.of(context).library.material.byId(id);
+      if (_disposed || !context.mounted || _materialId != id) return;
+      final title = material?.title.trim() ?? '';
+      if (title.isEmpty || _materialTitle == title) return;
+      _materialTitle = title;
+      _notifyComposer();
+    } catch (_) {
+      // 标题只是输入条上的一行上下文，读不到时不影响发送。
+    }
   }
 
   /// 显示一条失败说明：上一次的回答说明让位。
@@ -287,6 +333,24 @@ class DiscussionController extends ChangeNotifier {
     final previousLastId = _view?.messages.lastOrNull?.id;
     final firstResult = _view == null;
     _view = view;
+    final current = view.record;
+    if (current != null) {
+      if (current.materialId != null) {
+        final switched = _materialId != current.materialId;
+        _materialId = current.materialId;
+        if (switched) _pageNo = null;
+        final title = current.materialTitle?.trim() ?? '';
+        if (title.isNotEmpty) {
+          _materialTitle = title;
+        } else if (_materialTitle == null) {
+          _resolveMaterialTitle();
+        }
+      } else {
+        _materialId = null;
+        _materialTitle = null;
+        _pageNo = null;
+      }
+    }
     _readFailed = false;
     final ids = {for (final message in view.messages) message.id};
     _draftMessages = [
@@ -517,6 +581,8 @@ class DiscussionController extends ChangeNotifier {
         conversationId: _conversationId,
         text: text,
         imagePaths: paths,
+        materialId: _materialId,
+        pageNo: _pageNo,
         broughtIdentities: brought,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
@@ -589,13 +655,14 @@ class DiscussionController extends ChangeNotifier {
   Future<void> startAnswering(
     BuildContext context, {
     String? planItemId,
+    String? stem,
   }) async {
     final id = _conversationId;
     if (id == null) return;
     _failure = null;
     _result = null;
     _notify();
-    await cards.startAnswering(context, id, planItemId: planItemId);
+    await cards.startAnswering(context, id, planItemId: planItemId, stem: stem);
   }
 
   Future<void> chooseGoal(BuildContext context) async {
@@ -640,6 +707,10 @@ class DiscussionController extends ChangeNotifier {
     try {
       await service.setMaterial(current.id, materialId: selection.materialId);
       if (_disposed || !context.mounted) return;
+      _materialId = selection.materialId;
+      _materialTitle = selection.materialTitle;
+      _pageNo = selection.pageNo;
+      _notifyComposer();
       showToast(context, '已使用材料：${selection.label}');
     } catch (error, stack) {
       if (_disposed || !context.mounted) return;
@@ -791,6 +862,7 @@ class DiscussionController extends ChangeNotifier {
       final result = await AppScope.of(context).chat.discussion.reply(
         conversationId: id,
         repeatLast: true,
+        pageNo: _pageNo,
         onPartial: reply.showPartial,
         cancelToken: cancel,
       );

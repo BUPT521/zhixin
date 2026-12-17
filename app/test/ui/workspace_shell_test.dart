@@ -4,8 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/ui/features/all_items_page.dart';
+import 'package:zhixin/ui/features/goal_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
-import 'package:zhixin/ui/features/materials_list.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
 import 'package:zhixin/ui/features/records_page.dart';
@@ -14,60 +15,115 @@ import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
+import 'package:zhixin/ui/design/zhixin_segmented.dart';
 
 import 'workspace_support.dart';
 
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('记录与安排的搜索与筛选入口在标题栏，创建动作在节标题右侧', (tester) async {
+  Finder bottomTab(String label) => find.descendant(
+    of: find.byType(ZhixinBottomBar),
+    matching: find.text(label),
+  );
+
+  Future<void> openLibrary(WidgetTester tester) async {
+    await tester.tap(bottomTab(tabLearning));
+    await settle(tester);
+  }
+
+  Future<void> openTab(WidgetTester tester, RecordsTab tab) async {
+    const labels = {
+      RecordsTab.questions: recordsTabQuestions,
+      RecordsTab.materials: recordsTabMaterials,
+      RecordsTab.discussions: recordsTabDiscussions,
+    };
+    await tester.tap(find.text(labels[tab]!).hitTestable().first);
+    await settle(tester);
+  }
+
+  testWidgets('底栏三栏：今天、学习库与我的；学习库默认题目页签，右侧查找与新增', (tester) async {
     await openApp(tester);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
 
-    final recordsSearch = find.byKey(const ValueKey('records-search-entry'));
-    expect(recordsSearch, findsOneWidget);
+    final bar = find.byType(ZhixinBottomBar);
+    expect(bar, findsOneWidget);
+    expect(bottomTab(tabNow), findsOneWidget);
+    expect(bottomTab(tabLearning), findsOneWidget);
+    expect(bottomTab(tabMine), findsOneWidget);
+    expect(bottomTab('安排'), findsNothing);
+    expect(bottomTab('现在'), findsNothing);
+    expect(tester.widget<ZhixinBottomBar>(bar).index, 0);
+    expect(find.byType(NowPage), findsOneWidget);
+
+    await openLibrary(tester);
+    expect(tester.widget<ZhixinBottomBar>(bar).index, 1);
+    expect(find.byType(RecordsPage), findsOneWidget);
+    // 标题是“学习库”，默认题目页签。
     expect(
-      find.descendant(of: find.byType(ZhixinHeader), matching: recordsSearch),
+      find.descendant(
+        of: find.byType(ZhixinHeader),
+        matching: find.text(tabLearning),
+      ),
       findsOneWidget,
     );
-    // 页签上方不再摆搜索框，搜索与筛选都收进标题栏的动作胶囊。
-    expect(find.byType(forui.FTextField), findsNothing);
-    expect(find.byKey(const ValueKey('records-filter-entry')), findsOneWidget);
-    // 贴一道题是“题目与掌握度”页签的创建动作。
-    await tester.tap(find.text(recordsTabQuestions));
-    await settle(tester);
-    expect(find.widgetWithText(SectionLink, '贴一道题'), findsOneWidget);
-
-    await tester.tap(find.text('安排').last);
-    await settle(tester);
-
-    final planSearch = find.byKey(const ValueKey('plan-search-entry'));
-    expect(planSearch, findsOneWidget);
     expect(
-      find.descendant(of: find.byType(ZhixinHeader), matching: planSearch),
+      tester
+          .widget<ZhixinSegmented<RecordsTab>>(
+            find.byType(ZhixinSegmented<RecordsTab>),
+          )
+          .selected,
+      RecordsTab.questions,
+    );
+    expect(find.text(emptyQuestions), findsOneWidget);
+    // 右侧只有查找与新增两枚动作，没有旧的漏斗筛选按钮。
+    final search = find.byKey(const ValueKey('records-search-entry'));
+    final add = find.byKey(const ValueKey('records-add-entry'));
+    expect(search, findsOneWidget);
+    expect(add, findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(ZhixinHeader), matching: search),
       findsOneWidget,
     );
-    // 安排页的筛选与记录页放在同一处：标题栏右侧的同一枚按钮，点开同一套面板。
-    final planFilter = find.byKey(const ValueKey('plan-filter-entry'));
-    expect(planFilter, findsOneWidget);
     expect(
-      find.descendant(of: find.byType(ZhixinHeader), matching: planFilter),
+      find.descendant(of: find.byType(ZhixinHeader), matching: add),
       findsOneWidget,
     );
-    expect(find.byType(forui.FTextField), findsNothing);
-    expect(find.widgetWithText(SectionLink, '新建'), findsOneWidget);
+    expect(find.byKey(const ValueKey('records-filter-entry')), findsNothing);
+    expect(find.byKey(const ValueKey('plan-search-entry')), findsNothing);
+    expect(find.byKey(const ValueKey('plan-filter-entry')), findsNothing);
+    // 目标筛选条：全部与新建目标都在题目页签上方。
+    expect(find.byKey(const ValueKey('records-goal-chip-all')), findsOneWidget);
+    expect(find.byKey(const ValueKey('records-goal-chip-add')), findsOneWidget);
+
+    // 材料页签有自己的空态；标题栏新增变成导入材料的入口。
+    await openTab(tester, RecordsTab.materials);
+    expect(find.text(emptyMaterials), findsOneWidget);
+    await tester.tap(add);
+    await settle(tester);
+    expect(find.text('从 PDF 导入'), findsOneWidget);
+    expect(find.text('从 Word 导入'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    // 讨论页签有自己的空态，新增打开新建讨论。
+    await openTab(tester, RecordsTab.discussions);
+    expect(find.text(emptyDiscussions), findsOneWidget);
+    expect(tester.widget<ZhixinBottomBar>(bar).index, 1);
+
+    // 切到“我的”：第三栏索引为 2。
+    await tester.tap(bottomTab(tabMine));
+    await settle(tester);
+    expect(tester.widget<ZhixinBottomBar>(bar).index, 2);
+    expect(find.byType(NowPage), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('材料从节标题导入，菜单里选粘贴原文打开导入框', (tester) async {
+  testWidgets('材料从学习库标题栏导入，菜单里选粘贴原文打开导入框', (tester) async {
     await openApp(tester);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    await tester.tap(find.text(recordsTabMaterials).hitTestable());
-    await settle(tester);
+    await openLibrary(tester);
+    await openTab(tester, RecordsTab.materials);
 
-    await tester.tap(find.widgetWithText(SectionLink, '导入材料'));
+    await tester.tap(find.text('导入材料').first);
     await settle(tester);
     expect(find.text('粘贴原文'), findsOneWidget);
     await tester.tap(find.text('粘贴原文'));
@@ -76,31 +132,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('首页入口直达材料与系统学习，切换后保留未发送的问题', (tester) async {
+  testWidgets('首页入口直达材料页签，切栏之后首页输入仍保留', (tester) async {
     await openApp(tester);
-    await preview(tester, 'now-empty');
-    await tester.enterText(
-      find
-          .byWidgetPredicate(
-            (widget) => widget is EditableText && !widget.readOnly,
-          )
-          .first,
-      '保留这个问题',
-    );
+    await tester.enterText(editableFields().first, '保留这个问题');
     tester.testTextInput.hide();
-    await tester.tap(find.text('从材料开始学习'));
     await settle(tester);
-    // 空库时标题栏与空态各有一个导入入口。
-    expect(find.text('导入材料'), findsWidgets);
-    expect(tester.takeException(), isNull);
-    await preview(tester, 'records-materials');
-    await tester.tap(find.text('现在').last);
+
+    // 空库首屏的“导入一份讲义”走学习库的材料页签。
+    await tester.tap(find.byKey(const ValueKey('now-start-import')));
+    await settle(tester);
+    expect(find.byType(RecordsPage), findsOneWidget);
+    expect(
+      tester
+          .widget<ZhixinSegmented<RecordsTab>>(
+            find.byType(ZhixinSegmented<RecordsTab>),
+          )
+          .selected,
+      RecordsTab.materials,
+    );
+    expect(find.text(emptyMaterials), findsOneWidget);
+
+    await tester.tap(bottomTab(tabNow));
     await settle(tester);
     expect(find.text('保留这个问题'), findsOneWidget);
-    await preview(tester, 'now-typed');
-    await tester.tap(find.text('查看学习安排').first);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('今天页的“全部事项”进入全部事项页，事项按截止日期分组', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(
+        title: '快到期的事项',
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+      );
+    });
     await settle(tester);
-    expect(find.text('还没有学习事项'), findsOneWidget);
+    final entry = find.byKey(const ValueKey('now-all-items'));
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await settle(tester);
+    expect(find.byType(AllItemsPage), findsOneWidget);
+    expect(find.text('全部事项'), findsWidgets);
+    expect(find.text('快到期的事项'), findsOneWidget);
+    expect(find.text('三天内'), findsOneWidget);
+    expect(find.byKey(const ValueKey('all-items-add-entry')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -119,100 +195,74 @@ void main() {
           kind: MaterialSourceKind.text,
         ),
       );
-      await tester.tap(find.text(tabLearning).last);
       await settle(tester);
 
-      final tab = find.text(recordsTabMaterials);
-      final materials = find.byType(MaterialList);
-      final skeleton = find.descendant(
-        of: materials,
-        matching: find.byType(ListSkeleton),
-      );
-      final importButton = find.widgetWithText(SectionLink, '导入材料');
-      await tester.tap(tab.hitTestable());
-      await tester.runAsync(() async {
-        await tester.pump();
-        // 等数据库读取结束，保持页签动画的测试时钟停在起点。
-        await scope!.testing.gate.exclusive(() async {});
-      });
-      // 材料页签在底栏预读时已经建好并读完，第一次打开不再摆骨架，按钮可用。
-      expect(skeleton, findsNothing);
-      expect(find.text(title), findsOneWidget);
-      expect(tester.widget<SectionLink>(importButton).onPressed, isNotNull);
-      final headingPosition = tester.getTopLeft(importButton);
-      final transition = TabTransition.maybeOf(tester.element(materials))!;
-      expect(
-        transition.status,
-        reduceMotion ? AnimationStatus.completed : AnimationStatus.forward,
-      );
+      // 底栏放行预读后，隐藏的材料页签已经订阅并读到内容，没有停在骨架上。
+      expect(find.text(title, skipOffstage: false), findsOneWidget);
 
-      await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      if (!reduceMotion) {
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(skeleton, findsNothing);
-        expect(find.text(title), findsOneWidget);
-        await tester.pump(const ZhixinMotion().standard);
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      }
-      await tester.pump();
-      expect(skeleton, findsNothing);
-      expect(transition.status, AnimationStatus.completed);
+      await openLibrary(tester);
+      await tester.tap(find.text(recordsTabMaterials).hitTestable());
+      await settle(tester);
       expect(find.text(title), findsOneWidget);
-      expect(tester.widget<SectionLink>(importButton).onPressed, isNotNull);
-      if (reduceMotion) {
-        expect(tester.getTopLeft(importButton), headingPosition);
-      }
+      expect(find.byType(ListSkeleton), findsNothing);
 
-      final materialsState = tester.state<MaterialListState>(materials);
-      await tester.tap(find.text(recordsTabAll));
-      await tester.pumpAndSettle();
-      await tester.tap(tab.hitTestable());
-      await tester.pumpAndSettle();
-      expect(tester.state<MaterialListState>(materials), same(materialsState));
-      expect(skeleton, findsNothing);
+      // 页签常驻：切到题目再切回来，页面状态与材料行都还在。
+      final pageState = tester.state(find.byType(RecordsPage));
+      await tester.tap(find.text(recordsTabQuestions).hitTestable());
+      await settle(tester);
+      await tester.tap(find.text(recordsTabMaterials).hitTestable());
+      await settle(tester);
+      expect(tester.state(find.byType(RecordsPage)), same(pageState));
       expect(find.text(title), findsOneWidget);
+      expect(find.byType(ListSkeleton), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('底栏按下时图标位置固定，选中时主色切换且支持拖动滑动胶囊切栏', (tester) async {
+  testWidgets('底栏图标位置固定，选中时主色切换并支持点按与拖动切栏', (tester) async {
     await openApp(tester);
     final bar = find.byType(ZhixinBottomBar);
     Finder icon(IconData data) =>
         find.descendant(of: bar, matching: find.byIcon(data));
     Color? iconColor(IconData data) => tester.widget<Icon>(icon(data)).color;
 
-    final start = tester.getCenter(icon(FLucideIcons.house));
-    final targetIcon = icon(FLucideIcons.history);
-    final iconRect = tester.getRect(targetIcon);
-    final next = iconRect.center;
-    expect(
-      iconColor(FLucideIcons.house),
-      isNot(iconColor(FLucideIcons.history)),
-    );
+    final start = tester.getCenter(icon(FLucideIcons.sun));
+    final targetIcon = icon(FLucideIcons.library);
+    final targetRect = tester.getRect(targetIcon);
+    final next = targetRect.center;
+    expect(iconColor(FLucideIcons.sun), isNot(iconColor(FLucideIcons.library)));
 
     final gesture = await tester.startGesture(next);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
     final pressedRect = tester.getRect(targetIcon);
-    expect(pressedRect.size, iconRect.size);
+    expect(pressedRect.size, targetRect.size);
     expect(pressedRect.center, offsetMoreOrLessEquals(next));
 
     await gesture.up();
     await settle(tester);
-    // 切过去之后颜色互换，图标位置不动。直接点这一栏也能切，不靠滑动手势。
-    await tester.tap(targetIcon);
-    await settle(tester);
+    // 在“学习库”的位置松手之后切到第二栏；颜色互换，图标位置不动。
+    expect(tester.widget<ZhixinBottomBar>(bar).index, 1);
+    expect(iconColor(FLucideIcons.library), isNot(iconColor(FLucideIcons.sun)));
     expect(
-      iconColor(FLucideIcons.history),
-      isNot(iconColor(FLucideIcons.house)),
-      reason: '切换之后这一栏换成选中色，原来那一栏回到次要文字色',
+      tester.getCenter(icon(FLucideIcons.library)),
+      offsetMoreOrLessEquals(next),
+    );
+
+    await tester.tap(icon(FLucideIcons.sun));
+    await settle(tester);
+    expect(tester.widget<ZhixinBottomBar>(bar).index, 0);
+    expect(
+      iconColor(FLucideIcons.sun),
+      isNot(iconColor(FLucideIcons.library)),
+      reason: '切回今天之后这一栏换成选中色',
     );
     expect(
-      tester.getCenter(icon(FLucideIcons.house)),
+      tester.getCenter(icon(FLucideIcons.sun)),
       offsetMoreOrLessEquals(start),
     );
   });
+
   testWidgets('页面里左右划动不切底栏，切栏只走底栏', (tester) async {
     await openApp(tester);
 
@@ -234,34 +284,61 @@ void main() {
     expect(find.byType(RecordsPage), findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('窄屏、放大文字与键盘下核心页面没有布局溢出', (tester) async {
+
+  testWidgets('窄屏、放大文字下核心页面没有布局溢出', (tester) async {
     await openApp(tester, size: const Size(320, 700));
     tester.platformDispatcher.textScaleFactorTestValue = 1.4;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    expect(tester.takeException(), isNull);
-    await tester.tap(find.text('安排').last);
-    await settle(tester);
-    expect(tester.takeException(), isNull);
-    await tester.runAsync(
-      () => scope!.testing.tasks.createItem(
+
+    final goalId = (await tester.runAsync(() async {
+      final goal = await scope!.testing.tasks.createGoal(title: '窄屏目标');
+      await scope!.testing.tasks.createItem(
         title: '整理第三章笔记',
+        goalId: goal,
         estimatedMinutes: 30,
-      ),
-    );
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      await scope!.chat.learning.capture(stem: '窄屏里的一道题');
+      return goal;
+    }))!;
     await settle(tester);
-    await tester.tap(find.text('整理第三章笔记').hitTestable());
-    await settle(tester);
-    expect(find.text('完成事项'), findsOneWidget);
+
+    await openLibrary(tester);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('完成事项').hitTestable());
+    await openTab(tester, RecordsTab.materials);
+    expect(tester.takeException(), isNull);
+    await openTab(tester, RecordsTab.discussions);
+    expect(tester.takeException(), isNull);
+    await openTab(tester, RecordsTab.questions);
+    expect(tester.takeException(), isNull);
+
+    // 目标页在最窄屏与放大文字下不溢出。
+    await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goalId')));
     await settle(tester);
-    await tester.tap(find.text('现在').last);
+    expect(find.byType(GoalPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
-    await tester.tap(find.bySemanticsLabel('发送'));
+
+    // 全部事项页同样不溢出。
+    await tester.tap(bottomTab(tabNow));
+    await settle(tester);
+    final all = find.byKey(const ValueKey('now-all-items'));
+    await tester.ensureVisible(all);
+    await tester.pumpAndSettle();
+    await tester.tap(all);
+    await settle(tester);
+    expect(find.byType(AllItemsPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 返回今天并弹出键盘：页面与输入区照常排布。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await tester.tap(bottomTab(tabNow));
+    await settle(tester);
+    await tester.tap(editableFields().first);
     await settle(tester);
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     addTearDown(tester.view.resetViewInsets);
@@ -273,6 +350,10 @@ void main() {
     const keyboard = 364.0;
     const screenHeight = 924.0;
     await openApp(tester, size: const Size(424, screenHeight));
+    // 输入文字让右侧从相机切换为发送按钮。
+    await tester.enterText(editableFields().first, '测一下键盘');
+    tester.testTextInput.hide();
+    await settle(tester);
     expect(
       MediaQuery.paddingOf(
         tester.element(find.byKey(const PageStorageKey('now-scroll'))),
@@ -357,34 +438,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('学习中操作条在真机宽度与放大文字下不溢出', (tester) async {
+  testWidgets('学习库题目行内筛选在真机宽度与放大文字下不溢出，点按进入题目页', (tester) async {
     await openApp(tester, size: const Size(363, 792));
     await tester.runAsync(
       () => scope!.chat.learning.capture(stem: '求极限 lim sin3x/2x，x 趋于 0'),
     );
-    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    // 独立题目在“题目与掌握度”页签里。
-    await tester.tap(find.text(recordsTabQuestions));
-    await settle(tester);
-    final record = find.widgetWithText(GroupRow, '求极限 lim sin3x/2x，x 趋于 0');
-    expect(record, findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
+    await openLibrary(tester);
+    await openTab(tester, RecordsTab.questions);
+
+    final row = find.text('求极限 lim sin3x/2x，x 趋于 0');
+    expect(row, findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('records-filter-mastery')));
     await settle(tester);
     await tester.tap(
       find.byKey(const ValueKey('records-filter-mastery-mastered')),
     );
     await settle(tester);
-    expect(find.textContaining('当前筛选：掌握度：'), findsOneWidget);
-    expect(record, findsNothing);
-    await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
+    expect(find.text('没有符合筛选的题目'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('records-filter-mastery')));
     await settle(tester);
     await tester.tap(
       find.byKey(const ValueKey('records-filter-mastery-unmastered')),
     );
     await settle(tester);
-    expect(record, findsOneWidget);
-    await tester.tap(find.text('求极限 lim sin3x/2x，x 趋于 0'));
+    expect(find.text('求极限 lim sin3x/2x，x 趋于 0'), findsWidgets);
+
+    await tester.tap(find.text('求极限 lim sin3x/2x，x 趋于 0').first);
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.text('提交作答'), findsOneWidget);
@@ -407,8 +487,7 @@ void main() {
       find.byType(ScrollToTopScope),
     );
 
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
+    await openLibrary(tester);
 
     expect(
       tester.widget<forui.FScaffold>(find.byType(forui.FScaffold).first),

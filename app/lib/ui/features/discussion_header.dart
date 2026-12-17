@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -11,7 +10,10 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
 
-/// 讨论页精简顶栏：标题居中，右侧收纳「开始作答 / 继续作答」与更多操作菜单。
+/// 讨论页精简顶栏：标题居中，右侧只留更多操作菜单。
+///
+/// 开始作答不再占顶栏：消息流里的题目卡负责进入题目页，顶栏留出位置给标题
+/// 与上下文胶囊。返回、更多菜单（查看原文、系统学习、查找、结束讨论）保留。
 class DiscussionHeader extends StatelessWidget {
   const DiscussionHeader({
     super.key,
@@ -20,12 +22,14 @@ class DiscussionHeader extends StatelessWidget {
     required this.record,
     required this.hasMessages,
     required this.sending,
-    required this.answering,
     this.onTrack,
-    required this.onStartAnswering,
+    this.answering = false,
+    this.onStartAnswering,
     required this.onShowSource,
     required this.onStartStudyPlan,
     required this.onEnd,
+    this.onOpenSearch,
+    this.searchOpen = false,
   });
 
   final bool startNew;
@@ -33,12 +37,18 @@ class DiscussionHeader extends StatelessWidget {
   final ConversationRecord? record;
   final bool hasMessages;
   final bool sending;
-  final bool answering;
   final VoidCallback? onTrack;
-  final VoidCallback onStartAnswering;
+
+  /// 兼容旧调用处保留的参数：顶栏已不再显示“开始作答 / 继续作答”，作答入口
+  /// 移到消息流的题目卡上，这两个参数不再参与构建。
+  final bool answering;
+  final VoidCallback? onStartAnswering;
+
   final VoidCallback onShowSource;
   final VoidCallback onStartStudyPlan;
   final VoidCallback onEnd;
+  final VoidCallback? onOpenSearch;
+  final bool searchOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -57,17 +67,7 @@ class DiscussionHeader extends StatelessWidget {
       showBack: true,
       actions: [
         if (onTrack != null)
-          ZhixinHeaderButton(label: '跟踪进度', onPressed: onTrack)
-        else if (hasMessages)
-          ZhixinHeaderButton(
-            label: (record?.questionCount ?? 0) > 0 ? '继续作答' : '开始作答',
-            onPressed: sending || answering ? null : onStartAnswering,
-            prefix: answering
-                ? const forui.FCircularProgress(
-                    size: forui.FCircularProgressSizeVariant.sm,
-                  )
-                : const Icon(FLucideIcons.notebookPen, size: 15),
-          ),
+          ZhixinHeaderButton(label: '跟踪进度', onPressed: onTrack),
         if (menuItems.isNotEmpty) moreMenu(items: menuItems, label: '更多讨论操作'),
       ],
     );
@@ -84,6 +84,12 @@ class DiscussionHeader extends StatelessWidget {
           label: '系统学习',
           enabled: !sending,
           onSelected: onStartStudyPlan,
+        ),
+      if (onOpenSearch != null && hasMessages)
+        ZhixinMenuItem(
+          label: '查找讨论',
+          enabled: !searchOpen,
+          onSelected: onOpenSearch,
         ),
       if (current.open)
         ZhixinMenuItem(label: '结束讨论', enabled: !sending, onSelected: onEnd),

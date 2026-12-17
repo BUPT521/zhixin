@@ -1,5 +1,4 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -13,7 +12,6 @@ import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_composer.dart';
-import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_toast.dart';
 
 import 'workspace_support.dart';
@@ -36,7 +34,10 @@ void main() {
     await settle(tester);
     await tester.tap(find.text(recordsTabMaterials).hitTestable());
     await settle(tester);
-    await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+    // 材料行的低频动作收在长按菜单里。
+    final materialRow = find.byKey(ValueKey('material-row-$materialId'));
+    await tester.ensureVisible(materialRow);
+    await tester.longPress(materialRow);
     await settle(tester);
     await tester.tap(find.text('添加一页'));
     await settle(tester);
@@ -91,10 +92,10 @@ void main() {
     await openApp(tester, size: const Size(363, 792));
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    // 贴一道题在“题目与掌握度”页签的节标题上。
+    // 空题库的题目页签里给“贴一道题”入口。
     await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
-    await tester.tap(find.widgetWithText(SectionLink, '贴一道题'));
+    await tester.tap(find.widgetWithText(forui.FButton, '贴一道题'));
     await settle(tester);
 
     final dialog = find.byType(forui.FDialog);
@@ -173,7 +174,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('首页把待办放在接下来', (tester) async {
+  testWidgets('首页把三天内到期的事项放进快到期的事项', (tester) async {
     await openApp(tester, clock: () => DateTime(2026, 11, 10, 10));
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
@@ -185,11 +186,13 @@ void main() {
     });
     await settle(tester);
 
-    expect(find.text('接下来'), findsOneWidget);
-    // 待办卡同时写出截止日期与预计用时，日期只写自然日。
-    expect(find.text('待开始 · 截止 2026-11-12 · 约 25 分钟'), findsOneWidget);
+    expect(find.text('快到期的事项'), findsOneWidget);
+    expect(find.text('全部事项'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
-    expect(find.text('查看事项'), findsOneWidget);
+    // 事项行第二行写预计用时，右侧写截止日期（只写自然日）。
+    expect(find.text('预计 25 分钟'), findsOneWidget);
+    expect(find.text('11月12日'), findsOneWidget);
+    expect(find.text('接下来'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -219,7 +222,7 @@ void main() {
     });
     await settle(tester);
 
-    expect(find.text('接下来'), findsOneWidget);
+    expect(find.text('快到期的事项'), findsOneWidget);
     final populatedComposer = tester.getRect(composerFinder);
     expect(populatedComposer.top, closeTo(initialComposer.top, 0.5));
     expect(populatedComposer.bottom, closeTo(initialComposer.bottom, 0.5));

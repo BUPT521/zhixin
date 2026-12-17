@@ -2,19 +2,16 @@ import 'package:flutter/widgets.dart';
 
 import '../../application/paged_result.dart';
 import '../design/theme.dart';
-import 'search_state.dart';
 import 'search_page_frame.dart';
+import 'search_result_widgets.dart';
+import 'search_state.dart';
 import 'workspace_widgets.dart';
 
 /// 查找结果区：把共用的 [SearchState] 画成骨架、失败说明、入口提示、空态与分页列表。
 ///
-/// 记录、安排与记忆三个查找页原先各写一遍这段状态分支：首查摆骨架，第一页失败
-/// 把说明放在结果区，没有条件时给入口提示，有条件但没命中给出空态，结果按一页
-/// 卡片排下来，底部是继续读取与“已经到最后一条”。规则相同，只有说明文字、行与
-/// 列表首尾的附加说明不一样，因此把这些交给调用方，其余留在这里。
-///
-/// 结果区上方的翻页失败说明与整块内容的淡入也在这里：三页原先各写一份同样的
-/// 说明条与 `FadeIn` 触发组合，[notice] 与 [onRetry] 是它们唯一要给的输入。
+/// 结果行不再套卡片：单范围里直接用细线分隔各行，“全部”里每组先给组名与条数，
+/// 最多显示前三条，超过时给“查看全部”。组内没有命中就不占位置；首查失败与空态
+/// 仍沿用共用的状态分支。
 class SearchResultsView<T> extends StatelessWidget {
   const SearchResultsView({
     super.key,
@@ -29,7 +26,6 @@ class SearchResultsView<T> extends StatelessWidget {
     this.loadingPadding,
     this.leading,
     this.trailing,
-    this.dividerIndent = 0,
     this.onLoadMore,
     this.holdEmpty = false,
   });
@@ -46,7 +42,7 @@ class SearchResultsView<T> extends StatelessWidget {
   /// 有条件、已经读到结果但没有命中时的说明；条件由调用方在闭包里读取。
   final Widget Function(BuildContext context) empty;
 
-  /// 一条结果的渲染；外面由这里套上同一张卡片的切片与分隔线。
+  /// 一条结果的渲染；外面由这里套上细线分隔。
   final Widget Function(BuildContext context, T item, int index) itemBuilder;
 
   /// 这一次读取失败时的说明；第一页失败时放进结果区，翻页失败时留在列表上方。
@@ -67,9 +63,6 @@ class SearchResultsView<T> extends StatelessWidget {
   /// 结果列表末尾的附加说明，例如“按意思查找最多读取多少条”。
   final Widget? trailing;
 
-  /// 行间分隔线的缩进；记录与安排的行前面有图标，记忆行没有。
-  final double dividerIndent;
-
   /// 继续读取下一页；为空时直接调用 [SearchState.loadMore]。
   final Future<void> Function()? onLoadMore;
 
@@ -78,51 +71,34 @@ class SearchResultsView<T> extends StatelessWidget {
 
   Future<void> _loadMore() => onLoadMore?.call() ?? state.loadMore();
 
+  /// 一条结果上方是否要补一条细线；首条不加，避免列表顶端多一道横线。
+  Widget _slice(
+    BuildContext context,
+    int index,
+    Widget child, {
+    required Color color,
+  }) {
+    if (index == 0) return child;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        HairlineDivider(color: color),
+        child,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     if (preview case final group?) {
-      final count = state.items.length.clamp(0, searchPreviewSize);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SectionHeading(
-            first: group.range == SearchRange.records,
-            title: group.range.label,
-            action: state.hasMore
-                ? SectionLink(label: '查看全部', onPressed: group.open)
-                : null,
-          ),
-          if (state.isFailed)
-            InlineNotice(
-              message: notice ?? '搜索失败',
-              onRetry: onRetry ?? group.open,
-            )
-          else if (state.page == null)
-            const ListSkeleton(rows: 1)
-          else if (count == 0)
-            Text(
-              '没有匹配的${group.range.label}',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            )
-          else
-            for (var i = 0; i < count; i++)
-              GroupCardSlice(
-                index: i,
-                count: count,
-                dividerIndent: dividerIndent,
-                child: itemBuilder(context, state.items[i], i),
-              ),
-        ],
-      );
+      return _preview(context, theme, group);
     }
     return Column(
       children: [
         // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进结果区，
-        // 避免整页只剩一条说明和一个空列表。重试入口按调用方给的那一个，记忆
-        // 查找页翻页失败时也能直接重查一次。
+        // 避免整页只剩一条说明和一个空列表。
         if (notice != null && !state.isFailed)
           Padding(
             padding: EdgeInsets.fromLTRB(
@@ -134,8 +110,7 @@ class SearchResultsView<T> extends StatelessWidget {
             child: InlineNotice(message: notice!, onRetry: onRetry),
           ),
         Expanded(
-          // 骨架、入口提示、空态与结果之间换内容时按高度展开并淡入；沿用的触发
-          // 组合与三页原先各写的那一份一致。
+          // 骨架、入口提示、空态与结果之间换内容时按高度展开并淡入。
           child: FadeIn(
             trigger: (
               state.isLoading && state.page == null,
@@ -147,6 +122,63 @@ class SearchResultsView<T> extends StatelessWidget {
             child: _results(context, theme),
           ),
         ),
+      ],
+    );
+  }
+
+  /// “全部”里的一组：组名与条数、至多三条结果、超过时“查看全部”。
+  ///
+  /// 没有命中时整组让位，不画空组名；首查失败仍给说明与重试，读取中先摆一行骨架。
+  Widget _preview(
+    BuildContext context,
+    ZhixinTheme theme,
+    SearchPreview group,
+  ) {
+    if (state.isFailed) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SearchGroupHeading(title: group.range.label),
+          InlineNotice(
+            message: notice ?? '搜索失败',
+            onRetry: onRetry ?? group.open,
+          ),
+        ],
+      );
+    }
+    if (state.page == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: const ListSkeleton(rows: 1),
+      );
+    }
+    final items = state.items;
+    if (items.isEmpty) return const SizedBox.shrink();
+    final total = state.page?.total;
+    final count = total ?? items.length;
+    final more = state.hasMore || (total != null && total > items.length);
+    final shown = items.length.clamp(0, searchPreviewSize);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SearchGroupHeading(
+          title:
+              '${group.range.label} · ${more && total == null ? '$count+' : count}',
+          action: more
+              ? SectionLink(
+                  key: ValueKey('search-view-all-${group.range.name}'),
+                  label: '查看全部',
+                  onPressed: group.open,
+                )
+              : null,
+        ),
+        for (var i = 0; i < shown; i++)
+          _slice(
+            context,
+            i,
+            itemBuilder(context, items[i], i),
+            color: theme.colors.outlineVariant,
+          ),
       ],
     );
   }
@@ -169,8 +201,7 @@ class SearchResultsView<T> extends StatelessWidget {
           child: const ListSkeleton(rows: 3),
         );
       }
-      // 入口提示与“没有命中”都是整块空态卡，边距与列表里的空态卡一致：左右取
-      // 页面留白，卡片本身再由 [EmptyCard] 套上列表项的圆角与底色。
+      // 入口提示仍是整块空态卡；列表没有命中时用一句说明，不再套卡片。
       return SingleChildScrollView(
         padding: theme.space.pageInsets(top: theme.space.xs),
         child: entry,
@@ -199,7 +230,10 @@ class SearchResultsView<T> extends StatelessWidget {
       child: ListView.builder(
         controller: controller,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.pageInsets(top: theme.space.xs),
+        padding: theme.space.pageInsets(
+          top: theme.space.xs,
+          bottom: theme.space.xl,
+        ),
         itemCount: items.length + extras,
         itemBuilder: (context, index) {
           var cursor = index;
@@ -208,11 +242,11 @@ class SearchResultsView<T> extends StatelessWidget {
             cursor -= 1;
           }
           if (cursor < items.length) {
-            return GroupCardSlice(
-              index: cursor,
-              count: items.length,
-              dividerIndent: dividerIndent,
-              child: itemBuilder(context, items[cursor], cursor),
+            return _slice(
+              context,
+              cursor,
+              itemBuilder(context, items[cursor], cursor),
+              color: theme.colors.outlineVariant,
             );
           }
           cursor -= items.length;

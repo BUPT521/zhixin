@@ -95,10 +95,10 @@ void main() {
       () => scope!.chat.learning.capture(stem: '订阅里的题目'),
     ))!;
     await pushPage(tester, LearningPage(questionId: questionId));
-    await pumpUntil(tester, find.text('作答草稿'));
-    expect(find.text('未提交草稿'), findsOneWidget);
+    await pumpUntil(tester, find.text('我的草稿'));
+    expect(find.textContaining('上次作答：'), findsNothing);
 
-    // 页面之外提交这次作答：历次尝试与草稿由订阅重读，页面不自己重新读取。
+    // 页面之外提交这次作答：题卡上的上次作答与草稿由订阅重读，页面不自己重新读取。
     await tester.runAsync(() async {
       final attempt = await scope!.chat.learning.openAttempt(questionId);
       await scope!.chat.learning.submit(
@@ -107,8 +107,14 @@ void main() {
         isCorrect: true,
       );
     });
-    await pumpUntil(tester, find.text('独立做对'));
-    expect(find.textContaining('作答：外部写下的答案'), findsOneWidget);
+    await pumpUntil(tester, find.textContaining('上次作答：独立做对'));
+    final field = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('learning-answer-draft')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(field.controller.text, isEmpty);
     expect(find.text('未提交草稿'), findsNothing);
     expect(tester.takeException(), isNull);
     // 让最后一次重读收尾，再关闭测试库。

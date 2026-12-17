@@ -350,6 +350,14 @@ class MaterialService {
         return txn.result();
       });
 
+  /// 记下这份材料最近读到的页码；只推进阅读位置，不写学习时长或回执。
+  Future<void> markRead(String materialId, int pageNo) {
+    if (pageNo < 1) return Future.value();
+    return transactions.run(
+      (txn) => materials.setLastReadPage(materialId, pageNo, transaction: txn),
+    );
+  }
+
   Future<WriteResult> correctPage({
     required MaterialPage page,
     required String corrected,

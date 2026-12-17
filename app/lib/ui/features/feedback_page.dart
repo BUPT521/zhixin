@@ -239,7 +239,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                       minLines: 5,
                       maxLines: 12,
                       label: const Text('正文'),
-                      hint: '例如：在记录页按“下一步”没有反应，重开之后仍然一样',
+                      hint: '例如：在题目页按“下一步”没有反应，重开之后仍然一样',
                     ),
                     SizedBox(height: theme.space.gap),
                     forui.FTextField(

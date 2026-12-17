@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import '../support/app_settle.dart';
@@ -95,8 +95,14 @@ void main() {
     await tester.tap(find.text(recordsTabMaterials).hitTestable());
     await settle(tester);
     await tester.tap(find.text('待删讲义'));
-    await pumpUntil(tester, find.byIcon(FLucideIcons.trash2));
-    await tester.tap(find.byIcon(FLucideIcons.trash2));
+    await pumpUntil(tester, find.text('1 / 1 页'));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+      ),
+    );
+    await pumpUntil(tester, find.text('删除材料'));
+    await tester.tap(find.text('删除材料'));
     await settle(tester);
     expect(find.text('删除「待删讲义」'), findsOneWidget);
     await tester.tap(find.widgetWithText(forui.FButton, '删除'));
@@ -117,7 +123,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
-    await tester.tap(find.byIcon(FLucideIcons.ellipsis).first);
+    await tester.longPress(find.text('待删例题'));
     await settle(tester);
     await tester.tap(find.text('删除题目'));
     await settle(tester);

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
@@ -138,7 +139,7 @@ void main() {
     expect(levels, [0, 0, 0, 1]);
   });
 
-  testWidgets('正式批改落在已提交作答上，暂不判断不覆盖模型判分', (tester) async {
+  testWidgets('正式批改落在已提交作答上，暂不判断按未判定结算', (tester) async {
     final ai = _ScriptedAi();
     await openApp(tester, ai: ai, size: const Size(390, 1400));
 
@@ -176,13 +177,18 @@ void main() {
         await scope!.testing.receipts.byId(payload.operations.single.receiptId),
         isNotNull,
       );
-      // 用户选择“暂不判断”提交，模型判分应保留并参与掌握度推进。
+      // 用户选择“暂不判断”提交：保留模型批改结论，但这次不作对错结算。
       await scope!.chat.learning.submit(
         attemptId: graded.openAttempt!.id,
         answerText: '作答内容',
         isCorrect: null,
       );
       final submitted = await scope!.chat.learning.loadQuestion(questionId);
+      final submittedAttempt = submitted.attempts.single;
+      expect(submittedAttempt.isCorrect, isNull);
+      expect(submittedAttempt.modelResult, AttemptModelResult.wrong);
+      expect(submitted.question.mastery, QuestionMastery.unmastered);
+      expect(submitted.question.intervalDays, 1);
       // 提交之后再次批改，仍然针对同一条已提交作答。
       await scope!.chat.learning.help(
         questionId: questionId,
@@ -232,30 +238,39 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.text('参考思路与解答'), findsOneWidget);
+    // 非复习时题卡保留折叠的参考解法与一行上次作答摘要。
+    expect(find.text('参考解法'), findsOneWidget);
+    expect(find.textContaining('上次作答：独立做对'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('复查（先不看上次）'),
-      300,
-      scrollable: find.byType(Scrollable).first,
+    await tester.tap(
+      find.descendant(
+        of: find.byType(LearningPage),
+        matching: find.byIcon(FLucideIcons.ellipsis),
+      ),
     );
-    await tester.tap(find.text('复查（先不看上次）'));
     await settle(tester);
-    expect(find.text('参考思路与解答'), findsNothing);
+    await tester.tap(find.text('重做这道题'));
+    await settle(tester);
+    expect(find.text('参考解法'), findsNothing);
+    expect(find.textContaining('参考解法、历次作答和来源讨论已隐藏'), findsOneWidget);
+    expect(find.textContaining('旧答案'), findsNothing);
 
-    final hint = find.textContaining('提示 L').hitTestable();
-    await tester.scrollUntilVisible(
-      hint.first,
-      300,
-      scrollable: find
-          .descendant(
-            of: find.byType(LearningPage),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.tap(hint.first);
+    await tester.tap(find.text('要提示 L1'));
     await settle(tester);
     expect(ai.contexts.last.hideSpoilers, isTrue);
+    expect(ai.contexts.last.reviewMode, isTrue);
+    expect(find.textContaining('先看题目里的条件', findRichText: true), findsWidgets);
+
+    // 独立重做不属于本轮，菜单里没有跳过或移出本轮。
+    await tester.tap(
+      find.descendant(
+        of: find.byType(LearningPage),
+        matching: find.byIcon(FLucideIcons.ellipsis),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('跳过，24 小时后再出现'), findsNothing);
+    expect(find.text('移出本轮'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

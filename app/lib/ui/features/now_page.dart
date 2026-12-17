@@ -2,43 +2,40 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
-import '../../application/focus_timer.dart';
-import '../../application/context_service.dart';
 import '../../application/continue_service.dart';
+import '../../application/context_service.dart';
+import '../../application/focus_timer.dart';
 import '../../domain/models/persona.dart';
+import '../../domain/models/question.dart' show LearningRoundKind;
 import '../../domain/models/study.dart';
-import '../../domain/rules/time_format.dart';
+import '../design/haptics.dart';
+import '../design/theme.dart';
+import '../design/zhixin_ticks.dart';
+import '../design/zhixin_toast.dart';
+import '../shared/failure_feedback.dart';
+import '../shared/live_view.dart';
+import '../shared/tab_aware_state.dart';
+import '../shared/undo_feedback.dart';
+import '../shared/workspace_widgets.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
-import 'discussion_activity.dart';
-import '../design/dot_paper_background.dart';
-import '../shared/failure_feedback.dart';
-import '../shared/format.dart';
 import 'focus_timer_sheet.dart';
-import '../shared/live_view.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'persona_dialog.dart';
-import '../shared/tab_aware_state.dart';
-import '../design/theme.dart';
-import '../shared/workspace_widgets.dart';
-import '../design/zhixin_composer.dart';
-import '../design/zhixin_toast.dart';
 
-/// 首页“现在”：顶栏是当前人格，下面一句按时间和进度生成的问候，再下面一张或
-/// 几张气泡卡，输入条固定悬浮在底栏上方。
+/// 今天：顶栏是当前人格与查找，一句只写今天该做之事的问候，下面依次是温故区、
+/// 今日时间条、接着来与快到期的事项；输入条固定在底栏上方。
 ///
-/// “接下来”与“上次停在这几处”的数据不变，只是从分区标题加卡片改成写在气泡卡里
-/// 的建议行；没有待办时气泡卡 A 不出现，空库时起步建议紧跟问候。新问题与继续学习
-/// 各有入口，首页不再隐式续接上一条讨论。
+/// 温故区是首屏主体：到期题数决定大数字，十格与本轮已做数量只表示这一轮。
+/// 一轮开始之后题号留在页面状态里，返回时按当前到期列表算出已做题数；跨过归属
+/// 日自动作废。空库首屏换成三条起步动作，时间条、接着来与事项都不出现。
 class NowPage extends StatefulWidget {
   const NowPage({
     super.key,
@@ -50,6 +47,7 @@ class NowPage extends StatefulWidget {
     required this.onOpenPlan,
     required this.onOpenRecords,
     required this.onOpenMaterials,
+    required this.onOpenDiscussions,
     this.onFirstRead,
   });
 
@@ -59,11 +57,20 @@ class NowPage extends StatefulWidget {
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String questionId) onOpenLearningRedo;
   final Future<void> Function(String conversationId) onOpenDiscussion;
+
+  /// 打开全部事项页。
   final VoidCallback onOpenPlan;
+
+  /// 学习库的题目页签。
   final VoidCallback onOpenRecords;
+
+  /// 学习库的材料页签。
   final VoidCallback onOpenMaterials;
 
-  /// 首页首读完成之后调用一次；底栏用它尽早放行其余三栏的预读。
+  /// 学习库的讨论页签。
+  final VoidCallback onOpenDiscussions;
+
+  /// 首页首读完成之后调用一次；底栏用它尽早放行其余栏目的预读。
   final VoidCallback? onFirstRead;
 
   @override
@@ -74,13 +81,13 @@ class _NowPageState extends State<NowPage>
     with
         TabAwareState<NowPage>,
         FailureReporting<NowPage>,
-        WidgetsBindingObserver,
-        SingleTickerProviderStateMixin {
+        WidgetsBindingObserver {
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   bool _opening = false;
 
-  /// 首页顶部摘要的订阅：当前活动与继续入口一次读回（ADR-0014）。
+  /// 首页摘要的订阅：当前活动、继续入口与空库判断一次读回（ADR-0014）。
   ///
   /// 切到这一栏时才建立，之后常驻；跳去学习、讨论再回来不再手动重读。
   Stream<NowHome>? _stream;
@@ -88,21 +95,23 @@ class _NowPageState extends State<NowPage>
   /// 还没有读到内容时读取失败：内容区留下说明与重试，不留一个空白的骨架。
   String? _loadFailure;
 
-  /// 首读只通知一次；底栏据此放行其余三栏的预读。
+  /// 首读只通知一次；底栏据此放行其余栏目的预读。
   bool _firstReadReported = false;
-
-  /// 最近一次非空活动：活动清空时在收起动画期间保留旧内容，播完再移出树。
-  NowActivity? _lastActivity;
 
   /// 当前启用的人格；为空表示未启用人格或清单读不出来，顶栏写“知新”。
   Persona? _persona;
 
-  /// 首读完成时问候与各张卡依次淡入，只播一次。
-  late final AnimationController _reveal = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 300),
-  );
-  bool _revealPlayed = false;
+  /// 应用根上唯一的专注计时；页面监听它来更新问候与专注按钮读数。
+  FocusTimer? _focus;
+
+  /// 账号快照是否已登录；还没读到时为空，不显示未登录说明。
+  bool? _signedIn;
+
+  /// 这一轮已经开始的题号（最多 10 个）与它所属的归属日起点。
+  ///
+  /// 返回今天页之后不再单独记账：当前到期列表里已经没有的题号就是做过的题。
+  List<String> _roundIds = const [];
+  DateTime? _roundDayStart;
 
   /// 底部悬浮输入条的净高度，供滚动列表底边距同步让位。
   final _composerClearance = ClearanceNotifier(56.0);
@@ -122,10 +131,13 @@ class _NowPageState extends State<NowPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
-    DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
-    // 未显示的页面不提前订阅，也不在后台读；切到首页时再开始。
     final scope = AppScope.of(context);
+    final focus = scope.study.focus;
+    if (!identical(focus, _focus)) {
+      _focus?.removeListener(_onFocusTick);
+      _focus = focus..addListener(_onFocusTick);
+    }
+    // 未显示的页面不提前订阅，也不在后台读；切到今天时再开始。
     if (_stream == null && isTabActive) _stream = _createStream();
     _syncPersona(rebuild: false);
     if (_persona == null && scope.dataReady) {
@@ -136,14 +148,15 @@ class _NowPageState extends State<NowPage>
         ),
       );
     }
+    if (_signedIn == null && scope.dataReady) _loadAccountState();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
-    _reveal.dispose();
+    _focus?.removeListener(_onFocusTick);
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     _composerClearance.dispose();
     super.dispose();
@@ -166,17 +179,9 @@ class _NowPageState extends State<NowPage>
     });
   }
 
-  /// 新结果回来了：清掉上一次失败留下的说明，播一次首读的进入动画。
+  /// 新结果回来了：清掉上一次失败留下的说明，首读通知一次。
   void _onHome(NowHome _) {
     if (_loadFailure != null) setState(() => _loadFailure = null);
-    if (!_revealPlayed) {
-      _revealPlayed = true;
-      if (context.reduceMotion) {
-        _reveal.value = 1;
-      } else {
-        _reveal.forward(from: 0);
-      }
-    }
     if (_firstReadReported) return;
     _firstReadReported = true;
     widget.onFirstRead?.call();
@@ -186,13 +191,15 @@ class _NowPageState extends State<NowPage>
     final message = reportFailure(
       error,
       stack,
-      action: '读取首页的学习安排',
+      action: '读取今天页的学习安排',
       kind: 'now_read',
       kept: '屏幕上已经显示的内容保持不变',
       next: retryInline,
-      show: (message) => _loadFailure = message,
+      show: (message) {
+        if (mounted) setState(() => _loadFailure = message);
+      },
     );
-    if (message != null) showToast(context, message);
+    if (message != null && mounted) showToast(context, message);
   }
 
   /// 切到这一栏时接着订阅；已经有的订阅常驻，切回来不重新读。
@@ -204,7 +211,11 @@ class _NowPageState extends State<NowPage>
     });
   }
 
-  /// 当前启用的对话风格；未启用时为空，胶囊写“知新”。
+  void _onFocusTick() {
+    if (mounted) setState(() {});
+  }
+
+  /// 当前启用的对话风格；未启用时为空，顶栏写“知新”。
   Persona? get _activePersona => AppScope.of(context).settings.personas.active;
 
   /// 取一次当前风格；在设置或面板里修改后按最新状态重画顶栏。
@@ -217,6 +228,19 @@ class _NowPageState extends State<NowPage>
     } else {
       _persona = next;
     }
+  }
+
+  /// 只读本机账号快照：未登录时在输入条上方写一句说明，读不到按已登录处理。
+  void _loadAccountState() {
+    final account = AppScope.of(context).accountServices.account;
+    unawaited(
+      account.snapshot().then((snapshot) {
+        if (!mounted) return;
+        if (_signedIn != snapshot.signedIn) {
+          setState(() => _signedIn = snapshot.signedIn);
+        }
+      }, onError: (Object _) {}),
+    );
   }
 
   Future<void> _openPersonaPage() async {
@@ -232,10 +256,9 @@ class _NowPageState extends State<NowPage>
     onOpenDiscussion: widget.onOpenDiscussion,
   );
 
-  /// 首页添加内容：先选图片或文件，再带着首页输入框里的文字进入新讨论。
+  /// 输入条左边加号：先选图片或文件，再带着输入框里的文字进入新讨论。
   ///
-  /// 取消就留在首页，输入框里的文字原样保留。如果先进页面再取图，取消之后
-  /// 文字已经随着页面打开过，退回首页时原稿就没了。
+  /// 取消就留在首页，输入框里的文字原样保留。
   Future<void> _pickForDiscussion() async {
     if (_opening) return;
     final choice = await chooseAttachment(context);
@@ -248,10 +271,7 @@ class _NowPageState extends State<NowPage>
     }
   }
 
-  /// 首页添加文件：文件先存成材料并带入这次提问，再带着草稿进入新讨论。
-  ///
-  /// 文件没有存成材料时留在首页，草稿不清；存好之后讨论页顶部显示“已加入
-  /// 1 条来源”，发送这一条时回答按页读到，发送后自动清除。
+  /// 加号里选文件：文件先存成材料并带入这次提问，再带着草稿进入新讨论。
   Future<void> _newDiscussionWithDocument() async {
     if (_opening) return;
     setState(() => _opening = true);
@@ -311,44 +331,28 @@ class _NowPageState extends State<NowPage>
     if (mounted) setState(() => _opening = false);
   }
 
+  /// 输入条发送：有字时带着字开新讨论；空着时只把焦点放回输入框。
+  void _sendFromComposer() {
+    if (_opening) return;
+    if (_input.text.trim().isEmpty) {
+      _inputFocus.requestFocus();
+      return;
+    }
+    unawaited(_newDiscussion());
+  }
+
+  /// 空库首屏的“直接问一个问题”：焦点落到输入条。
+  void _focusComposer() {
+    _inputFocus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return TabScaffold(
-      primaryScrollController: _scroll,
-      header: NowHeader(
-        onNew: _opening ? null : () => _newDiscussion(autoSend: false),
-        onSearch: _openSearch,
-      ),
-      child: PageWidth(
-        child: Stack(
-          children: [
-            // 点阵纸只在内容区最底下铺一层，滚动时内容像在纸上滑过。
-            const Positioned.fill(child: DotPaperBackground()),
-            Positioned.fill(
-              child: LiveView<NowHome>(
-                stream: _stream,
-                onData: _onHome,
-                onError: _onHomeError,
-                builder: (context, home, loading) =>
-                    _homeBody(context, theme, home, loading: loading),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: _floatingComposer(context, theme),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 顶栏下方的人格介绍：头像与名字。首页不再把人格收进顶栏胶囊，头像给这一页
-  /// 一个“谁在说话”的开头，名字仍点开人格页。
-  Widget _personaIntro() {
+    final focus = _focus;
+    final focusing = focus?.isActive ?? false;
+    final focusPending = focus?.needsConfirmation ?? false;
+    final focusElapsed = focus?.elapsed ?? Duration.zero;
     final persona = _persona;
     final name = persona?.name.trim() ?? '';
     final label = name.isEmpty
@@ -356,15 +360,50 @@ class _NowPageState extends State<NowPage>
         : name.length <= 8
         ? name
         : '${name.substring(0, 8)}…';
-    return NowPersonaIntro(
-      label: label,
-      icon: persona == null ? null : _builtinPersonaIcon(persona.id),
-      sprout: persona == null,
-      onPressed: _openPersonaPage,
+    return ColoredBox(
+      color: theme.colors.surface,
+      child: TabScaffold(
+        primaryScrollController: _scroll,
+        header: NowHeader(
+          personaLabel: label,
+          personaIcon: persona == null ? null : _builtinPersonaIcon(persona.id),
+          sprout: persona == null,
+          onPersona: _openPersonaPage,
+          onSearch: _openSearch,
+        ),
+        child: PageWidth(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: LiveView<NowHome>(
+                  stream: _stream,
+                  onData: _onHome,
+                  onError: _onHomeError,
+                  builder: (context, home, loading) => _homeBody(
+                    context,
+                    theme,
+                    home,
+                    loading: loading,
+                    focusing: focusing,
+                    focusPending: focusPending,
+                    focusElapsed: focusElapsed,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _floatingComposer(context, theme),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  /// 四个内置人格各一枚图标；自定义人格返回空，胶囊改用名字第一个字。
+  /// 四个内置人格各一枚图标；自定义人格返回空，头像改用名字第一个字。
   static IconData? _builtinPersonaIcon(String id) => switch (id) {
     'calm-teacher' => FLucideIcons.heartHandshake,
     'brief-coach' => FLucideIcons.zap,
@@ -373,117 +412,54 @@ class _NowPageState extends State<NowPage>
     _ => null,
   };
 
-  /// 一屏内容：日期戳、问候、待办、继续入口与起步建议，输入条固定悬浮在底栏上方。
-  ///
-  /// 首读时问候照常显示，下面一张与真卡同外框的骨架；读取失败时说明占住继续
-  /// 入口的位置，起步建议与输入条照常可用（ADR-0014）。
+  /// 一屏内容：问候、温故区、今日时间条、接着来与快到期的事项。
   Widget _homeBody(
     BuildContext context,
     ZhixinTheme theme,
     NowHome? home, {
     required bool loading,
+    required bool focusing,
+    required bool focusPending,
+    required Duration focusElapsed,
   }) {
     final failed = _loadFailure != null && loading;
     final now = AppScope.of(context).clock();
-    final entries = home?.continueEntries ?? const <ContinueEntry>[];
-    final pending = home?.activity.pending;
-    if (pending != null) _lastActivity = home!.activity;
-    final displayed = pending != null
-        ? home!.activity
-        : (_lastActivity ?? home?.activity);
-    final greeting = nowGreeting(home, now, failed: failed);
-    final greetingText = Text(
-      greeting,
-      key: ValueKey(greeting),
-      textAlign: TextAlign.center,
-      style: theme.text.bodyLarge.copyWith(
-        fontWeight: FontWeight.w500,
-        height: 1.55,
-      ),
+    final activity = home?.activity;
+    final roundIds = _activeRoundIds(activity);
+    final greeting = nowGreeting(
+      home,
+      now,
+      failed: failed,
+      focusing: focusing,
+      focusPending: focusPending,
+      focusElapsed: focusElapsed,
+      roundQuestionIds: roundIds,
     );
-
-    final children = <Widget>[
-      // 头像与名字先于问候出现，首页读起来是搭子先开口；名字点开人格页。
-      // 头像与两枚玻璃入口落在同一带：内容从状态栏下方就开始排，头像比 44 的
-      // 按钮高出一截，顶缘高过左右两枚图标。
-      Padding(
-        padding: EdgeInsets.only(bottom: theme.space.sm),
-        child: Center(child: _personaIntro()),
-      ),
-      // 日期戳给下面那句问候一个时间锚点，读的人知道“今天”是哪天。
-      Padding(
-        padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-        child: Text(
-          nowDateStamp(now),
-          textAlign: TextAlign.center,
-          style: theme.text.labelMedium.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ),
-      ),
-      NowBubble(
+    final body = <Widget>[
+      Text(
+        greeting,
         key: const ValueKey('now-greeting'),
-        highlight: true,
-        padding: EdgeInsets.symmetric(
-          horizontal: theme.space.xl,
-          vertical: theme.space.md + 2,
+        style: theme.text.bodyLarge.copyWith(
+          fontSize: 16,
+          height: 1.5,
+          color: theme.colors.onSurfaceVariant,
         ),
-        child: context.reduceMotion
-            ? greetingText
-            : AnimatedSize(
-                alignment: Alignment.topCenter,
-                duration: theme.motion.standard,
-                curve: theme.motion.move,
-                child: AnimatedSwitcher(
-                  // 首读回来时第二句才拼得出来：整句淡入，不逐字打出来。
-                  duration: theme.motion.standard,
-                  switchInCurve: theme.motion.enter,
-                  switchOutCurve: theme.motion.exit,
-                  child: greetingText,
-                ),
-              ),
       ),
+      const SizedBox(height: 26),
+      if (home == null && !failed)
+        const NowSkeleton()
+      else if (failed)
+        InlineNotice(
+          key: const ValueKey('now-load-failure'),
+          message: _loadFailure!,
+          onRetry: _retry,
+          margin: EdgeInsets.zero,
+        )
+      else if (home!.libraryEmpty)
+        _starterSection(theme)
+      else
+        _todayContent(theme, home, now, roundIds),
     ];
-
-    var index = 0;
-    void addCard(Widget card) {
-      children.add(
-        Padding(
-          padding: EdgeInsets.only(top: theme.space.md),
-          child: _revealChild(index++, card),
-        ),
-      );
-    }
-
-    if (loading && !failed) {
-      addCard(_skeletonBubble(theme));
-    } else {
-      if (displayed != null) {
-        addCard(_studyBubble(theme, displayed));
-      }
-      if (displayed?.pending != null) {
-        addCard(
-          ExpandReveal(
-            visible: pending != null,
-            animateOnInit: _revealPlayed && _reveal.value >= 1,
-            child: _activityBubble(theme, displayed!.pending!),
-          ),
-        );
-      }
-      if (failed) {
-        addCard(
-          InlineNotice(
-            message: _loadFailure!,
-            onRetry: _retry,
-            margin: EdgeInsets.zero,
-          ),
-        );
-      } else if (entries.isNotEmpty) {
-        addCard(_continueBubble(theme, entries));
-      }
-      addCard(_startBubble(theme));
-    }
-
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
       controller: _scroll,
@@ -492,22 +468,18 @@ class _NowPageState extends State<NowPage>
         ValueListenableBuilder<double>(
           valueListenable: _composerClearance,
           builder: (context, composerHeight, child) => SliverPadding(
-            // 底部让出底栏与悬浮输入条的高度；左右留白统一取版心，气泡卡与
-            // 顶栏、输入条的边界对齐。顶部不从顶栏下方起算：头像要压进顶栏
-            // 这一带，中心与两侧按钮对齐。
-            padding: theme.space.scrollInsets(
-              context,
-              top: MediaQuery.viewPaddingOf(context).top + NowHeader.avatarTop,
-              bottom: theme.space.page + composerHeight,
-              includeTop: false,
-              includeBottom: true,
+            padding: EdgeInsets.fromLTRB(
+              nowPageInset,
+              MediaQuery.paddingOf(context).top + 4,
+              nowPageInset,
+              MediaQuery.paddingOf(context).bottom + composerHeight + 24,
             ),
             sliver: child,
           ),
           child: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
+              children: body,
             ),
           ),
         ),
@@ -515,251 +487,546 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 气泡卡：学习计时与统计。今日到期数与今日、本周累计时长写在卡里，专注
-  /// 与到期复习各给一个入口（02 第 2.1 节）。
-  /// 到期数为零时的主动复习：按目标与标签交集筛选，包含已掌握题。
-  Future<void> _startActiveReview() async {
-    final ids = await AppScope.of(context).chat.learning.activeReviewIds();
-    if (!mounted) return;
-    if (ids.isEmpty) {
-      showToast(context, '还没有可复习的题目，先去题库加几道题。');
-      return;
+  /// 当前有效的本轮题号：跨过归属日之后上一轮的题号不再算数。
+  List<String> _activeRoundIds(NowActivity? activity) {
+    if (_roundIds.isEmpty) return const [];
+    final current = activity?.dayStart;
+    final started = _roundDayStart;
+    if (current == null || started == null) return _roundIds;
+    if (current.microsecondsSinceEpoch != started.microsecondsSinceEpoch) {
+      return const [];
     }
-    await openReviewRound(context, ids);
+    return _roundIds;
   }
 
-  Widget _studyBubble(ZhixinTheme theme, NowActivity activity) {
-    final due = activity.dueQuestionCount;
-    return NowBubble(
-      key: const ValueKey('now-study'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const NowBubbleHeading(text: '学习计时与统计'),
-          SizedBox(height: theme.space.sm),
-          Row(
+  /// 今日内容按宽度分栏：宽屏左温故与时间条、右接着来与事项，窄屏按同一顺序单栏。
+  Widget _todayContent(
+    ZhixinTheme theme,
+    NowHome home,
+    DateTime now,
+    List<String> roundIds,
+  ) {
+    final activity = home.activity;
+    final entries = home.continueEntries.take(3).toList(growable: false);
+    final upcoming = activity.upcomingItems.take(3).toList(growable: false);
+    final left = Column(
+      key: const ValueKey('now-column-left'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _reviewSection(theme, home, roundIds),
+        const SizedBox(height: 26),
+        _timeSection(theme, activity, now),
+      ],
+    );
+    final right = <Widget>[
+      if (entries.isNotEmpty) _continueSection(theme, entries, roundIds, now),
+      if (entries.isNotEmpty && upcoming.isNotEmpty) const _BlockRule(),
+      if (upcoming.isNotEmpty) _upcomingSection(theme, upcoming, activity, now),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= nowWideBreakpoint - 2 * nowPageInset) {
+          return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Expanded(child: left),
+              const SizedBox(width: 36),
               Expanded(
-                child: _studyStat(
-                  theme,
-                  '今日累计',
-                  _studyDuration(activity.todayStudySeconds),
-                ),
-              ),
-              SizedBox(width: theme.space.md),
-              Expanded(
-                child: _studyStat(
-                  theme,
-                  '本周累计',
-                  _studyDuration(activity.weekStudySeconds),
+                child: Column(
+                  key: const ValueKey('now-column-right'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: right,
                 ),
               ),
             ],
-          ),
-          SizedBox(height: theme.space.sm),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  due > 0 ? '今日到期 $due 道题' : '今天没有到期题目',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.text.labelLarge,
-                ),
-              ),
-              if (due > 0)
-                forui.FButton(
-                  key: const ValueKey('now-review-entry'),
-                  variant: forui.FButtonVariant.secondary,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => openLearning(
-                    context,
-                    activity.dueQuestions.first.id,
-                    reviewMode: true,
-                  ),
-                  child: const Text('开始复习'),
-                )
-              else
-                NowBubbleLink(label: '开始主动复习', onPressed: _startActiveReview),
-            ],
-          ),
-          SizedBox(height: theme.space.xs),
-          const _FocusEntry(),
-        ],
-      ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            left,
+            if (entries.isNotEmpty) const _BlockRule(),
+            if (entries.isNotEmpty)
+              _continueSection(theme, entries, roundIds, now),
+            if (upcoming.isNotEmpty) const _BlockRule(),
+            if (upcoming.isNotEmpty)
+              _upcomingSection(theme, upcoming, activity, now),
+          ],
+        );
+      },
     );
   }
 
-  Widget _studyStat(ZhixinTheme theme, String label, String value) {
+  /// 温故区：大数字是此刻到期题数，右侧十格只表示这一轮。
+  Widget _reviewSection(
+    ZhixinTheme theme,
+    NowHome home,
+    List<String> roundIds,
+  ) {
+    final due = home.activity.dueQuestions;
+    final dueCount = due.length;
+    final dueIds = {for (final question in due) question.id};
+    final remaining = [
+      for (final id in roundIds)
+        if (dueIds.contains(id)) id,
+    ];
+    final hasRound = roundIds.isNotEmpty;
+    final done = hasRound ? roundIds.length - remaining.length : 0;
+    final String actionLabel;
+    final VoidCallback action;
+    if (dueCount == 0) {
+      actionLabel = '主动抽查';
+      action = () => unawaited(_startActiveReview());
+    } else if (!hasRound) {
+      actionLabel = '开始这一轮';
+      action = () => unawaited(_openDailyRound(home, roundIds));
+    } else if (remaining.isNotEmpty) {
+      actionLabel = '继续这一轮';
+      action = () => unawaited(_openDailyRound(home, roundIds));
+    } else {
+      actionLabel = '再来一轮';
+      action = () => unawaited(_openDailyRound(home, roundIds));
+    }
+    final colors = theme.colors;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          label,
-          style: theme.text.labelMedium.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
+        const NowSectionHeader(title: '温故', meta: '每轮 10 题'),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // 窄屏上十格收窄到 14 宽：大数字与“今天的复习做完了”都放得下。
+            final tickWidth = constraints.maxWidth < 380 ? 14.0 : 20.0;
+            final hero = dueCount > 0
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        '$dueCount',
+                        key: const ValueKey('now-review-count'),
+                        style: theme.text.figures.copyWith(
+                          fontSize: 72,
+                          fontWeight: FontWeight.w300,
+                          height: 1,
+                          letterSpacing: -2,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          '道待复习',
+                          style: theme.text.bodyMedium.copyWith(
+                            fontSize: 15,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    '今天的复习做完了',
+                    key: const ValueKey('now-review-count'),
+                    style: theme.text.titleLarge.copyWith(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w500,
+                      height: 1.25,
+                      color: colors.onSurface,
+                    ),
+                  );
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.bottomStart,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: hero,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    ZhixinReviewTicks(
+                      done: done.clamp(0, 10),
+                      total: 10,
+                      width: tickWidth,
+                      height: 8,
+                      gap: 3,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '本轮 $done / 10',
+                      key: const ValueKey('now-review-progress'),
+                      style: theme.text.bodySmall.copyWith(
+                        fontSize: 13,
+                        color: colors.onSurfaceVariant,
+                        fontFeatures: theme.text.figures.fontFeatures,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
         ),
-        Padding(
-          padding: EdgeInsets.only(top: theme.space.xs / 2),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.text.titleMedium.copyWith(
-              fontWeight: FontWeight.w600,
-              fontFeatures: theme.text.figures.fontFeatures,
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(
+              child: NowPrimaryButton(
+                key: const ValueKey('now-review-primary'),
+                label: actionLabel,
+                onPressed: action,
+              ),
             ),
-          ),
+            const SizedBox(width: 10),
+            NowFocusButton(
+              key: const ValueKey('now-focus-entry'),
+              active: _focus?.isActive ?? false,
+              pending: _focus?.needsConfirmation ?? false,
+              elapsed: _focus?.elapsed ?? Duration.zero,
+              onPressed: () => showFocusTimerSheet(context),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  /// 投入时长的口语读法：不满一小时写分钟，超过写小时与剩余分钟。
-  static String _studyDuration(int seconds) {
-    if (seconds <= 0) return '还没有记录';
-    final minutes = (seconds / 60).ceil();
-    if (minutes < 60) return '$minutes 分钟';
-    final hours = minutes ~/ 60;
-    final rest = minutes % 60;
-    return rest == 0 ? '$hours 小时' : '$hours 小时 $rest 分钟';
-  }
-
-  /// 首读骨架：与真卡同一种外框，引导语一根短灰条下面两行同高灰条。
-  Widget _skeletonBubble(ZhixinTheme theme) {
-    Widget bar({
-      required double width,
-      required double height,
-      ShapeBorder? shape,
-    }) => Container(
-      width: width,
-      height: height,
-      decoration: ShapeDecoration(
-        color: theme.colors.skeleton,
-        shape:
-            shape ??
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-      ),
-    );
-    final rowShape = RoundedSuperellipseBorder(borderRadius: theme.radius.card);
-    return NowBubble(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: bar(width: 72, height: 10),
-          ),
-          SizedBox(height: theme.space.md),
-          bar(width: double.infinity, height: 44, shape: rowShape),
-          SizedBox(height: theme.space.sm),
-          bar(width: double.infinity, height: 44, shape: rowShape),
-        ],
-      ),
+  /// 每日一轮：首次从当前到期列表取前 10 个；中途保留整轮题号并从第一道
+  /// 未做题开始；再来一轮重取。
+  Future<void> _openDailyRound(NowHome home, List<String> roundIds) async {
+    final due = home.activity.dueQuestions;
+    if (due.isEmpty) return;
+    final dueIds = {for (final question in due) question.id};
+    final remaining = [
+      for (final id in roundIds)
+        if (dueIds.contains(id)) id,
+    ];
+    final bool continuing = roundIds.isNotEmpty && remaining.isNotEmpty;
+    final queue = continuing
+        ? roundIds
+        : [for (final question in due.take(10)) question.id];
+    if (queue.isEmpty || !mounted) return;
+    final startIndex = continuing ? queue.indexOf(remaining.first) : 0;
+    setState(() {
+      _roundIds = queue;
+      _roundDayStart = home.activity.dayStart;
+    });
+    await openReviewRound(
+      context,
+      queue,
+      kind: LearningRoundKind.daily,
+      startIndex: startIndex,
     );
   }
 
-  /// 首读完成时各张卡依次淡入并上移 8 像素，相邻两张错开 40 毫秒。
-  Widget _revealChild(int index, Widget child) {
-    if (!_revealPlayed || _reveal.value >= 1 || context.reduceMotion) {
-      return child;
+  /// 主动抽查：先选目标与知识点，再按现有查询取题；空结果给一句提示。
+  Future<void> _startActiveReview() async {
+    final selection = await showNowActiveReviewSheet(context);
+    if (selection == null || !mounted) return;
+    final learning = AppScope.of(context).chat.learning;
+    final List<String> ids;
+    try {
+      ids = await learning.activeReviewIds(
+        goalId: selection.goalId,
+        tagIds: selection.tagIds,
+      );
+    } catch (error, stack) {
+      if (mounted) {
+        showFailureToast(
+          context,
+          error,
+          stack,
+          action: '准备主动抽查',
+          kind: 'active_review_read',
+          kept: '题目没有变化',
+          next: retryAgain,
+        );
+      }
+      return;
     }
-    return _NowRevealItem(animation: _reveal, index: index, child: child);
+    if (!mounted) return;
+    if (ids.isEmpty) {
+      showToast(context, '没有符合条件的题目，换个目标或标签再试。');
+      return;
+    }
+    await openReviewRound(context, ids, kind: LearningRoundKind.active);
   }
 
-  Widget _activityBubble(ZhixinTheme theme, PlanItem item) {
-    final canOpen =
-        item.questionId != null ||
-        item.conversationId != null ||
-        item.materialId != null;
-    final label = [
-      '待开始',
-      if (item.dueAt != null) '截止 ${dateText(item.dueAt)}',
-      if (item.estimatedMinutes != null) '约 ${item.estimatedMinutes} 分钟',
-    ].join(' · ');
-    return NowBubble(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          NowBubbleHeading(
-            text: '接下来',
-            action: NowBubbleLink(label: '查看安排', onPressed: widget.onOpenPlan),
-          ),
-          SizedBox(height: theme.space.sm),
-          NowPendingTile(
-            key: const ValueKey('now-activity-island'),
-            label: label,
-            title: item.title,
-            note: item.note.trim().isEmpty ? null : item.note,
-            canOpen: canOpen,
-            onPrimary: () => _openActivity(item),
-            onDetail: () => _openPlanItem(item),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 气泡卡 B：上次停在这几处。最多四条的由 continue_service 管，界面不另截。
-  Widget _continueBubble(ZhixinTheme theme, List<ContinueEntry> entries) {
-    return NowBubble(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          NowBubbleHeading(
-            text: '上次停在这几处',
-            action: NowBubbleLink(
-              label: '查看记录',
-              onPressed: widget.onOpenRecords,
+  /// 今日时间条：标题、右侧总分钟，下面按真实时段画出三种学习记录。
+  Widget _timeSection(ZhixinTheme theme, NowActivity activity, DateTime now) {
+    final minutes = (activity.todayStudySeconds / 60).ceil();
+    final dayStart =
+        activity.dayStart ?? DateTime(now.year, now.month, now.day);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '今日投入',
+                style: theme.text.bodySmall.copyWith(
+                  fontSize: 13,
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
             ),
-          ),
-          SizedBox(height: theme.space.sm),
-          NowSuggestionGroup(
-            children: [
-              for (final entry in entries) _conversationTile(theme, entry),
-            ],
-          ),
-        ],
-      ),
+            Text(
+              '$minutes 分钟',
+              key: const ValueKey('now-study-time'),
+              style: theme.text.figures.copyWith(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: theme.colors.onSurface,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ZhixinStudyTimeBar(
+          logs: activity.todayLogs,
+          dayStart: dayStart,
+          now: now,
+        ),
+      ],
     );
   }
 
-  /// 气泡卡 C：起步建议。始终出现；空库时它紧跟问候，是首屏的主体。
-  Widget _startBubble(ZhixinTheme theme) {
-    return NowBubble(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const NowBubbleHeading(text: '也可以从一件小事开始'),
-          SizedBox(height: theme.space.sm),
-          NowSuggestionGroup(
-            children: [
-              NowSuggestionTile(
-                icon: FLucideIcons.camera,
-                title: '拍一道题问我',
-                description: '框出题目，带着它开一条讨论',
-                onPressed: () =>
-                    _newDiscussion(imageSource: ImageSource.camera),
-              ),
-              NowSuggestionTile(
-                icon: FLucideIcons.bookOpen,
-                title: '从材料开始学习',
-                description: '讲义、课件，按页读给你听',
-                onPressed: widget.onOpenMaterials,
-              ),
-              NowSuggestionTile(
-                icon: FLucideIcons.calendarClock,
-                title: '查看学习安排',
-                description: '待办事项、学习目标与截止时间一目了然',
-                onPressed: widget.onOpenPlan,
-              ),
-            ],
-          ),
+  /// 接着来：最多三行按最近时间混排，无条目时整节不出现。
+  Widget _continueSection(
+    ZhixinTheme theme,
+    List<ContinueEntry> entries,
+    List<String> roundIds,
+    DateTime now,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const NowSectionHeader(title: '接着来'),
+        const SizedBox(height: 2),
+        for (var index = 0; index < entries.length; index++) ...[
+          if (index > 0) _rowDivider(theme),
+          _continueRow(theme, entries[index], roundIds, now),
         ],
-      ),
+      ],
+    );
+  }
+
+  Widget _continueRow(
+    ZhixinTheme theme,
+    ContinueEntry entry,
+    List<String> roundIds,
+    DateTime now,
+  ) {
+    switch (entry) {
+      case DraftContinueEntry():
+        final index = roundIds.indexOf(entry.questionId);
+        return NowContinueRow(
+          key: ValueKey('now-continue-draft-${entry.questionId}'),
+          barColor: theme.colors.attention,
+          title: entry.title,
+          meta: [
+            if (index >= 0) '本轮第 ${index + 1} 题',
+            nowRelativeTime(entry.updatedAt, now),
+          ],
+          trailing: '草稿未提交',
+          trailingColor: theme.colors.attention,
+          onPressed: () => unawaited(_openDraft(entry, roundIds)),
+        );
+      case MaterialContinueEntry():
+        final total = entry.totalPages;
+        return NowContinueRow(
+          key: ValueKey('now-continue-material-${entry.materialId}'),
+          barColor: theme.colors.primary,
+          title: entry.title,
+          meta: [_readMeta(entry.lastReadAt, now)],
+          trailing: total > 0
+              ? '第 ${entry.pageNo} / $total 页'
+              : '第 ${entry.pageNo} 页',
+          onPressed: () => unawaited(
+            openMaterial(context, entry.materialId, pageNo: entry.pageNo),
+          ),
+        );
+      case ConversationContinueEntry(:final record):
+        final time = record.lastMessageAt ?? record.updatedAt;
+        return NowContinueRow(
+          key: ValueKey('now-continue-discussion-${record.id}'),
+          barColor: theme.colors.primarySoft,
+          title: nowEntryTitle(entry),
+          meta: [
+            '${record.questionCount} 道题',
+            if (time != null) nowRelativeTime(time, now),
+          ],
+          trailing: '讨论',
+          onPressed: () => unawaited(openDiscussion(context, record.id)),
+        );
+    }
+  }
+
+  /// 材料续读的次行：“昨天读到”“2 小时前读过”“12月15日读到”。
+  static String _readMeta(DateTime at, DateTime now) {
+    final relative = nowRelativeTime(at, now);
+    if (relative == '昨天') return '昨天读到';
+    if (relative == '刚刚') return '刚刚读过';
+    if (relative.endsWith('前')) return '$relative读过';
+    return '$relative读到';
+  }
+
+  /// 草稿点按进入题目页；在本轮队列里按每日复习，其它按普通复习。
+  Future<void> _openDraft(
+    DraftContinueEntry entry,
+    List<String> roundIds,
+  ) async {
+    final index = roundIds.indexOf(entry.questionId);
+    final inDailyRound = index >= 0;
+    await openLearning(
+      context,
+      entry.questionId,
+      reviewMode: true,
+      reviewKind: inDailyRound ? LearningRoundKind.daily : null,
+      reviewQueue: inDailyRound ? roundIds : null,
+      reviewIndex: inDailyRound ? index : 0,
+    );
+  }
+
+  /// 快到期的事项：最多三条，圆圈完成并出撤销提示，右侧入口进全部事项。
+  Widget _upcomingSection(
+    ZhixinTheme theme,
+    List<PlanItem> items,
+    NowActivity activity,
+    DateTime now,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NowSectionHeader(
+          title: '快到期的事项',
+          action: NowTextLink(
+            key: const ValueKey('now-all-items'),
+            label: '全部事项',
+            onPressed: widget.onOpenPlan,
+          ),
+        ),
+        const SizedBox(height: 2),
+        for (var index = 0; index < items.length; index++) ...[
+          if (index > 0) _rowDivider(theme),
+          _planRow(theme, items[index], activity, now),
+        ],
+      ],
+    );
+  }
+
+  Widget _planRow(
+    ZhixinTheme theme,
+    PlanItem item,
+    NowActivity activity,
+    DateTime now,
+  ) {
+    final due = item.dueAt!;
+    final overdue = nowDueOverdue(due, now);
+    final goalName = item.goalId == null
+        ? null
+        : activity.goalNames[item.goalId];
+    final meta = <String>[
+      if (goalName != null && goalName.trim().isNotEmpty) goalName.trim(),
+      if ((item.estimatedMinutes ?? 0) > 0) '预计 ${item.estimatedMinutes} 分钟',
+    ];
+    return NowPlanRow(
+      key: ValueKey('now-plan-item-${item.id}'),
+      completeKey: ValueKey('now-plan-complete-${item.id}'),
+      title: item.title,
+      meta: meta,
+      dueLabel: nowDueLabel(due, now),
+      overdue: overdue,
+      onComplete: () => unawaited(_completeItem(item)),
+      onPressed: () => unawaited(openPlanDetail(context, item.id)),
+    );
+  }
+
+  Future<void> _completeItem(PlanItem item) async {
+    try {
+      final result = await AppScope.of(context).study.plan
+          .setStatus(item.id, PlanItemStatus.done);
+      if (!mounted) return;
+      if (!result.changed) {
+        final reason = result.skippedReason;
+        if (reason != null && reason.isNotEmpty) showToast(context, reason);
+        return;
+      }
+      ZhixinHaptics.medium();
+      final receiptId = result.receiptId;
+      if (receiptId == null) {
+        showToast(context, '已完成「${item.title}」');
+        return;
+      }
+      showActionToast(
+        context,
+        '已完成「${item.title}」',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
+    } catch (error, stack) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '完成学习事项',
+        kind: 'plan_item_status',
+        kept: '事项还在今天页里',
+        next: retryAgain,
+      );
+    }
+  }
+
+  Widget _rowDivider(ZhixinTheme theme) =>
+      Divider(height: 1, thickness: 1, color: theme.colors.outlineVariant);
+
+  /// 空库首屏：三行起步动作，时间条、接着来与事项都不出现。
+  Widget _starterSection(ZhixinTheme theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const NowSectionHeader(title: '先做一件事'),
+        const SizedBox(height: 8),
+        NowStarterTile(
+          key: const ValueKey('now-start-photo'),
+          icon: FLucideIcons.camera,
+          title: '拍一道题',
+          subtitle: '框出题目，收进题库后就能复习',
+          onPressed: _opening
+              ? null
+              : () =>
+                    unawaited(_newDiscussion(imageSource: ImageSource.camera)),
+        ),
+        const SizedBox(height: 10),
+        NowStarterTile(
+          key: const ValueKey('now-start-import'),
+          icon: FLucideIcons.fileText,
+          title: '导入一份讲义',
+          subtitle: 'PDF、Word、Markdown 或纯文本',
+          onPressed: widget.onOpenMaterials,
+        ),
+        const SizedBox(height: 10),
+        NowStarterTile(
+          key: const ValueKey('now-start-ask'),
+          icon: FLucideIcons.messageCircle,
+          title: '直接问一个问题',
+          subtitle: '在下面的输入框里打字就行',
+          onPressed: _focusComposer,
+        ),
+      ],
     );
   }
 
@@ -778,12 +1045,7 @@ class _NowPageState extends State<NowPage>
           math.max(safeBottom, media.viewInsets.bottom),
     );
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        0,
-        theme.space.page,
-        bottomInset,
-      ),
+      padding: EdgeInsets.fromLTRB(nowPageInset, 0, nowPageInset, bottomInset),
       child: ValueListenableBuilder<int>(
         valueListenable: widget.activeTab,
         builder: (context, activeTab, child) => ZhixinToastClearance(
@@ -794,230 +1056,51 @@ class _NowPageState extends State<NowPage>
           onHeightChanged: _composerClearance.report,
           child: child!,
         ),
-        child: _composer(),
-      ),
-    );
-  }
-
-  /// 首页输入条用实色白胶囊：底色已经足够干净，不必再叠一层毛玻璃。
-  Widget _composer() => ComposerFrame(
-    child: ComposerBar(
-      controller: _input,
-      hint: '输入问题…',
-      onSend: _opening ? null : _newDiscussion,
-      onPickImage: _opening ? null : _pickForDiscussion,
-      pickingImage: _opening,
-    ),
-  );
-
-  Widget _conversationTile(ZhixinTheme theme, ContinueEntry entry) {
-    final record = entry.record;
-    final time = record.lastMessageAt ?? record.updatedAt;
-    final timeLabel = time == null
-        ? null
-        : record.messageCount == 0
-        ? '创建于 ${shortTime(time)}'
-        : '最后一条 ${shortTime(time)}';
-    final question = _firstLine(record.lastUserMessage);
-    final clue = question == null ? '还没有提问' : '上次问：$question';
-    final active = record.open;
-    return NowContinueTile(
-      heroTag: ZhixinHeroTags.continueEntry(record.id),
-      icon: record.questionCount > 0
-          ? FLucideIcons.notebookPen
-          : FLucideIcons.messageCircle,
-      tone: active ? TagTone.accent : TagTone.muted,
-      title: nowEntryTitle(entry),
-      tags: [
-        StatusTag(
-          record.open ? '讨论' : '已结束的讨论',
-          tone: record.open ? TagTone.neutral : TagTone.muted,
-        ),
-        if (record.questionCount > 0) StatusTag('${record.questionCount} 道题'),
-        if (DiscussionActivity.isGenerating(record.id))
-          const StatusTag('正在生成回答', tone: TagTone.accent),
-        if (record.hasMaterial)
-          StatusTag(record.materialLabel, icon: FLucideIcons.bookOpen),
-      ],
-      time: timeLabel,
-      clue: clue,
-      onPressed: () => openDiscussion(context, record.id),
-    );
-  }
-
-  /// 卡片上只放第一行，避免把整段消息塞进线索。
-  static String? _firstLine(String? text) {
-    final line = text?.split('\n').first.trim();
-    return line == null || line.isEmpty ? null : line;
-  }
-
-  Future<void> _openActivity(PlanItem item) async {
-    await openPlanItem(context, item);
-  }
-
-  Future<void> _openPlanItem(PlanItem item) async {
-    await openPlanDetail(context, item.id);
-  }
-}
-
-/// 首页首读后的单张卡片入场：用重绘边界与合成透明度逐张错开淡入并上移 8 像素。
-class _NowRevealItem extends StatefulWidget {
-  const _NowRevealItem({
-    required this.animation,
-    required this.index,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final int index;
-  final Widget child;
-
-  @override
-  State<_NowRevealItem> createState() => _NowRevealItemState();
-}
-
-class _NowRevealItemState extends State<_NowRevealItem> {
-  CurvedAnimation? _fade;
-  CurvedAnimation? _move;
-
-  @override
-  void initState() {
-    super.initState();
-    _bind();
-  }
-
-  @override
-  void didUpdateWidget(covariant _NowRevealItem oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation ||
-        oldWidget.index != widget.index) {
-      _disposeCurves();
-      _bind();
-    }
-  }
-
-  void _bind() {
-    const motion = ZhixinMotion();
-    final start = (widget.index * 40 / 300).clamp(0.0, 0.7);
-    final end = ((widget.index * 40 + 220) / 300).clamp(start + 0.1, 1.0);
-    _fade = CurvedAnimation(
-      parent: widget.animation,
-      curve: Interval(start, end, curve: motion.enter),
-    );
-    _move = CurvedAnimation(
-      parent: widget.animation,
-      curve: Interval(start, end, curve: motion.move),
-    );
-  }
-
-  void _disposeCurves() {
-    _fade?.dispose();
-    _move?.dispose();
-    _fade = null;
-    _move = null;
-  }
-
-  @override
-  void dispose() {
-    _disposeCurves();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _move!,
-      child: FadeTransition(
-        opacity: _fade!,
-        child: RepaintBoundary(child: widget.child),
-      ),
-      builder: (context, child) => Transform.translate(
-        offset: Offset(0, 8 * (1 - _move!.value)),
-        child: child,
-      ),
-    );
-  }
-}
-
-/// 首页的专注入口：没在计时时一键打开面板，计时中显示读数与“查看”。
-class _FocusEntry extends StatefulWidget {
-  const _FocusEntry();
-
-  @override
-  State<_FocusEntry> createState() => _FocusEntryState();
-}
-
-class _FocusEntryState extends State<_FocusEntry> {
-  FocusTimer? _timer;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final next = AppScope.of(context).study.focus;
-    if (identical(next, _timer)) return;
-    _timer?.removeListener(_onTick);
-    _timer = next..addListener(_onTick);
-  }
-
-  void _onTick() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _timer?.removeListener(_onTick);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final timer = _timer!;
-    final active = timer.isActive;
-    final pending = timer.needsConfirmation;
-    final label = pending
-        ? '专注待确认'
-        : active
-        ? '专注中 ${clockDuration(timer.elapsed)}'
-        : '专注计时';
-    return Row(
-      children: [
-        Icon(
-          pending
-              ? FLucideIcons.triangleAlert
-              : active
-              ? FLucideIcons.timer
-              : FLucideIcons.timer,
-          size: 16,
-          color: active ? theme.colors.primary : theme.colors.onSurfaceVariant,
-        ),
-        SizedBox(width: theme.space.xs),
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.text.labelLarge.copyWith(
-              color: active
-                  ? theme.colors.primary
-                  : theme.colors.onSurfaceVariant,
-              fontFeatures: theme.text.figures.fontFeatures,
-            ),
-          ),
-        ),
-        forui.FButton(
-          key: const ValueKey('now-focus-entry'),
-          variant: forui.FButtonVariant.ghost,
-          size: forui.FButtonSizeVariant.sm,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          onPress: () => showFocusTimerSheet(context),
-          prefix: Icon(
-            active ? FLucideIcons.timer : FLucideIcons.play,
-            size: 16,
-          ),
-          child: Text(active || pending ? '查看' : '开始专注'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_signedIn == false)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+                child: Text(
+                  '未登录，提问会先保存，登录后发送',
+                  key: const ValueKey('now-signed-out-note'),
+                  textAlign: TextAlign.center,
+                  style: theme.text.bodySmall.copyWith(
+                    fontSize: 12,
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            NowComposerBar(
+              controller: _input,
+              focusNode: _inputFocus,
+              busy: _opening,
+              onSend: _sendFromComposer,
+              onAdd: _pickForDiscussion,
+              onCamera: () =>
+                  unawaited(_newDiscussion(imageSource: ImageSource.camera)),
+            ),
+          ],
         ),
-      ],
+      ),
+    );
+  }
+}
+
+/// 区块之间的细线：上下各留 28，不画卡片外框。
+class _BlockRule extends StatelessWidget {
+  const _BlockRule();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: nowBlockGap),
+      child: SizedBox(
+        height: 1,
+        child: ColoredBox(color: context.zhixin.colors.outlineVariant),
+      ),
     );
   }
 }

@@ -43,6 +43,7 @@ class QuestionView {
     this.recentMessages = const [],
     this.memoryItems = const [],
     this.hideSpoilers = false,
+    this.originConversationId,
     this._hasSubmittedAttempt,
   });
 
@@ -51,6 +52,9 @@ class QuestionView {
   final Attempt? openAttempt;
   final List<ChatMessage> recentMessages;
   final List<MemoryItemView> memoryItems;
+
+  /// 这道题真正的来源讨论；求助自动建出的会话没有用户讨论消息，不算来源。
+  final String? originConversationId;
 
   /// 为真时表明正处于防剧透复习状态，界面不得展示历史回答或参考解法。
   final bool hideSpoilers;
@@ -195,6 +199,7 @@ class LearningService {
     final recordAttempts = await attempts.forQuestion(questionId);
     final hasSubmitted = recordAttempts.any((attempt) => attempt.submitted);
     final open = recordAttempts.where((attempt) => attempt.isOpen).firstOrNull;
+    final originConversationId = await _originConversationIdOf(loaded);
     final hideSpoilers =
         (reviewMode || open?.redoOfAttemptId != null) &&
         !revealHistory &&
@@ -218,6 +223,7 @@ class LearningService {
         recentMessages: hints,
         memoryItems: await _memoryItemsFromMessages(hints),
         hideSpoilers: true,
+        originConversationId: originConversationId,
         hasSubmittedAttempt: hasSubmitted,
       );
     }
@@ -240,8 +246,18 @@ class LearningService {
       recentMessages: visibleRecent,
       memoryItems: memoryItems,
       hideSpoilers: false,
+      originConversationId: originConversationId,
       hasSubmittedAttempt: hasSubmitted,
     );
+  }
+
+  /// 来源讨论只看会话里是否真有用户发言；`question.conversation_id` 也可能
+  /// 由独立题首次求助时自动建立的会话写入，单看编号会把帮助会话误当来源。
+  Future<String?> _originConversationIdOf(Question question) async {
+    final conversationId = question.conversationId;
+    if (conversationId == null) return null;
+    final first = await conversations.firstUserMessage(conversationId);
+    return first == null ? null : conversationId;
   }
 
   Stream<QuestionView> watchQuestion(
@@ -406,11 +422,14 @@ class LearningService {
         : null;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
-      return attempts.ensureOpen(
-        questionId,
-        redoOfAttemptId: previous?.id,
-        transaction: txn,
-      );
+      if (independentRedo) {
+        return attempts.restartAsRedo(
+          questionId,
+          redoOfAttemptId: previous?.id,
+          transaction: txn,
+        );
+      }
+      return attempts.ensureOpen(questionId, transaction: txn);
     });
   }
 
@@ -726,6 +745,10 @@ class LearningService {
   }
 
   /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0123）。
+  ///
+  /// [masteryOverride] 是用户在订正视图里手动点选的掌握度；传入时按
+  /// `manualMasteryOverride` 计算调度，与自评一起写进同一次提交与同一张回执，
+  /// 撤销时整组恢复。不传时仍按 `nextMasteryTransition` 自动结算，保持兼容。
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
@@ -734,6 +757,7 @@ class LearningService {
     String? userBasis,
     String feedback = '',
     List<String>? tagNames,
+    QuestionMastery? masteryOverride,
   }) {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
@@ -750,17 +774,27 @@ class LearningService {
       if (question == null) throw const UserFailure('未找到对应的题目');
 
       final now = runtime.policy.now;
-      // 用户选择“暂不判断”时沿用模型已经写入的判分，避免用空值覆盖批改结论
-      // 并让复习间隔照常推进。
-      final effectiveCorrect = isCorrect ?? before.isCorrect;
-      final transition = nextMasteryTransition(
-        currentMastery: question.mastery,
-        currentIntervalDays: question.intervalDays,
-        currentReviewCount: question.reviewCount,
-        isCorrect: effectiveCorrect,
-        maxHintLevel: before.maxHintLevel,
-        now: now,
-      );
+      // 自评决定这次是否判对错；显式传 null（暂不判断或未选）走未判定分支，
+      // 不再回退到模型写进开放尝试的判分。
+      final effectiveCorrect = isCorrect;
+      final override = masteryOverride == QuestionMastery.unknown
+          ? null
+          : masteryOverride;
+      final transition = override == null
+          ? nextMasteryTransition(
+              currentMastery: question.mastery,
+              currentIntervalDays: question.intervalDays,
+              currentReviewCount: question.reviewCount,
+              isCorrect: effectiveCorrect,
+              maxHintLevel: before.maxHintLevel,
+              now: now,
+            )
+          : manualMasteryOverride(
+              targetMastery: override,
+              currentIntervalDays: question.intervalDays,
+              currentReviewCount: question.reviewCount,
+              now: now,
+            );
 
       final undo = QuestionUndo(txn);
       await undo.capture(
@@ -885,6 +919,70 @@ class LearningService {
     final question = await questions.byId(questionId);
     if (question == null) throw const UserFailure('未找到这道题');
     await questions.setTags(questionId, names, goalId: question.goalId);
+  }
+
+  /// 改写题干、参考解法与知识点标签；掌握度与复习调度保持不变。
+  Future<void> updateQuestionContent(
+    String questionId, {
+    required String stem,
+    String? referenceSolution,
+    Iterable<String> tagNames = const [],
+  }) async {
+    final text = stem.trim();
+    if (text.isEmpty) throw const UserFailure('题干不能为空');
+    final question = await questions.byId(questionId);
+    if (question == null) throw const UserFailure('未找到这道题');
+    await transactions.run((txn) async {
+      await questions.updateContent(
+        questionId,
+        stem: text,
+        goalId: question.goalId,
+        materialId: question.materialId,
+        pageNo: question.pageNo,
+        imageHashes: question.imageHashes,
+        referenceSolution: referenceSolution == null
+            ? question.referenceSolution
+            : referenceSolution.trim(),
+        transaction: txn,
+      );
+      await questions.setTags(
+        questionId,
+        tagNames,
+        goalId: question.goalId,
+        transaction: txn,
+      );
+    });
+  }
+
+  /// 把题目移到另一个学习目标或移出目标；只改归属，不动题干与调度。
+  ///
+  /// 返回带回执的写入结果，撤销时把 `question.goal_id` 恢复到写入前的值。
+  Future<WriteResult> setQuestionGoal(String questionId, String? goalId) {
+    return transactions.run((txn) async {
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      if (question.goalId == goalId) {
+        return const WriteResult.skipped('这道题已经在这个目标里');
+      }
+      if (goalId != null) {
+        final goal = await tasks.goalById(goalId, transaction: txn);
+        if (goal == null) throw const UserFailure('未找到这个目标');
+      }
+      await txn.updateValues('question', questionId, {'goal_id': goalId});
+      await receipts.create(
+        actionKind: 'set_question_goal',
+        summary: goalId == null ? '移出目标' : '移动题目到目标',
+        undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
+          'table': 'question',
+          'row_id': questionId,
+          'values': {'goal_id': question.goalId},
+        }),
+        conversationId: question.conversationId,
+        transaction: txn,
+      );
+      return txn.result();
+    });
   }
 
   Future<List<MemoryItemView>> _memoryItemsFromMessages(

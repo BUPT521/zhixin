@@ -11,6 +11,7 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/material.dart' show Citation;
+import '../../domain/models/question.dart' show Question;
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
 import 'buddy_timeline.dart';
@@ -20,9 +21,9 @@ import 'discussion_controller.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
 import 'discussion_source.dart';
-import '../design/dot_paper_background.dart';
 import '../shared/live_view.dart';
 import 'navigation.dart';
+import 'plan_actions.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_toast.dart';
@@ -41,6 +42,8 @@ class DiscussionChat extends StatefulWidget {
     this.initialText = '',
     this.initialImages = const [],
     this.autoSend = true,
+    this.initialMaterialId,
+    this.initialPageNo,
     this.onSubmitted,
     this.emptyHint = '提出问题或添加题目图片即可开始；目标为可选项。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
@@ -55,6 +58,10 @@ class DiscussionChat extends StatefulWidget {
 
   /// 仅有文字且从首页发送入口进入时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
   final bool autoSend;
+
+  /// 从材料页“就这一页提问”进入时带上的材料与页码：新讨论按这一页取上下文。
+  final String? initialMaterialId;
+  final int? initialPageNo;
 
   /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
@@ -105,6 +112,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
       initialText: widget.initialText,
       initialImages: widget.initialImages,
       autoSend: widget.autoSend,
+      initialMaterialId: widget.initialMaterialId,
+      initialPageNo: widget.initialPageNo,
     );
   }
 
@@ -400,12 +409,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                     record: _controller.record,
                     hasMessages: _controller.messages.isNotEmpty,
                     sending: _controller.reply.sending,
-                    answering: _controller.reply.answering,
                     onTrack: _controller.trackingAction(context),
-                    onStartAnswering: () => _controller.startAnswering(
-                      context,
-                      planItemId: widget.planItemId,
-                    ),
                     onShowSource: () {
                       final record = _controller.record;
                       if (record != null) {
@@ -414,14 +418,13 @@ class _DiscussionChatState extends State<DiscussionChat> {
                     },
                     onStartStudyPlan: () => _controller.startStudyPlan(context),
                     onEnd: () => _controller.end(context),
+                    onOpenSearch: _controller.openSearch,
+                    searchOpen: _controller.search.open,
                   ),
                 ),
               ),
               child: Stack(
                 children: [
-                  // 与首页同一层点阵纸，铺在最底下，位置与首页完全一致：打开讨论
-                  // 时整页第一帧就立在原处，这层纸不参与淡入，过渡途中不会闪。
-                  const Positioned.fill(child: DotPaperBackground()),
                   Positioned.fill(
                     child: DiscussionEnterTransition(
                       offset: const Offset(0, 8),
@@ -560,6 +563,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                             builder: (context, _) =>
                                                 DiscussionComposer(
                                                   controller: _controller.input,
+                                                  contextLabel: _controller
+                                                      .composerContextLabel,
                                                   broughtSourcesCount:
                                                       AppScope.of(context)
                                                           .broughtSources
@@ -737,6 +742,39 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
             message.id,
     };
     final notice = _state._replyNotice();
+    // 题目卡：已经关联到这条讨论的题目一张卡；还没有关联题目时，用最近一次
+    // 提问生成占位卡，点“去作答”沿用原先的开始作答流程把提问收进题库。
+    final questionEntries = <BuddyTimelineEntry>[
+      for (final question in _c.questions) BuddyQuestionEntry(question),
+    ];
+    if (questionEntries.isEmpty &&
+        _c.proposals.isEmpty &&
+        !_c.reply.streaming &&
+        !_c.reply.sending) {
+      final record = _c.record;
+      final lastUser = _c.messages
+          .where(
+            (message) =>
+                message.role == MessageRole.user &&
+                message.content.trim().isNotEmpty,
+          )
+          .lastOrNull;
+      if (record != null && lastUser != null) {
+        final savedStem = record.lastUserMessage?.trim() ?? '';
+        final stem = savedStem.isNotEmpty ? savedStem : lastUser.content.trim();
+        if (stem.isNotEmpty) {
+          questionEntries.add(
+            BuddyPromptQuestionEntry(messageId: lastUser.id, stem: stem),
+          );
+        }
+      }
+    }
+    // 同一条回答里识别出的题目合在一张提案卡里，逐题勾选。
+    final proposalGroups = <String, List<PendingQuestionProposal>>{};
+    for (final proposal in _c.proposals) {
+      if (hiddenAssistantIds.contains(proposal.messageId)) continue;
+      proposalGroups.putIfAbsent(proposal.messageId, () => []).add(proposal);
+    }
     return [
       for (final message in _c.messages)
         if (!hiddenAssistantIds.contains(message.id) && !_blankAnswer(message))
@@ -753,9 +791,8 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       for (final suggestion in _c.pending)
         if (!hiddenAssistantIds.contains(suggestion.messageId))
           BuddySuggestionEntry(suggestion),
-      for (final proposal in _c.proposals)
-        if (!hiddenAssistantIds.contains(proposal.messageId))
-          BuddyProposalEntry(proposal),
+      for (final group in proposalGroups.values) BuddyProposalGroupEntry(group),
+      ...questionEntries,
       if (_c.changes.isNotEmpty && hiddenAssistantIds.isEmpty)
         BuddyChangesEntry(_c.changes),
       ?notice,
@@ -857,6 +894,46 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       pageFrom: citation.pageNo,
       pageTo: citation.pageNo,
       stepTitle: '引用原文',
+      citationQuote: citation.quote,
+      citationVerified: citation.verified,
+    );
+  }
+
+  @override
+  void openQuestion(Question question) {
+    openLearning(
+      _state.context,
+      question.id,
+      planItemId: _state.widget.planItemId,
+      fromDiscussion: true,
+    );
+  }
+
+  @override
+  void linkQuestion(Question question) {
+    PlanActions.linkRecord(
+      _state.context,
+      question.conversationId,
+      questionId: question.id,
+    );
+  }
+
+  @override
+  void createItemForQuestion(Question question) {
+    PlanActions.createItem(
+      _state.context,
+      conversationId: question.conversationId,
+      questionId: question.id,
+      suggestedTitle: question.displayStem,
+    );
+  }
+
+  @override
+  void answerPrompt(String stem) {
+    _c.startAnswering(
+      _state.context,
+      planItemId: _state.widget.planItemId,
+      stem: stem,
     );
   }
 
@@ -882,6 +959,13 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void acceptProposal(PendingQuestionProposal proposal) =>
       _c.acceptProposal(_state.context, proposal);
+
+  @override
+  Future<void> acceptProposals(List<PendingQuestionProposal> proposals) async {
+    for (final proposal in proposals) {
+      await _c.acceptProposal(_state.context, proposal);
+    }
+  }
 
   @override
   void undoChange(AppliedChange change) =>

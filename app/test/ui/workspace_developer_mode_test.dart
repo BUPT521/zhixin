@@ -76,15 +76,17 @@ void main() {
     await openMineEntry(tester, '关于');
     final version = find.text('版本 $appVersionLabel');
     await _waitUntil(tester, () => version.evaluate().isNotEmpty);
+    await settle(tester);
     for (var tap = 0; tap < 6; tap++) {
       await tester.tap(version);
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
     }
     await tester.pump(const Duration(milliseconds: 100));
     expect(await tester.runAsync(account.developerMode), isFalse);
 
     // 第七次点按之后写入设备。
     await tester.tap(version);
+    await tester.pump(const Duration(milliseconds: 40));
     bool? mode;
     for (var round = 0; round < 600; round++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -137,11 +139,17 @@ void main() {
 
     await openMineEntry(tester, '设置');
     final entry = find.widgetWithText(GroupRow, '开发者模式');
-    await tester.scrollUntilVisible(
-      entry,
-      200,
-      scrollable: settingsScrollable(),
-    );
+    // 设置页的解锁状态从设备文件异步读回；读取完成之前页底还没有这一行。
+    // 边滚边给真实异步留出时间，不假设它已在首帧建好。
+    for (var step = 0; step < 40 && entry.evaluate().isEmpty; step++) {
+      await tester.drag(settingsScrollable(), const Offset(0, -260));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    expect(entry, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(entry), alignment: 0.4);
     await tester.pumpAndSettle();
     await tester.tap(entry);
     await settle(tester);

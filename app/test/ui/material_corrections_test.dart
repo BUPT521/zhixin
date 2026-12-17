@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 
@@ -73,16 +72,10 @@ void main() {
     await tester.tap(find.text('更正记录讲义'));
     await pumpUntil(tester, find.text('第一页更正。'));
 
-    final pageCard = find.ancestor(
-      of: find.text('第 1 页'),
-      matching: find.byType(forui.FCard),
-    );
+    // 更正记录在顶栏的更多菜单里，按当前显示的这一页读取。
     await tester.tap(
-      find.descendant(
-        of: pageCard.first,
-        matching: find.byWidgetPredicate(
-          (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
-        ),
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
       ),
     );
     await pumpUntil(tester, find.text('更正记录'));

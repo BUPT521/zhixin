@@ -14,7 +14,6 @@ import '../design/haptics.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
-import 'plan_page.dart';
 import 'records_page.dart';
 import 'share_intake_sheet.dart';
 import 'study_surface.dart';
@@ -25,15 +24,16 @@ import '../design/zhixin_bottom_bar.dart';
 import '../design/zhixin_glass.dart';
 import '../design/zhixin_toast.dart';
 
-/// 底部四栏（02 第 2.1 节）：现在 / 记录 / 安排 / 我的；账号、设置与其余次级
-/// 入口都收在“我的”里。
+/// 底部三栏（界面重设计方案第 3 节）：今天 / 学习库 / 我的；账号、设置与其余
+/// 次级入口都收在“我的”里。目标与事项不再单独占一栏：目标并入学习库顶部的
+/// 筛选条，事项按截止日期进入今天与“全部事项”。
 ///
-/// 四栏常驻，不按数据版本换 key：返回详情之后由打开它的栏目自己重读数据，
+/// 三栏常驻，不按数据版本换 key：返回详情之后由打开它的栏目自己重读数据，
 /// 其他栏目的筛选、输入与滚动位置不跟着重建。切栏只走底栏的点按与拖动，
 /// 页面区域不接左右划动：列表行有自己的左右滑快捷动作，页面先接走横拖会让
 /// 行跟着偏移，切栏也常常切不成。
 ///
-/// 首页先读；首读完成之后（最迟 [preloadDelay]）放行其余三栏在后台订阅，第一次
+/// 首页先读；首读完成之后（最迟 [preloadDelay]）放行其余两栏在后台订阅，第一次
 /// 切过去直接是内容，不再在切栏动画里看一段骨架。放行之前就切过去的栏当场读。
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -53,10 +53,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 不变，切栏那一帧因此不必把各栏一起重建。
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
   final ValueNotifier<RecordsRequest> _recordsRequest =
-      ValueNotifier<RecordsRequest>(const RecordsRequest(RecordsTab.all, 0));
-  final ValueNotifier<int> _planRequest = ValueNotifier<int>(0);
+      ValueNotifier<RecordsRequest>(
+        const RecordsRequest(RecordsTab.questions, 0),
+      );
 
-  /// 其余三栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
+  /// 其余两栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
   final ValueNotifier<bool> _preload = ValueNotifier<bool>(false);
   final ScrollToTopController _scrollToTop = ScrollToTopController();
   final BackdropKey _backdropKey = BackdropKey();
@@ -149,9 +150,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         onOpenLearning: _openLearning,
         onOpenLearningRedo: _openLearningRedo,
         onOpenDiscussion: _openDiscussion,
-        onOpenPlan: _openPlan,
-        onOpenRecords: () => _openRecords(RecordsTab.all),
+        onOpenPlan: _openAllItems,
+        onOpenRecords: () => _openRecords(RecordsTab.questions),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),
+        onOpenDiscussions: () => _openRecords(RecordsTab.discussions),
         onFirstRead: _releasePreload,
       ),
       RecordsPage(
@@ -165,17 +167,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         onOpenDiscussion: _openDiscussion,
         preload: _preload,
       ),
-      PlanPage(
-        key: const ValueKey('plan'),
-        activeTab: _index,
-        tabIndex: 2,
-        request: _planRequest,
-        preload: _preload,
-      ),
       MinePage(
         key: const ValueKey('mine'),
         activeTab: _index,
-        tabIndex: 3,
+        tabIndex: 2,
         preload: _preload,
       ),
     ];
@@ -372,9 +367,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _open(1);
   }
 
-  void _openPlan() {
-    _planRequest.value++;
-    _open(2);
+  Future<void> _openAllItems() async {
+    if (!mounted) return;
+    await openAllItemsPage(context);
   }
 
   Future<void> _openLearning(String questionId) async {
@@ -393,9 +388,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   static const List<ZhixinBottomBarItem> _items = [
-    ZhixinBottomBarItem(icon: FLucideIcons.house, label: tabNow),
-    ZhixinBottomBarItem(icon: FLucideIcons.history, label: tabLearning),
-    ZhixinBottomBarItem(icon: FLucideIcons.calendarClock, label: tabPlan),
+    ZhixinBottomBarItem(icon: FLucideIcons.sun, label: tabNow),
+    ZhixinBottomBarItem(icon: FLucideIcons.library, label: tabLearning),
     ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
   ];
 

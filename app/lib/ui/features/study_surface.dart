@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ai/llm_client.dart';
 import '../../app_scope.dart';
 import '../../application/continue_service.dart';
+import '../../domain/models/question.dart' show LearningRoundKind;
 import 'capture_entry.dart';
 import 'focus_timer_sheet.dart';
 import 'navigation.dart';
@@ -125,7 +126,7 @@ class StudySurface {
       if (!context.mounted) return;
       showActionToast(
         context,
-        '未开启通知，仍可从首页返回讨论',
+        '未开启通知，仍可从今天页返回讨论',
         label: '通知设置',
         onPressed: () async {
           final opened = await _invoke<bool>('settings');
@@ -204,7 +205,7 @@ class StudySurface {
       showToast(context, message);
     }
 
-    const expired = '学习记录已变化，请从首页重新选择';
+    const expired = '学习记录已变化，请从今天页重新选择';
     try {
       final service = scope.study.continueLast;
       if (key.startsWith('live-')) {
@@ -233,7 +234,11 @@ class StudySurface {
           if (!context.mounted || !valid()) return unavailable(expired);
           if (due.isEmpty) return unavailable('当前没有到期题目');
           home();
-          unawaited(openReviewRound(context, [for (final q in due) q.id]));
+          unawaited(
+            openReviewRound(context, [
+              for (final q in due.take(10)) q.id,
+            ], kind: LearningRoundKind.daily),
+          );
         case 'focus':
           final timer = scope.study.focus;
           await timer.load();
@@ -272,12 +277,17 @@ class StudySurface {
           if (key == 'recent') {
             final choice = await showZhixinSheet<ContinueEntry>(
               context: context,
-              title: '上次停在这几处',
+              title: '接着来',
               builder: (sheet) => GroupCard(
                 children: [
                   for (final entry in entries)
                     GroupRow(
-                      icon: FLucideIcons.messageCircle,
+                      icon: switch (entry) {
+                        DraftContinueEntry() => FLucideIcons.notebookPen,
+                        MaterialContinueEntry() => FLucideIcons.bookOpen,
+                        ConversationContinueEntry() =>
+                          FLucideIcons.messageCircle,
+                      },
                       title: nowEntryTitle(entry),
                       onPress: () => Navigator.of(sheet).pop(entry),
                     ),
@@ -286,18 +296,23 @@ class StudySurface {
             );
             if (choice == null || !valid()) return;
             final fresh = await service.load();
-            final match = fresh
-                .where((e) => e.record.id == choice.record.id)
-                .firstOrNull;
+            final match = fresh.where((e) => e.key == choice.key).firstOrNull;
             if (!context.mounted || match == null || !valid()) {
               return unavailable(expired);
             }
             target = match;
           }
-          unawaited(openDiscussion(context, target.record.id));
+          switch (target) {
+            case DraftContinueEntry(:final questionId):
+              unawaited(openLearning(context, questionId, reviewMode: true));
+            case MaterialContinueEntry(:final materialId, :final pageNo):
+              unawaited(openMaterial(context, materialId, pageNo: pageNo));
+            case ConversationContinueEntry(:final record):
+              unawaited(openDiscussion(context, record.id));
+          }
       }
     } catch (error) {
-      unavailable(key == 'camera' ? captureErrorText(error) : '暂时无法打开，请从首页重试');
+      unavailable(key == 'camera' ? captureErrorText(error) : '暂时无法打开，请从今天页重试');
     }
   }
 }

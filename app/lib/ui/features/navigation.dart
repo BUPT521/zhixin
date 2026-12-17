@@ -24,12 +24,14 @@ import 'developer_page.dart';
 import 'discussion_page.dart';
 import 'embedding_settings_page.dart';
 import 'feedback_page.dart';
+import 'goal_page.dart';
 import 'learning_page.dart';
 import 'legal_document.dart';
 import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
+import 'all_items_page.dart';
 import 'plan_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
@@ -38,6 +40,7 @@ import '../shared/space_switch_guard.dart';
 import 'study_stats_page.dart';
 import '../design/theme.dart';
 import 'trash_page.dart';
+import '../../domain/models/question.dart' show LearningRoundKind;
 
 export 'plan_entry.dart' show openPlanItem;
 
@@ -85,6 +88,10 @@ Future<void> openLearning(
   String? planItemId,
   bool reviewMode = false,
   bool startRedo = false,
+  LearningRoundKind? reviewKind,
+  List<String>? reviewQueue,
+  int reviewIndex = 0,
+  bool fromDiscussion = false,
 }) => _push<void>(
   context,
   (_) => LearningPage(
@@ -92,6 +99,10 @@ Future<void> openLearning(
     planItemId: planItemId,
     reviewMode: reviewMode,
     startRedo: startRedo,
+    reviewKind: reviewKind,
+    reviewQueue: reviewQueue,
+    reviewIndex: reviewIndex,
+    fromDiscussion: fromDiscussion,
   ),
 );
 
@@ -107,14 +118,22 @@ Future<void> openLearningRedo(BuildContext context, String questionId) =>
     );
 
 /// 开始一轮主动复习：本轮题号在进入第一题前固定，逐题替换当前页。
-Future<void> openReviewRound(BuildContext context, List<String> questionIds) {
+Future<void> openReviewRound(
+  BuildContext context,
+  List<String> questionIds, {
+  LearningRoundKind kind = LearningRoundKind.active,
+  int startIndex = 0,
+}) {
   if (questionIds.isEmpty) return Future.value();
+  final index = startIndex.clamp(0, questionIds.length - 1).toInt();
   return _push<void>(
     context,
     (_) => LearningPage(
-      questionId: questionIds.first,
+      questionId: questionIds[index],
       reviewMode: true,
       reviewQueue: questionIds,
+      reviewKind: kind,
+      reviewIndex: index,
     ),
   );
 }
@@ -122,18 +141,30 @@ Future<void> openReviewRound(BuildContext context, List<String> questionIds) {
 /// 主动复习换到下一题：保留同一组题号，替换当前页，退出直接回到入口。
 Future<void> replaceReviewQuestion(
   BuildContext context,
-  List<String> questionIds,
-) => Navigator.of(context).pushReplacement<void, void>(
+  List<String> questionIds, {
+  LearningRoundKind kind = LearningRoundKind.active,
+  int index = 0,
+}) => Navigator.of(context).pushReplacement<void, void>(
   MaterialPageRoute<void>(
     builder: (routeContext) => SpaceSwitchGuard(
       child: LearningPage(
-        questionId: questionIds.first,
+        questionId: questionIds[index],
         reviewMode: true,
         reviewQueue: questionIds,
+        reviewKind: kind,
+        reviewIndex: index,
       ),
     ),
   ),
 );
+
+/// 打开一个学习目标：掌握度分布、本目标事项、材料与讨论都在这一页。
+Future<void> openGoalPage(BuildContext context, String goalId) =>
+    _push<void>(context, (_) => GoalPage(goalId: goalId));
+
+/// 打开全部学习事项：从今天的“快到期的事项”进入，按截止日期分组。
+Future<void> openAllItemsPage(BuildContext context) =>
+    _push<void>(context, (_) => const AllItemsPage());
 
 /// 打开一条已有讨论。
 Future<void> openDiscussion(
@@ -151,14 +182,20 @@ Future<void> openNewDiscussion(
   String initialText = '',
   List<XFile> initialImages = const [],
   bool autoSend = true,
+  String? materialId,
+  int? pageNo,
+  String? planItemId,
   VoidCallback? onSubmitted,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
     startNew: true,
+    planItemId: planItemId,
     initialText: initialText,
     initialImages: initialImages,
     autoSend: autoSend,
+    initialMaterialId: materialId,
+    initialPageNo: pageNo,
     onSubmitted: onSubmitted,
   ),
 );
@@ -172,6 +209,8 @@ Future<void> openMaterial(
   int? pageTo,
   String? stepTitle,
   String? planItemId,
+  String? citationQuote,
+  bool? citationVerified,
 }) => _push<void>(
   context,
   (_) => MaterialDetailPage(
@@ -180,6 +219,8 @@ Future<void> openMaterial(
     pageTo: pageTo ?? pageNo,
     stepTitle: stepTitle,
     planItemId: planItemId,
+    citationQuote: citationQuote,
+    citationVerified: citationVerified,
   ),
 );
 

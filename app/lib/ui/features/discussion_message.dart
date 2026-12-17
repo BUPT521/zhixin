@@ -14,6 +14,10 @@ import '../shared/streaming_reply.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_toast.dart';
+import '../design/zhixin_icon_button.dart';
+
+/// 讨论卡片统一使用的圆角：题卡、提案卡、回执与输入面板同取 20 dp。
+const BorderRadius discussionCardRadius = BorderRadius.all(Radius.circular(20));
 
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；
@@ -131,7 +135,7 @@ class DiscussionMessage extends StatelessWidget {
         children: [
           content,
           if (citations.isNotEmpty) ...[
-            SizedBox(height: theme.space.md),
+            SizedBox(height: theme.space.xs),
             if (justSettled)
               FadeIn(
                 rise: false,
@@ -326,66 +330,42 @@ class _CitationsBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    return Container(
-      padding: EdgeInsets.all(theme.space.md),
-      // 参考依据是一块卡片色的底压在回答下面，与卡片一样靠填充色分层，不另画边；
-      // 里面每条引文用抬高表面隔开。
-      decoration: ShapeDecoration(
-        color: colors.card,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                FLucideIcons.quote,
-                size: 14,
-                color: colors.onSurfaceVariant,
-              ),
-              SizedBox(width: theme.space.xs),
-              Text(
-                '参考依据',
-                style: theme.text.labelLarge.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, citation) in citations.indexed)
+          CitationStrip(
+            key: PageStorageKey((messageId, index)),
+            citation: citation,
+            onOpen:
+                onOpenCitation == null ||
+                    citation.materialId.isEmpty ||
+                    citation.pageNo <= 0
+                ? null
+                : () => onOpenCitation!(citation),
           ),
-          SizedBox(height: theme.space.xs),
-          for (final (index, citation) in citations.indexed)
-            _CitationTile(
-              key: PageStorageKey((messageId, index)),
-              citation: citation,
-              onOpen:
-                  onOpenCitation == null ||
-                      citation.materialId.isEmpty ||
-                      citation.pageNo <= 0
-                  ? null
-                  : () => onOpenCitation!(citation),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }
 
-class _CitationTile extends StatefulWidget {
-  const _CitationTile({super.key, required this.citation, this.onOpen});
+/// 一条引用条：材料名、页码与核对状态写在一行，点按打开材料定位。
+///
+/// 已核对用主色勾与“原文已核对”，待核实用提醒色叹号与“待核实”，不靠颜色
+/// 单独表达状态；右侧的展开钮查看引文全文，待核实时同时说明与原文对不上。
+class CitationStrip extends StatefulWidget {
+  const CitationStrip({super.key, required this.citation, this.onOpen});
 
   final Citation citation;
   final VoidCallback? onOpen;
 
   @override
-  State<_CitationTile> createState() => _CitationTileState();
+  State<CitationStrip> createState() => _CitationStripState();
 }
 
-class _CitationTileState extends State<_CitationTile> {
+class _CitationStripState extends State<CitationStrip> {
   /// 展开过一次之后才把引文正文放进树里，避免收起状态下提前排版整段引文。
-  bool _opened = false;
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) {
@@ -393,127 +373,132 @@ class _CitationTileState extends State<_CitationTile> {
     final onOpen = widget.onOpen;
     final theme = context.zhixin;
     final colors = theme.colors;
-    return Container(
-      margin: EdgeInsets.only(top: theme.space.sm),
-      decoration: ShapeDecoration(
-        color: colors.surface,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          forui.FAccordion(
-            control: forui.FAccordionControl.lifted(
-              expanded: (_) => _opened,
-              onChange: (_, expanded) => setState(() => _opened = expanded),
-            ),
-            style: .delta(
-              titlePadding: .value(
-                EdgeInsets.symmetric(
-                  horizontal: theme.space.md,
-                  vertical: theme.space.sm,
-                ),
-              ),
-              childPadding: .value(
-                EdgeInsets.fromLTRB(
-                  theme.space.md,
-                  0,
-                  theme.space.md,
-                  theme.space.sm,
-                ),
-              ),
-              dividerStyle: .delta(color: Colors.transparent),
-            ),
-            children: [
-              forui.FAccordionItem(
-                title: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      citation.verified
-                          ? FLucideIcons.badgeCheck
-                          : FLucideIcons.circleHelp,
-                      size: 16,
-                      color: citation.verified ? colors.primary : colors.error,
-                    ),
-                    SizedBox(width: theme.space.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(citation.place, style: theme.text.titleSmall),
-                          SizedBox(height: theme.space.xs / 2),
-                          Text(
-                            citation.verified ? '已核对' : '未能核对',
-                            style: theme.text.bodySmall.copyWith(
-                              color: colors.onSurfaceVariant,
+    final title = (citation.materialTitle?.trim().isNotEmpty ?? false)
+        ? citation.materialTitle!.trim()
+        : '材料';
+    final statusColor = citation.verified ? colors.primary : colors.attention;
+    final statusLabel = citation.verified ? '原文已核对' : '待核实';
+    void toggle() => setState(() => _open = !_open);
+    final quoteStyle = theme.text.bodySmall.copyWith(
+      color: colors.onSurfaceVariant,
+      height: 1.6,
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: theme.space.sm),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colors.card,
+          shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: theme.radius.control,
+                splashFactory: NoSplash.splashFactory,
+                highlightColor: Colors.transparent,
+                onTap: onOpen ?? toggle,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 2, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.text.bodySmall.copyWith(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: colors.onSurface,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                            SizedBox(width: theme.space.sm),
+                            Flexible(
+                              child: Text(
+                                '第 ${citation.pageNo} 页',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.text.bodySmall.copyWith(
+                                  fontSize: 13,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                child: _opened
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (!citation.verified)
-                            const InlineNotice(
-                              message: '这段引文与材料原文对不上，标为未能核对；可以打开原文逐字对照。',
-                            ),
-                          SelectionArea(
-                            child: Text(
-                              citation.quote,
-                              style: theme.text.bodySmall,
-                            ),
-                          ),
-                        ],
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
-          ),
-          if (onOpen != null)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.md + 16 + theme.space.sm,
-                0,
-                theme.space.md,
-                theme.space.xs,
-              ),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: forui.FTappable.static(
-                  onPress: onOpen,
-                  behavior: HitTestBehavior.opaque,
-                  child: PressFeedback.dim(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 32),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '打开材料原文',
-                            style: theme.text.labelLarge.copyWith(
-                              fontSize: 12.5,
-                              color: colors.primary,
-                            ),
-                          ),
-                          SizedBox(width: theme.space.xs / 2),
-                          Icon(
-                            FLucideIcons.arrowUpRight,
-                            size: 14,
-                            color: colors.primary,
-                          ),
-                        ],
+                      SizedBox(width: theme.space.xs),
+                      Icon(
+                        citation.verified
+                            ? FLucideIcons.check
+                            : FLucideIcons.circleAlert,
+                        size: 14,
+                        color: statusColor,
                       ),
-                    ),
+                      SizedBox(width: theme.space.xs),
+                      Text(
+                        statusLabel,
+                        style: theme.text.labelMedium.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: statusColor,
+                        ),
+                      ),
+                      ZhixinIconButton(
+                        tooltip: _open ? '收起引文' : '展开引文',
+                        icon: _open
+                            ? FLucideIcons.chevronUp
+                            : FLucideIcons.chevronDown,
+                        size: forui.FButtonSizeVariant.sm,
+                        onPressed: toggle,
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-        ],
+            if (_open)
+              Padding(
+                padding: EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!citation.verified) ...[
+                      Text(
+                        '这段引文与材料原文对不上，标为待核实；可以打开原文逐字对照。',
+                        style: theme.text.bodySmall.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      SizedBox(height: theme.space.xs),
+                    ],
+                    SelectionArea(
+                      child: Text(citation.quote, style: quoteStyle),
+                    ),
+                    if (onOpen != null) ...[
+                      SizedBox(height: theme.space.xs),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: forui.FButton(
+                          variant: forui.FButtonVariant.ghost,
+                          size: forui.FButtonSizeVariant.sm,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: onOpen,
+                          child: const Text('打开材料原文'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -630,9 +615,16 @@ class DiscussionCard extends StatelessWidget {
     );
     return Padding(
       padding: margin,
-      child: forui.FCard(
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: theme.colors.card,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: discussionCardRadius,
+            side: BorderSide(color: theme.colors.outlineVariant, width: 1),
+          ),
+        ),
         child: Padding(
-          padding: EdgeInsets.all(theme.space.md),
+          padding: EdgeInsets.fromLTRB(theme.space.md, 14, theme.space.md, 14),
           child: context.reduceMotion
               ? body
               : AnimatedSize(

@@ -22,17 +22,17 @@ void main() {
 
   SearchEntry entry(String id, String title) {
     return SearchEntry(
-      key: 'conversation:$id',
+      key: 'question:$id',
       hits: [
         EvidenceHit(
-          kind: EvidenceKind.message,
-          identity: 'message:$id',
+          kind: EvidenceKind.question,
+          identity: 'question:$id',
           title: title,
           snippet: '$title 的摘要',
           matchedText: title,
           literal: true,
           score: Score.clamp(0.5),
-          location: EvidenceLocation(conversationId: id),
+          location: EvidenceLocation(questionId: id),
         ),
       ],
       localRank: 1,

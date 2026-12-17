@@ -202,36 +202,35 @@ class ZhixinMasteryTicks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = mastery == QuestionMastery.unknown ? '未掌握' : mastery.label;
+    final tickWidth = compact ? math.min(width, 8.0) : width;
+    final tickHeight = compact ? math.min(height, 5.0) : height;
+    final tickGap = compact ? math.min(gap, 3.0) : gap;
     final ticks = ZhixinTicks(
       count: 4,
       filled: filledFor(mastery),
-      width: width,
-      height: height,
-      gap: gap,
+      width: tickWidth,
+      height: tickHeight,
+      gap: tickGap,
       semanticLabel: '掌握度 $label',
     );
     final onChanged = this.onChanged;
     if (onChanged == null || compact) return ticks;
-    final theme = context.zhixin;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (var i = 0; i < levels.length; i++)
-          Semantics(
-            button: true,
-            selected: i + 1 == filledFor(mastery),
-            label: levels[i].label,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChanged(levels[i]),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: i == 0 ? 0 : gap,
-                  top: 16,
-                  bottom: 16,
-                ),
-                child: Padding(
-                  padding: EdgeInsets.only(right: theme.space.xs),
+          // 每格都留出 48×48 的点按区域；视觉上的刻度仍居中，不随命中区域拉宽。
+          SizedBox(
+            width: 48,
+            height: 48,
+            child: Semantics(
+              button: true,
+              selected: i + 1 == filledFor(mastery),
+              label: levels[i].label,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(levels[i]),
+                child: Center(
                   child: ZhixinTicks(
                     count: 1,
                     filled: i + 1 == filledFor(mastery) ? 1 : 0,
@@ -346,9 +345,24 @@ class ZhixinStudyTimeBar extends StatelessWidget {
     final manual = logs
         .where((log) => log.mode == StudyLogMode.manual)
         .toList(growable: false);
+    final dayEnd = DateTime(
+      dayStart.year,
+      dayStart.month,
+      dayStart.day + 1,
+      dayStart.hour,
+      dayStart.minute,
+    );
+    int todaySecondsOf(StudyLog log) {
+      final start = log.startedAt.isAfter(dayStart) ? log.startedAt : dayStart;
+      final end = log.endedAt.isBefore(dayEnd) ? log.endedAt : dayEnd;
+      final seconds = end.difference(start).inSeconds;
+      if (seconds <= 0) return 0;
+      return seconds > log.durationSeconds ? log.durationSeconds : seconds;
+    }
+
     final totalSecondsToday = logs.fold<int>(
       0,
-      (sum, log) => sum + log.durationSeconds,
+      (sum, log) => sum + todaySecondsOf(log),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -395,7 +409,7 @@ class ZhixinStudyTimeBar extends StatelessWidget {
                   // 补录从末端向左排，避免与真实时刻混在一起。
                   var cursor = 1.0;
                   for (final log in manual) {
-                    final segment = (log.durationSeconds / totalSeconds).clamp(
+                    final segment = (todaySecondsOf(log) / totalSeconds).clamp(
                       0.01,
                       0.5,
                     );

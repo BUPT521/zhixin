@@ -41,6 +41,7 @@ class ItemDialog extends StatefulWidget {
     required this.goals,
     this.initial,
     this.suggestedTitle,
+    this.initialGoalId,
   });
 
   final List<LearningGoal> goals;
@@ -48,6 +49,9 @@ class ItemDialog extends StatefulWidget {
   /// 要修改的事项；为空表示新建。
   final PlanItem? initial;
   final String? suggestedTitle;
+
+  /// 新建时的默认目标；从目标页进入时预先选上这个目标。
+  final String? initialGoalId;
 
   @override
   State<ItemDialog> createState() => _ItemDialogState();
@@ -68,7 +72,14 @@ class _ItemDialogState extends State<ItemDialog> {
     super.initState();
     final initial = widget.initial;
     _title.text = initial?.title ?? widget.suggestedTitle ?? '';
-    if (initial == null) return;
+    if (initial == null) {
+      final goalId = widget.initialGoalId;
+      if (goalId != null &&
+          widget.goals.any((goal) => goal.id == goalId && goal.active)) {
+        _goal = GoalChoice(goalId);
+      }
+      return;
+    }
     _note.text = initial.note;
     _minutes.text = initial.estimatedMinutes?.toString() ?? '';
     _goal = GoalChoice(initial.goalId);
