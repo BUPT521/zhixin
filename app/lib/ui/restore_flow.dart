@@ -158,7 +158,8 @@ Future<_InspectionAttempt> _inspectPlainPackage(
 }) async {
   onStatus?.call('正在校验数据包…');
   try {
-    final inspection = await AppScope.of(context).data.inspectRestorePackage(bytes);
+    final inspection = await AppScope.of(context).data
+        .inspectRestorePackage(bytes);
     return (inspection: inspection, reselect: false);
   } catch (error, stack) {
     if (!context.mounted) return (inspection: null, reselect: false);
@@ -370,4 +371,3 @@ Future<bool> _showRejectedPackage(
   );
   return reselect ?? false;
 }
-
