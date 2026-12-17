@@ -1,0 +1,15 @@
+# 知新每日备份定时器。仓库里的文件名是 backup-db.timer，install-ops.sh 把它装成
+# /etc/systemd/system/zhixin-backup.timer，沿用既有的单元名与日志检索命令。
+# Persistent=true：机器停机错过 03:20 时，下次启动后补跑一次；保留策略按文件时间删除，
+# 补跑不会删错。首次安装时 install-ops.sh 会先写好时间戳，补跑留给部署工作流显式启动。
+[Unit]
+Description=知新每日 03:20 触发离站备份
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+Persistent=true
+AccuracySec=1min
+Unit=zhixin-backup.service
+
+[Install]
+WantedBy=timers.target
