@@ -1,15 +1,20 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/ui/legal_document.dart';
 import 'package:zhixin/ui/markdown_text.dart';
+import 'package:zhixin/ui/theme.dart';
 
 import '../support/ui_harness.dart';
 
 /// 直接返回正文或抛出读取失败的来源；第二个用例用它模拟“先失败、重新加载之后成功”。
 class _FakeSource implements LegalDocumentSource {
-  _FakeSource(this.responses);
+  _FakeSource(this.responses, {this.resolvesUri = true});
 
   final List<Object> responses;
+  final bool resolvesUri;
   int calls = 0;
   Uri? _last;
 
@@ -20,11 +25,27 @@ class _FakeSource implements LegalDocumentSource {
   Future<String> load(LegalDocumentKind kind) async {
     final response = responses[calls.clamp(0, responses.length - 1)];
     calls += 1;
-    _last = Uri.parse('http://server.test/legal/terms');
+    _last = resolvesUri ? Uri.parse('http://server.test/legal/terms') : null;
     if (response is LegalDocumentUnavailable) throw response;
     return response as String;
   }
 }
+
+/// 失败页在顶部说明之外还需要短提示宿主，模拟“浏览器打不开”时要看到提示。
+Widget _toasterHost(Widget child) => MaterialApp(
+  theme: zhixinTheme,
+  locale: const Locale('zh', 'CN'),
+  supportedLocales: const [Locale('zh', 'CN')],
+  localizationsDelegates: const [
+    ...GlobalMaterialLocalizations.delegates,
+    forui.FLocalizations.delegate,
+  ],
+  builder: (context, child) => forui.FTheme(
+    data: zhixinForuiTheme,
+    child: forui.FToaster(child: child!),
+  ),
+  home: child,
+);
 
 void main() {
   testWidgets('正文读不到时给出重新加载，再试一次成功之后显示正文', (tester) async {
@@ -40,6 +61,8 @@ void main() {
     expect(find.text('这一页暂时打不开'), findsOneWidget);
     expect(find.text('重新加载'), findsOneWidget);
     expect(find.textContaining('请求超时'), findsOneWidget);
+    expect(find.textContaining('重新加载重试，或复制地址用浏览器打开'), findsOneWidget);
+    expect(find.text('用浏览器打开'), findsOneWidget);
     expect(
       find.textContaining('server.test/legal/terms'),
       findsOneWidget,
@@ -52,6 +75,69 @@ void main() {
     expect(source.calls, 2);
     expect(find.text('这一页暂时打不开'), findsNothing);
     expect(find.byType(MarkdownText), findsOneWidget);
+  });
+
+  testWidgets('重新加载仍然失败时留在失败页，不显示旧正文', (tester) async {
+    final source = _FakeSource([
+      const LegalDocumentUnavailable('请求超时'),
+      const LegalDocumentUnavailable('请求超时'),
+    ]);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('重新加载'));
+    await tester.pumpAndSettle();
+
+    expect(source.calls, 2);
+    expect(find.text('这一页暂时打不开'), findsOneWidget);
+    expect(find.textContaining('请求超时'), findsOneWidget);
+    expect(find.text('重新加载'), findsOneWidget);
+    expect(find.byType(MarkdownText), findsNothing);
+  });
+
+  testWidgets('服务地址不可用时提示先检查服务地址，不提供浏览器打开', (tester) async {
+    final source = _FakeSource([
+      const LegalDocumentUnavailable('服务地址还没有配置', needsServerAddress: true),
+    ], resolvesUri: false);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('服务地址还没有配置'), findsOneWidget);
+    expect(find.textContaining('请先检查服务地址，再重新加载'), findsOneWidget);
+    expect(find.text('重新加载'), findsOneWidget);
+    expect(find.text('用浏览器打开'), findsNothing);
+  });
+
+  testWidgets('系统浏览器打不开时给出复制地址的下一步', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (call) async => call.method == 'launch' ? false : null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        null,
+      ),
+    );
+    final source = _FakeSource([const LegalDocumentUnavailable('请求超时')]);
+    await tester.pumpWidget(
+      _toasterHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('用浏览器打开'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.textContaining('没有找到可以打开网页的应用，请复制地址到浏览器打开'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
   });
 
   testWidgets('正文读到之后直接显示，不再出现加载中的骨架', (tester) async {

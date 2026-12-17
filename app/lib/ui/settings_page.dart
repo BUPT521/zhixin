@@ -6,6 +6,7 @@ import 'theme.dart';
 import 'zhixin_switch.dart';
 
 import '../app_scope.dart';
+import '../application/persona_catalog.dart';
 import '../application/settings_service.dart';
 import '../application/update_check_service.dart';
 import '../domain/rules/time_policy.dart';
@@ -196,8 +197,9 @@ class _SettingsPageState extends State<SettingsPage> {
       final reportCrashes = await scope.settings.edit.crashReporting();
       final reportUsage = await scope.accountServices.activeReport.enabled();
       final developerMode = await scope.accountServices.account.developerMode();
-      await scope.settings.personas.load();
-      final activeStyleLabel = scope.settings.personas.active?.name;
+      final personas = scope.settings.personas;
+      await personas.load();
+      final activeStyleLabel = _styleLabel(personas);
       if (!mounted) return;
       // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
       if (!_prewarmed) await context.afterTransition();
@@ -249,8 +251,12 @@ class _SettingsPageState extends State<SettingsPage> {
     final personas = AppScope.of(context).settings.personas;
     await showPersonaStyleSheet(context);
     if (!mounted) return;
-    setState(() => _activeStyleLabel = personas.active?.name);
+    setState(() => _activeStyleLabel = _styleLabel(personas));
   }
+
+  /// 人格清单损坏时在入口上先给出异常状态，打开面板可以重置或重新导入。
+  static String? _styleLabel(PersonaCatalog personas) =>
+      personas.problem != null ? '人格清单异常' : personas.active?.name;
 
   /// 手动检查更新：与启动检查走同一套流程，结果就地说明；有更新时另弹提示。
   ///

@@ -1,9 +1,11 @@
 import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
+import '../domain/models/persona.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/backup_error.dart';
 import '../domain/models/material.dart';
 import 'account_service.dart';
+import 'legal_document_service.dart';
 import 'sync_service.dart';
 import 'user_failure.dart';
 
@@ -80,5 +82,8 @@ String? _knownMessage(Object error) => switch (error) {
   SyncGenerationChanged() => error.toString(),
   SyncIdentityChanged() => error.toString(),
   SyncNetworkDisabled() => error.toString(),
+  LegalDocumentUnavailable(:final message) => '法律文档读不出来（$message）',
+  PersonaValidationException(:final message) => message,
+  PersonaNotFound() => '这个对话风格已经不在清单里',
   _ => null,
 };

@@ -72,7 +72,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           action: '切换对话风格',
           kind: 'persona_switch',
           kept: '当前对话风格没有改动',
-          next: retryNext,
+          next: error is PersonaNotFound ? '请重新打开面板后重新选择' : retryNext,
         ),
       );
     }
@@ -87,8 +87,6 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
     if (saved == null || !mounted) return;
     try {
       await widget.catalog.save(saved);
-      await widget.catalog.setActive(saved.id);
-      if (mounted) setState(() {});
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -100,7 +98,28 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           action: '保存自定义风格',
           kind: 'persona_save',
           kept: '原有风格配置没有改动',
-          next: retryNext,
+          next: error is PersonaValidationException ? '请按提示修改后重新保存' : retryNext,
+        ),
+      );
+      return;
+    }
+    try {
+      await widget.catalog.setActive(saved.id);
+      if (mounted) setState(() {});
+    } catch (error, stack) {
+      if (!mounted) return;
+      // 自定义风格已经写入，只是启用项没有改成功：先刷新列表，让用户能重新选择。
+      setState(() {});
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '启用自定义风格',
+          kind: 'persona_switch',
+          kept: '新风格已经保存，当前启用的风格没有改动',
+          next: '可以在列表里重新选择这条风格',
         ),
       );
     }
@@ -112,6 +131,8 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
       if (mounted) setState(() {});
     } catch (error, stack) {
       if (!mounted) return;
+      final untouched =
+          error is PersonaValidationException || error is PersonaNotFound;
       showToast(
         context,
         describeFailure(
@@ -120,7 +141,34 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '删除自定义风格',
           kind: 'persona_delete',
-          kept: '当前风格配置没有改动',
+          kept: untouched ? '当前风格配置没有改动' : '删除可能已经写入一部分，请重新打开面板核对',
+          next: error is PersonaNotFound
+              ? '请重新打开面板后核对列表'
+              : error is PersonaValidationException
+              ? '请重新打开面板后选择自定义风格'
+              : retryNext,
+        ),
+      );
+    }
+  }
+
+  Future<void> _resetToBuiltins() async {
+    try {
+      await widget.catalog.resetToBuiltins();
+      if (!mounted) return;
+      setState(() {});
+      showToast(context, '已恢复为内置人格，当前使用默认语气');
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '重置对话风格',
+          kind: 'persona_reset',
+          kept: '重置可能没有完全生效，请重新打开面板核对',
           next: retryNext,
         ),
       );
@@ -137,6 +185,13 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
       children: [
         if (catalog.problem case final problem?) ...[
           InlineNotice(message: problem),
+          SizedBox(height: theme.space.sm),
+          forui.FButton(
+            variant: forui.FButtonVariant.outline,
+            mainAxisSize: MainAxisSize.max,
+            onPress: _resetToBuiltins,
+            child: const Text('重置为内置人格'),
+          ),
           SizedBox(height: theme.space.sm),
         ],
         GroupCard(

@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/failure_notice.dart';
+import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/domain/models/backup_error.dart';
+import 'package:zhixin/domain/models/persona.dart';
 
 void main() {
   test('原始异常不进入说明，动作、保留状态与下一步都在', () {
@@ -78,5 +80,46 @@ void main() {
       kept: '本机数据没有改动',
     );
     expect(reset, contains('云端已重建'));
+  });
+
+  test('人格校验失败保留原因，下一步指向修改或重新导入', () {
+    final text = failureNotice(
+      const PersonaValidationException('人格设定 812 字，超出上限 12 字（上限 800 字）'),
+      action: '保存自定义风格',
+      kept: '原有风格配置没有改动',
+      next: '请按提示修改后重新保存',
+    );
+
+    expect(text, contains('812 字'));
+    expect(text, contains('原有风格配置没有改动'));
+    expect(text, contains('按提示修改后重新保存'));
+    expect(text, isNot(contains('保存自定义风格没有完成')));
+  });
+
+  test('人格不在清单里时给出重新选择的下一步', () {
+    final text = failureNotice(
+      const PersonaNotFound('custom-1'),
+      action: '切换对话风格',
+      kept: '当前对话风格没有改动',
+      next: '请重新打开面板后重新选择',
+    );
+
+    expect(text, contains('这个对话风格已经不在清单里'));
+    expect(text, contains('请重新打开面板后重新选择'));
+    expect(text, isNot(contains('custom-1')));
+  });
+
+  test('法律文档不可用保留读取原因，下一步可重新加载或换浏览器', () {
+    final text = failureNotice(
+      const LegalDocumentUnavailable('请求超时'),
+      action: '打开用户须知',
+      kept: '没有显示旧版正文',
+      next: '可以重新加载重试，或复制地址用浏览器打开',
+    );
+
+    expect(text, contains('法律文档读不出来（请求超时）'));
+    expect(text, contains('没有显示旧版正文'));
+    expect(text, contains('重新加载重试'));
+    expect(text, contains('用浏览器打开'));
   });
 }

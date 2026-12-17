@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_scope.dart';
+import '../application/failure_notice.dart';
 import '../application/legal_document_service.dart';
 import 'failure_feedback.dart';
 import 'legal_links.dart';
@@ -121,8 +122,18 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
       });
     } on LegalDocumentUnavailable catch (error) {
       if (!mounted) return;
+      final uri = source.lastUri;
       setState(() {
-        _error = error.message;
+        _error = failureNotice(
+          error,
+          action: '打开${widget.kind.title}',
+          kept: '没有显示旧版正文',
+          next: error.needsServerAddress
+              ? '请先检查服务地址，再重新加载'
+              : uri == null
+              ? '可以重新加载重试'
+              : '可以重新加载重试，或复制地址用浏览器打开',
+        );
         _text = null;
         _loading = false;
       });
@@ -137,7 +148,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
           stack,
           action: '打开${widget.kind.title}',
           kind: 'legal_document',
-          kept: '应用内的数据没有改动',
+          kept: '没有显示旧版正文，应用内的数据没有改动',
           next: '可以检查网络后重新加载',
         );
       });
@@ -148,9 +159,22 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
   Future<void> _openInBrowser() async {
     final uri = _source?.lastUri;
     if (uri == null) return;
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!opened && mounted) {
-      showToast(context, '没有找到可以打开网页的应用');
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        showToast(context, '没有找到可以打开网页的应用，请复制地址到浏览器打开');
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '用浏览器打开${widget.kind.title}',
+        kind: 'legal_document_browser',
+        kept: '当前页面没有改动',
+        next: '可以复制地址到浏览器打开',
+      );
     }
   }
 
@@ -223,9 +247,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
                 Text('这一页暂时打不开', style: theme.text.titleMedium),
                 SizedBox(height: theme.space.xs),
                 Text(
-                  _error == null
-                      ? '检查网络后重新加载。'
-                      : '$_error。检查网络后重新加载；也可以复制下面的地址，用浏览器打开。',
+                  _error ?? '可以重新加载重试。',
                   style: theme.text.bodyMedium.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),

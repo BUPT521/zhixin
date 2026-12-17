@@ -19,10 +19,16 @@ enum LegalDocumentKind {
 
 /// 正文读不出来时抛出的错误；界面据此显示“重新加载”，不退回本机保存的旧文本。
 class LegalDocumentUnavailable implements Exception {
-  const LegalDocumentUnavailable(this.message);
+  const LegalDocumentUnavailable(
+    this.message, {
+    this.needsServerAddress = false,
+  });
 
   /// 给界面看的说明，例如“请求超时”。
   final String message;
+
+  /// 失败原因是服务地址没有配置或格式不对：下一步是检查服务地址，而不是只重试加载。
+  final bool needsServerAddress;
 
   @override
   String toString() => 'LegalDocumentUnavailable: $message';
@@ -74,6 +80,8 @@ class LegalDocumentService implements LegalDocumentSource {
     if (cached != null && DateTime.now().difference(cached.at) < cacheTtl) {
       return cached.text;
     }
+    // 地址读不出来时不留下上一次的链接；失败页据此决定是否给出“用浏览器打开”。
+    _last = null;
     final uri = (await _baseUri()).resolve(kind.path);
     _last = uri;
     final http.Response response;
@@ -86,7 +94,10 @@ class LegalDocumentService implements LegalDocumentSource {
     } on http.ClientException {
       throw const LegalDocumentUnavailable('网络不可用');
     } on FormatException {
-      throw const LegalDocumentUnavailable('服务地址格式不对');
+      throw const LegalDocumentUnavailable(
+        '服务地址格式不对',
+        needsServerAddress: true,
+      );
     }
     if (response.statusCode != 200) {
       throw LegalDocumentUnavailable('服务端返回 ${response.statusCode}');
@@ -102,10 +113,18 @@ class LegalDocumentService implements LegalDocumentSource {
   /// 把当前服务地址拼成结尾带斜杠的基地址，保留自建实例的路径前缀。
   Future<Uri> _baseUri() async {
     final raw = (await serverBaseUrl()).trim();
-    if (raw.isEmpty) throw const LegalDocumentUnavailable('服务地址还没有配置');
+    if (raw.isEmpty) {
+      throw const LegalDocumentUnavailable(
+        '服务地址还没有配置',
+        needsServerAddress: true,
+      );
+    }
     final parsed = Uri.tryParse(raw);
     if (parsed == null || !parsed.hasScheme) {
-      throw const LegalDocumentUnavailable('服务地址格式不对');
+      throw const LegalDocumentUnavailable(
+        '服务地址格式不对',
+        needsServerAddress: true,
+      );
     }
     return parsed.path.endsWith('/')
         ? parsed
