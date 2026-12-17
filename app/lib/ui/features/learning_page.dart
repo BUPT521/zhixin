@@ -664,29 +664,12 @@ class _LearningPageState extends State<LearningPage>
   }
 
   Future<void> _editTags(Question question) async {
-    final controller = TextEditingController(
-      text: question.tags.map((tag) => tag.name).join('、'),
-    );
     final raw = await showZhixinDialog<String>(
       context: context,
-      builder: (dialogContext) => ZhixinDialogLayout(
-        title: const Text('编辑知识点标签'),
-        content: forui.FTextField(
-          control: .managed(controller: controller),
-          label: const Text('标签名（逗号或空格分隔）'),
-          hint: '例如：极限、洛必达法则',
-        ),
-        actions: [
-          cancelZhixinButton(dialogContext),
-          confirmZhixinButton(
-            dialogContext,
-            label: '保存',
-            onPress: () => Navigator.of(dialogContext).pop(controller.text),
-          ),
-        ],
+      builder: (_) => _TagEditorDialog(
+        initialText: question.tags.map((tag) => tag.name).join('、'),
       ),
     );
-    controller.dispose();
     if (raw == null || !mounted) return;
     final names = raw
         .split(RegExp(r'[,，、\s]+'))
@@ -1481,4 +1464,53 @@ class _AnswerDraft {
     checkable.trim(),
     correct,
   );
+}
+
+/// 编辑知识点标签的对话框。
+///
+/// 输入控制器由对话框自己持有：`showZhixinDialog` 返回时退场动画还没有走完，
+/// 调用方在那时 dispose 会让退场中的输入框继续使用已释放的控制器。
+class _TagEditorDialog extends StatefulWidget {
+  const _TagEditorDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_TagEditorDialog> createState() => _TagEditorDialogState();
+}
+
+class _TagEditorDialogState extends State<_TagEditorDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ZhixinDialogLayout(
+      title: const Text('编辑知识点标签'),
+      content: forui.FTextField(
+        control: .managed(controller: _controller),
+        label: const Text('标签名（逗号或空格分隔）'),
+        hint: '例如：极限、洛必达法则',
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(
+          context,
+          label: '保存',
+          onPress: () => Navigator.of(context).pop(_controller.text),
+        ),
+      ],
+    );
+  }
 }

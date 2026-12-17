@@ -235,6 +235,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('保存知识点标签后关闭对话框，不再使用已释放的输入控制器', (tester) async {
+    await openApp(tester);
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '标签回归题目'),
+    ))!;
+    await tester.pumpAndSettle();
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => LearningPage(questionId: questionId),
+      ),
+    );
+    await settle(tester);
+
+    await tester.tap(find.text('+ 标签'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'calculus calculus');
+    await tester.tap(find.text('保存'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    final names = (await tester.runAsync(() async {
+      final view = await scope!.chat.learning.loadQuestion(questionId);
+      return view.question.tags.map((tag) => tag.name).toList();
+    }))!;
+    expect(names, ['calculus']);
+  });
+
   testWidgets('返回时草稿保存失败会留在学习页', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(() async {
