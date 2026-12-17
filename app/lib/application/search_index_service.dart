@@ -375,6 +375,31 @@ class SearchIndexService {
     return future;
   }
 
+  /// 只处理提交回调带来的这些来源，供业务写入后的增量更新使用。
+  ///
+  /// 调用方负责把行标识解析成定位；真正写库前仍按当前记录复核版本，源已不存在
+  /// 就删除对应条目。索引还未建立、数据代次变化、可发送范围变化或定位解析有
+  /// 缺口时，[refreshChanged] 退回一次全量刷新。来源戳表只在全量刷新里维护，
+  /// 增量写成功后下一次全量核对会顺手补上对应戳。
+  Future<IndexRefreshResult> refreshChanged(
+    Iterable<SemanticLocator> locators,
+  ) {
+    final changed = <String, SemanticLocator>{
+      for (final locator in locators) locator.sourceKey: locator,
+    }.values.toList(growable: false);
+    if (changed.isEmpty) {
+      return Future<IndexRefreshResult>.value(const IndexRefreshResult());
+    }
+    final running = _refreshing;
+    if (running != null) {
+      _catchUpPending = true;
+      return running;
+    }
+    final future = _refreshChanged(_generation, changed);
+    _refreshing = future;
+    return future;
+  }
+
   /// 在单一混合 collection 上执行全文与可选向量召回，融合后回库核对范围与版本。
   Future<IndexResult> search(
     String query, {

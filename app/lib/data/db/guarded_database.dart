@@ -21,11 +21,25 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
   /// 提交落库后、最外层写锁释放后回调受影响的业务表，用于排入同步与索引刷新。
   void Function(Set<String> tables)? onCommitted;
 
+  /// 与 [onCommitted] 同时回调改到的行标识（表名到主键集合）。
+  ///
+  /// 只有经过 [WriteTransaction] 登记行或同步落库的行才有明细；某个受影响表
+  /// 没有对应明细时，订阅方按“需要整表核对”处理，不能把它当成零行变化。
+  void Function(Set<String> tables, Map<String, Set<String>> rows)?
+  onCommittedWithRows;
+
   /// 提交收尾回调自身抛错时记录异常；不影响已经提交的写入结果。
   void Function(Object error, StackTrace stack)? onCommitError;
 
   static final Object _txnScope = Object();
   static final Object _touchedScope = Object();
+  static final Object _rowsScope = Object();
+
+  /// 登记当前事务改到的一行；不在写事务里时为空操作。
+  static void recordTouchedRow(String table, String rowId) {
+    final sink = Zone.current[_rowsScope] as void Function(String, String)?;
+    sink?.call(table, rowId);
+  }
 
   RawDatabase get _db => resolve();
 
@@ -149,36 +163,60 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     }
     return gate.exclusive(() {
       final changed = <String>{};
+      final changedRows = <String, Set<String>>{};
+      void recordRow(String table, String rowId) {
+        changedRows.putIfAbsent(table, () => <String>{}).add(rowId);
+      }
+
       return _db
           .transaction<T>(
             (txn) => runZoned(
               () => action(txn, changed),
-              zoneValues: {_txnScope: txn, _touchedScope: changed},
+              zoneValues: {
+                _txnScope: txn,
+                _touchedScope: changed,
+                _rowsScope: recordRow,
+              },
             ),
           )
           .then((result) {
             if (changed.isNotEmpty) {
               final batch = Set<String>.unmodifiable(changed);
+              final rowBatch = <String, Set<String>>{
+                for (final entry in changedRows.entries)
+                  entry.key: Set<String>.unmodifiable(entry.value),
+              };
               try {
                 gate.runWithoutScope(() => _changes.publish(changed));
               } catch (error, stack) {
                 // 表变更通知已经抛错也不能把已提交的事务回报为失败。
                 _reportCommitError(error, stack);
               }
-              gate.scheduleAfterExclusive(() => _notifyCommitted(batch));
+              gate.scheduleAfterExclusive(
+                () => _notifyCommitted(batch, rowBatch),
+              );
             }
             return result;
           });
     });
   }
 
-  void _notifyCommitted(Set<String> tables) {
+  void _notifyCommitted(Set<String> tables, Map<String, Set<String>> rows) {
     final callback = onCommitted;
-    if (callback == null) return;
-    try {
-      callback(tables);
-    } catch (error, stack) {
-      _reportCommitError(error, stack);
+    if (callback != null) {
+      try {
+        callback(tables);
+      } catch (error, stack) {
+        _reportCommitError(error, stack);
+      }
+    }
+    final rowsCallback = onCommittedWithRows;
+    if (rowsCallback != null) {
+      try {
+        rowsCallback(tables, rows);
+      } catch (error, stack) {
+        _reportCommitError(error, stack);
+      }
     }
   }
 

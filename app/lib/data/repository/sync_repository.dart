@@ -418,6 +418,6 @@ class SyncRepository {
         fields.values.toList(),
       );
     }
-    txn.touchTable(row.tableName);
+    txn.touchRow(row.tableName, row.rowId);
   }
 }

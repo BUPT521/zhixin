@@ -1344,6 +1344,200 @@ class EvidenceRepository {
     }
   }
 
+  /// 把提交回调里的表与行标识还原为索引来源定位，供增量刷新只处理变化来源。
+  ///
+  /// 读取当前行（包含软删除）的定位列，不读取正文；题目变化连同它的作答
+  /// 一起返回，因为作答是否仍是来源依赖题目的删除状态。请求的行查不到、
+  /// 或表不在来源集合里时 [unresolved] 为真，调用方应退回全量扫描。
+  Future<({List<SemanticLocator> locators, bool unresolved})>
+  semanticLocatorsForRows(Map<String, Set<String>> rows) async {
+    final locators = <String, SemanticLocator>{};
+    var unresolved = false;
+    void add(SemanticLocator locator) {
+      locators[locator.sourceKey] = locator;
+    }
+
+    void markMissing(Set<String> requested, Set<String> found) {
+      if (requested.any((id) => !found.contains(id))) unresolved = true;
+    }
+
+    for (final entry in rows.entries) {
+      final ids = entry.value;
+      if (ids.isEmpty) continue;
+      final requested = jsonEncode(ids.toList(growable: false));
+      switch (entry.key) {
+        case 'material_page':
+          final found = await _db.rawQuery(
+            'SELECT id, material_id, page_no FROM material_page '
+            'WHERE id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          final foundIds = <String>{};
+          for (final row in found) {
+            final id = row['id'] as String;
+            foundIds.add(id);
+            final materialId = row['material_id'] as String;
+            final pageNo = row['page_no'] as int;
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.materialPage.value,
+                sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
+                materialId: materialId,
+                pageNo: pageNo,
+              ),
+            );
+          }
+          markMissing(ids, foundIds);
+        case 'question':
+          final found = await _db.rawQuery(
+            'SELECT id, conversation_id, material_id, page_no FROM question '
+            'WHERE id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          final foundIds = <String>{};
+          for (final row in found) {
+            final id = row['id'] as String;
+            foundIds.add(id);
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.question.value,
+                sourceKey: EvidenceId.question(id).value,
+                questionId: id,
+                conversationId: row['conversation_id'] as String?,
+                materialId: row['material_id'] as String?,
+                pageNo: row['page_no'] as int?,
+              ),
+            );
+          }
+          markMissing(ids, foundIds);
+          // 题目被删或恢复会改变其作答是否仍是索引来源，所以一并带上作答。
+          final attempts = await _db.rawQuery(
+            'SELECT a.id, a.question_id, q.conversation_id, q.material_id '
+            'FROM attempt a JOIN question q ON q.id = a.question_id '
+            'WHERE a.question_id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          for (final row in attempts) {
+            final attemptId = row['id'] as String;
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.answer.value,
+                sourceKey: EvidenceId.attempt(attemptId).value,
+                attemptId: attemptId,
+                questionId: row['question_id'] as String,
+                conversationId: row['conversation_id'] as String?,
+                materialId: row['material_id'] as String?,
+              ),
+            );
+          }
+        case 'message':
+          final found = await _db.rawQuery(
+            'SELECT m.id, m.conversation_id, m.question_id, c.material_id '
+            'FROM message m LEFT JOIN conversation c '
+            'ON c.id = m.conversation_id '
+            'WHERE m.id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          final foundIds = <String>{};
+          for (final row in found) {
+            final id = row['id'] as String;
+            foundIds.add(id);
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.message.value,
+                sourceKey: EvidenceId.message(id).value,
+                messageId: id,
+                conversationId: row['conversation_id'] as String,
+                questionId: row['question_id'] as String?,
+                materialId: row['material_id'] as String?,
+              ),
+            );
+          }
+          markMissing(ids, foundIds);
+        case 'attempt':
+          final found = await _db.rawQuery(
+            'SELECT a.id, a.question_id, q.conversation_id, q.material_id '
+            'FROM attempt a LEFT JOIN question q ON q.id = a.question_id '
+            'WHERE a.id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          final foundIds = <String>{};
+          for (final row in found) {
+            final attemptId = row['id'] as String;
+            foundIds.add(attemptId);
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.answer.value,
+                sourceKey: EvidenceId.attempt(attemptId).value,
+                attemptId: attemptId,
+                questionId: row['question_id'] as String,
+                conversationId: row['conversation_id'] as String?,
+                materialId: row['material_id'] as String?,
+              ),
+            );
+          }
+          markMissing(ids, foundIds);
+        case 'material':
+          final found = await _db.rawQuery(
+            'SELECT id FROM material '
+            'WHERE id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          markMissing(ids, {for (final row in found) row['id'] as String});
+          final pages = await _db.rawQuery(
+            'SELECT material_id, page_no FROM material_page '
+            'WHERE material_id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          for (final row in pages) {
+            final materialId = row['material_id'] as String;
+            final pageNo = row['page_no'] as int;
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.materialPage.value,
+                sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
+                materialId: materialId,
+                pageNo: pageNo,
+              ),
+            );
+          }
+        case 'conversation':
+          final found = await _db.rawQuery(
+            'SELECT id FROM conversation '
+            'WHERE id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          markMissing(ids, {for (final row in found) row['id'] as String});
+          final messages = await _db.rawQuery(
+            'SELECT m.id, m.conversation_id, m.question_id, c.material_id '
+            'FROM message m LEFT JOIN conversation c '
+            'ON c.id = m.conversation_id '
+            'WHERE m.conversation_id IN (SELECT value FROM json_each(?))',
+            [requested],
+          );
+          for (final row in messages) {
+            final id = row['id'] as String;
+            add(
+              SemanticLocator(
+                kind: EvidenceKind.message.value,
+                sourceKey: EvidenceId.message(id).value,
+                messageId: id,
+                conversationId: row['conversation_id'] as String,
+                questionId: row['question_id'] as String?,
+                materialId: row['material_id'] as String?,
+              ),
+            );
+          }
+        default:
+          unresolved = true;
+      }
+    }
+    return (
+      locators: locators.values.toList(growable: false),
+      unresolved: unresolved,
+    );
+  }
+
   /// 从删除前的整行还原来源定位；字段缺失时返回空。
   SemanticLocator? semanticLocatorOfRemovedRow(
     String table,

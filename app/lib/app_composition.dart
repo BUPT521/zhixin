@@ -69,6 +69,7 @@ import 'data/repository/study_log_repository.dart';
 import 'data/repository/task_repository.dart';
 import 'data/vector/embedding_config_store.dart';
 import 'domain/models/restore_inspection.dart';
+import 'domain/rules/embedding.dart';
 import 'domain/rules/schema_version.dart';
 import 'domain/rules/time_policy.dart';
 import 'platform/app_info.dart';
@@ -273,6 +274,17 @@ class AppComposition {
     'message',
     'attempt',
   };
+
+  /// 来源的父记录；它们变化会连带改变子来源是否仍有效，更新前要换成子来源。
+  static const Set<String> searchIndexParentTables = {
+    'material',
+    'conversation',
+  };
+
+  /// 提交回调里的表与行标识到索引来源定位；解析有缺口时调用方退回全量刷新。
+  Future<({List<SemanticLocator> locators, bool unresolved})>
+  semanticLocatorsForIndexRows(Map<String, Set<String>> rows) =>
+      _evidenceRepository.semanticLocatorsForRows(rows);
 
   SearchIndexService get _searchIndex =>
       _searchIndexService ??= SearchIndexService(
@@ -534,9 +546,9 @@ class AppComposition {
     if (previousFailure != null) {
       crashLog.record(previousFailure, previousStack, kind: 'startup_previous');
     }
-    _db.onCommitted = (tables) {
+    _db.onCommittedWithRows = (tables, rows) {
       if (tables.any(syncedTableNames.contains)) _localDataChanges++;
-      maintenance.onCommitted(tables);
+      maintenance.onCommitted(tables, rows);
     };
     _db.onCommitError = (error, stack) =>
         crashLog.record(error, stack, kind: 'post_commit');

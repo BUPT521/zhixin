@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'app_composition.dart';
+import 'application/search_index_service.dart';
 import 'data/asset_store.dart';
 import 'data/attachment_store.dart';
 import 'data/db/drift/tables.dart' show syncedTableNames;
@@ -28,6 +29,13 @@ class AppMaintenance {
   Timer? _maintenanceTimer;
   bool _disposed = false;
 
+  final SearchIndexChangeQueue _indexChanges = SearchIndexChangeQueue(
+    tables: {
+      ...AppComposition.searchIndexSourceTables,
+      ...AppComposition.searchIndexParentTables,
+    },
+  );
+
   void scheduleAttachmentMaintenance() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_disposed) return;
@@ -41,6 +49,9 @@ class AppMaintenance {
       }
       unawaited(maintainAttachments());
       unawaited(maintainAssetPresence());
+      if (_composition.currentSearchIndex?.configured == true) {
+        unawaited(refreshSearchIndexNowAndWait());
+      }
     });
   }
 
@@ -134,7 +145,10 @@ class AppMaintenance {
     });
   }
 
-  void onCommitted(Set<String> tables) {
+  void onCommitted(
+    Set<String> tables, [
+    Map<String, Set<String>> rows = const {},
+  ]) {
     if (_disposed || _composition.closing) return;
     final sync = _composition.sync;
     if (shouldScheduleSync(tables) &&
@@ -149,7 +163,12 @@ class AppMaintenance {
         ),
       );
     }
-    if (!tables.any(AppComposition.searchIndexSourceTables.contains)) return;
+    final tracked = {
+      ...AppComposition.searchIndexSourceTables,
+      ...AppComposition.searchIndexParentTables,
+    };
+    if (!tables.any(tracked.contains)) return;
+    _indexChanges.add(tables, rows);
     refreshSearchIndex();
   }
 
@@ -168,7 +187,7 @@ class AppMaintenance {
     final scheduledEpoch = _composition.operationEpoch;
     _searchIndexRefreshTimer = Timer(searchIndexQuietPeriod, () {
       _searchIndexRefreshTimer = null;
-      unawaited(refreshSearchIndexNowAndWait(expectedEpoch: scheduledEpoch));
+      unawaited(_refreshScheduledIndex(expectedEpoch: scheduledEpoch));
     });
   }
 
@@ -203,6 +222,58 @@ class AppMaintenance {
     }
   }
 
+  /// 定时器到点后的索引更新：有明确的变更行时只处理这些来源，否则全量扫描。
+  ///
+  /// 解析不出行到来源的定位（例如行已被彻底删除，或表结构不认识）时退回全量。
+  /// 失败或迟到跳过的批次放回队列，等下一次提交或定期核对再处理。
+  Future<void> _refreshScheduledIndex({int? expectedEpoch}) async {
+    if (_disposed || _composition.closing) return;
+    if (expectedEpoch != null && expectedEpoch != _composition.operationEpoch) {
+      return;
+    }
+    if (expectedEpoch != null) {
+      try {
+        await _composition.gate.shared(() => Future<void>.value());
+      } catch (_) {
+        return;
+      }
+      if (_disposed ||
+          _composition.closing ||
+          expectedEpoch != _composition.operationEpoch) {
+        return;
+      }
+    }
+    final index = _composition.currentSearchIndex;
+    if (index == null || index.closed) return;
+    final batch = _indexChanges.take();
+    if (batch.isEmpty) return;
+    try {
+      IndexRefreshResult result;
+      if (batch.fullScan) {
+        result = await index.refresh();
+      } else {
+        final resolved = await _composition.semanticLocatorsForIndexRows(
+          batch.rows,
+        );
+        if (resolved.unresolved) {
+          result = await index.refresh();
+        } else if (resolved.locators.isEmpty) {
+          return;
+        } else {
+          result = await index.refreshChanged(resolved.locators);
+        }
+      }
+      if (result.failure != IndexFailure.none ||
+          result.failed > 0 ||
+          result.lateSkipped > 0) {
+        _indexChanges.putBack(batch);
+      }
+    } catch (error, stack) {
+      _indexChanges.putBack(batch);
+      _composition.crashLog.record(error, stack, kind: 'semantic_index');
+    }
+  }
+
   void cancelIndexTimer() {
     _searchIndexRefreshTimer?.cancel();
     _searchIndexRefreshTimer = null;
@@ -211,8 +282,76 @@ class AppMaintenance {
   Future<void> dispose() async {
     _disposed = true;
     cancelIndexTimer();
+    _indexChanges.clear();
     _maintenanceTimer?.cancel();
     _maintenanceTimer = null;
     await _attachments;
+  }
+}
+
+/// 一次索引更新要处理的变更行：没有精确行时 [fullScan] 为真。
+class SearchIndexChangeBatch {
+  const SearchIndexChangeBatch({required this.fullScan, required this.rows});
+
+  final bool fullScan;
+  final Map<String, Set<String>> rows;
+
+  bool get isEmpty =>
+      !fullScan && rows.values.every((identifiers) => identifiers.isEmpty);
+}
+
+/// 提交回调累积下来的索引待处理行。
+///
+/// 同一行多次编辑只留一份；没有行明细的表变化（例如直接按条件删除、旧写入口）
+/// 或父记录变化都合并成全量扫描标记。批次取出后新来的变更继续留在队列里，旧批次
+/// 处理失败时可以放回并与新变更合并。
+class SearchIndexChangeQueue {
+  SearchIndexChangeQueue({required this.tables});
+
+  final Set<String> tables;
+  final Map<String, Set<String>> _rows = {};
+  bool _fullScan = false;
+
+  bool get isEmpty => !_fullScan && _rows.isEmpty;
+
+  void add(Set<String> changedTables, Map<String, Set<String>> rows) {
+    for (final table in changedTables) {
+      if (!tables.contains(table)) continue;
+      final identifiers = rows[table];
+      if (identifiers == null || identifiers.isEmpty) {
+        _fullScan = true;
+        continue;
+      }
+      _rows.putIfAbsent(table, () => <String>{}).addAll(identifiers);
+    }
+  }
+
+  SearchIndexChangeBatch take() {
+    final batch = SearchIndexChangeBatch(
+      fullScan: _fullScan,
+      rows: {
+        for (final entry in _rows.entries)
+          entry.key: Set<String>.of(entry.value),
+      },
+    );
+    _fullScan = false;
+    _rows.clear();
+    return batch;
+  }
+
+  void putBack(SearchIndexChangeBatch batch) {
+    if (batch.fullScan) {
+      _fullScan = true;
+      _rows.clear();
+      return;
+    }
+    for (final entry in batch.rows.entries) {
+      _rows.putIfAbsent(entry.key, () => <String>{}).addAll(entry.value);
+    }
+  }
+
+  void clear() {
+    _fullScan = false;
+    _rows.clear();
   }
 }

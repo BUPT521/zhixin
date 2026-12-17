@@ -1054,4 +1054,191 @@ void main() {
     expect(store.lastRemovedEntries, longChunks - 1);
     expect(second.removed, longChunks - 1);
   });
+
+  test('refreshChanged 只读取并更新给定的一条材料页', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    await r.service.refresh();
+    r.repository.bodyBatchSizes.clear();
+    final stampScansBefore = r.repository.stampScans;
+
+    await r.materials.correctPage(
+      pageId: r.corpus.pageA1,
+      content: _revisedEntropy,
+    );
+    final source = await r.repository.semanticSourceOfRow(
+      'material_page',
+      r.corpus.pageA1,
+    );
+    final refresh = await r.service.refreshChanged([source!.locator]);
+
+    expect(refresh.failed, 0);
+    expect(refresh.total, 1);
+    expect(refresh.scanned, 1);
+    expect(refresh.contentRead, 1);
+    expect(refresh.chunked, 1);
+    expect(refresh.textWritten, 1);
+    expect(refresh.embedded, 1);
+    expect(r.repository.bodyBatchSizes, [1]);
+    expect(r.repository.stampScans, stampScansBefore, reason: '增量刷新不读全量来源扫描');
+    expect(r.repository.fullScans, 0);
+    expect(r.index.entryCount, 8);
+    final indexed = r.index.indexedSources([
+      source.locator.sourceKey,
+    ])[source.locator.sourceKey]!;
+    expect(indexed.sourceVersion, source.sourceVersion);
+    expect(indexed.hasVector, isTrue);
+    final search = await r.service.search(
+      _revisedEntropy,
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(
+      search.hits.any((hit) => hit.identity == source.locator.sourceKey),
+      isTrue,
+    );
+  });
+
+  test('refreshChanged 能写入新增来源并删除已经消失的来源', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    await r.service.refresh();
+    r.repository.bodyBatchSizes.clear();
+
+    final pageId = await r.materials.addPage(
+      materialId: r.corpus.materialB,
+      pageNo: 2,
+      content: _addedPage,
+    );
+    final added = await r.repository.semanticSourceOfRow(
+      'material_page',
+      pageId,
+    );
+    final created = await r.service.refreshChanged([added!.locator]);
+    expect(created.failed, 0);
+    expect(created.textWritten, 1);
+    expect(created.embedded, 1);
+    expect(created.contentRead, 1);
+    expect(created.total, 1);
+    expect(r.index.sourceCount, 9);
+    expect(r.index.entryCount, 9);
+
+    await deleteRows(
+      r.rig.db,
+      'material_page',
+      where: 'id = ?',
+      whereArgs: [pageId],
+    );
+    final deleted = await r.service.refreshChanged([added.locator]);
+    expect(deleted.failed, 0);
+    expect(deleted.textWritten, 0);
+    expect(deleted.embedded, 0);
+    expect(deleted.removed, 1);
+    expect(r.index.sourceCount, 8);
+    expect(r.index.entryCount, 8);
+    expect(r.index.indexedSources([added.locator.sourceKey]), isEmpty);
+    expect(r.repository.bodyBatchSizes, [1, 1]);
+    expect(r.repository.fullScans, 0);
+  });
+
+  test('refreshChanged 写讨论消息时只写全文，不请求嵌入', () async {
+    final client = _FailableClient(
+      FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+    );
+    final r = await _buildRig(clientFor: (_) => client);
+    addTearDown(r.close);
+    await r.service.refresh();
+    client.embedded.clear();
+
+    final message = await r.conversations.append(
+      r.corpus.conversationA,
+      role: MessageRole.user,
+      content: _addedMessage,
+    );
+    final source = await r.repository.semanticSourceOfRow(
+      'message',
+      message.id,
+    );
+    final refresh = await r.service.refreshChanged([source!.locator]);
+    expect(refresh.failed, 0);
+    expect(refresh.textWritten, 1);
+    expect(refresh.embedded, 0);
+    expect(refresh.contentRead, 1);
+    expect(client.embedded, isEmpty);
+    final indexed = r.index.indexedSources([
+      source.locator.sourceKey,
+    ])[source.locator.sourceKey]!;
+    expect(indexed.hasVector, isFalse);
+    expect(r.index.entryCount, 9);
+  });
+
+  test('索引还没建好时 refreshChanged 会转成全量刷新', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    final source = await r.repository.semanticSourceOfRow(
+      'material_page',
+      r.corpus.pageA1,
+    );
+    final refresh = await r.service.refreshChanged([source!.locator]);
+    expect(refresh.failed, 0);
+    expect(refresh.scanned, 8);
+    expect(refresh.textWritten, 8);
+    expect(refresh.embedded, 4);
+    expect(r.repository.stampScans, 1);
+    expect(r.index.entryCount, 8);
+  });
+
+  test('提交行标识能还原出跨表来源，父记录变化带上子来源', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    final questionId =
+        (await r.rig.db.rawQuery('SELECT id FROM question LIMIT 1'))
+                .single['id']
+            as String;
+    final resolved = await r.repository.semanticLocatorsForRows({
+      'material': {r.corpus.materialA},
+      'question': {questionId},
+    });
+    expect(resolved.unresolved, isFalse);
+    final byKind = <String, Set<String>>{};
+    for (final locator in resolved.locators) {
+      byKind.putIfAbsent(locator.kind, () => <String>{}).add(locator.sourceKey);
+    }
+    expect(
+      byKind['material_page'],
+      containsAll([
+        _pageKey(r.corpus.materialA, 1),
+        _pageKey(r.corpus.materialA, 2),
+      ]),
+    );
+    expect(byKind['question'], {EvidenceId.question(questionId).value});
+    expect(byKind['answer'], hasLength(1), reason: '题目变化要带上其作答');
+
+    final missing = await r.repository.semanticLocatorsForRows({
+      'material_page': {'not-a-real-page'},
+    });
+    expect(missing.unresolved, isTrue);
+    expect(missing.locators, isEmpty);
+    final unknown = await r.repository.semanticLocatorsForRows({
+      'learning_goal': {'some-id'},
+    });
+    expect(unknown.unresolved, isTrue);
+  });
+
+  test('写事务提交回调带出改到的行，供索引队列合并', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    final batches = <({Set<String> tables, Map<String, Set<String>> rows})>[];
+    r.rig.db.onCommittedWithRows = (tables, rows) {
+      batches.add((tables: tables, rows: rows));
+    };
+    final pageId = await r.materials.addPage(
+      materialId: r.corpus.materialB,
+      pageNo: 2,
+      content: _addedPage,
+    );
+    final batch = batches.last;
+    expect(batch.tables, contains('material_page'));
+    expect(batch.rows['material_page'], contains(pageId));
+    expect(batch.rows['material'], contains(r.corpus.materialB));
+  });
 }

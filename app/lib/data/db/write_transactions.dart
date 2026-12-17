@@ -28,11 +28,18 @@ class WriteTransaction {
   /// 记录本次事务触及的表名，供 [GuardedDatabase] 在提交后刷新订阅与向量索引。
   void touchTable(String table) => _changedTables.add(table);
 
+  /// 记录本次事务改到的一行，供提交后的索引待处理队列只处理变化的来源。
+  void touchRow(String table, String rowId) {
+    touchTable(table);
+    GuardedDatabase.recordTouchedRow(table, rowId);
+  }
+
   /// 登记单行待同步进 `sync_outbox`（仅对 syncedTableNames 生效）。
   Future<void> enqueueOutbox(String tableName, String rowId) async {
     if (!syncedTableNames.contains(tableName)) return;
     _changedTables.add(tableName);
     _changedTables.add('sync_outbox');
+    GuardedDatabase.recordTouchedRow(tableName, rowId);
     final nowIso = stamp;
     await executor.execute(
       'INSERT INTO sync_outbox (table_name, row_id, queued_at) VALUES (?, ?, ?) '
