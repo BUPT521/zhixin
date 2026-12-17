@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>知新 · 研习本｜交互原型</title>
 <style>
 *{box-sizing:border-box}
-:root{--blue:#245be0;--ink:#182239;--muted:#606e83;--line:#e2e6ed;--soft:#f3f5f9;--tint:#edf3ff;--paper:#fff;
+:root{--blue:#245be0;--ink:#182239;--muted:#56657c;--line:#e2e6ed;--soft:#f3f5f9;--tint:#edf3ff;--paper:#fff;
  --stage:#e7ebf2;--dot:#d0d7e3;--gold:#99500c;--cream:#fff5df;--green:#167152;--mark:#ffe69a;--book:#fcfaf4;
  --face:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;--math:Georgia,"Times New Roman","STSong","SimSun",serif}
 .dark{color-scheme:dark;--blue:#91b8ff;--ink:#edf2ff;--muted:#a4b2cb;--line:#303c51;--soft:#202c40;--tint:#1c335b;--paper:#131c2c;
@@ -72,9 +72,9 @@ main{padding-bottom:18px}
 .hero .metric{display:flex;align-items:baseline;gap:3px;margin:2px 0 17px;font-weight:500}
 .hero button{background:white;color:#143db4;font-weight:700;padding:0 17px;min-height:44px;border-radius:24px}
 .hero .row{font-size:14px;font-weight:600;letter-spacing:1px}
-.summary{font-size:14px;padding:8px 2px;border-bottom:1px solid var(--line);color:var(--muted)}
+.summary{font-size:14px;padding:5px 2px;border-bottom:1px solid var(--line);color:var(--muted)}
 .summary b{font-size:17px;color:var(--ink)}
-.section{margin:18px 0 5px;min-height:40px}
+.section{margin:14px 0 2px;min-height:40px}
 .item{display:flex;width:100%;text-align:left;padding:12px 0;gap:14px;align-items:center;border-radius:0}
 .item+.item{border-top:1px solid var(--line)}
 .item b,.item small{display:block;overflow-wrap:anywhere}
@@ -83,7 +83,7 @@ main{padding-bottom:18px}
 .item>svg:last-child{color:var(--muted)}
 .tile{display:grid;place-items:center;width:46px;height:46px;background:var(--tint);border-radius:13px;color:var(--blue);flex:none}
 .cover{width:45px;height:56px;overflow:hidden;border-radius:3px 6px 6px 3px;box-shadow:0 3px 6px #162b4e26;flex-shrink:0}
-.task{padding:12px 13px;border-radius:14px;background:var(--soft);font-size:14px}
+.task{padding:3px 13px;border-radius:14px;background:var(--soft);font-size:14px}
 .task button{justify-content:start;text-align:left}
 .task .done{text-decoration:line-through;color:var(--muted)}
 .nav{display:flex;align-items:center;justify-content:space-around;padding:10px 0 max(11px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--paper)}
@@ -103,9 +103,9 @@ main{padding-bottom:18px}
 .math,.formula{font:italic 1.12em var(--math)}
 .graph{display:block;width:100%;height:175px;margin:7px auto 4px}
 .answer{margin-top:12px;border-top:1px solid var(--line);padding-top:14px}
-.answer textarea{width:100%;resize:vertical;display:block;min-height:90px;line-height:37px;margin:5px 0 18px;font:italic 21px/37px var(--math);background:repeating-linear-gradient(transparent 0 36px,var(--line) 36px 37px);border-radius:0}
+.answer textarea{width:100%;resize:none;display:block;min-height:90px;line-height:37px;margin:5px 0 18px;font:italic 21px/37px var(--math);background:repeating-linear-gradient(transparent 0 36px,var(--line) 36px 37px);border-radius:0}
 textarea::placeholder,input::placeholder{font:normal 15px/37px var(--face);color:var(--muted)}
-.hint,.notice{background:var(--cream);padding:10px 14px 14px;border-radius:16px}
+.hint,.notice{background:var(--cream);padding:6px 14px 14px;border-radius:16px}
 .hint b,.hint .link,.notice{color:var(--gold)}
 .hint p{font-size:15px;line-height:1.7}
 .hint .row{gap:6px}
@@ -121,9 +121,19 @@ textarea::placeholder,input::placeholder{font:normal 15px/37px var(--face);color
 .note{margin-top:14px;padding:14px;border-radius:16px;background:var(--tint);line-height:1.8}
 .answer .panel{margin:0}
 .rating{padding:9px 10px;border:1px solid var(--line);border-radius:10px;min-height:44px;width:100%;font-size:14px}
-.book{background:var(--book);border-radius:17px;padding:21px 20px 20px;margin:0 14px}
-.chapter{font:13px var(--face);color:var(--muted);letter-spacing:1px}
-.book h1{font:700 26px/1.5 var(--math);margin:14px 0 8px}
+.book{background:var(--book);border-radius:17px;padding:8px 20px 20px;margin:0 14px}
+.chapter{font:13px var(--face);color:var(--muted);letter-spacing:1px;margin:0 -12px 0 -3px}
+.chapter .row{gap:0}
+.chapter .page{white-space:nowrap;font-variant-numeric:tabular-nums}
+.chapter .index{padding-left:3px}
+.book .num{margin-right:16px}
+.formula{white-space:nowrap;overflow:auto;justify-content:safe center}
+.concept{margin-top:20px}
+.ratio{display:flex;gap:3px;margin:14px 0 6px}
+.ratio i{height:26px;flex:1;background:var(--blue);border-radius:4px}
+.ratio i:nth-child(n+5){background:#91a4c659}
+.question-num{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:500;margin-left:9px;font-size:14px}
+.book h1{font:700 26px/1.5 var(--math);margin:4px 0 8px}
 .book p{font:17px/1.8 var(--math);letter-spacing:.35px}
 mark{color:inherit;background:linear-gradient(transparent 18%,var(--mark) 18% 94%,transparent 94%)}
 .formula{display:flex;justify-content:center;align-items:center;gap:9px;margin:15px 0;font-size:21px}
@@ -153,13 +163,60 @@ mark{color:inherit;background:linear-gradient(transparent 18%,var(--mark) 18% 94
 .center h2{margin:16px 0}
 .offline{background:var(--cream);color:var(--gold);text-align:center;padding:6px;font-size:13px}
 [hidden]{display:none!important}
-.detail{display:none}
+.detail,.prompt-fold{display:none}
+.phone button,.phone input{min-height:48px;min-width:48px}
+.phone input{min-width:0;font-size:16px}
+.phone .nav{padding:8px 0 max(9px,env(safe-area-inset-bottom))}
+.phone .field{padding:4px 5px 4px 8px}
+.phone .field:focus-within{box-shadow:0 0 0 2px var(--blue)}
+.phone .field input:focus-visible{outline:none}
+.phone .field .send{background:radial-gradient(circle,var(--blue) 19px,transparent 20px)}
+.phone .field .send:disabled{opacity:.74;cursor:default}
+.phone .sheet textarea{display:block;resize:none;font-size:16px;margin:4px 0 14px;padding:14px}
+.phone .sheet:has(.enlarged){max-width:720px}
+.sheet .enlarged{overflow:auto;overscroll-behavior-inline:contain}
+.sheet .enlarged .graph{height:auto;min-width:480px}
+.sheet .enlarged:focus-visible{outline:2px solid var(--blue)}
+.screen :is(button,input,textarea){scroll-margin:8px}
+.screen :is(.steps,.bar,.actions,.nav,.ask){flex-shrink:0}
+.sheet{overscroll-behavior:contain}
+.timer-face{font:600 56px/1.3 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;color:var(--blue);text-align:center;padding:18px 0 32px}
+.confirm-row{display:flex;align-items:center;gap:6px}
+.confirm-row button{padding:8px 4px}
+.phone [aria-pressed=true].rating{border-color:var(--blue);color:var(--blue);background:var(--tint);font-weight:600}
+.plot{position:relative;display:block;width:100%;text-align:center}
+.plot>svg:last-child{position:absolute;bottom:6px;right:5px;color:var(--muted)}
+.keypad{display:none;justify-content:space-between;background:var(--soft);border-radius:13px;margin-bottom:10px}
+.answer:focus-within .keypad{display:flex}
+.answer:focus-within textarea{height:74px;min-height:74px;margin-bottom:9px}
+.keypad button{font:21px var(--math);flex:1}
+.keypad button:hover{color:var(--blue);background:var(--tint)}
+.answer:focus-within h3{color:var(--blue)}
+.answer textarea:focus-visible{outline:0;background:repeating-linear-gradient(transparent 0 36px,var(--blue) 36px 37px)}
+.mastery-mark{display:flex;gap:3px;align-items:flex-end;height:20px}
+.mastery-mark i{height:9px;width:5px;border-radius:4px;background:var(--line)}
+.mastery-mark i:nth-child(2){height:12px}
+.mastery-mark i:nth-child(3){height:16px}
+.mastery-mark i:nth-child(4){height:20px}
+.mastery-mark .lit{background:var(--blue)}
+@container(max-width:739px){
+ .submitted .prompt-fold{display:flex;gap:12px;width:100%;text-align:left;background:var(--soft);padding:12px 14px;justify-content:space-between}
+ .submitted .problem{display:none}
+ .submitted .answer{margin-top:18px;border-top:0;padding-top:0}
+}
+@media(max-width:739px) and (max-height:540px){
+ .review .flow:has(textarea:focus) .plot{display:none}
+ .answer textarea:focus{height:74px;min-height:74px}
+}
+@container(max-width:335px){.keypad button:nth-child(5){display:none}}
 @container (max-width:350px){
  .bar b{font-size:15px}
- .bar .icon{width:38px}
+ .bar{gap:0;padding:6px 0}
  .hint .row{gap:3px}
  .actions button{padding:9px 6px;font-size:14px}
- .book{padding:18px 14px}
+ .book{padding:6px 14px 16px}
+ .chapter .part{display:none}
+ .confirm-row button{font-size:13px;gap:2px}
  .formula{font-size:18px}
  .source{flex-wrap:wrap}
  .source small{margin:0}
@@ -172,6 +229,9 @@ mark{color:inherit;background:linear-gradient(transparent 18%,var(--mark) 18% 94
 }
 @container (min-width:740px){
  .detail{display:block}
+ .resume{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+ .resume .item{padding:14px;border-radius:16px;background:var(--soft);border:0}
+ .read [data-do=calc]{display:none}
  .screen>main{width:100%;max-width:760px;margin:auto;padding:0 40px 32px}
  .screen:has(.nav){flex-direction:row-reverse}
  .nav{flex-direction:column;width:100px;justify-content:center;gap:32px;border-right:1px solid var(--line);border-top:none}
@@ -186,7 +246,7 @@ mark{color:inherit;background:linear-gradient(transparent 18%,var(--mark) 18% 94
  .question{font-size:21px}
  .answer{margin-top:0;padding:0;border:none}
  .graph{height:280px}
- .answer textarea{min-height:180px}
+ .answer textarea,.answer:focus-within textarea{min-height:180px}
  .review .scroll:last-child{padding:4px}
  .book{margin:0}
  .book p{font-size:19px;line-height:2.1}
@@ -201,7 +261,7 @@ mark{color:inherit;background:linear-gradient(transparent 18%,var(--mark) 18% 94
 }
 @media(max-width:739px){
  .top,.caption{display:none}
- .stage,.board,.scene,.phone{height:100dvh;width:100%;border:none;border-radius:0}
+ .stage,.board,.scene,.phone{height:var(--visible,100dvh);width:100%;border:none;border-radius:0}
  .phone{padding-top:env(safe-area-inset-top)}
 }
 @media(max-height:700px) and (max-width:739px){
@@ -374,7 +434,7 @@ const destinations = [
 const scenes = ['today', 'review', 'read'];
 const board = document.querySelector('.board');
 const apps = [];
-let mode = innerWidth >= 1024 ? 0 : 1,
+let mode = innerWidth >= 1000 ? 0 : 1,
   selected = 0,
   offline = false;
 function controls() {
@@ -409,7 +469,7 @@ function layout() {
   apps.forEach((app, i) => {
     app.box.hidden = !overview && selected !== i;
     app.box.style.width = mobile ? '100%' : width + 'px';
-    app.root.style.height = mobile ? '100dvh' : height + 'px';
+    app.root.style.height = mobile ? 'var(--visible,100dvh)' : height + 'px';
     app.box.querySelector('.caption').innerHTML =
       `<div><span>0${i + 1}</span>${app.box.dataset.label}</div>` +
       (overview
@@ -433,13 +493,19 @@ function mount(id) {
     changed = false,
     elapsed = 0,
     started = 0;
+  let bookPage = 42,
+    lastTrigger,
+    lastQuestion = 0;
+  const drafts = new Map(),
+    messages = new Map(),
+    offsets = new Map();
+  const symbols = ['∫', '²', '√', 'π', '∞', '±'];
+  const titles = { 41: '全概率公式', 42: '贝叶斯公式', 43: '事件的独立性' };
   let firstVisit = false,
     active = false,
     queue = [0, 1, 2, 3],
     pos = 0,
     toastId,
-    askDraft = '',
-    extra = [],
     newText = '',
     added = false;
   const questions = samples.map((q, i) => ({
@@ -447,6 +513,7 @@ function mount(id) {
     draft: '',
     level: 0,
     mastery: [1, 2, 0, 1][i],
+    correct: null,
     days: i === 1 ? 3 : 1,
     due: true,
   }));
@@ -490,7 +557,13 @@ function mount(id) {
   const section = (t, a = '', v = '') =>
     `<div class="between section"><h2>${t}</h2>${a ? link(a, v + icon('right', 15)) : ''}</div>`;
   const tasks = () =>
-    `<div class="task between">${button('done', icon(done ? 'check' : 'circle', 20) + '整理贝叶斯公式笔记', done ? 'done' : '')}${button('read', '今天 ' + icon('right', 15), 'small')}</div>`;
+    `<div class="task between">${button('done', icon(done ? 'check' : 'circle', 20) + '整理贝叶斯公式笔记', done ? 'done' : '')}${button('page42', '今天 ' + icon('right', 15), 'small')}</div>`;
+  function composer() {
+    const hint = '围绕第 ' + bookPage + ' 页提问…';
+    return `<div class="ask"><div class="field">
+      ${button('contents', icon('book', 20), 'blue', '选择材料页')}<input data-ask aria-label="${hint}" value="${escapeText(drafts.get(bookPage) || '')}" placeholder="${hint}">
+      ${button('ask', icon('up', 21), 'send', '暂存本页提问')}</div></div>`;
+  }
   function home() {
     if (firstVisit)
       return (
@@ -503,26 +576,30 @@ function mount(id) {
    ${row('import', tile('book'), '导入材料', '讲义、图片或一段文字')}
    ${link('examples', '返回已有数据的示例')}`
       );
-    const n = due().length;
+    const n = due().length,
+      q = questions[lastQuestion];
+    const pending = !q.saved && (q.draft || q.level);
+    const label = pending ? (q.submitted ? '待确认记录' : '继续作答') : levels[q.mastery];
     return (
       head('今天', '12 月 17 日　星期四') +
       `
    <div class="hero">${hills(id)}
    <div class="row">${icon('books', 17)}今日待复习</div>
    <div class="metric"><strong>${n}</strong> 题</div>
-   ${button('start', (n ? (due().some(i => questions[i].draft) ? '继续复习' : '开始复习') : '主动抽查') + icon('arrow', 19))}
+   ${button('start', (n ? (due().some(i => questions[i].draft || questions[i].level) ? '继续复习' : '开始复习') : '主动抽查') + icon('arrow', 19))}
    </div>
    <div class="between summary"><div>已学 <b>42</b> 分钟　·　本周 <b>5.2</b> 小时</div>${timer()}</div>
    ${section('接着学', 'library', '全部')}
-   ${row('read', cover(false), '概率论与数理统计', '第 42 页　·　贝叶斯公式')}
-   ${row('q0', cover(true), '高等数学 · 定积分', questions[0].draft && !questions[0].saved ? '继续作答　·　草稿已保留' : '曲线围成的面积　·　' + levels[questions[0].mastery])}
-   ${section('学习事项', 'plan', '查看安排')}${tasks()}`
+   <div class="resume">${row('read', cover(false), '概率论与数理统计', '第 ' + bookPage + ' 页　·　' + titles[bookPage])}
+   ${row('q' + lastQuestion, cover(true), '高等数学 · ' + q.tag, q.name + '　·　' + label)}
+   </div>${section('学习事项', 'plan', '查看安排')}${tasks()}`
     );
   }
   function review() {
     const q = current();
     if (!q)
       return `<main class="center">${logo(48)}<h2>本轮复习结束</h2><p>今日还有 ${due().length} 道题待复习</p>${link('today', '回到今天')}</main>`;
+    lastQuestion = queue[pos];
     const locked = !q.submitted && q.level < 5;
     const h = q.level;
     const suggestion = h === 5 ? '完整讲解' : '提示 L' + h;
@@ -532,18 +609,20 @@ function mount(id) {
   <div class="answer">
    <div class="between"><h3>我的作答</h3><small data-draft>${q.draft ? '草稿已保留' : '可随时离开'}</small></div>
    <textarea aria-label="我的作答" placeholder="写下思路或答案…" rows="3" data-answer>${escapeText(q.draft)}</textarea>
+   <div class="keypad" role="group" aria-label="插入数学符号">${symbols.map((s, i) => button('sym' + i, s, '', '插入 ' + s)).join('')}</div>
   </div>
   <div class="hint"><div class="between"><b class="row">${icon('bulb', 19)}${h ? suggestion : '分级提示'}<span class="dots">${[1, 2, 3, 4, 5].map(i => '<i class="' + (i <= h ? 'filled' : '') + '"></i>').join('')}</span></b>
   ${h < 5 ? link('hint', (h === 4 ? '看完整讲解' : h ? '再提示一步' : '给我提示') + icon('right', 14)) : ''}</div>
   <p>${h ? q.hints[h - 1] : '需要时，从第一步的条件开始。'}</p></div>
-  <div class="between">${link('skip', active ? '移出本轮' : '跳过 24 小时')}${h < 5 ? link('explain', '看完整讲解') : ''}</div>`;
-    return `<div class="bar">${ib('back', 'back', '退出复习')}<b>${active ? '主动抽查' : '今日复习'}　${pos + 1} <small>/ ${queue.length}</small></b><div class="row">${timer()}${ib('more', 'more', '复习选项')}</div></div>
+`;
+    return `<div class="bar">${ib('back', 'back', '退出复习')}<b>${active ? '主动抽查' : '今日复习'}<span class="question-num">${pos + 1} / ${queue.length}</span></b><div class="row">${timer()}${ib('more', 'more', '复习选项')}</div></div>
    <div class="steps">${queue.map((_, i) => '<i class="' + (i <= pos ? 'past' : '') + '"></i>').join('')}</div>
-   <div class="flow"><div class="scroll">
-    <div class="between"><span class="kicker">高等数学　/　${q.tag}</span><span class="lock">${locked ? icon('lock', 14) + '答案已隐藏' : q.submitted ? '已提交' : '已查看讲解'}</span></div>
+   <div class="flow ${q.submitted ? 'submitted' : ''}"><div class="scroll">
+    ${q.submitted ? button('zoom', '<b>' + q.name + '</b><span class="row blue">查看题面' + icon('expand', 15) + '</span>', 'prompt-fold') : ''}
+    <div class="problem"><div class="between"><span class="kicker">高等数学　/　${q.tag}</span><span class="lock">${locked ? icon('lock', 14) + '答案已隐藏' : q.submitted ? '已提交' : '已查看讲解'}</span></div>
     <div class="question">${q.stem}</div>
-    ${queue[pos] === 0 ? graph(id) : ''}
-   </div><div class="scroll">${work}</div></div>
+    ${queue[pos] === 0 ? button('zoom', graph(id) + icon('expand', 16), 'plot', '放大题图') : ''}
+   </div></div><div class="scroll">${work}</div></div>
    <div class="actions">${
      q.saved
        ? button('next', pos === queue.length - 1 ? '完成本轮' : '下一题' + icon('arrow'), 'primary')
@@ -560,9 +639,25 @@ function mount(id) {
   <div class="between"><h3>${q.saved ? '我的记录' : '对照后自评'}</h3>${q.saved ? link('undo', '撤销') : ''}</div>
   ${
     q.saved
-      ? `<div class="note">${q.correct ? '做对了' : '做错了'} · ${levels[q.mastery]}<br>${schedule(q.mastery, q.days)}</div>`
-      : `<div class="row">${[true, false].map(x => button(x ? 'yes' : 'no', x ? '做对了' : '做错了', q.correct === x ? 'rating secondary' : 'rating')).join('')}</div>
-  ${q.correct == null ? '<small>请先选择对错，再确认记录。</small>' : `<div class="between">掌握度建议 ${link('rate', levels[transition(q)[0]] + ' · 调整')}</div>`}`
+      ? `<div class="note">${q.correct === null ? '暂不判断' : q.correct ? '做对了' : '做错了'} · ${levels[q.mastery]}<br>${schedule(q.mastery, q.days)}</div>`
+      : `<div class="confirm-row" role="group" aria-label="本次自评">${[
+          ['yes', '做对了', true],
+          ['no', '做错了', false],
+          ['unsure', '暂不判断', null],
+        ]
+          .map(
+            ([key, text, value]) =>
+              '<button class="rating" data-do="' +
+              key +
+              '" aria-pressed="' +
+              (q.correct === value) +
+              '">' +
+              (q.correct === value ? icon('check', 15) : '') +
+              text +
+              '</button>',
+          )
+          .join('')}</div>
+  <div class="between">${q.override != null ? '手动掌握度' : q.correct == null ? '保持原掌握度' : '掌握度建议'} ${link('rate', levels[transition(q)[0]] + ' · 调整')}</div>`
   }
   </div>`;
   }
@@ -574,6 +669,7 @@ function mount(id) {
   function transition(q) {
     if (q.override != null)
       return [q.override, q.override === 3 ? q.days : q.override === 2 ? Math.max(3, q.days) : 1];
+    if (q.correct == null) return [q.mastery, q.days];
     if (!q.correct) return [q.mastery === 3 ? 1 : 0, 1];
     if (q.level) return [1, q.level >= 3 ? 1 : 3];
     return [
@@ -584,25 +680,42 @@ function mount(id) {
   const quote = '贝叶斯公式用新证据修正对事件发生概率的判断。';
   const pageText = () => (changed ? '已知事件 B 发生后，可以用贝叶斯公式更新事件 A 的概率。' : quote);
   const verified = () => (changed ? '待核实' : icon('shield', 15) + '已核实');
+  function calculation() {
+    return `<div class="panel"><h3>只看早晨多云的 40 天</h3>
+      <div class="ratio" aria-hidden="true">${'<i></i>'.repeat(10)}</div>
+      <div class="between"><b class="blue">16 天有雨</b><small>24 天无雨</small></div></div>
+      <p>假设共 100 天，20 个雨天中有 16 天早晨多云，80 个非雨天中有 24 天早晨多云。已知早晨多云，分母就是 16 + 24，所以下雨的概率是 16 ÷ 40 = 40%。</p>`;
+  }
   function reading() {
+    const pages = {
+      41: `<p>如果事件 A 与它的对立事件覆盖了所有情形，可以分别求出两种情形下 B 发生的概率，再按各自的概率加权。</p>
+        <div class="formula">P(B) = P(AB) + P(ĀB)</div><p>下一页会用这个结果计算贝叶斯公式的分母。</p>`,
+      42: `<p><mark>${pageText()}</mark> 若 P(B) &gt; 0，则</p>
+        <div class="formula">P(A | B) = <span class="frac"><span>P(B | A) P(A)</span><span>P(B)</span></span></div>
+        <p>其中，P(A) 称为先验概率，P(A | B) 称为后验概率。</p>`,
+      43: `<p>如果事件 B 的发生不影响事件 A 发生的概率，那么可以用下面的等式刻画二者的独立性。</p>
+        <div class="formula">P(AB) = P(A) P(B)</div><p>当 P(B) &gt; 0 时，等价地有 P(A | B) = P(A)。</p>`,
+    };
+    const discussion = `<div class="bubble">能举个生活中的例子吗？</div>
+      <div class="row">${logo(26)}<b>知新</b><small>基于第 42 页</small></div>
+      <p class="reply">假设有 <b class="blue">20%</b> 的日子下雨。雨天有 80% 的早晨多云，非雨天只有 30%。如果今天早上多云，下雨的概率就升到了 <b class="blue">40%</b>。</p>
+      ${button('source', icon('book', 17) + '[S1]　贝叶斯公式 · 第 42 页<small class="' + (changed ? '' : 'green') + '">' + verified() + '</small>', 'source full')}
+      <div class="between">${link('calc', '查看计算过程')}${link('propose', added ? '查看事项' : '加入学习事项')}</div>
+      <div class="detail">${calculation()}</div>`;
     return `<div class="bar">${ib('back', 'back', '返回')}<b>概率论与数理统计</b><div class="row">${timer()}${ib('bookmenu', 'more', '材料选项')}</div></div>
-  <div class="duo">
-  <article class="scroll book"><div class="between chapter"><span>第二章　条件概率</span><span>42 / 186</span></div>
-  <h1>2.4　贝叶斯公式</h1>
-  <p><mark>${pageText()}</mark> 若 P(B) &gt; 0，则</p>
-  <div class="formula">P(A | B) = <span class="frac"><span>P(B | A) P(A)</span><span>P(B)</span></span></div>
-  <p>其中，P(A) 称为先验概率，P(A | B) 称为后验概率。</p></article>
-  <div class="scroll pad">
-  <div class="bubble">能举个生活中的例子吗？</div>
-  <div class="row"><span class="row">${logo(26)}<b>知新</b></span><small>基于第 42 页</small></div>
-  <p class="reply">假设平时有 <b class="blue">20%</b> 的日子下雨。下雨时有 80% 的早晨多云，不下雨时只有 30%。今天早上多云，下雨的概率就变成了 <b class="blue">40%</b>。</p>
-  ${button('source', icon('book', 17) + '[S1]　贝叶斯公式 · 第 42 页<small class="' + (changed ? '' : 'green') + '">' + verified() + '</small>', 'source full')}
-  <div class="between">${link('calc', '展开计算过程')}${link('propose', added ? '查看事项' : '加入学习事项')}</div>
-  <div class="detail panel"><h3>以 100 天为例</h3>
-  <p>雨天中有 16 个早晨多云，非雨天中有 24 个。只看这 40 个早晨，16 ÷ 40 = 40%。</p></div>
-  ${extra.map(s => '<div class="bubble">' + escapeText(s) + '</div><small>提问草稿 · 原型未发送</small>').join('')}
-  </div></div>
-  <div class="ask"><div class="field">${button('source', icon('book', 20), 'blue', '查看出处')}<input data-ask aria-label="围绕本页提问" value="${escapeText(askDraft)}" placeholder="围绕本页提问…">${button('ask', icon('up', 21), 'send', '暂存提问')}</div></div>`;
+    <div class="duo">
+    <article class="scroll book">
+      <div class="between chapter">
+       ${button('contents', icon('list', 17) + '<span><span class="part">第二章 · </span>条件概率</span>', 'index', '打开材料目录')}
+       <div class="row">${ib('prev', 'back', '上一页')}<span class="page">${bookPage} / 186</span>${ib('forward', 'right', '下一页')}</div>
+      </div>
+      <h1><span class="num">2.${bookPage - 38}</span>${titles[bookPage]}</h1>
+      ${pages[bookPage]}
+    </article>
+    <div class="scroll pad">
+    ${bookPage === 42 ? discussion : `<div class="concept"><h3>第 ${bookPage} 页的讨论</h3><p class="muted">在下方提问，草稿会留在本页。</p>${link('page42', '回到贝叶斯公式的讨论')}</div>`}
+    ${(messages.get(bookPage) || []).map(s => '<div class="bubble">' + escapeText(s) + '</div><small>提问草稿 · 原型未发送</small>').join('')}
+    </div></div>${composer()}`;
   }
   function library() {
     const rows = questions
@@ -610,9 +723,16 @@ function mount(id) {
         filter === -1 || filter === q.mastery
           ? row(
               'q' + i,
-              tile('edit'),
+              '<span class="tile"><span class="mastery-mark" aria-hidden="true">' +
+                [0, 1, 2, 3]
+                  .map(n => '<i class="' + (n <= q.mastery ? 'lit' : '') + '"></i>')
+                  .join('') +
+                '</span></span>',
               q.name,
-              levels[q.mastery] + '　·　' + (q.due ? '今天到期' : schedule(q.mastery, q.days)),
+              (q.draft && !q.saved ? (q.submitted ? '待确认' : '有草稿') + ' · ' : '') +
+                levels[q.mastery] +
+                '　·　' +
+                (q.due ? '今天到期' : schedule(q.mastery, q.days)),
             )
           : '',
       )
@@ -624,8 +744,8 @@ function mount(id) {
         ? `<div class="between">${link('filter', (levels[filter] || '全部掌握度') + ' ▾')}${link('draw', '主动抽查')}</div>` +
           (rows || '<p>没有匹配的题目，请放宽筛选条件。</p>')
         : tab === 1
-          ? row('read', cover(false), '概率论与数理统计', '已读 42 / 186 页　·　本机可读')
-          : row('read', tile('chat'), '多云和下雨的概率', '关联材料 · 第 42 页'))
+          ? row('read', cover(false), '概率论与数理统计', '已读 ' + bookPage + ' / 186 页　·　本机可读')
+          : row('page42', tile('chat'), '多云和下雨的概率', '关联材料 · 第 42 页'))
     );
   }
   const proposal = () =>
@@ -654,7 +774,14 @@ function mount(id) {
       row('reset', tile('reset'), '重置全部示例')
     );
   }
+  function remember() {
+    const main = find('main');
+    if (main) offsets.set(page, main.scrollTop);
+  }
   function paint() {
+    if (find('.screen')?.classList.contains(page)) remember();
+    const previous = find('.screen :focus')?.dataset.do || lastTrigger?.dataset.do;
+    lastTrigger = null;
     box.dataset.label = {
       today: '今天',
       review: active ? '主动抽查' : '专注复习',
@@ -672,6 +799,23 @@ function mount(id) {
           ? reading()
           : `<main>${{ today: home, library, plan, mine }[page]()}</main>${nav()}`;
     root.innerHTML = `<div class="screen ${page}">${offline && ['read', 'review'].includes(page) ? '<div class="offline">离线 · 可读本机内容，在线辅导暂停</div>' : ''}${inner}</div>`;
+    if (find('main')) find('main').scrollTop = offsets.get(page) || 0;
+    if (find('.send')) find('.send').disabled = !find('.field input').value.trim();
+    if (find('[data-do=prev]')) {
+      find('[data-do=prev]').disabled = bookPage === 41;
+      find('[data-do=forward]').disabled = bookPage === 43;
+    }
+    find('.nav .current')?.setAttribute('aria-current', 'page');
+    if (previous) {
+      const candidates = [
+        find('[data-do="' + previous + '"]'),
+        find('.prompt-fold'),
+        find('button'),
+        find('.actions .primary'),
+      ];
+      const focus = candidates.find(node => node?.offsetHeight && !node.disabled);
+      focus?.focus({ preventScroll: true });
+    }
   }
   function notify(t) {
     find('.toast')?.remove();
@@ -686,22 +830,29 @@ function mount(id) {
   function close() {
     find('.shade')?.remove();
     find('.screen').inert = false;
+    lastTrigger?.focus({ preventScroll: true });
+    lastTrigger = null;
   }
   function sheet(title, html) {
-    close();
+    if (!find('.shade')) lastTrigger = find('.screen :focus');
+    find('.shade')?.remove();
     find('.screen').inert = true;
     root.insertAdjacentHTML(
       'beforeend',
       `<div class="shade"><section role="dialog" aria-modal="true" aria-label="${title}" class="sheet">
   <header class="between"><h2>${title}</h2>${ib('close', 'close', '关闭')}</header>${html}</section></div>`,
     );
-    find('.sheet button')?.focus({ preventScroll: true });
+    (find('.sheet textarea') || find('.sheet button'))?.focus({ preventScroll: true });
   }
   function search(v) {
     const records = [
       ...questions.map((q, i) => ['q' + i, q.name, '高等数学 · ' + q.tag]),
-      ['read', '概率论与数理统计', '第 42 页 · 贝叶斯公式'],
-      ['read', '多云和下雨的概率', '讨论'],
+      ...Object.entries(titles).map(([pageNo, title]) => [
+        'page' + pageNo,
+        '概率论与数理统计',
+        '第 ' + pageNo + ' 页 · ' + title,
+      ]),
+      ['page42', '多云和下雨的概率', '讨论'],
     ];
     find('[data-results]').innerHTML =
       records
@@ -710,6 +861,7 @@ function mount(id) {
         .join('') || '<p>暂无结果，试试“概率”。</p>';
   }
   function go(dest) {
+    remember();
     if (['read', 'review'].includes(dest) && !['read', 'review'].includes(page)) origin = page;
     page = dest;
     paint();
@@ -738,6 +890,18 @@ function mount(id) {
   }
   function act(a) {
     const q = current();
+    if (/^page4[123]$/.test(a)) {
+      bookPage = Number(a.slice(4));
+      return go('read');
+    }
+    if (/^sym\d$/.test(a)) {
+      const field = find('[data-answer]');
+      field.focus({ preventScroll: true });
+      field.setRangeText(symbols[Number(a.slice(3))], field.selectionStart, field.selectionEnd, 'end');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (['today', 'plan', 'library', 'mine', 'read'].includes(a)) return go(a);
     if (/^tab\d$/.test(a)) {
       tab = +a[3];
@@ -766,7 +930,8 @@ function mount(id) {
       case 'close':
         return close();
       case 'start':
-        return due().length ? begin(due(), false) : begin([0, 1, 2, 3], true);
+        if (!due().length) return begin([0, 1, 2, 3], true);
+        return begin(due(), false);
       case 'filter':
         return sheet(
           '按掌握度筛选',
@@ -782,10 +947,30 @@ function mount(id) {
       case 'done':
         done = !done;
         return paint();
+      case 'zoom':
+        return sheet(
+          q.name,
+          '<p>' +
+            q.stem +
+            '</p>' +
+            (queue[pos] === 0
+              ? '<div class="enlarged" tabindex="0" aria-label="放大题图，可横向滚动">' +
+                graph('large' + id) +
+                '</div>'
+              : ''),
+        );
       case 'more':
         return sheet(
           '复习选项',
           row('back', tile('back'), '稍后继续', '保留本次作答') +
+            (!q.submitted
+              ? row(
+                  'skip',
+                  tile('arrow'),
+                  active ? '移出本轮' : '跳过 24 小时',
+                  active ? '原复习时间不变' : '将本题延后一天',
+                )
+              : '') +
             (!q.submitted && q.level < 5
               ? row('explain', tile('bulb'), '查看完整讲解', '需要放弃独立作答')
               : ''),
@@ -803,7 +988,9 @@ function mount(id) {
         if (offline) return notify('离线，提示等级保持不变');
         if (q.level < 4) {
           q.level++;
-          return paint();
+          paint();
+          find('.hint').scrollIntoView({ block: 'nearest' });
+          return;
         }
         return act('explain');
       case 'explain':
@@ -817,7 +1004,9 @@ function mount(id) {
         );
       case 'show':
         q.level = 5;
-        return paint();
+        paint();
+        find('.hint').scrollIntoView({ block: 'nearest' });
+        return;
       case 'check':
         if (offline) return notify('离线，无法检查过程，草稿已保留');
         return sheet(
@@ -845,7 +1034,8 @@ function mount(id) {
         return;
       case 'yes':
       case 'no':
-        q.correct = a === 'yes';
+      case 'unsure':
+        q.correct = a === 'unsure' ? null : a === 'yes';
         q.override = null;
         paint();
         find('[data-do=rate]').scrollIntoView({ block: 'nearest' });
@@ -853,7 +1043,6 @@ function mount(id) {
       case 'rate':
         return sheet('手动调整掌握度', levels.map((t, i) => row('rate' + i, '', t)).join(''));
       case 'save': {
-        if (q.correct == null) return notify('请先选择做对了或做错了');
         const [mastery, days] = transition(q);
         q.before = { mastery: q.mastery, days: q.days, due: q.due };
         Object.assign(q, { mastery, days, due: false, saved: true });
@@ -870,6 +1059,20 @@ function mount(id) {
         pos++;
         nextAvailable();
         return paint();
+      case 'prev':
+        return act('page' + (bookPage - 1));
+      case 'forward':
+        return act('page' + (bookPage + 1));
+      case 'contents':
+        return sheet(
+          '第二章 · 条件概率',
+          '<p class="muted">原型节选了第 41 至 43 页。</p>' +
+            Object.entries(titles)
+              .map(([n, t]) =>
+                row('page' + n, tile(+n === bookPage ? 'check' : 'book'), t, '第 ' + n + ' 页'),
+              )
+              .join(''),
+        );
       case 'source':
         return sheet(
           '第 42 页 · ' + (changed ? '待核实' : '已核实'),
@@ -880,6 +1083,7 @@ function mount(id) {
             link('bookmenu', '查看更正选项'),
         );
       case 'bookmenu':
+        if (bookPage !== 42) return act('contents');
         return sheet(
           '材料选项',
           row(
@@ -894,11 +1098,7 @@ function mount(id) {
         paint();
         return notify(changed ? '原文已更正，旧引用待核实' : '已恢复，引用核对通过');
       case 'calc':
-        return sheet(
-          '后验概率',
-          '<p>以 100 天为例，20 个雨天中有 16 天早晨多云，80 个非雨天中有 24 天早晨多云。</p><p>在 40 个多云的早晨中，有 16 天会下雨，因此概率是 16 ÷ 40 = 40%。</p>' +
-            link('source', '核对公式出处'),
-        );
+        return sheet('后验概率', calculation() + link('source', '核对公式出处'));
       case 'propose':
         return sheet(
           added ? '已加入安排' : '确认学习事项',
@@ -910,17 +1110,18 @@ function mount(id) {
         paint();
         return added ? act('propose') : notify('已撤销');
       case 'ask':
+        const askDraft = drafts.get(bookPage) || '';
         if (!askDraft.trim()) return find('[data-ask]').focus();
         if (offline) return notify('离线，提问草稿已保留');
-        extra.push(askDraft);
-        askDraft = '';
+        messages.set(bookPage, [...(messages.get(bookPage) || []), askDraft]);
+        drafts.delete(bookPage);
         paint();
         find('.duo>div').lastElementChild.scrollIntoView({ block: 'nearest' });
         return;
       case 'timer':
         return sheet(
           '专注计时',
-          '<h1 class="center" data-clock>' +
+          '<h1 class="timer-face" data-clock>' +
             time() +
             '</h1><div class="row">' +
             button('run', started ? '暂停' : elapsed ? '继续' : '开始', 'primary fill') +
@@ -937,35 +1138,44 @@ function mount(id) {
         paint();
         return notify('计时演示结束，未写入学习数据');
       case 'create':
-        return sheet(
-          '从这里开始',
-          row('new', tile('chat'), '直接提问', '无需创建目标') +
-            row('photo', tile('cam'), '拍一道题', '使用示例题图') +
-            row('import', tile('book'), '导入材料', '查看导入方式'),
-        );
       case 'new':
         return sheet(
           '新讨论',
-          '<textarea data-new placeholder="输入问题…">' +
+          '<textarea data-new aria-label="输入问题" placeholder="直接输入问题…">' +
             escapeText(newText) +
             '</textarea>' +
-            button('keep', '暂存草稿', 'primary full'),
+            '<div class="between"><div class="row">' +
+            ib('photo', 'cam', '拍一道题') +
+            ib('import', 'book', '导入材料') +
+            '</div>' +
+            button('preview', '预览提问' + icon('arrow', 18), 'primary') +
+            '</div>',
         );
-      case 'keep':
-        close();
-        return notify('演示草稿已保留，未发起请求');
+      case 'preview':
+        if (!newText.trim()) return find('[data-new]').focus();
+        return sheet(
+          '新讨论',
+          '<div class="bubble">' +
+            escapeText(newText) +
+            '</div><p class="muted">' +
+            (offline ? '离线，输入已保留。' : '原型仅预览提问，未发送给模型。') +
+            '</p>' +
+            button('create', '继续编辑', 'secondary full'),
+        );
       case 'photo':
         return sheet(
           '拍题预览 · 示例',
           graph('pic' + id) +
             '<p>求图中阴影部分的面积。</p>' +
-            button('q0', '关联已有题目并练习', 'primary full'),
+            button('q0', '关联已有题目并练习', 'primary full') +
+            link('create', '返回新讨论'),
         );
       case 'import':
         return sheet(
           '材料导入',
           '<p>图片、纯文本、Markdown 与 DOCX 在本机处理。PDF 需要登录并上传，确认前显示页数和积分。</p>' +
-            link('read', '打开已缓存的示例讲义'),
+            link('read', '打开已缓存的示例讲义') +
+            button('create', '返回新讨论', 'subtle full'),
         );
       case 'data':
         return sheet(
@@ -986,6 +1196,13 @@ function mount(id) {
         globalAction(a);
     }
   }
+  root.addEventListener('focusin', e => {
+    if (e.target.matches('textarea,input'))
+      requestAnimationFrame(() => e.target.scrollIntoView({ block: 'nearest' }));
+  });
+  root.addEventListener('pointerdown', e => {
+    if (e.target.closest('.keypad')) e.preventDefault();
+  });
   root.addEventListener('click', e => {
     if (e.target.matches('.shade')) return close();
     const b = e.target.closest('button');
@@ -998,11 +1215,30 @@ function mount(id) {
       find('[data-draft]').textContent = '草稿已保留';
     }
     if (t.matches('[data-search]')) search(t.value);
-    if (t.matches('[data-ask]')) askDraft = t.value;
+    if (t.matches('[data-ask]')) drafts.set(bookPage, t.value);
+    if (t.closest('.field')?.querySelector('.send'))
+      t.closest('.field').querySelector('.send').disabled = !t.value.trim();
     if (t.matches('[data-new]')) newText = t.value;
   });
   root.addEventListener('keydown', e => {
-    if (e.key === 'Escape') close();
+    if (e.isComposing) return;
+    if (e.key === 'Escape') {
+      if (find('.shade')) return close();
+      if (e.target.matches('input,textarea')) return e.target.blur();
+      if (page === 'review' || page === 'read') return act('back');
+    }
+    if (e.key === 'Tab' && find('.sheet')) {
+      const stops = find('.sheet').querySelectorAll(
+        'button:not(:disabled),input,textarea,[tabindex="0"]',
+      );
+      const first = stops[0],
+        last = stops[stops.length - 1];
+      if ((e.shiftKey && e.target === first) || (!e.shiftKey && e.target === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches('[data-new]')) act('preview');
     if (e.key === 'Enter' && !e.isComposing && e.target.matches('[data-ask]')) act('ask');
   });
   setInterval(
@@ -1036,6 +1272,15 @@ document.addEventListener('click', e => {
   if (b) globalAction(b.dataset.do);
 });
 scenes.forEach((_, i) => mount(i));
+function keyboardLayout() {
+  const viewport = window.visualViewport;
+  if (innerWidth >= 740 || !viewport || viewport.scale !== 1) return;
+  document.documentElement.style.setProperty('--visible', viewport.height + 'px');
+  if (document.activeElement?.matches('input,textarea')) {
+    document.activeElement.scrollIntoView({ block: 'nearest' });
+  }
+}
+window.visualViewport?.addEventListener('resize', keyboardLayout);
 addEventListener('resize', layout);
 layout();
 </script>
