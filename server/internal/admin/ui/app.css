@@ -13,11 +13,11 @@
   --pressed: rgba(17, 17, 17, 0.06);
   --skeleton: rgba(17, 17, 17, 0.10);
 
-  --accent: #0057E6;
-  --accent-hover: #0049C4;
-  --brand-soft: #EBF3FF;
-  --brand-container: #DAE8FE;
-  --on-brand-container: #0033C3;
+  --accent: #2563EB;
+  --accent-hover: #2055C9;
+  --brand-soft: #EDF3FF;
+  --brand-container: #DDE9FF;
+  --on-brand-container: #0442C8;
   --on-accent: #FFFFFF;
 
   --att: #A94C08;
@@ -131,12 +131,12 @@
     --pressed: rgba(236, 236, 238, 0.06);
     --skeleton: rgba(236, 236, 238, 0.10);
 
-    --accent: #1A8CFF;
-    --accent-hover: #3B9EFF;
-    --brand-soft: #2B3644;
-    --brand-container: #1F3653;
-    --on-brand-container: #44ADFF;
-    --on-accent: #08002D;
+    --accent: #5B9BFF;
+    --accent-hover: #75ABFF;
+    --brand-soft: #2E3642;
+    --brand-container: #26364E;
+    --on-brand-container: #7ABBFF;
+    --on-accent: #050021;
 
     --att: #F0B070;
     --att-soft: #3A2A14;
@@ -223,12 +223,12 @@
   --pressed: rgba(236, 236, 238, 0.06);
   --skeleton: rgba(236, 236, 238, 0.10);
 
-  --accent: #1A8CFF;
-  --accent-hover: #3B9EFF;
-  --brand-soft: #2B3644;
-  --brand-container: #1F3653;
-  --on-brand-container: #44ADFF;
-  --on-accent: #08002D;
+  --accent: #5B9BFF;
+  --accent-hover: #75ABFF;
+  --brand-soft: #2E3642;
+  --brand-container: #26364E;
+  --on-brand-container: #7ABBFF;
+  --on-accent: #050021;
 
   --att: #F0B070;
   --att-soft: #3A2A14;
@@ -622,7 +622,7 @@ button, input, select, textarea {
   transform: rotate(-45deg) scale(1);
 }
 
-.swatch-blue { background: #0057E6; }
+.swatch-blue { background: #2563EB; }
 .swatch-moss { background: #245C48; }
 .swatch-violet { background: #7C3AED; }
 .swatch-rose { background: #BE185D; }
@@ -630,7 +630,7 @@ button, input, select, textarea {
 .swatch-graphite { background: #18181B; }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .swatch-blue { background: #1A8CFF; }
+  :root:not([data-theme="light"]) .swatch-blue { background: #5B9BFF; }
   :root:not([data-theme="light"]) .swatch-moss { background: #6FCF97; }
   :root:not([data-theme="light"]) .swatch-violet { background: #A78BFA; }
   :root:not([data-theme="light"]) .swatch-rose { background: #F472B6; }
@@ -641,7 +641,7 @@ button, input, select, textarea {
   }
 }
 
-:root[data-theme="dark"] .swatch-blue { background: #1A8CFF; }
+:root[data-theme="dark"] .swatch-blue { background: #5B9BFF; }
 :root[data-theme="dark"] .swatch-moss { background: #6FCF97; }
 :root[data-theme="dark"] .swatch-violet { background: #A78BFA; }
 :root[data-theme="dark"] .swatch-rose { background: #F472B6; }

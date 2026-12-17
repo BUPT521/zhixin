@@ -101,7 +101,7 @@ _NeutralPalette _neutral(Brightness brightness) =>
 /// 可选的六个主题色。每个值只有主色的浅色与深色两个取值，主色家族与提醒色
 /// 都由 [_palette] 按这两个取值派生，页面不各自判断。
 enum ZhixinAccent {
-  blue('蓝', Color(0xFF0057E6), Color(0xFF1A8CFF)),
+  blue('蓝', Color(0xFF2563EB), Color(0xFF5B9BFF)),
   moss('苔绿', Color(0xFF245C48), Color(0xFF6FCF97)),
   violet('紫', Color(0xFF7C3AED), Color(0xFFA78BFA)),
   rose('玫红', Color(0xFFBE185D), Color(0xFFF472B6)),

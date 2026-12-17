@@ -14,20 +14,20 @@ import 'package:zhixin/ui/design/zhixin_header.dart';
 const _lightPaper = Color(0xFFF0F1F2);
 const _lightCard = Color(0xFFFFFFFF);
 const _darkPaper = Color(0xFF000000);
-const _lightBrand = Color(0xFF0057E6);
-const _darkBrand = Color(0xFF1A8CFF);
+const _lightBrand = Color(0xFF2563EB);
+const _darkBrand = Color(0xFF5B9BFF);
 const _darkAttention = Color(0xFFF0B070);
 
 /// 蓝色主题其余主色家族的色值。这几档外主色派生，蓝色主题的取值就是换
 /// 主题色之前的基线，其他主题色按同一套规则生成。
 const _lightOnPrimary = Color(0xFFFFFFFF);
-const _darkOnPrimary = Color(0xFF08002D);
-const _blueLightContainer = Color(0xFFEBF3FF);
-const _blueLightContainerDeep = Color(0xFFDAE8FE);
-const _blueLightOnContainer = Color(0xFF0033C3);
-const _blueDarkLight = Color(0xFF2B3644);
-const _blueDarkContainer = Color(0xFF1F3653);
-const _blueDarkOnContainer = Color(0xFF44ADFF);
+const _darkOnPrimary = Color(0xFF050021);
+const _blueLightContainer = Color(0xFFEDF3FF);
+const _blueLightContainerDeep = Color(0xFFDDE9FF);
+const _blueLightOnContainer = Color(0xFF0442C8);
+const _blueDarkLight = Color(0xFF2E3642);
+const _blueDarkContainer = Color(0xFF26364E);
+const _blueDarkOnContainer = Color(0xFF7ABBFF);
 
 /// 深色外观的正文、卡片、抬高表面、描边与提醒色；这几个角色不随主题色改变，
 /// 换成别的主题色之后仍是同一组色值。
@@ -60,7 +60,7 @@ const _darkVioletOnAttentionContainer = Color(0xFFE4DAFF);
 
 /// 六种主题色在浅色与深色外观下的主色。
 const _accents = {
-  ZhixinAccent.blue: (Color(0xFF0057E6), Color(0xFF1A8CFF)),
+  ZhixinAccent.blue: (Color(0xFF2563EB), Color(0xFF5B9BFF)),
   ZhixinAccent.moss: (Color(0xFF245C48), Color(0xFF6FCF97)),
   ZhixinAccent.violet: (Color(0xFF7C3AED), Color(0xFFA78BFA)),
   ZhixinAccent.rose: (Color(0xFFBE185D), Color(0xFFF472B6)),

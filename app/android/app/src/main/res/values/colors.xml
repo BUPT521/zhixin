@@ -5,17 +5,17 @@
      的渐变里。 -->
 <resources>
     <color name="splash_background">#F0F1F2</color>
-    <color name="splash_foreground">#0057E6</color>
-    <color name="splash_soil">#590057E6</color>
+    <color name="splash_foreground">#2563EB</color>
+    <color name="splash_soil">#592563EB</color>
 
     <!-- 桌面小组件与页面同一套底色与品牌蓝，深色见 values-night。 -->
     <color name="widget_surface">#FFFFFF</color>
     <color name="widget_ink">#111111</color>
-    <color name="widget_primary">#0057E6</color>
+    <color name="widget_primary">#2563EB</color>
     <color name="widget_on_primary">#FFFFFF</color>
 
     <!-- 六个主题色在桌面卡片上的主色，与 theme_tokens.dart 的浅色取值一致。 -->
-    <color name="widget_primary_blue">#0057E6</color>
+    <color name="widget_primary_blue">#2563EB</color>
     <color name="widget_primary_moss">#245C48</color>
     <color name="widget_primary_violet">#7C3AED</color>
     <color name="widget_primary_rose">#BE185D</color>

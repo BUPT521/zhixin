@@ -3,17 +3,17 @@
      透明，与 StartupSplash 画出来的一致。 -->
 <resources>
     <color name="splash_background">#000000</color>
-    <color name="splash_foreground">#1A8CFF</color>
-    <color name="splash_soil">#591A8CFF</color>
+    <color name="splash_foreground">#5B9BFF</color>
+    <color name="splash_soil">#595B9BFF</color>
 
     <!-- 深色桌面卡片取深色卡片色与深色品牌蓝，文字同深色页面的正文色。 -->
     <color name="widget_surface">#1A1A1A</color>
     <color name="widget_ink">#ECECEE</color>
-    <color name="widget_primary">#1A8CFF</color>
+    <color name="widget_primary">#5B9BFF</color>
     <color name="widget_on_primary">#111111</color>
 
     <!-- 深色下六个主题色的主色，与 theme_tokens.dart 的深色取值一致。 -->
-    <color name="widget_primary_blue">#1A8CFF</color>
+    <color name="widget_primary_blue">#5B9BFF</color>
     <color name="widget_primary_moss">#6FCF97</color>
     <color name="widget_primary_violet">#A78BFA</color>
     <color name="widget_primary_rose">#F472B6</color>
