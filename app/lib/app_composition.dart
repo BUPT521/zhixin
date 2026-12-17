@@ -159,15 +159,38 @@ class AppComposition {
   int _localDataChanges = 0;
   int get localDataChanges => _localDataChanges;
 
-  late ConversationRepository _conversations;
-  late QuestionRepository _questions;
-  late KnowledgeTagRepository _tags;
-  late AttemptRepository _attempts;
-  late TaskRepository _tasks;
-  late MemoryRepository _memories;
-  late MaterialRepository _materials;
-  late StudyLogRepository _studyLogs;
-  late ActionReceiptRepository _receipts;
+  /// 九个仓库只建一份并绑定持有动态连接的 [_db]：恢复、清空等换库之后继续
+  /// 读写当前库，时间戳与附件目录沿用装配时的 [clock] 与 [_assets]，重开连接
+  /// 时不重建仓库。
+  late final ConversationRepository _conversations = ConversationRepository(
+    _db,
+    clock: clock,
+  );
+  late final KnowledgeTagRepository _tags = KnowledgeTagRepository(
+    _db,
+    clock: clock,
+  );
+  late final QuestionRepository _questions = QuestionRepository(
+    _db,
+    tags: _tags,
+    clock: clock,
+  );
+  late final AttemptRepository _attempts = AttemptRepository(_db, clock: clock);
+  late final TaskRepository _tasks = TaskRepository(_db, clock: clock);
+  late final MemoryRepository _memories = MemoryRepository(_db, clock: clock);
+  late final MaterialRepository _materials = MaterialRepository(
+    _db,
+    clock: clock,
+    assets: _assets,
+  );
+  late final StudyLogRepository _studyLogs = StudyLogRepository(
+    _db,
+    clock: clock,
+  );
+  late final ActionReceiptRepository _receipts = ActionReceiptRepository(
+    _db,
+    clock: clock,
+  );
 
   late LlmConfigStore _llmStore;
   late final SecretStore _modelSettings = managesSpaces
@@ -200,7 +223,6 @@ class AppComposition {
   DataPackageService get dataPackages => _dataPackages;
   AssetStore get assets => _assets;
   AttachmentCache get attachmentCache => _attachmentCache;
-  PersonaCatalog get personas => _personas;
 
   late final TimePolicyController _timePolicy = TimePolicyController(
     settings: _settings,
@@ -479,6 +501,7 @@ class AppComposition {
     () => AttachmentStore(
       filesDir: this.paths.filesDir,
       isProtected: _attachmentCache.protects,
+      clock: clock,
     ).cleanupCandidates(_db, paths),
   );
 
@@ -611,7 +634,10 @@ class AppComposition {
         configSource: _configuredModelConfig,
       );
       _assets = AssetStore(filesDir: paths.filesDir, clock: clock);
-      _attachmentCache = AttachmentCache(filesDir: () => paths.filesDir);
+      _attachmentCache = AttachmentCache(
+        filesDir: () => paths.filesDir,
+        clock: clock,
+      );
       _dataPackages = DataPackageService(
         filesDir: paths.filesDir,
         dbPath: paths.dbPath,
@@ -719,7 +745,7 @@ class AppComposition {
           database: staged,
           pullOnly: true,
           assets: AssetStore(filesDir: temp.path, clock: clock),
-          cache: AttachmentCache(filesDir: () => temp.path),
+          cache: AttachmentCache(filesDir: () => temp.path, clock: clock),
           clock: clock,
           networkAllowed: () {
             check();
@@ -885,22 +911,9 @@ class AppComposition {
         : openZhixinDatabase(path: paths.dbPath, clock: clock));
     _connection = connection;
     _db.connectionReplaced();
-    await _bind();
-    return connection;
-  }
-
-  Future<void> _bind() async {
-    final connection = _db;
+    // 仓库持有的是 [_db] 而不是某个连接；换库后按新库重读时间策略即可。
     await _timePolicy.refresh();
-    _conversations = ConversationRepository(connection, clock: clock);
-    _tags = KnowledgeTagRepository(connection, clock: clock);
-    _questions = QuestionRepository(connection, tags: _tags, clock: clock);
-    _attempts = AttemptRepository(connection, clock: clock);
-    _tasks = TaskRepository(connection, clock: clock);
-    _memories = MemoryRepository(connection, clock: clock);
-    _materials = MaterialRepository(connection, clock: clock, assets: _assets);
-    _studyLogs = StudyLogRepository(connection, clock: clock);
-    _receipts = ActionReceiptRepository(connection, clock: clock);
+    return connection;
   }
 
   void _onTimePolicyChanged() {
