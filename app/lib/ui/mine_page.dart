@@ -21,6 +21,8 @@ import 'restore_flow.dart';
 import 'tab_aware_state.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
+import 'zhixin_dialog.dart';
+import 'zhixin_form.dart';
 import 'zhixin_header.dart';
 import 'zhixin_toast.dart';
 
@@ -62,6 +64,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   bool? _lastNetworkAllowed;
   bool _syncing = false;
   bool _exportingBackup = false;
+  bool _exportingEncryptedBackup = false;
 
   /// 账号卡下方失败说明；成功的同步结果走短提示，不留在页面上。
   String? _notice;
@@ -233,6 +236,43 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     }
   }
 
+  /// 口令导出认证加密包（`ZHIXIN-ENC-1`）：先设口令，再按文件流写出。
+  ///
+  /// 口令只用于这一次加密，应用不保存也不上传；口令不对或包被改动时，恢复入口
+  /// 只能提示包已损坏，所以这里要求至少八位并二次确认，减少输错后无处找回。
+  Future<void> _exportEncryptedBackup() async {
+    if (_exportingEncryptedBackup) return;
+    final password = await showEncryptedBackupPasswordDialog(context);
+    if (password == null || !mounted) return;
+    setState(() => _exportingEncryptedBackup = true);
+    try {
+      final scope = AppScope.of(context);
+      final saved = await saveDataPackage(
+        fileName: 'zhixin-backup.zhixin.enc',
+        writePackage: (path) =>
+            scope.data.exportEncryptedPackageTo(path, password: password),
+      );
+      if (!mounted) return;
+      if (saved != null) showToast(context, '已导出加密备份包');
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '导出加密备份包',
+          kind: 'mine_backup_export_encrypted',
+          kept: '本机学习数据没有改动',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exportingEncryptedBackup = false);
+    }
+  }
+
   Future<void> _restoreBackup() async {
     final message = await runPackageRestore(context);
     if (!mounted || message == null) return;
@@ -320,6 +360,16 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                     onPress: _exportingBackup ? null : _exportBackup,
                   ),
                   GroupRow(
+                    icon: FLucideIcons.shieldCheck,
+                    title: '导出加密备份',
+                    suffix: _exportingEncryptedBackup
+                        ? const forui.FCircularProgress(size: .sm)
+                        : null,
+                    onPress: _exportingEncryptedBackup
+                        ? null
+                        : _exportEncryptedBackup,
+                  ),
+                  GroupRow(
                     icon: FLucideIcons.upload,
                     title: '从本地备份恢复',
                     onPress: _restoreBackup,
@@ -367,6 +417,98 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 导出加密备份前的口令设置：至少八位、两次输入一致，字段右侧可以切换明文。
+///
+/// 返回设置好的口令；取消返回 null。应用不保存口令，因此导出前必须让用户先
+/// 确定一个记得住的口令，输错时留在对话框里提示，不关闭。
+Future<String?> showEncryptedBackupPasswordDialog(BuildContext context) {
+  return showZhixinDialog<String>(
+    context: context,
+    builder: (context) => const _EncryptedBackupPasswordDialog(),
+  );
+}
+
+/// 加密备份的口令长度下限，与 01 第 7 章的口径一致。
+const int _minEncryptedBackupPasswordLength = 8;
+
+class _EncryptedBackupPasswordDialog extends StatefulWidget {
+  const _EncryptedBackupPasswordDialog();
+
+  @override
+  State<_EncryptedBackupPasswordDialog> createState() =>
+      _EncryptedBackupPasswordDialogState();
+}
+
+class _EncryptedBackupPasswordDialogState
+    extends State<_EncryptedBackupPasswordDialog> {
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  String? _passwordError;
+  String? _confirmError;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  /// 校验通过才关闭；口令不合法时留在对话框里，问题写在字段下方。
+  void _submit() {
+    final password = _password.text;
+    final tooShort = password.length < _minEncryptedBackupPasswordLength;
+    final mismatch = !tooShort && _confirm.text != password;
+    setState(() {
+      _passwordError = tooShort
+          ? '口令至少 $_minEncryptedBackupPasswordLength 位'
+          : null;
+      _confirmError = mismatch ? '两次输入的口令不一致' : null;
+    });
+    if (tooShort || mismatch) return;
+    Navigator.of(context).pop(password);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ZhixinDialogLayout(
+      title: const Text('导出加密备份'),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '备份包会用一个口令加密，恢复时需要输入同一个口令。'
+            '应用不保存这个口令，忘记之后这个包就无法打开。',
+          ),
+          SizedBox(height: theme.space.gap),
+          ZhixinPasswordField(
+            controller: _password,
+            label: '口令',
+            description: '至少 $_minEncryptedBackupPasswordLength 位。',
+            error: _passwordError,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) => setState(() => _passwordError = null),
+          ),
+          SizedBox(height: theme.space.gap),
+          ZhixinPasswordField(
+            controller: _confirm,
+            label: '确认口令',
+            prefixIcon: FLucideIcons.lockKeyhole,
+            error: _confirmError,
+            onChanged: (_) => setState(() => _confirmError = null),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(context, label: '导出', onPress: _submit),
+      ],
     );
   }
 }

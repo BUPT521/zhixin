@@ -215,6 +215,11 @@ Future<void> openMineEntry(WidgetTester tester, String title) async {
         .first,
   );
   await tester.pumpAndSettle();
+  // scrollUntilVisible 把目标对齐到视口顶部，而“我的”的标题栏叠在列表上方，
+  // 靠近顶部的行（比如第一行“学习记忆”）会被压到标题栏下面点不到；这里和
+  // scrollSettingsTo 一样，把它放到顶栏之下的可点区域再点。
+  await Scrollable.ensureVisible(tester.element(entry), alignment: 0.4);
+  await tester.pumpAndSettle();
   await tester.tap(entry);
   await settle(tester);
 }
