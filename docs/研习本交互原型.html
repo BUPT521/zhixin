@@ -1,0 +1,1043 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>知新 · 研习本｜交互原型</title>
+<style>
+*{box-sizing:border-box}
+:root{--blue:#245be0;--ink:#182239;--muted:#606e83;--line:#e2e6ed;--soft:#f3f5f9;--tint:#edf3ff;--paper:#fff;
+ --stage:#e7ebf2;--dot:#d0d7e3;--gold:#99500c;--cream:#fff5df;--green:#167152;--mark:#ffe69a;--book:#fcfaf4;
+ --face:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;--math:Georgia,"Times New Roman","STSong","SimSun",serif}
+.dark{color-scheme:dark;--blue:#91b8ff;--ink:#edf2ff;--muted:#a4b2cb;--line:#303c51;--soft:#202c40;--tint:#1c335b;--paper:#131c2c;
+ --stage:#0a101d;--dot:#1c2536;--gold:#ffce80;--cream:#382c23;--green:#67d9b4;--mark:#745218;--book:#252321}
+body{margin:0;background:radial-gradient(var(--dot) .9px,transparent 1px) center/18px 18px,var(--stage);color:var(--ink);font:15px/1.55 var(--face);overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit;background:none;border:none;padding:0}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:12px;transition:transform .16s,filter .16s}
+button:hover{filter:brightness(.91)}
+button:active{transform:scale(.97)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+svg{flex-shrink:0;vertical-align:middle}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;line-height:1.32;letter-spacing:-1px}
+h2{font-size:19px;letter-spacing:-.35px}
+h3{font-size:16px}
+p{line-height:1.8}
+small,.small{font-size:13px;color:var(--muted);font-weight:400}
+.row,.between,.brand,.tools,.tabs,.mode,.bar,.actions,.caption{display:flex;align-items:center;gap:10px}
+.between,.bar,.caption{justify-content:space-between}
+.fill{flex:1;min-width:0}
+.col{display:flex;flex-direction:column;gap:12px}
+.blue,.link{color:var(--blue)}
+.link{font-size:14px;font-weight:600;min-height:42px;gap:4px}
+.muted{color:var(--muted)}
+.green{color:var(--green)}
+.icon{width:44px;min-height:44px;flex-shrink:0}
+.icon:hover,.soft{background:var(--soft)}
+.primary,.secondary,.subtle{min-height:48px;padding:10px 16px;font-weight:600;border-radius:15px}
+.primary,.plus{color:#fff;background:#245be0}
+.dark .primary,.dark .plus{background:#91b8ff;color:#0c2043}
+.secondary{color:var(--blue);background:var(--tint)}
+.subtle{background:var(--soft)}
+.full{width:100%}
+.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:auto;padding:0 3.6%;height:76px;background:var(--paper);border-bottom:1px solid var(--line)}
+.brand{font-size:21px;font-weight:750;letter-spacing:.5px}
+.brand small{border-left:1px solid var(--line);margin-left:6px;padding-left:16px;font-size:14px;letter-spacing:1px}
+.tools{justify-content:end;gap:3px}
+.tools button:first-child{padding:0 12px;height:42px;font-size:13px}
+.mode{background:var(--soft);padding:4px;gap:2px;border-radius:14px}
+.mode button{padding:7px 16px;font-size:14px;color:var(--muted);border-radius:10px}
+.mode .active{color:var(--blue);font-weight:650;background:var(--paper);box-shadow:0 2px 6px #15285015}
+.stage{height:calc(100dvh - 76px);display:flex;align-items:center;justify-content:center}
+.board{display:flex;align-items:center;gap:38px}
+.scene{width:392px;flex:none}
+.caption{font-size:16px;font-weight:600;margin:0 4px 12px;gap:6px}
+.caption span{font:italic 18px Georgia;color:var(--blue);margin-right:9px}
+.caption button{color:var(--muted);padding:6px}
+.phone{background:var(--paper);border:5px solid var(--paper);outline:1px solid #687b991f;box-shadow:0 18px 44px -14px #283d603d,0 2px 5px #1728400d;border-radius:36px;height:816px;overflow:hidden;position:relative;container-type:inline-size}
+.screen{display:flex;flex-direction:column;height:100%;overflow:hidden}
+main,.scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:none;min-height:0;flex:1}
+main::-webkit-scrollbar,.scroll::-webkit-scrollbar{display:none}
+main,.pad{padding:0 18px}
+main{padding-bottom:18px}
+.head{padding:20px 0 18px}
+.head small{display:block;margin-top:4px;font-size:14px}
+.head .row{gap:6px}
+.head .icon{background:var(--soft);border-radius:50%}
+.hero{position:relative;overflow:hidden;border-radius:23px;color:white;background:#214fd0;padding:20px 21px 21px;isolation:isolate}
+.hero>svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.hero strong{font:600 62px/1.13 "Segoe UI",sans-serif;letter-spacing:-3px;margin-right:9px}
+.hero .metric{display:flex;align-items:baseline;gap:3px;margin:2px 0 17px;font-weight:500}
+.hero button{background:white;color:#143db4;font-weight:700;padding:0 17px;min-height:44px;border-radius:24px}
+.hero .row{font-size:14px;font-weight:600;letter-spacing:1px}
+.summary{font-size:14px;padding:8px 2px;border-bottom:1px solid var(--line);color:var(--muted)}
+.summary b{font-size:17px;color:var(--ink)}
+.section{margin:18px 0 5px;min-height:40px}
+.item{display:flex;width:100%;text-align:left;padding:12px 0;gap:14px;align-items:center;border-radius:0}
+.item+.item{border-top:1px solid var(--line)}
+.item b,.item small{display:block;overflow-wrap:anywhere}
+.item b{font-weight:600;font-size:16px}
+.item small{margin-top:4px}
+.item>svg:last-child{color:var(--muted)}
+.tile{display:grid;place-items:center;width:46px;height:46px;background:var(--tint);border-radius:13px;color:var(--blue);flex:none}
+.cover{width:45px;height:56px;overflow:hidden;border-radius:3px 6px 6px 3px;box-shadow:0 3px 6px #162b4e26;flex-shrink:0}
+.task{padding:12px 13px;border-radius:14px;background:var(--soft);font-size:14px}
+.task button{justify-content:start;text-align:left}
+.task .done{text-decoration:line-through;color:var(--muted)}
+.nav{display:flex;align-items:center;justify-content:space-around;padding:10px 0 max(11px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--paper)}
+.nav button{color:var(--muted);min-width:54px;font-weight:500;flex-direction:column;font-size:12px;gap:4px}
+.nav button.current{color:var(--blue);font-weight:700}
+.nav .plus{min-width:48px;height:48px;color:white;border-radius:16px;box-shadow:0 5px 11px #245be02b}
+.dark .nav .plus{color:#0c2043}
+.bar{padding:10px 9px 8px;gap:4px;min-height:64px}
+.bar b{font-size:17px}
+.bar .row{gap:1px}
+.steps{display:flex;gap:6px;margin:0 18px 14px}
+.steps i{height:4px;flex:1;background:var(--line);border-radius:4px}
+.steps i.past{background:var(--blue)}
+.kicker{color:var(--blue);font-weight:600;font-size:13px;letter-spacing:.3px}
+.lock{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:12px}
+.question{font-size:19px;line-height:1.75;margin:12px 0 0;font-weight:550}
+.math,.formula{font:italic 1.12em var(--math)}
+.graph{display:block;width:100%;height:175px;margin:7px auto 4px}
+.answer{margin-top:12px;border-top:1px solid var(--line);padding-top:14px}
+.answer textarea{width:100%;resize:vertical;display:block;min-height:90px;line-height:37px;margin:5px 0 18px;font:italic 21px/37px var(--math);background:repeating-linear-gradient(transparent 0 36px,var(--line) 36px 37px);border-radius:0}
+textarea::placeholder,input::placeholder{font:normal 15px/37px var(--face);color:var(--muted)}
+.hint,.notice{background:var(--cream);padding:10px 14px 14px;border-radius:16px}
+.hint b,.hint .link,.notice{color:var(--gold)}
+.hint p{font-size:15px;line-height:1.7}
+.hint .row{gap:6px}
+.dots{display:flex;gap:4px;margin-left:2px}
+.dots i{border-radius:50%;width:6px;height:6px;background:var(--gold);opacity:.22}
+.dots i.filled{opacity:1}
+.actions{padding:12px 17px max(14px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.actions>*{flex:1}
+.actions .primary{flex:1.25}
+.flow,.duo{min-height:0;flex:1;overflow:auto;scrollbar-width:none}
+.flow{padding:6px 18px}
+.flow>.scroll,.duo>.scroll{overflow:visible}
+.note{margin-top:14px;padding:14px;border-radius:16px;background:var(--tint);line-height:1.8}
+.answer .panel{margin:0}
+.rating{padding:9px 10px;border:1px solid var(--line);border-radius:10px;min-height:44px;width:100%;font-size:14px}
+.book{background:var(--book);border-radius:17px;padding:21px 20px 20px;margin:0 14px}
+.chapter{font:13px var(--face);color:var(--muted);letter-spacing:1px}
+.book h1{font:700 26px/1.5 var(--math);margin:14px 0 8px}
+.book p{font:17px/1.8 var(--math);letter-spacing:.35px}
+mark{color:inherit;background:linear-gradient(transparent 18%,var(--mark) 18% 94%,transparent 94%)}
+.formula{display:flex;justify-content:center;align-items:center;gap:9px;margin:15px 0;font-size:21px}
+.frac{display:grid;text-align:center;gap:4px}
+.frac span:first-child{border-bottom:1.5px solid;padding:0 3px 4px}
+.bubble{background:var(--tint);color:var(--ink);padding:11px 15px;border-radius:17px 17px 4px 17px;width:fit-content;margin:18px 0 19px auto;overflow-wrap:anywhere}
+.reply{margin:9px 0 12px;line-height:1.85;font-size:16px}
+.source{padding:11px 12px;background:var(--soft);font-size:13px;justify-content:flex-start;gap:8px}
+.source small{color:var(--green);display:flex;align-items:center;gap:4px;margin-left:auto;font-size:12px}
+.ask{padding:10px 14px max(14px,env(safe-area-inset-bottom))}
+.field{display:flex;gap:8px;align-items:center;background:var(--soft);padding:7px 8px 7px 14px;border-radius:18px}
+.field input{height:36px;min-width:0;flex:1}
+.send{background:var(--blue);color:var(--paper);border-radius:13px;width:40px;height:40px}
+.tabs{gap:18px;border-bottom:1px solid var(--line);margin:8px 0 13px}
+.tabs button{border-radius:0;min-height:46px;color:var(--muted);border-bottom:3px solid transparent}
+.tabs .current{color:var(--blue);border-color:var(--blue);font-weight:700}
+.panel{background:var(--soft);border-radius:17px;padding:17px;margin:12px 0}
+.panel .steps{margin:15px 0 0}
+.shade{position:absolute;inset:0;display:flex;align-items:end;justify-content:center;background:#0d1d4047;z-index:5}
+.sheet{border-radius:25px 25px 0 0;background:var(--paper);padding:12px 20px max(22px,env(safe-area-inset-bottom));max-height:90%;width:100%;max-width:492px;overflow:auto;box-shadow:0 -10px 40px #122f551c}
+.sheet header{margin-bottom:12px}
+.sheet .item{min-height:54px}
+.sheet p{margin-bottom:14px}
+.sheet textarea{resize:vertical;min-height:100px;width:100%;padding:12px;background:var(--soft);border-radius:12px}
+.toast{position:absolute;bottom:90px;max-width:90%;left:50%;transform:translateX(-50%);width:max-content;background:var(--ink);color:var(--paper);padding:11px 18px;border-radius:14px;z-index:6;pointer-events:none}
+.center{text-align:center;padding:48px 0}
+.center h2{margin:16px 0}
+.offline{background:var(--cream);color:var(--gold);text-align:center;padding:6px;font-size:13px}
+[hidden]{display:none!important}
+.detail{display:none}
+@container (max-width:350px){
+ .bar b{font-size:15px}
+ .bar .icon{width:38px}
+ .hint .row{gap:3px}
+ .actions button{padding:9px 6px;font-size:14px}
+ .book{padding:18px 14px}
+ .formula{font-size:18px}
+ .source{flex-wrap:wrap}
+ .source small{margin:0}
+}
+@media(max-height:785px) and (max-width:739px){
+ .head{padding:12px 0}
+ .graph{height:142px}
+ .section{margin-top:9px}
+ .answer textarea{height:83px;min-height:72px;margin-bottom:10px}
+}
+@container (min-width:740px){
+ .detail{display:block}
+ .screen>main{width:100%;max-width:760px;margin:auto;padding:0 40px 32px}
+ .screen:has(.nav){flex-direction:row-reverse}
+ .nav{flex-direction:column;width:100px;justify-content:center;gap:32px;border-right:1px solid var(--line);border-top:none}
+ .head{padding-top:34px}
+ .hero{padding:30px;background:#1947c9}
+ .hero>svg{width:68%;margin-left:auto;mask-image:linear-gradient(90deg,transparent,#000 26%)}
+ .bar{padding:14px 22px}
+ .steps{margin:0 32px 12px}
+ .duo,.review .flow{display:grid;grid-template-columns:1fr 1fr;gap:28px;padding:18px 30px;overflow:hidden}
+ .duo>.scroll,.review .scroll{overflow:auto}
+ .review .scroll:first-child{padding-right:24px;border-right:1px solid var(--line)}
+ .question{font-size:21px}
+ .answer{margin-top:0;padding:0;border:none}
+ .graph{height:280px}
+ .answer textarea{min-height:180px}
+ .review .scroll:last-child{padding:4px}
+ .book{margin:0}
+ .book p{font-size:19px;line-height:2.1}
+ .ask,.actions{width:50%;margin-left:auto;padding:16px 28px 24px 12px;border:none}
+ .shade{align-items:center}
+ .sheet{border-radius:24px}
+}
+@media(max-width:960px){
+ .brand small,.mode svg{display:none}
+ .mode button{padding:7px 11px}
+ .top{padding:0 12px}
+}
+@media(max-width:739px){
+ .top,.caption{display:none}
+ .stage,.board,.scene,.phone{height:100dvh;width:100%;border:none;border-radius:0}
+ .phone{padding-top:env(safe-area-inset-top)}
+}
+@media(max-height:700px) and (max-width:739px){
+ .graph{height:120px}
+ .answer{margin-top:4px;padding-top:8px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .sheet{animation:enter .18s ease-out}
+ @keyframes enter{from{transform:translateY(15px);opacity:.5}}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="brand"></div>
+ <div class="mode" aria-label="预览尺寸"></div>
+ <div class="tools"></div>
+</header>
+<div class="stage"><div class="board"></div></div>
+<script>
+'use strict';
+// 所有页面只使用合成数据，三台预览各自保留操作状态。
+const paths = {
+  home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
+  books: 'M4 4v16M9 4v16M14 5l5 15M3 7h2M8 17h2M14 9l2-.6',
+  plan: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4',
+  user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
+  add: 'M5 12h14M12 5v14',
+  right: 'm10 6 6 6-6 6',
+  back: 'm15 5-7 7 7 7',
+  arrow: 'M4 12h16m-6-6 6 6-6 6',
+  up: 'M12 20V4m-7 7 7-7 7 7',
+  search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
+  clock: 'M20 14a8 8 0 1 1-16 0 8 8 0 1 1 16 0M10 2h4m-2 4V3m0 11 3-4m3-2 2-2',
+  lock: 'M7 10V8a5 5 0 0 1 10 0v2M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2M12 14v3',
+  check: 'm5 12 5 5L20 6',
+  circle: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',
+  bulb: 'M9 17c0-3-4-4-4-8a7 7 0 0 1 14 0c0 4-4 5-4 8ZM10 21h4',
+  book: 'M3 4q6-1 9 2 3-3 9-2v15q-5-1-9 2-4-3-9-2ZM12 6v15',
+  more: 'M5 12h.2m6.8 0h.2m6.8 0h.2',
+  close: 'm6 6 12 12M6 18 18 6',
+  edit: 'M5 16 17 4q1-1 2 0l1 1q1 1 0 2L8 19l-5 2Zm10-10 3 3',
+  cam: 'M3 7h4l2-3h6l2 3h4q1 0 1 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 1-2M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  moon: 'M21 13a9 9 0 1 1-10-10A7 7 0 0 0 21 13Z',
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  reset: 'M4 11a8 8 0 1 1 2 7M4 5v6h6',
+  expand: 'M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7',
+  layout: 'M3 5h4v14H3Zm7 0h4v14h-4Zm7 0h4v14h-4Z',
+  phone: 'M7 2h10v20H7Zm4 17h2',
+  tablet: 'M2 5h20v14H2Zm17 6v2',
+  chat: 'M4 20l1-4a9 8 0 1 1 4 3Z',
+  cloud: 'M7 18a5 5 0 0 1-1-10 6 6 0 0 1 11 1 4.5 4.5 0 1 1 0 9Z',
+  shield: 'M12 2l8 3v6q0 7-8 11-8-4-8-11V5ZM8 12l3 3 5-6',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',
+};
+const icon = (k, n = 21) =>
+  `<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'more' ? 3.3 : 1.85}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
+const logo = n =>
+  `<svg width="${n}" height="${n}" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#245be0"/><path d="M6 12q12 0 12 12Q6 24 6 12" fill="#9ed8ff"/><path d="M18 26Q15 9 30 7q-1 13-10 14v6h-2" fill="white"/></svg>`;
+const button = (action, label, cls = '', title = '') =>
+  `<button data-do="${action}" class="${cls}" ${title ? `aria-label="${title}" title="${title}"` : ''}>${label}</button>`;
+const ib = (action, key, title) => button(action, icon(key), 'icon', title);
+const escapeText = s =>
+  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+// 首页插画与题图在本地绘制，按实例区分 SVG 引用。
+function hills(id) {
+  let trees = '';
+  for (let j = 0; j < 55; j++) {
+    const x = 106 + j * 4.7,
+      y = 206 - ((x - 106) / 250) ** 1.51 * 69 + 3 * Math.sin(j * 0.55),
+      s = 0.15 + (j % 7) * 0.046 + j * 0.003;
+    trees += `<path transform="translate(${x} ${y}) scale(${s})" d="M-11 4 0-42 10 4H2v10h-4V4Z"/>`;
+  }
+  return `<svg viewBox="0 0 346 202" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+ <defs>
+ <linearGradient id="sky${id}" x2="1" y2=".55"><stop stop-color="#1845ca"/><stop offset=".46" stop-color="#2764ed"/><stop offset="1" stop-color="#7dbbff"/></linearGradient>
+ <pattern id="grain${id}" width="3.5" height="3.5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#effaff" opacity=".24"/></pattern>
+ </defs>
+ <path fill="url(#sky${id})" d="M0 0h346v202H0z"/>
+ <circle cx="270" cy="69" r="33" fill="#ffcd71"/>
+ <path fill="#d5eeff" d="m133 143 31-22 19-6 21-19 11-2 13-14 18 9 19-19 18 12 10-1 7 5 31-18 17-2v88Z"/>
+ <path fill="#8abbfd" d="m148 142 26-16 22-15 21-9 11-22-3 19 22-9 18-20-8 21 11-2-1 8 17-13 14 5 25-8 24-15v96Z"/>
+ <path fill="#4e92fa" d="m100 168 65-41 40-12 24-12 17 5 18-5 14-9 14-2 30-15 25-3v104Z"/>
+ <path fill="#2866e1" d="m39 185 55-30 36-5 44-21 34-4 12-4 17 3 18-7 15-2 31-14 16 1 32-15v106Z"/>
+ <path fill="#1d4dbf" d="M-5 119q49-5 114 16t113 5l35-13 34-4 35-9 33-16v110H-5Z"/>
+ <path fill="#87c7ff" d="M303 130q-52 4-80 17t48 10q23 2-50 12t-77 36h51q12-22 72-33t5-18q-88 4 31-24"/>
+ <g fill="#113691">${trees}<path d="M91 207q76-1 137-18t81-29l44-23v75H91Z"/></g>
+ <path fill="url(#grain${id})" opacity=".55" d="M0 0h346v202H0z"/>
+ <path stroke="white" stroke-width="1.6" stroke-linecap="round" d="M176 56q7 0 10 4 1-5 7-7m5-12q4 0 7 3 1-4 5-5m-8 28q4 0 7 3 1-4 5-5" fill="none"/>
+ </svg>`;
+}
+function cover(gold) {
+  const [bg, fg, txt] = gold ? ['#ffc86e', '#b24b1c', '∫'] : ['#2455cf', '#a8d6ff', 'P'];
+  return `<svg viewBox="0 0 46 56" class="cover" aria-hidden="true"><path fill="${bg}" d="M0 0h46v56H0Z"/>
+ <g stroke="${fg}" stroke-width=".8" fill="none">${Array.from({ length: 12 }, (_, i) => `<ellipse cx="31" cy="41" rx="22" ry="10" transform="rotate(${i * 11} 31 41)"/>`).join('')}</g>
+ <path d="M4 0v56" stroke="#000" opacity=".19"/><text x="10" y="20" fill="${gold ? '#723511' : 'white'}" font-family="Georgia" font-style="italic" font-size="18">${txt}</text></svg>`;
+}
+function graph(id) {
+  return `<svg viewBox="0 0 330 184" class="graph" role="img" aria-label="直线 y 等于 2x 与抛物线 y 等于 x 平方围成的阴影区域">
+ <defs><pattern id="stripe${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(36)"><path d="M0 0V6" stroke="var(--blue)" stroke-width="2" opacity=".42"/></pattern></defs>
+ <g fill="none" stroke="var(--muted)" stroke-width="1.15"><path d="M26 151H306l-6-3m6 3-6 3M89 174V8l-3 6m3-6 3 6"/><path d="M89 39H223V151" stroke-dasharray="4 4" opacity=".45"/></g>
+ <path fill="var(--tint)" d="M89 151 223 39Q156 151 89 151"/>
+ <path fill="url(#stripe${id})" d="M89 151 223 39Q156 151 89 151"/>
+ <path fill="none" stroke="var(--ink)" stroke-width="2.3" d="M36 133.48Q139 201.6 242 5"/>
+ <path stroke="var(--blue)" stroke-width="2.5" d="M89 151 257 10.58"/>
+ <g fill="var(--blue)"><circle cx="223" cy="39" r="4"/><circle cx="89" cy="151" r="3.6"/></g>
+ <g fill="var(--ink)" font-family="Georgia" font-size="16" font-style="italic"><text x="265" y="23" fill="var(--blue)">y = 2x</text><text x="152" y="20">y = x²</text>
+ <text x="68" y="169">O</text><text x="312" y="158">x</text><text x="73" y="14">y</text><text x="217" y="170" font-style="normal">2</text><text x="72" y="44" font-style="normal">4</text></g></svg>`;
+}
+const samples = [
+  {
+    name: '曲线围成的面积',
+    tag: '定积分',
+    stem: '求曲线 <i class="math">y = x²</i> 与直线 <i class="math">y = 2x</i> 所围成的平面图形的面积。',
+    hints: [
+      '先找出两条曲线的交点，它们的横坐标决定了积分的上下限。',
+      '在两交点之间选一个横坐标，比较两条曲线的高低。',
+      '用上方函数减去下方函数，得到竖条的高度。',
+      '将 2x − x² 从 0 积分到 2，注意幂次。',
+      '交点的横坐标为 0 和 2。直线在上方，所以 S = ∫₀² (2x − x²) dx = [x² − x³/3]₀² = 4/3。',
+    ],
+  },
+  {
+    name: '函数的极限',
+    tag: '极限',
+    stem: '求当 x 趋近于 0 时，sin(3x) / x 的极限。',
+    hints: [
+      '分子和分母都趋近于零。',
+      '回忆 sin(t) / t 的极限。',
+      '可以令 t = 3x。',
+      '把原式写成 3 · sin(t) / t。',
+      '令 t = 3x，则 t 趋近于 0，sin(t) / t 趋近于 1，所以极限为 3。',
+    ],
+  },
+  {
+    name: '复合函数求导',
+    tag: '导数',
+    stem: '已知 f(x) = (x² + 1)³，求 f′(1)。',
+    hints: [
+      '识别内层和外层函数。',
+      '用链式法则相乘。',
+      '内层导数是 2x。',
+      '把 x = 1 代入 3(x² + 1)² · 2x。',
+      '由链式法则，f′(x) = 3(x² + 1)² · 2x，代入 1 得 24。',
+    ],
+  },
+  {
+    name: '定积分的计算',
+    tag: '定积分',
+    stem: '求函数 y = x³ 在区间 [0, 2] 上的定积分。',
+    hints: [
+      '先求一个原函数。',
+      '积分后的幂次增加一。',
+      '别忘了除以新的幂次。',
+      '用上限的原函数值减去下限的原函数值。',
+      '原函数可取 x⁴/4，所求积分为 (2⁴ − 0⁴)/4 = 4。',
+    ],
+  },
+];
+const sampleDraft = 'S = ∫₀² (x² − 2x) dx = −4/3';
+const levels = ['未掌握', '模糊', '基本掌握', '已掌握'];
+const destinations = [
+  ['today', '今天', 'home'],
+  ['library', '学习库', 'books'],
+  ['create', '', 'add'],
+  ['plan', '安排', 'plan'],
+  ['mine', '我的', 'user'],
+];
+const scenes = ['today', 'review', 'read'];
+const board = document.querySelector('.board');
+const apps = [];
+let mode = innerWidth >= 1024 ? 0 : 1,
+  selected = 0,
+  offline = false;
+function controls() {
+  document.querySelector('.brand').innerHTML = logo(34) + '知新<small>研习本 · 交互原型</small>';
+  document.querySelector('.mode').innerHTML = ['三屏总览', '手机', '平板']
+    .map((v, i) =>
+      button('mode' + i, icon(['layout', 'phone', 'tablet'][i], 17) + v, i === mode ? 'active' : ''),
+    )
+    .join('');
+  document.querySelector('.tools').innerHTML =
+    button(
+      'network',
+      icon('cloud', 18) + (offline ? '模拟离线' : '模拟在线'),
+      offline ? 'blue' : 'muted',
+    ) +
+    ib('theme', document.body.classList.contains('dark') ? 'sun' : 'moon', '切换深浅色') +
+    ib('reset', 'reset', '重置示例');
+}
+function layout() {
+  const mobile = innerWidth < 740,
+    overview = mode === 0 && !mobile,
+    wide = mode === 2 && !mobile;
+  const width = wide ? 1080 : 392,
+    height = wide ? 736 : 816;
+  board.style.zoom = mobile
+    ? 1
+    : Math.min(
+        1.08,
+        (innerWidth - 56) / (overview ? 1252 : width),
+        (innerHeight - 108) / (height + 49),
+      );
+  apps.forEach((app, i) => {
+    app.box.hidden = !overview && selected !== i;
+    app.box.style.width = mobile ? '100%' : width + 'px';
+    app.root.style.height = mobile ? '100dvh' : height + 'px';
+    app.box.querySelector('.caption').innerHTML =
+      `<div><span>0${i + 1}</span>${app.box.dataset.label}</div>` +
+      (overview
+        ? button('expand' + i, icon('expand', 17), '', '放大预览')
+        : button('mode0', icon('layout', 17) + ' 查看总览', 'small'));
+  });
+  controls();
+}
+function mount(id) {
+  const box = document.createElement('section');
+  box.className = 'scene';
+  box.innerHTML = '<div class="caption"></div><div class="phone"></div>';
+  board.append(box);
+  const root = box.querySelector('.phone');
+  const find = s => root.querySelector(s);
+  let page = scenes[id],
+    origin = 'today',
+    tab = 0,
+    filter = -1,
+    done = false,
+    changed = false,
+    elapsed = 0,
+    started = 0;
+  let firstVisit = false,
+    active = false,
+    queue = [0, 1, 2, 3],
+    pos = 0,
+    toastId,
+    askDraft = '',
+    extra = [],
+    newText = '',
+    added = false;
+  const questions = samples.map((q, i) => ({
+    ...q,
+    draft: '',
+    level: 0,
+    mastery: [1, 2, 0, 1][i],
+    days: i === 1 ? 3 : 1,
+    due: true,
+  }));
+  if (id === 1) Object.assign(questions[0], { draft: sampleDraft, level: 1 });
+  const current = () => questions[queue[pos]];
+  const due = () => questions.flatMap((q, i) => (q.due ? [i] : []));
+  const link = (a, t) => button(a, t, 'link');
+  const row = (a, img, t, sub = '') =>
+    button(
+      a,
+      img +
+        `<span class="fill"><b>${t}</b>${sub ? '<small>' + sub + '</small>' : ''}</span>` +
+        icon('right', 17),
+      'item',
+    );
+  const tile = k => `<span class="tile">${icon(k)}</span>`;
+  const nav = () =>
+    '<nav class="nav">' +
+    destinations
+      .map(([a, v, k]) =>
+        button(
+          a,
+          icon(k, a === 'create' ? 26 : 23) + v,
+          a === 'create' ? 'plus' : page === a ? 'current' : '',
+          v || '新建',
+        ),
+      )
+      .join('') +
+    '</nav>';
+  const clock = () => elapsed + (started ? Math.floor((Date.now() - started) / 1000) : 0);
+  const time = () =>
+    [Math.floor(clock() / 60), clock() % 60].map(x => String(x).padStart(2, '0')).join(':');
+  const timer = () =>
+    button(
+      'timer',
+      icon('clock', 18) + '<span data-clock>' + (started || elapsed ? time() : '专注') + '</span>',
+      'link',
+    );
+  const head = (t, sub = '') =>
+    `<div class="between head"><div><h1>${t}</h1>${sub ? '<small>' + sub + '</small>' : ''}</div><div class="row">${ib('search', 'search', '查找学习内容')}${ib('photo', 'cam', '拍题预览')}</div></div>`;
+  const section = (t, a = '', v = '') =>
+    `<div class="between section"><h2>${t}</h2>${a ? link(a, v + icon('right', 15)) : ''}</div>`;
+  const tasks = () =>
+    `<div class="task between">${button('done', icon(done ? 'check' : 'circle', 20) + '整理贝叶斯公式笔记', done ? 'done' : '')}${button('read', '今天 ' + icon('right', 15), 'small')}</div>`;
+  function home() {
+    if (firstVisit)
+      return (
+        head('今天', '12 月 17 日　星期四') +
+        `
+   <div class="hero">${hills(id)}<h2>从一道题开始</h2>
+   <p style="margin:8px 0 32px">无需创建目标</p>${button('photo', icon('cam', 18) + '拍一道题')}</div>
+   ${section('也可以从这里开始')}
+   ${row('new', tile('chat'), '直接提问', '写下还没想明白的地方')}
+   ${row('import', tile('book'), '导入材料', '讲义、图片或一段文字')}
+   ${link('examples', '返回已有数据的示例')}`
+      );
+    const n = due().length;
+    return (
+      head('今天', '12 月 17 日　星期四') +
+      `
+   <div class="hero">${hills(id)}
+   <div class="row">${icon('books', 17)}今日待复习</div>
+   <div class="metric"><strong>${n}</strong> 题</div>
+   ${button('start', (n ? (due().some(i => questions[i].draft) ? '继续复习' : '开始复习') : '主动抽查') + icon('arrow', 19))}
+   </div>
+   <div class="between summary"><div>已学 <b>42</b> 分钟　·　本周 <b>5.2</b> 小时</div>${timer()}</div>
+   ${section('接着学', 'library', '全部')}
+   ${row('read', cover(false), '概率论与数理统计', '第 42 页　·　贝叶斯公式')}
+   ${row('q0', cover(true), '高等数学 · 定积分', questions[0].draft && !questions[0].saved ? '继续作答　·　草稿已保留' : '曲线围成的面积　·　' + levels[questions[0].mastery])}
+   ${section('学习事项', 'plan', '查看安排')}${tasks()}`
+    );
+  }
+  function review() {
+    const q = current();
+    if (!q)
+      return `<main class="center">${logo(48)}<h2>本轮复习结束</h2><p>今日还有 ${due().length} 道题待复习</p>${link('today', '回到今天')}</main>`;
+    const locked = !q.submitted && q.level < 5;
+    const h = q.level;
+    const suggestion = h === 5 ? '完整讲解' : '提示 L' + h;
+    const work = q.submitted
+      ? result(q)
+      : `
+  <div class="answer">
+   <div class="between"><h3>我的作答</h3><small data-draft>${q.draft ? '草稿已保留' : '可随时离开'}</small></div>
+   <textarea aria-label="我的作答" placeholder="写下思路或答案…" rows="3" data-answer>${escapeText(q.draft)}</textarea>
+  </div>
+  <div class="hint"><div class="between"><b class="row">${icon('bulb', 19)}${h ? suggestion : '分级提示'}<span class="dots">${[1, 2, 3, 4, 5].map(i => '<i class="' + (i <= h ? 'filled' : '') + '"></i>').join('')}</span></b>
+  ${h < 5 ? link('hint', (h === 4 ? '看完整讲解' : h ? '再提示一步' : '给我提示') + icon('right', 14)) : ''}</div>
+  <p>${h ? q.hints[h - 1] : '需要时，从第一步的条件开始。'}</p></div>
+  <div class="between">${link('skip', active ? '移出本轮' : '跳过 24 小时')}${h < 5 ? link('explain', '看完整讲解') : ''}</div>`;
+    return `<div class="bar">${ib('back', 'back', '退出复习')}<b>${active ? '主动抽查' : '今日复习'}　${pos + 1} <small>/ ${queue.length}</small></b><div class="row">${timer()}${ib('more', 'more', '复习选项')}</div></div>
+   <div class="steps">${queue.map((_, i) => '<i class="' + (i <= pos ? 'past' : '') + '"></i>').join('')}</div>
+   <div class="flow"><div class="scroll">
+    <div class="between"><span class="kicker">高等数学　/　${q.tag}</span><span class="lock">${locked ? icon('lock', 14) + '答案已隐藏' : q.submitted ? '已提交' : '已查看讲解'}</span></div>
+    <div class="question">${q.stem}</div>
+    ${queue[pos] === 0 ? graph(id) : ''}
+   </div><div class="scroll">${work}</div></div>
+   <div class="actions">${
+     q.saved
+       ? button('next', pos === queue.length - 1 ? '完成本轮' : '下一题' + icon('arrow'), 'primary')
+       : q.submitted
+         ? button('save', '确认记录', 'primary')
+         : button('check', icon('edit', 17) + '检查过程', 'secondary') +
+           button('submit', '提交作答' + icon('arrow', 18), 'primary')
+   }</div>`;
+  }
+  function result(q) {
+    return `<div class="answer col"><h3>我的作答</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeText(q.draft)}</p>
+  ${q.feedback ? '<div class="notice"><h3>示例批改 · 上下位置相反</h3>取 x = 1 时，直线高度为 2，曲线高度为 1。第一步应当用 2x 减去 x²。</div>' : ''}
+  <div class="panel"><h3>参考解法</h3><p>${q.hints[4]}</p></div>
+  <div class="between"><h3>${q.saved ? '我的记录' : '对照后自评'}</h3>${q.saved ? link('undo', '撤销') : ''}</div>
+  ${
+    q.saved
+      ? `<div class="note">${q.correct ? '做对了' : '做错了'} · ${levels[q.mastery]}<br>${schedule(q.mastery, q.days)}</div>`
+      : `<div class="row">${[true, false].map(x => button(x ? 'yes' : 'no', x ? '做对了' : '做错了', q.correct === x ? 'rating secondary' : 'rating')).join('')}</div>
+  ${q.correct == null ? '<small>请先选择对错，再确认记录。</small>' : `<div class="between">掌握度建议 ${link('rate', levels[transition(q)[0]] + ' · 调整')}</div>`}`
+  }
+  </div>`;
+  }
+  function schedule(level, days) {
+    if (level === 3) return '已退出自动复习';
+    const date = new Date(2026, 11, 17 + days);
+    return '下次复习 · ' + (date.getMonth() + 1) + ' 月 ' + date.getDate() + ' 日';
+  }
+  function transition(q) {
+    if (q.override != null)
+      return [q.override, q.override === 3 ? q.days : q.override === 2 ? Math.max(3, q.days) : 1];
+    if (!q.correct) return [q.mastery === 3 ? 1 : 0, 1];
+    if (q.level) return [1, q.level >= 3 ? 1 : 3];
+    return [
+      q.mastery === 3 || (q.mastery === 2 && q.days >= 3) ? 3 : 2,
+      [1, 3, 7, 15, 30].find(d => d > q.days) || 30,
+    ];
+  }
+  const quote = '贝叶斯公式用新证据修正对事件发生概率的判断。';
+  const pageText = () => (changed ? '已知事件 B 发生后，可以用贝叶斯公式更新事件 A 的概率。' : quote);
+  const verified = () => (changed ? '待核实' : icon('shield', 15) + '已核实');
+  function reading() {
+    return `<div class="bar">${ib('back', 'back', '返回')}<b>概率论与数理统计</b><div class="row">${timer()}${ib('bookmenu', 'more', '材料选项')}</div></div>
+  <div class="duo">
+  <article class="scroll book"><div class="between chapter"><span>第二章　条件概率</span><span>42 / 186</span></div>
+  <h1>2.4　贝叶斯公式</h1>
+  <p><mark>${pageText()}</mark> 若 P(B) &gt; 0，则</p>
+  <div class="formula">P(A | B) = <span class="frac"><span>P(B | A) P(A)</span><span>P(B)</span></span></div>
+  <p>其中，P(A) 称为先验概率，P(A | B) 称为后验概率。</p></article>
+  <div class="scroll pad">
+  <div class="bubble">能举个生活中的例子吗？</div>
+  <div class="row"><span class="row">${logo(26)}<b>知新</b></span><small>基于第 42 页</small></div>
+  <p class="reply">假设平时有 <b class="blue">20%</b> 的日子下雨。下雨时有 80% 的早晨多云，不下雨时只有 30%。今天早上多云，下雨的概率就变成了 <b class="blue">40%</b>。</p>
+  ${button('source', icon('book', 17) + '[S1]　贝叶斯公式 · 第 42 页<small class="' + (changed ? '' : 'green') + '">' + verified() + '</small>', 'source full')}
+  <div class="between">${link('calc', '展开计算过程')}${link('propose', added ? '查看事项' : '加入学习事项')}</div>
+  <div class="detail panel"><h3>以 100 天为例</h3>
+  <p>雨天中有 16 个早晨多云，非雨天中有 24 个。只看这 40 个早晨，16 ÷ 40 = 40%。</p></div>
+  ${extra.map(s => '<div class="bubble">' + escapeText(s) + '</div><small>提问草稿 · 原型未发送</small>').join('')}
+  </div></div>
+  <div class="ask"><div class="field">${button('source', icon('book', 20), 'blue', '查看出处')}<input data-ask aria-label="围绕本页提问" value="${escapeText(askDraft)}" placeholder="围绕本页提问…">${button('ask', icon('up', 21), 'send', '暂存提问')}</div></div>`;
+  }
+  function library() {
+    const rows = questions
+      .map((q, i) =>
+        filter === -1 || filter === q.mastery
+          ? row(
+              'q' + i,
+              tile('edit'),
+              q.name,
+              levels[q.mastery] + '　·　' + (q.due ? '今天到期' : schedule(q.mastery, q.days)),
+            )
+          : '',
+      )
+      .join('');
+    return (
+      head('学习库') +
+      `<div class="tabs">${['题目', '材料', '讨论'].map((t, i) => button('tab' + i, t, i === tab ? 'current' : '')).join('')}</div>` +
+      (tab === 0
+        ? `<div class="between">${link('filter', (levels[filter] || '全部掌握度') + ' ▾')}${link('draw', '主动抽查')}</div>` +
+          (rows || '<p>没有匹配的题目，请放宽筛选条件。</p>')
+        : tab === 1
+          ? row('read', cover(false), '概率论与数理统计', '已读 42 / 186 页　·　本机可读')
+          : row('read', tile('chat'), '多云和下雨的概率', '关联材料 · 第 42 页'))
+    );
+  }
+  const proposal = () =>
+    added ? row('propose', tile('check'), '再算一次下雨的概率', '来自第 42 页 · 可撤销') : '';
+  function plan() {
+    return (
+      head('安排') +
+      section('学习目标') +
+      `<div class="panel"><h2>高等数学</h2>
+   <div class="between"><small>共 4 题　·　已掌握 ${questions.filter(q => q.mastery === 3).length} 题</small>${link('tab0', '查看题目')}</div>
+   <div class="steps">${questions.map(q => '<i class="' + (q.mastery === 3 ? 'past' : '') + '"></i>').join('')}</div></div>` +
+      section('学习事项') +
+      tasks() +
+      proposal()
+    );
+  }
+  function mine() {
+    return (
+      head('我的', '研习本 · 示例空间') +
+      `<div class="panel"><h3>本机数据</h3><p>示例仅保留在当前页面，刷新后重置。</p></div>` +
+      row('data', tile('cloud'), '备份与同步', '查看本机、云同步和整库备份的区别') +
+      row('timer', tile('clock'), '专注计时') +
+      row('theme', tile('moon'), '切换深浅色') +
+      row('network', tile('cloud'), offline ? '恢复模拟在线' : '模拟离线') +
+      row('first', tile('home'), '预览首次使用的首页') +
+      row('reset', tile('reset'), '重置全部示例')
+    );
+  }
+  function paint() {
+    box.dataset.label = {
+      today: '今天',
+      review: active ? '主动抽查' : '专注复习',
+      read: '对照阅读',
+      library: '学习库',
+      plan: '安排',
+      mine: '我的',
+    }[page];
+    const label = box.querySelector('.caption>div');
+    if (label) label.lastChild.textContent = box.dataset.label;
+    const inner =
+      page === 'review'
+        ? review()
+        : page === 'read'
+          ? reading()
+          : `<main>${{ today: home, library, plan, mine }[page]()}</main>${nav()}`;
+    root.innerHTML = `<div class="screen ${page}">${offline && ['read', 'review'].includes(page) ? '<div class="offline">离线 · 可读本机内容，在线辅导暂停</div>' : ''}${inner}</div>`;
+  }
+  function notify(t) {
+    find('.toast')?.remove();
+    const node = document.createElement('div');
+    node.className = 'toast';
+    node.role = 'status';
+    node.textContent = t;
+    root.append(node);
+    clearTimeout(toastId);
+    toastId = setTimeout(() => node.remove(), 2600);
+  }
+  function close() {
+    find('.shade')?.remove();
+    find('.screen').inert = false;
+  }
+  function sheet(title, html) {
+    close();
+    find('.screen').inert = true;
+    root.insertAdjacentHTML(
+      'beforeend',
+      `<div class="shade"><section role="dialog" aria-modal="true" aria-label="${title}" class="sheet">
+  <header class="between"><h2>${title}</h2>${ib('close', 'close', '关闭')}</header>${html}</section></div>`,
+    );
+    find('.sheet button')?.focus({ preventScroll: true });
+  }
+  function search(v) {
+    const records = [
+      ...questions.map((q, i) => ['q' + i, q.name, '高等数学 · ' + q.tag]),
+      ['read', '概率论与数理统计', '第 42 页 · 贝叶斯公式'],
+      ['read', '多云和下雨的概率', '讨论'],
+    ];
+    find('[data-results]').innerHTML =
+      records
+        .filter(x => x.slice(1).join('').includes(v.trim()))
+        .map(([a, t, s]) => row(a, '', t, s))
+        .join('') || '<p>暂无结果，试试“概率”。</p>';
+  }
+  function go(dest) {
+    if (['read', 'review'].includes(dest) && !['read', 'review'].includes(page)) origin = page;
+    page = dest;
+    paint();
+  }
+  function begin(ids, manual) {
+    if (!ids.length) return notify('没有匹配的题目');
+    queue = ids;
+    pos = 0;
+    active = manual;
+    nextAvailable();
+    go('review');
+  }
+  function nextAvailable() {
+    while (current() && !active && !current().due) pos++;
+    const q = current();
+    if (q?.saved)
+      Object.assign(q, {
+        feedback: false,
+        draft: '',
+        saved: false,
+        submitted: false,
+        level: 0,
+        override: null,
+        correct: null,
+      });
+  }
+  function act(a) {
+    const q = current();
+    if (['today', 'plan', 'library', 'mine', 'read'].includes(a)) return go(a);
+    if (/^tab\d$/.test(a)) {
+      tab = +a[3];
+      return go('library');
+    }
+    if (/^q\d$/.test(a)) return begin([+a[1]], true);
+    if (/^filter\d$/.test(a)) {
+      filter = +a[6] - 1;
+      return paint();
+    }
+    if (/^rate\d$/.test(a)) {
+      q.override = +a[4];
+      paint();
+      find('[data-do=rate]').scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    switch (a) {
+      case 'first':
+        firstVisit = true;
+        return go('today');
+      case 'examples':
+        firstVisit = false;
+        return paint();
+      case 'back':
+        return go(origin);
+      case 'close':
+        return close();
+      case 'start':
+        return due().length ? begin(due(), false) : begin([0, 1, 2, 3], true);
+      case 'filter':
+        return sheet(
+          '按掌握度筛选',
+          ['全部掌握度', ...levels].map((v, i) => row('filter' + i, '', v)).join(''),
+        );
+      case 'draw':
+        return begin(
+          questions
+            .flatMap((item, i) => (filter === -1 || item.mastery === filter ? [i] : []))
+            .sort((a, b) => Number(questions[b].due) - Number(questions[a].due)),
+          true,
+        );
+      case 'done':
+        done = !done;
+        return paint();
+      case 'more':
+        return sheet(
+          '复习选项',
+          row('back', tile('back'), '稍后继续', '保留本次作答') +
+            (!q.submitted && q.level < 5
+              ? row('explain', tile('bulb'), '查看完整讲解', '需要放弃独立作答')
+              : ''),
+        );
+      case 'skip':
+        if (!active) {
+          q.due = false;
+          q.days = 1;
+        }
+        pos++;
+        nextAvailable();
+        paint();
+        return notify(active ? '已移出本轮，原复习时间不变' : '已顺延 24 小时');
+      case 'hint':
+        if (offline) return notify('离线，提示等级保持不变');
+        if (q.level < 4) {
+          q.level++;
+          return paint();
+        }
+        return act('explain');
+      case 'explain':
+        if (offline) return notify('请联网后再试，草稿已保留');
+        return sheet(
+          '查看完整讲解？',
+          '<p>本次作答将不再算作独立完成。收到完整讲解后记录为 L5。</p><div class="col">' +
+            button('show', '放弃独立作答并查看', 'primary') +
+            button('close', '继续思考', 'subtle') +
+            '</div>',
+        );
+      case 'show':
+        q.level = 5;
+        return paint();
+      case 'check':
+        if (offline) return notify('离线，无法检查过程，草稿已保留');
+        return sheet(
+          '过程检查 · 示例',
+          '<p>正式版会核对当前步骤，不记录对错。原型仅提供自查问题。</p><div class="notice">' +
+            [
+              '你写的被积函数在整个区间内是否非负？',
+              '代换后分母是否同步变化？',
+              '是否乘上了内层函数的导数？',
+              '幂次变化后系数是否相应调整？',
+            ][queue[pos]] +
+            '</div>' +
+            link('close', '回到草稿'),
+        );
+      case 'submit':
+        if (!q.draft.trim()) {
+          find('textarea').focus();
+          return notify('请先写下作答');
+        }
+        q.submitted = true;
+        q.feedback = !offline && queue[pos] === 0 && q.draft === sampleDraft;
+        if (q.feedback) q.correct = false;
+        paint();
+        find('.answer').scrollIntoView({ block: 'start' });
+        return;
+      case 'yes':
+      case 'no':
+        q.correct = a === 'yes';
+        q.override = null;
+        paint();
+        find('[data-do=rate]').scrollIntoView({ block: 'nearest' });
+        return;
+      case 'rate':
+        return sheet('手动调整掌握度', levels.map((t, i) => row('rate' + i, '', t)).join(''));
+      case 'save': {
+        if (q.correct == null) return notify('请先选择做对了或做错了');
+        const [mastery, days] = transition(q);
+        q.before = { mastery: q.mastery, days: q.days, due: q.due };
+        Object.assign(q, { mastery, days, due: false, saved: true });
+        paint();
+        find('.note').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      case 'undo':
+        Object.assign(q, q.before, { saved: false });
+        paint();
+        find('.answer').scrollIntoView({ block: 'start' });
+        return notify('已撤销，原复习安排已恢复');
+      case 'next':
+        pos++;
+        nextAvailable();
+        return paint();
+      case 'source':
+        return sheet(
+          '第 42 页 · ' + (changed ? '待核实' : '已核实'),
+          '<p>引用原文 · 天气数据仅作举例</p><p><mark>' +
+            quote +
+            '</mark></p>' +
+            (changed ? '<p>当前原文</p><p>' + pageText() + '</p>' : '') +
+            link('bookmenu', '查看更正选项'),
+        );
+      case 'bookmenu':
+        return sheet(
+          '材料选项',
+          row(
+            'change',
+            tile('edit'),
+            changed ? '还原示例原文' : '模拟更正原文',
+            '重新核对当前页的引用',
+          ) + row('source', tile('book'), '核对引用'),
+        );
+      case 'change':
+        changed = !changed;
+        paint();
+        return notify(changed ? '原文已更正，旧引用待核实' : '已恢复，引用核对通过');
+      case 'calc':
+        return sheet(
+          '后验概率',
+          '<p>以 100 天为例，20 个雨天中有 16 天早晨多云，80 个非雨天中有 24 天早晨多云。</p><p>在 40 个多云的早晨中，有 16 天会下雨，因此概率是 16 ÷ 40 = 40%。</p>' +
+            link('source', '核对公式出处'),
+        );
+      case 'propose':
+        return sheet(
+          added ? '已加入安排' : '确认学习事项',
+          '<p>再算一次下雨的概率</p><p class="muted">来源　概率论与数理统计 · 第 42 页</p>' +
+            button('toggle', added ? '撤销添加' : '确认加入安排', 'primary full'),
+        );
+      case 'toggle':
+        added = !added;
+        paint();
+        return added ? act('propose') : notify('已撤销');
+      case 'ask':
+        if (!askDraft.trim()) return find('[data-ask]').focus();
+        if (offline) return notify('离线，提问草稿已保留');
+        extra.push(askDraft);
+        askDraft = '';
+        paint();
+        find('.duo>div').lastElementChild.scrollIntoView({ block: 'nearest' });
+        return;
+      case 'timer':
+        return sheet(
+          '专注计时',
+          '<h1 class="center" data-clock>' +
+            time() +
+            '</h1><div class="row">' +
+            button('run', started ? '暂停' : elapsed ? '继续' : '开始', 'primary fill') +
+            button('end', '结束', 'subtle fill') +
+            '</div>',
+        );
+      case 'run':
+        elapsed = clock();
+        started = started ? 0 : Date.now();
+        return act('timer');
+      case 'end':
+        elapsed = 0;
+        started = 0;
+        paint();
+        return notify('计时演示结束，未写入学习数据');
+      case 'create':
+        return sheet(
+          '从这里开始',
+          row('new', tile('chat'), '直接提问', '无需创建目标') +
+            row('photo', tile('cam'), '拍一道题', '使用示例题图') +
+            row('import', tile('book'), '导入材料', '查看导入方式'),
+        );
+      case 'new':
+        return sheet(
+          '新讨论',
+          '<textarea data-new placeholder="输入问题…">' +
+            escapeText(newText) +
+            '</textarea>' +
+            button('keep', '暂存草稿', 'primary full'),
+        );
+      case 'keep':
+        close();
+        return notify('演示草稿已保留，未发起请求');
+      case 'photo':
+        return sheet(
+          '拍题预览 · 示例',
+          graph('pic' + id) +
+            '<p>求图中阴影部分的面积。</p>' +
+            button('q0', '关联已有题目并练习', 'primary full'),
+        );
+      case 'import':
+        return sheet(
+          '材料导入',
+          '<p>图片、纯文本、Markdown 与 DOCX 在本机处理。PDF 需要登录并上传，确认前显示页数和积分。</p>' +
+            link('read', '打开已缓存的示例讲义'),
+        );
+      case 'data':
+        return sheet(
+          '备份与同步',
+          '<p>本机保存学习内容。登录后可同步各设备的变动，整库备份可单独恢复。</p><p>恢复会替换本机数据。要覆盖云端，还需另行确认。</p>',
+        );
+      case 'search':
+        sheet(
+          '查找',
+          '<div class="field">' +
+            icon('search', 18) +
+            '<input data-search aria-label="查找" placeholder="题目、材料或讨论"></div><div data-results></div>',
+        );
+        search('');
+        find('[data-search]').focus();
+        return;
+      default:
+        globalAction(a);
+    }
+  }
+  root.addEventListener('click', e => {
+    if (e.target.matches('.shade')) return close();
+    const b = e.target.closest('button');
+    if (b) act(b.dataset.do);
+  });
+  root.addEventListener('input', e => {
+    const t = e.target;
+    if (t.matches('[data-answer]')) {
+      current().draft = t.value;
+      find('[data-draft]').textContent = '草稿已保留';
+    }
+    if (t.matches('[data-search]')) search(t.value);
+    if (t.matches('[data-ask]')) askDraft = t.value;
+    if (t.matches('[data-new]')) newText = t.value;
+  });
+  root.addEventListener('keydown', e => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'Enter' && !e.isComposing && e.target.matches('[data-ask]')) act('ask');
+  });
+  setInterval(
+    () =>
+      root.querySelectorAll('[data-clock]').forEach(n => {
+        n.textContent = started || elapsed || n.closest('.sheet') ? time() : '专注';
+      }),
+    500,
+  );
+  paint();
+  apps.push({ root, box, paint });
+}
+function globalAction(a) {
+  if (a.startsWith('mode')) mode = +a[4];
+  if (a.startsWith('expand')) {
+    selected = +a[6];
+    mode = 1;
+  }
+  if (a === 'theme') {
+    document.body.classList.toggle('dark');
+  }
+  if (a === 'network') {
+    offline = !offline;
+    apps.forEach(app => app.paint());
+  }
+  if (a === 'reset') return location.reload();
+  layout();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('.top button,.caption button');
+  if (b) globalAction(b.dataset.do);
+});
+scenes.forEach((_, i) => mount(i));
+addEventListener('resize', layout);
+layout();
+</script>
+</body>
+</html>
