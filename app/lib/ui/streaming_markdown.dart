@@ -6,7 +6,86 @@ import 'package:flutter/gestures.dart' show GestureRecognizer;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
-import 'package:material_ui/material_ui.dart' show Material, MaterialType;
+import 'package:material_ui/material_ui.dart'
+    show Material, MaterialType, Theme, ThemeData;
+
+/// 流式正文的可观测计数，供界面用例断言重算范围时读取。
+///
+/// 解析、渲染与字符计数按实际发生的调用累加；逐段准备与复用按段累加；逐帧
+/// 通知按段帧通知器的自增次数累加。用例在操作前 [reset]，之后读增量。
+@visibleForTesting
+final StreamingMarkdownDiagnostics streamingMarkdownDiagnostics =
+    StreamingMarkdownDiagnostics();
+
+/// [streamingMarkdownDiagnostics] 的计数集合，口径见各字段注释。
+@visibleForTesting
+class StreamingMarkdownDiagnostics {
+  /// `Plusparse.parse` 的实际调用次数；复用的解析文档不计。
+  int parses = 0;
+
+  /// `PlusparseRenderer.renderDocument` 的实际调用次数；复用的 span 不计。
+  int renders = 0;
+
+  /// `countRevealCharacters` 的实际调用次数；命中字符计数缓存不计。
+  int countsComputed = 0;
+
+  /// 逐段对账循环中检查的段数，从第一个变化或失效的段到末尾。
+  int segmentsPrepared = 0;
+
+  /// 直接沿用的稳定前缀段数，未进入逐段对账循环。
+  int segmentsReused = 0;
+
+  /// 逐帧通知中自增段帧通知器的总次数。
+  int frameNotifications = 0;
+
+  /// 逐帧通知中每个段下标被通知的次数。
+  final Map<int, int> notificationsBySegment = <int, int>{};
+
+  /// 清零全部计数，开始一次新的观测。
+  void reset() {
+    parses = 0;
+    renders = 0;
+    countsComputed = 0;
+    segmentsPrepared = 0;
+    segmentsReused = 0;
+    frameNotifications = 0;
+    notificationsBySegment.clear();
+  }
+}
+
+/// 渲染依赖的环境样式。
+///
+/// 主题、默认文字样式、Markdown 主题、文本缩放、粗体与排版方向任一变化时，
+/// 已经生成的 span、落定组件与当前渲染结果才作废；解析文档与字符计数不受
+/// 这些值影响，可以继续复用。继承依赖里与之无关的变化不会让本状态丢缓存。
+class _StyleDependencies {
+  const _StyleDependencies({
+    required this.theme,
+    required this.defaultTextStyle,
+    required this.markdownTheme,
+    required this.textScaler,
+    required this.boldText,
+    required this.size,
+    required this.directionality,
+  });
+
+  final ThemeData theme;
+  final TextStyle defaultTextStyle;
+  final GptMarkdownThemeData markdownTheme;
+  final TextScaler textScaler;
+  final bool boldText;
+  final Size size;
+  final TextDirection? directionality;
+
+  bool sameAs(_StyleDependencies other) =>
+      theme == other.theme &&
+      defaultTextStyle == other.defaultTextStyle &&
+      markdownTheme.isSame(other.markdownTheme) &&
+      textScaler == other.textScaler &&
+      boldText == other.boldText &&
+      size == other.size &&
+      directionality == other.directionality;
+}
 
 /// 流式 Markdown 正文渲染：按段缓存已落定内容，对中文及中英混排正文做逐字/词组
 /// 柔和渐显，并对代码块、表格、公式块与分隔线做平滑展开入场。
@@ -45,11 +124,19 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
 
   MarkdownDefinitions _definitions = MarkdownDefinitions.empty;
   List<String> _segments = const [];
-  List<List<InlineSpan>> _rendered = const [];
-  List<int> _starts = const [];
-  List<int> _counts = const [];
+  final List<List<InlineSpan>> _rendered = [];
+  final List<int> _starts = [];
+  final List<int> _counts = [];
   int _total = 0;
   bool _prepared = false;
+
+  /// 上一次规范化后的原文与合法 UTF-16 结果，追加时据此只检查新增文本。
+  String _trimmedSource = '';
+  String _wellFormedSource = '';
+  bool _wellFormedReusable = true;
+
+  /// 上次渲染读取的环境样式；只有它变化才需要丢弃样式相关的缓存。
+  _StyleDependencies? _styleDependencies;
 
   late final _RevealStamps _stamps = _RevealStamps(
     fadeSeconds: widget.fadeDuration.inMicroseconds / 1e6,
@@ -66,21 +153,32 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _dropCaches();
+    final next = _readStyleDependencies(context);
+    final previous = _styleDependencies;
+    _styleDependencies = next;
+    // 继承依赖里只有主题、默认文字样式、字号与文本缩放、粗体与排版方向会改变
+    // 渲染结果；键盘高度、无障碍导航等无关变化只重建组件，缓存保持不动。
+    if (previous != null && !previous.sameAs(next)) {
+      _invalidateRendering();
+    }
   }
 
   @override
   void didUpdateWidget(covariant StreamingMarkdownBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text != oldWidget.text ||
-        widget.useDollarSignsForLatex != oldWidget.useDollarSignsForLatex) {
+    final dollarMathChanged =
+        widget.useDollarSignsForLatex != oldWidget.useDollarSignsForLatex;
+    if (widget.text != oldWidget.text || dollarMathChanged) {
       _prepared = false;
       _holdRelease?.cancel();
       _holdRelease = null;
       _holdExpired = false;
     }
+    if (dollarMathChanged) {
+      _invalidateParsing();
+    }
     if (!oldWidget.config.isSame(widget.config)) {
-      _dropCaches();
+      _invalidateRendering();
     }
     if (widget.fadeDuration != oldWidget.fadeDuration) {
       _stamps.fadeSeconds = widget.fadeDuration.inMicroseconds / 1e6;
@@ -112,12 +210,37 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
         next.codeUnitAt(shared) == 0x5C;
   }
 
-  void _dropCaches() {
-    _prepared = false;
+  _StyleDependencies _readStyleDependencies(BuildContext context) {
+    return _StyleDependencies(
+      theme: Theme.of(context),
+      defaultTextStyle: DefaultTextStyle.of(context).style,
+      markdownTheme: GptMarkdownTheme.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      boldText: MediaQuery.boldTextOf(context),
+      size: MediaQuery.sizeOf(context),
+      directionality: Directionality.maybeOf(context),
+    );
+  }
+
+  /// 样式依赖变化：只丢弃 span、落定组件与当前渲染结果，解析文档、定义查找、
+  /// 字符计数与语义纯文本这些不随样式变化的内容继续复用。
+  void _invalidateRendering() {
     _spans.clear();
-    _characterCounts.clear();
     _settled.clear();
+    _rendered.clear();
+    _starts.clear();
+    _counts.clear();
+    _prepared = false;
+  }
+
+  /// 公式与美元符号解析开关变化：解析文档与字符计数也都作废，重新收集定义。
+  void _invalidateParsing() {
+    _documents.clear();
+    _lookups.clear();
+    _definitions = MarkdownDefinitions.empty;
+    _characterCounts.clear();
     _plainText.clear();
+    _invalidateRendering();
   }
 
   @override
@@ -148,17 +271,26 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
 
     final fadingStartBefore = _stamps.settledBelow;
     final keepGoing = _stamps.tick(dt);
-    final fadingStartAfter = _stamps.settledBelow;
+    final fadingEnd = _stamps.fadingEnd;
     if (!keepGoing) _stopTicking();
 
-    final fromSeg = math.max(0, _segmentIndexOf(fadingStartBefore));
-    final toSeg = _segments.length;
-    for (var i = fromSeg; i < toSeg && i < _segmentFrames.length; i++) {
-      // 前面的段若在上一帧刚完全落定，这一帧还要再刷一次让它切回无拆分稳态。
-      final segStart = _starts[i];
-      final segEnd = segStart + _counts[i];
-      if (segEnd <= fadingStartBefore && segEnd <= fadingStartAfter) continue;
+    // 一帧只重建与 [上一帧渐显头, 本帧已开始渐显的位置) 相交的段：该范围之后
+    // 的段透明度仍为 0，等渐显头推进到它们再重建，不提前逐帧重排；范围之前
+    // 的段已经落定，缓存的稳态组件直接复用。刚在本帧完全落定的段仍落在范围
+    // 内，再刷一次让它切回无拆分稳态。
+    if (fadingEnd <= fadingStartBefore) return;
+    final first = math.max(0, _segmentIndexOf(fadingStartBefore));
+    for (
+      var i = first;
+      i < _segments.length && i < _segmentFrames.length;
+      i++
+    ) {
+      if (_starts[i] >= fadingEnd) break;
+      if (_rendered[i].isEmpty) continue;
       _segmentFrames[i].value++;
+      streamingMarkdownDiagnostics.frameNotifications += 1;
+      streamingMarkdownDiagnostics.notificationsBySegment[i] =
+          (streamingMarkdownDiagnostics.notificationsBySegment[i] ?? 0) + 1;
     }
   }
 
@@ -181,62 +313,56 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
 
   void _prepareDocument(BuildContext context) {
     if (_prepared) return;
-    final raw = _wellFormed(
-      (widget.text.contains('\r')
-              ? widget.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
-              : widget.text)
-          .trim(),
+    final source = _normalizedSource();
+    final rawSegments = _segmentCache.update(source, html: MarkdownHtml.none);
+    final next = _visibleSegments(source, rawSegments);
+    final previous = _segments;
+    final prefix = _commonSegmentPrefix(previous, next);
+    final stale = _applyDefinitions(
+      MarkdownDefinitions.collect(source, html: MarkdownHtml.none),
     );
-    final normalized = widget.useDollarSignsForLatex
-        ? _rewriteClosedBlockDollarMath(raw)
-        : raw;
-    final rawSegments = _segmentCache.update(
-      normalized,
-      html: MarkdownHtml.none,
-    );
-    _segments = _visibleSegments(normalized, rawSegments);
-    _updateDefinitions(
-      MarkdownDefinitions.collect(normalized, html: MarkdownHtml.none),
-    );
-    final live = _segments.toSet();
-    _documents.removeWhere((key, _) => !live.contains(key));
-    _lookups.removeWhere((key, _) => !live.contains(key));
-    bool removed((int, String) key) =>
-        key.$1 >= _segments.length || _segments[key.$1] != key.$2;
-    _spans.removeWhere((key, _) => removed(key));
-    _characterCounts.removeWhere((key, _) => removed(key));
-    _settled.removeWhere((key, _) => removed(key));
-    _plainText.removeWhere((key, _) => removed(key));
+    _trimCaches(previous, next, prefix);
 
-    _rendered = [];
-    _starts = [];
-    _counts = [];
-    var offset = 0;
-    for (var i = 0; i < _segments.length; i++) {
-      final segment = _segments[i];
-      final spans = _spans[(i, segment)] ??= PlusparseRenderer.renderDocument(
-        context,
-        _documents[segment] ??= Plusparse.parse(
-          segment,
-          useDollarSignsForLatex: widget.useDollarSignsForLatex,
-          html: MarkdownHtml.none,
-          definitions: _definitions.recording(_lookups[segment] = <String>{}),
-        ),
-        _renderConfig,
-      );
-      final count = _characterCounts[(i, segment)] ??= countRevealCharacters(
-        spans,
-      );
+    // 稳定前缀的段不进入对账：它们的 span、渲染结果、偏移与字符计数已经在位。
+    // 定义变化可能让前缀里引用过该定义的段失效，此时从最早失效的段开始重做。
+    var reuse = math.min(
+      prefix,
+      math.min(_rendered.length, math.min(_starts.length, _counts.length)),
+    );
+    if (stale.isNotEmpty) {
+      for (var i = 0; i < reuse; i++) {
+        if (stale.contains(next[i])) {
+          reuse = i;
+          break;
+        }
+      }
+    }
+    _segments = next;
+    _rendered.length = reuse;
+    _starts.length = reuse;
+    _counts.length = reuse;
+    var offset = reuse == 0 ? 0 : _starts[reuse - 1] + _counts[reuse - 1];
+    streamingMarkdownDiagnostics.segmentsReused += reuse;
+    for (var i = reuse; i < next.length; i++) {
+      final segment = next[i];
+      final spans = _spans[(i, segment)] ??= _renderSegment(context, segment);
+      var count = _characterCounts[(i, segment)];
+      if (count == null) {
+        count = countRevealCharacters(spans);
+        streamingMarkdownDiagnostics.countsComputed += 1;
+        _characterCounts[(i, segment)] = count;
+      }
       _rendered.add(spans);
       _starts.add(offset);
       _counts.add(count);
       offset += count;
+      streamingMarkdownDiagnostics.segmentsPrepared += 1;
     }
     _total = offset;
-    while (_segmentFrames.length < _segments.length) {
+    while (_segmentFrames.length < next.length) {
       _segmentFrames.add(ValueNotifier<int>(0));
     }
-    while (_segmentFrames.length > _segments.length) {
+    while (_segmentFrames.length > next.length) {
       _segmentFrames.removeLast().dispose();
     }
     if (_snapPending) {
@@ -249,15 +375,101 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _prepared = true;
   }
 
-  void _updateDefinitions(MarkdownDefinitions definitions) {
-    if (definitions == _definitions) return;
+  /// 规范化原文：换行与首尾空白之后只对合法 UTF-16 检查做增量复用。
+  ///
+  /// 追加时若旧文本本身合法且没有留在末尾的半个代理项，新文本就是旧文本加
+  /// 后缀，只需检查新增部分；文本被替换或旧文本含孤立代理项时退回整篇检查。
+  String _normalizedSource() {
+    final trimmed =
+        (widget.text.contains('\r')
+                ? widget.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+                : widget.text)
+            .trim();
+    final String wellFormed;
+    if (_wellFormedReusable && trimmed.startsWith(_trimmedSource)) {
+      wellFormed =
+          _wellFormedSource +
+          _wellFormed(trimmed.substring(_trimmedSource.length));
+    } else {
+      wellFormed = _wellFormed(trimmed);
+    }
+    _trimmedSource = trimmed;
+    _wellFormedSource = wellFormed;
+    _wellFormedReusable =
+        wellFormed == trimmed && !_endsWithHighSurrogate(trimmed);
+    // 没有 `$$` 时转换直接返回；定义收集同理在无 `]:` 时只做一次快速扫描，
+    // 真正的全量行扫描只在可能含定义时发生，失效范围由 [_applyDefinitions] 限制。
+    return widget.useDollarSignsForLatex
+        ? _rewriteClosedBlockDollarMath(wellFormed)
+        : wellFormed;
+  }
+
+  static int _commonSegmentPrefix(List<String> previous, List<String> next) {
+    final limit = math.min(previous.length, next.length);
+    var i = 0;
+    while (i < limit && previous[i] == next[i]) {
+      i += 1;
+    }
+    return i;
+  }
+
+  /// 文本变化后清掉不再对应的段缓存。追加或只改写旧尾段时只检查尾部几个键；
+  /// 整篇被替换、回退或重排导致前缀分叉时再按新段集合全量核对。
+  void _trimCaches(List<String> previous, List<String> next, int prefix) {
+    if (previous.isEmpty) return;
+    if (prefix >= previous.length - 1) {
+      for (var i = prefix; i < previous.length; i++) {
+        final oldSegment = previous[i];
+        if (i < next.length && next[i] == oldSegment) continue;
+        _spans.remove((i, oldSegment));
+        _characterCounts.remove((i, oldSegment));
+        _settled.remove((i, oldSegment));
+        _plainText.remove((i, oldSegment));
+        if (!next.contains(oldSegment)) {
+          _documents.remove(oldSegment);
+          _lookups.remove(oldSegment);
+        }
+      }
+      return;
+    }
+    final live = next.toSet();
+    _documents.removeWhere((key, _) => !live.contains(key));
+    _lookups.removeWhere((key, _) => !live.contains(key));
+    bool removed((int, String) key) =>
+        key.$1 >= next.length || next[key.$1] != key.$2;
+    _spans.removeWhere((key, _) => removed(key));
+    _characterCounts.removeWhere((key, _) => removed(key));
+    _settled.removeWhere((key, _) => removed(key));
+    _plainText.removeWhere((key, _) => removed(key));
+  }
+
+  MdDocument _parseSegment(String segment) {
+    streamingMarkdownDiagnostics.parses += 1;
+    return Plusparse.parse(
+      segment,
+      useDollarSignsForLatex: widget.useDollarSignsForLatex,
+      html: MarkdownHtml.none,
+      definitions: _definitions.recording(_lookups[segment] = <String>{}),
+    );
+  }
+
+  List<InlineSpan> _renderSegment(BuildContext context, String segment) {
+    final document = _documents[segment] ??= _parseSegment(segment);
+    streamingMarkdownDiagnostics.renders += 1;
+    return PlusparseRenderer.renderDocument(context, document, _renderConfig);
+  }
+
+  /// 采纳新收集的链接与脚注定义，只让查找过已变化标签的段失效，返回需要重新
+  /// 解析与渲染的段来源；没有定义变化时返回空集合。
+  Set<String> _applyDefinitions(MarkdownDefinitions definitions) {
+    if (definitions == _definitions) return const <String>{};
     final changed = definitions.changedKeys(_definitions);
     _definitions = definitions;
     final stale = <String>{
       for (final entry in _lookups.entries)
         if (entry.value.any(changed.contains)) entry.key,
     };
-    if (stale.isEmpty) return;
+    if (stale.isEmpty) return stale;
     _documents.removeWhere((key, _) => stale.contains(key));
     _lookups.removeWhere((key, _) => stale.contains(key));
     bool hit((int, String) key) => stale.contains(key.$2);
@@ -265,6 +477,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _characterCounts.removeWhere((key, _) => hit(key));
     _settled.removeWhere((key, _) => hit(key));
     _plainText.removeWhere((key, _) => hit(key));
+    return stale;
   }
 
   List<String> _visibleSegments(String source, List<String> segments) {
@@ -499,11 +712,12 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     );
 
     final animating = _stamps.hasActiveFade;
+    // 始终读取无障碍导航：它只影响语义标签的暴露方式，不参与渲染缓存，但这样
+    // 开关变化时组件会重建，且不会被误当成样式依赖。
+    final accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
     final content = Semantics(
       container: animating,
-      label: animating && MediaQuery.accessibleNavigationOf(context)
-          ? _semanticsLabel()
-          : null,
+      label: animating && accessibleNavigation ? _semanticsLabel() : null,
       child: ExcludeSemantics(excluding: animating, child: column),
     );
     if (Material.maybeOf(context) != null) return content;
@@ -544,6 +758,18 @@ class _RevealStamps {
 
   int get settledBelow => _settledBelow;
   bool get hasActiveFade => _settledBelow < _knownTotal;
+
+  /// 已开始渐显的字符范围右端：`[settledBelow, fadingEnd)` 内的字符进度在
+  /// (0, 1) 之间，其后的字符还没有开始渐显（进度为 0）。
+  int get fadingEnd {
+    if (fadeSeconds <= 0) return _knownTotal;
+    final mask = _ring.length - 1;
+    var i = _settledBelow;
+    while (i < _knownTotal && _ring[i & mask] < _clock) {
+      i++;
+    }
+    return i;
+  }
 
   void reset() {
     _settledBelow = 0;
@@ -1055,6 +1281,9 @@ int _pairStart(String text, int start, int index) {
 // ---------------------------------------------------------------------------
 // 源码预处理：合法 UTF-16 兜底、跨行 $$ 块转换、围栏/表格边界暂存与开放公式补全。
 // ---------------------------------------------------------------------------
+
+bool _endsWithHighSurrogate(String text) =>
+    text.isNotEmpty && _isHighSurrogate(text.codeUnitAt(text.length - 1));
 
 String _wellFormed(String text) {
   final n = text.length;

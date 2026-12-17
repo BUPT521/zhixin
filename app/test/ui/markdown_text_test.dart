@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
-import 'package:gpt_markdown/gpt_markdown.dart' show GptMarkdownBlockEntrance;
+import 'package:gpt_markdown/gpt_markdown.dart'
+    show GptMarkdownBlockEntrance, LinkTextSpan;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/markdown_text.dart';
@@ -13,25 +14,112 @@ Widget app(
   AnswerPhase? phase,
   bool settling = false,
   bool disableAnimations = false,
+  bool dark = false,
+  bool large = false,
+  bool scrollable = false,
+  MediaQueryData? mediaQuery,
 }) => MediaQuery(
-  data: MediaQueryData(disableAnimations: disableAnimations),
+  data: mediaQuery ?? MediaQueryData(disableAnimations: disableAnimations),
   child: MaterialApp(
-    theme: zhixinTheme,
+    theme: dark ? zhixinDarkTheme : zhixinTheme,
     // 正文的字号与颜色现在从 Forui 主题的应用扩展读取；Markdown 内部仍要
     // Material 的 ThemeData 取 GptMarkdownThemeData，所以两层都装上。
     home: forui.FTheme(
-      data: zhixinForuiTheme,
+      data: dark ? zhixinDarkForuiTheme : zhixinForuiTheme,
       child: Scaffold(
-        body: MarkdownText(
-          text,
-          streaming: streaming,
-          phase: phase,
-          settling: settling,
-        ),
+        body: scrollable
+            ? SingleChildScrollView(
+                child: MarkdownText(
+                  text,
+                  streaming: streaming,
+                  large: large,
+                  phase: phase,
+                  settling: settling,
+                ),
+              )
+            : MarkdownText(
+                text,
+                streaming: streaming,
+                large: large,
+                phase: phase,
+                settling: settling,
+              ),
       ),
     ),
   ),
 );
+
+/// 长回答用例的段数：每段独立成形，追加时稳定前缀应当整段复用。
+const int _longParagraphCount = 24;
+
+String _longParagraph(int index) =>
+    '第 $index 段已经完成，这段文字用来确认长回答的稳定前缀在后续追加时保持原样。';
+
+String _longAnswer() =>
+    List.generate(_longParagraphCount, _longParagraph).join('\n\n');
+
+List<RichText> _bodyRichTexts(WidgetTester tester) => tester
+    .widgetList<RichText>(
+      find.descendant(
+        of: find.byType(StreamingMarkdownBody),
+        // 带链接的段落走 BidiRichText（RichText 子类），按类型判断才能一并收集。
+        matching: find.byWidgetPredicate((widget) => widget is RichText),
+      ),
+    )
+    .toList();
+
+RichText _richTextFor(WidgetTester tester, String text) =>
+    tester.widget<RichText>(find.text(text, findRichText: true));
+
+Set<Color> _effectiveTextColors(InlineSpan root) {
+  final colors = <Color>{};
+  void visit(InlineSpan span, Color? inherited) {
+    final color = span.style?.color ?? inherited;
+    if (span is TextSpan) {
+      final text = span.text;
+      if (text != null && text.isNotEmpty && color != null) colors.add(color);
+      final children = span.children;
+      if (children != null) {
+        for (final child in children) {
+          visit(child, color);
+        }
+      }
+    }
+  }
+
+  visit(root, null);
+  return colors;
+}
+
+Set<double> _effectiveFontSizes(InlineSpan root) {
+  final sizes = <double>{};
+  void visit(InlineSpan span, double? inherited) {
+    final size = span.style?.fontSize ?? inherited;
+    if (span is TextSpan) {
+      final text = span.text;
+      if (text != null && text.isNotEmpty && size != null) sizes.add(size);
+      final children = span.children;
+      if (children != null) {
+        for (final child in children) {
+          visit(child, size);
+        }
+      }
+    }
+  }
+
+  visit(root, null);
+  return sizes;
+}
+
+int _linkSpanCount(InlineSpan span) {
+  var count = span is LinkTextSpan ? 1 : 0;
+  if (span is TextSpan && span.children != null) {
+    for (final child in span.children!) {
+      count += _linkSpanCount(child);
+    }
+  }
+  return count;
+}
 
 List<(String text, double alpha)> _collectSpanAlphas(
   InlineSpan root, {
@@ -58,6 +146,8 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  setUp(streamingMarkdownDiagnostics.reset);
+
   testWidgets('回答里的外链图片不构建网络图片，只留可点击的提示', (tester) async {
     await tester.pumpWidget(app('看图 ![截图](https://example.com/a.png) 和这段文字'));
 
@@ -182,5 +272,293 @@ void main() {
     );
     expect(find.byType(StreamingMarkdownBody), findsNothing);
     expect(find.text('先看第一段。', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('长回答逐片追加只重算尾段，稳定前缀的解析、渲染与组件继续复用', (tester) async {
+    final prefix = _longAnswer();
+    await tester.pumpWidget(
+      app('$prefix\n\n尾段还在写', streaming: true, scrollable: true),
+    );
+    final prefixIndexes = [
+      0,
+      _longParagraphCount ~/ 2,
+      _longParagraphCount - 1,
+    ];
+    final settled = [
+      for (final index in prefixIndexes)
+        tester.widget(find.text(_longParagraph(index), findRichText: true)),
+    ];
+    streamingMarkdownDiagnostics.reset();
+
+    // 第一片只改写尾段：只解析、渲染、计数这一个段，24 个稳定段全部沿用。
+    var current = '$prefix\n\n尾段还在写，这一片只改写最后一个段。';
+    await tester.pumpWidget(app(current, streaming: true, scrollable: true));
+    expect(streamingMarkdownDiagnostics.parses, 1);
+    expect(streamingMarkdownDiagnostics.renders, 1);
+    expect(streamingMarkdownDiagnostics.countsComputed, 1);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, 1);
+    expect(streamingMarkdownDiagnostics.segmentsReused, _longParagraphCount);
+
+    // 之后每片新增一段，仍只重算新增的那一个尾段。
+    var expectedReused = _longParagraphCount;
+    for (var i = 0; i < 8; i++) {
+      final existing = _longParagraphCount + 1 + i;
+      final before = (
+        streamingMarkdownDiagnostics.parses,
+        streamingMarkdownDiagnostics.renders,
+        streamingMarkdownDiagnostics.countsComputed,
+        streamingMarkdownDiagnostics.segmentsPrepared,
+        streamingMarkdownDiagnostics.segmentsReused,
+      );
+      current = '$current\n\n新增段落 $i：这一段追加在长回答末尾，用来确认每次分片只重算尾段。';
+      await tester.pumpWidget(app(current, streaming: true, scrollable: true));
+      expect(streamingMarkdownDiagnostics.parses - before.$1, 1);
+      expect(streamingMarkdownDiagnostics.renders - before.$2, 1);
+      expect(streamingMarkdownDiagnostics.countsComputed - before.$3, 1);
+      expect(streamingMarkdownDiagnostics.segmentsPrepared - before.$4, 1);
+      expectedReused += existing;
+      expect(streamingMarkdownDiagnostics.segmentsReused - before.$5, existing);
+      expect(
+        tester.widget(find.text(_longParagraph(0), findRichText: true)),
+        same(settled[0]),
+      );
+    }
+    // 9 片追加合计只对 9 个尾段做解析、渲染与字符计数，其余稳定段都沿用。
+    expect(streamingMarkdownDiagnostics.parses, 9);
+    expect(streamingMarkdownDiagnostics.renders, 9);
+    expect(streamingMarkdownDiagnostics.countsComputed, 9);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, 9);
+    expect(streamingMarkdownDiagnostics.segmentsReused, expectedReused);
+    for (var i = 0; i < prefixIndexes.length; i++) {
+      expect(
+        tester.widget(
+          find.text(_longParagraph(prefixIndexes[i]), findRichText: true),
+        ),
+        same(settled[i]),
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('链接定义到达后只让查到该标签的段重新解析，无关段继续复用', (tester) async {
+    const head = '开头的段落与引用无关。';
+    const reference = '先看这里的[说明][ref]。';
+    const tail = '结尾的段落同样与定义无关。';
+    const definition = '[ref]: https://example.com/a';
+    const after = '定义之后的段落。';
+    await tester.pumpWidget(
+      app('$head\n\n$reference\n\n$tail', streaming: true, scrollable: true),
+    );
+    expect(_linkSpanCount(_bodyRichTexts(tester)[1].text), 0);
+    final beforeHead = tester.widget(find.text(head, findRichText: true));
+    final beforeTail = tester.widget(find.text(tail, findRichText: true));
+    streamingMarkdownDiagnostics.reset();
+
+    await tester.pumpWidget(
+      app(
+        '$head\n\n$reference\n\n$tail\n\n$definition\n\n$after',
+        streaming: true,
+        scrollable: true,
+      ),
+    );
+    // 引用段、新定义段与定义后的新段重新解析、渲染并计数；引用段前的开头段
+    // 直接复用，与定义无关的结尾段只沿用缓存，不重新解析也不重新渲染。
+    expect(streamingMarkdownDiagnostics.parses, 3);
+    expect(streamingMarkdownDiagnostics.renders, 3);
+    expect(streamingMarkdownDiagnostics.countsComputed, 3);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, 4);
+    expect(streamingMarkdownDiagnostics.segmentsReused, 1);
+    expect(_linkSpanCount(_bodyRichTexts(tester)[1].text), 1);
+    expect(
+      tester.widget(find.text(head, findRichText: true)),
+      same(beforeHead),
+    );
+    expect(
+      tester.widget(find.text(tail, findRichText: true)),
+      same(beforeTail),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('主题变化只重算渲染缓存，解析文档与字符计数保留', (tester) async {
+    final text = _longAnswer();
+    await tester.pumpWidget(app(text, streaming: true, scrollable: true));
+    expect(
+      _effectiveTextColors(_richTextFor(tester, _longParagraph(0)).text),
+      contains(zhixinTheme.colorScheme.onSurface),
+    );
+    streamingMarkdownDiagnostics.reset();
+
+    await tester.pumpWidget(
+      app(text, streaming: true, dark: true, scrollable: true),
+    );
+    // 主题切换经 Forui 的动画主题过渡完成后再核对，避免停在切换首帧。
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(streamingMarkdownDiagnostics.parses, 0);
+    expect(streamingMarkdownDiagnostics.renders, _longParagraphCount);
+    expect(streamingMarkdownDiagnostics.countsComputed, 0);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, _longParagraphCount);
+    expect(streamingMarkdownDiagnostics.segmentsReused, 0);
+    final colors = _effectiveTextColors(
+      _richTextFor(tester, _longParagraph(0)).text,
+    );
+    expect(colors, contains(zhixinDarkTheme.colorScheme.onSurface));
+    expect(colors, isNot(contains(zhixinTheme.colorScheme.onSurface)));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('字号变化只重算渲染缓存，解析文档与字符计数保留', (tester) async {
+    final text = _longAnswer();
+    final medium = zhixinTheme.textTheme.bodyMedium!.fontSize!;
+    final large = zhixinTheme.textTheme.bodyLarge!.fontSize!;
+    await tester.pumpWidget(app(text, streaming: true, scrollable: true));
+    expect(
+      _effectiveFontSizes(_richTextFor(tester, _longParagraph(0)).text),
+      contains(medium),
+    );
+    streamingMarkdownDiagnostics.reset();
+
+    await tester.pumpWidget(
+      app(text, streaming: true, large: true, scrollable: true),
+    );
+    expect(streamingMarkdownDiagnostics.parses, 0);
+    expect(streamingMarkdownDiagnostics.renders, _longParagraphCount);
+    expect(streamingMarkdownDiagnostics.countsComputed, 0);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, _longParagraphCount);
+    final sizes = _effectiveFontSizes(
+      _richTextFor(tester, _longParagraph(0)).text,
+    );
+    expect(sizes, contains(large));
+    expect(sizes, isNot(contains(medium)));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('文本缩放变化只重算渲染缓存，解析文档与字符计数保留', (tester) async {
+    final text = _longAnswer();
+    await tester.pumpWidget(app(text, streaming: true, scrollable: true));
+    streamingMarkdownDiagnostics.reset();
+
+    await tester.pumpWidget(
+      app(
+        text,
+        streaming: true,
+        scrollable: true,
+        mediaQuery: MediaQueryData(textScaler: const TextScaler.linear(1.6)),
+      ),
+    );
+    expect(streamingMarkdownDiagnostics.parses, 0);
+    expect(streamingMarkdownDiagnostics.renders, _longParagraphCount);
+    expect(streamingMarkdownDiagnostics.countsComputed, 0);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, _longParagraphCount);
+    expect(streamingMarkdownDiagnostics.segmentsReused, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('无关的 MediaQuery 变化不清缓存，稳定前缀的组件与解析结果保持原样', (tester) async {
+    final prefix = _longAnswer();
+    await tester.pumpWidget(
+      app('$prefix\n\n尾段还在写', streaming: true, scrollable: true),
+    );
+    // 追加尾段让渐显开始；此后键盘、安全区与无障碍导航变化都不应清缓存。
+    final extended = '$prefix\n\n尾段还在写，继续补充到下一句。';
+    await tester.pumpWidget(app(extended, streaming: true, scrollable: true));
+    final beforeFirst = tester.widget(
+      find.text(_longParagraph(0), findRichText: true),
+    );
+    final beforeMiddle = tester.widget(
+      find.text(_longParagraph(_longParagraphCount ~/ 2), findRichText: true),
+    );
+    streamingMarkdownDiagnostics.reset();
+
+    await tester.pumpWidget(
+      app(
+        extended,
+        streaming: true,
+        scrollable: true,
+        mediaQuery: const MediaQueryData(
+          viewInsets: EdgeInsets.only(bottom: 320),
+          padding: EdgeInsets.only(top: 24),
+          viewPadding: EdgeInsets.only(top: 24),
+        ),
+      ),
+    );
+    expect(streamingMarkdownDiagnostics.parses, 0);
+    expect(streamingMarkdownDiagnostics.renders, 0);
+    expect(streamingMarkdownDiagnostics.countsComputed, 0);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, 0);
+    expect(streamingMarkdownDiagnostics.segmentsReused, 0);
+    expect(
+      tester.widget(find.text(_longParagraph(0), findRichText: true)),
+      same(beforeFirst),
+    );
+    expect(
+      tester.widget(
+        find.text(_longParagraph(_longParagraphCount ~/ 2), findRichText: true),
+      ),
+      same(beforeMiddle),
+    );
+
+    await tester.pumpWidget(
+      app(
+        extended,
+        streaming: true,
+        scrollable: true,
+        mediaQuery: const MediaQueryData(accessibleNavigation: true),
+      ),
+    );
+    expect(streamingMarkdownDiagnostics.parses, 0);
+    expect(streamingMarkdownDiagnostics.renders, 0);
+    expect(streamingMarkdownDiagnostics.countsComputed, 0);
+    expect(streamingMarkdownDiagnostics.segmentsPrepared, 0);
+    expect(
+      tester.widget(find.text(_longParagraph(0), findRichText: true)),
+      same(beforeFirst),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('渐显逐帧只通知处于渐显窗口的段，尚未到渐显头的段不重建', (tester) async {
+    const prefixCount = 6;
+    final prefix = List.generate(
+      prefixCount,
+      (i) => '已完成第 $i 段，内容足够稳定，不会被后面的追加改动。',
+    ).join('\n\n');
+    await tester.pumpWidget(app(prefix, streaming: true, scrollable: true));
+    streamingMarkdownDiagnostics.reset();
+
+    // 一片突发追加 6 段，渐显在 180 毫秒内摊开；首帧渐显头只走到第一段新内容。
+    final burst = List.generate(
+      6,
+      (i) =>
+          '新增第 $i 段：这一段文字一次性随最后一个分片到达，用来确认渐显窗口之外的段不会逐帧重建，'
+          '也不会提前做无谓的排版。',
+    ).join('\n\n');
+    await tester.pumpWidget(
+      app('$prefix\n\n$burst', streaming: true, scrollable: true),
+    );
+    expect(streamingMarkdownDiagnostics.frameNotifications, 0);
+
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(streamingMarkdownDiagnostics.frameNotifications, 1);
+    expect(streamingMarkdownDiagnostics.notificationsBySegment[prefixCount], 1);
+    for (var i = prefixCount + 1; i < prefixCount + 6; i++) {
+      expect(
+        streamingMarkdownDiagnostics.notificationsBySegment[i] ?? 0,
+        0,
+        reason: '第 $i 段还在渐显窗口之外，不应逐帧重建',
+      );
+    }
+    expect(tester.takeException(), isNull);
+
+    // 渐显头推进后，后面的新增段才被通知并落定。
+    await tester.pump(const Duration(milliseconds: 600));
+    for (var i = prefixCount + 1; i < prefixCount + 6; i++) {
+      expect(
+        streamingMarkdownDiagnostics.notificationsBySegment[i] ?? 0,
+        greaterThan(0),
+        reason: '第 $i 段进入渐显窗口后应开始重建',
+      );
+    }
+    expect(tester.takeException(), isNull);
   });
 }
