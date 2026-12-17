@@ -251,6 +251,110 @@ void main() {
     expect(restored.questionProposals.last.acceptedQuestionId, isNull);
   });
 
+  test('题目提案可暂缓、可改题干，收入时按改好的题干保存，重读仍保持结论', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    h.ai.reply = BuddyReply(
+      text: '识别出两道题',
+      questionProposals: const [
+        QuestionProposalDraft(stem: '题干甲', pageNo: 1, suggestedTags: ['极限']),
+        QuestionProposalDraft(stem: '题干乙', pageNo: 2),
+      ],
+    );
+    final result = await h.service.reply(text: '整理题目');
+    final message = result.assistantMessage;
+    final id = message.conversationId;
+
+    Future<List<PendingQuestionProposal>> pending() async =>
+        DiscussionService.pendingQuestionProposals(await h.service.history(id));
+    expect((await pending()).map((item) => item.draft.stem), ['题干甲', '题干乙']);
+
+    // 空题干拒绝；改写写进消息载荷，待确认列表跟着换成新题干。
+    await expectLater(
+      h.service.renameQuestionProposalStem(
+        conversationId: id,
+        messageId: message.id,
+        proposalId: 'q1',
+        newStem: '   ',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    await h.service.renameQuestionProposalStem(
+      conversationId: id,
+      messageId: message.id,
+      proposalId: 'q1',
+      newStem: '  改写后的题干  ',
+    );
+    expect((await pending()).map((item) => item.draft.stem), ['改写后的题干', '题干乙']);
+
+    // 暂缓第二题：待确认列表不再出现，消息与提案保留，重复暂缓不报错。
+    await h.service.deferQuestionProposal(
+      conversationId: id,
+      messageId: message.id,
+      proposalId: 'q2',
+    );
+    await h.service.deferQuestionProposal(
+      conversationId: id,
+      messageId: message.id,
+      proposalId: 'q2',
+    );
+    expect((await pending()).map((item) => item.proposalId), ['q1']);
+    final stored = (await h.conversations.messageById(message.id))!.payload!;
+    expect(stored.questionProposals.last.deferred, isTrue);
+    expect(stored.questionProposals.last.stem, '题干乙');
+    expect(stored.questionProposals.first.deferred, isFalse);
+
+    // 暂缓的提案不能再改题干，也不能再收入题库；已收入的也不能再改。
+    final edited = (await pending()).single;
+    await expectLater(
+      h.service.renameQuestionProposalStem(
+        conversationId: id,
+        messageId: message.id,
+        proposalId: 'q2',
+        newStem: '不该保存',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      h.service.acceptQuestionProposal(
+        conversationId: id,
+        messageId: message.id,
+        proposal: edited.draft,
+        proposalId: 'q2',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    final qid = await h.service.acceptQuestionProposal(
+      conversationId: id,
+      messageId: message.id,
+      proposal: edited.draft,
+      proposalId: 'q1',
+    );
+    final question = (await h.questions.byId(qid))!;
+    expect(question.stem, '改写后的题干');
+    expect(question.pageNo, 1);
+    await expectLater(
+      h.service.renameQuestionProposalStem(
+        conversationId: id,
+        messageId: message.id,
+        proposalId: 'q1',
+        newStem: '已收入之后再改',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+
+    // 换一份服务从库里重读历史：已收入与已暂缓的都不再等待确认。
+    final reread = DiscussionService.pendingQuestionProposals(
+      await h.service.history(id),
+    );
+    expect(reread, isEmpty);
+    final after = (await h.conversations.messageById(message.id))!.payload!;
+    expect(after.questionProposals.first.acceptedQuestionId, qid);
+    expect(after.questionProposals.first.stem, '改写后的题干');
+    expect(after.questionProposals.last.deferred, isTrue);
+  });
+
   for (final scenario in ['正常恢复', '后续作答', '标签复用', '后续编辑']) {
     test('提交作答与调度、标签整组撤销：$scenario', () async {
       final h = _Harness();

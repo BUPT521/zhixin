@@ -139,10 +139,17 @@ class BuddyQuestionEntry extends BuddyTimelineEntry {
 /// 点“去作答”之后才把这次提问收进题库并进入题目页；收进来以后由
 /// [BuddyQuestionEntry] 取代这张占位卡。
 class BuddyPromptQuestionEntry extends BuddyTimelineEntry {
-  const BuddyPromptQuestionEntry({required this.messageId, required this.stem});
+  const BuddyPromptQuestionEntry({
+    required this.messageId,
+    required this.stem,
+    this.imageHashes = const [],
+  });
 
   final String messageId;
   final String stem;
+
+  /// 最近一次提问带的题图；纯文字提问为空。
+  final List<String> imageHashes;
 
   @override
   Object get identity => 'ask:$messageId';
@@ -224,6 +231,8 @@ abstract class BuddyTimelineAdapter {
   void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) {}
   void dismissSuggestion(PendingSuggestion suggestion) {}
   void acceptProposal(PendingQuestionProposal proposal) {}
+  void deferProposal(PendingQuestionProposal proposal) {}
+  void editProposalStem(PendingQuestionProposal proposal) {}
 
   /// 提案卡一次提交多道题；默认逐条转发给 [acceptProposal]，已有实现无需改动。
   Future<void> acceptProposals(List<PendingQuestionProposal> proposals) async {
@@ -462,21 +471,29 @@ class BuddyTimelineEntryView extends StatelessWidget {
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(
         proposals: [proposal],
         onAccept: adapter.acceptProposals,
+        onEditStem: adapter.editProposalStem,
+        onDefer: adapter.deferProposal,
       ),
       BuddyProposalGroupEntry(:final proposals) => QuestionProposalCard(
         proposals: proposals,
         onAccept: adapter.acceptProposals,
+        onEditStem: adapter.editProposalStem,
+        onDefer: adapter.deferProposal,
       ),
       BuddyQuestionEntry(:final question) => QuestionCard(
         stem: question.displayStem,
         mastery: question.mastery,
+        imagePaths: [
+          for (final hash in question.imageHashes) adapter.imagePath(hash),
+        ],
         onAnswer: () => adapter.openQuestion(question),
         onLink: () => adapter.linkQuestion(question),
         onCreateItem: () => adapter.createItemForQuestion(question),
       ),
-      BuddyPromptQuestionEntry(:final stem) => QuestionCard(
+      BuddyPromptQuestionEntry(:final stem, :final imageHashes) => QuestionCard(
         stem: stem,
         mastery: QuestionMastery.unmastered,
+        imagePaths: [for (final hash in imageHashes) adapter.imagePath(hash)],
         onAnswer: () => adapter.answerPrompt(stem),
       ),
       BuddyChangesEntry(:final changes) => ChangeReceiptCard(

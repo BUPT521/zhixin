@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
 import '../design/zhixin_checkbox.dart';
+import '../design/zhixin_dialog.dart';
 import '../design/zhixin_menu.dart';
 import '../design/zhixin_ticks.dart';
 
@@ -13,6 +14,7 @@ import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/memory.dart' show MemorySourceKind;
 import '../../domain/models/question.dart' show QuestionMastery;
 import 'discussion_message.dart' show discussionCardRadius;
+import '../shared/image_preview.dart';
 import '../shared/workspace_widgets.dart';
 
 /// 讨论里各类卡片共用的外边距：与消息列同宽，左右对齐页面边距。
@@ -138,6 +140,7 @@ class QuestionCard extends StatelessWidget {
     required this.onAnswer,
     this.onLink,
     this.onCreateItem,
+    this.imagePaths = const [],
     this.answerLabel = '去作答',
     this.margin,
   });
@@ -151,6 +154,9 @@ class QuestionCard extends StatelessWidget {
 
   /// 以这道题新建一条学习事项。
   final VoidCallback? onCreateItem;
+
+  /// 题图在本机的路径；有图时在题干右侧显示缩略图，多张图标出余量。
+  final List<String> imagePaths;
 
   final String answerLabel;
   final EdgeInsetsGeometry? margin;
@@ -197,16 +203,30 @@ class QuestionCard extends StatelessWidget {
             ],
           ),
           SizedBox(height: theme.space.xs),
-          Text(
-            stem,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-            style: theme.text.bodyMedium.copyWith(
-              fontSize: 16,
-              height: 1.55,
-              fontWeight: FontWeight.w500,
-              color: colors.onSurface,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  stem,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodyMedium.copyWith(
+                    fontSize: 16,
+                    height: 1.55,
+                    fontWeight: FontWeight.w500,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+              if (imagePaths.isNotEmpty) ...[
+                SizedBox(width: theme.space.sm),
+                _QuestionCardFigure(
+                  path: imagePaths.first,
+                  moreCount: imagePaths.length - 1,
+                ),
+              ],
+            ],
           ),
           SizedBox(height: theme.space.sm),
           Row(
@@ -237,6 +257,65 @@ class QuestionCard extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 题目卡右侧的题图缩略图：72 × 56 的小图，点按看原图；多张图时在角上标余量。
+class _QuestionCardFigure extends StatelessWidget {
+  const _QuestionCardFigure({required this.path, this.moreCount = 0});
+
+  final String path;
+  final int moreCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Semantics(
+      button: true,
+      image: true,
+      label: moreCount > 0 ? '查看题图，还有 $moreCount 张' : '查看题图',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => showImagePreview(context, path),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 72,
+            height: 56,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ImageThumbnail(path: path, width: 72, height: 56),
+                if (moreCount > 0)
+                  Positioned(
+                    right: 4,
+                    bottom: 4,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: theme.colors.onSurface.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        child: Text(
+                          '+$moreCount',
+                          style: theme.text.labelSmall.copyWith(
+                            color: theme.colors.onPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -425,20 +504,28 @@ class SuggestionCard extends StatelessWidget {
 /// 一条还没有收入题库的题目提案：题干、出处与建议标签一起给用户确认。
 ///
 /// 同一条回答里识别出的题目合在一张提案卡里，标题写识别出的题数，逐题勾选，
-/// 一次“收进题库”只收被勾选的那些。卡片只把已持久化的提案摆出来，写入仍由
+/// 一次“收进题库”只收被勾选的那些。每道题可单独“改题干”或“暂缓”，写入仍由
 /// 讨论页逐条走 [DiscussionCardActions.acceptQuestionProposal]，收入之后提案在
-/// 记录里标记已接受，卡片随之消失，改动回执单独列出。
+/// 记录里标记已接受，暂缓的记下暂缓，卡片随之收起，改动回执单独列出。
 class QuestionProposalCard extends StatefulWidget {
   const QuestionProposalCard({
     super.key,
     required this.proposals,
     required this.onAccept,
+    this.onEditStem,
+    this.onDefer,
   });
 
   final List<PendingQuestionProposal> proposals;
 
   /// 提交被勾选的题目；返回的 Future 完成前按钮保持等待，连点只提交一次。
   final Future<void> Function(List<PendingQuestionProposal> proposals) onAccept;
+
+  /// 改某一题提案的题干；为空时不显示入口。
+  final ValueChanged<PendingQuestionProposal>? onEditStem;
+
+  /// 暂缓某一题提案；为空时不显示入口。
+  final ValueChanged<PendingQuestionProposal>? onDefer;
 
   @override
   State<QuestionProposalCard> createState() => _QuestionProposalCardState();
@@ -534,6 +621,12 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
             selected: _selected.contains(_keyOf(proposal)),
             enabled: !_submitting,
             onChanged: (value) => _toggle(proposal, value),
+            onEditStem: widget.onEditStem == null
+                ? null
+                : () => widget.onEditStem!(proposal),
+            onDefer: widget.onDefer == null
+                ? null
+                : () => widget.onDefer!(proposal),
           ),
         ],
         if (picked < count)
@@ -559,12 +652,16 @@ class _ProposalQuestionRow extends StatelessWidget {
     required this.selected,
     required this.enabled,
     required this.onChanged,
+    this.onEditStem,
+    this.onDefer,
   });
 
   final PendingQuestionProposal proposal;
   final bool selected;
   final bool enabled;
   final ValueChanged<bool> onChanged;
+  final VoidCallback? onEditStem;
+  final VoidCallback? onDefer;
 
   @override
   Widget build(BuildContext context) {
@@ -628,12 +725,92 @@ class _ProposalQuestionRow extends StatelessWidget {
                       style: muted,
                     ),
                   ],
+                  if (onEditStem != null || onDefer != null) ...[
+                    SizedBox(height: theme.space.tight),
+                    Wrap(
+                      spacing: theme.space.xs,
+                      runSpacing: theme.space.xs,
+                      children: [
+                        if (onEditStem != null)
+                          forui.FButton(
+                            variant: forui.FButtonVariant.ghost,
+                            size: forui.FButtonSizeVariant.sm,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: enabled ? onEditStem : null,
+                            child: const Text('改题干'),
+                          ),
+                        if (onDefer != null)
+                          forui.FButton(
+                            variant: forui.FButtonVariant.ghost,
+                            size: forui.FButtonSizeVariant.sm,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: enabled ? onDefer : null,
+                            child: const Text('暂缓'),
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 修改一条题目提案的题干；确定之后由调用方写回消息载荷，收入题库时按新题干保存。
+///
+/// 控制器由对话框自己持有：`showZhixinDialog` 返回时退场动画还没有走完，调用方
+/// 在那时 dispose 会让退场中的输入框继续使用已释放的控制器。
+class QuestionStemEditorDialog extends StatefulWidget {
+  const QuestionStemEditorDialog({super.key, required this.initialStem});
+
+  final String initialStem;
+
+  @override
+  State<QuestionStemEditorDialog> createState() =>
+      _QuestionStemEditorDialogState();
+}
+
+class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialStem);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final stem = _controller.text.trim();
+    if (stem.isEmpty) return;
+    Navigator.of(context).pop(stem);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ZhixinDialogLayout(
+      title: const Text('修改题干'),
+      content: forui.FTextField(
+        key: const ValueKey('proposal-stem-field'),
+        control: .managed(controller: _controller),
+        minLines: 2,
+        maxLines: 6,
+        label: const Text('题干'),
+        hint: '收入题库时按这里改好的题干保存，原题图与参考解法不变',
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(context, label: '保存', onPress: _submit),
+      ],
     );
   }
 }

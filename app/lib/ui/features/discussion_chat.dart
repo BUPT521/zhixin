@@ -764,7 +764,11 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
         final stem = savedStem.isNotEmpty ? savedStem : lastUser.content.trim();
         if (stem.isNotEmpty) {
           questionEntries.add(
-            BuddyPromptQuestionEntry(messageId: lastUser.id, stem: stem),
+            BuddyPromptQuestionEntry(
+              messageId: lastUser.id,
+              stem: stem,
+              imageHashes: lastUser.imageHashes,
+            ),
           );
         }
       }
@@ -959,6 +963,14 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void acceptProposal(PendingQuestionProposal proposal) =>
       _c.acceptProposal(_state.context, proposal);
+
+  @override
+  void deferProposal(PendingQuestionProposal proposal) =>
+      _c.deferProposal(_state.context, proposal);
+
+  @override
+  void editProposalStem(PendingQuestionProposal proposal) =>
+      _c.editProposalStem(_state.context, proposal);
 
   @override
   Future<void> acceptProposals(List<PendingQuestionProposal> proposals) async {

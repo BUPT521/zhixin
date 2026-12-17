@@ -223,4 +223,74 @@ void main() {
     expect(removedAgain.action, MemoryCardAction.delete);
     expect(removedAgain.tooLong, isFalse, reason: '删除不按正文长度拦截');
   });
+
+  test('题目提案的题干改写与暂缓随消息保存，已收入或已暂缓的提案不再改', () {
+    const payload = ChatMessagePayload(
+      questionProposals: [
+        ChatQuestionProposal(id: 'q1', stem: '旧题干', pageNo: 1),
+        ChatQuestionProposal(
+          id: 'q2',
+          stem: '另一题',
+          acceptedQuestionId: 'question-1',
+        ),
+        ChatQuestionProposal(id: 'q3', stem: '第三题'),
+      ],
+    );
+
+    final renamed = payload.renameQuestionProposalStem('q1', '  新题干  ')!;
+    expect(renamed.questionProposals.first.stem, '新题干');
+    expect(
+      payload.questionProposals.first.stem,
+      '旧题干',
+      reason: '改写返回新载荷，不改原对象',
+    );
+    expect(
+      renamed.renameQuestionProposalStem('q2', '已收入的题'),
+      isNull,
+      reason: '已收入题库的提案不再改题干',
+    );
+    expect(
+      renamed.renameQuestionProposalStem('missing', '新题干'),
+      isNull,
+      reason: '找不到提案时不改消息',
+    );
+
+    final deferred = renamed.deferQuestionProposal('q1')!;
+    expect(deferred.questionProposals.first.deferred, isTrue);
+    expect(
+      deferred.renameQuestionProposalStem('q1', '再改一次'),
+      isNull,
+      reason: '已暂缓的提案不再改题干',
+    );
+    expect(
+      deferred.deferQuestionProposal('q2'),
+      isNull,
+      reason: '已收入题库的提案不再标暂缓',
+    );
+    final again = deferred.deferQuestionProposal('q1')!;
+    expect(again.questionProposals.first.deferred, isTrue, reason: '重复暂缓保持原结论');
+
+    final restored = ChatMessagePayload.decode(deferred.encode())!;
+    expect(restored.questionProposals.first.stem, '新题干');
+    expect(restored.questionProposals.first.deferred, isTrue);
+    expect(restored.questionProposals[1].acceptedQuestionId, 'question-1');
+    expect(restored.questionProposals[1].deferred, isFalse);
+    expect(restored.questionProposals[2].stem, '第三题');
+    expect(restored.encode(), deferred.encode());
+
+    // 没有编号的旧提案按题干定位；没有暂缓时不写多余额度。
+    const legacy = ChatMessagePayload(
+      questionProposals: [ChatQuestionProposal(id: '', stem: '旧题')],
+    );
+    final legacyDeferred = legacy.deferQuestionProposal('', stem: '旧题')!;
+    expect(legacyDeferred.questionProposals.single.deferred, isTrue);
+    expect(legacy.encode(), isNot(contains('deferred')));
+    final legacyRenamed = legacy.renameQuestionProposalStem(
+      '',
+      '旧题改写',
+      stem: '旧题',
+    )!;
+    expect(legacyRenamed.questionProposals.single.stem, '旧题改写');
+    expect(legacyRenamed.questionProposals.single.deferred, isFalse);
+  });
 }

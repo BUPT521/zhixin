@@ -115,6 +115,53 @@ class ChatMessagePayload {
         : {...dismissedStepIds, stepId},
   );
 
+  /// 暂缓一条题目提案：只在消息载荷里记下暂缓，消息与提案本身保留。
+  ///
+  /// 已收入题库的提案不改；找不到对应提案时返回空，由调用方给出“不明确”的说明。
+  ChatMessagePayload? deferQuestionProposal(String proposalId, {String? stem}) {
+    final trimmedStem = (stem ?? '').trim();
+    final items = <ChatQuestionProposal>[];
+    var found = false;
+    for (final item in questionProposals) {
+      final matches = proposalId.isNotEmpty
+          ? item.id == proposalId
+          : item.stem == trimmedStem;
+      if (!matches || item.acceptedQuestionId != null) {
+        items.add(item);
+        continue;
+      }
+      found = true;
+      items.add(item.deferred ? item : item.copyWith(deferred: true));
+    }
+    if (!found) return null;
+    return copyWith(questionProposals: items);
+  }
+
+  /// 改写一条尚未处理的题目提案的题干；已收入或已暂缓的提案不改。
+  ChatMessagePayload? renameQuestionProposalStem(
+    String proposalId,
+    String newStem, {
+    String? stem,
+  }) {
+    final trimmedStem = (stem ?? '').trim();
+    final nextStem = newStem.trim();
+    final items = <ChatQuestionProposal>[];
+    var found = false;
+    for (final item in questionProposals) {
+      final matches = proposalId.isNotEmpty
+          ? item.id == proposalId
+          : item.stem == trimmedStem;
+      if (!matches || item.acceptedQuestionId != null || item.deferred) {
+        items.add(item);
+        continue;
+      }
+      found = true;
+      items.add(item.copyWith(stem: nextStem));
+    }
+    if (!found) return null;
+    return copyWith(questionProposals: items);
+  }
+
   ChatMessagePayload? memoryItemStatus(
     String itemId,
     MemoryCardStatus status, {
@@ -296,6 +343,7 @@ class ChatQuestionProposal {
     this.referenceSolution = '',
     this.suggestedTags = const [],
     this.acceptedQuestionId,
+    this.deferred = false,
   });
 
   final String id;
@@ -307,6 +355,22 @@ class ChatQuestionProposal {
   final List<String> suggestedTags;
   final String? acceptedQuestionId;
 
+  /// 用户暂缓之后不再等待确认；消息与提案保留，重开讨论仍然收起。
+  final bool deferred;
+
+  ChatQuestionProposal copyWith({String? stem, bool? deferred}) =>
+      ChatQuestionProposal(
+        id: id,
+        imageHashes: imageHashes,
+        pageNo: pageNo,
+        materialId: materialId,
+        stem: stem ?? this.stem,
+        referenceSolution: referenceSolution,
+        suggestedTags: suggestedTags,
+        acceptedQuestionId: acceptedQuestionId,
+        deferred: deferred ?? this.deferred,
+      );
+
   Map<String, Object?> toJson() => {
     'id': id,
     if (imageHashes.isNotEmpty) 'image_hashes': imageHashes,
@@ -316,6 +380,7 @@ class ChatQuestionProposal {
     if (referenceSolution.isNotEmpty) 'reference_solution': referenceSolution,
     if (suggestedTags.isNotEmpty) 'suggested_tags': suggestedTags,
     if (acceptedQuestionId != null) 'accepted_question_id': acceptedQuestionId,
+    if (deferred) 'deferred': true,
   };
 
   static ChatQuestionProposal? fromJson(Object? value) {
@@ -341,6 +406,7 @@ class ChatQuestionProposal {
       referenceSolution: (value['reference_solution'] as String? ?? '').trim(),
       suggestedTags: tags,
       acceptedQuestionId: value['accepted_question_id'] as String?,
+      deferred: value['deferred'] == true,
     );
   }
 }

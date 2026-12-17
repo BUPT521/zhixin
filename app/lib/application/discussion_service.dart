@@ -221,8 +221,9 @@ class DiscussionService {
 
   /// 把消息里还没有接受的题目提案摊平成时间线条目。
   ///
-  /// 已收入题库的提案带 [ChatQuestionProposal.acceptedQuestionId]，不再出现在
-  /// 待确认位置；卡片是否显示只看持久化记录，重开讨论或重启应用后结论一致。
+  /// 已收入题库的提案带 [ChatQuestionProposal.acceptedQuestionId]，暂缓的带
+  /// [ChatQuestionProposal.deferred]，两者都不再出现在待确认位置；卡片是否显示
+  /// 只看持久化记录，重开讨论或重启应用后结论一致。
   static List<PendingQuestionProposal> pendingQuestionProposals(
     List<ChatMessage> messages,
   ) {
@@ -232,7 +233,7 @@ class DiscussionService {
       final payload = message.payload;
       if (payload == null) continue;
       for (final proposal in payload.questionProposals) {
-        if (proposal.acceptedQuestionId != null) continue;
+        if (proposal.acceptedQuestionId != null || proposal.deferred) continue;
         result.add(
           PendingQuestionProposal(
             messageId: message.id,
@@ -791,6 +792,7 @@ class DiscussionService {
       final saved = matches.singleOrNull;
       if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
       if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+      if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
       final questionId = newUuidV7();
       final undo = QuestionUndo(txn);
       await undo.capture(
@@ -865,6 +867,89 @@ class DiscussionService {
       );
       return questionId;
     });
+  }
+
+  /// 暂缓一条题目提案：在消息载荷里记下暂缓，卡片随之收起，消息与提案保留。
+  ///
+  /// 暂缓不删除任何题目或作答，也不写回执；与下一步建议的“暂缓”一样，只改
+  /// 这条消息里的处理结论。已经暂缓的提案直接返回，重复点按不会多写一次。
+  Future<void> deferQuestionProposal({
+    required String conversationId,
+    required String messageId,
+    required String proposalId,
+    String stem = '',
+  }) async {
+    final message = await conversations.messageById(messageId);
+    if (message == null ||
+        message.conversationId != conversationId ||
+        message.role != MessageRole.assistant) {
+      throw const UserFailure('未找到这条题目提案');
+    }
+    final saved = _matchQuestionProposal(
+      message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
+      proposalId,
+      stem,
+    );
+    if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
+    if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+    if (saved.deferred) return;
+    await conversations.updatePayload(
+      messageId,
+      (current) =>
+          current.deferQuestionProposal(proposalId, stem: stem) ?? current,
+    );
+  }
+
+  /// 改写一条题目提案的题干；收入题库时按改写后的题干写入 `question.stem`。
+  ///
+  /// 只改这一条尚未处理的提案，原消息里的其他字段保持不变。与暂缓一样只改
+  /// 消息载荷，不改题目或作答，也不写回执；暂缓或已收入的提案拒绝再改。
+  Future<void> renameQuestionProposalStem({
+    required String conversationId,
+    required String messageId,
+    required String proposalId,
+    required String newStem,
+    String stem = '',
+  }) async {
+    final trimmed = newStem.trim();
+    if (trimmed.isEmpty) throw const UserFailure('题干不能为空');
+    final message = await conversations.messageById(messageId);
+    if (message == null ||
+        message.conversationId != conversationId ||
+        message.role != MessageRole.assistant) {
+      throw const UserFailure('未找到这条题目提案');
+    }
+    final saved = _matchQuestionProposal(
+      message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
+      proposalId,
+      stem,
+    );
+    if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
+    if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+    if (saved.deferred) throw const UserFailure('这道题已暂缓，不能再改题干');
+    if (saved.stem == trimmed) return;
+    await conversations.updatePayload(
+      messageId,
+      (current) =>
+          current.renameQuestionProposalStem(proposalId, trimmed, stem: stem) ??
+          current,
+    );
+  }
+
+  /// 按提案编号找原消息里的提案；没有编号的旧提案按题干匹配，歧义时返回空。
+  static ChatQuestionProposal? _matchQuestionProposal(
+    List<ChatQuestionProposal> items,
+    String proposalId,
+    String stem,
+  ) {
+    final trimmedStem = stem.trim();
+    return items
+        .where(
+          (item) => proposalId.isNotEmpty
+              ? item.id == proposalId
+              : item.stem == trimmedStem,
+        )
+        .singleOrNull;
   }
 
   /// 接受一条下一步建议：创建轻量待办事项，记下回执并在原消息里标记已接受。

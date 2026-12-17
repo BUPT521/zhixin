@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/memory_view.dart';
@@ -16,6 +20,7 @@ import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/shared/image_preview.dart';
 
 import 'workspace_support.dart';
 
@@ -61,6 +66,46 @@ void main() {
       await tester.pumpAndSettle();
       expect(linked, 1);
       await tester.pump(const Duration(milliseconds: 150));
+    });
+
+    testWidgets('题目卡有题图时在右侧显示缩略图，多张图标出余量', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('zhixin-question-card-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File(p.join(dir.path, 'shot.png'))
+        ..writeAsBytesSync(img.encodePng(img.Image(width: 8, height: 8)));
+      await tester.pumpWidget(
+        wrap(
+          QuestionCard(
+            stem: '如图求极限',
+            mastery: QuestionMastery.unmastered,
+            imagePaths: [file.path, file.path, file.path],
+            onAnswer: () {},
+          ),
+        ),
+      );
+
+      expect(find.byType(ImageThumbnail), findsOneWidget);
+      final thumbnail = tester.widget<ImageThumbnail>(
+        find.byType(ImageThumbnail),
+      );
+      expect(
+        (thumbnail.path, thumbnail.width, thumbnail.height),
+        (file.path, 72, 56),
+      );
+      expect(find.text('+2'), findsOneWidget);
+      expect(find.bySemanticsLabel('查看题图，还有 2 张'), findsOneWidget);
+      // 没有题图时保持原样，不占位也不留空白。
+      await tester.pumpWidget(
+        wrap(
+          QuestionCard(
+            stem: '纯文字题干',
+            mastery: QuestionMastery.unmastered,
+            onAnswer: () {},
+          ),
+        ),
+      );
+      expect(find.byType(ImageThumbnail), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('记忆建议、下一步建议与题目提取共用提案卡外观', (tester) async {
@@ -122,6 +167,59 @@ void main() {
       expect(find.text('收进题库'), findsOneWidget);
       // 三张提案卡同一套圆角、边线与内边距，不再各造一种 Card。
       expect(find.byType(forui.FCard), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('提案卡逐题可改题干与暂缓，回调带对应题目', (tester) async {
+      final edited = <String>[];
+      final deferred = <String>[];
+      final accepted = <List<PendingQuestionProposal>>[];
+      await tester.pumpWidget(
+        wrap(
+          QuestionProposalCard(
+            proposals: const [
+              PendingQuestionProposal(
+                messageId: 'msg-1',
+                proposalId: 'q1',
+                draft: QuestionProposalDraft(stem: '题干甲'),
+              ),
+              PendingQuestionProposal(
+                messageId: 'msg-1',
+                proposalId: 'q2',
+                draft: QuestionProposalDraft(stem: '题干乙'),
+              ),
+            ],
+            onAccept: (picked) async => accepted.add(picked),
+            onEditStem: (proposal) => edited.add(proposal.proposalId),
+            onDefer: (proposal) => deferred.add(proposal.proposalId),
+          ),
+        ),
+      );
+
+      expect(find.text('改题干'), findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: find.byType(QuestionProposalCard),
+          matching: find.text('暂缓'),
+        ),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.text('改题干').first);
+      await tester.tap(find.text('改题干').last);
+      await tester.pumpAndSettle();
+      expect(edited, ['q1', 'q2']);
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(QuestionProposalCard),
+              matching: find.text('暂缓'),
+            )
+            .last,
+      );
+      await tester.pumpAndSettle();
+      expect(deferred, ['q2']);
+      expect(accepted, isEmpty);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
 
@@ -287,6 +385,47 @@ void main() {
       expect(page.questionId, questionId);
       expect(page.planItemId, 'plan-9');
       expect(page.reviewMode, isFalse, reason: '去作答进入整页作答，不是复习');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('讨论里的题目卡显示题图缩略图', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      late String conversationId;
+      await tester.runAsync(() async {
+        final state = scope!;
+        final images = await Directory(state.paths.imagesDir)
+            .create(recursive: true);
+        await File(p.join(images.path, 'question.png'))
+            .writeAsBytes(img.encodePng(img.Image(width: 8, height: 8)));
+        conversationId = await state.chat.discussion.createConversation(
+          title: '带图的提问',
+        );
+        await state.testing.conversations.append(
+          conversationId,
+          role: MessageRole.user,
+          content: '如图求极限',
+        );
+        await state.chat.learning.capture(
+          stem: '如图求极限',
+          conversationId: conversationId,
+          imagePaths: const ['question.png'],
+        );
+      });
+      await openConversation(tester, conversationId: conversationId);
+
+      expect(find.byType(QuestionCard), findsOneWidget);
+      final thumbnail = find.descendant(
+        of: find.byType(QuestionCard),
+        matching: find.byType(ImageThumbnail),
+      );
+      expect(thumbnail, findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '查看题图',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('去作答'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

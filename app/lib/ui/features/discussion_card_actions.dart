@@ -5,10 +5,12 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../shared/buddy_flows.dart';
+import 'discussion_cards.dart';
 import 'discussion_stream.dart';
 import '../shared/failure_feedback.dart';
 import 'navigation.dart';
 import '../shared/undo_feedback.dart';
+import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
 
 /// 讨论页的卡片操作：开始作答、下一步建议、记忆卡片与改动回执。
@@ -197,6 +199,75 @@ class DiscussionCardActions {
       );
     } finally {
       _acceptingProposals.remove(key);
+    }
+  }
+
+  /// 暂缓一条题目提案：记下暂缓之后卡片收起，消息与提案保留；不写回执。
+  Future<void> deferQuestionProposal(
+    BuildContext context, {
+    required String conversationId,
+    required PendingQuestionProposal proposal,
+  }) async {
+    try {
+      await AppScope.of(context).chat.discussion.deferQuestionProposal(
+        conversationId: conversationId,
+        messageId: proposal.messageId,
+        proposalId: proposal.proposalId,
+        stem: proposal.draft.stem,
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      showNotice(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '暂缓这道题',
+          kind: 'discussion_defer_question',
+          kept: '提案还在讨论里',
+          next: retryNext,
+        ),
+      );
+    }
+  }
+
+  /// 改一条题目提案的题干：确定之后写回消息载荷，收入题库时按新题干保存。
+  Future<void> editQuestionProposalStem(
+    BuildContext context, {
+    required String conversationId,
+    required PendingQuestionProposal proposal,
+  }) async {
+    final edited = await showZhixinDialog<String>(
+      context: context,
+      builder: (_) =>
+          QuestionStemEditorDialog(initialStem: proposal.draft.stem),
+    );
+    if (edited == null || !context.mounted) return;
+    final next = edited.trim();
+    final current = proposal.draft.stem.trim();
+    if (next.isEmpty || next == current) return;
+    try {
+      await AppScope.of(context).chat.discussion.renameQuestionProposalStem(
+        conversationId: conversationId,
+        messageId: proposal.messageId,
+        proposalId: proposal.proposalId,
+        newStem: next,
+        stem: current,
+      );
+      if (context.mounted) showToast(context, '题干已更新');
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      showNotice(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '保存题干',
+          kind: 'discussion_rename_question',
+          kept: '提案还在讨论里',
+          next: retryNext,
+        ),
+      );
     }
   }
 

@@ -784,6 +784,32 @@ class DiscussionController extends ChangeNotifier {
     );
   }
 
+  Future<void> deferProposal(
+    BuildContext context,
+    PendingQuestionProposal proposal,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.deferQuestionProposal(
+      context,
+      conversationId: id,
+      proposal: proposal,
+    );
+  }
+
+  Future<void> editProposalStem(
+    BuildContext context,
+    PendingQuestionProposal proposal,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.editQuestionProposalStem(
+      context,
+      conversationId: id,
+      proposal: proposal,
+    );
+  }
+
   Future<void> undoChange(BuildContext context, AppliedChange change) =>
       cards.undoChange(context, change);
 

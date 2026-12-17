@@ -636,4 +636,114 @@ void main() {
     expect(receipts, hasLength(2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('提案可改题干再收入、可暂缓，重开讨论后结论保持', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    late String conversationId;
+    late String messageId;
+    await tester.runAsync(() async {
+      conversationId = await scope!.chat.discussion.createConversation(
+        title: '整理题目',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '识别出两道题，确认后收入题库。',
+        payload: const ChatMessagePayload(
+          questionProposals: [
+            ChatQuestionProposal(
+              id: 'q1',
+              stem: '旧题干一',
+              pageNo: 1,
+              referenceSolution: '原参考解法',
+              suggestedTags: ['极限'],
+            ),
+            ChatQuestionProposal(id: 'q2', stem: '旧题干二', pageNo: 2),
+          ],
+        ),
+      );
+      messageId = message.id;
+    });
+
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    Future<void> reopen() async {
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => DiscussionPage(conversationId: conversationId),
+        ),
+      );
+      await settle(tester);
+    }
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(finder, findsWidgets);
+    }
+
+    await reopen();
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+    expect(find.text('旧题干一'), findsOneWidget);
+    expect(find.text('旧题干二'), findsOneWidget);
+
+    // 改第一题的题干：对话框预填旧题干，保存之后卡片、载荷都换成新题干。
+    await tester.tap(find.text('改题干').first);
+    await waitFor(find.text('修改题干'));
+    await settle(tester);
+    final stemField = find.descendant(
+      of: find.byKey(const ValueKey('proposal-stem-field')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(stemField).controller.text, '旧题干一');
+    await tester.enterText(stemField, '改好的题干一');
+    await tester.tap(find.text('保存'));
+    await waitFor(find.text('改好的题干一'));
+    await settle(tester);
+    expect(find.text('旧题干一'), findsNothing);
+    final renamed = await tester.runAsync(
+      () => scope!.testing.conversations.messageById(messageId),
+    );
+    expect(renamed!.payload!.questionProposals.first.stem, '改好的题干一');
+
+    // 暂缓第二题：卡片里只剩第一题，载荷记下暂缓，已暂缓的题不再展示。
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(QuestionProposalCard),
+            matching: find.text('暂缓'),
+          )
+          .last,
+    );
+    await settle(tester);
+    expect(find.text('旧题干二'), findsNothing);
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+    final deferred = await tester.runAsync(
+      () => scope!.testing.conversations.messageById(messageId),
+    );
+    expect(deferred!.payload!.questionProposals.last.deferred, isTrue);
+
+    // 收入题库：按改好的题干保存，页码、参考解法、知识点仍取自原提案。
+    await tester.ensureVisible(find.text('收进题库'));
+    await tester.tap(find.text('收进题库'));
+    await settle(tester);
+    final saved = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(conversationId),
+    );
+    expect(saved, hasLength(1));
+    expect(saved!.single.stem, '改好的题干一');
+    expect(saved.single.pageNo, 1);
+    expect(saved.single.referenceSolution, '原参考解法');
+
+    // 重开讨论：已收入与已暂缓的都不再停在提案卡，题目卡仍在。
+    navigator.pop();
+    await settle(tester);
+    await reopen();
+    expect(find.byType(QuestionProposalCard), findsNothing);
+    expect(find.byType(QuestionCard), findsOneWidget);
+    expect(find.text('旧题干二'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
