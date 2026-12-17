@@ -147,3 +147,44 @@ jobs:
             echo "| 提交 | \`${GITHUB_SHA:0:7}\` |"
             echo "| 就绪 | \`$(cat /tmp/readyz.json)\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # 切换成功之后安装 server/ops 下的备份脚本与 systemd 单元，跑一次备份并核对
+      # 最近一份备份可读；任一步失败这一步非零退出、工作流标红，服务器上
+      # journalctl -u zhixin-backup.service 给出具体原因。首次启用之前要先按
+      # server/运维手册.md §4.3 手工安装一次 /opt/zhixin/ops 与 sudoers 条目。
+      - name: 安装运维单元并验证备份
+        timeout-minutes: 10
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          KEX=$(ssh -Q kex | grep -Ex 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | sort | paste -sd,)
+          test -n "$KEX"
+          SSH_OPTS=(-o "KexAlgorithms=$KEX" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+          STAGE=/tmp/zhixin-ops-$RUN_ID
+          ssh -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "rm -rf $STAGE && mkdir -p $STAGE"
+          scp -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
+            server/ops/backup-db.sh server/ops/backup-db.service server/ops/backup-db.timer \
+            server/ops/verify-backup.sh server/ops/migrate-legacy-backup.sh \
+            server/ops/backup_crypt.py server/ops/install-ops.sh \
+            "$DEPLOY_USER@$DEPLOY_HOST:$STAGE/"
+          ssh -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- $STAGE" <<'REMOTE'
+          set -euo pipefail
+          STAGE="$1"
+          cleanup() { rm -rf "$STAGE"; }
+          trap cleanup EXIT
+          if [ ! -x /opt/zhixin/ops/install-ops.sh ]; then
+            echo "::error::服务器上还没有 /opt/zhixin/ops/install-ops.sh，先按运维手册 §4.3 手工安装一次"
+            exit 1
+          fi
+          sudo -n /opt/zhixin/ops/install-ops.sh "$STAGE"
+          if ! sudo -n /usr/bin/systemctl start zhixin-backup.service; then
+            echo "::error::备份单元执行失败，登录服务器运行 journalctl -u zhixin-backup.service -n 50 查看原因"
+            exit 1
+          fi
+          sudo -n /opt/zhixin/ops/verify-backup.sh --latest
+          REMOTE
