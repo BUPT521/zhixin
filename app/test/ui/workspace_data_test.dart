@@ -3,11 +3,17 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/copy.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/backup/encrypted_package.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/platform/data_package_export.dart';
+import 'package:zhixin/ui/copy.dart';
 import 'package:zhixin/ui/learning_page.dart';
+import 'package:zhixin/ui/mine_page.dart';
+import 'package:zhixin/ui/restore_flow.dart';
+import 'package:zhixin/ui/zhixin_dialog.dart';
 
 import 'workspace_support.dart';
 import '../support/restore_helpers.dart';
@@ -213,6 +219,105 @@ void main() {
     );
     expect(receiptsAfter, hasLength(receiptsBefore!.length));
     expect(scope!.timePolicy.cutoffHour, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('导出加密备份先设口令：太短或两次不一致都不导出', (tester) async {
+    await openApp(tester);
+    await openMineEntry(tester, '导出加密备份');
+    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
+    expect(find.text('口令'), findsOneWidget);
+    expect(find.text('确认口令'), findsOneWidget);
+    expect(find.byType(EditableText), findsNWidgets(2));
+
+    await tester.enterText(find.byType(EditableText).at(0), 'short');
+    await tester.enterText(find.byType(EditableText).at(1), 'short');
+    await tester.tap(find.widgetWithText(forui.FButton, '导出'));
+    await tester.pumpAndSettle();
+    expect(find.text('口令至少 8 位'), findsOneWidget);
+    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
+
+    await tester.enterText(find.byType(EditableText).at(0), 'zhixin-password');
+    await tester.enterText(find.byType(EditableText).at(1), 'zhixin-passwords');
+    await tester.tap(find.widgetWithText(forui.FButton, '导出'));
+    await tester.pumpAndSettle();
+    expect(find.text('两次输入的口令不一致'), findsOneWidget);
+    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ZhixinDialogLayout), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('加密备份包先问口令，口令不对可重输，正确后进入确认', (tester) async {
+    await openApp(tester);
+    const password = 'zhixin-password-8';
+    final encrypted = await tester.runAsync(() async {
+      final zip = await scope!.data.exportPackage();
+      final work = await Directory.systemTemp.createTemp('zhixin_enc_restore_');
+      try {
+        final source = File('${work.path}/source.zip');
+        final target = File('${work.path}/source.zhixin.enc');
+        await source.writeAsBytes(zip, flush: true);
+        await const EncryptedPackage(
+          memoryKib: 8,
+          iterations: 1,
+          parallelism: 1,
+          chunkBytes: 4096,
+        ).encryptFile(
+          sourcePath: source.path,
+          targetPath: target.path,
+          password: password,
+        );
+        return await target.readAsBytes();
+      } finally {
+        try {
+          await work.delete(recursive: true);
+        } on FileSystemException {
+          // 临时目录清理失败不影响断言。
+        }
+      }
+    });
+    expect(encrypted, isNotNull);
+
+    await tester.tap(find.text(tabMine).last);
+    await settle(tester);
+    final context = tester.element(find.byType(MinePage));
+    final future = runPackageRestore(context, preset: encrypted);
+
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+    }
+
+    await waitFor(find.text('输入备份包口令'));
+    expect(find.text('输入备份包口令'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText).last, 'wrong-password-8');
+    await tester.tap(find.widgetWithText(forui.FButton, '解密'));
+
+    await waitFor(find.text('无法解开加密备份包'));
+    expect(find.text('无法解开加密备份包'), findsOneWidget);
+    expect(find.textContaining('密码不正确或数据包已损坏'), findsOneWidget);
+
+    await tester.tap(find.text('重新输入口令'));
+    await waitFor(find.text('口令不正确'));
+    expect(find.text('口令不正确'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText).last, password);
+    await tester.tap(find.widgetWithText(forui.FButton, '解密'));
+
+    await waitFor(find.text('确认整库恢复？'));
+    expect(find.text('确认整库恢复？'), findsOneWidget);
+    expect(find.textContaining('ZHIXIN-ENC-1，口令验证通过'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
+    await tester.pumpAndSettle();
+    final result = await tester.runAsync(() => future);
+    expect(result, isNull);
     expect(tester.takeException(), isNull);
   });
 }

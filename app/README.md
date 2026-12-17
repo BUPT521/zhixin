@@ -63,7 +63,7 @@ lib/
 ├── data/
 │   ├── db/                                 ← drift 表结构与索引（docs/01 的唯一结构来源）、开库、访问协调、无损升级与写入事务
 │   │   └── drift/queries/                  ← 一张表一个 .drift 文件，由 build_runner 生成类型化方法
-│   ├── backup/                             ← .zhixin.zip 导出与恢复：备份清单、包服务、恢复阶段记录与暂存校验
+│   ├── backup/                             ← .zhixin.zip 导出与恢复：备份清单、包服务与认证加密包、恢复阶段记录与暂存校验
 │   ├── cloud/                              ← 服务端 HTTP 客户端、账号令牌、服务地址、同步偏好、发布清单验签与匿名上报状态
 │   ├── diagnostics/                        ← 本机崩溃记录与自建 Sentry 上报
 │   ├── repository/                         ← 目标、材料、讨论、题目、作答、事项、学习时长、记忆、操作回执与同步仓储
@@ -101,6 +101,7 @@ S2 已按现行结构完成表、同步与检索的切换，单流页面、同�
 - 学习记录与题目分开建模：`conversation` 是一次连续对话工作区，`updated_at` 随新消息、切换题目、更改目标与结束或重开讨论而推进；`question` 是独立的题库与错题实体，可以从工作区提案、拍题或材料页直接创建并重做，`question` 与 `attempt` 通过软引用指向原消息；`attempt` 保存每次作答的答案、提交时刻、对错与模型判定依据，`attempt.redo_of_attempt_id` 记录重做关系；`message` 同时承载讨论消息与归属于某道题、某次作答的帮助与批改卡片。`study_log` 的 `duration_seconds` 恒大于 0，按每日截止小时合并计算，防双算规则见 [01 第 3.2 节](../docs/01-ER数据模型.md#32-学习时长防双算)。`knowledge_tag` 按规范化名称与目标经 UUIDv5 确定标识，`question_tag` 关联题目与标签；`plan_item` 只保存轻量待办、截止时间与关联目标、材料、题目。
 - 页面数据跟随写入更新：事务提交成功之后按涉及的表发布一次通知，`LiveView` 订阅的读取随之重跑，回滚的写入与没有净变化的写入不发布；整库恢复、清空与换库之后按全部表补发一次，订阅继续有效。通知按表发送，一张表被写入时读它的页面各重读一次，口径见 [ADR-0014](../docs/adr/0014-流式查询与版本通知.md)。
 - 本机只有一种备份包 `.zhixin.zip`，由 `lib/data/backup/data_package_service.dart` 导出与恢复：包内是 `manifest.json`（`schema_version`、`app_version`、`exported_at`、`asset_count` 与附件路径到 SHA-256 的映射）、用 `VACUUM INTO` 生成的 `zhixin.db` 与 `assets/` 下仍被引用的附件；导出时清空 `sync_outbox`、`action_receipt` 与 `sync_generation`、`sync_last_seq`、`sync_restore_pending` 三个游标键，诊断记录与密钥不入包。恢复只接受当前 schema，先解包并核对包大小与条目预算（[ADR-0120](../docs/adr/0120-抛弃类Git本地版本引擎改用行级增量同步与单一备份.md)），再在暂存库校验结构、必需列、附件清单与引用，校验通过后进入确认与替换；替换前把当前库、`question_images/` 与 `assets/` 快照到回滚目录并把阶段写入 `RestoreJournal`，正式库关闭后原子替换库与附件，失败时回滚，进程中断时下次启动按阶段记录恢复（`restore_validation.dart`、`restore_journal.dart`）。恢复成功后清空 `sync_outbox` 与 `action_receipt`、游标归零并写入 `sync_restore_pending`，下一次同步要用户确认后按本机内容重建云端；不再有版本库备份、恢复点或命名版本。
+- 口令导出的认证加密包在 `lib/data/backup/encrypted_package.dart` 实现，格式为 `ZHIXIN-ENC-1`（[ADR-0128](../docs/adr/0128-本地备份包的认证加密.md)、[01 第 7 章](../docs/01-ER数据模型.md#7-导出恢复与版本)）：文件头记录 Argon2id 参数、随机 salt、基础 nonce、明文总长与分块大小，口令经 Argon2id（memory 19456 KiB、iterations 2、parallelism 1）派生 32 字节密钥，明文按 1 MiB 分块用 AES-256-GCM 加密，每块 nonce 由基础 nonce 与块序号拼成，AAD 绑定文件头、块序号、块长度与最后一块标志；解密先核对文件头、KDF 参数上限（memory ≤ 262144 KiB、iterations ≤ 10、parallelism ≤ 16）、分块范围、总长度与块数，任何认证失败、截断或追加字节都只提示“密码不正确或数据包已损坏”。`DataPackageService` 的 `exportEncryptedPackageTo` 先复用 `exportPackageTo` 生成临时 zip，再在后台隔离区按块加密到 `.partial` 并原子改名，`inspectEncryptedPackage` 解出 zip 后再交给 `inspectPackage`，结构校验只有一份；“我的 → 备份与同步 → 导出加密备份”要求至少八位并二次确认的口令，恢复入口按 magic 识别加密包并先要求输入口令，口令不对时可以重新输入或重新选择。应用不保存、不上传口令，也没有找回入口，口令丢失后该包无法打开，需要长期保留时请另行记录口令或改用未加密的 `.zhixin.zip`。
 
 ## 界面
 
