@@ -1,0 +1,293 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/features/mine_page.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+
+import '../support/fake_server.dart';
+import '../support/ui_harness.dart';
+import 'workspace_support.dart';
+
+/// 我的页账号卡：账号、同步状态与今日积分三行，免费额度剩余与购买余额分开写；
+/// 下方四组入口保持原样，未登录时给出说明与登录入口。
+void main() {
+  registerWorkspaceTests();
+
+  const email = 'mine-redesign@example.com';
+
+  late FakeServer server;
+  late GlobalKey<NavigatorState> navigator;
+
+  setUp(() {
+    useFakeSecureStorage();
+    server = FakeServer();
+    navigator = GlobalKey<NavigatorState>();
+  });
+
+  /// 在 FakeServer 前面接一层只改 `/v1/llm/quota` 的客户端：其余注册、资料与
+  /// 同步请求仍交给 FakeServer，额度响应按用例给的 JSON 返回。
+  http.Client quotaClient(Map<String, Object?> quota) {
+    final inner = server.client;
+    return MockClient((request) async {
+      if (request.url.path == '/v1/llm/quota') {
+        return http.Response(
+          jsonEncode(quota),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      final forwarded = http.Request(request.method, request.url)
+        ..headers.addAll(request.headers)
+        ..bodyBytes = request.bodyBytes;
+      final response = await inner.send(forwarded);
+      return http.Response.fromStream(response);
+    });
+  }
+
+  Future<void> openMine(
+    WidgetTester tester, {
+    bool signedIn = false,
+    Map<String, Object?>? quota,
+    Size size = const Size(390, 2600),
+    double textScale = 1,
+  }) async {
+    if (textScale != 1) {
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    }
+    final client = quota == null ? server.client : quotaClient(quota);
+    scope = await pumpAppScope(
+      tester,
+      navigator: navigator,
+      size: size,
+      serverClientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client),
+    );
+    if (signedIn) {
+      await tester.runAsync(() async {
+        await scope!.accountServices.account.register(
+          identifier: email,
+          password: 'password123',
+          code: '123456',
+        );
+        await scope!.accountServices.account.setAutoSync(false);
+      });
+    }
+    final active = ValueNotifier<int>(3);
+    addTearDown(active.dispose);
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(builder: (_) => MinePage(activeTab: active)),
+    );
+    await waitFor(tester, find.byType(MinePage), rounds: 150);
+    await waitFor(
+      tester,
+      signedIn ? find.text('立即同步') : find.text('未登录'),
+      rounds: 300,
+    );
+    await settle(tester);
+  }
+
+  Finder inAccountCard(Finder finder) =>
+      find.descendant(of: find.byType(forui.FCard), matching: finder);
+
+  testWidgets('账号卡显示账号、同步状态，免费额度剩余与购买余额分开两列', (tester) async {
+    await openMine(
+      tester,
+      signedIn: true,
+      quota: const {
+        'day': '2026-12-17',
+        'used_points': 23,
+        'free_points': 50,
+        'chat_used_points': 23,
+        'embedding_used_points': 0,
+        'pdf_used_points': 0,
+        'charged_points': 0,
+        'remaining_points': 1280,
+      },
+    );
+    await waitFor(tester, find.text('27 积分'), rounds: 300);
+    await settle(tester);
+
+    // 账号行：头像旁的账号名与右侧同步状态标。
+    expect(inAccountCard(find.text(email)), findsOneWidget);
+    expect(inAccountCard(find.text('待首次同步')), findsOneWidget);
+    // 同步状态行：上次同步时间；还没有同步过时写说明，不写“已同步”。
+    expect(inAccountCard(find.text('上次同步')), findsOneWidget);
+    expect(inAccountCard(find.text('还没有同步过')), findsOneWidget);
+    expect(find.text('已同步'), findsNothing);
+
+    // 今日积分：免费剩余 = 免费额度 50 - 已用 23 = 27；购买余额取 remaining_points。
+    expect(inAccountCard(find.text('今日免费额度剩余')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mine-free-quota')),
+        matching: find.text('27 积分'),
+      ),
+      findsOneWidget,
+    );
+    expect(inAccountCard(find.text('购买余额')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mine-purchase-balance')),
+        matching: find.text('1,280 积分'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('未开通购买积分'), findsNothing);
+    expect(find.textContaining('只显示免费额度'), findsNothing);
+    // 旧文案把免费与已用混成一行，不再出现。
+    expect(find.text('今日模型额度'), findsNothing);
+
+    // 两个按钮仍在。
+    expect(inAccountCard(find.text('立即同步')), findsOneWidget);
+    expect(inAccountCard(find.text('账号管理')), findsOneWidget);
+
+    // 四组入口与所有入口标题都保留，openMineEntry 仍按 GroupRow 标题找到它们。
+    for (final heading in const ['学习数据', '备份与同步', '个性与设置', '关于']) {
+      expect(
+        find.text(heading),
+        heading == '关于' ? findsNWidgets(2) : findsOneWidget,
+        reason: heading,
+      );
+    }
+    for (final title in const [
+      '学习记忆',
+      '学习统计',
+      '回收站',
+      '云端备份',
+      '导出本地备份',
+      '导出加密备份',
+      '从本地备份恢复',
+      '账号与同步管理',
+      '对话与学习风格',
+      '设置',
+      '关于',
+      '反馈',
+    ]) {
+      expect(
+        find.widgetWithText(GroupRow, title),
+        findsOneWidget,
+        reason: '入口「$title」应仍在',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未开通购买积分时不显示购买余额一列，只显示免费剩余并说明', (tester) async {
+    await openMine(
+      tester,
+      signedIn: true,
+      quota: const {
+        'day': '2026-12-17',
+        'used_points': 10,
+        'free_points': 40,
+        'chat_used_points': 10,
+        'embedding_used_points': 0,
+        'pdf_used_points': 0,
+      },
+    );
+    await waitFor(tester, find.text('30 积分'), rounds: 300);
+    await settle(tester);
+
+    expect(inAccountCard(find.text('今日免费额度剩余')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mine-free-quota')),
+        matching: find.text('30 积分'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('购买余额'), findsNothing);
+    expect(find.byKey(const ValueKey('mine-purchase-balance')), findsNothing);
+    expect(find.text('还没有开通购买积分，目前只显示免费额度。'), findsOneWidget);
+    // 没有余额字段时不编造 0 积分。
+    expect(find.text('0 积分'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未登录时说明登录用途并保留登录入口，四组列表仍在', (tester) async {
+    await openMine(tester);
+
+    expect(inAccountCard(find.text('未登录')), findsOneWidget);
+    expect(inAccountCard(find.text('学习记录只保存在这台设备')), findsOneWidget);
+    expect(
+      inAccountCard(find.textContaining('登录之后可以云端备份、在多台设备之间同步')),
+      findsOneWidget,
+    );
+    expect(
+      inAccountCard(find.widgetWithText(forui.FButton, '登录')),
+      findsOneWidget,
+    );
+    expect(find.text('立即同步'), findsNothing);
+    expect(find.text('账号管理'), findsNothing);
+    expect(find.text('今日免费额度剩余'), findsNothing);
+    expect(find.text('购买余额'), findsNothing);
+    expect(find.textContaining('只显示免费额度'), findsNothing);
+    // 未登录不提供云端备份入口，其余入口都在。
+    expect(find.widgetWithText(GroupRow, '云端备份'), findsNothing);
+    for (final heading in const ['学习数据', '备份与同步', '个性与设置', '关于']) {
+      expect(
+        find.text(heading),
+        heading == '关于' ? findsNWidgets(2) : findsOneWidget,
+        reason: heading,
+      );
+    }
+    for (final title in const [
+      '学习记忆',
+      '学习统计',
+      '回收站',
+      '导出本地备份',
+      '导出加密备份',
+      '从本地备份恢复',
+      '账号与同步管理',
+      '对话与学习风格',
+      '设置',
+      '关于',
+      '反馈',
+    ]) {
+      expect(
+        find.widgetWithText(GroupRow, title),
+        findsOneWidget,
+        reason: '入口「$title」应仍在',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('账号卡在窄屏大字号下不溢出', (tester) async {
+    await openMine(
+      tester,
+      signedIn: true,
+      size: const Size(320, 700),
+      textScale: 1.6,
+      quota: const {
+        'day': '2026-12-17',
+        'used_points': 12,
+        'free_points': 50,
+        'charged_points': 0,
+        'remaining_points': 1280,
+      },
+    );
+    await waitFor(tester, find.text('38 积分'), rounds: 300);
+    await settle(tester);
+    expect(tester.takeException(), isNull, reason: '账号卡首屏');
+    final scroll = find
+        .descendant(
+          of: find.byType(MinePage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    for (var step = 0; step < 8; step++) {
+      expect(tester.takeException(), isNull, reason: '第 ${step + 1} 屏');
+      await tester.drag(scroll, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
+    expect(find.widgetWithText(GroupRow, '反馈'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

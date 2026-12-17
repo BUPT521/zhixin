@@ -5,33 +5,24 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/domain/models/embedding_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/embedding_config.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/embedding_settings_page.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
-import 'package:zhixin/ui/shared/workspace_widgets.dart';
-import 'package:zhixin/ui/design/zhixin_header.dart';
+import 'package:zhixin/ui/features/search_page.dart';
+import 'package:zhixin/ui/shared/search_page_frame.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 记录页的查找范围选择器：切换全部、目标与材料之后，结果随范围收窄，标题栏
-/// 筛选按钮亮起主色底与前景色图标并写出一行当前条件，不需要再按一次搜索。
+/// 记录类查找的范围筛选与分页：题目、材料、讨论三个范围共用“本机全部记录 /
+/// 一个目标 / 一份材料”的查找范围筛选；切换范围或在“全部”里看分组都不改检索
+/// 口径。防抖、焦点、清空按钮与分页继续覆盖。
 void main() {
   registerWorkspaceTests();
-
-  setUpAll(() {});
-
-  /// 换到记录栏并等滑入结束。切栏是整幅滑入，动画在换栏之后的下一帧才开始，
-  /// 先起一帧再把时间推过时长，记录栏才回到原位置、可以点它的入口。
-  Future<void> openRecords(WidgetTester tester) async {
-    await tester.tap(find.text(tabLearning).last);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-  }
 
   /// 轮询到目标控件出现；查找与列表读取都在后台完成，不能依赖
   /// pumpAndSettle 收尾。
@@ -70,29 +61,80 @@ void main() {
     fail('等待界面移除超时：$finder');
   }
 
-  /// 等首页读取收尾：数据库访问在应用根里排队，读还没结束时直接写库会一直
-  /// 等独占权限；写种子又必须在界面之外运行，所以先把界面上的读取放完。
-  Future<void> settle(WidgetTester tester) async {
+  /// 直接推入查找页；各入口的默认范围由入口自己给出，这里只验证查找页本身。
+  Future<void> openSearch(
+    WidgetTester tester,
+    SearchRange range, {
+    Future<void> Function(String)? onOpenLearning,
+    Future<void> Function(String)? onOpenDiscussion,
+  }) async {
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SearchPage(
+          initialRange: range,
+          onOpenLearning: onOpenLearning ?? (_) async {},
+          onOpenDiscussion: onOpenDiscussion ?? (_) async {},
+          onOpenLearningRedo: (_) async {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await settleFrames(tester, scope);
   }
 
-  testWidgets('范围选择器把查找结果限制在选定的目标或材料里', (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  /// 当前范围搜索框里的可编辑区。
+  Finder fieldIn(SearchRange range) => find.descendant(
+    of: find.byKey(
+      ValueKey(switch (range) {
+        SearchRange.questions => 'questions-search-field',
+        SearchRange.materials => 'materials-search-field',
+        SearchRange.discussions => 'discussions-search-field',
+        SearchRange.plan => 'plan-search-field',
+        SearchRange.memory => 'memory-search-field',
+        SearchRange.all => 'all-search-field',
+      }),
+    ),
+    matching: find.byType(EditableText),
+  );
 
-    await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await settle(tester);
+  Future<void> searchKeyword(
+    WidgetTester tester,
+    SearchRange range,
+    String text,
+  ) async {
+    await tester.enterText(fieldIn(range), text);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+  }
 
-    // 两个目标各一条讨论与一份材料，同一个词在两个范围里都能命中。
+  /// 选完筛选面板里的选项之后等它收完：退场中的面板仍会挡住下面的范围胶囊。
+  Future<void> waitSheetClosed(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('范围筛选把题目与材料限定在选定的目标或材料里', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+
+    // 两个目标各一道题、一条讨论与一份材料，同一个词在各处都能命中。
     await tester.runAsync(() async {
       final goalA = await scope!.testing.tasks.createGoal(title: '概率论期末');
       final goalB = await scope!.testing.tasks.createGoal(title: '线性代数作业');
+      await scope!.testing.questions.create(
+        stem: '条件概率的方法是什么',
+        goalId: goalA,
+        mastery: QuestionMastery.basic,
+        nextReviewAt: DateTime.now().add(const Duration(days: 2)),
+      );
+      await scope!.testing.questions.create(
+        stem: '矩阵的秩的方法是什么',
+        goalId: goalB,
+        mastery: QuestionMastery.vague,
+      );
       final discussionA = await scope!.testing.conversations.create(
         title: '条件概率讨论',
         goalId: goalA,
@@ -131,95 +173,99 @@ void main() {
       );
     });
 
-    await openRecords(tester);
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索'));
+    await openSearch(tester, SearchRange.questions);
+    await searchKeyword(tester, SearchRange.questions, '方法');
+    await pumpUntil(tester, find.text('条件概率的方法是什么'));
+    await pumpUntil(tester, find.text('矩阵的秩的方法是什么'));
 
-    final searchField = find.descendant(
-      of: find.byType(RecordsSearchPanel),
-      matching: find.byType(EditableText),
-    );
-    await tester.enterText(searchField, '方法');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await pumpUntil(tester, find.text('《概率论讲义》第 1 页'));
-    await pumpUntil(tester, find.text('《线性代数讲义》第 2 页'));
-
-    bool optionSelected(String label) => find
-        .descendant(
-          of: find.ancestor(
-            of: find.text(label),
-            matching: find.byType(GroupRow),
-          ),
-          matching: find.byIcon(FLucideIcons.check),
-        )
-        .evaluate()
-        .isNotEmpty;
-
-    /// 标题栏筛选入口是否显示为生效：查找页与记录列表用同一种表示，筛过之后
-    /// 该筛选按钮亮起主色胶囊底，搜索框下方不再另写一行。
-    bool filterActive(WidgetTester tester) => tester
-        .widget<ZhixinHeaderAction>(
+    bool filterActive() => tester
+        .widget<SearchFilterButton>(
           find.byKey(const ValueKey('records-search-filter-entry')),
         )
         .active;
 
-    // 面板按当前的目标与材料生成，默认落在全部记录。
+    // 面板按当前的目标与材料生成，默认落在本机全部记录。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsOneWidget);
-    expect(find.text('概率论期末'), findsOneWidget);
-    expect(find.text('线性代数作业'), findsOneWidget);
+    expect(find.text('概率论期末'), findsWidgets);
+    expect(find.text('线性代数作业'), findsWidgets);
     expect(find.text('概率论讲义'), findsOneWidget);
     expect(find.text('线性代数讲义'), findsOneWidget);
-    expect(optionSelected('本机全部记录'), isTrue);
 
-    // 返回先收起面板，保留当前页面和查询。
+    // 返回先收起面板，保留当前页面与查询。
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsNothing);
-    expect(find.text('搜索'), findsOneWidget);
-    expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
+    expect(find.text('条件概率的方法是什么'), findsOneWidget);
+    expect(find.text('矩阵的秩的方法是什么'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
 
-    // 选目标之后面板收起，条件写成一行，结果由页面自己重查并去掉另一个目标的内容。
-    await tester.tap(find.text('线性代数作业'));
+    // 选目标之后面板收起，条件写成一行，结果只留下这个目标的题目。
+    await tester.tap(find.text('线性代数作业').last);
+    await waitSheetClosed(tester);
     await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
-    expect(filterActive(tester), isTrue);
-    await pumpUntilGone(tester, find.text('《概率论讲义》第 1 页'));
-    expect(find.text('《线性代数讲义》第 2 页'), findsOneWidget);
+    expect(filterActive(), isTrue);
+    await pumpUntilGone(tester, find.text('条件概率的方法是什么'));
+    expect(find.text('矩阵的秩的方法是什么'), findsOneWidget);
+    // 题目行带掌握度四格与文字。
+    expect(find.text('模糊'), findsOneWidget);
 
-    // 换材料范围：面板里回显当前选中的目标。
+    // 回到本机全部记录：条件行收起，两道题重新出现。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
-    expect(optionSelected('线性代数作业'), isTrue);
-    await tester.tap(find.text('概率论讲义'));
-    await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
-    expect(filterActive(tester), isTrue);
-    await pumpUntilGone(tester, find.text('《线性代数讲义》第 2 页'));
-    expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
-
-    // 回到全部记录：条件行收起，图标恢复默认，两个目标的内容重新出现。
-    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
-    expect(optionSelected('概率论讲义'), isTrue);
     await tester.tap(find.text('本机全部记录'));
+    // 等面板收起再切范围：面板还在退场时会挡住范围胶囊。
+    await waitSheetClosed(tester);
     await pumpUntilGone(tester, find.textContaining('当前筛选：'));
-    expect(filterActive(tester), isFalse);
-    await pumpUntil(tester, find.text('《线性代数讲义》第 2 页'));
-    expect(find.text('《概率论讲义》第 1 页'), findsOneWidget);
+    expect(filterActive(), isFalse);
+    await pumpUntil(tester, find.text('条件概率的方法是什么'));
 
-    // 从材料命中带入下一次回答，通知条出现；清除后消失。
-    // 先点空白处，关掉可能还开着的浮层，避免挡住下面的按钮。
-    await tester.tapAt(const Offset(4, 4));
-    await tester.pumpAndSettle();
-    final materialTile = find.widgetWithText(GroupRow, '《概率论讲义》第 1 页');
-    await tester.tap(
-      find.descendant(
-        of: materialTile,
-        matching: find.byIcon(FLucideIcons.listPlus),
-      ),
+    // 切到材料范围：关键词保留，查找范围重新从本机全部记录开始。
+    await tester.tap(find.byKey(const ValueKey('search-range-materials')));
+    await tester.pump();
+    await pumpUntil(tester, find.text('概率论讲义 · 第 1 页'));
+    expect(
+      tester
+          .widget<EditableText>(fieldIn(SearchRange.materials))
+          .controller
+          .text,
+      '方法',
     );
+    await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
+
+    // 材料范围里按目标与材料筛选，结果只留下对应的一份材料页。
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('线性代数作业').last);
+    await waitSheetClosed(tester);
+    await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
+    expect(filterActive(), isTrue);
+    await pumpUntilGone(tester, find.text('概率论讲义 · 第 1 页'));
+    expect(find.text('线性代数讲义 · 第 2 页'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('概率论讲义').last);
+    await waitSheetClosed(tester);
+    await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
+    await pumpUntilGone(tester, find.text('线性代数讲义 · 第 2 页'));
+    expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本机全部记录'));
+    await waitSheetClosed(tester);
+    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
+    expect(filterActive(), isFalse);
+    await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
+    expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
+
+    // 从材料命中带入下一次回答：长按菜单里的动作仍可用，清除后通知条消失。
+    await tester.longPress(find.text('概率论讲义 · 第 1 页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入本次回答'));
     await tester.pumpAndSettle();
     expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
     await tester.tap(find.widgetWithText(forui.FButton, '清除'));
@@ -228,20 +274,100 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('查找结果可以继续加载更多结果', (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
+  testWidgets('记录查找范围在分组与范围切换间保留，并作用于对应分组', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final goals = await tester.runAsync(() async {
+      final goalA = await scope!.testing.tasks.createGoal(title: '甲目标');
+      final goalB = await scope!.testing.tasks.createGoal(title: '乙目标');
+      await scope!.testing.questions.create(stem: '甲目标的题', goalId: goalA);
+      await scope!.testing.questions.create(stem: '乙目标的题', goalId: goalB);
+      final materialA = await scope!.testing.materials.create(
+        title: '甲材料',
+        goalId: goalA,
+      );
+      await scope!.testing.materials.addPage(
+        materialId: materialA,
+        pageNo: 1,
+        content: '题在甲材料里。',
+      );
+      final materialB = await scope!.testing.materials.create(
+        title: '乙材料',
+        goalId: goalB,
+      );
+      await scope!.testing.materials.addPage(
+        materialId: materialB,
+        pageNo: 1,
+        content: '题在乙材料里。',
+      );
+      return (goalA: goalA, goalB: goalB);
     });
-    await settle(tester);
 
-    // 二十一独立记录，第一页放二十条，最后一条要靠“加载更多结果”取回。
+    Future<void> tapRange(SearchRange range) async {
+      final chip = find.byKey(ValueKey('search-range-${range.name}'));
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pump();
+    }
+
+    Future<void> chooseScope(Key option) async {
+      await tester.tap(
+        find.byKey(const ValueKey('records-search-filter-entry')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(option));
+      await waitSheetClosed(tester);
+    }
+
+    await openSearch(tester, SearchRange.questions);
+    await searchKeyword(tester, SearchRange.questions, '题');
+    await pumpUntil(tester, find.text('甲目标的题'));
+    await pumpUntil(tester, find.text('乙目标的题'));
+
+    // 在题目范围选甲目标；切到“全部”后，题目与材料两组都沿用这个范围。
+    await chooseScope(ValueKey('records-search-filter-goal-${goals!.goalA}'));
+    await pumpUntil(tester, find.textContaining('当前筛选：目标：甲目标'));
+    await pumpUntilGone(tester, find.text('乙目标的题'));
+    await tapRange(SearchRange.all);
+    await pumpUntil(tester, find.text('题目 · 1'));
+    await pumpUntil(tester, find.text('材料 · 1'));
+    expect(find.text('甲目标的题'), findsOneWidget);
+    expect(find.text('乙目标的题'), findsNothing);
+    expect(find.textContaining('题在甲材料里'), findsOneWidget);
+    expect(find.textContaining('题在乙材料里'), findsNothing);
+
+    // 再切到材料范围：关键词与目标筛选都还在，不是从头查本机全部记录。
+    await tapRange(SearchRange.materials);
+    await pumpUntil(tester, find.textContaining('当前筛选：目标：甲目标'));
+    await pumpUntil(tester, find.textContaining('题在甲材料里'));
+    expect(find.textContaining('题在乙材料里'), findsNothing);
+    expect(
+      tester
+          .widget<EditableText>(fieldIn(SearchRange.materials))
+          .controller
+          .text,
+      '题',
+    );
+
+    // 清除查找范围后回到本机全部记录；切回题目范围时条件保持为全部。
+    await chooseScope(const ValueKey('records-search-filter-scope-all'));
+    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
+    await pumpUntil(tester, find.textContaining('题在乙材料里'));
+    await tapRange(SearchRange.questions);
+    await pumpUntil(tester, find.text('甲目标的题'));
+    await pumpUntil(tester, find.text('乙目标的题'));
+    expect(find.textContaining('当前筛选：'), findsNothing);
+    // 等“全部”里其余分组的后台检索收尾，清掉超时定时器。
+    await settleFrames(tester, scope, rounds: 6);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('讨论范围可以继续加载更多结果并翻到最早一条', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+
+    // 二十一独立讨论，第一页放二十条，最后一条要靠自动加载取回。
     await tester.runAsync(() async {
       for (var index = 1; index <= 21; index++) {
         final id = await scope!.testing.conversations.create(
@@ -255,26 +381,18 @@ void main() {
       }
     });
 
-    await openRecords(tester);
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索'));
-
-    final searchField = find.descendant(
-      of: find.byType(RecordsSearchPanel),
-      matching: find.byType(EditableText),
-    );
-    await tester.enterText(searchField, '分页关键词');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await openSearch(tester, SearchRange.discussions);
+    await searchKeyword(tester, SearchRange.discussions, '分页关键词');
     await pumpUntil(tester, find.textContaining('分页题'));
-    await settle(tester);
+    await pumpUntil(tester, find.byKey(const ValueKey('search-range-all')));
     // 滚到接近底部时列表自动读下一页；等最早那条出现，再继续滚到结束语。
     for (
       var round = 0;
-      round < 20 && find.text('分页题 1').evaluate().isEmpty;
+      round < 24 && find.text('分页题 1').evaluate().isEmpty;
       round++
     ) {
       await tester.dragFrom(const Offset(195, 700), const Offset(0, -400));
-      await settle(tester);
+      await settleFrames(tester, scope);
     }
     expect(find.text('分页题 1'), findsOneWidget);
     for (
@@ -283,7 +401,7 @@ void main() {
       round++
     ) {
       await tester.dragFrom(const Offset(195, 700), const Offset(0, -300));
-      await settle(tester);
+      await settleFrames(tester, scope);
     }
     expect(find.text('已经到最后一条'), findsOneWidget);
     expect(find.text('加载更多结果'), findsNothing);
@@ -291,28 +409,26 @@ void main() {
   });
 
   testWidgets('查找页滑入结束后才要焦点，键盘不跟推入动画一起弹出', (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    await openApp(tester, size: const Size(390, 1400));
 
-    await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await settle(tester);
-
-    await openRecords(tester);
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SearchPage(
+          initialRange: SearchRange.questions,
+          onOpenLearning: (_) async {},
+          onOpenDiscussion: (_) async {},
+          onOpenLearningRedo: (_) async {},
+        ),
+      ),
+    );
 
     // 推入动画中途：输入框已经建出来，但还没有要焦点。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
-    final searchField = find.descendant(
-      of: find.byType(RecordsSearchPanel),
-      matching: find.byType(EditableText),
-    );
+    final searchField = fieldIn(SearchRange.questions);
     expect(searchField, findsOneWidget);
     expect(
       tester.widget<EditableText>(searchField).focusNode.hasFocus,
@@ -320,28 +436,29 @@ void main() {
     );
 
     // 动画走完之后才要焦点，软键盘这时才弹出；等过渡与收尾读取都落定。
-    await settle(tester);
+    await settleFrames(tester, scope);
     await tester.pump();
     expect(tester.widget<EditableText>(searchField).focusNode.hasFocus, isTrue);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('页面推入的过渡里打开查找范围，不再请求输入焦点', (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    await openApp(tester, size: const Size(390, 1400));
 
-    await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await settle(tester);
-
-    await openRecords(tester);
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    // 路由推入共 260 毫秒；在过渡结束前打开筛选面板，焦点不应再被请求。
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SearchPage(
+          initialRange: SearchRange.questions,
+          onOpenLearning: (_) async {},
+          onOpenDiscussion: (_) async {},
+          onOpenLearningRedo: (_) async {},
+        ),
+      ),
+    );
+    // 在过渡结束前打开筛选面板，焦点不应再被请求。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
@@ -359,6 +476,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('输入关键词防抖自动搜索，点清除按钮立即回到初始引导', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+
+    await tester.runAsync(() async {
+      await scope!.testing.questions.create(stem: '矩阵的秩的方法是什么');
+    });
+
+    await openSearch(tester, SearchRange.questions);
+    final fieldWrapper = find.byKey(const ValueKey('questions-search-field'));
+    final clearButton = find.descendant(
+      of: fieldWrapper,
+      matching: find.byIcon(FLucideIcons.x),
+    );
+    expect(
+      find.descendant(
+        of: fieldWrapper,
+        matching: find.byIcon(FLucideIcons.search),
+      ),
+      findsOneWidget,
+    );
+    expect(clearButton, findsNothing);
+
+    final searchField = find.descendant(
+      of: fieldWrapper,
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(searchField, '矩阵的秩');
+    await pumpUntil(tester, find.text('矩阵的秩的方法是什么'));
+    expect(clearButton, findsOneWidget);
+
+    await tester.tap(clearButton);
+    await settleFrames(tester, scope);
+    expect(tester.widget<EditableText>(searchField).controller.text, isEmpty);
+    expect(clearButton, findsNothing);
+    expect(find.text('输入要查找的文字'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('索引打不开时设置页说明状态读取失败', (tester) async {
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1;
@@ -366,8 +521,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     // 索引根目录的位置先放一个同名文件：打开索引时无法创建目录，启动补建与
-    // 设置页读取状态都会失败。这一步要在应用启动之前做：启动之后文本集合已经
-    // 打开，Windows 上删不动那份目录。
+    // 设置页读取状态都会失败。这一步要在应用启动之前做。
     File(p.join(directory.path, 'vector_index')).createSync(recursive: true);
 
     await tester.runAsync(() async {
@@ -375,7 +529,7 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    await settle(tester);
+    await settleFrames(tester, scope);
 
     // 配置了嵌入来源，但索引目录建不出来，读取索引状态因此失败。
     await tester.runAsync(() async {
@@ -396,62 +550,6 @@ void main() {
     await pumpUntil(tester, find.textContaining('索引状态暂时无法读取'));
 
     expect(find.textContaining('读取索引状态没有完成'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('输入关键词防抖自动搜索，点清除按钮立即回到初始引导', (tester) async {
-    tester.view.physicalSize = const Size(390, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    await tester.runAsync(() async {
-      await tester.pumpWidget(const ZhixinApp());
-      scope = tester.state<AppScopeState>(find.byType(AppScope));
-      await scope!.ready;
-    });
-    await settle(tester);
-
-    await tester.runAsync(() async {
-      final id = await scope!.testing.conversations.create(title: '矩阵的秩');
-      await scope!.testing.conversations.append(
-        id,
-        role: MessageRole.user,
-        content: '矩阵的秩的方法是什么',
-      );
-    });
-
-    await openRecords(tester);
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await pumpUntil(tester, find.text('搜索'));
-
-    final fieldWrapper = find.byKey(const ValueKey('records-search-field'));
-    final clearButton = find.descendant(
-      of: fieldWrapper,
-      matching: find.byIcon(FLucideIcons.x),
-    );
-    expect(
-      find.descendant(
-        of: fieldWrapper,
-        matching: find.byIcon(FLucideIcons.search),
-      ),
-      findsOneWidget,
-    );
-    expect(clearButton, findsNothing);
-
-    final searchField = find.descendant(
-      of: fieldWrapper,
-      matching: find.byType(EditableText),
-    );
-    await tester.enterText(searchField, '矩阵的秩');
-    await pumpUntil(tester, find.text('矩阵的秩'));
-    expect(clearButton, findsOneWidget);
-
-    await tester.tap(clearButton);
-    await settle(tester);
-    expect(tester.widget<EditableText>(searchField).controller.text, isEmpty);
-    expect(clearButton, findsNothing);
-    expect(find.text('输入要查找的文字'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

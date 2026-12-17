@@ -11,12 +11,12 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 
-/// 安排页与查找页共用的筛选面板：目标归属、状态与截止日期各一组单选。
+/// 全部事项与查找页共用的筛选面板：目标归属、状态与截止日期各一组单选。
 ///
 /// 三个条件放在同一张面板里，用户不必先判断该去哪一枚筛选按钮；打开面板的按钮
 /// 由调用方按“是否生效”着色，选中一项就生效并收起，改一个条件不需要再点一次
 /// “完成”。已经筛过时，面板标题右侧给出“清除”。两个页面改的是同一份条件，
-/// 所以在查找页里改完，回到安排页看到的列表也随之收窄。
+/// 所以在查找页里改完，回到全部事项看到的列表也随之收窄。
 Future<void> showPlanFilterSheet(
   BuildContext context, {
   required List<LearningGoal> goals,
@@ -25,7 +25,7 @@ Future<void> showPlanFilterSheet(
 }) async {
   await showZhixinSheet<void>(
     context: context,
-    title: '筛选安排',
+    title: '筛选事项',
     subtitle: '按目标归属、状态与截止日期筛选；已完成事项同样适用。',
     trailing: filter.isActive
         ? ZhixinSheetClearButton(

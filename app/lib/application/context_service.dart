@@ -334,28 +334,33 @@ class ContextService {
     final now = runtime.policy.now;
     final dayRange = runtime.policy.attributionDayRange(now);
     final weekRange = runtime.policy.naturalWeekRange(now);
-    final pendingFuture = tasks.nextDue();
+    final openFuture = tasks.items(includeDone: false, includeDeferred: false);
+    final goalsFuture = tasks.goals();
     final dueFuture = questions == null
         ? Future<List<Question>>.value(const <Question>[])
         : questions!.due(now);
     final logsFuture = studyLogs == null
         ? Future<List<StudyLog>>.value(const <StudyLog>[])
         : studyLogs!.inRange(from: weekRange.start, to: dayRange.endExclusive);
-    final (pending, due, logs) = await (
-      pendingFuture,
+    final (open, goals, due, logs) = await (
+      openFuture,
+      goalsFuture,
       dueFuture,
       logsFuture,
     ).wait;
     var todaySeconds = 0;
     var weekSeconds = 0;
+    final todayLogs = <StudyLog>[];
     for (final log in logs) {
-      todaySeconds += runtime.policy.overlapSeconds(
+      final inToday = runtime.policy.overlapSeconds(
         startedAt: log.startedAt,
         endedAt: log.endedAt,
         durationSeconds: log.durationSeconds,
         rangeStart: dayRange.start,
         rangeEndExclusive: dayRange.endExclusive,
       );
+      todaySeconds += inToday;
+      if (inToday > 0) todayLogs.add(log);
       // 本周从周一零点算起；今天按归属日整段计入，因此两者在跨截止小时时
       // 口径一致，焦点记录不会被两个区间各算一次。
       weekSeconds += runtime.policy.overlapSeconds(
@@ -367,27 +372,97 @@ class ContextService {
       );
     }
     return NowActivity(
-      pending: pending,
+      pending: open.firstOrNull,
       dueQuestions: due,
       todayStudySeconds: todaySeconds,
       weekStudySeconds: weekSeconds,
+      todayLogs: todayLogs,
+      dayStart: dayRange.start,
+      upcomingItems: upcomingPlanItems(open, now),
+      goalNames: {for (final goal in goals) goal.id: goal.title},
     );
+  }
+
+  /// 主动抽查筛选面板要用的目标与知识点标签；标签按所选目标过滤。
+  Future<ActiveReviewOptions> activeReviewOptions({String? goalId}) async {
+    final goalsFuture = tasks.activeGoals();
+    final tagRepository = tags;
+    final tagsFuture = tagRepository == null
+        ? Future<List<KnowledgeTag>>.value(const <KnowledgeTag>[])
+        : tagRepository.list(goalId: goalId);
+    final (goals, availableTags) = await (goalsFuture, tagsFuture).wait;
+    return (goals: goals, tags: availableTags);
   }
 }
 
-/// 首页“接下来”的待办、今日待复习与今日、本周累计学习时长。
+/// 主动抽查筛选面板的一项读取结果：进行中的目标与可选的标签。
+typedef ActiveReviewOptions = ({
+  List<LearningGoal> goals,
+  List<KnowledgeTag> tags,
+});
+
+/// 快到期的事项窗口：截止日在今天起三天内（含今天）或已经过期。
+const int upcomingPlanWindowDays = 3;
+
+/// 从尚未完成、未暂缓的事项里挑出快到期的事项，按截止时间升序。
+///
+/// 输入是 `tasks.items(includeDone: false, includeDeferred: false)` 的结果；
+/// 截止日按设备本地自然日判断：今天、明天、后天与三天后的当天都算“三天内”，
+/// 更早的日期按已过期保留（不设下限），三天之后与不设截止日的不出现。
+List<PlanItem> upcomingPlanItems(List<PlanItem> open, DateTime now) {
+  final localNow = now.toLocal();
+  final cutoff = DateTime(
+    localNow.year,
+    localNow.month,
+    localNow.day + upcomingPlanWindowDays + 1,
+  );
+  final items = <PlanItem>[];
+  for (final item in open) {
+    if (!item.open) continue;
+    final due = item.dueAt;
+    if (due == null || !due.toLocal().isBefore(cutoff)) continue;
+    items.add(item);
+  }
+  items.sort((left, right) {
+    final byDue = left.dueAt!.compareTo(right.dueAt!);
+    if (byDue != 0) return byDue;
+    final byPriority = right.priority.compareTo(left.priority);
+    if (byPriority != 0) return byPriority;
+    return right.id.compareTo(left.id);
+  });
+  return items;
+}
+
+/// 首页“快到期的事项”、今日待复习、今日时间条与今日、本周累计学习时长。
 class NowActivity {
   const NowActivity({
     this.pending,
     this.dueQuestions = const [],
     this.todayStudySeconds = 0,
     this.weekStudySeconds = 0,
+    this.todayLogs = const [],
+    this.dayStart,
+    this.upcomingItems = const [],
+    this.goalNames = const {},
   });
 
+  /// 旧版首页与桌面小组件“下一项”沿用的第一条未完成事项。
   final PlanItem? pending;
   final List<Question> dueQuestions;
   final int todayStudySeconds;
   final int weekStudySeconds;
+
+  /// 归属今天的学习记录原文，供今日时间条按时段画出活跃、专注与补录。
+  final List<StudyLog> todayLogs;
+
+  /// 今日归属日的起点（每日截止时刻）；时间条的横轴从这里开始。
+  final DateTime? dayStart;
+
+  /// 快到期的事项，最多按需要截取前三条显示。
+  final List<PlanItem> upcomingItems;
+
+  /// 目标编号到目标名称的映射，事项行用它写出所属目标。
+  final Map<String, String> goalNames;
 
   int get dueQuestionCount => dueQuestions.length;
   bool get isEmpty =>

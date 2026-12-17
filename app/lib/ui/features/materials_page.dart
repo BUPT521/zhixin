@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -8,14 +9,13 @@ import '../design/theme.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/material.dart';
-import '../../domain/models/study.dart';
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
 import 'focus_timer_sheet.dart';
 import '../shared/format.dart';
-import '../shared/goal_picker.dart';
 import '../shared/live_view.dart';
 import 'material_find_controller.dart';
+import 'material_page_widgets.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import '../shared/undo_feedback.dart';
@@ -27,11 +27,17 @@ import '../design/zhixin_menu.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 
-/// 一份材料的详情：逐页查看、补充、纠正，并从某一页开始讨论。
+/// 底部页码滑条为正文与提问输入条让出的高度。
 ///
-/// 从学习步骤打开时可以只显示这一步的页码，学生先看到本次范围，再决定是否
-/// 展开全部材料。Word 材料的片段与普通材料的页码统一由 [Material.position]
-/// 给出，详情与引用不再一处叫“片段”、另一处叫“第几页”。
+/// 常规字号下滑条本体约 106；大字号时页码、核对状态与提问按钮会折成两行，
+/// 这里按两行加滑条与间距留足 200，正文最后几行不会被悬浮条盖住。
+const double _scrubReserve = 200;
+
+/// 一份材料的阅读页：逐页查看原文、补充与纠正，并从当前页直接提问。
+///
+/// 正文字号 17、行高 1.75，页首用大号页码；底部悬浮条是页码滑条与“就这一页
+/// 提问”，点按在当前页下方展开输入条，发送后进入与这一页关联的讨论。从引用
+/// 跳转过来时，页首写核对状态，被引文字用主色浅底与下划线标出。
 class MaterialDetailPage extends StatefulWidget {
   const MaterialDetailPage({
     super.key,
@@ -40,17 +46,24 @@ class MaterialDetailPage extends StatefulWidget {
     this.pageTo,
     this.stepTitle,
     this.planItemId,
+    this.citationQuote,
+    this.citationVerified,
   });
 
   final String materialId;
 
-  /// 本次覆盖的页码；为空时显示全部页面。
+  /// 本次覆盖的页码；为空时从上次读到的页开始。
   final int? pageFrom;
   final int? pageTo;
   final String? stepTitle;
 
   /// 从待办事项打开时记下条目标识，便于关联讨论。
   final String? planItemId;
+
+  /// 从引用跳转过来时带上的被引文字与核对结论：找到时在正文高亮，页首写
+  /// “原文已核对”或“待核实”。
+  final String? citationQuote;
+  final bool? citationVerified;
 
   @override
   State<MaterialDetailPage> createState() => _MaterialDetailPageState();
@@ -65,7 +78,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   Stream<Material?>? _materialStream;
   Stream<List<MaterialPage>>? _pagesStream;
   bool _started = false;
-  bool _showAllPages = false;
 
   /// 两条订阅各自的读取失败说明：任一条的数据到达只清自己那一条，不抢着清。
   String? _materialNotice;
@@ -74,28 +86,33 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   /// 在材料内查找正文：输入框、命中的位置、当前这一处与翻页。
   ///
   /// 命中计算与序号由 [MaterialFindController] 持有，页面只给输入、订阅读到的
-  /// 页面与上一处、下一处，并在命中变化之后滚到对应页。
+  /// 页面与上一处、下一处，并在命中变化之后切到对应页。
   final TextEditingController _findField = TextEditingController();
+  final FocusNode _findFocus = FocusNode();
   final MaterialFindController _find = MaterialFindController();
   final ScrollController _scroll = ScrollController();
-  final Map<int, GlobalKey> _pageKeys = {};
 
-  bool get _hasRange => widget.pageFrom != null || widget.pageTo != null;
+  /// 就这一页提问的输入框；展开时聚焦，发送清空并收起。
+  final TextEditingController _askField = TextEditingController();
+  final FocusNode _askFocus = FocusNode();
 
-  /// 按本次学习步骤的页码范围筛出要显示的页；页面本身仍读这份材料的全部页。
-  List<MaterialPage> _visiblePages(List<MaterialPage> pages) {
-    if (!_hasRange || _showAllPages) return pages;
-    final from = widget.pageFrom ?? 1;
-    final to = widget.pageTo ?? 1 << 30;
-    return pages
-        .where((page) => page.pageNo >= from && page.pageNo <= to)
-        .toList(growable: false);
-  }
+  /// 当前显示的页码；首读后按显式定位、上次读到哪一页、第一页的顺序确定。
+  int? _pageNo;
+
+  /// 最近一次读到的页面，供菜单里的“更正这一页”与滑条读取。
+  List<MaterialPage> _pages = const [];
+
+  bool _findOpen = false;
+  bool _askOpen = false;
+
+  /// 已经写进 `material.last_read_page` 的页码，避免同一页反复写。
+  String? _markedMaterialId;
+  int? _markedPageNo;
 
   @override
   void initState() {
     super.initState();
-    _find.onJumpRequested = _scheduleJump;
+    _find.onJumpRequested = _jumpToMatch;
     _find.addListener(_onFindChanged);
   }
 
@@ -118,6 +135,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.removeListener(_onFindChanged);
     _find.dispose();
     _findField.dispose();
+    _findFocus.dispose();
+    _askField.dispose();
+    _askFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -128,85 +148,41 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   /// 输入停下之后再在材料内找一次，免得每敲一个字都把全部页面扫一遍。
   void _onFindInput(String text) {
-    setState(() {});
     _find.onInputChanged(text);
   }
 
   /// 生效这次查询，并把当前一处定位到第一处命中。
   void _applyFind(String text) => _find.apply(text);
 
-  /// 清空材料内查找；查询与高亮一起撤掉，页面回到原来的样子。
-  void _clearFind() {
+  /// 打开页内查找并聚焦输入框；已经打开时只把焦点放回输入框。
+  void _openFind() {
+    if (!_findOpen) setState(() => _findOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _findFocus.requestFocus();
+    });
+  }
+
+  /// 收起材料内查找；查询与高亮一起撤掉，页面回到原来的样子。
+  void _closeFind() {
     _findField.clear();
     _find.clear();
+    _findFocus.unfocus();
+    if (_findOpen) setState(() => _findOpen = false);
   }
 
   /// 上一处、下一处；到头之后从另一头继续，按键始终可用。
   void _stepFind(int delta) => _find.step(delta);
 
-  /// 命中变化之后滚到当前这一处；等这一帧排完再量位置。
-  void _scheduleJump() {
-    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToMatch());
-  }
-
-  /// 滚到当前这一处所在的页；命中页在本次范围之外时先展开全部页面。
-  Future<void> _jumpToMatch() async {
+  /// 命中变化之后切到当前这一处所在的页。
+  ///
+  /// 单页阅读一次只排版一页，命中在别的页时整页换过去；同一页上的其他命中
+  /// 继续按键即可高亮当前一处。
+  void _jumpToMatch() {
     if (!mounted) return;
     final match = _find.current;
     if (match == null) return;
-    if (!_showAllPages && _hasRange && !_inRange(match.pageNo)) {
-      setState(() => _showAllPages = true);
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
-    }
-    await _scrollToPage(match.pageNo);
-  }
-
-  bool _inRange(int pageNo) {
-    final from = widget.pageFrom ?? 1;
-    final to = widget.pageTo ?? 1 << 30;
-    return pageNo >= from && pageNo <= to;
-  }
-
-  /// 滚到某一页：已经建出来的页直接精确对齐，远处的页先按页序滚过去再对齐。
-  Future<void> _scrollToPage(int pageNo) async {
-    final motion = context.zhixin.motion;
-    final standard = context.motionOf(motion.standard);
-    final fast = context.motionOf(motion.fast);
-    final key = _pageKeys.putIfAbsent(pageNo, () => GlobalKey());
-    final built = key.currentContext;
-    if (built != null) {
-      await Scrollable.ensureVisible(
-        built,
-        alignment: 0.05,
-        duration: standard,
-        curve: motion.move,
-      );
-      return;
-    }
-    final pages = _visiblePages(_find.pages);
-    final index = pages.indexWhere((page) => page.pageNo == pageNo);
-    if (index < 0 || !_scroll.hasClients) return;
-    // ListView 只建可视范围附近的页：先按页序滚到大致位置，让目标页进入
-    // 建树范围，再精确对到这一页。
-    final targetOffset =
-        _scroll.position.maxScrollExtent * index / (pages.length + 1);
-    if (fast == Duration.zero) {
-      _scroll.jumpTo(targetOffset);
-    } else {
-      await _scroll.animateTo(targetOffset, duration: fast, curve: motion.move);
-    }
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
-    final after = key.currentContext;
-    if (after != null && after.mounted) {
-      await Scrollable.ensureVisible(
-        after,
-        alignment: 0.05,
-        duration: standard,
-        curve: motion.move,
-      );
-    }
+    if (match.pageNo == _pageNo) return;
+    _commitPage(match.pageNo);
   }
 
   /// 读取失败后的重试：换两条新流，读到结果之前保留已经显示的内容。
@@ -244,29 +220,107 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     show: (message) => _pagesNotice = message,
   );
 
-  Future<void> _startDiscussion(MaterialPage page, Material material) async {
-    final scope = AppScope.of(context);
-    try {
-      final id = await scope.chat.discussion.createConversation(
-        title: '《${material.title}》${material.position(page.pageNo)}',
-        goalId: material.goalId,
-        materialId: widget.materialId,
-      );
-      if (!mounted) return;
-      await openDiscussion(context, id, planItemId: widget.planItemId);
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '从这一页开始讨论',
-        kind: 'material_start_discussion',
-        kept: '材料与记录没有改动',
-        next: retryNext,
-      );
-      showToast(context, message);
+  /// 订阅读到页面之后确定当前页并写一次阅读进度。
+  void _onPages(List<MaterialPage> pages, Material? material) {
+    _pages = pages;
+    // 命中按订阅读到的页面重算，不在排版时改状态。
+    _find.updatePages(pages);
+    _clearPagesNotice();
+    _ensurePage(pages, material);
+  }
+
+  /// 首次打开按显式定位、上次读到的页、第一页的顺序选页；之后保持当前页。
+  void _ensurePage(List<MaterialPage> pages, Material? material) {
+    if (pages.isEmpty) {
+      if (_pageNo != null) setState(() => _pageNo = null);
+      return;
     }
+    final total = _totalPages(pages, material);
+    final current = _pageNo;
+    final int next;
+    if (current != null && current >= 1 && current <= total) {
+      next = current;
+    } else {
+      final wanted = widget.pageFrom ?? material?.lastReadPage ?? 1;
+      next = wanted.clamp(1, total);
+    }
+    final changed = next != _pageNo;
+    if (changed) setState(() => _pageNo = next);
+    _markRead(next);
+    if (changed) _scrollToTop();
+  }
+
+  /// 滑条拖动过程中的即时页码：只换正文，不写进度，也不提前把滚动归位。
+  void _previewPage(int pageNo) {
+    if (pageNo == _pageNo) return;
+    setState(() => _pageNo = pageNo);
+  }
+
+  /// 确认当前页：写一次 `last_read_page`，并把正文滚回页首。
+  void _commitPage(int pageNo) {
+    if (pageNo != _pageNo) setState(() => _pageNo = pageNo);
+    _markRead(pageNo);
+    _scrollToTop();
+  }
+
+  void _scrollToTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(0);
+    });
+  }
+
+  /// 写一次阅读进度；同一页只写一次，写失败不打断阅读。
+  void _markRead(int? pageNo) {
+    if (pageNo == null || pageNo < 1) return;
+    final id = widget.materialId;
+    if (_markedMaterialId == id && _markedPageNo == pageNo) return;
+    _markedMaterialId = id;
+    _markedPageNo = pageNo;
+    unawaited(_writeReadPage(id, pageNo));
+  }
+
+  Future<void> _writeReadPage(String id, int pageNo) async {
+    try {
+      await AppScope.of(context).library.material.markRead(id, pageNo);
+    } catch (_) {
+      // 阅读进度写不进去不打断阅读；下一页或重开时会再写。
+      if (_markedMaterialId == id && _markedPageNo == pageNo) {
+        _markedMaterialId = null;
+        _markedPageNo = null;
+      }
+    }
+  }
+
+  /// 展开本页下方的输入条并聚焦；已经展开时只把焦点放回输入框。
+  void _expandAsk() {
+    if (!_askOpen) setState(() => _askOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _askFocus.requestFocus();
+    });
+  }
+
+  /// 收起输入条；草稿保留在输入框里，再次展开可以接着写。
+  void _collapseAsk() {
+    _askFocus.unfocus();
+    if (_askOpen) setState(() => _askOpen = false);
+  }
+
+  /// 发送这一页的问题：进入新建的讨论并自动发出，首条消息带当前材料与页码。
+  Future<void> _sendAsk(Material material, int pageNo) async {
+    final text = _askField.text.trim();
+    if (text.isEmpty || !mounted) return;
+    _askField.clear();
+    _askFocus.unfocus();
+    if (_askOpen) setState(() => _askOpen = false);
+    await openNewDiscussion(
+      context,
+      initialText: text,
+      autoSend: true,
+      materialId: material.id,
+      pageNo: pageNo,
+      planItemId: widget.planItemId,
+    );
   }
 
   Future<void> _correct(Material material, MaterialPage page) async {
@@ -386,10 +440,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  /// 本次范围的页码；Word 材料按片段说。
-  String _rangeLabel(Material material) =>
-      material.position(widget.pageFrom, to: widget.pageTo);
-
   /// 删除材料：材料与页码一起进入回收站，提示条提供撤销。
   Future<void> _delete(Material material) async {
     final confirmed = await confirmZhixin(
@@ -429,6 +479,47 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
+  /// 当前显示的页；还没读到页面时为空。
+  MaterialPage? get _currentPage {
+    final pageNo = _pageNo;
+    if (pageNo == null) return null;
+    for (final page in _pages) {
+      if (page.pageNo == pageNo) return page;
+    }
+    return null;
+  }
+
+  /// 顶栏更多菜单：页内查找、更正这一页、更正记录、归属与删除都收在这里。
+  List<ZhixinMenuItem> _menuItems(Material material) {
+    final page = _currentPage;
+    return [
+      ZhixinMenuItem(
+        label: '页内查找',
+        enabled: _pages.isNotEmpty,
+        onSelected: _openFind,
+      ),
+      ZhixinMenuItem(
+        label: '更正这一页',
+        enabled: page != null,
+        onSelected: () {
+          if (page != null) _correct(material, page);
+        },
+      ),
+      ZhixinMenuItem(
+        label: '更正记录',
+        enabled: page != null,
+        onSelected: () {
+          if (page != null) _showCorrections(material, page);
+        },
+      ),
+      ZhixinMenuItem(
+        label: '归属',
+        onSelected: () => changeMaterialGoal(context, material),
+      ),
+      ZhixinMenuItem(label: '删除材料', onSelected: () => _delete(material)),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -437,6 +528,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       onError: _reportMaterialFailure,
       onData: (_) => _clearMaterialNotice(),
       builder: (context, material, loading) => DetailScaffold(
+        safeBottom: false,
         primaryScrollController: _scroll,
         header: ZhixinHeader(
           title: material == null
@@ -449,211 +541,367 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           actions: [
             const FocusTimerHeaderButton(),
             if (material != null)
-              ZhixinHeaderButton(
-                label: '归属',
-                onPressed: () => changeMaterialGoal(context, material),
-              ),
-            if (material != null)
-              ZhixinHeaderAction(
-                icon: FLucideIcons.trash2,
-                tooltip: '删除材料',
-                onPressed: () => _delete(material),
-              ),
+              moreMenu(label: '更多', items: _menuItems(material)),
           ],
         ),
         child: Builder(
           builder: (context) => loading
-              ? ListView(
-                  padding: theme.space.scrollInsets(context),
-                  children: [
-                    if (_materialNotice != null)
-                      InlineNotice(message: _materialNotice!, onRetry: _reload),
-                    const ListSkeleton(rows: 3),
-                  ],
-                )
+              ? _loadingBody(context, theme)
               : material == null
-              ? ListView(
-                  padding: theme.space.scrollInsets(context),
-                  children: [
-                    if (_materialNotice != null)
-                      InlineNotice(message: _materialNotice!, onRetry: _reload),
-                    EmptyCard(
-                      icon: FLucideIcons.fileText,
-                      title: '未找到这份材料',
-                      description: '它可能已经被删除，可以返回材料列表重新选择。',
-                      action: forui.FButton(
-                        variant: forui.FButtonVariant.outline,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.maybePop(context),
-                        child: const Text('返回'),
-                      ),
-                    ),
-                  ],
-                )
+              ? _missingBody(context, theme)
               : LiveView<List<MaterialPage>>(
                   stream: _pagesStream,
                   onError: _reportPagesFailure,
-                  onData: (pages) {
-                    // 命中按订阅读到的页面重算，不在排版时改状态。
-                    _find.updatePages(pages);
-                    _clearPagesNotice();
-                  },
+                  onData: (pages) => _onPages(pages, material),
                   builder: (context, pages, pagesLoading) =>
-                      _body(theme, material, pages, pagesLoading),
+                      _body(context, theme, material, pages, pagesLoading),
                 ),
         ),
       ),
     );
   }
 
-  /// 材料信息与逐页原文；首读页码时先放与页面卡片同高的骨架。
-  ///
-  /// 有原文时顶部多一行材料内查找：命中数量与当前是第几处固定在列表上方，
-  /// 上一处、下一处滚到对应页；每页正文里的命中按页高亮，继续向下翻也能看到。
+  EdgeInsets _topInsets(BuildContext context, ZhixinTheme theme) =>
+      EdgeInsets.fromLTRB(
+        theme.space.page,
+        MediaQuery.paddingOf(context).top + theme.space.xs,
+        theme.space.page,
+        theme.space.xl + MediaQuery.paddingOf(context).bottom,
+      );
+
+  Widget _loadingBody(BuildContext context, ZhixinTheme theme) => ListView(
+    padding: _topInsets(context, theme),
+    children: [
+      if (_materialNotice != null)
+        InlineNotice(message: _materialNotice!, onRetry: _reload),
+      const ListSkeleton(rows: 3),
+    ],
+  );
+
+  Widget _missingBody(BuildContext context, ZhixinTheme theme) => ListView(
+    padding: _topInsets(context, theme),
+    children: [
+      if (_materialNotice != null)
+        InlineNotice(message: _materialNotice!, onRetry: _reload),
+      EmptyCard(
+        icon: FLucideIcons.fileText,
+        title: '未找到这份材料',
+        description: '它可能已经被删除，可以返回材料列表重新选择。',
+        action: forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          mainAxisSize: MainAxisSize.min,
+          onPress: () => Navigator.maybePop(context),
+          child: const Text('返回'),
+        ),
+      ),
+    ],
+  );
+
+  /// 阅读页主体：一页原文、页内查找条、本页提问输入条与底部页码滑条。
   Widget _body(
+    BuildContext context,
     ZhixinTheme theme,
     Material material,
     List<MaterialPage>? pages,
     bool loading,
   ) {
     final all = pages ?? const <MaterialPage>[];
-    final visible = loading ? const <MaterialPage>[] : _visiblePages(all);
-    // 材料信息固定在最前面，页面正文按需构建：只有滚到附近的一页才解析与排版
-    // 自己的整段原文，打开几十页的材料时首帧开销与页数无关；列表外层只放一个
-    // 选择区，逐页的 SelectableText 换成普通 Text，每页不再各带一套选择状态。
-    final leading = <Widget>[
-      if (_materialNotice != null)
-        InlineNotice(message: _materialNotice!, onRetry: _reload),
-      if (_pagesNotice != null)
-        InlineNotice(message: _pagesNotice!, onRetry: _reload),
-      TagRow(
+    if (loading && all.isEmpty) {
+      return ListView(
+        padding: _topInsets(context, theme),
         children: [
-          StatusTag(material.kindLabel, animated: false),
-          _GoalTag(material: material),
-          if (material.sourceFileName != null)
-            StatusTag(
-              material.sourceFileName!,
-              tone: TagTone.muted,
-              animated: false,
-            ),
+          if (_materialNotice != null)
+            InlineNotice(message: _materialNotice!, onRetry: _reload),
+          if (_pagesNotice != null)
+            InlineNotice(message: _pagesNotice!, onRetry: _reload),
+          const ListSkeleton(rows: 3),
         ],
-      ),
-      if (_hasRange) ...[
-        SizedBox(height: theme.space.gap),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.stepTitle ?? '本次学习步骤',
-                  style: theme.text.titleSmall,
-                ),
-                SizedBox(height: theme.space.xs),
-                Text(
-                  '本次范围：${_rangeLabel(material)}',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
+      );
+    }
+    if (all.isEmpty) {
+      final isDocx = material.sourceKind == MaterialSourceKind.docx;
+      return ListView(
+        padding: _topInsets(context, theme),
+        children: [
+          if (_materialNotice != null)
+            InlineNotice(message: _materialNotice!, onRetry: _reload),
+          if (_pagesNotice != null)
+            InlineNotice(message: _pagesNotice!, onRetry: _reload),
+          EmptyCard(
+            icon: FLucideIcons.fileText,
+            title: '这份材料还没有原文',
+            description: isDocx
+                ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
+                : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
+            action: isDocx
+                ? null
+                : forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => addMaterialPage(context, material),
+                    prefix: const Icon(FLucideIcons.filePlus),
+                    child: const Text('添加一页'),
+                  ),
+          ),
+        ],
+      );
+    }
+    final total = _totalPages(all, material);
+    final pageNo = (_pageNo ?? 1).clamp(1, total);
+    final page = all.where((item) => item.pageNo == pageNo).firstOrNull;
+    final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
+    final topInset = MediaQuery.paddingOf(context).top;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.only(bottom: _scrubReserve + bottomInset),
+          child: Column(
+            children: [
+              if (_findOpen) _findBar(theme, topInset),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    theme.space.page,
+                    _findOpen ? theme.space.xs : topInset + theme.space.xs,
+                    theme.space.page,
+                    24,
+                  ),
+                  child: _pageView(
+                    context,
+                    theme,
+                    material,
+                    page,
+                    pageNo,
+                    total,
                   ),
                 ),
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() => _showAllPages = !_showAllPages),
-                  child: Text(_showAllPages ? '只看本次范围' : '查看全部页面'),
+              ),
+              if (_askOpen)
+                MaterialAskComposer(
+                  controller: _askField,
+                  focusNode: _askFocus,
+                  contextLabel: _askContextLabel(material, pageNo),
+                  onSend: () => _sendAsk(material, pageNo),
+                  onCollapse: _collapseAsk,
                 ),
-              ],
-            ),
+            ],
+          ),
+        ),
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 14 + bottomInset,
+          child: MaterialPageScrubber(
+            totalPages: total,
+            currentPageNo: pageNo,
+            citationVerified: widget.citationVerified,
+            unit: unit,
+            onPreviewPage: _previewPage,
+            onCommitPage: _commitPage,
+            onAsk: _expandAsk,
           ),
         ),
       ],
-      SizedBox(height: theme.space.gap),
-    ];
-    final tail = loading || all.isEmpty || visible.isEmpty ? 1 : visible.length;
-    final hasFindBar = !loading && all.isNotEmpty;
-    final list = SelectionArea(
-      child: ListView.builder(
-        controller: _scroll,
-        padding: hasFindBar
-            ? theme.space.pageInsets()
-            : theme.space.scrollInsets(context),
-        itemCount: leading.length + tail,
-        itemBuilder: (context, index) {
-          if (index < leading.length) return leading[index];
-          if (loading) return const ListSkeleton(rows: 3);
-          if (all.isEmpty) {
-            final isDocx = material.sourceKind == MaterialSourceKind.docx;
-            return EmptyCard(
-              icon: FLucideIcons.fileText,
-              title: '这份材料还没有原文',
-              description: isDocx
-                  ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
-                  : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
-              action: isDocx
-                  ? null
-                  : forui.FButton(
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => addMaterialPage(context, material),
-                      prefix: const Icon(FLucideIcons.filePlus),
-                      child: const Text('添加一页'),
-                    ),
-            );
-          }
-          if (visible.isEmpty) {
-            final isDocx = material.sourceKind == MaterialSourceKind.docx;
-            return EmptyCard(
-              icon: FLucideIcons.fileText,
-              title: '这一步的页码还没有原文',
-              description: '可以查看全部页面，或先补充这一页。',
-              action: isDocx
-                  ? null
-                  : forui.FButton(
-                      variant: forui.FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => addMaterialPage(context, material),
-                      child: const Text('添加一页'),
-                    ),
-            );
-          }
-          return _pageCard(theme, material, visible[index - leading.length]);
-        },
-      ),
     );
-    if (!hasFindBar) return list;
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        children: [
-          _findBar(theme),
-          Expanded(child: list),
+  }
+
+  String _askContextLabel(Material material, int pageNo) =>
+      '关于《${material.title}》第 $pageNo 页';
+
+  /// 一页正文：页首大号页码与核对状态，下面是 17 号正文，不套卡片。
+  Widget _pageView(
+    BuildContext context,
+    ZhixinTheme theme,
+    Material material,
+    MaterialPage? page,
+    int pageNo,
+    int total,
+  ) {
+    final content = page?.content ?? '';
+    final hasContent = content.trim().isNotEmpty;
+    final imageHash = page?.imageHash?.trim() ?? '';
+    final citationRange = _citationRange(content, widget.citationQuote);
+    final needsCitationNotice =
+        widget.citationVerified == false && citationRange == null;
+    final needsSpans = citationRange != null || _find.hasQuery;
+    final contentSpans = needsSpans
+        ? _spansFor(theme, pageNo, content, citationRange)
+        : null;
+    final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_materialNotice != null)
+          Padding(
+            padding: EdgeInsets.only(bottom: theme.space.sm),
+            child: InlineNotice(message: _materialNotice!, onRetry: _reload),
+          ),
+        if (_pagesNotice != null)
+          Padding(
+            padding: EdgeInsets.only(bottom: theme.space.sm),
+            child: InlineNotice(message: _pagesNotice!, onRetry: _reload),
+          ),
+        MaterialPageHeading(
+          pageNo: pageNo,
+          totalPages: total,
+          citationVerified: widget.citationVerified,
+          caption: widget.stepTitle,
+          unit: unit,
+        ),
+        if (page != null && page.label.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: Text(
+              page.label.trim(),
+              style: theme.text.titleMedium.copyWith(
+                fontSize: 17,
+                height: 1.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        if (imageHash.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: _pageImage(context, theme, pageNo, imageHash),
+          ),
+        if (needsCitationNotice)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              '这段引文与当前页原文对不上，未能标出位置；可以逐字核对。',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (hasContent) ...[
+          const SizedBox(height: 12),
+          SelectionArea(
+            child: _pageText(theme, pageNo, content, spans: contentSpans),
+          ),
+        ] else if (imageHash.isEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            '这一页还没有原文。',
+            style: theme.text.bodyMedium.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+          if (material.sourceKind != MaterialSourceKind.docx) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: forui.FButton(
+                variant: forui.FButtonVariant.outline,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => addMaterialPage(context, material),
+                prefix: const Icon(FLucideIcons.filePlus),
+                child: const Text('添加一页'),
+              ),
+            ),
+          ],
         ],
+      ],
+    );
+  }
+
+  /// 一页的正文：没有查找与引用高亮时按原样显示，有高亮时按区间切成若干段。
+  ///
+  /// 正文用普通 [Text]，选中与复制交给 [SelectionArea]。
+  Widget _pageText(
+    ZhixinTheme theme,
+    int pageNo,
+    String content, {
+    List<InlineSpan>? spans,
+  }) {
+    final style = theme.text.bodyLarge.copyWith(
+      fontSize: 17,
+      height: 1.75,
+      color: theme.colors.onSurface,
+    );
+    if (spans == null) {
+      return Text(
+        content,
+        key: ValueKey('material-page-content-$pageNo'),
+        style: style,
+      );
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      key: ValueKey('material-page-content-$pageNo'),
+      style: style,
+    );
+  }
+
+  /// 页面图像：材料页图按内容哈希存在 assets 目录里，读不到时只留一句说明。
+  Widget _pageImage(
+    BuildContext context,
+    ZhixinTheme theme,
+    int pageNo,
+    String hash,
+  ) {
+    final path = AppScope.of(context).paths.resolveAsset(hash);
+    return Semantics(
+      image: true,
+      label: '第 $pageNo 页的图片',
+      child: ClipRRect(
+        borderRadius: theme.radius.control,
+        child: Image.file(
+          File(path),
+          width: double.infinity,
+          fit: BoxFit.fitWidth,
+          errorBuilder: (context, error, stack) => Padding(
+            padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+            child: Text(
+              '这一页的图片没有保存到本机。',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 
   /// 材料内查找：输入框、命中计数与上一处、下一处；没有命中时保留查询并给清除。
-  Widget _findBar(ZhixinTheme theme) {
+  Widget _findBar(ZhixinTheme theme, double topInset) {
     final matches = _find.matches;
     final hasQuery = _find.hasQuery;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         theme.space.page,
-        theme.space.xs,
+        topInset + theme.space.xs,
         theme.space.page,
         0,
       ),
       child: Column(
         children: [
-          ZhixinSearchField(
-            key: const ValueKey('material-find-entry'),
-            controller: _findField,
-            hint: '在本材料内查找正文',
-            onChanged: _onFindInput,
-            onSubmitted: _applyFind,
-            onCleared: _find.clear,
-            clearTooltip: '清除查找',
+          Row(
+            children: [
+              Expanded(
+                child: ZhixinSearchField(
+                  key: const ValueKey('material-find-entry'),
+                  controller: _findField,
+                  focusNode: _findFocus,
+                  hint: '在本材料内查找正文',
+                  onChanged: _onFindInput,
+                  onSubmitted: _applyFind,
+                  onCleared: _find.clear,
+                  clearTooltip: '清除查找',
+                ),
+              ),
+              ZhixinIconButton(
+                tooltip: '关闭查找',
+                onPressed: _closeFind,
+                icon: FLucideIcons.x,
+                size: forui.FButtonSizeVariant.sm,
+              ),
+            ],
           ),
           ExpandReveal(
             visible: hasQuery,
@@ -674,7 +922,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       variant: forui.FButtonVariant.ghost,
                       size: forui.FButtonSizeVariant.sm,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _clearFind,
+                      onPress: _closeFind,
                       child: const Text('清除查找'),
                     )
                   else ...[
@@ -700,108 +948,113 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  Widget _pageCard(ZhixinTheme theme, Material material, MaterialPage page) {
-    final pageKey = _pageKeys.putIfAbsent(page.pageNo, () => GlobalKey());
-    return Padding(
-      key: pageKey,
-      padding: EdgeInsets.only(top: theme.space.sm),
-      child: forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${material.position(page.pageNo)}'
-                '${page.label.isEmpty ? '' : ' · ${page.label}'}',
-                style: theme.text.labelLarge,
-              ),
-              SizedBox(height: theme.space.tight),
-              _pageContent(theme, page),
-              SizedBox(height: theme.space.sm),
-              // 每页只有一个主操作；更正与记录收进菜单，卡片底部不再并排三个按钮。
-              Row(
-                children: [
-                  forui.FButton(
-                    variant: forui.FButtonVariant.outline,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => _startDiscussion(page, material),
-                    child: const Text('讨论这一页'),
-                  ),
-                  const Spacer(),
-                  moreMenu(
-                    items: [
-                      ZhixinMenuItem(
-                        label: '更正这一页',
-                        onSelected: () => _correct(material, page),
-                      ),
-                      ZhixinMenuItem(
-                        label: '更正记录',
-                        onSelected: () => _showCorrections(material, page),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 一页的正文：没有查找时按原样显示，有查找时把每一处命中标出来。
+  /// 页首高亮、查找命中与引用底纹共用的分段：同一段可以同时是查找命中与引用。
   ///
-  /// 正文用普通 [Text]，选中与复制交给列表外层同一个 [SelectionArea]：
-  /// `SelectableText` 每页各建一套文本选择状态，一页原文很长时还要为选中
-  /// 再排版一遍，逐页构建之后这部分开销可以省掉。
-  Widget _pageContent(ZhixinTheme theme, MaterialPage page) {
-    if (!_find.hasQuery) {
-      return Text(page.content, style: theme.text.bodyMedium);
-    }
-    return Text.rich(
-      TextSpan(children: _highlightSpans(theme, page)),
-      style: theme.text.bodyMedium,
-    );
-  }
-
-  /// 一页正文按命中位置切成若干段，当前这一处用留意色，其余命中用主色浅底。
-  List<InlineSpan> _highlightSpans(ZhixinTheme theme, MaterialPage page) {
-    final content = page.content;
+  /// 当前查找命中用提醒色浅底，其余命中用主色浅底；被引文字用主色浅底加主色
+  /// 下划线，与查找命中区分开。
+  List<InlineSpan> _spansFor(
+    ZhixinTheme theme,
+    int pageNo,
+    String content,
+    (int, int)? citation,
+  ) {
+    final colors = theme.colors;
     final query = _find.query;
-    final positions = literalOccurrences(content, query);
-    if (positions.isEmpty) return [TextSpan(text: content)];
+    final positions = _find.hasQuery
+        ? literalOccurrences(content, query)
+        : const <int>[];
     final current = _find.current;
-    final spans = <InlineSpan>[];
-    var cursor = 0;
+    final marks = <int>{0, content.length};
     for (final start in positions) {
-      if (start > cursor) {
-        spans.add(TextSpan(text: content.substring(cursor, start)));
+      marks.add(start);
+      if (start + query.length <= content.length) {
+        marks.add(start + query.length);
       }
-      final end = start + query.length;
-      final isCurrent =
-          current != null &&
-          current.pageNo == page.pageNo &&
-          current.start == start;
-      spans.add(
-        TextSpan(
-          text: content.substring(start, end),
-          style: TextStyle(
-            backgroundColor: isCurrent
-                ? theme.colors.attentionContainer
-                : theme.colors.primaryContainer,
-            color: isCurrent ? theme.colors.onAttentionContainer : null,
-          ),
-        ),
-      );
-      cursor = end;
     }
-    if (cursor < content.length) {
-      spans.add(TextSpan(text: content.substring(cursor)));
+    if (citation != null) {
+      marks.add(citation.$1);
+      marks.add(citation.$2);
+    }
+    final points = marks.where((p) => p >= 0 && p <= content.length).toList()
+      ..sort();
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < points.length - 1; i++) {
+      final start = points[i];
+      final end = points[i + 1];
+      if (end <= start) continue;
+      TextStyle? style;
+      int? findStart;
+      for (final position in positions) {
+        if (position <= start && start < position + query.length) {
+          findStart = position;
+          break;
+        }
+      }
+      if (findStart != null) {
+        final isCurrent =
+            current != null &&
+            current.pageNo == pageNo &&
+            current.start == findStart;
+        style = TextStyle(
+          backgroundColor: isCurrent
+              ? colors.attentionContainer
+              : colors.primaryContainer,
+          color: isCurrent ? colors.onAttentionContainer : null,
+        );
+      } else if (citation != null &&
+          start >= citation.$1 &&
+          start < citation.$2) {
+        style = TextStyle(
+          backgroundColor: colors.primarySoft,
+          decoration: TextDecoration.underline,
+          decorationColor: colors.primary,
+          decorationThickness: 1.5,
+        );
+      }
+      spans.add(TextSpan(text: content.substring(start, end), style: style));
     }
     return spans;
   }
+}
+
+/// 材料的总页数：材料记录里的页数与已写入页码取较大值，至少一页。
+///
+/// 导入的 PDF 可以先有总页数、后补正文；手动整理的材料则每加一页推进
+/// `total_pages`，两处都要算进来，滑条与页首才能显示同一份总数。
+int _totalPages(List<MaterialPage> pages, Material? material) {
+  var total = material?.effectiveTotalPages ?? 0;
+  for (final page in pages) {
+    if (page.pageNo > total) total = page.pageNo;
+  }
+  return total < 1 ? 1 : total;
+}
+
+/// 把材料原文里一段引文定位到字符区间；原文与引文之间只差空白时也能对上。
+///
+/// 核对逻辑按去掉全部空白之后的内容判断包含关系，这里做同样的归一化，再把
+/// 归一化位置映射回原文，供高亮使用；找不到时返回空。
+(int, int)? _citationRange(String content, String? quote) {
+  final raw = quote?.trim() ?? '';
+  if (raw.isEmpty || content.isEmpty) return null;
+  final exact = content.indexOf(raw);
+  if (exact >= 0) return (exact, exact + raw.length);
+  final target = raw.replaceAll(RegExp(r'\s+'), '');
+  if (target.isEmpty) return null;
+  final buffer = StringBuffer();
+  final origin = <int>[];
+  final whitespace = RegExp(r'\s');
+  for (var index = 0; index < content.length; index++) {
+    final char = content[index];
+    if (whitespace.hasMatch(char)) continue;
+    buffer.write(char);
+    origin.add(index);
+  }
+  final normalized = buffer.toString();
+  final found = normalized.indexOf(target);
+  if (found < 0) return null;
+  final start = origin[found];
+  final end = origin[found + target.length - 1] + 1;
+  return (start, end);
 }
 
 /// 更正一页原文：保存按钮常驻，内容为空时点按在字段下方说明，不关闭对话框。
@@ -870,46 +1123,6 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
         cancelZhixinButton(context),
         confirmZhixinButton(context, label: '保存更正', onPress: _save),
       ],
-    );
-  }
-}
-
-/// 材料当前归属的目标名：归属只存标识，目标改名之后这里跟着订阅重读。
-class _GoalTag extends StatefulWidget {
-  const _GoalTag({required this.material});
-
-  final Material material;
-
-  @override
-  State<_GoalTag> createState() => _GoalTagState();
-}
-
-class _GoalTagState extends State<_GoalTag> {
-  Stream<List<LearningGoal>>? _stream;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _stream ??= AppScope.of(context).study.plan.watchGoals();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LiveView<List<LearningGoal>>(
-      stream: _stream,
-      builder: (context, goals, loading) {
-        final goalId = widget.material.goalId;
-        if (goalId == null) {
-          return const StatusTag(
-            goalUnassigned,
-            tone: TagTone.muted,
-            animated: false,
-          );
-        }
-        // 第一次结果还没到：读不到与已经删掉是两件事，先不判成删除。
-        if (loading) return const StatusTag('目标', animated: false);
-        return StatusTag(goalTagLabel(goals ?? const <LearningGoal>[], goalId));
-      },
     );
   }
 }

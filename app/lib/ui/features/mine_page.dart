@@ -8,7 +8,6 @@ import '../../application/account_service.dart';
 import '../../application/account_summary.dart';
 import '../../application/sync_service.dart';
 import '../../domain/models/server_models.dart' show ServerQuota;
-import '../../platform/app_info.dart';
 import '../../platform/data_package_export.dart';
 import '../shared/copy.dart';
 import 'cloud_sync_prompts.dart';
@@ -29,8 +28,10 @@ import '../design/zhixin_toast.dart';
 /// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按学习数据、备份与同步、
 /// 个性与设置、关于四组列出次级入口。
 ///
-/// 账号卡只放最常用的三件事：看登录与同步状态、立即同步、进账号页；登录、
-/// 找回密码、删除账号这些完整操作仍在账号页。设置页只管偏好配置，学习数据、备份与同步与关于从这里进入。
+/// 账号卡按三行排：账号（头像、账号名与同步状态标）、同步状态（上次同步时间与
+/// 失败说明）、今日积分（免费额度剩余与购买余额分开写）；登录、找回密码、
+/// 删除账号这些完整操作仍在账号页。设置页只管偏好配置，学习数据、备份与同步
+/// 与关于从这里进入。
 class MinePage extends StatefulWidget {
   const MinePage({
     super.key,
@@ -301,7 +302,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                 playOnInit: false,
                 rise: false,
                 child: !_loaded
-                    ? const ListSkeleton(rows: 1, rowHeight: 168)
+                    ? const ListSkeleton(rows: 1, rowHeight: 228)
                     : _AccountCard(
                         account: _account,
                         sync: _sync,
@@ -403,7 +404,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                   GroupRow(
                     icon: FLucideIcons.info,
                     title: '关于',
-                    trailingText: appVersionLabel,
                     onPress: () => openAbout(context),
                   ),
                   GroupRow(
@@ -513,8 +513,9 @@ class _EncryptedBackupPasswordDialogState
   }
 }
 
-/// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后显示账号标识、
-/// 同步状态、上次同步时间与今日额度，给“立即同步”和“账号管理”。
+/// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后按账号、
+/// 同步状态、今日积分三行排，积分里免费额度剩余与购买余额分开写，给
+/// “立即同步”和“账号管理”。
 class _AccountCard extends StatelessWidget {
   const _AccountCard({
     required this.account,
@@ -570,6 +571,7 @@ class _AccountCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.text.bodySmall.copyWith(
+                            fontSize: 13,
                             color: theme.colors.onSurfaceVariant,
                           ),
                         ),
@@ -580,12 +582,13 @@ class _AccountCard extends StatelessWidget {
                 if (signedIn) ...[SizedBox(width: theme.space.sm), _syncTag()],
               ],
             ),
-            SizedBox(height: theme.space.md),
             if (!signedIn) ...[
+              SizedBox(height: theme.space.md),
               Text(
                 '登录之后可以云端备份、在多台设备之间同步，并使用知新服务的模型额度。'
                 '账号可选，不登录也能完整使用。',
                 style: theme.text.bodySmall.copyWith(
+                  fontSize: 13,
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
@@ -600,23 +603,51 @@ class _AccountCard extends StatelessWidget {
                 ),
               ),
             ] else ...[
+              SizedBox(height: theme.space.md),
+              _Figure(label: '上次同步', value: _lastSynced()),
+              SizedBox(height: theme.space.md),
+              HairlineDivider(color: theme.colors.outlineVariant),
+              SizedBox(height: theme.space.md),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: _Figure(label: '上次同步', value: _lastSynced()),
+                    child: _Figure(
+                      key: const ValueKey('mine-free-quota'),
+                      label: '今日免费额度剩余',
+                      value: _freeRemainingText(),
+                      large: true,
+                    ),
                   ),
-                  SizedBox(width: theme.space.md),
-                  Expanded(
-                    child: _Figure(label: '今日模型额度', value: _quotaText()),
-                  ),
+                  if (!quotaLoading && quota?.remainingPoints != null) ...[
+                    SizedBox(width: theme.space.lg),
+                    Expanded(
+                      child: _Figure(
+                        key: const ValueKey('mine-purchase-balance'),
+                        label: '购买余额',
+                        value: _purchaseBalanceText(),
+                        large: true,
+                      ),
+                    ),
+                  ],
                 ],
               ),
+              if (_purchaseNote() case final note?) ...[
+                SizedBox(height: theme.space.sm),
+                Text(
+                  note,
+                  style: theme.text.bodySmall.copyWith(
+                    fontSize: 13,
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
               if (!account!.contactVerified) ...[
                 SizedBox(height: theme.space.md),
                 Text(
                   '还没有确认任何登录方式；在账号管理里确认之后，忘记密码时才能收到验证码。',
                   style: theme.text.bodySmall.copyWith(
+                    fontSize: 13,
                     color: theme.colors.error,
                   ),
                 ),
@@ -626,22 +657,23 @@ class _AccountCard extends StatelessWidget {
                 InlineNotice(message: sync!.lastError!),
               ],
               SizedBox(height: theme.space.md),
-              Row(
+              // 两个按钮按内容取宽并允许换行：窄屏或大字号下并排会挤到
+              // FButton 内部的那一行，这里不再用固定两等分强行塞下。
+              Wrap(
+                spacing: theme.space.sm,
+                runSpacing: theme.space.sm,
                 children: [
-                  Expanded(
-                    child: forui.FButton(
-                      onPress: syncing ? null : onSync,
-                      prefix: const Icon(FLucideIcons.refreshCw),
-                      child: AnimatedLabel(syncing ? '正在同步' : '立即同步'),
-                    ),
+                  forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: syncing ? null : onSync,
+                    prefix: const Icon(FLucideIcons.refreshCw),
+                    child: AnimatedLabel(syncing ? '正在同步' : '立即同步'),
                   ),
-                  SizedBox(width: theme.space.sm),
-                  Expanded(
-                    child: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
-                      onPress: onManage,
-                      child: const Text('账号管理'),
-                    ),
+                  forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    variant: forui.FButtonVariant.outline,
+                    onPress: onManage,
+                    child: const Text('账号管理'),
                   ),
                 ],
               ),
@@ -678,22 +710,53 @@ class _AccountCard extends StatelessWidget {
     return last == null ? '还没有同步过' : shortTime(last);
   }
 
-  String _quotaText() {
+  /// 今日免费额度还剩多少：每日免费积分减去已结算用量，最低为 0；
+  /// 服务端以 0 表示不限，这时直接写“不限”，不把它算成已经用完。
+  String _freeRemainingText() {
     if (quotaLoading) return '正在读取';
     final quota = this.quota;
     if (quota == null) return '暂时无法读取';
-    if (quota.freePoints <= 0) return '已用 ${groupDigits(quota.usedPoints)} 积分';
-    return '${groupDigits(quota.usedPoints)} / '
-        '${groupDigits(quota.freePoints)} 积分';
+    if (quota.freePoints <= 0) return '不限';
+    final remaining = quota.freePoints > quota.usedPoints
+        ? quota.freePoints - quota.usedPoints
+        : 0;
+    return '${groupDigits(remaining)} 积分';
+  }
+
+  /// 购买余额：服务端只在开通购买积分并给出余额副本时才有这个数，
+  /// 为空时不显示这一列，也不拿 0 顶替。
+  String _purchaseBalanceText() {
+    final remaining = quota?.remainingPoints;
+    return remaining == null ? '暂时无法读取' : '${groupDigits(remaining)} 积分';
+  }
+
+  /// 没有购买余额可显示时说明原因；正在读取与整份额度都读不到时不补说明，
+  /// 对应的数值位置已经写了读取状态。
+  String? _purchaseNote() {
+    if (quotaLoading) return null;
+    final quota = this.quota;
+    if (quota == null || quota.remainingPoints != null) return null;
+    if (quota.chargedPoints != null) {
+      return '购买积分余额暂时无法读取，目前只显示免费额度。';
+    }
+    return '还没有开通购买积分，目前只显示免费额度。';
   }
 }
 
 /// 账号卡里的一组小数据：上面一行说明，下面一行等宽数字。
 class _Figure extends StatelessWidget {
-  const _Figure({required this.label, required this.value});
+  const _Figure({
+    super.key,
+    required this.label,
+    required this.value,
+    this.large = false,
+  });
 
   final String label;
   final String value;
+
+  /// 额度这类主要读数用 24 sp 细体等宽；上次同步时间沿用 16 sp。
+  final bool large;
 
   @override
   Widget build(BuildContext context) {
@@ -704,16 +767,26 @@ class _Figure extends StatelessWidget {
         Text(
           label,
           style: theme.text.labelMedium.copyWith(
+            fontSize: 13,
             color: theme.colors.onSurfaceVariant,
           ),
         ),
         SizedBox(height: theme.space.xs),
         // 额度与上次同步都要读一会儿：先显示“正在读取”，读回来之后淡入，
-        // 不在一帧里换成另一段文字。
-        AnimatedLabel(
-          value,
-          style: theme.text.bodyMedium,
+        // 不在一帧里换成另一段文字。大字号下数字整块缩到列宽里，不截断也不溢出。
+        FittedBox(
+          fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
+          child: AnimatedLabel(
+            value,
+            style: theme.text.figures.copyWith(
+              fontSize: large ? 24 : 16,
+              fontWeight: large ? FontWeight.w300 : FontWeight.w500,
+              height: large ? 1.2 : 1.3,
+              color: theme.colors.onSurface,
+            ),
+            alignment: Alignment.centerLeft,
+          ),
         ),
       ],
     );

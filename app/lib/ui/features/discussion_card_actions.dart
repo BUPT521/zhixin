@@ -40,6 +40,7 @@ class DiscussionCardActions {
     BuildContext context,
     String conversationId, {
     String? planItemId,
+    String? stem,
   }) async {
     if (stream.answering) return;
     stream.answering = true;
@@ -51,15 +52,22 @@ class DiscussionCardActions {
         if (context.mounted) showNotice('未找到这条讨论');
         return;
       }
-      final stem = record.lastUserMessage ?? record.displayTitle;
+      final prompt = stem?.trim() ?? '';
       final questionId = await scope.chat.learning.capture(
-        stem: stem,
+        stem: prompt.isNotEmpty
+            ? prompt
+            : (record.lastUserMessage ?? record.displayTitle),
         goalId: record.goalId,
         conversationId: conversationId,
         materialId: record.materialId,
       );
       if (!context.mounted) return;
-      await openLearning(context, questionId, planItemId: planItemId);
+      await openLearning(
+        context,
+        questionId,
+        planItemId: planItemId,
+        fromDiscussion: true,
+      );
     } catch (error, stack) {
       if (!context.mounted) return;
       showNotice(

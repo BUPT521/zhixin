@@ -116,43 +116,52 @@ void main() {
     }
   });
 
-  test('安排页的两个页签是独立组件，不依赖页面本身', () {
+  test('目标页、全部事项与事项详情各自独立，事项列表不依赖页面本身', () {
     final lib = Directory('lib').absolute;
-    final page = File(p.join(lib.path, 'ui', 'features', 'plan_page.dart'));
-    expect(page.existsSync(), isTrue, reason: '安排页应保留页面壳');
-    final source = page.readAsStringSync();
+    final features = p.join(lib.path, 'ui', 'features');
+    final allItems = File(p.join(features, 'all_items_page.dart'));
+    final goal = File(p.join(features, 'goal_page.dart'));
+    final detail = File(p.join(features, 'plan_page.dart'));
+    expect(allItems.existsSync(), isTrue, reason: '全部事项应保留独立页面');
+    expect(goal.existsSync(), isTrue, reason: '目标应保留独立页面');
+    expect(detail.existsSync(), isTrue, reason: '事项详情入口应保留独立页面');
     expect(
-      source.contains('CustomScrollView('),
+      File(p.join(features, 'plan_goals_tab.dart')).existsSync(),
       isFalse,
-      reason: '页面壳只负责安排数据订阅与页签切换，列表与卡片放进各自的页签组件',
+      reason: '安排页已并入学习库与全部事项，旧的目标页签不再保留',
+    );
+    expect(
+      detail.readAsStringSync().contains('CustomScrollView('),
+      isFalse,
+      reason: '事项详情入口只负责按编号打开操作面板，列表与卡片放进独立组件',
     );
 
-    const tabs = {
-      'plan_items_tab.dart': 'PlanItemsTab',
-      'plan_goals_tab.dart': 'PlanGoalsTab',
-    };
-    final pagePath = p.normalize(page.absolute.path);
-    for (final entry in tabs.entries) {
-      final tab = File(p.join(lib.path, 'ui', 'features', entry.key));
-      expect(tab.existsSync(), isTrue, reason: '安排页应拆出 ${entry.key}');
-      final directives = _directives(tab);
+    final allItemsPath = p.normalize(allItems.absolute.path);
+    final planItemsPath = p.normalize(
+      File(p.join(features, 'plan_items_tab.dart')).absolute.path,
+    );
+    expect(
+      _directives(allItems).any((uri) {
+        final target = _resolveLocal(lib, allItems, uri);
+        return target != null &&
+            p.equals(p.normalize(target.absolute.path), planItemsPath);
+      }),
+      isTrue,
+      reason: '全部事项页复用独立的事项列表组件',
+    );
+    final tab = File(p.join(features, 'plan_items_tab.dart'));
+    expect(tab.existsSync(), isTrue, reason: '全部事项应拆出 plan_items_tab.dart');
+    expect(
+      tab.readAsStringSync().contains('class PlanItemsTab'),
+      isTrue,
+      reason: 'plan_items_tab.dart 应提供 PlanItemsTab',
+    );
+    for (final target in _reachableFiles(lib, tab)) {
       expect(
-        directives.any((uri) => uri.endsWith('/plan_page.dart')),
+        p.equals(p.normalize(target.absolute.path), allItemsPath),
         isFalse,
-        reason: '${entry.key} 不能依赖页面，页面单向依赖页签',
+        reason: 'plan_items_tab.dart 不能通过其他文件绕回全部事项页',
       );
-      expect(
-        tab.readAsStringSync().contains('class ${entry.value}'),
-        isTrue,
-        reason: '${entry.key} 应提供 ${entry.value}',
-      );
-      for (final target in _reachableFiles(lib, tab)) {
-        expect(
-          p.equals(p.normalize(target.absolute.path), pagePath),
-          isFalse,
-          reason: '${entry.key} 不能通过其他文件绕回页面',
-        );
-      }
     }
   });
 

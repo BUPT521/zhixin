@@ -9,32 +9,34 @@ library;
 /// 这个角色。
 const buddyName = '搭子';
 
-/// 底栏四个入口；页面标题引用同一组常量，不另写一份。
-const tabNow = '现在';
-const tabLearning = '学习';
-const tabPlan = '安排';
+/// 底栏三个入口；页面标题引用同一组常量，不另写一份。
+///
+/// 目标并入学习库作为分组，事项按截止日期进入今天与“全部事项”，安排不再单独
+/// 占一栏（界面重设计方案第 3 节）。
+const tabNow = '今天';
+const tabLearning = '学习库';
 const tabMine = '我的';
 
-/// 学习页的三个页签（02 第 2.1 节）。
+/// 学习库的三个页签（界面重设计方案 4.2 节）。
 ///
-/// “全部记录”列学习主题流，“题目与掌握度”列题库与掌握度筛选，“材料库”列
-/// 已解析与手动录入的材料；三个页签共用页头的搜索与筛选。
-const recordsTabAll = '全部记录';
-const recordsTabQuestions = '题目与掌握度';
-const recordsTabMaterials = '材料库';
+/// 题目排第一：题目是复习、掌握度与统计的主体；原来“全部记录”里的学习主题流
+/// 改为“讨论”，与讨论页同名。
+const recordsTabQuestions = '题目';
+const recordsTabMaterials = '材料';
+const recordsTabDiscussions = '讨论';
 
-/// 安排页的两个页签。
+/// 事项与目标的实体名；安排不再常驻底栏，事项详情、目标页与筛选面板沿用这些
+/// 说法。
 const planTabItems = '事项';
 const planTabGoals = '目标';
-
-/// 事项的实体名。页签写 [planTabItems]，板块标题与提交明细写“学习事项”。
 const planItemName = '学习事项';
 
 /// 空态标题的句式：写“还没有 X”，不写“暂无 X”，说明里再给下一步。
 ///
-/// 记录页的学习记录、事项页与记忆页
-/// 都用这一组，句式一致。
-const emptyRecords = '还没有学习记录';
+/// 学习库的三个页签、全部事项与记忆页都用这一组，句式一致。
+const emptyQuestions = '还没有题目';
+const emptyDiscussions = '还没有讨论';
+const emptyMaterials = '还没有材料';
 const emptyPlanItems = '还没有学习事项';
 const emptyPlanItemsNoneOpen = '还没有未完成的学习事项';
 const emptyMemory = '还没有学习记忆';

@@ -2,6 +2,7 @@ import 'dart:convert' show jsonEncode;
 
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
+import '../db/sql.dart';
 import '../db/write_transactions.dart';
 
 import '../../domain/models/question.dart';
@@ -165,6 +166,57 @@ class AttemptRepository {
       return fromRow(created);
     });
   }
+
+  /// 把这道题当前的开放草稿转成一次新的独立重做。
+  ///
+  /// 同一道题仍只保留一条未提交尝试：已有草稿时在原行上清掉作答、反馈、自评、
+  /// 模型批改与提示等级，并记下重做对象；没有草稿时新建一条。草稿正文与旧提示
+  /// 消息留在各自的表里，重做只从这一行重新开始。
+  Future<Attempt> restartAsRedo(
+    String questionId, {
+    String? redoOfAttemptId,
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    final existing = await txn.executor.selectGenerated(
+      (db) => db.openAttemptForQuestion(questionId).getSingleOrNull(),
+    );
+    if (existing == null) {
+      return ensureOpen(
+        questionId,
+        redoOfAttemptId: redoOfAttemptId,
+        transaction: txn,
+      );
+    }
+    await updateRow(
+      txn.executor,
+      'attempt',
+      {
+        'answer_text': '',
+        'draft_text': '',
+        'solution_note': '',
+        'is_correct': null,
+        'max_hint_level': 0,
+        'feedback': '',
+        'model_result': null,
+        'model_basis': null,
+        'user_basis': null,
+        'redo_of_attempt_id': redoOfAttemptId,
+        'submitted_at': null,
+        'updated_at': txn.stamp,
+      },
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [existing.id],
+    );
+    txn.touchTable('attempt');
+    await txn.enqueueOutbox('attempt', existing.id);
+    final updated = await txn.executor.selectGenerated(
+      (db) => db.attemptById(existing.id).getSingleOrNull(),
+    );
+    if (updated == null) {
+      throw StateError('这次重做没有建立草稿，请重新打开题目');
+    }
+    return fromRow(updated);
+  });
 
   /// 保存整份未提交草稿；空值写回空串，不留下一次已经清掉的内容。
   Future<void> saveDraft(

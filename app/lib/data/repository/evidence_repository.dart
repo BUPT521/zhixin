@@ -1619,11 +1619,11 @@ class EvidenceRepository {
       before.add(pageAfter.sql);
       beforeArgs.addAll(pageAfter.values);
     }
-    final match = literalMatchAny([
+    final pageMatch = literalMatchAny([
       'mp.content',
       "COALESCE(mp.label, '')",
-      'm.title',
     ], text);
+    final titleMatch = literalMatchAny(['m.title'], text);
     final rows = await _db.selectGenerated((db) async {
       final materials = db.alias(db.materials, 'm');
       final pages = db.alias(db.materialPages, 'mp');
@@ -1634,12 +1634,17 @@ class EvidenceRepository {
       final where = [
         ...before,
         if (scopeSql != null) '(${scopeSql.sql})',
-        match.sql,
+        // 书名命中只落在这份材料的第一页，避免一本 120 页的书变成 120 条命中；
+        // 正文或页标签命中的页仍各占一行。
+        '(${pageMatch.sql} OR (${titleMatch.sql} AND mp.page_no = ('
+            'SELECT MIN(mp2.page_no) FROM material_page mp2 '
+            'WHERE mp2.material_id = mp.material_id AND mp2.deleted_at IS NULL)))',
       ];
       final args = [
         ...beforeArgs,
         if (scopeSql != null) ...scopeSql.values,
-        ...match.values,
+        ...pageMatch.values,
+        ...titleMatch.values,
       ];
       return db
           .customSelect(
@@ -1791,6 +1796,7 @@ class EvidenceRepository {
       beforeArgs.addAll(questionAfter.values);
     }
     final match = literalMatchAny(['q.stem', 'q.reference_solution'], text);
+    final tagMatch = literalMatchAny(['kt.name'], text);
     final rows = await _db.selectGenerated((db) async {
       final questions = db.alias(db.questions, 'q');
       final scopeSql = renderInSql(
@@ -1800,12 +1806,19 @@ class EvidenceRepository {
       final where = [
         ...before,
         if (scopeSql != null) '(${scopeSql.sql})',
-        match.sql,
+        // 题干、参考解法与知识点标签任一命中都算这道题命中；只命中标签时
+        // 结果仍是一道题，不额外生成标签行。
+        '(${match.sql} OR EXISTS ('
+            'SELECT 1 FROM question_tag qt '
+            'JOIN knowledge_tag kt ON kt.id = qt.tag_id '
+            'WHERE qt.question_id = q.id AND qt.deleted_at IS NULL '
+            'AND kt.deleted_at IS NULL AND ${tagMatch.sql}))',
       ];
       final args = [
         ...beforeArgs,
         if (scopeSql != null) ...scopeSql.values,
         ...match.values,
+        ...tagMatch.values,
       ];
       return db
           .customSelect(

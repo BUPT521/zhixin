@@ -58,6 +58,7 @@ import 'data/db/write_transactions.dart';
 import 'data/diagnostics/crash_log.dart';
 import 'data/repository/action_receipt_repository.dart';
 import 'data/repository/attempt_repository.dart';
+import 'data/repository/continue_queries.dart';
 import 'data/repository/conversation_repository.dart';
 import 'data/repository/evidence_repository.dart';
 import 'data/repository/knowledge_tag_repository.dart';
@@ -403,6 +404,7 @@ class AppComposition {
 
   late final ContinueService _continueLast = ContinueService(
     conversations: _conversations,
+    queries: ContinueQueries(_db),
     activity: _context.loadActivity,
     runtime: _runtime,
   );

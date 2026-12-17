@@ -123,11 +123,12 @@ void main() {
     });
     await openMaterialsTab(tester);
     await pumpUntil(tester, find.text('概率讲义'));
-    expect(find.textContaining('个片段'), findsOneWidget);
+    expect(find.text('Word 文档 · 2 个片段'), findsOneWidget);
+    expect(find.text('第 1 / 2 个片段'), findsOneWidget);
 
     await tester.tap(find.text('概率讲义'));
     // Word 材料的页在详情里也叫片段，与列表、引用一致。
-    await pumpUntil(tester, find.textContaining('第 1 页'));
+    await pumpUntil(tester, find.text('1 / 2 个片段'));
     expect(find.text('添加一页'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.runAsync(
@@ -153,7 +154,7 @@ void main() {
     await tester.tap(find.text('更正测试讲义'));
     await pumpUntil(tester, find.text('更正前的一页原文。'));
 
-    // 页卡片右下角的更多菜单里是更正与更正记录，菜单项点开之后才挂出来。
+    // 顶栏“更多”菜单里是页内查找、更正与更正记录，菜单项点开之后才挂出来。
     await tester.tap(
       find.byWidgetPredicate(
         (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
@@ -216,7 +217,8 @@ void main() {
         content: '补充的第二页原文。',
       ),
     );
-    await pumpUntil(tester, find.text('补充的第二页原文。'));
+    // 单页阅读仍停在当前页，页首的总页数按订阅更新为两页。
+    await pumpUntil(tester, find.text('1 / 2 页'));
 
     // 更正第 1 页，页面不返回重进就能看到更正后的原文。
     await tester.runAsync(() async {

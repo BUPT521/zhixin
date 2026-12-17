@@ -71,7 +71,7 @@ SELECT c.*,
    ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at
 FROM conversation c
 WHERE c.deleted_at IS NULL
-ORDER BY c.updated_at DESC, c.id DESC
+ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
 LIMIT COALESCE(:limit, -1);
 
 insertConversationRecord:

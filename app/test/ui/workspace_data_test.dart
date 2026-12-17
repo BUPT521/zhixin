@@ -165,7 +165,7 @@ void main() {
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
 
-    await tester.tap(find.text('提示 L1'));
+    await tester.tap(find.text('要提示 L1'));
     for (var i = 0; i < 80 && !ai.entered.isCompleted; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.runAsync(

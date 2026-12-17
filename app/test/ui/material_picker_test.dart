@@ -21,6 +21,11 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
 
+  Finder pickerTitle(String title) => find.descendant(
+    of: find.byType(MaterialPicker),
+    matching: find.text(title),
+  );
+
   Future<void> pumpUntil(
     WidgetTester tester,
     Finder finder, {
@@ -99,11 +104,17 @@ void main() {
     });
     await tester.pumpAndSettle();
     await pumpUntil(tester, find.text('查找材料'));
-    expect(find.text('概率论讲义'), findsOneWidget);
-    expect(find.text('线性代数讲义'), findsOneWidget);
+    expect(pickerTitle('概率论讲义'), findsOneWidget);
+    expect(pickerTitle('线性代数讲义'), findsOneWidget);
     // 候选材料是同一类入口，收在同一张卡片的行里。
     expect(find.byType(GroupCard), findsOneWidget);
-    expect(find.widgetWithText(GroupRow, '概率论讲义'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MaterialPicker),
+        matching: find.widgetWithText(GroupRow, '概率论讲义'),
+      ),
+      findsOneWidget,
+    );
 
     final pickerField = find.descendant(
       of: find.byKey(const ValueKey('material-picker-search')),
@@ -114,15 +125,15 @@ void main() {
     await tester.enterText(pickerField, '概率');
     await tester.pump(const Duration(milliseconds: 300));
     await pumpUntil(tester, find.text('标题命中'));
-    await pumpUntilGone(tester, find.text('线性代数讲义'));
-    expect(find.text('概率论讲义'), findsOneWidget);
+    await pumpUntilGone(tester, pickerTitle('线性代数讲义'));
+    expect(pickerTitle('概率论讲义'), findsOneWidget);
 
     // 页标签过滤：命中原因写明第几页的标签。
     await tester.enterText(pickerField, '秩与行阶梯');
     await tester.pump(const Duration(milliseconds: 300));
     await pumpUntil(tester, find.text('第 2 页的标签命中'));
-    await pumpUntilGone(tester, find.text('概率论讲义'));
-    expect(find.text('线性代数讲义'), findsOneWidget);
+    await pumpUntilGone(tester, pickerTitle('概率论讲义'));
+    expect(pickerTitle('线性代数讲义'), findsOneWidget);
 
     // 没有命中时保留查询，并给出清除；清除之后回到全部候选。
     await tester.enterText(pickerField, '不存在的材料');
@@ -130,13 +141,13 @@ void main() {
     await pumpUntil(tester, find.text('没有找到「不存在的材料」'));
     expect(find.text('清除查询'), findsOneWidget);
     await tester.tap(find.text('清除查询'));
-    await pumpUntil(tester, find.text('概率论讲义'));
-    expect(find.text('线性代数讲义'), findsOneWidget);
+    await pumpUntil(tester, pickerTitle('概率论讲义'));
+    expect(pickerTitle('线性代数讲义'), findsOneWidget);
     expect(find.text('没有找到「不存在的材料」'), findsNothing);
     expect(tester.widget<EditableText>(pickerField).controller.text, isEmpty);
 
     // 选中材料之后仍走原来的页码选择，返回值不变。
-    await tester.tap(find.text('概率论讲义'));
+    await tester.tap(pickerTitle('概率论讲义'));
     await pumpUntil(tester, find.text('《概率论讲义》的哪一页'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('第 1 页'));
@@ -227,11 +238,11 @@ void main() {
     });
     await tester.pumpAndSettle();
     await pumpUntil(tester, find.text('查找材料'));
-    expect(find.text('概率论讲义'), findsOneWidget);
+    expect(pickerTitle('概率论讲义'), findsOneWidget);
 
     // 选好材料之后再读页码：注入一次失败，提示要出现，异常不留给框架。
     _replaceLibrary(material: _FailingMaterialService(scope!.library.material));
-    await tester.tap(find.text('概率论讲义'));
+    await tester.tap(pickerTitle('概率论讲义'));
     await pumpUntil(tester, find.textContaining('读取这份材料的页码没有完成'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 200)),

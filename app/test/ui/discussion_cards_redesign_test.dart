@@ -1,0 +1,400 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/application/buddy_actions.dart';
+import 'package:zhixin/application/discussion_service.dart';
+import 'package:zhixin/application/memory_view.dart';
+import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/material.dart' show Citation;
+import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_ticks.dart';
+import 'package:zhixin/ui/features/discussion_cards.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
+
+import 'workspace_support.dart';
+
+Widget wrap(Widget child) {
+  return MaterialApp(
+    theme: zhixinTheme,
+    builder: (context, child) =>
+        forui.FTheme(data: zhixinForuiTheme, child: child!),
+    home: Scaffold(body: SingleChildScrollView(child: child)),
+  );
+}
+
+void main() {
+  group('四类卡片外观', () {
+    testWidgets('题目卡：题干摘要、掌握度四格与文字、去作答和更多菜单', (tester) async {
+      var answered = 0;
+      var linked = 0;
+      await tester.pumpWidget(
+        wrap(
+          QuestionCard(
+            stem: '求极限 lim(x→0) (sin x − x) / x³',
+            mastery: QuestionMastery.basic,
+            onAnswer: () => answered++,
+            onLink: () => linked++,
+          ),
+        ),
+      );
+
+      expect(find.byType(ZhixinMasteryTicks), findsOneWidget);
+      expect(find.text('题目'), findsOneWidget);
+      expect(find.text('基本掌握'), findsOneWidget);
+      expect(find.text('求极限 lim(x→0) (sin x − x) / x³'), findsOneWidget);
+      await tester.tap(find.text('去作答'));
+      expect(answered, 1);
+      expect(linked, 0);
+
+      // 编辑、关联这类低频操作收进菜单，不堆在卡片上。
+      await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+      await tester.pumpAndSettle();
+      expect(find.text('关联已有事项'), findsOneWidget);
+      expect(find.text('新建学习事项'), findsOneWidget);
+      await tester.tap(find.text('关联已有事项'));
+      await tester.pumpAndSettle();
+      expect(linked, 1);
+      await tester.pump(const Duration(milliseconds: 150));
+    });
+
+    testWidgets('记忆建议、下一步建议与题目提取共用提案卡外观', (tester) async {
+      await tester.pumpWidget(
+        wrap(
+          Column(
+            children: [
+              MemoryCard(
+                item: MemoryItemView.message(
+                  messageId: 'msg-1',
+                  draft: const MemoryDraft(
+                    id: 'm1',
+                    content: '讲解概率时先用具体例子。',
+                    source: MemorySource.inferred,
+                  ),
+                ),
+                onAccept: () {},
+                onDismiss: () {},
+                onUndo: () {},
+              ),
+              SuggestionCard(
+                suggestion: const PendingSuggestion(
+                  messageId: 'msg-1',
+                  stepId: 's1',
+                  draft: NextStepDraft(
+                    title: '用抽球问题练习条件概率',
+                    estimatedMinutes: 10,
+                  ),
+                ),
+                onAccept: () {},
+                onStart: () {},
+                onDismiss: () {},
+              ),
+              QuestionProposalCard(
+                proposals: const [
+                  PendingQuestionProposal(
+                    messageId: 'msg-1',
+                    proposalId: 'q1',
+                    draft: QuestionProposalDraft(
+                      stem: '求极限',
+                      pageNo: 3,
+                      imageHashes: ['a'],
+                    ),
+                  ),
+                ],
+                onAccept: (_) async {},
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(find.byType(ProposalCard), findsNWidgets(3));
+      expect(find.text('建议记住'), findsOneWidget);
+      expect(find.text('下一步建议'), findsOneWidget);
+      expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
+      expect(find.text('记下'), findsOneWidget);
+      expect(find.text('保存为学习事项'), findsOneWidget);
+      expect(find.text('收进题库'), findsOneWidget);
+      // 三张提案卡同一套圆角、边线与内边距，不再各造一种 Card。
+      expect(find.byType(forui.FCard), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('引用条用勾与叹号加文字写明核对状态，点按打开材料', (tester) async {
+      const verified = Citation(
+        materialId: 'mat-1',
+        materialTitle: '高等数学讲义',
+        pageNo: 41,
+        quote: '拉格朗日型余项',
+        verified: true,
+      );
+      const pending = Citation(
+        materialId: 'mat-1',
+        materialTitle: '高等数学讲义',
+        pageNo: 42,
+        quote: '对不上的引文',
+        verified: false,
+      );
+      final opened = <Citation>[];
+      await tester.pumpWidget(
+        wrap(
+          Column(
+            children: [
+              CitationStrip(
+                citation: verified,
+                onOpen: () => opened.add(verified),
+              ),
+              CitationStrip(
+                citation: pending,
+                onOpen: () => opened.add(pending),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(find.byIcon(FLucideIcons.check), findsOneWidget);
+      expect(find.text('原文已核对'), findsOneWidget);
+      expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
+      expect(find.text('待核实'), findsOneWidget);
+      expect(find.text('高等数学讲义'), findsNWidgets(2));
+      expect(find.text('第 41 页'), findsOneWidget);
+      expect(find.text('第 42 页'), findsOneWidget);
+      final colors = tester
+          .element(find.byType(CitationStrip).first)
+          .zhixin
+          .colors;
+      expect(
+        tester.widget<Text>(find.text('原文已核对')).style?.color,
+        colors.primary,
+      );
+      expect(
+        tester.widget<Text>(find.text('待核实')).style?.color,
+        colors.attention,
+      );
+
+      await tester.tap(find.text('第 41 页'));
+      await tester.pumpAndSettle();
+      expect(opened.single.pageNo, 41);
+
+      // 待核实的引文展开后说明对不上，仍可打开原文核对。
+      await tester.tap(find.bySemanticsLabel('展开引文').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('标为待核实'), findsOneWidget);
+      expect(find.text('对不上的引文'), findsOneWidget);
+      await tester.tap(find.text('打开材料原文').last);
+      await tester.pumpAndSettle();
+      expect(opened.last.pageNo, 42);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('回执条一行灰字加主色撤销，撤销回调带对应改动', (tester) async {
+      const changes = [
+        AppliedChange(receiptId: 'r-1', text: '收入题目：求极限'),
+        AppliedChange(receiptId: 'r-2', text: '已添加记忆：讲解先用例子'),
+      ];
+      final undone = <AppliedChange>[];
+      await tester.pumpWidget(
+        wrap(ChangeReceiptCard(changes: changes, onUndo: undone.add)),
+      );
+
+      expect(find.byType(ReceiptStrip), findsNWidgets(2));
+      expect(find.text('收入题目：求极限'), findsOneWidget);
+      expect(find.text('已添加记忆：讲解先用例子'), findsOneWidget);
+      final colors = tester
+          .element(find.byType(ReceiptStrip).first)
+          .zhixin
+          .colors;
+      expect(
+        tester.widget<Text>(find.text('收入题目：求极限')).style?.color,
+        colors.onSurfaceVariant,
+      );
+      expect(
+        tester.widget<Text>(find.text('撤销').first).style?.color,
+        colors.primary,
+      );
+      await tester.tap(find.text('撤销').last);
+      expect(undone, [changes.last]);
+      await tester.pump(const Duration(milliseconds: 150));
+    });
+  });
+
+  group('讨论消息流', () {
+    registerWorkspaceTests();
+
+    Future<void> openConversation(
+      WidgetTester tester, {
+      required String conversationId,
+      String? planItemId,
+    }) async {
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => DiscussionPage(
+            conversationId: conversationId,
+            planItemId: planItemId,
+          ),
+        ),
+      );
+      await settle(tester);
+    }
+
+    testWidgets('题目卡点去作答整页进入题目页，顶栏不再有开始作答', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      late String conversationId;
+      late String questionId;
+      await tester.runAsync(() async {
+        conversationId = await scope!.chat.discussion.createConversation(
+          title: '泰勒展开的余项',
+        );
+        await scope!.testing.conversations.append(
+          conversationId,
+          role: MessageRole.user,
+          content: '求极限 lim(x→0) (sin x − x) / x³',
+        );
+        questionId = await scope!.chat.learning.capture(
+          stem: '求极限 lim(x→0) (sin x − x) / x³',
+          conversationId: conversationId,
+        );
+      });
+      await openConversation(
+        tester,
+        conversationId: conversationId,
+        planItemId: 'plan-9',
+      );
+
+      // 顶栏不再出现开始作答，题目卡是唯一入口。
+      expect(find.text('开始作答'), findsNothing);
+      expect(find.text('继续作答'), findsNothing);
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('题目'), findsOneWidget);
+      expect(find.byType(ZhixinMasteryTicks), findsOneWidget);
+      expect(find.text('未掌握'), findsOneWidget);
+      expect(find.text('去作答'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('去作答'));
+      await tester.tap(find.text('去作答'));
+      await settle(tester);
+      expect(find.byType(LearningPage), findsOneWidget);
+      final page = tester.widget<LearningPage>(find.byType(LearningPage));
+      expect(page.questionId, questionId);
+      expect(page.planItemId, 'plan-9');
+      expect(page.reviewMode, isFalse, reason: '去作答进入整页作答，不是复习');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('纯文字讨论没有关联题时，题目卡按这段提问收题并去作答', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      late String conversationId;
+      await tester.runAsync(() async {
+        conversationId = await scope!.chat.discussion.createConversation(
+          title: '条件概率',
+        );
+        await scope!.testing.conversations.append(
+          conversationId,
+          role: MessageRole.user,
+          content: '第 8 题求条件概率',
+        );
+      });
+      await openConversation(tester, conversationId: conversationId);
+
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('第 8 题求条件概率'), findsWidgets);
+      expect(find.text('去作答'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('去作答'));
+      await tester.tap(find.text('去作答'));
+      await settle(tester);
+      expect(find.byType(LearningPage), findsOneWidget);
+      final page = tester.widget<LearningPage>(find.byType(LearningPage));
+
+      final questions = await tester.runAsync(
+        () => scope!.testing.questions.ofConversation(conversationId),
+      );
+      expect(questions, hasLength(1));
+      expect(page.questionId, questions!.single.id);
+      expect(questions.single.stem, '第 8 题求条件概率');
+      expect(questions.single.conversationId, conversationId);
+
+      // 返回讨论：占位卡换成关联题目卡，不再重复出现另一个“去作答”。
+      await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+      await settle(tester);
+      expect(find.byType(DiscussionPage), findsOneWidget);
+      expect(find.byType(QuestionCard), findsOneWidget);
+      expect(find.text('未掌握'), findsOneWidget);
+      expect(find.text('去作答'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('消息流里的引用条、记忆建议与回执条各自只出现一种外观', (tester) async {
+      await openApp(tester, size: const Size(390, 1600));
+      late String conversationId;
+      await tester.runAsync(() async {
+        conversationId = await scope!.chat.discussion.createConversation(
+          title: '条件概率',
+        );
+        await scope!.testing.conversations.append(
+          conversationId,
+          role: MessageRole.user,
+          content: '为什么条件概率要除以条件事件的概率？',
+        );
+        await scope!.testing.conversations.append(
+          conversationId,
+          role: MessageRole.assistant,
+          content: '已知 B 发生时，只在 B 的范围内看 A。',
+          payload: const ChatMessagePayload(
+            fromModel: true,
+            citations: [
+              Citation(
+                materialId: 'mat-1',
+                materialTitle: '概率论讲义',
+                pageNo: 7,
+                quote: '条件概率是已知一个事件发生时，另一个事件发生的概率。',
+                verified: true,
+              ),
+            ],
+            memoryItems: [
+              MemoryDraft(
+                id: 'memory-1',
+                content: '讲解概率时先用具体例子。',
+                source: MemorySource.inferred,
+              ),
+            ],
+            nextSteps: [
+              ChatNextStep(
+                id: 's1',
+                title: '用抽球问题练习条件概率',
+                estimatedMinutes: 10,
+              ),
+            ],
+          ),
+        );
+      });
+      await openConversation(tester, conversationId: conversationId);
+
+      expect(find.byType(CitationStrip), findsOneWidget);
+      expect(find.text('原文已核对'), findsOneWidget);
+      expect(find.text('参考依据'), findsNothing);
+      expect(find.byType(ProposalCard), findsNWidgets(2));
+      expect(find.text('建议记住'), findsOneWidget);
+      expect(find.text('下一步建议'), findsOneWidget);
+      expect(find.byType(ReceiptStrip), findsNothing);
+
+      // 点“记下”之后，记忆提案换成一行回执，用主色撤销。
+      await tester.ensureVisible(find.text('记下'));
+      await tester.tap(find.text('记下'));
+      await settle(tester);
+      expect(find.byType(ProposalCard), findsOneWidget);
+      expect(find.byType(ReceiptStrip), findsOneWidget);
+      expect(find.textContaining('已记下：'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

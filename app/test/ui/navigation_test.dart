@@ -58,7 +58,9 @@ void main() {
         reason: '${p.basename(page.path)} 没有导航入口，页面之间会重新互相 import',
       );
       expect(
-        className == null || source.contains('$className('),
+        className == null ||
+            source.contains('$className(') ||
+            source.contains('$className.'),
         isTrue,
         reason: '${p.basename(page.path)} 的导航入口没有构造页面',
       );
@@ -66,7 +68,7 @@ void main() {
   });
 }
 
-/// 由应用根部直接摆放的页面：底栏四栏之外，首次启动引导也由应用根部决定显示，
+/// 由应用根部直接摆放的页面：底栏三栏之外，首次启动引导也由应用根部决定显示，
 /// 不经过推入入口，因此不需要在 navigation.dart 里构造。
 const _rootPages = {'home_shell.dart', 'onboarding_page.dart'};
 
@@ -87,11 +89,13 @@ List<File> _dartFiles(Directory dir) => dir
     .where((file) => file.path.endsWith('.dart'))
     .toList(growable: false);
 
-/// 底栏四栏的页面：由 [HomeShell] 常驻拼装，不走推入入口。
+/// 底栏三栏的页面：今天、学习库与我的，由 [HomeShell] 常驻拼装，不走推入入口。
+///
+/// 目标页、全部事项与事项详情从学习库、今天或查找推入，属于推入入口，不再
+/// 作为底栏页；旧“安排”不再单独占一栏。
 List<String> _tabPages(Directory ui) => [
   p.join(ui.path, 'now_page.dart'),
   p.join(ui.path, 'records_page.dart'),
-  p.join(ui.path, 'plan_page.dart'),
   p.join(ui.path, 'mine_page.dart'),
 ];
 

@@ -125,6 +125,25 @@ void main() {
 
     expect(recent.map((record) => record.id), [ids.first, ids.last]);
   });
+
+  test('继续入口按最后消息时间取候选，改名或结束讨论不会把旧消息顶到前面', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var now = DateTime(2026, 11, 10, 9);
+    final conversations = ConversationRepository(db, clock: () => now);
+    final older = await conversations.create(title: '旧讨论');
+    await conversations.append(older, role: MessageRole.user, content: '旧消息');
+    now = DateTime(2026, 11, 10, 10);
+    final newer = await conversations.create(title: '新讨论');
+    await conversations.append(newer, role: MessageRole.user, content: '新消息');
+
+    // 只改名、没有新消息的旧讨论，updated_at 更晚但不应挤掉最后消息更新的讨论。
+    now = DateTime(2026, 11, 10, 11);
+    await conversations.setTitle(older, '刚改过名的旧讨论');
+
+    final recent = await conversations.recentlyActive(limit: 1);
+    expect(recent.single.id, newer);
+  });
 }
 
 ({String updatedAt, String id}) _cursorAfter(ConversationRecord record) => (

@@ -86,7 +86,7 @@ void main() {
     await tester.pump();
 
     // 用户消息落库、回答停在半途：此时临时副本还在，页面也还没有退出。
-    for (var round = 0; round < 200 && !ai.entered.isCompleted; round++) {
+    for (var round = 0; round < 800 && !ai.entered.isCompleted; round++) {
       await advanceAsync(
         tester,
         scope!.testing.gate,

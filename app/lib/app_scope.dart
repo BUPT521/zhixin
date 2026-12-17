@@ -361,4 +361,10 @@ final class AppScopeTesting {
   void replaceServices(AppServices services) {
     _state._servicesOverride = services;
   }
+
+  /// 取消尚未触发的语义索引安静期刷新，避免写入之后的后台补齐改变测试
+  /// 刻意构造的空索引状态。
+  void cancelIndexRefresh() {
+    _state._composition.maintenance.cancelIndexTimer();
+  }
 }

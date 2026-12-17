@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -11,25 +12,31 @@ import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
 import '../shared/copy.dart';
 import '../design/filter_condition_line.dart';
+import '../shared/format.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
 import '../shared/search_page_frame.dart';
+import '../shared/search_result_widgets.dart';
 import '../shared/search_state.dart';
 import '../shared/search_results_view.dart';
 import '../shared/workspace_widgets.dart';
-import '../design/zhixin_header.dart';
+import '../design/zhixin_list_actions.dart';
+import '../design/zhixin_menu.dart';
 
 /// 记忆查找：按正文、类别、适用范围与状态筛选，只查本机。
 ///
-/// 结果沿用记忆页的卡片与操作：来源、有效期与状态一起展示，修改、删除与过期
-/// 恢复走同一套弹窗与提交回执；默认只列有效与已过期的记忆，已删除的条目不在
-/// 这里重新列出，追溯删除前的改动去数据版本页。查找不调用模型，也不改变回答
-/// 时使用的记忆范围。
+/// 结果沿用记忆页的修改、删除与过期恢复入口；行内写正文、来源（“来自 12月15日
+/// 泰勒讨论”一类）、有效期与状态，命中的字用主色加粗。默认只列有效与已过期的
+/// 记忆，已删除的条目不在这里重新列出，追溯删除前的改动去数据版本页。查找不调用
+/// 模型，也不改变回答时使用的记忆范围。
 class MemorySearchPanel extends StatefulWidget {
-  const MemorySearchPanel({super.key, this.input, this.preview});
+  const MemorySearchPanel({super.key, this.input, this.preview, this.filter});
 
   final SearchInput? input;
   final SearchPreview? preview;
+
+  /// 记忆筛选条件；上提到查找页后，在“全部”与单范围之间切换仍保留。
+  final ValueNotifier<MemoryFilterChoice>? filter;
 
   @override
   State<MemorySearchPanel> createState() => _MemorySearchPanelState();
@@ -46,13 +53,23 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     pageSize: widget.preview == null ? kSearchPageSize : searchPreviewSize,
   );
 
-  bool _onlyPinned = false;
-  MemoryScopeFilter _scope = const MemoryScopeFilter.all();
-  bool _onlyDeleted = false;
+  late final ValueNotifier<MemoryFilterChoice> _filter =
+      widget.filter ??
+      ValueNotifier((
+        onlyPinned: false,
+        onlyDeleted: false,
+        scope: const MemoryScopeFilter.all(),
+      ));
+  bool get _onlyPinned => _filter.value.onlyPinned;
+  MemoryScopeFilter get _scope => _filter.value.scope;
+  bool get _onlyDeleted => _filter.value.onlyDeleted;
 
   /// 范围标识到显示名的对应：打开页面时从记忆页的整屏读法取一次，用于筛选
   /// 选项与来源标签；查找结果不再带回这一份。
   Map<String, String> _scopeLabels = const {};
+
+  /// 讨论来源的记忆要写出来源讨论的标题；按来源编号缓存这一次读到的名字。
+  final Map<String, String> _sourceTitles = {};
 
   /// 查找失败的就地说明；重试按当前条件重取第一页。
   String? _notice;
@@ -62,6 +79,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   void initState() {
     super.initState();
     _matches.addListener(_onSearchChanged);
+    _filter.addListener(_onFilterChanged);
     if (widget.preview != null) return;
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => focusSearchAfterTransition(context, _searchFocus),
@@ -82,6 +100,8 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   @override
   void dispose() {
     _matches.removeListener(_onSearchChanged);
+    _filter.removeListener(_onFilterChanged);
+    if (widget.filter == null) _filter.dispose();
     _matches.dispose();
     if (widget.input == null) _input.dispose();
     _scroll.dispose();
@@ -92,7 +112,28 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     if (!mounted) return;
     // 说明只在这一次读取失败之后显示：新的读取一开始（两个失败位都清掉）就收起。
     if (!_matches.isFailed && !_matches.loadMoreFailed) _notice = null;
+    _publishPreview();
     setState(() {});
+  }
+
+  /// 共享的筛选条件变了：按新条件立即重取第一页。
+  void _onFilterChanged() {
+    if (!mounted) return;
+    setState(() {});
+    unawaited(_search());
+  }
+
+  /// 把这一组的落定情况交给“全部”页：是否读完、有没有失败、条数与是否还有更多。
+  void _publishPreview() {
+    final preview = widget.preview;
+    if (preview == null) return;
+    final state = _matches;
+    preview.status.update(
+      settled: state.isFailed || state.page != null,
+      failed: state.isFailed,
+      count: state.total ?? state.items.length,
+      hasMore: state.hasMore,
+    );
   }
 
   Future<void> _loadScopeOptions() async {
@@ -102,6 +143,29 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       setState(() => _scopeLabels = view.scopeLabels);
     } catch (_) {
       // 范围名字只是补充说明，读不到时不影响按正文、类别与状态查找。
+    }
+  }
+
+  /// 补读记忆来源里的讨论标题；读不到时来源仍写成“讨论”。
+  Future<void> _loadSourceTitles(List<Memory> memories) async {
+    final ids = <String>{};
+    for (final memory in memories) {
+      final id = memory.sourceId;
+      if (memory.sourceKind == MemorySourceKind.conversation &&
+          id != null &&
+          !_sourceTitles.containsKey(id)) {
+        ids.add(id);
+      }
+    }
+    if (ids.isEmpty) return;
+    final discussion = AppScope.of(context).chat.discussion;
+    for (final id in ids) {
+      try {
+        final record = await discussion.byId(id);
+        _sourceTitles[id] = record?.displayTitle ?? '';
+      } catch (_) {
+        _sourceTitles[id] = '';
+      }
     }
   }
 
@@ -119,8 +183,10 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     return (offset) async {
       final loadingMore = _matches.loadingMore;
       try {
-        return await AppScope.of(context).memory.edit
+        final page = await AppScope.of(context).memory.edit
             .search(query, offset: offset, pageSize: _matches.pageSize);
+        if (page.items.isNotEmpty) await _loadSourceTitles(page.items);
+        return page;
       } catch (error, stack) {
         if (mounted && query == _queryCondition) {
           _notice = describeSearchFailure(
@@ -151,23 +217,21 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
 
   void _resetFilters() {
     _query.clear();
-    setState(() {
-      _onlyPinned = false;
-      _scope = const MemoryScopeFilter.all();
-      _onlyDeleted = false;
-    });
-    unawaited(_search());
+    _filter.value = (
+      onlyPinned: false,
+      onlyDeleted: false,
+      scope: const MemoryScopeFilter.all(),
+    );
   }
 
   /// 只清筛选、保留关键词；条件行里的“清除”走这里。
   void _clearFilters() {
     if (!_filtersActive) return;
-    setState(() {
-      _onlyPinned = false;
-      _scope = const MemoryScopeFilter.all();
-      _onlyDeleted = false;
-    });
-    unawaited(_search());
+    _filter.value = (
+      onlyPinned: false,
+      onlyDeleted: false,
+      scope: const MemoryScopeFilter.all(),
+    );
   }
 
   /// 三组条件里有没有不是默认值的一项。
@@ -208,12 +272,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
         _scope == choice.scope) {
       return;
     }
-    setState(() {
-      _onlyPinned = choice.onlyPinned;
-      _onlyDeleted = choice.onlyDeleted;
-      _scope = choice.scope;
-    });
-    unawaited(_search());
+    _filter.value = choice;
   }
 
   @override
@@ -222,9 +281,9 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     if (widget.preview != null) return _resultsArea(theme);
     return SearchPageFrame(
       range: SearchRange.memory,
-      // 三组条件收进标题栏右侧的一枚筛选入口，与记录、安排两页同一种写法。
+      // 三组条件收进范围条右侧的一枚筛选入口，与记录、事项两页同一种写法。
       actions: [
-        ZhixinHeaderAction(
+        SearchFilterButton(
           key: const ValueKey('memory-search-filter-entry'),
           icon: FLucideIcons.listFilter,
           tooltip: '筛选记忆',
@@ -266,17 +325,35 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
         description: '可以按正文关键词、类别、适用范围与状态查找；查找只在本机完成，不调用模型。',
       ),
       empty: (context) {
-        if (query.isDefault) {
-          return EmptyCard(
-            icon: FLucideIcons.brain,
-            title: emptyMemory,
-            description: memoryEmptyDescription,
+        final keyword = query.text.trim();
+        if (keyword.isEmpty) {
+          if (query.isDefault) {
+            return EmptyCard(
+              icon: FLucideIcons.brain,
+              title: emptyMemory,
+              description: memoryEmptyDescription,
+            );
+          }
+          return EmptyCard.filtered(
+            title: '没有找到符合条件的记忆',
+            description: '可以换一个关键词，或清除筛选后查看有效与已过期的记忆。',
+            onClear: _resetFilters,
           );
         }
-        return EmptyCard.filtered(
-          title: '没有找到符合条件的记忆',
-          description: '可以换一个关键词，或清除筛选后查看有效与已过期的记忆。',
-          onClear: _resetFilters,
+        return SearchEmptyState(
+          message: '${SearchRange.memory.label}里没有找到‘$keyword’',
+          description: _filtersActive
+              ? '当前筛选：$_filterSummary。可以清除筛选再试。'
+              : '可以换一个关键词再试。',
+          action: _filtersActive
+              ? forui.FButton(
+                  variant: forui.FButtonVariant.outline,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _clearFilters,
+                  child: const Text('清除筛选'),
+                )
+              : null,
         );
       },
       leading: page == null
@@ -294,15 +371,162 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
                 ),
               ),
             ),
-      itemBuilder: (context, memory, index) => memoryRow(
-        context,
-        memory,
-        _scopeLabels,
-        withSourceDetail: true,
-        title: _snippet(memory.content, _queryCondition.text),
-        reload: _search,
+      itemBuilder: (context, memory, index) =>
+          _memoryTile(context, memory, _scopeLabels, query: query.text),
+    );
+  }
+
+  /// 一条记忆：正文（命中词主色加粗）、来源、有效期与状态，沿用修改与删除动作。
+  Widget _memoryTile(
+    BuildContext context,
+    Memory memory,
+    Map<String, String> scopeLabels, {
+    required String query,
+  }) {
+    final theme = context.zhixin;
+    final now = AppScope.of(context).timePolicy.now;
+    final expired = memory.active && !memory.isValidAt(now);
+    final scope = memoryScopeOf(scopeLabels, memory);
+    final label = _snippet(memory.content, query);
+    final validLine = ['有效期：${memory.validLabel}', ?scope].join(' · ');
+    final sourceLine = _sourceText(memory);
+    Future<void> run(Future<bool> Function() action) async {
+      final changed = await action();
+      if (!changed || !context.mounted) return;
+      await _search();
+    }
+
+    void restore() =>
+        run(() => restoreMemory(context, memory, reload: _search));
+    void edit() => run(() => editMemory(context, memory, reload: _search));
+    void remove() =>
+        run(() => deleteMemory(context, memory, scopeLabels, reload: _search));
+    final canRestore = memory.deleted || expired;
+    return ZhixinInteractiveRow(
+      rowKey: ValueKey('memory-search-row-${memory.id}'),
+      previewTitle: memory.content,
+      previewSubtitle: validLine,
+      clipRadius: BorderRadius.zero,
+      leadingSwipe: ZhixinSwipeAction(
+        label: canRestore ? '恢复' : '修改',
+        icon: canRestore ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
+        onTriggered: canRestore ? restore : edit,
+      ),
+      trailingSwipe: memory.deleted
+          ? null
+          : ZhixinSwipeAction(
+              label: '删除',
+              icon: FLucideIcons.trash2,
+              destructive: true,
+              onTriggered: remove,
+            ),
+      contextActions: [
+        if (canRestore)
+          ZhixinContextAction(
+            label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+            icon: FLucideIcons.rotateCcw,
+            onSelected: restore,
+          ),
+        if (!memory.deleted)
+          ZhixinContextAction(
+            label: '修改',
+            icon: FLucideIcons.pencil,
+            onSelected: edit,
+          ),
+        if (!memory.deleted)
+          ZhixinContextAction(
+            label: '删除',
+            icon: FLucideIcons.trash2,
+            destructive: true,
+            onSelected: remove,
+          ),
+      ],
+      child: SearchResultRow(
+        key: ValueKey('memory-search-row-${memory.id}'),
+        title: SearchHighlightText(label, query: query, maxLines: 3),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (memory.isPinned)
+                  const StatusTag('置顶', tone: TagTone.accent, animated: false),
+                StatusTag(
+                  memory.sourceLabel,
+                  tone: memory.sourceKind == MemorySourceKind.user
+                      ? TagTone.neutral
+                      : TagTone.attention,
+                ),
+                if (memory.deleted)
+                  const StatusTag('已删除', tone: TagTone.muted, animated: false)
+                else if (expired)
+                  const StatusTag('已过期', tone: TagTone.muted, animated: false),
+              ],
+            ),
+            if (sourceLine.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                sourceLine,
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: 2),
+            Text(
+              validLine,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        trailing: moreMenu(
+          label: '更多记忆操作',
+          items: [
+            if (canRestore)
+              ZhixinMenuItem(
+                label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+                onSelected: restore,
+              ),
+            if (!memory.deleted) ...[
+              ZhixinMenuItem(label: '修改', onSelected: edit),
+              ZhixinMenuItem(label: '删除', onSelected: remove),
+            ],
+          ],
+        ),
+        // 点按沿用记忆页的修改入口；已删除的条目点按恢复。
+        onTap: memory.deleted ? restore : edit,
       ),
     );
+  }
+
+  /// 记忆来源的一句说明：日期 + 来源类型；来自讨论时补上讨论标题。
+  ///
+  /// 例如“来自 12月15日 泰勒讨论”“来自 11月10日 作答”“来自 11月10日 你的补充”。
+  String _sourceText(Memory memory) {
+    final date = memory.createdAt ?? memory.updatedAt;
+    final day = date == null ? '' : ' ${monthDay(date)}';
+    switch (memory.sourceKind) {
+      case MemorySourceKind.conversation:
+        final title = memory.sourceId == null
+            ? null
+            : _sourceTitles[memory.sourceId];
+        final name = title?.trim() ?? '';
+        return '来自$day ${name.isEmpty ? '讨论' : '$name讨论'}';
+      case MemorySourceKind.question:
+        return '来自$day 题目';
+      case MemorySourceKind.attempt:
+        return '来自$day 作答';
+      case MemorySourceKind.user:
+        return '来自$day 你的补充';
+      case MemorySourceKind.manual:
+        return '手动整理';
+      case MemorySourceKind.unknown:
+        return '来自本机';
+    }
   }
 
   /// 正文片段：命中位置附近截一段，长内容也能看见关键词。

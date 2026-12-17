@@ -9,15 +9,13 @@ import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
-import 'package:zhixin/ui/design/dot_paper_background.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
 import 'package:zhixin/ui/features/records_page.dart';
-import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/design/zhixin_header.dart';
 
 import 'workspace_support.dart';
 
@@ -27,12 +25,15 @@ void main() {
   testWidgets('从记录打开讨论再返回，筛选与首页输入都不重置', (tester) async {
     await openApp(tester);
     late String goalId;
+    late String otherId;
+    late String conversationId;
     await tester.runAsync(() async {
       goalId = await scope!.testing.tasks.createGoal(title: '概率练习');
       final conversation = await scope!.testing.conversations.create(
         title: '待结束的讨论',
         goalId: goalId,
       );
+      conversationId = conversation;
       await scope!.testing.conversations.append(
         conversation,
         role: MessageRole.user,
@@ -43,6 +44,7 @@ void main() {
         role: MessageRole.assistant,
         content: '返回之后记录仍然刷新',
       );
+      otherId = await scope!.chat.discussion.createConversation(title: '另一个讨论');
     });
     await tester.enterText(
       find
@@ -61,40 +63,14 @@ void main() {
     );
     await settle(tester);
 
-    // 先按目标筛选，返回后用它判断记录页有没有被换掉重建；筛选面板里选中的
-    // 那一项是判断依据，面板开合不影响记录页的状态。
-    Future<void> filterByGoal() async {
-      await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
-      await settle(tester);
-      await tester.tap(find.byKey(ValueKey('records-filter-goal-$goalId')));
-      await settle(tester);
-    }
-
-    Future<void> expectGoalFilterSelected() async {
-      await tester.tap(find.byKey(const ValueKey('records-filter-entry')));
-      await settle(tester);
-      expect(
-        find.descendant(
-          of: find.byKey(ValueKey('records-filter-goal-$goalId')),
-          matching: find.byIcon(FLucideIcons.check),
-        ),
-        findsOneWidget,
-      );
-      // 点面板上方收起，回到记录列表。
-      await tester.tapAt(const Offset(20, 120));
-      await settle(tester);
-    }
-
-    await filterByGoal();
-    expect(
-      tester
-          .widget<ZhixinHeaderAction>(
-            find.byKey(const ValueKey('records-filter-entry')),
-          )
-          .active,
-      isTrue,
-    );
-
+    // 学习库按目标筛选后只留这个目标的讨论；返回后筛选保持原样。
+    await tester.tap(find.byKey(ValueKey('records-goal-chip-$goalId')));
+    await settle(tester);
+    await tester.tap(find.text(recordsTabDiscussions).first);
+    await settle(tester);
+    expect(find.text('待结束的讨论'), findsOneWidget);
+    expect(find.text('另一个讨论'), findsNothing);
+    expect(otherId, isNotEmpty);
     await tester.tap(find.text('待结束的讨论'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
@@ -107,17 +83,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    // 内容刷新：记录状态已经改过；界面状态保留：目标筛选还在原处。
-    expect(
-      find.descendant(of: find.byType(RecordsPage), matching: find.text('已结束')),
-      findsOneWidget,
+    // 内容刷新：记录状态已经改过；界面状态保留：目标筛选与讨论页签还在原处。
+    final ended = await tester.runAsync(
+      () => scope!.chat.discussion.byId(conversationId),
     );
-    await expectGoalFilterSelected();
+    expect(ended?.open, isFalse);
+    expect(find.text('待结束的讨论'), findsOneWidget);
+    expect(find.text('另一个讨论'), findsNothing);
 
     await tester.tap(
       find.descendant(
         of: find.byType(ZhixinBottomBar),
-        matching: find.text('现在'),
+        matching: find.text(tabNow),
       ),
     );
     await settle(tester);
@@ -125,24 +102,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('讨论页铺同一层点阵纸，打开讨论时纸不移动、只换内容', (tester) async {
+  testWidgets('讨论页打开时标题与正文各自入场，不整页淡入', (tester) async {
     await openApp(tester);
-    final homePaper = tester.getRect(find.byType(DotPaperBackground));
 
-    await tester.tap(find.byKey(const ValueKey('now-new-discussion')));
+    // 从今天的常驻输入条发一条，进入新讨论。
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-composer-input')),
+        matching: find.byType(EditableText),
+      ),
+      '开门问题',
+    );
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 90));
-    // 过渡途中两页都在树上：两层的纸落在同一处，说明过渡没有带着纸一起位移。
-    final papers = find.byType(DotPaperBackground);
-    expect(papers, findsNWidgets(2));
-    expect(tester.getRect(papers.at(0)), homePaper);
-    expect(tester.getRect(papers.at(1)), homePaper);
-
-    // 整页不做不透明度动画：纸不参与淡入，淡入的是标题栏下面的正文。
-    expect(
-      find.ancestor(of: papers.at(1), matching: find.byType(FadeTransition)),
-      findsNothing,
-    );
+    // 过渡途中两页都在树上；整页不做不透明度动画，入场的是标题栏与正文。
     final enter = find.byType(DiscussionEnterTransition);
     expect(enter, findsNWidgets(2));
     final headerEnter = find.byWidgetPredicate(
@@ -175,7 +150,6 @@ void main() {
 
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.byType(DotPaperBackground), findsOneWidget);
     expect(tester.widget<FadeTransition>(bodyFade).opacity.value, 1);
     expect(tester.takeException(), isNull);
   });
@@ -275,17 +249,23 @@ void main() {
     );
     await settle(tester);
 
-    expect(find.text('参考依据'), findsOneWidget);
-    expect(find.text('记忆建议'), findsOneWidget);
+    // 引用收成一条带核对文字的引用条；记忆与下一步建议共用提案卡外观。
+    expect(find.byType(CitationStrip), findsOneWidget);
+    expect(find.text('原文已核对'), findsOneWidget);
+    expect(find.text('概率论讲义'), findsOneWidget);
+    expect(find.text('第 7 页'), findsOneWidget);
+    expect(find.text('参考依据'), findsNothing);
+    expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('下一步建议'), findsOneWidget);
     expect(find.text('约 10 分钟'), findsOneWidget);
     await preview(tester, 'model-cards');
 
-    // 点“记下”之后记忆按语义标签写进库，卡片改为已记下并给出撤销。
+    // 点“记下”之后记忆按语义标签写进库，提案卡换成一行回执并给出撤销。
     await tester.tap(find.text('记下'));
     await settle(tester);
-    expect(find.text('已记下'), findsOneWidget);
+    expect(find.textContaining('已记下：'), findsOneWidget);
+    expect(find.byType(ReceiptStrip), findsOneWidget);
     expect(find.text('待确认'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
 
@@ -315,6 +295,7 @@ void main() {
           .first,
       '导数的定义是什么',
     );
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
@@ -325,6 +306,7 @@ void main() {
     );
     expect(records, hasLength(2));
     expect(records!.first.id, isNot(oldId));
+    final newId = records.first.id;
     final original = await tester.runAsync(
       () => scope!.chat.discussion.history(oldId!),
     );
@@ -334,8 +316,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
+    // 返回今天页：新讨论出现在“接着来”，点按回到同一条讨论。
     await tester.scrollUntilVisible(
-      find.text('导数的定义是什么'),
+      find.byKey(ValueKey('now-continue-discussion-$newId')),
       180,
       scrollable: find
           .descendant(
@@ -344,7 +327,7 @@ void main() {
           )
           .first,
     );
-    await tester.tap(find.text('导数的定义是什么'));
+    await tester.tap(find.byKey(ValueKey('now-continue-discussion-$newId')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -361,6 +344,7 @@ void main() {
           .first,
       '发出之后清空的问题',
     );
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
     for (var i = 0; i < 80 && !ai.entered.isCompleted; i++) {
       await tester.pump(const Duration(milliseconds: 100));
@@ -445,57 +429,77 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('继续上次按最近一次活跃排序，并给出讨论摘要', (tester) async {
-    await openApp(tester);
+  testWidgets('今天页的接着来按最近一次活跃列出讨论', (tester) async {
+    var now = DateTime(2026, 12, 17, 10);
+    await openApp(tester, clock: () => now, size: const Size(390, 1400));
+    late String firstId;
+    late String secondId;
     await tester.runAsync(() async {
       final first = await scope!.chat.discussion.createConversation(
         title: '概率讨论',
       );
+      firstId = first;
       await scope!.testing.conversations.append(
         first,
         role: MessageRole.user,
         content: '条件概率的定义',
       );
+      now = now.add(const Duration(minutes: 5));
       final second = await scope!.chat.discussion.createConversation(
         title: '写出条件概率公式',
       );
+      secondId = second;
       await scope!.testing.conversations.append(
         second,
         role: MessageRole.user,
         content: '先写出 P(A|B)=P(AB)/P(B)',
       );
     });
-    await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    await tester.tap(find.text('现在').last);
-    await settle(tester);
-
+    // 今天页的“接着来”按最近活跃排序，点按进入对应讨论。
+    expect(find.byType(NowContinueRow), findsNWidgets(2));
     expect(find.text('写出条件概率公式'), findsOneWidget);
-    expect(find.textContaining('上次问：先写出 P(A|B)=P(AB)/P(B)'), findsOneWidget);
-    expect(find.widgetWithText(NowContinueTile, '写出条件概率公式'), findsOneWidget);
-    expect(find.widgetWithText(NowContinueTile, '概率讨论'), findsOneWidget);
+    expect(find.text('概率讨论'), findsOneWidget);
+    final later = tester
+        .getTopLeft(find.byKey(ValueKey('now-continue-discussion-$secondId')))
+        .dy;
+    final earlier = tester
+        .getTopLeft(find.byKey(ValueKey('now-continue-discussion-$firstId')))
+        .dy;
+    expect(later, lessThan(earlier));
+    await tester.tap(find.byKey(ValueKey('now-continue-discussion-$secondId')));
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('讨论里可以开始作答，题目沿用首条内容', (tester) async {
-    await openApp(tester);
+  testWidgets('讨论里从题目卡去作答，题目沿用这段提问', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
     final conversationId = await tester.runAsync(() async {
       final result = await scope!.chat.discussion.reply(text: '第 8 题求条件概率');
       return result.userMessage.conversationId;
     });
     final id = conversationId!;
 
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    await tester.tap(find.text('第 8 题求条件概率').first);
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => DiscussionPage(conversationId: id),
+      ),
+    );
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('开始作答'), findsOneWidget);
+    // 顶栏不再有开始/继续作答，入口在消息流的题目卡上。
+    expect(find.text('开始作答'), findsNothing);
+    expect(find.text('继续作答'), findsNothing);
+    expect(find.byType(QuestionCard), findsOneWidget);
 
-    await tester.tap(find.text('开始作答'));
+    await tester.ensureVisible(find.text('去作答'));
+    await tester.tap(find.text('去作答'));
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('第 8 题求条件概率'), findsOneWidget);
 
     final questions = await tester.runAsync(
       () => scope!.testing.questions.ofConversation(id),
@@ -511,23 +515,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('继续作答'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    expect(find.widgetWithText(GroupRow, '第 8 题求条件概率'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
-    await settle(tester);
-    await tester.enterText(editableFields(), '条件概率');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await settle(tester);
-    expect(
-      find.ancestor(
-        of: find.textContaining('第 8 题求条件概率'),
-        matching: find.byType(GroupRow),
-      ),
-      findsWidgets,
-    );
+    // 回来之后占位卡换成已关联的题目卡，仍可继续去作答。
+    expect(find.text('继续作答'), findsNothing);
+    expect(find.byType(QuestionCard), findsOneWidget);
+    expect(find.text('未掌握'), findsOneWidget);
+    expect(find.text('去作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -583,22 +575,20 @@ void main() {
       await settle(tester);
     }
 
-    Finder cardOn(String origin) => find.ancestor(
-      of: find.text(origin),
-      matching: find.byType(QuestionProposalCard),
-    );
-
-    Finder acceptOn(String origin) => find.descendant(
-      of: cardOn(origin),
-      matching: find.widgetWithText(forui.FButton, '收入题库'),
-    );
-
     await reopen();
-    expect(find.byType(QuestionProposalCard), findsNWidgets(2));
+    // 同一条回答里的两道题合在一张提案卡里，逐题勾选。
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+    expect(find.text('从照片里识别出 2 道题'), findsOneWidget);
+    expect(find.text('第 1 页'), findsOneWidget);
+    expect(find.text('第 2 页 · 含 1 张题图'), findsOneWidget);
 
-    // 双击同一张卡片：界面只承认一次提交，记录里也只多一道题。
-    await tester.tap(acceptOn('第 1 页'));
-    await tester.tap(acceptOn('第 1 页'));
+    // 取消第二道题，只收第 1 页的那一道；连点“收进题库”只提交一次。
+    await tester.tap(find.text('求极限').last);
+    await tester.pump();
+    expect(find.text('已勾选 1 道，未勾选的不会收入。'), findsOneWidget);
+    await tester.ensureVisible(find.text('收进题库'));
+    await tester.tap(find.text('收进题库'));
+    await tester.tap(find.text('收进题库'));
     await settle(tester);
     final first = await tester.runAsync(() async {
       final questions = await scope!.testing.questions.ofConversation(
@@ -616,15 +606,22 @@ void main() {
     expect(proposals.last.pageNo, 2);
     expect(proposals.last.imageHashes, [imageHash]);
 
-    // 重进讨论：已收入的那条不再出现，另一条仍在原位等待确认。
+    // 已收入的那道出现在消息流的题目卡里，另一条仍在提案卡里等待确认。
+    expect(find.byType(QuestionCard), findsOneWidget);
+    expect(find.text('去作答'), findsOneWidget);
+    expect(find.byType(ReceiptStrip), findsOneWidget);
+
+    // 重进讨论：已收入的那条不再出现在提案卡，另一条仍在原位等待确认。
     navigator.pop();
     await settle(tester);
     await reopen();
     expect(find.byType(QuestionProposalCard), findsOneWidget);
+    expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
+    expect(find.text('第 2 页 · 含 1 张题图'), findsOneWidget);
     expect(find.text('第 1 页'), findsNothing);
 
-    await tester.tap(acceptOn('第 2 页 · 含 1 张题图'));
-    await tester.tap(acceptOn('第 2 页 · 含 1 张题图'));
+    await tester.tap(find.text('收进题库'));
+    await tester.tap(find.text('收进题库'));
     await settle(tester);
     final questions = await tester.runAsync(
       () => scope!.testing.questions.ofConversation(conversationId),
@@ -637,5 +634,6 @@ void main() {
       () => scope!.testing.receipts.active(),
     );
     expect(receipts, hasLength(2));
+    expect(tester.takeException(), isNull);
   });
 }

@@ -297,6 +297,32 @@ LIMIT ? OFFSET ?
     });
   }
 
+  /// 记下这份材料最近读到的页码。
+  ///
+  /// 页码没有变化时不写入，避免翻页往返或重新打开时推进 `updated_at`，
+  /// 让“接着来”里的材料续读反复改时间；写入与其它材料更新一样登记同步。
+  Future<void> setLastReadPage(
+    String id,
+    int pageNo, {
+    WriteTransaction? transaction,
+  }) {
+    if (pageNo < 1) return Future.value();
+    return _write(transaction, (txn) async {
+      final current = await txn.executor.selectGenerated(
+        (db) => db.materialById(id).getSingleOrNull(),
+      );
+      if (current == null) return;
+      // 首次打开就停在第 1 页时，页码和默认值一样，但 updated_at 还没有动过；
+      // 仍然写一次，让“接着来”能认出这份材料已经读过。此后同一页反复打开
+      // 不再推进时间，避免每次进出材料页都把续读顺序打乱。
+      if (current.lastReadPage == pageNo &&
+          current.updatedAt != current.createdAt) {
+        return;
+      }
+      await txn.updateValues('material', id, {'last_read_page': pageNo});
+    });
+  }
+
   /// 软删除一份材料，并把本次连带隐藏的页一起置删除时间。
   ///
   /// 页编号清单记在 `app_meta`：恢复时只还原这一次实际隐藏的页，材料删除

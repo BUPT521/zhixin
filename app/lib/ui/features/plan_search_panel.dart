@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -16,18 +17,18 @@ import '../shared/goal_picker.dart';
 import 'navigation.dart';
 import 'plan_filter_sheet.dart';
 import '../shared/search_page_frame.dart';
+import '../shared/search_result_widgets.dart';
 import '../shared/search_state.dart';
 import '../shared/search_results_view.dart';
 import '../shared/workspace_widgets.dart';
-import '../design/zhixin_header.dart';
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_toast.dart';
 
-/// 安排里的查找：在安排页当前的目标、状态与截止日期之内，按标题与说明查事项。
+/// 事项的查找：在当前的目标、状态与截止日期之内，按标题与说明查事项。
 ///
 /// 关键词匹配事项标题与说明；目标、状态与日期三档筛选不在这一页另摆一行，
-/// 而是与安排页共用同一份条件与同一张筛选面板，标题栏右侧的筛选按钮改的就是
-/// 安排页那一份，因此回到列表看到的也是同一组结果。
+/// 而是与全部事项共用同一份条件与同一张筛选面板，标题栏右侧的筛选按钮改的就是
+/// 这一份，因此回到列表看到的也是同一组结果。
 /// 结果按时间从晚到早排，分页继续加载，超过四十条时也能翻到最早一条；查询
 /// 全部在本机完成，断网或没有配置模型时同样可用。第一页、翻页与请求序号由共用的
 /// [SearchState] 负责，查询条件留在页面上，换条件时发起一次新的查找。
@@ -40,10 +41,10 @@ class PlanSearchPanel extends StatefulWidget {
     this.filter,
   });
 
-  /// 查找读法；为空时走应用根里的安排服务，测试可以换一份。
+  /// 查找读法；为空时走应用根里的事项服务，测试可以换一份。
   final PlanSearchRunner? search;
 
-  /// 与安排页共用的筛选；为空时按不筛选处理，测试可以不传。
+  /// 与事项页共用的筛选；为空时按不筛选处理，测试可以不传。
   final ValueNotifier<PlanFilter>? filter;
 
   final SearchInput? input;
@@ -93,14 +94,29 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
 
   /// 共用状态每次变化（开始读、读完、翻页、失败）都重画一次。
   void _onSearchStateChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _publishPreview();
+    setState(() {});
+  }
+
+  /// 把这一组的落定情况交给“全部”页：是否读完、有没有失败、条数与是否还有更多。
+  void _publishPreview() {
+    final preview = widget.preview;
+    if (preview == null) return;
+    final state = _searchState;
+    preview.status.update(
+      settled: state.isFailed || state.page != null || !state.active,
+      failed: state.isFailed,
+      count: state.total ?? state.items.length,
+      hasMore: state.hasMore,
+    );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 目标选项要读应用根上的仓库，放在 initState 里会依赖尚未就绪的上下文。
-    if (_optionsRequested || widget.preview != null) return;
+    if (_optionsRequested) return;
     _optionsRequested = true;
     _loadGoals();
   }
@@ -134,7 +150,7 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
     }
   }
 
-  /// 当前生效的筛选：安排页那一份。
+  /// 当前生效的筛选：与事项页共用的那一份。
   PlanFilter get _currentFilter => widget.filter?.value ?? PlanFilter.none;
 
   PlanSearchQuery get _currentQuery =>
@@ -181,6 +197,23 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
     try {
       final page = await _runSearch(query, offset: offset);
       if (mounted && query == _currentQuery) _applied = query;
+      if (widget.preview != null) {
+        // 预览只显示前三条，但组名要写这一组的总条数；注入的读法若一次给了多条，
+        // 这里也按同一档切出前三条，并把“还有更多”补上。
+        final total = page.total ?? (page.hasMore ? null : page.items.length);
+        final items = page.items
+            .take(searchPreviewSize)
+            .toList(growable: false);
+        final hasMore = page.hasMore || page.items.length > searchPreviewSize;
+        if (offset == 0) {
+          return PagedResult(
+            items: items,
+            hasMore: hasMore,
+            nextOffset: items.length,
+            total: total,
+          );
+        }
+      }
       return page;
     } catch (error, stack) {
       if (mounted && query == _currentQuery) {
@@ -188,9 +221,9 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
           context,
           error,
           stack,
-          action: '查找安排',
+          action: '查找事项',
           kind: 'plan_search',
-          kept: '已经保存的安排没有改动',
+          kept: '已经保存的事项没有改动',
           loadingMore: loadingMore,
         );
       }
@@ -204,6 +237,21 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
   }) {
     final injected = widget.search;
     if (injected != null) return injected(query, offset: offset);
+    if (widget.preview != null) {
+      // 预览要多读一些才能写对列表头与“查看全部”：一次读回这一组的全部命中，
+      // 再切出前三条与总数。
+      return AppScope.of(
+        context,
+      ).study.plan.searchPage(query, offset: 0, pageSize: 1000).then((all) {
+        final items = all.items.take(searchPreviewSize).toList(growable: false);
+        return PagedResult(
+          items: items,
+          hasMore: all.items.length > searchPreviewSize || all.hasMore,
+          nextOffset: items.length,
+          total: all.hasMore ? null : all.items.length,
+        );
+      });
+    }
     return AppScope.of(context).study.plan
         .searchPage(query, offset: offset, pageSize: _searchState.pageSize);
   }
@@ -215,7 +263,7 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
     unawaited(_search());
   }
 
-  /// 打开与安排页共用的筛选面板。
+  /// 打开与事项页共用的筛选面板。
   Future<void> _openFilterSheet() {
     // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
     _searchFocus.unfocus();
@@ -286,14 +334,14 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
     if (widget.preview != null) return _resultsArea(theme);
     return SearchPageFrame(
       range: SearchRange.plan,
-      // 筛选与安排页共用一份条件，这里放同一枚按钮，不必退回列表再改。
+      // 筛选与事项页共用一份条件，这里放同一枚按钮，不必退回列表再改。
       actions: widget.filter == null
           ? const []
           : [
-              ZhixinHeaderAction(
+              SearchFilterButton(
                 key: const ValueKey('plan-search-filter-entry'),
                 icon: FLucideIcons.listFilter,
-                tooltip: '筛选安排',
+                tooltip: '筛选事项',
                 active: _currentFilter.isActive,
                 onPressed: _openFilterSheet,
               ),
@@ -345,13 +393,13 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
     separator: ' · ',
   );
 
-  /// 当前条件的说法；“没有命中”时保留它并给出清除入口。
-  String get _filterSummary => _conditionText(
-    keyword: _applied.keyword,
+  /// 当前筛选条件的说法（不含关键词）；“没有命中”时在说明里保留它。
+  String get _appliedFilterSummary => _conditionText(
     goalId: _applied.goalId,
     unassignedOnly: _applied.unassignedOnly,
     status: _applied.status,
     day: _applied.day,
+    separator: ' · ',
   );
 
   Widget _resultsArea(ZhixinTheme theme) {
@@ -360,28 +408,38 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
       preview: widget.preview,
       controller: _scroll,
       notice: _notice,
-      dividerIndent: LeadingIcon.indentOf(context),
+      onRetry: _search,
       entry: const EmptyCard(
         icon: FLucideIcons.search,
-        title: '查找安排',
-        description:
-            '按标题与说明查学习事项与计划步骤，只在安排页当前的目标、状态与'
-            '截止日期之内查找；关键词在本机匹配，断网也能用。',
+        title: '输入要查找的文字',
+        description: '按标题与说明查事项；关键词在本机匹配，断网也能用。',
       ),
-      empty: (context) => EmptyCard.filtered(
-        title: '没有找到符合条件的内容',
-        description: _filterSummary.isEmpty
-            ? '可以换几个关键词，或换一组筛选条件再试。'
-            : '当前筛选：$_filterSummary。可以换关键词或清除筛选再试。',
-        onClear: _clearFilters,
-      ),
+      empty: (context) {
+        final keyword = _applied.keyword.trim();
+        final filter = _appliedFilterSummary;
+        return SearchEmptyState(
+          message: keyword.isNotEmpty
+              ? '${SearchRange.plan.label}里没有找到‘$keyword’'
+              : '事项里没有符合筛选条件的内容',
+          description: filter.isEmpty
+              ? '可以换几个关键词，或换一组筛选条件再试。'
+              : '当前筛选：$filter。可以换关键词或清除筛选再试。',
+          action: forui.FButton(
+            variant: forui.FButtonVariant.outline,
+            size: forui.FButtonSizeVariant.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPress: _clearFilters,
+            child: const Text('清除筛选'),
+          ),
+        );
+      },
       itemBuilder: (context, hit, index) => _hitRow(theme, hit),
     );
   }
 
-  /// 一条结果：类型、状态与时间先写清，再给标题与说明摘要。
+  /// 一条事项结果：事项名、目标、预计用时与截止日期，命中的字用主色加粗。
   ///
-  /// 整行与安排列表一样支持长按预览与左右滑：这一步能打开哪一层就滑向哪一层，
+  /// 整行与事项列表一样支持长按预览与左右滑：这一步能打开哪一层就滑向哪一层，
   /// 学习步骤打开这一步的学习内容，其余事项打开事项详情。
   Widget _hitRow(ZhixinTheme theme, PlanSearchHit hit) {
     final item = hit.item;
@@ -390,21 +448,25 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
         item.conversationId != null ||
         item.materialId != null;
     final leading = hasTarget ? FLucideIcons.route : FLucideIcons.listChecks;
-    final tags = <Widget>[
-      StatusTag(hasTarget ? '关联学习' : '学习事项', icon: leading),
-      StatusTag(
-        hit.status.label,
-        tone: hit.status.open ? TagTone.accent : TagTone.muted,
-      ),
-    ];
     final at = hit.at;
-    final time = at == null ? '无截止日期' : '截止 ${dateText(at)}';
+    final time = at == null
+        ? '不设截止'
+        : '截止 ${searchDayText(at, now: AppScope.of(context).timePolicy.now)}';
+    final subline = [
+      goalTagLabel(_goals, item.goalId),
+      if (item.estimatedMinutes case final minutes?) '预计 $minutes 分钟',
+      time,
+      if (hit.status != PlanItemStatus.todo) hit.status.label,
+    ].join(' · ');
+    final query = _applied.keyword.trim().isNotEmpty
+        ? _applied.keyword
+        : _keyword.text;
     final openLabel = hasTarget ? '打开关联内容' : '打开事项';
     return ZhixinInteractiveRow(
       rowKey: ValueKey('plan-search-row-${hit.id}'),
       clipRadius: BorderRadius.zero,
       previewTitle: hit.title,
-      previewSubtitle: time,
+      previewSubtitle: subline,
       leadingSwipe: ZhixinSwipeAction(
         label: openLabel,
         icon: leading,
@@ -417,32 +479,33 @@ class _PlanSearchPanelState extends State<PlanSearchPanel> {
           onSelected: () => _openHit(hit),
         ),
       ],
-      child: GroupRow(
-        leading: LeadingIcon(leading, tone: TagTone.muted),
-        title: hit.title,
-        titleWidget: Text(
-          hit.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitleWidget: Column(
+      child: SearchResultRow(
+        title: SearchHighlightText(hit.title, query: query, maxLines: 2),
+        subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            TagRow(children: tags),
-            SizedBox(height: theme.space.xs),
-            Text(time, style: theme.text.bodySmall),
-            if (hit.note != null)
+            Text(
+              subline,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+            if (hit.note?.trim().isNotEmpty ?? false)
               Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Text(
-                  hit.note!,
+                padding: const EdgeInsets.only(top: 4),
+                child: SearchHighlightText(
+                  hit.note!.trim(),
+                  query: query,
                   maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                    height: 1.5,
+                  ),
                 ),
               ),
           ],
         ),
-        onPress: () => _openHit(hit),
+        onTap: () => _openHit(hit),
       ),
     );
   }

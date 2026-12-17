@@ -9,6 +9,7 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/material.dart' show Citation;
+import '../../domain/models/question.dart' show Question, QuestionMastery;
 import '../shared/copy.dart';
 import 'discussion_cards.dart';
 import 'discussion_message.dart';
@@ -111,6 +112,42 @@ class BuddyProposalEntry extends BuddyTimelineEntry {
       '${proposal.draft.contentId}';
 }
 
+/// 同一条回答里识别出的题目提案合在一张提案卡里。
+class BuddyProposalGroupEntry extends BuddyTimelineEntry {
+  const BuddyProposalGroupEntry(this.proposals);
+
+  final List<PendingQuestionProposal> proposals;
+
+  @override
+  Object get identity =>
+      'proposals:${proposals.first.messageId}:'
+      '${proposals.map((proposal) => '${proposal.proposalId}:${proposal.draft.contentId}').join(',')}';
+}
+
+/// 一条已经关联到讨论的题目：在消息流里用题目卡呈现，点“去作答”整页进入。
+class BuddyQuestionEntry extends BuddyTimelineEntry {
+  const BuddyQuestionEntry(this.question);
+
+  final Question question;
+
+  @override
+  Object get identity => 'question:${question.id}';
+}
+
+/// 纯文字讨论还没有关联题目时，按最近一次提问开始作答的题目卡。
+///
+/// 点“去作答”之后才把这次提问收进题库并进入题目页；收进来以后由
+/// [BuddyQuestionEntry] 取代这张占位卡。
+class BuddyPromptQuestionEntry extends BuddyTimelineEntry {
+  const BuddyPromptQuestionEntry({required this.messageId, required this.stem});
+
+  final String messageId;
+  final String stem;
+
+  @override
+  Object get identity => 'ask:$messageId';
+}
+
 /// 本次回答实际写入的改动，每条都可以单独撤销。
 class BuddyChangesEntry extends BuddyTimelineEntry {
   const BuddyChangesEntry(this.changes);
@@ -187,6 +224,24 @@ abstract class BuddyTimelineAdapter {
   void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) {}
   void dismissSuggestion(PendingSuggestion suggestion) {}
   void acceptProposal(PendingQuestionProposal proposal) {}
+
+  /// 提案卡一次提交多道题；默认逐条转发给 [acceptProposal]，已有实现无需改动。
+  Future<void> acceptProposals(List<PendingQuestionProposal> proposals) async {
+    for (final proposal in proposals) {
+      acceptProposal(proposal);
+    }
+  }
+
+  /// 点题目卡的“去作答”：整页进入题目页。
+  void openQuestion(Question question) {}
+
+  /// 题目卡菜单：关联已有事项、以这道题新建学习事项。
+  void linkQuestion(Question question) {}
+  void createItemForQuestion(Question question) {}
+
+  /// 纯文字讨论的占位题目卡：沿用最近一次提问收进题库并进入题目页。
+  void answerPrompt(String stem) {}
+
   void undoChange(AppliedChange change) {}
 }
 
@@ -405,8 +460,24 @@ class BuddyTimelineEntryView extends StatelessWidget {
         onDismiss: () => adapter.dismissSuggestion(suggestion),
       ),
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(
-        proposal: proposal,
-        onAccept: () => adapter.acceptProposal(proposal),
+        proposals: [proposal],
+        onAccept: adapter.acceptProposals,
+      ),
+      BuddyProposalGroupEntry(:final proposals) => QuestionProposalCard(
+        proposals: proposals,
+        onAccept: adapter.acceptProposals,
+      ),
+      BuddyQuestionEntry(:final question) => QuestionCard(
+        stem: question.displayStem,
+        mastery: question.mastery,
+        onAnswer: () => adapter.openQuestion(question),
+        onLink: () => adapter.linkQuestion(question),
+        onCreateItem: () => adapter.createItemForQuestion(question),
+      ),
+      BuddyPromptQuestionEntry(:final stem) => QuestionCard(
+        stem: stem,
+        mastery: QuestionMastery.unmastered,
+        onAnswer: () => adapter.answerPrompt(stem),
       ),
       BuddyChangesEntry(:final changes) => ChangeReceiptCard(
         changes: changes,

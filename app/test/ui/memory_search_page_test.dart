@@ -6,7 +6,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
 import 'package:zhixin/ui/features/memory_search_panel.dart';
-import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/search_result_widgets.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -109,8 +109,10 @@ void main() {
     await settle(tester);
   }
 
-  Finder tileOf(String content) =>
-      find.ancestor(of: find.text(content), matching: find.byType(GroupRow));
+  Finder tileOf(String content) => find.ancestor(
+    of: find.text(content),
+    matching: find.byType(SearchResultRow),
+  );
 
   Future<void> openTileMenu(WidgetTester tester, String content) async {
     await tester.tap(
@@ -174,6 +176,9 @@ void main() {
     expect(find.text('你说的'), findsWidgets);
     expect(find.textContaining('来自作答'), findsOneWidget);
     expect(find.textContaining('来自讨论'), findsOneWidget);
+    // 来源行写日期与来源类型：作答条目写“来自 11月10日 作答”。
+    expect(find.text('来自 11月10日 作答'), findsOneWidget);
+    expect(find.text('来自 11月10日 讨论'), findsOneWidget);
     expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
     expect(find.textContaining('目标：概率论期末'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
@@ -184,7 +189,8 @@ void main() {
     await tester.tap(find.text('修改'));
     await settle(tester);
     expect(find.text('修改记忆'), findsOneWidget);
-    await tester.tap(find.text('取消'));
+    // 查找页顶栏也有“取消”，这里点弹窗自己的取消。
+    await tester.tap(find.text('取消').last);
     await settle(tester);
     expect(find.text('先给提示，再看完整解答'), findsOneWidget);
 
@@ -194,7 +200,7 @@ void main() {
     await tester.tap(find.text('恢复（延长有效期）'));
     await settle(tester);
     expect(find.text('选择日期'), findsOneWidget);
-    await tester.tap(find.text('取消'));
+    await tester.tap(find.text('取消').last);
     await settle(tester);
 
     expect(tester.takeException(), isNull);
@@ -326,10 +332,15 @@ void main() {
     expect(find.text('翻页记忆 45'), findsOneWidget);
     expect(find.text('翻页记忆 01'), findsNothing);
 
+    // 顶栏搜索框与范围胶囊各有一个横向 Scrollable，这里只取竖排的结果列表。
     final scrollable = find
         .descendant(
           of: find.byType(MemorySearchPanel),
-          matching: find.byType(Scrollable),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
         )
         .last;
     // 一页 20 条，45 条命中要再取两页；滚到接近底部时列表自动读下一页。

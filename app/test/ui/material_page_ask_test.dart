@@ -1,0 +1,512 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ai/ai_chat_service.dart';
+import 'package:zhixin/ai/buddy_prompt.dart';
+import 'package:zhixin/ai/llm_client.dart';
+import 'package:zhixin/ai/llm_config.dart';
+import 'package:zhixin/app.dart';
+import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/result.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/material_page_widgets.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
+
+import '../support/app_settle.dart';
+import 'workspace_support.dart';
+
+/// 记下每次回答请求拿到的上下文，用来确认“就这一页提问”把当前页传给了回答。
+class CapturingAi implements BuddyAi {
+  final List<BuddyContext> contexts = [];
+
+  @override
+  Future<Result<LlmConfig?>> config() async => const Success(null);
+
+  @override
+  Future<BuddyReply> ask({
+    required BuddyContext context,
+    required List<ChatMessage> history,
+    required String text,
+    String? inputMessageId,
+    List<LlmImage> images = const [],
+    void Function(String text)? onText,
+    LlmCancelToken? cancelToken,
+    LlmConfigSnapshot? configSnapshot,
+  }) async {
+    contexts.add(context);
+    const answer = '针对这一页的回答。';
+    onText?.call(answer);
+    return const BuddyReply(text: answer);
+  }
+}
+
+void main() {
+  registerWorkspaceTests();
+
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 480,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (finder.evaluate().isNotEmpty) return;
+    }
+    fail('等待界面出现超时：$finder');
+  }
+
+  Future<void> openApp(
+    WidgetTester tester, {
+    Size size = const Size(390, 900),
+    BuddyAi? ai,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(ZhixinApp(ai: ai));
+      scope = tester.state<AppScopeState>(find.byType(AppScope));
+      await scope!.ready;
+    });
+    await settle(tester);
+  }
+
+  /// 建一份三页的《高等数学讲义》，第三页正文含被引文字。
+  Future<String> seedMaterial(WidgetTester tester) async {
+    late String materialId;
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      materialId = await material.create(title: '高等数学讲义');
+      await material.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '第一页正文：若函数在含 x₀ 的开区间内具有直到 n+1 阶的导数。',
+        label: '3.1 导数',
+      );
+      await material.addPage(
+        materialId: materialId,
+        pageNo: 2,
+        content: '第二页正文：泰勒公式把函数展开为多项式与余项之和。',
+        label: '3.2 泰勒公式',
+      );
+      await material.addPage(
+        materialId: materialId,
+        pageNo: 3,
+        content: '第三页正文：其中余项称为拉格朗日型余项，这里讨论它的余项公式。',
+        label: '3.3 余项',
+      );
+    });
+    return materialId;
+  }
+
+  Future<void> pushMaterial(
+    WidgetTester tester,
+    String materialId, {
+    int? pageFrom,
+    int? pageTo,
+    String? stepTitle,
+    String? citationQuote,
+    bool? citationVerified,
+  }) async {
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => MaterialDetailPage(
+          materialId: materialId,
+          pageFrom: pageFrom,
+          pageTo: pageTo,
+          stepTitle: stepTitle,
+          citationQuote: citationQuote,
+          citationVerified: citationVerified,
+        ),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Future<int?> readPage(WidgetTester tester, String materialId) async {
+    final material = await tester.runAsync(
+      () => scope!.library.material.byId(materialId),
+    );
+    return material?.lastReadPage;
+  }
+
+  Future<void> waitForReadPage(
+    WidgetTester tester,
+    String materialId,
+    int expected,
+  ) async {
+    for (var round = 0; round < 80; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (await readPage(tester, materialId) == expected) return;
+    }
+    fail('等待 last_read_page=$expected 超时');
+  }
+
+  testWidgets('材料页单页阅读：页首大号页码、17sp/1.75 正文、底部滑条与提问入口', (tester) async {
+    await openApp(tester);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(tester, materialId);
+
+    await pumpUntil(tester, find.text('第一页正文：若函数在含 x₀ 的开区间内具有直到 n+1 阶的导数。'));
+    expect(find.byType(MaterialPageHeading), findsOneWidget);
+    expect(find.text('1 / 3 页'), findsOneWidget);
+    expect(find.byType(MaterialPageScrubber), findsOneWidget);
+    expect(find.byKey(const ValueKey('material-page-slider')), findsOneWidget);
+    expect(find.text('第 1 页'), findsOneWidget);
+    expect(find.text('就这一页提问'), findsOneWidget);
+    // 正文 17sp、行高 1.75，不套卡片外框。
+    final content = tester.widget<Text>(
+      find.byKey(const ValueKey('material-page-content-1')),
+    );
+    expect(content.style?.fontSize, 17);
+    expect(content.style?.height, 1.75);
+    expect(find.text('3.1 导数'), findsOneWidget);
+
+    // 打开第 1 页也记一次阅读进度。
+    await waitForReadPage(tester, materialId, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('滑条翻页更新页码、正文与 last_read_page，重开回到上次页', (tester) async {
+    await openApp(tester);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(tester, materialId);
+    await pumpUntil(tester, find.text('第 1 页'));
+
+    await tester.drag(
+      find.byKey(const ValueKey('material-page-slider')),
+      const Offset(600, 0),
+    );
+    await settle(tester);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    expect(find.text('第 3 页'), findsOneWidget);
+    expect(find.textContaining('拉格朗日型余项'), findsOneWidget);
+    await waitForReadPage(tester, materialId, 3);
+
+    // 返回再打开：接着上次读到的第 3 页，不从头开始。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    expect(find.byType(MaterialDetailPage), findsNothing);
+    await pushMaterial(tester, materialId);
+    await pumpUntil(tester, find.text('3 / 3 页'));
+    expect(find.textContaining('拉格朗日型余项'), findsOneWidget);
+    expect(find.text('第 3 页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('就这一页提问在本页下方展开输入条并聚焦，翻页后上下文跟着更新', (tester) async {
+    await openApp(tester);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(tester, materialId);
+    await pumpUntil(tester, find.text('第 1 页'));
+
+    expect(find.byKey(const ValueKey('material-ask-panel')), findsNothing);
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    // 没有跳去别的页，也没有用系统弹窗：输入条就在本页下方。
+    expect(find.byType(MaterialDetailPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('material-ask-panel')), findsOneWidget);
+    expect(find.text('关于《高等数学讲义》第 1 页'), findsOneWidget);
+    expect(find.text('1 / 3 页'), findsOneWidget);
+    final askField = find.descendant(
+      of: find.byKey(const ValueKey('material-ask-panel')),
+      matching: find.byType(EditableText),
+    );
+    expect(askField, findsOneWidget);
+    expect(tester.widget<EditableText>(askField).focusNode.hasFocus, isTrue);
+    expect(find.text('收起'), findsOneWidget);
+
+    // 输入条展开期间翻到第 3 页：上下文行改成第 3 页，草稿保留。
+    await tester.enterText(askField, '拉格朗日余项里的 ξ 怎么取？');
+    await tester.pump();
+    await tester.drag(
+      find.byKey(const ValueKey('material-page-slider')),
+      const Offset(600, 0),
+    );
+    await settle(tester);
+    expect(find.text('关于《高等数学讲义》第 3 页'), findsOneWidget);
+    expect(find.text('拉格朗日余项里的 ξ 怎么取？'), findsOneWidget);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+
+    // 收起保留草稿，再次展开仍是同一段话。
+    await tester.tap(find.text('收起'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('material-ask-panel')), findsNothing);
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.text('拉格朗日余项里的 ξ 怎么取？'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('发送页内问题后进入新建讨论，消息与回答都带当前材料页', (tester) async {
+    final ai = CapturingAi();
+    await openApp(tester, size: const Size(390, 1400), ai: ai);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(tester, materialId);
+    await pumpUntil(tester, find.text('第 1 页'));
+
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final askField = find.descendant(
+      of: find.byKey(const ValueKey('material-ask-panel')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(askField, '拉格朗日余项里的 ξ 到底在哪取？');
+    await tester.pump();
+    await tester.tap(find.byIcon(FLucideIcons.arrowUp));
+    await pumpUntil(tester, find.byType(DiscussionPage));
+    await settle(tester);
+
+    // 首条消息与新讨论都带着当前材料页：回答取到第 1 页。
+    expect(find.text('拉格朗日余项里的 ξ 到底在哪取？'), findsWidgets);
+    expect(find.text('关于《高等数学讲义》第 1 页'), findsOneWidget);
+    for (var round = 0; round < 100 && ai.contexts.isEmpty; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+    }
+    expect(ai.contexts, isNotEmpty);
+    expect(ai.contexts.first.material?.id, materialId);
+    expect(ai.contexts.first.materialPage?.pageNo, 1);
+
+    final records = await tester.runAsync(
+      () => scope!.chat.discussion.records(),
+    );
+    expect(records, isNotEmpty);
+    final record = records!.first;
+    expect(record.materialId, materialId);
+    expect(
+      await tester.runAsync(() => scope!.chat.discussion.history(record.id)),
+      isNotEmpty,
+    );
+
+    // 已有讨论里继续问：当前页仍传给回答。
+    final composer = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is EditableText && !widget.readOnly,
+      ),
+    );
+    await tester.enterText(composer.last, '那它的误差怎么估计？');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await settle(tester);
+    expect(ai.contexts, hasLength(2));
+    expect(ai.contexts.last.material?.id, materialId);
+    expect(ai.contexts.last.materialPage?.pageNo, 1);
+
+    // 返回材料页：仍停在第 1 页，输入条已清空收起。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    expect(find.text('1 / 3 页'), findsOneWidget);
+    expect(find.byKey(const ValueKey('material-ask-panel')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点页码翻到第 2 页再提问，消息带的是当前第 2 页', (tester) async {
+    final ai = CapturingAi();
+    await openApp(tester, size: const Size(390, 1400), ai: ai);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(tester, materialId, pageFrom: 2, pageTo: 2);
+
+    // 从引用或学习步骤定位到第 2 页。
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    expect(find.text('第二页正文：泰勒公式把函数展开为多项式与余项之和。'), findsOneWidget);
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('material-ask-panel')),
+        matching: find.byType(EditableText),
+      ),
+      '泰勒公式的余项怎么理解？',
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(FLucideIcons.arrowUp));
+    await pumpUntil(tester, find.byType(DiscussionPage));
+
+    for (var round = 0; round < 100 && ai.contexts.isEmpty; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+    }
+    expect(ai.contexts, isNotEmpty);
+    // 回答在真实异步里落库；等正文出现再收动画，避免边生成边等时被持续动画拖住。
+    await pumpUntil(tester, find.textContaining('针对这一页的回答'));
+    await settle(tester);
+    expect(ai.contexts.first.material?.id, materialId);
+    expect(ai.contexts.first.materialPage?.pageNo, 2);
+    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从引用跳转：页首写原文已核对，被引文字主色浅底加下划线', (tester) async {
+    await openApp(tester);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(
+      tester,
+      materialId,
+      pageFrom: 3,
+      pageTo: 3,
+      stepTitle: '引用原文',
+      citationQuote: '拉格朗日型余项',
+      citationVerified: true,
+    );
+    await pumpUntil(tester, find.text('3 / 3 页'));
+
+    final status = find.byKey(const ValueKey('material-citation-status'));
+    expect(status, findsOneWidget);
+    expect(find.text('原文已核对'), findsOneWidget);
+    expect(find.byIcon(FLucideIcons.check), findsOneWidget);
+    final colors = tester
+        .element(find.byType(MaterialDetailPage))
+        .zhixin
+        .colors;
+    final statusBox = tester.widget<DecoratedBox>(
+      find.descendant(of: status, matching: find.byType(DecoratedBox)).first,
+    );
+    expect((statusBox.decoration as ShapeDecoration).color, colors.primarySoft);
+    expect(
+      tester.widget<Text>(find.text('原文已核对')).style?.color,
+      colors.primary,
+    );
+
+    // 被引文字在正文里用主色浅底与主色下划线标出。
+    final content = tester.widget<Text>(
+      find.byKey(const ValueKey('material-page-content-3')),
+    );
+    final spans = (content.textSpan as TextSpan).children!;
+    final marked = spans.where((span) {
+      final style = span.style;
+      return style?.backgroundColor != null &&
+          span is TextSpan &&
+          span.text == '拉格朗日型余项';
+    });
+    expect(marked, hasLength(1));
+    final markedStyle = marked.single.style!;
+    expect(markedStyle.backgroundColor, colors.primarySoft);
+    expect(markedStyle.decoration, TextDecoration.underline);
+    expect(markedStyle.decorationColor, colors.primary);
+    expect(find.text('引文已核对'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从引用跳转但引文对不上：页首用提醒色底纹写待核实，不用错误红', (tester) async {
+    await openApp(tester);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(
+      tester,
+      materialId,
+      pageFrom: 3,
+      pageTo: 3,
+      stepTitle: '引用原文',
+      citationQuote: '这段引文在原文里并不存在',
+      citationVerified: false,
+    );
+    await pumpUntil(tester, find.text('3 / 3 页'));
+
+    final status = find.byKey(const ValueKey('material-citation-status'));
+    expect(find.text('待核实'), findsOneWidget);
+    expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
+    final colors = tester
+        .element(find.byType(MaterialDetailPage))
+        .zhixin
+        .colors;
+    final statusBox = tester.widget<DecoratedBox>(
+      find.descendant(of: status, matching: find.byType(DecoratedBox)).first,
+    );
+    expect(
+      (statusBox.decoration as ShapeDecoration).color,
+      colors.attentionContainer,
+    );
+    final alert = tester.widget<Text>(find.text('待核实'));
+    expect(alert.style?.color, colors.onAttentionContainer);
+    expect(alert.style?.color, isNot(colors.error));
+    expect(find.text('引文待核实'), findsOneWidget);
+    // 对不上时说明没有标出位置，不假装高亮。
+    expect(find.textContaining('对不上'), findsOneWidget);
+    final content = tester.widget<Text>(
+      find.byKey(const ValueKey('material-page-content-3')),
+    );
+    expect(content.textSpan, isNull, reason: '没有对上的引文不做高亮');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('图片页显示页面图像，并与文字共存', (tester) async {
+    await openApp(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      materialId = await material.create(title: '扫描讲义');
+      await scope!.testing.materials.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '图片页的文字说明。',
+        imageHash: 'f' * 64,
+      );
+    });
+    await pushMaterial(tester, materialId);
+    await pumpUntil(tester, find.text('图片页的文字说明。'));
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.text('1 / 1 页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('横屏与放大文字下材料页与输入条不溢出', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: const Size(844, 420));
+    late String materialId;
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      materialId = await material.create(title: '高等数学讲义：泰勒公式与拉格朗日余项');
+      await material.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '若函数 f(x) 在含有 x₀ 的某个开区间 (a, b) 内具有直到 (n+1) 阶的导数，则对任一 x ∈ (a, b)，有泰勒公式。',
+      );
+      await material.addPage(
+        materialId: materialId,
+        pageNo: 2,
+        content: '其中余项称为拉格朗日型余项。',
+      );
+    });
+    await pushMaterial(tester, materialId);
+    await pumpUntil(tester, find.text('1 / 2 页'));
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.text('关于《高等数学讲义：泰勒公式与拉格朗日余项》第 1 页'), findsOneWidget);
+    expect(find.byKey(const ValueKey('material-ask-panel')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
