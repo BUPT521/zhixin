@@ -2,7 +2,7 @@ version: "2"
 
 sql:
   - engine: "postgresql"
-    schema: "internal/store/schema.sql"
+    schema: "internal/store/pg/schema.sql"
     queries: "internal/store/queries"
     gen:
       go:
