@@ -48,6 +48,8 @@ flutter test
 
 界面用例里的 `preview()` 用来出预览截图：把 `ZHIXIN_UI_PREVIEW_DIR` 设成一个目录再跑对应用例，页面会按 2 倍像素截成 PNG 放进去。测试引擎只带一份占位字体，所有字形都画成方块，所以设了这个变量之后，`test/support/preview_fonts.dart` 会从系统里找一份中文字体（Windows 取微软雅黑，Linux 与 macOS 取 Noto 与苹方，也可以用 `ZHIXIN_PREVIEW_FONT` 指定文件），连同 Flutter 的图标字体与 Forui 的 Inter、Lucide 一起加载，再把两套主题的字族固定到它，截图里的标题、正文与图标才读得出内容；没有设这个变量时不加载任何字体，用例仍按占位字体的宽度判断布局与换行。
 
+合成大库性能基线默认跳过，设置 `ZHIXIN_LARGE_LIB_BENCH=1` 后运行 `flutter test test/evaluation/large_library_bench_test.dart -r expanded`，生成空库与含 400 道题、约 480 万字符讲义和 160 MiB 附件的固定种子数据集，量出冷/热打开、记录页、索引刷新、导出与预检的耗时、RSS 峰值与临时磁盘峰值；数字与复现说明见 [S2 第 5.1 节](../docs/S2后客户端实现审查.md#51-合成大库基线2026-12-17)。
+
 ## 目录
 
 ```
@@ -57,7 +59,7 @@ lib/
 ├── app_composition.dart / app_maintenance.dart / app_space_coordinator.dart ← 应用根装配、首帧后的索引与同步维护、账号空间切换
 ├── app_services.dart                        ← 七组服务（对话、学习、材料、记忆、设置、数据、账号）
 ├── ai/                                     ← 模型配置、HTTP 客户端、搭子提示词、8 项扁平工具与代理循环
-├── application/                            ← 用例：对话、学习、计划、学习时长、材料与云端 PDF 解析、检索、记忆、设置、账号、行级同步、云端备份、撤销、更新检查与反馈
+├── application/                            ← 用例：对话、学习、计划、学习时长、材料与云端 PDF 解析、检索、记忆、人格清单、设置、账号、行级同步、云端备份、撤销、更新检查与反馈
 ├── data/
 │   ├── db/                                 ← drift 表结构与索引（docs/01 的唯一结构来源）、开库、访问协调、无损升级与写入事务
 │   │   └── drift/queries/                  ← 一张表一个 .drift 文件，由 build_runner 生成类型化方法
@@ -67,11 +69,9 @@ lib/
 │   ├── repository/                         ← 目标、材料、讨论、题目、作答、事项、学习时长、记忆、操作回执与同步仓储
 │   └── vector/                             ← 单一 zvec 文档混合 collection：C 库桥接、嵌入编码、索引存储与后台 isolate
 ├── domain/
-│   ├── models/                             ← 数据对象、值对象（ClockTime、TimeRange、Score、EvidenceId）与序列化
-│   └── rules/                              ← 时间口径、检索切词、记忆范围、掌握度、版本比较、schema 与同步协议版本
+│   ├── models/                             ← 数据对象、值对象（ClockTime、TimeRange、Score、EvidenceId）与序列化；对话人格对象与 800 字校验
+│   └── rules/                              ← 时间口径、检索切词、记忆范围、掌握度、版本比较、schema 与同步协议版本；四个内置人格
 ├── platform/                               ← 应用信息、提示词资源、发布清单签名公钥、应用路径与旧布局清理
-├── plugins/
-│   └── persona/                            ← 对话人格：对象与 800 字校验、四个内置人格、app_meta 读写
 └── ui/                                     ← 四栏（现在、记录、安排、我的）与二级页：记录查找、单流工作区、题目练习、材料与材料详情、记忆与记忆查找、安排查找、账号、云端备份、设置、开发者、语义索引、模型代理密钥、反馈、关于、法务文本与引导；页面导航在 navigation.dart，文案在 copy.dart
 native/zvec_bridge/                          ← C++ 桥接层：按路径加载 zvec 0.9.0 的 C 库、翻译结构体、把查询结果整理成 JSON；C API 头文件在 third_party/zvec/
 hook/build.dart                              ← 原生资产构建钩子：编译上面的桥接层，Dart 侧用 @Native 绑定加载
@@ -185,9 +185,9 @@ S2 二级页包括讨论与单流工作区（`discussion_page.dart` 与 `discuss
 
 ## 对话人格与原生能力
 
-1.0.0 架构取消了第一方插件体系：`lib/plugins/` 下只保留 `persona/`，插件清单、权限门面、插件页与 `plugin.enabled.*` 键都已移除（[ADR-0124](../docs/adr/0124-单集合混合检索、记忆统计简化与能力原生化.md)）。人格设定收归“个性与设置”（见 [02 第 3.13 节](../docs/02-产品与交互.md#313-对话人格与系统分享)），系统分享与分屏拖拽由主工程的原生接收通道直接处理，不要求用户先到独立页面启用或授权。
+1.0.0 架构取消了插件体系：`lib/plugins/` 已整体移除，插件清单、权限门面、插件页与 `plugin.enabled.*` 键都已移除（[ADR-0124](../docs/adr/0124-单集合混合检索、记忆统计简化与能力原生化.md)）。人格设定收归“个性与设置”（见 [02 第 3.13 节](../docs/02-产品与交互.md#313-对话人格与系统分享)），系统分享与分屏拖拽由主工程的原生接收通道直接处理，不要求用户先到独立页面启用或授权。
 
-- 人格数据与读写集中在 `lib/plugins/persona/`：`persona.dart` 定义 `Persona` 与按码位计数的 800 字校验，超过时由 `validatePersonaText` 说明超出的字数，不静默截断；`builtin_personas.dart` 是四个内置人格（温和讲题、简短直接、苏格拉底追问、先立提纲）；`persona_catalog.dart` 读写 `app_meta` 的 `persona.items` 与 `persona.active`，第一次运行写入内置人格，启用人格时写入标识、停用写入空串，整库恢复与清空之后重新读取。
+- 人格模型与内置人格在领域层：`lib/domain/models/persona.dart` 定义 `Persona` 与按码位计数的 800 字校验，超过时由 `validatePersonaText` 说明超出的字数，不静默截断；`lib/domain/rules/builtin_personas.dart` 是四个内置人格（温和讲题、简短直接、苏格拉底追问、先立提纲）；`lib/application/persona_catalog.dart` 读写 `app_meta` 的 `persona.items` 与 `persona.active`，第一次运行写入内置人格，启用人格时写入标识、停用写入空串，整库恢复与清空之后重新读取；`SettingsPersonaStore` 把设置仓接到 `PersonaStore` 接口，目录只经 `SettingsServices.personas` 访问。
 - 管理入口在“我的 → 对话与学习风格”与设置页的“学习”一节，打开 [ui/persona_dialog.dart](lib/ui/persona_dialog.dart) 选择内置风格或停用，也可以粘贴别人分享的纯文本、新建、编辑与删除自定义风格，文本超过 800 个码位时由校验说明超出的字数。人格段落由 `ai/buddy_prompt_builder.dart` 拼在核心规则之后、当前时间与记忆之前，启用人格时另有一条规则说明用户本轮说明、人格与记忆讲解偏好的顺序与边界；停用后下一次请求不再带人格段落，读取到超长文本时用 `truncateCodePoints` 兜底。
 - 人格设置写在 `app_meta`，经 `SettingsRepository.setMetadata` 写入，不形成 `sync_outbox` 行，也不进入同步；整库 `.zhixin.zip` 备份包含 `app_meta`，恢复或清空之后下一轮回答与重新打开的页面读恢复后的状态。
 
