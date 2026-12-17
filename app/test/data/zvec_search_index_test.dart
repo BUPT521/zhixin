@@ -169,6 +169,75 @@ void main() {
     );
   });
 
+  test('服务层原生 MultiQuery 与默认双路在真实 zvec 上给出一致结果', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final dualRoot = await Directory.systemTemp.createTemp('zhixin-dual-');
+    final nativeRoot = await Directory.systemTemp.createTemp('zhixin-native-');
+    final db = await openTestDb();
+    addTearDown(() async {
+      await db.close();
+      for (final root in [dualRoot, nativeRoot]) {
+        try {
+          await root.delete(recursive: true);
+        } on FileSystemException {
+          // 清不掉时留给系统临时目录。
+        }
+      }
+    });
+    await _seed(db);
+    final repository = EvidenceRepository(db);
+    final dual = SearchIndexService(
+      repository: repository,
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
+      indexPath: dualRoot.path,
+      storeOpener: _opener(dualRoot.path),
+      queryTimeout: const Duration(seconds: 20),
+    );
+    final native = SearchIndexService(
+      repository: repository,
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
+      indexPath: nativeRoot.path,
+      storeOpener: _opener(nativeRoot.path),
+      queryTimeout: const Duration(seconds: 20),
+      nativeHybrid: true,
+    );
+    addTearDown(() async {
+      await dual.close();
+      await native.close();
+    });
+    expect((await dual.refresh()).failed, 0);
+    expect((await native.refresh()).failed, 0);
+
+    final expected = await dual.search(
+      _querySynonym,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    final actual = await native.search(
+      _querySynonym,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(actual.usable, isTrue);
+    expect(actual.keywordOnly, isFalse);
+    expect(actual.entries, expected.entries);
+    expect(
+      actual.hits.map((hit) => hit.identity).toList(),
+      expected.hits.map((hit) => hit.identity).toList(),
+    );
+    for (var index = 0; index < actual.hits.length; index++) {
+      expect(
+        actual.hits[index].score.value,
+        closeTo(expected.hits[index].score.value, 1e-5),
+      );
+      expect(actual.hits[index].snippet, expected.hits[index].snippet);
+    }
+    expect(actual.hits.every((hit) => !hit.semantic), isTrue);
+  });
+
   test('索引写到磁盘之后重开一份服务仍能检索', () async {
     if (reason != null) {
       markTestSkipped(reason);

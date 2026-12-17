@@ -140,6 +140,7 @@ class SearchIndexService {
     this.cacheWrites,
     this.shareSignature,
     bool Function()? networkAllowed,
+    this.nativeHybrid = false,
   }) : _client = initialClient,
        _canSend = initialShareFilter,
        _openStoreOverride = storeOpener,
@@ -177,6 +178,13 @@ class SearchIndexService {
   final Future<bool> Function()? cacheWrites;
   final String Function()? shareSignature;
   final bool Function()? _allowNetwork;
+
+  /// 是否启用原生 MultiQuery 融合路径做检索对照；默认仍走向量/全文两路并行
+  /// 加应用层 RRF，只有测量后再决定是否切换。
+  ///
+  /// 原生一路不返回命中来自哪条子查询，因此这个对照路径暂不标 `semantic`；
+  /// 候选顺序、分数与回库核对结果仍与默认路径同一口径。
+  final bool nativeHybrid;
 
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
 
@@ -375,6 +383,15 @@ class SearchIndexService {
     Duration? timeout,
     IndexCancelToken? cancelToken,
   }) async {
+    if (nativeHybrid && client != null) {
+      return _searchNativeHybrid(
+        query,
+        scope: scope,
+        limit: limit,
+        timeout: timeout,
+        cancelToken: cancelToken,
+      );
+    }
     final embedding = client;
     final spec = _activeSpec;
     final generation = _generation;
@@ -617,63 +634,21 @@ class SearchIndexService {
       final vectorKeys = {
         for (final match in vectorCandidates) match.sourceKey,
       };
-      final indexMs = indexStarted.elapsedMilliseconds;
-      final terms = searchTerms(query);
-      final stubs = <EvidenceHit>[];
-      var verifiedOut = 0;
-      final seenSources = <String>{};
-      for (final candidate in candidates) {
-        if (!seenSources.add(candidate.sourceKey)) continue;
-        final locator = candidate.locator;
-        if (locator == null) {
-          verifiedOut++;
-          continue;
-        }
-        final semanticOnly =
-            vectorKeys.contains(candidate.sourceKey) &&
-            !textKeys.contains(candidate.sourceKey);
-        stubs.add(hitForCandidate(locator, candidate, semantic: semanticOnly));
-      }
-      final verified = await repository.verify(
-        stubs,
+      return await _finishSearch(
+        query: query,
         scope: scope,
         limit: limit,
-      );
-      verifiedOut += verified.rejected;
-      final chunkOf = <String, int>{};
-      for (final candidate in candidates) {
-        chunkOf.putIfAbsent(candidate.sourceKey, () => candidate.chunk);
-      }
-      EvidenceHit withSnippet(EvidenceHit fresh) {
-        final chunk = chunkOf[fresh.identity];
-        return fresh.copyWith(
-          literal: false,
-          snippet: searchSnippet(
-            fresh.text,
-            terms,
-            limit: 100,
-            fallbackAt: chunk == null
-                ? null
-                : semanticChunkStartOf(fresh.text, chunk),
-          ),
-        );
-      }
-
-      final hits = [for (final fresh in verified.hits) withSnippet(fresh)];
-      _requireCurrent(generation);
-      return IndexResult(
-        hits: hits,
+        candidates: candidates,
+        textKeys: textKeys,
+        vectorKeys: vectorKeys,
         entries: entries,
+        embedMs: embedMs,
+        indexMs: indexStarted.elapsedMilliseconds,
+        total: total,
+        generation: generation,
         embedFailure: embedFailure,
         vectorFailure: vectorFailure,
         textFailure: textFailure,
-        timings: EvidenceTimings(
-          embedMs: embedMs,
-          indexMs: indexMs,
-          totalMs: total.elapsedMilliseconds,
-          verifiedOut: verifiedOut,
-          candidates: candidates.length,
-        ),
       );
     } on TimeoutException {
       return IndexResult(
@@ -696,6 +671,362 @@ class SearchIndexService {
           embedMs: embedMs,
           totalMs: total.elapsedMilliseconds,
         ),
+      );
+    }
+  }
+
+  /// 把已经融合好的候选回业务库核对，并构造带摘要的检索结果。
+  Future<IndexResult> _finishSearch({
+    required String query,
+    required EvidenceScope scope,
+    required int limit,
+    required List<StoredVector> candidates,
+    required Set<String> textKeys,
+    required Set<String> vectorKeys,
+    required int entries,
+    required int embedMs,
+    required int indexMs,
+    required Stopwatch total,
+    required int generation,
+    required IndexFailure embedFailure,
+    required IndexFailure vectorFailure,
+    required IndexFailure textFailure,
+  }) async {
+    final terms = searchTerms(query);
+    final stubs = <EvidenceHit>[];
+    var verifiedOut = 0;
+    final seenSources = <String>{};
+    for (final candidate in candidates) {
+      if (!seenSources.add(candidate.sourceKey)) continue;
+      final locator = candidate.locator;
+      if (locator == null) {
+        verifiedOut++;
+        continue;
+      }
+      final semanticOnly =
+          vectorKeys.contains(candidate.sourceKey) &&
+          !textKeys.contains(candidate.sourceKey);
+      stubs.add(hitForCandidate(locator, candidate, semantic: semanticOnly));
+    }
+    final verified = await repository.verify(stubs, scope: scope, limit: limit);
+    verifiedOut += verified.rejected;
+    final chunkOf = <String, int>{};
+    for (final candidate in candidates) {
+      chunkOf.putIfAbsent(candidate.sourceKey, () => candidate.chunk);
+    }
+    EvidenceHit withSnippet(EvidenceHit fresh) {
+      final chunk = chunkOf[fresh.identity];
+      return fresh.copyWith(
+        literal: false,
+        snippet: searchSnippet(
+          fresh.text,
+          terms,
+          limit: 100,
+          fallbackAt: chunk == null
+              ? null
+              : semanticChunkStartOf(fresh.text, chunk),
+        ),
+      );
+    }
+
+    final hits = [for (final fresh in verified.hits) withSnippet(fresh)];
+    _requireCurrent(generation);
+    return IndexResult(
+      hits: hits,
+      entries: entries,
+      embedFailure: embedFailure,
+      vectorFailure: vectorFailure,
+      textFailure: textFailure,
+      timings: EvidenceTimings(
+        embedMs: embedMs,
+        indexMs: indexMs,
+        totalMs: total.elapsedMilliseconds,
+        verifiedOut: verifiedOut,
+        candidates: candidates.length,
+      ),
+    );
+  }
+
+  /// 对照用的原生 MultiQuery 路径：先取查询向量，再一次混合查询并回库核对。
+  ///
+  /// 默认的 [search] 仍让全文查询与查询向量并行；这条路径在嵌入慢时会更晚
+  /// 返回，只有对照测量后再决定是否切换。混合查询失败或查询向量不可用时退回
+  /// 同一集合的全文一路，二者都不可用才判失败。
+  Future<IndexResult> _searchNativeHybrid(
+    String query, {
+    required EvidenceScope scope,
+    int limit = 6,
+    Duration? timeout,
+    IndexCancelToken? cancelToken,
+  }) async {
+    final embedding = client;
+    final spec = _activeSpec;
+    final generation = _generation;
+    final effectiveTimeout = timeout ?? queryTimeout;
+    final total = Stopwatch()..start();
+    if (cancelToken?.cancelled == true) {
+      return const IndexResult(failure: IndexFailure.cancelled);
+    }
+    if (scope.isAnswerContext &&
+        scope.goalId == null &&
+        scope.conversationId == null &&
+        scope.broughtIdentities.isEmpty) {
+      return const IndexResult();
+    }
+    final prefilter = vectorPrefilterFor(scope);
+    final candidateLimit = prefilter == null
+        ? (scope.limitsToAll ? limit * 4 : limit * 20)
+        : limit * 8;
+    final k = math.min(400, math.max(limit, candidateLimit));
+    final indexStarted = Stopwatch()..start();
+    final embedStarted = Stopwatch()..start();
+    List<double>? vector;
+    var embedFailure = IndexFailure.none;
+    if (embedding == null) {
+      embedFailure = IndexFailure.notConfigured;
+    } else if (embedding.usesNetwork && !_canUseNetwork) {
+      embedFailure = IndexFailure.error;
+    } else {
+      try {
+        vector = await embedding.embed(query).timeout(effectiveTimeout);
+      } catch (error) {
+        if (generation != _generation || cancelToken?.cancelled == true) {
+          return IndexResult(
+            failure: IndexFailure.cancelled,
+            timings: EvidenceTimings(
+              embedMs: embedStarted.elapsedMilliseconds,
+              totalMs: total.elapsedMilliseconds,
+            ),
+          );
+        }
+        embedFailure = error is TimeoutException
+            ? IndexFailure.timeout
+            : IndexFailure.error;
+      }
+      if (cancelToken?.cancelled == true || generation != _generation) {
+        return IndexResult(
+          failure: IndexFailure.cancelled,
+          timings: EvidenceTimings(
+            embedMs: embedStarted.elapsedMilliseconds,
+            totalMs: total.elapsedMilliseconds,
+          ),
+        );
+      }
+    }
+    final embedMs = embedStarted.elapsedMilliseconds;
+
+    var candidates = const <StoredVector>[];
+    var entries = 0;
+    var vectorFailure = IndexFailure.none;
+    var textFailure = IndexFailure.none;
+    var routed = false;
+    final queryVector = vector;
+    if (queryVector != null && embedding != null) {
+      try {
+        final found = await _hybridCandidates(
+          generation: generation,
+          spec: spec,
+          text: ftsQuery(query),
+          vector: queryVector,
+          k: k,
+          prefilter: prefilter,
+        ).timeout(_remainingBudget(total, effectiveTimeout));
+        final error = found.error;
+        if (error == null) {
+          candidates = found.hits;
+          entries = found.entries;
+          routed = true;
+          _lastQueryFailure = null;
+        } else if (_closed || generation != _generation) {
+          return IndexResult(
+            failure: IndexFailure.cancelled,
+            timings: EvidenceTimings(
+              embedMs: embedMs,
+              totalMs: total.elapsedMilliseconds,
+            ),
+          );
+        } else {
+          _forgetClosedStore(error);
+          vectorFailure = error is TimeoutException
+              ? IndexFailure.timeout
+              : IndexFailure.error;
+          _recordQueryFailure(
+            '原生混合查询失败',
+            error,
+            found.stack ?? StackTrace.empty,
+          );
+        }
+      } on TimeoutException {
+        vectorFailure = IndexFailure.timeout;
+      } catch (error, stack) {
+        if (_closed || generation != _generation) {
+          return IndexResult(
+            failure: IndexFailure.cancelled,
+            timings: EvidenceTimings(
+              embedMs: embedMs,
+              totalMs: total.elapsedMilliseconds,
+            ),
+          );
+        }
+        _forgetClosedStore(error);
+        vectorFailure = IndexFailure.error;
+        _recordQueryFailure('原生混合查询失败', error, stack);
+      }
+    }
+
+    if (!routed) {
+      try {
+        final text = await _textCandidates(
+          generation: generation,
+          spec: spec,
+          query: ftsQuery(query),
+          k: k,
+          prefilter: prefilter,
+        ).timeout(_remainingBudget(total, effectiveTimeout));
+        if (text.error == null) {
+          candidates = text.candidates;
+          entries = text.entries;
+          routed = true;
+        } else if (_closed || generation != _generation) {
+          return IndexResult(
+            failure: IndexFailure.cancelled,
+            timings: EvidenceTimings(
+              embedMs: embedMs,
+              totalMs: total.elapsedMilliseconds,
+            ),
+          );
+        } else {
+          _forgetClosedStore(text.error!);
+          textFailure = text.error is TimeoutException
+              ? IndexFailure.timeout
+              : IndexFailure.error;
+          _recordQueryFailure(
+            '检索的关键词一路失败',
+            text.error!,
+            text.stack ?? StackTrace.empty,
+          );
+        }
+      } on TimeoutException {
+        textFailure = IndexFailure.timeout;
+      } catch (error, stack) {
+        if (_closed || generation != _generation) {
+          return IndexResult(
+            failure: IndexFailure.cancelled,
+            timings: EvidenceTimings(
+              embedMs: embedMs,
+              totalMs: total.elapsedMilliseconds,
+            ),
+          );
+        }
+        _forgetClosedStore(error);
+        textFailure = IndexFailure.error;
+        _recordQueryFailure('检索的关键词一路失败', error, stack);
+      }
+    }
+    if (_closed || generation != _generation) {
+      return IndexResult(
+        failure: IndexFailure.cancelled,
+        timings: EvidenceTimings(
+          embedMs: embedMs,
+          totalMs: total.elapsedMilliseconds,
+        ),
+      );
+    }
+    if (!routed) {
+      final timedOut =
+          embedFailure == IndexFailure.timeout ||
+          vectorFailure == IndexFailure.timeout ||
+          textFailure == IndexFailure.timeout;
+      return IndexResult(
+        failure: timedOut ? IndexFailure.timeout : IndexFailure.error,
+        embedFailure: embedFailure,
+        vectorFailure: vectorFailure,
+        textFailure: textFailure,
+        timings: EvidenceTimings(
+          embedMs: embedMs,
+          totalMs: total.elapsedMilliseconds,
+        ),
+      );
+    }
+
+    try {
+      return await _finishSearch(
+        query: query,
+        scope: scope,
+        limit: limit,
+        candidates: candidates,
+        // 原生 MultiQuery 不返回每路候选来源，对照路径不标按意思，避免给
+        // 关键词命中贴错标签；回库核对与摘要口径与默认路径一致。
+        textKeys: const {},
+        vectorKeys: const {},
+        entries: entries,
+        embedMs: embedMs,
+        indexMs: indexStarted.elapsedMilliseconds,
+        total: total,
+        generation: generation,
+        embedFailure: embedFailure,
+        vectorFailure: vectorFailure,
+        textFailure: textFailure,
+      );
+    } on TimeoutException {
+      return IndexResult(
+        failure: generation == _generation && !_closed
+            ? IndexFailure.timeout
+            : IndexFailure.cancelled,
+        timings: EvidenceTimings(
+          embedMs: embedMs,
+          totalMs: total.elapsedMilliseconds,
+        ),
+      );
+    } catch (_) {
+      return IndexResult(
+        failure: generation == _generation && !_closed
+            ? IndexFailure.error
+            : IndexFailure.cancelled,
+        timings: EvidenceTimings(
+          embedMs: embedMs,
+          totalMs: total.elapsedMilliseconds,
+        ),
+      );
+    }
+  }
+
+  Future<
+    ({List<StoredVector> hits, int entries, Object? error, StackTrace? stack})
+  >
+  _hybridCandidates({
+    required int generation,
+    required EmbeddingModelSpec spec,
+    required String text,
+    required List<double> vector,
+    required int k,
+    required VectorPrefilter? prefilter,
+  }) async {
+    try {
+      final store = await _requireStore(generation, spec);
+      final result = await _useStore(generation, () async {
+        final hits = await store.searchHybrid(
+          text,
+          vector,
+          k: k,
+          prefilter: prefilter,
+        );
+        final entries = await store.entryCount();
+        return (hits: hits, entries: entries);
+      });
+      _requireCurrent(generation);
+      return (
+        hits: result.hits,
+        entries: result.entries,
+        error: null,
+        stack: null,
+      );
+    } catch (error, stack) {
+      return (
+        hits: const <StoredVector>[],
+        entries: 0,
+        error: error,
+        stack: stack,
       );
     }
   }

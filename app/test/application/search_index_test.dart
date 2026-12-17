@@ -177,6 +177,7 @@ _rig({
   bool Function(SemanticSource source)? canSend,
   String Function()? epoch,
   Future<bool> Function()? cacheWrites,
+  bool nativeHybrid = false,
 }) async {
   final db = await openTestDb();
   final corpus = await _seed(db);
@@ -194,6 +195,7 @@ _rig({
     initialShareFilter: canSend,
     queryTimeout: const Duration(seconds: 2),
     cacheWrites: cacheWrites,
+    nativeHybrid: nativeHybrid,
   );
   return (
     db: db,
@@ -1835,6 +1837,100 @@ void main() {
     expect(store.replaceSourceCalls, 0);
     expect(store.writeSourcesCalls, 2, reason: '只写全文的来源先提交一批，需要向量的来源再提交一批');
   });
+
+  test('原生 MultiQuery 路径与默认双路返回同一组候选与融合分', () async {
+    final dual = await _rig();
+    addTearDown(dual.db.close);
+    addTearDown(dual.index.close);
+    addTearDown(dual.service.close);
+    final native = SearchIndexService(
+      repository: EvidenceRepository(dual.db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      storeOpener: (_) async => DirectVectorStore(MemoryVectorIndex(_spec)),
+      nativeHybrid: true,
+    );
+    addTearDown(native.close);
+    await dual.service.refresh();
+    await native.refresh();
+
+    const query = '系统混乱程度怎么衡量';
+    final expected = await dual.service.search(
+      query,
+      scope: const EvidenceScope.userAll(),
+      limit: 5,
+    );
+    final actual = await native.search(
+      query,
+      scope: const EvidenceScope.userAll(),
+      limit: 5,
+    );
+    expect(actual.usable, isTrue);
+    expect(actual.keywordOnly, isFalse);
+    expect(
+      actual.hits.map((hit) => hit.identity).toList(),
+      expected.hits.map((hit) => hit.identity).toList(),
+    );
+    expect(actual.entries, expected.entries);
+    for (var index = 0; index < actual.hits.length; index++) {
+      expect(
+        actual.hits[index].score.value,
+        closeTo(expected.hits[index].score.value, 1e-9),
+      );
+      expect(actual.hits[index].snippet, expected.hits[index].snippet);
+    }
+    // 原生一路不返回每路候选来源，对照路径不冒充“按意思”标记。
+    expect(actual.hits.every((hit) => !hit.semantic), isTrue);
+  });
+
+  test('原生混合路径查询向量失败时退回全文结果', () async {
+    final rig = await _rig(
+      clientFor: (spec) => _QueryDownClient(spec),
+      nativeHybrid: true,
+    );
+    addTearDown(rig.db.close);
+    addTearDown(rig.index.close);
+    addTearDown(rig.service.close);
+    await rig.service.refresh();
+
+    final result = await rig.service.search(
+      '系统混乱程度怎么衡量',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(result.usable, isTrue);
+    expect(result.embedFailure, IndexFailure.error);
+    expect(result.vectorFailure, IndexFailure.none);
+    expect(result.keywordOnly, isTrue);
+    expect(result.hits, isNotEmpty);
+    expect(result.hits.every((hit) => !hit.semantic), isTrue);
+  });
+
+  test('原生混合查询失败时退回全文并说明向量一路未完成', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final store = _GatedStore(MemoryVectorIndex(_spec));
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      storeOpener: (_) async => store,
+      nativeHybrid: true,
+    );
+    addTearDown(service.close);
+    await service.refresh();
+
+    store.failSearchHybrid = true;
+    final result = await service.search(
+      '系统混乱程度怎么衡量',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(result.usable, isTrue);
+    expect(result.vectorFailure, IndexFailure.error);
+    expect(result.keywordOnly, isTrue);
+    expect(result.hits, isNotEmpty);
+    expect(result.hits.every((hit) => !hit.semantic), isTrue);
+  });
 }
 
 /// 两路各命中一条的固定装配：`矩阵的秩怎么求` 由关键词与向量两路命中，
@@ -2090,6 +2186,7 @@ class _GatedStore extends DirectVectorStore {
   int replaceSourceCalls = 0;
   bool failSearch = false;
   bool failSearchText = false;
+  bool failSearchHybrid = false;
 
   /// 句柄所在的后台线程已经退出。
   bool closedFlag = false;
@@ -2137,6 +2234,21 @@ class _GatedStore extends DirectVectorStore {
       );
     }
     return super.search(query, k: k, prefilter: prefilter);
+  }
+
+  @override
+  Future<List<StoredVector>> searchHybrid(
+    String text,
+    List<double> query, {
+    int k = 20,
+    VectorPrefilter? prefilter,
+  }) {
+    if (failSearchHybrid) {
+      return Future<List<StoredVector>>.error(
+        const VectorStoreFailure('原生混合查询失败'),
+      );
+    }
+    return super.searchHybrid(text, query, k: k, prefilter: prefilter);
   }
 
   @override
