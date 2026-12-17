@@ -99,7 +99,8 @@ Future<void> main() async {
   final reporting =
       paths != null &&
       consentCurrent &&
-      await DiagnosticsStore(paths.filesDir).read(fallback: !kReleaseMode);
+      await DiagnosticsStore(paths.filesDir)
+          .read(fallback: crashReportingEnabledByDefault);
   CrashLog.reportEnabled = reporting;
 
   void run() {
@@ -200,10 +201,10 @@ Future<void> _deleteLegacyLayout(String filesDir, CrashLog? crashLog) async {
     await deleteLegacyLayoutData(
       filesDir,
       onFailure: (name, error, stack) =>
-          crashLog?.record(error, stack, kind: 'legacy_layout', report: false),
+          crashLog?.record(error, stack, kind: 'legacy_layout'),
     );
   } catch (error, stack) {
-    crashLog?.record(error, stack, kind: 'legacy_layout', report: false);
+    crashLog?.record(error, stack, kind: 'legacy_layout');
   }
 }
 
@@ -254,13 +255,15 @@ Future<void> _loadPromptText(CrashLog? crashLog) async {
   try {
     await PromptAssets.load();
   } catch (error, stack) {
-    crashLog?.record(error, stack, kind: 'prompt_text', report: false);
+    crashLog?.record(error, stack, kind: 'prompt_text');
   }
 }
 
 void _installErrorHandlers(CrashLog log) {
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
+    // 未捕获异常由 Sentry 的 FlutterError 集成单独上报，这里只写本机记录，
+    // 避免同一异常在 Sentry 里出现两条。
     log.record(
       details.exception,
       details.stack,
@@ -269,6 +272,7 @@ void _installErrorHandlers(CrashLog log) {
     );
   };
   PlatformDispatcher.instance.onError = (error, stack) {
+    // 同上：本机记录之后交给引擎，Sentry 的 PlatformDispatcher 集成负责上报。
     log.record(error, stack, kind: 'platform', report: false);
     // 记录下来之后仍交给引擎处理，崩溃率才不会因为吞掉错误而偏低。
     return false;

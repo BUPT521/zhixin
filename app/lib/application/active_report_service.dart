@@ -88,7 +88,7 @@ class ActiveReportService {
       );
       await store.setLastReportDay(day);
     } catch (error, stack) {
-      crashLog.record(error, stack, kind: 'telemetry_report', report: false);
+      crashLog.record(error, stack, kind: 'telemetry_report');
     }
   }
 

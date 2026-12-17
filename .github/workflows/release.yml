@@ -13,6 +13,14 @@ on:
       notes:
         description: 更新说明
         required: true
+      crash_reporting_default:
+        description: 新安装是否默认开启崩溃报告；内测包选 true，公开包按隐私口径选择
+        required: true
+        type: choice
+        default: "true"
+        options:
+          - "true"
+          - "false"
 
 permissions:
   contents: read
@@ -173,7 +181,14 @@ jobs:
           RELEASE_MLDSA_PUBLIC_KEY: ${{ vars.RELEASE_MLDSA_PUBLIC_KEY }}
           RELEASE_TRUST_JSON: ${{ vars.RELEASE_TRUST_JSON }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: flutter build apk --dart-define=RELEASE_MLDSA_PUBLIC_KEY="${RELEASE_MLDSA_PUBLIC_KEY:?}" --dart-define=RELEASE_TRUST_JSON="${RELEASE_TRUST_JSON:?}" --release --target-platform android-arm64 --dart-define=SENTRY_DSN="$SENTRY_DSN"
+        run: |
+          : "${SENTRY_DSN:?缺少 SENTRY_DSN，无法生成带错误上报的安装包}"
+          flutter build apk \
+            --dart-define=RELEASE_MLDSA_PUBLIC_KEY="${RELEASE_MLDSA_PUBLIC_KEY:?}" \
+            --dart-define=RELEASE_TRUST_JSON="${RELEASE_TRUST_JSON:?}" \
+            --dart-define=SENTRY_DSN="$SENTRY_DSN" \
+            --dart-define=CRASH_REPORTING_DEFAULT="${{ inputs.crash_reporting_default }}" \
+            --release --target-platform android-arm64
 
       # 同 ci.yml 对 debug 包的核对：桥接层由 NDK 编译，默认会动态依赖
       # libc++_shared.so，而 APK 里没有这个库，装到设备上加载桥接层就会失败；

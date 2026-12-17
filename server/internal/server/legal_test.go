@@ -15,9 +15,10 @@ func TestLegalPages(t *testing.T) {
 		path     string
 		title    string
 		sentence string
+		updated  string
 	}{
-		{"/legal/terms", "用户须知", "账号是可选的"},
-		{"/legal/privacy", "隐私政策", "知新本地优先"},
+		{"/legal/terms", "用户须知", "账号是可选的", "2026-11-26"},
+		{"/legal/privacy", "隐私政策", "知新本地优先", "2026-12-17"},
 	}
 	for _, page := range pages {
 		t.Run(page.title+"-markdown", func(t *testing.T) {
@@ -39,7 +40,7 @@ func TestLegalPages(t *testing.T) {
 			if !strings.HasPrefix(body, "# "+page.title+"\n") {
 				t.Fatalf("%s 的正文开头不是一级标题：%q", page.path, firstLine(body))
 			}
-			for _, want := range []string{"最后更新：2026-11-26", page.sentence} {
+			for _, want := range []string{"最后更新：" + page.updated, page.sentence} {
 				if !strings.Contains(body, want) {
 					t.Fatalf("%s 的 Markdown 里缺少 %q", page.path, want)
 				}

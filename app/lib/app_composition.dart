@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Directory;
 
-import 'package:flutter/foundation.dart' show ValueNotifier, kReleaseMode;
+import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'ai/ai_chat_service.dart';
 import 'domain/models/buddy_protocol.dart';
@@ -470,7 +470,7 @@ class AppComposition {
     timePolicy: _timePolicy,
     packages: _dataPackages,
     diagnostics: DiagnosticsStore(devicePaths.filesDir),
-    crashReportingDefault: !kReleaseMode,
+    crashReportingDefault: crashReportingEnabledByDefault,
     authorizeConfig: (config) => account.prepareModelConfig(config),
     onResetAllData: resetAllData,
   );
@@ -626,7 +626,7 @@ class AppComposition {
             publicKeyPem: releasePublicKeyPem,
             releaseTrustJson: releaseTrustJson,
             recordFailure: (error, stack, {required kind}) =>
-                crashLog.record(error, stack, kind: kind, report: false),
+                crashLog.record(error, stack, kind: kind),
             networkAllowed: networkAllowedSource,
           );
       _configuredAi = AiChatService(

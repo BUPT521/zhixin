@@ -1,7 +1,18 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:path/path.dart' as p;
 
 import '../application/crash_reporting.dart';
 import '../data/atomic_file.dart';
+
+/// 新安装的默认上报取值。
+///
+/// 调试包维持开启；正式包在构建时用 `--dart-define=CRASH_REPORTING_DEFAULT=true`
+/// 打开，内测包按这个口径默认开启，公开包不传就仍为关闭。用户之后在设置里
+/// 的改动写在 [DiagnosticsStore] 的文件里，优先于这个默认值。
+const bool crashReportingEnabledByDefault = bool.fromEnvironment(
+  'CRASH_REPORTING_DEFAULT',
+  defaultValue: !kReleaseMode,
+);
 
 /// 崩溃报告开关：写在应用私有目录的小文件里，下次启动时应用。
 ///
