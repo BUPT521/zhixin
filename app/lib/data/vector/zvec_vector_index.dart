@@ -784,6 +784,8 @@ class ZvecVectorIndex implements VectorIndex {
         ZvecFieldValue.string('conversation_id', locator.conversationId!),
       ZvecFieldValue.string(_contentField, content),
       ZvecFieldValue.string('source_version', sourceVersion),
+      // 命中读取已改由 source_key 还原定位；locator_json 是非空旧字段，保留
+      // 写入让既有 collection 不必重建，等下一次 schema 变化再移除。
       ZvecFieldValue.string('locator_json', VectorIndex.jsonOf(locator)),
       ZvecFieldValue.string('created_at', createdAt),
       ZvecFieldValue.int64('chunk', chunk),

@@ -11,9 +11,9 @@ const int vectorFusionRankConstant = 60;
 
 /// 索引里的一条命中：来源、片段正文与写入时的版本。
 ///
-/// [locator] 由来源键在读取时还原（[locatorForSourceKey]），索引不再另存一份
-/// 定位 JSON：命中条数最多几百条，少一次解串与一段字符串拷贝是检索热路径上的
-/// 直接收益。
+/// [locator] 在读取命中时由来源键还原（[locatorForSourceKey]），热路径不再解
+/// `locator_json`。当前 schema 仍保留并写入这个非空字段，是为了不抬升文本处理
+/// 版本强制旧 collection 重建；等下一次结构变化时再一起移除。
 class StoredVector {
   const StoredVector({
     required this.sourceKey,

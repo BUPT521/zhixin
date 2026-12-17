@@ -1011,6 +1011,9 @@ Map<String, Object?> _refreshCounts(IndexRefreshResult result) => {
   'embed_ms': result.embedMs,
   'write_ms': result.writeMs,
   'cleanup_ms': result.cleanupMs,
+  'flush_ms': result.flushMs,
+  'optimize_ms': result.optimizeMs,
+  'optimized': result.optimized,
 };
 
 Future<Map<String, Object?>> _gitInfo() async {
