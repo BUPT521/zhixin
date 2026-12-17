@@ -13,6 +13,7 @@ import '../application/focus_timer.dart';
 import '../application/learning_service.dart';
 import '../application/material_service.dart';
 import '../application/memory_service.dart';
+import '../application/persona_catalog.dart';
 import '../application/plan_service.dart';
 import '../application/search_index_service.dart';
 import '../application/search_service.dart';
@@ -25,7 +26,6 @@ import '../application/update_check_service.dart';
 import '../data/backup/data_package_service.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../domain/models/restore_inspection.dart';
-import '../plugins/persona/persona_catalog.dart';
 
 /// 应用根持有的全部服务，按职责精简收口（ADR-0124 决定第 4、5 条）。
 class AppServices {

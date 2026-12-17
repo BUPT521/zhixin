@@ -9,10 +9,10 @@
 /// 留在 [PersonaCatalog.problem]，不再静默换成内置人格。
 library;
 
-import 'builtin_personas.dart';
-import 'persona.dart';
+import '../domain/models/persona.dart';
+import '../domain/rules/builtin_personas.dart';
 
-/// 人格配置的读写口；生产环境由应用层适配器接入设置仓，测试可换成内存实现。
+/// 人格配置的读写口；生产环境由设置仓适配器接入，测试可换成内存实现。
 abstract interface class PersonaStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
@@ -49,7 +49,7 @@ class PersonaCatalog {
   /// 用户没有启用的人格，界面据此说明并给出重新导入或重置的入口。
   String? get problem => _problem;
 
-  /// 第一次运行时把内置人格写进 `app_meta`；由插件运行时装载时调用。
+  /// 第一次运行时把内置人格写进 `app_meta`；由应用装配在启动时调用。
   ///
   /// 写入只发生在这一处显式初始化里，读取路径不写库。
   Future<void> ensureInitialized() async {
@@ -69,7 +69,9 @@ class PersonaCatalog {
     final configured = rawItems != null && rawItems.trim().isNotEmpty;
     final parsed = configured ? decodePersonaItems(rawItems) : null;
     if (configured && parsed == null) {
-      _problem = '人格清单读不出来（$personaItemsKey），已保留上一次读到的人格。';
+      _problem =
+          '人格清单读不出来（$personaItemsKey），已保留上一次读到的人格。'
+          '可以重置为内置人格，或重新导入一份人格配置。';
       _activeId = null;
       return;
     }

@@ -6,9 +6,9 @@ library;
 
 import 'dart:convert';
 
-import '../../domain/rules/text.dart';
+import '../rules/text.dart';
 
-/// 人格标识的规则与插件标识一致：小写字母、数字与连字符。
+/// 人格标识的规则：小写字母、数字与连字符。
 final RegExp _personaIdPattern = RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$');
 
 /// 一份人格配置；字段在运行时只读。

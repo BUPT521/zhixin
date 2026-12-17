@@ -2,7 +2,7 @@
 /// 指令。
 library;
 
-import 'persona.dart';
+import '../models/persona.dart';
 
 /// 预置人格：先接住卡住的地方，再按步骤慢慢讲解。
 const calmTeacherPersona = Persona(

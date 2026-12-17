@@ -1,11 +1,11 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/application/persona_catalog.dart';
 import 'package:zhixin/application/settings_persona_store.dart';
 import 'package:zhixin/data/repository/settings_repository.dart';
-import 'package:zhixin/plugins/persona/builtin_personas.dart';
-import 'package:zhixin/plugins/persona/persona.dart';
-import 'package:zhixin/plugins/persona/persona_catalog.dart';
+import 'package:zhixin/domain/models/persona.dart';
+import 'package:zhixin/domain/rules/builtin_personas.dart';
 
 import '../support/test_db.dart';
 

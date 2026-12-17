@@ -3,10 +3,10 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import '../application/persona_catalog.dart';
+import '../domain/models/persona.dart';
+import '../domain/rules/builtin_personas.dart';
 import '../domain/rules/text.dart';
-import '../plugins/persona/builtin_personas.dart';
-import '../plugins/persona/persona.dart';
-import '../plugins/persona/persona_catalog.dart';
 import 'copy.dart';
 import 'failure_feedback.dart';
 import 'theme.dart';

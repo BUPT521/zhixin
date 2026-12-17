@@ -25,6 +25,7 @@ import 'application/learning_service.dart';
 import 'application/material_service.dart';
 import 'application/memory_scope_service.dart';
 import 'application/memory_service.dart';
+import 'application/persona_catalog.dart';
 import 'application/plan_service.dart';
 import 'application/search_index_service.dart';
 import 'application/search_service.dart';
@@ -75,7 +76,6 @@ import 'platform/app_paths.dart';
 import 'platform/diagnostics_store.dart';
 import 'platform/release_signing_key.dart';
 import 'platform/secure_secret_store.dart';
-import 'plugins/persona/persona_catalog.dart';
 
 /// 应用根装配：打开一次库，把仓库、服务与运行环境按依赖顺序建好。
 class AppComposition {

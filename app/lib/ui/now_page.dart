@@ -12,10 +12,10 @@ import '../app_scope.dart';
 import '../application/focus_timer.dart';
 import '../application/context_service.dart';
 import '../application/continue_service.dart';
+import '../domain/models/persona.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/time_format.dart';
-import '../plugins/persona/persona.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
 import 'discussion_activity.dart';
@@ -95,7 +95,7 @@ class _NowPageState extends State<NowPage>
   /// 最近一次非空活动：活动清空时在收起动画期间保留旧内容，播完再移出树。
   NowActivity? _lastActivity;
 
-  /// 当前启用的人格；为空表示没有人格或插件停用，顶栏写“知新”。
+  /// 当前启用的人格；为空表示未启用人格或清单读不出来，顶栏写“知新”。
   Persona? _persona;
 
   /// 首读完成时问候与各张卡依次淡入，只播一次。

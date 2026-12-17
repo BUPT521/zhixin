@@ -118,44 +118,99 @@ void main() {
     }
   });
 
-  test('插件目录不读数据层与界面，也不持有数据库连接', () {
+  test('人格模型与内置人格在领域层，旧插件路径与引用已移除', () {
     final lib = Directory('lib').absolute;
     final plugins = Directory(p.join(lib.path, 'plugins'));
-    expect(plugins.existsSync(), isTrue, reason: 'M1 应建立 lib/plugins 目录');
-    final sources = _dartFiles(plugins);
-    expect(sources, isNotEmpty);
+    expect(
+      plugins.existsSync(),
+      isFalse,
+      reason: '人格移入领域层与应用层后不再保留 lib/plugins 运行时目录',
+    );
 
-    for (final source in sources) {
+    final model = File(p.join(lib.path, 'domain', 'models', 'persona.dart'));
+    final builtins = File(
+      p.join(lib.path, 'domain', 'rules', 'builtin_personas.dart'),
+    );
+    final catalog = File(
+      p.join(lib.path, 'application', 'persona_catalog.dart'),
+    );
+    for (final source in [model, builtins, catalog]) {
+      expect(
+        source.existsSync(),
+        isTrue,
+        reason: '${p.relative(source.path)} 应保留',
+      );
+    }
+
+    // 领域层的人格对象与内置人格只依赖领域规则，不读库也不依赖界面。
+    for (final source in [model, builtins]) {
       for (final target in _reachableFiles(lib, source)) {
-        final path = p.normalize(target.absolute.path);
-        for (final forbidden in ['data', 'ui']) {
+        for (final forbidden in [
+          'ai',
+          'application',
+          'data',
+          'platform',
+          'ui',
+        ]) {
           expect(
-            p.isWithin(p.join(lib.path, forbidden), path),
+            _inside(lib, forbidden, target),
             isFalse,
             reason: '${source.path} 不能依赖 ${target.path}',
           );
         }
-        final directives = _directives(target);
         expect(
-          directives.where(
-            (uri) =>
-                uri.startsWith('package:sqlite3') ||
-                uri.startsWith('package:drift'),
-          ),
+          _directives(target).where(_isPlatformPackage),
           isEmpty,
-          reason: '${target.path} 不能打开数据库或持有连接，写入只能由应用服务完成',
-        );
-        expect(
-          directives.where(
-            (uri) =>
-                uri.startsWith('package:flutter') ||
-                uri.startsWith('package:path_provider/'),
-          ),
-          isEmpty,
-          reason: '${target.path} 不依赖界面与平台插件，插件代码保持纯 Dart',
+          reason: '${target.path} 不应依赖界面或平台插件',
         );
       }
     }
+
+    // 人格清单不直接读数据层或界面，设置仓经 PersonaStore 接口接在应用装配处。
+    for (final target in _reachableFiles(lib, catalog)) {
+      for (final forbidden in ['ai', 'data', 'platform', 'ui']) {
+        expect(
+          _inside(lib, forbidden, target),
+          isFalse,
+          reason: '${catalog.path} 不能依赖 ${target.path}',
+        );
+      }
+    }
+
+    for (final source in _dartFiles(lib)) {
+      final text = source.readAsStringSync();
+      expect(
+        text.contains('plugins/persona'),
+        isFalse,
+        reason: '${p.relative(source.path)} 仍引用旧插件人格路径',
+      );
+      expect(
+        text.contains('插件运行时'),
+        isFalse,
+        reason: '${p.relative(source.path)} 仍保留插件运行时旧注释',
+      );
+    }
+  });
+
+  test('人格清单只经设置服务访问，装配根不公开目录', () {
+    final lib = Directory('lib').absolute;
+    for (final name in ['app_composition.dart', 'app_scope.dart']) {
+      final publicCatalog = File(p.join(lib.path, name))
+          .readAsLinesSync()
+          .where(_publicPersonaCatalog.hasMatch);
+      expect(
+        publicCatalog,
+        isEmpty,
+        reason: '$name 不能公开 PersonaCatalog，人格清单只经设置服务取用',
+      );
+    }
+    final services = File(p.join(lib.path, 'app_services.dart'))
+        .readAsStringSync();
+    expect(
+      RegExp(r'\bPersonaCatalog\s+personas\s*;').allMatches(services),
+      hasLength(1),
+      reason: '人格清单只由 SettingsServices.personas 公开',
+    );
   });
 
   test('应用根只公开服务与基础句柄，仓库、库连接与测试入口不对外', () {
@@ -194,6 +249,11 @@ void main() {
 /// 目标与进度见 `docs/分层整改清单与提示词.md`。这份清单记录搬家还没做完的部分，
 /// 不是允许继续新增依赖的许可；每去掉一处引用，就把文件名删掉，用例会强制清单只减不增。
 const _uiDataAllowlist = <String>{};
+
+/// 装配根与作用域上公开的 `PersonaCatalog` 成员；私有字段不在此列。
+final _publicPersonaCatalog = RegExp(
+  r'^\s+(?:late\s+)?(?:final\s+)?PersonaCatalog\s+(?:get\s+)?[a-zA-Z]\w*\b',
+);
 
 /// 曾经公开在 [AppScopeState] 上的仓库与连接字段；现在只在测试入口里露出。
 const _repositoryMembers = [
