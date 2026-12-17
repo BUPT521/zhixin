@@ -177,11 +177,12 @@ jobs:
           STAGE="$1"
           cleanup() { rm -rf "$STAGE"; }
           trap cleanup EXIT
-          if [ ! -x /opt/zhixin/ops/install-ops.sh ]; then
-            echo "::error::服务器上还没有 /opt/zhixin/ops/install-ops.sh，先按运维手册 §4.3 手工安装一次"
+          # 安装脚本在 root:root 700 的目录里，部署账号不能自己检查 -x；交给 sudo
+          # 执行，失败时提示手工引导的位置。
+          if ! sudo -n /opt/zhixin/ops/install-ops.sh "$STAGE"; then
+            echo "::error::安装运维单元失败；如果服务器上还没有 /opt/zhixin/ops/install-ops.sh，先按运维手册 §4.3 手工引导一次"
             exit 1
           fi
-          sudo -n /opt/zhixin/ops/install-ops.sh "$STAGE"
           if ! sudo -n /usr/bin/systemctl start zhixin-backup.service; then
             echo "::error::备份单元执行失败，登录服务器运行 journalctl -u zhixin-backup.service -n 50 查看原因"
             exit 1
