@@ -2,9 +2,11 @@
 //
 // Every secret (database password, upstream model key, admin token, the key
 // that encrypts provider keys in the database) arrives through the
-// environment; nothing is read from files in the repository. The one exception
-// is the release manifest: its path comes from ZHIXIN_RELEASE_FILE and the file
-// itself lives outside the repository. See ADR-0009 and ADR-0025.
+// environment; nothing is read from files in the repository. The exception is
+// the release manifest and its trust data: the manifest path comes from
+// ZHIXIN_RELEASE_FILE, the trusted-key file from ZHIXIN_RELEASE_TRUST_FILE and
+// the replay state file from ZHIXIN_RELEASE_STATE_FILE; all three live outside
+// the repository. See ADR-0009, ADR-0025 and ADR-0127.
 package config
 
 import (
@@ -178,7 +180,15 @@ type Config struct {
 	// ReleaseFile 是发布清单文件；为空表示还没有对外发布过安装包，更新检查
 	// 返回空数组。
 	ReleaseFile string
-	// Releases 是启动时从 ReleaseFile 读入并校验过的清单，见 release.Load。
+	// ReleaseTrustFile 是可信发布密钥文件；ReleaseFile 非空时必须配置。
+	ReleaseTrustFile string
+	// ReleaseStateFile 记录已接受的最大序号与每个平台的最高构建号；ReleaseFile
+	// 非空时必须配置，加载通过的清单会原子写回这里。
+	ReleaseStateFile string
+	// ReleaseManifest 是清单外层签名；没有外层签名或清单已过期、疑似回放时为空，
+	// 更新检查只返回空列表。
+	ReleaseManifest *release.Manifest
+	// Releases 是启动时从 ReleaseFile 读入并验证过的清单，见 release.Load。
 	Releases []release.Entry
 
 	LLM LLMConfig
@@ -475,7 +485,9 @@ func Load(getenv func(string) string) (Config, error) {
 
 		TrustedProxies: proxies,
 
-		ReleaseFile: get("ZHIXIN_RELEASE_FILE", ""),
+		ReleaseFile:      get("ZHIXIN_RELEASE_FILE", ""),
+		ReleaseTrustFile: get("ZHIXIN_RELEASE_TRUST_FILE", ""),
+		ReleaseStateFile: get("ZHIXIN_RELEASE_STATE_FILE", ""),
 
 		LLM: LLMConfig{
 			RestrictProviders:         get("ZHIXIN_DATABASE_URL", "") != "",
@@ -648,14 +660,33 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.AccessTTL >= cfg.RefreshTTL {
 		errs = append(errs, errors.New("ZHIXIN_ACCESS_TTL must be shorter than ZHIXIN_REFRESH_TTL"))
 	}
-	// 单签名清单不得下发。更新入口停用期间，登录与同步仍需可用。
-	releases, err := release.Load(cfg.ReleaseFile)
-	if errors.Is(err, release.ErrUnsignedManifest) {
-		slog.Warn("发布清单缺少 ML-DSA-65 签名，暂停提供更新，直至部署双签名清单")
-	} else if err != nil {
-		errs = append(errs, err)
+	// 发布清单的信任加固：配置了清单就必须同时配置可信密钥文件与状态文件。
+	// 缺少外层签名、已过有效期或疑似回放的清单记警告并停止下发，登录与同步
+	// 仍可使用；签名不可信、格式错误或状态文件损坏则拒绝启动。
+	if cfg.ReleaseFile != "" {
+		if cfg.ReleaseTrustFile == "" {
+			errs = append(errs, errors.New("ZHIXIN_RELEASE_TRUST_FILE is required when ZHIXIN_RELEASE_FILE is set"))
+		}
+		if cfg.ReleaseStateFile == "" {
+			errs = append(errs, errors.New("ZHIXIN_RELEASE_STATE_FILE is required when ZHIXIN_RELEASE_FILE is set"))
+		}
 	}
-	cfg.Releases = releases
+	if cfg.ReleaseFile != "" && cfg.ReleaseTrustFile != "" && cfg.ReleaseStateFile != "" {
+		doc, err := release.Load(cfg.ReleaseFile, cfg.ReleaseTrustFile, cfg.ReleaseStateFile)
+		switch {
+		case errors.Is(err, release.ErrUnsignedManifest):
+			slog.Warn("发布清单缺少 manifest 外层签名，暂停提供更新，直至部署带外层签名的清单")
+		case errors.Is(err, release.ErrExpiredManifest):
+			slog.Warn("发布清单已过有效期，暂停提供更新，请签发新清单", "error", err)
+		case errors.Is(err, release.ErrManifestReplay):
+			slog.Warn("发布清单的序号或构建号相对已接受状态回退，暂停提供更新", "error", err)
+		case err != nil:
+			errs = append(errs, err)
+		default:
+			cfg.Releases = doc.Releases
+			cfg.ReleaseManifest = doc.Manifest
+		}
+	}
 	return cfg, errors.Join(errs...)
 }
 

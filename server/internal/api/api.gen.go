@@ -1391,6 +1391,10 @@ type Release struct {
 	// Build Android 的 versionCode
 	Build int64 `json:"build"`
 
+	// KeyId 签发这条记录的可信密钥编号。服务端已经用它核对过签名，下发时原样给出；
+	// 留空时客户端按内置可信密钥逐个尝试。
+	KeyId *string `json:"key_id,omitempty"`
+
 	// MinVersion 低于它的客户端在提示里加上建议尽快更新的说明，不阻断使用
 	MinVersion *string `json:"min_version,omitempty"`
 
@@ -1423,7 +1427,27 @@ type Release struct {
 
 // ReleaseList defines model for ReleaseList.
 type ReleaseList struct {
-	Releases []Release `json:"releases"`
+	// Manifest 清单外层签名，覆盖整份清单的内容（ADR-0127）；服务端在分发之前已经验证。
+	Manifest *ReleaseManifest `json:"manifest,omitempty"`
+	Releases []Release        `json:"releases"`
+}
+
+// ReleaseManifest 清单外层签名，覆盖整份清单的内容（ADR-0127）；服务端在分发之前已经验证。
+type ReleaseManifest struct {
+	// KeyId 签发这份清单的可信密钥编号
+	KeyId string `json:"key_id"`
+
+	// MlDsaSignature 整份清单的 ML-DSA-65 签名（base64）
+	MlDsaSignature string `json:"ml_dsa_signature"`
+
+	// Sequence 清单序号，用来发现回放与回退；新清单不小于已接受的值
+	Sequence int64 `json:"sequence"`
+
+	// Signature 整份清单的 Ed25519 签名（base64）
+	Signature string `json:"signature"`
+
+	// ValidUntil 清单有效期，RFC3339 秒级 UTC 文本
+	ValidUntil string `json:"valid_until"`
 }
 
 // SyncDevice 账号设备名册里的一台设备（ADR-0048）

@@ -7,23 +7,44 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
-// Handler 提供 /v1/app/releases。清单在启动时读入，发布新版本之后改文件并重启
-// 服务，与其他部署步骤相同；接口本身没有写入口，也不接受任何参数。
+// Handler 提供 /v1/app/releases。清单在启动时读入并验证，发布新版本之后改文件
+// 并重启服务，与其他部署步骤相同；接口本身没有写入口，也不接受任何参数。
 type Handler struct {
-	entries []Entry
+	document *Document
 }
 
 // NewHandler 用启动时读好的清单装配接口；没有清单时返回空数组。
-func NewHandler(entries []Entry) *Handler {
-	return &Handler{entries: entries}
+func NewHandler(document *Document) *Handler {
+	return &Handler{document: document}
 }
 
 func (h *Handler) Releases(w http.ResponseWriter, r *http.Request) {
-	out := make([]api.Release, 0, len(h.entries))
-	for _, e := range h.entries {
+	var entries []Entry
+	if h.document != nil {
+		entries = h.document.Releases
+	}
+	out := make([]api.Release, 0, len(entries))
+	for _, e := range entries {
 		out = append(out, entryJSON(e))
 	}
-	httpx.WriteJSON(w, http.StatusOK, api.ReleaseList{Releases: out})
+	body := api.ReleaseList{Releases: out}
+	if h.document != nil && h.document.Manifest != nil {
+		m := manifestJSON(*h.document.Manifest)
+		body.Manifest = &m
+	}
+	httpx.WriteJSON(w, http.StatusOK, body)
+}
+
+// manifestJSON 把清单外层签名转成契约类型。旧客户端忽略这个字段，新客户端可
+// 用它核对清单来自哪一代密钥。
+func manifestJSON(m Manifest) api.ReleaseManifest {
+	return api.ReleaseManifest{
+		KeyId:          m.KeyID,
+		Sequence:       m.Sequence,
+		ValidUntil:     m.ValidUntil,
+		Signature:      m.Signature,
+		MlDsaSignature: m.MLDSASignature,
+	}
 }
 
 // entryJSON 把清单里的一条转成契约类型，可选字段只在写了的时候出现，客户端
@@ -53,6 +74,10 @@ func entryJSON(e Entry) api.Release {
 	if e.Notes != "" {
 		v := e.Notes
 		out.Notes = &v
+	}
+	if e.KeyID != "" {
+		v := e.KeyID
+		out.KeyId = &v
 	}
 	return out
 }

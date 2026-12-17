@@ -213,7 +213,7 @@ keystore 与口令由发版人保管，仓库与本机工程目录都不放：CI
 
 ### 发布清单签名
 
-新版客户端同时验证 Ed25519 和 ML-DSA-65 签名。发版人需要在仓库外分别生成两把独立的密钥，原有 Ed25519 密钥继续使用，首次配置时才执行下面的 Ed25519 命令。发版人应在安全的密钥管理系统中保存两把私钥的备份。
+新版客户端同时验证 Ed25519 和 ML-DSA-65 签名，服务端在分发之前还会用可信密钥文件验证整套清单。发版人需要在仓库外分别生成两把独立的密钥，原有 Ed25519 密钥继续使用，首次配置时才执行下面的 Ed25519 命令。发版人应在安全的密钥管理系统中保存两把私钥的备份。
 
 ```bash
 openssl genpkey -algorithm Ed25519 -out release-signing.pem
@@ -221,9 +221,30 @@ openssl pkey -in release-signing.pem -pubout -out release-signing.pub.pem
 base64 -w0 release-signing.pem   # 结果填入仓库 Secret RELEASE_SIGNING_KEY_BASE64
 ```
 
-Ed25519 公钥保存在 `lib/platform/release_signing_key.dart`，CI 核对公私钥配对后，对安装包 SHA-256 的 64 个小写十六进制 ASCII 字节签名，末尾不加换行。发版人另需在安全终端用 `openssl rand -base64 32` 生成独立的随机种子，将结果存入仓库 Secret `RELEASE_MLDSA_SEED`。在本地通过同名环境变量提供种子，在仓库的 `server/` 目录执行 `go run ./cmd/signrelease public`，将输出的公钥存入仓库变量 `RELEASE_MLDSA_PUBLIC_KEY`。CI 通过同名 Dart 构建参数固定公钥，缺少配置或密钥不配对时发版失败。本地构建若没有提供该参数，客户端不会提示更新。
+Ed25519 公钥保存在 `lib/platform/release_signing_key.dart`，CI 核对公私钥配对后，对安装包 SHA-256 的 64 个小写十六进制 ASCII 字节签名，末尾不加换行；`cmd/signrelease` 还会核对该私钥与传入的条目签名配对。发版人另需在安全终端用 `openssl rand -base64 32` 生成独立的随机种子，将结果存入仓库 Secret `RELEASE_MLDSA_SEED`。在本地通过同名环境变量提供种子，在仓库的 `server/` 目录执行 `go run ./cmd/signrelease public`，将输出的公钥存入仓库变量 `RELEASE_MLDSA_PUBLIC_KEY`。CI 通过同名 Dart 构建参数固定公钥，缺少配置或密钥不配对时发版失败。本地构建若没有提供该参数，客户端不会提示更新。
 
-发版人启动工作流时填写最终 HTTPS 地址、建议的最低版本与更新说明，工作流生成 `releases.json` 并与哈希和签名文件一同上传。部署前应先升级服务端，使其能读取新增字段，再原样部署清单与对应的安装包。修改清单中的任何一项都需要重新签名。服务端停止下发单签名清单，客户端拒绝缺少任一签名的记录。浏览器负责下载，系统安装器负责核对 APK 签名，客户端没有核对浏览器下载的文件字节。详见 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md)。
+清单外层还有一个 `manifest` 对象，用同一把 Ed25519 私钥与 ML-DSA-65 私钥给整份清单签名，字段是 `key_id`、`sequence`、`valid_until`、`signature` 与 `ml_dsa_signature`；每条记录的 `key_id` 与 `manifest.key_id` 相同。发版人要在仓库设置里配置变量 `RELEASE_KEY_ID`（例如 `release-2026-12`），发版任务把它传给 `signrelease`，序号取 `github.run_number`，有效期取当前 UTC 时间加 90 天，缺失 `RELEASE_KEY_ID` 时发版失败。服务端只接受同时具备记录签名与外层签名的清单：启动时用 `ZHIXIN_RELEASE_TRUST_FILE` 指向的可信密钥文件核对密钥有效期与撤销状态，再用 `ZHIXIN_RELEASE_STATE_FILE` 记录的历史状态判断序号、内容与构建号是否回退；缺少外层签名、已过有效期或疑似回放的清单记警告并停止下发，签名不可信或格式错误时拒绝启动。
+
+可信密钥文件在仓库外维护，服务端部署到 `/opt/zhixin/release-trust.json`，格式如下，`ed25519_public_key` 是 32 字节原始公钥的标准 base64，可用 `openssl pkey -pubin -in release-signing.pub.pem -outform DER | tail -c 32 | base64 -w0` 取得，`ml_dsa_public_key` 取 `RELEASE_MLDSA_PUBLIC_KEY`：
+
+```json
+{
+  "keys": [
+    {
+      "id": "release-2026-12",
+      "ed25519_public_key": "…32 字节原始公钥的 base64…",
+      "ml_dsa_public_key": "…ML-DSA-65 公钥字节的 base64…",
+      "not_before": "2026-12-01T00:00:00Z",
+      "not_after": "2028-12-01T00:00:00Z",
+      "revoked_at": "2027-06-01T00:00:00Z"
+    }
+  ]
+}
+```
+
+`not_before` 与 `not_after` 必填且 `not_before` 早于 `not_after`，`revoked_at` 可选，到达之后对应密钥撤销。发版人轮换密钥时先在可信密钥文件里加入新一代公钥，再用新编号签出一份清单并更新 `RELEASE_KEY_ID` 与服务器上的清单，旧密钥在过渡期保留、到期或撤销之后再从文件里删除；到达撤销时间之后，仍由旧密钥签名的清单会让服务拒绝启动，所以撤销之前先确认现网清单已经换到新密钥。
+
+发版人启动工作流时填写最终 HTTPS 地址、建议的最低版本与更新说明，工作流生成带 `manifest` 的 `releases.json` 并与哈希和签名文件一同上传。部署前应先升级服务端，使其能读取新增字段并配置好可信密钥文件与状态文件，再用构件中的 `releases.json` 原样替换清单并重启服务。修改清单中的任何一项都需要重新签名。服务端不向客户端下发缺少任一签名的记录，客户端拒绝缺少任一签名的记录。浏览器负责下载，系统安装器负责核对 APK 签名，客户端没有核对浏览器下载的文件字节。详见 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md)。
 
 
 正式包在 Actions 里手动运行 [release.yml](../.github/workflows/release.yml)（“发版”），用仓库 Secrets 里的签名配置生成；本机不出正式包。版本号按 [03 第 3 节](../docs/03-团队分工与协作.md#3-交付节奏)递增，取值以本目录 `pubspec.yaml` 的 `version` 一行为准，只由发版人（见 [03 第 2 节](../docs/03-团队分工与协作.md#2-角色)）在发包前修改；开发包的版本名带 `-dev` 且按 `com.zhixin.app.dev` 另装一个应用，“我的”页的“关于”显示构建时写入的构建名与构建号，不另存版本常量；许可页同时列出知新自身的 MIT 许可与第三方组件许可，知新自身的许可从 `platform/app_license.dart` 读取，测试会核对它与仓库根目录的 `LICENSE` 同文。

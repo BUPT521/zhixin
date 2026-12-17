@@ -1,11 +1,18 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/release"
 )
 
 // twoArgEnv 模拟 Load 里读配置的两参形式：键不存在时回落到默认值。
@@ -202,7 +209,7 @@ func TestLoadWithoutReleaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ReleaseFile != "" || len(cfg.Releases) != 0 {
+	if cfg.ReleaseFile != "" || cfg.ReleaseTrustFile != "" || cfg.ReleaseStateFile != "" || cfg.ReleaseManifest != nil || len(cfg.Releases) != 0 {
 		t.Fatalf("默认没有发布清单：%+v", cfg)
 	}
 	if cfg.FeedbackRatePerSecond <= 0 || cfg.FeedbackBurst < 1 {
@@ -421,28 +428,136 @@ func TestLoadProductionSelfCheck(t *testing.T) {
 }
 
 func TestLoadReadsReleaseManifest(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "releases.json")
-	body := `{"releases":[{"platform":"android","version":"0.2.0","build":2,"url":"https://example.test/a.apk","sha256":"0000000000000000000000000000000000000000000000000000000000000000","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","ml_dsa_signature":"` + strings.Repeat("A", 4412) + `"}]}`
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	cfg, err := Load(env(map[string]string{"ZHIXIN_RELEASE_FILE": path}))
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	manifestPath := keys.writeManifest(t, manifestOptions{})
+	state := filepath.Join(t.TempDir(), "release-state.json")
+	cfg, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       manifestPath,
+		"ZHIXIN_RELEASE_TRUST_FILE": keys.trustFile(t),
+		"ZHIXIN_RELEASE_STATE_FILE": state,
+	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(cfg.Releases) != 1 || cfg.Releases[0].Version != "0.2.0" {
+	if len(cfg.Releases) != 1 || cfg.Releases[0].Version != "0.2.0" || cfg.Releases[0].KeyID != keys.keyID {
 		t.Fatalf("清单没有读入：%+v", cfg.Releases)
+	}
+	if cfg.ReleaseManifest == nil || cfg.ReleaseManifest.KeyID != keys.keyID || cfg.ReleaseManifest.Sequence != 1 {
+		t.Fatalf("外层签名没有读入：%+v", cfg.ReleaseManifest)
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Fatalf("通过验证后应写回状态文件: %v", err)
 	}
 }
 
 func TestLoadRejectsBadReleaseManifest(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
 	path := filepath.Join(t.TempDir(), "releases.json")
 	if err := os.WriteFile(path, []byte(`{"releases":[{"platform":"android"}]}`), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, err := Load(env(map[string]string{"ZHIXIN_RELEASE_FILE": path}))
+	_, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       path,
+		"ZHIXIN_RELEASE_TRUST_FILE": keys.trustFile(t),
+		"ZHIXIN_RELEASE_STATE_FILE": filepath.Join(t.TempDir(), "state.json"),
+	}))
 	if err == nil || !strings.Contains(err.Error(), "version") {
 		t.Fatalf("清单不合法时启动应报错，得到 %v", err)
+	}
+}
+
+func TestLoadRequiresReleaseTrustAndStateFiles(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	manifestPath := keys.writeManifest(t, manifestOptions{})
+	_, err := Load(env(map[string]string{"ZHIXIN_RELEASE_FILE": manifestPath}))
+	if err == nil || !strings.Contains(err.Error(), "ZHIXIN_RELEASE_TRUST_FILE") ||
+		!strings.Contains(err.Error(), "ZHIXIN_RELEASE_STATE_FILE") {
+		t.Fatalf("缺少可信密钥文件与状态文件时应报配置错误，得到 %v", err)
+	}
+}
+
+func TestExpiredReleaseManifestStopsDistributionWithoutBlockingStartup(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	manifestPath := keys.writeManifest(t, manifestOptions{ValidUntil: time.Now().Add(-time.Minute)})
+	cfg, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       manifestPath,
+		"ZHIXIN_RELEASE_TRUST_FILE": keys.trustFile(t),
+		"ZHIXIN_RELEASE_STATE_FILE": filepath.Join(t.TempDir(), "state.json"),
+	}))
+	if err != nil {
+		t.Fatalf("过期清单不应阻塞启动：%v", err)
+	}
+	if len(cfg.Releases) != 0 || cfg.ReleaseManifest != nil {
+		t.Fatalf("过期清单不应下发：%+v / %+v", cfg.Releases, cfg.ReleaseManifest)
+	}
+}
+
+func TestReplayedReleaseManifestStopsDistributionWithoutBlockingStartup(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	trust := keys.trustFile(t)
+	state := filepath.Join(t.TempDir(), "release-state.json")
+	first := keys.writeManifest(t, manifestOptions{Sequence: 5, Build: 2})
+	if _, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       first,
+		"ZHIXIN_RELEASE_TRUST_FILE": trust,
+		"ZHIXIN_RELEASE_STATE_FILE": state,
+	})); err != nil {
+		t.Fatalf("第一次加载应通过：%v", err)
+	}
+
+	cases := []struct {
+		name string
+		opts manifestOptions
+	}{
+		{"序号回退", manifestOptions{Sequence: 4, Build: 2}},
+		{"构建号回退", manifestOptions{Sequence: 6, Build: 1}},
+		{"同序号内容不同", manifestOptions{Sequence: 5, Build: 2, Version: "0.2.1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			replay := keys.writeManifest(t, tc.opts)
+			cfg, err := Load(env(map[string]string{
+				"ZHIXIN_RELEASE_FILE":       replay,
+				"ZHIXIN_RELEASE_TRUST_FILE": trust,
+				"ZHIXIN_RELEASE_STATE_FILE": state,
+			}))
+			if err != nil {
+				t.Fatalf("疑似回放不应阻塞启动：%v", err)
+			}
+			if len(cfg.Releases) != 0 || cfg.ReleaseManifest != nil {
+				t.Fatalf("疑似回放的清单不应下发：%+v / %+v", cfg.Releases, cfg.ReleaseManifest)
+			}
+		})
+	}
+}
+
+func TestUntrustedReleaseManifestRefusesStartup(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	other := newReleaseTestKeys(t, "release-2027-01", time.Now())
+	manifestPath := keys.writeManifest(t, manifestOptions{})
+	_, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       manifestPath,
+		"ZHIXIN_RELEASE_TRUST_FILE": other.trustFile(t),
+		"ZHIXIN_RELEASE_STATE_FILE": filepath.Join(t.TempDir(), "state.json"),
+	}))
+	if err == nil || !strings.Contains(err.Error(), "release-2026-12") {
+		t.Fatalf("签名不可信的清单应拒绝启动，得到 %v", err)
+	}
+}
+
+func TestUntrustedReleaseKeyRefusesStartup(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	trustPath := keys.trustFile(t)
+	// 用另一把密钥重新签发一份清单，再用原信任文件验证：找不到密钥。
+	other := newReleaseTestKeys(t, "release-2027-01", time.Now())
+	untrustedManifest := other.writeManifest(t, manifestOptions{})
+	_, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       untrustedManifest,
+		"ZHIXIN_RELEASE_TRUST_FILE": trustPath,
+		"ZHIXIN_RELEASE_STATE_FILE": filepath.Join(t.TempDir(), "state.json"),
+	}))
+	if err == nil || !strings.Contains(err.Error(), "release-2027-01") {
+		t.Fatalf("未知密钥编号的清单应拒绝启动，得到 %v", err)
 	}
 }
 
@@ -602,13 +717,127 @@ func TestRemoteStorageAndMailRequireTLS(t *testing.T) {
 }
 
 func TestUnsignedReleaseDoesNotBlockStartupOrReachClients(t *testing.T) {
+	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
+	body := `{"releases":[{"platform":"android","version":"0.5.0","build":2,"url":"https://example.test/app.apk","sha256":"` + strings.Repeat("0", 64) + `","signature":"` + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)) + `"}]}`
 	path := filepath.Join(t.TempDir(), "releases.json")
-	body := `{"releases":[{"platform":"android","version":"0.5.0","build":2,"url":"https://example.test/app.apk","sha256":"` + strings.Repeat("0", 64) + `","signature":"` + strings.Repeat("A", 86) + `=="}]}`
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(env(map[string]string{"ZHIXIN_RELEASE_FILE": path}))
-	if err != nil || len(cfg.Releases) != 0 {
-		t.Fatalf("unexpected unsigned release: %v", err)
+	cfg, err := Load(env(map[string]string{
+		"ZHIXIN_RELEASE_FILE":       path,
+		"ZHIXIN_RELEASE_TRUST_FILE": keys.trustFile(t),
+		"ZHIXIN_RELEASE_STATE_FILE": filepath.Join(t.TempDir(), "state.json"),
+	}))
+	if err != nil || len(cfg.Releases) != 0 || cfg.ReleaseManifest != nil {
+		t.Fatalf("没有 manifest 的旧清单应记警告并停止下发：%v / %+v", err, cfg.Releases)
 	}
+}
+
+// releaseTestKeys 是一组用于签发配置用例清单的真实 Ed25519 与 ML-DSA-65 密钥。
+type releaseTestKeys struct {
+	keyID     string
+	edPriv    ed25519.PrivateKey
+	mldsaPriv *mldsa.PrivateKey
+	now       time.Time
+}
+
+func newReleaseTestKeys(t *testing.T, keyID string, now time.Time) *releaseTestKeys {
+	t.Helper()
+	_, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate Ed25519 key: %v", err)
+	}
+	mldsaPriv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("generate ML-DSA-65 key: %v", err)
+	}
+	return &releaseTestKeys{keyID: keyID, edPriv: edPriv, mldsaPriv: mldsaPriv, now: now}
+}
+
+// trustFile 写出清单验证用的可信密钥文件，有效期覆盖当前时间前后。
+func (k *releaseTestKeys) trustFile(t *testing.T) string {
+	t.Helper()
+	trust := release.TrustFile{Keys: []release.TrustedKey{{
+		ID:               k.keyID,
+		Ed25519PublicKey: base64.StdEncoding.EncodeToString(k.edPriv.Public().(ed25519.PublicKey)),
+		MLDSAPublicKey:   base64.StdEncoding.EncodeToString(k.mldsaPriv.PublicKey().Bytes()),
+		NotBefore:        k.now.Add(-24 * time.Hour).UTC().Format(time.RFC3339),
+		NotAfter:         k.now.Add(2 * 365 * 24 * time.Hour).UTC().Format(time.RFC3339),
+	}}}
+	data, err := json.Marshal(trust)
+	if err != nil {
+		t.Fatalf("marshal trust file: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "release-trust.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write trust file: %v", err)
+	}
+	return path
+}
+
+type manifestOptions struct {
+	Version    string
+	Build      int64
+	Sequence   int64
+	ValidUntil time.Time
+	KeyID      string
+}
+
+// writeManifest 用真实密钥签出一条 android 记录与整份清单，返回清单文件路径。
+func (k *releaseTestKeys) writeManifest(t *testing.T, opts manifestOptions) string {
+	t.Helper()
+	if opts.Version == "" {
+		opts.Version = "0.2.0"
+	}
+	if opts.Build == 0 {
+		opts.Build = 2
+	}
+	if opts.Sequence == 0 {
+		opts.Sequence = 1
+	}
+	if opts.ValidUntil.IsZero() {
+		opts.ValidUntil = k.now.Add(90 * 24 * time.Hour)
+	}
+	if opts.KeyID == "" {
+		opts.KeyID = k.keyID
+	}
+	e := release.Entry{
+		Platform:    "android",
+		Version:     opts.Version,
+		Build:       opts.Build,
+		PublishedAt: k.now.UTC().Format(time.DateOnly),
+		URL:         "https://example.test/app.apk",
+		SHA256:      strings.Repeat("a", 64),
+		KeyID:       opts.KeyID,
+	}
+	e.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(k.edPriv, []byte(e.SHA256)))
+	sig, err := k.mldsaPriv.Sign(rand.Reader, release.Payload(e), nil)
+	if err != nil {
+		t.Fatalf("sign entry: %v", err)
+	}
+	e.MLDSASignature = base64.StdEncoding.EncodeToString(sig)
+	m := release.Manifest{
+		KeyID:      k.keyID,
+		Sequence:   opts.Sequence,
+		ValidUntil: opts.ValidUntil.UTC().Format(time.RFC3339),
+	}
+	payload, err := release.ManifestPayload(m, []release.Entry{e})
+	if err != nil {
+		t.Fatalf("manifest payload: %v", err)
+	}
+	m.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(k.edPriv, payload))
+	msig, err := k.mldsaPriv.Sign(rand.Reader, payload, nil)
+	if err != nil {
+		t.Fatalf("sign manifest: %v", err)
+	}
+	m.MLDSASignature = base64.StdEncoding.EncodeToString(msig)
+	data, err := json.Marshal(release.Document{Manifest: &m, Releases: []release.Entry{e}})
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "releases.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	return path
 }

@@ -347,7 +347,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
 		feedback:            feedbackHandler,
 		feedbackAdmin:       admin.NewFeedbackAdmin(st.Feedback, log),
-		release:             release.NewHandler(cfg.Releases),
+		release:             release.NewHandler(&release.Document{Manifest: cfg.ReleaseManifest, Releases: cfg.Releases}),
 		retention:           retentionHandler,
 		retentionAdmin:      admin.NewRetentionAdmin(retentionReporter, log),
 		settingsAdmin:       admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
