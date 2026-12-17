@@ -625,6 +625,7 @@ class AppComposition {
             serverBaseUrl: account.serverBaseUrl,
             appVersion: appVersion,
             publicKeyPem: releasePublicKeyPem,
+            releaseTrustJson: releaseTrustJson,
             recordFailure: (error, stack, {required kind}) =>
                 crashLog.record(error, stack, kind: kind, report: false),
             networkAllowed: networkAllowedSource,

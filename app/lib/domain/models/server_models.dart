@@ -645,6 +645,7 @@ class ServerRelease {
     this.size = 0,
     this.minVersion = '',
     this.notes = '',
+    this.keyId = '',
   });
 
   factory ServerRelease.fromJson(Map<String, Object?> json) => ServerRelease(
@@ -659,6 +660,7 @@ class ServerRelease {
     size: (json['size'] as num?)?.toInt() ?? 0,
     minVersion: json['min_version'] as String? ?? '',
     notes: json['notes'] as String? ?? '',
+    keyId: json['key_id'] as String? ?? '',
   );
 
   final String platform;
@@ -676,6 +678,10 @@ class ServerRelease {
   final int size;
   final String minVersion;
   final String notes;
+
+  /// 清单条目对应的可信密钥编号（JSON `key_id`）；旧清单与旧服务端没有这一项
+  /// 时为空，客户端按全部有效密钥逐个尝试。
+  final String keyId;
 }
 
 /// 提交反馈之后的回执。

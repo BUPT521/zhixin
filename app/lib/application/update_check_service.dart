@@ -1,5 +1,5 @@
 /// 应用内更新检查：读公开发布清单，按平台取一项，比较版本，核对 https 与
-/// SHA-256 格式，再用内置公钥核对清单签名。
+/// SHA-256 格式，再用可信密钥清单（未配置时退回内置单密钥）核对清单签名。
 ///
 /// 检查阶段不下载安装包：安装包哈希与整条清单记录分别验签，两项都通过才可
 /// 判定有更新；安装包由系统浏览器在用户确认后下载一次，系统安装器在覆盖安装前
@@ -89,9 +89,10 @@ class UpdateCheckResult {
 /// 读发布清单：参数是服务地址，返回该实例给出的清单项。
 typedef ReleaseFetcher = Future<List<ServerRelease>> Function(String baseUrl);
 
-/// 用内置公钥核对清单签名；失败返回 false。
+/// 用可信密钥清单或内置公钥核对清单签名；失败返回 false。
 typedef ReleaseSignatureChecker = Future<bool> Function({
   required String publicKeyPem,
+  required String releaseTrustJson,
   required ServerRelease release,
 });
 
@@ -101,6 +102,7 @@ class UpdateCheckService {
     required this.serverBaseUrl,
     required this.appVersion,
     required this.publicKeyPem,
+    this.releaseTrustJson = const String.fromEnvironment('RELEASE_TRUST_JSON'),
     this.platform = 'android',
     ReleaseFetcher? fetchReleases,
     ReleaseSignatureChecker? verifySignature,
@@ -120,6 +122,12 @@ class UpdateCheckService {
 
   /// 用于验证发布清单的 Ed25519 公钥 PEM。
   final String publicKeyPem;
+
+  /// 可信密钥清单（JSON），默认取构建参数 `RELEASE_TRUST_JSON`，与
+  /// `platform/release_signing_key.dart` 的 `releaseTrustJson` 是同一个编译期
+  /// 常量；应用层不能依赖平台层（`architecture_test` 的依赖方向），装配根
+  /// 仍显式传入平台常量。非空时按清单里的密钥验签，为空时退回 [publicKeyPem]。
+  final String releaseTrustJson;
 
   /// 清单里按这个平台取一项；安装包只发布 android。
   final String platform;
@@ -221,9 +229,12 @@ class UpdateCheckService {
     final signature = release.signature.trim();
     var valid = false;
     try {
-      if (signature.isNotEmpty && publicKeyPem.trim().isNotEmpty) {
+      if (signature.isNotEmpty &&
+          (publicKeyPem.trim().isNotEmpty ||
+              releaseTrustJson.trim().isNotEmpty)) {
         valid = await _verifySignature(
           publicKeyPem: publicKeyPem,
+          releaseTrustJson: releaseTrustJson,
           release: release,
         );
       }
