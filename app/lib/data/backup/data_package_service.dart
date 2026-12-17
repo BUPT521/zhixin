@@ -20,6 +20,7 @@ import '../db/raw_executor.dart';
 import '../db/sqlite_settings.dart';
 import '../../domain/rules/time_policy.dart';
 import 'backup_manifest.dart';
+import 'encrypted_package.dart';
 import '../../domain/models/restore_inspection.dart';
 import 'restore_journal.dart';
 import 'restore_validation.dart';
@@ -211,6 +212,82 @@ class DataPackageService {
     } finally {
       await _deleteQuietly(temp);
     }
+  }
+
+  /// 是否为 `ZHIXIN-ENC-1` 认证加密包；恢复入口据此决定是否先问口令。
+  static bool isEncryptedPackage(Uint8List bytes) =>
+      EncryptedPackage.hasMagic(bytes);
+
+  /// 把当前空间导出成认证加密包写到 [path]（格式见 [EncryptedPackage]）。
+  ///
+  /// 先复用 [exportPackageTo] 生成临时 zip，再由后台隔离区按块加密；目标先写
+  /// 同目录的 `.partial`，成功后改名，失败时删掉半成品与临时 zip。包上限仍按
+  /// [budget] 在 zip 那一层判断，加密只增加文件头与每块的认证标签。
+  Future<void> exportEncryptedPackageTo(
+    String path, {
+    required String password,
+  }) async {
+    final temp = await Directory.systemTemp.createTemp(
+      'zhixin_encrypted_export_',
+    );
+    final plain = File(p.join(temp.path, 'package.zip'));
+    final partial = File('$path.partial');
+    final target = File(path);
+    try {
+      await exportPackageTo(plain.path);
+      await Isolate.run(
+        () => const EncryptedPackage().encryptFile(
+          sourcePath: plain.path,
+          targetPath: partial.path,
+          password: password,
+        ),
+      );
+      if (await target.exists()) await target.delete();
+      await partial.rename(target.path);
+    } catch (_) {
+      try {
+        if (await partial.exists()) await partial.delete();
+      } catch (_) {
+        // 半成品删不掉时留给下次导出覆盖，不影响本次失败结果。
+      }
+      rethrow;
+    } finally {
+      await _deleteQuietly(temp);
+    }
+  }
+
+  /// 整包字节的加密导出入口；界面走 [exportEncryptedPackageTo] 的文件流方式。
+  Future<Uint8List> exportEncryptedPackage({required String password}) async {
+    final temp = await Directory.systemTemp.createTemp(
+      'zhixin_encrypted_bytes_',
+    );
+    final target = File(p.join(temp.path, 'package.zhixin.enc'));
+    try {
+      await exportEncryptedPackageTo(target.path, password: password);
+      return await target.readAsBytes();
+    } finally {
+      await _deleteQuietly(temp);
+    }
+  }
+
+  /// 解密加密包并按 [inspectPackage] 的同一套规则预检。
+  ///
+  /// 解密只校验格式、长度与认证；解出来的 zip 再交给现有预检，结构、版本、
+  /// 预算与附件哈希因此只有一份实现。认证失败与损坏统一抛
+  /// [BackupException]（[encryptedPackageCorruptMessage]）。
+  Future<RestoreInspection> inspectEncryptedPackage(
+    Uint8List bytes, {
+    required String password,
+  }) async {
+    final maxPlaintextBytes = budget.maxPackageBytes;
+    final plain = await Isolate.run(
+      () => const EncryptedPackage().decrypt(
+        bytes,
+        password: password,
+        maxPlaintextBytes: maxPlaintextBytes,
+      ),
+    );
+    return inspectPackage(plain);
   }
 
   Future<RestoreInspection> inspectPackage(Uint8List bytes) {
