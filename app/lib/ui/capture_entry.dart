@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../app_scope.dart';
 import '../domain/rules/attachments.dart';
+import 'image_preview.dart';
 import 'navigation.dart';
 import 'question_crop_page.dart' show shrinkCaptureImage;
 import 'theme.dart';
@@ -260,8 +261,6 @@ class CapturePhotoStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    // 缩略图只有几十像素，按屏幕像素解码一张 1600 像素的图会白白占几 MB 内存。
-    final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).round();
     return Wrap(
       spacing: theme.space.sm,
       runSpacing: theme.space.sm,
@@ -283,14 +282,10 @@ class CapturePhotoStrip extends StatelessWidget {
                     label: '已选图片 ${index + 1}',
                     child: ClipRSuperellipse(
                       borderRadius: theme.radius.tag,
-                      child: Image.file(
-                        File(photos[index].path),
+                      child: ImageThumbnail(
+                        path: photos[index].path,
                         width: size,
                         height: size,
-                        cacheWidth: cacheWidth,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            SizedBox(width: size, height: size),
                       ),
                     ),
                   ),

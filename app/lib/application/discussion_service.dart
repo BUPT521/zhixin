@@ -579,15 +579,17 @@ class DiscussionService {
       filesDir: () => runtime.filesDir,
       runtime: runtime,
       requestEpoch: requestEpoch,
-      context: facts,
-      history: history,
-      prompt: text,
-      text: text,
-      imagePaths: sentImages,
-      inputMessageId: userMessage.identity,
-      config: config,
-      onPartial: onPartial,
-      cancelToken: cancelToken,
+      request: AnswerRequest(
+        context: facts,
+        history: history,
+        prompt: text,
+        text: text,
+        imagePaths: sentImages,
+        inputMessageId: userMessage.identity,
+        config: config,
+        onPartial: onPartial,
+        cancelToken: cancelToken,
+      ),
     );
 
     var outcome = run.outcome;
@@ -1000,34 +1002,7 @@ class DiscussionService {
 
   Future<List<MemoryItemView>> memoryItemsFromMessages(
     List<ChatMessage> messages,
-  ) async {
-    final stored = <({String messageId, MemoryDraft draft})>[];
-    for (final message in messages) {
-      if (message.role != MessageRole.assistant) continue;
-      for (final item
-          in message.payload?.memoryItems ?? const <MemoryDraft>[]) {
-        stored.add((messageId: message.id, draft: item));
-      }
-    }
-    if (stored.isEmpty) return const [];
-    final activeIds = await _activeReceiptIds();
-    final result = <MemoryItemView>[];
-    for (final entry in stored) {
-      final item = entry.draft;
-      if (item.status == MemoryCardStatus.dismissed) continue;
-      if (item.status == MemoryCardStatus.accepted) {
-        if (item.receiptId == null || !activeIds.contains(item.receiptId)) {
-          continue;
-        }
-      } else if (item.status != MemoryCardStatus.pending) {
-        continue;
-      }
-      result.add(
-        MemoryItemView.message(messageId: entry.messageId, draft: item),
-      );
-    }
-    return result;
-  }
+  ) => memoryItemsInMessages(messages, _activeReceiptIds);
 
   Future<Set<String>> _activeReceiptIds() async {
     final active = await receipts.active();

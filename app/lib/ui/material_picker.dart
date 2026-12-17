@@ -11,6 +11,7 @@ import '../application/paged_result.dart';
 import '../application/search_service.dart';
 import '../domain/models/material.dart';
 import 'failure_feedback.dart';
+import 'search_page_frame.dart';
 import 'search_state.dart';
 import 'workspace_widgets.dart';
 import 'zhixin_sheet.dart';
@@ -226,16 +227,14 @@ class _MaterialPickerState extends State<MaterialPicker> {
         );
       } catch (error, stack) {
         if (mounted && query == _appliedQuery) {
-          _notice = describeFailure(
+          _notice = describeSearchFailure(
             context,
             error,
             stack,
-            action: loadingMore ? '继续读取材料查找结果' : '查找材料',
-            kind: loadingMore
-                ? 'material_picker_search_page'
-                : 'material_picker_search',
+            action: '查找材料',
+            kind: 'material_picker_search',
             kept: loadingMore ? '已经显示的材料没有改动' : '材料没有改动',
-            next: loadingMore ? retryLoadMore : '可以再查一次',
+            loadingMore: loadingMore,
           );
         }
         rethrow;

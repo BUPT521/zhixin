@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'dart:ui' show lerpDouble;
-
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -11,8 +8,8 @@ import '../application/discussion_service.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
 import 'haptics.dart';
+import 'image_preview.dart';
 import 'markdown_text.dart';
-import 'space_switch_guard.dart';
 import 'streaming_reply.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -53,7 +50,6 @@ class DiscussionMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final cacheWidth = (160 * MediaQuery.devicePixelRatioOf(context)).round();
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -89,27 +85,11 @@ class DiscussionMessage extends StatelessWidget {
                           ),
                           child: ClipRSuperellipse(
                             borderRadius: theme.radius.control,
-                            child: Image.file(
-                              File(imagePath(path)),
+                            child: ImageThumbnail(
+                              path: imagePath(path),
                               width: 160,
                               height: 120,
-                              cacheWidth: cacheWidth,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => ColoredBox(
-                                color: theme.colors.surfaceContainerHigh,
-                                child: SizedBox(
-                                  width: 160,
-                                  height: 120,
-                                  child: Center(
-                                    child: Text(
-                                      '本机没有这张原图',
-                                      style: theme.text.bodySmall.copyWith(
-                                        color: theme.colors.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                              errorLabel: '本机没有这张原图',
                             ),
                           ),
                         ),
@@ -730,280 +710,6 @@ class _UserBubble extends StatelessWidget {
               : null,
         ),
         child: child,
-      ),
-    );
-  }
-}
-
-/// 点开一张本机原图看大图；消息里的图片与学习页的原题共用这一处。
-///
-/// 未放大状态下支持单指上下拖拽跟手缩小并渐透背景关闭，双指捏合或双击
-/// 可围绕点击点平滑缩放（1.0× ↔ 2.5×），点击空白区域同样收起。
-Future<void> showImagePreview(BuildContext context, String filePath) async {
-  final file = File(filePath);
-  if (!await file.exists()) {
-    if (!context.mounted) return;
-    showToast(context, '这张原图在本机已经找不到');
-    return;
-  }
-  if (!context.mounted) return;
-  final media = MediaQuery.of(context);
-  final size = media.size;
-  final decodeWidth = (size.width * media.devicePixelRatio * 2).round();
-  final thumbWidth = (size.width * media.devicePixelRatio).round();
-  final motion = context.zhixin.motion;
-  await Navigator.of(context).push<void>(
-    PageRouteBuilder<void>(
-      opaque: false,
-      barrierDismissible: true,
-      barrierLabel: '关闭图片预览',
-      barrierColor: Colors.transparent,
-      transitionDuration: context.motionOf(motion.emphasized),
-      reverseTransitionDuration: context.motionOf(motion.standard),
-      pageBuilder: (routeContext, _, _) => SpaceSwitchGuard(
-        child: _ImagePreviewViewer(
-          file: file,
-          filePath: filePath,
-          maxWidth: size.width - 24,
-          maxHeight: size.height - 24,
-          decodeWidth: decodeWidth,
-          thumbWidth: thumbWidth,
-        ),
-      ),
-      transitionsBuilder: (routeContext, animation, _, child) {
-        if (routeContext.reduceMotion) return child;
-        final reversing = animation.status == AnimationStatus.reverse;
-        final fade = animation.drive(
-          CurveTween(curve: reversing ? motion.exit : motion.enter),
-        );
-        return FadeTransition(opacity: fade, child: child);
-      },
-    ),
-  );
-}
-
-class _ImagePreviewViewer extends StatefulWidget {
-  const _ImagePreviewViewer({
-    required this.file,
-    required this.filePath,
-    required this.maxWidth,
-    required this.maxHeight,
-    required this.decodeWidth,
-    required this.thumbWidth,
-  });
-
-  final File file;
-  final String filePath;
-  final double maxWidth;
-  final double maxHeight;
-  final int decodeWidth;
-  final int thumbWidth;
-
-  @override
-  State<_ImagePreviewViewer> createState() => _ImagePreviewViewerState();
-}
-
-class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
-    with TickerProviderStateMixin {
-  static const double _doubleTapScale = 2.5;
-  static const double _dismissDistance = 100.0;
-  static const double _dismissVelocity = 700.0;
-
-  final GlobalKey _viewerKey = GlobalKey();
-  final TransformationController _transform = TransformationController();
-  late final AnimationController _zoomController = AnimationController(
-    vsync: this,
-  )..addListener(_onZoomTick);
-  late final AnimationController _resetDragController = AnimationController(
-    vsync: this,
-  )..addListener(_onResetDragTick);
-
-  Animation<Matrix4>? _zoomAnimation;
-  Offset _dragOffset = Offset.zero;
-  Offset _resetFrom = Offset.zero;
-  Offset? _doubleTapPosition;
-  bool _zoomed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _transform.addListener(_onTransformChanged);
-  }
-
-  @override
-  void dispose() {
-    _transform.removeListener(_onTransformChanged);
-    _transform.dispose();
-    _zoomController.dispose();
-    _resetDragController.dispose();
-    super.dispose();
-  }
-
-  void _onTransformChanged() {
-    final next = _transform.value.getMaxScaleOnAxis() > 1.02;
-    if (next != _zoomed && mounted) {
-      setState(() => _zoomed = next);
-    }
-  }
-
-  void _onZoomTick() {
-    final animation = _zoomAnimation;
-    if (animation != null) {
-      _transform.value = animation.value;
-    }
-  }
-
-  void _onResetDragTick() {
-    final t = const ZhixinMotion().springSnappy.transform(
-      _resetDragController.value,
-    );
-    setState(() {
-      _dragOffset = Offset.lerp(_resetFrom, Offset.zero, t) ?? Offset.zero;
-    });
-  }
-
-  void _handleDoubleTap() {
-    _zoomController.stop();
-    final target = _zoomed ? Matrix4.identity() : _zoomTargetMatrix();
-    final motion = const ZhixinMotion();
-    final duration = context.motionOf(motion.spring);
-    if (duration == Duration.zero) {
-      _transform.value = target;
-      return;
-    }
-    _zoomAnimation = Matrix4Tween(begin: _transform.value, end: target).animate(
-      CurvedAnimation(parent: _zoomController, curve: motion.springSnappy),
-    );
-    _zoomController
-      ..duration = duration
-      ..forward(from: 0);
-  }
-
-  Matrix4 _zoomTargetMatrix() {
-    final box = _viewerKey.currentContext?.findRenderObject() as RenderBox?;
-    final size = box?.size;
-    final focal = _doubleTapPosition != null && box != null
-        ? box.globalToLocal(_doubleTapPosition!)
-        : (size == null
-              ? Offset.zero
-              : Offset(size.width / 2, size.height / 2));
-    var tx = -focal.dx * (_doubleTapScale - 1);
-    var ty = -focal.dy * (_doubleTapScale - 1);
-    if (size != null) {
-      tx = tx.clamp(-size.width * (_doubleTapScale - 1), 0.0);
-      ty = ty.clamp(-size.height * (_doubleTapScale - 1), 0.0);
-    }
-    return Matrix4.diagonal3Values(_doubleTapScale, _doubleTapScale, 1.0)
-      ..setTranslationRaw(tx, ty, 0.0);
-  }
-
-  void _onVerticalDragStart(DragStartDetails details) {
-    _resetDragController.stop();
-  }
-
-  void _onVerticalDragUpdate(DragUpdateDetails details) {
-    setState(() {
-      _dragOffset += Offset(details.delta.dx * 0.45, details.delta.dy);
-    });
-  }
-
-  void _onVerticalDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0.0;
-    if (_dragOffset.dy.abs() >= _dismissDistance ||
-        velocity.abs() >= _dismissVelocity) {
-      Navigator.of(context).maybePop();
-      return;
-    }
-    final duration = context.motionOf(const ZhixinMotion().spring);
-    if (duration == Duration.zero) {
-      setState(() => _dragOffset = Offset.zero);
-      return;
-    }
-    _resetFrom = _dragOffset;
-    _resetDragController
-      ..duration = duration
-      ..forward(from: 0);
-  }
-
-  void _onVerticalDragCancel() => _onVerticalDragEnd(DragEndDetails());
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final dragProgress = (_dragOffset.dy.abs() / 240.0).clamp(0.0, 1.0);
-    final dragScale = lerpDouble(1.0, 0.78, dragProgress)!;
-    final backdropAlpha = lerpDouble(0.72, 0.18, dragProgress)!;
-
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: zhixinSystemOverlayStyle(Brightness.dark),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => Navigator.of(context).maybePop(),
-        onVerticalDragStart: _zoomed ? null : _onVerticalDragStart,
-        onVerticalDragUpdate: _zoomed ? null : _onVerticalDragUpdate,
-        onVerticalDragEnd: _zoomed ? null : _onVerticalDragEnd,
-        onVerticalDragCancel: _zoomed ? null : _onVerticalDragCancel,
-        child: ColoredBox(
-          color: Colors.black.withValues(alpha: backdropAlpha),
-          child: SafeArea(
-            child: InteractiveViewer(
-              key: _viewerKey,
-              transformationController: _transform,
-              panEnabled: _zoomed,
-              minScale: 1,
-              maxScale: 4,
-              child: Center(
-                child: Transform.translate(
-                  offset: _dragOffset,
-                  child: Transform.scale(
-                    scale: dragScale,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {},
-                      onDoubleTapDown: (details) =>
-                          _doubleTapPosition = details.globalPosition,
-                      onDoubleTap: _handleDoubleTap,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: widget.maxWidth,
-                          maxHeight: widget.maxHeight,
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          borderRadius: theme.radius.card,
-                          clipBehavior: Clip.antiAlias,
-                          child: ZhixinHero(
-                            tag: ZhixinHeroTags.image(widget.filePath),
-                            child: Image.file(
-                              widget.file,
-                              cacheWidth: widget.decodeWidth,
-                              frameBuilder:
-                                  (
-                                    context,
-                                    child,
-                                    frame,
-                                    wasSynchronouslyLoaded,
-                                  ) {
-                                    if (wasSynchronouslyLoaded ||
-                                        frame != null) {
-                                      return child;
-                                    }
-                                    return Image.file(
-                                      widget.file,
-                                      cacheWidth: widget.thumbWidth,
-                                    );
-                                  },
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

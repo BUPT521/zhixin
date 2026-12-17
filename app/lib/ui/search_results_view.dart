@@ -116,7 +116,7 @@ class SearchResultsView<T> extends StatelessWidget {
       return SingleChildScrollView(
         padding: theme.space.pageInsets(top: theme.space.sm),
         child: InlineNotice(
-          message: notice ?? '查找没有完成，可以再查一次。',
+          message: notice ?? '查找没有完成，可以再试一次。',
           onRetry: onRetry,
         ),
       );

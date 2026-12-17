@@ -13,7 +13,6 @@ import '../application/focus_timer.dart';
 import '../application/context_service.dart';
 import '../application/continue_service.dart';
 import '../domain/models/persona.dart';
-import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/time_format.dart';
 import 'attachment_entry.dart';
@@ -720,7 +719,7 @@ class _NowPageState extends State<NowPage>
           SizedBox(height: theme.space.sm),
           NowSuggestionGroup(
             children: [
-              for (final entry in entries) _continueTile(theme, entry),
+              for (final entry in entries) _conversationTile(theme, entry),
             ],
           ),
         ],
@@ -811,42 +810,8 @@ class _NowPageState extends State<NowPage>
     ),
   );
 
-  Widget _continueTile(ZhixinTheme theme, ContinueEntry entry) {
-    final question = entry.question;
-    if (question != null) return _questionTile(theme, entry, question);
-    return _conversationTile(theme, entry);
-  }
-
-  Widget _questionTile(
-    ZhixinTheme theme,
-    ContinueEntry entry,
-    Question question,
-  ) {
-    final time = question.lastAttemptedAt ?? question.updatedAt;
-    final due = question.nextReviewAt;
-    final tags = <Widget>[
-      const StatusTag('待复习', tone: TagTone.attention),
-      StatusTag(question.mastery.label),
-      for (final tag in question.tags.take(2)) StatusTag(tag.name),
-    ];
-    final clue = due != null
-        ? '应复习于 ${shortTime(due)}'
-        : '累计 ${question.reviewCount} 次复习';
-    return NowContinueTile(
-      heroTag: ZhixinHeroTags.continueEntry(question.id),
-      icon: FLucideIcons.notebookPen,
-      tone: TagTone.attention,
-      title: nowEntryTitle(entry),
-      tags: tags,
-      time: time == null ? null : '上次做于 ${shortTime(time)}',
-      clue: clue,
-      resume: question.hasOpenDraft,
-      onPressed: () => openLearning(context, question.id, reviewMode: true),
-    );
-  }
-
   Widget _conversationTile(ZhixinTheme theme, ContinueEntry entry) {
-    final record = entry.record!;
+    final record = entry.record;
     final time = record.lastMessageAt ?? record.updatedAt;
     final timeLabel = time == null
         ? null

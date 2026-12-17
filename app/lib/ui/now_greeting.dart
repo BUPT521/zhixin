@@ -37,8 +37,7 @@ String nowGreeting(NowHome? home, DateTime now, {bool failed = false}) {
 }
 
 String nowEntryTitle(ContinueEntry entry) {
-  if (entry.question case final question?) return question.displayStem;
-  final record = entry.record!;
+  final record = entry.record;
   final title = record.title.trim();
   if (title.isNotEmpty) return title;
   final line = record.lastUserMessage?.split('\n').first.trim();

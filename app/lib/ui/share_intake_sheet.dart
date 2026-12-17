@@ -19,6 +19,7 @@ import 'capture_entry.dart' show kCaptureLimit;
 import 'docx_review_dialog.dart';
 import 'failure_feedback.dart';
 import 'goal_picker.dart';
+import 'image_preview.dart';
 import 'navigation.dart';
 import 'theme.dart';
 import 'workspace_widgets.dart';
@@ -479,23 +480,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                   label: '待带入的图片',
                   child: ClipRSuperellipse(
                     borderRadius: theme.radius.tag,
-                    child: Image.file(
-                      File(path),
-                      width: 64,
-                      height: 64,
-                      // 缩略图按显示尺寸解码：分享进来的是相机原图，全尺寸解码
-                      // 一张就要几十兆，四张图一列就够把内存顶上去。
-                      cacheWidth: (64 * MediaQuery.devicePixelRatioOf(context))
-                          .round(),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 64,
-                        height: 64,
-                        color: theme.colors.card,
-                        alignment: Alignment.center,
-                        child: const Icon(FLucideIcons.image, size: 22),
-                      ),
-                    ),
+                    child: ImageThumbnail(path: path, width: 64, height: 64),
                   ),
                 ),
             ],

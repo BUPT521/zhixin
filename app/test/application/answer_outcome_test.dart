@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/answer_outcome.dart';
 import 'package:zhixin/application/attachment_service.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
@@ -104,5 +105,46 @@ void main() {
       Notice.memorySaveFailed,
     ]);
     expect(noticed.text, '先看定义');
+  });
+
+  test('恢复入口口径：未配置要登录，额度用尽只在可买积分时给购买入口', () {
+    const notConfigured = SavedAnswerStatus(
+      notices: [Notice.modelNotConfigured],
+    );
+    expect(notConfigured.loginRequired, isTrue);
+    expect(notConfigured.canPurchasePoints, isFalse);
+
+    const readFailed = SavedAnswerStatus(
+      notices: [Notice.modelConfigReadFailed],
+    );
+    expect(readFailed.loginRequired, isFalse, reason: '配置读不出来靠登录修不好');
+    expect(readFailed.needsConfig, isTrue);
+
+    expect(
+      const SavedAnswerStatus(failure: LlmFailure.notConfigured).loginRequired,
+      isTrue,
+    );
+    for (final reason in [
+      QuotaExhaustedReason.account,
+      QuotaExhaustedReason.points,
+    ]) {
+      final status = SavedAnswerStatus(
+        failure: LlmFailure.quotaExhausted,
+        quotaReason: reason,
+      );
+      expect(status.loginRequired, isFalse);
+      expect(status.canPurchasePoints, isTrue, reason: '$reason 可以买积分继续');
+    }
+    for (final reason in [
+      QuotaExhaustedReason.instance,
+      QuotaExhaustedReason.syncing,
+      null,
+    ]) {
+      final status = SavedAnswerStatus(
+        failure: LlmFailure.quotaExhausted,
+        quotaReason: reason,
+      );
+      expect(status.canPurchasePoints, isFalse, reason: '$reason 买积分解决不了');
+    }
   });
 }

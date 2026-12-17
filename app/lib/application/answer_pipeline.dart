@@ -31,6 +31,53 @@ class AnswerRun {
   bool get usable => outcome.usable;
 }
 
+/// 一次回答要交给模型的问题、历史与本轮材料。
+///
+/// 讨论与作答原先各自把同一组长参数交给 [runAnswer]，两边只有历史、提示词、
+/// 输入标识与图片来源不同：讨论带当前讨论之前的历史与输入消息标识，作答不带
+/// 历史、提示词按模式生成，图片来自题目原图。请求对象把这些差异收在一处，其余
+/// 字段由两边共用。
+class AnswerRequest {
+  const AnswerRequest({
+    required this.context,
+    this.history = const [],
+    required this.prompt,
+    required this.text,
+    this.imagePaths = const [],
+    this.inputMessageId,
+    this.config,
+    this.onPartial,
+    this.cancelToken,
+  });
+
+  /// 本轮上下文：题目、记忆、材料页与带回结论的依据都由它给出。
+  final BuddyContext context;
+
+  /// 讨论之前的历史消息；作答路径为空。
+  final List<ChatMessage> history;
+
+  /// 发给模型的提示词：讨论是用户原话，作答是当前模式的说明。
+  final String prompt;
+
+  /// 本次问题的文字内容，用于判断有没有可发送的内容。
+  final String text;
+
+  /// 本轮随问题一起发送的图片：讨论是用户所选或上一轮的图片，作答是题目原图。
+  final List<String> imagePaths;
+
+  /// 本轮用户消息的标识；作答路径没有这一项。
+  final String? inputMessageId;
+
+  /// 已经读到的模型配置；为空时在调用前读取。
+  final LlmConfig? config;
+
+  /// 模型正文的增量回调。
+  final void Function(String text)? onPartial;
+
+  /// 用户取消这次回答的令牌。
+  final LlmCancelToken? cancelToken;
+}
+
 /// 走完一轮回答：调用模型、核对数据代次、收敛成统一状态并算出本轮材料页。
 ///
 /// 讨论与作答原先各写一段收尾，判断条件已经分叉：讨论要求 `fromModel` 且没有
@@ -45,28 +92,20 @@ Future<AnswerRun> runAnswer({
   required String Function() filesDir,
   required ServiceRuntime runtime,
   required int requestEpoch,
-  required BuddyContext context,
-  required List<ChatMessage> history,
-  required String prompt,
-  required String text,
-  required List<String> imagePaths,
-  String? inputMessageId,
-  LlmConfig? config,
-  void Function(String text)? onPartial,
-  LlmCancelToken? cancelToken,
+  required AnswerRequest request,
 }) async {
   final run = await askBuddyModel(
     ai: ai,
     filesDir: filesDir,
-    context: context,
-    history: history,
-    prompt: prompt,
-    text: text,
-    imagePaths: imagePaths,
-    inputMessageId: inputMessageId,
-    config: config,
-    onPartial: onPartial,
-    cancelToken: cancelToken,
+    context: request.context,
+    history: request.history,
+    prompt: request.prompt,
+    text: request.text,
+    imagePaths: request.imagePaths,
+    inputMessageId: request.inputMessageId,
+    config: request.config,
+    onPartial: request.onPartial,
+    cancelToken: request.cancelToken,
     recordFailure: runtime.recordFailure,
   );
   // 等待模型期间可能发生了整库恢复或清空：迟到的回答不再写回新数据。
@@ -97,9 +136,9 @@ Future<AnswerRun> runAnswer({
     usedPages: answer == null
         ? const <ChatUsedPage>[]
         : usedPagesOf(
-            context,
+            request.context,
             answer.providedSources,
-            currentPage: context.materialPage?.pageKey,
+            currentPage: request.context.materialPage?.pageKey,
           ),
   );
 }

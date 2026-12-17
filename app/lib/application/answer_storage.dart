@@ -14,6 +14,7 @@ import '../domain/rules/notices.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'buddy_actions.dart';
+import 'memory_view.dart';
 import 'service_runtime.dart';
 
 Future<List<Citation>> verifiedAnswerCitations(
@@ -100,8 +101,15 @@ Map<(String, int), CitationSource> _citationSources(
 
 String _normalize(String text) => text.replaceAll(RegExp(r'\s+'), '').trim();
 
-List<ChatNextStep> answerSteps(List<NextStepDraft> nextSteps) => [
-  for (final (index, step) in nextSteps.indexed)
+/// 把模型给出的下一步建议整理成消息里保存的形式；同一份建议只保留第一次出现。
+///
+/// 讨论与作答都按建议内容去重，编号按去重后的次序生成；两条路径的编号与条数
+/// 因此一致，不会把同一条建议列两遍。
+List<ChatNextStep> answerSteps(Iterable<NextStepDraft> nextSteps) => [
+  for (final (index, step) in uniqueById(
+    nextSteps,
+    (step) => step.contentId,
+  ).indexed)
     ChatNextStep(
       id: 's${index + 1}',
       title: step.title,
@@ -112,6 +120,40 @@ List<ChatNextStep> answerSteps(List<NextStepDraft> nextSteps) => [
       pageNo: step.pageNo,
     ),
 ];
+
+/// 从消息里读出仍然有效的记忆卡：已驳回的不出现，已记下的只在回执仍有效时出现。
+///
+/// 讨论与作答原先各写一遍这段过滤，作答一侧还会把状态不明的卡片当成待确认；
+/// 现在两边共用这一条，状态不明、已驳回或回执已撤销的都不再出现，撤销之后
+/// 两边展示的卡片一致。没有卡片时不读回执表。
+Future<List<MemoryItemView>> memoryItemsInMessages(
+  List<ChatMessage> messages,
+  Future<Set<String>> Function() activeReceiptIds,
+) async {
+  final stored = <({String messageId, MemoryDraft draft})>[];
+  for (final message in messages) {
+    if (message.role != MessageRole.assistant) continue;
+    for (final item in message.payload?.memoryItems ?? const <MemoryDraft>[]) {
+      if (item.status == MemoryCardStatus.dismissed) continue;
+      stored.add((messageId: message.id, draft: item));
+    }
+  }
+  if (stored.isEmpty) return const [];
+  final active = await activeReceiptIds();
+  final result = <MemoryItemView>[];
+  for (final entry in stored) {
+    final item = entry.draft;
+    if (item.status == MemoryCardStatus.accepted) {
+      if (item.receiptId == null || !active.contains(item.receiptId)) {
+        continue;
+      }
+    } else if (item.status != MemoryCardStatus.pending) {
+      continue;
+    }
+    result.add(MemoryItemView.message(messageId: entry.messageId, draft: item));
+  }
+  return result;
+}
 
 Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
   required ChatMessage assistantMessage,

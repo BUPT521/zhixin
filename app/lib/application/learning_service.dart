@@ -20,7 +20,6 @@ import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/content_identity.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
@@ -514,13 +513,14 @@ class LearningService {
       filesDir: () => runtime.filesDir,
       runtime: runtime,
       requestEpoch: requestEpoch,
-      context: facts,
-      history: const [],
-      prompt: prompt,
-      text: prompt,
-      imagePaths: loaded.imageHashes,
-      onPartial: onText,
-      cancelToken: cancelToken,
+      request: AnswerRequest(
+        context: facts,
+        prompt: prompt,
+        text: prompt,
+        imagePaths: loaded.imageHashes,
+        onPartial: onText,
+        cancelToken: cancelToken,
+      ),
     );
 
     var outcome = run.outcome;
@@ -550,12 +550,7 @@ class LearningService {
           ? await verifiedAnswerCitations(context.materials, facts, run.answer!)
           : null;
       final steps = effectiveDelivery && capabilities.nextSteps
-          ? answerSteps(
-              uniqueById(
-                run.answer!.nextSteps,
-                (step) => step.contentId,
-              ).toList(),
-            )
+          ? answerSteps(run.answer!.nextSteps)
           : const <ChatNextStep>[];
       final message = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
@@ -894,27 +889,8 @@ class LearningService {
 
   Future<List<MemoryItemView>> _memoryItemsFromMessages(
     List<ChatMessage> messages,
-  ) async {
-    final stored = <({String messageId, MemoryDraft draft})>[];
-    for (final message in messages) {
-      if (message.role != MessageRole.assistant) continue;
-      for (final item
-          in message.payload?.memoryItems ?? const <MemoryDraft>[]) {
-        if (item.status == MemoryCardStatus.dismissed) continue;
-        stored.add((messageId: message.id, draft: item));
-      }
-    }
-    if (stored.isEmpty) return const [];
-    final activeIds = {for (final r in await receipts.active()) r.id};
-    return [
-      for (final entry in stored)
-        if (entry.draft.status != MemoryCardStatus.accepted ||
-            (entry.draft.receiptId != null &&
-                activeIds.contains(entry.draft.receiptId)))
-          MemoryItemView.message(
-            messageId: entry.messageId,
-            draft: entry.draft,
-          ),
-    ];
-  }
+  ) => memoryItemsInMessages(
+    messages,
+    () async => {for (final r in await receipts.active()) r.id},
+  );
 }

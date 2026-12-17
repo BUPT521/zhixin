@@ -192,6 +192,8 @@ void main() {
     await tester.enterText(pickerField, '概率');
     await tester.pump(const Duration(milliseconds: 300));
     await pumpUntil(tester, find.textContaining('查找材料没有完成'));
+    expect(find.textContaining('材料没有改动'), findsOneWidget);
+    expect(find.textContaining('可以再试一次'), findsOneWidget);
     expect(find.text('正在查找…'), findsNothing);
     expect(tester.takeException(), isNull);
   });

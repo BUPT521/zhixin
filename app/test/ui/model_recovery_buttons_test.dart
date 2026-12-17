@@ -64,4 +64,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(retried, 1);
   });
+
+  testWidgets('额度用完且可以买积分时额外给购买入口，其余失败没有这一项', (tester) async {
+    var purchased = 0;
+    await tester.pumpWidget(
+      wrap(
+        ModelRecoveryButtons(
+          signedIn: true,
+          primaryLabel: '重试这次回答',
+          onPrimary: () {},
+          onSignIn: () {},
+          onPurchasePoints: () => purchased += 1,
+        ),
+      ),
+    );
+    expect(find.text('购买积分'), findsOneWidget);
+    await tester.tap(find.text('购买积分'));
+    await tester.pumpAndSettle();
+    expect(purchased, 1);
+
+    await tester.pumpWidget(
+      wrap(
+        ModelRecoveryButtons(
+          signedIn: true,
+          primaryLabel: '重试这次回答',
+          onPrimary: () {},
+          onSignIn: () {},
+        ),
+      ),
+    );
+    expect(find.text('购买积分'), findsNothing);
+  });
 }

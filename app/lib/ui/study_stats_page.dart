@@ -161,7 +161,7 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
           if (_loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: CircularProgressIndicator()),
+              child: PageLoading(),
             ),
           if (!_loading && _error != null) ...[
             SectionHeading(title: '学习统计', subtitle: _error!, first: true),

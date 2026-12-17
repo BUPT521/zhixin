@@ -73,9 +73,7 @@ void main() {
 
   test('有待复习题目时优先提示今日待复习', () {
     final home_ = NowHome(
-      continueEntries: [
-        const ContinueEntry.reviewQuestion(Question(id: 'q-1', stem: '条件概率')),
-      ],
+      continueEntries: [conversationEntry(title: '概率论讲义')],
       activity: const NowActivity(
         dueQuestions: [
           Question(id: 'q-1'),
@@ -85,15 +83,6 @@ void main() {
       ),
     );
     expect(nowGreeting(home_, evening), '晚上好。今天有 2 道题等你复习。');
-  });
-
-  test('第一条继续入口是题目时接题目题干', () {
-    final home_ = home(
-      entries: [
-        const ContinueEntry.reviewQuestion(Question(id: 'q-1', stem: '条件概率')),
-      ],
-    );
-    expect(nowGreeting(home_, evening), '晚上好。上次停在《条件概率》，想接着来，还是问点新的？');
   });
 
   test('有继续入口时接上一条', () {

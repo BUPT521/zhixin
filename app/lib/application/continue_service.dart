@@ -1,31 +1,16 @@
 import '../data/repository/conversation_repository.dart';
 import '../domain/models/conversation.dart';
-import '../domain/models/question.dart';
 import 'context_service.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 
-/// 首页“继续上次”的一条入口：当前承载活跃学习讨论或待复习题目。
+/// 首页“继续上次”的一条入口：当前承载活跃学习讨论。
 class ContinueEntry {
-  const ContinueEntry.conversation(ConversationRecord this.record)
-    : question = null;
+  const ContinueEntry.conversation(this.record);
 
-  const ContinueEntry.reviewQuestion(Question this.question) : record = null;
+  final ConversationRecord record;
 
-  final ConversationRecord? record;
-  final Question? question;
-
-  bool get isConversation => record != null;
-  bool get isReviewQuestion => question != null;
-
-  DateTime? get lastActiveAt =>
-      record?.lastMessageAt ??
-      record?.updatedAt ??
-      question?.lastAttemptedAt ??
-      question?.updatedAt;
-
-  int get _kindOrder => isReviewQuestion ? 0 : 1;
-  String get _id => record?.id ?? question!.id;
+  DateTime? get lastActiveAt => record.lastMessageAt ?? record.updatedAt;
 }
 
 /// 首页顶部的一屏摘要：继续入口与今日学习/复习活动。
@@ -85,7 +70,6 @@ class ContinueService {
     } else if (leftAt != null && rightAt == null) {
       return -1;
     }
-    final byKind = left._kindOrder.compareTo(right._kindOrder);
-    return byKind != 0 ? byKind : right._id.compareTo(left._id);
+    return right.record.id.compareTo(left.record.id);
   }
 }

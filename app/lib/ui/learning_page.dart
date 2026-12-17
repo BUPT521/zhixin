@@ -2,7 +2,6 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 
 import 'dart:async' show unawaited;
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -21,10 +20,10 @@ import '../domain/rules/text.dart';
 import 'answer_notice.dart';
 import 'buddy_flows.dart';
 import 'buddy_timeline.dart';
-import 'discussion_message.dart';
 import 'failure_feedback.dart';
 import 'format.dart';
 import 'haptics.dart';
+import 'image_preview.dart';
 import 'live_view.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
@@ -1033,34 +1032,12 @@ class _LearningPageState extends State<LearningPage>
                             ),
                             child: ClipRSuperellipse(
                               borderRadius: theme.radius.tag,
-                              child: Image.file(
-                                File(
-                                  AppScope.of(context).paths.resolveImage(path),
-                                ),
+                              child: ImageThumbnail(
+                                path: AppScope.of(context).paths
+                                    .resolveImage(path),
                                 width: 150,
                                 height: 120,
-                                cacheWidth:
-                                    (150 *
-                                            MediaQuery.devicePixelRatioOf(
-                                              context,
-                                            ))
-                                        .round(),
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => ColoredBox(
-                                  color: theme.colors.surfaceContainerHigh,
-                                  child: SizedBox(
-                                    width: 150,
-                                    height: 120,
-                                    child: Center(
-                                      child: Text(
-                                        '本机没有这张原图',
-                                        style: theme.text.bodySmall.copyWith(
-                                          color: theme.colors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                                errorLabel: '本机没有这张原图',
                               ),
                             ),
                           ),
@@ -1425,16 +1402,11 @@ class _LearningTimeline extends BuddyTimelineAdapter {
             if (mode != null && (retry || outcome?.fromModel == false))
               ModelRecoveryButtons(
                 signedIn: state._configured,
-                loginRequired:
-                    saved.failure == LlmFailure.notConfigured ||
-                    saved.notices.contains(Notice.modelNotConfigured),
+                loginRequired: saved.loginRequired,
                 primaryLabel: retry ? '重试这次回答' : '用模型重新获取',
                 onPrimary: () => state._ask(mode),
                 onSignIn: state._openModelAccount,
-                onPurchasePoints:
-                    saved.failure == LlmFailure.quotaExhausted &&
-                        (saved.quotaReason == QuotaExhaustedReason.account ||
-                            saved.quotaReason == QuotaExhaustedReason.points)
+                onPurchasePoints: saved.canPurchasePoints
                     ? () => openAccount(state.context)
                     : null,
                 enabled: !state._busy,

@@ -4,7 +4,6 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../ai/llm_client.dart';
 import '../app_scope.dart';
 import '../application/answer_outcome.dart';
 import '../application/buddy_actions.dart';
@@ -12,7 +11,6 @@ import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
-import '../domain/rules/notices.dart';
 import 'answer_notice.dart';
 import 'buddy_flows.dart';
 import 'buddy_timeline.dart';
@@ -21,6 +19,7 @@ import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
+import 'discussion_source.dart';
 import 'dot_paper_background.dart';
 import 'live_view.dart';
 import 'navigation.dart';
@@ -362,22 +361,15 @@ class _DiscussionChatState extends State<DiscussionChat> {
     required String label,
     required SavedAnswerStatus saved,
   }) {
-    final purchasePoints =
-        saved.failure == LlmFailure.quotaExhausted &&
-            (saved.quotaReason == QuotaExhaustedReason.account ||
-                saved.quotaReason == QuotaExhaustedReason.points)
-        ? () => openAccount(context)
-        : null;
-    final loginRequired =
-        saved.failure == LlmFailure.notConfigured ||
-        saved.notices.contains(Notice.modelNotConfigured);
     return ModelRecoveryButtons(
       signedIn: _controller.configured,
-      loginRequired: loginRequired,
+      loginRequired: saved.loginRequired,
       primaryLabel: label,
       onPrimary: () => _controller.retry(context),
       onSignIn: () => _controller.openModelAccount(context),
-      onPurchasePoints: purchasePoints,
+      onPurchasePoints: saved.canPurchasePoints
+          ? () => openAccount(context)
+          : null,
       enabled: !(_controller.reply.sending || _controller.reply.retrying),
     );
   }
@@ -417,7 +409,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                     onShowSource: () {
                       final record = _controller.record;
                       if (record != null) {
-                        _controller.showSource(context, record);
+                        showDiscussionSourceSheet(context, record);
                       }
                     },
                     onStartStudyPlan: () => _controller.startStudyPlan(context),

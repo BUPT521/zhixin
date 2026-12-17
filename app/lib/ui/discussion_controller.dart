@@ -1,9 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
-import 'package:material_ui/material_ui.dart' show SelectableText;
 
 import '../ai/llm_client.dart';
 import '../app_scope.dart';
@@ -28,9 +25,6 @@ import 'haptics.dart';
 import 'material_picker.dart';
 import 'navigation.dart';
 import 'study_surface.dart';
-import 'theme.dart';
-import 'workspace_widgets.dart';
-import 'zhixin_sheet.dart';
 import 'zhixin_toast.dart';
 
 /// 讨论页的统一状态与业务操作控制器。
@@ -842,83 +836,6 @@ class DiscussionController extends ChangeNotifier {
       );
     } finally {
       _endReply(cancel, outcome: outcome, retrying: true, activityId: id);
-    }
-  }
-
-  Future<void> showSource(
-    BuildContext context,
-    ConversationRecord current,
-  ) async {
-    try {
-      final materialId = current.materialId;
-      final page = materialId == null
-          ? null
-          : await AppScope.of(context).library.material.page(materialId, 1);
-      if (_disposed || !context.mounted) return;
-      await showZhixinSheet<void>(
-        context: context,
-        title: current.materialLabel,
-        builder: (sheetContext) {
-          final theme = sheetContext.zhixin;
-          final content = page?.content ?? '';
-          void openFull() {
-            Navigator.of(sheetContext).pop();
-            openMaterial(context, current.materialId!);
-          }
-
-          return SizedBox(
-            height: MediaQuery.sizeOf(sheetContext).height * 0.6,
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: theme.space.sm,
-                bottom: theme.space.lg,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (content.trim().isEmpty)
-                    EmptyState(
-                      icon: FLucideIcons.fileText,
-                      title: '当前页还没有原文',
-                      description: '补充原文后，可以在这里查看这一页。',
-                      action: forui.FButton(
-                        variant: forui.FButtonVariant.outline,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: openFull,
-                        child: const Text('打开完整材料'),
-                      ),
-                    )
-                  else ...[
-                    SelectableText(content, style: theme.text.bodyLarge),
-                    SizedBox(height: theme.space.lg),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: forui.FButton(
-                        variant: forui.FButtonVariant.outline,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: openFull,
-                        child: const Text('打开完整材料'),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        },
-      );
-    } catch (error, stack) {
-      if (_disposed || !context.mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取材料原文',
-        kind: 'discussion_source_read',
-        kept: '讨论记录没有改动',
-        next: retryReopen,
-      );
-      showToast(context, message);
     }
   }
 

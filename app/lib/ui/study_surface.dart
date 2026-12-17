@@ -277,9 +277,7 @@ class StudySurface {
                 children: [
                   for (final entry in entries)
                     GroupRow(
-                      icon: entry.isReviewQuestion
-                          ? FLucideIcons.bookCheck
-                          : FLucideIcons.messageCircle,
+                      icon: FLucideIcons.messageCircle,
                       title: nowEntryTitle(entry),
                       onPress: () => Navigator.of(sheet).pop(entry),
                     ),
@@ -289,24 +287,14 @@ class StudySurface {
             if (choice == null || !valid()) return;
             final fresh = await service.load();
             final match = fresh
-                .where(
-                  (e) =>
-                      e.question?.id == choice.question?.id &&
-                      e.record?.id == choice.record?.id,
-                )
+                .where((e) => e.record.id == choice.record.id)
                 .firstOrNull;
             if (!context.mounted || match == null || !valid()) {
               return unavailable(expired);
             }
             target = match;
           }
-          if (target.question != null) {
-            unawaited(
-              openLearning(context, target.question!.id, reviewMode: true),
-            );
-          } else if (target.record != null) {
-            unawaited(openDiscussion(context, target.record!.id));
-          }
+          unawaited(openDiscussion(context, target.record.id));
       }
     } catch (error) {
       unavailable(key == 'camera' ? captureErrorText(error) : '暂时无法打开，请从首页重试');

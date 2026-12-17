@@ -159,6 +159,22 @@ class SavedAnswerStatus {
   bool get needsConfig =>
       notices.contains(Notice.modelNotConfigured) ||
       notices.contains(Notice.modelConfigReadFailed);
+
+  /// 这次失败要先登录知新服务：未配置或提示里写明模型未配置。
+  ///
+  /// 讨论与作答都按这一项决定是否把“登录后使用模型”与重试并排给出；配置读取
+  /// 失败不在此列，因为登录也修不好读不出配置这件事。
+  bool get loginRequired =>
+      failure == LlmFailure.notConfigured ||
+      notices.contains(Notice.modelNotConfigured);
+
+  /// 额度用完且购买积分可以继续：账号额度与积分不足才给购买入口。
+  ///
+  /// 实例预算用完与余额副本同步中都不在此列，买积分解决不了这两件事。
+  bool get canPurchasePoints =>
+      failure == LlmFailure.quotaExhausted &&
+      (quotaReason == QuotaExhaustedReason.account ||
+          quotaReason == QuotaExhaustedReason.points);
 }
 
 /// 从回答消息的结构化字段读回提示状态；没有这一项的回答返回空状态。
