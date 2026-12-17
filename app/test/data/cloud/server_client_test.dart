@@ -913,14 +913,12 @@ void main() {
 
     await client.reportActive(
       installId: '0f8fad5b-d9cb-469f-a165-70867728950e',
-      appVersion: '0.2.0-dev+3',
     );
     expect(
       server.actives.single['install_id'],
       '0f8fad5b-d9cb-469f-a165-70867728950e',
     );
-    expect(server.actives.single['platform'], 'android');
-    expect(server.actives.single['app_version'], '0.2.0-dev+3');
+    expect(server.actives.single.keys, ['install_id']);
 
     await expectLater(
       client.reportActive(installId: 'too-short'),

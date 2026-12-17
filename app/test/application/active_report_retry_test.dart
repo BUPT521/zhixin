@@ -27,7 +27,6 @@ void main() {
       signedIn: () async => false,
       serverBaseUrl: () async => 'http://server.test',
       crashLog: CrashLog(filesDir: dir.path),
-      appVersion: '1.0.0+1',
       clientFactory: (baseUrl) =>
           ServerClient(baseUrl: baseUrl, httpClient: httpClient),
       retryDelay: Duration.zero,

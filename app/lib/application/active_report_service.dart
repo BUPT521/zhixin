@@ -1,12 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import '../data/cloud/server_client.dart';
 import '../data/cloud/telemetry_store.dart';
 import '../data/diagnostics/crash_log.dart';
 
-/// 不登录时的匿名活跃上报（ADR-0019）：每天最多一次，只有随机安装标识、应用
-/// 版本与平台，不含学习内容。
+/// 不登录时的匿名活跃上报（ADR-0019）：每天最多一次，只有随机安装标识，
+/// 不含学习内容。
 ///
 /// 登录之后的活跃由服务端按请求日期统计，这里直接跳过，避免同一台设备算两次。
 /// 上报在启动之后的空闲任务里发出，失败静默重试一次，仍失败只写本机诊断记录，
@@ -17,7 +16,6 @@ class ActiveReportService {
     required this.signedIn,
     required this.serverBaseUrl,
     required this.crashLog,
-    required this.appVersion,
     DateTime Function()? clock,
     this.clientFactory,
     this.retryDelay = const Duration(seconds: 3),
@@ -34,7 +32,6 @@ class ActiveReportService {
   final Future<String> Function() serverBaseUrl;
 
   final CrashLog crashLog;
-  final String appVersion;
   final DateTime Function() _clock;
   final ServerClientFactory? clientFactory;
   final bool Function()? _allowNetwork;
@@ -110,11 +107,7 @@ class ActiveReportService {
   }
 
   Future<void> _post(ServerClient client, String installId) =>
-      client.reportActive(
-        installId: installId,
-        appVersion: appVersion,
-        platform: _platform(),
-      );
+      client.reportActive(installId: installId);
 
   /// 设置页的开关；打开时立刻尝试一次，用户不必等到下次启动。
   Future<void> setEnabled(bool value) async {
@@ -151,9 +144,6 @@ class ActiveReportService {
     }
     if (enabled && report) await reportIfDue();
   }
-
-  static String _platform() =>
-      Platform.isAndroid ? 'android' : Platform.operatingSystem;
 
   static String _dayOf(DateTime now) {
     final month = now.month.toString().padLeft(2, '0');

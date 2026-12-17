@@ -36,7 +36,6 @@ void main() {
     signedIn: signedIn ?? () async => false,
     serverBaseUrl: () async => 'http://server.test',
     crashLog: crashLog,
-    appVersion: '0.2.0-dev+1',
     clock: () => now ?? DateTime(2026, 11, 18, 9, 30),
     clientFactory: (baseUrl) =>
         ServerClient(baseUrl: baseUrl, httpClient: client),
@@ -56,7 +55,6 @@ void main() {
         return 'http://server.test';
       },
       crashLog: crashLog,
-      appVersion: 'test',
       clientFactory: (_) {
         created = true;
         throw StateError('unexpected client');
@@ -67,7 +65,7 @@ void main() {
     expect(await store.lastReportDay(), isNull);
   });
 
-  test('不登录时每天上报一次，内容只有标识、版本与平台', () async {
+  test('不登录时每天上报一次，内容只有安装标识', () async {
     var requests = 0;
     var body = <String, Object?>{};
     final client = MockClient((request) async {
@@ -80,8 +78,7 @@ void main() {
     await service(client: client).reportIfDue();
     expect(requests, 1);
     expect(body['install_id'], hasLength(32));
-    expect(body['app_version'], '0.2.0-dev+1');
-    expect(body['platform'], isNotEmpty);
+    expect(body.keys, ['install_id']);
     expect(await store.lastReportDay(), '2026-11-18');
 
     // 同一天再调用不发第二次。

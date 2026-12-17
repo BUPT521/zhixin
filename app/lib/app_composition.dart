@@ -608,7 +608,6 @@ class AppComposition {
         signedIn: () async => (await account.snapshot()).session != null,
         serverBaseUrl: account.serverBaseUrl,
         crashLog: crashLog,
-        appVersion: appVersion,
         clientFactory: account.createClient,
         networkAllowed: networkAllowedSource,
       );
