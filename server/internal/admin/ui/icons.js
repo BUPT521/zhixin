@@ -167,63 +167,11 @@ function svgIcon(name, size = 18) {
   }, specs.map(([tag, attrs]) => svgEl(tag, attrs)));
 }
 
-let markCounter = 0;
-
-/**
- * 与客户端 `ZhixinMark` 一致的矢量幼苗图标，按 108 坐标空间居中裁框绘制。
- */
 function zhixinMark(size = 24) {
-  const id = ++markCounter;
-  const clipId = `zx-soil-clip-${id}`;
-  const sheenId = `zx-soil-sheen-${id}`;
-  const shadeId = `zx-soil-shade-${id}`;
-
-  return svgEl('svg', {
-    viewBox: '24 24 60 60',
-    width: size,
-    height: size,
-    class: 'zhixin-mark-svg',
-    'aria-hidden': 'true',
-  },
-  svgEl('defs', {},
-    svgEl('clipPath', { id: clipId },
-      svgEl('rect', { x: '33.75', y: '63', width: '40', height: '19', rx: '4.5' }),
-    ),
-    svgEl('linearGradient', { id: sheenId, x1: '0', y1: '0', x2: '0', y2: '1' },
-      svgEl('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '0.22' }),
-      svgEl('stop', { offset: '45%', 'stop-color': '#ffffff', 'stop-opacity': '0.03' }),
-      svgEl('stop', { offset: '100%', 'stop-color': '#ffffff', 'stop-opacity': '0' }),
-    ),
-    svgEl('linearGradient', { id: shadeId, x1: '0', y1: '0', x2: '0', y2: '1' },
-      svgEl('stop', { offset: '0%', 'stop-color': '#000000', 'stop-opacity': '0' }),
-      svgEl('stop', { offset: '55%', 'stop-color': '#000000', 'stop-opacity': '0.02' }),
-      svgEl('stop', { offset: '100%', 'stop-color': '#000000', 'stop-opacity': '0.08' }),
-    ),
-  ),
-  svgEl('path', {
-    d: 'M 53.75 45 C 43.75 45 36.75 39 35.75 30 C 45.75 30 52.75 36 53.75 45 Z',
-    class: 'zhixin-mark-ink',
-  }),
-  svgEl('path', {
-    d: 'M 53.75 44 C 64.75 44 72.75 37 74.25 26 C 62.75 26 54.75 33 53.75 44 Z',
-    class: 'zhixin-mark-ink',
-  }),
-  svgEl('path', {
-    d: 'M 51.75 63 V 45 A 2 2 0 0 1 55.75 45 V 63 Z',
-    class: 'zhixin-mark-ink',
-  }),
-  svgEl('rect', {
-    x: '33.75',
-    y: '63',
-    width: '40',
-    height: '19',
-    rx: '4.5',
-    class: 'zhixin-mark-soil',
-  }),
-  svgEl('g', { 'clip-path': `url(#${clipId})` },
-    svgEl('rect', { x: '33.75', y: '63', width: '40', height: '8', fill: `url(#${sheenId})` }),
-    svgEl('rect', { x: '33.75', y: '74', width: '40', height: '8', fill: `url(#${shadeId})` }),
-  ));
+  const mark = new Image(size, size);
+  mark.alt = '';
+  mark.src = '/admin/mark.png';
+  return mark;
 }
 
 export { svgEl, svgIcon, zhixinMark };

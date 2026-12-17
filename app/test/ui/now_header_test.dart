@@ -150,7 +150,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未启用人格时头像里的幼苗取主题色', (tester) async {
+  testWidgets('未启用人格时头像底色跟随主题，中央显示知新图标', (tester) async {
     await openApp(tester);
     final colors = tester.element(find.byType(NowPage)).zhixin.colors;
     final mark = tester.widget<ZhixinMark>(
@@ -159,8 +159,20 @@ void main() {
         matching: find.byType(ZhixinMark),
       ),
     );
-    // 幼苗与内置人格的图标同取 onPrimaryContainer：换主题色时跟着换，不留在品牌蓝上。
-    expect(mark.ink, colors.onPrimaryContainer);
+    expect(mark.size, 28);
+    expect(
+      find.ancestor(
+        of: find.byWidget(mark),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is ShapeDecoration &&
+              (widget.decoration as ShapeDecoration).color ==
+                  colors.primaryContainer,
+        ),
+      ),
+      findsWidgets,
+    );
     expect(tester.takeException(), isNull);
   });
 

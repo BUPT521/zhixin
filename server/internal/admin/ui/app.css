@@ -352,9 +352,6 @@ button, input, select, textarea {
 .sub { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .strong-text { font-weight: 600; color: var(--ink); }
 
-.zhixin-mark-ink { fill: var(--accent); transition: fill var(--t-std) var(--ease-move); }
-.zhixin-mark-soil { fill: var(--accent); fill-opacity: 0.35; transition: fill var(--t-std) var(--ease-move); }
-
 /* ---- DotPaper 顶区点阵纸面 ---- */
 .dot-paper-bg {
   position: fixed;

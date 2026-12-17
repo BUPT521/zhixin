@@ -1,12 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 启动页底色取页面底色（浅色 #F0F1F2、深色 #000000），幼苗用品牌蓝，与第一帧的
-     StartupSplash 同底色、同一株幼苗，启动图换成首页时不换色。桌面图标仍是蓝底
-     渐变的白色芽形，两者底色不同，那层底色画在 `drawable/ic_launcher_background.xml`
-     的渐变里。 -->
 <resources>
+    <color name="mark_background">#245BE0</color>
+    <color name="mark_leaf">#9ED8FF</color>
     <color name="splash_background">#F0F1F2</color>
-    <color name="splash_foreground">#2563EB</color>
-    <color name="splash_soil">#592563EB</color>
 
     <!-- 桌面小组件与页面同一套底色与品牌蓝，深色见 values-night。 -->
     <color name="widget_surface">#FFFFFF</color>

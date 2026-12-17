@@ -804,7 +804,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
                       color: colors.primaryContainer,
                       shape: BoxShape.circle,
                     ),
-                    child: ZhixinMark(size: 28, ink: colors.onPrimaryContainer),
+                    child: const ZhixinMark(size: 28),
                   ),
                 ),
               ),
