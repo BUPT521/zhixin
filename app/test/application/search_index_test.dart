@@ -292,7 +292,7 @@ void main() {
 
     final refresh = await rig.service.refresh();
     expect(refresh.failure, IndexFailure.none);
-    expect(refresh.embedded, 8);
+    expect(refresh.embedded, 4);
 
     final result = await rig.service.search(
       '系统混乱程度怎么衡量',
@@ -337,7 +337,7 @@ void main() {
     addTearDown(rig.index.close);
 
     final first = await rig.service.refresh();
-    expect(first.embedded, 8);
+    expect(first.embedded, 4);
 
     final second = await rig.service.refresh();
     expect(second.embedded, 0);
@@ -373,7 +373,7 @@ void main() {
     final rig = await _rig();
     addTearDown(rig.db.close);
     addTearDown(rig.service.close);
-    expect((await rig.service.refresh()).embedded, 8);
+    expect((await rig.service.refresh()).embedded, 4);
 
     rig.service.configure(
       client: _MutatingClient(
@@ -387,7 +387,7 @@ void main() {
     );
     final refresh = await rig.service.refresh(force: true);
     expect(refresh.failed, 1);
-    expect(refresh.embedded, 7);
+    expect(refresh.embedded, 3, reason: '只有材料页与题目参与向量，失败一页后还剩 3 条来源');
     final retained = await rig.service.stats();
     expect(retained.sources, 8);
     expect(retained.entries, 8);
@@ -417,13 +417,13 @@ void main() {
     );
     addTearDown(service.close);
 
-    expect((await service.refresh()).embedded, 8);
+    expect((await service.refresh()).embedded, 4);
     expect(opens, 1);
     await service.release();
     expect(closes, 1);
     expect(service.lastRefresh, isNull);
 
-    expect((await service.refresh()).embedded, 8);
+    expect((await service.refresh()).embedded, 4);
     expect(opens, 2);
   });
 
@@ -543,7 +543,7 @@ void main() {
     final rig = await _rig();
     addTearDown(rig.db.close);
     addTearDown(rig.service.close);
-    expect((await rig.service.refresh()).embedded, 8);
+    expect((await rig.service.refresh()).embedded, 4);
 
     final refresh = await rig.service.refresh(force: true, maxSources: 1);
     expect(refresh.embedded, 1);
@@ -578,7 +578,7 @@ void main() {
     await clearing;
     expect((await pending).failure, IndexFailure.cancelled);
     expect((await rig.service.stats()).entries, 0);
-    expect((await rig.service.refresh()).embedded, 8);
+    expect((await rig.service.refresh()).embedded, 4);
     expect((await rig.service.stats()).sources, 8);
   });
 
@@ -874,7 +874,7 @@ void main() {
 
     epoch = '2';
     final rebuilt = await rig.service.refresh();
-    expect(rebuilt.embedded, 8);
+    expect(rebuilt.embedded, 4);
     expect(rig.index.meta('epoch'), '2');
   });
 
@@ -1315,7 +1315,7 @@ void main() {
     final refresh = await rig.service.refresh();
     expect(refresh.failure, IndexFailure.error);
     expect(refresh.embedded, 0);
-    expect(refresh.failed, 8);
+    expect(refresh.failed, 4, reason: '只有需要生成向量的 4 条来源被记为失败');
     expect(refresh.sourceProblem, '还没有登录');
     // 每个并发最多发一次请求就停下，不会对每一块再逐条重发。
     expect(down.calls, lessThanOrEqualTo(4));
@@ -1353,21 +1353,22 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
-    final conversations = ConversationRepository(db);
+    final materials = MaterialRepository(db);
     final goal = await tasks.createGoal(title: '目标');
     final other = await tasks.createGoal(title: '其他目标');
     for (var index = 0; index < 10; index++) {
-      final id = await conversations.create(title: '噪声 $index');
-      await conversations.setGoal(id, other);
-      await conversations.append(
-        id,
-        role: MessageRole.user,
+      final material = await materials.create(
+        title: '噪声 $index',
+        goalId: other,
+      );
+      await materials.addPage(
+        materialId: material,
+        pageNo: 1,
         content: '噪声 $index',
       );
     }
-    final target = await conversations.create(title: '目标记录');
-    await conversations.setGoal(target, goal);
-    await conversations.append(target, role: MessageRole.user, content: '目标记录');
+    final target = await materials.create(title: '目标记录', goalId: goal);
+    await materials.addPage(materialId: target, pageNo: 1, content: '目标记录');
 
     final vectors = <String, List<double>>{
       '熵': [1, 0, 0, 0],
@@ -1394,7 +1395,7 @@ void main() {
     );
     expect(result.usable, isTrue);
     expect(result.hits, hasLength(1));
-    expect(result.hits.single.location.conversationId, target);
+    expect(result.hits.single.location.materialId, target);
     expect(result.timings.verifiedOut, greaterThanOrEqualTo(10));
   });
 
@@ -1433,7 +1434,7 @@ void main() {
     final second = service.refresh();
     final results = await Future.wait([first, second]);
     expect(identical(results.first, results.last), isTrue);
-    expect(client.calls, 8);
+    expect(client.calls, 4);
   });
 
   test('一次刷新把多段正文合并成批量嵌入请求', () async {
@@ -1446,10 +1447,10 @@ void main() {
     addTearDown(rig.index.close);
 
     final refresh = await rig.service.refresh();
-    expect(refresh.embedded, 8);
+    expect(refresh.embedded, 4);
     final client = rig.service.client! as _BatchCountingClient;
     expect(client.batchCalls, 1);
-    expect(client.chunkCalls, 8);
+    expect(client.chunkCalls, 4);
   });
 
   test('查找命中的片段不再嵌入，未命中的照常补算', () async {
@@ -1465,14 +1466,18 @@ void main() {
 
     final refresh = await rig.service.refresh();
     final client = rig.service.client! as _LookupClient;
-    expect(refresh.cached, 2);
+    expect(refresh.cached, 1);
     expect(refresh.failed, 0);
-    expect(client.lookedUp, hasLength(8));
+    expect(client.lookedUp, hasLength(4));
     // 查找用的是片段正文的 SHA-256，与服务端的缓存键同一口径。
     expect(client.lookedUp, contains(embeddingTextHash(_pageEntropy)));
     expect(client.embedded, isNot(contains(_pageEntropy)));
     expect(client.embedded, isNot(contains(_messageEntropy)));
-    expect(client.embedded, hasLength(6));
+    expect(client.embedded, hasLength(3));
+    expect(
+      client.lookedUp,
+      isNot(contains(embeddingTextHash(_messageEntropy))),
+    );
     // 命中的向量与重新嵌入的向量一样进索引。
     final result = await rig.service.search(
       '熵是系统混乱程度的度量。',
@@ -1534,7 +1539,7 @@ void main() {
     final refresh = await rig.service.refresh();
     final client = rig.service.client! as _LookupClient;
     expect(refresh.sourceProblem, '还没有登录');
-    expect(refresh.failed, 8);
+    expect(refresh.failed, 4);
     expect(client.embedded, isEmpty);
     expect(rig.index.entryCount, 8);
   });
@@ -1554,7 +1559,7 @@ void main() {
     final client = rig.service.client! as _LookupClient;
     expect(refresh.failed, 0);
     expect(refresh.sourceProblem, isNull);
-    expect(client.embedded, hasLength(8));
+    expect(client.embedded, hasLength(4));
     expect(rig.index.sourceCount, 8);
   });
 
@@ -1576,7 +1581,7 @@ void main() {
     addTearDown(service.close);
 
     final first = await service.refresh();
-    expect(first.embedded, 8);
+    expect(first.embedded, 4);
     expect(first.textWritten, 8);
     expect(indexes.single.entryCount, 8);
 
@@ -1591,7 +1596,7 @@ void main() {
       ),
     );
     final second = await service.refresh();
-    expect(second.embedded, 8);
+    expect(second.embedded, 4);
     expect(second.textWritten, 8);
     expect(indexes, hasLength(2));
     expect(indexes.last.entryCount, 8);
@@ -1719,6 +1724,72 @@ void main() {
     expect(recorded.single, contains('向量集合查询失败'));
   });
 
+  test('全文这一路失败时仍返回已完成的语义结果', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final recorded = <String>[];
+    final store = _GatedStore(MemoryVectorIndex(_spec));
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      storeOpener: (_) async => store,
+      recordFailure: (error, stack, {required String kind}) =>
+          recorded.add('$kind:$error'),
+      queryTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(service.close);
+    await service.refresh();
+
+    store.failSearchText = true;
+    final result = await service.search(
+      '系统混乱程度怎么衡量',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(result.usable, isTrue);
+    expect(result.failure, IndexFailure.none);
+    expect(result.textFailure, IndexFailure.error);
+    expect(result.vectorFailure, IndexFailure.none);
+    expect(result.semanticOnly, isTrue);
+    expect(result.keywordOnly, isFalse);
+    expect(result.entries, 0);
+    expect(result.hits, isNotEmpty);
+    expect(result.hits.every((hit) => hit.semantic), isTrue);
+    expect(recorded, hasLength(1));
+    expect(recorded.single, contains('检索的关键词一路失败'));
+    expect(recorded.single, contains('关键词集合查询失败'));
+  });
+
+  test('全文与向量两路都失败时整次检索判为失败，交由字面匹配兜底', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final store = _GatedStore(MemoryVectorIndex(_spec));
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      storeOpener: (_) async => store,
+      queryTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(service.close);
+    await service.refresh();
+
+    store
+      ..failSearchText = true
+      ..failSearch = true;
+    final result = await service.search(
+      '系统混乱程度怎么衡量',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(result.usable, isFalse);
+    expect(result.failure, IndexFailure.error);
+    expect(result.textFailure, IndexFailure.error);
+    expect(result.vectorFailure, IndexFailure.error);
+    expect(result.hits, isEmpty);
+  });
+
   test('索引这一段有超时上界：集合不回包时检索按时返回', () async {
     final db = await openTestDb();
     addTearDown(db.close);
@@ -1745,7 +1816,7 @@ void main() {
     expect(started.elapsed, lessThan(const Duration(seconds: 2)));
   });
 
-  test('全量刷新把混合写入合并成批量提交', () async {
+  test('全量刷新把正文与向量写入各合并成批量提交', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     await _seed(db);
@@ -1762,7 +1833,7 @@ void main() {
     expect(refresh.failed, 0);
     expect(refresh.textWritten, greaterThan(0));
     expect(store.replaceSourceCalls, 0);
-    expect(store.writeSourcesCalls, 1);
+    expect(store.writeSourcesCalls, 2, reason: '只写全文的来源先提交一批，需要向量的来源再提交一批');
   });
 }
 
@@ -1772,19 +1843,19 @@ Future<({SearchIndexService service, String textHit, String vectorHit})>
 _twoRouteRig() async {
   final db = await openTestDb();
   addTearDown(db.close);
-  final conversations = ConversationRepository(db);
-  final textConversation = await conversations.create(title: '矩阵讨论');
-  final textMessage = (await conversations.append(
-    textConversation,
-    role: MessageRole.user,
+  final materials = MaterialRepository(db);
+  final textMaterial = await materials.create(title: '矩阵讨论');
+  await materials.addPage(
+    materialId: textMaterial,
+    pageNo: 1,
     content: '矩阵的秩怎么求',
-  )).id;
-  final vectorConversation = await conversations.create(title: '线性无关');
-  final vectorMessage = (await conversations.append(
-    vectorConversation,
-    role: MessageRole.user,
+  );
+  final vectorMaterial = await materials.create(title: '线性无关');
+  await materials.addPage(
+    materialId: vectorMaterial,
+    pageNo: 1,
     content: '线性无关的行向量个数',
-  )).id;
+  );
   final service = SearchIndexService(
     repository: EvidenceRepository(db),
     initialClient: FixedEmbeddingClient(
@@ -1804,8 +1875,8 @@ _twoRouteRig() async {
   expect(refresh.embedded, 2);
   return (
     service: service,
-    textHit: 'message:$textMessage',
-    vectorHit: 'message:$vectorMessage',
+    textHit: 'material_page:$textMaterial:1',
+    vectorHit: 'material_page:$vectorMaterial:1',
   );
 }
 
@@ -2018,6 +2089,7 @@ class _GatedStore extends DirectVectorStore {
   int writeSourcesCalls = 0;
   int replaceSourceCalls = 0;
   bool failSearch = false;
+  bool failSearchText = false;
 
   /// 句柄所在的后台线程已经退出。
   bool closedFlag = false;
@@ -2036,6 +2108,11 @@ class _GatedStore extends DirectVectorStore {
   }) {
     if (closedFlag) {
       return Future<TextSearchResult>.error(const VectorStoreClosedException());
+    }
+    if (failSearchText) {
+      return Future<TextSearchResult>.error(
+        const VectorStoreFailure('关键词集合查询失败'),
+      );
     }
     final hook = onSearchText;
     if (hook != null) return hook();

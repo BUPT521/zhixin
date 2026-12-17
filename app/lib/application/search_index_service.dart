@@ -32,6 +32,7 @@ class IndexResult {
     this.failure = IndexFailure.none,
     this.embedFailure = IndexFailure.none,
     this.vectorFailure = IndexFailure.none,
+    this.textFailure = IndexFailure.none,
     this.timings = const EvidenceTimings(),
     this.entries = 0,
   });
@@ -45,6 +46,9 @@ class IndexResult {
   /// 向量子查询失败时的原因；此时仍由全文子查询给出关键词结果。
   final IndexFailure vectorFailure;
 
+  /// 全文子查询失败时的原因；此时若向量子查询完成，仍返回语义候选。
+  final IndexFailure textFailure;
+
   final EvidenceTimings timings;
   final int entries;
 
@@ -53,6 +57,9 @@ class IndexResult {
   /// 本次只按关键词：没有配置嵌入、查询向量未取到或向量子查询失败。
   bool get keywordOnly =>
       embedFailure != IndexFailure.none || vectorFailure != IndexFailure.none;
+
+  /// 本次只按语义：全文子查询失败，向量这一路仍给出了结果。
+  bool get semanticOnly => usable && textFailure != IndexFailure.none;
 }
 
 /// 索引更新一次的结果，后台更新与界面提示共用。
@@ -114,7 +121,8 @@ class IndexCancelToken {
 /// 未配置嵌入模型时使用纯文本 schema 仅写入全文与标量预过滤字段；启用嵌入模型后，
 /// 在同一个 collection 与后台 isolate 内同时写入全文与向量，查询时并行触发
 /// 全文与向量两路召回并在应用层融合，再经 [EvidenceRepository.verify] 回库核对
-/// 范围与版本。
+/// 范围与版本。只有材料页、题干与参考解法写入向量，讨论消息与已提交作答始终
+/// 只保留全文与标量字段。
 class SearchIndexService {
   /// [initialShareFilter] 只按来源定位判断是否外发；内容未变的来源刷新时不再
   /// 读取正文，回调收到的 [SemanticSource.content] 为空串，不能依赖正文判断。
@@ -148,7 +156,8 @@ class SearchIndexService {
   EmbeddingClient? _client;
 
   /// 可发送范围过滤：只应依据来源定位判断；刷新跳过正文读取时传入的来源正文
-  /// 为空串，版本可能取自索引里的已有记录。
+  /// 为空串，版本可能取自索引里的已有记录。来源类型白名单在刷新服务里统一
+  /// 判断，不依赖这个回调是否覆盖。
   bool Function(SemanticSource source)? _canSend;
   final String indexPath;
   final String? indexLogPath;
@@ -438,48 +447,168 @@ class SearchIndexService {
     }
     final embedMs = embedStarted.elapsedMilliseconds;
 
-    try {
-      final text = await textFuture.timeout(
-        _remainingBudget(total, effectiveTimeout),
-      );
-      if (text.error != null) {
-        Error.throwWithStackTrace(text.error!, text.stack!);
+    // 两条子查询共用剩余预算；全文查询从嵌入发出前就已经开始，这里只把两路
+    // 结果都收回来，任何一路失败都不丢弃另一路已经拿到的候选。
+    final remaining = _remainingBudget(total, effectiveTimeout);
+    Future<
+      ({
+        int entries,
+        List<StoredVector> candidates,
+        Object? error,
+        StackTrace? stack,
+        bool timedOut,
+      })
+    >
+    readText() async {
+      try {
+        final text = await textFuture.timeout(remaining);
+        return (
+          entries: text.entries,
+          candidates: text.candidates,
+          error: text.error,
+          stack: text.stack,
+          timedOut: false,
+        );
+      } on TimeoutException catch (error, stack) {
+        return (
+          entries: 0,
+          candidates: const <StoredVector>[],
+          error: error,
+          stack: stack,
+          timedOut: true,
+        );
+      } catch (error, stack) {
+        return (
+          entries: 0,
+          candidates: const <StoredVector>[],
+          error: error,
+          stack: stack,
+          timedOut: false,
+        );
       }
-      final entries = text.entries;
-      final textCandidates = text.candidates;
-      _requireCurrent(generation);
+    }
+
+    final pendingVector = vectorResult;
+    Future<
+      ({
+        List<StoredVector> hits,
+        Object? error,
+        StackTrace? stack,
+        bool timedOut,
+      })
+    >
+    readVector() async {
+      try {
+        final found = await pendingVector!.timeout(remaining);
+        return (
+          hits: found.hits,
+          error: found.error,
+          stack: found.stack,
+          timedOut: false,
+        );
+      } on TimeoutException catch (error, stack) {
+        return (
+          hits: const <StoredVector>[],
+          error: error,
+          stack: stack,
+          timedOut: true,
+        );
+      } catch (error, stack) {
+        return (
+          hits: const <StoredVector>[],
+          error: error,
+          stack: stack,
+          timedOut: false,
+        );
+      }
+    }
+
+    IndexResult cancelledAt(Duration elapsed) => IndexResult(
+      failure: IndexFailure.cancelled,
+      timings: EvidenceTimings(
+        embedMs: embedMs,
+        totalMs: elapsed.inMilliseconds,
+      ),
+    );
+
+    try {
+      final textAttemptFuture = readText();
+      final vectorAttemptFuture = pendingVector == null ? null : readVector();
+      final textAttempt = await textAttemptFuture;
+      final vectorAttempt = vectorAttemptFuture == null
+          ? null
+          : await vectorAttemptFuture;
+      if (_closed ||
+          generation != _generation ||
+          cancelToken?.cancelled == true) {
+        return cancelledAt(total.elapsed);
+      }
+
+      var textFailure = IndexFailure.none;
+      if (textAttempt.timedOut) {
+        textFailure = IndexFailure.timeout;
+      } else if (textAttempt.error != null) {
+        final error = textAttempt.error!;
+        _forgetClosedStore(error);
+        textFailure = IndexFailure.error;
+        _recordQueryFailure(
+          '检索的关键词一路失败',
+          error,
+          textAttempt.stack ?? StackTrace.empty,
+        );
+      }
 
       var vectorFailure = IndexFailure.none;
       var vectorCandidates = const <StoredVector>[];
-      final pendingVector = vectorResult;
-      if (pendingVector != null) {
-        try {
-          final found = await pendingVector.timeout(
-            _remainingBudget(total, effectiveTimeout),
-          );
-          final error = found.error;
-          if (error == null) {
-            vectorCandidates = found.hits;
-            _lastQueryFailure = null;
-            _requireCurrent(generation);
-          } else {
-            if (_closed || generation != _generation) {
-              Error.throwWithStackTrace(error, found.stack!);
-            }
-            _forgetClosedStore(error);
-            vectorFailure = IndexFailure.error;
-            _recordQueryFailure(
-              '语义检索的向量一路失败',
-              error,
-              found.stack ?? StackTrace.empty,
-            );
-          }
-        } on TimeoutException {
-          vectorCandidates = const [];
+      if (vectorAttempt != null) {
+        if (vectorAttempt.timedOut) {
           vectorFailure = IndexFailure.timeout;
+        } else if (vectorAttempt.error != null) {
+          final error = vectorAttempt.error!;
+          _forgetClosedStore(error);
+          vectorFailure = IndexFailure.error;
+          _recordQueryFailure(
+            '语义检索的向量一路失败',
+            error,
+            vectorAttempt.stack ?? StackTrace.empty,
+          );
+        } else {
+          vectorCandidates = vectorAttempt.hits;
         }
       }
 
+      // 全文失败且没有可用的向量结果时，两路都没有交付候选；此时才把整次检索
+      // 标为失败，让调用方回到 SQLite 字面匹配。全文失败但向量成功时继续使用
+      // 语义结果，不做对称地连坐。
+      if (textFailure != IndexFailure.none &&
+          (vectorAttempt == null || vectorFailure != IndexFailure.none)) {
+        final timedOut =
+            textFailure == IndexFailure.timeout ||
+            vectorFailure == IndexFailure.timeout ||
+            embedFailure == IndexFailure.timeout;
+        return IndexResult(
+          failure: timedOut ? IndexFailure.timeout : IndexFailure.error,
+          embedFailure: embedFailure,
+          vectorFailure: vectorFailure,
+          textFailure: textFailure,
+          timings: EvidenceTimings(
+            embedMs: embedMs,
+            totalMs: total.elapsedMilliseconds,
+          ),
+        );
+      }
+
+      final entries = textFailure == IndexFailure.none
+          ? textAttempt.entries
+          : 0;
+      final textCandidates = textFailure == IndexFailure.none
+          ? textAttempt.candidates
+          : const <StoredVector>[];
+      if (textFailure == IndexFailure.none &&
+          vectorFailure == IndexFailure.none &&
+          vectorAttempt != null) {
+        _lastQueryFailure = null;
+      }
       final candidates = fuseCandidates([textCandidates, vectorCandidates]);
       final textKeys = {for (final match in textCandidates) match.sourceKey};
       final vectorKeys = {
@@ -534,6 +663,7 @@ class SearchIndexService {
         entries: entries,
         embedFailure: embedFailure,
         vectorFailure: vectorFailure,
+        textFailure: textFailure,
         timings: EvidenceTimings(
           embedMs: embedMs,
           indexMs: indexMs,
@@ -547,6 +677,7 @@ class SearchIndexService {
         failure: generation == _generation && !_closed
             ? IndexFailure.timeout
             : IndexFailure.cancelled,
+        embedFailure: embedFailure,
         timings: EvidenceTimings(
           embedMs: embedMs,
           totalMs: total.elapsedMilliseconds,
@@ -557,6 +688,7 @@ class SearchIndexService {
         failure: generation == _generation && !_closed
             ? IndexFailure.error
             : IndexFailure.cancelled,
+        embedFailure: embedFailure,
         timings: EvidenceTimings(
           embedMs: embedMs,
           totalMs: total.elapsedMilliseconds,

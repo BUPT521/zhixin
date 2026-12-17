@@ -58,6 +58,16 @@ const EmbeddingModelSpec textOnlyModelSpec = EmbeddingModelSpec(
   provider: 'local',
 );
 
+/// 允许写入向量的来源类型：只有材料页、题干与参考解法。
+///
+/// 讨论消息与已提交作答仍会写入同一个混合 collection 并参与全文检索，但不生成
+/// 向量；这样普通讨论不会持续消耗远程嵌入额度，历史遗留的多余向量由刷新去掉。
+const Set<String> semanticVectorSourceKinds = {'material_page', 'question'};
+
+/// 这条来源是否允许写入向量。
+bool isSemanticVectorSource(SemanticLocator locator) =>
+    semanticVectorSourceKinds.contains(locator.kind);
+
 /// 切块参数：一块最多 [semanticChunkMaxChars] 个字符，相邻两块重叠
 /// [semanticChunkOverlap] 个字符。
 const int semanticChunkMaxChars = 320;

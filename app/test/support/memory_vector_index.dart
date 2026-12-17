@@ -27,6 +27,9 @@ class MemoryVectorIndex implements VectorIndex {
   @override
   int get sourceCount => int.parse(_metadata['source_count']!);
 
+  /// 当前索引里的来源键；只给测试核对覆盖范围，生产实现不暴露这个读法。
+  Iterable<String> get sourceKeys => _sources.keys;
+
   @override
   Map<String, IndexedSource> indexedSources(List<String> keys) {
     final result = <String, IndexedSource>{};

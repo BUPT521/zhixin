@@ -72,8 +72,10 @@ extension _SearchIndexRefresh on SearchIndexService {
       for (final target in targets) {
         _requireCurrent(generation);
         final existing = existingMap[target.locator.sourceKey];
+        final vectorEligible = isSemanticVectorSource(target.locator);
         final sendable =
             embedding != null &&
+            vectorEligible &&
             (sendAllowed?.call(
                   SemanticSource(
                     locator: target.locator,

@@ -382,6 +382,12 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         if (result.failure != IndexFailure.none) {
           _status = '测试查询没有完成：${_failureLabel(result.failure)}。';
           _statusDetail = null;
+        } else if (result.semanticOnly) {
+          _status =
+              '测试查询只取了语义一路：全文这一路没有完成'
+              '（${_failureLabel(result.textFailure)}），'
+              '索引里现在有 ${result.hits.length} 条相关记录。';
+          _statusDetail = null;
         } else if (result.keywordOnly) {
           // 查询向量没算出来与向量集合这一路失败是两回事，分开说明，排查方向
           // 不同（前者看网络与凭据，后者看索引这一份本身）。
@@ -507,7 +513,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         SectionHeading(
           title: '索引状态',
           subtitle:
-              '语义检索用来找回措辞不同但可能相关的作答与材料；'
+              '语义检索用来找回措辞不同但相关的材料页、题干与参考解法；'
               '没有启用时，原文与关键词检索照常工作。',
           first: true,
           action: StatusTag(
@@ -708,7 +714,9 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         ),
         const SectionHeading(
           title: '可发送范围',
-          subtitle: '知新服务只发送下面选中的范围；讨论消息与作答按所属材料判断。',
+          subtitle:
+              '知新服务只发送下面选中的范围；只有材料页、题干与参考解法参与嵌入，'
+              '讨论消息与作答只在本机做全文检索。',
         ),
         forui.FCard(
           child: Padding(

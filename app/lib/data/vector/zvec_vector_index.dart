@@ -76,6 +76,12 @@ class ZvecVectorIndex implements VectorIndex {
   /// 来源键允许的字符；来源键会直接拼进过滤表达式。
   static final RegExp _safeKey = RegExp(r'^[A-Za-z0-9:_-]+$');
 
+  /// 索引管理的 collection 目录名与隔离目录名；其他文件与目录一律不碰。
+  static final RegExp _collectionDirName = RegExp(r'^[0-9a-f]{16}$');
+  static final RegExp _quarantineDirName = RegExp(
+    r'^[0-9a-f]{16}\.(?:trash|broken)-\d+$',
+  );
+
   /// 一条过滤表达式里 `source_key in (...)` 最多放几个键。
   ///
   /// 记忆召回会把当前范围内全部有效记忆写进预过滤，长期使用后可能上百上千条；
@@ -346,29 +352,30 @@ class ZvecVectorIndex implements VectorIndex {
   static String _shortHash(String value) =>
       sha256.convert(utf8.encode(value)).toString().substring(0, _hashLength);
 
-  /// 删除其他模型键的目录与状态文件，以及上次留下的临时目录。
+  /// 删除其他模型键的 collection 目录与状态文件，以及上次留下的隔离目录。
   ///
-  /// 另一个 isolate 还开着的 collection 不删除：先试着打开一次，遇到占用就跳过。
-  /// 只在表单上换个模型又换回来时，这样不会把对方正在用的索引删掉；删不掉的
-  /// 留给下一次打开。
+  /// 只处理符合索引目录命名（16 位小写十六进制哈希）的目录、对应状态文件和
+  /// 本类创建的 `*.trash-*`、`*.broken-*` 隔离目录，根目录下的其他内容不动。
+  /// 另一个 isolate 还开着的 collection 不删除；无法确认是否空闲的打开错误
+  /// 也保留目录，等下一次打开再确认，避免环境问题被当成旧索引清掉。
   void _cleanupSiblings(String shortHash) {
-    const hashPattern = r'^[0-9a-f]{16}$';
-    final hashRegExp = RegExp(hashPattern);
     final removed = <String>{};
     try {
       for (final entity in Directory(rootPath).listSync(followLinks: false)) {
         final name = p.basename(entity.path);
         if (name == shortHash || name == '$shortHash.json') continue;
         if (entity is! Directory) continue;
-        final temporary = name.contains('.trash-') || name.contains('.broken-');
-        if (!temporary &&
-            hashRegExp.hasMatch(name) &&
-            _isCollectionInUse(name)) {
-          continue;
+        final managed = _collectionDirName.hasMatch(name);
+        final temporary = _quarantineDirName.hasMatch(name);
+        if (!managed && !temporary) continue;
+        if (managed) {
+          final inUse = _collectionInUse(name);
+          // 正在使用（true）或无法确认是否空闲（null）都保留。
+          if (inUse != false) continue;
         }
         try {
           entity.deleteSync(recursive: true);
-          if (!temporary) removed.add(name);
+          if (managed) removed.add(name);
         } on FileSystemException {
           // 删不掉的留到下一次打开。
         }
@@ -379,7 +386,7 @@ class ZvecVectorIndex implements VectorIndex {
         final name = p.basename(entity.path);
         if (!name.endsWith('.json')) continue;
         final hash = name.substring(0, name.length - '.json'.length);
-        if (hash == shortHash) continue;
+        if (!_collectionDirName.hasMatch(hash) || hash == shortHash) continue;
         if (removed.contains(hash) ||
             !Directory(p.join(rootPath, hash)).existsSync()) {
           try {
@@ -394,17 +401,25 @@ class ZvecVectorIndex implements VectorIndex {
     }
   }
 
-  /// 另一个句柄是否还开着这个 collection；能打开说明没有，由调用方删除。
-  bool _isCollectionInUse(String hash) {
+  /// 另一个句柄是否还开着这个 collection。
+  ///
+  /// 能打开说明没有（false），被占用说明有（true）；权限、资源不足或其他未知
+  /// 错误无法判断，返回 null 让调用方保留目录。
+  bool? _collectionInUse(String hash) {
+    ZvecCollection? other;
     try {
-      final other = ZvecBridge.openCollection(p.join(rootPath, hash));
-      other.close();
+      other = ZvecBridge.openCollection(p.join(rootPath, hash));
       return false;
     } on ZvecBridgeException catch (error) {
-      return error.isLocked;
+      return error.isLocked ? true : null;
     } on Object {
-      // 打不开的目录按损坏处理，可以删除。
-      return false;
+      return null;
+    } finally {
+      try {
+        other?.close();
+      } on Object {
+        // 关闭探测句柄失败不影响本次清理判断，目录删不掉时会被保留。
+      }
     }
   }
 

@@ -1,15 +1,17 @@
 import '../data/repository/evidence_repository.dart';
 import '../data/vector/embedding_config_store.dart';
 import '../domain/models/embedding_config.dart';
+import '../domain/rules/embedding.dart';
 import 'embedding_client.dart';
 import 'search_index_service.dart';
 
 /// 按配置构造嵌入来源与发送范围。
 ///
 /// 知新服务只允许发送用户选定的范围：`all` 发送本机记录，`selectedMaterials`
-/// 只发送属于选定材料的来源，`off` 不发送。本机哈希不联网，不做范围限制。没有
-/// 配置或配置不完整时返回空来源，语义检索按不可用处理，原文与关键词检索照常
-/// 完成。
+/// 只发送属于选定材料的来源，`off` 不发送；范围之外，只有材料页、题干与参考
+/// 解法会参与嵌入，讨论消息与已提交作答不进入向量。本机哈希不联网，不做范围
+/// 限制，同样只给上述来源生成向量。没有配置或配置不完整时返回空来源，语义
+/// 检索按不可用处理，原文与关键词检索照常完成。
 ///
 /// 知新服务的地址与令牌由 [serverEndpoint] 在每次请求前给出，这就是唯一的远
 /// 端来源；没有传入时（测试装配）按不可用处理。
@@ -37,6 +39,7 @@ embeddingRuntime(
   final scope = config.shareScope;
   final allowed = config.materialIds.toSet();
   bool canSend(SemanticSource source) {
+    if (!isSemanticVectorSource(source.locator)) return false;
     if (scope == EmbeddingShareScope.off) return false;
     if (scope == EmbeddingShareScope.all) return true;
     final materialId = source.locator.materialId;

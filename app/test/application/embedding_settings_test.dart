@@ -107,6 +107,93 @@ void main() {
     expect(asked, 0, reason: '构造时不取令牌，请求时才取');
     runtime.client!.dispose();
   });
+
+  test('知新服务发送范围先按来源类型筛选，再叠加用户选定的材料', () async {
+    SemanticSource source(
+      String kind, {
+      String id = 'one',
+      String? materialId,
+    }) => SemanticSource(
+      locator: SemanticLocator(
+        kind: kind,
+        sourceKey: '$kind:$id',
+        materialId: materialId,
+      ),
+      content: '',
+      sourceVersion: '',
+    );
+
+    final all = embeddingRuntime(
+      const EmbeddingConfig(
+        enabled: true,
+        provider: 'server',
+        model: 'zhixin-embedding',
+        dim: 4,
+        shareScope: EmbeddingShareScope.all,
+      ),
+      serverEndpoint: () async =>
+          (endpoint: 'http://server.test/v1/llm', apiKey: 'token'),
+    );
+    addTearDown(all.client!.dispose);
+    final canSendAll = all.canSend!;
+    expect(canSendAll(source('material_page', materialId: 'm1')), isTrue);
+    expect(canSendAll(source('question', materialId: 'm1')), isTrue);
+    expect(
+      canSendAll(source('message', materialId: 'm1')),
+      isFalse,
+      reason: '讨论消息即使属于允许发送的材料，也不参与远程嵌入',
+    );
+    expect(
+      canSendAll(source('answer', materialId: 'm1')),
+      isFalse,
+      reason: '已提交作答只保留在本机全文索引里',
+    );
+
+    final selected = embeddingRuntime(
+      const EmbeddingConfig(
+        enabled: true,
+        provider: 'server',
+        model: 'zhixin-embedding',
+        dim: 4,
+        shareScope: EmbeddingShareScope.selectedMaterials,
+        materialIds: ['m1'],
+      ),
+      serverEndpoint: () async =>
+          (endpoint: 'http://server.test/v1/llm', apiKey: 'token'),
+    );
+    addTearDown(selected.client!.dispose);
+    final canSendSelected = selected.canSend!;
+    expect(canSendSelected(source('material_page', materialId: 'm1')), isTrue);
+    expect(canSendSelected(source('question', materialId: 'm1')), isTrue);
+    expect(
+      canSendSelected(source('material_page', id: 'two', materialId: 'm2')),
+      isFalse,
+    );
+    expect(
+      canSendSelected(source('question', id: 'two', materialId: 'm2')),
+      isFalse,
+    );
+    expect(
+      canSendSelected(source('question', id: 'unassigned')),
+      isFalse,
+      reason: '没有材料归属的来源不能借“仅选定材料”的范围发送',
+    );
+
+    final off = embeddingRuntime(
+      const EmbeddingConfig(
+        enabled: true,
+        provider: 'server',
+        model: 'zhixin-embedding',
+        dim: 4,
+        shareScope: EmbeddingShareScope.off,
+      ),
+      serverEndpoint: () async =>
+          (endpoint: 'http://server.test/v1/llm', apiKey: 'token'),
+    );
+    addTearDown(off.client!.dispose);
+    expect(off.canSend!(source('material_page', materialId: 'm1')), isFalse);
+    expect(off.canSend!(source('question', materialId: 'm1')), isFalse);
+  });
 }
 
 class _MemorySecrets implements SecretStore {

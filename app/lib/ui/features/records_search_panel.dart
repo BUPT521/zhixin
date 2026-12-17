@@ -117,6 +117,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 只按关键词时向量集合这一路的失败原因；为空表示问题出在查询向量。
   IndexFailure _semanticVectorFailure = IndexFailure.none;
+
+  /// 全文这一路失败时仍保留向量结果，页面据此说明本次只按语义查找。
+  IndexFailure _semanticTextFailure = IndexFailure.none;
   bool _semanticEmptyIndex = false;
   bool _semanticAttempted = false;
 
@@ -307,6 +310,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       _semanticFailed = false;
       _semanticKeywordOnly = false;
       _semanticVectorFailure = IndexFailure.none;
+      _semanticTextFailure = IndexFailure.none;
       _semanticEmptyIndex = false;
       _semanticAttempted = false;
       _notice = null;
@@ -340,9 +344,11 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     setState(() {
       _semanticLoading = false;
       _semanticHits = result.hits;
-      _semanticEmptyIndex = result.entries == 0;
+      _semanticEmptyIndex =
+          result.entries == 0 && result.textFailure == IndexFailure.none;
       _semanticKeywordOnly = result.keywordOnly;
       _semanticVectorFailure = result.vectorFailure;
+      _semanticTextFailure = result.textFailure;
       _semanticAttempted = true;
     });
     if (result.hits.isNotEmpty) await _reloadFused(query);
@@ -431,6 +437,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   String? get _semanticStatus {
     if (_semanticLoading) return '正在检索…';
     if (_semanticFailed) return '检索索引没有完成，下面是原文与关键词结果';
+    if (_semanticTextFailure != IndexFailure.none) {
+      return '只按语义查找：全文这一路这次没有完成，可以再按一次“按意思找”';
+    }
     if (_semanticEmptyIndex) return '检索索引还没有内容，暂时按原文与关键词查找';
     if (_semanticKeywordOnly) {
       // 查询向量没算出来与向量集合这一份没读出来是两回事：前者看网络与凭据，

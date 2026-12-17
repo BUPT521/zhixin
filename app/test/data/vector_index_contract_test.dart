@@ -940,6 +940,42 @@ void _runZvecOnlyTests(String? skip) {
       b.close();
     }, skip: skip);
 
+    test('清理旧模型目录时只碰索引管理的内容', () {
+      writeAndClose();
+      final oldDir = Directory(_collectionPath(root, _spec));
+      final oldState = File(_statePath(root, _spec));
+      expect(oldDir.existsSync(), isTrue);
+      expect(oldState.existsSync(), isTrue);
+
+      final notes = Directory(p.join(root.path, 'notes'))..createSync();
+      File(p.join(notes.path, 'readme.txt')).writeAsStringSync('保留');
+      final notesState = File(p.join(root.path, 'notes.json'))
+        ..writeAsStringSync('{}');
+      final unknown = Directory(p.join(root.path, '0123456789abcdef'))
+        ..createSync();
+      File(p.join(unknown.path, 'data.bin')).writeAsStringSync('保留');
+      final unknownState = File(p.join(root.path, '0123456789abcdef.json'))
+        ..writeAsStringSync('{}');
+      final trash = Directory(p.join(root.path, '${_shortHash(_spec)}.trash-1'))
+        ..createSync();
+      final broken = Directory(
+        p.join(root.path, '${_shortHash(_spec)}.broken-2'),
+      )..createSync();
+
+      final other = openZvec(spec: _specB);
+      addTearDown(other.close);
+
+      expect(oldDir.existsSync(), isFalse, reason: '已关闭的旧模型索引按管理规则清理');
+      expect(oldState.existsSync(), isFalse);
+      expect(trash.existsSync(), isFalse);
+      expect(broken.existsSync(), isFalse);
+      expect(notes.existsSync(), isTrue);
+      expect(File(p.join(notes.path, 'readme.txt')).existsSync(), isTrue);
+      expect(notesState.existsSync(), isTrue);
+      expect(unknown.existsSync(), isTrue, reason: '无法确认是管理目录时保留');
+      expect(unknownState.existsSync(), isTrue);
+    }, skip: skip);
+
     test('同一目录被另一个句柄占用时报“索引正被占用”且目录还在', () {
       final first = openZvec();
       addTearDown(first.close);

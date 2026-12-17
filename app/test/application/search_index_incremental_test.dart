@@ -13,6 +13,7 @@ import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/data/vector/vector_store.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
@@ -334,7 +335,7 @@ class _LateWriteClient extends EmbeddingClient {
 }
 
 void main() {
-  test('第一次刷新写入全部来源，第二次没有变化时不重写与重算向量', () async {
+  test('第一次刷新写入全部来源，只为材料页与题目生成向量', () async {
     final r = await _buildRig();
     addTearDown(r.close);
 
@@ -342,7 +343,7 @@ void main() {
     expect(first.failure, IndexFailure.none);
     expect(first.total, 8);
     expect(first.textWritten, 8);
-    expect(first.embedded, 8);
+    expect(first.embedded, 4, reason: '材料页 3 条与题目 1 条生成向量，消息与作答只写全文');
     expect(first.scanned, 8);
     expect(first.contentRead, 8);
     expect(first.chunked, 8, reason: '第一次没有已有版本，每条来源都要读正文并分块');
@@ -350,6 +351,15 @@ void main() {
     expect(r.repository.stampScans, 1);
     expect(r.repository.bodySources, 8);
     expect(r.index.meta('source_stamps'), isNotNull);
+    final indexed = r.index.indexedSources(r.index.sourceKeys.toList());
+    for (final entry in indexed.entries) {
+      expect(
+        entry.key.startsWith('material_page:') ||
+            entry.key.startsWith('question:'),
+        entry.value.hasVector,
+        reason: '只有材料页与题干、参考解法保存向量：${entry.key}',
+      );
+    }
 
     final second = await r.service.refresh();
     expect(second.textWritten, 0);
@@ -551,19 +561,19 @@ void main() {
     expect(r.index.sourceCount, 8);
     expect(r.index.entryCount, 8);
 
-    // 可发送范围缩小到材料 A：材料 B 的两条来源只去掉向量，其余条目不重写。
+    // 可发送范围缩小到材料 A：材料 B 的那一页只去掉向量，其余条目不重写。
     signature = 'materials';
     r.service.configure(
       client: r.client,
       canSend: (source) => source.locator.materialId == r.corpus.materialA,
     );
     final second = await r.service.refresh();
-    expect(second.textWritten, 2);
+    expect(second.textWritten, 1);
     expect(second.embedded, 0);
-    expect(second.contentRead, 2, reason: '只为去掉向量的两条来源读取正文');
-    expect(second.chunked, 2);
+    expect(second.contentRead, 1, reason: '只有材料 B 的那一页需要去掉向量');
+    expect(second.chunked, 1);
     expect(second.cleared, 0);
-    expect(r.repository.bodySources, 10);
+    expect(r.repository.bodySources, 9);
     expect(r.index.entryCount, 8);
     expect(r.index.meta('share_signature'), 'materials');
     final bPage = _pageKey(r.corpus.materialB, 1);
@@ -575,17 +585,17 @@ void main() {
     signature = 'all';
     r.service.configure(client: r.client, canSend: (_) => true);
     final third = await r.service.refresh();
-    expect(third.textWritten, 2);
-    expect(third.embedded, 2);
-    expect(third.contentRead, 2, reason: '只为补回向量的两条来源读取正文');
-    expect(third.chunked, 2);
+    expect(third.textWritten, 1);
+    expect(third.embedded, 1);
+    expect(third.contentRead, 1, reason: '只为补回向量的材料 B 那一页读取正文');
+    expect(third.chunked, 1);
     expect(third.cleared, 0);
-    expect(r.repository.bodySources, 12);
+    expect(r.repository.bodySources, 10);
     expect(r.index.indexedSources([bPage])[bPage]!.hasVector, isTrue);
     expect(r.index.indexedSources([aPage])[aPage]!.hasVector, isTrue);
   });
 
-  test('新增材料页、消息与作答三种来源在刷新后写入对应版本', () async {
+  test('新增材料页、消息与作答三种来源在刷新后写入对应版本，消息与作答不带向量', () async {
     final r = await _buildRig();
     addTearDown(r.close);
     await r.service.refresh();
@@ -625,7 +635,7 @@ void main() {
     expect(refresh.contentRead, 5);
     expect(refresh.chunked, 5);
     expect(refresh.textWritten, 5);
-    expect(refresh.embedded, 5);
+    expect(refresh.embedded, 2, reason: '新增来源里只有材料页与题目允许生成向量');
     expect(r.repository.bodySources, 13);
     final materialPage = await r.repository.semanticSourceOfRow(
       'material_page',
@@ -643,8 +653,17 @@ void main() {
       final key = source.locator.sourceKey;
       final indexed = r.index.indexedSources([key])[key]!;
       expect(indexed.sourceVersion, source.sourceVersion);
-      expect(indexed.hasVector, isTrue);
+      expect(indexed.hasVector, isA<bool>());
     }
+    final pageKey = materialPage.locator.sourceKey;
+    final messageKey = messageSource.locator.sourceKey;
+    final answerKey = attemptSource.locator.sourceKey;
+    expect(r.index.indexedSources([pageKey])[pageKey]!.hasVector, isTrue);
+    expect(
+      r.index.indexedSources([messageKey])[messageKey]!.hasVector,
+      isFalse,
+    );
+    expect(r.index.indexedSources([answerKey])[answerKey]!.hasVector, isFalse);
   });
 
   test('数据代次变化或集合被清空时按当前库全量重建', () async {
@@ -658,7 +677,7 @@ void main() {
     final epochRebuild = await r.service.refresh();
     expect(epochRebuild.failed, 0);
     expect(epochRebuild.textWritten, 8);
-    expect(epochRebuild.embedded, 8);
+    expect(epochRebuild.embedded, 4);
     expect(epochRebuild.contentRead, 8, reason: '代次变化清空戳表，全部重新读正文');
     expect(r.repository.bodySources, 16);
     expect(r.index.meta('epoch'), '1');
@@ -670,7 +689,7 @@ void main() {
     final emptyRebuild = await r.service.refresh();
     expect(emptyRebuild.failed, 0);
     expect(emptyRebuild.textWritten, 8);
-    expect(emptyRebuild.embedded, 8);
+    expect(emptyRebuild.embedded, 4);
     expect(emptyRebuild.contentRead, 8, reason: '集合被清空后戳表也没了，全部重新读正文');
     expect(r.repository.bodySources, 24);
     expect(r.index.entryCount, 8);
@@ -742,7 +761,7 @@ void main() {
     expect(updated[pageKey]!.sourceVersion, isNot(original.sourceVersion));
   });
 
-  test('未提交的草稿不进入索引，提交之后才作为作答来源写入', () async {
+  test('未提交的草稿不进入索引，提交之后作答只写入全文', () async {
     final r = await _buildRig();
     addTearDown(r.close);
     await r.service.refresh();
@@ -783,11 +802,12 @@ void main() {
     expect(submittedRefresh.failed, 0);
     expect(submittedRefresh.scanned, 10);
     expect(submittedRefresh.contentRead, 1, reason: '只读取新提交的作答正文');
-    expect(submittedRefresh.embedded, 1);
+    expect(submittedRefresh.textWritten, 1);
+    expect(submittedRefresh.embedded, 0, reason: '已提交作答只做全文检索，不生成向量');
     final source = await r.repository.semanticSourceOfRow('attempt', draft.id);
     final indexed = r.index.indexedSources([draftKey])[draftKey]!;
     expect(indexed.sourceVersion, source!.sourceVersion);
-    expect(indexed.hasVector, isTrue);
+    expect(indexed.hasVector, isFalse);
   });
 
   test('状态里没有来源戳表时读一次正文补表，版本没变不重写也不分块', () async {
@@ -798,7 +818,7 @@ void main() {
     addTearDown(r.close);
 
     final first = await r.service.refresh();
-    expect(first.embedded, 8);
+    expect(first.embedded, 4);
     expect(r.repository.bodySources, 8);
 
     // 模拟升级前的索引：条目与版本都在，状态里没有来源戳表。
@@ -818,5 +838,82 @@ void main() {
     expect(next.contentRead, 0);
     expect(next.chunked, 0);
     expect(r.repository.bodySources, 16, reason: '戳表补回之后又只做轻量扫描');
+  });
+
+  test('允许发送全部记录时也不嵌入讨论与作答，并清掉历史遗留向量', () async {
+    final client = _FailableClient(
+      FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+    );
+    final r = await _buildRig(
+      clientFor: (_) => client,
+      canSend: (_) => true,
+      shareSignature: () => 'all',
+    );
+    addTearDown(r.close);
+
+    final first = await r.service.refresh();
+    expect(first.failed, 0);
+    expect(first.embedded, 4);
+    expect(client.embedded, isNot(contains(_messageEntropy)));
+    expect(client.embedded, isNot(contains(_messageLinear)));
+    expect(client.embedded, isNot(contains(_answerProbability)));
+
+    // 模拟旧版本遗留：给讨论与作答补上一份向量，版本戳保持不变。
+    final stamps = await r.repository.semanticSourceStamps();
+    final legacySources = await r.repository.semanticSourcesFor([
+      for (final stamp in stamps)
+        if (stamp.locator.kind == 'message' || stamp.locator.kind == 'answer')
+          stamp.locator,
+    ]);
+    final messageSource = legacySources.values.firstWhere(
+      (source) => source.content == _messageEntropy,
+    );
+    final answerSource = legacySources.values.firstWhere(
+      (source) => source.locator.kind == 'answer',
+    );
+    final legacy = {
+      messageSource.locator.sourceKey: messageSource,
+      answerSource.locator.sourceKey: answerSource,
+    };
+    for (final source in legacy.values) {
+      r.index.replaceSource(
+        locator: source.locator,
+        sourceVersion: source.sourceVersion,
+        chunks: [source.content],
+        hashes: const ['legacy-hash'],
+        vectors: const [
+          [0, 0, 0, 1],
+        ],
+        previousChunks: 1,
+        createdAt: '2026-12-01 00:00:00',
+      );
+    }
+    final legacyIndexed = r.index.indexedSources([
+      for (final source in legacy.values) source.locator.sourceKey,
+    ]);
+    expect(legacyIndexed.values.every((source) => source.hasVector), isTrue);
+
+    final cleanup = await r.service.refresh();
+    expect(cleanup.failed, 0);
+    expect(cleanup.embedded, 0);
+    expect(cleanup.textWritten, 2);
+    expect(cleanup.contentRead, 2);
+    expect(cleanup.removed, 0, reason: '去掉向量只重写片段，不删除全文条目');
+    final cleared = r.index.indexedSources([
+      for (final source in legacy.values) source.locator.sourceKey,
+    ]);
+    expect(cleared.values.every((source) => !source.hasVector), isTrue);
+    expect(r.index.entryCount, 8, reason: '讨论与作答的全文条目仍在索引里');
+
+    final hit = await r.service.search(
+      _messageEntropy,
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(hit.usable, isTrue);
+    expect(
+      hit.hits.any((item) => item.identity == messageSource.locator.sourceKey),
+      isTrue,
+      reason: '去掉向量之后仍能按全文找回讨论',
+    );
   });
 }
